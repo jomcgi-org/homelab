@@ -4447,12 +4447,20 @@ def test_github_receiver_projects_only_webhook_secret():
     pod = deployment["spec"]["template"]["spec"]
     assert pod["automountServiceAccountToken"] is False
     assert pod["containers"][0]["image"].endswith("@" + digest)
-    secrets = {v["secret"]["secretName"]: v["secret"]["items"] for v in pod["volumes"]}
+    secrets = {
+        v["secret"]["secretName"]: v["secret"]["items"]
+        for v in pod["volumes"]
+        if "secret" in v
+    }
     assert secrets == {
         "factory-github-webhook": [{"key": "webhook-secret", "path": "webhook-secret"}]
     }
     mounts = pod["containers"][0]["volumeMounts"]
-    assert [m["mountPath"] for m in mounts] == ["/etc/factory-github-webhook"]
+    assert [m["mountPath"] for m in mounts] == [
+        "/etc/factory-github-webhook",
+        "/run/podidentity.podcert.ate.dev",
+        "/run/servicedns.podcert.ate.dev",
+    ]
 
 
 def test_github_receiver_scales_out():

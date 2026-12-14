@@ -11,6 +11,7 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- $a := .Values.v2.artifacts }}
 {{- $ai := .Values.v2.artifactsIntsec }}
 {{- $ate := .Values.v2.ate }}
+{{- $rev := .Values.v2.review }}
 {{- $wimg := .Values.v2.worker.image }}
 {{- $image := printf "%s:%s" $wimg.repository ($wimg.tag | default "latest") }}
 {{- if $wimg.digest }}
@@ -66,6 +67,31 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- end }}
 {{- if $targets }}
 {{- $_ := set $workerCfg "censusTargets" $targets }}
+{{- end }}
+{{- end }}
+{{- if eq $role "review-apply" }}
+{{- $_ := set $workerCfg "reviewBrokerUrl" (printf "http://factory-review-broker.factory-review-broker.svc:%d" (int $.Values.broker.adminPort)) }}
+{{- $_ := set $workerCfg "reviewBrokerTokenFile" "/var/run/review-broker/token" }}
+{{- $_ := set $workerCfg "brokerUrl" (printf "http://%s.%s.svc:%d" (include "factory.brokerName" $) $ns (int $.Values.broker.adminPort)) }}
+{{- $_ := set $workerCfg "brokerTokenFile" "/var/run/broker/token" }}
+{{- $_ := set $workerCfg "githubApiBaseUrl" $rev.githubApiBaseUrl }}
+{{- $_ := set $workerCfg "reviewShadowMode" $rev.shadowMode }}
+{{- $_ := set $workerCfg "reviewCheckName" $rev.checkName }}
+{{- $_ := set $workerCfg "reviewerTemplate" $rev.actorTemplate }}
+{{- $_ := set $workerCfg "reviewerAtespace" $rev.atespace }}
+{{- $_ := set $workerCfg "reviewerPool" $rev.pool }}
+{{- $_ := set $workerCfg "reviewerModel" $rev.model }}
+{{- $_ := set $workerCfg "reviewerCli" $rev.cli }}
+{{- $_ := set $workerCfg "semgrepCheckName" $rev.semgrepCheckName }}
+{{- $_ := set $workerCfg "semgrepAppId" (int64 $rev.semgrepAppId) }}
+{{- $_ := set $workerCfg "authorApproved" $rev.authorApproved }}
+{{- $_ := set $workerCfg "humanApprovers" $rev.humanApprovers }}
+{{- $_ := set $workerCfg "humanGatePaths" $rev.humanGatePaths }}
+{{- $_ := set $workerCfg "humanGateLabels" $rev.humanGateLabels }}
+{{- $_ := set $workerCfg "trustedCommenters" $rev.trustedCommenters }}
+{{- $_ := set $workerCfg "requiredChecks" $rev.requiredChecks }}
+{{- if $rev.modelChecks }}
+{{- $_ := set $workerCfg "modelVerifierUrl" (printf "http://127.0.0.1:%d" (int $rev.modelVerifierPort)) }}
 {{- end }}
 {{- end }}
 {{- $workerCfgYAML := toYaml $workerCfg }}
@@ -179,6 +205,28 @@ spec:
               mountPath: /var/run/broker
               readOnly: true
             {{- end }}
+            {{- if $spec.needsReviewBroker }}
+            - name: review-broker-token
+              mountPath: /var/run/review-broker
+              readOnly: true
+            {{- end }}
+        {{- if and (eq $role "review-apply") $rev.modelChecks }}
+        - name: model-verifier
+          {{- $mvImg := $rev.modelVerifierImage | default $.Values.reviewer.modelVerifierImage }}
+          image: {{ required "v2.review.modelChecks requires v2.review.modelVerifierImage or reviewer.modelVerifierImage" $mvImg | quote }}
+          command: ["/usr/local/bin/model-server"]
+          args: [{{ $rev.modelVerifierPort | quote }}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 3584Mi}
+          volumeMounts:
+            - {name: model-work, mountPath: /tmp}
+        {{- end }}
       volumes:
         - name: config
           configMap:
@@ -223,6 +271,19 @@ spec:
                   audience: factory-broker
                   expirationSeconds: 3600
                   path: token
+        {{- end }}
+        {{- if $spec.needsReviewBroker }}
+        - name: review-broker-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: factory-review-broker
+                  expirationSeconds: 3600
+                  path: token
+        {{- end }}
+        {{- if and (eq $role "review-apply") $rev.modelChecks }}
+        - name: model-work
+          emptyDir: {sizeLimit: 64Mi}
         {{- end }}
 {{- if $.Values.networkPolicy.cilium }}
 ---
@@ -280,7 +341,7 @@ spec:
             - port: {{ $.Values.broker.adminPort | quote }}
               protocol: TCP
     {{- end }}
-    {{- if and $spec.needsReviewBroker $.Values.reviewer.enabled }}
+    {{- if and $spec.needsReviewBroker (or $.Values.reviewer.enabled $.Values.v2.enabled) }}
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory-review-broker
@@ -288,6 +349,17 @@ spec:
       toPorts:
         - ports:
             - port: {{ $.Values.broker.adminPort | quote }}
+              protocol: TCP
+    {{- end }}
+    {{- if eq $role "review-apply" }}
+    - toFQDNs:
+        - matchName: api.github.com
+        {{- if and $rev.semgrepCheckName (gt (int64 $rev.semgrepAppId) 0) }}
+        - matchName: semgrep.dev
+        {{- end }}
+      toPorts:
+        - ports:
+            - port: "443"
               protocol: TCP
     {{- end }}
     {{- if and $spec.needsItsaplan $.Values.itsaplan.enabled }}

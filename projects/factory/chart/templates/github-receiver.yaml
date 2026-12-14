@@ -10,6 +10,19 @@ metadata:
   namespace: factory
 spec:
   itemPath: {{ printf "%s/%s" (dir .Values.imagePullSecret.itemPath) (required "configure the repository webhook item" $cfg.webhookItem) | quote }}
+{{- if .Values.v2.enabled }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: factory-github-receiver
+  namespace: factory
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+automountServiceAccountToken: false
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -24,6 +37,9 @@ spec:
     metadata:
       labels: {app.kubernetes.io/name: factory-github-receiver}
     spec:
+      {{- if .Values.v2.enabled }}
+      serviceAccountName: factory-github-receiver
+      {{- end }}
       automountServiceAccountToken: false
       topologySpreadConstraints:
         - maxSkew: 1
@@ -63,14 +79,54 @@ spec:
               {{- $ids = append $ids (int64 . | toString) }}
               {{- end }}
               value: {{ join "," $ids | quote }}
+            {{- if .Values.v2.enabled }}
+            - name: TEMPORAL_ADDRESS
+              value: {{ printf "temporal-server.%s.svc:%d" .Values.broker.namespace (int .Values.v2.temporal.port) | quote }}
+            - name: TEMPORAL_NAMESPACE
+              value: "factory"
+            - name: TEMPORAL_SERVER_NAME
+              value: {{ printf "temporal-server.%s.svc" .Values.broker.namespace | quote }}
+            - name: TEMPORAL_TLS_CERT
+              value: "/run/podidentity.podcert.ate.dev/credential-bundle.pem"
+            - name: TEMPORAL_TLS_CA
+              value: "/run/servicedns.podcert.ate.dev/trust-bundle.pem"
+            - name: TEMPORAL_REVIEW_TASK_QUEUE
+              value: "reviewer-runner"
+            {{- end }}
           volumeMounts:
             - {name: webhook, mountPath: /etc/factory-github-webhook, readOnly: true}
+            {{- if .Values.v2.enabled }}
+            - name: podidentity
+              mountPath: /run/podidentity.podcert.ate.dev
+              readOnly: true
+            - name: servicedns
+              mountPath: /run/servicedns.podcert.ate.dev
+              readOnly: true
+            {{- end }}
       volumes:
         - name: webhook
           secret:
             secretName: factory-github-webhook
             items:
               - {key: webhook-secret, path: webhook-secret}
+        {{- if .Values.v2.enabled }}
+        - name: podidentity
+          projected:
+            sources:
+              - podCertificate:
+                  signerName: podidentity.podcert.ate.dev/identity
+                  keyType: ECDSAP384
+                  credentialBundlePath: credential-bundle.pem
+        - name: servicedns
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: trust-bundle.pem
+        {{- end }}
 ---
 # The receiver is stateless and receipts are idempotent, so it scales out.
 # GitHub does not retry a failed delivery: two replicas survive a restart or
@@ -133,4 +189,14 @@ spec:
             k8s:io.kubernetes.pod.namespace: factory-db
             cnpg.io/cluster: factory-db
       toPorts: [{ports: [{port: "5432", protocol: TCP}]}]
+    {{- if .Values.v2.enabled }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.broker.namespace }}
+            app.kubernetes.io/name: temporal-server
+      toPorts:
+        - ports:
+            - port: {{ .Values.v2.temporal.port | quote }}
+              protocol: TCP
+    {{- end }}
 {{- end }}
