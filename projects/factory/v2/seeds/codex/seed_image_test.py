@@ -36,19 +36,55 @@ def _added(index: int) -> Path:
     return _blob(layout, _layers(layout)[len(base) + index])
 
 
-def test_seed_keeps_codex_harness_base_and_adds_five_layers() -> None:
+def _names(layer: Path) -> set[str]:
+    with tarfile.open(layer) as tar:
+        return {m.name.removeprefix("./") for m in tar.getmembers()}
+
+
+def test_seed_keeps_codex_harness_base_and_adds_eight_layers() -> None:
     base = _layers(Path(os.environ["BASE_LAYOUT"]))
     image = _layers(Path(os.environ["IMAGE_LAYOUT"]))
     assert image[: len(base)] == base
-    assert len(image) == len(base) + 5
+    # catalog, model, explorer, python, go, goproxy, seed_config, turn-agent.
+    assert len(image) == len(base) + 8
 
 
-def test_seed_config_layer_contains_static_toml_and_work_dirs() -> None:
-    with tarfile.open(_added(3)) as layer:
+def test_toolchain_layers_provide_python_go_and_goproxy() -> None:
+    python_names = _names(_added(3))
+    assert "opt/python/bin/python3" in python_names
+    with tarfile.open(_added(4)) as go_layer:
+        go_names = {m.name.removeprefix("./") for m in go_layer.getmembers()}
+        assert {"usr/local/go/bin/go", "usr/local/go/bin/gofmt"} <= go_names
+        version_member = next(
+            m
+            for m in go_layer.getmembers()
+            if m.name.removeprefix("./") == "usr/local/go/VERSION"
+        )
+        version = go_layer.extractfile(version_member).read().decode("utf-8")
+        assert version.startswith("go1.")
+    proxy_names = _names(_added(5))
+    assert any(
+        n.startswith("opt/go-proxy/") and n.endswith(".zip") for n in proxy_names
+    )
+    assert not any(n.endswith(".lock") for n in proxy_names)
+
+
+def test_seed_config_layer_contains_static_toml_work_dirs_and_path_symlinks() -> None:
+    with tarfile.open(_added(6)) as layer:
         members = {m.name.removeprefix("./"): m for m in layer.getmembers()}
         assert "etc/factory-v2/codex/config.toml" in members
         assert "workspace" in members and members["workspace"].isdir()
         assert "work" in members and members["work"].isdir()
+        expected_links = {
+            "usr/local/bin/go": "/usr/local/go/bin/go",
+            "usr/local/bin/gofmt": "/usr/local/go/bin/gofmt",
+            "usr/local/bin/python": "/opt/python/bin/python3",
+            "usr/local/bin/python3": "/opt/python/bin/python3",
+        }
+        for path, target in expected_links.items():
+            assert path in members, path
+            assert members[path].issym(), path
+            assert members[path].linkname == target, path
         raw = layer.extractfile(members["etc/factory-v2/codex/config.toml"]).read()
     cfg = tomllib.loads(raw.decode("utf-8"))
     assert cfg["model_catalog_json"] == "/etc/codex/models.json"
@@ -58,7 +94,7 @@ def test_seed_config_layer_contains_static_toml_and_work_dirs() -> None:
 
 
 def test_turn_agent_layer_contains_runnable_static_binary() -> None:
-    with tempfile.TemporaryDirectory() as tmp, tarfile.open(_added(4)) as layer:
+    with tempfile.TemporaryDirectory() as tmp, tarfile.open(_added(7)) as layer:
         member = next(
             m
             for m in layer.getmembers()
