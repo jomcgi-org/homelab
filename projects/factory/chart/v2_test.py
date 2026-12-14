@@ -747,7 +747,7 @@ def test_v2_github_receiver_temporal_bridge() -> None:
 
 
 def test_v2_review_apply_shadow_config_and_egress() -> None:
-    docs = _render("v2.enabled=true")
+    docs = _render("v2.enabled=true", "v2.review.modelChecks=false")
     cm = _one(docs, "ConfigMap", "review-apply-config")
     raw_cfg = cm["data"]["config.yaml"]
     assert _FORBIDDEN_CLUSTER_SUFFIX not in raw_cfg
