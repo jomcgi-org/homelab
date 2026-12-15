@@ -1,0 +1,378 @@
+package author
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
+)
+
+// BundleVerifyRequest describes a patch.bundle verification inside a fresh
+// hookless bare repository.
+type BundleVerifyRequest struct {
+	BaseBundle             []byte
+	BaseRepoDir            string
+	PatchBundle            []byte
+	Manifest               review.TurnManifest
+	ExpectedBaseSHA        string
+	ExpectedRef            string
+	ExpectedParentSHA      string
+	PrePushReviewedHeadSHA string
+	AllowForce             bool
+	AllowMergeCommits      bool
+	KeepBareRepo           bool
+}
+
+// VerifiedBundle holds the cryptographically verified Git identities extracted
+// from patch.bundle inside a fresh bare repository.
+type VerifiedBundle struct {
+	BareRepoDir      string
+	BaseSHA          string
+	HeadSHA          string
+	TreeSHA          string
+	BundleRef        string
+	ChangedFiles     []review.PullRequestFile
+	ChangedFilePaths []string
+	EmptyPatch       bool
+}
+
+// ClassifyTurnArtifactOutcome replaces HOME-1524-1 blind idle retries with
+// explicit manifest and bundle classification.
+func ClassifyTurnArtifactOutcome(manifest review.TurnManifest, hasPatchBundle bool) (string, string) {
+	if manifest.TimedOut {
+		return TurnOutcomeTimedOut, "author turn timed out"
+	}
+	if manifest.ExitCode != 0 {
+		return TurnOutcomeFailedManifest, fmt.Sprintf("author turn exited with status %d", manifest.ExitCode)
+	}
+	head := strings.TrimSpace(manifest.HeadSHA)
+	base := strings.TrimSpace(manifest.BaseSHA)
+	if !hasPatchBundle {
+		if head != "" && base != "" && head == base {
+			return TurnOutcomeEmptyPatch, "author turn produced no commits beyond base_sha"
+		}
+		return TurnOutcomeFailedManifest, "manifest missing patch.bundle artifact"
+	}
+	if head == "" {
+		return TurnOutcomeFailedManifest, "manifest missing head_sha"
+	}
+	if base != "" && head == base {
+		return TurnOutcomeEmptyPatch, "author turn head_sha equals base_sha"
+	}
+	return TurnOutcomeChanges, ""
+}
+
+// VerifyBundle unpacks patch.bundle inside a fresh bare repository with hooks
+// disabled (core.hooksPath=/dev/null), runs `git bundle verify`, confirms
+// ancestry from pinned base_sha, confirms exact commit and tree SHAs match
+// manifest.json, rejects unexpected refs, rejects non-fast-forward updates
+// unless AllowForce is set, and rejects any rebase after pre-push review.
+func VerifyBundle(ctx context.Context, req BundleVerifyRequest) (*VerifiedBundle, error) {
+	baseSHA := strings.ToLower(strings.TrimSpace(req.ExpectedBaseSHA))
+	if !isFullGitSHA(baseSHA) {
+		return nil, fmt.Errorf("bundle verify: invalid expected base_sha %q", req.ExpectedBaseSHA)
+	}
+	expectedRef := strings.TrimSpace(req.ExpectedRef)
+	if expectedRef == "" {
+		return nil, errors.New("bundle verify: expected_ref is required")
+	}
+	if !isAllowedBundleTargetRef(expectedRef) {
+		return nil, fmt.Errorf("bundle verify: disallowed expected ref %q", expectedRef)
+	}
+	if len(req.PatchBundle) == 0 {
+		return nil, errors.New("bundle verify: empty patch.bundle")
+	}
+	if req.Manifest.TimedOut {
+		return nil, errors.New("bundle verify: manifest reports timed_out turn")
+	}
+	if req.Manifest.ExitCode != 0 {
+		return nil, fmt.Errorf("bundle verify: manifest reports non-zero exit_code %d", req.Manifest.ExitCode)
+	}
+	manifestHead := strings.ToLower(strings.TrimSpace(req.Manifest.HeadSHA))
+	if !isFullGitSHA(manifestHead) {
+		return nil, fmt.Errorf("bundle verify: invalid manifest head_sha %q", req.Manifest.HeadSHA)
+	}
+	manifestTree := strings.ToLower(strings.TrimSpace(req.Manifest.TreeSHA))
+	if !isFullGitSHA(manifestTree) {
+		return nil, fmt.Errorf("bundle verify: invalid manifest tree_sha %q", req.Manifest.TreeSHA)
+	}
+	if mb := strings.ToLower(strings.TrimSpace(req.Manifest.BaseSHA)); mb != "" && mb != baseSHA {
+		return nil, fmt.Errorf("bundle verify: manifest base_sha %s does not match pinned %s", mb, baseSHA)
+	}
+	if reviewed := strings.ToLower(strings.TrimSpace(req.PrePushReviewedHeadSHA)); reviewed != "" && reviewed != manifestHead {
+		return nil, fmt.Errorf("%w: reviewed %s vs candidate %s", ErrRebaseAfterPrePushReview, reviewed, manifestHead)
+	}
+
+	workDir, err := os.MkdirTemp("", "factory-author-verify-*")
+	if err != nil {
+		return nil, fmt.Errorf("bundle verify: create temp dir: %w", err)
+	}
+	keepDir := false
+	defer func() {
+		if !keepDir {
+			_ = os.RemoveAll(workDir)
+		}
+	}()
+
+	bareDir := filepath.Join(workDir, "repo.git")
+	if _, err := runGit(ctx, workDir, "init", "--bare", "-q", bareDir); err != nil {
+		return nil, fmt.Errorf("bundle verify: git init --bare: %w", err)
+	}
+	// Explicitly lock hooksPath to /dev/null on the bare repo config as well as CLI flags.
+	if _, err := runGit(ctx, bareDir, "config", "core.hooksPath", "/dev/null"); err != nil {
+		return nil, fmt.Errorf("bundle verify: disable hooks: %w", err)
+	}
+
+	// Seed the bare repo with base objects from either BaseBundle or BaseRepoDir.
+	switch {
+	case len(req.BaseBundle) > 0:
+		basePath := filepath.Join(workDir, "base.bundle")
+		if err := os.WriteFile(basePath, req.BaseBundle, 0o600); err != nil {
+			return nil, fmt.Errorf("bundle verify: write base.bundle: %w", err)
+		}
+		if _, err := runGit(ctx, bareDir, "bundle", "verify", basePath); err != nil {
+			return nil, fmt.Errorf("bundle verify: base bundle verify failed: %w", err)
+		}
+		if _, err := runGit(ctx, bareDir, "fetch", "--no-tags", basePath, "refs/*:refs/factory-base/*"); err != nil {
+			// Fallback: fetch HEAD if base bundle contains only HEAD.
+			if _, headErr := runGit(ctx, bareDir, "fetch", "--no-tags", basePath, "HEAD:refs/factory-base/HEAD"); headErr != nil {
+				return nil, fmt.Errorf("bundle verify: fetch base.bundle: %w", err)
+			}
+		}
+	case strings.TrimSpace(req.BaseRepoDir) != "":
+		if _, err := runGit(ctx, bareDir, "fetch", "--no-tags", req.BaseRepoDir, "refs/heads/*:refs/factory-base/heads/*"); err != nil {
+			return nil, fmt.Errorf("bundle verify: fetch base repo: %w", err)
+		}
+	default:
+		return nil, errors.New("bundle verify: base bundle or base repo dir is required")
+	}
+
+	if _, err := runGit(ctx, bareDir, "cat-file", "-e", baseSHA+"^{commit}"); err != nil {
+		return nil, fmt.Errorf("bundle verify: pinned base_sha %s missing from base repository", baseSHA)
+	}
+
+	patchPath := filepath.Join(workDir, "patch.bundle")
+	if err := os.WriteFile(patchPath, req.PatchBundle, 0o600); err != nil {
+		return nil, fmt.Errorf("bundle verify: write patch.bundle: %w", err)
+	}
+
+	// 1. Verify bundle prerequisites and pack integrity with hooks disabled.
+	if _, err := runGit(ctx, bareDir, "bundle", "verify", patchPath); err != nil {
+		return nil, fmt.Errorf("bundle verify: git bundle verify failed: %w", err)
+	}
+
+	// 2. Inspect advertised refs and reject unexpected or multiple refs.
+	headsOut, err := runGit(ctx, bareDir, "bundle", "list-heads", patchPath)
+	if err != nil {
+		return nil, fmt.Errorf("bundle verify: git bundle list-heads failed: %w", err)
+	}
+	bundleRef, bundleHeadSHA, err := parseSingleBundleHead(headsOut, expectedRef)
+	if err != nil {
+		return nil, err
+	}
+	if bundleHeadSHA != manifestHead {
+		return nil, fmt.Errorf("bundle verify: bundle head_sha %s does not match manifest %s", bundleHeadSHA, manifestHead)
+	}
+
+	// 3. Unbundle strictly into a quarantined local ref inside the bare repo.
+	const verifiedRef = "refs/factory-verified/head"
+	if _, err := runGit(ctx, bareDir, "fetch", "--no-tags", patchPath, bundleRef+":"+verifiedRef); err != nil {
+		return nil, fmt.Errorf("bundle verify: fetch patch.bundle ref %s: %w", bundleRef, err)
+	}
+
+	actualHead, err := runGit(ctx, bareDir, "rev-parse", "--verify", verifiedRef+"^{commit}")
+	if err != nil {
+		return nil, fmt.Errorf("bundle verify: rev-parse head commit: %w", err)
+	}
+	actualHead = strings.ToLower(strings.TrimSpace(actualHead))
+	if actualHead != manifestHead {
+		return nil, fmt.Errorf("bundle verify: unbundled head_sha %s != manifest %s", actualHead, manifestHead)
+	}
+
+	actualTree, err := runGit(ctx, bareDir, "rev-parse", "--verify", verifiedRef+"^{tree}")
+	if err != nil {
+		return nil, fmt.Errorf("bundle verify: rev-parse head tree: %w", err)
+	}
+	actualTree = strings.ToLower(strings.TrimSpace(actualTree))
+	if actualTree != manifestTree {
+		return nil, fmt.Errorf("bundle verify: unbundled tree_sha %s != manifest %s", actualTree, manifestTree)
+	}
+
+	// 4. Confirm ancestry from pinned base_sha.
+	if _, err := runGit(ctx, bareDir, "merge-base", "--is-ancestor", baseSHA, actualHead); err != nil {
+		return nil, fmt.Errorf("bundle verify: head %s is not a descendant of pinned base_sha %s", actualHead, baseSHA)
+	}
+
+	// 5. Reject non-fast-forward updates against ExpectedParentSHA when AllowForce is false.
+	if parent := strings.ToLower(strings.TrimSpace(req.ExpectedParentSHA)); parent != "" {
+		if !isFullGitSHA(parent) {
+			return nil, fmt.Errorf("bundle verify: invalid expected_parent_sha %q", req.ExpectedParentSHA)
+		}
+		if !req.AllowForce {
+			if _, err := runGit(ctx, bareDir, "merge-base", "--is-ancestor", parent, actualHead); err != nil {
+				return nil, fmt.Errorf("bundle verify: non-fast-forward update from %s to %s rejected", parent, actualHead)
+			}
+		}
+	}
+
+	// 6. Reject merge commits unless explicitly allowed (homelab merges by rebase).
+	if !req.AllowMergeCommits {
+		mergeCount, err := runGit(ctx, bareDir, "rev-list", "--merges", "--count", baseSHA+".."+actualHead)
+		if err != nil {
+			return nil, fmt.Errorf("bundle verify: count merge commits: %w", err)
+		}
+		if strings.TrimSpace(mergeCount) != "0" {
+			return nil, fmt.Errorf("bundle verify: candidate contains %s merge commit(s); rebase-only branch required", strings.TrimSpace(mergeCount))
+		}
+	}
+
+	// 7. Re-check pre-push reviewed head against verified commit SHA.
+	if reviewed := strings.ToLower(strings.TrimSpace(req.PrePushReviewedHeadSHA)); reviewed != "" && reviewed != actualHead {
+		return nil, fmt.Errorf("%w: reviewed %s vs unbundled %s", ErrRebaseAfterPrePushReview, reviewed, actualHead)
+	}
+
+	// 8. Compute changed files and detect empty patch cleanly.
+	baseTree, err := runGit(ctx, bareDir, "rev-parse", "--verify", baseSHA+"^{tree}")
+	if err != nil {
+		return nil, fmt.Errorf("bundle verify: rev-parse base tree: %w", err)
+	}
+	emptyPatch := actualHead == baseSHA || strings.EqualFold(strings.TrimSpace(baseTree), actualTree)
+
+	changedFiles, changedPaths, err := changedFilesBetween(ctx, bareDir, baseSHA, actualHead)
+	if err != nil {
+		return nil, fmt.Errorf("bundle verify: list changed files: %w", err)
+	}
+
+	res := &VerifiedBundle{
+		BaseSHA:          baseSHA,
+		HeadSHA:          actualHead,
+		TreeSHA:          actualTree,
+		BundleRef:        bundleRef,
+		ChangedFiles:     changedFiles,
+		ChangedFilePaths: changedPaths,
+		EmptyPatch:       emptyPatch,
+	}
+	if req.KeepBareRepo {
+		keepDir = true
+		res.BareRepoDir = bareDir
+	}
+	return res, nil
+}
+
+func parseSingleBundleHead(raw, expectedRef string) (string, string, error) {
+	var heads [][2]string
+	for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			return "", "", fmt.Errorf("bundle verify: malformed bundle head line %q", line)
+		}
+		heads = append(heads, [2]string{strings.ToLower(fields[0]), fields[1]})
+	}
+	if len(heads) != 1 {
+		return "", "", fmt.Errorf("bundle verify: expected exactly 1 ref in patch.bundle, got %d", len(heads))
+	}
+	sha, ref := heads[0][0], heads[0][1]
+	if !isFullGitSHA(sha) {
+		return "", "", fmt.Errorf("bundle verify: invalid commit sha %q in bundle", sha)
+	}
+	if ref != expectedRef && ref != "HEAD" {
+		return "", "", fmt.Errorf("bundle verify: unexpected ref %q in patch.bundle (expected %q or HEAD)", ref, expectedRef)
+	}
+	return ref, sha, nil
+}
+
+func isAllowedBundleTargetRef(ref string) bool {
+	if !strings.HasPrefix(ref, "refs/heads/") {
+		return false
+	}
+	branch := strings.TrimPrefix(ref, "refs/heads/")
+	if branch == "" || branch == "main" || branch == "master" {
+		return false
+	}
+	if strings.Contains(branch, "..") || strings.ContainsAny(branch, " \t\r\n~^:?*[\\") {
+		return false
+	}
+	return true
+}
+
+func isFullGitSHA(s string) bool {
+	if len(s) != 40 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func changedFilesBetween(ctx context.Context, bareDir, baseSHA, headSHA string) ([]review.PullRequestFile, []string, error) {
+	out, err := runGit(ctx, bareDir, "diff-tree", "--no-commit-id", "-r", "--name-status", "-M", baseSHA, headSHA)
+	if err != nil {
+		return nil, nil, err
+	}
+	var files []review.PullRequestFile
+	var paths []string
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		parts := strings.Split(line, "\t")
+		if len(parts) < 2 {
+			continue
+		}
+		code := parts[0]
+		switch {
+		case strings.HasPrefix(code, "R") && len(parts) >= 3:
+			files = append(files, review.PullRequestFile{
+				Path:         parts[2],
+				PreviousPath: parts[1],
+				Status:       "renamed",
+			})
+			paths = append(paths, parts[2])
+		case code == "A":
+			files = append(files, review.PullRequestFile{Path: parts[1], Status: "added"})
+			paths = append(paths, parts[1])
+		case code == "D":
+			files = append(files, review.PullRequestFile{Path: parts[1], Status: "removed"})
+		default:
+			files = append(files, review.PullRequestFile{Path: parts[1], Status: "modified"})
+			paths = append(paths, parts[1])
+		}
+	}
+	return files, paths, nil
+}
+
+func runGit(ctx context.Context, dir string, args ...string) (string, error) {
+	fullArgs := append([]string{"--no-replace-objects", "-c", "core.hooksPath=/dev/null"}, args...)
+	cmd := exec.CommandContext(ctx, "git", fullArgs...)
+	cmd.Dir = dir
+	cmd.Env = []string{
+		"PATH=/usr/bin:/bin",
+		"HOME=/nonexistent",
+		"LANG=C",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_NO_REPLACE_OBJECTS=1",
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+	}
+	return stdout.String(), nil
+}

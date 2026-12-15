@@ -820,31 +820,6 @@ func TestContinueAsNewDrainsBufferedSignals(t *testing.T) {
 	}
 }
 
-func TestWorkItemWorkflow(t *testing.T) {
-	var s testsuite.WorkflowTestSuite
-	env := s.NewTestWorkflowEnvironment()
-	env.SetWorkerOptions(worker.Options{
-		Interceptors: []interceptor.WorkerInterceptor{payloadguard.NewInterceptor(nil)},
-	})
-	env.RegisterWorkflow(workflows.WorkItemWorkflow)
-
-	env.ExecuteWorkflow(workflows.WorkItemWorkflow, workflows.WorkItemInput{
-		Binding:  "homelab",
-		Project:  "HOME",
-		IssueKey: "HOME-2000",
-	})
-	if err := env.GetWorkflowError(); err != nil {
-		t.Fatalf("WorkItemWorkflow: %v", err)
-	}
-	var out workflows.WorkItemResult
-	if err := env.GetWorkflowResult(&out); err != nil {
-		t.Fatalf("GetWorkflowResult: %v", err)
-	}
-	if out.TurnSequence != 1 || out.Status != "completed" {
-		t.Fatalf("unexpected WorkItemResult: %+v", out)
-	}
-}
-
 func TestScheduledPassWorkflow(t *testing.T) {
 	var s testsuite.WorkflowTestSuite
 	env := s.NewTestWorkflowEnvironment()

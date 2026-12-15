@@ -7,6 +7,7 @@ go_library(
         "metrics.go",
         "review.go",
         "server.go",
+        "work_item.go",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/v2/artifacts/server",
     visibility = ["//projects/factory/v2/artifacts:__subpackages__"],
@@ -27,6 +28,7 @@ go_test(
         "review_test.go",
         "server_test.go",
         "turn_contract_test.go",
+        "work_item_test.go",
     ],
     data = [
         "//projects/factory/v2/turn-agent",

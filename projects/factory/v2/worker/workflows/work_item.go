@@ -1,0 +1,1419 @@
+package workflows
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/workflow"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
+)
+
+const (
+	// AuthorApplyTaskQueue is the dedicated privileged task queue for author-apply.
+	AuthorApplyTaskQueue = "author-apply"
+
+	// ReviewerRunnerTaskQueue is the dedicated task queue for pre-push review turns.
+	ReviewerRunnerTaskQueue = "reviewer-runner"
+
+	// SignalWorkItemDeliveryEvent wakes WorkItemWorkflow on GitHub PR/CI/merge-queue events.
+	SignalWorkItemDeliveryEvent = "work-item-delivery-event"
+
+	// UpdateWorkItemDecide accepts an authenticated operator decision (/decide).
+	UpdateWorkItemDecide = "work-item-decide"
+
+	defaultWorkItemMaxTurnDuration  = 30 * time.Minute
+	defaultWorkItemPrePushDuration  = 15 * time.Minute
+	defaultWorkItemDeliveryPollWait = 30 * time.Second
+	defaultWorkItemBlockerPollWait  = 60 * time.Second
+	defaultWorkItemMaxReviewRounds  = 3
+)
+
+// WorkItemStopSignal requests a monotonic operator stop on a work item.
+type WorkItemStopSignal struct {
+	StopGeneration int    `json:"stop_generation"`
+	RequestedBy    string `json:"requested_by"`
+	Reason         string `json:"reason"`
+}
+
+// WorkItemDeliverySignal wakes a waiting WorkItemWorkflow on delivery events
+// (PR checks, review verdicts, merge-queue removal, merge, or blocker unblocked).
+type WorkItemDeliverySignal struct {
+	EventKind string `json:"event_kind"`
+	HeadSHA   string `json:"head_sha,omitempty"`
+	PRNumber  int    `json:"pr_number,omitempty"`
+	Summary   string `json:"summary,omitempty"`
+}
+
+// WorkItemSteerUpdate carries an authenticated compact operator steer request (/steer).
+type WorkItemSteerUpdate struct {
+	Operator         string `json:"operator"`
+	ExpectedHeadSHA  string `json:"expected_head_sha"`
+	ExpectedRevision int    `json:"expected_revision"`
+	IdempotencyKey   string `json:"idempotency_key"`
+	Action           string `json:"action"`
+	Instructions     string `json:"instructions,omitempty"`
+}
+
+// WorkItemSteerAck acknowledges an accepted operator /steer update.
+type WorkItemSteerAck struct {
+	Accepted       bool   `json:"accepted"`
+	IdempotencyKey string `json:"idempotency_key"`
+	Revision       int    `json:"revision"`
+	Replayed       bool   `json:"replayed,omitempty"`
+}
+
+// WorkItemDecideUpdate carries an authenticated compact operator decision (/decide).
+type WorkItemDecideUpdate struct {
+	Operator         string `json:"operator"`
+	ExpectedHeadSHA  string `json:"expected_head_sha"`
+	ExpectedRevision int    `json:"expected_revision"`
+	IdempotencyKey   string `json:"idempotency_key"`
+	ProposalKey      string `json:"proposal_key,omitempty"`
+	Decision         string `json:"decision"`
+	Choice           string `json:"choice,omitempty"`
+	Comment          string `json:"comment,omitempty"`
+}
+
+// WorkItemDecideAck acknowledges an accepted operator /decide update.
+type WorkItemDecideAck struct {
+	Accepted       bool   `json:"accepted"`
+	IdempotencyKey string `json:"idempotency_key"`
+	Decision       string `json:"decision"`
+	Choice         string `json:"choice,omitempty"`
+	Revision       int    `json:"revision"`
+	Replayed       bool   `json:"replayed,omitempty"`
+}
+
+// WorkItemInput is the compact state carried across WorkItemWorkflow runs
+// (including ContinueAsNew boundaries). All fields avoid payloadguard forbidden keys.
+type WorkItemInput struct {
+	Binding               string                   `json:"binding"`
+	Project               string                   `json:"project"`
+	IssueKey              string                   `json:"issue_key"`
+	IssueID               int64                    `json:"issue_id,omitempty"`
+	Repository            string                   `json:"repository,omitempty"`
+	BaseRef               string                   `json:"base_ref,omitempty"`
+	BaseSHA               string                   `json:"base_sha,omitempty"`
+	Branch                string                   `json:"branch,omitempty"`
+	ExpectedTitle         string                   `json:"expected_title,omitempty"`
+	AuthorApp             string                   `json:"author_app,omitempty"`
+	AuthorAtespace        string                   `json:"author_atespace,omitempty"`
+	AuthorTemplate        string                   `json:"author_template,omitempty"`
+	AuthorPool            string                   `json:"author_pool,omitempty"`
+	AuthorModel           string                   `json:"author_model,omitempty"`
+	AuthorCLI             string                   `json:"author_cli,omitempty"`
+	ReviewerAtespace      string                   `json:"reviewer_atespace,omitempty"`
+	ReviewerTemplate      string                   `json:"reviewer_template,omitempty"`
+	ReviewerPool          string                   `json:"reviewer_pool,omitempty"`
+	ReviewerModel         string                   `json:"reviewer_model,omitempty"`
+	ReviewerCLI           string                   `json:"reviewer_cli,omitempty"`
+	ReviewerTaskQueue     string                   `json:"reviewer_task_queue,omitempty"`
+	PrePushPriorityTier   int                      `json:"pre_push_priority_tier,omitempty"`
+	PrePushStarveSeconds  int                      `json:"pre_push_starve_seconds,omitempty"`
+	PrePushMaxConcurrency int                      `json:"pre_push_max_concurrency,omitempty"`
+	SkipPrePushReview     bool                     `json:"skip_pre_push_review,omitempty"`
+	AllowedOperators      []string                 `json:"allowed_operators,omitempty"`
+	Blockers              []author.BlockerInfo     `json:"blockers,omitempty"`
+	OpenPulls             []author.OpenPullSummary `json:"open_pulls,omitempty"`
+	StopGeneration        int                      `json:"stop_generation"`
+	Revision              int                      `json:"revision,omitempty"`
+	TurnSequence          int                      `json:"turn_sequence"`
+	CurrentHeadSHA        string                   `json:"current_head_sha,omitempty"`
+	CurrentTreeSHA        string                   `json:"current_tree_sha,omitempty"`
+	LastAuthorTurnID      string                   `json:"last_author_turn_id,omitempty"`
+	LastSessionTurnID     string                   `json:"last_session_turn_id,omitempty"`
+	LastSessionBlobKey    string                   `json:"last_session_blob_key,omitempty"`
+	PRNumber              int                      `json:"pr_number,omitempty"`
+	PRNodeID              string                   `json:"pr_node_id,omitempty"`
+	RequeueCount          int                      `json:"requeue_count,omitempty"`
+	ReviewCap             author.ReviewCapState    `json:"review_cap,omitempty"`
+	LastSteerKey          string                   `json:"last_steer_key,omitempty"`
+	PendingSteerNotes     string                   `json:"pending_steer_notes,omitempty"`
+	LastDecideKey         string                   `json:"last_decide_key,omitempty"`
+	LastDecision          string                   `json:"last_decision,omitempty"`
+	FeedbackSummary       string                   `json:"feedback_summary,omitempty"`
+	RebaseRequired        bool                     `json:"rebase_required,omitempty"`
+	MaxTurnSeconds        int                      `json:"max_turn_seconds,omitempty"`
+	DeliveryPollSeconds   int                      `json:"delivery_poll_seconds,omitempty"`
+	BlockerPollSeconds    int                      `json:"blocker_poll_seconds,omitempty"`
+	ForceContinueAsNew    bool                     `json:"force_continue_as_new,omitempty"`
+}
+
+// WorkItemResult is the compact terminal receipt of WorkItemWorkflow.
+type WorkItemResult struct {
+	IssueKey         string `json:"issue_key"`
+	StopGeneration   int    `json:"stop_generation"`
+	Revision         int    `json:"revision,omitempty"`
+	TurnSequence     int    `json:"turn_sequence"`
+	PrePushRounds    int    `json:"pre_push_rounds,omitempty"`
+	PRNumber         int    `json:"pr_number,omitempty"`
+	HeadSHA          string `json:"head_sha,omitempty"`
+	RequeueCount     int    `json:"requeue_count,omitempty"`
+	Status           string `json:"status"`
+	Reason           string `json:"reason,omitempty"`
+	CompensatedCount int    `json:"compensated_count,omitempty"`
+}
+
+// WorkItemWorkflow orchestrates implementation turns on author-runner, bounded
+// hot pre-push review (max 3 rounds via shared AcquireReviewSlot +
+// candidate_review_v1), verified patch.bundle publication via author-apply,
+// delivery + HOME-1513-1 merge-queue recovery, HOME-1741-1 blocker admission,
+// operator /decide and /steer updates, monotonic stop_generation + HOME-138-1
+// compensation, and ContinueAsNew at 2,000 events / 15 MiB.
+func WorkItemWorkflow(ctx workflow.Context, in WorkItemInput) (WorkItemResult, error) {
+	return runWorkItemV2(ctx, in)
+}
+
+type authorTurnOutcome struct {
+	commit activities.AwaitTurnCommitResult
+	err    error
+}
+
+func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, error) {
+	state := in
+	if state.Repository == "" {
+		state.Repository = "jomcgi-org/homelab"
+	}
+	if state.BaseRef == "" {
+		state.BaseRef = "main"
+	}
+	if state.Branch == "" {
+		state.Branch = "factory/" + strings.ToLower(strings.TrimSpace(state.IssueKey))
+	}
+	if state.AuthorApp == "" {
+		state.AuthorApp = "jomcgi-factory[bot]"
+	}
+	if state.ReviewCap.MaxReviewRounds <= 0 {
+		state.ReviewCap.MaxReviewRounds = defaultWorkItemMaxReviewRounds
+	}
+
+	workItemKey := WorkItemWorkflowID(state.Binding, state.Project, state.IssueKey)
+	if info := workflow.GetInfo(ctx); info != nil && info.WorkflowExecution.ID != "" {
+		workItemKey = info.WorkflowExecution.ID
+	}
+
+	activeUpdates := 0
+	stopped := false
+	stopRequestedBy := ""
+	stopReason := ""
+	deliveryDirty := false
+
+	var runnerActs *activities.RunnerActivities
+	var authorActs *author.AuthorApplyActivities
+
+	applyAO := workflow.ActivityOptions{
+		TaskQueue:           AuthorApplyTaskQueue,
+		StartToCloseTimeout: 3 * time.Minute,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval:    2 * time.Second,
+			BackoffCoefficient: 2.0,
+			MaximumInterval:    30 * time.Second,
+			MaximumAttempts:    3,
+		},
+	}
+
+	// Register operator /steer UpdateWorkflow handler with pre-history validation.
+	if err := workflow.SetUpdateHandlerWithOptions(
+		ctx,
+		UpdateWorkItemSteer,
+		func(_ workflow.Context, req WorkItemSteerUpdate) (WorkItemSteerAck, error) {
+			activeUpdates++
+			defer func() { activeUpdates-- }()
+			if req.IdempotencyKey == state.LastSteerKey {
+				return WorkItemSteerAck{
+					Accepted:       true,
+					IdempotencyKey: req.IdempotencyKey,
+					Revision:       state.Revision,
+					Replayed:       true,
+				}, nil
+			}
+			state.Revision++
+			state.LastSteerKey = req.IdempotencyKey
+			state.PendingSteerNotes = strings.TrimSpace(req.Instructions)
+			if strings.EqualFold(strings.TrimSpace(req.Action), "stop") {
+				stopped = true
+				stopRequestedBy = req.Operator
+				stopReason = firstNonEmpty(req.Instructions, "operator steer stop")
+			}
+			return WorkItemSteerAck{
+				Accepted:       true,
+				IdempotencyKey: req.IdempotencyKey,
+				Revision:       state.Revision,
+			}, nil
+		},
+		workflow.UpdateHandlerOptions{
+			Validator: func(_ workflow.Context, req WorkItemSteerUpdate) error {
+				if req.IdempotencyKey != "" && req.IdempotencyKey == state.LastSteerKey {
+					return author.ValidateOperatorUpdate(author.OperatorUpdateValidationInput{
+						Operator:         req.Operator,
+						AllowedOperators: state.AllowedOperators,
+						ExpectedHeadSHA:  req.ExpectedHeadSHA,
+						CurrentHeadSHA:   state.CurrentHeadSHA,
+						ExpectedRevision: state.Revision,
+						CurrentRevision:  state.Revision,
+						IdempotencyKey:   req.IdempotencyKey,
+					})
+				}
+				return author.ValidateOperatorUpdate(author.OperatorUpdateValidationInput{
+					Operator:         req.Operator,
+					AllowedOperators: state.AllowedOperators,
+					ExpectedHeadSHA:  req.ExpectedHeadSHA,
+					CurrentHeadSHA:   state.CurrentHeadSHA,
+					ExpectedRevision: req.ExpectedRevision,
+					CurrentRevision:  state.Revision,
+					IdempotencyKey:   req.IdempotencyKey,
+				})
+			},
+		},
+	); err != nil {
+		return WorkItemResult{}, err
+	}
+
+	// Register operator /decide UpdateWorkflow handler with pre-history validation
+	// and keyed POST .../decide tracker dispatch (replacing Markdown scraping).
+	if err := workflow.SetUpdateHandlerWithOptions(
+		ctx,
+		UpdateWorkItemDecide,
+		func(uCtx workflow.Context, req WorkItemDecideUpdate) (WorkItemDecideAck, error) {
+			activeUpdates++
+			defer func() { activeUpdates-- }()
+			if req.IdempotencyKey == state.LastDecideKey {
+				return WorkItemDecideAck{
+					Accepted:       true,
+					IdempotencyKey: req.IdempotencyKey,
+					Decision:       state.LastDecision,
+					Choice:         req.Choice,
+					Revision:       state.Revision,
+					Replayed:       true,
+				}, nil
+			}
+			if strings.TrimSpace(req.ProposalKey) != "" {
+				actCtx := workflow.WithActivityOptions(uCtx, applyAO)
+				var receipt author.RecordTrackerReceiptResult
+				if err := workflow.ExecuteActivity(actCtx, authorActs.RecordTrackerReceipt, author.RecordTrackerReceiptInput{
+					Kind:           "decide",
+					ProjectKey:     state.Project,
+					LogicalKey:     req.ProposalKey,
+					Decision:       req.Decision,
+					Choice:         req.Choice,
+					Body:           req.Comment,
+					IdempotencyKey: req.IdempotencyKey,
+				}).Get(uCtx, &receipt); err != nil {
+					return WorkItemDecideAck{}, err
+				}
+			}
+			state.Revision++
+			state.LastDecideKey = req.IdempotencyKey
+			state.LastDecision = req.Decision
+			if strings.EqualFold(strings.TrimSpace(req.Decision), "stop") || strings.EqualFold(strings.TrimSpace(req.Decision), "cancel") {
+				stopped = true
+				stopRequestedBy = req.Operator
+				stopReason = firstNonEmpty(req.Comment, "operator decision: "+req.Decision)
+			}
+			return WorkItemDecideAck{
+				Accepted:       true,
+				IdempotencyKey: req.IdempotencyKey,
+				Decision:       req.Decision,
+				Choice:         req.Choice,
+				Revision:       state.Revision,
+			}, nil
+		},
+		workflow.UpdateHandlerOptions{
+			Validator: func(_ workflow.Context, req WorkItemDecideUpdate) error {
+				if req.IdempotencyKey != "" && req.IdempotencyKey == state.LastDecideKey {
+					return author.ValidateOperatorUpdate(author.OperatorUpdateValidationInput{
+						Operator:         req.Operator,
+						AllowedOperators: state.AllowedOperators,
+						ExpectedHeadSHA:  req.ExpectedHeadSHA,
+						CurrentHeadSHA:   state.CurrentHeadSHA,
+						ExpectedRevision: state.Revision,
+						CurrentRevision:  state.Revision,
+						IdempotencyKey:   req.IdempotencyKey,
+						RequireDecision:  true,
+						Decision:         req.Decision,
+					})
+				}
+				return author.ValidateOperatorUpdate(author.OperatorUpdateValidationInput{
+					Operator:         req.Operator,
+					AllowedOperators: state.AllowedOperators,
+					ExpectedHeadSHA:  req.ExpectedHeadSHA,
+					CurrentHeadSHA:   state.CurrentHeadSHA,
+					ExpectedRevision: req.ExpectedRevision,
+					CurrentRevision:  state.Revision,
+					IdempotencyKey:   req.IdempotencyKey,
+					RequireDecision:  true,
+					Decision:         req.Decision,
+				})
+			},
+		},
+	); err != nil {
+		return WorkItemResult{}, err
+	}
+
+	stopCh := workflow.GetSignalChannel(ctx, SignalWorkItemStop)
+	deliveryCh := workflow.GetSignalChannel(ctx, SignalWorkItemDeliveryEvent)
+
+	drainStops := func() bool {
+		var sig WorkItemStopSignal
+		if !stopCh.ReceiveAsync(&sig) {
+			return false
+		}
+		if sig.StopGeneration > state.StopGeneration {
+			state.StopGeneration = sig.StopGeneration
+		}
+		if sig.RequestedBy != "" {
+			stopRequestedBy = sig.RequestedBy
+		}
+		if sig.Reason != "" {
+			stopReason = sig.Reason
+		}
+		stopped = true
+		return true
+	}
+
+	drainDelivery := func() bool {
+		var sig WorkItemDeliverySignal
+		if !deliveryCh.ReceiveAsync(&sig) {
+			return false
+		}
+		if sig.PRNumber > 0 && state.PRNumber == 0 {
+			state.PRNumber = sig.PRNumber
+		}
+		deliveryDirty = true
+		return true
+	}
+
+	handleStop := func() (WorkItemResult, error) {
+		if err := DrainHandlersAndSignals(ctx, &activeUpdates, drainStops, drainDelivery); err != nil {
+			return WorkItemResult{}, err
+		}
+		applyCtx := workflow.WithActivityOptions(ctx, applyAO)
+		var genRec author.RecordStopGenerationResult
+		if err := workflow.ExecuteActivity(applyCtx, authorActs.RecordStopGeneration, author.RecordStopGenerationInput{
+			WorkItemKey: workItemKey,
+			RequestedBy: stopRequestedBy,
+			Reason:      stopReason,
+		}).Get(ctx, &genRec); err != nil {
+			return WorkItemResult{}, err
+		}
+		if int(genRec.StopGeneration) > state.StopGeneration {
+			state.StopGeneration = int(genRec.StopGeneration)
+		}
+
+		var comp author.StopCompensationResult
+		if err := workflow.ExecuteActivity(applyCtx, authorActs.CompensateStop, author.StopCompensationInput{
+			WorkItemKey:    workItemKey,
+			IssueID:        state.IssueID,
+			IssueKey:       state.IssueKey,
+			Repository:     state.Repository,
+			Branch:         state.Branch,
+			PRNumber:       state.PRNumber,
+			PRNodeID:       state.PRNodeID,
+			StopGeneration: int64(state.StopGeneration),
+			RequestedBy:    stopRequestedBy,
+			Reason:         stopReason,
+		}).Get(ctx, &comp); err != nil {
+			return WorkItemResult{}, err
+		}
+		return WorkItemResult{
+			IssueKey:         state.IssueKey,
+			StopGeneration:   state.StopGeneration,
+			Revision:         state.Revision,
+			TurnSequence:     state.TurnSequence,
+			PRNumber:         state.PRNumber,
+			HeadSHA:          state.CurrentHeadSHA,
+			RequeueCount:     state.RequeueCount,
+			Status:           "stopped",
+			Reason:           comp.Summary,
+			CompensatedCount: comp.CompensatedCount,
+		}, nil
+	}
+
+	checkContinueAsNew := func() (bool, error) {
+		if !ShouldContinueAsNew(ctx) && !state.ForceContinueAsNew {
+			return false, nil
+		}
+		if err := DrainHandlersAndSignals(ctx, &activeUpdates, drainStops, drainDelivery); err != nil {
+			return false, err
+		}
+		if stopped {
+			return false, nil
+		}
+		state.ForceContinueAsNew = false
+		return true, workflow.NewContinueAsNewError(ctx, WorkItemWorkflow, state)
+	}
+
+	// 1. Drain initial signals and check immediate stop.
+	for drainStops() {
+	}
+	if stopped {
+		return handleStop()
+	}
+
+	// 2. HOME-1741-1 blocker admission gate (never mutates blockers).
+	for {
+		applyCtx := workflow.WithActivityOptions(ctx, applyAO)
+		var adm author.BlockerAdmissionDecision
+		if err := workflow.ExecuteActivity(applyCtx, authorActs.CheckBlockerAdmission, author.CheckBlockerAdmissionInput{
+			WorkItemKey: workItemKey,
+			IssueID:     state.IssueID,
+			IssueKey:    state.IssueKey,
+			Repository:  state.Repository,
+			BaseBranch:  state.BaseRef,
+			Blockers:    state.Blockers,
+			OpenPulls:   state.OpenPulls,
+		}).Get(ctx, &adm); err != nil {
+			return WorkItemResult{}, err
+		}
+		if adm.Admitted {
+			break
+		}
+		for drainStops() {
+		}
+		if stopped {
+			return handleStop()
+		}
+		if can, err := checkContinueAsNew(); can || err != nil {
+			return WorkItemResult{}, err
+		}
+
+		wait := defaultWorkItemBlockerPollWait
+		if state.BlockerPollSeconds > 0 {
+			wait = time.Duration(state.BlockerPollSeconds) * time.Second
+		}
+		tCtx, cancelTimer := workflow.WithCancel(ctx)
+		timer := workflow.NewTimer(tCtx, wait)
+		sel := workflow.NewSelector(ctx)
+		sel.AddReceive(stopCh, func(c workflow.ReceiveChannel, _ bool) {
+			var sig WorkItemStopSignal
+			c.Receive(ctx, &sig)
+			if sig.StopGeneration > state.StopGeneration {
+				state.StopGeneration = sig.StopGeneration
+			}
+			stopRequestedBy = sig.RequestedBy
+			stopReason = sig.Reason
+			stopped = true
+		})
+		sel.AddReceive(deliveryCh, func(c workflow.ReceiveChannel, _ bool) {
+			var sig WorkItemDeliverySignal
+			c.Receive(ctx, &sig)
+		})
+		sel.AddFuture(timer, func(workflow.Future) {})
+		sel.Select(ctx)
+		cancelTimer()
+		if stopped {
+			return handleStop()
+		}
+	}
+
+	prePushRoundsTotal := 0
+
+	// 3. Main delivery loop (implementation -> hot pre-push review -> guarded publish -> merge-queue delivery).
+	for {
+		for drainStops() {
+		}
+		if stopped {
+			return handleStop()
+		}
+		if can, err := checkContinueAsNew(); can || err != nil {
+			return WorkItemResult{}, err
+		}
+
+		// 3a. Bounded implementation + hot pre-push review loop (max 3 rounds).
+		var blockingNotes []string
+		var lastInspected author.InspectAuthorTurnResult
+		prePushReviewedHeadSHA := ""
+
+		for prePushRound := 0; prePushRound < author.MaxPrePushReviewRounds; prePushRound++ {
+			for drainStops() {
+			}
+			if stopped {
+				return handleStop()
+			}
+
+			state.TurnSequence++
+			authorTurnID := fmt.Sprintf("wi-%s-%s-t%d", state.Project, state.IssueKey, state.TurnSequence)
+
+			// Run author implementation turn on author-runner, racing against stop signals.
+			turnCtx, cancelTurn := workflow.WithCancel(ctx)
+			doneCh := workflow.NewBufferedChannel(ctx, 1)
+			workflow.Go(turnCtx, func(gCtx workflow.Context) {
+				commit, err := executeAuthorTurn(gCtx, runnerActs, authorActs, applyAO, state, workItemKey, authorTurnID, blockingNotes)
+				doneCh.Send(ctx, authorTurnOutcome{commit: commit, err: err})
+			})
+
+			var outcome authorTurnOutcome
+			finished := false
+			for !finished {
+				sel := workflow.NewSelector(ctx)
+				sel.AddReceive(doneCh, func(c workflow.ReceiveChannel, _ bool) {
+					c.Receive(ctx, &outcome)
+					finished = true
+				})
+				sel.AddReceive(stopCh, func(c workflow.ReceiveChannel, _ bool) {
+					var sig WorkItemStopSignal
+					c.Receive(ctx, &sig)
+					if sig.StopGeneration > state.StopGeneration {
+						state.StopGeneration = sig.StopGeneration
+					}
+					stopRequestedBy = sig.RequestedBy
+					stopReason = sig.Reason
+					stopped = true
+					cancelTurn()
+				})
+				sel.Select(ctx)
+			}
+			cancelTurn()
+			if stopped {
+				return handleStop()
+			}
+			if outcome.err != nil {
+				return WorkItemResult{}, outcome.err
+			}
+
+			state.LastAuthorTurnID = authorTurnID
+			state.PendingSteerNotes = ""
+			state.FeedbackSummary = ""
+			state.RebaseRequired = false
+
+			// Verify patch.bundle in fresh bare repo and freeze candidate_review_v1 basis.
+			applyCtx := workflow.WithActivityOptions(ctx, applyAO)
+			var insp author.InspectAuthorTurnResult
+			if err := workflow.ExecuteActivity(applyCtx, authorActs.InspectAuthorTurn, author.InspectAuthorTurnInput{
+				WorkItemKey:   workItemKey,
+				TurnID:        authorTurnID,
+				Binding:       state.Binding,
+				Repository:    state.Repository,
+				AuthorApp:     state.AuthorApp,
+				BaseRef:       state.BaseRef,
+				BaseSHA:       state.BaseSHA,
+				Branch:        state.Branch,
+				ExpectedTitle: state.ExpectedTitle,
+				IssueKey:      state.IssueKey,
+				ExistingPRNum: state.PRNumber,
+				ReviewerModel: state.ReviewerModel,
+			}).Get(ctx, &insp); err != nil {
+				return WorkItemResult{}, err
+			}
+
+			if insp.SessionArchived {
+				state.LastSessionTurnID = authorTurnID
+				state.LastSessionBlobKey = insp.SessionBlobKey
+			}
+
+			// Explicit empty-patch / failed-manifest handling (replaces HOME-1524-1 blind idle retry).
+			if insp.ArtifactOutcome != author.TurnOutcomeChanges {
+				if state.IssueID > 0 {
+					_ = workflow.ExecuteActivity(applyCtx, authorActs.RecordTrackerReceipt, author.RecordTrackerReceiptInput{
+						Kind:       "run_receipt",
+						IssueID:    state.IssueID,
+						LogicalKey: fmt.Sprintf("turn-%d-%s", state.TurnSequence, insp.ArtifactOutcome),
+						TurnID:     authorTurnID,
+						Status:     insp.ArtifactOutcome,
+						Summary:    insp.FailureReason,
+					}).Get(ctx, nil)
+				}
+				return WorkItemResult{
+					IssueKey:       state.IssueKey,
+					StopGeneration: state.StopGeneration,
+					Revision:       state.Revision,
+					TurnSequence:   state.TurnSequence,
+					PrePushRounds:  prePushRoundsTotal,
+					PRNumber:       state.PRNumber,
+					HeadSHA:        state.CurrentHeadSHA,
+					Status:         insp.ArtifactOutcome,
+					Reason:         insp.FailureReason,
+				}, nil
+			}
+
+			state.CurrentHeadSHA = insp.HeadSHA
+			state.CurrentTreeSHA = insp.TreeSHA
+			lastInspected = insp
+
+			if state.SkipPrePushReview {
+				break
+			}
+
+			// Run hot pre-push review through shared AcquireReviewSlot on reviewer-runner.
+			prePushRoundsTotal++
+			reviewTurnID := fmt.Sprintf("prepush-%s-%s-t%d-r%d", state.Project, state.IssueKey, state.TurnSequence, prePushRound+1)
+
+			revCtx, cancelRev := workflow.WithCancel(ctx)
+			revDone := workflow.NewBufferedChannel(ctx, 1)
+			workflow.Go(revCtx, func(gCtx workflow.Context) {
+				commit, err := executePrePushReviewTurn(gCtx, runnerActs, authorActs, applyAO, state, workItemKey, authorTurnID, reviewTurnID, insp)
+				revDone.Send(ctx, authorTurnOutcome{commit: commit, err: err})
+			})
+
+			var revOutcome authorTurnOutcome
+			revFinished := false
+			for !revFinished {
+				sel := workflow.NewSelector(ctx)
+				sel.AddReceive(revDone, func(c workflow.ReceiveChannel, _ bool) {
+					c.Receive(ctx, &revOutcome)
+					revFinished = true
+				})
+				sel.AddReceive(stopCh, func(c workflow.ReceiveChannel, _ bool) {
+					var sig WorkItemStopSignal
+					c.Receive(ctx, &sig)
+					if sig.StopGeneration > state.StopGeneration {
+						state.StopGeneration = sig.StopGeneration
+					}
+					stopRequestedBy = sig.RequestedBy
+					stopReason = sig.Reason
+					stopped = true
+					cancelRev()
+				})
+				sel.Select(ctx)
+			}
+			cancelRev()
+			if stopped {
+				return handleStop()
+			}
+			if revOutcome.err != nil {
+				return WorkItemResult{}, revOutcome.err
+			}
+
+			var evalRes author.EvaluatePrePushReviewResult
+			if err := workflow.ExecuteActivity(applyCtx, authorActs.EvaluatePrePushReview, author.EvaluatePrePushReviewInput{
+				WorkItemKey:         workItemKey,
+				ReviewTurnID:        reviewTurnID,
+				Repository:          state.Repository,
+				AuthorApp:           state.AuthorApp,
+				Branch:              state.Branch,
+				BaseSHA:             insp.BaseSHA,
+				HeadSHA:             insp.HeadSHA,
+				TreeSHA:             insp.TreeSHA,
+				BasisHash:           insp.BasisHash,
+				RulesDigest:         insp.RulesDigest,
+				InvariantBaseDigest: insp.InvariantBaseDigest,
+				TargetFiles:         insp.TargetFiles,
+			}).Get(ctx, &evalRes); err != nil {
+				return WorkItemResult{}, err
+			}
+
+			if evalRes.Passed {
+				// Freeze exact reviewed head SHA: rebase between pre-push review and push is forbidden.
+				prePushReviewedHeadSHA = insp.HeadSHA
+				break
+			}
+			blockingNotes = evalRes.BlockingFindingNotes
+			if len(blockingNotes) == 0 && !evalRes.CoverageComplete {
+				blockingNotes = []string{"Pre-push review coverage was incomplete; confirm all files and retry."}
+			}
+		}
+
+		for drainStops() {
+		}
+		if stopped {
+			return handleStop()
+		}
+
+		// 3b. Publish verified patch.bundle via author-apply (push-guard mTLS + PR create/update).
+		applyCtx := workflow.WithActivityOptions(ctx, applyAO)
+		var pub author.PublishVerifiedBundleResult
+		if err := workflow.ExecuteActivity(applyCtx, authorActs.PublishVerifiedBundle, author.PublishVerifiedBundleInput{
+			WorkItemKey:            workItemKey,
+			IssueKey:               state.IssueKey,
+			AuthorTurnID:           state.LastAuthorTurnID,
+			ExpectedStopGeneration: int64(state.StopGeneration),
+			Repository:             state.Repository,
+			BaseRef:                state.BaseRef,
+			BaseSHA:                lastInspected.BaseSHA,
+			HeadSHA:                lastInspected.HeadSHA,
+			TreeSHA:                lastInspected.TreeSHA,
+			Branch:                 state.Branch,
+			PrePushReviewedHeadSHA: prePushReviewedHeadSHA,
+			NoRebaseAfterReview:    prePushReviewedHeadSHA != "",
+			FrozenTitle:            lastInspected.FrozenTitle,
+			FrozenBodyKey:          lastInspected.FrozenBodyKey,
+			ExistingPRNumber:       state.PRNumber,
+		}).Get(ctx, &pub); err != nil {
+			return WorkItemResult{}, err
+		}
+		if pub.StaleGeneration {
+			stopped = true
+			if stopReason == "" {
+				stopReason = "stale stop_generation observed before publish"
+			}
+			return handleStop()
+		}
+		state.PRNumber = pub.PRNumber
+		state.PRNodeID = pub.PRNodeID
+		state.CurrentHeadSHA = pub.HeadSHA
+		state.CurrentTreeSHA = pub.TreeSHA
+		state.RequeueCount = 0
+
+		// 3c. Post-push delivery and HOME-1513-1 merge-queue recovery loop.
+		needsNewAuthorRound := false
+		for !needsNewAuthorRound {
+			for drainStops() {
+			}
+			if stopped {
+				return handleStop()
+			}
+			if can, err := checkContinueAsNew(); can || err != nil {
+				return WorkItemResult{}, err
+			}
+
+			var del author.CheckDeliveryStatusResult
+			if err := workflow.ExecuteActivity(applyCtx, authorActs.CheckDeliveryStatus, author.CheckDeliveryStatusInput{
+				WorkItemKey:     workItemKey,
+				Repository:      state.Repository,
+				BaseBranch:      state.BaseRef,
+				PRNumber:        state.PRNumber,
+				ExpectedHeadSHA: state.CurrentHeadSHA,
+				RequeueCount:    state.RequeueCount,
+				Stopped:         stopped,
+			}).Get(ctx, &del); err != nil {
+				return WorkItemResult{}, err
+			}
+			if del.PRNodeID != "" && state.PRNodeID == "" {
+				state.PRNodeID = del.PRNodeID
+			}
+
+			switch del.State {
+			case "merged":
+				if state.IssueID > 0 {
+					_ = workflow.ExecuteActivity(applyCtx, authorActs.RecordTrackerReceipt, author.RecordTrackerReceiptInput{
+						Kind:       "run_receipt",
+						IssueID:    state.IssueID,
+						LogicalKey: fmt.Sprintf("merged-pr-%d-%s", state.PRNumber, shortHash(state.CurrentHeadSHA)),
+						Status:     "merged",
+						Summary:    fmt.Sprintf("PR #%d merged at %s", state.PRNumber, state.CurrentHeadSHA),
+					}).Get(ctx, nil)
+				}
+				if err := DrainHandlersAndSignals(ctx, &activeUpdates, drainStops, drainDelivery); err != nil {
+					return WorkItemResult{}, err
+				}
+				return WorkItemResult{
+					IssueKey:       state.IssueKey,
+					StopGeneration: state.StopGeneration,
+					Revision:       state.Revision,
+					TurnSequence:   state.TurnSequence,
+					PrePushRounds:  prePushRoundsTotal,
+					PRNumber:       state.PRNumber,
+					HeadSHA:        state.CurrentHeadSHA,
+					RequeueCount:   state.RequeueCount,
+					Status:         "completed",
+				}, nil
+
+			case "closed":
+				return WorkItemResult{
+					IssueKey:       state.IssueKey,
+					StopGeneration: state.StopGeneration,
+					Revision:       state.Revision,
+					TurnSequence:   state.TurnSequence,
+					PrePushRounds:  prePushRoundsTotal,
+					PRNumber:       state.PRNumber,
+					HeadSHA:        state.CurrentHeadSHA,
+					RequeueCount:   state.RequeueCount,
+					Status:         "closed",
+				}, nil
+
+			case "ready_to_enqueue":
+				var enq author.EnqueuePullRequestResult
+				if err := workflow.ExecuteActivity(applyCtx, authorActs.EnqueuePullRequest, author.EnqueuePullRequestInput{
+					WorkItemKey:            workItemKey,
+					ExpectedStopGeneration: int64(state.StopGeneration),
+					Repository:             state.Repository,
+					BaseBranch:             state.BaseRef,
+					PRNumber:               state.PRNumber,
+					PRNodeID:               state.PRNodeID,
+					ExpectedHeadSHA:        state.CurrentHeadSHA,
+					RequeueAttempt:         state.RequeueCount,
+				}).Get(ctx, &enq); err != nil {
+					return WorkItemResult{}, err
+				}
+				if enq.StaleGeneration {
+					stopped = true
+					stopReason = "stale stop_generation observed before enqueue"
+					return handleStop()
+				}
+
+			case "removed_from_merge_queue":
+				switch del.QueueAction {
+				case author.QueueActionStopped:
+					stopped = true
+					return handleStop()
+
+				case author.QueueActionRequeue:
+					backoff := del.WaitDuration
+					if backoff <= 0 && del.BackoffSeconds > 0 {
+						backoff = time.Duration(del.BackoffSeconds) * time.Second
+					}
+					if backoff > 0 {
+						if stopTriggered := waitOrStop(ctx, backoff, stopCh, &state, &stopRequestedBy, &stopReason); stopTriggered {
+							stopped = true
+							return handleStop()
+						}
+					}
+					state.RequeueCount++
+					var enq author.EnqueuePullRequestResult
+					if err := workflow.ExecuteActivity(applyCtx, authorActs.EnqueuePullRequest, author.EnqueuePullRequestInput{
+						WorkItemKey:            workItemKey,
+						ExpectedStopGeneration: int64(state.StopGeneration),
+						Repository:             state.Repository,
+						BaseBranch:             state.BaseRef,
+						PRNumber:               state.PRNumber,
+						PRNodeID:               state.PRNodeID,
+						ExpectedHeadSHA:        state.CurrentHeadSHA,
+						RequeueAttempt:         state.RequeueCount,
+					}).Get(ctx, &enq); err != nil {
+						return WorkItemResult{}, err
+					}
+					if enq.StaleGeneration {
+						stopped = true
+						stopReason = "stale stop_generation observed before re-queue"
+						return handleStop()
+					}
+
+				case author.QueueActionAlertCapped:
+					if state.Project != "" {
+						_ = workflow.ExecuteActivity(applyCtx, authorActs.RecordTrackerReceipt, author.RecordTrackerReceiptInput{
+							Kind:       "human_gate",
+							ProjectKey: state.Project,
+							LogicalKey: fmt.Sprintf("mq-cap-%s-pr%d-%s", state.IssueKey, state.PRNumber, shortHash(state.CurrentHeadSHA)),
+							Title:      fmt.Sprintf("Merge queue cap reached for %s (PR #%d)", state.IssueKey, state.PRNumber),
+							Body:       del.AlertMessage,
+						}).Get(ctx, nil)
+					}
+					return WorkItemResult{
+						IssueKey:       state.IssueKey,
+						StopGeneration: state.StopGeneration,
+						Revision:       state.Revision,
+						TurnSequence:   state.TurnSequence,
+						PrePushRounds:  prePushRoundsTotal,
+						PRNumber:       state.PRNumber,
+						HeadSHA:        state.CurrentHeadSHA,
+						RequeueCount:   state.RequeueCount,
+						Status:         "needs_human",
+						Reason:         del.AlertMessage,
+					}, nil
+
+				case author.QueueActionRebaseRound, author.QueueActionReviewRound:
+					state.ReviewCap.RecordReviewRound(state.CurrentHeadSHA)
+					state.FeedbackSummary = del.FeedbackSummary
+					state.RebaseRequired = del.NeedsRebase
+					needsNewAuthorRound = true
+				}
+
+			case "changes_requested":
+				state.ReviewCap.RecordReviewRound(state.CurrentHeadSHA)
+				if state.ReviewCap.CapReached {
+					if state.Project != "" {
+						_ = workflow.ExecuteActivity(applyCtx, authorActs.RecordTrackerReceipt, author.RecordTrackerReceiptInput{
+							Kind:       "human_gate",
+							ProjectKey: state.Project,
+							LogicalKey: fmt.Sprintf("review-cap-%s-pr%d", state.IssueKey, state.PRNumber),
+							Title:      fmt.Sprintf("Review cap reached for %s (PR #%d)", state.IssueKey, state.PRNumber),
+							Body:       del.FeedbackSummary,
+						}).Get(ctx, nil)
+					}
+					return WorkItemResult{
+						IssueKey:       state.IssueKey,
+						StopGeneration: state.StopGeneration,
+						Revision:       state.Revision,
+						TurnSequence:   state.TurnSequence,
+						PrePushRounds:  prePushRoundsTotal,
+						PRNumber:       state.PRNumber,
+						HeadSHA:        state.CurrentHeadSHA,
+						RequeueCount:   state.RequeueCount,
+						Status:         "needs_human",
+						Reason:         "structured review round cap reached",
+					}, nil
+				}
+				state.FeedbackSummary = del.FeedbackSummary
+				needsNewAuthorRound = true
+			}
+
+			if needsNewAuthorRound {
+				break
+			}
+
+			// Wait for next delivery signal, stop signal, or poll interval.
+			deliveryDirty = false
+			for drainDelivery() {
+			}
+			if deliveryDirty {
+				continue
+			}
+			pollWait := defaultWorkItemDeliveryPollWait
+			if state.DeliveryPollSeconds > 0 {
+				pollWait = time.Duration(state.DeliveryPollSeconds) * time.Second
+			} else if del.NextPollSeconds > 0 {
+				pollWait = time.Duration(del.NextPollSeconds) * time.Second
+			}
+			tCtx, cancelTimer := workflow.WithCancel(ctx)
+			timer := workflow.NewTimer(tCtx, pollWait)
+			sel := workflow.NewSelector(ctx)
+			sel.AddReceive(stopCh, func(c workflow.ReceiveChannel, _ bool) {
+				var sig WorkItemStopSignal
+				c.Receive(ctx, &sig)
+				if sig.StopGeneration > state.StopGeneration {
+					state.StopGeneration = sig.StopGeneration
+				}
+				stopRequestedBy = sig.RequestedBy
+				stopReason = sig.Reason
+				stopped = true
+			})
+			sel.AddReceive(deliveryCh, func(c workflow.ReceiveChannel, _ bool) {
+				var sig WorkItemDeliverySignal
+				c.Receive(ctx, &sig)
+				if sig.PRNumber > 0 && state.PRNumber == 0 {
+					state.PRNumber = sig.PRNumber
+				}
+			})
+			sel.AddFuture(timer, func(workflow.Future) {})
+			sel.Select(ctx)
+			cancelTimer()
+		}
+	}
+}
+
+func waitOrStop(
+	ctx workflow.Context,
+	d time.Duration,
+	stopCh workflow.ReceiveChannel,
+	state *WorkItemInput,
+	requestedBy *string,
+	reason *string,
+) bool {
+	tCtx, cancel := workflow.WithCancel(ctx)
+	defer cancel()
+	timer := workflow.NewTimer(tCtx, d)
+	stopped := false
+	sel := workflow.NewSelector(ctx)
+	sel.AddReceive(stopCh, func(c workflow.ReceiveChannel, _ bool) {
+		var sig WorkItemStopSignal
+		c.Receive(ctx, &sig)
+		if sig.StopGeneration > state.StopGeneration {
+			state.StopGeneration = sig.StopGeneration
+		}
+		*requestedBy = sig.RequestedBy
+		*reason = sig.Reason
+		stopped = true
+	})
+	sel.AddFuture(timer, func(workflow.Future) {})
+	sel.Select(ctx)
+	return stopped
+}
+
+func executeAuthorTurn(
+	ctx workflow.Context,
+	runnerActs *activities.RunnerActivities,
+	authorActs *author.AuthorApplyActivities,
+	applyAO workflow.ActivityOptions,
+	state WorkItemInput,
+	workItemKey string,
+	turnID string,
+	blockingNotes []string,
+) (res activities.AwaitTurnCommitResult, retErr error) {
+	shortAO := workflow.ActivityOptions{
+		StartToCloseTimeout: 30 * time.Second,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval:    time.Second,
+			BackoffCoefficient: 2.0,
+			MaximumInterval:    10 * time.Second,
+			MaximumAttempts:    3,
+		},
+	}
+	shortCtx := workflow.WithActivityOptions(ctx, shortAO)
+
+	atespace := firstNonEmpty(state.AuthorAtespace, "factory-r-homelab")
+	template := firstNonEmpty(state.AuthorTemplate, "coder-v2")
+	pool := firstNonEmpty(state.AuthorPool, "coder-v2")
+	cli := firstNonEmpty(state.AuthorCLI, "claude")
+	model := state.AuthorModel
+	actorName := activities.DeterministicActorName(turnID, state.TurnSequence)
+
+	var modelAllowlist []string
+	if model != "" {
+		modelAllowlist = []string{model}
+	}
+	var reserved activities.ReserveGrantResult
+	if err := workflow.ExecuteActivity(shortCtx, runnerActs.ReserveGrant, activities.ReserveGrantInput{
+		TurnID:         turnID,
+		WorkflowID:     workItemKey,
+		TurnSeq:        state.TurnSequence,
+		Generation:     state.TurnSequence,
+		Atespace:       atespace,
+		ActorTemplate:  template,
+		ActorName:      actorName,
+		Pool:           pool,
+		PoolName:       pool,
+		Role:           "coder",
+		ModelAllowlist: modelAllowlist,
+		Assignment: &activities.TurnAssignment{
+			CLI:     cli,
+			Model:   model,
+			BaseSHA: state.BaseSHA,
+			Resume:  state.LastSessionTurnID != "",
+		},
+	}).Get(ctx, &reserved); err != nil {
+		return activities.AwaitTurnCommitResult{}, err
+	}
+
+	var actorUID string
+	actorCreateAttempted := false
+	defer func() {
+		cleanupCtx, cancel := workflow.NewDisconnectedContext(ctx)
+		defer cancel()
+		cleanActCtx := workflow.WithActivityOptions(cleanupCtx, shortAO)
+		reason := "completed"
+		if ctx.Err() != nil {
+			reason = "stopped"
+		} else if retErr != nil {
+			reason = "failed"
+		}
+		_ = workflow.ExecuteActivity(cleanActCtx, runnerActs.RevokeGrant, activities.RevokeGrantInput{
+			TurnID:  turnID,
+			GrantID: reserved.GrantID,
+			Reason:  reason,
+		}).Get(cleanupCtx, nil)
+		if actorCreateAttempted {
+			_ = workflow.ExecuteActivity(cleanActCtx, runnerActs.DeleteActor, activities.DeleteActorInput{
+				Atespace:  atespace,
+				ActorName: reserved.ActorName,
+				ActorUID:  actorUID,
+			}).Get(cleanupCtx, nil)
+		}
+	}()
+
+	applyCtx := workflow.WithActivityOptions(ctx, applyAO)
+	if err := workflow.ExecuteActivity(applyCtx, authorActs.StageAuthorInputs, author.StageAuthorInputsInput{
+		WorkItemKey:          workItemKey,
+		TurnID:               turnID,
+		IssueKey:             state.IssueKey,
+		Repository:           state.Repository,
+		BaseRef:              state.BaseRef,
+		BaseSHA:              state.BaseSHA,
+		Branch:               state.Branch,
+		PriorSessionTurnID:   state.LastSessionTurnID,
+		PriorSessionBlobKey:  state.LastSessionBlobKey,
+		FeedbackSummary:      state.FeedbackSummary,
+		SteerInstructions:    state.PendingSteerNotes,
+		BlockingFindingNotes: blockingNotes,
+		RebaseRequired:       state.RebaseRequired,
+	}).Get(ctx, nil); err != nil {
+		return activities.AwaitTurnCommitResult{}, err
+	}
+
+	actorCreateAttempted = true
+	var created activities.CreateActorResult
+	if err := workflow.ExecuteActivity(shortCtx, runnerActs.CreateActor, activities.CreateActorInput{
+		Atespace:      atespace,
+		ActorTemplate: template,
+		ActorName:     reserved.ActorName,
+	}).Get(ctx, &created); err != nil {
+		return activities.AwaitTurnCommitResult{}, err
+	}
+	actorUID = created.ActorUID
+
+	if err := workflow.ExecuteActivity(shortCtx, runnerActs.ActivateGrant, activities.ActivateGrantInput{
+		TurnID:    turnID,
+		GrantID:   reserved.GrantID,
+		Atespace:  atespace,
+		ActorName: reserved.ActorName,
+		ActorUID:  actorUID,
+	}).Get(ctx, nil); err != nil {
+		return activities.AwaitTurnCommitResult{}, err
+	}
+
+	if err := workflow.ExecuteActivity(shortCtx, runnerActs.CreateActorEgressPolicy, activities.CreateActorEgressPolicyInput{
+		Atespace:  atespace,
+		ActorName: reserved.ActorName,
+	}).Get(ctx, nil); err != nil {
+		return activities.AwaitTurnCommitResult{}, err
+	}
+
+	resumeCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+		ScheduleToCloseTimeout: SystrapPlacementWindow,
+		StartToCloseTimeout:    30 * time.Second,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval:    2 * time.Second,
+			BackoffCoefficient: 1.5,
+			MaximumInterval:    10 * time.Second,
+		},
+	})
+	if err := workflow.ExecuteActivity(resumeCtx, runnerActs.ResumeActor, activities.ResumeActorInput{
+		Atespace:  atespace,
+		ActorName: reserved.ActorName,
+	}).Get(ctx, nil); err != nil {
+		return activities.AwaitTurnCommitResult{}, err
+	}
+
+	maxWait := defaultWorkItemMaxTurnDuration
+	if state.MaxTurnSeconds > 0 {
+		maxWait = time.Duration(state.MaxTurnSeconds) * time.Second
+	}
+	if maxWait > time.Hour {
+		maxWait = time.Hour
+	}
+	commitCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+		ScheduleToCloseTimeout: maxWait,
+		StartToCloseTimeout:    maxWait,
+		HeartbeatTimeout:       30 * time.Second,
+		WaitForCancellation:    true,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval:    2 * time.Second,
+			BackoffCoefficient: 1.5,
+			MaximumInterval:    10 * time.Second,
+		},
+	})
+	var committed activities.AwaitTurnCommitResult
+	if err := workflow.ExecuteActivity(commitCtx, runnerActs.AwaitTurnCommit, activities.AwaitTurnCommitInput{
+		TurnID:    turnID,
+		Atespace:  atespace,
+		ActorName: reserved.ActorName,
+	}).Get(ctx, &committed); err != nil {
+		return activities.AwaitTurnCommitResult{}, err
+	}
+	return committed, nil
+}
+
+func executePrePushReviewTurn(
+	ctx workflow.Context,
+	runnerActs *activities.RunnerActivities,
+	authorActs *author.AuthorApplyActivities,
+	applyAO workflow.ActivityOptions,
+	state WorkItemInput,
+	workItemKey string,
+	authorTurnID string,
+	reviewTurnID string,
+	insp author.InspectAuthorTurnResult,
+) (res activities.AwaitTurnCommitResult, retErr error) {
+	revQueue := firstNonEmpty(state.ReviewerTaskQueue, ReviewerRunnerTaskQueue)
+	shortAO := workflow.ActivityOptions{
+		TaskQueue:           revQueue,
+		StartToCloseTimeout: 30 * time.Second,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval:    time.Second,
+			BackoffCoefficient: 2.0,
+			MaximumInterval:    10 * time.Second,
+			MaximumAttempts:    3,
+		},
+	}
+
+	poolKey := firstNonEmpty(state.ReviewerPool, "reviewer-v2")
+	atespace := firstNonEmpty(state.ReviewerAtespace, "factory-r-homelab-review")
+	template := firstNonEmpty(state.ReviewerTemplate, "reviewer-v2-r5")
+	cli := firstNonEmpty(state.ReviewerCLI, "codex")
+	model := state.ReviewerModel
+	maxConc := state.PrePushMaxConcurrency
+	if maxConc <= 0 {
+		maxConc = defaultReviewMaxConcurrency
+	}
+	starveSec := state.PrePushStarveSeconds
+	if starveSec <= 0 {
+		starveSec = defaultReviewStarveSeconds
+	}
+
+	admissionID := "adm-" + reviewTurnID
+	admitted := false
+	defer func() {
+		cleanupCtx, cancel := workflow.NewDisconnectedContext(ctx)
+		defer cancel()
+		cleanActCtx := workflow.WithActivityOptions(cleanupCtx, shortAO)
+		reason := "completed"
+		if ctx.Err() != nil {
+			reason = "stopped"
+		} else if retErr != nil {
+			reason = "failed"
+		}
+		if admitted {
+			_ = workflow.ExecuteActivity(cleanActCtx, runnerActs.ReleaseReviewSlot, activities.ReleaseReviewSlotInput{
+				AdmissionID: admissionID,
+				Reason:      reason,
+			}).Get(cleanupCtx, nil)
+		} else {
+			_ = workflow.ExecuteActivity(cleanActCtx, runnerActs.CancelReviewSlot, activities.CancelReviewSlotInput{
+				AdmissionID: admissionID,
+				Reason:      reason,
+			}).Get(cleanupCtx, nil)
+		}
+	}()
+
+	// Reserve through the SAME shared transactional admission table as post-push reviews
+	// so coders cannot starve human or external PRs (HOME-1728-1).
+	admitCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+		TaskQueue:              revQueue,
+		ScheduleToCloseTimeout: 2 * time.Hour,
+		StartToCloseTimeout:    2 * time.Hour,
+		HeartbeatTimeout:       30 * time.Second,
+		WaitForCancellation:    true,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval:    2 * time.Second,
+			BackoffCoefficient: 1.5,
+			MaximumInterval:    15 * time.Second,
+		},
+	})
+	var slot activities.AcquireReviewSlotResult
+	if err := workflow.ExecuteActivity(admitCtx, runnerActs.AcquireReviewSlot, activities.AcquireReviewSlotInput{
+		AdmissionID:        admissionID,
+		PoolKey:            poolKey,
+		RepoKey:            state.Repository,
+		PRNumber:           state.PRNumber,
+		HeadSHA:            insp.HeadSHA,
+		Kind:               "pre_push",
+		PriorityTier:       state.PrePushPriorityTier,
+		StarveAfterSeconds: starveSec,
+		MaxConcurrency:     maxConc,
+		LeaseSeconds:       defaultReviewLeaseSeconds,
+		WorkflowID:         workItemKey,
+	}).Get(ctx, &slot); err != nil {
+		return activities.AwaitTurnCommitResult{}, err
+	}
+	admitted = true
+
+	shortCtx := workflow.WithActivityOptions(ctx, shortAO)
+	actorName := activities.DeterministicActorName(reviewTurnID, state.TurnSequence)
+	var modelAllowlist []string
+	if model != "" {
+		modelAllowlist = []string{model}
+	}
+	var reserved activities.ReserveGrantResult
+	if err := workflow.ExecuteActivity(shortCtx, runnerActs.ReserveGrant, activities.ReserveGrantInput{
+		TurnID:         reviewTurnID,
+		WorkflowID:     workItemKey,
+		TurnSeq:        state.TurnSequence,
+		Generation:     state.TurnSequence,
+		Atespace:       atespace,
+		ActorTemplate:  template,
+		ActorName:      actorName,
+		Pool:           poolKey,
+		PoolName:       poolKey,
+		Role:           "reviewer",
+		ModelAllowlist: modelAllowlist,
+		Assignment: &activities.TurnAssignment{
+			CLI:         cli,
+			Model:       model,
+			TargetFiles: insp.TargetFiles,
+		},
+	}).Get(ctx, &reserved); err != nil {
+		return activities.AwaitTurnCommitResult{}, err
+	}
+
+	var actorUID string
+	actorCreateAttempted := false
+	defer func() {
+		cleanupCtx, cancel := workflow.NewDisconnectedContext(ctx)
+		defer cancel()
+		cleanActCtx := workflow.WithActivityOptions(cleanupCtx, shortAO)
+		reason := "completed"
+		if ctx.Err() != nil {
+			reason = "stopped"
+		} else if retErr != nil {
+			reason = "failed"
+		}
+		_ = workflow.ExecuteActivity(cleanActCtx, runnerActs.RevokeGrant, activities.RevokeGrantInput{
+			TurnID:  reviewTurnID,
+			GrantID: reserved.GrantID,
+			Reason:  reason,
+		}).Get(cleanupCtx, nil)
+		if actorCreateAttempted {
+			_ = workflow.ExecuteActivity(cleanActCtx, runnerActs.DeleteActor, activities.DeleteActorInput{
+				Atespace:  atespace,
+				ActorName: reserved.ActorName,
+				ActorUID:  actorUID,
+			}).Get(cleanupCtx, nil)
+		}
+	}()
+
+	applyCtx := workflow.WithActivityOptions(ctx, applyAO)
+	if err := workflow.ExecuteActivity(applyCtx, authorActs.StagePrePushReviewInputs, author.StagePrePushReviewInputsInput{
+		WorkItemKey:         workItemKey,
+		AuthorTurnID:        authorTurnID,
+		ReviewTurnID:        reviewTurnID,
+		Repository:          state.Repository,
+		BaseRef:             state.BaseRef,
+		BaseSHA:             insp.BaseSHA,
+		HeadSHA:             insp.HeadSHA,
+		FrozenTitle:         insp.FrozenTitle,
+		FrozenBodyKey:       insp.FrozenBodyKey,
+		RulesDigest:         insp.RulesDigest,
+		InvariantBaseDigest: insp.InvariantBaseDigest,
+		ExistingPRNum:       state.PRNumber,
+	}).Get(ctx, nil); err != nil {
+		return activities.AwaitTurnCommitResult{}, err
+	}
+
+	actorCreateAttempted = true
+	var created activities.CreateActorResult
+	if err := workflow.ExecuteActivity(shortCtx, runnerActs.CreateActor, activities.CreateActorInput{
+		Atespace:      atespace,
+		ActorTemplate: template,
+		ActorName:     reserved.ActorName,
+	}).Get(ctx, &created); err != nil {
+		return activities.AwaitTurnCommitResult{}, err
+	}
+	actorUID = created.ActorUID
+
+	if err := workflow.ExecuteActivity(shortCtx, runnerActs.ActivateGrant, activities.ActivateGrantInput{
+		TurnID:    reviewTurnID,
+		GrantID:   reserved.GrantID,
+		Atespace:  atespace,
+		ActorName: reserved.ActorName,
+		ActorUID:  actorUID,
+	}).Get(ctx, nil); err != nil {
+		return activities.AwaitTurnCommitResult{}, err
+	}
+
+	if err := workflow.ExecuteActivity(shortCtx, runnerActs.CreateActorEgressPolicy, activities.CreateActorEgressPolicyInput{
+		Atespace:  atespace,
+		ActorName: reserved.ActorName,
+	}).Get(ctx, nil); err != nil {
+		return activities.AwaitTurnCommitResult{}, err
+	}
+
+	resumeCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+		TaskQueue:              revQueue,
+		ScheduleToCloseTimeout: SystrapPlacementWindow,
+		StartToCloseTimeout:    30 * time.Second,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval:    2 * time.Second,
+			BackoffCoefficient: 1.5,
+			MaximumInterval:    10 * time.Second,
+		},
+	})
+	if err := workflow.ExecuteActivity(resumeCtx, runnerActs.ResumeActor, activities.ResumeActorInput{
+		Atespace:  atespace,
+		ActorName: reserved.ActorName,
+	}).Get(ctx, nil); err != nil {
+		return activities.AwaitTurnCommitResult{}, err
+	}
+
+	commitCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+		TaskQueue:              revQueue,
+		ScheduleToCloseTimeout: defaultWorkItemPrePushDuration,
+		StartToCloseTimeout:    defaultWorkItemPrePushDuration,
+		HeartbeatTimeout:       30 * time.Second,
+		WaitForCancellation:    true,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval:    2 * time.Second,
+			BackoffCoefficient: 1.5,
+			MaximumInterval:    10 * time.Second,
+		},
+	})
+	var committed activities.AwaitTurnCommitResult
+	if err := workflow.ExecuteActivity(commitCtx, runnerActs.AwaitTurnCommit, activities.AwaitTurnCommitInput{
+		TurnID:    reviewTurnID,
+		Atespace:  atespace,
+		ActorName: reserved.ActorName,
+	}).Get(ctx, &committed); err != nil {
+		return activities.AwaitTurnCommitResult{}, err
+	}
+	return committed, nil
+}
+
+func shortHash(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) > 12 {
+		return s[:12]
+	}
+	return s
+}

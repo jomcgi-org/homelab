@@ -170,6 +170,12 @@ func New(cfg Config) (*Server, error) {
 		s.mux.Handle("GET /internal/v1/review/candidates/{basis_hash}", internal(s.handleGetReviewCandidate))
 		s.mux.Handle("POST /internal/v1/review/shadow-diffs", internal(s.handleRecordReviewShadowDiff))
 		s.mux.Handle("GET /internal/v1/review/shadow-diffs", internal(s.handleListReviewShadowDiffs))
+
+		// Work-item stop_generation fencing and external_write_intent API (HOME-138-1).
+		s.mux.Handle("POST /internal/v1/work-items/{key}/stop", internal(s.handleStopWorkItem))
+		s.mux.Handle("POST /internal/v1/work-items/{key}/intents/reserve", internal(s.handleReserveWriteIntent))
+		s.mux.Handle("POST /internal/v1/work-items/{key}/intents/{intent_id}/settle", internal(s.handleSettleWriteIntent))
+		s.mux.Handle("GET /internal/v1/work-items/{key}", internal(s.handleGetWorkItemState))
 	}
 
 	// Actor outbound API.
