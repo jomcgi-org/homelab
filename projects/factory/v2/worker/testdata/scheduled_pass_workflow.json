@@ -2,7 +2,7 @@
   "events": [
     {
       "eventId": "1",
-      "eventTime": "2026-12-13T21:00:00Z",
+      "eventTime": "2026-12-15T12:00:00Z",
       "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_STARTED",
       "workflowExecutionStartedEventAttributes": {
         "workflowType": {
@@ -18,7 +18,7 @@
               "metadata": {
                 "encoding": "anNvbi9wbGFpbg=="
               },
-              "data": "eyJwYXNzX25hbWUiOiJvcnBoYW4tc3dlZXAiLCJidWNrZXQiOiIyMDI2LTEyLTEzVDIxOjAwWiJ9"
+              "data": "eyJwYXNzX25hbWUiOiJvcnBoYW4tc3dlZXAiLCJidWNrZXQiOiIyMDI2LTEyLTE1VDEyOjAwWiIsIm1vZGUiOiJjb250cm9sX3BsYW5lIiwibmFtZXNwYWNlIjoiZmFjdG9yeSJ9"
             }
           ]
         },
@@ -29,7 +29,7 @@
     },
     {
       "eventId": "2",
-      "eventTime": "2026-12-13T21:00:00Z",
+      "eventTime": "2026-12-15T12:00:00Z",
       "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
       "workflowTaskScheduledEventAttributes": {
         "taskQueue": {
@@ -42,7 +42,7 @@
     },
     {
       "eventId": "3",
-      "eventTime": "2026-12-13T21:00:00Z",
+      "eventTime": "2026-12-15T12:00:00Z",
       "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
       "workflowTaskStartedEventAttributes": {
         "scheduledEventId": "2",
@@ -51,7 +51,7 @@
     },
     {
       "eventId": "4",
-      "eventTime": "2026-12-13T21:00:00Z",
+      "eventTime": "2026-12-15T12:00:00Z",
       "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
       "workflowTaskCompletedEventAttributes": {
         "scheduledEventId": "2",
@@ -61,12 +61,61 @@
     },
     {
       "eventId": "5",
-      "eventTime": "2026-12-13T21:00:00Z",
+      "eventTime": "2026-12-15T12:00:00Z",
+      "eventType": "EVENT_TYPE_MARKER_RECORDED",
+      "markerRecordedEventAttributes": {
+        "markerName": "Version",
+        "details": {
+          "change-id": {
+            "payloads": [
+              {
+                "metadata": {
+                  "encoding": "anNvbi9wbGFpbg=="
+                },
+                "data": "InNjaGVkdWxlZC1wYXNzLXYyLWVuZ2luZSI="
+              }
+            ]
+          },
+          "version": {
+            "payloads": [
+              {
+                "metadata": {
+                  "encoding": "anNvbi9wbGFpbg=="
+                },
+                "data": "MQ=="
+              }
+            ]
+          }
+        },
+        "workflowTaskCompletedEventId": "4"
+      }
+    },
+    {
+      "eventId": "6",
+      "eventTime": "2026-12-15T12:00:00Z",
+      "eventType": "EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES",
+      "upsertWorkflowSearchAttributesEventAttributes": {
+        "workflowTaskCompletedEventId": "4",
+        "searchAttributes": {
+          "indexedFields": {
+            "TemporalChangeVersion": {
+              "metadata": {
+                "encoding": "anNvbi9wbGFpbg=="
+              },
+              "data": "WyJzY2hlZHVsZWQtcGFzcy12Mi1lbmdpbmUtMSJd"
+            }
+          }
+        }
+      }
+    },
+    {
+      "eventId": "7",
+      "eventTime": "2026-12-15T12:00:00Z",
       "eventType": "EVENT_TYPE_ACTIVITY_TASK_SCHEDULED",
       "activityTaskScheduledEventAttributes": {
-        "activityId": "5",
+        "activityId": "7",
         "activityType": {
-          "name": "ExecuteScheduledPass"
+          "name": "ExecuteControlPlanePass"
         },
         "taskQueue": {
           "name": "author-runner",
@@ -78,32 +127,32 @@
               "metadata": {
                 "encoding": "anNvbi9wbGFpbg=="
               },
-              "data": "eyJwYXNzX25hbWUiOiJvcnBoYW4tc3dlZXAiLCJidWNrZXQiOiIyMDI2LTEyLTEzVDIxOjAwWiJ9"
+              "data": "eyJwYXNzX25hbWUiOiJvcnBoYW4tc3dlZXAiLCJidWNrZXQiOiIyMDI2LTEyLTE1VDEyOjAwWiJ9"
             }
           ]
         },
-        "scheduleToCloseTimeout": "90s",
-        "startToCloseTimeout": "30s",
+        "scheduleToCloseTimeout": "300s",
+        "startToCloseTimeout": "300s",
         "workflowTaskCompletedEventId": "4"
       }
     },
     {
-      "eventId": "6",
-      "eventTime": "2026-12-13T21:00:00Z",
+      "eventId": "8",
+      "eventTime": "2026-12-15T12:00:00Z",
       "eventType": "EVENT_TYPE_ACTIVITY_TASK_STARTED",
       "activityTaskStartedEventAttributes": {
-        "scheduledEventId": "5",
+        "scheduledEventId": "7",
         "identity": "factory-v2-golden-worker",
         "attempt": 1
       }
     },
     {
-      "eventId": "7",
-      "eventTime": "2026-12-13T21:00:00Z",
+      "eventId": "9",
+      "eventTime": "2026-12-15T12:00:00Z",
       "eventType": "EVENT_TYPE_ACTIVITY_TASK_COMPLETED",
       "activityTaskCompletedEventAttributes": {
-        "scheduledEventId": "5",
-        "startedEventId": "6",
+        "scheduledEventId": "7",
+        "startedEventId": "8",
         "identity": "factory-v2-golden-worker",
         "result": {
           "payloads": [
@@ -111,15 +160,15 @@
               "metadata": {
                 "encoding": "anNvbi9wbGFpbg=="
               },
-              "data": "eyJwYXNzX25hbWUiOiJvcnBoYW4tc3dlZXAiLCJidWNrZXQiOiIyMDI2LTEyLTEzVDIxOjAwWiIsInN0YXR1cyI6ImNvbXBsZXRlZCJ9"
+              "data": "eyJwYXNzX25hbWUiOiJvcnBoYW4tc3dlZXAiLCJidWNrZXQiOiIyMDI2LTEyLTE1VDEyOjAwWiIsInN0YXR1cyI6ImNvbXBsZXRlZCIsIml0ZW1zX3Byb2Nlc3NlZCI6NCwiaXRlbXNfY3JlYXRlZCI6MSwiaXRlbXNfc2tpcHBlZCI6M30="
             }
           ]
         }
       }
     },
     {
-      "eventId": "8",
-      "eventTime": "2026-12-13T21:00:00Z",
+      "eventId": "10",
+      "eventTime": "2026-12-15T12:00:00Z",
       "eventType": "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED",
       "workflowTaskScheduledEventAttributes": {
         "taskQueue": {
@@ -131,27 +180,27 @@
       }
     },
     {
-      "eventId": "9",
-      "eventTime": "2026-12-13T21:00:00Z",
+      "eventId": "11",
+      "eventTime": "2026-12-15T12:00:00Z",
       "eventType": "EVENT_TYPE_WORKFLOW_TASK_STARTED",
       "workflowTaskStartedEventAttributes": {
-        "scheduledEventId": "8",
+        "scheduledEventId": "10",
         "identity": "factory-v2-golden-worker"
       }
     },
     {
-      "eventId": "10",
-      "eventTime": "2026-12-13T21:00:00Z",
+      "eventId": "12",
+      "eventTime": "2026-12-15T12:00:00Z",
       "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
       "workflowTaskCompletedEventAttributes": {
-        "scheduledEventId": "8",
-        "startedEventId": "9",
+        "scheduledEventId": "10",
+        "startedEventId": "11",
         "identity": "factory-v2-golden-worker"
       }
     },
     {
-      "eventId": "11",
-      "eventTime": "2026-12-13T21:00:00Z",
+      "eventId": "13",
+      "eventTime": "2026-12-15T12:00:00Z",
       "eventType": "EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED",
       "workflowExecutionCompletedEventAttributes": {
         "result": {
@@ -160,11 +209,11 @@
               "metadata": {
                 "encoding": "anNvbi9wbGFpbg=="
               },
-              "data": "eyJwYXNzX25hbWUiOiJvcnBoYW4tc3dlZXAiLCJidWNrZXQiOiIyMDI2LTEyLTEzVDIxOjAwWiIsInN0YXR1cyI6ImNvbXBsZXRlZCJ9"
+              "data": "eyJwYXNzX25hbWUiOiJvcnBoYW4tc3dlZXAiLCJidWNrZXQiOiIyMDI2LTEyLTE1VDEyOjAwWiIsInN0YXR1cyI6ImNvbXBsZXRlZCIsIm1vZGUiOiJjb250cm9sX3BsYW5lIiwidHVybnNfcnVuIjoxLCJpdGVtc19wcm9jZXNzZWQiOjQsIml0ZW1zX2NyZWF0ZWQiOjEsIml0ZW1zX3NraXBwZWQiOjN9"
             }
           ]
         },
-        "workflowTaskCompletedEventId": "10"
+        "workflowTaskCompletedEventId": "12"
       }
     }
   ]

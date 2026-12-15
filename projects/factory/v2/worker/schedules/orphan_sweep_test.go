@@ -1,0 +1,148 @@
+package schedules_test
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/jomcgi/homelab/projects/factory/run/ateapi"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/schedules"
+)
+
+type fakeATEControlClient struct {
+	ateapi.ControlClient
+	pages   map[string][]*ateapi.ListActorsResponse
+	deleted []string
+	delErr  map[string]error
+}
+
+func (f *fakeATEControlClient) ListActors(_ context.Context, req *ateapi.ListActorsRequest, _ ...grpc.CallOption) (*ateapi.ListActorsResponse, error) {
+	ps := f.pages[req.GetAtespace()]
+	idx := 0
+	if req.GetOptions().GetPageToken() == "p2" {
+		idx = 1
+	}
+	if idx >= len(ps) {
+		return &ateapi.ListActorsResponse{}, nil
+	}
+	return ps[idx], nil
+}
+
+func (f *fakeATEControlClient) DeleteActor(_ context.Context, req *ateapi.DeleteActorRequest, _ ...grpc.CallOption) (*ateapi.Actor, error) {
+	key := req.GetActor().GetAtespace() + "/" + req.GetActor().GetName() + "@" + req.GetOptions().GetUid()
+	if err, ok := f.delErr[key]; ok {
+		return nil, err
+	}
+	f.deleted = append(f.deleted, key)
+	return &ateapi.Actor{}, nil
+}
+
+type fakeGrantLister struct {
+	calls  int
+	grants func(call int, atespace string) ([]schedules.ActiveGrant, error)
+}
+
+func (f *fakeGrantLister) ListActiveGrants(_ context.Context, atespace string) ([]schedules.ActiveGrant, error) {
+	f.calls++
+	return f.grants(f.calls, atespace)
+}
+
+func TestSweepOrphanActorsEnforcesSeedGraceAndRecheck(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	oldTime := timestamppb.New(now.Add(-5 * time.Minute))
+	youngTime := timestamppb.New(now.Add(-30 * time.Second))
+
+	ate := &fakeATEControlClient{
+		pages: map[string][]*ateapi.ListActorsResponse{
+			"factory-r-homelab": {
+				{
+					NextPageToken: "p2",
+					Actors: []*ateapi.Actor{
+						// Seed actor: must NEVER be deleted even when old and unowned.
+						{
+							Metadata: &ateapi.ResourceMetadata{Atespace: "factory-r-homelab", Name: "seed-1", Uid: "uid-seed", CreateTime: oldTime},
+							Status:   &ateapi.ActorStatus{Fork: &ateapi.ActorFork{Role: ateapi.ForkRole_FORK_ROLE_SEED}},
+						},
+						// Owned active actor: must be kept.
+						{
+							Metadata: &ateapi.ResourceMetadata{Atespace: "factory-r-homelab", Name: "turn-owned", Uid: "uid-owned", CreateTime: oldTime},
+							Status:   &ateapi.ActorStatus{Fork: &ateapi.ActorFork{Role: ateapi.ForkRole_FORK_ROLE_FORK}},
+						},
+						// Young actor inside 90s grace window: must be kept.
+						{
+							Metadata: &ateapi.ResourceMetadata{Atespace: "factory-r-homelab", Name: "turn-young", Uid: "uid-young", CreateTime: youngTime},
+						},
+					},
+				},
+				{
+					Actors: []*ateapi.Actor{
+						// Genuine orphan: old, non-seed, no grant.
+						{
+							Metadata: &ateapi.ResourceMetadata{Atespace: "factory-r-homelab", Name: "turn-orphan", Uid: "uid-orphan", CreateTime: oldTime},
+						},
+						// Stale generation actor: same name as active grant, wrong UID -> must be swept!
+						{
+							Metadata: &ateapi.ResourceMetadata{Atespace: "factory-r-homelab", Name: "turn-owned", Uid: "uid-stale-gen", CreateTime: oldTime},
+						},
+						// Newly-granted actor appearing during pagination recheck -> must be kept!
+						{
+							Metadata: &ateapi.ResourceMetadata{Atespace: "factory-r-homelab", Name: "turn-raced", Uid: "uid-raced", CreateTime: oldTime},
+						},
+						// Already-gone orphan returning NotFound -> ignored idempotently.
+						{
+							Metadata: &ateapi.ResourceMetadata{Atespace: "factory-r-homelab", Name: "turn-gone", Uid: "uid-gone", CreateTime: oldTime},
+						},
+					},
+				},
+			},
+		},
+		delErr: map[string]error{
+			"factory-r-homelab/turn-gone@uid-gone": status.Error(codes.NotFound, "gone"),
+		},
+	}
+
+	grants := &fakeGrantLister{
+		grants: func(call int, _ string) ([]schedules.ActiveGrant, error) {
+			base := []schedules.ActiveGrant{
+				{TurnID: "t1", Atespace: "factory-r-homelab", ActorName: "turn-owned", ActorUID: "uid-owned", Generation: 2, State: "active"},
+				// Revoked grant must NOT protect turn-orphan.
+				{TurnID: "t2", Atespace: "factory-r-homelab", ActorName: "turn-orphan", ActorUID: "uid-orphan", Generation: 1, State: "revoked"},
+			}
+			if call >= 2 {
+				// Recheck sees grant for turn-raced!
+				base = append(base, schedules.ActiveGrant{
+					TurnID: "t3", Atespace: "factory-r-homelab", ActorName: "turn-raced", ActorUID: "uid-raced", Generation: 1, State: "active",
+				})
+			}
+			return base, nil
+		},
+	}
+
+	sweeper := &schedules.OrphanSweeper{
+		ATEClient: ate,
+		Grants:    grants,
+		Now:       func() time.Time { return now },
+	}
+	res, err := sweeper.Sweep(context.Background(), schedules.OrphanSweepInput{
+		Atespaces: []string{"factory-r-homelab"},
+	})
+	if err != nil {
+		t.Fatalf("Sweep: %v", err)
+	}
+	if res.AtespacesScanned != 1 || res.ActorsInspected != 7 || res.SeedsSkipped != 1 || res.ActiveKept != 2 || res.GraceSkipped != 1 || res.OrphansDeleted != 2 {
+		t.Fatalf("unexpected OrphanSweepResult: %+v", res)
+	}
+	wantDeleted := []string{
+		"factory-r-homelab/turn-orphan@uid-orphan",
+		"factory-r-homelab/turn-owned@uid-stale-gen",
+	}
+	if !slices.Equal(ate.deleted, wantDeleted) {
+		t.Fatalf("deleted = %v, want %v", ate.deleted, wantDeleted)
+	}
+}
