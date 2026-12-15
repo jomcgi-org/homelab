@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -434,4 +435,166 @@ func TestClientCertificateSignature(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestParseAllowedIdentities(t *testing.T) {
+	// Empty defaults to coexistence allowlist (atenet-egress + author-apply).
+	got, err := parseAllowedIdentities("")
+	if err != nil {
+		t.Fatalf("empty allowlist: %v", err)
+	}
+	if len(got) != 2 || got[0] != gatewayID || got[1] != authorApplyID {
+		t.Fatalf("default allowlist = %v, want [%s %s]", got, gatewayID, authorApplyID)
+	}
+
+	// Whitespace trimming and deduplication.
+	got, err = parseAllowedIdentities(" " + authorApplyID + " , " + gatewayID + " , " + authorApplyID + " ")
+	if err != nil {
+		t.Fatalf("multi allowlist: %v", err)
+	}
+	if len(got) != 2 || got[0] != authorApplyID || got[1] != gatewayID {
+		t.Fatalf("parsed allowlist = %v", got)
+	}
+
+	// Single identity (author-apply only after v1 drain).
+	got, err = parseAllowedIdentities(authorApplyID)
+	if err != nil {
+		t.Fatalf("single allowlist: %v", err)
+	}
+	if len(got) != 1 || got[0] != authorApplyID {
+		t.Fatalf("single allowlist = %v", got)
+	}
+
+	// Invalid entries are rejected.
+	for _, bad := range []string{
+		"https://cluster.local/ns/factory/sa/author-apply",
+		"spiffe://cluster.local",
+		"spiffe:///ns/factory/sa/author-apply",
+		"not-a-spiffe-id",
+		", ,",
+	} {
+		if _, err := parseAllowedIdentities(bad); err == nil {
+			t.Errorf("parseAllowedIdentities(%q) succeeded, want error", bad)
+		}
+	}
+}
+
+func TestMultiIdentityAllowlistAndUnknownRejection(t *testing.T) {
+	caPub, caPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1700000000, 0)
+	caTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "push-guard-test-ca"},
+		IsCA: true, BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageCertSign, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, caPub, caPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := func(cert *x509.Certificate) []byte {
+		t.Helper()
+		leafPub, _, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		der, err := x509.CreateCertificate(rand.Reader, cert, ca, leafPub, caPriv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return der
+	}
+	root := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
+	private, err := x509.MarshalPKCS8PrivateKey(caPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	bundle, trust := filepath.Join(dir, "server.pem"), filepath.Join(dir, "ca.pem")
+	write(t, trust, root, 0o600)
+	serverPEM := append(bytes.Clone(root), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private})...)
+	write(t, bundle, serverPEM, 0o600)
+
+	var serial int64 = 10
+	verifyPeer := func(t *testing.T, cfg *tls.Config, spiffeID string) error {
+		t.Helper()
+		serial++
+		var uris []*url.URL
+		if spiffeID != "" {
+			u, err := url.Parse(spiffeID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			uris = []*url.URL{u}
+		}
+		der := issue(&x509.Certificate{
+			SerialNumber: big.NewInt(serial),
+			Subject:      pkix.Name{CommonName: "peer"},
+			NotBefore:    ca.NotBefore,
+			NotAfter:     ca.NotAfter,
+			URIs:         uris,
+			ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		})
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		chains, err := cert.Verify(x509.VerifyOptions{
+			Roots:       cfg.ClientCAs,
+			CurrentTime: now,
+			KeyUsages:   []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg.VerifyConnection(tls.ConnectionState{VerifiedChains: chains})
+	}
+
+	t.Run("coexistence admits atenet-egress and author-apply and rejects unknown", func(t *testing.T) {
+		cfg, err := loadTLSWithIdentities(bundle, trust, []string{gatewayID, authorApplyID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			id      string
+			allowed bool
+		}{
+			{gatewayID, true},
+			{authorApplyID, true},
+			{"spiffe://cluster.local/ns/factory/sa/review-apply", false},
+			{"spiffe://cluster.local/ns/factory/sa/author-runner", false},
+			{"spiffe://cluster.local/ns/factory-r-homelab/sa/default", false},
+			{"", false},
+		} {
+			err := verifyPeer(t, cfg, tc.id)
+			if (err == nil) != tc.allowed {
+				t.Errorf("peer %q: err=%v, want allowed=%v", tc.id, err, tc.allowed)
+			}
+		}
+	})
+
+	t.Run("post-drain admits only author-apply and rejects atenet-egress", func(t *testing.T) {
+		cfg, err := loadTLSWithIdentities(bundle, trust, []string{authorApplyID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := verifyPeer(t, cfg, authorApplyID); err != nil {
+			t.Fatalf("author-apply rejected: %v", err)
+		}
+		if err := verifyPeer(t, cfg, gatewayID); err == nil {
+			t.Fatal("atenet-egress accepted when allowlist contains only author-apply")
+		}
+	})
+
+	t.Run("empty allowlist fails closed", func(t *testing.T) {
+		if _, err := loadTLSWithIdentities(bundle, trust, nil); err == nil {
+			t.Fatal("empty allowlist accepted")
+		}
+	})
 }

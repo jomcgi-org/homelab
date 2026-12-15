@@ -1,0 +1,276 @@
+package author
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
+)
+
+const maxItsaplanBodyBytes = 1 << 20
+
+// ItsaplanClient calls the keyed Factory v2 upsert and decision routes in
+// projects/factory/chart/files/itsaplan/factory.ts. Every HTTP 409 Conflict is
+// wrapped via conflict.WrapHTTPStatus as a non-retryable Temporal error.
+type ItsaplanClient struct {
+	BaseURL    string
+	APIKey     string
+	APIKeyFile string
+	HTTPClient *http.Client
+}
+
+// HumanGateRequest matches PUT /projects/:projectKey/factory-human-gates/:gateKey.
+type HumanGateRequest struct {
+	Title            string  `json:"title,omitempty"`
+	Description      string  `json:"description,omitempty"`
+	ColumnID         *int64  `json:"columnId,omitempty"`
+	Priority         *string `json:"priority,omitempty"`
+	AssigneeUserID   *string `json:"assigneeUserId,omitempty"`
+	DelegateUserID   *string `json:"delegateUserId,omitempty"`
+	ParentID         *int64  `json:"parentId,omitempty"`
+	LabelIDs         []int64 `json:"labelIds,omitempty"`
+	AdoptIssueID     *int64  `json:"adoptIssueId,omitempty"`
+	ExpectedRevision *int    `json:"expectedRevision,omitempty"`
+}
+
+// HumanGateResponse matches the response of PUT .../factory-human-gates/:gateKey.
+type HumanGateResponse struct {
+	ID       int64  `json:"id"`
+	GateKey  string `json:"gateKey"`
+	Revision int    `json:"revision"`
+	Created  bool   `json:"created"`
+	Adopted  bool   `json:"adopted"`
+}
+
+// RunReceiptRequest matches PUT /issues/:issueId/factory-run-receipts/:receiptKey.
+type RunReceiptRequest struct {
+	Body             string         `json:"body,omitempty"`
+	RunID            string         `json:"runId,omitempty"`
+	TurnID           string         `json:"turnId,omitempty"`
+	Status           string         `json:"status,omitempty"`
+	Summary          string         `json:"summary,omitempty"`
+	Metadata         map[string]any `json:"metadata,omitempty"`
+	ExpectedRevision *int           `json:"expectedRevision,omitempty"`
+}
+
+// RunReceiptResponse matches the response of PUT .../factory-run-receipts/:receiptKey.
+type RunReceiptResponse struct {
+	ID         int64  `json:"id"`
+	IssueID    int64  `json:"issueId"`
+	ReceiptKey string `json:"receiptKey"`
+	Revision   int    `json:"revision"`
+	Created    bool   `json:"created"`
+}
+
+// ProposalRequest matches PUT /projects/:projectKey/factory-proposals/:proposalKey.
+type ProposalRequest struct {
+	Title            string   `json:"title"`
+	Description      string   `json:"description,omitempty"`
+	Choices          []string `json:"choices,omitempty"`
+	ColumnID         *int64   `json:"columnId,omitempty"`
+	Priority         *string  `json:"priority,omitempty"`
+	AssigneeUserID   *string  `json:"assigneeUserId,omitempty"`
+	DelegateUserID   *string  `json:"delegateUserId,omitempty"`
+	ParentID         *int64   `json:"parentId,omitempty"`
+	LabelIDs         []int64  `json:"labelIds,omitempty"`
+	ExpectedRevision *int     `json:"expectedRevision,omitempty"`
+}
+
+// ProposalResponse matches the response of PUT .../factory-proposals/:proposalKey.
+type ProposalResponse struct {
+	ID          int64   `json:"id"`
+	ProposalKey string  `json:"proposalKey"`
+	Revision    int     `json:"revision"`
+	Created     bool    `json:"created"`
+	Decided     bool    `json:"decided"`
+	Decision    string  `json:"decision,omitempty"`
+	Choice      *string `json:"choice,omitempty"`
+}
+
+// DecideProposalRequest matches POST /projects/:projectKey/factory-proposals/:proposalKey/decide
+// replacing Markdown choice/changelog scraping (HOME-644-1, HOME-538-1).
+type DecideProposalRequest struct {
+	Decision         string  `json:"decision"`
+	Choice           string  `json:"choice,omitempty"`
+	Comment          string  `json:"comment,omitempty"`
+	ColumnID         *int64  `json:"columnId,omitempty"`
+	AssigneeUserID   *string `json:"assigneeUserId,omitempty"`
+	DelegateUserID   *string `json:"delegateUserId,omitempty"`
+	ExpectedRevision *int    `json:"expectedRevision,omitempty"`
+	IdempotencyKey   string  `json:"idempotencyKey,omitempty"`
+}
+
+// DecideProposalResponse matches the response of POST .../decide.
+type DecideProposalResponse struct {
+	ID          int64   `json:"id"`
+	CommentID   int64   `json:"commentId"`
+	ProposalKey string  `json:"proposalKey"`
+	Decision    string  `json:"decision"`
+	Choice      *string `json:"choice,omitempty"`
+	Revision    int     `json:"revision"`
+	Decided     bool    `json:"decided"`
+	Created     bool    `json:"created"`
+}
+
+// CommentRequest matches PUT /issues/:issueId/factory-comments/:idempotencyKey.
+type CommentRequest struct {
+	Body             string `json:"body"`
+	ReplyToID        *int64 `json:"replyToId,omitempty"`
+	ExpectedRevision *int   `json:"expectedRevision,omitempty"`
+}
+
+// CommentResponse matches the response of PUT .../factory-comments/:idempotencyKey.
+type CommentResponse struct {
+	ID             int64  `json:"id"`
+	IssueID        int64  `json:"issueId"`
+	IdempotencyKey string `json:"idempotencyKey"`
+	Revision       int    `json:"revision"`
+	Created        bool   `json:"created"`
+}
+
+// KeyedTrackerClient is the interface consumed by AuthorApplyActivities and stop
+// compensation for all keyed itsaplan writes.
+type KeyedTrackerClient interface {
+	PutHumanGate(ctx context.Context, projectKey, gateKey string, req HumanGateRequest) (HumanGateResponse, error)
+	PutRunReceipt(ctx context.Context, issueID int64, receiptKey string, req RunReceiptRequest) (RunReceiptResponse, error)
+	PutProposal(ctx context.Context, projectKey, proposalKey string, req ProposalRequest) (ProposalResponse, error)
+	DecideProposal(ctx context.Context, projectKey, proposalKey string, req DecideProposalRequest) (DecideProposalResponse, error)
+	PutComment(ctx context.Context, issueID int64, idempotencyKey string, req CommentRequest) (CommentResponse, error)
+}
+
+var _ KeyedTrackerClient = (*ItsaplanClient)(nil)
+
+func (c *ItsaplanClient) PutHumanGate(ctx context.Context, projectKey, gateKey string, req HumanGateRequest) (HumanGateResponse, error) {
+	if strings.TrimSpace(projectKey) == "" || strings.TrimSpace(gateKey) == "" {
+		return HumanGateResponse{}, errors.New("itsaplan: projectKey and gateKey are required")
+	}
+	p := fmt.Sprintf("/projects/%s/factory-human-gates/%s", url.PathEscape(projectKey), url.PathEscape(gateKey))
+	var out HumanGateResponse
+	if err := c.doJSON(ctx, http.MethodPut, p, req, &out); err != nil {
+		return HumanGateResponse{}, err
+	}
+	return out, nil
+}
+
+func (c *ItsaplanClient) PutRunReceipt(ctx context.Context, issueID int64, receiptKey string, req RunReceiptRequest) (RunReceiptResponse, error) {
+	if issueID <= 0 || strings.TrimSpace(receiptKey) == "" {
+		return RunReceiptResponse{}, errors.New("itsaplan: issueID and receiptKey are required")
+	}
+	p := fmt.Sprintf("/issues/%d/factory-run-receipts/%s", issueID, url.PathEscape(receiptKey))
+	var out RunReceiptResponse
+	if err := c.doJSON(ctx, http.MethodPut, p, req, &out); err != nil {
+		return RunReceiptResponse{}, err
+	}
+	return out, nil
+}
+
+func (c *ItsaplanClient) PutProposal(ctx context.Context, projectKey, proposalKey string, req ProposalRequest) (ProposalResponse, error) {
+	if strings.TrimSpace(projectKey) == "" || strings.TrimSpace(proposalKey) == "" {
+		return ProposalResponse{}, errors.New("itsaplan: projectKey and proposalKey are required")
+	}
+	p := fmt.Sprintf("/projects/%s/factory-proposals/%s", url.PathEscape(projectKey), url.PathEscape(proposalKey))
+	var out ProposalResponse
+	if err := c.doJSON(ctx, http.MethodPut, p, req, &out); err != nil {
+		return ProposalResponse{}, err
+	}
+	return out, nil
+}
+
+func (c *ItsaplanClient) DecideProposal(ctx context.Context, projectKey, proposalKey string, req DecideProposalRequest) (DecideProposalResponse, error) {
+	if strings.TrimSpace(projectKey) == "" || strings.TrimSpace(proposalKey) == "" || strings.TrimSpace(req.Decision) == "" {
+		return DecideProposalResponse{}, errors.New("itsaplan: projectKey, proposalKey, and decision are required")
+	}
+	p := fmt.Sprintf("/projects/%s/factory-proposals/%s/decide", url.PathEscape(projectKey), url.PathEscape(proposalKey))
+	var out DecideProposalResponse
+	if err := c.doJSON(ctx, http.MethodPost, p, req, &out); err != nil {
+		return DecideProposalResponse{}, err
+	}
+	return out, nil
+}
+
+func (c *ItsaplanClient) PutComment(ctx context.Context, issueID int64, idempotencyKey string, req CommentRequest) (CommentResponse, error) {
+	if issueID <= 0 || strings.TrimSpace(idempotencyKey) == "" || strings.TrimSpace(req.Body) == "" {
+		return CommentResponse{}, errors.New("itsaplan: issueID, idempotencyKey, and body are required")
+	}
+	p := fmt.Sprintf("/issues/%d/factory-comments/%s", issueID, url.PathEscape(idempotencyKey))
+	var out CommentResponse
+	if err := c.doJSON(ctx, http.MethodPut, p, req, &out); err != nil {
+		return CommentResponse{}, err
+	}
+	return out, nil
+}
+
+func (c *ItsaplanClient) doJSON(ctx context.Context, method, path string, body any, out any) error {
+	base := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
+	if base == "" {
+		return errors.New("itsaplan base URL not configured")
+	}
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("itsaplan marshal request: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(encoded))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	apiKey, err := c.resolveAPIKey()
+	if err != nil {
+		return err
+	}
+	if apiKey != "" {
+		req.Header.Set("x-api-key", apiKey)
+	}
+
+	hc := c.HTTPClient
+	if hc == nil {
+		hc = &http.Client{Timeout: 30 * time.Second}
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return fmt.Errorf("itsaplan %s %s: %w", method, path, err)
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxItsaplanBodyBytes))
+	if err != nil {
+		return fmt.Errorf("itsaplan read response: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		detail := strings.TrimSpace(string(raw))
+		if detail == "" {
+			detail = http.StatusText(resp.StatusCode)
+		}
+		return conflict.WrapHTTPStatus(resp.StatusCode, "itsaplan", detail)
+	}
+	if out != nil && len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, out); err != nil {
+			return fmt.Errorf("itsaplan decode %s %s: %w", method, path, err)
+		}
+	}
+	return nil
+}
+
+func (c *ItsaplanClient) resolveAPIKey() (string, error) {
+	if key := strings.TrimSpace(c.APIKey); key != "" {
+		return key, nil
+	}
+	if path := strings.TrimSpace(c.APIKeyFile); path != "" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return "", fmt.Errorf("read itsaplan API key file: %w", err)
+		}
+		return strings.TrimSpace(string(raw)), nil
+	}
+	return "", nil
+}

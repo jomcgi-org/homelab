@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "review.go",
         "store.go",
+        "work_item.go",
     ],
     importpath = "github.com/jomcgi/homelab/projects/factory/v2/artifacts/store",
     visibility = [
@@ -19,6 +20,7 @@ go_test(
     srcs = [
         "review_test.go",
         "store_test.go",
+        "work_item_test.go",
     ],
     data = ["@postgres_test//:postgres"],
     embed = [":store"],

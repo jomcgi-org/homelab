@@ -4,7 +4,6 @@
 package workflows
 
 import (
-	"errors"
 	"fmt"
 	"time"
 
@@ -87,120 +86,7 @@ func DrainHandlersAndSignals(ctx workflow.Context, activeUpdates *int, drainFns 
 
 // PRReviewWorkflow and its types live in pr_review.go.
 
-// --- WorkItemWorkflow -------------------------------------------------------
-
-// WorkItemStopSignal requests a monotonic operator stop on a work item.
-type WorkItemStopSignal struct {
-	StopGeneration int    `json:"stop_generation"`
-	RequestedBy    string `json:"requested_by"`
-	Reason         string `json:"reason"`
-}
-
-// WorkItemSteerUpdate carries an authenticated compact operator decision/steer receipt.
-type WorkItemSteerUpdate struct {
-	Operator        string `json:"operator"`
-	ExpectedHeadSHA string `json:"expected_head_sha"`
-	IdempotencyKey  string `json:"idempotency_key"`
-	Action          string `json:"action"`
-}
-
-// WorkItemSteerAck acknowledges an accepted operator update.
-type WorkItemSteerAck struct {
-	Accepted       bool   `json:"accepted"`
-	IdempotencyKey string `json:"idempotency_key"`
-}
-
-// WorkItemInput is the compact state carried across WorkItemWorkflow runs.
-type WorkItemInput struct {
-	Binding        string `json:"binding"`
-	Project        string `json:"project"`
-	IssueKey       string `json:"issue_key"`
-	StopGeneration int    `json:"stop_generation"`
-	TurnSequence   int    `json:"turn_sequence"`
-	LastSteerKey   string `json:"last_steer_key,omitempty"`
-}
-
-// WorkItemResult is the compact terminal receipt of WorkItemWorkflow.
-type WorkItemResult struct {
-	IssueKey       string `json:"issue_key"`
-	StopGeneration int    `json:"stop_generation"`
-	TurnSequence   int    `json:"turn_sequence"`
-	Status         string `json:"status"`
-}
-
-// WorkItemWorkflow orchestrates implementation turns, operator updates, and monotonic stops.
-func WorkItemWorkflow(ctx workflow.Context, in WorkItemInput) (WorkItemResult, error) {
-	state := in
-	activeUpdates := 0
-	stopped := false
-
-	if err := workflow.SetUpdateHandlerWithOptions(
-		ctx,
-		UpdateWorkItemSteer,
-		func(_ workflow.Context, req WorkItemSteerUpdate) (WorkItemSteerAck, error) {
-			activeUpdates++
-			defer func() { activeUpdates-- }()
-			state.LastSteerKey = req.IdempotencyKey
-			return WorkItemSteerAck{Accepted: true, IdempotencyKey: req.IdempotencyKey}, nil
-		},
-		workflow.UpdateHandlerOptions{
-			Validator: func(_ workflow.Context, req WorkItemSteerUpdate) error {
-				if req.Operator == "" || req.IdempotencyKey == "" {
-					return errors.New("steer update requires operator and idempotency_key")
-				}
-				return nil
-			},
-		},
-	); err != nil {
-		return WorkItemResult{}, err
-	}
-
-	stopCh := workflow.GetSignalChannel(ctx, SignalWorkItemStop)
-	drainStops := func() bool {
-		var sig WorkItemStopSignal
-		if !stopCh.ReceiveAsync(&sig) {
-			return false
-		}
-		if sig.StopGeneration > state.StopGeneration {
-			state.StopGeneration = sig.StopGeneration
-		}
-		stopped = true
-		return true
-	}
-
-	for drainStops() {
-	}
-
-	if stopped {
-		if err := DrainHandlersAndSignals(ctx, &activeUpdates, drainStops); err != nil {
-			return WorkItemResult{}, err
-		}
-		return WorkItemResult{
-			IssueKey:       state.IssueKey,
-			StopGeneration: state.StopGeneration,
-			TurnSequence:   state.TurnSequence,
-			Status:         "stopped",
-		}, nil
-	}
-
-	if ShouldContinueAsNew(ctx) {
-		if err := DrainHandlersAndSignals(ctx, &activeUpdates, drainStops); err != nil {
-			return WorkItemResult{}, err
-		}
-		return WorkItemResult{}, workflow.NewContinueAsNewError(ctx, WorkItemWorkflow, state)
-	}
-
-	state.TurnSequence++
-	if err := DrainHandlersAndSignals(ctx, &activeUpdates, drainStops); err != nil {
-		return WorkItemResult{}, err
-	}
-	return WorkItemResult{
-		IssueKey:       state.IssueKey,
-		StopGeneration: state.StopGeneration,
-		TurnSequence:   state.TurnSequence,
-		Status:         "completed",
-	}, nil
-}
+// WorkItemWorkflow and its types live in work_item.go.
 
 // ScheduledPassWorkflow and its types live in scheduled_pass.go.
 
