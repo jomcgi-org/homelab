@@ -1,0 +1,133 @@
+package schedules_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/payloadguard"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/schedules"
+)
+
+func TestCatalogCompletenessAndPlannerSchedules(t *testing.T) {
+	planners := schedules.PlannerSchedules()
+	if len(planners) != 9 {
+		t.Fatalf("len(PlannerSchedules) = %d, want 9", len(planners))
+	}
+
+	wantPlanners := []string{
+		schedules.PassTriage,
+		schedules.PassDeliveryRetrospective,
+		schedules.PassDeliveryHealth,
+		schedules.PassTrustDrift,
+		schedules.PassDocumentationDrift,
+		schedules.PassDeliveryMetrics,
+		schedules.PassFable,
+		schedules.PassStateMachines,
+		schedules.PassFactoryMemoryAudit,
+	}
+	gotNames := make(map[string]schedules.PassSpec, len(planners))
+	for _, p := range planners {
+		gotNames[p.Name] = p
+		if p.Atespace == "tool-guidance" {
+			t.Fatalf("pass %q must not use retired tool-guidance pool", p.Name)
+		}
+	}
+	for _, name := range wantPlanners {
+		if _, ok := gotNames[name]; !ok {
+			t.Errorf("missing planner schedule %q", name)
+		}
+	}
+
+	// Verify tool-guidance prompt text is folded into static prompt text on
+	// delivery-metrics (and there is no separate tool-guidance pass).
+	if _, ok := schedules.LookupPass("tool-guidance"); ok {
+		t.Fatal("retired tool-guidance pass must not exist as a standalone schedule")
+	}
+	dm, ok := schedules.LookupPass(schedules.PassDeliveryMetrics)
+	if !ok {
+		t.Fatal("delivery-metrics pass missing")
+	}
+	if !strings.Contains(dm.StaticPrompt, "factory_mandoline_calls_total") {
+		t.Fatalf("delivery-metrics static prompt missing folded tool-guidance text")
+	}
+	if !dm.FixVerdicts {
+		t.Fatal("delivery-metrics must have FixVerdicts enabled")
+	}
+
+	// Verify aliases resolve cleanly.
+	if p, ok := schedules.LookupPass("memory-audit"); !ok || p.Name != schedules.PassFactoryMemoryAudit {
+		t.Fatalf("LookupPass(memory-audit) = (%+v, %v), want %q", p, ok, schedules.PassFactoryMemoryAudit)
+	}
+	if p, ok := schedules.LookupPass("fix_verdicts"); !ok || p.Name != schedules.PassFixVerdicts {
+		t.Fatalf("LookupPass(fix_verdicts) = (%+v, %v), want %q", p, ok, schedules.PassFixVerdicts)
+	}
+
+	// Verify all required Slice 4 passes exist and pass payloadguard validation.
+	required := []string{
+		schedules.PassGitHubReconcile,
+		schedules.PassItsaplanReconcile,
+		schedules.PassOrphanSweep,
+		schedules.PassSessionMergeCloses,
+		schedules.PassEscapedDefectScan,
+		schedules.PassFixVerdicts,
+		schedules.PassTLAChecks,
+		schedules.PassSemgrepSync,
+		schedules.PassFable,
+		schedules.PassArbiter,
+		schedules.PassFactoryMemoryAudit,
+		schedules.PassStoryboardNarrative,
+		schedules.PassIntsecTriage,
+		schedules.PassIntsecAudit,
+	}
+	for _, name := range required {
+		spec, ok := schedules.LookupPass(name)
+		if !ok {
+			t.Errorf("required pass %q missing from catalog", name)
+			continue
+		}
+		if spec.WorkflowID("2026-12-15T12:00Z") != "pass/"+name+"/2026-12-15T12:00Z" {
+			t.Errorf("unexpected WorkflowID for %q: %q", name, spec.WorkflowID("2026-12-15T12:00Z"))
+		}
+		arg := schedules.ScheduleWorkflowArg{
+			PassName:       spec.Name,
+			Bucket:         "scheduled",
+			Mode:           string(spec.Mode),
+			Namespace:      spec.Namespace,
+			ApplyTaskQueue: spec.ApplyTaskQueue,
+			Atespace:       spec.Atespace,
+			ActorTemplate:  spec.ActorTemplate,
+			Pool:           spec.Pool,
+			MaxTurnSeconds: spec.MaxTurnSeconds,
+			MaxTurns:       spec.MaxTurns,
+		}
+		if err := payloadguard.ValidateValues(nil, arg); err != nil {
+			t.Errorf("schedule workflow arg for %q failed payloadguard: %v", name, err)
+		}
+		if spec.MaxTurnSeconds > 3600 {
+			t.Errorf("pass %q MaxTurnSeconds=%d exceeds 3600s child bound", name, spec.MaxTurnSeconds)
+		}
+	}
+}
+
+func TestCatalogNamespaceIsolation(t *testing.T) {
+	factoryPasses := schedules.PassesForNamespace(roles.NamespaceFactory)
+	intsecPasses := schedules.PassesForNamespace(roles.NamespaceFactoryIntsec)
+
+	if len(factoryPasses) == 0 || len(intsecPasses) == 0 {
+		t.Fatalf("expected non-empty pass lists: factory=%d intsec=%d", len(factoryPasses), len(intsecPasses))
+	}
+	for _, p := range factoryPasses {
+		if p.Atespace == schedules.AtespaceIntsec || p.Mode == schedules.PassModeIntsec {
+			t.Errorf("factory namespace pass %q leaks into INTSEC", p.Name)
+		}
+	}
+	for _, p := range intsecPasses {
+		if p.Atespace != schedules.AtespaceIntsec || p.Mode != schedules.PassModeIntsec {
+			t.Errorf("factory-intsec pass %q has wrong atespace=%q mode=%q", p.Name, p.Atespace, p.Mode)
+		}
+		if p.RunnerTaskQueue != string(roles.RoleIntsecRunner) || p.ApplyTaskQueue != string(roles.RoleIntsecApply) {
+			t.Errorf("factory-intsec pass %q has wrong task queues runner=%q apply=%q", p.Name, p.RunnerTaskQueue, p.ApplyTaskQueue)
+		}
+	}
+}

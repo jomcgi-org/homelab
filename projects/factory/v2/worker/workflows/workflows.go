@@ -202,47 +202,7 @@ func WorkItemWorkflow(ctx workflow.Context, in WorkItemInput) (WorkItemResult, e
 	}, nil
 }
 
-// --- ScheduledPassWorkflow --------------------------------------------------
-
-// ScheduledPassInput configures one periodic factory pass execution.
-type ScheduledPassInput struct {
-	PassName string `json:"pass_name"`
-	Bucket   string `json:"bucket"`
-}
-
-// ScheduledPassResult is the compact receipt of one ScheduledPassWorkflow execution.
-type ScheduledPassResult struct {
-	PassName string `json:"pass_name"`
-	Bucket   string `json:"bucket"`
-	Status   string `json:"status"`
-}
-
-// ScheduledPassWorkflow executes one bounded periodic pass activity (such as SweepOrphanActors).
-func ScheduledPassWorkflow(ctx workflow.Context, in ScheduledPassInput) (ScheduledPassResult, error) {
-	ao := workflow.ActivityOptions{
-		StartToCloseTimeout: 2 * time.Minute,
-		RetryPolicy: &temporal.RetryPolicy{
-			InitialInterval:    time.Second,
-			BackoffCoefficient: 2.0,
-			MaximumInterval:    30 * time.Second,
-			MaximumAttempts:    3,
-		},
-	}
-	actCtx := workflow.WithActivityOptions(ctx, ao)
-	var acts *activities.RunnerActivities
-	var out activities.ScheduledPassOutput
-	if err := workflow.ExecuteActivity(actCtx, acts.ExecuteScheduledPass, activities.ScheduledPassInput{
-		PassName: in.PassName,
-		Bucket:   in.Bucket,
-	}).Get(ctx, &out); err != nil {
-		return ScheduledPassResult{}, err
-	}
-	return ScheduledPassResult{
-		PassName: out.PassName,
-		Bucket:   out.Bucket,
-		Status:   out.Status,
-	}, nil
-}
+// ScheduledPassWorkflow and its types live in scheduled_pass.go.
 
 // --- Slice 1 PilotTurnWorkflow ----------------------------------------------
 
