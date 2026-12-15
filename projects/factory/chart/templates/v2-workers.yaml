@@ -259,6 +259,11 @@ spec:
               mountPath: /var/run/review-broker
               readOnly: true
             {{- end }}
+            {{- if eq $role "author-apply" }}
+            - name: bosun-notify-token
+              mountPath: /var/run/bosun-notify
+              readOnly: true
+            {{- end }}
             {{- if and (eq $role "author-apply") $.Values.itsaplan.enabled }}
             - name: itsaplan-key
               mountPath: /var/run/secrets/itsaplan
@@ -341,6 +346,15 @@ spec:
             sources:
               - serviceAccountToken:
                   audience: factory-review-broker
+                  expirationSeconds: 3600
+                  path: token
+        {{- end }}
+        {{- if eq $role "author-apply" }}
+        - name: bosun-notify-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: bosun-notify
                   expirationSeconds: 3600
                   path: token
         {{- end }}
@@ -442,6 +456,18 @@ spec:
               protocol: TCP
     {{- end }}
     {{- if eq $role "author-apply" }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $.Values.networkPolicy.bosunBridge.namespace }}
+            app.kubernetes.io/name: factory-discord-bridge
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+          rules:
+            http:
+              - method: POST
+                path: "^/notify$"
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory-r-homelab

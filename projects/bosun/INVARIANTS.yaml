@@ -15,7 +15,7 @@ invariants:
   test: //projects/factory/discord/render:input_test
   state: live
 - id: FACT-228
-  statement: Agent notifications require the named connector credential, a configured target and fixed fields. Discord posts suppress all mentions.
+  statement: Agent notifications require an authorized caller ServiceAccount JWT verified via TokenReview, a configured target and fixed fields. Discord posts suppress all mentions.
   mechanism:
   - projects/bosun/notify/notify.go
   - projects/factory/discord/notification.go

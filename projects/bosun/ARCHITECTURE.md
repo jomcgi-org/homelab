@@ -11,7 +11,7 @@ flowchart LR
   BR -- "Bearer SA JWT SSE" --> ART["factory-artifacts (factory:8080)"]
   BR -- "gRPC actor control" --> ATE["ate-api-server (ate-system:443)"]
   BR -- "TCP 8080" --> RND["factory-discord-render (egressDeny all)"]
-  APP["author-apply (factory)"] -- "Basic Auth POST /notify" --> BR
+  APP["author-apply (factory)"] -- "Bearer SA JWT POST /notify" --> BR
   ATE -- "Systrap scale-to-zero" --> POOLS["5 Bosun WorkerPools (HPAs 600s / 900s)"]
 ```
 
@@ -19,7 +19,7 @@ flowchart LR
 | --- | --- | --- | --- | --- | --- |
 | `stream` | Consumes live SSE turn events from `factory-artifacts` (`/v1/turns/{turn_id}/stream`) with `Last-Event-ID` resume. | `projects/bosun/stream/` | Built from `main` | Incremental turn events from `factory-artifacts`. | Projected SA JWT (`aud: factory-artifacts`). |
 | `hermes` | Snapshots Hermes `state.db` via SQLite `VACUUM INTO` and archives `state.db`, `MEMORY.md`, and `USER.md` with strict restore validation. | `projects/bosun/hermes/` | Built from `main` | Hermes SQLite state and memory files from sandbox runs. | None. |
-| `notify` | Serves `POST /notify` with Basic Auth, fixed-field validation, mention suppression (`FACT-228`), and UTC-day channel-history deduplication (`HOME-228-1`). | `projects/bosun/notify/` | Built from `main` | Notification payloads from authorized factory callers (`author-apply`). | Shared caller password from `factory-notify-caller`; Discord bot token. |
+| `notify` | Serves `POST /notify` with projected ServiceAccount JWT (`TokenReview`), fixed-field validation, mention suppression (`FACT-228`), and UTC-day channel-history deduplication (`HOME-228-1`). | `projects/bosun/notify/` | Built from `main` | Notification payloads from authorized factory callers (`author-apply`). | `TokenReview` RBAC (`aud: bosun-notify`); Discord bot token. |
 | `chart` / `deploy` | Standalone Helm chart and Argo CD Application managing `discord-bridge`, `factory-discord-render` (`HOME-585-1`), and five Systrap scale-to-zero `WorkerPool`s with HPAs. | `projects/bosun/chart/`, `projects/bosun/deploy/` | Chart `0.1.0` | Chart values. | 1Password items via `OnePasswordItem` (zero embedded secrets). |
 
 ## Trust boundaries and security controls
@@ -27,7 +27,7 @@ flowchart LR
 - **Zero `kagent` dependency:** Standalone Bosun declares zero `api.kagent.dev` resources and no `kagent` controller egress.
 - **Scale-to-zero Systrap pools:** `factory-discord-agent`, `factory-discord-operator`, and `discord-1501965852042330302` scale to zero with `600s` scale-down stabilization; `discord-explorer` and `discord-unsafe` use `900s`.
 - **Renderer isolation (`HOME-585-1`):** `factory-discord-render` sets `egressDeny: [{toEntities: [all]}]` and admits ingress only from `factory-discord-bridge` on TCP `8080`.
-- **Notification boundary (`FACT-228`, `HOME-228-1`):** `POST /notify` requires Basic Auth, allowlisted channel IDs, fixed fields, empty `allowed_mentions.parse`, and same-day UTC channel-history deduplication.
+- **Notification boundary (`FACT-228`, `HOME-228-1`):** `POST /notify` requires a projected ServiceAccount JWT verified via Kubernetes `TokenReview` (`aud: bosun-notify`, restricted to allowlisted subjects such as `system:serviceaccount:factory:author-apply`), allowlisted channel IDs, fixed fields, empty `allowed_mentions.parse`, and same-day UTC channel-history deduplication.
 
 ## Direction
 

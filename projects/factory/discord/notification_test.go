@@ -1,7 +1,9 @@
 package discord
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,17 @@ import (
 	"testing"
 	"time"
 )
+
+func fakeNotifyAuth(_ context.Context, token string) (string, error) {
+	switch token {
+	case "author-apply-jwt":
+		return "system:serviceaccount:factory:author-apply", nil
+	case "other-jwt":
+		return "system:serviceaccount:default:other", nil
+	default:
+		return "", errors.New("unauthenticated")
+	}
+}
 
 func TestNotification(t *testing.T) {
 	calls := 0
@@ -31,19 +44,21 @@ func TestNotification(t *testing.T) {
 		}
 	}))
 	defer api.Close()
-	handler := NotificationHandler(map[string]string{"homelab": "123"}, func() (string, error) { return "caller", nil }, &REST{Base: api.URL, Token: func() (string, error) { return "bosun", nil }})
+	handler := NotificationHandler(map[string]string{"homelab": "123"}, fakeNotifyAuth, nil, &REST{Base: api.URL, Token: func() (string, error) { return "bosun", nil }})
 	for _, tc := range []struct {
-		user, password, channel, title string
-		status                         int
+		bearer, channel, title string
+		status                 int
 	}{
-		{"other", "caller", "homelab", "Scheduled agent alert", 403},
-		{"factory-connector", "", "homelab", "Scheduled agent alert", 403},
-		{"factory-connector", "caller", "456", "Scheduled agent alert", 403},
-		{"factory-connector", "caller", "homelab", "@everyone", 400},
-		{"factory-connector", "caller", "homelab", "Scheduled agent alert", 204},
+		{"other-jwt", "homelab", "Scheduled agent alert", 403},
+		{"", "homelab", "Scheduled agent alert", 403},
+		{"author-apply-jwt", "456", "Scheduled agent alert", 403},
+		{"author-apply-jwt", "homelab", "@everyone", 400},
+		{"author-apply-jwt", "homelab", "Scheduled agent alert", 204},
 	} {
 		req := httptest.NewRequest("POST", "/notify", strings.NewReader(`{"Text":{"Key":"unique","Title":"`+tc.title+`"},"Level":"info","Channel":"`+tc.channel+`"}`))
-		req.SetBasicAuth(tc.user, tc.password)
+		if tc.bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+tc.bearer)
+		}
 		w := httptest.NewRecorder()
 		handler(w, req)
 		if w.Code != tc.status {
@@ -97,9 +112,9 @@ func TestNotificationReplayAfterRestart(t *testing.T) {
 	defer api.Close()
 	send := func(key string) int {
 		// A new handler per call has no memory of earlier sends.
-		handler := NotificationHandler(map[string]string{"homelab": "123"}, func() (string, error) { return "caller", nil }, &REST{Base: api.URL, Token: func() (string, error) { return "bosun", nil }})
+		handler := NotificationHandler(map[string]string{"homelab": "123"}, fakeNotifyAuth, nil, &REST{Base: api.URL, Token: func() (string, error) { return "bosun", nil }})
 		req := httptest.NewRequest("POST", "/notify", strings.NewReader(`{"Text":{"Key":"`+key+`","Title":"Factory notify sink is live"},"Level":"info","Channel":"homelab"}`))
-		req.SetBasicAuth("factory-connector", "caller")
+		req.Header.Set("Authorization", "Bearer author-apply-jwt")
 		w := httptest.NewRecorder()
 		handler(w, req)
 		return w.Code
@@ -135,9 +150,9 @@ func TestRetrospectiveReplayAcrossMidnight(t *testing.T) {
 		defer api.Close()
 		body := fmt.Sprintf(`{"Text":{"Key":"report-key","Title":"Daily delivery","Delivery":{"Day":"%s","Merges":%d,"JoeLink":"https://factory-plan.jomcgi.dev/factory/HOME","Items":[{"Project":"Maps","Outcome":"Routes load.","Link":"https://github.com/jomcgi-org/homelab/pull/7"}]}},"Level":"info","Channel":"homelab"}`, yesterday.Format(time.DateOnly), merges)
 		send := func() {
-			handler := NotificationHandler(map[string]string{"homelab": "123"}, func() (string, error) { return "caller", nil }, &REST{Base: api.URL, Token: func() (string, error) { return "bosun", nil }})
+			handler := NotificationHandler(map[string]string{"homelab": "123"}, fakeNotifyAuth, nil, &REST{Base: api.URL, Token: func() (string, error) { return "bosun", nil }})
 			req := httptest.NewRequest("POST", "/notify", strings.NewReader(body))
-			req.SetBasicAuth("factory-connector", "caller")
+			req.Header.Set("Authorization", "Bearer author-apply-jwt")
 			w := httptest.NewRecorder()
 			handler(w, req)
 			if w.Code != 204 {

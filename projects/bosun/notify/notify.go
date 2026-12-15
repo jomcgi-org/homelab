@@ -9,7 +9,6 @@ package notify
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -76,10 +75,12 @@ type Poster interface {
 type Config struct {
 	// Channels maps logical channel targets (e.g. "factory") to Discord snowflake IDs.
 	Channels map[string]string
-	// AllowedUsers lists permitted Basic Auth usernames (defaults to ["author-apply"]).
-	AllowedUsers []string
-	// Credential returns the expected shared Basic Auth password.
-	Credential func() (string, error)
+	// AllowedSubjects lists permitted Kubernetes ServiceAccount subjects
+	// (defaults to ["system:serviceaccount:factory:author-apply"]).
+	AllowedSubjects []string
+	// Authenticate validates a caller's projected ServiceAccount JWT bearer token
+	// (via Kubernetes TokenReview) and returns the authenticated subject.
+	Authenticate func(ctx context.Context, token string) (string, error)
 	// Poster delivers messages and reads Discord channel history.
 	Poster Poster
 	// Now overrides the UTC clock in tests.
@@ -98,16 +99,16 @@ func RefLine(nonce string) string {
 }
 
 // Handler returns an http.HandlerFunc implementing POST /notify with FACT-228
-// and HOME-228-1 controls.
+// and HOME-228-1 controls using projected ServiceAccount JWT caller auth.
 func Handler(cfg Config) http.HandlerFunc {
-	allowedUsers := make(map[string]struct{}, len(cfg.AllowedUsers))
-	if len(cfg.AllowedUsers) == 0 {
-		allowedUsers["author-apply"] = struct{}{}
+	allowedSubjects := make(map[string]struct{}, len(cfg.AllowedSubjects))
+	if len(cfg.AllowedSubjects) == 0 {
+		allowedSubjects["system:serviceaccount:factory:author-apply"] = struct{}{}
 	} else {
-		for _, u := range cfg.AllowedUsers {
-			u = strings.TrimSpace(u)
-			if u != "" {
-				allowedUsers[u] = struct{}{}
+		for _, s := range cfg.AllowedSubjects {
+			s = strings.TrimSpace(s)
+			if s != "" {
+				allowedSubjects[s] = struct{}{}
 			}
 		}
 	}
@@ -126,17 +127,18 @@ func Handler(cfg Config) http.HandlerFunc {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		user, password, ok := r.BasicAuth()
-		if !ok || cfg.Credential == nil {
+		scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+		token = strings.TrimSpace(token)
+		if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" || cfg.Authenticate == nil {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		if _, userOK := allowedUsers[user]; !userOK {
+		subject, err := cfg.Authenticate(r.Context(), token)
+		if err != nil {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		expected, err := cfg.Credential()
-		if err != nil || expected == "" || subtle.ConstantTimeCompare([]byte(password), []byte(expected)) != 1 {
+		if _, subjectOK := allowedSubjects[subject]; !subjectOK {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
