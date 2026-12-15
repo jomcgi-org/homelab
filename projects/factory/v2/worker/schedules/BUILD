@@ -38,7 +38,6 @@ go_test(
     deps = [
         ":schedules",
         "//projects/factory/run/ateapi",
-        "//projects/factory/v2/worker/activities",
         "//projects/factory/v2/worker/payloadguard",
         "//projects/factory/v2/worker/roles",
         "@io_temporal_go_api//serviceerror",
