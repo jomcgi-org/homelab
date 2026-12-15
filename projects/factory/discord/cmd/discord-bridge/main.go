@@ -24,8 +24,11 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"k8s.io/client-go/kubernetes"
+	k8srest "k8s.io/client-go/rest"
 
 	"github.com/jomcgi/homelab/projects/bosun/stream"
+	"github.com/jomcgi/homelab/projects/factory/broker/auth"
 	"github.com/jomcgi/homelab/projects/factory/discord"
 	"github.com/jomcgi/homelab/projects/factory/run/ateapi"
 )
@@ -87,12 +90,36 @@ func durationEnv(name string, def time.Duration) (time.Duration, error) {
 	return d, nil
 }
 
-func notifyCredential() func() (string, error) {
-	path := firstEnv("FACTORY_NOTIFY_PASSWORD_FILE", "NOTIFY_PASSWORD_FILE")
-	if path == "" {
-		path = "/var/run/secrets/factory-notify/app-password"
+func notifyAuthenticator(log *slog.Logger) (func(context.Context, string) (string, error), []string) {
+	rawSubjects := strings.TrimSpace(os.Getenv("FACTORY_NOTIFY_ALLOWED_SUBJECTS"))
+	if rawSubjects == "" {
+		return nil, nil
 	}
-	return fileValue(path)
+	var allowed []string
+	for _, s := range strings.Split(rawSubjects, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			allowed = append(allowed, s)
+		}
+	}
+	if len(allowed) == 0 {
+		return nil, nil
+	}
+	audience := strings.TrimSpace(os.Getenv("FACTORY_NOTIFY_TOKEN_AUDIENCE"))
+	if audience == "" {
+		audience = "bosun-notify"
+	}
+	cfg, err := k8srest.InClusterConfig()
+	if err != nil {
+		log.Warn("notify token review unavailable outside cluster", "error", err)
+		return nil, allowed
+	}
+	client, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		log.Warn("notify token review client failed", "error", err)
+		return nil, allowed
+	}
+	reviewer := &auth.Reviewer{Client: client, Audience: audience, Logger: log}
+	return reviewer.Review, allowed
 }
 
 type runOptions struct {
@@ -372,9 +399,10 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 		return 0
 	}))
 
+	notifyAuth, notifySubjects := notifyAuthenticator(log)
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
-	mux.Handle("POST /notify", discord.NotificationHandler(policy.NotificationChannels, notifyCredential(), rest))
+	mux.Handle("POST /notify", discord.NotificationHandler(policy.NotificationChannels, notifyAuth, notifySubjects, rest))
 	mux.Handle("GET /sessions/{id}", bridge.SessionPlaces)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)

@@ -151,7 +151,7 @@ def test_bridge_consumes_factory_artifacts_sse_and_has_scoped_netpol() -> None:
     assert deploy["spec"]["strategy"] == {"type": "Recreate"}
     pod = deploy["spec"]["template"]["spec"]
     assert pod["serviceAccountName"] == "factory-discord-bridge"
-    assert pod["automountServiceAccountToken"] is False
+    assert pod["automountServiceAccountToken"] is True
     assert pod["securityContext"]["runAsNonRoot"] is True
     assert pod["securityContext"]["runAsUser"] == 65532
 
@@ -160,6 +160,19 @@ def test_bridge_consumes_factory_artifacts_sse_and_has_scoped_netpol() -> None:
     assert env["ARTIFACTS_URL"] == "http://factory-artifacts.factory.svc:8080"
     assert env["ARTIFACTS_TOKEN_FILE"] == "/var/run/secrets/artifacts/token"
     assert env["ATE_ENDPOINT"] == "dns:///api.ate-system.svc:443"
+    assert env["FACTORY_NOTIFY_TOKEN_AUDIENCE"] == "bosun-notify"
+    assert (
+        env["FACTORY_NOTIFY_ALLOWED_SUBJECTS"]
+        == "system:serviceaccount:factory:author-apply"
+    )
+    assert "FACTORY_NOTIFY_PASSWORD_FILE" not in env
+    assert not any(
+        d["kind"] == "OnePasswordItem"
+        and d["metadata"]["name"] == "factory-notify-caller"
+        for d in docs
+    )
+    _one(docs, "ClusterRole", "bosun-notify-tokenreview")
+    _one(docs, "ClusterRoleBinding", "bosun-notify-tokenreview")
     assert (
         env["DISCORD_RENDER_URL"]
         == "http://factory-discord-render.factory-discord.svc:8080"
@@ -225,16 +238,7 @@ def test_bridge_consumes_factory_artifacts_sse_and_has_scoped_netpol() -> None:
         and rule["toPorts"] == [{"ports": [{"port": "443", "protocol": "TCP"}]}]
         for rule in cnp["egress"]
     )
-    assert "ingress" not in cnp
-
-    notify_docs = _render("bridge.notify.enabled=true", use_deploy_values=True)
-    notify_cnp = _one(
-        notify_docs,
-        "CiliumNetworkPolicy",
-        "discord-bridge",
-        namespace="factory-discord",
-    )["spec"]
-    assert notify_cnp["ingress"] == [
+    assert cnp["ingress"] == [
         {
             "fromEndpoints": [
                 {
@@ -252,6 +256,19 @@ def test_bridge_consumes_factory_artifacts_sse_and_has_scoped_netpol() -> None:
             ],
         }
     ]
+    assert {
+        "toEntities": ["kube-apiserver"],
+        "toPorts": [{"ports": [{"port": "6443", "protocol": "TCP"}]}],
+    } in cnp["egress"]
+
+    no_notify_docs = _render("bridge.notify.enabled=false", use_deploy_values=True)
+    no_notify_cnp = _one(
+        no_notify_docs,
+        "CiliumNetworkPolicy",
+        "discord-bridge",
+        namespace="factory-discord",
+    )["spec"]
+    assert "ingress" not in no_notify_cnp
 
 
 def test_render_network_policy_enforces_home_585_1() -> None:

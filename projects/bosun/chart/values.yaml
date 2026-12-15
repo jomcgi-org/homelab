@@ -54,8 +54,7 @@ bridge:
     item: factory-discord
   notify:
     enabled: true
-    vault: k8s-homelab
-    item: factory-notify-caller
+    tokenAudience: bosun-notify
     allowedCallers:
       - namespace: factory
         serviceAccount: author-apply

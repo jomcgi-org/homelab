@@ -5,7 +5,6 @@ package discord
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -24,18 +23,39 @@ var channelID = regexp.MustCompile(`^[0-9]{1,20}$`)
 // maxDedupePages bounds the same-day history scan to 1,000 messages.
 const maxDedupePages = 10
 
-// NotificationHandler posts fixed-field notifications. Each post carries a
-// "ref" line with its nonce. Before it posts, the handler reads the channel's
-// messages from the start of the UTC day and skips a key that Bosun already
-// posted. The record is the channel itself, so a same-day replay from a fresh
-// connector or bridge process posts nothing (HOME-228-1).
-func NotificationHandler(channels map[string]string, credential func() (string, error), rest *REST) http.HandlerFunc {
+// NotificationHandler posts fixed-field notifications authenticated by a
+// caller's projected Kubernetes ServiceAccount JWT (verified via TokenReview).
+// Each post carries a "ref" line with its nonce. Before it posts, the handler
+// reads the channel's messages from the start of the UTC day and skips a key
+// that Bosun already posted. The record is the channel itself, so a same-day
+// replay from a fresh caller or bridge process posts nothing (HOME-228-1).
+func NotificationHandler(channels map[string]string, authenticate func(ctx context.Context, token string) (string, error), allowedSubjects []string, rest *REST) http.HandlerFunc {
+	allowed := make(map[string]struct{}, len(allowedSubjects))
+	if len(allowedSubjects) == 0 {
+		allowed["system:serviceaccount:factory:author-apply"] = struct{}{}
+	} else {
+		for _, s := range allowedSubjects {
+			s = strings.TrimSpace(s)
+			if s != "" {
+				allowed[s] = struct{}{}
+			}
+		}
+	}
 	var mu sync.Mutex
 	var bot string
 	return func(w http.ResponseWriter, r *http.Request) {
-		user, password, ok := r.BasicAuth()
-		expected, err := credential()
-		if !ok || err != nil || expected == "" || user != "factory-connector" || subtle.ConstantTimeCompare([]byte(password), []byte(expected)) != 1 {
+		scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+		token = strings.TrimSpace(token)
+		if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" || authenticate == nil {
+			w.WriteHeader(403)
+			return
+		}
+		subject, err := authenticate(r.Context(), token)
+		if err != nil {
+			w.WriteHeader(403)
+			return
+		}
+		if _, subjectOK := allowed[subject]; !subjectOK {
 			w.WriteHeader(403)
 			return
 		}

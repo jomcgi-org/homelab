@@ -51,7 +51,35 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
     {{- include "bosun.keep" . | nindent 4 }}
-automountServiceAccountToken: false
+automountServiceAccountToken: {{ ternary true false (not (empty $b.notify.enabled)) }}
+{{- if $b.notify.enabled }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: bosun-notify-tokenreview
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: bosun-notify-tokenreview
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: bosun-notify-tokenreview
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ $ns }}
+{{- end }}
 ---
 apiVersion: onepassword.com/v1
 kind: OnePasswordItem
@@ -78,20 +106,6 @@ metadata:
     argocd.argoproj.io/sync-wave: "-2"
 spec:
   itemPath: {{ include "bosun.vaultItemPath" .Values.imagePullSecret | quote }}
-{{- end }}
-{{- if $b.notify.enabled }}
----
-apiVersion: onepassword.com/v1
-kind: OnePasswordItem
-metadata:
-  name: factory-notify-caller
-  namespace: {{ $ns }}
-  labels:
-    {{- include "bosun.labels" . | nindent 4 }}
-  annotations:
-    argocd.argoproj.io/sync-wave: "-2"
-spec:
-  itemPath: {{ include "bosun.vaultItemPath" $b.notify | quote }}
 {{- end }}
 ---
 apiVersion: v1
@@ -145,7 +159,7 @@ spec:
         checksum/policy: {{ toJson $policy | sha256sum }}
     spec:
       serviceAccountName: {{ $sa }}
-      automountServiceAccountToken: false
+      automountServiceAccountToken: {{ ternary true false (not (empty $b.notify.enabled)) }}
       enableServiceLinks: false
       terminationGracePeriodSeconds: {{ add (int $b.drainSeconds) 30 }}
       {{- if .Values.imagePullSecret.enabled }}
@@ -201,8 +215,14 @@ spec:
               value: /var/run/secrets/discord-archive/database-url
             {{- end }}
             {{- if $b.notify.enabled }}
-            - name: FACTORY_NOTIFY_PASSWORD_FILE
-              value: /var/run/secrets/factory-notify/app-password
+            {{- $notifySubjects := list }}
+            {{- range $caller := ($b.notify.allowedCallers | default list) }}
+            {{- $notifySubjects = append $notifySubjects (printf "system:serviceaccount:%s:%s" $caller.namespace $caller.serviceAccount) }}
+            {{- end }}
+            - name: FACTORY_NOTIFY_TOKEN_AUDIENCE
+              value: {{ $b.notify.tokenAudience | default "bosun-notify" | quote }}
+            - name: FACTORY_NOTIFY_ALLOWED_SUBJECTS
+              value: {{ join "," $notifySubjects | quote }}
             {{- end }}
           ports:
             - name: health
@@ -246,11 +266,6 @@ spec:
             - name: ate-ca
               mountPath: /var/run/secrets/ate-ca
               readOnly: true
-            {{- if $b.notify.enabled }}
-            - name: notify
-              mountPath: /var/run/secrets/factory-notify
-              readOnly: true
-            {{- end }}
             {{- if $b.archive.enabled }}
             - name: archive
               mountPath: /var/run/secrets/discord-archive
@@ -303,14 +318,6 @@ spec:
                       podcert.ate.dev/canarying: live
                   optional: true
                   path: trust-bundle.pem
-        {{- if $b.notify.enabled }}
-        - name: notify
-          secret:
-            secretName: factory-notify-caller
-            items:
-              - key: app-password
-                path: app-password
-        {{- end }}
         {{- if $b.archive.enabled }}
         - name: archive
           secret:
@@ -367,6 +374,13 @@ spec:
         - ports:
             - port: "443"
               protocol: TCP
+    {{- if $b.notify.enabled }}
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+    {{- end }}
     {{- if .Values.render.enabled }}
     - toEndpoints:
         - matchLabels:

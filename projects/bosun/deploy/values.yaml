@@ -13,10 +13,8 @@ bridge:
   namespace: factory-discord
   serviceAccountName: factory-discord-bridge
   notify:
-    # Disabled until the bridge notify credential is provisioned.
-    enabled: false
-    vault: k8s-homelab
-    item: factory-bridge-notify
+    enabled: true
+    tokenAudience: bosun-notify
     allowedCallers:
       - namespace: factory
         serviceAccount: author-apply
