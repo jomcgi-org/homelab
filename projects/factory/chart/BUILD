@@ -327,7 +327,6 @@ py_test(
     },
     deps = [
         ":render_helper",
-        "@pip//pytest",
         "@pip//pyyaml",
     ],
 )
