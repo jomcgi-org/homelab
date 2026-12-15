@@ -2700,6 +2700,26 @@ v2:
     humanGateLabels: ["human", "needs-human", "hold"]
     trustedCommenters: ["jomcgi"]
     requiredChecks: ["pr-checks"]
+  # Slice 3 author-apply settings.
+  author:
+    pushGuardUrl: "https://factory-push-guard.factory-r-homelab.svc/jomcgi-org/homelab.git"
+    githubApiBaseUrl: "https://api.github.com"
+    itsaplanAgentKey: "factory-coordinator"
+  # Slice 4 Temporal Schedule reconciliation settings (paused until cutover).
+  schedules:
+    reconcile: false
+    paused: true
+  # Slice 4 isolated INTSEC worker settings (strictly factory-intsec trust domain).
+  intsec:
+    bundleBucket: "factory-intsec-bundles"
+    project: "INTSEC"
+    homeFixProject: "HOME"
+    agentKey: "homelab-intsec"
+    homeFixAgentKey: "homelab-intsec-fix"
+    syncLabel: "semgrep-sync"
+    dismissLabel: "needs-dismissal"
+    assignee: ""
+    maxIssues: 10
   workers:
     authorRunner:
       enabled: true

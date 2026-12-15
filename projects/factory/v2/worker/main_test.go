@@ -1,11 +1,74 @@
 package main
 
 import (
+	"context"
+	"reflect"
 	"testing"
 
+	"go.temporal.io/api/serviceerror"
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/worker"
+	"go.temporal.io/sdk/workflow"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/intsec"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/schedules"
 )
+
+type recordingWorker struct {
+	worker.Worker
+	workflows  []any
+	activities []any
+}
+
+func (r *recordingWorker) RegisterWorkflow(w any) {
+	r.workflows = append(r.workflows, w)
+}
+
+func (r *recordingWorker) RegisterWorkflowWithOptions(w any, _ workflow.RegisterOptions) {
+	r.workflows = append(r.workflows, w)
+}
+
+func (r *recordingWorker) RegisterActivity(a any) {
+	r.activities = append(r.activities, a)
+}
+
+func (r *recordingWorker) RegisterActivityWithOptions(a any, _ activity.RegisterOptions) {
+	r.activities = append(r.activities, a)
+}
+
+type fakeScheduleHandle struct {
+	id      string
+	created map[string]client.ScheduleOptions
+}
+
+func (h *fakeScheduleHandle) Describe(context.Context) (*client.ScheduleDescription, error) {
+	if _, ok := h.created[h.id]; !ok {
+		return nil, serviceerror.NewNotFound("not found")
+	}
+	return &client.ScheduleDescription{}, nil
+}
+
+func (h *fakeScheduleHandle) Update(_ context.Context, opts client.ScheduleUpdateOptions) error {
+	_, err := opts.DoUpdate(client.ScheduleUpdateInput{})
+	return err
+}
+
+type fakeScheduleClient struct {
+	created map[string]client.ScheduleOptions
+}
+
+func (c *fakeScheduleClient) Create(_ context.Context, opts client.ScheduleOptions) (schedules.ScheduleHandle, error) {
+	c.created[opts.ID] = opts
+	return &fakeScheduleHandle{id: opts.ID, created: c.created}, nil
+}
+
+func (c *fakeScheduleClient) GetHandle(_ context.Context, id string) schedules.ScheduleHandle {
+	return &fakeScheduleHandle{id: id, created: c.created}
+}
 
 func TestBuildReviewApplyActivitiesWiring(t *testing.T) {
 	cfg := roles.Config{
@@ -43,14 +106,213 @@ func TestBuildReviewApplyActivitiesWiring(t *testing.T) {
 	}
 }
 
-func TestApplyOverridesReviewerCLI(t *testing.T) {
+func TestBuildAuthorApplyActivitiesWiring(t *testing.T) {
+	cfg := roles.Config{
+		Role:               roles.RoleAuthorApply,
+		Namespace:          roles.NamespaceFactory,
+		TemporalAddress:    "temporal-server.factory.svc:7233",
+		ArtifactsURL:       "http://factory-artifacts.factory.svc:8080",
+		ArtifactsTokenFile: "/var/run/artifacts/token",
+		BrokerURL:          "http://factory-broker.factory.svc:8081",
+		BrokerTokenFile:    "/var/run/broker/token",
+		GitHubAPIBaseURL:   "https://api.github.com",
+		PushGuardURL:       "https://factory-push-guard.factory-r-homelab.svc/jomcgi-org/homelab.git",
+		PushGuardTLSCert:   "/run/podidentity.podcert.ate.dev/credential-bundle.pem",
+		PushGuardTLSKey:    "/run/podidentity.podcert.ate.dev/credential-bundle.pem",
+		PushGuardTLSCA:     "/run/servicedns.podcert.ate.dev/trust-bundle.pem",
+		ItsaplanURL:        "http://factory-itsaplan-api.factory.svc:3000",
+		ItsaplanKeyFile:    "/var/run/secrets/itsaplan/apiKey",
+		AuthorBaseRepoDir:  "/var/lib/factory-author/homelab.git",
+	}
+
+	acts, err := buildAuthorApplyActivities(cfg)
+	if err != nil {
+		t.Fatalf("buildAuthorApplyActivities: %v", err)
+	}
+	if acts.Artifacts == nil || acts.Fencing == nil || acts.PushGuard == nil || acts.Tracker == nil || acts.GitHub == nil {
+		t.Fatalf("expected all author-apply collaborators wired: %+v", acts)
+	}
+	if acts.BaseRepoDir != "/var/lib/factory-author/homelab.git" {
+		t.Fatalf("BaseRepoDir = %q", acts.BaseRepoDir)
+	}
+	gh, ok := acts.GitHub.(*author.HTTPGitHubClient)
+	if !ok {
+		t.Fatalf("GitHub = %T, want *author.HTTPGitHubClient", acts.GitHub)
+	}
+	tokSrc, ok := gh.Tokens.(*review.BrokerTokenSource)
+	if !ok || tokSrc.TokenPath != "/github/connector-token" {
+		t.Fatalf("Tokens = %#v, want BrokerTokenSource with /github/connector-token", gh.Tokens)
+	}
+
+	bad := cfg
+	bad.PushGuardURL = "https://github.com/jomcgi-org/homelab.git"
+	if _, err := buildAuthorApplyActivities(bad); err == nil {
+		t.Fatal("expected error for direct github.com push-guard URL")
+	}
+}
+
+func TestRegisterRoleHandlersAllSixRoles(t *testing.T) {
+	t.Run("author-runner registers WorkItemWorkflow, ScheduledPassWorkflow, PilotTurnWorkflow, runner and orphan sweep", func(t *testing.T) {
+		rw := &recordingWorker{}
+		cfg := roles.Config{
+			Role:            roles.RoleAuthorRunner,
+			Namespace:       roles.NamespaceFactory,
+			TemporalAddress: "127.0.0.1:7233",
+		}
+		if err := registerRoleHandlers(rw, cfg, nil); err != nil {
+			t.Fatalf("registerRoleHandlers: %v", err)
+		}
+		if len(rw.workflows) != 3 {
+			t.Fatalf("workflows registered = %d, want 3", len(rw.workflows))
+		}
+		if len(rw.activities) != 2 {
+			t.Fatalf("activities registered = %d, want 2", len(rw.activities))
+		}
+	})
+
+	t.Run("author-apply registers AuthorApplyActivities and PassActivities", func(t *testing.T) {
+		rw := &recordingWorker{}
+		cfg := roles.Config{
+			Role:            roles.RoleAuthorApply,
+			Namespace:       roles.NamespaceFactory,
+			TemporalAddress: "127.0.0.1:7233",
+		}
+		if err := registerRoleHandlers(rw, cfg, nil); err != nil {
+			t.Fatalf("registerRoleHandlers: %v", err)
+		}
+		if len(rw.workflows) != 0 {
+			t.Fatalf("apply role must not register workflows, got %d", len(rw.workflows))
+		}
+		var sawAuthor, sawPass bool
+		for _, a := range rw.activities {
+			switch a.(type) {
+			case *author.AuthorApplyActivities:
+				sawAuthor = true
+			case *schedules.PassActivities:
+				sawPass = true
+			}
+		}
+		if !sawAuthor || !sawPass {
+			t.Fatalf("expected *author.AuthorApplyActivities and *schedules.PassActivities, got %v", rw.activities)
+		}
+	})
+
+	t.Run("intsec-runner and intsec-apply enforce factory-intsec isolation", func(t *testing.T) {
+		rwRunner := &recordingWorker{}
+		runnerCfg := roles.Config{
+			Role:               roles.RoleIntsecRunner,
+			Namespace:          roles.NamespaceFactoryIntsec,
+			TemporalAddress:    "127.0.0.1:7233",
+			ArtifactsURL:       "http://factory-artifacts-intsec.factory.svc:8080",
+			ArtifactsActorHost: "factory-artifacts-intsec.factory.svc",
+			ArtifactsAudience:  intsec.ArtifactsAudience,
+		}
+		if err := registerRoleHandlers(rwRunner, runnerCfg, nil); err != nil {
+			t.Fatalf("registerRoleHandlers(intsec-runner): %v", err)
+		}
+		if len(rwRunner.workflows) != 2 {
+			t.Fatalf("intsec-runner workflows = %d, want 2", len(rwRunner.workflows))
+		}
+		if _, ok := rwRunner.activities[0].(*intsec.RunnerActivities); !ok {
+			t.Fatalf("intsec-runner activity[0] = %T, want *intsec.RunnerActivities", rwRunner.activities[0])
+		}
+
+		// Cross-namespace intsec-runner must fail closed.
+		badRunner := runnerCfg
+		badRunner.Namespace = roles.NamespaceFactory
+		if err := registerRoleHandlers(&recordingWorker{}, badRunner, nil); err == nil {
+			t.Fatal("expected error for intsec-runner in factory namespace")
+		}
+
+		rwApply := &recordingWorker{}
+		applyCfg := roles.Config{
+			Role:            roles.RoleIntsecApply,
+			Namespace:       roles.NamespaceFactoryIntsec,
+			TemporalAddress: "127.0.0.1:7233",
+			ArtifactsURL:    "http://factory-artifacts-intsec.factory.svc:8080",
+			IntsecProject:   "INTSEC",
+			HomeFixProject:  "HOME",
+			IntsecAgentKey:  "homelab-intsec",
+			HomeFixAgentKey: "homelab-intsec-fix",
+		}
+		if err := registerRoleHandlers(rwApply, applyCfg, nil); err != nil {
+			t.Fatalf("registerRoleHandlers(intsec-apply): %v", err)
+		}
+		if _, ok := rwApply.activities[0].(*intsec.ApplyActivities); !ok {
+			t.Fatalf("intsec-apply activity[0] = %T, want *intsec.ApplyActivities", rwApply.activities[0])
+		}
+	})
+}
+
+func TestReconcileWorkerSchedulesIsolation(t *testing.T) {
+	scFactory := &fakeScheduleClient{created: map[string]client.ScheduleOptions{}}
+	if err := reconcileWorkerSchedules(context.Background(), scFactory, roles.Config{
+		Role:               roles.RoleAuthorRunner,
+		Namespace:          roles.NamespaceFactory,
+		ReconcileSchedules: true,
+		SchedulesPaused:    true,
+	}, nil); err != nil {
+		t.Fatalf("reconcile factory schedules: %v", err)
+	}
+	wantFactory := len(schedules.PassesForNamespace(roles.NamespaceFactory))
+	if len(scFactory.created) != wantFactory {
+		t.Fatalf("created factory schedules = %d, want %d", len(scFactory.created), wantFactory)
+	}
+	if _, leaked := scFactory.created["factory-schedule-intsec-triage"]; leaked {
+		t.Fatal("factory author-runner reconciled INTSEC schedule")
+	}
+
+	scIntsec := &fakeScheduleClient{created: map[string]client.ScheduleOptions{}}
+	if err := reconcileWorkerSchedules(context.Background(), scIntsec, roles.Config{
+		Role:               roles.RoleIntsecRunner,
+		Namespace:          roles.NamespaceFactoryIntsec,
+		ReconcileSchedules: true,
+		SchedulesPaused:    true,
+	}, nil); err != nil {
+		t.Fatalf("reconcile intsec schedules: %v", err)
+	}
+	wantIntsec := len(schedules.PassesForNamespace(roles.NamespaceFactoryIntsec))
+	if len(scIntsec.created) != wantIntsec {
+		t.Fatalf("created intsec schedules = %d, want %d", len(scIntsec.created), wantIntsec)
+	}
+	if _, ok := scIntsec.created["factory-schedule-intsec-triage"]; !ok {
+		t.Fatal("intsec-runner missing factory-schedule-intsec-triage")
+	}
+	if _, ok := scIntsec.created["factory-schedule-intsec-audit"]; !ok {
+		t.Fatal("intsec-runner missing factory-schedule-intsec-audit")
+	}
+
+	// Disabled or apply role must be a no-op.
+	scNoop := &fakeScheduleClient{created: map[string]client.ScheduleOptions{}}
+	if err := reconcileWorkerSchedules(context.Background(), scNoop, roles.Config{
+		Role:               roles.RoleAuthorApply,
+		Namespace:          roles.NamespaceFactory,
+		ReconcileSchedules: true,
+	}, nil); err != nil {
+		t.Fatalf("reconcile noop: %v", err)
+	}
+	if len(scNoop.created) != 0 {
+		t.Fatalf("expected 0 schedules created on apply role, got %d", len(scNoop.created))
+	}
+}
+
+func TestApplyOverridesSlice234Fields(t *testing.T) {
 	var cfg roles.Config
 	applyOverrides(&cfg, overrideValues{
-		reviewerAtespace: "factory-r-homelab-review",
-		reviewerTemplate: "reviewer-v2-r5",
-		reviewerPool:     "reviewer-v2",
-		reviewerModel:    "gpt-5.4",
-		reviewerCLI:      "claude",
+		reviewerAtespace:       "factory-r-homelab-review",
+		reviewerTemplate:       "reviewer-v2-r5",
+		reviewerPool:           "reviewer-v2",
+		reviewerModel:          "gpt-5.4",
+		reviewerCLI:            "claude",
+		pushGuardURL:           "https://factory-push-guard.factory-r-homelab.svc/jomcgi-org/homelab.git",
+		pushGuardTLSCert:       "/run/podidentity.podcert.ate.dev/credential-bundle.pem",
+		pushGuardTLSCA:         "/run/servicedns.podcert.ate.dev/trust-bundle.pem",
+		itsaplanURL:            "http://factory-itsaplan-api.factory.svc:3000",
+		itsaplanKeyFile:        "/var/run/secrets/itsaplan/apiKey",
+		reconcileSchedules:     true,
+		schedulesPaused:        true,
+		intsecItsaplanKeyFile:  "/var/run/secrets/itsaplan/apiKey",
+		homeFixItsaplanKeyFile: "/var/run/secrets/itsaplan-fix/apiKey",
 	})
 	if cfg.ReviewerAtespace != "factory-r-homelab-review" ||
 		cfg.ReviewerTemplate != "reviewer-v2-r5" ||
@@ -59,4 +321,9 @@ func TestApplyOverridesReviewerCLI(t *testing.T) {
 		cfg.ReviewerCLI != "claude" {
 		t.Fatalf("applyOverrides did not set reviewer runtime fields: %+v", cfg)
 	}
+	if cfg.PushGuardURL == "" || cfg.ItsaplanURL == "" || !cfg.ReconcileSchedules || !cfg.SchedulesPaused ||
+		cfg.IntsecItsaplanKeyFile == "" || cfg.HomeFixItsaplanKeyFile == "" {
+		t.Fatalf("applyOverrides did not set Slice 3-4 fields: %+v", cfg)
+	}
+	_ = reflect.TypeOf(cfg)
 }

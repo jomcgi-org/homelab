@@ -122,6 +122,11 @@ spec:
         - name: receiver
           image: {{ $image | quote }}
           args: ["--index-sha256", {{ $index | quote }}]
+          {{- if .Values.v2.enabled }}
+          env:
+            - name: PUSH_GUARD_ALLOWED_SPIFFE_IDS
+              value: {{ printf "spiffe://%s/ns/%s/sa/atenet-egress,spiffe://%s/ns/%s/sa/author-apply" .Values.clusterDomain .Values.substrate.namespace .Values.clusterDomain .Values.broker.namespace | quote }}
+          {{- end }}
           ports:
             - name: https
               containerPort: 8443
@@ -188,6 +193,12 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: ate-system
             app: atenet-egress
+        {{- if .Values.v2.enabled }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.broker.namespace }}
+            app.kubernetes.io/name: factory-v2-worker
+            factory.jomcgi.dev/v2-role: author-apply
+        {{- end }}
       toPorts:
         - ports:
             - port: "8443"

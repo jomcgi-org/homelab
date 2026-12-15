@@ -12,6 +12,9 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- $ai := .Values.v2.artifactsIntsec }}
 {{- $ate := .Values.v2.ate }}
 {{- $rev := .Values.v2.review }}
+{{- $aut := .Values.v2.author }}
+{{- $sched := .Values.v2.schedules }}
+{{- $intsec := .Values.v2.intsec }}
 {{- $wimg := .Values.v2.worker.image }}
 {{- $image := printf "%s:%s" $wimg.repository ($wimg.tag | default "latest") }}
 {{- if $wimg.digest }}
@@ -67,6 +70,48 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- end }}
 {{- if $targets }}
 {{- $_ := set $workerCfg "censusTargets" $targets }}
+{{- end }}
+{{- if or (eq $role "author-runner") (eq $role "intsec-runner") }}
+{{- $_ := set $workerCfg "reconcileSchedules" ($sched.reconcile | default false) }}
+{{- $_ := set $workerCfg "schedulesPaused" $sched.paused }}
+{{- end }}
+{{- if eq $role "intsec-runner" }}
+{{- $_ := set $workerCfg "intsecBundleBucket" $intsec.bundleBucket }}
+{{- end }}
+{{- end }}
+{{- if eq $role "author-apply" }}
+{{- $_ := set $workerCfg "pushGuardUrl" $aut.pushGuardUrl }}
+{{- $_ := set $workerCfg "pushGuardTlsCert" "/run/podidentity.podcert.ate.dev/credential-bundle.pem" }}
+{{- $_ := set $workerCfg "pushGuardTlsKey" "/run/podidentity.podcert.ate.dev/credential-bundle.pem" }}
+{{- $_ := set $workerCfg "pushGuardTlsCa" "/run/servicedns.podcert.ate.dev/trust-bundle.pem" }}
+{{- $_ := set $workerCfg "brokerUrl" (printf "http://%s.%s.svc:%d" (include "factory.brokerName" $) $ns (int $.Values.broker.adminPort)) }}
+{{- $_ := set $workerCfg "brokerTokenFile" "/var/run/broker/token" }}
+{{- $_ := set $workerCfg "githubApiBaseUrl" $aut.githubApiBaseUrl }}
+{{- if $.Values.itsaplan.enabled }}
+{{- $_ := set $workerCfg "itsaplanUrl" (include "factory.itsaplanInternalURL" $) }}
+{{- $_ := set $workerCfg "itsaplanKeyFile" "/var/run/secrets/itsaplan/apiKey" }}
+{{- end }}
+{{- end }}
+{{- if eq $role "intsec-apply" }}
+{{- $_ := set $workerCfg "intsecBundleBucket" $intsec.bundleBucket }}
+{{- $_ := set $workerCfg "intsecProject" $intsec.project }}
+{{- $_ := set $workerCfg "homeFixProject" $intsec.homeFixProject }}
+{{- $_ := set $workerCfg "intsecAgentKey" $intsec.agentKey }}
+{{- $_ := set $workerCfg "homeFixAgentKey" $intsec.homeFixAgentKey }}
+{{- $_ := set $workerCfg "intsecSyncLabel" $intsec.syncLabel }}
+{{- $_ := set $workerCfg "intsecDismissLabel" $intsec.dismissLabel }}
+{{- $_ := set $workerCfg "intsecMaxIssues" (int $intsec.maxIssues) }}
+{{- if $intsec.assignee }}
+{{- $_ := set $workerCfg "intsecAssignee" $intsec.assignee }}
+{{- end }}
+{{- if $.Values.itsaplan.enabled }}
+{{- $_ := set $workerCfg "itsaplanUrl" (include "factory.itsaplanInternalURL" $) }}
+{{- if $.Values.intsecAudit.enabled }}
+{{- $_ := set $workerCfg "intsecItsaplanKeyFile" "/var/run/secrets/itsaplan/apiKey" }}
+{{- if $.Values.intsecTriage.enabled }}
+{{- $_ := set $workerCfg "homeFixItsaplanKeyFile" "/var/run/secrets/itsaplan-fix/apiKey" }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- if eq $role "review-apply" }}
@@ -210,6 +255,21 @@ spec:
               mountPath: /var/run/review-broker
               readOnly: true
             {{- end }}
+            {{- if and (eq $role "author-apply") $.Values.itsaplan.enabled }}
+            - name: itsaplan-key
+              mountPath: /var/run/secrets/itsaplan
+              readOnly: true
+            {{- end }}
+            {{- if and (eq $role "intsec-apply") $.Values.itsaplan.enabled $.Values.intsecAudit.enabled }}
+            - name: itsaplan-key
+              mountPath: /var/run/secrets/itsaplan
+              readOnly: true
+            {{- if $.Values.intsecTriage.enabled }}
+            - name: itsaplan-fix-key
+              mountPath: /var/run/secrets/itsaplan-fix
+              readOnly: true
+            {{- end }}
+            {{- end }}
         {{- if and (eq $role "review-apply") $rev.modelChecks }}
         - name: model-verifier
           {{- $mvImg := $rev.modelVerifierImage | default $.Values.reviewer.modelVerifierImage }}
@@ -281,6 +341,33 @@ spec:
                   expirationSeconds: 3600
                   path: token
         {{- end }}
+        {{- if and (eq $role "author-apply") $.Values.itsaplan.enabled }}
+        - name: itsaplan-key
+          secret:
+            secretName: {{ include "factory.itsaplanAgentSecret" $aut.itsaplanAgentKey }}
+            optional: true
+            items:
+              - key: apiKey
+                path: apiKey
+        {{- end }}
+        {{- if and (eq $role "intsec-apply") $.Values.itsaplan.enabled $.Values.intsecAudit.enabled }}
+        - name: itsaplan-key
+          secret:
+            secretName: {{ include "factory.itsaplanAgentSecret" $intsec.agentKey }}
+            optional: true
+            items:
+              - key: apiKey
+                path: apiKey
+        {{- if $.Values.intsecTriage.enabled }}
+        - name: itsaplan-fix-key
+          secret:
+            secretName: {{ include "factory.itsaplanAgentSecret" $intsec.homeFixAgentKey }}
+            optional: true
+            items:
+              - key: apiKey
+                path: apiKey
+        {{- end }}
+        {{- end }}
         {{- if and (eq $role "review-apply") $rev.modelChecks }}
         - name: model-work
           emptyDir: {sizeLimit: 64Mi}
@@ -349,6 +436,22 @@ spec:
       toPorts:
         - ports:
             - port: {{ $.Values.broker.adminPort | quote }}
+              protocol: TCP
+    {{- end }}
+    {{- if eq $role "author-apply" }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory-r-homelab
+            app.kubernetes.io/name: factory-push-guard
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+    - toFQDNs:
+        - matchName: api.github.com
+      toPorts:
+        - ports:
+            - port: "443"
               protocol: TCP
     {{- end }}
     {{- if eq $role "review-apply" }}

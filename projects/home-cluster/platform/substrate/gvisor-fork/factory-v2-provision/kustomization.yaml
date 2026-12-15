@@ -23,3 +23,15 @@ configMapGenerator:
       - reviewer-v2-claude.json=reviewer-v2-claude.json
       - pilot-systrap-v2.yaml=pilot-systrap-v2.yaml
       - pilot-systrap-v2.json=pilot-systrap-v2.json
+      - planner-v2.yaml=planner-v2.yaml
+      - planner-v2.json=planner-v2.json
+      - fable-v2.yaml=fable-v2.yaml
+      - fable-v2.json=fable-v2.json
+      - arbiter-v2.yaml=arbiter-v2.yaml
+      - arbiter-v2.json=arbiter-v2.json
+      - memory-audit-v2.yaml=memory-audit-v2.yaml
+      - memory-audit-v2.json=memory-audit-v2.json
+      - storyboard-agent-v2.yaml=storyboard-agent-v2.yaml
+      - storyboard-agent-v2.json=storyboard-agent-v2.json
+      - intsec-v2.yaml=intsec-v2.yaml
+      - intsec-v2.json=intsec-v2.json

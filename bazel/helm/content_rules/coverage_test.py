@@ -9,8 +9,9 @@ import os
 
 import yaml
 
-# The factory chart is the platform that runs agents, not an application.
-NOT_APPLICATIONS = {"factory"}
+# Platform charts that run Agent Substrate WorkerPools in project default, not
+# restricted `apps` applications.
+NOT_APPLICATIONS = {"bosun", "factory"}
 
 
 def applications(kustomization):

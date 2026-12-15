@@ -39,6 +39,7 @@ py_test(
     name = "child_applications_test",
     srcs = ["child_applications_test.py"],
     data = [
+        "//projects/bosun/deploy:factory_render_inputs",
         "//projects/capacity-forecast/deploy:factory_render_inputs",
         "//projects/factory:buckets/application.yaml",
         "//projects/factory:buckets/kustomization.yaml",

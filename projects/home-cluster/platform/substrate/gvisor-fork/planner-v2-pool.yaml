@@ -1,0 +1,130 @@
+# invariant: PLAT-6
+# Factory v2 scale-to-zero Systrap gVisor worker pool for scheduled planner
+# passes (triage, delivery-retrospective, delivery-health, trust-drift,
+# documentation-drift, delivery-metrics, state-machines). Runs the upstream
+# v1.0.1 Systrap worker image against gvisor-default and scales between 0 and 2
+# on factory_worker_pool_workers_wanted via HorizontalPodAutoscaler.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: substrate-planner-v2
+  labels:
+    factory.jomcgi.dev/substrate-workers: "true"
+    # gVisor workers need SYS_ADMIN and no seccomp profile, which the cluster
+    # default (projects/home-cluster/nodes/pod-security.yaml) forbids.
+    pod-security.kubernetes.io/enforce: privileged
+---
+# Worker pods run as this account, with no API token.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: systrap-worker
+  namespace: substrate-planner-v2
+automountServiceAccountToken: false
+---
+# The same allowlist every binding namespace has: actor traffic arrives only
+# from the router and leaves only through the egress gateway.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: substrate-workers
+  namespace: substrate-planner-v2
+spec:
+  endpointSelector:
+    matchExpressions:
+      - key: ate.dev/worker-pool
+        operator: Exists
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atenet-router
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atenet-egress
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+---
+# Initial replicas is 1 so Kubernetes HPAScaleToZero scales the pool down to 0
+# (ScaledToZero=True) and wakes it 0 -> 2 on factory_worker_pool_workers_wanted.
+# egress-scan/deploy/application.yaml ignores /spec/replicas for this pool.
+apiVersion: ate.dev/v1
+kind: WorkerPool
+metadata:
+  name: planner-v2
+  namespace: substrate-planner-v2
+  labels:
+    workload: planner-v2
+spec:
+  replicas: 1
+  workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1@sha256:97ca74cd2cabc3fd28ac67790ed3b1f25b7b4247709a316ff374a428822c420e
+  sandboxClasses:
+    - name: gvisor
+      configRef:
+        name: gvisor-default
+  template:
+    serviceAccountName: systrap-worker
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: factory.jomcgi.dev/agents
+                operator: In
+                values: ["true"]
+    resources:
+      limits:
+        cpu: "4"
+        memory: 6Gi
+      requests:
+        cpu: 100m
+        memory: 512Mi
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: planner-v2
+  namespace: substrate-planner-v2
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  scaleTargetRef:
+    apiVersion: ate.dev/v1
+    kind: WorkerPool
+    name: planner-v2
+  minReplicas: 0
+  maxReplicas: 2
+  metrics:
+    - type: External
+      external:
+        metric:
+          name: factory_worker_pool_workers_wanted
+          selector:
+            matchLabels:
+              pool_namespace: "substrate-planner-v2"
+              pool: "planner-v2"
+        target:
+          type: AverageValue
+          averageValue: "1"
+  behavior:
+    scaleUp:
+      tolerance: "0"
+      stabilizationWindowSeconds: 0
+      policies:
+        - type: Pods
+          value: 2
+          periodSeconds: 15
+    scaleDown:
+      tolerance: "0"
+      stabilizationWindowSeconds: 600
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 300

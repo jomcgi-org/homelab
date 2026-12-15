@@ -348,9 +348,11 @@ def test_itsaplan_agent_is_intsec_only_and_outside_the_storyboard_and_reviewer()
         and d["kind"] not in ("Secret", "Role")
         and d is not bootstrap
     ]
-    assert [(d["kind"], d["metadata"]["name"]) for d in holders] == [
-        ("CronJob", "factory-intsec-audit")
-    ]
+    # Only the v1 audit job and the isolated v2 intsec-apply worker mount its key.
+    assert {(d["kind"], d["metadata"]["name"]) for d in holders} == {
+        ("CronJob", "factory-intsec-audit"),
+        ("Deployment", "intsec-apply"),
+    }
     # The reviewer reviews no session of this binding, and the storyboard
     # reads HOME only with its own read-only key.
     reviewer = [d for d in docs if "reviewer" in d["metadata"]["name"]]

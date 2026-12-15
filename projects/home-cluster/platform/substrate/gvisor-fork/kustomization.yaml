@@ -19,6 +19,12 @@ resources:
   - coder-v2-pool.yaml
   - reviewer-v2-pool.yaml
   - pilot-systrap-pool.yaml
+  - planner-v2-pool.yaml
+  - intsec-v2-pool.yaml
+  - fable-v2-pool.yaml
+  - arbiter-v2-pool.yaml
+  - memory-audit-v2-pool.yaml
+  - storyboard-agent-v2-pool.yaml
   - conformance-job.yaml
   # Gate X5 for fork children (HOME-924).
   - x5

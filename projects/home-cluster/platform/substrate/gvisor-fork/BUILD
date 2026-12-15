@@ -11,11 +11,17 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # gazelle:exclude xgates
 
 exports_files([
+    "arbiter-v2-pool.yaml",
     "coder-v2-pool.yaml",
     "conformance-job.yaml",
     "conformance/conformance.py",
+    "fable-v2-pool.yaml",
+    "intsec-v2-pool.yaml",
+    "memory-audit-v2-pool.yaml",
     "pilot-systrap-pool.yaml",
+    "planner-v2-pool.yaml",
     "reviewer-v2-pool.yaml",
+    "storyboard-agent-v2-pool.yaml",
 ])
 
 # The files ../resources renders through its "../gvisor-fork" resource.

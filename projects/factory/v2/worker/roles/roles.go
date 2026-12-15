@@ -4,6 +4,7 @@ package roles
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -98,6 +99,11 @@ func (r Role) IsApply() bool {
 	return r == RoleAuthorApply || r == RoleReviewApply || r == RoleIntsecApply
 }
 
+// IsIntsec reports whether r belongs to the isolated factory-intsec trust domain.
+func (r Role) IsIntsec() bool {
+	return r == RoleIntsecRunner || r == RoleIntsecApply
+}
+
 // DefaultNamespace returns the Temporal namespace bound to r.
 func (r Role) DefaultNamespace() string {
 	if r == RoleIntsecRunner || r == RoleIntsecApply {
@@ -176,6 +182,34 @@ type Config struct {
 	TrustedCommenters     []string `yaml:"trustedCommenters"`
 	RequiredChecks        []string `yaml:"requiredChecks"`
 	AuthorApproved        bool     `yaml:"authorApproved"`
+
+	// Optional Slice 3 author-apply configuration.
+	// All service endpoints must be supplied explicitly (no hardcoded cluster DNS).
+	PushGuardURL      string `yaml:"pushGuardUrl"`
+	PushGuardTLSCert  string `yaml:"pushGuardTlsCert"`
+	PushGuardTLSKey   string `yaml:"pushGuardTlsKey"`
+	PushGuardTLSCA    string `yaml:"pushGuardTlsCa"`
+	ItsaplanURL       string `yaml:"itsaplanUrl"`
+	ItsaplanKeyFile   string `yaml:"itsaplanKeyFile"`
+	AuthorBaseRepoDir string `yaml:"authorBaseRepoDir"`
+
+	// Optional Slice 4 scheduled pass reconciliation configuration.
+	ReconcileSchedules bool     `yaml:"reconcileSchedules"`
+	SchedulesPaused    bool     `yaml:"schedulesPaused"`
+	OrphanAtespaces    []string `yaml:"orphanAtespaces"`
+
+	// Optional Slice 4 isolated INTSEC worker configuration.
+	IntsecBundleBucket     string `yaml:"intsecBundleBucket"`
+	IntsecProject          string `yaml:"intsecProject"`
+	HomeFixProject         string `yaml:"homeFixProject"`
+	IntsecAgentKey         string `yaml:"intsecAgentKey"`
+	HomeFixAgentKey        string `yaml:"homeFixAgentKey"`
+	IntsecItsaplanKeyFile  string `yaml:"intsecItsaplanKeyFile"`
+	HomeFixItsaplanKeyFile string `yaml:"homeFixItsaplanKeyFile"`
+	IntsecSyncLabel        string `yaml:"intsecSyncLabel"`
+	IntsecDismissLabel     string `yaml:"intsecDismissLabel"`
+	IntsecAssignee         string `yaml:"intsecAssignee"`
+	IntsecMaxIssues        int    `yaml:"intsecMaxIssues"`
 }
 
 // LoadConfig reads an optional YAML file and applies defaults for role-derived fields.
@@ -223,6 +257,60 @@ func (c *Config) NormalizeAndValidate() error {
 			c.HumanGateLabels = slices.Clone(DefaultHumanGateLabels)
 		}
 	}
+	if c.Role == RoleAuthorApply {
+		if strings.TrimSpace(c.PushGuardTLSCert) != "" && strings.TrimSpace(c.PushGuardTLSKey) == "" {
+			c.PushGuardTLSKey = c.PushGuardTLSCert
+		}
+		if strings.TrimSpace(c.PushGuardURL) != "" {
+			if err := validatePushGuardURL(c.PushGuardURL); err != nil {
+				return fmt.Errorf("worker config: %w", err)
+			}
+		}
+	}
+	if c.Role.IsIntsec() {
+		if c.Namespace != NamespaceFactoryIntsec {
+			return fmt.Errorf("worker config: intsec role %s requires namespace %q, got %q", c.Role, NamespaceFactoryIntsec, c.Namespace)
+		}
+		if strings.TrimSpace(c.BrokerURL) != "" || strings.TrimSpace(c.ReviewBrokerURL) != "" {
+			return fmt.Errorf("worker config: intsec role %s forbids broker endpoints", c.Role)
+		}
+		if strings.TrimSpace(c.PushGuardURL) != "" {
+			return fmt.Errorf("worker config: intsec role %s forbids pushGuardUrl", c.Role)
+		}
+		if strings.TrimSpace(c.IntsecBundleBucket) == "" {
+			c.IntsecBundleBucket = "factory-intsec-bundles"
+		}
+		if c.IntsecBundleBucket != "factory-intsec-bundles" {
+			return fmt.Errorf("worker config: intsec role %s requires intsecBundleBucket %q, got %q", c.Role, "factory-intsec-bundles", c.IntsecBundleBucket)
+		}
+		if strings.TrimSpace(c.ArtifactsURL) != "" {
+			if err := validateIntsecArtifactsURL(c.ArtifactsURL); err != nil {
+				return fmt.Errorf("worker config: %w", err)
+			}
+		}
+		if c.Role == RoleIntsecApply {
+			if strings.TrimSpace(c.IntsecProject) == "" {
+				c.IntsecProject = "INTSEC"
+			}
+			if strings.TrimSpace(c.HomeFixProject) == "" {
+				c.HomeFixProject = "HOME"
+			}
+			if strings.EqualFold(strings.TrimSpace(c.IntsecProject), strings.TrimSpace(c.HomeFixProject)) {
+				return fmt.Errorf("worker config: intsecProject %q and homeFixProject %q must differ", c.IntsecProject, c.HomeFixProject)
+			}
+			if strings.TrimSpace(c.IntsecAgentKey) == "" {
+				c.IntsecAgentKey = "homelab-intsec"
+			}
+			if strings.TrimSpace(c.HomeFixAgentKey) == "" {
+				c.HomeFixAgentKey = "homelab-intsec-fix"
+			}
+			if strings.TrimSpace(c.IntsecAgentKey) == strings.TrimSpace(c.HomeFixAgentKey) {
+				return errors.New("worker config: intsecAgentKey and homeFixAgentKey must be distinct identities")
+			}
+		}
+	} else if c.Namespace == NamespaceFactoryIntsec {
+		return fmt.Errorf("worker config: non-intsec role %s cannot target namespace %q", c.Role, NamespaceFactoryIntsec)
+	}
 	if strings.TrimSpace(c.TemporalAddress) == "" {
 		return errors.New("worker config: temporalAddress is required")
 	}
@@ -238,4 +326,40 @@ func (c *Config) NormalizeAndValidate() error {
 		}
 	}
 	return nil
+}
+
+func validatePushGuardURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return fmt.Errorf("invalid pushGuardUrl: %w", err)
+	}
+	if u.Scheme != "https" {
+		return fmt.Errorf("pushGuardUrl must use https, got %q", u.Scheme)
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" {
+		return errors.New("pushGuardUrl missing host")
+	}
+	if host == "github.com" || strings.HasSuffix(host, ".github.com") {
+		return errors.New("pushGuardUrl must not point directly to github.com")
+	}
+	if strings.HasSuffix(host, ".cluster.local") {
+		return fmt.Errorf("pushGuardUrl %q must use the short .svc DNS name (HOME-804)", host)
+	}
+	return nil
+}
+
+func validateIntsecArtifactsURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return fmt.Errorf("invalid intsec artifactsUrl %q", raw)
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "127.0.0.1" || host == "localhost" || host == "::1" {
+		return nil
+	}
+	if host == "factory-artifacts-intsec" || strings.HasPrefix(host, "factory-artifacts-intsec.") {
+		return nil
+	}
+	return fmt.Errorf("intsec artifactsUrl host %q must target factory-artifacts-intsec", host)
 }
