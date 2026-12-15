@@ -1,0 +1,379 @@
+package bridge
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
+)
+
+// TurnAssignmentSpec matches factory-artifacts's assignment payload for interactive turns.
+type TurnAssignmentSpec struct {
+	CLI         string `json:"cli,omitempty"`
+	Prompt      string `json:"prompt,omitempty"`
+	SessionID   string `json:"session_id,omitempty"`
+	Interactive bool   `json:"interactive,omitempty"`
+}
+
+// ReserveGrantRequest reserves a direct-ATE turn grant on factory-artifacts.
+type ReserveGrantRequest struct {
+	TurnID        string              `json:"turn_id"`
+	WorkflowID    string              `json:"workflow_id"`
+	Atespace      string              `json:"atespace"`
+	PoolNamespace string              `json:"pool_namespace"`
+	PoolName      string              `json:"pool_name"`
+	ActorName     string              `json:"actor_name"`
+	Generation    int64               `json:"generation"`
+	Role          string              `json:"role"`
+	Assignment    *TurnAssignmentSpec `json:"assignment,omitempty"`
+}
+
+// GrantReceipt is the compact grant record returned by factory-artifacts.
+type GrantReceipt struct {
+	TurnID    string `json:"turn_id"`
+	Atespace  string `json:"atespace"`
+	ActorName string `json:"actor_name"`
+	ActorUID  string `json:"actor_uid,omitempty"`
+	Status    string `json:"status,omitempty"`
+}
+
+// ArtifactsClient abstracts factory-artifacts's grant and live SSE stream APIs.
+type ArtifactsClient interface {
+	ReserveGrant(ctx context.Context, req ReserveGrantRequest) (*GrantReceipt, error)
+	RevokeGrant(ctx context.Context, turnID, reason string) error
+	StreamTurn(ctx context.Context, turnID string, lastEventID int64, onEvent func(protocol.TurnEvent) error) error
+}
+
+// HTTPArtifactsClient calls factory-artifacts over HTTP with a projected SA token.
+type HTTPArtifactsClient struct {
+	BaseURL     string
+	TokenFile   string
+	ControlHTTP *http.Client
+	StreamHTTP  *http.Client
+}
+
+// NewHTTPArtifactsClient validates baseURL and builds an HTTPArtifactsClient.
+func NewHTTPArtifactsClient(baseURL, tokenFile string) (*HTTPArtifactsClient, error) {
+	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	u, err := url.Parse(trimmed)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, fmt.Errorf("bridge: invalid artifacts url %q", baseURL)
+	}
+	return &HTTPArtifactsClient{
+		BaseURL:     trimmed,
+		TokenFile:   strings.TrimSpace(tokenFile),
+		ControlHTTP: &http.Client{Timeout: 30 * time.Second},
+		StreamHTTP:  &http.Client{Timeout: 0},
+	}, nil
+}
+
+func (c *HTTPArtifactsClient) applyAuth(req *http.Request) error {
+	if c.TokenFile == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(c.TokenFile)
+	if err != nil {
+		return fmt.Errorf("bridge: read artifacts token %q: %w", c.TokenFile, err)
+	}
+	tok := strings.TrimSpace(string(raw))
+	if tok == "" {
+		return errors.New("bridge: artifacts token file is empty")
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	return nil
+}
+
+// ReserveGrant calls POST /internal/v1/grants/reserve.
+func (c *HTTPArtifactsClient) ReserveGrant(ctx context.Context, req ReserveGrantRequest) (*GrantReceipt, error) {
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return nil, fmt.Errorf("bridge: marshal reserve grant: %w", err)
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/internal/v1/grants/reserve", bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	if err := c.applyAuth(httpReq); err != nil {
+		return nil, err
+	}
+	hc := c.ControlHTTP
+	if hc == nil {
+		hc = &http.Client{Timeout: 30 * time.Second}
+	}
+	resp, err := hc.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("%w: reserve grant: %v", ErrUnavailable, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+		return nil, mapArtifactsStatus(resp.StatusCode, resp.Body)
+	}
+	var out GrantReceipt
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, fmt.Errorf("bridge: decode grant receipt: %w", err)
+	}
+	return &out, nil
+}
+
+// RevokeGrant calls POST /internal/v1/grants/{turn_id}/revoke.
+func (c *HTTPArtifactsClient) RevokeGrant(ctx context.Context, turnID, reason string) error {
+	if err := protocol.ValidateSessionID(turnID); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	}
+	body, err := json.Marshal(map[string]string{"reason": reason})
+	if err != nil {
+		return err
+	}
+	endpoint := c.BaseURL + "/internal/v1/grants/" + url.PathEscape(turnID) + "/revoke"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	if err := c.applyAuth(httpReq); err != nil {
+		return err
+	}
+	hc := c.ControlHTTP
+	if hc == nil {
+		hc = &http.Client{Timeout: 30 * time.Second}
+	}
+	resp, err := hc.Do(httpReq)
+	if err != nil {
+		return fmt.Errorf("%w: revoke grant: %v", ErrUnavailable, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotFound {
+		return mapArtifactsStatus(resp.StatusCode, resp.Body)
+	}
+	return nil
+}
+
+// artifactsSSEEvent matches projects/factory/v2/artifacts/sse.Event.
+type artifactsSSEEvent struct {
+	ID       int64           `json:"id"`
+	TurnID   string          `json:"turn_id"`
+	Type     string          `json:"type"`
+	Seq      int64           `json:"seq,omitempty"`
+	Text     string          `json:"text,omitempty"`
+	ToolName string          `json:"tool_name,omitempty"`
+	ToolID   string          `json:"tool_id,omitempty"`
+	Payload  json.RawMessage `json:"payload,omitempty"`
+}
+
+// StreamTurn subscribes to GET /v1/turns/{turn_id}/stream on factory-artifacts
+// and translates each SSE frame into a protocol.TurnEvent.
+func (c *HTTPArtifactsClient) StreamTurn(ctx context.Context, turnID string, lastEventID int64, onEvent func(protocol.TurnEvent) error) error {
+	if err := protocol.ValidateSessionID(turnID); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	}
+	endpoint := c.BaseURL + "/v1/turns/" + url.PathEscape(turnID) + "/stream"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Cache-Control", "no-cache")
+	if lastEventID > 0 {
+		req.Header.Set("Last-Event-ID", strconv.FormatInt(lastEventID, 10))
+	}
+	if err := c.applyAuth(req); err != nil {
+		return err
+	}
+	hc := c.StreamHTTP
+	if hc == nil {
+		hc = &http.Client{Timeout: 0}
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("%w: stream turn: %v", ErrUnavailable, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return mapArtifactsStatus(resp.StatusCode, resp.Body)
+	}
+	return decodeArtifactsSSE(ctx, turnID, resp.Body, onEvent)
+}
+
+func decodeArtifactsSSE(ctx context.Context, turnID string, r io.Reader, onEvent func(protocol.TurnEvent) error) error {
+	reader := bufio.NewReaderSize(r, 64*1024)
+	var (
+		frameEvent string
+		dataLines  []string
+	)
+	dispatch := func() (bool, error) {
+		if len(dataLines) == 0 {
+			frameEvent = ""
+			return false, nil
+		}
+		raw := strings.Join(dataLines, "\n")
+		dataLines = dataLines[:0]
+		evType := frameEvent
+		frameEvent = ""
+		if strings.TrimSpace(raw) == "" {
+			return false, nil
+		}
+		var src artifactsSSEEvent
+		if err := json.Unmarshal([]byte(raw), &src); err != nil {
+			return false, fmt.Errorf("bridge: decode artifacts sse event: %w", err)
+		}
+		if src.Type == "" {
+			src.Type = evType
+		}
+		if src.TurnID == "" {
+			src.TurnID = turnID
+		}
+		ev := translateArtifactsEvent(src)
+		if onEvent != nil {
+			if err := onEvent(ev); err != nil {
+				return false, err
+			}
+		}
+		return ev.Type == protocol.EventDone, nil
+	}
+
+	for {
+		line, err := reader.ReadString('\n')
+		if len(line) > 0 {
+			trimmed := strings.TrimRight(line, "\r\n")
+			switch {
+			case trimmed == "":
+				done, derr := dispatch()
+				if derr != nil {
+					return derr
+				}
+				if done {
+					return nil
+				}
+			case strings.HasPrefix(trimmed, ":"):
+				// SSE keepalive comment.
+			case strings.HasPrefix(trimmed, "event:"):
+				frameEvent = strings.TrimSpace(strings.TrimPrefix(trimmed, "event:"))
+			case strings.HasPrefix(trimmed, "data:"):
+				data := strings.TrimPrefix(trimmed, "data:")
+				if strings.HasPrefix(data, " ") {
+					data = data[1:]
+				}
+				dataLines = append(dataLines, data)
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				_, derr := dispatch()
+				return derr
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return fmt.Errorf("bridge: read artifacts sse: %w", err)
+		}
+	}
+}
+
+func translateArtifactsEvent(src artifactsSSEEvent) protocol.TurnEvent {
+	ev := protocol.TurnEvent{
+		Type:   src.Type,
+		TaskID: src.TurnID,
+		Text:   src.Text,
+	}
+	switch src.Type {
+	case protocol.EventToolCall:
+		ev.ToolCallID = src.ToolID
+		ev.ToolName = src.ToolName
+		ev.ToolStatus = protocol.ToolStatusInProgress
+		if len(src.Payload) > 0 {
+			var input any
+			if json.Unmarshal(src.Payload, &input) == nil {
+				ev.ToolInput = input
+			}
+		}
+	case protocol.EventToolResult:
+		ev.ToolCallID = src.ToolID
+		ev.ToolName = src.ToolName
+		ev.ToolStatus = protocol.ToolStatusCompleted
+		if len(src.Payload) > 0 {
+			var res struct {
+				Status string `json:"status"`
+				Output any    `json:"output"`
+			}
+			if json.Unmarshal(src.Payload, &res) == nil && (res.Status != "" || res.Output != nil) {
+				if res.Status != "" {
+					ev.ToolStatus = res.Status
+				}
+				ev.ToolOutput = res.Output
+			} else {
+				var out any
+				if json.Unmarshal(src.Payload, &out) == nil {
+					ev.ToolOutput = out
+				}
+			}
+		}
+	case protocol.EventUsage:
+		if len(src.Payload) > 0 {
+			var u struct {
+				InputTokens  int64 `json:"input_tokens"`
+				OutputTokens int64 `json:"output_tokens"`
+				CachedTokens int64 `json:"cached_tokens"`
+			}
+			if json.Unmarshal(src.Payload, &u) == nil {
+				ev.InputTokens = u.InputTokens
+				ev.OutputTokens = u.OutputTokens
+				ev.CachedTokens = u.CachedTokens
+			}
+		}
+	case protocol.EventDone:
+		ev.StopReason = protocol.StopEndTurn
+		ev.TaskState = "COMPLETED"
+		if len(src.Payload) > 0 {
+			var d struct {
+				StopReason string `json:"stop_reason"`
+				TaskState  string `json:"task_state"`
+				Error      string `json:"error"`
+			}
+			if json.Unmarshal(src.Payload, &d) == nil {
+				if d.StopReason != "" {
+					ev.StopReason = d.StopReason
+				}
+				if d.TaskState != "" {
+					ev.TaskState = d.TaskState
+				}
+				if d.Error != "" {
+					ev.Error = d.Error
+				}
+			}
+		}
+	}
+	return ev
+}
+
+func mapArtifactsStatus(code int, body io.Reader) error {
+	raw, _ := io.ReadAll(io.LimitReader(body, 2048))
+	msg := strings.TrimSpace(string(raw))
+	switch code {
+	case http.StatusNotFound:
+		return fmt.Errorf("%w: %s", ErrNotFound, msg)
+	case http.StatusConflict:
+		return fmt.Errorf("%w: %s", ErrConflict, msg)
+	case http.StatusBadRequest:
+		return fmt.Errorf("%w: %s", ErrInvalidInput, msg)
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return fmt.Errorf("%w: artifacts auth rejected (%d)", ErrAgentNotAllowed, code)
+	default:
+		return fmt.Errorf("%w: artifacts returned %d", ErrUnavailable, code)
+	}
+}

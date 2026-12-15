@@ -1,5 +1,6 @@
 // Command t3-ate-bridge runs the in-cluster HTTP/SSE bridge between node-local
-// T3 ACP clients, kagent A2A/SessionService, and the Agent Substrate control API.
+// T3 ACP clients, direct Agent Substrate (ate.dev) turns streaming SSE from
+// factory-artifacts, and the Factory v2 Temporal control plane.
 package main
 
 import (
@@ -19,33 +20,33 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/ate"
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/bridge"
 )
 
 type options struct {
-	configPath          string
-	kagentURL           string
-	kagentGRPC          string
-	kagentTokenFile     string
-	kagentTokenAudience string
-	kubeAPIURL          string
-	kubeTokenFile       string
-	kubeCAFile          string
-	ateEndpoint         string
-	ateServerName       string
-	ateCAFile           string
-	ateTokenFile        string
-	unixSocket          string
-	unixSocketMode      string
-	listen              string
-	apiUnixOnly         bool
-	probePath           string
-	authMode            string
-	authTokenFile       string
-	authUserHeader      string
-	authGroupsHeader    string
+	configPath         string
+	artifactsURL       string
+	artifactsTokenFile string
+	temporalAddress    string
+	temporalNamespace  string
+	temporalServerName string
+	temporalTLSCert    string
+	temporalTLSKey     string
+	temporalTLSCA      string
+	ateEndpoint        string
+	ateServerName      string
+	ateCAFile          string
+	ateTokenFile       string
+	unixSocket         string
+	unixSocketMode     string
+	listen             string
+	apiUnixOnly        bool
+	probePath          string
+	authMode           string
+	authTokenFile      string
+	authUserHeader     string
+	authGroupsHeader   string
 }
 
 func main() {
@@ -69,11 +70,8 @@ func run(args []string, logger *slog.Logger) error {
 	if opts.configPath == "" {
 		return errors.New("missing required --config / T3_ATE_CONFIG")
 	}
-	if opts.kagentURL == "" {
-		return errors.New("missing required --kagent-url / T3_ATE_KAGENT_URL")
-	}
-	if opts.kagentGRPC == "" {
-		return errors.New("missing required --kagent-grpc / T3_ATE_KAGENT_GRPC")
+	if opts.artifactsURL == "" {
+		return errors.New("missing required --artifacts-url / T3_ATE_ARTIFACTS_URL")
 	}
 	if opts.apiUnixOnly && opts.unixSocket == "" {
 		return errors.New("--api-unix-only requires --unix-socket / T3_ATE_UNIX_SOCKET")
@@ -87,21 +85,9 @@ func run(args []string, logger *slog.Logger) error {
 		return err
 	}
 
-	var kagentTokens *kagent.TokenSource
-	if opts.kagentTokenFile != "" {
-		kagentTokens = &kagent.TokenSource{Path: opts.kagentTokenFile}
-	}
-
-	sessions, err := kagent.DialSessions(opts.kagentGRPC, kagentTokens)
+	artifactsClient, err := bridge.NewHTTPArtifactsClient(opts.artifactsURL, opts.artifactsTokenFile)
 	if err != nil {
-		return fmt.Errorf("dial kagent sessions: %w", err)
-	}
-	defer func() { _ = sessions.Close() }()
-
-	a2a := &kagent.A2A{
-		BaseURL:     opts.kagentURL,
-		Tokens:      kagentTokens,
-		SendTimeout: kagent.CoderSendTimeout,
+		return fmt.Errorf("init factory-artifacts client: %w", err)
 	}
 
 	var ateCtl bridge.AteController
@@ -119,67 +105,34 @@ func run(args []string, logger *slog.Logger) error {
 		ateCtl = ateClient
 	}
 
-	svc, err := bridge.NewService(*cfg, sessions, a2a, ateCtl, logger)
+	var temporalCtl bridge.TemporalController
+	if opts.temporalAddress != "" {
+		ns := opts.temporalNamespace
+		if ns == "" {
+			ns = cfg.TemporalNamespace
+		}
+		tc, err := bridge.DialTemporal(bridge.TemporalConfig{
+			Address:     opts.temporalAddress,
+			Namespace:   ns,
+			ServerName:  opts.temporalServerName,
+			TLSCertFile: opts.temporalTLSCert,
+			TLSKeyFile:  opts.temporalTLSKey,
+			TLSCAFile:   opts.temporalTLSCA,
+		})
+		if err != nil {
+			return fmt.Errorf("dial temporal server: %w", err)
+		}
+		defer tc.Close()
+		temporalCtl = tc
+	}
+
+	runner := &bridge.DirectATETurnRunner{
+		Artifacts: artifactsClient,
+		Logger:    logger,
+	}
+	svc, err := bridge.NewService(*cfg, bridge.NewMemoryThreadStore(), runner, ateCtl, temporalCtl, logger)
 	if err != nil {
 		return err
-	}
-
-	if cfg.DiscoverAllAgents {
-		if opts.kubeTokenFile == "" {
-			logger.Warn("discoverAllAgents configured but --kube-token-file is empty; dynamic cluster kagent agent discovery disabled")
-		} else {
-			discoverer, derr := bridge.NewKubeAgentDiscoverer(bridge.KubeAgentDiscovererConfig{
-				APIServerURL:    opts.kubeAPIURL,
-				CallerTokenFile: opts.kubeTokenFile,
-				CAFile:          opts.kubeCAFile,
-			})
-			if derr != nil {
-				return fmt.Errorf("init kube agent discoverer: %w", derr)
-			}
-			svc.SetAgentDiscoverer(discoverer)
-			logger.Info("enabled dynamic cluster kagent agent discovery",
-				"excludeNamespaces", cfg.ExcludeNamespaces,
-				"excludeAgents", cfg.ExcludeAgents)
-		}
-	}
-
-	if len(cfg.DelegatedIdentities) > 0 {
-		if opts.kubeTokenFile == "" {
-			logger.Warn("delegatedIdentities configured but --kube-token-file is empty; delegated factory kagent sessions disabled",
-				"count", len(cfg.DelegatedIdentities))
-		} else {
-			minter, merr := bridge.NewTokenRequestMinter(bridge.TokenRequestConfig{
-				APIServerURL:    opts.kubeAPIURL,
-				CallerTokenFile: opts.kubeTokenFile,
-				CAFile:          opts.kubeCAFile,
-				Audience:        opts.kagentTokenAudience,
-			})
-			if merr != nil {
-				return fmt.Errorf("init kube tokenrequest minter: %w", merr)
-			}
-			for _, ident := range cfg.DelegatedIdentities {
-				tokSrc := minter.TokenSource(ident.Namespace, ident.ServiceAccount)
-				dSessions, derr := kagent.DialSessions(opts.kagentGRPC, tokSrc)
-				if derr != nil {
-					return fmt.Errorf("dial delegated kagent sessions for %s: %w", ident.Key(), derr)
-				}
-				defer func(c *kagent.Sessions) { _ = c.Close() }(dSessions)
-				dA2A := &kagent.A2A{
-					BaseURL:     opts.kagentURL,
-					Tokens:      tokSrc,
-					SendTimeout: kagent.CoderSendTimeout,
-				}
-				if addErr := svc.AddDelegatedClient(bridge.DelegatedClient{
-					Owner:    ident.Key(),
-					AgentIDs: ident.AgentIDs,
-					Sessions: dSessions,
-					A2A:      dA2A,
-				}); addErr != nil {
-					return addErr
-				}
-				logger.Info("registered delegated factory identity", "owner", ident.Key(), "agents", ident.AgentIDs)
-			}
-		}
 	}
 
 	auth, err := bridge.NewAuthenticator(bridge.AuthConfig{
@@ -222,8 +175,6 @@ func run(args []string, logger *slog.Logger) error {
 		} else if !errors.Is(statErr, os.ErrNotExist) {
 			return fmt.Errorf("stat unix socket %q: %w", opts.unixSocket, statErr)
 		}
-		// Tighten umask around bind so the socket inode never briefly appears
-		// world-accessible before Chmod applies the requested mode.
 		oldMask := syscall.Umask(0o177)
 		ln, err := net.Listen("unix", opts.unixSocket)
 		syscall.Umask(oldMask)
@@ -315,13 +266,14 @@ func parseFlags(args []string) (options, error) {
 	var opts options
 
 	fs.StringVar(&opts.configPath, "config", firstEnv("T3_ATE_CONFIG"), "Path to JSON bridge config file (env: T3_ATE_CONFIG)")
-	fs.StringVar(&opts.kagentURL, "kagent-url", firstEnv("T3_ATE_KAGENT_URL"), "kagent A2A HTTP base URL (env: T3_ATE_KAGENT_URL)")
-	fs.StringVar(&opts.kagentGRPC, "kagent-grpc", firstEnv("T3_ATE_KAGENT_GRPC"), "kagent SessionService gRPC target (env: T3_ATE_KAGENT_GRPC)")
-	fs.StringVar(&opts.kagentTokenFile, "kagent-token-file", firstEnv("T3_ATE_KAGENT_TOKEN_FILE"), "Path to projected bearer token for kagent (env: T3_ATE_KAGENT_TOKEN_FILE)")
-	fs.StringVar(&opts.kagentTokenAudience, "kagent-token-audience", envOrDefault("T3_ATE_KAGENT_TOKEN_AUDIENCE", "kagent-invocation"), "Audience requested when minting delegated kagent tokens (env: T3_ATE_KAGENT_TOKEN_AUDIENCE)")
-	fs.StringVar(&opts.kubeAPIURL, "kube-api-url", envOrDefault("T3_ATE_KUBE_API_URL", "https://kubernetes.default.svc:443"), "Kubernetes API server URL for delegated ServiceAccount TokenRequests (env: T3_ATE_KUBE_API_URL)")
-	fs.StringVar(&opts.kubeTokenFile, "kube-token-file", firstEnv("T3_ATE_KUBE_TOKEN_FILE"), "Path to projected kube-apiserver bearer token for TokenRequest minting (env: T3_ATE_KUBE_TOKEN_FILE)")
-	fs.StringVar(&opts.kubeCAFile, "kube-ca-file", firstEnv("T3_ATE_KUBE_CA_FILE"), "Path to Kubernetes API server CA bundle (env: T3_ATE_KUBE_CA_FILE)")
+	fs.StringVar(&opts.artifactsURL, "artifacts-url", firstEnv("T3_ATE_ARTIFACTS_URL"), "factory-artifacts HTTP base URL for direct-ATE SSE streaming (env: T3_ATE_ARTIFACTS_URL)")
+	fs.StringVar(&opts.artifactsTokenFile, "artifacts-token-file", firstEnv("T3_ATE_ARTIFACTS_TOKEN_FILE"), "Path to projected bearer token for factory-artifacts (env: T3_ATE_ARTIFACTS_TOKEN_FILE)")
+	fs.StringVar(&opts.temporalAddress, "temporal-address", firstEnv("T3_ATE_TEMPORAL_ADDRESS"), "Temporal frontend host:port (env: T3_ATE_TEMPORAL_ADDRESS)")
+	fs.StringVar(&opts.temporalNamespace, "temporal-namespace", envOrDefault("T3_ATE_TEMPORAL_NAMESPACE", "factory"), "Temporal namespace (env: T3_ATE_TEMPORAL_NAMESPACE)")
+	fs.StringVar(&opts.temporalServerName, "temporal-server-name", firstEnv("T3_ATE_TEMPORAL_SERVER_NAME"), "Temporal TLS server name (env: T3_ATE_TEMPORAL_SERVER_NAME)")
+	fs.StringVar(&opts.temporalTLSCert, "temporal-tls-cert", firstEnv("T3_ATE_TEMPORAL_TLS_CERT"), "Path to podidentity.podcert.ate.dev client certificate bundle (env: T3_ATE_TEMPORAL_TLS_CERT)")
+	fs.StringVar(&opts.temporalTLSKey, "temporal-tls-key", firstEnv("T3_ATE_TEMPORAL_TLS_KEY"), "Path to podidentity.podcert.ate.dev client key PEM (defaults to cert bundle; env: T3_ATE_TEMPORAL_TLS_KEY)")
+	fs.StringVar(&opts.temporalTLSCA, "temporal-tls-ca", firstEnv("T3_ATE_TEMPORAL_TLS_CA"), "Path to servicedns.podcert.ate.dev CA trust bundle for Temporal TLS (env: T3_ATE_TEMPORAL_TLS_CA)")
 	fs.StringVar(&opts.ateEndpoint, "ate-endpoint", firstEnv("T3_ATE_ATE_ENDPOINT", "T3_ATE_ENDPOINT"), "Agent Substrate control gRPC endpoint (env: T3_ATE_ATE_ENDPOINT / T3_ATE_ENDPOINT)")
 	fs.StringVar(&opts.ateServerName, "ate-server-name", firstEnv("T3_ATE_ATE_SERVER_NAME", "T3_ATE_SERVER_NAME"), "TLS server name for Agent Substrate control API (env: T3_ATE_ATE_SERVER_NAME / T3_ATE_SERVER_NAME)")
 	fs.StringVar(&opts.ateCAFile, "ate-ca-file", firstEnv("T3_ATE_ATE_CA_FILE", "T3_ATE_CA_FILE"), "Path to CA bundle for Agent Substrate TLS (env: T3_ATE_ATE_CA_FILE / T3_ATE_CA_FILE)")

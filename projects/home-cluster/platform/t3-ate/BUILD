@@ -8,7 +8,6 @@ go_test(
     ],
     data = ["//projects/home-cluster/platform/t3-ate/specs:model_inputs"],
     deps = [
-        "//projects/factory/connector/kagent",
         "//projects/home-cluster/platform/t3-ate/acp",
         "//projects/home-cluster/platform/t3-ate/ate",
         "//projects/home-cluster/platform/t3-ate/bridge",

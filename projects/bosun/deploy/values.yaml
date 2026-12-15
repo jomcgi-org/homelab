@@ -1,0 +1,119 @@
+# Standalone Bosun deployment values for the home cluster (Factory v2 Slice 5).
+# All five interactive, explorer, and unsafe pools run on scale-to-zero Systrap
+# direct-ATE actors driven by factory_worker_pool_workers_wanted.
+
+artifacts:
+  namespace: factory
+  url: http://factory-artifacts.factory.svc:8080
+  port: 8080
+  tokenAudience: factory-artifacts
+
+bridge:
+  enabled: true
+  namespace: factory-discord
+  serviceAccountName: factory-discord-bridge
+  notify:
+    enabled: true
+    vault: k8s-homelab
+    item: factory-notify-caller
+    allowedCallers:
+      - namespace: factory
+        serviceAccount: author-apply
+  hindsight:
+    url: http://hindsight-api.hindsight-discord.svc:8888
+    namespace: hindsight-discord
+    keySecret: hindsight-discord-key
+  archive:
+    enabled: true
+    dbNamespace: factory-db
+    dbCluster: factory-db
+    dbPort: 5432
+    secretName: discord-archive-db
+  policy:
+    guilds:
+      "185442367703220224":
+        history: true
+        ingest: true
+        ingestSince: "2026-11-27"
+      "1290668195249917964":
+        history: true
+        ingest: true
+        ingestSince: "2026-11-27"
+      "1501965852042330302":
+        history: true
+        ingest: true
+        ingestSince: "2026-11-27"
+      "1512814732392927463":
+        history: true
+        ingest: true
+        ingestSince: "2026-11-27"
+      "1579434484175208529":
+        ingest: true
+        ingestSince: "2026-12-08"
+    userLimit:
+      count: 60
+      window: 1h
+    guildLimit:
+      count: 60
+      window: 1h
+    globalLimit:
+      count: 300
+      window: 24h
+    queueDepth: 3
+    users: operator
+
+render:
+  enabled: true
+
+pools:
+  agent:
+    enabled: true
+    namespace: factory-discord-agent
+    name: bosun
+    class: interactive
+    minReplicas: 0
+    maxReplicas: 2
+    scaleDown:
+      stabilizationWindowSeconds: 600
+      periodSeconds: 300
+  operator:
+    enabled: true
+    namespace: factory-discord-operator
+    name: bosun-operator
+    class: interactive
+    minReplicas: 0
+    maxReplicas: 2
+    scaleDown:
+      stabilizationWindowSeconds: 600
+      periodSeconds: 300
+  homelab:
+    enabled: true
+    namespace: discord-1501965852042330302
+    name: homelab
+    class: interactive
+    hermesCheckpoint: true
+    minReplicas: 0
+    maxReplicas: 3
+    scaleDown:
+      stabilizationWindowSeconds: 600
+      periodSeconds: 300
+  explorer:
+    enabled: true
+    namespace: discord-explorer
+    name: explorer
+    class: explorer
+    minReplicas: 0
+    maxReplicas: 2
+    scaleDown:
+      stabilizationWindowSeconds: 900
+      periodSeconds: 300
+  unsafe:
+    enabled: true
+    namespace: discord-unsafe
+    name: unsafe
+    class: unsafe
+    minReplicas: 0
+    maxReplicas: 1
+    scaleDown:
+      stabilizationWindowSeconds: 900
+      periodSeconds: 300

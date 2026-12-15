@@ -6,7 +6,6 @@ go_library(
     importpath = "github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/cmd/t3-ate-bridge",
     visibility = ["//visibility:private"],
     deps = [
-        "//projects/factory/connector/kagent",
         "//projects/home-cluster/platform/t3-ate/ate",
         "//projects/home-cluster/platform/t3-ate/bridge",
     ],

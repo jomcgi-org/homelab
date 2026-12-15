@@ -11,18 +11,21 @@ import (
 )
 
 const (
-	cmdAteStatus  = "ate-status"
-	cmdAteEgress  = "ate-egress"
-	cmdAteHistory = "ate-history"
-	cmdAteWatch   = "ate-watch"
-	cmdAteSteer   = "ate-steer"
-	cmdAteRestart = "ate-restart"
-	cmdAteSuspend = "ate-suspend"
-	cmdAteRevert  = "ate-revert"
-	cmdAteDelete  = "ate-delete"
-	cmdAteAgents  = "ate-agents"
-	cmdAteFactory = "ate-factory"
-	cmdAteActors  = "ate-actors"
+	cmdAteStatus   = "ate-status"
+	cmdAteEgress   = "ate-egress"
+	cmdAteHistory  = "ate-history"
+	cmdAteWatch    = "ate-watch"
+	cmdAteSteer    = "ate-steer"
+	cmdAteRestart  = "ate-restart"
+	cmdAteSuspend  = "ate-suspend"
+	cmdAteRevert   = "ate-revert"
+	cmdAteDelete   = "ate-delete"
+	cmdAteAgents   = "ate-agents"
+	cmdAteFactory  = "ate-factory"
+	cmdAteActors   = "ate-actors"
+	cmdAteWorkflow = "ate-workflow"
+	cmdSteer       = "steer"
+	cmdDecide      = "decide"
 )
 
 func availableCommands() []AvailableCommand {
@@ -77,6 +80,21 @@ func availableCommands() []AvailableCommand {
 			Description: "View, inspect, suspend, or revert live factory and T3 Substrate actors across cluster atespaces",
 			Input:       &CommandInput{Hint: "[atespace | inspect|suspend|revert <atespace>/<actor>]"},
 		},
+		{
+			Name:        cmdAteWorkflow,
+			Description: "Attach to and inspect a Factory v2 Temporal workflow execution",
+			Input:       &CommandInput{Hint: "<workflowId>"},
+		},
+		{
+			Name:        cmdSteer,
+			Description: "Send an authenticated Temporal /steer UpdateWorkflow to a running Factory v2 workflow",
+			Input:       &CommandInput{Hint: "<workflowId> <message>"},
+		},
+		{
+			Name:        cmdDecide,
+			Description: "Send an authenticated Temporal /decide UpdateWorkflow to a Factory v2 workflow",
+			Input:       &CommandInput{Hint: "<workflowId> <decision> [reason]"},
+		},
 	}
 }
 
@@ -96,7 +114,8 @@ func parseSlashCommand(text string) (name, args string, ok bool) {
 	cmd := strings.ToLower(fields[0])
 	switch cmd {
 	case cmdAteStatus, cmdAteEgress, cmdAteHistory, cmdAteWatch, cmdAteSteer, cmdAteRestart,
-		cmdAteSuspend, cmdAteRevert, cmdAteDelete, cmdAteAgents, cmdAteFactory, cmdAteActors:
+		cmdAteSuspend, cmdAteRevert, cmdAteDelete, cmdAteAgents, cmdAteFactory, cmdAteActors,
+		cmdAteWorkflow, cmdSteer, cmdDecide:
 		argStr := strings.TrimSpace(rest[len(fields[0]):])
 		return cmd, argStr, true
 	default:
@@ -222,6 +241,12 @@ func (s *Server) planSlashCommand(ctx context.Context, acpSessionID, messageID, 
 		reply, err = s.cmdAgents(ctx, agentID)
 	case cmdAteFactory, cmdAteActors:
 		reply, err = s.cmdFactory(ctx, args)
+	case cmdAteWorkflow:
+		reply, err = s.cmdTemporalWorkflow(ctx, args)
+	case cmdSteer:
+		reply, err = s.cmdTemporalSteer(ctx, messageID, args)
+	case cmdDecide:
+		reply, err = s.cmdTemporalDecide(ctx, messageID, args)
 	default:
 		reply = fmt.Sprintf("Unknown command `/%s`.", cmd)
 	}
@@ -970,4 +995,83 @@ func nonEmpty(vals ...string) []string {
 		}
 	}
 	return out
+}
+
+func (s *Server) cmdTemporalWorkflow(ctx context.Context, args string) (string, error) {
+	wfID := strings.TrimSpace(args)
+	if wfID == "" {
+		return "Usage: `/ate-workflow <workflowId>`", nil
+	}
+	tc, ok := s.bridge.(TemporalBridgeClient)
+	if !ok {
+		return "Temporal workflow attach is not enabled on this bridge client.", nil
+	}
+	status, err := tc.DescribeWorkflow(ctx, wfID)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString("### Temporal Workflow Status\n\n")
+	b.WriteString(fmt.Sprintf("- **Workflow:** `%s`\n", status.WorkflowID))
+	b.WriteString(fmt.Sprintf("- **Namespace:** `%s`\n", status.Namespace))
+	if status.WorkflowType != "" {
+		b.WriteString(fmt.Sprintf("- **Type:** `%s`\n", status.WorkflowType))
+	}
+	b.WriteString(fmt.Sprintf("- **Status:** `%s`\n", status.Status))
+	if status.TaskQueue != "" {
+		b.WriteString(fmt.Sprintf("- **Task Queue:** `%s`\n", status.TaskQueue))
+	}
+	if status.ActiveTurnID != "" {
+		b.WriteString(fmt.Sprintf("- **Active Turn:** `%s`\n", status.ActiveTurnID))
+	}
+	return strings.TrimRight(b.String(), "\n"), nil
+}
+
+func (s *Server) cmdTemporalSteer(ctx context.Context, messageID, args string) (string, error) {
+	fields := strings.Fields(args)
+	if len(fields) < 2 {
+		return "Usage: `/steer <workflowId> <message>`", nil
+	}
+	tc, ok := s.bridge.(TemporalBridgeClient)
+	if !ok {
+		return "Temporal /steer is not enabled on this bridge client.", nil
+	}
+	wfID := fields[0]
+	msg := strings.TrimSpace(args[len(wfID):])
+	resp, err := tc.SteerWorkflow(ctx, protocol.WorkflowSteerRequest{
+		WorkflowID:     wfID,
+		Operator:       "joe",
+		IdempotencyKey: fallback(messageID, "steer-"+wfID),
+		Action:         "steer",
+		Message:        msg,
+	})
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("### Temporal `/steer` Accepted\n\n- **Workflow:** `%s`\n- **Accepted:** `%v`\n- **Idempotency Key:** `%s`", resp.WorkflowID, resp.Accepted, resp.IdempotencyKey), nil
+}
+
+func (s *Server) cmdTemporalDecide(ctx context.Context, messageID, args string) (string, error) {
+	fields := strings.Fields(args)
+	if len(fields) < 2 {
+		return "Usage: `/decide <workflowId> <decision> [reason]`", nil
+	}
+	tc, ok := s.bridge.(TemporalBridgeClient)
+	if !ok {
+		return "Temporal /decide is not enabled on this bridge client.", nil
+	}
+	wfID := fields[0]
+	decision := fields[1]
+	reason := strings.TrimSpace(strings.Join(fields[2:], " "))
+	resp, err := tc.DecideWorkflow(ctx, protocol.WorkflowDecideRequest{
+		WorkflowID:     wfID,
+		Operator:       "joe",
+		IdempotencyKey: fallback(messageID, "decide-"+wfID),
+		Decision:       decision,
+		Reason:         reason,
+	})
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("### Temporal `/decide` Accepted\n\n- **Workflow:** `%s`\n- **Decision:** `%s`\n- **Accepted:** `%v`\n- **Idempotency Key:** `%s`", resp.WorkflowID, decision, resp.Accepted, resp.IdempotencyKey), nil
 }

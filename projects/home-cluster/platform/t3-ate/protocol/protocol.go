@@ -42,18 +42,29 @@ const (
 	SuspendSync  = "sync"
 )
 
-// AgentDescriptor describes one allowlisted kagent Agent that T3 threads can
-// target. Each Agent runs in an Agent Substrate atespace equal to its namespace.
+// Pool classes for direct-ATE targets.
+const (
+	PoolClassSystrap = "systrap"
+	PoolClassKVM     = "kvm"
+)
+
+// AgentDescriptor describes one authorized direct-ATE / Temporal agent target
+// that T3 threads can invoke.
 type AgentDescriptor struct {
-	ID            string   `json:"id"`
-	Namespace     string   `json:"namespace"`
-	Name          string   `json:"name"`
-	DisplayName   string   `json:"displayName"`
-	Description   string   `json:"description,omitempty"`
-	Atespace      string   `json:"atespace"`
-	Harness       string   `json:"harness,omitempty"`
-	EgressSummary string   `json:"egressSummary,omitempty"`
-	RepoPatterns  []string `json:"repoPatterns,omitempty"`
+	ID                string   `json:"id"`
+	Namespace         string   `json:"namespace"`
+	Name              string   `json:"name"`
+	DisplayName       string   `json:"displayName"`
+	Description       string   `json:"description,omitempty"`
+	Atespace          string   `json:"atespace"`
+	Pool              string   `json:"pool,omitempty"`
+	ActorTemplate     string   `json:"actorTemplate,omitempty"`
+	PoolClass         string   `json:"poolClass,omitempty"`
+	TemporalNamespace string   `json:"temporalNamespace,omitempty"`
+	TaskQueue         string   `json:"taskQueue,omitempty"`
+	Harness           string   `json:"harness,omitempty"`
+	EgressSummary     string   `json:"egressSummary,omitempty"`
+	RepoPatterns      []string `json:"repoPatterns,omitempty"`
 }
 
 // AgentsResponse is returned by GET /v1/agents.
@@ -62,7 +73,7 @@ type AgentsResponse struct {
 	Agents         []AgentDescriptor `json:"agents"`
 }
 
-// ActorInfo describes the Agent Substrate (ate.dev) actor backing a kagent session.
+// ActorInfo describes the Agent Substrate (ate.dev) actor backing a thread or factory run.
 type ActorInfo struct {
 	Atespace      string `json:"atespace"`
 	Name          string `json:"name"`
@@ -76,7 +87,7 @@ type ActorInfo struct {
 	Error         string `json:"error,omitempty"`
 }
 
-// ActorSummary enriches an ActorInfo with optional kagent session/agent ownership
+// ActorSummary enriches an ActorInfo with optional session/agent ownership
 // metadata for cluster/factory monitoring views.
 type ActorSummary struct {
 	ActorInfo
@@ -117,7 +128,7 @@ type EgressPolicyInfo struct {
 	Error     string           `json:"error,omitempty"`
 }
 
-// ThreadSummary represents one kagent session exposed as a T3 thread.
+// ThreadSummary represents one direct-ATE session exposed as a T3 thread.
 type ThreadSummary struct {
 	SessionID    string    `json:"sessionId"`
 	ContextID    string    `json:"contextId"`
@@ -223,6 +234,51 @@ type ActionResponse struct {
 	Deleted   bool       `json:"deleted,omitempty"`
 }
 
+// WorkflowStatusResponse is returned by GET /v1/workflows/status.
+type WorkflowStatusResponse struct {
+	WorkflowID   string    `json:"workflowId"`
+	RunID        string    `json:"runId,omitempty"`
+	Namespace    string    `json:"namespace"`
+	WorkflowType string    `json:"workflowType,omitempty"`
+	Status       string    `json:"status"`
+	TaskQueue    string    `json:"taskQueue,omitempty"`
+	StartTime    time.Time `json:"startTime,omitempty"`
+	ActiveTurnID string    `json:"activeTurnId,omitempty"`
+}
+
+// WorkflowSteerRequest is sent to POST /v1/workflows/steer to deliver a
+// validated Temporal UpdateWorkflow (/steer) to a running factory workflow.
+type WorkflowSteerRequest struct {
+	WorkflowID       string `json:"workflowId"`
+	Operator         string `json:"operator"`
+	ExpectedHeadSHA  string `json:"expectedHeadSha,omitempty"`
+	ExpectedRevision int64  `json:"expectedRevision,omitempty"`
+	IdempotencyKey   string `json:"idempotencyKey"`
+	Action           string `json:"action"`
+	Message          string `json:"message,omitempty"`
+}
+
+// WorkflowDecideRequest is sent to POST /v1/workflows/decide to deliver a
+// validated Temporal UpdateWorkflow (/decide) to a running factory workflow.
+type WorkflowDecideRequest struct {
+	WorkflowID       string `json:"workflowId"`
+	Operator         string `json:"operator"`
+	ExpectedHeadSHA  string `json:"expectedHeadSha,omitempty"`
+	ExpectedRevision int64  `json:"expectedRevision,omitempty"`
+	IdempotencyKey   string `json:"idempotencyKey"`
+	Decision         string `json:"decision"`
+	Reason           string `json:"reason,omitempty"`
+}
+
+// WorkflowUpdateResponse is returned by POST /v1/workflows/steer and /decide.
+type WorkflowUpdateResponse struct {
+	WorkflowID     string `json:"workflowId"`
+	Accepted       bool   `json:"accepted"`
+	IdempotencyKey string `json:"idempotencyKey"`
+	Action         string `json:"action,omitempty"`
+	Message        string `json:"message,omitempty"`
+}
+
 // ErrorResponse is the JSON error envelope returned on non-2xx responses.
 type ErrorResponse struct {
 	Code  string `json:"code,omitempty"`
@@ -239,7 +295,7 @@ func ValidateSessionID(id string) error {
 	return nil
 }
 
-// ActorName returns the Agent Substrate actor name kagent assigns to a session.
+// ActorName returns the Agent Substrate actor name assigned to a session.
 func ActorName(sessionID string) string {
 	return "session-" + strings.ToLower(strings.TrimSpace(sessionID))
 }

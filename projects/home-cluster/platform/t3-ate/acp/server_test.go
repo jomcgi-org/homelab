@@ -602,8 +602,8 @@ func TestInitializeAuthenticateAndLazySessionNew(t *testing.T) {
 		t.Fatalf("expected available_commands_update for %s, got sid=%s update=%v", newRes.SessionID, sid, upd)
 	}
 	cmds, _ := upd["availableCommands"].([]any)
-	if len(cmds) != 11 {
-		t.Errorf("expected 11 slash commands advertised, got %d", len(cmds))
+	if len(cmds) != 14 {
+		t.Errorf("expected 14 slash commands advertised, got %d", len(cmds))
 	}
 }
 

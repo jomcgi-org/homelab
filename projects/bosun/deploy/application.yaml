@@ -1,0 +1,76 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: bosun
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+    # Let the API server compute diffs for clusterTrustBundle projected volumes
+    # and ate.dev/v1 WorkerPool resources.
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  sources:
+    - repoURL: ghcr.io/jomcgi/homelab/charts
+      chart: bosun
+      targetRevision: 0.1.0
+      helm:
+        releaseName: bosun
+        valueFiles:
+          - $values/projects/bosun/deploy/values.yaml
+    - repoURL: https://github.com/jomcgi-org/homelab.git
+      targetRevision: HEAD
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: factory-discord
+  # Each Bosun WorkerPool is owned by its scale-to-zero HorizontalPodAutoscaler
+  # on factory_worker_pool_workers_wanted; ignore /spec/replicas so Argo CD
+  # self-heal does not reset scaled-down pools.
+  ignoreDifferences:
+    - group: ate.dev
+      kind: WorkerPool
+      namespace: factory-discord-agent
+      name: bosun
+      jsonPointers: [/spec/replicas]
+    - group: ate.dev
+      kind: WorkerPool
+      namespace: factory-discord-operator
+      name: bosun-operator
+      jsonPointers: [/spec/replicas]
+    - group: ate.dev
+      kind: WorkerPool
+      namespace: discord-1501965852042330302
+      name: homelab
+      jsonPointers: [/spec/replicas]
+    - group: ate.dev
+      kind: WorkerPool
+      namespace: discord-explorer
+      name: explorer
+      jsonPointers: [/spec/replicas]
+    - group: ate.dev
+      kind: WorkerPool
+      namespace: discord-unsafe
+      name: unsafe
+      jsonPointers: [/spec/replicas]
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    managedNamespaceMetadata:
+      labels:
+        ate.dev/api-access: "true"
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true
+    retry:
+      limit: -1
+      refresh: true
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m

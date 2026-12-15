@@ -1,0 +1,230 @@
+# Standalone Bosun Helm chart (Factory v2 Slice 5):
+# - discord-bridge consuming live turn SSE streams from factory-artifacts
+# - factory-discord-render isolated diagram/chart renderer (HOME-585-1)
+# - Five scale-to-zero Systrap direct-ATE WorkerPools with HPAs driven by
+#   factory_worker_pool_workers_wanted (600s interactive / 900s explorer & unsafe)
+
+paused: false
+
+imagePullSecret:
+  enabled: true
+  name: ghcr-imagepull-secret
+  vault: k8s-homelab
+  item: ghcr-read-permissions
+
+networkPolicy:
+  cilium: true
+
+substrate:
+  namespace: ate-system
+  endpoint: dns:///api.ate-system.svc:443
+  serverName: api.ate-system.svc
+  tokenAudience: api.ate-system.svc
+  caSignerName: servicedns.podcert.ate.dev/identity
+  credentialProvider:
+    secretReaderBinding: true
+    clusterRole: substrate-secret-reader
+    serviceAccount: ate-credential-provider
+
+artifacts:
+  namespace: factory
+  url: http://factory-artifacts.factory.svc:8080
+  port: 8080
+  tokenAudience: factory-artifacts
+
+workers:
+  image: ghcr.io/jomcgi-org/homelab/substrate-fork/ateworker-gvisor:fork-005fcb5ff18b@sha256:6017cdae1d4a4f7804eff44eea46c36d44d3bc6d298055a58a37a875db2d67cb
+  sandboxConfig: gvisor-default
+  agentNodeLabel:
+    key: factory.jomcgi.dev/agents
+    value: "true"
+
+bridge:
+  enabled: true
+  namespace: factory-discord
+  createNamespace: false
+  serviceAccountName: factory-discord-bridge
+  image:
+    repository: ghcr.io/jomcgi/homelab/projects/factory/connector
+    tag: "0.1.0"
+    digest: ""
+    pullPolicy: IfNotPresent
+  tokenSecret:
+    vault: k8s-homelab
+    item: factory-discord
+  notify:
+    enabled: true
+    vault: k8s-homelab
+    item: factory-notify-caller
+    allowedCallers:
+      - namespace: factory
+        serviceAccount: author-apply
+  hindsight:
+    url: http://hindsight-api.hindsight-discord.svc:8888
+    namespace: hindsight-discord
+    keySecret: hindsight-discord-key
+  archive:
+    enabled: true
+    dbNamespace: factory-db
+    dbCluster: factory-db
+    dbPort: 5432
+    secretName: discord-archive-db
+  drainSeconds: 300
+  catchUpWindow: 15m
+  operatorUserIdKey: operator-user-id
+  policy:
+    guilds: {}
+    notificationChannels: {}
+    userLimit:
+      count: 60
+      window: 1h
+    guildLimit:
+      count: 60
+      window: 1h
+    globalLimit:
+      count: 300
+      window: 24h
+    queueDepth: 3
+    users: operator
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+
+render:
+  enabled: true
+  image:
+    repository: ghcr.io/jomcgi/homelab/projects/factory/discord/render
+    tag: "0.1.0"
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+
+# Five scale-to-zero Systrap direct-ATE pools for Bosun.
+# Initial WorkerPool spec.replicas is 1 (unless paused) so Kubernetes
+# HPAScaleToZero transitions the pool cleanly to ScaledToZero=True (0 replicas)
+# when idle and wakes 0 -> 1 on factory_worker_pool_workers_wanted.
+pools:
+  agent:
+    enabled: true
+    namespace: factory-discord-agent
+    name: bosun
+    class: interactive
+    minReplicas: 0
+    maxReplicas: 2
+    scaleDown:
+      stabilizationWindowSeconds: 600
+      periodSeconds: 300
+    llmSecret:
+      enabled: true
+      name: discord-llm
+      vault: k8s-homelab
+      item: factory-discord-llm
+    worker:
+      resources:
+        requests:
+          cpu: 100m
+          memory: 512Mi
+        limits:
+          cpu: "4"
+          memory: 9Gi
+
+  operator:
+    enabled: true
+    namespace: factory-discord-operator
+    name: bosun-operator
+    class: interactive
+    minReplicas: 0
+    maxReplicas: 2
+    scaleDown:
+      stabilizationWindowSeconds: 600
+      periodSeconds: 300
+    llmSecret:
+      enabled: false
+    worker:
+      resources:
+        requests:
+          cpu: 100m
+          memory: 512Mi
+        limits:
+          cpu: "4"
+          memory: 9Gi
+
+  homelab:
+    enabled: true
+    namespace: discord-1501965852042330302
+    name: homelab
+    class: interactive
+    hermesCheckpoint: true
+    minReplicas: 0
+    maxReplicas: 3
+    scaleDown:
+      stabilizationWindowSeconds: 600
+      periodSeconds: 300
+    llmSecret:
+      enabled: true
+      name: discord-llm
+      vault: k8s-homelab
+      item: factory-discord-anthropic
+    worker:
+      resources:
+        requests:
+          cpu: 100m
+          memory: 512Mi
+        limits:
+          cpu: "4"
+          memory: 9Gi
+
+  explorer:
+    enabled: true
+    namespace: discord-explorer
+    name: explorer
+    class: explorer
+    minReplicas: 0
+    maxReplicas: 2
+    scaleDown:
+      stabilizationWindowSeconds: 900
+      periodSeconds: 300
+    llmSecret:
+      enabled: false
+    worker:
+      resources:
+        requests:
+          cpu: 100m
+          memory: 512Mi
+        limits:
+          cpu: "4"
+          memory: 9Gi
+
+  unsafe:
+    enabled: true
+    namespace: discord-unsafe
+    name: unsafe
+    class: unsafe
+    minReplicas: 0
+    maxReplicas: 1
+    scaleDown:
+      stabilizationWindowSeconds: 900
+      periodSeconds: 300
+    llmSecret:
+      enabled: true
+      name: discord-llm
+      vault: k8s-homelab
+      item: factory-discord-abliteration
+    worker:
+      resources:
+        requests:
+          cpu: 100m
+          memory: 512Mi
+        limits:
+          cpu: "4"
+          memory: 9Gi

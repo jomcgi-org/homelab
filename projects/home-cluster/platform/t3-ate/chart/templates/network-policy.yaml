@@ -26,15 +26,26 @@ spec:
         - ports:
             - port: "53"
               protocol: ANY
+    {{- if .Values.temporal.enabled }}
     - toEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: {{ .Values.kagent.namespace }}
-            app.kubernetes.io/name: kagent
-            app.kubernetes.io/component: controller
+            k8s:io.kubernetes.pod.namespace: {{ .Values.temporal.namespace }}
+            app.kubernetes.io/name: temporal-server
       toPorts:
         - ports:
-            - port: "8083"
+            - port: {{ .Values.temporal.port | quote }}
               protocol: TCP
+    {{- end }}
+    {{- if .Values.artifacts.enabled }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.artifacts.namespace }}
+            app.kubernetes.io/name: factory-artifacts
+      toPorts:
+        - ports:
+            - port: {{ .Values.artifacts.port | quote }}
+              protocol: TCP
+    {{- end }}
     {{- if .Values.ate.enabled }}
     - toEndpoints:
         - matchLabels:
@@ -44,8 +55,4 @@ spec:
         - ports:
             - port: "443"
               protocol: TCP
-    {{- end }}
-    {{- if or .Values.delegatedIdentities .Values.discoverAllAgents }}
-    - toEntities:
-        - kube-apiserver
     {{- end }}

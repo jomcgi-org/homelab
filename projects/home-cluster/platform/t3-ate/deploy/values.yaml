@@ -1,76 +1,118 @@
-# Operator super-user view: dynamically discover every cluster kagent Agent
-# (api.kagent.dev/v1alpha3) while keeping rich display/repo-matching overrides
-# below for frequently used agents. Each Agent's atespace equals its namespace.
+# Authorized direct-ATE and Temporal agent registry for t3-ate v2.
+# Locked default: t3-operator on scale-to-zero Systrap first.
 
-defaultAgentId: discord-explorer/explorer
-discoverAllAgents: true
+defaultAgentId: t3-operator/t3-operator
+temporalNamespace: factory
+
+artifacts:
+  enabled: true
+  namespace: factory
+  url: http://factory-artifacts.factory.svc:8080
+  port: 8080
+  tokenAudience: factory-artifacts
+
+temporal:
+  enabled: true
+  namespace: factory
+  address: temporal-server.factory.svc:7233
+  serverName: temporal-server.factory.svc
+  port: 7233
+  temporalNamespace: factory
+
+operatorPool:
+  enabled: true
+  namespace: t3-operator
+  name: t3-operator
+  minReplicas: 0
+  maxReplicas: 2
+  scaleDown:
+    stabilizationWindowSeconds: 600
+    periodSeconds: 300
 
 agents:
-  - id: discord-explorer/explorer
-    namespace: discord-explorer
-    name: explorer
-    atespace: discord-explorer
-    displayName: Research Explorer (Claude)
-    description: Read-only public GitHub research sandbox running Claude Code in gVisor.
+  - id: t3-operator/t3-operator
+    namespace: t3-operator
+    name: t3-operator
+    atespace: t3-operator
+    pool: t3-operator
+    actorTemplate: t3-operator
+    poolClass: systrap
+    temporalNamespace: factory
+    taskQueue: author-runner
+    displayName: T3 Operator (Systrap)
+    description: Interactive scale-to-zero Systrap direct-ATE operator sandbox streaming live SSE from factory-artifacts.
     harness: claude
-    egressSummary: Public GitHub read-only + broker Claude relay
+    egressSummary: factory-artifacts SSE + broker Claude relay
 
-  - id: factory-discord-operator/bosun-operator
-    namespace: factory-discord-operator
-    name: bosun-operator
-    atespace: factory-discord-operator
-    displayName: Bosun Operator (Codex)
-    description: Operator conversation session running Codex through the factory broker.
+  - id: factory-r-homelab/coder-v2
+    namespace: factory-r-homelab
+    name: coder-v2
+    atespace: factory-r-homelab
+    pool: coder-v2
+    actorTemplate: coder-v2
+    poolClass: kvm
+    temporalNamespace: factory
+    taskQueue: author-runner
+    displayName: Homelab Coder v2 (KVM)
+    description: Hot KVM seed-and-fork coding sandbox running Codex via Factory v2 WorkItemWorkflow.
     harness: codex
-    egressSummary: Broker Codex relay only
+    egressSummary: factory-artifacts + broker Codex relay
+    repoPatterns:
+      - github.com/jomcgi-org/homelab
+      - github.com/jomcgi/homelab
+
+  - id: factory-r-homelab-review/reviewer-v2
+    namespace: factory-r-homelab-review
+    name: reviewer-v2
+    atespace: factory-r-homelab-review
+    pool: reviewer-v2
+    actorTemplate: reviewer-v2
+    poolClass: kvm
+    temporalNamespace: factory
+    taskQueue: reviewer-runner
+    displayName: Homelab Reviewer v2 (KVM)
+    description: Hot KVM seed-and-fork PR reviewer running Claude Code via PRReviewWorkflow.
+    harness: claude
+    egressSummary: factory-artifacts + broker Claude relay
 
   - id: factory-r-homelab-planner/homelab-planner
     namespace: factory-r-homelab-planner
     name: homelab-planner
     atespace: factory-r-homelab-planner
-    displayName: Homelab Planner (Claude)
-    description: Read-only planning analyst for jomcgi-org/homelab running Claude Code.
+    pool: homelab-planner
+    actorTemplate: homelab-planner
+    poolClass: systrap
+    temporalNamespace: factory
+    taskQueue: author-runner
+    displayName: Homelab Planner (Systrap)
+    description: Read-only planning analyst for jomcgi-org/homelab on scale-to-zero Systrap.
     harness: claude
-    egressSummary: GitHub read-only + Workers AI + broker Claude relay
+    egressSummary: factory-artifacts + broker Claude relay
 
-  - id: factory-r-homelab-review/homelab-reviewer
-    namespace: factory-r-homelab-review
-    name: homelab-reviewer
-    atespace: factory-r-homelab-review
-    displayName: Homelab Reviewer (Claude)
-    description: Read-only PR reviewer for jomcgi-org/homelab running Claude Code.
+  - id: discord-explorer/explorer
+    namespace: discord-explorer
+    name: explorer
+    atespace: discord-explorer
+    pool: explorer
+    actorTemplate: explorer
+    poolClass: systrap
+    temporalNamespace: factory
+    taskQueue: author-runner
+    displayName: Research Explorer (Systrap)
+    description: Read-only public GitHub research sandbox running Claude Code on scale-to-zero Systrap.
     harness: claude
-    egressSummary: GitHub read-only + Workers AI + broker Claude relay
+    egressSummary: Public GitHub read-only + factory-artifacts + broker Claude relay
 
-  - id: factory-r-homelab/homelab-codex
-    namespace: factory-r-homelab
-    name: homelab-codex
-    atespace: factory-r-homelab
-    displayName: Homelab Coder (Codex)
-    description: Homelab coding sandbox running Codex with guarded push and homelab toolchain.
+  - id: factory-discord-operator/bosun-operator
+    namespace: factory-discord-operator
+    name: bosun-operator
+    atespace: factory-discord-operator
+    pool: bosun-operator
+    actorTemplate: bosun-operator
+    poolClass: systrap
+    temporalNamespace: factory
+    taskQueue: author-runner
+    displayName: Bosun Operator (Systrap)
+    description: Operator conversation session running on scale-to-zero Systrap through the factory broker.
     harness: codex
-    egressSummary: Guarded Git push + Hindsight recall + homelab toolchain + broker Codex relay
-    repoPatterns:
-      - github.com/jomcgi-org/homelab
-      - github.com/jomcgi/homelab
-
-# Factory caller ServiceAccounts whose kagent sessions t3-ate-bridge can inspect,
-# watch live, revert, and steer interactively from T3 Code (via resourceNames-
-# scoped TokenRequest RBAC). Wildcard agentIds ("*") automatically covers every
-# dynamically discovered kagent Agent in the cluster.
-delegatedIdentities:
-  - namespace: factory
-    serviceAccount: factory-connector
-    agentIds: ["*"]
-  - namespace: factory
-    serviceAccount: factory-reviewer
-    agentIds: ["*"]
-  - namespace: factory
-    serviceAccount: factory-intsec-audit
-    agentIds: ["*"]
-  - namespace: factory
-    serviceAccount: factory-intsec-triage
-    agentIds: ["*"]
-  - namespace: factory-discord
-    serviceAccount: discord-bridge
-    agentIds: ["*"]
+    egressSummary: factory-artifacts + broker Codex relay

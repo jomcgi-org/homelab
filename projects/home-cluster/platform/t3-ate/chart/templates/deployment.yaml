@@ -56,16 +56,17 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
             - --config=/etc/t3-ate/config.json
-            - {{ printf "--kagent-url=%s" .Values.kagent.url | quote }}
-            - {{ printf "--kagent-grpc=%s" .Values.kagent.grpc | quote }}
-            - --kagent-token-file=/var/run/secrets/kagent/token
-            {{- if .Values.delegatedIdentities }}
-            - {{ printf "--kagent-token-audience=%s" .Values.kagent.tokenAudience | quote }}
+            {{- if .Values.artifacts.enabled }}
+            - {{ printf "--artifacts-url=%s" .Values.artifacts.url | quote }}
+            - --artifacts-token-file=/var/run/secrets/artifacts/token
             {{- end }}
-            {{- if or .Values.delegatedIdentities .Values.discoverAllAgents }}
-            - {{ printf "--kube-api-url=%s" .Values.kubeApi.url | quote }}
-            - --kube-token-file=/var/run/secrets/kube-api/token
-            - --kube-ca-file=/var/run/secrets/kube-api/ca.crt
+            {{- if .Values.temporal.enabled }}
+            - {{ printf "--temporal-address=%s" .Values.temporal.address | quote }}
+            - {{ printf "--temporal-namespace=%s" .Values.temporal.temporalNamespace | quote }}
+            - {{ printf "--temporal-server-name=%s" .Values.temporal.serverName | quote }}
+            - --temporal-tls-cert=/run/podidentity.podcert.ate.dev/credential-bundle.pem
+            - --temporal-tls-key=/run/podidentity.podcert.ate.dev/credential-bundle.pem
+            - --temporal-tls-ca=/run/servicedns.podcert.ate.dev/trust-bundle.pem
             {{- end }}
             {{- if .Values.ate.enabled }}
             - {{ printf "--ate-endpoint=%s" .Values.ate.endpoint | quote }}
@@ -136,12 +137,17 @@ spec:
             - name: config
               mountPath: /etc/t3-ate
               readOnly: true
-            - name: kagent-token
-              mountPath: /var/run/secrets/kagent
+            {{- if .Values.artifacts.enabled }}
+            - name: artifacts-token
+              mountPath: /var/run/secrets/artifacts
               readOnly: true
-            {{- if or .Values.delegatedIdentities .Values.discoverAllAgents }}
-            - name: kube-api-access
-              mountPath: /var/run/secrets/kube-api
+            {{- end }}
+            {{- if .Values.temporal.enabled }}
+            - name: podidentity
+              mountPath: /run/podidentity.podcert.ate.dev
+              readOnly: true
+            - name: servicedns
+              mountPath: /run/servicedns.podcert.ate.dev
               readOnly: true
             {{- end }}
             {{- if .Values.ate.enabled }}
@@ -160,25 +166,32 @@ spec:
         - name: config
           configMap:
             name: {{ include "t3-ate.fullname" . }}
-        - name: kagent-token
+        {{- if .Values.artifacts.enabled }}
+        - name: artifacts-token
           projected:
             sources:
               - serviceAccountToken:
-                  audience: {{ .Values.kagent.tokenAudience }}
+                  audience: {{ .Values.artifacts.tokenAudience }}
                   expirationSeconds: 3600
                   path: token
-        {{- if or .Values.delegatedIdentities .Values.discoverAllAgents }}
-        - name: kube-api-access
+        {{- end }}
+        {{- if .Values.temporal.enabled }}
+        - name: podidentity
           projected:
             sources:
-              - serviceAccountToken:
-                  expirationSeconds: 3600
-                  path: token
-              - configMap:
-                  name: kube-root-ca.crt
-                  items:
-                    - key: ca.crt
-                      path: ca.crt
+              - podCertificate:
+                  signerName: {{ .Values.temporal.podIdentitySignerName }}
+                  keyType: ECDSAP384
+                  credentialBundlePath: credential-bundle.pem
+        - name: servicedns
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: {{ .Values.temporal.caSignerName }}
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: trust-bundle.pem
         {{- end }}
         {{- if .Values.ate.enabled }}
         - name: ate-token

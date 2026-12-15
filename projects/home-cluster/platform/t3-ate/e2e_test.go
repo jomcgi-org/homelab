@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,634 +20,312 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/encoding/protowire"
 
-	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/acp"
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/ate"
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/bridge"
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
 )
 
-// fakeKagentSessions is an in-memory kagent SessionStore for full-stack e2e testing.
-type fakeKagentSessions struct {
-	mu       sync.Mutex
-	seq      int
-	sessions map[string]*kagent.Session
+type e2eFakeTemporal struct {
+	mu      sync.Mutex
+	steers  []protocol.WorkflowSteerRequest
+	decides []protocol.WorkflowDecideRequest
 }
 
-func (f *fakeKagentSessions) CreateSession(_ context.Context, agent kagent.AgentRef, _ string) (*kagent.Session, error) {
+func (f *e2eFakeTemporal) DescribeWorkflow(_ context.Context, workflowID string) (*protocol.WorkflowStatusResponse, error) {
+	return &protocol.WorkflowStatusResponse{
+		WorkflowID:   workflowID,
+		RunID:        "run-e2e-1",
+		Namespace:    "factory",
+		WorkflowType: "WorkItemWorkflow",
+		Status:       "RUNNING",
+		TaskQueue:    "author-runner",
+	}, nil
+}
+
+func (f *e2eFakeTemporal) SteerWorkflow(_ context.Context, req protocol.WorkflowSteerRequest) (*protocol.WorkflowUpdateResponse, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.sessions == nil {
-		f.sessions = map[string]*kagent.Session{}
-	}
-	f.seq++
-	id := fmt.Sprintf("sess-%d", f.seq)
-	s := &kagent.Session{
-		ID:               id,
-		ContextID:        id,
-		AgentNamespace:   agent.Namespace,
-		AgentName:        agent.Name,
-		PreparedRevision: "rev-1",
-		State:            kagent.RuntimeReady,
-		CreatedAt:        time.Now().UTC(),
-	}
-	f.sessions[id] = s
-	cp := *s
-	return &cp, nil
-}
-
-func (f *fakeKagentSessions) GetSession(_ context.Context, id string) (*kagent.Session, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	s, ok := f.sessions[id]
-	if !ok {
-		return nil, kagent.ErrSessionNotFound
-	}
-	cp := *s
-	return &cp, nil
-}
-
-func (f *fakeKagentSessions) RevertSession(_ context.Context, id string) (*kagent.Session, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	s, ok := f.sessions[id]
-	if !ok {
-		return nil, kagent.ErrSessionNotFound
-	}
-	s.State = kagent.RuntimeSuspended
-	s.FailureReason = ""
-	cp := *s
-	return &cp, nil
-}
-
-func (f *fakeKagentSessions) ListSessions(_ context.Context, agent kagent.AgentRef, _ string) ([]*kagent.Session, string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []*kagent.Session
-	for _, s := range f.sessions {
-		if s.AgentNamespace == agent.Namespace && s.AgentName == agent.Name {
-			cp := *s
-			out = append(out, &cp)
-		}
-	}
-	return out, "", nil
-}
-
-func (f *fakeKagentSessions) DeleteSession(_ context.Context, id string) (*kagent.Session, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	s, ok := f.sessions[id]
-	if !ok {
-		return nil, kagent.ErrSessionNotFound
-	}
-	s.State = kagent.RuntimeDeleted
-	cp := *s
-	return &cp, nil
-}
-
-func (f *fakeKagentSessions) ForceDeleteSession(ctx context.Context, id string) (*kagent.Session, error) {
-	return f.DeleteSession(ctx, id)
-}
-
-func (f *fakeKagentSessions) NameSession(_ context.Context, id, name string) (*kagent.Session, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	s, ok := f.sessions[id]
-	if !ok {
-		return nil, kagent.ErrSessionNotFound
-	}
-	s.Name = name
-	cp := *s
-	return &cp, nil
-}
-
-type fakeKagentA2A struct {
-	mu    sync.Mutex
-	tasks map[string]*kagent.Task
-}
-
-func (f *fakeKagentA2A) Send(_ context.Context, _ kagent.AgentRef, msg kagent.Message) (*kagent.Task, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.tasks == nil {
-		f.tasks = map[string]*kagent.Task{}
-	}
-	id := "task-" + msg.MessageID
-	t := &kagent.Task{
-		ID:        id,
-		ContextID: msg.ContextID,
-		Status:    kagent.TaskStatus{State: kagent.StateWorking},
-		History:   []*kagent.Message{&msg},
-	}
-	f.tasks[id] = t
-	return t, nil
-}
-
-func (f *fakeKagentA2A) GetTask(_ context.Context, _ kagent.AgentRef, taskID string) (*kagent.Task, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	t, ok := f.tasks[taskID]
-	if !ok {
-		return nil, kagent.ErrTaskNotFound
-	}
-	return t, nil
-}
-
-func (f *fakeKagentA2A) ListTasks(_ context.Context, _ kagent.AgentRef, contextID, _, _ string) (*kagent.TaskPage, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var tasks []*kagent.Task
-	for _, t := range f.tasks {
-		if t.ContextID == contextID {
-			tasks = append(tasks, t)
-		}
-	}
-	return &kagent.TaskPage{Tasks: tasks, TotalSize: len(tasks), PageSize: 100}, nil
-}
-
-func (f *fakeKagentA2A) CancelTask(_ context.Context, _ kagent.AgentRef, taskID string) (*kagent.Task, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	t, ok := f.tasks[taskID]
-	if !ok {
-		return nil, kagent.ErrTaskNotFound
-	}
-	t.Status.State = kagent.StateCanceled
-	return t, nil
-}
-
-func (f *fakeKagentA2A) Subscribe(_ context.Context, _ kagent.AgentRef, taskID string, onEvent func(kagent.StreamEvent)) (*kagent.Task, error) {
-	// Emit a tool call, tool result, and incremental answer chunks.
-	onEvent(kagent.StreamEvent{
-		ArtifactUpdate: &kagent.ArtifactUpdateEvent{
-			TaskID: taskID,
-			Artifact: &kagent.Artifact{
-				ArtifactID: "tool-1",
-				Parts: []kagent.Part{{
-					Data:     map[string]any{"id": "call-1", "name": "read_file", "args": map[string]any{"path": "README.md"}},
-					Metadata: map[string]any{kagent.PartTypeKey: kagent.PartToolCall},
-				}},
-			},
-		},
-	})
-	onEvent(kagent.StreamEvent{
-		ArtifactUpdate: &kagent.ArtifactUpdateEvent{
-			TaskID: taskID,
-			Artifact: &kagent.Artifact{
-				ArtifactID: "tool-1",
-				Parts: []kagent.Part{{
-					Data:     map[string]any{"id": "call-1", "name": "read_file", "response": "ok"},
-					Metadata: map[string]any{kagent.PartTypeKey: kagent.PartToolResponse},
-				}},
-			},
-		},
-	})
-	onEvent(kagent.StreamEvent{
-		ArtifactUpdate: &kagent.ArtifactUpdateEvent{
-			TaskID: taskID,
-			Artifact: &kagent.Artifact{
-				ArtifactID: "ans-1",
-				Parts:      []kagent.Part{{Text: "Hello from "}},
-			},
-		},
-	})
-	onEvent(kagent.StreamEvent{
-		ArtifactUpdate: &kagent.ArtifactUpdateEvent{
-			TaskID: taskID,
-			Append: true,
-			Artifact: &kagent.Artifact{
-				ArtifactID: "ans-1",
-				Parts:      []kagent.Part{{Text: "kagent + ate.dev!"}},
-			},
-		},
-	})
-
-	f.mu.Lock()
-	t := f.tasks[taskID]
-	t.Status.State = kagent.StateCompleted
-	t.Artifacts = []*kagent.Artifact{{
-		ArtifactID: "ans-1",
-		Parts:      []kagent.Part{{Text: "Hello from kagent + ate.dev!"}},
-	}}
+	f.steers = append(f.steers, req)
 	f.mu.Unlock()
-	return t, nil
+	return &protocol.WorkflowUpdateResponse{
+		WorkflowID:     req.WorkflowID,
+		Accepted:       true,
+		IdempotencyKey: req.IdempotencyKey,
+		Action:         req.Action,
+	}, nil
 }
 
-// startFakeAteServer starts a real in-process gRPC server implementing
-// substrate.ateapi.v1.Control for GetActor, SuspendActor, and GetActorEgressPolicy.
-func startFakeAteServer(t *testing.T) (*ate.Client, func()) {
+func (f *e2eFakeTemporal) DecideWorkflow(_ context.Context, req protocol.WorkflowDecideRequest) (*protocol.WorkflowUpdateResponse, error) {
+	f.mu.Lock()
+	f.decides = append(f.decides, req)
+	f.mu.Unlock()
+	return &protocol.WorkflowUpdateResponse{
+		WorkflowID:     req.WorkflowID,
+		Accepted:       true,
+		IdempotencyKey: req.IdempotencyKey,
+		Action:         req.Decision,
+	}, nil
+}
+
+type (
+	rawBytes []byte
+	rawCodec struct{}
+)
+
+func (rawCodec) Marshal(v any) ([]byte, error) { return []byte(*(v.(*rawBytes))), nil }
+func (rawCodec) Unmarshal(d []byte, v any) error {
+	*(v.(*rawBytes)) = append([]byte(nil), d...)
+	return nil
+}
+func (rawCodec) Name() string { return "proto" }
+
+func startFakeAteGRPC(t *testing.T) *ate.Client {
 	t.Helper()
-	var mu sync.Mutex
-	state := uint64(2) // ACTOR_STATE_RUNNING
-
-	encodeActor := func(atespace, name string, st uint64) []byte {
-		var meta []byte
-		meta = protowire.AppendTag(meta, 1, protowire.BytesType)
-		meta = protowire.AppendString(meta, atespace)
-		meta = protowire.AppendTag(meta, 2, protowire.BytesType)
-		meta = protowire.AppendString(meta, name)
-
-		var wa []byte
-		wa = protowire.AppendTag(wa, 2, protowire.BytesType)
-		wa = protowire.AppendString(wa, "explorer-pool")
-		wa = protowire.AppendTag(wa, 3, protowire.BytesType)
-		wa = protowire.AppendString(wa, "explorer-pool-abc")
-		wa = protowire.AppendTag(wa, 7, protowire.BytesType)
-		wa = protowire.AppendString(wa, "worker-a")
-
-		var status []byte
-		status = protowire.AppendTag(status, 1, protowire.VarintType)
-		status = protowire.AppendVarint(status, st)
-		status = protowire.AppendTag(status, 2, protowire.BytesType)
-		status = protowire.AppendBytes(status, wa)
-
-		var actor []byte
-		actor = protowire.AppendTag(actor, 1, protowire.BytesType)
-		actor = protowire.AppendBytes(actor, meta)
-		actor = protowire.AppendTag(actor, 5, protowire.BytesType)
-		actor = protowire.AppendBytes(actor, status)
-		return actor
-	}
-
-	encodeEgress := func() []byte {
-		var httpsRule []byte
-		httpsRule = protowire.AppendTag(httpsRule, 1, protowire.BytesType)
-		httpsRule = protowire.AppendString(httpsRule, "github.com")
-		var rule []byte
-		rule = protowire.AppendTag(rule, 2, protowire.BytesType)
-		rule = protowire.AppendBytes(rule, httpsRule)
-
-		var meta []byte
-		meta = protowire.AppendTag(meta, 2, protowire.BytesType)
-		meta = protowire.AppendString(meta, "default")
-
-		var ep []byte
-		ep = protowire.AppendTag(ep, 1, protowire.BytesType)
-		ep = protowire.AppendBytes(ep, meta)
-		ep = protowire.AppendTag(ep, 2, protowire.BytesType)
-		ep = protowire.AppendBytes(ep, rule)
-		return ep
-	}
-
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Fatalf("listen fake ate: %v", err)
+		t.Fatal(err)
 	}
-	srv := grpc.NewServer(grpc.ForceServerCodecV2(ate.RawCodec()))
-	srv.RegisterService(&grpc.ServiceDesc{
-		ServiceName: "substrate.ateapi.v1.Control",
-		HandlerType: (*any)(nil),
-		Methods: []grpc.MethodDesc{
-			{
-				MethodName: "GetActor",
-				Handler: func(_ any, _ context.Context, dec func(any) error, _ grpc.UnaryServerInterceptor) (any, error) {
-					var req ate.RawMessage
-					if err := dec(&req); err != nil {
-						return nil, err
-					}
-					mu.Lock()
-					st := state
-					mu.Unlock()
-					resp := ate.RawMessage(encodeActor("discord-explorer", "session-sess-1", st))
-					return &resp, nil
-				},
-			},
-			{
-				MethodName: "SuspendActor",
-				Handler: func(_ any, _ context.Context, dec func(any) error, _ grpc.UnaryServerInterceptor) (any, error) {
-					var req ate.RawMessage
-					if err := dec(&req); err != nil {
-						return nil, err
-					}
-					mu.Lock()
-					state = 4 // ACTOR_STATE_SUSPENDED
-					st := state
-					mu.Unlock()
-					var wrap []byte
-					wrap = protowire.AppendTag(wrap, 1, protowire.BytesType)
-					wrap = protowire.AppendBytes(wrap, encodeActor("discord-explorer", "session-sess-1", st))
-					resp := ate.RawMessage(wrap)
-					return &resp, nil
-				},
-			},
-			{
-				MethodName: "GetActorEgressPolicy",
-				Handler: func(_ any, _ context.Context, dec func(any) error, _ grpc.UnaryServerInterceptor) (any, error) {
-					var req ate.RawMessage
-					if err := dec(&req); err != nil {
-						return nil, err
-					}
-					resp := ate.RawMessage(encodeEgress())
-					return &resp, nil
-				},
-			},
-			{
-				MethodName: "ListActors",
-				Handler: func(_ any, _ context.Context, dec func(any) error, _ grpc.UnaryServerInterceptor) (any, error) {
-					var req ate.RawMessage
-					if err := dec(&req); err != nil {
-						return nil, err
-					}
-					mu.Lock()
-					st := state
-					mu.Unlock()
-					var listResp []byte
-					listResp = protowire.AppendTag(listResp, 1, protowire.BytesType)
-					listResp = protowire.AppendBytes(listResp, encodeActor("discord-explorer", "session-sess-1", st))
-					resp := ate.RawMessage(listResp)
-					return &resp, nil
-				},
-			},
-		},
-	}, new(any))
+	srv := grpc.NewServer(
+		grpc.ForceServerCodec(rawCodec{}),
+		grpc.UnknownServiceHandler(func(_ any, stream grpc.ServerStream) error {
+			method, _ := grpc.MethodFromServerStream(stream)
+			var req rawBytes
+			if err := stream.RecvMsg(&req); err != nil {
+				return err
+			}
+			var actor []byte
+			actor = protowire.AppendTag(actor, 3, protowire.VarintType)
+			actor = protowire.AppendVarint(actor, 3) // RUNNING
+			actor = protowire.AppendTag(actor, 6, protowire.BytesType)
+			actor = protowire.AppendString(actor, "agent-pool")
 
-	go func() { _ = srv.Serve(lis) }()
+			switch {
+			case strings.HasSuffix(method, "/GetActor"):
+				resp := rawBytes(actor)
+				return stream.SendMsg(&resp)
+			case strings.HasSuffix(method, "/SuspendActor"), strings.HasSuffix(method, "/RevertActor"):
+				var wrapped []byte
+				wrapped = protowire.AppendTag(wrapped, 1, protowire.BytesType)
+				wrapped = protowire.AppendBytes(wrapped, actor)
+				resp := rawBytes(wrapped)
+				return stream.SendMsg(&resp)
+			case strings.HasSuffix(method, "/GetActorEgressPolicy"):
+				var ep []byte
+				ep = protowire.AppendTag(ep, 2, protowire.BytesType)
+				ep = protowire.AppendString(ep, "default")
+				resp := rawBytes(ep)
+				return stream.SendMsg(&resp)
+			default:
+				resp := rawBytes(nil)
+				return stream.SendMsg(&resp)
+			}
+		}),
+	)
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(srv.Stop)
 
-	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.NewClient(ln.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
-		srv.Stop()
-		t.Fatalf("dial fake ate: %v", err)
+		t.Fatal(err)
 	}
-	return ate.NewClient(conn), func() {
-		_ = conn.Close()
-		srv.Stop()
-		_ = lis.Close()
+	t.Cleanup(func() { _ = conn.Close() })
+	return ate.NewClient(conn)
+}
+
+func startFakeArtifactsSSE(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/internal/v1/grants/reserve":
+			var req bridge.ReserveGrantRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(bridge.GrantReceipt{
+				TurnID:    req.TurnID,
+				Atespace:  req.Atespace,
+				ActorName: req.ActorName,
+				Status:    "reserved",
+			})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/turns/") && strings.HasSuffix(r.URL.Path, "/stream"):
+			turnID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/turns/"), "/stream")
+			w.Header().Set("Content-Type", "text/event-stream")
+			flusher := w.(http.Flusher)
+			fmt.Fprintf(w, "id: 1\nevent: text\ndata: {\"id\":1,\"turn_id\":%q,\"type\":\"text\",\"text\":\"Hello from t3-ate v2 direct-ATE!\"}\n\n", turnID)
+			fmt.Fprintf(w, "id: 2\nevent: done\ndata: {\"id\":2,\"turn_id\":%q,\"type\":\"done\"}\n\n", turnID)
+			flusher.Flush()
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/revoke"):
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+type e2eRPCClient struct {
+	t      *testing.T
+	enc    *json.Encoder
+	reader *bufio.Reader
+	nextID int
+}
+
+func (c *e2eRPCClient) call(method string, params any) (json.RawMessage, []json.RawMessage) {
+	c.t.Helper()
+	c.nextID++
+	id := c.nextID
+	req := map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}
+	if err := c.enc.Encode(req); err != nil {
+		c.t.Fatalf("encode %s: %v", method, err)
+	}
+	var notes []json.RawMessage
+	for {
+		line, err := c.reader.ReadBytes('\n')
+		if err != nil {
+			c.t.Fatalf("read response for %s: %v", method, err)
+		}
+		var msg struct {
+			ID     *int            `json:"id"`
+			Result json.RawMessage `json:"result"`
+			Error  *acp.RPCError   `json:"error"`
+		}
+		if err := json.Unmarshal(line, &msg); err != nil {
+			c.t.Fatalf("unmarshal %s frame: %v", method, err)
+		}
+		if msg.ID == nil {
+			notes = append(notes, append(json.RawMessage(nil), line...))
+			continue
+		}
+		if msg.Error != nil {
+			c.t.Fatalf("RPC %s failed: %+v", method, msg.Error)
+		}
+		return msg.Result, notes
 	}
 }
 
-func TestEndToEndACPToBridgeOverUnixSocket(t *testing.T) {
-	ateClient, stopAte := startFakeAteServer(t)
-	defer stopAte()
+func TestE2EDirectATESSESocketAndTemporalCommands(t *testing.T) {
+	artSrv := startFakeArtifactsSSE(t)
+	artClient, err := bridge.NewHTTPArtifactsClient(artSrv.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ateCtl := startFakeAteGRPC(t)
+	tempCtl := &e2eFakeTemporal{}
 
 	cfg := bridge.Config{
-		DefaultAgentID: "discord-explorer/explorer",
+		DefaultAgentID:    "t3-operator/t3-operator",
+		TemporalNamespace: "factory",
 		Agents: []protocol.AgentDescriptor{
 			{
-				Namespace:   "discord-explorer",
-				Name:        "explorer",
-				DisplayName: "Explorer (Claude)",
-				Description: "Read-only research sandbox",
-				Harness:     "claude",
-			},
-			{
-				Namespace:   "factory-discord-operator",
-				Name:        "bosun-operator",
-				DisplayName: "Bosun Operator",
-				Description: "Cluster operator agent",
-				Harness:     "codex",
+				ID:            "t3-operator/t3-operator",
+				Namespace:     "t3-operator",
+				Name:          "t3-operator",
+				Atespace:      "t3-operator",
+				Pool:          "t3-operator",
+				ActorTemplate: "t3-operator",
+				PoolClass:     protocol.PoolClassSystrap,
+				DisplayName:   "T3 Operator (Systrap)",
+				Harness:       "claude",
 			},
 		},
 	}
 
-	svc, err := bridge.NewService(cfg, &fakeKagentSessions{}, &fakeKagentA2A{}, ateClient, nil)
+	svc, err := bridge.NewService(cfg, bridge.NewMemoryThreadStore(), &bridge.DirectATETurnRunner{Artifacts: artClient}, ateCtl, tempCtl, nil)
 	if err != nil {
-		t.Fatalf("NewService: %v", err)
+		t.Fatal(err)
 	}
 
-	sockDir, err := os.MkdirTemp("/tmp", "t3ate-*")
+	sockDir, err := os.MkdirTemp("/tmp", "t3-ate-e2e-")
 	if err != nil {
-		t.Fatalf("mkdirtemp: %v", err)
+		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
-	sockPath := filepath.Join(sockDir, "b.sock")
-	unixLis, err := net.Listen("unix", sockPath)
+	sockPath := filepath.Join(sockDir, "bridge.sock")
+
+	ln, err := net.Listen("unix", sockPath)
 	if err != nil {
-		t.Fatalf("listen unix: %v", err)
+		t.Fatal(err)
 	}
 	httpSrv := &http.Server{Handler: bridge.Handler(svc)}
-	go func() { _ = httpSrv.Serve(unixLis) }()
-	defer func() {
-		_ = httpSrv.Close()
-		_ = unixLis.Close()
-	}()
+	go func() { _ = httpSrv.Serve(ln) }()
+	t.Cleanup(func() { _ = httpSrv.Close() })
 
-	client, err := acp.NewHTTPClient(acp.ClientConfig{SocketPath: sockPath})
+	bridgeClient, err := acp.NewHTTPClient(acp.ClientConfig{SocketPath: sockPath})
 	if err != nil {
-		t.Fatalf("NewHTTPClient: %v", err)
+		t.Fatal(err)
 	}
 
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	acpSrv, err := acp.NewServer(acp.ServerConfig{
-		Bridge:  client,
-		In:      inR,
-		Out:     outW,
-		Version: "test",
+		Bridge:            bridgeClient,
+		In:                inR,
+		Out:               outW,
+		Version:           "2.0.0-test",
+		DisableGitContext: true,
 	})
 	if err != nil {
-		t.Fatalf("NewServer: %v", err)
+		t.Fatal(err)
 	}
-
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	srvDone := make(chan error, 1)
-	go func() {
-		srvDone <- acpSrv.Serve(ctx)
-		_ = outW.Close()
-	}()
+	t.Cleanup(cancel)
+	go func() { _ = acpSrv.Serve(ctx) }()
 
-	lines := make(chan map[string]any, 64)
-	scanErr := make(chan error, 1)
-	go func() {
-		scanner := bufio.NewScanner(outR)
-		scanner.Buffer(make([]byte, 0, 64<<10), 2<<20)
-		for scanner.Scan() {
-			var obj map[string]any
-			if err := json.Unmarshal(scanner.Bytes(), &obj); err != nil {
-				scanErr <- err
-				close(lines)
-				return
-			}
-			lines <- obj
-		}
-		scanErr <- scanner.Err()
-		close(lines)
-	}()
+	rpc := &e2eRPCClient{t: t, enc: json.NewEncoder(inW), reader: bufio.NewReader(outR)}
 
-	send := func(msg map[string]any) {
-		t.Helper()
-		b, err := json.Marshal(msg)
-		if err != nil {
-			t.Fatalf("marshal: %v", err)
-		}
-		if _, err := fmt.Fprintf(inW, "%s\n", b); err != nil {
-			t.Fatalf("write stdin: %v", err)
-		}
+	rpc.call("initialize", map[string]any{"protocolVersion": 1})
+	rawNew, _ := rpc.call("session/new", map[string]any{"cwd": t.TempDir()})
+	var newRes struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := json.Unmarshal(rawNew, &newRes); err != nil {
+		t.Fatal(err)
 	}
 
-	readUntilResponse := func(wantID int) (map[string]any, []map[string]any) {
-		t.Helper()
-		var notes []map[string]any
-		timeout := time.After(10 * time.Second)
-		for {
-			select {
-			case obj, ok := <-lines:
-				if !ok {
-					t.Fatalf("EOF waiting for response id=%d (scanErr=%v)", wantID, <-scanErr)
-				}
-				if rawID, ok := obj["id"]; ok && rawID != nil {
-					if int(rawID.(float64)) == wantID {
-						return obj, notes
-					}
-				}
-				notes = append(notes, obj)
-			case <-timeout:
-				t.Fatalf("timeout waiting for response id=%d", wantID)
-			}
-		}
-	}
-
-	// 1. Initialize
-	send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": 1}})
-	resp, _ := readUntilResponse(1)
-	if resp["error"] != nil {
-		t.Fatalf("initialize error: %v", resp["error"])
-	}
-
-	// 2. session/new (lazy, with non-empty mcpServers like T3 Code sends)
-	send(map[string]any{
-		"jsonrpc": "2.0",
-		"id":      2,
-		"method":  "session/new",
-		"params": map[string]any{
-			"cwd":        "/repo",
-			"mcpServers": []map[string]any{{"name": "t3-code", "command": "/bin/true"}},
-		},
+	// 1. Direct-ATE turn streams SSE from factory-artifacts over Unix socket.
+	rawPrompt, notes := rpc.call("session/prompt", map[string]any{
+		"sessionId": newRes.SessionID,
+		"prompt":    []map[string]any{{"type": "text", "text": "hello v2"}},
 	})
-	resp, _ = readUntilResponse(2)
-	if resp["error"] != nil {
-		t.Fatalf("session/new error: %v", resp["error"])
+	if !strings.Contains(string(rawPrompt), "end_turn") {
+		t.Fatalf("expected end_turn result, got %s", rawPrompt)
 	}
-	sessionID := resp["result"].(map[string]any)["sessionId"].(string)
-
-	// 3. Regular prompt turn -> materializes session, runs tool call + streams answer chunks
-	send(map[string]any{
-		"jsonrpc": "2.0",
-		"id":      3,
-		"method":  "session/prompt",
-		"params": map[string]any{
-			"sessionId": sessionID,
-			"prompt":    []map[string]any{{"type": "text", "text": "hello"}},
-		},
-	})
-	resp, notes := readUntilResponse(3)
-	if resp["error"] != nil {
-		t.Fatalf("session/prompt error: %v", resp["error"])
-	}
-	if got := resp["result"].(map[string]any)["stopReason"]; got != "end_turn" {
-		t.Fatalf("stopReason = %v, want end_turn", got)
-	}
-	var gotText strings.Builder
-	var sawToolStart, sawToolDone bool
+	joined := ""
 	for _, n := range notes {
-		if n["method"] != "session/update" {
-			continue
-		}
-		upd := n["params"].(map[string]any)["update"].(map[string]any)
-		switch upd["sessionUpdate"] {
-		case "agent_message_chunk":
-			gotText.WriteString(upd["content"].(map[string]any)["text"].(string))
-		case "tool_call":
-			sawToolStart = true
-		case "tool_call_update":
-			if upd["status"] == "completed" {
-				sawToolDone = true
-			}
-		}
+		joined += string(n)
 	}
-	if gotText.String() != "Hello from kagent + ate.dev!" {
-		t.Fatalf("streamed text = %q, want %q", gotText.String(), "Hello from kagent + ate.dev!")
-	}
-	if !sawToolStart || !sawToolDone {
-		t.Fatalf("expected tool_call (%v) and completed tool_call_update (%v)", sawToolStart, sawToolDone)
+	if !strings.Contains(joined, "Hello from t3-ate v2 direct-ATE!") {
+		t.Fatalf("expected streamed SSE text in ACP updates, got %s", joined)
 	}
 
-	// 4. /ate-status -> queries real ate.Client gRPC and reports RUNNING + github.com egress rule
-	send(map[string]any{
-		"jsonrpc": "2.0",
-		"id":      4,
-		"method":  "session/prompt",
-		"params": map[string]any{
-			"sessionId": sessionID,
-			"prompt":    []map[string]any{{"type": "text", "text": "/ate-status"}},
-		},
+	// 2. Temporal /ate-workflow attach, /steer, and /decide work end-to-end.
+	_, wfNotes := rpc.call("session/prompt", map[string]any{
+		"sessionId": newRes.SessionID,
+		"prompt":    []map[string]any{{"type": "text", "text": "/ate-workflow wi/homelab/HOME/HOME-1728"}},
 	})
-	resp, notes = readUntilResponse(4)
-	if resp["error"] != nil {
-		t.Fatalf("/ate-status error: %v", resp["error"])
-	}
-	var statusOut strings.Builder
-	for _, n := range notes {
-		if n["method"] != "session/update" {
-			continue
-		}
-		upd := n["params"].(map[string]any)["update"].(map[string]any)
-		if upd["sessionUpdate"] == "agent_message_chunk" {
-			statusOut.WriteString(upd["content"].(map[string]any)["text"].(string))
-		}
-	}
-	if !strings.Contains(statusOut.String(), "RUNNING") || !strings.Contains(statusOut.String(), "github.com") {
-		t.Fatalf("/ate-status output missing expected ate actor/egress details:\n%s", statusOut.String())
+	if !strings.Contains(fmt.Sprintf("%s", wfNotes), "WorkItemWorkflow") {
+		t.Fatalf("expected WorkItemWorkflow status reply, got %s", wfNotes)
 	}
 
-	// 5. /ate-suspend -> calls real ate.Client SuspendActor gRPC and reports SUSPENDED
-	send(map[string]any{
-		"jsonrpc": "2.0",
-		"id":      5,
-		"method":  "session/prompt",
-		"params": map[string]any{
-			"sessionId": sessionID,
-			"prompt":    []map[string]any{{"type": "text", "text": "/ate-suspend sync"}},
-		},
+	_, _ = rpc.call("session/prompt", map[string]any{
+		"sessionId": newRes.SessionID,
+		"prompt":    []map[string]any{{"type": "text", "text": "/steer wi/homelab/HOME/HOME-1728 prioritize tests"}},
 	})
-	resp, notes = readUntilResponse(5)
-	if resp["error"] != nil {
-		t.Fatalf("/ate-suspend error: %v", resp["error"])
-	}
-	var suspendOut strings.Builder
-	for _, n := range notes {
-		if n["method"] != "session/update" {
-			continue
-		}
-		upd := n["params"].(map[string]any)["update"].(map[string]any)
-		if upd["sessionUpdate"] == "agent_message_chunk" {
-			suspendOut.WriteString(upd["content"].(map[string]any)["text"].(string))
-		}
-	}
-	if !strings.Contains(suspendOut.String(), "SUSPENDED") {
-		t.Fatalf("/ate-suspend output missing SUSPENDED:\n%s", suspendOut.String())
-	}
+	_, _ = rpc.call("session/prompt", map[string]any{
+		"sessionId": newRes.SessionID,
+		"prompt":    []map[string]any{{"type": "text", "text": "/decide wi/homelab/HOME/HOME-1728 approve ready to land"}},
+	})
 
-	// 6. /ate-factory -> queries real ate.Client ListActors gRPC and lists session-sess-1 as SUSPENDED
-	send(map[string]any{
-		"jsonrpc": "2.0",
-		"id":      6,
-		"method":  "session/prompt",
-		"params": map[string]any{
-			"sessionId": sessionID,
-			"prompt":    []map[string]any{{"type": "text", "text": "/ate-factory"}},
-		},
-	})
-	resp, notes = readUntilResponse(6)
-	if resp["error"] != nil {
-		t.Fatalf("/ate-factory error: %v", resp["error"])
+	tempCtl.mu.Lock()
+	defer tempCtl.mu.Unlock()
+	if len(tempCtl.steers) != 1 || tempCtl.steers[0].Message != "prioritize tests" {
+		t.Fatalf("unexpected steers: %+v", tempCtl.steers)
 	}
-	var factoryOut strings.Builder
-	for _, n := range notes {
-		if n["method"] != "session/update" {
-			continue
-		}
-		upd := n["params"].(map[string]any)["update"].(map[string]any)
-		if upd["sessionUpdate"] == "agent_message_chunk" {
-			factoryOut.WriteString(upd["content"].(map[string]any)["text"].(string))
-		}
-	}
-	if !strings.Contains(factoryOut.String(), "session-sess-1") || !strings.Contains(factoryOut.String(), "SUSPENDED") {
-		t.Fatalf("/ate-factory output missing expected actor details:\n%s", factoryOut.String())
+	if len(tempCtl.decides) != 1 || tempCtl.decides[0].Decision != "approve" {
+		t.Fatalf("unexpected decides: %+v", tempCtl.decides)
 	}
 
 	_ = inW.Close()
-	if err := <-srvDone; err != nil {
-		t.Fatalf("acp server exit: %v", err)
-	}
+	_ = outR.Close()
+	time.Sleep(10 * time.Millisecond)
 }

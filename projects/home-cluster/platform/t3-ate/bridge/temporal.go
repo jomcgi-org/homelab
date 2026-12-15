@@ -1,0 +1,305 @@
+package bridge
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"go.temporal.io/sdk/client"
+
+	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
+)
+
+const (
+	// UpdateWorkItemSteer matches projects/factory/v2/worker/workflows.UpdateWorkItemSteer.
+	UpdateWorkItemSteer = "work-item-steer"
+	// UpdateWorkItemDecide is the Factory v2 operator /decide Temporal update name.
+	UpdateWorkItemDecide = "work-item-decide"
+
+	// maxTemporalUpdateBytes matches the Factory v2 16 KiB Temporal payload limit.
+	maxTemporalUpdateBytes = 16 * 1024
+)
+
+// TemporalController abstracts Factory v2 Temporal workflow attach, /steer, and /decide RPCs.
+type TemporalController interface {
+	DescribeWorkflow(ctx context.Context, workflowID string) (*protocol.WorkflowStatusResponse, error)
+	SteerWorkflow(ctx context.Context, req protocol.WorkflowSteerRequest) (*protocol.WorkflowUpdateResponse, error)
+	DecideWorkflow(ctx context.Context, req protocol.WorkflowDecideRequest) (*protocol.WorkflowUpdateResponse, error)
+}
+
+// TemporalConfig configures SPIFFE mTLS dialing to temporal-server:7233.
+type TemporalConfig struct {
+	Address     string
+	Namespace   string
+	ServerName  string
+	TLSCertFile string
+	TLSKeyFile  string
+	TLSCAFile   string
+}
+
+// BuildTemporalTLS builds a TLS 1.3 client configuration using live-reloading
+// podidentity.podcert.ate.dev client certificates and servicedns.podcert.ate.dev
+// trust bundles.
+func BuildTemporalTLS(cfg TemporalConfig) (*tls.Config, error) {
+	keyPath := strings.TrimSpace(cfg.TLSKeyFile)
+	certPath := strings.TrimSpace(cfg.TLSCertFile)
+	if keyPath == "" {
+		keyPath = certPath
+	}
+
+	var rootCAs *x509.CertPool
+	if caPath := strings.TrimSpace(cfg.TLSCAFile); caPath != "" {
+		raw, err := os.ReadFile(caPath)
+		if err != nil {
+			return nil, fmt.Errorf("bridge: read temporal ca %q: %w", caPath, err)
+		}
+		rootCAs = x509.NewCertPool()
+		if !rootCAs.AppendCertsFromPEM(raw) {
+			return nil, fmt.Errorf("bridge: parse temporal ca %q", caPath)
+		}
+	}
+
+	tlsCfg := &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		ServerName: strings.TrimSpace(cfg.ServerName),
+		RootCAs:    rootCAs,
+	}
+	if certPath != "" {
+		if _, err := tls.LoadX509KeyPair(certPath, keyPath); err != nil {
+			return nil, fmt.Errorf("bridge: load temporal client cert: %w", err)
+		}
+		tlsCfg.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+			if err != nil {
+				return nil, err
+			}
+			return &cert, nil
+		}
+	}
+	return tlsCfg, nil
+}
+
+// SDKTemporalClient implements TemporalController over go.temporal.io/sdk/client.
+type SDKTemporalClient struct {
+	namespace string
+	sdk       client.Client
+}
+
+// DialTemporal connects to the Factory v2 Temporal server over SPIFFE mTLS.
+func DialTemporal(cfg TemporalConfig) (*SDKTemporalClient, error) {
+	addr := strings.TrimSpace(cfg.Address)
+	if addr == "" {
+		return nil, errors.New("bridge: temporal address is required")
+	}
+	ns := strings.TrimSpace(cfg.Namespace)
+	if ns == "" {
+		ns = defaultTemporalNamespace
+	}
+
+	opts := client.Options{
+		HostPort:  addr,
+		Namespace: ns,
+	}
+	if strings.TrimSpace(cfg.TLSCertFile) != "" || strings.TrimSpace(cfg.TLSCAFile) != "" {
+		tlsCfg, err := BuildTemporalTLS(cfg)
+		if err != nil {
+			return nil, err
+		}
+		opts.ConnectionOptions = client.ConnectionOptions{TLS: tlsCfg}
+	}
+
+	sdkClient, err := client.Dial(opts)
+	if err != nil {
+		return nil, fmt.Errorf("bridge: dial temporal %q: %w", addr, err)
+	}
+	return &SDKTemporalClient{
+		namespace: ns,
+		sdk:       sdkClient,
+	}, nil
+}
+
+// Close releases the underlying Temporal gRPC client connection.
+func (c *SDKTemporalClient) Close() {
+	if c != nil && c.sdk != nil {
+		c.sdk.Close()
+	}
+}
+
+// temporalSteerPayload matches projects/factory/v2/worker/workflows.WorkItemSteerUpdate.
+type temporalSteerPayload struct {
+	Operator         string `json:"operator"`
+	ExpectedHeadSHA  string `json:"expected_head_sha,omitempty"`
+	ExpectedRevision int64  `json:"expected_revision,omitempty"`
+	IdempotencyKey   string `json:"idempotency_key"`
+	Action           string `json:"action"`
+	Message          string `json:"message,omitempty"`
+}
+
+// temporalDecidePayload carries a validated operator /decide update.
+type temporalDecidePayload struct {
+	Operator         string `json:"operator"`
+	ExpectedHeadSHA  string `json:"expected_head_sha,omitempty"`
+	ExpectedRevision int64  `json:"expected_revision,omitempty"`
+	IdempotencyKey   string `json:"idempotency_key"`
+	Decision         string `json:"decision"`
+	Reason           string `json:"reason,omitempty"`
+}
+
+type temporalUpdateAck struct {
+	Accepted       bool   `json:"accepted"`
+	IdempotencyKey string `json:"idempotency_key"`
+	Message        string `json:"message,omitempty"`
+}
+
+// DescribeWorkflow inspects a running or recent workflow execution in Temporal.
+func (c *SDKTemporalClient) DescribeWorkflow(ctx context.Context, workflowID string) (*protocol.WorkflowStatusResponse, error) {
+	id, err := validateWorkflowID(workflowID)
+	if err != nil {
+		return nil, err
+	}
+	desc, err := c.sdk.DescribeWorkflowExecution(ctx, id, "")
+	if err != nil {
+		return nil, fmt.Errorf("%w: describe workflow: %v", ErrUnavailable, err)
+	}
+	info := desc.GetWorkflowExecutionInfo()
+	out := &protocol.WorkflowStatusResponse{
+		WorkflowID: id,
+		Namespace:  c.namespace,
+		Status:     "UNKNOWN",
+	}
+	if info != nil {
+		if ex := info.GetExecution(); ex != nil {
+			out.RunID = ex.GetRunId()
+		}
+		if wt := info.GetType(); wt != nil {
+			out.WorkflowType = wt.GetName()
+		}
+		out.Status = info.GetStatus().String()
+		out.TaskQueue = info.GetTaskQueue()
+		if st := info.GetStartTime(); st != nil {
+			out.StartTime = st.AsTime()
+		}
+	}
+	return out, nil
+}
+
+// SteerWorkflow sends a validated UpdateWorkflow (/steer) without binding to a transient RunID.
+func (c *SDKTemporalClient) SteerWorkflow(ctx context.Context, req protocol.WorkflowSteerRequest) (*protocol.WorkflowUpdateResponse, error) {
+	id, payload, err := validateSteerRequest(req)
+	if err != nil {
+		return nil, err
+	}
+	handle, err := c.sdk.UpdateWorkflow(ctx, client.UpdateWorkflowOptions{
+		WorkflowID:   id,
+		UpdateID:     payload.IdempotencyKey,
+		UpdateName:   UpdateWorkItemSteer,
+		WaitForStage: client.WorkflowUpdateStageCompleted,
+		Args:         []any{payload},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: temporal steer update: %v", ErrUnavailable, err)
+	}
+	var ack temporalUpdateAck
+	if err := handle.Get(ctx, &ack); err != nil {
+		return nil, fmt.Errorf("%w: temporal steer result: %v", ErrConflict, err)
+	}
+	return &protocol.WorkflowUpdateResponse{
+		WorkflowID:     id,
+		Accepted:       ack.Accepted,
+		IdempotencyKey: ack.IdempotencyKey,
+		Action:         payload.Action,
+		Message:        ack.Message,
+	}, nil
+}
+
+// DecideWorkflow sends a validated UpdateWorkflow (/decide) without binding to a transient RunID.
+func (c *SDKTemporalClient) DecideWorkflow(ctx context.Context, req protocol.WorkflowDecideRequest) (*protocol.WorkflowUpdateResponse, error) {
+	id, payload, err := validateDecideRequest(req)
+	if err != nil {
+		return nil, err
+	}
+	handle, err := c.sdk.UpdateWorkflow(ctx, client.UpdateWorkflowOptions{
+		WorkflowID:   id,
+		UpdateID:     payload.IdempotencyKey,
+		UpdateName:   UpdateWorkItemDecide,
+		WaitForStage: client.WorkflowUpdateStageCompleted,
+		Args:         []any{payload},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: temporal decide update: %v", ErrUnavailable, err)
+	}
+	var ack temporalUpdateAck
+	if err := handle.Get(ctx, &ack); err != nil {
+		return nil, fmt.Errorf("%w: temporal decide result: %v", ErrConflict, err)
+	}
+	return &protocol.WorkflowUpdateResponse{
+		WorkflowID:     id,
+		Accepted:       ack.Accepted,
+		IdempotencyKey: ack.IdempotencyKey,
+		Action:         payload.Decision,
+		Message:        ack.Message,
+	}, nil
+}
+
+func validateWorkflowID(raw string) (string, error) {
+	id := strings.TrimSpace(raw)
+	if id == "" || len(id) > 256 || strings.ContainsAny(id, " \t\r\n") || strings.Contains(id, "..") {
+		return "", fmt.Errorf("%w: invalid workflowId %q", ErrInvalidInput, raw)
+	}
+	return id, nil
+}
+
+func validateSteerRequest(req protocol.WorkflowSteerRequest) (string, temporalSteerPayload, error) {
+	id, err := validateWorkflowID(req.WorkflowID)
+	if err != nil {
+		return "", temporalSteerPayload{}, err
+	}
+	op := strings.TrimSpace(req.Operator)
+	key := strings.TrimSpace(req.IdempotencyKey)
+	action := strings.TrimSpace(req.Action)
+	if op == "" || key == "" || action == "" {
+		return "", temporalSteerPayload{}, fmt.Errorf("%w: steer requires workflowId, operator, idempotencyKey, and action", ErrInvalidInput)
+	}
+	payload := temporalSteerPayload{
+		Operator:         op,
+		ExpectedHeadSHA:  strings.TrimSpace(req.ExpectedHeadSHA),
+		ExpectedRevision: req.ExpectedRevision,
+		IdempotencyKey:   key,
+		Action:           action,
+		Message:          strings.TrimSpace(req.Message),
+	}
+	if raw, err := json.Marshal(payload); err != nil || len(raw) > maxTemporalUpdateBytes {
+		return "", temporalSteerPayload{}, fmt.Errorf("%w: steer payload exceeds %d byte limit", ErrInvalidInput, maxTemporalUpdateBytes)
+	}
+	return id, payload, nil
+}
+
+func validateDecideRequest(req protocol.WorkflowDecideRequest) (string, temporalDecidePayload, error) {
+	id, err := validateWorkflowID(req.WorkflowID)
+	if err != nil {
+		return "", temporalDecidePayload{}, err
+	}
+	op := strings.TrimSpace(req.Operator)
+	key := strings.TrimSpace(req.IdempotencyKey)
+	decision := strings.TrimSpace(req.Decision)
+	if op == "" || key == "" || decision == "" {
+		return "", temporalDecidePayload{}, fmt.Errorf("%w: decide requires workflowId, operator, idempotencyKey, and decision", ErrInvalidInput)
+	}
+	payload := temporalDecidePayload{
+		Operator:         op,
+		ExpectedHeadSHA:  strings.TrimSpace(req.ExpectedHeadSHA),
+		ExpectedRevision: req.ExpectedRevision,
+		IdempotencyKey:   key,
+		Decision:         decision,
+		Reason:           strings.TrimSpace(req.Reason),
+	}
+	if raw, err := json.Marshal(payload); err != nil || len(raw) > maxTemporalUpdateBytes {
+		return "", temporalDecidePayload{}, fmt.Errorf("%w: decide payload exceeds %d byte limit", ErrInvalidInput, maxTemporalUpdateBytes)
+	}
+	return id, payload, nil
+}
