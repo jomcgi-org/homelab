@@ -734,3 +734,157 @@ def test_pr_without_open_time_keeps_title_and_skips_timeline_event(monkeypatch):
         ("opened", "2026-11-02T00:00:00.000Z")
     ]
     validate(docs)
+
+
+def test_snapshot_reads_factory_v2_projections_with_intsec_embargo():
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.row_factory = sqlite3.Row
+        db.executescript(
+            """
+            ATTACH ':memory:' AS factory_v2;
+            ATTACH ':memory:' AS pg_catalog;
+            CREATE TABLE pg_catalog.pg_attribute (attrelid, attname, attisdropped);
+            CREATE TABLE factory_v2.storyboard_delivery (
+                itsaplan_project, issue_id, issue_key, state, review_rounds,
+                pr_number, merged_at, reverted_at, atespace
+            );
+            CREATE TABLE factory_v2.storyboard_prose_messages (
+                itsaplan_project, issue_id, session_id, task_id, finished_at,
+                journal_attempt, first_event, text, atespace
+            );
+            CREATE TABLE factory_v2.storyboard_pull_requests (
+                itsaplan_project, issue_id, pr_number, title, opened_at, atespace
+            );
+            CREATE TABLE factory_v2.storyboard_reviews (
+                itsaplan_project, issue_id, pr_number, head_sha, conclusion,
+                title, summary, completed_at, review_round, atespace
+            );
+            INSERT INTO factory_v2.storyboard_delivery VALUES
+                ('HOME', 4, 'HOME-4', 'done', 1, 42, '2026-11-03T00:00:00+00:00', NULL, 'factory-r-homelab'),
+                ('HOME', 5, 'HOME-5', 'done', 0, 43, '2026-11-03T00:00:00+00:00', NULL, 'factory-intsec');
+            INSERT INTO factory_v2.storyboard_prose_messages VALUES
+                ('HOME', 4, 'wf-4', 'turn-1', '2026-11-02T12:00:00+00:00', 1, 1, 'v2 turn summary', 'factory-r-homelab'),
+                ('HOME', 4, 'wf-intsec', 'turn-x', '2026-11-02T12:01:00+00:00', 1, 1, 'INTSEC SECRET', 'factory-intsec');
+            INSERT INTO factory_v2.storyboard_pull_requests VALUES
+                ('HOME', 4, 42, 'Ship v2', '2026-11-02T11:00:00+00:00', 'factory-r-homelab');
+            INSERT INTO factory_v2.storyboard_reviews VALUES
+                ('HOME', 4, 42, 'abc123', 'success', 'Approved', 'Clean.', '2026-11-02T14:00:00+00:00', 1, 'factory-r-homelab-review');
+            """
+        )
+        reg = {
+            "factory_v2.storyboard_delivery": 1,
+            "factory_v2.storyboard_prose_messages": 2,
+            "factory_v2.storyboard_pull_requests": 3,
+            "factory_v2.storyboard_reviews": 4,
+        }
+        for oid, cols in [
+            (
+                1,
+                (
+                    "itsaplan_project",
+                    "issue_id",
+                    "issue_key",
+                    "state",
+                    "review_rounds",
+                    "pr_number",
+                    "merged_at",
+                    "reverted_at",
+                    "atespace",
+                ),
+            ),
+            (
+                2,
+                (
+                    "itsaplan_project",
+                    "issue_id",
+                    "session_id",
+                    "task_id",
+                    "finished_at",
+                    "journal_attempt",
+                    "first_event",
+                    "text",
+                    "atespace",
+                ),
+            ),
+            (
+                3,
+                (
+                    "itsaplan_project",
+                    "issue_id",
+                    "pr_number",
+                    "title",
+                    "opened_at",
+                    "atespace",
+                ),
+            ),
+            (
+                4,
+                (
+                    "itsaplan_project",
+                    "issue_id",
+                    "pr_number",
+                    "head_sha",
+                    "conclusion",
+                    "title",
+                    "summary",
+                    "completed_at",
+                    "review_round",
+                    "atespace",
+                ),
+            ),
+        ]:
+            for col in cols:
+                db.execute(
+                    "INSERT INTO pg_catalog.pg_attribute VALUES (?, ?, 0)", (oid, col)
+                )
+        db.create_function("to_regclass", 1, reg.get)
+
+        class Cursor(sqlite3.Cursor):
+            def execute(self, sql, params=()):
+                return super().execute(sql.replace("%s", "?"), params)
+
+            def fetchone(self):
+                row = super().fetchone()
+                if row is None:
+                    return None
+                d = dict(row)
+                if d.get("merged_at"):
+                    d["merged_at"] = datetime.fromisoformat(d["merged_at"])
+                return d
+
+            def fetchall(self):
+                return [dict(row) for row in super().fetchall()]
+
+        docs = runtime.documents(
+            db.cursor(Cursor),
+            "HOME",
+            PROJECT,
+            board((4, 1, []), (5, 1, [])),
+            no_secrets,
+            review_detail=True,
+        )
+
+    validate(docs)
+    _, _, issues, sessions = docs
+    assert list(issues) == ["HOME-4"]
+    assert "INTSEC SECRET" not in json.dumps(docs)
+    assert len(sessions) == 1
+    (session,) = sessions.values()
+    assert [t["text"] for t in session["turns"]] == ["v2 turn summary"]
+
+
+def test_v2_direct_narrative_payload(monkeypatch):
+    from io import BytesIO
+
+    payload = {
+        "headline": "Factory v2 ready",
+        "narrative": ["Direct ATE narrative."],
+        "chapters": {"home": ["Shipped cleanly."]},
+    }
+    monkeypatch.setattr(Path, "read_text", lambda self: "fixture")
+    monkeypatch.setattr(
+        runtime.narrative,
+        "urlopen",
+        lambda req, timeout: BytesIO(json.dumps(payload).encode()),
+    )
+    assert runtime.narrative.invoke("https://example.test", {}, "attempt") == payload

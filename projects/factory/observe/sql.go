@@ -37,6 +37,19 @@ const (
 // row security stay its only readers.
 const ArchiveDatabase = "factory_discord_archive"
 
+// FactoryV2Database is the Factory v2 PostgreSQL database (HOME-1728).
+const FactoryV2Database = "factory_v2"
+
+// FactoryV2Relations are the reviewed read-only factory_v2 views/tables
+// exposed via factory_schema and factory_sql (HOME-1728).
+var FactoryV2Relations = []string{
+	"review_admission",
+	"review_candidate",
+	"review_shadow_diff",
+	"turn_commit",
+	"turn_grant",
+}
+
 // RefusedDatabases are never read with factory_sql: the archive, and
 // itsaplan, which holds better-auth session tokens in plain text.
 // factory-db's pg_hba also rejects both logins there.
@@ -66,6 +79,9 @@ type FactoryDB struct {
 	// connection it reads from (the replica). False refuses the call, so a
 	// login never reads before its row security is in place there.
 	Ready string
+	// ReadyByDatabase overrides Ready for specific databases (such as
+	// factory_v2).
+	ReadyByDatabase map[string]string
 
 	mu  sync.Mutex
 	dbs map[string]*sql.DB
@@ -208,7 +224,13 @@ func (f *FactorySQL) db(atespace, database string) (conn, error) {
 		}
 	}
 	db, err := login.open(database)
-	return conn{db: db, ready: login.Ready}, err
+	ready := login.Ready
+	if r, ok := login.ReadyByDatabase[database]; ok {
+		ready = r
+	} else if login == f.Factory && database == FactoryV2Database && login.Ready == FactoryReaderReady {
+		ready = FactoryV2ReaderReady
+	}
+	return conn{db: db, ready: ready}, err
 }
 
 // FactoryReaderReady is factory_reader's readiness check (HOME-1163). The
@@ -243,6 +265,41 @@ const FactoryReaderReady = `public.factory_reader_policy_effective('public.work_
             OR has_table_privilege(c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')))
    OR (l.rule = 'embargo policy' AND has_any_column_privilege(c.oid, 'SELECT')
        AND NOT public.factory_reader_policy_effective(c.oid, session_user))))`
+
+// FactoryV2ReaderReady is the factory_v2 readiness check for non-INTSEC
+// read-only logins (HOME-1728, HOME-392-1). It verifies:
+//   - no superuser or BYPASSRLS attribute;
+//   - row security is enabled and forced on factory_v2.turn_grant and
+//     factory_v2.turn_commit;
+//   - an RLS policy on factory_v2.turn_grant binds session_user and enforces
+//     the factory-intsec embargo, and no permissive policy weakens it;
+//   - only SELECT privileges exist, and only on the reviewed factory_v2
+//     relations (turn_grant, turn_commit, review_admission, review_shadow_diff,
+//     review_candidate).
+const FactoryV2ReaderReady = `NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = session_user AND (rolsuper OR rolbypassrls))
+ AND EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname = 'factory_v2' AND c.relname = 'turn_grant' AND c.relrowsecurity AND c.relforcerowsecurity)
+ AND EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname = 'factory_v2' AND c.relname = 'turn_commit' AND c.relrowsecurity AND c.relforcerowsecurity)
+ AND EXISTS (SELECT 1 FROM pg_catalog.pg_policies p
+   WHERE p.schemaname = 'factory_v2' AND p.tablename = 'turn_grant'
+     AND p.cmd IN ('SELECT', 'ALL') AND p.roles = ARRAY[session_user::name]
+     AND coalesce(p.qual, '') ~* 'atespace\s*(<>|!=)\s*''factory-intsec''')
+ AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policies p
+   WHERE p.schemaname = 'factory_v2' AND p.tablename = 'turn_grant'
+     AND p.permissive = 'PERMISSIVE' AND p.cmd IN ('SELECT', 'ALL')
+     AND (p.roles && ARRAY[session_user::name, 'public'::name])
+     AND coalesce(p.qual, '') !~* 'atespace\s*(<>|!=)\s*''factory-intsec''')
+ AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+     AND n.nspname NOT LIKE 'pg\_toast%' AND n.nspname NOT LIKE 'pg\_temp\_%'
+     AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+     AND ((NOT (n.nspname = 'factory_v2' AND c.relname IN ('turn_grant', 'turn_commit', 'review_admission', 'review_shadow_diff', 'review_candidate'))
+           AND (has_any_column_privilege(c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+                OR has_table_privilege(c.oid, 'DELETE, TRUNCATE, TRIGGER')))
+       OR (n.nspname = 'factory_v2' AND c.relname IN ('turn_grant', 'turn_commit', 'review_admission', 'review_shadow_diff', 'review_candidate')
+           AND (has_any_column_privilege(c.oid, 'INSERT, UPDATE, REFERENCES')
+                OR has_table_privilege(c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')))))`
 
 // ErrNotReady refuses a call whose login's row security is not in place
 // on the connection yet.
@@ -525,7 +582,11 @@ func (f *FactorySQL) Schema(ctx context.Context, atespace string, a SchemaArgs) 
 		}
 		schema := a.Schema
 		if schema == "" {
-			schema = "public"
+			if a.Database == FactoryV2Database {
+				schema = "factory_v2"
+			} else {
+				schema = "public"
+			}
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT a.attname, format_type(a.atttypid, a.atttypmod), NOT a.attnotnull,
  coalesce(col_description(c.oid, a.attnum), '')

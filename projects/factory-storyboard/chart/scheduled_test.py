@@ -147,18 +147,10 @@ def test_no_pod_reaches_the_kagent_controller():
 
 
 def test_narrative_agent():
-    kinds = {"Agent", "ModelConfig", "Harness", "WorkerPool", "EgressPolicy"}
-    assert not any(doc["kind"] in kinds for doc in render())
-    enabled = render(
-        "--set",
-        "narrative.enabled=true",
-        "--set-string",
-        "narrative.harnessDigest=sha256:" + "a" * 64,
-        "--set-string",
-        "narrative.snapshotLocation=test-location",
-        "--set-string",
-        "narrative.relayURL=https://relay.example",
-    )
+    kagent_kinds = {"Agent", "ModelConfig", "Harness", "EgressPolicy"}
+    ate_kinds = {"WorkerPool", "HorizontalPodAutoscaler"}
+    assert not any(doc["kind"] in kagent_kinds | ate_kinds for doc in render())
+    enabled = render("--set", "narrative.enabled=true")
     state_secret = "factory-storyboard-storyboard-state-s3"
     assert any(
         d["kind"] == "ConfigMap"
@@ -172,6 +164,11 @@ def test_narrative_agent():
     assert {"prefix": "NARRATIVE_", "secretRef": {"name": state_secret}} in container[
         "envFrom"
     ]
+    env = {v["name"]: v.get("value") for v in container["env"]}
+    assert (
+        env["STORYBOARD_AGENT_URL"]
+        == "http://factory-artifacts.factory.svc:8080/v1/storyboard/narrative"
+    )
     policies = {
         d["metadata"]["name"]: d["spec"]
         for d in enabled
@@ -181,9 +178,9 @@ def test_narrative_agent():
         (rule,) = policies["storyboard-invoke-" + direction][direction]
         assert rule["toPorts"] == [
             {
-                "ports": [{"port": "8082", "protocol": "TCP"}],
+                "ports": [{"port": "8080", "protocol": "TCP"}],
                 "rules": {
-                    "http": [{"method": "POST", "path": "^/storyboard/narrative$"}]
+                    "http": [{"method": "POST", "path": "^/v1/storyboard/narrative$"}]
                 },
             }
         ]
@@ -191,15 +188,27 @@ def test_narrative_agent():
         policies["storyboard-invoke-egress"]["egress"][0]["toEndpoints"][0][
             "matchLabels"
         ]["app.kubernetes.io/name"]
-        == "factory-connector"
+        == "factory-artifacts"
     )
-    docs = {doc["kind"]: doc for doc in enabled if doc["kind"] in kinds}
-    assert set(docs) == kinds - {"EgressPolicy"}
+    # Zero api.kagent.dev CRs are rendered; storyboard-agent runs on direct-ATE Systrap.
+    assert not any(
+        doc["kind"] in kagent_kinds
+        or str(doc.get("apiVersion", "")).startswith("api.kagent.dev/")
+        for doc in enabled
+    )
+    docs = {doc["kind"]: doc for doc in enabled if doc["kind"] in ate_kinds}
+    assert set(docs) == ate_kinds
     assert not any(
         d["kind"] == "Namespace" and d["metadata"]["name"] == "storyboard-agent"
         for d in enabled
     )
-    affinity = docs["WorkerPool"]["spec"]["template"]["nodeAffinity"]
+    pool = docs["WorkerPool"]
+    assert pool["metadata"]["labels"] == {
+        "factory.jomcgi.dev/worker-pool-name": "storyboard",
+        "factory.jomcgi.dev/worker-pool-namespace": "storyboard-agent",
+    }
+    assert pool["spec"]["replicas"] == 0
+    affinity = pool["spec"]["template"]["nodeAffinity"]
     assert affinity["requiredDuringSchedulingIgnoredDuringExecution"][
         "nodeSelectorTerms"
     ] == [
@@ -213,26 +222,16 @@ def test_narrative_agent():
             ]
         }
     ]
-    agent = docs["Agent"]["spec"]
-    assert not agent.get("egressPolicyRefs") and not agent["template"]["inline"].get(
-        "tools"
-    )
-    assert docs["Harness"]["spec"]["claude"] == {}
+    hpa = docs["HorizontalPodAutoscaler"]["spec"]
+    assert hpa["scaleTargetRef"] == {
+        "apiVersion": "ate.dev/v1",
+        "kind": "WorkerPool",
+        "name": "storyboard",
+    }
+    assert hpa["minReplicas"] == 0 and hpa["maxReplicas"] == 1
     assert (
-        docs["Harness"]["spec"]["workload"]["image"]
-        == "ghcr.io/jomcgi/homelab/projects/factory-storyboard/harness@sha256:"
-        + "a" * 64
-    )
-    assert docs["Harness"]["spec"]["env"] == [
-        {"name": "PATH", "value": "/opt/storyboard/bin:/usr/local/bin:/usr/bin:/bin"}
-    ]
-    assert docs["ModelConfig"]["spec"]["actorJwt"]["audiences"] == ["factory-broker"]
-    assert (
-        docs["Harness"]["spec"]["substrate"]["snapshotPolicy"]["location"]
-        == "test-location"
-    )
-    assert (
-        docs["ModelConfig"]["spec"]["anthropic"]["baseUrl"] == "https://relay.example"
+        hpa["metrics"][0]["external"]["metric"]["name"]
+        == "factory_worker_pool_workers_wanted"
     )
     (policy,) = [
         d["spec"] for d in enabled if d["metadata"]["name"] == "storyboard-workers"

@@ -32,6 +32,7 @@ go_test(
         "observe_test.go",
         "sql_test.go",
         "triage_test.go",
+        "v2_observe_test.go",
     ],
     # Below Bazel's 300 s, so a hang prints every goroutine.
     args = ["-test.timeout=240s"],
@@ -42,5 +43,6 @@ go_test(
         "//projects/factory/broker/actorjwt",
         "//projects/factory/connector/internal/pgtest",
         "//projects/factory/connector/migrations",
+        "//projects/factory/v2/artifacts/migrations",
     ],
 )

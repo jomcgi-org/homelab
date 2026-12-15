@@ -146,6 +146,12 @@ func Summary(kind string, obj map[string]any) map[string]any {
 		out["sync"] = mapAt(status, "sync")["status"]
 		out["revision"] = mapAt(status, "sync")["revision"]
 		out["health"] = mapAt(status, "health")["status"]
+	case "workerpools":
+		out["replicas"] = spec["replicas"]
+		out["workerImage"] = spec["workerImage"]
+		for _, f := range []string{"readyReplicas", "availableReplicas"} {
+			out[f] = status[f]
+		}
 	}
 	if conds := conditions(status); len(conds) > 0 {
 		out["conditions"] = conds

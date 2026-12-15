@@ -1,8 +1,8 @@
 // Command factory-observe serves read-only MCP tools on the factory cluster
 // (projects/factory/observe, HOME-504): PromQL and alerts from Prometheus,
 // pod logs, Argo CD and Kargo rollout status, and allowlisted Kubernetes
-// objects, the triage planner's ranking and action audit in
-// factory_connector, read-only SQL on factory-db, and filtered BuildBuddy CI
+// objects (including ATE WorkerPools), the triage planner's ranking and action
+// audit in factory_v2, read-only SQL on factory-db, and filtered BuildBuddy CI
 // logs. Callers are agents whose actor JWT Substrate's egress gateway
 // injects.
 package main
@@ -152,7 +152,14 @@ func run(log *slog.Logger) error {
 		// factory_reader (HOME-1163).
 		if f := os.Getenv("FACTORY_SQL_FACTORY_DATABASE_URL_FILE"); f != "" {
 			// Each call first checks that the replica holds the embargo.
-			reader.SQL.Factory = &observe.FactoryDB{URLFile: f, Host: host, Ready: observe.FactoryReaderReady}
+			reader.SQL.Factory = &observe.FactoryDB{
+				URLFile: f,
+				Host:    host,
+				Ready:   observe.FactoryReaderReady,
+				ReadyByDatabase: map[string]string{
+					observe.FactoryV2Database: observe.FactoryV2ReaderReady,
+				},
+			}
 			defer reader.SQL.Factory.Close()
 		}
 	}

@@ -81,10 +81,10 @@ def documents(cursor, key, project, board, scan=gitleaks, review_detail=False):
     accept these fields before they publish (HOME-965).
     """
     if not messages_view_ready(cursor):
-        # Fail closed: before the connector migration applies, publish
-        # nothing and keep the last manifest.
+        # Fail closed: before the factory_v2 (or legacy) migration applies,
+        # publish nothing and keep the last manifest.
         LOG.error(
-            "connector view storyboard_prose_messages is absent: the connector "
+            "storyboard view storyboard_prose_messages is absent: the projection "
             "migration has not applied; this cycle published nothing"
         )
         return None
@@ -92,7 +92,7 @@ def documents(cursor, key, project, board, scan=gitleaks, review_detail=False):
     review_ready = reviews_view_ready(cursor)
     if not review_ready:
         LOG.warning(
-            "connector views storyboard_pull_requests and storyboard_reviews are "
+            "storyboard views storyboard_pull_requests and storyboard_reviews are "
             "absent or lack review_round: this cycle publishes no pull request or "
             "review events"
         )

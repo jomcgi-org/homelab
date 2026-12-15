@@ -36,7 +36,7 @@ var Kinds = map[string]Kind{
 	"jobs":         {"batch", "v1", "jobs", true},
 	"cronjobs":     {"batch", "v1", "cronjobs", true},
 	"applications": {"argoproj.io", "v1alpha1", "applications", true},
-	"agents":       {"api.kagent.dev", "v1alpha3", "agents", true},
+	"workerpools":  {"ate.dev", "v1", "workerpools", true},
 	"stages":       {"kargo.akuity.io", "v1alpha1", "stages", true},
 	"freight":      {"kargo.akuity.io", "v1alpha1", "freights", true},
 	"promotions":   {"kargo.akuity.io", "v1alpha1", "promotions", true},
@@ -45,8 +45,8 @@ var Kinds = map[string]Kind{
 
 // KindNames is the sorted list of Kinds keys, for the tool schema.
 var KindNames = []string{
-	"agents", "applications", "cronjobs", "daemonsets", "deployments", "events", "freight",
-	"jobs", "nodes", "pods", "promotions", "stages", "statefulsets", "warehouses",
+	"applications", "cronjobs", "daemonsets", "deployments", "events", "freight",
+	"jobs", "nodes", "pods", "promotions", "stages", "statefulsets", "warehouses", "workerpools",
 }
 
 // Kube reads the Kubernetes API with the server's service account.
