@@ -6,6 +6,7 @@ py_test(
     data = [
         "discord/secrets.yaml",
         "factory/secrets.yaml",
+        "//projects/bosun/deploy:deploy_values",
         "//projects/factory/db/resources:provisioning_resources",
         "//projects/factory/deploy:deploy_values",
         "//projects/hindsight-discord/resources:secrets.yaml",

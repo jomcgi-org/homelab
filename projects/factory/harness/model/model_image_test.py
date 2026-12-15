@@ -294,8 +294,10 @@ def test_deployed_reviewer(rootfs: Path) -> None:
     import yaml
 
     layout = Path(os.environ["IMAGE_LAYOUT"])
-    reviewer = yaml.safe_load(Path(os.environ["DEPLOY_VALUES"]).read_text())["reviewer"]
-    _check_deployment_pin(reviewer["modelVerifierImage"], layout)
+    v2_review = yaml.safe_load(Path(os.environ["DEPLOY_VALUES"]).read_text())["v2"][
+        "review"
+    ]
+    _check_deployment_pin(v2_review["modelVerifierImage"], layout)
     with subprocess.Popen(
         _enter(rootfs, _env(layout), ["/usr/local/bin/model-server", "0"]),
         stdout=subprocess.PIPE,
