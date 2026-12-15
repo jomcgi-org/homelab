@@ -203,13 +203,14 @@ func (c *liveItsaplanREST) doJSON(ctx context.Context, method, relPath string, r
 	if reqBody != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	req.Header.Set("Accept", "application/json")
 	if c.APIKeyFile != "" {
 		raw, err := os.ReadFile(c.APIKeyFile)
 		if err != nil {
 			return fmt.Errorf("itsaplan read key %s: %w", c.APIKeyFile, err)
 		}
 		if key := strings.TrimSpace(string(raw)); key != "" {
-			req.Header.Set("Authorization", "Bearer "+key)
+			req.Header.Set("x-api-key", key)
 		}
 	}
 	hc := c.HTTPClient
@@ -323,6 +324,18 @@ type itsaplanProjectWire struct {
 		ID   int64  `json:"id"`
 		Name string `json:"name"`
 	} `json:"columns"`
+	Labels []struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	} `json:"labels"`
+}
+
+func (p itsaplanProjectWire) labelMap() map[int64]string {
+	out := make(map[int64]string, len(p.Labels))
+	for _, l := range p.Labels {
+		out[l.ID] = l.Name
+	}
+	return out
 }
 
 type itsaplanIssueWire struct {
@@ -331,10 +344,40 @@ type itsaplanIssueWire struct {
 	Title          string  `json:"title"`
 	ColumnID       int64   `json:"columnId"`
 	DelegateUserID *string `json:"delegateUserId"`
+	Archived       bool    `json:"archived"`
 	ArchivedAt     *string `json:"archivedAt"`
+	LabelIDs       []int64 `json:"labelIds"`
 	Labels         []struct {
 		Name string `json:"name"`
 	} `json:"labels"`
+}
+
+func (iss itsaplanIssueWire) isArchived() bool {
+	return iss.Archived || iss.ArchivedAt != nil
+}
+
+func (iss itsaplanIssueWire) resolvedLabels(labelNames map[int64]string) []string {
+	out := make([]string, 0, len(iss.Labels)+len(iss.LabelIDs))
+	seen := make(map[string]struct{}, len(iss.Labels)+len(iss.LabelIDs))
+	for _, l := range iss.Labels {
+		name := strings.TrimSpace(l.Name)
+		if name != "" {
+			if _, ok := seen[name]; !ok {
+				seen[name] = struct{}{}
+				out = append(out, name)
+			}
+		}
+	}
+	for _, id := range iss.LabelIDs {
+		name := strings.TrimSpace(labelNames[id])
+		if name != "" {
+			if _, ok := seen[name]; !ok {
+				seen[name] = struct{}{}
+				out = append(out, name)
+			}
+		}
+	}
+	return out
 }
 
 type liveItsaplanReconciler struct {
@@ -388,10 +431,11 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 		maxDispatch = 1
 	}
 
+	labelNames := proj.labelMap()
 	baseSHA := ""
 	dispatched := 0
 	for _, iss := range issues {
-		if iss.ArchivedAt != nil || iss.DelegateUserID == nil || strings.TrimSpace(*iss.DelegateUserID) == "" {
+		if iss.isArchived() || iss.DelegateUserID == nil || strings.TrimSpace(*iss.DelegateUserID) == "" {
 			res.ItemsSkipped++
 			continue
 		}
@@ -399,7 +443,7 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 			res.ItemsSkipped++
 			continue
 		}
-		if hasBlockedLabel(iss.Labels) {
+		if hasBlockedLabel(iss.resolvedLabels(labelNames)) {
 			res.ItemsSkipped++
 			continue
 		}
@@ -465,12 +509,9 @@ func (r *liveItsaplanReconciler) fetchMainSHA(ctx context.Context) (string, erro
 	return strings.TrimSpace(ref.Object.SHA), nil
 }
 
-func hasBlockedLabel(labels []struct {
-	Name string `json:"name"`
-},
-) bool {
+func hasBlockedLabel(labels []string) bool {
 	for _, l := range labels {
-		switch strings.ToLower(strings.TrimSpace(l.Name)) {
+		switch strings.ToLower(strings.TrimSpace(l)) {
 		case "human", "needs-human", "hold", "security":
 			return true
 		}
@@ -647,14 +688,12 @@ func (t *liveSessionMergeTracker) GetIssueByKey(ctx context.Context, project, ke
 	if err := t.Tracker.doJSON(ctx, http.MethodGet, p, nil, &hits); err != nil {
 		return nil, err
 	}
+	labelNames := proj.labelMap()
 	for _, h := range hits {
 		if !strings.EqualFold(strings.TrimSpace(h.Identifier), strings.TrimSpace(key)) {
 			continue
 		}
-		labels := make([]string, 0, len(h.Labels))
-		for _, l := range h.Labels {
-			labels = append(labels, l.Name)
-		}
+		labels := h.resolvedLabels(labelNames)
 		state := "open"
 		switch strings.ToLower(strings.TrimSpace(colNames[h.ColumnID])) {
 		case "done", "completed":
@@ -668,7 +707,7 @@ func (t *liveSessionMergeTracker) GetIssueByKey(ctx context.Context, project, ke
 			Project:     project,
 			State:       state,
 			Labels:      labels,
-			Archived:    h.ArchivedAt != nil,
+			Archived:    h.isArchived(),
 			HasDelegate: h.DelegateUserID != nil && strings.TrimSpace(*h.DelegateUserID) != "",
 		}, nil
 	}
@@ -902,20 +941,24 @@ func (t *liveIntsecTracker) ListOpenSyncIssues(ctx context.Context, project, syn
 	if t.REST == nil {
 		return nil, nil
 	}
+	var proj itsaplanProjectWire
+	if err := t.REST.doJSON(ctx, http.MethodGet, "/projects/"+url.PathEscape(project), nil, &proj); err != nil {
+		return nil, err
+	}
+	labelNames := proj.labelMap()
 	var issues []itsaplanIssueWire
 	if err := t.REST.doJSON(ctx, http.MethodGet, "/projects/"+url.PathEscape(project)+"/issues", nil, &issues); err != nil {
 		return nil, err
 	}
 	var out []intsec.PrivateIntsecIssue
 	for _, iss := range issues {
-		if iss.ArchivedAt != nil {
+		if iss.isArchived() {
 			continue
 		}
-		var labels []string
+		labels := iss.resolvedLabels(labelNames)
 		matched := syncLabel == ""
-		for _, l := range iss.Labels {
-			labels = append(labels, l.Name)
-			if strings.EqualFold(strings.TrimSpace(l.Name), strings.TrimSpace(syncLabel)) {
+		for _, l := range labels {
+			if strings.EqualFold(strings.TrimSpace(l), strings.TrimSpace(syncLabel)) {
 				matched = true
 			}
 		}

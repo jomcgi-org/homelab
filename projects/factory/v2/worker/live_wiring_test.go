@@ -130,17 +130,25 @@ func TestLiveItsaplanReconcilerDispatchesEligibleIssueWithR6Templates(t *testing
 		t.Fatal(err)
 	}
 	trackerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("x-api-key") != "k-coord" {
+			http.Error(w, `{"error":"Authentication required"}`, http.StatusUnauthorized)
+			return
+		}
+		if r.Header.Get("Authorization") != "" {
+			t.Errorf("unexpected Authorization header on itsaplan request: %q", r.Header.Get("Authorization"))
+		}
 		switch r.URL.Path {
 		case "/projects/HOME":
-			_, _ = w.Write([]byte(`{"columns":[{"id":1,"name":"Backlog"},{"id":2,"name":"Ready"},{"id":3,"name":"Done"}]}`))
+			_, _ = w.Write([]byte(`{"columns":[{"id":1,"name":"Backlog"},{"id":2,"name":"Ready"},{"id":3,"name":"Done"}],"labels":[{"id":101,"name":"human"},{"id":102,"name":"security"}]}`))
 		case "/projects/HOME/issues":
 			_, _ = w.Write([]byte(`[
-				{"id":10,"identifier":"HOME-10","title":"Human owned","columnId":2,"delegateUserId":"coder","labels":[{"name":"human"}]},
-				{"id":11,"identifier":"HOME-11","title":"Security embargo","columnId":2,"delegateUserId":"coder","labels":[{"name":"security"}]},
-				{"id":12,"identifier":"HOME-12","title":"Backlog only","columnId":1,"delegateUserId":"coder","labels":[]},
-				{"id":13,"identifier":"HOME-13","title":"Already running","columnId":2,"delegateUserId":"coder","labels":[]},
-				{"id":14,"identifier":"HOME-14","title":"Ready task","columnId":2,"delegateUserId":"coder","labels":[]},
-				{"id":15,"identifier":"HOME-15","title":"Second ready task","columnId":2,"delegateUserId":"coder","labels":[]}
+				{"id":10,"identifier":"HOME-10","title":"Human owned","columnId":2,"delegateUserId":"coder","labelIds":[101]},
+				{"id":11,"identifier":"HOME-11","title":"Security embargo","columnId":2,"delegateUserId":"coder","labelIds":[102]},
+				{"id":12,"identifier":"HOME-12","title":"Backlog only","columnId":1,"delegateUserId":"coder","labelIds":[]},
+				{"id":13,"identifier":"HOME-13","title":"Already running","columnId":2,"delegateUserId":"coder","labelIds":[]},
+				{"id":16,"identifier":"HOME-16","title":"Archived task","columnId":2,"delegateUserId":"coder","archived":true,"labelIds":[]},
+				{"id":14,"identifier":"HOME-14","title":"Ready task","columnId":2,"delegateUserId":"coder","labelIds":[]},
+				{"id":15,"identifier":"HOME-15","title":"Second ready task","columnId":2,"delegateUserId":"coder","labelIds":[]}
 			]`))
 		default:
 			http.NotFound(w, r)
@@ -168,7 +176,7 @@ func TestLiveItsaplanReconcilerDispatchesEligibleIssueWithR6Templates(t *testing
 	if err != nil {
 		t.Fatalf("ReconcileItsaplan: %v", err)
 	}
-	if res.ItemsProcessed != 6 || res.ItemsCreated != 1 {
+	if res.ItemsProcessed != 7 || res.ItemsCreated != 1 {
 		t.Fatalf("unexpected reconcile result: %+v", res)
 	}
 	if len(wf.started) != 1 || wf.started[0] != "wi/homelab/HOME/HOME-14" {
