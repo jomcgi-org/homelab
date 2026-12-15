@@ -78,6 +78,7 @@ class TemplateSpec:
     expected_overlay_bytes: str | None
     expected_max_lifetime: int | None
     expected_probe_timeout: int
+    pool_namespace: str | None = None
 
 
 # Fixed in code, never read from the environment: the Job names the objects it
@@ -93,6 +94,58 @@ ATESPACES: tuple[tuple[str, str], ...] = (
     ("storyboard-agent", "user:system:serviceaccount:factory:author-runner"),
     ("factory-intsec", "user:system:serviceaccount:factory:intsec-runner"),
     ("pilot-systrap", "user:system:serviceaccount:factory:author-runner"),
+    ("t3-operator", "user:system:serviceaccount:factory:author-runner"),
+    (
+        "factory-discord-agent",
+        "user:system:serviceaccount:factory-discord:factory-discord-bridge",
+    ),
+    (
+        "factory-discord-operator",
+        "user:system:serviceaccount:factory-discord:factory-discord-bridge",
+    ),
+    (
+        "discord-1501965852042330302",
+        "user:system:serviceaccount:factory-discord:factory-discord-bridge",
+    ),
+    (
+        "discord-explorer",
+        "user:system:serviceaccount:factory-discord:factory-discord-bridge",
+    ),
+    (
+        "discord-unsafe",
+        "user:system:serviceaccount:factory-discord:factory-discord-bridge",
+    ),
+)
+
+# Additional role bindings for scale-to-zero HPA actor census (read-only viewer
+# for author-runner on Bosun atespaces) and interactive direct-ATE bridges.
+EXTRA_ROLE_BINDINGS: tuple[tuple[str, str, str], ...] = (
+    ("t3-operator", "editor", "user:system:serviceaccount:t3-ate:t3-ate-bridge"),
+    (
+        "factory-discord-agent",
+        "viewer",
+        "user:system:serviceaccount:factory:author-runner",
+    ),
+    (
+        "factory-discord-operator",
+        "viewer",
+        "user:system:serviceaccount:factory:author-runner",
+    ),
+    (
+        "discord-1501965852042330302",
+        "viewer",
+        "user:system:serviceaccount:factory:author-runner",
+    ),
+    (
+        "discord-explorer",
+        "viewer",
+        "user:system:serviceaccount:factory:author-runner",
+    ),
+    (
+        "discord-unsafe",
+        "viewer",
+        "user:system:serviceaccount:factory:author-runner",
+    ),
 )
 
 TEMPLATES: tuple[TemplateSpec, ...] = (
@@ -227,6 +280,84 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
         expected_overlay_bytes=None,
         expected_max_lifetime=None,
         expected_probe_timeout=30,
+    ),
+    TemplateSpec(
+        atespace="t3-operator",
+        name="t3-operator",
+        workload="t3-operator",
+        filename="t3-operator",
+        fork=False,
+        wait_seed=False,
+        expected_cli="claude",
+        expected_overlay_bytes=None,
+        expected_max_lifetime=None,
+        expected_probe_timeout=30,
+        pool_namespace="t3-operator",
+    ),
+    TemplateSpec(
+        atespace="factory-discord-agent",
+        name="bosun",
+        workload="bosun",
+        filename="bosun",
+        fork=False,
+        wait_seed=False,
+        expected_cli="claude",
+        expected_overlay_bytes=None,
+        expected_max_lifetime=None,
+        expected_probe_timeout=30,
+        pool_namespace="factory-discord-agent",
+    ),
+    TemplateSpec(
+        atespace="factory-discord-operator",
+        name="bosun-operator",
+        workload="bosun-operator",
+        filename="bosun-operator",
+        fork=False,
+        wait_seed=False,
+        expected_cli="codex",
+        expected_overlay_bytes=None,
+        expected_max_lifetime=None,
+        expected_probe_timeout=30,
+        pool_namespace="factory-discord-operator",
+    ),
+    TemplateSpec(
+        atespace="discord-1501965852042330302",
+        name="homelab",
+        workload="homelab",
+        filename="homelab",
+        fork=False,
+        wait_seed=False,
+        expected_cli="claude",
+        expected_overlay_bytes=None,
+        expected_max_lifetime=None,
+        expected_probe_timeout=30,
+        pool_namespace="discord-1501965852042330302",
+    ),
+    TemplateSpec(
+        atespace="discord-explorer",
+        name="explorer",
+        workload="explorer",
+        filename="explorer",
+        fork=False,
+        wait_seed=False,
+        expected_cli="claude",
+        expected_overlay_bytes=None,
+        expected_max_lifetime=None,
+        expected_probe_timeout=30,
+        pool_namespace="discord-explorer",
+    ),
+    TemplateSpec(
+        atespace="discord-unsafe",
+        name="unsafe",
+        workload="unsafe",
+        filename="unsafe",
+        fork=False,
+        wait_seed=False,
+        expected_cli="claude",
+        expected_overlay_bytes=None,
+        expected_max_lifetime=None,
+        expected_probe_timeout=30,
+        pool_namespace="discord-unsafe",
     ),
 )
 
@@ -409,61 +540,80 @@ def template_checks(spec: TemplateSpec, text: str) -> list[str]:
         problems.append(f"{spec.name}: metadata.name is not {spec.name}")
 
     mode_arg = "--mode=seed" if spec.fork else "--mode=direct"
-    required: list[tuple[str, str]] = [
-        (
-            rf"(?m)^\s+workload: {re.escape(spec.workload)}$",
-            f"workerSelector workload is not {spec.workload}",
-        ),
-        (
-            r"(?m)^\s+- /usr/local/bin/turn-agent$",
-            "command is not /usr/local/bin/turn-agent",
-        ),
-        (rf"(?m)^\s+- {re.escape(mode_arg)}$", f"command does not pass {mode_arg}"),
-        (
-            r"(?m)^\s+- name: TURN_AGENT_WORKSPACE$",
-            "TURN_AGENT_WORKSPACE env is missing",
-        ),
-        (r"(?m)^\s+- name: TURN_AGENT_WORK$", "TURN_AGENT_WORK env is missing"),
-        (r"(?m)^\s+- name: TURN_AGENT_CLI$", "TURN_AGENT_CLI env is missing"),
-        (
-            rf"(?m)^\s+value: {re.escape(spec.expected_cli)}$",
-            f"TURN_AGENT_CLI value is not {spec.expected_cli}",
-        ),
-        (
-            r"(?m)^\s+- name: FACTORY_ARTIFACTS_URL$",
-            "FACTORY_ARTIFACTS_URL env is missing",
-        ),
-        (
-            r"(?m)^\s+- name: NODE_EXTRA_CA_CERTS$",
-            "NODE_EXTRA_CA_CERTS env is missing",
-        ),
-        (
-            r"(?m)^\s+value: /etc/substrate/ca/egress-mitm\.crt$",
-            "NODE_EXTRA_CA_CERTS does not point at /etc/substrate/ca/egress-mitm.crt",
-        ),
-        (
-            r"(?m)^\s+mountPath: /etc/substrate/ca$",
-            "trustBundle volume is not mounted at /etc/substrate/ca",
-        ),
-        (
-            r"(?m)^\s+- egress-mitm\.ate\.dev$",
-            "egress-mitm.ate.dev trust bundle is missing",
-        ),
-        (
-            r"(?m)^\s+path: egress-mitm\.crt$",
-            "trustBundle path is not egress-mitm.crt",
-        ),
-        (r"(?m)^\s+path: /healthz$", "wakeupProbe path is not /healthz"),
-        (r"(?m)^\s+port: 80$", "wakeupProbe port is not 80"),
-        (
-            rf"(?m)^\s+timeoutSeconds: {spec.expected_probe_timeout}$",
-            f"wakeupProbe timeoutSeconds is not {spec.expected_probe_timeout}",
-        ),
-        (
-            r"(?m)^\s+mode: GOLDEN_SNAPSHOT_MODE_DISABLED$",
-            "golden snapshots are not disabled",
-        ),
-    ]
+    required: list[tuple[str, str]] = []
+    if spec.pool_namespace is not None:
+        required.extend(
+            [
+                (
+                    rf"(?m)^\s+ate\.dev/worker-pool-name: {re.escape(spec.workload)}$",
+                    f"workerSelector ate.dev/worker-pool-name is not {spec.workload}",
+                ),
+                (
+                    rf"(?m)^\s+ate\.dev/worker-pool-namespace: {re.escape(spec.pool_namespace)}$",
+                    f"workerSelector ate.dev/worker-pool-namespace is not {spec.pool_namespace}",
+                ),
+            ]
+        )
+    else:
+        required.append(
+            (
+                rf"(?m)^\s+workload: {re.escape(spec.workload)}$",
+                f"workerSelector workload is not {spec.workload}",
+            )
+        )
+    required.extend(
+        [
+            (
+                r"(?m)^\s+- /usr/local/bin/turn-agent$",
+                "command is not /usr/local/bin/turn-agent",
+            ),
+            (rf"(?m)^\s+- {re.escape(mode_arg)}$", f"command does not pass {mode_arg}"),
+            (
+                r"(?m)^\s+- name: TURN_AGENT_WORKSPACE$",
+                "TURN_AGENT_WORKSPACE env is missing",
+            ),
+            (r"(?m)^\s+- name: TURN_AGENT_WORK$", "TURN_AGENT_WORK env is missing"),
+            (r"(?m)^\s+- name: TURN_AGENT_CLI$", "TURN_AGENT_CLI env is missing"),
+            (
+                rf"(?m)^\s+value: {re.escape(spec.expected_cli)}$",
+                f"TURN_AGENT_CLI value is not {spec.expected_cli}",
+            ),
+            (
+                r"(?m)^\s+- name: FACTORY_ARTIFACTS_URL$",
+                "FACTORY_ARTIFACTS_URL env is missing",
+            ),
+            (
+                r"(?m)^\s+- name: NODE_EXTRA_CA_CERTS$",
+                "NODE_EXTRA_CA_CERTS env is missing",
+            ),
+            (
+                r"(?m)^\s+value: /etc/substrate/ca/egress-mitm\.crt$",
+                "NODE_EXTRA_CA_CERTS does not point at /etc/substrate/ca/egress-mitm.crt",
+            ),
+            (
+                r"(?m)^\s+mountPath: /etc/substrate/ca$",
+                "trustBundle volume is not mounted at /etc/substrate/ca",
+            ),
+            (
+                r"(?m)^\s+- egress-mitm\.ate\.dev$",
+                "egress-mitm.ate.dev trust bundle is missing",
+            ),
+            (
+                r"(?m)^\s+path: egress-mitm\.crt$",
+                "trustBundle path is not egress-mitm.crt",
+            ),
+            (r"(?m)^\s+path: /healthz$", "wakeupProbe path is not /healthz"),
+            (r"(?m)^\s+port: 80$", "wakeupProbe port is not 80"),
+            (
+                rf"(?m)^\s+timeoutSeconds: {spec.expected_probe_timeout}$",
+                f"wakeupProbe timeoutSeconds is not {spec.expected_probe_timeout}",
+            ),
+            (
+                r"(?m)^\s+mode: GOLDEN_SNAPSHOT_MODE_DISABLED$",
+                "golden snapshots are not disabled",
+            ),
+        ]
+    )
     if spec.fork:
         required.extend(
             [
@@ -517,7 +667,16 @@ def template_json_problems(spec: TemplateSpec, text: str, desired: dict) -> list
     if meta.get("atespace") != spec.atespace:
         problems.append(f"{spec.name}: json metadata.atespace is not {spec.atespace}")
     selector = (desired.get("workerSelector") or {}).get("matchLabels") or {}
-    if selector.get("workload") != spec.workload:
+    if spec.pool_namespace is not None:
+        if selector.get("ate.dev/worker-pool-name") != spec.workload:
+            problems.append(
+                f"{spec.name}: json workerSelector ate.dev/worker-pool-name is not {spec.workload}"
+            )
+        if selector.get("ate.dev/worker-pool-namespace") != spec.pool_namespace:
+            problems.append(
+                f"{spec.name}: json workerSelector ate.dev/worker-pool-namespace is not {spec.pool_namespace}"
+            )
+    elif selector.get("workload") != spec.workload:
         problems.append(
             f"{spec.name}: json workerSelector workload is not {spec.workload}"
         )
@@ -532,8 +691,8 @@ def template_json_problems(spec: TemplateSpec, text: str, desired: dict) -> list
     return problems
 
 
-def policy_with_editor(current: object, member: str) -> tuple[dict, bool]:
-    """Return the policy manifest holding `member` as editor, and whether it changed."""
+def policy_with_role(current: object, role: str, member: str) -> tuple[dict, bool]:
+    """Return the policy manifest holding `member` in `role`, and whether it changed."""
     meta = (first(current, "metadata") or {}) if current else {}
     bindings = []
     for b in (first(current, "bindings") or []) if current else []:
@@ -543,16 +702,16 @@ def policy_with_editor(current: object, member: str) -> tuple[dict, bool]:
             )
     changed = True
     for b in bindings:
-        if b["role"] == "editor" and member in b["members"]:
+        if b["role"] == role and member in b["members"]:
             changed = False
             break
     else:
         for b in bindings:
-            if b["role"] == "editor":
+            if b["role"] == role:
                 b["members"].append(member)
                 break
         else:
-            bindings.append({"role": "editor", "members": [member]})
+            bindings.append({"role": role, "members": [member]})
     manifest: dict = {"bindings": bindings}
     if current and meta.get("uid"):
         manifest["metadata"] = {
@@ -560,6 +719,11 @@ def policy_with_editor(current: object, member: str) -> tuple[dict, bool]:
             "version": meta.get("version", "0"),
         }
     return manifest, changed
+
+
+def policy_with_editor(current: object, member: str) -> tuple[dict, bool]:
+    """Return the policy manifest holding `member` as editor, and whether it changed."""
+    return policy_with_role(current, "editor", member)
 
 
 def template_diff(existing: object, desired: object, path: str = "") -> list[str]:
@@ -727,6 +891,30 @@ def apply(config_dir: Path, workdir: Path) -> None:
                 result=f"{verb}d",
                 atespace=atespace,
                 editor=editor,
+            )
+
+    for atespace, role, member in EXTRA_ROLE_BINDINGS:
+        current = policy_json(atespace)
+        manifest, changed = policy_with_role(current, role, member)
+        if not changed:
+            log(
+                step="access_policy",
+                result="exists",
+                atespace=atespace,
+                role=role,
+                member=member,
+            )
+        else:
+            path = workdir / f"policy-{atespace}-{role}.json"
+            path.write_text(json.dumps(manifest))
+            verb = "update" if current else "create"
+            ate_ok(verb, "access-policy", "-a", atespace, "-f", str(path))
+            log(
+                step="access_policy",
+                result=f"{verb}d",
+                atespace=atespace,
+                role=role,
+                member=member,
             )
 
     for retired_ns, retired_name in RETIRED_TEMPLATES:

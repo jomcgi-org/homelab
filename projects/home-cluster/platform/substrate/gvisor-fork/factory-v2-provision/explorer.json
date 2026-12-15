@@ -1,0 +1,84 @@
+{
+  "metadata": {
+    "atespace": "discord-explorer",
+    "name": "explorer"
+  },
+  "workerSelector": {
+    "matchLabels": {
+      "ate.dev/worker-pool-name": "explorer",
+      "ate.dev/worker-pool-namespace": "discord-explorer"
+    }
+  },
+  "containers": [
+    {
+      "name": "explorer",
+      "image": "ghcr.io/jomcgi/homelab/projects/factory/v2/seeds/claude:2026.12.14.23.28.32-4b94ae5b8@sha256:b5bd9e368d3debff3b4159d954d340a3258bb3fb7f6dd177144ec8d984b8ad09",
+      "command": ["/usr/local/bin/turn-agent", "--mode=direct"],
+      "env": [
+        {
+          "name": "TURN_AGENT_WORKSPACE",
+          "value": "/workspace"
+        },
+        {
+          "name": "TURN_AGENT_WORK",
+          "value": "/work"
+        },
+        {
+          "name": "TURN_AGENT_CLI",
+          "value": "claude"
+        },
+        {
+          "name": "FACTORY_ARTIFACTS_URL",
+          "value": "http://factory-artifacts.factory.svc.${CLUSTER_DOMAIN}:8080"
+        },
+        {
+          "name": "ANTHROPIC_BASE_URL",
+          "value": "http://factory-broker.factory.svc.${CLUSTER_DOMAIN}/anthropic"
+        },
+        {
+          "name": "NODE_EXTRA_CA_CERTS",
+          "value": "/etc/substrate/ca/egress-mitm.crt"
+        }
+      ],
+      "volumeMounts": [
+        {
+          "name": "egress-mitm-ca",
+          "mountPath": "/etc/substrate/ca"
+        }
+      ],
+      "wakeupProbe": {
+        "httpGet": {
+          "path": "/healthz",
+          "port": 80
+        },
+        "timeoutSeconds": 30
+      }
+    }
+  ],
+  "volumes": [
+    {
+      "name": "egress-mitm-ca",
+      "systemInfo": {
+        "dataSources": [
+          {
+            "trustBundle": {
+              "names": ["egress-mitm.ate.dev"],
+              "path": "egress-mitm.crt"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "resources": {
+    "limits": {
+      "cpuMillicores": 2000,
+      "memoryBytes": 2147483648
+    }
+  },
+  "snapshotConfig": {
+    "goldenSnapshotConfig": {
+      "mode": "GOLDEN_SNAPSHOT_MODE_DISABLED"
+    }
+  }
+}

@@ -61,12 +61,15 @@ subjects:
   (printf "system:serviceaccount:%s:reviewer-runner" $ns)
   (printf "system:serviceaccount:%s:author-apply" $ns)
   (printf "system:serviceaccount:%s:review-apply" $ns)
+  (printf "system:serviceaccount:%s:t3-ate-bridge" .Values.networkPolicy.t3AteBridge.namespace)
+  (printf "system:serviceaccount:%s:factory-discord-bridge" .Values.networkPolicy.bosunBridge.namespace)
 }}
 {{- $stdInternalSPIFFE := list
   (printf "spiffe://%s/ns/%s/sa/author-runner" $trustDomain $ns)
   (printf "spiffe://%s/ns/%s/sa/reviewer-runner" $trustDomain $ns)
   (printf "spiffe://%s/ns/%s/sa/author-apply" $trustDomain $ns)
   (printf "spiffe://%s/ns/%s/sa/review-apply" $trustDomain $ns)
+  (printf "spiffe://%s/ns/%s/sa/t3-ate-bridge" $trustDomain .Values.networkPolicy.t3AteBridge.namespace)
 }}
 {{- $stdStreamSubjects := list
   (printf "system:serviceaccount:%s:t3-ate-bridge" .Values.networkPolicy.t3AteBridge.namespace)

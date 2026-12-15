@@ -35,3 +35,15 @@ configMapGenerator:
       - storyboard-agent-v2.json=storyboard-agent-v2.json
       - intsec-v2.yaml=intsec-v2.yaml
       - intsec-v2.json=intsec-v2.json
+      - t3-operator.yaml=t3-operator.yaml
+      - t3-operator.json=t3-operator.json
+      - bosun.yaml=bosun.yaml
+      - bosun.json=bosun.json
+      - bosun-operator.yaml=bosun-operator.yaml
+      - bosun-operator.json=bosun-operator.json
+      - homelab.yaml=homelab.yaml
+      - homelab.json=homelab.json
+      - explorer.yaml=explorer.yaml
+      - explorer.json=explorer.json
+      - unsafe.yaml=unsafe.yaml
+      - unsafe.json=unsafe.json
