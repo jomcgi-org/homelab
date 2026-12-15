@@ -350,6 +350,10 @@ func runSystrapAgentPass(
 	}
 	actorTemplate := firstNonEmptyStr(prep.ActorTemplate, state.ActorTemplate)
 	pool := firstNonEmptyStr(prep.Pool, state.Pool)
+	poolNamespace := firstNonEmptyStr(prep.PoolNamespace, state.PoolNamespace)
+	poolName := firstNonEmptyStr(state.PoolName, pool)
+	cliName := firstNonEmptyStr(state.CLI, prep.CLI)
+	modelName := firstNonEmptyStr(state.Model, prep.Model)
 	maxTurns := state.MaxTurns
 	if maxTurns <= 0 {
 		maxTurns = prep.MaxTurns
@@ -387,6 +391,9 @@ func runSystrapAgentPass(
 	if len(modelAllow) == 0 {
 		modelAllow = prep.ModelAllowlist
 	}
+	if len(modelAllow) == 0 && modelName != "" {
+		modelAllow = []string{modelName}
+	}
 
 	var reserved activities.ReserveGrantResult
 	if err := workflow.ExecuteActivity(shortCtx, runnerActs.ReserveGrant, activities.ReserveGrantInput{
@@ -398,14 +405,14 @@ func runSystrapAgentPass(
 		ActorTemplate:  actorTemplate,
 		ActorName:      actorName,
 		Pool:           pool,
-		PoolNamespace:  state.PoolNamespace,
-		PoolName:       state.PoolName,
+		PoolNamespace:  poolNamespace,
+		PoolName:       poolName,
 		Role:           state.PassName,
 		ModelAllowlist: modelAllow,
 		InputKeys:      inputKeys,
 		Assignment: &activities.TurnAssignment{
-			CLI:                state.CLI,
-			Model:              state.Model,
+			CLI:                cliName,
+			Model:              modelName,
 			Resume:             state.PreviousSessionKey != "",
 			MaxLifetimeSeconds: maxTurnSec,
 			TargetFiles:        prep.TargetFiles,
@@ -653,6 +660,14 @@ func runIntsecPass(
 	}
 	shortCtx := workflow.WithActivityOptions(ctx, shortAO)
 
+	poolNamespace := firstNonEmptyStr(state.PoolNamespace, intsec.PoolNamespace)
+	cliName := firstNonEmptyStr(state.CLI, "claude")
+	modelName := firstNonEmptyStr(state.Model, "claude-sonnet-5-5")
+	modelAllow := state.ModelAllowlist
+	if len(modelAllow) == 0 && modelName != "" {
+		modelAllow = []string{modelName}
+	}
+
 	var reserved activities.ReserveGrantResult
 	if err := workflow.ExecuteActivity(shortCtx, intsecRunner.ReserveIntsecGrant, activities.ReserveGrantInput{
 		TurnID:         turnID,
@@ -663,13 +678,13 @@ func runIntsecPass(
 		ActorTemplate:  actorTemplate,
 		ActorName:      actorName,
 		Pool:           pool,
-		PoolNamespace:  intsec.Atespace,
+		PoolNamespace:  poolNamespace,
 		PoolName:       pool,
 		Role:           state.PassName,
-		ModelAllowlist: state.ModelAllowlist,
+		ModelAllowlist: modelAllow,
 		Assignment: &activities.TurnAssignment{
-			CLI:                state.CLI,
-			Model:              state.Model,
+			CLI:                cliName,
+			Model:              modelName,
 			Resume:             state.PreviousSessionKey != "",
 			MaxLifetimeSeconds: maxTurnSec,
 			TargetFiles:        prep.TargetFiles,

@@ -97,9 +97,18 @@ func TestCatalogCompletenessAndPlannerSchedules(t *testing.T) {
 			ApplyTaskQueue: spec.ApplyTaskQueue,
 			Atespace:       spec.Atespace,
 			ActorTemplate:  spec.ActorTemplate,
+			PoolNamespace:  spec.PoolNamespace,
 			Pool:           spec.Pool,
+			CLI:            spec.CLI,
+			Model:          spec.Model,
 			MaxTurnSeconds: spec.MaxTurnSeconds,
 			MaxTurns:       spec.MaxTurns,
+		}
+		if spec.Mode != schedules.PassModeControlPlane {
+			if spec.PoolNamespace == "" || spec.Pool == "" || spec.CLI == "" || spec.Model == "" {
+				t.Errorf("agent/intsec pass %q missing HPA/model metadata: poolNS=%q pool=%q cli=%q model=%q",
+					name, spec.PoolNamespace, spec.Pool, spec.CLI, spec.Model)
+			}
 		}
 		if err := payloadguard.ValidateValues(nil, arg); err != nil {
 			t.Errorf("schedule workflow arg for %q failed payloadguard: %v", name, err)

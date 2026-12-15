@@ -53,7 +53,10 @@ type PrepareAgentPassResult struct {
 	SkipReason     string   `json:"skip_reason,omitempty"`
 	Atespace       string   `json:"atespace,omitempty"`
 	ActorTemplate  string   `json:"actor_template,omitempty"`
+	PoolNamespace  string   `json:"pool_namespace,omitempty"`
 	Pool           string   `json:"pool,omitempty"`
+	CLI            string   `json:"cli,omitempty"`
+	Model          string   `json:"model,omitempty"`
 	MaxTurnSeconds int      `json:"max_turn_seconds,omitempty"`
 	MaxTurns       int      `json:"max_turns,omitempty"`
 	InputDigest    string   `json:"input_digest,omitempty"`
@@ -310,13 +313,21 @@ func (a *PassActivities) PrepareAgentPass(ctx context.Context, in PrepareAgentPa
 	if a.AgentBackend != nil {
 		return a.AgentBackend.Prepare(ctx, spec, in)
 	}
+	var modelAllow []string
+	if spec.Model != "" {
+		modelAllow = []string{spec.Model}
+	}
 	return PrepareAgentPassResult{
 		Action:         "run",
 		Atespace:       spec.Atespace,
 		ActorTemplate:  spec.ActorTemplate,
+		PoolNamespace:  spec.PoolNamespace,
 		Pool:           spec.Pool,
+		CLI:            spec.CLI,
+		Model:          spec.Model,
 		MaxTurnSeconds: spec.MaxTurnSeconds,
 		MaxTurns:       spec.MaxTurns,
+		ModelAllowlist: modelAllow,
 	}, nil
 }
 
@@ -392,16 +403,20 @@ func (a temporalScheduleClientAdapter) GetHandle(ctx context.Context, scheduleID
 // ScheduleWorkflowArg is the compact workflow argument embedded in each
 // Temporal Schedule action (strictly <= 16 KiB, zero raw prompts).
 type ScheduleWorkflowArg struct {
-	PassName       string `json:"pass_name"`
-	Bucket         string `json:"bucket"`
-	Mode           string `json:"mode"`
-	Namespace      string `json:"namespace"`
-	ApplyTaskQueue string `json:"apply_task_queue,omitempty"`
-	Atespace       string `json:"atespace,omitempty"`
-	ActorTemplate  string `json:"actor_template,omitempty"`
-	Pool           string `json:"pool,omitempty"`
-	MaxTurnSeconds int    `json:"max_turn_seconds,omitempty"`
-	MaxTurns       int    `json:"max_turns,omitempty"`
+	PassName       string   `json:"pass_name"`
+	Bucket         string   `json:"bucket"`
+	Mode           string   `json:"mode"`
+	Namespace      string   `json:"namespace"`
+	ApplyTaskQueue string   `json:"apply_task_queue,omitempty"`
+	Atespace       string   `json:"atespace,omitempty"`
+	ActorTemplate  string   `json:"actor_template,omitempty"`
+	PoolNamespace  string   `json:"pool_namespace,omitempty"`
+	Pool           string   `json:"pool,omitempty"`
+	CLI            string   `json:"cli,omitempty"`
+	Model          string   `json:"model,omitempty"`
+	ModelAllowlist []string `json:"model_allowlist,omitempty"`
+	MaxTurnSeconds int      `json:"max_turn_seconds,omitempty"`
+	MaxTurns       int      `json:"max_turns,omitempty"`
 }
 
 // ReconcileSchedulesOptions configures ReconcileSchedules.
@@ -498,6 +513,10 @@ func buildScheduleOptions(spec PassSpec, wfName string, paused bool) client.Sche
 	} else if spec.Interval > 0 {
 		specCfg.Intervals = []client.ScheduleIntervalSpec{{Every: spec.Interval}}
 	}
+	var modelAllow []string
+	if spec.Model != "" {
+		modelAllow = []string{spec.Model}
+	}
 	arg := ScheduleWorkflowArg{
 		PassName:       spec.Name,
 		Bucket:         "scheduled",
@@ -506,7 +525,11 @@ func buildScheduleOptions(spec PassSpec, wfName string, paused bool) client.Sche
 		ApplyTaskQueue: spec.ApplyTaskQueue,
 		Atespace:       spec.Atespace,
 		ActorTemplate:  spec.ActorTemplate,
+		PoolNamespace:  spec.PoolNamespace,
 		Pool:           spec.Pool,
+		CLI:            spec.CLI,
+		Model:          spec.Model,
+		ModelAllowlist: modelAllow,
 		MaxTurnSeconds: spec.MaxTurnSeconds,
 		MaxTurns:       spec.MaxTurns,
 	}

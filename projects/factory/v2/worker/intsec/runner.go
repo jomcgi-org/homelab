@@ -53,7 +53,7 @@ func (a *RunnerActivities) ReserveIntsecGrant(ctx context.Context, in activities
 		return activities.ReserveGrantResult{}, errors.New("intsec-runner: underlying runner activities not configured")
 	}
 	if in.PoolNamespace != "" {
-		if err := GuardAtespace(in.PoolNamespace); err != nil {
+		if err := GuardPoolNamespace(in.PoolNamespace); err != nil {
 			return activities.ReserveGrantResult{}, err
 		}
 	}

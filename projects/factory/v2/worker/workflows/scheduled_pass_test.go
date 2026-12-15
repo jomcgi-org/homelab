@@ -203,7 +203,7 @@ func TestScheduledPassIntsecIsolationAndEndToEnd(t *testing.T) {
 	}, nil).Once()
 
 	env.OnActivity(intsecRunner.ReserveIntsecGrant, mock.Anything, mock.MatchedBy(func(in activities.ReserveGrantInput) bool {
-		return in.Atespace == intsec.Atespace && in.PoolNamespace == intsec.Atespace
+		return in.Atespace == intsec.Atespace && in.PoolNamespace == intsec.PoolNamespace && in.Assignment != nil && in.Assignment.CLI == "claude"
 	})).Return(activities.ReserveGrantResult{GrantID: "g-intsec-1", ActorName: "actor-intsec-1"}, nil).Once()
 
 	env.OnActivity(intsecApply.StageIntsecInputs, mock.Anything, mock.Anything).Return(
