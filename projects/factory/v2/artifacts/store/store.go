@@ -813,3 +813,44 @@ func (s *Store) PendingDemandByPool(ctx context.Context) (map[PoolKey]int64, err
 	}
 	return out, rows.Err()
 }
+
+// ActiveGrantSummary is the compact active/reserved grant record used by
+// SweepOrphanActors to verify live actor ownership without reading Substrate Postgres.
+type ActiveGrantSummary struct {
+	TurnID     string `json:"turn_id"`
+	Atespace   string `json:"atespace"`
+	ActorName  string `json:"actor_name"`
+	ActorUID   string `json:"actor_uid,omitempty"`
+	Generation int64  `json:"generation"`
+	State      string `json:"state"`
+}
+
+// ListActiveGrants returns unexpired, unrevoked reserved/active grants for atespace.
+func (s *Store) ListActiveGrants(ctx context.Context, atespace string) ([]ActiveGrantSummary, error) {
+	atespace = strings.TrimSpace(atespace)
+	if atespace == "" {
+		return nil, fmt.Errorf("%w: atespace is required", ErrInvalidInput)
+	}
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT turn_id, atespace, actor_name, COALESCE(actor_uid, ''), generation, state
+		FROM factory_v2.turn_grant
+		WHERE atespace = $1
+		  AND state IN ('reserved', 'active')
+		  AND revoked_at IS NULL
+		  AND expires_at > now()
+		ORDER BY created_at DESC
+		LIMIT 500`, atespace)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]ActiveGrantSummary, 0)
+	for rows.Next() {
+		var g ActiveGrantSummary
+		if err := rows.Scan(&g.TurnID, &g.Atespace, &g.ActorName, &g.ActorUID, &g.Generation, &g.State); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}

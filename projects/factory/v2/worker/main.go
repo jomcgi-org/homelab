@@ -250,7 +250,7 @@ func main() {
 	}
 
 	w := worker.New(temporalClient, cfg.TaskQueue, workerOpts)
-	if err := registerRoleHandlers(w, cfg, ateClient); err != nil {
+	if err := registerRoleHandlersWithClient(w, cfg, ateClient, temporalClient); err != nil {
 		logger.Error("register worker role handlers failed", "role", string(cfg.Role), "err", err)
 		os.Exit(1)
 	}
@@ -285,6 +285,10 @@ func main() {
 }
 
 func registerRoleHandlers(w worker.Worker, cfg roles.Config, ateClient ateapi.ControlClient) error {
+	return registerRoleHandlersWithClient(w, cfg, ateClient, nil)
+}
+
+func registerRoleHandlersWithClient(w worker.Worker, cfg roles.Config, ateClient ateapi.ControlClient, temporalClient workflowStarter) error {
 	runnerActs := &activities.RunnerActivities{
 		ATEClient:          ateClient,
 		ArtifactsURL:       cfg.ArtifactsURL,
@@ -321,7 +325,7 @@ func registerRoleHandlers(w worker.Worker, cfg roles.Config, ateClient ateapi.Co
 			return err
 		}
 		w.RegisterActivity(authorActs)
-		w.RegisterActivity(buildAuthorApplyPassActivities(cfg))
+		w.RegisterActivity(buildAuthorApplyPassActivities(cfg, temporalClient))
 		w.RegisterActivity(runnerActs.ExecuteScheduledPass)
 	case roles.RoleReviewApply:
 		reviewActs := buildReviewApplyActivities(cfg)
@@ -427,26 +431,105 @@ func buildAuthorApplyActivities(cfg roles.Config) (*author.AuthorApplyActivities
 func buildAuthorRunnerPassActivities(cfg roles.Config, ateClient ateapi.ControlClient) *schedules.PassActivities {
 	atespaces := cfg.OrphanAtespaces
 	if len(atespaces) == 0 {
-		seen := make(map[string]struct{}, len(cfg.CensusTargets))
+		raw := make([]string, 0, len(cfg.CensusTargets))
 		for _, t := range cfg.CensusTargets {
 			if sp := strings.TrimSpace(t.Atespace); sp != "" && sp != intsec.Atespace {
-				if _, ok := seen[sp]; !ok {
-					seen[sp] = struct{}{}
-					atespaces = append(atespaces, sp)
-				}
+				raw = append(raw, sp)
 			}
+		}
+		atespaces = filterAuthorRunnerSweepAtespaces(raw)
+	}
+	var grants schedules.ActiveGrantLister
+	if strings.TrimSpace(cfg.ArtifactsURL) != "" {
+		grants = &httpActiveGrantLister{
+			BaseURL:   cfg.ArtifactsURL,
+			TokenFile: cfg.ArtifactsTokenFile,
 		}
 	}
 	return &schedules.PassActivities{
 		OrphanSweeper: &schedules.OrphanSweeper{
 			ATEClient: ateClient,
+			Grants:    grants,
 		},
 		DefaultAtespaces: atespaces,
 	}
 }
 
-func buildAuthorApplyPassActivities(_ roles.Config) *schedules.PassActivities {
-	return &schedules.PassActivities{}
+func buildAuthorApplyPassActivities(cfg roles.Config, temporalClient workflowStarter) *schedules.PassActivities {
+	var tokenSrc author.TokenSource
+	if brokerBase := strings.TrimRight(strings.TrimSpace(cfg.BrokerURL), "/"); brokerBase != "" {
+		tokenSrc = &review.BrokerTokenSource{
+			BaseURL:    brokerBase,
+			TokenPath:  "/github/connector-token",
+			BearerFile: cfg.BrokerTokenFile,
+		}
+	}
+	ghREST := &liveGitHubREST{
+		BaseURL: cfg.GitHubAPIBaseURL,
+		Tokens:  tokenSrc,
+	}
+	var trackerREST *liveItsaplanREST
+	var keyedTracker *author.ItsaplanClient
+	if strings.TrimSpace(cfg.ItsaplanURL) != "" {
+		trackerREST = &liveItsaplanREST{
+			BaseURL:    cfg.ItsaplanURL,
+			APIKeyFile: cfg.ItsaplanKeyFile,
+		}
+		keyedTracker = &author.ItsaplanClient{
+			BaseURL:    cfg.ItsaplanURL,
+			APIKeyFile: cfg.ItsaplanKeyFile,
+		}
+	}
+	var artifactsStore *review.HTTPArtifactsStore
+	if strings.TrimSpace(cfg.ArtifactsURL) != "" {
+		artifactsStore = &review.HTTPArtifactsStore{
+			BaseURL:   cfg.ArtifactsURL,
+			TokenFile: cfg.ArtifactsTokenFile,
+		}
+	}
+	det := liveDeterministicPassRunner{}
+	return &schedules.PassActivities{
+		GitHubReconciler: &liveGitHubReconciler{
+			GitHub:   ghREST,
+			Temporal: temporalClient,
+			Owner:    defaultRepoOwner,
+			Repo:     defaultRepoName,
+		},
+		ItsaplanReconciler: &liveItsaplanReconciler{
+			Tracker:    trackerREST,
+			GitHub:     ghREST,
+			Temporal:   temporalClient,
+			Project:    defaultHomeProject,
+			Repo:       defaultRepoFull,
+			BaseBranch: defaultBaseBranch,
+			MaxPerTick: 1,
+		},
+		SessionMerges: &schedules.SessionMergeScanner{
+			Store:      newMemSessionMergeStore(),
+			GitHub:     &liveSessionMergeGitHub{GitHub: ghREST},
+			Tracker:    &liveSessionMergeTracker{Tracker: trackerREST, Keyed: keyedTracker},
+			Binding:    "homelab",
+			Repo:       defaultRepoFull,
+			BaseBranch: defaultBaseBranch,
+		},
+		EscapedDefects: &schedules.EscapeDefectScanner{
+			Store:    noopEscapeStore{},
+			GitHub:   noopEscapeGitHub{},
+			MaxPages: 2,
+		},
+		FixVerdicts: &schedules.FixVerdictRunner{
+			Store:    noopFixVerdictStore{},
+			Releases: noopFixReleases{},
+			GitHub:   noopFixGitHub{},
+			Tracker:  noopFixTracker{},
+			Project:  defaultHomeProject,
+			Repo:     defaultRepoFull,
+			ChartDir: "projects/factory/chart",
+		},
+		TLAChecker:    det,
+		SemgrepSyncer: det,
+		AgentBackend:  &liveAgentPassBackend{Artifacts: artifactsStore},
+	}
 }
 
 func buildIntsecRunnerActivities(cfg roles.Config, runnerActs *activities.RunnerActivities, ateClient ateapi.ControlClient) (*intsec.RunnerActivities, error) {
@@ -470,11 +553,19 @@ func buildIntsecRunnerActivities(cfg roles.Config, runnerActs *activities.Runner
 			return nil, err
 		}
 	}
+	var grants schedules.ActiveGrantLister
+	if strings.TrimSpace(cfg.ArtifactsURL) != "" {
+		grants = &httpActiveGrantLister{
+			BaseURL:   cfg.ArtifactsURL,
+			TokenFile: cfg.ArtifactsTokenFile,
+		}
+	}
 	return &intsec.RunnerActivities{
 		Domain: domain,
 		Runner: runnerActs,
 		OrphanSweeper: &schedules.OrphanSweeper{
 			ATEClient: ateClient,
+			Grants:    grants,
 		},
 	}, nil
 }
@@ -507,9 +598,40 @@ func buildIntsecApplyActivities(cfg roles.Config) (*intsec.ApplyActivities, erro
 			TokenFile: cfg.ArtifactsTokenFile,
 		}
 	}
+	var intsecStore intsec.IntsecTracker
+	var homeFixes intsec.HomeFixTracker
+	if strings.TrimSpace(cfg.ItsaplanURL) != "" {
+		if strings.TrimSpace(cfg.IntsecItsaplanKeyFile) != "" {
+			intsecStore = &liveIntsecTracker{
+				REST: &liveItsaplanREST{
+					BaseURL:    cfg.ItsaplanURL,
+					APIKeyFile: cfg.IntsecItsaplanKeyFile,
+				},
+				Keyed: &author.ItsaplanClient{
+					BaseURL:    cfg.ItsaplanURL,
+					APIKeyFile: cfg.IntsecItsaplanKeyFile,
+				},
+			}
+		}
+		if strings.TrimSpace(cfg.HomeFixItsaplanKeyFile) != "" {
+			homeFixes = &liveHomeFixTracker{
+				REST: &liveItsaplanREST{
+					BaseURL:    cfg.ItsaplanURL,
+					APIKeyFile: cfg.HomeFixItsaplanKeyFile,
+				},
+				Keyed: &author.ItsaplanClient{
+					BaseURL:    cfg.ItsaplanURL,
+					APIKeyFile: cfg.HomeFixItsaplanKeyFile,
+				},
+			}
+		}
+	}
 	return &intsec.ApplyActivities{
 		Domain:       domain,
 		Artifacts:    artifactsStore,
+		IntsecStore:  intsecStore,
+		HomeFixes:    homeFixes,
+		AuditStore:   liveAuditFindingRecorder{},
 		SyncLabel:    cfg.IntsecSyncLabel,
 		DismissLabel: cfg.IntsecDismissLabel,
 		Assignee:     cfg.IntsecAssignee,

@@ -157,6 +157,7 @@ func New(cfg Config) (*Server, error) {
 	s.mux.Handle("PUT /internal/v1/grants/{turn_id}/inputs/{name...}", internal(s.handleInternalPutInput))
 	s.mux.Handle("POST /internal/v1/grants/{turn_id}/activate", internal(s.handleActivateGrant))
 	s.mux.Handle("POST /internal/v1/grants/{turn_id}/revoke", internal(s.handleRevokeGrant))
+	s.mux.Handle("GET /internal/v1/grants", internal(s.handleListActiveGrants))
 	s.mux.Handle("GET /internal/v1/grants/{turn_id}", internal(s.handleGetGrant))
 	s.mux.Handle("GET /internal/v1/turns/{turn_id}/blobs/{name...}", internal(s.handleInternalGetBlob))
 	s.mux.Handle("GET /v1/turns/{turn_id}/stream", streamAuth(s.handleTurnStream))
@@ -525,6 +526,25 @@ type grantStatusResponse struct {
 	ManifestKey    string        `json:"manifest_key,omitempty"`
 	ManifestSHA256 string        `json:"manifest_sha256,omitempty"`
 	Outcome        string        `json:"outcome,omitempty"`
+}
+
+func (s *Server) handleListActiveGrants(w http.ResponseWriter, r *http.Request) {
+	atespace := strings.TrimSpace(r.URL.Query().Get("atespace"))
+	if atespace == "" {
+		writeJSONError(w, http.StatusBadRequest, "atespace_required")
+		return
+	}
+	if !s.atespaceAllowed(atespace) {
+		writeJSONError(w, http.StatusForbidden, "atespace_forbidden")
+		return
+	}
+	grants, err := s.store.ListActiveGrants(r.Context(), atespace)
+	if err != nil {
+		s.logger.Error("list active grants failed", "atespace", atespace, "err", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"grants": grants})
 }
 
 func (s *Server) handleGetGrant(w http.ResponseWriter, r *http.Request) {
