@@ -41,7 +41,7 @@ func (r *Reader) Rollout(ctx context.Context, a RolloutArgs) (RolloutResult, err
 	}
 	spec, status := mapAt(app, "spec"), mapAt(app, "status")
 	destination := asString(mapAt(spec, "destination")["namespace"])
-	if r.restricted && !(a.App == "software-factory" && destination == "kagent") {
+	if r.restricted && !(a.App == "software-factory" && (destination == "factory" || destination == "kagent")) {
 		if err := r.Namespaces.Check(destination); err != nil {
 			return RolloutResult{}, ErrNotFound
 		}

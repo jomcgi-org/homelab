@@ -99,11 +99,20 @@ func TestKindsNeverIncludeSecrets(t *testing.T) {
 		}
 	}
 	for name, k := range Kinds {
+		if k.Group == "api.kagent.dev" {
+			t.Errorf("kind %s still reads retired api.kagent.dev", name)
+		}
 		for _, bad := range []string{"secrets", "configmaps", "serviceaccounts", "tokenreviews"} {
 			if k.Resource == bad || name == bad {
 				t.Errorf("kind %s reads %s", name, bad)
 			}
 		}
+	}
+	if wp, ok := Kinds["workerpools"]; !ok || wp.Group != "ate.dev" || wp.Version != "v1" || wp.Resource != "workerpools" {
+		t.Errorf("workerpools kind = %+v, want ate.dev/v1 workerpools", wp)
+	}
+	if _, ok := Kinds["agents"]; ok {
+		t.Error("retired kagent kind 'agents' is still allowlisted")
 	}
 }
 
@@ -611,6 +620,14 @@ func TestRepositoryLogSummary(t *testing.T) {
 	out, err = r.Logs(context.Background(), args)
 	if err != nil || !slices.Equal(out.Pods[0].Lines, []string{"writer acquired", "migrations failed; retrying"}) {
 		t.Fatalf("connector messages: %v %v", out, err)
+	}
+	rV2, _ := newReader(t, map[string]string{"/api/v1/namespaces/factory/pods/w/log": `2026-12-14T00:00:00Z {"msg":"worker started","secret":"private"}
+2026-12-14T00:00:01Z {"msg":"turn committed","turn_id":"t1"}
+2026-12-14T00:00:02Z {"msg":"unrecognized private error"}`})
+	rV2.restricted = true
+	out, err = rV2.Logs(context.Background(), LogsArgs{Namespace: "factory", Pod: "w", Container: "worker"})
+	if err != nil || !slices.Equal(out.Pods[0].Lines, []string{"worker started", "turn committed"}) {
+		t.Fatalf("v2 worker messages: %v %v", out, err)
 	}
 	args.Grep = "private"
 	if _, err := r.Logs(context.Background(), args); err == nil {

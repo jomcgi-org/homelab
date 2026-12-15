@@ -312,7 +312,7 @@ func (r *Reader) Logs(ctx context.Context, a LogsArgs) (LogsResult, error) {
 	grep := strings.ToLower(a.Grep)
 	out := LogsResult{Note: logsNote}
 	if r.restricted {
-		out.Note = "Line counts in the requested window, with recognized connector messages."
+		out.Note = "Line counts in the requested window, with recognized factory operational messages."
 	}
 	budget := r.maxResponse() / len(pods)
 	for _, pod := range pods {
@@ -349,8 +349,13 @@ func (r *Reader) Logs(ctx context.Context, a LogsArgs) (LogsResult, error) {
 				count++
 			}
 			pl.LineCount = &count
-			if a.Namespace == "factory" && a.Container == "connector" {
-				pl.Lines = connectorMessages(raw, tail, budget)
+			if a.Namespace == "factory" {
+				switch a.Container {
+				case "connector":
+					pl.Lines = connectorMessages(raw, tail, budget)
+				case "worker", "artifacts", "temporal-server":
+					pl.Lines = v2OperationalMessages(raw, tail, budget)
+				}
 			}
 			out.Pods = append(out.Pods, pl)
 			continue
@@ -416,6 +421,30 @@ func connectorMessages(raw []byte, tail, budget int) []string {
 		}
 		switch event.Msg {
 		case "writer acquired", "migrations failed; retrying", "waiting for itsaplan API keys", "tick", "connector stopped":
+			if len(lines) >= tail || budget < len(event.Msg)+4 {
+				return lines
+			}
+			lines = append(lines, event.Msg)
+			budget -= len(event.Msg) + 4
+		}
+	}
+	return lines
+}
+
+// v2OperationalMessages projects timestamped JSON logs onto fixed messages
+// emitted by Factory v2 worker, artifacts, and temporal-server containers.
+func v2OperationalMessages(raw []byte, tail, budget int) []string {
+	lines := []string{}
+	for line := range bytes.Lines(raw) {
+		_, body, ok := bytes.Cut(line, []byte(" "))
+		var event struct {
+			Msg string `json:"msg"`
+		}
+		if !ok || json.Unmarshal(body, &event) != nil {
+			continue
+		}
+		switch event.Msg {
+		case "worker started", "worker stopped", "artifacts server listening", "temporal server started", "grant reserved", "turn committed", "review admitted", "shadow diff recorded":
 			if len(lines) >= tail || budget < len(event.Msg)+4 {
 				return lines
 			}

@@ -308,7 +308,6 @@ def test_session_permissions():
             assert set(extensions["apiGroups"]) == {
                 "acme.cert-manager.io",
                 "admissionregistration.k8s.io",
-                "api.kagent.dev",
                 "apiextensions.k8s.io",
                 "apiregistration.k8s.io",
                 "apps",

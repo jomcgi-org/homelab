@@ -59,13 +59,27 @@ def invoke(url, facts, attempt):
         raw = response.read(131073)
     if len(raw) > 131072:
         raise ValueError("oversized response")
-    return json.loads(answer_text(json.loads(raw)["result"]))
+    payload = json.loads(raw)
+    if isinstance(payload, dict) and {"headline", "narrative", "chapters"} <= set(
+        payload
+    ):
+        return payload
+    result = payload["result"]
+    if isinstance(result, dict) and {"headline", "narrative", "chapters"} <= set(
+        result
+    ):
+        return result
+    return json.loads(answer_text(result))
 
 
 def answer_text(result):
     def text(message):
         return "".join(part.get("text", "") for part in message.get("parts", []))
 
+    if isinstance(result, str):
+        return result
+    if isinstance(result.get("text"), str):
+        return result["text"]
     if "message" in result:
         return text(result["message"])
     task = result["task"]

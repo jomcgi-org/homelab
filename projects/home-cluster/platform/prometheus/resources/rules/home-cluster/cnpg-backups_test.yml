@@ -6,10 +6,13 @@ evaluation_interval: 1m
 
 tests:
   # invariant: PLAT-19
-  - name: kagent-pg backup age exceeds 3 days for one hour
+  - name: temporal-db backup age exceeds 5 days for one hour
     start_timestamp: 2026-11-20T00:00:00Z
     interval: 1m
     input_series:
+      - series: 'barman_cloud_cloudnative_pg_io_first_recoverability_point{job="cnpg",namespace="temporal-db",cluster="temporal-db"}'
+        values: "1794700860x62"
+      # Retired kagent-pg cluster no longer alerts.
       - series: 'cnpg_collector_first_recoverability_point{job="cnpg",namespace="db",cluster="kagent-pg"}'
         values: "1794873660x62"
     alert_rule_test:
@@ -23,15 +26,15 @@ tests:
         alertname: CNPGBackupRetentionExceeded
         exp_alerts:
           - exp_labels:
-              cluster: kagent-pg
-              namespace: db
+              cluster: temporal-db
+              namespace: temporal-db
               severity: warning
             exp_annotations:
               action: "Check the latest scheduled backup and its retention cleanup logs."
-              graph: '(time() - namespace_cluster:cnpg_first_recoverability_point{namespace="db",cluster="kagent-pg"}) / 86400'
-              threshold: "3"
+              graph: '(time() - namespace_cluster:cnpg_first_recoverability_point{namespace="temporal-db",cluster="temporal-db"}) / 86400'
+              threshold: "5"
               runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupRetentionExceeded"
-              summary: "kagent-pg first recoverability point is 3.04 days old (threshold 3 days)"
+              summary: "temporal-db first recoverability point is 5.04 days old (threshold 5 days)"
 
   - name: factory-db backup age exceeds 5 days for one hour
     start_timestamp: 2026-11-20T00:00:00Z
@@ -238,7 +241,40 @@ tests:
             exp_annotations:
               summary: 'The primary of a configured two-instance cluster has no streaming replica for 30 minutes on factory-db'
               action: 'Check the replica pod and its replication connection to the primary.'
-              graph: 'max by (namespace, cluster) (cnpg_pg_wal_senders_streaming{job="cnpg",namespace="db",cluster="factory-db",cluster=~"authentik-pg|factory-db|kagent-pg"} and on (namespace, cluster, pod) (cnpg_pg_replication_in_recovery{job="cnpg",namespace="db",cluster="factory-db"} == 0))'
+              graph: 'max by (namespace, cluster) (cnpg_pg_wal_senders_streaming{job="cnpg",namespace="db",cluster="factory-db",cluster=~"authentik-pg|factory-db|temporal-db"} and on (namespace, cluster, pod) (cnpg_pg_replication_in_recovery{job="cnpg",namespace="db",cluster="factory-db"} == 0))'
+              threshold: '0'
+              runbook: "https://factory-runbooks.jomcgi.dev/CNPGReplicaMissing"
+      - eval_time: 31m
+        alertname: CNPGReplicaMissing
+        exp_alerts: []
+
+  - name: CNPGReplicaMissing covers temporal-db and ignores retired kagent-pg
+    start_timestamp: 2026-11-20T00:00:00Z
+    interval: 1m
+    input_series:
+      - series: 'cnpg_pg_wal_senders_streaming{job="cnpg",namespace="temporal-db",cluster="temporal-db",pod="temporal-db-1"}'
+        values: "0x30 1"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="temporal-db",cluster="temporal-db",pod="temporal-db-1"}'
+        values: "0x31"
+      - series: 'cnpg_pg_wal_senders_streaming{job="cnpg",namespace="kagent-pg",cluster="kagent-pg",pod="kagent-pg-1"}'
+        values: "0x31"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="kagent-pg",cluster="kagent-pg",pod="kagent-pg-1"}'
+        values: "0x31"
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: CNPGReplicaMissing
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: CNPGReplicaMissing
+        exp_alerts:
+          - exp_labels:
+              namespace: temporal-db
+              cluster: temporal-db
+              severity: warning
+            exp_annotations:
+              summary: 'The primary of a configured two-instance cluster has no streaming replica for 30 minutes on temporal-db'
+              action: 'Check the replica pod and its replication connection to the primary.'
+              graph: 'max by (namespace, cluster) (cnpg_pg_wal_senders_streaming{job="cnpg",namespace="temporal-db",cluster="temporal-db",cluster=~"authentik-pg|factory-db|temporal-db"} and on (namespace, cluster, pod) (cnpg_pg_replication_in_recovery{job="cnpg",namespace="temporal-db",cluster="temporal-db"} == 0))'
               threshold: '0'
               runbook: "https://factory-runbooks.jomcgi.dev/CNPGReplicaMissing"
       - eval_time: 31m

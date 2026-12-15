@@ -121,9 +121,9 @@ type TriageResult struct {
 // Triage returns the triage planner's compact index in rank order (unranked
 // rows last) and the window's triage runs and actions, newest first
 // (HOME-386), with Joe's latest decision per issue, the overrides of his
-// decisions and their 7-day agreement score. It reads factory_connector with
-// a login that may only SELECT triage_index, triage_action, joe_decision and
-// the triage_run and triage_override views.
+// decisions and their 7-day agreement score. It reads factory_v2 triage views
+// (or factory_v2.turn_grant / turn_commit when only core v2 tables are
+// present), falling back to legacy public triage relations during migration.
 func (r *Reader) Triage(ctx context.Context, a TriageArgs, now time.Time) (TriageResult, error) {
 	if r.DB == nil {
 		return TriageResult{}, &ParamError{"tool", "triage is not configured on this server"}
@@ -157,12 +157,23 @@ func (r *Reader) Triage(ctx context.Context, a TriageArgs, now time.Time) (Triag
 	}
 	db := r.DB
 	out := TriageResult{Index: []TriageIndexRow{}, Runs: []TriageRun{}, Actions: []TriageAction{}, Overrides: []TriageOverride{}}
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM triage_index`).Scan(&out.Open); err != nil {
+	from := now.Add(-since)
+
+	schema, err := triageSchema(ctx, db)
+	if err != nil {
+		return TriageResult{}, err
+	}
+	if schema == "factory_v2_turns" {
+		return triageFromV2Turns(ctx, db, from, out)
+	}
+	tbl := func(name string) string { return schema + "." + name }
+
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM `+tbl("triage_index")).Scan(&out.Open); err != nil {
 		return TriageResult{}, err
 	}
 	rows, err := db.QueryContext(ctx, `SELECT i.rank,i.issue_key,i.title,coalesce(i.priority,''),i.status,coalesce(i.size,''),i.blocked_by,coalesce(i.summary,''),
  j.id,coalesce(j.field,''),coalesce(CASE j.field WHEN 'note' THEN j.joe_words ELSE j.new_value END,''),coalesce(j.joe_words,''),j.applied_at
- FROM triage_index i LEFT JOIN LATERAL (SELECT d.id,d.field,d.new_value,d.joe_words,d.applied_at FROM joe_decision d
+ FROM `+tbl("triage_index")+` i LEFT JOIN LATERAL (SELECT d.id,d.field,d.new_value,d.joe_words,d.applied_at FROM `+tbl("joe_decision")+` d
  WHERE d.issue_key=i.issue_key AND d.state='done' ORDER BY d.id DESC LIMIT 1) j ON true
  ORDER BY i.rank NULLS LAST,i.issue_id LIMIT $1`, limit)
 	if err != nil {
@@ -196,10 +207,9 @@ func (r *Reader) Triage(ctx context.Context, a TriageArgs, now time.Time) (Triag
 		return TriageResult{}, err
 	}
 
-	from := now.Add(-since)
 	// Each overridden Joe decision counts once, with its latest outcome.
 	if err := db.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE outcome='reverted'),count(*) FILTER (WHERE outcome='confirmed')
- FROM (SELECT DISTINCT ON (decision_id) outcome FROM triage_override WHERE applied_at >= $1 ORDER BY decision_id,id DESC) o`,
+ FROM (SELECT DISTINCT ON (decision_id) outcome FROM `+tbl("triage_override")+` WHERE applied_at >= $1 ORDER BY decision_id,id DESC) o`,
 		now.Add(-7*24*time.Hour)).Scan(&out.Agreement.Overrides, &out.Agreement.Reverted, &out.Agreement.Confirmed); err != nil {
 		return TriageResult{}, err
 	}
@@ -208,7 +218,7 @@ func (r *Reader) Triage(ctx context.Context, a TriageArgs, now time.Time) (Triag
 		a.KeptPct, a.RevertedPct = a.Kept*100/a.Overrides, a.Reverted*100/a.Overrides
 	}
 	rows, err = db.QueryContext(ctx, `SELECT id,issue_key,field,decision_id,joe_value,coalesce(triage_value,''),reason,outcome,applied_at
- FROM triage_override WHERE applied_at >= $1 ORDER BY id DESC LIMIT 20`, from)
+ FROM `+tbl("triage_override")+` WHERE applied_at >= $1 ORDER BY id DESC LIMIT 20`, from)
 	if err != nil {
 		return TriageResult{}, err
 	}
@@ -226,8 +236,8 @@ func (r *Reader) Triage(ctx context.Context, a TriageArgs, now time.Time) (Triag
 	}
 	// Runs that took a triage snapshot, with their audited actions counted.
 	rows, err = db.QueryContext(ctx, `SELECT r.run_id,r.schedule,r.started_at,r.finished_at,coalesce(r.report_status,''),coalesce(r.failure,''),r.dropped,
- coalesce((SELECT json_object_agg(k,n) FROM (SELECT a.op||':'||a.result AS k,count(*) AS n FROM triage_action a WHERE a.run_id=r.run_id GROUP BY 1) c),'{}')
- FROM triage_run r WHERE r.started_at >= $1 ORDER BY r.started_at DESC LIMIT 100`, from)
+ coalesce((SELECT json_object_agg(k,n) FROM (SELECT a.op||':'||a.result AS k,count(*) AS n FROM `+tbl("triage_action")+` a WHERE a.run_id=r.run_id GROUP BY 1) c),'{}')
+ FROM `+tbl("triage_run")+` r WHERE r.started_at >= $1 ORDER BY r.started_at DESC LIMIT 100`, from)
 	if err != nil {
 		return TriageResult{}, err
 	}
@@ -257,7 +267,7 @@ func (r *Reader) Triage(ctx context.Context, a TriageArgs, now time.Time) (Triag
 	}
 
 	rows, err = db.QueryContext(ctx, `SELECT a.id,a.run_id,a.op,a.target,a.args,a.reason,a.state_before,a.result,a.attempts,a.applied_at
- FROM triage_action a JOIN triage_run r ON r.run_id=a.run_id
+ FROM `+tbl("triage_action")+` a JOIN `+tbl("triage_run")+` r ON r.run_id=a.run_id
  WHERE r.started_at >= $1 AND ($2='' OR a.result=$2) AND ($3='' OR a.op=$3)
  ORDER BY a.id DESC LIMIT $4`, from, a.Result, a.Op, actions)
 	if err != nil {
@@ -276,6 +286,51 @@ func (r *Reader) Triage(ctx context.Context, a TriageArgs, now time.Time) (Triag
 			x.AppliedAt = &applied.Time
 		}
 		out.Actions = append(out.Actions, x)
+	}
+	return out, rows.Err()
+}
+
+func triageSchema(ctx context.Context, db *sql.DB) (string, error) {
+	var schema string
+	err := db.QueryRowContext(ctx, `SELECT CASE
+		WHEN to_regclass('factory_v2.triage_index') IS NOT NULL THEN 'factory_v2'
+		WHEN to_regclass('public.triage_index') IS NOT NULL THEN 'public'
+		WHEN to_regclass('factory_v2.turn_grant') IS NOT NULL THEN 'factory_v2_turns'
+		ELSE 'public'
+	END`).Scan(&schema)
+	return schema, err
+}
+
+// triageFromV2Turns projects recent Temporal ScheduledPassWorkflow triage runs
+// from factory_v2.turn_grant and factory_v2.turn_commit, excluding factory-intsec
+// turns (HOME-392-1).
+func triageFromV2Turns(ctx context.Context, db *sql.DB, from time.Time, out TriageResult) (TriageResult, error) {
+	rows, err := db.QueryContext(ctx, `SELECT g.turn_id, g.role, g.created_at,
+		coalesce(c.committed_at, g.revoked_at),
+		CASE WHEN c.turn_id IS NOT NULL THEN 'committed' ELSE g.state END,
+		CASE WHEN g.state IN ('revoked', 'expired') AND c.turn_id IS NULL THEN g.state ELSE '' END
+	FROM factory_v2.turn_grant g
+	LEFT JOIN factory_v2.turn_commit c ON c.turn_id = g.turn_id
+	WHERE g.atespace <> 'factory-intsec'
+	  AND (g.role = 'triage' OR g.workflow_id LIKE 'pass/triage/%')
+	  AND g.created_at >= $1
+	ORDER BY g.created_at DESC
+	LIMIT 100`, from)
+	if err != nil {
+		return TriageResult{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var x TriageRun
+		var finished sql.NullTime
+		if err := rows.Scan(&x.RunID, &x.Schedule, &x.StartedAt, &finished, &x.ReportStatus, &x.Failure); err != nil {
+			return TriageResult{}, err
+		}
+		if finished.Valid {
+			x.FinishedAt = &finished.Time
+		}
+		x.Actions = map[string]int{}
+		out.Runs = append(out.Runs, x)
 	}
 	return out, rows.Err()
 }

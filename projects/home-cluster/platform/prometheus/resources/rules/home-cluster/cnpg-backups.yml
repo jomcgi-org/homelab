@@ -26,18 +26,16 @@ groups:
           max by (namespace, cluster) (cnpg_collector_last_failed_backup_timestamp{job="cnpg"})
       - alert: CNPGBackupRetentionExceeded
         expr: |
-          ((time() - namespace_cluster:cnpg_first_recoverability_point{cluster="kagent-pg"}) / 86400 > 3)
-          or
-          ((time() - namespace_cluster:cnpg_first_recoverability_point{cluster=~"factory-db|authentik-pg|grimoire"}) / 86400 > 5)
+          (time() - namespace_cluster:cnpg_first_recoverability_point{cluster=~"factory-db|temporal-db|authentik-pg|grimoire"}) / 86400 > 5
         for: 1h
         labels:
           severity: warning
         annotations:
           action: "Check the latest scheduled backup and its retention cleanup logs."
           graph: '(time() - namespace_cluster:cnpg_first_recoverability_point{namespace={{ printf "%q" $labels.namespace }},cluster={{ printf "%q" $labels.cluster }}}) / 86400'
-          threshold: '{{ if eq $labels.cluster "kagent-pg" }}3{{ else }}5{{ end }}'
+          threshold: '5'
           runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupRetentionExceeded"
-          summary: '{{ $labels.cluster }} first recoverability point is {{ printf "%.2f" $value }} days old (threshold {{ if eq $labels.cluster "kagent-pg" }}3{{ else }}5{{ end }} days)'
+          summary: '{{ $labels.cluster }} first recoverability point is {{ printf "%.2f" $value }} days old (threshold 5 days)'
       - alert: CNPGBackupFailed
         expr: |
           namespace_cluster:cnpg_last_failed_backup_timestamp - namespace_cluster:cnpg_last_available_backup_timestamp > 0
@@ -84,13 +82,13 @@ groups:
           runbook: "https://factory-runbooks.jomcgi.dev/CNPGWALArchiveStuck"
       - alert: CNPGReplicaMissing
         expr: |
-          max by (namespace, cluster) (cnpg_pg_wal_senders_streaming{job="cnpg",cluster=~"authentik-pg|factory-db|kagent-pg"} and on (namespace, cluster, pod) (cnpg_pg_replication_in_recovery{job="cnpg"} == 0)) == 0
+          max by (namespace, cluster) (cnpg_pg_wal_senders_streaming{job="cnpg",cluster=~"authentik-pg|factory-db|temporal-db"} and on (namespace, cluster, pod) (cnpg_pg_replication_in_recovery{job="cnpg"} == 0)) == 0
         for: 30m
         labels:
           severity: warning
         annotations:
           summary: 'The primary of a configured two-instance cluster has no streaming replica for 30 minutes on {{ $labels.cluster }}'
           action: 'Check the replica pod and its replication connection to the primary.'
-          graph: 'max by (namespace, cluster) (cnpg_pg_wal_senders_streaming{job="cnpg",namespace={{ printf "%q" $labels.namespace }},cluster={{ printf "%q" $labels.cluster }},cluster=~"authentik-pg|factory-db|kagent-pg"} and on (namespace, cluster, pod) (cnpg_pg_replication_in_recovery{job="cnpg",namespace={{ printf "%q" $labels.namespace }},cluster={{ printf "%q" $labels.cluster }}} == 0))'
+          graph: 'max by (namespace, cluster) (cnpg_pg_wal_senders_streaming{job="cnpg",namespace={{ printf "%q" $labels.namespace }},cluster={{ printf "%q" $labels.cluster }},cluster=~"authentik-pg|factory-db|temporal-db"} and on (namespace, cluster, pod) (cnpg_pg_replication_in_recovery{job="cnpg",namespace={{ printf "%q" $labels.namespace }},cluster={{ printf "%q" $labels.cluster }}} == 0))'
           threshold: '0'
           runbook: "https://factory-runbooks.jomcgi.dev/CNPGReplicaMissing"

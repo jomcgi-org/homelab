@@ -62,7 +62,6 @@ py_test(
     srcs = [
         "publisher.py",
         "publisher_test.py",
-        "session_history.py",
     ],
     data = [
         "//projects/factory-storyboard/publishrule:cases.json",
