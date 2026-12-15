@@ -1,8 +1,12 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,12 +16,16 @@ import (
 
 func TestRunRejectsInvalidConfiguration(t *testing.T) {
 	required := []string{
-		"DISCORD_POLICY_FILE", "DISCORD_TOKEN_FILE", "HINDSIGHT_URL", "HINDSIGHT_KEY_FILE",
-		"KAGENT_URL", "KAGENT_GRPC", "KAGENT_TOKEN_FILE", "KAGENT_AGENT", "HEALTH_ADDR",
+		"DISCORD_POLICY_FILE", "DISCORD_TOKEN_FILE",
+		"HINDSIGHT_URL", "HINDSIGHT_KEY_FILE",
+		"ARTIFACTS_URL", "ARTIFACTS_TOKEN_FILE",
+		"ATE_ENDPOINT", "ATE_SERVER_NAME", "ATE_CA_FILE", "ATE_TOKEN_FILE",
+		"HEALTH_ADDR",
 	}
 	for _, key := range required {
 		t.Setenv(key, "placeholder")
 	}
+	t.Setenv("ARTIFACTS_URL", "http://factory-artifacts.factory.svc:8080")
 	path := filepath.Join(t.TempDir(), "policy.json")
 	t.Setenv("DISCORD_POLICY_FILE", path)
 	for _, key := range required {
@@ -49,13 +57,156 @@ func TestRunRejectsInvalidConfiguration(t *testing.T) {
 	if err := os.WriteFile(path, []byte(policy), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, agent := range []string{"agent", "/agent", "namespace/"} {
-		t.Run("agent_"+agent, func(t *testing.T) {
-			t.Setenv("KAGENT_AGENT", agent)
-			if err := run(slog.Default()); err == nil || !strings.Contains(err.Error(), "is not namespace/name") {
-				t.Fatalf("agent %q: got %v", agent, err)
+	t.Run("invalid_artifacts_url", func(t *testing.T) {
+		t.Setenv("ARTIFACTS_URL", "not-a-url")
+		if err := run(slog.Default()); err == nil || !strings.Contains(err.Error(), "invalid artifacts base url") {
+			t.Fatalf("invalid ARTIFACTS_URL: got %v", err)
+		}
+	})
+}
+
+// TestRunStartsWithBosunBridgeEnvAndServesHealthzReadyz verifies that
+// discord-bridge starts cleanly with ONLY the env vars injected by
+// projects/bosun/chart/templates/bridge.yaml (zero KAGENT_* vars and no
+// FACTORY_NOTIFY_PASSWORD_FILE when bridge.notify.enabled is false), and
+// serves 200 OK on both /healthz and /readyz.
+func TestRunStartsWithBosunBridgeEnvAndServesHealthzReadyz(t *testing.T) {
+	dir := t.TempDir()
+	policyPath := filepath.Join(dir, "policy.json")
+	tokenPath := filepath.Join(dir, "discord-token")
+	hindsightKeyPath := filepath.Join(dir, "hindsight-key")
+	artifactsTokenPath := filepath.Join(dir, "artifacts-token")
+	ateTokenPath := filepath.Join(dir, "ate-token")
+	operatorUserPath := filepath.Join(dir, "operator-user-id")
+
+	const bosunPolicy = `{
+		"directAte": {
+			"artifactsUrl": "http://factory-artifacts.factory.svc:8080",
+			"streamPathTemplate": "/v1/turns/{turn_id}/stream",
+			"pools": {
+				"agent": {"atespace": "factory-discord-agent", "pool": "bosun", "class": "interactive", "hermesCheckpoint": false},
+				"operator": {"atespace": "factory-discord-operator", "pool": "bosun-operator", "class": "interactive", "hermesCheckpoint": false},
+				"homelab": {"atespace": "discord-1501965852042330302", "pool": "homelab", "class": "interactive", "hermesCheckpoint": true},
+				"explorer": {"atespace": "discord-explorer", "pool": "explorer", "class": "explorer", "hermesCheckpoint": false},
+				"unsafe": {"atespace": "discord-unsafe", "pool": "unsafe", "class": "unsafe", "hermesCheckpoint": false}
 			}
+		},
+		"guilds": {
+			"1501965852042330302": {"history": true, "ingest": true, "ingestSince": "2026-11-27"}
+		},
+		"userLimit": {"count": 60, "window": "1h"},
+		"guildLimit": {"count": 60, "window": "1h"},
+		"globalLimit": {"count": 300, "window": "24h"},
+		"queueDepth": 3,
+		"users": "operator"
+	}`
+	for p, content := range map[string]string{
+		policyPath:         bosunPolicy,
+		tokenPath:          "fake-bot-token\n",
+		hindsightKeyPath:   "fake-hindsight-key\n",
+		artifactsTokenPath: "fake-artifacts-jwt\n",
+		ateTokenPath:       "fake-ate-jwt\n",
+		operatorUserPath:   "123456789012345678\n",
+	} {
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Fake Discord REST endpoint so startup makes zero external network calls.
+	fakeDiscord := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/oauth2/applications/@me":
+			_, _ = w.Write([]byte(`{"id":"app1"}`))
+		case "/applications/app1/commands":
+			_, _ = w.Write([]byte(`[]`))
+		case "/gateway/bot":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer fakeDiscord.Close()
+
+	// Exact env vars from projects/bosun/chart/templates/bridge.yaml with
+	// bridge.notify.enabled=false and zero KAGENT_* env vars.
+	for _, k := range []string{"KAGENT_URL", "KAGENT_GRPC", "KAGENT_TOKEN_FILE", "KAGENT_AGENT", "FACTORY_NOTIFY_PASSWORD_FILE", "NOTIFY_PASSWORD_FILE"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("DISCORD_POLICY_FILE", policyPath)
+	t.Setenv("DISCORD_TOKEN_FILE", tokenPath)
+	t.Setenv("DISCORD_OPERATOR_USER_FILE", operatorUserPath)
+	t.Setenv("HINDSIGHT_URL", "http://hindsight-api.hindsight-discord.svc:8888")
+	t.Setenv("HINDSIGHT_KEY_FILE", hindsightKeyPath)
+	t.Setenv("ARTIFACTS_URL", "http://factory-artifacts.factory.svc:8080")
+	t.Setenv("ARTIFACTS_TOKEN_FILE", artifactsTokenPath)
+	t.Setenv("ATE_ENDPOINT", "dns:///api.ate-system.svc:443")
+	t.Setenv("ATE_SERVER_NAME", "api.ate-system.svc")
+	// Optional ClusterTrustBundle may not exist yet on first boot.
+	t.Setenv("ATE_CA_FILE", filepath.Join(dir, "missing-trust-bundle.pem"))
+	t.Setenv("ATE_TOKEN_FILE", ateTokenPath)
+	t.Setenv("HEALTH_ADDR", "127.0.0.1:0")
+	t.Setenv("DISCORD_DRAIN_TIMEOUT", "1s")
+	t.Setenv("DISCORD_CATCHUP_WINDOW", "15m")
+	t.Setenv("DISCORD_RENDER_URL", "http://factory-discord-render.factory-discord.svc:8080")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	addrCh := make(chan string, 1)
+	errCh := make(chan error, 1)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	go func() {
+		errCh <- runContext(ctx, log, runOptions{
+			restBase: fakeDiscord.URL,
+			onListen: func(addr string) { addrCh <- addr },
 		})
+	}()
+
+	var addr string
+	select {
+	case addr = <-addrCh:
+	case err := <-errCh:
+		t.Fatalf("bridge exited before listening: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for health server to listen")
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	for _, ep := range []string{"/healthz", "/readyz", "/metrics"} {
+		resp, err := client.Get("http://" + addr + ep)
+		if err != nil {
+			t.Fatalf("GET %s failed: %v", ep, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", ep, resp.StatusCode)
+		}
+	}
+
+	// POST /notify must fail closed (403) when FACTORY_NOTIFY_PASSWORD_FILE is absent.
+	notifyReq, err := http.NewRequest(http.MethodPost, "http://"+addr+"/notify", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	notifyReq.SetBasicAuth("factory-connector", "anything")
+	notifyResp, err := client.Do(notifyReq)
+	if err != nil {
+		t.Fatalf("POST /notify failed: %v", err)
+	}
+	_ = notifyResp.Body.Close()
+	if notifyResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("POST /notify status = %d, want 403", notifyResp.StatusCode)
+	}
+
+	cancel()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("bridge exited with error on cancel: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for bridge shutdown")
 	}
 }
 

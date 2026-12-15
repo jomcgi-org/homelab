@@ -1,11 +1,11 @@
 // discord-bridge connects Bosun to Discord's gateway (HOME-162): it answers
 // messages that tag the bot in allowlisted servers, with memory from
-// hindsight-discord and turns on a kagent Agent. In a server whose policy
-// sets `ingest`, it also stores every human message (HOME-833). With
-// BACKFILL_ENABLED, it also replays the history of each server with
-// `history: true` into its bank in the background (HOME-164, HOME-836).
-// With ARCHIVE_DATABASE_URL_FILE, it also keeps the verbatim archive of every
-// message for Bosun's history tools (HOME-909).
+// hindsight-discord and direct Agent Substrate turns streaming SSE events from
+// factory-artifacts. In a server whose policy sets `ingest`, it also stores
+// every human message (HOME-833). With BACKFILL_ENABLED, it also replays the
+// history of each server with `history: true` into its bank in the background
+// (HOME-164, HOME-836). With ARCHIVE_DATABASE_URL_FILE, it also keeps the
+// verbatim archive of every message for Bosun's history tools (HOME-909).
 package main
 
 import (
@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -24,8 +25,9 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
-	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
+	"github.com/jomcgi/homelab/projects/bosun/stream"
 	"github.com/jomcgi/homelab/projects/factory/discord"
+	"github.com/jomcgi/homelab/projects/factory/run/ateapi"
 )
 
 func main() {
@@ -40,6 +42,9 @@ func main() {
 // applies without a restart.
 func fileValue(path string) func() (string, error) {
 	return func() (string, error) {
+		if path == "" {
+			return "", os.ErrNotExist
+		}
 		b, err := os.ReadFile(path)
 		if err != nil {
 			return "", err
@@ -60,6 +65,15 @@ func env(name string) (string, error) {
 	return v, nil
 }
 
+func firstEnv(names ...string) string {
+	for _, name := range names {
+		if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 // durationEnv reads a Go duration, or def when name is unset.
 func durationEnv(name string, def time.Duration) (time.Duration, error) {
 	v := os.Getenv(name)
@@ -73,13 +87,46 @@ func durationEnv(name string, def time.Duration) (time.Duration, error) {
 	return d, nil
 }
 
+func notifyCredential() func() (string, error) {
+	path := firstEnv("FACTORY_NOTIFY_PASSWORD_FILE", "NOTIFY_PASSWORD_FILE")
+	if path == "" {
+		path = "/var/run/secrets/factory-notify/app-password"
+	}
+	return fileValue(path)
+}
+
+type runOptions struct {
+	restBase string
+	onListen func(addr string)
+}
+
 func run(log *slog.Logger) error {
-	var cfg struct{ policy, token, hindsightURL, hindsightKey, kagentURL, kagentGRPC, kagentToken, agent, health string }
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	return runContext(ctx, log, runOptions{})
+}
+
+func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
+	var cfg struct {
+		policy, token              string
+		hindsightURL, hindsightKey string
+		artifactsURL, artifactsTok string
+		ateEndpoint, ateServerName string
+		ateCAFile, ateTokenFile    string
+		health                     string
+	}
 	for name, dst := range map[string]*string{
-		"DISCORD_POLICY_FILE": &cfg.policy, "DISCORD_TOKEN_FILE": &cfg.token,
-		"HINDSIGHT_URL": &cfg.hindsightURL, "HINDSIGHT_KEY_FILE": &cfg.hindsightKey,
-		"KAGENT_URL": &cfg.kagentURL, "KAGENT_GRPC": &cfg.kagentGRPC, "KAGENT_TOKEN_FILE": &cfg.kagentToken,
-		"KAGENT_AGENT": &cfg.agent, "HEALTH_ADDR": &cfg.health,
+		"DISCORD_POLICY_FILE":  &cfg.policy,
+		"DISCORD_TOKEN_FILE":   &cfg.token,
+		"HINDSIGHT_URL":        &cfg.hindsightURL,
+		"HINDSIGHT_KEY_FILE":   &cfg.hindsightKey,
+		"ARTIFACTS_URL":        &cfg.artifactsURL,
+		"ARTIFACTS_TOKEN_FILE": &cfg.artifactsTok,
+		"ATE_ENDPOINT":         &cfg.ateEndpoint,
+		"ATE_SERVER_NAME":      &cfg.ateServerName,
+		"ATE_CA_FILE":          &cfg.ateCAFile,
+		"ATE_TOKEN_FILE":       &cfg.ateTokenFile,
+		"HEALTH_ADDR":          &cfg.health,
 	} {
 		v, err := env(name)
 		if err != nil {
@@ -95,28 +142,39 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	ns, name, ok := strings.Cut(cfg.agent, "/")
-	if !ok || ns == "" || name == "" {
-		return fmt.Errorf("KAGENT_AGENT %q is not namespace/name", cfg.agent)
-	}
-	tokens := &kagent.TokenSource{Path: cfg.kagentToken}
-	sessions, err := kagent.DialSessions(cfg.kagentGRPC, tokens)
+	streamClient, err := stream.NewClient(cfg.artifactsURL, cfg.artifactsTok)
 	if err != nil {
 		return err
 	}
-	defer sessions.Close()
+	ateConn, err := discord.DialATE(discord.ATEConfig{
+		Endpoint:   cfg.ateEndpoint,
+		ServerName: cfg.ateServerName,
+		CAFile:     cfg.ateCAFile,
+		TokenFile:  cfg.ateTokenFile,
+	})
+	if err != nil {
+		return err
+	}
+	defer ateConn.Close()
+
+	factory := &directATEFactory{
+		ate:    ateapi.NewControlClient(ateConn),
+		stream: streamClient,
+		cfg:    policy.DirectAte,
+		log:    log,
+	}
+	defaultPool := factory.pool("agent", discord.DirectAtePool{
+		Atespace: "factory-discord-agent",
+		Pool:     "bosun",
+		Class:    "interactive",
+	})
 
 	botToken := fileValue(cfg.token)
-	rest := &discord.REST{Token: botToken}
+	rest := &discord.REST{Base: opts.restBase, Token: botToken}
 	memory := &discord.Hindsight{BaseURL: strings.TrimSuffix(cfg.hindsightURL, "/"), Key: fileValue(cfg.hindsightKey), RecallTokens: 2000}
 	bridge := &discord.Bridge{
-		Config: policy,
-		Agent: &discord.Kagent{
-			A2A:      &kagent.A2A{BaseURL: strings.TrimSuffix(cfg.kagentURL, "/"), Tokens: tokens},
-			Sessions: sessions,
-			Agent:    kagent.AgentRef{Namespace: ns, Name: name},
-			Log:      log,
-		},
+		Config:  policy,
+		Agent:   factory.runner(defaultPool, "agent", 5*time.Minute).Stateless(),
 		Memory:  memory,
 		Replies: rest,
 		Log:     log,
@@ -138,14 +196,12 @@ func run(log *slog.Logger) error {
 	}
 	wireOperatorUser(log, bridge)
 	wireShare(log, bridge)
-	wireServerAgents(log, bridge, &kagent.A2A{BaseURL: strings.TrimSuffix(cfg.kagentURL, "/"), Tokens: tokens}, sessions)
-	wireUnsafe(log, bridge, &kagent.A2A{BaseURL: strings.TrimSuffix(cfg.kagentURL, "/"), Tokens: tokens}, sessions)
-	wireExplorer(log, bridge, &kagent.A2A{BaseURL: strings.TrimSuffix(cfg.kagentURL, "/"), Tokens: tokens}, sessions)
-	if err := wireOperator(log, bridge, rest, &kagent.A2A{BaseURL: strings.TrimSuffix(cfg.kagentURL, "/"), Tokens: tokens}, sessions); err != nil {
+	wireServerAgents(log, bridge, factory)
+	wireUnsafe(log, bridge, factory)
+	wireExplorer(log, bridge, factory)
+	if err := wireOperator(log, bridge, rest, factory); err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 	// Turns run on work, not ctx: on SIGTERM the gateway closes, so no new
 	// turn starts, and the bridge drains the in-flight turns before work
 	// ends (Bridge.Drain).
@@ -160,12 +216,6 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
-	// The bridge registers no slash commands. Clear any the old hub bot left,
-	// so the picker lists none. A failure only logs: the bridge works without it.
-	if err := rest.ClearCommands(ctx); err != nil {
-		log.Warn("clear stale slash commands", "error", err)
-	}
-
 	// A server with `ingest` stores every human message (HOME-833). The
 	// ingestor outlives the gateway so the last turns' lines are stored.
 	intents := discord.IntentsFor(policy)
@@ -176,19 +226,6 @@ func run(log *slog.Logger) error {
 		// Joe's ✅ confirms a share link (discord/share.go); his 🥊 takes a
 		// gloves-off offer (discord/offer.go).
 		intents |= discord.IntentGuildMessageReactions
-	}
-	ingestDone := make(chan struct{})
-	stopIngest := func() {}
-	if intents&discord.IntentMessageContent != 0 {
-		bridge.Ingest = &discord.Ingestor{Memory: memory, Log: log}
-		ictx, cancel := context.WithCancel(context.Background())
-		stopIngest = cancel
-		go func() {
-			defer close(ingestDone)
-			bridge.Ingest.Run(ictx)
-		}()
-	} else {
-		close(ingestDone)
 	}
 
 	reg := prometheus.NewRegistry()
@@ -208,6 +245,26 @@ func run(log *slog.Logger) error {
 		bridge.Archive = archiver      // A refused message's row is cleared (HOME-938).
 		bridge.Failures = archiveStore // Each failed turn's reason (HOME-504).
 	}
+
+	ln, err := net.Listen("tcp", cfg.health)
+	if err != nil {
+		return fmt.Errorf("listen %s: %w", cfg.health, err)
+	}
+
+	ingestDone := make(chan struct{})
+	stopIngest := func() {}
+	if intents&discord.IntentMessageContent != 0 {
+		bridge.Ingest = &discord.Ingestor{Memory: memory, Log: log}
+		ictx, cancel := context.WithCancel(context.Background())
+		stopIngest = cancel
+		go func() {
+			defer close(ingestDone)
+			bridge.Ingest.Run(ictx)
+		}()
+	} else {
+		close(ingestDone)
+	}
+
 	archiveDone := make(chan struct{})
 	stopArchive := func() {}
 	if archiver != nil {
@@ -290,11 +347,15 @@ func run(log *slog.Logger) error {
 		Intents:    intents,
 	}
 	if base := os.Getenv("DISCORD_DECISION_CONNECTOR"); base != "" {
-		user, err := fileValue(os.Getenv("DISCORD_OPERATOR_USER_FILE"))()
+		user, err := fileValue(firstEnv("DISCORD_OPERATOR_USER_FILE", "OPERATOR_USER_ID_FILE"))()
 		if err != nil || user == "" {
 			log.Error("escalation recipient unavailable")
 		} else {
-			gateway.Decisions = &discord.Decisions{REST: rest, Base: base, Operator: user, Token: fileValue("/var/run/secrets/kagent/decide")}
+			tokenPath := firstEnv("DISCORD_DECISION_TOKEN_FILE")
+			if tokenPath == "" {
+				tokenPath = cfg.artifactsTok
+			}
+			gateway.Decisions = &discord.Decisions{REST: rest, Base: base, Operator: user, Token: fileValue(tokenPath)}
 			go gateway.Decisions.Run(ctx, log)
 		}
 	}
@@ -313,21 +374,45 @@ func run(log *slog.Logger) error {
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
-	mux.Handle("POST /notify", discord.NotificationHandler(policy.NotificationChannels, fileValue("/var/run/secrets/factory-notify/app-password"), rest))
+	mux.Handle("POST /notify", discord.NotificationHandler(policy.NotificationChannels, notifyCredential(), rest))
 	mux.Handle("GET /sessions/{id}", bridge.SessionPlaces)
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	server := &http.Server{Addr: cfg.health, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok\n"))
+	})
+	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok\n"))
+	})
+	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("health server", "error", err)
 		}
 	}()
 	defer server.Close()
+	if opts.onListen != nil {
+		opts.onListen(ln.Addr().String())
+	}
 
-	log.Info("discord bridge starting", "guilds", len(policy.Guilds), "agent", cfg.agent, "intents", intents,
-		"backfill", backfill != nil, "archive", archiver != nil)
+	// The bridge registers no slash commands. Clear any the old hub bot left,
+	// so the picker lists none. A failure only logs: the bridge works without it.
+	if err := rest.ClearCommands(ctx); err != nil {
+		log.Warn("clear stale slash commands", "error", err)
+	}
+
+	log.Info("discord bridge starting",
+		"guilds", len(policy.Guilds),
+		"mode", "direct-ate",
+		"ate_endpoint", cfg.ateEndpoint,
+		"artifacts_url", cfg.artifactsURL,
+		"default_pool", defaultPool.Atespace+"/"+defaultPool.Pool,
+		"direct_ate_mode", os.Getenv("BOSUN_DIRECT_ATE_MODE"),
+		"intents", intents,
+		"backfill", backfill != nil,
+		"archive", archiver != nil,
+	)
 	err = gateway.Run(ctx)
-	stop()
 	bridge.Drain(drain)
 	stopWork()
 	bridge.Wait()

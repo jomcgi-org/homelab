@@ -12,6 +12,7 @@ go_library(
         "channel.go",
         "credits.go",
         "decisions.go",
+        "direct_ate.go",
         "discord.go",
         "drain.go",
         "epoch.go",
@@ -50,12 +51,19 @@ go_library(
     importpath = "github.com/jomcgi/homelab/projects/factory/discord",
     visibility = ["//visibility:public"],
     deps = [
+        "//projects/bosun/stream",
         "//projects/factory/connector/kagent",
         "//projects/factory/connector/notify",
         "//projects/factory/discord/archive",
         "//projects/factory/discord/artifacts",
+        "//projects/factory/run/ateapi",
         "@com_github_prometheus_client_golang//prometheus",
         "@io_nhooyr_websocket//:websocket",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//credentials",
+        "@org_golang_google_grpc//metadata",
+        "@org_golang_google_grpc//status",
     ],
 )
 
@@ -72,6 +80,7 @@ go_test(
         "clients_test.go",
         "credits_test.go",
         "decisions_test.go",
+        "direct_ate_test.go",
         "drain_test.go",
         "event_test.go",
         "explore_test.go",
@@ -104,11 +113,17 @@ go_test(
     ],
     embed = [":discord"],
     deps = [
+        "//projects/bosun/stream",
         "//projects/factory/connector/kagent",
         "//projects/factory/discord/archive",
+        "//projects/factory/run/ateapi",
         "@com_github_prometheus_client_golang//prometheus",
         "@com_github_prometheus_client_golang//prometheus/testutil",
         "@io_nhooyr_websocket//:websocket",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//metadata",
+        "@org_golang_google_grpc//status",
     ],
 )
 
