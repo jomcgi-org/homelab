@@ -11,7 +11,16 @@ py_test(
     name = "checkpoint_test",
     srcs = ["checkpoint_test.py"],
     deps = [
-        ":checkpoint",
+        ":hermes",
         "@pip//pytest",
     ],
+)
+
+py_library(
+    name = "hermes",
+    srcs = [
+        "__init__.py",
+        "checkpoint.py",
+    ],
+    visibility = ["//:__subpackages__"],
 )
