@@ -207,7 +207,7 @@ def test_packaged_render_matches_the_source_with_published_images(
         ("broker", "factory-broker"),
         ("connector", "factory-connector"),
         ("itsaplan", "factory-itsaplan-web"),
-        ("reviewer", "factory-reviewer"),
+        ("v2.worker", "review-apply"),
         ("discordRender", "factory-discord-render"),
     ):
         (deployment,) = [
@@ -220,14 +220,13 @@ def test_packaged_render_matches_the_source_with_published_images(
             for c in deployment["spec"]["template"]["spec"]["containers"]
         }
         # The connector pod also runs the runbook owner sidecar from the
-        # connector image (HOME-597); the reviewer's runs in its own pod
-        # (HOME-1411).
+        # connector image (HOME-597).
         if service == "connector":
             owner = _lookup_path(published, "connector.image")
             assert containers.pop("runbook-owner") == (
                 f"{owner['repository']}@{owner['digest']}"
             )
-        if service == "reviewer":
+        if service == "v2.worker":
             # The model-verifier sidecar runs the pinned model image, not a
             # published chart image (HOME-1384).
             harness = containers.pop("model-verifier", None)
@@ -240,16 +239,12 @@ def test_packaged_render_matches_the_source_with_published_images(
             assert deployment["spec"]["template"]["spec"]["imagePullSecrets"] == [
                 {"name": published["imagePullSecret"]["name"]}
             ]
-    # The reviewer's runbook owner runs the published connector image.
-    (runbook,) = [
+    # v1 reviewer and its runbook owner are disabled after Slice 2 cutover.
+    assert not [
         doc
         for doc in docs
         if doc["kind"] == "Deployment"
-        and doc["metadata"]["name"] == "factory-reviewer-runbook"
-    ]
-    owner = _lookup_path(published, "connector.image")
-    assert [c["image"] for c in runbook["spec"]["template"]["spec"]["containers"]] == [
-        f"{owner['repository']}@{owner['digest']}"
+        and doc["metadata"]["name"] in {"factory-reviewer", "factory-reviewer-runbook"}
     ]
     # The homelab server agent's Hermes Harness runs the published digest,
     # the only form the Harness CRD admits.

@@ -30,7 +30,14 @@ _HELM = os.environ.get("HELM_BIN", "helm")
 
 # Binding fields that choose an agent, a model or a runtime, not the gate.
 # Every other field, including a new one, is pinned.
-_REVIEWER_ROUTINE = {"kagentAgent", "kagentNamespace", "runtime"}
+_REVIEW_APPLY_ROUTINE = {
+    "buildId",
+    "reviewerAtespace",
+    "reviewerCli",
+    "reviewerModel",
+    "reviewerPool",
+    "reviewerTemplate",
+}
 _CONNECTOR_ROUTINE = {
     "agents",
     "arms",
@@ -77,6 +84,16 @@ def _configs() -> dict[str, dict]:
                         "mount": {k: mount.get(k) for k in ("subPath", "subPathExpr")},
                         "volume": volumes.get(mount.get("name"), {}),
                     }
+                for arg in c.get("args") or []:
+                    if not isinstance(arg, str) or not arg.startswith("--config="):
+                        continue
+                    value = arg.removeprefix("--config=")
+                    mount = mounts.get(str(Path(value).parent), {})
+                    _CONFIG_ENV.setdefault(doc["metadata"]["name"], {})["--config"] = {
+                        "value": value,
+                        "mount": {k: mount.get(k) for k in ("subPath", "subPathExpr")},
+                        "volume": volumes.get(mount.get("name"), {}),
+                    }
             continue
         if doc.get("kind") != "ConfigMap":
             continue
@@ -95,24 +112,27 @@ def _bindings(bindings: list[dict], routine: set[str]) -> list[dict]:
 
 def gate_config() -> dict:
     c = _configs()
-    reviewer = c["factory-reviewer"]
+    review_apply = c["review-apply-config"]
     connector = c["factory-connector"]
-    services = (
-        "factory-reviewer",
+    env_services = (
+        "review-apply",
+        "factory-connector",
+        "factory-broker",
+        "factory-review-broker",
+    )
+    key_services = (
+        "review-apply-config",
         "factory-connector",
         "factory-broker",
         "factory-review-broker",
     )
     return {
-        "configEnv": {k: _CONFIG_ENV.get(k) for k in services},
-        "configKeys": {k: _CONFIG_KEYS.get(k) for k in services},
-        "reviewer": {
-            "appId": reviewer.get("appId"),
-            "checkName": reviewer.get("checkName"),
-            "ruleIds": reviewer.get("ruleIds"),
-            # The goal check's trust in the Arbiter's relax rulings.
-            "holdRulings": reviewer.get("holdRulings"),
-            "bindings": _bindings(reviewer["bindings"], _REVIEWER_ROUTINE),
+        "configEnv": {k: _CONFIG_ENV.get(k) for k in env_services},
+        "configKeys": {k: _CONFIG_KEYS.get(k) for k in key_services},
+        "reviewApply": {
+            k: v
+            for k, v in sorted(review_apply.items())
+            if k not in _REVIEW_APPLY_ROUTINE
         },
         "connector": {"bindings": _bindings(connector["bindings"], _CONNECTOR_ROUTINE)},
         "broker": {"github": c["factory-broker"].get("github")},

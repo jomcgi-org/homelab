@@ -282,11 +282,14 @@ def test_off_is_absent_and_renders_as_without_the_reviewer_templates() -> None:
         assert rendered == _helm(enable=False, chart=bare)
 
 
-def test_deploy_values_enable_the_reviewer() -> None:
-    # What ArgoCD applies is locked by connector_test's render hash; here, the
-    # deploy values turn the reviewer on as rendered by the enabled tests.
+def test_deploy_values_cut_over_reviews_to_v2() -> None:
+    # Slice 2 cutover: v1 factory-reviewer is disabled and v2 review-apply is
+    # the exclusive PR review publisher (v2.review.shadowMode=false).
     deploy = yaml.safe_load(_DEPLOY.read_text())
-    assert deploy["reviewer"]["enabled"] is True
+    assert deploy["reviewer"]["enabled"] is False
+    assert deploy["v2"]["enabled"] is True
+    assert deploy["v2"]["review"]["shadowMode"] is False
+    assert deploy["factoryRun"]["callers"]["reviewers"] == []
     assert _REVIEW_NS in deploy["kagent"]["rbac"]["namespaces"]
     # The required check gates merges: the reviewer enqueues nothing, and the
     # connector waits for its check before enqueueing the factory's PRs.
@@ -2312,6 +2315,8 @@ def test_factory_run_reviewer_strict_catalog_isolation() -> None:
             "kagent",
             "-f",
             str(_DEPLOY),
+            "--set",
+            "reviewer.enabled=true",
         ]
         for item in extra:
             if item.startswith("json:"):

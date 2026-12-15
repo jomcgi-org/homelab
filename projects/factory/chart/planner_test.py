@@ -164,7 +164,7 @@ def test_off_by_default_renders_no_planner_runtime(off: list[dict]) -> None:
     assert _in_ns(off, _NS) == []
     assert "planner" not in _config(off, "factory-connector")
     broker = _config(off, "factory-broker")
-    assert all(b["namespace"] != _NS for b in broker["reviewBindings"])
+    assert all(b["namespace"] != _NS for b in broker.get("reviewBindings", []))
     assert _NS not in broker["actorJwt"]["allowedAtespaces"]
     review = _config(off, "factory-review-broker", "factory-review-broker")
     assert all(b["namespace"] != _NS for b in review["reviewBindings"])
@@ -283,8 +283,8 @@ def test_review_broker_binds_the_planner_to_the_reviewer_apps_read_token(
     assert review["githubReview"] == review_base["githubReview"]
     assert review["tokenReview"] == review_base["tokenReview"]
     broker, base = _config(on, "factory-broker"), _config(off, "factory-broker")
-    assert broker["reviewBindings"] == base["reviewBindings"]
-    assert all(b["namespace"] != _NS for b in broker["reviewBindings"])
+    assert broker.get("reviewBindings", []) == base.get("reviewBindings", [])
+    assert all(b["namespace"] != _NS for b in broker.get("reviewBindings", []))
     assert _NS in broker["actorJwt"]["allowedAtespaces"]
     assert broker["bindings"] == base["bindings"]
     assert broker["github"] == base["github"]
@@ -437,7 +437,7 @@ def test_claude_planner_stays_read_only(claude: list[dict]) -> None:
     planner = [b for b in review["reviewBindings"] if b["namespace"] == _NS]
     assert [b["name"] for b in planner] == ["planner-homelab"]
     broker = _config(claude, "factory-broker")
-    assert all(b["namespace"] != _NS for b in broker["reviewBindings"])
+    assert all(b["namespace"] != _NS for b in broker.get("reviewBindings", []))
     assert _NS in broker["actorJwt"]["allowedAtespaces"]
     # The coding and review bindings stay on Codex. The Discord server
     # agents pick their own provider (discord.serverAgents).

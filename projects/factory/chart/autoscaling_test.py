@@ -34,6 +34,8 @@ def _without_autoscaling() -> Path:
     them as they are."""
     values = yaml.safe_load(_DEPLOY_VALUES.read_text())
     values.pop("paused", None)
+    # Chart-behavior tests cover both the coder and v1 reviewer pools.
+    values["reviewer"]["enabled"] = True
     # Scale-to-zero scenarios use the chart's single control arm.
     binding = values["connector"]["bindings"]["homelab"]
     binding.pop("arms", None)
@@ -387,7 +389,9 @@ def test_the_coder_pool_name_is_a_value_every_consumer_follows():
     assert _render(defaults=False) == _render(
         ["repositories[0].pool=homelab-codex"], defaults=False
     )
-    docs = _render(["repositories[0].pool=factory-agents"], defaults=False)
+    docs = _render(
+        ["repositories[0].pool=factory-agents", "reviewer.enabled=true"], defaults=False
+    )
     ns, name = _CODER[0], "factory-agents"
     pool = _one(docs, "WorkerPool", ns, name)
     assert pool["metadata"]["labels"]["kagent.dev/worker-pool-name"] == name
@@ -419,14 +423,12 @@ def test_the_coder_pool_name_is_a_value_every_consumer_follows():
 def test_deploy_values_keep_a_coder_ready_for_arm_sends():
     docs = _render(defaults=False)
     hpas = {h["metadata"]["name"]: h for h in _hpas(docs)}
-    assert set(hpas) == {_CODER[1], _REVIEW[1]}
+    assert set(hpas) == {_CODER[1]}
     hpa = hpas[_CODER[1]]
     assert hpa["spec"]["minReplicas"] == 1
     assert hpa["spec"]["maxReplicas"] == 32
     assert _one(docs, "WorkerPool", *_CODER)["spec"]["replicas"] == 16
-    assert _reaper_pools(docs) == (
-        f"{_CODER[0]}/{_CODER[1]}=2,{_REVIEW[0]}/{_REVIEW[1]}=2"
-    )
+    assert _reaper_pools(docs) == f"{_CODER[0]}/{_CODER[1]}=2"
     cm = _one(docs, "ConfigMap", "factory", "factory-connector")
     wait = yaml.safe_load(cm["data"]["config.yaml"])["intervals"]["workerWait"]
     assert wait == "5m"
@@ -436,11 +438,11 @@ def test_deploy_values_keep_a_coder_ready_for_arm_sends():
 
 
 def test_deploy_values_let_the_reviewer_pool_follow_its_reviews():
-    # The reviewer pool holds its concurrency (12) at least and never more than
-    # its 14 workers. Only it is "unbound": the connector
-    # publishes the coder pool's pending series, and a second 0 from the reaper
-    # would hide a failed connector read.
-    docs = _render(defaults=False)
+    # When v1 reviewer is enabled, the deploy values' reviewer pool holds its
+    # concurrency (12) at least and never more than its 14 workers. Only it is
+    # "unbound": the connector publishes the coder pool's pending series, and a
+    # second 0 from the reaper would hide a failed connector read.
+    docs = _render(["reviewer.enabled=true"], defaults=False)
     hpa = _one(docs, "HorizontalPodAutoscaler", *_REVIEW)["spec"]
     pool = _one(docs, "WorkerPool", *_REVIEW)
     assert hpa["minReplicas"] == 12
@@ -626,7 +628,7 @@ def test_coder_cutover_and_routing_rollback_preserve_session_resources():
         assert f"{_CODER[0]}/{draining}" in _reaper_unbound(docs).split(",")
         assert set(_reaper_pools(docs).split(",")) == {
             f"{namespace}/{name}=2"
-            for namespace, name in ((_CODER[0], active), (_CODER[0], draining), _REVIEW)
+            for namespace, name in ((_CODER[0], active), (_CODER[0], draining))
         }
         assert current.keys() - baseline.keys() == {
             (kind, _CODER[0], name)
@@ -652,14 +654,26 @@ def test_coder_cutover_and_routing_rollback_preserve_session_resources():
             assert "Prune=false" in options.split(","), key
         reaper_key = ("Deployment", "factory", "factory-reaper")
         expected_reaper = copy.deepcopy(baseline[reaper_key])
-        for entry in expected_reaper["spec"]["template"]["spec"]["containers"][0][
-            "env"
-        ]:
+        reaper_env = expected_reaper["spec"]["template"]["spec"]["containers"][0]["env"]
+        for entry in reaper_env:
             if entry["name"] in (
                 "FACTORY_REAPER_POOLS",
                 "FACTORY_REAPER_UNBOUND_POOLS",
             ):
                 entry["value"] = _reaper_env(docs, entry["name"])
+        if not any(e["name"] == "FACTORY_REAPER_UNBOUND_POOLS" for e in reaper_env):
+            idx = next(
+                i
+                for i, e in enumerate(reaper_env)
+                if e["name"] == "FACTORY_REAPER_POOLS"
+            )
+            reaper_env.insert(
+                idx + 1,
+                {
+                    "name": "FACTORY_REAPER_UNBOUND_POOLS",
+                    "value": _reaper_env(docs, "FACTORY_REAPER_UNBOUND_POOLS"),
+                },
+            )
         assert current[reaper_key] == expected_reaper
 
         config_key = ("ConfigMap", "factory", "factory-connector")
@@ -728,17 +742,13 @@ def test_paused_deploy_values_scale_all_workers_and_loops_to_zero():
     pools = [d for d in docs if d.get("kind") == "WorkerPool"]
     assert len(pools) >= 12
     assert all(p["spec"]["replicas"] == 0 for p in pools)
-    for pool in (_CODER, _REVIEW):
+    for pool in (_CODER,):
         hpa = _one(docs, "HorizontalPodAutoscaler", *pool)["spec"]
         assert hpa["minReplicas"] == 0
         assert hpa["maxReplicas"] == 1
         assert hpa["behavior"]["scaleDown"]["stabilizationWindowSeconds"] == 0
-    assert _reaper_pools(docs) == (
-        f"{_CODER[0]}/{_CODER[1]}=0,{_REVIEW[0]}/{_REVIEW[1]}=0"
-    )
-    assert _reaper_unbound(docs) == (
-        f"{_CODER[0]}/{_CODER[1]},{_REVIEW[0]}/{_REVIEW[1]}"
-    )
+    assert _reaper_pools(docs) == f"{_CODER[0]}/{_CODER[1]}=0"
+    assert _reaper_unbound(docs) == f"{_CODER[0]}/{_CODER[1]}"
     assert (
         _one(docs, "Deployment", "factory", "factory-connector")["spec"]["replicas"]
         == 0
@@ -749,12 +759,6 @@ def test_paused_deploy_values_scale_all_workers_and_loops_to_zero():
         ]
         == 0
     )
-    assert (
-        _one(docs, "Deployment", "factory", "factory-reviewer")["spec"]["replicas"] == 1
-    )
-    rev_cfg = yaml.safe_load(
-        _one(docs, "ConfigMap", "factory", "factory-reviewer")["data"]["config.yaml"]
-    )
-    assert rev_cfg["paused"] is True
+    assert not any(d["metadata"]["name"] == "factory-reviewer" for d in docs)
     cronjobs = [d for d in docs if d.get("kind") == "CronJob"]
     assert cronjobs and all(cj["spec"].get("suspend") is True for cj in cronjobs)

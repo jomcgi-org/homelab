@@ -23,6 +23,8 @@ def binding(request):
             os.environ.get("DEPLOY_VALUES", chart.parent / "deploy/values.yaml"),
             "--set",
             "clusterDomain=example.test",
+            "--set",
+            "reviewer.enabled=true",
             "--show-only",
             f"templates/{request.param}.yaml",
         ]
@@ -127,6 +129,8 @@ def test_factory_run_uses_actor_jwt_p384_cert_and_no_secret_env():
             os.environ.get("DEPLOY_VALUES", chart.parent / "deploy/values.yaml"),
             "--set",
             "clusterDomain=example.test",
+            "--set",
+            "reviewer.enabled=true",
             "--set",
             "factoryRun.enabled=true",
             "--set",

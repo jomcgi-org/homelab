@@ -839,7 +839,7 @@ connector:
 # (k8s-homelab/factory-review-gh-app).
 reviewer:
   traceEndpoint: http://otel-collector.otel-collector.svc.cluster.local:4317
-  enabled: true
+  enabled: false
   # The review Harness runs the private Codex+mandoline image built at
   # 11ad20183 (tag 2026.12.11.23.04.55-11ad20183): the read-only `mandoline`
   # wrapper, factory-mandoline, /etc/codex/models.json (gpt-6.3-astra,
@@ -1246,8 +1246,7 @@ factoryRun:
     discordOperator: true
     coderArms:
       homelab: [code-runner]
-    reviewers:
-      - homelab
+    reviewers: []
     planner: true
     memoryAudit: true
     intsecAudit: true
@@ -1265,7 +1264,7 @@ v2:
   artifacts:
     otlpEndpoint: http://otel-collector.otel-collector.svc:4318/v1/traces
   review:
-    shadowMode: true
+    shadowMode: false
     actorTemplate: reviewer-v2-claude-r6
     cli: claude
     model: claude-sonnet-5-5

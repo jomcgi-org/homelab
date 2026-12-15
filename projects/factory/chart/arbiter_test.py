@@ -72,7 +72,14 @@ def _helm_args(
     args += ["--set", f"arbiter.enabled={json.dumps(enabled)}"]
     # The deploy values turn on the Arbiter's Workers AI route and the
     # reviewer's arbiter block (HOME-1445). Each test sets its own.
-    args += ["--set", "arbiter.workersAI=false", "--set-json", "reviewer.arbiter={}"]
+    args += [
+        "--set",
+        "arbiter.workersAI=false",
+        "--set",
+        "reviewer.enabled=true",
+        "--set-json",
+        "reviewer.arbiter={}",
+    ]
     args += ["--set", "factoryRun.enabled=false"]
     watched = [n for n in _deploy()["kagent"]["rbac"]["namespaces"] if n != _NS]
     if not enabled:
@@ -428,22 +435,21 @@ def test_an_enabled_reviewer_arbiter_needs_a_proposer_entry():
     )
 
 
-def _deploy_docs() -> list[dict[str, Any]]:
-    """The deploy values as they are, with no override."""
-    out = subprocess.run(
-        [
-            os.environ.get("HELM_BIN", "helm"),
-            "template",
-            "factory",
-            str(_CHART),
-            "-n",
-            "kagent",
-            "-f",
-            str(_DEPLOY),
-        ],
-        capture_output=True,
-        text=True,
-    )
+def _deploy_docs(*sets: str) -> list[dict[str, Any]]:
+    """The deploy values as they are, with optional overrides."""
+    argv = [
+        os.environ.get("HELM_BIN", "helm"),
+        "template",
+        "factory",
+        str(_CHART),
+        "-n",
+        "kagent",
+        "-f",
+        str(_DEPLOY),
+    ]
+    for s in sets:
+        argv += ["--set", s]
+    out = subprocess.run(argv, capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
     return [d for d in yaml.safe_load_all(out.stdout) if d]
 
@@ -516,9 +522,9 @@ def test_deploy_values_turn_the_arbiter_on_in_observe_mode():
             "controller.yaml"
         ]
     )
-    # The reviewer's block: on, the service's default Agent and timings, and
-    # one proposer entry.
-    block = _reviewer_config(docs)["arbiter"]
+    # The reviewer's block: on when v1 reviewer is enabled, with the service's
+    # default Agent and timings, and one proposer entry.
+    block = _reviewer_config(_deploy_docs("reviewer.enabled=true"))["arbiter"]
     assert block == {"enabled": True, "proposerIssueAuthors": ["factory-coordinator"]}
     assert set(block) <= _REVIEWER_KEYS
     # The proposer entry is the itsaplan account that files Fable's
@@ -541,7 +547,7 @@ def test_the_reviewer_service_accepts_the_deploy_arbiter_block():
         return
     result = subprocess.run(
         [checker],
-        input=yaml.safe_dump(_reviewer_config(_deploy_docs())),
+        input=yaml.safe_dump(_reviewer_config(_deploy_docs("reviewer.enabled=true"))),
         capture_output=True,
         text=True,
         check=False,
@@ -583,7 +589,9 @@ def test_hold_arbiter_is_off_in_the_chart_and_on_in_the_deploy_values():
         "maxInFlight": 2,
     }
     # The goal check trusts relax rulings only while the connector asks.
-    assert _reviewer_config(docs)["holdRulings"] is True
+    assert (
+        _reviewer_config(_deploy_docs("reviewer.enabled=true"))["holdRulings"] is True
+    )
     off = _render("connector.holdArbiter.enabled=false")
     assert "holdArbiter" not in _connector_config(off)
     assert "holdRulings" not in _reviewer_config(off)
