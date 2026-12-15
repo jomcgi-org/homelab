@@ -49,7 +49,7 @@ agents:
     name: coder-v2
     atespace: factory-r-homelab
     pool: coder-v2
-    actorTemplate: coder-v2
+    actorTemplate: coder-v2-r6
     poolClass: kvm
     temporalNamespace: factory
     taskQueue: author-runner
@@ -66,7 +66,7 @@ agents:
     name: reviewer-v2
     atespace: factory-r-homelab-review
     pool: reviewer-v2
-    actorTemplate: reviewer-v2
+    actorTemplate: reviewer-v2-claude-r6
     poolClass: kvm
     temporalNamespace: factory
     taskQueue: reviewer-runner
@@ -79,8 +79,8 @@ agents:
     namespace: factory-r-homelab-planner
     name: homelab-planner
     atespace: factory-r-homelab-planner
-    pool: homelab-planner
-    actorTemplate: homelab-planner
+    pool: planner-v2
+    actorTemplate: planner-v2
     poolClass: systrap
     temporalNamespace: factory
     taskQueue: author-runner

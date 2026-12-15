@@ -38,7 +38,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-005fcb5ff18b"
     "@sha256:7e31e0932db1420dfb1edc35e094fdc427ebdeea88ba6f7f7d108c4770bbd028"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-8"
+_PROVISION_JOB = "factory-v2-fork-provision-9"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -51,6 +51,12 @@ _TEMPLATE_NAMES = (
     "memory-audit-v2",
     "storyboard-agent-v2",
     "intsec-v2",
+    "t3-operator",
+    "bosun",
+    "bosun-operator",
+    "homelab",
+    "explorer",
+    "unsafe",
 )
 _FORK_TEMPLATE_NAMES = (
     "coder-v2",
@@ -417,7 +423,7 @@ def test_rule_check_rejects_disallowed_volumes_and_secret_env() -> None:
 def test_template_checks_pass_and_catch_edits() -> None:
     mod = _load()
     loaded = mod.load_and_validate_templates(_HERE)
-    assert len(loaded) == len(mod.TEMPLATES) == 11
+    assert len(loaded) == len(mod.TEMPLATES) == 17
 
     coder_spec = next(s for s in mod.TEMPLATES if s.name == "coder-v2-r6")
     coder_text = (_HERE / "coder-v2.yaml").read_text()
@@ -624,6 +630,55 @@ def test_atespaces_and_editors_match_slice_1_contract() -> None:
         ("storyboard-agent", "user:system:serviceaccount:factory:author-runner"),
         ("factory-intsec", "user:system:serviceaccount:factory:intsec-runner"),
         ("pilot-systrap", "user:system:serviceaccount:factory:author-runner"),
+        ("t3-operator", "user:system:serviceaccount:factory:author-runner"),
+        (
+            "factory-discord-agent",
+            "user:system:serviceaccount:factory-discord:factory-discord-bridge",
+        ),
+        (
+            "factory-discord-operator",
+            "user:system:serviceaccount:factory-discord:factory-discord-bridge",
+        ),
+        (
+            "discord-1501965852042330302",
+            "user:system:serviceaccount:factory-discord:factory-discord-bridge",
+        ),
+        (
+            "discord-explorer",
+            "user:system:serviceaccount:factory-discord:factory-discord-bridge",
+        ),
+        (
+            "discord-unsafe",
+            "user:system:serviceaccount:factory-discord:factory-discord-bridge",
+        ),
+    )
+    assert mod.EXTRA_ROLE_BINDINGS == (
+        ("t3-operator", "editor", "user:system:serviceaccount:t3-ate:t3-ate-bridge"),
+        (
+            "factory-discord-agent",
+            "viewer",
+            "user:system:serviceaccount:factory:author-runner",
+        ),
+        (
+            "factory-discord-operator",
+            "viewer",
+            "user:system:serviceaccount:factory:author-runner",
+        ),
+        (
+            "discord-1501965852042330302",
+            "viewer",
+            "user:system:serviceaccount:factory:author-runner",
+        ),
+        (
+            "discord-explorer",
+            "viewer",
+            "user:system:serviceaccount:factory:author-runner",
+        ),
+        (
+            "discord-unsafe",
+            "viewer",
+            "user:system:serviceaccount:factory:author-runner",
+        ),
     )
     assert mod.KVM_POOLS == ("coder-v2", "reviewer-v2")
 
@@ -820,6 +875,12 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
         "storyboard-agent",
         "factory-intsec",
         "pilot-systrap",
+        "t3-operator",
+        "factory-discord-agent",
+        "factory-discord-operator",
+        "discord-1501965852042330302",
+        "discord-explorer",
+        "discord-unsafe",
     }
     # Existing v1 editor member and v1 template were preserved.
     assert state["policies"]["factory-r-homelab"]["bindings"] == [

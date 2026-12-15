@@ -29,12 +29,16 @@ broker:
   allowedAtespaces:
     - factory-r-homelab-planner
     - factory-memory-audit
+    - factory-discord-agent
     - factory-discord-operator
+    - discord-1501965852042330302
     - discord-explorer
+    - discord-unsafe
     - factory-intsec
     - factory-fable
     - factory-arbiter
     - storyboard-agent
+    - t3-operator
   resources:
     requests:
       cpu: 50m
@@ -154,6 +158,35 @@ v2:
   enabled: true
   artifacts:
     otlpEndpoint: http://otel-collector.otel-collector.svc:4318/v1/traces
+    ownedPools:
+      - poolNamespace: substrate-pilot-systrap
+        pool: pilot-systrap
+      - poolNamespace: substrate-planner-v2
+        pool: planner-v2
+      - poolNamespace: substrate-fable-v2
+        pool: fable-v2
+      - poolNamespace: substrate-arbiter-v2
+        pool: arbiter-v2
+      - poolNamespace: substrate-memory-audit-v2
+        pool: memory-audit-v2
+      - poolNamespace: substrate-storyboard-agent-v2
+        pool: storyboard-agent-v2
+      - poolNamespace: factory-discord-agent
+        pool: bosun
+      - poolNamespace: factory-discord-operator
+        pool: bosun-operator
+      - poolNamespace: discord-1501965852042330302
+        pool: homelab
+      - poolNamespace: discord-explorer
+        pool: explorer
+      - poolNamespace: discord-unsafe
+        pool: unsafe
+      - poolNamespace: t3-operator
+        pool: t3-operator
+  artifactsIntsec:
+    ownedPools:
+      - poolNamespace: substrate-intsec-v2
+        pool: intsec-v2
   review:
     shadowMode: false
     actorTemplate: reviewer-v2-claude-r6
@@ -183,6 +216,56 @@ v2:
         - atespace: pilot-systrap
           poolNamespace: substrate-pilot-systrap
           pool: pilot-systrap
+          spare: 0
+        - atespace: factory-r-homelab-planner
+          poolNamespace: substrate-planner-v2
+          pool: planner-v2
+          spare: 0
+        - atespace: factory-fable
+          poolNamespace: substrate-fable-v2
+          pool: fable-v2
+          spare: 0
+        - atespace: factory-arbiter
+          poolNamespace: substrate-arbiter-v2
+          pool: arbiter-v2
+          spare: 0
+        - atespace: factory-memory-audit
+          poolNamespace: substrate-memory-audit-v2
+          pool: memory-audit-v2
+          spare: 0
+        - atespace: storyboard-agent
+          poolNamespace: substrate-storyboard-agent-v2
+          pool: storyboard-agent-v2
+          spare: 0
+        - atespace: factory-discord-agent
+          poolNamespace: factory-discord-agent
+          pool: bosun
+          spare: 0
+        - atespace: factory-discord-operator
+          poolNamespace: factory-discord-operator
+          pool: bosun-operator
+          spare: 0
+        - atespace: discord-1501965852042330302
+          poolNamespace: discord-1501965852042330302
+          pool: homelab
+          spare: 0
+        - atespace: discord-explorer
+          poolNamespace: discord-explorer
+          pool: explorer
+          spare: 0
+        - atespace: discord-unsafe
+          poolNamespace: discord-unsafe
+          pool: unsafe
+          spare: 0
+        - atespace: t3-operator
+          poolNamespace: t3-operator
+          pool: t3-operator
+          spare: 0
+    intsecRunner:
+      censusPools:
+        - atespace: factory-intsec
+          poolNamespace: substrate-intsec-v2
+          pool: intsec-v2
           spare: 0
 
 paused: true

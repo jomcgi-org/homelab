@@ -239,7 +239,33 @@ def test_v2_artifacts_and_intsec_isolation() -> None:
     ]
     (std_c,) = std_pod["containers"]
     assert "--mode=standard" in std_c["args"]
-    assert "--owned-pools=substrate-pilot-systrap/pilot-systrap" in std_c["args"]
+    owned_pools_arg = next(a for a in std_c["args"] if a.startswith("--owned-pools="))
+    owned_pools = set(owned_pools_arg.removeprefix("--owned-pools=").split(","))
+    assert owned_pools == {
+        "substrate-pilot-systrap/pilot-systrap",
+        "substrate-planner-v2/planner-v2",
+        "substrate-fable-v2/fable-v2",
+        "substrate-arbiter-v2/arbiter-v2",
+        "substrate-memory-audit-v2/memory-audit-v2",
+        "substrate-storyboard-agent-v2/storyboard-agent-v2",
+        "factory-discord-agent/bosun",
+        "factory-discord-operator/bosun-operator",
+        "discord-1501965852042330302/homelab",
+        "discord-explorer/explorer",
+        "discord-unsafe/unsafe",
+        "t3-operator/t3-operator",
+    }
+    internal_subjects_arg = next(
+        a for a in std_c["args"] if a.startswith("--allowed-internal-subjects=")
+    )
+    internal_subjects = set(
+        internal_subjects_arg.removeprefix("--allowed-internal-subjects=").split(",")
+    )
+    assert "system:serviceaccount:t3-ate:t3-ate-bridge" in internal_subjects
+    assert (
+        "system:serviceaccount:factory-discord:factory-discord-bridge"
+        in internal_subjects
+    )
     assert (
         "--otlp-endpoint=http://otel-collector.otel-collector.svc:4318/v1/traces"
         in std_c["args"]
@@ -280,6 +306,7 @@ def test_v2_artifacts_and_intsec_isolation() -> None:
     assert "initContainers" not in intsec_pod
     (intsec_c,) = intsec_pod["containers"]
     assert "--mode=intsec" in intsec_c["args"]
+    assert "--owned-pools=substrate-intsec-v2/intsec-v2" in intsec_c["args"]
     assert all("otlp" not in a.lower() for a in intsec_c["args"])
     assert all("otel" not in e["name"].lower() for e in intsec_c["env"])
     assert intsec_c["env"] == [
@@ -439,11 +466,54 @@ def test_v2_workers_distinct_identities_and_trust_boundaries() -> None:
             assert "artifactsActorHost" not in cfg
             assert "brokerActorHost" not in cfg
         if role == "author-runner":
+            assert {
+                (t["atespace"], t["poolNamespace"], t["pool"], t["spare"])
+                for t in cfg["censusTargets"]
+            } == {
+                ("pilot-systrap", "substrate-pilot-systrap", "pilot-systrap", 0),
+                (
+                    "factory-r-homelab-planner",
+                    "substrate-planner-v2",
+                    "planner-v2",
+                    0,
+                ),
+                ("factory-fable", "substrate-fable-v2", "fable-v2", 0),
+                ("factory-arbiter", "substrate-arbiter-v2", "arbiter-v2", 0),
+                (
+                    "factory-memory-audit",
+                    "substrate-memory-audit-v2",
+                    "memory-audit-v2",
+                    0,
+                ),
+                (
+                    "storyboard-agent",
+                    "substrate-storyboard-agent-v2",
+                    "storyboard-agent-v2",
+                    0,
+                ),
+                ("factory-discord-agent", "factory-discord-agent", "bosun", 0),
+                (
+                    "factory-discord-operator",
+                    "factory-discord-operator",
+                    "bosun-operator",
+                    0,
+                ),
+                (
+                    "discord-1501965852042330302",
+                    "discord-1501965852042330302",
+                    "homelab",
+                    0,
+                ),
+                ("discord-explorer", "discord-explorer", "explorer", 0),
+                ("discord-unsafe", "discord-unsafe", "unsafe", 0),
+                ("t3-operator", "t3-operator", "t3-operator", 0),
+            }
+        if role == "intsec-runner":
             assert cfg["censusTargets"] == [
                 {
-                    "atespace": "pilot-systrap",
-                    "poolNamespace": "substrate-pilot-systrap",
-                    "pool": "pilot-systrap",
+                    "atespace": "factory-intsec",
+                    "poolNamespace": "substrate-intsec-v2",
+                    "pool": "intsec-v2",
                     "spare": 0,
                 }
             ]
