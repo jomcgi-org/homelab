@@ -20,6 +20,14 @@ import (
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
 )
 
+// TemporalBridgeClient is an optional extension of BridgeClient for Factory v2
+// Temporal workflow attach, /steer, and /decide updates.
+type TemporalBridgeClient interface {
+	DescribeWorkflow(ctx context.Context, workflowID string) (*protocol.WorkflowStatusResponse, error)
+	SteerWorkflow(ctx context.Context, req protocol.WorkflowSteerRequest) (*protocol.WorkflowUpdateResponse, error)
+	DecideWorkflow(ctx context.Context, req protocol.WorkflowDecideRequest) (*protocol.WorkflowUpdateResponse, error)
+}
+
 // BridgeClient defines the transport contract used by Server to communicate
 // with t3-ate-bridge. Implementations can use HTTP/SSE (over Unix domain socket
 // or TCP/TLS) or an in-memory test double.
@@ -521,6 +529,34 @@ func (c *HTTPClient) RevertActor(ctx context.Context, atespace, name string) (*p
 	var out protocol.ActionResponse
 	path := "/v1/actors/" + url.PathEscape(atespace) + "/" + url.PathEscape(name) + "/revert"
 	if err := c.doJSON(ctx, http.MethodPost, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// DescribeWorkflow attaches/inspects a Temporal workflow via GET /v1/workflows/status.
+func (c *HTTPClient) DescribeWorkflow(ctx context.Context, workflowID string) (*protocol.WorkflowStatusResponse, error) {
+	var out protocol.WorkflowStatusResponse
+	path := "/v1/workflows/status?id=" + url.QueryEscape(workflowID)
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// SteerWorkflow sends a Temporal /steer update via POST /v1/workflows/steer.
+func (c *HTTPClient) SteerWorkflow(ctx context.Context, req protocol.WorkflowSteerRequest) (*protocol.WorkflowUpdateResponse, error) {
+	var out protocol.WorkflowUpdateResponse
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/workflows/steer", req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// DecideWorkflow sends a Temporal /decide update via POST /v1/workflows/decide.
+func (c *HTTPClient) DecideWorkflow(ctx context.Context, req protocol.WorkflowDecideRequest) (*protocol.WorkflowUpdateResponse, error) {
+	var out protocol.WorkflowUpdateResponse
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/workflows/decide", req, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

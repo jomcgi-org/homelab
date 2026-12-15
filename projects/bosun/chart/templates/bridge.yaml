@@ -1,0 +1,409 @@
+{{- /*
+Standalone Bosun Discord bridge (Factory v2 Slice 5).
+Runs direct-ATE turns on scale-to-zero Systrap pools and consumes live turn SSE
+streams from factory-artifacts (/v1/turns/{turn_id}/stream).
+*/}}
+{{- if .Values.bridge.enabled }}
+{{- $b := .Values.bridge }}
+{{- $ns := $b.namespace }}
+{{- $name := "discord-bridge" }}
+{{- $sa := $b.serviceAccountName | default "factory-discord-bridge" }}
+{{- $pools := dict }}
+{{- range $key := keys .Values.pools | sortAlpha }}
+{{- $p := index $.Values.pools $key }}
+{{- if $p.enabled }}
+{{- $_ := set $pools $key (dict
+  "atespace" $p.namespace
+  "pool" $p.name
+  "class" $p.class
+  "hermesCheckpoint" ($p.hermesCheckpoint | default false)
+) }}
+{{- end }}
+{{- end }}
+{{- $policy := merge (dict
+  "directAte" (dict
+    "artifactsUrl" .Values.artifacts.url
+    "streamPathTemplate" "/v1/turns/{turn_id}/stream"
+    "pools" $pools
+  )
+) (deepCopy $b.policy) }}
+{{- if $b.createNamespace }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+    ate.dev/api-access: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    {{- include "bosun.keep" . | nindent 4 }}
+{{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $sa }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    {{- include "bosun.keep" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: discord-bot
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  itemPath: {{ include "bosun.vaultItemPath" $b.tokenSecret | quote }}
+{{- if .Values.imagePullSecret.enabled }}
+---
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+type: kubernetes.io/dockerconfigjson
+metadata:
+  name: {{ .Values.imagePullSecret.name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  itemPath: {{ include "bosun.vaultItemPath" .Values.imagePullSecret | quote }}
+{{- end }}
+{{- if $b.notify.enabled }}
+---
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: factory-notify-caller
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  itemPath: {{ include "bosun.vaultItemPath" $b.notify | quote }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-policy
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+data:
+  policy.json: {{ toJson $policy | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/name: factory-discord-bridge
+    app.kubernetes.io/component: gateway
+  ports:
+    - name: http
+      port: 8080
+      targetPort: health
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+    app.kubernetes.io/name: factory-discord-bridge
+spec:
+  replicas: {{ ternary 0 1 (not (empty .Values.paused)) }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: factory-discord-bridge
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: gateway
+        app.kubernetes.io/name: factory-discord-bridge
+        app.kubernetes.io/part-of: bosun
+      annotations:
+        checksum/policy: {{ toJson $policy | sha256sum }}
+    spec:
+      serviceAccountName: {{ $sa }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ add (int $b.drainSeconds) 30 }}
+      {{- if .Values.imagePullSecret.enabled }}
+      imagePullSecrets:
+        - name: {{ .Values.imagePullSecret.name }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bridge
+          image: {{ include "bosun.imageRef" $b.image | quote }}
+          imagePullPolicy: {{ $b.image.pullPolicy }}
+          command: [/usr/local/bin/discord-bridge]
+          env:
+            - name: DISCORD_POLICY_FILE
+              value: /etc/discord-bridge/policy.json
+            - name: DISCORD_TOKEN_FILE
+              value: /var/run/secrets/discord/token
+            - name: DISCORD_OPERATOR_USER_FILE
+              value: /var/run/secrets/discord-operator/user-id
+            - name: HINDSIGHT_URL
+              value: {{ $b.hindsight.url | quote }}
+            - name: HINDSIGHT_KEY_FILE
+              value: /var/run/secrets/hindsight/tenant-api-key
+            - name: ARTIFACTS_URL
+              value: {{ .Values.artifacts.url | quote }}
+            - name: ARTIFACTS_TOKEN_FILE
+              value: /var/run/secrets/artifacts/token
+            - name: ATE_ENDPOINT
+              value: {{ .Values.substrate.endpoint | quote }}
+            - name: ATE_SERVER_NAME
+              value: {{ .Values.substrate.serverName | quote }}
+            - name: ATE_CA_FILE
+              value: /var/run/secrets/ate-ca/trust-bundle.pem
+            - name: ATE_TOKEN_FILE
+              value: /var/run/secrets/ate/token
+            - name: HEALTH_ADDR
+              value: ":8080"
+            - name: DISCORD_DRAIN_TIMEOUT
+              value: {{ printf "%ds" (int $b.drainSeconds) | quote }}
+            - name: DISCORD_CATCHUP_WINDOW
+              value: {{ $b.catchUpWindow | quote }}
+            {{- if .Values.render.enabled }}
+            - name: DISCORD_RENDER_URL
+              value: {{ printf "http://factory-discord-render.%s.svc:8080" $ns | quote }}
+            {{- end }}
+            {{- if $b.archive.enabled }}
+            - name: ARCHIVE_DATABASE_URL_FILE
+              value: /var/run/secrets/discord-archive/database-url
+            {{- end }}
+            {{- if $b.notify.enabled }}
+            - name: FACTORY_NOTIFY_PASSWORD_FILE
+              value: /var/run/secrets/factory-notify/app-password
+            {{- end }}
+          ports:
+            - name: health
+              containerPort: 8080
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            periodSeconds: 10
+          resources:
+            {{- toYaml $b.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: policy
+              mountPath: /etc/discord-bridge
+              readOnly: true
+            - name: discord
+              mountPath: /var/run/secrets/discord
+              readOnly: true
+            - name: operator
+              mountPath: /var/run/secrets/discord-operator
+              readOnly: true
+            - name: hindsight
+              mountPath: /var/run/secrets/hindsight
+              readOnly: true
+            - name: artifacts-token
+              mountPath: /var/run/secrets/artifacts
+              readOnly: true
+            - name: ate-token
+              mountPath: /var/run/secrets/ate
+              readOnly: true
+            - name: ate-ca
+              mountPath: /var/run/secrets/ate-ca
+              readOnly: true
+            {{- if $b.notify.enabled }}
+            - name: notify
+              mountPath: /var/run/secrets/factory-notify
+              readOnly: true
+            {{- end }}
+            {{- if $b.archive.enabled }}
+            - name: archive
+              mountPath: /var/run/secrets/discord-archive
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: policy
+          configMap:
+            name: {{ $name }}-policy
+        - name: discord
+          secret:
+            secretName: discord-bot
+            items:
+              - key: token
+                path: token
+        - name: operator
+          secret:
+            secretName: discord-bot
+            optional: true
+            items:
+              - key: {{ $b.operatorUserIdKey }}
+                path: user-id
+        - name: hindsight
+          secret:
+            secretName: {{ $b.hindsight.keySecret }}
+            items:
+              - key: tenant-api-key
+                path: tenant-api-key
+        - name: artifacts-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ .Values.artifacts.tokenAudience | quote }}
+                  expirationSeconds: 3600
+                  path: token
+        - name: ate-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ .Values.substrate.tokenAudience | quote }}
+                  expirationSeconds: 3600
+                  path: token
+        - name: ate-ca
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: {{ .Values.substrate.caSignerName | quote }}
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  optional: true
+                  path: trust-bundle.pem
+        {{- if $b.notify.enabled }}
+        - name: notify
+          secret:
+            secretName: factory-notify-caller
+            items:
+              - key: app-password
+                path: app-password
+        {{- end }}
+        {{- if $b.archive.enabled }}
+        - name: archive
+          secret:
+            secretName: {{ $b.archive.secretName }}
+            optional: true
+            items:
+              - key: DATABASE_URL
+                path: database-url
+        {{- end }}
+{{- if .Values.networkPolicy.cilium }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: factory-discord-bridge
+  {{- if and $b.notify.enabled $b.notify.allowedCallers }}
+  ingress:
+    - fromEndpoints:
+        {{- range $caller := $b.notify.allowedCallers }}
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $caller.namespace }}
+            io.cilium.k8s.policy.serviceaccount: {{ $caller.serviceAccount }}
+        {{- end }}
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+          rules:
+            http:
+              - method: POST
+                path: "^/notify$"
+  {{- end }}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.artifacts.namespace }}
+            app.kubernetes.io/name: factory-artifacts
+      toPorts:
+        - ports:
+            - port: {{ .Values.artifacts.port | quote }}
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.substrate.namespace }}
+            app: ate-api-server
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    {{- if .Values.render.enabled }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            app.kubernetes.io/name: factory-discord-render
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    {{- end }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $b.hindsight.namespace }}
+            app.kubernetes.io/name: hindsight
+      toPorts:
+        - ports:
+            - port: "8888"
+              protocol: TCP
+    {{- if $b.archive.enabled }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $b.archive.dbNamespace }}
+            cnpg.io/cluster: {{ $b.archive.dbCluster }}
+      toPorts:
+        - ports:
+            - port: {{ $b.archive.dbPort | quote }}
+              protocol: TCP
+    {{- end }}
+    - toFQDNs:
+        - matchName: discord.com
+        - matchPattern: "*.discord.gg"
+        - matchName: cdn.discordapp.com
+        - matchName: media.discordapp.net
+        - matchName: api.github.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+{{- end }}
+{{- end }}

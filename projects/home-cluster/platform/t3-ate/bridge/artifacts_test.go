@@ -1,0 +1,127 @@
+package bridge
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
+)
+
+func TestHTTPArtifactsClientReserveStreamAndRevoke(t *testing.T) {
+	tokenPath := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenPath, []byte("sa-jwt-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		gotReserveAuth string
+		gotStreamAuth  string
+		gotLastEventID string
+		revokedReason  string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/internal/v1/grants/reserve":
+			gotReserveAuth = r.Header.Get("Authorization")
+			var req ReserveGrantRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(GrantReceipt{
+				TurnID:    req.TurnID,
+				Atespace:  req.Atespace,
+				ActorName: req.ActorName,
+				Status:    "reserved",
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/turns/turn-99/stream":
+			gotStreamAuth = r.Header.Get("Authorization")
+			gotLastEventID = r.Header.Get("Last-Event-ID")
+			w.Header().Set("Content-Type", "text/event-stream")
+			flusher := w.(http.Flusher)
+			fmt.Fprint(w, ": keepalive\n\n")
+			fmt.Fprint(w, "id: 1\nevent: thought\ndata: {\"id\":1,\"turn_id\":\"turn-99\",\"type\":\"thought\",\"text\":\"planning\"}\n\n")
+			fmt.Fprint(w, "id: 2\nevent: tool_call\ndata: {\"id\":2,\"turn_id\":\"turn-99\",\"type\":\"tool_call\",\"tool_id\":\"tc-1\",\"tool_name\":\"bash\",\"payload\":{\"cmd\":\"ls\"}}\n\n")
+			fmt.Fprint(w, "id: 3\nevent: tool_result\ndata: {\"id\":3,\"turn_id\":\"turn-99\",\"type\":\"tool_result\",\"tool_id\":\"tc-1\",\"tool_name\":\"bash\",\"payload\":{\"status\":\"completed\",\"output\":\"ok\"}}\n\n")
+			fmt.Fprint(w, "id: 4\nevent: text\ndata: {\"id\":4,\"turn_id\":\"turn-99\",\"type\":\"text\",\"text\":\"all done\"}\n\n")
+			fmt.Fprint(w, "id: 5\nevent: usage\ndata: {\"id\":5,\"turn_id\":\"turn-99\",\"type\":\"usage\",\"payload\":{\"input_tokens\":50,\"output_tokens\":20,\"cached_tokens\":40}}\n\n")
+			fmt.Fprint(w, "id: 6\nevent: done\ndata: {\"id\":6,\"turn_id\":\"turn-99\",\"type\":\"done\"}\n\n")
+			flusher.Flush()
+		case r.Method == http.MethodPost && r.URL.Path == "/internal/v1/grants/turn-99/revoke":
+			var body struct {
+				Reason string `json:"reason"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			revokedReason = body.Reason
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client, err := NewHTTPArtifactsClient(srv.URL, tokenPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	receipt, err := client.ReserveGrant(context.Background(), ReserveGrantRequest{
+		TurnID:        "turn-99",
+		WorkflowID:    "ate-1",
+		Atespace:      "t3-operator",
+		PoolNamespace: "t3-operator",
+		PoolName:      "t3-operator",
+		ActorName:     "session-ate-1",
+		Generation:    1,
+		Role:          "t3-operator",
+	})
+	if err != nil {
+		t.Fatalf("ReserveGrant failed: %v", err)
+	}
+	if receipt.TurnID != "turn-99" || gotReserveAuth != "Bearer sa-jwt-token" {
+		t.Fatalf("unexpected receipt=%+v auth=%q", receipt, gotReserveAuth)
+	}
+
+	var events []protocol.TurnEvent
+	if err := client.StreamTurn(context.Background(), "turn-99", 0, func(ev protocol.TurnEvent) error {
+		events = append(events, ev)
+		return nil
+	}); err != nil {
+		t.Fatalf("StreamTurn failed: %v", err)
+	}
+	if gotStreamAuth != "Bearer sa-jwt-token" || gotLastEventID != "" {
+		t.Fatalf("unexpected stream auth=%q lastEventID=%q", gotStreamAuth, gotLastEventID)
+	}
+	if len(events) != 6 {
+		t.Fatalf("got %d events, want 6: %+v", len(events), events)
+	}
+	if events[1].Type != protocol.EventToolCall || events[1].ToolCallID != "tc-1" || events[1].ToolStatus != protocol.ToolStatusInProgress {
+		t.Errorf("unexpected tool_call event: %+v", events[1])
+	}
+	if events[2].Type != protocol.EventToolResult || events[2].ToolStatus != protocol.ToolStatusCompleted {
+		t.Errorf("unexpected tool_result event: %+v", events[2])
+	}
+	if events[3].Type != protocol.EventText || events[3].Text != "all done" {
+		t.Errorf("unexpected text event: %+v", events[3])
+	}
+	if events[4].Type != protocol.EventUsage || events[4].InputTokens != 50 || events[4].CachedTokens != 40 {
+		t.Errorf("unexpected usage event: %+v", events[4])
+	}
+	if events[5].Type != protocol.EventDone || events[5].StopReason != protocol.StopEndTurn {
+		t.Errorf("unexpected done event: %+v", events[5])
+	}
+
+	if err := client.RevokeGrant(context.Background(), "turn-99", "completed"); err != nil {
+		t.Fatalf("RevokeGrant failed: %v", err)
+	}
+	if revokedReason != "completed" {
+		t.Errorf("revokedReason = %q, want completed", revokedReason)
+	}
+}

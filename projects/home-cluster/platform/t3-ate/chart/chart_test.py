@@ -1,4 +1,4 @@
-"""Render-test the t3-ate Helm chart security posture, network policy, and wiring."""
+"""Render-test the t3-ate v2 Helm chart security posture, network policy, and wiring."""
 
 from __future__ import annotations
 
@@ -34,25 +34,48 @@ def _render(*sets: str, use_deploy_values: bool = False) -> list[dict[str, Any]]
     return [doc for doc in yaml.safe_load_all(result.stdout) if doc]
 
 
-def _one(docs: list[dict[str, Any]], kind: str, name: str) -> dict[str, Any]:
-    found = [d for d in docs if d["kind"] == kind and d["metadata"]["name"] == name]
-    assert len(found) == 1, f"expected one {kind}/{name}, found {len(found)}"
+def _one(
+    docs: list[dict[str, Any]], kind: str, name: str, namespace: str | None = None
+) -> dict[str, Any]:
+    found = [
+        d
+        for d in docs
+        if d["kind"] == kind
+        and d["metadata"]["name"] == name
+        and (namespace is None or d["metadata"].get("namespace") == namespace)
+    ]
+    assert len(found) == 1, (
+        f"expected one {kind}/{namespace}/{name}, found {len(found)}"
+    )
     return found[0]
+
+
+def test_zero_kagent_or_cluster_local_or_kube_rbac() -> None:
+    docs = _render(use_deploy_values=True)
+    rendered = yaml.safe_dump_all(docs).lower()
+    assert "kagent" not in rendered
+    assert (".svc." + "cluster.local") not in rendered
+    assert not [
+        d
+        for d in docs
+        if d["kind"] in ("Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding")
+    ]
 
 
 def test_service_account_is_pinned_and_disables_default_token_mount() -> None:
     docs = _render()
-    sa = _one(docs, "ServiceAccount", "t3-ate-bridge")
-    assert sa["metadata"]["namespace"] == "t3-ate"
+    sa = _one(docs, "ServiceAccount", "t3-ate-bridge", namespace="t3-ate")
     assert sa["automountServiceAccountToken"] is False
     annotations = sa["metadata"]["annotations"]
     assert annotations["argocd.argoproj.io/sync-options"] == "Prune=false,Delete=false"
     assert annotations["helm.sh/resource-policy"] == "keep"
 
 
-def test_deployment_security_posture_volumes_and_probes() -> None:
+def test_deployment_security_posture_podidentity_artifacts_temporal_and_socket() -> (
+    None
+):
     docs = _render()
-    deploy = _one(docs, "Deployment", "t3-ate-bridge")
+    deploy = _one(docs, "Deployment", "t3-ate-bridge", namespace="t3-ate")
     assert deploy["spec"]["strategy"] == {"type": "Recreate"}
 
     pod = deploy["spec"]["template"]["spec"]
@@ -107,9 +130,14 @@ def test_deployment_security_posture_volumes_and_probes() -> None:
     args = container["args"]
     for expected in (
         "--config=/etc/t3-ate/config.json",
-        "--kagent-url=http://kagent-controller.kagent.svc:8083",
-        "--kagent-grpc=kagent-controller.kagent.svc:8083",
-        "--kagent-token-file=/var/run/secrets/kagent/token",
+        "--artifacts-url=http://factory-artifacts.factory.svc:8080",
+        "--artifacts-token-file=/var/run/secrets/artifacts/token",
+        "--temporal-address=temporal-server.factory.svc:7233",
+        "--temporal-namespace=factory",
+        "--temporal-server-name=temporal-server.factory.svc",
+        "--temporal-tls-cert=/run/podidentity.podcert.ate.dev/credential-bundle.pem",
+        "--temporal-tls-key=/run/podidentity.podcert.ate.dev/credential-bundle.pem",
+        "--temporal-tls-ca=/run/servicedns.podcert.ate.dev/trust-bundle.pem",
         "--ate-endpoint=dns:///api.ate-system.svc:443",
         "--ate-server-name=api.ate-system.svc",
         "--ate-ca-file=/var/run/secrets/ate-ca/trust-bundle.pem",
@@ -123,17 +151,37 @@ def test_deployment_security_posture_volumes_and_probes() -> None:
     volumes = {v["name"]: v for v in pod["volumes"]}
     assert set(volumes) == {
         "config",
-        "kagent-token",
+        "artifacts-token",
+        "podidentity",
+        "servicedns",
         "ate-token",
         "ate-ca",
         "socket-directory",
     }
-    assert volumes["kagent-token"]["projected"]["sources"] == [
+    assert volumes["artifacts-token"]["projected"]["sources"] == [
         {
             "serviceAccountToken": {
-                "audience": "kagent-invocation",
+                "audience": "factory-artifacts",
                 "expirationSeconds": 3600,
                 "path": "token",
+            }
+        }
+    ]
+    assert volumes["podidentity"]["projected"]["sources"] == [
+        {
+            "podCertificate": {
+                "signerName": "podidentity.podcert.ate.dev/identity",
+                "keyType": "ECDSAP384",
+                "credentialBundlePath": "credential-bundle.pem",
+            }
+        }
+    ]
+    assert volumes["servicedns"]["projected"]["sources"] == [
+        {
+            "clusterTrustBundle": {
+                "signerName": "servicedns.podcert.ate.dev/identity",
+                "labelSelector": {"matchLabels": {"podcert.ate.dev/canarying": "live"}},
+                "path": "trust-bundle.pem",
             }
         }
     ]
@@ -146,20 +194,15 @@ def test_deployment_security_posture_volumes_and_probes() -> None:
             }
         }
     ]
-    (ca_source,) = volumes["ate-ca"]["projected"]["sources"]
-    assert ca_source["clusterTrustBundle"]["signerName"] == (
-        "servicedns.podcert.ate.dev/identity"
-    )
-    assert ca_source["clusterTrustBundle"]["optional"] is True
     assert volumes["socket-directory"] == {
         "name": "socket-directory",
         "hostPath": {"path": "/run/t3-ate-bridge", "type": "Directory"},
     }
 
 
-def test_network_policy_denies_all_ingress_and_restricts_egress() -> None:
+def test_network_policy_denies_all_ingress_and_allows_temporal_artifacts_ate() -> None:
     docs = _render()
-    cnp = _one(docs, "CiliumNetworkPolicy", "t3-ate-bridge")["spec"]
+    cnp = _one(docs, "CiliumNetworkPolicy", "t3-ate-bridge", namespace="t3-ate")["spec"]
     assert cnp["endpointSelector"] == {
         "matchLabels": {"app.kubernetes.io/name": "t3-ate-bridge"}
     }
@@ -182,13 +225,23 @@ def test_network_policy_denies_all_ingress_and_restricts_egress() -> None:
             "toEndpoints": [
                 {
                     "matchLabels": {
-                        "k8s:io.kubernetes.pod.namespace": "kagent",
-                        "app.kubernetes.io/name": "kagent",
-                        "app.kubernetes.io/component": "controller",
+                        "k8s:io.kubernetes.pod.namespace": "factory",
+                        "app.kubernetes.io/name": "temporal-server",
                     }
                 }
             ],
-            "toPorts": [{"ports": [{"port": "8083", "protocol": "TCP"}]}],
+            "toPorts": [{"ports": [{"port": "7233", "protocol": "TCP"}]}],
+        },
+        {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "factory",
+                        "app.kubernetes.io/name": "factory-artifacts",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
         },
         {
             "toEndpoints": [
@@ -203,54 +256,54 @@ def test_network_policy_denies_all_ingress_and_restricts_egress() -> None:
         },
     ]
 
-    # Disabling ate drops the ate-api-server egress rule, volumes, and flags.
     no_ate = _render("ate.enabled=false")
-    cnp_no_ate = _one(no_ate, "CiliumNetworkPolicy", "t3-ate-bridge")["spec"]
-    assert len(cnp_no_ate["egress"]) == 2
+    cnp_no_ate = _one(
+        no_ate, "CiliumNetworkPolicy", "t3-ate-bridge", namespace="t3-ate"
+    )["spec"]
+    assert len(cnp_no_ate["egress"]) == 3
     assert "ate-api-server" not in yaml.safe_dump(cnp_no_ate)
-    deploy_no_ate = _one(no_ate, "Deployment", "t3-ate-bridge")
-    vol_names = {
-        v["name"] for v in deploy_no_ate["spec"]["template"]["spec"]["volumes"]
-    }
-    assert "ate-token" not in vol_names
-    assert "ate-ca" not in vol_names
 
 
-def test_configmap_renders_deploy_agent_allowlist() -> None:
+def test_configmap_and_operator_pool_default_to_systrap_t3_operator() -> None:
     docs = _render(use_deploy_values=True)
-    cm = _one(docs, "ConfigMap", "t3-ate-bridge")
+    cm = _one(docs, "ConfigMap", "t3-ate-bridge", namespace="t3-ate")
     cfg = json.loads(cm["data"]["config.json"])
-    assert cfg["defaultAgentId"]
+    assert cfg["defaultAgentId"] == "t3-operator/t3-operator"
+    assert cfg["temporalNamespace"] == "factory"
+    assert cfg["agents"][0]["id"] == "t3-operator/t3-operator"
+    assert cfg["agents"][0]["poolClass"] == "systrap"
+    assert "discoverAllAgents" not in cfg
+    assert "delegatedIdentities" not in cfg
+
     agent_ids = [a["id"] for a in cfg["agents"]]
-    assert cfg["defaultAgentId"] in agent_ids
-    assert "discord-explorer/explorer" in agent_ids
-    assert "factory-discord-operator/bosun-operator" in agent_ids
-    assert "factory-r-homelab/homelab-codex" in agent_ids
+    assert "factory-r-homelab/coder-v2" in agent_ids
+    assert "factory-r-homelab-review/reviewer-v2" in agent_ids
     for agent in cfg["agents"]:
         assert agent["id"] == f"{agent['namespace']}/{agent['name']}"
         assert agent["atespace"] == agent["namespace"]
         assert agent["displayName"]
-    codex = next(
-        a for a in cfg["agents"] if a["id"] == "factory-r-homelab/homelab-codex"
-    )
-    assert "github.com/jomcgi-org/homelab" in codex["repoPatterns"]
-    assert cfg["monitorAtespaces"] == []
 
-    extra = _render("monitorAtespaces[0]=factory-extra")
-    extra_cfg = json.loads(
-        _one(extra, "ConfigMap", "t3-ate-bridge")["data"]["config.json"]
+    # Scale-to-zero Systrap t3-operator pool renders when enabled in deploy values.
+    wp = _one(docs, "WorkerPool", "t3-operator", namespace="t3-operator")
+    assert wp["apiVersion"] == "ate.dev/v1"
+    assert wp["spec"]["sandboxClasses"] == [
+        {"name": "gvisor", "configRef": {"name": "gvisor-default"}}
+    ]
+    hpa = _one(docs, "HorizontalPodAutoscaler", "t3-operator", namespace="t3-operator")
+    assert hpa["spec"]["minReplicas"] == 0
+    assert hpa["spec"]["metrics"][0]["external"]["metric"]["name"] == (
+        "factory_worker_pool_workers_wanted"
     )
-    assert extra_cfg["monitorAtespaces"] == ["factory-extra"]
+    assert hpa["spec"]["behavior"]["scaleDown"]["stabilizationWindowSeconds"] == 600
 
 
 def test_ghcr_pull_secret_and_admission_allowlist() -> None:
     docs = _render()
-    deploy = _one(docs, "Deployment", "t3-ate-bridge")
+    deploy = _one(docs, "Deployment", "t3-ate-bridge", namespace="t3-ate")
     pod = deploy["spec"]["template"]["spec"]
     assert pod["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
 
-    item = _one(docs, "OnePasswordItem", "ghcr-imagepull-secret")
-    assert item["metadata"]["namespace"] == "t3-ate"
+    item = _one(docs, "OnePasswordItem", "ghcr-imagepull-secret", namespace="t3-ate")
     assert item["type"] == "kubernetes.io/dockerconfigjson"
     assert item["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] == "-2"
     vault = "k8s-homelab"
@@ -269,148 +322,3 @@ def test_ghcr_pull_secret_and_admission_allowlist() -> None:
     allow_cm = _one(admission_docs, "ConfigMap", "onepassword-allowed-items")
     allowed = allow_cm["data"]["t3-ate"].splitlines()
     assert item_path in allowed
-
-
-def test_delegated_identities_rbac_netpol_and_projected_kube_api_volume() -> None:
-    # Default render (empty delegatedIdentities, discoverAllAgents=false) emits
-    # no RBAC or kube-apiserver egress.
-    default_docs = _render()
-    assert not [
-        d
-        for d in default_docs
-        if d["kind"] in ("Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding")
-    ]
-
-    # Deploy values enable cluster-wide read-only Agent discovery plus strictly
-    # namespaced TokenRequest RBAC for the 5 factory callers.
-    docs = _render(use_deploy_values=True)
-
-    cluster_role = _one(docs, "ClusterRole", "t3-ate-bridge-agent-reader")
-    assert cluster_role["rules"] == [
-        {
-            "apiGroups": ["api.kagent.dev"],
-            "resources": ["agents"],
-            "verbs": ["get", "list"],
-        }
-    ]
-    cluster_binding = _one(docs, "ClusterRoleBinding", "t3-ate-bridge-agent-reader")
-    assert cluster_binding["roleRef"] == {
-        "apiGroup": "rbac.authorization.k8s.io",
-        "kind": "ClusterRole",
-        "name": "t3-ate-bridge-agent-reader",
-    }
-    assert cluster_binding["subjects"] == [
-        {
-            "kind": "ServiceAccount",
-            "name": "t3-ate-bridge",
-            "namespace": "t3-ate",
-        }
-    ]
-
-    roles = {d["metadata"]["namespace"]: d for d in docs if d["kind"] == "Role"}
-    assert set(roles) == {"factory", "factory-discord"}
-    assert roles["factory"]["metadata"]["name"] == "t3-ate-bridge-token-minter"
-    assert roles["factory"]["rules"] == [
-        {
-            "apiGroups": [""],
-            "resources": ["serviceaccounts/token"],
-            "verbs": ["create"],
-            "resourceNames": [
-                "factory-connector",
-                "factory-intsec-audit",
-                "factory-intsec-triage",
-                "factory-reviewer",
-            ],
-        }
-    ]
-    assert roles["factory-discord"]["metadata"]["name"] == "t3-ate-bridge-token-minter"
-    assert roles["factory-discord"]["rules"] == [
-        {
-            "apiGroups": [""],
-            "resources": ["serviceaccounts/token"],
-            "verbs": ["create"],
-            "resourceNames": ["discord-bridge"],
-        }
-    ]
-
-    bindings = {
-        d["metadata"]["namespace"]: d for d in docs if d["kind"] == "RoleBinding"
-    }
-    assert set(bindings) == {"factory", "factory-discord"}
-    for ns, rb in bindings.items():
-        assert rb["metadata"]["name"] == "t3-ate-bridge-token-minter"
-        assert rb["roleRef"] == {
-            "apiGroup": "rbac.authorization.k8s.io",
-            "kind": "Role",
-            "name": "t3-ate-bridge-token-minter",
-        }
-        assert rb["subjects"] == [
-            {
-                "kind": "ServiceAccount",
-                "name": "t3-ate-bridge",
-                "namespace": "t3-ate",
-            }
-        ]
-
-    deploy = _one(docs, "Deployment", "t3-ate-bridge")
-    pod = deploy["spec"]["template"]["spec"]
-    assert pod["automountServiceAccountToken"] is False
-    (container,) = pod["containers"]
-    for expected in (
-        "--kagent-token-audience=kagent-invocation",
-        "--kube-api-url=https://kubernetes.default.svc:443",
-        "--kube-token-file=/var/run/secrets/kube-api/token",
-        "--kube-ca-file=/var/run/secrets/kube-api/ca.crt",
-    ):
-        assert expected in container["args"]
-
-    volumes = {v["name"]: v for v in pod["volumes"]}
-    assert "kube-api-access" in volumes
-    assert volumes["kube-api-access"]["projected"]["sources"] == [
-        {"serviceAccountToken": {"expirationSeconds": 3600, "path": "token"}},
-        {
-            "configMap": {
-                "name": "kube-root-ca.crt",
-                "items": [{"key": "ca.crt", "path": "ca.crt"}],
-            }
-        },
-    ]
-
-    cnp = _one(docs, "CiliumNetworkPolicy", "t3-ate-bridge")["spec"]
-    assert {"toEntities": ["kube-apiserver"]} in cnp["egress"]
-
-    cm = _one(docs, "ConfigMap", "t3-ate-bridge")
-    cfg = json.loads(cm["data"]["config.json"])
-    assert cfg["discoverAllAgents"] is True
-    assert len(cfg["delegatedIdentities"]) == 5
-    for ident in cfg["delegatedIdentities"]:
-        assert ident["agentIds"] == ["*"]
-
-
-def test_discover_all_agents_standalone_enables_kube_api_without_token_minter() -> None:
-    docs = _render(
-        "discoverAllAgents=true",
-        "excludeNamespaces[0]=kube-system",
-        "excludeAgents[0]=discord-unsafe/unsafe",
-    )
-    assert not [d for d in docs if d["kind"] in ("Role", "RoleBinding")]
-    _one(docs, "ClusterRole", "t3-ate-bridge-agent-reader")
-    _one(docs, "ClusterRoleBinding", "t3-ate-bridge-agent-reader")
-
-    deploy = _one(docs, "Deployment", "t3-ate-bridge")
-    pod = deploy["spec"]["template"]["spec"]
-    (container,) = pod["containers"]
-    assert "--kube-api-url=https://kubernetes.default.svc:443" in container["args"]
-    assert "--kube-token-file=/var/run/secrets/kube-api/token" in container["args"]
-    assert "--kube-ca-file=/var/run/secrets/kube-api/ca.crt" in container["args"]
-    assert not any(a.startswith("--kagent-token-audience=") for a in container["args"])
-    assert "kube-api-access" in {v["name"] for v in pod["volumes"]}
-
-    cnp = _one(docs, "CiliumNetworkPolicy", "t3-ate-bridge")["spec"]
-    assert {"toEntities": ["kube-apiserver"]} in cnp["egress"]
-
-    cm = _one(docs, "ConfigMap", "t3-ate-bridge")
-    cfg = json.loads(cm["data"]["config.json"])
-    assert cfg["discoverAllAgents"] is True
-    assert cfg["excludeNamespaces"] == ["kube-system"]
-    assert cfg["excludeAgents"] == ["discord-unsafe/unsafe"]

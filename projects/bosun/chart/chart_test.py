@@ -1,0 +1,287 @@
+"""Render-test the standalone Bosun Helm chart and Argo CD Application."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+_CHART_DIR = Path(__file__).resolve().parent
+_DEPLOY_VALUES = Path(
+    os.environ.get("DEPLOY_VALUES", _CHART_DIR.parent / "deploy" / "values.yaml")
+)
+_APPLICATION_YAML = Path(
+    os.environ.get(
+        "APPLICATION_YAML", _CHART_DIR.parent / "deploy" / "application.yaml"
+    )
+)
+
+_EXPECTED_POOLS = {
+    ("factory-discord-agent", "bosun"): 600,
+    ("factory-discord-operator", "bosun-operator"): 600,
+    ("discord-1501965852042330302", "homelab"): 600,
+    ("discord-explorer", "explorer"): 900,
+    ("discord-unsafe", "unsafe"): 900,
+}
+
+
+def _render(*sets: str, use_deploy_values: bool = False) -> list[dict[str, Any]]:
+    argv = [
+        os.environ.get("HELM_BIN", "helm"),
+        "template",
+        "bosun",
+        str(_CHART_DIR),
+        "--namespace",
+        "factory-discord",
+    ]
+    if use_deploy_values:
+        argv += ["--values", str(_DEPLOY_VALUES)]
+    for item in sets:
+        argv += ["--set", item]
+    result = subprocess.run(argv, capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    return [doc for doc in yaml.safe_load_all(result.stdout) if doc]
+
+
+def _one(
+    docs: list[dict[str, Any]], kind: str, name: str, namespace: str | None = None
+) -> dict[str, Any]:
+    found = [
+        d
+        for d in docs
+        if d["kind"] == kind
+        and d["metadata"]["name"] == name
+        and (namespace is None or d["metadata"].get("namespace") == namespace)
+    ]
+    assert len(found) == 1, (
+        f"expected one {kind}/{namespace}/{name}, found {len(found)}"
+    )
+    return found[0]
+
+
+def test_zero_kagent_resources_or_references() -> None:
+    docs = _render(use_deploy_values=True)
+    rendered_text = yaml.safe_dump_all(docs).lower()
+    assert "kagent" not in rendered_text
+    assert (".svc." + "cluster.local") not in rendered_text
+    for doc in docs:
+        assert not doc["apiVersion"].startswith("api.kagent.dev/")
+
+
+def test_systrap_scale_to_zero_worker_pools_and_hpas() -> None:
+    docs = _render(use_deploy_values=True)
+
+    pools = {
+        (d["metadata"]["namespace"], d["metadata"]["name"]): d
+        for d in docs
+        if d["kind"] == "WorkerPool"
+    }
+    assert set(pools) == set(_EXPECTED_POOLS)
+
+    hpas = {
+        (d["metadata"]["namespace"], d["metadata"]["name"]): d
+        for d in docs
+        if d["kind"] == "HorizontalPodAutoscaler"
+    }
+    assert set(hpas) == set(_EXPECTED_POOLS)
+
+    for (ns, name), expected_stabilization in _EXPECTED_POOLS.items():
+        wp = pools[(ns, name)]
+        assert wp["apiVersion"] == "ate.dev/v1"
+        assert wp["spec"]["replicas"] == 1
+        assert wp["spec"]["sandboxClasses"] == [
+            {"name": "gvisor", "configRef": {"name": "gvisor-default"}}
+        ]
+        # Systrap only: never set platform: kvm on Bosun pools.
+        assert "platform" not in wp["spec"]["sandboxClasses"][0]
+        assert wp["spec"]["template"]["serviceAccountName"] == f"{name}-worker"
+
+        hpa = hpas[(ns, name)]
+        assert hpa["apiVersion"] == "autoscaling/v2"
+        spec = hpa["spec"]
+        assert spec["scaleTargetRef"] == {
+            "apiVersion": "ate.dev/v1",
+            "kind": "WorkerPool",
+            "name": name,
+        }
+        assert spec["minReplicas"] == 0
+        assert spec["maxReplicas"] >= 1
+        (metric,) = spec["metrics"]
+        assert metric == {
+            "type": "External",
+            "external": {
+                "metric": {
+                    "name": "factory_worker_pool_workers_wanted",
+                    "selector": {
+                        "matchLabels": {
+                            "pool_namespace": ns,
+                            "pool": name,
+                        }
+                    },
+                },
+                "target": {"type": "AverageValue", "averageValue": "1"},
+            },
+        }
+        assert spec["behavior"]["scaleUp"]["stabilizationWindowSeconds"] == 0
+        assert (
+            spec["behavior"]["scaleDown"]["stabilizationWindowSeconds"]
+            == expected_stabilization
+        )
+
+        # Namespace and worker CiliumNetworkPolicy exist per pool.
+        ns_doc = _one(docs, "Namespace", ns)
+        assert (
+            ns_doc["metadata"]["labels"]["factory.jomcgi.dev/substrate-workers"]
+            == "true"
+        )
+        assert (
+            ns_doc["metadata"]["labels"]["pod-security.kubernetes.io/enforce"]
+            == "privileged"
+        )
+        _one(docs, "CiliumNetworkPolicy", "substrate-workers", namespace=ns)
+
+
+def test_bridge_consumes_factory_artifacts_sse_and_has_scoped_netpol() -> None:
+    docs = _render(use_deploy_values=True)
+    deploy = _one(docs, "Deployment", "discord-bridge", namespace="factory-discord")
+    assert deploy["spec"]["strategy"] == {"type": "Recreate"}
+    pod = deploy["spec"]["template"]["spec"]
+    assert pod["serviceAccountName"] == "factory-discord-bridge"
+    assert pod["automountServiceAccountToken"] is False
+    assert pod["securityContext"]["runAsNonRoot"] is True
+    assert pod["securityContext"]["runAsUser"] == 65532
+
+    (container,) = pod["containers"]
+    env = {item["name"]: item["value"] for item in container["env"]}
+    assert env["ARTIFACTS_URL"] == "http://factory-artifacts.factory.svc:8080"
+    assert env["ARTIFACTS_TOKEN_FILE"] == "/var/run/secrets/artifacts/token"
+    assert env["ATE_ENDPOINT"] == "dns:///api.ate-system.svc:443"
+    assert (
+        env["DISCORD_RENDER_URL"]
+        == "http://factory-discord-render.factory-discord.svc:8080"
+    )
+    assert not any(k.startswith("KAGENT_") for k in env)
+
+    volumes = {v["name"]: v for v in pod["volumes"]}
+    assert volumes["artifacts-token"]["projected"]["sources"] == [
+        {
+            "serviceAccountToken": {
+                "audience": "factory-artifacts",
+                "expirationSeconds": 3600,
+                "path": "token",
+            }
+        }
+    ]
+    assert volumes["ate-token"]["projected"]["sources"] == [
+        {
+            "serviceAccountToken": {
+                "audience": "api.ate-system.svc",
+                "expirationSeconds": 3600,
+                "path": "token",
+            }
+        }
+    ]
+
+    cm = _one(docs, "ConfigMap", "discord-bridge-policy", namespace="factory-discord")
+    policy = json.loads(cm["data"]["policy.json"])
+    direct = policy["directAte"]
+    assert direct["artifactsUrl"] == "http://factory-artifacts.factory.svc:8080"
+    assert direct["streamPathTemplate"] == "/v1/turns/{turn_id}/stream"
+    assert set(direct["pools"]) == {
+        "agent",
+        "operator",
+        "homelab",
+        "explorer",
+        "unsafe",
+    }
+    assert direct["pools"]["homelab"]["hermesCheckpoint"] is True
+
+    cnp = _one(
+        docs, "CiliumNetworkPolicy", "discord-bridge", namespace="factory-discord"
+    )["spec"]
+    assert any(
+        {
+            "matchLabels": {
+                "k8s:io.kubernetes.pod.namespace": "factory",
+                "app.kubernetes.io/name": "factory-artifacts",
+            }
+        }
+        in rule.get("toEndpoints", [])
+        and rule["toPorts"] == [{"ports": [{"port": "8080", "protocol": "TCP"}]}]
+        for rule in cnp["egress"]
+    )
+    assert any(
+        {
+            "matchLabels": {
+                "k8s:io.kubernetes.pod.namespace": "ate-system",
+                "app": "ate-api-server",
+            }
+        }
+        in rule.get("toEndpoints", [])
+        and rule["toPorts"] == [{"ports": [{"port": "443", "protocol": "TCP"}]}]
+        for rule in cnp["egress"]
+    )
+    assert cnp["ingress"] == [
+        {
+            "fromEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "factory",
+                        "io.cilium.k8s.policy.serviceaccount": "author-apply",
+                    }
+                }
+            ],
+            "toPorts": [
+                {
+                    "ports": [{"port": "8080", "protocol": "TCP"}],
+                    "rules": {"http": [{"method": "POST", "path": "^/notify$"}]},
+                }
+            ],
+        }
+    ]
+
+
+def test_render_network_policy_enforces_home_585_1() -> None:
+    docs = _render(use_deploy_values=True)
+    cnp = _one(
+        docs,
+        "CiliumNetworkPolicy",
+        "factory-discord-render",
+        namespace="factory-discord",
+    )["spec"]
+    assert cnp["egressDeny"] == [{"toEntities": ["all"]}]
+    assert cnp["ingress"] == [
+        {
+            "fromEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "factory-discord",
+                        "app.kubernetes.io/name": "factory-discord-bridge",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+        }
+    ]
+
+
+def test_argocd_application_ignores_hpa_owned_workerpool_replicas() -> None:
+    app = yaml.safe_load(_APPLICATION_YAML.read_text())
+    assert app["kind"] == "Application"
+    assert app["metadata"]["name"] == "bosun"
+    assert (
+        app["metadata"]["annotations"]["argocd.argoproj.io/compare-options"]
+        == "ServerSideDiff=true"
+    )
+    ignored = {
+        (entry["namespace"], entry["name"])
+        for entry in app["spec"]["ignoreDifferences"]
+        if entry.get("group") == "ate.dev"
+        and entry.get("kind") == "WorkerPool"
+        and entry.get("jsonPointers") == ["/spec/replicas"]
+    }
+    assert ignored == set(_EXPECTED_POOLS)

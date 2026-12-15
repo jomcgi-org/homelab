@@ -1,6 +1,7 @@
-# In-cluster bridge exposing allowlisted kagent Agents and Agent Substrate
-# (ate.dev) actor controls to the operator node T3 Code ACP provider over a
-# host-proxied Unix domain socket.
+# In-cluster bridge exposing an authorized direct-ATE / Temporal agent registry,
+# live factory-artifacts SSE streaming, Temporal attach /steer /decide, and
+# Agent Substrate (ate.dev) actor controls to the operator node T3 Code ACP
+# provider over a host-proxied Unix domain socket.
 
 image:
   # Overwritten at build time by helm_chart(images = ...): the published chart
@@ -21,15 +22,25 @@ ghcrPullSecret:
 
 serviceAccount:
   # Fixed name matched by edge-admission's factory-t3-ate-socket policy and
-  # kept across upgrades so its ServiceAccount UID (kagent principal identity)
-  # is preserved.
+  # Temporal's SPIFFE allowlist (spiffe://cluster.local/ns/t3-ate/sa/t3-ate-bridge).
   name: t3-ate-bridge
 
-kagent:
-  namespace: kagent
-  url: http://kagent-controller.kagent.svc:8083
-  grpc: kagent-controller.kagent.svc:8083
-  tokenAudience: kagent-invocation
+artifacts:
+  enabled: true
+  namespace: factory
+  url: http://factory-artifacts.factory.svc:8080
+  port: 8080
+  tokenAudience: factory-artifacts
+
+temporal:
+  enabled: true
+  namespace: factory
+  address: temporal-server.factory.svc:7233
+  serverName: temporal-server.factory.svc
+  port: 7233
+  temporalNamespace: factory
+  podIdentitySignerName: podidentity.podcert.ate.dev/identity
+  caSignerName: servicedns.podcert.ate.dev/identity
 
 ate:
   enabled: true
@@ -68,32 +79,46 @@ tolerations:
 
 priorityClassName: factory-platform
 
-# Allowlisted kagent Agents exposed to T3 threads (overridden in deploy/values.yaml).
-# When discoverAllAgents is true, t3-ate-bridge dynamically lists all cluster
-# api.kagent.dev/v1alpha3 Agents and treats entries in `agents` as optional
-# metadata overrides (displayName, description, egressSummary, repoPatterns).
-defaultAgentId: ""
-discoverAllAgents: false
-excludeNamespaces: []
-excludeAgents: []
-agents: []
-# Extra Substrate atespaces (beyond allowlisted/discovered agents) visible in /ate-factory.
+# Authorized direct-ATE / Temporal agent registry (overridden in deploy/values.yaml).
+# Locked default puts t3-operator on scale-to-zero Systrap first.
+defaultAgentId: t3-operator/t3-operator
+temporalNamespace: factory
+agents:
+  - id: t3-operator/t3-operator
+    namespace: t3-operator
+    name: t3-operator
+    atespace: t3-operator
+    pool: t3-operator
+    actorTemplate: t3-operator
+    poolClass: systrap
+    temporalNamespace: factory
+    taskQueue: author-runner
+    displayName: T3 Operator (Systrap)
+    description: Interactive scale-to-zero Systrap direct-ATE operator sandbox.
+    harness: claude
+    egressSummary: factory-artifacts SSE + broker Claude relay
+# Extra Substrate atespaces (beyond authorized agents) visible in /ate-factory.
 monitorAtespaces: []
 
-# Kubernetes API endpoint used when delegatedIdentities or discoverAllAgents is
-# enabled (for scoped TokenRequest minting and/or read-only Agent discovery).
-kubeApi:
-  url: https://kubernetes.default.svc:443
-
-# Explicitly allowlisted factory caller ServiceAccounts whose kagent sessions
-# t3-ate-bridge may inspect, watch, revert, and steer via tightly scoped
-# namespaced RBAC (create on serviceaccounts/token restricted by resourceNames).
-# Example:
-#   - namespace: factory
-#     serviceAccount: factory-connector
-#     agentIds:
-#       - factory-r-homelab/homelab-codex
-delegatedIdentities: []
+# Scale-to-zero Systrap WorkerPool and HPA for t3-operator (enabled in deploy/values.yaml).
+operatorPool:
+  enabled: false
+  namespace: t3-operator
+  name: t3-operator
+  workerImage: ghcr.io/jomcgi-org/homelab/substrate-fork/ateworker-gvisor:fork-005fcb5ff18b@sha256:6017cdae1d4a4f7804eff44eea46c36d44d3bc6d298055a58a37a875db2d67cb
+  sandboxConfig: gvisor-default
+  minReplicas: 0
+  maxReplicas: 2
+  scaleDown:
+    stabilizationWindowSeconds: 600
+    periodSeconds: 300
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      cpu: "4"
+      memory: 9Gi
 
 resources:
   requests:

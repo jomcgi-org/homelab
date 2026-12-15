@@ -5,8 +5,8 @@ metadata:
   namespace: argocd
   annotations:
     argocd.argoproj.io/sync-wave: "5"
-    # ArgoCD's built-in schema predates Kubernetes 1.37's clusterTrustBundle
-    # projected volume; let the API server compute the diff instead.
+    # ArgoCD's built-in schema predates Kubernetes 1.37's podCertificate and
+    # clusterTrustBundle projected volumes; let the API server compute the diff.
     argocd.argoproj.io/compare-options: ServerSideDiff=true
   finalizers:
     - resources-finalizer.argocd.argoproj.io
@@ -26,6 +26,12 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: t3-ate
+  ignoreDifferences:
+    - group: ate.dev
+      kind: WorkerPool
+      namespace: t3-operator
+      name: t3-operator
+      jsonPointers: [/spec/replicas]
   syncPolicy:
     automated:
       prune: true
@@ -37,6 +43,7 @@ spec:
     syncOptions:
       - CreateNamespace=true
       - ServerSideApply=true
+      - RespectIgnoreDifferences=true
     retry:
       limit: -1
       refresh: true

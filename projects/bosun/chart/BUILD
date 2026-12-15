@@ -1,0 +1,32 @@
+load("//bazel/helm:defs.bzl", "helm_chart")
+load("//bazel/tools/pytest:defs.bzl", "py_test")
+
+# gazelle:exclude chart_test.py
+
+helm_chart(
+    name = "chart",
+    lint = True,
+    publish = True,
+    visibility = ["//visibility:public"],
+)
+
+py_test(
+    name = "chart_test",
+    srcs = ["chart_test.py"],
+    data = [
+        "Chart.yaml",
+        "values.yaml",
+        "//projects/bosun/deploy:application.yaml",
+        "//projects/bosun/deploy:deploy_values",
+        "@multitool//tools/helm",
+    ] + glob(["templates/**/*"]),
+    env = {
+        "APPLICATION_YAML": "$(rootpath //projects/bosun/deploy:application.yaml)",
+        "DEPLOY_VALUES": "$(rootpath //projects/bosun/deploy:deploy_values)",
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+    },
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)

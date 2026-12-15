@@ -1,11 +1,8 @@
 {{- $config := dict
   "defaultAgentId" (.Values.defaultAgentId | default "")
-  "discoverAllAgents" (.Values.discoverAllAgents | default false)
-  "excludeNamespaces" (.Values.excludeNamespaces | default list)
-  "excludeAgents" (.Values.excludeAgents | default list)
+  "temporalNamespace" (.Values.temporalNamespace | default .Values.temporal.temporalNamespace | default "factory")
   "agents" (.Values.agents | default list)
   "monitorAtespaces" (.Values.monitorAtespaces | default list)
-  "delegatedIdentities" (.Values.delegatedIdentities | default list)
 -}}
 apiVersion: v1
 kind: ConfigMap

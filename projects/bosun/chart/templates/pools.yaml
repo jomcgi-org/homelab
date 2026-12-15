@@ -1,0 +1,195 @@
+{{- /*
+Scale-to-zero Systrap direct-ATE WorkerPools and HorizontalPodAutoscalers for
+standalone Bosun (Factory v2 Slice 5):
+  - factory-discord-agent (interactive, 600s scaleDown stabilization)
+  - factory-discord-operator (interactive, 600s scaleDown stabilization)
+  - discord-1501965852042330302 (interactive Hermes, 600s scaleDown stabilization)
+  - discord-explorer (explorer, 900s scaleDown stabilization)
+  - discord-unsafe (unsafe, 900s scaleDown stabilization)
+*/}}
+{{- range $key := keys .Values.pools | sortAlpha }}
+{{- $p := index $.Values.pools $key }}
+{{- if $p.enabled }}
+{{- $ns := $p.namespace }}
+{{- $pool := $p.name }}
+{{- $worker := printf "%s-worker" $pool }}
+{{- $minReplicas := int ($p.minReplicas | default 0) }}
+{{- $maxReplicas := int ($p.maxReplicas | default 1) }}
+{{- if gt $minReplicas $maxReplicas }}
+{{- fail (printf "pools.%s: minReplicas (%d) exceeds maxReplicas (%d)" $key $minReplicas $maxReplicas) }}
+{{- end }}
+{{- $down := $p.scaleDown | default dict }}
+{{- $defaultStab := ternary 900 600 (or (eq $p.class "explorer") (eq $p.class "unsafe")) }}
+{{- $stabilization := int ($down.stabilizationWindowSeconds | default $defaultStab) }}
+{{- $period := int ($down.periodSeconds | default 300) }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" $ | nindent 4 }}
+    factory.jomcgi.dev/substrate-workers: "true"
+    pod-security.kubernetes.io/enforce: privileged
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    {{- include "bosun.keep" $ | nindent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $worker }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+automountServiceAccountToken: false
+{{- if and $p.llmSecret $p.llmSecret.enabled }}
+---
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: {{ $p.llmSecret.name | default "discord-llm" }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" $ | nindent 4 }}
+    substrate.ate.dev/injectable: "true"
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  itemPath: {{ include "bosun.vaultItemPath" $p.llmSecret | quote }}
+{{- if $.Values.substrate.credentialProvider.secretReaderBinding }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: substrate-credential-provider
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $.Values.substrate.credentialProvider.clusterRole }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $.Values.substrate.credentialProvider.serviceAccount }}
+    namespace: {{ $.Values.substrate.namespace }}
+{{- end }}
+{{- end }}
+---
+# Initial replicas is 1 (unless paused) so Kubernetes HPAScaleToZero scales the
+# pool cleanly to 0 (ScaledToZero=True) when idle and wakes 0 -> 1 on demand.
+# Argo CD ignores /spec/replicas for every HPA-managed Bosun WorkerPool.
+apiVersion: ate.dev/v1
+kind: WorkerPool
+metadata:
+  name: {{ $pool }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" $ | nindent 4 }}
+    ate.dev/worker-pool-name: {{ $pool }}
+    ate.dev/worker-pool-namespace: {{ $ns }}
+    bosun.jomcgi.dev/pool-class: {{ $p.class | default "interactive" }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  replicas: {{ ternary 0 1 (not (empty $.Values.paused)) }}
+  workerImage: {{ $.Values.workers.image | quote }}
+  sandboxClasses:
+    - name: gvisor
+      configRef:
+        name: {{ $.Values.workers.sandboxConfig }}
+  template:
+    serviceAccountName: {{ $worker }}
+    {{- with include "bosun.agentNodeAffinity" $ }}
+    nodeAffinity:
+      {{- . | nindent 6 }}
+    {{- end }}
+    resources:
+      {{- toYaml $p.worker.resources | nindent 6 }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $pool }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" $ | nindent 4 }}
+    bosun.jomcgi.dev/pool-class: {{ $p.class | default "interactive" }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  scaleTargetRef:
+    apiVersion: ate.dev/v1
+    kind: WorkerPool
+    name: {{ $pool }}
+  minReplicas: {{ $minReplicas }}
+  maxReplicas: {{ ternary 1 $maxReplicas (not (empty $.Values.paused)) }}
+  metrics:
+    - type: External
+      external:
+        metric:
+          name: factory_worker_pool_workers_wanted
+          selector:
+            matchLabels:
+              pool_namespace: {{ $ns | quote }}
+              pool: {{ $pool | quote }}
+        target:
+          type: AverageValue
+          averageValue: "1"
+  behavior:
+    scaleUp:
+      tolerance: "0"
+      stabilizationWindowSeconds: 0
+      policies:
+        - type: Pods
+          value: {{ $maxReplicas }}
+          periodSeconds: 15
+    scaleDown:
+      tolerance: "0"
+      stabilizationWindowSeconds: {{ ternary 0 $stabilization (not (empty $.Values.paused)) }}
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: {{ ternary 15 $period (not (empty $.Values.paused)) }}
+{{- if $.Values.networkPolicy.cilium }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: substrate-workers
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  endpointSelector:
+    matchExpressions:
+      - key: ate.dev/worker-pool
+        operator: Exists
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $.Values.substrate.namespace }}
+            app: atenet-router
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $.Values.substrate.namespace }}
+            app: atenet-egress
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+{{- end }}
+{{- end }}
+{{- end }}

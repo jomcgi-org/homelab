@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/ate"
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
 )
@@ -114,7 +113,7 @@ func HandlerWithAuth(svc *Service, auth Authenticator) http.Handler {
 			writeServiceError(svc.logger, w, err)
 			return
 		}
-		serveSSEStream(w, r, svc.logger, prepared.sess.ID, "watch", func(emit func(protocol.TurnEvent) error) error {
+		serveSSEStream(w, r, svc.logger, prepared.thread.ID, "watch", func(emit func(protocol.TurnEvent) error) error {
 			return svc.executeWatch(r.Context(), prepared, emit)
 		})
 	})
@@ -126,15 +125,15 @@ func HandlerWithAuth(svc *Service, auth Authenticator) http.Handler {
 			return
 		}
 
-		// Validate session, allowlist, gone state, and input before committing
-		// SSE response headers so rejection produces a clean HTTP status code.
+		// Validate session, authorized registry, gone state, and input before
+		// committing SSE response headers so rejection produces a clean HTTP status code.
 		prepared, err := svc.prepareTurn(r.Context(), r.PathValue("id"), req)
 		if err != nil {
 			writeServiceError(svc.logger, w, err)
 			return
 		}
 
-		serveSSEStream(w, r, svc.logger, prepared.sess.ID, "turn", func(emit func(protocol.TurnEvent) error) error {
+		serveSSEStream(w, r, svc.logger, prepared.thread.ID, "turn", func(emit func(protocol.TurnEvent) error) error {
 			return svc.executeTurn(r.Context(), prepared, emit)
 		})
 	})
@@ -222,6 +221,48 @@ func HandlerWithAuth(svc *Service, auth Authenticator) http.Handler {
 
 	mux.HandleFunc("POST /v1/actors/{atespace}/{name}/revert", func(w http.ResponseWriter, r *http.Request) {
 		resp, err := svc.RevertActorByRef(r.Context(), r.PathValue("atespace"), r.PathValue("name"))
+		if err != nil {
+			writeServiceError(svc.logger, w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	})
+
+	// Factory v2 Temporal workflow attach, /steer, and /decide endpoints.
+	mux.HandleFunc("GET /v1/workflows/status", func(w http.ResponseWriter, r *http.Request) {
+		workflowID := r.URL.Query().Get("id")
+		if workflowID == "" {
+			workflowID = r.URL.Query().Get("workflowId")
+		}
+		resp, err := svc.DescribeWorkflow(r.Context(), workflowID)
+		if err != nil {
+			writeServiceError(svc.logger, w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	})
+
+	mux.HandleFunc("POST /v1/workflows/steer", func(w http.ResponseWriter, r *http.Request) {
+		var req protocol.WorkflowSteerRequest
+		if err := decodeJSONBody(w, r, maxControlBodyBytes, false, &req); err != nil {
+			writeDecodeError(w, err)
+			return
+		}
+		resp, err := svc.SteerWorkflow(r.Context(), req)
+		if err != nil {
+			writeServiceError(svc.logger, w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	})
+
+	mux.HandleFunc("POST /v1/workflows/decide", func(w http.ResponseWriter, r *http.Request) {
+		var req protocol.WorkflowDecideRequest
+		if err := decodeJSONBody(w, r, maxControlBodyBytes, false, &req); err != nil {
+			writeDecodeError(w, err)
+			return
+		}
+		resp, err := svc.DecideWorkflow(r.Context(), req)
 		if err != nil {
 			writeServiceError(svc.logger, w, err)
 			return
@@ -362,11 +403,11 @@ func writeServiceError(logger *slog.Logger, w http.ResponseWriter, err error) {
 		writeError(w, http.StatusForbidden, "agent_not_allowed", err.Error())
 	case errors.Is(err, ate.ErrPermissionDenied):
 		writeError(w, http.StatusForbidden, "permission_denied", err.Error())
-	case errors.Is(err, ErrNotFound), errors.Is(err, kagent.ErrSessionNotFound), errors.Is(err, kagent.ErrTaskNotFound), errors.Is(err, ate.ErrNotFound):
+	case errors.Is(err, ErrNotFound), errors.Is(err, ate.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", sanitizeClientError(err))
-	case errors.Is(err, ErrSessionGone), errors.Is(err, ErrConflict), errors.Is(err, ErrNoActiveTurn), errors.Is(err, kagent.ErrSessionUnrecoverable):
+	case errors.Is(err, ErrSessionGone), errors.Is(err, ErrConflict), errors.Is(err, ErrNoActiveTurn):
 		writeError(w, http.StatusConflict, "conflict", sanitizeClientError(err))
-	case errors.Is(err, ErrAteUnavailable), errors.Is(err, ErrUnavailable), errors.Is(err, ate.ErrUnavailable):
+	case errors.Is(err, ErrAteUnavailable), errors.Is(err, ErrTemporalUnavailable), errors.Is(err, ErrUnavailable), errors.Is(err, ate.ErrUnavailable):
 		if logger != nil {
 			logger.Warn("bridge upstream unavailable", "error", err)
 		}
@@ -394,17 +435,12 @@ func sanitizeClientError(err error) string {
 		errors.Is(err, ErrConflict),
 		errors.Is(err, ErrSessionGone),
 		errors.Is(err, ErrAteUnavailable),
+		errors.Is(err, ErrTemporalUnavailable),
 		errors.Is(err, ErrNoActiveTurn),
 		errors.Is(err, ate.ErrPermissionDenied),
 		errors.Is(err, ate.ErrNotFound),
 		errors.Is(err, ate.ErrUnavailable):
 		return err.Error()
-	case errors.Is(err, kagent.ErrSessionNotFound):
-		return "kagent session not found"
-	case errors.Is(err, kagent.ErrTaskNotFound):
-		return "kagent task not found"
-	case errors.Is(err, kagent.ErrSessionUnrecoverable):
-		return "kagent session is unrecoverable"
 	case errors.Is(err, ErrUnavailable):
 		return "upstream agent runtime unavailable"
 	case errors.Is(err, context.DeadlineExceeded):
