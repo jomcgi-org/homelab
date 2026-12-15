@@ -145,7 +145,11 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 		if sig.Closed || strings.EqualFold(sig.Action, "closed") {
 			state.Closed = true
 		}
-		if sig.MergeGroupHead != "" {
+		eventKind := strings.ToLower(strings.TrimSpace(sig.EventKind))
+		action := strings.ToLower(strings.TrimSpace(sig.Action))
+		if eventKind == "merge_group" && action == "destroyed" {
+			mergeGroupHead = ""
+		} else if sig.MergeGroupHead != "" {
 			mergeGroupHead = sig.MergeGroupHead
 			dirty = true
 		}
@@ -153,11 +157,11 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 			state.HeadSHA = sig.HeadSHA
 			dirty = true
 		}
-		switch strings.ToLower(strings.TrimSpace(sig.EventKind)) {
+		switch eventKind {
 		case "pull_request_review", "check_suite", "check_run", "issue_comment", "merge_group":
 			dirty = true
 		}
-		switch strings.ToLower(strings.TrimSpace(sig.Action)) {
+		switch action {
 		case "opened", "reopened", "synchronize", "ready_for_review", "labeled", "unlabeled", "edited":
 			dirty = true
 		}

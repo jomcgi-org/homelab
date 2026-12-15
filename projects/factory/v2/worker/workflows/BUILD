@@ -25,6 +25,7 @@ go_library(
 go_test(
     name = "workflows_test",
     srcs = [
+        "pr_review_test.go",
         "replay_test.go",
         "scheduled_pass_history_test.go",
         "scheduled_pass_test.go",
