@@ -5,6 +5,7 @@ filegroup(
     srcs = ["values.yaml"],
     visibility = [
         "//projects/bosun/chart:__pkg__",
+        "//projects/factory/db:__pkg__",
         "//projects/home-cluster/platform/authentik/chart:__pkg__",
     ],
 )
