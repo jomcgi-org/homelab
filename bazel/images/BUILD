@@ -22,6 +22,7 @@ multirun(
     name = "push_all",
     commands = [
         "//bazel/tools/image:image.push",
+        "//projects/bosun/chart:chart.push",
         "//projects/capacity-forecast/chart:chart.push",
         "//projects/capacity-forecast:image.push",
         "//projects/factory-landing/chart:chart.push",
@@ -93,6 +94,7 @@ multirun(
 multirun(
     name = "push_charts",
     commands = [
+        "//projects/bosun/chart:chart.push",
         "//projects/capacity-forecast/chart:chart.push",
         "//projects/factory-landing/chart:chart.push",
         "//projects/factory-public/chart:chart.push",
