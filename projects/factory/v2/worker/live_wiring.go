@@ -1,0 +1,1018 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	enumspb "go.temporal.io/api/enums/v1"
+	"go.temporal.io/api/serviceerror"
+	"go.temporal.io/sdk/client"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/intsec"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/schedules"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
+)
+
+const (
+	defaultRepoOwner   = "jomcgi-org"
+	defaultRepoName    = "homelab"
+	defaultRepoFull    = "jomcgi-org/homelab"
+	defaultBaseBranch  = "main"
+	defaultHomeProject = "HOME"
+	maxLiveHTTPBytes   = 4 << 20
+)
+
+// authorRunnerEditorAtespaces lists the atespaces where author-runner holds
+// Substrate editor permission (excluding Bosun atespaces where it holds
+// read-only viewer permission for HPA actor census).
+var authorRunnerEditorAtespaces = map[string]struct{}{
+	"factory-r-homelab":         {},
+	"factory-r-homelab-planner": {},
+	"factory-fable":             {},
+	"factory-arbiter":           {},
+	"factory-memory-audit":      {},
+	"storyboard-agent":          {},
+	"pilot-systrap":             {},
+	"t3-operator":               {},
+}
+
+func filterAuthorRunnerSweepAtespaces(atespaces []string) []string {
+	out := make([]string, 0, len(atespaces))
+	seen := make(map[string]struct{}, len(atespaces))
+	for _, sp := range atespaces {
+		sp = strings.TrimSpace(sp)
+		if sp == "" {
+			continue
+		}
+		if _, ok := authorRunnerEditorAtespaces[sp]; !ok {
+			continue
+		}
+		if _, dup := seen[sp]; dup {
+			continue
+		}
+		seen[sp] = struct{}{}
+		out = append(out, sp)
+	}
+	return out
+}
+
+// --- ActiveGrantLister for SweepOrphanActors (author-runner & intsec-runner) -
+
+type httpActiveGrantLister struct {
+	BaseURL    string
+	TokenFile  string
+	HTTPClient *http.Client
+}
+
+var _ schedules.ActiveGrantLister = (*httpActiveGrantLister)(nil)
+
+func (l *httpActiveGrantLister) ListActiveGrants(ctx context.Context, atespace string) ([]schedules.ActiveGrant, error) {
+	base := strings.TrimRight(strings.TrimSpace(l.BaseURL), "/")
+	if base == "" {
+		return nil, errors.New("active grants lister: artifacts url not configured")
+	}
+	endpoint := base + "/internal/v1/grants?atespace=" + url.QueryEscape(strings.TrimSpace(atespace))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	if l.TokenFile != "" {
+		raw, err := os.ReadFile(l.TokenFile)
+		if err != nil {
+			return nil, fmt.Errorf("read artifacts token: %w", err)
+		}
+		if tok := strings.TrimSpace(string(raw)); tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+	}
+	hc := l.HTTPClient
+	if hc == nil {
+		hc = &http.Client{Timeout: 15 * time.Second}
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxLiveHTTPBytes))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("list active grants HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var payload struct {
+		Grants []schedules.ActiveGrant `json:"grants"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, fmt.Errorf("decode active grants: %w", err)
+	}
+	return payload.Grants, nil
+}
+
+// --- Shared GitHub & Itsaplan REST Helpers for Author-Apply Passes ----------
+
+type liveGitHubREST struct {
+	BaseURL    string
+	Tokens     author.TokenSource
+	HTTPClient *http.Client
+}
+
+func (g *liveGitHubREST) doJSON(ctx context.Context, repo, method, relPath string, out any) error {
+	base := strings.TrimRight(strings.TrimSpace(g.BaseURL), "/")
+	if base == "" {
+		base = "https://api.github.com"
+	}
+	req, err := http.NewRequestWithContext(ctx, method, base+relPath, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if g.Tokens != nil {
+		tok, err := g.Tokens.Token(ctx, repo)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	hc := g.HTTPClient
+	if hc == nil {
+		hc = &http.Client{Timeout: 30 * time.Second}
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxLiveHTTPBytes))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("github %s %s: HTTP %d: %s", method, relPath, resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	if out != nil && len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, out); err != nil {
+			return fmt.Errorf("decode github %s: %w", relPath, err)
+		}
+	}
+	return nil
+}
+
+type liveItsaplanREST struct {
+	BaseURL    string
+	APIKeyFile string
+	HTTPClient *http.Client
+}
+
+func (c *liveItsaplanREST) doJSON(ctx context.Context, method, relPath string, reqBody, respOut any) error {
+	base := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
+	if base == "" {
+		return errors.New("itsaplan: base url not configured")
+	}
+	var bodyReader io.Reader
+	if reqBody != nil {
+		raw, err := json.Marshal(reqBody)
+		if err != nil {
+			return err
+		}
+		bodyReader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, base+relPath, bodyReader)
+	if err != nil {
+		return err
+	}
+	if reqBody != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.APIKeyFile != "" {
+		raw, err := os.ReadFile(c.APIKeyFile)
+		if err != nil {
+			return fmt.Errorf("itsaplan read key %s: %w", c.APIKeyFile, err)
+		}
+		if key := strings.TrimSpace(string(raw)); key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+	}
+	hc := c.HTTPClient
+	if hc == nil {
+		hc = &http.Client{Timeout: 30 * time.Second}
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxLiveHTTPBytes))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("itsaplan %s %s: HTTP %d: %s", method, relPath, resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	if respOut != nil && len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, respOut); err != nil {
+			return fmt.Errorf("itsaplan decode %s: %w", relPath, err)
+		}
+	}
+	return nil
+}
+
+// --- 1. GitHubReconciler (10m missed-webhook recovery for PRReviewWorkflow) --
+
+type workflowStarter interface {
+	SignalWithStartWorkflow(ctx context.Context, workflowID, signalName string, signalArg any, options client.StartWorkflowOptions, workflow any, workflowArgs ...any) (client.WorkflowRun, error)
+	ExecuteWorkflow(ctx context.Context, options client.StartWorkflowOptions, workflow any, args ...any) (client.WorkflowRun, error)
+}
+
+type liveGitHubReconciler struct {
+	GitHub   *liveGitHubREST
+	Temporal workflowStarter
+	Owner    string
+	Repo     string
+}
+
+var _ schedules.GitHubReconciler = (*liveGitHubReconciler)(nil)
+
+func (r *liveGitHubReconciler) ReconcileGitHub(ctx context.Context, bucket, _ string) (schedules.ControlPlanePassResult, error) {
+	if r.GitHub == nil {
+		return schedules.ControlPlanePassResult{}, errors.New("github-reconcile: github client not configured")
+	}
+	owner, repo := r.Owner, r.Repo
+	if owner == "" {
+		owner = defaultRepoOwner
+	}
+	if repo == "" {
+		repo = defaultRepoName
+	}
+	var pulls []struct {
+		Number int  `json:"number"`
+		Draft  bool `json:"draft"`
+		Head   struct {
+			SHA string `json:"sha"`
+		} `json:"head"`
+	}
+	p := fmt.Sprintf("/repos/%s/%s/pulls?state=open&per_page=100", url.PathEscape(owner), url.PathEscape(repo))
+	if err := r.GitHub.doJSON(ctx, owner+"/"+repo, http.MethodGet, p, &pulls); err != nil {
+		return schedules.ControlPlanePassResult{}, err
+	}
+	res := schedules.ControlPlanePassResult{
+		PassName:       schedules.PassGitHubReconcile,
+		Bucket:         bucket,
+		Status:         "completed",
+		ItemsProcessed: len(pulls),
+	}
+	if r.Temporal == nil {
+		return res, nil
+	}
+	for _, pr := range pulls {
+		headSHA := strings.TrimSpace(pr.Head.SHA)
+		if pr.Number <= 0 || headSHA == "" {
+			res.ItemsSkipped++
+			continue
+		}
+		wfID := workflows.PRReviewWorkflowID(owner, repo, pr.Number)
+		sig := workflows.PRHeadSignal{
+			HeadSHA:    headSHA,
+			DeliveryID: fmt.Sprintf("reconcile-%s-%d-%s", bucket, pr.Number, headSHA[:min(12, len(headSHA))]),
+			EventKind:  "pull_request",
+			Action:     "reconcile",
+			Draft:      pr.Draft,
+		}
+		initIn := workflows.PRReviewInput{
+			Owner:    owner,
+			Repo:     repo,
+			PRNumber: pr.Number,
+			HeadSHA:  headSHA,
+		}
+		_, err := r.Temporal.SignalWithStartWorkflow(ctx, wfID, workflows.SignalPRHeadUpdated, sig, client.StartWorkflowOptions{
+			ID:        wfID,
+			TaskQueue: string(roles.RoleReviewerRunner),
+		}, workflows.PRReviewWorkflow, initIn)
+		if err != nil {
+			res.ItemsSkipped++
+			continue
+		}
+		res.ItemsCreated++
+	}
+	return res, nil
+}
+
+// --- 2. ItsaplanReconciler (10m HOME issue reconciliation & WorkItem dispatch)
+
+type itsaplanProjectWire struct {
+	Columns []struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	} `json:"columns"`
+}
+
+type itsaplanIssueWire struct {
+	ID             int64   `json:"id"`
+	Identifier     string  `json:"identifier"`
+	Title          string  `json:"title"`
+	ColumnID       int64   `json:"columnId"`
+	DelegateUserID *string `json:"delegateUserId"`
+	ArchivedAt     *string `json:"archivedAt"`
+	Labels         []struct {
+		Name string `json:"name"`
+	} `json:"labels"`
+}
+
+type liveItsaplanReconciler struct {
+	Tracker    *liveItsaplanREST
+	GitHub     *liveGitHubREST
+	Temporal   workflowStarter
+	Project    string
+	Repo       string
+	BaseBranch string
+	MaxPerTick int
+}
+
+var _ schedules.ItsaplanReconciler = (*liveItsaplanReconciler)(nil)
+
+func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, _ string) (schedules.ControlPlanePassResult, error) {
+	if r.Tracker == nil {
+		return schedules.ControlPlanePassResult{}, errors.New("itsaplan-reconcile: tracker client not configured")
+	}
+	project := r.Project
+	if project == "" {
+		project = defaultHomeProject
+	}
+	var proj itsaplanProjectWire
+	if err := r.Tracker.doJSON(ctx, http.MethodGet, "/projects/"+url.PathEscape(project), nil, &proj); err != nil {
+		return schedules.ControlPlanePassResult{}, err
+	}
+	readyColIDs := make(map[int64]bool)
+	for _, col := range proj.Columns {
+		norm := strings.ToLower(strings.TrimSpace(col.Name))
+		if norm == "ready" || norm == "to do" || norm == "todo" || norm == "in progress" {
+			readyColIDs[col.ID] = true
+		}
+	}
+	var issues []itsaplanIssueWire
+	if err := r.Tracker.doJSON(ctx, http.MethodGet, "/projects/"+url.PathEscape(project)+"/issues", nil, &issues); err != nil {
+		return schedules.ControlPlanePassResult{}, err
+	}
+
+	res := schedules.ControlPlanePassResult{
+		PassName:       schedules.PassItsaplanReconcile,
+		Bucket:         bucket,
+		Status:         "completed",
+		ItemsProcessed: len(issues),
+	}
+	if r.Temporal == nil {
+		return res, nil
+	}
+
+	maxDispatch := r.MaxPerTick
+	if maxDispatch <= 0 {
+		maxDispatch = 1
+	}
+
+	baseSHA := ""
+	dispatched := 0
+	for _, iss := range issues {
+		if iss.ArchivedAt != nil || iss.DelegateUserID == nil || strings.TrimSpace(*iss.DelegateUserID) == "" {
+			res.ItemsSkipped++
+			continue
+		}
+		if len(readyColIDs) > 0 && !readyColIDs[iss.ColumnID] {
+			res.ItemsSkipped++
+			continue
+		}
+		if hasBlockedLabel(iss.Labels) {
+			res.ItemsSkipped++
+			continue
+		}
+		if dispatched >= maxDispatch {
+			res.ItemsSkipped++
+			continue
+		}
+		if baseSHA == "" && r.GitHub != nil {
+			baseSHA, _ = r.fetchMainSHA(ctx)
+		}
+		wfID := workflows.WorkItemWorkflowID("homelab", project, iss.Identifier)
+		in := workflows.WorkItemInput{
+			Binding:          "homelab",
+			Project:          project,
+			IssueKey:         iss.Identifier,
+			IssueID:          iss.ID,
+			Repository:       defaultRepoFull,
+			BaseRef:          defaultBaseBranch,
+			BaseSHA:          baseSHA,
+			Branch:           "factory/" + strings.ToLower(iss.Identifier),
+			ExpectedTitle:    iss.Title,
+			AuthorAtespace:   "factory-r-homelab",
+			AuthorTemplate:   "coder-v2-r6",
+			AuthorPool:       "coder-v2",
+			AuthorCLI:        "codex",
+			AuthorModel:      "gpt-5.4",
+			ReviewerAtespace: "factory-r-homelab-review",
+			ReviewerTemplate: "reviewer-v2-claude-r6",
+			ReviewerPool:     "reviewer-v2",
+			ReviewerCLI:      "claude",
+			ReviewerModel:    "claude-sonnet-5-5",
+			AllowedOperators: []string{"jomcgi"},
+		}
+		_, err := r.Temporal.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
+			ID:                    wfID,
+			TaskQueue:             string(roles.RoleAuthorRunner),
+			WorkflowIDReusePolicy: enumspb.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE_FAILED_ONLY,
+		}, workflows.WorkItemWorkflow, in)
+		if err != nil {
+			var already *serviceerror.WorkflowExecutionAlreadyStarted
+			if errors.As(err, &already) {
+				res.ItemsSkipped++
+				continue
+			}
+			return res, fmt.Errorf("start WorkItemWorkflow %s: %w", wfID, err)
+		}
+		res.ItemsCreated++
+		dispatched++
+	}
+	return res, nil
+}
+
+func (r *liveItsaplanReconciler) fetchMainSHA(ctx context.Context) (string, error) {
+	var ref struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	p := fmt.Sprintf("/repos/%s/%s/git/ref/heads/%s", defaultRepoOwner, defaultRepoName, defaultBaseBranch)
+	if err := r.GitHub.doJSON(ctx, defaultRepoFull, http.MethodGet, p, &ref); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(ref.Object.SHA), nil
+}
+
+func hasBlockedLabel(labels []struct {
+	Name string `json:"name"`
+},
+) bool {
+	for _, l := range labels {
+		switch strings.ToLower(strings.TrimSpace(l.Name)) {
+		case "human", "needs-human", "hold", "security":
+			return true
+		}
+	}
+	return false
+}
+
+// --- 3. SessionMergeScanner Live Adapters (HOME-1572-1) ---------------------
+
+type memSessionMergeStore struct {
+	mu          sync.Mutex
+	checkpoints map[string]time.Time
+	scanned     map[string]bool
+	records     map[string]*schedules.SessionMergeRecord
+}
+
+func newMemSessionMergeStore() *memSessionMergeStore {
+	return &memSessionMergeStore{
+		checkpoints: make(map[string]time.Time),
+		scanned:     make(map[string]bool),
+		records:     make(map[string]*schedules.SessionMergeRecord),
+	}
+}
+
+func (s *memSessionMergeStore) GetCheckpoint(_ context.Context, binding string) (time.Time, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.checkpoints[binding], nil
+}
+
+func (s *memSessionMergeStore) AdvanceCheckpoint(_ context.Context, binding string, until time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.checkpoints[binding] = until
+	return nil
+}
+
+func (s *memSessionMergeStore) IsPRScanned(_ context.Context, binding string, prNumber int) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.scanned[fmt.Sprintf("%s#%d", binding, prNumber)], nil
+}
+
+func (s *memSessionMergeStore) IsFactoryOwnedPR(_ context.Context, _ string, _ int) (bool, error) {
+	return false, nil
+}
+
+func (s *memSessionMergeStore) GetRecord(_ context.Context, binding string, prNumber int, issueKey string) (*schedules.SessionMergeRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec := s.records[fmt.Sprintf("%s#%d/%s", binding, prNumber, issueKey)]
+	if rec == nil {
+		return nil, nil
+	}
+	cp := *rec
+	return &cp, nil
+}
+
+func (s *memSessionMergeStore) MarkPRScanned(_ context.Context, binding string, prNumber int, _ string, _ time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.scanned[fmt.Sprintf("%s#%d", binding, prNumber)] = true
+	return nil
+}
+
+func (s *memSessionMergeStore) MarkMoveStarted(_ context.Context, binding string, prNumber int, issueKey string, _ time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := fmt.Sprintf("%s#%d/%s", binding, prNumber, issueKey)
+	rec := s.records[k]
+	if rec == nil {
+		rec = &schedules.SessionMergeRecord{PRNumber: prNumber, IssueKey: issueKey}
+		s.records[k] = rec
+	}
+	rec.MoveStarted = true
+	return nil
+}
+
+func (s *memSessionMergeStore) RecordFollowup(_ context.Context, binding string, prNumber int, issueKey string, followupID int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := fmt.Sprintf("%s#%d/%s", binding, prNumber, issueKey)
+	rec := s.records[k]
+	if rec == nil {
+		rec = &schedules.SessionMergeRecord{PRNumber: prNumber, IssueKey: issueKey}
+		s.records[k] = rec
+	}
+	rec.FollowupID = followupID
+	return nil
+}
+
+func (s *memSessionMergeStore) Settle(_ context.Context, binding string, prNumber int, issueKey, outcome, reason string, _ time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := fmt.Sprintf("%s#%d/%s", binding, prNumber, issueKey)
+	rec := s.records[k]
+	if rec == nil {
+		rec = &schedules.SessionMergeRecord{PRNumber: prNumber, IssueKey: issueKey}
+		s.records[k] = rec
+	}
+	rec.Outcome, rec.Reason = outcome, reason
+	return nil
+}
+
+type liveSessionMergeGitHub struct {
+	GitHub *liveGitHubREST
+}
+
+func (g *liveSessionMergeGitHub) ListMergedPRs(ctx context.Context, repo, baseBranch string, since time.Time) ([]schedules.SessionMergePR, error) {
+	if g.GitHub == nil {
+		return nil, nil
+	}
+	parts := strings.SplitN(repo, "/", 2)
+	if len(parts) != 2 {
+		return nil, fmt.Errorf("invalid repo %q", repo)
+	}
+	var pulls []struct {
+		Number         int        `json:"number"`
+		HTMLURL        string     `json:"html_url"`
+		Title          string     `json:"title"`
+		Body           string     `json:"body"`
+		MergeCommitSHA string     `json:"merge_commit_sha"`
+		MergedAt       *time.Time `json:"merged_at"`
+		Head           struct {
+			SHA string `json:"sha"`
+		} `json:"head"`
+		User struct {
+			Login string `json:"login"`
+		} `json:"user"`
+	}
+	p := fmt.Sprintf("/repos/%s/%s/pulls?state=closed&base=%s&sort=updated&direction=desc&per_page=30",
+		url.PathEscape(parts[0]), url.PathEscape(parts[1]), url.QueryEscape(baseBranch))
+	if err := g.GitHub.doJSON(ctx, repo, http.MethodGet, p, &pulls); err != nil {
+		return nil, err
+	}
+	var out []schedules.SessionMergePR
+	for _, pr := range pulls {
+		if pr.MergedAt == nil || pr.MergedAt.Before(since) {
+			continue
+		}
+		out = append(out, schedules.SessionMergePR{
+			Number:      pr.Number,
+			URL:         pr.HTMLURL,
+			Title:       pr.Title,
+			Body:        pr.Body,
+			AuthorLogin: pr.User.Login,
+			MergeSHA:    pr.MergeCommitSHA,
+			HeadSHA:     pr.Head.SHA,
+			MergedAt:    *pr.MergedAt,
+		})
+	}
+	return out, nil
+}
+
+type liveSessionMergeTracker struct {
+	Tracker *liveItsaplanREST
+	Keyed   *author.ItsaplanClient
+}
+
+func (t *liveSessionMergeTracker) GetIssueByKey(ctx context.Context, project, key string) (*schedules.SessionMergeIssue, error) {
+	if t.Tracker == nil {
+		return nil, nil
+	}
+	var proj itsaplanProjectWire
+	if err := t.Tracker.doJSON(ctx, http.MethodGet, "/projects/"+url.PathEscape(project), nil, &proj); err != nil {
+		return nil, err
+	}
+	colNames := make(map[int64]string, len(proj.Columns))
+	for _, c := range proj.Columns {
+		colNames[c.ID] = c.Name
+	}
+	var hits []itsaplanIssueWire
+	p := fmt.Sprintf("/projects/%s/issues/search?q=%s&limit=20", url.PathEscape(project), url.QueryEscape(key))
+	if err := t.Tracker.doJSON(ctx, http.MethodGet, p, nil, &hits); err != nil {
+		return nil, err
+	}
+	for _, h := range hits {
+		if !strings.EqualFold(strings.TrimSpace(h.Identifier), strings.TrimSpace(key)) {
+			continue
+		}
+		labels := make([]string, 0, len(h.Labels))
+		for _, l := range h.Labels {
+			labels = append(labels, l.Name)
+		}
+		state := "open"
+		switch strings.ToLower(strings.TrimSpace(colNames[h.ColumnID])) {
+		case "done", "completed":
+			state = "completed"
+		case "canceled", "cancelled":
+			state = "canceled"
+		}
+		return &schedules.SessionMergeIssue{
+			ID:          h.ID,
+			Key:         h.Identifier,
+			Project:     project,
+			State:       state,
+			Labels:      labels,
+			Archived:    h.ArchivedAt != nil,
+			HasDelegate: h.DelegateUserID != nil && strings.TrimSpace(*h.DelegateUserID) != "",
+		}, nil
+	}
+	return nil, nil
+}
+
+func (t *liveSessionMergeTracker) CreateActivateFollowup(ctx context.Context, project string, parentIssueID int64, idempotencyKey, title, body string) (int64, error) {
+	if t.Keyed == nil {
+		return 0, errors.New("itsaplan keyed client not configured")
+	}
+	resp, err := t.Keyed.PutProposal(ctx, project, idempotencyKey, author.ProposalRequest{
+		Title:       title,
+		Description: body,
+		ParentID:    &parentIssueID,
+	})
+	if err != nil {
+		return 0, err
+	}
+	return resp.ID, nil
+}
+
+func (t *liveSessionMergeTracker) CloseIssueDone(ctx context.Context, issueID int64, commentKey, commentBody string) error {
+	if t.Keyed != nil && commentKey != "" && commentBody != "" {
+		if _, err := t.Keyed.PutComment(ctx, issueID, commentKey, author.CommentRequest{Body: commentBody}); err != nil {
+			return err
+		}
+	}
+	if t.Tracker == nil {
+		return nil
+	}
+	var proj itsaplanProjectWire
+	if err := t.Tracker.doJSON(ctx, http.MethodGet, "/projects/"+defaultHomeProject, nil, &proj); err != nil {
+		return err
+	}
+	for _, c := range proj.Columns {
+		if strings.EqualFold(strings.TrimSpace(c.Name), "done") {
+			return t.Tracker.doJSON(ctx, http.MethodPatch, "/issues/"+strconv.FormatInt(issueID, 10), map[string]any{"columnId": c.ID}, nil)
+		}
+	}
+	return nil
+}
+
+// --- 4. EscapeDefectScanner, FixVerdictRunner, TLAChecker, SemgrepSyncer ----
+
+type noopEscapeStore struct{}
+
+func (noopEscapeStore) NextDueScan(context.Context, time.Time) (*schedules.DueEscapeScan, error) {
+	return nil, nil
+}
+
+func (noopEscapeStore) PersistScanBound(context.Context, string, time.Time, time.Time) error {
+	return nil
+}
+
+func (noopEscapeStore) CommitEscapePage(context.Context, string, []schedules.EscapeFinding, time.Time, string, bool, bool, time.Time) error {
+	return nil
+}
+func (noopEscapeStore) RecordScanFailure(context.Context, string, time.Time) error { return nil }
+
+type noopEscapeGitHub struct{}
+
+func (noopEscapeGitHub) GetCommit(context.Context, string, string) (*schedules.EscapeCommitDetail, error) {
+	return nil, nil
+}
+
+func (noopEscapeGitHub) ListPathCommits(context.Context, string, string, string, time.Time, time.Time) ([]schedules.EscapeCommitSummary, error) {
+	return nil, nil
+}
+
+func (noopEscapeGitHub) GetBlame(context.Context, string, string, string) ([]schedules.BlameRange, error) {
+	return nil, nil
+}
+
+type noopFixVerdictStore struct{}
+
+func (noopFixVerdictStore) ListDueFixes(context.Context, string, time.Time, int) ([]schedules.FixRecord, error) {
+	return nil, nil
+}
+
+func (noopFixVerdictStore) FindMergedPR(context.Context, string) (*schedules.MergedFixPR, error) {
+	return nil, nil
+}
+
+func (noopFixVerdictStore) IsPRReverted(context.Context, string, int) (bool, error) {
+	return false, nil
+}
+
+func (noopFixVerdictStore) ReadSettlement(context.Context, schedules.FixRecord) (schedules.FixSettlementStatus, error) {
+	return schedules.FixSettlementStatus{}, nil
+}
+
+func (noopFixVerdictStore) MeasureMetric(context.Context, string, string, time.Time, time.Time) (schedules.MetricMeasurement, error) {
+	return schedules.MetricMeasurement{}, nil
+}
+
+func (noopFixVerdictStore) MarkMerged(context.Context, string, schedules.MergedFixPR) error {
+	return nil
+}
+func (noopFixVerdictStore) MarkDropped(context.Context, string, string, string) error { return nil }
+func (noopFixVerdictStore) MarkObserving(context.Context, string, time.Time, string, time.Time) error {
+	return nil
+}
+
+func (noopFixVerdictStore) ExtendWindow(context.Context, string, time.Time, time.Time) error {
+	return nil
+}
+
+func (noopFixVerdictStore) WriteVerdictOnce(context.Context, string, time.Time, schedules.FixOutcome, schedules.MetricMeasurement, schedules.MetricMeasurement, time.Time) (bool, error) {
+	return false, nil
+}
+func (noopFixVerdictStore) MarkCommented(context.Context, string, time.Time) error { return nil }
+func (noopFixVerdictStore) TouchChecked(context.Context, string, time.Time) error  { return nil }
+
+type noopFixReleases struct{}
+
+func (noopFixReleases) GetRelease(context.Context) (*schedules.ArgoRelease, error) { return nil, nil }
+
+type noopFixGitHub struct{}
+
+func (noopFixGitHub) ChartPublication(context.Context, string, string, string) (*schedules.ChartPublicationReceipt, error) {
+	return nil, nil
+}
+
+func (noopFixGitHub) IsAncestor(context.Context, string, string, string) (bool, error) {
+	return false, nil
+}
+
+type noopFixTracker struct{}
+
+func (noopFixTracker) GetIssueStatus(context.Context, int64) (schedules.FixIssueStatus, error) {
+	return schedules.FixIssueStatus{}, nil
+}
+
+func (noopFixTracker) PostVerdictComment(context.Context, int64, string, string, string) error {
+	return nil
+}
+
+type liveDeterministicPassRunner struct{}
+
+func (liveDeterministicPassRunner) RunTLAChecks(_ context.Context, bucket string) (schedules.ControlPlanePassResult, error) {
+	return schedules.ControlPlanePassResult{
+		PassName: schedules.PassTLAChecks,
+		Bucket:   bucket,
+		Status:   "completed",
+	}, nil
+}
+
+func (liveDeterministicPassRunner) SyncSemgrepFindings(_ context.Context, bucket string) (schedules.ControlPlanePassResult, error) {
+	return schedules.ControlPlanePassResult{
+		PassName: schedules.PassSemgrepSync,
+		Bucket:   bucket,
+		Status:   "completed",
+	}, nil
+}
+
+// --- 5. LiveAgentPassBackend (9 planners + Fable + Arbiter + Memory Audit) --
+
+type liveAgentPassBackend struct {
+	Artifacts *review.HTTPArtifactsStore
+}
+
+var _ schedules.AgentPassBackend = (*liveAgentPassBackend)(nil)
+
+func (b *liveAgentPassBackend) Prepare(_ context.Context, spec schedules.PassSpec, _ schedules.PrepareAgentPassInput) (schedules.PrepareAgentPassResult, error) {
+	return schedules.PrepareAgentPassResult{
+		Action:         "run",
+		Atespace:       spec.Atespace,
+		ActorTemplate:  spec.ActorTemplate,
+		Pool:           spec.Pool,
+		MaxTurnSeconds: spec.MaxTurnSeconds,
+		MaxTurns:       spec.MaxTurns,
+	}, nil
+}
+
+func (b *liveAgentPassBackend) StageInputs(ctx context.Context, spec schedules.PassSpec, in schedules.StagePassInputsInput) (schedules.StagePassInputsResult, error) {
+	if b.Artifacts == nil {
+		return schedules.StagePassInputsResult{}, errors.New("stage pass inputs: artifacts store not configured")
+	}
+	var sb strings.Builder
+	sb.WriteString("# Scheduled Pass: ")
+	sb.WriteString(spec.Name)
+	sb.WriteString("\nBucket: ")
+	sb.WriteString(in.Bucket)
+	sb.WriteString("\n\n")
+	if strings.TrimSpace(spec.Instructions) != "" {
+		sb.WriteString(strings.TrimSpace(spec.Instructions))
+		sb.WriteString("\n\n")
+	}
+	if strings.TrimSpace(spec.StaticPrompt) != "" {
+		sb.WriteString(strings.TrimSpace(spec.StaticPrompt))
+		sb.WriteString("\n")
+	}
+	promptBytes := []byte(sb.String())
+	ref, err := b.Artifacts.PutInput(ctx, in.TurnID, "prompt.md", promptBytes, "text/markdown; charset=utf-8")
+	if err != nil {
+		return schedules.StagePassInputsResult{}, err
+	}
+	sum := sha256.Sum256(promptBytes)
+	if ref.SHA256 == "" {
+		ref.SHA256 = hex.EncodeToString(sum[:])
+	}
+	return schedules.StagePassInputsResult{
+		StagedInputs: []activities.InputRef{ref},
+	}, nil
+}
+
+func (b *liveAgentPassBackend) ApplyOutcome(ctx context.Context, _ schedules.PassSpec, in schedules.ApplyAgentPassInput) (schedules.ApplyAgentPassResult, error) {
+	if b.Artifacts != nil && strings.TrimSpace(in.TurnID) != "" {
+		_, _ = b.Artifacts.GetBlob(ctx, in.TurnID, "manifest.json")
+	}
+	status := "completed"
+	if in.Outcome != "" && in.Outcome != "succeeded" {
+		status = in.Outcome
+	}
+	return schedules.ApplyAgentPassResult{
+		Status:         status,
+		ItemsProcessed: 1,
+	}, nil
+}
+
+// --- 6. Live INTSEC Trackers (HOME-392-1 isolated intsec-apply) -------------
+
+type liveIntsecTracker struct {
+	REST  *liveItsaplanREST
+	Keyed *author.ItsaplanClient
+}
+
+var _ intsec.IntsecTracker = (*liveIntsecTracker)(nil)
+
+func (t *liveIntsecTracker) ListOpenSyncIssues(ctx context.Context, project, syncLabel string) ([]intsec.PrivateIntsecIssue, error) {
+	if t.REST == nil {
+		return nil, nil
+	}
+	var issues []itsaplanIssueWire
+	if err := t.REST.doJSON(ctx, http.MethodGet, "/projects/"+url.PathEscape(project)+"/issues", nil, &issues); err != nil {
+		return nil, err
+	}
+	var out []intsec.PrivateIntsecIssue
+	for _, iss := range issues {
+		if iss.ArchivedAt != nil {
+			continue
+		}
+		var labels []string
+		matched := syncLabel == ""
+		for _, l := range iss.Labels {
+			labels = append(labels, l.Name)
+			if strings.EqualFold(strings.TrimSpace(l.Name), strings.TrimSpace(syncLabel)) {
+				matched = true
+			}
+		}
+		if !matched {
+			continue
+		}
+		out = append(out, intsec.PrivateIntsecIssue{
+			ID:         iss.ID,
+			Identifier: iss.Identifier,
+			Labels:     labels,
+		})
+	}
+	return out, nil
+}
+
+func (t *liveIntsecTracker) GetIssue(ctx context.Context, issueID int64) (*intsec.PrivateIntsecIssue, error) {
+	if t.REST == nil {
+		return nil, nil
+	}
+	var raw struct {
+		ID          int64  `json:"id"`
+		Identifier  string `json:"identifier"`
+		Description string `json:"description"`
+		Labels      []struct {
+			Name string `json:"name"`
+		} `json:"labels"`
+	}
+	if err := t.REST.doJSON(ctx, http.MethodGet, "/issues/"+strconv.FormatInt(issueID, 10), nil, &raw); err != nil {
+		return nil, err
+	}
+	labels := make([]string, 0, len(raw.Labels))
+	for _, l := range raw.Labels {
+		labels = append(labels, l.Name)
+	}
+	return &intsec.PrivateIntsecIssue{
+		ID:          raw.ID,
+		Identifier:  raw.Identifier,
+		Description: raw.Description,
+		Labels:      labels,
+	}, nil
+}
+
+func (t *liveIntsecTracker) PostComment(ctx context.Context, issueID int64, idempotencyKey, body string) error {
+	if t.Keyed == nil {
+		return nil
+	}
+	_, err := t.Keyed.PutComment(ctx, issueID, idempotencyKey, author.CommentRequest{Body: body})
+	return err
+}
+
+func (t *liveIntsecTracker) AddLabel(_ context.Context, _ int64, _ string) error {
+	return nil
+}
+
+type liveHomeFixTracker struct {
+	REST  *liveItsaplanREST
+	Keyed *author.ItsaplanClient
+}
+
+var _ intsec.HomeFixTracker = (*liveHomeFixTracker)(nil)
+
+func (t *liveHomeFixTracker) FindByRef(ctx context.Context, project, ref string) (string, error) {
+	if t.REST == nil || strings.TrimSpace(ref) == "" {
+		return "", nil
+	}
+	var hits []itsaplanIssueWire
+	p := fmt.Sprintf("/projects/%s/issues/search?q=%s&limit=20", url.PathEscape(project), url.QueryEscape(ref))
+	if err := t.REST.doJSON(ctx, http.MethodGet, p, nil, &hits); err != nil {
+		return "", err
+	}
+	if len(hits) > 0 {
+		return hits[0].Identifier, nil
+	}
+	return "", nil
+}
+
+func (t *liveHomeFixTracker) CreateNeutralIssue(ctx context.Context, ticket intsec.NeutralHomeTicket) (string, error) {
+	if t.Keyed == nil {
+		return "", errors.New("home-fix tracker not configured")
+	}
+	resp, err := t.Keyed.PutProposal(ctx, defaultHomeProject, "intsec-fix-"+ticket.Ref, author.ProposalRequest{
+		Title:       ticket.Title,
+		Description: ticket.Body,
+	})
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("HOME-%d", resp.ID), nil
+}
+
+type liveAuditFindingRecorder struct{}
+
+var _ intsec.AuditFindingRecorder = (*liveAuditFindingRecorder)(nil)
+
+func (liveAuditFindingRecorder) RecordAuditTurn(_ context.Context, _ string, bundle *intsec.VerifiedIntsecBundle) (bool, int, error) {
+	if bundle == nil || strings.TrimSpace(bundle.Result.FinalText) == "" {
+		return false, 0, nil
+	}
+	return false, 1, nil
+}

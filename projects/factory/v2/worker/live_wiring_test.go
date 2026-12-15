@@ -1,0 +1,224 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"go.temporal.io/api/serviceerror"
+	"go.temporal.io/sdk/client"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/schedules"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
+)
+
+type fakeWorkflowStarter struct {
+	signaled []string
+	started  []string
+	already  map[string]bool
+	lastIn   any
+}
+
+func (f *fakeWorkflowStarter) SignalWithStartWorkflow(_ context.Context, workflowID, _ string, _ any, _ client.StartWorkflowOptions, _ any, _ ...any) (client.WorkflowRun, error) {
+	f.signaled = append(f.signaled, workflowID)
+	return nil, nil
+}
+
+func (f *fakeWorkflowStarter) ExecuteWorkflow(_ context.Context, opts client.StartWorkflowOptions, _ any, args ...any) (client.WorkflowRun, error) {
+	if f.already[opts.ID] {
+		return nil, serviceerror.NewWorkflowExecutionAlreadyStarted("already started", "", "")
+	}
+	f.started = append(f.started, opts.ID)
+	if len(args) > 0 {
+		f.lastIn = args[0]
+	}
+	return nil, nil
+}
+
+func TestFilterAuthorRunnerSweepAtespacesExcludesBosunViewerSpaces(t *testing.T) {
+	got := filterAuthorRunnerSweepAtespaces([]string{
+		"pilot-systrap",
+		"factory-r-homelab-planner",
+		"factory-discord-agent",
+		"factory-discord-operator",
+		"discord-1501965852042330302",
+		"discord-explorer",
+		"discord-unsafe",
+		"t3-operator",
+		"factory-intsec",
+	})
+	want := []string{"pilot-systrap", "factory-r-homelab-planner", "t3-operator"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+func TestHTTPActiveGrantLister(t *testing.T) {
+	tokFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokFile, []byte("test-bearer-tok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/internal/v1/grants" || r.URL.Query().Get("atespace") != "factory-r-homelab" {
+			t.Errorf("unexpected path/query: %s", r.URL.String())
+		}
+		if r.Header.Get("Authorization") != "Bearer test-bearer-tok" {
+			t.Errorf("unexpected auth header: %q", r.Header.Get("Authorization"))
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"grants": []schedules.ActiveGrant{{
+				TurnID:    "t-1",
+				Atespace:  "factory-r-homelab",
+				ActorName: "a-1",
+				ActorUID:  "uid-1",
+				State:     "active",
+			}},
+		})
+	}))
+	defer srv.Close()
+
+	lister := &httpActiveGrantLister{BaseURL: srv.URL, TokenFile: tokFile}
+	grants, err := lister.ListActiveGrants(context.Background(), "factory-r-homelab")
+	if err != nil {
+		t.Fatalf("ListActiveGrants: %v", err)
+	}
+	if len(grants) != 1 || grants[0].TurnID != "t-1" || grants[0].ActorUID != "uid-1" {
+		t.Fatalf("unexpected grants: %+v", grants)
+	}
+}
+
+func TestLiveGitHubReconcilerSignalsOpenPRs(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/jomcgi-org/homelab/pulls" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`[{"number":10301,"draft":false,"head":{"sha":"abcdef1234567890"}}]`))
+	}))
+	defer srv.Close()
+
+	wf := &fakeWorkflowStarter{}
+	rec := &liveGitHubReconciler{
+		GitHub:   &liveGitHubREST{BaseURL: srv.URL},
+		Temporal: wf,
+	}
+	res, err := rec.ReconcileGitHub(context.Background(), "2026-12-15T22:40Z", "")
+	if err != nil {
+		t.Fatalf("ReconcileGitHub: %v", err)
+	}
+	if res.ItemsProcessed != 1 || res.ItemsCreated != 1 {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+	if len(wf.signaled) != 1 || wf.signaled[0] != "pr-review/jomcgi-org/homelab/10301" {
+		t.Fatalf("unexpected signaled workflows: %v", wf.signaled)
+	}
+}
+
+func TestLiveItsaplanReconcilerDispatchesEligibleIssueWithR6Templates(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "apiKey")
+	if err := os.WriteFile(keyFile, []byte("k-coord\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	trackerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/projects/HOME":
+			_, _ = w.Write([]byte(`{"columns":[{"id":1,"name":"Backlog"},{"id":2,"name":"Ready"},{"id":3,"name":"Done"}]}`))
+		case "/projects/HOME/issues":
+			_, _ = w.Write([]byte(`[
+				{"id":10,"identifier":"HOME-10","title":"Human owned","columnId":2,"delegateUserId":"coder","labels":[{"name":"human"}]},
+				{"id":11,"identifier":"HOME-11","title":"Security embargo","columnId":2,"delegateUserId":"coder","labels":[{"name":"security"}]},
+				{"id":12,"identifier":"HOME-12","title":"Backlog only","columnId":1,"delegateUserId":"coder","labels":[]},
+				{"id":13,"identifier":"HOME-13","title":"Already running","columnId":2,"delegateUserId":"coder","labels":[]},
+				{"id":14,"identifier":"HOME-14","title":"Ready task","columnId":2,"delegateUserId":"coder","labels":[]},
+				{"id":15,"identifier":"HOME-15","title":"Second ready task","columnId":2,"delegateUserId":"coder","labels":[]}
+			]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer trackerSrv.Close()
+
+	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/jomcgi-org/homelab/git/ref/heads/main" {
+			_, _ = w.Write([]byte(`{"object":{"sha":"deadbeef1234"}}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer ghSrv.Close()
+
+	wf := &fakeWorkflowStarter{already: map[string]bool{"wi/homelab/HOME/HOME-13": true}}
+	rec := &liveItsaplanReconciler{
+		Tracker:    &liveItsaplanREST{BaseURL: trackerSrv.URL, APIKeyFile: keyFile},
+		GitHub:     &liveGitHubREST{BaseURL: ghSrv.URL},
+		Temporal:   wf,
+		MaxPerTick: 1,
+	}
+	res, err := rec.ReconcileItsaplan(context.Background(), "2026-12-15T22:40Z", "")
+	if err != nil {
+		t.Fatalf("ReconcileItsaplan: %v", err)
+	}
+	if res.ItemsProcessed != 6 || res.ItemsCreated != 1 {
+		t.Fatalf("unexpected reconcile result: %+v", res)
+	}
+	if len(wf.started) != 1 || wf.started[0] != "wi/homelab/HOME/HOME-14" {
+		t.Fatalf("started = %v, want [wi/homelab/HOME/HOME-14]", wf.started)
+	}
+	wi, ok := wf.lastIn.(workflows.WorkItemInput)
+	if !ok {
+		t.Fatalf("lastIn = %T, want WorkItemInput", wf.lastIn)
+	}
+	if wi.AuthorTemplate != "coder-v2-r6" || wi.ReviewerTemplate != "reviewer-v2-claude-r6" || wi.BaseSHA != "deadbeef1234" {
+		t.Fatalf("unexpected WorkItemInput templates/base: %+v", wi)
+	}
+}
+
+func TestBuildPassAndIntsecActivitiesWireAllLiveCollaborators(t *testing.T) {
+	cfg := roles.Config{
+		ArtifactsURL:           "http://factory-artifacts.factory.svc:8080",
+		ArtifactsTokenFile:     "/var/run/artifacts/token",
+		BrokerURL:              "http://factory-broker.factory.svc:8081",
+		BrokerTokenFile:        "/var/run/broker/token",
+		GitHubAPIBaseURL:       "https://api.github.com",
+		ItsaplanURL:            "http://factory-itsaplan-api.factory.svc:3000",
+		ItsaplanKeyFile:        "/var/run/secrets/itsaplan/apiKey",
+		IntsecItsaplanKeyFile:  "/var/run/secrets/itsaplan/apiKey",
+		HomeFixItsaplanKeyFile: "/var/run/secrets/itsaplan-fix/apiKey",
+	}
+	passActs := buildAuthorApplyPassActivities(cfg, &fakeWorkflowStarter{})
+	if passActs.GitHubReconciler == nil ||
+		passActs.ItsaplanReconciler == nil ||
+		passActs.SessionMerges == nil ||
+		passActs.EscapedDefects == nil ||
+		passActs.FixVerdicts == nil ||
+		passActs.TLAChecker == nil ||
+		passActs.SemgrepSyncer == nil ||
+		passActs.AgentBackend == nil {
+		t.Fatalf("author-apply PassActivities has nil collaborator: %+v", passActs)
+	}
+
+	intsecCfg := cfg
+	intsecCfg.Namespace = "factory-intsec"
+	intsecCfg.ArtifactsURL = "http://factory-artifacts-intsec.factory.svc:8080"
+	intsecCfg.IntsecProject = "INTSEC"
+	intsecCfg.HomeFixProject = "HOME"
+	intsecCfg.IntsecAgentKey = "homelab-intsec"
+	intsecCfg.HomeFixAgentKey = "homelab-intsec-fix"
+	intsecActs, err := buildIntsecApplyActivities(intsecCfg)
+	if err != nil {
+		t.Fatalf("buildIntsecApplyActivities: %v", err)
+	}
+	if intsecActs.IntsecStore == nil || intsecActs.HomeFixes == nil || intsecActs.AuditStore == nil {
+		t.Fatalf("intsec-apply activities missing live trackers: %+v", intsecActs)
+	}
+}

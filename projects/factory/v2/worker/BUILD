@@ -2,7 +2,10 @@ load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 
 go_library(
     name = "worker_lib",
-    srcs = ["main.go"],
+    srcs = [
+        "live_wiring.go",
+        "main.go",
+    ],
     importpath = "github.com/jomcgi/homelab/projects/factory/v2/worker",
     visibility = ["//visibility:private"],
     deps = [
@@ -19,6 +22,8 @@ go_library(
         "//projects/factory/v2/worker/workflows",
         "@com_github_prometheus_client_golang//prometheus",
         "@com_github_prometheus_client_golang//prometheus/promhttp",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_api//serviceerror",
         "@io_temporal_go_sdk//client",
         "@io_temporal_go_sdk//interceptor",
         "@io_temporal_go_sdk//worker",
@@ -35,7 +40,10 @@ go_binary(
 
 go_test(
     name = "worker_test",
-    srcs = ["main_test.go"],
+    srcs = [
+        "live_wiring_test.go",
+        "main_test.go",
+    ],
     embed = [":worker_lib"],
     deps = [
         "//projects/factory/v2/worker/author",
@@ -43,6 +51,7 @@ go_test(
         "//projects/factory/v2/worker/review",
         "//projects/factory/v2/worker/roles",
         "//projects/factory/v2/worker/schedules",
+        "//projects/factory/v2/worker/workflows",
         "@io_temporal_go_api//serviceerror",
         "@io_temporal_go_sdk//activity",
         "@io_temporal_go_sdk//client",
