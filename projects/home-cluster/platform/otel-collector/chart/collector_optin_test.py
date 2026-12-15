@@ -680,12 +680,12 @@ def test_factory_worker_log_boundary():
     # Each enabled pool must appear, or an empty render would pass the test.
     assert {
         "factory-r-homelab",
-        "factory-r-homelab-review",
         "factory-intsec",
         "factory-fable",
         "factory-arbiter",
     } <= namespaces
-    namespaces |= PLATFORM_WORKER_NAMESPACES
+    # v2 reviews run on the Substrate reviewer-v2 pool in factory-r-homelab-review.
+    namespaces |= PLATFORM_WORKER_NAMESPACES | {"factory-r-homelab-review"}
     config = _named_collector_config(_render_overlay("values-factory"), LOGS)
     receiver = config["receivers"]["file_log"]
 
