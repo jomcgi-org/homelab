@@ -58,7 +58,7 @@ def _embargo_sql(cursor, relation):
     if _has_column(cursor, relation, "withheld"):
         clauses.append("NOT COALESCE(withheld, FALSE)")
     if _has_column(cursor, relation, "issue_key"):
-        clauses.append("UPPER(COALESCE(issue_key, '')) LIKE 'HOME-%'")
+        clauses.append("SUBSTR(UPPER(COALESCE(issue_key, '')), 1, 5) = 'HOME-'")
     if not clauses:
         return ""
     return " AND " + " AND ".join(clauses)
