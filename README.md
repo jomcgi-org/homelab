@@ -54,6 +54,7 @@ current state, its direction and the reasons.
 ## Systems
 
 - [**Factory**](projects/factory/): the umbrella chart, connector, broker and reviewer above. Reusable for other repositories through a repository binding.
+- [**Bosun**](projects/bosun/): standalone Helm chart, Argo CD Application and runtime helpers for Bosun on Factory v2 Agent Substrate pools.
 - [**Capacity forecast**](projects/capacity-forecast/): shadow p90 memory forecasts for factory reviewers, Codex coders and Hindsight pods, with a baseline comparison in Grafana.
 - [**Factory home cluster**](projects/home-cluster/): node bootstrap and ArgoCD root. [platform](projects/home-cluster/platform/) holds one Application for each shared component.
 - [**Public site**](projects/jomcgi-site/): static Astryx pages on a Cloudflare Worker. It replaced the monolith's public pages.
@@ -100,6 +101,7 @@ for Linux amd64, Linux arm64, and Darwin arm64. `ci` validates locally and Build
 ```
 projects/               # Services, operators and sites, each with its deploy config (major dirs shown)
 ├── factory/            #   Software factory: umbrella chart, connector, broker, reviewer, its databases
+├── bosun/              #   Standalone Bosun chart, Argo CD Application and runtime helpers
 ├── home-cluster/       #   Home cluster: k3s nodes, Argo CD root and platform/<component> (chart + Application)
 ├── grimoire/           #   Grimoire and its data (database, buckets, identities)
 ├── inference/          #   CPU embedding service for Grimoire using voyage-4-nano
