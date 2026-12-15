@@ -43,19 +43,9 @@ broker:
       memory: 1Gi
   claude:
     enabled: true
-    modelAllowlist:
-      actor/factory-r-homelab-review/*:
-        - claude-sonnet-5-5
-      actor/storyboard-agent/*:
-        - claude-sonnet-5-5
-      actor/discord-explorer/*:
-        - claude-opus-5-5
-      actor/factory-intsec/*:
-        - claude-mythos-5-2
-      actor/factory-fable/*:
-        - claude-fable-5-2
-      actor/factory-arbiter/*:
-        - claude-opus-5-5
+    # v2 Claude actors are authorized per turn from durable turn_grant.model_allowlist
+    # via v2Grants; static modelAllowlist entries only accept legacy session-* globs.
+    modelAllowlist: {}
 
 # Dedicated review broker (HOME-294-1): holds the reviewer GitHub App key in
 # factory-review-broker and serves review-apply only.
