@@ -225,7 +225,16 @@ def test_bridge_consumes_factory_artifacts_sse_and_has_scoped_netpol() -> None:
         and rule["toPorts"] == [{"ports": [{"port": "443", "protocol": "TCP"}]}]
         for rule in cnp["egress"]
     )
-    assert cnp["ingress"] == [
+    assert "ingress" not in cnp
+
+    notify_docs = _render("bridge.notify.enabled=true", use_deploy_values=True)
+    notify_cnp = _one(
+        notify_docs,
+        "CiliumNetworkPolicy",
+        "discord-bridge",
+        namespace="factory-discord",
+    )["spec"]
+    assert notify_cnp["ingress"] == [
         {
             "fromEndpoints": [
                 {
