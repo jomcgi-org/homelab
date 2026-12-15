@@ -5,6 +5,11 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 helm_chart(
     name = "chart",
+    homelab_values = "//projects/bosun/deploy:deploy_values",
+    images = {
+        "bridge.image": "//projects/factory/connector/image:image.info",
+        "render.image": "//projects/factory/discord/render:image.info",
+    },
     lint = True,
     publish = True,
     visibility = ["//visibility:public"],
