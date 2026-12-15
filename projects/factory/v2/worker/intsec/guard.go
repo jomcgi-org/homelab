@@ -19,6 +19,9 @@ const (
 	// Atespace is the sole Substrate atespace permitted for INTSEC actors.
 	Atespace = "factory-intsec"
 
+	// PoolNamespace is the Kubernetes namespace owning the intsec-v2 WorkerPool HPA.
+	PoolNamespace = "substrate-intsec-v2"
+
 	// BundleBucket is the sole Garage bucket permitted for INTSEC bundles.
 	BundleBucket = "factory-intsec-bundles"
 
@@ -77,6 +80,16 @@ func GuardNamespace(ns string) error {
 func GuardAtespace(atespace string) error {
 	if strings.TrimSpace(atespace) != Atespace {
 		return domainViolation("atespace %q rejected; require %q", atespace, Atespace)
+	}
+	return nil
+}
+
+// GuardPoolNamespace rejects any WorkerPool namespace other than substrate-intsec-v2
+// (or the legacy factory-intsec fallback).
+func GuardPoolNamespace(poolNS string) error {
+	ns := strings.TrimSpace(poolNS)
+	if ns != PoolNamespace && ns != Atespace {
+		return domainViolation("pool namespace %q rejected; require %q", poolNS, PoolNamespace)
 	}
 	return nil
 }

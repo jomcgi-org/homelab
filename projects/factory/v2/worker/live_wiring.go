@@ -872,13 +872,21 @@ type liveAgentPassBackend struct {
 var _ schedules.AgentPassBackend = (*liveAgentPassBackend)(nil)
 
 func (b *liveAgentPassBackend) Prepare(_ context.Context, spec schedules.PassSpec, _ schedules.PrepareAgentPassInput) (schedules.PrepareAgentPassResult, error) {
+	var modelAllow []string
+	if spec.Model != "" {
+		modelAllow = []string{spec.Model}
+	}
 	return schedules.PrepareAgentPassResult{
 		Action:         "run",
 		Atespace:       spec.Atespace,
 		ActorTemplate:  spec.ActorTemplate,
+		PoolNamespace:  spec.PoolNamespace,
 		Pool:           spec.Pool,
+		CLI:            spec.CLI,
+		Model:          spec.Model,
 		MaxTurnSeconds: spec.MaxTurnSeconds,
 		MaxTurns:       spec.MaxTurns,
+		ModelAllowlist: modelAllow,
 	}, nil
 }
 
