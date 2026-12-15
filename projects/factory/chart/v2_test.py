@@ -1211,19 +1211,22 @@ def test_v2_author_apply_config_mounts_and_egress() -> None:
 def test_v2_intsec_apply_and_runner_strict_isolation() -> None:
     docs = _render("v2.enabled=true")
 
-    # Runner schedule fields (deploy values reconcile schedules in paused state)
+    # Runner schedule fields match deploy/values.yaml v2.schedules.paused
+    deploy_paused = bool(
+        yaml.safe_load(_DEPLOY.read_text())["v2"]["schedules"]["paused"]
+    )
     ar_cfg = yaml.safe_load(
         _one(docs, "ConfigMap", "author-runner-config")["data"]["config.yaml"]
     )
     assert ar_cfg["reconcileSchedules"] is True
-    assert ar_cfg["schedulesPaused"] is True
+    assert ar_cfg["schedulesPaused"] is deploy_paused
 
     ir_cfg = yaml.safe_load(
         _one(docs, "ConfigMap", "intsec-runner-config")["data"]["config.yaml"]
     )
     assert ir_cfg["namespace"] == "factory-intsec"
     assert ir_cfg["reconcileSchedules"] is True
-    assert ir_cfg["schedulesPaused"] is True
+    assert ir_cfg["schedulesPaused"] is deploy_paused
     assert ir_cfg["intsecBundleBucket"] == "factory-intsec-bundles"
 
     # intsec-apply config and dual itsaplan key mounts

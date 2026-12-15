@@ -201,7 +201,7 @@ v2:
     requiredChecks: [pr-checks]
   schedules:
     reconcile: true
-    paused: true
+    paused: false
   intsec:
     enabled: true
     triageEnabled: true
@@ -268,4 +268,4 @@ v2:
           pool: intsec-v2
           spare: 0
 
-paused: true
+paused: false
