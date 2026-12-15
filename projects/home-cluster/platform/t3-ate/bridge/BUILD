@@ -28,10 +28,7 @@ go_test(
         "temporal_test.go",
     ],
     embed = [":bridge"],
-    deps = [
-        "//projects/home-cluster/platform/t3-ate/ate",
-        "//projects/home-cluster/platform/t3-ate/protocol",
-    ],
+    deps = ["//projects/home-cluster/platform/t3-ate/protocol"],
 )
 
 exports_files(
