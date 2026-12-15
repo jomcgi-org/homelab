@@ -426,10 +426,14 @@ func TestWriteOnceBlobsCommitAndAssignmentLifecycle(t *testing.T) {
 		t.Fatalf("conflicting commit status = %d, want 409", rec.Code)
 	}
 
-	// Internal Apply worker can read committed blob via proxy.
+	// Internal Apply worker can read committed blob and manifest.json via proxy.
 	blobRec := h.do(t, http.MethodGet, "/internal/v1/turns/turn-100/blobs/result.json", "runner-tok", nil, nil)
 	if blobRec.Code != http.StatusOK || blobRec.Body.String() != string(blobV1) || blobRec.Header().Get("X-Content-SHA256") != blobV1SHA {
 		t.Fatalf("internal get blob failed: status=%d body=%q sha=%q", blobRec.Code, blobRec.Body.String(), blobRec.Header().Get("X-Content-SHA256"))
+	}
+	manifestRec := h.do(t, http.MethodGet, "/internal/v1/turns/turn-100/blobs/manifest.json", "runner-tok", nil, nil)
+	if manifestRec.Code != http.StatusOK || manifestRec.Body.String() != string(manifest) || manifestRec.Header().Get("X-Content-SHA256") != shaHex(manifest) {
+		t.Fatalf("internal get manifest.json failed: status=%d body=%q sha=%q", manifestRec.Code, manifestRec.Body.String(), manifestRec.Header().Get("X-Content-SHA256"))
 	}
 
 	// Internal mTLS SPIFFE ID authentication works without Bearer token.

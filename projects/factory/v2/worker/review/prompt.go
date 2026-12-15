@@ -125,9 +125,14 @@ func BuildReviewPrompt(in PromptInput) string {
 		b.WriteString("\n")
 	}
 
-	b.WriteString("\n## Output Contract\n\n")
+	b.WriteString("\n## Mandatory Coverage Requirement (FACT-10)\n\n")
 	b.WriteString("Every non-removed changed file is hydrated at `/workspace/<path>` (with the combined unified diff at `/workspace/.factory-review/pr.patch`).\n")
-	b.WriteString("Use the Read tool to inspect EVERY non-removed changed file in `/workspace/<path>` before finalizing your review, then output a single JSON findings report matching:\n")
+	b.WriteString("An automated verification harness computes `coverage.json` strictly from your `Read` tool calls.\n")
+	b.WriteString("You MUST call the `Read` tool on EVERY SINGLE non-removed file listed under `## Changed Files` (`/workspace/<path>`) — including small, config, and test files whose diff appears above.\n")
+	b.WriteString("Any non-removed changed file that you do not open with the `Read` tool is recorded in `skipped_files` and automatically fails the review turn.\n")
+
+	b.WriteString("\n## Output Contract\n\n")
+	b.WriteString("After calling `Read` on every non-removed changed file under `/workspace/<path>`, output a single JSON findings report matching:\n")
 	b.WriteString("```json\n{\"summary\": \"...\", \"findings\": [{\"id\": \"<path>:<rule>\", \"severity\": \"critical|high|medium|low\", \"path\": \"...\", \"line\": 1, \"title\": \"...\", \"detail\": \"...\"}], \"previous\": []}\n```\n")
 	b.WriteString("Do not declare an authoritative verdict; review-apply computes the final verdict from findings, coverage, checks, and gates.\n")
 	return b.String()

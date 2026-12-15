@@ -585,6 +585,35 @@ func (s *Server) handleInternalGetBlob(w http.ResponseWriter, r *http.Request) {
 	blob, err := s.store.GetBlob(r.Context(), turnID, name)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
+		if name == "manifest.json" {
+			grant, _, commit, gErr := s.store.GetGrant(r.Context(), turnID)
+			if errors.Is(gErr, store.ErrNotFound) || (gErr == nil && (!s.atespaceAllowed(grant.Atespace) || commit == nil)) {
+				writeJSONError(w, http.StatusNotFound, "blob_not_found")
+				return
+			}
+			if gErr != nil {
+				s.logger.Error("get grant for manifest blob failed", "err", gErr)
+				writeJSONError(w, http.StatusInternalServerError, "internal_error")
+				return
+			}
+			manifestKey := strings.TrimRight(grant.OutputPrefix, "/") + "/manifest.json"
+			data, oErr := s.objects.Get(r.Context(), manifestKey)
+			if errors.Is(oErr, s3.ErrNotFound) {
+				writeJSONError(w, http.StatusNotFound, "blob_not_found")
+				return
+			}
+			if oErr != nil {
+				s.logger.Error("s3 get manifest.json failed", "turn_id", turnID, "err", oErr)
+				writeJSONError(w, http.StatusBadGateway, "storage_unavailable")
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("X-Content-SHA256", commit.ManifestSHA256)
+			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(data)
+			return
+		}
 		writeJSONError(w, http.StatusNotFound, "blob_not_found")
 		return
 	case err != nil:
