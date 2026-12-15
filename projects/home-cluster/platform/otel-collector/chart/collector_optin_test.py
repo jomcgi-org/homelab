@@ -664,7 +664,7 @@ def test_factory_worker_log_boundary():
             "factory",
             str(chart),
             "--namespace",
-            "kagent",
+            "factory",
             "--values",
             os.environ.get("DEPLOY_VALUES", str(factory / "deploy/values.yaml")),
             *_unstamped_tag_pins(chart),
@@ -677,15 +677,16 @@ def test_factory_worker_log_boundary():
         for doc in yaml.safe_load_all(manifests)
         if doc and doc["kind"] == "WorkerPool"
     }
-    # Each enabled pool must appear, or an empty render would pass the test.
-    assert {
+    # After cold-turkey v1 exit, the factory chart renders zero v1 WorkerPools;
+    # all v2 pools live under platform/substrate/gvisor-fork and bosun.
+    assert namespaces == set()
+    namespaces |= PLATFORM_WORKER_NAMESPACES | {
         "factory-r-homelab",
+        "factory-r-homelab-review",
         "factory-intsec",
         "factory-fable",
         "factory-arbiter",
-    } <= namespaces
-    # v2 reviews run on the Substrate reviewer-v2 pool in factory-r-homelab-review.
-    namespaces |= PLATFORM_WORKER_NAMESPACES | {"factory-r-homelab-review"}
+    }
     config = _named_collector_config(_render_overlay("values-factory"), LOGS)
     receiver = config["receivers"]["file_log"]
 
@@ -1454,7 +1455,7 @@ def test_audit_filter_requires_a_routine_list():
 
 
 @pytest.mark.parametrize(
-    "service_name", ["factory-reviewer", "factory-run", "kagent-harness"]
+    "service_name", ["factory-broker", "factory-run", "factory-artifacts"]
 )
 def test_factory_trace_content_removed_before_sampling(tmp_path, service_name):
     config = _named_collector_config(_render_overlay("values-factory"), RELEASE)

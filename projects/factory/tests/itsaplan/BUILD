@@ -21,8 +21,6 @@ py_test(
         "//projects/factory/chart:files/leaderboard.sql",
         "//projects/factory/connector/itsaplan:delivered_usage_report",
         "//projects/factory/connector/migrations:sql",
-        "//projects/factory/kagent-postgres/resources:claims_test.sql",
-        "//projects/factory/kagent-postgres/resources:claims_test_files",
         "//projects/factory/tests/itsaplan/decisionprobe",
         "//projects/factory/tests/itsaplan/migrationlist",
         "@factory_codex_binaries//:usr/local/bin/codex",
@@ -31,7 +29,6 @@ py_test(
         "@postgres_test//:postgres",
     ],
     env = {
-        "CLAIMS_TEST": "$(rootpath //projects/factory/kagent-postgres/resources:claims_test.sql)",
         "DECISION_PROBE": "$(rootpath //projects/factory/tests/itsaplan/decisionprobe)",
         "MIGRATION_LIST": "$(rootpath //projects/factory/tests/itsaplan/migrationlist)",
         "READER_CODEX": "$(rootpath @factory_codex_binaries//:usr/local/bin/codex)",

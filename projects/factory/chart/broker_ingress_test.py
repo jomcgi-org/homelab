@@ -49,7 +49,7 @@ def broker_ingress_policies(documents):
             continue
         if (
             kind != "CiliumClusterwideNetworkPolicy"
-            and doc["metadata"].get("namespace", "kagent") != "factory"
+            and doc["metadata"].get("namespace", "factory") != "factory"
         ):
             continue
         for spec in ([doc["spec"]] if "spec" in doc else []) + doc.get("specs", []):
@@ -71,8 +71,7 @@ def broker_ingress_policies(documents):
             yield {**doc, "spec": spec}
 
 
-@pytest.mark.parametrize("leaderboard", [True, False])
-def test_broker_ingress(leaderboard):
+def test_broker_ingress():
     documents = render(
         [
             os.environ.get("HELM_BIN", "helm"),
@@ -80,11 +79,9 @@ def test_broker_ingress(leaderboard):
             "factory",
             str(CHART),
             "-n",
-            "kagent",
+            "factory",
             "-f",
             os.environ.get("DEPLOY_VALUES", str(CHART.parent / "deploy/values.yaml")),
-            "--set",
-            f"leaderboard.enabled={str(leaderboard).lower()}",
         ]
     )
     (policy,) = broker_ingress_policies(documents)
@@ -94,7 +91,6 @@ def test_broker_ingress(leaderboard):
         "matchLabels": {NAME: "factory-broker", INSTANCE: "factory"}
     }
     admin = [
-        {NS: "factory", NAME: "factory-connector"},
         {
             NS: "edge",
             "gateway.envoyproxy.io/owning-gateway-name": "edge",
@@ -111,8 +107,6 @@ def test_broker_ingress(leaderboard):
             "factory.jomcgi.dev/v2-role": "review-apply",
         },
     ]
-    if leaderboard:
-        admin.append({NS: "factory", NAME: "factory-leaderboard"})
     expected = {"8081": admin, "8080": [{NS: "ate-system", "app": "atenet-egress"}]}
     rules = policy["spec"]["ingress"]
     assert_ingress(rules, expected)

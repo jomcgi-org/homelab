@@ -25,10 +25,7 @@ groups:
           or absent(up{job="kubelet"})
           or absent(up{job="kubelet-resource"})
           or absent(up{job="kubelet-cadvisor"})
-          or absent(up{job="factory-connector"})
           or absent(up{job="factory-broker"})
-          or absent(up{job="factory-reviewer"})
-          or absent(up{job="kagent-controller"})
           or absent(up{job="garage"})
           or absent(up{job="cnpg"})
         for: 15m

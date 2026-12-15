@@ -188,7 +188,7 @@ spec:
                 fieldRef:
                   fieldPath: metadata.name
             - name: ACTOR_JWT_ISSUER
-              value: {{ .Values.kagent.config.substrate.actorJwtIssuer | quote }}
+              value: {{ .Values.substrate.actorJwtIssuer | quote }}
             - name: ACTOR_JWT_AUDIENCE
               value: {{ $fr.audience | quote }}
             - name: ACTOR_JWT_CA_FILE
@@ -357,27 +357,27 @@ spec:
     - toEndpoints:
         {{- if $needBrowser }}
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: {{ .Values.discord.bridge.namespace }}
+            k8s:io.kubernetes.pod.namespace: {{ .Values.networkPolicy.bosunBridge.namespace }}
             app.kubernetes.io/name: browser-mcp
         {{- end }}
         {{- if $needObserve }}
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: {{ .Values.discord.bridge.namespace }}
+            k8s:io.kubernetes.pod.namespace: {{ .Values.networkPolicy.bosunBridge.namespace }}
             app.kubernetes.io/name: factory-observe
         {{- end }}
         {{- if $needArtifacts }}
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: {{ .Values.discord.bridge.namespace }}
+            k8s:io.kubernetes.pod.namespace: {{ .Values.networkPolicy.bosunBridge.namespace }}
             app.kubernetes.io/name: bosun-artifacts
         {{- end }}
         {{- if $needHistory }}
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: {{ .Values.discord.bridge.namespace }}
+            k8s:io.kubernetes.pod.namespace: {{ .Values.networkPolicy.bosunBridge.namespace }}
             app.kubernetes.io/name: bosun-history
         {{- end }}
         {{- if $needRequests }}
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: {{ .Values.discord.bridge.namespace }}
+            k8s:io.kubernetes.pod.namespace: {{ .Values.networkPolicy.bosunBridge.namespace }}
             app.kubernetes.io/name: bosun-requests
         {{- end }}
       toPorts:
@@ -388,7 +388,7 @@ spec:
     {{- if $needGithub }}
     - toEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: {{ .Values.discord.bridge.namespace }}
+            k8s:io.kubernetes.pod.namespace: {{ .Values.networkPolicy.bosunBridge.namespace }}
             app.kubernetes.io/name: github-mcp
       toPorts:
         - ports:

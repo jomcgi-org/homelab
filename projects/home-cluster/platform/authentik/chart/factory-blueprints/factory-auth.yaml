@@ -141,8 +141,6 @@ entries:
         - matching_mode: strict
           url: https://factory-runbooks.jomcgi.dev/oauth2/callback
         - matching_mode: strict
-          url: https://factory-agents.jomcgi.dev/oauth2/callback
-        - matching_mode: strict
           url: https://t3.jomcgi.dev/oauth2/callback
         - matching_mode: strict
           url: https://home.jomcgi.dev/oauth2/callback

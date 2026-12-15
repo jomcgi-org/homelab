@@ -29,16 +29,6 @@ spec:
             k8s:io.kubernetes.pod.namespace: grafana
             app.kubernetes.io/name: runbooks
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: grafana
-            app.kubernetes.io/name: runbook-kagent-revert
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: factory
-            app.kubernetes.io/name: factory-connector
-        # The reviewer's runbook owner reads alerts before a revert (HOME-1411).
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: factory
-            app.kubernetes.io/name: factory-reviewer-runbook
-        - matchLabels:
             k8s:io.kubernetes.pod.namespace: capacity-forecast
             app.kubernetes.io/name: capacity-forecast
         - matchLabels:
@@ -137,15 +127,6 @@ spec:
               protocol: TCP
     - toEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: kagent
-            app.kubernetes.io/name: kagent
-            app.kubernetes.io/component: controller
-      toPorts:
-        - ports:
-            - port: "8443"
-              protocol: TCP
-    - toEndpoints:
-        - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
             app.kubernetes.io/name: factory-broker
       toPorts:
@@ -162,39 +143,8 @@ spec:
               protocol: TCP
     - toEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: factory
-            app.kubernetes.io/name: factory-connector
-        - matchLabels:
             k8s:io.kubernetes.pod.namespace: scotland-connector
             app.kubernetes.io/name: scotland-connector
-      toPorts:
-        - ports:
-            - port: "9090"
-              protocol: TCP
-    # The runbook owners' heal metrics (HOME-1536).
-    - toEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: factory
-            app.kubernetes.io/name: factory-connector
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: factory
-            app.kubernetes.io/name: factory-reviewer-runbook
-      toPorts:
-        - ports:
-            - port: "9091"
-              protocol: TCP
-    - toEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: factory
-            app.kubernetes.io/name: factory-reaper
-      toPorts:
-        - ports:
-            - port: "9090"
-              protocol: TCP
-    - toEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: factory
-            app.kubernetes.io/name: factory-reviewer
       toPorts:
         - ports:
             - port: "9090"
@@ -252,7 +202,7 @@ spec:
               protocol: TCP
     - toEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: kagent-pg
+            k8s:io.kubernetes.pod.namespace: temporal-db
             cnpg.io/podRole: instance
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory-db

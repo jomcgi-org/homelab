@@ -1,4 +1,3 @@
-// invariant: FACT-575
 package dispatch_test
 
 import (

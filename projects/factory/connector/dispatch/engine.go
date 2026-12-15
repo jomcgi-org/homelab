@@ -2060,7 +2060,6 @@ func (e *Engine) issue(ctx context.Context, r *store.Run, wi *store.WorkItem, b 
 	// sent_at is the clock just before the commit, not the start of issue:
 	// provenance reads can take minutes. DispatchWindow and the send
 	// deadline both count from it (specs/README.md, T1).
-	// invariant: HOME-1392-1
 	issuedAt := e.cfg.Now()
 	if issued, err := e.st.MarkIssued(ctx, e.w, a, r.Attempt, issuedAt); err != nil || !issued {
 		return err
@@ -2095,7 +2094,6 @@ func (e *Engine) issue(ctx context.Context, r *store.Run, wi *store.WorkItem, b 
 		e.m.Sends.WithLabelValues(a.Kind, "accepted").Inc()
 		return e.attach(ctx, a, wi, task)
 	case errors.Is(err, kagent.ErrPlacementWait):
-		// invariant: HOME-132-1
 		e.m.Sends.WithLabelValues(a.Kind, "placement_wait").Inc()
 		return e.st.MarkPlacementWait(ctx, a)
 	case errors.Is(err, kagent.ErrNotAccepted):

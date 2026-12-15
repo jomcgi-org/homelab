@@ -123,7 +123,7 @@
     "owner_paths": [
       "projects/factory/connector/store/pooldemand.go",
       "projects/factory/connector/store/poolcapacity.go",
-      "projects/factory/chart/templates/_autoscaling.tpl"
+      "projects/factory/chart/templates/v2-workers.yaml"
     ],
     "spec": null,
     "simulation": null,

@@ -231,9 +231,6 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: grafana
             app.kubernetes.io/name: runbooks
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: grafana
-            app.kubernetes.io/name: runbook-kagent-revert
       toPorts:
         - ports:
             - port: "8080"
@@ -281,16 +278,6 @@ spec:
             - port: "8080"
               protocol: TCP
     {{- end }}
-    # kagent's UI proxies authenticated API calls to its controller.
-    - toEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: kagent
-            app.kubernetes.io/name: kagent
-            app.kubernetes.io/component: ui
-      toPorts:
-        - ports:
-            - port: "8080"
-              protocol: TCP
 ---
 # The trust-sync Job reads the internal CA Secret and publishes it to the edge
 # ConfigMap and ClusterTrustBundle; it talks only to the Kubernetes API server.

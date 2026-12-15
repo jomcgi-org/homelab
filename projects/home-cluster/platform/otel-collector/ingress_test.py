@@ -18,25 +18,22 @@ def test_gateway_only_admits_trusted_factory_pods():
         "matchLabels": {"app.kubernetes.io/name": "otel-collector"}
     }
     (rule,) = spec["ingress"]
-    peer, controller = rule["fromEndpoints"]
+    (peer,) = rule["fromEndpoints"]
     assert set(rule) == {"fromEndpoints", "toPorts"}
-    # The kagent controller relays harness spans (HOME-862). Only its own
-    # pods match: not the UI, and not Substrate actors or workers.
-    assert controller == {
-        "matchLabels": {
-            "k8s:io.kubernetes.pod.namespace": "kagent",
-            "app.kubernetes.io/name": "kagent",
-            "app.kubernetes.io/component": "controller",
-        }
-    }
     assert peer["matchLabels"] == {"k8s:io.kubernetes.pod.namespace": "factory"}
     (workload,) = peer["matchExpressions"]
     assert workload["key"] == "app.kubernetes.io/name"
     assert workload["operator"] == "In"
     assert set(workload["values"]) == {
         "factory-broker",
-        "factory-connector",
-        "factory-reviewer",
         "factory-run",
+        "factory-artifacts",
     }
-    assert rule["toPorts"] == [{"ports": [{"port": "4317", "protocol": "TCP"}]}]
+    assert rule["toPorts"] == [
+        {
+            "ports": [
+                {"port": "4317", "protocol": "TCP"},
+                {"port": "4318", "protocol": "TCP"},
+            ]
+        }
+    ]

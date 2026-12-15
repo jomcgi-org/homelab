@@ -3,8 +3,7 @@
 Envoy Gateway requires Authentik sign-in by default. Route policies can use
 verified bearer tokens or pass an approved anonymous request for sign-in or
 the public Scotland endpoints. Only the edge namespace may create these
-policies (projects/home-cluster/platform/edge-admission/). The kagent route adds
-access-token forwarding to the OIDC settings.
+policies (projects/home-cluster/platform/edge-admission/).
 
 If the client secret is missing or empty, Envoy Gateway marks this policy
 invalid and answers every route with 500. The Secret starts with a placeholder

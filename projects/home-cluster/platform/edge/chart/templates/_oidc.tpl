@@ -1,5 +1,4 @@
-{{/* Shared by the gateway and kagent's route policy. Token forwarding belongs
-only in the route policy, since other backends have their own bearer auth. */}}
+{{/* Shared by the gateway OIDC SecurityPolicy. */}}
 {{- define "edge.oidc" -}}
 {{- $issuerBase := printf "https://%s/application/o" .Values.authentik.hostname -}}
 provider:

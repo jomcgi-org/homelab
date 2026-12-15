@@ -7,7 +7,6 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-import pytest
 import yaml
 
 from projects.factory.chart.render_helper import render
@@ -51,7 +50,7 @@ def _render(*overrides: str, use_deploy: bool = True) -> list[dict[str, Any]]:
         "factory",
         str(_CHART),
         "-n",
-        "kagent",
+        "factory",
     ]
     if use_deploy:
         argv += ["-f", str(_DEPLOY)]
@@ -71,9 +70,7 @@ def test_v2_disabled_by_default_renders_zero_v2_objects() -> None:
     assert chart_defaults["v2"]["enabled"] is False
     assert chart_defaults["broker"]["v2Grants"]["enabled"] is False
 
-    docs = _render(
-        "v2.enabled=false", "broker.v2Grants.enabled=false", "reviewer.enabled=true"
-    )
+    docs = _render("v2.enabled=false", "broker.v2Grants.enabled=false")
     v2_docs = [
         (d["kind"], d["metadata"]["name"])
         for d in docs
@@ -332,7 +329,7 @@ def test_v2_artifacts_intsec_schema_rejects_otlp_endpoint() -> None:
             "factory",
             str(_CHART),
             "-n",
-            "kagent",
+            "factory",
             "-f",
             str(_DEPLOY),
             "--set",
@@ -611,7 +608,7 @@ def test_v2_requires_broker_enabled() -> None:
             "factory",
             str(_CHART),
             "-n",
-            "kagent",
+            "factory",
             "--set",
             "v2.enabled=true",
             "--set",
@@ -662,7 +659,7 @@ def test_v2_github_receiver_temporal_bridge() -> None:
         "githubReceiver.repositoryIds[0]=123",
     )
 
-    off_docs = _render("v2.enabled=false", "reviewer.enabled=true", *base)
+    off_docs = _render("v2.enabled=false", *base)
     assert not any(
         d["kind"] == "ServiceAccount"
         and d["metadata"]["name"] == "factory-github-receiver"
@@ -868,19 +865,6 @@ def test_v2_review_apply_model_verifier_sidecar() -> None:
         "emptyDir": {"sizeLimit": "64Mi"},
     }
 
-    # Falls back to reviewer.modelVerifierImage when v2.review.modelVerifierImage is empty.
-    fallback_docs = _render(
-        "v2.enabled=true",
-        "v2.review.modelChecks=true",
-        "v2.review.modelVerifierImage=",
-        f"reviewer.modelVerifierImage={image}",
-    )
-    fallback_pod = _one(fallback_docs, "Deployment", "review-apply")["spec"][
-        "template"
-    ]["spec"]
-    fallback_mv = {c["name"]: c for c in fallback_pod["containers"]}["model-verifier"]
-    assert fallback_mv["image"] == image
-
     # Fails closed when modelChecks is true and no verifier image is configured.
     res = subprocess.run(
         [
@@ -889,7 +873,7 @@ def test_v2_review_apply_model_verifier_sidecar() -> None:
             "factory",
             str(_CHART),
             "-n",
-            "kagent",
+            "factory",
             "-f",
             str(_DEPLOY),
             "--set",
@@ -898,8 +882,6 @@ def test_v2_review_apply_model_verifier_sidecar() -> None:
             "v2.review.modelChecks=true",
             "--set",
             "v2.review.modelVerifierImage=",
-            "--set",
-            "reviewer.modelVerifierImage=",
         ],
         capture_output=True,
         text=True,
@@ -909,12 +891,8 @@ def test_v2_review_apply_model_verifier_sidecar() -> None:
     assert "v2.review.modelChecks requires" in res.stderr
 
 
-def test_v2_review_broker_survives_v1_reviewer_disabled() -> None:
-    common_off = (
-        "reviewer.enabled=false",
-        "planner.enabled=false",
-        "factoryRun.enabled=false",
-    )
+def test_v2_review_broker_renders_only_when_v2_enabled() -> None:
+    common_off = ("factoryRun.enabled=false",)
 
     on_docs = _render("v2.enabled=true", *common_off)
     assert _one(on_docs, "Namespace", "factory-review-broker")
@@ -964,26 +942,27 @@ def test_v2_review_broker_survives_v1_reviewer_disabled() -> None:
     assert all(s["name"] != "factory-review-broker" for s in off_tr_crb["subjects"])
 
 
-def test_v2_review_live_cutover_with_v1_reviewer_disabled_and_planner_enabled() -> None:
+def test_v2_review_live_cutover_renders_zero_v1_or_kagent_resources() -> None:
     docs = _render(
         "v2.enabled=true",
         "v2.review.shadowMode=false",
-        "reviewer.enabled=false",
-        "planner.enabled=true",
-        "factoryRun.callers.reviewers=null",
     )
 
-    # Zero v1 reviewer workloads, runbooks, or kagent reviewer Agents render.
+    # Zero v1 workloads or kagent resources render anywhere.
     assert not any(
-        d["kind"] == "Deployment" and d["metadata"]["name"] == "factory-reviewer"
+        d["kind"] == "Deployment"
+        and d["metadata"]["name"]
+        in {
+            "factory-reviewer",
+            "factory-reviewer-runbook",
+            "factory-connector",
+            "factory-reaper",
+            "factory-discord-bridge",
+        }
         for d in docs
     )
-    assert not any(d["metadata"]["name"] == "factory-reviewer-runbook" for d in docs)
-    agent_names = {d["metadata"]["name"] for d in docs if d["kind"] == "Agent"}
-    assert "homelab-reviewer" not in agent_names
-    assert "homelab-reviewer-interdiff" not in agent_names
-    assert "tool-guidance" not in agent_names
-    assert "homelab-planner" in agent_names
+    assert not any("kagent.dev" in d.get("apiVersion", "") for d in docs)
+    assert not any(d["kind"] == "Agent" for d in docs)
 
     # v2 review workloads and factory-review-broker stay rendered and live.
     assert _one(docs, "Deployment", "factory-review-broker")
@@ -1162,18 +1141,18 @@ def test_v2_author_apply_config_mounts_and_egress() -> None:
 def test_v2_intsec_apply_and_runner_strict_isolation() -> None:
     docs = _render("v2.enabled=true")
 
-    # Runner schedule fields
+    # Runner schedule fields (deploy values reconcile schedules in paused state)
     ar_cfg = yaml.safe_load(
         _one(docs, "ConfigMap", "author-runner-config")["data"]["config.yaml"]
     )
-    assert ar_cfg["reconcileSchedules"] is False
+    assert ar_cfg["reconcileSchedules"] is True
     assert ar_cfg["schedulesPaused"] is True
 
     ir_cfg = yaml.safe_load(
         _one(docs, "ConfigMap", "intsec-runner-config")["data"]["config.yaml"]
     )
     assert ir_cfg["namespace"] == "factory-intsec"
-    assert ir_cfg["reconcileSchedules"] is False
+    assert ir_cfg["reconcileSchedules"] is True
     assert ir_cfg["schedulesPaused"] is True
     assert ir_cfg["intsecBundleBucket"] == "factory-intsec-bundles"
 
@@ -1238,50 +1217,25 @@ def test_v2_intsec_apply_and_runner_strict_isolation() -> None:
     }
 
 
-def test_v2_push_guard_admits_author_apply_mtls_and_ingress() -> None:
+def test_v2_push_guard_admits_only_author_apply_mtls_and_ingress() -> None:
     pg_overrides = (
         "pushGuard.enabled=true",
         "pushGuard.image.digest=sha256:" + "a" * 64,
         "pushGuard.indexSHA256=" + "b" * 64,
     )
 
-    off_docs = _render("v2.enabled=false", "reviewer.enabled=true", *pg_overrides)
-    off_deploy = _one(off_docs, "Deployment", "factory-push-guard")
-    off_receiver = off_deploy["spec"]["template"]["spec"]["containers"][0]
-    assert "env" not in off_receiver
-    off_cnp = _one(off_docs, "CiliumNetworkPolicy", "factory-push-guard")
-    assert off_cnp["spec"]["ingress"] == [
-        {
-            "fromEndpoints": [
-                {
-                    "matchLabels": {
-                        "k8s:io.kubernetes.pod.namespace": "ate-system",
-                        "app": "atenet-egress",
-                    }
-                }
-            ],
-            "toPorts": [{"ports": [{"port": "8443", "protocol": "TCP"}]}],
-        }
-    ]
-
     on_docs = _render("v2.enabled=true", *pg_overrides)
     on_deploy = _one(on_docs, "Deployment", "factory-push-guard")
     on_receiver = on_deploy["spec"]["template"]["spec"]["containers"][0]
     envs = {e["name"]: e["value"] for e in on_receiver.get("env", [])}
     assert envs["PUSH_GUARD_ALLOWED_SPIFFE_IDS"] == (
-        "spiffe://cluster.local/ns/ate-system/sa/atenet-egress,"
         "spiffe://cluster.local/ns/factory/sa/author-apply"
     )
+    assert "atenet-egress" not in envs["PUSH_GUARD_ALLOWED_SPIFFE_IDS"]
     on_cnp = _one(on_docs, "CiliumNetworkPolicy", "factory-push-guard")
     assert on_cnp["spec"]["ingress"] == [
         {
             "fromEndpoints": [
-                {
-                    "matchLabels": {
-                        "k8s:io.kubernetes.pod.namespace": "ate-system",
-                        "app": "atenet-egress",
-                    }
-                },
                 {
                     "matchLabels": {
                         "k8s:io.kubernetes.pod.namespace": "factory",

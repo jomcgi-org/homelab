@@ -43,10 +43,7 @@ data:
     {{- .Files.Get "files/itsaplan/purge.sql" | nindent 4 }}
   bootstrap.py: |
     {{- .Files.Get "files/itsaplan/bootstrap.py" | nindent 4 }}
-{{- $deferredProjects := list }}
-{{- range .Values.connector.bindings }}
-{{- $deferredProjects = append $deferredProjects .itsaplanProject }}
-{{- end }}
+{{- $deferredProjects := $i.bootstrap.deferredProjects | default (list $i.bootstrap.project.key) }}
   config.json: |
     {{- dict
       "admin" (dict "name" $i.admin.name)
@@ -54,11 +51,11 @@ data:
       "team" $i.bootstrap.team
       "project" $i.bootstrap.project
       "agents" $agents
-      "coordinator" (ternary .Values.connector.coordinator "" .Values.connector.enabled)
+      "coordinator" (ternary .Values.v2.author.itsaplanAgentKey "" .Values.v2.enabled)
       "deferredProjects" ($deferredProjects | uniq)
       "areaLabels" ($i.bootstrap.areaLabels | default dict)
       "factoryPageField" ($i.bootstrap.factoryPageField | default "")
-      "plannerSchedules" (include "factory.plannerBootstrapSchedules" . | fromJsonArray)
+      "plannerSchedules" (list)
       | toPrettyJson | nindent 4 }}
 ---
 apiVersion: v1
@@ -247,19 +244,17 @@ spec:
       securityContext:
         {{- include "factory.itsaplanPodSecurity" . | nindent 8 }}
       {{- $limits := dict }}
-      {{- if .Values.connector.enabled }}
-      {{- $_ := set $limits "coordinator-limit" .Values.connector.coordinator }}
-      {{- end }}
-      {{- if .Values.semgrepSync.enabled }}
+      {{- if .Values.v2.enabled }}
+      {{- $_ := set $limits "coordinator-limit" .Values.v2.author.itsaplanAgentKey }}
+      {{- if .Values.v2.intsec.enabled }}
       {{- $_ := set $limits "semgrep-sync-limit" "intsec-sync" }}
-      {{- end }}
       {{- /* The INTSEC audit and triage read every INTSEC issue's history in a
       burst; better-auth's default 100 requests per 1 s gap trips at once. */}}
-      {{- if .Values.intsecAudit.enabled }}
-      {{- $_ := set $limits "intsec-audit-limit" "homelab-intsec" }}
+      {{- $_ := set $limits "intsec-audit-limit" .Values.v2.intsec.agentKey }}
+      {{- if .Values.v2.intsec.triageEnabled }}
+      {{- $_ := set $limits "intsec-fix-limit" .Values.v2.intsec.homeFixAgentKey }}
       {{- end }}
-      {{- if and .Values.intsecAudit.enabled .Values.intsecTriage.enabled }}
-      {{- $_ := set $limits "intsec-fix-limit" "homelab-intsec-fix" }}
+      {{- end }}
       {{- end }}
       {{- if $limits }}
       initContainers:

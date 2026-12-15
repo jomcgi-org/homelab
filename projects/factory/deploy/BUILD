@@ -10,7 +10,6 @@ filegroup(
     srcs = ["values.yaml"],
     visibility = [
         "//projects/factory/chart:__pkg__",
-        "//projects/factory/chart/admission:__pkg__",
         "//projects/factory/chart/gate:__pkg__",
         "//projects/factory/db:__pkg__",
         "//projects/factory/harness/claude:__pkg__",
@@ -27,7 +26,7 @@ helm_admissibility_render(
     name = "render_manifests",
     chart = "projects/factory/chart",
     chart_files = "//projects/factory/chart:chart",
-    namespace = "kagent",
+    namespace = "factory",
     release_name = "factory",
     values_files = [":deploy_values"],
 )

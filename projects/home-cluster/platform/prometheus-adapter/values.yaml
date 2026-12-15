@@ -4,19 +4,17 @@
 #
 # One external metric, factory_worker_pool_workers_wanted{pool_namespace,pool}:
 # the workers a WorkerPool needs. The series come from two places and add up
-# (ARCHITECTURE.md, "Worker pool autoscaling"):
-#   factory_worker_pool_demand{source="pending"}  the connector's unsent sends
-#   factory_worker_pool_demand{source="actors"}   the reaper's workers that host an actor
-# A pool no connector binding sends to (the reviewer's) has pending 0 from the
-# reaper instead (FACTORY_REAPER_UNBOUND_POOLS).
-# Spare workers (factory_worker_pool_spare, the reaper's) join only while the
-# pool has demand, so an idle pool asks for 0.
+# (projects/factory/v2-architecture.md):
+#   factory_worker_pool_demand{source="pending"}  pending turn grants (factory-artifacts / factory-artifacts-intsec)
+#   factory_worker_pool_demand{source="actors"}   live actors in the pool (factory-v2-worker)
+# Spare workers (factory_worker_pool_spare, from factory-v2-worker) join only
+# while the pool has demand, so an idle pool asks for 0.
 #
 # The metric has a value only when BOTH demand sources and the spare series
 # exist for the pool. A sum over the series that remain would undercount when
-# one source disappears (the reaper's census went stale, or the connector's read
-# failed) and let the HPA remove workers under live actors. With no value the
-# HPA holds the replica count (ScalingActive=False, FailedGetExternalMetric).
+# one source disappears (the worker census went stale, or the artifact proxy
+# read failed) and let the HPA remove workers under live actors. With no value
+# the HPA holds the replica count (ScalingActive=False, FailedGetExternalMetric).
 # max by source first, so two scrapes of one source never add twice.
 #
 # namespaced: false because the series name the pool in labels, not in a

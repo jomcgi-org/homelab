@@ -12,6 +12,11 @@ exports_files(
     visibility = ["//projects/home-cluster/platform/substrate/resources:__pkg__"],
 )
 
+exports_files(
+    ["files/leaderboard.sql"],
+    visibility = ["//projects/factory/tests/itsaplan:__pkg__"],
+)
+
 # files/ holds scripts the chart mounts from ConfigMaps; they are not Bazel
 # targets, and a BUILD file there would take them out of :chart.
 # gazelle:exclude files
@@ -54,22 +59,17 @@ helm_chart(
     homelab_values = "//projects/factory/deploy:deploy_values",
     images = {
         "broker.image": "//projects/factory/broker/image:image.info",
-        "codexTrial.image": "//projects/factory/codex-code-mode:image.info",
-        "connector.image": "//projects/factory/connector/image:image.info",
-        "discord.hermesImage": "//projects/factory/harness/hermes:image.info",
-        "discordRender.image": "//projects/factory/discord/render:image.info",
         "factoryRun.image": "//projects/factory/run/image:image.info",
         "githubReceiver.image": "//projects/factory/github-receiver/image:image.info",
         "itsaplan.webImage": "//projects/factory/itsaplan-web:image.info",
-        "reviewer.image": "//projects/factory/reviewer/image:image.info",
+        "observe.image": "//projects/factory/connector/image:image.info",
         "v2.artifacts.image": "//projects/factory/v2/artifacts/image:image.info",
         "v2.seeds.claudeImage": "//projects/factory/v2/seeds/claude:image.info",
         "v2.seeds.codexImage": "//projects/factory/v2/seeds/codex:image.info",
         "v2.temporal.image": "//projects/factory/v2/temporal-server/image:image.info",
         "v2.worker.image": "//projects/factory/v2/worker/image:image.info",
     },
-    # The vendored kagent subcharts are linted by their own repository.
-    lint = False,
+    lint = True,
     publish = True,
     visibility = [
         "//projects/factory:__subpackages__",  # keep
@@ -99,7 +99,7 @@ argocd_app(
     chart = "projects/factory/chart",
     chart_files = ":chart",
     generate_manifests = False,
-    namespace = "kagent",
+    namespace = "factory",
     release_name = "factory",
     tags = [
         "helm",
@@ -113,9 +113,7 @@ py_test(
     srcs = ["package_test.py"],
     args = ["$(rootpath package_test.py)"],
     data = [
-        "testdata/activation.rendered.txt",
         ":chart",
-        "//:README.md",
         "//projects/factory/deploy:application.yaml",
         "//projects/factory/deploy:deploy_values",
         "//projects/factory/tests/chart_package:test_package",
@@ -126,7 +124,6 @@ py_test(
         "CHART_PACKAGE": "$(rootpath //projects/factory/tests/chart_package:test_package)",
         "CHART_PACKAGE_FIXTURE": "1",
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
-        "ROOT_README": "$(rootpath //:README.md)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
     deps = [
@@ -144,10 +141,8 @@ py_test(
     srcs = ["package_test.py"],
     args = ["$(rootpath package_test.py)"],
     data = [
-        "testdata/activation.rendered.txt",
         ":chart",
         ":chart.package",
-        "//:README.md",
         "//projects/factory/deploy:application.yaml",
         "//projects/factory/deploy:deploy_values",
         "@multitool//tools/helm",
@@ -156,7 +151,6 @@ py_test(
         "APPLICATION": "$(rootpath //projects/factory/deploy:application.yaml)",
         "CHART_PACKAGE": "$(rootpath :chart.package)",
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
-        "ROOT_README": "$(rootpath //:README.md)",
         "HELM_BIN": "$(rootpath @multitool//tools/helm)",
     },
     tags = ["manual"],
@@ -170,9 +164,7 @@ py_test(
     name = "chart_test",
     srcs = ["chart_test.py"],
     data = [
-        "Chart.lock",
         "Chart.yaml",
-        "testdata/activation.rendered.txt",
         "values.schema.json",
         "values.yaml",
         "//projects/factory/deploy:deploy_values",
@@ -181,8 +173,6 @@ py_test(
         "//projects/home-cluster/platform/substrate/resources:network-policy.yaml",
         "@multitool//tools/helm",
     ] + glob([
-        "charts/**",
-        "crds/**",
         "files/**",
         "templates/**",
     ]),
@@ -203,7 +193,6 @@ py_test(
     name = "itsaplan_test",
     srcs = ["itsaplan_test.py"],
     data = [
-        "Chart.lock",
         "Chart.yaml",
         "values.schema.json",
         "values.yaml",
@@ -211,8 +200,6 @@ py_test(
         "//projects/factory/deploy:deploy_values",
         "@multitool//tools/helm",
     ] + glob([
-        "charts/**",
-        "crds/**",
         "files/**",
         "templates/**",
     ]),
@@ -249,166 +236,15 @@ py_test(
 )
 
 py_test(
-    name = "autoscaling_test",
-    srcs = ["autoscaling_test.py"],
-    data = [
-        "Chart.lock",
-        "Chart.yaml",
-        "values.schema.json",
-        "values.yaml",
-        "//projects/factory/deploy:application.yaml",
-        "//projects/factory/deploy:deploy_values",
-        "@multitool//tools/helm",
-    ] + glob([
-        "charts/**",
-        "crds/**",
-        "files/**",
-        "templates/**",
-    ]),
-    env = {
-        "APPLICATION": "$(rootpath //projects/factory/deploy:application.yaml)",
-        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
-        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
-    },
-    deps = [
-        ":render_helper",
-        "@pip//pytest",
-        "@pip//pyyaml",
-    ],
-)
-
-py_test(
-    name = "connector_test",
-    srcs = ["connector_test.py"],
-    data = [
-        "Chart.lock",
-        "Chart.yaml",
-        "values.schema.json",
-        "values.yaml",
-        "//projects/factory/deploy:deploy_values",
-        "@multitool//tools/helm",
-    ] + glob([
-        "charts/**",
-        "crds/**",
-        "files/**",
-        "templates/**",
-    ]),
-    env = {
-        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
-        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
-    },
-    deps = [
-        ":render_helper",
-        "@pip//pytest",
-        "@pip//pyyaml",
-    ],
-)
-
-py_test(
-    name = "reviewer_test",
-    srcs = ["reviewer_test.py"],
-    data = [
-        "Chart.lock",
-        "Chart.yaml",
-        "coder.acceptance.txt",
-        "planner.acceptance.txt",
-        "triage.acceptance.txt",
-        "values.schema.json",
-        "values.yaml",
-        "//projects/factory/chart/configcheck",
-        "//projects/factory/deploy:deploy_values",
-        "//projects/home-cluster/platform/garage/resources:garage_init.py",
-        "//projects/home-cluster/platform/garage/resources:network-policy.yaml",
-        "//projects/home-cluster/platform/prometheus/resources:network-policy.yaml",
-        "//projects/home-cluster/platform/substrate/resources:network-policy.yaml",
-        "@multitool//tools/helm",
-        "@nodejs_linux_amd64//:node_bin",
-    ] + glob([
-        "charts/**",
-        "crds/**",
-        "files/**",
-        "templates/**",
-    ]),
-    env = {
-        "CONFIG_CHECK_BIN": "$(rootpath //projects/factory/chart/configcheck)",
-        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
-        "NODE_BIN": "$(rootpath @nodejs_linux_amd64//:node_bin)",
-        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
-    },
-    deps = [
-        ":render_helper",
-        "@pip//pytest",
-        "@pip//pyyaml",
-    ],
-)
-
-py_test(
-    name = "planner_test",
-    srcs = ["planner_test.py"],
-    data = [
-        "Chart.lock",
-        "Chart.yaml",
-        "values.schema.json",
-        "values.yaml",
-        "//projects/factory/deploy:deploy_values",
-        "@multitool//tools/helm",
-    ] + glob([
-        "charts/**",
-        "crds/**",
-        "files/**",
-        "templates/**",
-    ]),
-    env = {
-        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
-        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
-    },
-    deps = [
-        ":render_helper",
-        "@pip//pytest",
-        "@pip//pyyaml",
-    ],
-)
-
-py_test(
-    name = "intsec_audit_test",
-    srcs = ["intsec_audit_test.py"],
-    data = [
-        "Chart.lock",
-        "Chart.yaml",
-        "values.schema.json",
-        "values.yaml",
-        "//projects/factory/deploy:deploy_values",
-        "@multitool//tools/helm",
-    ] + glob([
-        "charts/**",
-        "crds/**",
-        "files/**",
-        "templates/**",
-    ]),
-    env = {
-        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
-        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
-    },
-    deps = [
-        ":render_helper",
-        "@pip//pytest",
-        "@pip//pyyaml",
-    ],
-)
-
-py_test(
     name = "binding_credentials_test",
     srcs = ["binding_credentials_test.py"],
     data = [
-        "Chart.lock",
         "Chart.yaml",
         "values.schema.json",
         "values.yaml",
         "//projects/factory/deploy:deploy_values",
         "@multitool//tools/helm",
     ] + glob([
-        "charts/**",
-        "crds/**",
         "files/**",
         "templates/**",
     ]),
@@ -426,15 +262,12 @@ py_test(
     name = "broker_admission_test",
     srcs = ["broker_admission_test.py"],
     data = [
-        "Chart.lock",
         "Chart.yaml",
         "values.schema.json",
         "values.yaml",
         "//projects/factory/deploy:deploy_values",
         "@multitool//tools/helm",
     ] + glob([
-        "charts/**",
-        "crds/**",
         "files/**",
         "templates/**",
     ]),
@@ -449,171 +282,9 @@ py_test(
 )
 
 py_test(
-    name = "arbiter_test",
-    srcs = ["arbiter_test.py"],
-    data = [
-        "Chart.lock",
-        "Chart.yaml",
-        "values.schema.json",
-        "values.yaml",
-        "//projects/factory/chart/configcheck",
-        "//projects/factory/deploy:deploy_values",
-        "@multitool//tools/helm",
-    ] + glob([
-        "charts/**",
-        "crds/**",
-        "files/**",
-        "templates/**",
-    ]),
-    env = {
-        "CONFIG_CHECK_BIN": "$(rootpath //projects/factory/chart/configcheck)",
-        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
-        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
-    },
-    deps = [
-        ":render_helper",
-        "@pip//pyyaml",
-    ],
-)
-
-py_test(
-    name = "fable_test",
-    srcs = ["fable_test.py"],
-    data = [
-        "Chart.lock",
-        "Chart.yaml",
-        "values.schema.json",
-        "values.yaml",
-        "//projects/factory/deploy:deploy_values",
-        "@multitool//tools/helm",
-    ] + glob([
-        "charts/**",
-        "crds/**",
-        "files/**",
-        "templates/**",
-    ]),
-    env = {
-        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
-        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
-    },
-    deps = [
-        ":render_helper",
-        "@pip//pyyaml",
-    ],
-)
-
-py_test(
-    name = "intsec_triage_test",
-    srcs = ["intsec_triage_test.py"],
-    data = [
-        "Chart.lock",
-        "Chart.yaml",
-        "values.schema.json",
-        "values.yaml",
-        "//projects/factory/deploy:deploy_values",
-        "@multitool//tools/helm",
-    ] + glob([
-        "charts/**",
-        "crds/**",
-        "files/**",
-        "templates/**",
-    ]),
-    env = {
-        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
-        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
-    },
-    deps = [
-        ":render_helper",
-        "@pip//pyyaml",
-    ],
-)
-
-py_test(
-    name = "ci_kick_test",
-    srcs = ["ci_kick_test.py"],
-    data = [
-        "Chart.lock",
-        "Chart.yaml",
-        "values.schema.json",
-        "values.yaml",
-        "//projects/factory/deploy:deploy_values",
-        "@multitool//tools/helm",
-    ] + glob([
-        "charts/**",
-        "crds/**",
-        "files/**",
-        "templates/**",
-    ]),
-    env = {
-        "CI_KICK_SCRIPT": "$(rootpath files/ci_kick.py)",
-        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
-        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
-    },
-    deps = [
-        ":render_helper",
-        "@pip//pyyaml",
-    ],
-)
-
-py_test(
-    name = "semgrep_sync_test",
-    srcs = ["semgrep_sync_test.py"],
-    data = ["files/semgrep_sync.py"],
-    env = {"SYNC_SCRIPT": "$(rootpath files/semgrep_sync.py)"},
-    deps = ["@pip//pytest"],
-)
-
-# The vendored kagent chart, whose builtin harness images the INTSEC audit
-# harness image's base must match (projects/factory/harness/claude).
-filegroup(
-    name = "kagent_chart",
-    srcs = ["charts/kagent-1.0.1.tgz"],
-    visibility = ["//projects/factory/harness/claude:__pkg__"],
-)
-
-py_test(
-    name = "leaderboard_test",
-    srcs = ["leaderboard_test.py"],
-    data = [
-        "files/leaderboard.py",
-        "files/leaderboard.sql",
-    ],
-    env = {
-        "SCRIPT": "$(rootpath files/leaderboard.py)",
-        "QUERY": "$(rootpath files/leaderboard.sql)",
-    },
-    deps = ["@pip//pytest"],
-)
-
-py_test(
-    name = "tla_check_test",
-    srcs = ["tla_check_test.py"],
-    data = [
-        "files/tla_check.py",
-        "//bazel/tla:everystate.sh",
-    ],
-    env = {
-        "SCRIPT": "$(rootpath files/tla_check.py)",
-        "WRAPPER": "$(rootpath //bazel/tla:everystate.sh)",
-    },
-    deps = ["@pip//pytest"],
-)
-
-exports_files(
-    ["templates/semgrep-sync.yaml"],
-    visibility = ["//projects/home-cluster/platform/onepassword:__pkg__"],
-)
-
-exports_files(
-    ["files/leaderboard.sql"],
-    visibility = ["//projects/factory/tests/itsaplan:__pkg__"],
-)
-
-py_test(
     name = "broker_ingress_test",
     srcs = ["broker_ingress_test.py"],
     data = [
-        "Chart.lock",
         "Chart.yaml",
         "values.schema.json",
         "values.yaml",
@@ -623,8 +294,6 @@ py_test(
         "@multitool//tools/helm",
         "@multitool//tools/kustomize",
     ] + glob([
-        "charts/**",
-        "crds/**",
         "files/**",
         "templates/**",
     ]),
@@ -643,15 +312,12 @@ py_test(
     name = "v2_test",
     srcs = ["v2_test.py"],
     data = [
-        "Chart.lock",
         "Chart.yaml",
         "values.schema.json",
         "values.yaml",
         "//projects/factory/deploy:deploy_values",
         "@multitool//tools/helm",
     ] + glob([
-        "charts/**",
-        "crds/**",
         "files/**",
         "templates/**",
     ]),

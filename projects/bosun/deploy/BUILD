@@ -3,7 +3,10 @@ load("//bazel/helm:defs.bzl", "argocd_app")
 filegroup(
     name = "deploy_values",
     srcs = ["values.yaml"],
-    visibility = ["//projects/bosun/chart:__pkg__"],
+    visibility = [
+        "//projects/bosun/chart:__pkg__",
+        "//projects/home-cluster/platform/authentik/chart:__pkg__",
+    ],
 )
 
 exports_files(

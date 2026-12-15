@@ -1,11 +1,9 @@
 {{- /*
-factory-control lets the reviewer, connector and broker preempt agent
-workers, which run with no priority. Without it, a reviewer rollout on a
-full node stays Pending and no PR can merge, because the reviewer's
-check is required (2026-11-22). Platform data-plane pods rank higher
-(factory-platform, HOME-581).
+factory-control lets the Factory v2 control plane and broker preempt agent
+workers, which run with no priority. Platform data-plane pods (including
+temporal-server) rank higher (factory-platform, HOME-581).
 */ -}}
-{{- if or .Values.reviewer.enabled .Values.connector.enabled .Values.broker.enabled .Values.v2.enabled }}
+{{- if or .Values.broker.enabled .Values.v2.enabled }}
 apiVersion: scheduling.k8s.io/v1
 kind: PriorityClass
 metadata:
@@ -15,5 +13,5 @@ metadata:
 value: 50000
 globalDefault: false
 preemptionPolicy: PreemptLowerPriority
-description: Factory control plane (reviewer, connector, broker); preempts agent workers.
+description: Factory control plane (v2 workers, artifact proxies, broker); preempts agent workers.
 {{- end }}

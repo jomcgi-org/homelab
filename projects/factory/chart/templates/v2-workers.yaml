@@ -1,3 +1,7 @@
+{{- /* invariant: FACT-1 */ -}}
+{{- /* invariant: FACT-2 */ -}}
+{{- /* invariant: FACT-13 */ -}}
+{{- /* invariant: HOME-121-1 */ -}}
 {{- /*
 Factory v2 role-scoped Temporal workers (projects/factory/v2/worker):
 six Deployments with distinct ServiceAccounts so every role holds its exact
@@ -106,9 +110,9 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- end }}
 {{- if $.Values.itsaplan.enabled }}
 {{- $_ := set $workerCfg "itsaplanUrl" (include "factory.itsaplanInternalURL" $) }}
-{{- if $.Values.intsecAudit.enabled }}
+{{- if $intsec.enabled }}
 {{- $_ := set $workerCfg "intsecItsaplanKeyFile" "/var/run/secrets/itsaplan/apiKey" }}
-{{- if $.Values.intsecTriage.enabled }}
+{{- if $intsec.triageEnabled }}
 {{- $_ := set $workerCfg "homeFixItsaplanKeyFile" "/var/run/secrets/itsaplan-fix/apiKey" }}
 {{- end }}
 {{- end }}
@@ -260,11 +264,11 @@ spec:
               mountPath: /var/run/secrets/itsaplan
               readOnly: true
             {{- end }}
-            {{- if and (eq $role "intsec-apply") $.Values.itsaplan.enabled $.Values.intsecAudit.enabled }}
+            {{- if and (eq $role "intsec-apply") $.Values.itsaplan.enabled $intsec.enabled }}
             - name: itsaplan-key
               mountPath: /var/run/secrets/itsaplan
               readOnly: true
-            {{- if $.Values.intsecTriage.enabled }}
+            {{- if $intsec.triageEnabled }}
             - name: itsaplan-fix-key
               mountPath: /var/run/secrets/itsaplan-fix
               readOnly: true
@@ -272,8 +276,7 @@ spec:
             {{- end }}
         {{- if and (eq $role "review-apply") $rev.modelChecks }}
         - name: model-verifier
-          {{- $mvImg := $rev.modelVerifierImage | default $.Values.reviewer.modelVerifierImage }}
-          image: {{ required "v2.review.modelChecks requires v2.review.modelVerifierImage or reviewer.modelVerifierImage" $mvImg | quote }}
+          image: {{ required "v2.review.modelChecks requires v2.review.modelVerifierImage" $rev.modelVerifierImage | quote }}
           command: ["/usr/local/bin/model-server"]
           args: [{{ $rev.modelVerifierPort | quote }}]
           securityContext:
@@ -350,7 +353,7 @@ spec:
               - key: apiKey
                 path: apiKey
         {{- end }}
-        {{- if and (eq $role "intsec-apply") $.Values.itsaplan.enabled $.Values.intsecAudit.enabled }}
+        {{- if and (eq $role "intsec-apply") $.Values.itsaplan.enabled $intsec.enabled }}
         - name: itsaplan-key
           secret:
             secretName: {{ include "factory.itsaplanAgentSecret" $intsec.agentKey }}
@@ -358,7 +361,7 @@ spec:
             items:
               - key: apiKey
                 path: apiKey
-        {{- if $.Values.intsecTriage.enabled }}
+        {{- if $intsec.triageEnabled }}
         - name: itsaplan-fix-key
           secret:
             secretName: {{ include "factory.itsaplanAgentSecret" $intsec.homeFixAgentKey }}
@@ -428,7 +431,7 @@ spec:
             - port: {{ $.Values.broker.adminPort | quote }}
               protocol: TCP
     {{- end }}
-    {{- if and $spec.needsReviewBroker (or $.Values.reviewer.enabled $.Values.v2.enabled) }}
+    {{- if $spec.needsReviewBroker }}
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory-review-broker

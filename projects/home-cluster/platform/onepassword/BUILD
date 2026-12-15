@@ -41,7 +41,6 @@ sh_test(
     srcs = ["test-admission.sh"],
     data = [
         "//projects/capacity-forecast/chart:templates/worker.yaml",
-        "//projects/factory/chart:templates/semgrep-sync.yaml",
     ],
     tags = [
         "local",

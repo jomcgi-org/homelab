@@ -7,14 +7,14 @@ metadata:
   name: software-factory
   namespace: argocd
   annotations:
-    # After Substrate (wave 2), which kagent calls.
+    # After Substrate (wave 2), which v2 workers and factory-run call.
     argocd.argoproj.io/sync-wave: "3"
     # ArgoCD v3.3's built-in schema predates the Kubernetes 1.37
-    # podCertificate projected volume the kagent controller uses, so the
-    # apiserver computes the diff (as for substrate).
+    # podCertificate projected volume the v2 workloads use, so the apiserver
+    # computes the diff (as for substrate).
     argocd.argoproj.io/compare-options: ServerSideDiff=true
     # The root Application prunes; removing this file must not cascade into
-    # kagent's namespace, identity and sessions.
+    # factory's namespace, broker grants, or tracker state.
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
   finalizers:
     - resources-finalizer.argocd.argoproj.io
@@ -26,8 +26,6 @@ spec:
       targetRevision: 0.464.0
       helm:
         releaseName: factory
-        # The chart's PreSync hook is the CRDs' only applier, so ArgoCD never
-        # tracks (or prunes) them (chart templates/crd-hook.yaml).
         skipCrds: true
         valueFiles:
           - $values/projects/factory/deploy/values.yaml
@@ -36,8 +34,7 @@ spec:
       ref: values
   destination:
     server: https://kubernetes.default.svc
-    # The CRD hook runs here before the chart's own Namespace is applied.
-    namespace: kagent
+    namespace: factory
   # The credential broker owns its grant Secret's and quota ConfigMap's data:
   # the chart declares them empty so its RBAC can name them, and the broker
   # writes the rotating grant at login and every refresh. Diffing /data would
@@ -96,15 +93,19 @@ spec:
       jsonPointers: [/data]
     - kind: Secret
       namespace: factory
-      name: factory-itsaplan-agent-factory-reviewer
-      jsonPointers: [/data]
-    - kind: Secret
-      namespace: factory
       name: factory-itsaplan-agent-factory-storyboard
       jsonPointers: [/data]
     - kind: Secret
       namespace: factory
       name: factory-itsaplan-agent-intsec-sync
+      jsonPointers: [/data]
+    - kind: Secret
+      namespace: factory
+      name: factory-itsaplan-agent-homelab-intsec
+      jsonPointers: [/data]
+    - kind: Secret
+      namespace: factory
+      name: factory-itsaplan-agent-homelab-intsec-fix
       jsonPointers: [/data]
     - kind: Secret
       namespace: factory
@@ -119,31 +120,6 @@ spec:
       namespace: grimoire
       name: grimoire-feedback-itsaplan
       jsonPointers: [/data]
-    # The coder pool's HorizontalPodAutoscaler owns its replicas
-    # (agents.codex.autoscaling in values.yaml). The chart keeps spec.replicas
-    # as the first value, and a sync with self-heal would reset the HPA's.
-    # Remove these entries together with `enabled: false` to put the pool back
-    # at `concurrency`. The pool moves from homelab-codex to factory-agents
-    # (HOME-1388), so both names have an entry until the old pool is gone.
-    - group: ate.dev
-      kind: WorkerPool
-      namespace: factory-r-homelab
-      name: homelab-codex
-      jsonPointers: [/spec/replicas]
-    - group: ate.dev
-      kind: WorkerPool
-      namespace: factory-r-homelab
-      name: factory-agents
-      jsonPointers: [/spec/replicas]
-    # The reviewer pool's HorizontalPodAutoscaler owns its replicas
-    # (agents.reviewer.autoscaling in values.yaml), for the same reason.
-    # Remove this entry together with `enabled: false` to put the pool back
-    # at `concurrency` (5).
-    - group: ate.dev
-      kind: WorkerPool
-      namespace: factory-r-homelab-review
-      name: homelab-reviewer
-      jsonPointers: [/spec/replicas]
   syncPolicy:
     automated:
       prune: true
@@ -151,8 +127,6 @@ spec:
     syncOptions:
       - CreateNamespace=true
       - ServerSideApply=true
-      # kagent CRs are applied in the sync that first creates their CRDs.
-      - SkipDryRunOnMissingResource=true
       # Without this a sync still applies the ignored /data above.
       - RespectIgnoreDifferences=true
     retry:

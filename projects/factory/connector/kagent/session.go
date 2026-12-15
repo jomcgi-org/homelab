@@ -1,4 +1,3 @@
-// invariant: FACT-575
 package kagent
 
 import (

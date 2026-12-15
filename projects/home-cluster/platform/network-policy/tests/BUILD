@@ -9,7 +9,6 @@ py_test(
         "//projects/factory/chart",
         "//projects/factory/db/resources:network-policy.yaml",
         "//projects/factory/deploy:deploy_values",
-        "//projects/factory/kagent-postgres/resources:network-policy.yaml",
         "//projects/grimoire/data/resources:policy.yaml",
         "//projects/hindsight-discord/resources:network-policy.yaml",
         "//projects/hindsight/resources:network-policy.yaml",

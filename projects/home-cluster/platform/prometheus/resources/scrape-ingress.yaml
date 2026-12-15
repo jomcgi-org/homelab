@@ -9,26 +9,6 @@
 apiVersion: cilium.io/v2
 kind: CiliumClusterwideNetworkPolicy
 metadata:
-  name: prometheus-scrape-kagent-controller
-spec:
-  endpointSelector:
-    matchLabels:
-      k8s:io.kubernetes.pod.namespace: kagent
-      app.kubernetes.io/name: kagent
-      app.kubernetes.io/component: controller
-  ingress:
-    - fromEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: prometheus
-            app.kubernetes.io/name: prometheus
-      toPorts:
-        - ports:
-            - port: "8443"
-              protocol: TCP
----
-apiVersion: cilium.io/v2
-kind: CiliumClusterwideNetworkPolicy
-metadata:
   name: prometheus-scrape-factory-broker
 spec:
   endpointSelector:
@@ -67,96 +47,12 @@ spec:
 apiVersion: cilium.io/v2
 kind: CiliumClusterwideNetworkPolicy
 metadata:
-  name: prometheus-scrape-factory-connector
-spec:
-  endpointSelector:
-    matchLabels:
-      k8s:io.kubernetes.pod.namespace: factory
-      app.kubernetes.io/name: factory-connector
-  ingress:
-    - fromEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: prometheus
-            app.kubernetes.io/name: prometheus
-      toPorts:
-        - ports:
-            - port: "9090"
-              protocol: TCP
-            # The runbook owner's heal metrics (HOME-1536).
-            - port: "9091"
-              protocol: TCP
----
-apiVersion: cilium.io/v2
-kind: CiliumClusterwideNetworkPolicy
-metadata:
-  name: prometheus-scrape-factory-reviewer-runbook
-spec:
-  endpointSelector:
-    matchLabels:
-      k8s:io.kubernetes.pod.namespace: factory
-      app.kubernetes.io/name: factory-reviewer-runbook
-  ingress:
-    - fromEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: prometheus
-            app.kubernetes.io/name: prometheus
-      toPorts:
-        - ports:
-            # The runbook owner's heal metrics (HOME-1536).
-            - port: "9091"
-              protocol: TCP
-
----
-apiVersion: cilium.io/v2
-kind: CiliumClusterwideNetworkPolicy
-metadata:
   name: prometheus-scrape-scotland-connector
 spec:
   endpointSelector:
     matchLabels:
       k8s:io.kubernetes.pod.namespace: scotland-connector
       app.kubernetes.io/name: scotland-connector
-  ingress:
-    - fromEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: prometheus
-            app.kubernetes.io/name: prometheus
-      toPorts:
-        - ports:
-            - port: "9090"
-              protocol: TCP
----
-# The worker reaper's metrics listener (the demand census).
-apiVersion: cilium.io/v2
-kind: CiliumClusterwideNetworkPolicy
-metadata:
-  name: prometheus-scrape-factory-reaper
-spec:
-  endpointSelector:
-    matchLabels:
-      k8s:io.kubernetes.pod.namespace: factory
-      app.kubernetes.io/name: factory-reaper
-  ingress:
-    - fromEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: prometheus
-            app.kubernetes.io/name: prometheus
-      toPorts:
-        - ports:
-            - port: "9090"
-              protocol: TCP
----
-# The reviewer's metrics listener. Its goal reasons port has a separate policy
-# (projects/factory/chart/templates/reviewer-network-policy.yaml).
-apiVersion: cilium.io/v2
-kind: CiliumClusterwideNetworkPolicy
-metadata:
-  name: prometheus-scrape-factory-reviewer
-spec:
-  endpointSelector:
-    matchLabels:
-      k8s:io.kubernetes.pod.namespace: factory
-      app.kubernetes.io/name: factory-reviewer
   ingress:
     - fromEndpoints:
         - matchLabels:
@@ -313,7 +209,7 @@ spec:
             - port: "8888"
               protocol: TCP
 ---
-# Every CloudNativePG instance: kagent-pg, factory-db, authentik-pg and grimoire.
+# Every CloudNativePG instance: temporal-db, factory-db, authentik-pg and grimoire.
 apiVersion: cilium.io/v2
 kind: CiliumClusterwideNetworkPolicy
 metadata:
@@ -325,7 +221,7 @@ spec:
     matchExpressions:
       - key: k8s:io.kubernetes.pod.namespace
         operator: In
-        values: [kagent-pg, factory-db, authentik, grimoire]
+        values: [temporal-db, factory-db, authentik, grimoire]
   ingress:
     - fromEndpoints:
         - matchLabels:

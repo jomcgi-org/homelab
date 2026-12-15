@@ -62,11 +62,6 @@ def session(host, subject, expected=200, path="/"):
     status, _, body = get(path)
     if subject == "applicant" or expected == 403:
         assert status == 403, (host, subject, status)
-    elif host.startswith("factory-agents."):
-        assert (
-            status == 200
-            and json.loads(body)["authorization"] == "Bearer fixture-access-operator"
-        )
     else:
         assert status == 200 and json.loads(body) == {"authorization": None}, (
             host,
@@ -82,7 +77,6 @@ for hostname in [
     "factory-plan.jomcgi.dev",
     "factory-runbooks.jomcgi.dev",
     "factory-grafana.jomcgi.dev",
-    "factory-agents.jomcgi.dev",
 ]:
     for role in ["operator", "applicant"]:
         session(hostname, role)

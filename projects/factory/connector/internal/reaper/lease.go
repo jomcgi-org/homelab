@@ -62,8 +62,6 @@ func (l *Lease) Close() error {
 // releaseTimeout bounds the unlock statement.
 const releaseTimeout = 5 * time.Second
 
-// invariant: HOME-1457-2
-
 // release unlocks the lease and returns the session to the pool. A session
 // advisory lock belongs to the PostgreSQL session: conn.Close alone puts the
 // session back in the idle pool with the lock, and no reaper can take the

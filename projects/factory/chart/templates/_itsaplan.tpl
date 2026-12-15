@@ -61,28 +61,23 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{- if include "factory.trackerReader" . -}}
 {{- $agents = append $agents (dict "username" "homelab-codex-reader" "name" "Homelab coder reader" "readOnly" true "triggerOnAssign" false "triggerOnMention" false) -}}
 {{- end -}}
-{{- if .Values.reviewer.enabled -}}
-{{- $agents = append $agents (dict "username" "factory-reviewer" "name" "Factory reviewer" "triggerOnAssign" false "triggerOnMention" false "readOnly" true) -}}
-{{- end -}}
 {{- $agents = append $agents (dict "username" "homelab-planner" "name" "Homelab planner" "readOnly" true) -}}
-{{- if .Values.semgrepSync.enabled -}}
+{{- if and .Values.v2.enabled .Values.v2.intsec.enabled -}}
 {{- $agents = append $agents (dict "username" "intsec-sync" "name" "factory-semgrep-sync") -}}
-{{- end -}}
 {{- /* INTSEC only, with create and comment (files/itsaplan/bootstrap.py, INTSEC_AGENTS). */ -}}
-{{- if .Values.intsecAudit.enabled -}}
 {{- $audit := dict "username" (include "factory.intsecAuditAgentKey" .) "name" "Weekly INTSEC audit" -}}
-{{- if .Values.intsecTriage.enabled -}}
-{{- /* The triage's dismiss label: the one source for the bootstrap and the job. */ -}}
-{{- $_ := set $audit "labels" (list .Values.intsecTriage.dismissLabel) -}}
+{{- if .Values.v2.intsec.triageEnabled -}}
+{{- /* The triage's dismiss label: the one source for the bootstrap and the worker. */ -}}
+{{- $_ := set $audit "labels" (list .Values.v2.intsec.dismissLabel) -}}
 {{- end -}}
 {{- $agents = append $agents $audit -}}
-{{- end -}}
 {{- /* HOME read and create only, for neutral fix tickets (bootstrap.py, FIX_AGENT). */ -}}
-{{- if and .Values.intsecAudit.enabled .Values.intsecTriage.enabled -}}
+{{- if .Values.v2.intsec.triageEnabled -}}
 {{- $agents = append $agents (dict "username" (include "factory.intsecTriageFixAgentKey" .) "name" "Daily INTSEC triage") -}}
 {{- end -}}
+{{- end -}}
 {{- /* HOME read, create and comment, for TLA+ check tickets (bootstrap.py, TLA_AGENT). */ -}}
-{{- if .Values.tlaChecks.enabled -}}
+{{- if .Values.v2.enabled -}}
 {{- $agents = append $agents (dict "username" (include "factory.tlaAgentKey" .) "name" "Scheduled TLA+ check") -}}
 {{- end -}}
 {{- /* HOME read and create only, for Grimoire feedback (bootstrap.py, GRIMOIRE_AGENT). */ -}}
@@ -217,18 +212,19 @@ GitHub App's id and installation id are set (dependabot-token.yaml).
 {{/* The INTSEC triage's Dependabot write token (HOME-86): the same App as
 the sync's token, so it needs that token on. */}}
 {{- define "factory.dependabotTriageToken" -}}
-{{- $t := .Values.intsecTriage -}}
-{{- if and .Values.intsecAudit.enabled $t.enabled $t.dependabot.enabled -}}
+{{- $i := .Values.v2.intsec -}}
+{{- if and .Values.v2.enabled $i.enabled $i.triageEnabled $i.dependabot.triageEnabled -}}
 {{- if not (include "factory.dependabotToken" .) -}}
-{{- fail "intsecTriage.dependabot needs semgrepSync.dependabot with the App's ids: both use the GitHub App factory-dependabot-sync" -}}
+{{- fail "v2.intsec.dependabot.triageEnabled needs v2.intsec.dependabot.enabled with the App's ids: both use the GitHub App factory-dependabot-sync" -}}
 {{- end -}}
 true
 {{- end }}
 {{- end }}
 
 {{- define "factory.dependabotToken" -}}
-{{- $d := .Values.semgrepSync.dependabot }}
-{{- if and .Values.itsaplan.enabled .Values.semgrepSync.enabled $d.enabled (gt (int64 $d.appId) 0) (gt (int64 $d.installationId) 0) -}}
+{{- $i := .Values.v2.intsec -}}
+{{- $d := $i.dependabot -}}
+{{- if and .Values.itsaplan.enabled .Values.v2.enabled $i.enabled $d.enabled (gt (int64 $d.appId) 0) (gt (int64 $d.installationId) 0) -}}
 true
 {{- end }}
 {{- end }}

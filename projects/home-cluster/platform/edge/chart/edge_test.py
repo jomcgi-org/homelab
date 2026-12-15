@@ -1,5 +1,5 @@
 # invariant: PLAT-2
-"""Every application signs in; only kagent receives the edge access token.
+"""Every application signs in; no edge route forwards the edge access token.
 
 The kube API route validates its bearer token. The GitHub webhook route is
 the approved exception: signed POSTs from GitHub's hook ranges only."""
@@ -235,7 +235,7 @@ def test_bosun_completion_page(docs):
     assert "Bosun sign-up complete" in response["body"]["inline"]
 
 
-def test_only_kagent_forwards_the_access_token(docs):
+def test_no_edge_route_forwards_the_access_token(docs):
     policies = {
         name: doc for (kind, name), doc in docs.items() if kind == "SecurityPolicy"
     }
@@ -244,7 +244,6 @@ def test_only_kagent_forwards_the_access_token(docs):
     assert set(policies) == {
         "edge-authentik-oidc",
         "authentik-no-gateway-oidc",
-        "kagent-authentik-oidc",
         "t3-authentik-oidc",
         "home-assistant-authentik-oidc",
         "artifact-admins",
@@ -263,22 +262,9 @@ def test_only_kagent_forwards_the_access_token(docs):
         "grimoire-legacy-public",
     }
     assert {p["metadata"]["namespace"] for p in policies.values()} == {"edge"}
-    gateway = policies["edge-authentik-oidc"]["spec"]
-    assert policies["kagent-authentik-oidc"]["spec"] == {
-        "targetRefs": [
-            {
-                "group": "gateway.networking.k8s.io",
-                "kind": "HTTPRoute",
-                "name": "kagent",
-            }
-        ],
-        "jwt": gateway["jwt"],
-        "authorization": {
-            "defaultAction": "Deny",
-            "rules": gateway["authorization"]["rules"][1:],
-        },
-        "oidc": {**gateway["oidc"], "forwardAccessToken": True},
-    }
+    for name, policy in policies.items():
+        oidc = policy["spec"].get("oidc") or {}
+        assert not oidc.get("forwardAccessToken"), name
     assert policies["authentik-no-gateway-oidc"]["spec"] == {
         "targetRefs": [
             {
@@ -289,49 +275,8 @@ def test_only_kagent_forwards_the_access_token(docs):
         ],
         "authorization": {"defaultAction": "Allow"},
     }
-    route = docs["HTTPRoute", "kagent"]
-    assert route["metadata"]["namespace"] == "edge"
-    assert route["spec"] == {
-        "parentRefs": [
-            {
-                "group": "gateway.networking.k8s.io",
-                "kind": "Gateway",
-                "name": "edge",
-            }
-        ],
-        "hostnames": ["factory-agents.jomcgi.dev"],
-        "rules": [
-            {
-                "matches": [{"path": {"type": "PathPrefix", "value": "/"}}],
-                "timeouts": {"request": "0s", "backendRequest": "0s"},
-                "backendRefs": [
-                    {
-                        "group": "",
-                        "kind": "Service",
-                        "name": "kagent-ui",
-                        "namespace": "kagent",
-                        "port": 8080,
-                        "weight": 1,
-                    }
-                ],
-            }
-        ],
-    }
-
-
-def test_edge_may_reference_only_the_kagent_ui(docs):
-    grant = docs["ReferenceGrant", "edge-kagent-ui"]
-    assert grant["metadata"]["namespace"] == "kagent"
-    assert grant["spec"] == {
-        "from": [
-            {
-                "group": "gateway.networking.k8s.io",
-                "kind": "HTTPRoute",
-                "namespace": "edge",
-            }
-        ],
-        "to": [{"group": "", "kind": "Service", "name": "kagent-ui"}],
-    }
+    assert ("HTTPRoute", "kagent") not in docs
+    assert ("ReferenceGrant", "edge-kagent-ui") not in docs
 
 
 def test_home_assistant_admits_admins_and_household_on_the_entire_host(docs):
@@ -863,7 +808,7 @@ def test_kube_api_requires_an_authentik_token_from_a_kube_group(docs):
     }
 
 
-def test_proxy_reaches_only_the_kagent_ui(docs):
+def test_proxy_has_no_kagent_egress(docs):
     egress = docs["CiliumNetworkPolicy", "proxy"]["spec"]["egress"]
     kagent = [
         rule
@@ -874,20 +819,7 @@ def test_proxy_reaches_only_the_kagent_ui(docs):
             for endpoint in rule.get("toEndpoints", [])
         )
     ]
-    assert kagent == [
-        {
-            "toEndpoints": [
-                {
-                    "matchLabels": {
-                        "k8s:io.kubernetes.pod.namespace": "kagent",
-                        "app.kubernetes.io/name": "kagent",
-                        "app.kubernetes.io/component": "ui",
-                    }
-                }
-            ],
-            "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
-        }
-    ]
+    assert kagent == []
     apiserver = [rule for rule in egress if "toEntities" in rule]
     assert apiserver == [
         {
@@ -897,7 +829,7 @@ def test_proxy_reaches_only_the_kagent_ui(docs):
     ]
 
 
-def test_kagent_hostname_is_owned_and_published():
+def test_edge_hostnames_are_owned_and_published():
     platform = Path(__file__).resolve().parents[2]
     admission = Path(
         os.environ.get(
@@ -918,7 +850,6 @@ def test_kagent_hostname_is_owned_and_published():
         "message": "Only edge and factory-landing may route factory.jomcgi.dev.",
     } in validations
     for host in (
-        "factory-agents.jomcgi.dev",
         "factory-kube.jomcgi.dev",
         "notes.jomcgi.dev",
         "github-hooks.jomcgi.dev",
@@ -967,13 +898,13 @@ def test_kagent_hostname_is_owned_and_published():
         for rule in validations
     )
     assert {
-        "factory-agents.jomcgi.dev",
         "factory-kube.jomcgi.dev",
         "notes.jomcgi.dev",
         "github-hooks.jomcgi.dev",
         "friends.jomcgi.dev",
         "grimoire.jomcgi.dev",
     } <= set(hostnames)
+    assert "factory-agents.jomcgi.dev" not in set(hostnames)
     assert "t3.jomcgi.dev" in route["spec"]["hostnames"]
     assert route["spec"]["rules"] == [
         {

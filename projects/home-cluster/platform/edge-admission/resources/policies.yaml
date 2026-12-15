@@ -291,11 +291,6 @@ spec:
         !object.spec.hostnames.exists(h, h == 'factory-auth.jomcgi.dev')
       message: Only the edge namespace may route factory-auth.jomcgi.dev.
     - expression: >-
-        request.namespace == 'edge' ||
-        !has(object.spec.hostnames) ||
-        !object.spec.hostnames.exists(h, h == 'factory-agents.jomcgi.dev')
-      message: Only the edge namespace may route factory-agents.jomcgi.dev.
-    - expression: >-
         !has(object.spec.hostnames) ||
         !object.spec.hostnames.exists(h, h == 't3.jomcgi.dev') ||
         (request.kind.kind == 'HTTPRoute' && request.namespace == 'edge' &&
@@ -404,7 +399,7 @@ spec:
         (has(object.spec.hostnames) && size(object.spec.hostnames) > 0 &&
          object.spec.hostnames.all(h, h in ['factory.jomcgi.dev', 'factory-argocd.jomcgi.dev',
            'factory-auth.jomcgi.dev', 'factory-trips.jomcgi.dev', 'factory-plan.jomcgi.dev',
-           'factory-grafana.jomcgi.dev', 'factory-runbooks.jomcgi.dev', 'factory-agents.jomcgi.dev',
+           'factory-grafana.jomcgi.dev', 'factory-runbooks.jomcgi.dev',
            'factory-kube.jomcgi.dev', 'scotland-mcp.jomcgi.dev', 't3.jomcgi.dev', 'home.jomcgi.dev',
            'artifact.jomcgi.dev', 'notes.jomcgi.dev', 'github-hooks.jomcgi.dev',
            'friends.jomcgi.dev', 'grimoire.jomcgi.dev']))

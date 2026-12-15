@@ -62,7 +62,6 @@ const (
 // pending run when the single planner slot is free. A run is never started
 // without admit_planner_run_with_decay, and a replayed claim reuses its row and
 // never starts a second session.
-// invariant: HOME-40-1
 func (e *Engine) stepPlannerRuns(ctx context.Context) error {
 	p := e.cfg.Planner
 	if p == nil {
@@ -174,7 +173,6 @@ func (e *Engine) drainPlannerClaims(ctx context.Context) (bool, error) {
 
 // handlePlannerClaim queues a claimed run, reports any superseded pending runs,
 // and admits the next pending run if the planner slot is free.
-// invariant: HOME-40-1
 func (e *Engine) handlePlannerClaim(ctx context.Context, run *itsaplan.Run) error {
 	if _, err := e.enqueuePlannerClaim(ctx, run); err != nil {
 		return err
@@ -386,7 +384,6 @@ func (e *Engine) plannerPriority(schedule string) int {
 // admitPendingPlanner admits the highest-priority unskipped pending run when
 // no planner session is active. Refused runs are reported and skipped so the
 // next pending run can use the slot.
-// invariant: HOME-40-1
 func (e *Engine) admitPendingPlanner(ctx context.Context) (bool, error) {
 	p := e.cfg.Planner
 	// One planner session at a time: the planner shares a low-priority slot

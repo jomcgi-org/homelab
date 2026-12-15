@@ -25,12 +25,9 @@ rustfs:
 ateApi:
   snapshotLocation: s3://ate-snapshots/
   authorization:
-    # Global owners. ate-client is what `kubectl ate` uses by default; the
-    # kagent controller (kagent namespace, kagent-controller ServiceAccount,
-    # authenticated by its pod certificate) creates atespaces for agents.
+    # Global owners. ate-client is what `kubectl ate` uses by default.
     bootstrapOwners:
       - system:serviceaccount:ate-system:ate-client
-      - spiffe://cluster.local/ns/kagent/sa/kagent-controller
 objectStorePlugin:
   extraEnv:
     - name: AWS_REGION
@@ -63,7 +60,6 @@ atenetRouter:
   # fork children over the router.
   ingressAllowedSPIFFEIDs:
     - spiffe://cluster.local/ns/ate-system/sa/atenet-client
-    - spiffe://cluster.local/ns/kagent/sa/kagent-controller
     - spiffe://cluster.local/ns/ate-system/sa/ate-client
     - spiffe://cluster.local/ns/factory/sa/factory-run
 
@@ -76,11 +72,6 @@ atenetRouter:
 # cluster-wide binding is removed in ../resources/kustomization.yaml).
 credentialProvider:
   namespacePolicies:
-    - atespace: kagent
-      allowedNamespaces: [kagent]
-      secretSelector:
-        matchLabels:
-          substrate.ate.dev/injectable: "true"
     - atespace: factory-r-homelab
       allowedNamespaces: [factory-r-homelab]
       secretSelector:

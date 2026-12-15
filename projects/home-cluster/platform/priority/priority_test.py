@@ -29,13 +29,6 @@ def test_platform_priority_class():
     "source,release,kind,name,path",
     [
         ("../../factory/db/resources/cluster.yaml", "", "Cluster", "factory-db", ""),
-        (
-            "../../factory/kagent-postgres/resources/cluster.yaml",
-            "",
-            "Cluster",
-            "kagent-pg",
-            "",
-        ),
         ("garage/resources/garage.yaml", "", "StatefulSet", "garage", "template.spec"),
         ("authentik/chart", "authentik", "Cluster", "authentik-pg", ""),
         (

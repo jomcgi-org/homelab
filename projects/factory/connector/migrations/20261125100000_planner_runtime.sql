@@ -1,4 +1,3 @@
-/* invariant: HOME-40-1 */
 -- Planner runtime (HOME-546, HOME-548, HOME-549). An itsaplan cron run of the
 -- planner agent becomes a planner_run through admit_planner_run, and the
 -- connector sends its session one message. The columns record each step

@@ -56,7 +56,6 @@ resources:
   # repository. To deploy the gate again, read egress-scan/gate/README.md: it
   # lists what to restore (this list, the router grant, the Prometheus pieces).
   - network-policy.yaml
-  - kagent-identity-guard.yaml
   - ghcr-pull-secret.yaml
 
 components:
@@ -342,22 +341,6 @@ patches:
   # on a node outside the pool. Substrate still calls the atelet on an
   # actor's recorded node to terminate it; with no atelet there, DeleteActor
   # fails for every actor the node hosted before it left the pool.
-  - target:
-      kind: Deployment
-      name: podcertificate-controller
-    patch: |-
-      - op: add
-        path: /spec/template/spec/containers/0/args/-
-        value: --postgres-client=factory/factory-reaper=factory_reaper
-      - op: add
-        path: /spec/template/spec/containers/0/args/-
-        value: --postgres-client=grafana/runbook-kagent-revert=factory_reaper
-      - op: add
-        path: /spec/template/spec/containers/0/args/-
-        value: --postgres-client=factory/factory-connector=factory_reaper
-      - op: add
-        path: /spec/template/spec/containers/0/args/-
-        value: --postgres-client=factory/factory-reviewer=factory_reaper
   - target:
       kind: ConfigMap
       name: postgres-config

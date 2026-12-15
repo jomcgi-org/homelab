@@ -10,8 +10,6 @@ import (
 // RecordProvenance saves the exact sent text and the analysis main commit
 // with the attempt. The run retains its first execution inputs. MarkIssued
 // makes the run snapshot immutable before execution or an ambiguous response.
-//
-// invariant: FACT-17
 func (s *Store) RecordProvenance(ctx context.Context, w *Writer, a *Attempt, p provenance.Record, system, text, analysisMain string) error {
 	if err := p.Validate(); err != nil {
 		return err

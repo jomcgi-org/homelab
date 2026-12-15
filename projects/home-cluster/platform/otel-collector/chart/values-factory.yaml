@@ -49,12 +49,9 @@ gateway:
 sanitizeTraceAttributes: true
 otlpMetrics: false
 allowedServices:
-  # Codex harness spans that the kagent controller relays (HOME-862).
-  - kagent-harness
-  - factory-connector
   - factory-broker
-  - factory-reviewer
   - factory-run
+  - factory-artifacts
 
 # Budget scenario over 30 days: at 100,000 incoming spans/day, if 5% of
 # spans belong to error or slow traces, keep 150,000 plus about 2,850 from

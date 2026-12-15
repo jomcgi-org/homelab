@@ -150,13 +150,7 @@ def section(title, render, *args):
 
 # A reviewed action ID selects its preview route and service. Book content and
 # alert query parameters cannot supply a destination or command.
-ACTIONS = {
-    "kagent-revert": (
-        "runbook-kagent-revert.grafana.svc",
-        "/actions/kagent-revert",
-        "Review locked sessions",
-    ),
-}
+ACTIONS = {}
 
 
 def action_buttons(book):

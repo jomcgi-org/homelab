@@ -5,7 +5,6 @@ _ANCHORED_SRCS = [
     "//projects/factory/connector/internal/reaper:lease.go",
 ]
 
-# invariant: HOME-1457-2
 # TLC and everystate checks of the worker reaper's lease (README.md). Each
 # config ends in about one second. One list declares the tlc_test targets
 # and feeds reaper_lease_lint_test (//bazel/tla:lint_spec.py).

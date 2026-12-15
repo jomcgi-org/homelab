@@ -114,35 +114,3 @@ tests:
               graph: '(sum(increase(factory_connector_merge_queue_removals_total{job="factory-connector",action=~"capped|round_limit"}[1h])) or vector(0)) + (sum(increase(factory_connector_merge_queue_parks_total{job="factory-connector"}[1h])) or vector(0))'
               threshold: "0"
               runbook: "https://factory-runbooks.jomcgi.dev/FactoryMergeQueueNeedsPerson"
-
-  # Every send of one attempt was refused from t=60s. The alert fires once
-  # the refusals are over one hour old.
-  - interval: 1m
-    input_series:
-      - series: 'factory_connector_oldest_refused_send_timestamp_seconds{job="factory-connector"}'
-        values: "60x80"
-    alert_rule_test:
-      - eval_time: 61m
-        alertname: FactoryKagentSendRefused
-        exp_alerts: []
-      - eval_time: 62m
-        alertname: FactoryKagentSendRefused
-        exp_alerts:
-          - exp_labels:
-              severity: warning
-            exp_annotations:
-              summary: "kagent has refused every send of a factory run for 1h 1m 0s (threshold 1h)"
-              action: "Find 'kagent did not accept the send' in the connector log, then check the run's kagent session and its worker."
-              graph: 'time() - min(factory_connector_oldest_refused_send_timestamp_seconds{job="factory-connector"} > 0)'
-              threshold: "3600"
-              runbook: "https://factory-runbooks.jomcgi.dev/FactoryKagentSendRefused"
-
-  # Zero means no refused attempt.
-  - interval: 1m
-    input_series:
-      - series: 'factory_connector_oldest_refused_send_timestamp_seconds{job="factory-connector"}'
-        values: "0x120"
-    alert_rule_test:
-      - eval_time: 120m
-        alertname: FactoryKagentSendRefused
-        exp_alerts: []

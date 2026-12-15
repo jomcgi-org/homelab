@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 chart=../../chart
 [[ $(kubectl config current-context) == kind-edge-oidc ]]
 projects=../../../../..
-fixture_namespaces=(edge kagent t3 factory-landing argocd factory grafana garage factory-discord)
+fixture_namespaces=(edge t3 factory-landing argocd factory grafana garage factory-discord)
 for ns in "${fixture_namespaces[@]}"; do kubectl create namespace "$ns"; done
 
 # Use the CRDs and controller shipped with the edge chart.
@@ -87,7 +87,6 @@ for ns in "${fixture_namespaces[@]}"; do
 	kubectl -n "$ns" rollout status deploy/fixture
 done
 kubectl -n edge expose deployment fixture --name issuer --port 80 --target-port 8080
-kubectl -n kagent expose deployment fixture --name kagent-ui --port 8080
 kubectl -n t3 expose deployment fixture --name t3-relay --port 8080
 kubectl -n t3 apply -f "$projects/home-cluster/platform/t3/resources/reference-grant.yaml"
 # Garage's website endpoint for artifact.jomcgi.dev; the echo backend
@@ -148,7 +147,7 @@ kubectl apply -f "$projects/home-cluster/platform/grafana/resources/route.yaml"
 kubectl apply -f "$projects/home-cluster/platform/grafana/resources/runbooks-route.yaml"
 
 templates=()
-for template in gateway security-policy authentik-route backend-tls-policy kagent-route t3-route artifact-route notes-route oidc-client-secret oidc-sentinel; do
+for template in gateway security-policy authentik-route backend-tls-policy t3-route artifact-route notes-route oidc-client-secret oidc-sentinel; do
 	templates+=(-s "templates/$template.yaml")
 done
 templates+=(--set authentik.service.name=issuer --set authentik.service.namespace=edge --set authentik.service.port=80)
@@ -326,7 +325,7 @@ expect_patch_denied '        op: remove
         path: /virtual_hosts/0/routes/0'
 # A header-injecting local_ratelimit config on another route (after auth).
 expect_patch_denied '        op: add
-        jsonPath: "..routes[?(@.name=~\"^httproute/edge/kagent\")]"
+        jsonPath: "..routes[?(@.name=~\"^httproute/edge/t3\")]"
         path: typed_per_filter_config/envoy.filters.http.local_ratelimit
         value:
           "@type": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit

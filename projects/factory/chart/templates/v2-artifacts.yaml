@@ -70,7 +70,7 @@ subjects:
 }}
 {{- $stdStreamSubjects := list
   (printf "system:serviceaccount:%s:t3-ate-bridge" .Values.networkPolicy.t3AteBridge.namespace)
-  (printf "system:serviceaccount:%s:factory-discord-bridge" .Values.discord.bridge.namespace)
+  (printf "system:serviceaccount:%s:factory-discord-bridge" .Values.networkPolicy.bosunBridge.namespace)
 }}
 {{- $stdStreamSPIFFE := list
   (printf "spiffe://%s/ns/%s/sa/t3-ate-bridge" $trustDomain .Values.networkPolicy.t3AteBridge.namespace)
@@ -170,7 +170,7 @@ spec:
             - --mode=standard
             - {{ printf "--listen=:%d" (int $a.port) | quote }}
             - --s3-creds-dir=/etc/factory-artifacts/s3
-            - {{ printf "--actor-jwt-issuer=%s" .Values.kagent.config.substrate.actorJwtIssuer | quote }}
+            - {{ printf "--actor-jwt-issuer=%s" .Values.substrate.actorJwtIssuer | quote }}
             - {{ printf "--actor-jwt-audience=%s" $a.actorJwtAudience | quote }}
             - --actor-jwt-ca-file=/run/substrate-servicedns/trust-bundle.pem
             - {{ printf "--token-review-audience=%s" $a.tokenReviewAudience | quote }}
@@ -273,7 +273,7 @@ spec:
             k8s:io.kubernetes.pod.namespace: {{ .Values.networkPolicy.t3AteBridge.namespace }}
             {{- toYaml .Values.networkPolicy.t3AteBridge.matchLabels | nindent 12 }}
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: {{ .Values.discord.bridge.namespace }}
+            k8s:io.kubernetes.pod.namespace: {{ .Values.networkPolicy.bosunBridge.namespace }}
             app.kubernetes.io/name: factory-discord-bridge
       toPorts:
         - ports:
@@ -412,7 +412,7 @@ spec:
             - --mode=intsec
             - {{ printf "--listen=:%d" (int $ai.port) | quote }}
             - --s3-creds-dir=/etc/factory-artifacts/s3
-            - {{ printf "--actor-jwt-issuer=%s" .Values.kagent.config.substrate.actorJwtIssuer | quote }}
+            - {{ printf "--actor-jwt-issuer=%s" .Values.substrate.actorJwtIssuer | quote }}
             - {{ printf "--actor-jwt-audience=%s" $ai.actorJwtAudience | quote }}
             - --actor-jwt-ca-file=/run/substrate-servicedns/trust-bundle.pem
             - {{ printf "--token-review-audience=%s" $ai.tokenReviewAudience | quote }}

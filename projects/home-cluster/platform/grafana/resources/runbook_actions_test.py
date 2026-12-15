@@ -24,8 +24,13 @@ def test_reviewed_actions_on_alert_pages(monkeypatch):
     )
     app = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(app)
-    available = {"runbook-kagent-revert.grafana.svc"}
-    monkeypatch.setattr(app, "service_available", available.__contains__)
+    assert app.ACTIONS == {}
+    assert "KagentSuspendTimedOut" not in app.BOOKS
+    assert "KagentSessionsWedged" not in app.BOOKS
+    assert "FactoryKagentSendRefused" not in app.BOOKS
+    assert "AteActorSuspendFailed" not in app.BOOKS
+    assert "IntsecPoolNoAcceptedSend" not in app.BOOKS
+    monkeypatch.setattr(app, "service_available", lambda _: True)
     monkeypatch.setattr(app, "query", lambda *args, **kwargs: [])
     with app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler) as server:
         thread = Thread(target=server.serve_forever)
@@ -35,7 +40,7 @@ def test_reviewed_actions_on_alert_pages(monkeypatch):
             def forms(name):
                 conn = HTTPConnection(*server.server_address, timeout=2)
                 try:
-                    conn.request("GET", f"/{name}?action=kagent-revert&pod=unreviewed")
+                    conn.request("GET", f"/{name}?action=unreviewed&pod=unreviewed")
                     response = conn.getresponse()
                     assert response.status == 200
                     parser = Forms()
@@ -48,13 +53,8 @@ def test_reviewed_actions_on_alert_pages(monkeypatch):
                 finally:
                     conn.close()
 
-            assert forms("KagentSuspendTimedOut") == [
-                {"method": "get", "action": "/actions/kagent-revert"}
-            ]
-            for name in app.BOOKS.keys() - {"KagentSuspendTimedOut"}:
+            for name in app.BOOKS:
                 assert forms(name) == [], name
-            available.clear()
-            assert forms("KagentSuspendTimedOut") == []
         finally:
             server.shutdown()
             thread.join()
@@ -103,13 +103,3 @@ def test_reviewer_github_queries_select_the_linked_binding():
     for field in ("check", "graph"):
         assert 'binding=~".*"' in app["bind"](book[field], {})
         assert 'binding="homelab"' in app["bind"](book[field], {"binding": ["homelab"]})
-
-
-def test_intsec_current_check_selects_notification_pool():
-    app = runpy.run_path(str(Path(__file__).parent / "runbooks/server.py"))
-    check = app["BOOKS"]["IntsecPoolNoAcceptedSend"]["check"]
-    for pool in ("intsec-triage", "intsec-audit"):
-        assert app["bind"](check, {"pool": [pool]}) == (
-            f'count(ALERTS{{alertname="IntsecPoolNoAcceptedSend",pool="{pool}"}}) '
-            "or vector(0)"
-        )
