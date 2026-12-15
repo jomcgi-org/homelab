@@ -272,7 +272,7 @@ func TestTemporalBridgeEventRouting(t *testing.T) {
 			wantSignals:     nil,
 		},
 		{
-			name:  "merge_group_matching_pr",
+			name:  "merge_group_checks_requested_matching_pr",
 			event: "merge_group",
 			body: `{
 				"action":"checks_requested",
@@ -286,7 +286,7 @@ func TestTemporalBridgeEventRouting(t *testing.T) {
 			wantSave:        true,
 			wantWorkflowIDs: []string{"pr-review/jomcgi-org/homelab/9316"},
 			wantSignals: []PRReviewSignal{{
-				HeadSHA:        headSHA,
+				HeadSHA:        "",
 				DeliveryID:     deliveryID,
 				EventKind:      "merge_group",
 				Action:         "checks_requested",
@@ -296,7 +296,35 @@ func TestTemporalBridgeEventRouting(t *testing.T) {
 				Owner:    "jomcgi-org",
 				Repo:     "homelab",
 				PRNumber: 9316,
-				HeadSHA:  headSHA,
+				HeadSHA:  "",
+			}},
+		},
+		{
+			name:  "merge_group_destroyed_matching_pr",
+			event: "merge_group",
+			body: `{
+				"action":"destroyed",
+				"repository":{"id":9,"full_name":"jomcgi-org/homelab"},
+				"merge_group":{
+					"base_ref":"refs/heads/main",
+					"head_sha":"HEAD",
+					"head_ref":"refs/heads/gh-readonly-queue/main/pr-9316-HEAD"
+				}
+			}`,
+			wantSave:        true,
+			wantWorkflowIDs: []string{"pr-review/jomcgi-org/homelab/9316"},
+			wantSignals: []PRReviewSignal{{
+				HeadSHA:        "",
+				DeliveryID:     deliveryID,
+				EventKind:      "merge_group",
+				Action:         "destroyed",
+				MergeGroupHead: "",
+			}},
+			wantInputs: []PRReviewInput{{
+				Owner:    "jomcgi-org",
+				Repo:     "homelab",
+				PRNumber: 9316,
+				HeadSHA:  "",
 			}},
 		},
 		{

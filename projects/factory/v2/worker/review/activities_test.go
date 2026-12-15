@@ -32,6 +32,7 @@ type fakeGitHubReader struct {
 	reviews     []review.PullRequestReview
 	commits     []review.Commit
 	checks      []review.CheckRun
+	checksBySHA map[string][]review.CheckRun
 	comparison  review.CommitComparison
 	treeSHA     string
 	fileData    map[string][]byte
@@ -71,7 +72,13 @@ func (f *fakeGitHubReader) ListPullRequestCommits(_ context.Context, _, _ string
 	return f.commits, nil
 }
 
-func (f *fakeGitHubReader) ListCheckRuns(_ context.Context, _, _, _ string) ([]review.CheckRun, error) {
+func (f *fakeGitHubReader) ListCheckRuns(_ context.Context, _, _, headSHA string) ([]review.CheckRun, error) {
+	if f.checksBySHA != nil {
+		if runs, ok := f.checksBySHA[headSHA]; ok {
+			return runs, nil
+		}
+		return nil, nil
+	}
 	return f.checks, nil
 }
 
@@ -124,7 +131,7 @@ type recordingGitHubWriter struct {
 
 func (w *recordingGitHubWriter) CreateCheckRun(_ context.Context, _, _ string, req review.CheckRunWrite) (*review.CheckRun, error) {
 	w.checkRuns = append(w.checkRuns, req)
-	return &review.CheckRun{ID: 7001, Name: req.Name, HeadSHA: req.HeadSHA, Status: req.Status, Conclusion: req.Conclusion}, nil
+	return &review.CheckRun{ID: 7000 + int64(len(w.checkRuns)), Name: req.Name, HeadSHA: req.HeadSHA, Status: req.Status, Conclusion: req.Conclusion}, nil
 }
 
 func (w *recordingGitHubWriter) UpsertReviewComment(_ context.Context, _, _ string, _ int, req review.CommentWrite) (int64, error) {
@@ -1071,4 +1078,351 @@ func TestStageReviewInputsStagesWorkspaceArchiveAndPatch(t *testing.T) {
 		!strings.Contains(gotFiles[".factory-review/pr.patch"], "diff --git a/pkg/old.go b/pkg/old.go") {
 		t.Fatalf("missing unified diffs in .factory-review/pr.patch:\n%s", gotFiles[".factory-review/pr.patch"])
 	}
+}
+
+func TestVerifyAndPublishReviewMergeGroupCheckRun(t *testing.T) {
+	const (
+		prHeadSHA = "1111111111112222222222223333333333334444"
+		mgHeadSHA = "a766689e00001111222233334444555566667777"
+		baseSHA   = "0000000000000000000000000000000000000001"
+	)
+
+	makePR := func() review.PullRequest {
+		return review.PullRequest{
+			Number:    10293,
+			Title:     "fix: merge group check",
+			Body:      "Refs HOME-1728",
+			State:     "open",
+			Author:    "jomcgi-factory[bot]",
+			AuthorApp: "jomcgi-factory[bot]",
+			BaseRef:   "main",
+			BaseSHA:   baseSHA,
+			HeadRef:   "fix/merge-group",
+			HeadSHA:   prHeadSHA,
+			HeadRepo:  "jomcgi-org/homelab",
+		}
+	}
+
+	t.Run("active mode posts factory review on both PR head and merge_group head", func(t *testing.T) {
+		reader := &fakeGitHubReader{
+			pr:    makePR(),
+			files: []review.PullRequestFile{{Path: "pkg/a.go", Status: "modified", SHA: "blob-a"}},
+			checksBySHA: map[string][]review.CheckRun{
+				prHeadSHA: {
+					{ID: 1, Name: "pr-checks", HeadSHA: prHeadSHA, Status: "completed", Conclusion: review.ConclusionSuccess},
+				},
+				mgHeadSHA: {},
+			},
+			comparison: review.CommitComparison{MergeBase: baseSHA},
+			treeSHA:    "tree-1",
+		}
+		writer := &recordingGitHubWriter{}
+		store := newFakeArtifactsStore()
+		manSHA := seedValidBundle(t, store, "turn-mg-1", review.CoverageReport{
+			Status:         "complete",
+			TargetFiles:    []string{"pkg/a.go"},
+			InspectedFiles: []string{"pkg/a.go"},
+		}, `{"summary":"clean","findings":[]}`)
+
+		acts := &review.ReviewApplyActivities{
+			GitHubReader: reader,
+			GitHubWriter: writer,
+			Artifacts:    store,
+			Policy: review.GatePolicy{
+				RequiredChecks: []string{"pr-checks"},
+			},
+		}
+
+		res, err := acts.VerifyAndPublishReview(context.Background(), review.VerifyAndPublishInput{
+			Owner:           "jomcgi-org",
+			Repo:            "homelab",
+			PRNumber:        10293,
+			ExpectedHeadSHA: prHeadSHA,
+			TurnID:          "turn-mg-1",
+			ShadowMode:      false,
+			ManifestSHA256:  manSHA,
+			MergeGroupHead:  mgHeadSHA,
+			TargetFiles:     []string{"pkg/a.go"},
+		})
+		if err != nil {
+			t.Fatalf("VerifyAndPublishReview(merge_group): %v", err)
+		}
+		if res.Verdict != review.VerdictApproved || res.Conclusion != review.ConclusionSuccess {
+			t.Fatalf("expected approved/success verdict, got %+v", res)
+		}
+		if res.PublishedCheckRunID != 7001 || res.PublishedMergeGroupCheckRunID != 7002 {
+			t.Fatalf("expected PR check run 7001 and merge-group check run 7002, got %+v", res)
+		}
+		if len(writer.checkRuns) != 2 {
+			t.Fatalf("got %d check runs, want 2: %+v", len(writer.checkRuns), writer.checkRuns)
+		}
+		prRun := writer.checkRuns[0]
+		if prRun.HeadSHA != prHeadSHA || prRun.Name != review.DefaultCheckName || prRun.Conclusion != review.ConclusionSuccess {
+			t.Fatalf("unexpected PR check run: %+v", prRun)
+		}
+		mgRun := writer.checkRuns[1]
+		wantSummary := "This merge group commit adds PR #10293, whose head 111111111111 passed `factory review`."
+		wantExternalID := "jomcgi-org/homelab#10293@merge-group:" + mgHeadSHA
+		if mgRun.HeadSHA != mgHeadSHA ||
+			mgRun.Name != review.DefaultCheckName ||
+			mgRun.Status != "completed" ||
+			mgRun.Conclusion != review.ConclusionSuccess ||
+			mgRun.Title != "Reviewed in the queued PR" ||
+			mgRun.Summary != wantSummary ||
+			mgRun.ExternalID != wantExternalID {
+			t.Fatalf("unexpected merge-group check run: %+v", mgRun)
+		}
+		if err := payloadguard.ValidateValues(nil, res); err != nil {
+			t.Fatalf("VerifyAndPublishResult failed payloadguard: %v", err)
+		}
+	})
+
+	t.Run("idempotent dedupe skips duplicate merge_group check run on repeat webhook", func(t *testing.T) {
+		reason := "Joe's approval by authorship: author jomcgi, 1 push, all by jomcgi."
+		commentBody := "<!-- factory-review-v2 -->\n### Review skipped: author approves (`111111111111`)\n\n" + reason
+		mgSummary := "This merge group commit adds PR #10293, whose head 111111111111 passed `factory review`."
+
+		reader := &fakeGitHubReader{
+			pr:    makePR(),
+			files: []review.PullRequestFile{{Path: "pkg/a.go", Status: "modified", SHA: "blob-a"}},
+			checksBySHA: map[string][]review.CheckRun{
+				prHeadSHA: {
+					{
+						ID:         501,
+						Name:       review.DefaultCheckName,
+						HeadSHA:    prHeadSHA,
+						Status:     "completed",
+						Conclusion: review.ConclusionSuccess,
+						Title:      review.AuthorApprovedNote,
+						Summary:    reason,
+					},
+				},
+				mgHeadSHA: {
+					{
+						ID:         602,
+						Name:       review.DefaultCheckName,
+						HeadSHA:    mgHeadSHA,
+						Status:     "completed",
+						Conclusion: review.ConclusionSuccess,
+						Title:      "Reviewed in the queued PR",
+						Summary:    mgSummary,
+					},
+				},
+			},
+			comments:   []review.Comment{{ID: 703, Body: commentBody}},
+			comparison: review.CommitComparison{MergeBase: baseSHA},
+			treeSHA:    "tree-1",
+		}
+
+		acts := &review.ReviewApplyActivities{
+			GitHubReader: reader,
+			GitHubWriter: &strictZeroWriteSpy{t: t}, // MUST NOT write duplicates!
+			Policy: review.GatePolicy{
+				HumanApprovers:        []string{"jomcgi"},
+				AuthorApprovedEnabled: true,
+			},
+		}
+
+		res, err := acts.VerifyAndPublishReview(context.Background(), review.VerifyAndPublishInput{
+			Owner:                "jomcgi-org",
+			Repo:                 "homelab",
+			PRNumber:             10293,
+			ExpectedHeadSHA:      prHeadSHA,
+			TurnID:               "turn-mg-dedupe",
+			ShadowMode:           false,
+			AuthorApproved:       true,
+			AuthorApprovedReason: reason,
+			MergeGroupHead:       mgHeadSHA,
+		})
+		if err != nil {
+			t.Fatalf("VerifyAndPublishReview(dedupe): %v", err)
+		}
+		if res.PublishedCheckRunID != 501 || res.PublishedMergeGroupCheckRunID != 602 || res.PublishedCommentID != 703 {
+			t.Fatalf("expected deduped IDs (501, 602, 703), got %+v", res)
+		}
+	})
+
+	t.Run("failure verdict posts failure on merge_group commit", func(t *testing.T) {
+		reader := &fakeGitHubReader{
+			pr:    makePR(),
+			files: []review.PullRequestFile{{Path: "pkg/a.go", Status: "modified", SHA: "blob-a"}},
+			checksBySHA: map[string][]review.CheckRun{
+				prHeadSHA: {
+					{ID: 1, Name: "pr-checks", HeadSHA: prHeadSHA, Status: "completed", Conclusion: review.ConclusionSuccess},
+				},
+				mgHeadSHA: {},
+			},
+			comparison: review.CommitComparison{MergeBase: baseSHA},
+			treeSHA:    "tree-1",
+		}
+		writer := &recordingGitHubWriter{}
+		store := newFakeArtifactsStore()
+		manSHA := seedValidBundle(t, store, "turn-mg-fail", review.CoverageReport{
+			Status:         "complete",
+			TargetFiles:    []string{"pkg/a.go"},
+			InspectedFiles: []string{"pkg/a.go"},
+		}, `{"summary":"bug found","findings":[{"id":"pkg/a.go:nil","severity":"high","path":"pkg/a.go","line":5,"title":"nil deref"}]}`)
+
+		acts := &review.ReviewApplyActivities{
+			GitHubReader: reader,
+			GitHubWriter: writer,
+			Artifacts:    store,
+			Policy: review.GatePolicy{
+				RequiredChecks: []string{"pr-checks"},
+			},
+		}
+
+		res, err := acts.VerifyAndPublishReview(context.Background(), review.VerifyAndPublishInput{
+			Owner:           "jomcgi-org",
+			Repo:            "homelab",
+			PRNumber:        10293,
+			ExpectedHeadSHA: prHeadSHA,
+			TurnID:          "turn-mg-fail",
+			ShadowMode:      false,
+			ManifestSHA256:  manSHA,
+			MergeGroupHead:  mgHeadSHA,
+			TargetFiles:     []string{"pkg/a.go"},
+		})
+		if err != nil {
+			t.Fatalf("VerifyAndPublishReview(failure): %v", err)
+		}
+		if res.Verdict != review.VerdictChangesRequested || res.Conclusion != review.ConclusionFailure {
+			t.Fatalf("expected changes_requested/failure, got %+v", res)
+		}
+		if len(writer.checkRuns) != 2 {
+			t.Fatalf("got %d check runs, want 2", len(writer.checkRuns))
+		}
+		mgRun := writer.checkRuns[1]
+		wantSummary := "PR #10293's head 111111111111 has no passing `factory review`, so this merge group cannot merge."
+		if mgRun.HeadSHA != mgHeadSHA ||
+			mgRun.Conclusion != review.ConclusionFailure ||
+			mgRun.Title != "Queued PR not reviewed" ||
+			mgRun.Summary != wantSummary {
+			t.Fatalf("unexpected failing merge-group check run: %+v", mgRun)
+		}
+	})
+
+	t.Run("previously passing merge_group posts failure when queued PR no longer passes", func(t *testing.T) {
+		reader := &fakeGitHubReader{
+			pr:    makePR(),
+			files: []review.PullRequestFile{{Path: "pkg/a.go", Status: "modified", SHA: "blob-a"}},
+			checksBySHA: map[string][]review.CheckRun{
+				prHeadSHA: {}, // required check missing -> waiting_ci (failure)
+				mgHeadSHA: {
+					{
+						ID:         901,
+						Name:       review.DefaultCheckName,
+						HeadSHA:    mgHeadSHA,
+						Status:     "completed",
+						Conclusion: review.ConclusionSuccess,
+						Title:      "Reviewed in the queued PR",
+						Summary:    "This merge group commit adds PR #10293, whose head 111111111111 passed `factory review`.",
+					},
+				},
+			},
+			comparison: review.CommitComparison{MergeBase: baseSHA},
+			treeSHA:    "tree-1",
+		}
+		writer := &recordingGitHubWriter{}
+		store := newFakeArtifactsStore()
+		manSHA := seedValidBundle(t, store, "turn-mg-regress", review.CoverageReport{
+			Status:         "complete",
+			TargetFiles:    []string{"pkg/a.go"},
+			InspectedFiles: []string{"pkg/a.go"},
+		}, `{"summary":"clean","findings":[]}`)
+
+		acts := &review.ReviewApplyActivities{
+			GitHubReader: reader,
+			GitHubWriter: writer,
+			Artifacts:    store,
+			Policy: review.GatePolicy{
+				RequiredChecks: []string{"pr-checks"},
+			},
+		}
+
+		res, err := acts.VerifyAndPublishReview(context.Background(), review.VerifyAndPublishInput{
+			Owner:           "jomcgi-org",
+			Repo:            "homelab",
+			PRNumber:        10293,
+			ExpectedHeadSHA: prHeadSHA,
+			TurnID:          "turn-mg-regress",
+			ShadowMode:      false,
+			ManifestSHA256:  manSHA,
+			MergeGroupHead:  mgHeadSHA,
+			TargetFiles:     []string{"pkg/a.go"},
+		})
+		if err != nil {
+			t.Fatalf("VerifyAndPublishReview(regression): %v", err)
+		}
+		if res.Conclusion != review.ConclusionFailure {
+			t.Fatalf("expected failure conclusion, got %+v", res)
+		}
+		if len(writer.checkRuns) != 2 {
+			t.Fatalf("got %d check runs, want 2", len(writer.checkRuns))
+		}
+		mgRun := writer.checkRuns[1]
+		wantSummary := "PR #10293's head 111111111111 no longer passes `factory review` (a hold or a newer review), so this merge group cannot merge."
+		if mgRun.HeadSHA != mgHeadSHA ||
+			mgRun.Conclusion != review.ConclusionFailure ||
+			mgRun.Title != "Queued PR no longer passes" ||
+			mgRun.Summary != wantSummary {
+			t.Fatalf("unexpected regression merge-group check run: %+v", mgRun)
+		}
+	})
+
+	t.Run("shadow mode posts zero check runs even when merge_group is active", func(t *testing.T) {
+		reader := &fakeGitHubReader{
+			pr:    makePR(),
+			files: []review.PullRequestFile{{Path: "pkg/a.go", Status: "modified", SHA: "blob-a"}},
+			checksBySHA: map[string][]review.CheckRun{
+				prHeadSHA: {
+					{ID: 1, Name: "pr-checks", HeadSHA: prHeadSHA, Status: "completed", Conclusion: review.ConclusionSuccess},
+					{ID: 2, Name: review.DefaultCheckName, HeadSHA: prHeadSHA, Status: "completed", Conclusion: review.ConclusionSuccess, Title: "No blocking findings"},
+				},
+				mgHeadSHA: {},
+			},
+			comparison: review.CommitComparison{MergeBase: baseSHA},
+			treeSHA:    "tree-1",
+		}
+		store := newFakeArtifactsStore()
+		manSHA := seedValidBundle(t, store, "turn-mg-shadow", review.CoverageReport{
+			Status:         "complete",
+			TargetFiles:    []string{"pkg/a.go"},
+			InspectedFiles: []string{"pkg/a.go"},
+		}, `{"summary":"clean","findings":[]}`)
+
+		acts := &review.ReviewApplyActivities{
+			GitHubReader:      reader,
+			GitHubWriter:      &strictZeroWriteSpy{t: t}, // MUST NEVER write in shadow mode!
+			Artifacts:         store,
+			DefaultShadowMode: true,
+			Policy: review.GatePolicy{
+				RequiredChecks: []string{"pr-checks"},
+			},
+		}
+
+		res, err := acts.VerifyAndPublishReview(context.Background(), review.VerifyAndPublishInput{
+			Owner:           "jomcgi-org",
+			Repo:            "homelab",
+			PRNumber:        10293,
+			ExpectedHeadSHA: prHeadSHA,
+			TurnID:          "turn-mg-shadow",
+			ShadowMode:      true,
+			ManifestSHA256:  manSHA,
+			MergeGroupHead:  mgHeadSHA,
+			TargetFiles:     []string{"pkg/a.go"},
+		})
+		if err != nil {
+			t.Fatalf("VerifyAndPublishReview(shadow merge_group): %v", err)
+		}
+		if !res.ShadowMode || res.Verdict != review.VerdictApproved || res.Conclusion != review.ConclusionSuccess {
+			t.Fatalf("expected shadow approved/success without merge-group head-mismatch, got %+v", res)
+		}
+		if res.PublishedCheckRunID != 0 || res.PublishedMergeGroupCheckRunID != 0 || res.PublishedCommentID != 0 {
+			t.Fatalf("shadow mode must publish zero GitHub IDs, got %+v", res)
+		}
+		if len(store.shadowDiffs) != 1 || !store.shadowDiffs[0].MergeGroupActive || !store.shadowDiffs[0].ParityMatch {
+			t.Fatalf("expected 1 shadow diff with MergeGroupActive=true and ParityMatch=true, got %+v", store.shadowDiffs)
+		}
+	})
 }

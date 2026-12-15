@@ -685,8 +685,9 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		AuthorWaiverWho: in.AuthorApprovedReason,
 	})
 
-	mergeGroupActive := strings.TrimSpace(in.MergeGroupHead) != ""
-	mergeGroupHeadMatch := !mergeGroupActive || strings.TrimSpace(in.MergeGroupHead) == pr.HeadSHA
+	mergeGroupHead := strings.TrimSpace(in.MergeGroupHead)
+	mergeGroupActive := mergeGroupHead != ""
+	mergeGroupHeadMatch := !mergeGroupActive || strings.TrimSpace(in.ExpectedHeadSHA) == "" || pr.HeadSHA == strings.TrimSpace(in.ExpectedHeadSHA)
 
 	verdict := ComputeVerdict(VerdictInput{
 		Findings:              findings,
@@ -886,6 +887,60 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 			return VerifyAndPublishResult{}, fmt.Errorf("publish GitHub review comment: %w", err)
 		}
 		out.PublishedCommentID = commentID
+	}
+
+	if mergeGroupActive && mergeGroupHead != "" && mergeGroupHead != pr.HeadSHA {
+		mgChecks, err := a.GitHubReader.ListCheckRuns(ctx, in.Owner, in.Repo, mergeGroupHead)
+		if err != nil {
+			return VerifyAndPublishResult{}, fmt.Errorf("list merge-group check runs: %w", err)
+		}
+		var latestMGRun *CheckRun
+		for i := range mgChecks {
+			c := &mgChecks[i]
+			if c.Name == checkName && c.HeadSHA == mergeGroupHead && c.Status == "completed" {
+				if latestMGRun == nil || c.ID > latestMGRun.ID {
+					latestMGRun = c
+				}
+			}
+		}
+
+		mgConclusion := ConclusionFailure
+		mgTitle := "Queued PR not reviewed"
+		mgSummary := fmt.Sprintf("PR #%d's head %s has no passing `%s`, so this merge group cannot merge.", in.PRNumber, shortSHA(pr.HeadSHA), checkName)
+		if verdict.Conclusion == ConclusionSuccess {
+			mgConclusion = ConclusionSuccess
+			mgTitle = "Reviewed in the queued PR"
+			mgSummary = fmt.Sprintf("This merge group commit adds PR #%d, whose head %s passed `%s`.", in.PRNumber, shortSHA(pr.HeadSHA), checkName)
+		} else if latestMGRun != nil && (latestMGRun.Conclusion == ConclusionSuccess || latestMGRun.Title == "Queued PR no longer passes") {
+			mgTitle = "Queued PR no longer passes"
+			mgSummary = fmt.Sprintf("PR #%d's head %s no longer passes `%s` (a hold or a newer review), so this merge group cannot merge.", in.PRNumber, shortSHA(pr.HeadSHA), checkName)
+		}
+
+		if latestMGRun != nil &&
+			latestMGRun.Conclusion == mgConclusion &&
+			latestMGRun.Title == mgTitle &&
+			latestMGRun.Summary == mgSummary {
+			out.PublishedMergeGroupCheckRunID = latestMGRun.ID
+		} else {
+			now := a.now()
+			createdMGRun, err := a.GitHubWriter.CreateCheckRun(ctx, in.Owner, in.Repo, CheckRunWrite{
+				Name:        checkName,
+				HeadSHA:     mergeGroupHead,
+				ExternalID:  fmt.Sprintf("%s#%d@merge-group:%s", repoKey, in.PRNumber, mergeGroupHead),
+				Status:      "completed",
+				Conclusion:  mgConclusion,
+				StartedAt:   &now,
+				CompletedAt: &now,
+				Title:       mgTitle,
+				Summary:     mgSummary,
+			})
+			if err != nil {
+				return VerifyAndPublishResult{}, fmt.Errorf("publish GitHub merge-group check run: %w", err)
+			}
+			if createdMGRun != nil {
+				out.PublishedMergeGroupCheckRunID = createdMGRun.ID
+			}
+		}
 	}
 	return out, nil
 }

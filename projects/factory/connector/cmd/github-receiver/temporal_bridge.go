@@ -312,12 +312,16 @@ func buildReviewSignals(kind, deliveryID string, p payload) []reviewSignalTarget
 		if err != nil || prNumber <= 0 {
 			return nil
 		}
+		mergeGroupHead := ""
+		if p.Action == "checks_requested" {
+			mergeGroupHead = p.Group.Head
+		}
 		return []reviewSignalTarget{makeTarget(prNumber, PRReviewSignal{
-			HeadSHA:        p.Group.Head,
+			HeadSHA:        "",
 			DeliveryID:     deliveryID,
 			EventKind:      "merge_group",
 			Action:         p.Action,
-			MergeGroupHead: p.Group.Head,
+			MergeGroupHead: mergeGroupHead,
 		})}
 	case "check_run":
 		return buildCheckTargets(makeTarget, p.Run.PullRequests, p.Run.Head, deliveryID, "check_run", p.Run.Status)

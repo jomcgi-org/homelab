@@ -226,18 +226,19 @@ type VerifyAndPublishResult struct {
 	Superseded     bool   `json:"superseded,omitempty"`
 	CurrentHeadSHA string `json:"current_head_sha,omitempty"`
 
-	ShadowMode          bool           `json:"shadow_mode,omitempty"`
-	ShadowDiffID        string         `json:"shadow_diff_id,omitempty"`
-	ShadowParityMatch   bool           `json:"shadow_parity_match,omitempty"`
-	PublishedCheckRunID int64          `json:"published_check_run_id,omitempty"`
-	PublishedCommentID  int64          `json:"published_comment_id,omitempty"`
-	BlockingCount       int            `json:"blocking_count,omitempty"`
-	HumanGatePending    bool           `json:"human_gate_pending,omitempty"`
-	RequiredChecksGreen bool           `json:"required_checks_green,omitempty"`
-	SemgrepVerified     bool           `json:"semgrep_verified,omitempty"`
-	ModelVerifierPassed bool           `json:"model_verifier_passed,omitempty"`
-	RoundBlockers       []RoundBlocker `json:"round_blockers,omitempty"`
-	CandidateSaved      bool           `json:"candidate_saved,omitempty"`
+	ShadowMode                    bool           `json:"shadow_mode,omitempty"`
+	ShadowDiffID                  string         `json:"shadow_diff_id,omitempty"`
+	ShadowParityMatch             bool           `json:"shadow_parity_match,omitempty"`
+	PublishedCheckRunID           int64          `json:"published_check_run_id,omitempty"`
+	PublishedMergeGroupCheckRunID int64          `json:"published_merge_group_check_run_id,omitempty"`
+	PublishedCommentID            int64          `json:"published_comment_id,omitempty"`
+	BlockingCount                 int            `json:"blocking_count,omitempty"`
+	HumanGatePending              bool           `json:"human_gate_pending,omitempty"`
+	RequiredChecksGreen           bool           `json:"required_checks_green,omitempty"`
+	SemgrepVerified               bool           `json:"semgrep_verified,omitempty"`
+	ModelVerifierPassed           bool           `json:"model_verifier_passed,omitempty"`
+	RoundBlockers                 []RoundBlocker `json:"round_blockers,omitempty"`
+	CandidateSaved                bool           `json:"candidate_saved,omitempty"`
 }
 
 // --- Domain Types -----------------------------------------------------------
