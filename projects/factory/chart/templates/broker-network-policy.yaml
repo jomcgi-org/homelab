@@ -3,13 +3,12 @@
 {{- /*
 The broker's allowlist under the cluster-wide default-deny. Actors reach the
 relay port only through Substrate's egress gateway, which injects their actor
-JWT. The admin port (device login, refresh, connector tokens, metrics) admits
-the edge, the connector and, when enabled, the factory-reviewer; operators can use a
-port-forward. Substrate's atenet-egress
-policy needs the matching egress rule (projects/home-cluster/platform/substrate).
+JWT. The admin port (device login, refresh, author/review tokens, metrics)
+admits the edge and v2 apply workers; operators can use a port-forward.
+Substrate's atenet-egress policy needs the matching egress rule
+(projects/home-cluster/platform/substrate).
 */}}
 {{- $b := .Values.broker }}
-{{- $np := .Values.networkPolicy }}
 {{- $sub := .Values.substrate.namespace }}
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -35,22 +34,9 @@ spec:
               protocol: TCP
     - fromEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: {{ $np.connector.namespace }}
-            {{- toYaml $np.connector.matchLabels | nindent 12 }}
-        {{- if .Values.leaderboard.enabled }}
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: {{ .Values.broker.namespace }}
-            app.kubernetes.io/name: factory-leaderboard
-        {{- end }}
-        - matchLabels:
             k8s:io.kubernetes.pod.namespace: edge
             gateway.envoyproxy.io/owning-gateway-name: edge
             gateway.envoyproxy.io/owning-gateway-namespace: edge
-        {{- if .Values.reviewer.enabled }}
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: {{ .Values.broker.namespace }}
-            {{- include "factory.reviewerSelector" . | nindent 12 }}
-        {{- end }}
         {{- if .Values.v2.enabled }}
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ $b.namespace }}
@@ -66,36 +52,7 @@ spec:
             - port: {{ $b.adminPort | quote }}
               protocol: TCP
   egress:
-    {{- if .Values.reviewer.enabled }}
-    - toEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: {{ $b.namespace }}
-            {{- include "factory.reviewerSelector" . | nindent 12 }}
-      toPorts:
-        - ports:
-            - port: "8086"
-              protocol: TCP
-    {{- end }}
-    {{- if .Values.connector.enabled }}
-    - toEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: {{ $b.namespace }}
-            {{- include "factory.connectorSelector" . | nindent 12 }}
-      toPorts:
-        - ports:
-            - port: "8086"
-              protocol: TCP
-    {{- with .Values.connector.database.endpoints }}
-    # Durable Codex call observations in the connector database.
-    - toEndpoints:
-        {{- toYaml . | nindent 8 }}
-      toPorts:
-        - ports:
-            - port: {{ $.Values.connector.database.port | quote }}
-              protocol: TCP
-    {{- end }}
-    {{- end }}
-    {{- if and ($b.v2Grants | default dict).enabled (not (and .Values.connector.enabled .Values.connector.database.endpoints)) }}
+    {{- if ($b.v2Grants | default dict).enabled }}
     # Factory v2 durable grants and FACT-12 accounting in factory-db.
     - toEndpoints:
         - matchLabels:

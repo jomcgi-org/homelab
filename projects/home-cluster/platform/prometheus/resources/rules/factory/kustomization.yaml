@@ -15,7 +15,6 @@ configMapGenerator:
       - factory-health.yml
       - factory-semgrep-sync.yml
       - factory-session-merge.yml
-      - kagent.yml
       - review-session-deletes.yml
       - reviewer-github.yml
       - reviewer-quota.yml

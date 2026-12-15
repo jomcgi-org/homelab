@@ -9,7 +9,7 @@ metadata:
 ---
 # Discovery reads nodes and pods; the kubelets admit nodes/metrics (not
 # nodes/proxy, which would reach every pod's exec); controller-runtime
-# endpoints (the kagent controller) admit GET /metrics. No Secrets.
+# endpoints admit GET /metrics. No Secrets.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

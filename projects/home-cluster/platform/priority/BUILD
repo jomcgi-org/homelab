@@ -8,7 +8,6 @@ py_test(
     data = [
         "priority-class.yaml",
         "//projects/factory/db/resources:cluster.yaml",
-        "//projects/factory/kagent-postgres/resources:cluster.yaml",
         "//projects/home-cluster/platform/authentik/chart",
         "//projects/home-cluster/platform/edge/chart",
         "//projects/home-cluster/platform/garage/resources:garage.yaml",

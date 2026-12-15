@@ -19,7 +19,6 @@
   "hikes": { "factory-public": "read", "hikes": "readwrite" },
   "hikes-state": { "hikes": "readwrite" },
   "home-assistant-backups": {},
-  "kagent-pg-backups": {},
   "roadworks": { "factory-public": "read", "hikes": "readwrite" },
   "sepa": { "hikes": "readwrite" },
   "stars-forecast": { "factory-public": "read", "stars-forecast": "readwrite" },

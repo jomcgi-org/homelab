@@ -32,29 +32,22 @@ tokens. The server also refuses namespaces and kinds outside its
 allowlists, strips env values, and redacts secret-shaped output.
 */}}
 {{- $o := .Values.observe }}
-{{- $d := .Values.discord }}
-{{- if and $o.enabled $d.bridge.enabled }}
-{{- $ns := $d.bridge.namespace }}
+{{- if $o.enabled }}
+{{- $ns := $o.namespace }}
 {{- $name := "factory-observe" }}
-{{- $atespaces := include "factory.discordToolAtespaces" . | fromJsonArray }}
+{{- $atespaces := $o.toolAtespaces | default list }}
+{{- $gloves := $o.glovesAtespaces | default list }}
 {{- /* The factory's coder, reviewer and planner agents get only factory_sql (HOME-1163). */}}
 {{- $factoryAgents := include "factory.factoryAgentAtespaces" . | fromJsonArray }}
 {{- /* They are admitted only with that limit, never through ACTOR_JWT_ATESPACES. */}}
 {{- range $a := $factoryAgents }}
-{{- if or (has $a $atespaces) (has $a (include "factory.discordGlovesAtespaces" $ | fromJsonArray)) }}
+{{- if or (has $a $atespaces) (has $a $gloves) }}
 {{- fail (printf "factory agent atespace %s is also a Discord agent's: each atespace has one factory_sql login" $a) }}
 {{- end }}
 {{- end }}
 {{- $namespaces := concat ($o.namespaces | default (list)) (list $o.argocdNamespace) | uniq | sortAlpha }}
-{{- /* A planner namespace exists only when the planner is on. */}}
-{{- if not .Values.planner.enabled }}
-{{- range $n := $namespaces }}{{- if hasSuffix "-planner" $n }}{{- $namespaces = without $namespaces $n }}{{- end }}{{- end }}
-{{- end }}
-{{- /* So do the operator's and the explorer's: a RoleBinding needs its namespace. */}}
-{{- if not $d.operator.enabled }}{{- $namespaces = without $namespaces $d.operator.namespace }}{{- end }}
-{{- if not $d.explorer.enabled }}{{- $namespaces = without $namespaces $d.explorer.namespace }}{{- end }}
 {{- /* The gloves-off agent's text must never reach the normal agent (HOME-938). */}}
-{{- range $glove := include "factory.discordGlovesAtespaces" . | fromJsonArray }}
+{{- range $glove := $gloves }}
 {{- if has $glove $namespaces }}
 {{- fail (printf "observe.namespaces must not list %s: it is the gloves-off agent's namespace" $glove) }}
 {{- end }}
@@ -71,9 +64,9 @@ allowlists, strips env values, and redacts secret-shaped output.
 {{- end }}
 {{- $bb := dict }}
 {{- if ($o.buildbuddy | default dict).enabled }}
-{{- $bb = .Values.connector.buildbuddy | default dict }}
+{{- $bb = $o.buildbuddy }}
 {{- if or (not $bb.host) (not $bb.itemPath) }}
-{{- fail "observe.buildbuddy.enabled needs connector.buildbuddy.host and itemPath" }}
+{{- fail "observe.buildbuddy.enabled needs observe.buildbuddy.host and itemPath" }}
 {{- end }}
 {{- end }}
 {{- /* Coder atespaces with repositories[].ciLog may call ci_log only. */}}
@@ -97,7 +90,7 @@ allowlists, strips env values, and redacts secret-shaped output.
 {{- range $r := .Values.repositories }}
 {{- if (index ($.Values.observe.repositoryReads | default dict) ($r.name | default "")) }}
 {{- $readers = append $readers $r.namespace }}
-{{- if $.Values.reviewer.enabled }}
+{{- if $.Values.v2.enabled }}
 {{- $readers = append $readers (include "factory.reviewerNamespace" (dict "root" $ "binding" $r)) }}
 {{- end }}
 {{- end }}
@@ -156,9 +149,6 @@ rules:
     verbs: [get, list]
   - apiGroups: [argoproj.io]
     resources: [applications]
-    verbs: [get, list]
-  - apiGroups: [api.kagent.dev]
-    resources: [agents]
     verbs: [get, list]
   - apiGroups: [kargo.akuity.io]
     resources: [stages, freights, promotions, warehouses]
@@ -257,8 +247,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: mcp
-          image: {{ include "factory.connectorImage" . | quote }}
-          imagePullPolicy: {{ .Values.connector.image.pullPolicy }}
+          image: {{ include "factory.observeImage" . | quote }}
+          imagePullPolicy: {{ $o.image.pullPolicy | default "IfNotPresent" }}
           command: [/usr/local/bin/factory-observe]
           env:
             - name: ADDR
@@ -270,7 +260,7 @@ spec:
             - name: OBSERVE_NAMESPACES
               value: {{ join "," $namespaces | quote }}
             - name: ACTOR_JWT_ISSUER
-              value: {{ .Values.kagent.config.substrate.actorJwtIssuer | quote }}
+              value: {{ .Values.substrate.actorJwtIssuer | quote }}
             - name: ACTOR_JWT_AUDIENCE
               value: {{ $name }}
             - name: ACTOR_JWT_CA_FILE
@@ -309,7 +299,7 @@ spec:
             - name: FACTORY_SQL_DATABASES
               value: {{ join "," $sql.databases | quote }}
             - name: GLOVES_OFF_ATESPACES
-              value: {{ join "," (include "factory.discordGlovesAtespaces" . | fromJsonArray) | quote }}
+              value: {{ join "," $gloves | quote }}
             # The factory's coder, reviewer and planner agents (HOME-1163):
             # only factory_schema and factory_sql, with factory_reader,
             # read from its mounted Secret as above.

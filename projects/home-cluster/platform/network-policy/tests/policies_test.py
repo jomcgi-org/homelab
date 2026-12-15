@@ -61,10 +61,8 @@ def test_rendered_api_ports(release, chart):
         args = [
             "-f",
             str(chart.parent / "deploy/values.yaml"),
-            "--set",
-            "runbookRevert.enabled=true",
         ]
-        namespace = "kagent"
+        namespace = "factory"
     rendered = subprocess.check_output(
         [
             os.environ.get("HELM_BIN", "helm"),

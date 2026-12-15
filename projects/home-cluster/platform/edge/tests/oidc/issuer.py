@@ -1,4 +1,4 @@
-"""Ephemeral OIDC token endpoint and kagent echo backend for the kind test."""
+"""Ephemeral OIDC token endpoint and echo backend for the kind test."""
 
 import base64
 from http.server import BaseHTTPRequestHandler, HTTPServer

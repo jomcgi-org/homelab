@@ -30,7 +30,7 @@ def _policy(name, *values):
             "factory",
             str(chart),
             "-n",
-            "kagent",
+            "factory",
             *values,
             "--set",
             "broker.operatorServiceAccount=factory-operator",
@@ -124,16 +124,10 @@ def test_broker_admission(name, check):
     docs = _policy(
         name,
         "--set",
-        "broker.enabled=true,reviewer.enabled=true,broker.config.codex.reasoningEffort=high",
-        "--set-string",
-        "agents.codex.resources.cpu=1,agents.codex.resources.memory=1Gi,"
-        "agents.reviewer.resources.cpu=1,agents.reviewer.resources.memory=1Gi,"
-        "kagent.config.server.auth.serviceAccount.authority=test",
-        "--set-json",
-        'kagent.rbac.namespaces=["kagent","sample","sample-review"]',
+        "broker.enabled=true,v2.enabled=true,broker.config.codex.reasoningEffort=high",
         "--set-json",
         'repositories=[{"name":"sample","namespace":"sample","repo":"sample",'
-        '"owner":"example","baseBranch":"main","agent":"codex"}]',
+        '"owner":"example","baseBranch":"main"}]',
     )
     check(docs)
     (validation,) = docs["ValidatingAdmissionPolicy"]["spec"]["validations"]

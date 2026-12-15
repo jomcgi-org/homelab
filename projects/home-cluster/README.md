@@ -1943,7 +1943,6 @@ emptyDir: a restart forgets them.
 | [ArgoCDAppStuck](https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck) | [argocd](platform/prometheus/resources/rules/argocd.md) |
 | [ArgoCDHealFailed](https://factory-runbooks.jomcgi.dev/ArgoCDHealFailed) | [argocd](platform/prometheus/resources/rules/argocd.md) |
 | [ArgoCDHealerCovering](https://factory-runbooks.jomcgi.dev/ArgoCDHealerCovering) | [argocd](platform/prometheus/resources/rules/argocd.md) |
-| [AteActorSuspendFailed](https://factory-runbooks.jomcgi.dev/AteActorSuspendFailed) | [kagent](platform/prometheus/resources/rules/kagent.md) |
 | [AteFilesystemCritical](https://factory-runbooks.jomcgi.dev/AteFilesystemCritical) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [AteFilesystemFilling](https://factory-runbooks.jomcgi.dev/AteFilesystemFilling) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [CNPGBackupRetentionExceeded](https://factory-runbooks.jomcgi.dev/CNPGBackupRetentionExceeded) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
@@ -1966,7 +1965,6 @@ emptyDir: a restart forgets them.
 | [FactoryItsaplanOutage](https://factory-runbooks.jomcgi.dev/FactoryItsaplanOutage) | [factory-connector](platform/prometheus/resources/rules/factory-connector.md) |
 | [FactoryGuardedPushCleanupOverdue](https://factory-runbooks.jomcgi.dev/FactoryGuardedPushCleanupOverdue) | [Guarded push probe](../factory/push-guard/README.md) |
 | [FactoryGuardedPushProbeFailed](https://factory-runbooks.jomcgi.dev/FactoryGuardedPushProbeFailed) | [Guarded push probe](../factory/push-guard/README.md) |
-| [FactoryKagentSendRefused](https://factory-runbooks.jomcgi.dev/FactoryKagentSendRefused) | [factory-delivery](platform/prometheus/resources/rules/factory-delivery.md) |
 | [FactoryMergeQueueNeedsPerson](https://factory-runbooks.jomcgi.dev/FactoryMergeQueueNeedsPerson) | [factory-delivery](platform/prometheus/resources/rules/factory-delivery.md) |
 | [FactoryPlannerBreakerOpen](https://factory-runbooks.jomcgi.dev/FactoryPlannerBreakerOpen) | [factory-connector](platform/prometheus/resources/rules/factory-connector.md) |
 | [FactoryReaperFailing](https://factory-runbooks.jomcgi.dev/FactoryReaperFailing) | [factory-connector](platform/prometheus/resources/rules/factory-connector.md) |
@@ -2010,8 +2008,6 @@ emptyDir: a restart forgets them.
 | [FactoryNoRunnableWork](https://factory-runbooks.jomcgi.dev/FactoryNoRunnableWork) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
 | [FactoryWorkerWaitNotHolding](https://factory-runbooks.jomcgi.dev/FactoryWorkerWaitNotHolding) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
 | [GarageS3ServerErrors](https://factory-runbooks.jomcgi.dev/GarageS3ServerErrors) | [nodes](platform/prometheus/resources/rules/nodes.md) |
-| [KagentSessionsWedged](https://factory-runbooks.jomcgi.dev/KagentSessionsWedged) | [kagent](platform/prometheus/resources/rules/kagent.md) |
-| [KagentSuspendTimedOut](https://factory-runbooks.jomcgi.dev/KagentSuspendTimedOut) | [kagent](platform/prometheus/resources/rules/kagent.md) |
 | [NodeDiskCritical](https://factory-runbooks.jomcgi.dev/NodeDiskCritical) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [NodeDiskFilling](https://factory-runbooks.jomcgi.dev/NodeDiskFilling) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [NodeDiskPressure](https://factory-runbooks.jomcgi.dev/NodeDiskPressure) | [nodes](platform/prometheus/resources/rules/nodes.md) |
@@ -2020,7 +2016,6 @@ emptyDir: a restart forgets them.
 | [PrometheusRuleEvaluationFailures](https://factory-runbooks.jomcgi.dev/PrometheusRuleEvaluationFailures) | [prometheus](platform/prometheus/resources/rules/prometheus.md) |
 | [ReviewerGitHubQuotaLow](https://factory-runbooks.jomcgi.dev/ReviewerGitHubQuotaLow) | [reviewer-quota](platform/prometheus/resources/rules/reviewer-quota.md) |
 | [SemgrepSyncFailed](https://factory-runbooks.jomcgi.dev/SemgrepSyncFailed) | [factory-semgrep-sync](platform/prometheus/resources/rules/factory-semgrep-sync.md) |
-| [IntsecPoolNoAcceptedSend](https://factory-runbooks.jomcgi.dev/IntsecPoolNoAcceptedSend) | [kagent](platform/prometheus/resources/rules/kagent.md) |
 | [SandboxCPUThrottled](https://factory-runbooks.jomcgi.dev/SandboxCPUThrottled) | [cpu-throttle](platform/prometheus/resources/rules/cpu-throttle.md) |
 | [WorkerPoolCPUThrottled](https://factory-runbooks.jomcgi.dev/WorkerPoolCPUThrottled) | [cpu-throttle](platform/prometheus/resources/rules/cpu-throttle.md) |
 

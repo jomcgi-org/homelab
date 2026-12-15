@@ -77,11 +77,11 @@ py_test(
     name = "discord_server_groups_test",
     srcs = ["discord_server_groups_test.py"],
     data = glob(["factory-blueprints/*.yaml"]) + [
-        "//projects/factory/deploy:deploy_values",
+        "//projects/bosun/deploy:deploy_values",
         "//projects/home-cluster/platform/edge/chart:values.yaml",
     ],
     env = {
-        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
+        "DEPLOY_VALUES": "$(rootpath //projects/bosun/deploy:deploy_values)",
         "EDGE_VALUES": "$(rootpath //projects/home-cluster/platform/edge/chart:values.yaml)",
     },
     deps = [

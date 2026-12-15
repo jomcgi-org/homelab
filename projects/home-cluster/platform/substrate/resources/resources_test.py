@@ -724,7 +724,6 @@ def test_microvm_spike_namespace_allows_only_the_router_and_the_gateway() -> Non
 
 _ROUTER_CLIENTS = [
     "spiffe://cluster.local/ns/ate-system/sa/atenet-client",
-    "spiffe://cluster.local/ns/kagent/sa/kagent-controller",
     # The fork Jobs and later the fork runner (Joe, 2026-11-28, HOME-924).
     "spiffe://cluster.local/ns/ate-system/sa/ate-client",
     # factory-run MCP server reaching code-runner fork children (HOME-927).
@@ -732,7 +731,7 @@ _ROUTER_CLIENTS = [
 ]
 
 
-def test_router_allows_exactly_the_four_client_identities() -> None:
+def test_router_allows_exactly_the_three_client_identities() -> None:
     # The router checks a client by its SPIFFE ID alone, and an allowed ID can
     # reach any actor in any atespace. engine-gate left the list when Joe
     # deferred the Semgrep tier (2026-11-24). egress-scan, which parses
@@ -795,8 +794,7 @@ def test_engine_gate_is_not_a_global_owner() -> None:
 
 _SPIKE = _HERE / "microvm-actor-spike" / "spike.py"
 _BOOTSTRAP_OWNERS = (
-    "--authz-bootstrap-owners=system:serviceaccount:ate-system:ate-client,"
-    "spiffe://cluster.local/ns/kagent/sa/kagent-controller"
+    "--authz-bootstrap-owners=system:serviceaccount:ate-system:ate-client"
 )
 
 

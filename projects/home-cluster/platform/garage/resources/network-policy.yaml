@@ -46,9 +46,6 @@ spec:
               operator: Exists
         # Database WAL archives and base backups.
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: kagent-pg
-            cnpg.io/cluster: kagent-pg
-        - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory-db
             cnpg.io/cluster: factory-db
         - matchLabels:
@@ -98,10 +95,6 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: home-assistant
             app.kubernetes.io/name: home-assistant-backup
-        # The connector's evidence (factory chart).
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: factory
-            app.kubernetes.io/name: factory-connector
         # Factory v2 bundle stores (factory-bundles and factory-intsec-bundles).
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory

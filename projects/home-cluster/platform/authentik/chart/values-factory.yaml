@@ -163,7 +163,7 @@ cnpg:
     credentialsSecret: authentik-pg-s3
     retentionPolicy: "3d"
     scheduledBackup:
-      # After kagent-pg (02:30) and factory-db (02:45).
+      # After factory-db (02:45).
       cron: "0 0 3 * * *"
 
 # Grimoire sign-in for the friends lane (HOME-1841): the provider and the

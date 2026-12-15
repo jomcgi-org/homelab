@@ -28,13 +28,12 @@ resources:
   - ./kube-access # RBAC for kubectl through Authentik at factory-kube.jomcgi.dev
   - ./authentik # Identity provider at factory-auth.jomcgi.dev
   - ./garage # S3 object store with two copies per object; workload buckets and WAL archives
-  - ../../factory/kagent-postgres # kagent's CNPG Cluster and the Secrets the factory chart reads
   - ../../factory/buckets # The factory namespace's Garage bucket keys
-  - ../../factory/db # The factory's CNPG Cluster (itsaplan, later the connector) and its Secrets in factory
+  - ../../factory/db # The factory's CNPG Cluster (itsaplan and factory_v2) and its Secrets in factory
   - ../../factory/temporal-db # Dedicated PostgreSQL 16 CNPG Cluster for Temporal (Factory v2) and its Secrets in factory
   - ../../hindsight # Agents' shared long-term memory (HOME-130); database in factory-db
   - ../../hindsight-discord # Discord memory on its dedicated OpenRouter key (HOME-163)
-  - ../../factory/deploy # The software factory: kagent (projects/factory/)
+  - ../../factory/deploy # The software factory v2 (projects/factory/)
   - ../../bosun/deploy # Standalone Bosun Discord bot and Systrap direct-ATE pools (projects/bosun/)
   - ./prometheus # Prometheus and kube-state-metrics: the operators' metrics store
   - ./prometheus-adapter # External Metrics API for worker pool autoscaling; no HPA uses it yet
@@ -50,7 +49,7 @@ resources:
   - ../../scotland-connector/deploy
   - ./edge-tunnel # Publishes the edge hostnames; deployed last, removed first
   - ./t3 # Relay to the node-1 T3 socket
-  - ./t3-ate/deploy # Bridge from operator-node T3 Code ACP sessions to kagent and Agent Substrate (ate.dev)
+  - ./t3-ate/deploy # Bridge from operator-node T3 Code ACP sessions to Temporal and Agent Substrate (ate.dev)
   - ../../home-assistant # Home Assistant at home.jomcgi.dev; Zigbee2MQTT on the node with the Zigbee dongle
   - ../../personal-mcp/deploy # Cluster-internal read-only Home Assistant MCP; staged with zero replicas and zero external ingress
   - ../../grimoire/data

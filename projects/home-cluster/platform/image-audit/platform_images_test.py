@@ -68,7 +68,6 @@ KUSTOMIZE_APPLICATIONS = [
     "../../hindsight",
     "../../hindsight-discord",
     "../../home-assistant",
-    "../../factory/kagent-postgres",
     "prometheus",
     "substrate",
     "t3",
@@ -100,7 +99,6 @@ def test_factory_kustomize_images(application):
         "../../factory/db/resources/cluster.yaml",
         "../../grimoire/data/resources/database.yaml",
         "../../grimoire/deploy/recovery.yaml",
-        "../../factory/kagent-postgres/resources/cluster.yaml",
     ],
 )
 def test_postgres_operand_image(manifest):

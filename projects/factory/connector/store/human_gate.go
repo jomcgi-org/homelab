@@ -13,8 +13,6 @@ type HumanGatePoll struct {
 	PolledAt   time.Time
 }
 
-// invariant: FACT-14
-
 // HumanGateWork includes active revisions and stopped deliveries. Canceled
 // gate issues stay eligible so reopening a PR is observed even after delivery
 // stops. Pending cards also need a poll when their snapshot predates closure.

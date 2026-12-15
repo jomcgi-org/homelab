@@ -107,7 +107,7 @@ run_case() {
 
 echo "verify-published-images.sh"
 
-# Run the factory branch with nine independent repository identities.
+# Run the factory branch with ten independent repository identities.
 setup factory
 cd "$CASE_DIR"
 mkdir -p projects/factory/chart bazel-bin/projects/factory/chart bin
@@ -123,18 +123,54 @@ exec "$YQ" "$@"
 EOF
 chmod +x bin/bazel
 factory_archive=bazel-bin/projects/factory/chart/chart.package.tgz
-for path in broker.image codexTrial.image connector.image discord.hermesImage discordRender.image factoryRun.image githubReceiver.image itsaplan.webImage reviewer.image; do
-	service=${path%.*}
-	repo="ghcr.io/jomcgi/homelab/$service"
-	printf '%s:\n  %s:\n    repository: %s\n    digest: %s\n' "$service" "${path#*.}" "$repo" "$INDEX_DIGEST" >>"$factory_archive"
-	printf '%s\tpushed\t//projects/%s:image.push\t%s\t%s\n' "$RUN" "$service" "$repo" "$INDEX_DIGEST" >>results
-done
+python3 - "$factory_archive" results "$RUN" "$INDEX_DIGEST" <<'PY'
+import sys
+archive, results, run_id, digest = sys.argv[1:5]
+paths = (
+    "broker.image",
+    "factoryRun.image",
+    "githubReceiver.image",
+    "itsaplan.webImage",
+    "observe.image",
+    "v2.artifacts.image",
+    "v2.seeds.claudeImage",
+    "v2.seeds.codexImage",
+    "v2.temporal.image",
+    "v2.worker.image",
+)
+tree = {}
+res_lines = []
+for path in paths:
+    slug = path.replace(".", "-")
+    repo = f"ghcr.io/jomcgi/homelab/{slug}"
+    cur = tree
+    parts = path.split(".")
+    for part in parts[:-1]:
+        cur = cur.setdefault(part, {})
+    cur[parts[-1]] = {"repository": repo, "digest": digest}
+    res_lines.append(f"{run_id}\tpushed\t//projects/{slug}:image.push\t{repo}\t{digest}\n")
+
+def emit(node, indent=0):
+    out = []
+    for k, v in node.items():
+        if isinstance(v, dict):
+            out.append(" " * indent + f"{k}:\n")
+            out.extend(emit(v, indent + 2))
+        else:
+            out.append(" " * indent + f"{k}: {v}\n")
+    return out
+
+with open(archive, "w") as fh:
+    fh.writelines(emit(tree))
+with open(results, "w") as fh:
+    fh.writelines(res_lines)
+PY
 cp "$factory_archive" projects/factory/chart/values.yaml
 cp "$factory_archive" final.values
 if out=$(PATH="$PWD/bin:$PATH" run_case); then pass "complete factory pins"; else fail "complete factory pins" "$out"; fi
 # Only the candidate broker digest changes. The published chart still
 # agrees with the same-run registry result at every key.
-sed "/^broker:/,/^codexTrial:/s/$INDEX_DIGEST/$STALE_DIGEST/" final.values >"$factory_archive"
+sed "/^broker:/,/^factoryRun:/s/$INDEX_DIGEST/$STALE_DIGEST/" final.values >"$factory_archive"
 if out=$(PATH="$PWD/bin:$PATH" run_case); then
 	fail "factory candidate digest mismatch" "accepted a different candidate broker digest"
 elif [[ "$out" == *"per-key pin verification failed"* ]]; then
@@ -144,8 +180,8 @@ else
 fi
 for defect in missing swapped; do
 	case "$defect" in
-	missing) sed '/^broker:/,/^codexTrial:/{ /digest:/d; }' projects/factory/chart/values.yaml ;;
-	swapped) sed 's@homelab/broker$@homelab/connector@' projects/factory/chart/values.yaml ;;
+	missing) sed '/^broker:/,/^factoryRun:/{ /digest:/d; }' projects/factory/chart/values.yaml ;;
+	swapped) sed 's@homelab/broker-image$@homelab/observe-image@' projects/factory/chart/values.yaml ;;
 	esac >"$factory_archive"
 	cp "$factory_archive" final.values
 	if out=$(PATH="$PWD/bin:$PATH" run_case); then

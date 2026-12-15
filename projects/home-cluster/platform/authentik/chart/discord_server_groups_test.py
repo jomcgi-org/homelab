@@ -16,7 +16,7 @@ import yaml
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]
 DEPLOY_VALUES = os.environ.get(
-    "DEPLOY_VALUES", ROOT / "projects/factory/deploy/values.yaml"
+    "DEPLOY_VALUES", ROOT / "projects/bosun/deploy/values.yaml"
 )
 EDGE_VALUES = os.environ.get(
     "EDGE_VALUES", ROOT / "projects/home-cluster/platform/edge/chart/values.yaml"
@@ -59,7 +59,7 @@ def run(expression, **scope):
 )
 def test_groups_match_the_bridge_allowlist_and_the_edge_folders():
     deploy = yaml.safe_load(Path(DEPLOY_VALUES).read_text())
-    bridge = set(deploy["discord"]["bridge"]["policy"]["guilds"])
+    bridge = set(deploy["bridge"]["policy"]["guilds"])
     edge = yaml.safe_load(Path(EDGE_VALUES).read_text())
     groups = server_groups()
     assert set(groups) == bridge

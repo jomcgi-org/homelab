@@ -1,35 +1,30 @@
 {{- /* invariant: HOME-294-1 */ -}}
-{{- if and .Values.broker.enabled (or .Values.reviewer.enabled .Values.v2.enabled) }}
+{{- if and .Values.broker.enabled .Values.v2.enabled }}
 {{- $b := .Values.broker }}
+{{- $rb := .Values.reviewBroker }}
 {{- $ns := "factory-review-broker" }}
 {{- $name := "factory-review-broker" }}
-{{- /* The reviewer's namespaces and, when enabled, the planner's (HOME-40). */}}
+{{- /* The reviewer's read-only namespaces. */}}
 {{- $reviewBindings := include "factory.reviewBrokerBindings" . | fromJsonArray }}
 {{- $config := dict "namespace" $ns "adminListenAddr" (printf ":%d" (int $b.adminPort)) "tokenReview" (dict "audience" "factory-review-broker") }}
 {{- $_ := set $config "githubReview" (dict
   "installationIdFile" "/etc/factory-review-github-app/installation-id"
   "privateKeyFile" "/etc/factory-review-github-app/private-key") }}
-{{- with .Values.reviewer.commentAuthor }}
+{{- with $rb.commentAuthor }}
 {{- /* The broker writes the reviewer's PR comment and edits only this login's. */}}
 {{- $_ := set $config.githubReview "commentAuthor" . }}
 {{- end }}
-{{- if .Values.reviewer.commentContentsWrite }}
+{{- if $rb.commentContentsWrite }}
 {{- /* Adds contents write to the comment token only, so it resolves review threads. */}}
 {{- $_ := set $config.githubReview "commentContentsWrite" true }}
 {{- end }}
 {{- $_ := set $config "reviewBindings" $reviewBindings }}
-{{- $reviewSubjects := list }}
-{{- if .Values.reviewer.enabled }}
-{{- $reviewSubjects = append $reviewSubjects (include "factory.reviewerSubject" .) }}
-{{- end }}
-{{- if .Values.v2.enabled }}
-{{- $reviewSubjects = append $reviewSubjects (printf "system:serviceaccount:%s:review-apply" $b.namespace) | uniq }}
-{{- end }}
+{{- $reviewSubjects := list (printf "system:serviceaccount:%s:review-apply" $b.namespace) }}
 {{- $_ := set $config.tokenReview "reviewerSubjects" $reviewSubjects }}
 {{- with $b.config.githubReview }}
 {{- $_ := set $config "githubReview" (mustMergeOverwrite $config.githubReview (deepCopy .)) }}
 {{- end }}
-{{- $_ := set $config.githubReview "expectedAppId" (printf "%d" (int64 .Values.reviewer.appId)) }}
+{{- $_ := set $config.githubReview "expectedAppId" (printf "%d" (int64 $rb.appId)) }}
 {{- $_ := set $config.githubReview "appIdFile" "/etc/factory-review-github-app/app-id" }}
 {{- $configYAML := toYaml $config }}
 apiVersion: v1
@@ -75,7 +70,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
 spec:
-  itemPath: {{ .Values.reviewer.githubApp.itemPath | quote }}
+  itemPath: {{ $rb.githubApp.itemPath | quote }}
 
 ---
 apiVersion: v1
@@ -195,17 +190,10 @@ spec:
       {{- include "factory.reviewBrokerSelector" . | nindent 6 }}
   ingress:
     - fromEndpoints:
-        {{- if .Values.reviewer.enabled }}
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: {{ $b.namespace }}
-            {{- include "factory.reviewerSelector" . | nindent 12 }}
-        {{- end }}
-        {{- if .Values.v2.enabled }}
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ $b.namespace }}
             app.kubernetes.io/name: factory-v2-worker
             factory.jomcgi.dev/v2-role: review-apply
-        {{- end }}
       toPorts:
         - ports: [{port: {{ $b.adminPort | quote }}, protocol: TCP}]
   egress:

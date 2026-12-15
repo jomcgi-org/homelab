@@ -15,8 +15,6 @@ py_test(
     data = [
         "//projects/factory/db/resources:audit_manifests",
         "//projects/factory/db/resources:cluster.yaml",
-        "//projects/factory/kagent-postgres/resources:audit_manifests",
-        "//projects/factory/kagent-postgres/resources:cluster.yaml",
         "//projects/grimoire/data/resources:database.yaml",
         "//projects/grimoire/data/resources:manifests",
         "//projects/grimoire/deploy:manifests",

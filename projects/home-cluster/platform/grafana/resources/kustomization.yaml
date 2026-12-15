@@ -76,7 +76,6 @@ configMapGenerator:
       - runbooks/PodCrashLooping.json
       - runbooks/WorkloadUnavailable.json
       - runbooks/ArgoCDAppMetricsMissing.json
-      - runbooks/AteActorSuspendFailed.json
       - runbooks/AteFilesystemCritical.json
       - runbooks/AteFilesystemFilling.json
       - runbooks/CNPGBackupRetentionExceeded.json
@@ -88,7 +87,6 @@ configMapGenerator:
       - runbooks/FactoryGuardedPushCleanupOverdue.json
       - runbooks/FactoryGuardedPushProbeFailed.json
       - runbooks/FactoryIdleRoundsParked.json
-      - runbooks/FactoryKagentSendRefused.json
       - runbooks/FactoryMergeQueueNeedsPerson.json
       - runbooks/FactoryPlannerBreakerOpen.json
       - runbooks/FactoryReaperFailing.json
@@ -99,8 +97,6 @@ configMapGenerator:
       - runbooks/FactoryNoRunnableWork.json
       - runbooks/FactoryWorkerWaitNotHolding.json
       - runbooks/GarageS3ServerErrors.json
-      - runbooks/IntsecPoolNoAcceptedSend.json
-      - runbooks/KagentSessionsWedged.json
       - runbooks/PrometheusMemoryNearLimit.json
       - runbooks/PrometheusRuleEvaluationFailures.json
       - runbooks/ReviewerGitHubQuotaLow.json
@@ -112,7 +108,6 @@ configMapGenerator:
       - runbooks/CPURequestsBlockScheduling.json
       - runbooks/WorkerPoolCPUThrottled.json
       - runbooks/SandboxCPUThrottled.json
-      - runbooks/KagentSuspendTimedOut.json
       - runbooks/FactoryCodexQuotaLow.json
       - runbooks/FactoryCodexQuotaExhausted.json
       - runbooks/FactoryCodexGrantNotReady.json

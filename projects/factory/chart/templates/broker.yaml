@@ -14,45 +14,15 @@ and metrics. This pod holds the provider and author App credentials.
 {{- $github := $b.githubApp.enabled }}
 {{- $bindings := list }}
 {{- $atespaces := list }}
-{{- $reviewBindings := list }}
 {{- range .Values.repositories }}
 {{- $bindings = append $bindings (dict "name" .name "repository" (printf "%s/%s" .owner .repo) "namespace" .namespace) }}
 {{- $atespaces = append $atespaces .namespace }}
-{{- if $.Values.reviewer.enabled }}
-{{- $reviewNs := include "factory.reviewerNamespace" (dict "root" $ "binding" .) }}
-{{- $reviewBindings = append $reviewBindings (dict "name" .name "repository" (printf "%s/%s" .owner .repo) "namespace" $reviewNs) }}
-{{- $atespaces = append $atespaces $reviewNs }}
+{{- if $.Values.v2.enabled }}
+{{- $atespaces = append $atespaces (include "factory.reviewerNamespace" (dict "root" $ "binding" .)) }}
 {{- end }}
 {{- end }}
-{{- if and .Values.planner.enabled (or .Values.reviewer.enabled .Values.v2.enabled) }}
-{{- /*
-The planner's model calls use this broker's relay. Its read-only github-git
-comes from the review broker (factory.reviewBrokerBindings), so this broker
-gets no planner binding.
-*/}}
-{{- $atespaces = append $atespaces (include "factory.plannerNamespace" .) }}
-{{- if hasKey (.Values.connector.plannerAgents | default dict) "memory-audit" }}
-{{- $atespaces = append $atespaces "factory-memory-audit" }}
-{{- end }}
-{{- end }}
-{{- /* Joe's operator session (discord.operator) runs Codex through the relay. */}}
-{{- if .Values.discord.operator.enabled }}
-{{- $atespaces = append $atespaces .Values.discord.operator.namespace }}
-{{- end }}
-{{- /* Bosun's research explorer (discord.explorer) runs Claude Code through the relay. */}}
-{{- if .Values.discord.explorer.enabled }}
-{{- $atespaces = append $atespaces .Values.discord.explorer.namespace }}
-{{- end }}
-{{- /* The weekly INTSEC audit (intsecAudit) runs Claude Code through the relay. */}}
-{{- if .Values.intsecAudit.enabled }}
-{{- $atespaces = append $atespaces .Values.intsecAudit.namespace }}
-{{- end }}
-{{- /* Fable and the Arbiter (fable, arbiter) run Claude Code through the relay. */}}
-{{- if .Values.fable.enabled }}
-{{- $atespaces = append $atespaces (include "factory.fableNamespace" .) }}
-{{- end }}
-{{- if .Values.arbiter.enabled }}
-{{- $atespaces = append $atespaces (include "factory.arbiterNamespace" .) }}
+{{- range ($b.allowedAtespaces | default list) }}
+{{- $atespaces = append $atespaces . }}
 {{- end }}
 {{- /* Factory v2 atespaces (pilot-systrap and v2.review.atespace) run turns through the relay. */}}
 {{- if .Values.v2.enabled }}
@@ -60,13 +30,10 @@ gets no planner binding.
 {{- with .Values.v2.review.atespace }}
 {{- $atespaces = append $atespaces . }}
 {{- end }}
+{{- end }}
 {{- $atespaces = $atespaces | uniq }}
-{{- end }}
-{{- /* The connector's own ServiceAccount fetches connector tokens. */}}
+{{- /* Author-apply fetches GitHub tokens for guarded pushes and PR delivery. */}}
 {{- $connectorSubjects := $b.connectorSubjects }}
-{{- if .Values.connector.enabled }}
-{{- $connectorSubjects = append $connectorSubjects (include "factory.connectorSubject" .) | uniq }}
-{{- end }}
 {{- if .Values.v2.enabled }}
 {{- $connectorSubjects = append $connectorSubjects (printf "system:serviceaccount:%s:author-apply" $ns) | uniq }}
 {{- end }}
@@ -79,9 +46,9 @@ gets no planner binding.
   "namespace" $ns
   "listenAddr" (printf ":%d" (int $b.relayPort))
   "adminListenAddr" (printf ":%d" (int $b.adminPort))
-  "codex" (dict "traceModels" (list .Values.agents.codex.model .Values.agents.reviewer.model | uniq) "grant" $b.grant "secretPrefix" "factory-broker-grant-" "quotaConfigMap" (include "factory.brokerQuotaConfigMap" .))
+  "codex" (dict "traceModels" ($b.codexTraceModels | default list | uniq) "grant" $b.grant "secretPrefix" "factory-broker-grant-" "quotaConfigMap" (include "factory.brokerQuotaConfigMap" .))
   "actorJwt" (dict
-    "issuer" .Values.kagent.config.substrate.actorJwtIssuer
+    "issuer" .Values.substrate.actorJwtIssuer
     "audience" "factory-broker"
     "caFile" "/run/substrate-servicedns/trust-bundle.pem"
     "allowedAtespaces" $atespaces)
@@ -90,20 +57,12 @@ gets no planner binding.
   "tokenReview" (dict "audience" "factory-broker" "adminSubjects" $adminSubjects "connectorSubjects" $connectorSubjects)
   "bindings" $bindings
 }}
-{{- if .Values.connector.enabled }}
-{{- $_ := set $config "taskPinOwnerUrl" (printf "http://%s-task-pin.%s.svc.%s:8086" (include "factory.connectorName" .) $ns .Values.clusterDomain) }}
-{{- end }}
 {{- if $github }}
 {{- $_ := set $config "github" (dict
   "installationIdFile" "/etc/factory-github-app/installation-id"
   "privateKeyFile" "/etc/factory-github-app/private-key") }}
 {{- end }}
 {{- $reviewerSubjects := list }}
-{{- if .Values.reviewer.enabled }}
-{{- $_ := set $config "reviewTaskPinOwnerUrl" (printf "http://%s-task-pin.%s.svc.%s:8086" (include "factory.reviewerName" .) $ns .Values.clusterDomain) }}
-{{- $_ := set $config "reviewBindings" $reviewBindings }}
-{{- $reviewerSubjects = append $reviewerSubjects (include "factory.reviewerSubject" .) | uniq }}
-{{- end }}
 {{- if .Values.v2.enabled }}
 {{- $reviewerSubjects = append $reviewerSubjects (printf "system:serviceaccount:%s:review-apply" $ns) | uniq }}
 {{- end }}
@@ -286,7 +245,7 @@ subjects:
   - kind: ServiceAccount
     name: {{ $name }}
     namespace: {{ $ns }}
-{{- if or .Values.reviewer.enabled .Values.v2.enabled }}
+{{- if .Values.v2.enabled }}
   - kind: ServiceAccount
     name: factory-review-broker
     namespace: factory-review-broker
@@ -428,13 +387,6 @@ spec:
             {{- end }}
             - name: BROKER_CONFIG
               value: /etc/factory-broker/config.yaml
-            {{- if .Values.connector.enabled }}
-            - name: BROKER_USAGE_DATABASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: {{ required "broker.accounting.secretName is required" $b.accounting.secretName }}
-                  key: DATABASE_URL
-            {{- end }}
             {{- if ($b.v2Grants | default dict).enabled }}
             - name: FACTORY_V2_DB_URL
               valueFrom:

@@ -139,12 +139,10 @@ py_test(
     data = [
         ":image",
         "//:MODULE.bazel",
-        "//projects/factory/deploy:deploy_values",
         "@codex_harness_linux_amd64",
     ],
     env = {
         "BASE_LAYOUT": "$(rootpath @codex_harness_linux_amd64)",
-        "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "IMAGE_LAYOUT": "$(rootpath :image)",
         "MODULE_BAZEL": "$(rootpath //:MODULE.bazel)",
     },

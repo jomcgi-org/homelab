@@ -15,7 +15,6 @@ EDGE_HOSTNAMES = (
     "factory-plan.jomcgi.dev",
     "factory-grafana.jomcgi.dev",
     "factory-runbooks.jomcgi.dev",
-    "factory-agents.jomcgi.dev",
     "factory-kube.jomcgi.dev",
     "scotland-mcp.jomcgi.dev",
     "t3.jomcgi.dev",

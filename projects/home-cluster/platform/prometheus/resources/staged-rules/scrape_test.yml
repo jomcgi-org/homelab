@@ -20,13 +20,7 @@ tests:
         values: "1x15"
       - series: 'up{job="kubelet-cadvisor"}'
         values: "1x15"
-      - series: 'up{job="factory-connector"}'
-        values: "1x15"
       - series: 'up{job="factory-broker"}'
-        values: "1x15"
-      - series: 'up{job="factory-reviewer"}'
-        values: "1x15"
-      - series: 'up{job="kagent-controller"}'
         values: "1x15"
       - series: 'up{job="cnpg"}'
         values: "1x15"

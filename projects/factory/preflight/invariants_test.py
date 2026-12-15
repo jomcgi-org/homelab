@@ -39,7 +39,7 @@ def test_parser_matches_pyyaml_on_the_real_files():
 def test_fact_1_row_is_read():
     text = (ROOT / "projects/factory/INVARIANTS.yaml").read_text(encoding="utf-8")
     fact = {row.id: row for row in invariants.parse(text)}["FACT-1"]
-    assert fact.mechanism == ("projects/factory/chart/templates/_binding.tpl",)
+    assert fact.mechanism == ("projects/factory/chart/templates/v2-workers.yaml",)
     assert fact.state in invariants.STATES
 
 

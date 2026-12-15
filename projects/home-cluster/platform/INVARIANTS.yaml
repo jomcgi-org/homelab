@@ -29,9 +29,8 @@ invariants:
   state: designed
 - id: PLAT-5
   statement: Only ArgoCD creates a pod that runs as kagent-controller.
-  mechanism:
-  - projects/home-cluster/platform/substrate/resources/kagent-identity-guard.yaml
-  state: unproven
+  mechanism: []
+  state: retired
 - id: PLAT-6
   statement: An agent worker reaches only the Substrate egress gateway and DNS.
   mechanism:
@@ -127,7 +126,7 @@ invariants:
   test: //projects/home-cluster/platform/prometheus/resources:rules_test
   state: live
 - id: PLAT-19
-  statement: The CNPG retention alert fires after one hour above three days of backup age for kagent-pg or five days for factory-db and authentik-pg.
+  statement: The CNPG retention alert fires after one hour above three days of backup age for temporal-db or five days for factory-db and authentik-pg.
   mechanism:
   - projects/home-cluster/platform/prometheus/resources/rules/home-cluster/cnpg-backups.yml
   test: //projects/home-cluster/platform/prometheus/resources:rules_test
@@ -151,7 +150,7 @@ invariants:
   test: //projects/home-cluster/platform/onepassword:admission_test
   state: unproven
 - id: HOME-544-1
-  statement: Factory actor pods cannot submit OTLP directly to the trace gateway; only the factory services and the kagent controller can.
+  statement: Factory actor pods cannot submit OTLP directly to the trace gateway; only the factory services can.
   mechanism:
   - projects/home-cluster/platform/otel-collector/resources/network-policy.yaml
   test: //projects/home-cluster/platform/otel-collector:ingress_test

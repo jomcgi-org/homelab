@@ -11,13 +11,13 @@ invariants:
 - id: FACT-1
   statement: A sandbox holds placeholders, never a provider or GitHub credential.
   mechanism:
-  - projects/factory/chart/templates/_binding.tpl
+  - projects/factory/chart/templates/v2-workers.yaml
   test: //projects/factory/chart:binding_credentials_test
   state: live
 - id: FACT-2
   statement: A worker pod has no ServiceAccount token.
   mechanism:
-  - projects/factory/chart/templates/_binding.tpl
+  - projects/factory/chart/templates/v2-workers.yaml
   test: //projects/factory/chart:binding_credentials_test
   state: live
 - id: FACT-3
@@ -45,7 +45,7 @@ invariants:
   test: //projects/factory/broker/actorjwt:actorjwt_test
   state: live
 - id: FACT-6
-  statement: The broker's token and admin port admits only the edge gateway, the connector, the reviewer, the enabled leaderboard publisher and Prometheus.
+  statement: The broker's token and admin port admits only the edge gateway, the v2 apply workers and Prometheus.
   mechanism:
   - projects/factory/chart/templates/broker-network-policy.yaml
   test: //projects/factory/chart:broker_ingress_test
@@ -78,17 +78,12 @@ invariants:
   state: live
 - id: FACT-575
   statement: Fresh dispatch uses a session pinned to a revision verified against the receipt’s system prompt.
-  mechanism:
-  - projects/factory/connector/kagent/session.go
-  test: //projects/factory/connector/dispatch:dispatch_test
-  state: live
+  mechanism: []
+  state: retired
 - id: HOME-574-1
   statement: A reviewer waits for unrecorded turns in its prior review session to end before dispatching another review.
-  mechanism:
-  - projects/factory/reviewer/review/session.go
-  - projects/factory/reviewer/review/engine.go
-  test: //projects/factory/reviewer/review:review_test
-  state: live
+  mechanism: []
+  state: retired
 - id: FACT-406
   statement: Within a native issue priority and an author priority, the reviewer starts the longest eligible head wait across polls and forks. A shared-head hold resets that wait.
   mechanism:
@@ -98,10 +93,15 @@ invariants:
 - id: FACT-10
   statement: An error, a timeout or an unparseable answer gives no pass, no enqueue and no token.
   mechanism:
+  - projects/factory/v2/worker/review/activities.go
+  - projects/factory/v2/worker/review/verify.go
+  - projects/factory/v2/worker/intsec/apply.go
+  - projects/factory/v2/worker/intsec/verify.go
   - projects/factory/reviewer/review/engine.go
   - projects/factory/reviewer/review/verdict.go
   - projects/factory/connector/dispatch/delivery.go
-  state: unproven
+  test: //projects/factory/v2/worker/review:review_test
+  state: live
 - id: FACT-19
   statement: The connector delivers only factory App pull requests whose head repository matches the binding.
   mechanism:
@@ -117,9 +117,12 @@ invariants:
 - id: FACT-11
   statement: A pass and an approval count only for the head commit they name.
   mechanism:
+  - projects/factory/v2/worker/review/activities.go
+  - projects/factory/v2/worker/review/policy.go
   - projects/factory/reviewer/review/gate.go
   - projects/factory/connector/dispatch/delivery.go
-  state: unproven
+  test: //projects/factory/v2/worker/review:review_test
+  state: live
 - id: HOME-109-1
   statement: Raising the review round bound allows previously limited current-head feedback to start one round while delivery remains active.
   mechanism:
@@ -129,8 +132,11 @@ invariants:
   state: live
 - id: FACT-12
   statement: Each actor has its own relay concurrency and spend limit.
-  mechanism: []
-  state: designed
+  mechanism:
+  - projects/factory/broker/v2grants/store.go
+  - projects/factory/broker/relay/v2grants.go
+  test: //projects/factory/broker/v2grants:v2grants_test
+  state: live
 - id: FACT-713
   statement: Missing delivery timing intervals reduce measured coverage and contribute no duration to the mean.
   mechanism:
@@ -138,10 +144,10 @@ invariants:
   test: //projects/factory/connector/store:store_test
   state: live
 - id: FACT-13
-  statement: A reviewer harness image override affects only review Harness workloads.
+  statement: A reviewer image override affects only review workloads.
   mechanism:
-  - projects/factory/chart/templates/reviewer-repositories.yaml
-  test: //projects/factory/chart:reviewer_test
+  - projects/factory/chart/templates/v2-workers.yaml
+  test: //projects/factory/chart:v2_test
   state: live
 - id: HOME-237-1
   statement: Each new unverified goal verdict has a labelled explanation in the private review reply.
@@ -178,31 +184,20 @@ invariants:
   state: live
 - id: FACT-14
   statement: The connector preserves the adopted human-gate issue, searches for late copies for 24 hours after acknowledging Done, and posts each duplicate explanation at most once.
-  mechanism:
-  - projects/factory/connector/store/human_gate.go
-  - projects/factory/connector/dispatch/human_gate.go
-  test: //projects/factory/connector/dispatch:dispatch_test
-  state: live
+  mechanism: []
+  state: retired
 - id: FACT-17
   statement: A coder run created without provenance support never acquires a first-execution receipt on retry.
-  mechanism:
-  - projects/factory/connector/migrations/20261122000000_run_provenance_opt_in.sql
-  - projects/factory/connector/store/provenance.go
-  test: //projects/factory/connector/store:store_test
-  state: live
+  mechanism: []
+  state: retired
 - id: FACT-18
   statement: After a definitive refusal of the first goal send, the next poll prepares a fresh session.
-  mechanism:
-  - projects/factory/reviewer/review/goal.go
-  test: //projects/factory/reviewer/review:review_test
-  state: live
+  mechanism: []
+  state: retired
 - id: HOME-40-1
   statement: A planner session starts only for a run that admit_planner_run admitted, once, and a replayed or redelivered claim starts no second session.
-  mechanism:
-  - projects/factory/connector/dispatch/planner_runs.go
-  - projects/factory/connector/migrations/20261125100000_planner_runtime.sql
-  test: //projects/factory/connector/dispatch:dispatch_test
-  state: live
+  mechanism: []
+  state: retired
 - id: HOME-72-1
   statement: Inline reviewer findings use COMMENT reviews and reconcile only the reviewer's own finding threads.
   mechanism:
@@ -222,10 +217,12 @@ invariants:
   test: //projects/factory/broker/relay:relay_test
   state: live
 - id: HOME-121-1
-  statement: The reviewer service alone receives the reviewer's Semgrep API key. Review sandboxes cannot read it.
+  statement: The review-apply worker alone receives the reviewer's Semgrep API key. Review sandboxes cannot read it.
   mechanism:
-  - projects/factory/chart/templates/reviewer.yaml
-  test: //projects/factory/chart:reviewer_test
+  - projects/factory/chart/templates/v2-workers.yaml
+  - projects/factory/v2/worker/review/activities.go
+  - projects/factory/v2/worker/review/policy.go
+  test: //projects/factory/chart:v2_test
   state: live
 - id: HOME-405-1
   statement: Browser access to the Codex admin page requires a verified authentik Admins group claim.
@@ -248,10 +245,8 @@ invariants:
   state: live
 - id: FACT-20
   statement: After restart, the reviewer cancels a recently closed PR's persisted review root once a check completion succeeds.
-  mechanism:
-  - projects/factory/reviewer/review/engine.go
-  test: //projects/factory/reviewer/review:review_test
-  state: live
+  mechanism: []
+  state: retired
 - id: HOME-404-1
   statement: A coder start commit observed in checkout command output belongs to its delivery attempt and is compared with that attempt's expected base.
   mechanism:
@@ -267,16 +262,13 @@ invariants:
   state: live
 - id: HOME-430-1
   statement: The reaper associates actor evidence with an attempt by its atespace and session actor name.
-  mechanism:
-  - projects/factory/connector/internal/reaper/reaper.go
-  test: //projects/factory/connector/internal/reaper:reaper_test
-  state: live
+  mechanism: []
+  state: retired
 - id: HOME-489-1
   statement: The coder prompt and issue brief instruct coders to use scoped Conventional Commit subjects for every commit.
   mechanism:
-  - projects/factory/chart/values.yaml
   - projects/factory/connector/dispatch/issue_brief.go
-  test: //projects/factory/chart:chart_test
+  test: //projects/factory/connector/dispatch:dispatch_test
   state: live
 - id: HOME-175-1
   statement: A finding decision binds to the prompt comment's body hash and updated_at until a review reports the finding fixed.
@@ -290,18 +282,6 @@ invariants:
   mechanism:
   - projects/factory/reviewer/eval/score.py
   test: //projects/factory/reviewer/eval:score_test
-  state: live
-- id: HOME-585-1
-  statement: The Discord renderer denies all egress and admits only the bridge on TCP 8080.
-  mechanism:
-  - projects/factory/chart/templates/discord-render.yaml
-  test: //projects/factory/chart:chart_test
-  state: live
-- id: HOME-585-2
-  statement: The renderer rejects external data, Mermaid links and specs larger than 65536 bytes before launching a converter.
-  mechanism:
-  - projects/factory/discord/render/src/main.rs
-  test: //projects/factory/discord/render:input_test
   state: live
 - id: HOME-756-1
   statement: The reviewer defers a factory PR's medium findings at the review cap only when the cap marker is in a PR body the factory App wrote last.
@@ -326,10 +306,8 @@ invariants:
   state: unproven
 - id: HOME-296-1
   statement: With agent path enforcement enabled, the Discord bridge may only POST to Bosun's A2A path and the SessionService DeleteSession method on the kagent controller.
-  mechanism:
-  - projects/factory/chart/templates/discord.yaml
-  test: //projects/factory/chart:chart_test
-  state: live
+  mechanism: []
+  state: retired
 - id: FACT-21
   statement: Coding agents can only recall shared lessons. The connector retains a lesson for its matching merged head.
   mechanism:
@@ -357,17 +335,12 @@ invariants:
   state: live
 - id: HOME-132-1
   statement: A router placement refusal acknowledged by kagent preserves the coder attempt and its retry budget.
-  mechanism:
-  - projects/factory/connector/dispatch/engine.go
-  - projects/factory/connector/store/store.go
-  test: //projects/factory/connector/dispatch:dispatch_test
-  state: live
+  mechanism: []
+  state: retired
 - id: HOME-423-1
   statement: A failed prior review state read defers review until a later poll and preserves the saved check state.
-  mechanism:
-  - projects/factory/reviewer/review/engine.go
-  test: //projects/factory/reviewer/review:review_test
-  state: live
+  mechanism: []
+  state: retired
 - id: HOME-571-1
   statement: A continuously runnable factory queue with no successful dispatch for 30 minutes raises one connector stall alert.
   mechanism:
@@ -386,19 +359,8 @@ invariants:
   mechanism:
   - projects/factory/chart/templates/broker.yaml
   - projects/factory/chart/templates/review-broker.yaml
-  test: //projects/factory/chart:reviewer_test
-  state: live
-- id: FACT-228
-  statement: Agent notifications require the named connector credential, a configured target and fixed fields. Discord posts suppress all mentions.
-  mechanism:
-  - projects/factory/discord/notification.go
-  test: //projects/factory/discord:discord_test
-  state: live
-- id: HOME-228-1
-  statement: The bridge posts a notification key at most once per channel and UTC day, across connector and bridge restarts.
-  mechanism:
-  - projects/factory/discord/notification.go
-  test: //projects/factory/discord:discord_test
+  - projects/factory/v2/worker/review/activities.go
+  test: //projects/factory/chart:broker_ingress_test
   state: live
 - id: HOME-952-1
   statement: Contents write reaches a reviewer App token only through commentContentsWrite, which widens the broker-held comment token alone.
@@ -408,21 +370,12 @@ invariants:
   state: live
 - id: HOME-1392-1
   statement: A coder send reaches kagent no later than kagent.CoderSendTimeout after the attempt's sent_at, which is the clock at the MarkIssued commit; a later call sends nothing.
-  mechanism:
-  - projects/factory/connector/dispatch/engine.go
-  test: //projects/factory/connector/dispatch:dispatch_test
-  state: live
-# HOME-1457-2: reaper_test holds the Go replay (TestReaperLeaseModelReplay).
-# The TLA+ proof is
-# //projects/factory/connector/internal/reaper/specs:reaper_lease_test, and
-# :reaper_lease_bug_bare_close_unacquirable_test is its negative control.
+  mechanism: []
+  state: retired
 - id: HOME-1457-2
   statement: When a reaper releases its lease, or fails to take it, its PostgreSQL session keeps no advisory lock; the session unlocks or the pool closes it.
-  mechanism:
-  - projects/factory/connector/internal/reaper/lease.go
-  - projects/factory/connector/internal/reaper/specs
-  test: //projects/factory/connector/internal/reaper:reaper_test
-  state: live
+  mechanism: []
+  state: retired
 # HOME-1513-1: queue_replay_test holds the Go replay (TestMergeQueueModelReplay).
 # The TLA+ proof is
 # //projects/factory/connector/specs/merge_queue:merge_queue_test, and
@@ -587,3 +540,7 @@ invariants:
   - projects/factory/reviewer/specs
   test: //projects/factory/reviewer/review:review_test
   state: live
+- id: KAGENT-PG-1
+  statement: kagent-pg disables superuser access and provisions application roles through CNPG.
+  mechanism: []
+  state: retired

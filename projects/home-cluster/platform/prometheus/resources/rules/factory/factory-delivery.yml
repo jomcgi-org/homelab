@@ -31,17 +31,3 @@ groups:
           graph: '(sum(increase(factory_connector_merge_queue_removals_total{job="factory-connector",action=~"capped|round_limit"}[1h])) or vector(0)) + (sum(increase(factory_connector_merge_queue_parks_total{job="factory-connector"}[1h])) or vector(0))'
           threshold: "0"
           runbook: "https://factory-runbooks.jomcgi.dev/FactoryMergeQueueNeedsPerson"
-
-      # FactoryConnectorStalled needs runnable runs and no accepted send. On
-      # 2026-12-03 three dispatched runs had refused sends every 5 min for 5
-      # to 6 h while other sends were accepted.
-      - alert: FactoryKagentSendRefused
-        expr: time() - min(factory_connector_oldest_refused_send_timestamp_seconds{job="factory-connector"} > 0) > 3600
-        labels:
-          severity: warning
-        annotations:
-          summary: "kagent has refused every send of a factory run for {{ $value | humanizeDuration }} (threshold 1h)"
-          action: "Find 'kagent did not accept the send' in the connector log, then check the run's kagent session and its worker."
-          graph: 'time() - min(factory_connector_oldest_refused_send_timestamp_seconds{job="factory-connector"} > 0)'
-          threshold: "3600"
-          runbook: "https://factory-runbooks.jomcgi.dev/FactoryKagentSendRefused"

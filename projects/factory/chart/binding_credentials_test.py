@@ -1,4 +1,4 @@
-"""Credential boundaries in the shared repository binding."""
+"""Credential boundaries in Factory v2 workers and factory-run (FACT-1, FACT-2)."""
 
 import os
 from pathlib import Path
@@ -8,8 +8,8 @@ import pytest
 from projects.factory.chart.render_helper import render
 
 
-@pytest.fixture(params=["repositories", "reviewer-repositories", "planner"])
-def binding(request):
+@pytest.fixture(scope="module")
+def rendered():
     chart = Path(__file__).resolve().parent
     return render(
         [
@@ -18,119 +18,11 @@ def binding(request):
             "factory",
             str(chart),
             "-n",
-            "kagent",
-            "-f",
-            os.environ.get("DEPLOY_VALUES", chart.parent / "deploy/values.yaml"),
-            "--set",
-            "clusterDomain=example.test",
-            "--set",
-            "reviewer.enabled=true",
-            "--show-only",
-            f"templates/{request.param}.yaml",
-        ]
-    )
-
-
-def resources(binding, kind):
-    result = [doc for doc in binding if doc["kind"] == kind]
-    assert result
-    return result
-
-
-# invariant: FACT-1
-def check_harness(spec):
-    entries = spec["env"]
-    assert all(set(entry) == {"name", "value"} for entry in entries)
-    env = {entry["name"]: entry["value"] for entry in entries}
-    assert len(env) == len(entries)
-    assert set(env) <= {
-        "CLAUDE_CODE_EFFORT_LEVEL",
-        "GIT_TERMINAL_PROMPT",
-        "GIT_CONFIG_COUNT",
-        "GIT_CONFIG_KEY_0",
-        "GIT_CONFIG_VALUE_0",
-        "GIT_CONFIG_KEY_1",
-        "GIT_CONFIG_VALUE_1",
-        "GIT_CONFIG_KEY_2",
-        "GIT_CONFIG_VALUE_2",
-        "FACTORY_CODE_MODE",
-        "FACTORY_EXPLORER_URL",
-    }
-    assert env["GIT_CONFIG_VALUE_0"] == "Authorization: Basic factory-placeholder"
-    assert env["GIT_CONFIG_KEY_1"] == "credential.helper"
-    assert env["GIT_CONFIG_VALUE_1"] == ""
-    assert "envFrom" not in spec
-
-
-def test_sandbox_credentials(binding):
-    for harness in resources(binding, "Harness"):
-        check_harness(harness["spec"])
-    for config in resources(binding, "ModelConfig"):
-        spec = config["spec"]
-        provider = {"OpenAI": "openAI", "Anthropic": "anthropic"}[spec["provider"]]
-        assert set(spec) == {"provider", "model", provider, "actorJwt"}
-        assert set(spec[provider]) <= {"baseUrl", "apiFormat"}
-        assert spec[provider]["baseUrl"].startswith(
-            "http://factory-broker.factory.svc.example.test/"
-        )
-        assert spec["actorJwt"] == {"audiences": ["factory-broker"]}
-
-
-def test_rejects_secret_in_harness(binding):
-    spec = resources(binding, "Harness")[0]["spec"]
-    spec["env"].append(
-        {
-            "name": "GITHUB_TOKEN",
-            "valueFrom": {"secretKeyRef": {"name": "github-git", "key": "basic"}},
-        }
-    )
-    with pytest.raises(AssertionError):
-        check_harness(spec)
-
-
-# invariant: FACT-2
-def check_worker_accounts(binding):
-    accounts = {
-        (d["metadata"]["namespace"], d["metadata"]["name"]): d
-        for d in resources(binding, "ServiceAccount")
-    }
-    for pool in resources(binding, "WorkerPool"):
-        template = pool["spec"]["template"]
-        account = accounts[
-            pool["metadata"]["namespace"], template["serviceAccountName"]
-        ]
-        assert account.get("automountServiceAccountToken") is False
-        assert template.get("automountServiceAccountToken", False) is False
-        assert not template.get("volumes")
-
-
-def test_worker_accounts(binding):
-    check_worker_accounts(binding)
-
-
-def test_rejects_default_token_mount(binding):
-    for account in resources(binding, "ServiceAccount"):
-        account.pop("automountServiceAccountToken", None)
-    with pytest.raises(AssertionError):
-        check_worker_accounts(binding)
-
-
-def test_factory_run_uses_actor_jwt_p384_cert_and_no_secret_env():
-    chart = Path(__file__).resolve().parent
-    docs = render(
-        [
-            os.environ.get("HELM_BIN", "helm"),
-            "template",
             "factory",
-            str(chart),
-            "-n",
-            "kagent",
             "-f",
             os.environ.get("DEPLOY_VALUES", chart.parent / "deploy/values.yaml"),
             "--set",
             "clusterDomain=example.test",
-            "--set",
-            "reviewer.enabled=true",
             "--set",
             "factoryRun.enabled=true",
             "--set",
@@ -141,9 +33,62 @@ def test_factory_run_uses_actor_jwt_p384_cert_and_no_secret_env():
             "factoryRun.callers.planner=true",
         ]
     )
+
+
+# invariant: FACT-1
+def test_v2_runners_never_mount_provider_or_github_secrets(rendered):
+    runners = [
+        d
+        for d in rendered
+        if d["kind"] == "Deployment"
+        and d["metadata"]
+        .get("labels", {})
+        .get("factory.jomcgi.dev/v2-role", "")
+        .endswith("-runner")
+    ]
+    assert {d["metadata"]["name"] for d in runners} == {
+        "author-runner",
+        "reviewer-runner",
+        "intsec-runner",
+    }
+    for dep in runners:
+        spec = dep["spec"]["template"]["spec"]
+        assert spec["automountServiceAccountToken"] is False
+        for c in spec["containers"]:
+            assert "envFrom" not in c
+            assert all(
+                "secretKeyRef" not in e.get("valueFrom", {}) for e in c.get("env", [])
+            )
+        assert not [v for v in spec.get("volumes", []) if "secret" in v]
+
+
+# invariant: FACT-2
+def test_v2_workers_disable_default_service_account_token_automount(rendered):
+    accounts = {
+        (d["metadata"]["namespace"], d["metadata"]["name"]): d
+        for d in rendered
+        if d["kind"] == "ServiceAccount"
+    }
+    workers = [
+        d
+        for d in rendered
+        if d["kind"] == "Deployment"
+        and d["metadata"].get("labels", {}).get("app.kubernetes.io/name")
+        == "factory-v2-worker"
+    ]
+    assert len(workers) == 6
+    for dep in workers:
+        ns = dep["metadata"]["namespace"]
+        pod = dep["spec"]["template"]["spec"]
+        sa = accounts[(ns, pod["serviceAccountName"])]
+        assert sa.get("automountServiceAccountToken") is False
+        assert pod.get("automountServiceAccountToken") is False
+
+
+def test_factory_run_uses_actor_jwt_p384_cert_and_no_secret_env(rendered):
     (dep,) = [
         d
-        for d in docs
+        for d in rendered
         if d["kind"] == "Deployment" and d["metadata"]["name"] == "factory-run"
     ]
     spec = dep["spec"]["template"]["spec"]
@@ -156,12 +101,5 @@ def test_factory_run_uses_actor_jwt_p384_cert_and_no_secret_env():
         vols["router-cert"]["projected"]["sources"][0]["podCertificate"]["keyType"]
         == "ECDSAP384"
     )
-    remotes = [
-        d
-        for d in docs
-        if d["kind"] == "RemoteMCPServer" and d["metadata"]["name"] == "factory-run"
-    ]
-    assert len(remotes) == 11
-    for remote in remotes:
-        assert remote["spec"]["actorJwt"] == {"audiences": ["factory-run"]}
-        assert "headersFrom" not in remote["spec"]
+    # Zero kagent CRs remain anywhere in the rendered chart.
+    assert not [d for d in rendered if "kagent.dev" in d.get("apiVersion", "")]

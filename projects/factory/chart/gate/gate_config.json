@@ -23,21 +23,6 @@
         }
       }
     },
-    "factory-connector": {
-      "FACTORY_CONNECTOR_CONFIG": {
-        "mount": {
-          "subPath": null,
-          "subPathExpr": null
-        },
-        "value": "/etc/factory-connector/config.yaml",
-        "volume": {
-          "configMap": {
-            "name": "factory-connector"
-          },
-          "name": "config"
-        }
-      }
-    },
     "factory-review-broker": {
       "BROKER_CONFIG": {
         "mount": {
@@ -71,38 +56,8 @@
   },
   "configKeys": {
     "factory-broker": ["config.yaml"],
-    "factory-connector": [
-      "config.yaml",
-      "planner.acceptance.txt",
-      "triage.acceptance.txt"
-    ],
     "factory-review-broker": ["config.yaml"],
     "review-apply-config": ["config.yaml"]
-  },
-  "connector": {
-    "bindings": [
-      {
-        "baseBranch": "main",
-        "deferAtReviewCap": true,
-        "itsaplanProject": "HOME",
-        "liveObserveReads": true,
-        "name": "homelab",
-        "owner": "jomcgi-org",
-        "repo": "homelab",
-        "requiredChecks": [
-          {
-            "name": "pr-checks",
-            "statusCreator": "buildbuddy-io[bot]"
-          }
-        ],
-        "reviewerCheck": {
-          "appId": 5758326,
-          "name": "factory review"
-        },
-        "stoppedPRGrace": "72h",
-        "trustedReviewers": ["jomcgi"]
-      }
-    ]
   },
   "reviewApply": {
     "artifactsTokenFile": "/var/run/artifacts/token",

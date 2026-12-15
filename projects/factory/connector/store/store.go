@@ -1503,7 +1503,6 @@ func (s *Store) MarkReverted(ctx context.Context, q Querier, id int64, at time.T
 }
 
 // MarkPlacementWait discounts a proven refusal while retaining the send for audit.
-// invariant: HOME-132-1
 func (s *Store) MarkPlacementWait(ctx context.Context, a *Attempt) error {
 	_, err := s.DB.ExecContext(ctx, `
 		UPDATE delivery_attempt SET state = 'sending', execution_possible = false,

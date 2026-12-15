@@ -27,7 +27,7 @@ the file, so a long run keeps a valid token.
 */}}
 {{- if include "factory.dependabotToken" . }}
 {{- $ns := .Values.itsaplan.namespace }}
-{{- $d := .Values.semgrepSync.dependabot }}
+{{- $d := .Values.v2.intsec.dependabot }}
 {{- $key := "factory-dependabot-sync" }}
 {{- $tokens := list (dict "name" "factory-dependabot-sync" "permission" "read") }}
 {{- if include "factory.dependabotTriageToken" . }}

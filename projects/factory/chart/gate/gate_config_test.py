@@ -38,15 +38,6 @@ _REVIEW_APPLY_ROUTINE = {
     "reviewerPool",
     "reviewerTemplate",
 }
-_CONNECTOR_ROUTINE = {
-    "agents",
-    "arms",
-    "kagentAgent",
-    "kagentNamespace",
-    "maxRebaseRounds",
-    "maxReviewRounds",
-    "runtime",
-}
 
 
 _CONFIG_ENV: dict[str, dict] = {}
@@ -55,7 +46,16 @@ _CONFIG_KEYS: dict[str, list[str]] = {}
 
 def _configs() -> dict[str, dict]:
     result = subprocess.run(
-        [_HELM, "template", "factory", str(_CHART), "-n", "kagent", "-f", str(_DEPLOY)],
+        [
+            _HELM,
+            "template",
+            "factory",
+            str(_CHART),
+            "-n",
+            "factory",
+            "-f",
+            str(_DEPLOY),
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -106,23 +106,16 @@ def _configs() -> dict[str, dict]:
     return configs
 
 
-def _bindings(bindings: list[dict], routine: set[str]) -> list[dict]:
-    return [{k: v for k, v in sorted(b.items()) if k not in routine} for b in bindings]
-
-
 def gate_config() -> dict:
     c = _configs()
     review_apply = c["review-apply-config"]
-    connector = c["factory-connector"]
     env_services = (
         "review-apply",
-        "factory-connector",
         "factory-broker",
         "factory-review-broker",
     )
     key_services = (
         "review-apply-config",
-        "factory-connector",
         "factory-broker",
         "factory-review-broker",
     )
@@ -134,7 +127,6 @@ def gate_config() -> dict:
             for k, v in sorted(review_apply.items())
             if k not in _REVIEW_APPLY_ROUTINE
         },
-        "connector": {"bindings": _bindings(connector["bindings"], _CONNECTOR_ROUTINE)},
         "broker": {"github": c["factory-broker"].get("github")},
         "reviewBroker": {
             "githubReview": c["factory-review-broker"].get("githubReview")

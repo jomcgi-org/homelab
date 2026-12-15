@@ -1,7 +1,6 @@
 // invariant: HOME-175-1
 // invariant: FACT-9
 // invariant: FACT-10
-// invariant: FACT-20
 // Package review is the factory reviewer's loop. It polls each binding's
 // open PRs into the base branch, keeps a `factory review` check run on every
 // head, sends each new head to the binding's kagent reviewer agent,
@@ -462,7 +461,6 @@ type running struct {
 // page reads shifts the next one off both pages.
 const closedAfter = 2
 
-// invariant: HOME-423-1
 var (
 	errPriorStateUnread = errors.New("could not read prior review state")
 	errSuperseded       = errors.New("a newer head of the PR superseded this one")
@@ -2474,7 +2472,6 @@ func (e *Engine) review(ctx context.Context, b *Binding, pr github.PullRequest, 
 				case err == nil:
 					msg, sends = m, 0
 				case errors.Is(err, errUnsettledTurn):
-					// invariant: HOME-574-1
 					st, _ := LoadState(run.Text)
 					st.Cleanup = in.prior.Session
 					run.Text = encodeState(st)
