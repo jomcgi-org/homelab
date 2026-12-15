@@ -38,6 +38,12 @@ def check_gateway(policy, expressions):
         "../gvisor-fork/coder-v2-pool.yaml",
         "../gvisor-fork/reviewer-v2-pool.yaml",
         "../gvisor-fork/pilot-systrap-pool.yaml",
+        "../gvisor-fork/planner-v2-pool.yaml",
+        "../gvisor-fork/intsec-v2-pool.yaml",
+        "../gvisor-fork/fable-v2-pool.yaml",
+        "../gvisor-fork/arbiter-v2-pool.yaml",
+        "../gvisor-fork/memory-audit-v2-pool.yaml",
+        "../gvisor-fork/storyboard-agent-v2-pool.yaml",
     ],
 )
 def test_pool_egress(path):

@@ -220,3 +220,112 @@ func TestReviewApplyHumanGateDefaults(t *testing.T) {
 		}
 	})
 }
+
+func TestAuthorApplyAndScheduleConfigFields(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "author-apply.yaml")
+	content := `
+role: author-apply
+temporalAddress: temporal-server.factory.svc:7233
+artifactsUrl: http://factory-artifacts.factory.svc:8080
+artifactsTokenFile: /var/run/artifacts/token
+brokerUrl: http://factory-broker.factory.svc:8081
+brokerTokenFile: /var/run/broker/token
+githubApiBaseUrl: https://api.github.com
+pushGuardUrl: https://factory-push-guard.factory-r-homelab.svc/jomcgi-org/homelab.git
+pushGuardTlsCert: /run/podidentity.podcert.ate.dev/credential-bundle.pem
+pushGuardTlsCa: /run/servicedns.podcert.ate.dev/trust-bundle.pem
+itsaplanUrl: http://factory-itsaplan-api.factory.svc:3000
+itsaplanKeyFile: /var/run/secrets/itsaplan/apiKey
+authorBaseRepoDir: /var/lib/factory-author/base.git
+reconcileSchedules: true
+schedulesPaused: true
+orphanAtespaces:
+  - factory-r-homelab
+  - pilot-systrap
+`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := roles.LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if err := cfg.NormalizeAndValidate(); err != nil {
+		t.Fatalf("NormalizeAndValidate: %v", err)
+	}
+	if cfg.PushGuardTLSKey != cfg.PushGuardTLSCert {
+		t.Fatalf("PushGuardTLSKey = %q, want defaulted to %q", cfg.PushGuardTLSKey, cfg.PushGuardTLSCert)
+	}
+	if cfg.ItsaplanURL != "http://factory-itsaplan-api.factory.svc:3000" || cfg.ItsaplanKeyFile != "/var/run/secrets/itsaplan/apiKey" {
+		t.Fatalf("itsaplan fields not parsed: %+v", cfg)
+	}
+	if !cfg.ReconcileSchedules || !cfg.SchedulesPaused || len(cfg.OrphanAtespaces) != 2 {
+		t.Fatalf("schedule fields not parsed: %+v", cfg)
+	}
+
+	// Reject direct github.com pushGuardUrl.
+	bad := cfg
+	bad.PushGuardURL = "https://github.com/jomcgi-org/homelab.git"
+	if err := bad.NormalizeAndValidate(); err == nil {
+		t.Fatal("expected error for github.com pushGuardUrl")
+	}
+
+	// Reject non-intsec role targeting factory-intsec namespace.
+	cross := cfg
+	cross.Namespace = roles.NamespaceFactoryIntsec
+	if err := cross.NormalizeAndValidate(); err == nil {
+		t.Fatal("expected error for author-apply targeting factory-intsec")
+	}
+}
+
+func TestIntsecConfigIsolationValidation(t *testing.T) {
+	cfg := roles.Config{
+		Role:                   roles.RoleIntsecApply,
+		TemporalAddress:        "temporal-server.factory.svc:7233",
+		ArtifactsURL:           "http://factory-artifacts-intsec.factory.svc:8080",
+		ItsaplanURL:            "http://factory-itsaplan-api.factory.svc:3000",
+		IntsecItsaplanKeyFile:  "/var/run/secrets/itsaplan/apiKey",
+		HomeFixItsaplanKeyFile: "/var/run/secrets/itsaplan-fix/apiKey",
+	}
+	if err := cfg.NormalizeAndValidate(); err != nil {
+		t.Fatalf("NormalizeAndValidate valid intsec-apply: %v", err)
+	}
+	if cfg.Namespace != roles.NamespaceFactoryIntsec || cfg.IntsecBundleBucket != "factory-intsec-bundles" {
+		t.Fatalf("unexpected intsec defaults: %+v", cfg)
+	}
+	if cfg.IntsecProject != "INTSEC" || cfg.HomeFixProject != "HOME" {
+		t.Fatalf("unexpected intsec projects: %+v", cfg)
+	}
+	if cfg.IntsecAgentKey != "homelab-intsec" || cfg.HomeFixAgentKey != "homelab-intsec-fix" {
+		t.Fatalf("unexpected intsec agent keys: %+v", cfg)
+	}
+
+	// Cross-namespace intsec worker rejected.
+	badNS := cfg
+	badNS.Namespace = roles.NamespaceFactory
+	if err := badNS.NormalizeAndValidate(); err == nil {
+		t.Fatal("expected error when intsec-apply targets factory namespace")
+	}
+
+	// Standard artifacts endpoint rejected on intsec worker.
+	badArt := cfg
+	badArt.ArtifactsURL = "http://factory-artifacts.factory.svc:8080"
+	if err := badArt.NormalizeAndValidate(); err == nil {
+		t.Fatal("expected error when intsec-apply targets standard factory-artifacts")
+	}
+
+	// Broker endpoint rejected on intsec worker.
+	badBroker := cfg
+	badBroker.BrokerURL = "http://factory-broker.factory.svc:8081"
+	if err := badBroker.NormalizeAndValidate(); err == nil {
+		t.Fatal("expected error when intsec-apply sets brokerUrl")
+	}
+
+	// Identical INTSEC and HOME agent keys rejected.
+	sameKey := cfg
+	sameKey.HomeFixAgentKey = sameKey.IntsecAgentKey
+	if err := sameKey.NormalizeAndValidate(); err == nil {
+		t.Fatal("expected error when intsecAgentKey == homeFixAgentKey")
+	}
+}

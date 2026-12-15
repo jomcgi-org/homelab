@@ -823,6 +823,67 @@ def test_pilot_systrap_pool_scales_to_zero_on_workers_wanted() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("pool_name", "max_replicas"),
+    [
+        ("planner-v2", 2),
+        ("intsec-v2", 2),
+        ("fable-v2", 1),
+        ("arbiter-v2", 1),
+        ("memory-audit-v2", 1),
+        ("storyboard-agent-v2", 1),
+    ],
+)
+def test_v2_scheduled_systrap_pools_scale_to_zero_on_workers_wanted(
+    pool_name: str, max_replicas: int
+) -> None:
+    docs = _docs()
+    ns = f"substrate-{pool_name}"
+    namespace = _one(docs, "Namespace", ns)
+    assert namespace["metadata"]["labels"] == {
+        "factory.jomcgi.dev/substrate-workers": "true",
+        "pod-security.kubernetes.io/enforce": "privileged",
+    }
+    pool = _one(docs, "WorkerPool", pool_name, ns)
+    assert pool["metadata"]["labels"] == {"workload": pool_name}
+    assert pool["spec"]["replicas"] == 1
+    assert pool["spec"]["workerImage"].startswith(
+        "ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1@sha256:"
+    )
+    assert pool["spec"]["sandboxClasses"] == [
+        {"name": "gvisor", "configRef": {"name": "gvisor-default"}}
+    ]
+    assert pool["spec"]["template"]["serviceAccountName"] == "systrap-worker"
+    account = _one(docs, "ServiceAccount", "systrap-worker", ns)
+    assert account["automountServiceAccountToken"] is False
+    hpa = _one(docs, "HorizontalPodAutoscaler", pool_name, ns)
+    spec = hpa["spec"]
+    assert spec["scaleTargetRef"] == {
+        "apiVersion": "ate.dev/v1",
+        "kind": "WorkerPool",
+        "name": pool_name,
+    }
+    assert spec["minReplicas"] == 0
+    assert spec["maxReplicas"] == max_replicas
+    assert spec["behavior"]["scaleDown"]["stabilizationWindowSeconds"] == 600
+    (metric,) = spec["metrics"]
+    assert metric == {
+        "type": "External",
+        "external": {
+            "metric": {
+                "name": "factory_worker_pool_workers_wanted",
+                "selector": {
+                    "matchLabels": {
+                        "pool_namespace": ns,
+                        "pool": pool_name,
+                    }
+                },
+            },
+            "target": {"type": "AverageValue", "averageValue": "1"},
+        },
+    }
+
+
 def test_conformance_job_grants_nothing_new() -> None:
     kinds = {d["kind"] for d in _docs()}
     assert not kinds & {"Role", "ClusterRole", "RoleBinding", "ClusterRoleBinding"}

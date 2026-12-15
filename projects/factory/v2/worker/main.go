@@ -29,52 +29,66 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/run/ateapi"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/census"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/intsec"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/payloadguard"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/schedules"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/versioning"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
 )
 
 func main() {
 	var (
-		configPath             = flag.String("config", envOr("FACTORY_V2_CONFIG", ""), "Path to worker YAML config file")
-		roleFlag               = flag.String("role", envOr("FACTORY_V2_ROLE", ""), "Worker role (author-runner|reviewer-runner|intsec-runner|author-apply|review-apply|intsec-apply)")
-		namespaceFlag          = flag.String("namespace", envOr("FACTORY_V2_TEMPORAL_NAMESPACE", ""), "Temporal namespace override")
-		taskQueueFlag          = flag.String("task-queue", envOr("FACTORY_V2_TASK_QUEUE", ""), "Temporal task queue override")
-		buildIDFlag            = flag.String("build-id", envOr("FACTORY_V2_BUILD_ID", ""), "Temporal Worker Versioning BuildID")
-		useBuildIDFlag         = flag.Bool("use-build-id-versioning", envBool("FACTORY_V2_USE_BUILD_ID_VERSIONING"), "Enable BuildID worker versioning")
-		temporalAddrFlag       = flag.String("temporal-address", envOr("FACTORY_V2_TEMPORAL_ADDRESS", ""), "Temporal frontend host:port")
-		temporalServerNameFlag = flag.String("temporal-server-name", envOr("FACTORY_V2_TEMPORAL_SERVER_NAME", ""), "Temporal TLS server name")
-		temporalCertFlag       = flag.String("temporal-tls-cert", envOr("FACTORY_V2_TEMPORAL_TLS_CERT", ""), "Temporal mTLS client certificate PEM")
-		temporalKeyFlag        = flag.String("temporal-tls-key", envOr("FACTORY_V2_TEMPORAL_TLS_KEY", ""), "Temporal mTLS client key PEM (defaults to cert path for bundle)")
-		temporalCAFlag         = flag.String("temporal-tls-ca", envOr("FACTORY_V2_TEMPORAL_TLS_CA", ""), "Temporal TLS CA bundle PEM")
-		artifactsURLFlag       = flag.String("artifacts-url", envOr("FACTORY_V2_ARTIFACTS_URL", ""), "factory-artifacts HTTP(S) base URL")
-		artifactsTokenFlag     = flag.String("artifacts-token-file", envOr("FACTORY_V2_ARTIFACTS_TOKEN_FILE", ""), "Projected SA JWT path for factory-artifacts")
-		artifactsActorHostFlag = flag.String("artifacts-actor-host", envOr("FACTORY_V2_ARTIFACTS_ACTOR_HOST", ""), "Actor-facing FQDN for factory-artifacts egress policy")
-		artifactsAudienceFlag  = flag.String("artifacts-audience", envOr("FACTORY_V2_ARTIFACTS_AUDIENCE", ""), "Actor JWT audience for factory-artifacts egress policy")
-		brokerActorHostFlag    = flag.String("broker-actor-host", envOr("FACTORY_V2_BROKER_ACTOR_HOST", ""), "Actor-facing FQDN for factory-broker egress policy")
-		ateEndpointFlag        = flag.String("ate-endpoint", envOr("FACTORY_V2_ATE_ENDPOINT", ""), "Agent Substrate ate-api-server gRPC endpoint")
-		ateServerNameFlag      = flag.String("ate-server-name", envOr("FACTORY_V2_ATE_SERVER_NAME", ""), "Agent Substrate TLS server name")
-		ateCAFlag              = flag.String("ate-ca-file", envOr("FACTORY_V2_ATE_CA_FILE", ""), "Agent Substrate ClusterTrustBundle PEM path")
-		ateTokenFlag           = flag.String("ate-token-file", envOr("FACTORY_V2_ATE_TOKEN_FILE", ""), "Projected SA JWT path for ate-api-server")
-		metricsAddrFlag        = flag.String("metrics-addr", envOr("FACTORY_V2_METRICS_ADDR", ""), "HTTP listen address for /metrics, /healthz, /readyz")
-		reviewBrokerURLFlag    = flag.String("review-broker-url", envOr("FACTORY_V2_REVIEW_BROKER_URL", ""), "factory-review-broker base URL")
-		reviewBrokerTokenFlag  = flag.String("review-broker-token-file", envOr("FACTORY_V2_REVIEW_BROKER_TOKEN_FILE", ""), "Projected SA JWT path for factory-review-broker")
-		brokerURLFlag          = flag.String("broker-url", envOr("FACTORY_V2_BROKER_URL", ""), "factory-broker base URL")
-		brokerTokenFlag        = flag.String("broker-token-file", envOr("FACTORY_V2_BROKER_TOKEN_FILE", ""), "Projected SA JWT path for factory-broker")
-		githubAPIBaseURLFlag   = flag.String("github-api-base-url", envOr("FACTORY_V2_GITHUB_API_BASE_URL", ""), "GitHub REST API base URL")
-		modelVerifierURLFlag   = flag.String("model-verifier-url", envOr("FACTORY_V2_MODEL_VERIFIER_URL", ""), "Loopback model-verifier sidecar URL")
-		reviewShadowModeFlag   = flag.Bool("review-shadow-mode", envBool("FACTORY_V2_REVIEW_SHADOW_MODE"), "Run review-apply in strict zero-write shadow mode")
-		reviewCheckNameFlag    = flag.String("review-check-name", envOr("FACTORY_V2_REVIEW_CHECK_NAME", ""), "GitHub check run name for factory review")
-		reviewerTemplateFlag   = flag.String("reviewer-template", envOr("FACTORY_V2_REVIEWER_TEMPLATE", ""), "Default Substrate actor template for reviewer turns")
-		reviewerAtespaceFlag   = flag.String("reviewer-atespace", envOr("FACTORY_V2_REVIEWER_ATESPACE", ""), "Default Substrate atespace for reviewer turns")
-		reviewerPoolFlag       = flag.String("reviewer-pool", envOr("FACTORY_V2_REVIEWER_POOL", ""), "Default shared admission pool key for reviewer turns")
-		reviewerModelFlag      = flag.String("reviewer-model", envOr("FACTORY_V2_REVIEWER_MODEL", ""), "Default reviewer LLM model")
-		reviewerCLIFlag        = flag.String("reviewer-cli", envOr("FACTORY_V2_REVIEWER_CLI", ""), "Default reviewer agent CLI")
-		semgrepAPIKeyFileFlag  = flag.String("semgrep-api-key-file", envOr("FACTORY_V2_SEMGREP_API_KEY_FILE", ""), "Optional Semgrep API key file path")
-		semgrepCheckNameFlag   = flag.String("semgrep-check-name", envOr("FACTORY_V2_SEMGREP_CHECK_NAME", ""), "Optional Semgrep GitHub check name")
+		configPath                 = flag.String("config", envOr("FACTORY_V2_CONFIG", ""), "Path to worker YAML config file")
+		roleFlag                   = flag.String("role", envOr("FACTORY_V2_ROLE", ""), "Worker role (author-runner|reviewer-runner|intsec-runner|author-apply|review-apply|intsec-apply)")
+		namespaceFlag              = flag.String("namespace", envOr("FACTORY_V2_TEMPORAL_NAMESPACE", ""), "Temporal namespace override")
+		taskQueueFlag              = flag.String("task-queue", envOr("FACTORY_V2_TASK_QUEUE", ""), "Temporal task queue override")
+		buildIDFlag                = flag.String("build-id", envOr("FACTORY_V2_BUILD_ID", ""), "Temporal Worker Versioning BuildID")
+		useBuildIDFlag             = flag.Bool("use-build-id-versioning", envBool("FACTORY_V2_USE_BUILD_ID_VERSIONING"), "Enable BuildID worker versioning")
+		temporalAddrFlag           = flag.String("temporal-address", envOr("FACTORY_V2_TEMPORAL_ADDRESS", ""), "Temporal frontend host:port")
+		temporalServerNameFlag     = flag.String("temporal-server-name", envOr("FACTORY_V2_TEMPORAL_SERVER_NAME", ""), "Temporal TLS server name")
+		temporalCertFlag           = flag.String("temporal-tls-cert", envOr("FACTORY_V2_TEMPORAL_TLS_CERT", ""), "Temporal mTLS client certificate PEM")
+		temporalKeyFlag            = flag.String("temporal-tls-key", envOr("FACTORY_V2_TEMPORAL_TLS_KEY", ""), "Temporal mTLS client key PEM (defaults to cert path for bundle)")
+		temporalCAFlag             = flag.String("temporal-tls-ca", envOr("FACTORY_V2_TEMPORAL_TLS_CA", ""), "Temporal TLS CA bundle PEM")
+		artifactsURLFlag           = flag.String("artifacts-url", envOr("FACTORY_V2_ARTIFACTS_URL", ""), "factory-artifacts HTTP(S) base URL")
+		artifactsTokenFlag         = flag.String("artifacts-token-file", envOr("FACTORY_V2_ARTIFACTS_TOKEN_FILE", ""), "Projected SA JWT path for factory-artifacts")
+		artifactsActorHostFlag     = flag.String("artifacts-actor-host", envOr("FACTORY_V2_ARTIFACTS_ACTOR_HOST", ""), "Actor-facing FQDN for factory-artifacts egress policy")
+		artifactsAudienceFlag      = flag.String("artifacts-audience", envOr("FACTORY_V2_ARTIFACTS_AUDIENCE", ""), "Actor JWT audience for factory-artifacts egress policy")
+		brokerActorHostFlag        = flag.String("broker-actor-host", envOr("FACTORY_V2_BROKER_ACTOR_HOST", ""), "Actor-facing FQDN for factory-broker egress policy")
+		ateEndpointFlag            = flag.String("ate-endpoint", envOr("FACTORY_V2_ATE_ENDPOINT", ""), "Agent Substrate ate-api-server gRPC endpoint")
+		ateServerNameFlag          = flag.String("ate-server-name", envOr("FACTORY_V2_ATE_SERVER_NAME", ""), "Agent Substrate TLS server name")
+		ateCAFlag                  = flag.String("ate-ca-file", envOr("FACTORY_V2_ATE_CA_FILE", ""), "Agent Substrate ClusterTrustBundle PEM path")
+		ateTokenFlag               = flag.String("ate-token-file", envOr("FACTORY_V2_ATE_TOKEN_FILE", ""), "Projected SA JWT path for ate-api-server")
+		metricsAddrFlag            = flag.String("metrics-addr", envOr("FACTORY_V2_METRICS_ADDR", ""), "HTTP listen address for /metrics, /healthz, /readyz")
+		reviewBrokerURLFlag        = flag.String("review-broker-url", envOr("FACTORY_V2_REVIEW_BROKER_URL", ""), "factory-review-broker base URL")
+		reviewBrokerTokenFlag      = flag.String("review-broker-token-file", envOr("FACTORY_V2_REVIEW_BROKER_TOKEN_FILE", ""), "Projected SA JWT path for factory-review-broker")
+		brokerURLFlag              = flag.String("broker-url", envOr("FACTORY_V2_BROKER_URL", ""), "factory-broker base URL")
+		brokerTokenFlag            = flag.String("broker-token-file", envOr("FACTORY_V2_BROKER_TOKEN_FILE", ""), "Projected SA JWT path for factory-broker")
+		githubAPIBaseURLFlag       = flag.String("github-api-base-url", envOr("FACTORY_V2_GITHUB_API_BASE_URL", ""), "GitHub REST API base URL")
+		modelVerifierURLFlag       = flag.String("model-verifier-url", envOr("FACTORY_V2_MODEL_VERIFIER_URL", ""), "Loopback model-verifier sidecar URL")
+		reviewShadowModeFlag       = flag.Bool("review-shadow-mode", envBool("FACTORY_V2_REVIEW_SHADOW_MODE"), "Run review-apply in strict zero-write shadow mode")
+		reviewCheckNameFlag        = flag.String("review-check-name", envOr("FACTORY_V2_REVIEW_CHECK_NAME", ""), "GitHub check run name for factory review")
+		reviewerTemplateFlag       = flag.String("reviewer-template", envOr("FACTORY_V2_REVIEWER_TEMPLATE", ""), "Default Substrate actor template for reviewer turns")
+		reviewerAtespaceFlag       = flag.String("reviewer-atespace", envOr("FACTORY_V2_REVIEWER_ATESPACE", ""), "Default Substrate atespace for reviewer turns")
+		reviewerPoolFlag           = flag.String("reviewer-pool", envOr("FACTORY_V2_REVIEWER_POOL", ""), "Default shared admission pool key for reviewer turns")
+		reviewerModelFlag          = flag.String("reviewer-model", envOr("FACTORY_V2_REVIEWER_MODEL", ""), "Default reviewer LLM model")
+		reviewerCLIFlag            = flag.String("reviewer-cli", envOr("FACTORY_V2_REVIEWER_CLI", ""), "Default reviewer agent CLI")
+		semgrepAPIKeyFileFlag      = flag.String("semgrep-api-key-file", envOr("FACTORY_V2_SEMGREP_API_KEY_FILE", ""), "Optional Semgrep API key file path")
+		semgrepCheckNameFlag       = flag.String("semgrep-check-name", envOr("FACTORY_V2_SEMGREP_CHECK_NAME", ""), "Optional Semgrep GitHub check name")
+		pushGuardURLFlag           = flag.String("push-guard-url", envOr("FACTORY_V2_PUSH_GUARD_URL", ""), "factory-push-guard HTTPS short .svc URL")
+		pushGuardTLSCertFlag       = flag.String("push-guard-tls-cert", envOr("FACTORY_V2_PUSH_GUARD_TLS_CERT", ""), "Push-guard mTLS client certificate PEM")
+		pushGuardTLSKeyFlag        = flag.String("push-guard-tls-key", envOr("FACTORY_V2_PUSH_GUARD_TLS_KEY", ""), "Push-guard mTLS client key PEM")
+		pushGuardTLSCAFlag         = flag.String("push-guard-tls-ca", envOr("FACTORY_V2_PUSH_GUARD_TLS_CA", ""), "Push-guard server CA bundle PEM")
+		itsaplanURLFlag            = flag.String("itsaplan-url", envOr("FACTORY_V2_ITSAPLAN_URL", ""), "itsaplan API base URL")
+		itsaplanKeyFileFlag        = flag.String("itsaplan-key-file", envOr("FACTORY_V2_ITSAPLAN_KEY_FILE", ""), "itsaplan API key file path")
+		authorBaseRepoDirFlag      = flag.String("author-base-repo-dir", envOr("FACTORY_V2_AUTHOR_BASE_REPO_DIR", ""), "Optional local bare repository mirror for bundle verification")
+		reconcileSchedulesFlag     = flag.Bool("reconcile-schedules", envBool("FACTORY_V2_RECONCILE_SCHEDULES"), "Idempotently reconcile Temporal Schedules on startup")
+		schedulesPausedFlag        = flag.Bool("schedules-paused", envBool("FACTORY_V2_SCHEDULES_PAUSED"), "Create/update reconciled Temporal Schedules in paused state")
+		intsecItsaplanKeyFileFlag  = flag.String("intsec-itsaplan-key-file", envOr("FACTORY_V2_INTSEC_ITSAPLAN_KEY_FILE", ""), "Private INTSEC project itsaplan API key file")
+		homeFixItsaplanKeyFileFlag = flag.String("home-fix-itsaplan-key-file", envOr("FACTORY_V2_HOME_FIX_ITSAPLAN_KEY_FILE", ""), "Neutral HOME fix ticket itsaplan API key file")
 	)
 	flag.Parse()
 
@@ -86,41 +100,52 @@ func main() {
 		os.Exit(1)
 	}
 	applyOverrides(&cfg, overrideValues{
-		role:                  *roleFlag,
-		namespace:             *namespaceFlag,
-		taskQueue:             *taskQueueFlag,
-		buildID:               *buildIDFlag,
-		useBuildID:            *useBuildIDFlag,
-		temporalAddr:          *temporalAddrFlag,
-		temporalServerName:    *temporalServerNameFlag,
-		temporalCert:          *temporalCertFlag,
-		temporalKey:           *temporalKeyFlag,
-		temporalCA:            *temporalCAFlag,
-		artifactsURL:          *artifactsURLFlag,
-		artifactsToken:        *artifactsTokenFlag,
-		artifactsActorHost:    *artifactsActorHostFlag,
-		artifactsAudience:     *artifactsAudienceFlag,
-		brokerActorHost:       *brokerActorHostFlag,
-		ateEndpoint:           *ateEndpointFlag,
-		ateServerName:         *ateServerNameFlag,
-		ateCA:                 *ateCAFlag,
-		ateToken:              *ateTokenFlag,
-		metricsAddr:           *metricsAddrFlag,
-		reviewBrokerURL:       *reviewBrokerURLFlag,
-		reviewBrokerTokenFile: *reviewBrokerTokenFlag,
-		brokerURL:             *brokerURLFlag,
-		brokerTokenFile:       *brokerTokenFlag,
-		githubAPIBaseURL:      *githubAPIBaseURLFlag,
-		modelVerifierURL:      *modelVerifierURLFlag,
-		reviewShadowMode:      *reviewShadowModeFlag,
-		reviewCheckName:       *reviewCheckNameFlag,
-		reviewerTemplate:      *reviewerTemplateFlag,
-		reviewerAtespace:      *reviewerAtespaceFlag,
-		reviewerPool:          *reviewerPoolFlag,
-		reviewerModel:         *reviewerModelFlag,
-		reviewerCLI:           *reviewerCLIFlag,
-		semgrepAPIKeyFile:     *semgrepAPIKeyFileFlag,
-		semgrepCheckName:      *semgrepCheckNameFlag,
+		role:                   *roleFlag,
+		namespace:              *namespaceFlag,
+		taskQueue:              *taskQueueFlag,
+		buildID:                *buildIDFlag,
+		useBuildID:             *useBuildIDFlag,
+		temporalAddr:           *temporalAddrFlag,
+		temporalServerName:     *temporalServerNameFlag,
+		temporalCert:           *temporalCertFlag,
+		temporalKey:            *temporalKeyFlag,
+		temporalCA:             *temporalCAFlag,
+		artifactsURL:           *artifactsURLFlag,
+		artifactsToken:         *artifactsTokenFlag,
+		artifactsActorHost:     *artifactsActorHostFlag,
+		artifactsAudience:      *artifactsAudienceFlag,
+		brokerActorHost:        *brokerActorHostFlag,
+		ateEndpoint:            *ateEndpointFlag,
+		ateServerName:          *ateServerNameFlag,
+		ateCA:                  *ateCAFlag,
+		ateToken:               *ateTokenFlag,
+		metricsAddr:            *metricsAddrFlag,
+		reviewBrokerURL:        *reviewBrokerURLFlag,
+		reviewBrokerTokenFile:  *reviewBrokerTokenFlag,
+		brokerURL:              *brokerURLFlag,
+		brokerTokenFile:        *brokerTokenFlag,
+		githubAPIBaseURL:       *githubAPIBaseURLFlag,
+		modelVerifierURL:       *modelVerifierURLFlag,
+		reviewShadowMode:       *reviewShadowModeFlag,
+		reviewCheckName:        *reviewCheckNameFlag,
+		reviewerTemplate:       *reviewerTemplateFlag,
+		reviewerAtespace:       *reviewerAtespaceFlag,
+		reviewerPool:           *reviewerPoolFlag,
+		reviewerModel:          *reviewerModelFlag,
+		reviewerCLI:            *reviewerCLIFlag,
+		semgrepAPIKeyFile:      *semgrepAPIKeyFileFlag,
+		semgrepCheckName:       *semgrepCheckNameFlag,
+		pushGuardURL:           *pushGuardURLFlag,
+		pushGuardTLSCert:       *pushGuardTLSCertFlag,
+		pushGuardTLSKey:        *pushGuardTLSKeyFlag,
+		pushGuardTLSCA:         *pushGuardTLSCAFlag,
+		itsaplanURL:            *itsaplanURLFlag,
+		itsaplanKeyFile:        *itsaplanKeyFileFlag,
+		authorBaseRepoDir:      *authorBaseRepoDirFlag,
+		reconcileSchedules:     *reconcileSchedulesFlag,
+		schedulesPaused:        *schedulesPausedFlag,
+		intsecItsaplanKeyFile:  *intsecItsaplanKeyFileFlag,
+		homeFixItsaplanKeyFile: *homeFixItsaplanKeyFileFlag,
 	})
 	if err := cfg.NormalizeAndValidate(); err != nil {
 		logger.Error("invalid worker config", "err", err)
@@ -225,7 +250,15 @@ func main() {
 	}
 
 	w := worker.New(temporalClient, cfg.TaskQueue, workerOpts)
-	registerRoleHandlers(w, cfg, ateClient)
+	if err := registerRoleHandlers(w, cfg, ateClient); err != nil {
+		logger.Error("register worker role handlers failed", "role", string(cfg.Role), "err", err)
+		os.Exit(1)
+	}
+
+	if err := reconcileWorkerSchedules(ctx, schedules.WrapTemporalScheduleClient(temporalClient.ScheduleClient()), cfg, logger); err != nil {
+		logger.Error("reconcile temporal schedules failed", "role", string(cfg.Role), "namespace", cfg.Namespace, "err", err)
+		os.Exit(1)
+	}
 
 	logger.Info("starting factory v2 worker",
 		"role", string(cfg.Role),
@@ -251,7 +284,7 @@ func main() {
 	}
 }
 
-func registerRoleHandlers(w worker.Worker, cfg roles.Config, ateClient ateapi.ControlClient) {
+func registerRoleHandlers(w worker.Worker, cfg roles.Config, ateClient ateapi.ControlClient) error {
 	runnerActs := &activities.RunnerActivities{
 		ATEClient:          ateClient,
 		ArtifactsURL:       cfg.ArtifactsURL,
@@ -267,22 +300,221 @@ func registerRoleHandlers(w worker.Worker, cfg roles.Config, ateClient ateapi.Co
 		w.RegisterWorkflow(workflows.ScheduledPassWorkflow)
 		w.RegisterWorkflow(workflows.PilotTurnWorkflow)
 		w.RegisterActivity(runnerActs)
+		passActs := buildAuthorRunnerPassActivities(cfg, ateClient)
+		w.RegisterActivity(passActs.ExecuteControlPlanePass)
 	case roles.RoleReviewerRunner:
 		w.RegisterWorkflow(workflows.PRReviewWorkflow)
 		w.RegisterWorkflow(workflows.PilotTurnWorkflow)
 		w.RegisterActivity(runnerActs)
 	case roles.RoleIntsecRunner:
+		intsecRunnerActs, err := buildIntsecRunnerActivities(cfg, runnerActs, ateClient)
+		if err != nil {
+			return err
+		}
 		w.RegisterWorkflow(workflows.ScheduledPassWorkflow)
 		w.RegisterWorkflow(workflows.PilotTurnWorkflow)
+		w.RegisterActivity(intsecRunnerActs)
 		w.RegisterActivity(runnerActs)
+	case roles.RoleAuthorApply:
+		authorActs, err := buildAuthorApplyActivities(cfg)
+		if err != nil {
+			return err
+		}
+		w.RegisterActivity(authorActs)
+		w.RegisterActivity(buildAuthorApplyPassActivities(cfg))
+		w.RegisterActivity(runnerActs.ExecuteScheduledPass)
 	case roles.RoleReviewApply:
 		reviewActs := buildReviewApplyActivities(cfg)
 		w.RegisterActivity(reviewActs)
 		w.RegisterActivity(runnerActs.ExecuteScheduledPass)
-	case roles.RoleAuthorApply, roles.RoleIntsecApply:
-		// Slice 3-4 register author-apply and intsec-apply activities.
+	case roles.RoleIntsecApply:
+		intsecApplyActs, err := buildIntsecApplyActivities(cfg)
+		if err != nil {
+			return err
+		}
+		w.RegisterActivity(intsecApplyActs)
 		w.RegisterActivity(runnerActs.ExecuteScheduledPass)
+	default:
+		return fmt.Errorf("unsupported worker role %q", cfg.Role)
 	}
+	return nil
+}
+
+func reconcileWorkerSchedules(ctx context.Context, sc schedules.ScheduleClient, cfg roles.Config, logger *slog.Logger) error {
+	if !cfg.ReconcileSchedules {
+		return nil
+	}
+	if cfg.Role != roles.RoleAuthorRunner && cfg.Role != roles.RoleIntsecRunner {
+		return nil
+	}
+	res, err := schedules.ReconcileSchedules(ctx, sc, schedules.ReconcileSchedulesOptions{
+		Namespace: cfg.Namespace,
+		Paused:    cfg.SchedulesPaused,
+	})
+	if err != nil {
+		return err
+	}
+	if logger != nil {
+		logger.Info("reconciled factory v2 temporal schedules",
+			"role", string(cfg.Role),
+			"namespace", cfg.Namespace,
+			"paused", cfg.SchedulesPaused,
+			"created", res.Created,
+			"updated", res.Updated,
+		)
+	}
+	return nil
+}
+
+func buildAuthorApplyActivities(cfg roles.Config) (*author.AuthorApplyActivities, error) {
+	var tokenSrc author.TokenSource
+	if brokerBase := strings.TrimRight(strings.TrimSpace(cfg.BrokerURL), "/"); brokerBase != "" {
+		tokenSrc = &review.BrokerTokenSource{
+			BaseURL:    brokerBase,
+			TokenPath:  "/github/connector-token",
+			BearerFile: cfg.BrokerTokenFile,
+		}
+	}
+	var artifactsStore author.AuthorArtifactsStore
+	var fencingClient author.WorkItemFencingClient
+	if strings.TrimSpace(cfg.ArtifactsURL) != "" {
+		artifactsStore = &author.HTTPArtifactsAdapter{
+			Store: &review.HTTPArtifactsStore{
+				BaseURL:   cfg.ArtifactsURL,
+				TokenFile: cfg.ArtifactsTokenFile,
+			},
+		}
+		fencingClient = &author.HTTPWorkItemFencingClient{
+			BaseURL:   cfg.ArtifactsURL,
+			TokenFile: cfg.ArtifactsTokenFile,
+		}
+	}
+	var pushGuard author.GuardedPusher
+	if strings.TrimSpace(cfg.PushGuardTLSCert) != "" || strings.TrimSpace(cfg.PushGuardTLSCA) != "" || strings.TrimSpace(cfg.PushGuardURL) != "" {
+		pg, err := author.NewPushGuardClient(author.PushGuardConfig{
+			URL:            cfg.PushGuardURL,
+			ClientCertFile: cfg.PushGuardTLSCert,
+			ClientKeyFile:  cfg.PushGuardTLSKey,
+			CAFile:         cfg.PushGuardTLSCA,
+			Tokens:         tokenSrc,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("configure author-apply push-guard client: %w", err)
+		}
+		pushGuard = pg
+	}
+	var tracker author.KeyedTrackerClient
+	if strings.TrimSpace(cfg.ItsaplanURL) != "" {
+		tracker = &author.ItsaplanClient{
+			BaseURL:    cfg.ItsaplanURL,
+			APIKeyFile: cfg.ItsaplanKeyFile,
+		}
+	}
+	ghClient := &author.HTTPGitHubClient{
+		BaseURL: cfg.GitHubAPIBaseURL,
+		Tokens:  tokenSrc,
+	}
+	return &author.AuthorApplyActivities{
+		Artifacts:   artifactsStore,
+		Fencing:     fencingClient,
+		GitHub:      ghClient,
+		PushGuard:   pushGuard,
+		Tracker:     tracker,
+		BaseRepoDir: cfg.AuthorBaseRepoDir,
+	}, nil
+}
+
+func buildAuthorRunnerPassActivities(cfg roles.Config, ateClient ateapi.ControlClient) *schedules.PassActivities {
+	atespaces := cfg.OrphanAtespaces
+	if len(atespaces) == 0 {
+		seen := make(map[string]struct{}, len(cfg.CensusTargets))
+		for _, t := range cfg.CensusTargets {
+			if sp := strings.TrimSpace(t.Atespace); sp != "" && sp != intsec.Atespace {
+				if _, ok := seen[sp]; !ok {
+					seen[sp] = struct{}{}
+					atespaces = append(atespaces, sp)
+				}
+			}
+		}
+	}
+	return &schedules.PassActivities{
+		OrphanSweeper: &schedules.OrphanSweeper{
+			ATEClient: ateClient,
+		},
+		DefaultAtespaces: atespaces,
+	}
+}
+
+func buildAuthorApplyPassActivities(_ roles.Config) *schedules.PassActivities {
+	return &schedules.PassActivities{}
+}
+
+func buildIntsecRunnerActivities(cfg roles.Config, runnerActs *activities.RunnerActivities, ateClient ateapi.ControlClient) (*intsec.RunnerActivities, error) {
+	if err := intsec.GuardNamespace(cfg.Namespace); err != nil {
+		return nil, err
+	}
+	bucket := strings.TrimSpace(cfg.IntsecBundleBucket)
+	if bucket == "" {
+		bucket = intsec.BundleBucket
+	}
+	domain := intsec.DomainConfig{
+		Namespace:          cfg.Namespace,
+		Atespace:           intsec.Atespace,
+		BundleBucket:       bucket,
+		ArtifactsURL:       cfg.ArtifactsURL,
+		ArtifactsActorHost: cfg.ArtifactsActorHost,
+		ArtifactsAudience:  cfg.ArtifactsAudience,
+	}
+	if strings.TrimSpace(cfg.ArtifactsURL) != "" {
+		if err := intsec.ValidateRunnerDomain(domain, false); err != nil {
+			return nil, err
+		}
+	}
+	return &intsec.RunnerActivities{
+		Domain: domain,
+		Runner: runnerActs,
+		OrphanSweeper: &schedules.OrphanSweeper{
+			ATEClient: ateClient,
+		},
+	}, nil
+}
+
+func buildIntsecApplyActivities(cfg roles.Config) (*intsec.ApplyActivities, error) {
+	if err := intsec.GuardNamespace(cfg.Namespace); err != nil {
+		return nil, err
+	}
+	bucket := strings.TrimSpace(cfg.IntsecBundleBucket)
+	if bucket == "" {
+		bucket = intsec.BundleBucket
+	}
+	domain := intsec.DomainConfig{
+		Namespace:       cfg.Namespace,
+		Atespace:        intsec.Atespace,
+		BundleBucket:    bucket,
+		ArtifactsURL:    cfg.ArtifactsURL,
+		IntsecProject:   cfg.IntsecProject,
+		HomeFixProject:  cfg.HomeFixProject,
+		IntsecAgentKey:  cfg.IntsecAgentKey,
+		HomeFixAgentKey: cfg.HomeFixAgentKey,
+	}
+	var artifactsStore intsec.IntsecArtifactsStore
+	if strings.TrimSpace(cfg.ArtifactsURL) != "" {
+		if err := intsec.ValidateApplyDomain(domain, false); err != nil {
+			return nil, err
+		}
+		artifactsStore = &intsec.HTTPArtifactsStore{
+			BaseURL:   cfg.ArtifactsURL,
+			TokenFile: cfg.ArtifactsTokenFile,
+		}
+	}
+	return &intsec.ApplyActivities{
+		Domain:       domain,
+		Artifacts:    artifactsStore,
+		SyncLabel:    cfg.IntsecSyncLabel,
+		DismissLabel: cfg.IntsecDismissLabel,
+		Assignee:     cfg.IntsecAssignee,
+		MaxIssues:    cfg.IntsecMaxIssues,
+	}, nil
 }
 
 func buildReviewApplyActivities(cfg roles.Config) *review.ReviewApplyActivities {
@@ -429,41 +661,52 @@ func dialATE(cfg roles.Config) (*grpc.ClientConn, error) {
 }
 
 type overrideValues struct {
-	role                  string
-	namespace             string
-	taskQueue             string
-	buildID               string
-	useBuildID            bool
-	temporalAddr          string
-	temporalServerName    string
-	temporalCert          string
-	temporalKey           string
-	temporalCA            string
-	artifactsURL          string
-	artifactsToken        string
-	artifactsActorHost    string
-	artifactsAudience     string
-	brokerActorHost       string
-	ateEndpoint           string
-	ateServerName         string
-	ateCA                 string
-	ateToken              string
-	metricsAddr           string
-	reviewBrokerURL       string
-	reviewBrokerTokenFile string
-	brokerURL             string
-	brokerTokenFile       string
-	githubAPIBaseURL      string
-	modelVerifierURL      string
-	reviewShadowMode      bool
-	reviewCheckName       string
-	reviewerTemplate      string
-	reviewerAtespace      string
-	reviewerPool          string
-	reviewerModel         string
-	reviewerCLI           string
-	semgrepAPIKeyFile     string
-	semgrepCheckName      string
+	role                   string
+	namespace              string
+	taskQueue              string
+	buildID                string
+	useBuildID             bool
+	temporalAddr           string
+	temporalServerName     string
+	temporalCert           string
+	temporalKey            string
+	temporalCA             string
+	artifactsURL           string
+	artifactsToken         string
+	artifactsActorHost     string
+	artifactsAudience      string
+	brokerActorHost        string
+	ateEndpoint            string
+	ateServerName          string
+	ateCA                  string
+	ateToken               string
+	metricsAddr            string
+	reviewBrokerURL        string
+	reviewBrokerTokenFile  string
+	brokerURL              string
+	brokerTokenFile        string
+	githubAPIBaseURL       string
+	modelVerifierURL       string
+	reviewShadowMode       bool
+	reviewCheckName        string
+	reviewerTemplate       string
+	reviewerAtespace       string
+	reviewerPool           string
+	reviewerModel          string
+	reviewerCLI            string
+	semgrepAPIKeyFile      string
+	semgrepCheckName       string
+	pushGuardURL           string
+	pushGuardTLSCert       string
+	pushGuardTLSKey        string
+	pushGuardTLSCA         string
+	itsaplanURL            string
+	itsaplanKeyFile        string
+	authorBaseRepoDir      string
+	reconcileSchedules     bool
+	schedulesPaused        bool
+	intsecItsaplanKeyFile  string
+	homeFixItsaplanKeyFile string
 }
 
 func applyOverrides(cfg *roles.Config, o overrideValues) {
@@ -571,6 +814,39 @@ func applyOverrides(cfg *roles.Config, o overrideValues) {
 	}
 	if o.semgrepCheckName != "" {
 		cfg.SemgrepCheckName = o.semgrepCheckName
+	}
+	if o.pushGuardURL != "" {
+		cfg.PushGuardURL = o.pushGuardURL
+	}
+	if o.pushGuardTLSCert != "" {
+		cfg.PushGuardTLSCert = o.pushGuardTLSCert
+	}
+	if o.pushGuardTLSKey != "" {
+		cfg.PushGuardTLSKey = o.pushGuardTLSKey
+	}
+	if o.pushGuardTLSCA != "" {
+		cfg.PushGuardTLSCA = o.pushGuardTLSCA
+	}
+	if o.itsaplanURL != "" {
+		cfg.ItsaplanURL = o.itsaplanURL
+	}
+	if o.itsaplanKeyFile != "" {
+		cfg.ItsaplanKeyFile = o.itsaplanKeyFile
+	}
+	if o.authorBaseRepoDir != "" {
+		cfg.AuthorBaseRepoDir = o.authorBaseRepoDir
+	}
+	if o.reconcileSchedules {
+		cfg.ReconcileSchedules = true
+	}
+	if o.schedulesPaused {
+		cfg.SchedulesPaused = true
+	}
+	if o.intsecItsaplanKeyFile != "" {
+		cfg.IntsecItsaplanKeyFile = o.intsecItsaplanKeyFile
+	}
+	if o.homeFixItsaplanKeyFile != "" {
+		cfg.HomeFixItsaplanKeyFile = o.homeFixItsaplanKeyFile
 	}
 }
 

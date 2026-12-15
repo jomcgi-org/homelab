@@ -1,0 +1,120 @@
+# invariant: PLAT-6
+# Factory v2 scale-to-zero Systrap gVisor worker pool for storyboard narrative
+# passes (ScheduledPassWorkflow pass "storyboard-narrative"). Scales between 0
+# and 1 on factory_worker_pool_workers_wanted via HorizontalPodAutoscaler.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: substrate-storyboard-agent-v2
+  labels:
+    factory.jomcgi.dev/substrate-workers: "true"
+    pod-security.kubernetes.io/enforce: privileged
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: systrap-worker
+  namespace: substrate-storyboard-agent-v2
+automountServiceAccountToken: false
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: substrate-workers
+  namespace: substrate-storyboard-agent-v2
+spec:
+  endpointSelector:
+    matchExpressions:
+      - key: ate.dev/worker-pool
+        operator: Exists
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atenet-router
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atenet-egress
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+---
+apiVersion: ate.dev/v1
+kind: WorkerPool
+metadata:
+  name: storyboard-agent-v2
+  namespace: substrate-storyboard-agent-v2
+  labels:
+    workload: storyboard-agent-v2
+spec:
+  replicas: 1
+  workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1@sha256:97ca74cd2cabc3fd28ac67790ed3b1f25b7b4247709a316ff374a428822c420e
+  sandboxClasses:
+    - name: gvisor
+      configRef:
+        name: gvisor-default
+  template:
+    serviceAccountName: systrap-worker
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: factory.jomcgi.dev/agents
+                operator: In
+                values: ["true"]
+    resources:
+      limits:
+        cpu: "4"
+        memory: 6Gi
+      requests:
+        cpu: 100m
+        memory: 512Mi
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: storyboard-agent-v2
+  namespace: substrate-storyboard-agent-v2
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  scaleTargetRef:
+    apiVersion: ate.dev/v1
+    kind: WorkerPool
+    name: storyboard-agent-v2
+  minReplicas: 0
+  maxReplicas: 1
+  metrics:
+    - type: External
+      external:
+        metric:
+          name: factory_worker_pool_workers_wanted
+          selector:
+            matchLabels:
+              pool_namespace: "substrate-storyboard-agent-v2"
+              pool: "storyboard-agent-v2"
+        target:
+          type: AverageValue
+          averageValue: "1"
+  behavior:
+    scaleUp:
+      tolerance: "0"
+      stabilizationWindowSeconds: 0
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 15
+    scaleDown:
+      tolerance: "0"
+      stabilizationWindowSeconds: 600
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 300

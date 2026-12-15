@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "activities.go",
         "bundle.go",
+        "clients.go",
         "compensation.go",
         "itsaplan.go",
         "policy.go",
@@ -26,6 +27,7 @@ go_test(
     srcs = [
         "activities_test.go",
         "bundle_test.go",
+        "clients_test.go",
         "compensation_test.go",
         "itsaplan_test.go",
         "policy_test.go",

@@ -55,11 +55,41 @@ spec:
       namespace: ate-system
       name: ate-snapshots-rf1-s3
       jsonPointers: [/data]
-    # The pilot-systrap HorizontalPodAutoscaler owns its WorkerPool replicas.
+    # The scale-to-zero Systrap HorizontalPodAutoscalers own their WorkerPool replicas.
     - group: ate.dev
       kind: WorkerPool
       namespace: substrate-pilot-systrap
       name: pilot-systrap
+      jsonPointers: [/spec/replicas]
+    - group: ate.dev
+      kind: WorkerPool
+      namespace: substrate-planner-v2
+      name: planner-v2
+      jsonPointers: [/spec/replicas]
+    - group: ate.dev
+      kind: WorkerPool
+      namespace: substrate-intsec-v2
+      name: intsec-v2
+      jsonPointers: [/spec/replicas]
+    - group: ate.dev
+      kind: WorkerPool
+      namespace: substrate-fable-v2
+      name: fable-v2
+      jsonPointers: [/spec/replicas]
+    - group: ate.dev
+      kind: WorkerPool
+      namespace: substrate-arbiter-v2
+      name: arbiter-v2
+      jsonPointers: [/spec/replicas]
+    - group: ate.dev
+      kind: WorkerPool
+      namespace: substrate-memory-audit-v2
+      name: memory-audit-v2
+      jsonPointers: [/spec/replicas]
+    - group: ate.dev
+      kind: WorkerPool
+      namespace: substrate-storyboard-agent-v2
+      name: storyboard-agent-v2
       jsonPointers: [/spec/replicas]
   syncPolicy:
     automated:

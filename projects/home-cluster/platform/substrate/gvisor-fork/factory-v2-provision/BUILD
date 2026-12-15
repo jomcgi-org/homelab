@@ -26,9 +26,15 @@ py_test(
         "*.yaml",
         "provision.py",
     ]) + [
+        "//projects/home-cluster/platform/substrate/gvisor-fork:arbiter-v2-pool.yaml",
         "//projects/home-cluster/platform/substrate/gvisor-fork:coder-v2-pool.yaml",
+        "//projects/home-cluster/platform/substrate/gvisor-fork:fable-v2-pool.yaml",
+        "//projects/home-cluster/platform/substrate/gvisor-fork:intsec-v2-pool.yaml",
+        "//projects/home-cluster/platform/substrate/gvisor-fork:memory-audit-v2-pool.yaml",
         "//projects/home-cluster/platform/substrate/gvisor-fork:pilot-systrap-pool.yaml",
+        "//projects/home-cluster/platform/substrate/gvisor-fork:planner-v2-pool.yaml",
         "//projects/home-cluster/platform/substrate/gvisor-fork:reviewer-v2-pool.yaml",
+        "//projects/home-cluster/platform/substrate/gvisor-fork:storyboard-agent-v2-pool.yaml",
         "@multitool//tools/kustomize",
     ],
     env = {

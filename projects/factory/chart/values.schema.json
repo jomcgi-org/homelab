@@ -2151,6 +2151,47 @@
             }
           }
         },
+        "author": {
+          "description": "Factory v2 Slice 3 author-apply configuration.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "pushGuardUrl": {
+              "type": "string",
+              "pattern": "^https://"
+            },
+            "githubApiBaseUrl": {
+              "type": "string",
+              "pattern": "^https?://"
+            },
+            "itsaplanAgentKey": { "type": "string", "minLength": 1 }
+          }
+        },
+        "schedules": {
+          "description": "Factory v2 Slice 4 Temporal Schedule reconciliation configuration.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "reconcile": { "type": "boolean" },
+            "paused": { "type": "boolean" }
+          }
+        },
+        "intsec": {
+          "description": "Factory v2 Slice 4 isolated INTSEC worker configuration.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "bundleBucket": { "const": "factory-intsec-bundles" },
+            "project": { "type": "string", "minLength": 1 },
+            "homeFixProject": { "type": "string", "minLength": 1 },
+            "agentKey": { "type": "string", "minLength": 1 },
+            "homeFixAgentKey": { "type": "string", "minLength": 1 },
+            "syncLabel": { "type": "string", "minLength": 1 },
+            "dismissLabel": { "type": "string", "minLength": 1 },
+            "assignee": { "type": "string" },
+            "maxIssues": { "type": "integer", "minimum": 1, "maximum": 100 }
+          }
+        },
         "workers": {
           "type": "object",
           "additionalProperties": false,

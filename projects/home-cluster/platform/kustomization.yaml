@@ -35,6 +35,7 @@ resources:
   - ../../hindsight # Agents' shared long-term memory (HOME-130); database in factory-db
   - ../../hindsight-discord # Discord memory on its dedicated OpenRouter key (HOME-163)
   - ../../factory/deploy # The software factory: kagent (projects/factory/)
+  - ../../bosun/deploy # Standalone Bosun Discord bot and Systrap direct-ATE pools (projects/bosun/)
   - ./prometheus # Prometheus and kube-state-metrics: the operators' metrics store
   - ./prometheus-adapter # External Metrics API for worker pool autoscaling; no HPA uses it yet
   - ./grafana # Grafana at factory-grafana.jomcgi.dev: dashboards over Prometheus

@@ -1113,6 +1113,15 @@ _CODE_RUNNER_NS = "substrate-code-runner"
 _CODER_V2_NS = "substrate-coder-v2"
 _REVIEWER_V2_NS = "substrate-reviewer-v2"
 _PILOT_SYSTRAP_NS = "substrate-pilot-systrap"
+_V2_SYSTRAP_POOLS = (
+    ("substrate-pilot-systrap", "pilot-systrap"),
+    ("substrate-planner-v2", "planner-v2"),
+    ("substrate-intsec-v2", "intsec-v2"),
+    ("substrate-fable-v2", "fable-v2"),
+    ("substrate-arbiter-v2", "arbiter-v2"),
+    ("substrate-memory-audit-v2", "memory-audit-v2"),
+    ("substrate-storyboard-agent-v2", "storyboard-agent-v2"),
+)
 _CODE_RUNNER_IMAGE = (
     "ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/"
     "gvisor-fork/code-runner"
@@ -1150,6 +1159,18 @@ _FORK_OBJECTS = {
     ("Namespace", None, _PILOT_SYSTRAP_NS),
     ("ServiceAccount", _PILOT_SYSTRAP_NS, "systrap-worker"),
     ("WorkerPool", _PILOT_SYSTRAP_NS, "pilot-systrap"),
+    *(
+        obj
+        for ns, pool in _V2_SYSTRAP_POOLS
+        if pool != "pilot-systrap"
+        for obj in (
+            ("CiliumNetworkPolicy", ns, "substrate-workers"),
+            ("HorizontalPodAutoscaler", ns, pool),
+            ("Namespace", None, ns),
+            ("ServiceAccount", ns, "systrap-worker"),
+            ("WorkerPool", ns, pool),
+        )
+    ),
     ("CiliumNetworkPolicy", "ate-system", "code-runner-provision"),
     ("CiliumNetworkPolicy", "ate-system", "ate-api-server-code-runner-provision"),
     ("Job", "ate-system", "code-runner-provision-1"),
@@ -1157,7 +1178,7 @@ _FORK_OBJECTS = {
     ("Job", "ate-system", "code-runner-provision-5"),
     ("CiliumNetworkPolicy", "ate-system", "factory-v2-fork-provision"),
     ("CiliumNetworkPolicy", "ate-system", "ate-api-server-factory-v2-fork-provision"),
-    ("Job", "ate-system", "factory-v2-fork-provision-7"),
+    ("Job", "ate-system", "factory-v2-fork-provision-8"),
 }
 _GVISOR_DEFAULT = "sandboxconfig.ate.dev/is-class-default"
 
@@ -1490,7 +1511,7 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
     for job_name, cli_tag in (
         ("gvisor-fork-conformance-7", _CONFORMANCE_CLI_TAG),
         ("code-runner-provision-5", _CODE_RUNNER_CLI_TAG),
-        ("factory-v2-fork-provision-7", _FORK_TAG),
+        ("factory-v2-fork-provision-8", _FORK_TAG),
     ):
         job = _one(docs, "Job", job_name)
         (cli,) = [
@@ -1507,13 +1528,14 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
 
 def test_pilot_systrap_replicas_are_ignored_by_argocd() -> None:
     app = yaml.safe_load(Path(os.environ["SCANNER_APPLICATION"]).read_text())
-    assert {
-        "group": "ate.dev",
-        "kind": "WorkerPool",
-        "namespace": _PILOT_SYSTRAP_NS,
-        "name": "pilot-systrap",
-        "jsonPointers": ["/spec/replicas"],
-    } in app["spec"]["ignoreDifferences"]
+    for ns, pool in _V2_SYSTRAP_POOLS:
+        assert {
+            "group": "ate.dev",
+            "kind": "WorkerPool",
+            "namespace": ns,
+            "name": pool,
+            "jsonPointers": ["/spec/replicas"],
+        } in app["spec"]["ignoreDifferences"]
     assert "RespectIgnoreDifferences=true" in app["spec"]["syncPolicy"]["syncOptions"]
 
 

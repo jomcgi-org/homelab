@@ -38,13 +38,19 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-005fcb5ff18b"
     "@sha256:7e31e0932db1420dfb1edc35e094fdc427ebdeea88ba6f7f7d108c4770bbd028"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-7"
+_PROVISION_JOB = "factory-v2-fork-provision-8"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
     "reviewer-v2",
     "reviewer-v2-claude",
     "pilot-systrap-v2",
+    "planner-v2",
+    "fable-v2",
+    "arbiter-v2",
+    "memory-audit-v2",
+    "storyboard-agent-v2",
+    "intsec-v2",
 )
 _FORK_TEMPLATE_NAMES = (
     "coder-v2",
@@ -109,27 +115,76 @@ def _pool(filename: str, pool_name: str) -> dict:
 
 
 @pytest.mark.parametrize(
-    ("filename", "atespace", "workload", "image"),
+    ("filename", "atespace", "expected_name", "workload", "image"),
     [
-        ("coder-v2", "factory-r-homelab", "coder-v2", _CODEX_SEED_IMAGE),
-        ("coder-v2-claude", "factory-r-homelab", "coder-v2", _CLAUDE_SEED_IMAGE),
-        ("reviewer-v2", "factory-r-homelab-review", "reviewer-v2", _CODEX_SEED_IMAGE),
+        ("coder-v2", "factory-r-homelab", "coder-v2-r6", "coder-v2", _CODEX_SEED_IMAGE),
+        (
+            "coder-v2-claude",
+            "factory-r-homelab",
+            "coder-v2-claude-r6",
+            "coder-v2",
+            _CLAUDE_SEED_IMAGE,
+        ),
+        (
+            "reviewer-v2",
+            "factory-r-homelab-review",
+            "reviewer-v2-r6",
+            "reviewer-v2",
+            _CODEX_SEED_IMAGE,
+        ),
         (
             "reviewer-v2-claude",
             "factory-r-homelab-review",
+            "reviewer-v2-claude-r6",
             "reviewer-v2",
             _CLAUDE_SEED_IMAGE,
         ),
-        ("pilot-systrap-v2", "pilot-systrap", "pilot-systrap", _CODEX_SEED_IMAGE),
+        (
+            "pilot-systrap-v2",
+            "pilot-systrap",
+            "pilot-systrap-v2-r6",
+            "pilot-systrap",
+            _CODEX_SEED_IMAGE,
+        ),
+        (
+            "planner-v2",
+            "factory-r-homelab-planner",
+            "planner-v2",
+            "planner-v2",
+            _CODEX_SEED_IMAGE,
+        ),
+        ("fable-v2", "factory-fable", "fable-v2", "fable-v2", _CODEX_SEED_IMAGE),
+        (
+            "arbiter-v2",
+            "factory-arbiter",
+            "arbiter-v2",
+            "arbiter-v2",
+            _CODEX_SEED_IMAGE,
+        ),
+        (
+            "memory-audit-v2",
+            "factory-memory-audit",
+            "memory-audit-v2",
+            "memory-audit-v2",
+            _CODEX_SEED_IMAGE,
+        ),
+        (
+            "storyboard-agent-v2",
+            "storyboard-agent",
+            "storyboard-agent-v2",
+            "storyboard-agent-v2",
+            _CODEX_SEED_IMAGE,
+        ),
+        ("intsec-v2", "factory-intsec", "intsec-v2", "intsec-v2", _CLAUDE_SEED_IMAGE),
     ],
 )
 def test_template_yaml_and_json_match_and_pin_published_v2_seed(
-    filename: str, atespace: str, workload: str, image: str
+    filename: str, atespace: str, expected_name: str, workload: str, image: str
 ) -> None:
     yaml_doc = yaml.safe_load((_HERE / f"{filename}.yaml").read_text())
     json_doc = json.loads((_HERE / f"{filename}.json").read_text())
     assert yaml_doc == json_doc
-    assert yaml_doc["metadata"] == {"atespace": atespace, "name": f"{filename}-r6"}
+    assert yaml_doc["metadata"] == {"atespace": atespace, "name": expected_name}
     assert yaml_doc["workerSelector"] == {"matchLabels": {"workload": workload}}
     (container,) = yaml_doc["containers"]
     assert container["image"] == image
@@ -362,7 +417,7 @@ def test_rule_check_rejects_disallowed_volumes_and_secret_env() -> None:
 def test_template_checks_pass_and_catch_edits() -> None:
     mod = _load()
     loaded = mod.load_and_validate_templates(_HERE)
-    assert len(loaded) == 5
+    assert len(loaded) == len(mod.TEMPLATES) == 11
 
     coder_spec = next(s for s in mod.TEMPLATES if s.name == "coder-v2-r6")
     coder_text = (_HERE / "coder-v2.yaml").read_text()
@@ -456,6 +511,34 @@ def test_worker_pools_fit_provisioned_seeds_and_children() -> None:
         int(pilot_limits["cpu"]) * 1000
     )
 
+    for name in (
+        "planner-v2",
+        "fable-v2",
+        "arbiter-v2",
+        "memory-audit-v2",
+        "storyboard-agent-v2",
+        "intsec-v2",
+    ):
+        pool = _pool(f"{name}-pool.yaml", name)
+        tmpl = json.loads((_HERE / f"{name}.json").read_text())
+        assert tmpl["workerSelector"]["matchLabels"] == pool["metadata"]["labels"]
+        assert "forkConfig" not in tmpl
+        limits = pool["spec"]["template"]["resources"]["limits"]
+        assert tmpl["resources"]["limits"]["memoryBytes"] <= (
+            int(limits["memory"].removesuffix("Gi")) * (1 << 30)
+        )
+        assert tmpl["resources"]["limits"]["cpuMillicores"] <= (
+            int(limits["cpu"]) * 1000
+        )
+
+    intsec_tmpl = json.loads((_HERE / "intsec-v2.json").read_text())
+    intsec_env = {e["name"]: e["value"] for e in intsec_tmpl["containers"][0]["env"]}
+    assert (
+        intsec_env["FACTORY_ARTIFACTS_URL"]
+        == "http://factory-artifacts-intsec.factory.svc.${CLUSTER_DOMAIN}:8080"
+    )
+    assert intsec_env["TURN_AGENT_CLI"] == "claude"
+
 
 # --- Job & NetworkPolicy ----------------------------------------------------
 
@@ -531,6 +614,14 @@ def test_atespaces_and_editors_match_slice_1_contract() -> None:
             "factory-r-homelab-review",
             "user:system:serviceaccount:factory:reviewer-runner",
         ),
+        (
+            "factory-r-homelab-planner",
+            "user:system:serviceaccount:factory:author-runner",
+        ),
+        ("factory-fable", "user:system:serviceaccount:factory:author-runner"),
+        ("factory-arbiter", "user:system:serviceaccount:factory:author-runner"),
+        ("factory-memory-audit", "user:system:serviceaccount:factory:author-runner"),
+        ("storyboard-agent", "user:system:serviceaccount:factory:author-runner"),
         ("factory-intsec", "user:system:serviceaccount:factory:intsec-runner"),
         ("pilot-systrap", "user:system:serviceaccount:factory:author-runner"),
     )
@@ -718,10 +809,15 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
         for c in calls
         if c[0] == "delete"
     )
-    # All 4 atespaces exist, including newly created pilot-systrap.
+    # All v2 atespaces exist, including newly created scale-to-zero Systrap atespaces.
     assert state["atespaces"] == {
         "factory-r-homelab",
         "factory-r-homelab-review",
+        "factory-r-homelab-planner",
+        "factory-fable",
+        "factory-arbiter",
+        "factory-memory-audit",
+        "storyboard-agent",
         "factory-intsec",
         "pilot-systrap",
     }

@@ -324,7 +324,8 @@ def test_home_identity_is_a_separate_agent_only_the_job_holds():
         and d["kind"] not in ("Secret", "Role")
         and d is not bootstrap
     ]
-    assert holders == [("CronJob", _JOB)]
+    # Only the v1 triage job and the isolated v2 intsec-apply worker hold the fix key.
+    assert set(holders) == {("CronJob", _JOB), ("Deployment", "intsec-apply")}
     connector = _one(docs, "ConfigMap", "factory-connector", "factory")
     assert "homelab-intsec-fix" not in json.dumps(connector["data"])
 

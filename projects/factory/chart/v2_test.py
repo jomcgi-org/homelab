@@ -1088,3 +1088,208 @@ def test_v2_review_live_cutover_with_v1_reviewer_disabled_and_planner_enabled() 
         for r in ra_cnp["spec"]["egress"]
         for ep in r.get("toEndpoints", [])
     )
+
+
+def test_v2_author_apply_config_mounts_and_egress() -> None:
+    docs = _render("v2.enabled=true")
+
+    cm = _one(docs, "ConfigMap", "author-apply-config")
+    raw_cfg = cm["data"]["config.yaml"]
+    assert _FORBIDDEN_CLUSTER_SUFFIX not in raw_cfg
+    cfg = yaml.safe_load(raw_cfg)
+    assert (
+        cfg["pushGuardUrl"]
+        == "https://factory-push-guard.factory-r-homelab.svc/jomcgi-org/homelab.git"
+    )
+    assert (
+        cfg["pushGuardTlsCert"]
+        == "/run/podidentity.podcert.ate.dev/credential-bundle.pem"
+    )
+    assert (
+        cfg["pushGuardTlsKey"]
+        == "/run/podidentity.podcert.ate.dev/credential-bundle.pem"
+    )
+    assert cfg["pushGuardTlsCa"] == "/run/servicedns.podcert.ate.dev/trust-bundle.pem"
+    assert cfg["brokerUrl"] == "http://factory-broker.factory.svc:8081"
+    assert cfg["brokerTokenFile"] == "/var/run/broker/token"
+    assert cfg["githubApiBaseUrl"] == "https://api.github.com"
+    assert cfg["itsaplanUrl"] == "http://factory-itsaplan-api.factory.svc:3000"
+    assert cfg["itsaplanKeyFile"] == "/var/run/secrets/itsaplan/apiKey"
+
+    deploy = _one(docs, "Deployment", "author-apply")
+    pod = deploy["spec"]["template"]["spec"]
+    mounts = {m["name"]: m for m in pod["containers"][0]["volumeMounts"]}
+    assert mounts["podidentity"]["mountPath"] == "/run/podidentity.podcert.ate.dev"
+    assert mounts["servicedns"]["mountPath"] == "/run/servicedns.podcert.ate.dev"
+    assert mounts["broker-token"]["mountPath"] == "/var/run/broker"
+    assert mounts["itsaplan-key"] == {
+        "name": "itsaplan-key",
+        "mountPath": "/var/run/secrets/itsaplan",
+        "readOnly": True,
+    }
+    vols = {v["name"]: v for v in pod["volumes"]}
+    assert vols["itsaplan-key"]["secret"] == {
+        "secretName": "factory-itsaplan-agent-factory-coordinator",
+        "optional": True,
+        "items": [{"key": "apiKey", "path": "apiKey"}],
+    }
+
+    cnp = _one(docs, "CiliumNetworkPolicy", "author-apply")
+    endpoint_targets = {
+        (
+            ep["matchLabels"].get("k8s:io.kubernetes.pod.namespace"),
+            ep["matchLabels"].get("app.kubernetes.io/name"),
+            tuple(p["port"] for tp in r["toPorts"] for p in tp["ports"]),
+        )
+        for r in cnp["spec"]["egress"]
+        for ep in r.get("toEndpoints", [])
+    }
+    assert ("factory", "temporal-server", ("7233",)) in endpoint_targets
+    assert ("factory", "factory-artifacts", ("8080",)) in endpoint_targets
+    assert ("factory", "factory-broker", ("8081",)) in endpoint_targets
+    assert ("factory", "factory-itsaplan", ("3000",)) in endpoint_targets
+    assert ("factory-r-homelab", "factory-push-guard", ("8443",)) in endpoint_targets
+
+    fqdn_rules = [r for r in cnp["spec"]["egress"] if "toFQDNs" in r]
+    assert fqdn_rules == [
+        {
+            "toFQDNs": [{"matchName": "api.github.com"}],
+            "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+        }
+    ]
+
+
+def test_v2_intsec_apply_and_runner_strict_isolation() -> None:
+    docs = _render("v2.enabled=true")
+
+    # Runner schedule fields
+    ar_cfg = yaml.safe_load(
+        _one(docs, "ConfigMap", "author-runner-config")["data"]["config.yaml"]
+    )
+    assert ar_cfg["reconcileSchedules"] is False
+    assert ar_cfg["schedulesPaused"] is True
+
+    ir_cfg = yaml.safe_load(
+        _one(docs, "ConfigMap", "intsec-runner-config")["data"]["config.yaml"]
+    )
+    assert ir_cfg["namespace"] == "factory-intsec"
+    assert ir_cfg["reconcileSchedules"] is False
+    assert ir_cfg["schedulesPaused"] is True
+    assert ir_cfg["intsecBundleBucket"] == "factory-intsec-bundles"
+
+    # intsec-apply config and dual itsaplan key mounts
+    ia_cm = _one(docs, "ConfigMap", "intsec-apply-config")
+    assert _FORBIDDEN_CLUSTER_SUFFIX not in ia_cm["data"]["config.yaml"]
+    ia_cfg = yaml.safe_load(ia_cm["data"]["config.yaml"])
+    assert ia_cfg["namespace"] == "factory-intsec"
+    assert ia_cfg["intsecBundleBucket"] == "factory-intsec-bundles"
+    assert ia_cfg["intsecProject"] == "INTSEC"
+    assert ia_cfg["homeFixProject"] == "HOME"
+    assert ia_cfg["intsecAgentKey"] == "homelab-intsec"
+    assert ia_cfg["homeFixAgentKey"] == "homelab-intsec-fix"
+    assert ia_cfg["itsaplanUrl"] == "http://factory-itsaplan-api.factory.svc:3000"
+    assert ia_cfg["intsecItsaplanKeyFile"] == "/var/run/secrets/itsaplan/apiKey"
+    assert ia_cfg["homeFixItsaplanKeyFile"] == "/var/run/secrets/itsaplan-fix/apiKey"
+    assert "brokerUrl" not in ia_cfg
+    assert "pushGuardUrl" not in ia_cfg
+
+    ia_pod = _one(docs, "Deployment", "intsec-apply")["spec"]["template"]["spec"]
+    ia_mounts = {
+        m["name"]: m["mountPath"] for m in ia_pod["containers"][0]["volumeMounts"]
+    }
+    assert ia_mounts["itsaplan-key"] == "/var/run/secrets/itsaplan"
+    assert ia_mounts["itsaplan-fix-key"] == "/var/run/secrets/itsaplan-fix"
+    assert "broker-token" not in ia_mounts
+    ia_vols = {v["name"]: v for v in ia_pod["volumes"]}
+    assert (
+        ia_vols["itsaplan-key"]["secret"]["secretName"]
+        == "factory-itsaplan-agent-homelab-intsec"
+    )
+    assert (
+        ia_vols["itsaplan-fix-key"]["secret"]["secretName"]
+        == "factory-itsaplan-agent-homelab-intsec-fix"
+    )
+
+    # intsec-apply egress MUST ONLY reach temporal-server:7233,
+    # factory-artifacts-intsec:8080, and factory-itsaplan-api:3000.
+    ia_cnp = _one(docs, "CiliumNetworkPolicy", "intsec-apply")
+    assert not any("toFQDNs" in r for r in ia_cnp["spec"]["egress"])
+    egress_dump = yaml.safe_dump(ia_cnp)
+    for forbidden in (
+        "api.github.com",
+        "factory-broker",
+        "factory-push-guard",
+        "otel-collector",
+    ):
+        assert forbidden not in egress_dump
+    endpoint_targets = {
+        (
+            ep["matchLabels"].get("k8s:io.kubernetes.pod.namespace"),
+            ep["matchLabels"].get("app.kubernetes.io/name"),
+            tuple(p["port"] for tp in r["toPorts"] for p in tp["ports"]),
+        )
+        for r in ia_cnp["spec"]["egress"]
+        for ep in r.get("toEndpoints", [])
+    }
+    assert endpoint_targets == {
+        ("factory", "temporal-server", ("7233",)),
+        ("factory", "factory-artifacts-intsec", ("8080",)),
+        ("factory", "factory-itsaplan", ("3000",)),
+    }
+
+
+def test_v2_push_guard_admits_author_apply_mtls_and_ingress() -> None:
+    pg_overrides = (
+        "pushGuard.enabled=true",
+        "pushGuard.image.digest=sha256:" + "a" * 64,
+        "pushGuard.indexSHA256=" + "b" * 64,
+    )
+
+    off_docs = _render("v2.enabled=false", "reviewer.enabled=true", *pg_overrides)
+    off_deploy = _one(off_docs, "Deployment", "factory-push-guard")
+    off_receiver = off_deploy["spec"]["template"]["spec"]["containers"][0]
+    assert "env" not in off_receiver
+    off_cnp = _one(off_docs, "CiliumNetworkPolicy", "factory-push-guard")
+    assert off_cnp["spec"]["ingress"] == [
+        {
+            "fromEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "ate-system",
+                        "app": "atenet-egress",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8443", "protocol": "TCP"}]}],
+        }
+    ]
+
+    on_docs = _render("v2.enabled=true", *pg_overrides)
+    on_deploy = _one(on_docs, "Deployment", "factory-push-guard")
+    on_receiver = on_deploy["spec"]["template"]["spec"]["containers"][0]
+    envs = {e["name"]: e["value"] for e in on_receiver.get("env", [])}
+    assert envs["PUSH_GUARD_ALLOWED_SPIFFE_IDS"] == (
+        "spiffe://cluster.local/ns/ate-system/sa/atenet-egress,"
+        "spiffe://cluster.local/ns/factory/sa/author-apply"
+    )
+    on_cnp = _one(on_docs, "CiliumNetworkPolicy", "factory-push-guard")
+    assert on_cnp["spec"]["ingress"] == [
+        {
+            "fromEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "ate-system",
+                        "app": "atenet-egress",
+                    }
+                },
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "factory",
+                        "app.kubernetes.io/name": "factory-v2-worker",
+                        "factory.jomcgi.dev/v2-role": "author-apply",
+                    }
+                },
+            ],
+            "toPorts": [{"ports": [{"port": "8443", "protocol": "TCP"}]}],
+        }
+    ]
