@@ -53,16 +53,16 @@
         }
       }
     },
-    "factory-reviewer": {
-      "FACTORY_REVIEWER_CONFIG": {
+    "review-apply": {
+      "--config": {
         "mount": {
           "subPath": null,
           "subPathExpr": null
         },
-        "value": "/etc/factory-reviewer/config.yaml",
+        "value": "/etc/factory-v2-worker/config.yaml",
         "volume": {
           "configMap": {
-            "name": "factory-reviewer"
+            "name": "review-apply-config"
           },
           "name": "config"
         }
@@ -77,7 +77,7 @@
       "triage.acceptance.txt"
     ],
     "factory-review-broker": ["config.yaml"],
-    "factory-reviewer": ["coder.acceptance.txt", "config.yaml"]
+    "review-apply-config": ["config.yaml"]
   },
   "connector": {
     "bindings": [
@@ -104,6 +104,36 @@
       }
     ]
   },
+  "reviewApply": {
+    "artifactsTokenFile": "/var/run/artifacts/token",
+    "artifactsUrl": "http://factory-artifacts.factory.svc:8080",
+    "authorApproved": true,
+    "brokerTokenFile": "/var/run/broker/token",
+    "brokerUrl": "http://factory-broker.factory.svc:8081",
+    "githubApiBaseUrl": "https://api.github.com",
+    "humanApprovers": ["jomcgi"],
+    "humanGateLabels": ["human", "needs-human", "hold"],
+    "humanGatePaths": [],
+    "metricsAddr": ":9090",
+    "modelVerifierUrl": "http://127.0.0.1:8085",
+    "namespace": "factory",
+    "requiredChecks": ["pr-checks"],
+    "reviewBrokerTokenFile": "/var/run/review-broker/token",
+    "reviewBrokerUrl": "http://factory-review-broker.factory-review-broker.svc:8081",
+    "reviewCheckName": "factory review",
+    "reviewShadowMode": false,
+    "role": "review-apply",
+    "semgrepAppId": 0,
+    "semgrepCheckName": "semgrep-cloud-platform/scan",
+    "taskQueue": "review-apply",
+    "temporalAddress": "temporal-server.factory.svc:7233",
+    "temporalServerName": "temporal-server.factory.svc",
+    "temporalTlsCa": "/run/servicedns.podcert.ate.dev/trust-bundle.pem",
+    "temporalTlsCert": "/run/podidentity.podcert.ate.dev/credential-bundle.pem",
+    "temporalTlsKey": "/run/podidentity.podcert.ate.dev/credential-bundle.pem",
+    "trustedCommenters": ["jomcgi"],
+    "useBuildIdForVersioning": false
+  },
   "reviewBroker": {
     "githubReview": {
       "appIdFile": "/etc/factory-review-github-app/app-id",
@@ -113,46 +143,5 @@
       "installationIdFile": "/etc/factory-review-github-app/installation-id",
       "privateKeyFile": "/etc/factory-review-github-app/private-key"
     }
-  },
-  "reviewer": {
-    "appId": 5758326,
-    "bindings": [
-      {
-        "authorApproved": true,
-        "baseBranch": "main",
-        "branchPrefix": "factory/",
-        "deferAtReviewCap": true,
-        "enqueueAuthors": [],
-        "generatedPaths": [
-          "**/*.lock",
-          "**/*.lock.json",
-          "**/*-lock.json",
-          "**/*-lock.yaml",
-          "**/go.sum",
-          "**/render.sha256",
-          "**/BUILD",
-          "**/BUILD.bazel",
-          "**/charts/*.tgz",
-          "projects/home-cluster/platform/*/resources/upstream/*.yaml"
-        ],
-        "humanApprovers": ["jomcgi"],
-        "interdiffAgent": "homelab-reviewer-interdiff",
-        "itsaplanProject": "HOME",
-        "name": "homelab",
-        "owner": "jomcgi-org",
-        "repo": "homelab",
-        "requiredChecks": [
-          {
-            "name": "pr-checks",
-            "statusCreator": "buildbuddy-io[bot]"
-          }
-        ],
-        "reviewAfterChecks": true,
-        "reviewAuthors": ["jomcgi", "jomcgi-factory[bot]"]
-      }
-    ],
-    "checkName": "factory review",
-    "holdRulings": true,
-    "ruleIds": []
   }
 }

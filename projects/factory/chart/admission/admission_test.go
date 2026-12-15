@@ -46,7 +46,7 @@ func input(t *testing.T, key string) string {
 // Exercise the API server's RBAC authorizer against the actual chart grants.
 func TestActionPermissions(t *testing.T) {
 	ctx := context.Background()
-	rendered, err := exec.Command(input(t, "HELM_BIN"), "template", "factory", filepath.Dir(input(t, "FACTORY_CHART")), "-s", "templates/runbook-revert.yaml", "-s", "templates/runbook-deadline.yaml", "-s", "templates/repositories.yaml", "-s", "templates/reviewer-repositories.yaml", "--set", "runbookRevert.enabled=true,workers.drainBeforeScaleDown=true", "-f", input(t, "DEPLOY_VALUES")).Output()
+	rendered, err := exec.Command(input(t, "HELM_BIN"), "template", "factory", filepath.Dir(input(t, "FACTORY_CHART")), "-s", "templates/runbook-revert.yaml", "-s", "templates/runbook-deadline.yaml", "-s", "templates/repositories.yaml", "-s", "templates/reviewer-repositories.yaml", "--set", "runbookRevert.enabled=true,workers.drainBeforeScaleDown=true,reviewer.enabled=true", "-f", input(t, "DEPLOY_VALUES")).Output()
 	if err != nil {
 		t.Fatal(err)
 	}

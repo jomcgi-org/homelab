@@ -94,6 +94,8 @@ def _render(overrides: list[str] | None = None) -> list[dict[str, Any]]:
         "--set",
         "planner.enabled=false",
         "--set",
+        "reviewer.enabled=true",
+        "--set",
         "agents.reviewer.harness=codex",
         "--set",
         "agents.reviewer.model=gpt-6.2-sol",

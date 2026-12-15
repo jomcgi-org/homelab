@@ -71,7 +71,9 @@ def test_v2_disabled_by_default_renders_zero_v2_objects() -> None:
     assert chart_defaults["v2"]["enabled"] is False
     assert chart_defaults["broker"]["v2Grants"]["enabled"] is False
 
-    docs = _render("v2.enabled=false", "broker.v2Grants.enabled=false")
+    docs = _render(
+        "v2.enabled=false", "broker.v2Grants.enabled=false", "reviewer.enabled=true"
+    )
     v2_docs = [
         (d["kind"], d["metadata"]["name"])
         for d in docs
@@ -660,7 +662,7 @@ def test_v2_github_receiver_temporal_bridge() -> None:
         "githubReceiver.repositoryIds[0]=123",
     )
 
-    off_docs = _render("v2.enabled=false", *base)
+    off_docs = _render("v2.enabled=false", "reviewer.enabled=true", *base)
     assert not any(
         d["kind"] == "ServiceAccount"
         and d["metadata"]["name"] == "factory-github-receiver"
@@ -761,7 +763,9 @@ def test_v2_review_apply_shadow_config_and_egress() -> None:
     assert cfg["brokerUrl"] == "http://factory-broker.factory.svc:8081"
     assert cfg["brokerTokenFile"] == "/var/run/broker/token"
     assert cfg["githubApiBaseUrl"] == "https://api.github.com"
-    assert cfg["reviewShadowMode"] is True
+    assert cfg["reviewShadowMode"] is False
+    chart_defaults = yaml.safe_load((_CHART / "values.yaml").read_text())
+    assert chart_defaults["v2"]["review"]["shadowMode"] is True
     assert cfg["reviewCheckName"] == "factory review"
     assert cfg["reviewerTemplate"] == "reviewer-v2-claude-r6"
     assert cfg["reviewerAtespace"] == "factory-r-homelab-review"

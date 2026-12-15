@@ -350,7 +350,6 @@ def test_reviewed_planner_schedule_reaches_the_connector(tmp_path: Path) -> None
     assert _config(configured)["plannerSchedules"] == [
         schedule,
         *yaml.safe_load((_CHART_DIR / "files/memory-audit.yaml").read_text()),
-        *yaml.safe_load((_CHART_DIR / "files/tool-guidance.yaml").read_text()),
     ]
     assert (
         _pod(baseline)["metadata"]["annotations"]["checksum/config"]
@@ -879,19 +878,6 @@ def test_policy_egress_only_to_its_peers() -> None:
             ],
             None,
             "8083",
-        ),
-        (
-            [
-                {
-                    "matchLabels": {
-                        "k8s:io.kubernetes.pod.namespace": "factory",
-                        "app.kubernetes.io/name": "factory-reviewer",
-                        "app.kubernetes.io/instance": "factory",
-                    }
-                }
-            ],
-            None,
-            "8091",
         ),
         # BuildBuddy's GetLog API, for CI evidence (HOME-125).
         (None, [{"matchName": "jomcgi.buildbuddy.io"}], "443"),
@@ -1450,8 +1436,10 @@ def test_reaper_pod_permissions():
         } == namespaces
     for role in (d for d in roles if d["kind"] == "Role"):
         # patch (the deletion cost) only where a pool autoscales: the coder
-        # and reviewer pools, enabled in the deploy values.
-        verbs = ["get", "list", "watch", "delete", "patch"]
+        # pool is enabled in the deploy values, while v1 reviewer is disabled.
+        verbs = ["get", "list", "watch", "delete"]
+        if role["metadata"]["namespace"] == "factory-r-homelab":
+            verbs.append("patch")
         assert role["rules"] == [
             {"apiGroups": [""], "resources": ["pods"], "verbs": verbs}
         ]
@@ -1568,7 +1556,6 @@ def test_runbook_container_resources_and_probes() -> None:
     for namespace, deployment, name in (
         ("grafana", "runbook-deadline", "webhook"),
         (_NS, "factory-connector", "runbook-owner"),
-        (_NS, "factory-reviewer-runbook", "runbook-owner"),
     ):
         pod = _in(docs, "Deployment", namespace, deployment)["spec"]["template"]["spec"]
         (container,) = [c for c in pod["containers"] if c["name"] == name]
@@ -1577,6 +1564,19 @@ def test_runbook_container_resources_and_probes() -> None:
         if name == "webhook":
             for probe in ("readinessProbe", "livenessProbe"):
                 assert container[probe]["tcpSocket"]["port"] == 8443
+    reviewer_docs = [
+        doc
+        for doc in yaml.safe_load_all(
+            _helm(_CHART_DIR, ["--set", "reviewer.enabled=true"])
+        )
+        if doc
+    ]
+    pod = _in(reviewer_docs, "Deployment", _NS, "factory-reviewer-runbook")["spec"][
+        "template"
+    ]["spec"]
+    (container,) = [c for c in pod["containers"] if c["name"] == "runbook-owner"]
+    assert container["resources"]["requests"] == {"cpu": "10m", "memory": "32Mi"}
+    assert container["resources"]["limits"]["memory"] == "128Mi"
 
 
 @pytest.mark.parametrize("enabled", [False, True])

@@ -4282,12 +4282,15 @@ def _render_deploy(extra: list[str] | None = None) -> list[dict[str, Any]]:
 
 
 def test_deploy_values_give_every_agent_the_workers_ai_route() -> None:
-    # HOME-1458: the coder, reviewer, planner, both INTSEC Agents, Fable and
-    # the Arbiter (HOME-1445) have the route. Each of their namespaces holds
-    # one item and one policy.
+    # HOME-1458: the coder, planner, both INTSEC Agents, Fable and the Arbiter
+    # (HOME-1445) have the route (v1 reviewer is disabled after Slice 2 cutover).
+    # Each of their namespaces holds one item and one policy.
     docs = _render_deploy()
+    active_agents = {
+        ns: name for ns, name in _FACTORY_AGENTS.items() if not ns.endswith("-review")
+    }
     namespaces = [
-        *_FACTORY_AGENTS,
+        *active_agents,
         "factory-memory-audit",
         "factory-intsec",
         "factory-fable",
@@ -4299,12 +4302,10 @@ def test_deploy_values_give_every_agent_the_workers_ai_route() -> None:
         if d["kind"] == "Agent"
         and {"name": "workers-ai"} in d["spec"].get("egressPolicyRefs", [])
     ) == sorted(
-        [*_FACTORY_AGENTS.items()]
+        [*active_agents.items()]
         + [("factory-r-homelab", name) for name in _CODER_ARM_AGENTS]
         + [
             ("factory-memory-audit", "homelab-planner"),
-            # HOME-800: the high-effort interdiff reviewer shares the route.
-            ("factory-r-homelab-review", "homelab-reviewer-interdiff"),
             ("factory-intsec", "intsec-audit"),
             ("factory-intsec", "intsec-triage"),
             ("factory-fable", "fable"),
@@ -4335,6 +4336,7 @@ def test_factory_agents_get_only_factory_sql() -> None:
     # with the factory_reader login.
     docs = _render_deploy(
         [
+            "reviewer.enabled=true",
             "observe.repositoryReads.homelab=false",
             "factoryRun.hideDirectMCP=false",
         ]
@@ -4365,7 +4367,9 @@ def test_factory_agents_get_only_factory_sql() -> None:
         env["FACTORY_SQL_FACTORY_DATABASE_URL_FILE"]["value"]
         == "/var/run/secrets/factory-sql/factory/DATABASE_URL"
     )
-    off = _render_deploy(["observe.factoryAgents.enabled=false"])
+    off = _render_deploy(
+        ["reviewer.enabled=true", "observe.factoryAgents.enabled=false"]
+    )
     for ns, name in _FACTORY_AGENTS.items():
         inline = _in(off, "Agent", ns, name)["spec"]["template"]["inline"]
         assert all(
@@ -4385,6 +4389,7 @@ def test_factory_sql_prompts_keep_decision_authority() -> None:
     # binding gets that line.
     docs = _render_deploy(
         [
+            "reviewer.enabled=true",
             "observe.repositoryReads.homelab=false",
             "factoryRun.hideDirectMCP=false",
         ]
@@ -4591,10 +4596,10 @@ def test_every_worker_pool_runs_only_on_agent_nodes() -> None:
     docs = _render_deploy()
     pools = [d for d in docs if d["kind"] == "WorkerPool"]
     names = {(p["metadata"]["namespace"], p["metadata"]["name"]) for p in pools}
-    # The coder, reviewer and planner bindings, Bosun and INTSEC at least.
+    # The coder and planner bindings, Bosun and INTSEC at least (v1 reviewer
+    # is disabled in deploy values after Slice 2 cutover).
     assert {
         ("factory-r-homelab", "homelab-codex"),
-        ("factory-r-homelab-review", "homelab-reviewer"),
         ("factory-r-homelab-planner", "homelab-planner"),
         ("factory-discord-agent", "bosun"),
         ("factory-intsec", "intsec-audit"),
@@ -4612,7 +4617,7 @@ def test_the_reviewer_pool_prefers_agent_nodes() -> None:
     # workstation node. It still prefers agent nodes and has no requirement.
     (pool,) = [
         d
-        for d in _render_deploy()
+        for d in _render_deploy(["reviewer.enabled=true"])
         if d["kind"] == "WorkerPool" and d["metadata"]["name"] == "homelab-reviewer"
     ]
     assert pool["spec"]["template"]["nodeAffinity"] == {
@@ -4628,7 +4633,9 @@ def test_the_reviewer_pool_prefers_agent_nodes() -> None:
     # The default stays a requirement.
     (pool,) = [
         d
-        for d in _render_deploy(["agents.reviewer.worker.agentNodes=required"])
+        for d in _render_deploy(
+            ["reviewer.enabled=true", "agents.reviewer.worker.agentNodes=required"]
+        )
         if d["kind"] == "WorkerPool" and d["metadata"]["name"] == "homelab-reviewer"
     ]
     assert pool["spec"]["template"]["nodeAffinity"] == _AGENT_AFFINITY
@@ -4835,7 +4842,7 @@ def test_repository_observe_reads(discord_tools: bool) -> None:
             "factoryRun.callers.discordServerAgents.homelab=false",
             "factoryRun.callers.discordServerAgents.unsafe=false",
         ]
-    docs = _render_deploy(settings)
+    docs = _render_deploy(["reviewer.enabled=true", *settings])
     reads = ["metrics", "alerts", "rollout_status", "k8s_get", "logs"]
     for suffix, role, tools in [
         ("", "codex", reads + ["ci_log"]),
@@ -4927,7 +4934,7 @@ def test_claude_api_key_projection(enabled: bool, provision: bool) -> None:
 
 
 def test_tool_guidance_uses_read_only_review_binding() -> None:
-    docs = _render_deploy()
+    docs = _render_deploy(["reviewer.enabled=true"])
     config = yaml.safe_load(
         _in(docs, "ConfigMap", "factory", "factory-connector")["data"]["config.yaml"]
     )
@@ -5185,6 +5192,7 @@ def test_factory_run_all_eligible_callers_and_isolation() -> None:
     docs = _render_deploy(
         [
             "clusterDomain=example.test",
+            "reviewer.enabled=true",
             "factoryRun.enabled=true",
             "factoryRun.callers.discordServerAgents.homelab=true",
             "factoryRun.callers.discordServerAgents.unsafe=true",
@@ -5431,7 +5439,13 @@ def test_factory_run_validation_fails_closed() -> None:
 
 
 def test_factory_run_hide_direct_mcp_delegates_to_egress_policy() -> None:
-    docs = _render_deploy(["clusterDomain=example.test"])
+    docs = _render_deploy(
+        [
+            "clusterDomain=example.test",
+            "reviewer.enabled=true",
+            "factoryRun.callers.reviewers={homelab}",
+        ]
+    )
     catalog = yaml.safe_load(
         _in(docs, "ConfigMap", "factory", "factory-run-catalog")["data"]["catalog.yaml"]
     )["callers"]

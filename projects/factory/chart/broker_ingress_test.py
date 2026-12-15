@@ -100,7 +100,6 @@ def test_broker_ingress(leaderboard):
             "gateway.envoyproxy.io/owning-gateway-name": "edge",
             "gateway.envoyproxy.io/owning-gateway-namespace": "edge",
         },
-        {NS: "factory", NAME: "factory-reviewer", INSTANCE: "factory"},
         {
             NS: "factory",
             NAME: "factory-v2-worker",
