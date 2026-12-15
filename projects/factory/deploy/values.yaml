@@ -74,6 +74,7 @@ pushGuard:
   image:
     digest: sha256:61a0037521fbf2457aca2f4ced583b238c22e9b0cbdae5a14ff0a0f1ac2fb506
   indexSHA256: ce0b00ecc07454e84a59b7da43c79668faa8bab65a5e200210a74ed7893882ed
+  storageSize: 2Gi
 
 # itsaplan at factory-plan.jomcgi.dev, behind the edge's Authentik sign-in.
 itsaplan:

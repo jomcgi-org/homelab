@@ -12,10 +12,11 @@ go_library(
     importpath = "github.com/jomcgi/homelab/projects/factory/discord/cmd/discord-bridge",
     visibility = ["//visibility:private"],
     deps = [
-        "//projects/factory/connector/kagent",
+        "//projects/bosun/stream",
         "//projects/factory/discord",
         "//projects/factory/discord/archive",
         "//projects/factory/discord/artifacts",
+        "//projects/factory/run/ateapi",
         "@com_github_lib_pq//:pq",
         "@com_github_prometheus_client_golang//prometheus",
         "@com_github_prometheus_client_golang//prometheus/promhttp",

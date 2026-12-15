@@ -87,6 +87,24 @@ type Config struct {
 	SessionEpoch string `json:"-"`
 	// Unsafe places Joe's unsafe mode (HOME-938, unsafe.go); zero for none.
 	Unsafe UnsafeConfig `json:"-"`
+	// DirectAte holds the direct-ATE pool routing injected by the standalone
+	// Bosun chart (Factory v2 Slice 5); nil when absent.
+	DirectAte *DirectAteConfig `json:"-"`
+}
+
+// DirectAtePool describes one scale-to-zero Substrate WorkerPool from policy.json.
+type DirectAtePool struct {
+	Atespace         string `json:"atespace"`
+	Pool             string `json:"pool"`
+	Class            string `json:"class,omitempty"`
+	HermesCheckpoint bool   `json:"hermesCheckpoint,omitempty"`
+}
+
+// DirectAteConfig holds direct-ATE pool routing and artifacts metadata from policy.json.
+type DirectAteConfig struct {
+	ArtifactsURL       string                   `json:"artifactsUrl,omitempty"`
+	StreamPathTemplate string                   `json:"streamPathTemplate,omitempty"`
+	Pools              map[string]DirectAtePool `json:"pools,omitempty"`
 }
 
 // dedupeWindow is how long a message ID is remembered. An older message

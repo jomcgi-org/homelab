@@ -144,7 +144,7 @@ func connectArchive(ctx context.Context) (*sql.DB, error) {
 	// messages; an unreadable ID leaves it no row.
 	joe := archive.JoeReader{Role: os.Getenv("ARCHIVE_JOE_ROLE")}
 	if joe.Role != "" {
-		joe.UserID, _ = fileValue(os.Getenv("DISCORD_OPERATOR_USER_FILE"))()
+		joe.UserID, _ = fileValue(firstEnv("DISCORD_OPERATOR_USER_FILE", "OPERATOR_USER_ID_FILE"))()
 	}
 	if err := archive.Migrate(mctx, db, os.Getenv("ARCHIVE_READER_ROLE"), os.Getenv("ARCHIVE_SQL_ROLE"), joe); err != nil {
 		db.Close()

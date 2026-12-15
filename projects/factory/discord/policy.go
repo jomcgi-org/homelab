@@ -32,6 +32,8 @@ type policyFile struct {
 	SessionEpoch string `json:"sessionEpoch"`
 	// Unsafe turns on Joe's unsafe mode (HOME-938, unsafe.go).
 	Unsafe *unsafeFile `json:"unsafe"`
+	// DirectAte holds standalone Bosun direct-ATE pool routing.
+	DirectAte *DirectAteConfig `json:"directAte"`
 }
 
 // unsafeFile places unsafe mode. Both fields are required.
@@ -200,6 +202,14 @@ func ParsePolicy(data []byte) (Config, error) {
 		c.OperatorOnly = true
 	default:
 		return Config{}, fmt.Errorf("users: %q is not all or operator", p.Users)
+	}
+	if p.DirectAte != nil {
+		for name, pool := range p.DirectAte.Pools {
+			if strings.TrimSpace(pool.Atespace) == "" || strings.TrimSpace(pool.Pool) == "" {
+				return Config{}, fmt.Errorf("directAte: pool %q requires atespace and pool", name)
+			}
+		}
+		c.DirectAte = p.DirectAte
 	}
 	return c, nil
 }
