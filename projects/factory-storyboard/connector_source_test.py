@@ -437,6 +437,10 @@ def test_intsec_embargo_enforced_across_all_five_factory_v2_views():
         )
 
         cur = db.cursor(_Cursor)
+        embargo_sql = connector_source._embargo_sql(
+            cur, "factory_v2.storyboard_delivery"
+        )
+        assert "%" not in embargo_sql
         for issue_id in (99, 98, 97):
             assert connector_source.issue_owner(cur, "HOME", issue_id) is None
             assert connector_source.delivery(cur, "HOME", issue_id, True) is None
