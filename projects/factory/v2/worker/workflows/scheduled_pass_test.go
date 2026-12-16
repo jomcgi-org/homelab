@@ -292,3 +292,33 @@ func TestScheduledPassCrossDomainRejection(t *testing.T) {
 		t.Fatalf("expected %s for agent pass targeting factory-intsec, got %v", intsec.ErrorTypeDomainViolation, err)
 	}
 }
+
+func TestScheduledPassResolvesPlaceholderScheduledBucketToUniqueTurnID(t *testing.T) {
+	env, _, passActs, _, _ := newGuardedScheduledPassEnv(t)
+	var seenTurnID string
+	var seenBucket string
+	env.OnActivity(passActs.PrepareAgentPass, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+		in := args.Get(1).(schedules.PrepareAgentPassInput)
+		seenBucket = in.Bucket
+		seenTurnID = in.TurnID
+	}).Return(schedules.PrepareAgentPassResult{
+		Action: "skip", SkipReason: "test",
+	}, nil).Once()
+
+	env.ExecuteWorkflow(workflows.ScheduledPassWorkflow, workflows.ScheduledPassInput{
+		PassName:       schedules.PassFactoryMemoryAudit,
+		Bucket:         "scheduled",
+		Mode:           string(schedules.PassModeAgent),
+		Namespace:      roles.NamespaceFactory,
+		ApplyTaskQueue: string(roles.RoleAuthorApply),
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatalf("ScheduledPassWorkflow: %v", err)
+	}
+	if seenBucket == "" || seenBucket == "scheduled" {
+		t.Fatalf("expected placeholder bucket 'scheduled' to resolve to unique timestamp/workflow bucket, got %q", seenBucket)
+	}
+	if seenTurnID == "pass-factory-memory-audit-scheduled-t1" {
+		t.Fatalf("expected per-run TurnID, got static colliding TurnID %q", seenTurnID)
+	}
+}

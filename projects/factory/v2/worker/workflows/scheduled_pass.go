@@ -126,6 +126,7 @@ func runScheduledPassV2(ctx workflow.Context, in ScheduledPassInput) (ScheduledP
 	if strings.TrimSpace(in.PassName) == "" {
 		return ScheduledPassResult{}, temporal.NewNonRetryableApplicationError("scheduled pass: pass_name is required", "InvalidScheduledPassInput", nil)
 	}
+	in.Bucket = effectivePassBucket(ctx, in.PassName, in.Bucket)
 
 	cancelCh := workflow.GetSignalChannel(ctx, SignalScheduledPassCancel)
 	cancelled := false
@@ -169,6 +170,24 @@ func runScheduledPassV2(ctx workflow.Context, in ScheduledPassInput) (ScheduledP
 			nil,
 		)
 	}
+}
+
+func effectivePassBucket(ctx workflow.Context, passName, rawBucket string) string {
+	b := strings.TrimSpace(rawBucket)
+	if b != "" && b != "scheduled" {
+		return b
+	}
+	if info := workflow.GetInfo(ctx); info != nil {
+		wfID := strings.TrimSpace(info.WorkflowExecution.ID)
+		prefix := "pass/" + strings.TrimSpace(passName) + "-"
+		if rest, ok := strings.CutPrefix(wfID, prefix); ok && rest != "" {
+			return rest
+		}
+		if wfID != "" && wfID != "default-test-workflow-id" {
+			return wfID
+		}
+	}
+	return workflow.Now(ctx).UTC().Format("2006-01-02T15:04:05Z")
 }
 
 func runControlPlanePass(
