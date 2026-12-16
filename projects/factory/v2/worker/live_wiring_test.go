@@ -230,3 +230,100 @@ func TestBuildPassAndIntsecActivitiesWireAllLiveCollaborators(t *testing.T) {
 		t.Fatalf("intsec-apply activities missing live trackers: %+v", intsecActs)
 	}
 }
+
+func TestLiveBrokerQuotaGuardrailsSkipBeforeDispatch(t *testing.T) {
+	tokFile := filepath.Join(t.TempDir(), "broker-token")
+	if err := os.WriteFile(tokFile, []byte("broker-tok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	codexPct := 65
+	claudeWarn := true
+	brokerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer broker-tok" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/codex/quota":
+			_ = json.NewEncoder(w).Encode(brokerQuotaStatus{MaxUsedPercent: &codexPct})
+		case "/claude/quota":
+			_ = json.NewEncoder(w).Encode(brokerQuotaStatus{Warning: claudeWarn})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer brokerSrv.Close()
+
+	qc := &liveBrokerQuotaClient{BaseURL: brokerSrv.URL, TokenFile: tokFile}
+	backend := &liveAgentPassBackend{
+		Quota:               qc,
+		CodexMaxUsedPercent: 60,
+		ClaudeShedOnWarning: true,
+	}
+
+	// Scheduled Codex pass skips at 65% >= 60% cap (no HPA wake).
+	triageSpec, ok := schedules.LookupPass(schedules.PassTriage)
+	if !ok {
+		t.Fatal("missing triage spec")
+	}
+	prep, err := backend.Prepare(context.Background(), triageSpec, schedules.PrepareAgentPassInput{PassName: schedules.PassTriage})
+	if err != nil {
+		t.Fatalf("Prepare(triage): %v", err)
+	}
+	if prep.Action != "skip" || prep.SkipReason != "codex_quota_cap_65_pct" {
+		t.Fatalf("Prepare(triage at 65%%) = %+v, want skip codex_quota_cap_65_pct", prep)
+	}
+
+	// Below cap (55% < 60%): runs with tuned ReasoningEffort ("high").
+	codexPct = 55
+	prep, err = backend.Prepare(context.Background(), triageSpec, schedules.PrepareAgentPassInput{PassName: schedules.PassTriage})
+	if err != nil {
+		t.Fatalf("Prepare(triage below cap): %v", err)
+	}
+	if prep.Action != "run" || prep.ReasoningEffort != "high" {
+		t.Fatalf("Prepare(triage at 55%%) = %+v, want run with ReasoningEffort=high", prep)
+	}
+
+	// Claude pass skips on warning when ClaudeShedOnWarning is enabled.
+	claudeSpec := schedules.PassSpec{Name: "claude-test", CLI: "claude", Model: "claude-sonnet-5-5"}
+	prep, err = backend.Prepare(context.Background(), claudeSpec, schedules.PrepareAgentPassInput{})
+	if err != nil {
+		t.Fatalf("Prepare(claude): %v", err)
+	}
+	if prep.Action != "skip" || prep.SkipReason != "claude_quota_warning" {
+		t.Fatalf("Prepare(claude on warning) = %+v, want skip claude_quota_warning", prep)
+	}
+
+	// itsaplan-reconcile skips coder dispatch when Codex >= 80%.
+	codexPct = 82
+	keyFile := filepath.Join(t.TempDir(), "apiKey")
+	if err := os.WriteFile(keyFile, []byte("k-coord\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	trackerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/projects/HOME":
+			_, _ = w.Write([]byte(`{"columns":[{"id":2,"name":"Ready"}]}`))
+		case "/projects/HOME/issues":
+			_, _ = w.Write([]byte(`[{"id":14,"identifier":"HOME-14","title":"Ready task","columnId":2,"delegateUserId":"coder","labelIds":[]}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer trackerSrv.Close()
+
+	wf := &fakeWorkflowStarter{}
+	rec := &liveItsaplanReconciler{
+		Tracker:             &liveItsaplanREST{BaseURL: trackerSrv.URL, APIKeyFile: keyFile},
+		Temporal:            wf,
+		Quota:               qc,
+		CodexMaxUsedPercent: 80,
+	}
+	res, err := rec.ReconcileItsaplan(context.Background(), "2026-12-16T23:55Z", "")
+	if err != nil {
+		t.Fatalf("ReconcileItsaplan: %v", err)
+	}
+	if len(wf.started) != 0 || res.Status != "skipped:codex_quota_cap_82_pct" {
+		t.Fatalf("ReconcileItsaplan at 82%% = (%+v, started=%v), want skipped with 0 started", res, wf.started)
+	}
+}

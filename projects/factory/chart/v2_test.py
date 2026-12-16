@@ -1320,3 +1320,21 @@ def test_v2_push_guard_admits_only_author_apply_mtls_and_ingress() -> None:
             "toPorts": [{"ports": [{"port": "8443", "protocol": "TCP"}]}],
         }
     ]
+
+
+def test_v2_subscription_quota_guardrails_wired_in_deploy_values() -> None:
+    docs = _render("v2.enabled=true")
+    aa_cfg = yaml.safe_load(
+        _one(docs, "ConfigMap", "author-apply-config")["data"]["config.yaml"]
+    )
+    assert aa_cfg["codexScheduledMaxUsedPercent"] == 60
+    assert aa_cfg["codexCoderMaxUsedPercent"] == 80
+    assert aa_cfg["claudeShedOnWarning"] is True
+
+    broker_cfg = yaml.safe_load(
+        _one(docs, "ConfigMap", "factory-broker")["data"]["config.yaml"]
+    )
+    assert broker_cfg["claude"]["shedOnWarningAtespaces"] == [
+        "factory-r-homelab-review",
+        "factory-intsec",
+    ]

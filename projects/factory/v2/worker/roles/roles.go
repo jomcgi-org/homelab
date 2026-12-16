@@ -198,6 +198,12 @@ type Config struct {
 	SchedulesPaused    bool     `yaml:"schedulesPaused"`
 	OrphanAtespaces    []string `yaml:"orphanAtespaces"`
 
+	// Optional subscription quota guardrails (checked pre-dispatch on author-apply).
+	// Zero disables the percentage cap while still honoring broker exhaustion.
+	CodexScheduledMaxUsedPercent int  `yaml:"codexScheduledMaxUsedPercent"`
+	CodexCoderMaxUsedPercent     int  `yaml:"codexCoderMaxUsedPercent"`
+	ClaudeShedOnWarning          bool `yaml:"claudeShedOnWarning"`
+
 	// Optional Slice 4 isolated INTSEC worker configuration.
 	IntsecBundleBucket     string `yaml:"intsecBundleBucket"`
 	IntsecProject          string `yaml:"intsecProject"`

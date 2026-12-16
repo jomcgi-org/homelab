@@ -274,6 +274,23 @@
             "priorityClassName": { "type": "string" },
             "resources": { "type": "object" }
           }
+        },
+        "quota": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "codexScheduledMaxUsedPercent": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "codexCoderMaxUsedPercent": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "claudeShedOnWarning": { "type": "boolean" }
+          }
         }
       }
     }

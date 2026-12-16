@@ -380,14 +380,102 @@ func (iss itsaplanIssueWire) resolvedLabels(labelNames map[int64]string) []strin
 	return out
 }
 
+type brokerQuotaStatus struct {
+	Exhausted      bool   `json:"exhausted"`
+	Warning        bool   `json:"warning,omitempty"`
+	MaxUsedPercent *int   `json:"max_used_percent,omitempty"`
+	ResetsAt       string `json:"resets_at,omitempty"`
+	ReceivedAt     string `json:"received_at,omitempty"`
+}
+
+// liveBrokerQuotaClient reads factory-broker's read-only /codex/quota and
+// /claude/quota endpoints pre-dispatch so Factory v2 skips waking scale-to-zero
+// Systrap pools or launching new work items when subscription ceilings are reached.
+type liveBrokerQuotaClient struct {
+	BaseURL    string
+	TokenFile  string
+	HTTPClient *http.Client
+}
+
+func (q *liveBrokerQuotaClient) fetch(ctx context.Context, relPath string) (brokerQuotaStatus, bool) {
+	if q == nil {
+		return brokerQuotaStatus{}, false
+	}
+	base := strings.TrimRight(strings.TrimSpace(q.BaseURL), "/")
+	if base == "" {
+		return brokerQuotaStatus{}, false
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+relPath, nil)
+	if err != nil {
+		return brokerQuotaStatus{}, false
+	}
+	req.Header.Set("Accept", "application/json")
+	if strings.TrimSpace(q.TokenFile) != "" {
+		raw, err := os.ReadFile(q.TokenFile)
+		if err != nil {
+			return brokerQuotaStatus{}, false
+		}
+		if tok := strings.TrimSpace(string(raw)); tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+	}
+	hc := q.HTTPClient
+	if hc == nil {
+		hc = &http.Client{Timeout: 10 * time.Second}
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return brokerQuotaStatus{}, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return brokerQuotaStatus{}, false
+	}
+	var st brokerQuotaStatus
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&st); err != nil {
+		return brokerQuotaStatus{}, false
+	}
+	return st, true
+}
+
+func (q *liveBrokerQuotaClient) AllowCodex(ctx context.Context, maxUsedPercent int) (bool, string) {
+	st, ok := q.fetch(ctx, "/codex/quota")
+	if !ok {
+		return true, ""
+	}
+	if st.Exhausted {
+		return false, "codex_quota_exhausted"
+	}
+	if maxUsedPercent > 0 && st.MaxUsedPercent != nil && *st.MaxUsedPercent >= maxUsedPercent {
+		return false, fmt.Sprintf("codex_quota_cap_%d_pct", *st.MaxUsedPercent)
+	}
+	return true, ""
+}
+
+func (q *liveBrokerQuotaClient) AllowClaude(ctx context.Context, shedOnWarning bool) (bool, string) {
+	st, ok := q.fetch(ctx, "/claude/quota")
+	if !ok {
+		return true, ""
+	}
+	if st.Exhausted {
+		return false, "claude_quota_exhausted"
+	}
+	if shedOnWarning && st.Warning {
+		return false, "claude_quota_warning"
+	}
+	return true, ""
+}
+
 type liveItsaplanReconciler struct {
-	Tracker    *liveItsaplanREST
-	GitHub     *liveGitHubREST
-	Temporal   workflowStarter
-	Project    string
-	Repo       string
-	BaseBranch string
-	MaxPerTick int
+	Tracker             *liveItsaplanREST
+	GitHub              *liveGitHubREST
+	Temporal            workflowStarter
+	Quota               *liveBrokerQuotaClient
+	CodexMaxUsedPercent int
+	Project             string
+	Repo                string
+	BaseBranch          string
+	MaxPerTick          int
 }
 
 var _ schedules.ItsaplanReconciler = (*liveItsaplanReconciler)(nil)
@@ -424,6 +512,13 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 	}
 	if r.Temporal == nil {
 		return res, nil
+	}
+	if r.Quota != nil {
+		if allowed, reason := r.Quota.AllowCodex(ctx, r.CodexMaxUsedPercent); !allowed {
+			res.Status = "skipped:" + reason
+			res.ItemsSkipped = len(issues)
+			return res, nil
+		}
 	}
 
 	maxDispatch := r.MaxPerTick
@@ -866,27 +961,49 @@ func (liveDeterministicPassRunner) SyncSemgrepFindings(_ context.Context, bucket
 // --- 5. LiveAgentPassBackend (9 planners + Fable + Arbiter + Memory Audit) --
 
 type liveAgentPassBackend struct {
-	Artifacts *review.HTTPArtifactsStore
+	Artifacts           *review.HTTPArtifactsStore
+	Quota               *liveBrokerQuotaClient
+	CodexMaxUsedPercent int
+	ClaudeShedOnWarning bool
 }
 
 var _ schedules.AgentPassBackend = (*liveAgentPassBackend)(nil)
 
-func (b *liveAgentPassBackend) Prepare(_ context.Context, spec schedules.PassSpec, _ schedules.PrepareAgentPassInput) (schedules.PrepareAgentPassResult, error) {
+func (b *liveAgentPassBackend) Prepare(ctx context.Context, spec schedules.PassSpec, _ schedules.PrepareAgentPassInput) (schedules.PrepareAgentPassResult, error) {
+	if b.Quota != nil {
+		switch strings.ToLower(strings.TrimSpace(spec.CLI)) {
+		case "codex":
+			if allowed, reason := b.Quota.AllowCodex(ctx, b.CodexMaxUsedPercent); !allowed {
+				return schedules.PrepareAgentPassResult{
+					Action:     "skip",
+					SkipReason: reason,
+				}, nil
+			}
+		case "claude":
+			if allowed, reason := b.Quota.AllowClaude(ctx, b.ClaudeShedOnWarning); !allowed {
+				return schedules.PrepareAgentPassResult{
+					Action:     "skip",
+					SkipReason: reason,
+				}, nil
+			}
+		}
+	}
 	var modelAllow []string
 	if spec.Model != "" {
 		modelAllow = []string{spec.Model}
 	}
 	return schedules.PrepareAgentPassResult{
-		Action:         "run",
-		Atespace:       spec.Atespace,
-		ActorTemplate:  spec.ActorTemplate,
-		PoolNamespace:  spec.PoolNamespace,
-		Pool:           spec.Pool,
-		CLI:            spec.CLI,
-		Model:          spec.Model,
-		MaxTurnSeconds: spec.MaxTurnSeconds,
-		MaxTurns:       spec.MaxTurns,
-		ModelAllowlist: modelAllow,
+		Action:          "run",
+		Atespace:        spec.Atespace,
+		ActorTemplate:   spec.ActorTemplate,
+		PoolNamespace:   spec.PoolNamespace,
+		Pool:            spec.Pool,
+		CLI:             spec.CLI,
+		Model:           spec.Model,
+		ReasoningEffort: spec.ReasoningEffort,
+		MaxTurnSeconds:  spec.MaxTurnSeconds,
+		MaxTurns:        spec.MaxTurns,
+		ModelAllowlist:  modelAllow,
 	}, nil
 }
 

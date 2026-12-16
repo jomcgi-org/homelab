@@ -50,6 +50,11 @@ broker:
     # v2 Claude actors are authorized per turn from durable turn_grant.model_allowlist
     # via v2Grants; static modelAllowlist entries only accept legacy session-* globs.
     modelAllowlist: {}
+    # Shed bulk factory Claude traffic on upstream warning so Bosun/interactive
+    # sessions keep headroom on a limited subscription.
+    shedOnWarningAtespaces:
+      - factory-r-homelab-review
+      - factory-intsec
 
 # Dedicated review broker (HOME-294-1): holds the reviewer GitHub App key in
 # factory-review-broker and serves review-apply only.
@@ -202,6 +207,10 @@ v2:
   schedules:
     reconcile: true
     paused: true
+  quota:
+    codexScheduledMaxUsedPercent: 60
+    codexCoderMaxUsedPercent: 80
+    claudeShedOnWarning: true
   intsec:
     enabled: true
     triageEnabled: true

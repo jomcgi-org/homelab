@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1529,11 +1530,12 @@ func TestQuotaRecorderRecoversLatestPendingReading(t *testing.T) {
 		rec := httptest.NewRecorder()
 		rl.QuotaHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/codex/quota", nil))
 		var got QuotaStatus
-		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got != want {
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("quota response = %d %s, want %+v", rec.Code, rec.Body, want)
 		}
 	}
-	checkStatus(QuotaStatus{Exhausted: true, ReceivedAt: start.Format(time.RFC3339Nano), ResetsAt: reset})
+	fullPct := 100
+	checkStatus(QuotaStatus{Exhausted: true, MaxUsedPercent: &fullPct, ReceivedAt: start.Format(time.RFC3339Nano), ResetsAt: reset})
 
 	q := newQuotaRecorder(store, grant, slog.Default())
 	defer close(q.wake)
