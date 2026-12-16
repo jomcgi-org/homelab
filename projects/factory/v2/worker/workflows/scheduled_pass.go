@@ -42,17 +42,18 @@ type ScheduledPassInput struct {
 	PassName string `json:"pass_name"`
 	Bucket   string `json:"bucket"`
 
-	Mode           string   `json:"mode,omitempty"`
-	Namespace      string   `json:"namespace,omitempty"`
-	ApplyTaskQueue string   `json:"apply_task_queue,omitempty"`
-	Atespace       string   `json:"atespace,omitempty"`
-	ActorTemplate  string   `json:"actor_template,omitempty"`
-	Pool           string   `json:"pool,omitempty"`
-	PoolNamespace  string   `json:"pool_namespace,omitempty"`
-	PoolName       string   `json:"pool_name,omitempty"`
-	Model          string   `json:"model,omitempty"`
-	CLI            string   `json:"cli,omitempty"`
-	ModelAllowlist []string `json:"model_allowlist,omitempty"`
+	Mode            string   `json:"mode,omitempty"`
+	Namespace       string   `json:"namespace,omitempty"`
+	ApplyTaskQueue  string   `json:"apply_task_queue,omitempty"`
+	Atespace        string   `json:"atespace,omitempty"`
+	ActorTemplate   string   `json:"actor_template,omitempty"`
+	Pool            string   `json:"pool,omitempty"`
+	PoolNamespace   string   `json:"pool_namespace,omitempty"`
+	PoolName        string   `json:"pool_name,omitempty"`
+	Model           string   `json:"model,omitempty"`
+	CLI             string   `json:"cli,omitempty"`
+	ReasoningEffort string   `json:"reasoning_effort,omitempty"`
+	ModelAllowlist  []string `json:"model_allowlist,omitempty"`
 
 	Atespaces             []string `json:"atespaces,omitempty"`
 	Cursor                string   `json:"cursor,omitempty"`
@@ -373,6 +374,7 @@ func runSystrapAgentPass(
 	poolName := firstNonEmptyStr(state.PoolName, pool)
 	cliName := firstNonEmptyStr(state.CLI, prep.CLI)
 	modelName := firstNonEmptyStr(state.Model, prep.Model)
+	reasoningEffort := firstNonEmptyStr(state.ReasoningEffort, prep.ReasoningEffort)
 	maxTurns := state.MaxTurns
 	if maxTurns <= 0 {
 		maxTurns = prep.MaxTurns
@@ -432,6 +434,7 @@ func runSystrapAgentPass(
 		Assignment: &activities.TurnAssignment{
 			CLI:                cliName,
 			Model:              modelName,
+			ReasoningEffort:    reasoningEffort,
 			Resume:             state.PreviousSessionKey != "",
 			MaxLifetimeSeconds: maxTurnSec,
 			TargetFiles:        prep.TargetFiles,

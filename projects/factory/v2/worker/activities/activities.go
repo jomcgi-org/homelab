@@ -57,6 +57,7 @@ type TurnAssignment struct {
 	CLI                string            `json:"cli,omitempty"`
 	CLIVersion         string            `json:"cli_version,omitempty"`
 	Model              string            `json:"model,omitempty"`
+	ReasoningEffort    string            `json:"reasoning_effort,omitempty"`
 	Prompt             string            `json:"prompt,omitempty"`
 	Command            []string          `json:"command,omitempty"`
 	BaseSHA            string            `json:"base_sha,omitempty"`
@@ -270,6 +271,27 @@ func (a *RunnerActivities) ReserveGrant(ctx context.Context, in ReserveGrantInpu
 		outputPrefix = "turns/" + strings.Trim(in.TurnID, "/")
 	}
 
+	var assignmentCopy *TurnAssignment
+	if in.Assignment != nil {
+		cp := *in.Assignment
+		if len(in.Assignment.Env) > 0 {
+			cp.Env = make(map[string]string, len(in.Assignment.Env))
+			for k, v := range in.Assignment.Env {
+				cp.Env[k] = v
+			}
+		}
+		if effort := strings.ToLower(strings.TrimSpace(cp.ReasoningEffort)); effort != "" &&
+			strings.EqualFold(strings.TrimSpace(cp.CLI), "codex") &&
+			strings.TrimSpace(a.BrokerActorHost) != "" &&
+			cp.Env["OPENAI_BASE_URL"] == "" {
+			if cp.Env == nil {
+				cp.Env = make(map[string]string, 1)
+			}
+			cp.Env["OPENAI_BASE_URL"] = "http://" + strings.TrimSpace(a.BrokerActorHost) + "/v1/effort/" + effort
+		}
+		assignmentCopy = &cp
+	}
+
 	wireReq := reserveGrantWireRequest{
 		TurnID:           in.TurnID,
 		WorkflowID:       workflowID,
@@ -283,7 +305,7 @@ func (a *RunnerActivities) ReserveGrant(ctx context.Context, in ReserveGrantInpu
 		ModelAllowlist:   in.ModelAllowlist,
 		TaskPin:          in.TaskPin,
 		InputKeys:        in.InputKeys,
-		Assignment:       in.Assignment,
+		Assignment:       assignmentCopy,
 		OutputPrefix:     outputPrefix,
 		MaxConcurrency:   in.MaxConcurrency,
 		BudgetMicros:     in.BudgetMicros,

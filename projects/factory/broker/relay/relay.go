@@ -792,8 +792,11 @@ type QuotaStatus struct {
 	// Exhausted is the relay's pre-check without its probe.
 	Exhausted bool `json:"exhausted"`
 	// Warning is true when the provider reported allowed_warning.
-	Warning  bool   `json:"warning,omitempty"`
-	ResetsAt string `json:"resets_at,omitempty"`
+	Warning bool `json:"warning,omitempty"`
+	// MaxUsedPercent is the highest used_percent across non-expired windows,
+	// omitted when no unexpired window reading is stored.
+	MaxUsedPercent *int   `json:"max_used_percent,omitempty"`
+	ResetsAt       string `json:"resets_at,omitempty"`
 	// ReceivedAt is when the broker received the reading, empty before
 	// the first one.
 	ReceivedAt string `json:"received_at,omitempty"`
@@ -823,6 +826,21 @@ func quotaHandler(read func() quota.View) http.Handler {
 		var out QuotaStatus
 		if view.Observed && view.Status == "warning" {
 			out.Warning = true
+		}
+		if view.Observed {
+			maxPct := -1
+			for _, win := range view.Windows {
+				if win.Expired {
+					continue
+				}
+				pct := int(win.UsedPercent)
+				if pct > maxPct {
+					maxPct = pct
+				}
+			}
+			if maxPct >= 0 {
+				out.MaxUsedPercent = &maxPct
+			}
 		}
 		if view.Provider == ClaudeQuotaProvider && view.Observed && view.Status == "rejected" {
 			out.Exhausted = len(view.Windows) == 0

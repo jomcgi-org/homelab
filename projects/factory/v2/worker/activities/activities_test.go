@@ -388,3 +388,47 @@ func TestAwaitTurnCommitNonRetryableOnActorExitWithoutCommit(t *testing.T) {
 		t.Fatalf("AwaitTurnCommit err = %v, want NonRetryable ActorExitedWithoutCommit", err)
 	}
 }
+
+func TestReserveGrantSetsEffortBaseURLForCodex(t *testing.T) {
+	var gotBaseURL string
+	artSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Assignment struct {
+				Env map[string]string `json:"env"`
+			} `json:"assignment"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode reserve request: %v", err)
+		}
+		gotBaseURL = body.Assignment.Env["OPENAI_BASE_URL"]
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"turn_id":    "turn-effort-1",
+			"actor_name": "turn-effort-1-g1",
+		})
+	}))
+	defer artSrv.Close()
+
+	acts := &activities.RunnerActivities{
+		ArtifactsURL:    artSrv.URL,
+		BrokerActorHost: "factory-broker.factory.svc.cluster.local",
+		HTTPClient:      artSrv.Client(),
+	}
+	_, err := acts.ReserveGrant(context.Background(), activities.ReserveGrantInput{
+		TurnID:        "turn-effort-1",
+		Atespace:      "factory-arbiter",
+		ActorTemplate: "arbiter-v2",
+		ActorName:     "turn-effort-1-g1",
+		Assignment: &activities.TurnAssignment{
+			CLI:             "codex",
+			Model:           "gpt-6.3-astra",
+			ReasoningEffort: "medium",
+		},
+	})
+	if err != nil {
+		t.Fatalf("ReserveGrant: %v", err)
+	}
+	want := "http://factory-broker.factory.svc.cluster.local/v1/effort/medium"
+	if gotBaseURL != want {
+		t.Fatalf("OPENAI_BASE_URL = %q, want %q", gotBaseURL, want)
+	}
+}

@@ -457,11 +457,16 @@ func buildAuthorRunnerPassActivities(cfg roles.Config, ateClient ateapi.ControlC
 
 func buildAuthorApplyPassActivities(cfg roles.Config, temporalClient workflowStarter) *schedules.PassActivities {
 	var tokenSrc author.TokenSource
+	var quotaClient *liveBrokerQuotaClient
 	if brokerBase := strings.TrimRight(strings.TrimSpace(cfg.BrokerURL), "/"); brokerBase != "" {
 		tokenSrc = &review.BrokerTokenSource{
 			BaseURL:    brokerBase,
 			TokenPath:  "/github/connector-token",
 			BearerFile: cfg.BrokerTokenFile,
+		}
+		quotaClient = &liveBrokerQuotaClient{
+			BaseURL:   brokerBase,
+			TokenFile: cfg.BrokerTokenFile,
 		}
 	}
 	ghREST := &liveGitHubREST{
@@ -496,13 +501,15 @@ func buildAuthorApplyPassActivities(cfg roles.Config, temporalClient workflowSta
 			Repo:     defaultRepoName,
 		},
 		ItsaplanReconciler: &liveItsaplanReconciler{
-			Tracker:    trackerREST,
-			GitHub:     ghREST,
-			Temporal:   temporalClient,
-			Project:    defaultHomeProject,
-			Repo:       defaultRepoFull,
-			BaseBranch: defaultBaseBranch,
-			MaxPerTick: 1,
+			Tracker:             trackerREST,
+			GitHub:              ghREST,
+			Temporal:            temporalClient,
+			Quota:               quotaClient,
+			CodexMaxUsedPercent: cfg.CodexCoderMaxUsedPercent,
+			Project:             defaultHomeProject,
+			Repo:                defaultRepoFull,
+			BaseBranch:          defaultBaseBranch,
+			MaxPerTick:          1,
 		},
 		SessionMerges: &schedules.SessionMergeScanner{
 			Store:      newMemSessionMergeStore(),
@@ -528,7 +535,12 @@ func buildAuthorApplyPassActivities(cfg roles.Config, temporalClient workflowSta
 		},
 		TLAChecker:    det,
 		SemgrepSyncer: det,
-		AgentBackend:  &liveAgentPassBackend{Artifacts: artifactsStore},
+		AgentBackend: &liveAgentPassBackend{
+			Artifacts:           artifactsStore,
+			Quota:               quotaClient,
+			CodexMaxUsedPercent: cfg.CodexScheduledMaxUsedPercent,
+			ClaudeShedOnWarning: cfg.ClaudeShedOnWarning,
+		},
 	}
 }
 

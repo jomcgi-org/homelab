@@ -18,6 +18,7 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- $rev := .Values.v2.review }}
 {{- $aut := .Values.v2.author }}
 {{- $sched := .Values.v2.schedules }}
+{{- $quota := .Values.v2.quota | default dict }}
 {{- $intsec := .Values.v2.intsec }}
 {{- $wimg := .Values.v2.worker.image }}
 {{- $image := printf "%s:%s" $wimg.repository ($wimg.tag | default "latest") }}
@@ -91,6 +92,15 @@ projected ServiceAccountTokens, and per-trust-class CiliumNetworkPolicies.
 {{- $_ := set $workerCfg "brokerUrl" (printf "http://%s.%s.svc:%d" (include "factory.brokerName" $) $ns (int $.Values.broker.adminPort)) }}
 {{- $_ := set $workerCfg "brokerTokenFile" "/var/run/broker/token" }}
 {{- $_ := set $workerCfg "githubApiBaseUrl" $aut.githubApiBaseUrl }}
+{{- if hasKey $quota "codexScheduledMaxUsedPercent" }}
+{{- $_ := set $workerCfg "codexScheduledMaxUsedPercent" (int $quota.codexScheduledMaxUsedPercent) }}
+{{- end }}
+{{- if hasKey $quota "codexCoderMaxUsedPercent" }}
+{{- $_ := set $workerCfg "codexCoderMaxUsedPercent" (int $quota.codexCoderMaxUsedPercent) }}
+{{- end }}
+{{- if hasKey $quota "claudeShedOnWarning" }}
+{{- $_ := set $workerCfg "claudeShedOnWarning" (not (not $quota.claudeShedOnWarning)) }}
+{{- end }}
 {{- if $.Values.itsaplan.enabled }}
 {{- $_ := set $workerCfg "itsaplanUrl" (include "factory.itsaplanInternalURL" $) }}
 {{- $_ := set $workerCfg "itsaplanKeyFile" "/var/run/secrets/itsaplan/apiKey" }}

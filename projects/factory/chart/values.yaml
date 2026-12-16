@@ -451,6 +451,10 @@ v2:
   schedules:
     reconcile: false
     paused: true
+  quota:
+    codexScheduledMaxUsedPercent: 60
+    codexCoderMaxUsedPercent: 80
+    claudeShedOnWarning: true
   intsec:
     enabled: true
     triageEnabled: true
