@@ -410,7 +410,7 @@ func TestReserveGrantSetsEffortBaseURLForCodex(t *testing.T) {
 
 	acts := &activities.RunnerActivities{
 		ArtifactsURL:    artSrv.URL,
-		BrokerActorHost: "factory-broker.factory.svc.cluster.local",
+		BrokerActorHost: "factory-broker.factory.example.test",
 		HTTPClient:      artSrv.Client(),
 	}
 	_, err := acts.ReserveGrant(context.Background(), activities.ReserveGrantInput{
@@ -427,7 +427,7 @@ func TestReserveGrantSetsEffortBaseURLForCodex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReserveGrant: %v", err)
 	}
-	want := "http://factory-broker.factory.svc.cluster.local/v1/effort/medium"
+	want := "http://factory-broker.factory.example.test/v1/effort/medium"
 	if gotBaseURL != want {
 		t.Fatalf("OPENAI_BASE_URL = %q, want %q", gotBaseURL, want)
 	}
