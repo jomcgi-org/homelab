@@ -21,7 +21,7 @@ spec:
       chart: cilium
       # Keep in step with chart-mirror.json and CILIUM_VERSION in
       # projects/home-cluster/bootstrap-gitops.sh (cilium_test checks both).
-      targetRevision: 1.20.4
+      targetRevision: 1.20.5
       helm:
         releaseName: cilium
         valueFiles:
