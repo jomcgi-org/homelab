@@ -166,11 +166,13 @@ func ExecuteTurnCommand(
 		return nil, fmt.Errorf("start %s: %w", bin, err)
 	}
 
-	// Best-effort non-blocking stream event dispatcher.
+	// Best-effort non-blocking stream event dispatcher (interactive turns only so
+	// autonomous batch turns do not spam factory-artifacts' SSE hub).
 	var seq atomic.Int64
 	eventCh := make(chan StreamEvent, 128)
 	var eventWG sync.WaitGroup
-	if client != nil {
+	streamEvents := client != nil && assignment.Interactive
+	if streamEvents {
 		eventWG.Add(1)
 		go func() {
 			defer eventWG.Done()
@@ -182,7 +184,7 @@ func ExecuteTurnCommand(
 		}()
 	}
 	emitEvent := func(evt StreamEvent) {
-		if client == nil {
+		if !streamEvents {
 			return
 		}
 		evt.TurnID = assignment.TurnID

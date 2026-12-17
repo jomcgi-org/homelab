@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -1425,4 +1426,150 @@ func TestVerifyAndPublishReviewMergeGroupCheckRun(t *testing.T) {
 			t.Fatalf("expected 1 shadow diff with MergeGroupActive=true and ParityMatch=true, got %+v", store.shadowDiffs)
 		}
 	})
+}
+
+type spyModelVerifier struct {
+	gotReqs []review.ModelVerifyRequest
+}
+
+func (s *spyModelVerifier) Verify(_ context.Context, req review.ModelVerifyRequest) (*review.ModelVerifyReceipt, error) {
+	s.gotReqs = append(s.gotReqs, req)
+	return &review.ModelVerifyReceipt{
+		Head:   req.Head,
+		Mode:   req.Mode,
+		Config: req.Config,
+		Status: "complete",
+	}, nil
+}
+
+func TestVerifyAndPublishReviewPopulatesModelVerifierBlobs(t *testing.T) {
+	const headSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	reader := &fakeGitHubReader{
+		pr: review.PullRequest{
+			Number:  10400,
+			State:   "open",
+			BaseRef: "main",
+			BaseSHA: "base-1",
+			HeadRef: "feat/model",
+			HeadSHA: headSHA,
+		},
+		files: []review.PullRequestFile{
+			{Path: "projects/factory/connector/specs/work_item_writer.tla", Status: "modified"},
+		},
+		treeSHA:    "tree-1",
+		comparison: review.CommitComparison{MergeBase: "base-1"},
+		checks: []review.CheckRun{
+			{Name: "pr-checks", HeadSHA: headSHA, Status: "completed", Conclusion: "success"},
+		},
+		fileData: map[string][]byte{
+			headSHA + ":projects/factory/connector/specs/work_item_writer.tla": []byte("---- MODULE work_item_writer ----\n===="),
+			headSHA + ":projects/factory/connector/specs/work_item_writer.cfg": []byte("INIT Init\nNEXT Next\n"),
+		},
+	}
+	store := newFakeArtifactsStore()
+	reportJSON := fmt.Sprintf(`{"summary":"ok","findings":[],"model_runs":[{"head":%q,"mode":"check","config":"work_item_writer.cfg","status":"complete"}]}`, headSHA)
+	manSHA := seedValidBundle(t, store, "turn-model-1", review.CoverageReport{
+		Status:         "complete",
+		TargetFiles:    []string{"projects/factory/connector/specs/work_item_writer.tla"},
+		InspectedFiles: []string{"projects/factory/connector/specs/work_item_writer.tla"},
+	}, reportJSON)
+
+	spy := &spyModelVerifier{}
+	acts := &review.ReviewApplyActivities{
+		GitHubReader:  reader,
+		GitHubWriter:  &recordingGitHubWriter{},
+		Artifacts:     store,
+		ModelVerifier: spy,
+		Policy:        review.GatePolicy{RequiredChecks: []string{"pr-checks"}},
+	}
+	res, err := acts.VerifyAndPublishReview(context.Background(), review.VerifyAndPublishInput{
+		Owner:           "jomcgi-org",
+		Repo:            "homelab",
+		PRNumber:        10400,
+		ExpectedHeadSHA: headSHA,
+		TurnID:          "turn-model-1",
+		ManifestSHA256:  manSHA,
+		TargetFiles:     []string{"projects/factory/connector/specs/work_item_writer.tla"},
+	})
+	if err != nil {
+		t.Fatalf("VerifyAndPublishReview: %v", err)
+	}
+	if !res.ModelVerifierPassed || len(spy.gotReqs) != 1 {
+		t.Fatalf("expected ModelVerifierPassed=true with 1 verify call, got res=%+v reqs=%d", res, len(spy.gotReqs))
+	}
+	gotBlobs := spy.gotReqs[0].Blobs
+	if len(gotBlobs["work_item_writer.tla"]) == 0 || len(gotBlobs["work_item_writer.cfg"]) == 0 {
+		t.Fatalf("ModelVerifyRequest.Blobs missing expected TLA/CFG blobs: %+v", gotBlobs)
+	}
+}
+
+func TestHTTPGitHubClientPagination(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/jomcgi-org/homelab/pulls/77/files" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("page") == "2" {
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"filename": "b.go", "status": "modified", "sha": "sha-b"},
+			})
+			return
+		}
+		w.Header().Set("Link", fmt.Sprintf(`<%s/repos/jomcgi-org/homelab/pulls/77/files?per_page=100&page=2>; rel="next"`, srv.URL))
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{"filename": "a.go", "status": "added", "sha": "sha-a"},
+		})
+	}))
+	defer srv.Close()
+
+	client := &review.HTTPGitHubClient{BaseURL: srv.URL, HTTPClient: srv.Client()}
+	files, err := client.ListPullRequestFiles(context.Background(), "jomcgi-org", "homelab", 77)
+	if err != nil {
+		t.Fatalf("ListPullRequestFiles: %v", err)
+	}
+	if len(files) != 2 || files[0].Path != "a.go" || files[1].Path != "b.go" {
+		t.Fatalf("paginated files = %+v, want [a.go, b.go]", files)
+	}
+}
+
+func TestPrepareReviewNo64FileCap(t *testing.T) {
+	const headSHA = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	files := make([]review.PullRequestFile, 0, 80)
+	for i := 0; i < 80; i++ {
+		files = append(files, review.PullRequestFile{
+			Path:   fmt.Sprintf("pkg/file_%03d.go", i),
+			Status: "modified",
+		})
+	}
+	reader := &fakeGitHubReader{
+		pr: review.PullRequest{
+			Number:  10401,
+			State:   "open",
+			BaseRef: "main",
+			BaseSHA: "base-1",
+			HeadRef: "feat/many-files",
+			HeadSHA: headSHA,
+		},
+		files:      files,
+		treeSHA:    "tree-many",
+		comparison: review.CommitComparison{MergeBase: "base-1"},
+	}
+	acts := &review.ReviewApplyActivities{
+		GitHubReader: reader,
+		Artifacts:    newFakeArtifactsStore(),
+	}
+	res, err := acts.PrepareReview(context.Background(), review.PrepareReviewInput{
+		Owner:           "jomcgi-org",
+		Repo:            "homelab",
+		PRNumber:        10401,
+		ExpectedHeadSHA: headSHA,
+		TurnID:          "turn-many-1",
+	})
+	if err != nil {
+		t.Fatalf("PrepareReview: %v", err)
+	}
+	if len(res.TargetFiles) != 80 {
+		t.Fatalf("len(TargetFiles) = %d, want 80 (no silent 64-file truncation)", len(res.TargetFiles))
+	}
 }

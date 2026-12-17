@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/jomcgi/homelab/projects/factory/run/ateapi"
@@ -25,11 +26,15 @@ type fakeControlServer struct {
 	failErr error
 }
 
-func (f *fakeControlServer) ListActors(_ context.Context, req *ateapi.ListActorsRequest) (*ateapi.ListActorsResponse, error) {
+func (f *fakeControlServer) ListActors(ctx context.Context, req *ateapi.ListActorsRequest) (*ateapi.ListActorsResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failErr != nil {
 		return nil, f.failErr
+	}
+	md, _ := metadata.FromIncomingContext(ctx)
+	if vals := md.Get(census.ATEPreviewHeader); len(vals) == 0 || vals[0] != "true" {
+		return nil, status.Error(codes.PermissionDenied, "missing ate-preview-allowed header")
 	}
 	byToken := f.pages[req.GetAtespace()]
 	if byToken == nil {
@@ -190,5 +195,21 @@ func TestCensusPaginationSeedExclusionAndFailClosedStaleness(t *testing.T) {
 	}
 	if got := gatherMetrics(t, exp); len(got) != 0 {
 		t.Fatalf("expected 0 metrics after exceeding staleness window, got %v", got)
+	}
+}
+
+func TestCensusIsActiveDemandIncludesSuspendingAndReverting(t *testing.T) {
+	for _, st := range []ateapi.ActorState{
+		ateapi.ActorState_ACTOR_STATE_RUNNING,
+		ateapi.ActorState_ACTOR_STATE_RESUMING,
+		ateapi.ActorState_ACTOR_STATE_SUSPENDING,
+		ateapi.ActorState_ACTOR_STATE_REVERTING,
+	} {
+		if !census.IsActiveDemand(makeActor("a", st, ateapi.ForkRole_FORK_ROLE_FORK)) {
+			t.Errorf("IsActiveDemand(%v) = false, want true", st)
+		}
+	}
+	if census.IsActiveDemand(makeActor("a", ateapi.ActorState_ACTOR_STATE_SUSPENDED, ateapi.ForkRole_FORK_ROLE_FORK)) {
+		t.Errorf("IsActiveDemand(SUSPENDED) = true, want false")
 	}
 }

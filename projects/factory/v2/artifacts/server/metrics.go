@@ -123,10 +123,12 @@ func (c *PendingDemandCollector) Collect(ch chan<- prometheus.Metric) {
 			if c.Logger != nil {
 				c.Logger.Warn("pending demand scrape failed", "err", err)
 			}
-		} else {
-			for k, v := range dbCounts {
-				counts[k] = v
-			}
+			// Fail closed: omit source="pending" series on DB error so
+			// prometheus-adapter refuses to undercount and scale active pools to 0.
+			return
+		}
+		for k, v := range dbCounts {
+			counts[k] = v
 		}
 	}
 	for k, v := range counts {

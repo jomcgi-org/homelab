@@ -8,8 +8,10 @@ import (
 )
 
 const (
-	defaultMaxHistory = 512
-	subscriberBufSize = 64
+	defaultMaxHistory     = 512
+	defaultClosedTTL      = 15 * time.Minute
+	defaultMaxClosedTurns = 256
+	subscriberBufSize     = 64
 )
 
 // AllowedEventTypes are the permitted interactive stream event types.
@@ -40,17 +42,22 @@ type subscriber struct {
 }
 
 type turnStream struct {
-	nextID  int64
-	history []Event
-	closed  bool
-	subs    map[*subscriber]struct{}
+	nextID   int64
+	history  []Event
+	closed   bool
+	closedAt time.Time
+	subs     map[*subscriber]struct{}
 }
 
-// Hub fans out incremental turn events to live SSE subscribers.
+// Hub fans out incremental turn events to live SSE subscribers while bounding
+// memory by evicting closed turn streams after closedTTL or maxClosedTurns.
 type Hub struct {
-	maxHistory int
-	mu         sync.Mutex
-	turns      map[string]*turnStream
+	maxHistory     int
+	closedTTL      time.Duration
+	maxClosedTurns int
+	now            func() time.Time
+	mu             sync.Mutex
+	turns          map[string]*turnStream
 }
 
 // NewHub creates a Hub with the given per-turn replay buffer size.
@@ -59,8 +66,57 @@ func NewHub(maxHistory int) *Hub {
 		maxHistory = defaultMaxHistory
 	}
 	return &Hub{
-		maxHistory: maxHistory,
-		turns:      make(map[string]*turnStream),
+		maxHistory:     maxHistory,
+		closedTTL:      defaultClosedTTL,
+		maxClosedTurns: defaultMaxClosedTurns,
+		now:            time.Now,
+		turns:          make(map[string]*turnStream),
+	}
+}
+
+func (h *Hub) currentTime() time.Time {
+	if h.now != nil {
+		return h.now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+// evictClosedLocked removes expired closed streams and trims excess closed
+// streams oldest-first so long-lived artifact pods never grow unbounded.
+func (h *Hub) evictClosedLocked(now time.Time) {
+	ttl := h.closedTTL
+	if ttl <= 0 {
+		ttl = defaultClosedTTL
+	}
+	maxClosed := h.maxClosedTurns
+	if maxClosed <= 0 {
+		maxClosed = defaultMaxClosedTurns
+	}
+	type closedEntry struct {
+		id       string
+		closedAt time.Time
+	}
+	var remaining []closedEntry
+	for id, ts := range h.turns {
+		if !ts.closed || len(ts.subs) > 0 {
+			continue
+		}
+		if !ts.closedAt.IsZero() && now.Sub(ts.closedAt) >= ttl {
+			delete(h.turns, id)
+			continue
+		}
+		remaining = append(remaining, closedEntry{id: id, closedAt: ts.closedAt})
+	}
+	for len(remaining) > maxClosed {
+		oldestIdx := 0
+		for i := 1; i < len(remaining); i++ {
+			if remaining[i].closedAt.Before(remaining[oldestIdx].closedAt) {
+				oldestIdx = i
+			}
+		}
+		delete(h.turns, remaining[oldestIdx].id)
+		remaining[oldestIdx] = remaining[len(remaining)-1]
+		remaining = remaining[:len(remaining)-1]
 	}
 }
 
@@ -81,6 +137,9 @@ func (h *Hub) Publish(turnID, eventType string, seq int64, payload json.RawMessa
 func (h *Hub) PublishEvent(ev Event) Event {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+
+	now := h.currentTime()
+	h.evictClosedLocked(now)
 
 	ts := h.turns[ev.TurnID]
 	if ts == nil {
@@ -118,10 +177,12 @@ func (h *Hub) PublishEvent(ev Event) Event {
 	}
 	if ev.Type == "done" {
 		ts.closed = true
+		ts.closedAt = now
 		for sub := range ts.subs {
 			close(sub.ch)
 			delete(ts.subs, sub)
 		}
+		h.evictClosedLocked(now)
 	}
 	return ev
 }
@@ -130,15 +191,19 @@ func (h *Hub) PublishEvent(ev Event) Event {
 func (h *Hub) Close(turnID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	now := h.currentTime()
 	ts := h.turns[turnID]
 	if ts == nil {
+		h.evictClosedLocked(now)
 		return
 	}
 	ts.closed = true
+	ts.closedAt = now
 	for sub := range ts.subs {
 		close(sub.ch)
 		delete(ts.subs, sub)
 	}
+	h.evictClosedLocked(now)
 }
 
 // Subscribe returns buffered events with ID > lastEventID, a live channel of

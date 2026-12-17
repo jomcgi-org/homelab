@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -41,27 +42,31 @@ type PRHeadSignal struct {
 // PRReviewInput is the compact state carried across PRReviewWorkflow runs.
 // All Slice 2 fields are omitempty for Slice 1 golden-history compatibility.
 type PRReviewInput struct {
-	Owner                string `json:"owner"`
-	Repo                 string `json:"repo"`
-	PRNumber             int    `json:"pr_number"`
-	HeadSHA              string `json:"head_sha"`
-	ReviewRounds         int    `json:"review_rounds"`
-	Closed               bool   `json:"closed,omitempty"`
-	ShadowMode           bool   `json:"shadow_mode,omitempty"`
-	PoolKey              string `json:"pool_key,omitempty"`
-	Atespace             string `json:"atespace,omitempty"`
-	ActorTemplate        string `json:"actor_template,omitempty"`
-	MaxConcurrency       int    `json:"max_concurrency,omitempty"`
-	StarveAfterSeconds   int    `json:"starve_after_seconds,omitempty"`
-	ReviewerModel        string `json:"reviewer_model,omitempty"`
-	ReviewerCLI          string `json:"reviewer_cli,omitempty"`
-	LastReviewedHeadSHA  string `json:"last_reviewed_head_sha,omitempty"`
-	LastVerdict          string `json:"last_verdict,omitempty"`
-	FirstReviewedHeadSHA string `json:"first_reviewed_head_sha,omitempty"`
-	Binding              string `json:"binding,omitempty"`
-	PoolNamespace        string `json:"pool_namespace,omitempty"`
-	IdleTimeoutSeconds   int    `json:"idle_timeout_seconds,omitempty"`
-	MaxTurnSeconds       int    `json:"max_turn_seconds,omitempty"`
+	Owner                string   `json:"owner"`
+	Repo                 string   `json:"repo"`
+	PRNumber             int      `json:"pr_number"`
+	HeadSHA              string   `json:"head_sha"`
+	ReviewRounds         int      `json:"review_rounds"`
+	Closed               bool     `json:"closed,omitempty"`
+	ShadowMode           bool     `json:"shadow_mode,omitempty"`
+	PoolKey              string   `json:"pool_key,omitempty"`
+	Atespace             string   `json:"atespace,omitempty"`
+	ActorTemplate        string   `json:"actor_template,omitempty"`
+	MaxConcurrency       int      `json:"max_concurrency,omitempty"`
+	StarveAfterSeconds   int      `json:"starve_after_seconds,omitempty"`
+	ReviewerModel        string   `json:"reviewer_model,omitempty"`
+	ReviewerCLI          string   `json:"reviewer_cli,omitempty"`
+	LastReviewedHeadSHA  string   `json:"last_reviewed_head_sha,omitempty"`
+	LastVerdict          string   `json:"last_verdict,omitempty"`
+	FirstReviewedHeadSHA string   `json:"first_reviewed_head_sha,omitempty"`
+	Binding              string   `json:"binding,omitempty"`
+	PoolNamespace        string   `json:"pool_namespace,omitempty"`
+	IdleTimeoutSeconds   int      `json:"idle_timeout_seconds,omitempty"`
+	MaxTurnSeconds       int      `json:"max_turn_seconds,omitempty"`
+	MergeGroupHead       string   `json:"merge_group_head,omitempty"`
+	Dirty                bool     `json:"dirty,omitempty"`
+	PriorBlockingIDs     []string `json:"prior_blocking_ids,omitempty"`
+	ClearedFindingIDs    []string `json:"cleared_finding_ids,omitempty"`
 }
 
 // PRReviewResult is the compact terminal receipt of PRReviewWorkflow.
@@ -138,8 +143,8 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 	state := in
 	headCh := workflow.GetSignalChannel(ctx, SignalPRHeadUpdated)
 
-	dirty := state.HeadSHA != "" && state.HeadSHA != state.LastReviewedHeadSHA
-	mergeGroupHead := ""
+	dirty := state.Dirty || (state.HeadSHA != "" && state.HeadSHA != state.LastReviewedHeadSHA)
+	mergeGroupHead := state.MergeGroupHead
 
 	applySignal := func(sig PRHeadSignal) {
 		if sig.Closed || strings.EqualFold(sig.Action, "closed") {
@@ -149,21 +154,43 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 		action := strings.ToLower(strings.TrimSpace(sig.Action))
 		if eventKind == "merge_group" && action == "destroyed" {
 			mergeGroupHead = ""
+			state.MergeGroupHead = ""
 		} else if sig.MergeGroupHead != "" {
 			mergeGroupHead = sig.MergeGroupHead
+			state.MergeGroupHead = sig.MergeGroupHead
 			dirty = true
+			state.Dirty = true
 		}
-		if sig.HeadSHA != "" && sig.HeadSHA != state.HeadSHA {
-			state.HeadSHA = sig.HeadSHA
-			dirty = true
-		}
+
+		// Only authoritative pull_request signals (or manual/initial empty-kind
+		// signals, or when no HeadSHA is tracked yet) may advance state.HeadSHA.
+		// Out-of-order check_run / check_suite / status / pull_request_review
+		// webhooks carrying an older commit SHA must never overwrite state.HeadSHA
+		// or cancel a newer-head review turn.
 		switch eventKind {
-		case "pull_request_review", "check_suite", "check_run", "issue_comment", "merge_group":
+		case "pull_request_review", "check_suite", "check_run", "status":
+			if sig.HeadSHA != "" && state.HeadSHA != "" && sig.HeadSHA != state.HeadSHA {
+				return
+			}
+			if sig.HeadSHA != "" && state.HeadSHA == "" {
+				state.HeadSHA = sig.HeadSHA
+			}
 			dirty = true
+			state.Dirty = true
+		case "issue_comment", "merge_group":
+			dirty = true
+			state.Dirty = true
+		default:
+			if sig.HeadSHA != "" && sig.HeadSHA != state.HeadSHA {
+				state.HeadSHA = sig.HeadSHA
+				dirty = true
+				state.Dirty = true
+			}
 		}
 		switch action {
 		case "opened", "reopened", "synchronize", "ready_for_review", "labeled", "unlabeled", "edited":
 			dirty = true
+			state.Dirty = true
 		}
 	}
 
@@ -344,6 +371,7 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 						}, nil
 					}
 					dirty = true
+					state.Dirty = true
 					continue
 				}
 				if outcome.err != nil {
@@ -381,6 +409,8 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 				FirstReviewedHeadSHA: state.FirstReviewedHeadSHA,
 				MergeGroupHead:       mergeGroupHead,
 				TargetFiles:          prep.TargetFiles,
+				PriorBlockingIDs:     state.PriorBlockingIDs,
+				ClearedFindingIDs:    state.ClearedFindingIDs,
 			}).Get(ctx, &pub); err != nil {
 				return PRReviewResult{}, err
 			}
@@ -390,15 +420,41 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 					state.HeadSHA = pub.CurrentHeadSHA
 				}
 				dirty = true
+				state.Dirty = true
 				continue
 			}
 
+			if state.LastReviewedHeadSHA != "" && state.LastReviewedHeadSHA != pub.HeadSHA {
+				curSet := make(map[string]bool, len(pub.BlockingIDs))
+				for _, id := range pub.BlockingIDs {
+					curSet[id] = true
+				}
+				clearedSet := make(map[string]bool, len(state.ClearedFindingIDs))
+				for _, id := range state.ClearedFindingIDs {
+					clearedSet[id] = true
+				}
+				for _, id := range state.PriorBlockingIDs {
+					if !curSet[id] {
+						clearedSet[id] = true
+					}
+				}
+				if len(clearedSet) > 0 {
+					cleared := make([]string, 0, len(clearedSet))
+					for id := range clearedSet {
+						cleared = append(cleared, id)
+					}
+					sort.Strings(cleared)
+					state.ClearedFindingIDs = cleared
+				}
+			}
+			state.PriorBlockingIDs = pub.BlockingIDs
 			state.LastReviewedHeadSHA = pub.HeadSHA
 			if state.FirstReviewedHeadSHA == "" {
 				state.FirstReviewedHeadSHA = pub.HeadSHA
 			}
 			state.LastVerdict = pub.Verdict
 			dirty = false
+			state.Dirty = false
 		}
 
 		// Drain any signals that arrived while VerifyAndPublishReview ran.
@@ -521,7 +577,7 @@ func executeReviewTurn(
 
 	poolKey := firstNonEmpty(state.PoolKey, prep.ReviewerPool, "reviewer-v2")
 	atespace := firstNonEmpty(state.Atespace, prep.ReviewerAtespace, "factory-r-homelab-review")
-	actorTemplate := firstNonEmpty(state.ActorTemplate, prep.ReviewerTemplate, "reviewer-v2-r5")
+	actorTemplate := firstNonEmpty(state.ActorTemplate, prep.ReviewerTemplate, "reviewer-v2-claude-r6")
 	reviewerModel := firstNonEmpty(state.ReviewerModel, prep.ReviewerModel)
 	cli := firstNonEmpty(state.ReviewerCLI, prep.ReviewerCLI, "codex")
 	maxConc := state.MaxConcurrency
@@ -595,6 +651,10 @@ func executeReviewTurn(
 	if reviewerModel != "" {
 		modelAllowlist = []string{reviewerModel}
 	}
+	maxTurnSec := state.MaxTurnSeconds
+	if maxTurnSec <= 0 {
+		maxTurnSec = int(defaultReviewMaxTurnDuration / time.Second)
+	}
 	var reserved activities.ReserveGrantResult
 	if err := workflow.ExecuteActivity(shortCtx, acts.ReserveGrant, activities.ReserveGrantInput{
 		TurnID:         turnID,
@@ -610,9 +670,10 @@ func executeReviewTurn(
 		Role:           "reviewer",
 		ModelAllowlist: modelAllowlist,
 		Assignment: &activities.TurnAssignment{
-			CLI:         cli,
-			Model:       reviewerModel,
-			TargetFiles: prep.TargetFiles,
+			CLI:                cli,
+			Model:              reviewerModel,
+			MaxLifetimeSeconds: maxTurnSec,
+			TargetFiles:        prep.TargetFiles,
 		},
 	}).Get(ctx, &reserved); err != nil {
 		return activities.AwaitTurnCommitResult{}, false, "", err

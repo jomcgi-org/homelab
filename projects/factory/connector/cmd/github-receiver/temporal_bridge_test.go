@@ -797,3 +797,51 @@ func TestNewTemporalBridgeLazyClientWithMTLS(t *testing.T) {
 		t.Fatalf("taskQueue = %q, want %q", bridge.taskQueue, defaultTemporalReviewTaskQueue)
 	}
 }
+
+func TestBuildReviewSignalsFiltersSelfReviewEchoes(t *testing.T) {
+	const sha40 = "abcdefabcdefabcdefabcdefabcdefabcdefabcd"
+	var base payload
+	base.Repository.FullName = "jomcgi-org/homelab"
+
+	// 1. factory review check_run (by name or app ID 5758326) is ignored.
+	pRun := base
+	pRun.Run.Name = "factory review"
+	pRun.Run.App.ID = 5758326
+	pRun.Run.Head = sha40
+	pRun.Run.Status = "completed"
+	pRun.Run.PullRequests = []struct{ Number int64 }{{Number: 42}}
+	if got := buildReviewSignals("check_run", "del-1", pRun); len(got) != 0 {
+		t.Fatalf("expected 0 signals for self factory review check_run, got %+v", got)
+	}
+
+	// 2. External CI check_run (e.g. pr-checks) still emits a signal.
+	pCI := pRun
+	pCI.Run.Name = "pr-checks"
+	pCI.Run.App.ID = 99999
+	if got := buildReviewSignals("check_run", "del-2", pCI); len(got) != 1 {
+		t.Fatalf("expected 1 signal for external CI check_run, got %+v", got)
+	}
+
+	// 3. Self review bot issue_comment and pull_request_review are ignored.
+	pComment := base
+	pComment.Issue.Number = 42
+	pComment.Issue.PullRequest = &struct{}{}
+	pComment.Comment.User.Login = "jomcgi-factory-review[bot]"
+	pComment.Action = "created"
+	if got := buildReviewSignals("issue_comment", "del-3", pComment); len(got) != 0 {
+		t.Fatalf("expected 0 signals for self review bot comment, got %+v", got)
+	}
+	pComment.Comment.User.Login = "jomcgi"
+	if got := buildReviewSignals("issue_comment", "del-4", pComment); len(got) != 1 {
+		t.Fatalf("expected 1 signal for human comment, got %+v", got)
+	}
+
+	pRev := base
+	pRev.PR.Number = 42
+	pRev.Review.Commit = sha40
+	pRev.Review.State = "commented"
+	pRev.Review.User.Login = "jomcgi-factory-review[bot]"
+	if got := buildReviewSignals("pull_request_review", "del-5", pRev); len(got) != 0 {
+		t.Fatalf("expected 0 signals for self review bot pull_request_review, got %+v", got)
+	}
+}
