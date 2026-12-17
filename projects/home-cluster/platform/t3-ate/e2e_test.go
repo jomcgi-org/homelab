@@ -93,17 +93,29 @@ func startFakeAteGRPC(t *testing.T) *ate.Client {
 			if err := stream.RecvMsg(&req); err != nil {
 				return err
 			}
+			var meta []byte
+			meta = protowire.AppendTag(meta, 1, protowire.BytesType)
+			meta = protowire.AppendString(meta, "t3-operator")
+			meta = protowire.AppendTag(meta, 2, protowire.BytesType)
+			meta = protowire.AppendString(meta, "session-e2e")
+			meta = protowire.AppendTag(meta, 3, protowire.BytesType)
+			meta = protowire.AppendString(meta, "uid-e2e-1")
+
+			var st []byte
+			st = protowire.AppendTag(st, 1, protowire.VarintType)
+			st = protowire.AppendVarint(st, 2) // RUNNING
+
 			var actor []byte
-			actor = protowire.AppendTag(actor, 3, protowire.VarintType)
-			actor = protowire.AppendVarint(actor, 3) // RUNNING
-			actor = protowire.AppendTag(actor, 6, protowire.BytesType)
-			actor = protowire.AppendString(actor, "agent-pool")
+			actor = protowire.AppendTag(actor, 1, protowire.BytesType)
+			actor = protowire.AppendBytes(actor, meta)
+			actor = protowire.AppendTag(actor, 5, protowire.BytesType)
+			actor = protowire.AppendBytes(actor, st)
 
 			switch {
-			case strings.HasSuffix(method, "/GetActor"):
+			case strings.HasSuffix(method, "/CreateActor"), strings.HasSuffix(method, "/GetActor"):
 				resp := rawBytes(actor)
 				return stream.SendMsg(&resp)
-			case strings.HasSuffix(method, "/SuspendActor"), strings.HasSuffix(method, "/RevertActor"):
+			case strings.HasSuffix(method, "/ResumeActor"), strings.HasSuffix(method, "/SuspendActor"), strings.HasSuffix(method, "/RevertActor"):
 				var wrapped []byte
 				wrapped = protowire.AppendTag(wrapped, 1, protowire.BytesType)
 				wrapped = protowire.AppendBytes(wrapped, actor)
@@ -146,6 +158,8 @@ func startFakeArtifactsSSE(t *testing.T) *httptest.Server {
 				ActorName: req.ActorName,
 				Status:    "reserved",
 			})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/activate"):
+			w.WriteHeader(http.StatusOK)
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/turns/") && strings.HasSuffix(r.URL.Path, "/stream"):
 			turnID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/turns/"), "/stream")
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -230,7 +244,11 @@ func TestE2EDirectATESSESocketAndTemporalCommands(t *testing.T) {
 		},
 	}
 
-	svc, err := bridge.NewService(cfg, bridge.NewMemoryThreadStore(), &bridge.DirectATETurnRunner{Artifacts: artClient}, ateCtl, tempCtl, nil)
+	svc, err := bridge.NewService(cfg, bridge.NewMemoryThreadStore(), &bridge.DirectATETurnRunner{
+		Artifacts:    artClient,
+		Ate:          ateCtl,
+		ArtifactsURL: artSrv.URL,
+	}, ateCtl, tempCtl, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

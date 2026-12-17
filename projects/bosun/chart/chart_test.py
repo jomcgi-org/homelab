@@ -144,6 +144,43 @@ def test_systrap_scale_to_zero_worker_pools_and_hpas() -> None:
         )
         _one(docs, "CiliumNetworkPolicy", "substrate-workers", namespace=ns)
 
+    # Pools with llmSecret enabled bind the real Substrate credential-provider RBAC.
+    cred_bindings = [
+        d
+        for d in docs
+        if d["kind"] == "RoleBinding"
+        and d["metadata"]["name"] == "substrate-credential-provider"
+    ]
+    for rb in cred_bindings:
+        assert rb["roleRef"] == {
+            "apiGroup": "rbac.authorization.k8s.io",
+            "kind": "ClusterRole",
+            "name": "k8s-credential-provider-secret-reader",
+        }
+        assert rb["subjects"] == [
+            {
+                "kind": "ServiceAccount",
+                "name": "k8s-credential-provider",
+                "namespace": "ate-system",
+            }
+        ]
+    # Also verify with an explicit llmSecret override so the RoleBinding path is exercised.
+    secret_docs = _render("pools.agent.llmSecret.enabled=true", use_deploy_values=True)
+    agent_rb = _one(
+        secret_docs,
+        "RoleBinding",
+        "substrate-credential-provider",
+        namespace="factory-discord-agent",
+    )
+    assert agent_rb["roleRef"]["name"] == "k8s-credential-provider-secret-reader"
+    assert agent_rb["subjects"] == [
+        {
+            "kind": "ServiceAccount",
+            "name": "k8s-credential-provider",
+            "namespace": "ate-system",
+        }
+    ]
+
 
 def test_bridge_consumes_factory_artifacts_sse_and_has_scoped_netpol() -> None:
     docs = _render(use_deploy_values=True)

@@ -44,6 +44,7 @@ type fakeATEControl struct {
 	actorUID           string
 	getActorState      ateapi.ActorState
 	egressAlreadyExist bool
+	resumeErrors       []error
 }
 
 func (f *fakeATEControl) recordMeta(ctx context.Context) {
@@ -87,6 +88,13 @@ func (f *fakeATEControl) ResumeActor(ctx context.Context, in *ateapi.ResumeActor
 	defer f.mu.Unlock()
 	f.recordMeta(ctx)
 	f.resumedActors = append(f.resumedActors, in)
+	if len(f.resumeErrors) > 0 {
+		err := f.resumeErrors[0]
+		f.resumeErrors = f.resumeErrors[1:]
+		if err != nil {
+			return nil, err
+		}
+	}
 	return &ateapi.ResumeActorResponse{
 		Resumed: true,
 		Actor: &ateapi.Actor{
@@ -464,5 +472,61 @@ func TestParsePolicyDirectAte(t *testing.T) {
 	}`
 	if _, err := ParsePolicy([]byte(bad)); err == nil || !strings.Contains(err.Error(), "directAte:") {
 		t.Fatalf("expected directAte error, got %v", err)
+	}
+}
+
+func TestDirectATERunnerEgressPolicyIncludesFQDNAndBrokerAndRetriesColdStart(t *testing.T) {
+	ate := &fakeATEControl{
+		actorUID: "uid-cold-start",
+		resumeErrors: []error{
+			status.Error(codes.ResourceExhausted, "no workers yet"),
+			status.Error(codes.Unavailable, "worker warming"),
+		},
+	}
+	runner := &DirectATERunner{
+		Pool:               DirectAtePool{Atespace: "factory-discord-agent", Pool: "bosun"},
+		ATEClient:          ate,
+		ArtifactsActorHost: "factory-artifacts.factory.svc",
+		ClusterDomain:      "cluster.test",
+		ResumeTimeout:      2 * time.Second,
+		ResumeRetryBackoff: 5 * time.Millisecond,
+	}
+
+	ateCtx := metadata.AppendToOutgoingContext(context.Background(), atePreviewHeader, "true")
+	if err := runner.ensureActorEgressPolicy(ateCtx, "factory-discord-agent", "bosun-abc"); err != nil {
+		t.Fatalf("ensureActorEgressPolicy error = %v", err)
+	}
+	if len(ate.createdPolicies) != 1 {
+		t.Fatalf("createdPolicies = %d, want 1", len(ate.createdPolicies))
+	}
+	rules := ate.createdPolicies[0].GetEgressPolicy().GetRules()
+	if len(rules) != 2 {
+		t.Fatalf("egress rules = %d, want 2 (artifacts + broker)", len(rules))
+	}
+	artHosts := rules[0].GetHttp().GetHostnames()
+	if len(artHosts) != 2 || artHosts[0] != "factory-artifacts.factory.svc.cluster.test" || artHosts[1] != "factory-artifacts.factory.svc" {
+		t.Fatalf("artifacts hosts = %v", artHosts)
+	}
+	brokerRule := rules[1].GetHttp()
+	brokerHosts := brokerRule.GetHostnames()
+	if len(brokerHosts) != 2 || brokerHosts[0] != "factory-broker.factory.svc.cluster.test" || brokerHosts[1] != "factory-broker.factory.svc" {
+		t.Fatalf("broker hosts = %v", brokerHosts)
+	}
+	if ports := brokerRule.GetPorts().GetNumbers(); len(ports) != 2 || ports[0] != 80 || ports[1] != 8080 {
+		t.Fatalf("broker ports = %v", ports)
+	}
+	headers := brokerRule.GetEffects().GetReplaceHeaders()
+	if len(headers) != 2 || headers[0].GetHeader() != "Authorization" || headers[1].GetHeader() != "x-api-key" {
+		t.Fatalf("broker headers = %+v", headers)
+	}
+	if aud := headers[1].GetActorJwt().GetAudiences(); len(aud) != 1 || aud[0] != defaultBrokerAud {
+		t.Fatalf("broker x-api-key audience = %v", aud)
+	}
+
+	if err := runner.resumeActorWithRetry(ateCtx, "factory-discord-agent", "bosun-abc"); err != nil {
+		t.Fatalf("resumeActorWithRetry error = %v", err)
+	}
+	if len(ate.resumedActors) != 3 {
+		t.Fatalf("resumedActors = %d, want 3 (2 retries + success)", len(ate.resumedActors))
 	}
 }

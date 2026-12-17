@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"math/big"
@@ -91,19 +92,61 @@ func TestTemporalUpdateValidation(t *testing.T) {
 		t.Fatalf("expected ErrInvalidInput for oversized steer payload, got %v", err)
 	}
 
+	steerID, steerPayload, err := validateSteerRequest(protocol.WorkflowSteerRequest{
+		WorkflowID:       "wi/homelab/HOME/HOME-1728",
+		Operator:         "joe",
+		ExpectedHeadSHA:  "abc123",
+		ExpectedRevision: 2,
+		IdempotencyKey:   "steer-1",
+		Action:           "steer",
+		Message:          "focus on tests",
+	})
+	if err != nil {
+		t.Fatalf("validateSteerRequest failed: %v", err)
+	}
+	steerJSON, err := json.Marshal(steerPayload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if steerID != "wi/homelab/HOME/HOME-1728" || !strings.Contains(string(steerJSON), `"instructions":"focus on tests"`) || strings.Contains(string(steerJSON), `"message"`) {
+		t.Fatalf("unexpected steer wire JSON: %s", steerJSON)
+	}
+
 	id, payload, err := validateDecideRequest(protocol.WorkflowDecideRequest{
 		WorkflowID:       "wi/homelab/HOME/HOME-1728",
 		Operator:         "joe",
 		ExpectedHeadSHA:  "abc123",
 		ExpectedRevision: 4,
 		IdempotencyKey:   "dec-1",
+		ProposalKey:      "prop-1",
 		Decision:         "approve",
+		Choice:           "option-a",
 		Reason:           "looks good",
 	})
 	if err != nil {
 		t.Fatalf("validateDecideRequest failed: %v", err)
 	}
+	decideJSON, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if id != "wi/homelab/HOME/HOME-1728" || payload.Decision != "approve" || payload.ExpectedRevision != 4 {
 		t.Fatalf("unexpected decide payload: id=%q payload=%+v", id, payload)
+	}
+	for _, want := range []string{`"proposal_key":"prop-1"`, `"choice":"option-a"`, `"comment":"looks good"`} {
+		if !strings.Contains(string(decideJSON), want) {
+			t.Fatalf("decide wire JSON missing %s: %s", want, decideJSON)
+		}
+	}
+	if strings.Contains(string(decideJSON), `"reason"`) {
+		t.Fatalf("decide wire JSON must use comment not reason: %s", decideJSON)
+	}
+
+	var ack temporalUpdateAck
+	if err := json.Unmarshal([]byte(`{"accepted":true,"idempotency_key":"dec-1","decision":"approve","choice":"option-a","revision":5,"replayed":true}`), &ack); err != nil {
+		t.Fatal(err)
+	}
+	if !ack.Accepted || ack.Revision != 5 || !ack.Replayed || ack.Decision != "approve" || ack.Choice != "option-a" {
+		t.Fatalf("unexpected decoded ack: %+v", ack)
 	}
 }

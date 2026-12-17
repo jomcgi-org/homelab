@@ -31,12 +31,15 @@ import (
 )
 
 const (
-	atePreviewHeader        = "ate-preview-allowed"
-	ateRoundRobinConfig     = `{"loadBalancingConfig": [{"round_robin":{}}]}`
-	defaultArtifactsAud     = "factory-artifacts"
-	defaultDirectATETimeout = 5 * time.Minute
-	defaultStreamRetries    = 3
-	maxArtifactsRespBytes   = 64 * 1024
+	atePreviewHeader          = "ate-preview-allowed"
+	ateRoundRobinConfig       = `{"loadBalancingConfig": [{"round_robin":{}}]}`
+	defaultArtifactsAud       = "factory-artifacts"
+	defaultBrokerAud          = "factory-broker"
+	defaultDirectATETimeout   = 5 * time.Minute
+	defaultResumeColdStartMax = 90 * time.Second
+	defaultResumeRetryBackoff = 2 * time.Second
+	defaultStreamRetries      = 3
+	maxArtifactsRespBytes     = 64 * 1024
 )
 
 // ATEConfig holds the connection settings for Substrate's ate-api-server.
@@ -176,8 +179,12 @@ type DirectATERunner struct {
 	ArtifactsTokenFile string
 	ArtifactsActorHost string
 	ArtifactsAudience  string
+	BrokerActorHost    string
+	ClusterDomain      string
 	HTTPClient         *http.Client
 	Timeout            time.Duration
+	ResumeTimeout      time.Duration
+	ResumeRetryBackoff time.Duration
 	StreamRetries      int
 	RetryBackoff       time.Duration
 	SessionPrefix      string
@@ -298,6 +305,64 @@ func (r *DirectATERunner) artifactsActorHost() string {
 		return ""
 	}
 	return u.Hostname()
+}
+
+func (r *DirectATERunner) brokerActorHost() string {
+	if h := strings.TrimSpace(r.BrokerActorHost); h != "" {
+		return h
+	}
+	if h := strings.TrimSpace(os.Getenv("BROKER_ACTOR_HOST")); h != "" {
+		return h
+	}
+	// Derive factory-broker.<ns>.svc from artifacts host when it follows
+	// <service>.<namespace>.svc[.domain], matching Bosun actor templates.
+	parts := strings.Split(strings.TrimSuffix(r.artifactsActorHost(), "."), ".")
+	if len(parts) >= 3 && parts[2] == "svc" && parts[1] != "" {
+		return "factory-broker." + parts[1] + ".svc"
+	}
+	return ""
+}
+
+func (r *DirectATERunner) clusterDomain() string {
+	if d := strings.Trim(strings.TrimSpace(r.ClusterDomain), "."); d != "" {
+		return d
+	}
+	if d := strings.Trim(strings.TrimSpace(os.Getenv("CLUSTER_DOMAIN")), "."); d != "" {
+		return d
+	}
+	if raw, err := os.ReadFile("/etc/resolv.conf"); err == nil {
+		for _, line := range strings.Split(string(raw), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 2 || fields[0] != "search" {
+				continue
+			}
+			for _, dom := range fields[1:] {
+				dom = strings.Trim(dom, ".")
+				if idx := strings.Index(dom, "svc."); idx == 0 && len(dom) > 4 {
+					return dom[4:]
+				}
+				if idx := strings.Index(dom, ".svc."); idx >= 0 && len(dom) > idx+5 {
+					return dom[idx+5:]
+				}
+			}
+		}
+	}
+	return "cluster.local"
+}
+
+// expandClusterHosts returns the FQDN (when host ends in ".svc") alongside the
+// original hostname so Substrate's atenet-egress matches both short and FQDN
+// actor requests (e.g. Bosun templates using ${CLUSTER_DOMAIN}).
+func expandClusterHosts(host, clusterDomain string) []string {
+	h := strings.TrimSuffix(strings.TrimSpace(host), ".")
+	if h == "" {
+		return nil
+	}
+	if strings.HasSuffix(h, ".svc") && clusterDomain != "" {
+		fqdn := h + "." + clusterDomain
+		return []string{fqdn, h}
+	}
+	return []string{h}
 }
 
 func (r *DirectATERunner) artifactsAudience() string {
@@ -444,6 +509,14 @@ func (r *DirectATERunner) runTurn(ctx context.Context, sessionID, messageID, pro
 			},
 		},
 	})
+	if status.Code(err) == codes.AlreadyExists {
+		actor, err = r.ATEClient.GetActor(ateCtx, &ateapi.GetActorRequest{
+			Actor: &ateapi.ObjectRef{
+				Atespace: atespace,
+				Name:     actorName,
+			},
+		})
+	}
 	if err != nil {
 		return "", fmt.Errorf("discord: create actor %s/%s: %w", atespace, actorName, err)
 	}
@@ -459,13 +532,8 @@ func (r *DirectATERunner) runTurn(ctx context.Context, sessionID, messageID, pro
 	if err := r.activateGrant(ctx, turnID, actorName, actorUID); err != nil {
 		return "", err
 	}
-	if _, err := r.ATEClient.ResumeActor(ateCtx, &ateapi.ResumeActorRequest{
-		Actor: &ateapi.ObjectRef{
-			Atespace: atespace,
-			Name:     actorName,
-		},
-	}); err != nil {
-		return "", fmt.Errorf("discord: resume actor %s/%s: %w", atespace, actorName, err)
+	if err := r.resumeActorWithRetry(ateCtx, atespace, actorName); err != nil {
+		return "", err
 	}
 
 	answer, err := r.consumeTurnStream(ctx, atespace, actorName, turnID)
@@ -476,10 +544,112 @@ func (r *DirectATERunner) runTurn(ctx context.Context, sessionID, messageID, pro
 	return answer, nil
 }
 
+func (r *DirectATERunner) resumeActorWithRetry(ateCtx context.Context, atespace, actorName string) error {
+	maxWait := r.ResumeTimeout
+	if maxWait <= 0 {
+		maxWait = defaultResumeColdStartMax
+	}
+	backoff := r.ResumeRetryBackoff
+	if backoff <= 0 {
+		backoff = defaultResumeRetryBackoff
+	}
+	maxBackoff := 5 * time.Second
+	if backoff > maxBackoff {
+		maxBackoff = backoff
+	}
+	deadline := time.Now().Add(maxWait)
+	for attempt := 1; ; attempt++ {
+		_, err := r.ATEClient.ResumeActor(ateCtx, &ateapi.ResumeActorRequest{
+			Actor: &ateapi.ObjectRef{
+				Atespace: atespace,
+				Name:     actorName,
+			},
+		})
+		if err == nil {
+			return nil
+		}
+		code := status.Code(err)
+		retryable := code == codes.ResourceExhausted || code == codes.Unavailable
+		if !retryable || !time.Now().Before(deadline) {
+			return fmt.Errorf("discord: resume actor %s/%s: %w", atespace, actorName, err)
+		}
+		if r.Log != nil {
+			r.Log.Info("waiting for scale-to-zero Systrap worker before resuming actor",
+				"atespace", atespace, "actor", actorName, "attempt", attempt, "code", code.String())
+		}
+		wait := backoff
+		if rem := time.Until(deadline); wait > rem {
+			wait = rem
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ateCtx.Done():
+			timer.Stop()
+			return fmt.Errorf("discord: resume actor %s/%s: %w", atespace, actorName, ateCtx.Err())
+		case <-timer.C:
+		}
+		if backoff < maxBackoff {
+			backoff *= 2
+			if backoff > maxBackoff {
+				backoff = maxBackoff
+			}
+		}
+	}
+}
+
 func (r *DirectATERunner) ensureActorEgressPolicy(ateCtx context.Context, atespace, actorName string) error {
-	host := r.artifactsActorHost()
-	if host == "" {
+	domain := r.clusterDomain()
+	artifactsHosts := expandClusterHosts(r.artifactsActorHost(), domain)
+	if len(artifactsHosts) == 0 {
 		return nil
+	}
+	rules := []*ateapi.EgressRule{
+		{
+			Http: &ateapi.HttpRule{
+				Hostnames: artifactsHosts,
+				Ports:     &ateapi.Ports{Numbers: []int32{8080}},
+				Effects: &ateapi.HttpRuleEffects{
+					ReplaceHeaders: []*ateapi.CredentialHeader{
+						{
+							Header: "Authorization",
+							Prefix: "Bearer ",
+							ActorJwt: &ateapi.ActorJwtSource{
+								Audiences:         []string{r.artifactsAudience()},
+								ExpirationSeconds: 900,
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	if brokerHosts := expandClusterHosts(r.brokerActorHost(), domain); len(brokerHosts) > 0 {
+		rules = append(rules, &ateapi.EgressRule{
+			Http: &ateapi.HttpRule{
+				Hostnames: brokerHosts,
+				Ports:     &ateapi.Ports{Numbers: []int32{80, 8080}},
+				Effects: &ateapi.HttpRuleEffects{
+					ReplaceHeaders: []*ateapi.CredentialHeader{
+						{
+							Header: "Authorization",
+							Prefix: "Bearer ",
+							ActorJwt: &ateapi.ActorJwtSource{
+								Audiences:         []string{defaultBrokerAud},
+								ExpirationSeconds: 900,
+							},
+						},
+						{
+							Header: "x-api-key",
+							Prefix: "",
+							ActorJwt: &ateapi.ActorJwtSource{
+								Audiences:         []string{defaultBrokerAud},
+								ExpirationSeconds: 900,
+							},
+						},
+					},
+				},
+			},
+		})
 	}
 	_, err := r.ATEClient.CreateActorEgressPolicy(ateCtx, &ateapi.CreateActorEgressPolicyRequest{
 		Actor: &ateapi.ObjectRef{
@@ -491,26 +661,7 @@ func (r *DirectATERunner) ensureActorEgressPolicy(ateCtx context.Context, atespa
 				Atespace: atespace,
 				Name:     "default",
 			},
-			Rules: []*ateapi.EgressRule{
-				{
-					Http: &ateapi.HttpRule{
-						Hostnames: []string{host},
-						Ports:     &ateapi.Ports{Numbers: []int32{8080}},
-						Effects: &ateapi.HttpRuleEffects{
-							ReplaceHeaders: []*ateapi.CredentialHeader{
-								{
-									Header: "Authorization",
-									Prefix: "Bearer ",
-									ActorJwt: &ateapi.ActorJwtSource{
-										Audiences:         []string{r.artifactsAudience()},
-										ExpirationSeconds: 900,
-									},
-								},
-							},
-						},
-					},
-				},
-			},
+			Rules: rules,
 		},
 	})
 	if status.Code(err) == codes.AlreadyExists {

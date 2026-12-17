@@ -34,6 +34,7 @@ const (
 // are scrubbed to avoid leaking internal cluster addresses or request details.
 var (
 	ErrNotFound         = errors.New("ate: not found")
+	ErrAlreadyExists    = errors.New("ate: already exists")
 	ErrPermissionDenied = errors.New("ate: permission denied")
 	ErrUnavailable      = errors.New("ate: unavailable")
 )
@@ -93,6 +94,88 @@ func (c *Client) Close() error {
 		return c.closer()
 	}
 	return nil
+}
+
+// CreateActor creates a Substrate actor from actorTemplate and returns its metadata (including UID).
+// If the actor already exists, it falls back to GetActor so retries recover the UID idempotently.
+func (c *Client) CreateActor(ctx context.Context, atespace, name, templateAtespace, templateName string) (*protocol.ActorInfo, error) {
+	if err := validateRef(atespace, name); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(templateAtespace) == "" {
+		templateAtespace = atespace
+	}
+	if strings.TrimSpace(templateName) == "" {
+		return nil, errors.New("ate: actor template name is required")
+	}
+	ctx, cancel := withDefaultTimeout(ctx, defaultCallTimeout)
+	defer cancel()
+
+	resp, err := c.invoke(ctx, methodCreateActor, encodeCreateActorRequest(atespace, name, templateAtespace, templateName))
+	if errors.Is(err, ErrAlreadyExists) {
+		return c.GetActor(ctx, atespace, name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	info, err := decodeActor(resp)
+	if err != nil {
+		return nil, fmt.Errorf("ate: decode created actor: %w", err)
+	}
+	fillActorIdentity(info, atespace, name)
+	return info, nil
+}
+
+// CreateActorEgressPolicy installs the actor's "default" Substrate EgressPolicy.
+// AlreadyExists is treated as idempotent success.
+func (c *Client) CreateActorEgressPolicy(ctx context.Context, atespace, name string, rules []protocol.ActorEgressRuleSpec) error {
+	if err := validateRef(atespace, name); err != nil {
+		return err
+	}
+	ctx, cancel := withDefaultTimeout(ctx, defaultCallTimeout)
+	defer cancel()
+
+	_, err := c.invoke(ctx, methodCreateActorEgressPolicy, encodeCreateActorEgressPolicyRequest(atespace, name, DefaultEgressPolicyName, rules))
+	if errors.Is(err, ErrAlreadyExists) {
+		return nil
+	}
+	return err
+}
+
+// ResumeActor starts or resumes a Substrate actor.
+func (c *Client) ResumeActor(ctx context.Context, atespace, name string) (*protocol.ActorInfo, error) {
+	if err := validateRef(atespace, name); err != nil {
+		return nil, err
+	}
+	ctx, cancel := withDefaultTimeout(ctx, defaultCallTimeout)
+	defer cancel()
+
+	resp, err := c.invoke(ctx, methodResumeActor, encodeActorRefRequest(atespace, name))
+	if err != nil {
+		return nil, err
+	}
+	info, err := decodeWrappedActor(resp)
+	if err != nil {
+		return nil, fmt.Errorf("ate: decode resume actor response: %w", err)
+	}
+	fillActorIdentity(info, atespace, name)
+	return info, nil
+}
+
+// DeleteActor deletes a Substrate actor (optionally guarded by UID).
+// NotFound is treated as idempotent success.
+func (c *Client) DeleteActor(ctx context.Context, atespace, name, uid string) error {
+	if err := validateRef(atespace, name); err != nil {
+		return err
+	}
+	ctx, cancel := withDefaultTimeout(ctx, defaultCallTimeout)
+	defer cancel()
+
+	_, err := c.invoke(ctx, methodDeleteActor, encodeDeleteActorRequest(atespace, name, strings.TrimSpace(uid)))
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	return err
 }
 
 // GetActor fetches the current state and assignment details of an actor.
@@ -278,6 +361,8 @@ func mapErr(err error) error {
 	switch code := status.Code(err); code {
 	case codes.NotFound:
 		return ErrNotFound
+	case codes.AlreadyExists:
+		return ErrAlreadyExists
 	case codes.PermissionDenied:
 		return ErrPermissionDenied
 	case codes.Unauthenticated:

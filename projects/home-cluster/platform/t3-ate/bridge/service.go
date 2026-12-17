@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/ate"
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
 )
 
@@ -81,6 +84,10 @@ type ThreadStore interface {
 // AteController abstracts the Agent Substrate actor control plane.
 // It is optional (nil allowed) and satisfied directly by *ate.Client.
 type AteController interface {
+	CreateActor(ctx context.Context, atespace, name, templateAtespace, templateName string) (*protocol.ActorInfo, error)
+	CreateActorEgressPolicy(ctx context.Context, atespace, name string, rules []protocol.ActorEgressRuleSpec) error
+	ResumeActor(ctx context.Context, atespace, name string) (*protocol.ActorInfo, error)
+	DeleteActor(ctx context.Context, atespace, name, uid string) error
 	GetActor(ctx context.Context, atespace, name string) (*protocol.ActorInfo, error)
 	ListActors(ctx context.Context, atespace string) ([]protocol.ActorInfo, error)
 	SuspendActor(ctx context.Context, atespace, name, mode string) (*protocol.ActorInfo, error)
@@ -96,9 +103,13 @@ type TurnRunner interface {
 }
 
 const (
-	bridgeOwnerName       = "t3-ate"
-	defaultTurnRetryWait  = 250 * time.Millisecond
-	defaultSteerWaitLimit = 10 * time.Second
+	bridgeOwnerName           = "t3-ate"
+	defaultArtifactsAudience  = "factory-artifacts"
+	defaultBrokerAudience     = "factory-broker"
+	defaultTurnRetryWait      = 250 * time.Millisecond
+	defaultResumeColdStartMax = 90 * time.Second
+	defaultResumeRetryBackoff = 2 * time.Second
+	defaultSteerWaitLimit     = 10 * time.Second
 )
 
 // MemoryThreadStore is a concurrency-safe in-memory ThreadStore enforcing
@@ -267,11 +278,190 @@ func (m *MemoryThreadStore) GetHistory(_ context.Context, id string) ([]protocol
 	return out, nil
 }
 
-// DirectATETurnRunner executes turns by reserving a grant on factory-artifacts
-// and streaming live SSE events from GET /v1/turns/{turn_id}/stream.
+// DirectATETurnRunner executes turns by reserving a grant on factory-artifacts,
+// starting the backing Agent Substrate actor (CreateActor -> EgressPolicy ->
+// ActivateGrant -> ResumeActor with cold-start retry), and streaming live SSE
+// events from GET /v1/turns/{turn_id}/stream.
 type DirectATETurnRunner struct {
-	Artifacts ArtifactsClient
-	Logger    *slog.Logger
+	Artifacts          ArtifactsClient
+	Ate                AteController
+	ArtifactsURL       string
+	ArtifactsActorHost string
+	ArtifactsAudience  string
+	BrokerActorHost    string
+	ClusterDomain      string
+	ResumeTimeout      time.Duration
+	ResumeRetryBackoff time.Duration
+	Logger             *slog.Logger
+}
+
+func (r *DirectATETurnRunner) artifactsActorHost() string {
+	if h := strings.TrimSpace(r.ArtifactsActorHost); h != "" {
+		return h
+	}
+	if u, err := url.Parse(strings.TrimSpace(r.ArtifactsURL)); err == nil && u.Hostname() != "" {
+		return u.Hostname()
+	}
+	if hc, ok := r.Artifacts.(*HTTPArtifactsClient); ok && hc != nil {
+		if u, err := url.Parse(strings.TrimSpace(hc.BaseURL)); err == nil && u.Hostname() != "" {
+			return u.Hostname()
+		}
+	}
+	return ""
+}
+
+func (r *DirectATETurnRunner) brokerActorHost() string {
+	if h := strings.TrimSpace(r.BrokerActorHost); h != "" {
+		return h
+	}
+	if h := strings.TrimSpace(os.Getenv("T3_ATE_BROKER_ACTOR_HOST")); h != "" {
+		return h
+	}
+	parts := strings.Split(strings.TrimSuffix(r.artifactsActorHost(), "."), ".")
+	if len(parts) >= 3 && parts[2] == "svc" && parts[1] != "" {
+		return "factory-broker." + parts[1] + ".svc"
+	}
+	return ""
+}
+
+func (r *DirectATETurnRunner) clusterDomain() string {
+	if d := strings.Trim(strings.TrimSpace(r.ClusterDomain), "."); d != "" {
+		return d
+	}
+	if d := strings.Trim(strings.TrimSpace(os.Getenv("CLUSTER_DOMAIN")), "."); d != "" {
+		return d
+	}
+	if raw, err := os.ReadFile("/etc/resolv.conf"); err == nil {
+		for _, line := range strings.Split(string(raw), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 2 || fields[0] != "search" {
+				continue
+			}
+			for _, dom := range fields[1:] {
+				dom = strings.Trim(dom, ".")
+				if idx := strings.Index(dom, "svc."); idx == 0 && len(dom) > 4 {
+					return dom[4:]
+				}
+				if idx := strings.Index(dom, ".svc."); idx >= 0 && len(dom) > idx+5 {
+					return dom[idx+5:]
+				}
+			}
+		}
+	}
+	return "cluster.local"
+}
+
+func expandClusterHosts(host, clusterDomain string) []string {
+	h := strings.TrimSuffix(strings.TrimSpace(host), ".")
+	if h == "" {
+		return nil
+	}
+	if strings.HasSuffix(h, ".svc") && clusterDomain != "" {
+		return []string{h + "." + clusterDomain, h}
+	}
+	return []string{h}
+}
+
+func (r *DirectATETurnRunner) buildEgressRules() []protocol.ActorEgressRuleSpec {
+	domain := r.clusterDomain()
+	aud := strings.TrimSpace(r.ArtifactsAudience)
+	if aud == "" {
+		aud = defaultArtifactsAudience
+	}
+	var rules []protocol.ActorEgressRuleSpec
+	if artHosts := expandClusterHosts(r.artifactsActorHost(), domain); len(artHosts) > 0 {
+		rules = append(rules, protocol.ActorEgressRuleSpec{
+			Hostnames: artHosts,
+			Ports:     []int32{8080},
+			ReplaceHeaders: []protocol.ActorJWTHeaderSpec{
+				{
+					Header:            "Authorization",
+					Prefix:            "Bearer ",
+					Audiences:         []string{aud},
+					ExpirationSeconds: 900,
+				},
+			},
+		})
+	}
+	if brokerHosts := expandClusterHosts(r.brokerActorHost(), domain); len(brokerHosts) > 0 {
+		rules = append(rules, protocol.ActorEgressRuleSpec{
+			Hostnames: brokerHosts,
+			Ports:     []int32{80, 8080},
+			ReplaceHeaders: []protocol.ActorJWTHeaderSpec{
+				{
+					Header:            "Authorization",
+					Prefix:            "Bearer ",
+					Audiences:         []string{defaultBrokerAudience},
+					ExpirationSeconds: 900,
+				},
+				{
+					Header:            "x-api-key",
+					Prefix:            "",
+					Audiences:         []string{defaultBrokerAudience},
+					ExpirationSeconds: 900,
+				},
+			},
+		})
+	}
+	return rules
+}
+
+func (r *DirectATETurnRunner) resumeActorWithRetry(ctx context.Context, atespace, actorName string) error {
+	maxWait := r.ResumeTimeout
+	if maxWait <= 0 {
+		maxWait = defaultResumeColdStartMax
+	}
+	backoff := r.ResumeRetryBackoff
+	if backoff <= 0 {
+		backoff = defaultResumeRetryBackoff
+	}
+	maxBackoff := 5 * time.Second
+	if backoff > maxBackoff {
+		maxBackoff = backoff
+	}
+	deadline := time.Now().Add(maxWait)
+	for attempt := 1; ; attempt++ {
+		_, err := r.Ate.ResumeActor(ctx, atespace, actorName)
+		if err == nil {
+			return nil
+		}
+		retryable := errors.Is(err, ate.ErrUnavailable) || errors.Is(err, ErrUnavailable)
+		if !retryable || !time.Now().Before(deadline) {
+			return fmt.Errorf("%w: resume actor %s/%s: %v", ErrUnavailable, atespace, actorName, err)
+		}
+		if r.Logger != nil {
+			r.Logger.Info("waiting for scale-to-zero Systrap worker before resuming actor",
+				"atespace", atespace, "actor", actorName, "attempt", attempt)
+		}
+		wait := backoff
+		if rem := time.Until(deadline); wait > rem {
+			wait = rem
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		if backoff < maxBackoff {
+			backoff *= 2
+			if backoff > maxBackoff {
+				backoff = maxBackoff
+			}
+		}
+	}
+}
+
+func (r *DirectATETurnRunner) deleteActorBestEffort(atespace, actorName, actorUID string) {
+	if r.Ate == nil {
+		return
+	}
+	delCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := r.Ate.DeleteActor(delCtx, atespace, actorName, actorUID); err != nil && r.Logger != nil {
+		r.Logger.Warn("failed to delete direct-ATE actor after turn", "atespace", atespace, "actor", actorName, "error", err)
+	}
 }
 
 func (r *DirectATETurnRunner) RunTurn(
@@ -333,6 +523,45 @@ func (r *DirectATETurnRunner) RunTurn(
 			r.Logger.Warn("failed to revoke turn grant", "turnId", turnID, "error", rerr)
 		}
 	}()
+
+	if r.Ate != nil {
+		if err := emit(protocol.TurnEvent{
+			Type:   protocol.EventPhase,
+			TaskID: turnID,
+			Phase:  "starting_actor",
+			Detail: fmt.Sprintf("actor %s/%s", agent.Atespace, thread.ActorName),
+		}); err != nil {
+			return turnID, "", err
+		}
+		templateName := strings.TrimSpace(agent.ActorTemplate)
+		if templateName == "" {
+			templateName = strings.TrimSpace(agent.Pool)
+		}
+		if templateName == "" {
+			templateName = strings.TrimSpace(agent.Name)
+		}
+		actor, err := r.Ate.CreateActor(ctx, agent.Atespace, thread.ActorName, agent.Atespace, templateName)
+		if err != nil {
+			return turnID, "", fmt.Errorf("%w: create actor %s/%s: %v", ErrUnavailable, agent.Atespace, thread.ActorName, err)
+		}
+		actorUID := strings.TrimSpace(actor.UID)
+		if actorUID == "" {
+			return turnID, "", fmt.Errorf("%w: create actor %s/%s returned empty uid", ErrUnavailable, agent.Atespace, thread.ActorName)
+		}
+		defer r.deleteActorBestEffort(agent.Atespace, thread.ActorName, actorUID)
+
+		if rules := r.buildEgressRules(); len(rules) > 0 {
+			if err := r.Ate.CreateActorEgressPolicy(ctx, agent.Atespace, thread.ActorName, rules); err != nil {
+				return turnID, "", fmt.Errorf("%w: create actor egress policy %s/%s: %v", ErrUnavailable, agent.Atespace, thread.ActorName, err)
+			}
+		}
+		if err := r.Artifacts.ActivateGrant(ctx, turnID, thread.ActorName, actorUID); err != nil {
+			return turnID, "", err
+		}
+		if err := r.resumeActorWithRetry(ctx, agent.Atespace, thread.ActorName); err != nil {
+			return turnID, "", err
+		}
+	}
 
 	if err := emit(protocol.TurnEvent{
 		Type:   protocol.EventStarted,
@@ -802,6 +1031,11 @@ func (s *Service) DeleteThread(ctx context.Context, sessionID string, force bool
 	if active := s.getActiveTask(rec.ID); active != "" {
 		s.cancelActiveTask(rec.ID)
 		_ = s.runner.CancelTurn(ctx, rec, agent, active)
+	}
+	if s.ate != nil {
+		if derr := s.ate.DeleteActor(ctx, agent.Atespace, rec.ActorName, ""); derr != nil && s.logger != nil {
+			s.logger.Warn("delete thread actor cleanup failed", "sessionId", rec.ID, "actor", rec.ActorName, "error", derr)
+		}
 	}
 	if _, err := s.threads.DeleteThread(ctx, rec.ID, force); err != nil {
 		return protocol.ActionResponse{}, err

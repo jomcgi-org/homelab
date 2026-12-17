@@ -20,10 +20,12 @@ func TestHTTPArtifactsClientReserveStreamAndRevoke(t *testing.T) {
 	}
 
 	var (
-		gotReserveAuth string
-		gotStreamAuth  string
-		gotLastEventID string
-		revokedReason  string
+		gotReserveAuth  string
+		gotActivateUID  string
+		gotActivateName string
+		gotStreamAuth   string
+		gotLastEventID  string
+		revokedReason   string
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -41,6 +43,15 @@ func TestHTTPArtifactsClientReserveStreamAndRevoke(t *testing.T) {
 				ActorName: req.ActorName,
 				Status:    "reserved",
 			})
+		case r.Method == http.MethodPost && r.URL.Path == "/internal/v1/grants/turn-99/activate":
+			var body struct {
+				ActorUID  string `json:"actor_uid"`
+				ActorName string `json:"actor_name"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			gotActivateUID = body.ActorUID
+			gotActivateName = body.ActorName
+			w.WriteHeader(http.StatusOK)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/turns/turn-99/stream":
 			gotStreamAuth = r.Header.Get("Authorization")
 			gotLastEventID = r.Header.Get("Last-Event-ID")
@@ -87,6 +98,12 @@ func TestHTTPArtifactsClientReserveStreamAndRevoke(t *testing.T) {
 	}
 	if receipt.TurnID != "turn-99" || gotReserveAuth != "Bearer sa-jwt-token" {
 		t.Fatalf("unexpected receipt=%+v auth=%q", receipt, gotReserveAuth)
+	}
+	if err := client.ActivateGrant(context.Background(), "turn-99", "session-ate-1", "uid-99"); err != nil {
+		t.Fatalf("ActivateGrant failed: %v", err)
+	}
+	if gotActivateUID != "uid-99" || gotActivateName != "session-ate-1" {
+		t.Fatalf("unexpected activate payload: uid=%q name=%q", gotActivateUID, gotActivateName)
 	}
 
 	var events []protocol.TurnEvent

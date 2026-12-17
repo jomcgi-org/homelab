@@ -16,10 +16,11 @@ import (
 )
 
 type fakeArtifacts struct {
-	reserved []ReserveGrantRequest
-	revoked  []string
-	events   []protocol.TurnEvent
-	streamFn func(ctx context.Context, turnID string, onEvent func(protocol.TurnEvent) error) error
+	reserved  []ReserveGrantRequest
+	activated []string
+	revoked   []string
+	events    []protocol.TurnEvent
+	streamFn  func(ctx context.Context, turnID string, onEvent func(protocol.TurnEvent) error) error
 }
 
 func (f *fakeArtifacts) ReserveGrant(_ context.Context, req ReserveGrantRequest) (*GrantReceipt, error) {
@@ -30,6 +31,11 @@ func (f *fakeArtifacts) ReserveGrant(_ context.Context, req ReserveGrantRequest)
 		ActorName: req.ActorName,
 		Status:    "reserved",
 	}, nil
+}
+
+func (f *fakeArtifacts) ActivateGrant(_ context.Context, turnID, actorName, actorUID string) error {
+	f.activated = append(f.activated, fmt.Sprintf("%s:%s:%s", turnID, actorName, actorUID))
+	return nil
 }
 
 func (f *fakeArtifacts) RevokeGrant(_ context.Context, turnID, _ string) error {
@@ -50,9 +56,41 @@ func (f *fakeArtifacts) StreamTurn(ctx context.Context, turnID string, _ int64, 
 }
 
 type fakeAte struct {
-	actors   map[string][]protocol.ActorInfo
-	reverted []string
-	suspend  []string
+	actors       map[string][]protocol.ActorInfo
+	created      []string
+	egressRules  [][]protocol.ActorEgressRuleSpec
+	resumed      []string
+	deleted      []string
+	reverted     []string
+	suspend      []string
+	resumeErrors []error
+}
+
+func (f *fakeAte) CreateActor(_ context.Context, atespace, name, _, templateName string) (*protocol.ActorInfo, error) {
+	f.created = append(f.created, fmt.Sprintf("%s/%s:%s", atespace, name, templateName))
+	return &protocol.ActorInfo{Atespace: atespace, Name: name, UID: "uid-" + name, State: "SUSPENDED", Available: true}, nil
+}
+
+func (f *fakeAte) CreateActorEgressPolicy(_ context.Context, _, _ string, rules []protocol.ActorEgressRuleSpec) error {
+	f.egressRules = append(f.egressRules, rules)
+	return nil
+}
+
+func (f *fakeAte) ResumeActor(_ context.Context, atespace, name string) (*protocol.ActorInfo, error) {
+	f.resumed = append(f.resumed, atespace+"/"+name)
+	if len(f.resumeErrors) > 0 {
+		err := f.resumeErrors[0]
+		f.resumeErrors = f.resumeErrors[1:]
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &protocol.ActorInfo{Atespace: atespace, Name: name, UID: "uid-" + name, State: "RUNNING", Available: true}, nil
+}
+
+func (f *fakeAte) DeleteActor(_ context.Context, atespace, name, uid string) error {
+	f.deleted = append(f.deleted, fmt.Sprintf("%s/%s:%s", atespace, name, uid))
+	return nil
 }
 
 func (f *fakeAte) GetActor(_ context.Context, atespace, name string) (*protocol.ActorInfo, error) {
@@ -194,10 +232,18 @@ func TestServiceDirectATETurnStreamingAndCrashRecovery(t *testing.T) {
 	ateCtl := &fakeAte{}
 	tempCtl := &fakeTemporal{}
 
-	svc, err := NewService(testConfig(), store, &DirectATETurnRunner{Artifacts: art}, ateCtl, tempCtl, nil)
+	svc, err := NewService(testConfig(), store, &DirectATETurnRunner{
+		Artifacts:          art,
+		Ate:                ateCtl,
+		ArtifactsActorHost: "factory-artifacts.factory.svc",
+		ClusterDomain:      "cluster.test",
+		ResumeTimeout:      2 * time.Second,
+		ResumeRetryBackoff: 5 * time.Millisecond,
+	}, ateCtl, tempCtl, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	ateCtl.resumeErrors = []error{ErrUnavailable}
 
 	// Reject unauthorized agent.
 	if _, err := svc.CreateThread(context.Background(), protocol.CreateThreadRequest{AgentID: "untrusted/agent"}); !errors.Is(err, ErrAgentNotAllowed) {
@@ -234,6 +280,18 @@ func TestServiceDirectATETurnStreamingAndCrashRecovery(t *testing.T) {
 	}
 	if len(art.reserved) != 1 || art.reserved[0].PoolName != "t3-operator" {
 		t.Fatalf("unexpected reserved grants: %+v", art.reserved)
+	}
+	if len(art.activated) != 1 {
+		t.Fatalf("expected 1 activated grant, got %v", art.activated)
+	}
+	if len(ateCtl.created) != 1 || len(ateCtl.egressRules) != 1 || len(ateCtl.resumed) != 2 || len(ateCtl.deleted) != 1 {
+		t.Fatalf("unexpected actor lifecycle: created=%v egress=%d resumed=%v deleted=%v",
+			ateCtl.created, len(ateCtl.egressRules), ateCtl.resumed, ateCtl.deleted)
+	}
+	if rules := ateCtl.egressRules[0]; len(rules) != 2 ||
+		rules[0].Hostnames[0] != "factory-artifacts.factory.svc.cluster.test" ||
+		rules[1].Hostnames[0] != "factory-broker.factory.svc.cluster.test" {
+		t.Fatalf("unexpected egress rules: %+v", rules)
 	}
 	if len(art.revoked) != 1 || art.revoked[0] != "msg-1" {
 		t.Fatalf("expected grant revoked on completion, got %v", art.revoked)
