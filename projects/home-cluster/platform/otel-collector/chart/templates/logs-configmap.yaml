@@ -186,16 +186,16 @@ data:
             statements:
               - set(cache["event"], body)
               - set(body, "Kubernetes API audit")
-              - set(attributes["audit.id"], cache["event"]["auditID"])
-              - set(attributes["audit.verb"], cache["event"]["verb"])
-              - set(attributes["audit.stage"], cache["event"]["stage"])
-              - set(attributes["audit.user"], cache["event"]["user"]["username"]) where cache["event"]["user"] != nil
-              - set(attributes["audit.impersonated_user"], cache["event"]["impersonatedUser"]["username"]) where cache["event"]["impersonatedUser"] != nil
-              - set(attributes["audit.path"], Split(cache["event"]["requestURI"], "?")[0])
-              - set(attributes["audit.resource"], cache["event"]["objectRef"]["resource"]) where cache["event"]["objectRef"] != nil
-              - set(attributes["audit.namespace"], cache["event"]["objectRef"]["namespace"]) where cache["event"]["objectRef"] != nil
-              - set(attributes["audit.subresource"], cache["event"]["objectRef"]["subresource"]) where cache["event"]["objectRef"] != nil
-              - set(attributes["audit.response_code"], Int(cache["event"]["responseStatus"]["code"])) where cache["event"]["responseStatus"] != nil
+              - set(attributes["audit.id"], cache["event"]["auditID"]) where cache["event"]["auditID"] != nil
+              - set(attributes["audit.verb"], cache["event"]["verb"]) where cache["event"]["verb"] != nil
+              - set(attributes["audit.stage"], cache["event"]["stage"]) where cache["event"]["stage"] != nil
+              - set(attributes["audit.user"], cache["event"]["user"]["username"]) where cache["event"]["user"] != nil and cache["event"]["user"]["username"] != nil
+              - set(attributes["audit.impersonated_user"], cache["event"]["impersonatedUser"]["username"]) where cache["event"]["impersonatedUser"] != nil and cache["event"]["impersonatedUser"]["username"] != nil
+              - set(attributes["audit.path"], Split(cache["event"]["requestURI"], "?")[0]) where cache["event"]["requestURI"] != nil
+              - set(attributes["audit.resource"], cache["event"]["objectRef"]["resource"]) where cache["event"]["objectRef"] != nil and cache["event"]["objectRef"]["resource"] != nil
+              - set(attributes["audit.namespace"], cache["event"]["objectRef"]["namespace"]) where cache["event"]["objectRef"] != nil and cache["event"]["objectRef"]["namespace"] != nil
+              - set(attributes["audit.subresource"], cache["event"]["objectRef"]["subresource"]) where cache["event"]["objectRef"] != nil and cache["event"]["objectRef"]["subresource"] != nil
+              - set(attributes["audit.response_code"], Int(cache["event"]["responseStatus"]["code"])) where cache["event"]["responseStatus"] != nil and cache["event"]["responseStatus"]["code"] != nil
               # The facts the decision reads. "what" is the line that the
               # routine patterns match: user, verb and resource, with the
               # subresource after a slash, and " dry-run" at the end of a
