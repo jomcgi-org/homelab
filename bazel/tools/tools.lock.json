@@ -324,33 +324,33 @@
     "binaries": [
       {
         "kind": "archive",
-        "url": "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.167.0/otelcol-contrib_0.167.0_linux_arm64.tar.gz",
+        "url": "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.159.0/otelcol-contrib_0.159.0_linux_arm64.tar.gz",
         "file": "otelcol-contrib",
-        "sha256": "2d5c09d39b8bfb3d5d86c6d5646388ffbd59c08262129e1efa0e24a969ee14ad",
+        "sha256": "abb8665cc963e886c2d1286c50b38bcb2e53d968b192c3d8fe4d1ed6b91c3901",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.167.0/otelcol-contrib_0.167.0_linux_amd64.tar.gz",
+        "url": "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.159.0/otelcol-contrib_0.159.0_linux_amd64.tar.gz",
         "file": "otelcol-contrib",
-        "sha256": "d18d46290e760f6bdd3bed1a5d867e3431609532f429976d70082f37418872b8",
+        "sha256": "9d589f6349f01179957a2052bc7307a99db2efc971e14e00575941a77122eaaf",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.167.0/otelcol-contrib_0.167.0_darwin_arm64.tar.gz",
+        "url": "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.159.0/otelcol-contrib_0.159.0_darwin_arm64.tar.gz",
         "file": "otelcol-contrib",
-        "sha256": "0b4da1f3a069c99d4c065ddead9247c8a10a85c10879b439231ff4057db1b798",
+        "sha256": "7e317b75b1b087ba2150bf95d79e39a394d0d091f1231af6bbebee895d200375",
         "os": "macos",
         "cpu": "arm64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.167.0/otelcol-contrib_0.167.0_darwin_amd64.tar.gz",
+        "url": "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.159.0/otelcol-contrib_0.159.0_darwin_amd64.tar.gz",
         "file": "otelcol-contrib",
-        "sha256": "9178fbdcd8ea5a1cad80bb5bfa9d5c979304967e5a76444bb540e439a562e788",
+        "sha256": "c683fc414117b8477794dcd7591e84e61cbef1e2ff8817afb6fd622e7fb5c0d9",
         "os": "macos",
         "cpu": "x86_64"
       }
