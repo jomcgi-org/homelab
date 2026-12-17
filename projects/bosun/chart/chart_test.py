@@ -149,7 +149,7 @@ def test_systrap_scale_to_zero_worker_pools_and_hpas() -> None:
         d
         for d in docs
         if d["kind"] == "RoleBinding"
-        and d["metadata"]["name"] == "substrate-credential-provider"
+        and d["metadata"]["name"] == "k8s-credential-provider-secret-reader"
     ]
     for rb in cred_bindings:
         assert rb["roleRef"] == {
@@ -169,7 +169,7 @@ def test_systrap_scale_to_zero_worker_pools_and_hpas() -> None:
     agent_rb = _one(
         secret_docs,
         "RoleBinding",
-        "substrate-credential-provider",
+        "k8s-credential-provider-secret-reader",
         namespace="factory-discord-agent",
     )
     assert agent_rb["roleRef"]["name"] == "k8s-credential-provider-secret-reader"
