@@ -77,6 +77,7 @@ type AgentsResponse struct {
 type ActorInfo struct {
 	Atespace      string `json:"atespace"`
 	Name          string `json:"name"`
+	UID           string `json:"uid,omitempty"`
 	State         string `json:"state"`
 	AssignedNode  string `json:"assignedNode,omitempty"`
 	WorkerPool    string `json:"workerPool,omitempty"`
@@ -85,6 +86,21 @@ type ActorInfo struct {
 	SnapshotCount int    `json:"snapshotCount,omitempty"`
 	Available     bool   `json:"available"`
 	Error         string `json:"error,omitempty"`
+}
+
+// ActorJWTHeaderSpec configures one HTTP header replaced with a Substrate Actor JWT.
+type ActorJWTHeaderSpec struct {
+	Header            string
+	Prefix            string
+	Audiences         []string
+	ExpirationSeconds int64
+}
+
+// ActorEgressRuleSpec configures one HTTP egress rule on an actor's EgressPolicy.
+type ActorEgressRuleSpec struct {
+	Hostnames      []string
+	Ports          []int32
+	ReplaceHeaders []ActorJWTHeaderSpec
 }
 
 // ActorSummary enriches an ActorInfo with optional session/agent ownership
@@ -255,6 +271,7 @@ type WorkflowSteerRequest struct {
 	ExpectedRevision int64  `json:"expectedRevision,omitempty"`
 	IdempotencyKey   string `json:"idempotencyKey"`
 	Action           string `json:"action"`
+	Instructions     string `json:"instructions,omitempty"`
 	Message          string `json:"message,omitempty"`
 }
 
@@ -266,7 +283,10 @@ type WorkflowDecideRequest struct {
 	ExpectedHeadSHA  string `json:"expectedHeadSha,omitempty"`
 	ExpectedRevision int64  `json:"expectedRevision,omitempty"`
 	IdempotencyKey   string `json:"idempotencyKey"`
+	ProposalKey      string `json:"proposalKey,omitempty"`
 	Decision         string `json:"decision"`
+	Choice           string `json:"choice,omitempty"`
+	Comment          string `json:"comment,omitempty"`
 	Reason           string `json:"reason,omitempty"`
 }
 
@@ -276,6 +296,9 @@ type WorkflowUpdateResponse struct {
 	Accepted       bool   `json:"accepted"`
 	IdempotencyKey string `json:"idempotencyKey"`
 	Action         string `json:"action,omitempty"`
+	Choice         string `json:"choice,omitempty"`
+	Revision       int    `json:"revision,omitempty"`
+	Replayed       bool   `json:"replayed,omitempty"`
 	Message        string `json:"message,omitempty"`
 }
 

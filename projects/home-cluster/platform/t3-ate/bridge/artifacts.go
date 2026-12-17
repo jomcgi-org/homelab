@@ -51,6 +51,7 @@ type GrantReceipt struct {
 // ArtifactsClient abstracts factory-artifacts's grant and live SSE stream APIs.
 type ArtifactsClient interface {
 	ReserveGrant(ctx context.Context, req ReserveGrantRequest) (*GrantReceipt, error)
+	ActivateGrant(ctx context.Context, turnID, actorName, actorUID string) error
 	RevokeGrant(ctx context.Context, turnID, reason string) error
 	StreamTurn(ctx context.Context, turnID string, lastEventID int64, onEvent func(protocol.TurnEvent) error) error
 }
@@ -125,6 +126,49 @@ func (c *HTTPArtifactsClient) ReserveGrant(ctx context.Context, req ReserveGrant
 		return nil, fmt.Errorf("bridge: decode grant receipt: %w", err)
 	}
 	return &out, nil
+}
+
+// ActivateGrant calls POST /internal/v1/grants/{turn_id}/activate to bind the
+// Substrate actor's UID and name before ResumeActor starts the turn.
+func (c *HTTPArtifactsClient) ActivateGrant(ctx context.Context, turnID, actorName, actorUID string) error {
+	if err := protocol.ValidateSessionID(turnID); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	}
+	if strings.TrimSpace(actorUID) == "" {
+		return fmt.Errorf("%w: activate grant requires actor_uid", ErrInvalidInput)
+	}
+	body, err := json.Marshal(struct {
+		ActorUID  string `json:"actor_uid"`
+		ActorName string `json:"actor_name,omitempty"`
+	}{
+		ActorUID:  strings.TrimSpace(actorUID),
+		ActorName: strings.TrimSpace(actorName),
+	})
+	if err != nil {
+		return err
+	}
+	endpoint := c.BaseURL + "/internal/v1/grants/" + url.PathEscape(turnID) + "/activate"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	if err := c.applyAuth(httpReq); err != nil {
+		return err
+	}
+	hc := c.ControlHTTP
+	if hc == nil {
+		hc = &http.Client{Timeout: 30 * time.Second}
+	}
+	resp, err := hc.Do(httpReq)
+	if err != nil {
+		return fmt.Errorf("%w: activate grant: %v", ErrUnavailable, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+		return mapArtifactsStatus(resp.StatusCode, resp.Body)
+	}
+	return nil
 }
 
 // RevokeGrant calls POST /internal/v1/grants/{turn_id}/revoke.

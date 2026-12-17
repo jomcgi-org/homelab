@@ -137,22 +137,30 @@ type temporalSteerPayload struct {
 	ExpectedRevision int64  `json:"expected_revision,omitempty"`
 	IdempotencyKey   string `json:"idempotency_key"`
 	Action           string `json:"action"`
-	Message          string `json:"message,omitempty"`
+	Instructions     string `json:"instructions,omitempty"`
 }
 
-// temporalDecidePayload carries a validated operator /decide update.
+// temporalDecidePayload matches projects/factory/v2/worker/workflows.WorkItemDecideUpdate.
 type temporalDecidePayload struct {
 	Operator         string `json:"operator"`
 	ExpectedHeadSHA  string `json:"expected_head_sha,omitempty"`
 	ExpectedRevision int64  `json:"expected_revision,omitempty"`
 	IdempotencyKey   string `json:"idempotency_key"`
+	ProposalKey      string `json:"proposal_key,omitempty"`
 	Decision         string `json:"decision"`
-	Reason           string `json:"reason,omitempty"`
+	Choice           string `json:"choice,omitempty"`
+	Comment          string `json:"comment,omitempty"`
 }
 
+// temporalUpdateAck matches WorkItemSteerAck and WorkItemDecideAck from
+// projects/factory/v2/worker/workflows/work_item.go.
 type temporalUpdateAck struct {
 	Accepted       bool   `json:"accepted"`
 	IdempotencyKey string `json:"idempotency_key"`
+	Decision       string `json:"decision,omitempty"`
+	Choice         string `json:"choice,omitempty"`
+	Revision       int    `json:"revision,omitempty"`
+	Replayed       bool   `json:"replayed,omitempty"`
 	Message        string `json:"message,omitempty"`
 }
 
@@ -213,6 +221,8 @@ func (c *SDKTemporalClient) SteerWorkflow(ctx context.Context, req protocol.Work
 		Accepted:       ack.Accepted,
 		IdempotencyKey: ack.IdempotencyKey,
 		Action:         payload.Action,
+		Revision:       ack.Revision,
+		Replayed:       ack.Replayed,
 		Message:        ack.Message,
 	}, nil
 }
@@ -237,11 +247,22 @@ func (c *SDKTemporalClient) DecideWorkflow(ctx context.Context, req protocol.Wor
 	if err := handle.Get(ctx, &ack); err != nil {
 		return nil, fmt.Errorf("%w: temporal decide result: %v", ErrConflict, err)
 	}
+	action := ack.Decision
+	if action == "" {
+		action = payload.Decision
+	}
+	choice := ack.Choice
+	if choice == "" {
+		choice = payload.Choice
+	}
 	return &protocol.WorkflowUpdateResponse{
 		WorkflowID:     id,
 		Accepted:       ack.Accepted,
 		IdempotencyKey: ack.IdempotencyKey,
-		Action:         payload.Decision,
+		Action:         action,
+		Choice:         choice,
+		Revision:       ack.Revision,
+		Replayed:       ack.Replayed,
 		Message:        ack.Message,
 	}, nil
 }
@@ -265,13 +286,17 @@ func validateSteerRequest(req protocol.WorkflowSteerRequest) (string, temporalSt
 	if op == "" || key == "" || action == "" {
 		return "", temporalSteerPayload{}, fmt.Errorf("%w: steer requires workflowId, operator, idempotencyKey, and action", ErrInvalidInput)
 	}
+	instructions := strings.TrimSpace(req.Instructions)
+	if instructions == "" {
+		instructions = strings.TrimSpace(req.Message)
+	}
 	payload := temporalSteerPayload{
 		Operator:         op,
 		ExpectedHeadSHA:  strings.TrimSpace(req.ExpectedHeadSHA),
 		ExpectedRevision: req.ExpectedRevision,
 		IdempotencyKey:   key,
 		Action:           action,
-		Message:          strings.TrimSpace(req.Message),
+		Instructions:     instructions,
 	}
 	if raw, err := json.Marshal(payload); err != nil || len(raw) > maxTemporalUpdateBytes {
 		return "", temporalSteerPayload{}, fmt.Errorf("%w: steer payload exceeds %d byte limit", ErrInvalidInput, maxTemporalUpdateBytes)
@@ -290,13 +315,19 @@ func validateDecideRequest(req protocol.WorkflowDecideRequest) (string, temporal
 	if op == "" || key == "" || decision == "" {
 		return "", temporalDecidePayload{}, fmt.Errorf("%w: decide requires workflowId, operator, idempotencyKey, and decision", ErrInvalidInput)
 	}
+	comment := strings.TrimSpace(req.Comment)
+	if comment == "" {
+		comment = strings.TrimSpace(req.Reason)
+	}
 	payload := temporalDecidePayload{
 		Operator:         op,
 		ExpectedHeadSHA:  strings.TrimSpace(req.ExpectedHeadSHA),
 		ExpectedRevision: req.ExpectedRevision,
 		IdempotencyKey:   key,
+		ProposalKey:      strings.TrimSpace(req.ProposalKey),
 		Decision:         decision,
-		Reason:           strings.TrimSpace(req.Reason),
+		Choice:           strings.TrimSpace(req.Choice),
+		Comment:          comment,
 	}
 	if raw, err := json.Marshal(payload); err != nil || len(raw) > maxTemporalUpdateBytes {
 		return "", temporalDecidePayload{}, fmt.Errorf("%w: decide payload exceeds %d byte limit", ErrInvalidInput, maxTemporalUpdateBytes)

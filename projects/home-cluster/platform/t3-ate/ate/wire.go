@@ -12,11 +12,15 @@ import (
 
 // gRPC full method paths for substrate.ateapi.v1.Control.
 const (
-	methodGetActor             = "/substrate.ateapi.v1.Control/GetActor"
-	methodListActors           = "/substrate.ateapi.v1.Control/ListActors"
-	methodSuspendActor         = "/substrate.ateapi.v1.Control/SuspendActor"
-	methodRevertActor          = "/substrate.ateapi.v1.Control/RevertActor"
-	methodGetActorEgressPolicy = "/substrate.ateapi.v1.Control/GetActorEgressPolicy"
+	methodCreateActor             = "/substrate.ateapi.v1.Control/CreateActor"
+	methodGetActor                = "/substrate.ateapi.v1.Control/GetActor"
+	methodListActors              = "/substrate.ateapi.v1.Control/ListActors"
+	methodResumeActor             = "/substrate.ateapi.v1.Control/ResumeActor"
+	methodSuspendActor            = "/substrate.ateapi.v1.Control/SuspendActor"
+	methodRevertActor             = "/substrate.ateapi.v1.Control/RevertActor"
+	methodDeleteActor             = "/substrate.ateapi.v1.Control/DeleteActor"
+	methodCreateActorEgressPolicy = "/substrate.ateapi.v1.Control/CreateActorEgressPolicy"
+	methodGetActorEgressPolicy    = "/substrate.ateapi.v1.Control/GetActorEgressPolicy"
 )
 
 // DefaultEgressPolicyName is the actor egress policy name queried from Substrate.
@@ -99,10 +103,12 @@ func encodeSuspendActorRequest(atespace, name string, mode uint64) []byte {
 	return protowire.AppendBytes(b, opts)
 }
 
-//	encodeGetActorEgressPolicyRequest encodes GetActorEgressPolicyRequest {
-//	  ObjectRef actor = 1;
-//	  string name = 2;
-//	}.
+// encodeGetActorEgressPolicyRequest encodes GetActorEgressPolicyRequest {
+//
+//	ObjectRef actor = 1;
+//	string name = 2;
+//
+// }.
 func encodeGetActorEgressPolicyRequest(atespace, name, policyName string) []byte {
 	b := encodeActorRefRequest(atespace, name)
 	if policyName != "" {
@@ -110,6 +116,137 @@ func encodeGetActorEgressPolicyRequest(atespace, name, policyName string) []byte
 		b = protowire.AppendString(b, policyName)
 	}
 	return b
+}
+
+// encodeCreateActorRequest encodes CreateActorRequest {
+//
+//	Actor actor = 1 {
+//	  ResourceMetadata metadata = 1 { atespace = 1; name = 2 };
+//	  ObjectRef actor_template = 2 { atespace = 1; name = 2 };
+//	};
+//
+// }.
+func encodeCreateActorRequest(atespace, name, templateAtespace, templateName string) []byte {
+	meta := encodeObjectRef(atespace, name)
+	tpl := encodeObjectRef(templateAtespace, templateName)
+	var actor []byte
+	actor = protowire.AppendTag(actor, 1, protowire.BytesType)
+	actor = protowire.AppendBytes(actor, meta)
+	actor = protowire.AppendTag(actor, 2, protowire.BytesType)
+	actor = protowire.AppendBytes(actor, tpl)
+	var b []byte
+	b = protowire.AppendTag(b, 1, protowire.BytesType)
+	return protowire.AppendBytes(b, actor)
+}
+
+// encodeDeleteActorRequest encodes DeleteActorRequest {
+//
+//	ObjectRef actor = 1;
+//	DeleteOptions options = 2 { string uid = 2 };
+//
+// }.
+func encodeDeleteActorRequest(atespace, name, uid string) []byte {
+	b := encodeActorRefRequest(atespace, name)
+	if uid != "" {
+		var opts []byte
+		opts = protowire.AppendTag(opts, 2, protowire.BytesType)
+		opts = protowire.AppendString(opts, uid)
+		b = protowire.AppendTag(b, 2, protowire.BytesType)
+		b = protowire.AppendBytes(b, opts)
+	}
+	return b
+}
+
+// encodeCreateActorEgressPolicyRequest encodes CreateActorEgressPolicyRequest {
+//
+//	ObjectRef actor = 1;
+//	EgressPolicy egress_policy = 2 {
+//	  ResourceMetadata metadata = 1 { atespace = 1; name = 2 };
+//	  repeated EgressRule rules = 2 {
+//	    HttpRule http = 1 {
+//	      repeated string hostnames = 1;
+//	      Ports ports = 2 { repeated int32 numbers = 2 [packed=true] };
+//	      HttpRuleEffects effects = 3 {
+//	        repeated CredentialHeader replace_headers = 1 {
+//	          string header = 1;
+//	          string prefix = 2;
+//	          ActorJwtSource actor_jwt = 4 {
+//	            repeated string audiences = 1;
+//	            int64 expiration_seconds = 2;
+//	          };
+//	        };
+//	      };
+//	    };
+//	  };
+//	};
+//
+// }.
+func encodeCreateActorEgressPolicyRequest(atespace, name, policyName string, rules []protocol.ActorEgressRuleSpec) []byte {
+	var ep []byte
+	meta := encodeObjectRef(atespace, policyName)
+	ep = protowire.AppendTag(ep, 1, protowire.BytesType)
+	ep = protowire.AppendBytes(ep, meta)
+	for _, r := range rules {
+		var httpRule []byte
+		for _, host := range r.Hostnames {
+			if host != "" {
+				httpRule = protowire.AppendTag(httpRule, 1, protowire.BytesType)
+				httpRule = protowire.AppendString(httpRule, host)
+			}
+		}
+		if len(r.Ports) > 0 {
+			var packed []byte
+			for _, p := range r.Ports {
+				packed = protowire.AppendVarint(packed, uint64(p))
+			}
+			var ports []byte
+			ports = protowire.AppendTag(ports, 2, protowire.BytesType)
+			ports = protowire.AppendBytes(ports, packed)
+			httpRule = protowire.AppendTag(httpRule, 2, protowire.BytesType)
+			httpRule = protowire.AppendBytes(httpRule, ports)
+		}
+		if len(r.ReplaceHeaders) > 0 {
+			var effects []byte
+			for _, hdr := range r.ReplaceHeaders {
+				var ch []byte
+				if hdr.Header != "" {
+					ch = protowire.AppendTag(ch, 1, protowire.BytesType)
+					ch = protowire.AppendString(ch, hdr.Header)
+				}
+				if hdr.Prefix != "" {
+					ch = protowire.AppendTag(ch, 2, protowire.BytesType)
+					ch = protowire.AppendString(ch, hdr.Prefix)
+				}
+				if len(hdr.Audiences) > 0 || hdr.ExpirationSeconds > 0 {
+					var jwt []byte
+					for _, aud := range hdr.Audiences {
+						if aud != "" {
+							jwt = protowire.AppendTag(jwt, 1, protowire.BytesType)
+							jwt = protowire.AppendString(jwt, aud)
+						}
+					}
+					if hdr.ExpirationSeconds > 0 {
+						jwt = protowire.AppendTag(jwt, 2, protowire.VarintType)
+						jwt = protowire.AppendVarint(jwt, uint64(hdr.ExpirationSeconds))
+					}
+					ch = protowire.AppendTag(ch, 4, protowire.BytesType)
+					ch = protowire.AppendBytes(ch, jwt)
+				}
+				effects = protowire.AppendTag(effects, 1, protowire.BytesType)
+				effects = protowire.AppendBytes(effects, ch)
+			}
+			httpRule = protowire.AppendTag(httpRule, 3, protowire.BytesType)
+			httpRule = protowire.AppendBytes(httpRule, effects)
+		}
+		var er []byte
+		er = protowire.AppendTag(er, 1, protowire.BytesType)
+		er = protowire.AppendBytes(er, httpRule)
+		ep = protowire.AppendTag(ep, 2, protowire.BytesType)
+		ep = protowire.AppendBytes(ep, er)
+	}
+	b := encodeActorRefRequest(atespace, name)
+	b = protowire.AppendTag(b, 2, protowire.BytesType)
+	return protowire.AppendBytes(b, ep)
 }
 
 //	encodeListActorsRequest encodes ListActorsRequest {
@@ -216,6 +353,8 @@ func decodeActor(b []byte) (*protocol.ActorInfo, error) {
 					info.Atespace = string(fv)
 				case 2:
 					info.Name = string(fv)
+				case 3:
+					info.UID = string(fv)
 				}
 				return nil
 			})

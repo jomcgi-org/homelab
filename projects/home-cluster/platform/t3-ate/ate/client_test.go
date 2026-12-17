@@ -35,11 +35,15 @@ import (
 type fakeControl struct {
 	mu sync.Mutex
 
-	getActor             func(ctx context.Context, req []byte) ([]byte, error)
-	listActors           func(ctx context.Context, req []byte) ([]byte, error)
-	suspendActor         func(ctx context.Context, req []byte) ([]byte, error)
-	revertActor          func(ctx context.Context, req []byte) ([]byte, error)
-	getActorEgressPolicy func(ctx context.Context, req []byte) ([]byte, error)
+	createActor             func(ctx context.Context, req []byte) ([]byte, error)
+	createActorEgressPolicy func(ctx context.Context, req []byte) ([]byte, error)
+	resumeActor             func(ctx context.Context, req []byte) ([]byte, error)
+	deleteActor             func(ctx context.Context, req []byte) ([]byte, error)
+	getActor                func(ctx context.Context, req []byte) ([]byte, error)
+	listActors              func(ctx context.Context, req []byte) ([]byte, error)
+	suspendActor            func(ctx context.Context, req []byte) ([]byte, error)
+	revertActor             func(ctx context.Context, req []byte) ([]byte, error)
+	getActorEgressPolicy    func(ctx context.Context, req []byte) ([]byte, error)
 
 	seenMD []metadata.MD
 }
@@ -93,6 +97,10 @@ func registerFakeControl(srv *grpc.Server, f *fakeControl) {
 		ServiceName: "substrate.ateapi.v1.Control",
 		HandlerType: (*rawControlServer)(nil),
 		Methods: []grpc.MethodDesc{
+			{MethodName: "CreateActor", Handler: wrap(func() func(context.Context, []byte) ([]byte, error) { return f.createActor })},
+			{MethodName: "CreateActorEgressPolicy", Handler: wrap(func() func(context.Context, []byte) ([]byte, error) { return f.createActorEgressPolicy })},
+			{MethodName: "ResumeActor", Handler: wrap(func() func(context.Context, []byte) ([]byte, error) { return f.resumeActor })},
+			{MethodName: "DeleteActor", Handler: wrap(func() func(context.Context, []byte) ([]byte, error) { return f.deleteActor })},
 			{MethodName: "GetActor", Handler: wrap(func() func(context.Context, []byte) ([]byte, error) { return f.getActor })},
 			{MethodName: "ListActors", Handler: wrap(func() func(context.Context, []byte) ([]byte, error) { return f.listActors })},
 			{MethodName: "SuspendActor", Handler: wrap(func() func(context.Context, []byte) ([]byte, error) { return f.suspendActor })},
@@ -294,6 +302,7 @@ func TestGetActor(t *testing.T) {
 	want := &protocol.ActorInfo{
 		Atespace:      "discord-explorer",
 		Name:          "session-abc",
+		UID:           "uid-123",
 		State:         "RUNNING",
 		AssignedNode:  "node-assigned",
 		WorkerPool:    "explorer-pool",
@@ -1142,5 +1151,83 @@ func TestReconnectAfterInvalidTrustBundle(t *testing.T) {
 		if err := verify(state); (err != nil) != step.wantErr {
 			t.Fatalf("%s: verification error=%v, wantErr=%t", step.name, err, step.wantErr)
 		}
+	}
+}
+
+func TestActorLifecycleRPCs(t *testing.T) {
+	var gotEgressReq []byte
+	var gotDeleteReq []byte
+	fc := &fakeControl{
+		createActor: func(_ context.Context, req []byte) ([]byte, error) {
+			if len(req) == 0 {
+				return nil, status.Error(codes.InvalidArgument, "empty")
+			}
+			return buildActor(actorFixture{
+				atespace: "t3-operator",
+				name:     "session-1",
+				uid:      "uid-abc",
+				state:    actorStateSuspended,
+			}), nil
+		},
+		createActorEgressPolicy: func(_ context.Context, req []byte) ([]byte, error) {
+			gotEgressReq = append([]byte(nil), req...)
+			return nil, nil
+		},
+		resumeActor: func(_ context.Context, _ []byte) ([]byte, error) {
+			actor := buildActor(actorFixture{
+				atespace: "t3-operator",
+				name:     "session-1",
+				uid:      "uid-abc",
+				state:    actorStateRunning,
+			})
+			var wrapped []byte
+			wrapped = protowire.AppendTag(wrapped, 1, protowire.BytesType)
+			wrapped = protowire.AppendBytes(wrapped, actor)
+			return wrapped, nil
+		},
+		deleteActor: func(_ context.Context, req []byte) ([]byte, error) {
+			gotDeleteReq = append([]byte(nil), req...)
+			return nil, status.Error(codes.NotFound, "gone")
+		},
+	}
+	client, _ := startPlaintextServer(t, fc)
+
+	created, err := client.CreateActor(context.Background(), "t3-operator", "session-1", "t3-operator", "t3-operator")
+	if err != nil {
+		t.Fatalf("CreateActor: %v", err)
+	}
+	if created.UID != "uid-abc" || created.State != "SUSPENDED" {
+		t.Fatalf("unexpected created actor: %+v", created)
+	}
+
+	err = client.CreateActorEgressPolicy(context.Background(), "t3-operator", "session-1", []protocol.ActorEgressRuleSpec{
+		{
+			Hostnames: []string{"factory-artifacts.example.test"},
+			Ports:     []int32{8080},
+			ReplaceHeaders: []protocol.ActorJWTHeaderSpec{
+				{Header: "Authorization", Prefix: "Bearer ", Audiences: []string{"factory-artifacts"}, ExpirationSeconds: 900},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateActorEgressPolicy: %v", err)
+	}
+	if len(gotEgressReq) == 0 {
+		t.Fatal("expected non-empty egress policy wire payload")
+	}
+
+	resumed, err := client.ResumeActor(context.Background(), "t3-operator", "session-1")
+	if err != nil {
+		t.Fatalf("ResumeActor: %v", err)
+	}
+	if resumed.State != "RUNNING" || resumed.UID != "uid-abc" {
+		t.Fatalf("unexpected resumed actor: %+v", resumed)
+	}
+
+	if err := client.DeleteActor(context.Background(), "t3-operator", "session-1", "uid-abc"); err != nil {
+		t.Fatalf("DeleteActor should treat NotFound as idempotent success: %v", err)
+	}
+	if len(gotDeleteReq) == 0 {
+		t.Fatal("expected non-empty delete request wire payload")
 	}
 }

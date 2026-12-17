@@ -127,8 +127,10 @@ func run(args []string, logger *slog.Logger) error {
 	}
 
 	runner := &bridge.DirectATETurnRunner{
-		Artifacts: artifactsClient,
-		Logger:    logger,
+		Artifacts:    artifactsClient,
+		Ate:          ateCtl,
+		ArtifactsURL: opts.artifactsURL,
+		Logger:       logger,
 	}
 	svc, err := bridge.NewService(*cfg, bridge.NewMemoryThreadStore(), runner, ateCtl, temporalCtl, logger)
 	if err != nil {

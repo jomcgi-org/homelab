@@ -23,8 +23,8 @@ substrate:
   caSignerName: servicedns.podcert.ate.dev/identity
   credentialProvider:
     secretReaderBinding: true
-    clusterRole: substrate-secret-reader
-    serviceAccount: ate-credential-provider
+    clusterRole: k8s-credential-provider-secret-reader
+    serviceAccount: k8s-credential-provider
 
 artifacts:
   namespace: factory
