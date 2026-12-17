@@ -153,11 +153,13 @@ type ReviewCapState struct {
 type StageAuthorInputsInput struct {
 	WorkItemKey          string   `json:"work_item_key"`
 	TurnID               string   `json:"turn_id"`
+	IssueID              int64    `json:"issue_id,omitempty"`
 	IssueKey             string   `json:"issue_key"`
 	Repository           string   `json:"repository"`
 	BaseRef              string   `json:"base_ref"`
 	BaseSHA              string   `json:"base_sha"`
 	Branch               string   `json:"branch"`
+	PriorAuthorTurnID    string   `json:"prior_author_turn_id,omitempty"`
 	PriorSessionBlobKey  string   `json:"prior_session_blob_key,omitempty"`
 	PriorSessionTurnID   string   `json:"prior_session_turn_id,omitempty"`
 	FeedbackSummary      string   `json:"feedback_summary,omitempty"`
@@ -169,29 +171,31 @@ type StageAuthorInputsInput struct {
 // StageAuthorInputsResult returns the compact references staged for the actor.
 type StageAuthorInputsResult struct {
 	StagedInputs   []activities.InputRef `json:"staged_inputs,omitempty"`
+	ResolvedBase   string                `json:"resolved_base,omitempty"`
 	SessionResumed bool                  `json:"session_resumed,omitempty"`
 }
 
 // InspectAuthorTurnInput asks author-apply to fetch and verify a committed author
 // turn's manifest.json and patch.bundle and freeze its candidate_review_v1 basis.
 type InspectAuthorTurnInput struct {
-	WorkItemKey    string `json:"work_item_key"`
-	TurnID         string `json:"turn_id"`
-	Binding        string `json:"binding"`
-	Repository     string `json:"repository"`
-	AuthorApp      string `json:"author_app"`
-	BaseRef        string `json:"base_ref"`
-	BaseSHA        string `json:"base_sha"`
-	Branch         string `json:"branch"`
-	ExpectedTitle  string `json:"expected_title"`
-	IssueKey       string `json:"issue_key"`
-	ExistingPRNum  int    `json:"existing_pr_number,omitempty"`
-	ReviewerRole   string `json:"reviewer_role,omitempty"`
-	ReviewerModel  string `json:"reviewer_model,omitempty"`
-	ReviewerEffort string `json:"reviewer_effort,omitempty"`
-	ImageDigest    string `json:"image_digest,omitempty"`
-	PromptRevision string `json:"prompt_revision,omitempty"`
-	AllowMerge     bool   `json:"allow_merge,omitempty"`
+	WorkItemKey        string `json:"work_item_key"`
+	TurnID             string `json:"turn_id"`
+	Binding            string `json:"binding"`
+	Repository         string `json:"repository"`
+	AuthorApp          string `json:"author_app"`
+	BaseRef            string `json:"base_ref"`
+	BaseSHA            string `json:"base_sha"`
+	Branch             string `json:"branch"`
+	ExpectedTitle      string `json:"expected_title"`
+	IssueKey           string `json:"issue_key"`
+	ExistingPRNum      int    `json:"existing_pr_number,omitempty"`
+	ReviewerRole       string `json:"reviewer_role,omitempty"`
+	ReviewerModel      string `json:"reviewer_model,omitempty"`
+	ReviewerEffort     string `json:"reviewer_effort,omitempty"`
+	ImageDigest        string `json:"image_digest,omitempty"`
+	PromptRevision     string `json:"prompt_revision,omitempty"`
+	ModelChecksEnabled bool   `json:"model_checks_enabled,omitempty"`
+	AllowMerge         bool   `json:"allow_merge,omitempty"`
 }
 
 // InspectAuthorTurnResult is the compact receipt of an inspected author turn.
@@ -203,6 +207,7 @@ type InspectAuthorTurnResult struct {
 	TreeSHA             string   `json:"tree_sha,omitempty"`
 	Branch              string   `json:"branch"`
 	SessionArchived     bool     `json:"session_archived,omitempty"`
+	SessionID           string   `json:"session_id,omitempty"`
 	SessionBlobKey      string   `json:"session_blob_key,omitempty"`
 	PatchBundleKey      string   `json:"patch_bundle_key,omitempty"`
 	FrozenTitle         string   `json:"frozen_title,omitempty"`
@@ -218,18 +223,19 @@ type InspectAuthorTurnResult struct {
 // StagePrePushReviewInputsInput stages PR-independent prompt.md (omitting PR
 // number, URL, and pull ref) and patch inputs for a pre-push reviewer turn.
 type StagePrePushReviewInputsInput struct {
-	WorkItemKey         string `json:"work_item_key"`
-	AuthorTurnID        string `json:"author_turn_id"`
-	ReviewTurnID        string `json:"review_turn_id"`
-	Repository          string `json:"repository"`
-	BaseRef             string `json:"base_ref"`
-	BaseSHA             string `json:"base_sha"`
-	HeadSHA             string `json:"head_sha"`
-	FrozenTitle         string `json:"frozen_title"`
-	FrozenBodyKey       string `json:"frozen_body_key"`
-	RulesDigest         string `json:"rules_digest"`
-	InvariantBaseDigest string `json:"invariant_base_digest"`
-	ExistingPRNum       int    `json:"existing_pr_number,omitempty"`
+	WorkItemKey         string   `json:"work_item_key"`
+	AuthorTurnID        string   `json:"author_turn_id"`
+	ReviewTurnID        string   `json:"review_turn_id"`
+	Repository          string   `json:"repository"`
+	BaseRef             string   `json:"base_ref"`
+	BaseSHA             string   `json:"base_sha"`
+	HeadSHA             string   `json:"head_sha"`
+	FrozenTitle         string   `json:"frozen_title"`
+	FrozenBodyKey       string   `json:"frozen_body_key"`
+	RulesDigest         string   `json:"rules_digest"`
+	InvariantBaseDigest string   `json:"invariant_base_digest"`
+	TargetFiles         []string `json:"target_files,omitempty"`
+	ExistingPRNum       int      `json:"existing_pr_number,omitempty"`
 }
 
 // StagePrePushReviewInputsResult returns the staged inputs for the reviewer turn.
@@ -452,8 +458,39 @@ type CanaryProbeResult struct {
 // and work-item stop_generation/intent state on factory-artifacts.
 type AuthorArtifactsStore interface {
 	PutInput(ctx context.Context, turnID, name string, data []byte, contentType string) (activities.InputRef, error)
+	PutBlob(ctx context.Context, turnID, name string, data []byte, contentType string) (string, error)
 	GetBlob(ctx context.Context, turnID, name string) ([]byte, string, error)
 	SaveReviewCandidate(ctx context.Context, cand review.CandidateReview) error
+}
+
+// IssueDetail summarizes an itsaplan issue and its comments/blockers for
+// StageAuthorInputs and live HOME-1741-1 blocker admission.
+type IssueDetail struct {
+	ID          int64
+	Identifier  string
+	Title       string
+	Description string
+	Comments    []IssueComment
+	Blockers    []BlockerInfo
+}
+
+// IssueComment is one comment on an itsaplan issue.
+type IssueComment struct {
+	Author    string
+	Body      string
+	CreatedAt string
+}
+
+// IssueReader is optionally implemented by KeyedTrackerClient (such as
+// ItsaplanClient) to fetch live issue details, comments, and blockers.
+type IssueReader interface {
+	GetIssueDetail(ctx context.Context, issueID int64) (*IssueDetail, error)
+}
+
+// OpenPullLister is optionally implemented by AuthorGitHubClient (such as
+// HTTPGitHubClient) to list live open PRs for HOME-1741-1 blocker admission.
+type OpenPullLister interface {
+	ListOpenPullRequests(ctx context.Context, owner, repo string) ([]OpenPullSummary, error)
 }
 
 // WorkItemFencingClient talks to /internal/v1/work-items/* on factory-artifacts.

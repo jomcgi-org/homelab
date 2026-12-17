@@ -273,6 +273,8 @@ spec:
             - name: bosun-notify-token
               mountPath: /var/run/bosun-notify
               readOnly: true
+            - name: author-tmp
+              mountPath: /tmp
             {{- end }}
             {{- if and (eq $role "author-apply") $.Values.itsaplan.enabled }}
             - name: itsaplan-key
@@ -367,6 +369,9 @@ spec:
                   audience: bosun-notify
                   expirationSeconds: 3600
                   path: token
+        - name: author-tmp
+          emptyDir:
+            sizeLimit: 2Gi
         {{- end }}
         {{- if and (eq $role "author-apply") $.Values.itsaplan.enabled }}
         - name: itsaplan-key

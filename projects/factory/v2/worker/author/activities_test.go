@@ -6,10 +6,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
@@ -32,9 +35,15 @@ func newMemArtifacts() *memArtifacts {
 func (m *memArtifacts) PutInput(_ context.Context, turnID, name string, data []byte, _ string) (activities.InputRef, error) {
 	k := turnID + "/" + name
 	m.inputs[k] = append([]byte(nil), data...)
-	m.blobs[k] = append([]byte(nil), data...)
 	sum := sha256.Sum256(data)
 	return activities.InputRef{Name: name, S3Key: "inputs/" + k, SHA256: hex.EncodeToString(sum[:])}, nil
+}
+
+func (m *memArtifacts) PutBlob(_ context.Context, turnID, name string, data []byte, _ string) (string, error) {
+	k := turnID + "/" + name
+	m.blobs[k] = append([]byte(nil), data...)
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func (m *memArtifacts) GetBlob(_ context.Context, turnID, name string) ([]byte, string, error) {
@@ -140,6 +149,7 @@ func TestAuthorApplyInspectPrePushNonReuseAndPublish(t *testing.T) {
 		HeadSHA:         headSHA,
 		TreeSHA:         treeSHA,
 		ExitCode:        0,
+		SessionID:       "sess-123",
 		SessionArchived: true,
 	})
 	art.blobs["author-t1/manifest.json"] = manifestBytes
@@ -176,8 +186,11 @@ func TestAuthorApplyInspectPrePushNonReuseAndPublish(t *testing.T) {
 	if err != nil {
 		t.Fatalf("InspectAuthorTurn: %v", err)
 	}
-	if insp.ArtifactOutcome != TurnOutcomeChanges || insp.HeadSHA != headSHA || insp.TreeSHA != treeSHA || insp.BasisHash == "" {
+	if insp.ArtifactOutcome != TurnOutcomeChanges || insp.HeadSHA != headSHA || insp.TreeSHA != treeSHA || insp.BasisHash == "" || insp.SessionID != "sess-123" {
 		t.Fatalf("unexpected InspectAuthorTurn: %+v", insp)
+	}
+	if _, ok := art.blobs["author-t1/frozen_pr_body.md"]; !ok {
+		t.Fatal("expected frozen_pr_body.md persisted via PutBlob (not PutInput)")
 	}
 
 	// 2. StagePrePushReviewInputs renders PR-independent prompt (no PR number / pull ref).
@@ -193,6 +206,7 @@ func TestAuthorApplyInspectPrePushNonReuseAndPublish(t *testing.T) {
 		FrozenBodyKey:       insp.FrozenBodyKey,
 		RulesDigest:         insp.RulesDigest,
 		InvariantBaseDigest: insp.InvariantBaseDigest,
+		TargetFiles:         insp.TargetFiles,
 	})
 	if err != nil {
 		t.Fatalf("StagePrePushReviewInputs: %v", err)
@@ -204,14 +218,23 @@ func TestAuthorApplyInspectPrePushNonReuseAndPublish(t *testing.T) {
 	if strings.Contains(promptText, "refs/pull/") || strings.Contains(promptText, "github.com/jomcgi-org/homelab/pull/") {
 		t.Fatalf("pre-push prompt leaked PR URL/ref: %s", promptText)
 	}
+	if !strings.Contains(promptText, "hello.txt") {
+		t.Fatalf("pre-push prompt missing changed file hello.txt: %s", promptText)
+	}
 
-	// 3. EvaluatePrePushReview saves candidate_review_v1 findings ONLY when coverage is complete.
+	// 3. EvaluatePrePushReview decodes TurnResult envelope and saves candidate_review_v1 findings
+	// with FindingsBlobKey == "result.json".
 	covBytes, _ := json.Marshal(review.CoverageReport{
 		Status:         "complete",
 		TargetFiles:    []string{"hello.txt"},
 		InspectedFiles: []string{"/workspace/hello.txt"},
 	})
-	repBytes, _ := json.Marshal(review.ReviewReport{Summary: "clean", Findings: nil})
+	repBytes, _ := json.Marshal(review.TurnResult{
+		TurnID:    "review-t1",
+		Role:      "reviewer",
+		ExitCode:  0,
+		FinalText: "```json\n{\"summary\":\"clean\",\"findings\":[]}\n```",
+	})
 	art.blobs["review-t1/coverage.json"] = covBytes
 	art.blobs["review-t1/result.json"] = repBytes
 
@@ -235,6 +258,9 @@ func TestAuthorApplyInspectPrePushNonReuseAndPublish(t *testing.T) {
 
 	// Non-reuse controls (moved merge base, edited rules, mutated PR body, new comments) must all fail ValidateCandidateReuse!
 	savedCand := art.candidates[insp.BasisHash]
+	if savedCand.FindingsBlobKey != "result.json" {
+		t.Fatalf("FindingsBlobKey = %q, want result.json", savedCand.FindingsBlobKey)
+	}
 	expectMatch := review.ReuseExpectation{
 		BasisHash:       insp.BasisHash,
 		Repository:      "jomcgi-org/homelab",
@@ -335,5 +361,129 @@ func TestAuthorApplyInspectPrePushNonReuseAndPublish(t *testing.T) {
 	})
 	if err != nil || !stalePub.StaleGeneration || stalePub.Pushed || len(pusher.pushes) != 1 {
 		t.Fatalf("stale PublishVerifiedBundle should abort before push: res=%+v pushes=%d err=%v", stalePub, len(pusher.pushes), err)
+	}
+}
+
+type fakeIssueTracker struct {
+	KeyedTrackerClient
+	detail *IssueDetail
+}
+
+func (f *fakeIssueTracker) GetIssueDetail(context.Context, int64) (*IssueDetail, error) {
+	return f.detail, nil
+}
+
+func TestAuthorApplyStageInputsBaseBundlePriorWorkspaceAndGraphQLDelivery(t *testing.T) {
+	ctx := context.Background()
+	fx := newBundleFixture(t)
+	art := newMemArtifacts()
+	art.blobs["turn-1/patch.bundle"] = []byte("prior-patch")
+	art.blobs["turn-1/wip.patch"] = []byte("diff --git a/x b/x")
+	art.blobs["turn-1/untracked.tar.gz"] = []byte("gzip-bytes")
+
+	acts := &AuthorApplyActivities{
+		Artifacts:   art,
+		BaseRepoDir: fx.baseRepo,
+		Tracker: &fakeIssueTracker{
+			detail: &IssueDetail{
+				ID:          42,
+				Identifier:  "HOME-42",
+				Title:       "Fix pre-push reuse",
+				Description: "Ensure base.bundle and issue context are staged.",
+				Comments:    []IssueComment{{Author: "joe", Body: "include tests", CreatedAt: "2026-12-17T00:00:00Z"}},
+				Blockers:    []BlockerInfo{{ID: 10, Identifier: "HOME-10", StateType: "completed"}},
+			},
+		},
+	}
+
+	// Blocker admission refreshes live completed blocker -> admitted.
+	adm, err := acts.CheckBlockerAdmission(ctx, CheckBlockerAdmissionInput{
+		IssueID:    42,
+		IssueKey:   "HOME-42",
+		Repository: "jomcgi-org/homelab",
+		Blockers:   []BlockerInfo{{ID: 10, Identifier: "HOME-10", StateType: "started"}},
+	})
+	if err != nil || !adm.Admitted {
+		t.Fatalf("CheckBlockerAdmission should refresh live completed blocker: %+v err=%v", adm, err)
+	}
+
+	// StageAuthorInputs stages base.bundle, live issue context, and prior Turn 1 artifacts.
+	staged, err := acts.StageAuthorInputs(ctx, StageAuthorInputsInput{
+		TurnID:            "turn-2",
+		IssueID:           42,
+		IssueKey:          "HOME-42",
+		Repository:        "jomcgi-org/homelab",
+		BaseRef:           "main",
+		BaseSHA:           fx.baseSHA,
+		Branch:            "factory/home-42",
+		PriorAuthorTurnID: "turn-1",
+	})
+	if err != nil {
+		t.Fatalf("StageAuthorInputs: %v", err)
+	}
+	if staged.ResolvedBase != fx.baseSHA {
+		t.Fatalf("ResolvedBase = %q, want %q", staged.ResolvedBase, fx.baseSHA)
+	}
+	for _, want := range []string{"turn-2/base.bundle", "turn-2/prompt.md", "turn-2/patch.bundle", "turn-2/wip.patch", "turn-2/untracked.tar.gz"} {
+		if len(art.inputs[want]) == 0 {
+			t.Fatalf("missing staged input %q", want)
+		}
+	}
+	if len(art.blobs["turn-2/base.bundle"]) == 0 {
+		t.Fatal("expected base.bundle persisted via PutBlob for downstream Inspect/Publish")
+	}
+	prompt := string(art.inputs["turn-2/prompt.md"])
+	if !strings.Contains(prompt, "Fix pre-push reuse") || !strings.Contains(prompt, "include tests") {
+		t.Fatalf("prompt.md missing live issue details: %s", prompt)
+	}
+
+	// HTTPGitHubClient.GetPullRequest enriches delivery fields from GraphQL.
+	removedAt := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/jomcgi-org/homelab/pulls/99":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"number":  99,
+				"node_id": "PR_99",
+				"state":   "open",
+				"merged":  false,
+				"head":    map[string]any{"ref": "factory/home-42", "sha": fx.baseSHA},
+				"base":    map[string]any{"ref": "main", "sha": fx.baseSHA},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/graphql":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"repository": map[string]any{
+						"pullRequest": map[string]any{
+							"reviewDecision":  "APPROVED",
+							"mergeQueueEntry": nil,
+							"commits": map[string]any{
+								"nodes": []map[string]any{
+									{"commit": map[string]any{"statusCheckRollup": map[string]any{"state": "SUCCESS"}}},
+								},
+							},
+							"reviews": map[string]any{"nodes": []any{}},
+							"timelineItems": map[string]any{
+								"nodes": []map[string]any{
+									{"reason": "MERGE_CHECKS_FAILED", "createdAt": removedAt.Format(time.RFC3339)},
+								},
+							},
+						},
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	gh := &HTTPGitHubClient{BaseURL: srv.URL}
+	pr, err := gh.GetPullRequest(ctx, "jomcgi-org", "homelab", 99)
+	if err != nil {
+		t.Fatalf("GetPullRequest: %v", err)
+	}
+	if !pr.ReviewApproved || !pr.RequiredChecksGreen || pr.InMergeQueue || pr.RemovalReason != "MERGE_CHECKS_FAILED" || !pr.RemovalCIFailure || !pr.RemovalAt.Equal(removedAt) {
+		t.Fatalf("unexpected enriched PR: %+v", pr)
 	}
 }

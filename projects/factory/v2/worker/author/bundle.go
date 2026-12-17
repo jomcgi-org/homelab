@@ -3,6 +3,7 @@ package author
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -319,7 +320,9 @@ func isFullGitSHA(s string) bool {
 }
 
 func changedFilesBetween(ctx context.Context, bareDir, baseSHA, headSHA string) ([]review.PullRequestFile, []string, error) {
-	out, err := runGit(ctx, bareDir, "diff-tree", "--no-commit-id", "-r", "--name-status", "-M", baseSHA, headSHA)
+	// Use --raw so each changed file includes its exact git blob SHA, matching
+	// GitHub's PullRequestFile.SHA used by review-apply's ComputeBasisHash.
+	out, err := runGit(ctx, bareDir, "diff-tree", "--no-commit-id", "-r", "-M", "--raw", "--no-abbrev", baseSHA, headSHA)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -330,30 +333,159 @@ func changedFilesBetween(ctx context.Context, bareDir, baseSHA, headSHA string) 
 		if line == "" {
 			continue
 		}
-		parts := strings.Split(line, "\t")
-		if len(parts) < 2 {
+		metaPart, pathPart, ok := strings.Cut(line, "\t")
+		if !ok {
 			continue
 		}
-		code := parts[0]
+		metaFields := strings.Fields(metaPart)
+		if len(metaFields) < 5 {
+			continue
+		}
+		newBlobSHA := strings.ToLower(strings.TrimSpace(metaFields[3]))
+		code := metaFields[4]
+		pathFields := strings.Split(pathPart, "\t")
+		if len(pathFields) < 1 {
+			continue
+		}
 		switch {
-		case strings.HasPrefix(code, "R") && len(parts) >= 3:
+		case strings.HasPrefix(code, "R") && len(pathFields) >= 2:
 			files = append(files, review.PullRequestFile{
-				Path:         parts[2],
-				PreviousPath: parts[1],
+				Path:         pathFields[1],
+				PreviousPath: pathFields[0],
 				Status:       "renamed",
+				SHA:          newBlobSHA,
 			})
-			paths = append(paths, parts[2])
+			paths = append(paths, pathFields[1])
 		case code == "A":
-			files = append(files, review.PullRequestFile{Path: parts[1], Status: "added"})
-			paths = append(paths, parts[1])
+			files = append(files, review.PullRequestFile{
+				Path:   pathFields[0],
+				Status: "added",
+				SHA:    newBlobSHA,
+			})
+			paths = append(paths, pathFields[0])
 		case code == "D":
-			files = append(files, review.PullRequestFile{Path: parts[1], Status: "removed"})
+			files = append(files, review.PullRequestFile{
+				Path:   pathFields[0],
+				Status: "removed",
+				SHA:    "",
+			})
 		default:
-			files = append(files, review.PullRequestFile{Path: parts[1], Status: "modified"})
-			paths = append(paths, parts[1])
+			files = append(files, review.PullRequestFile{
+				Path:   pathFields[0],
+				Status: "modified",
+				SHA:    newBlobSHA,
+			})
+			paths = append(paths, pathFields[0])
 		}
 	}
 	return files, paths, nil
+}
+
+// BuildBaseBundle creates a git bundle containing the pinned base commit (and
+// history) either from a local bare mirror (baseRepoDir) or by fetching from
+// GitHub HTTPS using short-lived installation tokens when BaseRepoDir is unset.
+func BuildBaseBundle(ctx context.Context, baseRepoDir, repository, baseRef, baseSHA string, tokens TokenSource) ([]byte, string, error) {
+	workDir, err := os.MkdirTemp("", "factory-base-bundle-*")
+	if err != nil {
+		return nil, "", fmt.Errorf("base bundle: create temp dir: %w", err)
+	}
+	defer os.RemoveAll(workDir)
+
+	bundlePath := filepath.Join(workDir, "base.bundle")
+	ref := strings.TrimSpace(baseRef)
+	if ref == "" {
+		ref = "main"
+	}
+	shortRef := strings.TrimPrefix(ref, "refs/heads/")
+	fullRef := "refs/heads/" + shortRef
+	targetSHA := strings.ToLower(strings.TrimSpace(baseSHA))
+
+	if strings.TrimSpace(baseRepoDir) != "" {
+		rev := targetSHA
+		if rev == "" {
+			rev = fullRef
+		}
+		resolved, err := runGit(ctx, baseRepoDir, "rev-parse", "--verify", rev+"^{commit}")
+		if err != nil {
+			return nil, "", fmt.Errorf("base bundle: resolve %s in %s: %w", rev, baseRepoDir, err)
+		}
+		resolved = strings.ToLower(strings.TrimSpace(resolved))
+		bareDir := filepath.Join(workDir, "mirror.git")
+		if _, err := runGit(ctx, workDir, "init", "--bare", "-q", bareDir); err != nil {
+			return nil, "", fmt.Errorf("base bundle: init bare: %w", err)
+		}
+		if _, err := runGit(ctx, bareDir, "fetch", "--no-tags", baseRepoDir, resolved+":"+fullRef); err != nil {
+			if _, err2 := runGit(ctx, bareDir, "fetch", "--no-tags", baseRepoDir, "refs/heads/*:refs/heads/*"); err2 != nil {
+				return nil, "", fmt.Errorf("base bundle: fetch local mirror: %w", err)
+			}
+		}
+		if _, err := runGit(ctx, bareDir, "update-ref", fullRef, resolved); err != nil {
+			return nil, "", fmt.Errorf("base bundle: pin %s: %w", fullRef, err)
+		}
+		if _, err := runGit(ctx, bareDir, "symbolic-ref", "HEAD", fullRef); err != nil {
+			return nil, "", fmt.Errorf("base bundle: set HEAD: %w", err)
+		}
+		if _, err := runGit(ctx, bareDir, "bundle", "create", bundlePath, "HEAD", fullRef); err != nil {
+			return nil, "", fmt.Errorf("base bundle: create from local mirror: %w", err)
+		}
+		raw, err := os.ReadFile(bundlePath)
+		if err != nil {
+			return nil, "", fmt.Errorf("base bundle: read bundle: %w", err)
+		}
+		return raw, resolved, nil
+	}
+
+	if strings.TrimSpace(repository) == "" {
+		return nil, "", errors.New("base bundle: repository or base repo dir is required")
+	}
+	bareDir := filepath.Join(workDir, "remote.git")
+	if _, err := runGit(ctx, workDir, "init", "--bare", "-q", bareDir); err != nil {
+		return nil, "", fmt.Errorf("base bundle: init bare: %w", err)
+	}
+	remoteURL := fmt.Sprintf("https://github.com/%s.git", strings.TrimSuffix(strings.TrimSpace(repository), ".git"))
+	extraArgs := []string{}
+	if tokens != nil {
+		tok, err := tokens.Token(ctx, repository)
+		if err != nil {
+			return nil, "", fmt.Errorf("base bundle: mint github token: %w", err)
+		}
+		basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + tok))
+		extraArgs = append(extraArgs, "-c", "http.https://github.com/.extraHeader=Authorization: Basic "+basic)
+	}
+
+	fetchSpec := fullRef + ":" + fullRef
+	fetchArgs := append(append([]string{}, extraArgs...), "fetch", "--no-tags", "--depth=50", remoteURL, fetchSpec)
+	if _, err := runGit(ctx, bareDir, fetchArgs...); err != nil {
+		return nil, "", fmt.Errorf("base bundle: fetch %s %s: %w", repository, fullRef, err)
+	}
+	if targetSHA != "" {
+		if _, err := runGit(ctx, bareDir, "cat-file", "-e", targetSHA+"^{commit}"); err != nil {
+			// Fallback to direct SHA fetch if pinned commit is older than depth=50.
+			shaArgs := append(append([]string{}, extraArgs...), "fetch", "--no-tags", "--depth=50", remoteURL, targetSHA)
+			if _, err2 := runGit(ctx, bareDir, shaArgs...); err2 != nil {
+				return nil, "", fmt.Errorf("base bundle: fetch pinned %s: %w", targetSHA, err2)
+			}
+		}
+		if _, err := runGit(ctx, bareDir, "update-ref", fullRef, targetSHA); err != nil {
+			return nil, "", fmt.Errorf("base bundle: pin %s: %w", fullRef, err)
+		}
+	}
+	resolved, err := runGit(ctx, bareDir, "rev-parse", "--verify", fullRef+"^{commit}")
+	if err != nil {
+		return nil, "", fmt.Errorf("base bundle: rev-parse %s: %w", fullRef, err)
+	}
+	resolved = strings.ToLower(strings.TrimSpace(resolved))
+	if _, err := runGit(ctx, bareDir, "symbolic-ref", "HEAD", fullRef); err != nil {
+		return nil, "", fmt.Errorf("base bundle: set HEAD: %w", err)
+	}
+	if _, err := runGit(ctx, bareDir, "bundle", "create", bundlePath, "HEAD", fullRef); err != nil {
+		return nil, "", fmt.Errorf("base bundle: create: %w", err)
+	}
+	raw, err := os.ReadFile(bundlePath)
+	if err != nil {
+		return nil, "", fmt.Errorf("base bundle: read: %w", err)
+	}
+	return raw, resolved, nil
 }
 
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {

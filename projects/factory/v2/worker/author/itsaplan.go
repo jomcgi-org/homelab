@@ -147,7 +147,109 @@ type KeyedTrackerClient interface {
 	PutComment(ctx context.Context, issueID int64, idempotencyKey string, req CommentRequest) (CommentResponse, error)
 }
 
-var _ KeyedTrackerClient = (*ItsaplanClient)(nil)
+var (
+	_ KeyedTrackerClient = (*ItsaplanClient)(nil)
+	_ IssueReader        = (*ItsaplanClient)(nil)
+)
+
+// GetIssueDetail fetches an itsaplan issue's title, description, comments, and
+// active blockers for StageAuthorInputs and live HOME-1741-1 blocker admission.
+func (c *ItsaplanClient) GetIssueDetail(ctx context.Context, issueID int64) (*IssueDetail, error) {
+	if issueID <= 0 {
+		return nil, errors.New("itsaplan: issueID is required")
+	}
+	var wire struct {
+		ID          int64  `json:"id"`
+		Identifier  string `json:"identifier"`
+		Title       string `json:"title"`
+		Description string `json:"description"`
+		Comments    []struct {
+			Body      string `json:"body"`
+			CreatedAt string `json:"createdAt"`
+			Author    *struct {
+				Name string `json:"name"`
+			} `json:"author"`
+		} `json:"comments"`
+		BlockedBy []struct {
+			ID         int64  `json:"id"`
+			Identifier string `json:"identifier"`
+			Title      string `json:"title"`
+			Archived   bool   `json:"archived"`
+			Column     *struct {
+				Category string `json:"category"`
+			} `json:"column"`
+			Labels []struct {
+				Name string `json:"name"`
+			} `json:"labels"`
+			SubIssues []struct {
+				ID         int64  `json:"id"`
+				Identifier string `json:"identifier"`
+				Title      string `json:"title"`
+				Archived   bool   `json:"archived"`
+				Column     *struct {
+					Category string `json:"category"`
+				} `json:"column"`
+			} `json:"subIssues"`
+		} `json:"blockedBy"`
+	}
+	p := fmt.Sprintf("/issues/%d", issueID)
+	if err := c.doJSON(ctx, http.MethodGet, p, nil, &wire); err != nil {
+		return nil, err
+	}
+	detail := &IssueDetail{
+		ID:          wire.ID,
+		Identifier:  wire.Identifier,
+		Title:       wire.Title,
+		Description: wire.Description,
+	}
+	for _, cm := range wire.Comments {
+		authorName := ""
+		if cm.Author != nil {
+			authorName = cm.Author.Name
+		}
+		detail.Comments = append(detail.Comments, IssueComment{
+			Author:    authorName,
+			Body:      cm.Body,
+			CreatedAt: cm.CreatedAt,
+		})
+	}
+	for _, b := range wire.BlockedBy {
+		st := ""
+		if b.Column != nil {
+			st = b.Column.Category
+		}
+		var labels []string
+		for _, l := range b.Labels {
+			if strings.TrimSpace(l.Name) != "" {
+				labels = append(labels, l.Name)
+			}
+		}
+		var subs []BlockerSubIssue
+		for _, sub := range b.SubIssues {
+			sst := ""
+			if sub.Column != nil {
+				sst = sub.Column.Category
+			}
+			subs = append(subs, BlockerSubIssue{
+				ID:         sub.ID,
+				Identifier: sub.Identifier,
+				Title:      sub.Title,
+				StateType:  sst,
+				Archived:   sub.Archived,
+			})
+		}
+		detail.Blockers = append(detail.Blockers, BlockerInfo{
+			ID:         b.ID,
+			Identifier: b.Identifier,
+			Title:      b.Title,
+			StateType:  st,
+			Archived:   b.Archived,
+			Labels:     labels,
+			SubIssues:  subs,
+		})
+	}
+	return detail, nil
+}
 
 func (c *ItsaplanClient) PutHumanGate(ctx context.Context, projectKey, gateKey string, req HumanGateRequest) (HumanGateResponse, error) {
 	if strings.TrimSpace(projectKey) == "" || strings.TrimSpace(gateKey) == "" {
@@ -214,15 +316,21 @@ func (c *ItsaplanClient) doJSON(ctx context.Context, method, path string, body a
 	if base == "" {
 		return errors.New("itsaplan base URL not configured")
 	}
-	encoded, err := json.Marshal(body)
-	if err != nil {
-		return fmt.Errorf("itsaplan marshal request: %w", err)
+	var bodyReader io.Reader
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return fmt.Errorf("itsaplan marshal request: %w", err)
+		}
+		bodyReader = bytes.NewReader(encoded)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(encoded))
+	req, err := http.NewRequestWithContext(ctx, method, base+path, bodyReader)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.Header.Set("Accept", "application/json")
 	apiKey, err := c.resolveAPIKey()
 	if err != nil {

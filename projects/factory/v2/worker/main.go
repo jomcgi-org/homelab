@@ -418,13 +418,48 @@ func buildAuthorApplyActivities(cfg roles.Config) (*author.AuthorApplyActivities
 		BaseURL: cfg.GitHubAPIBaseURL,
 		Tokens:  tokenSrc,
 	}
+	var rulesLoader func(ctx context.Context, repository, baseRef string) (string, string, []review.RuleExcerpt, error)
+	if tokenSrc != nil {
+		revReader := &review.HTTPGitHubClient{
+			BaseURL: cfg.GitHubAPIBaseURL,
+			Tokens:  tokenSrc,
+		}
+		rulesLoader = func(ctx context.Context, repository, baseRef string) (string, string, []review.RuleExcerpt, error) {
+			owner, repo, ok := strings.Cut(strings.TrimSpace(repository), "/")
+			if !ok || owner == "" || repo == "" {
+				return "", "", nil, fmt.Errorf("invalid repository %q", repository)
+			}
+			rulesMap := map[string][]byte{}
+			var excerpts []review.RuleExcerpt
+			for _, p := range []string{"AGENTS.md", "REVIEW.md"} {
+				data, err := revReader.GetFileContent(ctx, owner, repo, p, baseRef)
+				if err != nil {
+					if strings.Contains(err.Error(), "HTTP 404") {
+						continue
+					}
+					return "", "", nil, fmt.Errorf("read base rule %s: %w", p, err)
+				}
+				rulesMap[p] = data
+				excerpts = append(excerpts, review.RuleExcerpt{Path: p, Content: string(data)})
+			}
+			invMap := map[string][]byte{}
+			if invData, err := revReader.GetFileContent(ctx, owner, repo, "INVARIANTS.yaml", baseRef); err == nil {
+				invMap["INVARIANTS.yaml"] = invData
+			} else if !strings.Contains(err.Error(), "HTTP 404") {
+				return "", "", nil, fmt.Errorf("read base INVARIANTS.yaml: %w", err)
+			}
+			return review.ComputeDigest(rulesMap), review.ComputeDigest(invMap), excerpts, nil
+		}
+	}
 	return &author.AuthorApplyActivities{
 		Artifacts:   artifactsStore,
 		Fencing:     fencingClient,
 		GitHub:      ghClient,
 		PushGuard:   pushGuard,
 		Tracker:     tracker,
+		Tokens:      tokenSrc,
 		BaseRepoDir: cfg.AuthorBaseRepoDir,
+		RulesLoader: rulesLoader,
 	}, nil
 }
 

@@ -436,6 +436,24 @@ func TestWriteOnceBlobsCommitAndAssignmentLifecycle(t *testing.T) {
 		t.Fatalf("internal get manifest.json failed: status=%d body=%q sha=%q", manifestRec.Code, manifestRec.Body.String(), manifestRec.Header().Get("X-Content-SHA256"))
 	}
 
+	// Internal Apply worker can write post-commit control-plane blobs (e.g. frozen_pr_body.md)
+	// write-once and read them back via GET /internal/v1/turns/{turn_id}/blobs/{name}.
+	frozenBody := []byte("Factory delivery for HOME-100.\n\nRefs HOME-100\n")
+	frozenHeaders := map[string]string{"Content-Type": "text/markdown", "X-Content-SHA256": shaHex(frozenBody)}
+	if rec := h.do(t, http.MethodPut, "/internal/v1/turns/turn-100/blobs/frozen_pr_body.md", "runner-tok", frozenBody, frozenHeaders); rec.Code != http.StatusCreated {
+		t.Fatalf("internal post-commit put blob status = %d body=%s, want 201", rec.Code, rec.Body.String())
+	}
+	if rec := h.do(t, http.MethodPut, "/internal/v1/turns/turn-100/blobs/frozen_pr_body.md", "runner-tok", frozenBody, frozenHeaders); rec.Code != http.StatusOK {
+		t.Fatalf("internal post-commit idempotent put blob status = %d, want 200", rec.Code)
+	}
+	if rec := h.do(t, http.MethodPut, "/internal/v1/turns/turn-100/blobs/frozen_pr_body.md", "runner-tok", []byte("mutated"), nil); rec.Code != http.StatusConflict {
+		t.Fatalf("internal post-commit conflicting put blob status = %d, want 409", rec.Code)
+	}
+	frozenRec := h.do(t, http.MethodGet, "/internal/v1/turns/turn-100/blobs/frozen_pr_body.md", "runner-tok", nil, nil)
+	if frozenRec.Code != http.StatusOK || frozenRec.Body.String() != string(frozenBody) || frozenRec.Header().Get("X-Content-SHA256") != shaHex(frozenBody) {
+		t.Fatalf("internal get frozen_pr_body.md failed: status=%d body=%q", frozenRec.Code, frozenRec.Body.String())
+	}
+
 	// Internal mTLS SPIFFE ID authentication works without Bearer token.
 	spiffeURI, _ := url.Parse("spiffe://cluster.local/ns/factory/sa/author-runner")
 	cert := &x509.Certificate{URIs: []*url.URL{spiffeURI}}

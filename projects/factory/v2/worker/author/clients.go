@@ -37,6 +37,13 @@ func (a *HTTPArtifactsAdapter) PutInput(ctx context.Context, turnID, name string
 	return a.Store.PutInput(ctx, turnID, name, data, contentType)
 }
 
+func (a *HTTPArtifactsAdapter) PutBlob(ctx context.Context, turnID, name string, data []byte, contentType string) (string, error) {
+	if a.Store == nil {
+		return "", errors.New("author artifacts store not configured")
+	}
+	return a.Store.PutBlob(ctx, turnID, name, data, contentType)
+}
+
 func (a *HTTPArtifactsAdapter) GetBlob(ctx context.Context, turnID, name string) ([]byte, string, error) {
 	if a.Store == nil {
 		return nil, "", errors.New("author artifacts store not configured")
@@ -167,7 +174,146 @@ func (c *HTTPGitHubClient) GetPullRequest(ctx context.Context, owner, repo strin
 	if err := c.doJSON(ctx, owner, repo, http.MethodGet, p, nil, &wire); err != nil {
 		return nil, err
 	}
-	return wire.toRecord(), nil
+	rec := wire.toRecord()
+	c.enrichPullRequestDelivery(ctx, owner, repo, number, rec)
+	return rec, nil
+}
+
+// enrichPullRequestDelivery populates merge-queue state, required check rollup,
+// review approval / changes-requested feedback, and merge-queue removal details
+// via GitHub GraphQL (best-effort when GraphQL is unavailable in minimal mocks).
+func (c *HTTPGitHubClient) enrichPullRequestDelivery(ctx context.Context, owner, repo string, number int, rec *PullRequestRecord) {
+	if rec == nil || rec.Merged || strings.EqualFold(rec.State, "closed") {
+		return
+	}
+	payload := map[string]any{
+		"query": `query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      reviewDecision
+      mergeQueueEntry { state }
+      commits(last: 1) {
+        nodes {
+          commit {
+            statusCheckRollup { state }
+          }
+        }
+      }
+      reviews(last: 10) {
+        nodes {
+          state
+          body
+          author { login }
+        }
+      }
+      timelineItems(last: 5, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
+        nodes {
+          ... on RemovedFromMergeQueueEvent {
+            reason
+            createdAt
+          }
+        }
+      }
+    }
+  }
+}`,
+		"variables": map[string]any{
+			"owner":  owner,
+			"repo":   repo,
+			"number": number,
+		},
+	}
+	var resp struct {
+		Data struct {
+			Repository struct {
+				PullRequest struct {
+					ReviewDecision  string `json:"reviewDecision"`
+					MergeQueueEntry *struct {
+						State string `json:"state"`
+					} `json:"mergeQueueEntry"`
+					Commits struct {
+						Nodes []struct {
+							Commit struct {
+								StatusCheckRollup *struct {
+									State string `json:"state"`
+								} `json:"statusCheckRollup"`
+							} `json:"commit"`
+						} `json:"nodes"`
+					} `json:"commits"`
+					Reviews struct {
+						Nodes []struct {
+							State  string `json:"state"`
+							Body   string `json:"body"`
+							Author struct {
+								Login string `json:"login"`
+							} `json:"author"`
+						} `json:"nodes"`
+					} `json:"reviews"`
+					TimelineItems struct {
+						Nodes []struct {
+							Reason    string `json:"reason"`
+							CreatedAt string `json:"createdAt"`
+						} `json:"nodes"`
+					} `json:"timelineItems"`
+				} `json:"pullRequest"`
+			} `json:"repository"`
+		} `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if err := c.doJSON(ctx, owner, repo, http.MethodPost, "/graphql", payload, &resp); err != nil || len(resp.Errors) > 0 {
+		return
+	}
+	pr := resp.Data.Repository.PullRequest
+	rec.InMergeQueue = pr.MergeQueueEntry != nil && strings.TrimSpace(pr.MergeQueueEntry.State) != ""
+	rec.ReviewApproved = strings.EqualFold(strings.TrimSpace(pr.ReviewDecision), "APPROVED")
+	if len(pr.Commits.Nodes) > 0 && pr.Commits.Nodes[0].Commit.StatusCheckRollup != nil {
+		st := strings.ToUpper(strings.TrimSpace(pr.Commits.Nodes[0].Commit.StatusCheckRollup.State))
+		rec.RequiredChecksGreen = st == "SUCCESS"
+	}
+	if strings.EqualFold(strings.TrimSpace(pr.ReviewDecision), "CHANGES_REQUESTED") {
+		var notes []string
+		for _, rv := range pr.Reviews.Nodes {
+			if strings.EqualFold(strings.TrimSpace(rv.State), "CHANGES_REQUESTED") && strings.TrimSpace(rv.Body) != "" {
+				notes = append(notes, fmt.Sprintf("%s: %s", rv.Author.Login, strings.TrimSpace(rv.Body)))
+			}
+		}
+		if len(notes) > 0 {
+			rec.FeedbackSummary = strings.Join(notes, "\n\n")
+		} else {
+			rec.FeedbackSummary = "changes requested on PR"
+		}
+	}
+	if !rec.InMergeQueue && len(pr.TimelineItems.Nodes) > 0 {
+		last := pr.TimelineItems.Nodes[len(pr.TimelineItems.Nodes)-1]
+		if reason := strings.TrimSpace(last.Reason); reason != "" {
+			rec.RemovalReason = reason
+			rec.RemovalCIFailure = strings.Contains(strings.ToUpper(reason), "MERGE_CHECKS_FAILED") ||
+				strings.Contains(strings.ToUpper(reason), "CHECKS_FAILED")
+			if ts, err := time.Parse(time.RFC3339, strings.TrimSpace(last.CreatedAt)); err == nil {
+				rec.RemovalAt = ts
+			}
+		}
+	}
+}
+
+// ListOpenPullRequests returns open PRs for HOME-1741-1 blocker admission.
+func (c *HTTPGitHubClient) ListOpenPullRequests(ctx context.Context, owner, repo string) ([]OpenPullSummary, error) {
+	p := fmt.Sprintf("/repos/%s/%s/pulls?state=open&per_page=100", url.PathEscape(owner), url.PathEscape(repo))
+	var list []githubPullWire
+	if err := c.doJSON(ctx, owner, repo, http.MethodGet, p, nil, &list); err != nil {
+		return nil, err
+	}
+	out := make([]OpenPullSummary, 0, len(list))
+	for _, w := range list {
+		out = append(out, OpenPullSummary{
+			Number: w.Number,
+			Title:  w.Title,
+			Body:   w.Body,
+		})
+	}
+	return out, nil
 }
 
 func (c *HTTPGitHubClient) FindOpenPullRequestByBranch(ctx context.Context, owner, repo, branch string) (*PullRequestRecord, error) {
