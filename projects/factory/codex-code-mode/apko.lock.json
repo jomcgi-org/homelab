@@ -7,6 +7,11 @@
   "contents": {
     "keyring": [
       {
+        "name": "alpinelinux.org/keys/alpine-devel%40lists.alpinelinux.org-6165ee59.rsa.pub",
+        "url": "https://alpinelinux.org/keys/alpine-devel%40lists.alpinelinux.org-6165ee59.rsa.pub",
+        "content": "-----BEGIN PUBLIC KEY-----\nMIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAutQkua2CAig4VFSJ7v54\nALyu/J1WB3oni7qwCZD3veURw7HxpNAj9hR+S5N/pNeZgubQvJWyaPuQDm7PTs1+\ntFGiYNfAsiibX6Rv0wci3M+z2XEVAeR9Vzg6v4qoofDyoTbovn2LztaNEjTkB+oK\ntlvpNhg1zhou0jDVYFniEXvzjckxswHVb8cT0OMTKHALyLPrPOJzVtM9C1ew2Nnc\n3848xLiApMu3NBk0JqfcS3Bo5Y2b1FRVBvdt+2gFoKZix1MnZdAEZ8xQzL/a0YS5\nHd0wj5+EEKHfOd3A75uPa/WQmA+o0cBFfrzm69QDcSJSwGpzWrD1ScH3AK8nWvoj\nv7e9gukK/9yl1b4fQQ00vttwJPSgm9EnfPHLAtgXkRloI27H6/PuLoNvSAMQwuCD\nhQRlyGLPBETKkHeodfLoULjhDi1K2gKJTMhtbnUcAA7nEphkMhPWkBpgFdrH+5z4\nLxy+3ek0cqcI7K68EtrffU8jtUj9LFTUC8dERaIBs7NgQ/LfDbDfGh9g6qVj1hZl\nk9aaIPTm/xsi8v3u+0qaq7KzIBc9s59JOoA8TlpOaYdVgSQhHHLBaahOuAigH+VI\nisbC9vmqsThF2QdDtQt37keuqoda2E6sL7PUvIyVXDRfwX7uMDjlzTxHTymvq2Ck\nhtBqojBnThmjJQFgZXocHG8CAwEAAQ==\n-----END PUBLIC KEY-----\n"
+      },
+      {
         "name": "raw.githubusercontent.com/alpinelinux/aports/7cf2a75b759dbec5160111e7fba8d74ebda22b78/main/alpine-keys/alpine-devel@lists.alpinelinux.org-5261cecb.rsa.pub",
         "url": "https://raw.githubusercontent.com/alpinelinux/aports/7cf2a75b759dbec5160111e7fba8d74ebda22b78/main/alpine-keys/alpine-devel@lists.alpinelinux.org-5261cecb.rsa.pub",
         "content": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwlzMkl7b5PBdfMzGdCT0\ncGloRr5xGgVmsdq5EtJvFkFAiN8Ac9MCFy/vAFmS8/7ZaGOXoCDWbYVLTLOO2qtX\nyHRl+7fJVh2N6qrDDFPmdgCi8NaE+3rITWXGrrQ1spJ0B6HIzTDNEjRKnD4xyg4j\ng01FMcJTU6E+V2JBY45CKN9dWr1JDM/nei/Pf0byBJlMp/mSSfjodykmz4Oe13xB\nCa1WTwgFykKYthoLGYrmo+LKIGpMoeEbY1kuUe04UiDe47l6Oggwnl+8XD1MeRWY\nsWgj8sF4dTcSfCMavK4zHRFFQbGp/YFJ/Ww6U9lA3Vq0wyEI6MCMQnoSMFwrbgZw\nwwIDAQAB\n-----END PUBLIC KEY-----\n"
@@ -67,41 +72,41 @@
       },
       {
         "name": "busybox",
-        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-1.37.0-r21.apk",
-        "version": "1.37.0-r21",
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-1.37.0-r23.apk",
+        "version": "1.37.0-r23",
         "architecture": "x86_64",
         "signature": {
-          "range": "bytes=0-721",
-          "checksum": "sha1-zoS/EEj41AQYtFNRwoerWYNroaU="
+          "range": "bytes=0-723",
+          "checksum": "sha1-0EO0zNqasXpLquN2gUaBPdSyVbs="
         },
         "control": {
-          "range": "bytes=722-2437",
-          "checksum": "sha1-eZEpN9y4A2CxiWQXtFc551kYJhI="
+          "range": "bytes=724-2438",
+          "checksum": "sha1-HFg/IyN1rc7yLhHhPRObqLgrFEc="
         },
         "data": {
-          "range": "bytes=2438-506119",
-          "checksum": "sha256-I8uOow8ZGFkf7vlT3s6NyVN/CoF2HsgtGaLnZrABiu0="
+          "range": "bytes=2439-506344",
+          "checksum": "sha256-I13lYpUesPQRoqGnhnVN3ZsPFtTpr8hGY4IemohPips="
         },
-        "checksum": "Q1eZEpN9y4A2CxiWQXtFc551kYJhI="
+        "checksum": "Q1HFg/IyN1rc7yLhHhPRObqLgrFEc="
       },
       {
         "name": "busybox-binsh",
-        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-binsh-1.37.0-r21.apk",
-        "version": "1.37.0-r21",
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-binsh-1.37.0-r23.apk",
+        "version": "1.37.0-r23",
         "architecture": "x86_64",
         "signature": {
-          "range": "bytes=0-720",
-          "checksum": "sha1-cYXF0puKk1GhWoXh84LZqEYdw84="
+          "range": "bytes=0-724",
+          "checksum": "sha1-ub9FqMU6In1mA07dhFMMS5AsrBo="
         },
         "control": {
-          "range": "bytes=721-1279",
-          "checksum": "sha1-eePV5ch6RZLFxnImFPsNq1SJn5Y="
+          "range": "bytes=725-1285",
+          "checksum": "sha1-m8zRjSIlHR7F1mTUDHLd/xiNBOM="
         },
         "data": {
-          "range": "bytes=1280-1563",
-          "checksum": "sha256-g6Ci2CxAuF+l9wjsoXl+1FKEM+eXpJo3Zw9dz97ZYec="
+          "range": "bytes=1286-1569",
+          "checksum": "sha256-dX4ZwKPzH7oBdCsfYTLGaA5e2CfbNpja+d6t6dbou2c="
         },
-        "checksum": "Q1eePV5ch6RZLFxnImFPsNq1SJn5Y="
+        "checksum": "Q1m8zRjSIlHR7F1mTUDHLd/xiNBOM="
       },
       {
         "name": "alpine-baselayout",
@@ -143,22 +148,22 @@
       },
       {
         "name": "busybox-ifupdown",
-        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-ifupdown-1.37.0-r21.apk",
-        "version": "1.37.0-r21",
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-ifupdown-1.37.0-r23.apk",
+        "version": "1.37.0-r23",
         "architecture": "x86_64",
         "signature": {
-          "range": "bytes=0-722",
-          "checksum": "sha1-BA2Vhrx+g9CouxxsAdx6yh11qrk="
+          "range": "bytes=0-721",
+          "checksum": "sha1-1ott15T6Mo1pjuV4HlS2FNy+z1U="
         },
         "control": {
-          "range": "bytes=723-1280",
-          "checksum": "sha1-mMFyjW5ltDMFo6C3QvIfZEtUxtY="
+          "range": "bytes=722-1279",
+          "checksum": "sha1-1ceKD5ZvzjWbe1PF+gsIPmZnwzQ="
         },
         "data": {
-          "range": "bytes=1281-1325",
+          "range": "bytes=1280-1324",
           "checksum": "sha256-sd2Izdi/Ca8lOdCzReZHEp2P1VySttgktuzFPv1TECg="
         },
-        "checksum": "Q1mMFyjW5ltDMFo6C3QvIfZEtUxtY="
+        "checksum": "Q11ceKD5ZvzjWbe1PF+gsIPmZnwzQ="
       },
       {
         "name": "openrc-user",
@@ -333,41 +338,41 @@
       },
       {
         "name": "libapk2",
-        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/libapk2-2.14.13-r0.apk",
-        "version": "2.14.13-r0",
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/libapk2-2.14.14-r0.apk",
+        "version": "2.14.14-r0",
         "architecture": "x86_64",
         "signature": {
-          "range": "bytes=0-722",
-          "checksum": "sha1-d2M47xGOkODZxhw+OmaaVgI648U="
+          "range": "bytes=0-720",
+          "checksum": "sha1-QI88AU8zpAE9zovKIBR0+WbY9Ao="
         },
         "control": {
-          "range": "bytes=723-1340",
-          "checksum": "sha1-K30Lk8WI24frN7xN3FjS1U/Yr4Q="
+          "range": "bytes=721-1340",
+          "checksum": "sha1-UCkDu5fwLKMx8p9HNd2DcqRV4ZY="
         },
         "data": {
-          "range": "bytes=1341-88997",
-          "checksum": "sha256-5jgf6G3S4Ovajm+z/qEwM6vi4cvvElhDY0npZaFeuaM="
+          "range": "bytes=1341-89533",
+          "checksum": "sha256-M3hPGX1LXG69/892z41HsVbsVEuHzdUzDlnex19GMSg="
         },
-        "checksum": "Q1K30Lk8WI24frN7xN3FjS1U/Yr4Q="
+        "checksum": "Q1UCkDu5fwLKMx8p9HNd2DcqRV4ZY="
       },
       {
         "name": "apk-tools",
-        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/apk-tools-2.14.13-r0.apk",
-        "version": "2.14.13-r0",
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/apk-tools-2.14.14-r0.apk",
+        "version": "2.14.14-r0",
         "architecture": "x86_64",
         "signature": {
-          "range": "bytes=0-722",
-          "checksum": "sha1-5nPjWJUj8fVsM2LqBKmY7d4A2SE="
+          "range": "bytes=0-717",
+          "checksum": "sha1-UFrwqY0ECMK82SR12JZN/3a8fqY="
         },
         "control": {
-          "range": "bytes=723-1338",
-          "checksum": "sha1-mWs3J9trLL2EtEiPiJor1w2Mw0Y="
+          "range": "bytes=718-1332",
+          "checksum": "sha1-YyB22lCPzB273tM2K0/mD3jWUNw="
         },
         "data": {
-          "range": "bytes=1339-34581",
-          "checksum": "sha256-LpA4zLiz7889Fo1QguTYDY5wPnQqptzBZvfOweEg/KM="
+          "range": "bytes=1333-34569",
+          "checksum": "sha256-e05K+p9HHhLjJQHcZxd0li6WShsrE9Y7oN3W4yPMWms="
         },
-        "checksum": "Q1mWs3J9trLL2EtEiPiJor1w2Mw0Y="
+        "checksum": "Q1YyB22lCPzB273tM2K0/mD3jWUNw="
       },
       {
         "name": "mdev-conf",
@@ -390,60 +395,60 @@
       },
       {
         "name": "busybox-mdev-openrc",
-        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-mdev-openrc-1.37.0-r21.apk",
-        "version": "1.37.0-r21",
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-mdev-openrc-1.37.0-r23.apk",
+        "version": "1.37.0-r23",
         "architecture": "x86_64",
         "signature": {
-          "range": "bytes=0-722",
-          "checksum": "sha1-uVqJHVp5xRbDiR6Ot3P45zhoXrw="
+          "range": "bytes=0-721",
+          "checksum": "sha1-iLQJQ88WVUcPmwSwwE+EHjHeXdE="
         },
         "control": {
-          "range": "bytes=723-1324",
-          "checksum": "sha1-lzTZDcltIAa1Oow/ur9skDtbP3A="
+          "range": "bytes=722-1323",
+          "checksum": "sha1-CJyKSw3fAeGeZcwb+maJeaG1ZJc="
         },
         "data": {
-          "range": "bytes=1325-2036",
-          "checksum": "sha256-fyjujROxB8tSEjJviv+2vsj3JWYa3e8ts40q/OSVAGg="
+          "range": "bytes=1324-2034",
+          "checksum": "sha256-C51YyZCT6d/3a2plygy0Q6A5H9++zcMaYIbWUbRdhAI="
         },
-        "checksum": "Q1lzTZDcltIAa1Oow/ur9skDtbP3A="
+        "checksum": "Q1CJyKSw3fAeGeZcwb+maJeaG1ZJc="
       },
       {
         "name": "busybox-openrc",
-        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-openrc-1.37.0-r21.apk",
-        "version": "1.37.0-r21",
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-openrc-1.37.0-r23.apk",
+        "version": "1.37.0-r23",
         "architecture": "x86_64",
         "signature": {
           "range": "bytes=0-723",
-          "checksum": "sha1-M4MIdZktoSeqB1yukUc71Usg0RI="
+          "checksum": "sha1-1BhmtZlZJ+lpmEufgopNoKotkmI="
         },
         "control": {
-          "range": "bytes=724-1307",
-          "checksum": "sha1-9SRD/cvYJzcFv91e6b9kIUF2PUs="
+          "range": "bytes=724-1306",
+          "checksum": "sha1-7qApG+6aRWS5srv93Bni6UdF+v4="
         },
         "data": {
-          "range": "bytes=1308-3757",
-          "checksum": "sha256-nCHNI/6Sa2scH4IVmiV80wlm8up3PiQJQUJxN9LRscs="
+          "range": "bytes=1307-3761",
+          "checksum": "sha256-m1BjlACB3QLgkQ1srToemOIkCmaCA+3tRjORpLHwmCw="
         },
-        "checksum": "Q19SRD/cvYJzcFv91e6b9kIUF2PUs="
+        "checksum": "Q17qApG+6aRWS5srv93Bni6UdF+v4="
       },
       {
         "name": "busybox-suid",
-        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-suid-1.37.0-r21.apk",
-        "version": "1.37.0-r21",
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-suid-1.37.0-r23.apk",
+        "version": "1.37.0-r23",
         "architecture": "x86_64",
         "signature": {
-          "range": "bytes=0-725",
-          "checksum": "sha1-fKdt7eQ8v3O4IYH4maRQyH7D+dE="
+          "range": "bytes=0-720",
+          "checksum": "sha1-S5vJHEUaydXMrVgKGwnjfxLSib8="
         },
         "control": {
-          "range": "bytes=726-1297",
-          "checksum": "sha1-9R20qRpcoBXyuqaDjCLt39XUf/U="
+          "range": "bytes=721-1293",
+          "checksum": "sha1-4Ma2qIO2o9S/PZmticOWR4sqqpE="
         },
         "data": {
-          "range": "bytes=1298-3936",
-          "checksum": "sha256-8JD5RwtKHZ80JM86KcgV2khAvIFMGyqIeVq/57AiDHE="
+          "range": "bytes=1294-3931",
+          "checksum": "sha256-nz2Oa9AaHhJj0jZEmL+rJhFUveFLCljkCmuFnYp716s="
         },
-        "checksum": "Q19R20qRpcoBXyuqaDjCLt39XUf/U="
+        "checksum": "Q14Ma2qIO2o9S/PZmticOWR4sqqpE="
       },
       {
         "name": "scanelf",
@@ -485,22 +490,22 @@
       },
       {
         "name": "ssl_client",
-        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/ssl_client-1.37.0-r21.apk",
-        "version": "1.37.0-r21",
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/ssl_client-1.37.0-r23.apk",
+        "version": "1.37.0-r23",
         "architecture": "x86_64",
         "signature": {
-          "range": "bytes=0-721",
-          "checksum": "sha1-DeYq+YtGri1KQ/9OD1b79y4pVHU="
+          "range": "bytes=0-725",
+          "checksum": "sha1-KbfEnDk24Tpp94V+VHoKlPEx57Y="
         },
         "control": {
-          "range": "bytes=722-1324",
-          "checksum": "sha1-8obPqyBiewTrlM1HufRRmjE4H/g="
+          "range": "bytes=726-1328",
+          "checksum": "sha1-uczlPxXZlolajwx8P8n0RyhM2R0="
         },
         "data": {
-          "range": "bytes=1325-4688",
-          "checksum": "sha256-ykPVpc/N8ajG9XWdrA5cgU7T2R3FziYo40sMQNnHSo0="
+          "range": "bytes=1329-4694",
+          "checksum": "sha256-NKbu1GHKUvelNSjC1p2JWEzpqqIlpDg7aADqOgh+WKQ="
         },
-        "checksum": "Q18obPqyBiewTrlM1HufRRmjE4H/g="
+        "checksum": "Q1uczlPxXZlolajwx8P8n0RyhM2R0="
       },
       {
         "name": "alpine-base",
