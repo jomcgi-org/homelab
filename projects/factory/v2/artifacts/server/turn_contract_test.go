@@ -88,6 +88,7 @@ func TestThreeServiceTurnWireContract(t *testing.T) {
 			CLI:                "command",
 			Model:              "claude-sonnet-4-6",
 			Prompt:             "verify contract",
+			Interactive:        true,
 			MaxLifetimeSeconds: 60,
 			Env: map[string]string{
 				"OPENAI_BASE_URL":    "http://broker.example/v1",
