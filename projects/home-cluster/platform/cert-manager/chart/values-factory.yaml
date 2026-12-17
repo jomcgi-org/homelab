@@ -1,19 +1,19 @@
 # Factory cluster only (HOME-287): pin each cert-manager image by digest
-# next to the chart's v1.21.1 tag. Renovate keeps the digests current
+# next to the chart's v1.21.3 tag. Renovate keeps the digests current
 # (renovate.json pinDigests). The hub keeps values.yaml alone.
 cert-manager:
   image:
     repository: quay.io/jetstack/cert-manager-controller
-    tag: "v1.21.1@sha256:416a2d76870d996460e62bd7f521bf14fa017be9e3e904aab92163a331fcb61a"
+    tag: "v1.21.3@sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc"
   cainjector:
     image:
       repository: quay.io/jetstack/cert-manager-cainjector
-      tag: "v1.21.1@sha256:ccf6b919ec0500745a47a910118f834f9636d0aac1ff221245cd2557ed8c7c98"
+      tag: "v1.21.3@sha256:083d0e906f8eb44e255fe4ff817ae54e49f9ed82e22f1011bb4e9e4f4b8a641f"
   webhook:
     image:
       repository: quay.io/jetstack/cert-manager-webhook
-      tag: "v1.21.1@sha256:d8b3961b51c8c7320633f8208dc46bf88aa13804d0f7cbe48a096b2c523cee42"
+      tag: "v1.21.3@sha256:055ac8e9de6a0ba6763794838fe38944acc650f68ebe1b01dd8be079e580f458"
   startupapicheck:
     image:
       repository: quay.io/jetstack/cert-manager-startupapicheck
-      tag: "v1.21.1@sha256:d8ab6416e6e7303a86fa0a8daa82c94a8001f21c9d78eb2e7db20534e5d07ae8"
+      tag: "v1.21.3@sha256:1c519d4afca1413d1e4ccd78bdc756184418ab55a34569a3b3de39d32f9974e1"

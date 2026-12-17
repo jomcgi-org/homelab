@@ -1,6 +1,6 @@
 dependencies:
 - name: kargo
   repository: oci://ghcr.io/akuity/kargo-charts
-  version: 1.11.1
-digest: sha256:2c14e223a66b923f3c8abef28ce0c154fe854469daada02068eee167d9690c72
-generated: "2026-08-12T15:17:16.077687-07:00"
+  version: 1.12.9
+digest: sha256:bdbc085d5266c0ffd0068a16745dc0cd5b6222c9cdbe9f423688af81260259ec
+generated: "2026-12-17T11:49:50.132356404Z"
