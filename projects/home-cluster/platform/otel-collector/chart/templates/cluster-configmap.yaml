@@ -72,18 +72,18 @@ data:
         log_statements:
           - context: log
             statements:
-              - set(log.attributes["k8s.event.watch_type"], log.body["type"]) where IsMap(log.body)
+              - set(log.attributes["k8s.event.watch_type"], log.body["type"]) where IsMap(log.body) and log.body["type"] != nil
               - set(log.cache["event"], log.body["object"]) where IsMap(log.body) and IsMap(log.body["object"])
-              - set(log.attributes["k8s.event.reason"], log.cache["event"]["reason"]) where log.cache["event"] != nil
-              - set(log.attributes["k8s.event.type"], log.cache["event"]["type"]) where log.cache["event"] != nil
-              - set(log.attributes["k8s.event.count"], log.cache["event"]["count"]) where log.cache["event"] != nil
-              - set(log.attributes["k8s.event.source"], log.cache["event"]["source"]["component"]) where log.cache["event"] != nil and IsMap(log.cache["event"]["source"])
-              - set(log.attributes["k8s.event.source"], log.cache["event"]["reportingComponent"]) where log.cache["event"] != nil and log.attributes["k8s.event.source"] == nil
-              - set(log.attributes["k8s.node.name"], log.cache["event"]["source"]["host"]) where log.cache["event"] != nil and IsMap(log.cache["event"]["source"])
-              - set(log.attributes["k8s.namespace.name"], log.cache["event"]["involvedObject"]["namespace"]) where log.cache["event"] != nil and IsMap(log.cache["event"]["involvedObject"])
-              - set(log.attributes["k8s.object.kind"], log.cache["event"]["involvedObject"]["kind"]) where log.cache["event"] != nil and IsMap(log.cache["event"]["involvedObject"])
-              - set(log.attributes["k8s.object.name"], log.cache["event"]["involvedObject"]["name"]) where log.cache["event"] != nil and IsMap(log.cache["event"]["involvedObject"])
-              - set(log.attributes["k8s.object.field_path"], log.cache["event"]["involvedObject"]["fieldPath"]) where log.cache["event"] != nil and IsMap(log.cache["event"]["involvedObject"])
+              - set(log.attributes["k8s.event.reason"], log.cache["event"]["reason"]) where log.cache["event"] != nil and log.cache["event"]["reason"] != nil
+              - set(log.attributes["k8s.event.type"], log.cache["event"]["type"]) where log.cache["event"] != nil and log.cache["event"]["type"] != nil
+              - set(log.attributes["k8s.event.count"], log.cache["event"]["count"]) where log.cache["event"] != nil and log.cache["event"]["count"] != nil
+              - set(log.attributes["k8s.event.source"], log.cache["event"]["source"]["component"]) where log.cache["event"] != nil and IsMap(log.cache["event"]["source"]) and log.cache["event"]["source"]["component"] != nil
+              - set(log.attributes["k8s.event.source"], log.cache["event"]["reportingComponent"]) where log.cache["event"] != nil and log.attributes["k8s.event.source"] == nil and log.cache["event"]["reportingComponent"] != nil
+              - set(log.attributes["k8s.node.name"], log.cache["event"]["source"]["host"]) where log.cache["event"] != nil and IsMap(log.cache["event"]["source"]) and log.cache["event"]["source"]["host"] != nil
+              - set(log.attributes["k8s.namespace.name"], log.cache["event"]["involvedObject"]["namespace"]) where log.cache["event"] != nil and IsMap(log.cache["event"]["involvedObject"]) and log.cache["event"]["involvedObject"]["namespace"] != nil
+              - set(log.attributes["k8s.object.kind"], log.cache["event"]["involvedObject"]["kind"]) where log.cache["event"] != nil and IsMap(log.cache["event"]["involvedObject"]) and log.cache["event"]["involvedObject"]["kind"] != nil
+              - set(log.attributes["k8s.object.name"], log.cache["event"]["involvedObject"]["name"]) where log.cache["event"] != nil and IsMap(log.cache["event"]["involvedObject"]) and log.cache["event"]["involvedObject"]["name"] != nil
+              - set(log.attributes["k8s.object.field_path"], log.cache["event"]["involvedObject"]["fieldPath"]) where log.cache["event"] != nil and IsMap(log.cache["event"]["involvedObject"]) and log.cache["event"]["involvedObject"]["fieldPath"] != nil
               - set(log.severity_text, "WARN") where log.attributes["k8s.event.type"] == "Warning"
               - set(log.severity_number, SEVERITY_NUMBER_WARN) where log.attributes["k8s.event.type"] == "Warning"
               - set(log.severity_text, "INFO") where log.attributes["k8s.event.type"] == "Normal"
