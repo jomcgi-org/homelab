@@ -126,6 +126,7 @@ type WorkItemInput struct {
 	CurrentTreeSHA        string                   `json:"current_tree_sha,omitempty"`
 	LastAuthorTurnID      string                   `json:"last_author_turn_id,omitempty"`
 	LastSessionTurnID     string                   `json:"last_session_turn_id,omitempty"`
+	LastSessionID         string                   `json:"last_session_id,omitempty"`
 	LastSessionBlobKey    string                   `json:"last_session_blob_key,omitempty"`
 	PRNumber              int                      `json:"pr_number,omitempty"`
 	PRNodeID              string                   `json:"pr_node_id,omitempty"`
@@ -201,6 +202,11 @@ func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, erro
 	stopRequestedBy := ""
 	stopReason := ""
 	deliveryDirty := false
+	wakeCh := workflow.NewBufferedChannel(ctx, 8)
+	notifyWake := func() {
+		// Non-blocking wakeup for blocker/delivery waits and active turns.
+		wakeCh.SendAsync(struct{}{})
+	}
 
 	var runnerActs *activities.RunnerActivities
 	var authorActs *author.AuthorApplyActivities
@@ -238,6 +244,7 @@ func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, erro
 				stopped = true
 				stopRequestedBy = req.Operator
 				stopReason = firstNonEmpty(req.Instructions, "operator steer stop")
+				notifyWake()
 			}
 			return WorkItemSteerAck{
 				Accepted:       true,
@@ -291,6 +298,14 @@ func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, erro
 					Replayed:       true,
 				}, nil
 			}
+			// Advance state synchronously before yielding on RecordTrackerReceipt so
+			// concurrent /decide updates cannot pass the validator on the same revision.
+			prevRevision := state.Revision
+			prevDecideKey := state.LastDecideKey
+			prevDecision := state.LastDecision
+			state.Revision++
+			state.LastDecideKey = req.IdempotencyKey
+			state.LastDecision = req.Decision
 			if strings.TrimSpace(req.ProposalKey) != "" {
 				actCtx := workflow.WithActivityOptions(uCtx, applyAO)
 				var receipt author.RecordTrackerReceiptResult
@@ -303,16 +318,17 @@ func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, erro
 					Body:           req.Comment,
 					IdempotencyKey: req.IdempotencyKey,
 				}).Get(uCtx, &receipt); err != nil {
+					state.Revision = prevRevision
+					state.LastDecideKey = prevDecideKey
+					state.LastDecision = prevDecision
 					return WorkItemDecideAck{}, err
 				}
 			}
-			state.Revision++
-			state.LastDecideKey = req.IdempotencyKey
-			state.LastDecision = req.Decision
 			if strings.EqualFold(strings.TrimSpace(req.Decision), "stop") || strings.EqualFold(strings.TrimSpace(req.Decision), "cancel") {
 				stopped = true
 				stopRequestedBy = req.Operator
 				stopReason = firstNonEmpty(req.Comment, "operator decision: "+req.Decision)
+				notifyWake()
 			}
 			return WorkItemDecideAck{
 				Accepted:       true,
@@ -502,6 +518,10 @@ func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, erro
 			var sig WorkItemDeliverySignal
 			c.Receive(ctx, &sig)
 		})
+		sel.AddReceive(wakeCh, func(c workflow.ReceiveChannel, _ bool) {
+			var wake struct{}
+			c.Receive(ctx, &wake)
+		})
 		sel.AddFuture(timer, func(workflow.Future) {})
 		sel.Select(ctx)
 		cancelTimer()
@@ -565,6 +585,13 @@ func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, erro
 					stopped = true
 					cancelTurn()
 				})
+				sel.AddReceive(wakeCh, func(c workflow.ReceiveChannel, _ bool) {
+					var wake struct{}
+					c.Receive(ctx, &wake)
+					if stopped {
+						cancelTurn()
+					}
+				})
 				sel.Select(ctx)
 			}
 			cancelTurn()
@@ -602,6 +629,7 @@ func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, erro
 
 			if insp.SessionArchived {
 				state.LastSessionTurnID = authorTurnID
+				state.LastSessionID = insp.SessionID
 				state.LastSessionBlobKey = insp.SessionBlobKey
 			}
 
@@ -667,6 +695,13 @@ func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, erro
 					stopReason = sig.Reason
 					stopped = true
 					cancelRev()
+				})
+				sel.AddReceive(wakeCh, func(c workflow.ReceiveChannel, _ bool) {
+					var wake struct{}
+					c.Receive(ctx, &wake)
+					if stopped {
+						cancelRev()
+					}
 				})
 				sel.Select(ctx)
 			}
@@ -968,6 +1003,10 @@ func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, erro
 					state.PRNumber = sig.PRNumber
 				}
 			})
+			sel.AddReceive(wakeCh, func(c workflow.ReceiveChannel, _ bool) {
+				var wake struct{}
+				c.Receive(ctx, &wake)
+			})
 			sel.AddFuture(timer, func(workflow.Future) {})
 			sel.Select(ctx)
 			cancelTimer()
@@ -1025,11 +1064,18 @@ func executeAuthorTurn(
 	shortCtx := workflow.WithActivityOptions(ctx, shortAO)
 
 	atespace := firstNonEmpty(state.AuthorAtespace, "factory-r-homelab")
-	template := firstNonEmpty(state.AuthorTemplate, "coder-v2")
+	template := firstNonEmpty(state.AuthorTemplate, "coder-v2-r6")
 	pool := firstNonEmpty(state.AuthorPool, "coder-v2")
-	cli := firstNonEmpty(state.AuthorCLI, "claude")
+	cli := firstNonEmpty(state.AuthorCLI, "codex")
 	model := state.AuthorModel
 	actorName := activities.DeterministicActorName(turnID, state.TurnSequence)
+	maxTurnSec := state.MaxTurnSeconds
+	if maxTurnSec <= 0 {
+		maxTurnSec = int(defaultWorkItemMaxTurnDuration / time.Second)
+	}
+	if maxTurnSec > 3600 {
+		maxTurnSec = 3600
+	}
 
 	var modelAllowlist []string
 	if model != "" {
@@ -1049,10 +1095,12 @@ func executeAuthorTurn(
 		Role:           "coder",
 		ModelAllowlist: modelAllowlist,
 		Assignment: &activities.TurnAssignment{
-			CLI:     cli,
-			Model:   model,
-			BaseSHA: state.BaseSHA,
-			Resume:  state.LastSessionTurnID != "",
+			CLI:                cli,
+			Model:              model,
+			BaseSHA:            state.BaseSHA,
+			SessionID:          state.LastSessionID,
+			Resume:             state.LastSessionTurnID != "" && state.LastSessionID != "",
+			MaxLifetimeSeconds: maxTurnSec,
 		},
 	}).Get(ctx, &reserved); err != nil {
 		return activities.AwaitTurnCommitResult{}, err
@@ -1088,11 +1136,13 @@ func executeAuthorTurn(
 	if err := workflow.ExecuteActivity(applyCtx, authorActs.StageAuthorInputs, author.StageAuthorInputsInput{
 		WorkItemKey:          workItemKey,
 		TurnID:               turnID,
+		IssueID:              state.IssueID,
 		IssueKey:             state.IssueKey,
 		Repository:           state.Repository,
 		BaseRef:              state.BaseRef,
 		BaseSHA:              state.BaseSHA,
 		Branch:               state.Branch,
+		PriorAuthorTurnID:    state.LastAuthorTurnID,
 		PriorSessionTurnID:   state.LastSessionTurnID,
 		PriorSessionBlobKey:  state.LastSessionBlobKey,
 		FeedbackSummary:      state.FeedbackSummary,
@@ -1201,8 +1251,8 @@ func executePrePushReviewTurn(
 
 	poolKey := firstNonEmpty(state.ReviewerPool, "reviewer-v2")
 	atespace := firstNonEmpty(state.ReviewerAtespace, "factory-r-homelab-review")
-	template := firstNonEmpty(state.ReviewerTemplate, "reviewer-v2-r5")
-	cli := firstNonEmpty(state.ReviewerCLI, "codex")
+	template := firstNonEmpty(state.ReviewerTemplate, "reviewer-v2-claude-r6")
+	cli := firstNonEmpty(state.ReviewerCLI, "claude")
 	model := state.ReviewerModel
 	maxConc := state.PrePushMaxConcurrency
 	if maxConc <= 0 {
@@ -1290,9 +1340,10 @@ func executePrePushReviewTurn(
 		Role:           "reviewer",
 		ModelAllowlist: modelAllowlist,
 		Assignment: &activities.TurnAssignment{
-			CLI:         cli,
-			Model:       model,
-			TargetFiles: insp.TargetFiles,
+			CLI:                cli,
+			Model:              model,
+			TargetFiles:        insp.TargetFiles,
+			MaxLifetimeSeconds: int(defaultWorkItemPrePushDuration / time.Second),
 		},
 	}).Get(ctx, &reserved); err != nil {
 		return activities.AwaitTurnCommitResult{}, err
@@ -1337,6 +1388,7 @@ func executePrePushReviewTurn(
 		FrozenBodyKey:       insp.FrozenBodyKey,
 		RulesDigest:         insp.RulesDigest,
 		InvariantBaseDigest: insp.InvariantBaseDigest,
+		TargetFiles:         insp.TargetFiles,
 		ExistingPRNum:       state.PRNumber,
 	}).Get(ctx, nil); err != nil {
 		return activities.AwaitTurnCommitResult{}, err

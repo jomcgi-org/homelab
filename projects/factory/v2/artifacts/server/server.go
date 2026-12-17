@@ -160,6 +160,7 @@ func New(cfg Config) (*Server, error) {
 	s.mux.Handle("GET /internal/v1/grants", internal(s.handleListActiveGrants))
 	s.mux.Handle("GET /internal/v1/grants/{turn_id}", internal(s.handleGetGrant))
 	s.mux.Handle("GET /internal/v1/turns/{turn_id}/blobs/{name...}", internal(s.handleInternalGetBlob))
+	s.mux.Handle("PUT /internal/v1/turns/{turn_id}/blobs/{name...}", internal(s.handleInternalPutBlob))
 	s.mux.Handle("GET /v1/turns/{turn_id}/stream", streamAuth(s.handleTurnStream))
 
 	// Review admission, candidate_review_v1, and shadow-diff API: strictly standard mode only.
@@ -599,6 +600,83 @@ func outcomeFromManifest(raw json.RawMessage) string {
 		}
 	}
 	return "succeeded"
+}
+
+func (s *Server) handleInternalPutBlob(w http.ResponseWriter, r *http.Request) {
+	turnID := r.PathValue("turn_id")
+	if err := validateRelativePath(turnID); err != nil || strings.Contains(turnID, "/") {
+		writeJSONError(w, http.StatusBadRequest, "invalid_turn_id")
+		return
+	}
+	name := r.PathValue("name")
+	if err := validateRelativePath(name); err != nil || name == "manifest.json" {
+		writeJSONError(w, http.StatusBadRequest, "invalid_blob_name")
+		return
+	}
+	grant, _, _, err := s.store.GetGrant(r.Context(), turnID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeJSONError(w, http.StatusNotFound, "grant_not_found")
+		return
+	case err != nil:
+		s.logger.Error("internal put blob lookup grant failed", "turn_id", turnID, "err", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+	if !s.atespaceAllowed(grant.Atespace) {
+		writeJSONError(w, http.StatusNotFound, "grant_not_found")
+		return
+	}
+
+	body, err := io.ReadAll(io.LimitReader(r.Body, s.maxBlobBytes+1))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "read_body_failed")
+		return
+	}
+	if int64(len(body)) > s.maxBlobBytes {
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "blob_too_large")
+		return
+	}
+	sum := sha256.Sum256(body)
+	gotSHA := hex.EncodeToString(sum[:])
+	if wantSHA := strings.TrimSpace(r.Header.Get("X-Content-SHA256")); wantSHA != "" {
+		if !isValidSHA256(strings.ToLower(wantSHA)) {
+			writeJSONError(w, http.StatusBadRequest, "invalid_content_sha256")
+			return
+		}
+		if !strings.EqualFold(gotSHA, wantSHA) {
+			writeJSONError(w, http.StatusBadRequest, "sha256_mismatch")
+			return
+		}
+	}
+
+	prefix := strings.TrimRight(grant.OutputPrefix, "/")
+	if prefix == "" {
+		prefix = "turns/" + turnID
+	}
+	s3Key := prefix + "/" + name
+	contentType := r.Header.Get("Content-Type")
+	blob, created, err := s.store.PutInternalBlob(r.Context(), turnID, name, s3Key, gotSHA, int64(len(body)), func(ctx context.Context) error {
+		return s.objects.Put(ctx, s3Key, body, contentType)
+	})
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeJSONError(w, http.StatusNotFound, "grant_not_found")
+		return
+	case errors.Is(err, store.ErrConflict):
+		writeJSONError(w, http.StatusConflict, "blob_conflict")
+		return
+	case err != nil:
+		s.logger.Error("internal put blob failed", "turn_id", turnID, "name", name, "err", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, blob)
 }
 
 func (s *Server) handleInternalGetBlob(w http.ResponseWriter, r *http.Request) {

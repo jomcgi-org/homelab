@@ -18,14 +18,16 @@ import (
 // AuthorApplyActivities implements the privileged Temporal activities polled on
 // the dedicated "author-apply" task queue.
 type AuthorApplyActivities struct {
-	Artifacts   AuthorArtifactsStore
-	Fencing     WorkItemFencingClient
-	GitHub      AuthorGitHubClient
-	PushGuard   GuardedPusher
-	Tracker     KeyedTrackerClient
-	BaseRepoDir string
-	RulesLoader func(ctx context.Context, repository, baseRef string) (rulesDigest, invariantDigest string, excerpts []review.RuleExcerpt, err error)
-	Now         func() time.Time
+	Artifacts    AuthorArtifactsStore
+	Fencing      WorkItemFencingClient
+	GitHub       AuthorGitHubClient
+	PushGuard    GuardedPusher
+	Tracker      KeyedTrackerClient
+	Tokens       TokenSource
+	BaseRepoDir  string
+	SystemPrompt string
+	RulesLoader  func(ctx context.Context, repository, baseRef string) (rulesDigest, invariantDigest string, excerpts []review.RuleExcerpt, err error)
+	Now          func() time.Time
 }
 
 func (a *AuthorApplyActivities) now() time.Time {
@@ -36,12 +38,34 @@ func (a *AuthorApplyActivities) now() time.Time {
 }
 
 // CheckBlockerAdmission evaluates HOME-1741-1 admission without mutating blockers.
-func (a *AuthorApplyActivities) CheckBlockerAdmission(_ context.Context, in CheckBlockerAdmissionInput) (BlockerAdmissionDecision, error) {
-	return EvaluateBlockerAdmission(in.Blockers, in.OpenPulls), nil
+// When live tracker/GitHub readers are configured, it refreshes blockers and open
+// PRs on each poll so blocked work items unblock once upstream work lands.
+func (a *AuthorApplyActivities) CheckBlockerAdmission(ctx context.Context, in CheckBlockerAdmissionInput) (BlockerAdmissionDecision, error) {
+	blockers := in.Blockers
+	if a.Tracker != nil && in.IssueID > 0 {
+		if reader, ok := a.Tracker.(IssueReader); ok {
+			if detail, err := reader.GetIssueDetail(ctx, in.IssueID); err == nil && detail != nil {
+				blockers = detail.Blockers
+			}
+		}
+	}
+	openPulls := in.OpenPulls
+	if a.GitHub != nil && strings.TrimSpace(in.Repository) != "" {
+		if lister, ok := a.GitHub.(OpenPullLister); ok {
+			if owner, repo, err := splitRepository(in.Repository); err == nil {
+				if livePulls, err := lister.ListOpenPullRequests(ctx, owner, repo); err == nil {
+					openPulls = livePulls
+				}
+			}
+		}
+	}
+	return EvaluateBlockerAdmission(blockers, openPulls), nil
 }
 
-// StageAuthorInputs writes the implementation turn instructions (and copies any
-// archived native CLI session .jsonl.gz) into factory-artifacts for the turn.
+// StageAuthorInputs writes the implementation turn instructions (including live
+// itsaplan issue title/description/comments), stages base.bundle (plus prior
+// patch.bundle/wip.patch/untracked.tar.gz on Turn 2+), and copies any archived
+// native CLI session .jsonl.gz into factory-artifacts for the turn.
 func (a *AuthorApplyActivities) StageAuthorInputs(ctx context.Context, in StageAuthorInputsInput) (StageAuthorInputsResult, error) {
 	if a.Artifacts == nil {
 		return StageAuthorInputsResult{}, errors.New("author-apply: artifacts store not configured")
@@ -50,10 +74,70 @@ func (a *AuthorApplyActivities) StageAuthorInputs(ctx context.Context, in StageA
 		return StageAuthorInputsResult{}, errors.New("author-apply: turn_id is required")
 	}
 
+	var issueDetail *IssueDetail
+	if a.Tracker != nil && in.IssueID > 0 {
+		if reader, ok := a.Tracker.(IssueReader); ok {
+			if detail, err := reader.GetIssueDetail(ctx, in.IssueID); err == nil {
+				issueDetail = detail
+			}
+		}
+	}
+
+	res := StageAuthorInputsResult{
+		ResolvedBase: strings.TrimSpace(in.BaseSHA),
+	}
+
+	// Stage base.bundle whenever a local mirror or GitHub token source is available
+	// so turn-agent hydrates the exact base commit (and InspectAuthorTurn/Publish
+	// can verify patch.bundle without a local mirror).
+	if strings.TrimSpace(a.BaseRepoDir) != "" || a.Tokens != nil {
+		baseBundle, resolvedSHA, err := BuildBaseBundle(ctx, a.BaseRepoDir, in.Repository, in.BaseRef, in.BaseSHA, a.Tokens)
+		if err != nil {
+			return StageAuthorInputsResult{}, fmt.Errorf("stage base.bundle: %w", err)
+		}
+		if resolvedSHA != "" {
+			res.ResolvedBase = resolvedSHA
+		}
+		bRef, err := a.Artifacts.PutInput(ctx, in.TurnID, "base.bundle", baseBundle, "application/octet-stream")
+		if err != nil {
+			return StageAuthorInputsResult{}, fmt.Errorf("upload base.bundle input: %w", err)
+		}
+		res.StagedInputs = append(res.StagedInputs, bRef)
+		if _, err := a.Artifacts.PutBlob(ctx, in.TurnID, "base.bundle", baseBundle, "application/octet-stream"); err != nil {
+			return StageAuthorInputsResult{}, fmt.Errorf("persist base.bundle blob: %w", err)
+		}
+	}
+
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Work Item Assignment: %s\n\n", strings.TrimSpace(in.IssueKey))
+	if issueDetail != nil && strings.TrimSpace(issueDetail.Title) != "" {
+		fmt.Fprintf(&b, "Title: %s\n", strings.TrimSpace(issueDetail.Title))
+	}
 	fmt.Fprintf(&b, "Repository: %s\nBase ref: %s (%s)\nTarget branch: %s\n\n",
-		in.Repository, in.BaseRef, in.BaseSHA, in.Branch)
+		in.Repository, in.BaseRef, res.ResolvedBase, in.Branch)
+	if issueDetail != nil && strings.TrimSpace(issueDetail.Description) != "" {
+		b.WriteString("## Issue Description\n\n")
+		b.WriteString(strings.TrimSpace(issueDetail.Description))
+		b.WriteString("\n\n")
+	}
+	if issueDetail != nil && len(issueDetail.Comments) > 0 {
+		b.WriteString("## Recent Issue Comments\n\n")
+		start := 0
+		if len(issueDetail.Comments) > 10 {
+			start = len(issueDetail.Comments) - 10
+		}
+		for _, cm := range issueDetail.Comments[start:] {
+			body := strings.TrimSpace(cm.Body)
+			if body == "" {
+				continue
+			}
+			authorName := strings.TrimSpace(cm.Author)
+			if authorName == "" {
+				authorName = "commenter"
+			}
+			fmt.Fprintf(&b, "### %s (%s)\n\n%s\n\n", authorName, strings.TrimSpace(cm.CreatedAt), body)
+		}
+	}
 	if in.RebaseRequired {
 		b.WriteString("## Rebase Requirement\n\nRebuild as linear commit(s) on base with zero merge commits.\n\n")
 	}
@@ -79,8 +163,28 @@ func (a *AuthorApplyActivities) StageAuthorInputs(ctx context.Context, in StageA
 	if err != nil {
 		return StageAuthorInputsResult{}, fmt.Errorf("stage author prompt: %w", err)
 	}
-	res := StageAuthorInputsResult{
-		StagedInputs: []activities.InputRef{ref},
+	res.StagedInputs = append(res.StagedInputs, ref)
+
+	// On Turn 2+, stage prior turn workspace artifacts so turn-agent continues
+	// from the previous turn's commits and uncommitted working tree.
+	if priorTurn := strings.TrimSpace(in.PriorAuthorTurnID); priorTurn != "" {
+		for _, item := range []struct {
+			name        string
+			contentType string
+		}{
+			{"patch.bundle", "application/octet-stream"},
+			{"wip.patch", "text/x-diff"},
+			{"untracked.tar.gz", "application/gzip"},
+		} {
+			data, _, err := a.Artifacts.GetBlob(ctx, priorTurn, item.name)
+			if err == nil && len(data) > 0 {
+				pRef, putErr := a.Artifacts.PutInput(ctx, in.TurnID, item.name, data, item.contentType)
+				if putErr != nil {
+					return StageAuthorInputsResult{}, fmt.Errorf("stage prior %s: %w", item.name, putErr)
+				}
+				res.StagedInputs = append(res.StagedInputs, pRef)
+			}
+		}
 	}
 
 	if strings.TrimSpace(in.PriorSessionTurnID) != "" {
@@ -140,6 +244,7 @@ func (a *AuthorApplyActivities) InspectAuthorTurn(ctx context.Context, in Inspec
 		TreeSHA:         strings.TrimSpace(manifest.TreeSHA),
 		Branch:          in.Branch,
 		SessionArchived: manifest.SessionArchived,
+		SessionID:       strings.TrimSpace(manifest.SessionID),
 	}
 	if manifest.SessionArchived {
 		res.SessionBlobKey = "session/cli_state.jsonl.gz"
@@ -148,7 +253,12 @@ func (a *AuthorApplyActivities) InspectAuthorTurn(ctx context.Context, in Inspec
 		return res, nil
 	}
 
+	var baseBundle []byte
+	if b, _, err := a.Artifacts.GetBlob(ctx, in.TurnID, "base.bundle"); err == nil && len(b) > 0 {
+		baseBundle = b
+	}
 	verified, err := VerifyBundle(ctx, BundleVerifyRequest{
+		BaseBundle:        baseBundle,
 		BaseRepoDir:       a.BaseRepoDir,
 		PatchBundle:       patchBytes,
 		Manifest:          manifest,
@@ -168,7 +278,8 @@ func (a *AuthorApplyActivities) InspectAuthorTurn(ctx context.Context, in Inspec
 	}
 
 	// Freeze verbatim PR title and normalized body before pre-push review
-	// (candidate_review_v1 rule 1).
+	// (candidate_review_v1 rule 1). Persist via control-plane PutBlob (not PutInput)
+	// because in.TurnID is already committed when InspectAuthorTurn runs.
 	frozenTitle := strings.TrimSpace(in.ExpectedTitle)
 	if frozenTitle == "" {
 		frozenTitle = fmt.Sprintf("feat(factory): implement %s", in.IssueKey)
@@ -180,7 +291,7 @@ func (a *AuthorApplyActivities) InspectAuthorTurn(ctx context.Context, in Inspec
 	bodySum := sha256.Sum256([]byte(frozenBody))
 	bodySHA := hex.EncodeToString(bodySum[:])
 	bodyKey := "frozen_pr_body.md"
-	if _, err := a.Artifacts.PutInput(ctx, in.TurnID, bodyKey, []byte(frozenBody), "text/markdown"); err != nil {
+	if _, err := a.Artifacts.PutBlob(ctx, in.TurnID, bodyKey, []byte(frozenBody), "text/markdown"); err != nil {
 		return InspectAuthorTurnResult{}, fmt.Errorf("persist frozen PR body: %w", err)
 	}
 
@@ -212,13 +323,17 @@ func (a *AuthorApplyActivities) InspectAuthorTurn(ctx context.Context, in Inspec
 	if reviewerRole == "" {
 		reviewerRole = "reviewer"
 	}
-	reviewerModel := in.ReviewerModel
+	reviewerModel := strings.TrimSpace(in.ReviewerModel)
 	if reviewerModel == "" {
-		reviewerModel = "gpt-5.4"
+		reviewerModel = "default"
 	}
 	promptRev := in.PromptRevision
 	if promptRev == "" {
 		promptRev = review.ReviewPromptVersion
+	}
+	modelCfg := "disabled"
+	if in.ModelChecksEnabled {
+		modelCfg = "enabled"
 	}
 
 	basisHash := review.ComputeBasisHash(review.BasisInput{
@@ -228,7 +343,9 @@ func (a *AuthorApplyActivities) InspectAuthorTurn(ctx context.Context, in Inspec
 		Model:                    reviewerModel,
 		Effort:                   in.ReviewerEffort,
 		ImageDigest:              in.ImageDigest,
+		SystemPrompt:             a.SystemPrompt,
 		PromptRevision:           promptRev,
+		ModelCheckConfig:         modelCfg,
 		Title:                    frozenTitle,
 		Body:                     frozenBody,
 		TrustedComments:          nil, // Empty for a new PR per candidate_review_v1.
@@ -276,6 +393,13 @@ func (a *AuthorApplyActivities) StagePrePushReviewInputs(ctx context.Context, in
 		excerpts = ex
 	}
 
+	changedFiles := make([]review.PullRequestFile, 0, len(in.TargetFiles))
+	for _, p := range in.TargetFiles {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			changedFiles = append(changedFiles, review.PullRequestFile{Path: trimmed, Status: "modified"})
+		}
+	}
+
 	// Build PR-independent prompt: strictly omits PR number, PR URL, and pull ref.
 	promptText := review.BuildReviewPrompt(review.PromptInput{
 		Repository:    in.Repository,
@@ -284,6 +408,7 @@ func (a *AuthorApplyActivities) StagePrePushReviewInputs(ctx context.Context, in
 		MergeBase:     in.BaseSHA,
 		Title:         in.FrozenTitle,
 		Body:          string(bodyBytes),
+		ChangedFiles:  changedFiles,
 		RulesDigest:   in.RulesDigest,
 		RulesExcerpts: excerpts,
 	})
@@ -292,13 +417,23 @@ func (a *AuthorApplyActivities) StagePrePushReviewInputs(ctx context.Context, in
 	if err != nil {
 		return StagePrePushReviewInputsResult{}, fmt.Errorf("stage pre-push review prompt: %w", err)
 	}
+	staged := []activities.InputRef{pRef}
+	if baseBytes, _, err := a.Artifacts.GetBlob(ctx, in.AuthorTurnID, "base.bundle"); err == nil && len(baseBytes) > 0 {
+		baseRef, putErr := a.Artifacts.PutInput(ctx, in.ReviewTurnID, "base.bundle", baseBytes, "application/octet-stream")
+		if putErr != nil {
+			return StagePrePushReviewInputsResult{}, fmt.Errorf("stage pre-push base.bundle: %w", putErr)
+		}
+		staged = append(staged, baseRef)
+	}
 	bRef, err := a.Artifacts.PutInput(ctx, in.ReviewTurnID, "patch.bundle", patchBytes, "application/octet-stream")
 	if err != nil {
 		return StagePrePushReviewInputsResult{}, fmt.Errorf("stage pre-push patch.bundle: %w", err)
 	}
+	staged = append(staged, bRef)
 	return StagePrePushReviewInputsResult{
-		StagedInputs:    []activities.InputRef{pRef, bRef},
+		StagedInputs:    staged,
 		PromptInputName: "prompt.md",
+		TargetFiles:     in.TargetFiles,
 	}, nil
 }
 
@@ -328,8 +463,11 @@ func (a *AuthorApplyActivities) EvaluatePrePushReview(ctx context.Context, in Ev
 		}, nil
 	}
 
-	// FACT-10: ignore child-declared closure_eligible; verify status and skipped files independently.
-	coverageComplete := strings.EqualFold(strings.TrimSpace(cov.Status), "complete") && len(cov.SkippedFiles) == 0
+	// FACT-10: ignore child-declared closure_eligible; verify status, skipped files,
+	// degraded reasons, and target-file coverage independently.
+	coverageComplete := strings.EqualFold(strings.TrimSpace(cov.Status), "complete") &&
+		len(cov.SkippedFiles) == 0 &&
+		len(cov.DegradedReasons) == 0
 	if coverageComplete && len(in.TargetFiles) > 0 {
 		inspected := make(map[string]bool, len(cov.InspectedFiles))
 		for _, f := range cov.InspectedFiles {
@@ -351,12 +489,12 @@ func (a *AuthorApplyActivities) EvaluatePrePushReview(ctx context.Context, in Ev
 			Summary:          fmt.Sprintf("pre-push review missing result.json: %v", err),
 		}, nil
 	}
-	var report review.ReviewReport
-	if err := json.Unmarshal(resBytes, &report); err != nil {
+	report, parseErr := parsePrePushReviewResult(resBytes)
+	if parseErr != nil {
 		return EvaluatePrePushReviewResult{
 			Passed:           false,
 			CoverageComplete: coverageComplete,
-			Summary:          fmt.Sprintf("invalid pre-push result.json: %v", err),
+			Summary:          fmt.Sprintf("invalid pre-push result.json: %v", parseErr),
 		}, nil
 	}
 
@@ -401,7 +539,7 @@ func (a *AuthorApplyActivities) EvaluatePrePushReview(ctx context.Context, in Ev
 			CoverageStatus:   cov.Status,
 			CoverageComplete: true,
 			UnresolvedHold:   false,
-			FindingsBlobKey:  "turns/" + in.ReviewTurnID + "/result.json",
+			FindingsBlobKey:  "result.json",
 			FindingsSHA256:   findingsSHA,
 			Findings:         report.Findings,
 			CreatedAt:        a.now(),
@@ -412,6 +550,26 @@ func (a *AuthorApplyActivities) EvaluatePrePushReview(ctx context.Context, in Ev
 		out.CandidateSaved = true
 	}
 	return out, nil
+}
+
+// parsePrePushReviewResult decodes turn-agent's TurnResult envelope (extracting
+// the structured ReviewReport from final_text via review.ParseReviewReport),
+// falling back to a raw ReviewReport JSON payload for direct fixtures.
+func parsePrePushReviewResult(raw []byte) (review.ReviewReport, error) {
+	var envelope review.TurnResult
+	if err := json.Unmarshal(raw, &envelope); err == nil && strings.TrimSpace(envelope.FinalText) != "" {
+		return review.ParseReviewReport(envelope.FinalText)
+	}
+	var direct review.ReviewReport
+	if err := json.Unmarshal(raw, &direct); err != nil {
+		return review.ReviewReport{}, err
+	}
+	for i := range direct.Findings {
+		if direct.Findings[i].Kind == "" {
+			direct.Findings[i].Kind = review.KindDefect
+		}
+	}
+	return direct, nil
 }
 
 // PublishVerifiedBundle fences the push and PR creation under monotonic
@@ -451,7 +609,12 @@ func (a *AuthorApplyActivities) PublishVerifiedBundle(ctx context.Context, in Pu
 	}
 
 	targetRef := "refs/heads/" + strings.TrimPrefix(strings.TrimSpace(in.Branch), "refs/heads/")
+	var baseBundle []byte
+	if b, _, err := a.Artifacts.GetBlob(ctx, in.AuthorTurnID, "base.bundle"); err == nil && len(b) > 0 {
+		baseBundle = b
+	}
 	verified, err := VerifyBundle(ctx, BundleVerifyRequest{
+		BaseBundle:             baseBundle,
 		BaseRepoDir:            a.BaseRepoDir,
 		PatchBundle:            patchBytes,
 		Manifest:               manifest,

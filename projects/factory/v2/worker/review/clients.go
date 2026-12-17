@@ -829,6 +829,44 @@ func (s *HTTPArtifactsStore) PutInput(ctx context.Context, turnID, name string, 
 	return out, nil
 }
 
+// PutBlob uploads a control-plane turn blob via PUT /internal/v1/turns/{turn_id}/blobs/{name}
+// (safe across reserved, active, and committed grant states).
+func (s *HTTPArtifactsStore) PutBlob(ctx context.Context, turnID, name string, data []byte, contentType string) (string, error) {
+	base := strings.TrimRight(strings.TrimSpace(s.BaseURL), "/")
+	if base == "" {
+		return "", errors.New("factory-artifacts URL not configured")
+	}
+	sum := sha256.Sum256(data)
+	sumHex := hex.EncodeToString(sum[:])
+	p := "/internal/v1/turns/" + url.PathEscape(turnID) + "/blobs/" + escapePathSegments(name)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, base+p, bytes.NewReader(data))
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(contentType) == "" {
+		contentType = "application/octet-stream"
+	}
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("X-Content-SHA256", sumHex)
+	req.ContentLength = int64(len(data))
+	if err := s.attachBearer(req); err != nil {
+		return "", err
+	}
+	resp, err := s.client().Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	if err != nil {
+		return "", err
+	}
+	if statusErr := conflict.WrapHTTPStatus(resp.StatusCode, "factory-artifacts", strings.TrimSpace(string(body))); statusErr != nil {
+		return "", statusErr
+	}
+	return sumHex, nil
+}
+
 // GetBlob downloads a committed turn blob via GET /internal/v1/turns/{turn_id}/blobs/{name}.
 func (s *HTTPArtifactsStore) GetBlob(ctx context.Context, turnID, name string) ([]byte, error) {
 	base := strings.TrimRight(strings.TrimSpace(s.BaseURL), "/")

@@ -570,6 +570,76 @@ func (s *Store) GetBlob(ctx context.Context, turnID, name string) (Blob, error) 
 	return b, err
 }
 
+// PutInternalBlob enforces write-once control-plane blob storage per (turnID, name)
+// across reserved, active, and committed grant states (e.g. frozen_pr_body.md or
+// base.bundle written by author-apply). Identical (sha256, sizeBytes) retries
+// return (blob, false, nil); mismatches return ErrConflict without overwriting S3.
+func (s *Store) PutInternalBlob(ctx context.Context, turnID, name, s3Key, sha256Hex string, sizeBytes int64, upload func(context.Context) error) (Blob, bool, error) {
+	existing, err := s.GetBlob(ctx, turnID, name)
+	if err == nil {
+		if existing.SHA256 == sha256Hex && existing.SizeBytes == sizeBytes {
+			return existing, false, nil
+		}
+		return Blob{}, false, ErrConflict
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return Blob{}, false, err
+	}
+
+	var exists bool
+	if err := s.DB.QueryRowContext(ctx, `
+		SELECT EXISTS(SELECT 1 FROM factory_v2.turn_grant WHERE turn_id = $1)`, turnID).Scan(&exists); err != nil {
+		return Blob{}, false, err
+	}
+	if !exists {
+		return Blob{}, false, ErrNotFound
+	}
+
+	if err := upload(ctx); err != nil {
+		return Blob{}, false, err
+	}
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Blob{}, false, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	var cur Blob
+	err = tx.QueryRowContext(ctx, `
+		SELECT turn_id, name, s3_key, sha256, size_bytes, created_at
+		FROM factory_v2.turn_blob
+		WHERE turn_id = $1 AND name = $2`, turnID, name).
+		Scan(&cur.TurnID, &cur.Name, &cur.S3Key, &cur.SHA256, &cur.SizeBytes, &cur.CreatedAt)
+	if err == nil {
+		if cur.SHA256 == sha256Hex && cur.SizeBytes == sizeBytes {
+			if err := tx.Commit(); err != nil {
+				return Blob{}, false, err
+			}
+			return cur, false, nil
+		}
+		return Blob{}, false, ErrConflict
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return Blob{}, false, err
+	}
+
+	var inserted Blob
+	err = tx.QueryRowContext(ctx, `
+		INSERT INTO factory_v2.turn_blob (turn_id, name, s3_key, sha256, size_bytes)
+		VALUES ($1, $2, $3, $4, $5)
+		RETURNING turn_id, name, s3_key, sha256, size_bytes, created_at`,
+		turnID, name, s3Key, sha256Hex, sizeBytes).
+		Scan(&inserted.TurnID, &inserted.Name, &inserted.S3Key, &inserted.SHA256, &inserted.SizeBytes, &inserted.CreatedAt)
+	if err != nil {
+		return Blob{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Blob{}, false, err
+	}
+	return inserted, true, nil
+}
+
 // PutBlob enforces write-once blob storage per (turnID, name).
 // Identical (turnID, name, sha256, sizeBytes) retries return (blob, false, nil);
 // mismatches return ErrConflict without overwriting S3.

@@ -6,6 +6,7 @@ contents:
   packages:
     - ca-certificates-bundle
     - busybox
+    - git
 archs:
   - x86_64
 accounts:
