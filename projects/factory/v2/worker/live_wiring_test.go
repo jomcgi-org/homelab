@@ -327,3 +327,63 @@ func TestLiveBrokerQuotaGuardrailsSkipBeforeDispatch(t *testing.T) {
 		t.Fatalf("ReconcileItsaplan at 82%% = (%+v, started=%v), want skipped with 0 started", res, wf.started)
 	}
 }
+
+func TestLiveIntsecTrackerAndSessionMergeFactoryOwnership(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "apiKey")
+	if err := os.WriteFile(keyFile, []byte("k-intsec\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var patchedLabelIDs []int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/projects/INTSEC":
+			_, _ = w.Write([]byte(`{"labels":[{"id":1,"name":"semgrep-sync"},{"id":2,"name":"intsec-dismissed"}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/projects/INTSEC/issues":
+			_, _ = w.Write([]byte(`[{"id":77,"identifier":"INTSEC-77","description":"Semgrep finding ID: sast/101\n","labelIds":[1],"comments":[{"body":"prior note"}]}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/issues/77":
+			_, _ = w.Write([]byte(`{"id":77,"identifier":"INTSEC-77","description":"Semgrep finding ID: sast/101\n","labelIds":[1],"labels":[{"id":1,"name":"semgrep-sync"}],"comments":[{"body":"prior note"}]}`))
+		case r.Method == http.MethodPatch && r.URL.Path == "/issues/77":
+			var body struct {
+				LabelIDs []int64 `json:"labelIds"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			patchedLabelIDs = body.LabelIDs
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/jomcgi-org/homelab/pulls/501":
+			_, _ = w.Write([]byte(`{"user":{"login":"jomcgi-factory[bot]"},"head":{"ref":"factory/home-1"}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/jomcgi-org/homelab/pulls/502":
+			_, _ = w.Write([]byte(`{"user":{"login":"jomcgi"},"head":{"ref":"fix/manual"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	tr := &liveIntsecTracker{REST: &liveItsaplanREST{BaseURL: srv.URL, APIKeyFile: keyFile}}
+	issues, err := tr.ListOpenSyncIssues(context.Background(), "INTSEC", "semgrep-sync")
+	if err != nil || len(issues) != 1 {
+		t.Fatalf("ListOpenSyncIssues = (%+v, %v)", issues, err)
+	}
+	if issues[0].Description == "" || len(issues[0].Comments) != 1 {
+		t.Fatalf("expected Description and Comments populated, got %+v", issues[0])
+	}
+	got, err := tr.GetIssue(context.Background(), 77)
+	if err != nil || got.Description == "" || len(got.Comments) != 1 {
+		t.Fatalf("GetIssue = (%+v, %v)", got, err)
+	}
+	if err := tr.AddLabel(context.Background(), 77, "intsec-dismissed"); err != nil {
+		t.Fatalf("AddLabel: %v", err)
+	}
+	if len(patchedLabelIDs) != 2 || patchedLabelIDs[0] != 1 || patchedLabelIDs[1] != 2 {
+		t.Fatalf("patchedLabelIDs = %v, want [1 2]", patchedLabelIDs)
+	}
+
+	ms := newMemSessionMergeStore(&liveGitHubREST{BaseURL: srv.URL}, "jomcgi-org/homelab")
+	if owned, err := ms.IsFactoryOwnedPR(context.Background(), "homelab", 501); err != nil || !owned {
+		t.Fatalf("PR #501 IsFactoryOwnedPR = (%v, %v), want true", owned, err)
+	}
+	if owned, err := ms.IsFactoryOwnedPR(context.Background(), "homelab", 502); err != nil || owned {
+		t.Fatalf("PR #502 IsFactoryOwnedPR = (%v, %v), want false", owned, err)
+	}
+}

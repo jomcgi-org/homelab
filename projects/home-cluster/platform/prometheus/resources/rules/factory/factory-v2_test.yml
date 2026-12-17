@@ -1,0 +1,105 @@
+rule_files:
+  - factory-v2.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: healthy v2 control plane fires no alerts
+    interval: 1m
+    input_series:
+      - series: 'up{job="factory-v2-worker",pod="author-runner-1"}'
+        values: "1x10"
+      - series: 'up{job="factory-v2-worker",pod="author-apply-1"}'
+        values: "1x10"
+      - series: 'up{job="factory-v2-worker",pod="reviewer-runner-1"}'
+        values: "1x10"
+      - series: 'up{job="factory-v2-worker",pod="review-apply-1"}'
+        values: "1x10"
+      - series: 'up{job="factory-v2-worker",pod="intsec-runner-1"}'
+        values: "1x10"
+      - series: 'up{job="factory-v2-worker",pod="intsec-apply-1"}'
+        values: "1x10"
+      - series: 'up{job="factory-artifacts",pod="factory-artifacts-1"}'
+        values: "1x10"
+      - series: 'up{job="factory-artifacts-intsec",pod="factory-artifacts-intsec-1"}'
+        values: "1x10"
+      - series: 'up{job="temporal-server",pod="temporal-server-1"}'
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FactoryV2WorkerDown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: FactoryV2ArtifactsDown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: FactoryV2ArtifactsIntsecDown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: FactoryV2TemporalDown
+        exp_alerts: []
+
+  - name: missing v2 role worker and down temporal/artifacts fire after 5m
+    interval: 1m
+    input_series:
+      - series: 'up{job="factory-v2-worker",pod="author-runner-1"}'
+        values: "1x10"
+      - series: 'up{job="factory-v2-worker",pod="author-apply-1"}'
+        values: "1x10"
+      - series: 'up{job="factory-v2-worker",pod="reviewer-runner-1"}'
+        values: "1x10"
+      - series: 'up{job="factory-v2-worker",pod="review-apply-1"}'
+        values: "1x10"
+      - series: 'up{job="factory-v2-worker",pod="intsec-runner-1"}'
+        values: "1x10"
+      - series: 'up{job="factory-artifacts",pod="factory-artifacts-1"}'
+        values: "0x10"
+      - series: 'up{job="factory-artifacts-intsec",pod="factory-artifacts-intsec-1"}'
+        values: "0x10"
+      - series: 'up{job="temporal-server",pod="temporal-server-1"}'
+        values: "0x10"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: FactoryV2WorkerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Factory v2 role workers are down (5 of 6 healthy)"
+              action: "Check author-runner, author-apply, reviewer-runner, review-apply, intsec-runner, and intsec-apply Deployments in namespace factory."
+              threshold: "6"
+              graph: 'count(up{job="factory-v2-worker"} == 1) or vector(0)'
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryV2WorkerDown"
+      - eval_time: 6m
+        alertname: FactoryV2ArtifactsDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "factory-artifacts is unreachable for 5 minutes"
+              action: "Check the factory-artifacts Deployment, database connectivity, and S3/Garage health in namespace factory."
+              threshold: "1"
+              graph: 'max(up{job="factory-artifacts"}) or vector(0)'
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryV2ArtifactsDown"
+      - eval_time: 6m
+        alertname: FactoryV2ArtifactsIntsecDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "factory-artifacts-intsec is unreachable for 5 minutes"
+              action: "Check the factory-artifacts-intsec Deployment and isolated INTSEC storage connectivity in namespace factory."
+              threshold: "1"
+              graph: 'max(up{job="factory-artifacts-intsec"}) or vector(0)'
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryV2ArtifactsIntsecDown"
+      - eval_time: 6m
+        alertname: FactoryV2TemporalDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Factory v2 Temporal server is unreachable for 5 minutes"
+              action: "Check the temporal-server Deployment in namespace factory and temporal-db CNPG health."
+              threshold: "1"
+              graph: 'max(up{job="temporal-server"}) or vector(0)'
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryV2TemporalDown"

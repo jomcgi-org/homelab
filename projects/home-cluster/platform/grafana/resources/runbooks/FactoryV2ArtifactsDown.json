@@ -1,0 +1,13 @@
+{
+  "graph": "max(up{job=\"factory-artifacts\"}) or vector(0)",
+  "check": "max(up{job=\"factory-artifacts\"}) or vector(0)",
+  "condition": "ge",
+  "limit": 1,
+  "steps": "Check the factory-artifacts Deployment in namespace factory, database connectivity to factory-db, and Garage S3 health. Confirm the Prometheus scrape target is up.",
+  "links": [
+    {
+      "label": "Factory v2 architecture",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/v2-architecture.md"
+    }
+  ]
+}

@@ -1972,6 +1972,10 @@ emptyDir: a restart forgets them.
 | [FactorySessionDeletesRefused](https://factory-runbooks.jomcgi.dev/FactorySessionDeletesRefused) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
 | [FactoryStuckTurnDeleteRefused](https://factory-runbooks.jomcgi.dev/FactoryStuckTurnDeleteRefused) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
 | [FactoryUnresolvedPRCreate](https://factory-runbooks.jomcgi.dev/FactoryUnresolvedPRCreate) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
+| [FactoryV2ArtifactsDown](https://factory-runbooks.jomcgi.dev/FactoryV2ArtifactsDown) | [factory-v2](platform/prometheus/resources/rules/factory-v2.md) |
+| [FactoryV2ArtifactsIntsecDown](https://factory-runbooks.jomcgi.dev/FactoryV2ArtifactsIntsecDown) | [factory-v2](platform/prometheus/resources/rules/factory-v2.md) |
+| [FactoryV2TemporalDown](https://factory-runbooks.jomcgi.dev/FactoryV2TemporalDown) | [factory-v2](platform/prometheus/resources/rules/factory-v2.md) |
+| [FactoryV2WorkerDown](https://factory-runbooks.jomcgi.dev/FactoryV2WorkerDown) | [factory-v2](platform/prometheus/resources/rules/factory-v2.md) |
 | [BosunDiscordBridgeMissing](https://factory-runbooks.jomcgi.dev/BosunDiscordBridgeMissing) | [discord-gateway](platform/prometheus/resources/rules/discord-gateway.md) |
 | [BosunDiscordGatewayDisconnected](https://factory-runbooks.jomcgi.dev/BosunDiscordGatewayDisconnected) | [discord-gateway](platform/prometheus/resources/rules/discord-gateway.md) |
 | [CNPGBackupFailed](https://factory-runbooks.jomcgi.dev/CNPGBackupFailed) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |

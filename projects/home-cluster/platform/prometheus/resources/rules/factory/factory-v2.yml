@@ -1,0 +1,49 @@
+groups:
+  - name: factory-v2
+    rules:
+      - alert: FactoryV2WorkerDown
+        expr: >-
+          absent(up{job="factory-v2-worker"} == 1)
+          or count(up{job="factory-v2-worker"} == 1) < 6
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Factory v2 role workers are down ({{ $value }} of 6 healthy)"
+          action: "Check author-runner, author-apply, reviewer-runner, review-apply, intsec-runner, and intsec-apply Deployments in namespace factory."
+          threshold: "6"
+          graph: 'count(up{job="factory-v2-worker"} == 1) or vector(0)'
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryV2WorkerDown"
+      - alert: FactoryV2ArtifactsDown
+        expr: absent(up{job="factory-artifacts"} == 1)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "factory-artifacts is unreachable for 5 minutes"
+          action: "Check the factory-artifacts Deployment, database connectivity, and S3/Garage health in namespace factory."
+          threshold: "1"
+          graph: 'max(up{job="factory-artifacts"}) or vector(0)'
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryV2ArtifactsDown"
+      - alert: FactoryV2ArtifactsIntsecDown
+        expr: absent(up{job="factory-artifacts-intsec"} == 1)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "factory-artifacts-intsec is unreachable for 5 minutes"
+          action: "Check the factory-artifacts-intsec Deployment and isolated INTSEC storage connectivity in namespace factory."
+          threshold: "1"
+          graph: 'max(up{job="factory-artifacts-intsec"}) or vector(0)'
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryV2ArtifactsIntsecDown"
+      - alert: FactoryV2TemporalDown
+        expr: absent(up{job="temporal-server"} == 1)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Factory v2 Temporal server is unreachable for 5 minutes"
+          action: "Check the temporal-server Deployment in namespace factory and temporal-db CNPG health."
+          threshold: "1"
+          graph: 'max(up{job="temporal-server"}) or vector(0)'
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryV2TemporalDown"

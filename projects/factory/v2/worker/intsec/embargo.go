@@ -40,7 +40,7 @@ var (
 	intsecKeyRE     = regexp.MustCompile(`\bINTSEC-[0-9]+\b`)
 	ghsaCVEPattern  = regexp.MustCompile(`(?i)\b(GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}|CVE-[0-9]{4}-[0-9]{4,}|CWE-[0-9]+)\b`)
 	secretTokenRE   = regexp.MustCompile(`(ghp_[A-Za-z0-9]{20,}|ghs_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]+PRIVATE KEY-----)`)
-	syncRouteRE     = regexp.MustCompile(`^(/api)?/projects/[A-Z][A-Z0-9]{0,15}/semgrep-findings$`)
+	syncRouteRE     = regexp.MustCompile(`^(/api)?(/projects/[A-Z][A-Z0-9]{0,15}/(semgrep-findings|factory-semgrep)|/issues/[0-9]+/factory-semgrep)$`)
 
 	allowedTitlePathRoots = []string{"projects/", "bazel/", "tools/", "docs/"}
 
