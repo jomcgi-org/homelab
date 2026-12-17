@@ -391,7 +391,20 @@ func (a *RunnerActivities) CreateActor(ctx context.Context, in CreateActorInput)
 		},
 	})
 	if err != nil {
-		return CreateActorResult{}, fmt.Errorf("create actor %s/%s: %w", in.Atespace, in.ActorName, err)
+		if status.Code(err) == codes.AlreadyExists {
+			existing, getErr := a.ATEClient.GetActor(outCtx, &ateapi.GetActorRequest{
+				Actor: &ateapi.ObjectRef{
+					Atespace: in.Atespace,
+					Name:     in.ActorName,
+				},
+			})
+			if getErr != nil {
+				return CreateActorResult{}, fmt.Errorf("create actor %s/%s already exists and get failed: %w", in.Atespace, in.ActorName, getErr)
+			}
+			actor = existing
+		} else {
+			return CreateActorResult{}, fmt.Errorf("create actor %s/%s: %w", in.Atespace, in.ActorName, err)
+		}
 	}
 	uid := actor.GetMetadata().GetUid()
 	if strings.TrimSpace(uid) == "" {

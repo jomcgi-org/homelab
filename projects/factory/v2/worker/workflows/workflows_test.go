@@ -700,17 +700,76 @@ func TestPRReviewWorkflowUsesPreparedRuntimeDefaultsAndSafeFallbacks(t *testing.
 			t.Fatalf("PRReviewWorkflow(safe defaults): %v", err)
 		}
 		if gotReserve.Atespace != "factory-r-homelab-review" ||
-			gotReserve.ActorTemplate != "reviewer-v2-r5" ||
+			gotReserve.ActorTemplate != "reviewer-v2-claude-r6" ||
 			gotReserve.Pool != "reviewer-v2" ||
 			gotReserve.Assignment == nil ||
-			gotReserve.Assignment.CLI != "codex" {
+			gotReserve.Assignment.CLI != "codex" ||
+			gotReserve.Assignment.MaxLifetimeSeconds != 900 {
 			t.Fatalf("unexpected safe defaults on ReserveGrantInput: %+v", gotReserve)
 		}
-		if gotCreate.Atespace != "factory-r-homelab-review" || gotCreate.ActorTemplate != "reviewer-v2-r5" {
+		if gotCreate.Atespace != "factory-r-homelab-review" || gotCreate.ActorTemplate != "reviewer-v2-claude-r6" {
 			t.Fatalf("unexpected safe defaults on CreateActorInput: %+v", gotCreate)
 		}
 		env.AssertExpectations(t)
 	})
+}
+
+func TestPRReviewWorkflowIgnoresStaleHeadCheckRunSignal(t *testing.T) {
+	env, _, reviewActs := newGuardedPRReviewEnv(t)
+
+	// Round 1 reviews head-new; a stale check_run carrying head-old arrives
+	// shortly after and MUST NOT overwrite state.HeadSHA or trigger a review
+	// of head-old.
+	env.OnActivity(reviewActs.PrepareReview, mock.Anything, mock.MatchedBy(func(in review.PrepareReviewInput) bool {
+		return in.ExpectedHeadSHA == "head-new"
+	})).Return(
+		review.PrepareReviewResult{
+			Action:               review.ActionAuthorApproved,
+			Owner:                "jomcgi-org",
+			Repo:                 "homelab",
+			PRNumber:             9020,
+			HeadSHA:              "head-new",
+			AuthorApproved:       true,
+			AuthorApprovedReason: "author approves",
+		}, nil,
+	).Once()
+	env.OnActivity(reviewActs.VerifyAndPublishReview, mock.Anything, mock.MatchedBy(func(in review.VerifyAndPublishInput) bool {
+		return in.ExpectedHeadSHA == "head-new"
+	})).Return(
+		review.VerifyAndPublishResult{
+			HeadSHA:    "head-new",
+			Verdict:    review.VerdictAuthorApproved,
+			Conclusion: review.ConclusionSuccess,
+		}, nil,
+	).Once()
+
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(workflows.SignalPRHeadUpdated, workflows.PRHeadSignal{
+			HeadSHA:    "head-old",
+			DeliveryID: "del-stale-1",
+			EventKind:  "check_run",
+			Action:     "completed",
+		})
+	}, 2*time.Second)
+
+	env.ExecuteWorkflow(workflows.PRReviewWorkflow, workflows.PRReviewInput{
+		Owner:              "jomcgi-org",
+		Repo:               "homelab",
+		PRNumber:           9020,
+		HeadSHA:            "head-new",
+		IdleTimeoutSeconds: 5,
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatalf("PRReviewWorkflow(stale check_run): %v", err)
+	}
+	var out workflows.PRReviewResult
+	if err := env.GetWorkflowResult(&out); err != nil {
+		t.Fatalf("GetWorkflowResult: %v", err)
+	}
+	if out.HeadSHA != "head-new" || out.ReviewRounds != 1 {
+		t.Fatalf("stale check_run mutated workflow state: %+v", out)
+	}
+	env.AssertExpectations(t)
 }
 
 func TestPRReviewWorkflowStageReviewInputsSupersededRevokesGrantAndRetries(t *testing.T) {

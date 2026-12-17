@@ -150,18 +150,29 @@ func (c *HTTPGitHubClient) client() *http.Client {
 	return &http.Client{Timeout: 30 * time.Second}
 }
 
+const maxGitHubPages = 50
+
 func (c *HTTPGitHubClient) do(ctx context.Context, owner, repo, method, relPath string, reqBody any, respOut any) error {
+	_, err := c.doWithHeaders(ctx, owner, repo, method, relPath, reqBody, respOut)
+	return err
+}
+
+func (c *HTTPGitHubClient) doWithHeaders(ctx context.Context, owner, repo, method, target string, reqBody any, respOut any) (http.Header, error) {
 	var bodyReader io.Reader
 	if reqBody != nil {
 		b, err := json.Marshal(reqBody)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		bodyReader = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL()+relPath, bodyReader)
+	fullURL := target
+	if !strings.HasPrefix(target, "http://") && !strings.HasPrefix(target, "https://") {
+		fullURL = c.baseURL() + target
+	}
+	req, err := http.NewRequestWithContext(ctx, method, fullURL, bodyReader)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
@@ -171,29 +182,59 @@ func (c *HTTPGitHubClient) do(ctx context.Context, owner, repo, method, relPath 
 	if c.Tokens != nil {
 		tok, err := c.Tokens.Token(ctx, owner+"/"+repo)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 	resp, err := c.client().Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBodyBytes))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("github %s %s: HTTP %d: %s", method, relPath, resp.StatusCode, strings.TrimSpace(string(raw)))
+		return nil, fmt.Errorf("github %s %s: HTTP %d: %s", method, target, resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	if respOut != nil && len(bytes.TrimSpace(raw)) > 0 {
 		if err := json.Unmarshal(raw, respOut); err != nil {
-			return fmt.Errorf("decode github response %s: %w", relPath, err)
+			return nil, fmt.Errorf("decode github response %s: %w", target, err)
 		}
 	}
-	return nil
+	return resp.Header, nil
+}
+
+// parseNextLink extracts the rel="next" URL from an HTTP Link header, rejecting
+// cross-origin redirects so pagination never leaks bearer tokens off-host.
+func parseNextLink(linkHeader, baseURL string) string {
+	if strings.TrimSpace(linkHeader) == "" {
+		return ""
+	}
+	baseParsed, _ := url.Parse(baseURL)
+	for _, part := range strings.Split(linkHeader, ",") {
+		part = strings.TrimSpace(part)
+		if !strings.Contains(part, `rel="next"`) {
+			continue
+		}
+		start := strings.IndexByte(part, '<')
+		end := strings.IndexByte(part, '>')
+		if start < 0 || end <= start+1 {
+			continue
+		}
+		nextRaw := strings.TrimSpace(part[start+1 : end])
+		nextParsed, err := url.Parse(nextRaw)
+		if err != nil {
+			continue
+		}
+		if baseParsed != nil && nextParsed.IsAbs() && !strings.EqualFold(nextParsed.Host, baseParsed.Host) {
+			continue
+		}
+		return nextRaw
+	}
+	return ""
 }
 
 // GetPullRequest rereads authoritative PR state directly from GitHub.
@@ -257,9 +298,9 @@ func (c *HTTPGitHubClient) GetPullRequest(ctx context.Context, owner, repo strin
 	}, nil
 }
 
-// ListPullRequestFiles lists changed files for a PR.
+// ListPullRequestFiles lists all changed files for a PR across pages.
 func (c *HTTPGitHubClient) ListPullRequestFiles(ctx context.Context, owner, repo string, prNumber int) ([]PullRequestFile, error) {
-	var wire []struct {
+	type fileWire struct {
 		Filename         string `json:"filename"`
 		PreviousFilename string `json:"previous_filename"`
 		Status           string `json:"status"`
@@ -268,28 +309,33 @@ func (c *HTTPGitHubClient) ListPullRequestFiles(ctx context.Context, owner, repo
 		SHA              string `json:"sha"`
 		Patch            string `json:"patch"`
 	}
-	p := fmt.Sprintf("/repos/%s/%s/pulls/%d/files?per_page=100", url.PathEscape(owner), url.PathEscape(repo), prNumber)
-	if err := c.do(ctx, owner, repo, http.MethodGet, p, nil, &wire); err != nil {
-		return nil, err
-	}
-	out := make([]PullRequestFile, 0, len(wire))
-	for _, f := range wire {
-		out = append(out, PullRequestFile{
-			Path:         f.Filename,
-			PreviousPath: f.PreviousFilename,
-			Status:       f.Status,
-			Additions:    f.Additions,
-			Deletions:    f.Deletions,
-			SHA:          f.SHA,
-			Patch:        f.Patch,
-		})
+	next := fmt.Sprintf("/repos/%s/%s/pulls/%d/files?per_page=100", url.PathEscape(owner), url.PathEscape(repo), prNumber)
+	var out []PullRequestFile
+	for page := 0; page < maxGitHubPages && next != ""; page++ {
+		var wire []fileWire
+		hdr, err := c.doWithHeaders(ctx, owner, repo, http.MethodGet, next, nil, &wire)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range wire {
+			out = append(out, PullRequestFile{
+				Path:         f.Filename,
+				PreviousPath: f.PreviousFilename,
+				Status:       f.Status,
+				Additions:    f.Additions,
+				Deletions:    f.Deletions,
+				SHA:          f.SHA,
+				Patch:        f.Patch,
+			})
+		}
+		next = parseNextLink(hdr.Get("Link"), c.baseURL())
 	}
 	return out, nil
 }
 
-// ListPullRequestComments lists PR issue comments.
+// ListPullRequestComments lists all PR issue comments across pages.
 func (c *HTTPGitHubClient) ListPullRequestComments(ctx context.Context, owner, repo string, prNumber int) ([]Comment, error) {
-	var wire []struct {
+	type commentWire struct {
 		ID   int64 `json:"id"`
 		User struct {
 			Login string `json:"login"`
@@ -300,30 +346,35 @@ func (c *HTTPGitHubClient) ListPullRequestComments(ctx context.Context, owner, r
 		Body      string `json:"body"`
 		UpdatedAt string `json:"updated_at"`
 	}
-	p := fmt.Sprintf("/repos/%s/%s/issues/%d/comments?per_page=100", url.PathEscape(owner), url.PathEscape(repo), prNumber)
-	if err := c.do(ctx, owner, repo, http.MethodGet, p, nil, &wire); err != nil {
-		return nil, err
-	}
-	out := make([]Comment, 0, len(wire))
-	for _, item := range wire {
-		var appID int64
-		if item.PerformedViaGitHubApp != nil {
-			appID = item.PerformedViaGitHubApp.ID
+	next := fmt.Sprintf("/repos/%s/%s/issues/%d/comments?per_page=100", url.PathEscape(owner), url.PathEscape(repo), prNumber)
+	var out []Comment
+	for page := 0; page < maxGitHubPages && next != ""; page++ {
+		var wire []commentWire
+		hdr, err := c.doWithHeaders(ctx, owner, repo, http.MethodGet, next, nil, &wire)
+		if err != nil {
+			return nil, err
 		}
-		out = append(out, Comment{
-			ID:          item.ID,
-			Author:      item.User.Login,
-			AuthorAppID: appID,
-			Body:        item.Body,
-			UpdatedAt:   item.UpdatedAt,
-		})
+		for _, item := range wire {
+			var appID int64
+			if item.PerformedViaGitHubApp != nil {
+				appID = item.PerformedViaGitHubApp.ID
+			}
+			out = append(out, Comment{
+				ID:          item.ID,
+				Author:      item.User.Login,
+				AuthorAppID: appID,
+				Body:        item.Body,
+				UpdatedAt:   item.UpdatedAt,
+			})
+		}
+		next = parseNextLink(hdr.Get("Link"), c.baseURL())
 	}
 	return out, nil
 }
 
-// ListPullRequestReviews lists PR reviews.
+// ListPullRequestReviews lists all PR reviews across pages.
 func (c *HTTPGitHubClient) ListPullRequestReviews(ctx context.Context, owner, repo string, prNumber int) ([]PullRequestReview, error) {
-	var wire []struct {
+	type reviewWire struct {
 		ID          int64  `json:"id"`
 		NodeID      string `json:"node_id"`
 		State       string `json:"state"`
@@ -334,29 +385,34 @@ func (c *HTTPGitHubClient) ListPullRequestReviews(ctx context.Context, owner, re
 			Login string `json:"login"`
 		} `json:"user"`
 	}
-	p := fmt.Sprintf("/repos/%s/%s/pulls/%d/reviews?per_page=100", url.PathEscape(owner), url.PathEscape(repo), prNumber)
-	if err := c.do(ctx, owner, repo, http.MethodGet, p, nil, &wire); err != nil {
-		return nil, err
-	}
-	out := make([]PullRequestReview, 0, len(wire))
-	for _, item := range wire {
-		ts, _ := time.Parse(time.RFC3339, item.SubmittedAt)
-		out = append(out, PullRequestReview{
-			ID:          item.ID,
-			NodeID:      item.NodeID,
-			Author:      item.User.Login,
-			State:       item.State,
-			CommitSHA:   item.CommitID,
-			Body:        item.Body,
-			SubmittedAt: ts,
-		})
+	next := fmt.Sprintf("/repos/%s/%s/pulls/%d/reviews?per_page=100", url.PathEscape(owner), url.PathEscape(repo), prNumber)
+	var out []PullRequestReview
+	for page := 0; page < maxGitHubPages && next != ""; page++ {
+		var wire []reviewWire
+		hdr, err := c.doWithHeaders(ctx, owner, repo, http.MethodGet, next, nil, &wire)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range wire {
+			ts, _ := time.Parse(time.RFC3339, item.SubmittedAt)
+			out = append(out, PullRequestReview{
+				ID:          item.ID,
+				NodeID:      item.NodeID,
+				Author:      item.User.Login,
+				State:       item.State,
+				CommitSHA:   item.CommitID,
+				Body:        item.Body,
+				SubmittedAt: ts,
+			})
+		}
+		next = parseNextLink(hdr.Get("Link"), c.baseURL())
 	}
 	return out, nil
 }
 
-// ListPullRequestCommits lists PR commits.
+// ListPullRequestCommits lists all PR commits across pages.
 func (c *HTTPGitHubClient) ListPullRequestCommits(ctx context.Context, owner, repo string, prNumber int, _ string) ([]Commit, error) {
-	var wire []struct {
+	type commitWire struct {
 		SHA    string `json:"sha"`
 		Author struct {
 			Login string `json:"login"`
@@ -368,25 +424,30 @@ func (c *HTTPGitHubClient) ListPullRequestCommits(ctx context.Context, owner, re
 			} `json:"author"`
 		} `json:"commit"`
 	}
-	p := fmt.Sprintf("/repos/%s/%s/pulls/%d/commits?per_page=100", url.PathEscape(owner), url.PathEscape(repo), prNumber)
-	if err := c.do(ctx, owner, repo, http.MethodGet, p, nil, &wire); err != nil {
-		return nil, err
-	}
-	out := make([]Commit, 0, len(wire))
-	for _, item := range wire {
-		out = append(out, Commit{
-			SHA:         item.SHA,
-			AuthorEmail: item.Commit.Author.Email,
-			AuthorLogin: item.Author.Login,
-			Message:     item.Commit.Message,
-		})
+	next := fmt.Sprintf("/repos/%s/%s/pulls/%d/commits?per_page=100", url.PathEscape(owner), url.PathEscape(repo), prNumber)
+	var out []Commit
+	for page := 0; page < maxGitHubPages && next != ""; page++ {
+		var wire []commitWire
+		hdr, err := c.doWithHeaders(ctx, owner, repo, http.MethodGet, next, nil, &wire)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range wire {
+			out = append(out, Commit{
+				SHA:         item.SHA,
+				AuthorEmail: item.Commit.Author.Email,
+				AuthorLogin: item.Author.Login,
+				Message:     item.Commit.Message,
+			})
+		}
+		next = parseNextLink(hdr.Get("Link"), c.baseURL())
 	}
 	return out, nil
 }
 
-// ListCheckRuns lists check runs for exact headSHA.
+// ListCheckRuns lists all check runs for exact headSHA across pages.
 func (c *HTTPGitHubClient) ListCheckRuns(ctx context.Context, owner, repo, headSHA string) ([]CheckRun, error) {
-	var wire struct {
+	type checkRunsPage struct {
 		CheckRuns []struct {
 			ID         int64  `json:"id"`
 			Name       string `json:"name"`
@@ -404,24 +465,29 @@ func (c *HTTPGitHubClient) ListCheckRuns(ctx context.Context, owner, repo, headS
 			} `json:"output"`
 		} `json:"check_runs"`
 	}
-	p := fmt.Sprintf("/repos/%s/%s/commits/%s/check-runs?per_page=100", url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(headSHA))
-	if err := c.do(ctx, owner, repo, http.MethodGet, p, nil, &wire); err != nil {
-		return nil, err
-	}
-	out := make([]CheckRun, 0, len(wire.CheckRuns))
-	for _, item := range wire.CheckRuns {
-		out = append(out, CheckRun{
-			ID:         item.ID,
-			Name:       item.Name,
-			AppID:      item.App.ID,
-			HeadSHA:    item.HeadSHA,
-			Status:     item.Status,
-			Conclusion: item.Conclusion,
-			Title:      item.Output.Title,
-			Summary:    item.Output.Summary,
-			Text:       item.Output.Text,
-			URL:        item.HTMLURL,
-		})
+	next := fmt.Sprintf("/repos/%s/%s/commits/%s/check-runs?per_page=100", url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(headSHA))
+	var out []CheckRun
+	for page := 0; page < maxGitHubPages && next != ""; page++ {
+		var wire checkRunsPage
+		hdr, err := c.doWithHeaders(ctx, owner, repo, http.MethodGet, next, nil, &wire)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range wire.CheckRuns {
+			out = append(out, CheckRun{
+				ID:         item.ID,
+				Name:       item.Name,
+				AppID:      item.App.ID,
+				HeadSHA:    item.HeadSHA,
+				Status:     item.Status,
+				Conclusion: item.Conclusion,
+				Title:      item.Output.Title,
+				Summary:    item.Output.Summary,
+				Text:       item.Output.Text,
+				URL:        item.HTMLURL,
+			})
+		}
+		next = parseNextLink(hdr.Get("Link"), c.baseURL())
 	}
 	return out, nil
 }
@@ -510,9 +576,9 @@ func (c *HTTPGitHubClient) GetFileContent(ctx context.Context, owner, repo, file
 	return []byte(wire.Content), nil
 }
 
-// ListHeadRefActivity fetches branch activity for authorApproved push-chain verification.
+// ListHeadRefActivity fetches all branch activity pages for authorApproved push-chain verification.
 func (c *HTTPGitHubClient) ListHeadRefActivity(ctx context.Context, owner, repo, headRef string) ([]RefActivity, error) {
-	var wire []struct {
+	type activityWire struct {
 		Ref          string `json:"ref"`
 		ActivityType string `json:"activity_type"`
 		Before       string `json:"before"`
@@ -521,41 +587,51 @@ func (c *HTTPGitHubClient) ListHeadRefActivity(ctx context.Context, owner, repo,
 			Login string `json:"login"`
 		} `json:"actor"`
 	}
-	p := fmt.Sprintf("/repos/%s/%s/activity?ref=%s&per_page=100", url.PathEscape(owner), url.PathEscape(repo), url.QueryEscape(headRef))
-	if err := c.do(ctx, owner, repo, http.MethodGet, p, nil, &wire); err != nil {
-		return nil, err
-	}
-	out := make([]RefActivity, 0, len(wire))
-	for _, item := range wire {
-		out = append(out, RefActivity{
-			Ref:        item.Ref,
-			Type:       item.ActivityType,
-			Before:     item.Before,
-			After:      item.After,
-			ActorLogin: item.Actor.Login,
-		})
+	next := fmt.Sprintf("/repos/%s/%s/activity?ref=%s&per_page=100", url.PathEscape(owner), url.PathEscape(repo), url.QueryEscape(headRef))
+	var out []RefActivity
+	for page := 0; page < maxGitHubPages && next != ""; page++ {
+		var wire []activityWire
+		hdr, err := c.doWithHeaders(ctx, owner, repo, http.MethodGet, next, nil, &wire)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range wire {
+			out = append(out, RefActivity{
+				Ref:        item.Ref,
+				Type:       item.ActivityType,
+				Before:     item.Before,
+				After:      item.After,
+				ActorLogin: item.Actor.Login,
+			})
+		}
+		next = parseNextLink(hdr.Get("Link"), c.baseURL())
 	}
 	return out, nil
 }
 
-// ListOpenPRsForHead returns open non-draft PR numbers currently pointing at headSHA.
+// ListOpenPRsForHead returns open non-draft PR numbers currently pointing at headSHA across all pages.
 func (c *HTTPGitHubClient) ListOpenPRsForHead(ctx context.Context, owner, repo, headSHA string) ([]int, error) {
-	var wire []struct {
+	type pullWire struct {
 		Number int  `json:"number"`
 		Draft  bool `json:"draft"`
 		Head   struct {
 			SHA string `json:"sha"`
 		} `json:"head"`
 	}
-	p := fmt.Sprintf("/repos/%s/%s/pulls?state=open&per_page=100", url.PathEscape(owner), url.PathEscape(repo))
-	if err := c.do(ctx, owner, repo, http.MethodGet, p, nil, &wire); err != nil {
-		return nil, err
-	}
+	next := fmt.Sprintf("/repos/%s/%s/pulls?state=open&per_page=100", url.PathEscape(owner), url.PathEscape(repo))
 	var out []int
-	for _, pr := range wire {
-		if !pr.Draft && pr.Head.SHA == headSHA {
-			out = append(out, pr.Number)
+	for page := 0; page < maxGitHubPages && next != ""; page++ {
+		var wire []pullWire
+		hdr, err := c.doWithHeaders(ctx, owner, repo, http.MethodGet, next, nil, &wire)
+		if err != nil {
+			return nil, err
 		}
+		for _, pr := range wire {
+			if !pr.Draft && pr.Head.SHA == headSHA {
+				out = append(out, pr.Number)
+			}
+		}
+		next = parseNextLink(hdr.Get("Link"), c.baseURL())
 	}
 	return out, nil
 }

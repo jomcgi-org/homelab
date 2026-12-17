@@ -252,6 +252,26 @@ func splitRepoFullName(fullName string) (owner, repo string, ok bool) {
 	return owner, repo, true
 }
 
+const (
+	// factoryReviewAppID is the GitHub App ID for jomcgi-factory-review[bot]
+	// (projects/factory/chart/gate/gate_config.json). Echoed webhooks from our
+	// own review publications must not re-wake PRReviewWorkflow.
+	factoryReviewAppID     int64 = 5758326
+	factoryReviewCheckName       = "factory review"
+	factoryReviewBotLogin        = "jomcgi-factory-review[bot]"
+)
+
+func isSelfReviewBot(login string) bool {
+	return strings.EqualFold(strings.TrimSpace(login), factoryReviewBotLogin)
+}
+
+func isSelfReviewCheck(name string, appID int64) bool {
+	if appID == factoryReviewAppID {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(name), factoryReviewCheckName)
+}
+
 func buildReviewSignals(kind, deliveryID string, p payload) []reviewSignalTarget {
 	owner, repo, ok := splitRepoFullName(p.Repository.FullName)
 	if !ok {
@@ -285,7 +305,7 @@ func buildReviewSignals(kind, deliveryID string, p payload) []reviewSignalTarget
 			MergeGroupHead: "",
 		})}
 	case "pull_request_review":
-		if p.PR.Number <= 0 {
+		if p.PR.Number <= 0 || isSelfReviewBot(p.Review.User.Login) {
 			return nil
 		}
 		return []reviewSignalTarget{makeTarget(p.PR.Number, PRReviewSignal{
@@ -295,7 +315,7 @@ func buildReviewSignals(kind, deliveryID string, p payload) []reviewSignalTarget
 			Action:     p.Review.State,
 		})}
 	case "issue_comment":
-		if p.Issue.PullRequest == nil || p.Issue.Number <= 0 {
+		if p.Issue.PullRequest == nil || p.Issue.Number <= 0 || isSelfReviewBot(p.Comment.User.Login) {
 			return nil
 		}
 		return []reviewSignalTarget{makeTarget(p.Issue.Number, PRReviewSignal{
@@ -324,8 +344,14 @@ func buildReviewSignals(kind, deliveryID string, p payload) []reviewSignalTarget
 			MergeGroupHead: mergeGroupHead,
 		})}
 	case "check_run":
+		if isSelfReviewCheck(p.Run.Name, p.Run.App.ID) {
+			return nil
+		}
 		return buildCheckTargets(makeTarget, p.Run.PullRequests, p.Run.Head, deliveryID, "check_run", p.Run.Status)
 	case "check_suite":
+		if p.Suite.App.ID == factoryReviewAppID {
+			return nil
+		}
 		return buildCheckTargets(makeTarget, p.Suite.PullRequests, p.Suite.Head, deliveryID, "check_suite", p.Suite.Status)
 	case "status":
 		return buildCheckTargets(makeTarget, p.PullRequests, p.SHA, deliveryID, "status", p.State)

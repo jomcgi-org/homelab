@@ -215,6 +215,8 @@ type VerifyAndPublishInput struct {
 	FirstReviewedHeadSHA string   `json:"first_reviewed_head_sha,omitempty"`
 	MergeGroupHead       string   `json:"merge_group_head,omitempty"`
 	TargetFiles          []string `json:"target_files,omitempty"`
+	PriorBlockingIDs     []string `json:"prior_blocking_ids,omitempty"`
+	ClearedFindingIDs    []string `json:"cleared_finding_ids,omitempty"`
 }
 
 // VerifyAndPublishResult is the compact (< 4 KiB) receipt returned by VerifyAndPublishReview.
@@ -238,6 +240,7 @@ type VerifyAndPublishResult struct {
 	SemgrepVerified               bool           `json:"semgrep_verified,omitempty"`
 	ModelVerifierPassed           bool           `json:"model_verifier_passed,omitempty"`
 	RoundBlockers                 []RoundBlocker `json:"round_blockers,omitempty"`
+	BlockingIDs                   []string       `json:"blocking_ids,omitempty"`
 	CandidateSaved                bool           `json:"candidate_saved,omitempty"`
 }
 

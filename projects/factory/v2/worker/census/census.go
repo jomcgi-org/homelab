@@ -11,11 +11,14 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"google.golang.org/grpc/metadata"
 
 	"github.com/jomcgi/homelab/projects/factory/run/ateapi"
 )
 
 const (
+	// ATEPreviewHeader is required by Substrate's ateapi ControlService.
+	ATEPreviewHeader = "ate-preview-allowed"
 	// DemandSourceActors matches prometheus-adapter's factory_worker_pool_workers_wanted query.
 	DemandSourceActors = "actors"
 
@@ -133,7 +136,8 @@ func NewExporter(client ateapi.ControlClient, targets []Target, opts ...Option) 
 }
 
 // IsActiveDemand reports whether actor should be counted toward live pool demand.
-// Seed actors (FORK_ROLE_SEED) are excluded; RUNNING and RESUMING actors are counted.
+// Seed actors (FORK_ROLE_SEED) are excluded; RUNNING, RESUMING, SUSPENDING, and
+// REVERTING actors still hold a worker slot and are counted.
 func IsActiveDemand(actor *ateapi.Actor) bool {
 	if actor == nil || actor.GetStatus() == nil {
 		return false
@@ -142,7 +146,10 @@ func IsActiveDemand(actor *ateapi.Actor) bool {
 		return false
 	}
 	switch actor.GetStatus().GetState() {
-	case ateapi.ActorState_ACTOR_STATE_RUNNING, ateapi.ActorState_ACTOR_STATE_RESUMING:
+	case ateapi.ActorState_ACTOR_STATE_RUNNING,
+		ateapi.ActorState_ACTOR_STATE_RESUMING,
+		ateapi.ActorState_ACTOR_STATE_SUSPENDING,
+		ateapi.ActorState_ACTOR_STATE_REVERTING:
 		return true
 	default:
 		return false
@@ -183,10 +190,11 @@ func (e *Exporter) PollOnce(ctx context.Context) error {
 }
 
 func (e *Exporter) countAtespace(ctx context.Context, atespace string) (int, error) {
+	outCtx := metadata.AppendToOutgoingContext(ctx, ATEPreviewHeader, "true")
 	active := 0
 	var pageToken string
 	for page := 0; page < maxPages; page++ {
-		resp, err := e.client.ListActors(ctx, &ateapi.ListActorsRequest{
+		resp, err := e.client.ListActors(outCtx, &ateapi.ListActorsRequest{
 			Atespace: atespace,
 			Options: &ateapi.ListOptions{
 				PageSize:  listPageSize,

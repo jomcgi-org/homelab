@@ -15,7 +15,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"os"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -26,9 +29,36 @@ import (
 
 const (
 	defaultPromptRevision = "v2-1"
-	maxCompactTargetFiles = 64
 	reviewCommentMarker   = "<!-- factory-review-v2 -->"
 )
+
+type reviewModelSpec struct {
+	name   string
+	dir    string
+	module string
+}
+
+var (
+	reviewModelConfigRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+\.cfg$`)
+	reviewModelTraceRE  = regexp.MustCompile(`^[A-Za-z0-9_.-]+\.(json|ndjson|jsonl)$`)
+	reviewModelCatalog  = []reviewModelSpec{
+		{name: "work_item_writer", dir: "projects/factory/connector/specs/"},
+		{name: "reaper_lease", dir: "projects/factory/connector/internal/reaper/specs/", module: "GoSqlAdvisoryLock.tla"},
+		{name: "pool_sweep", dir: "projects/home-cluster/platform/substrate/egress-scan/gate/specs/", module: "SubstratePool.tla"},
+	}
+)
+
+func lookupReviewModel(config string) (reviewModelSpec, bool) {
+	if !reviewModelConfigRE.MatchString(config) {
+		return reviewModelSpec{}, false
+	}
+	for _, m := range reviewModelCatalog {
+		if config == m.name+".cfg" || strings.HasPrefix(config, m.name+"_") {
+			return m, true
+		}
+	}
+	return reviewModelSpec{}, false
+}
 
 // ReviewApplyActivities implements the privileged review-apply Temporal
 // activities (PrepareReview, StageReviewInputs, and VerifyAndPublishReview).
@@ -176,7 +206,10 @@ func (a *ReviewApplyActivities) PrepareReview(ctx context.Context, in PrepareRev
 	}
 
 	// Read authoritative base-branch rules & merge-base invariant files (FACT-9).
-	rulesMap, _ := a.readBaseRules(ctx, in.Owner, in.Repo, pr.BaseRef)
+	rulesMap, _, err := a.readBaseRules(ctx, in.Owner, in.Repo, pr.BaseRef)
+	if err != nil {
+		return PrepareReviewResult{}, fmt.Errorf("read base rules: %w", err)
+	}
 	res.RulesDigest = ComputeDigest(rulesMap)
 
 	invBaseMap, weakened := a.evaluateInvariants(ctx, in.Owner, in.Repo, mergeBase, pr.HeadSHA, files)
@@ -377,7 +410,10 @@ func (a *ReviewApplyActivities) StageReviewInputs(ctx context.Context, in StageR
 		mergeBase = pr.BaseSHA
 	}
 
-	rulesMap, rulesExcerpts := a.readBaseRules(ctx, in.Owner, in.Repo, pr.BaseRef)
+	rulesMap, rulesExcerpts, err := a.readBaseRules(ctx, in.Owner, in.Repo, pr.BaseRef)
+	if err != nil {
+		return StageReviewInputsResult{}, fmt.Errorf("read base rules: %w", err)
+	}
 	rulesDigest := ComputeDigest(rulesMap)
 	trusted := filterTrustedComments(a.Policy, comments)
 
@@ -640,6 +676,7 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	modelVerifierReason := ""
 	var modelViolations []ModelVerifyReceipt
 	if a.ModelVerifier != nil && len(modelRuns) > 0 {
+		blobCache := map[string][]byte{}
 		for _, mr := range modelRuns {
 			if mr.Head != "" && mr.Head != pr.HeadSHA {
 				modelVerifierPassed = false
@@ -647,11 +684,19 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 				modelVerifierReason = "model run head does not match reviewed head_sha"
 				break
 			}
+			blobs, bErr := a.fetchModelBlobs(ctx, in.Owner, in.Repo, pr.HeadSHA, mr, blobCache)
+			if bErr != nil {
+				modelVerifierPassed = false
+				modelVerifierFailed = true
+				modelVerifierReason = bErr.Error()
+				break
+			}
 			receipt, vErr := a.ModelVerifier.Verify(ctx, ModelVerifyRequest{
 				Head:   pr.HeadSHA,
 				Mode:   mr.Mode,
 				Config: mr.Config,
 				Input:  mr.Input,
+				Blobs:  blobs,
 			})
 			if vErr != nil {
 				modelVerifierPassed = false
@@ -721,8 +766,22 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		} else if firstCmp, err := a.GitHubReader.CompareCommits(ctx, in.Owner, in.Repo, firstHead, pr.HeadSHA); err == nil {
 			sinceFirst = NewDiffScope(firstCmp)
 		}
+		priorIDs := make(map[string]bool, len(in.PriorBlockingIDs))
+		for _, id := range in.PriorBlockingIDs {
+			if id != "" {
+				priorIDs[id] = true
+			}
+		}
+		clearedIDs := make(map[string]bool, len(in.ClearedFindingIDs))
+		for _, id := range in.ClearedFindingIDs {
+			if id != "" {
+				clearedIDs[id] = true
+			}
+		}
 		facts := RoundFacts{
 			History:         true,
+			PriorIDs:        priorIDs,
+			ClearedIDs:      clearedIDs,
 			ClearedComplete: true,
 			Rebase:          sincePrior != nil && sincePrior.Rebased,
 			SincePrior:      sincePrior,
@@ -772,12 +831,22 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 		}
 	}
 
+	blockingIDs := make([]string, 0, len(verdict.BlockingFindings))
+	for _, f := range verdict.BlockingFindings {
+		if id := strings.TrimSpace(f.ID); id != "" {
+			blockingIDs = append(blockingIDs, id)
+		}
+	}
+	sort.Strings(blockingIDs)
+	blockingIDs = slices.Compact(blockingIDs)
+
 	out := VerifyAndPublishResult{
 		HeadSHA:             pr.HeadSHA,
 		Verdict:             verdict.Verdict,
 		Conclusion:          verdict.Conclusion,
 		ShadowMode:          shadowMode,
 		BlockingCount:       len(verdict.BlockingFindings),
+		BlockingIDs:         blockingIDs,
 		HumanGatePending:    verdict.HumanGatePending,
 		RequiredChecksGreen: reqGreen,
 		SemgrepVerified:     semgrepSt.Verified,
@@ -945,18 +1014,63 @@ func (a *ReviewApplyActivities) VerifyAndPublishReview(ctx context.Context, in V
 	return out, nil
 }
 
-func (a *ReviewApplyActivities) readBaseRules(ctx context.Context, owner, repo, baseRef string) (map[string][]byte, []RuleExcerpt) {
+func isNotFoundErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, http.ErrMissingFile) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "HTTP 404") || strings.Contains(strings.ToLower(msg), "not found")
+}
+
+func (a *ReviewApplyActivities) fetchModelBlobs(ctx context.Context, owner, repo, headSHA string, mr ModelRun, cache map[string][]byte) (map[string][]byte, error) {
+	m, ok := lookupReviewModel(mr.Config)
+	if !ok {
+		return nil, fmt.Errorf("unknown model config %q", mr.Config)
+	}
+	if mr.Input != "" && !reviewModelTraceRE.MatchString(mr.Input) {
+		return nil, fmt.Errorf("invalid model trace input %q", mr.Input)
+	}
+	blobs := make(map[string][]byte, 4)
+	for _, name := range []string{m.name + ".tla", mr.Config, mr.Input, m.module} {
+		if name == "" {
+			continue
+		}
+		repoPath := m.dir + name
+		if name == m.module {
+			repoPath = "bazel/tla/packs/" + name
+		}
+		data, hit := cache[repoPath]
+		if !hit {
+			var err error
+			data, err = a.GitHubReader.GetFileContent(ctx, owner, repo, repoPath, headSHA)
+			if err != nil {
+				return nil, fmt.Errorf("read model input %s at %s: %w", repoPath, headSHA, err)
+			}
+			cache[repoPath] = data
+		}
+		blobs[name] = data
+	}
+	return blobs, nil
+}
+
+func (a *ReviewApplyActivities) readBaseRules(ctx context.Context, owner, repo, baseRef string) (map[string][]byte, []RuleExcerpt, error) {
 	rulesMap := map[string][]byte{}
 	var excerpts []RuleExcerpt
 	for _, p := range a.rulesFilePaths() {
 		data, err := a.GitHubReader.GetFileContent(ctx, owner, repo, p, baseRef)
 		if err != nil {
-			continue
+			if isNotFoundErr(err) {
+				continue
+			}
+			return nil, nil, fmt.Errorf("fetch %s at %s: %w", p, baseRef, err)
 		}
 		rulesMap[p] = data
 		excerpts = append(excerpts, RuleExcerpt{Path: p, Content: string(data)})
 	}
-	return rulesMap, excerpts
+	return rulesMap, excerpts, nil
 }
 
 func (a *ReviewApplyActivities) evaluateInvariants(ctx context.Context, owner, repo, mergeBase, headSHA string, files []PullRequestFile) (map[string][]byte, []string) {
@@ -1045,11 +1159,7 @@ func compactTargetFiles(files []PullRequestFile) []string {
 		}
 	}
 	sort.Strings(out)
-	out = slices.Compact(out)
-	if len(out) > maxCompactTargetFiles {
-		out = out[:maxCompactTargetFiles]
-	}
-	return out
+	return slices.Compact(out)
 }
 
 func matchingGateLabels(gateLabels, prLabels []string) []string {
