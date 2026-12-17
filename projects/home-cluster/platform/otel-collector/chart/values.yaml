@@ -1,6 +1,6 @@
 image:
   repository: otel/opentelemetry-collector-contrib
-  tag: "0.167.0"
+  tag: "0.159.0"
   pullPolicy: IfNotPresent
 
 # The gateway Deployment (traces and OTLP metrics). A cluster that ships
