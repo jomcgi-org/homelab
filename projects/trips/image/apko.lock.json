@@ -7,6 +7,11 @@
   "contents": {
     "keyring": [
       {
+        "name": "alpinelinux.org/keys/alpine-devel%40lists.alpinelinux.org-6165ee59.rsa.pub",
+        "url": "https://alpinelinux.org/keys/alpine-devel%40lists.alpinelinux.org-6165ee59.rsa.pub",
+        "content": "-----BEGIN PUBLIC KEY-----\nMIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAutQkua2CAig4VFSJ7v54\nALyu/J1WB3oni7qwCZD3veURw7HxpNAj9hR+S5N/pNeZgubQvJWyaPuQDm7PTs1+\ntFGiYNfAsiibX6Rv0wci3M+z2XEVAeR9Vzg6v4qoofDyoTbovn2LztaNEjTkB+oK\ntlvpNhg1zhou0jDVYFniEXvzjckxswHVb8cT0OMTKHALyLPrPOJzVtM9C1ew2Nnc\n3848xLiApMu3NBk0JqfcS3Bo5Y2b1FRVBvdt+2gFoKZix1MnZdAEZ8xQzL/a0YS5\nHd0wj5+EEKHfOd3A75uPa/WQmA+o0cBFfrzm69QDcSJSwGpzWrD1ScH3AK8nWvoj\nv7e9gukK/9yl1b4fQQ00vttwJPSgm9EnfPHLAtgXkRloI27H6/PuLoNvSAMQwuCD\nhQRlyGLPBETKkHeodfLoULjhDi1K2gKJTMhtbnUcAA7nEphkMhPWkBpgFdrH+5z4\nLxy+3ek0cqcI7K68EtrffU8jtUj9LFTUC8dERaIBs7NgQ/LfDbDfGh9g6qVj1hZl\nk9aaIPTm/xsi8v3u+0qaq7KzIBc9s59JOoA8TlpOaYdVgSQhHHLBaahOuAigH+VI\nisbC9vmqsThF2QdDtQt37keuqoda2E6sL7PUvIyVXDRfwX7uMDjlzTxHTymvq2Ck\nhtBqojBnThmjJQFgZXocHG8CAwEAAQ==\n-----END PUBLIC KEY-----\n"
+      },
+      {
         "name": "alpinelinux.org/keys/alpine-devel@lists.alpinelinux.org-5261cecb.rsa.pub",
         "url": "https://alpinelinux.org/keys/alpine-devel@lists.alpinelinux.org-5261cecb.rsa.pub",
         "content": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwlzMkl7b5PBdfMzGdCT0\ncGloRr5xGgVmsdq5EtJvFkFAiN8Ac9MCFy/vAFmS8/7ZaGOXoCDWbYVLTLOO2qtX\nyHRl+7fJVh2N6qrDDFPmdgCi8NaE+3rITWXGrrQ1spJ0B6HIzTDNEjRKnD4xyg4j\ng01FMcJTU6E+V2JBY45CKN9dWr1JDM/nei/Pf0byBJlMp/mSSfjodykmz4Oe13xB\nCa1WTwgFykKYthoLGYrmo+LKIGpMoeEbY1kuUe04UiDe47l6Oggwnl+8XD1MeRWY\nsWgj8sF4dTcSfCMavK4zHRFFQbGp/YFJ/Ww6U9lA3Vq0wyEI6MCMQnoSMFwrbgZw\nwwIDAQAB\n-----END PUBLIC KEY-----\n"
@@ -72,41 +77,41 @@
       },
       {
         "name": "busybox",
-        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-1.37.0-r21.apk",
-        "version": "1.37.0-r21",
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-1.37.0-r23.apk",
+        "version": "1.37.0-r23",
         "architecture": "x86_64",
         "signature": {
-          "range": "bytes=0-721",
-          "checksum": "sha1-zoS/EEj41AQYtFNRwoerWYNroaU="
+          "range": "bytes=0-723",
+          "checksum": "sha1-0EO0zNqasXpLquN2gUaBPdSyVbs="
         },
         "control": {
-          "range": "bytes=722-2437",
-          "checksum": "sha1-eZEpN9y4A2CxiWQXtFc551kYJhI="
+          "range": "bytes=724-2438",
+          "checksum": "sha1-HFg/IyN1rc7yLhHhPRObqLgrFEc="
         },
         "data": {
-          "range": "bytes=2438-506119",
-          "checksum": "sha256-I8uOow8ZGFkf7vlT3s6NyVN/CoF2HsgtGaLnZrABiu0="
+          "range": "bytes=2439-506344",
+          "checksum": "sha256-I13lYpUesPQRoqGnhnVN3ZsPFtTpr8hGY4IemohPips="
         },
-        "checksum": "Q1eZEpN9y4A2CxiWQXtFc551kYJhI="
+        "checksum": "Q1HFg/IyN1rc7yLhHhPRObqLgrFEc="
       },
       {
         "name": "busybox-binsh",
-        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-binsh-1.37.0-r21.apk",
-        "version": "1.37.0-r21",
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-binsh-1.37.0-r23.apk",
+        "version": "1.37.0-r23",
         "architecture": "x86_64",
         "signature": {
-          "range": "bytes=0-720",
-          "checksum": "sha1-cYXF0puKk1GhWoXh84LZqEYdw84="
+          "range": "bytes=0-724",
+          "checksum": "sha1-ub9FqMU6In1mA07dhFMMS5AsrBo="
         },
         "control": {
-          "range": "bytes=721-1279",
-          "checksum": "sha1-eePV5ch6RZLFxnImFPsNq1SJn5Y="
+          "range": "bytes=725-1285",
+          "checksum": "sha1-m8zRjSIlHR7F1mTUDHLd/xiNBOM="
         },
         "data": {
-          "range": "bytes=1280-1563",
-          "checksum": "sha256-g6Ci2CxAuF+l9wjsoXl+1FKEM+eXpJo3Zw9dz97ZYec="
+          "range": "bytes=1286-1569",
+          "checksum": "sha256-dX4ZwKPzH7oBdCsfYTLGaA5e2CfbNpja+d6t6dbou2c="
         },
-        "checksum": "Q1eePV5ch6RZLFxnImFPsNq1SJn5Y="
+        "checksum": "Q1m8zRjSIlHR7F1mTUDHLd/xiNBOM="
       },
       {
         "name": "alpine-baselayout",
