@@ -218,6 +218,7 @@ def test_observe_has_no_kagent_rbac_and_enforces_gloves_off_isolation() -> None:
     role = _one(docs, "ClusterRole", "factory-observe")
     api_groups = {g for r in role["rules"] for g in r["apiGroups"]}
     assert "api.kagent.dev" not in api_groups
+    assert "ate.dev" in api_groups
 
     deploy = _one(docs, "Deployment", "factory-observe", "factory-discord")
     env = {

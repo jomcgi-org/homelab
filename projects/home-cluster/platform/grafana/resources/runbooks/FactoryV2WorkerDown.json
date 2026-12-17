@@ -1,0 +1,13 @@
+{
+  "graph": "count(up{job=\"factory-v2-worker\"} == 1) or vector(0)",
+  "check": "count(up{job=\"factory-v2-worker\"} == 1) or vector(0)",
+  "condition": "ge",
+  "limit": 6,
+  "steps": "Check author-runner, author-apply, reviewer-runner, review-apply, intsec-runner, and intsec-apply Deployments in namespace factory: pod status, events, and logs. Confirm all 6 targets are up in Prometheus.",
+  "links": [
+    {
+      "label": "Factory v2 architecture",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/factory/v2-architecture.md"
+    }
+  ]
+}

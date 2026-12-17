@@ -342,14 +342,19 @@ type itsaplanIssueWire struct {
 	ID             int64   `json:"id"`
 	Identifier     string  `json:"identifier"`
 	Title          string  `json:"title"`
+	Description    string  `json:"description"`
 	ColumnID       int64   `json:"columnId"`
 	DelegateUserID *string `json:"delegateUserId"`
 	Archived       bool    `json:"archived"`
 	ArchivedAt     *string `json:"archivedAt"`
 	LabelIDs       []int64 `json:"labelIds"`
 	Labels         []struct {
+		ID   int64  `json:"id"`
 		Name string `json:"name"`
 	} `json:"labels"`
+	Comments []struct {
+		Body string `json:"body"`
+	} `json:"comments"`
 }
 
 func (iss itsaplanIssueWire) isArchived() bool {
@@ -617,17 +622,23 @@ func hasBlockedLabel(labels []string) bool {
 // --- 3. SessionMergeScanner Live Adapters (HOME-1572-1) ---------------------
 
 type memSessionMergeStore struct {
-	mu          sync.Mutex
-	checkpoints map[string]time.Time
-	scanned     map[string]bool
-	records     map[string]*schedules.SessionMergeRecord
+	mu           sync.Mutex
+	github       *liveGitHubREST
+	repo         string
+	checkpoints  map[string]time.Time
+	scanned      map[string]bool
+	factoryOwned map[string]bool
+	records      map[string]*schedules.SessionMergeRecord
 }
 
-func newMemSessionMergeStore() *memSessionMergeStore {
+func newMemSessionMergeStore(gh *liveGitHubREST, repo string) *memSessionMergeStore {
 	return &memSessionMergeStore{
-		checkpoints: make(map[string]time.Time),
-		scanned:     make(map[string]bool),
-		records:     make(map[string]*schedules.SessionMergeRecord),
+		github:       gh,
+		repo:         repo,
+		checkpoints:  make(map[string]time.Time),
+		scanned:      make(map[string]bool),
+		factoryOwned: make(map[string]bool),
+		records:      make(map[string]*schedules.SessionMergeRecord),
 	}
 }
 
@@ -650,8 +661,40 @@ func (s *memSessionMergeStore) IsPRScanned(_ context.Context, binding string, pr
 	return s.scanned[fmt.Sprintf("%s#%d", binding, prNumber)], nil
 }
 
-func (s *memSessionMergeStore) IsFactoryOwnedPR(_ context.Context, _ string, _ int) (bool, error) {
-	return false, nil
+func (s *memSessionMergeStore) IsFactoryOwnedPR(ctx context.Context, binding string, prNumber int) (bool, error) {
+	key := fmt.Sprintf("%s#%d", binding, prNumber)
+	s.mu.Lock()
+	if owned, ok := s.factoryOwned[key]; ok {
+		s.mu.Unlock()
+		return owned, nil
+	}
+	s.mu.Unlock()
+	if s.github == nil || strings.TrimSpace(s.repo) == "" || prNumber <= 0 {
+		return false, nil
+	}
+	parts := strings.SplitN(s.repo, "/", 2)
+	if len(parts) != 2 {
+		return false, nil
+	}
+	var pr struct {
+		User struct {
+			Login string `json:"login"`
+		} `json:"user"`
+		Head struct {
+			Ref string `json:"ref"`
+		} `json:"head"`
+	}
+	p := fmt.Sprintf("/repos/%s/%s/pulls/%d", url.PathEscape(parts[0]), url.PathEscape(parts[1]), prNumber)
+	if err := s.github.doJSON(ctx, s.repo, http.MethodGet, p, &pr); err != nil {
+		return false, nil
+	}
+	login := strings.ToLower(strings.TrimSpace(pr.User.Login))
+	headRef := strings.ToLower(strings.TrimSpace(pr.Head.Ref))
+	owned := login == "jomcgi-factory[bot]" || login == "jomcgi-factory" || strings.HasPrefix(headRef, "factory/")
+	s.mu.Lock()
+	s.factoryOwned[key] = owned
+	s.mu.Unlock()
+	return owned, nil
 }
 
 func (s *memSessionMergeStore) GetRecord(_ context.Context, binding string, prNumber int, issueKey string) (*schedules.SessionMergeRecord, error) {
@@ -1040,12 +1083,22 @@ func (b *liveAgentPassBackend) StageInputs(ctx context.Context, spec schedules.P
 }
 
 func (b *liveAgentPassBackend) ApplyOutcome(ctx context.Context, _ schedules.PassSpec, in schedules.ApplyAgentPassInput) (schedules.ApplyAgentPassResult, error) {
-	if b.Artifacts != nil && strings.TrimSpace(in.TurnID) != "" {
-		_, _ = b.Artifacts.GetBlob(ctx, in.TurnID, "manifest.json")
-	}
 	status := "completed"
 	if in.Outcome != "" && in.Outcome != "succeeded" {
 		status = in.Outcome
+	}
+	if b.Artifacts != nil && strings.TrimSpace(in.TurnID) != "" {
+		if raw, err := b.Artifacts.GetBlob(ctx, in.TurnID, "manifest.json"); err == nil && len(raw) > 0 {
+			var manifest review.TurnManifest
+			if json.Unmarshal(raw, &manifest) == nil {
+				switch {
+				case manifest.TimedOut:
+					status = "timed_out"
+				case manifest.ExitCode != 0:
+					status = "failed"
+				}
+			}
+		}
 	}
 	return schedules.ApplyAgentPassResult{
 		Status:         status,
@@ -1090,10 +1143,18 @@ func (t *liveIntsecTracker) ListOpenSyncIssues(ctx context.Context, project, syn
 		if !matched {
 			continue
 		}
+		comments := make([]string, 0, len(iss.Comments))
+		for _, c := range iss.Comments {
+			if body := strings.TrimSpace(c.Body); body != "" {
+				comments = append(comments, body)
+			}
+		}
 		out = append(out, intsec.PrivateIntsecIssue{
-			ID:         iss.ID,
-			Identifier: iss.Identifier,
-			Labels:     labels,
+			ID:          iss.ID,
+			Identifier:  iss.Identifier,
+			Description: iss.Description,
+			Labels:      labels,
+			Comments:    comments,
 		})
 	}
 	return out, nil
@@ -1108,8 +1169,12 @@ func (t *liveIntsecTracker) GetIssue(ctx context.Context, issueID int64) (*intse
 		Identifier  string `json:"identifier"`
 		Description string `json:"description"`
 		Labels      []struct {
+			ID   int64  `json:"id"`
 			Name string `json:"name"`
 		} `json:"labels"`
+		Comments []struct {
+			Body string `json:"body"`
+		} `json:"comments"`
 	}
 	if err := t.REST.doJSON(ctx, http.MethodGet, "/issues/"+strconv.FormatInt(issueID, 10), nil, &raw); err != nil {
 		return nil, err
@@ -1118,11 +1183,18 @@ func (t *liveIntsecTracker) GetIssue(ctx context.Context, issueID int64) (*intse
 	for _, l := range raw.Labels {
 		labels = append(labels, l.Name)
 	}
+	comments := make([]string, 0, len(raw.Comments))
+	for _, c := range raw.Comments {
+		if body := strings.TrimSpace(c.Body); body != "" {
+			comments = append(comments, body)
+		}
+	}
 	return &intsec.PrivateIntsecIssue{
 		ID:          raw.ID,
 		Identifier:  raw.Identifier,
 		Description: raw.Description,
 		Labels:      labels,
+		Comments:    comments,
 	}, nil
 }
 
@@ -1134,8 +1206,69 @@ func (t *liveIntsecTracker) PostComment(ctx context.Context, issueID int64, idem
 	return err
 }
 
-func (t *liveIntsecTracker) AddLabel(_ context.Context, _ int64, _ string) error {
-	return nil
+func (t *liveIntsecTracker) AddLabel(ctx context.Context, issueID int64, label string) error {
+	label = strings.TrimSpace(label)
+	if t.REST == nil || issueID <= 0 || label == "" {
+		return nil
+	}
+	var iss struct {
+		ID         int64   `json:"id"`
+		Identifier string  `json:"identifier"`
+		LabelIDs   []int64 `json:"labelIds"`
+		Labels     []struct {
+			ID   int64  `json:"id"`
+			Name string `json:"name"`
+		} `json:"labels"`
+	}
+	if err := t.REST.doJSON(ctx, http.MethodGet, "/issues/"+strconv.FormatInt(issueID, 10), nil, &iss); err != nil {
+		return err
+	}
+	projectKey := "INTSEC"
+	if prefix, _, ok := strings.Cut(strings.TrimSpace(iss.Identifier), "-"); ok && prefix != "" {
+		projectKey = prefix
+	}
+	var proj itsaplanProjectWire
+	if err := t.REST.doJSON(ctx, http.MethodGet, "/projects/"+url.PathEscape(projectKey), nil, &proj); err != nil {
+		return err
+	}
+	var targetID int64
+	for _, l := range proj.Labels {
+		if strings.EqualFold(strings.TrimSpace(l.Name), label) {
+			targetID = l.ID
+			break
+		}
+	}
+	if targetID == 0 {
+		var created struct {
+			ID int64 `json:"id"`
+		}
+		if err := t.REST.doJSON(ctx, http.MethodPost, "/projects/"+url.PathEscape(projectKey)+"/labels", map[string]string{"name": label}, &created); err != nil {
+			return fmt.Errorf("create label %q in %s: %w", label, projectKey, err)
+		}
+		targetID = created.ID
+	}
+	if targetID == 0 {
+		return fmt.Errorf("resolve label %q in %s: empty label id", label, projectKey)
+	}
+	seen := map[int64]bool{}
+	merged := make([]int64, 0, len(iss.LabelIDs)+len(iss.Labels)+1)
+	for _, id := range iss.LabelIDs {
+		if id > 0 && !seen[id] {
+			seen[id] = true
+			merged = append(merged, id)
+		}
+	}
+	for _, l := range iss.Labels {
+		if l.ID > 0 && !seen[l.ID] {
+			seen[l.ID] = true
+			merged = append(merged, l.ID)
+		}
+	}
+	if seen[targetID] {
+		return nil
+	}
+	merged = append(merged, targetID)
+	return t.REST.doJSON(ctx, http.MethodPatch, "/issues/"+strconv.FormatInt(issueID, 10), map[string]any{"labelIds": merged}, nil)
 }
 
 type liveHomeFixTracker struct {

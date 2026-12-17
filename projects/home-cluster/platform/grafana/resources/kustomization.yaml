@@ -94,6 +94,10 @@ configMapGenerator:
       - runbooks/FactorySessionDeletesRefused.json
       - runbooks/FactoryStuckTurnDeleteRefused.json
       - runbooks/FactoryUnresolvedPRCreate.json
+      - runbooks/FactoryV2ArtifactsDown.json
+      - runbooks/FactoryV2ArtifactsIntsecDown.json
+      - runbooks/FactoryV2TemporalDown.json
+      - runbooks/FactoryV2WorkerDown.json
       - runbooks/FactoryNoRunnableWork.json
       - runbooks/FactoryWorkerWaitNotHolding.json
       - runbooks/GarageS3ServerErrors.json

@@ -15,6 +15,15 @@ func TestEnforceSemgrepSyncRouteHOME392(t *testing.T) {
 	if err := intsec.EnforceSemgrepSyncRoute("/api/projects/INTSEC/semgrep-findings"); err != nil {
 		t.Fatalf("api dedicated route rejected: %v", err)
 	}
+	if err := intsec.EnforceSemgrepSyncRoute("/projects/INTSEC/factory-semgrep"); err != nil {
+		t.Fatalf("factory-semgrep project route rejected: %v", err)
+	}
+	if err := intsec.EnforceSemgrepSyncRoute("/api/projects/INTSEC/factory-semgrep"); err != nil {
+		t.Fatalf("api factory-semgrep project route rejected: %v", err)
+	}
+	if err := intsec.EnforceSemgrepSyncRoute("/issues/42/factory-semgrep"); err != nil {
+		t.Fatalf("factory-semgrep issue route rejected: %v", err)
+	}
 	for _, bad := range []string{
 		"/projects/INTSEC/issues",
 		"/projects/HOME/issues",

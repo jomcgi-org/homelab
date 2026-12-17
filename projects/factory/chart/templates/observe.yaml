@@ -153,6 +153,9 @@ rules:
   - apiGroups: [kargo.akuity.io]
     resources: [stages, freights, promotions, warehouses]
     verbs: [get, list]
+  - apiGroups: [ate.dev]
+    resources: [workerpools]
+    verbs: [get, list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole

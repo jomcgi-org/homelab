@@ -547,7 +547,7 @@ func buildAuthorApplyPassActivities(cfg roles.Config, temporalClient workflowSta
 			MaxPerTick:          1,
 		},
 		SessionMerges: &schedules.SessionMergeScanner{
-			Store:      newMemSessionMergeStore(),
+			Store:      newMemSessionMergeStore(ghREST, defaultRepoFull),
 			GitHub:     &liveSessionMergeGitHub{GitHub: ghREST},
 			Tracker:    &liveSessionMergeTracker{Tracker: trackerREST, Keyed: keyedTracker},
 			Binding:    "homelab",
