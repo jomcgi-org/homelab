@@ -90,24 +90,29 @@ func TestCatalogCompletenessAndPlannerSchedules(t *testing.T) {
 			t.Errorf("unexpected WorkflowID for %q: %q", name, spec.WorkflowID("2026-12-15T12:00Z"))
 		}
 		arg := schedules.ScheduleWorkflowArg{
-			PassName:       spec.Name,
-			Bucket:         "scheduled",
-			Mode:           string(spec.Mode),
-			Namespace:      spec.Namespace,
-			ApplyTaskQueue: spec.ApplyTaskQueue,
-			Atespace:       spec.Atespace,
-			ActorTemplate:  spec.ActorTemplate,
-			PoolNamespace:  spec.PoolNamespace,
-			Pool:           spec.Pool,
-			CLI:            spec.CLI,
-			Model:          spec.Model,
-			MaxTurnSeconds: spec.MaxTurnSeconds,
-			MaxTurns:       spec.MaxTurns,
+			PassName:        spec.Name,
+			Bucket:          "scheduled",
+			Mode:            string(spec.Mode),
+			Namespace:       spec.Namespace,
+			ApplyTaskQueue:  spec.ApplyTaskQueue,
+			Atespace:        spec.Atespace,
+			ActorTemplate:   spec.ActorTemplate,
+			PoolNamespace:   spec.PoolNamespace,
+			Pool:            spec.Pool,
+			CLI:             spec.CLI,
+			Model:           spec.Model,
+			ReasoningEffort: spec.ReasoningEffort,
+			MaxTurnSeconds:  spec.MaxTurnSeconds,
+			MaxTurns:        spec.MaxTurns,
 		}
 		if spec.Mode != schedules.PassModeControlPlane {
 			if spec.PoolNamespace == "" || spec.Pool == "" || spec.CLI == "" || spec.Model == "" {
 				t.Errorf("agent/intsec pass %q missing HPA/model metadata: poolNS=%q pool=%q cli=%q model=%q",
 					name, spec.PoolNamespace, spec.Pool, spec.CLI, spec.Model)
+			}
+			if spec.CLI == "codex" && spec.ReasoningEffort != "medium" && spec.ReasoningEffort != "high" {
+				t.Errorf("codex scheduled pass %q must set bounded ReasoningEffort (medium/high), got %q",
+					name, spec.ReasoningEffort)
 			}
 		}
 		if err := payloadguard.ValidateValues(nil, arg); err != nil {
@@ -138,5 +143,25 @@ func TestCatalogNamespaceIsolation(t *testing.T) {
 		if p.RunnerTaskQueue != string(roles.RoleIntsecRunner) || p.ApplyTaskQueue != string(roles.RoleIntsecApply) {
 			t.Errorf("factory-intsec pass %q has wrong task queues runner=%q apply=%q", p.Name, p.RunnerTaskQueue, p.ApplyTaskQueue)
 		}
+	}
+}
+
+func TestCatalogCodexPassesHaveBoundedEffort(t *testing.T) {
+	codexCount := 0
+	for _, spec := range schedules.AllPasses() {
+		if spec.Mode == schedules.PassModeControlPlane {
+			continue
+		}
+		if spec.CLI != "codex" {
+			continue
+		}
+		codexCount++
+		if spec.ReasoningEffort != "medium" && spec.ReasoningEffort != "high" {
+			t.Errorf("codex scheduled pass %q must set bounded ReasoningEffort (medium/high), got %q",
+				spec.Name, spec.ReasoningEffort)
+		}
+	}
+	if codexCount == 0 {
+		t.Fatal("expected at least one Codex scheduled pass")
 	}
 }
