@@ -140,11 +140,12 @@ func VerifyBundle(ctx context.Context, req BundleVerifyRequest) (*VerifiedBundle
 		if _, err := runGit(ctx, bareDir, "bundle", "verify", basePath); err != nil {
 			return nil, fmt.Errorf("bundle verify: base bundle verify failed: %w", err)
 		}
-		if _, err := runGit(ctx, bareDir, "fetch", "--no-tags", basePath, "refs/*:refs/factory-base/*"); err != nil {
-			// Fallback: fetch HEAD if base bundle contains only HEAD.
-			if _, headErr := runGit(ctx, bareDir, "fetch", "--no-tags", basePath, "HEAD:refs/factory-base/HEAD"); headErr != nil {
-				return nil, fmt.Errorf("bundle verify: fetch base.bundle: %w", err)
-			}
+		unbundleOut, err := runGit(ctx, bareDir, "bundle", "unbundle", basePath)
+		if err != nil {
+			return nil, fmt.Errorf("bundle verify: unbundle base.bundle: %w", err)
+		}
+		if err := markShallowBoundaryIfMissingParents(ctx, bareDir, unbundleOut, baseSHA); err != nil {
+			return nil, fmt.Errorf("bundle verify: mark shallow base boundary: %w", err)
 		}
 	case strings.TrimSpace(req.BaseRepoDir) != "":
 		if _, err := runGit(ctx, bareDir, "fetch", "--no-tags", req.BaseRepoDir, "refs/heads/*:refs/factory-base/heads/*"); err != nil {
@@ -454,14 +455,14 @@ func BuildBaseBundle(ctx context.Context, baseRepoDir, repository, baseRef, base
 	}
 
 	fetchSpec := fullRef + ":" + fullRef
-	fetchArgs := append(append([]string{}, extraArgs...), "fetch", "--no-tags", "--depth=50", remoteURL, fetchSpec)
+	fetchArgs := append(append([]string{}, extraArgs...), "fetch", "--no-tags", "--depth=1", remoteURL, fetchSpec)
 	if _, err := runGit(ctx, bareDir, fetchArgs...); err != nil {
 		return nil, "", fmt.Errorf("base bundle: fetch %s %s: %w", repository, fullRef, err)
 	}
 	if targetSHA != "" {
 		if _, err := runGit(ctx, bareDir, "cat-file", "-e", targetSHA+"^{commit}"); err != nil {
-			// Fallback to direct SHA fetch if pinned commit is older than depth=50.
-			shaArgs := append(append([]string{}, extraArgs...), "fetch", "--no-tags", "--depth=50", remoteURL, targetSHA)
+			// Fallback to direct SHA fetch if pinned commit differs from branch tip.
+			shaArgs := append(append([]string{}, extraArgs...), "fetch", "--no-tags", "--depth=1", remoteURL, targetSHA)
 			if _, err2 := runGit(ctx, bareDir, shaArgs...); err2 != nil {
 				return nil, "", fmt.Errorf("base bundle: fetch pinned %s: %w", targetSHA, err2)
 			}
@@ -507,4 +508,53 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
 	}
 	return stdout.String(), nil
+}
+
+// markShallowBoundaryIfMissingParents registers shallow graft commits in bareDir
+// when an unbundled base.bundle was built from a --depth=1 fetch (missing parent
+// commits). Full-history bundles have all parents present and leave bareDir
+// non-shallow.
+func markShallowBoundaryIfMissingParents(ctx context.Context, bareDir, unbundleOut, preferredSHA string) error {
+	var headSHA, firstSHA string
+	matchedPreferred := ""
+	for _, line := range strings.Split(unbundleOut, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		sha := strings.ToLower(fields[0])
+		ref := fields[1]
+		if firstSHA == "" {
+			firstSHA = sha
+		}
+		if preferredSHA != "" && sha == preferredSHA {
+			matchedPreferred = sha
+		}
+		if ref == "HEAD" {
+			headSHA = sha
+		}
+	}
+	target := matchedPreferred
+	if target == "" {
+		target = headSHA
+	}
+	if target == "" {
+		target = firstSHA
+	}
+	if target == "" {
+		return errors.New("base bundle advertised no refs")
+	}
+	parentsOut, err := runGit(ctx, bareDir, "rev-parse", target+"^@")
+	if err == nil {
+		for _, p := range strings.Fields(parentsOut) {
+			if _, err := runGit(ctx, bareDir, "cat-file", "-e", p+"^{commit}"); err != nil {
+				if writeErr := os.WriteFile(filepath.Join(bareDir, "shallow"), []byte(target+"\n"), 0o600); writeErr != nil {
+					return writeErr
+				}
+				break
+			}
+		}
+	}
+	_, err = runGit(ctx, bareDir, "update-ref", "refs/factory-base/HEAD", target)
+	return err
 }

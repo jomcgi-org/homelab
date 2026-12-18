@@ -1058,3 +1058,85 @@ func TestStreamAccumulatorParsesCodexArgumentsPaths(t *testing.T) {
 		t.Fatalf("expected /workspace/pkg/x.go in inspectedFiles, got %+v", acc.inspectedFiles)
 	}
 }
+
+func TestInitWorkspaceFromShallowBaseBundle(t *testing.T) {
+	ctx := context.Background()
+	originDir := t.TempDir()
+	if _, err := runGit(ctx, originDir, "init", "--quiet", "-b", "main"); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = runGit(ctx, originDir, "config", "user.name", "tester")
+	_, _ = runGit(ctx, originDir, "config", "user.email", "tester@example.com")
+	if err := os.WriteFile(filepath.Join(originDir, "a.txt"), []byte("v1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, originDir, "add", "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, originDir, "commit", "-qm", "root commit"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(originDir, "a.txt"), []byte("v2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, originDir, "add", "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, originDir, "commit", "-qm", "second commit"); err != nil {
+		t.Fatal(err)
+	}
+	baseSHAOut, err := runGit(ctx, originDir, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseSHA := strings.TrimSpace(baseSHAOut)
+
+	// Build a --depth=1 shallow bare repo and bundle from originDir so parent commit is absent.
+	shallowBare := filepath.Join(t.TempDir(), "shallow.git")
+	if _, err := runGit(ctx, originDir, "init", "--bare", "--quiet", shallowBare); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, shallowBare, "fetch", "--no-tags", "--depth=1", "file://"+originDir, "refs/heads/main:refs/heads/main"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, shallowBare, "symbolic-ref", "HEAD", "refs/heads/main"); err != nil {
+		t.Fatal(err)
+	}
+	bundlePath := filepath.Join(t.TempDir(), "base.bundle")
+	if _, err := runGit(ctx, shallowBare, "bundle", "create", bundlePath, "HEAD", "refs/heads/main"); err != nil {
+		t.Fatal(err)
+	}
+
+	wsDir := filepath.Join(t.TempDir(), "workspace")
+	if err := os.MkdirAll(wsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := initWorkspaceFromBundle(ctx, wsDir, bundlePath, baseSHA); err != nil {
+		t.Fatalf("initWorkspaceFromBundle(shallow): %v", err)
+	}
+	gotHead, err := runGit(ctx, wsDir, "rev-parse", "HEAD")
+	if err != nil || strings.TrimSpace(gotHead) != baseSHA {
+		t.Fatalf("workspace HEAD = %q (err=%v), want %q", strings.TrimSpace(gotHead), err, baseSHA)
+	}
+	if _, err := os.Stat(filepath.Join(wsDir, ".git", "shallow")); err != nil {
+		t.Fatalf("expected .git/shallow to be recorded for shallow base.bundle: %v", err)
+	}
+
+	// Verify CaptureWorkspace builds a valid patch.bundle on top of the shallow base.
+	if err := os.WriteFile(filepath.Join(wsDir, "a.txt"), []byte("v3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, wsDir, "add", "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGit(ctx, wsDir, "commit", "-qm", "agent change"); err != nil {
+		t.Fatal(err)
+	}
+	arts, err := CaptureWorkspace(ctx, wsDir, t.TempDir(), baseSHA)
+	if err != nil {
+		t.Fatalf("CaptureWorkspace after shallow base: %v", err)
+	}
+	if len(arts.PatchBundle) == 0 || arts.HeadSHA == baseSHA {
+		t.Fatalf("expected non-empty patch.bundle beyond baseSHA, got head=%q len=%d", arts.HeadSHA, len(arts.PatchBundle))
+	}
+}
