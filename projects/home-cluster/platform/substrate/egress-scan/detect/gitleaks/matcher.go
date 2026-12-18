@@ -17,7 +17,7 @@ var errScanBudget = errors.New("scan work limit reached")
 
 type requestDetector struct {
 	rules  []requestRule
-	global config.Allowlist
+	global []*config.Allowlist
 }
 
 type requestRule struct {
@@ -26,7 +26,7 @@ type requestRule struct {
 }
 
 func compileRequestRules(cfg config.Config) (*requestDetector, error) {
-	d := &requestDetector{global: cfg.Allowlist}
+	d := &requestDetector{global: cfg.Allowlists}
 	for _, id := range cfg.OrderedRules {
 		rule := cfg.Rules[id]
 		// Embedded rules for a specific repository file cannot inspect HTTP.
@@ -158,18 +158,20 @@ func (d *requestDetector) suppresses(ctx context.Context, rule config.Rule, text
 		}
 		return text[start:end]
 	}
-	if contentAllowed(ctx, d.global, match, secret, line) {
-		return true
+	for _, allowlist := range d.global {
+		if allowlist != nil && contentAllowed(ctx, allowlist, match, secret, line) {
+			return true
+		}
 	}
 	for _, allowlist := range rule.Allowlists {
-		if contentAllowed(ctx, allowlist, match, secret, line) {
+		if allowlist != nil && contentAllowed(ctx, allowlist, match, secret, line) {
 			return true
 		}
 	}
 	return false
 }
 
-func contentAllowed(ctx context.Context, allowlist config.Allowlist, match, secret string, line func() string) bool {
+func contentAllowed(ctx context.Context, allowlist *config.Allowlist, match, secret string, line func() string) bool {
 	if ctx.Err() != nil {
 		return false
 	}
