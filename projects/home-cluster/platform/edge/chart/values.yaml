@@ -9,9 +9,9 @@ gateway-helm:
   global:
     images:
       envoyGateway:
-        image: docker.io/envoyproxy/gateway:v1.8.3@sha256:e7a8c70537628bf996e5dec5c4c835704b4b9f4f715a74cf361bea30608c49ac
+        image: docker.io/envoyproxy/gateway:v1.10.1@sha256:2a44052a88f02ae07e693543b19f88a8b800e6487433b9ec63d3eefff05cf9fd
       ratelimit:
-        image: docker.io/envoyproxy/ratelimit:1e50889b@sha256:5bb3741fd6709bab1d498eae1a5807faa2113b712dfb236fb76c04a00871ffc9
+        image: docker.io/envoyproxy/ratelimit:a7a61514@sha256:0277b070ac7c1856d7bf430cecc413d84d7cb2023443e8560aaa12d30aba6e55
   # Gateway API CRDs belong to k3s; Envoy Gateway's own come from
   # gateway-crds-helm below.
   crds:
@@ -229,10 +229,10 @@ kubeAPI:
     - factory-kube-sessions
 
 proxy:
-  # Envoy Gateway's v1.8.3 default proxy image, pinned by digest (HOME-287).
+  # Envoy Gateway's v1.10.1 default proxy image, pinned by digest (HOME-287).
   image:
     repository: docker.io/envoyproxy/envoy
-    tag: "distroless-v1.38.3@sha256:574348fada8eb1130b448132287d76626dfb07525b16668075382f8e154a45a8"
+    tag: "distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded"
   # Name of the Service Envoy Gateway creates for the proxy. The tunnel route
   # and the edge-admission policy name it.
   serviceName: edge-proxy

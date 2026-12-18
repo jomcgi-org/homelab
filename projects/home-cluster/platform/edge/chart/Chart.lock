@@ -1,9 +1,9 @@
 dependencies:
 - name: gateway-helm
   repository: oci://docker.io/envoyproxy
-  version: 1.8.3
+  version: 1.10.1
 - name: gateway-crds-helm
   repository: oci://docker.io/envoyproxy
-  version: 1.8.3
-digest: sha256:7f34287dff84fa8c41e4ceda1bdf629cee7a4b66965ec7c060cf0fe8e362a1b1
-generated: "2026-08-29T22:14:50.681187-07:00"
+  version: 1.10.1
+digest: sha256:d0192e29b43e57121b2caeb14fa75ca920c934cb2d2a21eaf80a71e1752566b5
+generated: "2026-12-18T07:57:15.410326927Z"
