@@ -263,10 +263,10 @@ func NewAuthorizer(policy Policy) (*Authorizer, error) {
 // Authorize decides whether caller may execute target.
 // Health check APIs (gRPC Health/Check and GetSystemInfo) are permitted without opening
 // user or workflow RPCs. Loopback-only internal-frontend RPCs (where Temporal decorates
-// ClaimMapper with NoopClaimMapper returning Subject=="" and System==RoleAdmin over a
-// plaintext loopback socket) are permitted for Temporal's own system workers. Every other
-// RPC requires a valid SPIFFE Subject bound to the target namespace (or explicit system
-// admin membership).
+// ClaimMapper with NoopClaimMapper or NewInternalClaimMapper returning System==RoleAdmin
+// over a plaintext loopback socket) are permitted for Temporal's own system workers. Every
+// other RPC requires a valid SPIFFE Subject bound to the target namespace (or explicit
+// system admin membership).
 func (a *Authorizer) Authorize(ctx context.Context, caller *authorization.Claims, target *authorization.CallTarget) (authorization.Result, error) {
 	if target == nil {
 		return authorization.Result{Decision: authorization.DecisionDeny, Reason: "missing call target"}, nil
@@ -317,7 +317,12 @@ func (a *Authorizer) Authorize(ctx context.Context, caller *authorization.Claims
 }
 
 func isInternalFrontendCall(ctx context.Context, caller *authorization.Claims) bool {
-	if caller == nil || caller.Subject != "" || caller.System < authorization.RoleAdmin {
+	if caller == nil || caller.System < authorization.RoleAdmin {
+		return false
+	}
+	isNoop := caller.Subject == ""
+	isInternal := caller.AuthType == authorization.InternalPrincipalType && caller.Subject == authorization.InternalPrincipalName
+	if !isNoop && !isInternal {
 		return false
 	}
 	p, ok := peer.FromContext(ctx)
