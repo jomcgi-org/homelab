@@ -606,7 +606,7 @@ func executeReviewTurn(
 
 	poolKey := firstNonEmpty(state.PoolKey, prep.ReviewerPool, "reviewer-v2")
 	atespace := firstNonEmpty(state.Atespace, prep.ReviewerAtespace, "factory-r-homelab-review")
-	actorTemplate := firstNonEmpty(state.ActorTemplate, prep.ReviewerTemplate, "reviewer-v2-claude-r7")
+	actorTemplate := firstNonEmpty(state.ActorTemplate, prep.ReviewerTemplate, "reviewer-v2-claude-r8")
 	reviewerModel := firstNonEmpty(state.ReviewerModel, prep.ReviewerModel)
 	cli := firstNonEmpty(state.ReviewerCLI, prep.ReviewerCLI, "codex")
 	maxConc := state.MaxConcurrency
