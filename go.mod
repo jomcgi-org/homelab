@@ -1,6 +1,6 @@
 module github.com/jomcgi/homelab
 
-go 1.26.0
+go 1.27.5
 
 tool google.golang.org/grpc/cmd/protoc-gen-go-grpc
 
