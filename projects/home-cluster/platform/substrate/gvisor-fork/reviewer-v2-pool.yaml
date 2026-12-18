@@ -77,7 +77,7 @@ spec:
     # reserved). Changing the value replaces the worker pod to clear its
     # atespace pin.
     annotations:
-      factory.jomcgi.dev/worker-restart: "2026-12-13 initial pilot v2 reviewer KVM pool"
+      factory.jomcgi.dev/worker-restart: "2026-12-18 gvisor-fork v3 (20261214.0) + r8 seeds"
     serviceAccountName: fork-worker
     # Agent nodes only (projects/home-cluster/README.md, "Agent nodes").
     nodeAffinity:
