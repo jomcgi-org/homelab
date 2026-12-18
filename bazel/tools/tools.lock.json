@@ -29,29 +29,29 @@
     "binaries": [
       {
         "kind": "file",
-        "url": "https://github.com/argoproj/argo-cd/releases/download/v2.13.2/argocd-linux-arm64",
-        "sha256": "5d7ab2e2d667664f5522e76b25e92b46aaad13f9d5bee6c3fd0f17dea9ad9e66",
+        "url": "https://github.com/argoproj/argo-cd/releases/download/v3.6.7/argocd-linux-arm64",
+        "sha256": "073bd0bb7efd6c3d095aeed40b251e59146cec8cb29b75131a343c9679864bc4",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/argoproj/argo-cd/releases/download/v2.13.2/argocd-linux-amd64",
-        "sha256": "5a10d1ebc4b903c9cb56279f66ec983134c87c252d9a9d2596dde9867359ef67",
+        "url": "https://github.com/argoproj/argo-cd/releases/download/v3.6.7/argocd-linux-amd64",
+        "sha256": "ba0626c66c1edb9f2e0b19ed3bae641c9994c915abb586e3ff226a58bd19034b",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/argoproj/argo-cd/releases/download/v2.13.2/argocd-darwin-arm64",
-        "sha256": "784becc286d9c3b5bb67a74019f1e453b7731bb2425798505ddc8188e808b649",
+        "url": "https://github.com/argoproj/argo-cd/releases/download/v3.6.7/argocd-darwin-arm64",
+        "sha256": "168a58e90048f265b832d404e6fc892067279c8d7f163a8b28c6840bf3571404",
         "os": "macos",
         "cpu": "arm64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/argoproj/argo-cd/releases/download/v2.13.2/argocd-darwin-amd64",
-        "sha256": "25f99b0b488a2cfe53a7d75983dfd8c132995758bd922b0f00072643bd792c54",
+        "url": "https://github.com/argoproj/argo-cd/releases/download/v3.6.7/argocd-darwin-amd64",
+        "sha256": "074d70b74141389e105e8a774273fd7e858ba1604ae6d4f8fe0bf730d6c05d47",
         "os": "macos",
         "cpu": "x86_64"
       }
