@@ -264,6 +264,8 @@ func TestMTLSGRPCAuthorizationIntegration(t *testing.T) {
 		"",
 		func() bool { return false },
 		func() bool { return true },
+		func(string) bool { return false },
+		func() bool { return false },
 	)
 
 	// Use VerifyClientCertIfGiven on the test listener so we can ALSO verify that an

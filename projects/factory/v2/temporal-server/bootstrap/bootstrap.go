@@ -21,6 +21,7 @@ import (
 	"go.temporal.io/server/common/metrics"
 	"go.temporal.io/server/common/persistence"
 	persistenceClient "go.temporal.io/server/common/persistence/client"
+	"go.temporal.io/server/common/persistence/serialization"
 	"go.temporal.io/server/common/resolver"
 	"go.temporal.io/server/common/telemetry"
 	"go.temporal.io/server/temporal"
@@ -181,6 +182,7 @@ func EnsureNamespaces(ctx context.Context, cfg *config.Config, namespaces []stri
 		logger,
 		metrics.NoopMetricsHandler,
 		telemetry.NoopTracerProvider,
+		serialization.NewSerializer(),
 	)
 	factory := temporal.PersistenceFactoryProvider()(persistenceClient.NewFactoryParams{
 		DataStoreFactory: dataStoreFactory,

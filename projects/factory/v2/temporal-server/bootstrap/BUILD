@@ -18,6 +18,7 @@ go_library(
         "@io_temporal_go_server//common/metrics",
         "@io_temporal_go_server//common/persistence",
         "@io_temporal_go_server//common/persistence/client",
+        "@io_temporal_go_server//common/persistence/serialization",
         "@io_temporal_go_server//common/resolver",
         "@io_temporal_go_server//common/telemetry",
         "@io_temporal_go_server//temporal",
