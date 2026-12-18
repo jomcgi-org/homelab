@@ -1,7 +1,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
-# The CloudNativePG 0.29.0 render (README.md), split by tests/*.awk.
+# The CloudNativePG 0.30.0 render (README.md), split by tests/*.awk.
 resources:
   - monitoring-query.yaml
   - network-policy.yaml
