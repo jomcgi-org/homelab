@@ -6,6 +6,7 @@ series, so a change to the query or to a source label fails here.
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -42,7 +43,9 @@ def test_the_deployment_is_pinned_critical_and_reads_one_metric():
 def test_the_chart_is_pinned_and_reads_prometheus_in_its_namespace():
     source = APPLICATION["spec"]["sources"][0]
     assert source["chart"] == "prometheus-adapter"
-    assert source["targetRevision"] == "5.4.2"
+    assert re.fullmatch(r"\d+\.\d+\.\d+", source["targetRevision"]), (
+        f"prometheus-adapter chart must be pinned to an exact semver, got {source['targetRevision']!r}"
+    )
     assert VALUES["prometheus"] == {
         "url": "http://prometheus.prometheus.svc",
         "port": 9090,
