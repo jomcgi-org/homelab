@@ -1,7 +1,7 @@
 {
   "name": "homelab",
   "private": true,
-  "packageManager": "pnpm@10.34.5",
+  "packageManager": "pnpm@10.34.10",
   "devDependencies": {
     "@types/node": "22.19.7",
     "happy-dom": "21.0.4",
