@@ -8,14 +8,14 @@ connect:
     # Each container's tag, pinned by digest (HOME-287). The vendored chart
     # patch (connect.patch) gives api and sync their own version.
     api:
-      version: "1.8.1@sha256:8fe7bcd50c9e73899e0a1aa5aa43421ca75fbceacb33dd07f6418c4116e637a1"
+      version: "1.8.5@sha256:9b653c5e6dc66e7cf61f247a27044b8bb2abecc7a55911eb32916d4fbfb3be12"
       resources:
         requests:
           memory: 96Mi
         limits:
           memory: 96Mi
     sync:
-      version: "1.8.1@sha256:d5e937b2b7e314dbbaffacf469dc8f30376b5954a3ad836c8d96e6cb579d7fab"
+      version: "1.8.5@sha256:3e4210b2fd11871782d4aaf9c46c132787c97456f2c857986b38dd0465527020"
       resources:
         requests:
           memory: 64Mi
@@ -24,7 +24,7 @@ connect:
   operator:
     # The operator's chart tag, pinned by digest (HOME-287). The chart
     # renders imageRepository:version, so the digest rides on the version.
-    version: "1.9.1@sha256:d644aa2bcb9a6b12e986d377f5780f7b9d6519486aa7e38e79d12c30c219d1d4"
+    version: "1.12.1@sha256:99329ca86f28c3e79ac88766910433bb732bb50be506863c532c16bb29ff93c9"
     priorityClassName: factory-platform
     resources:
       requests:
