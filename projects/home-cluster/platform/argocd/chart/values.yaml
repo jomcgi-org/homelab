@@ -1,10 +1,15 @@
 argo-cd:
-  # Supported 3.3 patch line includes upstream #28201 (live status replay).
-  # The 9.5 chart line supplies matching 3.3 CRDs; keep its patch image current.
+  # Supported 3.6 patch line (retains upstream #28201 live status replay fix).
+  # The 10.20 chart line supplies matching 3.6 CRDs; keep its patch image current.
   global:
     image:
       repository: quay.io/argoproj/argocd
-      tag: v3.3.18
+      tag: v3.6.7
+    # Chart 10 enables stock Kubernetes NetworkPolicies by default; Cilium
+    # policies in projects/home-cluster/platform/network-policy/ own ingress
+    # and egress on this cluster.
+    networkPolicy:
+      create: false
   # Keep unrelated image and license changes outside this controller repair.
   redis:
     image:

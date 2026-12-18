@@ -7,10 +7,10 @@
 # argocd-server serves HTTP.
 argo-cd:
   global:
-    # The v3.3.18 image index, pinned by digest (HOME-287).
+    # The v3.6.7 image index, pinned by digest (HOME-287).
     image:
       repository: quay.io/argoproj/argocd
-      tag: "v3.3.18@sha256:97c99bcbae3bcdd38d47d41e468a95a7735b23bdd2508c24f7bbf6e9a6ca8bee"
+      tag: "v3.6.7@sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910"
     priorityClassName: system-cluster-critical
   server:
     replicas: 1
