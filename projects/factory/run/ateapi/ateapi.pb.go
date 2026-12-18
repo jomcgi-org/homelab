@@ -1840,8 +1840,8 @@ var (
 	file_ateapi_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 	file_ateapi_proto_msgTypes  = make([]protoimpl.MessageInfo, 28)
 	file_ateapi_proto_goTypes   = []any{
-		(ActorState)(0),                        // 0: substrate.ateapi.v1.ActorState
-		(ForkRole)(0),                          // 1: substrate.ateapi.v1.ForkRole
+		ActorState(0),                          // 0: substrate.ateapi.v1.ActorState
+		ForkRole(0),                            // 1: substrate.ateapi.v1.ForkRole
 		(*ObjectRef)(nil),                      // 2: substrate.ateapi.v1.ObjectRef
 		(*ResourceMetadata)(nil),               // 3: substrate.ateapi.v1.ResourceMetadata
 		(*ActorFork)(nil),                      // 4: substrate.ateapi.v1.ActorFork

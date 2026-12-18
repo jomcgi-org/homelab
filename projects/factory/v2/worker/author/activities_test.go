@@ -108,7 +108,9 @@ func (g *fakeAuthorGH) EnqueuePullRequest(_ context.Context, _, _, prNodeID, exp
 	g.enqueued = append(g.enqueued, prNodeID+"@"+expectedHeadSHA)
 	return "QUEUED", nil
 }
+
 func (g *fakeAuthorGH) DequeuePullRequest(context.Context, string, string, string) error { return nil }
+
 func (g *fakeAuthorGH) GetRefSHA(context.Context, string, string, string) (string, error) {
 	return "", nil
 }

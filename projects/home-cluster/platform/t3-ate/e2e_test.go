@@ -72,9 +72,9 @@ type (
 	rawCodec struct{}
 )
 
-func (rawCodec) Marshal(v any) ([]byte, error) { return []byte(*(v.(*rawBytes))), nil }
+func (rawCodec) Marshal(v any) ([]byte, error) { return []byte(*v.(*rawBytes)), nil }
 func (rawCodec) Unmarshal(d []byte, v any) error {
-	*(v.(*rawBytes)) = append([]byte(nil), d...)
+	*v.(*rawBytes) = append([]byte(nil), d...)
 	return nil
 }
 func (rawCodec) Name() string { return "proto" }
