@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"go.temporal.io/api/serviceerror"
+	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
@@ -18,10 +19,15 @@ import (
 )
 
 type fakeWorkflowStarter struct {
-	signaled []string
-	started  []string
-	already  map[string]bool
-	lastIn   any
+	signaled     []string
+	started      []string
+	already      map[string]bool
+	lastIn       any
+	runningCount int64
+}
+
+func (f *fakeWorkflowStarter) CountWorkflow(_ context.Context, _ *workflowservice.CountWorkflowExecutionsRequest) (*workflowservice.CountWorkflowExecutionsResponse, error) {
+	return &workflowservice.CountWorkflowExecutionsResponse{Count: f.runningCount}, nil
 }
 
 func (f *fakeWorkflowStarter) SignalWithStartWorkflow(_ context.Context, workflowID, _ string, _ any, _ client.StartWorkflowOptions, _ any, _ ...any) (client.WorkflowRun, error) {
@@ -188,6 +194,78 @@ func TestLiveItsaplanReconcilerDispatchesEligibleIssueWithR6Templates(t *testing
 	}
 	if wi.AuthorTemplate != "coder-v2-r6" || wi.AuthorModel != "gpt-6.3-astra" || wi.ReviewerTemplate != "reviewer-v2-claude-r6" || wi.BaseSHA != "deadbeef1234" {
 		t.Fatalf("unexpected WorkItemInput templates/base: %+v", wi)
+	}
+}
+
+func TestLiveItsaplanReconcilerPaginatesByReadyColumnFiltersCodingAgentAndCapsConcurrency(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "apiKey")
+	if err := os.WriteFile(keyFile, []byte("k-coord\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var seenQueries []string
+	trackerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/projects/HOME":
+			_, _ = w.Write([]byte(`{
+				"columns":[{"id":1,"name":"Backlog"},{"id":2,"name":"Todo"},{"id":3,"name":"In Progress"},{"id":4,"name":"Done"}],
+				"labels":[{"id":101,"name":"human"}],
+				"assignees":[
+					{"userId":"agent-task","username":"task-agent","kind":"agent"},
+					{"userId":"agent-intsec","username":"homelab-intsec-fix","kind":"agent"}
+				]
+			}`))
+		case "/projects/HOME/issues":
+			seenQueries = append(seenQueries, r.URL.RawQuery)
+			switch r.URL.Query().Get("columnId") {
+			case "2":
+				_, _ = w.Write([]byte(`[
+					{"id":20,"identifier":"HOME-20","title":"Intsec delegated","columnId":2,"delegateUserId":"agent-intsec","labelIds":[]},
+					{"id":21,"identifier":"HOME-21","title":"Todo task","columnId":2,"delegateUserId":"agent-task","labelIds":[]}
+				]`))
+			case "3":
+				_, _ = w.Write([]byte(`[
+					{"id":22,"identifier":"HOME-22","title":"In progress task","columnId":3,"delegateUserId":"agent-task","labelIds":[]}
+				]`))
+			default:
+				t.Errorf("unexpected unfiltered /issues query: %q", r.URL.RawQuery)
+				_, _ = w.Write([]byte(`[]`))
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer trackerSrv.Close()
+
+	wf := &fakeWorkflowStarter{}
+	rec := &liveItsaplanReconciler{
+		Tracker:       &liveItsaplanREST{BaseURL: trackerSrv.URL, APIKeyFile: keyFile},
+		Temporal:      wf,
+		MaxPerTick:    1,
+		MaxConcurrent: 2,
+	}
+	res, err := rec.ReconcileItsaplan(context.Background(), "2026-12-18T21:30Z", "")
+	if err != nil {
+		t.Fatalf("ReconcileItsaplan: %v", err)
+	}
+	if len(seenQueries) != 2 || seenQueries[0] != "columnId=2&limit=500" || seenQueries[1] != "columnId=3&limit=500" {
+		t.Fatalf("queries = %v, want [columnId=2&limit=500 columnId=3&limit=500]", seenQueries)
+	}
+	if len(wf.started) != 1 || wf.started[0] != "wi/homelab/HOME/HOME-21" {
+		t.Fatalf("started = %v, want [wi/homelab/HOME/HOME-21] (Todo prioritized & non-coding agent skipped)", wf.started)
+	}
+	if res.ItemsCreated != 1 || res.ItemsProcessed != 3 {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+
+	// When MaxConcurrent running WorkItemWorkflows are already active, dispatch pauses cleanly.
+	wf2 := &fakeWorkflowStarter{runningCount: 2}
+	rec.Temporal = wf2
+	res2, err := rec.ReconcileItsaplan(context.Background(), "2026-12-18T21:40Z", "")
+	if err != nil {
+		t.Fatalf("ReconcileItsaplan at max concurrency: %v", err)
+	}
+	if len(wf2.started) != 0 || res2.Status != "skipped:max_concurrent_2" {
+		t.Fatalf("at max concurrency = (%+v, started=%v), want skipped:max_concurrent_2", res2, wf2.started)
 	}
 }
 

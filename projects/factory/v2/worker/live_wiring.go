@@ -19,6 +19,7 @@ import (
 
 	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
+	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
@@ -244,6 +245,10 @@ type workflowStarter interface {
 	ExecuteWorkflow(ctx context.Context, options client.StartWorkflowOptions, workflow any, args ...any) (client.WorkflowRun, error)
 }
 
+type workflowCounter interface {
+	CountWorkflow(ctx context.Context, request *workflowservice.CountWorkflowExecutionsRequest) (*workflowservice.CountWorkflowExecutionsResponse, error)
+}
+
 type liveGitHubReconciler struct {
 	GitHub   *liveGitHubREST
 	Temporal workflowStarter
@@ -328,6 +333,24 @@ type itsaplanProjectWire struct {
 		ID   int64  `json:"id"`
 		Name string `json:"name"`
 	} `json:"labels"`
+	Assignees []struct {
+		UserID   string `json:"userId"`
+		Username string `json:"username"`
+		Kind     string `json:"kind"`
+	} `json:"assignees"`
+}
+
+func (p itsaplanProjectWire) codingAgentIDs() map[string]bool {
+	out := make(map[string]bool)
+	for _, a := range p.Assignees {
+		u := strings.ToLower(strings.TrimSpace(a.Username))
+		if u == "task-agent" || u == "homelab-codex" {
+			if id := strings.TrimSpace(a.UserID); id != "" {
+				out[id] = true
+			}
+		}
+	}
+	return out
 }
 
 func (p itsaplanProjectWire) labelMap() map[int64]string {
@@ -481,6 +504,7 @@ type liveItsaplanReconciler struct {
 	Repo                string
 	BaseBranch          string
 	MaxPerTick          int
+	MaxConcurrent       int
 }
 
 var _ schedules.ItsaplanReconciler = (*liveItsaplanReconciler)(nil)
@@ -498,15 +522,45 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 		return schedules.ControlPlanePassResult{}, err
 	}
 	readyColIDs := make(map[int64]bool)
+	var todoColIDs, inProgColIDs []int64
 	for _, col := range proj.Columns {
 		norm := strings.ToLower(strings.TrimSpace(col.Name))
-		if norm == "ready" || norm == "to do" || norm == "todo" || norm == "in progress" {
+		switch norm {
+		case "ready", "to do", "todo":
 			readyColIDs[col.ID] = true
+			todoColIDs = append(todoColIDs, col.ID)
+		case "in progress":
+			readyColIDs[col.ID] = true
+			inProgColIDs = append(inProgColIDs, col.ID)
 		}
 	}
+	orderedCols := append(todoColIDs, inProgColIDs...)
+
+	// Fetch each ready column explicitly with limit=500 so itsaplan's default
+	// 50-row global page (mostly Done issues) never hides delegated Todo or
+	// In Progress work items.
 	var issues []itsaplanIssueWire
-	if err := r.Tracker.doJSON(ctx, http.MethodGet, "/projects/"+url.PathEscape(project)+"/issues", nil, &issues); err != nil {
-		return schedules.ControlPlanePassResult{}, err
+	seenIssue := make(map[int64]bool)
+	if len(orderedCols) > 0 {
+		for _, colID := range orderedCols {
+			var page []itsaplanIssueWire
+			path := fmt.Sprintf("/projects/%s/issues?columnId=%d&limit=500", url.PathEscape(project), colID)
+			if err := r.Tracker.doJSON(ctx, http.MethodGet, path, nil, &page); err != nil {
+				return schedules.ControlPlanePassResult{}, err
+			}
+			for _, iss := range page {
+				if seenIssue[iss.ID] {
+					continue
+				}
+				seenIssue[iss.ID] = true
+				issues = append(issues, iss)
+			}
+		}
+	} else {
+		path := fmt.Sprintf("/projects/%s/issues?limit=500", url.PathEscape(project))
+		if err := r.Tracker.doJSON(ctx, http.MethodGet, path, nil, &issues); err != nil {
+			return schedules.ControlPlanePassResult{}, err
+		}
 	}
 
 	res := schedules.ControlPlanePassResult{
@@ -526,16 +580,34 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 		}
 	}
 
+	maxConc := r.MaxConcurrent
+	if maxConc > 0 {
+		if counter, ok := r.Temporal.(workflowCounter); ok {
+			if cnt, err := counter.CountWorkflow(ctx, &workflowservice.CountWorkflowExecutionsRequest{
+				Query: `WorkflowType = 'WorkItemWorkflow' AND ExecutionStatus = 'Running'`,
+			}); err == nil && cnt != nil && int(cnt.GetCount()) >= maxConc {
+				res.Status = fmt.Sprintf("skipped:max_concurrent_%d", maxConc)
+				res.ItemsSkipped = len(issues)
+				return res, nil
+			}
+		}
+	}
+
 	maxDispatch := r.MaxPerTick
 	if maxDispatch <= 0 {
 		maxDispatch = 1
 	}
 
 	labelNames := proj.labelMap()
+	codingAgents := proj.codingAgentIDs()
 	baseSHA := ""
 	dispatched := 0
 	for _, iss := range issues {
 		if iss.isArchived() || iss.DelegateUserID == nil || strings.TrimSpace(*iss.DelegateUserID) == "" {
+			res.ItemsSkipped++
+			continue
+		}
+		if len(codingAgents) > 0 && !codingAgents[strings.TrimSpace(*iss.DelegateUserID)] {
 			res.ItemsSkipped++
 			continue
 		}
@@ -1125,7 +1197,7 @@ func (t *liveIntsecTracker) ListOpenSyncIssues(ctx context.Context, project, syn
 	}
 	labelNames := proj.labelMap()
 	var issues []itsaplanIssueWire
-	if err := t.REST.doJSON(ctx, http.MethodGet, "/projects/"+url.PathEscape(project)+"/issues", nil, &issues); err != nil {
+	if err := t.REST.doJSON(ctx, http.MethodGet, "/projects/"+url.PathEscape(project)+"/issues?limit=500", nil, &issues); err != nil {
 		return nil, err
 	}
 	var out []intsec.PrivateIntsecIssue

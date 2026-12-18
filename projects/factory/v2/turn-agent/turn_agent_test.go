@@ -888,7 +888,7 @@ func TestBuildCLICommandCodexFlagsAndBrokerBaseURL(t *testing.T) {
 		"exec", "--json", "--skip-git-repo-check",
 		"-c", `model_providers.broker.base_url="http://broker.example.test/v1"`,
 		"--model", "gpt-6.3-astra",
-		"say hi",
+		"-",
 	}
 	if strings.Join(args, "\x00") != strings.Join(want, "\x00") {
 		t.Fatalf("codex args = %q, want %q", args, want)
@@ -907,10 +907,64 @@ func TestBuildCLICommandCodexFlagsAndBrokerBaseURL(t *testing.T) {
 	wantResume := []string{
 		"exec", "resume", "--json", "--skip-git-repo-check",
 		"-c", `model_providers.broker.base_url="http://override.example.test/v1"`,
-		"sess-42", "continue",
+		"sess-42", "-",
 	}
 	if strings.Join(args, "\x00") != strings.Join(wantResume, "\x00") {
 		t.Fatalf("codex resume args = %q, want %q", args, wantResume)
+	}
+}
+
+func TestBuildCLICommandClaudeAndLargePromptViaStdin(t *testing.T) {
+	largePrompt := strings.Repeat("x", 200*1024) // > Linux 128 KiB MAX_ARG_STRLEN
+	bin, args, err := BuildCLICommand(&Assignment{
+		CLI:    "claude",
+		Model:  "claude-sonnet-5-5",
+		Prompt: largePrompt,
+	})
+	if err != nil || bin != "claude" {
+		t.Fatalf("BuildCLICommand claude = (%q, %v, %v)", bin, args, err)
+	}
+	want := []string{"-p", "--output-format", "stream-json", "--verbose", "--model", "claude-sonnet-5-5"}
+	if strings.Join(args, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("claude args = %q, want %q", args, want)
+	}
+
+	// Stub claude binary in PATH verifying the 200 KiB prompt arrives intact via stdin (zero E2BIG).
+	binDir := t.TempDir()
+	capturedPath := filepath.Join(binDir, "stdin.txt")
+	stubPath := filepath.Join(binDir, "claude")
+	script := "#!/bin/sh\ncat > " + capturedPath + "\nprintf '{\"type\":\"result\",\"result\":\"ok\"}\\n'\n"
+	if err := os.WriteFile(stubPath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+	res, err := ExecuteTurnCommand(
+		context.Background(),
+		&Assignment{
+			TurnID: "t-large-prompt",
+			CLI:    "claude",
+			Model:  "claude-sonnet-5-5",
+			Prompt: largePrompt,
+		},
+		t.TempDir(),
+		nil,
+		10*time.Second,
+		time.Second,
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("ExecuteTurnCommand large claude prompt: %v", err)
+	}
+	if res.ExitCode != 0 {
+		t.Fatalf("exit_code = %d, want 0 (stderr=%q)", res.ExitCode, res.StderrExcerpt)
+	}
+	gotStdin, err := os.ReadFile(capturedPath)
+	if err != nil {
+		t.Fatalf("read captured stdin: %v", err)
+	}
+	if string(gotStdin) != largePrompt {
+		t.Fatalf("stdin len = %d, want %d", len(gotStdin), len(largePrompt))
 	}
 }
 

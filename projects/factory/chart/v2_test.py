@@ -1202,7 +1202,10 @@ def test_v2_author_apply_config_mounts_and_egress() -> None:
     fqdn_rules = [r for r in cnp["spec"]["egress"] if "toFQDNs" in r]
     assert fqdn_rules == [
         {
-            "toFQDNs": [{"matchName": "api.github.com"}],
+            "toFQDNs": [
+                {"matchName": "api.github.com"},
+                {"matchName": "github.com"},
+            ],
             "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
         }
     ]
