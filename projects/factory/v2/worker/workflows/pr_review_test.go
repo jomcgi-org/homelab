@@ -138,3 +138,97 @@ func TestPRReviewWorkflowMergeGroupChecksRequestedAndDestroyed(t *testing.T) {
 	}
 	env.AssertExpectations(t)
 }
+
+func TestPRReviewTurnIDScopedByRunIDAndReconcileRechecksWaitingCI(t *testing.T) {
+	a := workflows.PRReviewTurnID("jomcgi-org", "homelab", 10329, "ef88e2de-0918-4499-8f8d-769d56b35649", 1)
+	b := workflows.PRReviewTurnID("jomcgi-org", "homelab", 10329, "44c67cb2-59ff-4ae5-9db2-0fe562b639db", 1)
+	if a == b {
+		t.Fatalf("expected distinct turn IDs across workflow runs, both were %q", a)
+	}
+	if a != "pr-review-jomcgi-org-homelab-10329-ef88e2de-r1" || b != "pr-review-jomcgi-org-homelab-10329-44c67cb2-r1" {
+		t.Fatalf("unexpected run-scoped turn IDs: a=%q b=%q", a, b)
+	}
+
+	const prHeadSHA = "7225180fbf392fee34b2b10daab18dffa4ac8c46"
+	env, _, reviewActs := newGuardedPRReviewEnv(t)
+
+	// Round 1: candidate reused, but pr-checks still pending -> VerdictWaitingCI.
+	env.OnActivity(reviewActs.PrepareReview, mock.Anything, mock.MatchedBy(func(in review.PrepareReviewInput) bool {
+		return in.ReviewRound == 1 && in.TurnID == workflows.PRReviewTurnID("jomcgi-org", "homelab", 10337, "default-test-run-id", 1)
+	})).Return(
+		review.PrepareReviewResult{
+			Action:            review.ActionReuse,
+			Owner:             "jomcgi-org",
+			Repo:              "homelab",
+			PRNumber:          10337,
+			HeadSHA:           prHeadSHA,
+			CandidateReused:   true,
+			ReusedCandidateID: "cand-1",
+		}, nil,
+	).Once()
+	env.OnActivity(reviewActs.VerifyAndPublishReview, mock.Anything, mock.MatchedBy(func(in review.VerifyAndPublishInput) bool {
+		return in.ReviewRound == 1
+	})).Return(
+		review.VerifyAndPublishResult{
+			HeadSHA:             prHeadSHA,
+			Verdict:             review.VerdictWaitingCI,
+			Conclusion:          review.ConclusionFailure,
+			PublishedCheckRunID: 8001,
+		}, nil,
+	).Once()
+
+	// A 10m reconcile signal wakes up a workflow stuck in VerdictWaitingCI.
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(workflows.SignalPRHeadUpdated, workflows.PRHeadSignal{
+			HeadSHA:    prHeadSHA,
+			DeliveryID: "reconcile-10337",
+			EventKind:  "pull_request",
+			Action:     "reconcile",
+		})
+	}, time.Second)
+
+	// Round 2: re-checks GitHub statuses and flips to VerdictApproved.
+	env.OnActivity(reviewActs.PrepareReview, mock.Anything, mock.MatchedBy(func(in review.PrepareReviewInput) bool {
+		return in.ReviewRound == 2 && in.TurnID == workflows.PRReviewTurnID("jomcgi-org", "homelab", 10337, "default-test-run-id", 2)
+	})).Return(
+		review.PrepareReviewResult{
+			Action:              review.ActionReuse,
+			Owner:               "jomcgi-org",
+			Repo:                "homelab",
+			PRNumber:            10337,
+			HeadSHA:             prHeadSHA,
+			CandidateReused:     true,
+			ReusedCandidateID:   "cand-1",
+			RequiredChecksGreen: true,
+		}, nil,
+	).Once()
+	env.OnActivity(reviewActs.VerifyAndPublishReview, mock.Anything, mock.MatchedBy(func(in review.VerifyAndPublishInput) bool {
+		return in.ReviewRound == 2
+	})).Return(
+		review.VerifyAndPublishResult{
+			HeadSHA:             prHeadSHA,
+			Verdict:             review.VerdictApproved,
+			Conclusion:          review.ConclusionSuccess,
+			PublishedCheckRunID: 8001,
+		}, nil,
+	).Once()
+
+	env.ExecuteWorkflow(workflows.PRReviewWorkflow, workflows.PRReviewInput{
+		Owner:              "jomcgi-org",
+		Repo:               "homelab",
+		PRNumber:           10337,
+		HeadSHA:            prHeadSHA,
+		IdleTimeoutSeconds: 10,
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatalf("PRReviewWorkflow(reconcile waiting_ci): %v", err)
+	}
+	var out workflows.PRReviewResult
+	if err := env.GetWorkflowResult(&out); err != nil {
+		t.Fatalf("GetWorkflowResult: %v", err)
+	}
+	if out.Verdict != review.VerdictApproved || out.ReviewRounds != 2 {
+		t.Fatalf("expected VerdictApproved after 2 rounds, got %+v", out)
+	}
+	env.AssertExpectations(t)
+}

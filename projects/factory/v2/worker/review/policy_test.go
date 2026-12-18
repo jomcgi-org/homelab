@@ -1,6 +1,9 @@
 package review_test
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -279,5 +282,63 @@ func TestHOME121SemgrepEvaluationFailClosed(t *testing.T) {
 	})
 	if st.Verified {
 		t.Fatalf("oversized Semgrep comment must fail closed: %+v", st)
+	}
+
+	// Commit statuses must never satisfy Semgrep even when AppID is unpinned (0).
+	st = review.EvaluateSemgrep(&review.SemgrepConfig{AppID: 0, CheckName: "semgrep-cloud-platform/scan"}, "sha-1", []review.CheckRun{
+		{ID: 3, Name: "semgrep-cloud-platform/scan", HeadSHA: "sha-1", Status: "completed", Conclusion: "success", IsStatus: true},
+	}, nil)
+	if st.Verified {
+		t.Fatalf("commit status must not satisfy Semgrep verification: %+v", st)
+	}
+}
+
+type staticTokenSource string
+
+func (s staticTokenSource) Token(_ context.Context, _ string) (string, error) {
+	return string(s), nil
+}
+
+func TestHTTPGitHubClientListCheckRunsIncludesLatestCommitStatuses(t *testing.T) {
+	const headSHA = "abc1234567890"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/jomcgi-org/homelab/commits/" + headSHA + "/check-runs":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"check_runs":[{"id":100,"name":"semgrep-cloud-platform/scan","head_sha":"` + headSHA + `","status":"completed","conclusion":"success","app":{"id":42}}]}`))
+		case "/repos/jomcgi-org/homelab/commits/" + headSHA + "/statuses":
+			w.Header().Set("Content-Type", "application/json")
+			// GitHub returns statuses newest first: pr-checks succeeded after an earlier pending status.
+			_, _ = w.Write([]byte(`[
+				{"id":502,"context":"pr-checks","state":"success","description":"Successful in 3m","target_url":"https://bb/2"},
+				{"id":501,"context":"pr-checks","state":"pending","description":"Running","target_url":"https://bb/1"},
+				{"id":500,"context":"other-check","state":"failure","description":"Failed"}
+			]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client := &review.HTTPGitHubClient{
+		BaseURL:    srv.URL,
+		Tokens:     staticTokenSource("tok-test"),
+		HTTPClient: srv.Client(),
+	}
+	checks, err := client.ListCheckRuns(context.Background(), "jomcgi-org", "homelab", headSHA)
+	if err != nil {
+		t.Fatalf("ListCheckRuns: %v", err)
+	}
+	green, pending := review.EvaluateRequiredChecks([]string{"pr-checks"}, headSHA, checks)
+	if !green || len(pending) != 0 {
+		t.Fatalf("expected pr-checks commit status to satisfy EvaluateRequiredChecks, got green=%v pending=%v checks=%+v", green, pending, checks)
+	}
+	greenOther, pendingOther := review.EvaluateRequiredChecks([]string{"other-check"}, headSHA, checks)
+	if greenOther || len(pendingOther) != 1 || pendingOther[0] != "other-check" {
+		t.Fatalf("expected failed commit status to stay pending, got green=%v pending=%v", greenOther, pendingOther)
+	}
+	semgrep := review.EvaluateSemgrep(&review.SemgrepConfig{AppID: 42, CheckName: "semgrep-cloud-platform/scan"}, headSHA, checks, nil)
+	if !semgrep.Verified {
+		t.Fatalf("expected Semgrep check run to verify alongside commit statuses: %+v", semgrep)
 	}
 }

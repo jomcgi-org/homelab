@@ -445,7 +445,7 @@ func (c *HTTPGitHubClient) ListPullRequestCommits(ctx context.Context, owner, re
 	return out, nil
 }
 
-// ListCheckRuns lists all check runs for exact headSHA across pages.
+// ListCheckRuns lists all check runs and latest commit statuses for exact headSHA.
 func (c *HTTPGitHubClient) ListCheckRuns(ctx context.Context, owner, repo, headSHA string) ([]CheckRun, error) {
 	type checkRunsPage struct {
 		CheckRuns []struct {
@@ -488,6 +488,49 @@ func (c *HTTPGitHubClient) ListCheckRuns(ctx context.Context, owner, repo, headS
 			})
 		}
 		next = parseNextLink(hdr.Get("Link"), c.baseURL())
+	}
+
+	// Also read GitHub commit statuses (newest first) so required checks posted
+	// via the Statuses API (such as BuildBuddy pr-checks) are visible to
+	// EvaluateRequiredChecks. Marked IsStatus=true so EvaluateSemgrep ignores them.
+	type commitStatusItem struct {
+		ID          int64  `json:"id"`
+		Context     string `json:"context"`
+		State       string `json:"state"`
+		Description string `json:"description"`
+		TargetURL   string `json:"target_url"`
+	}
+	statusPath := fmt.Sprintf("/repos/%s/%s/commits/%s/statuses?per_page=100", url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(headSHA))
+	var statuses []commitStatusItem
+	if err := c.do(ctx, owner, repo, http.MethodGet, statusPath, nil, &statuses); err != nil {
+		return nil, err
+	}
+	seenStatus := make(map[string]bool, len(statuses))
+	for _, item := range statuses {
+		if item.Context == "" || seenStatus[item.Context] {
+			continue
+		}
+		seenStatus[item.Context] = true
+		status := "completed"
+		conclusion := ""
+		switch item.State {
+		case "success":
+			conclusion = ConclusionSuccess
+		case "failure", "error":
+			conclusion = ConclusionFailure
+		case "pending":
+			status = "in_progress"
+		}
+		out = append(out, CheckRun{
+			ID:         item.ID,
+			Name:       item.Context,
+			HeadSHA:    headSHA,
+			Status:     status,
+			Conclusion: conclusion,
+			Summary:    item.Description,
+			URL:        item.TargetURL,
+			IsStatus:   true,
+		})
 	}
 	return out, nil
 }
