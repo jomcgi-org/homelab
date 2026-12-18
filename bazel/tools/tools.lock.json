@@ -29,29 +29,29 @@
     "binaries": [
       {
         "kind": "file",
-        "url": "https://github.com/argoproj/argo-cd/releases/download/v2.13.2/argocd-linux-arm64",
-        "sha256": "5d7ab2e2d667664f5522e76b25e92b46aaad13f9d5bee6c3fd0f17dea9ad9e66",
+        "url": "https://github.com/argoproj/argo-cd/releases/download/v2.14.21/argocd-linux-arm64",
+        "sha256": "b1822e83104e6d5a3d053eb7dcc3c261a7bd98c30f964440bceec3006be91abc",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/argoproj/argo-cd/releases/download/v2.13.2/argocd-linux-amd64",
-        "sha256": "5a10d1ebc4b903c9cb56279f66ec983134c87c252d9a9d2596dde9867359ef67",
+        "url": "https://github.com/argoproj/argo-cd/releases/download/v2.14.21/argocd-linux-amd64",
+        "sha256": "a683ed902e3b7cdfd2b50d7a82b93ce00883064bca58418cace5e643ba755769",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/argoproj/argo-cd/releases/download/v2.13.2/argocd-darwin-arm64",
-        "sha256": "784becc286d9c3b5bb67a74019f1e453b7731bb2425798505ddc8188e808b649",
+        "url": "https://github.com/argoproj/argo-cd/releases/download/v2.14.21/argocd-darwin-arm64",
+        "sha256": "8f2d8a8173b02dc93fcdb536dd59481aa202c1ae3b3a8954be263e172c7ee4e9",
         "os": "macos",
         "cpu": "arm64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/argoproj/argo-cd/releases/download/v2.13.2/argocd-darwin-amd64",
-        "sha256": "25f99b0b488a2cfe53a7d75983dfd8c132995758bd922b0f00072643bd792c54",
+        "url": "https://github.com/argoproj/argo-cd/releases/download/v2.14.21/argocd-darwin-amd64",
+        "sha256": "251699bd3d2bd638be7ce91f4dba9dc7c217959b81da6d8ed6fa486ff8b06359",
         "os": "macos",
         "cpu": "x86_64"
       }
@@ -61,22 +61,22 @@
     "binaries": [
       {
         "kind": "file",
-        "url": "https://github.com/buildbuddy-io/bazel/releases/download/5.0.321/bazel-5.0.321-linux-arm64",
-        "sha256": "0d81fe62e060d6b8a862f1ea553afc571bba2aa2cbbff97c59ada3ea20b7d2bb",
+        "url": "https://github.com/buildbuddy-io/bazel/releases/download/5.0.516/bazel-5.0.516-linux-arm64",
+        "sha256": "4066827c43ccda642dc87b7a4e4016ebf7cbf959c31c8316d7cca52531d38c2b",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/buildbuddy-io/bazel/releases/download/5.0.321/bazel-5.0.321-linux-x86_64",
-        "sha256": "54282799c6c2e4ca4e2589d8c9c23b7e7caa3a6faa87a53a06cbe990a353550e",
+        "url": "https://github.com/buildbuddy-io/bazel/releases/download/5.0.516/bazel-5.0.516-linux-x86_64",
+        "sha256": "436180b06bbed6aa9cd65c680b4f65d1001c8830626ea885f5e2b87e968113d1",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/buildbuddy-io/bazel/releases/download/5.0.321/bazel-5.0.321-darwin-arm64",
-        "sha256": "37a249d779fa2c1259abccc467bd1fdbc5723073c2431753942a95261174b22f",
+        "url": "https://github.com/buildbuddy-io/bazel/releases/download/5.0.516/bazel-5.0.516-darwin-arm64",
+        "sha256": "f37072a382644e0b72ec196b5bf68d699f796c078ee40fd5d6b8e5c261a840b8",
         "os": "macos",
         "cpu": "arm64"
       }
@@ -86,22 +86,22 @@
     "binaries": [
       {
         "kind": "file",
-        "url": "https://github.com/bazel-contrib/buildtools/releases/download/v8.2.0/buildifier-linux-arm64",
-        "sha256": "c624a833bfa64d3a457ef0235eef0dbda03694768aab33f717a7ffd3f803d272",
+        "url": "https://github.com/bazel-contrib/buildtools/releases/download/v8.5.1/buildifier-linux-arm64",
+        "sha256": "947bf6700d708026b2057b09bea09abbc3cafc15d9ecea35bb3885c4b09ccd04",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/bazel-contrib/buildtools/releases/download/v8.2.0/buildifier-linux-amd64",
-        "sha256": "3e79e6c0401b5f36f8df4dfc686127255d25c7eddc9599b8779b97b7ef4cdda7",
+        "url": "https://github.com/bazel-contrib/buildtools/releases/download/v8.5.1/buildifier-linux-amd64",
+        "sha256": "887377fc64d23a850f4d18a077b5db05b19913f4b99b270d193f3c7334b5a9a7",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/bazel-contrib/buildtools/releases/download/v8.2.0/buildifier-darwin-arm64",
-        "sha256": "e08381a3ed1d59c0a17d1cee1d4e7684c6ce1fc3b5cfa1bd92a5fe978b38b47d",
+        "url": "https://github.com/bazel-contrib/buildtools/releases/download/v8.5.1/buildifier-darwin-arm64",
+        "sha256": "62836a9667fa0db309b0d91e840f0a3f2813a9c8ea3e44b9cd58187c90bc88ba",
         "os": "macos",
         "cpu": "arm64"
       }
@@ -139,29 +139,29 @@
     "binaries": [
       {
         "kind": "file",
-        "url": "https://github.com/bazelbuild/buildtools/releases/download/v8.2.1/buildozer-linux-arm64",
-        "sha256": "e55b56861a390cc993402d2974d5b74a097694f64eb08599dc704bdd7dde6484",
+        "url": "https://github.com/bazelbuild/buildtools/releases/download/v8.5.1/buildozer-linux-arm64",
+        "sha256": "87ee1d2d81d08ccae8f9147fc58503967c85878279e892f2990912412feef1a1",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/bazelbuild/buildtools/releases/download/v8.2.1/buildozer-linux-amd64",
-        "sha256": "04454a6a89c64c603027cc3371eb1c36e48727e04558e077c20ec37c9c2f831a",
+        "url": "https://github.com/bazelbuild/buildtools/releases/download/v8.5.1/buildozer-linux-amd64",
+        "sha256": "2b745ca2ad41f1e01673fb59ac50af6b45ca26105c1d20fad64c3d05a95522f5",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/bazelbuild/buildtools/releases/download/v8.2.1/buildozer-darwin-arm64",
-        "sha256": "a981182561f67ed697b0e810714307c8475bce68c069f819212fe36f12d77872",
+        "url": "https://github.com/bazelbuild/buildtools/releases/download/v8.5.1/buildozer-darwin-arm64",
+        "sha256": "d0cf2f6e11031d62bfd4584e46eb6bb708a883ff948be76538b34b83de833262",
         "os": "macos",
         "cpu": "arm64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/bazelbuild/buildtools/releases/download/v8.2.1/buildozer-darwin-amd64",
-        "sha256": "1284b7416d9ebbb50033645fc648985f9b2e0f38e7f22f79c0398c97d38d146c",
+        "url": "https://github.com/bazelbuild/buildtools/releases/download/v8.5.1/buildozer-darwin-amd64",
+        "sha256": "b85b9ad59c1543999a5d8bc8bee6e42b9f025be3ff520bc2d090213698850b43",
         "os": "macos",
         "cpu": "x86_64"
       }
@@ -171,33 +171,33 @@
     "binaries": [
       {
         "kind": "archive",
-        "url": "https://github.com/google/go-containerregistry/releases/download/v0.20.6/go-containerregistry_Linux_arm64.tar.gz",
+        "url": "https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_arm64.tar.gz",
         "file": "crane",
-        "sha256": "fc0515857bc38e4ddd2d37a5ab03fb5959449c7b2d4ad759bcc1174ac0cad91b",
+        "sha256": "898c0cff975f898a33e8c4580bdafb0e7c02c7faa33374e946762f97c4ab7110",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/google/go-containerregistry/releases/download/v0.20.6/go-containerregistry_Linux_x86_64.tar.gz",
+        "url": "https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_x86_64.tar.gz",
         "file": "crane",
-        "sha256": "c1d593d01551f2c9a3df5ca0a0be4385a839bd9b86d4a76e18d7b17d16559127",
+        "sha256": "0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/google/go-containerregistry/releases/download/v0.20.6/go-containerregistry_Darwin_arm64.tar.gz",
+        "url": "https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Darwin_arm64.tar.gz",
         "file": "crane",
-        "sha256": "ae30b28498de3e1ac51a37042eab46116ec70d86aa9d10431a1fbde35b9918b9",
+        "sha256": "2231fc8df8806d20d680ff1225db44e095a55dd6ac1ae8eced4faf4b278b78fb",
         "os": "macos",
         "cpu": "arm64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/google/go-containerregistry/releases/download/v0.20.6/go-containerregistry_Darwin_x86_64.tar.gz",
+        "url": "https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Darwin_x86_64.tar.gz",
         "file": "crane",
-        "sha256": "5c9ad72fff8e92466e6162274fda18a59d16629025c3f1eb43cb3de494cbddc5",
+        "sha256": "6fedd06a648c11335f0e8b9547e4783002c30e9336047fec292942cd518bb799",
         "os": "macos",
         "cpu": "x86_64"
       }
@@ -207,25 +207,25 @@
     "binaries": [
       {
         "kind": "archive",
-        "url": "https://github.com/homeport/dyff/releases/download/v1.11.2/dyff_1.11.2_linux_arm64.tar.gz",
+        "url": "https://github.com/homeport/dyff/releases/download/v1.12.0/dyff_1.12.0_linux_arm64.tar.gz",
         "file": "dyff",
-        "sha256": "132cecbf4982628e8d47e30f5d25f987bb3f0a73a19fd1f1f23108559f1fb2f6",
+        "sha256": "c9710f57940306abc1e34e2bf1a1ba94e6a92c543cde4e5dfaea169ded06e832",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/homeport/dyff/releases/download/v1.11.2/dyff_1.11.2_linux_amd64.tar.gz",
+        "url": "https://github.com/homeport/dyff/releases/download/v1.12.0/dyff_1.12.0_linux_amd64.tar.gz",
         "file": "dyff",
-        "sha256": "84e952f8ac40c8824de83d81261f9f6c5b984b5ff367eb08b688e0c1450a4f85",
+        "sha256": "50b43017a7474c2216694d0b5387439488a1d3c2b5eefe1674cd0e5c18bc0316",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/homeport/dyff/releases/download/v1.11.2/dyff_1.11.2_darwin_arm64.tar.gz",
+        "url": "https://github.com/homeport/dyff/releases/download/v1.12.0/dyff_1.12.0_darwin_arm64.tar.gz",
         "file": "dyff",
-        "sha256": "1bdb0e5e26302d976ea4a0fdd19cb25b0b2f765c8dc63cdd6b4f243027be8775",
+        "sha256": "3c1bbefb44ec92675c9fc1349a102a41d2568f294fd1fd4e468dc0804944040f",
         "os": "macos",
         "cpu": "arm64"
       }
@@ -235,25 +235,25 @@
     "binaries": [
       {
         "kind": "archive",
-        "url": "https://github.com/cli/cli/releases/download/v2.87.3/gh_2.87.3_linux_arm64.tar.gz",
-        "file": "gh_2.87.3_linux_arm64/bin/gh",
-        "sha256": "5f5d89563bf26751e2173b37e594065504e85b6b781c1f1832d24bf2c2b4554f",
+        "url": "https://github.com/cli/cli/releases/download/v2.107.0/gh_2.107.0_linux_arm64.tar.gz",
+        "file": "gh_2.107.0_linux_arm64/bin/gh",
+        "sha256": "2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/cli/cli/releases/download/v2.87.3/gh_2.87.3_linux_amd64.tar.gz",
-        "file": "gh_2.87.3_linux_amd64/bin/gh",
-        "sha256": "c6e5537631fca45f277ef405ce8751d139b491e9402cc20891a003525a8773b2",
+        "url": "https://github.com/cli/cli/releases/download/v2.107.0/gh_2.107.0_linux_amd64.tar.gz",
+        "file": "gh_2.107.0_linux_amd64/bin/gh",
+        "sha256": "3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/cli/cli/releases/download/v2.87.3/gh_2.87.3_macOS_arm64.zip",
-        "file": "gh_2.87.3_macOS_arm64/bin/gh",
-        "sha256": "dedfc6f569e9dbc5b92d47dce44acadbdf5b6b7a861510db0c748dfac55002f6",
+        "url": "https://github.com/cli/cli/releases/download/v2.107.0/gh_2.107.0_macOS_arm64.zip",
+        "file": "gh_2.107.0_macOS_arm64/bin/gh",
+        "sha256": "91e143fc21df77ec3130b7e68711f71075dd6aae330296f25fc8819a2f574fbe",
         "os": "macos",
         "cpu": "arm64"
       }
@@ -263,22 +263,22 @@
     "binaries": [
       {
         "kind": "file",
-        "url": "https://github.com/mvdan/gofumpt/releases/download/v0.9.2/gofumpt_v0.9.2_linux_arm64",
-        "sha256": "5acaa5a554050f55fc81ef02a8b0d14ab6b3c058a84513885286dc52d3451645",
+        "url": "https://github.com/mvdan/gofumpt/releases/download/v0.12.0/gofumpt_v0.12.0_linux_arm64",
+        "sha256": "4322f081241ab0618356aa5921a8c110e4c7acfc17175cc15dc57b2f4a4b652d",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/mvdan/gofumpt/releases/download/v0.9.2/gofumpt_v0.9.2_linux_amd64",
-        "sha256": "72cf61b12fef91eab6df6db4a4284f30616b5ead330112e28a1fa1cb15e57339",
+        "url": "https://github.com/mvdan/gofumpt/releases/download/v0.12.0/gofumpt_v0.12.0_linux_amd64",
+        "sha256": "3bc4fcad497439918f5f56d4987de4709a99da0a355e6bec13a7278532b01d38",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/mvdan/gofumpt/releases/download/v0.9.2/gofumpt_v0.9.2_darwin_arm64",
-        "sha256": "c241fb742599a6cb0563d7377f59def65d451b23dd718dbc6ddf4ab5e695e8f1",
+        "url": "https://github.com/mvdan/gofumpt/releases/download/v0.12.0/gofumpt_v0.12.0_darwin_arm64",
+        "sha256": "1a3e325b956ed12c21031d9e13382bd51a4fabb57de8d40428819b9583c3cfb9",
         "os": "macos",
         "cpu": "arm64"
       }
@@ -360,29 +360,29 @@
     "binaries": [
       {
         "kind": "file",
-        "url": "https://github.com/kubernetes-sigs/kind/releases/download/v0.30.0/kind-linux-arm64",
-        "sha256": "7ea2de9d2d190022ed4a8a4e3ac0636c8a455e460b9a13ccf19f15d07f4f00eb",
+        "url": "https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-arm64",
+        "sha256": "20022bee6cfcd5086cb7234d218e3454e6090022f2a8f55d1fa7fcf42c3867a2",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/kubernetes-sigs/kind/releases/download/v0.30.0/kind-linux-amd64",
-        "sha256": "517ab7fc89ddeed5fa65abf71530d90648d9638ef0c4cde22c2c11f8097b8889",
+        "url": "https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64",
+        "sha256": "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/kubernetes-sigs/kind/releases/download/v0.30.0/kind-darwin-arm64",
-        "sha256": "ceaf40df1d1551c481fb50e3deb5c3deecad5fd599df5469626b70ddf52a1518",
+        "url": "https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-darwin-arm64",
+        "sha256": "0c8c7dbe5e23594a198b786c4bc13dacc101fa6196b0cb0b23a1ca44e61f4b4f",
         "os": "macos",
         "cpu": "arm64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/kubernetes-sigs/kind/releases/download/v0.30.0/kind-darwin-amd64",
-        "sha256": "4f0b6e3b88bdc66d922c08469f05ef507d4903dd236e6319199bb9c868eed274",
+        "url": "https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-darwin-amd64",
+        "sha256": "5a99f26f57246dc9319dd294803313197a0f34d33c525b3ea8b655db5916ece0",
         "os": "macos",
         "cpu": "x86_64"
       }
@@ -464,25 +464,25 @@
     "binaries": [
       {
         "kind": "archive",
-        "url": "https://github.com/astral-sh/ruff/releases/download/0.15.5/ruff-aarch64-unknown-linux-gnu.tar.gz",
+        "url": "https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-aarch64-unknown-linux-gnu.tar.gz",
         "file": "ruff-aarch64-unknown-linux-gnu/ruff",
-        "sha256": "cd01e3c9df2d6c1324744883a796e6693642494f2f6222a4f158da36f84908ce",
+        "sha256": "e89128ab7eee13d3d641b40098146ad7d4171f70bbb11a358838dc019a9dede3",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/astral-sh/ruff/releases/download/0.15.5/ruff-x86_64-unknown-linux-gnu.tar.gz",
+        "url": "https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-x86_64-unknown-linux-gnu.tar.gz",
         "file": "ruff-x86_64-unknown-linux-gnu/ruff",
-        "sha256": "ac0336520fd986b3bd7c510b1f9d3049e0d150ddaab754cfa5c5eaf8cbb840ce",
+        "sha256": "1dedddb9cf7cf14b1e15192a5b8fc916a0fcab9517ada3a1a861f9cbcdd3a3cf",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/astral-sh/ruff/releases/download/0.15.5/ruff-aarch64-apple-darwin.tar.gz",
+        "url": "https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-aarch64-apple-darwin.tar.gz",
         "file": "ruff-aarch64-apple-darwin/ruff",
-        "sha256": "f39400f9504c940fa4eb46b02e2d4889a9f86b81ce4c57bda02ea3568894d094",
+        "sha256": "85eeaf4bebec0a151e030f923096612a2a4eb6b55c676a8842f407ad2fac5ccf",
         "os": "macos",
         "cpu": "arm64"
       }
@@ -492,22 +492,22 @@
     "binaries": [
       {
         "kind": "file",
-        "url": "https://github.com/mvdan/sh/releases/download/v3.12.0/shfmt_v3.12.0_linux_arm64",
-        "sha256": "5f3fe3fa6a9f766e6a182ba79a94bef8afedafc57db0b1ad32b0f67fae971ba4",
+        "url": "https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_arm64",
+        "sha256": "80d76b688845a088c186a33842ab92678de473535e8c4a52a8777d0c69bd435a",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/mvdan/sh/releases/download/v3.12.0/shfmt_v3.12.0_linux_amd64",
-        "sha256": "d9fbb2a9c33d13f47e7618cf362a914d029d02a6df124064fff04fd688a745ea",
+        "url": "https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_amd64",
+        "sha256": "f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/mvdan/sh/releases/download/v3.12.0/shfmt_v3.12.0_darwin_arm64",
-        "sha256": "d903802e0ce3ecbc82b98512f55ba370b0d37a93f3f78de394f5b657052b33dd",
+        "url": "https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_darwin_arm64",
+        "sha256": "f47c095e05b61181986ae2043ff5025b6b7232ac194a75f519ab3f8e364653a9",
         "os": "macos",
         "cpu": "arm64"
       }
@@ -517,25 +517,25 @@
     "binaries": [
       {
         "kind": "archive",
-        "url": "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.aarch64.tar.gz",
-        "file": "shellcheck-v0.11.0/shellcheck",
-        "sha256": "68a8133197a50beb8803f8d42f9908d1af1c5540d4bb05fdfca8c1fa47decefc",
+        "url": "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.aarch64.tar.gz",
+        "file": "shellcheck-v0.12.0/shellcheck",
+        "sha256": "67c620344c90f87fe229844d537bc45499c9e6bb93efeb136d0ccf05b6f51aed",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.gz",
-        "file": "shellcheck-v0.11.0/shellcheck",
-        "sha256": "b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6",
+        "url": "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.gz",
+        "file": "shellcheck-v0.12.0/shellcheck",
+        "sha256": "11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.darwin.aarch64.tar.gz",
-        "file": "shellcheck-v0.11.0/shellcheck",
-        "sha256": "339b930feb1ea764467013cc1f72d09cd6b869ebf1013296ba9055ab2ffbd26f",
+        "url": "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.darwin.aarch64.tar.gz",
+        "file": "shellcheck-v0.12.0/shellcheck",
+        "sha256": "c014f7e5f766d68c9ce6f2cd322f8c2b7e531dc7ad7f008b30ec76b6d606a307",
         "os": "macos",
         "cpu": "arm64"
       }
@@ -545,33 +545,33 @@
     "binaries": [
       {
         "kind": "archive",
-        "url": "https://github.com/mikefarah/yq/releases/download/v4.52.4/yq_linux_arm64.tar.gz",
+        "url": "https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_arm64.tar.gz",
         "file": "./yq_linux_arm64",
-        "sha256": "10a4a2093090363a00b55ad52e132a082f9652970cb8f1ad35a1ae048b917e6e",
+        "sha256": "8c6ab9c3986a59dc25ae18ae26218e06f8195539879057cc1455acaaf197e9c0",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/mikefarah/yq/releases/download/v4.52.4/yq_linux_amd64.tar.gz",
+        "url": "https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64.tar.gz",
         "file": "./yq_linux_amd64",
-        "sha256": "3fa3c1c32d94520102ea4d853d03c3ab907867d964540e896410ad8a7fc6c8f7",
+        "sha256": "9712220c831772cd6f82598900dafb30542ba525d0345d8b0b7eda5fe7bd12ee",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/mikefarah/yq/releases/download/v4.52.4/yq_darwin_arm64.tar.gz",
+        "url": "https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_darwin_arm64.tar.gz",
         "file": "./yq_darwin_arm64",
-        "sha256": "99778ab9ac307b89889607a8f84b4c16e668077ccb8665617547b9059a219ecc",
+        "sha256": "b8c0e95c66cded646e0134db292be83b7b2f065478d19247eedc7352aaa20b0a",
         "os": "macos",
         "cpu": "arm64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/mikefarah/yq/releases/download/v4.52.4/yq_darwin_amd64.tar.gz",
+        "url": "https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_darwin_amd64.tar.gz",
         "file": "./yq_darwin_amd64",
-        "sha256": "b05d49a6e4dd1897bf3a16e080b249f16ac7c87b7e6ce85253d52f130b671b6a",
+        "sha256": "bbf90c418e1cbcb4cae793e4d9f8cbb2848c38e140a2bedc59fbeb7e396dce84",
         "os": "macos",
         "cpu": "x86_64"
       }
