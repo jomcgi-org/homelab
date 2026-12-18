@@ -20,4 +20,4 @@ images:
     # change that edits the gate's code or its image config updates this line in
     # the same change, the same way as the credential plugin pin in
     # resources/patches/atelet-image-credentials.yaml.
-    digest: sha256:67cfc7a7700243d1f29135c2714e933fa6f0baebd422e71daf04bc7e1e86edd8 # ratchet-allow: image-digest (kustomize has no build pin; resources_test keeps it equal to the Bazel image digest)
+    digest: sha256:48387a4da8e7c3744fd8e8cd634a65fbaab89904f8162206739ba9638b72e39b # ratchet-allow: image-digest (kustomize has no build pin; resources_test keeps it equal to the Bazel image digest)
