@@ -642,7 +642,7 @@ def test_active_managers_and_upstream_chart_updates_remain_available():
             "addLabels": ["upstream-chart"],
         }
     ]
-    # Exact holds and first-party publishers are the only disabled dependencies.
+    # First-party publishers are the only disabled dependencies.
     assert [
         rule["description"]
         for rule in config["packageRules"]
@@ -654,7 +654,6 @@ def test_active_managers_and_upstream_chart_updates_remain_available():
             "are not upgrade targets."
         ),
         "First-party image versions are published and promoted by CI and Kargo.",
-        "Hold the Envoy Gateway and Proxy family while the header regression and paired guard are resolved.",
     ]
 
 
@@ -796,7 +795,7 @@ def test_overlays_are_scanned_and_python_regeneration_is_root_only(values_files)
     ]
 
 
-def test_envoy_family_is_held_but_cloudflared_and_other_upstreams_are_eligible():
+def test_envoy_family_and_other_upstreams_are_eligible():
     config = json.loads((ROOT / "renovate.json").read_text())
     for name in (
         "envoyproxy/gateway-helm",
@@ -806,9 +805,11 @@ def test_envoy_family_is_held_but_cloudflared_and_other_upstreams_are_eligible()
         "envoyproxy/envoy",
         "docker.io/envoyproxy/envoy",
         "envoyproxy/gateway",
+        "cloudflare/cloudflared",
+        "docker.io/istio/proxyv2",
+        "node",
+        "pnpm",
     ):
-        assert _dependency_is_disabled(config, name)
-    for name in ("cloudflare/cloudflared", "docker.io/istio/proxyv2", "node", "pnpm"):
         assert not _dependency_is_disabled(config, name)
     assert _dependency_is_disabled(
         config, "ghcr.io/jomcgi/homelab/projects/factory/connector"

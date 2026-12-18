@@ -39,9 +39,6 @@ and CI must also pass before an update can merge.
 Ordinary major upgrades require manual merge after independent review and CI.
 They stay separate and carry `major-upgrade`.
 
-- Envoy Gateway charts, Gateway and Proxy images, and the paired downloaded
-  binaries stay disabled while the known header regression is resolved. The
-  separate guard owner decides when the compatibility hold can be removed.
 - Firecracker, Kata and k3s binary updates require dashboard approval and do not
   auto-merge. Firecracker changes invalidate snapshots and need the coordinated
   runtime/base-signature migration documented beside the pins.
@@ -119,7 +116,7 @@ compatibility hold remains binding until its migration or evidence is ready.
 | Hex package tuples and mutable installer | Resolver/lock code gap | Regenerate and validate the complete transitive closure, including integrity, instead of changing independent tuple versions. |
 | Muse stable channel | Adapter/state code gap | Its public channel and checksum manifest are readable but lack release timestamps. Add durable first-seen aging and checksum-paired updates. Runtime fixtures must validate compatibility. |
 | Demo Abseil/Bazel distdir | Deliberate fixture compatibility hold | Regenerate its fixed offline closure and prove the zero-egress fixture before advancing the parallel URL/checksum arrays. |
-| Envoy family, Firecracker snapshots, Kata/k3s, Loom/schema fixtures and explicit API bounds | Existing compatibility holds listed above | Preserve the exact holds; only the corresponding regression fix, coordinated migration or fixture validation can remove them. Ordinary majors outside these explicit boundaries stay eligible. |
+| Firecracker snapshots, Kata/k3s, Loom/schema fixtures and explicit API bounds | Existing compatibility holds listed above | Preserve the exact holds; only the corresponding regression fix, coordinated migration or fixture validation can remove them. Ordinary majors outside these explicit boundaries stay eligible. |
 
 Unsupported supplemental advisory sources, CI credential isolation and any
 missing identity renewal/wiring are engineering/evidence gaps, not compatibility
