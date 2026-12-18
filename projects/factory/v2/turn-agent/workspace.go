@@ -156,18 +156,68 @@ func initWorkspaceFromBundle(ctx context.Context, workspaceDir, bundlePath, base
 	if _, err := runGit(ctx, workspaceDir, "bundle", "verify", bundlePath); err != nil {
 		return fmt.Errorf("git bundle verify base.bundle: %w", err)
 	}
-	if _, err := runGit(ctx, workspaceDir, "fetch", "--quiet", bundlePath, "HEAD:refs/factory/base"); err != nil {
-		// Fall back to fetching all refs when bundle has named branches without HEAD.
-		if _, err2 := runGit(ctx, workspaceDir, "fetch", "--quiet", bundlePath, "refs/*:refs/*"); err2 != nil {
-			return fmt.Errorf("git fetch base.bundle: %w (fallback: %v)", err, err2)
-		}
+	unbundleOut, err := runGit(ctx, workspaceDir, "bundle", "unbundle", bundlePath)
+	if err != nil {
+		return fmt.Errorf("git bundle unbundle base.bundle: %w", err)
 	}
-	targetRef := "refs/factory/base"
+	resolvedBase := selectBundleHead(unbundleOut, baseSHA)
+	if resolvedBase == "" {
+		return errors.New("git bundle unbundle base.bundle: bundle advertised no refs")
+	}
+	// Shallow base.bundle archives (--depth=1) carry the exact base commit and
+	// its full tree without ancestor commits. Record a shallow boundary when
+	// any parent of resolvedBase is absent so git checkout and diff work cleanly.
+	if err := markShallowIfParentMissing(ctx, workspaceDir, filepath.Join(workspaceDir, ".git"), resolvedBase); err != nil {
+		return fmt.Errorf("mark shallow base boundary: %w", err)
+	}
+	if _, err := runGit(ctx, workspaceDir, "update-ref", "refs/factory/base", resolvedBase); err != nil {
+		return fmt.Errorf("git update-ref refs/factory/base: %w", err)
+	}
+	targetRef := resolvedBase
 	if baseSHA != "" {
 		targetRef = baseSHA
 	}
 	if _, err := runGit(ctx, workspaceDir, "checkout", "--quiet", "--detach", targetRef); err != nil {
 		return fmt.Errorf("git checkout %s: %w", targetRef, err)
+	}
+	return nil
+}
+
+func selectBundleHead(unbundleOut, preferredSHA string) string {
+	preferred := strings.ToLower(strings.TrimSpace(preferredSHA))
+	var headSHA, firstSHA string
+	for _, line := range strings.Split(unbundleOut, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		sha := strings.ToLower(fields[0])
+		ref := fields[1]
+		if firstSHA == "" {
+			firstSHA = sha
+		}
+		if preferred != "" && sha == preferred {
+			return sha
+		}
+		if ref == "HEAD" {
+			headSHA = sha
+		}
+	}
+	if headSHA != "" {
+		return headSHA
+	}
+	return firstSHA
+}
+
+func markShallowIfParentMissing(ctx context.Context, repoDir, gitDir, commitSHA string) error {
+	parentsOut, err := runGit(ctx, repoDir, "rev-parse", commitSHA+"^@")
+	if err != nil {
+		return nil
+	}
+	for _, p := range strings.Fields(parentsOut) {
+		if _, err := runGit(ctx, repoDir, "cat-file", "-e", p+"^{commit}"); err != nil {
+			return os.WriteFile(filepath.Join(gitDir, "shallow"), []byte(commitSHA+"\n"), 0o600)
+		}
 	}
 	return nil
 }

@@ -260,3 +260,58 @@ func TestClassifyTurnArtifactOutcome(t *testing.T) {
 		t.Errorf("valid changes = %q", out)
 	}
 }
+
+func TestVerifyBundleAcceptsShallowBaseBundle(t *testing.T) {
+	ctx := context.Background()
+	fx := newBundleFixture(t)
+
+	// Add a second commit on main so a --depth=1 fetch omits the root parent.
+	if err := os.WriteFile(filepath.Join(fx.workDir, "README.md"), []byte("v2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, fx.workDir, "add", "README.md")
+	runTestGit(t, fx.workDir, "commit", "-qm", "second base commit")
+	shallowBaseSHA := runTestGit(t, fx.workDir, "rev-parse", "HEAD")
+	runTestGit(t, fx.workDir, "push", "-q", fx.baseRepo, "HEAD:refs/heads/main")
+
+	shallowBare := filepath.Join(t.TempDir(), "shallow-base.git")
+	runTestGit(t, t.TempDir(), "init", "--bare", "-q", shallowBare)
+	runTestGit(t, shallowBare, "fetch", "--no-tags", "--depth=1", "file://"+fx.baseRepo, "refs/heads/main:refs/heads/main")
+	runTestGit(t, shallowBare, "symbolic-ref", "HEAD", "refs/heads/main")
+	baseBundlePath := filepath.Join(t.TempDir(), "base.bundle")
+	runTestGit(t, shallowBare, "bundle", "create", baseBundlePath, "HEAD", "refs/heads/main")
+	baseBundleBytes, err := os.ReadFile(baseBundlePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Create a candidate commit on top of shallowBaseSHA.
+	runTestGit(t, fx.workDir, "checkout", "-q", "-b", "factory/shallow-test", shallowBaseSHA)
+	if err := os.WriteFile(filepath.Join(fx.workDir, "change.txt"), []byte("ok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, fx.workDir, "add", "change.txt")
+	runTestGit(t, fx.workDir, "commit", "-qm", "feat: shallow change")
+	headSHA := runTestGit(t, fx.workDir, "rev-parse", "HEAD")
+	treeSHA := runTestGit(t, fx.workDir, "rev-parse", "HEAD^{tree}")
+	patchPath := filepath.Join(t.TempDir(), "patch.bundle")
+	runTestGit(t, fx.workDir, "bundle", "create", patchPath, shallowBaseSHA+"..refs/heads/factory/shallow-test")
+	patchBytes, err := os.ReadFile(patchPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	verified, err := VerifyBundle(ctx, BundleVerifyRequest{
+		BaseBundle:      baseBundleBytes,
+		PatchBundle:     patchBytes,
+		Manifest:        review.TurnManifest{BaseSHA: shallowBaseSHA, HeadSHA: headSHA, TreeSHA: treeSHA},
+		ExpectedBaseSHA: shallowBaseSHA,
+		ExpectedRef:     "refs/heads/factory/shallow-test",
+	})
+	if err != nil {
+		t.Fatalf("VerifyBundle(shallow base.bundle): %v", err)
+	}
+	if verified.HeadSHA != headSHA || verified.TreeSHA != treeSHA || len(verified.ChangedFilePaths) != 1 || verified.ChangedFilePaths[0] != "change.txt" {
+		t.Fatalf("unexpected verified bundle: %+v", verified)
+	}
+}
