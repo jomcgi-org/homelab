@@ -545,6 +545,7 @@ func buildAuthorApplyPassActivities(cfg roles.Config, temporalClient workflowSta
 			Repo:                defaultRepoFull,
 			BaseBranch:          defaultBaseBranch,
 			MaxPerTick:          1,
+			MaxConcurrent:       2,
 		},
 		SessionMerges: &schedules.SessionMergeScanner{
 			Store:      newMemSessionMergeStore(ghREST, defaultRepoFull),

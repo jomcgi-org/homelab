@@ -630,11 +630,25 @@ func (a *RunnerActivities) AwaitTurnCommit(ctx context.Context, in AwaitTurnComm
 					Name:     in.ActorName,
 				},
 			})
-			if actorErr == nil {
+			if actorErr != nil {
+				if status.Code(actorErr) == codes.NotFound {
+					// Substrate auto-deletes exited fork actors; re-check grant
+					// once in case commit raced actor deletion.
+					if finalRes, finalDone, _ := checkGrant(); finalDone {
+						return finalRes, nil
+					}
+					return AwaitTurnCommitResult{}, temporal.NewNonRetryableApplicationError(
+						fmt.Sprintf("actor %s/%s disappeared before committing turn %s", in.Atespace, in.ActorName, in.TurnID),
+						"ActorNotFound",
+						nil,
+					)
+				}
+			} else {
 				st := actor.GetStatus()
 				crashed := st.GetState() == ateapi.ActorState_ACTOR_STATE_CRASHED
+				deleting := st.GetState() == ateapi.ActorState_ACTOR_STATE_DELETING
 				exited := st.GetFork() != nil && st.GetFork().GetExitTime() != nil
-				if crashed || exited {
+				if crashed || deleting || exited {
 					// Re-check grant once in case commit raced container exit.
 					if finalRes, finalDone, _ := checkGrant(); finalDone {
 						return finalRes, nil
@@ -643,6 +657,13 @@ func (a *RunnerActivities) AwaitTurnCommit(ctx context.Context, in AwaitTurnComm
 						return AwaitTurnCommitResult{}, temporal.NewNonRetryableApplicationError(
 							fmt.Sprintf("actor %s/%s crashed before committing turn %s", in.Atespace, in.ActorName, in.TurnID),
 							"ActorCrashed",
+							nil,
+						)
+					}
+					if deleting {
+						return AwaitTurnCommitResult{}, temporal.NewNonRetryableApplicationError(
+							fmt.Sprintf("actor %s/%s deleting before committing turn %s", in.Atespace, in.ActorName, in.TurnID),
+							"ActorDeleting",
 							nil,
 						)
 					}

@@ -66,9 +66,26 @@ func GracefulDeadline(maxLifetimeSeconds int) time.Duration {
 	return time.Duration(budget) * time.Second
 }
 
+// cliUsesStdinPrompt reports whether BuildCLICommand expects assignment.Prompt
+// to be streamed over stdin rather than passed as a CLI argument (preventing
+// Linux/gVisor MAX_ARG_STRLEN E2BIG failures on prompts > 128 KiB).
+func cliUsesStdinPrompt(a *Assignment) bool {
+	if a == nil || len(a.Command) > 0 {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(a.CLI)) {
+	case "claude", "codex":
+		return true
+	default:
+		return false
+	}
+}
+
 // BuildCLICommand constructs the argv for the configured CLI ("claude",
 // "codex", or "command"). An explicit non-empty a.Command slice always runs
-// directly so custom turns and verification probes work cleanly.
+// directly so custom turns and verification probes work cleanly. For "claude"
+// and "codex", the prompt is delivered via stdin instead of argv so large
+// prompts never hit E2BIG.
 func BuildCLICommand(a *Assignment) (string, []string, error) {
 	if len(a.Command) > 0 {
 		if strings.TrimSpace(a.Command[0]) == "" {
@@ -79,7 +96,7 @@ func BuildCLICommand(a *Assignment) (string, []string, error) {
 	switch strings.ToLower(strings.TrimSpace(a.CLI)) {
 	case "claude":
 		args := []string{
-			"-p", a.Prompt,
+			"-p",
 			"--output-format", "stream-json",
 			"--verbose",
 		}
@@ -112,9 +129,9 @@ func BuildCLICommand(a *Assignment) (string, []string, error) {
 			args = append(args, "--model", a.Model)
 		}
 		if a.Resume && a.SessionID != "" {
-			args = append(args, a.SessionID, a.Prompt)
+			args = append(args, a.SessionID, "-")
 		} else {
-			args = append(args, a.Prompt)
+			args = append(args, "-")
 		}
 		return "codex", args, nil
 
@@ -153,6 +170,9 @@ func ExecuteTurnCommand(
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = workspaceDir
 	cmd.Env = mergeEnv(os.Environ(), extraEnv, assignment.Env)
+	if cliUsesStdinPrompt(assignment) {
+		cmd.Stdin = strings.NewReader(assignment.Prompt)
+	}
 
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {

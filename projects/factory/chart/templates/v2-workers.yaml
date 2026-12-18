@@ -493,6 +493,7 @@ spec:
               protocol: TCP
     - toFQDNs:
         - matchName: api.github.com
+        - matchName: github.com
       toPorts:
         - ports:
             - port: "443"
