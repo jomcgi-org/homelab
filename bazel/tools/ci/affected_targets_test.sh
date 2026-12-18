@@ -175,7 +175,7 @@ setup_new_package() {
 	git add a/b/BUILD
 }
 check_new_package() {
-	if grep 'rdeps(' "$3" | grep -qF '"//a:*"' && grep 'rdeps(' "$3" | grep -qF '"//a/b:*"'; then
+	if grep -qF '"//a:*"' < <(grep 'rdeps(' "$3") && grep -qF '"//a/b:*"' < <(grep 'rdeps(' "$3"); then
 		pass "new_package"
 	else
 		fail "new_package" "$(cat "$3")"
@@ -392,7 +392,7 @@ EOF
 }
 
 check_py_map() {
-	grep "^set(" "$3" | grep -q "p:f.py" && pass "py_file_label" || fail "py_file_label" "label missing"
+	grep -q "p:f.py" < <(grep "^set(" "$3") && pass "py_file_label" || fail "py_file_label" "label missing"
 }
 
 # Test 8: Nested packages a/BUILD a/b/BUILD
@@ -408,7 +408,7 @@ setup_nested() {
 }
 
 check_nested() {
-	grep "^set(" "$3" | grep -q "a/b:nested.go" && pass "nested_label" || fail "nested_label" "label missing"
+	grep -q "a/b:nested.go" < <(grep "^set(" "$3") && pass "nested_label" || fail "nested_label" "label missing"
 }
 
 # Test 9: File outside package
@@ -452,7 +452,7 @@ setup_untracked() {
 }
 
 check_untracked() {
-	grep "^set(" "$3" | grep -q "p:new.py" && pass "untracked_file_label" || fail "untracked_file_label" "label missing"
+	grep -q "p:new.py" < <(grep "^set(" "$3") && pass "untracked_file_label" || fail "untracked_file_label" "label missing"
 }
 
 # Test 11a: SvelteKit + prefixed route files must be quoted in the query.
@@ -476,7 +476,7 @@ check_plus_label() {
 		fail "plus_label" "fell back to //..."
 	elif [[ "$(cat "$1")" != "//p:route_test" ]]; then
 		fail "plus_label" "expected //p:route_test, got '$(cat "$1")'"
-	elif grep "^set(" "$3" | grep -q '"//p:src/routes/+page.svelte"'; then
+	elif grep -q '"//p:src/routes/+page.svelte"' < <(grep "^set(" "$3"); then
 		pass "plus_label"
 	else
 		fail "plus_label" "unquoted label: $(grep '^set(' "$3")"

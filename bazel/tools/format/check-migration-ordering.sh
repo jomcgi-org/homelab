@@ -95,7 +95,7 @@ while IFS= read -r dir; do
 		max_base="$(printf '%s\n' "$base" | tail -n1)"
 		while IFS= read -r v; do
 			[ -z "$v" ] && continue
-			printf '%s\n' "$base" | grep -qxF "$v" && continue # already on base
+			grep -qxF "$v" <<<"$base" && continue # already on base
 			if [ ! "$v" \> "$max_base" ]; then
 				rc=1
 				echo "ERROR [$dir]: new migration $v is not after ${BASE_REF}'s latest ($max_base)." >&2

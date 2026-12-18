@@ -17,7 +17,7 @@ workerSelector:
     workload: code-runner
 containers:
   - name: code-runner
-    image: ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/gvisor-fork/code-runner@sha256:874f4872df03c238e0148c76f99091719d49e257097750bd906517c483f3daae # ratchet-allow: image-digest (kustomize has no build pin; resources_test keeps it equal to the Bazel image digest)
+    image: ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/gvisor-fork/code-runner@sha256:2eb50cdfafccc09358dc3509b40560b8f42ff8b7f8fff8651f22a71fdfb3554a # ratchet-allow: image-digest (kustomize has no build pin; resources_test keeps it equal to the Bazel image digest)
     command:
       - /bin/sh
       - /runner/start.sh

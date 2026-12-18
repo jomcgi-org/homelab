@@ -36,7 +36,7 @@ wait_node() {
 			if ssh -n "${FIRST}" "${kubectl} wait --for=condition=Ready node/${node} --timeout=5s" >/dev/null 2>&1; then
 				return 0
 			fi
-		elif ssh -n "${FIRST}" "${kubectl} get node ${node} --no-headers 2>/dev/null" | grep -q .; then
+		elif grep -q . < <(ssh -n "${FIRST}" "${kubectl} get node ${node} --no-headers 2>/dev/null"); then
 			return 0
 		fi
 		sleep 5

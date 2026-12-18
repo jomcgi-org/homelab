@@ -80,12 +80,12 @@ if ! grep -Fxq "$entry" /etc/fstab; then
 fi
 systemctl daemon-reload
 mountpoint -q "$state" || mount "$state"
-if ! findmnt -no OPTIONS --mountpoint "$state" | tr , '\n' | grep -Fxq discard; then
+if ! grep -Fxq discard < <(findmnt -no OPTIONS --mountpoint "$state" | tr , '\n'); then
 	mount -o remount,discard "$state"
 	fstrim "$state"
 fi
 dev="$(findmnt -no SOURCE --mountpoint "$state")"
-losetup -j "$image" | cut -d: -f1 | grep -Fxq "$dev"
+grep -Fxq "$dev" < <(losetup -j "$image" | cut -d: -f1)
 # Grow a smaller image online: extend the file, make the loop device read
 # the new size, then grow the mounted filesystem. Keep a larger image as it
 # is: an operator can have grown it past the computed size.

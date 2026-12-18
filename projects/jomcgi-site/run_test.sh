@@ -218,7 +218,7 @@ fi
 # 6d. sync: errors during the window but a good final check: success.
 reset $'1\n1\n'
 run env STAGE=prod MODE=sync >/dev/null
-tail -n1 "$work/calls" | grep -q "^$F_PROD$" || {
+grep -q "^$F_PROD$" < <(tail -n1 "$work/calls") || {
 	echo "sync should end with a confirming check"
 	cat "$work/calls"
 	exit 1
