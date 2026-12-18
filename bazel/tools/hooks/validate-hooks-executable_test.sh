@@ -58,7 +58,7 @@ run_test() {
 	fi
 
 	if [[ -n "$want_stderr_re" ]]; then
-		if ! echo "$stderr_out" | grep -qE "$want_stderr_re"; then
+		if ! grep -qE "$want_stderr_re" <<<"$stderr_out"; then
 			echo "FAIL [$name]: stderr $(printf '%q' "$stderr_out") did not match /$want_stderr_re/"
 			ok=false
 		fi

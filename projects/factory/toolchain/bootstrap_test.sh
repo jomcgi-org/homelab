@@ -6,7 +6,7 @@ fixture="$(mktemp -d)"
 trap 'rm -rf "$fixture"' EXIT
 mkdir -p "$fixture/repo/projects/factory/toolchain" "$fixture/repo/bazel/tools" "$fixture/bin"
 cp "$SCRIPT_DIR/bootstrap.sh" "$SCRIPT_DIR/install.py" "$fixture/repo/projects/factory/toolchain/"
-cp -r "$SCRIPT_DIR/browser" "$fixture/repo/projects/factory/toolchain/"
+cp -R "$SCRIPT_DIR/browser" "$fixture/repo/projects/factory/toolchain/"
 echo '{}' >"$fixture/repo/bazel/tools/tools.lock.json"
 echo '{}' >"$fixture/repo/package.json"
 mkdir -p "$fixture/repo/projects/jomcgi-site/web"
