@@ -645,7 +645,7 @@ func EvaluateSemgrep(cfg *SemgrepConfig, headSHA string, checks []CheckRun, comm
 	var latest *CheckRun
 	for i := range checks {
 		c := &checks[i]
-		if c.Name == cfg.CheckName && (cfg.AppID == 0 || c.AppID == cfg.AppID) && c.HeadSHA == headSHA {
+		if !c.IsStatus && c.Name == cfg.CheckName && (cfg.AppID == 0 || c.AppID == cfg.AppID) && c.HeadSHA == headSHA {
 			if latest == nil || c.ID > latest.ID {
 				latest = c
 			}

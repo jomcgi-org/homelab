@@ -475,6 +475,7 @@ type CheckRun struct {
 	Summary    string
 	Text       string
 	URL        string
+	IsStatus   bool
 }
 
 // CommitComparison is the GitHub compare result between base and head.

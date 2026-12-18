@@ -52,7 +52,7 @@ func newGuardedPRReviewEnv(t *testing.T) (*testsuite.TestWorkflowEnvironment, *a
 func TestPRReviewWorkflowShadowModeLifecycle(t *testing.T) {
 	env, runnerActs, reviewActs := newGuardedPRReviewEnv(t)
 
-	turnID := "pr-review-jomcgi-org-homelab-9001-r1"
+	turnID := workflows.PRReviewTurnID("jomcgi-org", "homelab", 9001, "default-test-run-id", 1)
 	actorName := activities.DeterministicActorName(turnID, 1)
 
 	var order []string
@@ -187,7 +187,7 @@ func TestPRReviewWorkflowShadowModeLifecycle(t *testing.T) {
 func TestPRReviewWorkflowActiveModePublish(t *testing.T) {
 	env, runnerActs, reviewActs := newGuardedPRReviewEnv(t)
 
-	turnID := "pr-review-jomcgi-org-homelab-9002-r1"
+	turnID := workflows.PRReviewTurnID("jomcgi-org", "homelab", 9002, "default-test-run-id", 1)
 	actorName := activities.DeterministicActorName(turnID, 1)
 
 	env.OnActivity(reviewActs.PrepareReview, mock.Anything, mock.Anything).Return(
@@ -290,7 +290,7 @@ func TestPRReviewWorkflowFACT11HeadRaceCancelsRunningActor(t *testing.T) {
 		}, nil,
 	).Once()
 
-	turn1 := "pr-review-jomcgi-org-homelab-9003-r1"
+	turn1 := workflows.PRReviewTurnID("jomcgi-org", "homelab", 9003, "default-test-run-id", 1)
 	actor1 := activities.DeterministicActorName(turn1, 1)
 
 	env.OnActivity(runnerActs.AcquireReviewSlot, mock.Anything, mock.Anything).Return(
@@ -558,7 +558,7 @@ func TestPRReviewWorkflowUsesPreparedRuntimeDefaultsAndSafeFallbacks(t *testing.
 	t.Run("uses defaults returned by PrepareReview when PRReviewInput omits them", func(t *testing.T) {
 		env, runnerActs, reviewActs := newGuardedPRReviewEnv(t)
 
-		turnID := "pr-review-jomcgi-org-homelab-9011-r1"
+		turnID := workflows.PRReviewTurnID("jomcgi-org", "homelab", 9011, "default-test-run-id", 1)
 		actorName := activities.DeterministicActorName(turnID, 1)
 
 		env.OnActivity(reviewActs.PrepareReview, mock.Anything, mock.Anything).Return(
@@ -645,7 +645,7 @@ func TestPRReviewWorkflowUsesPreparedRuntimeDefaultsAndSafeFallbacks(t *testing.
 	t.Run("falls back to safe defaults when both PRReviewInput and PrepareReview omit runtime fields", func(t *testing.T) {
 		env, runnerActs, reviewActs := newGuardedPRReviewEnv(t)
 
-		turnID := "pr-review-jomcgi-org-homelab-9012-r1"
+		turnID := workflows.PRReviewTurnID("jomcgi-org", "homelab", 9012, "default-test-run-id", 1)
 		actorName := activities.DeterministicActorName(turnID, 1)
 
 		env.OnActivity(reviewActs.PrepareReview, mock.Anything, mock.Anything).Return(
@@ -775,7 +775,7 @@ func TestPRReviewWorkflowIgnoresStaleHeadCheckRunSignal(t *testing.T) {
 func TestPRReviewWorkflowStageReviewInputsSupersededRevokesGrantAndRetries(t *testing.T) {
 	env, runnerActs, reviewActs := newGuardedPRReviewEnv(t)
 
-	turn1 := "pr-review-jomcgi-org-homelab-9013-r1"
+	turn1 := workflows.PRReviewTurnID("jomcgi-org", "homelab", 9013, "default-test-run-id", 1)
 	actor1 := activities.DeterministicActorName(turn1, 1)
 
 	env.OnActivity(reviewActs.PrepareReview, mock.Anything, mock.MatchedBy(func(in review.PrepareReviewInput) bool {

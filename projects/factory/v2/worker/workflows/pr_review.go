@@ -139,9 +139,35 @@ type reviewTurnOutcome struct {
 	err            error
 }
 
+// PRReviewTurnID derives a deterministic turn ID scoped to the workflow run so
+// restarting a failed PRReviewWorkflow execution never collides with released
+// review_admission or turn_grant rows from an earlier run on the same PR.
+func PRReviewTurnID(owner, repo string, prNumber int, runID string, round int) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(runID) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			if b.Len() == 8 {
+				break
+			}
+		}
+	}
+	if b.Len() > 0 {
+		return fmt.Sprintf("pr-review-%s-%s-%d-%s-r%d", owner, repo, prNumber, b.String(), round)
+	}
+	return fmt.Sprintf("pr-review-%s-%s-%d-r%d", owner, repo, prNumber, round)
+}
+
 func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, error) {
 	state := in
 	headCh := workflow.GetSignalChannel(ctx, SignalPRHeadUpdated)
+
+	var workflowID, runID string
+	if info := workflow.GetInfo(ctx); info != nil {
+		workflowID = info.WorkflowExecution.ID
+		runID = info.WorkflowExecution.RunID
+	}
+	runScopedV1 := workflow.GetVersion(ctx, "pr-review-run-scoped-turn-id", workflow.DefaultVersion, 1) >= 1
 
 	dirty := state.Dirty || (state.HeadSHA != "" && state.HeadSHA != state.LastReviewedHeadSHA)
 	mergeGroupHead := state.MergeGroupHead
@@ -191,6 +217,11 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 		case "opened", "reopened", "synchronize", "ready_for_review", "labeled", "unlabeled", "edited":
 			dirty = true
 			state.Dirty = true
+		case "reconcile":
+			if runScopedV1 && state.LastVerdict == review.VerdictWaitingCI {
+				dirty = true
+				state.Dirty = true
+			}
 		}
 	}
 
@@ -215,11 +246,6 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 			MaximumInterval:    30 * time.Second,
 			MaximumAttempts:    3,
 		},
-	}
-
-	var workflowID string
-	if info := workflow.GetInfo(ctx); info != nil {
-		workflowID = info.WorkflowExecution.ID
 	}
 
 	for {
@@ -263,6 +289,9 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 			state.ReviewRounds++
 			roundNum := state.ReviewRounds
 			turnID := fmt.Sprintf("pr-review-%s-%s-%d-r%d", state.Owner, state.Repo, state.PRNumber, roundNum)
+			if runScopedV1 {
+				turnID = PRReviewTurnID(state.Owner, state.Repo, state.PRNumber, runID, roundNum)
+			}
 
 			// 2. Authoritative GitHub reread + policy/gate check + candidate lookup.
 			applyCtx := workflow.WithActivityOptions(ctx, reviewApplyAO)
