@@ -174,6 +174,39 @@ type authorTurnOutcome struct {
 	err    error
 }
 
+// WorkItemAuthorTurnID derives a deterministic author turn ID scoped to the
+// workflow run so restarting a failed WorkItemWorkflow execution never
+// collides with expired or aborted turn_grant rows from an earlier run.
+func WorkItemAuthorTurnID(project, issueKey, runID string, turnSeq int) string {
+	if tok := shortRunToken(runID); tok != "" {
+		return fmt.Sprintf("wi-%s-%s-%s-t%d", project, issueKey, tok, turnSeq)
+	}
+	return fmt.Sprintf("wi-%s-%s-t%d", project, issueKey, turnSeq)
+}
+
+// WorkItemPrePushTurnID derives a deterministic pre-push review turn ID scoped
+// to the workflow run so restarted WorkItemWorkflow executions never collide
+// with prior review_admission or turn_grant rows.
+func WorkItemPrePushTurnID(project, issueKey, runID string, turnSeq, round int) string {
+	if tok := shortRunToken(runID); tok != "" {
+		return fmt.Sprintf("prepush-%s-%s-%s-t%d-r%d", project, issueKey, tok, turnSeq, round)
+	}
+	return fmt.Sprintf("prepush-%s-%s-t%d-r%d", project, issueKey, turnSeq, round)
+}
+
+func shortRunToken(runID string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(runID) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			if b.Len() == 8 {
+				break
+			}
+		}
+	}
+	return b.String()
+}
+
 func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, error) {
 	state := in
 	if state.Repository == "" {
@@ -193,9 +226,14 @@ func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, erro
 	}
 
 	workItemKey := WorkItemWorkflowID(state.Binding, state.Project, state.IssueKey)
-	if info := workflow.GetInfo(ctx); info != nil && info.WorkflowExecution.ID != "" {
-		workItemKey = info.WorkflowExecution.ID
+	var runID string
+	if info := workflow.GetInfo(ctx); info != nil {
+		if info.WorkflowExecution.ID != "" {
+			workItemKey = info.WorkflowExecution.ID
+		}
+		runID = info.WorkflowExecution.RunID
 	}
+	runScopedV1 := workflow.GetVersion(ctx, "work-item-run-scoped-turn-id", workflow.DefaultVersion, 1) >= 1
 
 	activeUpdates := 0
 	stopped := false
@@ -557,6 +595,9 @@ func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, erro
 
 			state.TurnSequence++
 			authorTurnID := fmt.Sprintf("wi-%s-%s-t%d", state.Project, state.IssueKey, state.TurnSequence)
+			if runScopedV1 {
+				authorTurnID = WorkItemAuthorTurnID(state.Project, state.IssueKey, runID, state.TurnSequence)
+			}
 
 			// Run author implementation turn on author-runner, racing against stop signals.
 			turnCtx, cancelTurn := workflow.WithCancel(ctx)
@@ -669,6 +710,9 @@ func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, erro
 			// Run hot pre-push review through shared AcquireReviewSlot on reviewer-runner.
 			prePushRoundsTotal++
 			reviewTurnID := fmt.Sprintf("prepush-%s-%s-t%d-r%d", state.Project, state.IssueKey, state.TurnSequence, prePushRound+1)
+			if runScopedV1 {
+				reviewTurnID = WorkItemPrePushTurnID(state.Project, state.IssueKey, runID, state.TurnSequence, prePushRound+1)
+			}
 
 			revCtx, cancelRev := workflow.WithCancel(ctx)
 			revDone := workflow.NewBufferedChannel(ctx, 1)

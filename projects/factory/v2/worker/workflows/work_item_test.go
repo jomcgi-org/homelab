@@ -83,8 +83,8 @@ func TestWorkItemWorkflowHotPrePushLoopAndDelivery(t *testing.T) {
 	).Once()
 
 	// Round 1: author turn 1 -> pre-push review finds 1 blocking defect.
-	t1 := "wi-HOME-HOME-3100-t1"
-	r1 := "prepush-HOME-HOME-3100-t1-r1"
+	t1 := workflows.WorkItemAuthorTurnID("HOME", "HOME-3100", "default-test-run-id", 1)
+	r1 := workflows.WorkItemPrePushTurnID("HOME", "HOME-3100", "default-test-run-id", 1, 1)
 	mockTurnLifecycle(env, runnerActs, t1, "uid-t1")
 	env.OnActivity(authorActs.StageAuthorInputs, mock.Anything, mock.MatchedBy(func(in author.StageAuthorInputsInput) bool {
 		return in.TurnID == t1 && in.PriorSessionTurnID == "" && len(in.BlockingFindingNotes) == 0
@@ -127,8 +127,8 @@ func TestWorkItemWorkflowHotPrePushLoopAndDelivery(t *testing.T) {
 	}, nil).Once()
 
 	// Round 2: author turn 2 resumes .jsonl session with blocking findings -> pre-push review passes!
-	t2 := "wi-HOME-HOME-3100-t2"
-	r2 := "prepush-HOME-HOME-3100-t2-r2"
+	t2 := workflows.WorkItemAuthorTurnID("HOME", "HOME-3100", "default-test-run-id", 2)
+	r2 := workflows.WorkItemPrePushTurnID("HOME", "HOME-3100", "default-test-run-id", 2, 2)
 	mockTurnLifecycle(env, runnerActs, t2, "uid-t2")
 	env.OnActivity(authorActs.StageAuthorInputs, mock.Anything, mock.MatchedBy(func(in author.StageAuthorInputsInput) bool {
 		return in.TurnID == t2 && in.PriorSessionTurnID == t1 && len(in.BlockingFindingNotes) == 1
@@ -223,7 +223,7 @@ func TestWorkItemWorkflowHOME138StopCancelsRunningTurnAndCompensates(t *testing.
 		author.BlockerAdmissionDecision{Admitted: true}, nil,
 	).Once()
 
-	t1 := "wi-HOME-HOME-3101-t1"
+	t1 := workflows.WorkItemAuthorTurnID("HOME", "HOME-3101", "default-test-run-id", 1)
 	env.OnActivity(runnerActs.ReserveGrant, mock.Anything, mock.Anything).Return(
 		activities.ReserveGrantResult{GrantID: t1, ActorName: "actor-" + t1}, nil,
 	).Once()
@@ -310,7 +310,7 @@ func TestWorkItemWorkflowHOME1513MergeQueueRecoveryCapsAtTwoRequeues(t *testing.
 	env.OnActivity(authorActs.CheckBlockerAdmission, mock.Anything, mock.Anything).Return(
 		author.BlockerAdmissionDecision{Admitted: true}, nil,
 	).Once()
-	t1 := "wi-HOME-HOME-3102-t1"
+	t1 := workflows.WorkItemAuthorTurnID("HOME", "HOME-3102", "default-test-run-id", 1)
 	mockTurnLifecycle(env, runnerActs, t1, "uid-mq-1")
 	env.OnActivity(authorActs.StageAuthorInputs, mock.Anything, mock.Anything).Return(author.StageAuthorInputsResult{}, nil).Once()
 	env.OnActivity(authorActs.InspectAuthorTurn, mock.Anything, mock.Anything).Return(author.InspectAuthorTurnResult{
@@ -497,7 +497,7 @@ func TestWorkItemWorkflowEmptyPatchAndContinueAsNew(t *testing.T) {
 		env.OnActivity(authorActs.CheckBlockerAdmission, mock.Anything, mock.Anything).Return(
 			author.BlockerAdmissionDecision{Admitted: true}, nil,
 		).Once()
-		t1 := "wi-HOME-HOME-3104-t1"
+		t1 := workflows.WorkItemAuthorTurnID("HOME", "HOME-3104", "default-test-run-id", 1)
 		mockTurnLifecycle(env, runnerActs, t1, "uid-empty")
 		env.OnActivity(authorActs.StageAuthorInputs, mock.Anything, mock.Anything).Return(author.StageAuthorInputsResult{}, nil).Once()
 		env.OnActivity(authorActs.InspectAuthorTurn, mock.Anything, mock.Anything).Return(author.InspectAuthorTurnResult{
@@ -553,4 +553,20 @@ func TestWorkItemWorkflowEmptyPatchAndContinueAsNew(t *testing.T) {
 		}
 		env.AssertExpectations(t)
 	})
+}
+
+func TestWorkItemTurnIDScopedByRunID(t *testing.T) {
+	a := workflows.WorkItemAuthorTurnID("HOME", "HOME-2493", "01a28b8a-9fad-7072-bcd3-31ccfee55036", 1)
+	b := workflows.WorkItemAuthorTurnID("HOME", "HOME-2493", "01a28b99-1234-7072-bcd3-31ccfee55036", 1)
+	if a == b {
+		t.Fatalf("expected distinct author turn IDs across runs, both got %q", a)
+	}
+	pa := workflows.WorkItemPrePushTurnID("HOME", "HOME-2493", "01a28b8a-9fad-7072-bcd3-31ccfee55036", 1, 1)
+	pb := workflows.WorkItemPrePushTurnID("HOME", "HOME-2493", "01a28b99-1234-7072-bcd3-31ccfee55036", 1, 1)
+	if pa == pb {
+		t.Fatalf("expected distinct pre-push turn IDs across runs, both got %q", pa)
+	}
+	if workflows.WorkItemAuthorTurnID("HOME", "HOME-2493", "", 1) != "wi-HOME-HOME-2493-t1" {
+		t.Fatalf("unexpected fallback author turn ID: %q", workflows.WorkItemAuthorTurnID("HOME", "HOME-2493", "", 1))
+	}
 }
