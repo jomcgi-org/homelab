@@ -12,7 +12,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: trips
-    targetRevision: 0.89.20
+    targetRevision: 0.89.33
     helm:
       releaseName: trips
   destination:
