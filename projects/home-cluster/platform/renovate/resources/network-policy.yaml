@@ -43,6 +43,7 @@ spec:
               - matchName: auth.docker.io
               - matchName: hub.docker.com
               - matchName: production.cloudflare.docker.com
+              - matchName: production.cloudfront.docker.com
               - matchName: docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com
               - matchName: quay.io
               - matchPattern: "*.quay.io"
@@ -50,6 +51,7 @@ spec:
               - matchName: public.ecr.aws
               - matchName: cgr.dev
               - matchName: registry.k8s.io
+              - matchName: gcr.io
               - matchPattern: "*-docker.pkg.dev"
               - matchName: bcr.bazel.build
               - matchName: registry.bazel.build
@@ -93,6 +95,7 @@ spec:
         - matchName: auth.docker.io
         - matchName: hub.docker.com
         - matchName: production.cloudflare.docker.com
+        - matchName: production.cloudfront.docker.com
         - matchName: docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com
         # Existing helm-values images and the cert-manager OCI chart.
         - matchName: quay.io
@@ -102,6 +105,7 @@ spec:
         # Existing Python and kubectl helper images in Helm values.
         - matchName: cgr.dev
         - matchName: registry.k8s.io
+        - matchName: gcr.io
         - matchPattern: "*-docker.pkg.dev"
         # Bazel modules and the allowlisted Python lock compiler's toolchain.
         - matchName: bcr.bazel.build

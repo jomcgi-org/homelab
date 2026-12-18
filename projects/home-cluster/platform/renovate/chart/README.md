@@ -124,7 +124,7 @@ publisher never arms auto-merge. The separate CI credential isolation work is
 The [namespace policy](../resources/network-policy.yaml)
 selects only Renovate pods and permits TCP 443 to GitHub and the registries
 used by the enabled managers: npm, PyPI, the Go proxy and checksum service,
-GHCR, Docker Hub, Quay, ECR, Chainguard, registry.k8s.io, Bazel Central Registry,
+GHCR, Docker Hub, Quay, ECR, Chainguard, registry.k8s.io, gcr.io, Bazel Central Registry,
 and the Helm repositories declared in this repository. It includes their
 artifact hosts and Node, Go, Bazel and Helm toolchain downloads.
 Cilium selects the pod by its `app.kubernetes.io/name: renovate` and
