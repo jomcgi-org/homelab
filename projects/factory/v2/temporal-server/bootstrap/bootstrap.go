@@ -174,6 +174,7 @@ func EnsureNamespaces(ctx context.Context, cfg *config.Config, namespaces []stri
 		clusterName = "active"
 	}
 
+	serializer := serialization.NewSerializer()
 	dataStoreFactory := persistenceClient.DataStoreFactoryProvider(
 		persistenceClient.ClusterName(clusterName),
 		resolver.NewNoopResolver(),
@@ -182,14 +183,30 @@ func EnsureNamespaces(ctx context.Context, cfg *config.Config, namespaces []stri
 		logger,
 		metrics.NoopMetricsHandler,
 		telemetry.NoopTracerProvider,
-		serialization.NewSerializer(),
+		serializer,
 	)
+	return EnsureNamespacesWithDataStoreFactory(ctx, dataStoreFactory, &cfg.Persistence, clusterName, cleaned, retention, logger)
+}
+
+// EnsureNamespacesWithDataStoreFactory builds a Temporal persistence factory
+// with a non-nil serializer (required by Temporal v1.33+ metadataManagerImpl)
+// and registers each namespace idempotently.
+func EnsureNamespacesWithDataStoreFactory(
+	ctx context.Context,
+	dataStoreFactory persistence.DataStoreFactory,
+	persistenceCfg *config.Persistence,
+	clusterName string,
+	namespaces []string,
+	retention time.Duration,
+	logger log.Logger,
+) error {
 	factory := temporal.PersistenceFactoryProvider()(persistenceClient.NewFactoryParams{
 		DataStoreFactory: dataStoreFactory,
-		Cfg:              &cfg.Persistence,
+		Cfg:              persistenceCfg,
 		ClusterName:      persistenceClient.ClusterName(clusterName),
 		MetricsHandler:   metrics.NoopMetricsHandler,
 		Logger:           logger,
+		Serializer:       serialization.NewSerializer(),
 	})
 	defer factory.Close()
 
@@ -199,7 +216,7 @@ func EnsureNamespaces(ctx context.Context, cfg *config.Config, namespaces []stri
 	}
 	defer metadataManager.Close()
 
-	return EnsureNamespacesWithManager(ctx, metadataManager, clusterName, cleaned, retention, logger)
+	return EnsureNamespacesWithManager(ctx, metadataManager, clusterName, namespaces, retention, logger)
 }
 
 // EnsureNamespacesWithManager registers each namespace using manager, ignoring NamespaceAlreadyExists.
