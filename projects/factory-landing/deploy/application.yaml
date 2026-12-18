@@ -12,7 +12,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: factory-landing
-    targetRevision: 0.131.51
+    targetRevision: 0.131.59
     helm:
       releaseName: factory-landing
       valuesObject:
