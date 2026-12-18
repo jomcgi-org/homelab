@@ -15,11 +15,11 @@ The 2026-10-29 EmberVM incident showed completion at 06:40:14 UTC followed by
 the parent's stale `Running` apply at 06:40:17. The deployment verifier must
 continue treating that inconsistent record conservatively.
 
-Use the supported vendor 3.3 patch line, explicitly v3.3.18 with the 9.5.11
-chart's matching 3.3 CRDs. The image contains upstream
+Use the supported vendor 3.6 patch line, explicitly v3.6.7 with the 10.20.12
+chart's matching 3.6 CRDs. The image retains upstream
 [fix #28201](https://github.com/argoproj/argo-cd/pull/28201), which removes
 `status` from both inputs before calculating the ignored-field merge patch.
-The chart's default v3.3.9 image is deliberately overridden. Renovate's existing
+The chart's default v3.6.6 image is deliberately overridden. Renovate's existing
 Helm and image managers own subsequent dependency proposals; no competing
 update policy is introduced.
 
@@ -61,7 +61,7 @@ lease RBAC, the factory route and OIDC, and the admin groups.
 
 ## Release and recovery boundaries
 
-The upgrade is in the tree: chart 9.5.11 with image v3.3.18. A change to this
+The upgrade is in the tree: chart 10.20.12 with image v3.6.7. A change to this
 chart makes the Git-tracked Argo Application reconcile and roll its control
 plane, independently of first-party chart publication. It does not change
 workload chart pins or repair existing child status.
