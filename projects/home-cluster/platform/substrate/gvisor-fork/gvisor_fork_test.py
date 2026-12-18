@@ -28,8 +28,9 @@ _ASSETS = json.loads((_HERE / "assets" / "assets.json").read_text())
 _STAGE = _HERE / "assets" / "stage.py"
 _GVISOR_DEFAULT_ANNOTATION = "sandboxconfig.ate.dev/is-class-default"
 _SHA256 = "[0-9a-f]{64}"
-_FORK_COMMIT = "0e87d4519"
+_FORK_COMMIT = "2ee7926f8"
 _V1_TAR_SHA256 = "e4372aa444b22a8569d4fd94166da5cc282060e3ea8db9ec7a9833cbc104687c"
+_V2_TAR_SHA256 = "291648a46185a1b4eb14150f571f70a9acd412f6b01e6e6b25b0f7d792f19218"
 
 
 def _kustomize(path: Path) -> list[dict]:
@@ -71,9 +72,9 @@ def test_sandboxconfig_pins_the_fork_build_and_is_not_the_class_default() -> Non
     assert config["spec"]["sandboxClass"] == "gvisor"
     # gvisor-default keeps the annotation: existing pools still resolve it.
     assert _GVISOR_DEFAULT_ANNOTATION not in config["metadata"].get("annotations", {})
-    assert config["spec"]["defaultVersion"] == "v2"
-    v1, version = config["spec"]["versions"]
-    assert version["name"] == "v2"
+    assert config["spec"]["defaultVersion"] == "v3"
+    v1, v2, version = config["spec"]["versions"]
+    assert version["name"] == "v3"
     assert version["state"] == "Enabled"
     assert list(version["assets"]) == ["amd64"]
     # The admission policy wants exactly the "gvisor" release tarball asset.
@@ -85,14 +86,15 @@ def test_sandboxconfig_pins_the_fork_build_and_is_not_the_class_default() -> Non
         f"s3://{_ASSETS['bucket']}/{_ASSETS['prefix']}/{_ASSETS['arch']}/"
         f"{pinned['sha256']}{pinned['suffix']}"
     )
-    # Keep v1 enabled so running seeds stay intact across the bump.
-    assert v1["name"] == "v1"
-    assert v1["state"] == "Enabled"
-    assert list(v1["assets"]) == ["amd64"]
-    assert list(v1["assets"]["amd64"]) == ["gvisor"]
-    v1_asset = v1["assets"]["amd64"]["gvisor"]
-    assert v1_asset["sha256"] == _V1_TAR_SHA256
-    assert v1_asset["url"] == asset["url"].replace(pinned["sha256"], _V1_TAR_SHA256)
+    # Keep previous versions enabled so running seeds stay intact across bumps.
+    for prev, name, sha in ((v1, "v1", _V1_TAR_SHA256), (v2, "v2", _V2_TAR_SHA256)):
+        assert prev["name"] == name
+        assert prev["state"] == "Enabled"
+        assert list(prev["assets"]) == ["amd64"]
+        assert list(prev["assets"]["amd64"]) == ["gvisor"]
+        prev_asset = prev["assets"]["amd64"]["gvisor"]
+        assert prev_asset["sha256"] == sha
+        assert prev_asset["url"] == asset["url"].replace(pinned["sha256"], sha)
     # atelet reads the archive format from the suffix, and refuses to serve
     # the snapshot prefix as an asset.
     assert asset["url"].endswith(".tar")
