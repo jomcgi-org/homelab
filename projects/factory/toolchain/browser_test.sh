@@ -3,7 +3,8 @@
 set -euo pipefail
 comparison="$(cd "$(dirname "$0")/../browser-comparison" && pwd)"
 [[ "$(chromium --version)" == "Chromium 142.0.7444.59"* ]]
-[[ "$(playwright-cli --version)" == "0.1.25" ]]
+want_playwright="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["dependencies"]["@playwright/cli"])' "$(dirname "$0")/browser/package.json")"
+[[ "$(playwright-cli --version)" == "$want_playwright" ]]
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 python3 - "$comparison" "$work" <<'PY'

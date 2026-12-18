@@ -392,6 +392,15 @@
       "platformAutomerge": false
     },
     {
+      "description": "betterleaks v2.0.2 regresses Detect context cancellation during keyword matching (conformance.go).",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["github.com/betterleaks/betterleaks/v2"],
+      "groupName": null,
+      "dependencyDashboardApproval": true,
+      "automerge": false,
+      "platformAutomerge": false
+    },
+    {
       "description": "sympy 1.14.0 requires mpmath<1.4.",
       "matchDatasources": ["pypi"],
       "matchPackageNames": ["mpmath"],
