@@ -17,5 +17,9 @@ services:
     environment:
       AUTHENTIK_POSTGRESQL__HOST: postgres
       AUTHENTIK_SECRET_KEY: disposable-test-key
+      # 2026.8+ binds [::] by default, which fails with EAFNOSUPPORT on IPv4-only CI runners.
+      AUTHENTIK_LISTEN__HTTP: 0.0.0.0:9000
+      AUTHENTIK_LISTEN__HTTPS: 0.0.0.0:9443
+      AUTHENTIK_LISTEN__METRICS: 0.0.0.0:9300
       EDGE_OIDC_CLIENT_SECRET: fixture
       ARGOCD_OIDC_CLIENT_SECRET: fixture
