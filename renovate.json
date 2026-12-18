@@ -13,9 +13,9 @@
   "dependencyDashboardTitle": "Dependency updates and lock maintenance",
   "labels": ["dependencies"],
   "timezone": "America/Vancouver",
-  "schedule": ["before 6am on monday"],
-  "prConcurrentLimit": 5,
-  "prHourlyLimit": 2,
+  "schedule": ["at any time"],
+  "prConcurrentLimit": 10,
+  "prHourlyLimit": 5,
   "minimumReleaseAge": "3 days",
   "internalChecksFilter": "strict",
   "vulnerabilityAlerts": {
@@ -278,6 +278,47 @@
       "enabled": false
     },
     {
+      "description": "Batch minor, patch and digest Go module updates to reduce go.mod/go.sum churn.",
+      "matchManagers": ["gomod"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "Go minor and patch dependencies"
+    },
+    {
+      "description": "Batch minor and patch npm updates to reduce pnpm-lock.yaml churn.",
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "npm minor and patch dependencies"
+    },
+    {
+      "description": "Batch minor and patch Python updates to reduce compiled requirement lock churn.",
+      "matchManagers": ["pep621", "pip_requirements"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "Python minor and patch dependencies"
+    },
+    {
+      "description": "Batch minor, patch and digest Bazel module and rule updates.",
+      "matchManagers": ["bazel-module", "bazel"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "Bazel modules and rules (minor and patch)"
+    },
+    {
+      "description": "Batch minor and patch dev CLI tool and Bazel version updates.",
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": [
+        "bazel/tools/tools.lock.json",
+        ".bazelversion",
+        "MODULE.bazel"
+      ],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "Dev tools and CLI binaries (minor and patch)"
+    },
+    {
+      "description": "Batch minor, patch and digest GitHub Actions updates.",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "GitHub Actions (minor and patch)"
+    },
+    {
       "description": "Update pnpm declarations together; pnpm 11 requires an explicit lock-format migration.",
       "matchPackageNames": ["pnpm"],
       "groupName": "pnpm",
@@ -323,6 +364,7 @@
     {
       "description": "Snapshot and guest ABI pins need their documented coordinated migration before updating.",
       "matchPackageNames": ["kata-containers/kata-containers", "k3s-io/k3s"],
+      "groupName": null,
       "dependencyDashboardApproval": true,
       "automerge": false,
       "platformAutomerge": false
@@ -331,6 +373,7 @@
       "description": "Pinned offline schema revisions require coordinated fixture updates.",
       "matchManagers": ["bazel"],
       "matchPackageNames": ["yannh/kubernetes-json-schema"],
+      "groupName": null,
       "dependencyDashboardApproval": true,
       "automerge": false,
       "platformAutomerge": false

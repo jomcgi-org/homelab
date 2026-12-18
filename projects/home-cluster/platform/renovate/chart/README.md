@@ -55,7 +55,7 @@ deletes the old PAT and `k8s-homelab/renovate-github`.
 
 ## Operations
 
-The scan runs daily at 04:00 America/Vancouver with `concurrencyPolicy: Forbid`.
+The scan runs hourly (`0 * * * *` in America/Vancouver) with `concurrencyPolicy: Forbid`.
 Each Job has a 45-minute deadline and two retries. The deadline includes init
 time and retries and stays below the installation token's one-hour lifetime.
 Kubernetes retains one
@@ -76,10 +76,12 @@ compiled Python locks. Native uv artifact commands receive `UV_NO_BUILD=true`;
 the compiler also refuses source builds. The existing `bazelModDeps`
 exception is retained for Bazel lock maintenance.
 
-Ordinary PR creation defaults to before 06:00 Monday in America/Vancouver,
-with five concurrent PRs, two per hour and a three-day release age. Security
-alerts can open on any scan once a fix is one day old. Dependabot security updates remain
-enabled.
+Ordinary PR creation runs on any scan, with ten concurrent PRs, five per hour
+and a three-day release age. Minor and patch updates are batched by ecosystem
+(Go, npm, Python, Bazel modules/rules, dev CLI tools and GitHub Actions) while
+Helm charts, platform container images and major upgrades remain separate.
+Security alerts can open on any scan once a fix is one day old. Dependabot
+security updates remain enabled.
 See [coverage and holds](COVERAGE.md) for exclusions and generated files.
 
 OpenTelemetry and Pydantic/core family PRs can be created on any scan,

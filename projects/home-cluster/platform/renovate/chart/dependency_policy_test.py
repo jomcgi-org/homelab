@@ -496,10 +496,14 @@ def test_lockstep_prs_exclude_pending_releases_and_use_the_merge_queue(
 def test_unrelated_updates_keep_strict_age_and_stability_filtering():
     config = json.loads((ROOT / "renovate.json").read_text())
     effective = _python_update_config(config, "fastapi")
-    assert effective["schedule"] == ["before 6am on monday"]
-    assert effective["prConcurrentLimit"] == 5
-    assert effective["prHourlyLimit"] == 2
+    assert effective["schedule"] == ["at any time"]
+    assert effective["prConcurrentLimit"] == 10
+    assert effective["prHourlyLimit"] == 5
+    assert effective["groupName"] == "Python minor and patch dependencies"
+    assert "groupSlug" not in effective
     assert effective["platformAutomerge"] is False
+    security = _python_update_config(config, "filelock", security=True)
+    assert "groupSlug" not in security
     assert (
         _selected_python_release(
             config,
@@ -518,6 +522,7 @@ def test_compatibility_holds_override_non_major_automerge():
         if rule.get("dependencyDashboardApproval"):
             assert rule["automerge"] is False
             assert rule["platformAutomerge"] is False
+            assert rule.get("groupName") is None
             held_packages.update(rule["matchPackageNames"])
     assert held_packages == {
         "kata-containers/kata-containers",
