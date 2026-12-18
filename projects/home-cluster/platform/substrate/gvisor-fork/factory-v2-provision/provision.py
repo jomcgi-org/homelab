@@ -151,7 +151,7 @@ EXTRA_ROLE_BINDINGS: tuple[tuple[str, str, str], ...] = (
 TEMPLATES: tuple[TemplateSpec, ...] = (
     TemplateSpec(
         atespace="factory-r-homelab",
-        name="coder-v2-r6",
+        name="coder-v2-r7",
         workload="coder-v2",
         filename="coder-v2",
         fork=True,
@@ -163,7 +163,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab",
-        name="coder-v2-claude-r6",
+        name="coder-v2-claude-r7",
         workload="coder-v2",
         filename="coder-v2-claude",
         fork=True,
@@ -175,7 +175,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab-review",
-        name="reviewer-v2-r6",
+        name="reviewer-v2-r7",
         workload="reviewer-v2",
         filename="reviewer-v2",
         fork=True,
@@ -187,7 +187,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="factory-r-homelab-review",
-        name="reviewer-v2-claude-r6",
+        name="reviewer-v2-claude-r7",
         workload="reviewer-v2",
         filename="reviewer-v2-claude",
         fork=True,
@@ -199,7 +199,7 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
     TemplateSpec(
         atespace="pilot-systrap",
-        name="pilot-systrap-v2-r6",
+        name="pilot-systrap-v2-r7",
         workload="pilot-systrap",
         filename="pilot-systrap-v2",
         fork=False,
@@ -361,8 +361,8 @@ TEMPLATES: tuple[TemplateSpec, ...] = (
     ),
 )
 
-# Superseded v2 templates replaced blue/green by -r6; retired before creating
-# -r6 so old seeds stop consuming pilot worker slots. Never names any v1 template.
+# Superseded v2 templates replaced blue/green by -r7; retired before creating
+# -r7 so old seeds stop consuming pilot worker slots. Never names any v1 template.
 RETIRED_TEMPLATES: tuple[tuple[str, str], ...] = (
     ("factory-r-homelab", "coder-v2"),
     ("factory-r-homelab", "coder-v2-claude"),
@@ -385,6 +385,11 @@ RETIRED_TEMPLATES: tuple[tuple[str, str], ...] = (
     ("factory-r-homelab-review", "reviewer-v2-r5"),
     ("factory-r-homelab-review", "reviewer-v2-claude-r5"),
     ("pilot-systrap", "pilot-systrap-v2-r5"),
+    ("factory-r-homelab", "coder-v2-r6"),
+    ("factory-r-homelab", "coder-v2-claude-r6"),
+    ("factory-r-homelab-review", "reviewer-v2-r6"),
+    ("factory-r-homelab-review", "reviewer-v2-claude-r6"),
+    ("pilot-systrap", "pilot-systrap-v2-r6"),
 )
 
 # Only the warm KVM pools must have ACTIVE workers before provisioning;
