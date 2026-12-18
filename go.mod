@@ -13,7 +13,7 @@ require (
 	github.com/envoyproxy/go-control-plane/envoy v1.37.0
 	github.com/google/cel-go v0.29.0
 	github.com/google/uuid v1.6.0
-	github.com/klauspost/compress v1.19.2
+	github.com/klauspost/compress v1.21.0
 	github.com/lib/pq v1.12.3
 	github.com/parquet-go/parquet-go v0.25.1
 	github.com/spf13/cobra v1.10.2 // indirect
