@@ -151,7 +151,7 @@ func TestATurnRecallsTheServerAndRepliesWithoutMentions(t *testing.T) {
 	if strings.Contains(prompt, "<@"+bot+">") {
 		t.Error("the prompt kept the bot's mention")
 	}
-	(func() {
+	func() {
 		raw, _ := json.Marshal(rep.sent[0])
 		var r map[string]any
 		_ = json.Unmarshal(raw, &r)
@@ -161,7 +161,7 @@ func TestATurnRecallsTheServerAndRepliesWithoutMentions(t *testing.T) {
 		if _, ok := r["content"]; ok || r["flags"] != float64(1<<15) {
 			t.Errorf("not a Components V2 reply: %s", raw)
 		}
-	})()
+	}()
 }
 
 // The prompt names the server and channel from the gateway's cache, as JSON
