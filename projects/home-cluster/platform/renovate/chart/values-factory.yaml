@@ -3,6 +3,7 @@
 # Suspended from 2026-11-25 to 2026-11-29 while the 4 GiB request fit no node;
 # the nodes now have 48 to 64 GiB (HOME-953).
 suspend: false
+schedule: "0 * * * *"
 # Installation tokens last one hour, including init time and Job retries.
 activeDeadlineSeconds: 2700
 
