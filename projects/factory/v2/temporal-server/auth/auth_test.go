@@ -522,39 +522,66 @@ func TestInternalFrontendLoopbackAuthorization(t *testing.T) {
 		APIName:   "/temporal.api.workflowservice.v1.WorkflowService/StartWorkflowExecution",
 		Namespace: "temporal-system",
 	}
-	internalClaims := &authorization.Claims{System: authorization.RoleAdmin}
+	internalMapperClaims, err := authorization.NewInternalClaimMapper().GetClaims(nil)
+	if err != nil {
+		t.Fatalf("NewInternalClaimMapper().GetClaims: %v", err)
+	}
 
-	// Plaintext loopback internal-frontend call (NoopClaimMapper) is allowed.
+	cases := []struct {
+		name   string
+		claims *authorization.Claims
+	}{
+		{name: "noop-claim-mapper", claims: &authorization.Claims{System: authorization.RoleAdmin}},
+		{name: "internal-claim-mapper", claims: internalMapperClaims},
+	}
+
 	loopbackCtx := peer.NewContext(context.Background(), &peer.Peer{
 		Addr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 54321},
 	})
-	res, err := az.Authorize(loopbackCtx, internalClaims, target)
-	if err != nil || res.Decision != authorization.DecisionAllow {
-		t.Fatalf("expected ALLOW for loopback internal-frontend, got decision=%v err=%v reason=%q", res.Decision, err, res.Reason)
-	}
-
-	// Missing peer context fails closed.
-	res, err = az.Authorize(context.Background(), internalClaims, target)
-	if err != nil || res.Decision != authorization.DecisionDeny {
-		t.Fatalf("expected DENY without peer context, got decision=%v err=%v", res.Decision, err)
-	}
-
-	// Non-loopback peer fails closed.
 	remoteCtx := peer.NewContext(context.Background(), &peer.Peer{
 		Addr: &net.TCPAddr{IP: net.IPv4(10, 42, 0, 99), Port: 54321},
 	})
-	res, err = az.Authorize(remoteCtx, internalClaims, target)
-	if err != nil || res.Decision != authorization.DecisionDeny {
-		t.Fatalf("expected DENY for remote peer, got decision=%v err=%v", res.Decision, err)
-	}
-
-	// TLS peer (frontend) with empty subject fails closed even from loopback.
 	tlsLoopbackCtx := peer.NewContext(context.Background(), &peer.Peer{
 		Addr:     &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 54321},
 		AuthInfo: credentials.TLSInfo{},
 	})
-	res, err = az.Authorize(tlsLoopbackCtx, internalClaims, target)
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Plaintext loopback internal-frontend call is allowed.
+			res, err := az.Authorize(loopbackCtx, tc.claims, target)
+			if err != nil || res.Decision != authorization.DecisionAllow {
+				t.Fatalf("expected ALLOW for loopback internal-frontend, got decision=%v err=%v reason=%q", res.Decision, err, res.Reason)
+			}
+
+			// Missing peer context fails closed.
+			res, err = az.Authorize(context.Background(), tc.claims, target)
+			if err != nil || res.Decision != authorization.DecisionDeny {
+				t.Fatalf("expected DENY without peer context, got decision=%v err=%v", res.Decision, err)
+			}
+
+			// Non-loopback peer fails closed.
+			res, err = az.Authorize(remoteCtx, tc.claims, target)
+			if err != nil || res.Decision != authorization.DecisionDeny {
+				t.Fatalf("expected DENY for remote peer, got decision=%v err=%v", res.Decision, err)
+			}
+
+			// TLS peer (frontend) fails closed even from loopback.
+			res, err = az.Authorize(tlsLoopbackCtx, tc.claims, target)
+			if err != nil || res.Decision != authorization.DecisionDeny {
+				t.Fatalf("expected DENY for TLS peer, got decision=%v err=%v", res.Decision, err)
+			}
+		})
+	}
+
+	// Non-internal subject with RoleAdmin on plaintext loopback still fails closed.
+	spoofedClaims := &authorization.Claims{
+		System:   authorization.RoleAdmin,
+		Subject:  "spiffe://cluster.local/ns/other/sa/intruder",
+		AuthType: "spiffe",
+	}
+	res, err := az.Authorize(loopbackCtx, spoofedClaims, target)
 	if err != nil || res.Decision != authorization.DecisionDeny {
-		t.Fatalf("expected DENY for TLS peer without SPIFFE subject, got decision=%v err=%v", res.Decision, err)
+		t.Fatalf("expected DENY for non-internal subject on loopback, got decision=%v err=%v", res.Decision, err)
 	}
 }
