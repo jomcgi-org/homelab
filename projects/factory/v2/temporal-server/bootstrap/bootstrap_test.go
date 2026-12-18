@@ -85,3 +85,48 @@ func TestEnsureNamespacesWithManagerIdempotent(t *testing.T) {
 		t.Fatalf("expected only factory-intsec to be created, got %v", mgr.created)
 	}
 }
+
+type fakeMetadataStore struct {
+	persistence.MetadataStore
+	created []string
+}
+
+func (f *fakeMetadataStore) Close() {}
+
+func (f *fakeMetadataStore) CreateNamespace(_ context.Context, req *persistence.InternalCreateNamespaceRequest) (*persistence.CreateNamespaceResponse, error) {
+	if req.Namespace == nil || len(req.Namespace.Data) == 0 {
+		return nil, serviceerror.NewInvalidArgument("expected serialized namespace blob")
+	}
+	f.created = append(f.created, req.Name)
+	return &persistence.CreateNamespaceResponse{ID: req.ID}, nil
+}
+
+type fakeDataStoreFactory struct {
+	persistence.DataStoreFactory
+	store *fakeMetadataStore
+}
+
+func (f *fakeDataStoreFactory) Close() {}
+
+func (f *fakeDataStoreFactory) NewMetadataStore() (persistence.MetadataStore, error) {
+	return f.store, nil
+}
+
+func TestEnsureNamespacesWithDataStoreFactorySerializesNamespaces(t *testing.T) {
+	store := &fakeMetadataStore{}
+	err := bootstrap.EnsureNamespacesWithDataStoreFactory(
+		context.Background(),
+		&fakeDataStoreFactory{store: store},
+		&config.Persistence{},
+		"active",
+		[]string{"factory", "factory-intsec"},
+		7*24*time.Hour,
+		log.NewNoopLogger(),
+	)
+	if err != nil {
+		t.Fatalf("EnsureNamespacesWithDataStoreFactory: %v", err)
+	}
+	if len(store.created) != 2 || store.created[0] != "factory" || store.created[1] != "factory-intsec" {
+		t.Fatalf("created = %v, want [factory factory-intsec]", store.created)
+	}
+}
