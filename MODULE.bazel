@@ -83,10 +83,10 @@ http_file(
 )
 
 http_file(
-    name = "cloudnative_pg_chart_0_29_0",
-    downloaded_file_path = "cloudnative-pg-0.29.0.tgz",
-    sha256 = "668e065ff53508d58238788fd35b355a925060843629a951df0e6a9362e6d32f",
-    urls = ["https://github.com/cloudnative-pg/charts/releases/download/cloudnative-pg-v0.29.0/cloudnative-pg-0.29.0.tgz"],
+    name = "cloudnative_pg_chart_0_30_0",
+    downloaded_file_path = "cloudnative-pg-0.30.0.tgz",
+    sha256 = "993da831f6ef8dd38b8d22da88a4c21fc4d5a520c02a1ceee4cde4f593e77c3c",
+    urls = ["https://github.com/cloudnative-pg/charts/releases/download/cloudnative-pg-v0.30.0/cloudnative-pg-0.30.0.tgz"],
 )
 
 http_file(
@@ -293,24 +293,24 @@ http_file(
 )
 
 http_file(
-    name = "cloudnative_pg_cluster_crd_1_30_0",
+    name = "cloudnative_pg_cluster_crd_1_31_0",
     downloaded_file_path = "cluster.yaml",
-    sha256 = "ae47f4a00f6e998faef57e480f9a3960cd48ea16a79270861fc7442601507472",
-    urls = ["https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.30.0/config/crd/bases/postgresql.cnpg.io_clusters.yaml"],
+    sha256 = "c52d637d96fde0a1b5169b7da322b01fdf2e1530c9446b64c601a579c4a36fce",
+    urls = ["https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.31.0/config/crd/bases/postgresql.cnpg.io_clusters.yaml"],
 )
 
 http_file(
-    name = "cloudnative_pg_database_crd_1_30_0",
+    name = "cloudnative_pg_database_crd_1_31_0",
     downloaded_file_path = "database.yaml",
-    sha256 = "53f7dfca6d23eb70246f41f1e7db596f8782341cd4fffb6ad990107cc8a588e7",
-    urls = ["https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.30.0/config/crd/bases/postgresql.cnpg.io_databases.yaml"],
+    sha256 = "22095d584949042602b8804407017db7f133a79c8c8f2df1890c16f28cab9446",
+    urls = ["https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.31.0/config/crd/bases/postgresql.cnpg.io_databases.yaml"],
 )
 
 http_file(
-    name = "cloudnative_pg_scheduled_backup_crd_1_30_0",
+    name = "cloudnative_pg_scheduled_backup_crd_1_31_0",
     downloaded_file_path = "scheduledbackup.yaml",
-    sha256 = "1dffb969a92ed6b09abe59d9c848ff97c6646c7824e75f8e0b8379df8473a145",
-    urls = ["https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.30.0/config/crd/bases/postgresql.cnpg.io_scheduledbackups.yaml"],
+    sha256 = "4613bd236e1087f499e6f01a98740998d28e025a074ccac3db9b4a3911c1e768",
+    urls = ["https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/v1.31.0/config/crd/bases/postgresql.cnpg.io_scheduledbackups.yaml"],
 )
 
 # BuildBuddy RBE toolchain for remote build execution (80 cores on free tier)

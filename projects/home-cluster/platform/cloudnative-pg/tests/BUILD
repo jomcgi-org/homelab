@@ -5,7 +5,7 @@ sh_test(
     srcs = ["render_test.sh"],
     args = [
         "$(rootpath @multitool//tools/helm)",
-        "$(rootpath @cloudnative_pg_chart_0_29_0//file)",
+        "$(rootpath @cloudnative_pg_chart_0_30_0//file)",
         "$(rootpath //projects/home-cluster/platform/cloudnative-pg/deploy:values.yaml)",
         "$(rootpath //projects/home-cluster/platform/cloudnative-pg:values.yaml)",
         "$(rootpath operator-objects.awk)",
@@ -20,7 +20,7 @@ sh_test(
         "//projects/home-cluster/platform/cloudnative-pg/deploy:values.yaml",
         "//projects/home-cluster/platform/cloudnative-pg/resources/upstream:crds.yaml",
         "//projects/home-cluster/platform/cloudnative-pg/resources/upstream:operator.yaml",
-        "@cloudnative_pg_chart_0_29_0//file",
+        "@cloudnative_pg_chart_0_30_0//file",
         "@multitool//tools/helm",
     ],
 )

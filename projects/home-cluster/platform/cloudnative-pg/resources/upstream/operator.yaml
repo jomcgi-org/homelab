@@ -6,10 +6,10 @@ metadata:
   name: cnpg-cloudnative-pg
   namespace: cnpg-system
   labels:
-    helm.sh/chart: cloudnative-pg-0.29.0
+    helm.sh/chart: cloudnative-pg-0.30.0
     app.kubernetes.io/name: cloudnative-pg
     app.kubernetes.io/instance: cnpg
-    app.kubernetes.io/version: "1.30.0"
+    app.kubernetes.io/version: "1.31.0"
     app.kubernetes.io/managed-by: Helm
 ---
 # Source: cloudnative-pg/templates/config.yaml
@@ -37,10 +37,10 @@ metadata:
   name: cnpg-controller-manager-config
   namespace: cnpg-system
   labels:
-    helm.sh/chart: cloudnative-pg-0.29.0
+    helm.sh/chart: cloudnative-pg-0.30.0
     app.kubernetes.io/name: cloudnative-pg
     app.kubernetes.io/instance: cnpg
-    app.kubernetes.io/version: "1.30.0"
+    app.kubernetes.io/version: "1.31.0"
     app.kubernetes.io/managed-by: Helm
 data:
   {}
@@ -52,10 +52,10 @@ metadata:
   name: cnpg-default-monitoring
   namespace: cnpg-system
   labels:
-    helm.sh/chart: cloudnative-pg-0.29.0
+    helm.sh/chart: cloudnative-pg-0.30.0
     app.kubernetes.io/name: cloudnative-pg
     app.kubernetes.io/instance: cnpg
-    app.kubernetes.io/version: "1.30.0"
+    app.kubernetes.io/version: "1.31.0"
     app.kubernetes.io/managed-by: Helm
     cnpg.io/reload: ""
 data:
@@ -551,10 +551,10 @@ kind: ClusterRole
 metadata:
   name: cnpg-cloudnative-pg
   labels:
-    helm.sh/chart: cloudnative-pg-0.29.0
+    helm.sh/chart: cloudnative-pg-0.30.0
     app.kubernetes.io/name: cloudnative-pg
     app.kubernetes.io/instance: cnpg
-    app.kubernetes.io/version: "1.30.0"
+    app.kubernetes.io/version: "1.31.0"
     app.kubernetes.io/managed-by: Helm
 rules:
 - apiGroups:
@@ -628,6 +628,12 @@ rules:
 - apiGroups:
   - ""
   resources:
+  - pods/resize
+  verbs:
+  - patch
+- apiGroups:
+  - ""
+  resources:
   - pods/status
   verbs:
   - get
@@ -671,6 +677,7 @@ rules:
   - leases
   verbs:
   - create
+  - delete
   - get
   - list
   - update
@@ -804,10 +811,10 @@ kind: ClusterRole
 metadata:
   name: cnpg-cloudnative-pg-view
   labels:
-    helm.sh/chart: cloudnative-pg-0.29.0
+    helm.sh/chart: cloudnative-pg-0.30.0
     app.kubernetes.io/name: cloudnative-pg
     app.kubernetes.io/instance: cnpg
-    app.kubernetes.io/version: "1.30.0"
+    app.kubernetes.io/version: "1.31.0"
     app.kubernetes.io/managed-by: Helm
 rules:
 - apiGroups:
@@ -836,10 +843,10 @@ kind: ClusterRole
 metadata:
   name: cnpg-cloudnative-pg-edit
   labels:
-    helm.sh/chart: cloudnative-pg-0.29.0
+    helm.sh/chart: cloudnative-pg-0.30.0
     app.kubernetes.io/name: cloudnative-pg
     app.kubernetes.io/instance: cnpg
-    app.kubernetes.io/version: "1.30.0"
+    app.kubernetes.io/version: "1.31.0"
     app.kubernetes.io/managed-by: Helm
 rules:
 - apiGroups:
@@ -870,10 +877,10 @@ kind: ClusterRoleBinding
 metadata:
   name: cnpg-cloudnative-pg
   labels:
-    helm.sh/chart: cloudnative-pg-0.29.0
+    helm.sh/chart: cloudnative-pg-0.30.0
     app.kubernetes.io/name: cloudnative-pg
     app.kubernetes.io/instance: cnpg
-    app.kubernetes.io/version: "1.30.0"
+    app.kubernetes.io/version: "1.31.0"
     app.kubernetes.io/managed-by: Helm
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -891,10 +898,10 @@ metadata:
   name: cnpg-webhook-service
   namespace: cnpg-system
   labels:
-    helm.sh/chart: cloudnative-pg-0.29.0
+    helm.sh/chart: cloudnative-pg-0.30.0
     app.kubernetes.io/name: cloudnative-pg
     app.kubernetes.io/instance: cnpg
-    app.kubernetes.io/version: "1.30.0"
+    app.kubernetes.io/version: "1.31.0"
     app.kubernetes.io/managed-by: Helm
 spec:
   type: ClusterIP
@@ -913,10 +920,10 @@ metadata:
   name: cnpg-cloudnative-pg
   namespace: cnpg-system
   labels:
-    helm.sh/chart: cloudnative-pg-0.29.0
+    helm.sh/chart: cloudnative-pg-0.30.0
     app.kubernetes.io/name: cloudnative-pg
     app.kubernetes.io/instance: cnpg
-    app.kubernetes.io/version: "1.30.0"
+    app.kubernetes.io/version: "1.31.0"
     app.kubernetes.io/managed-by: Helm
 spec:
   replicas: 1
@@ -927,9 +934,9 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/rbac: 8660100663791cf32738e2f096691c89561389c9c17f449da0134efd0747710f
-        checksum/config: adaf2088314edce78386c032b81e9bb7b7a4458fa1d07f9acec291635ce3d0c9
-        checksum/monitoring-config: 937b417a0e539de045c05995b5820573504860c9a1a92d1e5c9ba132a76d3517
+        checksum/rbac: 805a983585cc227a5da65f4a2e6209b71feb8f97049112038ac97e69d01dffb1
+        checksum/config: 9acc7556a34b57b94fb4c8e091c25af1cdabc7e986ae39f88c1f127c57372faa
+        checksum/monitoring-config: 1da537ec9b79197d1805a858d4638f8b4e0767e04ee2be67504e953158d71ff2
       labels:
         app.kubernetes.io/name: cloudnative-pg
         app.kubernetes.io/instance: cnpg
@@ -945,14 +952,14 @@ spec:
         - /manager
         env:
         - name: OPERATOR_IMAGE_NAME
-          value: "ghcr.io/cloudnative-pg/cloudnative-pg:1.30.0@sha256:a2701eb97cdd2a34b1fdb2cb51987f544b706e40bec72ae7146cd8580efefebb"
+          value: "ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0@sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e"
         - name: OPERATOR_NAMESPACE
           valueFrom:
             fieldRef:
               fieldPath: metadata.namespace
         - name: MONITORING_QUERIES_CONFIGMAP
           value: "cnpg-default-monitoring"
-        image: "ghcr.io/cloudnative-pg/cloudnative-pg:1.30.0@sha256:a2701eb97cdd2a34b1fdb2cb51987f544b706e40bec72ae7146cd8580efefebb"
+        image: "ghcr.io/cloudnative-pg/cloudnative-pg:1.31.0@sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e"
         imagePullPolicy: IfNotPresent
         livenessProbe:
           httpGet:
@@ -1007,8 +1014,9 @@ spec:
       serviceAccountName: cnpg-cloudnative-pg
       terminationGracePeriodSeconds: 10
       volumes:
-      - emptyDir: {}
-        name: scratch-data
+      - name: scratch-data
+        emptyDir:
+          {}
       - name: webhook-certificates
         secret:
           defaultMode: 420
@@ -1056,6 +1064,26 @@ spec:
 #
 ---
 # Source: cloudnative-pg/templates/mutatingwebhookconfiguration.yaml
+#
+# Copyright © contributors to CloudNativePG, established as
+# CloudNativePG a Series of LF Projects, LLC.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+---
+# Source: cloudnative-pg/templates/poddisruptionbudget.yaml
 #
 # Copyright © contributors to CloudNativePG, established as
 # CloudNativePG a Series of LF Projects, LLC.
@@ -1161,10 +1189,10 @@ kind: MutatingWebhookConfiguration
 metadata:
   name: cnpg-mutating-webhook-configuration
   labels:
-    helm.sh/chart: cloudnative-pg-0.29.0
+    helm.sh/chart: cloudnative-pg-0.30.0
     app.kubernetes.io/name: cloudnative-pg
     app.kubernetes.io/instance: cnpg
-    app.kubernetes.io/version: "1.30.0"
+    app.kubernetes.io/version: "1.31.0"
     app.kubernetes.io/managed-by: Helm
 webhooks:
 - admissionReviewVersions:
@@ -1258,10 +1286,10 @@ kind: ValidatingWebhookConfiguration
 metadata:
   name: cnpg-validating-webhook-configuration
   labels:
-    helm.sh/chart: cloudnative-pg-0.29.0
+    helm.sh/chart: cloudnative-pg-0.30.0
     app.kubernetes.io/name: cloudnative-pg
     app.kubernetes.io/instance: cnpg
-    app.kubernetes.io/version: "1.30.0"
+    app.kubernetes.io/version: "1.31.0"
     app.kubernetes.io/managed-by: Helm
 webhooks:
 - admissionReviewVersions:

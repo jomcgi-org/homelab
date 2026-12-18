@@ -31,7 +31,7 @@ The [tunnel route](platform/edge-tunnel/resources/route.yaml) selects the proxy 
 | Envoy | Applies route authentication and forwards requests | [edge](platform/edge/) | Envoy Gateway 1.8.3 | HTTP requests and tokens | OIDC client secret |
 | Authentik | Issues tokens and enforces group membership | [authentik](platform/authentik/) | [Chart 2026.5.6](platform/authentik/chart/Chart.yaml), [server 2026.5.8 (digest-pinned)](platform/authentik/chart/values-factory.yaml) | Login requests | Signing keys and client secrets |
 | Garage | Replicates workload objects and database archives. A second, one-copy Garage holds Substrate's snapshots | [garage](platform/garage/) | 2.5.0 | S3 requests | RPC secret and admin token of each Garage |
-| CloudNativePG | Manages application database clusters | [cloudnative-pg](platform/cloudnative-pg/) | Operator chart 0.29.0 | Cluster specifications | Scoped database and archive credentials |
+| CloudNativePG | Manages application database clusters | [cloudnative-pg](platform/cloudnative-pg/) | Operator chart 0.30.0 | Cluster specifications | Scoped database and archive credentials |
 
 ## Ingress and identity
 

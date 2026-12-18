@@ -1,15 +1,15 @@
 # CloudNativePG operator
 
 The `cloudnative-pg` Application applies `resources/` from Git: the vendored
-render of the upstream 0.29.0 chart and this cluster's network policy.
+render of the upstream 0.30.0 chart and this cluster's network policy.
 
 Run this command from the repository root with Helm 3.16.4 to reproduce the render.
 
 ```sh
-projects/home-cluster/platform/cloudnative-pg/render.sh > /tmp/cloudnative-pg-0.29.0.yaml
+projects/home-cluster/platform/cloudnative-pg/render.sh > /tmp/cloudnative-pg-0.30.0.yaml
 ```
 
-The script checks the 0.29.0 release archive, renders with release name `cnpg`, namespace `cnpg-system` and the ordered values files `deploy/values.yaml` and `values.yaml`, and checks the resulting digest before writing the manifests to standard output. The Kubernetes version follows `projects/home-cluster/nodes/install-node.sh`.
+The script checks the 0.30.0 release archive, renders with release name `cnpg`, namespace `cnpg-system` and the ordered values files `deploy/values.yaml` and `values.yaml`, and checks the resulting digest before writing the manifests to standard output. The Kubernetes version follows `projects/home-cluster/nodes/install-node.sh`.
 
 `tests/crd-objects.awk` writes the CRDs to `resources/upstream/crds.yaml`. `tests/operator-objects.awk` writes the other objects to `resources/upstream/operator.yaml`. The Bazel target `//projects/home-cluster/platform/cloudnative-pg/tests:render_test` compares both files byte for byte with the pinned archive.
 
