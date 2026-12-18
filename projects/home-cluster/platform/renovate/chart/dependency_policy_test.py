@@ -531,6 +531,7 @@ def test_compatibility_holds_override_non_major_automerge():
         "@astryxdesign/charts",
         "@astryxdesign/core",
         "happy-dom",
+        "github.com/betterleaks/betterleaks/v2",
     }
     mpmath_rules = [
         rule
