@@ -321,22 +321,6 @@
       "rangeStrategy": "in-range-only"
     },
     {
-      "description": "Hold the Envoy Gateway and Proxy family while the header regression and paired guard are resolved.",
-      "matchPackageNames": [
-        "envoyproxy/gateway-helm",
-        "docker.io/envoyproxy/gateway-helm",
-        "envoyproxy/gateway-crds-helm",
-        "docker.io/envoyproxy/gateway-crds-helm",
-        "envoyproxy/gateway",
-        "docker.io/envoyproxy/gateway",
-        "envoyproxy/envoy",
-        "docker.io/envoyproxy/envoy",
-        "envoyproxy/envoy-distroless",
-        "docker.io/envoyproxy/envoy-distroless"
-      ],
-      "enabled": false
-    },
-    {
       "description": "Snapshot and guest ABI pins need their documented coordinated migration before updating.",
       "matchPackageNames": ["kata-containers/kata-containers", "k3s-io/k3s"],
       "dependencyDashboardApproval": true,
