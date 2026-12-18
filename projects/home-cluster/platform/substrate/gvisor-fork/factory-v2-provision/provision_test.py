@@ -133,7 +133,13 @@ def _pool(filename: str, pool_name: str) -> dict:
 @pytest.mark.parametrize(
     ("filename", "atespace", "expected_name", "workload", "image"),
     [
-        ("coder-v2", "factory-r-homelab", "coder-v2-r7", "coder-v2", _CODEX_SEED_IMAGE_R7),
+        (
+            "coder-v2",
+            "factory-r-homelab",
+            "coder-v2-r7",
+            "coder-v2",
+            _CODEX_SEED_IMAGE_R7,
+        ),
         (
             "coder-v2-claude",
             "factory-r-homelab",
