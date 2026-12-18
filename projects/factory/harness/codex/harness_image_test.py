@@ -135,6 +135,24 @@ def test_base_digest_is_pinned_in_module_bazel() -> None:
     assert image and digest.startswith("sha256:")
 
 
+def _pinned_pi_version() -> str:
+    module = Path(os.environ["MODULE_BAZEL"]).read_text()
+    match = re.search(
+        r'name = "factory_pi".*?releases/download/v([^/]+)/', module, re.S
+    )
+    assert match, "MODULE.bazel has no factory_pi release URL"
+    return match.group(1)
+
+
+def _pinned_everystate_version() -> str:
+    repos = Path(os.environ["TLA_REPOSITORIES_BZL"]).read_text()
+    match = re.search(
+        r'name = "everystate_linux_amd64".*?releases/download/v([^/]+)/', repos, re.S
+    )
+    assert match, "bazel/tla/repositories.bzl has no everystate_linux_amd64 release URL"
+    return match.group(1)
+
+
 def test_explorer_image_and_offload_sandbox(tmp_path: Path) -> None:
     layout = Path(os.environ["IMAGE_LAYOUT"])
     with tarfile.open(_blob(layout, _layers(layout)[-4])) as layer:
@@ -151,7 +169,7 @@ mount --bind "$1/usr/local/bin" /usr/local/bin
 # Reproduce the masked procfs submount of a nested CI container.
 mount -t tmpfs tmpfs /proc/sys/net
 cd "$1/repo"
-test "$(/usr/local/bin/pi --version)" = 0.62.0
+test "$(/usr/local/bin/pi --version)" = PI_VERSION
 unset FACTORY_EXPLORER_URL
 status=0
 /usr/local/bin/offload question || status=$?
@@ -200,6 +218,7 @@ test ! -e probe
 
     with HTTPServer(("127.0.0.1", 0), Relay) as relay, socket.socket() as listener:
         Thread(target=relay.serve_forever, daemon=True).start()
+        script = script.replace("PI_VERSION", _pinned_pi_version())
         script = script.replace("RELAY_PORT", str(relay.server_port))
         listener.bind(("127.0.0.1", 0))
         listener.listen()
@@ -216,7 +235,8 @@ def test_fixture_head_replays_invariant_from_installed_checker(tmp_path: Path) -
         layer.extractall(tmp_path, filter="data")
     tools = tmp_path / "usr/local/bin"
     version = subprocess.run([tools / "everystate", "-help"], capture_output=True)
-    assert b"everystate 0.4.6 " in version.stdout + version.stderr
+    expected = f"everystate {_pinned_everystate_version()} ".encode()
+    assert expected in version.stdout + version.stderr
 
     def git(*args: str) -> str:
         return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()

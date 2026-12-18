@@ -139,12 +139,14 @@ py_test(
     data = [
         ":image",
         "//:MODULE.bazel",
+        "//bazel/tla:repositories.bzl",
         "@codex_harness_linux_amd64",
     ],
     env = {
         "BASE_LAYOUT": "$(rootpath @codex_harness_linux_amd64)",
         "IMAGE_LAYOUT": "$(rootpath :image)",
         "MODULE_BAZEL": "$(rootpath //:MODULE.bazel)",
+        "TLA_REPOSITORIES_BZL": "$(rootpath //bazel/tla:repositories.bzl)",
     },
     # The offload probe creates user and mount namespaces on the Linux workflow VM.
     tags = ["no-remote-exec"],

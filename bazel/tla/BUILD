@@ -22,6 +22,7 @@ exports_files(
         "everystate.sh",
         "lint.bzl",
         "lint_spec_test.sh",
+        "repositories.bzl",
         "tlc.sh",
     ],
     visibility = ["//visibility:public"],
