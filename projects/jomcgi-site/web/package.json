@@ -11,30 +11,30 @@
     "budget": "node budget.mjs dist factory/index.html"
   },
   "dependencies": {
-    "@astryxdesign/charts": "0.7.17-canary.g12f81bd",
-    "@astryxdesign/core": "0.7.17-canary.g12f81bd",
-    "@astryxdesign/theme-neutral": "0.7.17-canary.g12f81bd",
-    "@stylexjs/stylex": "0.19.1",
-    "maplibre-gl": "6.9.0",
+    "@astryxdesign/charts": "0.7.17-canary.gffd1fc0",
+    "@astryxdesign/core": "0.7.25",
+    "@astryxdesign/theme-neutral": "0.7.25",
+    "@stylexjs/stylex": "0.19.2",
+    "maplibre-gl": "6.22.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "svelte": "5.56.9"
+    "svelte": "5.61.1"
   },
   "devDependencies": {
-    "@esbuild/linux-x64": "0.27.4",
-    "@rollup/rollup-linux-x64-gnu": "4.68.0",
+    "@esbuild/linux-x64": "0.28.2",
+    "@rollup/rollup-linux-x64-gnu": "4.71.1",
     "@sparticuz/chromium": "153.0.0",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "axe-core": "4.14.0",
+    "axe-core": "4.14.1",
     "happy-dom": "21.0.4",
-    "playwright": "1.62.1",
-    "typescript": "6.0.2",
+    "playwright": "1.66.0",
+    "typescript": "6.0.3",
     "vite": "6.4.6",
     "vitest": "4.1.12",
     "@sveltejs/vite-plugin-svelte": "4.0.4",
-    "marked": "18.0.10"
+    "marked": "18.4.2"
   }
 }
