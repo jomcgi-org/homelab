@@ -528,7 +528,17 @@ def test_compatibility_holds_override_non_major_automerge():
         "kata-containers/kata-containers",
         "k3s-io/k3s",
         "yannh/kubernetes-json-schema",
+        "@astryxdesign/charts",
+        "@astryxdesign/core",
+        "happy-dom",
     }
+    mpmath_rules = [
+        rule
+        for rule in config["packageRules"]
+        if rule.get("matchPackageNames") == ["mpmath"]
+    ]
+    assert len(mpmath_rules) == 1
+    assert mpmath_rules[0]["allowedVersions"] == "<1.4"
 
 
 def _dependency_is_disabled(
@@ -727,6 +737,26 @@ def test_custom_download_patterns_keep_checksums_and_archive_members_in_scope():
     assert deps[0]["currentDigest"] == checksum
     # No regex may advance a URL without also selecting the checked digest.
     assert not _custom_extract(config, "MODULE.bazel", content.replace(checksum, ""))
+    # multiarch_http_file extract_path containing the release version must be
+    # part of the match so autoReplaceStringTemplate updates it in lockstep.
+    promtool = (
+        f'amd64_sha256 = "{checksum}",\n'
+        '    amd64_url = "https://github.com/prometheus/prometheus/releases/download/v3.15.1/prometheus-3.15.1.linux-amd64.tar.gz",\n'
+        '    binary_name = "promtool",\n'
+        '    extract_path = "prometheus-3.15.1.linux-amd64/promtool"'
+    )
+    prom_manager = next(
+        m
+        for m in config["customManagers"]
+        if m.get("managerFilePatterns") == ["/^MODULE\\.bazel$/"]
+        and m.get("datasourceTemplate") == "github-release-attachments"
+    )
+    prom_pattern = re.sub(
+        r"\(\?<([a-zA-Z]+)>", r"(?P<\1>", prom_manager["matchStrings"][0]
+    )
+    prom_match = re.search(prom_pattern, promtool)
+    assert prom_match is not None
+    assert "prometheus-3.15.1.linux-amd64/promtool" in prom_match.group(0)
 
 
 def test_two_line_bazelversion_and_module_toolchains_are_extracted():

@@ -113,7 +113,7 @@
       "description": "Update multiarch GitHub binaries and their checksums together.",
       "managerFilePatterns": ["/^MODULE\\.bazel$/"],
       "matchStrings": [
-        "(?<digestKey>(?:amd64|arm64)(?:_[a-z]+)?_sha256) = \"(?<currentDigest>[a-f0-9]{64})\",(?<spacing>\\s+)(?<urlKey>(?:amd64|arm64)(?:_[a-z]+)?_url) = \"https://github\\.com/(?<depName>[^/]+/[^/]+)/releases/download/(?<currentValue>[^/]+)/(?<asset>[^\"]+)\""
+        "(?<digestKey>(?:amd64|arm64)(?:_[a-z]+)?_sha256) = \"(?<currentDigest>[a-f0-9]{64})\",(?<spacing>\\s+)(?<urlKey>(?:amd64|arm64)(?:_[a-z]+)?_url) = \"https://github\\.com/(?<depName>[^/]+/[^/]+)/releases/download/(?<currentValue>[^/]+)/(?<asset>[^\"]+)\"(?:,\\s+binary_name = \"[^\"]+\",\\s+extract_path = \"[^\"]+\")?"
       ],
       "datasourceTemplate": "github-release-attachments",
       "autoReplaceStringTemplate": "{{{replace currentDigest newDigest (replace (replace \"[+]\" \"\\+\" (replace \"[.]\" \"\\.\" (replace \"^v\" \"\" currentValue))) (replace \"^v\" \"\" newValue) replaceString)}}}"
@@ -377,6 +377,25 @@
       "dependencyDashboardApproval": true,
       "automerge": false,
       "platformAutomerge": false
+    },
+    {
+      "description": "Version-pinned pnpm.patchedDependencies require coordinated patch updates in package.json.",
+      "matchManagers": ["npm"],
+      "matchPackageNames": [
+        "@astryxdesign/charts",
+        "@astryxdesign/core",
+        "happy-dom"
+      ],
+      "groupName": null,
+      "dependencyDashboardApproval": true,
+      "automerge": false,
+      "platformAutomerge": false
+    },
+    {
+      "description": "sympy 1.14.0 requires mpmath<1.4.",
+      "matchDatasources": ["pypi"],
+      "matchPackageNames": ["mpmath"],
+      "allowedVersions": "<1.4"
     },
     {
       "description": "Codex CLI release tags use the rust-v prefix.",
