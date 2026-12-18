@@ -86,22 +86,22 @@
     "binaries": [
       {
         "kind": "file",
-        "url": "https://github.com/bazel-contrib/buildtools/releases/download/v8.2.0/buildifier-linux-arm64",
-        "sha256": "c624a833bfa64d3a457ef0235eef0dbda03694768aab33f717a7ffd3f803d272",
+        "url": "https://github.com/bazel-contrib/buildtools/releases/download/v10.3.0/buildifier-linux-arm64",
+        "sha256": "fd1aac1714bd0beb9a905b780151e305ec550f0acf2e039677015f06703dea25",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/bazel-contrib/buildtools/releases/download/v8.2.0/buildifier-linux-amd64",
-        "sha256": "3e79e6c0401b5f36f8df4dfc686127255d25c7eddc9599b8779b97b7ef4cdda7",
+        "url": "https://github.com/bazel-contrib/buildtools/releases/download/v10.3.0/buildifier-linux-amd64",
+        "sha256": "5593d3228f4b1d81a43d6f9672dccd9c09bb760352e5c990250475f03f541e0a",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/bazel-contrib/buildtools/releases/download/v8.2.0/buildifier-darwin-arm64",
-        "sha256": "e08381a3ed1d59c0a17d1cee1d4e7684c6ce1fc3b5cfa1bd92a5fe978b38b47d",
+        "url": "https://github.com/bazel-contrib/buildtools/releases/download/v10.3.0/buildifier-darwin-arm64",
+        "sha256": "acd6c073fe7fba522e01493d624bef9ce10fb9792fc49edf8447a8e17983b2ac",
         "os": "macos",
         "cpu": "arm64"
       }
