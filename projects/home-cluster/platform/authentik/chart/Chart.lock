@@ -1,6 +1,6 @@
 dependencies:
 - name: authentik
   repository: https://charts.goauthentik.io
-  version: 2026.8.7
-digest: sha256:cb8db1d2ff92c77ac446192c23a2b50d8b5d6dd7b8f5c61300509ccdb1357be2
-generated: "2026-12-18T00:57:17.925904406Z"
+  version: 2026.11.0
+digest: sha256:39a0f0d8b2da01e17cace53f985e79d99bce9378ba0609291e6fd018545afa3e
+generated: "2026-12-18T01:52:05.004663686Z"

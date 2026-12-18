@@ -25,8 +25,8 @@ authentik:
     # pull secret this cluster does not have.
     image:
       repository: ghcr.io/goauthentik/server
-      tag: "2026.8.7"
-      digest: "sha256:1675a017c46ba7f4f15333aeafeeb64538c581673bcbcd36af872cdf7de4e7f7"
+      tag: "2026.11.1"
+      digest: "sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d"
     imagePullSecrets: []
     env:
       - name: AUTHENTIK_POSTGRESQL__HOST
@@ -54,6 +54,9 @@ authentik:
       # not look for a Kubernetes integration to manage them with.
       - name: AUTHENTIK_OUTPOSTS__DISCOVER
         value: "false"
+      # Mandatory from 2026.11; public URL where Authentik is reached.
+      - name: AUTHENTIK_WEB__BASE_URL
+        value: https://factory-auth.jomcgi.dev
   # Sizes from the 2-day peaks (2026-11-16) plus about 15%. CPU limits of 2:
   # the base's 500m throttled the worker 247k times in two days while its
   # average stayed under 0.1 core. A null limit is not an option: Argo CD
