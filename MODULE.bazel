@@ -418,7 +418,7 @@ use_repo(pnpm, "pnpm")
 # ERR_PNPM_LOCKFILE_CONFIG_MISMATCH, and regenerating the lockfile under v9
 # "fixes" that by silently stripping every `libc:` field, which is what selects
 # the musl vs glibc native binaries.
-pnpm.pnpm(pnpm_version = "10.34.5")
+pnpm.pnpm(pnpm_version = "10.34.10")
 
 npm = use_extension("@aspect_rules_js//npm:extensions.bzl", "npm")
 npm.npm_translate_lock(
