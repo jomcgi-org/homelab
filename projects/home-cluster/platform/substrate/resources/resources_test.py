@@ -1135,7 +1135,7 @@ _FORK_OBJECTS = {
     ("Job", "ate-system", "gvisor-fork-x5-6"),
     ("CiliumNetworkPolicy", _FORK_NS, "substrate-workers"),
     ("Job", "ate-system", "gvisor-fork-assets-init"),
-    ("Job", "ate-system", "gvisor-fork-conformance-7"),
+    ("Job", "ate-system", "gvisor-fork-conformance-8"),
     ("Namespace", None, _FORK_NS),
     ("SandboxConfig", None, "gvisor-fork"),
     ("ServiceAccount", _FORK_NS, "fork-worker"),
@@ -1244,7 +1244,7 @@ def test_gvisor_fork_slice_is_wired() -> None:
     # its own (and deletes it), so the worker holds no seed.
     pool = _one(docs, "WorkerPool", "gvisor-fork")
     assert pool["spec"]["replicas"] == 1
-    conformance = _one(docs, "Job", "gvisor-fork-conformance-7")
+    conformance = _one(docs, "Job", "gvisor-fork-conformance-8")
     assert conformance["spec"]["suspend"] is False
     # A Pending Job leaves the Application Degraded and the cluster is request
     # tight, so the pod requests little.
@@ -1507,7 +1507,7 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
     # Completed Jobs ran once and cannot change their pod template, so their
     # CLIs keep the builds they ran with.
     for job_name, cli_tag in (
-        ("gvisor-fork-conformance-7", _CONFORMANCE_CLI_TAG),
+        ("gvisor-fork-conformance-8", _CONFORMANCE_CLI_TAG),
         ("code-runner-provision-9", _CODE_RUNNER_CLI_TAG),
         ("factory-v2-fork-provision-12", _FORK_TAG),
     ):

@@ -1,10 +1,10 @@
 # The gVisor sandbox class built from the jomcgi-org/gvisor fork, for fork
 # slice 1 (jomcgi-org/gvisor branch fork/seed-slice1: v1 head 0250f9acf, v2
-# head 0e87d4519, v3 head 2ee7926f8 on release-20261214.0). Default stays on v2
-# until v4 (14c4b064a: allow MADV_DONTNEED in seccomp for private-anonymous
-# memory files) is built and published. Its tarball holds runsc and gvisor-bin/
-# with the forkd helper beside runsc, as atelet extracts it. It is public build
-# output of the fork; it holds no engine, rule or secret.
+# head 0e87d4519, v3 head 2ee7926f8, v4 head 14c4b064a on release-20261214.0
+# with MADV_DONTNEED allowed in seccomp for private-anonymous memory files).
+# Its tarball holds runsc and gvisor-bin/ with the forkd helper beside runsc,
+# as atelet extracts it. It is public build output of the fork; it holds no
+# engine, rule or secret.
 #
 # This is not the class default: gvisor-default keeps that annotation, so every
 # existing WorkerPool resolves gvisor-default as before. Only a pool that names
@@ -26,7 +26,7 @@ metadata:
   name: gvisor-fork
 spec:
   sandboxClass: gvisor
-  defaultVersion: v2
+  defaultVersion: v4
   versions:
     - name: v1
       state: Enabled
@@ -49,3 +49,10 @@ spec:
           gvisor:
             url: "s3://ate-snapshots/gvisor-fork-assets/amd64/d98a32946bd3cf3962b71232868f0a758c22508e03cacd2de6c14902dd98795c.tar"
             sha256: "d98a32946bd3cf3962b71232868f0a758c22508e03cacd2de6c14902dd98795c"
+    - name: v4
+      state: Enabled
+      assets:
+        amd64:
+          gvisor:
+            url: "s3://ate-snapshots/gvisor-fork-assets/amd64/9f1c0cd34a80b1048ce66af078d64359c27849782003212647ba9f286e86e9f4.tar"
+            sha256: "9f1c0cd34a80b1048ce66af078d64359c27849782003212647ba9f286e86e9f4"
