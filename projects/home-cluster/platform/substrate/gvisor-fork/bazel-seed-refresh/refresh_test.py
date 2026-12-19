@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import base64
+import http.server
 import importlib.util
 import json
 import os
 import re
 import subprocess
+import threading
+import urllib.error
+import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -110,10 +114,29 @@ def test_build_template_fits_blue_green_seeds_in_bazel_rbe_pool() -> None:
     env = {e["name"]: e["value"] for e in container["env"]}
     assert env["ATE_FORK_ALLOW_LOOPBACK"] == "1"
     assert int(env["ATE_FORK_ROOT_OVERLAY_BYTES"]) >= 1024**3
+    assert env["NODE_EXTRA_CA_CERTS"] == "/etc/substrate/ca/egress-mitm.crt"
     for name in env:
         assert not any(
             k in name.upper() for k in ("TOKEN", "SECRET", "KEY", "PASSWORD")
         )
+    assert container["volumeMounts"] == [
+        {"name": "egress-mitm-ca", "mountPath": "/etc/substrate/ca"}
+    ]
+    assert tpl["volumes"] == [
+        {
+            "name": "egress-mitm-ca",
+            "systemInfo": {
+                "dataSources": [
+                    {
+                        "trustBundle": {
+                            "names": ["egress-mitm.ate.dev"],
+                            "path": "egress-mitm.crt",
+                        }
+                    }
+                ]
+            },
+        }
+    ]
 
     fc = tpl["forkConfig"]
     assert fc["mode"] == "FORK_MODE_SEED_AND_FORK"
@@ -161,6 +184,19 @@ def test_refresh_noop_when_digest_unchanged_and_seed_running(monkeypatch) -> Non
         calls.append(args)
         if args[:2] == ("get", "atespace"):
             return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+        if args[:2] == ("get", "access-policy"):
+            out = json.dumps(
+                {
+                    "metadata": {"uid": "p-1", "version": "1"},
+                    "bindings": [
+                        {
+                            "role": "editor",
+                            "members": [refresh.BRIDGE_EDITOR],
+                        }
+                    ],
+                }
+            )
+            return SimpleNamespace(returncode=0, stdout=out, stderr="")
         if args[:2] == ("get", "actor-templates"):
             out = json.dumps(
                 {
@@ -212,6 +248,10 @@ def test_refresh_blue_green_creates_new_seed_then_retires_old(
     def fake_ate(*args: str):
         nonlocal created
         if args[:2] == ("get", "atespace"):
+            return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+        if args[:2] == ("get", "access-policy"):
+            return SimpleNamespace(returncode=1, stdout="", stderr="NotFound")
+        if args[:2] == ("create", "access-policy"):
             return SimpleNamespace(returncode=0, stdout="{}", stderr="")
         if args[:2] == ("get", "actor-templates"):
             out = json.dumps(
@@ -335,3 +375,160 @@ def test_seed_entrypoint_execute_run_reports_jvm_reuse(monkeypatch) -> None:
     assert res["seed_commit"] == "deadbeef"
     assert "--config=nativelink" in seen_cmds[1]
     assert "--remote_executor=grpc://nativelink.nativelink.svc:50051" in seen_cmds[1]
+
+
+def test_policy_with_editor_is_additive_and_idempotent() -> None:
+    refresh = _load_module("refresh", "refresh.py")
+    created, changed = refresh.policy_with_editor(None, refresh.BRIDGE_EDITOR)
+    assert changed is True
+    assert created == {
+        "bindings": [{"role": "editor", "members": [refresh.BRIDGE_EDITOR]}]
+    }
+
+    existing = {
+        "metadata": {"uid": "pol-1", "version": "3"},
+        "bindings": [
+            {"role": "owner", "members": ["user:owner-a"]},
+            {"role": "editor", "members": ["user:other-editor"]},
+        ],
+    }
+    updated, changed = refresh.policy_with_editor(existing, refresh.BRIDGE_EDITOR)
+    assert changed is True
+    assert updated["metadata"] == {"uid": "pol-1", "version": "3"}
+    assert updated["bindings"] == [
+        {"role": "owner", "members": ["user:owner-a"]},
+        {
+            "role": "editor",
+            "members": ["user:other-editor", refresh.BRIDGE_EDITOR],
+        },
+    ]
+
+    same, changed = refresh.policy_with_editor(updated, refresh.BRIDGE_EDITOR)
+    assert changed is False
+    assert same == updated
+
+
+def test_seed_entrypoint_combines_egress_mitm_ca_bundle(tmp_path: Path) -> None:
+    ep = _load_module("seed_entrypoint", "seed_entrypoint.py")
+    sys_ca = tmp_path / "sys.crt"
+    egress_ca = tmp_path / "egress.crt"
+    out_ca = tmp_path / "combined.crt"
+    sys_ca.write_text("SYS-CERT\n")
+    egress_ca.write_text("MITM-CERT\n")
+
+    env = ep.tls_env(sys_ca, egress_ca, out_ca)
+    assert env["SSL_CERT_FILE"] == str(out_ca)
+    assert env["GIT_SSL_CAINFO"] == str(out_ca)
+    assert env["NODE_EXTRA_CA_CERTS"] == str(egress_ca)
+    assert out_ca.read_text() == "SYS-CERT\n\nMITM-CERT\n"
+
+
+def test_seed_entrypoint_validates_jit_request() -> None:
+    ep = _load_module("seed_entrypoint", "seed_entrypoint.py")
+    valid_jit = base64.b64encode(json.dumps({".runner": "{}"}).encode()).decode()
+    req = ep.validate_jit_request(
+        {
+            "jit_config": valid_jit,
+            "runner_name": "gh-bazel-1",
+            "nativelink_endpoint": "grpc://nativelink.nativelink.svc:50051",
+            "work_dir": "/tmp/runner-work",
+        }
+    )
+    assert req["jit_config"] == valid_jit
+    assert req["runner_name"] == "gh-bazel-1"
+
+    with pytest.raises(ValueError, match="non-empty"):
+        ep.validate_jit_request({})
+    with pytest.raises(ValueError, match="base64-encoded JSON"):
+        ep.validate_jit_request({"jit_config": "not-base64!!!"})
+    with pytest.raises(ValueError, match="under /tmp/"):
+        ep.validate_jit_request({"jit_config": valid_jit, "work_dir": "/etc/evil"})
+    with pytest.raises(ValueError, match="invalid runner_name"):
+        ep.validate_jit_request({"jit_config": valid_jit, "runner_name": "../bad"})
+
+
+def test_seed_entrypoint_run_jit_starts_once_and_exits_on_completion(
+    tmp_path: Path, monkeypatch
+) -> None:
+    ep = _load_module("seed_entrypoint", "seed_entrypoint.py")
+    runner_dir = tmp_path / "runner"
+    runner_bin = runner_dir / "bin" / "Runner.Listener"
+    runner_bin.parent.mkdir(parents=True)
+    runner_bin.write_text("#!/bin/sh\n")
+
+    monkeypatch.setattr(ep, "RUNNER_DIR", runner_dir)
+    monkeypatch.setattr(ep, "RUNNER_BIN", runner_bin)
+    monkeypatch.setattr(ep, "EGRESS_MITM_CA", tmp_path / "missing-mitm.crt")
+
+    release = threading.Event()
+    exited: list[int] = []
+    exit_done = threading.Event()
+    spawned: dict[str, object] = {}
+
+    class FakeProc:
+        pid = 777
+
+        def wait(self) -> int:
+            release.wait(timeout=5)
+            return 0
+
+    def fake_popen(cmd, **kwargs):
+        spawned["cmd"] = cmd
+        spawned["cwd"] = kwargs.get("cwd")
+        spawned["env"] = kwargs.get("env")
+        return FakeProc()
+
+    def fake_exit(code: int) -> None:
+        exited.append(code)
+        exit_done.set()
+
+    monkeypatch.setattr(ep.subprocess, "Popen", fake_popen)
+
+    handler = ep.make_handler(
+        seed_pid=42,
+        seed_meta={"revision": "deadbeef"},
+        warm_ms=1234.5,
+        exit_fn=fake_exit,
+    )
+    server = http.server.HTTPServer(("127.0.0.1", 0), handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        jit = base64.b64encode(json.dumps({".runner": "{}"}).encode()).decode()
+        body = json.dumps(
+            {
+                "jit_config": jit,
+                "runner_name": "gh-bazel-42",
+                "work_dir": str(tmp_path / "work").replace(str(tmp_path), "/tmp"),
+            }
+        ).encode()
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/run-jit",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            assert resp.status == 202
+            data = json.loads(resp.read().decode())
+        assert data["ok"] is True
+        assert data["runner_pid"] == 777
+        assert data["seed_server_pid"] == 42
+        assert spawned["cmd"] == [str(runner_bin), "run", "--jitconfig", jit]
+        assert spawned["cwd"] == str(runner_dir)
+        assert spawned["env"]["RUNNER_ALLOW_RUNASROOT"] == "1"
+        assert spawned["env"]["BAZEL_SEED_SERVER_PID"] == "42"
+        assert spawned["env"]["BAZEL_WARM_WORKSPACE"] == "/ws"
+
+        # Second call on the same single-use actor must fail with 409.
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            urllib.request.urlopen(req, timeout=5)
+        assert exc_info.value.code == 409
+
+        release.set()
+        assert exit_done.wait(timeout=5)
+        assert exited == [0]
+    finally:
+        server.shutdown()
+        server.server_close()

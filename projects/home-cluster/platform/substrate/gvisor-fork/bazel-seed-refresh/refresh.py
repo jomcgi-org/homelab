@@ -48,12 +48,13 @@ REGISTRY_HOST = os.environ.get("SEED_REGISTRY_HOST", "ghcr.io")
 ATESPACE = "bazel-rbe"
 WORKLOAD = "bazel-rbe"
 TEMPLATE_PREFIX = "bazel-rbe-"
+BRIDGE_EDITOR = "user:system:serviceaccount:ate-system:bazel-scaleset-bridge"
 
 WARM_TARGETS = os.environ.get(
     "BAZEL_WARM_TARGETS",
     "//projects/home-cluster/platform/nativelink/resources:nativelink_test",
 )
-ROOT_OVERLAY_BYTES = os.environ.get("SEED_ROOT_OVERLAY_BYTES", "2147483648")
+ROOT_OVERLAY_BYTES = os.environ.get("SEED_ROOT_OVERLAY_BYTES", "4294967296")
 REQUIRE_IMAGE = os.environ.get("REQUIRE_IMAGE", "0") == "1"
 
 WORKER_WAIT = float(os.environ.get("WORKER_WAIT_SECONDS", "300"))
@@ -199,10 +200,35 @@ def build_template(digest: str) -> dict:
                     },
                     {"name": "BAZEL_WARM_TARGETS", "value": WARM_TARGETS},
                     {"name": "HOME", "value": "/tmp"},
+                    {
+                        "name": "NODE_EXTRA_CA_CERTS",
+                        "value": "/etc/substrate/ca/egress-mitm.crt",
+                    },
+                ],
+                "volumeMounts": [
+                    {
+                        "name": "egress-mitm-ca",
+                        "mountPath": "/etc/substrate/ca",
+                    }
                 ],
                 "wakeupProbe": {
                     "httpGet": {"path": "/healthz", "port": 80},
                     "timeoutSeconds": 30,
+                },
+            }
+        ],
+        "volumes": [
+            {
+                "name": "egress-mitm-ca",
+                "systemInfo": {
+                    "dataSources": [
+                        {
+                            "trustBundle": {
+                                "names": ["egress-mitm.ate.dev"],
+                                "path": "egress-mitm.crt",
+                            }
+                        }
+                    ]
                 },
             }
         ],
@@ -283,6 +309,61 @@ def ensure_atespace() -> None:
     log(step="create_atespace", atespace=ATESPACE)
 
 
+def policy_with_editor(current: dict | None, member: str) -> tuple[dict, bool]:
+    """Return an AccessPolicy holding `member` in role `editor`, and whether it changed."""
+    meta = (current.get("metadata") or {}) if isinstance(current, dict) else {}
+    bindings: list[dict] = []
+    for binding in (current.get("bindings") or []) if isinstance(current, dict) else []:
+        if isinstance(binding, dict) and "role" in binding:
+            bindings.append(
+                {"role": binding["role"], "members": list(binding.get("members") or [])}
+            )
+    changed = True
+    for binding in bindings:
+        if binding["role"] == "editor" and member in binding["members"]:
+            changed = False
+            break
+    else:
+        for binding in bindings:
+            if binding["role"] == "editor":
+                binding["members"].append(member)
+                break
+        else:
+            bindings.append({"role": "editor", "members": [member]})
+    manifest: dict = {"bindings": bindings}
+    if isinstance(meta, dict) and meta.get("uid"):
+        manifest["metadata"] = {
+            "uid": meta["uid"],
+            "version": meta.get("version", "0"),
+        }
+    return manifest, changed
+
+
+def ensure_access_policy(member: str = BRIDGE_EDITOR) -> None:
+    """Grant the bazel-scaleset-bridge ServiceAccount editor access on bazel-rbe."""
+    got = ate("get", "access-policy", "-a", ATESPACE, "-o", "json")
+    current: dict | None = None
+    if got.returncode == 0 and got.stdout.strip():
+        try:
+            parsed = json.loads(got.stdout)
+        except ValueError as err:
+            raise Failed("get access-policy: invalid JSON") from err
+        if isinstance(parsed, dict):
+            current = parsed
+    else:
+        combined = f"{got.stderr or ''}\n{got.stdout or ''}"
+        if "not found" not in combined.lower() and "notfound" not in combined.lower():
+            raise Failed(f"get access-policy: {combined.strip()[-200:]}")
+    manifest, changed = policy_with_editor(current, member)
+    if not changed:
+        return
+    policy_path = WORK_DIR / f"access-policy-{ATESPACE}.json"
+    policy_path.write_text(json.dumps(manifest, indent=2) + "\n")
+    verb = "update" if current else "create"
+    ate_ok(verb, "access-policy", "-a", ATESPACE, "-f", str(policy_path))
+    log(step="access_policy", action=f"{verb}d", atespace=ATESPACE, editor=member)
+
+
 def list_templates() -> list[dict]:
     data = get_json("get", "actor-templates", "-a", ATESPACE)
     for key in ("actorTemplates", "items", "templates"):
@@ -361,6 +442,7 @@ def run() -> int:
     )
 
     ensure_atespace()
+    ensure_access_policy()
     existing = list_templates()
     by_name = {
         (t.get("metadata") or {}).get("name", ""): t

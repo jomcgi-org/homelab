@@ -16,10 +16,15 @@ Lifecycle:
                       NativeLink RBE (optional shallow git fetch/checkout first),
                       returns structured JSON, drains FIN and exits when
                       single_use is true (default).
+       POST /run-jit  starts the pre-baked GitHub Actions Runner.Listener in
+                      ephemeral --jitconfig mode in the background, returns
+                      202 Accepted immediately, and exits the actor when the
+                      runner completes its single job (HOME-2497).
 """
 
 from __future__ import annotations
 
+import base64
 import http.server
 import json
 import os
@@ -28,14 +33,28 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 BAZEL_BIN = os.environ.get("BAZEL_BIN", "/usr/local/bin/bazel")
-WORKSPACE = Path(os.environ.get("BAZEL_WORKSPACE", "/ws"))
+WORKSPACE = Path(os.environ.get("BAZEL_SEED_WORKSPACE", "/ws"))
 INSTALL_BASE = os.environ.get("BAZEL_INSTALL_BASE", "/bazel-install")
 OUTPUT_USER_ROOT = os.environ.get("BAZEL_OUTPUT_USER_ROOT", "/bazel-out")
 META_FILE = Path(os.environ.get("BAZEL_SEED_META", "/etc/bazel-seed-meta.json"))
+RUNNER_DIR = Path(os.environ.get("ACTIONS_RUNNER_DIR", "/opt/actions-runner"))
+RUNNER_BIN = Path(
+    os.environ.get("ACTIONS_RUNNER_BIN", str(RUNNER_DIR / "bin" / "Runner.Listener"))
+)
+SYSTEM_CA_BUNDLE = Path(
+    os.environ.get("SYSTEM_CA_BUNDLE", "/etc/ssl/certs/ca-certificates.crt")
+)
+EGRESS_MITM_CA = Path(
+    os.environ.get("EGRESS_MITM_CA", "/etc/substrate/ca/egress-mitm.crt")
+)
+COMBINED_CA_BUNDLE = Path(
+    os.environ.get("COMBINED_CA_BUNDLE", "/tmp/substrate-ca-bundle.crt")
+)
 WARM_TARGETS = [
     t
     for t in os.environ.get(
@@ -52,10 +71,13 @@ DEFAULT_NATIVELINK = os.environ.get(
     "NATIVELINK_ENDPOINT", "grpc://nativelink.nativelink.svc:50051"
 )
 MAX_OUTPUT_BYTES = 65536
+MAX_JIT_CONFIG_BYTES = 65536
 
 ALLOWED_COMMANDS = frozenset({"build", "test", "query", "cquery", "aquery", "info"})
 SAFE_REF_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._/-]{0,127}$")
 SAFE_TARGET_RE = re.compile(r"^(?:@[0-9A-Za-z_.-]+)?//[0-9A-Za-z_./:-]+$")
+SAFE_RUNNER_NAME_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$")
+SAFE_ENDPOINT_RE = re.compile(r"^grpcs?://[0-9A-Za-z._:-]{1,253}$")
 
 
 def read_meta() -> dict:
@@ -189,8 +211,113 @@ def validate_run_request(body: dict) -> dict:
     }
 
 
+def build_ca_bundle(
+    system_ca: Path = SYSTEM_CA_BUNDLE,
+    egress_ca: Path = EGRESS_MITM_CA,
+    output_path: Path = COMBINED_CA_BUNDLE,
+) -> Path | None:
+    """Combine system roots and Substrate's egress-mitm CA when mounted."""
+    if not egress_ca.exists():
+        return system_ca if system_ca.exists() else None
+    parts: list[str] = []
+    if system_ca.exists():
+        parts.append(system_ca.read_text(encoding="utf-8").strip())
+    egress_pem = egress_ca.read_text(encoding="utf-8").strip()
+    if egress_pem:
+        parts.append(egress_pem)
+    if not parts:
+        return None
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+    return output_path
+
+
+def tls_env(
+    system_ca: Path = SYSTEM_CA_BUNDLE,
+    egress_ca: Path = EGRESS_MITM_CA,
+    output_path: Path = COMBINED_CA_BUNDLE,
+) -> dict[str, str]:
+    """Environment variables so .NET, Node, git, curl, and Python trust egress-mitm."""
+    extra: dict[str, str] = {}
+    bundle = build_ca_bundle(system_ca, egress_ca, output_path)
+    if bundle is not None:
+        bundle_str = str(bundle)
+        extra["SSL_CERT_FILE"] = bundle_str
+        extra["GIT_SSL_CAINFO"] = bundle_str
+        extra["CURL_CA_BUNDLE"] = bundle_str
+        extra["REQUESTS_CA_BUNDLE"] = bundle_str
+    if egress_ca.exists():
+        extra["NODE_EXTRA_CA_CERTS"] = str(egress_ca)
+    return extra
+
+
+def validate_jit_request(body: dict) -> dict:
+    raw_jit = body.get("jit_config")
+    if not isinstance(raw_jit, str) or not raw_jit.strip():
+        raise ValueError("jit_config must be a non-empty string")
+    jit_config = raw_jit.strip()
+    if len(jit_config) > MAX_JIT_CONFIG_BYTES:
+        raise ValueError("jit_config exceeds maximum size")
+    try:
+        decoded = base64.b64decode(jit_config.encode("ascii"), validate=True)
+        parsed = json.loads(decoded.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as err:
+        raise ValueError("jit_config must be valid base64-encoded JSON") from err
+    if not isinstance(parsed, dict):
+        raise ValueError("jit_config JSON payload must be an object")
+
+    runner_name = str(body.get("runner_name") or "").strip()
+    if runner_name and not SAFE_RUNNER_NAME_RE.match(runner_name):
+        raise ValueError(f"invalid runner_name: {runner_name!r}")
+
+    nativelink_endpoint = str(
+        body.get("nativelink_endpoint") or DEFAULT_NATIVELINK
+    ).strip()
+    if not SAFE_ENDPOINT_RE.match(nativelink_endpoint):
+        raise ValueError(f"invalid nativelink_endpoint: {nativelink_endpoint!r}")
+
+    raw_work_dir = str(body.get("work_dir") or "/tmp/runner-work").strip()
+    work_path = Path(raw_work_dir)
+    if (
+        not work_path.is_absolute()
+        or ".." in work_path.parts
+        or not str(work_path).startswith("/tmp/")
+    ):
+        raise ValueError(f"work_dir must stay under /tmp/: {raw_work_dir!r}")
+
+    return {
+        "jit_config": jit_config,
+        "runner_name": runner_name,
+        "nativelink_endpoint": nativelink_endpoint,
+        "work_dir": str(work_path),
+    }
+
+
+def build_runner_env(req: dict, seed_pid: int, seed_meta: dict) -> dict[str, str]:
+    env = dict(os.environ)
+    env.update(tls_env())
+    env.update(
+        {
+            "HOME": "/tmp",
+            "USER": "root",
+            "RUNNER_ALLOW_RUNASROOT": "1",
+            "DOTNET_EnableDiagnostics": "0",
+            "DOTNET_EnableWriteXorExecute": "0",
+            "BAZEL_WARM_WORKSPACE": str(WORKSPACE),
+            "BAZEL_INSTALL_BASE": INSTALL_BASE,
+            "BAZEL_OUTPUT_USER_ROOT": OUTPUT_USER_ROOT,
+            "BAZEL_SEED_SERVER_PID": str(seed_pid),
+            "BAZEL_SEED_COMMIT": str(seed_meta.get("revision", "")),
+            "NATIVELINK_ENDPOINT": req["nativelink_endpoint"],
+            "RUNNER_WORKDIR": req["work_dir"],
+        }
+    )
+    return env
+
+
 def checkout_git_ref(git_ref: str, timeout_seconds: float) -> float:
     start = time.monotonic()
+    git_env = {**os.environ, **tls_env()}
     for argv in (
         ["git", "fetch", "--depth=1", "origin", git_ref],
         ["git", "checkout", "-q", "-f", "FETCH_HEAD"],
@@ -198,6 +325,7 @@ def checkout_git_ref(git_ref: str, timeout_seconds: float) -> float:
         done = subprocess.run(
             argv,
             cwd=str(WORKSPACE),
+            env=git_env,
             capture_output=True,
             text=True,
             timeout=timeout_seconds,
@@ -269,7 +397,24 @@ def execute_run(req: dict, seed_pid: int, seed_meta: dict) -> dict:
     }
 
 
-def make_handler(seed_pid: int, seed_meta: dict, warm_ms: float):
+def make_handler(
+    seed_pid: int,
+    seed_meta: dict,
+    warm_ms: float,
+    exit_fn=os._exit,
+):
+    jit_lock = threading.Lock()
+    jit_state: dict[str, object] = {"started": False, "pid": None, "runner_name": ""}
+
+    def _watch_runner(proc: subprocess.Popen, runner_name: str) -> None:
+        rc = proc.wait()
+        print(
+            f"RUNNER_DONE name={runner_name or 'unknown'} pid={proc.pid} rc={rc}",
+            flush=True,
+        )
+        time.sleep(0.5)
+        exit_fn(rc if rc >= 0 else 128 + (-rc))
+
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_args) -> None:
             pass
@@ -286,6 +431,9 @@ def make_handler(seed_pid: int, seed_meta: dict, warm_ms: float):
 
         def do_GET(self) -> None:
             if self.path == "/healthz":
+                with jit_lock:
+                    started = bool(jit_state["started"])
+                    runner_pid = jit_state["pid"]
                 self.answer(
                     200,
                     {
@@ -294,21 +442,109 @@ def make_handler(seed_pid: int, seed_meta: dict, warm_ms: float):
                         "seed_warm_ms": warm_ms,
                         "seed_commit": seed_meta.get("revision", ""),
                         "warm_targets": WARM_TARGETS,
+                        "runner_present": RUNNER_BIN.exists(),
+                        "runner_started": started,
+                        "runner_pid": runner_pid,
                     },
                 )
             else:
                 self.answer(404, {"ok": False, "error": "not found"})
 
+        def _read_json_body(self, max_bytes: int = 1 << 20) -> dict:
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(min(length, max_bytes)) if length else b"{}"
+            parsed = json.loads(raw.decode("utf-8") or "{}")
+            if not isinstance(parsed, dict):
+                raise ValueError("body must be a JSON object")
+            return parsed
+
+        def _handle_run_jit(self) -> None:
+            try:
+                parsed = self._read_json_body(max_bytes=128 * 1024)
+                req = validate_jit_request(parsed)
+            except (ValueError, UnicodeDecodeError) as err:
+                self.answer(400, {"ok": False, "error": str(err)}, close=True)
+                return
+
+            if not RUNNER_BIN.exists():
+                self.answer(
+                    503,
+                    {"ok": False, "error": f"runner binary missing: {RUNNER_BIN}"},
+                    close=True,
+                )
+                return
+
+            with jit_lock:
+                if jit_state["started"]:
+                    self.answer(
+                        409,
+                        {
+                            "ok": False,
+                            "error": "runner already started in this single-use actor",
+                            "runner_pid": jit_state["pid"],
+                        },
+                        close=True,
+                    )
+                    return
+                jit_state["started"] = True
+
+            try:
+                Path(req["work_dir"]).mkdir(parents=True, exist_ok=True)
+                env = build_runner_env(req, seed_pid, seed_meta)
+                proc = subprocess.Popen(
+                    [str(RUNNER_BIN), "run", "--jitconfig", req["jit_config"]],
+                    cwd=str(RUNNER_DIR),
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                )
+            except Exception as err:  # noqa: BLE001
+                with jit_lock:
+                    jit_state["started"] = False
+                self.answer(
+                    500,
+                    {"ok": False, "error": f"{type(err).__name__}: {err}"},
+                    close=True,
+                )
+                return
+
+            with jit_lock:
+                jit_state["pid"] = proc.pid
+                jit_state["runner_name"] = req["runner_name"]
+
+            print(
+                f"RUNNER_STARTED name={req['runner_name'] or 'unknown'} "
+                f"pid={proc.pid} seed_server_pid={seed_pid}",
+                flush=True,
+            )
+            self.answer(
+                202,
+                {
+                    "ok": True,
+                    "runner_pid": proc.pid,
+                    "runner_name": req["runner_name"],
+                    "seed_server_pid": seed_pid,
+                    "seed_commit": seed_meta.get("revision", ""),
+                },
+                close=True,
+            )
+            self.wfile.flush()
+
+            watcher = threading.Thread(
+                target=_watch_runner,
+                args=(proc, req["runner_name"]),
+                daemon=True,
+            )
+            watcher.start()
+
         def do_POST(self) -> None:
+            if self.path == "/run-jit":
+                self._handle_run_jit()
+                return
             if self.path != "/run":
                 self.answer(404, {"ok": False, "error": "not found"})
                 return
-            length = int(self.headers.get("Content-Length") or 0)
-            raw = self.rfile.read(min(length, 1 << 20)) if length else b"{}"
             try:
-                parsed = json.loads(raw.decode("utf-8") or "{}")
-                if not isinstance(parsed, dict):
-                    raise ValueError("body must be a JSON object")
+                parsed = self._read_json_body()
                 req = validate_run_request(parsed)
             except (ValueError, UnicodeDecodeError) as err:
                 self.answer(400, {"ok": False, "error": str(err)}, close=True)
@@ -340,7 +576,7 @@ def make_handler(seed_pid: int, seed_meta: dict, warm_ms: float):
                     pass
             except OSError:
                 pass
-            os._exit(0)
+            exit_fn(0)
 
     return Handler
 
