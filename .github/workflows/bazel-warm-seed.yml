@@ -246,6 +246,7 @@ jobs:
                 --remote_cache=
                 --noremote_accept_cached
                 --noremote_upload_local_results
+                --workspace_status_command=/bin/true
                 --lockfile_mode=update
                 "${repo_flags[@]}"
               )
@@ -264,7 +265,7 @@ jobs:
                 shutdown
               rm -rf /tmp/gazelle-build bazel-bin bazel-out bazel-testlogs bazel-ws
 
-              HOMELAB_GAZELLE_BIN=/out-bin/homelab-gazelle ./bazel/sync/sync-all.sh
+              BUILD_WORKSPACE_DIRECTORY=/ws HOMELAB_GAZELLE_BIN=/out-bin/homelab-gazelle ./bazel/sync/sync-all.sh
 
               # Populate every bzlmod repo and extension needed by affected-targets.sh.
               /usr/local/bin/bazel \
