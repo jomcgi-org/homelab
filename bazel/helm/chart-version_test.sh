@@ -502,6 +502,103 @@ commit_in "$repo" "feat: after the plain subjects"
 expect "feat after non-conventional subjects" "0.882.0" "$(run_version "$repo")" \
 	"a later feat still sets the minor boundary"
 
+# 20. Git-ignored generated BUILD / BUILD.bazel files exist on disk for Bazel
+# queries after bazel-sync, so buildfiles() returns them even though Git does
+# not track them. They must not force a repo-wide fallback, while tracked
+# changes, deletions and renames in their package must still trigger a bump.
+make_ignored_image_build() {
+	local repo="$1" build_name="${2:-BUILD}"
+	git -C "$repo" rm --cached --quiet projects/embervm/image/BUILD
+	if [[ "$build_name" != "BUILD" ]]; then
+		mv "$repo/projects/embervm/image/BUILD" "$repo/projects/embervm/image/${build_name}"
+	fi
+	printf 'projects/embervm/image/%s\n' "$build_name" >>"$repo/.gitignore"
+	git -C "$repo" add .gitignore
+	git -C "$repo" commit --amend --quiet --no-edit
+}
+
+repo=$(new_input_repo ignoredbuild-unrelated)
+make_ignored_image_build "$repo" BUILD
+commit_path "$repo" projects/embervm/docs/README.md "docs(embervm): unrelated edit"
+expect "git-ignored BUILD does not fall back repo-wide" "0.1.0" "$(run_input_version "$repo")" \
+	"generated BUILD is skipped instead of triggering use_all_paths"
+
+repo=$(new_input_repo ignoredbuildbazel-unrelated)
+make_ignored_image_build "$repo" BUILD.bazel
+sed -i 's|//projects/embervm/image:BUILD$|//projects/embervm/image:BUILD.bazel|' "$repo/.bazel-query-output"
+commit_path "$repo" projects/embervm/docs/README.md "docs(embervm): unrelated edit"
+expect "git-ignored BUILD.bazel does not fall back repo-wide" "0.1.0" "$(run_input_version "$repo")" \
+	"generated BUILD.bazel is skipped instead of triggering use_all_paths"
+
+repo=$(new_input_repo ignoredbuild-trackedsrc)
+make_ignored_image_build "$repo" BUILD
+commit_path "$repo" projects/embervm/image/app.py "fix(embervm): update image source"
+expect "tracked source in package with git-ignored BUILD bumps" "0.1.1" "$(run_input_version "$repo")" \
+	"tracked release input in that package still triggers a bump"
+
+# Prove the git-ignored BUILD branch itself registers the package directory in
+# RENAME_GUARD_DIRS by leaving no tracked image labels in the query output.
+repo=$(new_input_repo ignoredbuild-only-unrelated)
+make_ignored_image_build "$repo" BUILD
+printf '//projects/embervm/chart:Chart.yaml\n//projects/embervm/image:BUILD\n' >"$repo/.bazel-query-output"
+commit_path "$repo" projects/embervm/docs/README.md "docs(embervm): unrelated edit"
+expect "git-ignored BUILD guard does not fall back repo-wide" "0.1.0" "$(run_input_version "$repo")" \
+	"unrelated edit stays quiet when package only contributes an ignored BUILD"
+
+repo=$(new_input_repo ignoredbuild-deleted)
+make_ignored_image_build "$repo" BUILD
+printf '//projects/embervm/chart:Chart.yaml\n//projects/embervm/image:BUILD\n' >"$repo/.bazel-query-output"
+git -C "$repo" rm --quiet projects/embervm/image/removed.py
+git -C "$repo" commit --quiet -m "fix(embervm): delete tracked image file"
+expect "deletion in package with git-ignored BUILD bumps" "0.1.1" "$(run_input_version "$repo")" \
+	"RENAME_GUARD_DIRS retains the package directory for git-ignored BUILD"
+
+repo=$(new_input_repo ignoredbuild-renamed)
+make_ignored_image_build "$repo" BUILD
+printf '//projects/embervm/chart:Chart.yaml\n//projects/embervm/image:BUILD\n' >"$repo/.bazel-query-output"
+mkdir -p "$repo/projects/embervm/archive"
+git -C "$repo" mv projects/embervm/image/renamed.py projects/embervm/archive/renamed.py
+git -C "$repo" commit --quiet -m "fix(embervm): rename tracked image file"
+expect "rename in package with git-ignored BUILD bumps" "0.1.1" "$(run_input_version "$repo")" \
+	"RENAME_GUARD_DIRS detects renames out of a package with git-ignored BUILD"
+
+# 21. Fail-closed guards must stay intact for unignored untracked BUILD files,
+# git-ignored non-BUILD source files, and closures with zero tracked inputs.
+repo=$(new_input_repo untracked-unignored-build)
+git -C "$repo" rm --cached --quiet projects/embervm/image/BUILD
+git -C "$repo" commit --amend --quiet --no-edit
+commit_path "$repo" projects/embervm/docs/README.md "fix(embervm): unrelated edit"
+expect "unignored untracked BUILD fails closed repo-wide" "0.1.1" "$(run_input_version "$repo")" \
+	"unignored untracked BUILD falls back to use_all_paths"
+
+repo=$(new_input_repo ignored-nonbuild-source)
+printf 'projects/embervm/image/generated.py\n' >>"$repo/.gitignore"
+git -C "$repo" add .gitignore
+git -C "$repo" commit --amend --quiet --no-edit
+printf 'generated = True\n' >"$repo/projects/embervm/image/generated.py"
+printf '//projects/embervm/image:generated.py\n' >>"$repo/.bazel-query-output"
+commit_path "$repo" projects/embervm/docs/README.md "fix(embervm): unrelated edit"
+expect "git-ignored non-BUILD source fails closed repo-wide" "0.1.1" "$(run_input_version "$repo")" \
+	"git-ignored source file still triggers use_all_paths"
+
+repo=$(new_input_repo ignored-build-only-closure)
+make_ignored_image_build "$repo" BUILD
+printf '//projects/embervm/image:BUILD\n' >"$repo/.bazel-query-output"
+commit_path "$repo" projects/embervm/docs/README.md "fix(embervm): unrelated edit"
+expect "closure with only git-ignored BUILD fails closed" "0.1.1" "$(run_input_version "$repo")" \
+	"zero tracked query inputs falls back to use_all_paths"
+
+# 22. Tracked bazel.toml is a repository-level build configuration input.
+repo=$(new_input_repo buildconfig-bazeltoml)
+printf 'version = 1\n' >"$repo/bazel.toml"
+git -C "$repo" add bazel.toml
+git -C "$repo" commit --amend --quiet --no-edit
+expect "tracked bazel.toml baseline" "0.1.0" "$(run_input_version "$repo")" \
+	"no change since version commit"
+commit_path "$repo" bazel.toml "chore(build): update bazel.toml"
+expect "bazel.toml edit triggers bump" "0.1.1" "$(run_input_version "$repo")" \
+	"repository-level build configuration triggers release"
+
 if [[ "$FAILURES" -gt 0 ]]; then
 	echo "${FAILURES} test(s) failed"
 	exit 1

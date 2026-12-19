@@ -251,8 +251,8 @@ the deploy-time `values.yaml` never needs manual image entries.
   this; apko images should declare a non-root user in their config.
 - The `{name}.push` target is visible to `//bazel/images:__pkg__` by default,
   which is where the auto-generated `push_all` multirun target lives.
-- Do not load `apko_push` or `oci_run` directly; they are implementation
-  details used by the macros above.
+- Do not load `oci_run` directly; it is an implementation detail used by the
+  macros above.
 - Repository URLs default to `ghcr.io/jomcgi/homelab/{package_name}`. Always
   override with an explicit `repository` arg when the Bazel package path does
   not match the desired registry path.

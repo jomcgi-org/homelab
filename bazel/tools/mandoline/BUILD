@@ -7,6 +7,8 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 # The image holds one layer with /usr/local/bin/mandoline.
 # gazelle:ignore
 
+exports_files(["check-publishers.sh"])
+
 # Layer for oci_image(tars = [...]) in a private image. MODULE.bazel pins it.
 genrule(
     name = "layer",

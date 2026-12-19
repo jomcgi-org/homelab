@@ -31,6 +31,8 @@ if [[ $# -eq 0 && "$base_ref" == origin/* ]]; then
 	git fetch origin "${base_ref#origin/}" --quiet
 fi
 
+./bazel/sync/bazel-sync
+
 targets_file="$(mktemp)"
 trap 'rm -f "$targets_file"' EXIT
 ./bazel/tools/ci/affected-targets.sh "$base_ref" HEAD -- "${query_args[@]}" >"$targets_file"

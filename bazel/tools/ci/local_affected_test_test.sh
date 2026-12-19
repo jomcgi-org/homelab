@@ -30,7 +30,14 @@ fail() {
 TMP="${TEST_TMPDIR:-$(mktemp -d)}"
 ROOT="$TMP/root"
 STUB_BIN="$TMP/bin"
-mkdir -p "$ROOT/bazel/tools/ci" "$STUB_BIN"
+mkdir -p "$ROOT/bazel/tools/ci" "$ROOT/bazel/sync" "$STUB_BIN"
+
+cat >"$ROOT/bazel/sync/bazel-sync" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "sync $*" >>"$SYNC_LOG"
+exit "${SYNC_STATUS:-0}"
+EOF
+chmod +x "$ROOT/bazel/sync/bazel-sync"
 
 cat >"$ROOT/bazel/tools/ci/affected-targets.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -65,7 +72,7 @@ chmod +x "$STUB_BIN/bazel"
 
 run_runner() {
 	BUILD_WORKSPACE_DIRECTORY="$ROOT" CI_BASE_REF=origin/main PATH="$STUB_BIN:$PATH" \
-		AFFECTED_LOG="$TMP/affected.log" GIT_LOG="$TMP/git.log" \
+		AFFECTED_LOG="$TMP/affected.log" GIT_LOG="$TMP/git.log" SYNC_LOG="$TMP/sync.log" \
 		GIT_UNTRACKED_OUTPUT="${GIT_UNTRACKED_OUTPUT:-}" \
 		BAZEL_LOG="$TMP/bazel.log" TARGETS_LOG="$TMP/targets.log" \
 		"$RUNNER" "$@"
@@ -144,6 +151,15 @@ if AFFECTED_OUTPUT="" run_runner >"$TMP/local-fetch.out" 2>&1 &&
 	pass "local_origin_base_still_fetches"
 else
 	fail "local_origin_base_still_fetches" "local CI_BASE_REF resolution lost fetch"
+fi
+
+rm -f "$TMP"/*.log
+status=0
+SYNC_STATUS=6 AFFECTED_OUTPUT="//p:test" run_runner >"$TMP/sync-failure.out" 2>&1 || status=$?
+if [[ "$status" -eq 6 && ! -e "$TMP/affected.log" && ! -e "$TMP/bazel.log" ]]; then
+	pass "sync_failure_stops_selector_and_test"
+else
+	fail "sync_failure_stops_selector_and_test" "expected sync exit 6 before selector, got $status"
 fi
 
 echo "--- $PASS passed, $FAIL failed ---"

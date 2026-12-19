@@ -32,7 +32,7 @@ run() {
 	pids+=($!)
 }
 
-run ./bazel/images/generate-push-all.sh
+run ./bazel/sync/bazel-sync
 run python3 ./projects/jomcgi-site/posts/gen_posts_manifest.py
 
 fails=0

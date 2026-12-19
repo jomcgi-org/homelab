@@ -1,0 +1,352 @@
+"""Closed-world sync engine and CLI for bazel-sync."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from bazel.sync import GENERATED_HEADER_BYTES
+from bazel.sync.config import (
+    BUILD_FILENAMES,
+    DEFAULT_CONFIG_FILE,
+    ConfigError,
+    SyncConfig,
+    load_config,
+)
+from bazel.sync.images_gen import (
+    DIGESTS_BUILD_PATH,
+    IMAGES_BUILD_PATH,
+    render_digests_build,
+    render_images_build,
+)
+from bazel.sync.module_gen import render_generated_module
+from bazel.sync.starlark import StarlarkParseError, discover_push_targets
+
+SKIP_DIR_NAMES = frozenset(
+    {
+        ".git",
+        "node_modules",
+        ".claude",
+        ".ruff_cache",
+        "bb-out",
+        "__pycache__",
+    }
+)
+
+_HEADER_READ_LEN = len(GENERATED_HEADER_BYTES) + 1
+
+
+@dataclass(frozen=True)
+class WorkspaceScan:
+    """Workspace-relative BUILD files and existing bazel-sync generated files."""
+
+    build_files: frozenset[str]
+    generated_files: frozenset[str]
+
+
+@dataclass(frozen=True)
+class SyncResult:
+    """Outcome of checking or syncing a workspace."""
+
+    created: tuple[str, ...]
+    updated: tuple[str, ...]
+    deleted: tuple[str, ...]
+    unchanged: tuple[str, ...]
+    unlisted_build_files: tuple[str, ...]
+    missing_allowlist_entries: tuple[str, ...]
+    overlapping_allowlist_entries: tuple[str, ...]
+    check_only: bool
+
+    @property
+    def closed_world_ok(self) -> bool:
+        return not (
+            self.unlisted_build_files
+            or self.missing_allowlist_entries
+            or self.overlapping_allowlist_entries
+        )
+
+    @property
+    def up_to_date(self) -> bool:
+        return not (self.created or self.updated or self.deleted)
+
+    @property
+    def ok(self) -> bool:
+        if not self.closed_world_ok:
+            return False
+        if self.check_only:
+            return self.up_to_date
+        return True
+
+
+def _should_skip_dir(name: str) -> bool:
+    return name in SKIP_DIR_NAMES or name.startswith("bazel-") or name.endswith(".venv")
+
+
+def has_generated_header(path: Path) -> bool:
+    """Return True when the first line of path equals GENERATED_HEADER."""
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(_HEADER_READ_LEN)
+    except OSError:
+        return False
+    if not head.startswith(GENERATED_HEADER_BYTES):
+        return False
+    rest = head[len(GENERATED_HEADER_BYTES) :]
+    return rest in (b"", b"\n", b"\r")
+
+
+def scan_workspace(workspace: Path) -> WorkspaceScan:
+    """Walk the workspace once to find BUILD files and generated files."""
+    build_files: set[str] = set()
+    generated_files: set[str] = set()
+    root_path = workspace.resolve()
+
+    for current_dir, dirnames, filenames in os.walk(root_path):
+        dirnames[:] = [name for name in sorted(dirnames) if not _should_skip_dir(name)]
+        dir_path = Path(current_dir)
+        for filename in filenames:
+            full_path = dir_path / filename
+            if full_path.is_symlink():
+                continue
+            rel_path = full_path.relative_to(root_path).as_posix()
+            if filename in BUILD_FILENAMES:
+                build_files.add(rel_path)
+            if has_generated_header(full_path):
+                generated_files.add(rel_path)
+
+    return WorkspaceScan(
+        build_files=frozenset(build_files),
+        generated_files=frozenset(generated_files),
+    )
+
+
+def compute_expected_files(
+    workspace: Path,
+    config: SyncConfig,
+    scan: WorkspaceScan,
+) -> dict[str, str]:
+    """Compute the full map of expected generated files and their contents."""
+    source_build_files = [
+        path
+        for path in scan.build_files
+        if path not in {IMAGES_BUILD_PATH, DIGESTS_BUILD_PATH}
+        and path not in scan.generated_files
+    ]
+    targets = discover_push_targets(workspace, source_build_files)
+
+    return {
+        config.generated_module: render_generated_module(config.apko_locks),
+        IMAGES_BUILD_PATH: render_images_build(targets),
+        DIGESTS_BUILD_PATH: render_digests_build(targets),
+    }
+
+
+def sync_workspace(
+    workspace: Path,
+    *,
+    check: bool = False,
+    config_path: Path | None = None,
+) -> SyncResult:
+    """Run closed-world validation and (unless check=True) sync generated files."""
+    root = workspace.resolve()
+    config = load_config(root, config_path=config_path)
+    scan = scan_workspace(root)
+    expected = compute_expected_files(root, config, scan)
+
+    expected_paths = frozenset(expected)
+    allowlist = frozenset(config.allow_manual_build_files)
+
+    unlisted_build_files = tuple(
+        sorted(
+            path
+            for path in scan.build_files
+            if path not in expected_paths
+            and path not in allowlist
+            and path not in scan.generated_files
+        )
+    )
+    missing_allowlist_entries = tuple(
+        sorted(path for path in allowlist if not (root / path).is_file())
+    )
+    overlapping_allowlist_entries = tuple(sorted(allowlist & expected_paths))
+
+    created: list[str] = []
+    updated: list[str] = []
+    unchanged: list[str] = []
+    deleted = sorted(scan.generated_files - expected_paths)
+
+    for rel_path in sorted(expected):
+        target = root / rel_path
+        desired_bytes = expected[rel_path].encode("utf-8")
+        if not target.is_file():
+            created.append(rel_path)
+        elif target.read_bytes() != desired_bytes:
+            updated.append(rel_path)
+        else:
+            unchanged.append(rel_path)
+
+    result = SyncResult(
+        created=tuple(created),
+        updated=tuple(updated),
+        deleted=tuple(deleted),
+        unchanged=tuple(unchanged),
+        unlisted_build_files=unlisted_build_files,
+        missing_allowlist_entries=missing_allowlist_entries,
+        overlapping_allowlist_entries=overlapping_allowlist_entries,
+        check_only=check,
+    )
+
+    if check or not result.closed_world_ok:
+        return result
+
+    for rel_path in created + updated:
+        target = root / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(expected[rel_path].encode("utf-8"))
+
+    for rel_path in deleted:
+        target = root / rel_path
+        if target.exists() or target.is_symlink():
+            target.unlink()
+
+    return result
+
+
+def format_report(result: SyncResult) -> str:
+    """Format a human-readable report for CLI output."""
+    lines: list[str] = []
+
+    if result.unlisted_build_files:
+        lines.append(
+            "Closed-world error: manual BUILD files not listed in "
+            "bazel.toml [sync].allow_manual_build_files:"
+        )
+        for path in result.unlisted_build_files:
+            lines.append(f"  + {path}")
+
+    if result.missing_allowlist_entries:
+        lines.append(
+            "Closed-world error: bazel.toml [sync].allow_manual_build_files "
+            "lists paths that do not exist on disk:"
+        )
+        for path in result.missing_allowlist_entries:
+            lines.append(f"  - {path}")
+
+    if result.overlapping_allowlist_entries:
+        lines.append(
+            "Closed-world error: bazel.toml [sync].allow_manual_build_files "
+            "must not include bazel-sync generated files:"
+        )
+        for path in result.overlapping_allowlist_entries:
+            lines.append(f"  ! {path}")
+
+    if result.check_only:
+        if result.created:
+            lines.append("Generated files missing (run ./bazel/sync/bazel-sync):")
+            for path in result.created:
+                lines.append(f"  missing: {path}")
+        if result.updated:
+            lines.append("Generated files out of date (run ./bazel/sync/bazel-sync):")
+            for path in result.updated:
+                lines.append(f"  outdated: {path}")
+        if result.deleted:
+            lines.append("Stale generated files present (run ./bazel/sync/bazel-sync):")
+            for path in result.deleted:
+                lines.append(f"  stale: {path}")
+        if result.ok:
+            lines.append(
+                f"bazel-sync: ok ({len(result.unchanged)} generated files up to date)"
+            )
+    else:
+        if result.ok:
+            if result.up_to_date:
+                lines.append(
+                    f"bazel-sync: up to date ({len(result.unchanged)} generated files)"
+                )
+            else:
+                lines.append(
+                    "bazel-sync: "
+                    f"created {len(result.created)}, "
+                    f"updated {len(result.updated)}, "
+                    f"deleted {len(result.deleted)}, "
+                    f"unchanged {len(result.unchanged)}"
+                )
+
+    return "\n".join(lines)
+
+
+def resolve_workspace(explicit: str | None) -> Path:
+    """Resolve the workspace root from flag, Bazel env, script location, or cwd."""
+    if explicit:
+        return Path(explicit).resolve()
+
+    env_workspace = os.environ.get("BUILD_WORKSPACE_DIRECTORY")
+    if env_workspace:
+        return Path(env_workspace).resolve()
+
+    script_repo_root = Path(__file__).resolve().parents[2]
+    if (script_repo_root / DEFAULT_CONFIG_FILE).is_file():
+        return script_repo_root
+
+    cwd = Path.cwd().resolve()
+    for candidate in (cwd, *cwd.parents):
+        if (candidate / DEFAULT_CONFIG_FILE).is_file() or (candidate / ".git").exists():
+            return candidate
+
+    return script_repo_root
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the CLI argument parser for bazel-sync."""
+    parser = argparse.ArgumentParser(
+        prog="bazel-sync",
+        description="Synchronize generated Bazel files and enforce closed-world BUILD ownership.",
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Verify generated files and closed-world BUILD allowlist without modifying disk.",
+    )
+    parser.add_argument(
+        "--workspace",
+        default=None,
+        help="Override repository workspace root path.",
+    )
+    parser.add_argument(
+        "--seed-go",
+        action="store_true",
+        help="Reserved Phase 3 hook for seeding ephemeral Go BUILD files (currently a no-op).",
+    )
+    parser.add_argument(
+        "--post-gazelle",
+        action="store_true",
+        help="Reserved Phase 3 hook for post-Gazelle synchronization (currently a no-op).",
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI entrypoint returning process exit status."""
+    parser = build_parser()
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    workspace = resolve_workspace(args.workspace)
+
+    try:
+        result = sync_workspace(workspace, check=args.check)
+    except (ConfigError, StarlarkParseError) as exc:
+        print(f"bazel-sync: error: {exc}", file=sys.stderr)
+        return 1
+
+    report = format_report(result)
+    stream = sys.stdout if result.ok else sys.stderr
+    if report:
+        print(report, file=stream)
+    return 0 if result.ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -5,7 +5,6 @@ load("@aspect_bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
 load("@rules_apko//apko:defs.bzl", _apko_image = "apko_image")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_image_index", "oci_push")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
-load("//bazel/tools/oci:apko_push.bzl", "apko_push")
 load("//bazel/tools/oci:oci_run.bzl", "oci_run")
 load("//bazel/tools/oci:providers.bzl", "oci_image_info")
 
@@ -204,9 +203,6 @@ def apko_image(
             tars = tars_amd64,
         )
 
-    push_image = name
-    use_oci_push = True
-
     # One tag per push: the timestamped build tag, which is also what helm
     # values read via `head -1`. A second branch-name tag used to be applied
     # under --define=CI=true; its only documented consumer was ArgoCD Image
@@ -224,24 +220,15 @@ def apko_image(
         },
     )
 
-    # Push target - uses oci_push when layering tars, apko_push for native apko images
+    # Push target
     _repository = repository if repository else "ghcr.io/jomcgi/homelab/" + native.package_name()
-    if use_oci_push:
-        oci_push(
-            name = name + ".push",
-            image = ":" + push_image,
-            repository = _repository,
-            remote_tags = name + "_stamped_tags",
-            visibility = visibility,
-        )
-    else:
-        apko_push(
-            name = name + ".push",
-            image = push_image,
-            repository = _repository,
-            remote_tags = name + "_stamped_tags",
-            visibility = visibility,
-        )
+    oci_push(
+        name = name + ".push",
+        image = ":" + name,
+        repository = _repository,
+        remote_tags = name + "_stamped_tags",
+        visibility = visibility,
+    )
 
     # Expose OciImageInfo provider for use by helm_chart(images = {...}). The
     # image is referenced so the chart-version bot's dependency closure reaches

@@ -184,6 +184,14 @@ elif [[ -n "$BAZEL_PACKAGE" ]]; then
 				path="$name"
 			fi
 			if ! git ls-files --error-unmatch -- "$path" >/dev/null 2>&1; then
+				if [[ "$name" == "BUILD" || "$name" == "BUILD.bazel" ]] &&
+					git check-ignore -q -- "$path" >/dev/null 2>&1; then
+					# Generated BUILD files are git-ignored and have no Git history to
+					# walk. Keep their package directory in the D/R guard so tracked
+					# deletions and renames there still trigger a release.
+					[[ -n "$package" ]] && add_guard_dir "$package"
+					continue
+				fi
 				UNSUPPORTED_QUERY_OUTPUT="true"
 				break
 			fi
@@ -199,7 +207,16 @@ elif [[ -n "$BAZEL_PACKAGE" ]]; then
 			# Bazel does not model every repository-level configuration file as a
 			# source dependency. These files can change how every selected target is
 			# analysed or built, so keep them as explicit release inputs.
-			for build_config in MODULE.bazel MODULE.bazel.lock .bazelrc bazel/remote.bazelrc; do
+			for build_config in \
+				MODULE.bazel \
+				MODULE.bazel.lock \
+				.bazelrc \
+				bazel/remote.bazelrc \
+				bazel.toml \
+				go.mod \
+				go.sum \
+				pyproject.toml \
+				uv.lock; do
 				if git ls-files --error-unmatch -- "$build_config" >/dev/null 2>&1; then
 					add_input_path "$build_config"
 				fi

@@ -513,10 +513,6 @@ http_file(
 
 oci = use_extension("@rules_oci//oci:extensions.bzl", "oci")
 
-# Register crane toolchains for multi-platform image operations
-# Note: Using custom name to avoid conflicts with rules_oci internal toolchains
-oci.toolchains(name = "custom_crane")
-
 # Base image for GO Containers.
 oci.pull(
     name = "distroless_base",
@@ -528,7 +524,6 @@ oci.pull(
 )
 use_repo(
     oci,
-    "custom_crane_crane_toolchains",  # Crane toolchains for apko_push
     "distroless_base",
     "distroless_base_linux_amd64",
 )
@@ -552,7 +547,6 @@ oci.pull(
     ],
 )
 use_repo(oci, "python_base", "python_base_linux_amd64", "python_base_linux_arm64_v8")
-use_repo(oci, "custom_crane_regctl_toolchains")
 
 oci.pull(
     name = "factory_codex_upstream",
@@ -749,89 +743,8 @@ itsaplan_fixture(
     workspace = "web",
 )
 
-# Configure apko for container images
-apko = use_extension("@rules_apko//apko:extensions.bzl", "apko")
-apko.translate_lock(
-    name = "itsaplan_web_lock",
-    lock = "//projects/factory/itsaplan-web:apko.lock.json",
-)
-apko.translate_lock(
-    name = "factory_github_receiver_lock",
-    lock = "//projects/factory/github-receiver/image:apko.lock.json",
-)
-apko.translate_lock(
-    name = "factory_landing_lock",
-    lock = "//projects/factory-landing:apko.lock.json",
-)
-apko.translate_lock(
-    name = "code_runner_lock",
-    lock = "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner:apko.lock.json",
-)
-apko.translate_lock(
-    name = "jomcgi_site_lock",
-    lock = "//projects/jomcgi-site:apko.lock.json",
-)
-apko.translate_lock(
-    name = "egress_scan_engine_gate_lock",
-    lock = "//projects/home-cluster/platform/substrate/egress-scan/gate/image:apko.lock.json",
-)
-apko.translate_lock(
-    name = "factory_alert_relay_lock",
-    lock = "//projects/factory/alert-relay/image:apko.lock.json",
-)
-apko.translate_lock(
-    name = "factory_broker_lock",
-    lock = "//projects/factory/broker/image:apko.lock.json",
-)
-apko.translate_lock(
-    name = "factory_codex_mode_lock",
-    lock = "//projects/factory/codex-code-mode:apko.lock.json",
-)
-apko.translate_lock(
-    name = "discord_render_lock",
-    lock = "//projects/factory/discord/render:apko.lock.json",
-)
-apko.translate_lock(
-    name = "factory_connector_lock",
-    lock = "//projects/factory/connector/image:apko.lock.json",
-)
-apko.translate_lock(
-    name = "factory_push_guard_lock",
-    lock = "//projects/factory/push-guard/image:apko.lock.json",
-)
-apko.translate_lock(
-    name = "factory_reviewer_lock",
-    lock = "//projects/factory/reviewer/image:apko.lock.json",
-)
-apko.translate_lock(
-    name = "factory_run_lock",
-    lock = "//projects/factory/run/image:apko.lock.json",
-)
-apko.translate_lock(
-    name = "trips_lock",
-    lock = "//projects/trips/image:apko.lock.json",
-)
-apko.translate_lock(
-    name = "scotland_connector_lock",
-    lock = "//projects/scotland-connector/image:apko.lock.json",
-)
-apko.translate_lock(
-    name = "personal_mcp_lock",
-    lock = "//projects/personal-mcp/image:apko.lock.json",
-)
-apko.translate_lock(
-    name = "t3_ate_lock",
-    lock = "//projects/home-cluster/platform/t3-ate/image:apko.lock.json",
-)
-apko.translate_lock(
-    name = "factory_v2_temporal_server_lock",
-    lock = "//projects/factory/v2/temporal-server/image:apko.lock.json",
-)
-apko.translate_lock(
-    name = "factory_v2_worker_lock",
-    lock = "//projects/factory/v2/worker/image:apko.lock.json",
-)
-use_repo(apko, "code_runner_lock", "discord_render_lock", "egress_scan_engine_gate_lock", "factory_alert_relay_lock", "factory_broker_lock", "factory_codex_mode_lock", "factory_connector_lock", "factory_github_receiver_lock", "factory_landing_lock", "factory_push_guard_lock", "factory_reviewer_lock", "factory_run_lock", "factory_v2_temporal_server_lock", "factory_v2_worker_lock", "itsaplan_web_lock", "jomcgi_site_lock", "personal_mcp_lock", "scotland_connector_lock", "t3_ate_lock", "trips_lock")
+# Generated apko lock registrations (source of truth: bazel.toml; run ./bazel/sync/bazel-sync).
+include("//:bazel/generated.MODULE.bazel")
 
 multiarch_http_file(
     name = "goose",
