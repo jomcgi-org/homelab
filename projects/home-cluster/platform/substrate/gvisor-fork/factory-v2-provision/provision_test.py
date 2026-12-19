@@ -48,7 +48,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-005fcb5ff18b"
     "@sha256:7e31e0932db1420dfb1edc35e094fdc427ebdeea88ba6f7f7d108c4770bbd028"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-11"
+_PROVISION_JOB = "factory-v2-fork-provision-12"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -945,3 +945,58 @@ def test_apply_preserves_v1_is_idempotent_waits_for_kvm_seeds_and_skips_systrap(
     }
     with pytest.raises(mod.Failed, match=r"\.forkConfig"):
         mod.apply(_HERE, tmp_path)
+
+
+def test_delete_retired_template_retries_aborted_and_accepts_not_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mod = _load()
+    monkeypatch.setattr(mod.time, "sleep", lambda _: None)
+
+    attempts = [
+        subprocess.CompletedProcess(
+            ["kubectl-ate"],
+            1,
+            stdout="",
+            stderr="Error: failed to delete actor template: rpc error: code = Aborted desc = another operation is in progress for this actor",
+        ),
+        subprocess.CompletedProcess(["kubectl-ate"], 0, stdout="", stderr=""),
+    ]
+    seen: list[tuple[str, ...]] = []
+
+    def fake_ate(*args: str) -> subprocess.CompletedProcess:
+        seen.append(args)
+        return attempts.pop(0)
+
+    monkeypatch.setattr(mod, "ate", fake_ate)
+    mod.delete_retired_template("factory-r-homelab", "coder-v2-r7", limit=30.0, poll=0.0)
+    assert len(seen) == 2
+
+    # Already-gone template (NotFound) succeeds idempotently.
+    monkeypatch.setattr(
+        mod,
+        "ate",
+        lambda *args: subprocess.CompletedProcess(
+            ["kubectl-ate"],
+            1,
+            stdout="",
+            stderr="Error: rpc error: code = NotFound desc = template not found",
+        ),
+    )
+    mod.delete_retired_template("factory-r-homelab", "coder-v2-r7", limit=30.0, poll=0.0)
+
+    # Non-transient error fails immediately.
+    monkeypatch.setattr(
+        mod,
+        "ate",
+        lambda *args: subprocess.CompletedProcess(
+            ["kubectl-ate"],
+            1,
+            stdout="",
+            stderr="Error: rpc error: code = PermissionDenied",
+        ),
+    )
+    with pytest.raises(mod.Failed, match="delete actor-template coder-v2-r7"):
+        mod.delete_retired_template(
+            "factory-r-homelab", "coder-v2-r7", limit=30.0, poll=0.0
+        )
