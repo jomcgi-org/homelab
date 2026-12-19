@@ -33,6 +33,8 @@ resources:
   - code-runner/provision
   # Factory v2 atespaces, AccessPolicies, and ActorTemplates (v2-architecture.md, Slice 1).
   - factory-v2-provision
+  # 15-minute warm Bazel RBE seed refresher CronJob (HOME-2496).
+  - bazel-seed-refresh
 
 configMapGenerator:
   # The fork build pins and the script that stages them (gvisor-assets-job.yaml).

@@ -1,0 +1,11 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - cronjob.yaml
+
+configMapGenerator:
+  - name: bazel-seed-refresh
+    namespace: ate-system
+    files:
+      - refresh.py

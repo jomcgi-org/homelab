@@ -1,0 +1,271 @@
+# Builds and publishes the warm Bazel Skyframe JVM seed OCI image for
+# Substrate's substrate-bazel-rbe KVM fork pool (HOME-2496).
+#
+# Runs every 15 minutes on main and exits in ~5s when main's HEAD commit and
+# seed_entrypoint.py already match the published ghcr.io/jomcgi-org/homelab/bazel-seed:main
+# labels. When main advances, uses a 3-layer crane append pipeline so base
+# tools/install_base (Layer 1) and the Bzlmod repository cache (Layer 2) are
+# reused directly from GHCR and only the workspace + entrypoint layer (Layer 3)
+# is rebuilt and pushed.
+name: Bazel warm seed
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: Rebuild and push even if main SHA matches the published image
+        type: boolean
+        default: false
+      warm_targets:
+        description: Space-separated Bazel targets to pre-warm into the seed repo cache
+        required: false
+        default: "//projects/home-cluster/platform/nativelink/resources:nativelink_test"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bazel-warm-seed
+  cancel-in-progress: false
+
+env:
+  IMAGE_REPO: ghcr.io/jomcgi-org/homelab/bazel-seed
+  BASE_IMAGE_REPO: ghcr.io/jomcgi-org/homelab/bazel-seed-base
+  CACHE_IMAGE_REPO: ghcr.io/jomcgi-org/homelab/bazel-seed-cache
+  UBUNTU_BASE: ubuntu:24.04@sha256:2cdbdced2e493da98397988c0b9d4da21e8d4e4294a9bda51ee17d2df95e246a
+  CRANE_VERSION: v0.22.1
+  CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
+  BASE_SCHEMA_VERSION: v1
+
+jobs:
+  build:
+    name: Build warm Bazel seed image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install crane
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          url="https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz"
+          curl -fsSL -o "${tmp}/crane.tar.gz" "${url}"
+          echo "${CRANE_SHA256}  ${tmp}/crane.tar.gz" | sha256sum -c --quiet
+          tar -xzf "${tmp}/crane.tar.gz" -C "${tmp}" crane
+          sudo install -m 0755 "${tmp}/crane" /usr/local/bin/crane
+          rm -rf "${tmp}"
+
+      - name: Log in to ghcr.io
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          echo "${TOKEN}" | docker login ghcr.io --username "${ACTOR}" --password-stdin
+          echo "${TOKEN}" | crane auth login ghcr.io -u "${ACTOR}" --password-stdin
+
+      - name: Check whether main changed
+        id: check
+        env:
+          FORCE_REBUILD: ${{ inputs.force_rebuild || 'false' }}
+          WARM_TARGETS: ${{ inputs.warm_targets || '//projects/home-cluster/platform/nativelink/resources:nativelink_test' }}
+        run: |
+          set -euo pipefail
+          head_sha="$(git rev-parse HEAD)"
+          bazel_version="$(tail -n 1 .bazelversion | tr -d '[:space:]')"
+          entrypoint="projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh/seed_entrypoint.py"
+          entrypoint_sha="$(sha256sum "${entrypoint}" | awk '{print $1}')"
+          lock_hash="$(
+            {
+              cat .bazelversion MODULE.bazel MODULE.bazel.lock
+              printf '\n%s\n' "${WARM_TARGETS}"
+            } | sha256sum | awk '{print substr($1, 1, 12)}'
+          )"
+
+          published_rev=""
+          published_entry=""
+          published_targets=""
+          if cfg="$(crane config "${IMAGE_REPO}:main" 2>/dev/null)"; then
+            published_rev="$(echo "${cfg}" | jq -r '.config.Labels["org.opencontainers.image.revision"] // ""')"
+            published_entry="$(echo "${cfg}" | jq -r '.config.Labels["dev.jomcgi.bazel-seed.entrypoint-sha256"] // ""')"
+            published_targets="$(echo "${cfg}" | jq -r '.config.Labels["dev.jomcgi.bazel-seed.warm-targets"] // ""')"
+          fi
+
+          needs_build=true
+          if [[ "${FORCE_REBUILD}" != "true" ]] && \
+             [[ "${published_rev}" == "${head_sha}" ]] && \
+             [[ "${published_entry}" == "${entrypoint_sha}" ]] && \
+             [[ "${published_targets}" == "${WARM_TARGETS}" ]]; then
+            needs_build=false
+            echo "Seed already up to date at ${head_sha}; skipping build."
+          fi
+
+          {
+            echo "needs_build=${needs_build}"
+            echo "head_sha=${head_sha}"
+            echo "bazel_version=${bazel_version}"
+            echo "entrypoint_sha=${entrypoint_sha}"
+            echo "lock_hash=${lock_hash}"
+            echo "warm_targets=${WARM_TARGETS}"
+            echo "base_ref=${BASE_IMAGE_REPO}:${bazel_version}-${BASE_SCHEMA_VERSION}"
+            echo "cache_ref=${CACHE_IMAGE_REPO}:${bazel_version}-${lock_hash}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Ensure Layer 1 (Ubuntu + Bazel + pre-extracted install_base)
+        if: steps.check.outputs.needs_build == 'true'
+        env:
+          BAZEL_VERSION: ${{ steps.check.outputs.bazel_version }}
+          BASE_REF: ${{ steps.check.outputs.base_ref }}
+        run: |
+          set -euo pipefail
+          if crane manifest "${BASE_REF}" >/dev/null 2>&1; then
+            echo "Layer 1 cache hit: ${BASE_REF}"
+            exit 0
+          fi
+
+          ctx="$(mktemp -d)"
+          trap 'rm -rf "${ctx}"' EXIT
+          bazel_url="https://releases.bazel.build/${BAZEL_VERSION}/release/bazel-${BAZEL_VERSION}-linux-x86_64"
+          curl -fsSL -o "${ctx}/bazel" "${bazel_url}"
+          curl -fsSL -o "${ctx}/bazel.sha256" "${bazel_url}.sha256"
+          expected_sha="$(awk '{print $1}' "${ctx}/bazel.sha256")"
+          echo "${expected_sha}  ${ctx}/bazel" | sha256sum -c --quiet
+          chmod 0755 "${ctx}/bazel"
+
+          cat > "${ctx}/Dockerfile" <<EOF
+          FROM ${UBUNTU_BASE}
+          RUN apt-get update -qq && \
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+                bash ca-certificates git python3 unzip zlib1g && \
+              rm -rf /var/lib/apt/lists/* && \
+              git config --system --add safe.directory '*'
+          COPY bazel /usr/local/bin/bazel
+          RUN HOME=/tmp /usr/local/bin/bazel \
+                --install_base=/bazel-install \
+                --output_user_root=/tmp/bazel-extract \
+                version && \
+              rm -rf /tmp/bazel-extract && \
+              chmod -R a+rX /bazel-install
+          WORKDIR /ws
+          EOF
+
+          docker build --platform linux/amd64 -t "${BASE_REF}" "${ctx}"
+          docker push "${BASE_REF}"
+
+      - name: Ensure Layer 2 (Bzlmod repository cache + repo contents cache)
+        if: steps.check.outputs.needs_build == 'true'
+        env:
+          BASE_REF: ${{ steps.check.outputs.base_ref }}
+          CACHE_REF: ${{ steps.check.outputs.cache_ref }}
+          WARM_TARGETS: ${{ steps.check.outputs.warm_targets }}
+        run: |
+          set -euo pipefail
+          if crane manifest "${CACHE_REF}" >/dev/null 2>&1; then
+            echo "Layer 2 cache hit: ${CACHE_REF}"
+            exit 0
+          fi
+
+          work="$(mktemp -d)"
+          trap 'rm -rf "${work}"' EXIT
+          mkdir -p "${work}/repo-cache/contents" "${work}/bazel-out"
+
+          # Run bazel --nobuild inside Layer 1 so extracted repo contents match
+          # the exact container OS, Python and toolchain environment.
+          docker run --rm \
+            --platform linux/amd64 \
+            -e HOME=/tmp \
+            -v "${PWD}:/ws:ro" \
+            -v "${work}/repo-cache:/repo-cache" \
+            -v "${work}/bazel-out:/tmp/bazel-out" \
+            -w /ws \
+            "${BASE_REF}" \
+            /usr/local/bin/bazel \
+              --install_base=/bazel-install \
+              --output_user_root=/tmp/bazel-out \
+              build --nobuild \
+              --config=nativelink \
+              --remote_executor= \
+              --remote_cache= \
+              --noremote_accept_cached \
+              --noremote_upload_local_results \
+              --lockfile_mode=off \
+              --noexperimental_repository_cache_hardlinks \
+              --repository_cache=/repo-cache \
+              --repo_contents_cache=/repo-cache/contents \
+              -- ${WARM_TARGETS}
+
+          # Pack /repo-cache as a clean layer appended onto Layer 1.
+          sudo chmod -R a+rX "${work}/repo-cache"
+          tar -C "${work}" -czf "${work}/layer2.tar.gz" repo-cache
+          ls -lh "${work}/layer2.tar.gz"
+          crane append \
+            --platform linux/amd64 \
+            --base "${BASE_REF}" \
+            -f "${work}/layer2.tar.gz" \
+            -t "${CACHE_REF}"
+
+      - name: Build and push Layer 3 (main workspace + seed entrypoint)
+        if: steps.check.outputs.needs_build == 'true'
+        env:
+          CACHE_REF: ${{ steps.check.outputs.cache_ref }}
+          HEAD_SHA: ${{ steps.check.outputs.head_sha }}
+          BAZEL_VERSION: ${{ steps.check.outputs.bazel_version }}
+          ENTRYPOINT_SHA: ${{ steps.check.outputs.entrypoint_sha }}
+          WARM_TARGETS: ${{ steps.check.outputs.warm_targets }}
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "${work}"' EXIT
+
+          mkdir -p "${work}/root/ws" "${work}/root/etc"
+          # Copy tracked workspace + shallow .git so forked children can fetch PR deltas.
+          tar -cf - --exclude='.git/hooks' . | tar -xf - -C "${work}/root/ws"
+          install -m 0755 \
+            projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh/seed_entrypoint.py \
+            "${work}/root/seed-entrypoint.py"
+
+          jq -n \
+            --arg rev "${HEAD_SHA}" \
+            --arg ver "${BAZEL_VERSION}" \
+            --arg targets "${WARM_TARGETS}" \
+            '{revision: $rev, bazel_version: $ver, warm_targets: ($targets | split(" "))}' \
+            > "${work}/root/etc/bazel-seed-meta.json"
+
+          tar -C "${work}/root" -czf "${work}/layer3.tar.gz" ws seed-entrypoint.py etc/bazel-seed-meta.json
+          ls -lh "${work}/layer3.tar.gz"
+
+          short_sha="${HEAD_SHA:0:12}"
+          sha_tag="${IMAGE_REPO}:sha-${short_sha}"
+          crane append \
+            --platform linux/amd64 \
+            --base "${CACHE_REF}" \
+            -f "${work}/layer3.tar.gz" \
+            -t "${sha_tag}"
+
+          mutated_ref="$(crane mutate "${sha_tag}" \
+            --entrypoint=/usr/bin/python3,-I,/seed-entrypoint.py \
+            --label "org.opencontainers.image.source=https://github.com/jomcgi-org/homelab" \
+            --label "org.opencontainers.image.revision=${HEAD_SHA}" \
+            --label "dev.jomcgi.bazel-seed.bazel-version=${BAZEL_VERSION}" \
+            --label "dev.jomcgi.bazel-seed.entrypoint-sha256=${ENTRYPOINT_SHA}" \
+            --label "dev.jomcgi.bazel-seed.warm-targets=${WARM_TARGETS}" \
+            --tag "${IMAGE_REPO}:main" | tail -n 1)"
+
+          digest="$(crane digest "${IMAGE_REPO}:main")"
+          echo "Published ${IMAGE_REPO}:main -> ${digest} (${mutated_ref})"
+          {
+            echo "### Bazel warm seed at \`${short_sha}\`"
+            echo
+            echo "- Image: \`${IMAGE_REPO}@${digest}\`"
+            echo "- Bazel: \`${BAZEL_VERSION}\`"
+            echo "- Warm targets: \`${WARM_TARGETS}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"

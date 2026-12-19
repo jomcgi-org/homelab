@@ -235,6 +235,7 @@ allow_manual_build_files = [
     "projects/home-cluster/platform/substrate/egress-scan/gate/provision/BUILD",
     "projects/home-cluster/platform/substrate/egress-scan/gate/specs/BUILD",
     "projects/home-cluster/platform/substrate/gvisor-fork/BUILD",
+    "projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh/BUILD",
     "projects/home-cluster/platform/substrate/gvisor-fork/code-runner/BUILD",
     "projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate/BUILD",
     "projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision/BUILD",
