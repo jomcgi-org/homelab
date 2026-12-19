@@ -68,6 +68,8 @@ def read_meta() -> dict:
 def bazel_base_argv() -> list[str]:
     return [
         BAZEL_BIN,
+        "--nohome_rc",
+        "--max_idle_secs=0",
         f"--install_base={INSTALL_BASE}",
         f"--output_user_root={OUTPUT_USER_ROOT}",
     ]
