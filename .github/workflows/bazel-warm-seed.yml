@@ -120,6 +120,10 @@ jobs:
             echo "cache_ref=${CACHE_IMAGE_REPO}:${bazel_version}-${lock_hash}"
           } >> "${GITHUB_OUTPUT}"
 
+      - name: Generate bazel-sync files
+        if: steps.check.outputs.needs_build == 'true'
+        run: ./bazel/sync/bazel-sync
+
       - name: Ensure Layer 1 (Ubuntu + Bazel + pre-extracted install_base)
         if: steps.check.outputs.needs_build == 'true'
         env:
