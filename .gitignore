@@ -76,6 +76,7 @@ dist-preview/
 /bazel/generated.MODULE.bazel
 /bazel/generated.go_repo_config.WORKSPACE
 /bazel/.gazelle-binary.stamp
+/bazel/.homelab-gazelle
 /bazel/images/BUILD
 /bazel/images/digests/BUILD
 /projects/**/BUILD
