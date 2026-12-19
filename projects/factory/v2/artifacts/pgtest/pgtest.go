@@ -231,7 +231,7 @@ func start() (*Server, error) {
 		return nil, err
 	}
 	defer logFile.Close()
-	cmd := run("postgres", "-D", data, "-p", strconv.Itoa(port), "-k", dir, "-c", "fsync=off")
+	cmd := run("postgres", "-D", data, "-p", strconv.Itoa(port), "-c", "unix_socket_directories=", "-c", "fsync=off")
 	srv.port = port
 	srv.cmd = cmd
 	cmd.Stdout = logFile
