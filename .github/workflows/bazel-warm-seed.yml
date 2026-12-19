@@ -223,11 +223,12 @@ jobs:
           sudo chmod -R a+rX "${work}/bazel-out"
           sudo chmod 0755 "${work}/bazel-out"
 
-          # Verify 100% offline boot (--network=none + --nofetch) on a fresh copy.
+          # Verify 100% offline boot (--network=none + --cap-drop=ALL + --nofetch) on a fresh copy.
           sudo cp -a "${work}/bazel-out" "${work}/bazel-out-verify"
           docker run --rm \
             --platform linux/amd64 \
             --network=none \
+            --cap-drop=ALL \
             -e HOME=/tmp \
             -e USER=root \
             -v "${work}/ws:/ws:ro" \
@@ -291,7 +292,9 @@ jobs:
             '{revision: $rev, bazel_version: $ver, warm_targets: ($targets | split(" "))}' \
             > "${work}/root/etc/bazel-seed-meta.json"
 
-          tar -C "${work}/root" -czf "${work}/layer3.tar.gz" ws seed-entrypoint.py etc/bazel-seed-meta.json
+          # Pack as root:root (0:0) so gVisor seeds running as UID 0 with
+          # DropCapabilities=true (no CAP_DAC_OVERRIDE) can write to /ws.
+          tar -C "${work}/root" --owner=0 --group=0 -czf "${work}/layer3.tar.gz" ws seed-entrypoint.py etc/bazel-seed-meta.json
           ls -lh "${work}/layer3.tar.gz"
 
           short_sha="${HEAD_SHA:0:12}"
