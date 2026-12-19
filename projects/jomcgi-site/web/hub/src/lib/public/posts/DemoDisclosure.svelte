@@ -21,8 +21,10 @@
       width="10"
       height="10"
       viewBox="0 0 10 10"
-      aria-hidden="true"><path d="M3 2 L6 5 L3 8" /></svg
+      aria-hidden="true"
     >
+      <path d="M3 2 L6 5 L3 8" />
+    </svg>
     {label}
   </button>
   <div

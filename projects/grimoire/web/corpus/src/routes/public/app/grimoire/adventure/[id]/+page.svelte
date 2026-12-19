@@ -65,9 +65,9 @@
       Could not load this right now. Try again in a moment.
     </p>
   {:else if adventure}
-    <a class="eyebrow back-link" href={bookHref(adventure.book_id)}
-      >&larr; {adventure.book_display_name.toUpperCase()}</a
-    >
+    <a class="eyebrow back-link" href={bookHref(adventure.book_id)}>
+      &larr; {adventure.book_display_name.toUpperCase()}
+    </a>
     <h1 class="grim-title adventure-title">{adventure.name}</h1>
     {#if adventure.level_range}
       <p class="eyebrow adventure-level">LEVEL {adventure.level_range}</p>

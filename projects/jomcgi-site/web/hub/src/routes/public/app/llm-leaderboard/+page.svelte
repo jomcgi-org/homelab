@@ -160,9 +160,9 @@
       <div>
         <div class="k">Leader</div>
         <div class="v">
-          {leader ? `${leader.hard_pass}/${leader.hard_n}` : "n/a"}<small
-            >hard</small
-          >
+          {leader ? `${leader.hard_pass}/${leader.hard_n}` : "n/a"}<small>
+            hard
+          </small>
         </div>
         <div class="m">{leader ? shortName(leader) : ""}</div>
       </div>
@@ -236,8 +236,10 @@
               <button
                 type="button"
                 aria-pressed={activeRole === r}
-                onclick={() => (role = r)}>{r}</button
+                onclick={() => (role = r)}
               >
+                {r}
+              </button>
             {/each}
           </div>
           {#if indexed.length}
@@ -264,24 +266,24 @@
                   {#each indexed as m (m.id)}
                     <tr data-model={m.id} class:hot={hot === m.id}>
                       <td class="l">
-                        <span class="nm"
-                          ><i class="sw" data-slot={providerSlot(m.id)}
-                          ></i>{shortName(m)}</span
-                        >
+                        <span class="nm">
+                          <i class="sw" data-slot={providerSlot(m.id)}
+                          ></i>{shortName(m)}
+                        </span>
                       </td>
                       <td class="num">{m.index_value.toFixed(3)}</td>
-                      <td class="num"
-                        >{m.index_ci
+                      <td class="num">
+                        {m.index_ci
                           ? `${m.index_ci[0].toFixed(2)} to ${m.index_ci[1].toFixed(2)}`
-                          : "n/a"}</td
-                      >
-                      <td class="num"
-                        >{Math.round((m.index_coverage ?? 0) * 100)}%</td
-                      >
+                          : "n/a"}
+                      </td>
+                      <td class="num">
+                        {Math.round((m.index_coverage ?? 0) * 100)}%
+                      </td>
                       <td class="num">{money(m.cost_usd)}</td>
-                      <td class="num"
-                        >{secs((m.mean_latency_ms ?? 0) / 1000)}</td
-                      >
+                      <td class="num">
+                        {secs((m.mean_latency_ms ?? 0) / 1000)}
+                      </td>
                       <td class="l">{m.index_low_n.join(", ")}</td>
                     </tr>
                   {/each}
@@ -329,12 +331,13 @@
                       type="button"
                       class:on={sortKey === key}
                       onclick={() => sortBy(key)}
-                      >{label}{sortKey === key
+                    >
+                      {label}{sortKey === key
                         ? sortDir > 0
                           ? " ↓"
                           : " ↑"
-                        : ""}</button
-                    >
+                        : ""}
+                    </button>
                   </th>
                 {/each}
               </tr>
@@ -349,35 +352,35 @@
                 >
                   <td class="l num rk">{ranked.indexOf(m) + 1}</td>
                   <td class="l">
-                    <span class="nm"
-                      ><i class="sw" data-slot={providerSlot(m.id)}
-                      ></i>{shortName(m)}</span
-                    >
-                    <span class="slug"
-                      >{m.id}{#if m.role === "anchor"}
+                    <span class="nm">
+                      <i class="sw" data-slot={providerSlot(m.id)}
+                      ></i>{shortName(m)}
+                    </span>
+                    <span class="slug">
+                      {m.id}{#if m.role === "anchor"}
                         · ceiling{:else if m.self_hosted}
-                        · self-hosted{/if}</span
-                    >
+                        · self-hosted{/if}
+                    </span>
                   </td>
                   <td class="num">{m.hard_pass}/{m.hard_n}</td>
                   <td class="num">{m.floor_pass}/{m.floor_n}</td>
-                  <td class="num"
-                    >{money(m.cost_usd)}{m.cost_estimated ? " est." : ""}</td
-                  >
-                  <td class="num"
-                    >{money(m.cost_per_solve_usd)}{m.cost_estimated
+                  <td class="num">
+                    {money(m.cost_usd)}{m.cost_estimated ? " est." : ""}
+                  </td>
+                  <td class="num">
+                    {money(m.cost_per_solve_usd)}{m.cost_estimated
                       ? " est."
-                      : ""}</td
-                  >
+                      : ""}
+                  </td>
                   <td class="num">{secs((m.mean_latency_ms ?? 0) / 1000)}</td>
-                  <td class="num"
-                    >{m.role === "anchor" ? "n/a" : kfmt(m.mean_tokens)}</td
-                  >
-                  <td class="num"
-                    >{m.role === "anchor"
+                  <td class="num">
+                    {m.role === "anchor" ? "n/a" : kfmt(m.mean_tokens)}
+                  </td>
+                  <td class="num">
+                    {m.role === "anchor"
                       ? "n/a"
-                      : METRICS.turns.fmt(m.mean_turns)}</td
-                  >
+                      : METRICS.turns.fmt(m.mean_turns)}
+                  </td>
                   <td class="num">{Math.round((m.tool_use_ok ?? 0) * 100)}%</td>
                 </tr>
               {/each}
@@ -391,9 +394,9 @@
     <section>
       <p class="sec-label">
         / Tasks
-        <span class="aside"
-          >passed / ran, across all {models.length} models</span
-        >
+        <span class="aside">
+          passed / ran, across all {models.length} models
+        </span>
       </p>
       <ol class="panel tasks">
         {#each keyed as t (t.id)}
@@ -403,9 +406,9 @@
               <span class="id">{t.id}</span>
               <span class="blurb">{t.blurb}</span>
             </span>
-            <span class="meta"
-              >{t.tier} · {t.real_test ? "repo test" : "behavioural"}</span
-            >
+            <span class="meta">
+              {t.tier} · {t.real_test ? "repo test" : "behavioural"}
+            </span>
             <span class="score num">{t.passed}/{t.n}</span>
           </li>
         {/each}
@@ -415,8 +418,9 @@
     <footer class="caption method">
       <a
         href="https://github.com/jomcgi/homelab/tree/hub-final/projects/model-bench"
-        >projects/model-bench</a
       >
+        projects/model-bench
+      </a>
     </footer>
   </div>
 </main>

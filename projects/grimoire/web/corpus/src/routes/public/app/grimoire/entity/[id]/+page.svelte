@@ -75,9 +75,9 @@
             <li class="rel">
               <span class="arrow">{rel.direction === "out" ? "→" : "←"}</span>
               <span class="rel-type">{rel.rel_type.replaceAll("_", " ")}</span>
-              <a class="rel-name" href={entityHref(rel.entity.id)}
-                >{rel.entity.name}</a
-              >
+              <a class="rel-name" href={entityHref(rel.entity.id)}>
+                {rel.entity.name}
+              </a>
             </li>
           {/each}
         </ul>

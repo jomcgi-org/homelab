@@ -28,8 +28,10 @@
       class="crumb"
       class:current={rootIsCurrent}
       href={root.href ?? "/"}
-      aria-current={rootIsCurrent ? "page" : undefined}>{root.label}</a
+      aria-current={rootIsCurrent ? "page" : undefined}
     >
+      {root.label}
+    </a>
     {#each crumbs as crumb, index (`${crumb.label}-${index}`)}
       {@const last = index === crumbs.length - 1 && !current}
       {#if crumb.href}
@@ -37,14 +39,18 @@
           class="crumb"
           class:current={last}
           href={crumb.href}
-          aria-current={last ? "page" : undefined}>{crumb.label}</a
+          aria-current={last ? "page" : undefined}
         >
+          {crumb.label}
+        </a>
       {:else}
         <span
           class="crumb"
           class:current={last}
-          aria-current={last ? "page" : undefined}>{crumb.label}</span
+          aria-current={last ? "page" : undefined}
         >
+          {crumb.label}
+        </span>
       {/if}
     {/each}
   </div>

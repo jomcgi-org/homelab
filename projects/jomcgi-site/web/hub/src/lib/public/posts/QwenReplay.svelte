@@ -121,15 +121,11 @@
 
 {#snippet playbackControls()}
   <div class="controls">
-    <button type="button" onclick={toggle}
-      >{playing
-        ? "Pause"
-        : position >= turn.durationMs
-          ? "Replay"
-          : "Play"}</button
-    >
-    <label class="timeline"
-      ><span class="sr-only">Recorded time</span><input
+    <button type="button" onclick={toggle}>
+      {playing ? "Pause" : position >= turn.durationMs ? "Replay" : "Play"}
+    </button>
+    <label class="timeline">
+      <span class="sr-only">Recorded time</span><input
         type="range"
         min="0"
         max={turn.durationMs}
@@ -137,8 +133,8 @@
         bind:value={position}
         oninput={() => (playing = false)}
         aria-valuetext={seconds(position)}
-      /></label
-    >
+      />
+    </label>
     <span class="time">{seconds(position)}</span>
   </div>
 {/snippet}
@@ -151,9 +147,9 @@
 >
   {#if kind === "coding"}
     <p class="question">
-      Read <a href={recording.source.url} target="_blank" rel="noreferrer"
-        >the engine's expert-cache crate</a
-      > and add a method with a test.
+      Read <a href={recording.source.url} target="_blank" rel="noreferrer">
+        the engine's expert-cache crate
+      </a> and add a method with a test.
     </p>
   {:else}
     <p class="question">
@@ -161,8 +157,9 @@
         href={recording.source.url}
         target="_blank"
         rel="noreferrer"
-        >OpenAI &lt;&gt; HuggingFace cyber incident postmortem</a
-      >.
+      >
+        OpenAI &lt;&gt; HuggingFace cyber incident postmortem
+      </a>.
     </p>
   {/if}
   {#if landing}{@render playbackControls()}{/if}
@@ -177,9 +174,9 @@
       <dd>
         {#if phase === "Prefill"}
           {seconds(Math.max(0, position - prefillStart))}
-          <small class="detail"
-            >reading {uncachedTokens.toLocaleString("en-US")} tokens</small
-          >
+          <small class="detail">
+            reading {uncachedTokens.toLocaleString("en-US")} tokens
+          </small>
         {:else}
           {Math.round(prefillRate).toLocaleString("en-US")} <small>tok/s</small>
         {/if}
@@ -203,9 +200,9 @@
           <small class="detail">{written.toLocaleString("en-US")} tokens</small>
         {:else}{turn.metrics.tokensPerSecond?.toFixed(1) ?? "--"}
           <small>tok/s</small>
-          <small class="detail"
-            >{turn.usage.completion_tokens.toLocaleString("en-US")} tokens</small
-          >
+          <small class="detail">
+            {turn.usage.completion_tokens.toLocaleString("en-US")} tokens
+          </small>
         {/if}
       </dd>
     </div>
@@ -220,8 +217,9 @@
           : "Report pages across the measured prefill interval"}
       >
         <div class="scan-heading">
-          <span>{uncachedTokens.toLocaleString("en-US")} input tokens</span
-          ><span>Thinking off</span>
+          <span>
+            {uncachedTokens.toLocaleString("en-US")} input tokens
+          </span><span>Thinking off</span>
         </div>
         <p class="scan-section">{readingSection ?? ""}</p>
         <ol class="document-pages" aria-hidden="true">

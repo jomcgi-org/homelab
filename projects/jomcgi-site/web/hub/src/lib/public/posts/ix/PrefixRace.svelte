@@ -10,10 +10,9 @@
     {#each runs as r}
       <div class="lane">
         <span class="name">{r.label}</span>
-        <span class="track"
-          ><i class={r.key} style={`width:${(r.seconds * 100) / end}%`}
-          ></i></span
-        >
+        <span class="track">
+          <i class={r.key} style={`width:${(r.seconds * 100) / end}%`}></i>
+        </span>
         <span class="time">{r.seconds} s</span>
         <span class="detail">{r.detail}</span>
       </div>

@@ -94,14 +94,14 @@
         y2={H}
       />
     {/if}
-    <text class="axis" x="6" y={axisSize + 2} font-size={axisSize}
-      >{Math.round(maxRate)} tok/s</text
-    >
+    <text class="axis" x="6" y={axisSize + 2} font-size={axisSize}>
+      {Math.round(maxRate)} tok/s
+    </text>
   </svg>
   <figcaption>
-    <span class="key lookup"
-      >3+ tokens, likely prompt lookup{tinted ? " (tinted code)" : ""}</span
-    >
+    <span class="key lookup">
+      3+ tokens, likely prompt lookup{tinted ? " (tinted code)" : ""}
+    </span>
     <span class="key draft">2 tokens, draft likely kept</span>
     <span class="key single">1 token</span>
     <span class="key rate-key">Output rate</span>

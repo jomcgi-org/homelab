@@ -16,18 +16,18 @@
     <span class="head">Drift from exact</span>
     {#each settings as x}
       <div class="row" class:default={x.status === "Default"}>
-        <span class="name"
-          ><b>{x.label}</b><code>{x.flag}</code><span class="status"
-            >{x.status}</span
-          ><span class="changes">{x.changes}</span></span
-        >
+        <span class="name">
+          <b>{x.label}</b><code>{x.flag}</code><span class="status">
+            {x.status}
+          </span><span class="changes">{x.changes}</span>
+        </span>
         <span class="cell">
-          <span class="bar"
-            ><i
+          <span class="bar">
+            <i
               class="speed"
               style={`width:${(x.gainPercent / SPEED_SCALE) * 100}%`}
-            ></i></span
-          >
+            ></i>
+          </span>
           <span class="val">{x.gainPercent}% {x.gainPhase}</span>
           <span class="detail">{x.gain}</span>
           {#if x.slots}<span class="detail">{x.slots}</span>{/if}
@@ -39,11 +39,9 @@
                 style={`width:${(x.kl[1] / KL_SCALE) * 100}%`}
               ></i>{:else}<i class="drift noise"></i>{/if}
           </span>
-          <span class="val"
-            >{x.kl
-              ? `${klText(x.kl)}, ${x.top1} top-1`
-              : "rounding noise"}</span
-          >
+          <span class="val">
+            {x.kl ? `${klText(x.kl)}, ${x.top1} top-1` : "rounding noise"}
+          </span>
           <span class="detail">{x.accuracy}</span>
         </span>
       </div>

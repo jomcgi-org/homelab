@@ -119,9 +119,9 @@
             {#each listings as l (l.label)}
               <li>
                 {#if l.href}
-                  <a href={l.href} target="_blank" rel="noreferrer"
-                    >{l.label} ↗</a
-                  >
+                  <a href={l.href} target="_blank" rel="noreferrer">
+                    {l.label} ↗
+                  </a>
                 {:else}
                   <span>{l.label}</span> <small>soon</small>
                 {/if}

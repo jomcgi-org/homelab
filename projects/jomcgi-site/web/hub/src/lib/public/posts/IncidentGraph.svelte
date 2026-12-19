@@ -117,17 +117,17 @@
   <div class="graph-scroll">
     <div class="graph-canvas">
       <div class="boundaries" aria-hidden="true">
-        <span>Evaluation</span><span>Shared infrastructure</span><span
-          >External systems</span
-        >
+        <span>Evaluation</span><span>Shared infrastructure</span><span>
+          External systems
+        </span>
       </div>
       <svg
         viewBox={`0 0 840 ${layout.height}`}
         role="group"
         aria-label="Incident control actions, feedback and failed boundaries"
       >
-        <defs
-          >{#each ["gpu", "ram", "disk"] as color}<marker
+        <defs>
+          {#each ["gpu", "ram", "disk"] as color}<marker
               id={`${instance}-${color}`}
               viewBox="0 0 10 10"
               refX="9"
@@ -136,12 +136,10 @@
               markerWidth="10"
               markerHeight="10"
               orient="auto"
-              ><path
-                d="M0 0 L10 5 L0 10 z"
-                class={`arrow tone-${color}`}
-              /></marker
-            >{/each}</defs
-        >
+            >
+              <path d="M0 0 L10 5 L0 10 z" class={`arrow tone-${color}`} />
+            </marker>{/each}
+        </defs>
         {#each graph.edges as edge, i (edge.id)}
           <g
             class={`connection tone-${tone(edge)}`}
@@ -182,11 +180,11 @@
                 onclick={() => choose(node)}
                 aria-pressed={active?.id === node.id}
               >
-                <span class="role">{node.role}</span><strong
-                  >{node.label}</strong
-                >
-              </button></foreignObject
-            >
+                <span class="role">{node.role}</span><strong>
+                  {node.label}
+                </strong>
+              </button>
+            </foreignObject>
           {/if}
         {/each}
       </svg>
@@ -208,10 +206,11 @@
             href={`${sourceUrl}#page=${active.pages[0]}`}
             target="_blank"
             rel="noreferrer"
-            >{active.basis === "inferred" ? "Analysis · " : ""}Report p. {active.pages.join(
+          >
+            {active.basis === "inferred" ? "Analysis · " : ""}Report p. {active.pages.join(
               ", ",
-            )}</a
-          >{/if}
+            )}
+          </a>{/if}
       </div>
     </div>
 

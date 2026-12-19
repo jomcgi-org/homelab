@@ -98,9 +98,9 @@
           <div class="ed-head">
             <span><span class="num">{projects.length}</span> systems</span>
             <span class="end">
-              <a href={intro.source.href} target="_blank" rel="noreferrer"
-                >{intro.source.label}</a
-              >
+              <a href={intro.source.href} target="_blank" rel="noreferrer">
+                {intro.source.label}
+              </a>
             </span>
           </div>
           <div class="ed-lead">
@@ -135,13 +135,14 @@
                       href={l.href}
                       target={external(l.href) ? "_blank" : undefined}
                       rel={external(l.href) ? "noreferrer" : undefined}
-                      >{l.label}{external(l.href) ? " ↗" : ""}</a
                     >
+                      {l.label}{external(l.href) ? " ↗" : ""}
+                    </a>
                   {/each}
                   {#if p.repo}
-                    <a href={p.repo.href} target="_blank" rel="noreferrer"
-                      >{p.repo.label} ↗</a
-                    >
+                    <a href={p.repo.href} target="_blank" rel="noreferrer">
+                      {p.repo.label} ↗
+                    </a>
                   {/if}
                 </span>
               </div>

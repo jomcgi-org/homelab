@@ -50,15 +50,15 @@
   <div class="ladder">
     {#each expertPaths as p}
       <div class="rung">
-        <span class="name"
-          >{p.label}{p.illustrative ? " (illustrative)" : ""}</span
-        >
-        <span class="bar"
-          ><i
+        <span class="name">
+          {p.label}{p.illustrative ? " (illustrative)" : ""}
+        </span>
+        <span class="bar">
+          <i
             class:illustrative={p.illustrative}
             style={`width:${Math.max(0.5, (p.micros / max) * 100)}%`}
-          ></i></span
-        >
+          ></i>
+        </span>
         <span class="value">{p.micros ? `${p.micros} µs` : "0"}</span>
       </div>
     {/each}

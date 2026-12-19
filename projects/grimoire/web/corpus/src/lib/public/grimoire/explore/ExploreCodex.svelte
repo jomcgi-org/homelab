@@ -201,8 +201,12 @@
                     type="button"
                     class="rel-peer"
                     style={`--peer: ${typeVar(r.peer.entity_type, "var(--ink-2)")}`}
-                    onclick={() => onselect?.(r.peer.id)}>{p.peer}</button
-                  >{#if p.post}<span class="rel-word">{p.post}</span>{/if}
+                    onclick={() => onselect?.(r.peer.id)}
+                  >
+                    {p.peer}
+                  </button>{#if p.post}<span class="rel-word">
+                      {p.post}
+                    </span>{/if}
                 </p>
               {/each}
             </div>
@@ -216,9 +220,9 @@
           {#each mentions as m, i (i)}
             <li>
               <a class="mention" href={chunkHref(m.book_id, m.chunk_id)}>
-                <span class="eyebrow mention-where"
-                  >{m.section_path ?? "lore"}</span
-                >
+                <span class="eyebrow mention-where">
+                  {m.section_path ?? "lore"}
+                </span>
                 <span class="mention-preview">{m.preview}</span>
               </a>
             </li>
