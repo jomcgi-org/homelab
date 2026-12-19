@@ -1,0 +1,11 @@
+github:
+  registrationUrl: https://github.com/jomcgi-org/homelab
+  scaleSetName: homelab-bazel-fork
+  labels:
+    - homelab-bazel-fork
+  minRunners: 0
+  maxRunners: 2
+  onePassword:
+    enabled: true
+    secretName: bazel-runners-github-app
+    itemPath: vaults/k8s-homelab/items/bazel-runners-github-app

@@ -250,7 +250,11 @@ def test_refresh_blue_green_creates_new_seed_then_retires_old(
         if args[:2] == ("get", "atespace"):
             return SimpleNamespace(returncode=0, stdout="{}", stderr="")
         if args[:2] == ("get", "access-policy"):
-            return SimpleNamespace(returncode=1, stdout="", stderr="NotFound")
+            return SimpleNamespace(
+                returncode=1,
+                stdout="",
+                stderr='atespace "bazel-rbe" has no access policy',
+            )
         if args[:2] == ("create", "access-policy"):
             return SimpleNamespace(returncode=0, stdout="{}", stderr="")
         if args[:2] == ("get", "actor-templates"):

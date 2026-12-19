@@ -17,6 +17,7 @@ resources:
   - ./cfgate # Cloudflare tunnel and DNS lifecycle from Gateway API resources
   - ./factory-edge # The factory cluster's Cloudflare Tunnel, its Gateway and DNS
   - ./substrate # Agent Substrate control plane; bootstrap-substrate.sh creates its key material
+  - ./substrate/scaleset-bridge/deploy # GitHub Actions scale set bridge for gVisor-fork warm Bazel RBE runners (HOME-2497)
   - ./otel-collector # Node, Cilium, API server metrics, warning logs and events to Honeycomb
   - ./pod-host-access
   - ./edge-admission # Admission policies guarding the edge, in every namespace

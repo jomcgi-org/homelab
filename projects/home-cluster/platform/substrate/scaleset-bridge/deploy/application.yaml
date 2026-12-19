@@ -1,0 +1,42 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: bazel-scaleset
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    # ArgoCD's built-in schema predates Kubernetes 1.37's podCertificate and
+    # clusterTrustBundle projected volumes; let the API server compute the diff.
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  sources:
+    - repoURL: ghcr.io/jomcgi/homelab/charts
+      chart: bazel-scaleset
+      targetRevision: 0.1.0
+      helm:
+        releaseName: bazel-scaleset
+        valueFiles:
+          - $values/projects/home-cluster/platform/substrate/scaleset-bridge/deploy/values.yaml
+    - repoURL: https://github.com/jomcgi-org/homelab.git
+      targetRevision: HEAD
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ate-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true
+    retry:
+      limit: -1
+      refresh: true
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m

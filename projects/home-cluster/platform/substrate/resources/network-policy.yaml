@@ -244,6 +244,10 @@ spec:
               - matchName: files.pythonhosted.org
               - matchName: codeload.github.com
               - matchName: objects.githubusercontent.com
+              - matchName: api.github.com
+              - matchName: raw.githubusercontent.com
+              - matchPattern: "*.actions.githubusercontent.com"
+              - matchPattern: "*.blob.core.windows.net"
     - toEndpoints:
         - matchLabels:
             app: ate-api-server
@@ -465,6 +469,17 @@ spec:
     - toFQDNs:
         - matchName: codeload.github.com
         - matchName: objects.githubusercontent.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    # GitHub Actions runner endpoints for forked bazel-rbe children (HOME-2497).
+    # Per-actor EgressPolicy restricts these origins strictly to bazel-rbe fork runners.
+    - toFQDNs:
+        - matchName: api.github.com
+        - matchName: raw.githubusercontent.com
+        - matchPattern: "*.actions.githubusercontent.com"
+        - matchPattern: "*.blob.core.windows.net"
       toPorts:
         - ports:
             - port: "443"
