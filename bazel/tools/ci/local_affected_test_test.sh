@@ -32,12 +32,12 @@ ROOT="$TMP/root"
 STUB_BIN="$TMP/bin"
 mkdir -p "$ROOT/bazel/tools/ci" "$ROOT/bazel/sync" "$STUB_BIN"
 
-cat >"$ROOT/bazel/sync/bazel-sync" <<'EOF'
+cat >"$ROOT/bazel/sync/sync-all.sh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "sync $*" >>"$SYNC_LOG"
 exit "${SYNC_STATUS:-0}"
 EOF
-chmod +x "$ROOT/bazel/sync/bazel-sync"
+chmod +x "$ROOT/bazel/sync/sync-all.sh"
 
 cat >"$ROOT/bazel/tools/ci/affected-targets.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -160,6 +160,14 @@ if [[ "$status" -eq 6 && ! -e "$TMP/affected.log" && ! -e "$TMP/bazel.log" ]]; t
 	pass "sync_failure_stops_selector_and_test"
 else
 	fail "sync_failure_stops_selector_and_test" "expected sync exit 6 before selector, got $status"
+fi
+
+rm -f "$TMP"/*.log
+if BAZEL_SYNC_DONE=1 AFFECTED_OUTPUT="//p:test" BAZEL_OUTPUT="Executed 1 out of 1 test: 1 test passes." run_runner >"$TMP/sync-skip.out" 2>&1 &&
+	[[ ! -e "$TMP/sync.log" ]] && grep -qF "//p:test" "$TMP/targets.log"; then
+	pass "sync_skipped_when_already_done"
+else
+	fail "sync_skipped_when_already_done" "expected sync-all.sh skipped when BAZEL_SYNC_DONE=1"
 fi
 
 echo "--- $PASS passed, $FAIL failed ---"

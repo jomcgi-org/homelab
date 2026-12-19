@@ -303,14 +303,14 @@ cp "${CI%/*}/../git/check-commit-msg-ascii.sh" "$FAKE_ROOT/bazel/tools/git/"
 	grep -F "Adding a new commit leaves the original title in history." "$TMP/title-check"
 )
 
-# Verify bazel-sync runs unconditionally before the first Bazel invocation in
-# pr-checks (PRs, merge queue, and main all need generated BUILD/module files).
-sync_ln=$(grep -nF './bazel/sync/bazel-sync' "$BUILD_BUDDY" | head -1 | cut -d: -f1 || true)
+# Verify sync-all.sh runs unconditionally before the first Bazel invocation in
+# pr-checks (PRs, merge queue, and main all need generated module/image/Go BUILD files).
+sync_ln=$(grep -nF './bazel/sync/sync-all.sh' "$BUILD_BUDDY" | head -1 | cut -d: -f1 || true)
 first_bazel_ln=$(grep -nE '^[[:space:]]+bazel ' "$BUILD_BUDDY" | head -1 | cut -d: -f1 || true)
 if [[ -n "$sync_ln" && -n "$first_bazel_ln" && "$sync_ln" -lt "$first_bazel_ln" && "$sync_ln" -lt "$reachability_ln" ]]; then
 	pass "bazel_sync_before_first_bazel_call"
 else
-	fail "bazel_sync_before_first_bazel_call" "bazel-sync (line $sync_ln) must precede first bazel call (line $first_bazel_ln) and reachability (line $reachability_ln)"
+	fail "bazel_sync_before_first_bazel_call" "sync-all.sh (line $sync_ln) must precede first bazel call (line $first_bazel_ln) and reachability (line $reachability_ln)"
 fi
 
 cat >"$STUB_BIN/git" <<'EOF'
@@ -686,7 +686,7 @@ if (cd "$FAKE_ROOT" && HOME="$TMP/explicit-home" XDG_CACHE_HOME="$TMP/explicit-c
 	BB_FIXTURE="$TMP/singular_green_run" BB_STATUS=0 BB_LOG="$TMP/explicit.bb.log" \
 	"$CI" test -- //projects/example:test >"$explicit_output" 2>&1) &&
 	grep -qF -- "--script=" "$TMP/explicit.bb.log" &&
-	grep -qF "./bazel/sync/bazel-sync" "$TMP/explicit.bb.log" &&
+	grep -qF "./bazel/sync/sync-all.sh" "$TMP/explicit.bb.log" &&
 	grep -qF "bazel test //projects/example:test --config=ci" "$TMP/explicit.bb.log"; then
 	pass "explicit_target_override"
 else
@@ -755,25 +755,23 @@ else
 	fail "duplicate_range_apk_download_diagnosed" "expected duplicate Range diagnosis before missing summary, got exit $duplicate_range_status: $(tr '\n' ' ' <"$duplicate_range_output")"
 fi
 
-# Execute the production formatter body against a local Git remote. A new
-# package must be written back even when every tracked file is already clean.
+# Verify prepare_go_build_graph is retired (ephemeral Go BUILD files never
+# auto-commit before tests) and test commit_format_drift directly.
 format_body="$TMP/format-body.sh"
 awk '
     $0 == "          commit_format_drift() {" { capture = 1 }
-    capture && $0 == "          if [ \"$ON_MAIN\" = false ]; then" { exit }
+    capture && $0 == "          # ---- 1b. tracked Python test reachability -----------------------" { exit }
     capture { sub(/^          /, ""); print }
 ' "$BUILD_BUDDY" >"$format_body"
-format_call_ln=$(grep -nF '            prepare_go_build_graph' "$BUILD_BUDDY" | head -1 | cut -d: -f1 || true)
-reachability_ln=$(grep -nF 'python3 ./bazel/tools/ci/test_source_reachability.py' "$BUILD_BUDDY" | head -1 | cut -d: -f1 || true)
-if [[ -s "$format_body" && -n "$format_call_ln" && "$format_call_ln" -lt "$reachability_ln" ]]; then
-	pass "format_before_graph_analysis"
+if [[ -s "$format_body" ]] && ! grep -qF 'prepare_go_build_graph' "$BUILD_BUDDY"; then
+	pass "ephemeral_go_graph_retired_pretest_bot_commit"
 else
-	fail "format_before_graph_analysis" "CI generation must precede reachability and affected tests"
+	fail "ephemeral_go_graph_retired_pretest_bot_commit" "prepare_go_build_graph must be retired in favor of ephemeral Go BUILD sync"
 fi
 
 if [[ -s "$format_body" ]]; then
 	real_git=$(command -v git)
-	for scenario in new-package tracked-change clean queue main generator-failure existing-untracked; do
+	for scenario in tracked-change clean queue main; do
 		graph_root="$TMP/graph-$scenario"
 		mkdir -p "$graph_root/work"
 		"$real_git" init -q --bare "$graph_root/remote.git"
@@ -786,14 +784,8 @@ if [[ -s "$format_body" ]]; then
 		"$real_git" -C "$graph_root/work" remote add origin "$graph_root/remote.git"
 		"$real_git" -C "$graph_root/work" push -q origin feature
 		before_graph=$($real_git -C "$graph_root/work" rev-parse HEAD)
-		for guard in bazel/images/validate-generate-scripts.sh bazel/tools/format/check-migration-ordering.sh bazel/tools/git/check-commit-msg-ascii.sh bazel/tools/hooks/validate-hooks-executable.sh; do
-			mkdir -p "$graph_root/work/${guard%/*}"
-			printf '#!/usr/bin/env bash\nexit 0\n' >"$graph_root/work/$guard"
-			chmod +x "$graph_root/work/$guard"
-		done
-		if [[ "$scenario" == existing-untracked ]]; then
-			mkdir -p "$graph_root/work/unrelated"
-			printf 'unrelated\n' >"$graph_root/work/unrelated/BUILD"
+		if [[ "$scenario" != clean ]]; then
+			printf 'updated\n' >"$graph_root/work/BUILD"
 		fi
 		graph_rc=0
 		set +e
@@ -811,65 +803,34 @@ if [[ -s "$format_body" ]]; then
 				if [[ "$1 $2" == 'remote set-url' ]]; then return 0; fi
 				"$real_git" "$@"
 			}
-			python3() { :; }
-			bazel() {
-				if [[ "$*" == 'run //:gazelle --config=ci -- -lang=go,proto' ]]; then
-					[[ "$scenario" != generator-failure ]] || return 7
-					printf 'ran\n' >"$graph_root/formatted"
-					if [[ "$scenario" != clean ]]; then
-						mkdir -p generated
-						printf 'generated\n' >generated/BUILD.bazel
-						printf 'not generated source\n' >runner-private.tmp
-					fi
-					if [[ "$scenario" == tracked-change ]]; then
-						printf 'updated\n' >BUILD
-					fi
-				fi
-			}
 			# shellcheck source=/dev/null # Workflow excerpt generated by this fixture.
 			source "$format_body"
-			prepare_go_build_graph
+			commit_format_drift "style: auto-format"
 		) >"$graph_root/output" 2>&1
 		graph_rc=$?
 		set -e
 		after_graph=$($real_git -C "$graph_root/work" rev-parse HEAD)
 		remote_graph=$($real_git --git-dir="$graph_root/remote.git" rev-parse refs/heads/feature)
 		case "$scenario" in
-		new-package | tracked-change)
-			if [[ "$graph_rc" -eq 1 && "$before_graph" != "$after_graph" && "$remote_graph" == "$after_graph" ]] &&
-				"$real_git" -C "$graph_root/work" cat-file -e HEAD:generated/BUILD.bazel &&
-				! "$real_git" -C "$graph_root/work" cat-file -e HEAD:runner-private.tmp 2>/dev/null; then
-				pass "generated_graph_$scenario"
+		tracked-change)
+			if [[ "$graph_rc" -eq 1 && "$before_graph" != "$after_graph" && "$remote_graph" == "$after_graph" ]]; then
+				pass "format_drift_$scenario"
 			else
-				fail "generated_graph_$scenario" "write-back must include new BUILD files, exclude other untracked files and fail the superseded head: $(cat "$graph_root/output")"
+				fail "format_drift_$scenario" "write-back must commit tracked drift and fail the superseded head: $(cat "$graph_root/output")"
 			fi
 			;;
 		main | queue)
 			if [[ "$graph_rc" -eq 1 && "$before_graph" == "$after_graph" && "$remote_graph" == "$before_graph" ]]; then
-				pass "generated_graph_${scenario}_read_only"
+				pass "format_drift_${scenario}_read_only"
 			else
-				fail "generated_graph_${scenario}_read_only" "drift must fail without committing or pushing"
-			fi
-			;;
-		generator-failure)
-			if [[ "$graph_rc" -eq 7 && "$before_graph" == "$after_graph" && "$remote_graph" == "$before_graph" ]]; then
-				pass "generated_graph_failure_stops"
-			else
-				fail "generated_graph_failure_stops" "generator failure must stop before writeback and tests"
-			fi
-			;;
-		existing-untracked)
-			if [[ "$graph_rc" -eq 1 && "$before_graph" == "$after_graph" && "$remote_graph" == "$before_graph" && ! -f "$graph_root/formatted" ]]; then
-				pass "generated_graph_preexisting_build_refused"
-			else
-				fail "generated_graph_preexisting_build_refused" "pre-existing runner BUILD files cannot become trusted generated source"
+				fail "format_drift_${scenario}_read_only" "drift must fail without committing or pushing"
 			fi
 			;;
 		clean)
 			if [[ "$graph_rc" -eq 0 && "$before_graph" == "$after_graph" && "$remote_graph" == "$before_graph" ]]; then
-				pass "generated_graph_$scenario"
+				pass "format_drift_$scenario"
 			else
-				fail "generated_graph_$scenario" "clean heads must reach the following test stage without another write-back"
+				fail "format_drift_$scenario" "clean heads must pass without write-back"
 			fi
 			;;
 		esac
@@ -948,7 +909,8 @@ for scenario in qualifying chart-only app-only multi-project mixed ordinary hand
 	done
 	mkdir -p "$workflow_root/bazel/sync"
 	printf '#!/usr/bin/env bash\nprintf "sync %%s\\n" "$*" >> "$TRACE"\n' >"$workflow_root/bazel/sync/bazel-sync"
-	chmod +x "$workflow_root/bazel/sync/bazel-sync"
+	printf '#!/usr/bin/env bash\nprintf "sync-all %%s\\n" "$*" >> "$TRACE"\n' >"$workflow_root/bazel/sync/sync-all.sh"
+	chmod +x "$workflow_root/bazel/sync/bazel-sync" "$workflow_root/bazel/sync/sync-all.sh"
 	# The title check also runs as an early guard with a frozen range.
 	cat >"$workflow_root/bazel/tools/git/check-commit-msg-ascii.sh" <<'EOF'
 #!/usr/bin/env bash

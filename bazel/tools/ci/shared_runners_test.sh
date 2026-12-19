@@ -8,13 +8,13 @@ tmp="$(mktemp -d "${TEST_TMPDIR:-/tmp}/shared-runners.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/work/bazel/tools/ci" "$tmp/work/bazel/sync" "$tmp/bin"
 cp "$tools/ratchets.sh" "$tools/local-affected-test.sh" "$tmp/work/bazel/tools/ci/"
-cat >"$tmp/work/bazel/sync/bazel-sync" <<'EOF'
+cat >"$tmp/work/bazel/sync/sync-all.sh" <<'EOF'
 #!/usr/bin/env bash
 set -eu
-echo bazel-sync >>"$LOG"
+echo bazel-sync-all >>"$LOG"
 exit "${SYNC_STATUS:-0}"
 EOF
-chmod +x "$tmp/work/bazel/sync/bazel-sync"
+chmod +x "$tmp/work/bazel/sync/sync-all.sh"
 mkdir -p "$tmp/work/bazel/tools/git"
 printf '[[ "$*" == "--all frozen-base HEAD" ]]\n' >"$tmp/work/bazel/tools/git/check-commit-msg-ascii.sh"
 awk '
@@ -192,7 +192,7 @@ run() {
 }
 export GIT_BASE_BRANCH=main GIT_REPO_DEFAULT_BRANCH=main GIT_PR_NUMBER=7455 GIT_BRANCH=factory/test PATTERNS=//p:unit_test WRITE_BACK_ONLY=false
 run 0
-expected=$'git fetch origin main --quiet\ngit merge-base origin/main HEAD\nguard bazel/tools/ci/pr_content_scan.py frozen-base HEAD\nguard ./bazel/tools/ci/check_state_machines.py\nguard ./bazel/tools/ci/chart_version_guard.py frozen-base HEAD\nguard ./bazel/tools/ci/source_ratchet.py frozen-base HEAD\ngit diff --quiet frozen-base HEAD -- projects/factory/toolchain projects/factory/browser-comparison\nbazel-sync\nconsumer-dns-inventory\ngit ls-files -z -- :(glob)**/INVARIANTS.yaml\ninvariants\ngit diff --quiet frozen-base HEAD -- projects/factory/chart/files/push-discovery.json\nchart-input-query\ngit diff --quiet frozen-base...HEAD -- projects/factory/connector/dispatch\ngit diff -U0 frozen-base HEAD -- projects/factory/connector/dispatch/BUILD\ngit diff --quiet frozen-base HEAD -- MODULE.bazel bazel/tools/http\nguard bazel/tools/ci/regression_probe.py frozen-base\ngit ls-files --others --exclude-standard\nbazel-sync\nselector frozen-base HEAD -- --config=ci\nsubset //p:unit_test\nreached'
+expected=$'git fetch origin main --quiet\ngit merge-base origin/main HEAD\nguard bazel/tools/ci/pr_content_scan.py frozen-base HEAD\nguard ./bazel/tools/ci/check_state_machines.py\nguard ./bazel/tools/ci/chart_version_guard.py frozen-base HEAD\nguard ./bazel/tools/ci/source_ratchet.py frozen-base HEAD\ngit diff --quiet frozen-base HEAD -- projects/factory/toolchain projects/factory/browser-comparison\nbazel-sync-all\nconsumer-dns-inventory\ngit ls-files -z -- :(glob)**/INVARIANTS.yaml\ninvariants\ngit diff --quiet frozen-base HEAD -- projects/factory/chart/files/push-discovery.json\nchart-input-query\ngit diff --quiet frozen-base...HEAD -- projects/factory/connector/dispatch\ngit diff -U0 frozen-base HEAD -- projects/factory/connector/dispatch/BUILD\ngit diff --quiet frozen-base HEAD -- MODULE.bazel bazel/tools/http\nguard bazel/tools/ci/regression_probe.py frozen-base\ngit ls-files --others --exclude-standard\nselector frozen-base HEAD -- --config=ci\nsubset //p:unit_test\nreached'
 [[ "$(cat "$LOG")" == "$expected" ]]
 echo 'PASS workflow PR frozen base, ordered guards and selective target-pattern file'
 PROBE_STATUS=1 run 0
@@ -240,7 +240,7 @@ for replacement in '+    shard_count = 4,' ''; do
 	grep -qxF 'subset //p:unit_test' "$LOG"
 done
 HTTP_INPUTS_CHANGED=1 run 0
-[[ "$(cat "$LOG")" == *$'goose-build\narchive-mode-test\nguard bazel/tools/ci/regression_probe.py frozen-base\ngit ls-files --others --exclude-standard\nbazel-sync\nselector '* ]]
+[[ "$(cat "$LOG")" == *$'goose-build\narchive-mode-test\nguard bazel/tools/ci/regression_probe.py frozen-base\ngit ls-files --others --exclude-standard\nselector '* ]]
 HTTP_INPUTS_CHANGED=1 GOOSE_BUILD_STATUS=3 run 3
 [[ "$(tail -n 1 "$LOG")" == goose-build ]]
 echo 'PASS HTTP input changes build goose before checking archive mode'
