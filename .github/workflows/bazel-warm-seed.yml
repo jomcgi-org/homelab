@@ -37,7 +37,9 @@ env:
   UBUNTU_BASE: ubuntu:24.04@sha256:2cdbdced2e493da98397988c0b9d4da21e8d4e4294a9bda51ee17d2df95e246a
   CRANE_VERSION: v0.22.1
   CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
-  BASE_SCHEMA_VERSION: v1
+  ACTIONS_RUNNER_VERSION: 2.339.1
+  ACTIONS_RUNNER_SHA256: 54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
+  BASE_SCHEMA_VERSION: v2
   CACHE_SCHEMA_VERSION: v3
 
 jobs:
@@ -91,24 +93,27 @@ jobs:
           lock_hash="$(
             {
               cat .bazelversion MODULE.bazel bazel/generated.MODULE.bazel bazel.toml
-              printf '\n%s\n%s\n' "${WARM_TARGETS}" "${CACHE_SCHEMA_VERSION}"
+              printf '\n%s\n%s\n%s\n' "${WARM_TARGETS}" "${BASE_SCHEMA_VERSION}" "${CACHE_SCHEMA_VERSION}"
             } | sha256sum | awk '{print substr($1, 1, 12)}'
           )"
 
           published_rev=""
           published_entry=""
           published_targets=""
+          published_base_schema=""
           if cfg="$(crane config "${IMAGE_REPO}:main" 2>/dev/null)"; then
             published_rev="$(echo "${cfg}" | jq -r '.config.Labels["org.opencontainers.image.revision"] // ""')"
             published_entry="$(echo "${cfg}" | jq -r '.config.Labels["dev.jomcgi.bazel-seed.entrypoint-sha256"] // ""')"
             published_targets="$(echo "${cfg}" | jq -r '.config.Labels["dev.jomcgi.bazel-seed.warm-targets"] // ""')"
+            published_base_schema="$(echo "${cfg}" | jq -r '.config.Labels["dev.jomcgi.bazel-seed.base-schema"] // ""')"
           fi
 
           needs_build=true
           if [[ "${FORCE_REBUILD}" != "true" ]] && \
              [[ "${published_rev}" == "${head_sha}" ]] && \
              [[ "${published_entry}" == "${entrypoint_sha}" ]] && \
-             [[ "${published_targets}" == "${WARM_TARGETS}" ]]; then
+             [[ "${published_targets}" == "${WARM_TARGETS}" ]] && \
+             [[ "${published_base_schema}" == "${BASE_SCHEMA_VERSION}" ]]; then
             needs_build=false
             echo "Seed already up to date at ${head_sha}; skipping build."
           fi
@@ -145,11 +150,15 @@ jobs:
           echo "${expected_sha}  ${ctx}/bazel" | sha256sum -c --quiet
           chmod 0755 "${ctx}/bazel"
 
+          runner_url="https://github.com/actions/runner/releases/download/v${ACTIONS_RUNNER_VERSION}/actions-runner-linux-x64-${ACTIONS_RUNNER_VERSION}.tar.gz"
+          curl -fsSL -o "${ctx}/actions-runner.tar.gz" "${runner_url}"
+          echo "${ACTIONS_RUNNER_SHA256}  ${ctx}/actions-runner.tar.gz" | sha256sum -c --quiet
+
           cat > "${ctx}/Dockerfile" <<EOF
           FROM ${UBUNTU_BASE}
           RUN apt-get update -qq && \
               DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-                bash ca-certificates git python3 unzip zlib1g && \
+                bash ca-certificates curl git jq libicu74 libkrb5-3 libssl3t64 libstdc++6 python3 unzip zlib1g && \
               rm -rf /var/lib/apt/lists/* && \
               git config --system --add safe.directory '*'
           COPY bazel /usr/local/bin/bazel
@@ -159,6 +168,13 @@ jobs:
                 version && \
               rm -rf /tmp/bazel-extract && \
               chmod -R a+rX /bazel-install
+          COPY actions-runner.tar.gz /tmp/actions-runner.tar.gz
+          RUN mkdir -p /opt/actions-runner && \
+              tar -xzf /tmp/actions-runner.tar.gz -C /opt/actions-runner && \
+              rm -f /tmp/actions-runner.tar.gz && \
+              chown -R 0:0 /opt/actions-runner && \
+              chmod -R u+rwX,go+rX /opt/actions-runner && \
+              DOTNET_EnableDiagnostics=0 /opt/actions-runner/bin/Runner.Listener --version
           WORKDIR /ws
           EOF
 
@@ -310,6 +326,7 @@ jobs:
             --label "org.opencontainers.image.source=https://github.com/jomcgi-org/homelab" \
             --label "org.opencontainers.image.revision=${HEAD_SHA}" \
             --label "dev.jomcgi.bazel-seed.bazel-version=${BAZEL_VERSION}" \
+            --label "dev.jomcgi.bazel-seed.base-schema=${BASE_SCHEMA_VERSION}" \
             --label "dev.jomcgi.bazel-seed.entrypoint-sha256=${ENTRYPOINT_SHA}" \
             --label "dev.jomcgi.bazel-seed.warm-targets=${WARM_TARGETS}" \
             --tag "${IMAGE_REPO}:main" | tail -n 1)"
