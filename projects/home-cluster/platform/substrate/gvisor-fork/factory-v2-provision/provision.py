@@ -466,7 +466,9 @@ def delete_retired_template(
         )
         for line in (done.stderr or done.stdout).strip().splitlines()[-8:]:
             log(event="call_output", line=repr(line))
-        raise Failed(f"delete actor-template {name} -a {atespace}: exit {done.returncode}")
+        raise Failed(
+            f"delete actor-template {name} -a {atespace}: exit {done.returncode}"
+        )
 
 
 def ate_ok(*args: str) -> subprocess.CompletedProcess:
