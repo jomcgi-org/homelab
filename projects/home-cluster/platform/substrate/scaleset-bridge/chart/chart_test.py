@@ -48,6 +48,7 @@ def test_deployment_is_restricted_digest_pinned_and_uses_p384() -> None:
     assert pod["serviceAccountName"] == "bazel-scaleset-bridge"
     assert pod["automountServiceAccountToken"] is False
     assert pod["securityContext"]["runAsNonRoot"] is True
+    assert pod["securityContext"]["fsGroup"] == 65532
     assert pod["securityContext"]["seccompProfile"] == {"type": "RuntimeDefault"}
     assert pod["imagePullSecrets"] == [{"name": "ghcr-imagepull-secret"}]
 
@@ -64,6 +65,7 @@ def test_deployment_is_restricted_digest_pinned_and_uses_p384() -> None:
     (token_src,) = volumes["ate-token"]["projected"]["sources"]
     assert token_src["serviceAccountToken"]["audience"] == "api.ate-system.svc"
     assert volumes["github-app"]["secret"]["secretName"] == "bazel-runners-github-app"
+    assert volumes["github-app"]["secret"]["defaultMode"] == 0o440
 
 
 def test_onepassword_item_is_admitted_for_ate_system() -> None:

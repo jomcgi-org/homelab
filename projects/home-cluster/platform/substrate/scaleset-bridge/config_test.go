@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -110,5 +111,15 @@ func TestLoadGitHubCredentialsPATAndErrors(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(partialDir, "client-id"), []byte("Iv23li"), 0o600)
 	if _, err := LoadGitHubCredentials(partialDir); err == nil {
 		t.Fatal("expected error for partial GitHub App credentials")
+	}
+
+	// Non-NotExist read errors (e.g. EISDIR or EACCES) must surface instead of
+	// falling through to "no GitHub App or token credentials found".
+	dirErrDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dirErrDir, "app-id"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadGitHubCredentials(dirErrDir); err == nil || !strings.Contains(err.Error(), "read ") {
+		t.Fatalf("expected explicit read error, got %v", err)
 	}
 }
