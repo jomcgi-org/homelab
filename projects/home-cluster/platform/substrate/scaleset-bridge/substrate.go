@@ -27,7 +27,10 @@ const (
 )
 
 // DefaultGitHubActionsHosts are the TLS SNI hostnames a forked GitHub Actions
-// runner needs to fetch jobs, check out PR refs, and upload logs/results.
+// runner needs to fetch jobs, check out PR refs, upload logs/results, and
+// fall back to read-only Bazel/BCR/archive mirrors on dependency bumps
+// (guarded by --lockfile_mode=error SHA-256 verification; nativelink-worker
+// pods keep zero internet egress).
 var DefaultGitHubActionsHosts = []string{
 	"github.com",
 	"api.github.com",
@@ -37,6 +40,19 @@ var DefaultGitHubActionsHosts = []string{
 	"codeload.github.com",
 	"release-assets.githubusercontent.com",
 	"raw.githubusercontent.com",
+	"bcr.bazel.build",
+	"bcr.cloudflaremirrors.com",
+	"mirror.bazel.build",
+	"releases.bazel.build",
+	"dl.google.com",
+	"proxy.golang.org",
+	"sum.golang.org",
+	"pypi.org",
+	"files.pythonhosted.org",
+	"download.pytorch.org",
+	"registry.npmjs.org",
+	"get.helm.sh",
+	"dl-cdn.alpinelinux.org",
 }
 
 // SubstrateAPI is the subset of Substrate control + router operations used by Scaler.

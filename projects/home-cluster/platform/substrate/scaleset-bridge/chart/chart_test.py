@@ -54,6 +54,7 @@ def test_deployment_is_restricted_digest_pinned_and_uses_p384() -> None:
 
     (container,) = pod["containers"]
     assert re.search(r"@sha256:[0-9a-f]{64}$", container["image"])
+    assert "--max-runners=4" in container["args"]
     sc = container["securityContext"]
     assert sc["allowPrivilegeEscalation"] is False
     assert sc["readOnlyRootFilesystem"] is True

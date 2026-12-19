@@ -16,7 +16,7 @@ github:
   labels:
     - homelab-bazel-fork
   minRunners: 0
-  maxRunners: 2
+  maxRunners: 4
   onePassword:
     enabled: true
     secretName: bazel-runners-github-app
