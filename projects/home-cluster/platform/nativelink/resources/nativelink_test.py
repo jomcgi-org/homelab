@@ -94,6 +94,10 @@ def test_server_and_worker_configs_enforce_disk_lru_caps(rendered):
 
     worker_caps = [int(m) for m in MAX_BYTES_RE.findall(worker_cfg)]
     assert worker_caps == [2 * 1024**3]
+    # NativeLink exact platform properties require a single non-empty value;
+    # a trailing empty string overrides the advertised value with empty.
+    assert 'values: ["off"]' in worker_cfg
+    assert 'values: ["off", ""]' not in worker_cfg
 
 
 def test_network_policies_keep_workers_hermetic_and_worker_api_private(rendered):

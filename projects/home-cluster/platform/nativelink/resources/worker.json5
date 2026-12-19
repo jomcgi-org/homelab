@@ -72,7 +72,7 @@
             values: ["docker://gcr.io/flame-public/rbe-ubuntu22-04:latest"],
           },
           dockerNetwork: {
-            values: ["off", ""],
+            values: ["off"],
           },
         },
       },
