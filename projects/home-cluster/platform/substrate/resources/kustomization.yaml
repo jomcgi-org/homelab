@@ -250,10 +250,13 @@ patches:
                 resources:
                   requests:
                     memory: 80Mi
-  # atelet peaked at 116Mi against 256Mi. Its snapshot plugin bursts while
-  # sandboxes snapshot: median 20Mi, above 256Mi a fifth of the time, 90th
-  # percentile 528Mi and peak 915Mi (14-16 Nov), against 128Mi. It is
-  # requested at the 90th percentile; a larger burst uses free node memory,
+  # atelet peaked at 116Mi steady-state against 256Mi, but mkfs.erofs-amd64
+  # runs inside the atelet cgroup and transiently bursts above 1Gi when packing
+  # the 2.8 GiB / ~122k-file warm Bazel seed EROFS (HOME-2497). Raise only the
+  # transient limit to 4Gi while keeping the 80Mi request. Its snapshot plugin
+  # bursts while sandboxes snapshot: median 20Mi, above 256Mi a fifth of the
+  # time, 90th percentile 528Mi and peak 915Mi (14-16 Nov), against 128Mi. It
+  # is requested at the 90th percentile; a larger burst uses free node memory,
   # then zram swap.
   - target:
       kind: DaemonSet
@@ -276,6 +279,8 @@ patches:
                 resources:
                   requests:
                     memory: 80Mi
+                  limits:
+                    memory: 4Gi
   # The agentgateways peaked at 24Mi (router) and 39Mi (egress) over
   # 14-16 Nov against 128Mi each; the 1Gi limits stay.
   - target:
