@@ -180,7 +180,7 @@ jobs:
 
           work="$(mktemp -d)"
           trap 'sudo rm -rf "${work}"' EXIT
-          mkdir -p "${work}/bazel-out" "${work}/ws"
+          mkdir -p "${work}/bazel-out/repo-cache" "${work}/bazel-out/repo-contents-cache" "${work}/ws"
           tar -cf - --exclude='.git' . | tar -xf - -C "${work}/ws"
           sudo chown 0:0 "${work}/bazel-out"
           sudo chmod 0755 "${work}/bazel-out"
@@ -208,8 +208,9 @@ jobs:
                 --noremote_accept_cached \
                 --noremote_upload_local_results \
                 --lockfile_mode=update \
-                --repository_cache= \
-                --repo_contents_cache= \
+                --noexperimental_repository_cache_hardlinks \
+                --repository_cache=/bazel-out/repo-cache \
+                --repo_contents_cache=/bazel-out/repo-contents-cache \
                 -- '"${WARM_TARGETS}"'
               /usr/local/bin/bazel \
                 --install_base=/bazel-install \
@@ -245,8 +246,9 @@ jobs:
                 --noremote_upload_local_results \
                 --lockfile_mode=error \
                 --nofetch \
-                --repository_cache= \
-                --repo_contents_cache= \
+                --noexperimental_repository_cache_hardlinks \
+                --repository_cache=/bazel-out/repo-cache \
+                --repo_contents_cache=/bazel-out/repo-contents-cache \
                 -- '"${WARM_TARGETS}"'
               /usr/local/bin/bazel \
                 --install_base=/bazel-install \
