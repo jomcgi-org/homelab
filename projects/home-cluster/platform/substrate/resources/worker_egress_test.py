@@ -37,6 +37,7 @@ def check_gateway(policy, expressions):
         "../gvisor-fork/code-runner-pool.yaml",
         "../gvisor-fork/coder-v2-pool.yaml",
         "../gvisor-fork/reviewer-v2-pool.yaml",
+        "../gvisor-fork/bazel-rbe-pool.yaml",
         "../gvisor-fork/pilot-systrap-pool.yaml",
         "../gvisor-fork/planner-v2-pool.yaml",
         "../gvisor-fork/intsec-v2-pool.yaml",

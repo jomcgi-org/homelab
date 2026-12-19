@@ -15,6 +15,7 @@ resources:
   - sandboxconfig-gvisor-fork.yaml
   - gvisor-assets-job.yaml
   - kvm-pool.yaml
+  - bazel-rbe-pool.yaml
   - code-runner-pool.yaml
   - coder-v2-pool.yaml
   - reviewer-v2-pool.yaml

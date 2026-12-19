@@ -1,0 +1,90 @@
+# invariant: PLAT-6
+# KVM gVisor fork worker pool for warm Bazel 9.4.0 seeds landing on NativeLink
+# RBE (HOME-2496). Uses the fork build of ateworker-gvisor with
+# ATE_FORK_ALLOW_LOOPBACK=1 support and gVisor-fork v5 (allow_loopback_sockets).
+#
+# Sized for 1 warm Bazel Skyframe JVM seed + concurrent forked build runners
+# on agent nodes (limits 4 CPU / 8Gi, conservative scheduling requests 200m / 1Gi).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: substrate-bazel-rbe
+  labels:
+    factory.jomcgi.dev/substrate-workers: "true"
+    # gVisor workers need SYS_ADMIN and no seccomp profile, which the cluster
+    # default (projects/home-cluster/nodes/pod-security.yaml) forbids.
+    pod-security.kubernetes.io/enforce: privileged
+---
+# Worker pods run as this account, with no API token.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fork-worker
+  namespace: substrate-bazel-rbe
+automountServiceAccountToken: false
+---
+# The same allowlist every binding namespace has: actor traffic arrives only
+# from the router and leaves only through the egress gateway (PLAT-6).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: substrate-workers
+  namespace: substrate-bazel-rbe
+spec:
+  endpointSelector:
+    matchExpressions:
+      - key: ate.dev/worker-pool
+        operator: Exists
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atenet-router
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atenet-egress
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+---
+apiVersion: ate.dev/v1
+kind: WorkerPool
+metadata:
+  name: bazel-rbe
+  namespace: substrate-bazel-rbe
+  labels:
+    workload: bazel-rbe
+spec:
+  replicas: 1
+  # The fork build of ateworker-gvisor, published by
+  # .github/workflows/substrate-fork-images.yml at fork commit 3be0beb25e0e.
+  workerImage: ghcr.io/jomcgi-org/homelab/substrate-fork/ateworker-gvisor:fork-3be0beb25e0e@sha256:6169830345f6e541d7ed8f3800d4c015da225ff52c38bf75dda1164a71608b27
+  sandboxClasses:
+    - name: gvisor
+      platform: kvm
+      configRef:
+        name: gvisor-fork
+  template:
+    serviceAccountName: fork-worker
+    # Agent nodes only (projects/home-cluster/README.md, "Agent nodes").
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: factory.jomcgi.dev/agents
+                operator: In
+                values: ["true"]
+    resources:
+      limits:
+        cpu: "4"
+        memory: 8Gi
+      requests:
+        cpu: 200m
+        memory: 1Gi

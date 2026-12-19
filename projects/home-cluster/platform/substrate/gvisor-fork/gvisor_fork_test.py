@@ -28,10 +28,11 @@ _ASSETS = json.loads((_HERE / "assets" / "assets.json").read_text())
 _STAGE = _HERE / "assets" / "stage.py"
 _GVISOR_DEFAULT_ANNOTATION = "sandboxconfig.ate.dev/is-class-default"
 _SHA256 = "[0-9a-f]{64}"
-_FORK_COMMIT = "14c4b064a"
+_FORK_COMMIT = "0ecbc03b2"
 _V1_TAR_SHA256 = "e4372aa444b22a8569d4fd94166da5cc282060e3ea8db9ec7a9833cbc104687c"
 _V2_TAR_SHA256 = "291648a46185a1b4eb14150f571f70a9acd412f6b01e6e6b25b0f7d792f19218"
 _V3_TAR_SHA256 = "d98a32946bd3cf3962b71232868f0a758c22508e03cacd2de6c14902dd98795c"
+_V4_TAR_SHA256 = "9f1c0cd34a80b1048ce66af078d64359c27849782003212647ba9f286e86e9f4"
 
 
 def _kustomize(path: Path) -> list[dict]:
@@ -73,9 +74,9 @@ def test_sandboxconfig_pins_the_fork_build_and_is_not_the_class_default() -> Non
     assert config["spec"]["sandboxClass"] == "gvisor"
     # gvisor-default keeps the annotation: existing pools still resolve it.
     assert _GVISOR_DEFAULT_ANNOTATION not in config["metadata"].get("annotations", {})
-    assert config["spec"]["defaultVersion"] == "v4"
-    v1, v2, v3, version = config["spec"]["versions"]
-    assert version["name"] == "v4"
+    assert config["spec"]["defaultVersion"] == "v5"
+    v1, v2, v3, v4, version = config["spec"]["versions"]
+    assert version["name"] == "v5"
     assert version["state"] == "Enabled"
     assert list(version["assets"]) == ["amd64"]
     # The admission policy wants exactly the "gvisor" release tarball asset.
@@ -92,6 +93,7 @@ def test_sandboxconfig_pins_the_fork_build_and_is_not_the_class_default() -> Non
         (v1, "v1", _V1_TAR_SHA256),
         (v2, "v2", _V2_TAR_SHA256),
         (v3, "v3", _V3_TAR_SHA256),
+        (v4, "v4", _V4_TAR_SHA256),
     ):
         assert other["name"] == name
         assert other["state"] == "Enabled"
@@ -580,7 +582,7 @@ _TEMPLATE = _HERE / "conformance" / "template.yaml"
 
 
 def _conformance_job() -> dict:
-    return _one(_docs(), "Job", "gvisor-fork-conformance-8")
+    return _one(_docs(), "Job", "gvisor-fork-conformance-9")
 
 
 def test_conformance_job_runs_once_as_ate_client() -> None:
@@ -694,6 +696,12 @@ def test_code_runner_pool_is_sized_for_both_seeds_and_seven_children() -> None:
             "substrate-reviewer-v2",
             {"cpu": "100m", "memory": "640Mi"},
             {"cpu": "4", "memory": "6Gi"},
+        ),
+        (
+            "bazel-rbe",
+            "substrate-bazel-rbe",
+            {"cpu": "200m", "memory": "1Gi"},
+            {"cpu": "4", "memory": "8Gi"},
         ),
     ],
 )
@@ -1479,8 +1487,8 @@ def test_staged_images_name_the_published_fork_digests() -> None:
         + "kubectl-ate:fork-c7f37a993862@sha256:"
         + "7e9c7b9d285a5c3bfd897da797acf88521c526ed478af618d5d8958c3241e7a6",
         "worker": _FORK_IMAGES
-        + "ateworker-gvisor:fork-005fcb5ff18b@sha256:"
-        + "6017cdae1d4a4f7804eff44eea46c36d44d3bc6d298055a58a37a875db2d67cb",
+        + "ateworker-gvisor:fork-3be0beb25e0e@sha256:"
+        + "6169830345f6e541d7ed8f3800d4c015da225ff52c38bf75dda1164a71608b27",
     }
 
 
@@ -1555,7 +1563,7 @@ def test_latency_jobs_grant_nothing_new() -> None:
 
 def test_latency_jobs_use_the_conformance_cli_by_digest() -> None:
     reference = {}
-    for name in [*_LATENCY_JOBS, "gvisor-fork-conformance-8"]:
+    for name in [*_LATENCY_JOBS, "gvisor-fork-conformance-9"]:
         pod = (_latency_job(name) if name in _LATENCY_JOBS else _conformance_job())[
             "spec"
         ]["template"]["spec"]

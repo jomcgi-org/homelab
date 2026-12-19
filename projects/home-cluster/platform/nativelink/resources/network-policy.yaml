@@ -20,6 +20,9 @@ spec:
         - matchLabels:
             app.kubernetes.io/name: nativelink-worker
         - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atenet-egress
+        - matchLabels:
             factory.jomcgi.dev/nativelink-client: "true"
           matchExpressions:
             - key: k8s:io.kubernetes.pod.namespace

@@ -3,26 +3,26 @@
   "prefix": "gvisor-fork-assets",
   "arch": "amd64",
   "source": {
-    "url": "https://github.com/jomcgi-org/gvisor/releases/download/fork-seed-slice1-14c4b064a/runsc-release.tar.gz",
-    "sha256": "a7181a984d4ed0ecc88d9ef898fc8dc96fdf4af0dd9e2fef04e1edae6fbcf60f",
+    "url": "https://github.com/jomcgi-org/gvisor/releases/download/fork-seed-slice1-0ecbc03b2/runsc-release.tar.gz",
+    "sha256": "b41e67eba69e056cc9973b079911705582ab283d40427dcf5c1d186cbadb372c",
     "strip": "release/"
   },
   "assets": {
     "gvisor": {
-      "sha256": "9f1c0cd34a80b1048ce66af078d64359c27849782003212647ba9f286e86e9f4",
+      "sha256": "2d76dbc56d2bcaaa0a98ed598a283ae4ee7605f57dd7e5fc346640ab0e2bcfae",
       "suffix": ".tar"
     }
   },
   "members": {
     "containerd-shim-runsc-v1": "1c6dc8870c7eaaf53a04dfdecc8892b55318d45fb94c05223a8239ff3a67b872",
-    "gvisor-bin/checkpointgofer": "cbcc47521a1ed1a400b8661b5fcbbdd582bb38905cb4acd084208edfaf09e78f",
-    "gvisor-bin/forkd": "1a4abcdbd9fcc0ceb88e1874813012ec6ce9ebcc9d71a36cd0105eda7d6c26ed",
+    "gvisor-bin/checkpointgofer": "02468ce3f370145cea5bacad7fa9a3a876fca1aaec19df20063d778485ea0f04",
+    "gvisor-bin/forkd": "b846527d2d5e0fc7761832eaaeebca0e9ccd0670edb0c06831aeab6f665d5719",
     "gvisor-bin/gvisor-proc-umounter": "7f68cf40b7589e436cd0fa5a4e52d9f96d6d552728fd836016dc392cfa46d4bd",
     "gvisor-bin/gvisor-sentry-prewarmer": "c64d616ee16dd0d8ad997d54769ead881ec5c031fa7fdcdb4e70d5587b6e1f90",
-    "gvisor-bin/gvisor_sentry": "bf815a5cebd075f69c033dc347a92cb26e36450f176a5eebb033dc8341c220a6",
+    "gvisor-bin/gvisor_sentry": "be8230614a3dffe44a401cf7d42975331905db98098de4f6fd7ac930afd1d216",
     "gvisor-bin/runsc-fd-parking": "5d780654a1b9f745ec3381e21cf12100559ea6df9c77a70256be244438268f51",
-    "gvisor-bin/runsc-metric-server": "f006113094b633261d020f0b5bf65e225af79e8922f4e29b96fef69cfa02c2cf",
-    "gvisor-bin/runsc-netgofer": "0f6c6fa43840f228e96b23721b4dabd8d3a98d5a45bf0f47f8bf8c4fc802453f",
-    "runsc": "68c6b0c30d4eecda0e7e5544e45bd037b1fa5343a31bf769ef86da4575bf59f9"
+    "gvisor-bin/runsc-metric-server": "c7247bfcf06c3957657f2a26de8ebe76fcf7aabeb0fd2e923536516b6c8dad55",
+    "gvisor-bin/runsc-netgofer": "7e8968553eaa83c305bf1520da1b9a688d0dc9d51d5a0823ce106846513cb9e0",
+    "runsc": "8c201d36da20c24ae301182d89ff0e420e921f1dbaafa5ff095c1c313c4150b5"
   }
 }
