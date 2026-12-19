@@ -7,20 +7,16 @@ load("@aspect_bazel_lib//lib:expand_template.bzl", "expand_template")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_image_index", "oci_push")
 load("//bazel/tools/oci:providers.bzl", "oci_image_info")
 load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
+load(":gazelle_tar.bzl", "gazelle_tar")
 load(":multitool_tar.bzl", "multitool_tar")
 load(":node_tar.bzl", "node_tar")
 load(":python_tar.bzl", "python_tar")
 
-# No `gazelle` here on purpose. The multitool lockfile's gazelle is
-# aspect-build/aspect-gazelle, a different program from this repo's
-# //:gazelle_binary, which is bazel-gazelle plus the helm, bzl, go,
-# proto and python extensions. Running the multitool one regenerates BUILD
-# files by its own defaults: it rewrites external Go deps to
-# :go_default_library targets that do not exist, and the tree then fails
-# analysis. The former PATH tool bundle excluded it for the same reason before
-# this image existed. BUILD generation belongs to CI's
-# Format stage, which runs //:gazelle through
-# //bazel/tools/format:format.
+# No bare `gazelle` from multitool here on purpose: multitool's gazelle is
+# aspect-gazelle, which rewrites external Go deps to :go_default_library targets
+# that do not exist in this repo. Instead, :gazelle_tar cross-compiles the
+# repo's pure-Go //:gazelle_binary and ships it as /usr/bin/homelab-gazelle
+# for bazel/sync/sync-all.sh (used with -repo_config generated from go.mod).
 multitool_tar(
     name = "tools_tar",
     tools = [
@@ -39,6 +35,13 @@ multitool_tar(
         "shellcheck",
         "shfmt",
     ],
+)
+
+# Per-platform pure-Go homelab-gazelle binary tars.
+# Creates :gazelle_tar_linux_amd64, :gazelle_tar_linux_arm64, :gazelle_tar_darwin_arm64
+# each containing /usr/bin/homelab-gazelle for the target platform.
+gazelle_tar(
+    name = "gazelle_tar",
 )
 
 # Per-platform Node.js binary tars.
@@ -168,6 +171,7 @@ oci_image(
     os = "linux",
     tars = [
         ":tools_tar_linux_amd64",
+        ":gazelle_tar_linux_amd64",
         ":node_tar_linux_amd64",
         ":python_tar_linux_amd64",
         ":pnpm_tar",
@@ -181,6 +185,7 @@ oci_image(
     os = "linux",
     tars = [
         ":tools_tar_linux_arm64",
+        ":gazelle_tar_linux_arm64",
         ":node_tar_linux_arm64",
         ":python_tar_linux_arm64",
         ":pnpm_tar",
@@ -194,6 +199,7 @@ oci_image(
     os = "darwin",
     tars = [
         ":tools_tar_darwin_arm64",
+        ":gazelle_tar_darwin_arm64",
         ":node_tar_darwin_arm64",
         ":python_tar_darwin_arm64",
         ":pnpm_tar",
@@ -257,6 +263,9 @@ py_test(
     name = "tools_image_test",
     srcs = ["tools_image_test.py"],
     data = [
+        ":gazelle_tar_darwin_arm64",
+        ":gazelle_tar_linux_amd64",
+        ":gazelle_tar_linux_arm64",
         ":node_tar_darwin_arm64",
         ":node_tar_linux_amd64",
         ":node_tar_linux_arm64",
@@ -275,6 +284,7 @@ py_test(
     name = "tools_image_linux_arm64_test",
     srcs = ["tools_image_test.py"],
     data = [
+        ":gazelle_tar_linux_arm64",
         ":node_tar_linux_arm64",
         ":prettier_tar",
         ":tools_tar_linux_arm64",
@@ -292,6 +302,7 @@ py_test(
     name = "tools_image_darwin_arm64_test",
     srcs = ["tools_image_test.py"],
     data = [
+        ":gazelle_tar_darwin_arm64",
         ":node_tar_darwin_arm64",
         ":prettier_tar",
         ":tools_tar_darwin_arm64",

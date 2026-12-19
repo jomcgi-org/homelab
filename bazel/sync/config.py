@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -17,8 +17,12 @@ DEFAULT_CONFIG_FILE = "bazel.toml"
 DEFAULT_GENERATED_MODULE = "bazel/generated.MODULE.bazel"
 BUILD_FILENAMES = frozenset({"BUILD", "BUILD.bazel"})
 
-_ALLOWED_TOP_LEVEL_KEYS = frozenset({"sync", "apko_locks"})
+_ALLOWED_TOP_LEVEL_KEYS = frozenset({"sync", "apko_locks", "go"})
 _ALLOWED_SYNC_KEYS = frozenset({"generated_module", "allow_manual_build_files"})
+_ALLOWED_GO_KEYS = frozenset({"repo_naming_conventions"})
+_ALLOWED_GO_NAMING_CONVENTIONS = frozenset(
+    {"go_default_library", "import", "import_alias"}
+)
 REPO_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
 _REPO_NAME_RE = REPO_NAME_RE
 
@@ -34,6 +38,7 @@ class SyncConfig:
     generated_module: str
     allow_manual_build_files: tuple[str, ...]
     apko_locks: dict[str, str]
+    go_repo_naming_conventions: dict[str, str] = field(default_factory=dict)
 
 
 def _normalize_relpath(raw: object, *, field: str) -> str:
@@ -486,8 +491,38 @@ def load_config(workspace: Path, config_path: Path | None = None) -> SyncConfig:
             )
         apko_locks[repo_name] = lock_label
 
+    raw_go = data.get("go", {})
+    if not isinstance(raw_go, dict):
+        raise ConfigError(f"[go] in {path} must be a table")
+
+    unknown_go = sorted(set(raw_go) - _ALLOWED_GO_KEYS)
+    if unknown_go:
+        raise ConfigError(f"unknown [go] keys in {path}: {', '.join(unknown_go)}")
+
+    raw_naming = raw_go.get("repo_naming_conventions", {})
+    if not isinstance(raw_naming, dict):
+        raise ConfigError(f"[go.repo_naming_conventions] in {path} must be a table")
+
+    go_repo_naming_conventions: dict[str, str] = {}
+    for mod_path in sorted(raw_naming):
+        convention = raw_naming[mod_path]
+        if not isinstance(mod_path, str) or not mod_path.strip():
+            raise ConfigError(
+                f"go.repo_naming_conventions: invalid module path {mod_path!r}"
+            )
+        if (
+            not isinstance(convention, str)
+            or convention not in _ALLOWED_GO_NAMING_CONVENTIONS
+        ):
+            raise ConfigError(
+                f"go.repo_naming_conventions.{mod_path}: expected one of "
+                f"{sorted(_ALLOWED_GO_NAMING_CONVENTIONS)}, got {convention!r}"
+            )
+        go_repo_naming_conventions[mod_path] = convention
+
     return SyncConfig(
         generated_module=generated_module,
         allow_manual_build_files=tuple(sorted(allowlist)),
         apko_locks=apko_locks,
+        go_repo_naming_conventions=go_repo_naming_conventions,
     )

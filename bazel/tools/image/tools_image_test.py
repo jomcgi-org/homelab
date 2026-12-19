@@ -17,6 +17,7 @@ REQUIRED_COMMANDS = {
     "bb",
     "buildifier",
     "claude",
+    "homelab-gazelle",
     "prettier",
     "shellcheck",
 }
@@ -49,6 +50,7 @@ def _runfile(name: str) -> pathlib.Path:
 def _layers(platform: str) -> list[pathlib.Path]:
     return [
         _runfile(f"tools_tar_{platform}.tar"),
+        _runfile(f"gazelle_tar_{platform}.tar"),
         _runfile(f"node_tar_{platform}.tar"),
         _runfile("prettier.tar"),
     ]
@@ -166,6 +168,7 @@ def test_commands_execute_from_relocated_root() -> None:
             "bb": ["version", "--cli"],
             "buildifier": ["--version"],
             "claude": ["--version"],
+            "homelab-gazelle": ["help"],
             "prettier": ["--version"],
             "shellcheck": ["--version"],
         }
