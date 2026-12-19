@@ -1,7 +1,7 @@
 {
   "metadata": {
     "atespace": "code-runner",
-    "name": "code-runner-v4"
+    "name": "code-runner-v5"
   },
   "workerSelector": {
     "matchLabels": {
