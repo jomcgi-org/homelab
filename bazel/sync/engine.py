@@ -21,6 +21,11 @@ from bazel.sync.config import (
     SyncConfig,
     load_config,
 )
+from bazel.sync.go_overrides import (
+    GoOverrideError,
+    apply_go_overrides,
+    parse_go_package_override,
+)
 from bazel.sync.go_repo_config import (
     GO_REPO_CONFIG_PATH,
     render_go_repo_config,
@@ -372,22 +377,63 @@ def sync_workspace(
     expected_paths = frozenset(expected)
     allowlist = frozenset(config.allow_manual_build_files)
 
+    go_override_by_build = {
+        spec.build_relpath: spec
+        for spec in (
+            parse_go_package_override(table, pkg_dir)
+            for pkg_dir, table in sorted(config.go_packages.items())
+        )
+    }
+    for rel_path in sorted(go_override_by_build):
+        if rel_path in expected_paths:
+            raise GoOverrideError(
+                f"bazel.toml [go.packages]: {rel_path!r} collides with another bazel-sync output"
+            )
+
     to_stamp: dict[str, bytes] = {}
+    missing_go_override_builds: list[str] = []
     if post_gazelle:
         for rel_path in sorted(scan.build_files):
             if (
                 rel_path in expected_paths
                 or rel_path in allowlist
                 or rel_path in scan.generated_files
-                or rel_path in scan.gazelle_go_files
             ):
                 continue
             full_path = root / rel_path
+            if rel_path in go_override_by_build:
+                if not _dir_has_go_sources(full_path.parent):
+                    continue
+                raw_bytes = full_path.read_bytes()
+                patched_bytes = apply_go_overrides(
+                    raw_bytes.decode("utf-8"), go_override_by_build[rel_path]
+                ).encode("utf-8")
+                if rel_path not in scan.gazelle_go_files or raw_bytes != patched_bytes:
+                    to_stamp[rel_path] = patched_bytes
+                continue
+            if rel_path in scan.gazelle_go_files:
+                continue
             if not _dir_has_go_sources(full_path.parent):
                 continue
             content = full_path.read_text(encoding="utf-8")
             if is_pure_go_build(content):
                 to_stamp[rel_path] = f"{GAZELLE_GO_HEADER}\n{content}".encode("utf-8")
+    elif not seed_go:
+        for rel_path, spec in sorted(go_override_by_build.items()):
+            if rel_path in allowlist:
+                continue
+            full_path = root / rel_path
+            if not full_path.is_file():
+                if check:
+                    missing_go_override_builds.append(rel_path)
+                continue
+            if rel_path in scan.gazelle_go_files:
+                raw_bytes = full_path.read_bytes()
+                patched_bytes = apply_go_overrides(
+                    raw_bytes.decode("utf-8"), spec
+                ).encode("utf-8")
+                if raw_bytes != patched_bytes:
+                    to_stamp[rel_path] = patched_bytes
 
     gazelle_go_files = scan.gazelle_go_files | frozenset(to_stamp)
     valid_gazelle_go_files = frozenset(
@@ -397,6 +443,7 @@ def sync_workspace(
         and path not in expected_paths
         and path not in allowlist
         and _dir_has_go_sources((root / path).parent)
+        and not (seed_go and path in go_override_by_build)
     )
     stale_gazelle_go_files = frozenset(
         path
@@ -420,10 +467,13 @@ def sync_workspace(
         sorted(path for path in allowlist if not (root / path).is_file())
     )
     overlapping_allowlist_entries = tuple(
-        sorted(allowlist & (expected_paths | gazelle_go_files))
+        sorted(
+            allowlist
+            & (expected_paths | gazelle_go_files | frozenset(go_override_by_build))
+        )
     )
 
-    created: list[str] = []
+    created: list[str] = list(missing_go_override_builds)
     updated: list[str] = []
     unchanged: list[str] = []
     deleted = sorted((scan.generated_files - expected_paths) | stale_gazelle_go_files)
@@ -438,6 +488,7 @@ def sync_workspace(
         else:
             unchanged.append(rel_path)
 
+    created.sort()
     updated = sorted([*updated, *to_stamp])
 
     result = SyncResult(
