@@ -87,7 +87,7 @@ jobs:
           entrypoint_sha="$(sha256sum "${entrypoint}" | awk '{print $1}')"
           lock_hash="$(
             {
-              cat .bazelversion MODULE.bazel MODULE.bazel.lock
+              cat .bazelversion MODULE.bazel bazel.toml
               printf '\n%s\n%s\n' "${WARM_TARGETS}" "${CACHE_SCHEMA_VERSION}"
             } | sha256sum | awk '{print substr($1, 1, 12)}'
           )"
@@ -181,20 +181,18 @@ jobs:
 
           work="$(mktemp -d)"
           trap 'sudo rm -rf "${work}"' EXIT
-          mkdir -p "${work}/repo-cache/contents"
-          cp MODULE.bazel.lock "${work}/MODULE.bazel.lock"
-          chmod 0777 "${work}" "${work}/repo-cache" "${work}/repo-cache/contents"
-          chmod 0666 "${work}/MODULE.bazel.lock"
+          mkdir -p "${work}/repo-cache/contents" "${work}/ws"
+          tar -cf - --exclude='.git' . | tar -xf - -C "${work}/ws"
+          chmod 0777 "${work}" "${work}/repo-cache" "${work}/repo-cache/contents" "${work}/ws"
 
           # Run bazel --nobuild inside Layer 1 with --lockfile_mode=update on a
-          # writable copy of MODULE.bazel.lock so every BCR registry file hash
-          # is recorded and cached into /repo-cache.
+          # writable workspace copy so Bazel generates MODULE.bazel.lock with
+          # all BCR registry file hashes and populates /repo-cache.
           docker run --rm \
             --platform linux/amd64 \
             -e HOME=/tmp \
             -e USER=root \
-            -v "${PWD}:/ws:ro" \
-            -v "${work}/MODULE.bazel.lock:/ws/MODULE.bazel.lock" \
+            -v "${work}/ws:/ws" \
             -v "${work}/repo-cache:/repo-cache" \
             -w /ws \
             "${BASE_REF}" \
@@ -213,8 +211,8 @@ jobs:
               --repo_contents_cache=/repo-cache/contents \
               -- ${WARM_TARGETS}
 
-          # Save the resolved lockfile inside /repo-cache for offline seed boot.
-          cp "${work}/MODULE.bazel.lock" "${work}/repo-cache/MODULE.bazel.lock"
+          # Save the generated lockfile inside /repo-cache for offline seed boot.
+          sudo cp "${work}/ws/MODULE.bazel.lock" "${work}/repo-cache/MODULE.bazel.lock"
 
           # Verify the populated repo-cache boots 100% offline (--network=none).
           docker run --rm \
@@ -222,8 +220,7 @@ jobs:
             --network=none \
             -e HOME=/tmp \
             -e USER=root \
-            -v "${PWD}:/ws:ro" \
-            -v "${work}/repo-cache/MODULE.bazel.lock:/ws/MODULE.bazel.lock:ro" \
+            -v "${work}/ws:/ws:ro" \
             -v "${work}/repo-cache:/repo-cache" \
             -w /ws \
             "${BASE_REF}" \
