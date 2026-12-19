@@ -289,17 +289,19 @@ jobs:
 
           sudo cp "${work}/ws/MODULE.bazel.lock" "${work}/bazel-out/MODULE.bazel.lock"
           # Every prefetched external repo is already materialized in
-          # /bazel-out/<hash>/external with its @repo.marker file. Pruning the
-          # duplicate archive/contents caches cuts Layer 2 bytes and inode count
-          # by ~3x so atelet's mkfs.erofs stays well inside its 1Gi memory limit
-          # while keeping empty dirs for runtime delta downloads.
-          sudo rm -rf "${work}/bazel-out/repo-cache" "${work}/bazel-out/repo-contents-cache"
-          sudo mkdir -p "${work}/bazel-out/repo-cache" "${work}/bazel-out/repo-contents-cache"
+          # /bazel-out/<hash>/external with its @repo.marker file. Pruning
+          # repo-contents-cache and large (>256k) archive blobs in repo-cache
+          # while retaining tiny BCR MODULE.bazel/source.json metadata files cuts
+          # Layer 2 bytes and inode count by ~3x so atelet's mkfs.erofs stays well
+          # inside its 1Gi memory limit while preserving 100% offline --nofetch boot.
+          sudo rm -rf "${work}/bazel-out/repo-contents-cache"
+          sudo mkdir -p "${work}/bazel-out/repo-contents-cache"
+          sudo find "${work}/bazel-out/repo-cache" -type f -size +256k -delete
           sudo chown -R 0:0 "${work}/bazel-out" "${work}/usr"
           sudo chmod -R a+rX "${work}/bazel-out"
           sudo chmod 0755 "${work}/bazel-out" "${work}/usr" "${work}/usr/bin" "${work}/usr/bin/homelab-gazelle"
           echo "Layer 2 size and file count after cache dedup:"
-          sudo du -sh "${work}/bazel-out" "${work}/bazel-out"/*/external 2>/dev/null || true
+          sudo du -sh "${work}/bazel-out" "${work}/bazel-out/repo-cache" "${work}/bazel-out"/*/external 2>/dev/null || true
           sudo find "${work}/bazel-out" | wc -l
 
           # Verify 100% offline boot (--network=none + --cap-drop=ALL + --nofetch) on a fresh copy,
