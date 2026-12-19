@@ -80,3 +80,5 @@ def test_cleanup(tmp_path, result, wait, success):
     assert calls[-1].startswith("delete cluster.postgresql.cnpg.io/scratch ")
     if wait == "0":
         assert 'FROM public."user"' in calls[-2]
+        assert "pg_last_xact_replay_timestamp()" in calls[-2]
+        assert "interval '30 hours'" in calls[-2]

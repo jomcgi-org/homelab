@@ -1,0 +1,13 @@
+{
+  "graph": "(time() - (max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace=\"factory-db-drill\",cronjob=\"factory-db-restore\"}) or max by (namespace, cronjob) (kube_cronjob_created{namespace=\"factory-db-drill\",cronjob=\"factory-db-restore\"}))) / 3600",
+  "check": "(time() - (max by (namespace, cronjob) (kube_cronjob_status_last_successful_time{namespace=\"factory-db-drill\",cronjob=\"factory-db-restore\"}) or max by (namespace, cronjob) (kube_cronjob_created{namespace=\"factory-db-drill\",cronjob=\"factory-db-restore\"}))) / 3600",
+  "condition": "lt",
+  "limit": 192.0,
+  "steps": "Inspect recent factory-db-restore Jobs in namespace factory-db-drill, check CronJob suspension and verify Garage archive availability.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#factory-db"
+    }
+  ]
+}
