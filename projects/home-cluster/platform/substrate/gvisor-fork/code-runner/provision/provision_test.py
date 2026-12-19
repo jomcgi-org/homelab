@@ -32,7 +32,7 @@ _CLI_IMAGE = (
 _EDITOR = "user:system:serviceaccount:factory:factory-run"
 _TEMPLATE = (_HERE / "template.yaml").read_text()
 _TEMPLATE_JSON = (_HERE / "template.json").read_text()
-_PROVISION_JOB = "code-runner-provision-6"
+_PROVISION_JOB = "code-runner-provision-7"
 
 
 def _load():

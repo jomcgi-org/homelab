@@ -3,26 +3,25 @@
   "prefix": "gvisor-fork-assets",
   "arch": "amd64",
   "source": {
-    "url": "https://github.com/jomcgi-org/gvisor/releases/download/fork-seed-slice1-2ee7926f8/runsc-release.tar.gz",
-    "sha256": "dafabd0c2365e89e7a0c1f8c7360048a76a660f640119beee0f9fe973143ce50",
+    "url": "https://github.com/jomcgi-org/gvisor/releases/download/fork-seed-slice1-0e87d4519/runsc-release.tar.gz",
+    "sha256": "24ebeae09b96f2276e773d8d7578792bfdee8683b50ab512e2b6bc4a5b641206",
     "strip": "release/"
   },
   "assets": {
     "gvisor": {
-      "sha256": "d98a32946bd3cf3962b71232868f0a758c22508e03cacd2de6c14902dd98795c",
+      "sha256": "291648a46185a1b4eb14150f571f70a9acd412f6b01e6e6b25b0f7d792f19218",
       "suffix": ".tar"
     }
   },
   "members": {
-    "containerd-shim-runsc-v1": "1c6dc8870c7eaaf53a04dfdecc8892b55318d45fb94c05223a8239ff3a67b872",
-    "gvisor-bin/checkpointgofer": "890ce28699ee7f193cf818eacaff615623d967ab3e9a014f78d98ae214b2015a",
-    "gvisor-bin/forkd": "1a4abcdbd9fcc0ceb88e1874813012ec6ce9ebcc9d71a36cd0105eda7d6c26ed",
-    "gvisor-bin/gvisor-proc-umounter": "3a570b72d9451193461c7390d819ad1553800518887c082b948af86a7dff5731",
-    "gvisor-bin/gvisor-sentry-prewarmer": "98b96603dc756fbe769eee4ff435dcfa4a35a05d2b60c00ce0f7dc63b94dc233",
-    "gvisor-bin/gvisor_sentry": "a81cd0933c72cabc03996988d8432be7d89977a7305a1004bf65c78c567159a7",
-    "gvisor-bin/runsc-fd-parking": "4bdcc0fd6a9d12dbff16e76a592c15a4f1229ac0dc7adc50b11e30fe4f3caa4e",
-    "gvisor-bin/runsc-metric-server": "04b3b8e302c85e76200fa5290bd878ae6fdf2abc5a084399e080dd36182308af",
-    "gvisor-bin/runsc-netgofer": "c54edb109595a44da2adaa73e1c214c493b538a4299c2cb3cb05ec961248539c",
-    "runsc": "225f5e479d59bb31ad819b6f539846677057560b001013db558f416180588803"
+    "containerd-shim-runsc-v1": "c752686158e9d4a03e6a1abbd8d2a21afff0f6a2785d63e3da105aaee69dbfb6",
+    "gvisor-bin/checkpointgofer": "1bf98fb6d6c19295ee0a582ebd3000c3be7d033b5c91491d91bef993d5403aec",
+    "gvisor-bin/forkd": "f15ab9514bf11a2f32a9b658b61044b3cf7de2f2df9763f87de25ee3c21a8d03",
+    "gvisor-bin/gvisor-proc-umounter": "f8bcc91a9ea695c817cab5e401f93d02b791717385c95ac5d4d9b4d2ff42f7ab",
+    "gvisor-bin/gvisor-sentry-prewarmer": "fd80f1972b1d4284cf489ae54c8250a820ac5a9edb81d73affbf2faea755aebf",
+    "gvisor-bin/gvisor_sentry": "16e8d10bba9bb4cc164277ebfb0555e9bce1d478f3a1e36bfd4e1de8539e727c",
+    "gvisor-bin/runsc-fd-parking": "c367c27ce0da4ce8529c9ba0b091eda0e159e966062137e963d451c37d25880a",
+    "gvisor-bin/runsc-metric-server": "50cf85bc3340a6c50b9119d48eac11c50f3702dd70522213301143da515afa57",
+    "runsc": "2612b515d18fa22a237bf6f4e021799161163a4b28ec7bb6589c0f221e64ccc0"
   }
 }
