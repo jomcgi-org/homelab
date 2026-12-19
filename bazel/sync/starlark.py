@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-IMAGE_MACRO_NAMES = frozenset({"go_image", "py3_image", "apko_image"})
+IMAGE_MACRO_NAMES = frozenset({"go_image", "py3_image", "apko_image", "wolfi_image"})
 RAW_PUSH_RULE_NAMES = frozenset({"oci_push"})
 HELM_CHART_RULE_NAME = "helm_chart"
 
@@ -113,8 +113,9 @@ def parse_build_file(
 def discover_push_targets(
     workspace: Path,
     build_files: Iterable[str],
+    extra_sources: Mapping[str, str] | None = None,
 ) -> DiscoveredTargets:
-    """Scan all supplied workspace-relative BUILD files for push targets."""
+    """Scan supplied workspace BUILD files and in-memory generated BUILD sources."""
     images_by_push: dict[str, ImageTarget] = {}
     charts: set[str] = set()
 
@@ -124,6 +125,15 @@ def discover_push_targets(
         for image in file_images:
             images_by_push[image.push_label] = image
         charts.update(file_charts)
+
+    if extra_sources:
+        for rel_path in sorted(extra_sources):
+            file_images, file_charts = parse_build_file(
+                rel_path, extra_sources[rel_path]
+            )
+            for image in file_images:
+                images_by_push[image.push_label] = image
+            charts.update(file_charts)
 
     sorted_images = tuple(images_by_push[label] for label in sorted(images_by_push))
     sorted_charts = tuple(sorted(charts))

@@ -1,7 +1,7 @@
 # gazelle:ignore
 load("@aspect_bazel_lib//lib:tar.bzl", "tar")
 load("@aspect_bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
-load("//bazel/tools/oci:apko_image.bzl", "apko_image")
+load("//bazel/tools/oci:wolfi_image.bzl", "wolfi_image")
 load("//projects/factory/discord/libs:libs.bzl", "LIBS")
 
 platform_transition_filegroup(
@@ -88,12 +88,10 @@ tar(
     ],
 )
 
-apko_image(
+wolfi_image(
     name = "image",
-    # amd64 only: see the `arm64` arg in apko_image.bzl.
-    arm64 = False,
-    config = "apko.yaml",
-    contents = "@factory_connector_lock//:contents",
+    base = "//bazel/images/bases:busybox",
+    entrypoint = ["/usr/local/bin/connector"],
     repository = "ghcr.io/jomcgi/homelab/projects/factory/connector",
     tars = [
         ":connector_tar_amd64",

@@ -1,0 +1,7 @@
+base = "busybox"
+repository = "ghcr.io/jomcgi/homelab/projects/home-cluster/platform/t3-ate"
+entrypoint = ["/usr/local/bin/t3-ate-bridge"]
+
+[[binaries]]
+target = "//projects/home-cluster/platform/t3-ate/cmd/t3-ate-bridge"
+dest = "/usr/local/bin/t3-ate-bridge"

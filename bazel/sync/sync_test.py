@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,13 @@ from bazel.sync.engine import (
     has_generated_header,
     main,
     sync_workspace,
+)
+from bazel.sync.image_toml import (
+    ImageTomlError,
+    default_lock_repo,
+    load_image_manifest,
+    parse_image_manifest,
+    render_image_build,
 )
 from bazel.sync.images_gen import (
     DIGESTS_BUILD_PATH,
@@ -100,6 +108,75 @@ b_lock = '//projects/b:apko.lock.json'
             raw = repo_toml.read_text(encoding="utf-8")
             self.assertEqual(_parse_toml_fallback(raw), parse_toml(raw))
 
+    def test_toml_fallback_array_of_tables_and_nested_sections_parity(self) -> None:
+        sample = """
+# Top-level keys before tables
+name = "image"
+base = "busybox"
+build_test = true
+flags = [true, false, 42]
+entrypoint = ["/usr/local/bin/app"]
+cmd = [
+    "--listen=:8080",
+    "--verbose",  # inline comment
+]
+digest_visibility = ["//projects/demo:__pkg__"]
+
+[env]
+PATH = "/usr/local/bin:/usr/bin:/bin"
+"FOO.BAR" = "baz=1"
+LITERAL = 'raw\\path'
+
+[system]
+packages = [
+    "git",
+    "ca-certificates",
+]
+
+[system.nested]
+enabled = false
+retries = 3
+
+[[binaries]]
+target = "//projects/demo/cmd/server"
+dest = "/usr/local/bin/server"
+mode = "0755"
+
+[[binaries]]
+target = "//projects/demo/cmd/worker"
+dest = "/usr/local/bin/worker"
+
+[binaries.meta]
+arch = "amd64"
+
+[[files]]
+target = "//projects/demo:hook"
+dest = "/usr/local/libexec/demo/hook"
+mode = "0555"
+
+[[nested.items]]
+key = "a"
+inline = { x = 1, y = "two" }
+
+[[nested.items]]
+key = "b"
+"""
+        self.assertEqual(_parse_toml_fallback(sample), parse_toml(sample))
+
+    def test_toml_fallback_rejects_malformed_tables(self) -> None:
+        bad_cases = [
+            "[]\n",
+            "[[]]\n",
+            "a = 1\n[a]\nb = 2\n",
+            "a = 1\n[[a]]\nb = 2\n",
+            'x = ["unterminated"\n',
+            "dup = 1\ndup = 2\n",
+        ]
+        for raw in bad_cases:
+            with self.subTest(raw=raw):
+                with self.assertRaises(ConfigError):
+                    _parse_toml_fallback(raw)
+
     def test_rejects_missing_config(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ConfigError):
@@ -151,6 +228,11 @@ apko_image(
     name = "base",
 )
 
+wolfi_image(
+    name = "wolfi_app",
+    base = "//bazel/images/bases:static",
+)
+
 oci_push(
     name = "custom.push",
     image = ":custom",
@@ -190,6 +272,10 @@ helm_chart(
                 ImageTarget(
                     push_label="//projects/demo:base.push",
                     info_label="//projects/demo:base.info",
+                ),
+                ImageTarget(
+                    push_label="//projects/demo:wolfi_app.push",
+                    info_label="//projects/demo:wolfi_app.info",
                 ),
                 ImageTarget(
                     push_label="//projects/demo:custom.push",
@@ -515,6 +601,586 @@ allow_manual_build_files = [
                 text=True,
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_image_toml_tier1_and_tier2_end_to_end_sync(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_workspace(root)
+
+            # Tier 1 image manifest
+            _write(
+                root,
+                "projects/factory/alert-relay/image/image.toml",
+                """
+base = "static"
+repository = "ghcr.io/jomcgi/homelab/projects/factory/alert-relay"
+entrypoint = ["/usr/local/bin/alert-relay"]
+build_test = true
+digest_visibility = ["//projects/factory/chart:__pkg__"]
+
+[[binaries]]
+target = "//projects/factory/alert-relay"
+dest = "/usr/local/bin/alert-relay"
+""",
+            )
+
+            # Tier 2 image manifest (with custom apko.yaml & apko.lock.json)
+            _write(
+                root,
+                "projects/factory/v2/worker/image/image.toml",
+                """
+name = "worker_image"
+base = "busybox"
+repository = "ghcr.io/jomcgi/homelab/projects/factory/v2/worker"
+user = "65532"
+workdir = "/workspace"
+
+[env]
+PATH = "/usr/local/bin:/usr/bin:/bin"
+
+[system]
+packages = ["git"]
+
+[[binaries]]
+target = "//projects/factory/v2/worker"
+dest = "/usr/local/bin/worker"
+
+[[files]]
+target = "//projects/factory/v2/worker:hook"
+dest = "/usr/local/libexec/worker/hook"
+mode = "0555"
+""",
+            )
+            _write(root, "projects/factory/v2/worker/image/apko.yaml", "contents: {}\n")
+            _write(root, "projects/factory/v2/worker/image/apko.lock.json", "{}\n")
+
+            check_before = sync_workspace(root, check=True)
+            self.assertFalse(check_before.ok)
+            self.assertEqual(
+                check_before.created,
+                (
+                    "bazel/generated.MODULE.bazel",
+                    IMAGES_BUILD_PATH,
+                    DIGESTS_BUILD_PATH,
+                    "projects/factory/alert-relay/image/BUILD",
+                    "projects/factory/v2/worker/image/BUILD",
+                ),
+            )
+
+            synced = sync_workspace(root, check=False)
+            self.assertTrue(synced.ok)
+            self.assertEqual(len(synced.created), 5)
+
+            # Verify generated BUILD files exist and pass --check
+            tier1_build = (root / "projects/factory/alert-relay/image/BUILD").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn('base = "//bazel/images/bases:static"', tier1_build)
+            self.assertIn("enable_build_test = True,", tier1_build)
+
+            tier2_build = (root / "projects/factory/v2/worker/image/BUILD").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn('config = "apko.yaml",', tier2_build)
+            self.assertIn(
+                'contents = "@wolfi_projects_factory_v2_worker_image_lock//:contents",',
+                tier2_build,
+            )
+
+            # Verify bazel/generated.MODULE.bazel merges bazel.toml and Tier 2 locks
+            mod_text = (root / "bazel/generated.MODULE.bazel").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn('name = "app_lock",', mod_text)
+            self.assertIn(
+                'name = "wolfi_projects_factory_v2_worker_image_lock",', mod_text
+            )
+            self.assertIn(
+                'lock = "//projects/factory/v2/worker/image:apko.lock.json",',
+                mod_text,
+            )
+
+            # Verify bazel/images/BUILD and bazel/images/digests/BUILD include both image.toml targets
+            images_text = (root / IMAGES_BUILD_PATH).read_text(encoding="utf-8")
+            self.assertIn(
+                '"//projects/factory/alert-relay/image:image.push",',
+                images_text,
+            )
+            self.assertIn(
+                '"//projects/factory/v2/worker/image:worker_image.push",',
+                images_text,
+            )
+            digests_text = (root / DIGESTS_BUILD_PATH).read_text(encoding="utf-8")
+            self.assertIn(
+                '"//projects/factory/alert-relay/image:image.info": '
+                '"//projects/factory/alert-relay/image:image.push",',
+                digests_text,
+            )
+            self.assertIn(
+                '"//projects/factory/v2/worker/image:worker_image.info": '
+                '"//projects/factory/v2/worker/image:worker_image.push",',
+                digests_text,
+            )
+
+            check_after = sync_workspace(root, check=True)
+            self.assertTrue(check_after.ok)
+            self.assertEqual(len(check_after.unchanged), 5)
+
+            # Removing an image.toml cleans up its generated BUILD, push target, and lock
+            (root / "projects/factory/v2/worker/image/image.toml").unlink()
+            cleanup = sync_workspace(root, check=False)
+            self.assertTrue(cleanup.ok)
+            self.assertEqual(
+                cleanup.deleted, ("projects/factory/v2/worker/image/BUILD",)
+            )
+            self.assertFalse((root / "projects/factory/v2/worker/image/BUILD").exists())
+            self.assertNotIn(
+                "wolfi_projects_factory_v2_worker_image_lock",
+                (root / "bazel/generated.MODULE.bazel").read_text(encoding="utf-8"),
+            )
+            self.assertNotIn(
+                "worker_image.push",
+                (root / IMAGES_BUILD_PATH).read_text(encoding="utf-8"),
+            )
+
+    def test_image_toml_rejects_overlap_with_allow_manual_build_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_workspace(root)
+            _write(
+                root,
+                "projects/app/image.toml",
+                'base = "static"\n',
+            )
+            res = sync_workspace(root, check=True)
+            self.assertFalse(res.ok)
+            self.assertEqual(res.overlapping_allowlist_entries, ("projects/app/BUILD",))
+
+    def test_image_toml_rejects_conflicting_lock_repo(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_workspace(root)
+            _write(
+                root,
+                "projects/other/image.toml",
+                """
+base = "busybox"
+
+[system]
+packages = ["git"]
+lock_repo = "app_lock"
+""",
+            )
+            _write(root, "projects/other/apko.yaml", "contents: {}\n")
+            _write(root, "projects/other/apko.lock.json", "{}\n")
+            with self.assertRaises(ImageTomlError):
+                sync_workspace(root, check=True)
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                rc = main(["--workspace", str(root), "--check"])
+            self.assertEqual(rc, 1)
+            self.assertIn("conflicts", stderr.getvalue())
+
+
+def _find_buildifier() -> str | None:
+    candidate = Path.home() / ".cache/homelab-tools-v2/usr/bin/buildifier"
+    if candidate.is_file():
+        return str(candidate)
+    return shutil.which("buildifier")
+
+
+class ImageTomlTest(unittest.TestCase):
+    def test_default_lock_repo_derivation(self) -> None:
+        self.assertEqual(
+            default_lock_repo("projects/factory/v2/worker/image"),
+            "wolfi_projects_factory_v2_worker_image_lock",
+        )
+        self.assertEqual(
+            default_lock_repo("projects/factory/alert-relay/image"),
+            "wolfi_projects_factory_alert_relay_image_lock",
+        )
+        self.assertEqual(default_lock_repo(""), "wolfi_root_lock")
+
+    def test_tier1_minimal_no_binaries_or_files(self) -> None:
+        manifest = parse_image_manifest(
+            'base = "static"\n',
+            "projects/demo/image/image.toml",
+        )
+        self.assertFalse(manifest.is_tier2)
+        self.assertIsNone(manifest.lock_repo)
+        self.assertIsNone(manifest.apko_lock_label)
+        self.assertEqual(manifest.build_relpath, "projects/demo/image/BUILD")
+        self.assertEqual(
+            render_image_build(manifest),
+            """# Generated by bazel-sync. DO NOT EDIT.
+# gazelle:ignore
+
+load("//bazel/tools/oci:wolfi_image.bzl", "wolfi_image")
+
+wolfi_image(
+    name = "image",
+    base = "//bazel/images/bases:static",
+)
+""",
+        )
+
+    def test_tier1_full_options_binaries_and_files(self) -> None:
+        raw = """
+name = "relay"
+base = "busybox"
+repository = "ghcr.io/jomcgi/homelab/projects/factory/alert-relay"
+entrypoint = ["/usr/local/bin/alert-relay"]
+cmd = ["--port=8080", "--log-format=json"]
+workdir = "/var/run/relay"
+user = "65532"
+build_test = true
+digest_visibility = ["//projects/factory/chart:__pkg__"]
+
+[env]
+Z_VAR = "last"
+PATH = "/usr/local/bin:/usr/bin:/bin"
+
+[[binaries]]
+target = "//projects/factory/alert-relay:alert-relay"
+dest = "/usr/local/bin/alert-relay"
+
+[[files]]
+target = "//projects/factory/push-guard:pre-receive"
+dest = "/usr/local/libexec/factory-push-guard/pre-receive"
+mode = "0555"
+
+[[files]]
+target = "seed.sh"
+dest = "/usr/local/libexec/factory-push-guard/seed.sh"
+"""
+        manifest = parse_image_manifest(
+            raw, "projects/factory/alert-relay/image/image.toml"
+        )
+        rendered = render_image_build(manifest)
+        self.assertEqual(
+            rendered,
+            """# Generated by bazel-sync. DO NOT EDIT.
+# gazelle:ignore
+
+load("@aspect_bazel_lib//lib:tar.bzl", "tar")
+load("@aspect_bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
+load("//bazel/tools/oci:wolfi_image.bzl", "wolfi_image")
+
+platform_transition_filegroup(
+    name = "alert_relay_amd64_bin",
+    srcs = ["//projects/factory/alert-relay"],
+    target_platform = "@rules_go//go/toolchain:linux_amd64",
+)
+
+tar(
+    name = "relay_layer_amd64",
+    srcs = [
+        "seed.sh",
+        ":alert_relay_amd64_bin",
+        "//projects/factory/push-guard:pre-receive",
+    ],
+    mtree = [
+        "./usr/local/bin/alert-relay type=file content=$(execpath :alert_relay_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000",
+        "./usr/local/libexec/factory-push-guard/pre-receive type=file content=$(execpath //projects/factory/push-guard:pre-receive) mode=0555 uid=0 gid=0 time=1672560000",
+        "./usr/local/libexec/factory-push-guard/seed.sh type=file content=$(execpath seed.sh) mode=0644 uid=0 gid=0 time=1672560000",
+    ],
+)
+
+wolfi_image(
+    name = "relay",
+    base = "//bazel/images/bases:busybox",
+    cmd = [
+        "--port=8080",
+        "--log-format=json",
+    ],
+    digest_visibility = ["//projects/factory/chart:__pkg__"],
+    enable_build_test = True,
+    entrypoint = ["/usr/local/bin/alert-relay"],
+    env = {
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "Z_VAR": "last",
+    },
+    repository = "ghcr.io/jomcgi/homelab/projects/factory/alert-relay",
+    tars = [":relay_layer_amd64"],
+    user = "65532",
+    workdir = "/var/run/relay",
+)
+""",
+        )
+
+    def test_files_only_omits_transition_load_and_deduplicates_srcs(self) -> None:
+        raw = """
+base = "python3.13"
+
+[[files]]
+target = "//projects/demo:config.yaml"
+dest = "/etc/demo/config.yaml"
+
+[[files]]
+target = "//projects/demo:config.yaml"
+dest = "/etc/demo/config.bak.yaml"
+mode = "0444"
+"""
+        manifest = parse_image_manifest(raw, "projects/demo/image.toml")
+        rendered = render_image_build(manifest)
+        self.assertIn('load("@aspect_bazel_lib//lib:tar.bzl", "tar")', rendered)
+        self.assertNotIn("platform_transition_filegroup", rendered)
+        self.assertIn('srcs = ["//projects/demo:config.yaml"],', rendered)
+        self.assertIn('base = "//bazel/images/bases:python3.13",', rendered)
+
+    def test_duplicate_binary_basenames_deduplicated_deterministically(self) -> None:
+        raw = """
+base = "static"
+
+[[binaries]]
+target = "//projects/a:tool"
+dest = "/usr/local/bin/my-tool"
+
+[[binaries]]
+target = "//projects/b:tool"
+dest = "/usr/local/libexec/my-tool"
+mode = "0555"
+"""
+        manifest = parse_image_manifest(raw, "projects/demo/image.toml")
+        rendered = render_image_build(manifest)
+        self.assertIn('name = "my_tool_amd64_bin",', rendered)
+        self.assertIn('name = "my_tool_2_amd64_bin",', rendered)
+        self.assertIn(
+            "content=$(execpath :my_tool_amd64_bin) mode=0755",
+            rendered,
+        )
+        self.assertIn(
+            "content=$(execpath :my_tool_2_amd64_bin) mode=0555",
+            rendered,
+        )
+
+    def test_tier2_default_and_custom_lock_repo_and_disk_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rel = "projects/factory/v2/worker/image/image.toml"
+            _write(
+                root,
+                rel,
+                """
+base = "busybox"
+
+[system]
+packages = ["git"]
+
+[[binaries]]
+target = "//projects/factory/v2/worker"
+dest = "/usr/local/bin/worker"
+""",
+            )
+            # Missing both apko.yaml and apko.lock.json
+            with self.assertRaises(ImageTomlError) as ctx:
+                load_image_manifest(root, rel)
+            self.assertIn("apko.yaml", str(ctx.exception))
+            self.assertIn("apko.lock.json", str(ctx.exception))
+
+            # Add apko.yaml only -> still fails on apko.lock.json
+            _write(root, "projects/factory/v2/worker/image/apko.yaml", "contents: {}\n")
+            with self.assertRaises(ImageTomlError) as ctx:
+                load_image_manifest(root, rel)
+            self.assertIn("apko.lock.json", str(ctx.exception))
+
+            # Add apko.lock.json -> succeeds with default lock repo
+            _write(root, "projects/factory/v2/worker/image/apko.lock.json", "{}\n")
+            manifest = load_image_manifest(root, rel)
+            self.assertTrue(manifest.is_tier2)
+            self.assertEqual(
+                manifest.lock_repo,
+                "wolfi_projects_factory_v2_worker_image_lock",
+            )
+            self.assertEqual(
+                manifest.apko_lock_label,
+                "//projects/factory/v2/worker/image:apko.lock.json",
+            )
+            rendered = render_image_build(manifest)
+            self.assertIn('config = "apko.yaml",', rendered)
+            self.assertIn(
+                'contents = "@wolfi_projects_factory_v2_worker_image_lock//:contents",',
+                rendered,
+            )
+            self.assertNotIn("base =", rendered)
+
+            # Custom lock_repo override
+            _write(
+                root,
+                rel,
+                """
+base = "busybox"
+
+[system]
+packages = ["git"]
+lock_repo = "custom_worker_lock"
+""",
+            )
+            custom = load_image_manifest(root, rel)
+            self.assertEqual(custom.lock_repo, "custom_worker_lock")
+            self.assertIn(
+                'contents = "@custom_worker_lock//:contents",',
+                render_image_build(custom),
+            )
+
+            # Empty packages stays Tier 1 even without apko files
+            _write(
+                root,
+                "projects/tier1/image.toml",
+                'base = "static"\n\n[system]\npackages = []\n',
+            )
+            tier1 = load_image_manifest(root, "projects/tier1/image.toml")
+            self.assertFalse(tier1.is_tier2)
+            self.assertIsNone(tier1.lock_repo)
+
+    def test_rejects_invalid_image_toml_schemas(self) -> None:
+        cases = [
+            ("missing base", 'name = "image"\n'),
+            ("invalid base", 'base = "ubuntu"\n'),
+            ("unknown top key", 'base = "static"\nunknown = true\n'),
+            ("invalid target name", 'name = "bad/name"\nbase = "static"\n'),
+            ("non-bool build_test", 'base = "static"\nbuild_test = "yes"\n'),
+            ("non-str env value", 'base = "static"\n[env]\nPORT = 8080\n'),
+            (
+                "unknown system key",
+                'base = "static"\n[system]\npackages = ["git"]\nextra = 1\n',
+            ),
+            (
+                "lock_repo without packages",
+                'base = "static"\n[system]\nlock_repo = "unused_lock"\n',
+            ),
+            (
+                "invalid lock_repo name",
+                'base = "static"\n[system]\npackages = ["git"]\nlock_repo = "1bad"\n',
+            ),
+            (
+                "relative dest",
+                'base = "static"\n[[binaries]]\ntarget = "//a:b"\ndest = "usr/bin/b"\n',
+            ),
+            (
+                "dest with parent traversal",
+                'base = "static"\n[[binaries]]\ntarget = "//a:b"\ndest = "/usr/../bin/b"\n',
+            ),
+            (
+                "invalid mode",
+                'base = "static"\n[[binaries]]\ntarget = "//a:b"\ndest = "/bin/b"\nmode = "999"\n',
+            ),
+            (
+                "duplicate dest across binaries and files",
+                (
+                    'base = "static"\n'
+                    '[[binaries]]\ntarget = "//a:b"\ndest = "/bin/x"\n'
+                    '[[files]]\ntarget = "//a:c"\ndest = "/bin/x"\n'
+                ),
+            ),
+            (
+                "missing binary target",
+                'base = "static"\n[[binaries]]\ndest = "/bin/b"\n',
+            ),
+            (
+                "unknown binary key",
+                'base = "static"\n[[binaries]]\ntarget = "//a:b"\ndest = "/bin/b"\nfoo = "bar"\n',
+            ),
+        ]
+        for label, raw in cases:
+            with self.subTest(case=label):
+                with self.assertRaises(ImageTomlError):
+                    parse_image_manifest(raw, "projects/demo/image.toml")
+
+    def test_generated_builds_pass_buildifier_check(self) -> None:
+        buildifier = _find_buildifier()
+        if buildifier is None:
+            self.skipTest("buildifier binary not found")
+
+        samples = {
+            "tier1_minimal": 'base = "static"\n',
+            "tier1_single_binary": """
+base = "static"
+repository = "ghcr.io/jomcgi/homelab/projects/demo"
+entrypoint = ["/usr/local/bin/demo"]
+build_test = true
+
+[[binaries]]
+target = "//projects/demo:demo"
+dest = "/usr/local/bin/demo"
+""",
+            "tier1_files_only": """
+base = "python3.13"
+cmd = ["python3", "/app/main.py"]
+workdir = "/app"
+user = "65532"
+
+[env]
+PYTHONDONTWRITEBYTECODE = "1"
+
+[[files]]
+target = "//projects/demo:main.py"
+dest = "/app/main.py"
+""",
+            "tier2_multi_binary_and_files": """
+name = "worker"
+base = "busybox"
+repository = "ghcr.io/jomcgi/homelab/projects/factory/v2/worker"
+entrypoint = ["/usr/local/bin/worker", "--run"]
+cmd = ["--workers=4"]
+digest_visibility = [
+    "//projects/factory/chart:__pkg__",
+    "//projects/factory/deploy:__pkg__",
+]
+build_test = true
+user = "65532"
+workdir = "/workspace"
+
+[env]
+HOME = "/tmp"
+PATH = "/usr/local/bin:/usr/bin:/bin"
+
+[system]
+packages = ["git", "openssh-client"]
+
+[[binaries]]
+target = "//projects/factory/v2/worker:worker"
+dest = "/usr/local/bin/worker"
+
+[[binaries]]
+target = "//projects/factory/v2/helper"
+dest = "/usr/local/libexec/worker/worker"
+mode = "0555"
+
+[[files]]
+target = "seed.sh"
+dest = "/usr/local/libexec/worker/seed.sh"
+mode = "0555"
+
+[[files]]
+target = "@ext//pkg:tool"
+dest = "/usr/local/bin/ext-tool"
+mode = "0755"
+""",
+        }
+
+        for case_name, raw in samples.items():
+            with self.subTest(case=case_name):
+                manifest = parse_image_manifest(
+                    raw, f"projects/{case_name}/image/image.toml"
+                )
+                rendered = render_image_build(manifest)
+                proc = subprocess.run(
+                    [buildifier, "--mode=check", "-type=build"],
+                    input=rendered,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(
+                    proc.returncode,
+                    0,
+                    f"buildifier --mode=check failed for {case_name}:\n"
+                    f"stdout={proc.stdout}\nstderr={proc.stderr}\n"
+                    f"rendered:\n{rendered}",
+                )
 
 
 if __name__ == "__main__":

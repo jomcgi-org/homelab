@@ -1,0 +1,8 @@
+base = "busybox"
+repository = "ghcr.io/jomcgi/homelab/projects/factory/alert-relay"
+entrypoint = ["/usr/local/bin/alert-relay"]
+build_test = true
+
+[[binaries]]
+target = "//projects/factory/alert-relay"
+dest = "/usr/local/bin/alert-relay"

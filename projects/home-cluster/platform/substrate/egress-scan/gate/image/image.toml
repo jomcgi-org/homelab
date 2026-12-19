@@ -1,0 +1,9 @@
+base = "busybox"
+repository = "ghcr.io/jomcgi/homelab/projects/platform-factory/substrate/egress-scan/gate"
+entrypoint = ["/usr/local/bin/engine-gate"]
+build_test = true
+digest_visibility = ["//projects/home-cluster/platform/substrate/resources:__pkg__"]
+
+[[binaries]]
+target = "//projects/home-cluster/platform/substrate/egress-scan/gate"
+dest = "/usr/local/bin/engine-gate"

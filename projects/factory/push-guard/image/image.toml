@@ -1,0 +1,25 @@
+base = "busybox"
+repository = "ghcr.io/jomcgi/homelab/projects/factory/push-guard"
+entrypoint = ["/usr/local/bin/factory-push-guard"]
+
+[env]
+PATH = "/usr/local/bin:/usr/bin:/bin"
+
+[system]
+packages = ["git", "python-3.12"]
+lock_repo = "factory_push_guard_lock"
+
+[[binaries]]
+target = "//projects/factory/push-guard/receiver"
+dest = "/usr/local/bin/factory-push-guard"
+mode = "0555"
+
+[[files]]
+target = "//projects/factory/push-guard:pre-receive"
+dest = "/usr/local/libexec/factory-push-guard/pre-receive"
+mode = "0555"
+
+[[files]]
+target = "seed-repository.sh"
+dest = "/usr/local/libexec/factory-push-guard/seed-repository"
+mode = "0555"

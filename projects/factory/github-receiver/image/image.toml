@@ -1,0 +1,8 @@
+base = "busybox"
+repository = "ghcr.io/jomcgi/homelab/projects/factory/github-receiver"
+entrypoint = ["/usr/local/bin/github-receiver"]
+build_test = true
+
+[[binaries]]
+target = "//projects/factory/connector/cmd/github-receiver"
+dest = "/usr/local/bin/github-receiver"

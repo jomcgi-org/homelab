@@ -10,7 +10,7 @@ The [image index](../../../bazel/images/BUILD) includes
 `//projects/factory/alert-relay/image:image.push` in `push_all`.
 Building that target packages the Linux amd64 Go binary at
 `/usr/local/bin/alert-relay` in the apko image. See the
-[image target](image/BUILD) and [entrypoint](image/apko.yaml).
+[image manifest](image/image.toml).
 
 To check this criterion for the relay alone, run
 `bazel test //projects/factory/alert-relay/image:image_build_test --config=ci`.

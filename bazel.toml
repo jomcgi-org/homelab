@@ -6,6 +6,7 @@ allow_manual_build_files = [
     "bazel/helm/content_rules/BUILD",
     "bazel/helm/gazelle/BUILD",
     "bazel/helm/testdata/bad-secretkeyref/BUILD",
+    "bazel/images/bases/BUILD",
     "bazel/images/push/BUILD",
     "bazel/requirements/BUILD",
     "bazel/sync/BUILD",
@@ -60,7 +61,6 @@ allow_manual_build_files = [
     "projects/factory/BUILD",
     "projects/factory/acceptance/BUILD",
     "projects/factory/alert-relay/BUILD",
-    "projects/factory/alert-relay/image/BUILD",
     "projects/factory/arbiter-notices/BUILD",
     "projects/factory/broker/actorjwt/BUILD",
     "projects/factory/broker/auth/BUILD",
@@ -68,7 +68,6 @@ allow_manual_build_files = [
     "projects/factory/broker/config/BUILD",
     "projects/factory/broker/github/BUILD",
     "projects/factory/broker/grant/BUILD",
-    "projects/factory/broker/image/BUILD",
     "projects/factory/broker/internal/fakes/BUILD",
     "projects/factory/broker/metrics/BUILD",
     "projects/factory/broker/relay/BUILD",
@@ -134,7 +133,6 @@ allow_manual_build_files = [
     "projects/factory/discord/notesview/BUILD",
     "projects/factory/discord/render/BUILD",
     "projects/factory/discord/requests/BUILD",
-    "projects/factory/github-receiver/image/BUILD",
     "projects/factory/harness/claude/BUILD",
     "projects/factory/harness/codex/BUILD",
     "projects/factory/harness/hermes/BUILD",
@@ -152,7 +150,6 @@ allow_manual_build_files = [
     "projects/factory/observe/cmd/factory-observe/BUILD",
     "projects/factory/preflight/BUILD",
     "projects/factory/push-guard/BUILD",
-    "projects/factory/push-guard/image/BUILD",
     "projects/factory/push-guard/receiver/BUILD",
     "projects/factory/reviewer/BUILD",
     "projects/factory/reviewer/cmd/check-invariants/BUILD",
@@ -160,7 +157,6 @@ allow_manual_build_files = [
     "projects/factory/reviewer/config/BUILD",
     "projects/factory/reviewer/eval/BUILD",
     "projects/factory/reviewer/harness/BUILD",
-    "projects/factory/reviewer/image/BUILD",
     "projects/factory/reviewer/metrics/BUILD",
     "projects/factory/reviewer/review/BUILD",
     "projects/factory/reviewer/reviewsim/BUILD",
@@ -169,7 +165,6 @@ allow_manual_build_files = [
     "projects/factory/run/BUILD",
     "projects/factory/run/ateapi/BUILD",
     "projects/factory/run/cmd/factory-run/BUILD",
-    "projects/factory/run/image/BUILD",
     "projects/factory/t3_usage/BUILD",
     "projects/factory/taskpin/BUILD",
     "projects/factory/temporal-db/BUILD",
@@ -180,7 +175,6 @@ allow_manual_build_files = [
     "projects/factory/tests/itsaplan/migrationlist/BUILD",
     "projects/factory/toolchain/BUILD",
     "projects/factory/v2/artifacts/cmd/artifacts/BUILD",
-    "projects/factory/v2/artifacts/image/BUILD",
     "projects/factory/v2/artifacts/migrations/BUILD",
     "projects/factory/v2/artifacts/otlp/BUILD",
     "projects/factory/v2/artifacts/pgtest/BUILD",
@@ -193,14 +187,12 @@ allow_manual_build_files = [
     "projects/factory/v2/temporal-server/BUILD",
     "projects/factory/v2/temporal-server/auth/BUILD",
     "projects/factory/v2/temporal-server/bootstrap/BUILD",
-    "projects/factory/v2/temporal-server/image/BUILD",
     "projects/factory/v2/turn-agent/BUILD",
     "projects/factory/v2/worker/BUILD",
     "projects/factory/v2/worker/activities/BUILD",
     "projects/factory/v2/worker/author/BUILD",
     "projects/factory/v2/worker/census/BUILD",
     "projects/factory/v2/worker/conflict/BUILD",
-    "projects/factory/v2/worker/image/BUILD",
     "projects/factory/v2/worker/intsec/BUILD",
     "projects/factory/v2/worker/payloadguard/BUILD",
     "projects/factory/v2/worker/review/BUILD",
@@ -302,14 +294,12 @@ allow_manual_build_files = [
     "projects/home-cluster/platform/substrate/egress-scan/gate/BUILD",
     "projects/home-cluster/platform/substrate/egress-scan/gate/ateapi/BUILD",
     "projects/home-cluster/platform/substrate/egress-scan/gate/guard/BUILD",
-    "projects/home-cluster/platform/substrate/egress-scan/gate/image/BUILD",
     "projects/home-cluster/platform/substrate/egress-scan/gate/manifests/BUILD",
     "projects/home-cluster/platform/substrate/egress-scan/gate/provision/BUILD",
     "projects/home-cluster/platform/substrate/egress-scan/gate/specs/BUILD",
     "projects/home-cluster/platform/substrate/gvisor-fork/BUILD",
     "projects/home-cluster/platform/substrate/gvisor-fork/code-runner/BUILD",
     "projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate/BUILD",
-    "projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate/image/BUILD",
     "projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision/BUILD",
     "projects/home-cluster/platform/substrate/gvisor-fork/engine-pro/BUILD",
     "projects/home-cluster/platform/substrate/gvisor-fork/engine/BUILD",
@@ -325,7 +315,6 @@ allow_manual_build_files = [
     "projects/home-cluster/platform/t3-ate/cmd/t3-ate-bridge/BUILD",
     "projects/home-cluster/platform/t3-ate/cmd/t3-ate-sync/BUILD",
     "projects/home-cluster/platform/t3-ate/deploy/BUILD",
-    "projects/home-cluster/platform/t3-ate/image/BUILD",
     "projects/home-cluster/platform/t3-ate/protocol/BUILD",
     "projects/home-cluster/platform/t3-ate/specs/BUILD",
     "projects/home-cluster/platform/t3-ate/syncer/BUILD",
@@ -347,7 +336,6 @@ allow_manual_build_files = [
     "projects/personal-mcp/chart/BUILD",
     "projects/personal-mcp/cmd/personal-mcp/BUILD",
     "projects/personal-mcp/deploy/BUILD",
-    "projects/personal-mcp/image/BUILD",
     "projects/scotland-connector/chart/BUILD",
     "projects/scotland-connector/cmd/connector/BUILD",
     "projects/scotland-connector/cmd/hikes-writer/BUILD",
@@ -356,7 +344,6 @@ allow_manual_build_files = [
     "projects/scotland-connector/cmd/warnings-producer/BUILD",
     "projects/scotland-connector/deploy/BUILD",
     "projects/scotland-connector/factory/BUILD",
-    "projects/scotland-connector/image/BUILD",
     "projects/scotland-connector/internal/astro/BUILD",
     "projects/scotland-connector/internal/aurora/BUILD",
     "projects/scotland-connector/internal/camping/BUILD",
@@ -399,21 +386,11 @@ allow_manual_build_files = [
 [apko_locks]
 code_runner_lock = "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner:apko.lock.json"
 discord_render_lock = "//projects/factory/discord/render:apko.lock.json"
-egress_scan_engine_gate_lock = "//projects/home-cluster/platform/substrate/egress-scan/gate/image:apko.lock.json"
-factory_alert_relay_lock = "//projects/factory/alert-relay/image:apko.lock.json"
-factory_broker_lock = "//projects/factory/broker/image:apko.lock.json"
 factory_codex_mode_lock = "//projects/factory/codex-code-mode:apko.lock.json"
-factory_connector_lock = "//projects/factory/connector/image:apko.lock.json"
-factory_github_receiver_lock = "//projects/factory/github-receiver/image:apko.lock.json"
 factory_landing_lock = "//projects/factory-landing:apko.lock.json"
-factory_push_guard_lock = "//projects/factory/push-guard/image:apko.lock.json"
-factory_reviewer_lock = "//projects/factory/reviewer/image:apko.lock.json"
-factory_run_lock = "//projects/factory/run/image:apko.lock.json"
-factory_v2_temporal_server_lock = "//projects/factory/v2/temporal-server/image:apko.lock.json"
-factory_v2_worker_lock = "//projects/factory/v2/worker/image:apko.lock.json"
 itsaplan_web_lock = "//projects/factory/itsaplan-web:apko.lock.json"
 jomcgi_site_lock = "//projects/jomcgi-site:apko.lock.json"
-personal_mcp_lock = "//projects/personal-mcp/image:apko.lock.json"
-scotland_connector_lock = "//projects/scotland-connector/image:apko.lock.json"
-t3_ate_lock = "//projects/home-cluster/platform/t3-ate/image:apko.lock.json"
 trips_lock = "//projects/trips/image:apko.lock.json"
+wolfi_busybox_base_lock = "//bazel/images/bases:busybox/apko.lock.json"
+wolfi_python313_base_lock = "//bazel/images/bases:python3.13/apko.lock.json"
+wolfi_static_base_lock = "//bazel/images/bases:static/apko.lock.json"
