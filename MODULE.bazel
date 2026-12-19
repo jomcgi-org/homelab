@@ -484,7 +484,7 @@ http_file(
     name = "factory_model_python",
     downloaded_file_path = "cpython.tar.gz",
     sha256 = "c0ccda275948c79996e46993c2c5476ff5cca606dee530f1dea712179131b348",
-    urls = ["https://github.com/astral-sh/python-build-standalone/releases/download/20251014/cpython-3.13.9+20251014-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"],
+    urls = ["https://github.com/astral-sh/python-build-standalone/releases/download/20251217/cpython-3.13.9+20251014-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"],
 )
 
 pip.parse(
