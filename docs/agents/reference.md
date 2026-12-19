@@ -464,6 +464,7 @@ when its row applies.
 | Refreshing a system's STPA model | `docs/agents/stpa.md` |
 | Cutting BuildBuddy cache traffic | `docs/agents/buildbuddy-usage.md` |
 | Security-sensitive change | `docs/security.md`; `docs/THREAT-MODEL.md` for assets, attacker positions and trust boundaries |
+| Security incident containment or kill switches | `docs/runbooks/security-containment.md` |
 | ArgoCD OutOfSync, stuck rollout, "is my change live?" | `docs/runbooks/argocd-outofsync.md` |
 | Adding a service | "New service" in Gotchas above, `projects/home-cluster/platform/ARCHITECTURE.md` section 4, `projects/home-cluster/platform/kustomization.yaml` (the live workload list) |
 | Observability or alerting | `docs/observability.md` |

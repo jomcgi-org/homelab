@@ -95,6 +95,13 @@ Answer two questions.
    spec, ask whether the model needs an update
    ([rule](docs/agents/reference.md#state-machines)). The question is
    advisory: report it as a nit, never as a block.
+7. **Threat model.** When the diff adds or changes an ingress route,
+   network policy, credential broker grant, admission policy, sandbox
+   isolation boundary or public output path without updating
+   [the threat model](docs/THREAT-MODEL.md), ask whether its assets,
+   trust boundaries or controls table needs an update
+   ([procedure](docs/runbooks/threat-model-maintenance.md)). The question
+   is advisory: report it as a nit, never as a block.
 
 **Does what its issue asks:** each acceptance criterion the diff can show
 is met, the stated problem is solved, and each hunk stays within the issue's

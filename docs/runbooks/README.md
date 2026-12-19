@@ -32,6 +32,7 @@ project README.
 | Runbook | When |
 |---------|------|
 | [argocd-outofsync.md](argocd-outofsync.md) | ArgoCD OutOfSync / "is my change live?" |
+| [security-containment.md](security-containment.md) | Suspected credential leak, misbehaving sandbox, Authentik/edge compromise or compromised workstation |
 | [threat-model-maintenance.md](threat-model-maintenance.md) | Record or close a security finding, change `docs/THREAT-MODEL.md`, per-domain security lenses in each `STPA.md`, model review |
 
 ### Repo / agents
