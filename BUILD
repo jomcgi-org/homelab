@@ -36,6 +36,9 @@ npm_link_all_packages(name = "node_modules")
 # runtime paths Gazelle cannot resolve).
 # gazelle:exclude docs/runbooks
 # gazelle:exclude docs/posts/figures
+# Standalone kind test scripts and vendored Helm subchart (not Bazel packages).
+# gazelle:exclude projects/home-cluster/platform/edge/tests/oidc
+# gazelle:exclude projects/home-cluster/platform/onepassword/chart/charts
 
 # Custom gazelle binary with ArgoCD extensions
 gazelle_binary(
