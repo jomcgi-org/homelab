@@ -10,6 +10,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # gazelle:exclude node_config_test.py
 # gazelle:exclude node_disk_gc_test.py
 # gazelle:exclude node_ksm_off_test.py
+# gazelle:exclude node_watchdog_test.py
 # gazelle:exclude pod_security_baseline_test.py
 # gazelle:exclude pod_security_test.py
 # gazelle:exclude repo_root_sync_test.py
@@ -91,6 +92,19 @@ py_test(
         "factory-ksm.conf",
         "factory-ksm-qemu.conf",
         "ksm-off.sh",
+    ],
+    deps = ["@pip//pytest"],
+)
+
+py_test(
+    name = "node_watchdog_test",
+    srcs = ["node_watchdog_test.py"],
+    data = [
+        "99-factory.conf",
+        "bootstrap-nodes.sh",
+        "factory-watchdog.conf",
+        "factory-watchdog-modules.conf",
+        "install-node.sh",
     ],
     deps = ["@pip//pytest"],
 )

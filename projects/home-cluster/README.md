@@ -118,6 +118,29 @@ To undo, delete `/etc/tmpfiles.d/factory-ksm.conf` and
 `/etc/systemd/system/qemu-kvm.service.d/10-factory-ksm.conf`, run
 `systemctl daemon-reload`, and write 1 to the sysfs file.
 
+Every node arms the Intel PCH TCO hardware watchdog (`iTCO_wdt`) with a 60 s
+systemd runtime timeout (`nodes/factory-watchdog-modules.conf`,
+`nodes/factory-watchdog.conf`) and panics into a 10 s automatic reboot on
+kernel soft or hard lockups (`nodes/99-factory.conf`). `kernel.hung_task_panic`
+stays 0 so transient NVMe I/O stalls do not cause false reboots. `install-node.sh`
+installs these files; to apply only the watchdog and sysctl settings on a
+running node without restarting k3s, copy the three files to it and run:
+
+```bash
+sudo install -m 0644 99-factory.conf /etc/sysctl.d/99-factory.conf
+sudo sysctl --system >/dev/null
+sudo install -D -m 0644 factory-watchdog-modules.conf /etc/modules-load.d/factory-watchdog.conf
+sudo install -D -m 0644 factory-watchdog.conf /etc/systemd/system.conf.d/factory-watchdog.conf
+sudo modprobe iTCO_wdt
+sudo systemctl daemon-reload
+```
+
+To undo on a node, remove `/etc/modules-load.d/factory-watchdog.conf` and
+`/etc/systemd/system.conf.d/factory-watchdog.conf`, run
+`sudo systemctl daemon-reload`, and revert `/etc/sysctl.d/99-factory.conf` with
+`sudo sysctl --system`. The `iTCO_wdt` module stays loaded until reboot (with
+`/sys/class/watchdog/watchdog0/state` set to `inactive`).
+
 To turn off zram swap and pod swap, remove them from `nodes/` first. Then, on
 each node, delete the files that `install-node.sh` installed, because a rerun
 does not remove them, and release the device:
