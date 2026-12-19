@@ -1,0 +1,57 @@
+name: Go and npm dependency audit
+
+# OSV-Scanner needs network access to query the OSV database, which Bazel test
+# sandboxes do not have. Complement python-audit.yml by auditing go.mod and
+# pnpm-lock.yaml for newly introduced vulnerabilities on PRs and running a full
+# lockfile audit weekly.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/dependency-audit.yml
+      - go.mod
+      - go.sum
+      - pnpm-lock.yaml
+      - package.json
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-audit-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  scan-pr:
+    if: github.event_name == 'pull_request'
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
+    with:
+      scan-args: |-
+        -L
+        go.mod
+        -L
+        pnpm-lock.yaml
+      upload-sarif: false
+      runs-on: ubuntu-24.04
+
+  scan-scheduled:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
+    with:
+      scan-args: |-
+        -L
+        go.mod
+        -L
+        pnpm-lock.yaml
+      upload-sarif: false
+      runs-on: ubuntu-24.04
