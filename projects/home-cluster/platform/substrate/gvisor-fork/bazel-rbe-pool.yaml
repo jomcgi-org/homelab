@@ -5,7 +5,7 @@
 #
 # Sized for 1 warm Bazel Skyframe JVM seed (2 CPU / 2Gi) + up to 2 concurrent
 # forked build runners (2 x 2 CPU / 4Gi) or blue/green rollover (2 seeds + 1
-# child) per agent node, replicated across both agent nodes (node-2, node-3)
+# child) per agent node, replicated across the two agent nodes
 # for parallel shadow PR checks (Slice 4, follows HOME-2496/HOME-2497).
 apiVersion: v1
 kind: Namespace
