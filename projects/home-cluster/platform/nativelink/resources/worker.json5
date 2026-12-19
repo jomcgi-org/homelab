@@ -62,16 +62,16 @@
           cpu_count: {
             values: ["4"],
           },
-          "OSFamily": {
+          OSFamily: {
             values: ["Linux"],
           },
-          "Arch": {
+          Arch: {
             values: ["amd64"],
           },
           "container-image": {
             values: ["docker://gcr.io/flame-public/rbe-ubuntu22-04:latest"],
           },
-          "dockerNetwork": {
+          dockerNetwork: {
             values: ["off", ""],
           },
         },
