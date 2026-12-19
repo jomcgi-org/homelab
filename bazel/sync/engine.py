@@ -42,7 +42,9 @@ from bazel.sync.python_gen import (
     PY_MANIFEST_FILENAME,
     PyTomlError,
     load_py_package,
+    load_py_package_from_manifest,
     load_uv_lock_packages,
+    parse_py_manifest_data,
     render_py_build,
 )
 from bazel.sync.starlark import (
@@ -75,6 +77,7 @@ class WorkspaceScan:
     generated_files: frozenset[str]
     image_manifests: frozenset[str] = frozenset()
     py_manifests: frozenset[str] = frozenset()
+    py_source_dirs: frozenset[str] = frozenset()
     gazelle_go_files: frozenset[str] = frozenset()
 
 
@@ -155,6 +158,13 @@ def _dir_has_go_sources(directory: Path) -> bool:
     return False
 
 
+def _is_excluded_py_dir(rel_dir: str, exclude_dirs: Sequence[str]) -> bool:
+    for ex in exclude_dirs:
+        if rel_dir == ex or rel_dir.startswith(f"{ex}/"):
+            return True
+    return False
+
+
 def scan_workspace(workspace: Path) -> WorkspaceScan:
     """Walk the workspace once to find BUILD files, manifests, and generated files."""
     build_files: set[str] = set()
@@ -162,11 +172,16 @@ def scan_workspace(workspace: Path) -> WorkspaceScan:
     gazelle_go_files: set[str] = set()
     image_manifests: set[str] = set()
     py_manifests: set[str] = set()
+    py_source_dirs: set[str] = set()
     root_path = workspace.resolve()
 
     for current_dir, dirnames, filenames in os.walk(root_path):
         dirnames[:] = [name for name in sorted(dirnames) if not _should_skip_dir(name)]
         dir_path = Path(current_dir)
+        rel_dir = dir_path.relative_to(root_path).as_posix()
+        if rel_dir == ".":
+            rel_dir = ""
+        has_py_src = False
         for filename in filenames:
             full_path = dir_path / filename
             if full_path.is_symlink():
@@ -178,6 +193,8 @@ def scan_workspace(workspace: Path) -> WorkspaceScan:
                 image_manifests.add(rel_path)
             if filename == PY_MANIFEST_FILENAME:
                 py_manifests.add(rel_path)
+            if filename.endswith(".py"):
+                has_py_src = True
             if filename in BUILD_FILENAMES or filename.endswith(
                 (".bazel", ".bzl", ".WORKSPACE")
             ):
@@ -187,12 +204,15 @@ def scan_workspace(workspace: Path) -> WorkspaceScan:
                         generated_files.add(rel_path)
                     elif _matches_first_line(head, GAZELLE_GO_HEADER_BYTES):
                         gazelle_go_files.add(rel_path)
+        if has_py_src and rel_dir:
+            py_source_dirs.add(rel_dir)
 
     return WorkspaceScan(
         build_files=frozenset(build_files),
         generated_files=frozenset(generated_files),
         image_manifests=frozenset(image_manifests),
         py_manifests=frozenset(py_manifests),
+        py_source_dirs=frozenset(py_source_dirs),
         gazelle_go_files=frozenset(gazelle_go_files),
     )
 
@@ -231,10 +251,37 @@ def compute_expected_files(
                 )
             merged_apko_locks[manifest.lock_repo] = manifest.apko_lock_label
 
+    allowlist_dirs = {
+        Path(path).parent.as_posix()
+        for path in config.allow_manual_build_files
+        if Path(path).parent.as_posix() != "."
+    }
+    py_manifest_dirs = {
+        (
+            Path(manifest_rel).parent.as_posix()
+            if Path(manifest_rel).parent.as_posix() != "."
+            else ""
+        ): manifest_rel
+        for manifest_rel in sorted(scan.py_manifests)
+    }
+    auto_py_dirs = sorted(
+        rel_dir
+        for rel_dir in scan.py_source_dirs
+        if rel_dir not in py_manifest_dirs
+        and rel_dir not in config.python_packages
+        and rel_dir not in allowlist_dirs
+        and f"{rel_dir}/BUILD" not in generated_image_builds
+        and not _is_excluded_py_dir(rel_dir, config.python_exclude_dirs)
+    )
+
     generated_py_builds: dict[str, str] = {}
-    if scan.py_manifests:
+    if py_manifest_dirs or config.python_packages or auto_py_dirs:
         uv_packages = load_uv_lock_packages(workspace)
-        for manifest_rel in sorted(scan.py_manifests):
+        for rel_dir, manifest_rel in sorted(py_manifest_dirs.items()):
+            if rel_dir in config.python_packages:
+                raise PyTomlError(
+                    f"{manifest_rel}: conflicts with [python.packages.{rel_dir!r}] in bazel.toml"
+                )
             pkg = load_py_package(workspace, manifest_rel, uv_packages=uv_packages)
             build_relpath = pkg.manifest.build_relpath
             if (
@@ -246,6 +293,33 @@ def compute_expected_files(
                     "collides with another bazel-sync output"
                 )
             generated_py_builds[build_relpath] = render_py_build(pkg)
+
+        for rel_dir in sorted(config.python_packages):
+            rel_manifest = f"{rel_dir}/{PY_MANIFEST_FILENAME}"
+            manifest = parse_py_manifest_data(
+                config.python_packages[rel_dir], rel_manifest
+            )
+            build_relpath = manifest.build_relpath
+            if (
+                build_relpath in reserved_paths
+                or build_relpath in generated_image_builds
+            ):
+                raise PyTomlError(
+                    f"bazel.toml [python.packages.{rel_dir!r}]: generated output "
+                    f"{build_relpath!r} collides with another bazel-sync output"
+                )
+            pkg = load_py_package_from_manifest(
+                workspace, manifest, uv_packages=uv_packages
+            )
+            generated_py_builds[build_relpath] = render_py_build(pkg)
+
+        for rel_dir in auto_py_dirs:
+            rel_manifest = f"{rel_dir}/{PY_MANIFEST_FILENAME}"
+            manifest = parse_py_manifest_data({}, rel_manifest)
+            pkg = load_py_package_from_manifest(
+                workspace, manifest, uv_packages=uv_packages
+            )
+            generated_py_builds[manifest.build_relpath] = render_py_build(pkg)
 
     source_build_files = [
         path

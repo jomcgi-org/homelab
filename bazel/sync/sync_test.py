@@ -1928,12 +1928,98 @@ source = { registry = "https://pypi.org/simple" }
             self.assertIn("collides", stderr.getvalue())
             (root / "projects/pyapp/image.toml").unlink()
 
-            # Removing py.toml deletes stale generated BUILD
+            # Removing py.toml keeps projects/pyapp/BUILD via zero-manifest auto-discovery
             (root / "projects/pyapp/py.toml").unlink()
+            auto = sync_workspace(root, check=False)
+            self.assertTrue(auto.ok)
+            self.assertTrue(build_path.exists())
+
+            # Adding the directory to [python].exclude_dirs deletes stale generated BUILD
+            _write(
+                root,
+                "bazel.toml",
+                '[sync]\ngenerated_module = "bazel/generated.MODULE.bazel"\n'
+                "allow_manual_build_files = []\n\n"
+                '[python]\nexclude_dirs = ["projects/pyapp"]\n',
+            )
             cleanup = sync_workspace(root, check=False)
             self.assertTrue(cleanup.ok)
             self.assertEqual(cleanup.deleted, ("projects/pyapp/BUILD",))
             self.assertFalse(build_path.exists())
+
+    def test_zero_manifest_and_bazel_toml_python_packages(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root,
+                "uv.lock",
+                '[[package]]\nname = "pytest"\nversion = "9.1.1"\n\n'
+                '[[package]]\nname = "pyyaml"\nversion = "6.0.3"\n',
+            )
+            _write(
+                root,
+                "bazel.toml",
+                """[sync]
+generated_module = "bazel/generated.MODULE.bazel"
+allow_manual_build_files = []
+
+[python]
+exclude_dirs = ["projects/ignored"]
+
+[python.packages."projects/override"]
+exclude = ["helper.py"]
+exports_files = ["config.yaml"]
+exports_files_visibility = ["//projects/other:__pkg__"]
+filegroups = [
+    { name = "inputs", glob = ["*.yaml"], exclude = ["BUILD"], visibility = ["//projects:__pkg__"] },
+]
+test_size = "medium"
+test_args = ["$(rootpath check_test.py)"]
+test_data_glob = ["*.yaml"]
+test_data = ["@multitool//tools/kustomize"]
+test_env = { KUSTOMIZE_BIN = "$(rootpath @multitool//tools/kustomize)" }
+target_compatible_with = ["@platforms//cpu:x86_64", "@platforms//os:linux"]
+""",
+            )
+            # Zero-manifest package
+            _write(root, "projects/zero/__init__.py", "")
+            _write(root, "projects/zero/lib.py", "import yaml\n")
+            _write(root, "projects/zero/lib_test.py", "import pytest\nimport lib\n")
+            # Excluded directory
+            _write(root, "projects/ignored/sub/script.py", "print(1)\n")
+            # Override package in bazel.toml
+            _write(root, "projects/override/helper.py", "print(2)\n")
+            _write(
+                root,
+                "projects/override/check_test.py",
+                "import pytest\nimport yaml\n",
+            )
+
+            raw_cfg = (root / "bazel.toml").read_text(encoding="utf-8")
+            self.assertEqual(_parse_toml_fallback(raw_cfg), parse_toml(raw_cfg))
+
+            synced = sync_workspace(root, check=False)
+            self.assertTrue(synced.ok)
+            self.assertTrue((root / "projects/zero/BUILD").is_file())
+            self.assertFalse((root / "projects/ignored/sub/BUILD").exists())
+            override_build = (root / "projects/override/BUILD").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn("exports_files(", override_build)
+            self.assertIn('name = "inputs",', override_build)
+            self.assertIn('size = "medium",', override_build)
+            self.assertIn('args = ["$(rootpath check_test.py)"],', override_build)
+            self.assertIn(
+                'glob(["*.yaml"]) + ["@multitool//tools/kustomize"]', override_build
+            )
+            self.assertIn("target_compatible_with = [", override_build)
+            self.assertNotIn("py_library(", override_build)
+            self.assertTrue(sync_workspace(root, check=True).ok)
+
+            # Conflict between py.toml and [python.packages."..."] fails closed
+            _write(root, "projects/override/py.toml", 'name = "dup"\n')
+            with self.assertRaises(PyTomlError):
+                sync_workspace(root, check=True)
 
 
 class GoRepoConfigTest(unittest.TestCase):

@@ -1,6 +1,5 @@
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
-# gazelle:python_generation_mode file
 # The staging script runs in a container, not under Bazel; the test reads it
 # through the glob below.
 # gazelle:exclude assets

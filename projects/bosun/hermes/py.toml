@@ -1,2 +1,0 @@
-name = "hermes"
-visibility = ["//:__subpackages__"]

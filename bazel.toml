@@ -38,7 +38,6 @@ allow_manual_build_files = [
     "bazel/tools/pytest/BUILD",
     "bazel/tools/python/BUILD",
     "projects/BUILD",
-    "projects/bosun/BUILD",
     "projects/bosun/chart/BUILD",
     "projects/bosun/deploy/BUILD",
     "projects/capacity-forecast/BUILD",
@@ -57,15 +56,12 @@ allow_manual_build_files = [
     "projects/factory-storyboard/publishrule/BUILD",
     "projects/factory/BUILD",
     "projects/factory/alert-relay/BUILD",
-    "projects/factory/arbiter-notices/BUILD",
     "projects/factory/broker/internal/fakes/BUILD",
     "projects/factory/broker/v2grants/BUILD",
-    "projects/factory/browser-comparison/BUILD",
     "projects/factory/buckets/resources/BUILD",
     "projects/factory/chart/BUILD",
     "projects/factory/chart/gate/BUILD",
     "projects/factory/codex-code-mode/BUILD",
-    "projects/factory/connector/BUILD",
     "projects/factory/connector/alerts/BUILD",
     "projects/factory/connector/cmd/connector/BUILD",
     "projects/factory/connector/cmd/github-receiver/BUILD",
@@ -105,7 +101,6 @@ allow_manual_build_files = [
     "projects/factory/itsaplan-web/BUILD",
     "projects/factory/mandoline/BUILD",
     "projects/factory/mandoline/cmd/factory-mandoline/BUILD",
-    "projects/factory/mandoline/digest/BUILD",
     "projects/factory/mandoline/wrapper/cmd/mandoline/BUILD",
     "projects/factory/observe/BUILD",
     "projects/factory/preflight/BUILD",
@@ -139,10 +134,8 @@ allow_manual_build_files = [
     "projects/factory/v2/worker/testdata/BUILD",
     "projects/factory/v2/worker/workflows/BUILD",
     "projects/grimoire/BUILD",
-    "projects/grimoire/api/auth/BUILD",
     "projects/grimoire/api/auth/platform/BUILD",
     "projects/grimoire/api/grimoire/BUILD",
-    "projects/grimoire/api/grimoire/testing/BUILD",
     "projects/grimoire/api/grimoire_chat/BUILD",
     "projects/grimoire/campaign/BUILD",
     "projects/grimoire/campaign/chart/BUILD",
@@ -150,9 +143,7 @@ allow_manual_build_files = [
     "projects/grimoire/corpus/BUILD",
     "projects/grimoire/corpus/chart/BUILD",
     "projects/grimoire/corpus/deploy/BUILD",
-    "projects/grimoire/data/BUILD",
     "projects/grimoire/data/resources/BUILD",
-    "projects/grimoire/deploy/BUILD",
     "projects/grimoire/web/corpus/BUILD",
     "projects/grimoire/web/friends/BUILD",
     "projects/hikes/BUILD",
@@ -174,21 +165,17 @@ allow_manual_build_files = [
     "projects/home-cluster/platform/argocd/healer/deploy/BUILD",
     "projects/home-cluster/platform/authentik/BUILD",
     "projects/home-cluster/platform/authentik/chart/BUILD",
-    "projects/home-cluster/platform/authentik/resources/BUILD",
     "projects/home-cluster/platform/backup-mirror/BUILD",
     "projects/home-cluster/platform/backup-mirror/chart/BUILD",
-    "projects/home-cluster/platform/barman-cloud/BUILD",
     "projects/home-cluster/platform/cert-manager/BUILD",
     "projects/home-cluster/platform/cert-manager/chart/BUILD",
     "projects/home-cluster/platform/cert-manager/resources/BUILD",
-    "projects/home-cluster/platform/cfgate/resources/BUILD",
     "projects/home-cluster/platform/cilium/BUILD",
     "projects/home-cluster/platform/cloudnative-pg/BUILD",
     "projects/home-cluster/platform/cloudnative-pg/deploy/BUILD",
     "projects/home-cluster/platform/cloudnative-pg/resources/BUILD",
     "projects/home-cluster/platform/cloudnative-pg/resources/upstream/BUILD",
     "projects/home-cluster/platform/cloudnative-pg/tests/BUILD",
-    "projects/home-cluster/platform/edge-admission/resources/BUILD",
     "projects/home-cluster/platform/edge-tunnel/resources/BUILD",
     "projects/home-cluster/platform/edge/BUILD",
     "projects/home-cluster/platform/edge/chart/BUILD",
@@ -205,9 +192,6 @@ allow_manual_build_files = [
     "projects/home-cluster/platform/kargo/chart/BUILD",
     "projects/home-cluster/platform/kargo/resources/BUILD",
     "projects/home-cluster/platform/kube-access/BUILD",
-    "projects/home-cluster/platform/kube-access/resources/BUILD",
-    "projects/home-cluster/platform/kube-system-defaults/resources/BUILD",
-    "projects/home-cluster/platform/nativelink/resources/BUILD",
     "projects/home-cluster/platform/network-policy/BUILD",
     "projects/home-cluster/platform/network-policy/tests/BUILD",
     "projects/home-cluster/platform/onepassword/BUILD",
@@ -216,11 +200,9 @@ allow_manual_build_files = [
     "projects/home-cluster/platform/otel-collector/chart/BUILD",
     "projects/home-cluster/platform/pod-host-access/BUILD",
     "projects/home-cluster/platform/priority/BUILD",
-    "projects/home-cluster/platform/prometheus-adapter/BUILD",
     "projects/home-cluster/platform/prometheus/resources/BUILD",
     "projects/home-cluster/platform/prometheus/resources/alert-relay/chart/BUILD",
     "projects/home-cluster/platform/prometheus/resources/alert-relay/deploy/BUILD",
-    "projects/home-cluster/platform/prometheus/stack/BUILD",
     "projects/home-cluster/platform/renovate/BUILD",
     "projects/home-cluster/platform/renovate/chart/BUILD",
     "projects/home-cluster/platform/substrate/credential-provider/BUILD",
@@ -231,17 +213,10 @@ allow_manual_build_files = [
     "projects/home-cluster/platform/substrate/egress-scan/gate/BUILD",
     "projects/home-cluster/platform/substrate/egress-scan/gate/ateapi/BUILD",
     "projects/home-cluster/platform/substrate/egress-scan/gate/guard/BUILD",
-    "projects/home-cluster/platform/substrate/egress-scan/gate/manifests/BUILD",
-    "projects/home-cluster/platform/substrate/egress-scan/gate/provision/BUILD",
     "projects/home-cluster/platform/substrate/egress-scan/gate/specs/BUILD",
     "projects/home-cluster/platform/substrate/gvisor-fork/BUILD",
-    "projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh/BUILD",
     "projects/home-cluster/platform/substrate/gvisor-fork/code-runner/BUILD",
     "projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate/BUILD",
-    "projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision/BUILD",
-    "projects/home-cluster/platform/substrate/gvisor-fork/engine-pro/BUILD",
-    "projects/home-cluster/platform/substrate/gvisor-fork/engine/BUILD",
-    "projects/home-cluster/platform/substrate/gvisor-fork/factory-v2-provision/BUILD",
     "projects/home-cluster/platform/substrate/resources/BUILD",
     "projects/home-cluster/platform/t3-ate/BUILD",
     "projects/home-cluster/platform/t3-ate/acp/BUILD",
@@ -310,3 +285,274 @@ wolfi_static_base_lock = "//bazel/images/bases:static/apko.lock.json"
 
 [go.repo_naming_conventions]
 "github.com/google/cel-go" = "go_default_library"
+
+[python]
+exclude_dirs = [
+    "bazel/tla/testdata/anchors",
+    "docs/posts/figures",
+    "projects/factory-public/chart/files",
+    "projects/factory/chart/files",
+    "projects/factory/intsec-harness/intsec_harness",
+    "projects/factory/intsec-harness/testdata",
+    "projects/factory/intsec-harness/tests",
+    "projects/hindsight-discord/validation",
+    "projects/home-cluster/platform/authentik/chart/runtime",
+    "projects/home-cluster/platform/edge/chart/files",
+    "projects/home-cluster/platform/edge/tests/oidc",
+    "projects/home-cluster/platform/grafana/resources/runbooks",
+    "projects/home-cluster/platform/substrate/gvisor-fork/assets",
+    "projects/home-cluster/platform/substrate/gvisor-fork/conformance",
+    "projects/home-cluster/platform/substrate/gvisor-fork/latency",
+    "projects/home-cluster/platform/substrate/gvisor-fork/x5",
+    "projects/home-cluster/platform/substrate/gvisor-fork/xgates",
+    "projects/home-cluster/platform/substrate/resources/microvm-actor-spike",
+    "projects/home-cluster/platform/substrate/resources/microvm-assets",
+]
+
+[python.packages."projects/bosun"]
+visibility = ["//:__subpackages__"]
+exports_files = ["INVARIANTS.yaml"]
+exports_files_visibility = ["//projects:__pkg__", "//projects/factory/preflight:__pkg__"]
+
+[python.packages."projects/factory/arbiter-notices"]
+name = "reconcile"
+imports = ["."]
+exports_files = ["README.md", "factory-arbiter-notices.service", "factory-arbiter-notices.timer"]
+
+[python.packages."projects/factory/browser-comparison"]
+exclude = ["capture.py", "compare.py"]
+test_data = ["compare.py"]
+
+[python.packages."projects/factory/connector"]
+test_data = ["fable.md"]
+
+[python.packages."projects/factory/mandoline/digest"]
+exclude = ["digest.py"]
+exports_files = ["digest.py"]
+test_data = ["digest.py"]
+
+[python.packages."projects/grimoire/api/auth"]
+imports = [".."]
+visibility = ["//projects/grimoire:__subpackages__"]
+extra_deps = ["@pip//opentelemetry_api"]
+test_deps = ["@pip//pytest_asyncio"]
+
+[python.packages."projects/grimoire/api/grimoire/testing"]
+testonly = true
+imports = ["../.."]
+visibility = ["//projects/grimoire/api/grimoire:__pkg__"]
+extra_deps = ["//projects/grimoire/api/auth"]
+
+[python.packages."projects/grimoire/data"]
+exports_files = ["application.yaml"]
+exports_files_visibility = ["//bazel/helm/content_rules:__pkg__"]
+filegroups = [
+    { name = "factory_render_inputs", srcs = ["application.yaml", "kustomization.yaml"], visibility = ["//projects:__pkg__"] },
+]
+test_data = [
+    "//projects/grimoire/data/resources:manifests",
+    "//projects/grimoire/deploy:manifests",
+    "//projects/home-cluster/platform/garage/resources:backup_resources",
+    "@multitool//tools/kustomize",
+]
+test_env = { KUSTOMIZE_BIN = "$(rootpath @multitool//tools/kustomize)" }
+
+[python.packages."projects/grimoire/deploy"]
+test_size = "medium"
+target_compatible_with = ["@platforms//cpu:x86_64", "@platforms//os:linux"]
+filegroups = [
+    { name = "manifests", srcs = ["inventory.sql", "kustomization.yaml", "migration.sh", "migration-check-cronjob.yaml", "object-copy-cronjob.yaml", "recovery.yaml", "restore.sh", "restore-cronjob.yaml"], visibility = ["//projects/grimoire/data:__pkg__", "//projects/home-cluster/platform/image-audit:__pkg__"] },
+]
+test_data = [
+    "hub-dump.sh",
+    "hub-references.sql",
+    "inventory.sql",
+    "restore.sh",
+    "//projects/grimoire/data/resources:grants.sql",
+    "//projects/grimoire/data/resources:schema.sql",
+    "@postgres_test//:postgres",
+]
+test_env = { GRANTS_SQL = "$(rootpath //projects/grimoire/data/resources:grants.sql)", HUB_DUMP_SH = "$(rootpath hub-dump.sh)", HUB_INVENTORY_SQL = "$(rootpath inventory.sql)", HUB_REFERENCES_SQL = "$(rootpath hub-references.sql)", INVENTORY_SQL = "$(rootpath inventory.sql)", RESTORE_SH = "$(rootpath restore.sh)", SCHEMA_SQL = "$(rootpath //projects/grimoire/data/resources:schema.sql)" }
+
+[python.packages."projects/home-cluster/platform/authentik/resources"]
+exclude = ["secret_init.py"]
+exports_files = ["network-policy.yaml"]
+exports_files_visibility = ["//projects/home-cluster/platform/network-policy/tests:__pkg__"]
+filegroups = [
+    { name = "audit_manifests", glob = ["**"], exclude = ["BUILD", "BUILD.bazel"], visibility = ["//projects/home-cluster/platform/image-audit:__pkg__"] },
+]
+test_data = [
+    "backup-key-wait.yaml",
+    "kustomization.yaml",
+    "network-policy.yaml",
+    "//projects/factory/buckets/resources:backup_resources",
+    "//projects/home-cluster/platform/garage/resources:backup_resources",
+]
+
+[python.packages."projects/home-cluster/platform/barman-cloud"]
+filegroups = [
+    { name = "factory_render_inputs", srcs = ["application.yaml", "kustomization.yaml"], visibility = ["//projects:__pkg__"] },
+]
+test_data = [
+    "resources/kustomization.yaml",
+    "resources/network-policy.yaml",
+    "resources/upstream/barman-install.yaml",
+    "@barman_cloud_release//file",
+    "@multitool//tools/kustomize",
+]
+test_env = { KUSTOMIZE_BIN = "$(rootpath @multitool//tools/kustomize)", RELEASE_MANIFEST = "$(rootpath @barman_cloud_release//file)" }
+
+[python.packages."projects/home-cluster/platform/cfgate/resources"]
+exports_files = ["network-policy.yaml"]
+exports_files_visibility = ["//projects/home-cluster/platform/network-policy/tests:__pkg__"]
+filegroups = [
+    { name = "audit_manifests", glob = ["**"], exclude = ["BUILD", "BUILD.bazel"], visibility = ["//projects/home-cluster/platform/image-audit:__pkg__"] },
+]
+test_data_glob = ["*.yaml", "upstream/*.yaml"]
+test_data = ["@multitool//tools/kustomize"]
+test_env = { KUSTOMIZE_BIN = "$(rootpath @multitool//tools/kustomize)" }
+
+[python.packages."projects/home-cluster/platform/edge-admission/resources"]
+exports_files = ["policies.yaml", "route_hostnames_test.py"]
+exports_files_visibility = ["//projects/home-cluster/platform/edge/chart:__pkg__"]
+test_args = ["$(rootpath route_hostnames_test.py)"]
+test_data = ["policies.yaml"]
+
+[python.packages."projects/home-cluster/platform/kube-access/resources"]
+test_data = [
+    "admins.yaml",
+    "kustomization.yaml",
+    "sessions.yaml",
+    "viewers.yaml",
+    "//projects/home-cluster/nodes:authentication-config.yaml",
+    "//projects/home-cluster/nodes:factory-session-kubeconfig.yaml",
+    "//projects/home-cluster/nodes:factory-session-token-client.py",
+    "//projects/home-cluster/nodes:factory-session-token.py",
+    "//projects/home-cluster/nodes:factory-session-token.socket",
+    "//projects/home-cluster/nodes:factory-session-token@.service",
+    "//projects/home-cluster/platform/kube-access:check-session-access.sh",
+]
+
+[python.packages."projects/home-cluster/platform/kube-system-defaults/resources"]
+test_data_glob = ["*.yaml"]
+
+[python.packages."projects/home-cluster/platform/nativelink/resources"]
+exports_files = ["network-policy.yaml"]
+exports_files_visibility = ["//projects/home-cluster/platform/network-policy/tests:__pkg__"]
+filegroups = [
+    { name = "audit_manifests", glob = ["**"], exclude = ["BUILD", "BUILD.bazel", "*_test.py"], visibility = ["//projects/home-cluster/platform/image-audit:__pkg__"] },
+]
+test_data = [":audit_manifests", "@multitool//tools/kustomize"]
+test_env = { KUSTOMIZE_BIN = "$(rootpath @multitool//tools/kustomize)" }
+
+[python.packages."projects/home-cluster/platform/prometheus-adapter"]
+target_compatible_with = ["@platforms//cpu:x86_64", "@platforms//os:linux"]
+exports_files = ["resources/network-policy.yaml"]
+exports_files_visibility = ["//projects/home-cluster/platform/network-policy/tests:__pkg__"]
+filegroups = [
+    { name = "factory_render_inputs", srcs = ["application.yaml", "kustomization.yaml"], visibility = ["//projects:__pkg__"] },
+]
+test_data = [
+    "application.yaml",
+    "resources/network-policy.yaml",
+    "values.yaml",
+    "@promtool_3_15_1_linux_amd64//:binary",
+]
+test_env = { PROMTOOL = "$(rootpath @promtool_3_15_1_linux_amd64//:binary)" }
+
+[python.packages."projects/home-cluster/platform/prometheus/stack"]
+filegroups = [
+    { name = "kustomize_inputs", srcs = ["alertmanager.yml", "kustomization.yaml", "//projects/home-cluster/platform/prometheus/resources:kustomize_base"], visibility = ["//projects/factory/chart:__pkg__"] },
+]
+test_data = [
+    ":kustomize_inputs",
+    "//projects/home-cluster:README.md",
+    "//projects/home-cluster/platform/grafana/resources:kustomization.yaml",
+    "//projects/home-cluster/platform/grafana/resources:runbook_pages",
+    "//projects/home-cluster/platform/prometheus/resources/alert-relay/chart",
+    "//projects/home-cluster/platform/prometheus/resources/alert-relay/deploy:application.yaml",
+    "@multitool//tools/helm",
+    "@multitool//tools/kustomize",
+]
+test_env = { HELM_BIN = "$(rootpath @multitool//tools/helm)", KUSTOMIZE_BIN = "$(rootpath @multitool//tools/kustomize)" }
+
+[python.packages."projects/home-cluster/platform/substrate/egress-scan/gate/manifests"]
+filegroups = [
+    { name = "kustomize_inputs", glob = ["*.yaml"], visibility = ["//projects/home-cluster/platform/substrate/resources:__pkg__"] },
+]
+test_data_glob = ["*.yaml"]
+test_data = [
+    "//projects/home-cluster/platform/substrate/egress-scan/gate/guard:kustomize_inputs",
+    "@multitool//tools/kustomize",
+]
+test_env = { KUSTOMIZE_BIN = "$(rootpath @multitool//tools/kustomize)" }
+
+[python.packages."projects/home-cluster/platform/substrate/egress-scan/gate/provision"]
+exclude = ["provision.py"]
+filegroups = [
+    { name = "kustomize_inputs", glob = ["*.yaml", "provision.py", "template.json"], visibility = ["//projects/home-cluster/platform/substrate/resources:__pkg__"] },
+]
+test_data_glob = ["*.yaml", "provision.py", "template.json"]
+test_data = ["@multitool//tools/kustomize"]
+test_env = { KUSTOMIZE_BIN = "$(rootpath @multitool//tools/kustomize)" }
+
+[python.packages."projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh"]
+exclude = ["refresh.py", "seed_entrypoint.py"]
+filegroups = [
+    { name = "kustomize_inputs", glob = ["*.yaml", "refresh.py"], visibility = ["//projects/home-cluster/platform/substrate/gvisor-fork:__pkg__", "//projects/home-cluster/platform/substrate/resources:__pkg__"] },
+]
+test_data_glob = ["*.yaml", "refresh.py", "seed_entrypoint.py"]
+test_data = [
+    "//projects/home-cluster/platform/substrate/gvisor-fork:bazel-rbe-pool.yaml",
+    "@multitool//tools/kustomize",
+]
+test_env = { KUSTOMIZE_BIN = "$(rootpath @multitool//tools/kustomize)" }
+
+[python.packages."projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision"]
+exclude = ["legacy-provision.py", "provision.py", "v3-provision.py"]
+filegroups = [
+    { name = "kustomize_inputs", glob = ["*.yaml", "legacy-provision.py", "legacy-template.json", "provision.py", "template.json", "v3-provision.py", "v3-template.json"], visibility = ["//projects/home-cluster/platform/substrate/gvisor-fork:__pkg__", "//projects/home-cluster/platform/substrate/resources:__pkg__"] },
+]
+test_data_glob = ["*.yaml", "legacy-provision.py", "legacy-template.json", "provision.py", "template.json", "v3-provision.py", "v3-template.json"]
+test_data = [
+    "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner:image_digest",
+    "@multitool//tools/kustomize",
+]
+test_env = { CODE_RUNNER_DIGEST = "$(rootpath //projects/home-cluster/platform/substrate/gvisor-fork/code-runner:image_digest)", KUSTOMIZE_BIN = "$(rootpath @multitool//tools/kustomize)" }
+
+[python.packages."projects/home-cluster/platform/substrate/gvisor-fork/engine-pro"]
+exclude = ["fetch-pro.py", "make-layer.py", "smoke-pro.py", "token-scan.py"]
+test_data_glob = ["*"]
+test_data_glob_exclude = ["BUILD", "engine_pro_test.py"]
+test_data = [
+    "//:.github/workflows/substrate-fork-engine-pro.yml",
+    "//projects/home-cluster/platform/substrate/gvisor-fork/engine:shared_sources",
+]
+
+[python.packages."projects/home-cluster/platform/substrate/gvisor-fork/engine"]
+exclude = ["edge.py", "make-layer.py", "smoke.py"]
+filegroups = [
+    { name = "shared_sources", srcs = ["edge.py", "forksrv-net.c", "forksrv-shim.c", "pins.env", "smoke.py", "targets.json", "uname.c"], visibility = ["//projects/home-cluster/platform/substrate/gvisor-fork/engine-pro:__pkg__"] },
+]
+test_data_glob = ["*"]
+test_data_glob_exclude = ["BUILD", "engine_test.py"]
+
+[python.packages."projects/home-cluster/platform/substrate/gvisor-fork/factory-v2-provision"]
+exclude = ["provision.py"]
+filegroups = [
+    { name = "kustomize_inputs", glob = ["*.json", "*.yaml", "provision.py"], visibility = ["//projects/home-cluster/platform/substrate/gvisor-fork:__pkg__", "//projects/home-cluster/platform/substrate/resources:__pkg__"] },
+]
+test_data_glob = ["*.json", "*.yaml", "provision.py"]
+test_data = [
+    "//projects/home-cluster/platform/substrate/gvisor-fork:arbiter-v2-pool.yaml",
+    "//projects/home-cluster/platform/substrate/gvisor-fork:coder-v2-pool.yaml",
+    "//projects/home-cluster/platform/substrate/gvisor-fork:fable-v2-pool.yaml",
+    "//projects/home-cluster/platform/substrate/gvisor-fork:intsec-v2-pool.yaml",
+    "//projects/home-cluster/platform/substrate/gvisor-fork:memory-audit-v2-pool.yaml",
+    "//projects/home-cluster/platform/substrate/gvisor-fork:pilot-systrap-pool.yaml",
+    "//projects/home-cluster/platform/substrate/gvisor-fork:planner-v2-pool.yaml",
+    "//projects/home-cluster/platform/substrate/gvisor-fork:reviewer-v2-pool.yaml",
+    "//projects/home-cluster/platform/substrate/gvisor-fork:storyboard-agent-v2-pool.yaml",
+    "@multitool//tools/kustomize",
+]
+test_env = { KUSTOMIZE_BIN = "$(rootpath @multitool//tools/kustomize)" }
