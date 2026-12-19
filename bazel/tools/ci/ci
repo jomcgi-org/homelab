@@ -188,7 +188,7 @@ need_generators() {
 	local f
 	while IFS= read -r f; do
 		case "$f" in
-		projects/*/deploy/* | bazel/images/* | projects/*/image/*)
+		bazel.toml | projects/*/deploy/* | bazel/images/* | bazel/sync/* | projects/*/image/* | */image.toml)
 			return 0
 			;;
 		projects/jomcgi-site/posts/* | docs/posts/figures/*)
@@ -348,9 +348,6 @@ cmd_test() {
 		exit 1
 	fi
 
-	local -a test_flags=(
-		--config=ci
-	)
 	local -a remote_args=()
 	if [[ ${#targets[@]} -eq 0 ]]; then
 		local affected_script
@@ -362,9 +359,23 @@ cmd_test() {
 		log "test: bb remote affected targets (linux/amd64)"
 		dim "  bb remote --os=linux --arch=amd64 --env=CI_BASE_REF=$BASE_REF --script=<affected-test>"
 	else
-		remote_args+=(test "${targets[@]}" "${test_flags[@]}")
+		local target_args=""
+		local t
+		for t in "${targets[@]}"; do
+			target_args+=" $(printf '%q' "$t")"
+		done
+		local explicit_script
+		explicit_script=$(
+			cat <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+./bazel/sync/bazel-sync
+bazel test${target_args} --config=ci
+EOF
+		)
+		remote_args+=(--script="$explicit_script")
 		log "test: bb remote explicit targets (linux/amd64)"
-		dim "  bb remote --os=linux --arch=amd64 ${remote_args[*]}"
+		dim "  bb remote --os=linux --arch=amd64 --script=<sync + bazel test${target_args} --config=ci>"
 	fi
 	dim "  (include-secrets=true: runner may receive org secrets; treat as CI)"
 

@@ -146,7 +146,7 @@ for file in "${changed_files[@]}"; do
 		;;
 	esac
 	case "$basename_only" in
-	WORKSPACE | WORKSPACE.bazel | MODULE.bazel | MODULE.bazel.lock | .bazelrc | .bazelversion | buildbuddy.yaml | package.json | go.mod | go.sum | pnpm-lock.yaml)
+	WORKSPACE | WORKSPACE.bazel | MODULE.bazel | MODULE.bazel.lock | bazel.toml | pyproject.toml | .bazelrc | .bazelversion | buildbuddy.yaml | package.json | go.mod | go.sum | pnpm-lock.yaml)
 		echo "affected-targets: fallback to //... because BUILD-shaped file changed: $file" >&2
 		echo "//..."
 		exit 0
@@ -175,8 +175,8 @@ for file in "${changed_files[@]}"; do
 		echo "//..."
 		exit 0
 		;;
-	*.apko.yaml)
-		echo "affected-targets: fallback to //... because apko image config changed: $file" >&2
+	*.apko.yaml | image.toml | */image.toml)
+		echo "affected-targets: fallback to //... because image config changed: $file" >&2
 		echo "//..."
 		exit 0
 		;;

@@ -1,9 +1,8 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 
-# Export push template for apko_push rule
+# Export verification scripts for OCI image tests
 exports_files(
     [
-        "apko_push.sh.tpl",
         "verify-apko-lock.sh",
         "verify-py3-image.sh",
     ],
@@ -42,7 +41,6 @@ bzl_library(
     srcs = ["apko_image.bzl"],
     visibility = ["//visibility:public"],
     deps = [
-        ":apko_push",
         ":oci_run",
         ":providers",
         "@aspect_bazel_lib//lib:expand_template",
@@ -51,13 +49,6 @@ bzl_library(
         "@rules_oci//oci:defs",
         "@rules_shell//shell:rules_bzl",
     ],
-)
-
-bzl_library(
-    name = "apko_push",
-    srcs = ["apko_push.bzl"],
-    visibility = ["//visibility:public"],
-    deps = ["@bazel_skylib//lib:paths"],
 )
 
 bzl_library(

@@ -303,54 +303,15 @@ cp "${CI%/*}/../git/check-commit-msg-ascii.sh" "$FAKE_ROOT/bazel/tools/git/"
 	grep -F "Adding a new commit leaves the original title in history." "$TMP/title-check"
 )
 
-# Execute the workflow's pre-query image-index preparation against a fake
-# generator. The read-only heads must never regenerate indexes, and a normal
-# PR must reach it before the first Bazel graph query.
-index_prepare="$(awk '
-    $0 == "          # Regenerate image indexes before any Bazel query analyzes them." { in_prepare = 1 }
-    in_prepare && $0 ~ /# ---- 1b\. tracked Python test reachability/ { exit }
-    in_prepare { sub(/^          /, ""); print }
-' "$BUILD_BUDDY")"
-index_prepare_ln=$(grep -nF './bazel/images/generate-push-all.sh' "$BUILD_BUDDY" | head -1 | cut -d: -f1 || true)
-if [[ -n "$index_prepare" && -n "$index_prepare_ln" && "$index_prepare_ln" -lt "$reachability_ln" ]]; then
-	pass "image_indexes_before_graph_queries"
+# Verify bazel-sync runs unconditionally before the first Bazel invocation in
+# pr-checks (PRs, merge queue, and main all need generated BUILD/module files).
+sync_ln=$(grep -nF './bazel/sync/bazel-sync' "$BUILD_BUDDY" | head -1 | cut -d: -f1 || true)
+first_bazel_ln=$(grep -nE '^[[:space:]]+bazel ' "$BUILD_BUDDY" | head -1 | cut -d: -f1 || true)
+if [[ -n "$sync_ln" && -n "$first_bazel_ln" && "$sync_ln" -lt "$first_bazel_ln" && "$sync_ln" -lt "$reachability_ln" ]]; then
+	pass "bazel_sync_before_first_bazel_call"
 else
-	fail "image_indexes_before_graph_queries" "preparation must precede tracked test reachability"
+	fail "bazel_sync_before_first_bazel_call" "bazel-sync (line $sync_ln) must precede first bazel call (line $first_bazel_ln) and reachability (line $reachability_ln)"
 fi
-index_root="$TMP/index-preparation"
-mkdir -p "$index_root/bazel/images"
-printf '%s\n' '#!/usr/bin/env bash' 'touch generated' >"$index_root/bazel/images/generate-push-all.sh"
-chmod +x "$index_root/bazel/images/generate-push-all.sh"
-for scenario in pr main queue bot push unnamed; do
-	(
-		cd "$index_root"
-		rm -f generated
-		ON_MAIN=false
-		GIT_PR_NUMBER=7188
-		GIT_BRANCH=codex/retire-demo
-		TEST_INDEX_AUTHOR=author
-		case "$scenario" in
-		main)
-			ON_MAIN=true
-			GIT_PR_NUMBER=0
-			GIT_BRANCH=main
-			;;
-		queue) GIT_BRANCH=gh-readonly-queue/main/pr-7188 ;;
-		bot) TEST_INDEX_AUTHOR=ci-format-bot ;;
-		push) GIT_PR_NUMBER=0 ;;
-		unnamed) GIT_BRANCH= ;;
-		esac
-		git() { printf '%s\n' "$TEST_INDEX_AUTHOR"; }
-		# Graph generation is exercised separately with a real fixture below.
-		prepare_go_build_graph() { :; }
-		eval "$index_prepare"
-		if [[ "$scenario" == pr ]]; then
-			[[ -f generated ]]
-		else
-			[[ ! -f generated ]]
-		fi
-	) && pass "image_index_prepare_$scenario" || fail "image_index_prepare_$scenario" "unexpected generation decision"
-done
 
 cat >"$STUB_BIN/git" <<'EOF'
 #!/usr/bin/env bash
@@ -724,9 +685,9 @@ if (cd "$FAKE_ROOT" && HOME="$TMP/explicit-home" XDG_CACHE_HOME="$TMP/explicit-c
 	PATH="$STUB_BIN:$PATH" CI_FAKE_ROOT="$FAKE_ROOT" \
 	BB_FIXTURE="$TMP/singular_green_run" BB_STATUS=0 BB_LOG="$TMP/explicit.bb.log" \
 	"$CI" test -- //projects/example:test >"$explicit_output" 2>&1) &&
-	grep -qxF "test" "$TMP/explicit.bb.log" &&
-	grep -qxF "//projects/example:test" "$TMP/explicit.bb.log" &&
-	! grep -qF -- "--script=" "$TMP/explicit.bb.log"; then
+	grep -qF -- "--script=" "$TMP/explicit.bb.log" &&
+	grep -qF "./bazel/sync/bazel-sync" "$TMP/explicit.bb.log" &&
+	grep -qF "bazel test //projects/example:test --config=ci" "$TMP/explicit.bb.log"; then
 	pass "explicit_target_override"
 else
 	fail "explicit_target_override" "args=$(tr '\n' ' ' <"$TMP/explicit.bb.log")"
@@ -980,11 +941,14 @@ for scenario in qualifying chart-only app-only multi-project mixed ordinary hand
 	fi
 	# Relative workflow tools record their invocation without running build or
 	# publish code. No network, credentials or real snapshot cleanup is used.
-	for tool in bazel/helm/mirror-cilium-images.sh bazel/images/generate-push-all.sh bazel/helm/ci-diff-manifests.sh bazel/images/push/push-changed.sh bazel/helm/write-back-versions.sh bazel/images/validate-generate-scripts.sh bazel/tools/format/check-migration-ordering.sh bazel/tools/git/check-commit-msg-ascii.sh bazel/tools/hooks/validate-hooks-executable.sh projects/home-cluster/platform/authentik/chart/runtime/check.sh; do
+	for tool in bazel/helm/mirror-cilium-images.sh bazel/helm/ci-diff-manifests.sh bazel/images/push/push-changed.sh bazel/helm/write-back-versions.sh bazel/tools/mandoline/check-publishers.sh bazel/tools/format/check-migration-ordering.sh bazel/tools/git/check-commit-msg-ascii.sh bazel/tools/hooks/validate-hooks-executable.sh projects/home-cluster/platform/authentik/chart/runtime/check.sh; do
 		mkdir -p "$workflow_root/${tool%/*}"
 		printf '#!/usr/bin/env bash\nprintf "tool %%s\\n" "$0" >> "$TRACE"\n' >"$workflow_root/$tool"
 		chmod +x "$workflow_root/$tool"
 	done
+	mkdir -p "$workflow_root/bazel/sync"
+	printf '#!/usr/bin/env bash\nprintf "sync %%s\\n" "$*" >> "$TRACE"\n' >"$workflow_root/bazel/sync/bazel-sync"
+	chmod +x "$workflow_root/bazel/sync/bazel-sync"
 	# The title check also runs as an early guard with a frozen range.
 	cat >"$workflow_root/bazel/tools/git/check-commit-msg-ascii.sh" <<'EOF'
 #!/usr/bin/env bash
