@@ -103,6 +103,7 @@ describe("blog content contract", () => {
     const container = document.createElement("div");
     container.innerHTML = prerender("blog/125b-on-a-4090.html");
     expect(container.querySelectorAll("figure.ix")).toHaveLength(9);
+    const normalizedText = container.textContent!.replace(/\s+/g, " ");
     for (const text of [
       "134.26 GB",
       "VRAM 24 GB",
@@ -114,7 +115,7 @@ describe("blog content contract", () => {
       "Total, 8 streams",
       "179.4–192.7 tok/s",
     ])
-      expect(container.textContent).toContain(text);
+      expect(normalizedText).toContain(text);
     expect(container.querySelectorAll(".ix-slot")).toHaveLength(0);
     expect(container.querySelectorAll(".fig-art svg")).toHaveLength(1);
   });
