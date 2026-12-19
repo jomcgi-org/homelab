@@ -104,7 +104,7 @@ def warm_seed(targets: list[str]) -> tuple[int, float]:
         "--remote_cache=",
         "--noremote_accept_cached",
         "--noremote_upload_local_results",
-        "--lockfile_mode=off",
+        "--lockfile_mode=error",
         *repo_cache_flags(),
         "--",
         *targets,
@@ -232,7 +232,7 @@ def execute_run(req: dict, seed_pid: int, seed_meta: dict) -> dict:
                 "--config=nativelink",
                 f"--remote_executor={req['remote_executor']}",
                 f"--remote_cache={req['remote_cache']}",
-                "--lockfile_mode=off",
+                "--lockfile_mode=error",
                 *repo_cache_flags(),
             ]
         )
