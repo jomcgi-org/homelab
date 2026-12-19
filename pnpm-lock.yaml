@@ -22,7 +22,7 @@ overrides:
   picomatch@>=4.0.0 <4.0.4: '>=4.0.4 <5'
   marked: '>=18.0.10 <19'
   svelte: '>=5.56.9 <6'
-  vite: '>=6.4.3 <7'
+  vite: '>=6.4.6 <7'
   vitest: 4.1.12
   postcss: '>=8.5.23 <9'
   ws: '>=8.21.3 <9'
@@ -64,11 +64,11 @@ importers:
         specifier: '>=5.56.9 <6'
         version: 5.56.9(@typescript-eslint/types@8.53.1)
       vite:
-        specifier: '>=6.4.3 <7'
-        version: 6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)
+        specifier: '>=6.4.6 <7'
+        version: 6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)
       vitest:
         specifier: 4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(happy-dom@21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3))(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(happy-dom@21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3))(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
 
   projects/factory-landing/web:
     dependencies:
@@ -113,11 +113,11 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
       vite:
-        specifier: '>=6.4.3 <7'
-        version: 6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)
+        specifier: '>=6.4.6 <7'
+        version: 6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)
       vitest:
         specifier: 4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(happy-dom@21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3))(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(happy-dom@21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3))(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
 
   projects/grimoire/web/corpus:
     dependencies:
@@ -133,16 +133,16 @@ importers:
         version: 4.68.0
       '@sveltejs/vite-plugin-svelte':
         specifier: 4.0.4
-        version: 4.0.4(svelte@5.56.9(@typescript-eslint/types@8.53.1))(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
+        version: 4.0.4(svelte@5.56.9(@typescript-eslint/types@8.53.1))(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
       happy-dom:
         specifier: 21.0.4
         version: 21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3)
       vite:
-        specifier: '>=6.4.3 <7'
-        version: 6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)
+        specifier: '>=6.4.6 <7'
+        version: 6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)
       vitest:
         specifier: 4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(happy-dom@21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3))(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(happy-dom@21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3))(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
 
   projects/grimoire/web/friends:
     dependencies:
@@ -199,11 +199,11 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
       vite:
-        specifier: '>=6.4.3 <7'
-        version: 6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)
+        specifier: '>=6.4.6 <7'
+        version: 6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)
       vitest:
         specifier: 4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(happy-dom@21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3))(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(happy-dom@21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3))(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
 
   projects/home-cluster/platform/substrate/gvisor-fork/code-runner:
     dependencies:
@@ -276,7 +276,7 @@ importers:
         version: 153.0.0(bare-buffer@3.7.2)
       '@sveltejs/vite-plugin-svelte':
         specifier: 4.0.4
-        version: 4.0.4(svelte@5.56.9(@typescript-eslint/types@8.53.1))(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
+        version: 4.0.4(svelte@5.56.9(@typescript-eslint/types@8.53.1))(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
       '@testing-library/dom':
         specifier: 10.4.2
         version: 10.4.2
@@ -305,17 +305,17 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
       vite:
-        specifier: '>=6.4.3 <7'
-        version: 6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)
+        specifier: '>=6.4.6 <7'
+        version: 6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)
       vitest:
         specifier: 4.1.12
-        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(happy-dom@21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3))(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(happy-dom@21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3))(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
 
   projects/jomcgi-site/wrangler:
     dependencies:
       wrangler:
         specifier: 4.173.1
-        version: 4.173.1(@types/node@22.20.8)(vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(happy-dom@21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3))(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)))
+        version: 4.173.1(@types/node@22.20.8)(vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(happy-dom@21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3))(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)))
 
 packages:
 
@@ -1242,14 +1242,14 @@ packages:
     peerDependencies:
       '@sveltejs/vite-plugin-svelte': ^4.0.0-next.0||^4.0.0
       svelte: '>=5.56.9 <6'
-      vite: '>=6.4.3 <7'
+      vite: '>=6.4.6 <7'
 
   '@sveltejs/vite-plugin-svelte@4.0.4':
     resolution: {integrity: sha512-0ba1RQ/PHen5FGpdSrW7Y3fAMQjrXantECALeOiOdBdzR5+5vPP6HVZRLmZaQL+W8m++o+haIAKq5qT+MiZ7VA==}
     engines: {node: ^18.0.0 || ^20.0.0 || >=22}
     peerDependencies:
       svelte: '>=5.56.9 <6'
-      vite: '>=6.4.3 <7'
+      vite: '>=6.4.6 <7'
 
   '@tanstack/query-core@5.108.7':
     resolution: {integrity: sha512-xtKF9iDnfshAv9PCytGLAjt7CmZASPhDLa+7CacrrvvAo4ZEMyIlYxM0hcXHsWjoMzbLuPlqcgungQibpaDsyA==}
@@ -1358,7 +1358,7 @@ packages:
     resolution: {integrity: sha512-fKShNpKZzupWZuY0z7egydvL0sqW4INEZBEExMBMAa6izlENEVHwoXgdaTCaBZ5fwlr4xf2o1wXC83n9RpO+NA==}
     peerDependencies:
       msw: ^2.4.9
-      vite: '>=6.4.3 <7'
+      vite: '>=6.4.6 <7'
     peerDependenciesMeta:
       msw:
         optional: true
@@ -2618,8 +2618,8 @@ packages:
     resolution: {integrity: sha512-BNGbWLfd0eUPabhkXUVm0j8uuvREyTh5ovRa/dyow/BqAbZJyC+5fU+IzQOzmAKzYqYRAISoRhdQr3eIZ/PXqg==}
     engines: {node: '>= 0.8'}
 
-  vite@6.4.5:
-    resolution: {integrity: sha512-4enwjFfi4IwtEh0w+jPzpLVOFQiPHmmzPxcHXQOyEur47o6u0jE573DmGpjA+7irXoMLYRZD5ZaFUEneS3abPg==}
+  vite@6.4.6:
+    resolution: {integrity: sha512-RtsraAwEG68idOA6iUOoIpOlcSKROnf815aIq9qHTSrDNpLoBrBa12suyfcEd8qn0xwOVQI1Yhm1GbmTjF600A==}
     engines: {node: ^18.0.0 || ^20.0.0 || >=22.0.0}
     hasBin: true
     peerDependencies:
@@ -2661,7 +2661,7 @@ packages:
   vitefu@1.1.2:
     resolution: {integrity: sha512-zpKATdUbzbsycPFBN71nS2uzBUQiVnFoOrr2rvqv34S1lcAgMKKkjWleLGeiJlZ8lwCXvtWaRn7R3ZC16SYRuw==}
     peerDependencies:
-      vite: '>=6.4.3 <7'
+      vite: '>=6.4.6 <7'
     peerDependenciesMeta:
       vite:
         optional: true
@@ -2682,7 +2682,7 @@ packages:
       '@vitest/ui': 4.1.12
       happy-dom: '*'
       jsdom: '*'
-      vite: '>=6.4.3 <7'
+      vite: '>=6.4.6 <7'
     peerDependenciesMeta:
       '@edge-runtime/vm':
         optional: true
@@ -3136,14 +3136,14 @@ snapshots:
 
   '@cloudflare/workers-types@5.20261208.1': {}
 
-  '@cloudflare/workers-utils@0.64.0(vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(happy-dom@21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3))(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)))':
+  '@cloudflare/workers-utils@0.64.0(vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(happy-dom@21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3))(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)))':
     dependencies:
       '@cspotcode/source-map-support': 0.8.1
       chalk: 5.3.0
       dotenv: 16.3.1
       undici: 8.13.1
     optionalDependencies:
-      vitest: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(happy-dom@21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3))(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
+      vitest: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(happy-dom@21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3))(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
 
   '@cspotcode/source-map-support@0.8.1':
     dependencies:
@@ -3592,25 +3592,25 @@ snapshots:
     dependencies:
       acorn: 8.18.0
 
-  '@sveltejs/vite-plugin-svelte-inspector@3.0.1(@sveltejs/vite-plugin-svelte@4.0.4(svelte@5.56.9(@typescript-eslint/types@8.53.1))(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)))(svelte@5.56.9(@typescript-eslint/types@8.53.1))(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))':
+  '@sveltejs/vite-plugin-svelte-inspector@3.0.1(@sveltejs/vite-plugin-svelte@4.0.4(svelte@5.56.9(@typescript-eslint/types@8.53.1))(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)))(svelte@5.56.9(@typescript-eslint/types@8.53.1))(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))':
     dependencies:
-      '@sveltejs/vite-plugin-svelte': 4.0.4(svelte@5.56.9(@typescript-eslint/types@8.53.1))(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
+      '@sveltejs/vite-plugin-svelte': 4.0.4(svelte@5.56.9(@typescript-eslint/types@8.53.1))(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
       debug: 4.4.3
       svelte: 5.56.9(@typescript-eslint/types@8.53.1)
-      vite: 6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)
+      vite: 6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)
     transitivePeerDependencies:
       - supports-color
 
-  '@sveltejs/vite-plugin-svelte@4.0.4(svelte@5.56.9(@typescript-eslint/types@8.53.1))(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))':
+  '@sveltejs/vite-plugin-svelte@4.0.4(svelte@5.56.9(@typescript-eslint/types@8.53.1))(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))':
     dependencies:
-      '@sveltejs/vite-plugin-svelte-inspector': 3.0.1(@sveltejs/vite-plugin-svelte@4.0.4(svelte@5.56.9(@typescript-eslint/types@8.53.1))(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)))(svelte@5.56.9(@typescript-eslint/types@8.53.1))(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
+      '@sveltejs/vite-plugin-svelte-inspector': 3.0.1(@sveltejs/vite-plugin-svelte@4.0.4(svelte@5.56.9(@typescript-eslint/types@8.53.1))(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)))(svelte@5.56.9(@typescript-eslint/types@8.53.1))(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
       debug: 4.4.3
       deepmerge: 4.3.1
       kleur: 4.1.5
       magic-string: 0.30.21
       svelte: 5.56.9(@typescript-eslint/types@8.53.1)
-      vite: 6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)
-      vitefu: 1.1.2(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
+      vite: 6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)
+      vitefu: 1.1.2(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
     transitivePeerDependencies:
       - supports-color
 
@@ -3720,13 +3720,13 @@ snapshots:
       chai: 6.2.2
       tinyrainbow: 3.1.0
 
-  '@vitest/mocker@4.1.12(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))':
+  '@vitest/mocker@4.1.12(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))':
     dependencies:
       '@vitest/spy': 4.1.12
       estree-walker: 3.0.3
       magic-string: 0.30.21
     optionalDependencies:
-      vite: 6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)
+      vite: 6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)
 
   '@vitest/pretty-format@4.1.12':
     dependencies:
@@ -5000,7 +5000,7 @@ snapshots:
 
   vary@1.1.2: {}
 
-  vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0):
+  vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0):
     dependencies:
       esbuild: 0.27.7
       fdir: 6.5.0(picomatch@4.0.7)
@@ -5015,14 +5015,14 @@ snapshots:
       lightningcss: 1.32.0
       tsx: 4.21.0
 
-  vitefu@1.1.2(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)):
+  vitefu@1.1.2(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)):
     optionalDependencies:
-      vite: 6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)
+      vite: 6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)
 
-  vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(happy-dom@21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3))(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)):
+  vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(happy-dom@21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3))(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)):
     dependencies:
       '@vitest/expect': 4.1.12
-      '@vitest/mocker': 4.1.12(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
+      '@vitest/mocker': 4.1.12(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))
       '@vitest/pretty-format': 4.1.12
       '@vitest/runner': 4.1.12
       '@vitest/snapshot': 4.1.12
@@ -5039,7 +5039,7 @@ snapshots:
       tinyexec: 1.3.0
       tinyglobby: 0.2.17
       tinyrainbow: 3.1.0
-      vite: 6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)
+      vite: 6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@opentelemetry/api': 1.9.1
@@ -5076,12 +5076,12 @@ snapshots:
       '@cloudflare/workerd-linux-arm64': 1.20261208.1
       '@cloudflare/workerd-windows-64': 1.20261208.1
 
-  wrangler@4.173.1(@types/node@22.20.8)(vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(happy-dom@21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3))(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))):
+  wrangler@4.173.1(@types/node@22.20.8)(vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(happy-dom@21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3))(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0))):
     dependencies:
       '@cloudflare/kv-asset-handler': 0.5.1
       '@cloudflare/unenv-preset': 2.16.2(unenv@2.0.0-rc.24)(workerd@1.20261208.1)
       '@cloudflare/workers-types': 5.20261208.1
-      '@cloudflare/workers-utils': 0.64.0(vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(happy-dom@21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3))(vite@6.4.5(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)))
+      '@cloudflare/workers-utils': 0.64.0(vitest@4.1.12(@opentelemetry/api@1.9.1)(@types/node@22.20.8)(happy-dom@21.0.4(patch_hash=8828327337fcb7e7ae0ec3d5184c2fd0f188852f611c461caf93fb490f2726e3))(vite@6.4.6(@types/node@22.20.8)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.21.0)))
       '@cspotcode/source-map-support': 0.8.1
       '@types/yargs': 17.0.24
       cloudflare: 5.2.0

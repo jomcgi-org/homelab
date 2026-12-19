@@ -21,4 +21,4 @@ image:
 
 apkoLockMaintenance:
   activeDeadlineSeconds: 3300
-  suspend: true
+  suspend: false
