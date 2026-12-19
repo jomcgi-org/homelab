@@ -2,7 +2,7 @@ load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 load("//bazel/tools/oci:go_image.bzl", "go_image")
 
 go_library(
-    name = "bazel-scaleset_lib",
+    name = "scaleset-bridge_lib",
     srcs = [
         "config.go",
         "main.go",
@@ -27,21 +27,21 @@ go_library(
 )
 
 go_binary(
-    name = "bazel-scaleset",
-    embed = [":bazel-scaleset_lib"],
+    name = "scaleset-bridge",
+    embed = [":scaleset-bridge_lib"],
     pure = "on",
     static = "on",
     visibility = ["//visibility:public"],
 )
 
 go_test(
-    name = "bazel-scaleset_test",
+    name = "scaleset-bridge_test",
     srcs = [
         "config_test.go",
         "scaler_test.go",
         "substrate_test.go",
     ],
-    embed = [":bazel-scaleset_lib"],
+    embed = [":scaleset-bridge_lib"],
     deps = [
         "//projects/factory/run/ateapi",
         "@com_github_actions_scaleset//:scaleset",
@@ -56,6 +56,6 @@ go_test(
 
 go_image(
     name = "image",
-    binary = ":bazel-scaleset",
+    binary = ":scaleset-bridge",
     repository = "ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/scaleset-bridge",
 )
