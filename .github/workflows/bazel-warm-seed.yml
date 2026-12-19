@@ -182,7 +182,9 @@ jobs:
           trap 'sudo rm -rf "${work}"' EXIT
           mkdir -p "${work}/bazel-out" "${work}/ws"
           tar -cf - --exclude='.git' . | tar -xf - -C "${work}/ws"
-          chmod 0777 "${work}" "${work}/bazel-out" "${work}/ws"
+          sudo chown 0:0 "${work}/bazel-out"
+          sudo chmod 0755 "${work}/bazel-out"
+          chmod 0777 "${work}" "${work}/ws"
 
           # Materialize external repos (including unhashed pip indexes) into
           # /bazel-out and record MODULE.bazel.lock so offline seed boot needs
@@ -216,7 +218,9 @@ jobs:
             '
 
           sudo cp "${work}/ws/MODULE.bazel.lock" "${work}/bazel-out/MODULE.bazel.lock"
+          sudo chown -R 0:0 "${work}/bazel-out"
           sudo chmod -R a+rX "${work}/bazel-out"
+          sudo chmod 0755 "${work}/bazel-out"
 
           # Verify 100% offline boot (--network=none + --nofetch) on a fresh copy.
           sudo cp -a "${work}/bazel-out" "${work}/bazel-out-verify"
@@ -250,7 +254,7 @@ jobs:
                 shutdown
             '
 
-          tar -C "${work}" -czf "${work}/layer2.tar.gz" bazel-out
+          sudo tar -C "${work}" --numeric-owner -czf "${work}/layer2.tar.gz" bazel-out
           ls -lh "${work}/layer2.tar.gz"
           crane append \
             --platform linux/amd64 \
