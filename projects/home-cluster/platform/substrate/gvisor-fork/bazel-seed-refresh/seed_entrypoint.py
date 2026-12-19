@@ -34,8 +34,7 @@ from pathlib import Path
 BAZEL_BIN = os.environ.get("BAZEL_BIN", "/usr/local/bin/bazel")
 WORKSPACE = Path(os.environ.get("BAZEL_WORKSPACE", "/ws"))
 INSTALL_BASE = os.environ.get("BAZEL_INSTALL_BASE", "/bazel-install")
-REPO_CACHE = os.environ.get("BAZEL_REPO_CACHE", "/repo-cache")
-OUTPUT_USER_ROOT = os.environ.get("BAZEL_OUTPUT_USER_ROOT", "/tmp/bazel-out")
+OUTPUT_USER_ROOT = os.environ.get("BAZEL_OUTPUT_USER_ROOT", "/bazel-out")
 META_FILE = Path(os.environ.get("BAZEL_SEED_META", "/etc/bazel-seed-meta.json"))
 WARM_TARGETS = [
     t
@@ -76,9 +75,8 @@ def bazel_base_argv() -> list[str]:
 
 def repo_cache_flags() -> list[str]:
     return [
-        "--noexperimental_repository_cache_hardlinks",
-        f"--repository_cache={REPO_CACHE}",
-        f"--repo_contents_cache={REPO_CACHE}/contents",
+        "--repository_cache=",
+        "--repo_contents_cache=",
     ]
 
 
@@ -96,7 +94,7 @@ def bazel_info_pid() -> int:
 def warm_seed(targets: list[str]) -> tuple[int, float]:
     """Warm the Bazel Skyframe JVM offline with nativelink toolchain options."""
     start = time.monotonic()
-    cached_lock = Path(REPO_CACHE) / "MODULE.bazel.lock"
+    cached_lock = Path(OUTPUT_USER_ROOT) / "MODULE.bazel.lock"
     if cached_lock.exists():
         shutil.copyfile(cached_lock, WORKSPACE / "MODULE.bazel.lock")
     cmd = [
@@ -109,6 +107,7 @@ def warm_seed(targets: list[str]) -> tuple[int, float]:
         "--noremote_accept_cached",
         "--noremote_upload_local_results",
         "--lockfile_mode=error",
+        "--nofetch",
         *repo_cache_flags(),
         "--",
         *targets,
