@@ -61,22 +61,22 @@
     "binaries": [
       {
         "kind": "file",
-        "url": "https://github.com/buildbuddy-io/bazel/releases/download/5.0.516/bazel-5.0.516-linux-arm64",
-        "sha256": "4066827c43ccda642dc87b7a4e4016ebf7cbf959c31c8316d7cca52531d38c2b",
+        "url": "https://github.com/buildbuddy-io/bazel/releases/download/5.0.517/bazel-5.0.517-linux-arm64",
+        "sha256": "a2725f29b972d372f51896603f1fa9b6649eeafaf77b30551696fde9ec3946a9",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/buildbuddy-io/bazel/releases/download/5.0.516/bazel-5.0.516-linux-x86_64",
-        "sha256": "436180b06bbed6aa9cd65c680b4f65d1001c8830626ea885f5e2b87e968113d1",
+        "url": "https://github.com/buildbuddy-io/bazel/releases/download/5.0.517/bazel-5.0.517-linux-x86_64",
+        "sha256": "5acd7bdc6d79539c1fe8db1502c20e86119624a403aae257160f3ab24598ae69",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/buildbuddy-io/bazel/releases/download/5.0.516/bazel-5.0.516-darwin-arm64",
-        "sha256": "f37072a382644e0b72ec196b5bf68d699f796c078ee40fd5d6b8e5c261a840b8",
+        "url": "https://github.com/buildbuddy-io/bazel/releases/download/5.0.517/bazel-5.0.517-darwin-arm64",
+        "sha256": "f59adaa21240583a977fa716d4c9fb270826849eaa1813dda396e4d6dfa9a788",
         "os": "macos",
         "cpu": "arm64"
       }
