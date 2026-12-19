@@ -14,6 +14,7 @@ Python services), those live in [`//bazel/tools/oci`](../oci/README.md).
 | Tool / group                           | Source                                                     |
 | -------------------------------------- | ---------------------------------------------------------- |
 | `argocd`, `bb`, `buildifier`, `buildozer`, `claude`, `crane`, `gh`, `gofumpt`, `helm`, `kind`, `op`, `ruff`, `shellcheck`, `shfmt` | multitool lockfile (per-platform binary repos) |
+| `homelab-gazelle`                      | Cross-compiled pure-Go `//:gazelle_binary` (`go`, `proto`, `bzl`, `argocd`) |
 | `node`                                 | `@nodejs_{platform}//:node_bin` from rules_nodejs          |
 | Python runtime + stdlib + pip packages | `py_image_layer` from `@aspect_rules_py`, with platform transitions |
 | `pnpm`                                 | `@pnpm//:pkg` (aspect_rules_js)                            |
@@ -29,19 +30,17 @@ entry point relative to the extracted image root.
 
 ### What it deliberately does not contain
 
-No `gazelle`. The multitool lockfile's gazelle is
+No bare `gazelle`. The multitool lockfile's `gazelle` is
 [aspect-gazelle](https://github.com/aspect-build/aspect-gazelle), a different
-program from this repo's `//:gazelle_binary` (bazel-gazelle plus the helm,
-bzl, go, and proto extensions). Put it on `$PATH` and anything
-calling bare `gazelle` regenerates BUILD files by aspect-gazelle's defaults,
-which rewrites external Go deps to `:go_default_library` targets that do not
-exist and fails analysis. The former PATH tool bundle already excluded it for
-this reason; the exclusion was lost when ADR tooling/001 moved tool distribution
-to this image, and shipping it here reintroduced the silent corruption.
+program from this repo's `//:gazelle_binary`. Putting bare `gazelle` on `$PATH`
+causes tools calling `gazelle` directly to rewrite external Go deps to
+`:go_default_library` targets that do not exist and fail analysis.
 
-Every other non-Linux entry in this image is a downloaded prebuilt, never a
-built one. Ephemeral Go BUILD generation runs through `bazel/sync/sync-all.sh`,
-and tracked formatting runs in CI's Format stage via
+Instead, `:gazelle_tar` cross-compiles the pure-Go `//:gazelle_binary` and
+installs it as `/usr/bin/homelab-gazelle`. `bazel/sync/sync-all.sh` invokes
+`homelab-gazelle` directly with the generated `bazel/generated.go_repo_config.WORKSPACE`
+so ephemeral Go `BUILD` generation finishes in under a second without invoking
+`bazel run //:gazelle`. Tracked formatting still runs in CI's Format stage via
 `bazel run //bazel/tools/format:format`.
 
 ## Build targets

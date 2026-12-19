@@ -21,6 +21,12 @@ from bazel.sync.engine import (
     main,
     sync_workspace,
 )
+from bazel.sync.go_repo_config import (
+    GO_REPO_CONFIG_PATH,
+    importpath_to_bazel_repo_name,
+    parse_go_mod,
+    render_go_repo_config,
+)
 from bazel.sync.image_toml import (
     ImageTomlError,
     default_lock_repo,
@@ -1928,6 +1934,121 @@ source = { registry = "https://pypi.org/simple" }
             self.assertTrue(cleanup.ok)
             self.assertEqual(cleanup.deleted, ("projects/pyapp/BUILD",))
             self.assertFalse(build_path.exists())
+
+
+class GoRepoConfigTest(unittest.TestCase):
+    def test_importpath_to_bazel_repo_name(self) -> None:
+        cases = {
+            "github.com/google/uuid": "com_github_google_uuid",
+            "github.com/google/cel-go": "com_github_google_cel_go",
+            "gopkg.in/yaml.v3": "in_gopkg_yaml_v3",
+            "k8s.io/client-go": "io_k8s_client_go",
+            "go.opentelemetry.io/otel/trace": "io_opentelemetry_go_otel_trace",
+            "dario.cat/mergo": "cat_dario_mergo",
+            "golang.org/x/sync": "org_golang_x_sync",
+            "github.com/antlr4-go/antlr/v4": "com_github_antlr4_go_antlr_v4",
+        }
+        for importpath, expected in cases.items():
+            with self.subTest(importpath=importpath):
+                self.assertEqual(importpath_to_bazel_repo_name(importpath), expected)
+
+    def test_parse_go_mod_and_render_repo_config(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertIsNone(render_go_repo_config(root))
+            _write(
+                root,
+                "go.mod",
+                """module github.com/example/demo
+
+go 1.24
+
+require (
+\tgithub.com/google/cel-go v0.20.0
+\tgithub.com/google/uuid v1.6.0 // indirect
+\tgithub.com/bazelbuild/bazel-gazelle v0.45.0
+)
+
+require k8s.io/apimachinery v0.31.0
+""",
+            )
+            _write(
+                root,
+                "MODULE.bazel",
+                """module(name = "demo")
+bazel_dep(name = "gazelle", version = "0.47.0")
+bazel_dep(name = "rules_go", version = "0.59.0")
+""",
+            )
+            mod, reqs = parse_go_mod(root / "go.mod")
+            self.assertEqual(mod, "github.com/example/demo")
+            self.assertEqual(
+                reqs,
+                [
+                    "github.com/google/cel-go",
+                    "github.com/google/uuid",
+                    "k8s.io/apimachinery",
+                ],
+            )
+            rendered = render_go_repo_config(
+                root,
+                naming_conventions={"github.com/google/cel-go": "go_default_library"},
+            )
+            assert rendered is not None
+            self.assertTrue(rendered.startswith(f"{GENERATED_HEADER}\n"))
+            self.assertIn('name = "@demo"', rendered)
+            self.assertIn('importpath = "github.com/example/demo"', rendered)
+            self.assertIn('name = "@gazelle+"', rendered)
+            self.assertIn('name = "@rules_go+"', rendered)
+            self.assertIn('name = "com_github_google_cel_go"', rendered)
+            self.assertIn('build_naming_convention = "go_default_library"', rendered)
+            self.assertIn('name = "com_github_google_uuid"', rendered)
+            self.assertIn('name = "io_k8s_apimachinery"', rendered)
+
+    def test_sync_emits_go_repo_config_and_validates_config_section(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root,
+                "bazel.toml",
+                """[sync]
+generated_module = "bazel/generated.MODULE.bazel"
+allow_manual_build_files = []
+
+[go.repo_naming_conventions]
+"github.com/google/cel-go" = "go_default_library"
+""",
+            )
+            _write(
+                root,
+                "go.mod",
+                "module github.com/example/demo\n\nrequire github.com/google/cel-go v0.20.0\n",
+            )
+            _write(root, "MODULE.bazel", 'module(name = "demo")\n')
+
+            cfg = load_config(root)
+            self.assertEqual(
+                cfg.go_repo_naming_conventions,
+                {"github.com/google/cel-go": "go_default_library"},
+            )
+            # Verify fallback TOML parser parity for [go.repo_naming_conventions]
+            raw = (root / "bazel.toml").read_text(encoding="utf-8")
+            self.assertEqual(_parse_toml_fallback(raw), parse_toml(raw))
+
+            synced = sync_workspace(root, check=False)
+            self.assertTrue(synced.ok)
+            self.assertIn(GO_REPO_CONFIG_PATH, synced.created)
+            self.assertTrue((root / GO_REPO_CONFIG_PATH).is_file())
+            self.assertTrue(sync_workspace(root, check=True).ok)
+
+            # Invalid convention value fails config validation
+            _write(
+                root,
+                "bazel.toml",
+                '[go.repo_naming_conventions]\n"github.com/google/cel-go" = "bad"\n',
+            )
+            with self.assertRaises(ConfigError):
+                load_config(root)
 
 
 if __name__ == "__main__":

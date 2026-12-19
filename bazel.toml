@@ -307,3 +307,6 @@ trips_lock = "//projects/trips/image:apko.lock.json"
 wolfi_busybox_base_lock = "//bazel/images/bases:busybox/apko.lock.json"
 wolfi_python313_base_lock = "//bazel/images/bases:python3.13/apko.lock.json"
 wolfi_static_base_lock = "//bazel/images/bases:static/apko.lock.json"
+
+[go.repo_naming_conventions]
+"github.com/google/cel-go" = "go_default_library"

@@ -21,6 +21,10 @@ from bazel.sync.config import (
     SyncConfig,
     load_config,
 )
+from bazel.sync.go_repo_config import (
+    GO_REPO_CONFIG_PATH,
+    render_go_repo_config,
+)
 from bazel.sync.image_toml import (
     IMAGE_MANIFEST_FILENAME,
     ImageTomlError,
@@ -174,12 +178,15 @@ def scan_workspace(workspace: Path) -> WorkspaceScan:
                 image_manifests.add(rel_path)
             if filename == PY_MANIFEST_FILENAME:
                 py_manifests.add(rel_path)
-            head = _read_header_prefix(full_path, _MAX_HEADER_READ_LEN)
-            if head is not None:
-                if _matches_first_line(head, GENERATED_HEADER_BYTES):
-                    generated_files.add(rel_path)
-                elif _matches_first_line(head, GAZELLE_GO_HEADER_BYTES):
-                    gazelle_go_files.add(rel_path)
+            if filename in BUILD_FILENAMES or filename.endswith(
+                (".bazel", ".bzl", ".WORKSPACE")
+            ):
+                head = _read_header_prefix(full_path, _MAX_HEADER_READ_LEN)
+                if head is not None:
+                    if _matches_first_line(head, GENERATED_HEADER_BYTES):
+                        generated_files.add(rel_path)
+                    elif _matches_first_line(head, GAZELLE_GO_HEADER_BYTES):
+                        gazelle_go_files.add(rel_path)
 
     return WorkspaceScan(
         build_files=frozenset(build_files),
@@ -198,6 +205,7 @@ def compute_expected_files(
     """Compute the full map of expected generated files and their contents."""
     reserved_paths = {
         config.generated_module,
+        GO_REPO_CONFIG_PATH,
         IMAGES_BUILD_PATH,
         DIGESTS_BUILD_PATH,
     }
@@ -259,6 +267,12 @@ def compute_expected_files(
         IMAGES_BUILD_PATH: render_images_build(targets),
         DIGESTS_BUILD_PATH: render_digests_build(targets),
     }
+    go_repo_config = render_go_repo_config(
+        workspace,
+        naming_conventions=config.go_repo_naming_conventions,
+    )
+    if go_repo_config is not None:
+        expected[GO_REPO_CONFIG_PATH] = go_repo_config
     expected.update(generated_image_builds)
     expected.update(generated_py_builds)
     return expected
