@@ -34,6 +34,7 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -106,7 +107,7 @@ spec:
         - name: github-app
           secret:
             secretName: {{ .Values.github.onePassword.secretName }}
-            defaultMode: 0400
+            defaultMode: 0440
         - name: ate-token
           projected:
             sources:

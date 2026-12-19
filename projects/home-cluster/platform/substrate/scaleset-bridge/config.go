@@ -144,21 +144,35 @@ func LoadGitHubCredentials(dir string) (GitHubCredentials, error) {
 	if strings.TrimSpace(dir) == "" {
 		return GitHubCredentials{}, errors.New("github secret dir is required")
 	}
-	readField := func(names ...string) string {
+	readField := func(names ...string) (string, error) {
 		for _, name := range names {
-			b, err := os.ReadFile(filepath.Join(dir, name))
-			if err == nil {
-				if v := strings.TrimSpace(string(b)); v != "" {
-					return v
+			path := filepath.Join(dir, name)
+			b, err := os.ReadFile(path)
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					continue
 				}
+				return "", fmt.Errorf("read %s: %w", path, err)
+			}
+			if v := strings.TrimSpace(string(b)); v != "" {
+				return v, nil
 			}
 		}
-		return ""
+		return "", nil
 	}
 
-	clientID := readField("client-id", "client_id", "app-id", "app_id")
-	installStr := readField("installation-id", "installation_id")
-	privateKey := readField("private-key", "private_key")
+	clientID, err := readField("client-id", "client_id", "app-id", "app_id")
+	if err != nil {
+		return GitHubCredentials{}, err
+	}
+	installStr, err := readField("installation-id", "installation_id")
+	if err != nil {
+		return GitHubCredentials{}, err
+	}
+	privateKey, err := readField("private-key", "private_key")
+	if err != nil {
+		return GitHubCredentials{}, err
+	}
 
 	if clientID != "" || installStr != "" || privateKey != "" {
 		if clientID == "" || installStr == "" || privateKey == "" {
@@ -179,7 +193,11 @@ func LoadGitHubCredentials(dir string) (GitHubCredentials, error) {
 		return GitHubCredentials{App: auth}, nil
 	}
 
-	if token := readField("token", "pat", "github-token"); token != "" {
+	token, err := readField("token", "pat", "github-token")
+	if err != nil {
+		return GitHubCredentials{}, err
+	}
+	if token != "" {
 		return GitHubCredentials{Token: token}, nil
 	}
 
