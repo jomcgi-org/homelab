@@ -28,6 +28,7 @@ resources:
   - ./kube-access # RBAC for kubectl through Authentik at factory-kube.jomcgi.dev
   - ./authentik # Identity provider at factory-auth.jomcgi.dev
   - ./garage # S3 object store with two copies per object; workload buckets and WAL archives
+  - ./nativelink # NativeLink RBE CAS, Action Cache and Ubuntu 22.04 workers (HOME-2495)
   - ../../factory/buckets # The factory namespace's Garage bucket keys
   - ../../factory/db # The factory's CNPG Cluster (itsaplan and factory_v2) and its Secrets in factory
   - ../../factory/temporal-db # Dedicated PostgreSQL 16 CNPG Cluster for Temporal (Factory v2) and its Secrets in factory

@@ -35,6 +35,7 @@ py_test(
         "//projects/home-cluster/platform/grafana/resources:audit_manifests",
         "//projects/home-cluster/platform/kargo:application.yaml",
         "//projects/home-cluster/platform/kargo/chart",
+        "//projects/home-cluster/platform/nativelink/resources:audit_manifests",
         "//projects/home-cluster/platform/onepassword:application.yaml",
         "//projects/home-cluster/platform/onepassword/chart",
         "//projects/home-cluster/platform/otel-collector:application.yaml",

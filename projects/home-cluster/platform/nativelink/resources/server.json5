@@ -1,0 +1,110 @@
+// NativeLink v1.10.3 CAS + AC + SimpleScheduler + WorkerApi configuration.
+// Strict disk LRU caps keep total CAS+AC usage under 17 GiB on the 20 GiB PVC.
+{
+  stores: [
+    {
+      name: "CAS_MAIN_STORE",
+      compression: {
+        compression_algorithm: {
+          lz4: {},
+        },
+        backend: {
+          filesystem: {
+            content_path: "/var/lib/nativelink/cas/content",
+            temp_path: "/var/lib/nativelink/cas/tmp",
+            eviction_policy: {
+              // 16 GiB hard LRU cap on compressed CAS objects.
+              max_bytes: 17179869184,
+            },
+          },
+        },
+      },
+    },
+    {
+      name: "AC_MAIN_STORE",
+      filesystem: {
+        content_path: "/var/lib/nativelink/ac/content",
+        temp_path: "/var/lib/nativelink/ac/tmp",
+        eviction_policy: {
+          // 1 GiB hard LRU cap on action cache metadata.
+          max_bytes: 1073741824,
+        },
+      },
+    },
+  ],
+  schedulers: [
+    {
+      name: "MAIN_SCHEDULER",
+      simple: {
+        supported_platform_properties: {
+          cpu_count: "minimum",
+          "OSFamily": "exact",
+          "Arch": "exact",
+          "container-image": "exact",
+          "dockerNetwork": "exact",
+        },
+      },
+    },
+  ],
+  servers: [
+    {
+      name: "public",
+      listener: {
+        http: {
+          socket_address: "0.0.0.0:50051",
+        },
+      },
+      services: {
+        cas: [
+          {
+            instance_name: "",
+            cas_store: "CAS_MAIN_STORE",
+          },
+        ],
+        ac: [
+          {
+            instance_name: "",
+            ac_store: "AC_MAIN_STORE",
+          },
+        ],
+        execution: [
+          {
+            instance_name: "",
+            cas_store: "CAS_MAIN_STORE",
+            scheduler: "MAIN_SCHEDULER",
+          },
+        ],
+        bytestream: [
+          {
+            instance_name: "",
+            cas_store: "CAS_MAIN_STORE",
+            recover_unknown_uuid_resumes: true,
+          },
+        ],
+        capabilities: [
+          {
+            instance_name: "",
+            remote_execution: {
+              scheduler: "MAIN_SCHEDULER",
+            },
+          },
+        ],
+        health: {},
+      },
+    },
+    {
+      name: "internal",
+      listener: {
+        http: {
+          socket_address: "0.0.0.0:50061",
+        },
+      },
+      services: {
+        worker_api: {
+          scheduler: "MAIN_SCHEDULER",
+        },
+        health: {},
+      },
+    },
+  ],
+}
