@@ -48,7 +48,8 @@ resolve_gazelle_bin() {
 		command -v homelab-gazelle
 		return 0
 	fi
-	local cached="$workspace/bazel-bin/gazelle_binary_/gazelle_binary"
+	local cached="$workspace/bazel/.homelab-gazelle"
+	local built="$workspace/bazel-bin/gazelle_binary_/gazelle_binary"
 	local stamp_file="$workspace/bazel/.gazelle-binary.stamp"
 	local want_stamp=""
 	want_stamp="$(gazelle_stamp)"
@@ -58,8 +59,13 @@ resolve_gazelle_bin() {
 	fi
 	local bazel_bin=""
 	if bazel_bin="$(bazel_cmd)"; then
-		"$bazel_bin" build --config=ci //:gazelle_binary >&2
-		if [[ -x "$cached" ]]; then
+		# --remote_download_toplevel ensures the binary is materialized locally even
+		# when --config=ci enables --remote_download_outputs=minimal.
+		"$bazel_bin" build --config=ci --remote_download_toplevel //:gazelle_binary >&2
+		if [[ -x "$built" ]]; then
+			cp -fL "$built" "$cached.tmp"
+			chmod 0755 "$cached.tmp"
+			mv -f "$cached.tmp" "$cached"
 			printf '%s\n' "$want_stamp" >"$stamp_file"
 			printf '%s\n' "$cached"
 			return 0
@@ -73,7 +79,7 @@ if [[ -f "$repo_config" ]] && gazelle_bin="$(resolve_gazelle_bin)"; then
 		"$gazelle_bin" update -bzlmod -repo_config "$repo_config" -lang=go,proto
 else
 	bazel_bin="$(bazel_cmd)"
-	"$bazel_bin" run //:gazelle --config=ci -- -lang=go,proto
+	"$bazel_bin" run //:gazelle --config=ci --remote_download_toplevel -- -lang=go,proto
 fi
 
 ./bazel/sync/bazel-sync --post-gazelle
