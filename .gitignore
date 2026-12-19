@@ -76,3 +76,17 @@ dist-preview/
 /bazel/generated.MODULE.bazel
 /bazel/images/BUILD
 /bazel/images/digests/BUILD
+/projects/factory/alert-relay/image/BUILD
+/projects/factory/broker/image/BUILD
+/projects/factory/github-receiver/image/BUILD
+/projects/factory/push-guard/image/BUILD
+/projects/factory/reviewer/image/BUILD
+/projects/factory/run/image/BUILD
+/projects/factory/v2/artifacts/image/BUILD
+/projects/factory/v2/temporal-server/image/BUILD
+/projects/factory/v2/worker/image/BUILD
+/projects/home-cluster/platform/substrate/egress-scan/gate/image/BUILD
+/projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate/image/BUILD
+/projects/home-cluster/platform/t3-ate/image/BUILD
+/projects/personal-mcp/image/BUILD
+/projects/scotland-connector/image/BUILD

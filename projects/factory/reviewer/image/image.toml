@@ -1,0 +1,7 @@
+base = "busybox"
+repository = "ghcr.io/jomcgi/homelab/projects/factory/reviewer"
+entrypoint = ["/usr/local/bin/reviewer"]
+
+[[binaries]]
+target = "//projects/factory/reviewer/cmd/reviewer"
+dest = "/usr/local/bin/reviewer"

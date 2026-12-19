@@ -17,6 +17,12 @@ from bazel.sync.config import (
     SyncConfig,
     load_config,
 )
+from bazel.sync.image_toml import (
+    IMAGE_MANIFEST_FILENAME,
+    ImageTomlError,
+    load_image_manifest,
+    render_image_build,
+)
 from bazel.sync.images_gen import (
     DIGESTS_BUILD_PATH,
     IMAGES_BUILD_PATH,
@@ -42,10 +48,11 @@ _HEADER_READ_LEN = len(GENERATED_HEADER_BYTES) + 1
 
 @dataclass(frozen=True)
 class WorkspaceScan:
-    """Workspace-relative BUILD files and existing bazel-sync generated files."""
+    """Workspace-relative BUILD files, image.toml manifests, and generated files."""
 
     build_files: frozenset[str]
     generated_files: frozenset[str]
+    image_manifests: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -100,9 +107,10 @@ def has_generated_header(path: Path) -> bool:
 
 
 def scan_workspace(workspace: Path) -> WorkspaceScan:
-    """Walk the workspace once to find BUILD files and generated files."""
+    """Walk the workspace once to find BUILD files, image.toml manifests, and generated files."""
     build_files: set[str] = set()
     generated_files: set[str] = set()
+    image_manifests: set[str] = set()
     root_path = workspace.resolve()
 
     for current_dir, dirnames, filenames in os.walk(root_path):
@@ -115,12 +123,15 @@ def scan_workspace(workspace: Path) -> WorkspaceScan:
             rel_path = full_path.relative_to(root_path).as_posix()
             if filename in BUILD_FILENAMES:
                 build_files.add(rel_path)
+            if filename == IMAGE_MANIFEST_FILENAME:
+                image_manifests.add(rel_path)
             if has_generated_header(full_path):
                 generated_files.add(rel_path)
 
     return WorkspaceScan(
         build_files=frozenset(build_files),
         generated_files=frozenset(generated_files),
+        image_manifests=frozenset(image_manifests),
     )
 
 
@@ -130,19 +141,53 @@ def compute_expected_files(
     scan: WorkspaceScan,
 ) -> dict[str, str]:
     """Compute the full map of expected generated files and their contents."""
+    reserved_paths = {
+        config.generated_module,
+        IMAGES_BUILD_PATH,
+        DIGESTS_BUILD_PATH,
+    }
+    generated_image_builds: dict[str, str] = {}
+    merged_apko_locks: dict[str, str] = dict(config.apko_locks)
+
+    for manifest_rel in sorted(scan.image_manifests):
+        manifest = load_image_manifest(workspace, manifest_rel)
+        if manifest.build_relpath in reserved_paths:
+            raise ImageTomlError(
+                f"{manifest_rel}: generated output {manifest.build_relpath!r} "
+                "collides with a reserved bazel-sync output"
+            )
+        generated_image_builds[manifest.build_relpath] = render_image_build(manifest)
+        if manifest.is_tier2:
+            assert manifest.lock_repo is not None
+            assert manifest.apko_lock_label is not None
+            existing = merged_apko_locks.get(manifest.lock_repo)
+            if existing is not None and existing != manifest.apko_lock_label:
+                raise ImageTomlError(
+                    f"{manifest_rel}: apko lock repo {manifest.lock_repo!r} "
+                    f"conflicts with existing mapping {existing!r}"
+                )
+            merged_apko_locks[manifest.lock_repo] = manifest.apko_lock_label
+
     source_build_files = [
         path
         for path in scan.build_files
         if path not in {IMAGES_BUILD_PATH, DIGESTS_BUILD_PATH}
         and path not in scan.generated_files
+        and path not in generated_image_builds
     ]
-    targets = discover_push_targets(workspace, source_build_files)
+    targets = discover_push_targets(
+        workspace,
+        source_build_files,
+        extra_sources=generated_image_builds,
+    )
 
-    return {
-        config.generated_module: render_generated_module(config.apko_locks),
+    expected: dict[str, str] = {
+        config.generated_module: render_generated_module(merged_apko_locks),
         IMAGES_BUILD_PATH: render_images_build(targets),
         DIGESTS_BUILD_PATH: render_digests_build(targets),
     }
+    expected.update(generated_image_builds)
+    return expected
 
 
 def sync_workspace(

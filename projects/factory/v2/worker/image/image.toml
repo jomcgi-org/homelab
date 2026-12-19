@@ -1,0 +1,12 @@
+base = "busybox"
+repository = "ghcr.io/jomcgi/homelab/projects/factory/v2/worker"
+entrypoint = ["/usr/local/bin/worker"]
+build_test = true
+
+[system]
+packages = ["git"]
+lock_repo = "factory_v2_worker_lock"
+
+[[binaries]]
+target = "//projects/factory/v2/worker"
+dest = "/usr/local/bin/worker"

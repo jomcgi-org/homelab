@@ -1,0 +1,11 @@
+base = "busybox"
+repository = "ghcr.io/jomcgi/homelab/projects/scotland-connector"
+entrypoint = ["/usr/local/bin/connector"]
+
+[[binaries]]
+target = "//projects/scotland-connector/cmd/connector"
+dest = "/usr/local/bin/connector"
+
+[[binaries]]
+target = "//projects/scotland-connector/cmd/warnings-producer"
+dest = "/usr/local/bin/warnings-producer"

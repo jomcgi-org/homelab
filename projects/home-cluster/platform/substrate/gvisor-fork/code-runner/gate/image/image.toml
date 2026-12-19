@@ -1,0 +1,7 @@
+base = "busybox"
+entrypoint = ["/usr/local/bin/engine-gate"]
+build_test = true
+
+[[binaries]]
+target = "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate"
+dest = "/usr/local/bin/engine-gate"

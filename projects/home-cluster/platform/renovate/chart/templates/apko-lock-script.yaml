@@ -58,12 +58,14 @@ data:
       git clean -fd
       case "$MAINTENANCE_MODE" in
         apko)
+          apko_roots=(projects)
+          [[ -d bazel/images/bases ]] && apko_roots+=(bazel/images/bases)
           while IFS= read -r -d '' config; do
             lock="${config%.yaml}.lock.json"
             [[ -f "$lock" ]] || continue
             bazel run --extra_execution_platforms=//bazel/tools/platforms:linux_x86_64 \
               @rules_apko//apko -- lock "$config"
-          done < <(find projects -type f \( -name apko.yaml -o -name 'apko-*.yaml' \) -print0)
+          done < <(find "${apko_roots[@]}" -type f \( -name apko.yaml -o -name 'apko-*.yaml' \) -print0)
           ./bazel/tools/format/run-generators.sh
           ;;
         python)

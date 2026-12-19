@@ -1,0 +1,7 @@
+base = "busybox"
+repository = "ghcr.io/jomcgi/homelab/projects/factory/v2/artifacts"
+entrypoint = ["/usr/local/bin/factory-artifacts"]
+
+[[binaries]]
+target = "//projects/factory/v2/artifacts/cmd/artifacts"
+dest = "/usr/local/bin/factory-artifacts"

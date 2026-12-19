@@ -1,0 +1,7 @@
+base = "busybox"
+repository = "ghcr.io/jomcgi/homelab/projects/factory/broker"
+entrypoint = ["/usr/local/bin/broker"]
+
+[[binaries]]
+target = "//projects/factory/broker/cmd/broker"
+dest = "/usr/local/bin/broker"

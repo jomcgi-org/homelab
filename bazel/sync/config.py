@@ -19,7 +19,8 @@ BUILD_FILENAMES = frozenset({"BUILD", "BUILD.bazel"})
 
 _ALLOWED_TOP_LEVEL_KEYS = frozenset({"sync", "apko_locks"})
 _ALLOWED_SYNC_KEYS = frozenset({"generated_module", "allow_manual_build_files"})
-_REPO_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
+REPO_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
+_REPO_NAME_RE = REPO_NAME_RE
 
 
 class ConfigError(ValueError):
@@ -76,8 +77,188 @@ def _strip_toml_comment(line: str) -> str:
     return line
 
 
+def _unquote_toml_key(segment: str) -> str:
+    """Decode one bare or quoted TOML key segment."""
+    seg = segment.strip()
+    if not seg:
+        raise ConfigError("empty TOML key segment")
+    if seg.startswith('"') and seg.endswith('"') and len(seg) >= 2:
+        try:
+            decoded = ast.literal_eval(seg)
+        except (SyntaxError, ValueError) as exc:
+            raise ConfigError(f"invalid quoted TOML key: {seg!r}") from exc
+        if not isinstance(decoded, str):
+            raise ConfigError(f"invalid quoted TOML key: {seg!r}")
+        return decoded
+    if seg.startswith("'") and seg.endswith("'") and len(seg) >= 2:
+        return seg[1:-1]
+    return seg
+
+
+def _split_toml_key_path(raw: str) -> list[str]:
+    """Split a dotted TOML key path while respecting quoted segments."""
+    segments: list[str] = []
+    buf: list[str] = []
+    in_double = False
+    in_single = False
+    escaped = False
+    for ch in raw:
+        if escaped:
+            buf.append(ch)
+            escaped = False
+            continue
+        if in_double:
+            buf.append(ch)
+            if ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_double = False
+            continue
+        if in_single:
+            buf.append(ch)
+            if ch == "'":
+                in_single = False
+            continue
+        if ch == '"':
+            in_double = True
+            buf.append(ch)
+        elif ch == "'":
+            in_single = True
+            buf.append(ch)
+        elif ch == ".":
+            segments.append(_unquote_toml_key("".join(buf)))
+            buf = []
+        else:
+            buf.append(ch)
+    if in_double or in_single:
+        raise ConfigError(f"unterminated quoted TOML key: {raw!r}")
+    segments.append(_unquote_toml_key("".join(buf)))
+    return segments
+
+
+def _split_toml_key_value(line: str) -> tuple[str, str]:
+    """Split `key = value` on the first unquoted `=`."""
+    in_double = False
+    in_single = False
+    escaped = False
+    for idx, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if in_double:
+            if ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_double = False
+            continue
+        if in_single:
+            if ch == "'":
+                in_single = False
+            continue
+        if ch == '"':
+            in_double = True
+        elif ch == "'":
+            in_single = True
+        elif ch == "=":
+            return line[:idx], line[idx + 1 :]
+    raise ConfigError(f"expected key = value: {line!r}")
+
+
+def _split_top_level(text: str, delimiter: str = ",") -> list[str]:
+    """Split text on delimiter outside quotes, arrays, and inline tables."""
+    parts: list[str] = []
+    buf: list[str] = []
+    bracket_depth = 0
+    brace_depth = 0
+    in_double = False
+    in_single = False
+    escaped = False
+    for ch in text:
+        if escaped:
+            buf.append(ch)
+            escaped = False
+            continue
+        if in_double:
+            buf.append(ch)
+            if ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_double = False
+            continue
+        if in_single:
+            buf.append(ch)
+            if ch == "'":
+                in_single = False
+            continue
+        if ch == '"':
+            in_double = True
+            buf.append(ch)
+        elif ch == "'":
+            in_single = True
+            buf.append(ch)
+        elif ch == "[":
+            bracket_depth += 1
+            buf.append(ch)
+        elif ch == "]":
+            bracket_depth -= 1
+            buf.append(ch)
+        elif ch == "{":
+            brace_depth += 1
+            buf.append(ch)
+        elif ch == "}":
+            brace_depth -= 1
+            buf.append(ch)
+        elif ch == delimiter and bracket_depth == 0 and brace_depth == 0:
+            parts.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+    if in_double or in_single or bracket_depth != 0 or brace_depth != 0:
+        raise ConfigError(f"unterminated TOML value: {text!r}")
+    parts.append("".join(buf))
+    return parts
+
+
+def _parse_toml_array(text: str) -> list[Any]:
+    """Parse a TOML array literal."""
+    if not (text.startswith("[") and text.endswith("]")):
+        raise ConfigError(f"invalid TOML array: {text!r}")
+    inner = text[1:-1].strip()
+    if not inner:
+        return []
+    raw_items = _split_top_level(inner, ",")
+    if raw_items and not raw_items[-1].strip():
+        raw_items.pop()
+    result: list[Any] = []
+    for item in raw_items:
+        stripped = item.strip()
+        if not stripped:
+            raise ConfigError(f"empty element in TOML array: {text!r}")
+        result.append(_parse_toml_value(stripped))
+    return result
+
+
+def _parse_toml_inline_table(text: str) -> dict[str, Any]:
+    """Parse a TOML inline table literal."""
+    if not (text.startswith("{") and text.endswith("}")):
+        raise ConfigError(f"invalid TOML inline table: {text!r}")
+    inner = text[1:-1].strip()
+    if not inner:
+        return {}
+    table: dict[str, Any] = {}
+    for entry in _split_top_level(inner, ","):
+        stripped = entry.strip()
+        if not stripped:
+            raise ConfigError(f"empty entry in TOML inline table: {text!r}")
+        raw_key, raw_val = _split_toml_key_value(stripped)
+        _assign_toml_path(
+            table, _split_toml_key_path(raw_key), _parse_toml_value(raw_val)
+        )
+    return table
+
+
 def _parse_toml_value(raw: str) -> Any:
-    """Parse a TOML scalar or array literal (strings, bools, ints, lists)."""
+    """Parse a TOML scalar, array, or inline table literal."""
     text = raw.strip()
     if text == "true":
         return True
@@ -85,15 +266,61 @@ def _parse_toml_value(raw: str) -> Any:
         return False
     if text.startswith("'") and text.endswith("'") and len(text) >= 2:
         return text[1:-1]
-    if text.startswith('"') or text.startswith("["):
+    if text.startswith('"') and text.endswith('"') and len(text) >= 2:
         try:
-            # Replace bare TOML booleans inside arrays when needed.
-            return ast.literal_eval(text)
+            decoded = ast.literal_eval(text)
         except (SyntaxError, ValueError) as exc:
-            raise ConfigError(f"invalid TOML value: {text!r}") from exc
-    if re.fullmatch(r"[+-]?[0-9]+", text):
-        return int(text)
+            raise ConfigError(f"invalid TOML string: {text!r}") from exc
+        if not isinstance(decoded, str):
+            raise ConfigError(f"invalid TOML string: {text!r}")
+        return decoded
+    if text.startswith("["):
+        return _parse_toml_array(text)
+    if text.startswith("{"):
+        return _parse_toml_inline_table(text)
+    if re.fullmatch(r"[+-]?[0-9](?:_?[0-9])*", text):
+        return int(text.replace("_", ""))
     raise ConfigError(f"unsupported TOML value: {text!r}")
+
+
+def _navigate_table_parents(
+    root: dict[str, Any],
+    parts: list[str],
+    *,
+    section: str,
+) -> dict[str, Any]:
+    """Walk intermediate table segments, descending into the latest array-of-tables entry."""
+    target = root
+    for key in parts:
+        if key not in target:
+            target[key] = {}
+            target = target[key]
+        elif isinstance(target[key], dict):
+            target = target[key]
+        elif (
+            isinstance(target[key], list)
+            and target[key]
+            and isinstance(target[key][-1], dict)
+        ):
+            target = target[key][-1]
+        else:
+            raise ConfigError(f"table {section!r} collides with non-table key {key!r}")
+    return target
+
+
+def _assign_toml_path(target: dict[str, Any], parts: list[str], value: Any) -> None:
+    """Assign a value at a (possibly dotted) key path inside a table."""
+    node = target
+    for key in parts[:-1]:
+        if key not in node:
+            node[key] = {}
+        elif not isinstance(node[key], dict):
+            raise ConfigError(f"key {key!r} collides with non-table value")
+        node = node[key]
+    leaf = parts[-1]
+    if leaf in node:
+        raise ConfigError(f"duplicate TOML key: {leaf!r}")
+    node[leaf] = value
 
 
 def _parse_toml_fallback(text: str) -> dict[str, Any]:
@@ -107,24 +334,38 @@ def _parse_toml_fallback(text: str) -> dict[str, Any]:
         idx += 1
         if not line:
             continue
-        if line.startswith("[") and line.endswith("]") and not line.startswith("[["):
+        if line.startswith("[[") and line.endswith("]]"):
+            section = line[2:-2].strip()
+            if not section:
+                raise ConfigError("empty TOML array-of-tables header")
+            parts = _split_toml_key_path(section)
+            parent = _navigate_table_parents(root, parts[:-1], section=section)
+            leaf = parts[-1]
+            if leaf not in parent:
+                parent[leaf] = []
+            elif not isinstance(parent[leaf], list):
+                raise ConfigError(
+                    f"array-of-tables {section!r} collides with non-array key"
+                )
+            entry: dict[str, Any] = {}
+            parent[leaf].append(entry)
+            current = entry
+            continue
+        if line.startswith("[") and line.endswith("]"):
             section = line[1:-1].strip()
             if not section:
                 raise ConfigError("empty TOML table header")
-            target = root
-            for part in section.split("."):
-                key = part.strip().strip('"').strip("'")
-                if key not in target:
-                    target[key] = {}
-                elif not isinstance(target[key], dict):
-                    raise ConfigError(f"table {section!r} collides with non-table key")
-                target = target[key]
-            current = target
+            parts = _split_toml_key_path(section)
+            parent = _navigate_table_parents(root, parts[:-1], section=section)
+            leaf = parts[-1]
+            if leaf not in parent:
+                parent[leaf] = {}
+            elif not isinstance(parent[leaf], dict):
+                raise ConfigError(f"table {section!r} collides with non-table key")
+            current = parent[leaf]
             continue
-        if "=" not in line:
-            raise ConfigError(f"expected key = value near line {idx}: {line!r}")
-        raw_key, raw_val = line.split("=", 1)
-        key = raw_key.strip().strip('"').strip("'")
+        raw_key, raw_val = _split_toml_key_value(line)
+        key_parts = _split_toml_key_path(raw_key)
         val_text = raw_val.strip()
         if val_text.startswith("["):
             bracket_depth = 0
@@ -158,20 +399,21 @@ def _parse_toml_fallback(text: str) -> dict[str, Any]:
                 if bracket_depth <= 0:
                     break
                 if idx >= len(lines):
-                    raise ConfigError(f"unterminated array for key {key!r}")
+                    raise ConfigError(f"unterminated array for key {key_parts[-1]!r}")
                 chunks.append(_strip_toml_comment(lines[idx]).strip())
                 idx += 1
             val_text = " ".join(c for c in chunks if c)
-        if key in current:
-            raise ConfigError(f"duplicate TOML key: {key!r}")
-        current[key] = _parse_toml_value(val_text)
+        _assign_toml_path(current, key_parts, _parse_toml_value(val_text))
     return root
 
 
 def parse_toml(raw_text: str) -> dict[str, Any]:
     """Parse TOML using stdlib tomllib when available, else the fallback parser."""
     if _tomllib is not None:
-        return _tomllib.loads(raw_text)
+        try:
+            return _tomllib.loads(raw_text)
+        except _tomllib.TOMLDecodeError as exc:
+            raise ConfigError(str(exc)) from exc
     return _parse_toml_fallback(raw_text)
 
 

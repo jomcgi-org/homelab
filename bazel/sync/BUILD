@@ -9,6 +9,7 @@ py_library(
         "__init__.py",
         "config.py",
         "engine.py",
+        "image_toml.py",
         "images_gen.py",
         "module_gen.py",
         "starlark.py",

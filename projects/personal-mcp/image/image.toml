@@ -1,0 +1,8 @@
+base = "busybox"
+repository = "ghcr.io/jomcgi/homelab/projects/personal-mcp"
+entrypoint = ["/usr/local/bin/personal-mcp"]
+build_test = true
+
+[[binaries]]
+target = "//projects/personal-mcp/cmd/personal-mcp"
+dest = "/usr/local/bin/personal-mcp"

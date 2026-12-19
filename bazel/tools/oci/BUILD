@@ -69,3 +69,19 @@ bzl_library(
     srcs = ["providers.bzl"],
     visibility = ["//visibility:public"],
 )
+
+bzl_library(
+    name = "wolfi_image",
+    srcs = ["wolfi_image.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":oci_run",
+        ":providers",
+        "@aspect_bazel_lib//lib:expand_template",
+        "@aspect_bazel_lib//lib:transitions",
+        "@bazel_skylib//rules:build_test",
+        "@rules_apko//apko:defs",
+        "@rules_oci//oci:defs",
+        "@rules_shell//shell:rules_bzl",
+    ],
+)
