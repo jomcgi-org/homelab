@@ -38,7 +38,7 @@ CI writes the published OCI chart version to the [software-factory Application](
 
 ## 5. Storage
 
-CloudNativePG manages the factory, kagent, Authentik and [Grimoire](../../grimoire/data/resources/database.yaml) databases. The primary Garage stores workload objects and PostgreSQL archives with two copies on the home nodes, so those archives share the cluster's failure domain. A second, one-copy snapshot Garage (`garage-snapshots`) on agent nodes stores Substrate actor snapshots. [Factory storage and recovery](../ARCHITECTURE.md#state-and-recovery)
+CloudNativePG manages the factory, kagent, Authentik and [Grimoire](../../grimoire/data/resources/database.yaml) databases. The primary Garage stores workload objects and PostgreSQL archives with two copies on the home nodes, so those archives share the cluster's failure domain. A second, one-copy snapshot Garage (`garage-snapshots`) on agent nodes stores Substrate actor snapshots. [NativeLink](nativelink/) runs a disk-bounded Bazel RBE CAS (16 GiB LZ4), Action Cache (1 GiB) and Ubuntu 22.04 worker pool on agent nodes under Cilium default-deny. [Factory storage and recovery](../ARCHITECTURE.md#state-and-recovery)
 
 ## 6. Scheduling and capacity
 
@@ -82,3 +82,4 @@ Earlier platform decisions, including the choice of hub node pools and promotion
 | Bootstrap the factory on the rebuilt home nodes with its own GitOps root | 2026-11-13 | [Factory cluster decision](https://github.com/jomcgi-org/homelab/issues/7817) |
 | Describe both clusters as they run today. The template fit and the hub-claim check are accepted as reviewed, with no further audit | 2026-11-18 | [Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-268#comment-3938) |
 | Retire the GKE hub. Tag `hub-final` keeps its configuration, and its data stays in snapshots | 2026-11-25 | [HOME-262](https://factory-plan.jomcgi.dev/factory/issue/HOME-262) |
+| Deploy NativeLink v1.10.3 RBE with a 16 GiB CAS / 1 GiB AC LRU cap and opt-in `--config=nativelink` Bazel profile on agent nodes | 2026-12-19 | [HOME-2495](https://factory-plan.jomcgi.dev/factory/issue/HOME-2495#comment-35641) |

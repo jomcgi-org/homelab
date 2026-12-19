@@ -1,0 +1,134 @@
+# NativeLink v1.10.3 CAS, Action Cache and SimpleScheduler (HOME-2495).
+# Disk usage is bounded by NativeLink's LRU eviction policies in server.json5
+# (16 GiB LZ4-compressed CAS + 1 GiB AC on a 20 GiB local-path PVC) because
+# local-path does not enforce PVC quotas.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: nativelink
+  namespace: nativelink
+automountServiceAccountToken: false
+---
+# Client RBE gRPC endpoint (CAS, AC, ByteStream, Execution, Capabilities).
+apiVersion: v1
+kind: Service
+metadata:
+  name: nativelink
+  namespace: nativelink
+  labels:
+    app.kubernetes.io/name: nativelink
+spec:
+  selector:
+    app.kubernetes.io/name: nativelink
+  ports:
+    - name: grpc
+      port: 50051
+      targetPort: grpc
+---
+# Internal WorkerApi endpoint, reachable only from nativelink-worker pods.
+apiVersion: v1
+kind: Service
+metadata:
+  name: nativelink-worker-api
+  namespace: nativelink
+  labels:
+    app.kubernetes.io/name: nativelink
+spec:
+  selector:
+    app.kubernetes.io/name: nativelink
+  ports:
+    - name: worker-api
+      port: 50061
+      targetPort: worker-api
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: nativelink
+  namespace: nativelink
+spec:
+  serviceName: nativelink
+  replicas: 1
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nativelink
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: nativelink
+    spec:
+      serviceAccountName: nativelink
+      automountServiceAccountToken: false
+      nodeSelector:
+        factory.jomcgi.dev/agents: "true"
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: nativelink
+          image: ghcr.io/tracemachina/nativelink:v1.10.3@sha256:fcb230e76326cd56456be8b82b5d48792e1e958b7455736121b363b811f3ac51
+          args:
+            - /etc/nativelink/server.json5
+          env:
+            - name: RUST_LOG
+              value: info
+          ports:
+            - name: grpc
+              containerPort: 50051
+            - name: worker-api
+              containerPort: 50061
+          readinessProbe:
+            tcpSocket:
+              port: grpc
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: grpc
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/nativelink
+              readOnly: true
+            - name: data
+              mountPath: /var/lib/nativelink
+      volumes:
+        - name: config
+          configMap:
+            name: nativelink-config
+  volumeClaimTemplates:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: data
+        annotations:
+          argocd.argoproj.io/sync-options: Prune=false,Delete=false
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        volumeMode: Filesystem
+        resources:
+          requests:
+            storage: 20Gi

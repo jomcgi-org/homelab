@@ -74,6 +74,8 @@ py_test(
         "//projects/home-cluster/platform:kube-system-defaults/application.yaml",
         "//projects/home-cluster/platform:kube-system-defaults/kustomization.yaml",
         "//projects/home-cluster/platform:kustomization.yaml",
+        "//projects/home-cluster/platform:nativelink/application.yaml",
+        "//projects/home-cluster/platform:nativelink/kustomization.yaml",
         "//projects/home-cluster/platform:prometheus/kustomization.yaml",
         "//projects/home-cluster/platform:runtimeclasses/application.yaml",
         "//projects/home-cluster/platform:runtimeclasses/kustomization.yaml",

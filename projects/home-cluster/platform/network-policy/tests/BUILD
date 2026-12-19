@@ -21,6 +21,7 @@ py_test(
         "//projects/home-cluster/platform/garage/resources:network-policy.yaml",
         "//projects/home-cluster/platform/grafana/resources:network-policy.yaml",
         "//projects/home-cluster/platform/kargo/resources:network-policy.yaml",
+        "//projects/home-cluster/platform/nativelink/resources:network-policy.yaml",
         "//projects/home-cluster/platform/network-policy:resources/argocd.yaml",
         "//projects/home-cluster/platform/network-policy:resources/kube-system.yaml",
         "//projects/home-cluster/platform/network-policy:resources/onepassword.yaml",

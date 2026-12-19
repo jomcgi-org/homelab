@@ -68,6 +68,7 @@ KUSTOMIZE_APPLICATIONS = [
     "../../hindsight",
     "../../hindsight-discord",
     "../../home-assistant",
+    "nativelink",
     "prometheus",
     "substrate",
     "t3",

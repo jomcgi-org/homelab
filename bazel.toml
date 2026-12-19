@@ -206,6 +206,7 @@ allow_manual_build_files = [
     "projects/home-cluster/platform/kube-access/BUILD",
     "projects/home-cluster/platform/kube-access/resources/BUILD",
     "projects/home-cluster/platform/kube-system-defaults/resources/BUILD",
+    "projects/home-cluster/platform/nativelink/resources/BUILD",
     "projects/home-cluster/platform/network-policy/BUILD",
     "projects/home-cluster/platform/network-policy/tests/BUILD",
     "projects/home-cluster/platform/onepassword/BUILD",

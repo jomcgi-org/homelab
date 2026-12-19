@@ -24,6 +24,8 @@ exports_files(
         "kube-system-defaults/application.yaml",
         "kube-system-defaults/kustomization.yaml",
         "kustomization.yaml",
+        "nativelink/application.yaml",
+        "nativelink/kustomization.yaml",
         "prometheus/kustomization.yaml",
         "runtimeclasses/application.yaml",
         "runtimeclasses/kustomization.yaml",
