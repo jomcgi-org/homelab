@@ -120,6 +120,23 @@ def test_network_policies_keep_workers_hermetic_and_worker_api_private(rendered)
         {"matchLabels": {"app.kubernetes.io/name": "nativelink-worker"}}
     ]
 
+    port_50051_rules = [
+        rule
+        for rule in server_np["ingress"]
+        if any(
+            p["port"] == "50051"
+            for tp in rule.get("toPorts", [])
+            for p in tp.get("ports", [])
+        )
+    ]
+    assert len(port_50051_rules) == 1
+    assert {
+        "matchLabels": {
+            "k8s:io.kubernetes.pod.namespace": "ate-system",
+            "app": "atenet-egress",
+        }
+    } in port_50051_rules[0]["fromEndpoints"]
+
     assert "ingress" not in worker_np
     assert worker_np["egress"] == [
         {

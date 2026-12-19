@@ -104,6 +104,7 @@ def test_every_worker_pool_runs_only_on_agent_nodes() -> None:
         "code-runner",
         "coder-v2",
         "reviewer-v2",
+        "bazel-rbe",
         "pilot-systrap",
     }
     for pool in pools:
@@ -1110,6 +1111,7 @@ _FORK_NS = "substrate-gvisor-fork"
 _CODE_RUNNER_NS = "substrate-code-runner"
 _CODER_V2_NS = "substrate-coder-v2"
 _REVIEWER_V2_NS = "substrate-reviewer-v2"
+_BAZEL_RBE_NS = "substrate-bazel-rbe"
 _PILOT_SYSTRAP_NS = "substrate-pilot-systrap"
 _V2_SYSTRAP_POOLS = (
     ("substrate-pilot-systrap", "pilot-systrap"),
@@ -1135,7 +1137,7 @@ _FORK_OBJECTS = {
     ("Job", "ate-system", "gvisor-fork-x5-6"),
     ("CiliumNetworkPolicy", _FORK_NS, "substrate-workers"),
     ("Job", "ate-system", "gvisor-fork-assets-init"),
-    ("Job", "ate-system", "gvisor-fork-conformance-8"),
+    ("Job", "ate-system", "gvisor-fork-conformance-9"),
     ("Namespace", None, _FORK_NS),
     ("SandboxConfig", None, "gvisor-fork"),
     ("ServiceAccount", _FORK_NS, "fork-worker"),
@@ -1152,6 +1154,10 @@ _FORK_OBJECTS = {
     ("Namespace", None, _REVIEWER_V2_NS),
     ("ServiceAccount", _REVIEWER_V2_NS, "fork-worker"),
     ("WorkerPool", _REVIEWER_V2_NS, "reviewer-v2"),
+    ("CiliumNetworkPolicy", _BAZEL_RBE_NS, "substrate-workers"),
+    ("Namespace", None, _BAZEL_RBE_NS),
+    ("ServiceAccount", _BAZEL_RBE_NS, "fork-worker"),
+    ("WorkerPool", _BAZEL_RBE_NS, "bazel-rbe"),
     ("CiliumNetworkPolicy", _PILOT_SYSTRAP_NS, "substrate-workers"),
     ("HorizontalPodAutoscaler", _PILOT_SYSTRAP_NS, "pilot-systrap"),
     ("Namespace", None, _PILOT_SYSTRAP_NS),
@@ -1244,7 +1250,7 @@ def test_gvisor_fork_slice_is_wired() -> None:
     # its own (and deletes it), so the worker holds no seed.
     pool = _one(docs, "WorkerPool", "gvisor-fork")
     assert pool["spec"]["replicas"] == 1
-    conformance = _one(docs, "Job", "gvisor-fork-conformance-8")
+    conformance = _one(docs, "Job", "gvisor-fork-conformance-9")
     assert conformance["spec"]["suspend"] is False
     # A Pending Job leaves the Application Degraded and the cluster is request
     # tight, so the pod requests little.
@@ -1395,7 +1401,13 @@ def test_fork_seed_gate_is_on() -> None:
         if d["kind"] == "WorkerPool"
         and any(c.get("platform") == "kvm" for c in d["spec"]["sandboxClasses"])
     )
-    assert kvm_pools == ["code-runner", "coder-v2", "gvisor-fork", "reviewer-v2"]
+    assert kvm_pools == [
+        "bazel-rbe",
+        "code-runner",
+        "coder-v2",
+        "gvisor-fork",
+        "reviewer-v2",
+    ]
     # ForkSeed is nowhere else: no other container argument or variable of a
     # rendered workload names it.
     for doc in _docs():
@@ -1438,16 +1450,18 @@ _KVM_ONLY_GATE_BUILDS = {
     "fork-c75f96feaba2",
     "fork-92de8c14ecc2",
     "fork-005fcb5ff18b",
+    "fork-3be0beb25e0e",
 }
 _FORK_IMAGES = "ghcr.io/jomcgi-org/homelab/substrate-fork/"
-_FORK_TAG = "fork-005fcb5ff18b"
+_FORK_TAG = "fork-3be0beb25e0e"
 # The builds completed Jobs ran with (a Job's pod template is immutable).
 _CONFORMANCE_CLI_TAG = "fork-c7f37a993862"
 _CODE_RUNNER_CLI_TAG = "fork-92de8c14ecc2"
+_FACTORY_V2_PROVISION_CLI_TAG = "fork-005fcb5ff18b"
 _FORK_DIGESTS = {
-    "ateapi": "b08d0744bcaf70f8fb507ef6d4f7ca67c356e1234c00c7b42c9da5208b0da662",
-    "atecontroller": "30b55e4d2a2f3f08a108ac9f7d2056d4dfbdc564fca47441d50a648367886621",
-    "atelet": "463c1d31c6b78ee7c720164a0779c787be5ef2d0c6be82151db38754ca31530f",
+    "ateapi": "5ab3687ccf8f5101c1a93e5fb4733e4687818e779cea896dd0f5d0f296c17518",
+    "atecontroller": "13bdb0af33569d7cd4f5db8ccaf591723592d89c5f32aff478e5e4f5bf812c0f",
+    "atelet": "d66cbc06efd876d88bd7ac16dac00daa5c16eeee932aa52101b766e0638cd04d",
 }
 
 
@@ -1498,7 +1512,13 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
             "atelet/atelet",
         )
     }
-    for pool_name in ("gvisor-fork", "code-runner", "coder-v2", "reviewer-v2"):
+    for pool_name in (
+        "gvisor-fork",
+        "code-runner",
+        "coder-v2",
+        "reviewer-v2",
+        "bazel-rbe",
+    ):
         refs[f"workerpool/{pool_name}"] = _one(docs, "WorkerPool", pool_name)["spec"][
             "workerImage"
         ]
@@ -1507,9 +1527,9 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
     # Completed Jobs ran once and cannot change their pod template, so their
     # CLIs keep the builds they ran with.
     for job_name, cli_tag in (
-        ("gvisor-fork-conformance-8", _CONFORMANCE_CLI_TAG),
+        ("gvisor-fork-conformance-9", _CONFORMANCE_CLI_TAG),
         ("code-runner-provision-9", _CODE_RUNNER_CLI_TAG),
-        ("factory-v2-fork-provision-12", _FORK_TAG),
+        ("factory-v2-fork-provision-12", _FACTORY_V2_PROVISION_CLI_TAG),
     ):
         job = _one(docs, "Job", job_name)
         (cli,) = [
@@ -1596,6 +1616,18 @@ def test_code_runner_template_digest_and_ateapi_fork_flags() -> None:
             }
         ],
         "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+    } in egress
+    # atenet-egress allows nativelink/nativelink:50051 for bazel-rbe forked children (HOME-2496).
+    assert {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "nativelink",
+                    "app.kubernetes.io/name": "nativelink",
+                }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "50051", "protocol": "TCP"}]}],
     } in egress
 
 

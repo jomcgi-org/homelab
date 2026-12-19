@@ -12,6 +12,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 exports_files([
     "arbiter-v2-pool.yaml",
+    "bazel-rbe-pool.yaml",
     "coder-v2-pool.yaml",
     "conformance-job.yaml",
     "conformance/conformance.py",

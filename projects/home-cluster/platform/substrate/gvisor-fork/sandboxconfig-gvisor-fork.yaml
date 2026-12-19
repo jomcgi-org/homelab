@@ -1,7 +1,8 @@
 # The gVisor sandbox class built from the jomcgi-org/gvisor fork, for fork
 # slice 1 (jomcgi-org/gvisor branch fork/seed-slice1: v1 head 0250f9acf, v2
 # head 0e87d4519, v3 head 2ee7926f8, v4 head 14c4b064a on release-20261214.0
-# with MADV_DONTNEED allowed in seccomp for private-anonymous memory files).
+# with MADV_DONTNEED allowed in seccomp for private-anonymous memory files, v5
+# head 0ecbc03b2 adding opt-in allow_loopback_sockets and lo route preservation).
 # Its tarball holds runsc and gvisor-bin/ with the forkd helper beside runsc,
 # as atelet extracts it. It is public build output of the fork; it holds no
 # engine, rule or secret.
@@ -26,7 +27,7 @@ metadata:
   name: gvisor-fork
 spec:
   sandboxClass: gvisor
-  defaultVersion: v4
+  defaultVersion: v5
   versions:
     - name: v1
       state: Enabled
@@ -56,3 +57,10 @@ spec:
           gvisor:
             url: "s3://ate-snapshots/gvisor-fork-assets/amd64/9f1c0cd34a80b1048ce66af078d64359c27849782003212647ba9f286e86e9f4.tar"
             sha256: "9f1c0cd34a80b1048ce66af078d64359c27849782003212647ba9f286e86e9f4"
+    - name: v5
+      state: Enabled
+      assets:
+        amd64:
+          gvisor:
+            url: "s3://ate-snapshots/gvisor-fork-assets/amd64/2d76dbc56d2bcaaa0a98ed598a283ae4ee7605f57dd7e5fc346640ab0e2bcfae.tar"
+            sha256: "2d76dbc56d2bcaaa0a98ed598a283ae4ee7605f57dd7e5fc346640ab0e2bcfae"

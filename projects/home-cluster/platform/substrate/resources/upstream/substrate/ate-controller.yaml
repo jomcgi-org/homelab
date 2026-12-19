@@ -1,6 +1,6 @@
 # Rendered by render-upstream.sh from oci://ghcr.io/kagent-dev/substrate/helm/substrate:1.0.1
 # (sha256:336c12f7f265e1b6400529eb1ef69c8d0765872d810f18f97525c66d2ba90f86) templates/ate-controller.yaml. Do not edit.
-# Overlaid by render-upstream.sh from https://github.com/jomcgi-org/substrate 005fcb5ff18bf49edb0ac7d47f7de67f37050180 (fork overlay).
+# Overlaid by render-upstream.sh from https://github.com/jomcgi-org/substrate 3be0beb25e0e3c5ba8bd6fc32992f23f85f1c1e0 (fork overlay).
 # The atecontroller image is the fork build.
 ---
 apiVersion: v1
@@ -78,7 +78,7 @@ spec:
           runAsNonRoot: true
           capabilities:
             drop: [ALL]
-        image: ghcr.io/jomcgi-org/homelab/substrate-fork/atecontroller:fork-005fcb5ff18b@sha256:30b55e4d2a2f3f08a108ac9f7d2056d4dfbdc564fca47441d50a648367886621
+        image: ghcr.io/jomcgi-org/homelab/substrate-fork/atecontroller:fork-3be0beb25e0e@sha256:13bdb0af33569d7cd4f5db8ccaf591723592d89c5f32aff478e5e4f5bf812c0f
         resources:
           limits:
             cpu: "1"
