@@ -38,6 +38,7 @@ env:
   CRANE_VERSION: v0.22.1
   CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
   BASE_SCHEMA_VERSION: v1
+  CACHE_SCHEMA_VERSION: v2
 
 jobs:
   build:
@@ -87,7 +88,7 @@ jobs:
           lock_hash="$(
             {
               cat .bazelversion MODULE.bazel MODULE.bazel.lock
-              printf '\n%s\n' "${WARM_TARGETS}"
+              printf '\n%s\n%s\n' "${WARM_TARGETS}" "${CACHE_SCHEMA_VERSION}"
             } | sha256sum | awk '{print substr($1, 1, 12)}'
           )"
 
@@ -202,7 +203,32 @@ jobs:
               --remote_cache= \
               --noremote_accept_cached \
               --noremote_upload_local_results \
-              --lockfile_mode=off \
+              --lockfile_mode=error \
+              --noexperimental_repository_cache_hardlinks \
+              --repository_cache=/repo-cache \
+              --repo_contents_cache=/repo-cache/contents \
+              -- ${WARM_TARGETS}
+
+          # Verify the populated repo-cache boots 100% offline (--network=none).
+          docker run --rm \
+            --platform linux/amd64 \
+            --network=none \
+            -e HOME=/tmp \
+            -e USER=root \
+            -v "${PWD}:/ws:ro" \
+            -v "${work}/repo-cache:/repo-cache" \
+            -w /ws \
+            "${BASE_REF}" \
+            /usr/local/bin/bazel \
+              --install_base=/bazel-install \
+              --output_user_root=/tmp/bazel-out \
+              build --nobuild \
+              --config=nativelink \
+              --remote_executor= \
+              --remote_cache= \
+              --noremote_accept_cached \
+              --noremote_upload_local_results \
+              --lockfile_mode=error \
               --noexperimental_repository_cache_hardlinks \
               --repository_cache=/repo-cache \
               --repo_contents_cache=/repo-cache/contents \
