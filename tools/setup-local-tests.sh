@@ -22,7 +22,7 @@ export GOTOOLCHAIN=local
 export UV_CACHE_DIR=/workspace/.cloud/cache/uv
 mkdir -p "$GOBIN"
 python3 - "$repo" "$state" <<'PY'
-import hashlib, json, pathlib, re, subprocess, sys, tarfile, zipfile
+import hashlib, json, pathlib, re, subprocess, sys, tarfile, tomllib, zipfile
 repo, state = map(pathlib.Path, sys.argv[1:])
 version = 'go' + re.search(r'^go (\S+)', (repo/'go.mod').read_text(), re.M)[1]
 def download(url, path):
@@ -57,11 +57,13 @@ if not (protoc_dir/'bin/protoc').is_file():
     f'export GOBIN="{state}/bin"\n'
     'export GOTOOLCHAIN=local\n'
 )
-# Plain version constraints for a small local test venv, derived from repo lock.
-constraints=[]
-for line in (repo/'bazel/requirements/all.txt').read_text().splitlines():
-    match=re.match(r'^([A-Za-z0-9_.-]+)(?:\[[^]]+\])?==([^ ;\\]+)', line)
-    if match: constraints.append(f'{match[1]}=={match[2]}')
+# Plain version constraints for a small local test venv, derived from uv.lock.
+lock_data = tomllib.loads((repo/'uv.lock').read_text())
+constraints = [
+    f"{pkg['name']}=={pkg['version']}"
+    for pkg in lock_data.get('package', [])
+    if pkg.get('name') and pkg.get('version') and pkg.get('source', {}).get('virtual') != '.'
+]
 (state/'constraints.txt').write_text('\n'.join(dict.fromkeys(constraints))+'\n')
 PY
 # Generated above; no source file exists in the checkout.

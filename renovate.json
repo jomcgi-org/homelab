@@ -222,18 +222,14 @@
       "postUpdateOptions": ["helmUpdateSubChartArchives"]
     },
     {
-      "description": "Regenerate compiled Python locks after root manifest or security-floor updates.",
-      "matchManagers": ["pep621", "pip_requirements"],
+      "description": "Regenerate uv.lock after root pyproject.toml updates.",
+      "matchManagers": ["pep621"],
       "postUpgradeTasks": {
         "commands": ["bazel/tools/format/update-python-requirements.sh"],
-        "fileFilters": [
-          "pyproject.toml",
-          "bazel/requirements/*.txt",
-          "bazel/tools/python/gazelle_python.yaml"
-        ],
+        "fileFilters": ["pyproject.toml", "uv.lock"],
         "executionMode": "branch"
       },
-      "matchFileNames": ["pyproject.toml", "bazel/requirements/overrides.txt"]
+      "matchFileNames": ["pyproject.toml"]
     },
     {
       "description": "First-party charts are maintained outside Renovate.",
@@ -444,9 +440,6 @@
       "/^projects/[^/]+/deploy/[^/]+\\.ya?ml$/",
       "/^projects/[^/]+/resources/[^/]+\\.ya?ml$/"
     ]
-  },
-  "pip_requirements": {
-    "managerFilePatterns": ["/^bazel/requirements/overrides\\.txt$/"]
   },
   "lockFileMaintenance": {
     "enabled": true

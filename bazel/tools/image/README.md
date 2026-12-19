@@ -32,19 +32,16 @@ entry point relative to the extracted image root.
 No `gazelle`. The multitool lockfile's gazelle is
 [aspect-gazelle](https://github.com/aspect-build/aspect-gazelle), a different
 program from this repo's `//:gazelle_binary` (bazel-gazelle plus the helm,
-bzl, go, proto and python extensions). Put it on `$PATH` and anything
+bzl, go, and proto extensions). Put it on `$PATH` and anything
 calling bare `gazelle` regenerates BUILD files by aspect-gazelle's defaults,
 which rewrites external Go deps to `:go_default_library` targets that do not
 exist and fails analysis. The former PATH tool bundle already excluded it for
 this reason; the exclusion was lost when ADR tooling/001 moved tool distribution
 to this image, and shipping it here reintroduced the silent corruption.
 
-Building the correct binary here is not an option either. It links a cgo
-tree-sitter through `@rules_python_gazelle_plugin//python`, and MODULE.bazel
-registers no cross C toolchain, so the linux/amd64 executors that build this
-image cannot produce a darwin/arm64 or linux/arm64 copy. Every other
-non-Linux entry in this image is a downloaded prebuilt, never a built one.
-BUILD generation therefore runs in CI's Format stage, via
+Every other non-Linux entry in this image is a downloaded prebuilt, never a
+built one. Ephemeral Go BUILD generation runs through `bazel/sync/sync-all.sh`,
+and tracked formatting runs in CI's Format stage via
 `bazel run //bazel/tools/format:format`.
 
 ## Build targets

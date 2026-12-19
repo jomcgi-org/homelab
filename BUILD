@@ -48,7 +48,6 @@ gazelle_binary(
         "@bazel_skylib_gazelle_plugin//bzl",
         "@gazelle//language/go",
         "@gazelle//language/proto",
-        "@rules_python_gazelle_plugin//python",
     ],
 )
 
@@ -60,7 +59,6 @@ gazelle(
             "bzl",
             "proto",
             "go",
-            "python",
         ]),
     },
     gazelle = ":gazelle_binary",
@@ -68,7 +66,10 @@ gazelle(
 )
 
 exports_files(
-    ["pyproject.toml"],
+    [
+        "pyproject.toml",
+        "uv.lock",
+    ],
     visibility = ["//:__subpackages__"],
 )
 
@@ -136,21 +137,8 @@ exports_files(
     visibility = ["//projects/home-cluster/platform/renovate/chart:__pkg__"],
 )
 
-# Produce aspect_rules_py targets rather than rules_python
-# gazelle:map_kind py_binary py_venv_binary //bazel/tools/py_binary:defs.bzl
-# gazelle:map_kind py_library py_library @aspect_rules_py//py:defs.bzl
-# gazelle:map_kind py_test py_test //bazel/tools/pytest:defs.bzl
-#
-# Don't walk into virtualenvs when looking for python sources.
-# We don't intend to plant BUILD files there.
+# Don't walk into virtualenvs when looking for sources.
 # gazelle:exclude **/*.venv
-#
-# gazelle:python_manifest_file_name bazel/tools/python/gazelle_python.yaml
-#
-# Python gazelle configuration moved to //bazel/tools/python to avoid eager-fetching
-# all pip packages during CI analysis phase. Use:
-# - bazel run //bazel/tools/python:gazelle_python_manifest.update
-# - bazel test //bazel/tools/python:gazelle_python_manifest.test
 
 exports_files(
     [

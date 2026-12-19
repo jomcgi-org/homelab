@@ -1,17 +1,18 @@
 name: Python dependency audit
 
 # pip-audit needs the network, which Bazel test sandboxes do not have, so
-# the runtime lockfile is audited here (HOME-95). Each runner evaluates the
-# lockfile's environment markers for its own platform.
+# the runtime dependency closure from uv.lock is audited here (HOME-95).
 on:
   pull_request:
     paths:
       - .github/workflows/python-audit.yml
-      - bazel/requirements/runtime.txt
+      - pyproject.toml
+      - uv.lock
   push:
     branches: [main]
     paths:
-      - bazel/requirements/runtime.txt
+      - pyproject.toml
+      - uv.lock
 
 permissions:
   contents: read
@@ -22,7 +23,7 @@ concurrency:
 
 jobs:
   audit:
-    name: pip-audit runtime.txt (${{ matrix.runner }})
+    name: pip-audit uv.lock (${{ matrix.runner }})
     strategy:
       fail-fast: false
       matrix:
@@ -34,5 +35,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Audit the runtime lockfile
-        run: pipx run pip-audit==2.9.0 -r bazel/requirements/runtime.txt --no-deps --disable-pip --progress-spinner off
+      - name: Export runtime lock and audit
+        run: |
+          pipx run uv==0.8.11 export --frozen --no-dev --no-emit-project --no-hashes -o /tmp/runtime-audit.txt
+          pipx run pip-audit==2.9.0 -r /tmp/runtime-audit.txt --no-deps --disable-pip --progress-spinner off

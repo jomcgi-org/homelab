@@ -188,8 +188,17 @@ elif [[ -n "$BAZEL_PACKAGE" ]]; then
 					git check-ignore -q -- "$path" >/dev/null 2>&1; then
 					# Generated BUILD files are git-ignored and have no Git history to
 					# walk. Keep their package directory in the D/R guard so tracked
-					# deletions and renames there still trigger a release.
+					# deletions and renames there still trigger a release, and include
+					# any tracked declarative manifest (image.toml / py.toml) that
+					# generated the BUILD file.
 					[[ -n "$package" ]] && add_guard_dir "$package"
+					for manifest in image.toml py.toml; do
+						manifest_path="${package:+${package}/}${manifest}"
+						if git ls-files --error-unmatch -- "$manifest_path" >/dev/null 2>&1; then
+							add_input_path "$manifest_path"
+							QUERY_PATH_COUNT=$((QUERY_PATH_COUNT + 1))
+						fi
+					done
 					continue
 				fi
 				UNSUPPORTED_QUERY_OUTPUT="true"

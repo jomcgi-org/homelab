@@ -12,6 +12,7 @@ py_library(
         "image_toml.py",
         "images_gen.py",
         "module_gen.py",
+        "python_gen.py",
         "starlark.py",
     ],
     visibility = ["//:__subpackages__"],

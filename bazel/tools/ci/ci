@@ -287,7 +287,7 @@ cmd_regen() {
 			# Unknown imports must not trigger Gazelle's unpinned go get fallback.
 			GOROOT="$(go env GOROOT)"
 			export GOROOT
-			ENABLE_LANGUAGES=argocd,bzl,proto,go,python /usr/local/libexec/homelab-gazelle -repo_root "$ROOT" -bzlmod -repo_config "$repo_config" -external=static
+			ENABLE_LANGUAGES=argocd,bzl,proto,go /usr/local/libexec/homelab-gazelle -repo_root "$ROOT" -bzlmod -repo_config "$repo_config" -external=static
 			/usr/local/libexec/homelab-gazelle -repo_root "$ROOT" -bzlmod -repo_config "$repo_config" -external=static -lang=go,proto
 		else
 			dim "regen: BUILD inputs changed; CI's Format stage runs //:gazelle"
