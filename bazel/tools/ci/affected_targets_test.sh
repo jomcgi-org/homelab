@@ -648,7 +648,11 @@ setup_gitignored_build() {
 }
 
 check_gitignored_build() {
-	grep "^set(" "$3" | grep -q "p:app.py" && [[ "$(cat "$1")" != "//..." ]] && pass "gitignored_build_maps_source" || fail "gitignored_build_maps_source" "out=$(cat "$1") log=$(cat "$3")"
+	if grep -q "^set(.*p:app\.py" "$3" && [[ "$(cat "$1")" != "//..." ]]; then
+		pass "gitignored_build_maps_source"
+	else
+		fail "gitignored_build_maps_source" "out=$(cat "$1") log=$(cat "$3")"
+	fi
 }
 
 run_test "no_change" "setup_no_change"
