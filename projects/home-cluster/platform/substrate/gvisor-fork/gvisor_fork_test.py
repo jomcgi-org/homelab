@@ -28,8 +28,9 @@ _ASSETS = json.loads((_HERE / "assets" / "assets.json").read_text())
 _STAGE = _HERE / "assets" / "stage.py"
 _GVISOR_DEFAULT_ANNOTATION = "sandboxconfig.ate.dev/is-class-default"
 _SHA256 = "[0-9a-f]{64}"
-_FORK_COMMIT = "0e87d4519"
+_FORK_COMMIT = "14c4b064a"
 _V1_TAR_SHA256 = "e4372aa444b22a8569d4fd94166da5cc282060e3ea8db9ec7a9833cbc104687c"
+_V2_TAR_SHA256 = "291648a46185a1b4eb14150f571f70a9acd412f6b01e6e6b25b0f7d792f19218"
 _V3_TAR_SHA256 = "d98a32946bd3cf3962b71232868f0a758c22508e03cacd2de6c14902dd98795c"
 
 
@@ -72,9 +73,9 @@ def test_sandboxconfig_pins_the_fork_build_and_is_not_the_class_default() -> Non
     assert config["spec"]["sandboxClass"] == "gvisor"
     # gvisor-default keeps the annotation: existing pools still resolve it.
     assert _GVISOR_DEFAULT_ANNOTATION not in config["metadata"].get("annotations", {})
-    assert config["spec"]["defaultVersion"] == "v2"
-    v1, version, v3 = config["spec"]["versions"]
-    assert version["name"] == "v2"
+    assert config["spec"]["defaultVersion"] == "v4"
+    v1, v2, v3, version = config["spec"]["versions"]
+    assert version["name"] == "v4"
     assert version["state"] == "Enabled"
     assert list(version["assets"]) == ["amd64"]
     # The admission policy wants exactly the "gvisor" release tarball asset.
@@ -86,8 +87,12 @@ def test_sandboxconfig_pins_the_fork_build_and_is_not_the_class_default() -> Non
         f"s3://{_ASSETS['bucket']}/{_ASSETS['prefix']}/{_ASSETS['arch']}/"
         f"{pinned['sha256']}{pinned['suffix']}"
     )
-    # Keep adjacent versions enabled so running seeds stay intact across bumps/rollbacks.
-    for other, name, sha in ((v1, "v1", _V1_TAR_SHA256), (v3, "v3", _V3_TAR_SHA256)):
+    # Keep previous versions enabled so running seeds stay intact across bumps.
+    for other, name, sha in (
+        (v1, "v1", _V1_TAR_SHA256),
+        (v2, "v2", _V2_TAR_SHA256),
+        (v3, "v3", _V3_TAR_SHA256),
+    ):
         assert other["name"] == name
         assert other["state"] == "Enabled"
         assert list(other["assets"]) == ["amd64"]
@@ -575,7 +580,7 @@ _TEMPLATE = _HERE / "conformance" / "template.yaml"
 
 
 def _conformance_job() -> dict:
-    return _one(_docs(), "Job", "gvisor-fork-conformance-7")
+    return _one(_docs(), "Job", "gvisor-fork-conformance-8")
 
 
 def test_conformance_job_runs_once_as_ate_client() -> None:
@@ -1550,7 +1555,7 @@ def test_latency_jobs_grant_nothing_new() -> None:
 
 def test_latency_jobs_use_the_conformance_cli_by_digest() -> None:
     reference = {}
-    for name in [*_LATENCY_JOBS, "gvisor-fork-conformance-7"]:
+    for name in [*_LATENCY_JOBS, "gvisor-fork-conformance-8"]:
         pod = (_latency_job(name) if name in _LATENCY_JOBS else _conformance_job())[
             "spec"
         ]["template"]["spec"]
