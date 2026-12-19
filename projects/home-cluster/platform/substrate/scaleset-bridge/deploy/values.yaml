@@ -8,4 +8,5 @@ github:
   onePassword:
     enabled: true
     secretName: bazel-runners-github-app
-    itemPath: vaults/k8s-homelab/items/bazel-runners-github-app
+    vault: k8s-homelab
+    item: bazel-runners-github-app
