@@ -93,7 +93,7 @@ def test_server_and_worker_configs_enforce_disk_lru_caps(rendered):
         assert prop in worker_cfg
 
     worker_caps = [int(m) for m in MAX_BYTES_RE.findall(worker_cfg)]
-    assert worker_caps == [2 * 1024**3]
+    assert worker_caps == [1 * 1024**3]
     # NativeLink exact platform properties require a single non-empty value;
     # a trailing empty string overrides the advertised value with empty.
     assert 'values: ["off"]' in worker_cfg
@@ -164,3 +164,53 @@ def test_worker_init_container_forces_overwrite_on_restart(rendered):
     flags = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
     assert "L" in flags, "must dereference /bin/nativelink symlink"
     assert "f" in flags, "must unlink read-only binary on pod sandbox restart"
+
+
+def _parse_gi(value: str) -> float:
+    if value.endswith("Gi"):
+        return float(value[:-2])
+    if value.endswith("Mi"):
+        return float(value[:-2]) / 1024.0
+    raise AssertionError(f"unexpected memory/storage unit: {value}")
+
+
+def _parse_cpu(value: str) -> float:
+    if value.endswith("m"):
+        return float(value[:-1]) / 1000.0
+    return float(value)
+
+
+def test_worker_scaling_spread_and_disk_quota_bounds(rendered):
+    objs = _by_kind_name(rendered)
+    worker = objs["Deployment", "nativelink-worker"]
+    server = objs["StatefulSet", "nativelink"]
+    quota = objs["ResourceQuota", "nativelink"]["spec"]["hard"]
+
+    assert worker["spec"]["replicas"] == 4
+    rolling = worker["spec"]["strategy"]["rollingUpdate"]
+    assert rolling == {"maxSurge": 1, "maxUnavailable": 1}
+
+    pod_spec = worker["spec"]["template"]["spec"]
+    spread = pod_spec["topologySpreadConstraints"]
+    assert len(spread) == 1
+    assert spread[0]["maxSkew"] == 1
+    assert spread[0]["topologyKey"] == "kubernetes.io/hostname"
+    assert spread[0]["whenUnsatisfiable"] == "DoNotSchedule"
+
+    vols = {v["name"]: v for v in pod_spec["volumes"]}
+    assert _parse_gi(vols["work"]["emptyDir"]["sizeLimit"]) <= 6.0
+    assert _parse_gi(vols["tmp"]["emptyDir"]["sizeLimit"]) <= 2.0
+    assert _parse_gi(vols["nativelink-bin"]["emptyDir"]["sizeLimit"]) <= 0.125
+
+    # Server + 4 workers + 1 rolling-update surge pod must fit inside ResourceQuota.
+    server_res = server["spec"]["template"]["spec"]["containers"][0]["resources"]
+    worker_res = pod_spec["containers"][0]["resources"]
+    max_workers = worker["spec"]["replicas"] + rolling["maxSurge"]
+    total_lim_cpu = _parse_cpu(server_res["limits"]["cpu"]) + max_workers * _parse_cpu(
+        worker_res["limits"]["cpu"]
+    )
+    total_lim_mem = _parse_gi(server_res["limits"]["memory"]) + max_workers * _parse_gi(
+        worker_res["limits"]["memory"]
+    )
+    assert total_lim_cpu <= _parse_cpu(quota["limits.cpu"])
+    assert total_lim_mem <= _parse_gi(quota["limits.memory"])

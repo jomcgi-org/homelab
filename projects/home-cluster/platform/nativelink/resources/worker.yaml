@@ -13,7 +13,12 @@ metadata:
   name: nativelink-worker
   namespace: nativelink
 spec:
-  replicas: 2
+  replicas: 4
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: nativelink-worker
@@ -26,6 +31,13 @@ spec:
       automountServiceAccountToken: false
       nodeSelector:
         factory.jomcgi.dev/agents: "true"
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: nativelink-worker
       affinity:
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
@@ -103,7 +115,7 @@ spec:
               memory: 1Gi
             limits:
               cpu: "4"
-              memory: 6Gi
+              memory: 5Gi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -129,7 +141,7 @@ spec:
             name: nativelink-config
         - name: work
           emptyDir:
-            sizeLimit: 8Gi
+            sizeLimit: 6Gi
         - name: tmp
           emptyDir:
             sizeLimit: 2Gi

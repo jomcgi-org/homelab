@@ -13,8 +13,9 @@ Flow:
      and no stale `bazel-rbe-*` templates remain, exit 0 immediately (~1s no-op).
   4. Wait for an ACTIVE worker on WorkerPool/bazel-rbe.
   5. Create `bazel-rbe-<digest[:12]>` (blue/green alongside any previous seed;
-     2 CPU / 2 GiB seed limits fit two seeds inside the 4 CPU / 8 GiB pool).
-  6. Wait for the new warm seed to report ACTOR_STATE_RUNNING.
+     2 CPU / 2 GiB seed limits fit two seeds plus an active child inside each
+     6 CPU / 10 GiB worker pod across the 2-replica pool).
+  6. Wait for every ACTIVE worker in `bazel-rbe` to report ACTOR_STATE_RUNNING.
   7. Retire (delete) any older `bazel-rbe-*` ActorTemplates in `bazel-rbe`.
 """
 
@@ -386,21 +387,33 @@ def pool_workers() -> list[dict]:
     ]
 
 
-def seed_is_running(template_uid: str) -> bool:
-    for worker in pool_workers():
-        seeds = (worker.get("status") or {}).get("seeds") or []
-        for seed in seeds:
-            if not isinstance(seed, dict):
-                continue
-            actor = seed.get("seedActor") or {}
-            if (
-                actor.get("atespace") == ATESPACE
-                and seed.get("templateUid") == template_uid
-            ):
-                state = seed.get("state") or ""
-                if not state or state == "ACTOR_STATE_RUNNING":
-                    return True
+def _worker_has_running_seed(worker: dict, template_uid: str) -> bool:
+    seeds = (worker.get("status") or {}).get("seeds") or []
+    for seed in seeds:
+        if not isinstance(seed, dict):
+            continue
+        actor = seed.get("seedActor") or {}
+        if (
+            actor.get("atespace") == ATESPACE
+            and seed.get("templateUid") == template_uid
+        ):
+            state = seed.get("state") or ""
+            if not state or state == "ACTOR_STATE_RUNNING":
+                return True
     return False
+
+
+def seed_is_running(template_uid: str) -> bool:
+    workers = pool_workers()
+    active = [
+        w
+        for w in workers
+        if (w.get("status") or {}).get("state") == "WORKER_STATE_ACTIVE"
+    ]
+    target_workers = active or workers
+    if not target_workers:
+        return False
+    return all(_worker_has_running_seed(w, template_uid) for w in target_workers)
 
 
 def wait_for(what: str, limit: float, check) -> float:
