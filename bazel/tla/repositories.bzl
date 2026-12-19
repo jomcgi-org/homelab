@@ -59,8 +59,8 @@ def _tla_impl(_ctx):
     )
     http_file(
         name = "tla2tools",
-        urls = ["https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar"],
-        sha256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+        urls = ["https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"],
+        sha256 = "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7",
         downloaded_file_path = "tla2tools.jar",
     )
     http_archive(
