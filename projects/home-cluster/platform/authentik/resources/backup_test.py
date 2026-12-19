@@ -87,7 +87,13 @@ def test_backup_key_is_scoped_and_preserved():
     assert garage.REGION == "garage"
     assert "authentik-pg-backups" in garage.BUCKETS
     assert [grant for grant in garage.GRANTS if grant[0] == "authentik-pg-backups"] == [
-        ("authentik-pg-backups", "authentik", "authentik-pg-s3")
+        ("authentik-pg-backups", "authentik", "authentik-pg-s3"),
+        (
+            "authentik-pg-backups",
+            "backup-mirror",
+            "backup-mirror-authentik-pg-s3",
+            "read",
+        ),
     ]
     docs = {
         doc["kind"]: doc

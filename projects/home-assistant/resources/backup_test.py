@@ -85,7 +85,8 @@ def test_backup_key_is_scoped_and_kept():
     spec.loader.exec_module(garage)
     assert BUCKET in garage.BUCKETS
     assert [g for g in garage.GRANTS if g[0] == BUCKET] == [
-        (BUCKET, "home-assistant", SECRET)
+        (BUCKET, "home-assistant", SECRET),
+        (BUCKET, "backup-mirror", "backup-mirror-home-assistant-s3", "read"),
     ]
     docs = {doc["kind"]: doc for doc in BACKUP_DOCS}
     secret = docs["Secret"]

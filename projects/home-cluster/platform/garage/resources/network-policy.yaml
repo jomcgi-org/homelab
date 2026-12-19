@@ -95,6 +95,10 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: home-assistant
             app.kubernetes.io/name: home-assistant-backup
+        # Off-cluster R2 copy-only mirror (platform/backup-mirror).
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: backup-mirror
+            app.kubernetes.io/name: backup-mirror
         # Factory v2 bundle stores (factory-bundles and factory-intsec-bundles).
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory

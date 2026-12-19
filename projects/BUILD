@@ -85,6 +85,7 @@ py_test(
         "//projects/home-cluster/platform/argocd:factory_render_inputs",
         "//projects/home-cluster/platform/authentik:application.yaml",
         "//projects/home-cluster/platform/authentik:kustomization.yaml",
+        "//projects/home-cluster/platform/backup-mirror:factory_render_inputs",
         "//projects/home-cluster/platform/barman-cloud:factory_render_inputs",
         "//projects/home-cluster/platform/cert-manager:application.yaml",
         "//projects/home-cluster/platform/cert-manager:kustomization.yaml",

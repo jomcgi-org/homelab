@@ -1,0 +1,66 @@
+# Off-cluster copy-only mirror of Garage backup buckets to private Cloudflare R2.
+# Staged off (suspend: true, onepassword.enabled: false) until the private R2
+# bucket and 1Password item factory-r2-offsite-backups are provisioned.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: backup-mirror
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/jomcgi-org/homelab.git
+    targetRevision: HEAD
+    path: projects/home-cluster/platform/backup-mirror/chart
+    helm:
+      releaseName: backup-mirror
+      valueFiles:
+        - values.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: backup-mirror
+  # garage-init fills these read-only bucket Secrets out of band.
+  ignoreDifferences:
+    - kind: Secret
+      namespace: backup-mirror
+      name: backup-mirror-factory-db-s3
+      jsonPointers: [/data]
+    - kind: Secret
+      namespace: backup-mirror
+      name: backup-mirror-temporal-db-s3
+      jsonPointers: [/data]
+    - kind: Secret
+      namespace: backup-mirror
+      name: backup-mirror-authentik-pg-s3
+      jsonPointers: [/data]
+    - kind: Secret
+      namespace: backup-mirror
+      name: backup-mirror-home-assistant-s3
+      jsonPointers: [/data]
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/enforce-version: latest
+        pod-security.kubernetes.io/warn: restricted
+        pod-security.kubernetes.io/warn-version: latest
+        pod-security.kubernetes.io/audit: restricted
+        pod-security.kubernetes.io/audit-version: latest
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true
+    retry:
+      limit: -1
+      refresh: true
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m

@@ -21,6 +21,7 @@ ROOT = HERE.parents[2]
     [
         "argocd",
         "authentik",
+        "backup-mirror",
         "cert-manager",
         "edge",
         "kargo",
