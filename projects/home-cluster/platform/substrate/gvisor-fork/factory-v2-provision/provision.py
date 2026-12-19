@@ -433,6 +433,42 @@ def ate(*args: str) -> subprocess.CompletedProcess:
         raise Failed(f"{ATE_BIN}: {err}") from err
 
 
+def delete_retired_template(
+    atespace: str, name: str, limit: float = 180.0, poll: float = POLL
+) -> None:
+    """Delete a retired ActorTemplate, retrying transient Aborted seed races."""
+    start = time.monotonic()
+    while True:
+        done = ate("delete", "actor-template", name, "-a", atespace)
+        if done.returncode == 0:
+            return
+        combined = f"{done.stderr or ''}\n{done.stdout or ''}"
+        if "NotFound" in combined or "not found" in combined.lower():
+            return
+        transient = (
+            "another operation is in progress" in combined
+            or "code = Aborted" in combined
+        )
+        if transient and (time.monotonic() - start) <= limit:
+            log(
+                step="retire_template",
+                result="retry_aborted",
+                atespace=atespace,
+                template=name,
+                elapsed=f"{time.monotonic() - start:.0f}",
+            )
+            time.sleep(poll)
+            continue
+        log(
+            event="call_failed",
+            args=repr(f"delete actor-template {name} -a {atespace}"),
+            code=done.returncode,
+        )
+        for line in (done.stderr or done.stdout).strip().splitlines()[-8:]:
+            log(event="call_output", line=repr(line))
+        raise Failed(f"delete actor-template {name} -a {atespace}: exit {done.returncode}")
+
+
 def ate_ok(*args: str) -> subprocess.CompletedProcess:
     done = ate(*args)
     if done.returncode != 0:
@@ -929,7 +965,7 @@ def apply(config_dir: Path, workdir: Path) -> None:
 
     for retired_ns, retired_name in RETIRED_TEMPLATES:
         if template_json(retired_ns, retired_name) is not None:
-            ate_ok("delete", "actor-template", retired_name, "-a", retired_ns)
+            delete_retired_template(retired_ns, retired_name)
             log(
                 step="retire_template",
                 result="deleted",
