@@ -53,29 +53,15 @@ allow_manual_build_files = [
     "projects/factory-storyboard/chart/BUILD",
     "projects/factory-storyboard/deploy/BUILD",
     "projects/factory-storyboard/harness/BUILD",
-    "projects/factory-storyboard/publishrule/BUILD",
     "projects/factory/BUILD",
-    "projects/factory/alert-relay/BUILD",
-    "projects/factory/broker/internal/fakes/BUILD",
-    "projects/factory/broker/v2grants/BUILD",
     "projects/factory/buckets/resources/BUILD",
     "projects/factory/chart/BUILD",
     "projects/factory/chart/gate/BUILD",
     "projects/factory/codex-code-mode/BUILD",
-    "projects/factory/connector/alerts/BUILD",
-    "projects/factory/connector/cmd/connector/BUILD",
-    "projects/factory/connector/cmd/github-receiver/BUILD",
-    "projects/factory/connector/config/BUILD",
     "projects/factory/connector/dispatch/BUILD",
-    "projects/factory/connector/github/BUILD",
     "projects/factory/connector/image/BUILD",
-    "projects/factory/connector/internal/pgtest/BUILD",
-    "projects/factory/connector/internal/reaper/BUILD",
     "projects/factory/connector/internal/reaper/specs/BUILD",
-    "projects/factory/connector/itsaplan/BUILD",
-    "projects/factory/connector/kagent/BUILD",
     "projects/factory/connector/migrations/BUILD",
-    "projects/factory/connector/planner/BUILD",
     "projects/factory/connector/specs/BUILD",
     "projects/factory/connector/specs/admission/BUILD",
     "projects/factory/connector/specs/escaped_defects/BUILD",
@@ -83,38 +69,29 @@ allow_manual_build_files = [
     "projects/factory/connector/specs/merge_queue/BUILD",
     "projects/factory/connector/specs/planner/BUILD",
     "projects/factory/connector/specs/session_merge/BUILD",
-    "projects/factory/connector/store/BUILD",
     "projects/factory/db/BUILD",
     "projects/factory/db/resources/BUILD",
     "projects/factory/deploy/BUILD",
-    "projects/factory/discord/BUILD",
-    "projects/factory/discord/archive/BUILD",
     "projects/factory/discord/artifacts/BUILD",
     "projects/factory/discord/libs/BUILD",
     "projects/factory/discord/render/BUILD",
-    "projects/factory/discord/requests/BUILD",
     "projects/factory/harness/claude/BUILD",
     "projects/factory/harness/codex/BUILD",
     "projects/factory/harness/hermes/BUILD",
     "projects/factory/harness/model/BUILD",
     "projects/factory/intsec-harness/BUILD",
     "projects/factory/itsaplan-web/BUILD",
-    "projects/factory/mandoline/BUILD",
     "projects/factory/mandoline/cmd/factory-mandoline/BUILD",
     "projects/factory/mandoline/wrapper/cmd/mandoline/BUILD",
-    "projects/factory/observe/BUILD",
     "projects/factory/preflight/BUILD",
     "projects/factory/push-guard/BUILD",
     "projects/factory/push-guard/receiver/BUILD",
     "projects/factory/reviewer/BUILD",
-    "projects/factory/reviewer/cmd/reviewer/BUILD",
     "projects/factory/reviewer/eval/BUILD",
     "projects/factory/reviewer/harness/BUILD",
     "projects/factory/reviewer/review/BUILD",
-    "projects/factory/reviewer/reviewsim/BUILD",
     "projects/factory/reviewer/specs/BUILD",
     "projects/factory/reviewer/specs/goal_verdict/BUILD",
-    "projects/factory/run/BUILD",
     "projects/factory/run/ateapi/BUILD",
     "projects/factory/t3_usage/BUILD",
     "projects/factory/temporal-db/BUILD",
@@ -125,14 +102,10 @@ allow_manual_build_files = [
     "projects/factory/tests/itsaplan/migrationlist/BUILD",
     "projects/factory/toolchain/BUILD",
     "projects/factory/v2/artifacts/migrations/BUILD",
-    "projects/factory/v2/artifacts/pgtest/BUILD",
-    "projects/factory/v2/artifacts/server/BUILD",
-    "projects/factory/v2/artifacts/store/BUILD",
     "projects/factory/v2/seeds/claude/BUILD",
     "projects/factory/v2/seeds/codex/BUILD",
     "projects/factory/v2/turn-agent/BUILD",
     "projects/factory/v2/worker/testdata/BUILD",
-    "projects/factory/v2/worker/workflows/BUILD",
     "projects/grimoire/BUILD",
     "projects/grimoire/api/auth/platform/BUILD",
     "projects/grimoire/api/grimoire/BUILD",
@@ -180,7 +153,6 @@ allow_manual_build_files = [
     "projects/home-cluster/platform/edge/BUILD",
     "projects/home-cluster/platform/edge/chart/BUILD",
     "projects/home-cluster/platform/external-secrets/BUILD",
-    "projects/home-cluster/platform/external-secrets/admission/BUILD",
     "projects/home-cluster/platform/external-secrets/chart/BUILD",
     "projects/home-cluster/platform/external-secrets/tests/BUILD",
     "projects/home-cluster/platform/factory-edge/resources/BUILD",
@@ -212,7 +184,6 @@ allow_manual_build_files = [
     "projects/home-cluster/platform/substrate/egress-scan/BUILD",
     "projects/home-cluster/platform/substrate/egress-scan/chart/BUILD",
     "projects/home-cluster/platform/substrate/egress-scan/deploy/BUILD",
-    "projects/home-cluster/platform/substrate/egress-scan/detect/detecttest/BUILD",
     "projects/home-cluster/platform/substrate/egress-scan/gate/BUILD",
     "projects/home-cluster/platform/substrate/egress-scan/gate/ateapi/BUILD",
     "projects/home-cluster/platform/substrate/egress-scan/gate/guard/BUILD",
@@ -221,9 +192,6 @@ allow_manual_build_files = [
     "projects/home-cluster/platform/substrate/gvisor-fork/code-runner/BUILD",
     "projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate/BUILD",
     "projects/home-cluster/platform/substrate/resources/BUILD",
-    "projects/home-cluster/platform/t3-ate/BUILD",
-    "projects/home-cluster/platform/t3-ate/acp/BUILD",
-    "projects/home-cluster/platform/t3-ate/bridge/BUILD",
     "projects/home-cluster/platform/t3-ate/chart/BUILD",
     "projects/home-cluster/platform/t3-ate/deploy/BUILD",
     "projects/home-cluster/platform/t3-ate/specs/BUILD",
@@ -245,22 +213,13 @@ allow_manual_build_files = [
     "projects/personal-mcp/chart/BUILD",
     "projects/personal-mcp/deploy/BUILD",
     "projects/scotland-connector/chart/BUILD",
-    "projects/scotland-connector/cmd/hikes-writer/BUILD",
     "projects/scotland-connector/deploy/BUILD",
     "projects/scotland-connector/factory/BUILD",
     "projects/scotland-connector/internal/camping/BUILD",
-    "projects/scotland-connector/internal/connector/BUILD",
-    "projects/scotland-connector/internal/fixture/BUILD",
-    "projects/scotland-connector/internal/httpapi/BUILD",
     "projects/scotland-connector/internal/mcp/BUILD",
-    "projects/scotland-connector/internal/meter/BUILD",
-    "projects/scotland-connector/internal/store/BUILD",
-    "projects/scotland-connector/internal/summits/BUILD",
-    "projects/scotland-connector/internal/warnings/BUILD",
     "projects/scotland-connector/internal/warnregion/BUILD",
     "projects/scotland-connector/plugin/BUILD",
     "projects/shared/helm/factory-library/BUILD",
-    "projects/shared/helm/factory-library/admission/BUILD",
     "projects/shared/helm/factory-library/admission/testdata/chart/BUILD",
     "projects/shared/helm/factory-library/chart/BUILD",
     "projects/stars-forecast/BUILD",
@@ -269,9 +228,7 @@ allow_manual_build_files = [
     "projects/trips/BUILD",
     "projects/trips/chart/BUILD",
     "projects/trips/deploy/BUILD",
-    "projects/trips/export/BUILD",
     "projects/trips/image/BUILD",
-    "projects/trips/ingest/BUILD",
 ]
 
 [apko_locks]
@@ -559,3 +516,168 @@ test_data = [
     "@multitool//tools/kustomize",
 ]
 test_env = { KUSTOMIZE_BIN = "$(rootpath @multitool//tools/kustomize)" }
+
+[go.packages."projects/factory-storyboard/publishrule"]
+exports_files = ["cases.json", "rule.json"]
+exports_files_visibility = ["//projects/factory-storyboard:__pkg__"]
+
+[go.packages."projects/factory/alert-relay"]
+test_data = ["testdata/graph.png"]
+
+[go.packages."projects/factory/broker/internal/fakes"]
+lib_testonly = true
+
+[go.packages."projects/factory/broker/v2grants"]
+test_data = ["@postgres_test//:postgres"]
+
+[go.packages."projects/factory/connector/alerts"]
+test_data = ["@postgres_test//:postgres"]
+
+[go.packages."projects/factory/connector/cmd/connector"]
+test_data = [":connector", "//projects/home-cluster/platform/prometheus/resources:rules/factory/factory-connector.yml", "@postgres_test//:postgres", "@promtool_3_15_1_linux_amd64//:binary"]
+test_env = { CONNECTOR_BIN = "$(rootpath :connector)", PROMTOOL = "$(rootpath @promtool_3_15_1_linux_amd64//:binary)" }
+
+[go.packages."projects/factory/connector/cmd/github-receiver"]
+test_data = ["@postgres_test//:postgres"]
+
+[go.packages."projects/factory/connector/config"]
+test_data = ["testdata/deploy.yaml"]
+exports_files = ["config.go"]
+exports_files_visibility = ["//projects/factory/connector/specs:__pkg__"]
+
+[go.packages."projects/factory/connector/github"]
+exports_files = ["client.go"]
+exports_files_visibility = ["//projects/factory/reviewer/specs:__pkg__"]
+
+[go.packages."projects/factory/connector/internal/pgtest"]
+lib_testonly = true
+lib_visibility = ["//projects/factory/connector:__subpackages__", "//projects/factory/discord/archive:__pkg__", "//projects/factory/discord/requests:__pkg__", "//projects/factory/observe:__pkg__", "//projects/trips/export:__pkg__", "//projects/trips/ingest:__pkg__"]
+test_data = ["@postgres_test//:postgres"]
+
+[go.packages."projects/factory/connector/internal/reaper"]
+test_data = ["//projects/factory/connector/internal/reaper/specs:model_inputs", "@postgres_test//:postgres"]
+exports_files = ["lease.go"]
+exports_files_visibility = ["//projects/factory/connector/internal/reaper/specs:__pkg__"]
+
+[go.packages."projects/factory/connector/itsaplan"]
+exports_files = ["delivered_issue_usage.sql"]
+filegroups = [
+    { name = "delivered_usage_report", srcs = ["delivered_issue_usage.sql", "import_run_usage.sql", "report-delivered-usage.sh", "//projects/factory/connector/store:export_run_usage.sql"], visibility = ["//projects/factory/tests/itsaplan:__pkg__"] },
+]
+
+[go.packages."projects/factory/connector/kagent"]
+exports_files = ["a2a.go"]
+exports_files_visibility = ["//projects/factory/connector/specs:__pkg__"]
+
+[go.packages."projects/factory/connector/planner"]
+exports_files = ["fixverdict.go", "proposals.go"]
+exports_files_visibility = ["//projects/factory/connector/specs:__subpackages__"]
+
+[go.packages."projects/factory/connector/store"]
+test_data = ["@postgres_test//:postgres"]
+exports = [
+    { srcs = ["export_run_usage.sql"] },
+    { srcs = ["activation.go", "delivery.go", "delivery_metrics_rounds.go", "escapes.go", "fix_verdicts.go", "planner.go", "session_merge.go", "store.go"], visibility = ["//projects/factory/connector/specs:__subpackages__", "//projects/factory/reviewer/specs:__pkg__"] },
+]
+
+[go.packages."projects/factory/discord"]
+exports_files = ["server-agents.md"]
+exports_files_visibility = ["//projects/home-cluster/platform/garage/resources:__pkg__"]
+
+[go.packages."projects/factory/discord/archive"]
+test_data = ["@postgres_test//:postgres"]
+
+[go.packages."projects/factory/discord/requests"]
+test_data = ["@postgres_test//:postgres"]
+
+[go.packages."projects/factory/mandoline"]
+test_data = ["//bazel/tools/mandoline"]
+test_env = { FACTORY_TEST_MANDOLINE = "$(rootpath //bazel/tools/mandoline:mandoline)" }
+
+[go.packages."projects/factory/observe"]
+test_args = ["-test.timeout=240s"]
+test_data = ["@postgres_test//:postgres"]
+
+[go.packages."projects/factory/reviewer/cmd/reviewer"]
+test_visibility = ["//projects/factory/connector/dispatch:__pkg__"]
+
+[go.packages."projects/factory/reviewer/reviewsim"]
+lib_testonly = true
+
+[go.packages."projects/factory/run"]
+test_data = ["//projects/home-cluster/platform/substrate/gvisor-fork/code-runner:test_run"]
+test_env = { RUNNER_BIN = "$(rootpath //projects/home-cluster/platform/substrate/gvisor-fork/code-runner:test_run)" }
+
+[go.packages."projects/factory/v2/artifacts/pgtest"]
+lib_testonly = true
+
+[go.packages."projects/factory/v2/artifacts/server"]
+test_data = ["//projects/factory/v2/turn-agent", "@postgres_test//:postgres"]
+test_env = { TURN_AGENT_BIN = "$(rootpath //projects/factory/v2/turn-agent)" }
+
+[go.packages."projects/factory/v2/artifacts/store"]
+test_data = ["@postgres_test//:postgres"]
+
+[go.packages."projects/factory/v2/worker/workflows"]
+test_data = ["//projects/factory/v2/worker/testdata:golden_histories"]
+
+[go.packages."projects/home-cluster/platform/external-secrets/admission"]
+test_size = "large"
+test_data = ["//projects/home-cluster/platform/external-secrets:checks/allowed.yaml", "//projects/home-cluster/platform/external-secrets:checks/denied.yaml", "//projects/home-cluster/platform/external-secrets:resources/upstream/operator.yaml", "//projects/home-cluster/platform/external-secrets:values.yaml", "//projects/home-cluster/platform/external-secrets/chart", "//projects/home-cluster/platform/external-secrets/chart:Chart.yaml", "@envtest_1_37_0_linux_amd64//:assets", "@envtest_1_37_0_linux_amd64//:kube-apiserver", "@external_secrets_chart_2_15_0//:Chart.yaml", "@external_secrets_chart_2_15_0//:chart_files", "@multitool//tools/helm"]
+test_env = { ESO_ALLOWED = "$(rootpath //projects/home-cluster/platform/external-secrets:checks/allowed.yaml)", ESO_DENIED = "$(rootpath //projects/home-cluster/platform/external-secrets:checks/denied.yaml)", ESO_GUARDS = "$(rootpath //projects/home-cluster/platform/external-secrets/chart:Chart.yaml)", ESO_RENDER = "$(rootpath //projects/home-cluster/platform/external-secrets:resources/upstream/operator.yaml)", ESO_UPSTREAM = "$(rootpath @external_secrets_chart_2_15_0//:Chart.yaml)", ESO_VALUES = "$(rootpath //projects/home-cluster/platform/external-secrets:values.yaml)", HELM_BIN = "$(rootpath @multitool//tools/helm)", TEST_APISERVER = "$(rootpath @envtest_1_37_0_linux_amd64//:kube-apiserver)" }
+
+[go.packages."projects/home-cluster/platform/substrate/egress-scan/detect/detecttest"]
+lib_testonly = true
+
+[go.packages."projects/home-cluster/platform/t3-ate"]
+test_data = ["//projects/home-cluster/platform/t3-ate/specs:model_inputs"]
+
+[go.packages."projects/home-cluster/platform/t3-ate/acp"]
+exports_files = ["commands.go", "server.go"]
+exports_files_visibility = ["//projects/home-cluster/platform/t3-ate/specs:__pkg__"]
+
+[go.packages."projects/home-cluster/platform/t3-ate/bridge"]
+exports_files = ["service.go"]
+exports_files_visibility = ["//projects/home-cluster/platform/t3-ate/specs:__pkg__"]
+
+[go.packages."projects/scotland-connector/cmd/hikes-writer"]
+test_data_glob = ["testdata/**"]
+
+[go.packages."projects/scotland-connector/internal/connector"]
+test_data = ["//projects/scotland-connector/internal/summits:snapshot_fixture"]
+
+[go.packages."projects/scotland-connector/internal/fixture"]
+lib_testonly = true
+
+[go.packages."projects/scotland-connector/internal/httpapi"]
+exports_files = ["openapi.json"]
+exports_files_visibility = ["//projects/scotland-connector/internal/mcp:__pkg__"]
+
+[go.packages."projects/scotland-connector/internal/meter"]
+filegroups = [
+    { name = "meter_source", srcs = ["meter.go"], visibility = ["//projects/scotland-connector/chart:__pkg__"] },
+]
+
+[go.packages."projects/scotland-connector/internal/store"]
+test_data_glob = ["testdata/**"]
+test_data = ["//projects/scotland-connector/internal/summits:snapshot_fixture"]
+
+[go.packages."projects/scotland-connector/internal/summits"]
+test_data_glob = ["testdata/**"]
+filegroups = [
+    { name = "snapshot_fixture", srcs = ["testdata/summits.json"], visibility = ["//projects/monolith:__pkg__", "//projects/scotland-connector:__subpackages__"] },
+]
+
+[go.packages."projects/scotland-connector/internal/warnings"]
+test_data_glob = ["testdata/**"]
+
+[go.packages."projects/shared/helm/factory-library/admission"]
+test_size = "large"
+test_data = ["//projects/home-cluster/platform/garage/resources:bootstrap.yaml", "//projects/home-cluster/platform/garage/resources:claim-admission.yaml", "//projects/shared/helm/factory-library/admission/testdata/chart", "//projects/shared/helm/factory-library/admission/testdata/chart:Chart.yaml", "@envtest_1_37_0_linux_amd64//:assets", "@envtest_1_37_0_linux_amd64//:kube-apiserver", "@multitool//tools/helm"]
+test_env = { GARAGE_BOOTSTRAP = "$(rootpath //projects/home-cluster/platform/garage/resources:bootstrap.yaml)", GARAGE_CLAIM_GUARD = "$(rootpath //projects/home-cluster/platform/garage/resources:claim-admission.yaml)", HELM_BIN = "$(rootpath @multitool//tools/helm)", MIRROR_CHART = "$(rootpath //projects/shared/helm/factory-library/admission/testdata/chart:Chart.yaml)", TEST_APISERVER = "$(rootpath @envtest_1_37_0_linux_amd64//:kube-apiserver)" }
+
+[go.packages."projects/trips/export"]
+test_data = ["//projects/trips:approvals.sql", "//projects/trips:hub_schema.sql", "@postgres_test//:postgres"]
+
+[go.packages."projects/trips/ingest"]
+test_data = ["testdata/geotagged.jpg", "testdata/no_gps.jpg", "//projects/trips:approvals.sql", "//projects/trips:hub_schema.sql", "@postgres_test//:postgres"]

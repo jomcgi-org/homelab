@@ -21,6 +21,12 @@ from bazel.sync.engine import (
     main,
     sync_workspace,
 )
+from bazel.sync.go_overrides import (
+    GO_OVERRIDES_SENTINEL,
+    GoOverrideError,
+    apply_go_overrides,
+    parse_go_package_override,
+)
 from bazel.sync.go_repo_config import (
     GO_REPO_CONFIG_PATH,
     importpath_to_bazel_repo_name,
@@ -2020,6 +2026,145 @@ target_compatible_with = ["@platforms//cpu:x86_64", "@platforms//os:linux"]
             _write(root, "projects/override/py.toml", 'name = "dup"\n')
             with self.assertRaises(PyTomlError):
                 sync_workspace(root, check=True)
+
+
+class GoOverridesTest(unittest.TestCase):
+    def test_parse_and_apply_go_overrides_idempotently(self) -> None:
+        raw_gazelle = """load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "demo",
+    srcs = ["demo.go"],
+    importpath = "github.com/example/demo",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "demo_test",
+    srcs = ["demo_test.go"],
+    embed = [":demo"],
+)
+"""
+        spec = parse_go_package_override(
+            {
+                "lib_testonly": True,
+                "lib_visibility": ["//projects/foo:__subpackages__"],
+                "test_data": ["@postgres_test//:postgres"],
+                "test_data_glob": ["testdata/**"],
+                "test_env": {"MODE": "test"},
+                "test_tags": ["integration"],
+                "test_size": "medium",
+                "test_timeout": "moderate",
+                "test_shard_count": 2,
+                "test_args": ["-v"],
+                "test_visibility": ["//projects/other:__pkg__"],
+                "exports_files": ["demo.go"],
+                "exports_files_visibility": ["//projects/specs:__pkg__"],
+                "filegroups": [
+                    {
+                        "name": "fixtures",
+                        "srcs": ["demo.go"],
+                        "visibility": ["//projects/other:__pkg__"],
+                    }
+                ],
+            },
+            "projects/demo",
+        )
+        patched = apply_go_overrides(raw_gazelle, spec)
+        self.assertTrue(patched.startswith(f"{GAZELLE_GO_HEADER}\n"))
+        self.assertIn("    testonly = True,", patched)
+        self.assertIn('    visibility = ["//projects/foo:__subpackages__"],', patched)
+        self.assertIn('    size = "medium",', patched)
+        self.assertIn('    timeout = "moderate",', patched)
+        self.assertIn("    shard_count = 2,", patched)
+        self.assertIn('    args = ["-v"],', patched)
+        self.assertIn('glob(["testdata/**"]) + ["@postgres_test//:postgres"]', patched)
+        self.assertIn('"MODE": "test",', patched)
+        self.assertIn('    tags = ["integration"],', patched)
+        self.assertIn('    visibility = ["//projects/other:__pkg__"],', patched)
+        self.assertIn(GO_OVERRIDES_SENTINEL, patched)
+        self.assertIn("exports_files(", patched)
+        self.assertIn('    name = "fixtures",', patched)
+
+        # Idempotent when applied a second time
+        self.assertEqual(apply_go_overrides(patched, spec), patched)
+
+    def test_post_gazelle_seed_and_check_lifecycle_for_go_overrides(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root,
+                "bazel.toml",
+                """[sync]
+generated_module = "bazel/generated.MODULE.bazel"
+allow_manual_build_files = []
+
+[go.packages."projects/demo"]
+lib_testonly = true
+test_data = ["@postgres_test//:postgres"]
+exports_files = ["demo.go"]
+""",
+            )
+            _write(root, "projects/demo/demo.go", "package demo\n")
+            _write(root, "projects/demo/demo_test.go", "package demo\n")
+            raw_gazelle = """load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "demo",
+    srcs = ["demo.go"],
+    importpath = "github.com/example/demo",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "demo_test",
+    srcs = ["demo_test.go"],
+    embed = [":demo"],
+)
+"""
+            _write(root, "projects/demo/BUILD", raw_gazelle)
+            # Before --post-gazelle, --check rejects unstamped BUILD
+            self.assertFalse(sync_workspace(root, check=True).ok)
+
+            # --post-gazelle patches and stamps the Go BUILD file
+            post = sync_workspace(root, post_gazelle=True)
+            self.assertTrue(post.ok)
+            self.assertIn("projects/demo/BUILD", post.updated)
+            build_text = (root / "projects/demo/BUILD").read_text(encoding="utf-8")
+            self.assertIn("testonly = True,", build_text)
+            self.assertIn('data = ["@postgres_test//:postgres"],', build_text)
+            self.assertIn('exports_files(["demo.go"])', build_text)
+
+            # --check passes once patched
+            self.assertTrue(sync_workspace(root, check=True).ok)
+
+            # Updating bazel.toml makes --check fail until re-synced
+            _write(
+                root,
+                "bazel.toml",
+                """[sync]
+generated_module = "bazel/generated.MODULE.bazel"
+allow_manual_build_files = []
+
+[go.packages."projects/demo"]
+lib_testonly = true
+test_data = ["@postgres_test//:postgres", "fixture.sql"]
+exports_files = ["demo.go"]
+""",
+            )
+            stale_check = sync_workspace(root, check=True)
+            self.assertFalse(stale_check.ok)
+            self.assertIn("projects/demo/BUILD", stale_check.updated)
+
+            # --seed-go removes overridden Go BUILD so Gazelle regenerates clean before --post-gazelle
+            seeded = sync_workspace(root, seed_go=True)
+            self.assertTrue(seeded.ok)
+            self.assertIn("projects/demo/BUILD", seeded.deleted)
+            self.assertFalse((root / "projects/demo/BUILD").exists())
+
+            # Validation rejects invalid override keys
+            with self.assertRaises(GoOverrideError):
+                parse_go_package_override({"bad_key": 1}, "projects/demo")
 
 
 class GoRepoConfigTest(unittest.TestCase):

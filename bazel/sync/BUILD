@@ -9,6 +9,7 @@ py_library(
         "__init__.py",
         "config.py",
         "engine.py",
+        "go_overrides.py",
         "go_repo_config.py",
         "image_toml.py",
         "images_gen.py",

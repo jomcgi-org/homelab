@@ -19,7 +19,7 @@ BUILD_FILENAMES = frozenset({"BUILD", "BUILD.bazel"})
 
 _ALLOWED_TOP_LEVEL_KEYS = frozenset({"sync", "apko_locks", "go", "python"})
 _ALLOWED_SYNC_KEYS = frozenset({"generated_module", "allow_manual_build_files"})
-_ALLOWED_GO_KEYS = frozenset({"repo_naming_conventions"})
+_ALLOWED_GO_KEYS = frozenset({"repo_naming_conventions", "packages"})
 _ALLOWED_GO_NAMING_CONVENTIONS = frozenset(
     {"go_default_library", "import", "import_alias"}
 )
@@ -40,6 +40,7 @@ class SyncConfig:
     allow_manual_build_files: tuple[str, ...]
     apko_locks: dict[str, str]
     go_repo_naming_conventions: dict[str, str] = field(default_factory=dict)
+    go_packages: dict[str, dict[str, Any]] = field(default_factory=dict)
     python_exclude_dirs: tuple[str, ...] = ()
     python_packages: dict[str, dict[str, Any]] = field(default_factory=dict)
 
@@ -523,6 +524,19 @@ def load_config(workspace: Path, config_path: Path | None = None) -> SyncConfig:
             )
         go_repo_naming_conventions[mod_path] = convention
 
+    raw_go_packages = raw_go.get("packages", {})
+    if not isinstance(raw_go_packages, dict):
+        raise ConfigError(f"[go.packages] in {path} must be a table")
+    go_packages: dict[str, dict[str, Any]] = {}
+    for pkg_dir in sorted(raw_go_packages):
+        pkg_table = raw_go_packages[pkg_dir]
+        norm_dir = _normalize_relpath(pkg_dir, field=f"go.packages.{pkg_dir!r}")
+        if not isinstance(pkg_table, dict):
+            raise ConfigError(f"go.packages.{norm_dir!r} must be a table")
+        if norm_dir in go_packages:
+            raise ConfigError(f"go.packages: duplicate entry {norm_dir!r}")
+        go_packages[norm_dir] = pkg_table
+
     raw_python = data.get("python", {})
     if not isinstance(raw_python, dict):
         raise ConfigError(f"[python] in {path} must be a table")
@@ -565,6 +579,7 @@ def load_config(workspace: Path, config_path: Path | None = None) -> SyncConfig:
         allow_manual_build_files=tuple(sorted(allowlist)),
         apko_locks=apko_locks,
         go_repo_naming_conventions=go_repo_naming_conventions,
+        go_packages=go_packages,
         python_exclude_dirs=tuple(sorted(py_excludes)),
         python_packages=python_packages,
     )
