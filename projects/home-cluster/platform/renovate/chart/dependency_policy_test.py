@@ -528,9 +528,11 @@ def test_compatibility_holds_override_non_major_automerge():
         "kata-containers/kata-containers",
         "k3s-io/k3s",
         "yannh/kubernetes-json-schema",
-        "@astryxdesign/charts",
-        "@astryxdesign/core",
+        "@astryxdesign/*",
+        "@esbuild/linux-x64",
+        "@rollup/rollup-linux-x64-gnu",
         "happy-dom",
+        "maplibre-gl",
         "github.com/betterleaks/betterleaks/v2",
     }
     mpmath_rules = [

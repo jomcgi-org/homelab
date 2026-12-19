@@ -8,7 +8,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "svelte": "5.56.9"
+    "svelte": "5.61.1"
   },
   "devDependencies": {
     "@esbuild/linux-x64": "0.27.4",

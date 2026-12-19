@@ -379,12 +379,14 @@
       "platformAutomerge": false
     },
     {
-      "description": "Version-pinned pnpm.patchedDependencies require coordinated patch updates in package.json.",
+      "description": "Version-pinned pnpm.patchedDependencies, matched @astryxdesign/* sets, override-pinned native bundler binaries, and budget-constrained maplibre-gl require coordinated updates.",
       "matchManagers": ["npm"],
       "matchPackageNames": [
-        "@astryxdesign/charts",
-        "@astryxdesign/core",
-        "happy-dom"
+        "@astryxdesign/*",
+        "@esbuild/linux-x64",
+        "@rollup/rollup-linux-x64-gnu",
+        "happy-dom",
+        "maplibre-gl"
       ],
       "groupName": null,
       "dependencyDashboardApproval": true,
