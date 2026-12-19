@@ -75,8 +75,9 @@ def bazel_base_argv() -> list[str]:
 
 def repo_cache_flags() -> list[str]:
     return [
-        "--repository_cache=",
-        "--repo_contents_cache=",
+        "--noexperimental_repository_cache_hardlinks",
+        f"--repository_cache={OUTPUT_USER_ROOT}/repo-cache",
+        f"--repo_contents_cache={OUTPUT_USER_ROOT}/repo-contents-cache",
     ]
 
 
