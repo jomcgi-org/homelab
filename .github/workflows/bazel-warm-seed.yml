@@ -38,7 +38,7 @@ env:
   CRANE_VERSION: v0.22.1
   CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
   BASE_SCHEMA_VERSION: v1
-  CACHE_SCHEMA_VERSION: v2
+  CACHE_SCHEMA_VERSION: v3
 
 jobs:
   build:
@@ -74,6 +74,9 @@ jobs:
           echo "${TOKEN}" | docker login ghcr.io --username "${ACTOR}" --password-stdin
           echo "${TOKEN}" | crane auth login ghcr.io -u "${ACTOR}" --password-stdin
 
+      - name: Generate bazel-sync files
+        run: ./bazel/sync/bazel-sync
+
       - name: Check whether main changed
         id: check
         env:
@@ -87,7 +90,7 @@ jobs:
           entrypoint_sha="$(sha256sum "${entrypoint}" | awk '{print $1}')"
           lock_hash="$(
             {
-              cat .bazelversion MODULE.bazel bazel.toml
+              cat .bazelversion MODULE.bazel bazel/generated.MODULE.bazel bazel.toml
               printf '\n%s\n%s\n' "${WARM_TARGETS}" "${CACHE_SCHEMA_VERSION}"
             } | sha256sum | awk '{print substr($1, 1, 12)}'
           )"
@@ -120,10 +123,6 @@ jobs:
             echo "base_ref=${BASE_IMAGE_REPO}:${bazel_version}-${BASE_SCHEMA_VERSION}"
             echo "cache_ref=${CACHE_IMAGE_REPO}:${bazel_version}-${lock_hash}"
           } >> "${GITHUB_OUTPUT}"
-
-      - name: Generate bazel-sync files
-        if: steps.check.outputs.needs_build == 'true'
-        run: ./bazel/sync/bazel-sync
 
       - name: Ensure Layer 1 (Ubuntu + Bazel + pre-extracted install_base)
         if: steps.check.outputs.needs_build == 'true'
@@ -166,7 +165,7 @@ jobs:
           docker build --platform linux/amd64 -t "${BASE_REF}" "${ctx}"
           docker push "${BASE_REF}"
 
-      - name: Ensure Layer 2 (Bzlmod repository cache + repo contents cache)
+      - name: Ensure Layer 2 (Pre-materialized Bazel output_user_root)
         if: steps.check.outputs.needs_build == 'true'
         env:
           BASE_REF: ${{ steps.check.outputs.base_ref }}
@@ -181,67 +180,77 @@ jobs:
 
           work="$(mktemp -d)"
           trap 'sudo rm -rf "${work}"' EXIT
-          mkdir -p "${work}/repo-cache/contents" "${work}/ws"
+          mkdir -p "${work}/bazel-out" "${work}/ws"
           tar -cf - --exclude='.git' . | tar -xf - -C "${work}/ws"
-          chmod 0777 "${work}" "${work}/repo-cache" "${work}/repo-cache/contents" "${work}/ws"
+          chmod 0777 "${work}" "${work}/bazel-out" "${work}/ws"
 
-          # Run bazel --nobuild inside Layer 1 with --lockfile_mode=update on a
-          # writable workspace copy so Bazel generates MODULE.bazel.lock with
-          # all BCR registry file hashes and populates /repo-cache.
+          # Materialize external repos (including unhashed pip indexes) into
+          # /bazel-out and record MODULE.bazel.lock so offline seed boot needs
+          # zero network fetches and skips external repo extraction (~5s boot).
           docker run --rm \
             --platform linux/amd64 \
             -e HOME=/tmp \
             -e USER=root \
             -v "${work}/ws:/ws" \
-            -v "${work}/repo-cache:/repo-cache" \
+            -v "${work}/bazel-out:/bazel-out" \
             -w /ws \
             "${BASE_REF}" \
-            /usr/local/bin/bazel \
-              --install_base=/bazel-install \
-              --output_user_root=/tmp/bazel-out \
-              build --nobuild \
-              --config=nativelink \
-              --remote_executor= \
-              --remote_cache= \
-              --noremote_accept_cached \
-              --noremote_upload_local_results \
-              --lockfile_mode=update \
-              --noexperimental_repository_cache_hardlinks \
-              --repository_cache=/repo-cache \
-              --repo_contents_cache=/repo-cache/contents \
-              -- ${WARM_TARGETS}
+            bash -euo pipefail -c '
+              /usr/local/bin/bazel \
+                --install_base=/bazel-install \
+                --output_user_root=/bazel-out \
+                build --nobuild \
+                --config=nativelink \
+                --remote_executor= \
+                --remote_cache= \
+                --noremote_accept_cached \
+                --noremote_upload_local_results \
+                --lockfile_mode=update \
+                --repository_cache= \
+                --repo_contents_cache= \
+                -- '"${WARM_TARGETS}"'
+              /usr/local/bin/bazel \
+                --install_base=/bazel-install \
+                --output_user_root=/bazel-out \
+                shutdown
+            '
 
-          # Save the generated lockfile inside /repo-cache for offline seed boot.
-          sudo cp "${work}/ws/MODULE.bazel.lock" "${work}/repo-cache/MODULE.bazel.lock"
+          sudo cp "${work}/ws/MODULE.bazel.lock" "${work}/bazel-out/MODULE.bazel.lock"
+          sudo chmod -R a+rX "${work}/bazel-out"
 
-          # Verify the populated repo-cache boots 100% offline (--network=none).
+          # Verify 100% offline boot (--network=none + --nofetch) on a fresh copy.
+          sudo cp -a "${work}/bazel-out" "${work}/bazel-out-verify"
           docker run --rm \
             --platform linux/amd64 \
             --network=none \
             -e HOME=/tmp \
             -e USER=root \
             -v "${work}/ws:/ws:ro" \
-            -v "${work}/repo-cache:/repo-cache" \
+            -v "${work}/bazel-out-verify:/bazel-out" \
             -w /ws \
             "${BASE_REF}" \
-            /usr/local/bin/bazel \
-              --install_base=/bazel-install \
-              --output_user_root=/tmp/bazel-out \
-              build --nobuild \
-              --config=nativelink \
-              --remote_executor= \
-              --remote_cache= \
-              --noremote_accept_cached \
-              --noremote_upload_local_results \
-              --lockfile_mode=error \
-              --noexperimental_repository_cache_hardlinks \
-              --repository_cache=/repo-cache \
-              --repo_contents_cache=/repo-cache/contents \
-              -- ${WARM_TARGETS}
+            bash -euo pipefail -c '
+              /usr/local/bin/bazel \
+                --install_base=/bazel-install \
+                --output_user_root=/bazel-out \
+                build --nobuild \
+                --config=nativelink \
+                --remote_executor= \
+                --remote_cache= \
+                --noremote_accept_cached \
+                --noremote_upload_local_results \
+                --lockfile_mode=error \
+                --nofetch \
+                --repository_cache= \
+                --repo_contents_cache= \
+                -- '"${WARM_TARGETS}"'
+              /usr/local/bin/bazel \
+                --install_base=/bazel-install \
+                --output_user_root=/bazel-out \
+                shutdown
+            '
 
-          # Pack /repo-cache as a clean layer appended onto Layer 1.
-          sudo chmod -R a+rX "${work}/repo-cache"
-          tar -C "${work}" -czf "${work}/layer2.tar.gz" repo-cache
+          tar -C "${work}" -czf "${work}/layer2.tar.gz" bazel-out
           ls -lh "${work}/layer2.tar.gz"
           crane append \
             --platform linux/amd64 \
