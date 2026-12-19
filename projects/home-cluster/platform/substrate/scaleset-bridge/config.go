@@ -54,7 +54,7 @@ func DefaultConfig() Config {
 		ScaleSetName:      "homelab-bazel-fork",
 		RunnerGroup:       scaleset.DefaultRunnerGroup,
 		MinRunners:        0,
-		MaxRunners:        2,
+		MaxRunners:        4,
 		GitHubSecretDir:   "/var/run/github-app",
 		ATEAPIEndpoint:    "api.ate-system.svc:443",
 		ATEAPIServerName:  "api.ate-system.svc",

@@ -186,8 +186,18 @@ func TestSpawnRunnerEndToEndAndRollback(t *testing.T) {
 	if pol.Rules[0].GetHttp().GetHostnames()[0] != cfg.NativeLinkHost() {
 		t.Fatalf("unexpected NativeLink host in policy: %+v", pol.Rules[0])
 	}
-	if len(pol.Rules[1].GetTlsPassthrough().GetHostnames()) == 0 {
-		t.Fatalf("expected GitHub TLS passthrough hostnames in policy")
+	tlsHosts := pol.Rules[1].GetTlsPassthrough().GetHostnames()
+	if len(tlsHosts) == 0 {
+		t.Fatalf("expected GitHub and Bazel archive TLS passthrough hostnames in policy")
+	}
+	hostSet := make(map[string]bool, len(tlsHosts))
+	for _, h := range tlsHosts {
+		hostSet[h] = true
+	}
+	for _, want := range []string{"github.com", "api.github.com", "bcr.bazel.build", "bcr.cloudflaremirrors.com"} {
+		if !hostSet[want] {
+			t.Fatalf("expected %q in child TLS passthrough hosts, got %v", want, tlsHosts)
+		}
 	}
 	if len(fake.deleted) != 0 {
 		t.Fatalf("expected no rollback delete on success, got %v", fake.deleted)

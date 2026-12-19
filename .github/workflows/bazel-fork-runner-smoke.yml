@@ -41,7 +41,7 @@ jobs:
           cd "${ws}"
           git fetch --depth=1 origin "${GITHUB_SHA}"
           git checkout -q -f FETCH_HEAD
-          ./bazel/sync/bazel-sync
+          ./bazel/sync/sync-all.sh
 
           bazel_base=(
             /usr/local/bin/bazel
@@ -58,6 +58,7 @@ jobs:
             exit 1
           fi
 
+          read -ra target_args <<< "${TARGET}"
           "${bazel_base[@]}" test \
             --config=nativelink \
             "--remote_executor=${endpoint}" \
@@ -66,4 +67,4 @@ jobs:
             --noexperimental_repository_cache_hardlinks \
             "--repository_cache=${out_root}/repo-cache" \
             "--repo_contents_cache=${out_root}/repo-contents-cache" \
-            -- "${TARGET}"
+            -- "${target_args[@]}"

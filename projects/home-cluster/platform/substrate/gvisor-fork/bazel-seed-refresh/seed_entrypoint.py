@@ -335,10 +335,17 @@ def checkout_git_ref(git_ref: str, timeout_seconds: float) -> float:
             raise RuntimeError(
                 f"{' '.join(argv)} failed (rc={done.returncode}): {done.stderr[-1000:]}"
             )
+    sync_all = WORKSPACE / "bazel" / "sync" / "sync-all.sh"
     sync_script = WORKSPACE / "bazel" / "sync" / "bazel-sync"
-    if sync_script.exists():
+    if sync_all.exists():
+        sync_argv = ["bash", str(sync_all)]
+    elif sync_script.exists():
+        sync_argv = [sys.executable, str(sync_script)]
+    else:
+        sync_argv = []
+    if sync_argv:
         done = subprocess.run(
-            [sys.executable, str(sync_script)],
+            sync_argv,
             cwd=str(WORKSPACE),
             capture_output=True,
             text=True,
@@ -347,7 +354,7 @@ def checkout_git_ref(git_ref: str, timeout_seconds: float) -> float:
         )
         if done.returncode != 0:
             raise RuntimeError(
-                f"bazel-sync failed (rc={done.returncode}): {done.stderr[-1000:]}"
+                f"{sync_argv[-1]} failed (rc={done.returncode}): {done.stderr[-1000:]}"
             )
     return round((time.monotonic() - start) * 1000.0, 1)
 

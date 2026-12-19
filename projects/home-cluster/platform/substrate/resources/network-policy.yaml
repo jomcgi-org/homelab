@@ -248,6 +248,14 @@ spec:
               - matchName: raw.githubusercontent.com
               - matchPattern: "*.actions.githubusercontent.com"
               - matchPattern: "*.blob.core.windows.net"
+              - matchName: bcr.bazel.build
+              - matchName: bcr.cloudflaremirrors.com
+              - matchName: mirror.bazel.build
+              - matchName: releases.bazel.build
+              - matchName: dl.google.com
+              - matchName: proxy.golang.org
+              - matchName: sum.golang.org
+              - matchName: download.pytorch.org
     - toEndpoints:
         - matchLabels:
             app: ate-api-server
@@ -480,6 +488,23 @@ spec:
         - matchName: raw.githubusercontent.com
         - matchPattern: "*.actions.githubusercontent.com"
         - matchPattern: "*.blob.core.windows.net"
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+    # Read-only Bazel Central Registry and archive mirrors for bazel-rbe fork
+    # runners when a same-repo PR bumps a dependency outside the warm seed cache
+    # (guarded by --lockfile_mode=error SHA-256 verification and per-actor
+    # EgressPolicy; nativelink-worker pods keep zero internet egress).
+    - toFQDNs:
+        - matchName: bcr.bazel.build
+        - matchName: bcr.cloudflaremirrors.com
+        - matchName: mirror.bazel.build
+        - matchName: releases.bazel.build
+        - matchName: dl.google.com
+        - matchName: proxy.golang.org
+        - matchName: sum.golang.org
+        - matchName: download.pytorch.org
       toPorts:
         - ports:
             - port: "443"

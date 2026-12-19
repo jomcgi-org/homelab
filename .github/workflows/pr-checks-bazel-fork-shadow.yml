@@ -95,7 +95,7 @@ jobs:
 
           # ---- 2. Sync generated BUILD files -------------------------------
           t0=$(date +%s)
-          ./bazel/sync/bazel-sync
+          ./bazel/sync/sync-all.sh
           t_sync=$(( $(date +%s) - t0 ))
 
           # ---- 3. Verify warm Bazel Skyframe JVM reuse ---------------------
