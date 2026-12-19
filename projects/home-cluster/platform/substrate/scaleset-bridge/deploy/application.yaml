@@ -15,7 +15,7 @@ spec:
   sources:
     - repoURL: ghcr.io/jomcgi/homelab/charts
       chart: bazel-scaleset
-      targetRevision: 0.2.4
+      targetRevision: 0.2.6
       helm:
         releaseName: bazel-scaleset
         valueFiles:
