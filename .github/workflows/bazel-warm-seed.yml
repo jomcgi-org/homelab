@@ -175,17 +175,18 @@ jobs:
           fi
 
           work="$(mktemp -d)"
-          trap 'rm -rf "${work}"' EXIT
-          mkdir -p "${work}/repo-cache/contents" "${work}/bazel-out"
+          trap 'sudo rm -rf "${work}"' EXIT
+          mkdir -p "${work}/repo-cache/contents"
+          chmod 0777 "${work}" "${work}/repo-cache" "${work}/repo-cache/contents"
 
           # Run bazel --nobuild inside Layer 1 so extracted repo contents match
           # the exact container OS, Python and toolchain environment.
           docker run --rm \
             --platform linux/amd64 \
             -e HOME=/tmp \
+            -e USER=root \
             -v "${PWD}:/ws:ro" \
             -v "${work}/repo-cache:/repo-cache" \
-            -v "${work}/bazel-out:/tmp/bazel-out" \
             -w /ws \
             "${BASE_REF}" \
             /usr/local/bin/bazel \
