@@ -24,6 +24,7 @@ import http.server
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -95,6 +96,9 @@ def bazel_info_pid() -> int:
 def warm_seed(targets: list[str]) -> tuple[int, float]:
     """Warm the Bazel Skyframe JVM offline with nativelink toolchain options."""
     start = time.monotonic()
+    cached_lock = Path(REPO_CACHE) / "MODULE.bazel.lock"
+    if cached_lock.exists():
+        shutil.copyfile(cached_lock, WORKSPACE / "MODULE.bazel.lock")
     cmd = [
         *bazel_base_argv(),
         "build",
@@ -187,7 +191,7 @@ def checkout_git_ref(git_ref: str, timeout_seconds: float) -> float:
     start = time.monotonic()
     for argv in (
         ["git", "fetch", "--depth=1", "origin", git_ref],
-        ["git", "checkout", "-q", "FETCH_HEAD"],
+        ["git", "checkout", "-q", "-f", "FETCH_HEAD"],
     ):
         done = subprocess.run(
             argv,
