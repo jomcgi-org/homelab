@@ -84,6 +84,8 @@ configMapGenerator:
       - runbooks/EgressScanDetectorFailing.json
       - runbooks/EgressScanScrapeDown.json
       - runbooks/FactoryConnectorStalled.json
+      - runbooks/FactoryDBRestoreDrillFailed.json
+      - runbooks/FactoryDBRestoreDrillStale.json
       - runbooks/FactoryGuardedPushCleanupOverdue.json
       - runbooks/FactoryGuardedPushProbeFailed.json
       - runbooks/FactoryIdleRoundsParked.json
