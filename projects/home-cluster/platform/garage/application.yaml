@@ -5,6 +5,10 @@ metadata:
   namespace: argocd
   annotations:
     argocd.argoproj.io/sync-wave: "3"
+    # garage-secret-init mounts the hashed garage-init ConfigMap with
+    # Replace=true,Force=true; ServerSideDiff dry-run fails on immutable
+    # Job.spec.template before sync can replace the Job.
+    argocd.argoproj.io/compare-options: ServerSideDiff=false
     # The root Application prunes; removing this file must not cascade into
     # the object store's volumes and keys.
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
