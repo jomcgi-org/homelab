@@ -683,30 +683,33 @@ def test_code_runner_pool_is_sized_for_both_seeds_and_seven_children() -> None:
 
 
 @pytest.mark.parametrize(
-    ("name", "namespace", "requests", "limits"),
+    ("name", "namespace", "replicas", "requests", "limits"),
     [
         (
             "coder-v2",
             "substrate-coder-v2",
+            1,
             {"cpu": "200m", "memory": "1Gi"},
             {"cpu": "6", "memory": "10Gi"},
         ),
         (
             "reviewer-v2",
             "substrate-reviewer-v2",
+            1,
             {"cpu": "100m", "memory": "640Mi"},
             {"cpu": "4", "memory": "6Gi"},
         ),
         (
             "bazel-rbe",
             "substrate-bazel-rbe",
+            2,
             {"cpu": "200m", "memory": "1Gi"},
-            {"cpu": "4", "memory": "8Gi"},
+            {"cpu": "6", "memory": "10Gi"},
         ),
     ],
 )
 def test_pilot_v2_kvm_pools_use_fork_config_and_dedicated_namespaces(
-    name: str, namespace: str, requests: dict, limits: dict
+    name: str, namespace: str, replicas: int, requests: dict, limits: dict
 ) -> None:
     docs = _docs()
     ns = _one(docs, "Namespace", namespace)
@@ -716,7 +719,7 @@ def test_pilot_v2_kvm_pools_use_fork_config_and_dedicated_namespaces(
     }
     pool = _one(docs, "WorkerPool", name, namespace)
     assert pool["metadata"]["labels"] == {"workload": name}
-    assert pool["spec"]["replicas"] == 1
+    assert pool["spec"]["replicas"] == replicas
     assert pool["spec"]["workerImage"] == _pool()["spec"]["workerImage"]
     assert pool["spec"]["sandboxClasses"] == [
         {"name": "gvisor", "platform": "kvm", "configRef": {"name": "gvisor-fork"}}

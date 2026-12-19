@@ -70,7 +70,7 @@ build:ci --extra_toolchains=@buildbuddy_toolchain//:ubuntu_cc_toolchain
 build:nativelink --remote_executor=grpc://127.0.0.1:50051
 build:nativelink --remote_cache=grpc://127.0.0.1:50051
 build:nativelink --disk_cache=
-build:nativelink --jobs=8
+build:nativelink --jobs=16
 build:nativelink --remote_download_minimal
 build:nativelink --noexperimental_check_output_files
 build:nativelink --remote_retries=5

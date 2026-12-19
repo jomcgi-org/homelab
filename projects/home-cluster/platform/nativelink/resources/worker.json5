@@ -34,8 +34,9 @@
             content_path: "/var/lib/nativelink/cas/content",
             temp_path: "/var/lib/nativelink/cas/tmp",
             eviction_policy: {
-              // 2 GiB fast local CAS cache per worker pod (hardlinks into work/).
-              max_bytes: 2147483648,
+              // 1 GiB fast local CAS cache per worker pod (hardlinks into work/).
+              // Bounded for 2 workers per agent node (2 GiB fast CAS / node).
+              max_bytes: 1073741824,
             },
           },
         },

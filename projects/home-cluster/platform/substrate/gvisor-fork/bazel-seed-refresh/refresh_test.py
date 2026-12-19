@@ -158,12 +158,15 @@ def test_build_template_fits_blue_green_seeds_in_bazel_rbe_pool() -> None:
     pool_mem_b = int(limits["memory"].removesuffix("Gi")) * 1024**3
     seed_cpu_m = fc["seedResources"]["limits"]["cpuMillicores"]
     seed_mem_b = fc["seedResources"]["limits"]["memoryBytes"]
+    child_cpu_m = tpl["resources"]["limits"]["cpuMillicores"]
     child_mem_b = tpl["resources"]["limits"]["memoryBytes"]
-    # Two seeds fit simultaneously during blue/green rollover.
-    assert 2 * seed_cpu_m <= pool_cpu_m
-    assert 2 * seed_mem_b <= pool_mem_b
-    # One active seed + one active child fit comfortably in memory.
-    assert seed_mem_b + child_mem_b <= pool_mem_b
+    # Two seeds + one active child fit simultaneously during blue/green rollover.
+    assert 2 * seed_cpu_m + child_cpu_m <= pool_cpu_m
+    assert 2 * seed_mem_b + child_mem_b <= pool_mem_b
+    # One active seed + two concurrent forked children fit in CPU and memory.
+    assert seed_cpu_m + 2 * child_cpu_m <= pool_cpu_m
+    assert seed_mem_b + 2 * child_mem_b <= pool_mem_b
+    assert pool["spec"]["replicas"] == 2
 
 
 def test_read_ghcr_basic_auth_parses_dockerconfigjson(tmp_path: Path) -> None:
@@ -311,6 +314,30 @@ def test_refresh_blue_green_creates_new_seed_then_retires_old(
     assert refresh.main() == 0
     assert created is True
     assert deleted == ["bazel-rbe-aaaaaaaaaaaa"]
+
+
+def test_seed_is_running_requires_every_active_worker_in_pool(monkeypatch) -> None:
+    refresh = _load_module("refresh", "refresh.py")
+    seed_b = {
+        "seedActor": {"atespace": "bazel-rbe"},
+        "templateUid": "u-b",
+        "state": "ACTOR_STATE_RUNNING",
+    }
+    workers_state = [
+        {
+            "workerPool": "bazel-rbe",
+            "status": {"state": "WORKER_STATE_ACTIVE", "seeds": [seed_b]},
+        },
+        {
+            "workerPool": "bazel-rbe",
+            "status": {"state": "WORKER_STATE_ACTIVE", "seeds": []},
+        },
+    ]
+    monkeypatch.setattr(refresh, "pool_workers", lambda: workers_state)
+    assert refresh.seed_is_running("u-b") is False
+
+    workers_state[1]["status"]["seeds"] = [seed_b]
+    assert refresh.seed_is_running("u-b") is True
 
 
 def test_refresh_skips_cleanly_before_initial_image_push(monkeypatch) -> None:
