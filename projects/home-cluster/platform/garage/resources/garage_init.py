@@ -97,6 +97,16 @@ GRANTS = [
     ("bosun-notes", "factory-discord", "bosun-notes-viewer-s3", "read"),
     # Nightly Home Assistant and Zigbee2MQTT volume archives.
     ("home-assistant-backups", "home-assistant", "home-assistant-backups-s3"),
+    # Daily copy-only off-cluster R2 mirror (projects/home-cluster/platform/backup-mirror).
+    ("factory-db-backups", "backup-mirror", "backup-mirror-factory-db-s3", "read"),
+    ("temporal-db-backups", "backup-mirror", "backup-mirror-temporal-db-s3", "read"),
+    ("authentik-pg-backups", "backup-mirror", "backup-mirror-authentik-pg-s3", "read"),
+    (
+        "home-assistant-backups",
+        "backup-mirror",
+        "backup-mirror-home-assistant-s3",
+        "read",
+    ),
 ]
 # Buckets Garage's website endpoint serves (garage.toml [s3_web]), each with
 # its quota (bytes, objects). Every other bucket has website access off, and

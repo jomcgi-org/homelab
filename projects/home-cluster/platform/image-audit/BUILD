@@ -26,6 +26,8 @@ py_test(
         "//projects/home-cluster/platform/authentik:application.yaml",
         "//projects/home-cluster/platform/authentik/chart",
         "//projects/home-cluster/platform/authentik/resources:audit_manifests",
+        "//projects/home-cluster/platform/backup-mirror:application.yaml",
+        "//projects/home-cluster/platform/backup-mirror/chart",
         "//projects/home-cluster/platform/cert-manager:application.yaml",
         "//projects/home-cluster/platform/cert-manager/chart",
         "//projects/home-cluster/platform/cfgate/resources:audit_manifests",

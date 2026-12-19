@@ -1,0 +1,139 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup-mirror
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: backup-mirror
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  suspend: {{ .Values.suspend }}
+  schedule: {{ .Values.schedule | quote }}
+  timeZone: {{ .Values.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: {{ .Values.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: backup-mirror
+            app.kubernetes.io/instance: {{ .Release.Name }}
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+          containers:
+            - name: mirror
+              image: {{ printf "%s@%s" .Values.image.repository .Values.image.digest | quote }}
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                {{- toYaml .Values.resources | nindent 16 }}
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+                  # Never log credentials or load a config file from the image.
+                  case "$RCLONE_CONFIG_R2_ENDPOINT" in
+                    "https://$R2_HOST"|"https://$R2_HOST/") ;;
+                    *) echo "R2 endpoint does not match the declared egress" >&2; exit 1 ;;
+                  esac
+                  failed=0
+                  {{- range $i, $src := .Values.sources }}
+                  echo "copying {{ $src.name }} to R2:$R2_BUCKET/{{ $src.prefix }}"
+                  if ! rclone --config /dev/null --s3-no-check-bucket copy \
+                    "SRC{{ $i }}:$SRC{{ $i }}_BUCKET" \
+                    "R2:$R2_BUCKET/{{ $src.prefix }}"; then
+                    echo "mirror failed for {{ $src.name }}" >&2
+                    failed=1
+                  fi
+                  {{- end }}
+                  exit "$failed"
+              env:
+                - name: TMPDIR
+                  value: /tmp
+                - name: XDG_CACHE_HOME
+                  value: /tmp
+                - name: R2_BUCKET
+                  value: {{ .Values.r2.bucket | quote }}
+                - name: R2_HOST
+                  value: {{ .Values.r2.host | quote }}
+                - name: RCLONE_CONFIG_R2_TYPE
+                  value: s3
+                - name: RCLONE_CONFIG_R2_PROVIDER
+                  value: Cloudflare
+                - name: RCLONE_CONFIG_R2_REGION
+                  value: auto
+                - name: RCLONE_CONFIG_R2_FORCE_PATH_STYLE
+                  value: "true"
+                - name: RCLONE_CONFIG_R2_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.r2.secretName }}
+                      key: access-key-id
+                - name: RCLONE_CONFIG_R2_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.r2.secretName }}
+                      key: secret-access-key
+                - name: RCLONE_CONFIG_R2_ENDPOINT
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.r2.secretName }}
+                      key: s3-api-endpoint
+                {{- range $i, $src := .Values.sources }}
+                - name: RCLONE_CONFIG_SRC{{ $i }}_TYPE
+                  value: s3
+                - name: RCLONE_CONFIG_SRC{{ $i }}_PROVIDER
+                  value: Other
+                - name: RCLONE_CONFIG_SRC{{ $i }}_FORCE_PATH_STYLE
+                  value: "true"
+                - name: RCLONE_CONFIG_SRC{{ $i }}_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $src.secretName }}
+                      key: AWS_ACCESS_KEY_ID
+                - name: RCLONE_CONFIG_SRC{{ $i }}_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $src.secretName }}
+                      key: AWS_SECRET_ACCESS_KEY
+                - name: RCLONE_CONFIG_SRC{{ $i }}_ENDPOINT
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $src.secretName }}
+                      key: AWS_ENDPOINT_URL
+                - name: RCLONE_CONFIG_SRC{{ $i }}_REGION
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $src.secretName }}
+                      key: AWS_REGION
+                - name: SRC{{ $i }}_BUCKET
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $src.secretName }}
+                      key: BUCKET
+                {{- end }}

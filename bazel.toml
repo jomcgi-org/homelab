@@ -175,6 +175,8 @@ allow_manual_build_files = [
     "projects/home-cluster/platform/authentik/BUILD",
     "projects/home-cluster/platform/authentik/chart/BUILD",
     "projects/home-cluster/platform/authentik/resources/BUILD",
+    "projects/home-cluster/platform/backup-mirror/BUILD",
+    "projects/home-cluster/platform/backup-mirror/chart/BUILD",
     "projects/home-cluster/platform/barman-cloud/BUILD",
     "projects/home-cluster/platform/cert-manager/BUILD",
     "projects/home-cluster/platform/cert-manager/chart/BUILD",

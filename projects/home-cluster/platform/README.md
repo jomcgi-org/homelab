@@ -47,6 +47,7 @@ security model is [STPA.md](STPA.md) (stale; regenerate before use).
 | [pod-host-access](pod-host-access/) | Warns and audits when application pods request host access or privilege. |
 | [cloudnative-pg](cloudnative-pg/) | Postgres operator. Every database is a CNPG `Cluster`. |
 | [garage](garage/) | S3 object store with two copies per object for workload buckets and WAL archives, plus a separate one-copy (`replication_factor = 1`) snapshot Garage in `garage-snapshots` on agent nodes. |
+| [backup-mirror](backup-mirror/) | Daily copy-only mirror of the four platform Garage backup buckets into a private Cloudflare R2 bucket. |
 | [nativelink](nativelink/) | NativeLink v1.10.3 Bazel RBE CAS (16 GiB LZ4 LRU cap), Action Cache (1 GiB cap) and Ubuntu 22.04 workers on agent nodes (HOME-2495). |
 
 ## Observability
