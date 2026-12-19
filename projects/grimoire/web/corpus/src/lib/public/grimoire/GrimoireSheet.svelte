@@ -41,8 +41,9 @@
                 href={`/${link.id}`}
                 class:active={section === link.id}
                 aria-current={section === link.id ? "page" : undefined}
-                >{link.label}</a
               >
+                {link.label}
+              </a>
             {/each}
           </div>
         </nav>

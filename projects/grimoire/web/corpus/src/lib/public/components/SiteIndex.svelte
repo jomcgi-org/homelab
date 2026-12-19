@@ -32,8 +32,9 @@
         href={PUBLIC_BASE + section.href}
         class:active={here === section.slug}
         aria-current={here === section.slug ? "page" : undefined}
-        >{section.label}</a
       >
+        {section.label}
+      </a>
     {/each}
   </div>
   <details class="index-group">

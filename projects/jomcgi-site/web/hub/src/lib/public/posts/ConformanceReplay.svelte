@@ -292,10 +292,11 @@
           (event.currentTarget.dataset.pointer = "true")}
         onkeydown={(event) => delete event.currentTarget.dataset.pointer}
         onblur={(event) => delete event.currentTarget.dataset.pointer}
-        >{playing ? "Pause" : complete ? "Replay" : "Play"}</button
       >
-      <label class="scrub"
-        ><span class="sr-only">Position in the run</span><input
+        {playing ? "Pause" : complete ? "Replay" : "Play"}
+      </button>
+      <label class="scrub">
+        <span class="sr-only">Position in the run</span><input
           type="range"
           min="0"
           max={duration}
@@ -306,8 +307,8 @@
           aria-valuetext={seen
             ? `record ${seen} of ${events.length}`
             : "before the first record"}
-        /></label
-      >
+        />
+      </label>
     </span>
   </div>
   <p class="sr-only" aria-live="polite">
@@ -320,8 +321,8 @@
       role="group"
       aria-label="The runner drives the control plane; the control plane primes and destroys VMs on the brick over gRPC; every move is a trace record"
     >
-      <defs
-        ><marker
+      <defs>
+        <marker
           id="cr-ah"
           viewBox="0 0 8 8"
           refX="7"
@@ -329,9 +330,10 @@
           markerWidth="7"
           markerHeight="7"
           orient="auto"
-          ><path d="M0,0 L8,4 L0,8 z" fill="currentColor" /></marker
-        ></defs
-      >
+        >
+          <path d="M0,0 L8,4 L0,8 z" fill="currentColor" />
+        </marker>
+      </defs>
       <g class="pod dim">
         <rect x="16" y="20" width="216" height="330" />
         <line x1="16" y1="46" x2="232" y2="46" />
@@ -363,9 +365,9 @@
               />{/if}
             <text class="id" x="26" y={y + 11}>{s.n}</text>
             <text x="48" y={y + 11}>{s.title}</text>
-            <text class="ok" x="222" y={y + 11} text-anchor="end"
-              >{position >= s.to ? "✓" : ""}</text
-            >
+            <text class="ok" x="222" y={y + 11} text-anchor="end">
+              {position >= s.to ? "✓" : ""}
+            </text>
           </g>
         {/each}
       </g>
@@ -384,9 +386,9 @@
         <rect x="290" y="276" width="200" height="74" />
         <line x1="290" y1="302" x2="490" y2="302" />
         <text class="t" x="300" y="294">TRACE store</text>
-        <text class="big" x="300" y="336"
-          >{seen} record{seen === 1 ? "" : "s"}</text
-        >
+        <text class="big" x="300" y="336">
+          {seen} record{seen === 1 ? "" : "s"}
+        </text>
       </g>
       <g class="pod">
         <rect x="548" y="20" width="216" height="330" />
@@ -475,14 +477,14 @@
 
   <div class="part check">
     <header>
-      <span>Compliance</span><small
-        >do record sequences conform to our TLA+ spec</small
-      >
-      <span class="verdict" role="status"
-        >{#if complete}verdict: <strong data-verdict={recording.suiteVerdict}
-            >{recording.suiteVerdict}</strong
-          >{/if}</span
-      >
+      <span>Compliance</span><small>
+        do record sequences conform to our TLA+ spec
+      </small>
+      <span class="verdict" role="status">
+        {#if complete}verdict: <strong data-verdict={recording.suiteVerdict}>
+            {recording.suiteVerdict}
+          </strong>{/if}
+      </span>
     </header>
     <div class="cells">
       {#each shown as inv (inv.key)}
@@ -497,9 +499,9 @@
         >
           <span class="mark" aria-hidden="true"></span>
           <span class="n">{inv.name}</span>
-          <span class="v"
-            >{state === "pass" ? `${coverage} checked` : state}</span
-          >
+          <span class="v">
+            {state === "pass" ? `${coverage} checked` : state}
+          </span>
         </button>
       {/each}
     </div>

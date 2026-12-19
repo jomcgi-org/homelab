@@ -40,10 +40,10 @@
         .join("; ")}
     >
       {#each panels as p}
-        <text x="0" y={p.top} class="title"
-          >{p.title}
-          <tspan class="wait">· this layer {waitLabel(p.run.wait)}</tspan></text
-        >
+        <text x="0" y={p.top} class="title">
+          {p.title}
+          <tspan class="wait">· this layer {waitLabel(p.run.wait)}</tspan>
+        </text>
         <text x="0" y={p.top + 24} class="lane">copy engine</text>
         <text x="0" y={p.top + 56} class="lane">GPU</text>
         <rect x={X0} y={p.top + 10} width={W} height="20" class="track" />

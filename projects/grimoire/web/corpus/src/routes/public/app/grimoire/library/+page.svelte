@@ -288,12 +288,12 @@
                 </span>
                 <span class="kind-label grim-smallcaps">{group.label}</span>
                 <span class="chips">
-                  <span class="chip"
-                    >{book.entity_count.toLocaleString()} people and places</span
-                  >
-                  <span class="chip"
-                    >{book.image_count.toLocaleString()} images</span
-                  >
+                  <span class="chip">
+                    {book.entity_count.toLocaleString()} people and places
+                  </span>
+                  <span class="chip">
+                    {book.image_count.toLocaleString()} images
+                  </span>
                 </span>
               </span>
             </a>

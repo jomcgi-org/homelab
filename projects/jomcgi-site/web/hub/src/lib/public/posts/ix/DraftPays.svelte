@@ -66,9 +66,9 @@
         height={H - T - B}
         class="lookup"
       />
-      <text x={x(lookup.high)} y={T - 6} class="tick ink" text-anchor="end"
-        >lookup, file edits · {pct(lookupKept.low)}–{pct(lookupKept.high)}% kept</text
-      >
+      <text x={x(lookup.high)} y={T - 6} class="tick ink" text-anchor="end">
+        lookup, file edits · {pct(lookupKept.low)}–{pct(lookupKept.high)}% kept
+      </text>
       <polygon points={band} class="band" />
       <line
         x1={L}
@@ -77,34 +77,36 @@
         y2={y(ONE_TOKEN_RATE)}
         class="one"
       />
-      <text x={L + 4} y={y(ONE_TOKEN_RATE) - 5} class="tick ink"
-        >1 token per step · {r0(ONE_TOKEN_RATE)} tok/s</text
-      >
+      <text x={L + 4} y={y(ONE_TOKEN_RATE) - 5} class="tick ink">
+        1 token per step · {r0(ONE_TOKEN_RATE)} tok/s
+      </text>
       <text
         x={x(5.5)}
         y={y(draftRate(5.5).high) - 8}
         class="tick hot"
-        text-anchor="end">8-token draft step</text
+        text-anchor="end"
       >
+        8-token draft step
+      </text>
       {#each ks as k}
-        <text x={x(k)} y={H - B + 15} class="tick" text-anchor="middle"
-          >{k}</text
-        >
+        <text x={x(k)} y={H - B + 15} class="tick" text-anchor="middle">
+          {k}
+        </text>
       {/each}
-      <text x={VBW - R} y={H - 3} class="tick" text-anchor="end"
-        >draft tokens kept of {DRAFT_TOKENS}</text
-      >
+      <text x={VBW - R} y={H - 3} class="tick" text-anchor="end">
+        draft tokens kept of {DRAFT_TOKENS}
+      </text>
       <text x={L} y={H - 3} class="tick">tok/s</text>
     </svg>
   </div>
 
   <div class="values">
     {#each marked as m}
-      <span
-        ><span class="label">{m.k} of {DRAFT_TOKENS} kept</span><b
-          >{r0(m.low)}–{r0(m.high)} tok/s</b
-        ></span
-      >
+      <span>
+        <span class="label">{m.k} of {DRAFT_TOKENS} kept</span><b>
+          {r0(m.low)}–{r0(m.high)} tok/s
+        </b>
+      </span>
     {/each}
   </div>
 

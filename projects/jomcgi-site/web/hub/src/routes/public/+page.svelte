@@ -211,9 +211,9 @@
         {#if deploy}
           <span class="deploy">deployed <b>{deploy.ago}</b> ago</span>
         {/if}
-        <span class="led"
-          ><i class:off={ledOff}></i> <span>{deploy?.sha ?? "live"}</span></span
-        >
+        <span class="led">
+          <i class:off={ledOff}></i> <span>{deploy?.sha ?? "live"}</span>
+        </span>
       </span>
       <SchemeToggle />
     </div>
@@ -311,14 +311,16 @@
     <div class="foot">
       <span class="links">
         <a href="mailto:joe@jomcgi.dev">joe@jomcgi.dev</a>
-        <a href="https://github.com/jomcgi" target="_blank" rel="noreferrer"
-          >github</a
-        >
+        <a href="https://github.com/jomcgi" target="_blank" rel="noreferrer">
+          github
+        </a>
         <a
           href="https://linkedin.com/in/jomcgi"
           target="_blank"
-          rel="noreferrer">linkedin</a
+          rel="noreferrer"
         >
+          linkedin
+        </a>
       </span>
       <nav aria-label="Continue reading">
         {#each sections as section (section.href)}

@@ -26,11 +26,10 @@
           <i class="b-kv" style:width={pct(r.kv.bytes)}></i>
           <i class="b-experts" style:width={pct(r.experts)}></i>
         </span>
-        <span class="value"
-          ><b>{gb(r.kv.bytes)} GB</b> KV · {r.kv.records.toLocaleString(
-            "en-US",
-          )} records out</span
-        >
+        <span class="value">
+          <b>{gb(r.kv.bytes)} GB</b> KV · {r.kv.records.toLocaleString("en-US")} records
+          out
+        </span>
       </div>
     {/each}
   </div>
