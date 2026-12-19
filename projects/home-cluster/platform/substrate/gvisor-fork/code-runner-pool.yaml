@@ -78,7 +78,7 @@ spec:
     # reserved). Changing the value replaces the worker pod to clear its
     # atespace pin.
     annotations:
-      factory.jomcgi.dev/worker-restart: "2026-12-10 initial serving pool for code-runner"
+      factory.jomcgi.dev/worker-restart: "2026-12-19 rollback gvisor-fork to v2 (0e87d4519) pending v4 MADV_DONTNEED fix"
     serviceAccountName: fork-worker
     # Agent nodes only (projects/home-cluster/README.md, "Agent nodes").
     nodeAffinity:
