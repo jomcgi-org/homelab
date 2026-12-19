@@ -10,6 +10,8 @@ from pathlib import Path, PurePosixPath
 IMAGE_MACRO_NAMES = frozenset({"go_image", "py3_image", "apko_image", "wolfi_image"})
 RAW_PUSH_RULE_NAMES = frozenset({"oci_push"})
 HELM_CHART_RULE_NAME = "helm_chart"
+PURE_GO_LOAD_SOURCES = frozenset({"@rules_go//go:def.bzl"})
+PURE_GO_RULE_NAMES = frozenset({"go_library", "go_test", "go_binary"})
 
 
 class StarlarkParseError(ValueError):
@@ -138,3 +140,42 @@ def discover_push_targets(
     sorted_images = tuple(images_by_push[label] for label in sorted(images_by_push))
     sorted_charts = tuple(sorted(charts))
     return DiscoveredTargets(images=sorted_images, charts=sorted_charts)
+
+
+def is_pure_go_build(source: str) -> bool:
+    """Return True iff source has only @rules_go loads and go_library/go_test/go_binary rules."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+
+    has_go_rule = False
+    for stmt in tree.body:
+        if not isinstance(stmt, ast.Expr) or not isinstance(stmt.value, ast.Call):
+            return False
+        call = stmt.value
+        if not isinstance(call.func, ast.Name):
+            return False
+        func_name = call.func.id
+        if func_name == "load":
+            if (
+                len(call.args) < 2
+                or call.keywords
+                or not isinstance(call.args[0], ast.Constant)
+                or type(call.args[0].value) is not str
+                or call.args[0].value not in PURE_GO_LOAD_SOURCES
+            ):
+                return False
+            for arg in call.args[1:]:
+                if (
+                    not isinstance(arg, ast.Constant)
+                    or type(arg.value) is not str
+                    or arg.value not in PURE_GO_RULE_NAMES
+                ):
+                    return False
+        elif func_name in PURE_GO_RULE_NAMES:
+            has_go_rule = True
+        else:
+            return False
+
+    return has_go_rule

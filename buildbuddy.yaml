@@ -134,8 +134,9 @@ actions:
             )
           fi
 
-          # Generate git-ignored BUILD and module files before any Bazel invocation.
-          ./bazel/sync/bazel-sync
+          # Generate git-ignored module, image, and ephemeral Go BUILD files before any Bazel invocation.
+          ./bazel/sync/sync-all.sh
+          export BAZEL_SYNC_DONE=1
 
           # Compare the render inputs with Applications in the full checkout.
           bazel run --config=ci //projects/home-cluster/platform/network-policy:consumer_dns_inventory -- "$PWD/projects"
@@ -196,26 +197,6 @@ actions:
               exit 1
             fi
           }
-
-          prepare_go_build_graph() {
-            # Prepare Go/proto registrations before any graph analysis.
-            if [ -n "$(git ls-files --others --exclude-standard -- \
-              ':(glob)**/BUILD' ':(glob)**/BUILD.bazel')" ]; then
-              echo "Untracked BUILD files precede CI generation; a clean checkout is required."
-              exit 1
-            fi
-            bazel run //:gazelle --config=ci -- -lang=go,proto
-            new_build_files=()
-            while IFS= read -r -d '' build_file; do
-              new_build_files+=("$build_file")
-            done < <(git ls-files --others --exclude-standard -z -- \
-              ':(glob)**/BUILD' ':(glob)**/BUILD.bazel')
-            commit_format_drift "style: generate Go build graph" "${new_build_files[@]}"
-          }
-
-          if [ "$ON_MAIN" = false ]; then
-            prepare_go_build_graph
-          fi
 
           # ---- 1b. tracked Python test reachability -----------------------
           python3 ./bazel/tools/ci/test_source_reachability.py
@@ -402,7 +383,7 @@ actions:
               bazel run //bazel/tools/format:format --config=ci
 
               # Verify closed-world generated BUILD/module files and private publisher allowlist.
-              ./bazel/sync/bazel-sync
+              ./bazel/sync/bazel-sync --post-gazelle
               ./bazel/sync/bazel-sync --check
               ./bazel/tools/mandoline/check-publishers.sh
 

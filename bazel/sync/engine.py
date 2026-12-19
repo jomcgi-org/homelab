@@ -9,7 +9,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from bazel.sync import GENERATED_HEADER_BYTES
+from bazel.sync import (
+    GAZELLE_GO_HEADER,
+    GAZELLE_GO_HEADER_BYTES,
+    GENERATED_HEADER_BYTES,
+)
 from bazel.sync.config import (
     BUILD_FILENAMES,
     DEFAULT_CONFIG_FILE,
@@ -30,7 +34,11 @@ from bazel.sync.images_gen import (
     render_images_build,
 )
 from bazel.sync.module_gen import render_generated_module
-from bazel.sync.starlark import StarlarkParseError, discover_push_targets
+from bazel.sync.starlark import (
+    StarlarkParseError,
+    discover_push_targets,
+    is_pure_go_build,
+)
 
 SKIP_DIR_NAMES = frozenset(
     {
@@ -43,7 +51,9 @@ SKIP_DIR_NAMES = frozenset(
     }
 )
 
-_HEADER_READ_LEN = len(GENERATED_HEADER_BYTES) + 1
+_MAX_HEADER_READ_LEN = (
+    max(len(GENERATED_HEADER_BYTES), len(GAZELLE_GO_HEADER_BYTES)) + 1
+)
 
 
 @dataclass(frozen=True)
@@ -53,6 +63,7 @@ class WorkspaceScan:
     build_files: frozenset[str]
     generated_files: frozenset[str]
     image_manifests: frozenset[str] = frozenset()
+    gazelle_go_files: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -93,23 +104,50 @@ def _should_skip_dir(name: str) -> bool:
     return name in SKIP_DIR_NAMES or name.startswith("bazel-") or name.endswith(".venv")
 
 
-def has_generated_header(path: Path) -> bool:
-    """Return True when the first line of path equals GENERATED_HEADER."""
+def _matches_first_line(head: bytes, header_bytes: bytes) -> bool:
+    if not head.startswith(header_bytes):
+        return False
+    rest = head[len(header_bytes) : len(header_bytes) + 1]
+    return rest in (b"", b"\n", b"\r")
+
+
+def _read_header_prefix(path: Path, size: int) -> bytes | None:
     try:
         with path.open("rb") as handle:
-            head = handle.read(_HEADER_READ_LEN)
+            return handle.read(size)
+    except OSError:
+        return None
+
+
+def has_generated_header(path: Path) -> bool:
+    """Return True when the first line of path equals GENERATED_HEADER."""
+    head = _read_header_prefix(path, len(GENERATED_HEADER_BYTES) + 1)
+    return head is not None and _matches_first_line(head, GENERATED_HEADER_BYTES)
+
+
+def has_gazelle_go_header(path: Path) -> bool:
+    """Return True when the first line of path equals GAZELLE_GO_HEADER."""
+    head = _read_header_prefix(path, len(GAZELLE_GO_HEADER_BYTES) + 1)
+    return head is not None and _matches_first_line(head, GAZELLE_GO_HEADER_BYTES)
+
+
+def _dir_has_go_sources(directory: Path) -> bool:
+    """Return True if any *.go file exists directly in directory."""
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if entry.name.endswith(".go") and entry.is_file():
+                    return True
     except OSError:
         return False
-    if not head.startswith(GENERATED_HEADER_BYTES):
-        return False
-    rest = head[len(GENERATED_HEADER_BYTES) :]
-    return rest in (b"", b"\n", b"\r")
+    return False
 
 
 def scan_workspace(workspace: Path) -> WorkspaceScan:
     """Walk the workspace once to find BUILD files, image.toml manifests, and generated files."""
     build_files: set[str] = set()
     generated_files: set[str] = set()
+    gazelle_go_files: set[str] = set()
     image_manifests: set[str] = set()
     root_path = workspace.resolve()
 
@@ -125,13 +163,18 @@ def scan_workspace(workspace: Path) -> WorkspaceScan:
                 build_files.add(rel_path)
             if filename == IMAGE_MANIFEST_FILENAME:
                 image_manifests.add(rel_path)
-            if has_generated_header(full_path):
-                generated_files.add(rel_path)
+            head = _read_header_prefix(full_path, _MAX_HEADER_READ_LEN)
+            if head is not None:
+                if _matches_first_line(head, GENERATED_HEADER_BYTES):
+                    generated_files.add(rel_path)
+                elif _matches_first_line(head, GAZELLE_GO_HEADER_BYTES):
+                    gazelle_go_files.add(rel_path)
 
     return WorkspaceScan(
         build_files=frozenset(build_files),
         generated_files=frozenset(generated_files),
         image_manifests=frozenset(image_manifests),
+        gazelle_go_files=frozenset(gazelle_go_files),
     )
 
 
@@ -173,6 +216,7 @@ def compute_expected_files(
         for path in scan.build_files
         if path not in {IMAGES_BUILD_PATH, DIGESTS_BUILD_PATH}
         and path not in scan.generated_files
+        and path not in scan.gazelle_go_files
         and path not in generated_image_builds
     ]
     targets = discover_push_targets(
@@ -194,9 +238,14 @@ def sync_workspace(
     workspace: Path,
     *,
     check: bool = False,
+    seed_go: bool = False,
+    post_gazelle: bool = False,
     config_path: Path | None = None,
 ) -> SyncResult:
     """Run closed-world validation and (unless check=True) sync generated files."""
+    if check and (seed_go or post_gazelle):
+        raise ValueError("check=True cannot be combined with seed_go or post_gazelle")
+
     root = workspace.resolve()
     config = load_config(root, config_path=config_path)
     scan = scan_workspace(root)
@@ -205,6 +254,40 @@ def sync_workspace(
     expected_paths = frozenset(expected)
     allowlist = frozenset(config.allow_manual_build_files)
 
+    to_stamp: dict[str, bytes] = {}
+    if post_gazelle:
+        for rel_path in sorted(scan.build_files):
+            if (
+                rel_path in expected_paths
+                or rel_path in allowlist
+                or rel_path in scan.generated_files
+                or rel_path in scan.gazelle_go_files
+            ):
+                continue
+            full_path = root / rel_path
+            if not _dir_has_go_sources(full_path.parent):
+                continue
+            content = full_path.read_text(encoding="utf-8")
+            if is_pure_go_build(content):
+                to_stamp[rel_path] = f"{GAZELLE_GO_HEADER}\n{content}".encode("utf-8")
+
+    gazelle_go_files = scan.gazelle_go_files | frozenset(to_stamp)
+    valid_gazelle_go_files = frozenset(
+        path
+        for path in gazelle_go_files
+        if path in scan.build_files
+        and path not in expected_paths
+        and path not in allowlist
+        and _dir_has_go_sources((root / path).parent)
+    )
+    stale_gazelle_go_files = frozenset(
+        path
+        for path in gazelle_go_files
+        if path not in valid_gazelle_go_files
+        and path not in expected_paths
+        and path not in allowlist
+    )
+
     unlisted_build_files = tuple(
         sorted(
             path
@@ -212,17 +295,20 @@ def sync_workspace(
             if path not in expected_paths
             and path not in allowlist
             and path not in scan.generated_files
+            and path not in gazelle_go_files
         )
     )
     missing_allowlist_entries = tuple(
         sorted(path for path in allowlist if not (root / path).is_file())
     )
-    overlapping_allowlist_entries = tuple(sorted(allowlist & expected_paths))
+    overlapping_allowlist_entries = tuple(
+        sorted(allowlist & (expected_paths | gazelle_go_files))
+    )
 
     created: list[str] = []
     updated: list[str] = []
     unchanged: list[str] = []
-    deleted = sorted(scan.generated_files - expected_paths)
+    deleted = sorted((scan.generated_files - expected_paths) | stale_gazelle_go_files)
 
     for rel_path in sorted(expected):
         target = root / rel_path
@@ -233,6 +319,8 @@ def sync_workspace(
             updated.append(rel_path)
         else:
             unchanged.append(rel_path)
+
+    updated = sorted([*updated, *to_stamp])
 
     result = SyncResult(
         created=tuple(created),
@@ -248,10 +336,13 @@ def sync_workspace(
     if check or not result.closed_world_ok:
         return result
 
-    for rel_path in created + updated:
+    for rel_path in created + [path for path in updated if path in expected]:
         target = root / rel_path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(expected[rel_path].encode("utf-8"))
+
+    for rel_path, stamped_bytes in to_stamp.items():
+        (root / rel_path).write_bytes(stamped_bytes)
 
     for rel_path in deleted:
         target = root / rel_path
@@ -364,12 +455,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--seed-go",
         action="store_true",
-        help="Reserved Phase 3 hook for seeding ephemeral Go BUILD files (currently a no-op).",
+        help="Delete stale ephemeral Go BUILD files and sync generated Bazel files before Gazelle.",
     )
     parser.add_argument(
         "--post-gazelle",
         action="store_true",
-        help="Reserved Phase 3 hook for post-Gazelle synchronization (currently a no-op).",
+        help="Stamp newly generated pure Go BUILD files, clean stale ones, and sync generated files.",
     )
     return parser
 
@@ -378,10 +469,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint returning process exit status."""
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
+    if args.check and (args.seed_go or args.post_gazelle):
+        print(
+            "bazel-sync: error: --check cannot be combined with --seed-go or --post-gazelle",
+            file=sys.stderr,
+        )
+        return 2
+
     workspace = resolve_workspace(args.workspace)
 
     try:
-        result = sync_workspace(workspace, check=args.check)
+        result = sync_workspace(
+            workspace,
+            check=args.check,
+            seed_go=args.seed_go,
+            post_gazelle=args.post_gazelle,
+        )
     except (ConfigError, StarlarkParseError) as exc:
         print(f"bazel-sync: error: {exc}", file=sys.stderr)
         return 1

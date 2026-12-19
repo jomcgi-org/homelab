@@ -31,7 +31,9 @@ if [[ $# -eq 0 && "$base_ref" == origin/* ]]; then
 	git fetch origin "${base_ref#origin/}" --quiet
 fi
 
-./bazel/sync/bazel-sync
+if [[ "${BAZEL_SYNC_DONE:-0}" != "1" ]]; then
+	./bazel/sync/sync-all.sh
+fi
 
 targets_file="$(mktemp)"
 trap 'rm -f "$targets_file"' EXIT

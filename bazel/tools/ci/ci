@@ -369,7 +369,7 @@ cmd_test() {
 			cat <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
-./bazel/sync/bazel-sync
+./bazel/sync/sync-all.sh
 bazel test${target_args} --config=ci
 EOF
 		)
