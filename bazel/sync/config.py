@@ -17,12 +17,13 @@ DEFAULT_CONFIG_FILE = "bazel.toml"
 DEFAULT_GENERATED_MODULE = "bazel/generated.MODULE.bazel"
 BUILD_FILENAMES = frozenset({"BUILD", "BUILD.bazel"})
 
-_ALLOWED_TOP_LEVEL_KEYS = frozenset({"sync", "apko_locks", "go"})
+_ALLOWED_TOP_LEVEL_KEYS = frozenset({"sync", "apko_locks", "go", "python"})
 _ALLOWED_SYNC_KEYS = frozenset({"generated_module", "allow_manual_build_files"})
 _ALLOWED_GO_KEYS = frozenset({"repo_naming_conventions"})
 _ALLOWED_GO_NAMING_CONVENTIONS = frozenset(
     {"go_default_library", "import", "import_alias"}
 )
+_ALLOWED_PYTHON_KEYS = frozenset({"exclude_dirs", "packages"})
 REPO_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
 _REPO_NAME_RE = REPO_NAME_RE
 
@@ -39,6 +40,8 @@ class SyncConfig:
     allow_manual_build_files: tuple[str, ...]
     apko_locks: dict[str, str]
     go_repo_naming_conventions: dict[str, str] = field(default_factory=dict)
+    python_exclude_dirs: tuple[str, ...] = ()
+    python_packages: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def _normalize_relpath(raw: object, *, field: str) -> str:
@@ -520,9 +523,48 @@ def load_config(workspace: Path, config_path: Path | None = None) -> SyncConfig:
             )
         go_repo_naming_conventions[mod_path] = convention
 
+    raw_python = data.get("python", {})
+    if not isinstance(raw_python, dict):
+        raise ConfigError(f"[python] in {path} must be a table")
+
+    unknown_python = sorted(set(raw_python) - _ALLOWED_PYTHON_KEYS)
+    if unknown_python:
+        raise ConfigError(
+            f"unknown [python] keys in {path}: {', '.join(unknown_python)}"
+        )
+
+    raw_py_excludes = raw_python.get("exclude_dirs", [])
+    if not isinstance(raw_py_excludes, list):
+        raise ConfigError(
+            "python.exclude_dirs must be a list of relative directory paths"
+        )
+    py_exclude_seen: set[str] = set()
+    py_excludes: list[str] = []
+    for index, entry in enumerate(raw_py_excludes):
+        rel = _normalize_relpath(entry, field=f"python.exclude_dirs[{index}]")
+        if rel in py_exclude_seen:
+            raise ConfigError(f"python.exclude_dirs: duplicate entry {rel!r}")
+        py_exclude_seen.add(rel)
+        py_excludes.append(rel)
+
+    raw_py_packages = raw_python.get("packages", {})
+    if not isinstance(raw_py_packages, dict):
+        raise ConfigError(f"[python.packages] in {path} must be a table")
+    python_packages: dict[str, dict[str, Any]] = {}
+    for pkg_dir in sorted(raw_py_packages):
+        pkg_table = raw_py_packages[pkg_dir]
+        norm_dir = _normalize_relpath(pkg_dir, field=f"python.packages.{pkg_dir!r}")
+        if not isinstance(pkg_table, dict):
+            raise ConfigError(f"python.packages.{norm_dir!r} must be a table")
+        if norm_dir in python_packages:
+            raise ConfigError(f"python.packages: duplicate entry {norm_dir!r}")
+        python_packages[norm_dir] = pkg_table
+
     return SyncConfig(
         generated_module=generated_module,
         allow_manual_build_files=tuple(sorted(allowlist)),
         apko_locks=apko_locks,
         go_repo_naming_conventions=go_repo_naming_conventions,
+        python_exclude_dirs=tuple(sorted(py_excludes)),
+        python_packages=python_packages,
     )

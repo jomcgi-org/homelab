@@ -257,16 +257,27 @@ _ALLOWED_TOP_LEVEL_KEYS = frozenset(
     {
         "name",
         "visibility",
+        "testonly",
         "imports",
         "extra_deps",
         "test_deps",
         "test_data",
+        "test_data_glob",
+        "test_data_glob_exclude",
         "test_env",
+        "test_args",
+        "test_size",
+        "target_compatible_with",
         "exclude",
+        "exports_files",
+        "exports_files_visibility",
+        "filegroups",
         "binaries",
     }
 )
 _ALLOWED_BINARY_KEYS = frozenset({"name", "main", "deps", "data"})
+_ALLOWED_FILEGROUP_KEYS = frozenset({"name", "srcs", "glob", "exclude", "visibility"})
+_ALLOWED_TEST_SIZES = frozenset({"small", "medium", "large", "enormous"})
 _TARGET_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
@@ -285,8 +296,19 @@ class PyBinarySpec:
 
 
 @dataclass(frozen=True)
+class PyFilegroupSpec:
+    """One filegroup entry in py.toml or bazel.toml [python.packages]."""
+
+    name: str
+    srcs: tuple[str, ...] = ()
+    glob: tuple[str, ...] = ()
+    exclude: tuple[str, ...] = ()
+    visibility: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class PyManifest:
-    """Validated declarative Python package specification loaded from py.toml."""
+    """Validated declarative Python package specification."""
 
     rel_manifest_path: str
     name: str
@@ -298,6 +320,15 @@ class PyManifest:
     test_env: tuple[tuple[str, str], ...]
     exclude: tuple[str, ...]
     binaries: tuple[PyBinarySpec, ...]
+    testonly: bool = False
+    test_args: tuple[str, ...] = ()
+    test_size: str | None = None
+    test_data_glob: tuple[str, ...] = ()
+    test_data_glob_exclude: tuple[str, ...] = ()
+    target_compatible_with: tuple[str, ...] = ()
+    exports_files: tuple[str, ...] = ()
+    exports_files_visibility: tuple[str, ...] = ()
+    filegroups: tuple[PyFilegroupSpec, ...] = ()
 
     @property
     def dir_relpath(self) -> str:
@@ -487,13 +518,8 @@ def _default_package_name(rel_manifest_path: str) -> str:
     return parent.name
 
 
-def parse_py_manifest(raw_text: str, rel_manifest_path: str) -> PyManifest:
-    """Parse and validate a py.toml document without reading sibling files."""
-    try:
-        data: dict[str, Any] = parse_toml(raw_text)
-    except ConfigError as exc:
-        raise PyTomlError(f"failed to parse {rel_manifest_path}: {exc}") from exc
-
+def parse_py_manifest_data(data: dict[str, Any], rel_manifest_path: str) -> PyManifest:
+    """Validate a decoded Python package manifest table without reading disk."""
     unknown_top = sorted(set(data) - _ALLOWED_TOP_LEVEL_KEYS)
     if unknown_top:
         raise PyTomlError(
@@ -512,6 +538,13 @@ def parse_py_manifest(raw_text: str, rel_manifest_path: str) -> PyManifest:
         visibility = _validate_str_list(
             data["visibility"], field="visibility", source=rel_manifest_path
         )
+
+    testonly = False
+    if "testonly" in data:
+        raw_testonly = data["testonly"]
+        if not isinstance(raw_testonly, bool):
+            raise PyTomlError(f"{rel_manifest_path}: testonly must be a boolean")
+        testonly = raw_testonly
 
     imports: tuple[str, ...] = ()
     if "imports" in data:
@@ -535,6 +568,46 @@ def parse_py_manifest(raw_text: str, rel_manifest_path: str) -> PyManifest:
     if "test_data" in data:
         test_data = _validate_str_list(
             data["test_data"], field="test_data", source=rel_manifest_path
+        )
+
+    test_data_glob: tuple[str, ...] = ()
+    if "test_data_glob" in data:
+        test_data_glob = _validate_str_list(
+            data["test_data_glob"], field="test_data_glob", source=rel_manifest_path
+        )
+
+    test_data_glob_exclude: tuple[str, ...] = ()
+    if "test_data_glob_exclude" in data:
+        test_data_glob_exclude = _validate_str_list(
+            data["test_data_glob_exclude"],
+            field="test_data_glob_exclude",
+            source=rel_manifest_path,
+        )
+
+    test_args: tuple[str, ...] = ()
+    if "test_args" in data:
+        test_args = _validate_str_list(
+            data["test_args"], field="test_args", source=rel_manifest_path
+        )
+
+    test_size: str | None = None
+    if "test_size" in data:
+        raw_size = _require_non_empty_str(
+            data["test_size"], field="test_size", source=rel_manifest_path
+        )
+        if raw_size not in _ALLOWED_TEST_SIZES:
+            raise PyTomlError(
+                f"{rel_manifest_path}: test_size must be one of "
+                f"{sorted(_ALLOWED_TEST_SIZES)}, got {raw_size!r}"
+            )
+        test_size = raw_size
+
+    target_compatible_with: tuple[str, ...] = ()
+    if "target_compatible_with" in data:
+        target_compatible_with = _validate_str_list(
+            data["target_compatible_with"],
+            field="target_compatible_with",
+            source=rel_manifest_path,
         )
 
     test_env_items: list[tuple[str, str]] = []
@@ -565,6 +638,97 @@ def parse_py_manifest(raw_text: str, rel_manifest_path: str) -> PyManifest:
             )
             for idx, item in enumerate(raw_exclude)
         )
+
+    exports_files: tuple[str, ...] = ()
+    if "exports_files" in data:
+        exports_files = _validate_str_list(
+            data["exports_files"], field="exports_files", source=rel_manifest_path
+        )
+
+    exports_files_visibility: tuple[str, ...] = ()
+    if "exports_files_visibility" in data:
+        exports_files_visibility = _validate_str_list(
+            data["exports_files_visibility"],
+            field="exports_files_visibility",
+            source=rel_manifest_path,
+        )
+
+    filegroups: list[PyFilegroupSpec] = []
+    if "filegroups" in data:
+        raw_fgs = data["filegroups"]
+        if not isinstance(raw_fgs, list):
+            raise PyTomlError(
+                f"{rel_manifest_path}: filegroups must be a list of tables"
+            )
+        seen_fg_names: set[str] = set()
+        for idx, raw_fg in enumerate(raw_fgs):
+            prefix = f"filegroups[{idx}]"
+            if not isinstance(raw_fg, dict):
+                raise PyTomlError(f"{rel_manifest_path}: {prefix} must be a table")
+            unknown_fg = sorted(set(raw_fg) - _ALLOWED_FILEGROUP_KEYS)
+            if unknown_fg:
+                raise PyTomlError(
+                    f"{rel_manifest_path}: unknown keys in {prefix}: {', '.join(unknown_fg)}"
+                )
+            if "name" not in raw_fg:
+                raise PyTomlError(f"{rel_manifest_path}: {prefix}.name is required")
+            fg_name = _require_non_empty_str(
+                raw_fg["name"], field=f"{prefix}.name", source=rel_manifest_path
+            )
+            if not _TARGET_NAME_RE.match(fg_name):
+                raise PyTomlError(
+                    f"{rel_manifest_path}: invalid Bazel target name {fg_name!r} in {prefix}.name"
+                )
+            if fg_name in seen_fg_names:
+                raise PyTomlError(
+                    f"{rel_manifest_path}: duplicate filegroup name {fg_name!r}"
+                )
+            seen_fg_names.add(fg_name)
+            fg_srcs = (
+                _validate_str_list(
+                    raw_fg["srcs"], field=f"{prefix}.srcs", source=rel_manifest_path
+                )
+                if "srcs" in raw_fg
+                else ()
+            )
+            fg_glob = (
+                _validate_str_list(
+                    raw_fg["glob"], field=f"{prefix}.glob", source=rel_manifest_path
+                )
+                if "glob" in raw_fg
+                else ()
+            )
+            fg_exclude = (
+                _validate_str_list(
+                    raw_fg["exclude"],
+                    field=f"{prefix}.exclude",
+                    source=rel_manifest_path,
+                )
+                if "exclude" in raw_fg
+                else ()
+            )
+            fg_visibility = (
+                _validate_str_list(
+                    raw_fg["visibility"],
+                    field=f"{prefix}.visibility",
+                    source=rel_manifest_path,
+                )
+                if "visibility" in raw_fg
+                else ()
+            )
+            if not fg_srcs and not fg_glob:
+                raise PyTomlError(
+                    f"{rel_manifest_path}: {prefix} must set srcs or glob"
+                )
+            filegroups.append(
+                PyFilegroupSpec(
+                    name=fg_name,
+                    srcs=fg_srcs,
+                    glob=fg_glob,
+                    exclude=fg_exclude,
+                    visibility=fg_visibility,
+                )
+            )
 
     binaries: list[PyBinarySpec] = []
     if "binaries" in data:
@@ -635,7 +799,25 @@ def parse_py_manifest(raw_text: str, rel_manifest_path: str) -> PyManifest:
         test_env=tuple(test_env_items),
         exclude=exclude,
         binaries=tuple(binaries),
+        testonly=testonly,
+        test_args=test_args,
+        test_size=test_size,
+        test_data_glob=test_data_glob,
+        test_data_glob_exclude=test_data_glob_exclude,
+        target_compatible_with=target_compatible_with,
+        exports_files=exports_files,
+        exports_files_visibility=exports_files_visibility,
+        filegroups=tuple(filegroups),
     )
+
+
+def parse_py_manifest(raw_text: str, rel_manifest_path: str) -> PyManifest:
+    """Parse and validate a py.toml document without reading sibling files."""
+    try:
+        data: dict[str, Any] = parse_toml(raw_text)
+    except ConfigError as exc:
+        raise PyTomlError(f"failed to parse {rel_manifest_path}: {exc}") from exc
+    return parse_py_manifest_data(data, rel_manifest_path)
 
 
 def _discover_local_modules(
@@ -665,21 +847,15 @@ def _merge_labels(labels: Iterable[str]) -> tuple[str, ...]:
     return tuple(sorted(canonical, key=_bazel_label_sort_key))
 
 
-def load_py_package(
+def load_py_package_from_manifest(
     workspace: Path,
-    rel_manifest_path: str,
+    manifest: PyManifest,
     *,
     uv_packages: frozenset[str],
 ) -> ResolvedPyPackage:
-    """Read py.toml, inspect sibling .py files via AST, and resolve all Python targets."""
-    full_path = workspace / rel_manifest_path
-    try:
-        raw_text = full_path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise PyTomlError(f"failed to read {rel_manifest_path}: {exc}") from exc
-
-    manifest = parse_py_manifest(raw_text, rel_manifest_path)
-    pkg_dir = full_path.parent
+    """Inspect .py files in manifest's directory via AST and resolve all Python targets."""
+    rel_manifest_path = manifest.rel_manifest_path
+    pkg_dir = workspace / manifest.dir_relpath if manifest.dir_relpath else workspace
 
     all_py_files: list[str] = []
     try:
@@ -724,10 +900,17 @@ def load_py_package(
             f"{manifest.dir_relpath or '.'}"
         )
 
-    # Validate target name uniqueness across library, binaries, and tests.
+    # Validate target name uniqueness across library, binaries, tests, and filegroups.
     used_names: set[str] = set()
     if library_srcs:
         used_names.add(manifest.name)
+    for fg in manifest.filegroups:
+        if fg.name in used_names:
+            raise PyTomlError(
+                f"{rel_manifest_path}: filegroup target {fg.name!r} collides with "
+                "another target in this package"
+            )
+        used_names.add(fg.name)
     for binary in manifest.binaries:
         if binary.name in used_names:
             raise PyTomlError(
@@ -809,6 +992,23 @@ def load_py_package(
     )
 
 
+def load_py_package(
+    workspace: Path,
+    rel_manifest_path: str,
+    *,
+    uv_packages: frozenset[str],
+) -> ResolvedPyPackage:
+    """Read py.toml, inspect sibling .py files via AST, and resolve all Python targets."""
+    full_path = workspace / rel_manifest_path
+    try:
+        raw_text = full_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise PyTomlError(f"failed to read {rel_manifest_path}: {exc}") from exc
+
+    manifest = parse_py_manifest(raw_text, rel_manifest_path)
+    return load_py_package_from_manifest(workspace, manifest, uv_packages=uv_packages)
+
+
 def _canonicalize_label(label: str) -> str:
     """Shorten labels the same way buildifier does (e.g. //a/b:b -> //a/b)."""
     if label.startswith("@") and "//" in label:
@@ -872,6 +1072,69 @@ def _render_string_dict_kwarg(
     ]
 
 
+def _render_glob_expr(
+    patterns: Sequence[str], exclude: Sequence[str] = ()
+) -> list[str]:
+    sorted_pats = sorted(set(patterns))
+    sorted_excl = sorted(set(exclude))
+    if not sorted_excl:
+        if len(sorted_pats) == 1:
+            return [f"glob([{json.dumps(sorted_pats[0])}])"]
+        return [
+            "glob([",
+            *(f"        {json.dumps(p)}," for p in sorted_pats),
+            "    ])",
+        ]
+    lines = ["glob("]
+    if len(sorted_pats) == 1:
+        lines.append(f"        [{json.dumps(sorted_pats[0])}],")
+    else:
+        lines.append("        [")
+        lines.extend(f"            {json.dumps(p)}," for p in sorted_pats)
+        lines.append("        ],")
+    if len(sorted_excl) == 1:
+        lines.append(f"        exclude = [{json.dumps(sorted_excl[0])}],")
+    else:
+        lines.append("        exclude = [")
+        lines.extend(f"            {json.dumps(e)}," for e in sorted_excl)
+        lines.append("        ],")
+    lines.append("    )")
+    return lines
+
+
+def _render_glob_plus_list_kwarg(
+    key: str,
+    glob_patterns: Sequence[str],
+    glob_exclude: Sequence[str],
+    extra_items: Sequence[str],
+) -> list[str]:
+    if not glob_patterns:
+        return _render_string_list_kwarg(key, extra_items)
+    glob_lines = _render_glob_expr(glob_patterns, glob_exclude)
+    if not extra_items:
+        if len(glob_lines) == 1:
+            return [f"    {key} = {glob_lines[0]},"]
+        return [
+            f"    {key} = {glob_lines[0]}",
+            *glob_lines[1:-1],
+            f"{glob_lines[-1]},",
+        ]
+    lines = [f"    {key} = {glob_lines[0]}"]
+    if len(glob_lines) == 1:
+        if len(extra_items) == 1:
+            return [f"    {key} = {glob_lines[0]} + [{json.dumps(extra_items[0])}],"]
+        lines = [f"    {key} = {glob_lines[0]} + ["]
+    else:
+        lines.extend(glob_lines[1:-1])
+        if len(extra_items) == 1:
+            lines.append(f"{glob_lines[-1]} + [{json.dumps(extra_items[0])}],")
+            return lines
+        lines.append(f"{glob_lines[-1]} + [")
+    lines.extend(f"        {json.dumps(val)}," for val in extra_items)
+    lines.append("    ],")
+    return lines
+
+
 def render_py_build(pkg: ResolvedPyPackage) -> str:
     """Render a buildifier-canonical BUILD file for a ResolvedPyPackage."""
     manifest = pkg.manifest
@@ -896,17 +1159,61 @@ def render_py_build(pkg: ResolvedPyPackage) -> str:
     visibility = _merge_labels(manifest.visibility) if manifest.visibility else ()
     imports = tuple(sorted(set(manifest.imports), key=_bazel_label_sort_key))
 
+    if manifest.exports_files:
+        exported = sorted(set(manifest.exports_files))
+        exp_vis = (
+            _merge_labels(manifest.exports_files_visibility)
+            if manifest.exports_files_visibility
+            else ()
+        )
+        lines.append("")
+        if not exp_vis:
+            if len(exported) == 1:
+                lines.append(f"exports_files([{json.dumps(exported[0])}])")
+            else:
+                lines.append("exports_files([")
+                lines.extend(f"    {json.dumps(item)}," for item in exported)
+                lines.append("])")
+        else:
+            lines.append("exports_files(")
+            if len(exported) == 1:
+                lines.append(f"    [{json.dumps(exported[0])}],")
+            else:
+                lines.append("    [")
+                lines.extend(f"        {json.dumps(item)}," for item in exported)
+                lines.append("    ],")
+            lines.extend(_render_string_list_kwarg("visibility", exp_vis))
+            lines.append(")")
+
+    for fg in sorted(manifest.filegroups, key=lambda item: item.name):
+        fg_srcs = _merge_labels(fg.srcs) if fg.srcs else ()
+        fg_vis = _merge_labels(fg.visibility) if fg.visibility else ()
+        lines.extend(
+            [
+                "",
+                "filegroup(",
+                f"    name = {json.dumps(fg.name)},",
+                *_render_glob_plus_list_kwarg("srcs", fg.glob, fg.exclude, fg_srcs),
+            ]
+        )
+        if fg_vis:
+            lines.extend(_render_string_list_kwarg("visibility", fg_vis))
+        lines.append(")")
+
     # Buildifier canonical rule attribute ordering:
-    # name, srcs, data, env, imports, main, visibility, deps.
+    # name, testonly, size, srcs, args, data, env, imports, main,
+    # target_compatible_with, visibility, deps.
     if has_library:
         lines.extend(
             [
                 "",
                 "py_library(",
                 f"    name = {json.dumps(manifest.name)},",
-                *_render_string_list_kwarg("srcs", pkg.library_srcs),
             ]
         )
+        if manifest.testonly:
+            lines.append("    testonly = True,")
+        lines.extend(_render_string_list_kwarg("srcs", pkg.library_srcs))
         if imports:
             lines.extend(_render_string_list_kwarg("imports", imports))
         if visibility:
@@ -935,21 +1242,41 @@ def render_py_build(pkg: ResolvedPyPackage) -> str:
             lines.extend(_render_string_list_kwarg("deps", binary.deps))
         lines.append(")")
 
+    target_compat = (
+        _merge_labels(manifest.target_compatible_with)
+        if manifest.target_compatible_with
+        else ()
+    )
     for test in pkg.tests:
         lines.extend(
             [
                 "",
                 "py_test(",
                 f"    name = {json.dumps(test.name)},",
-                *_render_string_list_kwarg("srcs", [test.src]),
             ]
         )
-        if test.data:
-            lines.extend(_render_string_list_kwarg("data", test.data))
+        if manifest.test_size:
+            lines.append(f"    size = {json.dumps(manifest.test_size)},")
+        lines.extend(_render_string_list_kwarg("srcs", [test.src]))
+        if manifest.test_args:
+            lines.extend(_render_string_list_kwarg("args", manifest.test_args))
+        if manifest.test_data_glob or test.data:
+            lines.extend(
+                _render_glob_plus_list_kwarg(
+                    "data",
+                    manifest.test_data_glob,
+                    manifest.test_data_glob_exclude,
+                    test.data,
+                )
+            )
         if test.env:
             lines.extend(_render_string_dict_kwarg("env", test.env))
         if imports and not has_library:
             lines.extend(_render_string_list_kwarg("imports", imports))
+        if target_compat:
+            lines.extend(
+                _render_string_list_kwarg("target_compatible_with", target_compat)
+            )
         if test.deps:
             lines.extend(_render_string_list_kwarg("deps", test.deps))
         lines.append(")")

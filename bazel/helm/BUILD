@@ -1,6 +1,5 @@
 # The standalone CRD schema command needs only its existing binary. File mode
 # generates main-module binaries without a duplicate package-wide library.
-# gazelle:python_generation_mode file
 # gazelle:exclude **/*.bzl
 # The shell renderer invokes this source directly with python3.
 # gazelle:exclude render-applications.py

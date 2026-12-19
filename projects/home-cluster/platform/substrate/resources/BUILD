@@ -1,7 +1,6 @@
 load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
-# gazelle:python_generation_mode file
 # The Jobs' scripts and pins run in containers, not under Bazel; the test reads
 # them through the glob below.
 # gazelle:exclude microvm-assets
