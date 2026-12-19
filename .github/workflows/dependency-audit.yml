@@ -23,35 +23,87 @@ concurrency:
   group: dependency-audit-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
-jobs:
-  scan-pr:
-    if: github.event_name == 'pull_request'
-    permissions:
-      actions: read
-      contents: read
-      security-events: write
-    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
-    with:
-      scan-args: |-
-        -L
-        go.mod
-        -L
-        pnpm-lock.yaml
-      upload-sarif: false
-      runs-on: ubuntu-24.04
+env:
+  OSV_SCANNER_VERSION: v2.8.0
+  OSV_SCANNER_SHA256: 8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494
 
-  scan-scheduled:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    permissions:
-      actions: read
-      contents: read
-      security-events: write
-    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
-    with:
-      scan-args: |-
-        -L
-        go.mod
-        -L
-        pnpm-lock.yaml
-      upload-sarif: false
-      runs-on: ubuntu-24.04
+jobs:
+  audit:
+    name: osv-scanner go.mod and pnpm-lock.yaml
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install checksum-verified osv-scanner
+        run: |
+          url="https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          curl -fsSL "$url" -o /tmp/osv-scanner
+          echo "${OSV_SCANNER_SHA256}  /tmp/osv-scanner" | sha256sum -c -
+          chmod 0755 /tmp/osv-scanner
+
+      - name: Audit newly introduced PR vulnerabilities
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          run_scan() {
+            out="$1"
+            set +e
+            /tmp/osv-scanner scan source --no-call-analysis=all -L go.mod -L pnpm-lock.yaml --format json > "$out"
+            rc=$?
+            set -e
+            if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
+              echo "osv-scanner failed with exit code $rc" >&2
+              exit "$rc"
+            fi
+            if [ ! -s "$out" ]; then
+              echo "osv-scanner wrote empty output to $out" >&2
+              exit 1
+            fi
+          }
+
+          run_scan /tmp/head.json
+          git fetch --no-tags origin "$BASE_REF"
+          base_commit="$(git merge-base HEAD FETCH_HEAD)"
+          git checkout --quiet "$base_commit"
+          run_scan /tmp/base.json
+          git checkout --quiet "$HEAD_SHA"
+
+          python3 - <<'PY'
+          import json, os, sys
+
+          def load(path):
+              data = json.load(open(path))
+              found = {}
+              for res in data.get("results", []):
+                  src = os.path.basename(res.get("source", {}).get("path", ""))
+                  for pkg_entry in res.get("packages", []):
+                      pkg = pkg_entry.get("package", {})
+                      for vuln in pkg_entry.get("vulnerabilities", []):
+                          key = (src, pkg.get("name", ""), pkg.get("version", ""), vuln.get("id", ""))
+                          found[key] = vuln.get("summary", "")
+              return found
+
+          base = load("/tmp/base.json")
+          head = load("/tmp/head.json")
+          added = sorted(set(head) - set(base))
+          fixed = sorted(set(base) - set(head))
+          print(f"Baseline advisories: {len(base)}, PR head advisories: {len(head)}, fixed: {len(fixed)}, new: {len(added)}")
+          for key in fixed:
+              print(f"  FIXED {key[0]} {key[1]}@{key[2]} {key[3]}")
+          for key in added:
+              print(f"::error::New vulnerability in {key[0]}: {key[1]}@{key[2]} {key[3]} ({head[key]})")
+          if added:
+              sys.exit(1)
+          PY
+
+      - name: Audit full lockfiles on schedule or manual dispatch
+        if: github.event_name != 'pull_request'
+        run: |
+          /tmp/osv-scanner scan source --no-call-analysis=all -L go.mod -L pnpm-lock.yaml
