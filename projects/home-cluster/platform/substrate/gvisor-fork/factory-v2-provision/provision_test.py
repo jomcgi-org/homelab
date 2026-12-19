@@ -969,7 +969,9 @@ def test_delete_retired_template_retries_aborted_and_accepts_not_found(
         return attempts.pop(0)
 
     monkeypatch.setattr(mod, "ate", fake_ate)
-    mod.delete_retired_template("factory-r-homelab", "coder-v2-r7", limit=30.0, poll=0.0)
+    mod.delete_retired_template(
+        "factory-r-homelab", "coder-v2-r7", limit=30.0, poll=0.0
+    )
     assert len(seen) == 2
 
     # Already-gone template (NotFound) succeeds idempotently.
@@ -983,7 +985,9 @@ def test_delete_retired_template_retries_aborted_and_accepts_not_found(
             stderr="Error: rpc error: code = NotFound desc = template not found",
         ),
     )
-    mod.delete_retired_template("factory-r-homelab", "coder-v2-r7", limit=30.0, poll=0.0)
+    mod.delete_retired_template(
+        "factory-r-homelab", "coder-v2-r7", limit=30.0, poll=0.0
+    )
 
     # Non-transient error fails immediately.
     monkeypatch.setattr(
