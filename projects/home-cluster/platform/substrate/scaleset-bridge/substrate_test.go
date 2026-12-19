@@ -180,8 +180,8 @@ func TestSpawnRunnerEndToEndAndRollback(t *testing.T) {
 		t.Fatalf("unexpected /run-jit payload: %+v", gotBody)
 	}
 	pol := fake.policies["gh-bazel-1234"]
-	if pol == nil || len(pol.Rules) != 2 {
-		t.Fatalf("expected 2 egress rules (NativeLink + GitHub TLS passthrough), got %+v", pol)
+	if pol == nil || pol.GetMetadata().GetName() != "default" || len(pol.Rules) != 2 {
+		t.Fatalf("expected default egress policy with 2 rules (NativeLink + GitHub TLS passthrough), got %+v", pol)
 	}
 	if pol.Rules[0].GetHttp().GetHostnames()[0] != cfg.NativeLinkHost() {
 		t.Fatalf("unexpected NativeLink host in policy: %+v", pol.Rules[0])
