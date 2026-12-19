@@ -23,7 +23,7 @@ import (
 
 const (
 	targetActorHeader = "ate-target-actor"
-	egressPolicyName  = "bazel-runner"
+	egressPolicyName  = "default"
 )
 
 // DefaultGitHubActionsHosts are the TLS SNI hostnames a forked GitHub Actions
