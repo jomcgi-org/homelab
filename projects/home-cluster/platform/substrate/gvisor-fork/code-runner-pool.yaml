@@ -64,7 +64,10 @@ metadata:
   labels:
     workload: code-runner
 spec:
-  replicas: 1
+  # Two workers during blue/green transition across gvisor-fork releases:
+  # worker #1 holds existing v1 seeds (code-runner-v3) while worker #2 boots
+  # forkd on v2 for code-runner-v5.
+  replicas: 2
   # The fork build of ateworker-gvisor, published by
   # .github/workflows/substrate-fork-images.yml at fork commit 005fcb5ff18b.
   workerImage: ghcr.io/jomcgi-org/homelab/substrate-fork/ateworker-gvisor:fork-005fcb5ff18b@sha256:6017cdae1d4a4f7804eff44eea46c36d44d3bc6d298055a58a37a875db2d67cb

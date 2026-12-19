@@ -652,7 +652,7 @@ def test_code_runner_pool_is_sized_for_both_seeds_and_seven_children() -> None:
     }
     pool = _one(docs, "WorkerPool", "code-runner", ns)
     assert pool["metadata"]["labels"] == {"workload": "code-runner"}
-    assert pool["spec"]["replicas"] == 1
+    assert pool["spec"]["replicas"] == 2
     assert pool["spec"]["workerImage"] == _pool()["spec"]["workerImage"]
     assert pool["spec"]["sandboxClasses"] == [
         {"name": "gvisor", "platform": "kvm", "configRef": {"name": "gvisor-fork"}}
