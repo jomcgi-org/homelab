@@ -235,7 +235,7 @@ outside_count=0
 
 for file in "${changed_files[@]}"; do
 	case "${file##*/}" in
-	BUILD | BUILD.bazel)
+	BUILD | BUILD.bazel | py.toml)
 		pkg_dir="${file%/*}"
 		package_patterns+=("$(package_pattern "$pkg_dir")")
 		if grep -Fxq "$file" <<<"$added_files"; then

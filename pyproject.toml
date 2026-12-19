@@ -2,13 +2,12 @@
 name = "homelab"
 classifiers = ["Private :: Do Not Upload"]
 version = "0"
+requires-python = ">=3.13,<3.14"
 
 # Dependencies should NOT use "Version Matching clauses" (matching operator `==`)
 # https://packaging.python.org/en/latest/specifications/version-specifiers/#version-matching
-# This project uses 'uv pip compile' from https://github.com/astral-sh/uv
-# which will ensure the resolved versions of both direct and indirect dependencies are pinned.
-# Therefore we only need to constrain versions when some ranges
-# of dependency versions are not compatible.
+# This project uses `uv lock` (uv.lock) consumed directly by rules_python's
+# pip.parse(uv_lock = "//:uv.lock"), pinning all direct and transitive packages.
 # Only packages that Bazel targets import through @pip// belong here. Code
 # that runs inside an upstream image (Hindsight, Authentik) or has its own
 # pip hub (capacity-forecast) does not.
@@ -29,4 +28,23 @@ dependencies = [
     "python-multipart>=0.0.20",
     "pyyaml~=6.0",
     "uvicorn>=0.30",
+]
+
+[dependency-groups]
+dev = [
+    "grpcio",
+    "httpx~=0.28.1",
+    "markdown-it-py==4.0.0",
+    "protobuf",
+    "pyproj==3.7.2",
+    "pytest",
+    "pytest-asyncio",
+]
+
+[tool.uv]
+# Security floors (Dependabot CVE remediation): force patched versions for
+# transitive dependencies until upstream constraints naturally float past them.
+override-dependencies = [
+    "pygments>=2.20.0",
+    "urllib3>=2.8.0",
 ]

@@ -413,7 +413,6 @@ actions:
           # acceptance on every other head, including formatter-bot and queue.
           if [ "$WRITE_BACK_ONLY" = false ]; then
             bazel test --config=ci //bazel/helm/gazelle:gazelle_test
-            bazel test --config=ci //bazel/tools/python:gazelle_python_manifest.test
           fi
 
           # STPA freshness remains advisory, including checker errors.

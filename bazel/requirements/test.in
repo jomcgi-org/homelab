@@ -1,9 +1,0 @@
-# See README.md
--c runtime.txt
-pytest
-pyproj==3.7.2
-grpcio
-protobuf
-httpx~=0.28.1
-pytest-asyncio
-markdown-it-py==4.0.0

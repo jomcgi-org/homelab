@@ -66,5 +66,5 @@ different ones.
 | protoc-gen-go-grpc | `go.mod` | Official `google.golang.org/grpc/cmd/protoc-gen-go-grpc` module |
 
 Python packages come from PyPI through uv, with version constraints extracted
-from `bazel/requirements/all.txt`. This supplemental install does not enforce
+from `uv.lock`. This supplemental install does not enforce
 the lockfile's archive hashes.

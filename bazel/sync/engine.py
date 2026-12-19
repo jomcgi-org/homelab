@@ -34,6 +34,13 @@ from bazel.sync.images_gen import (
     render_images_build,
 )
 from bazel.sync.module_gen import render_generated_module
+from bazel.sync.python_gen import (
+    PY_MANIFEST_FILENAME,
+    PyTomlError,
+    load_py_package,
+    load_uv_lock_packages,
+    render_py_build,
+)
 from bazel.sync.starlark import (
     StarlarkParseError,
     discover_push_targets,
@@ -58,11 +65,12 @@ _MAX_HEADER_READ_LEN = (
 
 @dataclass(frozen=True)
 class WorkspaceScan:
-    """Workspace-relative BUILD files, image.toml manifests, and generated files."""
+    """Workspace-relative BUILD files, image.toml/py.toml manifests, and generated files."""
 
     build_files: frozenset[str]
     generated_files: frozenset[str]
     image_manifests: frozenset[str] = frozenset()
+    py_manifests: frozenset[str] = frozenset()
     gazelle_go_files: frozenset[str] = frozenset()
 
 
@@ -144,11 +152,12 @@ def _dir_has_go_sources(directory: Path) -> bool:
 
 
 def scan_workspace(workspace: Path) -> WorkspaceScan:
-    """Walk the workspace once to find BUILD files, image.toml manifests, and generated files."""
+    """Walk the workspace once to find BUILD files, manifests, and generated files."""
     build_files: set[str] = set()
     generated_files: set[str] = set()
     gazelle_go_files: set[str] = set()
     image_manifests: set[str] = set()
+    py_manifests: set[str] = set()
     root_path = workspace.resolve()
 
     for current_dir, dirnames, filenames in os.walk(root_path):
@@ -163,6 +172,8 @@ def scan_workspace(workspace: Path) -> WorkspaceScan:
                 build_files.add(rel_path)
             if filename == IMAGE_MANIFEST_FILENAME:
                 image_manifests.add(rel_path)
+            if filename == PY_MANIFEST_FILENAME:
+                py_manifests.add(rel_path)
             head = _read_header_prefix(full_path, _MAX_HEADER_READ_LEN)
             if head is not None:
                 if _matches_first_line(head, GENERATED_HEADER_BYTES):
@@ -174,6 +185,7 @@ def scan_workspace(workspace: Path) -> WorkspaceScan:
         build_files=frozenset(build_files),
         generated_files=frozenset(generated_files),
         image_manifests=frozenset(image_manifests),
+        py_manifests=frozenset(py_manifests),
         gazelle_go_files=frozenset(gazelle_go_files),
     )
 
@@ -211,6 +223,22 @@ def compute_expected_files(
                 )
             merged_apko_locks[manifest.lock_repo] = manifest.apko_lock_label
 
+    generated_py_builds: dict[str, str] = {}
+    if scan.py_manifests:
+        uv_packages = load_uv_lock_packages(workspace)
+        for manifest_rel in sorted(scan.py_manifests):
+            pkg = load_py_package(workspace, manifest_rel, uv_packages=uv_packages)
+            build_relpath = pkg.manifest.build_relpath
+            if (
+                build_relpath in reserved_paths
+                or build_relpath in generated_image_builds
+            ):
+                raise PyTomlError(
+                    f"{manifest_rel}: generated output {build_relpath!r} "
+                    "collides with another bazel-sync output"
+                )
+            generated_py_builds[build_relpath] = render_py_build(pkg)
+
     source_build_files = [
         path
         for path in scan.build_files
@@ -218,6 +246,7 @@ def compute_expected_files(
         and path not in scan.generated_files
         and path not in scan.gazelle_go_files
         and path not in generated_image_builds
+        and path not in generated_py_builds
     ]
     targets = discover_push_targets(
         workspace,
@@ -231,6 +260,7 @@ def compute_expected_files(
         DIGESTS_BUILD_PATH: render_digests_build(targets),
     }
     expected.update(generated_image_builds)
+    expected.update(generated_py_builds)
     return expected
 
 

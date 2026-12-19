@@ -41,7 +41,6 @@ allow_manual_build_files = [
     "projects/bosun/BUILD",
     "projects/bosun/chart/BUILD",
     "projects/bosun/deploy/BUILD",
-    "projects/bosun/hermes/BUILD",
     "projects/capacity-forecast/BUILD",
     "projects/capacity-forecast/chart/BUILD",
     "projects/capacity-forecast/deploy/BUILD",

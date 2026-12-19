@@ -35,6 +35,18 @@ from bazel.sync.images_gen import (
     render_images_build,
 )
 from bazel.sync.module_gen import render_generated_module
+from bazel.sync.python_gen import (
+    IMPORT_TO_DIST_ALIASES,
+    PyTomlError,
+    extract_imported_modules,
+    load_py_package,
+    load_uv_lock_packages,
+    normalize_pip_name,
+    parse_py_manifest,
+    parse_uv_lock_packages,
+    render_py_build,
+    resolve_pip_deps,
+)
 from bazel.sync.starlark import (
     DiscoveredTargets,
     ImageTarget,
@@ -1452,6 +1464,470 @@ mode = "0755"
                     f"stdout={proc.stdout}\nstderr={proc.stderr}\n"
                     f"rendered:\n{rendered}",
                 )
+
+
+class PythonGenTest(unittest.TestCase):
+    def test_normalize_pip_name_and_uv_lock_parsing(self) -> None:
+        self.assertEqual(normalize_pip_name("PyYAML"), "pyyaml")
+        self.assertEqual(normalize_pip_name("markdown-it-py"), "markdown_it_py")
+        self.assertEqual(normalize_pip_name("zope.interface"), "zope_interface")
+        self.assertEqual(normalize_pip_name("foo--bar__baz"), "foo_bar_baz")
+
+        sample_lock = """
+version = 1
+
+[[package]]
+name = "homelab"
+version = "0.1.0"
+source = { virtual = "." }
+
+[[package]]
+name = "PyYAML"
+version = "6.0.2"
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "markdown-it-py"
+version = "3.0.0"
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "local-editable"
+version = "0.1.0"
+source = { editable = "../local" }
+"""
+        pkgs = parse_uv_lock_packages(sample_lock)
+        self.assertEqual(pkgs, frozenset({"pyyaml", "markdown_it_py"}))
+        self.assertNotIn("homelab", pkgs)
+        self.assertNotIn("local_editable", pkgs)
+
+        repo_root = Path(__file__).resolve().parents[2]
+        if (repo_root / "uv.lock").is_file():
+            repo_pkgs = load_uv_lock_packages(repo_root)
+            self.assertIn("pytest", repo_pkgs)
+            self.assertIn("pyyaml", repo_pkgs)
+            self.assertNotIn("homelab", repo_pkgs)
+
+    def test_extract_imports_and_resolve_aliases_stdlib_and_siblings(self) -> None:
+        src = """
+from __future__ import annotations
+
+import json
+import os.path
+import yaml
+import PIL.Image
+import jwt
+from google.protobuf import message
+import grpc
+from markdown_it import MarkdownIt
+from dateutil import parser
+import multipart
+from dotenv import load_dotenv
+from bs4 import BeautifulSoup
+import cv2
+from sklearn.linear_model import LinearRegression
+import httpx
+import local_helper
+from . import sibling_rel
+from ..parent import ignored_rel
+from projects.shared import thing
+"""
+        imported = extract_imported_modules(src, filename="sample.py")
+        self.assertNotIn("sibling_rel", imported)
+        self.assertNotIn("parent", imported)
+        self.assertIn("yaml", imported)
+        self.assertIn("PIL", imported)
+
+        uv_packages = frozenset(
+            {
+                "httpx",
+                "local_helper",
+                *IMPORT_TO_DIST_ALIASES.values(),
+            }
+        )
+        resolved = resolve_pip_deps(
+            imported,
+            uv_packages=uv_packages,
+            local_modules=frozenset({"local_helper"}),
+        )
+        self.assertEqual(
+            resolved,
+            (
+                "@pip//beautifulsoup4",
+                "@pip//grpcio",
+                "@pip//httpx",
+                "@pip//markdown_it_py",
+                "@pip//opencv_python",
+                "@pip//pillow",
+                "@pip//protobuf",
+                "@pip//pyjwt",
+                "@pip//python_dateutil",
+                "@pip//python_dotenv",
+                "@pip//python_multipart",
+                "@pip//pyyaml",
+                "@pip//scikit_learn",
+            ),
+        )
+
+    def test_extract_imports_syntax_error_raises_py_toml_error(self) -> None:
+        with self.assertRaises(PyTomlError):
+            extract_imported_modules("def broken(:\n", filename="broken.py")
+
+    def test_parse_py_manifest_defaults_full_and_fallback_parity(self) -> None:
+        default_manifest = parse_py_manifest("", "projects/bosun/hermes/py.toml")
+        self.assertEqual(default_manifest.name, "hermes")
+        self.assertEqual(default_manifest.visibility, ("//visibility:public",))
+        self.assertEqual(default_manifest.build_relpath, "projects/bosun/hermes/BUILD")
+
+        full_raw = """
+name = "custom_pkg"
+visibility = ["//projects/demo:__subpackages__"]
+imports = ["."]
+extra_deps = ["//projects/shared:lib"]
+test_deps = ["//projects/shared:fixtures"]
+test_data = ["testdata.json"]
+exclude = ["scratch.py"]
+
+[test_env]
+Z_KEY = "last"
+A_KEY = "first"
+
+[[binaries]]
+name = "cli"
+main = "cli.py"
+deps = ["//projects/shared:cli_helper"]
+data = ["config.yaml"]
+"""
+        self.assertEqual(_parse_toml_fallback(full_raw), parse_toml(full_raw))
+        manifest = parse_py_manifest(full_raw, "projects/demo/py.toml")
+        self.assertEqual(manifest.name, "custom_pkg")
+        self.assertEqual(manifest.imports, (".",))
+        self.assertEqual(manifest.extra_deps, ("//projects/shared:lib",))
+        self.assertEqual(manifest.test_deps, ("//projects/shared:fixtures",))
+        self.assertEqual(manifest.test_data, ("testdata.json",))
+        self.assertEqual(manifest.test_env, (("A_KEY", "first"), ("Z_KEY", "last")))
+        self.assertEqual(manifest.exclude, ("scratch.py",))
+        self.assertEqual(len(manifest.binaries), 1)
+        self.assertEqual(manifest.binaries[0].name, "cli")
+        self.assertEqual(manifest.binaries[0].main, "cli.py")
+
+    def test_parse_py_manifest_rejects_invalid_schemas(self) -> None:
+        cases = [
+            ("unknown key", "unknown = true\n"),
+            ("invalid target name", 'name = "bad/name"\n'),
+            ("non-list visibility", 'visibility = "//visibility:public"\n'),
+            ("non-str test_env value", "[test_env]\nPORT = 8080\n"),
+            ("path in exclude", 'exclude = ["sub/file.py"]\n'),
+            ("missing binary name", '[[binaries]]\nmain = "tool.py"\n'),
+            ("missing binary main", '[[binaries]]\nname = "tool"\n'),
+            ("non-py binary main", '[[binaries]]\nname = "tool"\nmain = "tool.sh"\n'),
+            (
+                "duplicate binary name",
+                (
+                    '[[binaries]]\nname = "tool"\nmain = "a.py"\n'
+                    '[[binaries]]\nname = "tool"\nmain = "b.py"\n'
+                ),
+            ),
+            (
+                "unknown binary key",
+                '[[binaries]]\nname = "tool"\nmain = "a.py"\nextra = 1\n',
+            ),
+        ]
+        for label, raw in cases:
+            with self.subTest(case=label):
+                with self.assertRaises(PyTomlError):
+                    parse_py_manifest(raw, "projects/demo/py.toml")
+
+    def test_load_and_render_library_binary_and_tests(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root,
+                "projects/demo/py.toml",
+                """
+visibility = ["//:__subpackages__"]
+imports = ["."]
+extra_deps = ["//projects/shared:shared"]
+test_deps = ["//projects/shared:testutil"]
+test_data = ["fixture.json"]
+test_env = { MODE = "test", ALPHA = "1" }
+exclude = ["scratch.py"]
+
+[[binaries]]
+name = "tool"
+main = "tool.py"
+deps = ["//projects/shared:cli_lib"]
+data = ["banner.txt"]
+""",
+            )
+            _write(root, "projects/demo/__init__.py", "")
+            _write(root, "projects/demo/core.py", "import yaml\nimport json\n")
+            _write(root, "projects/demo/scratch.py", "import httpx\n")
+            _write(root, "projects/demo/tool.py", "import click\nimport core\n")
+            _write(
+                root,
+                "projects/demo/core_test.py",
+                "import pytest\nimport httpx\nfrom projects.demo import core\n",
+            )
+
+            uv_pkgs = frozenset({"click", "httpx", "pytest", "pyyaml"})
+            pkg = load_py_package(root, "projects/demo/py.toml", uv_packages=uv_pkgs)
+            rendered = render_py_build(pkg)
+            self.assertEqual(
+                rendered,
+                """# Generated by bazel-sync. DO NOT EDIT.
+# gazelle:ignore
+
+load("@aspect_rules_py//py:defs.bzl", "py_library")
+load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
+load("//bazel/tools/pytest:defs.bzl", "py_test")
+
+py_library(
+    name = "demo",
+    srcs = [
+        "__init__.py",
+        "core.py",
+    ],
+    imports = ["."],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//projects/shared",
+        "@pip//pyyaml",
+    ],
+)
+
+py_venv_binary(
+    name = "tool",
+    srcs = ["tool.py"],
+    data = ["banner.txt"],
+    main = "tool.py",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":demo",
+        "//projects/shared:cli_lib",
+        "@pip//click",
+    ],
+)
+
+py_test(
+    name = "core_test",
+    srcs = ["core_test.py"],
+    data = ["fixture.json"],
+    env = {
+        "ALPHA": "1",
+        "MODE": "test",
+    },
+    deps = [
+        ":demo",
+        "//projects/shared:testutil",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+""",
+            )
+
+    def test_load_binary_only_test_only_and_validation_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            uv_pkgs = frozenset({"click", "pytest"})
+
+            # Binary-only package omits py_library and py_test loads
+            _write(
+                root,
+                "projects/binonly/py.toml",
+                '[[binaries]]\nname = "binonly"\nmain = "main.py"\n',
+            )
+            _write(root, "projects/binonly/main.py", "import click\n")
+            bin_rendered = render_py_build(
+                load_py_package(root, "projects/binonly/py.toml", uv_packages=uv_pkgs)
+            )
+            self.assertNotIn("py_library", bin_rendered)
+            self.assertNotIn("py_test", bin_rendered)
+            self.assertIn(
+                'load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")',
+                bin_rendered,
+            )
+            self.assertIn('deps = ["@pip//click"],', bin_rendered)
+
+            # Test-only package omits py_library and propagates imports to py_test
+            _write(root, "projects/testonly/py.toml", 'imports = ["."]\n')
+            _write(root, "projects/testonly/smoke_test.py", "import pytest\n")
+            test_rendered = render_py_build(
+                load_py_package(root, "projects/testonly/py.toml", uv_packages=uv_pkgs)
+            )
+            self.assertNotIn("py_library", test_rendered)
+            self.assertIn('imports = ["."],', test_rendered)
+            self.assertIn('deps = ["@pip//pytest"],', test_rendered)
+
+            # Missing binary main raises PyTomlError
+            _write(
+                root,
+                "projects/missing_main/py.toml",
+                '[[binaries]]\nname = "cli"\nmain = "absent.py"\n',
+            )
+            with self.assertRaises(PyTomlError):
+                load_py_package(
+                    root, "projects/missing_main/py.toml", uv_packages=uv_pkgs
+                )
+
+            # Empty directory raises PyTomlError
+            _write(root, "projects/empty/py.toml", "")
+            with self.assertRaises(PyTomlError):
+                load_py_package(root, "projects/empty/py.toml", uv_packages=uv_pkgs)
+
+            # Target name collision between library and binary raises PyTomlError
+            _write(
+                root,
+                "projects/collide/py.toml",
+                '[[binaries]]\nname = "collide"\nmain = "cli.py"\n',
+            )
+            _write(root, "projects/collide/lib.py", "x = 1\n")
+            _write(root, "projects/collide/cli.py", "x = 2\n")
+            with self.assertRaises(PyTomlError):
+                load_py_package(root, "projects/collide/py.toml", uv_packages=uv_pkgs)
+
+    def test_generated_python_builds_pass_buildifier_check(self) -> None:
+        buildifier = _find_buildifier()
+        if buildifier is None:
+            self.skipTest("buildifier binary not found")
+
+        uv_pkgs = frozenset({"click", "httpx", "pytest", "pyyaml"})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cases = {
+                "hermes_like": {
+                    "py.toml": 'name = "hermes"\nvisibility = ["//:__subpackages__"]\n',
+                    "__init__.py": "",
+                    "checkpoint.py": "import sqlite3\n",
+                    "checkpoint_test.py": "import pytest\n",
+                },
+                "full_featured": {
+                    "py.toml": """
+imports = ["."]
+extra_deps = ["//projects/shared:shared"]
+test_deps = ["//projects/shared:fixtures"]
+test_data = ["b.json", "a.json"]
+test_env = { B = "2", A = "1" }
+
+[[binaries]]
+name = "runner"
+main = "runner.py"
+deps = ["//projects/shared:cli"]
+data = ["cfg.yaml"]
+""",
+                    "__init__.py": "",
+                    "app.py": "import yaml\n",
+                    "runner.py": "import click\n",
+                    "app_test.py": "import pytest\nimport httpx\n",
+                },
+                "binary_only": {
+                    "py.toml": '[[binaries]]\nname = "tool"\nmain = "tool.py"\n',
+                    "tool.py": "import click\n",
+                },
+                "test_only": {
+                    "py.toml": 'imports = ["."]\n',
+                    "unit_test.py": "import pytest\n",
+                },
+            }
+
+            for case_name, files in cases.items():
+                with self.subTest(case=case_name):
+                    for rel_name, content in files.items():
+                        _write(root, f"projects/{case_name}/{rel_name}", content)
+                    pkg = load_py_package(
+                        root, f"projects/{case_name}/py.toml", uv_packages=uv_pkgs
+                    )
+                    rendered = render_py_build(pkg)
+                    proc = subprocess.run(
+                        [buildifier, "--mode=check", "-type=build"],
+                        input=rendered,
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(
+                        proc.returncode,
+                        0,
+                        f"buildifier --mode=check failed for {case_name}:\n"
+                        f"stdout={proc.stdout}\nstderr={proc.stderr}\n"
+                        f"rendered:\n{rendered}",
+                    )
+
+    def test_py_toml_end_to_end_sync_cleanup_and_collisions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root,
+                "bazel.toml",
+                '[sync]\ngenerated_module = "bazel/generated.MODULE.bazel"\n',
+            )
+            _write(
+                root,
+                "uv.lock",
+                """
+version = 1
+
+[[package]]
+name = "pytest"
+version = "8.0.0"
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "pyyaml"
+version = "6.0.2"
+source = { registry = "https://pypi.org/simple" }
+""",
+            )
+            _write(
+                root,
+                "projects/pyapp/py.toml",
+                'visibility = ["//:__subpackages__"]\n',
+            )
+            _write(root, "projects/pyapp/__init__.py", "")
+            _write(root, "projects/pyapp/app.py", "import yaml\n")
+            _write(root, "projects/pyapp/app_test.py", "import pytest\n")
+
+            check_before = sync_workspace(root, check=True)
+            self.assertFalse(check_before.ok)
+            self.assertIn("projects/pyapp/BUILD", check_before.created)
+
+            synced = sync_workspace(root, check=False)
+            self.assertTrue(synced.ok)
+            build_path = root / "projects/pyapp/BUILD"
+            self.assertTrue(has_generated_header(build_path))
+            build_text = build_path.read_text(encoding="utf-8")
+            self.assertIn('deps = ["@pip//pyyaml"],', build_text)
+            self.assertIn('":pyapp",', build_text)
+            self.assertIn('"@pip//pytest",', build_text)
+
+            # Second sync preserves mtime and passes --check
+            old_mtime = 1_700_000_000
+            os.utime(build_path, (old_mtime, old_mtime))
+            second = sync_workspace(root, check=False)
+            self.assertTrue(second.ok)
+            self.assertTrue(second.up_to_date)
+            self.assertEqual(int(build_path.stat().st_mtime), old_mtime)
+            self.assertTrue(sync_workspace(root, check=True).ok)
+
+            # Collision with image.toml in the same directory fails with PyTomlError
+            _write(root, "projects/pyapp/image.toml", 'base = "static"\n')
+            with self.assertRaises(PyTomlError):
+                sync_workspace(root, check=True)
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                rc = main(["--workspace", str(root), "--check"])
+            self.assertEqual(rc, 1)
+            self.assertIn("collides", stderr.getvalue())
+            (root / "projects/pyapp/image.toml").unlink()
+
+            # Removing py.toml deletes stale generated BUILD
+            (root / "projects/pyapp/py.toml").unlink()
+            cleanup = sync_workspace(root, check=False)
+            self.assertTrue(cleanup.ok)
+            self.assertEqual(cleanup.deleted, ("projects/pyapp/BUILD",))
+            self.assertFalse(build_path.exists())
 
 
 if __name__ == "__main__":

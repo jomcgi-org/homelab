@@ -689,8 +689,9 @@ def test_all_lock_jobs_request_platform_merge_without_approving():
     script = data["maintain.sh"]
     publisher = data["pull-request.mjs"]
     assert script.rstrip().endswith("maintain apko")
-    assert "//bazel/requirements:runtime -- --upgrade --no-build" in script
-    assert "//bazel/requirements:requirements.all -- --upgrade --no-build" in script
+    assert (
+        '@multitool//tools/uv -- lock --upgrade --directory "$PWD" --no-build' in script
+    )
     assert "enablePullRequestAutoMerge" in publisher
     assert "mergeMethod: REBASE" in publisher
     assert "approvePullRequest" not in publisher
@@ -812,18 +813,12 @@ def test_overlays_are_scanned_and_python_regeneration_is_root_only(values_files)
     assert config["kubernetes"]["managerFilePatterns"]
     tasks = [r for r in config["packageRules"] if "postUpgradeTasks" in r]
     assert len(tasks) == 1
-    assert tasks[0]["matchManagers"] == ["pep621", "pip_requirements"]
-    assert tasks[0]["matchFileNames"] == [
-        "pyproject.toml",
-        "bazel/requirements/overrides.txt",
-    ]
+    assert tasks[0]["matchManagers"] == ["pep621"]
+    assert tasks[0]["matchFileNames"] == ["pyproject.toml"]
     assert tasks[0]["postUpgradeTasks"]["commands"] == [
         "bazel/tools/format/update-python-requirements.sh"
     ]
-    assert (
-        "bazel/tools/python/gazelle_python.yaml"
-        in tasks[0]["postUpgradeTasks"]["fileFilters"]
-    )
+    assert "uv.lock" in tasks[0]["postUpgradeTasks"]["fileFilters"]
     helm = [r for r in config["packageRules"] if r.get("matchManagers") == ["helmv3"]]
     assert helm[0]["postUpdateOptions"] == ["helmUpdateSubChartArchives"]
     # Check the effective runner after Helm resolves the shared container
