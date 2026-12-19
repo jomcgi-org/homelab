@@ -249,6 +249,12 @@
       "enabled": false
     },
     {
+      "description": "Auto-merge non-major dependency updates through required CI, factory review and the merge queue; platform paths, major upgrades and explicit holds override this below.",
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "automerge": true,
+      "platformAutomerge": true
+    },
+    {
       "description": "Require review for platform and cluster updates.",
       "matchFileNames": [
         "projects/home-cluster/platform*/**",
@@ -257,7 +263,8 @@
         ".github/**",
         "buildbuddy.yaml"
       ],
-      "automerge": false
+      "automerge": false,
+      "platformAutomerge": false
     },
     {
       "description": "Keep major upgrades separate and require manual merge.",

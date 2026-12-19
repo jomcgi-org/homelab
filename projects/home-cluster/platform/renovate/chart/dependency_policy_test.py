@@ -67,9 +67,9 @@ def test_dependency_updates_require_manual_landing(update_type):
     for rule in config["packageRules"]:
         if update_type in rule.get("matchUpdateTypes", []):
             effective.update(rule)
-    assert effective["automerge"] is False
-    assert effective["platformAutomerge"] is False
-    assert not any(rule.get("automerge") for rule in config["packageRules"])
+    expected_automerge = update_type in {"minor", "patch", "digest"}
+    assert effective["automerge"] is expected_automerge
+    assert effective["platformAutomerge"] is expected_automerge
     assert effective["automergeType"] == "pr"
     assert config["automergeStrategy"] == "auto"
     assert config["dependencyDashboardApproval"] is False
@@ -230,6 +230,9 @@ def _python_update_config(
 @pytest.mark.parametrize(
     ("filename", "automerge"),
     [
+        ("pyproject.toml", True),
+        ("go.mod", True),
+        ("pnpm-lock.yaml", True),
         ("projects/home-cluster/platform/renovate/chart/values.yaml", False),
         ("projects/home-cluster/platform/renovate/application.yaml", False),
         ("projects/home-cluster/install-node.sh", False),
@@ -247,6 +250,7 @@ def test_path_review_policy_applies_after_general_automerge(
         config, "example", filename=filename, security=security
     )
     assert effective["automerge"] is automerge
+    assert effective["platformAutomerge"] is automerge
     assert effective["minimumReleaseAge"] == ("1 day" if security else "3 days")
 
 
@@ -472,9 +476,9 @@ def test_lockstep_prs_exclude_pending_releases_and_use_the_merge_queue(
         for index, name in enumerate(members)
     ]
     for upgrade in upgrades:
-        assert upgrade["automerge"] is False
+        assert upgrade["automerge"] is True
         assert upgrade["automergeType"] == "pr"
-        assert upgrade["platformAutomerge"] is False
+        assert upgrade["platformAutomerge"] is True
         assert upgrade.get("ignoreTests", False) is False
         assert upgrade.get("minimumReleaseAgeBehaviour", "timestamp-required") == (
             "timestamp-required"
@@ -501,7 +505,7 @@ def test_unrelated_updates_keep_strict_age_and_stability_filtering():
     assert effective["prHourlyLimit"] == 5
     assert effective["groupName"] == "Python minor and patch dependencies"
     assert "groupSlug" not in effective
-    assert effective["platformAutomerge"] is False
+    assert effective["platformAutomerge"] is True
     security = _python_update_config(config, "filelock", security=True)
     assert "groupSlug" not in security
     assert (
