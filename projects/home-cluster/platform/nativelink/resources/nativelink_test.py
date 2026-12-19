@@ -151,3 +151,16 @@ def test_network_policies_keep_workers_hermetic_and_worker_api_private(rendered)
             ],
         }
     ]
+
+
+def test_worker_init_container_forces_overwrite_on_restart(rendered):
+    worker = _by_kind_name(rendered)["Deployment", "nativelink-worker"]
+    init_containers = worker["spec"]["template"]["spec"]["initContainers"]
+    copy_init = next(c for c in init_containers if c["name"] == "copy-nativelink")
+    assert copy_init.get("command") == ["/bin/cp"]
+    args = copy_init.get("args", [])
+    assert "/bin/nativelink" in args
+    assert "/opt/nativelink/nativelink" in args
+    flags = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
+    assert "L" in flags, "must dereference /bin/nativelink symlink"
+    assert "f" in flags, "must unlink read-only binary on pod sandbox restart"

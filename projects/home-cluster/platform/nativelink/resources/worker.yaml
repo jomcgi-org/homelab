@@ -47,7 +47,14 @@ spec:
       initContainers:
         - name: copy-nativelink
           image: ghcr.io/tracemachina/nativelink-worker-init:v1.10.3@sha256:994f0a557cc39ddd0348cbf6af3e277c1ec5abc3bb09453d993f43dedf5659b2
+          # The image's default copyToDestination runs `cp -Lv` without `-f`,
+          # which fails with Permission denied on pod sandbox restarts when the
+          # previous read-only (0555) binary still exists in the emptyDir.
+          command:
+            - /bin/cp
           args:
+            - -Lfv
+            - /bin/nativelink
             - /opt/nativelink/nativelink
           resources:
             requests:
