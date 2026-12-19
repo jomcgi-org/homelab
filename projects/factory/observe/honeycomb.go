@@ -37,6 +37,153 @@ type spanResult struct {
 	Truncated bool   `json:"truncated"`
 }
 
+type auditArgs struct {
+	Keep         string `json:"keep"`
+	User         string `json:"user"`
+	Verb         string `json:"verb"`
+	Resource     string `json:"resource"`
+	Namespace    string `json:"namespace"`
+	ResponseCode int    `json:"response_code"`
+	Since        string `json:"since"`
+}
+
+type auditEvent struct {
+	Keep             string `json:"audit.keep"`
+	User             string `json:"audit.user"`
+	ImpersonatedUser string `json:"audit.impersonated_user,omitempty"`
+	Verb             string `json:"audit.verb"`
+	Resource         string `json:"audit.resource,omitempty"`
+	Subresource      string `json:"audit.subresource,omitempty"`
+	Namespace        string `json:"audit.namespace,omitempty"`
+	Path             string `json:"audit.path,omitempty"`
+	ResponseCode     int    `json:"audit.response_code,omitempty"`
+	Count            int    `json:"count"`
+}
+
+type auditResult struct {
+	Events    []auditEvent `json:"events"`
+	Truncated bool         `json:"truncated"`
+}
+
+func validAuditKeep(v string) bool {
+	switch v {
+	case "", "change", "secret", "interactive", "user", "refused":
+		return true
+	default:
+		return false
+	}
+}
+
+func (h *Honeycomb) audit(ctx context.Context, args auditArgs) (auditResult, error) {
+	var result auditResult
+	window := 24 * time.Hour
+	if args.Since != "" {
+		d, err := time.ParseDuration(args.Since)
+		if err != nil || d < time.Second || d > 168*time.Hour {
+			return result, &ParamError{"since", "must be between 1s and 168h"}
+		}
+		window = d
+	}
+	if !validAuditKeep(args.Keep) {
+		return result, &ParamError{"keep", "must be one of change, secret, interactive, user, refused"}
+	}
+	if args.ResponseCode < 0 || args.ResponseCode > 599 {
+		return result, &ParamError{"response_code", "must be between 100 and 599"}
+	}
+	if args.ResponseCode > 0 && args.ResponseCode < 100 {
+		return result, &ParamError{"response_code", "must be between 100 and 599"}
+	}
+
+	filters := []map[string]any{
+		{"column": "deployment.environment", "op": "=", "value": "factory"},
+		{"column": "service.name", "op": "=", "value": "factory-k8s-logs"},
+		{"column": "audit.keep", "op": "exists"},
+	}
+	addStr := func(column, value string) {
+		if value != "" {
+			filters = append(filters, map[string]any{"column": column, "op": "=", "value": value})
+		}
+	}
+	addStr("audit.keep", args.Keep)
+	addStr("audit.user", args.User)
+	addStr("audit.verb", args.Verb)
+	addStr("audit.resource", args.Resource)
+	addStr("audit.namespace", args.Namespace)
+	if args.ResponseCode > 0 {
+		filters = append(filters, map[string]any{"column": "audit.response_code", "op": "=", "value": args.ResponseCode})
+	}
+	key, err := os.ReadFile(h.KeyFile)
+	if err != nil {
+		return result, err
+	}
+
+	var query, run struct{ ID string }
+	spec := map[string]any{
+		"time_range": int(window.Seconds()),
+		"filters":    filters,
+		"breakdowns": []string{
+			"audit.keep",
+			"audit.user",
+			"audit.impersonated_user",
+			"audit.verb",
+			"audit.resource",
+			"audit.subresource",
+			"audit.namespace",
+			"audit.path",
+			"audit.response_code",
+		},
+		"calculations": []map[string]string{{"op": "COUNT"}},
+		"orders":       []map[string]string{{"op": "COUNT", "order": "descending"}},
+		"limit":        101,
+	}
+	if err = h.request(ctx, key, "POST", "queries/__all__", spec, &query); err != nil {
+		return result, err
+	}
+	if query.ID == "" {
+		return result, errors.New("missing query id")
+	}
+	if err = h.request(ctx, key, "POST", "query_results/__all__", map[string]any{"query_id": query.ID, "disable_series": true}, &run); err != nil {
+		return result, err
+	}
+	if run.ID == "" {
+		return result, errors.New("missing result id")
+	}
+	for {
+		var page struct {
+			Complete bool
+			Data     struct {
+				Results []struct {
+					Data struct {
+						auditEvent
+						Count int `json:"COUNT"`
+					}
+				}
+			}
+		}
+		if err = h.request(ctx, key, "GET", "query_results/__all__/"+url.PathEscape(run.ID), nil, &page); err != nil {
+			return result, err
+		}
+		if page.Complete {
+			result.Events = []auditEvent{}
+			for i, row := range page.Data.Results {
+				if i == 100 {
+					result.Truncated = true
+					break
+				}
+				ev := row.Data.auditEvent
+				ev.Count = row.Data.Count
+				result.Events = append(result.Events, ev)
+			}
+			return result, nil
+		}
+		select {
+		case <-ctx.Done():
+			return result, ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
 func (h *Honeycomb) query(ctx context.Context, args searchArgs, traceID string) (spanResult, error) {
 	var result spanResult
 	window := time.Hour
