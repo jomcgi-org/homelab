@@ -107,6 +107,7 @@ py_test(
         "//projects/home-cluster/platform/prometheus-adapter:factory_render_inputs",
         "//projects/home-cluster/platform/prometheus/resources/alert-relay/deploy:factory_render_inputs",
         "//projects/home-cluster/platform/renovate:factory_render_inputs",
+        "//projects/home-cluster/platform/substrate/scaleset-bridge/deploy:factory_render_inputs",
         "//projects/home-cluster/platform/substrate/egress-scan/deploy:factory_render_inputs",
         "//projects/home-cluster/platform/t3-ate/deploy:factory_render_inputs",
         "//projects/inference/deploy:factory_render_inputs",

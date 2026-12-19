@@ -1,0 +1,46 @@
+image:
+  repository: ghcr.io/jomcgi/homelab/projects/home-cluster/platform/substrate/scaleset-bridge
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets:
+  - name: ghcr-imagepull-secret
+
+serviceAccount:
+  name: bazel-scaleset-bridge
+
+github:
+  registrationUrl: https://github.com/jomcgi-org/homelab
+  scaleSetName: homelab-bazel-fork
+  runnerGroup: default
+  labels:
+    - homelab-bazel-fork
+  minRunners: 0
+  maxRunners: 2
+  onePassword:
+    enabled: true
+    secretName: bazel-runners-github-app
+    itemPath: vaults/k8s-homelab/items/bazel-runners-github-app
+
+substrate:
+  ateApiEndpoint: api.ate-system.svc:443
+  ateApiServerName: api.ate-system.svc
+  ateApiTokenAudience: api.ate-system.svc
+  routerUrl: https://atenet-router.ate-system.svc:443
+  routerServerName: atenet-router.ate-system.svc
+  atespace: bazel-rbe
+  templatePrefix: bazel-rbe-
+  actorPrefix: gh-bazel-
+  clusterDomain: cluster.local
+  nativelinkService: nativelink.nativelink.svc
+  reapInterval: 30s
+  spawnTimeout: 60s
+
+metricsPort: 9090
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 48Mi
+  limits:
+    memory: 256Mi

@@ -9,6 +9,7 @@ data:
     vaults/k8s-homelab/items/argocd-ghcr-repo-creds
     vaults/k8s-homelab/items/ghcr-read-permissions
   ate-system: |-
+    vaults/k8s-homelab/items/bazel-runners-github-app
     vaults/k8s-homelab/items/ghcr-read-permissions
   authentik: |-
     vaults/k8s-homelab/items/factory-authentik-discord

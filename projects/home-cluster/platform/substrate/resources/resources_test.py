@@ -729,6 +729,8 @@ _ROUTER_CLIENTS = [
     "spiffe://cluster.local/ns/ate-system/sa/ate-client",
     # factory-run MCP server reaching code-runner fork children (HOME-927).
     "spiffe://cluster.local/ns/factory/sa/factory-run",
+    # bazel-scaleset-bridge dispatching GitHub Actions JIT configs to bazel-rbe fork children (HOME-2497).
+    "spiffe://cluster.local/ns/ate-system/sa/bazel-scaleset-bridge",
 ]
 
 

@@ -1,0 +1,69 @@
+# Opt-in manual smoke workflow verifying GitHub Actions dispatch onto a
+# gVisor-forked warm Bazel 9.x worker backed by NativeLink RBE (HOME-2497).
+#
+# Never runs on pull requests or pushes; invoke manually with:
+#   gh workflow run bazel-fork-runner-smoke.yml --ref main
+name: Bazel fork runner smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Bazel test target to execute on NativeLink RBE
+        required: false
+        default: "//projects/home-cluster/platform/nativelink/resources:nativelink_test"
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Smoke test warm gVisor-fork Bazel runner
+    runs-on: homelab-bazel-fork
+    timeout-minutes: 10
+    steps:
+      - name: Verify warm Bazel Skyframe JVM reuse and run NativeLink RBE test
+        env:
+          TARGET: ${{ inputs.target || '//projects/home-cluster/platform/nativelink/resources:nativelink_test' }}
+        run: |
+          set -euo pipefail
+          ws="${BAZEL_WARM_WORKSPACE:-/ws}"
+          install_base="${BAZEL_INSTALL_BASE:-/bazel-install}"
+          out_root="${BAZEL_OUTPUT_USER_ROOT:-/bazel-out}"
+          seed_pid="${BAZEL_SEED_SERVER_PID:-}"
+          endpoint="${NATIVELINK_ENDPOINT:?NATIVELINK_ENDPOINT must be set by seed_entrypoint.py}"
+
+          echo "Warm workspace: ${ws}"
+          echo "Seed commit:    ${BAZEL_SEED_COMMIT:-unknown}"
+          echo "Seed JVM pid:   ${seed_pid:-unknown}"
+          echo "NativeLink RBE: ${endpoint}"
+
+          cd "${ws}"
+          git fetch --depth=1 origin "${GITHUB_SHA}"
+          git checkout -q -f FETCH_HEAD
+          ./bazel/sync/bazel-sync
+
+          bazel_base=(
+            /usr/local/bin/bazel
+            --nohome_rc
+            --max_idle_secs=0
+            "--install_base=${install_base}"
+            "--output_user_root=${out_root}"
+          )
+
+          child_pid="$("${bazel_base[@]}" info server_pid | tail -n 1 | tr -d '[:space:]')"
+          echo "Child JVM pid:  ${child_pid}"
+          if [[ -n "${seed_pid}" && "${child_pid}" != "${seed_pid}" ]]; then
+            echo "ERROR: expected warm Bazel JVM pid ${seed_pid}, got ${child_pid}" >&2
+            exit 1
+          fi
+
+          "${bazel_base[@]}" test \
+            --config=nativelink \
+            "--remote_executor=${endpoint}" \
+            "--remote_cache=${endpoint}" \
+            --lockfile_mode=error \
+            --noexperimental_repository_cache_hardlinks \
+            "--repository_cache=${out_root}/repo-cache" \
+            "--repo_contents_cache=${out_root}/repo-contents-cache" \
+            -- "${TARGET}"

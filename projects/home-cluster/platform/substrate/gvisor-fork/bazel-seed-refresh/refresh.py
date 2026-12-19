@@ -352,7 +352,12 @@ def ensure_access_policy(member: str = BRIDGE_EDITOR) -> None:
             current = parsed
     else:
         combined = f"{got.stderr or ''}\n{got.stdout or ''}"
-        if "not found" not in combined.lower() and "notfound" not in combined.lower():
+        lower = combined.lower()
+        if (
+            "not found" not in lower
+            and "notfound" not in lower
+            and "has no access policy" not in lower
+        ):
             raise Failed(f"get access-policy: {combined.strip()[-200:]}")
     manifest, changed = policy_with_editor(current, member)
     if not changed:

@@ -1,0 +1,132 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bazel-scaleset-bridge
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: bazel-scaleset-bridge
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  # One active listener session per scale set; Recreate prevents two pods
+  # competing for the same GitHub Actions message session during rollouts.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: bazel-scaleset-bridge
+  template:
+    metadata:
+      labels:
+        app: bazel-scaleset-bridge
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ .Values.metricsPort | quote }}
+    spec:
+      serviceAccountName: {{ .Values.serviceAccount.name }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bridge
+          image: {{ printf "%s@%s" .Values.image.repository (required "image.digest is required" .Values.image.digest) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - {{ printf "--url=%s" .Values.github.registrationUrl | quote }}
+            - {{ printf "--name=%s" .Values.github.scaleSetName | quote }}
+            - {{ printf "--runner-group=%s" .Values.github.runnerGroup | quote }}
+            {{- if .Values.github.labels }}
+            - {{ printf "--labels=%s" (join "," .Values.github.labels) | quote }}
+            {{- end }}
+            - {{ printf "--min-runners=%d" (int .Values.github.minRunners) | quote }}
+            - {{ printf "--max-runners=%d" (int .Values.github.maxRunners) | quote }}
+            - --github-secret-dir=/var/run/github-app
+            - {{ printf "--ate-api-endpoint=%s" .Values.substrate.ateApiEndpoint | quote }}
+            - {{ printf "--ate-api-server-name=%s" .Values.substrate.ateApiServerName | quote }}
+            - --ate-api-token-file=/var/run/ate/token
+            - {{ printf "--router-url=%s" .Values.substrate.routerUrl | quote }}
+            - {{ printf "--router-server-name=%s" .Values.substrate.routerServerName | quote }}
+            - --ca-file=/var/run/router-ca/trust-bundle.pem
+            - --router-cert-file=/var/run/router/credential-bundle.pem
+            - {{ printf "--atespace=%s" .Values.substrate.atespace | quote }}
+            - {{ printf "--template-prefix=%s" .Values.substrate.templatePrefix | quote }}
+            - {{ printf "--actor-prefix=%s" .Values.substrate.actorPrefix | quote }}
+            - {{ printf "--cluster-domain=%s" .Values.substrate.clusterDomain | quote }}
+            - {{ printf "--nativelink-service=%s" .Values.substrate.nativelinkService | quote }}
+            - {{ printf "--metrics-addr=:%d" (int .Values.metricsPort) | quote }}
+            - {{ printf "--reap-interval=%s" .Values.substrate.reapInterval | quote }}
+            - {{ printf "--spawn-timeout=%s" .Values.substrate.spawnTimeout | quote }}
+          ports:
+            - name: metrics
+              containerPort: {{ int .Values.metricsPort }}
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: github-app
+              mountPath: /var/run/github-app
+              readOnly: true
+            - name: ate-token
+              mountPath: /var/run/ate
+              readOnly: true
+            - name: router-cert
+              mountPath: /var/run/router
+              readOnly: true
+            - name: router-ca
+              mountPath: /var/run/router-ca
+              readOnly: true
+      volumes:
+        - name: github-app
+          secret:
+            secretName: {{ .Values.github.onePassword.secretName }}
+            defaultMode: 0400
+        - name: ate-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ .Values.substrate.ateApiTokenAudience | quote }}
+                  expirationSeconds: 3600
+                  path: token
+        - name: router-cert
+          projected:
+            sources:
+              - podCertificate:
+                  signerName: podidentity.podcert.ate.dev/identity
+                  keyType: ECDSAP384
+                  credentialBundlePath: credential-bundle.pem
+        - name: router-ca
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: trust-bundle.pem

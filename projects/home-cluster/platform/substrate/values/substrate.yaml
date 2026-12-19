@@ -58,10 +58,13 @@ atenetRouter:
   # since 2026-11-28 (Joe, HOME-924). It is already a global owner of the API.
   # factory-run (projects/factory/run, HOME-927) reaches single-use code-runner
   # fork children over the router.
+  # bazel-scaleset-bridge (substrate/scaleset-bridge, HOME-2497) dispatches
+  # ephemeral GitHub Actions JIT configs to forked bazel-rbe children.
   ingressAllowedSPIFFEIDs:
     - spiffe://cluster.local/ns/ate-system/sa/atenet-client
     - spiffe://cluster.local/ns/ate-system/sa/ate-client
     - spiffe://cluster.local/ns/factory/sa/factory-run
+    - spiffe://cluster.local/ns/ate-system/sa/bazel-scaleset-bridge
 
 # Which Secrets each atespace may inject at the egress gateway. Each direct-ATE
 # pool runs actors in its atespace and reads credentials from that namespace
