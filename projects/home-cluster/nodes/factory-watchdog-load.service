@@ -1,0 +1,20 @@
+# Load the Intel PCH TCO hardware watchdog at every boot, installed to
+# /etc/systemd/system/ by install-node.sh. Ubuntu ships a versioned
+# /usr/lib/modprobe.d/blacklist_linux_*.conf that deny-lists iTCO_wdt from
+# systemd-modules-load; calling modprobe directly (without -b) bypasses the
+# deny-list across kernel upgrades, and daemon-reload makes PID 1 arm
+# /dev/watchdog0 with RuntimeWatchdogSec=60s.
+[Unit]
+Description=Load Intel PCH TCO hardware watchdog and arm systemd
+DefaultDependencies=no
+After=systemd-modules-load.service
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/modprobe iTCO_wdt
+ExecStartPost=/usr/bin/systemctl --no-block daemon-reload
+
+[Install]
+WantedBy=sysinit.target

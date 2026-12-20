@@ -24,13 +24,16 @@ def test_sysctl_enables_lockup_panic_without_hung_task_panic():
     assert settings["kernel.panic"] == "10"
 
 
-def test_watchdog_module_and_systemd_drop_in():
-    modules = [
+def test_watchdog_load_unit_and_systemd_drop_in():
+    unit_lines = [
         line.strip()
-        for line in (HERE / "factory-watchdog-modules.conf").read_text().splitlines()
+        for line in (HERE / "factory-watchdog-load.service").read_text().splitlines()
         if line.strip() and not line.strip().startswith("#")
     ]
-    assert modules == ["iTCO_wdt"]
+    assert "Type=oneshot" in unit_lines
+    assert "ExecStart=/usr/sbin/modprobe iTCO_wdt" in unit_lines
+    assert "ExecStartPost=/usr/bin/systemctl --no-block daemon-reload" in unit_lines
+    assert "WantedBy=sysinit.target" in unit_lines
 
     systemd_lines = [
         line.strip()
@@ -42,22 +45,26 @@ def test_watchdog_module_and_systemd_drop_in():
 
 def test_installer_and_bootstrap_deploy_watchdog_config():
     install_script = (HERE / "install-node.sh").read_text()
-    modules_cmd = (
-        'install -D -m 0644 "${HERE}/factory-watchdog-modules.conf"'
-        " /etc/modules-load.d/factory-watchdog.conf"
+    unit_cmd = (
+        'install -D -m 0644 "${HERE}/factory-watchdog-load.service"'
+        " /etc/systemd/system/factory-watchdog-load.service"
     )
     systemd_cmd = (
         'install -D -m 0644 "${HERE}/factory-watchdog.conf"'
         " /etc/systemd/system.conf.d/factory-watchdog.conf"
     )
-    assert modules_cmd in install_script
+    assert "rm -f /etc/modules-load.d/factory-watchdog.conf" in install_script
+    assert unit_cmd in install_script
     assert systemd_cmd in install_script
     assert "\nmodprobe iTCO_wdt\n" in install_script
-    # daemon-reload must run after installing the systemd drop-in so systemd arms the watchdog.
+    assert "systemctl enable --quiet factory-watchdog-load.service" in install_script
+    # daemon-reload must run after installing the unit and drop-in so systemd arms the watchdog.
     assert install_script.index(systemd_cmd) < install_script.index(
         "systemctl daemon-reload"
     )
 
     bootstrap_script = (HERE / "bootstrap-nodes.sh").read_text()
-    assert ",factory-watchdog-modules.conf," in bootstrap_script
+    assert ",factory-watchdog-load.service," in bootstrap_script
     assert ",factory-watchdog.conf," in bootstrap_script
+    assert ",factory-thermal.conf,thermal-cap.sh," in bootstrap_script
+    assert 'bash "${HERE}/thermal-cap.sh"' in install_script

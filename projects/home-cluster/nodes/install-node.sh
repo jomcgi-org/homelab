@@ -43,9 +43,14 @@ fi
 sysctl --system >/dev/null
 # KSM off, now and at every boot (factory-ksm.conf).
 bash "${HERE}/ksm-off.sh"
+# Cap Intel P-state turbo boost and set balance_power EPP (factory-thermal.conf).
+bash "${HERE}/thermal-cap.sh"
 
-# Hardware watchdog: load iTCO_wdt at every boot and arm systemd's 60 s runtime watchdog.
-install -D -m 0644 "${HERE}/factory-watchdog-modules.conf" /etc/modules-load.d/factory-watchdog.conf
+# Hardware watchdog: load iTCO_wdt via a systemd oneshot (Ubuntu's versioned
+# blacklist_linux_*.conf blocks systemd-modules-load) and arm systemd's 60 s
+# runtime watchdog.
+rm -f /etc/modules-load.d/factory-watchdog.conf
+install -D -m 0644 "${HERE}/factory-watchdog-load.service" /etc/systemd/system/factory-watchdog-load.service
 install -D -m 0644 "${HERE}/factory-watchdog.conf" /etc/systemd/system.conf.d/factory-watchdog.conf
 modprobe iTCO_wdt
 
@@ -53,6 +58,7 @@ modprobe iTCO_wdt
 install -D -m 0644 "${HERE}/factory-firewall.nft" /etc/factory/firewall.nft
 install -m 0644 "${HERE}/factory-firewall.service" /etc/systemd/system/factory-firewall.service
 systemctl daemon-reload
+systemctl enable --quiet factory-watchdog-load.service
 systemctl enable --quiet factory-firewall
 # reload swaps the rules in one transaction; restart would drop them first.
 systemctl reload-or-restart factory-firewall
