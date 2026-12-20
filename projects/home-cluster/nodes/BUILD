@@ -10,6 +10,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # gazelle:exclude node_config_test.py
 # gazelle:exclude node_disk_gc_test.py
 # gazelle:exclude node_ksm_off_test.py
+# gazelle:exclude node_thermal_cap_test.py
 # gazelle:exclude node_watchdog_test.py
 # gazelle:exclude pod_security_baseline_test.py
 # gazelle:exclude pod_security_test.py
@@ -97,13 +98,25 @@ py_test(
 )
 
 py_test(
+    name = "node_thermal_cap_test",
+    srcs = ["node_thermal_cap_test.py"],
+    data = [
+        "bootstrap-nodes.sh",
+        "factory-thermal.conf",
+        "install-node.sh",
+        "thermal-cap.sh",
+    ],
+    deps = ["@pip//pytest"],
+)
+
+py_test(
     name = "node_watchdog_test",
     srcs = ["node_watchdog_test.py"],
     data = [
         "99-factory.conf",
         "bootstrap-nodes.sh",
         "factory-watchdog.conf",
-        "factory-watchdog-modules.conf",
+        "factory-watchdog-load.service",
         "install-node.sh",
     ],
     deps = ["@pip//pytest"],

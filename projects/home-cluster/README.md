@@ -118,24 +118,43 @@ To undo, delete `/etc/tmpfiles.d/factory-ksm.conf` and
 `/etc/systemd/system/qemu-kvm.service.d/10-factory-ksm.conf`, run
 `systemctl daemon-reload`, and write 1 to the sysfs file.
 
+Every node caps Intel P-state turbo boost at 75% (`~3.3 GHz` on i5-12500T) and
+sets `energy_performance_preference` to `balance_power` (`nodes/thermal-cap.sh`,
+`nodes/factory-thermal.conf`). The script writes both sysfs values immediately
+and installs a `systemd-tmpfiles` drop-in that applies them at every boot so the
+micro chassis stay cool under sustained Bazel/RBE bursts. To apply only the
+thermal cap on a running node, copy `thermal-cap.sh` and `factory-thermal.conf`
+to it and run `sudo ./thermal-cap.sh`. To undo, delete
+`/etc/tmpfiles.d/factory-thermal.conf`, write `100` to
+`/sys/devices/system/cpu/intel_pstate/max_perf_pct`, and write
+`balance_performance` to
+`/sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference`.
+
 Every node arms the Intel PCH TCO hardware watchdog (`iTCO_wdt`) with a 60 s
-systemd runtime timeout (`nodes/factory-watchdog-modules.conf`,
+systemd runtime timeout (`nodes/factory-watchdog-load.service`,
 `nodes/factory-watchdog.conf`) and panics into a 10 s automatic reboot on
-kernel soft or hard lockups (`nodes/99-factory.conf`). `kernel.hung_task_panic`
-stays 0 so transient NVMe I/O stalls do not cause false reboots. `install-node.sh`
-installs these files; to apply only the watchdog and sysctl settings on a
-running node without restarting k3s, copy the three files to it and run:
+kernel soft or hard lockups (`nodes/99-factory.conf`). Ubuntu's versioned
+`/usr/lib/modprobe.d/blacklist_linux_*.conf` deny-lists `iTCO_wdt` from
+`systemd-modules-load`, so `factory-watchdog-load.service` loads it via
+`/usr/sbin/modprobe iTCO_wdt` on boot and reloads systemd to arm `/dev/watchdog0`.
+`kernel.hung_task_panic` stays 0 so transient NVMe I/O stalls do not cause false
+reboots. `install-node.sh` installs these files; to apply only the watchdog and
+sysctl settings on a running node without restarting k3s, copy the three files
+to it and run:
 
 ```bash
 sudo install -m 0644 99-factory.conf /etc/sysctl.d/99-factory.conf
 sudo sysctl --system >/dev/null
-sudo install -D -m 0644 factory-watchdog-modules.conf /etc/modules-load.d/factory-watchdog.conf
+sudo rm -f /etc/modules-load.d/factory-watchdog.conf
+sudo install -D -m 0644 factory-watchdog-load.service /etc/systemd/system/factory-watchdog-load.service
 sudo install -D -m 0644 factory-watchdog.conf /etc/systemd/system.conf.d/factory-watchdog.conf
 sudo modprobe iTCO_wdt
 sudo systemctl daemon-reload
+sudo systemctl enable factory-watchdog-load.service
 ```
 
-To undo on a node, remove `/etc/modules-load.d/factory-watchdog.conf` and
+To undo on a node, disable and remove
+`/etc/systemd/system/factory-watchdog-load.service` and
 `/etc/systemd/system.conf.d/factory-watchdog.conf`, run
 `sudo systemctl daemon-reload`, and revert `/etc/sysctl.d/99-factory.conf` with
 `sudo sysctl --system`. The `iTCO_wdt` module stays loaded until reboot (with
