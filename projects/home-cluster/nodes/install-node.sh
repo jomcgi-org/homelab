@@ -45,6 +45,8 @@ sysctl --system >/dev/null
 bash "${HERE}/ksm-off.sh"
 # Cap Intel P-state turbo boost and set balance_power EPP (factory-thermal.conf).
 bash "${HERE}/thermal-cap.sh"
+# Override Dell FADT NO_ASPM and disable PCIe ASPM (factory-aspm.cfg).
+bash "${HERE}/aspm-off.sh"
 
 # Hardware watchdog: load iTCO_wdt via a systemd oneshot (Ubuntu's versioned
 # blacklist_linux_*.conf blocks systemd-modules-load) and arm systemd's 60 s
