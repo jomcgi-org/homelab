@@ -55,7 +55,9 @@ def test_grub_drop_in_appends_aspm_flags_under_posix_sh(initial, expected):
 def test_first_run_installs_drop_in_and_runs_update_grub(tmp_path):
     update_grub_bin, log = make_fake_update_grub(tmp_path)
     cmdline = tmp_path / "cmdline"
-    cmdline.write_text("BOOT_IMAGE=/vmlinuz root=/dev/mapper/ubuntu--vg-ubuntu--lv ro\n")
+    cmdline.write_text(
+        "BOOT_IMAGE=/vmlinuz root=/dev/mapper/ubuntu--vg-ubuntu--lv ro\n"
+    )
 
     done = subprocess.run(
         ["bash", str(SCRIPT)],
