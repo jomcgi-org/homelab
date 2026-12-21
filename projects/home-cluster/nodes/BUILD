@@ -7,6 +7,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # gazelle:exclude anonymous_auth_test.py
 # gazelle:exclude install_t3_ate_socket_test.py
 # gazelle:exclude install_t3_socket_test.py
+# gazelle:exclude node_aspm_off_test.py
 # gazelle:exclude node_config_test.py
 # gazelle:exclude node_disk_gc_test.py
 # gazelle:exclude node_ksm_off_test.py
@@ -93,6 +94,18 @@ py_test(
         "factory-ksm.conf",
         "factory-ksm-qemu.conf",
         "ksm-off.sh",
+    ],
+    deps = ["@pip//pytest"],
+)
+
+py_test(
+    name = "node_aspm_off_test",
+    srcs = ["node_aspm_off_test.py"],
+    data = [
+        "aspm-off.sh",
+        "bootstrap-nodes.sh",
+        "factory-aspm.cfg",
+        "install-node.sh",
     ],
     deps = ["@pip//pytest"],
 )

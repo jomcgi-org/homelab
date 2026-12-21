@@ -130,6 +130,20 @@ to it and run `sudo ./thermal-cap.sh`. To undo, delete
 `balance_performance` to
 `/sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference`.
 
+Every node disables PCIe ASPM (`nodes/aspm-off.sh`, `nodes/factory-aspm.cfg`).
+Dell's BIOS enables `ASPM L1`, `L1.1` and `L1.2` on the Realtek RTL8168h NIC
+while setting the ACPI FADT `NO_ASPM` flag, which stops `r8169` from clearing
+ASPM (`can't disable ASPM; OS doesn't have ASPM control`) and causes TX
+watchdog hangs and host lockups under heavy traffic. `aspm-off.sh` installs
+`/etc/default/grub.d/99-factory-aspm.cfg` with
+`pcie_aspm=force pcie_aspm.policy=performance` and runs `update-grub` when the
+drop-in changes. Reboot one server at a time for the kernel flags to take
+effect, then check that `sudo lspci -vv -d 10ec:8168` reports `ASPM Disabled`.
+To apply only the ASPM fix on a running node, copy `aspm-off.sh` and
+`factory-aspm.cfg` to it, run `sudo ./aspm-off.sh`, and reboot that node once
+the other two servers are Ready. To undo, delete
+`/etc/default/grub.d/99-factory-aspm.cfg`, run `sudo update-grub`, and reboot.
+
 Every node arms the Intel PCH TCO hardware watchdog (`iTCO_wdt`) with a 60 s
 systemd runtime timeout (`nodes/factory-watchdog-load.service`,
 `nodes/factory-watchdog.conf`) and panics into a 10 s automatic reboot on
