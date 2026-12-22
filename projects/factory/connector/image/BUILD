@@ -46,6 +46,13 @@ platform_transition_filegroup(
     target_platform = "@rules_go//go/toolchain:linux_amd64",
 )
 
+# And the members' read-only Hindsight memory viewer (projects/factory/discord/hindsightview).
+platform_transition_filegroup(
+    name = "bosun_hindsight_view_amd64_bin",
+    srcs = ["//projects/factory/discord/cmd/bosun-hindsight-view"],
+    target_platform = "@rules_go//go/toolchain:linux_amd64",
+)
+
 # And the read-only cluster observe MCP server (projects/factory/observe).
 platform_transition_filegroup(
     name = "factory_observe_amd64_bin",
@@ -65,6 +72,7 @@ tar(
     name = "connector_tar_amd64",
     srcs = [
         ":bosun_artifacts_amd64_bin",
+        ":bosun_hindsight_view_amd64_bin",
         ":bosun_history_amd64_bin",
         ":bosun_libs_amd64_bin",
         ":bosun_notes_view_amd64_bin",
@@ -81,6 +89,7 @@ tar(
         "./usr/local/bin/bosun-libs type=file content=$(execpath :bosun_libs_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000",
         "./usr/local/bin/bosun-requests type=file content=$(execpath :bosun_requests_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000",
         "./usr/local/bin/bosun-notes-view type=file content=$(execpath :bosun_notes_view_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000",
+        "./usr/local/bin/bosun-hindsight-view type=file content=$(execpath :bosun_hindsight_view_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000",
         "./usr/local/bin/factory-observe type=file content=$(execpath :factory_observe_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000",
     ] + [
         "./usr/share/bosun-libs/%s type=file content=$(execpath %s) mode=0644 uid=0 gid=0 time=1672560000" % (name, label)
