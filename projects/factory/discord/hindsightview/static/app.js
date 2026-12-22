@@ -16,6 +16,7 @@
     documentId: "",
     expanded: new Set(),
     channels: new Set(),
+    channelNames: {},
 
     stats: null,
     memories: [],
@@ -138,6 +139,31 @@
     return payload;
   }
 
+  function channelLabel(id) {
+    if (!id) return "";
+    const name = state.channelNames[id];
+    return name ? "#" + name : "channel:" + id;
+  }
+
+  function rebuildChannelSelect() {
+    const prev = state.channel;
+    const sorted = Array.from(state.channels).sort((a, b) =>
+      channelLabel(a).localeCompare(channelLabel(b), undefined, {
+        sensitivity: "base",
+      }),
+    );
+    clear(elChannelSelect);
+    const allOpt = el("option", "", "All channels");
+    allOpt.value = "all";
+    elChannelSelect.appendChild(allOpt);
+    for (const ch of sorted) {
+      const opt = el("option", "", channelLabel(ch));
+      opt.value = ch;
+      elChannelSelect.appendChild(opt);
+    }
+    elChannelSelect.value = state.channels.has(prev) ? prev : "all";
+  }
+
   function recordChannels(items) {
     let added = false;
     for (const item of items) {
@@ -146,19 +172,9 @@
         added = true;
       }
     }
-    if (!added) return;
-    const prev = state.channel;
-    const sorted = Array.from(state.channels).sort();
-    clear(elChannelSelect);
-    const allOpt = el("option", "", "All channels");
-    allOpt.value = "all";
-    elChannelSelect.appendChild(allOpt);
-    for (const ch of sorted) {
-      const opt = el("option", "", "channel:" + ch);
-      opt.value = ch;
-      elChannelSelect.appendChild(opt);
+    if (added) {
+      rebuildChannelSelect();
     }
-    elChannelSelect.value = state.channels.has(prev) ? prev : "all";
   }
 
   function renderStats() {
@@ -245,7 +261,16 @@
   async function loadStats() {
     try {
       state.stats = await fetchJSON("/stats");
+      if (
+        state.stats &&
+        state.stats.channels &&
+        typeof state.stats.channels === "object"
+      ) {
+        state.channelNames = state.stats.channels;
+        rebuildChannelSelect();
+      }
       renderStats();
+      render();
     } catch (err) {
       elSummaryClaim.textContent = "Memory bank statistics unavailable";
       elSummaryMeta.textContent = err.message;
@@ -418,7 +443,13 @@
       metaSpan.appendChild(el("span", "score", "score " + m.score.toFixed(2)));
     }
     if (m.channel_id) {
-      metaSpan.appendChild(el("span", "mono", "channel:" + m.channel_id));
+      const chSpan = el(
+        "span",
+        state.channelNames[m.channel_id] ? "" : "mono",
+        channelLabel(m.channel_id),
+      );
+      chSpan.title = "channel:" + m.channel_id;
+      metaSpan.appendChild(chSpan);
     }
     const when = formatDate(m.date || m.created_at);
     if (when) {
@@ -633,6 +664,7 @@
       return (
         (d.id || "").toLowerCase().includes(q) ||
         (d.channel_id || "").toLowerCase().includes(q) ||
+        channelLabel(d.channel_id).toLowerCase().includes(q) ||
         (d.kind || "").toLowerCase().includes(q)
       );
     });
@@ -650,7 +682,7 @@
       row.appendChild(el("span", "doc-id", doc.id));
       const metaParts = [];
       if (doc.kind) metaParts.push(doc.kind);
-      if (doc.channel_id) metaParts.push("channel:" + doc.channel_id);
+      if (doc.channel_id) metaParts.push(channelLabel(doc.channel_id));
       if (doc.memory_unit_count > 0) {
         metaParts.push(
           doc.memory_unit_count.toLocaleString() +

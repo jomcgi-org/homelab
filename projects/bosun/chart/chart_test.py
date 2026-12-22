@@ -291,14 +291,34 @@ def test_bridge_consumes_factory_artifacts_sse_and_has_scoped_netpol() -> None:
                     "rules": {"http": [{"method": "POST", "path": "^/notify$"}]},
                 }
             ],
-        }
+        },
+        {
+            "fromEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "factory-discord",
+                        "app.kubernetes.io/name": "bosun-hindsight-view",
+                    }
+                }
+            ],
+            "toPorts": [
+                {
+                    "ports": [{"port": "8080", "protocol": "TCP"}],
+                    "rules": {"http": [{"method": "GET", "path": "^/places$"}]},
+                }
+            ],
+        },
     ]
     assert {
         "toEntities": ["kube-apiserver"],
         "toPorts": [{"ports": [{"port": "6443", "protocol": "TCP"}]}],
     } in cnp["egress"]
 
-    no_notify_docs = _render("bridge.notify.enabled=false", use_deploy_values=True)
+    no_notify_docs = _render(
+        "bridge.notify.enabled=false",
+        "hindsightView.enabled=false",
+        use_deploy_values=True,
+    )
     no_notify_cnp = _one(
         no_notify_docs,
         "CiliumNetworkPolicy",
@@ -376,6 +396,7 @@ def test_hindsight_view_deployment_grant_and_netpol() -> None:
         "1290668195249917964,1501965852042330302,1512814732392927463,"
         "1579434484175208529,185442367703220224"
     )
+    assert env["PLACES_URL"] == "http://discord-bridge.factory-discord.svc:8080/places"
     assert env["RECALL_RPM"] == "10"
 
     (mount,) = container["volumeMounts"]
@@ -444,5 +465,16 @@ def test_hindsight_view_deployment_grant_and_netpol() -> None:
                 }
             ],
             "toPorts": [{"ports": [{"port": "8888", "protocol": "TCP"}]}],
-        }
+        },
+        {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "factory-discord",
+                        "app.kubernetes.io/name": "factory-discord-bridge",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+        },
     ]

@@ -2,6 +2,8 @@ package discord
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -29,5 +31,32 @@ func TestPlacesFollowGuildAndChannelEvents(t *testing.T) {
 	apply("GUILD_DELETE", `{"id":"g"}`)
 	if got := p.Lookup("g", "c"); got != (Place{}) {
 		t.Errorf("a removed server is still cached: %+v", got)
+	}
+}
+
+func TestPlacesSnapshotAndServeNames(t *testing.T) {
+	p := &Places{}
+	p.Apply("GUILD_CREATE", json.RawMessage(`{
+		"id":"g1",
+		"name":"Homelab",
+		"channels":[{"id":"c1","name":"general","type":0}],
+		"threads":[{"id":"t1","name":"deploy-notes","type":11,"parent_id":"c1"}],
+		"roles":[{"id":"r1","name":"secret-role"}]
+	}`))
+	w := httptest.NewRecorder()
+	p.ServeNames(w, httptest.NewRequest(http.MethodGet, "/places", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d", w.Code)
+	}
+	var snap PlacesSnapshot
+	if err := json.Unmarshal(w.Body.Bytes(), &snap); err != nil {
+		t.Fatal(err)
+	}
+	g := snap.Guilds["g1"]
+	if g.Name != "Homelab" {
+		t.Fatalf("guild name = %q, want Homelab", g.Name)
+	}
+	if g.Channels["c1"] != "general" || g.Channels["t1"] != "general / deploy-notes" {
+		t.Fatalf("channels = %#v", g.Channels)
 	}
 }

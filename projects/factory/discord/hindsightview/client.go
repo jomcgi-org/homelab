@@ -25,15 +25,16 @@ const maxResponseBytes = 8 << 20 // 8 MiB upper bound on any single Hindsight re
 
 // BankStats summarizes a server's Hindsight memory bank.
 type BankStats struct {
-	ServerID        string         `json:"server_id"`
-	ServerName      string         `json:"server_name,omitempty"`
-	BankID          string         `json:"bank_id"`
-	TotalMemories   int            `json:"total_memories"`
-	TotalDocuments  int            `json:"total_documents"`
-	TotalEntities   int            `json:"total_entities"`
-	NodesByFactType map[string]int `json:"nodes_by_fact_type"`
-	LastUpdated     string         `json:"last_updated,omitempty"`
-	Empty           bool           `json:"empty"`
+	ServerID        string            `json:"server_id"`
+	ServerName      string            `json:"server_name,omitempty"`
+	BankID          string            `json:"bank_id"`
+	TotalMemories   int               `json:"total_memories"`
+	TotalDocuments  int               `json:"total_documents"`
+	TotalEntities   int               `json:"total_entities"`
+	NodesByFactType map[string]int    `json:"nodes_by_fact_type"`
+	Channels        map[string]string `json:"channels,omitempty"`
+	LastUpdated     string            `json:"last_updated,omitempty"`
+	Empty           bool              `json:"empty"`
 }
 
 // Memory is one normalized memory unit returned to the viewer UI.

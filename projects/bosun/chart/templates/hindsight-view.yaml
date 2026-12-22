@@ -73,6 +73,8 @@ spec:
               value: /var/run/secrets/hindsight/tenant-api-key
             - name: HINDSIGHT_SERVERS
               value: {{ join "," $servers | quote }}
+            - name: PLACES_URL
+              value: {{ printf "http://discord-bridge.%s.svc:8080/places" $ns | quote }}
             - name: RECALL_RPM
               value: {{ ($v.recallRPM | default 10) | quote }}
           ports:
@@ -124,8 +126,8 @@ spec:
       name: {{ $name }}
 {{- if .Values.networkPolicy.cilium }}
 ---
-# In: only the edge proxy. Out: only hindsight-discord API. DNS is the cluster
-# baseline's.
+# In: only the edge proxy. Out: hindsight-discord API and discord-bridge's
+# read-only /places names endpoint. DNS is the cluster baseline's.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -157,6 +159,14 @@ spec:
       toPorts:
         - ports:
             - port: "8888"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            app.kubernetes.io/name: factory-discord-bridge
+      toPorts:
+        - ports:
+            - port: "8080"
               protocol: TCP
 {{- end }}
 {{- end }}

@@ -97,13 +97,21 @@ func run(log *slog.Logger) error {
 		Servers: servers,
 		HTTP:    &http.Client{Timeout: 30 * time.Second},
 	}
+	var places hindsightview.PlacesProvider
+	if placesURL := strings.TrimSpace(os.Getenv("PLACES_URL")); placesURL != "" {
+		places = &hindsightview.PlacesCache{
+			URL: placesURL,
+			TTL: time.Minute,
+			Log: log,
+		}
+	}
 	addr := strings.TrimSpace(os.Getenv("ADDR"))
 	if addr == "" {
 		addr = ":8080"
 	}
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           hindsightview.NewHandler(client, log, hindsightview.Options{RecallRPM: recallRPM}),
+		Handler:           hindsightview.NewHandler(client, log, hindsightview.Options{RecallRPM: recallRPM, Places: places}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
