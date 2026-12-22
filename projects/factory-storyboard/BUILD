@@ -101,6 +101,15 @@ py_test(
 )
 
 py_test(
+    name = "usage_stats_test",
+    srcs = [
+        "usage_stats.py",
+        "usage_stats_test.py",
+    ],
+    deps = ["@pip//pytest"],
+)
+
+py_test(
     name = "connector_source_test",
     srcs = [
         "connector_source.py",
@@ -118,6 +127,7 @@ py_venv_binary(
         "narrative.py",
         "publisher.py",
         "runtime.py",
+        "usage_stats.py",
     ],
     data = ["//projects/factory-storyboard/publishrule:rule.json"],
     imports = ["."],
@@ -156,6 +166,7 @@ py_test(
         "publisher.py",
         "runtime.py",
         "runtime_test.py",
+        "usage_stats.py",
     ],
     data = [
         ":schema",

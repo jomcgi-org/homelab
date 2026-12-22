@@ -27,6 +27,10 @@ workloads:
       # PR titles and review findings (HOME-965). The site rejects unknown
       # fields: jomcgi.dev prod accepts them from chart 0.165.6.
       - {name: PUBLISH_REVIEW_DETAIL, value: "true"}
+      # Coder-run token metrics (HOME-1941), staged off. An older site rejects
+      # the whole story, so first promote a site chart whose schema has the
+      # "runs" unit to jomcgi.dev prod (README "Token usage").
+      - {name: PUBLISH_USAGE_STATS, value: "false"}
       - {name: ITSAPLAN_URL, value: "http://factory-itsaplan-api.factory.svc:3000"}
       - name: AWS_ACCESS_KEY_ID
         valueFrom:

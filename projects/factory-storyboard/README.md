@@ -298,6 +298,44 @@ An empty cohort shows “no data”, including restore time when no revert was
 observed. Issue-to-merge lead time measures time from issue creation to merge
 across public shipped issues.
 
+### Token usage
+
+`PUBLISH_USAGE_STATS` adds token metrics to the story (HOME-1941). The chart
+stages it off. The metrics cover the coder runs in the view
+`storyboard_run_usage`. That view has no reviewer runs. It also has no
+Factory v2 runs (HOME-2498), so the metrics end with the v1 connector, which
+was removed on 2026-12-15. A run uses its input tokens plus its output tokens,
+and the input already includes the cached tokens
+([token accounting](../factory/token-usage.md)).
+
+A run is measured when it is closed and has all three counts. An unmeasured
+run adds nothing to a total or a rate, so a missing count never reads as zero.
+The counts of a run cover the calls that reported their usage. A call that
+ended without a report is not in them, and the view does not show such a call.
+
+| Story field | Value |
+| --- | --- |
+| `charts.tokensPerShippedIssue` | Tokens over all runs of a merged issue. The issue has no point while one of its runs is open or unmeasured, or when it has no run. |
+| `charts.weeklyCacheHitRate` | Cached input as a percentage of the input of the measured runs that closed in that UTC week. A week without input has no point. |
+| `charts.tokensByModel` | Tokens of the measured runs by model ID. A run without a plain model ID counts under "Not recorded". |
+| `stats.usageMeasuredRuns` and `stats.usageUnmeasuredRuns` | Closed runs with and without all three counts. |
+| `stats.usageUnmeasuredIssues` | Merged issues without a point in `tokensPerShippedIssue`. |
+
+The story has no run ID, cohort arm, prompt, response or call record.
+
+To turn the metrics on:
+
+1. Promote a `jomcgi-site` chart with this schema to `jomcgi.dev`. The site
+   rejects a story with an unknown field or unit, so an older site shows no
+   story at all.
+2. Set `PUBLISH_USAGE_STATS` to `"true"` in `chart/values.yaml`.
+3. After the next site refresh, run the [rollout verifier](./verify-rollout.mjs).
+   Each host must list the three token series. Then open
+   `https://jomcgi.dev/factory/metrics`.
+
+Before you roll `jomcgi.dev` back past that chart, set the flag to `"false"`.
+Then wait until the verifier lists no token series for `jomcgi.dev`.
+
 ## Generated narrative
 
 With `narrative.enabled` on, the publisher sends the tool-free kagent agent a JSON

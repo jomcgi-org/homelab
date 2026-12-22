@@ -95,6 +95,7 @@ def test_itsaplan_key_comes_from_the_bootstrap_secret():
         "ITSAPLAN_URL",
         "PUBLIC_PROJECT",
         "PUBLISH_REVIEW_DETAIL",
+        "PUBLISH_USAGE_STATS",
     }
     # The CronJob can run before that PostSync bootstrap. An optional
     # reference lets the pod start, and the publisher then skips the cycle.

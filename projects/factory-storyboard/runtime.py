@@ -18,10 +18,13 @@ from connector_source import (
     reviews,
     reviews_view_ready,
     revert_column_ready,
+    run_usage,
     session_messages,
+    usage_view_ready,
 )
 from delivery_stats import delivery_statistics
 from publisher import gitleaks, public_issue, public_texts, public_turns, publish
+from usage_stats import usage_statistics
 
 LOG = logging.getLogger(__name__)
 
@@ -74,11 +77,20 @@ def read_board(key):
     return project, get("/issues/board")["issues"]
 
 
-def documents(cursor, key, project, board, scan=gitleaks, review_detail=False):
+def documents(
+    cursor,
+    key,
+    project,
+    board,
+    scan=gitleaks,
+    review_detail=False,
+    usage_stats=False,
+):
     """Return the snapshot documents, or None if the connector view is absent.
 
-    review_detail adds PR titles and review findings. The site's schema must
-    accept these fields before they publish (HOME-965).
+    review_detail adds PR titles and review findings. usage_stats adds the
+    token metrics of the coder runs. The site's schema must accept these
+    fields before they publish (HOME-965, HOME-1941).
     """
     if not messages_view_ready(cursor):
         # Fail closed: before the factory_v2 (or legacy) migration applies,
@@ -95,6 +107,12 @@ def documents(cursor, key, project, board, scan=gitleaks, review_detail=False):
             "storyboard views storyboard_pull_requests and storyboard_reviews are "
             "absent or lack review_round: this cycle publishes no pull request or "
             "review events"
+        )
+    usage_ready = usage_stats and usage_view_ready(cursor)
+    if usage_stats and not usage_ready:
+        LOG.warning(
+            "storyboard view storyboard_run_usage is absent: this cycle publishes "
+            "no token usage"
         )
     labels = {entry["id"]: entry["name"] for entry in project["labels"]}
     users = [entry["userId"] for entry in project["assignees"]]
@@ -122,6 +140,8 @@ def documents(cursor, key, project, board, scan=gitleaks, review_detail=False):
             if review_ready
             else ([], [])
         )
+        if usage_ready:
+            row = dict(row, runs=run_usage(cursor, key, item["id"]))
         eligible.append(
             (item, row, session_messages(cursor, key, item["id"]), prs, verdicts)
         )
@@ -289,6 +309,10 @@ def documents(cursor, key, project, board, scan=gitleaks, review_detail=False):
                     session["issueKey"],
                 )
     stats, charts = delivery_statistics(rows, datetime.now(timezone.utc))
+    if usage_ready:
+        run_counts, token_charts = usage_statistics(rows)
+        stats.update(run_counts)
+        charts.update(token_charts)
     shipped = sorted(
         (r for r in rows if r["merged_at"]), key=lambda r: r["merged_at"], reverse=True
     )
@@ -371,6 +395,7 @@ def main():
                 project,
                 board,
                 review_detail=os.environ.get("PUBLISH_REVIEW_DETAIL") == "true",
+                usage_stats=os.environ.get("PUBLISH_USAGE_STATS") == "true",
             )
     if docs is None:
         return

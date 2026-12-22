@@ -39,6 +39,7 @@ flowchart LR
   I["itsaplan (HOME issues and labels)"] -->|read-only key| P[Publisher]
   V["storyboard_prose_messages view (HOME, completed, binding agent)"] -->|read-only login| P
   R["storyboard_pull_requests and storyboard_reviews views (HOME)"] -->|read-only login| P
+  U["storyboard_run_usage view (HOME, coder runs)"] -->|read-only login, staged off| P
   P -->|redact, gitleaks| G[(Garage factory-public)]
   G -->|mirror| R[(R2 factory-data.jomcgi.dev)]
 ```
@@ -78,3 +79,10 @@ non-HOME issues. Unmeasured token counts stay `NULL`; prompts, errors and
 session secrets stay off the view. `connector_source.usage_view_ready` checks
 for the view before reads so the connector and storyboard charts roll out
 independently.
+
+`usage_stats.py` turns these rows into tokens per merged issue, a weekly cache
+hit rate and tokens by model (HOME-1941). It reads only issues that pass the
+publish rule. The run ID, origin and arm stay private. A run that lacks a
+count joins no total, and the story counts such runs and their issues.
+`PUBLISH_USAGE_STATS` is staged off until the prod site accepts the metrics.
+The [README](README.md#token-usage) defines each field and the rollout order.
