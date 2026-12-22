@@ -47,6 +47,8 @@ bash "${HERE}/ksm-off.sh"
 bash "${HERE}/thermal-cap.sh"
 # Override Dell FADT NO_ASPM and disable PCIe ASPM (factory-aspm.cfg).
 bash "${HERE}/aspm-off.sh"
+# Install Ubuntu 24.04 HWE kernel (takes effect on the next rolling reboot).
+bash "${HERE}/hwe-kernel.sh"
 
 # Hardware watchdog: load iTCO_wdt via a systemd oneshot (Ubuntu's versioned
 # blacklist_linux_*.conf blocks systemd-modules-load) and arm systemd's 60 s
@@ -67,17 +69,32 @@ systemctl reload-or-restart factory-firewall
 # rpcbind serves NFS, which no node uses.
 systemctl disable --now --quiet rpcbind.socket rpcbind.service 2>/dev/null || true
 
-# Stage the T3 units on node-1. The rollout starts the listener after
+# Stage the T3 units on the first server. The rollout starts the listener after
 # GitOps applies and verifies the socket admission guard.
-if [[ "$(hostname -s)" == "node-1" ]]; then
+if [[ "${MODE}" == init ]]; then
 	install -Dm755 "${HERE}/node-disk-gc.sh" /usr/local/libexec/node-disk-gc.sh
 	install -m644 "${HERE}"/claude-scratch-gc.{service,timer} /etc/systemd/system/
+	install -Dm755 "${HERE}/factory-netconsole-recv.py" /usr/local/libexec/factory-netconsole-recv.py
+	install -m644 "${HERE}/factory-netconsole-recv.service" /etc/systemd/system/factory-netconsole-recv.service
 	systemctl daemon-reload
+	systemctl enable --now --quiet factory-netconsole-recv.service
 	install -m644 "${HERE}"/scratch-{observer,lifecycle}.py /usr/local/libexec/
 	install -d -o 1000 -m755 /var/lib/claude-scratch-gc{,/completed}
 	install -Dm644 "${HERE}/scratch-hooks.json" /etc/claude-code/managed-settings.d/claude-scratch-gc.json
 	# The delivery owner enables the timer after verifying hook delivery.
 	bash "${HERE}/install-t3-socket.sh" --stage
+else
+	# Stream kernel logs from joining servers to the first server over UDP netconsole.
+	netconsole_target_ip="${SERVER#https://}"
+	netconsole_target_ip="${netconsole_target_ip#http://}"
+	netconsole_target_ip="${netconsole_target_ip%%:*}"
+	install -d -m 0755 /etc/factory
+	printf 'NETCONSOLE_TARGET_IP=%s\n' "${netconsole_target_ip}" >/etc/factory/netconsole.env
+	chmod 0644 /etc/factory/netconsole.env
+	install -Dm755 "${HERE}/netconsole-setup.sh" /usr/local/libexec/netconsole-setup.sh
+	install -m644 "${HERE}/factory-netconsole.service" /etc/systemd/system/factory-netconsole.service
+	systemctl daemon-reload
+	systemctl enable --now --quiet factory-netconsole.service
 fi
 
 # zram swap replaces the disk swap file (zram-generator.conf).
@@ -105,7 +122,7 @@ trap 'rm -rf "${tmp}"' EXIT
 curl -fsSL -o "${tmp}/install.sh" "https://raw.githubusercontent.com/k3s-io/k3s/${K3S_VERSION}/install.sh"
 echo "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b  ${tmp}/install.sh" | sha256sum -c --quiet
 if [[ "$(/usr/local/bin/runsc --version 2>/dev/null | head -1)" != *"release-${GVISOR_RELEASE}"* ||
-	! -x /usr/local/bin/gvisor-bin/gvisor_sentry ]]; then
+! -x /usr/local/bin/gvisor-bin/gvisor_sentry ]]; then
 	curl -fsSL -o "${tmp}/gvisor.tar.zstd" \
 		"https://storage.googleapis.com/gvisor/releases/release/${GVISOR_RELEASE}/x86_64/gvisor.tar.zstd"
 	echo "${GVISOR_SHA512}  ${tmp}/gvisor.tar.zstd" | sha512sum -c --quiet

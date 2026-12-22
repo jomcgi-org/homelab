@@ -10,7 +10,9 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # gazelle:exclude node_aspm_off_test.py
 # gazelle:exclude node_config_test.py
 # gazelle:exclude node_disk_gc_test.py
+# gazelle:exclude node_hwe_kernel_test.py
 # gazelle:exclude node_ksm_off_test.py
+# gazelle:exclude node_netconsole_test.py
 # gazelle:exclude node_thermal_cap_test.py
 # gazelle:exclude node_watchdog_test.py
 # gazelle:exclude pod_security_baseline_test.py
@@ -18,6 +20,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # gazelle:exclude repo_root_sync_test.py
 # gazelle:exclude sync_internal_auth_test.py
 # The node installer executes these host helpers outside Bazel.
+# gazelle:exclude factory-netconsole-recv.py
 # gazelle:exclude factory-session-token-client.py
 # gazelle:exclude factory-session-token.py
 
@@ -106,6 +109,32 @@ py_test(
         "bootstrap-nodes.sh",
         "factory-aspm.cfg",
         "install-node.sh",
+    ],
+    deps = ["@pip//pytest"],
+)
+
+py_test(
+    name = "node_hwe_kernel_test",
+    srcs = ["node_hwe_kernel_test.py"],
+    data = [
+        "bootstrap-nodes.sh",
+        "hwe-kernel.sh",
+        "install-node.sh",
+    ],
+    deps = ["@pip//pytest"],
+)
+
+py_test(
+    name = "node_netconsole_test",
+    srcs = ["node_netconsole_test.py"],
+    data = [
+        "bootstrap-nodes.sh",
+        "factory-firewall.nft",
+        "factory-netconsole.service",
+        "factory-netconsole-recv.py",
+        "factory-netconsole-recv.service",
+        "install-node.sh",
+        "netconsole-setup.sh",
     ],
     deps = ["@pip//pytest"],
 )

@@ -144,6 +144,23 @@ To apply only the ASPM fix on a running node, copy `aspm-off.sh` and
 the other two servers are Ready. To undo, delete
 `/etc/default/grub.d/99-factory-aspm.cfg`, run `sudo update-grub`, and reboot.
 
+Every server installs the Ubuntu 24.04 HWE kernel (`nodes/hwe-kernel.sh`,
+`linux-generic-hwe-24.04`) to move past the GA `6.8.0-155` kernel series, which
+suffered silent hard lockups and `r8169` TX timeouts on joining servers even
+with ASPM disabled. Reboot one server at a time once the other two servers
+are Ready so etcd keeps quorum. To undo, select the previous `6.8.0-*` entry in
+GRUB and remove `linux-generic-hwe-24.04`.
+
+Joining servers stream kernel messages (`KERN_INFO` and above, loglevel 6) to
+the first server over UDP port 6666 (`nodes/netconsole-setup.sh`,
+`nodes/factory-netconsole.service`), where `factory-netconsole-recv.service`
+(`nodes/factory-netconsole-recv.py`) records them in the systemd journal so
+panics, lockups and MCEs survive silent host freezes. The host firewall admits
+UDP 6666 only from `@nodes` on `enp*`. Read captured logs on the first server
+with `journalctl -u factory-netconsole-recv -n 100`. To undo, disable and remove
+`factory-netconsole.service` (joining servers) or `factory-netconsole-recv.service`
+(first server) and run `sudo modprobe -r netconsole`.
+
 Every node arms the Intel PCH TCO hardware watchdog (`iTCO_wdt`) with a 60 s
 systemd runtime timeout (`nodes/factory-watchdog-load.service`,
 `nodes/factory-watchdog.conf`) and panics into a 10 s automatic reboot on
