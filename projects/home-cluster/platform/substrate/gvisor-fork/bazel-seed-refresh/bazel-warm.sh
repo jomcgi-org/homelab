@@ -42,6 +42,7 @@ gazelle_hash="$(
 )"
 stamp_file="${out_root}/.gazelle-hash"
 if [[ ! -x /usr/bin/homelab-gazelle || "$(cat "${stamp_file}" 2>/dev/null || true)" != "${gazelle_hash}" ]]; then
+	./bazel/sync/bazel-sync --seed-go
 	/usr/local/bin/bazel \
 		--nohome_rc \
 		--install_base="${install_base}" \
