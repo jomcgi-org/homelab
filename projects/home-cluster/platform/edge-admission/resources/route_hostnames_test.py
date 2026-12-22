@@ -43,7 +43,11 @@ def assert_enforced(specs):
     }
     policy = specs["ValidatingAdmissionPolicy"]
     assert policy["failurePolicy"] == "Fail"
-    assert policy.get("matchConditions") == [
+    conditions = [
+        {"name": c["name"], "expression": " ".join(c["expression"].split())}
+        for c in policy.get("matchConditions", [])
+    ]
+    assert conditions == [
         {
             "name": "allow-gc-finalizer-removal",
             "expression": (
