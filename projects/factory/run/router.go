@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -166,12 +167,8 @@ func truncateUTF8(s string, limit int) string {
 	if len(s) <= limit {
 		return s
 	}
-	cut := s[:limit]
-	for len(cut) > 0 && cut[len(cut)-1]&0xC0 == 0x80 {
-		cut = cut[:len(cut)-1]
+	for limit > 0 && !utf8.RuneStart(s[limit]) {
+		limit--
 	}
-	if len(cut) > 0 && cut[len(cut)-1] >= 0xC0 {
-		cut = cut[:len(cut)-1]
-	}
-	return cut
+	return s[:limit]
 }
