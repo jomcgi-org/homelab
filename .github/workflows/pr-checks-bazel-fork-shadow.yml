@@ -1,9 +1,9 @@
 # Non-blocking shadow PR checks running on gVisor-forked warm Bazel 9.x
-# runners backed by in-cluster NativeLink RBE (Slice 4, follows HOME-2497).
+# runners backed by in-cluster NativeLink RBE (HOME-2497).
 #
-# Runs in parallel with the required BuildBuddy `pr-checks` status check on
-# same-repo pull requests to benchmark warm Skyframe JVM reuse, affected-target
-# query latency, and NativeLink RBE execution time before cutover.
+# Runs configured `bazel test --build_tests_only` directly on Skyframe +
+# NativeLink RBE (no unconfigured `rdeps(deps(tests(//...)), ...)` query) and
+# reports honest execution counts, cache hits, peak memory, and disk usage.
 name: PR checks (Bazel fork shadow)
 
 on:
@@ -17,11 +17,11 @@ on:
         required: false
         default: ""
       base_ref:
-        description: Base ref or SHA for affected-target diff (defaults to main)
+        description: Base ref or SHA for ratchet diff (defaults to main)
         required: false
         default: main
       target:
-        description: Optional explicit Bazel target (skips affected-target query when set)
+        description: Optional explicit Bazel target pattern (defaults to full configured test suite)
         required: false
         default: ""
 
@@ -40,7 +40,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: homelab-bazel-fork
-    timeout-minutes: 15
+    timeout-minutes: 20
     # Non-blocking shadow mode: surface failures in the job summary without
     # turning PR status red while benchmarking against BuildBuddy pr-checks.
     continue-on-error: true
@@ -62,7 +62,7 @@ jobs:
           out_root="${BAZEL_OUTPUT_USER_ROOT:-/bazel-out}"
           seed_pid="${BAZEL_SEED_SERVER_PID:-}"
           seed_commit="${BAZEL_SEED_COMMIT:-unknown}"
-          endpoint="${NATIVELINK_ENDPOINT:?NATIVELINK_ENDPOINT must be set by seed_entrypoint.py}"
+          endpoint="${NATIVELINK_ENDPOINT:?NATIVELINK_ENDPOINT must be set by runner entrypoint}"
 
           cd "${ws}"
 
@@ -90,7 +90,6 @@ jobs:
 
           merge_base=""
           if ! merge_base="$(git merge-base "${base_sha}" HEAD 2>/dev/null)"; then
-            # Shallow clone may lack the common ancestor; deepen once and retry.
             git fetch --no-tags --deepen=200 origin "${base_spec}" "${head_spec}" || true
             merge_base="$(git merge-base "${base_sha}" HEAD 2>/dev/null || echo "${base_sha}")"
           fi
@@ -130,59 +129,73 @@ jobs:
           ./bazel/tools/ci/ratchets.sh "${merge_base}" HEAD || ratchet_rc=$?
           t_ratchet=$(( $(date +%s) - t0 ))
 
-          # ---- 5. Affected-target selection via warm Skyframe --------------
-          # Keep bazel query flags separate from build/test-only remote RBE flags.
-          query_flags=(
-            --lockfile_mode=error
-            --noexperimental_repository_cache_hardlinks
-            "--repository_cache=${out_root}/repo-cache"
-            "--repo_contents_cache=${out_root}/repo-contents-cache"
-          )
+          # ---- 5. Configured test execution via Skyframe + NativeLink RBE --
+          # Let Skyframe compute exact invalidation over the configured test
+          # graph (`--build_tests_only`) and let NativeLink RBE + AC serve
+          # unchanged test/action results.
           test_flags=(
             --config=nativelink
             "--remote_executor=${endpoint}"
             "--remote_cache=${endpoint}"
-            "${query_flags[@]}"
+            --build_tests_only
+            --lockfile_mode=update
+            --noexperimental_repository_cache_hardlinks
+            "--repository_cache=${out_root}/repo-cache"
+            "--repo_contents_cache=${out_root}/repo-contents-cache"
+            --test_output=errors
+            --test_summary=short
+            --test_tag_filters=-no-remote-exec,-manual
           )
 
-          targets_file="$(mktemp)"
-          trap 'rm -f "${targets_file}" "${warm_bazel}"' EXIT
-
-          t0=$(date +%s)
-          query_rc=0
           if [[ -n "${INPUT_TARGET}" ]]; then
-            printf '%s\n' "${INPUT_TARGET}" > "${targets_file}"
+            # Allow space-separated target expressions in workflow_dispatch input.
+            read -r -a test_targets <<< "${INPUT_TARGET}"
           else
-            BAZEL="${warm_bazel}" ./bazel/tools/ci/affected-targets.sh \
-              "${merge_base}" HEAD -- "${query_flags[@]}" > "${targets_file}" || query_rc=$?
+            # Exclude private-GHCR / upstream-404 harness image tests until
+            # those pins are mirrored and authenticated.
+            test_targets=(
+              --
+              //projects/...
+              //bazel/...
+              -//projects/factory/harness/...
+              -//projects/factory/reviewer/harness/...
+              -//projects/factory/v2/seeds/...
+              -//projects/factory-storyboard/harness/...
+            )
           fi
-          t_query=$(( $(date +%s) - t0 ))
-          target_count="$(grep -c . "${targets_file}" || true)"
 
-          # ---- 6. Execute affected tests on NativeLink RBE -----------------
+          test_log="$(mktemp)"
+          trap 'rm -f "${test_log}" "${warm_bazel}"' EXIT
+
           t0=$(date +%s)
           test_rc=0
-          test_note="skipped (0 affected targets)"
-          if [[ "${query_rc}" -ne 0 ]]; then
-            test_rc="${query_rc}"
-            test_note="skipped (affected-targets failed: exit ${query_rc})"
-          elif [[ "${target_count}" -gt 0 ]]; then
-            "${warm_bazel}" test "${test_flags[@]}" \
-              --test_output=errors \
-              --target_pattern_file="${targets_file}" || test_rc=$?
-            if [[ "${test_rc}" -eq 4 ]]; then
-              test_rc=0
-              test_note="passed (build only; 0 tests among ${target_count} targets)"
-            elif [[ "${test_rc}" -eq 0 ]]; then
-              test_note="passed (${target_count} target pattern(s))"
-            else
-              test_note="FAILED (exit ${test_rc})"
-            fi
-          fi
+          set +e
+          "${warm_bazel}" test "${test_flags[@]}" "${test_targets[@]}" 2>&1 | tee "${test_log}"
+          test_rc=${PIPESTATUS[0]}
+          set -e
           t_test=$(( $(date +%s) - t0 ))
           t_total=$(( $(date +%s) - t_total_start ))
 
-          # ---- 7. Publish shadow benchmark summary -------------------------
+          executed_line="$(grep -E '^Executed [0-9]+ out of [0-9]+ tests:' "${test_log}" | tail -n 1 || echo 'none')"
+          analyzed_line="$(grep -E '^INFO: Analyzed [0-9]+ target' "${test_log}" | tail -n 1 || echo 'unknown')"
+          mem_peak="unknown"
+          if [[ -r /sys/fs/cgroup/memory.peak ]]; then
+            mem_peak_bytes="$(cat /sys/fs/cgroup/memory.peak)"
+            mem_peak="$(( mem_peak_bytes / 1024 / 1024 )) MiB"
+          fi
+          jvm_rss="unknown"
+          if [[ -n "${child_pid}" && -r "/proc/${child_pid}/status" ]]; then
+            jvm_rss="$(awk '/^VmRSS:/ { printf "%d MiB", $2 / 1024 }' "/proc/${child_pid}/status" || echo 'unknown')"
+          fi
+          out_size="$(du -sh "${out_root}" 2>/dev/null | awk '{print $1}' || echo 'unknown')"
+
+          if [[ "${test_rc}" -eq 0 ]]; then
+            test_note="PASSED (exit 0)"
+          else
+            test_note="FAILED (exit ${test_rc})"
+          fi
+
+          # ---- 6. Publish honest shadow benchmark summary ------------------
           {
             echo "### Bazel Fork Shadow PR Checks"
             echo
@@ -192,10 +205,13 @@ jobs:
             echo "| PR head / merge-base | \`${head_sha:0:12}\` / \`${merge_base:0:12}\` |"
             echo "| Warm Skyframe JVM reused | ${jvm_reused} |"
             echo "| NativeLink RBE endpoint | \`${endpoint}\` |"
-            echo "| Affected target patterns | ${target_count} |"
+            echo "| Analysis | ${analyzed_line} |"
+            echo "| Test summary | ${executed_line} |"
             echo "| Ratchets | exit ${ratchet_rc} (${t_ratchet}s) |"
             echo "| Bazel test | ${test_note} (${t_test}s) |"
-            echo "| Stage timings | git=${t_git}s, sync=${t_sync}s, query=${t_query}s, test=${t_test}s, total=**${t_total}s** |"
+            echo "| Peak cgroup RAM / JVM RSS | ${mem_peak} / ${jvm_rss} |"
+            echo "| /bazel-out disk | ${out_size} |"
+            echo "| Stage timings | git=${t_git}s, sync=${t_sync}s, ratchets=${t_ratchet}s, test=${t_test}s, total=**${t_total}s** |"
           } >> "${GITHUB_STEP_SUMMARY}"
 
           if [[ -n "${seed_pid}" && "${child_pid}" != "${seed_pid}" ]]; then

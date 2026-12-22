@@ -20,11 +20,11 @@ provider:
       - homelab-bazel-fork
 
 runners:
-  cpu: "2"
-  memory: 4Gi
+  cpu: "4"
+  memory: 8Gi
   max: 4
   min: 0
-  perWorker: 2
+  perWorker: 1
   warmWorkers: 1
   workDir: /tmp/runner-work
   spawnTimeout: 60s

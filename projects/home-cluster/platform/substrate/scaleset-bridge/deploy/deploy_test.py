@@ -60,10 +60,10 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     )
     assert values["provider"]["github"]["scaleSetName"] == "homelab-bazel-fork"
 
-    assert values["runners"]["cpu"] == "2"
-    assert values["runners"]["memory"] == "4Gi"
+    assert values["runners"]["cpu"] == "4"
+    assert values["runners"]["memory"] == "8Gi"
     assert values["runners"]["max"] == 4
-    assert values["runners"]["perWorker"] == 2
+    assert values["runners"]["perWorker"] == 1
 
     assert values["substrate"]["atespace"] == "bazel-rbe"
     assert values["substrate"]["dispatchMode"] == "run-jit"
