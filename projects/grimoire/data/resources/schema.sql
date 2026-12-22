@@ -52,6 +52,24 @@ BEGIN
 END
 $fact_queue$;
 --
+-- chunk_extraction_attempt: when a chunk that has no extraction marker may be
+-- tried again (HOME-2069). Matches ChunkExtractionAttempt in
+-- projects/grimoire/api/grimoire/models.py.
+DO $extraction_attempt$
+BEGIN
+  IF to_regclass('grimoire.knowledge_chunk') IS NOT NULL THEN
+    CREATE TABLE IF NOT EXISTS grimoire.chunk_extraction_attempt (
+      chunk_id uuid NOT NULL REFERENCES grimoire.knowledge_chunk (id) ON DELETE CASCADE,
+      model text NOT NULL,
+      prompt_version text NOT NULL,
+      attempts integer NOT NULL,
+      retry_at timestamptz NOT NULL,
+      PRIMARY KEY (chunk_id, model, prompt_version)
+    );
+  END IF;
+END
+$extraction_attempt$;
+--
 -- DM private notes (kind = 'dm', HOME-996): widen note_kind_chk and
 -- embedding_play_audience_chk from ('character', 'party') to include 'dm'.
 DO $dm_notes$

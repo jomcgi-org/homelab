@@ -34,13 +34,15 @@ VERSION LABEL (``v1``, ``v2``, ...) rather than a sha256 of the prompt text, so
 promoting a new prompt is an intentional act (bump ``PROMPT_VERSIONS`` and the
 ``GRIMOIRE_PROMPT_VERSION`` pointer) rather than an accidental byte-diff. A
 frozen-hash unit test pins each released version's text, so editing a shipped
-prompt fails CI and forces a new version label. Failure semantics: a chunk that
-fails extraction (HTTP error after retries, malformed JSON, or a shape that does
-not match the expected schema) gets no marker row, so it is naturally
-re-selected and retried on the next run under the same key. A chunk that
-genuinely contains no entities gets a marker with ``status="empty"`` so it is
-not re-run forever; changing the model or the prompt version makes every chunk
-pending again.
+prompt fails CI and forces a new version label. Failure semantics: a run counts
+its attempt at a chunk in ``grimoire.chunk_extraction_attempt`` before it calls
+the model. A chunk that then gets no marker row (HTTP error after retries,
+malformed JSON, a shape that does not match the expected schema, or a run that
+stops) waits before the next attempt under the same key, and chunks that were
+never tried go first. So a chunk that always fails cannot hold the queue. A
+chunk that genuinely contains no entities gets a marker with ``status="empty"``
+so it is not re-run forever; changing the model or the prompt version makes
+every chunk pending again.
 """
 
 from __future__ import annotations
@@ -52,18 +54,21 @@ import logging
 import os
 import re
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, Protocol
 
 import httpx
-from sqlalchemy import func
+from sqlalchemy import and_, delete, func, or_
 from sqlmodel import Session, select
 
+from grimoire.clock import utc_now
 from grimoire.ingest import upsert_embedding_batch
 from grimoire.models import (
     ENTITY_DETAIL_MODELS,
     Book,
     ChunkEntityMention,
     ChunkExtraction,
+    ChunkExtractionAttempt,
     Entity,
     EntityCreature,
     EntityLocation,
@@ -92,6 +97,12 @@ EXTRACT_RETRY_BASE_DELAY = 2.0  # seconds
 EXTRACT_RETRY_MAX_DELAY = 20.0  # cap per-retry wait
 EXTRACT_CONNECT_TIMEOUT = 5.0
 EXTRACT_READ_TIMEOUT = 120.0  # frontier-model completions are slower than embeds
+
+# The wait before a chunk's next attempt. It doubles with each attempt. The first
+# wait is longer than the job's 25-minute deadline (campaign/chart/values.yaml),
+# so no other run selects a chunk that is still in flight.
+CHUNK_RETRY_WAIT = timedelta(minutes=30)
+CHUNK_RETRY_MAX_WAIT = timedelta(days=1)
 
 DEFAULT_LIMIT = 25
 # Concurrent in-flight extract calls. The per-chunk work is GPU inference on
@@ -1237,10 +1248,13 @@ class OpenRouterClient:
             raise _ContentParseError(
                 f"unexpected OpenRouter response shape: {e}"
             ) from e
+        # Hosted models can return null content, for example for a refusal.
+        if not isinstance(content, str):
+            raise _ContentParseError("OpenRouter response has no text content")
         cleaned = _strip_fences(content)
         try:
             parsed = json.loads(cleaned)
-        except (json.JSONDecodeError, TypeError) as e:
+        except json.JSONDecodeError as e:
             raise _ContentParseError(
                 f"OpenRouter content is not valid JSON: {e}", raw_content=content
             ) from e
@@ -1777,14 +1791,16 @@ def current_extraction_key() -> tuple[str, str]:
 def _select_pending_chunks(
     session: Session, model: str, prompt_version: str, limit: int
 ) -> list[KnowledgeChunk]:
-    """Sync select of up to ``limit`` chunks with no marker yet, oldest first.
+    """Sync select of up to ``limit`` chunks with no marker yet.
 
     A chunk is pending if there is no ``chunk_extraction`` row for THIS
     exact ``(model, prompt_version)`` key; a different model or prompt version
-    makes every chunk pending again. Optional ``GRIMOIRE_EXTRACT_BOOK`` scopes
-    selection to one ``book_id`` for staged eval runs. Ordered by
-    created_at so ``limit`` is a deterministic FIFO cutoff, not whatever
-    order the DB happens to return unprocessed rows in.
+    makes every chunk pending again. A chunk with an earlier attempt under the
+    key is eligible only from its ``retry_at``. Optional
+    ``GRIMOIRE_EXTRACT_BOOK`` scopes selection to one ``book_id`` for staged
+    eval runs. Chunks that were never tried go first, so many retries that
+    fall due together cannot fill ``limit``. Within each part the oldest goes
+    first, so ``limit`` is a deterministic FIFO cutoff.
     """
     marker_exists = (
         select(ChunkExtraction.chunk_id)
@@ -1795,12 +1811,71 @@ def _select_pending_chunks(
         )
         .exists()
     )
-    query = select(KnowledgeChunk).where(~marker_exists)
+    retry_at = ChunkExtractionAttempt.retry_at
+    query = (
+        select(KnowledgeChunk)
+        .outerjoin(
+            ChunkExtractionAttempt,
+            and_(
+                ChunkExtractionAttempt.chunk_id == KnowledgeChunk.id,
+                ChunkExtractionAttempt.model == model,
+                ChunkExtractionAttempt.prompt_version == prompt_version,
+            ),
+        )
+        .where(~marker_exists, or_(retry_at.is_(None), retry_at <= utc_now()))
+    )
     book = os.environ.get("GRIMOIRE_EXTRACT_BOOK")
     if book:
         query = query.where(KnowledgeChunk.book_id == book)
-    query = query.order_by(KnowledgeChunk.created_at).limit(limit)
-    return list(session.execute(query).scalars().all())
+    query = query.order_by(retry_at.is_not(None), KnowledgeChunk.created_at)
+    return list(session.execute(query.limit(limit)).scalars().all())
+
+
+def _retry_wait(attempts: int) -> timedelta:
+    """The wait after ``attempts`` attempts. The exponent stops at the maximum
+    wait, so a high count cannot overflow the timedelta."""
+    return min(CHUNK_RETRY_WAIT * 2 ** min(attempts - 1, 10), CHUNK_RETRY_MAX_WAIT)
+
+
+def _count_attempts(
+    session: Session, chunks: list[KnowledgeChunk], model: str, prompt_version: str
+) -> None:
+    """Record an attempt at each chunk and the time of the next one.
+
+    ``extract_chunks`` commits this before it calls the model, and
+    ``_mark_extracted`` deletes the row. So whatever stops a chunk, a killed pod
+    included, the next run starts with other chunks.
+    """
+    found = session.execute(
+        select(ChunkExtractionAttempt).where(
+            ChunkExtractionAttempt.chunk_id.in_([chunk.id for chunk in chunks]),
+            ChunkExtractionAttempt.model == model,
+            ChunkExtractionAttempt.prompt_version == prompt_version,
+        )
+    ).scalars()
+    rows = {row.chunk_id: row for row in found}
+    for chunk in chunks:
+        new = ChunkExtractionAttempt(
+            chunk_id=chunk.id, model=model, prompt_version=prompt_version, attempts=0
+        )
+        row = rows.setdefault(chunk.id, new)
+        row.attempts += 1
+        row.retry_at = utc_now() + _retry_wait(row.attempts)
+    session.add_all(rows.values())
+
+
+def _mark_extracted(
+    session: Session,
+    chunk: KnowledgeChunk,
+    model: str,
+    prompt_version: str,
+    status: str,
+) -> None:
+    """Write the chunk's marker and delete its attempt row together."""
+    key = {"chunk_id": chunk.id, "model": model, "prompt_version": prompt_version}
+    with session.begin_nested():
+        session.add(ChunkExtraction(**key, status=status))
+        session.execute(delete(ChunkExtractionAttempt).filter_by(**key))
 
 
 def _apply_extraction(
@@ -2062,6 +2137,8 @@ async def extract_chunks(
 
     for group_start in range(0, len(chunks), group_size):
         group = chunks[group_start : group_start + group_size]
+        _count_attempts(session, group, model, prompt_version)
+        _commit(session)
         # Concurrent network fan-out: overlap the extract calls so vLLM
         # batches them. No Session is touched here. return_exceptions keeps
         # one chunk's failure from cancelling its siblings' in-flight calls.
@@ -2143,15 +2220,7 @@ async def extract_chunks(
                 or counts["mentions_created"]
                 else "empty"
             )
-            with session.begin_nested():
-                session.add(
-                    ChunkExtraction(
-                        chunk_id=chunk.id,
-                        model=model,
-                        prompt_version=prompt_version,
-                        status=status,
-                    )
-                )
+            _mark_extracted(session, chunk, model, prompt_version, status)
 
         # Embed this group's new entities (commits entities + vectors
         # together), then a final commit ensures the group's markers/mentions

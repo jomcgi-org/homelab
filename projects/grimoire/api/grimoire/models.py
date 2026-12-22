@@ -410,8 +410,8 @@ class ChunkExtraction(SQLModel, table=True):
     LABEL (``v1``, ``v2``, ...), not a sha256 of the prompt text, so promoting a
     prompt is a deliberate pointer move rather than an accidental byte-diff (see
     extract.PROMPT_VERSIONS). We record status='empty' for zero-yield chunks (so
-    they aren't re-run forever) but write NOTHING on HTTP/parse failure, so
-    genuine failures are naturally re-selected next run. The key deliberately
+    they aren't re-run forever) but write NOTHING here on failure:
+    ChunkExtractionAttempt says when the chunk may run again. The key deliberately
     excludes a chunk content hash (in-place content edits are out of scope;
     re-loading a changed chunk under a seen model+version will not re-extract
     until content hashing is added). Mirror of the column swap in
@@ -439,6 +439,33 @@ class ChunkExtraction(SQLModel, table=True):
     extracted_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),
         sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
+
+
+class ChunkExtractionAttempt(SQLModel, table=True):
+    """One row per (chunk, model, prompt_version) that was tried and has no
+    ChunkExtraction marker yet. The chunk is not selected again before
+    ``retry_at``. No hub migration made this table: data/resources/schema.sql
+    adds it to the restored schema (HOME-2069)."""
+
+    __tablename__ = "chunk_extraction_attempt"
+    __table_args__ = ({"schema": "grimoire", "extend_existing": True},)
+
+    chunk_id: str = Field(
+        sa_column=_uuid_column(
+            primary_key=True,
+            nullable=False,
+            fk="grimoire.knowledge_chunk.id",
+            ondelete="CASCADE",
+        )
+    )
+    model: str = Field(sa_column=Column(String, primary_key=True, nullable=False))
+    prompt_version: str = Field(
+        sa_column=Column(String, primary_key=True, nullable=False)
+    )
+    attempts: int = Field(sa_column=Column(Integer, nullable=False))
+    retry_at: datetime = Field(
+        sa_column=Column(DateTime(timezone=True), nullable=False)
     )
 
 

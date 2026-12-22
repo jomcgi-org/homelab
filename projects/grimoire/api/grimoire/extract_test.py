@@ -7,7 +7,9 @@ shared/embedding_test.py + shared/embedding_retry_test.py.
 """
 
 import asyncio
+import contextlib
 import json
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -31,6 +33,7 @@ from grimoire.models import (
     Book,
     ChunkEntityMention,
     ChunkExtraction,
+    ChunkExtractionAttempt,
     Embedding,
     Entity,
     EntityCreature,
@@ -424,6 +427,92 @@ def test_failed_extraction_leaves_no_marker(session: Session):
     assert session.execute(select(ChunkExtraction)).scalars().all() == []
 
 
+@pytest.mark.parametrize(
+    "failure",
+    [
+        ValueError("malformed JSON"),
+        OpenRouterError("HTTP 400"),
+        {"entities": "not a list", "mentions": [], "relationships": []},
+        RuntimeError("stops the run"),
+        # An unhashable type passes the shape check and fails on the write.
+        {"entities": [{"entity_type": []}], "mentions": [], "relationships": []},
+    ],
+    ids=["malformed", "http-error", "wrong-shape", "unexpected", "unwritable"],
+)
+def test_a_failing_chunk_does_not_hold_the_next_one(session: Session, failure):
+    """With a limit of one, a chunk that always failed was the whole batch of
+    every run, so no later chunk was read (HOME-2069)."""
+    first = _make_chunk(session, "mm", "mm-001", "Garbled text.")
+    second = _make_chunk(session, "mm", "mm-002", "Readable text.")
+    or_client = FakeOpenRouterClient({first.content: failure})
+
+    for _ in range(2):
+        with contextlib.suppress(RuntimeError, TypeError):
+            _run(extract_chunks(session, or_client, FakeEmbedClient(), limit=1))
+        session.rollback()
+
+    assert or_client.calls == [first.content, second.content]
+    marker = session.execute(select(ChunkExtraction)).scalars().one()
+    assert marker.chunk_id == second.id
+
+
+def test_a_failed_chunk_is_tried_again_when_its_wait_ends(
+    session: Session, monkeypatch
+):
+    chunk = _make_chunk(session, "mm", "mm-001", "Garbled text.")
+    or_client = FakeOpenRouterClient({chunk.content: ValueError("malformed JSON")})
+    start = datetime(2026, 12, 22, tzinfo=timezone.utc)
+
+    def calls_at(minute: int, client: FakeOpenRouterClient = or_client) -> int:
+        monkeypatch.setattr(
+            extract, "utc_now", lambda: start + timedelta(0, minute * 60)
+        )
+        before = len(client.calls)
+        _run(extract_chunks(session, client, FakeEmbedClient(), limit=1))
+        return len(client.calls) - before
+
+    # The first wait is 30 minutes and the second is an hour.
+    assert [calls_at(m) for m in (0, 29, 30, 89, 90)] == [1, 0, 1, 0, 1]
+    # The wait belongs to one model and one prompt version.
+    for key in ("model", "prompt_version"):
+        other = FakeOpenRouterClient({chunk.content: ValueError("malformed JSON")})
+        setattr(other, key, "other")
+        assert calls_at(90, other) == 1
+
+    or_client.responses = {}
+    assert calls_at(209) == 0
+    assert calls_at(210) == 1
+    marker = session.execute(select(ChunkExtraction)).scalars().one()
+    assert (marker.model, marker.prompt_version) == (
+        or_client.model,
+        or_client.prompt_version,
+    )
+    # The success removes its own attempt row and leaves the other keys alone.
+    left = session.execute(select(ChunkExtractionAttempt)).scalars().all()
+    assert {(row.model, row.prompt_version) for row in left} == {
+        ("other", or_client.prompt_version),
+        (or_client.model, "other"),
+    }
+
+
+def test_untried_chunks_go_before_retries_that_are_due(session: Session, monkeypatch):
+    first = _make_chunk(session, "mm", "mm-001", "Garbled text.")
+    or_client = FakeOpenRouterClient({first.content: ValueError("malformed JSON")})
+    _run(extract_chunks(session, or_client, FakeEmbedClient(), limit=1))
+    second = _make_chunk(session, "mm", "mm-002", "Readable text.")
+
+    later = datetime.now(timezone.utc) + timedelta(days=2)
+    monkeypatch.setattr(extract, "utc_now", lambda: later)
+    _run(extract_chunks(session, or_client, FakeEmbedClient(), limit=1))
+
+    assert or_client.calls == [first.content, second.content]
+
+
+def test_the_retry_wait_doubles_up_to_one_day():
+    hours = [extract._retry_wait(n) / timedelta(hours=1) for n in (1, 2, 6, 7, 5000)]
+    assert hours == [0.5, 1, 16, 24, 24]
+
+
 def test_extract_chunks_name_dedup_reuses_and_does_not_overwrite_detail(
     session: Session,
 ):
@@ -574,7 +663,7 @@ def test_extract_chunks_malformed_extraction_counted_failed_and_retryable(
     mentions = session.execute(select(ChunkEntityMention)).scalars().all()
     assert {m.chunk_id for m in mentions} == {good_chunk.id}
 
-    # bad_chunk got no marker (extraction raised), so it is selectable again.
+    # bad_chunk got no marker (extraction raised), so a later run retries it.
     markers = session.execute(select(ChunkExtraction)).scalars().all()
     assert [m.chunk_id for m in markers] == [good_chunk.id]
 
@@ -1668,12 +1757,15 @@ async def test_openrouter_client_extract_omits_auth_header_when_keyless():
 
 
 @pytest.mark.asyncio
-async def test_openrouter_client_extract_raises_after_failed_correction():
-    """Both the original and the correction response are unparseable -> raises."""
+@pytest.mark.parametrize("content", ["not json", None])
+async def test_openrouter_client_extract_raises_after_failed_correction(content):
+    """Both the original and the correction response are unparseable -> raises
+    the ValueError that extract_chunks counts as a failed chunk. Null content,
+    as in a refusal, used to raise an error that stopped the run."""
     client = OpenRouterClient(api_key="test-key", base_url="http://fake/chat")
     bad_response = MagicMock()
     bad_response.status_code = 200
-    bad_response.json.return_value = {"choices": [{"message": {"content": "not json"}}]}
+    bad_response.json.return_value = {"choices": [{"message": {"content": content}}]}
     still_bad_response = MagicMock()
     still_bad_response.status_code = 200
     still_bad_response.json.return_value = {

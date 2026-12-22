@@ -702,6 +702,7 @@ def test_schema_sql_creates_fact_extraction_job_idempotently(restored):
         "CREATE TABLE grimoire.adventure (id uuid PRIMARY KEY); "
         "CREATE TABLE grimoire.campaign (id uuid PRIMARY KEY); "
         "CREATE TABLE grimoire.game_session (id uuid PRIMARY KEY); "
+        "CREATE TABLE grimoire.knowledge_chunk (id uuid PRIMARY KEY); "
         "CREATE TABLE grimoire.note ("
         "  id uuid PRIMARY KEY, "
         "  kind text NOT NULL, "
@@ -809,6 +810,25 @@ def test_schema_sql_creates_fact_extraction_job_idempotently(restored):
         "AND indexname = 'fact_extraction_job_status_idx'",
     ).stdout.strip()
     assert idx == "fact_extraction_job_status_idx"
+    # The worker counts an attempt at a chunk. A deleted chunk takes it along.
+    counts = psql(
+        env,
+        "schema_check",
+        "-c",
+        f"INSERT INTO grimoire.knowledge_chunk (id) VALUES ('{eid}')",
+        "-c",
+        "INSERT INTO grimoire.chunk_extraction_attempt "
+        "(chunk_id, model, prompt_version, attempts, retry_at) "
+        f"VALUES ('{eid}', 'm', 'v6', 1, now())",
+        "-c",
+        "SELECT count(*) FROM grimoire.chunk_extraction_attempt",
+        "-c",
+        f"DELETE FROM grimoire.knowledge_chunk WHERE id = '{eid}'",
+        "-c",
+        "SELECT count(*) FROM grimoire.chunk_extraction_attempt",
+        user="grimoire_worker",
+    ).stdout.split()
+    assert counts == ["1", "0"]
 
 
 def test_restore_refuses_a_database_with_tables(restored):
