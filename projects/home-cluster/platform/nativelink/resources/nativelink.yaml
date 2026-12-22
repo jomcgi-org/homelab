@@ -9,7 +9,7 @@ metadata:
   namespace: nativelink
 automountServiceAccountToken: false
 ---
-# Client RBE gRPC endpoint (CAS, AC, ByteStream, Execution, Capabilities).
+# Client RBE gRPC endpoint (read-only AC for untrusted PR runners).
 apiVersion: v1
 kind: Service
 metadata:
@@ -24,6 +24,22 @@ spec:
     - name: grpc
       port: 50051
       targetPort: grpc
+---
+# Trusted RBE gRPC endpoint (writable AC for main tag-refresh actors and workers).
+apiVersion: v1
+kind: Service
+metadata:
+  name: nativelink-trusted
+  namespace: nativelink
+  labels:
+    app.kubernetes.io/name: nativelink
+spec:
+  selector:
+    app.kubernetes.io/name: nativelink
+  ports:
+    - name: grpc-trusted
+      port: 50052
+      targetPort: grpc-trusted
 ---
 # Internal WorkerApi endpoint, reachable only from nativelink-worker pods.
 apiVersion: v1
@@ -84,6 +100,8 @@ spec:
           ports:
             - name: grpc
               containerPort: 50051
+            - name: grpc-trusted
+              containerPort: 50052
             - name: worker-api
               containerPort: 50061
           readinessProbe:

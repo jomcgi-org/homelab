@@ -65,6 +65,9 @@
           {
             instance_name: "",
             ac_store: "AC_MAIN_STORE",
+            // Untrusted PR runners read from AC but cannot directly upload
+            // action results (trusted main updaters + workers use :50052).
+            read_only: true,
           },
         ],
         execution: [
@@ -87,6 +90,54 @@
             remote_execution: {
               scheduler: "MAIN_SCHEDULER",
             },
+            remote_cache_compression: true,
+          },
+        ],
+        health: {},
+      },
+    },
+    {
+      name: "trusted",
+      listener: {
+        http: {
+          socket_address: "0.0.0.0:50052",
+        },
+      },
+      services: {
+        cas: [
+          {
+            instance_name: "",
+            cas_store: "CAS_MAIN_STORE",
+          },
+        ],
+        ac: [
+          {
+            instance_name: "",
+            ac_store: "AC_MAIN_STORE",
+            read_only: false,
+          },
+        ],
+        execution: [
+          {
+            instance_name: "",
+            cas_store: "CAS_MAIN_STORE",
+            scheduler: "MAIN_SCHEDULER",
+          },
+        ],
+        bytestream: [
+          {
+            instance_name: "",
+            cas_store: "CAS_MAIN_STORE",
+            recover_unknown_uuid_resumes: true,
+          },
+        ],
+        capabilities: [
+          {
+            instance_name: "",
+            remote_execution: {
+              scheduler: "MAIN_SCHEDULER",
+            },
+            remote_cache_compression: true,
           },
         ],
         health: {},

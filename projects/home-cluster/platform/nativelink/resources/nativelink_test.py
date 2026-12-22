@@ -36,6 +36,7 @@ def test_kustomize_renders_expected_resources(rendered):
     assert ("StatefulSet", "nativelink") in objs
     assert ("Deployment", "nativelink-worker") in objs
     assert ("Service", "nativelink") in objs
+    assert ("Service", "nativelink-trusted") in objs
     assert ("Service", "nativelink-worker-api") in objs
     assert ("CiliumNetworkPolicy", "nativelink") in objs
     assert ("CiliumNetworkPolicy", "nativelink-worker") in objs
@@ -98,6 +99,9 @@ def test_server_and_worker_configs_enforce_disk_lru_caps(rendered):
     # a trailing empty string overrides the advertised value with empty.
     assert 'values: ["off"]' in worker_cfg
     assert 'values: ["off", ""]' not in worker_cfg
+    assert "read_only: true" in server_cfg
+    assert "0.0.0.0:50052" in server_cfg
+    assert "grpc://nativelink-trusted:50052" in worker_cfg
 
 
 def test_network_policies_keep_workers_hermetic_and_worker_api_private(rendered):
@@ -145,6 +149,7 @@ def test_network_policies_keep_workers_hermetic_and_worker_api_private(rendered)
                 {
                     "ports": [
                         {"port": "50051", "protocol": "TCP"},
+                        {"port": "50052", "protocol": "TCP"},
                         {"port": "50061", "protocol": "TCP"},
                     ]
                 }
