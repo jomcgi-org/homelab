@@ -31,6 +31,8 @@ spec:
         - ports:
             - port: "50051"
               protocol: TCP
+            - port: "50052"
+              protocol: TCP
     # Internal WorkerApi: nativelink-worker pods only.
     - fromEndpoints:
         - matchLabels:
@@ -58,6 +60,8 @@ spec:
       toPorts:
         - ports:
             - port: "50051"
+              protocol: TCP
+            - port: "50052"
               protocol: TCP
             - port: "50061"
               protocol: TCP

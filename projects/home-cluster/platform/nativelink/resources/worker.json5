@@ -20,7 +20,7 @@
         instance_name: "",
         endpoints: [
           {
-            address: "grpc://nativelink:50051",
+            address: "grpc://nativelink-trusted:50052",
           },
         ],
         store_type: "ac",
