@@ -1,7 +1,7 @@
 """Knowledge retrieval blocks leaks even when kNN ignores every SQL filter."""
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -523,6 +523,44 @@ def test_lexical_search_leads_with_the_exact_name(harness, viewer):
 
     assert len(hits) == 10
     assert (hits[0]["name"], hits[0]["score"]) == ("Wolf", 1.0)
+
+
+def test_lexical_search_reads_past_the_newest_events(harness):
+    """A match older than the newest 500 events used to return nothing."""
+    h = harness
+    session_id = h.rows["campaign_session"].id
+    now = datetime.now(UTC)
+
+    def event(age_days, seq, text, **audience):
+        return SessionEvent(
+            campaign_id=h.rows["campaign"].id,
+            session_id=session_id,
+            seq=seq,
+            kind="utterance",
+            author_member_id=h.rows["member_dm"].id,
+            created_at=now - timedelta(days=age_days),
+            body={"text": text},
+            **audience,
+        )
+
+    old = event(
+        9,
+        10_000,
+        "The clockwork vault opens",
+        audience="pcs",
+        audience_pc_ids=[h.rows["character_a"].id],
+    )
+    h.session.add(old)
+    h.session.add_all(
+        event(1, 1_000 + i, "Rain falls", audience="table") for i in range(500)
+    )
+    h.session.commit()
+
+    found = {
+        viewer: [hit["id"] for hit in lexical_search(h, viewer, "clockwork")]
+        for viewer in ("dm", "player_a", "player_b")
+    }
+    assert found == {"dm": [old.id], "player_a": [old.id], "player_b": []}
 
 
 def test_vector_search_passes_client_model_to_knn(harness, monkeypatch):
