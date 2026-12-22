@@ -49,7 +49,13 @@ const deferredFiles = readdirSync(join(dist, "assets")).filter((file) =>
   /^leaderboard-interactive-.*\.js$/.test(file),
 );
 assert.equal(deferredFiles.length, 1, "missing deferred report chunk");
-contains(initial, 'import("./' + deferredFiles[0] + '")');
+// The minifier chooses the quotes. Oxc writes the specifier as a template.
+assert(
+  ['"', "'", "`"].some((quote) =>
+    initial.includes(`import(${quote}./${deferredFiles[0]}${quote})`),
+  ),
+  `initial JS does not import ${deferredFiles[0]} on demand`,
+);
 const deferred = asset(join("assets", deferredFiles[0]));
 for (const model of snapshot.models) {
   assert(
