@@ -340,8 +340,10 @@ spec:
   endpointSelector:
     matchLabels:
       app.kubernetes.io/name: factory-discord-bridge
-  {{- if and $b.notify.enabled $b.notify.allowedCallers }}
+  {{- $hindsightViewEnabled := and (.Values.hindsightView | default dict).enabled (gt (len ($b.policy.guilds | default dict)) 0) }}
+  {{- if or (and $b.notify.enabled $b.notify.allowedCallers) $hindsightViewEnabled }}
   ingress:
+    {{- if and $b.notify.enabled $b.notify.allowedCallers }}
     - fromEndpoints:
         {{- range $caller := $b.notify.allowedCallers }}
         - matchLabels:
@@ -356,6 +358,21 @@ spec:
             http:
               - method: POST
                 path: "^/notify$"
+    {{- end }}
+    {{- if $hindsightViewEnabled }}
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $ns }}
+            app.kubernetes.io/name: bosun-hindsight-view
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+          rules:
+            http:
+              - method: GET
+                path: "^/places$"
+    {{- end }}
   {{- end }}
   egress:
     - toEndpoints:

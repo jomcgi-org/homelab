@@ -436,3 +436,78 @@ func TestRootServerIndexRespectsGroupsHeader(t *testing.T) {
 	}
 	assertSecurityHeaders(t, cw)
 }
+
+func TestLivePlacesResolveServerAndChannelNames(t *testing.T) {
+	hindsightSrv, _ := newFakeServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"total_nodes":5,"total_documents":2,"nodes_by_fact_type":{"world":5}}`))
+	})
+	var placesCalls int
+	placesSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		placesCalls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"guilds": {
+				"` + homelab + `": {
+					"name": "Live Homelab",
+					"channels": {"1001": "general", "1002": "ops / alerts"}
+				},
+				"` + other + `": {
+					"name": "Other Server",
+					"channels": {"2001": "secret-channel"}
+				}
+			}
+		}`))
+	}))
+	t.Cleanup(placesSrv.Close)
+
+	now := time.Date(2026, 12, 22, 19, 0, 0, 0, time.UTC)
+	cache := &PlacesCache{
+		URL: placesSrv.URL,
+		TTL: time.Minute,
+		Now: func() time.Time { return now },
+		Log: quiet(),
+	}
+	h := NewHandler(newTestClient(hindsightSrv.URL), quiet(), Options{Places: cache})
+
+	// Root index shows live Discord server name.
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(GroupsHeader, "discord-"+homelab)
+	rw := httptest.NewRecorder()
+	h.ServeHTTP(rw, req)
+	if !strings.Contains(rw.Body.String(), "Live Homelab") {
+		t.Fatalf("root index missing live server name: %s", rw.Body.String())
+	}
+	if strings.Contains(rw.Body.String(), "Other Server") {
+		t.Fatalf("root index leaked unauthorized server name")
+	}
+
+	// Server page header shows live Discord server name.
+	iw := doReq(t, h, http.MethodGet, "/"+homelab+"/")
+	if !strings.Contains(iw.Body.String(), "Live Homelab") {
+		t.Fatalf("server page missing live server name")
+	}
+
+	// /api/stats returns live server_name and ONLY that server's channels.
+	sw := doReq(t, h, http.MethodGet, "/"+homelab+"/api/stats")
+	if sw.Code != http.StatusOK {
+		t.Fatalf("stats status = %d", sw.Code)
+	}
+	var stats BankStats
+	if err := json.Unmarshal(sw.Body.Bytes(), &stats); err != nil {
+		t.Fatal(err)
+	}
+	if stats.ServerName != "Live Homelab" {
+		t.Errorf("server_name = %q, want Live Homelab", stats.ServerName)
+	}
+	if stats.Channels["1001"] != "general" || stats.Channels["1002"] != "ops / alerts" {
+		t.Errorf("channels = %#v", stats.Channels)
+	}
+	if _, leaked := stats.Channels["2001"]; leaked {
+		t.Errorf("stats leaked another server's channel")
+	}
+	// Cache prevented repeated fetches within TTL.
+	if placesCalls != 1 {
+		t.Errorf("placesCalls = %d, want 1 (cached)", placesCalls)
+	}
+}

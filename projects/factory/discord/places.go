@@ -2,6 +2,7 @@ package discord
 
 import (
 	"encoding/json"
+	"net/http"
 	"sync"
 )
 
@@ -188,4 +189,55 @@ func (pg *placeGuild) put(c Channel) {
 		return
 	}
 	pg.channels[c.ID] = Channel{ID: c.ID, Name: c.Name, Type: c.Type, ParentID: c.ParentID}
+}
+
+// GuildNames is the public display name of one Discord server and its current
+// channels (threads include their parent channel name as "parent / thread").
+type GuildNames struct {
+	Name     string            `json:"name,omitempty"`
+	Channels map[string]string `json:"channels,omitempty"`
+}
+
+// PlacesSnapshot is the read-only payload served by GET /places.
+type PlacesSnapshot struct {
+	Guilds map[string]GuildNames `json:"guilds"`
+}
+
+// Snapshot returns a copy of current guild and channel display names only
+// (no users, roles, or messages).
+func (p *Places) Snapshot() PlacesSnapshot {
+	out := PlacesSnapshot{Guilds: map[string]GuildNames{}}
+	if p == nil {
+		return out
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	for gid, pg := range p.guilds {
+		chans := make(map[string]string, len(pg.channels))
+		for cid, c := range pg.channels {
+			if c.Name == "" {
+				continue
+			}
+			label := c.Name
+			if c.ParentID != "" && threadTypes[c.Type] {
+				if parent := pg.channels[c.ParentID].Name; parent != "" {
+					label = parent + " / " + c.Name
+				}
+			}
+			chans[cid] = label
+		}
+		out.Guilds[gid] = GuildNames{
+			Name:     pg.server.Name,
+			Channels: chans,
+		}
+	}
+	return out
+}
+
+// ServeNames serves GET /places with the current guild and channel display
+// names for in-cluster read-only viewers.
+func (p *Places) ServeNames(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(p.Snapshot())
 }

@@ -404,6 +404,7 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	mux.Handle("POST /notify", discord.NotificationHandler(policy.NotificationChannels, notifyAuth, notifySubjects, rest))
 	mux.Handle("GET /sessions/{id}", bridge.SessionPlaces)
+	mux.HandleFunc("GET /places", bridge.Places.ServeNames)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok\n"))

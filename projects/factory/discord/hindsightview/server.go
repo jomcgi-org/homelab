@@ -48,6 +48,8 @@ type Options struct {
 	RecallBurst int
 	// RecallMaxTokens bounds the token budget passed to Hindsight recall. Zero uses 4096.
 	RecallMaxTokens int
+	// Places resolves live Discord server and channel display names. Optional.
+	Places PlacesProvider
 	// Now overrides the clock for rate limiting in tests.
 	Now func() time.Time
 }
@@ -56,6 +58,7 @@ type Options struct {
 // comes only from the first path segment and must be allowlisted.
 type Handler struct {
 	Store           Store
+	Places          PlacesProvider
 	Log             *slog.Logger
 	recallMaxTokens int
 	limiter         *rateLimiter
@@ -73,6 +76,7 @@ func NewHandler(store Store, log *slog.Logger, opts Options) *Handler {
 	}
 	h := &Handler{
 		Store:           store,
+		Places:          opts.Places,
 		Log:             log,
 		recallMaxTokens: maxTokens,
 		limiter:         newRateLimiter(opts.RecallRPM, opts.RecallBurst, opts.Now),
@@ -257,6 +261,15 @@ func buildBarSegments(world, exp, obs int) []barSegment {
 	return out
 }
 
+func (h *Handler) resolveServerName(ctx context.Context, server string) (string, map[string]string) {
+	var live GuildNames
+	if h.Places != nil {
+		live = h.Places.Guild(ctx, server)
+	}
+	name := firstNonEmpty(live.Name, h.Store.ServerName(server), "Server "+server)
+	return name, live.Channels
+}
+
 func (h *Handler) serveRoot(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Vary", GroupsHeader)
@@ -268,10 +281,7 @@ func (h *Handler) serveRoot(w http.ResponseWriter, r *http.Request) {
 
 	var wg sync.WaitGroup
 	for i, id := range servers {
-		name := h.Store.ServerName(id)
-		if name == "" {
-			name = "Server " + id
-		}
+		name, _ := h.resolveServerName(ctx, id)
 		cards[i] = rootServerCard{
 			Server:     id,
 			ServerName: name,
@@ -313,12 +323,9 @@ type indexData struct {
 	BankID     string
 }
 
-func (h *Handler) serveIndex(w http.ResponseWriter, _ *http.Request, server string) {
+func (h *Handler) serveIndex(w http.ResponseWriter, r *http.Request, server string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	name := h.Store.ServerName(server)
-	if name == "" {
-		name = "Server " + server
-	}
+	name, _ := h.resolveServerName(r.Context(), server)
 	data := indexData{
 		Server:     server,
 		ServerName: name,
@@ -334,6 +341,11 @@ func (h *Handler) apiStats(w http.ResponseWriter, r *http.Request, server string
 	if err != nil {
 		h.handleStoreError(w, "stats", server, err)
 		return
+	}
+	name, channels := h.resolveServerName(r.Context(), server)
+	stats.ServerName = name
+	if len(channels) > 0 {
+		stats.Channels = channels
 	}
 	writeJSON(w, http.StatusOK, stats)
 }
