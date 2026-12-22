@@ -54,6 +54,8 @@ py_test(
         "heating-dashboard.yaml",
         "home-assistant.yaml",
         "kustomization.yaml",
+        "mosquitto.conf",
+        "mosquitto.yaml",
     ],
     deps = [
         "@pip//pytest",
