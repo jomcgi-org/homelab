@@ -223,11 +223,11 @@ func TestMemoriesEntitiesDocumentsNormalization(t *testing.T) {
 				"items": [
 					{
 						"id": "m1",
-						"content": "<script>alert(1)</script> Node-2 runs Ubuntu 24.04",
+						"content": "<script>alert(1)</script> Service alpha runs Ubuntu 24.04",
 						"fact_type": "observation",
 						"document_id": "discord:1501965852042330305:remembered:999",
 						"tags": ["channel:1501965852042330305", "kind:remembered"],
-						"entities": [{"canonical_name": "node-2"}],
+						"entities": [{"canonical_name": "service-alpha"}],
 						"created_at": "2026-12-22T10:00:00Z"
 					}
 				],
@@ -272,7 +272,7 @@ func TestMemoriesEntitiesDocumentsNormalization(t *testing.T) {
 		t.Fatalf("items len = %d, want 1", len(mp.Items))
 	}
 	m := mp.Items[0]
-	if !m.Remembered || m.ChannelID != "1501965852042330305" || len(m.Entities) != 1 || m.Entities[0] != "node-2" {
+	if !m.Remembered || m.ChannelID != "1501965852042330305" || len(m.Entities) != 1 || m.Entities[0] != "service-alpha" {
 		t.Fatalf("unexpected normalized memory: %+v", m)
 	}
 	if !strings.Contains(fake.requests[0], "limit=200") {
