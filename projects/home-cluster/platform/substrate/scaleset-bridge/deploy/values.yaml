@@ -1,6 +1,6 @@
 # invariant: PLAT-1
 # invariant: PLAT-11
-# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.3.0.
+# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.4.1.
 # The published chart pins the signed multi-arch image by digest.
 
 serviceAccount:
@@ -43,6 +43,8 @@ substrate:
   # Compatibility with homelab's seed_entrypoint.py (/run-jit) baked by
   # .github/workflows/bazel-warm-seed.yml.
   dispatchMode: run-jit
+  # Qualify short .svc hostnames for gVisor sandboxes that lack K8s DNS search domains.
+  clusterDomain: cluster.local
 
 egress:
   presets:
