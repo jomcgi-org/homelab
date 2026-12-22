@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{{.ServerName}} — Hindsight memory viewer</title>
+    <link rel="stylesheet" href="/{{.Server}}/_static/app.css" />
+  </head>
+  <body data-server="{{.Server}}" data-bank="{{.BankID}}">
+    <div class="app">
+      <header class="topbar">
+        <div class="brand-row">
+          <h1 class="server-name">{{.ServerName}}</h1>
+          <span class="host">hindsight.jomcgi.dev/{{.Server}}/</span>
+        </div>
+        <div class="scope-note">
+          <span>Read-only</span>
+          <span aria-hidden="true">·</span>
+          <span class="mono">bank: {{.BankID}}</span>
+        </div>
+      </header>
+
+      <section class="summary" aria-label="Bank summary">
+        <div class="summary-head">
+          <span id="summary-claim" class="summary-claim">Loading memory bank…</span>
+          <span id="summary-meta" class="summary-meta">All server channels</span>
+        </div>
+        <div id="summary-bar-wrap" class="bar-track" role="img" aria-label="Memory type breakdown">
+          <svg id="summary-bar" class="bar-svg" viewBox="0 0 1000 8" preserveAspectRatio="none" aria-hidden="true"></svg>
+        </div>
+        <div id="series-labels" class="series-labels">
+          <span class="series-item">
+            <span class="swatch swatch-world"></span>World facts
+            <span id="stat-world" class="n">—</span>
+          </span>
+          <span class="series-item">
+            <span class="swatch swatch-exp"></span>Experiences
+            <span id="stat-exp" class="n">—</span>
+          </span>
+          <span class="series-item">
+            <span class="swatch swatch-obs"></span>Observations
+            <span id="stat-obs" class="n">—</span>
+          </span>
+        </div>
+      </section>
+
+      <section class="controls" aria-label="Search and recall">
+        <form id="search-form" class="search-row">
+          <input
+            id="q"
+            class="search-input"
+            type="search"
+            maxlength="200"
+            placeholder="Filter stored memories, or switch to Test recall to see what Bosun retrieves…"
+            aria-label="Search memories"
+          />
+          <button id="recall-submit" class="action-btn" type="submit" hidden>Run recall</button>
+          <div class="mode-group" role="group" aria-label="Search mode">
+            <button id="mode-filter" class="mode-btn" type="button" aria-pressed="true">Filter</button>
+            <button id="mode-recall" class="mode-btn" type="button" aria-pressed="false">Test recall</button>
+          </div>
+        </form>
+        <div id="mode-hint" class="mode-hint">
+          Filter reads <span class="mono">GET /memories/list</span> directly (substring match, no model call).
+        </div>
+      </section>
+
+      <div class="tabs-row">
+        <div class="tabs" role="tablist">
+          <button class="tab" role="tab" type="button" data-tab="memories" aria-selected="true">
+            Memories<span class="count" id="cnt-memories">—</span>
+          </button>
+          <button class="tab" role="tab" type="button" data-tab="entities" aria-selected="false">
+            Entities<span class="count" id="cnt-entities">—</span>
+          </button>
+          <button class="tab" role="tab" type="button" data-tab="documents" aria-selected="false">
+            Documents<span class="count" id="cnt-docs">—</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="memory-filters" class="filters">
+        <div class="filter-group" role="group" aria-label="Memory type">
+          <button class="filter-btn" type="button" data-type="all" aria-pressed="true">All</button>
+          <button class="filter-btn" type="button" data-type="world" aria-pressed="false">
+            <span class="swatch swatch-world"></span>World
+          </button>
+          <button class="filter-btn" type="button" data-type="experience" aria-pressed="false">
+            <span class="swatch swatch-exp"></span>Experience
+          </button>
+          <button class="filter-btn" type="button" data-type="observation" aria-pressed="false">
+            <span class="swatch swatch-obs"></span>Observation
+          </button>
+          <button class="filter-btn" type="button" data-type="remembered" aria-pressed="false">
+            Remembered
+          </button>
+        </div>
+        <select id="channel-select" class="select-ctrl" aria-label="Channel">
+          <option value="all">All channels</option>
+        </select>
+        <span id="entity-chip" class="active-chip" hidden>
+          <span id="entity-chip-text"></span>
+          <button id="clear-entity" type="button" aria-label="Clear entity filter">×</button>
+        </span>
+        <span id="doc-chip" class="active-chip" hidden>
+          <span id="doc-chip-text"></span>
+          <button id="clear-doc" type="button" aria-label="Clear document filter">×</button>
+        </span>
+      </div>
+
+      <main id="content" class="list" aria-live="polite">
+        <div class="status-msg">Loading memories…</div>
+      </main>
+
+      <div id="pager" class="pager" hidden>
+        <button id="load-more" class="secondary-btn" type="button">Load more</button>
+        <span id="pager-meta" class="pager-meta"></span>
+      </div>
+
+      <footer class="footer">
+        <span>Source: hindsight-discord (bank {{.BankID}}) · Read-only</span>
+        <span>Access: Authentik group discord-{{.Server}}</span>
+      </footer>
+    </div>
+    <script src="/{{.Server}}/_static/app.js" defer></script>
+  </body>
+</html>

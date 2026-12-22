@@ -1,0 +1,317 @@
+package hindsightview
+
+import (
+	"embed"
+	"encoding/json"
+	"errors"
+	"html/template"
+	"io/fs"
+	"log/slog"
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// CSP is the viewer's Content-Security-Policy. Scripts, styles and fetch calls
+// stay on this host; no inline scripts or inline styles run. The edge sets the
+// same header (hindsight-route.yaml).
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+
+const (
+	maxQueryBytes = 200
+	maxParamBytes = 200
+	defaultTokens = 4096
+)
+
+//go:embed templates/*.html
+var templateFS embed.FS
+
+//go:embed static
+var staticFS embed.FS
+
+var indexPage = template.Must(template.ParseFS(templateFS, "templates/index.html"))
+
+// Options configures a Handler.
+type Options struct {
+	// RecallRPM limits /api/recall per server (requests per minute). Zero uses 10.
+	RecallRPM int
+	// RecallBurst sets the token bucket burst for /api/recall. Zero uses 5.
+	RecallBurst int
+	// RecallMaxTokens bounds the token budget passed to Hindsight recall. Zero uses 4096.
+	RecallMaxTokens int
+	// Now overrides the clock for rate limiting in tests.
+	Now func() time.Time
+}
+
+// Handler serves the read-only Hindsight memory viewer. The Discord server ID
+// comes only from the first path segment and must be allowlisted.
+type Handler struct {
+	Store           Store
+	Log             *slog.Logger
+	recallMaxTokens int
+	limiter         *rateLimiter
+	mux             *http.ServeMux
+}
+
+// NewHandler wires the viewer routes.
+func NewHandler(store Store, log *slog.Logger, opts Options) *Handler {
+	if log == nil {
+		log = slog.Default()
+	}
+	maxTokens := opts.RecallMaxTokens
+	if maxTokens <= 0 {
+		maxTokens = defaultTokens
+	}
+	h := &Handler{
+		Store:           store,
+		Log:             log,
+		recallMaxTokens: maxTokens,
+		limiter:         newRateLimiter(opts.RecallRPM, opts.RecallBurst, opts.Now),
+		mux:             http.NewServeMux(),
+	}
+	static, _ := fs.Sub(staticFS, "static")
+	files := http.FileServerFS(static)
+
+	h.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	h.mux.HandleFunc("GET /{server}", func(w http.ResponseWriter, r *http.Request) {
+		server := r.PathValue("server")
+		if !h.Store.Allowed(server) {
+			notFound(w)
+			return
+		}
+		http.Redirect(w, r, "/"+server+"/", http.StatusFound)
+	})
+	h.mux.HandleFunc("GET /{server}/{$}", h.withServer(h.serveIndex))
+	h.mux.HandleFunc("GET /{server}/_static/{file}", h.withServer(func(w http.ResponseWriter, r *http.Request, _ string) {
+		file := r.PathValue("file")
+		if file == "" || strings.Contains(file, "/") || strings.Contains(file, "..") {
+			notFound(w)
+			return
+		}
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = "/" + file
+		w.Header().Set("Cache-Control", "public, max-age=300")
+		files.ServeHTTP(w, r2)
+	}))
+	h.mux.HandleFunc("GET /{server}/api/stats", h.withServer(h.apiStats))
+	h.mux.HandleFunc("GET /{server}/api/memories", h.withServer(h.apiMemories))
+	h.mux.HandleFunc("GET /{server}/api/entities", h.withServer(h.apiEntities))
+	h.mux.HandleFunc("GET /{server}/api/documents", h.withServer(h.apiDocuments))
+	h.mux.HandleFunc("GET /{server}/api/recall", h.withServer(h.apiRecall))
+	h.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { notFound(w) })
+	return h
+}
+
+// ServeHTTP sets security headers on every response and rejects non-read
+// HTTP methods before routing.
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	hd := w.Header()
+	hd.Set("Content-Security-Policy", CSP)
+	hd.Set("X-Content-Type-Options", "nosniff")
+	hd.Set("Referrer-Policy", "no-referrer")
+	hd.Set("Cross-Origin-Resource-Policy", "same-origin")
+	hd.Set("X-Frame-Options", "DENY")
+	hd.Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		hd.Set("Allow", "GET, HEAD")
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if strings.Contains(r.URL.Path, "..") {
+		notFound(w)
+		return
+	}
+	h.mux.ServeHTTP(w, r)
+}
+
+func (h *Handler) withServer(next func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		server := r.PathValue("server")
+		if !h.Store.Allowed(server) {
+			notFound(w)
+			return
+		}
+		next(w, r, server)
+	}
+}
+
+type indexData struct {
+	Server     string
+	ServerName string
+	BankID     string
+}
+
+func (h *Handler) serveIndex(w http.ResponseWriter, _ *http.Request, server string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	name := h.Store.ServerName(server)
+	if name == "" {
+		name = "Server " + server
+	}
+	data := indexData{
+		Server:     server,
+		ServerName: name,
+		BankID:     BankID(server),
+	}
+	if err := indexPage.ExecuteTemplate(w, "index.html", data); err != nil {
+		h.Log.Error("render index", "server", server, "err", err)
+	}
+}
+
+func (h *Handler) apiStats(w http.ResponseWriter, r *http.Request, server string) {
+	stats, err := h.Store.Stats(r.Context(), server)
+	if err != nil {
+		h.handleStoreError(w, "stats", server, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
+}
+
+func (h *Handler) apiMemories(w http.ResponseWriter, r *http.Request, server string) {
+	qv := r.URL.Query()
+	typ := strings.TrimSpace(qv.Get("type"))
+	switch typ {
+	case "", "world", "experience", "observation":
+	default:
+		writeJSONError(w, http.StatusBadRequest, "invalid type filter")
+		return
+	}
+	limit, ok := parseBoundedInt(qv.Get("limit"), 1, 200, 50)
+	if !ok {
+		writeJSONError(w, http.StatusBadRequest, "invalid limit")
+		return
+	}
+	offset, ok := parseBoundedInt(qv.Get("offset"), 0, 10000, 0)
+	if !ok {
+		writeJSONError(w, http.StatusBadRequest, "invalid offset")
+		return
+	}
+	mq := MemoryQuery{
+		Type:       typ,
+		Query:      trimUTF8(qv.Get("q"), maxQueryBytes),
+		DocumentID: trimUTF8(qv.Get("document_id"), maxParamBytes),
+		EntityID:   trimUTF8(qv.Get("entity_id"), maxParamBytes),
+		Limit:      limit,
+		Offset:     offset,
+	}
+	page, err := h.Store.ListMemories(r.Context(), server, mq)
+	if err != nil {
+		h.handleStoreError(w, "memories", server, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+func (h *Handler) apiEntities(w http.ResponseWriter, r *http.Request, server string) {
+	qv := r.URL.Query()
+	limit, ok := parseBoundedInt(qv.Get("limit"), 1, 200, 100)
+	if !ok {
+		writeJSONError(w, http.StatusBadRequest, "invalid limit")
+		return
+	}
+	offset, ok := parseBoundedInt(qv.Get("offset"), 0, 10000, 0)
+	if !ok {
+		writeJSONError(w, http.StatusBadRequest, "invalid offset")
+		return
+	}
+	page, err := h.Store.ListEntities(r.Context(), server, limit, offset)
+	if err != nil {
+		h.handleStoreError(w, "entities", server, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+func (h *Handler) apiDocuments(w http.ResponseWriter, r *http.Request, server string) {
+	qv := r.URL.Query()
+	limit, ok := parseBoundedInt(qv.Get("limit"), 1, 200, 50)
+	if !ok {
+		writeJSONError(w, http.StatusBadRequest, "invalid limit")
+		return
+	}
+	offset, ok := parseBoundedInt(qv.Get("offset"), 0, 10000, 0)
+	if !ok {
+		writeJSONError(w, http.StatusBadRequest, "invalid offset")
+		return
+	}
+	page, err := h.Store.ListDocuments(r.Context(), server, limit, offset)
+	if err != nil {
+		h.handleStoreError(w, "documents", server, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+func (h *Handler) apiRecall(w http.ResponseWriter, r *http.Request, server string) {
+	q := trimUTF8(r.URL.Query().Get("q"), maxQueryBytes)
+	if q == "" {
+		writeJSONError(w, http.StatusBadRequest, "q is required")
+		return
+	}
+	if ok, retryAfter := h.limiter.Allow(server); !ok {
+		secs := max(1, int(math.Ceil(retryAfter.Seconds())))
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		writeJSONError(w, http.StatusTooManyRequests, "recall rate limit reached; try again shortly")
+		return
+	}
+	res, err := h.Store.Recall(r.Context(), server, q, h.recallMaxTokens)
+	if err != nil {
+		h.handleStoreError(w, "recall", server, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *Handler) handleStoreError(w http.ResponseWriter, op, server string, err error) {
+	if errors.Is(err, ErrUnknownServer) {
+		notFound(w)
+		return
+	}
+	h.Log.Error("hindsight request failed", "op", op, "server", server, "err", err)
+	writeJSONError(w, http.StatusBadGateway, "memory service is unavailable")
+}
+
+func notFound(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = w.Write([]byte("not found\n"))
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeJSONError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func parseBoundedInt(raw string, lo, hi, def int) (int, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return def, true
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 0, false
+	}
+	if n < lo {
+		n = lo
+	}
+	if n > hi {
+		n = hi
+	}
+	return n, true
+}
+
+func trimUTF8(s string, maxBytes int) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= maxBytes {
+		return s
+	}
+	return strings.ToValidUTF8(s[:maxBytes], "")
+}
