@@ -83,10 +83,10 @@ spec:
             - name: config
               configMap:
                 name: bazel-seed-refresh
-            # Fork kubectl-ate at commit 3be0beb25e0e (HOME-2496).
+            # Fork kubectl-ate at commit 78f4530f5f4b (HOME-2496).
             - name: cli
               image:
-                reference: ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-3be0beb25e0e@sha256:91fc0bf91f3d9f4d4090684d57f15023f556becf502dac4ea79068ae8b3b60f1
+                reference: ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-78f4530f5f4b@sha256:ab63a487d8102811f3d77541fb102bd4e993830802db0ae6ac242780509c20bc
                 pullPolicy: IfNotPresent
             - name: ate-token
               projected:

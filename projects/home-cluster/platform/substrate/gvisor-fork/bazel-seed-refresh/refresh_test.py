@@ -72,7 +72,7 @@ def test_cronjob_is_digest_pinned_restricted_and_uses_ate_client() -> None:
 
     volumes = {v["name"]: v for v in pod["volumes"]}
     assert _DIGEST_RE.search(volumes["cli"]["image"]["reference"])
-    assert "fork-3be0beb25e0e" in volumes["cli"]["image"]["reference"]
+    assert "fork-78f4530f5f4b" in volumes["cli"]["image"]["reference"]
     assert volumes["ghcr-pull"]["secret"]["secretName"] == "ghcr-imagepull-secret"
     (token_src,) = volumes["ate-token"]["projected"]["sources"]
     assert token_src["serviceAccountToken"]["audience"] == "api.ate-system.svc"

@@ -1,7 +1,7 @@
 """Refresh the warm Bazel RBE ActorTemplate when main's seed digest changes.
 
 Runs every 15 minutes in CronJob/bazel-seed-refresh as ate-system/ate-client
-with the fork kubectl-ate CLI (fork-3be0beb25e0e, ATE_FORK_ALLOW_LOOPBACK=1).
+with the fork kubectl-ate CLI (fork-78f4530f5f4b, ATE_FORK_ALLOW_LOOPBACK=1).
 
 Flow:
   1. Resolve ghcr.io/jomcgi-org/homelab/bazel-seed:main to its sha256 digest
