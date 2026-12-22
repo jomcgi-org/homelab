@@ -1,27 +1,26 @@
-# Builds and publishes the warm Bazel Skyframe JVM seed OCI image for
-# Substrate's substrate-bazel-rbe KVM fork pool (HOME-2496).
+# Builds and publishes the immutable Bazel runtime base OCI image for
+# Agent Substrate's `bazel-rbe` Systrap gVisor pool (HOME-2496).
 #
-# Runs every 15 minutes on main and exits in ~5s when main's HEAD commit and
-# seed_entrypoint.py already match the published ghcr.io/jomcgi-org/homelab/bazel-seed:main
-# labels. When main advances, uses a 3-layer crane append pipeline so base
-# tools/install_base (Layer 1) and the Bzlmod repository cache (Layer 2) are
-# reused directly from GHCR and only the workspace + entrypoint layer (Layer 3)
-# is rebuilt and pushed.
+# Only runs when the Bazel version, runner binary, ate-ci-runner agent, or
+# bazel-warm.sh changes (no per-commit rebuilds and no 15-minute cron).
+# Per-commit warm Bazel Skyframe snapshots are maintained incrementally
+# in-cluster via Substrate Tags by `ate-ci-runner refresh-tag`.
 name: Bazel warm seed
 
 on:
-  schedule:
-    - cron: "*/15 * * * *"
+  push:
+    branches:
+      - main
+    paths:
+      - .bazelversion
+      - .github/workflows/bazel-warm-seed.yml
+      - projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh/bazel-warm.sh
   workflow_dispatch:
     inputs:
       force_rebuild:
-        description: Rebuild and push even if main SHA matches the published image
+        description: Rebuild and push even if the runtime base is unchanged
         type: boolean
         default: false
-      warm_targets:
-        description: Space-separated Bazel targets to pre-warm into the seed repo cache
-        required: false
-        default: "//projects/home-cluster/platform/nativelink/resources:nativelink_test"
 
 permissions:
   contents: read
@@ -32,34 +31,17 @@ concurrency:
 
 env:
   IMAGE_REPO: ghcr.io/jomcgi-org/homelab/bazel-seed
-  BASE_IMAGE_REPO: ghcr.io/jomcgi-org/homelab/bazel-seed-base
-  CACHE_IMAGE_REPO: ghcr.io/jomcgi-org/homelab/bazel-seed-cache
   UBUNTU_BASE: ubuntu:24.04@sha256:2cdbdced2e493da98397988c0b9d4da21e8d4e4294a9bda51ee17d2df95e246a
-  CRANE_VERSION: v0.22.1
-  CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
+  ATE_CI_RUNNER_IMAGE: ghcr.io/jomcgi-org/ate-ci-runner@sha256:47f6c15dfa1d5d482d778082d9d2868150d942cecae777e45dfc72b3cb2dae10
   ACTIONS_RUNNER_VERSION: 2.339.1
   ACTIONS_RUNNER_SHA256: 54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
-  BASE_SCHEMA_VERSION: v2
-  CACHE_SCHEMA_VERSION: v7
-  # Pre-fetch external repos needed by PR affected-target queries and representative
-  # Go, Python, Helm, CI, TLA+, and substrate tests so normal PRs run offline from
-  # Layer 2 while keeping image size (~1 GB) well inside atelet's 5m pull / 1Gi erofs
-  # limits and keeping seed boot fast (seed_entrypoint.py warms tests(//...) + WARM_TARGETS).
-  PREFETCH_TARGETS: >-
-    //projects/home-cluster/platform/nativelink/resources:nativelink_test
-    //projects/factory/observe/...
-    //projects/factory/broker/...
-    //projects/factory/connector/specs:recovery_hold_test
-    //projects/home-cluster/platform/t3-ate/specs:thread_lifecycle_witness_test_everystate
-    //bazel/helm/...
-    //bazel/tools/ci/...
-    //projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh:all
+  RUNTIME_SCHEMA_VERSION: v3-agent
 
 jobs:
   build:
-    name: Build warm Bazel seed image
+    name: Build immutable Bazel runner base image
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: write
@@ -70,108 +52,24 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Install crane
-        run: |
-          set -euo pipefail
-          tmp="$(mktemp -d)"
-          url="https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz"
-          curl -fsSL -o "${tmp}/crane.tar.gz" "${url}"
-          echo "${CRANE_SHA256}  ${tmp}/crane.tar.gz" | sha256sum -c --quiet
-          tar -xzf "${tmp}/crane.tar.gz" -C "${tmp}" crane
-          sudo install -m 0755 "${tmp}/crane" /usr/local/bin/crane
-          rm -rf "${tmp}"
-
       - name: Log in to ghcr.io
         env:
           TOKEN: ${{ github.token }}
           ACTOR: ${{ github.actor }}
-        run: |
-          echo "${TOKEN}" | docker login ghcr.io --username "${ACTOR}" --password-stdin
-          echo "${TOKEN}" | crane auth login ghcr.io -u "${ACTOR}" --password-stdin
+        run: echo "${TOKEN}" | docker login ghcr.io --username "${ACTOR}" --password-stdin
 
-      - name: Generate bazel-sync files
-        run: ./bazel/sync/bazel-sync --seed-go
-
-      - name: Check whether main changed
-        id: check
-        env:
-          FORCE_REBUILD: ${{ inputs.force_rebuild || 'false' }}
-          WARM_TARGETS: ${{ inputs.warm_targets || '//projects/home-cluster/platform/nativelink/resources:nativelink_test' }}
+      - name: Build and push immutable runtime base image
         run: |
           set -euo pipefail
-          head_sha="$(git rev-parse HEAD)"
+
           bazel_version="$(tail -n 1 .bazelversion | tr -d '[:space:]')"
-          entrypoint="projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh/seed_entrypoint.py"
-          entrypoint_sha="$(sha256sum "${entrypoint}" | awk '{print $1}')"
-          lock_hash="$(
-            {
-              cat .bazelversion BUILD MODULE.bazel bazel/generated.MODULE.bazel bazel.toml go.mod go.sum
-              find bazel/helm/gazelle -type f -name '*.go' -print0 | LC_ALL=C sort -z | xargs -0 cat
-              printf '\n%s\n%s\n%s\n%s\n' "${WARM_TARGETS}" "${PREFETCH_TARGETS}" "${BASE_SCHEMA_VERSION}" "${CACHE_SCHEMA_VERSION}"
-            } | sha256sum | awk '{print substr($1, 1, 12)}'
-          )"
-          gazelle_hash="$(
-            {
-              cat BUILD MODULE.bazel go.mod
-              find bazel/helm/gazelle -type f -name '*.go' -print0 | LC_ALL=C sort -z | xargs -0 cat
-            } | sha256sum | awk '{print substr($1, 1, 12)}'
-          )"
-
-          published_rev=""
-          published_entry=""
-          published_targets=""
-          published_base_schema=""
-          published_cache_schema=""
-          published_gazelle_hash=""
-          if cfg="$(crane config "${IMAGE_REPO}:main" 2>/dev/null)"; then
-            published_rev="$(echo "${cfg}" | jq -r '.config.Labels["org.opencontainers.image.revision"] // ""')"
-            published_entry="$(echo "${cfg}" | jq -r '.config.Labels["dev.jomcgi.bazel-seed.entrypoint-sha256"] // ""')"
-            published_targets="$(echo "${cfg}" | jq -r '.config.Labels["dev.jomcgi.bazel-seed.warm-targets"] // ""')"
-            published_base_schema="$(echo "${cfg}" | jq -r '.config.Labels["dev.jomcgi.bazel-seed.base-schema"] // ""')"
-            published_cache_schema="$(echo "${cfg}" | jq -r '.config.Labels["dev.jomcgi.bazel-seed.cache-schema"] // ""')"
-            published_gazelle_hash="$(echo "${cfg}" | jq -r '.config.Labels["dev.jomcgi.bazel-seed.gazelle-hash"] // ""')"
-          fi
-
-          needs_build=true
-          if [[ "${FORCE_REBUILD}" != "true" ]] && \
-             [[ "${published_rev}" == "${head_sha}" ]] && \
-             [[ "${published_entry}" == "${entrypoint_sha}" ]] && \
-             [[ "${published_targets}" == "${WARM_TARGETS}" ]] && \
-             [[ "${published_base_schema}" == "${BASE_SCHEMA_VERSION}" ]] && \
-             [[ "${published_cache_schema}" == "${CACHE_SCHEMA_VERSION}" ]]; then
-            needs_build=false
-            echo "Seed already up to date at ${head_sha}; skipping build."
-          fi
-
-          {
-            echo "needs_build=${needs_build}"
-            echo "head_sha=${head_sha}"
-            echo "bazel_version=${bazel_version}"
-            echo "entrypoint_sha=${entrypoint_sha}"
-            echo "lock_hash=${lock_hash}"
-            echo "gazelle_hash=${gazelle_hash}"
-            echo "published_gazelle_hash=${published_gazelle_hash}"
-            echo "published_cache_schema=${published_cache_schema}"
-            echo "warm_targets=${WARM_TARGETS}"
-            echo "base_ref=${BASE_IMAGE_REPO}:${bazel_version}-${BASE_SCHEMA_VERSION}"
-            echo "cache_ref=${CACHE_IMAGE_REPO}:${bazel_version}-${lock_hash}"
-          } >> "${GITHUB_OUTPUT}"
-
-      - name: Ensure Layer 1 (Ubuntu + Bazel + pre-extracted install_base)
-        if: steps.check.outputs.needs_build == 'true'
-        env:
-          BAZEL_VERSION: ${{ steps.check.outputs.bazel_version }}
-          BASE_REF: ${{ steps.check.outputs.base_ref }}
-        run: |
-          set -euo pipefail
-          if crane manifest "${BASE_REF}" >/dev/null 2>&1; then
-            echo "Layer 1 cache hit: ${BASE_REF}"
-            exit 0
-          fi
+          head_sha="$(git rev-parse HEAD)"
+          warm_script="projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh/bazel-warm.sh"
 
           ctx="$(mktemp -d)"
           trap 'rm -rf "${ctx}"' EXIT
-          bazel_url="https://releases.bazel.build/${BAZEL_VERSION}/release/bazel-${BAZEL_VERSION}-linux-x86_64"
+
+          bazel_url="https://releases.bazel.build/${bazel_version}/release/bazel-${bazel_version}-linux-x86_64"
           curl -fsSL -o "${ctx}/bazel" "${bazel_url}"
           curl -fsSL -o "${ctx}/bazel.sha256" "${bazel_url}.sha256"
           expected_sha="$(awk '{print $1}' "${ctx}/bazel.sha256")"
@@ -182,13 +80,22 @@ jobs:
           curl -fsSL -o "${ctx}/actions-runner.tar.gz" "${runner_url}"
           echo "${ACTIONS_RUNNER_SHA256}  ${ctx}/actions-runner.tar.gz" | sha256sum -c --quiet
 
+          install -m 0755 "${warm_script}" "${ctx}/bazel-warm.sh"
+
           cat > "${ctx}/Dockerfile" <<EOF
+          FROM ${ATE_CI_RUNNER_IMAGE} AS agent
+
           FROM ${UBUNTU_BASE}
+          LABEL org.opencontainers.image.source="https://github.com/jomcgi-org/homelab" \
+                org.opencontainers.image.revision="${head_sha}" \
+                dev.jomcgi.bazel-seed.schema="${RUNTIME_SCHEMA_VERSION}" \
+                dev.jomcgi.bazel-seed.bazel-version="${bazel_version}"
           RUN apt-get update -qq && \
               DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
                 bash ca-certificates curl git jq libicu74 libkrb5-3 libssl3t64 libstdc++6 python3 unzip zlib1g && \
               rm -rf /var/lib/apt/lists/* && \
               git config --system --add safe.directory '*'
+          COPY --from=agent /ko-app/ate-ci-runner /usr/local/bin/ate-ci-runner
           COPY bazel /usr/local/bin/bazel
           RUN HOME=/tmp /usr/local/bin/bazel \
                 --install_base=/bazel-install \
@@ -197,306 +104,29 @@ jobs:
               rm -rf /tmp/bazel-extract && \
               chmod -R a+rX /bazel-install
           COPY actions-runner.tar.gz /tmp/actions-runner.tar.gz
-          RUN mkdir -p /opt/actions-runner && \
+          RUN mkdir -p /opt/actions-runner /ws /bazel-out && \
               tar -xzf /tmp/actions-runner.tar.gz -C /opt/actions-runner && \
               rm -f /tmp/actions-runner.tar.gz && \
-              chown -R 0:0 /opt/actions-runner && \
+              chown -R 0:0 /opt/actions-runner /ws /bazel-out && \
               chmod -R u+rwX,go+rX /opt/actions-runner && \
+              chmod 0755 /ws /bazel-out && \
               DOTNET_EnableDiagnostics=0 /opt/actions-runner/bin/Runner.Listener --version
+          COPY bazel-warm.sh /usr/local/bin/bazel-warm.sh
+          RUN chmod 0755 /usr/local/bin/bazel-warm.sh
           WORKDIR /ws
+          ENTRYPOINT ["/usr/local/bin/ate-ci-runner", "agent", "--workspace=/ws", "--warm-cmd=/usr/local/bin/bazel-warm.sh"]
           EOF
 
-          docker build --platform linux/amd64 -t "${BASE_REF}" "${ctx}"
-          docker push "${BASE_REF}"
+          tag="${IMAGE_REPO}:main"
+          version_tag="${IMAGE_REPO}:${bazel_version}-${RUNTIME_SCHEMA_VERSION}"
+          docker build --platform linux/amd64 -t "${tag}" -t "${version_tag}" "${ctx}"
+          docker push "${tag}"
+          docker push "${version_tag}"
 
-      - name: Ensure Layer 2 (Pre-materialized Bazel output_user_root + homelab-gazelle)
-        if: steps.check.outputs.needs_build == 'true'
-        env:
-          BASE_REF: ${{ steps.check.outputs.base_ref }}
-          CACHE_REF: ${{ steps.check.outputs.cache_ref }}
-          WARM_TARGETS: ${{ steps.check.outputs.warm_targets }}
-          GAZELLE_HASH: ${{ steps.check.outputs.gazelle_hash }}
-          PUBLISHED_GAZELLE_HASH: ${{ steps.check.outputs.published_gazelle_hash }}
-          PUBLISHED_CACHE_SCHEMA: ${{ steps.check.outputs.published_cache_schema }}
-        run: |
-          set -euo pipefail
-          if crane manifest "${CACHE_REF}" >/dev/null 2>&1; then
-            echo "Layer 2 cache hit: ${CACHE_REF}"
-            exit 0
-          fi
-
-          work="$(mktemp -d)"
-          trap 'sudo rm -rf "${work}"' EXIT
-          mkdir -p "${work}/bazel-out/repo-cache" "${work}/bazel-out/repo-contents-cache" "${work}/ws" "${work}/usr/bin"
-          tar -cf - --exclude='.git' . | tar -xf - -C "${work}/ws"
-
-          # Pre-seed content-addressed repo caches only when CACHE_SCHEMA_VERSION
-          # matches (so schema bumps prune stale blobs cleanly), and reuse unchanged
-          # /usr/bin/homelab-gazelle whenever gazelle_hash matches.
-          reuse_cache="$([ "${PUBLISHED_CACHE_SCHEMA}" = "${CACHE_SCHEMA_VERSION}" ] && echo 1 || echo 0)"
-          reuse_gazelle="$([ -n "${GAZELLE_HASH}" ] && [ "${GAZELLE_HASH}" = "${PUBLISHED_GAZELLE_HASH}" ] && echo 1 || echo 0)"
-          if [[ "${reuse_cache}" == "1" || "${reuse_gazelle}" == "1" ]] && docker pull --platform linux/amd64 "${IMAGE_REPO}:main" >/dev/null 2>&1; then
-            echo "Seeding Layer 2 from ${IMAGE_REPO}:main (cache=${reuse_cache}, gazelle=${reuse_gazelle})"
-            docker run --rm --platform linux/amd64 \
-              -e REUSE_CACHE="${reuse_cache}" \
-              -e REUSE_GAZELLE="${reuse_gazelle}" \
-              -v "${work}/bazel-out:/dst-bazel-out" \
-              -v "${work}/usr/bin:/dst-bin" \
-              --entrypoint bash \
-              "${IMAGE_REPO}:main" -c '
-                if [[ "${REUSE_CACHE}" == "1" ]]; then
-                  cp -a /bazel-out/repo-cache/. /dst-bazel-out/repo-cache/ 2>/dev/null || true
-                  cp -a /bazel-out/repo-contents-cache/. /dst-bazel-out/repo-contents-cache/ 2>/dev/null || true
-                fi
-                if [[ "${REUSE_GAZELLE}" == "1" && -x /usr/bin/homelab-gazelle ]]; then
-                  cp -a /usr/bin/homelab-gazelle /dst-bin/homelab-gazelle
-                  echo "Reused prebuilt /usr/bin/homelab-gazelle"
-                fi
-              '
-          fi
-
-          sudo chown 0:0 "${work}/bazel-out" "${work}/usr" "${work}/usr/bin"
-          sudo chmod 0755 "${work}/bazel-out" "${work}/usr" "${work}/usr/bin"
-          chmod 0777 "${work}" "${work}/ws"
-
-          warm_query="tests(//...)"
-
-          # 1. Build pure-Go /usr/bin/homelab-gazelle (unless reused from :main) in a
-          #    throwaway output_user_root sharing repo caches so compiled Go outputs do
-          #    not bloat /bazel-out.
-          # 2. Run ./bazel/sync/sync-all.sh to materialize all ephemeral Go BUILD files.
-          # 3. Record all module extensions (mod deps) and pre-fetch external repos for
-          #    affected-targets.sh's deps(tests(//...)) query + PREFETCH_TARGETS +
-          #    WARM_TARGETS so normal PRs resolve 100% offline under --lockfile_mode=error.
-          docker run --rm \
-            --platform linux/amd64 \
-            -e HOME=/tmp \
-            -e USER=root \
-            -e WARM_TARGETS="${WARM_TARGETS}" \
-            -e PREFETCH_TARGETS="${PREFETCH_TARGETS}" \
-            -e WARM_QUERY="${warm_query}" \
-            -v "${work}/ws:/ws" \
-            -v "${work}/bazel-out:/bazel-out" \
-            -v "${work}/usr/bin:/out-bin" \
-            -w /ws \
-            "${BASE_REF}" \
-            bash -euo pipefail -c '
-              repo_flags=(
-                --noexperimental_repository_cache_hardlinks
-                --repository_cache=/bazel-out/repo-cache
-                --repo_contents_cache=/bazel-out/repo-contents-cache
-              )
-              nativelink_offline=(
-                --config=nativelink
-                --remote_executor=
-                --remote_cache=
-                --noremote_accept_cached
-                --noremote_upload_local_results
-                --workspace_status_command=/bin/true
-                --lockfile_mode=update
-                "${repo_flags[@]}"
-              )
-
-              if [[ ! -x /out-bin/homelab-gazelle ]]; then
-                /usr/local/bin/bazel \
-                  --install_base=/bazel-install \
-                  --output_user_root=/tmp/gazelle-build \
-                  build \
-                  "${nativelink_offline[@]}" \
-                  --@rules_go//go/config:pure \
-                  -- //bazel/tools/image:gazelle_tar_bin_linux_amd64
-                install -m 0755 bazel-bin/bazel/tools/image/gazelle_tar_bin_linux_amd64 /out-bin/homelab-gazelle
-                /usr/local/bin/bazel \
-                  --install_base=/bazel-install \
-                  --output_user_root=/tmp/gazelle-build \
-                  shutdown
-                rm -rf /tmp/gazelle-build bazel-bin bazel-out bazel-testlogs bazel-ws
-              fi
-
-              BUILD_WORKSPACE_DIRECTORY=/ws HOMELAB_GAZELLE_BIN=/out-bin/homelab-gazelle ./bazel/sync/sync-all.sh
-
-              # Record every module extension (tla, pnpm, etc.) in MODULE.bazel.lock and
-              # populate every external repo traversed by the affected-targets.sh
-              # deps(tests(//...)) query so PR runs stay offline under --lockfile_mode=error.
-              /usr/local/bin/bazel \
-                --install_base=/bazel-install \
-                --output_user_root=/bazel-out \
-                mod deps --lockfile_mode=update "${repo_flags[@]}"
-              q_rc=0
-              q_out="$(/usr/local/bin/bazel \
-                --install_base=/bazel-install \
-                --output_user_root=/bazel-out \
-                query --keep_going --lockfile_mode=update "${repo_flags[@]}" \
-                "${WARM_QUERY}")" || q_rc=$?
-              if [[ "${q_rc}" -ne 0 && "${q_rc}" -ne 3 ]]; then
-                echo "ERROR: Layer 2 warm query failed with rc=${q_rc}" >&2
-                exit "${q_rc}"
-              fi
-              echo "${q_out}" | grep -Fxq "//projects/home-cluster/platform/nativelink/resources:nativelink_test"
-
-              read -ra prefetch_arr <<< "${PREFETCH_TARGETS} ${WARM_TARGETS}"
-              /usr/local/bin/bazel \
-                --install_base=/bazel-install \
-                --output_user_root=/bazel-out \
-                build --nobuild \
-                "${nativelink_offline[@]}" \
-                -- "${prefetch_arr[@]}"
-              /usr/local/bin/bazel \
-                --install_base=/bazel-install \
-                --output_user_root=/bazel-out \
-                shutdown
-            '
-
-          sudo cp "${work}/ws/MODULE.bazel.lock" "${work}/bazel-out/MODULE.bazel.lock"
-          # In Bazel 9, output_base/external/<repo> symlinks into repo-contents-cache,
-          # while repo-cache holds both tiny BCR MODULE.bazel metadata files and large
-          # duplicate archive blobs. Keep repo-contents-cache and <=256k metadata in
-          # repo-cache, pruning only large (>256k) duplicate archives so Layer 2 stays
-          # compact for atelet's 1Gi mkfs.erofs limit while booting 100% offline.
-          sudo find "${work}/bazel-out/repo-cache" -type f -size +256k -delete
-          sudo chown -R 0:0 "${work}/bazel-out" "${work}/usr"
-          sudo chmod -R a+rX "${work}/bazel-out"
-          sudo chmod 0755 "${work}/bazel-out" "${work}/usr" "${work}/usr/bin" "${work}/usr/bin/homelab-gazelle"
-          cp -f "${work}/usr/bin/homelab-gazelle" "${RUNNER_TEMP}/homelab-gazelle"
-          chmod 0755 "${RUNNER_TEMP}/homelab-gazelle"
-          echo "Layer 2 size and file count after cache dedup:"
-          sudo du -sh "${work}/bazel-out" "${work}/bazel-out/repo-cache" "${work}/bazel-out/repo-contents-cache" "${work}/bazel-out"/*/external 2>/dev/null || true
-          sudo find "${work}/bazel-out" | wc -l
-
-          # Verify 100% offline boot (--network=none + --cap-drop=ALL + --nofetch) on a fresh copy,
-          # covering WARM_TARGETS, affected-targets query, and representative Go/Helm/CI packages.
-          sudo cp -a "${work}/bazel-out" "${work}/bazel-out-verify"
-          docker run --rm \
-            --platform linux/amd64 \
-            --network=none \
-            --cap-drop=ALL \
-            -e HOME=/tmp \
-            -e USER=root \
-            -e WARM_TARGETS="${WARM_TARGETS}" \
-            -e WARM_QUERY="${warm_query}" \
-            -v "${work}/ws:/ws:ro" \
-            -v "${work}/bazel-out-verify:/bazel-out" \
-            -v "${work}/usr/bin/homelab-gazelle:/usr/bin/homelab-gazelle:ro" \
-            -w /ws \
-            "${BASE_REF}" \
-            bash -euo pipefail -c '
-              /usr/bin/homelab-gazelle -help >/dev/null 2>&1 || true
-              repo_flags=(
-                --lockfile_mode=error
-                --nofetch
-                --noexperimental_repository_cache_hardlinks
-                --repository_cache=/bazel-out/repo-cache
-                --repo_contents_cache=/bazel-out/repo-contents-cache
-              )
-              q_rc=0
-              q_out="$(/usr/local/bin/bazel \
-                --install_base=/bazel-install \
-                --output_user_root=/bazel-out \
-                query --keep_going "${repo_flags[@]}" \
-                "${WARM_QUERY}")" || q_rc=$?
-              if [[ "${q_rc}" -ne 0 && "${q_rc}" -ne 3 ]]; then
-                echo "ERROR: Layer 2 offline verify query failed with rc=${q_rc}" >&2
-                exit "${q_rc}"
-              fi
-              echo "${q_out}" | grep -Fxq "//projects/home-cluster/platform/nativelink/resources:nativelink_test"
-              read -ra warm_arr <<< "${WARM_TARGETS}"
-              /usr/local/bin/bazel \
-                --install_base=/bazel-install \
-                --output_user_root=/bazel-out \
-                build --nobuild \
-                --config=nativelink \
-                --remote_executor= \
-                --remote_cache= \
-                --noremote_accept_cached \
-                --noremote_upload_local_results \
-                "${repo_flags[@]}" \
-                -- "${warm_arr[@]}" //projects/factory/observe/... //bazel/helm/... //bazel/tools/ci/...
-              /usr/local/bin/bazel \
-                --install_base=/bazel-install \
-                --output_user_root=/bazel-out \
-                shutdown
-            '
-
-          if command -v pigz >/dev/null 2>&1; then
-            sudo tar -C "${work}" --numeric-owner -I "pigz -1" -cf "${work}/layer2.tar.gz" bazel-out usr/bin/homelab-gazelle
-          else
-            sudo tar -C "${work}" --numeric-owner -czf "${work}/layer2.tar.gz" bazel-out usr/bin/homelab-gazelle
-          fi
-          ls -lh "${work}/layer2.tar.gz"
-          crane append \
-            --platform linux/amd64 \
-            --base "${BASE_REF}" \
-            -f "${work}/layer2.tar.gz" \
-            -t "${CACHE_REF}"
-
-      - name: Build and push Layer 3 (main workspace + seed entrypoint)
-        if: steps.check.outputs.needs_build == 'true'
-        env:
-          CACHE_REF: ${{ steps.check.outputs.cache_ref }}
-          HEAD_SHA: ${{ steps.check.outputs.head_sha }}
-          BAZEL_VERSION: ${{ steps.check.outputs.bazel_version }}
-          ENTRYPOINT_SHA: ${{ steps.check.outputs.entrypoint_sha }}
-          GAZELLE_HASH: ${{ steps.check.outputs.gazelle_hash }}
-          WARM_TARGETS: ${{ steps.check.outputs.warm_targets }}
-        run: |
-          set -euo pipefail
-          work="$(mktemp -d)"
-          trap 'rm -rf "${work}"' EXIT
-
-          mkdir -p "${work}/root/ws" "${work}/root/etc"
-          # Copy tracked workspace + shallow .git so forked children can fetch PR deltas.
-          tar -cf - --exclude='.git/hooks' . | tar -xf - -C "${work}/root/ws"
-          # Materialize all ephemeral Go BUILD files in the baked workspace using
-          # Layer 2's pre-built /usr/bin/homelab-gazelle so seed boot and deltas start synced.
-          if [[ -x "${RUNNER_TEMP}/homelab-gazelle" ]]; then
-            cp -f "${RUNNER_TEMP}/homelab-gazelle" "${work}/homelab-gazelle"
-          else
-            docker run --rm --platform linux/amd64 --entrypoint cat "${CACHE_REF}" /usr/bin/homelab-gazelle > "${work}/homelab-gazelle"
-          fi
-          chmod 0755 "${work}/homelab-gazelle"
-          (cd "${work}/root/ws" && HOMELAB_GAZELLE_BIN="${work}/homelab-gazelle" ./bazel/sync/sync-all.sh)
-          install -m 0755 \
-            projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh/seed_entrypoint.py \
-            "${work}/root/seed-entrypoint.py"
-
-          jq -n \
-            --arg rev "${HEAD_SHA}" \
-            --arg ver "${BAZEL_VERSION}" \
-            --arg targets "${WARM_TARGETS}" \
-            '{revision: $rev, bazel_version: $ver, warm_targets: ($targets | split(" "))}' \
-            > "${work}/root/etc/bazel-seed-meta.json"
-
-          # Pack as root:root (0:0) so gVisor seeds running as UID 0 with
-          # DropCapabilities=true (no CAP_DAC_OVERRIDE) can write to /ws.
-          tar -C "${work}/root" --owner=0 --group=0 -czf "${work}/layer3.tar.gz" ws seed-entrypoint.py etc/bazel-seed-meta.json
-          ls -lh "${work}/layer3.tar.gz"
-
-          short_sha="${HEAD_SHA:0:12}"
-          sha_tag="${IMAGE_REPO}:sha-${short_sha}"
-          crane append \
-            --platform linux/amd64 \
-            --base "${CACHE_REF}" \
-            -f "${work}/layer3.tar.gz" \
-            -t "${sha_tag}"
-
-          mutated_ref="$(crane mutate "${sha_tag}" \
-            --entrypoint=/usr/bin/python3,-I,/seed-entrypoint.py \
-            --label "org.opencontainers.image.source=https://github.com/jomcgi-org/homelab" \
-            --label "org.opencontainers.image.revision=${HEAD_SHA}" \
-            --label "dev.jomcgi.bazel-seed.bazel-version=${BAZEL_VERSION}" \
-            --label "dev.jomcgi.bazel-seed.base-schema=${BASE_SCHEMA_VERSION}" \
-            --label "dev.jomcgi.bazel-seed.cache-schema=${CACHE_SCHEMA_VERSION}" \
-            --label "dev.jomcgi.bazel-seed.entrypoint-sha256=${ENTRYPOINT_SHA}" \
-            --label "dev.jomcgi.bazel-seed.gazelle-hash=${GAZELLE_HASH}" \
-            --label "dev.jomcgi.bazel-seed.warm-targets=${WARM_TARGETS}" \
-            --tag "${IMAGE_REPO}:main" | tail -n 1)"
-
-          digest="$(crane digest "${IMAGE_REPO}:main")"
-          echo "Published ${IMAGE_REPO}:main -> ${digest} (${mutated_ref})"
           {
-            echo "### Bazel warm seed at \`${short_sha}\`"
+            echo "### Immutable Bazel Runner Base Image"
             echo
-            echo "- Image: \`${IMAGE_REPO}@${digest}\`"
-            echo "- Bazel: \`${BAZEL_VERSION}\`"
-            echo "- Warm targets: \`${WARM_TARGETS}\`"
+            echo "- Image: \`${tag}\` (\`${version_tag}\`)"
+            echo "- Bazel: \`${bazel_version}\`"
+            echo "- Revision: \`${head_sha:0:12}\`"
           } >> "${GITHUB_STEP_SUMMARY}"

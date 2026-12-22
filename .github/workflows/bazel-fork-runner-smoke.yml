@@ -30,14 +30,20 @@ jobs:
           ws="${BAZEL_WARM_WORKSPACE:-/ws}"
           install_base="${BAZEL_INSTALL_BASE:-/bazel-install}"
           out_root="${BAZEL_OUTPUT_USER_ROOT:-/bazel-out}"
-          seed_pid="${BAZEL_SEED_SERVER_PID:-}"
-          endpoint="${NATIVELINK_ENDPOINT:?NATIVELINK_ENDPOINT must be set by seed_entrypoint.py}"
+          seed_pid="${BAZEL_SEED_SERVER_PID:-$(cat "${out_root}/.seed-server-pid" 2>/dev/null || true)}"
+          seed_commit="${BAZEL_SEED_COMMIT:-$(cat "${out_root}/.seed-commit" 2>/dev/null || echo unknown)}"
+          endpoint="${NATIVELINK_ENDPOINT:?NATIVELINK_ENDPOINT must be set by runner entrypoint}"
 
           echo "Warm workspace: ${ws}"
-          echo "Seed commit:    ${BAZEL_SEED_COMMIT:-unknown}"
+          echo "Seed commit:    ${seed_commit}"
           echo "Seed JVM pid:   ${seed_pid:-unknown}"
           echo "NativeLink RBE: ${endpoint}"
 
+          mkdir -p "${ws}" "${out_root}/repo-cache" "${out_root}/repo-contents-cache"
+          if [[ ! -d "${ws}/.git" ]]; then
+            git init -q "${ws}"
+            git -C "${ws}" remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          fi
           cd "${ws}"
           current_head="$(git rev-parse HEAD 2>/dev/null || true)"
           if [[ "${current_head}" != "${GITHUB_SHA}" ]]; then
@@ -66,7 +72,7 @@ jobs:
             --config=nativelink \
             "--remote_executor=${endpoint}" \
             "--remote_cache=${endpoint}" \
-            --lockfile_mode=error \
+            --lockfile_mode=update \
             --noexperimental_repository_cache_hardlinks \
             "--repository_cache=${out_root}/repo-cache" \
             "--repo_contents_cache=${out_root}/repo-contents-cache" \
