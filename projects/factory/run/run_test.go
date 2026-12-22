@@ -23,6 +23,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -1305,6 +1306,7 @@ func TestRouterScriptErrorBounds(t *testing.T) {
 		{"exact", exact, exact},
 		{"over", exact + "y", exact},
 		{"split rune", exact[:1023] + "λ", exact[:1023]},
+		{"complete rune", exact[:1022] + "λy", exact[:1022] + "λ"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -1319,6 +1321,22 @@ func TestRouterScriptErrorBounds(t *testing.T) {
 				t.Fatalf("Run returned %q, %#v; want script_error with message %q", output, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestTruncateUTF8KeepsEveryCompleteRune(t *testing.T) {
+	const s = "aλ→😀z"
+	for limit := 0; limit <= len(s)+1; limit++ {
+		want := ""
+		for _, r := range s {
+			if len(want)+utf8.RuneLen(r) > limit {
+				break
+			}
+			want += string(r)
+		}
+		if got := truncateUTF8(s, limit); got != want {
+			t.Errorf("truncateUTF8(%q, %d) = %q, want %q", s, limit, got, want)
+		}
 	}
 }
 
