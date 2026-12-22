@@ -102,7 +102,11 @@ jobs:
 
           # ---- 2. Sync generated BUILD files -------------------------------
           t0=$(date +%s)
-          ./bazel/sync/sync-all.sh
+          if [[ -x /usr/bin/homelab-gazelle ]]; then
+            HOMELAB_GAZELLE_BIN=/usr/bin/homelab-gazelle ./bazel/sync/sync-all.sh
+          else
+            ./bazel/sync/bazel-sync --seed-go
+          fi
           t_sync=$(( $(date +%s) - t0 ))
 
           # ---- 3. Verify warm Bazel Skyframe JVM reuse ---------------------
