@@ -8,7 +8,6 @@ configMapGenerator:
     files:
       - codex.yml
       - discord-gateway.yml
-      - factory-connector-writer.yml
       - factory-connector.yml
       - factory-db-drill.yml
       - factory-delivery.yml

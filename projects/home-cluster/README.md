@@ -2034,9 +2034,7 @@ emptyDir: a restart forgets them.
 | [FactoryCodexQuotaExhausted](https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaExhausted) | [codex](platform/prometheus/resources/rules/codex.md) |
 | [FactoryCodexQuotaLow](https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaLow) | [codex](platform/prometheus/resources/rules/codex.md) |
 | [FactoryCodexQuotaReadingStale](https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaReadingStale) | [codex](platform/prometheus/resources/rules/codex.md) |
-| [FactoryConnectorNoWriter](https://factory-runbooks.jomcgi.dev/FactoryConnectorNoWriter) | [factory-connector-writer](platform/prometheus/resources/rules/factory-connector-writer.md) |
 | [FactoryConnectorStalled](https://factory-runbooks.jomcgi.dev/FactoryConnectorStalled) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
-| [FactoryConnectorWriterFlapping](https://factory-runbooks.jomcgi.dev/FactoryConnectorWriterFlapping) | [factory-connector-writer](platform/prometheus/resources/rules/factory-connector-writer.md) |
 | [FactoryEgressIPChanged](https://factory-runbooks.jomcgi.dev/FactoryEgressIPChanged) | [cloudflare](platform/prometheus/resources/rules/cloudflare.md) |
 | [FactoryHealthStale](https://factory-runbooks.jomcgi.dev/FactoryHealthStale) | [factory-health](platform/prometheus/resources/rules/factory-health.md) |
 | [FactoryHealthUnhealthy](https://factory-runbooks.jomcgi.dev/FactoryHealthUnhealthy) | [factory-health](platform/prometheus/resources/rules/factory-health.md) |
@@ -2046,8 +2044,6 @@ emptyDir: a restart forgets them.
 | [FactoryGuardedPushProbeFailed](https://factory-runbooks.jomcgi.dev/FactoryGuardedPushProbeFailed) | [Guarded push probe](../factory/push-guard/README.md) |
 | [FactoryMergeQueueNeedsPerson](https://factory-runbooks.jomcgi.dev/FactoryMergeQueueNeedsPerson) | [factory-delivery](platform/prometheus/resources/rules/factory-delivery.md) |
 | [FactoryPlannerBreakerOpen](https://factory-runbooks.jomcgi.dev/FactoryPlannerBreakerOpen) | [factory-connector](platform/prometheus/resources/rules/factory-connector.md) |
-| [FactoryReaperFailing](https://factory-runbooks.jomcgi.dev/FactoryReaperFailing) | [factory-connector](platform/prometheus/resources/rules/factory-connector.md) |
-| [FactoryReaperMissing](https://factory-runbooks.jomcgi.dev/FactoryReaperMissing) | [factory-connector](platform/prometheus/resources/rules/factory-connector.md) |
 | [FactorySessionDeletesRefused](https://factory-runbooks.jomcgi.dev/FactorySessionDeletesRefused) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
 | [FactoryStuckTurnDeleteRefused](https://factory-runbooks.jomcgi.dev/FactoryStuckTurnDeleteRefused) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
 | [FactoryUnresolvedPRCreate](https://factory-runbooks.jomcgi.dev/FactoryUnresolvedPRCreate) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
