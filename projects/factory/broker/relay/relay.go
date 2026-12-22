@@ -540,6 +540,7 @@ func modelBody(body []byte, encoding string, limit int64) ([]byte, error) {
 		defer decoder.Close()
 		reader = decoder
 	case "zstd":
+		// invariant: HOME-2494-1
 		decoder, err := zstd.NewReader(bytes.NewReader(body), zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(uint64(max(limit, 1024))), zstd.WithDecodeBuffersBelow(0))
 		if err != nil {
 			return nil, err

@@ -216,6 +216,12 @@ invariants:
   - projects/factory/broker/relay/claude.go
   test: //projects/factory/broker/relay:relay_test
   state: live
+- id: HOME-2494-1
+  statement: When the broker relay enforces a model allowlist or a v2 grant, it answers a malformed zstd request body with 400, never sends it to the provider and serves the next request.
+  mechanism:
+  - projects/factory/broker/relay/relay.go
+  test: //projects/factory/broker/relay:relay_test
+  state: live
 - id: HOME-121-1
   statement: The review-apply worker alone receives the reviewer's Semgrep API key. Review sandboxes cannot read it.
   mechanism:
