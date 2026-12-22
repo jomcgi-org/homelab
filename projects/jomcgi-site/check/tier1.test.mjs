@@ -205,6 +205,7 @@ test("deployed pages, 404, headers, links, assets and the transfer budget fail c
       "status",
       "404",
       "release",
+      "asset",
       "csp",
       "robots",
       "cache",
@@ -247,7 +248,12 @@ test("deployed pages, 404, headers, links, assets and the transfer budget fail c
               "text/javascript",
             );
           } else if (req.url === "/assets/style.css") {
-            respond(res, css, "text/css", extra);
+            respond(
+              res,
+              failure === "asset" ? "old asset" : css,
+              "text/css",
+              extra,
+            );
           } else if (req.url === "/") {
             respond(
               res,
@@ -288,7 +294,9 @@ test("deployed pages, 404, headers, links, assets and the transfer budget fail c
             const reason = {
               status: /HTTP status/,
               404: /deployed page differs/,
-              release: /deployed page differs/,
+              // The end anchors reject an assertion diff after the message.
+              release: /deployed page differs from this release$/,
+              asset: /style\.css: deployed asset differs from this release$/,
               csp: /CSP/,
               robots: /preview noindex/,
               cache: /public assets/,

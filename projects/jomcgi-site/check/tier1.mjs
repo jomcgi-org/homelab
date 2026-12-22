@@ -18,6 +18,14 @@ import {
 const HIKES_START = "<!--hikes-summary:start-->";
 const HIKES_END = "<!--hikes-summary:end-->";
 
+/**
+ * `deepEqual` diffs two Buffers one byte per line, and the memory for that diff
+ * grows with the square of the length: a 20 kB file needs the Job's 3 GiB.
+ */
+function assertSameBytes(actual, expected, message) {
+  assert.ok(actual.equals(expected), message);
+}
+
 // Outside a stamped slot, a deployed page must equal this release.
 function splitSlot(deployed, release, path, start, end) {
   const differs = `${path}: deployed page differs from this release`;
@@ -55,7 +63,7 @@ export function checkReleasePage(deployed, release, path) {
     return;
   }
   if (!release.includes(SUMMARY_START)) {
-    assert.deepEqual(
+    assertSameBytes(
       deployed,
       release,
       `${path}: deployed page differs from this release`,
@@ -78,7 +86,7 @@ export function checkReleasePage(deployed, release, path) {
     summaryHtml(summary),
     `${path}: stamped summary does not match its data`,
   );
-  assert.deepEqual(
+  assertSameBytes(
     deployed,
     Buffer.from(stampSummary(release.toString(), summary)),
     `${path}: deployed page differs from this release`,
@@ -452,7 +460,7 @@ export async function tier1({
     const response = await get(path);
     assert.equal(response.status, 200, `asset ${path}`);
     checkHeaders(response.headers, { preview, asset: true, path, rules });
-    assert.deepEqual(
+    assertSameBytes(
       response.body,
       readFileSync(join(dist, path)),
       `${path}: deployed asset differs from this release`,
