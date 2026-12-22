@@ -112,8 +112,7 @@ artifacts:
   # projects/factory/deploy/values.yaml discord.bridge.policy.guilds and the
   # groups in projects/home-cluster/platform/authentik/chart/factory-blueprints/factory-auth.yaml
   # (discord_server_groups_test.py checks all three). Every other path,
-  # private/ included, is for authentik Admins only. The notes viewer
-  # (notes) uses the same list.
+  # private/ included, is for authentik Admins only.
   servers:
     - "185442367703220224"
     - "1290668195249917964"
@@ -141,18 +140,6 @@ artifacts:
   # /<shareBucket>/<key> with Host kept, so the presigned signature checks.
   sharePath: /s
   shareBucket: bosun-artifacts
-
-# The members' read-only notes viewer (templates/notes-route.yaml, HOME-920):
-# the factory chart's bosun-notes-view Service. Its server folders are
-# artifacts.servers.
-notes:
-  hostname: notes.jomcgi.dev
-  namespace: factory-discord
-  service: bosun-notes-view
-  # The viewer's own policy (projects/factory/discord/notesview CSP): scripts,
-  # styles, images and fonts from this host only, forms only to this host
-  # (search), no connections, no frames.
-  contentSecurityPolicy: "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 # The public GitHub webhook route (templates/github-hooks-route.yaml,
 # HOME-1096). Joe approved it with no sign-in on 2026-12-03, for POST to the
