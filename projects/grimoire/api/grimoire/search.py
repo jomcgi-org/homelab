@@ -54,6 +54,9 @@ OVERFETCH_FACTOR = 4
 # Characters of chunk content shown in a search hit preview.
 _CHUNK_PREVIEW_LEN = 200
 
+# Events the lexical search holds in memory at a time.
+_EVENT_PAGE = 500
+
 
 class _Embedder(Protocol):
     async def embed(self, text: str) -> list[float]: ...
@@ -416,7 +419,9 @@ def _lexical_search_knowledge(
                 }
             )
 
-    # 4. Visible session events (filtered through live event_text projection)
+    # 4. Visible session events (filtered through live event_text projection).
+    # The text to match exists only after the projection, so SQL cannot select
+    # the matches: read pages until the hits are full or no event is left.
     event_rows = session.exec(
         select(SessionEvent)
         .where(
@@ -426,8 +431,8 @@ def _lexical_search_knowledge(
             audience_predicate(SessionEvent, viewer, member),
         )
         .order_by(SessionEvent.created_at.desc(), SessionEvent.seq.desc())
-        .limit(500)
-    ).all()
+        .execution_options(yield_per=_EVENT_PAGE)
+    )
     event_hits = 0
     for event in event_rows:
         if event_hits >= per_kind_limit:
@@ -458,6 +463,7 @@ def _lexical_search_knowledge(
                 "source": {"session_id": event.session_id, "seq": event.seq},
             }
         )
+    event_rows.close()
 
     # 5. Global corpus chunks
     chunk_rows = session.exec(
