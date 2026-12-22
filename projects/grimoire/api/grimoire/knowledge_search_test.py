@@ -10,7 +10,9 @@ from sqlalchemy.dialects import postgresql
 from sqlmodel import select
 
 from grimoire import search
-from grimoire.models import CharacterFact, Embedding, SessionEvent
+from grimoire.embedding import get_embedding_client
+from grimoire.inference import EmbeddingClient
+from grimoire.models import CharacterFact, Embedding, Entity, SessionEvent
 from grimoire.play_embeddings import audience_columns
 from grimoire.testing.leak_harness import (
     ROLES,
@@ -451,8 +453,6 @@ def test_lexical_fallback_when_embedding_url_unset_preserves_audience(
     harness, monkeypatch
 ):
     """Unset EMBEDDING_URL falls back to lexical search instead of crashing 500."""
-    from grimoire.embedding import get_embedding_client
-    from grimoire.inference import EmbeddingClient
     from grimoire.models import Note
 
     h = harness
@@ -498,6 +498,31 @@ def test_lexical_fallback_when_embedding_url_unset_preserves_audience(
     )
     assert h.rows["note_party"].id in a_ids and h.rows["note_party"].id in b_ids
     assert h.rows["a_only"].id in a_ids and h.rows["a_only"].id not in b_ids
+
+
+def lexical_search(h, viewer, q):
+    """Search as ``viewer`` with no embedding endpoint, as the live site runs."""
+    app = h.app()
+    app.dependency_overrides[get_embedding_client] = lambda: EmbeddingClient(
+        base_url=""
+    )
+    with TestClient(app) as client:
+        return request(client, h, viewer, q=q, k=10).json()
+
+
+@pytest.mark.parametrize("viewer", ("dm", "player_a"))
+def test_lexical_search_leads_with_the_exact_name(harness, viewer):
+    """Twenty earlier names used to push the exact one off the page."""
+    h = harness
+    for i in range(20):
+        h.session.add(Entity(entity_type="creature", name=f"Arctic Wolf {i:02d}"))
+    h.session.add(Entity(entity_type="creature", name="Wolf"))
+    h.session.commit()
+
+    hits = lexical_search(h, viewer, "wolf")
+
+    assert len(hits) == 10
+    assert (hits[0]["name"], hits[0]["score"]) == ("Wolf", 1.0)
 
 
 def test_vector_search_passes_client_model_to_knn(harness, monkeypatch):

@@ -37,6 +37,7 @@ from grimoire.models import (
     Note,
     SessionEvent,
 )
+from grimoire.names import closest_name_first
 from grimoire.play_embeddings import (
     EVENT_KINDS,
     event_embedding_kind,
@@ -315,7 +316,7 @@ def _lexical_search_knowledge(
     entity_rows = session.exec(
         visible_entities_query(campaign_id, viewer)
         .where(func.lower(Entity.name).like(pattern, escape="\\"))
-        .order_by(Entity.name)
+        .order_by(*closest_name_first(q.strip()))
         .limit(per_kind_limit)
     ).all()
     if viewer == "dm":
