@@ -70,14 +70,14 @@ groups:
           runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupStale"
       - alert: CNPGWALArchiveStuck
         expr: |
-          max by (namespace, cluster) (cnpg_collector_pg_wal_archive_status{job="cnpg",value="ready"}) > 10
+          max by (namespace, cluster) (cnpg_collector_pg_wal_archive_status{job="cnpg",value="ready"} and on (namespace, cluster, pod) (cnpg_pg_replication_in_recovery{job="cnpg"} == 0)) > 10
         for: 30m
         labels:
           severity: warning
         annotations:
           summary: 'More than 10 WAL files have been ready to archive for 30 minutes on {{ $labels.cluster }}'
           action: 'Check the instance archiver logs and verify the Garage credential is present.'
-          graph: 'max by (namespace, cluster) (cnpg_collector_pg_wal_archive_status{job="cnpg",namespace={{ printf "%q" $labels.namespace }},cluster={{ printf "%q" $labels.cluster }},value="ready"})'
+          graph: 'max by (namespace, cluster) (cnpg_collector_pg_wal_archive_status{job="cnpg",namespace={{ printf "%q" $labels.namespace }},cluster={{ printf "%q" $labels.cluster }},value="ready"} and on (namespace, cluster, pod) (cnpg_pg_replication_in_recovery{job="cnpg",namespace={{ printf "%q" $labels.namespace }},cluster={{ printf "%q" $labels.cluster }}} == 0))'
           threshold: '10'
           runbook: "https://factory-runbooks.jomcgi.dev/CNPGWALArchiveStuck"
       - alert: CNPGReplicaMissing

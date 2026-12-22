@@ -78,7 +78,8 @@ spec:
   schedule: "15 3 * * *"
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid
-  startingDeadlineSeconds: 3600
+  # Catch up after an overnight cluster outage (up to 12 h past 03:15 UTC).
+  startingDeadlineSeconds: 43200
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
   jobTemplate:
@@ -193,7 +194,8 @@ spec:
   schedule: "30 3 * * *"
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid
-  startingDeadlineSeconds: 3600
+  # Catch up after an overnight cluster outage (up to 12 h past 03:30 UTC).
+  startingDeadlineSeconds: 43200
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
   jobTemplate:

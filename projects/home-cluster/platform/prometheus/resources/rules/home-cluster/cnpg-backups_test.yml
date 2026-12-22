@@ -187,6 +187,13 @@ tests:
         values: "11x30 10"
       - series: 'cnpg_collector_pg_wal_archive_status{job="cnpg",namespace="db",cluster="factory-db",pod="pg-1",value="done"}'
         values: "100x31"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="db",cluster="factory-db",pod="pg-1"}'
+        values: "0x31"
+      # Leftover .ready files on a standby replica do not trigger the alert.
+      - series: 'cnpg_collector_pg_wal_archive_status{job="cnpg",namespace="db",cluster="factory-db",pod="pg-2",value="ready"}'
+        values: "30x31"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="db",cluster="factory-db",pod="pg-2"}'
+        values: "1x31"
     alert_rule_test:
       - eval_time: 29m
         alertname: CNPGWALArchiveStuck
@@ -201,7 +208,7 @@ tests:
             exp_annotations:
               summary: 'More than 10 WAL files have been ready to archive for 30 minutes on factory-db'
               action: 'Check the instance archiver logs and verify the Garage credential is present.'
-              graph: 'max by (namespace, cluster) (cnpg_collector_pg_wal_archive_status{job="cnpg",namespace="db",cluster="factory-db",value="ready"})'
+              graph: 'max by (namespace, cluster) (cnpg_collector_pg_wal_archive_status{job="cnpg",namespace="db",cluster="factory-db",value="ready"} and on (namespace, cluster, pod) (cnpg_pg_replication_in_recovery{job="cnpg",namespace="db",cluster="factory-db"} == 0))'
               threshold: '10'
               runbook: "https://factory-runbooks.jomcgi.dev/CNPGWALArchiveStuck"
       - eval_time: 31m
