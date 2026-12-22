@@ -12,11 +12,15 @@ Flow:
      If that template already exists, has a RUNNING seed on WorkerPool/bazel-rbe,
      and no stale `bazel-rbe-*` templates remain, exit 0 immediately (~1s no-op).
   4. Wait for an ACTIVE worker on WorkerPool/bazel-rbe.
-  5. Create `bazel-rbe-<digest[:12]>` (blue/green alongside any previous seed;
+  5. Prune any excess stale `bazel-rbe-*` templates before warming the new one,
+     keeping at most one currently-running stale template for blue/green
+     rollover so piled-up templates from an outage cannot fill worker capacity
+     and deadlock seed creation.
+  6. Create `bazel-rbe-<digest[:12]>` (blue/green alongside the kept seed;
      2 CPU / 2 GiB seed limits fit two seeds plus an active child inside each
      6 CPU / 10 GiB worker pod across the 2-replica pool).
-  6. Wait for every ACTIVE worker in `bazel-rbe` to report ACTOR_STATE_RUNNING.
-  7. Retire (delete) any older `bazel-rbe-*` ActorTemplates in `bazel-rbe`.
+  7. Wait for every ACTIVE worker in `bazel-rbe` to report ACTOR_STATE_RUNNING.
+  8. Retire (delete) any remaining older `bazel-rbe-*` ActorTemplate in `bazel-rbe`.
 """
 
 from __future__ import annotations
@@ -403,17 +407,50 @@ def _worker_has_running_seed(worker: dict, template_uid: str) -> bool:
     return False
 
 
-def seed_is_running(template_uid: str) -> bool:
-    workers = pool_workers()
+def _active_pool_workers(workers: list[dict]) -> list[dict]:
     active = [
         w
         for w in workers
         if (w.get("status") or {}).get("state") == "WORKER_STATE_ACTIVE"
     ]
-    target_workers = active or workers
+    return active or workers
+
+
+def seed_is_running(template_uid: str) -> bool:
+    target_workers = _active_pool_workers(pool_workers())
     if not target_workers:
         return False
     return all(_worker_has_running_seed(w, template_uid) for w in target_workers)
+
+
+def select_blue_green_keeper(
+    stale: list[str],
+    by_name: dict[str, dict],
+    workers: list[dict],
+) -> str | None:
+    """Pick at most one currently-running stale template to keep during rollover.
+
+    Keeping only one running fallback prevents failed refreshes across multiple
+    digests from filling worker capacity (3 x 2 CPU = 6 CPU) and deadlocking
+    future seed placement.
+    """
+    target_workers = _active_pool_workers(workers)
+    if not target_workers or not stale:
+        return None
+    best_name: str | None = None
+    best_key: tuple[bool, int, str] = (False, 0, "")
+    for name in stale:
+        uid = str((by_name.get(name, {}).get("metadata") or {}).get("uid") or "")
+        if not uid:
+            continue
+        running_on = sum(1 for w in target_workers if _worker_has_running_seed(w, uid))
+        if running_on == 0:
+            continue
+        key = (running_on == len(target_workers), running_on, name)
+        if key > best_key:
+            best_key = key
+            best_name = name
+    return best_name
 
 
 def wait_for(what: str, limit: float, check) -> float:
@@ -473,13 +510,25 @@ def run() -> int:
 
     if desired_name in by_name:
         uid = str((by_name[desired_name].get("metadata") or {}).get("uid") or "")
-        if uid and seed_is_running(uid) and not stale:
+        if uid and seed_is_running(uid):
+            if not stale:
+                log(
+                    event="noop",
+                    template=desired_name,
+                    uid=uid,
+                    seconds=f"{time.monotonic() - start:.2f}",
+                    result="ok",
+                )
+                return 0
+            for old_name in stale:
+                delete_template(old_name)
+                log(step="retire_template", template=old_name)
             log(
-                event="noop",
-                template=desired_name,
-                uid=uid,
-                seconds=f"{time.monotonic() - start:.2f}",
+                event="summary",
                 result="ok",
+                template=desired_name,
+                retired=len(stale),
+                seconds=f"{time.monotonic() - start:.2f}",
             )
             return 0
 
@@ -492,6 +541,17 @@ def run() -> int:
         ),
     )
     log(step="worker_ready", pool=WORKLOAD, seconds=worker_sec)
+
+    retired_count = 0
+    remaining_stale = list(stale)
+    if stale:
+        keeper = select_blue_green_keeper(stale, by_name, pool_workers())
+        excess = [n for n in stale if n != keeper]
+        for old_name in excess:
+            delete_template(old_name)
+            log(step="prune_excess_template", template=old_name)
+            retired_count += 1
+        remaining_stale = [keeper] if keeper else []
 
     if desired_name not in by_name:
         manifest_path = WORK_DIR / f"{desired_name}.json"
@@ -511,15 +571,16 @@ def run() -> int:
     )
     log(step="seed_ready", template=desired_name, uid=uid, seconds=seed_sec)
 
-    for old_name in stale:
+    for old_name in remaining_stale:
         delete_template(old_name)
         log(step="retire_template", template=old_name)
+        retired_count += 1
 
     log(
         event="summary",
         result="ok",
         template=desired_name,
-        retired=len(stale),
+        retired=retired_count,
         seconds=f"{time.monotonic() - start:.2f}",
     )
     return 0

@@ -316,6 +316,188 @@ def test_refresh_blue_green_creates_new_seed_then_retires_old(
     assert deleted == ["bazel-rbe-aaaaaaaaaaaa"]
 
 
+def test_refresh_prunes_excess_stale_templates_before_warming_new_seed(
+    tmp_path: Path, monkeypatch
+) -> None:
+    refresh = _load_module("refresh", "refresh.py")
+    monkeypatch.setattr(refresh, "WORK_DIR", tmp_path)
+    monkeypatch.setattr(refresh, "POLL", 0.01)
+    monkeypatch.setattr(refresh, "resolve_image_digest", lambda: _DIGEST_B)
+
+    events: list[tuple[str, str]] = []
+    alive_stale = {
+        "bazel-rbe-111111111111": "u-1",
+        "bazel-rbe-222222222222": "u-2",
+        "bazel-rbe-333333333333": "u-3",
+    }
+    created = False
+
+    def fake_ate(*args: str):
+        nonlocal created
+        if args[:2] == ("get", "atespace"):
+            return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+        if args[:2] == ("get", "access-policy"):
+            out = json.dumps(
+                {
+                    "metadata": {"uid": "p-1", "version": "1"},
+                    "bindings": [
+                        {"role": "editor", "members": [refresh.BRIDGE_EDITOR]}
+                    ],
+                }
+            )
+            return SimpleNamespace(returncode=0, stdout=out, stderr="")
+        if args[:2] == ("get", "actor-templates"):
+            out = json.dumps(
+                {
+                    "actorTemplates": [
+                        {"metadata": {"name": name, "uid": uid}}
+                        for name, uid in alive_stale.items()
+                    ]
+                }
+            )
+            return SimpleNamespace(returncode=0, stdout=out, stderr="")
+        if args[:2] == ("delete", "actor-template"):
+            name = args[2]
+            events.append(("delete", name))
+            alive_stale.pop(name, None)
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        if args[:2] == ("create", "actor-template"):
+            # Excess templates must be deleted before creating the new seed so
+            # workers have capacity for blue/green rollover.
+            assert len(alive_stale) <= 1
+            created = True
+            events.append(("create", "bazel-rbe-bbbbbbbbbbbb"))
+            return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+        if args[:2] == ("get", "actor-template"):
+            assert created
+            out = json.dumps(
+                {"metadata": {"name": "bazel-rbe-bbbbbbbbbbbb", "uid": "u-b"}}
+            )
+            return SimpleNamespace(returncode=0, stdout=out, stderr="")
+        if args[:2] == ("get", "workers"):
+            # u-1 and u-2 run on both workers, u-3 is stuck unscheduled.
+            w1_seeds = [
+                {
+                    "seedActor": {"atespace": "bazel-rbe"},
+                    "templateUid": uid,
+                    "state": "ACTOR_STATE_RUNNING",
+                }
+                for name, uid in alive_stale.items()
+                if uid in ("u-1", "u-2")
+            ]
+            w2_seeds = [
+                {
+                    "seedActor": {"atespace": "bazel-rbe"},
+                    "templateUid": uid,
+                    "state": "ACTOR_STATE_RUNNING",
+                }
+                for name, uid in alive_stale.items()
+                if uid == "u-2"
+            ]
+            if created and len(alive_stale) <= 1:
+                seed_b = {
+                    "seedActor": {"atespace": "bazel-rbe"},
+                    "templateUid": "u-b",
+                    "state": "ACTOR_STATE_RUNNING",
+                }
+                w1_seeds.append(seed_b)
+                w2_seeds.append(seed_b)
+            out = json.dumps(
+                {
+                    "workers": [
+                        {
+                            "workerPool": "bazel-rbe",
+                            "status": {
+                                "state": "WORKER_STATE_ACTIVE",
+                                "seeds": w1_seeds,
+                            },
+                        },
+                        {
+                            "workerPool": "bazel-rbe",
+                            "status": {
+                                "state": "WORKER_STATE_ACTIVE",
+                                "seeds": w2_seeds,
+                            },
+                        },
+                    ]
+                }
+            )
+            return SimpleNamespace(returncode=0, stdout=out, stderr="")
+        raise AssertionError(f"unexpected call: {args}")
+
+    monkeypatch.setattr(refresh, "ate", fake_ate)
+    assert refresh.main() == 0
+    # u-2 was running on both workers so it stayed as the single blue/green
+    # fallback; u-1 (partial) and u-3 (unscheduled) were pruned BEFORE create.
+    assert events == [
+        ("delete", "bazel-rbe-111111111111"),
+        ("delete", "bazel-rbe-333333333333"),
+        ("create", "bazel-rbe-bbbbbbbbbbbb"),
+        ("delete", "bazel-rbe-222222222222"),
+    ]
+
+
+def test_refresh_retires_stale_templates_when_desired_already_running(
+    monkeypatch,
+) -> None:
+    refresh = _load_module("refresh", "refresh.py")
+    monkeypatch.setattr(refresh, "resolve_image_digest", lambda: _DIGEST_A)
+    deleted: list[str] = []
+
+    def fake_ate(*args: str):
+        if args[:2] == ("get", "atespace"):
+            return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+        if args[:2] == ("get", "access-policy"):
+            out = json.dumps(
+                {
+                    "metadata": {"uid": "p-1", "version": "1"},
+                    "bindings": [
+                        {"role": "editor", "members": [refresh.BRIDGE_EDITOR]}
+                    ],
+                }
+            )
+            return SimpleNamespace(returncode=0, stdout=out, stderr="")
+        if args[:2] == ("get", "actor-templates"):
+            out = json.dumps(
+                {
+                    "actorTemplates": [
+                        {"metadata": {"name": "bazel-rbe-aaaaaaaaaaaa", "uid": "u-a"}},
+                        {"metadata": {"name": "bazel-rbe-111111111111", "uid": "u-1"}},
+                    ]
+                }
+            )
+            return SimpleNamespace(returncode=0, stdout=out, stderr="")
+        if args[:2] == ("get", "workers"):
+            out = json.dumps(
+                {
+                    "workers": [
+                        {
+                            "workerPool": "bazel-rbe",
+                            "status": {
+                                "state": "WORKER_STATE_ACTIVE",
+                                "seeds": [
+                                    {
+                                        "seedActor": {"atespace": "bazel-rbe"},
+                                        "templateUid": "u-a",
+                                        "state": "ACTOR_STATE_RUNNING",
+                                    }
+                                ],
+                            },
+                        }
+                    ]
+                }
+            )
+            return SimpleNamespace(returncode=0, stdout=out, stderr="")
+        if args[:2] == ("delete", "actor-template"):
+            deleted.append(args[2])
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        raise AssertionError(f"unexpected call: {args}")
+
+    monkeypatch.setattr(refresh, "ate", fake_ate)
+    assert refresh.main() == 0
+    assert deleted == ["bazel-rbe-111111111111"]
+
+
 def test_seed_is_running_requires_every_active_worker_in_pool(monkeypatch) -> None:
     refresh = _load_module("refresh", "refresh.py")
     seed_b = {
