@@ -23,16 +23,27 @@ TARGET_IP="${NETCONSOLE_TARGET_IP:?set NETCONSOLE_TARGET_IP or populate ${NETCON
 TARGET_PORT="${NETCONSOLE_TARGET_PORT:-6666}"
 LOCAL_PORT="${NETCONSOLE_LOCAL_PORT:-6665}"
 CONSOLE_LOGLEVEL="${NETCONSOLE_LOGLEVEL:-6}"
+WAIT_SECONDS="${NETCONSOLE_WAIT_SECONDS:-30}"
 
 IP_BIN="${IP_BIN:-ip}"
 PING_BIN="${PING_BIN:-ping}"
 MODPROBE_BIN="${MODPROBE_BIN:-modprobe}"
 DMESG_BIN="${DMESG_BIN:-dmesg}"
+SLEEP_BIN="${SLEEP_BIN:-sleep}"
 NETCONSOLE_PARAM_FILE="${NETCONSOLE_PARAM_FILE:-/sys/module/netconsole/parameters/netconsole}"
 
-route_line="$("${IP_BIN}" -o route get "${TARGET_IP}" 2>/dev/null | head -n 1 || true)"
+route_line=""
+for ((attempt = 0; attempt <= WAIT_SECONDS; attempt++)); do
+	route_line="$("${IP_BIN}" -o route get "${TARGET_IP}" 2>/dev/null | head -n 1 || true)"
+	if [[ -n "${route_line}" ]]; then
+		break
+	fi
+	if ((attempt < WAIT_SECONDS)); then
+		"${SLEEP_BIN}" 1
+	fi
+done
 if [[ -z "${route_line}" ]]; then
-	echo "netconsole-setup: no route to ${TARGET_IP}" >&2
+	echo "netconsole-setup: no route to ${TARGET_IP} after ${WAIT_SECONDS}s" >&2
 	exit 1
 fi
 

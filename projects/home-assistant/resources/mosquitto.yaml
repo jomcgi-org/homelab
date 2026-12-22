@@ -25,8 +25,11 @@ metadata:
 spec:
   replicas: 1
   # One pod owns mosquitto.db on the local-path volume.
+  # Clear rollingUpdate explicitly so Argo CD Server-Side Apply can switch the
+  # existing RollingUpdate Deployment to Recreate.
   strategy:
     type: Recreate
+    rollingUpdate: null
   selector:
     matchLabels:
       app.kubernetes.io/name: mosquitto
