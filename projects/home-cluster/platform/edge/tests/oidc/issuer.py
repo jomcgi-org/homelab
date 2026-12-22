@@ -18,19 +18,21 @@ def encode(data):
 
 def signed_token(subject):
     now = int(time.time())
+    groups = {
+        "operator": ["authentik Admins"],
+        "factory-operator": ["factory-operators"],
+        "applicant": ["applicants"],
+        # A member of the homelab Discord server and nothing else.
+        "member": ["discord-1501965852042330302"],
+    }[subject]
     claims = {
         "iss": ISSUER,
         "aud": "factory-edge",
         "sub": subject,
         "iat": now,
         "exp": now + 600,
-        "groups": {
-            "operator": ["authentik Admins"],
-            "factory-operator": ["factory-operators"],
-            "applicant": ["applicants"],
-            # A member of the homelab Discord server and nothing else.
-            "member": ["discord-1501965852042330302"],
-        }[subject],
+        "groups": groups,
+        "edge_groups": ",".join(groups),
     }
     header = {"alg": "RS256", "kid": "test"}
     payload = ".".join(encode(json.dumps(part).encode()) for part in [header, claims])
@@ -73,7 +75,10 @@ class Fixture(BaseHTTPRequestHandler):
                 }
             )
         else:
-            self.reply({"authorization": self.headers.get("Authorization")})
+            out = {"authorization": self.headers.get("Authorization")}
+            if "X-Hindsight-Groups" in self.headers:
+                out["hindsight_groups"] = self.headers.get("X-Hindsight-Groups")
+            self.reply(out)
 
     def do_POST(self):
         assert self.path == "/application/o/token/"
