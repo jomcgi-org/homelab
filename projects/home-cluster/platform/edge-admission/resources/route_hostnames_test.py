@@ -11,7 +11,6 @@ EDGE_HOSTNAMES = (
     "factory.jomcgi.dev",
     "factory-argocd.jomcgi.dev",
     "factory-auth.jomcgi.dev",
-    "factory-trips.jomcgi.dev",
     "factory-plan.jomcgi.dev",
     "factory-grafana.jomcgi.dev",
     "factory-runbooks.jomcgi.dev",
@@ -21,7 +20,6 @@ EDGE_HOSTNAMES = (
     "home.jomcgi.dev",
     "artifact.jomcgi.dev",
     "github-hooks.jomcgi.dev",
-    "friends.jomcgi.dev",
     "grimoire.jomcgi.dev",
 )
 
@@ -90,14 +88,11 @@ def test_warn_only_binding_fails_enforcement(route_specs):
         ),
         ("factory-landing", "h == 'factory.jomcgi.dev'"),
         ("argocd", "h == 'factory-argocd.jomcgi.dev'"),
-        ("trips", None),
     ],
 )
 def test_application_hostnames(route_specs, namespace, predicate):
     restriction = (
         f"size(object.spec.hostnames) > 0 && object.spec.hostnames.all(h, {predicate})"
-        if predicate
-        else "object.spec.hostnames == ['factory-trips.jomcgi.dev']"
     )
     expected = (
         f"request.namespace != '{namespace}' || "

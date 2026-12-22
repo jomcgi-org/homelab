@@ -62,7 +62,6 @@ def assert_gateway_route_namespaces(listeners):
         "argocd",
         "factory",
         "grafana",
-        "trips",
         "factory-landing",
         "grimoire",
     }
@@ -252,12 +251,10 @@ def test_no_edge_route_forwards_the_access_token(docs):
         "artifact-share-no-gateway-oidc",
         "kube-api-authentik-jwt",
         "github-hooks-public",
-        # The Grimoire login, its anonymous join landing and the redirect
-        # from the old host
+        # The Grimoire login and its anonymous join landing
         # (projects/grimoire/campaign/chart/grimoire_browser_lane_test.py).
         "grimoire-campaign",
         "grimoire-campaign-invitation-public",
-        "grimoire-legacy-public",
     }
     assert {p["metadata"]["namespace"] for p in policies.values()} == {"edge"}
     for name, policy in policies.items():
@@ -741,7 +738,6 @@ def test_edge_hostnames_are_owned_and_published():
     for host in (
         "factory-kube.jomcgi.dev",
         "github-hooks.jomcgi.dev",
-        "friends.jomcgi.dev",
         "grimoire.jomcgi.dev",
     ):
         assert {
@@ -788,10 +784,11 @@ def test_edge_hostnames_are_owned_and_published():
     assert {
         "factory-kube.jomcgi.dev",
         "github-hooks.jomcgi.dev",
-        "friends.jomcgi.dev",
         "grimoire.jomcgi.dev",
     } <= set(hostnames)
     assert "notes.jomcgi.dev" not in set(hostnames)
+    assert "friends.jomcgi.dev" not in set(hostnames)
+    assert "factory-trips.jomcgi.dev" not in set(hostnames)
     assert "factory-agents.jomcgi.dev" not in set(hostnames)
     assert "t3.jomcgi.dev" in route["spec"]["hostnames"]
     assert route["spec"]["rules"] == [

@@ -12,9 +12,6 @@ ReferenceGrant in the grimoire namespace lets them name the API Service.
                                 app at / for everything else
   grimoire-campaign-invitation  exactly /join: the anonymous join landing,
                                 rate limited
-  grimoire-legacy               anonymous, on grimoire.legacyHostname: a 301
-                                from /grimoire/<path> to /<path> on
-                                grimoire.hostname
 
 The login policy replaces the gateway-wide operator policy on this route: any
 account the grimoire application admits may sign in, and the API then checks
@@ -233,50 +230,6 @@ spec:
         - limit:
             requests: 30
             unit: Minute
----
-# Links from before the move (HOME-1841): /grimoire/<path> on the old host
-# goes to /<path> here, with its query string. The Location has no fragment,
-# so the browser keeps the link's own: a join link's #<token> survives.
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata:
-  name: grimoire-legacy
-  namespace: {{ $.Release.Namespace }}
-spec:
-  parentRefs:
-    - group: gateway.networking.k8s.io
-      kind: Gateway
-      name: edge
-  hostnames:
-    - {{ .legacyHostname }}
-  rules:
-    - matches:
-        - path:
-            type: PathPrefix
-            value: /grimoire
-      filters:
-        - type: RequestRedirect
-          requestRedirect:
-            scheme: https
-            hostname: {{ .hostname }}
-            path:
-              type: ReplacePrefixMatch
-              replacePrefixMatch: /
-            statusCode: 301
----
-# The redirect reads nothing and forwards nothing, so it needs no sign-in.
-apiVersion: gateway.envoyproxy.io/v1alpha1
-kind: SecurityPolicy
-metadata:
-  name: grimoire-legacy-public
-  namespace: {{ $.Release.Namespace }}
-spec:
-  targetRefs:
-    - group: gateway.networking.k8s.io
-      kind: HTTPRoute
-      name: grimoire-legacy
-  authorization:
-    defaultAction: Allow
 ---
 apiVersion: gateway.networking.k8s.io/v1beta1
 kind: ReferenceGrant

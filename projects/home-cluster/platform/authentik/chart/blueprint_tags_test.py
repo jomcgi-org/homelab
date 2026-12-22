@@ -228,7 +228,6 @@ def test_factory_edge_and_argocd_callback_hosts():
         "https://factory.jomcgi.dev/admin/codex/oauth2/callback",
         "https://factory-argocd.jomcgi.dev/oauth2/callback",
         "https://factory-plan.jomcgi.dev/oauth2/callback",
-        "https://factory-trips.jomcgi.dev/oauth2/callback",
         "https://factory-grafana.jomcgi.dev/oauth2/callback",
         "https://factory-runbooks.jomcgi.dev/oauth2/callback",
         "https://t3.jomcgi.dev/oauth2/callback",

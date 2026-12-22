@@ -58,14 +58,11 @@ boundary: a rule below broken on them is critical.
     `/api` and `/internal` path with 404 at the edge; the API checks
     campaign roles. `grimoire-campaign-invitation-public` allows the
     `grimoire-campaign-invitation` route anonymously: exactly `/join`, the
-    join landing, rate limited. `grimoire-legacy-public` allows the
-    `grimoire-legacy` route anonymously: a 301 from
-    friends.jomcgi.dev/grimoire/<path> to /<path> on grimoire.jomcgi.dev,
-    with no backend
+    join landing, rate limited
     ([plan](../../grimoire/ARCHITECTURE.md),
     [HOME-1841](https://factory-plan.jomcgi.dev/factory/issue/HOME-1841)).
     `grimoire_browser_lane_test.py` in `projects/grimoire/campaign/chart`
-    pins all three.
+    pins both.
 
   In `projects/home-cluster/platform/edge/chart/edge_test.py`,
   `test_only_kagent_forwards_the_access_token` pins the edge chart policies,
