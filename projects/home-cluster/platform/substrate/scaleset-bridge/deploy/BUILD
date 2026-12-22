@@ -1,6 +1,7 @@
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # gazelle:exclude deploy_test.py
+# gazelle:exclude onepassword
 
 filegroup(
     name = "factory_render_inputs",
