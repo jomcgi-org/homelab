@@ -208,3 +208,40 @@ def test_seed_entrypoint_run_jit_starts_once_and_exits_on_completion(
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_warm_seed_preserves_matching_lockfile_and_omits_nofetch(
+    tmp_path: Path, monkeypatch
+) -> None:
+    ep = _load_entrypoint()
+    ws = tmp_path / "ws"
+    out_root = tmp_path / "bazel-out"
+    ws.mkdir()
+    out_root.mkdir()
+    ws_lock = ws / "MODULE.bazel.lock"
+    cached_lock = out_root / "MODULE.bazel.lock"
+    ws_lock.write_text('{"lockFileVersion": 11}\n')
+    cached_lock.write_text('{"lockFileVersion": 11}\n')
+    before_stat = ws_lock.stat()
+
+    monkeypatch.setattr(ep, "WORKSPACE", ws)
+    monkeypatch.setattr(ep, "OUTPUT_USER_ROOT", str(out_root))
+
+    seen_cmds: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        seen_cmds.append(cmd)
+        if cmd[-2:] == ["info", "server_pid"]:
+            return SimpleNamespace(returncode=0, stdout="42\n", stderr="")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(ep.subprocess, "run", fake_run)
+
+    pid, _ = ep.warm_seed(["//demo:test"])
+    assert pid == 42
+    assert "--nofetch" not in seen_cmds[0]
+    assert "--lockfile_mode=error" in seen_cmds[0]
+    # Matching lockfile bytes must not rewrite or churn mtime/inode.
+    after_stat = ws_lock.stat()
+    assert after_stat.st_mtime_ns == before_stat.st_mtime_ns
+    assert after_stat.st_ino == before_stat.st_ino

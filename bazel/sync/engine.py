@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
 import sys
 from collections.abc import Sequence
@@ -72,6 +74,8 @@ SKIP_DIR_NAMES = frozenset(
 _MAX_HEADER_READ_LEN = (
     max(len(GENERATED_HEADER_BYTES), len(GAZELLE_GO_HEADER_BYTES)) + 1
 )
+GO_SYNC_STAMP_PATH = "bazel/.sync-go.stamp"
+_GO_SYNC_STAMP_VERSION = "v1"
 
 
 @dataclass(frozen=True)
@@ -84,6 +88,8 @@ class WorkspaceScan:
     py_manifests: frozenset[str] = frozenset()
     py_source_dirs: frozenset[str] = frozenset()
     gazelle_go_files: frozenset[str] = frozenset()
+    go_source_files: frozenset[str] = frozenset()
+    go_source_dirs: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -178,6 +184,8 @@ def scan_workspace(workspace: Path) -> WorkspaceScan:
     image_manifests: set[str] = set()
     py_manifests: set[str] = set()
     py_source_dirs: set[str] = set()
+    go_source_files: set[str] = set()
+    go_source_dirs: set[str] = set()
     root_path = workspace.resolve()
 
     for current_dir, dirnames, filenames in os.walk(root_path):
@@ -187,6 +195,7 @@ def scan_workspace(workspace: Path) -> WorkspaceScan:
         if rel_dir == ".":
             rel_dir = ""
         has_py_src = False
+        has_go_src = False
         for filename in filenames:
             full_path = dir_path / filename
             if full_path.is_symlink():
@@ -200,6 +209,9 @@ def scan_workspace(workspace: Path) -> WorkspaceScan:
                 py_manifests.add(rel_path)
             if filename.endswith(".py"):
                 has_py_src = True
+            if filename.endswith((".go", ".proto")):
+                go_source_files.add(rel_path)
+                has_go_src = True
             if filename in BUILD_FILENAMES or filename.endswith(
                 (".bazel", ".bzl", ".WORKSPACE")
             ):
@@ -211,6 +223,8 @@ def scan_workspace(workspace: Path) -> WorkspaceScan:
                         gazelle_go_files.add(rel_path)
         if has_py_src and rel_dir:
             py_source_dirs.add(rel_dir)
+        if has_go_src:
+            go_source_dirs.add(rel_dir)
 
     return WorkspaceScan(
         build_files=frozenset(build_files),
@@ -219,6 +233,8 @@ def scan_workspace(workspace: Path) -> WorkspaceScan:
         py_manifests=frozenset(py_manifests),
         py_source_dirs=frozenset(py_source_dirs),
         gazelle_go_files=frozenset(gazelle_go_files),
+        go_source_files=frozenset(go_source_files),
+        go_source_dirs=frozenset(go_source_dirs),
     )
 
 
@@ -521,6 +537,123 @@ def sync_workspace(
     return result
 
 
+def compute_go_sync_stamp(
+    workspace: Path,
+    *,
+    config_path: Path | None = None,
+) -> str:
+    """Compute a hermetic SHA-256 stamp of all Gazelle Go/proto inputs and outputs."""
+    root = workspace.resolve()
+    config = load_config(root, config_path=config_path)
+    scan = scan_workspace(root)
+    expected = compute_expected_files(root, config, scan)
+
+    h = hashlib.sha256()
+    h.update(f"version:{_GO_SYNC_STAMP_VERSION}\0".encode("utf-8"))
+
+    # 1. go.mod and go_repo_config (captures module deps + bazel.toml [go.repo_naming_conventions])
+    go_mod_path = root / "go.mod"
+    if go_mod_path.is_file():
+        h.update(b"go_mod\0" + go_mod_path.read_bytes() + b"\0")
+    repo_cfg = expected.get(GO_REPO_CONFIG_PATH, "")
+    h.update(b"go_repo_config\0" + repo_cfg.encode("utf-8") + b"\0")
+
+    # 2. [go.packages] overrides in bazel.toml and go_overrides.py implementation
+    overrides_json = json.dumps(
+        config.go_packages, sort_keys=True, separators=(",", ":")
+    )
+    h.update(b"go_packages\0" + overrides_json.encode("utf-8") + b"\0")
+    go_overrides_src = root / "bazel/sync/go_overrides.py"
+    if go_overrides_src.is_file():
+        h.update(b"go_overrides_py\0" + go_overrides_src.read_bytes() + b"\0")
+
+    # 3. Non-ephemeral BUILD files: full bytes in Go/proto dirs, # gazelle: directives elsewhere
+    h.update(b"directives\0")
+    for rel_path in sorted(scan.build_files - scan.gazelle_go_files):
+        full_path = root / rel_path
+        rel_dir = Path(rel_path).parent.as_posix()
+        if rel_dir == ".":
+            rel_dir = ""
+        try:
+            raw = full_path.read_bytes()
+        except OSError:
+            continue
+        if rel_dir in scan.go_source_dirs:
+            h.update(b"B:" + rel_path.encode("utf-8") + b"\0" + raw + b"\0")
+        else:
+            directives = [
+                line.strip()
+                for line in raw.splitlines()
+                if line.lstrip().startswith(b"# gazelle:")
+            ]
+            if directives:
+                h.update(
+                    b"D:"
+                    + rel_path.encode("utf-8")
+                    + b"\0"
+                    + b"\n".join(directives)
+                    + b"\0"
+                )
+
+    # 4. Every *.go and *.proto source file (path + full content)
+    h.update(b"sources\0")
+    for rel_path in sorted(scan.go_source_files):
+        full_path = root / rel_path
+        try:
+            raw = full_path.read_bytes()
+        except OSError:
+            continue
+        h.update(rel_path.encode("utf-8") + b"\0" + raw + b"\0")
+
+    # 5. Every existing ephemeral Gazelle Go BUILD file (path + full content)
+    h.update(b"gazelle_go_builds\0")
+    for rel_path in sorted(scan.gazelle_go_files):
+        full_path = root / rel_path
+        try:
+            raw = full_path.read_bytes()
+        except OSError:
+            continue
+        h.update(rel_path.encode("utf-8") + b"\0" + raw + b"\0")
+
+    return h.hexdigest()
+
+
+def go_sync_stamp_matches(
+    workspace: Path,
+    *,
+    config_path: Path | None = None,
+) -> bool:
+    """Return True when GO_SYNC_STAMP_PATH exists and matches current Go/proto state."""
+    root = workspace.resolve()
+    stamp_file = root / GO_SYNC_STAMP_PATH
+    if not stamp_file.is_file():
+        return False
+    try:
+        recorded = stamp_file.read_text(encoding="utf-8").strip()
+    except OSError:
+        return False
+    if not recorded:
+        return False
+    return recorded == compute_go_sync_stamp(root, config_path=config_path)
+
+
+def write_go_sync_stamp(
+    workspace: Path,
+    *,
+    config_path: Path | None = None,
+) -> str:
+    """Write the current Go/proto sync stamp (no-op write when unchanged)."""
+    root = workspace.resolve()
+    stamp = compute_go_sync_stamp(root, config_path=config_path)
+    stamp_file = root / GO_SYNC_STAMP_PATH
+    desired = f"{stamp}\n".encode("utf-8")
+    if stamp_file.is_file() and stamp_file.read_bytes() == desired:
+        return stamp
+    stamp_file.parent.mkdir(parents=True, exist_ok=True)
+    stamp_file.write_bytes(desired)
+    return stamp
+
+
 def format_report(result: SyncResult) -> str:
     """Format a human-readable report for CLI output."""
     lines: list[str] = []
@@ -631,6 +764,16 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Stamp newly generated pure Go BUILD files, clean stale ones, and sync generated files.",
     )
+    parser.add_argument(
+        "--check-go-stamp",
+        action="store_true",
+        help="Sync non-Go generated files and exit 0 only when the hermetic Go sync stamp matches.",
+    )
+    parser.add_argument(
+        "--write-go-stamp",
+        action="store_true",
+        help="Write the hermetic Go sync stamp after a successful --post-gazelle run.",
+    )
     return parser
 
 
@@ -638,9 +781,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint returning process exit status."""
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
-    if args.check and (args.seed_go or args.post_gazelle):
+    if args.check and (
+        args.seed_go or args.post_gazelle or args.check_go_stamp or args.write_go_stamp
+    ):
         print(
-            "bazel-sync: error: --check cannot be combined with --seed-go or --post-gazelle",
+            "bazel-sync: error: --check cannot be combined with --seed-go, "
+            "--post-gazelle, --check-go-stamp, or --write-go-stamp",
+            file=sys.stderr,
+        )
+        return 2
+    if args.check_go_stamp and (args.seed_go or args.post_gazelle):
+        print(
+            "bazel-sync: error: --check-go-stamp cannot be combined with "
+            "--seed-go or --post-gazelle",
             file=sys.stderr,
         )
         return 2
@@ -648,12 +801,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     workspace = resolve_workspace(args.workspace)
 
     try:
+        if args.check_go_stamp:
+            result = sync_workspace(workspace, check=False)
+            if not result.ok or not go_sync_stamp_matches(workspace):
+                return 1
+            report = format_report(result)
+            if report:
+                print(report, file=sys.stdout)
+            return 0
+
         result = sync_workspace(
             workspace,
             check=args.check,
             seed_go=args.seed_go,
             post_gazelle=args.post_gazelle,
         )
+        if args.write_go_stamp and result.ok:
+            write_go_sync_stamp(workspace)
     except (ConfigError, StarlarkParseError) as exc:
         print(f"bazel-sync: error: {exc}", file=sys.stderr)
         return 1

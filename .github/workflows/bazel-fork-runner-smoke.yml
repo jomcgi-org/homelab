@@ -39,8 +39,11 @@ jobs:
           echo "NativeLink RBE: ${endpoint}"
 
           cd "${ws}"
-          git fetch --depth=1 origin "${GITHUB_SHA}"
-          git checkout -q -f FETCH_HEAD
+          current_head="$(git rev-parse HEAD 2>/dev/null || true)"
+          if [[ "${current_head}" != "${GITHUB_SHA}" ]]; then
+            git fetch --depth=1 origin "${GITHUB_SHA}"
+            git checkout -q -f FETCH_HEAD
+          fi
           ./bazel/sync/sync-all.sh
 
           bazel_base=(
