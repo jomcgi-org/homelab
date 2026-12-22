@@ -40,15 +40,17 @@ env:
   ACTIONS_RUNNER_VERSION: 2.339.1
   ACTIONS_RUNNER_SHA256: 54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
   BASE_SCHEMA_VERSION: v2
-  CACHE_SCHEMA_VERSION: v6
+  CACHE_SCHEMA_VERSION: v7
   # Pre-fetch external repos needed by PR affected-target queries and representative
-  # Go, Python, Helm, CI, and substrate tests so normal PRs run 100% offline from
-  # Layer 2 while keeping image size and inode count compact for atelet mkfs.erofs
-  # (1Gi limit) and keeping seed boot fast (seed_entrypoint.py warms WARM_TARGETS).
+  # Go, Python, Helm, CI, TLA+, and substrate tests so normal PRs run offline from
+  # Layer 2 while keeping image size (~1 GB) well inside atelet's 5m pull / 1Gi erofs
+  # limits and keeping seed boot fast (seed_entrypoint.py warms tests(//...) + WARM_TARGETS).
   PREFETCH_TARGETS: >-
     //projects/home-cluster/platform/nativelink/resources:nativelink_test
     //projects/factory/observe/...
     //projects/factory/broker/...
+    //projects/factory/connector/specs:recovery_hold_test
+    //projects/home-cluster/platform/t3-ate/specs:thread_lifecycle_witness_test_everystate
     //bazel/helm/...
     //bazel/tools/ci/...
     //projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh:all
@@ -149,6 +151,7 @@ jobs:
             echo "lock_hash=${lock_hash}"
             echo "gazelle_hash=${gazelle_hash}"
             echo "published_gazelle_hash=${published_gazelle_hash}"
+            echo "published_cache_schema=${published_cache_schema}"
             echo "warm_targets=${WARM_TARGETS}"
             echo "base_ref=${BASE_IMAGE_REPO}:${bazel_version}-${BASE_SCHEMA_VERSION}"
             echo "cache_ref=${CACHE_IMAGE_REPO}:${bazel_version}-${lock_hash}"
@@ -214,6 +217,7 @@ jobs:
           WARM_TARGETS: ${{ steps.check.outputs.warm_targets }}
           GAZELLE_HASH: ${{ steps.check.outputs.gazelle_hash }}
           PUBLISHED_GAZELLE_HASH: ${{ steps.check.outputs.published_gazelle_hash }}
+          PUBLISHED_CACHE_SCHEMA: ${{ steps.check.outputs.published_cache_schema }}
         run: |
           set -euo pipefail
           if crane manifest "${CACHE_REF}" >/dev/null 2>&1; then
@@ -226,19 +230,24 @@ jobs:
           mkdir -p "${work}/bazel-out/repo-cache" "${work}/bazel-out/repo-contents-cache" "${work}/ws" "${work}/usr/bin"
           tar -cf - --exclude='.git' . | tar -xf - -C "${work}/ws"
 
-          # Pre-seed content-addressed repo caches (and unchanged homelab-gazelle) from
-          # the previous published :main seed image so Layer 2 rebuilds fetch only deltas
-          # instead of re-downloading ~2.8 GB of external repos from scratch.
-          if docker pull --platform linux/amd64 "${IMAGE_REPO}:main" >/dev/null 2>&1; then
-            echo "Seeding Layer 2 caches from ${IMAGE_REPO}:main"
+          # Pre-seed content-addressed repo caches only when CACHE_SCHEMA_VERSION
+          # matches (so schema bumps prune stale blobs cleanly), and reuse unchanged
+          # /usr/bin/homelab-gazelle whenever gazelle_hash matches.
+          reuse_cache="$([ "${PUBLISHED_CACHE_SCHEMA}" = "${CACHE_SCHEMA_VERSION}" ] && echo 1 || echo 0)"
+          reuse_gazelle="$([ -n "${GAZELLE_HASH}" ] && [ "${GAZELLE_HASH}" = "${PUBLISHED_GAZELLE_HASH}" ] && echo 1 || echo 0)"
+          if [[ "${reuse_cache}" == "1" || "${reuse_gazelle}" == "1" ]] && docker pull --platform linux/amd64 "${IMAGE_REPO}:main" >/dev/null 2>&1; then
+            echo "Seeding Layer 2 from ${IMAGE_REPO}:main (cache=${reuse_cache}, gazelle=${reuse_gazelle})"
             docker run --rm --platform linux/amd64 \
-              -e REUSE_GAZELLE="$([ -n "${GAZELLE_HASH}" ] && [ "${GAZELLE_HASH}" = "${PUBLISHED_GAZELLE_HASH}" ] && echo 1 || echo 0)" \
+              -e REUSE_CACHE="${reuse_cache}" \
+              -e REUSE_GAZELLE="${reuse_gazelle}" \
               -v "${work}/bazel-out:/dst-bazel-out" \
               -v "${work}/usr/bin:/dst-bin" \
               --entrypoint bash \
               "${IMAGE_REPO}:main" -c '
-                cp -a /bazel-out/repo-cache/. /dst-bazel-out/repo-cache/ 2>/dev/null || true
-                cp -a /bazel-out/repo-contents-cache/. /dst-bazel-out/repo-contents-cache/ 2>/dev/null || true
+                if [[ "${REUSE_CACHE}" == "1" ]]; then
+                  cp -a /bazel-out/repo-cache/. /dst-bazel-out/repo-cache/ 2>/dev/null || true
+                  cp -a /bazel-out/repo-contents-cache/. /dst-bazel-out/repo-contents-cache/ 2>/dev/null || true
+                fi
                 if [[ "${REUSE_GAZELLE}" == "1" && -x /usr/bin/homelab-gazelle ]]; then
                   cp -a /usr/bin/homelab-gazelle /dst-bin/homelab-gazelle
                   echo "Reused prebuilt /usr/bin/homelab-gazelle"
@@ -250,7 +259,7 @@ jobs:
           sudo chmod 0755 "${work}/bazel-out" "${work}/usr" "${work}/usr/bin"
           chmod 0777 "${work}" "${work}/ws"
 
-          warm_query='let all_tests = tests(//...) in tests(rdeps(deps($all_tests), set("//projects/home-cluster/platform/nativelink/resources:nativelink_test.py")))'
+          warm_query="tests(//...)"
 
           # 1. Build pure-Go /usr/bin/homelab-gazelle (unless reused from :main) in a
           #    throwaway output_user_root sharing repo caches so compiled Go outputs do

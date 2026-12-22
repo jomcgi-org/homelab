@@ -62,10 +62,7 @@ WARM_TARGETS = [
     ).split()
     if t
 ]
-DEFAULT_WARM_QUERY = (
-    "let all_tests = tests(//...) in "
-    'tests(rdeps(deps($all_tests), set("//projects/home-cluster/platform/nativelink/resources:nativelink_test.py")))'
-)
+DEFAULT_WARM_QUERY = "tests(//...)"
 WARM_QUERY = os.environ.get("BAZEL_WARM_QUERY", DEFAULT_WARM_QUERY).strip()
 PORT = int(os.environ.get("BAZEL_SEED_PORT", "80"))
 CHECKPOINT = os.environ.get("BAZEL_SEED_CHECKPOINT", "1") != "0"
