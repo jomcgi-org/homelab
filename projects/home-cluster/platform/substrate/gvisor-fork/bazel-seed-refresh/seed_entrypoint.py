@@ -29,7 +29,6 @@ import http.server
 import json
 import os
 import re
-import shutil
 import socket
 import subprocess
 import sys
@@ -120,8 +119,14 @@ def warm_seed(targets: list[str]) -> tuple[int, float]:
     """Warm the Bazel Skyframe JVM offline with nativelink toolchain options."""
     start = time.monotonic()
     cached_lock = Path(OUTPUT_USER_ROOT) / "MODULE.bazel.lock"
+    workspace_lock = WORKSPACE / "MODULE.bazel.lock"
     if cached_lock.exists():
-        shutil.copyfile(cached_lock, WORKSPACE / "MODULE.bazel.lock")
+        cached_bytes = cached_lock.read_bytes()
+        if not workspace_lock.exists() or workspace_lock.read_bytes() != cached_bytes:
+            workspace_lock.write_bytes(cached_bytes)
+    # Match runtime fetch mode (default --fetch) so forked children do not flip
+    # Skyframe's repository fetch PrecomputedValue; seed sandbox has loopback-only
+    # networking and Layer 2 already verified 100% offline boot with --nofetch.
     cmd = [
         *bazel_base_argv(),
         "build",
@@ -132,7 +137,6 @@ def warm_seed(targets: list[str]) -> tuple[int, float]:
         "--noremote_accept_cached",
         "--noremote_upload_local_results",
         "--lockfile_mode=error",
-        "--nofetch",
         *repo_cache_flags(),
         "--",
         *targets,

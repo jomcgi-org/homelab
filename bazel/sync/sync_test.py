@@ -15,7 +15,10 @@ from pathlib import Path
 from bazel.sync import GAZELLE_GO_HEADER, GENERATED_HEADER
 from bazel.sync.config import ConfigError, _parse_toml_fallback, load_config, parse_toml
 from bazel.sync.engine import (
+    GO_SYNC_STAMP_PATH,
+    compute_go_sync_stamp,
     format_report,
+    go_sync_stamp_matches,
     has_gazelle_go_header,
     has_generated_header,
     main,
@@ -2280,6 +2283,153 @@ allow_manual_build_files = []
             )
             with self.assertRaises(ConfigError):
                 load_config(root)
+
+
+class GoSyncStampTest(unittest.TestCase):
+    def _make_go_workspace(self, root: Path) -> Path:
+        _write(
+            root,
+            "bazel.toml",
+            """[sync]
+generated_module = "bazel/generated.MODULE.bazel"
+allow_manual_build_files = ["BUILD"]
+
+[go.packages."projects/demo"]
+lib_testonly = true
+""",
+        )
+        _write(root, "BUILD", "# gazelle:prefix github.com/example/demo\n")
+        _write(root, "MODULE.bazel", 'module(name = "demo")\n')
+        _write(
+            root,
+            "go.mod",
+            "module github.com/example/demo\n\nrequire github.com/google/uuid v1.6.0\n",
+        )
+        _write(root, "projects/demo/demo.go", "package demo\n")
+        _write(
+            root,
+            "projects/demo/BUILD",
+            """load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "demo",
+    srcs = ["demo.go"],
+    importpath = "github.com/example/demo/projects/demo",
+    visibility = ["//visibility:public"],
+)
+""",
+        )
+        return root / "projects/demo/BUILD"
+
+    def test_go_stamp_skips_churn_when_unchanged_and_invalidates_on_inputs(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            go_build = self._make_go_workspace(root)
+
+            # Without a stamp file, --check-go-stamp misses.
+            buf = io.StringIO()
+            with redirect_stdout(buf), redirect_stderr(buf):
+                self.assertEqual(
+                    main(["--workspace", str(root), "--check-go-stamp"]), 1
+                )
+
+            # --post-gazelle --write-go-stamp patches, stamps, and writes the Go stamp.
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    main(
+                        [
+                            "--workspace",
+                            str(root),
+                            "--post-gazelle",
+                            "--write-go-stamp",
+                        ]
+                    ),
+                    0,
+                )
+            self.assertTrue((root / GO_SYNC_STAMP_PATH).is_file())
+            self.assertTrue(go_sync_stamp_matches(root))
+
+            # Repeat --check-go-stamp hits and leaves Go BUILD inode + mtime untouched.
+            before = go_build.stat()
+            out = io.StringIO()
+            with redirect_stdout(out), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    main(["--workspace", str(root), "--check-go-stamp"]), 0
+                )
+            after = go_build.stat()
+            self.assertEqual(after.st_ino, before.st_ino)
+            self.assertEqual(after.st_mtime_ns, before.st_mtime_ns)
+
+            # Editing a non-Go file keeps the Go stamp valid.
+            _write(root, "docs/note.md", "hello\n")
+            self.assertTrue(go_sync_stamp_matches(root))
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    main(["--workspace", str(root), "--check-go-stamp"]), 0
+                )
+
+            # Editing a .go file invalidates the stamp.
+            orig_go = (root / "projects/demo/demo.go").read_text(encoding="utf-8")
+            _write(root, "projects/demo/demo.go", "package demo\n// changed\n")
+            self.assertFalse(go_sync_stamp_matches(root))
+            _write(root, "projects/demo/demo.go", orig_go)
+            self.assertTrue(go_sync_stamp_matches(root))
+
+            # Adding a .proto file invalidates the stamp.
+            _write(root, "projects/demo/api.proto", 'syntax = "proto3";\n')
+            self.assertFalse(go_sync_stamp_matches(root))
+            (root / "projects/demo/api.proto").unlink()
+            self.assertTrue(go_sync_stamp_matches(root))
+
+            # Editing a # gazelle: directive in root BUILD invalidates the stamp.
+            _write(root, "BUILD", "# gazelle:prefix github.com/example/other\n")
+            self.assertFalse(go_sync_stamp_matches(root))
+            _write(root, "BUILD", "# gazelle:prefix github.com/example/demo\n")
+            self.assertTrue(go_sync_stamp_matches(root))
+
+            # Editing go.mod invalidates the stamp.
+            orig_mod = (root / "go.mod").read_text(encoding="utf-8")
+            _write(
+                root,
+                "go.mod",
+                "module github.com/example/demo\n\nrequire github.com/google/uuid v1.7.0\n",
+            )
+            self.assertFalse(go_sync_stamp_matches(root))
+            _write(root, "go.mod", orig_mod)
+            self.assertTrue(go_sync_stamp_matches(root))
+
+            # Editing [go.packages] override in bazel.toml invalidates the stamp.
+            orig_toml = (root / "bazel.toml").read_text(encoding="utf-8")
+            _write(
+                root,
+                "bazel.toml",
+                orig_toml.replace("lib_testonly = true", "lib_testonly = false"),
+            )
+            self.assertFalse(go_sync_stamp_matches(root))
+            _write(root, "bazel.toml", orig_toml)
+            self.assertTrue(go_sync_stamp_matches(root))
+
+            # Deleting or mutating an ephemeral Go BUILD invalidates the stamp.
+            orig_build = go_build.read_bytes()
+            go_build.write_bytes(orig_build + b"# tampered\n")
+            self.assertFalse(go_sync_stamp_matches(root))
+            go_build.write_bytes(orig_build)
+            self.assertTrue(go_sync_stamp_matches(root))
+
+            # Stamp computation is deterministic.
+            self.assertEqual(compute_go_sync_stamp(root), compute_go_sync_stamp(root))
+
+            # Conflicting CLI flag combinations exit 2.
+            for bad_flags in (
+                ["--check", "--check-go-stamp"],
+                ["--check", "--write-go-stamp"],
+                ["--check-go-stamp", "--seed-go"],
+                ["--check-go-stamp", "--post-gazelle"],
+            ):
+                with redirect_stderr(io.StringIO()):
+                    self.assertEqual(main(["--workspace", str(root), *bad_flags]), 2)
 
 
 if __name__ == "__main__":

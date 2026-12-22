@@ -8,6 +8,12 @@ if [[ -z "$workspace" ]]; then
 fi
 cd "$workspace"
 
+# Fast path: sync non-Go generated files (zero-write when unchanged) and skip
+# --seed-go / Gazelle / --post-gazelle when the hermetic Go input+output stamp matches.
+if ./bazel/sync/bazel-sync --check-go-stamp; then
+	exit 0
+fi
+
 ./bazel/sync/bazel-sync --seed-go
 
 repo_config="$workspace/bazel/generated.go_repo_config.WORKSPACE"
@@ -82,4 +88,4 @@ else
 	"$bazel_bin" run //:gazelle --config=ci --remote_download_toplevel -- -lang=go,proto
 fi
 
-./bazel/sync/bazel-sync --post-gazelle
+./bazel/sync/bazel-sync --post-gazelle --write-go-stamp

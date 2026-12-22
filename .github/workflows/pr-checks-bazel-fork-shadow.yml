@@ -83,7 +83,10 @@ jobs:
             git fetch --no-tags origin "${head_spec}"
           head_sha="$(git rev-parse FETCH_HEAD)"
 
-          git checkout -q -f "${head_sha}"
+          current_head="$(git rev-parse HEAD 2>/dev/null || true)"
+          if [[ "${current_head}" != "${head_sha}" ]]; then
+            git checkout -q -f "${head_sha}"
+          fi
 
           merge_base=""
           if ! merge_base="$(git merge-base "${base_sha}" HEAD 2>/dev/null)"; then
