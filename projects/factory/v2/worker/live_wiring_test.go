@@ -269,6 +269,55 @@ func TestLiveItsaplanReconcilerPaginatesByReadyColumnFiltersCodingAgentAndCapsCo
 	}
 }
 
+func TestLiveItsaplanReconcilerSkipsHumanAssignedDeferredAndPrioritizesHigh(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "apiKey")
+	if err := os.WriteFile(keyFile, []byte("k-coord\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	trackerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/projects/HOME":
+			_, _ = w.Write([]byte(`{
+				"columns":[{"id":2,"name":"Todo"}],
+				"labels":[{"id":101,"name":"deferred"}],
+				"assignees":[
+					{"userId":"joe-id","username":"joe","kind":"member"},
+					{"userId":"agent-task","username":"task-agent","kind":"agent"}
+				]
+			}`))
+		case "/projects/HOME/issues":
+			_, _ = w.Write([]byte(`[
+				{"id":30,"identifier":"HOME-30","title":"Human assigned urgent","columnId":2,"priority":"urgent","assigneeUserId":"joe-id","delegateUserId":"agent-task","labelIds":[]},
+				{"id":31,"identifier":"HOME-31","title":"Deferred urgent","columnId":2,"priority":"urgent","delegateUserId":"agent-task","labelIds":[101]},
+				{"id":32,"identifier":"HOME-32","title":"Unset priority bulk task","columnId":2,"priority":null,"delegateUserId":"agent-task","labelIds":[]},
+				{"id":33,"identifier":"HOME-33","title":"Low priority task","columnId":2,"priority":"low","delegateUserId":"agent-task","labelIds":[]},
+				{"id":34,"identifier":"HOME-34","title":"High priority task","columnId":2,"priority":"high","delegateUserId":"agent-task","labelIds":[]},
+				{"id":35,"identifier":"HOME-35","title":"Urgent priority task","columnId":2,"priority":"urgent","delegateUserId":"agent-task","labelIds":[]}
+			]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer trackerSrv.Close()
+
+	wf := &fakeWorkflowStarter{}
+	rec := &liveItsaplanReconciler{
+		Tracker:    &liveItsaplanREST{BaseURL: trackerSrv.URL, APIKeyFile: keyFile},
+		Temporal:   wf,
+		MaxPerTick: 2,
+	}
+	res, err := rec.ReconcileItsaplan(context.Background(), "2026-12-22T23:50Z", "")
+	if err != nil {
+		t.Fatalf("ReconcileItsaplan: %v", err)
+	}
+	if len(wf.started) != 2 || wf.started[0] != "wi/homelab/HOME/HOME-35" || wf.started[1] != "wi/homelab/HOME/HOME-34" {
+		t.Fatalf("started = %v, want [wi/homelab/HOME/HOME-35 wi/homelab/HOME/HOME-34]", wf.started)
+	}
+	if res.ItemsCreated != 2 || res.ItemsSkipped != 4 {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+}
+
 func TestBuildPassAndIntsecActivitiesWireAllLiveCollaborators(t *testing.T) {
 	cfg := roles.Config{
 		ArtifactsURL:           "http://factory-artifacts.factory.svc:8080",

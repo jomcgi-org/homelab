@@ -292,3 +292,82 @@ func TestThreeServiceTurnWireContract(t *testing.T) {
 		t.Fatalf("grant state after RevokeGrant = %q, want revoked", afterRevoke.State)
 	}
 }
+
+func TestReserveGrantAcceptsReasoningEffortWireContract(t *testing.T) {
+	h := newHarness(t, ModeStandard, "", []store.PoolKey{
+		{PoolNamespace: "substrate-planner-v2", PoolName: "planner-v2"},
+	})
+	artifactsSrv := httptest.NewServer(h.srv)
+	defer artifactsSrv.Close()
+
+	tokenPath := filepath.Join(t.TempDir(), "sa-token")
+	if err := os.WriteFile(tokenPath, []byte("runner-tok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	acts := &activities.RunnerActivities{
+		ArtifactsURL:       artifactsSrv.URL,
+		ArtifactsTokenFile: tokenPath,
+		BrokerActorHost:    "factory-broker.factory.example.test",
+		HTTPClient:         artifactsSrv.Client(),
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	turnID := "pass-triage-effort-1"
+	atespace := "factory-r-homelab-planner"
+	actorName := activities.DeterministicActorName(turnID, 1)
+	actorUID := "uid-effort-1"
+
+	reserved, err := acts.ReserveGrant(ctx, activities.ReserveGrantInput{
+		TurnID:           turnID,
+		WorkflowID:       "pass/triage-effort-1",
+		TurnSeq:          1,
+		Generation:       1,
+		Atespace:         atespace,
+		ActorTemplate:    "planner-v2",
+		ActorName:        actorName,
+		PoolNamespace:    "substrate-planner-v2",
+		PoolName:         "planner-v2",
+		Role:             "scheduled",
+		ModelAllowlist:   []string{"gpt-6.3-astra"},
+		ExpiresInSeconds: 600,
+		Assignment: &activities.TurnAssignment{
+			CLI:             "codex",
+			Model:           "gpt-6.3-astra",
+			ReasoningEffort: "high",
+		},
+	})
+	if err != nil {
+		t.Fatalf("ReserveGrant with reasoning_effort failed: %v", err)
+	}
+	if err := acts.ActivateGrant(ctx, activities.ActivateGrantInput{
+		GrantID:   reserved.GrantID,
+		Atespace:  atespace,
+		ActorName: actorName,
+		ActorUID:  actorUID,
+	}); err != nil {
+		t.Fatalf("ActivateGrant: %v", err)
+	}
+
+	actorJWT := h.actorToken(t, atespace, actorName, actorUID)
+	assignRec := h.do(t, http.MethodGet, "/v1/assignment", actorJWT, nil, nil)
+	if assignRec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/assignment status = %d body=%s", assignRec.Code, assignRec.Body.String())
+	}
+	var got struct {
+		ReasoningEffort string            `json:"reasoning_effort"`
+		Env             map[string]string `json:"env"`
+	}
+	if err := json.Unmarshal(assignRec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode assignment: %v", err)
+	}
+	if got.ReasoningEffort != "high" {
+		t.Fatalf("reasoning_effort = %q, want high", got.ReasoningEffort)
+	}
+	wantURL := "http://factory-broker.factory.example.test/v1/effort/high"
+	if got.Env["OPENAI_BASE_URL"] != wantURL {
+		t.Fatalf("OPENAI_BASE_URL = %q, want %q", got.Env["OPENAI_BASE_URL"], wantURL)
+	}
+}
