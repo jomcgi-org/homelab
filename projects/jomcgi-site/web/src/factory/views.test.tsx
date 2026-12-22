@@ -9,8 +9,10 @@ import {
 import { beforeEach, expect, it, vi } from "vitest";
 import type {
   Issue,
+  Story,
   TimelineEvent,
 } from "../../../../factory-storyboard/schema/types";
+import type { ChartPoint } from "../DashboardChart";
 import type { Entry, Snapshot } from "./data";
 import { missingRounds, reviewParts, standing } from "./Issue";
 import { Pages } from "./Pages";
@@ -237,7 +239,7 @@ it("keeps project content available when the story object is missing", async () 
   expect(container.querySelectorAll(".floor-key a")).toHaveLength(5);
 });
 
-it("shows the four measures on the metrics page, with what each counts", async () => {
+it("shows each measure on the metrics page, with what it counts", async () => {
   const snapshot = await fixtureSnapshot();
   const { container } = render(
     <Pages snapshot={snapshot} path="/factory/metrics" />,
@@ -245,9 +247,10 @@ it("shows the four measures on the metrics page, with what each counts", async (
   expect(
     screen.getByRole("heading", { level: 1, name: "Metrics" }),
   ).toBeDefined();
-  expect(screen.getAllByRole("img")).toHaveLength(4);
+  // The models are a table with bars. The other measures are column charts.
+  expect(screen.getAllByRole("img")).toHaveLength(6);
   // Each chart has its table with no control to open.
-  expect(container.querySelectorAll("table caption")).toHaveLength(4);
+  expect(container.querySelectorAll("table caption")).toHaveLength(7);
   expect(screen.queryByText(/View values/)).toBeNull();
   // Shipped is a state and merged is an event: the page says how they differ.
   expect(container.querySelector(".definition")?.textContent).toBe(
@@ -1442,46 +1445,147 @@ it("names a square in a card beside it, outside the tab order", async () => {
   expect(document.querySelector(".floor-card a")).toBeNull();
 });
 
-const usageSeries = [
-  [
-    "tokensPerShippedIssue",
-    "Tokens per shipped issue",
-    "tokens",
-    "DEMO-104",
-    350,
-  ],
-  ["weeklyCacheHitRate", "Weekly cache hit rate", "%", "2030-05-20", 75],
-  ["tokensByModel", "Token usage by model", "tokens", "Model A", 120],
-] as const;
+/** The metrics page with changed token fields. A null field is absent, as it
+ * is while the publisher's usage flag is off. */
+async function tokenMetrics(
+  charts: Partial<Record<keyof Story["charts"], ChartPoint[] | null>>,
+  runs?: { measured: number; unmeasured: number; issues: number },
+) {
+  const snapshot = await fixtureSnapshot();
+  const story = structuredClone(snapshot.story!);
+  for (const [key, points] of Object.entries(charts))
+    if (points) Object.assign(story.charts, { [key]: points });
+    else delete story.charts[key as "tokensByModel"];
+  if (runs) {
+    story.stats.usageMeasuredRuns!.value = runs.measured;
+    story.stats.usageUnmeasuredRuns!.value = runs.unmeasured;
+    story.stats.usageUnmeasuredIssues!.value = runs.issues;
+  } else {
+    delete story.stats.usageMeasuredRuns;
+    delete story.stats.usageUnmeasuredRuns;
+    delete story.stats.usageUnmeasuredIssues;
+  }
+  return render(
+    <Pages snapshot={{ ...snapshot, story }} path="/factory/metrics" />,
+  );
+}
+const measure = (name: string) => within(screen.getByRole("figure", { name }));
+const rows = (name: string) =>
+  measure(name)
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) => [...row.children].map((cell) => cell.textContent));
+const tokenTitles = [
+  "Tokens per merged issue",
+  "Weekly cache hit rate",
+  "Token usage by model",
+];
 
-it.each(usageSeries)(
-  "renders the %s table and its empty state on the metrics route",
-  async (key, title, unit, label, value) => {
-    const snapshot = await fixtureSnapshot();
-    const story = snapshot.story!;
-    const { rerender } = render(
-      <Pages snapshot={snapshot} path="/factory/metrics" />,
-    );
-    const figure = () => within(screen.getByRole("figure", { name: title }));
-    expect(figure().getByText("No measurements yet.")).toBeDefined();
-    expect(figure().queryByRole("table")).toBeNull();
+it("states the tokens of the coding agents, and how many runs have a count", async () => {
+  const snapshot = await fixtureSnapshot();
+  render(<Pages snapshot={snapshot} path="/factory/metrics" />);
+  for (const [title, headline, note] of [
+    [
+      "Tokens per merged issue",
+      "Coding agents use 1.3 million tokens on a typical merged issue.",
+      "1 of 1 merged issue measured",
+    ],
+    [
+      "Weekly cache hit rate",
+      "Coding agents read 91.3% of their input from the cache so far in the week of 20 May.",
+      "9 of 11 coding runs measured. The week of 20 May has not ended: its column can still change.",
+    ],
+    [
+      "Token usage by model",
+      "Coding agents spent 79.2% of 3.7 million measured tokens on demo-model-large.",
+      "9 of 11 coding runs measured",
+    ],
+  ] as const) {
+    expect(measure(title).getByText(headline)).toBeDefined();
+    expect(measure(title).getByText(note)).toBeDefined();
+  }
+  expect(screen.getByText(/leave out the review agents/)).toBeDefined();
+});
 
-    rerender(
-      <Pages
-        snapshot={{
-          ...snapshot,
-          story: {
-            ...story,
-            charts: { ...story.charts, [key]: [{ label, value }] },
-          },
-        }}
-        path="/factory/metrics"
-      />,
-    );
-    const table = figure().getByRole("table", { name: `${title}, ${unit}` });
-    expect(
-      within(table).getByRole("row", { name: `${label} ${value}` }),
-    ).toBeDefined();
-    expect(figure().queryByText("No measurements yet.")).toBeNull();
-  },
-);
+it("counts merged issues by their tokens and gives each model a bar on one scale", async () => {
+  const { container } = await tokenMetrics(
+    {
+      tokensPerShippedIssue: [400_000, 500_000, 900_000, 9_000_000].map(
+        (value, index) => ({ label: `HOME-${index}`, value }),
+      ),
+      tokensByModel: [
+        { label: "model-a", value: 2_000_000_000 },
+        { label: "model-b", value: 500_000_000 },
+        { label: "Not recorded", value: 0 },
+      ],
+    },
+    { measured: 1500, unmeasured: 41, issues: 3 },
+  );
+  expect(rows("Tokens per merged issue")).toEqual([
+    ["0–0.5m", "1"],
+    ["0.5–1m", "2"],
+    ["1–2m", "0"],
+    ["2–4m", "0"],
+    ["4m+", "1"],
+  ]);
+  expect(
+    measure("Tokens per merged issue").getByText(
+      "4 of 7 merged issues measured",
+    ),
+  ).toBeDefined();
+  expect(rows("Token usage by model")).toEqual([
+    ["model-a", "2bn"],
+    ["model-b", "500m"],
+    ["Not recorded", "0"],
+  ]);
+  expect(
+    [...container.querySelectorAll(".dashboard-chart-rows rect")].map((bar) =>
+      bar.getAttribute("width"),
+    ),
+  ).toEqual(["100%", "25%", "0%"]);
+  expect(
+    measure("Token usage by model").getByText(
+      "1,500 of 1,541 coding runs measured",
+    ),
+  ).toBeDefined();
+});
+
+it("keeps the place of a week without a measured run", async () => {
+  await tokenMetrics({
+    weeklyCacheHitRate: [
+      { label: "Week of 2030-04-29", value: 0 },
+      { label: "Week of 2030-05-20", value: 75 },
+    ],
+  });
+  expect(rows("Weekly cache hit rate")).toEqual([
+    ["Week of 2030-04-29", "0%"],
+    ["Week of 2030-05-06", "no data"],
+    ["Week of 2030-05-13", "no data"],
+    ["Week of 2030-05-20", "75%"],
+  ]);
+});
+
+it("states that no run has a token count, and draws no zero", async () => {
+  await tokenMetrics(
+    { tokensPerShippedIssue: [], weeklyCacheHitRate: [], tokensByModel: [] },
+    { measured: 0, unmeasured: 12, issues: 5 },
+  );
+  for (const title of tokenTitles) {
+    expect(measure(title).getByText("No measurements yet.")).toBeDefined();
+    expect(measure(title).queryByRole("table")).toBeNull();
+  }
+  expect(screen.getByText("0 of 5 merged issues measured")).toBeDefined();
+  expect(screen.getAllByText("0 of 12 coding runs measured")).toHaveLength(2);
+});
+
+it("makes no token claim while the publisher sends no token fields", async () => {
+  const { container } = await tokenMetrics({
+    tokensPerShippedIssue: null,
+    weeklyCacheHitRate: null,
+    tokensByModel: null,
+  });
+  for (const title of tokenTitles)
+    expect(measure(title).getByText("No measurements yet.")).toBeDefined();
+  expect(container.querySelectorAll(".definition")).toHaveLength(1);
+  expect(screen.queryByText(/Coding agents|coding run/)).toBeNull();
+});

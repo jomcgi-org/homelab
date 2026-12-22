@@ -62,7 +62,7 @@
           "type": "number"
         },
         "unit": {
-          "enum": ["issues", "goals", "hours", "rounds", "%", "tokens"]
+          "enum": ["issues", "goals", "hours", "rounds", "%", "tokens", "runs"]
         }
       },
       "required": ["label", "value", "unit"],

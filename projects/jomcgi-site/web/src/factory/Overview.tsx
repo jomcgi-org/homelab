@@ -17,9 +17,13 @@ import { DashboardChart } from "../DashboardChart";
 import { BurnUp } from "./Charts";
 import {
   axisLabel,
+  cacheSentence,
+  coverage,
   duration,
+  everyWeek,
   fillStats,
   firstPassSentence,
+  formatCompact,
   formatDate,
   formatDay,
   formatInstant,
@@ -27,17 +31,21 @@ import {
   lookup,
   median,
   mergeSentence,
+  modelSentence,
   paths,
   projectName,
   roundsSentence,
   shippedSentence,
   tallyCounts,
   tallyHours,
+  tallyTokens,
+  tokensSentence,
   weekOpen,
   weekSentence,
   weeksAfter,
   type Entry,
   type Snapshot,
+  type Tally,
 } from "./data";
 import {
   Arrow,
@@ -54,10 +62,18 @@ import {
 } from "./parts";
 import { results, tally, workHref } from "./work";
 
-/** A weekly chart keeps one empty slot for the week to come, and at least
- * four columns, so a short series does not leave half the plot empty. */
-const weekSlots = (points: readonly unknown[]) =>
-  Math.max(points.length + 1, 4);
+/** The columns of a weekly chart: a gap for a week without a measurement,
+ * and one empty slot for the week to come. It has at least four columns, so a
+ * short series does not leave half the plot empty. */
+function weekly(series: readonly Tally[]) {
+  const points = everyWeek(series);
+  const slots = Math.max(points.length + 1, 4);
+  return {
+    points,
+    slots,
+    slotLabels: weeksAfter(points, slots - points.length),
+  };
+}
 /** The overview shows this many rows of each list; the work browser has
  * the rest. */
 const sample = 4;
@@ -342,6 +358,17 @@ export function MetricsPage({
     ? lookup(snapshot.goals, onlyGoal.goalId)?.burnUp[0]?.date
     : undefined;
   const { unread } = tally(snapshot.index);
+  // The publisher leaves these out until its usage flag is on.
+  const { tokensPerShippedIssue, weeklyCacheHitRate, tokensByModel } =
+    story.charts;
+  const issueTokens = (tokensPerShippedIssue ?? []).map(({ value }) => value);
+  const { usageMeasuredRuns, usageUnmeasuredRuns, usageUnmeasuredIssues } =
+    story.stats;
+  const runsNote = coverage(
+    usageMeasuredRuns?.value,
+    usageUnmeasuredRuns?.value,
+    "coding run",
+  );
   return (
     <>
       <header className="lead page-lead">
@@ -351,6 +378,13 @@ export function MetricsPage({
           the snapshot of <time dateTime={now}>{formatInstant(now)}</time>.
         </p>
         <p className="definition">{definition(snapshot)}</p>
+        {tokensPerShippedIssue && (
+          <p className="definition">
+            A token is a short piece of text that a model reads or writes. The
+            token counts cover the coding agents and leave out the review
+            agents.
+          </p>
+        )}
         {/* Scope against delivery is a project's own chart, on its page. */}
         <p className="list-more">
           {story.goals.map((goal) => (
@@ -390,25 +424,38 @@ export function MetricsPage({
       <div className="measures">
         <DashboardChart
           formatValue={formatShort}
-          title="Tokens per shipped issue"
-          category="Issue"
-          unit="tokens"
-          points={story.charts.tokensPerShippedIssue ?? []}
+          title="Tokens per merged issue"
+          headline={tokensSentence(issueTokens)}
+          note={coverage(
+            issueTokens.length,
+            usageUnmeasuredIssues?.value,
+            "merged issue",
+          )}
+          category="Tokens"
+          unit="issues"
+          points={tallyTokens(issueTokens)}
         />
         <DashboardChart
-          formatValue={formatShort}
+          formatValue={(value) => `${formatShort(value)}%`}
           formatLabel={axisLabel}
           title="Weekly cache hit rate"
+          headline={cacheSentence(weeklyCacheHitRate ?? [], now)}
+          note={[runsNote, openNote(weeklyCacheHitRate?.at(-1)?.label, now)]
+            .filter(Boolean)
+            .join(". ")}
           category="Week"
           unit="%"
-          points={story.charts.weeklyCacheHitRate ?? []}
+          {...weekly(weeklyCacheHitRate ?? [])}
         />
         <DashboardChart
-          formatValue={formatShort}
+          formatValue={formatCompact}
           title="Token usage by model"
+          headline={modelSentence(tokensByModel ?? [])}
+          note={runsNote}
           category="Model"
           unit="tokens"
-          points={story.charts.tokensByModel ?? []}
+          points={tokensByModel ?? []}
+          rows
         />
         <DashboardChart
           formatValue={formatShort}
@@ -418,13 +465,7 @@ export function MetricsPage({
           note={openNote(story.charts.shippedPerWeek.at(-1)?.label, now)}
           unit="issues"
           category="Week"
-          points={story.charts.shippedPerWeek}
-          slots={weekSlots(story.charts.shippedPerWeek)}
-          slotLabels={weeksAfter(
-            story.charts.shippedPerWeek,
-            weekSlots(story.charts.shippedPerWeek) -
-              story.charts.shippedPerWeek.length,
-          )}
+          {...weekly(story.charts.shippedPerWeek)}
         />
         <DashboardChart
           formatValue={formatShort}
@@ -452,13 +493,7 @@ export function MetricsPage({
           note={openNote(story.charts.firstPassReviewRate.at(-1)?.label, now)}
           unit="%"
           category="Week"
-          points={story.charts.firstPassReviewRate}
-          slots={weekSlots(story.charts.firstPassReviewRate)}
-          slotLabels={weeksAfter(
-            story.charts.firstPassReviewRate,
-            weekSlots(story.charts.firstPassReviewRate) -
-              story.charts.firstPassReviewRate.length,
-          )}
+          {...weekly(story.charts.firstPassReviewRate)}
         />
       </div>
     </>

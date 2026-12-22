@@ -32,6 +32,21 @@
       "label": "First-pass review",
       "value": 0,
       "unit": "%"
+    },
+    "usageMeasuredRuns": {
+      "label": "Runs with a token count",
+      "value": 9,
+      "unit": "runs"
+    },
+    "usageUnmeasuredRuns": {
+      "label": "Runs without a token count",
+      "value": 2,
+      "unit": "runs"
+    },
+    "usageUnmeasuredIssues": {
+      "label": "Merged issues without a token total",
+      "value": 0,
+      "unit": "issues"
     }
   },
   "goals": [
@@ -116,6 +131,36 @@
       {
         "label": "Week of 2030-05-20",
         "value": 0
+      }
+    ],
+    "tokensPerShippedIssue": [
+      {
+        "label": "DEMO-104",
+        "value": 1250000
+      }
+    ],
+    "weeklyCacheHitRate": [
+      {
+        "label": "Week of 2030-05-13",
+        "value": 68.5
+      },
+      {
+        "label": "Week of 2030-05-20",
+        "value": 91.25
+      }
+    ],
+    "tokensByModel": [
+      {
+        "label": "demo-model-large",
+        "value": 2900000
+      },
+      {
+        "label": "demo-model-small",
+        "value": 640000
+      },
+      {
+        "label": "Not recorded",
+        "value": 120000
       }
     ]
   }

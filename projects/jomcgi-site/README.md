@@ -574,9 +574,13 @@ A bar with Overview, Work and Metrics stays at the top of every factory page
   search words, the project and the order (`?state=shipped&q=review&sort=oldest`),
   so a link, a reload and Back return to the same list. A long list shows 50
   rows and adds 50 on request.
-- **Metrics.** Four charts, each with one sentence. A week that has not ended
+- **Metrics.** Seven charts, each with one sentence. A week that has not ended
   says "so far". One sentence states how "shipped" (an issue's state) and
-  "merged" (a pull request event) differ, with the counts.
+  "merged" (a pull request event) differ, with the counts. Three charts show
+  the tokens of the coding agents: per merged issue, from the cache in each
+  week, and by model. Each one says how many issues or runs have a
+  measurement, and a week without one is a gap. They are empty until the
+  publisher sends the token fields (HOME-1941).
 - **Project.** Its progress, its scope chart and its count for each state.
   The floor is on the Overview only and the scope chart is here only.
 - **Issue.** The state and dates, what the last review said, the pull

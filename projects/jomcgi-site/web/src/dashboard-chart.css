@@ -1,6 +1,10 @@
 .dashboard-chart-plot {
   min-block-size: 176px;
 }
+/* The label of a narrow column at the edge runs into the card's padding. */
+.dashboard-chart-plot svg {
+  overflow: visible;
+}
 /* The plot uses the page's typeface. Axis text is quiet; values are ink. */
 .dashboard-chart-plot svg text {
   font: 0.875rem var(--font-family-body);
@@ -9,9 +13,15 @@
 .dashboard-chart-plot [aria-label="bottom axis"] line {
   stroke: var(--color-border);
 }
+/* A value can be wider than its column. The outline keeps it clear of a
+ * taller column beside it. DashboardPlot.tsx has the widths of this text. */
 .dashboard-chart-plot .dashboard-chart-values text {
   fill: var(--color-text-primary);
   font-weight: 600;
+  stroke: var(--color-background-body);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  paint-order: stroke;
 }
 /* The table is for assistive technology. Sighted readers have the values
  * on the columns. */
@@ -22,4 +32,45 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+/* Rows: the table is the chart. The bars share one scale, from zero. The two
+ * columns are the same width, so a bar twice as wide as its cell runs under
+ * the whole row. */
+.chart .dashboard-chart-rows table {
+  inline-size: 100%;
+  max-inline-size: none;
+  table-layout: fixed;
+}
+.dashboard-chart-rows caption {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.dashboard-chart-rows thead {
+  text-transform: capitalize;
+}
+.chart .dashboard-chart-rows :is(th, td) {
+  padding-inline: 0;
+  overflow-wrap: anywhere;
+}
+.chart .dashboard-chart-rows tbody :is(th, td) {
+  padding-block: 0.5rem 1.25rem;
+  border: 0;
+}
+.chart .dashboard-chart-rows tr > :last-child {
+  text-align: end;
+}
+.chart .dashboard-chart-rows td {
+  position: relative;
+  font-weight: 600;
+}
+.dashboard-chart-rows svg {
+  position: absolute;
+  inset-block-end: 0.5rem;
+  inset-inline-end: 0;
+  inline-size: 200%;
+  block-size: 0.5rem;
+  fill: var(--color-accent);
 }

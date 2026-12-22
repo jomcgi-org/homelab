@@ -18,7 +18,7 @@ export interface Manifest {
 export interface Stat {
   label: string;
   value: number;
-  unit: "issues" | "goals" | "hours" | "rounds" | "%" | "tokens";
+  unit: "issues" | "goals" | "hours" | "rounds" | "%" | "tokens" | "runs";
 }
 export interface Point {
   label: string;

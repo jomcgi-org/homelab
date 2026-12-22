@@ -320,6 +320,19 @@ export function factoryRoute(path: string) {
 const short = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 });
 /** Headline figures and chart labels: one decimal place at most. */
 export const formatShort = (value: number) => short.format(value);
+const compact = new Intl.NumberFormat("en-GB", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+/** A large count beside its bar: "1.5bn". */
+export const formatCompact = (value: number) => compact.format(value);
+const words = new Intl.NumberFormat("en-GB", {
+  notation: "compact",
+  compactDisplay: "long",
+  maximumFractionDigits: 1,
+});
+/** A large count in a sentence: "1.5 billion". */
+export const formatWords = (value: number) => words.format(value);
 
 const instant = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
@@ -368,19 +381,39 @@ export function formatDate(value: string): string {
   const time = Date.parse(value);
   return Number.isNaN(time) ? value : day.format(time);
 }
+const week = 7 * 86_400_000;
+/** The time at which the date at the end of a label starts, or NaN. */
+function labelTime(label = ""): number {
+  const date = /(\d{4}-\d{2}-\d{2})$/.exec(label)?.[1];
+  return date ? Date.parse(`${date}T00:00:00Z`) : NaN;
+}
+/** A weekly series with a gap for each week that it skips. A week without a
+ * measurement has no rate, and that is different from a rate of zero. */
+export function everyWeek(points: readonly Tally[]): Measure[] {
+  return points.flatMap((point, index) => {
+    const before = labelTime(points[index - 1]?.label);
+    const skipped = Math.round((labelTime(point.label) - before) / week) - 1;
+    const gaps = Array.from({ length: skipped > 0 ? skipped : 0 }, (_, n) => ({
+      label: `Week of ${new Date(before + (n + 1) * week).toISOString().slice(0, 10)}`,
+      value: null,
+    }));
+    return [...gaps, point];
+  });
+}
 /** The labels of the weeks after a weekly series, to name its empty slots. */
-export function weeksAfter(points: readonly Tally[], count: number): string[] {
-  const last = /(\d{4}-\d{2}-\d{2})$/.exec(points.at(-1)?.label ?? "")?.[1];
-  const start = last ? Date.parse(`${last}T00:00:00Z`) : NaN;
+export function weeksAfter(
+  points: readonly Measure[],
+  count: number,
+): string[] {
+  const start = labelTime(points.at(-1)?.label);
   if (Number.isNaN(start)) return [];
   return Array.from({ length: Math.max(0, count) }, (_, index) =>
-    day.format(start + (index + 1) * 7 * 86_400_000),
+    day.format(start + (index + 1) * week),
   );
 }
 /** "Week of 2026-11-09" and "2026-11-09" both read "9 Nov" on an axis. */
 export function axisLabel(label: string): string {
-  const date = /(\d{4}-\d{2}-\d{2})$/.exec(label)?.[1];
-  const time = date ? Date.parse(`${date}T00:00:00Z`) : NaN;
+  const time = labelTime(label);
   return Number.isNaN(time) ? label : day.format(time);
 }
 /** A generated session id shows its first eight digits; a named one stays. */
@@ -405,7 +438,11 @@ export function median(values: readonly number[]): number | undefined {
     : (sorted[middle - 1]! + sorted[middle]!) / 2;
 }
 export type Tally = { label: string; value: number };
-const hourBins: [string, number][] = [
+/** A chart's point. Null is a gap: there was no measurement. */
+export type Measure = { label: string; value: number | null };
+/** A bin's label and the value that is too large for it. */
+type Bins = readonly (readonly [string, number])[];
+const hourBins: Bins = [
   ["Under 6 h", 6],
   ["6–12 h", 12],
   ["12–24 h", 24],
@@ -413,13 +450,26 @@ const hourBins: [string, number][] = [
   ["2–4 d", 96],
   ["Over 4 d", Infinity],
 ];
-/** Counts durations in fixed bins, so one chart reads the same at any size. */
-export function tallyHours(values: readonly number[]): Tally[] {
-  const counts = hourBins.map(() => 0);
+/** Short labels: each one has its place under a column on a phone. */
+const tokenBins: Bins = [
+  ["0–0.5m", 500_000],
+  ["0.5–1m", 1_000_000],
+  ["1–2m", 2_000_000],
+  ["2–4m", 4_000_000],
+  ["4m+", Infinity],
+];
+/** Counts values in fixed bins, so one chart reads the same at any size. */
+function tallyBins(bins: Bins, values: readonly number[]): Tally[] {
+  const counts = bins.map(() => 0);
   for (const value of values)
-    counts[hourBins.findIndex(([, limit]) => value < limit)]!++;
-  return hourBins.map(([label], index) => ({ label, value: counts[index]! }));
+    counts[bins.findIndex(([, limit]) => value < limit)]!++;
+  return bins.map(([label], index) => ({ label, value: counts[index]! }));
 }
+export const tallyHours = (hours: readonly number[]) =>
+  tallyBins(hourBins, hours);
+/** No values make no columns: five zeros would read as a measurement. */
+export const tallyTokens = (tokens: readonly number[]) =>
+  tokens.length ? tallyBins(tokenBins, tokens) : [];
 /** Counts whole numbers from 1 to the largest value, at most eight columns. */
 export function tallyCounts(values: readonly number[]): Tally[] {
   if (!values.length) return [];
@@ -449,12 +499,8 @@ export function shippedSentence(shipped: number, total: number) {
 /** True when the week that starts on the label's date has not ended at
  * the time of the snapshot. Its count is not final. */
 export function weekOpen(label: string | undefined, now: string): boolean {
-  const date = /(\d{4}-\d{2}-\d{2})$/.exec(label ?? "")?.[1];
-  const start = date ? Date.parse(`${date}T00:00:00Z`) : NaN;
-  const time = Date.parse(now);
-  return !Number.isNaN(start) && !Number.isNaN(time)
-    ? time < start + 7 * 86_400_000
-    : false;
+  // An unknown time makes the comparison false.
+  return Date.parse(now) < labelTime(label) + week;
 }
 export function weekSentence(points: readonly Tally[], now = "") {
   const last = points.at(-1);
@@ -482,5 +528,39 @@ export function firstPassSentence(points: readonly Tally[], now = "") {
   const last = points.at(-1);
   return last
     ? `${formatShort(last.value)}% of PRs passed review the first time ${weekOpen(last.label, now) ? "so far " : ""}in the week of ${axisLabel(last.label)}.`
+    : undefined;
+}
+/** How much of a set has a measurement, or nothing when the snapshot does
+ * not say how much is missing. */
+export function coverage(
+  measured: number | undefined,
+  missing: number | undefined,
+  noun: string,
+) {
+  if (measured === undefined || missing === undefined) return undefined;
+  const all = measured + missing;
+  return all
+    ? `${formatShort(measured)} of ${formatShort(all)} ${noun}${all === 1 ? "" : "s"} measured`
+    : undefined;
+}
+export function tokensSentence(tokens: readonly number[]) {
+  const middle = median(tokens);
+  return middle === undefined
+    ? undefined
+    : `Coding agents use ${formatWords(middle)} tokens on a typical merged issue.`;
+}
+export function cacheSentence(points: readonly Tally[], now = "") {
+  const last = points.at(-1);
+  return last
+    ? `Coding agents read ${formatShort(last.value)}% of their input from the cache ${weekOpen(last.label, now) ? "so far " : ""}in the week of ${axisLabel(last.label)}.`
+    : undefined;
+}
+/** The publisher's label for the runs whose model it does not know. */
+const unknownModel = "Not recorded";
+export function modelSentence(points: readonly Tally[]) {
+  const total = points.reduce((sum, { value }) => sum + value, 0);
+  const lead = points.find(({ label }) => label !== unknownModel);
+  return lead && total
+    ? `Coding agents spent ${formatShort((100 * lead.value) / total)}% of ${formatWords(total)} measured tokens on ${lead.label}.`
     : undefined;
 }
