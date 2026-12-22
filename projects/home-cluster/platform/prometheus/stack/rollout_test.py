@@ -204,10 +204,6 @@ def assert_inhibitions_and_quota_route(config):
             "equal": ["node", "mount"],
         },
         {
-            "source_matchers": ['alertname="FactoryConnectorNoWriter"'],
-            "target_matchers": ['alertname="FactoryConnectorWriterFlapping"'],
-        },
-        {
             "source_matchers": ['alertname="ArgoCDHealerCovering"'],
             "target_matchers": ['alertname="ArgoCDAppStuck"'],
             "equal": ["name"],

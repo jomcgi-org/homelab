@@ -30,6 +30,10 @@ def test_reviewed_actions_on_alert_pages(monkeypatch):
     assert "FactoryKagentSendRefused" not in app.BOOKS
     assert "AteActorSuspendFailed" not in app.BOOKS
     assert "IntsecPoolNoAcceptedSend" not in app.BOOKS
+    assert "FactoryConnectorNoWriter" not in app.BOOKS
+    assert "FactoryConnectorWriterFlapping" not in app.BOOKS
+    assert "FactoryReaperMissing" not in app.BOOKS
+    assert "FactoryReaperFailing" not in app.BOOKS
     monkeypatch.setattr(app, "service_available", lambda _: True)
     monkeypatch.setattr(app, "query", lambda *args, **kwargs: [])
     with app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler) as server:

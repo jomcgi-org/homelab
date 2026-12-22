@@ -44,33 +44,6 @@ groups:
           threshold: "1"
           graph: 'max(factory_connector_planner_breaker_open{schedule={{ printf "%q" $labels.schedule }}})'
           runbook: "https://factory-runbooks.jomcgi.dev/FactoryPlannerBreakerOpen"
-      # The reaper frees wedged workers and lost turns. A loop that keeps
-      # failing only logged before HOME-1150: every scan failed for 14 h from
-      # 2026-11-21. A new pod reports its start as the last success.
-      # A success between failures used to end the alert (2026-12-02: 4
-      # alerts in 5 h). It now stays on for 30 min after the last failure.
-      - alert: FactoryReaperFailing
-        expr: time() - max by (loop) (factory_reaper_last_success_timestamp_seconds{job="factory-reaper"}) > 900
-        keep_firing_for: 30m
-        labels:
-          severity: warning
-        annotations:
-          summary: "The worker reaper's {{ $labels.loop }} loop has not succeeded for 15 minutes"
-          action: "Read the factory-reaper log for the loop's error and fix it. Until then, check wedged workers by hand (KagentSuspendTimedOut runbook)."
-          threshold: "900"
-          graph: 'time() - max(factory_reaper_last_success_timestamp_seconds{loop={{ printf "%q" $labels.loop }}})'
-          runbook: "https://factory-runbooks.jomcgi.dev/FactoryReaperFailing"
-      - alert: FactoryReaperMissing
-        expr: absent(up{job="factory-reaper"} == 1)
-        for: 15m
-        labels:
-          severity: warning
-        annotations:
-          summary: "No worker reaper has reported for 15 minutes"
-          action: "Check the factory-reaper Deployment in namespace factory: pod status, events and log."
-          threshold: "absent"
-          graph: 'max(up{job="factory-reaper"})'
-          runbook: "https://factory-runbooks.jomcgi.dev/FactoryReaperMissing"
       - alert: FactoryItsaplanOutage
         expr: max by (phase) (factory_connector_itsaplan_unavailable{job="factory-connector"}) == 1
         for: 10m
