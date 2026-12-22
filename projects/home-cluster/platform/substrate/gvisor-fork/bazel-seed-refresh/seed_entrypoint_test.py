@@ -242,7 +242,7 @@ def test_warm_seed_preserves_matching_lockfile_and_omits_nofetch(
     assert "query" in seen_cmds[0]
     assert "--nofetch" not in seen_cmds[0]
     assert "--lockfile_mode=error" in seen_cmds[0]
-    assert "deps($all_tests)" in seen_cmds[0][-1]
+    assert seen_cmds[0][-1] == "tests(//...)"
     assert "build" in seen_cmds[1]
     assert "--nofetch" not in seen_cmds[1]
     assert "--lockfile_mode=error" in seen_cmds[1]
