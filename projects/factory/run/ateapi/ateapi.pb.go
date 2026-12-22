@@ -19,12 +19,13 @@
 package ateapi
 
 import (
-	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
-	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
-	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
+
+	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
+	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 )
 
 const (
@@ -2112,46 +2113,49 @@ func file_ateapi_proto_rawDescGZIP() []byte {
 	return file_ateapi_proto_rawDescData
 }
 
-var file_ateapi_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_ateapi_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
-var file_ateapi_proto_goTypes = []any{
-	(ActorState)(0),                        // 0: substrate.ateapi.v1.ActorState
-	(ForkRole)(0),                          // 1: substrate.ateapi.v1.ForkRole
-	(*ObjectRef)(nil),                      // 2: substrate.ateapi.v1.ObjectRef
-	(*ResourceMetadata)(nil),               // 3: substrate.ateapi.v1.ResourceMetadata
-	(*ActorFork)(nil),                      // 4: substrate.ateapi.v1.ActorFork
-	(*ActorStatus)(nil),                    // 5: substrate.ateapi.v1.ActorStatus
-	(*Actor)(nil),                          // 6: substrate.ateapi.v1.Actor
-	(*GetActorRequest)(nil),                // 7: substrate.ateapi.v1.GetActorRequest
-	(*CreateActorRequest)(nil),             // 8: substrate.ateapi.v1.CreateActorRequest
-	(*ResumeActorRequest)(nil),             // 9: substrate.ateapi.v1.ResumeActorRequest
-	(*ResumeActorResponse)(nil),            // 10: substrate.ateapi.v1.ResumeActorResponse
-	(*DeleteOptions)(nil),                  // 11: substrate.ateapi.v1.DeleteOptions
-	(*DeleteActorRequest)(nil),             // 12: substrate.ateapi.v1.DeleteActorRequest
-	(*ListOptions)(nil),                    // 13: substrate.ateapi.v1.ListOptions
-	(*ListActorsRequest)(nil),              // 14: substrate.ateapi.v1.ListActorsRequest
-	(*ListActorsResponse)(nil),             // 15: substrate.ateapi.v1.ListActorsResponse
-	(*GoldenSnapshotStatus)(nil),           // 16: substrate.ateapi.v1.GoldenSnapshotStatus
-	(*ActorTemplateStatus)(nil),            // 17: substrate.ateapi.v1.ActorTemplateStatus
-	(*ActorTemplate)(nil),                  // 18: substrate.ateapi.v1.ActorTemplate
-	(*ListActorTemplatesRequest)(nil),      // 19: substrate.ateapi.v1.ListActorTemplatesRequest
-	(*ListActorTemplatesResponse)(nil),     // 20: substrate.ateapi.v1.ListActorTemplatesResponse
-	(*EgressPolicy)(nil),                   // 21: substrate.ateapi.v1.EgressPolicy
-	(*EgressRule)(nil),                     // 22: substrate.ateapi.v1.EgressRule
-	(*HttpRule)(nil),                       // 23: substrate.ateapi.v1.HttpRule
-	(*HttpsRule)(nil),                      // 24: substrate.ateapi.v1.HttpsRule
-	(*TlsPassthroughRule)(nil),             // 25: substrate.ateapi.v1.TlsPassthroughRule
-	(*Ports)(nil),                          // 26: substrate.ateapi.v1.Ports
-	(*AllPorts)(nil),                       // 27: substrate.ateapi.v1.AllPorts
-	(*HttpRuleEffects)(nil),                // 28: substrate.ateapi.v1.HttpRuleEffects
-	(*CredentialHeader)(nil),               // 29: substrate.ateapi.v1.CredentialHeader
-	(*ActorJwtSource)(nil),                 // 30: substrate.ateapi.v1.ActorJwtSource
-	(*GetActorEgressPolicyRequest)(nil),    // 31: substrate.ateapi.v1.GetActorEgressPolicyRequest
-	(*CreateActorEgressPolicyRequest)(nil), // 32: substrate.ateapi.v1.CreateActorEgressPolicyRequest
-	(*UpdateActorEgressPolicyRequest)(nil), // 33: substrate.ateapi.v1.UpdateActorEgressPolicyRequest
-	(*DeleteActorEgressPolicyRequest)(nil), // 34: substrate.ateapi.v1.DeleteActorEgressPolicyRequest
-	(*timestamppb.Timestamp)(nil),          // 35: google.protobuf.Timestamp
-}
+var (
+	file_ateapi_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+	file_ateapi_proto_msgTypes  = make([]protoimpl.MessageInfo, 33)
+	file_ateapi_proto_goTypes   = []any{
+		ActorState(0),                          // 0: substrate.ateapi.v1.ActorState
+		ForkRole(0),                            // 1: substrate.ateapi.v1.ForkRole
+		(*ObjectRef)(nil),                      // 2: substrate.ateapi.v1.ObjectRef
+		(*ResourceMetadata)(nil),               // 3: substrate.ateapi.v1.ResourceMetadata
+		(*ActorFork)(nil),                      // 4: substrate.ateapi.v1.ActorFork
+		(*ActorStatus)(nil),                    // 5: substrate.ateapi.v1.ActorStatus
+		(*Actor)(nil),                          // 6: substrate.ateapi.v1.Actor
+		(*GetActorRequest)(nil),                // 7: substrate.ateapi.v1.GetActorRequest
+		(*CreateActorRequest)(nil),             // 8: substrate.ateapi.v1.CreateActorRequest
+		(*ResumeActorRequest)(nil),             // 9: substrate.ateapi.v1.ResumeActorRequest
+		(*ResumeActorResponse)(nil),            // 10: substrate.ateapi.v1.ResumeActorResponse
+		(*DeleteOptions)(nil),                  // 11: substrate.ateapi.v1.DeleteOptions
+		(*DeleteActorRequest)(nil),             // 12: substrate.ateapi.v1.DeleteActorRequest
+		(*ListOptions)(nil),                    // 13: substrate.ateapi.v1.ListOptions
+		(*ListActorsRequest)(nil),              // 14: substrate.ateapi.v1.ListActorsRequest
+		(*ListActorsResponse)(nil),             // 15: substrate.ateapi.v1.ListActorsResponse
+		(*GoldenSnapshotStatus)(nil),           // 16: substrate.ateapi.v1.GoldenSnapshotStatus
+		(*ActorTemplateStatus)(nil),            // 17: substrate.ateapi.v1.ActorTemplateStatus
+		(*ActorTemplate)(nil),                  // 18: substrate.ateapi.v1.ActorTemplate
+		(*ListActorTemplatesRequest)(nil),      // 19: substrate.ateapi.v1.ListActorTemplatesRequest
+		(*ListActorTemplatesResponse)(nil),     // 20: substrate.ateapi.v1.ListActorTemplatesResponse
+		(*EgressPolicy)(nil),                   // 21: substrate.ateapi.v1.EgressPolicy
+		(*EgressRule)(nil),                     // 22: substrate.ateapi.v1.EgressRule
+		(*HttpRule)(nil),                       // 23: substrate.ateapi.v1.HttpRule
+		(*HttpsRule)(nil),                      // 24: substrate.ateapi.v1.HttpsRule
+		(*TlsPassthroughRule)(nil),             // 25: substrate.ateapi.v1.TlsPassthroughRule
+		(*Ports)(nil),                          // 26: substrate.ateapi.v1.Ports
+		(*AllPorts)(nil),                       // 27: substrate.ateapi.v1.AllPorts
+		(*HttpRuleEffects)(nil),                // 28: substrate.ateapi.v1.HttpRuleEffects
+		(*CredentialHeader)(nil),               // 29: substrate.ateapi.v1.CredentialHeader
+		(*ActorJwtSource)(nil),                 // 30: substrate.ateapi.v1.ActorJwtSource
+		(*GetActorEgressPolicyRequest)(nil),    // 31: substrate.ateapi.v1.GetActorEgressPolicyRequest
+		(*CreateActorEgressPolicyRequest)(nil), // 32: substrate.ateapi.v1.CreateActorEgressPolicyRequest
+		(*UpdateActorEgressPolicyRequest)(nil), // 33: substrate.ateapi.v1.UpdateActorEgressPolicyRequest
+		(*DeleteActorEgressPolicyRequest)(nil), // 34: substrate.ateapi.v1.DeleteActorEgressPolicyRequest
+		(*timestamppb.Timestamp)(nil),          // 35: google.protobuf.Timestamp
+	}
+)
+
 var file_ateapi_proto_depIdxs = []int32{
 	35, // 0: substrate.ateapi.v1.ResourceMetadata.create_time:type_name -> google.protobuf.Timestamp
 	35, // 1: substrate.ateapi.v1.ResourceMetadata.update_time:type_name -> google.protobuf.Timestamp

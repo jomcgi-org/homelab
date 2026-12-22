@@ -210,7 +210,10 @@ def test_refresh_noop_when_digest_unchanged_and_golden_ready(monkeypatch) -> Non
                             },
                             "status": {
                                 "goldenSnapshotStatus": {
-                                    "goldenTag": {"atespace": "bazel-rbe", "name": "u-a"}
+                                    "goldenTag": {
+                                        "atespace": "bazel-rbe",
+                                        "name": "u-a",
+                                    }
                                 }
                             },
                         }
@@ -261,7 +264,10 @@ def test_refresh_blue_green_creates_new_golden_then_retires_old(
                             },
                             "status": {
                                 "goldenSnapshotStatus": {
-                                    "goldenTag": {"atespace": "bazel-rbe", "name": "u-a"}
+                                    "goldenTag": {
+                                        "atespace": "bazel-rbe",
+                                        "name": "u-a",
+                                    }
                                 }
                             },
                         }
@@ -276,7 +282,11 @@ def test_refresh_blue_green_creates_new_golden_then_retires_old(
             assert created
             polls += 1
             status = (
-                {"goldenSnapshotStatus": {"goldenTag": {"atespace": "bazel-rbe", "name": "u-b"}}}
+                {
+                    "goldenSnapshotStatus": {
+                        "goldenTag": {"atespace": "bazel-rbe", "name": "u-b"}
+                    }
+                }
                 if polls >= 2
                 else {}
             )
@@ -358,9 +368,7 @@ def test_refresh_prunes_excess_and_legacy_stale_templates_before_rollover(
                 "uid": "u-4",
                 "createTime": "2026-12-22T04:00:00Z",
             },
-            "status": {
-                "goldenSnapshotStatus": {"errorMessage": "wakeupProbe failed"}
-            },
+            "status": {"goldenSnapshotStatus": {"errorMessage": "wakeupProbe failed"}},
         },
     ]
 
