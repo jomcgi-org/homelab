@@ -270,9 +270,9 @@ spec:
     - name: allow-gc-finalizer-removal
       expression: >-
         !(request.operation == 'UPDATE' &&
-          has(oldObject.metadata.deletionTimestamp) &&
-          object.spec == oldObject.spec &&
-          request.userInfo.username == 'system:serviceaccount:kube-system:generic-garbage-collector')
+        has(oldObject.metadata.deletionTimestamp) &&
+        object.spec == oldObject.spec &&
+        request.userInfo.username == 'system:serviceaccount:kube-system:generic-garbage-collector')
   variables:
     - name: onTunnel
       expression: >-
