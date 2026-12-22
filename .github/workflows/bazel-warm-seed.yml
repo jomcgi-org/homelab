@@ -32,7 +32,7 @@ concurrency:
 env:
   IMAGE_REPO: ghcr.io/jomcgi-org/homelab/bazel-seed
   UBUNTU_BASE: ubuntu:24.04@sha256:2cdbdced2e493da98397988c0b9d4da21e8d4e4294a9bda51ee17d2df95e246a
-  ATE_CI_RUNNER_IMAGE: ghcr.io/jomcgi-org/ate-ci-runner@sha256:0d36418e1fc0ee0792dd8a68facf7c6ee93cc58c84461148e959514ad38b2a4a
+  ATE_CI_RUNNER_IMAGE: ghcr.io/jomcgi-org/ate-ci-runner@sha256:08a722ac0c36b6c83c55b0c1b657e6a726c6b5a5225f64c4ad98770350900309
   ACTIONS_RUNNER_VERSION: 2.339.1
   ACTIONS_RUNNER_SHA256: 54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
   RUNTIME_SCHEMA_VERSION: v3-agent

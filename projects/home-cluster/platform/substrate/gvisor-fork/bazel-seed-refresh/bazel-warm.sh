@@ -57,8 +57,11 @@ if [[ ! -x /usr/bin/homelab-gazelle || "$(cat "${stamp_file}" 2>/dev/null || tru
 		"--repository_cache=${out_root}/repo-cache" \
 		"--repo_contents_cache=${out_root}/repo-contents-cache" \
 		--@rules_go//go/config:pure \
-		-- //bazel/tools/image:gazelle_tar_bin_linux_amd64
-	install -m 0755 bazel-bin/bazel/tools/image/gazelle_tar_bin_linux_amd64 /usr/bin/homelab-gazelle
+		-- //bazel/tools/image:gazelle_tar_linux_amd64
+	tmp_gazelle="$(mktemp -d)"
+	tar -xf bazel-bin/bazel/tools/image/gazelle_tar_linux_amd64.tar -C "${tmp_gazelle}"
+	install -m 0755 "${tmp_gazelle}/usr/bin/homelab-gazelle" /usr/bin/homelab-gazelle
+	rm -rf "${tmp_gazelle}"
 	/usr/local/bin/bazel \
 		--nohome_rc \
 		--install_base="${install_base}" \
@@ -95,6 +98,7 @@ bazel_cmd=(
 	-- \
 	//projects/... \
 	//bazel/... \
+	-//bazel/tools/mandoline/... \
 	-//projects/factory/harness/... \
 	-//projects/factory/reviewer/harness/... \
 	-//projects/factory/v2/seeds/... \
