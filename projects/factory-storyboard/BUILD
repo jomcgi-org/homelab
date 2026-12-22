@@ -57,6 +57,16 @@ js_test(
     entry_point = "fixtures/rehash.test.mjs",
 )
 
+js_test(
+    name = "verify_rollout_test",
+    data = [
+        "verify-rollout.mjs",
+        ":web_fixtures",
+        ":web_schema",
+    ],
+    entry_point = "verify-rollout.test.mjs",
+)
+
 py_test(
     name = "publisher_test",
     srcs = [
