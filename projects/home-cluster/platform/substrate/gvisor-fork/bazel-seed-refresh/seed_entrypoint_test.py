@@ -239,8 +239,13 @@ def test_warm_seed_preserves_matching_lockfile_and_omits_nofetch(
 
     pid, _ = ep.warm_seed(["//demo:test"])
     assert pid == 42
+    assert "query" in seen_cmds[0]
     assert "--nofetch" not in seen_cmds[0]
     assert "--lockfile_mode=error" in seen_cmds[0]
+    assert "deps($all_tests)" in seen_cmds[0][-1]
+    assert "build" in seen_cmds[1]
+    assert "--nofetch" not in seen_cmds[1]
+    assert "--lockfile_mode=error" in seen_cmds[1]
     # Matching lockfile bytes must not rewrite or churn mtime/inode.
     after_stat = ws_lock.stat()
     assert after_stat.st_mtime_ns == before_stat.st_mtime_ns

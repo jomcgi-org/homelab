@@ -40,7 +40,7 @@ env:
   ACTIONS_RUNNER_VERSION: 2.339.1
   ACTIONS_RUNNER_SHA256: 54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
   BASE_SCHEMA_VERSION: v2
-  CACHE_SCHEMA_VERSION: v5
+  CACHE_SCHEMA_VERSION: v6
   # Pre-fetch external repos needed by PR affected-target queries and representative
   # Go, Python, Helm, CI, and substrate tests so normal PRs run 100% offline from
   # Layer 2 while keeping image size and inode count compact for atelet mkfs.erofs
@@ -267,12 +267,18 @@ jobs:
 
               BUILD_WORKSPACE_DIRECTORY=/ws HOMELAB_GAZELLE_BIN=/out-bin/homelab-gazelle ./bazel/sync/sync-all.sh
 
-              # Populate every bzlmod repo and extension needed by affected-targets.sh.
+              # Record every module extension (tla, pnpm, etc.) in MODULE.bazel.lock and
+              # populate every external repo traversed by affected-targets.sh's
+              # deps(tests(//...)) query so PR runs stay offline under --lockfile_mode=error.
+              /usr/local/bin/bazel \
+                --install_base=/bazel-install \
+                --output_user_root=/bazel-out \
+                mod deps --lockfile_mode=update "${repo_flags[@]}"
               /usr/local/bin/bazel \
                 --install_base=/bazel-install \
                 --output_user_root=/bazel-out \
                 query --keep_going --lockfile_mode=update "${repo_flags[@]}" \
-                "tests(//...)" >/dev/null || true
+                'let all_tests = tests(//...) in tests(rdeps(deps($all_tests), set("//projects/home-cluster/platform/nativelink/resources:BUILD")))' >/dev/null
 
               read -ra prefetch_arr <<< "${PREFETCH_TARGETS} ${WARM_TARGETS}"
               /usr/local/bin/bazel \
@@ -329,7 +335,7 @@ jobs:
                 --install_base=/bazel-install \
                 --output_user_root=/bazel-out \
                 query --keep_going "${repo_flags[@]}" \
-                "tests(//...)" >/dev/null
+                'let all_tests = tests(//...) in tests(rdeps(deps($all_tests), set("//projects/home-cluster/platform/nativelink/resources:BUILD")))' >/dev/null
               read -ra warm_arr <<< "${WARM_TARGETS}"
               /usr/local/bin/bazel \
                 --install_base=/bazel-install \

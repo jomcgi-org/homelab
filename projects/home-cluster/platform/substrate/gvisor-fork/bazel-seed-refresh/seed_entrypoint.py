@@ -62,6 +62,11 @@ WARM_TARGETS = [
     ).split()
     if t
 ]
+DEFAULT_WARM_QUERY = (
+    "let all_tests = tests(//...) in "
+    'tests(rdeps(deps($all_tests), set("//projects/home-cluster/platform/nativelink/resources:BUILD")))'
+)
+WARM_QUERY = os.environ.get("BAZEL_WARM_QUERY", DEFAULT_WARM_QUERY).strip()
 PORT = int(os.environ.get("BAZEL_SEED_PORT", "80"))
 CHECKPOINT = os.environ.get("BAZEL_SEED_CHECKPOINT", "1") != "0"
 CHECKPOINT_PATH = os.environ.get("BAZEL_CHECKPOINT_PATH", "/proc/gvisor/checkpoint")
@@ -115,8 +120,8 @@ def bazel_info_pid() -> int:
     return int(done.stdout.strip().splitlines()[-1])
 
 
-def warm_seed(targets: list[str]) -> tuple[int, float]:
-    """Warm the Bazel Skyframe JVM offline with nativelink toolchain options."""
+def warm_seed(targets: list[str], warm_query: str = WARM_QUERY) -> tuple[int, float]:
+    """Warm the Bazel Skyframe JVM offline with query universe + nativelink targets."""
     start = time.monotonic()
     cached_lock = Path(OUTPUT_USER_ROOT) / "MODULE.bazel.lock"
     workspace_lock = WORKSPACE / "MODULE.bazel.lock"
@@ -127,6 +132,27 @@ def warm_seed(targets: list[str]) -> tuple[int, float]:
     # Match runtime fetch mode (default --fetch) so forked children do not flip
     # Skyframe's repository fetch PrecomputedValue; seed sandbox has loopback-only
     # networking and Layer 2 already verified 100% offline boot with --nofetch.
+    if warm_query:
+        query_cmd = [
+            *bazel_base_argv(),
+            "query",
+            "--keep_going",
+            "--lockfile_mode=error",
+            "--output=label",
+            *repo_cache_flags(),
+            warm_query,
+        ]
+        q_done = subprocess.run(
+            query_cmd,
+            cwd=str(WORKSPACE),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if q_done.returncode not in (0, 3):
+            sys.stderr.write(q_done.stdout)
+            sys.stderr.write(q_done.stderr)
+            raise RuntimeError(f"seed query warmup failed (rc={q_done.returncode})")
     cmd = [
         *bazel_base_argv(),
         "build",
