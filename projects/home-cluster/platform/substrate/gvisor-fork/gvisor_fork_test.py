@@ -737,7 +737,7 @@ def test_bazel_rbe_pool_uses_systrap_gvisor_default() -> None:
     }
     pool = _one(docs, "WorkerPool", "bazel-rbe", "substrate-bazel-rbe")
     assert pool["metadata"]["labels"] == {"workload": "bazel-rbe"}
-    assert pool["spec"]["replicas"] == 1
+    assert pool["spec"]["replicas"] == 2
     assert pool["spec"]["workerImage"].startswith(
         "ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1@sha256:"
     )
@@ -766,7 +766,7 @@ def test_bazel_rbe_pool_uses_systrap_gvisor_default() -> None:
         "kind": "WorkerPool",
         "name": "bazel-rbe",
     }
-    assert spec["minReplicas"] == 1
+    assert spec["minReplicas"] == 2
     assert spec["maxReplicas"] == 4
     (metric,) = spec["metrics"]
     assert metric == {

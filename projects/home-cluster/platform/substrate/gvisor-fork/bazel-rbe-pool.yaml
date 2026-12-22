@@ -4,11 +4,11 @@
 # against gvisor-default so any worker pod on any agent node restores the same
 # warm Bazel golden snapshot from Garage without KVM or per-pod warm-up.
 #
-# Sized for up to 2 concurrent 4Gi Bazel runner actors (2 x 2 CPU / 4Gi + 2Gi
-# worker headroom) per pod. HorizontalPodAutoscaler scales between 1 and 4
-# replicas on factory_worker_pool_workers_wanted (emitted by
-# bazel-scaleset-bridge); minReplicas=1 keeps one warm ~12Mi host pod ready
-# for ~500ms golden-snapshot restores and 15m bazel-seed-refresh runs.
+# Sized for 1 x 4 CPU / 8Gi Bazel runner actor (+ 2Gi worker headroom) per pod.
+# HorizontalPodAutoscaler scales between 2 and 4 replicas on
+# factory_worker_pool_workers_wanted (emitted by bazel-scaleset-bridge);
+# minReplicas=2 keeps two warm ~12Mi host pods ready for ~500ms tag restores
+# without starving tagRefresh behind an active PR job.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -66,9 +66,9 @@ metadata:
   labels:
     workload: bazel-rbe
 spec:
-  # Initial replicas is 1; HorizontalPodAutoscaler owns replicas (ignored by
+  # Initial replicas is 2; HorizontalPodAutoscaler owns replicas (ignored by
   # Argo CD in egress-scan/deploy/application.yaml).
-  replicas: 1
+  replicas: 2
   workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1@sha256:97ca74cd2cabc3fd28ac67790ed3b1f25b7b4247709a316ff374a428822c420e
   sandboxClasses:
     - name: gvisor
@@ -92,7 +92,7 @@ spec:
         cpu: 200m
         memory: 1Gi
 ---
-# Scales WorkerPool/bazel-rbe between 1 and 4 replicas on
+# Scales WorkerPool/bazel-rbe between 2 and 4 replicas on
 # factory_worker_pool_workers_wanted served by Prometheus Adapter.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
@@ -106,7 +106,7 @@ spec:
     apiVersion: ate.dev/v1
     kind: WorkerPool
     name: bazel-rbe
-  minReplicas: 1
+  minReplicas: 2
   maxReplicas: 4
   metrics:
     - type: External

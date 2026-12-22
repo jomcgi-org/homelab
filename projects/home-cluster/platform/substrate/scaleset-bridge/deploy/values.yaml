@@ -25,7 +25,7 @@ runners:
   max: 4
   min: 0
   perWorker: 1
-  warmWorkers: 1
+  warmWorkers: 2
   workDir: /tmp/runner-work
   spawnTimeout: 60s
   wakeupTimeoutSeconds: 300
@@ -59,6 +59,7 @@ egress:
     - alpine
     - rust
   allowedHosts:
+    - go.dev
     - download.pytorch.org
     - get.helm.sh
     - nodejs.org
@@ -66,6 +67,13 @@ egress:
     - ftpmirror.gnu.org
     - release.ariga.io
     - registry.build
+    - cache.agilebits.com
+    - huggingface.co
+    - "*.hf.co"
+    - "*.xethub.hf.co"
+    - "*.cdn.hf.co"
+    - "*.aws.cdn.hf.co"
+    - docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com
   httpRules:
     - hostnames:
         - nativelink.nativelink.svc
@@ -130,6 +138,7 @@ tagRefresh:
       - alpine
       - rust
     allowedHosts:
+      - go.dev
       - download.pytorch.org
       - get.helm.sh
       - nodejs.org
@@ -137,6 +146,13 @@ tagRefresh:
       - ftpmirror.gnu.org
       - release.ariga.io
       - registry.build
+      - cache.agilebits.com
+      - huggingface.co
+      - "*.hf.co"
+      - "*.xethub.hf.co"
+      - "*.cdn.hf.co"
+      - "*.aws.cdn.hf.co"
+      - docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com
     httpRules:
       - hostnames:
           - nativelink-trusted.nativelink.svc

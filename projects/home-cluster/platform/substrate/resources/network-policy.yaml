@@ -162,14 +162,6 @@ spec:
         - matchName: storage.googleapis.com
         - matchName: ghcr.io
         - matchName: pkg-containers.githubusercontent.com
-        - matchName: static.rust-lang.org
-        - matchName: crates.io
-        - matchName: static.crates.io
-        - matchName: index.crates.io
-        - matchName: packages.wolfi.dev
-        - matchName: ftpmirror.gnu.org
-        - matchName: release.ariga.io
-        - matchName: registry.build
         # atelet names Docker Hub index.docker.io, as go-containerregistry does.
         - matchName: index.docker.io
         - matchName: registry-1.docker.io
@@ -263,6 +255,7 @@ spec:
               - matchName: dl.google.com
               - matchName: proxy.golang.org
               - matchName: sum.golang.org
+              - matchName: go.dev
               - matchName: download.pytorch.org
               - matchName: nodejs.org
               - matchName: ghcr.io
@@ -272,6 +265,7 @@ spec:
               - matchName: auth.docker.io
               - matchName: production.cloudflare.docker.com
               - matchName: production.cloudfront.docker.com
+              - matchName: docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com
               - matchName: gcr.io
               - matchName: storage.googleapis.com
               - matchName: static.rust-lang.org
@@ -282,6 +276,12 @@ spec:
               - matchName: ftpmirror.gnu.org
               - matchName: release.ariga.io
               - matchName: registry.build
+              - matchName: cache.agilebits.com
+              - matchName: huggingface.co
+              - matchPattern: "*.hf.co"
+              - matchPattern: "*.xethub.hf.co"
+              - matchPattern: "*.cdn.hf.co"
+              - matchPattern: "*.aws.cdn.hf.co"
     - toEndpoints:
         - matchLabels:
             app: ate-api-server
@@ -533,6 +533,7 @@ spec:
         - matchName: dl.google.com
         - matchName: proxy.golang.org
         - matchName: sum.golang.org
+        - matchName: go.dev
         - matchName: download.pytorch.org
         - matchName: nodejs.org
         - matchName: ghcr.io
@@ -545,11 +546,18 @@ spec:
         - matchName: ftpmirror.gnu.org
         - matchName: release.ariga.io
         - matchName: registry.build
+        - matchName: cache.agilebits.com
+        - matchName: huggingface.co
+        - matchPattern: "*.hf.co"
+        - matchPattern: "*.xethub.hf.co"
+        - matchPattern: "*.cdn.hf.co"
+        - matchPattern: "*.aws.cdn.hf.co"
         - matchName: index.docker.io
         - matchName: registry-1.docker.io
         - matchName: auth.docker.io
         - matchName: production.cloudflare.docker.com
         - matchName: production.cloudfront.docker.com
+        - matchName: docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com
         - matchName: gcr.io
         - matchName: storage.googleapis.com
       toPorts:
