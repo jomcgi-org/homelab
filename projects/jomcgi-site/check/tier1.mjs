@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { parse } from "parse5";
-import { Agent } from "undici";
+import { Agent, fetch } from "undici";
 import { BUDGET_BYTES, htmlPages, initialScripts } from "../web/budget.mjs";
 import { tripPages } from "../data/trips.mjs";
 import { scopeFor } from "./scope.mjs";
@@ -202,7 +202,7 @@ export function checkHeaders(
   }
 }
 
-/** Node fetch decodes bodies. Count bytes at its dispatcher, before decoding. */
+/** `fetch` decodes bodies. Count bytes at its dispatcher, before decoding. */
 export function client(origin) {
   const base = new URL(origin);
   assert.equal(base.pathname, "/", "stage URL must be an origin");
@@ -212,7 +212,9 @@ export function client(origin) {
       (base.protocol === "http:" && base.hostname === "127.0.0.1"),
     "HTTPS is required outside loopback tests",
   );
-  const agent = new Agent();
+  // undici 8 offers HTTP/2 by default. The fixture servers speak only HTTP/1.1,
+  // so stay on the protocol that the tests cover.
+  const agent = new Agent({ allowH2: false });
   const cache = new Map();
   async function get(path) {
     const url = new URL(path, base);
@@ -237,10 +239,10 @@ export function client(origin) {
                 new Proxy(handler, {
                   get(target, key) {
                     const value = Reflect.get(target, key);
-                    if (key === "onData")
-                      return (chunk) => {
+                    if (key === "onResponseData")
+                      return (controller, chunk) => {
                         bytes += chunk.length;
-                        return value.call(target, chunk);
+                        return value.call(target, controller, chunk);
                       };
                     // Fetch's handler keeps response state on `this`.
                     return typeof value === "function"

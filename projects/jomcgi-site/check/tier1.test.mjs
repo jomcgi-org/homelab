@@ -158,7 +158,7 @@ test("production audits every path through the catch-all, including its 404s", a
   }
 });
 
-test("Node fetch counts compressed wire bytes without Content-Length and fences redirects", async () => {
+test("fetch counts compressed wire bytes without Content-Length and fences redirects", async () => {
   let escaped = false;
   const external = await serve((req, res) => {
     escaped = true;
