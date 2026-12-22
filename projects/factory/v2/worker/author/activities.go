@@ -27,7 +27,17 @@ type AuthorApplyActivities struct {
 	BaseRepoDir  string
 	SystemPrompt string
 	RulesLoader  func(ctx context.Context, repository, baseRef string) (rulesDigest, invariantDigest string, excerpts []review.RuleExcerpt, err error)
-	Now          func() time.Time
+	// VerifyPatch replaces VerifyBundle in the workflow replay tests, which
+	// have no Git repository.
+	VerifyPatch func(ctx context.Context, req BundleVerifyRequest) (*VerifiedBundle, error)
+	Now         func() time.Time
+}
+
+func (a *AuthorApplyActivities) verifyPatch(ctx context.Context, req BundleVerifyRequest) (*VerifiedBundle, error) {
+	if a.VerifyPatch != nil {
+		return a.VerifyPatch(ctx, req)
+	}
+	return VerifyBundle(ctx, req)
 }
 
 func (a *AuthorApplyActivities) now() time.Time {
@@ -260,7 +270,7 @@ func (a *AuthorApplyActivities) InspectAuthorTurn(ctx context.Context, in Inspec
 	if b, _, err := a.Artifacts.GetBlob(ctx, in.TurnID, "base.bundle"); err == nil && len(b) > 0 {
 		baseBundle = b
 	}
-	verified, err := VerifyBundle(ctx, BundleVerifyRequest{
+	verified, err := a.verifyPatch(ctx, BundleVerifyRequest{
 		BaseBundle:        baseBundle,
 		BaseRepoDir:       a.BaseRepoDir,
 		PatchBundle:       patchBytes,
@@ -616,7 +626,7 @@ func (a *AuthorApplyActivities) PublishVerifiedBundle(ctx context.Context, in Pu
 	if b, _, err := a.Artifacts.GetBlob(ctx, in.AuthorTurnID, "base.bundle"); err == nil && len(b) > 0 {
 		baseBundle = b
 	}
-	verified, err := VerifyBundle(ctx, BundleVerifyRequest{
+	verified, err := a.verifyPatch(ctx, BundleVerifyRequest{
 		BaseBundle:             baseBundle,
 		BaseRepoDir:            a.BaseRepoDir,
 		PatchBundle:            patchBytes,

@@ -1,0 +1,69 @@
+# Code that work_item_stop.tla models (bazel/tla/manifest.py has the schema).
+# `name` is a TLA+ action, or an assumption ID from README.md.
+#
+# drift.py follows a call into the same package only. An activity that the
+# workflow starts has its own anchor.
+#
+# After a change here, write the lock again:
+#   bazel run //bazel/tla:drift -- lock
+spec = "work_item_stop.tla"
+
+[[anchor]]
+name = "End"
+kind = "action"
+file = "projects/factory/v2/worker/workflows/work_item.go"
+symbol = "runWorkItemV2"
+
+[[anchor]]
+name = "CheckDone"
+kind = "action"
+file = "projects/factory/v2/worker/workflows/work_item.go"
+symbol = "deliverWorkItem"
+
+[[anchor]]
+name = "PollDone"
+kind = "action"
+file = "projects/factory/v2/worker/workflows/workflows.go"
+symbol = "DrainHandlersAndSignals"
+
+[[anchor]]
+name = "PublishDone"
+kind = "action"
+file = "projects/factory/v2/worker/author/activities.go"
+symbol = "AuthorApplyActivities.PublishVerifiedBundle"
+
+[[anchor]]
+name = "EnqueueDone"
+kind = "action"
+file = "projects/factory/v2/worker/author/activities.go"
+symbol = "AuthorApplyActivities.EnqueuePullRequest"
+
+[[anchor]]
+name = "FenceDone"
+kind = "action"
+file = "projects/factory/v2/worker/author/activities.go"
+symbol = "AuthorApplyActivities.RecordStopGeneration"
+
+[[anchor]]
+name = "SettleDone"
+kind = "action"
+file = "projects/factory/v2/worker/author/compensation.go"
+symbol = "CompensateStoppedWorkItem"
+
+[[anchor]]
+name = "Refused"
+kind = "action"
+file = "projects/factory/v2/artifacts/store/work_item.go"
+symbol = "Store.ReserveWriteIntent"
+
+[[anchor]]
+name = "A2"
+kind = "assumption"
+file = "projects/factory/v2/worker/workflows/work_item.go"
+symbol = "workItemStopWindow"
+
+[[anchor]]
+name = "A4"
+kind = "assumption"
+file = "projects/factory/v2/worker/live_wiring.go"
+symbol = "liveItsaplanReconciler.ReconcileItsaplan"

@@ -211,10 +211,13 @@ func CompensateStoppedWorkItem(
 
 	var intents []WriteIntentRecord
 	if fencing != nil {
+		// RecordStopGeneration created the row, so each error is an outage.
+		// The run tries again: an unread intent or branch can hide an open PR.
 		st, err := fencing.GetWorkItemState(ctx, in.WorkItemKey)
-		if err == nil {
-			intents = st.Intents
+		if err != nil {
+			return res, fmt.Errorf("stop compensation read intents: %w", err)
 		}
+		intents = st.Intents
 	}
 
 	// Collect candidate PR numbers and node IDs from both input and recorded intents.
@@ -235,7 +238,11 @@ func CompensateStoppedWorkItem(
 
 	// Reconcile any late-created open PR on the branch whose create response was lost (HOME-138-1).
 	if gh != nil && strings.TrimSpace(in.Branch) != "" {
-		if found, err := gh.FindOpenPullRequestByBranch(ctx, owner, repo, in.Branch); err == nil && found != nil && found.Number > 0 {
+		found, err := gh.FindOpenPullRequestByBranch(ctx, owner, repo, in.Branch)
+		if err != nil {
+			return res, fmt.Errorf("stop compensation find PR of %s: %w", in.Branch, err)
+		}
+		if found != nil && found.Number > 0 {
 			if _, ok := prSet[found.Number]; !ok || prSet[found.Number] == "" {
 				prSet[found.Number] = found.NodeID
 			}
@@ -282,7 +289,10 @@ func CompensateStoppedWorkItem(
 				"Closing PR #%d because work item %s was stopped (stop_generation=%d, requested_by=%s, reason=%s).",
 				prNum, in.IssueKey, in.StopGeneration, in.RequestedBy, in.Reason,
 			)
-			if _, err := gh.CommentPullRequest(ctx, owner, repo, prNum, comment); err != nil {
+			if err := commentOnce(ctx, fencing, in, prNum, func() error {
+				_, err := gh.CommentPullRequest(ctx, owner, repo, prNum, comment)
+				return err
+			}); err != nil {
 				return res, fmt.Errorf("stop compensation comment PR #%d: %w", prNum, err)
 			}
 			if err := gh.ClosePullRequest(ctx, owner, repo, prNum); err != nil {
@@ -295,7 +305,7 @@ func CompensateStoppedWorkItem(
 	// Mark every active/settled intent compensated in Postgres.
 	if fencing != nil {
 		for _, it := range intents {
-			if it.Status == IntentStatusCompensated || it.Status == IntentStatusAborted {
+			if it.Status == IntentStatusCompensated || it.Status == IntentStatusAborted || it.ActionKind == IntentActionStopComment {
 				continue
 			}
 			if _, err := fencing.SettleWriteIntent(ctx, in.WorkItemKey, it.IntentID, SettleIntentRequest{
@@ -313,6 +323,36 @@ func CompensateStoppedWorkItem(
 		in.StopGeneration, len(res.DequeuedPRNumbers), len(res.ClosedPRNumbers), len(res.MergedPRNumbers), res.CompensatedCount,
 	)
 	return res, nil
+}
+
+// commentOnce posts the comment that explains why a PR closes. The
+// compensation tries again for a day, so an intent records that GitHub has
+// the comment.
+func commentOnce(ctx context.Context, fencing WorkItemFencingClient, in StopCompensationInput, prNum int, post func() error) error {
+	if fencing == nil {
+		return post()
+	}
+	id := fmt.Sprintf("stop-comment:%s:g%d:pr%d", in.WorkItemKey, in.StopGeneration, prNum)
+	it, _, err := fencing.ReserveWriteIntent(ctx, in.WorkItemKey, ReserveIntentRequest{
+		IntentID:               id,
+		ExpectedStopGeneration: in.StopGeneration,
+		ActionKind:             IntentActionStopComment,
+		PayloadDigest:          digestStrings(in.Repository, fmt.Sprint(prNum)),
+	})
+	if err != nil {
+		return err
+	}
+	if it.Status == IntentStatusSettled {
+		return nil
+	}
+	if err := post(); err != nil {
+		return err
+	}
+	_, err = fencing.SettleWriteIntent(ctx, in.WorkItemKey, id, SettleIntentRequest{
+		Status:     IntentStatusSettled,
+		ExternalID: formatExternalPRRef(prNum, ""),
+	})
+	return err
 }
 
 func parseExternalPRRef(ext string) (int, string) {
