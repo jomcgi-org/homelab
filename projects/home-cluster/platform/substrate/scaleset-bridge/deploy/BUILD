@@ -1,39 +1,6 @@
-load("//bazel/helm:defs.bzl", "argocd_app", "helm_admissibility_render")
+load("//bazel/tools/pytest:defs.bzl", "py_test")
 
-filegroup(
-    name = "deploy_values",
-    srcs = ["values.yaml"],
-    visibility = ["//projects/home-cluster/platform/substrate/scaleset-bridge/chart:__pkg__"],
-)
-
-helm_admissibility_render(
-    name = "render_manifests",
-    chart = "projects/home-cluster/platform/substrate/scaleset-bridge/chart",
-    chart_files = "//projects/home-cluster/platform/substrate/scaleset-bridge/chart:chart",
-    namespace = "ate-system",
-    release_name = "bazel-scaleset",
-    values_files = [
-        ":deploy_values",
-        "//projects/home-cluster/platform/substrate/scaleset-bridge/chart:image_values",
-    ],
-)
-
-argocd_app(
-    name = "bazel-scaleset",
-    chart = "projects/home-cluster/platform/substrate/scaleset-bridge/chart",
-    chart_files = "//projects/home-cluster/platform/substrate/scaleset-bridge/chart:chart",
-    generate_manifests = False,
-    namespace = "ate-system",
-    release_name = "bazel-scaleset",
-    tags = [
-        "helm",
-        "template",
-    ],
-    values_files = [
-        "values.yaml",
-        "//projects/home-cluster/platform/substrate/scaleset-bridge/chart:image_values",
-    ],
-)
+# gazelle:exclude deploy_test.py
 
 filegroup(
     name = "factory_render_inputs",
@@ -42,4 +9,26 @@ filegroup(
         "kustomization.yaml",
     ],
     visibility = ["//projects:__pkg__"],
+)
+
+py_test(
+    name = "deploy_test",
+    srcs = ["deploy_test.py"],
+    data = [
+        "application.yaml",
+        "onepassword/Chart.yaml",
+        "onepassword/templates/onepassword.yaml",
+        "onepassword/values.yaml",
+        "values.yaml",
+        "//projects/home-cluster/platform/onepassword:admission.yaml",
+        "@multitool//tools/helm",
+    ],
+    env = {
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+        "ONEPASSWORD_ADMISSION": "$(rootpath //projects/home-cluster/platform/onepassword:admission.yaml)",
+    },
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
 )

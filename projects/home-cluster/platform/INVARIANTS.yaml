@@ -6,6 +6,7 @@ invariants:
   statement: A pod sends and receives nothing unless a network policy names the peer.
   mechanism:
   - projects/home-cluster/platform/network-policy/resources/baseline.yaml
+  - projects/home-cluster/platform/substrate/scaleset-bridge/deploy/values.yaml
   test: //projects/home-cluster/platform/network-policy:baseline_policy_test
   state: live
 - id: PLAT-2
@@ -77,6 +78,7 @@ invariants:
   mechanism:
   - projects/home-cluster/platform/image-audit/check_image_digests.py
   - projects/home-cluster/platform/image-audit/platform_images_test.py
+  - projects/home-cluster/platform/substrate/scaleset-bridge/deploy/values.yaml
   state: unproven
 - id: PLAT-12
   statement: Each application namespace has a ResourceQuota and a LimitRange.

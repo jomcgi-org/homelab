@@ -16,7 +16,6 @@ go_library(
     # keep
     visibility = [
         "//projects/factory:__subpackages__",
-        "//projects/home-cluster/platform/substrate/scaleset-bridge:__pkg__",
     ],
     deps = [
         "@org_golang_google_grpc//:grpc",

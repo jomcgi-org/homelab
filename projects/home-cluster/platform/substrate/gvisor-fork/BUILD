@@ -33,7 +33,6 @@ filegroup(
         "conformance/*",
         "x5/*",
     ]) + [
-        "//projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh:kustomize_inputs",
         "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision:kustomize_inputs",
         "//projects/home-cluster/platform/substrate/gvisor-fork/factory-v2-provision:kustomize_inputs",
     ],
@@ -53,7 +52,6 @@ py_test(
         "latency/*",
         "x5/*",
     ]) + [
-        "//projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh:kustomize_inputs",
         "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner:template.yaml.in",
         "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision:kustomize_inputs",
         "//projects/home-cluster/platform/substrate/gvisor-fork/factory-v2-provision:kustomize_inputs",

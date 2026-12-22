@@ -181,7 +181,8 @@ spec:
             app: egress-scan
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: ate-system
-            app: bazel-scaleset-bridge
+            app.kubernetes.io/name: ate-ci-runner
+            app.kubernetes.io/component: controller
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: ate-system
             app: atelet

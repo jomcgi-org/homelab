@@ -211,16 +211,17 @@ scrape_configs:
       - source_labels: [__meta_kubernetes_pod_name]
         target_label: pod
 
-  # bazel-scaleset-bridge emits runner metrics and factory_worker_pool_demand
-  # for WorkerPool/bazel-rbe autoscaling on port 9090.
-  - job_name: bazel-scaleset-bridge
+  # ate-ci-runner emits runner metrics and ate_ci_runner_worker_pool_{demand,spare}
+  # for WorkerPool/bazel-rbe autoscaling on port 9090 (relabeled to the shared
+  # factory_worker_pool_* series served by prometheus-adapter).
+  - job_name: ate-ci-runner
     kubernetes_sd_configs:
       - role: pod
         namespaces:
           names: [ate-system]
         selectors:
           - role: pod
-            label: app=bazel-scaleset-bridge
+            label: app.kubernetes.io/name=ate-ci-runner,app.kubernetes.io/component=controller
     relabel_configs:
       - source_labels: [__meta_kubernetes_pod_container_port_name, __meta_kubernetes_pod_container_port_number]
         regex: metrics;9090
@@ -230,6 +231,11 @@ scrape_configs:
         action: keep
       - source_labels: [__meta_kubernetes_pod_name]
         target_label: pod
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: ate_ci_runner_worker_pool_(demand|spare)
+        replacement: factory_worker_pool_$1
+        target_label: __name__
 
   - job_name: atelet
     kubernetes_sd_configs:
