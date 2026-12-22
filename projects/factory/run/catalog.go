@@ -111,6 +111,7 @@ type RunEndpoint struct {
 }
 
 func (p *CallerPolicy) RunEndpoints() []RunEndpoint {
+	// invariant: HOME-928-1
 	out := make([]RunEndpoint, 0, len(p.Endpoints))
 	for _, ep := range p.Endpoints {
 		out = append(out, RunEndpoint{URL: ep.URL, ToolsAllowlist: ep.ToolsAllowlist})

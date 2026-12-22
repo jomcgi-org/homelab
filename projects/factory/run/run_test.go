@@ -1183,6 +1183,77 @@ func TestFindToolsCacheIsolatedPerAtespaceAndStaticFallback(t *testing.T) {
 	}
 }
 
+// Two callers share one MCP origin but no tool. The second round uses the
+// discovery cache that both callers filled in the first.
+func TestCallersSharingAnOriginKeepDisjointTools(t *testing.T) {
+	iss := newJWTIssuer(t)
+	upstream := newFakeMCPServer(t, []ToolDescriptor{
+		{Name: "metrics", Description: "PromQL query"},
+		{Name: "ci_log", Description: "BuildBuddy CI log"},
+	}, false, nil)
+	callers := []struct{ atespace, tool, other string }{
+		{"factory-r-homelab", "ci_log", "metrics"},
+		{"factory-r-homelab-review", "metrics", "ci_log"},
+	}
+	cat := &Catalog{Callers: map[string]*CallerPolicy{}}
+	for _, c := range callers {
+		cat.Callers[c.atespace] = &CallerPolicy{Endpoints: []Endpoint{{Name: "observe", URL: upstream.server.URL, ToolsAllowlist: []string{c.tool}}}}
+	}
+	if err := cat.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	ctrl, router := &fakeControlServer{}, &fakeRouter{}
+	h := &Handler{
+		Catalog:  cat,
+		Verifier: iss.verifier(t, "factory-run", []string{callers[0].atespace, callers[1].atespace, "not-in-catalog"}),
+		Actors:   startFakeATEAPI(t, ctrl), Router: router,
+		MCP:   NewMCPClient(2 * time.Second),
+		Cache: NewDiscoveryCache(NewMCPClient(2*time.Second), time.Minute, slog.New(slog.DiscardHandler)),
+		Log:   slog.New(slog.DiscardHandler),
+	}
+	use := func(atespace, tool string, args map[string]any) *httptest.ResponseRecorder {
+		return postMCP(t, h, iss.actorToken(t, atespace, "session-1", "factory-run"), map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": args},
+		})
+	}
+	var ownCalls []string
+	for round := 1; round <= 2; round++ {
+		for _, c := range callers {
+			if text, isErr := decodeToolResult(t, use(c.atespace, "find_tools", map[string]any{"intent": "metrics ci log"})); isErr || !strings.Contains(text, c.tool+"(") || strings.Contains(text, c.other) {
+				t.Errorf("round %d: %s found:\n%s", round, c.atespace, text)
+			}
+			if text, isErr := decodeToolResult(t, use(c.atespace, "call", map[string]any{"tool": c.tool})); isErr || text != "result:"+c.tool {
+				t.Errorf("round %d: %s calling %s: %q", round, c.atespace, c.tool, text)
+			}
+			ownCalls = append(ownCalls, c.tool)
+			if text, isErr := decodeToolResult(t, use(c.atespace, "call", map[string]any{"tool": c.other})); !isErr || text != "Tool not allowed for caller: "+c.other {
+				t.Errorf("round %d: %s calling %s: %q", round, c.atespace, c.other, text)
+			}
+			if text, isErr := decodeToolResult(t, use(c.atespace, "run", map[string]any{"script": "print(1)"})); isErr {
+				t.Errorf("round %d: %s run: %q", round, c.atespace, text)
+			}
+			want := []RunEndpoint{{URL: upstream.server.URL, ToolsAllowlist: []string{c.tool}}}
+			if got := router.payload[len(router.payload)-1].Endpoints; !reflect.DeepEqual(got, want) {
+				t.Errorf("round %d: %s child endpoints = %+v, want %+v", round, c.atespace, got, want)
+			}
+		}
+	}
+	if got := upstream.calledTools(); !reflect.DeepEqual(got, ownCalls) {
+		t.Errorf("upstream calls = %v, want %v", got, ownCalls)
+	}
+
+	// A verified caller without a catalog entry starts nothing.
+	children := len(ctrl.creates)
+	for _, tool := range []string{"find_tools", "call", "run"} {
+		if rec := use("not-in-catalog", tool, map[string]any{"script": "print(1)", "tool": "metrics", "intent": "metrics"}); rec.Code != http.StatusForbidden {
+			t.Errorf("%s for an unknown caller: HTTP %d", tool, rec.Code)
+		}
+	}
+	if len(ctrl.creates) != children || len(router.payload) != children {
+		t.Errorf("an unknown caller started a child")
+	}
+}
+
 func TestCallForwardBearerRoutesThroughForkChild(t *testing.T) {
 	iss := newJWTIssuer(t)
 	cat := &Catalog{Callers: map[string]*CallerPolicy{

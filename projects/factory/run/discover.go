@@ -360,6 +360,7 @@ func (d *DiscoveryCache) DiscoverCaller(ctx context.Context, atespace string, po
 }
 
 func (d *DiscoveryCache) discoverEndpoint(ctx context.Context, atespace string, ep Endpoint, callerJWT string) []ToolDescriptor {
+	// invariant: HOME-928-1
 	key := cacheKey{atespace: atespace, endpoint: ep.Name}
 	now := d.now()
 

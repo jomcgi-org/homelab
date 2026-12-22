@@ -270,6 +270,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
+	// invariant: HOME-928-1
 	policy, ok := h.Catalog.Caller(id.Atespace)
 	if !ok {
 		h.log().Warn("caller atespace not in catalog", "atespace", id.Atespace)
