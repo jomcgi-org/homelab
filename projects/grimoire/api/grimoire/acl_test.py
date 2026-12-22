@@ -509,6 +509,43 @@ def test_nonmember_and_cross_campaign_reads_reveal_nothing(session, client):
     )
 
 
+def test_one_account_has_a_separate_role_in_each_campaign(session, client):
+    """The DM of campaign B is a player in campaign A."""
+    seed = _seed_table(session, client)
+    _provision(
+        client,
+        DM_EMAIL,
+        seed.campaign_a["id"],
+        OTHER_DM_EMAIL,
+        seed.spare_character["id"],
+    )
+    session.add(
+        KnowledgeGrant(
+            entity_id=seed.ungranted_a.id,
+            campaign_id=seed.campaign_a["id"],
+            player_character_id=seed.spare_character["id"],
+            grant_scope="full",
+        )
+    )
+    session.commit()
+
+    def read(campaign, path):
+        return client.get(
+            f"/api/grimoire/campaigns/{campaign['id']}/{path}",
+            headers=_auth(OTHER_DM_EMAIL),
+        )
+
+    as_player, as_dm = (
+        {item["id"] for item in read(campaign, "entities").json()["items"]}
+        for campaign in (seed.campaign_a, seed.campaign_b)
+    )
+    # A grant to another character in A, and the DM's own secret in B, stay out.
+    assert as_player == {seed.global_entity.id, seed.ungranted_a.id}
+    assert as_dm == {seed.global_entity.id, seed.private_b.id}
+    assert read(seed.campaign_a, "adventure").status_code == 403
+    assert read(seed.campaign_b, "adventure").status_code == 200
+
+
 def test_player_cannot_use_any_existing_dm_only_mutation(session, client):
     seed = _seed_table(session, client)
     player = _auth(PLAYER_EMAIL)
