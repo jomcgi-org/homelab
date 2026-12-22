@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -117,6 +118,7 @@ type MemoryQuery struct {
 // Store is the read-only backend used by Handler.
 type Store interface {
 	Allowed(server string) bool
+	AllowedServers() []string
 	ServerName(server string) string
 	Stats(ctx context.Context, server string) (BankStats, error)
 	ListMemories(ctx context.Context, server string, q MemoryQuery) (MemoriesPage, error)
@@ -160,6 +162,18 @@ func (c *Client) Allowed(server string) bool {
 	}
 	_, ok := c.Servers[server]
 	return ok
+}
+
+// AllowedServers returns all allowlisted, valid server IDs in sorted order.
+func (c *Client) AllowedServers() []string {
+	out := make([]string, 0, len(c.Servers))
+	for id := range c.Servers {
+		if ValidServerID(id) {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // ServerName returns the optional display label for server.

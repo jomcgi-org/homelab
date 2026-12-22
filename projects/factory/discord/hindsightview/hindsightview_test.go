@@ -97,14 +97,14 @@ func TestServerAllowlistAndPathIsolation(t *testing.T) {
 	}
 	assertSecurityHeaders(t, w)
 
-	// Unlisted server IDs, path traversal, and root return 404 without calling Hindsight.
+	// Unlisted server IDs and path traversal return 404 without calling Hindsight.
 	for _, p := range []string{
-		"/",
 		"/999999999999999999/",
 		"/999999999999999999/api/stats",
 		"/discord-1501965852042330302/api/stats",
 		"/../etc/passwd",
 		"/" + homelab + "/_static/../server.go",
+		"/_static/../server.go",
 	} {
 		w := doReq(t, h, http.MethodGet, p)
 		if w.Code != http.StatusNotFound {
@@ -366,4 +366,73 @@ func TestUpstreamErrorHidesInternalDetails(t *testing.T) {
 	if strings.Contains(w.Body.String(), "secret") || strings.Contains(w.Body.String(), "127.0.0.1") {
 		t.Errorf("upstream error leaked internal details: %s", w.Body.String())
 	}
+}
+
+func TestRootServerIndexRespectsGroupsHeader(t *testing.T) {
+	srv, fake := newFakeServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, "discord-"+homelab) {
+			_, _ = w.Write([]byte(`{"total_nodes":12,"total_documents":3,"total_entities":4,"nodes_by_fact_type":{"world":7,"experience":3,"observation":2}}`))
+			return
+		}
+		http.Error(w, "bank not found", http.StatusNotFound)
+	})
+	h := NewHandler(newTestClient(srv.URL), quiet(), Options{})
+
+	// Without groups header: shows empty state and leaks no server IDs or Hindsight calls.
+	w := doReq(t, h, http.MethodGet, "/")
+	if w.Code != http.StatusOK {
+		t.Fatalf("root empty status = %d", w.Code)
+	}
+	assertSecurityHeaders(t, w)
+	if got := w.Header().Get("Vary"); got != GroupsHeader {
+		t.Errorf("Vary = %q, want %q", got, GroupsHeader)
+	}
+	body := w.Body.String()
+	if strings.Contains(body, homelab) || strings.Contains(body, other) {
+		t.Errorf("root leaked server IDs without groups header: %s", body)
+	}
+	if len(fake.requests) != 0 {
+		t.Errorf("Hindsight called without groups: %v", fake.requests)
+	}
+
+	// Single Discord server member: shows only their server and never leaks the other.
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(GroupsHeader, "discord-"+homelab+", discord-999999999999999999")
+	mw := httptest.NewRecorder()
+	h.ServeHTTP(mw, req)
+	if mw.Code != http.StatusOK {
+		t.Fatalf("member root status = %d", mw.Code)
+	}
+	assertSecurityHeaders(t, mw)
+	mbody := mw.Body.String()
+	if !strings.Contains(mbody, `href="/`+homelab+`/"`) || !strings.Contains(mbody, "12 memories") {
+		t.Errorf("member root missing homelab link/stats: %s", mbody)
+	}
+	if strings.Contains(mbody, other) || strings.Contains(mbody, "999999999999999999") {
+		t.Errorf("member root leaked unauthorized/unlisted server: %s", mbody)
+	}
+	if strings.Contains(mbody, "<style") || strings.Contains(mbody, "style=") || strings.Contains(mbody, "<script") {
+		t.Errorf("root HTML violated strict CSP")
+	}
+
+	// Admin group sees all allowlisted servers (including empty bank).
+	areq := httptest.NewRequest(http.MethodGet, "/", nil)
+	areq.Header.Set(GroupsHeader, "authentik Admins")
+	aw := httptest.NewRecorder()
+	h.ServeHTTP(aw, areq)
+	if aw.Code != http.StatusOK {
+		t.Fatalf("admin root status = %d", aw.Code)
+	}
+	abody := aw.Body.String()
+	if !strings.Contains(abody, `href="/`+homelab+`/"`) || !strings.Contains(abody, `href="/`+other+`/"`) {
+		t.Errorf("admin root missing allowlisted servers: %s", abody)
+	}
+
+	// Root static stylesheet is served cleanly.
+	cw := doReq(t, h, http.MethodGet, "/_static/app.css")
+	if cw.Code != http.StatusOK || cw.Body.Len() == 0 {
+		t.Fatalf("/_static/app.css status=%d len=%d", cw.Code, cw.Body.Len())
+	}
+	assertSecurityHeaders(t, cw)
 }

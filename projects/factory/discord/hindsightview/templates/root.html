@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Hindsight memory viewer — Your servers</title>
+    <link rel="stylesheet" href="/_static/app.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand-row">
+          <h1 class="server-name">Hindsight memory viewer</h1>
+          <span class="host">hindsight.jomcgi.dev/</span>
+        </div>
+        <div class="scope-note">
+          <span>Read-only</span>
+          <span aria-hidden="true">·</span>
+          <span>{{if .IsAdmin}}All allowlisted servers (admin){{else}}Your Discord servers{{end}}</span>
+        </div>
+      </header>
+
+      <main>
+        {{if .Servers}}
+        <p class="root-intro">
+          Select a server to inspect stored memories, extracted entities, ingested documents, and test what Bosun recalls.
+        </p>
+        <div class="server-grid">
+          {{range .Servers}}
+          <a class="server-card" href="/{{.Server}}/">
+            <div class="server-card-head">
+              <span class="server-card-name">{{.ServerName}}</span>
+              <span class="server-card-open" aria-hidden="true">Open →</span>
+            </div>
+            <div class="server-card-bank mono">/{{.Server}}/ · {{.BankID}}</div>
+            {{if .StatsErr}}
+            <div class="server-card-meta">Bank summary temporarily unavailable</div>
+            {{else if .Empty}}
+            <div class="server-card-meta">0 stored memories yet</div>
+            {{else}}
+            <div class="server-card-meta">
+              {{.TotalMemories}} memories{{if gt .TotalDocuments 0}} · {{.TotalDocuments}} documents{{end}}{{if gt .TotalEntities 0}} · {{.TotalEntities}} entities{{end}}
+            </div>
+            <div class="bar-track" role="img" aria-label="{{.BarLabel}}">
+              <svg class="bar-svg" viewBox="0 0 1000 8" preserveAspectRatio="none" aria-hidden="true">
+                {{range .Bar}}
+                <rect x="{{.X}}" y="0" width="{{.Width}}" height="8" class="{{.Class}}" />
+                {{end}}
+              </svg>
+            </div>
+            <div class="series-labels">
+              <span class="series-item"><span class="swatch swatch-world"></span>World <span class="n">{{.World}}</span></span>
+              <span class="series-item"><span class="swatch swatch-exp"></span>Exp <span class="n">{{.Experience}}</span></span>
+              <span class="series-item"><span class="swatch swatch-obs"></span>Obs <span class="n">{{.Observation}}</span></span>
+            </div>
+            {{end}}
+          </a>
+          {{end}}
+        </div>
+        {{else}}
+        <div class="empty-card">
+          <p class="empty-card-title">No servers matched your current session</p>
+          <p class="empty-card-body">
+            Your sign-in token did not list any allowlisted Discord server groups. If you were just added to a server or
+            signed in before this index rolled out, sign out at <a class="inline-link" href="/oauth2/logout">/oauth2/logout</a> and sign in again.
+          </p>
+        </div>
+        {{end}}
+      </main>
+
+      <footer class="footer">
+        <span>Source: hindsight-discord · Read-only</span>
+        <span>Access: Authentik per-server Discord groups</span>
+      </footer>
+    </div>
+  </body>
+</html>

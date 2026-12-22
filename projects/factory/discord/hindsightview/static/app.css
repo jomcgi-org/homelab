@@ -47,12 +47,12 @@ body {
 
 .app {
   width: 100%;
-  max-width: 760px;
+  max-width: 1280px;
   margin: 0 auto;
-  padding: 20px 16px 48px;
+  padding: 24px clamp(16px, 3vw, 40px) 56px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
 }
 
 .mono {
@@ -74,7 +74,21 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
+  gap: 8px 12px;
+}
+
+.back-link {
+  font-size: 13px;
+  color: var(--ink-muted);
+  text-decoration: none;
+  padding: 2px 7px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-ctrl);
+}
+
+.back-link:hover {
+  color: var(--ink);
+  border-color: var(--ink);
 }
 
 .server-name {
@@ -467,8 +481,9 @@ body {
 .mem-text {
   margin: 0;
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 1.55;
   color: var(--ink);
+  max-width: 96ch;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -547,9 +562,9 @@ body {
 /* Entities view */
 .entity-row {
   display: grid;
-  grid-template-columns: minmax(120px, 200px) 1fr auto;
+  grid-template-columns: minmax(160px, 280px) 1fr auto;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   padding: 10px 0;
   border-bottom: 1px solid var(--hairline);
   cursor: pointer;
@@ -671,6 +686,99 @@ body {
   font-size: 12px;
   color: var(--ink-muted);
   padding-top: 8px;
+}
+
+/* Root server map */
+.root-intro {
+  margin: 0 0 14px;
+  font-size: 14px;
+  color: var(--ink-muted);
+  max-width: 72ch;
+}
+
+.server-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+}
+
+.server-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-box);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.server-card:hover,
+.server-card:focus-visible {
+  border-color: var(--ink);
+  outline: none;
+}
+
+.server-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.server-card-name {
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.server-card-open {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.server-card:hover .server-card-open {
+  color: var(--ink);
+}
+
+.server-card-bank {
+  font-size: 12px;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.server-card-meta {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.empty-card {
+  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-box);
+  max-width: 60ch;
+}
+
+.empty-card-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.empty-card-body {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.inline-link {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 @media (max-width: 520px) {
