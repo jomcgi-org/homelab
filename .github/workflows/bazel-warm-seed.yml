@@ -307,7 +307,7 @@ jobs:
               BUILD_WORKSPACE_DIRECTORY=/ws HOMELAB_GAZELLE_BIN=/out-bin/homelab-gazelle ./bazel/sync/sync-all.sh
 
               # Record every module extension (tla, pnpm, etc.) in MODULE.bazel.lock and
-              # populate every external repo traversed by affected-targets.sh's
+              # populate every external repo traversed by the affected-targets.sh
               # deps(tests(//...)) query so PR runs stay offline under --lockfile_mode=error.
               /usr/local/bin/bazel \
                 --install_base=/bazel-install \
