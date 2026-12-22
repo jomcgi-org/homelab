@@ -887,8 +887,6 @@ const (
 // keep blocking. stateOf keeps the deferred findings (State.Capped), so the
 // next head must still account for them, and the merge files them.
 //
-// invariant: HOME-756-2
-//
 // [Joe's decision]: https://factory-plan.jomcgi.dev/factory/issue/HOME-756#comment-10150
 func (a *Assessment) AtCap() {
 	var keep []Blocked

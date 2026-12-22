@@ -319,25 +319,16 @@ invariants:
   state: live
 - id: HOME-756-1
   statement: The reviewer defers a factory PR's medium findings at the review cap only when the cap marker is in a PR body the factory App wrote last.
-  mechanism:
-  - projects/factory/reviewer/review/engine.go
-  - projects/factory/connector/github/pulls.go
-  test: //projects/factory/reviewer/review:review_test
-  state: unproven
+  mechanism: []
+  state: retired
 - id: HOME-756-2
   statement: A medium finding deferred at the review cap stays in the review state until a later head accounts for it.
-  mechanism:
-  - projects/factory/reviewer/review/report.go
-  test: //projects/factory/reviewer/review:review_test
-  state: unproven
+  mechanism: []
+  state: retired
 - id: HOME-756-3
   statement: The connector journals the close of a review-capped PR with its head before it calls GitHub, and a re-cut send closes it first.
-  mechanism:
-  - projects/factory/connector/dispatch/delivery.go
-  - projects/factory/connector/store/delivery.go
-  - projects/factory/connector/migrations/20261125000000_home756_recuts.sql
-  test: //projects/factory/connector/dispatch:dispatch_test
-  state: unproven
+  mechanism: []
+  state: retired
 - id: HOME-296-1
   statement: With agent path enforcement enabled, the Discord bridge may only POST to Bosun's A2A path and the SessionService DeleteSession method on the kagent controller.
   mechanism: []

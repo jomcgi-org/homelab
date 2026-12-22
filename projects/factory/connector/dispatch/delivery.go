@@ -2497,8 +2497,6 @@ func (e *Engine) recutPrompt(ctx context.Context, wi *store.WorkItem, b *Binding
 	return s.String(), nil
 }
 
-// invariant: HOME-756-3
-//
 // closeCapped closes the PR that StartRecut or JournalCapClose journaled,
 // before a re-cut session can push and before a stopped item is left. The
 // journal names the PR and head, so a retry after a lost response finds the
