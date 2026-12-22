@@ -64,7 +64,7 @@ describe.each(["light", "dark"] as const)("%s theme", (mode) => {
         await waitFor(() =>
           expect(
             container.querySelectorAll(".dashboard-chart-plot svg"),
-          ).toHaveLength(4),
+          ).toHaveLength(6),
         );
         for (const label of [
           "Deploy frequency",

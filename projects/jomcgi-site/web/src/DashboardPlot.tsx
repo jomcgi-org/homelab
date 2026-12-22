@@ -9,30 +9,52 @@ import "@astryxdesign/charts/charts.css";
 import type { ChartPoint } from "./DashboardChart";
 
 const maximumBarWidth = 48;
-/** Columns this narrow have no room for a value on the cap. */
-const minimumLabelledStep = 28;
+/** The widths in px of a value's characters and of the gap between values.
+ * dashboard-chart.css sets the size and weight. */
+const digitWidth = 9;
+const otherWidths: Record<string, number> = { ".": 4, ",": 4, "%": 14 };
+const valueGap = 2;
+const textWidth = (text: string) =>
+  [...text].reduce((sum, char) => sum + (otherWidths[char] ?? digitWidth), 0);
 
-/** Each column carries its value, so the plot needs no value axis or grid. */
+/** The values that have room, from the last column back, so the newest value
+ * always shows. Each value takes the room of the widest one, so the values
+ * that are left out have a regular rhythm. */
+function fitValues<Value extends { x: number; text: string }>(
+  values: readonly Value[],
+  width: number,
+): Value[] {
+  const half = Math.max(0, ...values.map(({ text }) => textWidth(text))) / 2;
+  const fitting: Value[] = [];
+  let free = width;
+  for (const value of [...values].reverse()) {
+    // The last value can be wider than the room around its column.
+    const x = Math.min(value.x, width - half);
+    if (x - half < 0 || x + half > free) continue;
+    fitting.unshift({ ...value, x });
+    free = x - half - valueGap;
+  }
+  return fitting;
+}
+
+/** The columns carry their values, so the plot needs no value axis or grid. */
 function CapValues({ format }: { format: (value: number) => string }) {
-  const { data, xScale, yScale } = useChart();
-  if (!isBandScale(xScale) || xScale.step() < minimumLabelledStep) return null;
+  const { data, width, xScale, yScale } = useChart();
+  if (!isBandScale(xScale)) return null;
+  const values = data.flatMap((row) => {
+    if (row.value === null) return [];
+    const slot = String(row.slot);
+    const value = Number(row.value);
+    const x = (xScale(slot) ?? 0) + xScale.bandwidth() / 2;
+    return [{ slot, x, y: yScale(value) - 6, text: format(value) }];
+  });
   return (
     <g className="dashboard-chart-values">
-      {data.map((row) => {
-        const slot = String(row.slot);
-        const value = Number(row.value);
-        if (row.value === null) return null;
-        return (
-          <text
-            key={slot}
-            x={(xScale(slot) ?? 0) + xScale.bandwidth() / 2}
-            y={yScale(value) - 6}
-            textAnchor="middle"
-          >
-            {format(value)}
-          </text>
-        );
-      })}
+      {fitValues(values, width).map(({ slot, x, y, text }) => (
+        <text key={slot} x={x} y={y} textAnchor="middle">
+          {text}
+        </text>
+      ))}
     </g>
   );
 }
@@ -48,7 +70,7 @@ export default function DashboardPlot({
 }: {
   points: readonly ChartPoint[];
   unit: string;
-  maximum?: number;
+  maximum: number;
   slots?: number;
   slotLabels?: readonly string[];
   formatValue: (value: number) => string;
@@ -90,7 +112,6 @@ export default function DashboardPlot({
       .paddingOuter(xScale.paddingOuter() + extraPadding / 2);
     return resolve({ ...context, xScale: cappedScale }, stack, group);
   };
-  const top = maximum ?? Math.max(1, ...points.map(({ value }) => value));
 
   return (
     <Chart
@@ -100,7 +121,7 @@ export default function DashboardPlot({
       series={[valueBars]}
       height={176}
       margin={{ top: 24, right: 0, left: 0 }}
-      yDomain={[0, top]}
+      yDomain={[0, maximum]}
       axes={<ChartAxis position="bottom" tickFormat={labelFor} />}
     >
       <CapValues format={formatValue} />

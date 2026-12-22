@@ -86,6 +86,7 @@ def test_fixtures_cover_required_cases():
     story = read(MANIFEST["story"])
     assert "{{stat:unknown}}" in " ".join(story["narrative"])
     assert "unknown" not in story["stats"]
+    assert story["stats"]["usageUnmeasuredRuns"]["value"] > 0
     turns = read(MANIFEST["sessions"]["demo-build"])["turns"]
     assert len(turns) > 20
     assert any(turn["withheld"] for turn in turns)
@@ -194,15 +195,40 @@ def test_story_accepts_delivery_metrics():
     validator("story").validate(story)
 
 
+USAGE_SERIES = ("tokensPerShippedIssue", "weeklyCacheHitRate", "tokensByModel")
+
+
 def test_optional_usage_series():
     story = read(MANIFEST["story"])
+    assert all(story["charts"][series] for series in USAGE_SERIES)
     story["stats"]["usage"] = {"label": "Usage", "value": 100, "unit": "tokens"}
-    story["charts"].update(
-        tokensPerShippedIssue=[{"label": "Issue", "value": 100}],
-        weeklyCacheHitRate=[{"label": "Week", "value": 75}],
-        tokensByModel=[{"label": "Model", "value": 100}],
-    )
     validator("story").validate(story)
+    # A publisher with its usage flag off writes none of them.
+    for series in USAGE_SERIES:
+        del story["charts"][series]
+    validator("story").validate(story)
+
+
+@pytest.mark.parametrize("series", USAGE_SERIES)
+@pytest.mark.parametrize("value", [None, -1, "100"])
+def test_a_usage_series_holds_only_measured_values(series, value):
+    # A missing count leaves its point out. It has no null or empty form.
+    story = read(MANIFEST["story"])
+    story["charts"][series][0]["value"] = value
+    assert not validator("story").is_valid(story)
+
+
+@pytest.mark.parametrize(
+    "extra", [{"runId": 1}, {"arm": "candidate"}, {"costUsd": 1.5}]
+)
+def test_a_usage_point_has_no_room_for_private_fields(extra):
+    story = read(MANIFEST["story"])
+    story["charts"]["tokensByModel"][0].update(extra)
+    assert not validator("story").is_valid(story)
+
+
+def test_a_cache_rate_above_the_whole_input_is_rejected():
+    story = read(MANIFEST["story"])
     story["charts"]["weeklyCacheHitRate"][0]["value"] = 101
     assert not validator("story").is_valid(story)
 

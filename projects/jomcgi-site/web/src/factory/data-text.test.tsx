@@ -1,7 +1,10 @@
 import { expect, it } from "vitest";
 import {
   axisLabel,
+  cacheSentence,
+  coverage,
   elapsed,
+  everyWeek,
   firstPassSentence,
   formatClock,
   formatDate,
@@ -9,6 +12,7 @@ import {
   formatInstant,
   median,
   mergeSentence,
+  modelSentence,
   roundsSentence,
   shippedSentence,
   weekOpen,
@@ -16,6 +20,8 @@ import {
   sessionLabel,
   tallyCounts,
   tallyHours,
+  tallyTokens,
+  tokensSentence,
   weeksAfter,
 } from "./data";
 import { excerpt } from "./links";
@@ -34,6 +40,59 @@ it("tallies durations and counts into fixed columns", () => {
   expect(median([3, 1, 2])).toBe(2);
   expect(median([1, 2, 3, 4])).toBe(2.5);
   expect(median([])).toBeUndefined();
+});
+
+it("words the token measures and what they leave out", () => {
+  expect(
+    tallyTokens([0, 499_999, 500_000, 4e6]).map((bin) => bin.value),
+  ).toEqual([2, 1, 0, 0, 1]);
+  // No measured issue is not the same as five empty columns.
+  expect(tallyTokens([])).toEqual([]);
+  expect(tokensSentence([640_000])).toBe(
+    "Coding agents use 640 thousand tokens on a typical merged issue.",
+  );
+  expect(tokensSentence([])).toBeUndefined();
+  const rates = [{ label: "Week of 2026-12-07", value: 92.34 }];
+  expect(cacheSentence(rates)).toBe(
+    "Coding agents read 92.3% of their input from the cache in the week of 7 Dec.",
+  );
+  expect(cacheSentence(rates, "2026-12-13T23:59:59Z")).toContain("so far");
+  expect(cacheSentence([])).toBeUndefined();
+  // The largest named model leads, whatever the size of the rest.
+  const rest = { label: "Not recorded", value: 3e9 };
+  expect(modelSentence([{ label: "model-a", value: 1e9 }, rest])).toBe(
+    "Coding agents spent 25% of 4 billion measured tokens on model-a.",
+  );
+  expect(modelSentence([rest])).toBeUndefined();
+  expect(modelSentence([{ label: "model-a", value: 0 }])).toBeUndefined();
+  expect(coverage(4023, 538, "coding run")).toBe(
+    "4,023 of 4,561 coding runs measured",
+  );
+  expect(coverage(0, 1, "coding run")).toBe("0 of 1 coding run measured");
+  expect(coverage(0, 0, "coding run")).toBeUndefined();
+  // Without a count of what is missing there is no claim to make.
+  expect(coverage(4023, undefined, "coding run")).toBeUndefined();
+  expect(coverage(undefined, 538, "coding run")).toBeUndefined();
+});
+
+it("puts back the weeks that a series skips", () => {
+  const first = { label: "Week of 2026-12-21", value: 0 };
+  const last = { label: "Week of 2027-01-11", value: 9 };
+  expect(everyWeek([first, last])).toEqual([
+    first,
+    { label: "Week of 2026-12-28", value: null },
+    { label: "Week of 2027-01-04", value: null },
+    last,
+  ]);
+  expect(everyWeek([last])).toEqual([last]);
+  expect(everyWeek([])).toEqual([]);
+  // A label without a date has no place in time, so nothing is put back.
+  const plain = [
+    { label: "PR 1", value: 1 },
+    last,
+    { label: "PR 2", value: 2 },
+  ];
+  expect(everyWeek(plain)).toEqual(plain);
 });
 
 it("shortens dates, instants and generated session ids", () => {

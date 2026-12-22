@@ -2,12 +2,14 @@ import { lazy, Suspense, useId } from "react";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import "./dashboard-chart.css";
 
-export type ChartPoint = { label: string; value: number };
+/** Null is a gap: the period has its place, and no column. */
+export type ChartPoint = { label: string; value: number | null };
 
 const DashboardPlot = lazy(() => import("./DashboardPlot"));
 
-/** A titled column chart. Each column carries its value, and a table for
- * assistive technology repeats the values with their full labels. */
+/** A titled chart. A column carries its value where there is room, and a table
+ * for assistive technology has every value with its full label. With `rows`,
+ * that table is the chart, with a bar beside each value. */
 export function DashboardChart({
   title,
   headline,
@@ -15,6 +17,7 @@ export function DashboardChart({
   unit,
   category = "Period",
   points,
+  rows = false,
   maximum,
   slots,
   slotLabels,
@@ -30,6 +33,9 @@ export function DashboardChart({
   /** The table heading for the labels. */
   category?: string;
   points: readonly ChartPoint[];
+  /** One row for each point, for names: a long name has no place under a
+   * column on a phone. */
+  rows?: boolean;
   maximum?: number;
   /** The fewest column slots. A shorter series leaves the rest empty. */
   slots?: number;
@@ -40,6 +46,7 @@ export function DashboardChart({
   formatLabel?: (label: string) => string;
 }) {
   const id = useId();
+  const top = maximum ?? Math.max(1, ...points.map(({ value }) => value ?? 0));
 
   return (
     <figure className="chart" aria-labelledby={id}>
@@ -54,24 +61,26 @@ export function DashboardChart({
         <p>No measurements yet.</p>
       ) : (
         <>
-          <div
-            className="dashboard-chart-plot"
-            role="img"
-            aria-label={`${title}. Values are in the table that follows.`}
-          >
-            <Suspense>
-              <DashboardPlot
-                points={points}
-                unit={unit}
-                maximum={maximum}
-                slots={slots}
-                slotLabels={slotLabels}
-                formatValue={formatValue}
-                formatLabel={formatLabel}
-              />
-            </Suspense>
-          </div>
-          <div className="chart-values">
+          {!rows && (
+            <div
+              className="dashboard-chart-plot"
+              role="img"
+              aria-label={`${title}. Values are in the table that follows.`}
+            >
+              <Suspense>
+                <DashboardPlot
+                  points={points}
+                  unit={unit}
+                  maximum={top}
+                  slots={slots}
+                  slotLabels={slotLabels}
+                  formatValue={formatValue}
+                  formatLabel={formatLabel}
+                />
+              </Suspense>
+            </div>
+          )}
+          <div className={rows ? "dashboard-chart-rows" : "chart-values"}>
             <table>
               <caption>
                 {title}, {unit}
@@ -86,7 +95,19 @@ export function DashboardChart({
                 {points.map((point, index) => (
                   <tr key={index}>
                     <th scope="row">{point.label}</th>
-                    <td>{formatValue(point.value)}</td>
+                    <td>
+                      {point.value === null
+                        ? "no data"
+                        : formatValue(point.value)}
+                      {rows && (
+                        <svg aria-hidden="true">
+                          <rect
+                            width={`${(100 * (point.value ?? 0)) / top}%`}
+                            height="100%"
+                          />
+                        </svg>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
