@@ -125,6 +125,50 @@ fi
     assert not modprobe_log.exists()
 
 
+def test_sender_waits_for_route_at_boot(tmp_path):
+    state = tmp_path / "attempts"
+    modprobe_log = tmp_path / "modprobe.log"
+    ip_bin = make_script(
+        tmp_path / "ip",
+        f"""
+if [[ "$*" == *"route get"* ]]; then
+  if [[ ! -f "{state}" ]]; then
+    touch "{state}"
+    exit 1
+  fi
+  echo "198.51.100.10 dev enp2s0 src 198.51.100.11 uid 0"
+elif [[ "$*" == *"neigh show"* ]]; then
+  echo "198.51.100.10 lladdr aa:bb:cc:dd:ee:ff REACHABLE"
+fi
+""",
+    )
+    modprobe_bin = make_script(tmp_path / "modprobe", f'echo "$*" >> "{modprobe_log}"')
+    dmesg_bin = make_script(tmp_path / "dmesg", "true")
+    sleep_bin = make_script(tmp_path / "sleep", "true")
+
+    done = subprocess.run(
+        ["bash", str(SETUP)],
+        env={
+            **os.environ,
+            "NETCONSOLE_TARGET_IP": "198.51.100.10",
+            "NETCONSOLE_WAIT_SECONDS": "3",
+            "IP_BIN": str(ip_bin),
+            "MODPROBE_BIN": str(modprobe_bin),
+            "DMESG_BIN": str(dmesg_bin),
+            "SLEEP_BIN": str(sleep_bin),
+            "NETCONSOLE_PARAM_FILE": str(tmp_path / "nonexistent"),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert (
+        "netconsole netconsole=+6665@198.51.100.11/enp2s0,6666@198.51.100.10/aa:bb:cc:dd:ee:ff"
+        in modprobe_log.read_text().splitlines()
+    )
+
+
 def test_receiver_sanitizes_and_prints_udp_packet(capsys):
     spec = importlib.util.spec_from_file_location("factory_netconsole_recv", RECV)
     mod = importlib.util.module_from_spec(spec)
