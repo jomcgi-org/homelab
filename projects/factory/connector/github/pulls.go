@@ -1480,8 +1480,6 @@ const pullRequestBodyProofQuery = `query PullRequestBodyProof($owner: String!, $
 // one query, so the body cannot change between the two reads. The reviewer
 // trusts a connector marker in the body only when the factory App wrote the
 // body last (HOME-756).
-//
-// invariant: HOME-756-1
 func (c *Client) PullRequestBodyProof(ctx context.Context, repo string, number int) (*BodyProof, error) {
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok || owner == "" || name == "" || number <= 0 {

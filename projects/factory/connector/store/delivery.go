@@ -765,8 +765,6 @@ func insertRound(ctx context.Context, q Querier, w *WorkItem, prompt, head, tree
 		RETURNING `+runCols, w.AgentKey, w.ID, w.IssueID, w.IssueKey, prompt, head, trigger, tree, holdRebase))
 }
 
-// invariant: HOME-756-3
-//
 // StartRecut records a re-cut at the review cap (HOME-756) in one
 // transaction: the close of the capped PR at head is journaled, the PR row
 // stops being the work item's, all round counters return to zero and the
