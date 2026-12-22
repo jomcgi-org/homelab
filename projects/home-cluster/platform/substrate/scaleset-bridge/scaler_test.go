@@ -170,6 +170,31 @@ func TestScalerLifecycleAcquireForkCompleteReap(t *testing.T) {
 	}
 }
 
+func gatherGauge(t *testing.T, m *Metrics, metricName, source string) float64 {
+	t.Helper()
+	fams, err := m.registry.Gather()
+	if err != nil {
+		t.Fatalf("Gather(): %v", err)
+	}
+	for _, fam := range fams {
+		if fam.GetName() != metricName {
+			continue
+		}
+		for _, metric := range fam.GetMetric() {
+			if source == "" {
+				return metric.GetGauge().GetValue()
+			}
+			for _, lp := range metric.GetLabel() {
+				if lp.GetName() == "source" && lp.GetValue() == source {
+					return metric.GetGauge().GetValue()
+				}
+			}
+		}
+	}
+	t.Fatalf("metric %s (source=%q) not found", metricName, source)
+	return 0
+}
+
 func TestScalerKeepsActiveRunnersOnResourceExhausted(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.MaxRunners = 4
@@ -179,7 +204,19 @@ func TestScalerKeepsActiveRunnersOnResourceExhausted(t *testing.T) {
 		seedTpl:     "bazel-rbe-gs-abcdef012345",
 		capacityCap: 2,
 	}
-	scaler := NewScaler(42, cfg, jit, sess, sub, NewMetrics(), nil)
+	metrics := NewMetrics()
+	scaler := NewScaler(42, cfg, jit, sess, sub, metrics, nil)
+
+	// Idle initializes actors=0, pending=0, spare=0 so prometheus-adapter has all series.
+	if got := gatherGauge(t, metrics, "factory_worker_pool_demand", "actors"); got != 0 {
+		t.Fatalf("idle actors demand = %v, want 0", got)
+	}
+	if got := gatherGauge(t, metrics, "factory_worker_pool_demand", "pending"); got != 0 {
+		t.Fatalf("idle pending demand = %v, want 0", got)
+	}
+	if got := gatherGauge(t, metrics, "factory_worker_pool_spare", ""); got != 0 {
+		t.Fatalf("idle spare = %v, want 0", got)
+	}
 
 	err := scaler.Scale(context.Background(), &scaleset.RunnerScaleSetMessage{
 		Statistics: &scaleset.RunnerScaleSetStatistic{TotalAssignedJobs: 4},
@@ -192,6 +229,22 @@ func TestScalerKeepsActiveRunnersOnResourceExhausted(t *testing.T) {
 	}
 	if len(sub.deleted) != 0 {
 		t.Fatalf("expected no active runners deleted on capacity backpressure, got %v", sub.deleted)
+	}
+	// 2 active runners fit on 1 worker; 2 more desired runners request 1 pending worker (total 2).
+	if got := gatherGauge(t, metrics, "factory_worker_pool_demand", "actors"); got != 1 {
+		t.Fatalf("actors demand = %v, want 1", got)
+	}
+	if got := gatherGauge(t, metrics, "factory_worker_pool_demand", "pending"); got != 1 {
+		t.Fatalf("pending demand = %v, want 1", got)
+	}
+
+	// Shutdown clears demand back to zero.
+	scaler.Shutdown(context.Background())
+	if got := gatherGauge(t, metrics, "factory_worker_pool_demand", "actors"); got != 0 {
+		t.Fatalf("post-shutdown actors demand = %v, want 0", got)
+	}
+	if got := gatherGauge(t, metrics, "factory_worker_pool_demand", "pending"); got != 0 {
+		t.Fatalf("post-shutdown pending demand = %v, want 0", got)
 	}
 }
 

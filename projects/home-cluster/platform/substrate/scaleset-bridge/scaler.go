@@ -21,10 +21,14 @@ type JITGenerator interface {
 	GenerateJitRunnerConfig(ctx context.Context, jitRunnerSetting *scaleset.RunnerScaleSetJitRunnerSetting, scaleSetID int) (*scaleset.RunnerScaleSetJitRunnerConfig, error)
 }
 
-// Scaler implements listener.Scaler by forking single-use warm Bazel children on Substrate.
+// Each 6 CPU / 10Gi WorkerPool/bazel-rbe pod fits two concurrent 4Gi actors.
+const runnersPerWorker = 2
+
+// Scaler implements listener.Scaler by restoring single-use warm Bazel actors on Substrate.
 type Scaler struct {
 	mu            sync.Mutex
 	runners       map[string]runnerStatus
+	desiredTarget int
 	scaleSetID    int
 	minRunners    int
 	maxRunners    int
@@ -132,8 +136,9 @@ func (s *Scaler) handleJobCompleted(ctx context.Context, job *scaleset.JobComple
 	_, tracked := s.runners[job.RunnerName]
 	delete(s.runners, job.RunnerName)
 	active := len(s.runners)
+	desired := s.desiredTarget
 	s.mu.Unlock()
-	s.metrics.runnersActive.Set(float64(active))
+	s.updateDemandMetrics(active, desired)
 	s.metrics.jobsCompleted.WithLabelValues(job.Result).Inc()
 
 	s.logger.Info(
@@ -155,18 +160,20 @@ func (s *Scaler) handleJobCompleted(ctx context.Context, job *scaleset.JobComple
 }
 
 func (s *Scaler) reconcileDesiredCount(ctx context.Context, assignedJobs int) error {
+	desired := min(s.maxRunners, s.minRunners+assignedJobs)
 	s.mu.Lock()
 	current := len(s.runners)
+	s.desiredTarget = desired
 	s.mu.Unlock()
+	s.updateDemandMetrics(current, desired)
 
-	desired := min(s.maxRunners, s.minRunners+assignedJobs)
 	if desired <= current {
 		return nil
 	}
 
 	scaleUp := desired - current
 	s.logger.Info(
-		"scaling up forked Bazel runners",
+		"scaling up Bazel runners",
 		slog.Int("current", current),
 		slog.Int("desired", desired),
 		slog.Int("scale_up", scaleUp),
@@ -187,6 +194,21 @@ func (s *Scaler) reconcileDesiredCount(ctx context.Context, assignedJobs int) er
 		}
 	}
 	return nil
+}
+
+func workersForRunners(runners int) int {
+	if runners <= 0 {
+		return 0
+	}
+	return (runners + runnersPerWorker - 1) / runnersPerWorker
+}
+
+func (s *Scaler) updateDemandMetrics(active, desired int) {
+	s.metrics.runnersActive.Set(float64(active))
+	actorWorkers := workersForRunners(active)
+	desiredWorkers := workersForRunners(desired)
+	pendingWorkers := max(0, desiredWorkers-actorWorkers)
+	s.metrics.SetPoolDemand(actorWorkers, pendingWorkers)
 }
 
 func (s *Scaler) activeCount() int {
@@ -242,9 +264,10 @@ func (s *Scaler) startRunner(ctx context.Context) error {
 	s.mu.Lock()
 	s.runners[name] = runnerIdle
 	active := len(s.runners)
+	desired := s.desiredTarget
 	s.mu.Unlock()
 
-	s.metrics.runnersActive.Set(float64(active))
+	s.updateDemandMetrics(active, desired)
 	s.metrics.forksTotal.WithLabelValues("ok").Inc()
 	s.metrics.forkDuration.Observe(dur.Seconds())
 
@@ -282,8 +305,9 @@ func (s *Scaler) Reap(ctx context.Context) {
 		}
 	}
 	active := len(s.runners)
+	desired := s.desiredTarget
 	s.mu.Unlock()
-	s.metrics.runnersActive.Set(float64(active))
+	s.updateDemandMetrics(active, desired)
 }
 
 // Shutdown deletes any remaining tracked child actors on bridge termination.
@@ -294,8 +318,9 @@ func (s *Scaler) Shutdown(ctx context.Context) {
 		names = append(names, name)
 	}
 	clear(s.runners)
+	s.desiredTarget = 0
 	s.mu.Unlock()
-	s.metrics.runnersActive.Set(0)
+	s.updateDemandMetrics(0, 0)
 
 	for _, name := range names {
 		if err := s.substrate.DeleteRunner(ctx, name); err != nil {

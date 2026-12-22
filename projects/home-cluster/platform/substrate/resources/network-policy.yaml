@@ -256,6 +256,13 @@ spec:
               - matchName: proxy.golang.org
               - matchName: sum.golang.org
               - matchName: download.pytorch.org
+              - matchName: ghcr.io
+              - matchName: pkg-containers.githubusercontent.com
+              - matchName: registry-1.docker.io
+              - matchName: auth.docker.io
+              - matchName: production.cloudflare.docker.com
+              - matchName: gcr.io
+              - matchName: storage.googleapis.com
     - toEndpoints:
         - matchLabels:
             app: ate-api-server
@@ -505,6 +512,13 @@ spec:
         - matchName: proxy.golang.org
         - matchName: sum.golang.org
         - matchName: download.pytorch.org
+        - matchName: ghcr.io
+        - matchName: pkg-containers.githubusercontent.com
+        - matchName: registry-1.docker.io
+        - matchName: auth.docker.io
+        - matchName: production.cloudflare.docker.com
+        - matchName: gcr.io
+        - matchName: storage.googleapis.com
       toPorts:
         - ports:
             - port: "443"

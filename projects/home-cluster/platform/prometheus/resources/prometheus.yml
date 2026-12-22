@@ -211,6 +211,26 @@ scrape_configs:
       - source_labels: [__meta_kubernetes_pod_name]
         target_label: pod
 
+  # bazel-scaleset-bridge emits runner metrics and factory_worker_pool_demand
+  # for WorkerPool/bazel-rbe autoscaling on port 9090.
+  - job_name: bazel-scaleset-bridge
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [ate-system]
+        selectors:
+          - role: pod
+            label: app=bazel-scaleset-bridge
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_container_port_name, __meta_kubernetes_pod_container_port_number]
+        regex: metrics;9090
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_phase]
+        regex: Running
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+
   - job_name: atelet
     kubernetes_sd_configs:
       - role: pod

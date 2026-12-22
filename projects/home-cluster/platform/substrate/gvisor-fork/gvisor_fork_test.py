@@ -737,7 +737,7 @@ def test_bazel_rbe_pool_uses_systrap_gvisor_default() -> None:
     }
     pool = _one(docs, "WorkerPool", "bazel-rbe", "substrate-bazel-rbe")
     assert pool["metadata"]["labels"] == {"workload": "bazel-rbe"}
-    assert pool["spec"]["replicas"] == 2
+    assert pool["spec"]["replicas"] == 1
     assert pool["spec"]["workerImage"].startswith(
         "ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1@sha256:"
     )
@@ -758,6 +758,32 @@ def test_bazel_rbe_pool_uses_systrap_gvisor_default() -> None:
     assert policy["endpointSelector"]["matchExpressions"] == [
         {"key": "ate.dev/worker-pool", "operator": "Exists"}
     ]
+    hpa = _one(docs, "HorizontalPodAutoscaler", "bazel-rbe", "substrate-bazel-rbe")
+    assert hpa["apiVersion"] == "autoscaling/v2"
+    spec = hpa["spec"]
+    assert spec["scaleTargetRef"] == {
+        "apiVersion": "ate.dev/v1",
+        "kind": "WorkerPool",
+        "name": "bazel-rbe",
+    }
+    assert spec["minReplicas"] == 1
+    assert spec["maxReplicas"] == 4
+    (metric,) = spec["metrics"]
+    assert metric == {
+        "type": "External",
+        "external": {
+            "metric": {
+                "name": "factory_worker_pool_workers_wanted",
+                "selector": {
+                    "matchLabels": {
+                        "pool_namespace": "substrate-bazel-rbe",
+                        "pool": "bazel-rbe",
+                    }
+                },
+            },
+            "target": {"type": "AverageValue", "averageValue": "1"},
+        },
+    }
 
 
 def test_pilot_v2_kvm_pools_fit_their_provisioned_seeds_and_active_child() -> None:

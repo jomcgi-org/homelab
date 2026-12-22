@@ -53,6 +53,13 @@ var DefaultGitHubActionsHosts = []string{
 	"registry.npmjs.org",
 	"get.helm.sh",
 	"dl-cdn.alpinelinux.org",
+	"ghcr.io",
+	"pkg-containers.githubusercontent.com",
+	"registry-1.docker.io",
+	"auth.docker.io",
+	"production.cloudflare.docker.com",
+	"gcr.io",
+	"storage.googleapis.com",
 }
 
 // SubstrateAPI is the subset of Substrate control + router operations used by Scaler.
