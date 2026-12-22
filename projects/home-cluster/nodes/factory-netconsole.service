@@ -1,0 +1,12 @@
+[Unit]
+Description=Stream factory server kernel messages over netconsole
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/netconsole-setup.sh
+
+[Install]
+WantedBy=multi-user.target

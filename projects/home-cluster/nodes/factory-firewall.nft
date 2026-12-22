@@ -26,13 +26,14 @@ table inet factory_fw {
 		iifname "lo" accept
 
 		# Node to node on the NIC. Cilium WireGuard (UDP 51871) carries most
-		# of it, authenticated by peer keys. Each TCP port below authenticates
+		# of it, authenticated by peer keys; UDP 6666 carries netconsole kernel
+		# logs from joining servers to the first server. Each TCP port below authenticates
 		# its peer: etcd, apiserver, kubelet and the k3s registry by cluster
 		# mTLS, SSH by key; Cilium health (4240) answers only health probes.
 		# Metrics and Hubble ports are not here: pods reach them through
 		# Cilium interfaces. Measured 2026-11-18: etcd peer, apiserver,
 		# health and SSH only.
-		iifname "enp*" ip saddr @nodes udp dport 51871 accept
+		iifname "enp*" ip saddr @nodes udp dport { 6666, 51871 } accept
 		iifname "enp*" ip saddr @nodes tcp dport { 22, 2379, 2380, 4240, 5001, 6443, 10250 } accept
 
 		# Decrypted WireGuard traffic and pods arrive on Cilium interfaces.
