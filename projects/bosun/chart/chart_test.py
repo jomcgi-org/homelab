@@ -348,3 +348,101 @@ def test_argocd_application_ignores_hpa_owned_workerpool_replicas() -> None:
         and entry.get("jsonPointers") == ["/spec/replicas"]
     }
     assert ignored == set(_EXPECTED_POOLS)
+
+
+def test_hindsight_view_deployment_grant_and_netpol() -> None:
+    docs = _render(use_deploy_values=True)
+    deploy = _one(
+        docs, "Deployment", "bosun-hindsight-view", namespace="factory-discord"
+    )
+    pod = deploy["spec"]["template"]["spec"]
+    assert pod["automountServiceAccountToken"] is False
+    assert pod["enableServiceLinks"] is False
+    assert pod["securityContext"]["runAsNonRoot"] is True
+    assert pod["securityContext"]["runAsUser"] == 65532
+
+    (container,) = pod["containers"]
+    assert container["command"] == ["/usr/local/bin/bosun-hindsight-view"]
+    assert container["securityContext"] == {
+        "allowPrivilegeEscalation": False,
+        "readOnlyRootFilesystem": True,
+        "capabilities": {"drop": ["ALL"]},
+    }
+    env = {item["name"]: item["value"] for item in container["env"]}
+    assert env["ADDR"] == ":8080"
+    assert env["HINDSIGHT_URL"] == "http://hindsight-api.hindsight-discord.svc:8888"
+    assert env["HINDSIGHT_KEY_FILE"] == "/var/run/secrets/hindsight/tenant-api-key"
+    assert env["HINDSIGHT_SERVERS"] == (
+        "1290668195249917964,1501965852042330302,1512814732392927463,"
+        "1579434484175208529,185442367703220224"
+    )
+    assert env["RECALL_RPM"] == "10"
+
+    (mount,) = container["volumeMounts"]
+    assert mount == {
+        "name": "hindsight",
+        "mountPath": "/var/run/secrets/hindsight",
+        "readOnly": True,
+    }
+    (volume,) = pod["volumes"]
+    assert volume == {
+        "name": "hindsight",
+        "secret": {
+            "secretName": "hindsight-discord-key",
+            "items": [{"key": "tenant-api-key", "path": "tenant-api-key"}],
+        },
+    }
+
+    svc = _one(docs, "Service", "bosun-hindsight-view", namespace="factory-discord")
+    assert svc["spec"]["selector"] == {"app.kubernetes.io/name": "bosun-hindsight-view"}
+    assert svc["spec"]["ports"] == [
+        {"name": "http", "port": 8080, "targetPort": "http"}
+    ]
+
+    grant = _one(
+        docs, "ReferenceGrant", "edge-bosun-hindsight-view", namespace="factory-discord"
+    )
+    assert grant["spec"] == {
+        "from": [
+            {
+                "group": "gateway.networking.k8s.io",
+                "kind": "HTTPRoute",
+                "namespace": "edge",
+            }
+        ],
+        "to": [{"group": "", "kind": "Service", "name": "bosun-hindsight-view"}],
+    }
+
+    cnp = _one(
+        docs, "CiliumNetworkPolicy", "bosun-hindsight-view", namespace="factory-discord"
+    )["spec"]
+    assert cnp["endpointSelector"] == {
+        "matchLabels": {"app.kubernetes.io/name": "bosun-hindsight-view"}
+    }
+    assert cnp["ingress"] == [
+        {
+            "fromEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "edge",
+                        "gateway.envoyproxy.io/owning-gateway-name": "edge",
+                        "gateway.envoyproxy.io/owning-gateway-namespace": "edge",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+        }
+    ]
+    assert cnp["egress"] == [
+        {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "hindsight-discord",
+                        "app.kubernetes.io/name": "hindsight",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8888", "protocol": "TCP"}]}],
+        }
+    ]

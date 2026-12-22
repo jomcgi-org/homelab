@@ -155,6 +155,15 @@ spec:
               protocol: TCP
             - port: "3900"
               protocol: TCP
+    # Read-only Hindsight memory viewer, for hindsight.jomcgi.dev.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ .Values.hindsight.namespace }}
+            app.kubernetes.io/name: {{ .Values.hindsight.service }}
+      toPorts:
+        - ports:
+            - port: {{ .Values.hindsight.port | quote }}
+              protocol: TCP
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: scotland-connector

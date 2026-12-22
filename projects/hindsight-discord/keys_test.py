@@ -300,7 +300,13 @@ def test_network_allows_only_bridge_gateway_database_garage_and_openrouter(rende
                         "k8s:io.kubernetes.pod.namespace": "factory-discord",
                         "app.kubernetes.io/name": "factory-discord-bridge",
                     }
-                }
+                },
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "factory-discord",
+                        "app.kubernetes.io/name": "bosun-hindsight-view",
+                    }
+                },
             ],
             "toPorts": [{"ports": [{"port": "8888", "protocol": "TCP"}]}],
         },

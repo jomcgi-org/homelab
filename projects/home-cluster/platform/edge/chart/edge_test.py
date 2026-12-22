@@ -249,6 +249,8 @@ def test_no_edge_route_forwards_the_access_token(docs):
         *(f"artifact-server-{server}" for server in SERVERS),
         "artifact-lib-no-gateway-oidc",
         "artifact-share-no-gateway-oidc",
+        "hindsight-admins",
+        *(f"hindsight-server-{server}" for server in SERVERS),
         "kube-api-authentik-jwt",
         "github-hooks-public",
         # The Grimoire login and its anonymous join landing
@@ -405,12 +407,15 @@ def test_artifacts_are_sandboxed_and_each_server_folder_admits_its_group(docs):
         if rule != "admins":
             expected.append(("Allow", [{**admins, "values": [f"discord-{server}"]}]))
         assert allowed == expected
-    # A server group is admitted on its own folder only.
+    # A server group is admitted on its own folder/prefix only.
     for (kind, name), doc in docs.items():
         if kind == "SecurityPolicy":
             for server in SERVERS:
                 if f"discord-{server}" in str(doc["spec"]):
-                    assert name == f"artifact-server-{server}"
+                    assert name in {
+                        f"artifact-server-{server}",
+                        f"hindsight-server-{server}",
+                    }
     egress = docs["CiliumNetworkPolicy", "proxy"]["spec"]["egress"]
     garage = [
         r
@@ -739,6 +744,7 @@ def test_edge_hostnames_are_owned_and_published():
         "factory-kube.jomcgi.dev",
         "github-hooks.jomcgi.dev",
         "grimoire.jomcgi.dev",
+        "hindsight.jomcgi.dev",
     ):
         assert {
             "expression": "request.namespace == 'edge' || "
@@ -785,6 +791,7 @@ def test_edge_hostnames_are_owned_and_published():
         "factory-kube.jomcgi.dev",
         "github-hooks.jomcgi.dev",
         "grimoire.jomcgi.dev",
+        "hindsight.jomcgi.dev",
     } <= set(hostnames)
     assert "notes.jomcgi.dev" not in set(hostnames)
     assert "friends.jomcgi.dev" not in set(hostnames)
@@ -1278,3 +1285,92 @@ def test_staged_grimoire_library_route(docs):
     proxy = ("CiliumNetworkPolicy", "proxy")
     assert corpus_egress not in docs[proxy]["spec"]["egress"]
     assert corpus_egress in enabled[proxy]["spec"]["egress"]
+
+
+def test_hindsight_viewer_is_locked_per_server_with_strict_csp(docs):
+    route = docs["HTTPRoute", "hindsight"]["spec"]
+    assert route["hostnames"] == ["hindsight.jomcgi.dev"]
+    rules = {rule["name"]: rule for rule in route["rules"]}
+    assert list(rules) == [f"server-{s}" for s in SERVERS] + ["admins"]
+    for name, rule in rules.items():
+        if name == "admins":
+            assert rule["matches"] == [{"path": {"type": "PathPrefix", "value": "/"}}]
+        else:
+            server = name.removeprefix("server-")
+            assert rule["matches"] == [
+                {"path": {"type": "PathPrefix", "value": f"/{server}/"}},
+                {"path": {"type": "Exact", "value": f"/{server}"}},
+            ]
+        assert rule["backendRefs"] == [
+            {
+                "group": "",
+                "kind": "Service",
+                "name": "bosun-hindsight-view",
+                "namespace": "factory-discord",
+                "port": 8080,
+                "weight": 1,
+            }
+        ]
+        assert rule["filters"] == rules["admins"]["filters"]
+    filters = {f["type"]: f for f in rules["admins"]["filters"]}
+    assert filters["RequestHeaderModifier"]["requestHeaderModifier"] == {
+        "remove": ["Cookie", "Authorization"]
+    }
+    response = filters["ResponseHeaderModifier"]["responseHeaderModifier"]
+    headers = {h["name"]: h["value"] for h in response["set"]}
+    assert headers == {
+        "Content-Security-Policy": (
+            "default-src 'none'; script-src 'self'; style-src 'self'; "
+            "img-src 'self'; font-src 'self'; connect-src 'self'; "
+            "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+        ),
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "X-Frame-Options": "DENY",
+    }
+    assert response["remove"] == ["Set-Cookie", "Access-Control-Allow-Origin"]
+
+    gateway = docs["SecurityPolicy", "edge-authentik-oidc"]["spec"]
+    admins = {
+        "name": "groups",
+        "valueType": "StringArray",
+        "values": ["authentik Admins"],
+    }
+    for rule in rules:
+        server = rule.removeprefix("server-")
+        name = "hindsight-admins" if rule == "admins" else f"hindsight-server-{server}"
+        policy = docs["SecurityPolicy", name]["spec"]
+        assert policy["targetRefs"] == [
+            {
+                "group": "gateway.networking.k8s.io",
+                "kind": "HTTPRoute",
+                "name": "hindsight",
+                "sectionName": rule,
+            }
+        ]
+        assert policy["mergeType"] == "JSONMerge"
+        assert "oidc" not in policy
+        assert policy["jwt"] == gateway["jwt"]
+        assert policy["authorization"]["defaultAction"] == "Deny"
+        allowed = [
+            (r["action"], r["principal"]["jwt"]["claims"])
+            for r in policy["authorization"]["rules"]
+        ]
+        expected = [("Allow", [admins])]
+        if rule != "admins":
+            expected.append(("Allow", [{**admins, "values": [f"discord-{server}"]}]))
+        assert allowed == expected
+
+    egress = docs["CiliumNetworkPolicy", "proxy"]["spec"]["egress"]
+    assert {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "factory-discord",
+                    "app.kubernetes.io/name": "bosun-hindsight-view",
+                }
+            }
+        ],
+        "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+    } in egress

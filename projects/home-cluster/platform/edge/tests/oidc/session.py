@@ -112,6 +112,30 @@ for role in ["factory-operator", "applicant"]:
 # The member's groups admit them on no other host.
 session("factory.jomcgi.dev", "member", expected=403)
 
+# hindsight.jomcgi.dev: a Discord server's members read its bank viewer only.
+hs_member = session("hindsight.jomcgi.dev", "member", path=f"/{homelab}/")
+for path in [f"/{homelab}", f"/{homelab}/api/stats"]:
+    status, _, body = hs_member(path)
+    assert status == 200 and json.loads(body) == {"authorization": None}, (path, status)
+    print("hindsight.jomcgi.dev", path, "member", status)
+for path in [
+    f"/{other}/",
+    f"/{other}/api/stats",
+    "/",
+    f"/{homelab}/../{other}/",
+    f"/{homelab}extra",
+]:
+    status, _, _ = hs_member(path)
+    assert status == 403, (path, status)
+    print("hindsight.jomcgi.dev", path, "member", status)
+hs_admin = session("hindsight.jomcgi.dev", "operator", path="/")
+for path in [f"/{other}/", f"/{homelab}/api/stats"]:
+    status, _, body = hs_admin(path)
+    assert status == 200 and json.loads(body) == {"authorization": None}, (path, status)
+    print("hindsight.jomcgi.dev", path, "operator", status)
+for role in ["factory-operator", "applicant"]:
+    session("hindsight.jomcgi.dev", role, expected=403, path=f"/{homelab}/")
+
 
 # Signed share links (route artifact-share). The link is /s/<key>; it is
 # signed for what Garage sees after the edge: Host artifact.jomcgi.dev and
