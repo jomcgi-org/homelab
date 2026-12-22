@@ -222,6 +222,14 @@ invariants:
   - projects/factory/broker/relay/relay.go
   test: //projects/factory/broker/relay:relay_test
   state: live
+- id: HOME-928-1
+  statement: factory-run gives a verified caller only the tools its own catalog entry allows, in discovery, direct calls and child scripts, and starts no child for a caller without an entry.
+  mechanism:
+  - projects/factory/run/catalog.go
+  - projects/factory/run/discover.go
+  - projects/factory/run/mcp.go
+  test: //projects/factory/run:run_test
+  state: live
 - id: HOME-121-1
   statement: The review-apply worker alone receives the reviewer's Semgrep API key. Review sandboxes cannot read it.
   mechanism:
