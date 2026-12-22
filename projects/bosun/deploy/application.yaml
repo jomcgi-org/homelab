@@ -16,7 +16,7 @@ spec:
   sources:
     - repoURL: ghcr.io/jomcgi/homelab/charts
       chart: bosun
-      targetRevision: 0.18.19
+      targetRevision: 0.19.4
       helm:
         releaseName: bosun
         valueFiles:
