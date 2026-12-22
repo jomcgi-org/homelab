@@ -255,14 +255,21 @@ type fakeControlServer struct {
 	createErr error
 	resumeErr error
 	deleteErr error
+	// loseCreateReply records the actor, then holds the reply until the
+	// client gives up.
+	loseCreateReply bool
 }
 
 func (s *fakeControlServer) CreateActor(ctx context.Context, req *ateapi.CreateActorRequest) (*ateapi.Actor, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	md, _ := metadata.FromIncomingContext(ctx)
+	s.mu.Lock()
 	s.creates = append(s.creates, req)
 	s.createMD = append(s.createMD, md)
+	s.mu.Unlock()
+	if s.loseCreateReply {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	if s.createErr != nil {
 		return nil, s.createErr
 	}
@@ -678,6 +685,69 @@ func TestRunCleansUpChildOnResumeAndRouterErrors(t *testing.T) {
 		t.Errorf("expected child cleanup after Router error, got deletes=%v", ateSrv2.deletes)
 	}
 	ateSrv2.mu.Unlock()
+}
+
+// A failed CreateActor does not prove that no actor exists: the service can
+// record it and the reply can be lost. The child is deleted unless another
+// actor already had the name.
+func TestCreateErrorDeletesTheChildItMayHaveLeft(t *testing.T) {
+	iss := newJWTIssuer(t)
+	cat := &Catalog{Callers: map[string]*CallerPolicy{
+		"discord-homelab": {Endpoints: []Endpoint{{
+			Name: "observe", URL: "http://127.0.0.1:1/never-called-directly", Auth: AuthForwardBearer,
+			ToolsAllowlist: []string{"alerts"},
+			StaticTools:    []ToolDescriptor{{Name: "alerts", Description: "List alerts"}},
+		}}},
+	}}
+	if err := cat.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	tools := map[string]map[string]any{
+		"run":  {"script": `print("hi")`},
+		"call": {"tool": "alerts", "args": map[string]any{}},
+	}
+	for _, tc := range []struct {
+		name    string
+		ctrl    *fakeControlServer
+		deletes bool
+	}{
+		{"reply lost until the deadline", &fakeControlServer{loseCreateReply: true}, true},
+		{"connection lost", &fakeControlServer{createErr: status.Error(codes.Unavailable, "transport closing")}, true},
+		{"name taken by another actor", &fakeControlServer{createErr: status.Error(codes.AlreadyExists, "exists")}, false},
+	} {
+		for tool, args := range tools {
+			t.Run(tc.name+"/"+tool, func(t *testing.T) {
+				ctrl := &fakeControlServer{createErr: tc.ctrl.createErr, loseCreateReply: tc.ctrl.loseCreateReply}
+				router := &fakeRouter{}
+				h := &Handler{
+					Catalog: cat, Verifier: iss.verifier(t, "factory-run", []string{"discord-homelab"}),
+					Actors: startFakeATEAPI(t, ctrl), Router: router,
+					RunTimeout: 200 * time.Millisecond, CallTimeout: 200 * time.Millisecond,
+					Cache: NewDiscoveryCache(NewMCPClient(time.Second), time.Minute, slog.New(slog.DiscardHandler)),
+					Log:   slog.New(slog.DiscardHandler),
+				}
+				rec := postMCP(t, h, iss.actorToken(t, "discord-homelab", "session-1", "factory-run"), map[string]any{
+					"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+					"params": map[string]any{"name": tool, "arguments": args},
+				})
+				if text, isErr := decodeToolResult(t, rec); !isErr {
+					t.Fatalf("a failed create returned %q", text)
+				}
+				ctrl.mu.Lock()
+				defer ctrl.mu.Unlock()
+				if len(ctrl.creates) != 1 || len(ctrl.resumes) != 0 || len(router.targets) != 0 {
+					t.Fatalf("creates=%d resumes=%v routed=%v", len(ctrl.creates), ctrl.resumes, router.targets)
+				}
+				var want []string
+				if tc.deletes {
+					want = []string{ctrl.creates[0].GetActor().GetMetadata().GetName()}
+				}
+				if !reflect.DeepEqual(ctrl.deletes, want) {
+					t.Errorf("deletes = %v, want %v", ctrl.deletes, want)
+				}
+			})
+		}
+	}
 }
 
 func TestAuthRefusals(t *testing.T) {

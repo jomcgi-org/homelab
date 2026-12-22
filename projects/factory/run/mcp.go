@@ -482,22 +482,12 @@ func (h *Handler) handleRun(ctx context.Context, id actorjwt.Identity, rawJWT st
 		}
 	}
 
-	if err := h.Actors.Create(runCtx, childName, id, rawJWT); err != nil {
-		h.recordATEError("create")
+	if err := h.createChild(runCtx, runID, childName, id, rawJWT); err != nil {
 		outcome = "create_error"
 		h.log().Warn("create fork child failed", "run_id", runID, "atespace", id.Atespace, "child", childName, "err", err)
 		return finish("Failed to create sandbox child; try again or use call.", true)
 	}
-	// Always delete the single-use child actor on exit, even if Resume or Run
-	// fails or the request context is canceled.
-	defer func() {
-		delCtx, delCancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
-		defer delCancel()
-		if err := h.Actors.Delete(delCtx, childName); err != nil && !errors.Is(err, ErrActorNotFound) {
-			h.recordATEError("delete")
-			h.log().Warn("delete fork child failed", "run_id", runID, "child", childName, "err", err)
-		}
-	}()
+	defer h.deleteChild(ctx, runID, childName)
 
 	if err := h.Actors.Resume(runCtx, childName); err != nil {
 		h.recordATEError("resume")
@@ -691,18 +681,10 @@ func (h *Handler) callViaForkChild(ctx context.Context, id actorjwt.Identity, ra
 		h.Metrics.ChildrenActive.Inc()
 		defer h.Metrics.ChildrenActive.Dec()
 	}
-	if err := h.Actors.Create(ctx, childName, id, rawJWT); err != nil {
-		h.recordATEError("create")
+	if err := h.createChild(ctx, runID, childName, id, rawJWT); err != nil {
 		return nil, fmt.Errorf("create fork child: %w", err)
 	}
-	defer func() {
-		delCtx, delCancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
-		defer delCancel()
-		if err := h.Actors.Delete(delCtx, childName); err != nil && !errors.Is(err, ErrActorNotFound) {
-			h.recordATEError("delete")
-			h.log().Warn("delete fork child failed", "run_id", runID, "child", childName, "err", err)
-		}
-	}()
+	defer h.deleteChild(ctx, runID, childName)
 	if err := h.Actors.Resume(ctx, childName); err != nil {
 		h.recordATEError("resume")
 		return nil, fmt.Errorf("resume fork child: %w", err)
@@ -724,6 +706,31 @@ func (h *Handler) callViaForkChild(ctx context.Context, id actorjwt.Identity, ra
 		}, nil
 	}
 	return &res, nil
+}
+
+// createChild creates the single-use child actor. An error does not prove that
+// no actor exists, because the reply can be lost after the service records it,
+// so a failed create deletes the child too. Only an actor that already had the
+// name is left alone: it belongs to another run.
+func (h *Handler) createChild(ctx context.Context, runID, childName string, id actorjwt.Identity, rawJWT string) error {
+	err := h.Actors.Create(ctx, childName, id, rawJWT)
+	if err != nil {
+		h.recordATEError("create")
+		if !errors.Is(err, ErrActorExists) {
+			h.deleteChild(ctx, runID, childName)
+		}
+	}
+	return err
+}
+
+// deleteChild deletes the child actor, even after ctx ends.
+func (h *Handler) deleteChild(ctx context.Context, runID, childName string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
+	if err := h.Actors.Delete(ctx, childName); err != nil && !errors.Is(err, ErrActorNotFound) {
+		h.recordATEError("delete")
+		h.log().Warn("delete fork child failed", "run_id", runID, "child", childName, "err", err)
+	}
 }
 
 func childActorName(podPrefix, runID string) string {

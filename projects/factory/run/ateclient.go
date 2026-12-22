@@ -23,6 +23,9 @@ const previewHeader = "ate-preview-allowed"
 // ErrActorNotFound indicates the target actor does not exist in ateapi.
 var ErrActorNotFound = errors.New("actor not found")
 
+// ErrActorExists indicates that another actor already has the name.
+var ErrActorExists = errors.New("actor already exists")
+
 // ErrATEUnavailable indicates a transient control plane failure.
 var ErrATEUnavailable = errors.New("ate API unavailable")
 
@@ -31,6 +34,8 @@ var ErrATEUnavailable = errors.New("ate API unavailable")
 type ActorAPI interface {
 	// Create creates a single-use fork child named childName bound to the
 	// verified parent caller identity and raw parent actor JWT.
+	// ErrActorExists is returned if the name is taken. After any other error
+	// the child may exist.
 	Create(ctx context.Context, childName string, parent actorjwt.Identity, parentJWT string) error
 	// Resume forks the child from its template's warm seed and waits until it
 	// is RUNNING.
@@ -94,6 +99,8 @@ func mapATEErr(err error) error {
 	switch status.Code(err) {
 	case codes.NotFound:
 		return ErrActorNotFound
+	case codes.AlreadyExists:
+		return ErrActorExists
 	case codes.Unavailable, codes.DeadlineExceeded, codes.ResourceExhausted, codes.Canceled, codes.Aborted:
 		return fmt.Errorf("%w: %s", ErrATEUnavailable, status.Code(err))
 	default:
