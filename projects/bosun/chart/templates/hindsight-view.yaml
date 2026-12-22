@@ -1,0 +1,162 @@
+{{- /*
+Read-only per-server Hindsight memory viewer (projects/factory/discord/hindsightview),
+served at https://hindsight.jomcgi.dev/<server-id>/ behind Authentik
+(projects/home-cluster/platform/edge/chart/templates/hindsight-route.yaml).
+The edge admits group discord-<server-id> and authentik Admins to each server's
+path prefix. The pod reads only the allowlisted servers' banks (discord-<id>)
+from hindsight-discord and rejects non-GET/HEAD requests.
+*/}}
+{{- $b := .Values.bridge }}
+{{- $v := .Values.hindsightView | default dict }}
+{{- $servers := keys ($b.policy.guilds | default dict) | sortAlpha }}
+{{- if and $b.enabled $v.enabled (gt (len $servers) 0) }}
+{{- $ns := $b.namespace }}
+{{- $name := "bosun-hindsight-view" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}
+spec:
+  replicas: {{ ternary 0 1 (not (empty .Values.paused)) }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+        app.kubernetes.io/part-of: bosun
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- if .Values.imagePullSecret.enabled }}
+      imagePullSecrets:
+        - name: {{ .Values.imagePullSecret.name }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: view
+          image: {{ include "bosun.imageRef" $b.image | quote }}
+          imagePullPolicy: {{ $b.image.pullPolicy }}
+          command: [/usr/local/bin/bosun-hindsight-view]
+          env:
+            - name: ADDR
+              value: ":8080"
+            - name: HINDSIGHT_URL
+              value: {{ $b.hindsight.url | quote }}
+            - name: HINDSIGHT_KEY_FILE
+              value: /var/run/secrets/hindsight/tenant-api-key
+            - name: HINDSIGHT_SERVERS
+              value: {{ join "," $servers | quote }}
+            - name: RECALL_RPM
+              value: {{ ($v.recallRPM | default 10) | quote }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+          resources:
+            {{- toYaml $v.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: hindsight
+              mountPath: /var/run/secrets/hindsight
+              readOnly: true
+      volumes:
+        - name: hindsight
+          secret:
+            secretName: {{ $b.hindsight.keySecret }}
+            items:
+              - key: tenant-api-key
+                path: tenant-api-key
+---
+# The edge's hindsight route reaches this Service across namespaces.
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: edge-bosun-hindsight-view
+  namespace: {{ $ns }}
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: edge
+  to:
+    - group: ""
+      kind: Service
+      name: {{ $name }}
+{{- if .Values.networkPolicy.cilium }}
+---
+# In: only the edge proxy. Out: only hindsight-discord API. DNS is the cluster
+# baseline's.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "bosun.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: edge
+            gateway.envoyproxy.io/owning-gateway-name: edge
+            gateway.envoyproxy.io/owning-gateway-namespace: edge
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $b.hindsight.namespace }}
+            app.kubernetes.io/name: hindsight
+      toPorts:
+        - ports:
+            - port: "8888"
+              protocol: TCP
+{{- end }}
+{{- end }}

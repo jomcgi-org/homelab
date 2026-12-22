@@ -370,6 +370,13 @@ spec:
         !has(object.spec.hostnames) ||
         !object.spec.hostnames.exists(h, h == 'artifact.jomcgi.dev')
       message: Only the edge namespace may route artifact.jomcgi.dev.
+    # Its route enforces per-server Authentik groups and strict CSP for the
+    # read-only Hindsight memory viewer.
+    - expression: >-
+        request.namespace == 'edge' ||
+        !has(object.spec.hostnames) ||
+        !object.spec.hostnames.exists(h, h == 'hindsight.jomcgi.dev')
+      message: Only the edge namespace may route hindsight.jomcgi.dev.
     # Its route carries the Grimoire login policy and the one anonymous
     # landing (edge chart, grimoire-route.yaml).
     - expression: >-
@@ -389,7 +396,7 @@ spec:
            'factory-auth.jomcgi.dev', 'factory-plan.jomcgi.dev',
            'factory-grafana.jomcgi.dev', 'factory-runbooks.jomcgi.dev',
            'factory-kube.jomcgi.dev', 'scotland-mcp.jomcgi.dev', 't3.jomcgi.dev', 'home.jomcgi.dev',
-           'artifact.jomcgi.dev', 'github-hooks.jomcgi.dev',
+           'artifact.jomcgi.dev', 'hindsight.jomcgi.dev', 'github-hooks.jomcgi.dev',
            'grimoire.jomcgi.dev']))
       message: Routes in edge must name only its assigned hostnames.
     - expression: >-

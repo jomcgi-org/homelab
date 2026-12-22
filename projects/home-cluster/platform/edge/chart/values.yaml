@@ -140,6 +140,16 @@ artifacts:
   sharePath: /s
   shareBucket: bosun-artifacts
 
+# Read-only per-server Hindsight memory viewer (templates/hindsight-route.yaml,
+# projects/factory/discord/hindsightview). Admits discord-<server-id> and
+# authentik Admins on /<server-id>/ (same server list as artifacts.servers).
+hindsight:
+  hostname: hindsight.jomcgi.dev
+  service: bosun-hindsight-view
+  namespace: factory-discord
+  port: 8080
+  contentSecurityPolicy: "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+
 # The public GitHub webhook route (templates/github-hooks-route.yaml,
 # HOME-1096). Joe approved it with no sign-in on 2026-12-03, for POST to the
 # exact path from GitHub's hook ranges only.

@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 chart=../../chart
 [[ $(kubectl config current-context) == kind-edge-oidc ]]
 projects=../../../../..
-fixture_namespaces=(edge t3 factory-landing argocd factory grafana garage)
+fixture_namespaces=(edge t3 factory-landing argocd factory factory-discord grafana garage)
 for ns in "${fixture_namespaces[@]}"; do kubectl create namespace "$ns"; done
 
 # Use the CRDs and controller shipped with the edge chart.
@@ -121,6 +121,23 @@ kubectl -n factory expose deployment fixture --name factory-itsaplan-web --port 
 kubectl -n factory expose deployment fixture --name factory-itsaplan-api --port 3000 --target-port 8080
 kubectl -n grafana expose deployment fixture --name grafana --port 3000 --target-port 8080
 kubectl -n grafana expose deployment fixture --name runbooks --port 8080
+kubectl -n factory-discord expose deployment fixture --name bosun-hindsight-view --port 8080
+cat <<'YAML' | kubectl -n factory-discord apply -f -
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: edge-bosun-hindsight-view
+  namespace: factory-discord
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: edge
+  to:
+    - group: ""
+      kind: Service
+      name: bosun-hindsight-view
+YAML
 # Only the route is installed; satisfy the landing chart's packaging-time image check.
 helm template factory-landing "$projects/factory-landing/chart" -n factory-landing --set-string "image.digest=sha256:$(printf '%064d' 0)" -s templates/httproute.yaml | kubectl -n factory-landing apply -f -
 helm template argocd "$projects/home-cluster/platform/argocd/chart" -n argocd -f "$projects/home-cluster/platform/argocd/chart/values-factory.yaml" -s charts/argo-cd/templates/argocd-server/httproute.yaml | kubectl apply -f -
@@ -129,7 +146,7 @@ kubectl apply -f "$projects/home-cluster/platform/grafana/resources/route.yaml"
 kubectl apply -f "$projects/home-cluster/platform/grafana/resources/runbooks-route.yaml"
 
 templates=()
-for template in gateway security-policy authentik-route backend-tls-policy t3-route artifact-route oidc-client-secret oidc-sentinel; do
+for template in gateway security-policy authentik-route backend-tls-policy t3-route artifact-route hindsight-route oidc-client-secret oidc-sentinel; do
 	templates+=(-s "templates/$template.yaml")
 done
 templates+=(--set authentik.service.name=issuer --set authentik.service.namespace=edge --set authentik.service.port=80)

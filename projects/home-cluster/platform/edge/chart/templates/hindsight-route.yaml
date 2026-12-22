@@ -1,0 +1,108 @@
+{{- /*
+The members' read-only Hindsight memory viewer at hindsight.jomcgi.dev
+(projects/factory/discord/hindsightview, chart template hindsight-view.yaml in
+projects/bosun/chart). Stored memories come from Discord messages; the viewer
+renders them as plain text (textContent only) and sets strict headers, and the
+edge sets the same headers again so a viewer bug cannot loosen them: scripts,
+styles and fetch calls stay on this host, no inline script or style runs, no
+frames and no cookies.
+
+Who may read (same per-server rule as artifact.jomcgi.dev):
+
+  /<server-id>/...  members of Authentik group discord-<server-id>, and
+                    authentik Admins (one route rule and policy per server)
+  everything else   authentik Admins only (rule "admins")
+
+The servers are artifacts.servers. Each policy targets one route rule and
+merges (JSONMerge) into the gateway-wide edge-authentik-oidc policy, so every
+rule shares that policy's sign-in; a merged policy replaces only the
+authorization rules.
+*/}}
+{{- define "edge.hindsightFilters" -}}
+- type: RequestHeaderModifier
+  requestHeaderModifier:
+    remove: [Cookie, Authorization]
+- type: ResponseHeaderModifier
+  responseHeaderModifier:
+    set:
+      - name: Content-Security-Policy
+        value: {{ .Values.hindsight.contentSecurityPolicy | quote }}
+      - name: X-Content-Type-Options
+        value: nosniff
+      - name: Referrer-Policy
+        value: no-referrer
+      - name: Cross-Origin-Resource-Policy
+        value: same-origin
+      - name: X-Frame-Options
+        value: DENY
+    remove: [Set-Cookie, Access-Control-Allow-Origin]
+{{- end -}}
+{{- define "edge.hindsightBackend" -}}
+- group: ""
+  kind: Service
+  name: {{ .Values.hindsight.service }}
+  namespace: {{ .Values.hindsight.namespace }}
+  port: {{ .Values.hindsight.port }}
+  weight: 1
+{{- end -}}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: hindsight
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+      sectionName: http
+  hostnames: [{{ .Values.hindsight.hostname }}]
+  rules:
+    {{- range .Values.artifacts.servers }}
+    - name: server-{{ . }}
+      # The bare /<server-id> too, so the viewer's redirect to /<server-id>/
+      # reaches members.
+      matches:
+        - path:
+            type: PathPrefix
+            value: /{{ . }}/
+        - path:
+            type: Exact
+            value: /{{ . }}
+      filters:
+        {{- include "edge.hindsightFilters" $ | nindent 8 }}
+      backendRefs:
+        {{- include "edge.hindsightBackend" $ | nindent 8 }}
+    {{- end }}
+    - name: admins
+      matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        {{- include "edge.hindsightFilters" . | nindent 8 }}
+      backendRefs:
+        {{- include "edge.hindsightBackend" . | nindent 8 }}
+{{- range $rule := concat (list "admins") .Values.artifacts.servers }}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: {{ ternary "hindsight-admins" (printf "hindsight-server-%s" $rule) (eq $rule "admins") }}
+  namespace: {{ $.Release.Namespace }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: hindsight
+      sectionName: {{ ternary "admins" (printf "server-%s" $rule) (eq $rule "admins") }}
+  # Keep the gateway policy's OIDC sign-in and replace its authorization.
+  mergeType: JSONMerge
+  {{- if eq $rule "admins" }}
+  {{- include "edge.operatorAuthorization" (dict "Values" $.Values "adminOnly" true) | nindent 2 }}
+  {{- else }}
+  {{- include "edge.operatorAuthorization" (dict "Values" $.Values "adminOnly" true "extraGroups" (list (printf "discord-%s" $rule))) | nindent 2 }}
+  {{- end }}
+{{- end }}
