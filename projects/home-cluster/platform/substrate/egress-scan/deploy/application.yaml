@@ -91,6 +91,11 @@ spec:
       namespace: substrate-storyboard-agent-v2
       name: storyboard-agent-v2
       jsonPointers: [/spec/replicas]
+    - group: ate.dev
+      kind: WorkerPool
+      namespace: substrate-bazel-rbe
+      name: bazel-rbe
+      jsonPointers: [/spec/replicas]
   syncPolicy:
     automated:
       prune: true

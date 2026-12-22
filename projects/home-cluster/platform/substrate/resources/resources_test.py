@@ -1157,6 +1157,7 @@ _FORK_OBJECTS = {
     ("ServiceAccount", _REVIEWER_V2_NS, "fork-worker"),
     ("WorkerPool", _REVIEWER_V2_NS, "reviewer-v2"),
     ("CiliumNetworkPolicy", _BAZEL_RBE_NS, "substrate-workers"),
+    ("HorizontalPodAutoscaler", _BAZEL_RBE_NS, "bazel-rbe"),
     ("Namespace", None, _BAZEL_RBE_NS),
     ("ServiceAccount", _BAZEL_RBE_NS, "systrap-worker"),
     ("WorkerPool", _BAZEL_RBE_NS, "bazel-rbe"),
@@ -1551,7 +1552,7 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
 
 def test_pilot_systrap_replicas_are_ignored_by_argocd() -> None:
     app = yaml.safe_load(Path(os.environ["SCANNER_APPLICATION"]).read_text())
-    for ns, pool in _V2_SYSTRAP_POOLS:
+    for ns, pool in (*_V2_SYSTRAP_POOLS, (_BAZEL_RBE_NS, "bazel-rbe")):
         assert {
             "group": "ate.dev",
             "kind": "WorkerPool",

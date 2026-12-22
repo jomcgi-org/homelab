@@ -165,7 +165,10 @@ def test_build_template_uses_golden_snapshot_and_fits_bazel_rbe_pool() -> None:
     # Two concurrent runners fit per worker pod with 2Gi worker headroom.
     assert 2 * actor_cpu_m <= pool_cpu_m
     assert 2 * actor_mem_b + 2 * 1024**3 <= pool_mem_b
-    assert pool["spec"]["replicas"] == 2
+    assert pool["spec"]["replicas"] == 1
+    hpa = _one(pool_docs, "HorizontalPodAutoscaler", "bazel-rbe")
+    assert hpa["spec"]["minReplicas"] == 1
+    assert hpa["spec"]["maxReplicas"] >= 2
 
 
 def test_read_ghcr_basic_auth_parses_dockerconfigjson(tmp_path: Path) -> None:

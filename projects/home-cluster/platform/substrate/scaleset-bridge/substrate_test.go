@@ -259,7 +259,16 @@ func TestSpawnRunnerEndToEndAndRollback(t *testing.T) {
 	for _, h := range tlsHosts {
 		hostSet[h] = true
 	}
-	for _, want := range []string{"github.com", "api.github.com", "bcr.bazel.build", "bcr.cloudflaremirrors.com"} {
+	for _, want := range []string{
+		"github.com",
+		"api.github.com",
+		"bcr.bazel.build",
+		"bcr.cloudflaremirrors.com",
+		"ghcr.io",
+		"pkg-containers.githubusercontent.com",
+		"registry-1.docker.io",
+		"gcr.io",
+	} {
 		if !hostSet[want] {
 			t.Fatalf("expected %q in child TLS passthrough hosts, got %v", want, tlsHosts)
 		}
