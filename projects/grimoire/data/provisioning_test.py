@@ -711,7 +711,8 @@ def test_the_issuer_rewrite_moves_only_hub_identities(rendered):
 def test_the_schema_step_only_adds_the_factory_schema_objects(rendered):
     # HOME-1859: filed feedback stores its itsaplan issue. HOME-1861: a
     # campaign stores its book adventure. HOME-1837: fact_extraction_job queues
-    # per-viewer extraction jobs. The grants Job applies each change after
+    # per-viewer extraction jobs. HOME-2069: chunk_extraction_attempt holds a
+    # chunk's next extraction time. The grants Job applies each change after
     # every sync; a table a restore has not made is skipped.
     (script,) = [
         doc
@@ -764,6 +765,20 @@ def test_the_schema_step_only_adds_the_factory_schema_objects(rendered):
         "END IF;",
         "END",
         "$fact_queue$;",
+        "DO $extraction_attempt$",
+        "BEGIN",
+        "IF to_regclass('grimoire.knowledge_chunk') IS NOT NULL THEN",
+        "CREATE TABLE IF NOT EXISTS grimoire.chunk_extraction_attempt (",
+        "chunk_id uuid NOT NULL REFERENCES grimoire.knowledge_chunk (id) ON DELETE CASCADE,",
+        "model text NOT NULL,",
+        "prompt_version text NOT NULL,",
+        "attempts integer NOT NULL,",
+        "retry_at timestamptz NOT NULL,",
+        "PRIMARY KEY (chunk_id, model, prompt_version)",
+        ");",
+        "END IF;",
+        "END",
+        "$extraction_attempt$;",
         "DO $dm_notes$",
         "BEGIN",
         "IF to_regclass('grimoire.note') IS NOT NULL",
