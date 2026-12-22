@@ -66,7 +66,8 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert values["runners"]["perWorker"] == 1
 
     assert values["substrate"]["atespace"] == "bazel-rbe"
-    assert values["substrate"]["dispatchMode"] == "run-jit"
+    assert values["substrate"]["tagPrefix"] == "bazel-rbe-t-"
+    assert values["substrate"]["dispatchMode"] == "dispatch"
     assert values["substrate"]["clusterDomain"] == "cluster.local"
     assert values["workerPool"]["enabled"] is False
     assert values["workerPool"]["namespace"] == "substrate-bazel-rbe"
@@ -78,6 +79,14 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert values["seedRefresh"]["imageRepo"] == "jomcgi-org/homelab/bazel-seed"
     assert values["seedRefresh"]["goldenTemplatePrefix"] == "bazel-rbe-gs-"
     assert values["seedRefresh"]["registryPullSecret"] == "ghcr-imagepull-secret"
+
+    assert values["tagRefresh"]["enabled"] is True
+    assert values["tagRefresh"]["serviceAccountName"] == "ate-client"
+    assert values["tagRefresh"]["tagPrefix"] == "bazel-rbe-t-"
+    assert values["tagRefresh"]["rbe"]["endpoint"] == (
+        "grpc://nativelink-trusted.nativelink.svc:50052"
+    )
+    assert values["rbe"]["endpoint"] == "grpc://nativelink.nativelink.svc:50051"
 
     assert values["networkPolicy"]["mode"] == "cilium"
     assert values["networkPolicy"]["allowSubstrateApiIngress"] is True

@@ -60,10 +60,15 @@ jobs:
           ws="${BAZEL_WARM_WORKSPACE:-/ws}"
           install_base="${BAZEL_INSTALL_BASE:-/bazel-install}"
           out_root="${BAZEL_OUTPUT_USER_ROOT:-/bazel-out}"
-          seed_pid="${BAZEL_SEED_SERVER_PID:-}"
-          seed_commit="${BAZEL_SEED_COMMIT:-unknown}"
+          seed_pid="${BAZEL_SEED_SERVER_PID:-$(cat "${out_root}/.seed-server-pid" 2>/dev/null || true)}"
+          seed_commit="${BAZEL_SEED_COMMIT:-$(cat "${out_root}/.seed-commit" 2>/dev/null || echo unknown)}"
           endpoint="${NATIVELINK_ENDPOINT:?NATIVELINK_ENDPOINT must be set by runner entrypoint}"
 
+          mkdir -p "${ws}" "${out_root}/repo-cache" "${out_root}/repo-contents-cache"
+          if [[ ! -d "${ws}/.git" ]]; then
+            git init -q "${ws}"
+            git -C "${ws}" remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          fi
           cd "${ws}"
 
           # ---- 1. Fetch PR delta into warm /ws checkout --------------------

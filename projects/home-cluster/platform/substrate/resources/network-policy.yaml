@@ -162,6 +162,14 @@ spec:
         - matchName: storage.googleapis.com
         - matchName: ghcr.io
         - matchName: pkg-containers.githubusercontent.com
+        - matchName: static.rust-lang.org
+        - matchName: crates.io
+        - matchName: static.crates.io
+        - matchName: index.crates.io
+        - matchName: packages.wolfi.dev
+        - matchName: ftpmirror.gnu.org
+        - matchName: release.ariga.io
+        - matchName: registry.build
         # atelet names Docker Hub index.docker.io, as go-containerregistry does.
         - matchName: index.docker.io
         - matchName: registry-1.docker.io
@@ -266,6 +274,14 @@ spec:
               - matchName: production.cloudfront.docker.com
               - matchName: gcr.io
               - matchName: storage.googleapis.com
+              - matchName: static.rust-lang.org
+              - matchName: crates.io
+              - matchName: static.crates.io
+              - matchName: index.crates.io
+              - matchName: packages.wolfi.dev
+              - matchName: ftpmirror.gnu.org
+              - matchName: release.ariga.io
+              - matchName: registry.build
     - toEndpoints:
         - matchLabels:
             app: ate-api-server
@@ -399,7 +415,8 @@ spec:
         - ports:
             - port: "8888"
               protocol: TCP
-    # NativeLink in-cluster RBE gRPC endpoint for bazel-rbe forked children (HOME-2496).
+    # NativeLink in-cluster RBE gRPC endpoints for bazel-rbe actors (HOME-2496):
+    # 50051 = read-only AC for untrusted PR runners, 50052 = writable AC for trusted tagRefresh.
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: nativelink
@@ -407,6 +424,8 @@ spec:
       toPorts:
         - ports:
             - port: "50051"
+              protocol: TCP
+            - port: "50052"
               protocol: TCP
     # git over HTTPS for factory repository bindings, with the broker-minted
     # token the gateway injects (EgressPolicy github-git).
@@ -518,6 +537,14 @@ spec:
         - matchName: nodejs.org
         - matchName: ghcr.io
         - matchName: pkg-containers.githubusercontent.com
+        - matchName: static.rust-lang.org
+        - matchName: crates.io
+        - matchName: static.crates.io
+        - matchName: index.crates.io
+        - matchName: packages.wolfi.dev
+        - matchName: ftpmirror.gnu.org
+        - matchName: release.ariga.io
+        - matchName: registry.build
         - matchName: index.docker.io
         - matchName: registry-1.docker.io
         - matchName: auth.docker.io

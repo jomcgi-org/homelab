@@ -1619,7 +1619,7 @@ def test_code_runner_template_digest_and_ateapi_fork_flags() -> None:
         ],
         "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
     } in egress
-    # atenet-egress allows nativelink/nativelink:50051 for bazel-rbe forked children (HOME-2496).
+    # atenet-egress allows nativelink/nativelink:50051 (read-only PR AC) and :50052 (trusted tagRefresh AC).
     assert {
         "toEndpoints": [
             {
@@ -1629,7 +1629,14 @@ def test_code_runner_template_digest_and_ateapi_fork_flags() -> None:
                 }
             }
         ],
-        "toPorts": [{"ports": [{"port": "50051", "protocol": "TCP"}]}],
+        "toPorts": [
+            {
+                "ports": [
+                    {"port": "50051", "protocol": "TCP"},
+                    {"port": "50052", "protocol": "TCP"},
+                ]
+            }
+        ],
     } in egress
 
 

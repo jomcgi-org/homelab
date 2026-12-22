@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Incremental warm hook executed inside a trusted Agent Substrate maintenance
+# actor by `ate-ci-runner agent` on POST /warm.
+#
+# Updates /ws to TARGET_REVISION, runs hermetic bazel-sync, and executes the
+# exact same configured `bazel test --build_tests_only` command used by PR
+# runners against NativeLink's trusted writable Action Cache (:50052).
+# Substrate then synchronously suspends this actor and captures a reusable Tag
+# so ephemeral PR runners fork in ~500ms with a hot Skyframe JVM.
+set -euo pipefail
+
+export HOME="${HOME:-/tmp}"
+export USER="${USER:-root}"
+
+ws="${BAZEL_WARM_WORKSPACE:-/ws}"
+install_base="${BAZEL_INSTALL_BASE:-/bazel-install}"
+out_root="${BAZEL_OUTPUT_USER_ROOT:-/bazel-out}"
+repo_url="${BAZEL_WARM_REPO_URL:-https://github.com/jomcgi-org/homelab.git}"
+target_rev="${TARGET_REVISION:?TARGET_REVISION must be set by ate-ci-runner agent}"
+endpoint="${NATIVELINK_ENDPOINT:?NATIVELINK_ENDPOINT must be set by tagRefresh}"
+
+mkdir -p "${ws}" "${out_root}/repo-cache" "${out_root}/repo-contents-cache"
+
+# ---- 1. Incremental git sync into /ws ------------------------------------
+if [[ ! -d "${ws}/.git" ]]; then
+	git init -q "${ws}"
+	git -C "${ws}" remote add origin "${repo_url}"
+fi
+cd "${ws}"
+git fetch --no-tags --depth=50 origin "${target_rev}"
+current_head="$(git rev-parse HEAD 2>/dev/null || true)"
+if [[ "${current_head}" != "${target_rev}" ]]; then
+	git checkout -q -f "${target_rev}"
+fi
+
+# ---- 2. Build pure-Go /usr/bin/homelab-gazelle once per lineage ----------
+gazelle_hash="$(
+	{
+		cat BUILD MODULE.bazel go.mod
+		find bazel/helm/gazelle -type f -name '*.go' -print0 | LC_ALL=C sort -z | xargs -0 cat
+	} | sha256sum | awk '{print substr($1, 1, 12)}'
+)"
+stamp_file="${out_root}/.gazelle-hash"
+if [[ ! -x /usr/bin/homelab-gazelle || "$(cat "${stamp_file}" 2>/dev/null || true)" != "${gazelle_hash}" ]]; then
+	/usr/local/bin/bazel \
+		--nohome_rc \
+		--install_base="${install_base}" \
+		--output_user_root=/tmp/gazelle-build \
+		build \
+		--config=nativelink \
+		"--remote_executor=${endpoint}" \
+		"--remote_cache=${endpoint}" \
+		--remote_download_toplevel \
+		--lockfile_mode=update \
+		--noexperimental_repository_cache_hardlinks \
+		"--repository_cache=${out_root}/repo-cache" \
+		"--repo_contents_cache=${out_root}/repo-contents-cache" \
+		--@rules_go//go/config:pure \
+		-- //bazel/tools/image:gazelle_tar_bin_linux_amd64
+	install -m 0755 bazel-bin/bazel/tools/image/gazelle_tar_bin_linux_amd64 /usr/bin/homelab-gazelle
+	/usr/local/bin/bazel \
+		--nohome_rc \
+		--install_base="${install_base}" \
+		--output_user_root=/tmp/gazelle-build \
+		shutdown || true
+	rm -rf /tmp/gazelle-build bazel-bin bazel-out bazel-testlogs bazel-ws
+	printf '%s\n' "${gazelle_hash}" >"${stamp_file}"
+fi
+
+# ---- 3. Sync generated BUILD files (hermetic Go stamp) -------------------
+BUILD_WORKSPACE_DIRECTORY="${ws}" HOMELAB_GAZELLE_BIN=/usr/bin/homelab-gazelle ./bazel/sync/sync-all.sh
+
+# ---- 4. Warm configured test graph + populate trusted NativeLink AC ------
+bazel_cmd=(
+	/usr/local/bin/bazel
+	--nohome_rc
+	--max_idle_secs=0
+	"--install_base=${install_base}"
+	"--output_user_root=${out_root}"
+)
+
+"${bazel_cmd[@]}" test \
+	--config=nativelink \
+	"--remote_executor=${endpoint}" \
+	"--remote_cache=${endpoint}" \
+	--build_tests_only \
+	--lockfile_mode=update \
+	--noexperimental_repository_cache_hardlinks \
+	"--repository_cache=${out_root}/repo-cache" \
+	"--repo_contents_cache=${out_root}/repo-contents-cache" \
+	--test_output=errors \
+	--test_summary=short \
+	--test_tag_filters=-no-remote-exec,-manual \
+	-- \
+	//projects/... \
+	//bazel/... \
+	-//projects/factory/harness/... \
+	-//projects/factory/reviewer/harness/... \
+	-//projects/factory/v2/seeds/... \
+	-//projects/factory-storyboard/harness/...
+
+# ---- 5. Record warm Skyframe JVM metadata for PR runner verification -----
+server_pid="$("${bazel_cmd[@]}" info server_pid | tail -n 1 | tr -d '[:space:]')"
+printf '%s\n' "${server_pid}" >"${out_root}/.seed-server-pid"
+printf '%s\n' "${target_rev}" >"${out_root}/.seed-commit"

@@ -1,6 +1,6 @@
 # invariant: PLAT-1
 # invariant: PLAT-11
-# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.4.1.
+# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.0.
 # The published chart pins the signed multi-arch image by digest.
 
 serviceAccount:
@@ -39,13 +39,15 @@ substrate:
   routerServerName: atenet-router.ate-system.svc
   atespace: bazel-rbe
   templatePrefix: bazel-rbe-
+  # Spawn ephemeral PR runners from the newest verified same-template Tag
+  # produced by tagRefresh (falling back to the base template golden snapshot).
+  tagPrefix: bazel-rbe-t-
   actorPrefix: gh-bazel-
-  # Compatibility with homelab's seed_entrypoint.py (/run-jit) baked by
-  # .github/workflows/bazel-warm-seed.yml.
-  dispatchMode: run-jit
+  dispatchMode: dispatch
   # Qualify short .svc hostnames for gVisor sandboxes that lack K8s DNS search domains.
   clusterDomain: cluster.local
 
+# PR runner egress: strictly read-only NativeLink AC (:50051).
 egress:
   presets:
     - github-actions
@@ -55,10 +57,15 @@ egress:
     - pypi
     - npm
     - alpine
+    - rust
   allowedHosts:
     - download.pytorch.org
     - get.helm.sh
     - nodejs.org
+    - packages.wolfi.dev
+    - ftpmirror.gnu.org
+    - release.ariga.io
+    - registry.build
   httpRules:
     - hostnames:
         - nativelink.nativelink.svc
@@ -79,9 +86,10 @@ workerPool:
 hpa:
   enabled: false
 
+# Reconciles the immutable base runtime image (only changes on Bazel/runner bumps).
 seedRefresh:
   enabled: true
-  schedule: "*/15 * * * *"
+  schedule: "0 * * * *"
   serviceAccountName: ate-client
   registryHost: ghcr.io
   imageRepo: jomcgi-org/homelab/bazel-seed
@@ -89,12 +97,59 @@ seedRefresh:
   goldenTemplatePrefix: bazel-rbe-gs-
   registryPullSecret: ghcr-imagepull-secret
   containerCommand:
-    - /usr/bin/python3
-    - -I
-    - /seed-entrypoint.py
+    - /usr/local/bin/ate-ci-runner
+    - agent
+    - --workspace=/ws
+    - --warm-cmd=/usr/local/bin/bazel-warm.sh
   containerEnv:
-    BAZEL_SEED_CHECKPOINT: "0"
-    BAZEL_WARM_TARGETS: "//projects/home-cluster/platform/nativelink/resources:nativelink_test"
+    BAZEL_WARM_WORKSPACE: /ws
+    BAZEL_INSTALL_BASE: /bazel-install
+    BAZEL_OUTPUT_USER_ROOT: /bazel-out
+
+# Incremental same-template Substrate Tag chain tracking `main`.
+# Resumes a trusted maintenance actor from the newest ready tag, invokes
+# POST /warm against NativeLink's writable trusted AC (:50052), synchronously
+# suspends, creates a verified Tag, and retains the previous tag for rollback.
+tagRefresh:
+  enabled: true
+  schedule: "*/5 * * * *"
+  serviceAccountName: ate-client
+  tagPrefix: bazel-rbe-t-
+  maintActorPrefix: bazel-tag-refresh-
+  git:
+    url: https://github.com/jomcgi-org/homelab.git
+    ref: main
+  egress:
+    presets:
+      - github-actions
+      - bazel-bcr
+      - oci-registries
+      - go-proxy
+      - pypi
+      - npm
+      - alpine
+      - rust
+    allowedHosts:
+      - download.pytorch.org
+      - get.helm.sh
+      - nodejs.org
+      - packages.wolfi.dev
+      - ftpmirror.gnu.org
+      - release.ariga.io
+      - registry.build
+    httpRules:
+      - hostnames:
+          - nativelink-trusted.nativelink.svc
+        ports:
+          - 50052
+  rbe:
+    endpoint: grpc://nativelink-trusted.nativelink.svc:50052
+  keepTags: 2
+  maxChainDepth: 24
+  maxBaseAge: "24h"
+  warmTimeout: "20m"
+  suspendTimeout: "10m"
+  tagWait: "5m"
 
 networkPolicy:
   mode: cilium
