@@ -9,9 +9,14 @@ frames and no cookies.
 
 Who may read (same per-server rule as artifact.jomcgi.dev):
 
-  /<server-id>/...  members of Authentik group discord-<server-id>, and
-                    authentik Admins (one route rule and policy per server)
-  everything else   authentik Admins only (rule "admins")
+  / and /_static/app.css  any signed-in member of an allowlisted
+                          discord-<server-id> group, or authentik Admins
+                          (rule "index"); Envoy forwards the verified scalar
+                          edge_groups claim in X-Hindsight-Groups so the viewer
+                          lists only servers the caller may access
+  /<server-id>/...        members of Authentik group discord-<server-id>, and
+                          authentik Admins (one route rule and policy per server)
+  everything else         authentik Admins only (rule "admins")
 
 The servers are artifacts.servers. Each policy targets one route rule and
 merges (JSONMerge) into the gateway-wide edge-authentik-oidc policy, so every
@@ -76,6 +81,18 @@ spec:
       backendRefs:
         {{- include "edge.hindsightBackend" $ | nindent 8 }}
     {{- end }}
+    - name: index
+      matches:
+        - path:
+            type: Exact
+            value: /
+        - path:
+            type: Exact
+            value: /_static/app.css
+      filters:
+        {{- include "edge.hindsightFilters" . | nindent 8 }}
+      backendRefs:
+        {{- include "edge.hindsightBackend" . | nindent 8 }}
     - name: admins
       matches:
         - path:
@@ -85,6 +102,30 @@ spec:
         {{- include "edge.hindsightFilters" . | nindent 8 }}
       backendRefs:
         {{- include "edge.hindsightBackend" . | nindent 8 }}
+{{- $allServerGroups := list -}}
+{{- range .Values.artifacts.servers }}
+{{- $allServerGroups = append $allServerGroups (printf "discord-%s" .) }}
+{{- end }}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: hindsight-index
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    # Apply in the same sync wave as HTTPRoute/hindsight so Argo CD does not
+    # wait for wave-0 policies to attach to a wave-1 route.
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: hindsight
+      sectionName: index
+  # Keep the gateway policy's OIDC sign-in and replace its authorization and
+  # claim-to-header mapping so / receives the caller's verified edge_groups.
+  mergeType: JSONMerge
+  {{- include "edge.operatorAuthorization" (dict "Values" .Values "adminOnly" true "extraGroups" $allServerGroups "extraClaimToHeaders" (list (dict "claim" "edge_groups" "header" "X-Hindsight-Groups"))) | nindent 2 }}
 {{- range $rule := concat (list "admins") .Values.artifacts.servers }}
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1

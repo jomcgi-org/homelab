@@ -183,6 +183,7 @@ def test_edge_token_carries_only_the_groups_the_edge_checks():
     ]
     claims = run(mapping["expression"], request=SimpleNamespace(user=user))
     assert claims["groups"] == ["authentik Admins", "discord-1501965852042330302"]
+    assert claims["edge_groups"] == "authentik Admins,discord-1501965852042330302"
     assert claims["preferred_username"] == "discord-7"
 
 

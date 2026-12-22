@@ -15,18 +15,17 @@ from urllib.parse import parse_qs, quote, urlencode, urlsplit
 def session(host, subject, expected=200, path="/"):
     cookies = SimpleCookie()
 
-    def get(path):
+    def get(path, extra_headers=None):
         conn = HTTPConnection("localhost", 18080, timeout=10)
-        conn.request(
-            "GET",
-            path,
-            headers={
-                "Host": host,
-                "Cookie": "; ".join(
-                    item.OutputString(attrs=[]) for item in cookies.values()
-                ),
-            },
-        )
+        headers = {
+            "Host": host,
+            "Cookie": "; ".join(
+                item.OutputString(attrs=[]) for item in cookies.values()
+            ),
+        }
+        if extra_headers:
+            headers.update(extra_headers)
+        conn.request("GET", path, headers=headers)
         response = conn.getresponse()
         for name, value in response.getheaders():
             if name.lower() == "set-cookie":
@@ -112,29 +111,47 @@ for role in ["factory-operator", "applicant"]:
 # The member's groups admit them on no other host.
 session("factory.jomcgi.dev", "member", expected=403)
 
-# hindsight.jomcgi.dev: a Discord server's members read its bank viewer only.
+# hindsight.jomcgi.dev: a Discord server's members read its bank viewer and
+# the root index (which receives their verified X-Hindsight-Groups header).
 hs_member = session("hindsight.jomcgi.dev", "member", path=f"/{homelab}/")
 for path in [f"/{homelab}", f"/{homelab}/api/stats"]:
     status, _, body = hs_member(path)
     assert status == 200 and json.loads(body) == {"authorization": None}, (path, status)
     print("hindsight.jomcgi.dev", path, "member", status)
+# Root / and /_static/app.css admit members and overwrite any spoofed header.
+for path in ["/", "/_static/app.css"]:
+    status, _, body = hs_member(
+        path, extra_headers={"X-Hindsight-Groups": "authentik Admins"}
+    )
+    assert status == 200 and json.loads(body) == {
+        "authorization": None,
+        "hindsight_groups": f"discord-{homelab}",
+    }, (path, status, body)
+    print("hindsight.jomcgi.dev", path, "member", status)
 for path in [
     f"/{other}/",
     f"/{other}/api/stats",
-    "/",
+    "/unknown",
     f"/{homelab}/../{other}/",
     f"/{homelab}extra",
 ]:
     status, _, _ = hs_member(path)
     assert status == 403, (path, status)
     print("hindsight.jomcgi.dev", path, "member", status)
-hs_admin = session("hindsight.jomcgi.dev", "operator", path="/")
+hs_admin = session("hindsight.jomcgi.dev", "operator", path="/unknown")
+status, _, body = hs_admin("/")
+assert status == 200 and json.loads(body) == {
+    "authorization": None,
+    "hindsight_groups": "authentik Admins",
+}, (status, body)
+print("hindsight.jomcgi.dev", "/", "operator", status)
 for path in [f"/{other}/", f"/{homelab}/api/stats"]:
     status, _, body = hs_admin(path)
     assert status == 200 and json.loads(body) == {"authorization": None}, (path, status)
     print("hindsight.jomcgi.dev", path, "operator", status)
 for role in ["factory-operator", "applicant"]:
     session("hindsight.jomcgi.dev", role, expected=403, path=f"/{homelab}/")
+    session("hindsight.jomcgi.dev", role, expected=403, path="/")
 
 
 # Signed share links (route artifact-share). The link is /s/<key>; it is

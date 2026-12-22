@@ -61,6 +61,10 @@ jwt:
       claimToHeaders:
         - claim: sub
           header: X-Runbook-User
+        {{- range .extraClaimToHeaders }}
+        - claim: {{ .claim }}
+          header: {{ .header }}
+        {{- end }}
       extractFrom:
         cookies:
           - factory-edge-id-token

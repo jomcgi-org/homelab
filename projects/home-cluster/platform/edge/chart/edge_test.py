@@ -249,6 +249,7 @@ def test_no_edge_route_forwards_the_access_token(docs):
         *(f"artifact-server-{server}" for server in SERVERS),
         "artifact-lib-no-gateway-oidc",
         "artifact-share-no-gateway-oidc",
+        "hindsight-index",
         "hindsight-admins",
         *(f"hindsight-server-{server}" for server in SERVERS),
         "kube-api-authentik-jwt",
@@ -415,6 +416,7 @@ def test_artifacts_are_sandboxed_and_each_server_folder_admits_its_group(docs):
                     assert name in {
                         f"artifact-server-{server}",
                         f"hindsight-server-{server}",
+                        "hindsight-index",
                     }
     egress = docs["CiliumNetworkPolicy", "proxy"]["spec"]["egress"]
     garage = [
@@ -1291,10 +1293,15 @@ def test_hindsight_viewer_is_locked_per_server_with_strict_csp(docs):
     route = docs["HTTPRoute", "hindsight"]["spec"]
     assert route["hostnames"] == ["hindsight.jomcgi.dev"]
     rules = {rule["name"]: rule for rule in route["rules"]}
-    assert list(rules) == [f"server-{s}" for s in SERVERS] + ["admins"]
+    assert list(rules) == [f"server-{s}" for s in SERVERS] + ["index", "admins"]
     for name, rule in rules.items():
         if name == "admins":
             assert rule["matches"] == [{"path": {"type": "PathPrefix", "value": "/"}}]
+        elif name == "index":
+            assert rule["matches"] == [
+                {"path": {"type": "Exact", "value": "/"}},
+                {"path": {"type": "Exact", "value": "/_static/app.css"}},
+            ]
         else:
             server = name.removeprefix("server-")
             assert rule["matches"] == [
@@ -1339,7 +1346,12 @@ def test_hindsight_viewer_is_locked_per_server_with_strict_csp(docs):
     }
     for rule in rules:
         server = rule.removeprefix("server-")
-        name = "hindsight-admins" if rule == "admins" else f"hindsight-server-{server}"
+        if rule == "admins":
+            name = "hindsight-admins"
+        elif rule == "index":
+            name = "hindsight-index"
+        else:
+            name = f"hindsight-server-{server}"
         policy_doc = docs["SecurityPolicy", name]
         assert (
             policy_doc["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]
@@ -1360,14 +1372,25 @@ def test_hindsight_viewer_is_locked_per_server_with_strict_csp(docs):
         ]
         assert policy["mergeType"] == "JSONMerge"
         assert "oidc" not in policy
-        assert policy["jwt"] == gateway["jwt"]
+        if rule == "index":
+            expected_jwt = deepcopy(gateway["jwt"])
+            expected_jwt["providers"][0]["claimToHeaders"].append(
+                {"claim": "edge_groups", "header": "X-Hindsight-Groups"}
+            )
+            assert policy["jwt"] == expected_jwt
+        else:
+            assert policy["jwt"] == gateway["jwt"]
         assert policy["authorization"]["defaultAction"] == "Deny"
         allowed = [
             (r["action"], r["principal"]["jwt"]["claims"])
             for r in policy["authorization"]["rules"]
         ]
         expected = [("Allow", [admins])]
-        if rule != "admins":
+        if rule == "index":
+            expected.append(
+                ("Allow", [{**admins, "values": [f"discord-{s}" for s in SERVERS]}])
+            )
+        elif rule != "admins":
             expected.append(("Allow", [{**admins, "values": [f"discord-{server}"]}]))
         assert allowed == expected
 
