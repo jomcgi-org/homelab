@@ -32,7 +32,7 @@ concurrency:
 env:
   IMAGE_REPO: ghcr.io/jomcgi-org/homelab/bazel-seed
   UBUNTU_BASE: ubuntu:24.04@sha256:2cdbdced2e493da98397988c0b9d4da21e8d4e4294a9bda51ee17d2df95e246a
-  ATE_CI_RUNNER_IMAGE: ghcr.io/jomcgi-org/ate-ci-runner@sha256:47f6c15dfa1d5d482d778082d9d2868150d942cecae777e45dfc72b3cb2dae10
+  ATE_CI_RUNNER_IMAGE: ghcr.io/jomcgi-org/ate-ci-runner@sha256:0d36418e1fc0ee0792dd8a68facf7c6ee93cc58c84461148e959514ad38b2a4a
   ACTIONS_RUNNER_VERSION: 2.339.1
   ACTIONS_RUNNER_SHA256: 54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
   RUNTIME_SCHEMA_VERSION: v3-agent
@@ -111,8 +111,7 @@ jobs:
               chmod -R u+rwX,go+rX /opt/actions-runner && \
               chmod 0755 /ws /bazel-out && \
               DOTNET_EnableDiagnostics=0 /opt/actions-runner/bin/Runner.Listener --version
-          COPY bazel-warm.sh /usr/local/bin/bazel-warm.sh
-          RUN chmod 0755 /usr/local/bin/bazel-warm.sh
+          COPY --chmod=0755 bazel-warm.sh /usr/local/bin/bazel-warm.sh
           WORKDIR /ws
           ENTRYPOINT ["/usr/local/bin/ate-ci-runner", "agent", "--workspace=/ws", "--warm-cmd=/usr/local/bin/bazel-warm.sh"]
           EOF
@@ -120,8 +119,17 @@ jobs:
           tag="${IMAGE_REPO}:main"
           version_tag="${IMAGE_REPO}:${bazel_version}-${RUNTIME_SCHEMA_VERSION}"
           docker build --platform linux/amd64 -t "${tag}" -t "${version_tag}" "${ctx}"
-          docker push "${tag}"
-          docker push "${version_tag}"
+          for ref in "${tag}" "${version_tag}"; do
+            for attempt in 1 2 3; do
+              if docker push "${ref}"; then
+                break
+              fi
+              if [[ "${attempt}" -eq 3 ]]; then
+                exit 1
+              fi
+              sleep 3
+            done
+          done
 
           {
             echo "### Immutable Bazel Runner Base Image"
