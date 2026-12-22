@@ -72,7 +72,6 @@ routeNamespaces:
   - factory
   # Grafana at factory-grafana.jomcgi.dev (projects/home-cluster/platform/grafana).
   - grafana
-  - trips
   - factory-landing
   # Grimoire (projects/grimoire). Its friends lane is routed from edge
   # (templates/grimoire-route.yaml).
@@ -175,8 +174,6 @@ grimoire:
   # The app answers at the root of this host (Joe, 2026-12-06, HOME-1841).
   # The public library takes /library here later.
   hostname: grimoire.jomcgi.dev
-  # The old host: /grimoire/<path> redirects to /<path> on hostname.
-  legacyHostname: friends.jomcgi.dev
   service:
     name: grimoire-campaign
     namespace: grimoire

@@ -22,7 +22,6 @@ EDGE = REPO / "projects/home-cluster/platform/edge/chart"
 APPLICATION = REPO / "projects/grimoire/campaign/deploy/application.yaml"
 DIGEST = "sha256:" + "0" * 64
 HOST = "grimoire.jomcgi.dev"
-LEGACY_HOST = "friends.jomcgi.dev"
 
 # BROWSER_API_PREFIXES in grimoire/browser_lane.py, where
 # grimoire/browser_lane_test.py proves every routed path enforces the Grimoire
@@ -265,45 +264,6 @@ def test_both_routes_attach_to_the_edge_gateway_on_the_grimoire_host(name):
     assert route["spec"]["hostnames"] == [HOST]
 
 
-def test_old_links_redirect_to_the_same_path_on_the_new_host():
-    """friends.jomcgi.dev/grimoire/<path>?<query> goes to /<path>?<query> on
-    the new host. Envoy keeps the query string, and the Location has no
-    fragment, so the browser keeps a join link's #<token>."""
-    docs = edge()
-    route = find(docs, "HTTPRoute", "grimoire-legacy")
-    assert route["metadata"]["namespace"] == "edge"
-    assert route["spec"]["hostnames"] == [LEGACY_HOST]
-    (rule,) = route["spec"]["rules"]
-    assert rule["matches"] == [{"path": {"type": "PathPrefix", "value": "/grimoire"}}]
-    assert "backendRefs" not in rule
-    assert rule["filters"] == [
-        {
-            "type": "RequestRedirect",
-            "requestRedirect": {
-                "scheme": "https",
-                "hostname": HOST,
-                "path": {"type": "ReplacePrefixMatch", "replacePrefixMatch": "/"},
-                "statusCode": 301,
-            },
-        }
-    ]
-    # The redirect forwards nothing, so it alone may skip the sign-in.
-    (policy,) = [
-        doc
-        for doc in docs
-        if doc["kind"] == "SecurityPolicy"
-        and any(ref["name"] == "grimoire-legacy" for ref in doc["spec"]["targetRefs"])
-    ]
-    assert policy["spec"]["authorization"] == {"defaultAction": "Allow"}
-    # No other route answers on the old host.
-    assert [
-        doc["metadata"]["name"]
-        for doc in docs
-        if doc["kind"] == "HTTPRoute"
-        and LEGACY_HOST in doc["spec"].get("hostnames", [])
-    ] == ["grimoire-legacy"]
-
-
 def test_the_edge_reaches_only_the_api_service_and_port():
     docs = edge()
     grant = find(docs, "ReferenceGrant", "edge-grimoire-campaign")
@@ -373,4 +333,3 @@ def test_the_deployed_lane_and_origin_name_the_same_host():
     lane = yaml.safe_load((EDGE / "values.yaml").read_text())["grimoire"]
     assert lane["enabled"] is True
     assert lane["hostname"] == HOST
-    assert lane["legacyHostname"] == LEGACY_HOST
