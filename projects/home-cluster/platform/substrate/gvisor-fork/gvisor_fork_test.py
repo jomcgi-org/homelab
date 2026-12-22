@@ -699,13 +699,6 @@ def test_code_runner_pool_is_sized_for_both_seeds_and_seven_children() -> None:
             {"cpu": "100m", "memory": "640Mi"},
             {"cpu": "4", "memory": "6Gi"},
         ),
-        (
-            "bazel-rbe",
-            "substrate-bazel-rbe",
-            2,
-            {"cpu": "200m", "memory": "1Gi"},
-            {"cpu": "6", "memory": "10Gi"},
-        ),
     ],
 )
 def test_pilot_v2_kvm_pools_use_fork_config_and_dedicated_namespaces(
@@ -730,6 +723,38 @@ def test_pilot_v2_kvm_pools_use_fork_config_and_dedicated_namespaces(
     account = _one(docs, "ServiceAccount", "fork-worker", namespace)
     assert account["automountServiceAccountToken"] is False
     policy = _one(docs, "CiliumNetworkPolicy", "substrate-workers", namespace)["spec"]
+    assert policy["endpointSelector"]["matchExpressions"] == [
+        {"key": "ate.dev/worker-pool", "operator": "Exists"}
+    ]
+
+
+def test_bazel_rbe_pool_uses_systrap_gvisor_default() -> None:
+    docs = _docs()
+    ns = _one(docs, "Namespace", "substrate-bazel-rbe")
+    assert ns["metadata"]["labels"] == {
+        "factory.jomcgi.dev/substrate-workers": "true",
+        "pod-security.kubernetes.io/enforce": "privileged",
+    }
+    pool = _one(docs, "WorkerPool", "bazel-rbe", "substrate-bazel-rbe")
+    assert pool["metadata"]["labels"] == {"workload": "bazel-rbe"}
+    assert pool["spec"]["replicas"] == 2
+    assert pool["spec"]["workerImage"].startswith(
+        "ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1@sha256:"
+    )
+    assert pool["spec"]["sandboxClasses"] == [
+        {"name": "gvisor", "configRef": {"name": "gvisor-default"}}
+    ]
+    template = pool["spec"]["template"]
+    assert template["serviceAccountName"] == "systrap-worker"
+    assert template["resources"] == {
+        "requests": {"cpu": "200m", "memory": "1Gi"},
+        "limits": {"cpu": "6", "memory": "10Gi"},
+    }
+    account = _one(docs, "ServiceAccount", "systrap-worker", "substrate-bazel-rbe")
+    assert account["automountServiceAccountToken"] is False
+    policy = _one(
+        docs, "CiliumNetworkPolicy", "substrate-workers", "substrate-bazel-rbe"
+    )["spec"]
     assert policy["endpointSelector"]["matchExpressions"] == [
         {"key": "ate.dev/worker-pool", "operator": "Exists"}
     ]

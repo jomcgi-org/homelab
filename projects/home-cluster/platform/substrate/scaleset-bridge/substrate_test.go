@@ -25,11 +25,18 @@ type fakeControlServer struct {
 	ateapi.UnimplementedControlServer
 	mu         sync.Mutex
 	actors     []*ateapi.Actor
+	templates  []*ateapi.ActorTemplate
 	created    []string
 	policies   map[string]*ateapi.EgressPolicy
 	resumed    []string
 	deleted    []string
 	resumeFail bool
+}
+
+func (f *fakeControlServer) ListActorTemplates(_ context.Context, _ *ateapi.ListActorTemplatesRequest) (*ateapi.ListActorTemplatesResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return &ateapi.ListActorTemplatesResponse{ActorTemplates: append([]*ateapi.ActorTemplate(nil), f.templates...)}, nil
 }
 
 func (f *fakeControlServer) ListActors(_ context.Context, _ *ateapi.ListActorsRequest) (*ateapi.ListActorsResponse, error) {
@@ -144,6 +151,64 @@ func TestActiveSeedTemplateSelectsNewestRunningSeed(t *testing.T) {
 	}
 }
 
+func TestActiveSeedTemplatePrefersNewestReadyGoldenSnapshot(t *testing.T) {
+	older := time.Now().Add(-20 * time.Minute)
+	newer := time.Now().Add(-2 * time.Minute)
+	newest := time.Now().Add(-30 * time.Second)
+	fake := &fakeControlServer{
+		templates: []*ateapi.ActorTemplate{
+			{
+				Metadata: &ateapi.ResourceMetadata{Name: "bazel-rbe-gs-111111111111", CreateTime: timestamppb.New(older)},
+				Status: &ateapi.ActorTemplateStatus{
+					GoldenSnapshotStatus: &ateapi.GoldenSnapshotStatus{
+						GoldenTag: &ateapi.ObjectRef{Atespace: "bazel-rbe", Name: "uid-1"},
+					},
+				},
+			},
+			{
+				Metadata: &ateapi.ResourceMetadata{Name: "bazel-rbe-gs-222222222222", CreateTime: timestamppb.New(newer)},
+				Status: &ateapi.ActorTemplateStatus{
+					GoldenSnapshotStatus: &ateapi.GoldenSnapshotStatus{
+						GoldenTag: &ateapi.ObjectRef{Atespace: "bazel-rbe", Name: "uid-2"},
+					},
+				},
+			},
+			{
+				Metadata: &ateapi.ResourceMetadata{Name: "bazel-rbe-gs-333333333333", CreateTime: timestamppb.New(newest)},
+				Status: &ateapi.ActorTemplateStatus{
+					GoldenSnapshotStatus: &ateapi.GoldenSnapshotStatus{
+						ErrorMessage: "wakeupProbe timed out",
+					},
+				},
+			},
+			{
+				Metadata: &ateapi.ResourceMetadata{Name: "bazel-rbe-gs-444444444444", CreateTime: timestamppb.New(newest)},
+				Status:   &ateapi.ActorTemplateStatus{},
+			},
+		},
+		actors: []*ateapi.Actor{
+			{
+				Metadata:      &ateapi.ResourceMetadata{Name: "seed-legacy", CreateTime: timestamppb.New(newest)},
+				ActorTemplate: &ateapi.ObjectRef{Name: "bazel-rbe-legacy000000"},
+				Status: &ateapi.ActorStatus{
+					State: ateapi.ActorState_ACTOR_STATE_RUNNING,
+					Fork:  &ateapi.ActorFork{Role: ateapi.ForkRole_FORK_ROLE_SEED},
+				},
+			},
+		},
+	}
+	conn := dialFakeControl(t, fake)
+	client := NewSubstrateClient(conn, "https://unused", nil, DefaultConfig(), nil)
+
+	tpl, err := client.ActiveSeedTemplate(context.Background())
+	if err != nil {
+		t.Fatalf("ActiveSeedTemplate() error: %v", err)
+	}
+	if tpl != "bazel-rbe-gs-222222222222" {
+		t.Fatalf("ActiveSeedTemplate() = %q, want bazel-rbe-gs-222222222222", tpl)
+	}
+}
+
 func TestSpawnRunnerEndToEndAndRollback(t *testing.T) {
 	var gotTarget string
 	var gotBody runJITRequest
@@ -249,6 +314,18 @@ func TestListActiveRunnersSeparatesActiveAndExited(t *testing.T) {
 					Fork:  &ateapi.ActorFork{Role: ateapi.ForkRole_FORK_ROLE_FORK},
 				},
 			},
+			{
+				Metadata: &ateapi.ResourceMetadata{Name: "gh-bazel-golden-live"},
+				Status: &ateapi.ActorStatus{
+					State: ateapi.ActorState_ACTOR_STATE_RUNNING,
+				},
+			},
+			{
+				Metadata: &ateapi.ResourceMetadata{Name: "gh-bazel-golden-done"},
+				Status: &ateapi.ActorStatus{
+					State: ateapi.ActorState_ACTOR_STATE_SUSPENDED,
+				},
+			},
 		},
 	}
 	conn := dialFakeControl(t, fake)
@@ -258,10 +335,10 @@ func TestListActiveRunnersSeparatesActiveAndExited(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListActiveRunners() error: %v", err)
 	}
-	if len(active) != 1 || !active["gh-bazel-live"] {
+	if len(active) != 2 || !active["gh-bazel-live"] || !active["gh-bazel-golden-live"] {
 		t.Fatalf("unexpected active map: %+v", active)
 	}
-	if len(exited) != 2 {
-		t.Fatalf("expected 2 exited actors, got %v", exited)
+	if len(exited) != 3 {
+		t.Fatalf("expected 3 exited actors, got %v", exited)
 	}
 }

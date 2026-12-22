@@ -144,14 +144,61 @@ func (s *SubstrateClient) listAllActors(ctx context.Context) ([]*ateapi.Actor, e
 	}
 }
 
-// ActiveSeedTemplate finds the newest RUNNING warm seed template matching templatePrefix.
+func (s *SubstrateClient) listAllActorTemplates(ctx context.Context) ([]*ateapi.ActorTemplate, error) {
+	var all []*ateapi.ActorTemplate
+	var pageToken string
+	for {
+		resp, err := s.control.ListActorTemplates(ctx, &ateapi.ListActorTemplatesRequest{
+			Atespace: s.atespace,
+			Options: &ateapi.ListOptions{
+				PageSize:  200,
+				PageToken: pageToken,
+			},
+		})
+		if err != nil {
+			return nil, fmt.Errorf("list actor templates in %s: %w", s.atespace, err)
+		}
+		all = append(all, resp.GetActorTemplates()...)
+		pageToken = resp.GetNextPageToken()
+		if pageToken == "" {
+			return all, nil
+		}
+	}
+}
+
+// ActiveSeedTemplate finds the newest ready warm template matching templatePrefix.
+// It prefers ActorTemplates with a ready golden snapshot (goldenTag set and no
+// errorMessage) and falls back to RUNNING FORK_ROLE_SEED actors during transition.
 func (s *SubstrateClient) ActiveSeedTemplate(ctx context.Context) (string, error) {
-	actors, err := s.listAllActors(ctx)
-	if err != nil {
+	templates, err := s.listAllActorTemplates(ctx)
+	if err != nil && status.Code(errors.Unwrap(err)) != codes.Unimplemented {
 		return "", err
 	}
 	var bestName string
 	var bestTime time.Time
+	for _, tpl := range templates {
+		name := tpl.GetMetadata().GetName()
+		if !strings.HasPrefix(name, s.templatePrefix) {
+			continue
+		}
+		gs := tpl.GetStatus().GetGoldenSnapshotStatus()
+		if gs.GetGoldenTag().GetName() == "" || gs.GetErrorMessage() != "" {
+			continue
+		}
+		created := tpl.GetMetadata().GetCreateTime().AsTime()
+		if bestName == "" || created.After(bestTime) {
+			bestName = name
+			bestTime = created
+		}
+	}
+	if bestName != "" {
+		return bestName, nil
+	}
+
+	actors, err := s.listAllActors(ctx)
+	if err != nil {
+		return "", err
+	}
 	for _, actor := range actors {
 		if actor.GetStatus().GetFork().GetRole() != ateapi.ForkRole_FORK_ROLE_SEED {
 			continue
@@ -170,7 +217,7 @@ func (s *SubstrateClient) ActiveSeedTemplate(ctx context.Context) (string, error
 		}
 	}
 	if bestName == "" {
-		return "", fmt.Errorf("no running warm seed with prefix %q in atespace %q", s.templatePrefix, s.atespace)
+		return "", fmt.Errorf("no ready golden snapshot or running warm seed with prefix %q in atespace %q", s.templatePrefix, s.atespace)
 	}
 	return bestName, nil
 }

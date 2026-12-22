@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -11,6 +12,8 @@ import (
 	"github.com/actions/scaleset"
 	"github.com/actions/scaleset/listener"
 	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // JITGenerator is the subset of scaleset.Client needed to mint ephemeral JIT configs.
@@ -171,10 +174,36 @@ func (s *Scaler) reconcileDesiredCount(ctx context.Context, assignedJobs int) er
 
 	for range scaleUp {
 		if err := s.startRunner(ctx); err != nil {
+			if isResourceExhausted(err) {
+				s.logger.Warn(
+					"worker pool at capacity; keeping active runners and waiting for free slot",
+					slog.Int("active_runners", s.activeCount()),
+					slog.Int("desired", desired),
+					slog.String("error", err.Error()),
+				)
+				return nil
+			}
 			return err
 		}
 	}
 	return nil
+}
+
+func (s *Scaler) activeCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.runners)
+}
+
+func isResourceExhausted(err error) bool {
+	type grpcStatus interface {
+		GRPCStatus() *status.Status
+	}
+	var gs grpcStatus
+	if errors.As(err, &gs) {
+		return gs.GRPCStatus().Code() == codes.ResourceExhausted
+	}
+	return false
 }
 
 func (s *Scaler) startRunner(ctx context.Context) error {

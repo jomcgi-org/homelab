@@ -1,22 +1,23 @@
-"""Refresh the warm Bazel RBE ActorTemplate when main's seed digest changes.
+"""Refresh the warm Bazel RBE golden-snapshot ActorTemplate when main's digest changes.
 
-Runs every 15 minutes in CronJob/bazel-seed-refresh as ate-system/ate-client
-with the fork kubectl-ate CLI (fork-78f4530f5f4b, ATE_FORK_ALLOW_LOOPBACK=1).
+Runs every 15 minutes in CronJob/bazel-seed-refresh as ate-system/ate-client.
 
 Flow:
   1. Resolve ghcr.io/jomcgi-org/homelab/bazel-seed:main to its sha256 digest
      via GHCR's OCI registry API (using the mounted read-only dockerconfigjson
      credential or anonymous token exchange).
   2. Ensure atespace `bazel-rbe` exists (idempotent).
-  3. Desired template name is `bazel-rbe-<digest[:12]>`.
-     If that template already exists, has a RUNNING seed on WorkerPool/bazel-rbe,
-     and no stale `bazel-rbe-*` templates remain, exit 0 immediately (~1s no-op).
+  3. Desired template name is `bazel-rbe-gs-<digest[:12]>`.
+     If that template already exists with a ready goldenTag and no stale
+     `bazel-rbe-*` templates remain, exit 0 immediately (~1s no-op).
   4. Wait for an ACTIVE worker on WorkerPool/bazel-rbe.
-  5. Create `bazel-rbe-<digest[:12]>` (blue/green alongside any previous seed;
-     2 CPU / 2 GiB seed limits fit two seeds plus an active child inside each
-     6 CPU / 10 GiB worker pod across the 2-replica pool).
-  6. Wait for every ACTIVE worker in `bazel-rbe` to report ACTOR_STATE_RUNNING.
-  7. Retire (delete) any older `bazel-rbe-*` ActorTemplates in `bazel-rbe`.
+  5. Prune excess stale templates, keeping at most one ready golden template
+     for blue/green rollover.
+  6. Create `bazel-rbe-gs-<digest[:12]>` with GOLDEN_SNAPSHOT_MODE_ENABLED and
+     BAZEL_SEED_CHECKPOINT=0 so Substrate warms the Bazel Skyframe JVM once and
+     stores a portable gVisor memory golden snapshot in Garage.
+  7. Wait for `status.goldenSnapshotStatus.goldenTag` to appear.
+  8. Retire (delete) any older `bazel-rbe-*` ActorTemplates in `bazel-rbe`.
 """
 
 from __future__ import annotations
@@ -49,13 +50,16 @@ REGISTRY_HOST = os.environ.get("SEED_REGISTRY_HOST", "ghcr.io")
 ATESPACE = "bazel-rbe"
 WORKLOAD = "bazel-rbe"
 TEMPLATE_PREFIX = "bazel-rbe-"
+GOLDEN_TEMPLATE_PREFIX = "bazel-rbe-gs-"
 BRIDGE_EDITOR = "user:system:serviceaccount:ate-system:bazel-scaleset-bridge"
 
 WARM_TARGETS = os.environ.get(
     "BAZEL_WARM_TARGETS",
     "//projects/home-cluster/platform/nativelink/resources:nativelink_test",
 )
-ROOT_OVERLAY_BYTES = os.environ.get("SEED_ROOT_OVERLAY_BYTES", "4294967296")
+WAKEUP_PROBE_TIMEOUT_SECONDS = int(
+    os.environ.get("WAKEUP_PROBE_TIMEOUT_SECONDS", "300")
+)
 REQUIRE_IMAGE = os.environ.get("REQUIRE_IMAGE", "0") == "1"
 
 WORKER_WAIT = float(os.environ.get("WORKER_WAIT_SECONDS", "300"))
@@ -171,12 +175,12 @@ def resolve_image_digest(
 
 
 def build_template(digest: str) -> dict:
-    """Build the protojson ActorTemplate for a digest-pinned warm Bazel seed."""
+    """Build the protojson ActorTemplate for a digest-pinned Bazel golden snapshot."""
     match = DIGEST_RE.match(digest)
     if not match:
         raise Failed(f"invalid digest {digest!r}")
     short = match.group(1)[:12]
-    name = f"{TEMPLATE_PREFIX}{short}"
+    name = f"{GOLDEN_TEMPLATE_PREFIX}{short}"
     image = f"{REGISTRY_HOST}/{IMAGE_REPO}@{digest}"
     return {
         "metadata": {
@@ -194,11 +198,7 @@ def build_template(digest: str) -> dict:
                 "image": image,
                 "command": ["/usr/bin/python3", "-I", "/seed-entrypoint.py"],
                 "env": [
-                    {"name": "ATE_FORK_ALLOW_LOOPBACK", "value": "1"},
-                    {
-                        "name": "ATE_FORK_ROOT_OVERLAY_BYTES",
-                        "value": ROOT_OVERLAY_BYTES,
-                    },
+                    {"name": "BAZEL_SEED_CHECKPOINT", "value": "0"},
                     {"name": "BAZEL_WARM_TARGETS", "value": WARM_TARGETS},
                     {"name": "HOME", "value": "/tmp"},
                     {
@@ -214,7 +214,7 @@ def build_template(digest: str) -> dict:
                 ],
                 "wakeupProbe": {
                     "httpGet": {"path": "/healthz", "port": 80},
-                    "timeoutSeconds": 30,
+                    "timeoutSeconds": WAKEUP_PROBE_TIMEOUT_SECONDS,
                 },
             }
         ],
@@ -240,23 +240,10 @@ def build_template(digest: str) -> dict:
             }
         },
         "snapshotConfig": {
+            "preferredFidelity": "SNAPSHOT_FIDELITY_MEMORY",
             "goldenSnapshotConfig": {
-                "mode": "GOLDEN_SNAPSHOT_MODE_DISABLED",
-            }
-        },
-        "forkConfig": {
-            "mode": "FORK_MODE_SEED_AND_FORK",
-            "seedResources": {
-                "limits": {
-                    "cpuMillicores": 2000,
-                    "memoryBytes": 2147483648,
-                }
+                "mode": "GOLDEN_SNAPSHOT_MODE_ENABLED",
             },
-            "singleUse": True,
-            "maxLifetimeSeconds": 1800,
-            "pidsLimit": 2048,
-            "logBytesLimit": 67108864,
-            "egress": "FORK_EGRESS_GATEWAY",
         },
     }
 
@@ -387,67 +374,50 @@ def pool_workers() -> list[dict]:
     ]
 
 
-def _worker_has_running_seed(worker: dict, template_uid: str) -> bool:
-    seeds = (worker.get("status") or {}).get("seeds") or []
-    for seed in seeds:
-        if not isinstance(seed, dict):
-            continue
-        actor = seed.get("seedActor") or {}
-        if (
-            actor.get("atespace") == ATESPACE
-            and seed.get("templateUid") == template_uid
-        ):
-            state = seed.get("state") or ""
-            if not state or state == "ACTOR_STATE_RUNNING":
-                return True
-    return False
+def golden_status(template_doc: dict) -> tuple[str, str]:
+    """Return (golden_tag_name, error_message) from an ActorTemplate JSON doc."""
+    gs = (template_doc.get("status") or {}).get("goldenSnapshotStatus") or {}
+    if not isinstance(gs, dict):
+        return "", ""
+    tag = gs.get("goldenTag") or {}
+    tag_name = str(tag.get("name") or "") if isinstance(tag, dict) else ""
+    error_msg = str(gs.get("errorMessage") or "")
+    return tag_name, error_msg
 
 
-def seed_is_running(template_uid: str) -> bool:
-    workers = pool_workers()
-    active = [
-        w
-        for w in workers
-        if (w.get("status") or {}).get("state") == "WORKER_STATE_ACTIVE"
-    ]
-    target_workers = active or workers
-    if not target_workers:
-        return False
-    return all(_worker_has_running_seed(w, template_uid) for w in target_workers)
+def golden_is_ready(name: str) -> bool:
+    stored = get_json("get", "actor-template", name, "-a", ATESPACE)
+    tag_name, error_msg = golden_status(stored)
+    if error_msg:
+        raise Failed(f"golden snapshot build failed for {name}: {error_msg}")
+    return bool(tag_name)
 
 
 def select_stale_to_prune_before_rollover(
-    by_name: dict[str, dict], stale: list[str], workers: list[dict]
+    by_name: dict[str, dict], stale: list[str]
 ) -> tuple[list[str], list[str]]:
     """Split stale templates into (prune_now, retire_after).
 
-    Blue/green rollover fits at most two seeds per worker (one old + one new).
-    Keep at most one currently-running stale template (the newest) so live forks
-    stay warm, and prune every other stale template upfront so accumulated
-    templates cannot exhaust worker capacity and deadlock rollover.
+    Keep at most one ready golden-snapshot template (the newest by createTime)
+    so live runner restores stay warm during blue/green rollover, and prune
+    every other stale or legacy template upfront.
     """
     if not stale:
         return [], []
 
-    active = [
-        w
-        for w in workers
-        if (w.get("status") or {}).get("state") == "WORKER_STATE_ACTIVE"
-    ]
-    target_workers = active or workers
-
-    running_stale: list[tuple[str, str]] = []
+    ready_stale: list[tuple[str, str]] = []
     for name in stale:
-        meta = (by_name.get(name) or {}).get("metadata") or {}
-        uid = str(meta.get("uid") or "")
-        if uid and any(_worker_has_running_seed(w, uid) for w in target_workers):
+        doc = by_name.get(name) or {}
+        tag_name, error_msg = golden_status(doc)
+        if tag_name and not error_msg:
+            meta = doc.get("metadata") or {}
             created = str(meta.get("createTime") or "")
-            running_stale.append((created, name))
+            ready_stale.append((created, name))
 
     keep: str | None = None
-    if running_stale:
-        running_stale.sort()
-        keep = running_stale[-1][1]
+    if ready_stale:
+        ready_stale.sort()
+        keep = ready_stale[-1][1]
 
     prune_now = [n for n in stale if n != keep]
     retire_after = [keep] if keep is not None else []
@@ -510,16 +480,26 @@ def run() -> int:
     )
 
     if desired_name in by_name:
-        uid = str((by_name[desired_name].get("metadata") or {}).get("uid") or "")
-        if uid and seed_is_running(uid) and not stale:
+        tag_name, error_msg = golden_status(by_name[desired_name])
+        if tag_name and not error_msg and not stale:
+            uid = str((by_name[desired_name].get("metadata") or {}).get("uid") or "")
             log(
                 event="noop",
                 template=desired_name,
                 uid=uid,
+                golden_tag=tag_name,
                 seconds=f"{time.monotonic() - start:.2f}",
                 result="ok",
             )
             return 0
+        if error_msg:
+            log(
+                step="recreate_failed_template",
+                template=desired_name,
+                error=repr(error_msg),
+            )
+            delete_template(desired_name)
+            del by_name[desired_name]
 
     worker_sec = wait_for(
         f"ACTIVE worker in {WORKLOAD}",
@@ -531,9 +511,7 @@ def run() -> int:
     )
     log(step="worker_ready", pool=WORKLOAD, seconds=worker_sec)
 
-    prune_now, retire_after = select_stale_to_prune_before_rollover(
-        by_name, stale, pool_workers()
-    )
+    prune_now, retire_after = select_stale_to_prune_before_rollover(by_name, stale)
     for old_name in prune_now:
         delete_template(old_name)
         log(step="prune_excess_stale_template", template=old_name)
@@ -544,17 +522,21 @@ def run() -> int:
         ate_ok("create", "actor-template", "-f", str(manifest_path))
         log(step="create_template", template=desired_name)
 
+    golden_sec = wait_for(
+        f"golden snapshot {desired_name}",
+        SEED_WAIT,
+        lambda: golden_is_ready(desired_name),
+    )
     stored = get_json("get", "actor-template", desired_name, "-a", ATESPACE)
     uid = str((stored.get("metadata") or {}).get("uid") or "")
-    if not uid:
-        raise Failed(f"template {desired_name} has no uid")
-
-    seed_sec = wait_for(
-        f"warm seed {desired_name}",
-        SEED_WAIT,
-        lambda: seed_is_running(uid),
+    tag_name, _ = golden_status(stored)
+    log(
+        step="golden_ready",
+        template=desired_name,
+        uid=uid,
+        golden_tag=tag_name,
+        seconds=golden_sec,
     )
-    log(step="seed_ready", template=desired_name, uid=uid, seconds=seed_sec)
 
     for old_name in retire_after:
         delete_template(old_name)
