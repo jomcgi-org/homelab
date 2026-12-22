@@ -231,7 +231,10 @@ def test_mosquitto_persists_retained_state():
         == "Prune=false,Delete=false"
     )
     deploy = next(d for d in docs if d["kind"] == "Deployment")
-    assert deploy["spec"]["strategy"] == {"type": "Recreate", "rollingUpdate": None}
+    assert deploy["spec"]["strategy"] == {
+        "type": "RollingUpdate",
+        "rollingUpdate": {"maxSurge": 0, "maxUnavailable": 1},
+    }
     pod = deploy["spec"]["template"]["spec"]
     assert pod["securityContext"]["fsGroup"] == 1883
     assert {
