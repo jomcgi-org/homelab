@@ -108,18 +108,26 @@ jobs:
               printf '\n%s\n%s\n%s\n%s\n' "${WARM_TARGETS}" "${PREFETCH_TARGETS}" "${BASE_SCHEMA_VERSION}" "${CACHE_SCHEMA_VERSION}"
             } | sha256sum | awk '{print substr($1, 1, 12)}'
           )"
+          gazelle_hash="$(
+            {
+              cat BUILD MODULE.bazel go.mod
+              find bazel/helm/gazelle -type f -name '*.go' -print0 | LC_ALL=C sort -z | xargs -0 cat
+            } | sha256sum | awk '{print substr($1, 1, 12)}'
+          )"
 
           published_rev=""
           published_entry=""
           published_targets=""
           published_base_schema=""
           published_cache_schema=""
+          published_gazelle_hash=""
           if cfg="$(crane config "${IMAGE_REPO}:main" 2>/dev/null)"; then
             published_rev="$(echo "${cfg}" | jq -r '.config.Labels["org.opencontainers.image.revision"] // ""')"
             published_entry="$(echo "${cfg}" | jq -r '.config.Labels["dev.jomcgi.bazel-seed.entrypoint-sha256"] // ""')"
             published_targets="$(echo "${cfg}" | jq -r '.config.Labels["dev.jomcgi.bazel-seed.warm-targets"] // ""')"
             published_base_schema="$(echo "${cfg}" | jq -r '.config.Labels["dev.jomcgi.bazel-seed.base-schema"] // ""')"
             published_cache_schema="$(echo "${cfg}" | jq -r '.config.Labels["dev.jomcgi.bazel-seed.cache-schema"] // ""')"
+            published_gazelle_hash="$(echo "${cfg}" | jq -r '.config.Labels["dev.jomcgi.bazel-seed.gazelle-hash"] // ""')"
           fi
 
           needs_build=true
@@ -139,6 +147,8 @@ jobs:
             echo "bazel_version=${bazel_version}"
             echo "entrypoint_sha=${entrypoint_sha}"
             echo "lock_hash=${lock_hash}"
+            echo "gazelle_hash=${gazelle_hash}"
+            echo "published_gazelle_hash=${published_gazelle_hash}"
             echo "warm_targets=${WARM_TARGETS}"
             echo "base_ref=${BASE_IMAGE_REPO}:${bazel_version}-${BASE_SCHEMA_VERSION}"
             echo "cache_ref=${CACHE_IMAGE_REPO}:${bazel_version}-${lock_hash}"
@@ -202,6 +212,8 @@ jobs:
           BASE_REF: ${{ steps.check.outputs.base_ref }}
           CACHE_REF: ${{ steps.check.outputs.cache_ref }}
           WARM_TARGETS: ${{ steps.check.outputs.warm_targets }}
+          GAZELLE_HASH: ${{ steps.check.outputs.gazelle_hash }}
+          PUBLISHED_GAZELLE_HASH: ${{ steps.check.outputs.published_gazelle_hash }}
         run: |
           set -euo pipefail
           if crane manifest "${CACHE_REF}" >/dev/null 2>&1; then
@@ -213,22 +225,47 @@ jobs:
           trap 'sudo rm -rf "${work}"' EXIT
           mkdir -p "${work}/bazel-out/repo-cache" "${work}/bazel-out/repo-contents-cache" "${work}/ws" "${work}/usr/bin"
           tar -cf - --exclude='.git' . | tar -xf - -C "${work}/ws"
+
+          # Pre-seed content-addressed repo caches (and unchanged homelab-gazelle) from
+          # the previous published :main seed image so Layer 2 rebuilds fetch only deltas
+          # instead of re-downloading ~2.8 GB of external repos from scratch.
+          if docker pull --platform linux/amd64 "${IMAGE_REPO}:main" >/dev/null 2>&1; then
+            echo "Seeding Layer 2 caches from ${IMAGE_REPO}:main"
+            docker run --rm --platform linux/amd64 \
+              -e REUSE_GAZELLE="$([ -n "${GAZELLE_HASH}" ] && [ "${GAZELLE_HASH}" = "${PUBLISHED_GAZELLE_HASH}" ] && echo 1 || echo 0)" \
+              -v "${work}/bazel-out:/dst-bazel-out" \
+              -v "${work}/usr/bin:/dst-bin" \
+              --entrypoint bash \
+              "${IMAGE_REPO}:main" -c '
+                cp -a /bazel-out/repo-cache/. /dst-bazel-out/repo-cache/ 2>/dev/null || true
+                cp -a /bazel-out/repo-contents-cache/. /dst-bazel-out/repo-contents-cache/ 2>/dev/null || true
+                if [[ "${REUSE_GAZELLE}" == "1" && -x /usr/bin/homelab-gazelle ]]; then
+                  cp -a /usr/bin/homelab-gazelle /dst-bin/homelab-gazelle
+                  echo "Reused prebuilt /usr/bin/homelab-gazelle"
+                fi
+              '
+          fi
+
           sudo chown 0:0 "${work}/bazel-out" "${work}/usr" "${work}/usr/bin"
           sudo chmod 0755 "${work}/bazel-out" "${work}/usr" "${work}/usr/bin"
           chmod 0777 "${work}" "${work}/ws"
 
-          # 1. Build pure-Go /usr/bin/homelab-gazelle in a throwaway output_user_root
-          #    sharing repo caches so compiled Go build outputs do not bloat /bazel-out.
+          warm_query='let all_tests = tests(//...) in tests(rdeps(deps($all_tests), set("//projects/home-cluster/platform/nativelink/resources:BUILD")))'
+
+          # 1. Build pure-Go /usr/bin/homelab-gazelle (unless reused from :main) in a
+          #    throwaway output_user_root sharing repo caches so compiled Go outputs do
+          #    not bloat /bazel-out.
           # 2. Run ./bazel/sync/sync-all.sh to materialize all ephemeral Go BUILD files.
-          # 3. Pre-fetch external repos for tests(//...) (affected-targets.sh) plus
-          #    PREFETCH_TARGETS + WARM_TARGETS and record MODULE.bazel.lock so normal
-          #    PRs resolve 100% offline from Layer 2 (~13s seed boot on WARM_TARGETS).
+          # 3. Record all module extensions (mod deps) and pre-fetch external repos for
+          #    affected-targets.sh's deps(tests(//...)) query + PREFETCH_TARGETS +
+          #    WARM_TARGETS so normal PRs resolve 100% offline under --lockfile_mode=error.
           docker run --rm \
             --platform linux/amd64 \
             -e HOME=/tmp \
             -e USER=root \
             -e WARM_TARGETS="${WARM_TARGETS}" \
             -e PREFETCH_TARGETS="${PREFETCH_TARGETS}" \
+            -e WARM_QUERY="${warm_query}" \
             -v "${work}/ws:/ws" \
             -v "${work}/bazel-out:/bazel-out" \
             -v "${work}/usr/bin:/out-bin" \
@@ -251,19 +288,21 @@ jobs:
                 "${repo_flags[@]}"
               )
 
-              /usr/local/bin/bazel \
-                --install_base=/bazel-install \
-                --output_user_root=/tmp/gazelle-build \
-                build \
-                "${nativelink_offline[@]}" \
-                --@rules_go//go/config:pure \
-                -- //bazel/tools/image:gazelle_tar_bin_linux_amd64
-              install -m 0755 bazel-bin/bazel/tools/image/gazelle_tar_bin_linux_amd64 /out-bin/homelab-gazelle
-              /usr/local/bin/bazel \
-                --install_base=/bazel-install \
-                --output_user_root=/tmp/gazelle-build \
-                shutdown
-              rm -rf /tmp/gazelle-build bazel-bin bazel-out bazel-testlogs bazel-ws
+              if [[ ! -x /out-bin/homelab-gazelle ]]; then
+                /usr/local/bin/bazel \
+                  --install_base=/bazel-install \
+                  --output_user_root=/tmp/gazelle-build \
+                  build \
+                  "${nativelink_offline[@]}" \
+                  --@rules_go//go/config:pure \
+                  -- //bazel/tools/image:gazelle_tar_bin_linux_amd64
+                install -m 0755 bazel-bin/bazel/tools/image/gazelle_tar_bin_linux_amd64 /out-bin/homelab-gazelle
+                /usr/local/bin/bazel \
+                  --install_base=/bazel-install \
+                  --output_user_root=/tmp/gazelle-build \
+                  shutdown
+                rm -rf /tmp/gazelle-build bazel-bin bazel-out bazel-testlogs bazel-ws
+              fi
 
               BUILD_WORKSPACE_DIRECTORY=/ws HOMELAB_GAZELLE_BIN=/out-bin/homelab-gazelle ./bazel/sync/sync-all.sh
 
@@ -278,7 +317,7 @@ jobs:
                 --install_base=/bazel-install \
                 --output_user_root=/bazel-out \
                 query --keep_going --lockfile_mode=update "${repo_flags[@]}" \
-                'let all_tests = tests(//...) in tests(rdeps(deps($all_tests), set("//projects/home-cluster/platform/nativelink/resources:BUILD")))' >/dev/null
+                "${WARM_QUERY}" >/dev/null
 
               read -ra prefetch_arr <<< "${PREFETCH_TARGETS} ${WARM_TARGETS}"
               /usr/local/bin/bazel \
@@ -303,6 +342,8 @@ jobs:
           sudo chown -R 0:0 "${work}/bazel-out" "${work}/usr"
           sudo chmod -R a+rX "${work}/bazel-out"
           sudo chmod 0755 "${work}/bazel-out" "${work}/usr" "${work}/usr/bin" "${work}/usr/bin/homelab-gazelle"
+          cp -f "${work}/usr/bin/homelab-gazelle" "${RUNNER_TEMP}/homelab-gazelle"
+          chmod 0755 "${RUNNER_TEMP}/homelab-gazelle"
           echo "Layer 2 size and file count after cache dedup:"
           sudo du -sh "${work}/bazel-out" "${work}/bazel-out/repo-cache" "${work}/bazel-out/repo-contents-cache" "${work}/bazel-out"/*/external 2>/dev/null || true
           sudo find "${work}/bazel-out" | wc -l
@@ -317,6 +358,7 @@ jobs:
             -e HOME=/tmp \
             -e USER=root \
             -e WARM_TARGETS="${WARM_TARGETS}" \
+            -e WARM_QUERY="${warm_query}" \
             -v "${work}/ws:/ws:ro" \
             -v "${work}/bazel-out-verify:/bazel-out" \
             -v "${work}/usr/bin/homelab-gazelle:/usr/bin/homelab-gazelle:ro" \
@@ -335,7 +377,7 @@ jobs:
                 --install_base=/bazel-install \
                 --output_user_root=/bazel-out \
                 query --keep_going "${repo_flags[@]}" \
-                'let all_tests = tests(//...) in tests(rdeps(deps($all_tests), set("//projects/home-cluster/platform/nativelink/resources:BUILD")))' >/dev/null
+                "${WARM_QUERY}" >/dev/null
               read -ra warm_arr <<< "${WARM_TARGETS}"
               /usr/local/bin/bazel \
                 --install_base=/bazel-install \
@@ -354,7 +396,11 @@ jobs:
                 shutdown
             '
 
-          sudo tar -C "${work}" --numeric-owner -czf "${work}/layer2.tar.gz" bazel-out usr/bin/homelab-gazelle
+          if command -v pigz >/dev/null 2>&1; then
+            sudo tar -C "${work}" --numeric-owner -I "pigz -1" -cf "${work}/layer2.tar.gz" bazel-out usr/bin/homelab-gazelle
+          else
+            sudo tar -C "${work}" --numeric-owner -czf "${work}/layer2.tar.gz" bazel-out usr/bin/homelab-gazelle
+          fi
           ls -lh "${work}/layer2.tar.gz"
           crane append \
             --platform linux/amd64 \
@@ -369,6 +415,7 @@ jobs:
           HEAD_SHA: ${{ steps.check.outputs.head_sha }}
           BAZEL_VERSION: ${{ steps.check.outputs.bazel_version }}
           ENTRYPOINT_SHA: ${{ steps.check.outputs.entrypoint_sha }}
+          GAZELLE_HASH: ${{ steps.check.outputs.gazelle_hash }}
           WARM_TARGETS: ${{ steps.check.outputs.warm_targets }}
         run: |
           set -euo pipefail
@@ -380,7 +427,11 @@ jobs:
           tar -cf - --exclude='.git/hooks' . | tar -xf - -C "${work}/root/ws"
           # Materialize all ephemeral Go BUILD files in the baked workspace using
           # Layer 2's pre-built /usr/bin/homelab-gazelle so seed boot and deltas start synced.
-          docker run --rm --platform linux/amd64 --entrypoint cat "${CACHE_REF}" /usr/bin/homelab-gazelle > "${work}/homelab-gazelle"
+          if [[ -x "${RUNNER_TEMP}/homelab-gazelle" ]]; then
+            cp -f "${RUNNER_TEMP}/homelab-gazelle" "${work}/homelab-gazelle"
+          else
+            docker run --rm --platform linux/amd64 --entrypoint cat "${CACHE_REF}" /usr/bin/homelab-gazelle > "${work}/homelab-gazelle"
+          fi
           chmod 0755 "${work}/homelab-gazelle"
           (cd "${work}/root/ws" && HOMELAB_GAZELLE_BIN="${work}/homelab-gazelle" ./bazel/sync/sync-all.sh)
           install -m 0755 \
@@ -415,6 +466,7 @@ jobs:
             --label "dev.jomcgi.bazel-seed.base-schema=${BASE_SCHEMA_VERSION}" \
             --label "dev.jomcgi.bazel-seed.cache-schema=${CACHE_SCHEMA_VERSION}" \
             --label "dev.jomcgi.bazel-seed.entrypoint-sha256=${ENTRYPOINT_SHA}" \
+            --label "dev.jomcgi.bazel-seed.gazelle-hash=${GAZELLE_HASH}" \
             --label "dev.jomcgi.bazel-seed.warm-targets=${WARM_TARGETS}" \
             --tag "${IMAGE_REPO}:main" | tail -n 1)"
 
