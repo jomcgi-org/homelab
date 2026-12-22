@@ -200,19 +200,27 @@ Copy the value from key `apiKey` of Secret
 keeps. If the bootstrap rotates that key, copy it again.
 Rollbacks require a publisher compatible with the current connector views.
 
-After publisher rollout, run
-`node projects/factory-storyboard/verify-rollout.mjs --mirror-only`
-to check the mirror at `factory-data.jomcgi.dev`. A pass means the manifest
-is valid, its `generatedAt` is between zero and seven minutes old, and every
-referenced object matches the SHA-256 digest in its path.
+After publisher rollout, run the [rollout verifier](./verify-rollout.mjs) with
+Node 22.18 or later:
+`node projects/factory-storyboard/verify-rollout.mjs --mirror-only`.
+It checks the mirror at `factory-data.jomcgi.dev`. A pass means that the
+manifest is valid and its `generatedAt` is between zero and ten minutes old. A
+healthy mirror is up to nine minutes old, because a run starts every five
+minutes and can take three. A pass also means that every referenced object
+matches the SHA-256 digest in its path, matches the schema and belongs to its
+manifest entry.
 
 Once the first complete mirror is available, set
 `httpsManifests.factory.enabled` in the site's sources.json to true and deploy
 the preview site. This also activates its browser requirement. Run
-`node projects/factory-storyboard/verify-rollout.mjs` with Node 22.18 or later
-to repeat the mirror checks and verify the preview manifest and its referenced
-object digests at `next.jomcgi.dev`. An older preview snapshot can pass because
-the [rollout verifier](./verify-rollout.mjs) checks age only on the mirror.
+`node projects/factory-storyboard/verify-rollout.mjs` to repeat the mirror
+checks and check the copies at `next.jomcgi.dev` and `jomcgi.dev`. An older
+site copy can pass because the verifier checks age only on the mirror. The
+sites copy the mirror every 30 minutes.
+
+The verifier prints the number of points in each series of the story, so it
+shows which staged series are live. It uses the schema of your checkout. An
+older site build can still reject the snapshot, so also open the page.
 
 ### Withdraw a published issue
 
@@ -235,7 +243,7 @@ The publisher withdraws whole issues, with all their sessions.
    checks to succeed. Fetch `https://next.jomcgi.dev/data/factory/manifest.json`
    and repeat the content and reference checks. Its `generatedAt` must be at
    least the mirror timestamp recorded in step 3. Run
-   `node projects/factory-storyboard/verify-rollout.mjs` to check the digests.
+   `node projects/factory-storyboard/verify-rollout.mjs` to check the objects.
 5. Check the old keys separately. The publisher normally expires unreachable
    Garage objects in two passes. After committing the manifest, it marks each
    unreferenced payload whose last write was at least 24 hours ago. It keeps
