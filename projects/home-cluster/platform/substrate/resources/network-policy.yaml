@@ -258,6 +258,7 @@ spec:
               - matchName: download.pytorch.org
               - matchName: ghcr.io
               - matchName: pkg-containers.githubusercontent.com
+              - matchName: index.docker.io
               - matchName: registry-1.docker.io
               - matchName: auth.docker.io
               - matchName: production.cloudflare.docker.com
@@ -514,6 +515,7 @@ spec:
         - matchName: download.pytorch.org
         - matchName: ghcr.io
         - matchName: pkg-containers.githubusercontent.com
+        - matchName: index.docker.io
         - matchName: registry-1.docker.io
         - matchName: auth.docker.io
         - matchName: production.cloudflare.docker.com

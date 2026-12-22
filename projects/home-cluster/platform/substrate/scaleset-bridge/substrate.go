@@ -55,6 +55,7 @@ var DefaultGitHubActionsHosts = []string{
 	"dl-cdn.alpinelinux.org",
 	"ghcr.io",
 	"pkg-containers.githubusercontent.com",
+	"index.docker.io",
 	"registry-1.docker.io",
 	"auth.docker.io",
 	"production.cloudflare.docker.com",
