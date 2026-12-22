@@ -11,6 +11,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # gazelle:exclude node_config_test.py
 # gazelle:exclude node_disk_gc_test.py
 # gazelle:exclude node_hwe_kernel_test.py
+# gazelle:exclude node_journald_firewall_test.py
 # gazelle:exclude node_ksm_off_test.py
 # gazelle:exclude node_netconsole_test.py
 # gazelle:exclude node_thermal_cap_test.py
@@ -119,6 +120,18 @@ py_test(
     data = [
         "bootstrap-nodes.sh",
         "hwe-kernel.sh",
+        "install-node.sh",
+    ],
+    deps = ["@pip//pytest"],
+)
+
+py_test(
+    name = "node_journald_firewall_test",
+    srcs = ["node_journald_firewall_test.py"],
+    data = [
+        "bootstrap-nodes.sh",
+        "factory-firewall.nft",
+        "factory-journald.conf",
         "install-node.sh",
     ],
     deps = ["@pip//pytest"],

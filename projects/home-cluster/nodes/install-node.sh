@@ -58,6 +58,10 @@ install -D -m 0644 "${HERE}/factory-watchdog-load.service" /etc/systemd/system/f
 install -D -m 0644 "${HERE}/factory-watchdog.conf" /etc/systemd/system.conf.d/factory-watchdog.conf
 modprobe iTCO_wdt
 
+# Cap persistent journald disk usage at 500 MiB (factory-journald.conf).
+install -D -m 0644 "${HERE}/factory-journald.conf" /etc/systemd/journald.conf.d/factory-journald.conf
+systemctl restart systemd-journald
+
 # Host firewall: only nodes, pods and the tailnet reach host ports.
 install -D -m 0644 "${HERE}/factory-firewall.nft" /etc/factory/firewall.nft
 install -m 0644 "${HERE}/factory-firewall.service" /etc/systemd/system/factory-firewall.service
@@ -122,7 +126,7 @@ trap 'rm -rf "${tmp}"' EXIT
 curl -fsSL -o "${tmp}/install.sh" "https://raw.githubusercontent.com/k3s-io/k3s/${K3S_VERSION}/install.sh"
 echo "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b  ${tmp}/install.sh" | sha256sum -c --quiet
 if [[ "$(/usr/local/bin/runsc --version 2>/dev/null | head -1)" != *"release-${GVISOR_RELEASE}"* ||
-	! -x /usr/local/bin/gvisor-bin/gvisor_sentry ]]; then
+! -x /usr/local/bin/gvisor-bin/gvisor_sentry ]]; then
 	curl -fsSL -o "${tmp}/gvisor.tar.zstd" \
 		"https://storage.googleapis.com/gvisor/releases/release/${GVISOR_RELEASE}/x86_64/gvisor.tar.zstd"
 	echo "${GVISOR_SHA512}  ${tmp}/gvisor.tar.zstd" | sha512sum -c --quiet

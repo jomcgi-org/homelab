@@ -205,6 +205,12 @@ ssh node-2 'sudo rm -f /etc/systemd/zram-generator.conf \
 Rerun step 2 to restart k3s without them. Without the generator configuration,
 no zram swap starts at the next boot.
 
+Every node caps persistent `systemd-journald` disk usage at 500 MiB via
+`nodes/factory-journald.conf` (`/etc/systemd/journald.conf.d/factory-journald.conf`).
+To apply only the journal cap on a running node, copy the file and run
+`sudo systemctl restart systemd-journald`. To undo, remove the drop-in and
+restart `systemd-journald`.
+
 To change only the host firewall, copy `nodes/factory-firewall.nft` to
 `/etc/factory/firewall.nft` on each node and run
 `sudo systemctl reload factory-firewall`; k3s keeps running. A reload swaps
