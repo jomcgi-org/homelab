@@ -1,6 +1,7 @@
 package hindsightview
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -20,6 +22,11 @@ import (
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 const (
+	// GroupsHeader is populated by Envoy Gateway's JWT claimToHeaders on the
+	// root index route from the verified Authentik edge_groups claim.
+	GroupsHeader = "X-Hindsight-Groups"
+	adminGroup   = "authentik Admins"
+
 	maxQueryBytes = 200
 	maxParamBytes = 200
 	defaultTokens = 4096
@@ -31,7 +38,7 @@ var templateFS embed.FS
 //go:embed static
 var staticFS embed.FS
 
-var indexPage = template.Must(template.ParseFS(templateFS, "templates/index.html"))
+var pages = template.Must(template.ParseFS(templateFS, "templates/*.html"))
 
 // Options configures a Handler.
 type Options struct {
@@ -76,6 +83,18 @@ func NewHandler(store Store, log *slog.Logger, opts Options) *Handler {
 
 	h.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
+	})
+	h.mux.HandleFunc("GET /{$}", h.serveRoot)
+	h.mux.HandleFunc("GET /_static/{file}", func(w http.ResponseWriter, r *http.Request) {
+		file := r.PathValue("file")
+		if file == "" || strings.Contains(file, "/") || strings.Contains(file, "..") {
+			notFound(w)
+			return
+		}
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = "/" + file
+		w.Header().Set("Cache-Control", "public, max-age=300")
+		files.ServeHTTP(w, r2)
 	})
 	h.mux.HandleFunc("GET /{server}", func(w http.ResponseWriter, r *http.Request) {
 		server := r.PathValue("server")
@@ -139,6 +158,155 @@ func (h *Handler) withServer(next func(http.ResponseWriter, *http.Request, strin
 	}
 }
 
+type barSegment struct {
+	Class string
+	X     int
+	Width int
+}
+
+type rootServerCard struct {
+	Server         string
+	ServerName     string
+	BankID         string
+	TotalMemories  int
+	TotalDocuments int
+	TotalEntities  int
+	World          int
+	Experience     int
+	Observation    int
+	Bar            []barSegment
+	BarLabel       string
+	Empty          bool
+	StatsErr       bool
+}
+
+type rootData struct {
+	IsAdmin bool
+	Servers []rootServerCard
+}
+
+// visibleServers returns the subset of allowlisted servers that groups may
+// list on the root index page, plus whether the caller is an admin.
+func (h *Handler) visibleServers(groupsHeader string) ([]string, bool) {
+	all := h.Store.AllowedServers()
+	if strings.TrimSpace(groupsHeader) == "" {
+		return nil, false
+	}
+	allowedSet := make(map[string]bool, len(all))
+	for _, id := range all {
+		allowedSet[id] = true
+	}
+	isAdmin := false
+	matched := make(map[string]bool)
+	for _, raw := range strings.Split(groupsHeader, ",") {
+		g := strings.TrimSpace(raw)
+		if g == "" {
+			continue
+		}
+		if g == adminGroup {
+			isAdmin = true
+			continue
+		}
+		if id, ok := strings.CutPrefix(g, "discord-"); ok && allowedSet[id] {
+			matched[id] = true
+		}
+	}
+	if isAdmin {
+		return all, true
+	}
+	out := make([]string, 0, len(matched))
+	for _, id := range all {
+		if matched[id] {
+			out = append(out, id)
+		}
+	}
+	return out, false
+}
+
+func buildBarSegments(world, exp, obs int) []barSegment {
+	type part struct {
+		n   int
+		cls string
+	}
+	var active []part
+	for _, p := range []part{
+		{world, "seg-world"},
+		{exp, "seg-exp"},
+		{obs, "seg-obs"},
+	} {
+		if p.n > 0 {
+			active = append(active, p)
+		}
+	}
+	denom := world + exp + obs
+	if denom <= 0 || len(active) == 0 {
+		return nil
+	}
+	gap := 0
+	if len(active) > 1 {
+		gap = 4
+	}
+	avail := 1000 - gap*(len(active)-1)
+	x := 0
+	out := make([]barSegment, 0, len(active))
+	for _, p := range active {
+		w := max(4, int(math.Round(float64(p.n)/float64(denom)*float64(avail))))
+		out = append(out, barSegment{Class: p.cls, X: x, Width: w})
+		x += w + gap
+	}
+	return out
+}
+
+func (h *Handler) serveRoot(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Vary", GroupsHeader)
+	servers, isAdmin := h.visibleServers(r.Header.Get(GroupsHeader))
+	cards := make([]rootServerCard, len(servers))
+
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+
+	var wg sync.WaitGroup
+	for i, id := range servers {
+		name := h.Store.ServerName(id)
+		if name == "" {
+			name = "Server " + id
+		}
+		cards[i] = rootServerCard{
+			Server:     id,
+			ServerName: name,
+			BankID:     BankID(id),
+		}
+		wg.Add(1)
+		go func(idx int, serverID string) {
+			defer wg.Done()
+			stats, err := h.Store.Stats(ctx, serverID)
+			if err != nil {
+				h.Log.Warn("root index stats failed", "server", serverID, "err", err)
+				cards[idx].StatsErr = true
+				return
+			}
+			world := stats.NodesByFactType["world"]
+			exp := stats.NodesByFactType["experience"]
+			obs := stats.NodesByFactType["observation"]
+			cards[idx].TotalMemories = stats.TotalMemories
+			cards[idx].TotalDocuments = stats.TotalDocuments
+			cards[idx].TotalEntities = stats.TotalEntities
+			cards[idx].World = world
+			cards[idx].Experience = exp
+			cards[idx].Observation = obs
+			cards[idx].Bar = buildBarSegments(world, exp, obs)
+			cards[idx].BarLabel = strconv.Itoa(world) + " world, " + strconv.Itoa(exp) + " experience, " + strconv.Itoa(obs) + " observation"
+			cards[idx].Empty = stats.Empty
+		}(i, id)
+	}
+	wg.Wait()
+
+	if err := pages.ExecuteTemplate(w, "root.html", rootData{IsAdmin: isAdmin, Servers: cards}); err != nil {
+		h.Log.Error("render root", "err", err)
+	}
+}
+
 type indexData struct {
 	Server     string
 	ServerName string
@@ -156,7 +324,7 @@ func (h *Handler) serveIndex(w http.ResponseWriter, _ *http.Request, server stri
 		ServerName: name,
 		BankID:     BankID(server),
 	}
-	if err := indexPage.ExecuteTemplate(w, "index.html", data); err != nil {
+	if err := pages.ExecuteTemplate(w, "index.html", data); err != nil {
 		h.Log.Error("render index", "server", server, "err", err)
 	}
 }
