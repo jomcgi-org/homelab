@@ -264,6 +264,15 @@ spec:
         apiVersions: ["*"]
         operations: [CREATE, UPDATE]
         resources: [httproutes, grpcroutes, tcproutes, tlsroutes, udproutes]
+  # Allow the Kubernetes garbage collector to clear foregroundDeletion on a
+  # route that Argo CD is already pruning after its hostname was retired.
+  matchConditions:
+    - name: allow-gc-finalizer-removal
+      expression: >-
+        !(request.operation == 'UPDATE' &&
+          has(oldObject.metadata.deletionTimestamp) &&
+          object.spec == oldObject.spec &&
+          request.userInfo.username == 'system:serviceaccount:kube-system:generic-garbage-collector')
   variables:
     - name: onTunnel
       expression: >-

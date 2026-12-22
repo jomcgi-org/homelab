@@ -43,7 +43,18 @@ def assert_enforced(specs):
     }
     policy = specs["ValidatingAdmissionPolicy"]
     assert policy["failurePolicy"] == "Fail"
-    assert not policy.get("matchConditions")
+    assert policy.get("matchConditions") == [
+        {
+            "name": "allow-gc-finalizer-removal",
+            "expression": (
+                "!(request.operation == 'UPDATE' && "
+                "has(oldObject.metadata.deletionTimestamp) && "
+                "object.spec == oldObject.spec && "
+                "request.userInfo.username == "
+                "'system:serviceaccount:kube-system:generic-garbage-collector')"
+            ),
+        }
+    ]
     [rule] = policy["matchConstraints"]["resourceRules"]
     assert set(policy["matchConstraints"]) == {"resourceRules"}
     assert set(rule) == {"apiGroups", "apiVersions", "operations", "resources"}
