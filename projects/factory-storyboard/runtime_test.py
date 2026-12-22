@@ -4,7 +4,7 @@ import hashlib
 import json
 import logging
 import sqlite3
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 import sys
 import types
@@ -719,6 +719,135 @@ def test_issue_index(monkeypatch, enabled, merged_at):
         assert "issues" not in story
 
 
+USAGE_STATS = {"usageMeasuredRuns", "usageUnmeasuredRuns", "usageUnmeasuredIssues"}
+USAGE_CHARTS = {"tokensPerShippedIssue", "weeklyCacheHitRate", "tokensByModel"}
+
+
+def usage_store(monkeypatch, runs):
+    store = Store(monkeypatch, [], merged_at=FINISHED)
+
+    def run_usage(cursor, project, issue_id):
+        assert project == "HOME"
+        store.queried.append(("usage", issue_id))
+        return [
+            dict(
+                run_id=8675309,
+                origin="connector",
+                model="gpt-6.2-astra",
+                arm="secret-arm",
+                input_tokens=counts and counts[0],
+                cached_input_tokens=counts and counts[1],
+                output_tokens=counts and counts[2],
+                created_at=FINISHED,
+                closed_at=FINISHED,
+            )
+            for counts in runs[issue_id]
+        ]
+
+    monkeypatch.setattr(runtime, "run_usage", run_usage)
+    monkeypatch.setattr(runtime, "usage_view_ready", lambda cursor: True)
+    return store
+
+
+def test_usage_stats_join_the_story(monkeypatch):
+    usage_store(monkeypatch, {4: [(1000, 750, 50)], 5: [(200, 150, 5), None]})
+    docs = runtime.documents(
+        None,
+        "HOME",
+        PROJECT,
+        board((4, 1, []), (5, 1, [])),
+        no_secrets,
+        usage_stats=True,
+    )
+    validate(docs)
+    story = docs[0]
+    assert story["charts"]["tokensPerShippedIssue"] == [
+        {"label": "HOME-4", "value": 1050}
+    ]
+    assert story["charts"]["weeklyCacheHitRate"] == [
+        {"label": "Week of 2026-11-02", "value": 75}
+    ]
+    assert story["charts"]["tokensByModel"] == [
+        {"label": "gpt-6.2-astra", "value": 1255}
+    ]
+    assert {key: story["stats"][key]["value"] for key in USAGE_STATS} == {
+        "usageMeasuredRuns": 2,
+        "usageUnmeasuredRuns": 1,
+        "usageUnmeasuredIssues": 1,
+    }
+    for private in ("8675309", "secret-arm", "run_id"):
+        assert private not in json.dumps(docs)
+
+
+def test_usage_stats_off_reads_and_publishes_no_usage(monkeypatch):
+    store = usage_store(monkeypatch, {4: [(1000, 750, 50)]})
+    items = board((4, 1, []))
+    on = runtime.documents(None, "HOME", PROJECT, items, no_secrets, usage_stats=True)
+    store.queried.clear()
+    off = runtime.documents(None, "HOME", PROJECT, items, no_secrets)
+    assert ("usage", 4) not in store.queried
+    # The flag adds these fields and changes nothing else.
+    story = on[0]
+    for key in USAGE_STATS:
+        del story["stats"][key]
+    for key in USAGE_CHARTS:
+        del story["charts"][key]
+    assert on == off
+
+
+@pytest.mark.parametrize("label", [7, 8, 9])
+def test_private_issue_usage_is_never_read_or_counted(monkeypatch, label):
+    store = usage_store(monkeypatch, {4: [(1000, 750, 50)]})
+    items = board((3, 1, [label]), (4, 1, []))
+    story = runtime.documents(
+        None, "HOME", PROJECT, items, no_secrets, usage_stats=True
+    )[0]
+    assert [query for query in store.queried if query[0] == "usage"] == [("usage", 4)]
+    assert story["stats"]["usageMeasuredRuns"]["value"] == 1
+    assert story["charts"]["tokensByModel"][0]["value"] == 1050
+
+
+def test_absent_usage_view_publishes_without_usage(monkeypatch, caplog):
+    # The storyboard chart can roll out before the connector migration.
+    store = usage_store(monkeypatch, {})
+    monkeypatch.setattr(runtime, "usage_view_ready", lambda cursor: False)
+    with caplog.at_level(logging.WARNING, logger=runtime.__name__):
+        docs = runtime.documents(
+            None, "HOME", PROJECT, board((4, 1, [])), no_secrets, usage_stats=True
+        )
+    validate(docs)
+    assert set(docs[2]) == {"HOME-4"}
+    assert ("usage", 4) not in store.queried
+    assert USAGE_STATS.isdisjoint(docs[0]["stats"])
+    assert USAGE_CHARTS.isdisjoint(docs[0]["charts"])
+    assert "storyboard_run_usage is absent" in caplog.text
+
+
+@pytest.mark.parametrize("value", [None, "false", "1", "true"])
+def test_only_true_turns_usage_stats_on(monkeypatch, value):
+    monkeypatch.setenv("ITSAPLAN_KEY", "key")
+    monkeypatch.setenv("PUBLIC_PROJECT", "HOME")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://db")
+    if value is None:
+        monkeypatch.delenv("PUBLISH_USAGE_STATS", raising=False)
+    else:
+        monkeypatch.setenv("PUBLISH_USAGE_STATS", value)
+    for name in ("boto3", "psycopg", "psycopg.rows"):
+        module = types.ModuleType(name)
+        module.dict_row = None
+        monkeypatch.setitem(sys.modules, name, module)
+    cursor = types.SimpleNamespace(execute=lambda sql: None)
+    db = types.SimpleNamespace(cursor=lambda: nullcontext(cursor))
+    sys.modules["psycopg"].connect = lambda url, row_factory: nullcontext(db)
+    monkeypatch.setattr(runtime, "read_board", lambda key: (PROJECT, []))
+    seen = []
+    monkeypatch.setattr(
+        runtime, "documents", lambda *args, **flags: seen.append(flags["usage_stats"])
+    )
+    runtime.main()
+    assert seen == [value == "true"]
+
+
 def test_pr_without_open_time_keeps_title_and_skips_timeline_event(monkeypatch):
     Store(
         monkeypatch,
@@ -759,6 +888,11 @@ def test_snapshot_reads_factory_v2_projections_with_intsec_embargo():
                 itsaplan_project, issue_id, pr_number, head_sha, conclusion,
                 title, summary, completed_at, review_round, atespace
             );
+            CREATE TABLE factory_v2.storyboard_run_usage (
+                itsaplan_project, issue_id, run_id, origin, model, arm,
+                input_tokens, cached_input_tokens, output_tokens, created_at,
+                closed_at, atespace
+            );
             INSERT INTO factory_v2.storyboard_delivery VALUES
                 ('HOME', 4, 'HOME-4', 'done', 1, 42, '2026-11-03T00:00:00+00:00', NULL, 'factory-r-homelab'),
                 ('HOME', 5, 'HOME-5', 'done', 0, 43, '2026-11-03T00:00:00+00:00', NULL, 'factory-intsec');
@@ -769,6 +903,10 @@ def test_snapshot_reads_factory_v2_projections_with_intsec_embargo():
                 ('HOME', 4, 42, 'Ship v2', '2026-11-02T11:00:00+00:00', 'factory-r-homelab');
             INSERT INTO factory_v2.storyboard_reviews VALUES
                 ('HOME', 4, 42, 'abc123', 'success', 'Approved', 'Clean.', '2026-11-02T14:00:00+00:00', 1, 'factory-r-homelab-review');
+            INSERT INTO factory_v2.storyboard_run_usage VALUES
+                ('HOME', 4, 1, 'itsaplan', 'gpt-6.2-astra', 'control', 1000, 750, 50, '2026-11-02T10:00:00+00:00', '2026-11-02T12:00:00+00:00', 'factory-r-homelab'),
+                ('HOME', 4, 2, 'connector', NULL, NULL, NULL, NULL, NULL, '2026-11-02T13:00:00+00:00', '2026-11-02T14:00:00+00:00', 'factory-r-homelab'),
+                ('HOME', 4, 3, 'itsaplan', 'intsec-model', 'control', 7000, 0, 7, '2026-11-02T10:00:00+00:00', '2026-11-02T12:00:00+00:00', 'factory-intsec');
             """
         )
         reg = {
@@ -776,6 +914,7 @@ def test_snapshot_reads_factory_v2_projections_with_intsec_embargo():
             "factory_v2.storyboard_prose_messages": 2,
             "factory_v2.storyboard_pull_requests": 3,
             "factory_v2.storyboard_reviews": 4,
+            "factory_v2.storyboard_run_usage": 5,
         }
         for oid, cols in [
             (
@@ -832,6 +971,7 @@ def test_snapshot_reads_factory_v2_projections_with_intsec_embargo():
                     "atespace",
                 ),
             ),
+            (5, ("itsaplan_project", "issue_id", "run_id", "atespace")),
         ]:
             for col in cols:
                 db.execute(
@@ -853,7 +993,11 @@ def test_snapshot_reads_factory_v2_projections_with_intsec_embargo():
                 return d
 
             def fetchall(self):
-                return [dict(row) for row in super().fetchall()]
+                rows = [dict(row) for row in super().fetchall()]
+                for row in rows:
+                    if row.get("closed_at"):
+                        row["closed_at"] = datetime.fromisoformat(row["closed_at"])
+                return rows
 
         docs = runtime.documents(
             db.cursor(Cursor),
@@ -862,10 +1006,17 @@ def test_snapshot_reads_factory_v2_projections_with_intsec_embargo():
             board((4, 1, []), (5, 1, [])),
             no_secrets,
             review_detail=True,
+            usage_stats=True,
         )
 
     validate(docs)
-    _, _, issues, sessions = docs
+    story, _, issues, sessions = docs
+    assert story["charts"]["tokensByModel"] == [
+        {"label": "gpt-6.2-astra", "value": 1050}
+    ]
+    assert story["charts"]["tokensPerShippedIssue"] == []
+    assert story["stats"]["usageUnmeasuredRuns"]["value"] == 1
+    assert story["stats"]["usageUnmeasuredIssues"]["value"] == 1
     assert list(issues) == ["HOME-4"]
     assert "INTSEC SECRET" not in json.dumps(docs)
     assert len(sessions) == 1

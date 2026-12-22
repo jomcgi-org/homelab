@@ -5,3 +5,9 @@ invariants:
       - projects/factory-storyboard/publisher.py
     test: //projects/factory-storyboard:publisher_test
     state: live
+  - id: HOME-1941-1
+    statement: With token metrics on, a closed coder run of a published issue that lacks a token count joins no public token total or rate, and the story counts it as unmeasured.
+    mechanism:
+      - projects/factory-storyboard/usage_stats.py
+    test: //projects/factory-storyboard:usage_stats_test
+    state: live
