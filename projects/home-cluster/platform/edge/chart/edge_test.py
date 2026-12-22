@@ -1340,7 +1340,16 @@ def test_hindsight_viewer_is_locked_per_server_with_strict_csp(docs):
     for rule in rules:
         server = rule.removeprefix("server-")
         name = "hindsight-admins" if rule == "admins" else f"hindsight-server-{server}"
-        policy = docs["SecurityPolicy", name]["spec"]
+        policy_doc = docs["SecurityPolicy", name]
+        assert (
+            policy_doc["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]
+            == (
+                docs["HTTPRoute", "hindsight"]["metadata"]["annotations"][
+                    "argocd.argoproj.io/sync-wave"
+                ]
+            )
+        )
+        policy = policy_doc["spec"]
         assert policy["targetRefs"] == [
             {
                 "group": "gateway.networking.k8s.io",
