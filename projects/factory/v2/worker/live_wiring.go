@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -353,6 +355,18 @@ func (p itsaplanProjectWire) codingAgentIDs() map[string]bool {
 	return out
 }
 
+func (p itsaplanProjectWire) humanUserIDs() map[string]bool {
+	out := make(map[string]bool)
+	for _, a := range p.Assignees {
+		if strings.EqualFold(strings.TrimSpace(a.Kind), "member") {
+			if id := strings.TrimSpace(a.UserID); id != "" {
+				out[id] = true
+			}
+		}
+	}
+	return out
+}
+
 func (p itsaplanProjectWire) labelMap() map[int64]string {
 	out := make(map[int64]string, len(p.Labels))
 	for _, l := range p.Labels {
@@ -367,6 +381,8 @@ type itsaplanIssueWire struct {
 	Title          string  `json:"title"`
 	Description    string  `json:"description"`
 	ColumnID       int64   `json:"columnId"`
+	Priority       *string `json:"priority"`
+	AssigneeUserID *string `json:"assigneeUserId"`
 	DelegateUserID *string `json:"delegateUserId"`
 	Archived       bool    `json:"archived"`
 	ArchivedAt     *string `json:"archivedAt"`
@@ -378,6 +394,24 @@ type itsaplanIssueWire struct {
 	Comments []struct {
 		Body string `json:"body"`
 	} `json:"comments"`
+}
+
+func (iss itsaplanIssueWire) priorityRank() int {
+	if iss.Priority == nil {
+		return 4
+	}
+	switch strings.ToLower(strings.TrimSpace(*iss.Priority)) {
+	case "urgent":
+		return 0
+	case "high":
+		return 1
+	case "medium":
+		return 2
+	case "low":
+		return 3
+	default:
+		return 4
+	}
 }
 
 func (iss itsaplanIssueWire) isArchived() bool {
@@ -538,7 +572,8 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 
 	// Fetch each ready column explicitly with limit=500 so itsaplan's default
 	// 50-row global page (mostly Done issues) never hides delegated Todo or
-	// In Progress work items.
+	// In Progress work items. Sort each column by priority (urgent, high,
+	// medium, low, then unset) while preserving Todo-before-In-Progress order.
 	var issues []itsaplanIssueWire
 	seenIssue := make(map[int64]bool)
 	if len(orderedCols) > 0 {
@@ -548,6 +583,9 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 			if err := r.Tracker.doJSON(ctx, http.MethodGet, path, nil, &page); err != nil {
 				return schedules.ControlPlanePassResult{}, err
 			}
+			slices.SortStableFunc(page, func(a, b itsaplanIssueWire) int {
+				return a.priorityRank() - b.priorityRank()
+			})
 			for _, iss := range page {
 				if seenIssue[iss.ID] {
 					continue
@@ -561,6 +599,9 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 		if err := r.Tracker.doJSON(ctx, http.MethodGet, path, nil, &issues); err != nil {
 			return schedules.ControlPlanePassResult{}, err
 		}
+		slices.SortStableFunc(issues, func(a, b itsaplanIssueWire) int {
+			return a.priorityRank() - b.priorityRank()
+		})
 	}
 
 	res := schedules.ControlPlanePassResult{
@@ -576,19 +617,35 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 		if allowed, reason := r.Quota.AllowCodex(ctx, r.CodexMaxUsedPercent); !allowed {
 			res.Status = "skipped:" + reason
 			res.ItemsSkipped = len(issues)
+			slog.Info("itsaplan reconcile skipped by quota",
+				"bucket", bucket,
+				"status", res.Status,
+				"processed", res.ItemsProcessed,
+			)
 			return res, nil
 		}
 	}
 
+	var runningCount int64
 	maxConc := r.MaxConcurrent
 	if maxConc > 0 {
 		if counter, ok := r.Temporal.(workflowCounter); ok {
 			if cnt, err := counter.CountWorkflow(ctx, &workflowservice.CountWorkflowExecutionsRequest{
 				Query: `WorkflowType = 'WorkItemWorkflow' AND ExecutionStatus = 'Running'`,
-			}); err == nil && cnt != nil && int(cnt.GetCount()) >= maxConc {
-				res.Status = fmt.Sprintf("skipped:max_concurrent_%d", maxConc)
-				res.ItemsSkipped = len(issues)
-				return res, nil
+			}); err == nil && cnt != nil {
+				runningCount = cnt.GetCount()
+				if int(runningCount) >= maxConc {
+					res.Status = fmt.Sprintf("skipped:max_concurrent_%d", maxConc)
+					res.ItemsSkipped = len(issues)
+					slog.Info("itsaplan reconcile skipped at max concurrency",
+						"bucket", bucket,
+						"status", res.Status,
+						"running", runningCount,
+						"max_concurrent", maxConc,
+						"processed", res.ItemsProcessed,
+					)
+					return res, nil
+				}
 			}
 		}
 	}
@@ -600,8 +657,11 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 
 	labelNames := proj.labelMap()
 	codingAgents := proj.codingAgentIDs()
+	humanUsers := proj.humanUserIDs()
 	baseSHA := ""
 	dispatched := 0
+	var dispatchedKeys []string
+	var skippedHuman, skippedBlocked, skippedAlready int
 	for _, iss := range issues {
 		if iss.isArchived() || iss.DelegateUserID == nil || strings.TrimSpace(*iss.DelegateUserID) == "" {
 			res.ItemsSkipped++
@@ -611,12 +671,18 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 			res.ItemsSkipped++
 			continue
 		}
+		if iss.AssigneeUserID != nil && humanUsers[strings.TrimSpace(*iss.AssigneeUserID)] {
+			res.ItemsSkipped++
+			skippedHuman++
+			continue
+		}
 		if len(readyColIDs) > 0 && !readyColIDs[iss.ColumnID] {
 			res.ItemsSkipped++
 			continue
 		}
 		if hasBlockedLabel(iss.resolvedLabels(labelNames)) {
 			res.ItemsSkipped++
+			skippedBlocked++
 			continue
 		}
 		if dispatched >= maxDispatch {
@@ -658,13 +724,27 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 			var already *serviceerror.WorkflowExecutionAlreadyStarted
 			if errors.As(err, &already) {
 				res.ItemsSkipped++
+				skippedAlready++
 				continue
 			}
 			return res, fmt.Errorf("start WorkItemWorkflow %s: %w", wfID, err)
 		}
 		res.ItemsCreated++
 		dispatched++
+		dispatchedKeys = append(dispatchedKeys, iss.Identifier)
 	}
+	slog.Info("itsaplan reconcile completed",
+		"bucket", bucket,
+		"status", res.Status,
+		"running", runningCount,
+		"processed", res.ItemsProcessed,
+		"created", res.ItemsCreated,
+		"skipped", res.ItemsSkipped,
+		"skipped_human", skippedHuman,
+		"skipped_blocked", skippedBlocked,
+		"skipped_already_started", skippedAlready,
+		"dispatched", dispatchedKeys,
+	)
 	return res, nil
 }
 
@@ -684,7 +764,7 @@ func (r *liveItsaplanReconciler) fetchMainSHA(ctx context.Context) (string, erro
 func hasBlockedLabel(labels []string) bool {
 	for _, l := range labels {
 		switch strings.ToLower(strings.TrimSpace(l)) {
-		case "human", "needs-human", "hold", "security":
+		case "human", "needs-human", "hold", "security", "deferred":
 			return true
 		}
 	}

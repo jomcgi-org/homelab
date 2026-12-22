@@ -232,6 +232,7 @@ type TurnAssignmentSpec struct {
 	CLI                string            `json:"cli,omitempty"`
 	CLIVersion         string            `json:"cli_version,omitempty"`
 	Model              string            `json:"model,omitempty"`
+	ReasoningEffort    string            `json:"reasoning_effort,omitempty"`
 	Prompt             string            `json:"prompt,omitempty"`
 	Command            []string          `json:"command,omitempty"`
 	BaseSHA            string            `json:"base_sha,omitempty"`
@@ -913,6 +914,7 @@ type assignmentResponse struct {
 	CLI                string            `json:"cli,omitempty"`
 	CLIVersion         string            `json:"cli_version,omitempty"`
 	Model              string            `json:"model,omitempty"`
+	ReasoningEffort    string            `json:"reasoning_effort,omitempty"`
 	Prompt             string            `json:"prompt,omitempty"`
 	Command            []string          `json:"command,omitempty"`
 	BaseSHA            string            `json:"base_sha,omitempty"`
@@ -964,6 +966,7 @@ func (s *Server) handleActorAssignment(w http.ResponseWriter, r *http.Request) {
 		CLI:                spec.CLI,
 		CLIVersion:         spec.CLIVersion,
 		Model:              spec.Model,
+		ReasoningEffort:    spec.ReasoningEffort,
 		Prompt:             spec.Prompt,
 		Command:            spec.Command,
 		BaseSHA:            spec.BaseSHA,
