@@ -1158,7 +1158,7 @@ _FORK_OBJECTS = {
     ("WorkerPool", _REVIEWER_V2_NS, "reviewer-v2"),
     ("CiliumNetworkPolicy", _BAZEL_RBE_NS, "substrate-workers"),
     ("Namespace", None, _BAZEL_RBE_NS),
-    ("ServiceAccount", _BAZEL_RBE_NS, "fork-worker"),
+    ("ServiceAccount", _BAZEL_RBE_NS, "systrap-worker"),
     ("WorkerPool", _BAZEL_RBE_NS, "bazel-rbe"),
     ("CiliumNetworkPolicy", _PILOT_SYSTRAP_NS, "substrate-workers"),
     ("HorizontalPodAutoscaler", _PILOT_SYSTRAP_NS, "pilot-systrap"),
@@ -1408,7 +1408,6 @@ def test_fork_seed_gate_is_on() -> None:
         and any(c.get("platform") == "kvm" for c in d["spec"]["sandboxClasses"])
     )
     assert kvm_pools == [
-        "bazel-rbe",
         "code-runner",
         "coder-v2",
         "gvisor-fork",
@@ -1524,7 +1523,6 @@ def test_fork_images_share_one_fork_commit_tag() -> None:
         "code-runner",
         "coder-v2",
         "reviewer-v2",
-        "bazel-rbe",
     ):
         refs[f"workerpool/{pool_name}"] = _one(docs, "WorkerPool", pool_name)["spec"][
             "workerImage"

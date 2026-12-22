@@ -24,6 +24,7 @@ service Control {
   rpc ResumeActor(ResumeActorRequest) returns (ResumeActorResponse) {}
   rpc DeleteActor(DeleteActorRequest) returns (Actor) {}
   rpc ListActors(ListActorsRequest) returns (ListActorsResponse) {}
+  rpc ListActorTemplates(ListActorTemplatesRequest) returns (ListActorTemplatesResponse) {}
   rpc GetActorEgressPolicy(GetActorEgressPolicyRequest) returns (EgressPolicy) {}
   rpc CreateActorEgressPolicy(CreateActorEgressPolicyRequest) returns (EgressPolicy) {}
   rpc UpdateActorEgressPolicy(UpdateActorEgressPolicyRequest) returns (EgressPolicy) {}
@@ -122,6 +123,31 @@ message ListActorsRequest {
 
 message ListActorsResponse {
   repeated Actor actors = 1;
+  string next_page_token = 2;
+}
+
+message GoldenSnapshotStatus {
+  ObjectRef golden_tag = 1;
+  google.protobuf.Timestamp snapshot_time = 2;
+  string error_message = 3;
+}
+
+message ActorTemplateStatus {
+  GoldenSnapshotStatus golden_snapshot_status = 1;
+}
+
+message ActorTemplate {
+  ResourceMetadata metadata = 1;
+  ActorTemplateStatus status = 7;
+}
+
+message ListActorTemplatesRequest {
+  string atespace = 1;
+  ListOptions options = 2;
+}
+
+message ListActorTemplatesResponse {
+  repeated ActorTemplate actor_templates = 1;
   string next_page_token = 2;
 }
 

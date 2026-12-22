@@ -1,12 +1,11 @@
 # invariant: PLAT-6
-# KVM gVisor fork worker pool for warm Bazel 9.4.0 seeds landing on NativeLink
-# RBE (HOME-2496). Uses the fork build of ateworker-gvisor with
-# ATE_FORK_ALLOW_LOOPBACK=1 support and gVisor-fork v5 (allow_loopback_sockets).
+# Systrap gVisor worker pool for golden-snapshot Bazel 9.4.0 runners landing on
+# NativeLink RBE (HOME-2496). Runs the upstream v1.0.1 Systrap worker image
+# against gvisor-default so any worker pod on any agent node restores the same
+# warm Bazel golden snapshot from Garage without KVM or per-pod warm-up.
 #
-# Sized for 1 warm Bazel Skyframe JVM seed (2 CPU / 2Gi) + up to 2 concurrent
-# forked build runners (2 x 2 CPU / 4Gi) or blue/green rollover (2 seeds + 1
-# child) per agent node, replicated across the two agent nodes
-# for parallel shadow PR checks (Slice 4, follows HOME-2496/HOME-2497).
+# Sized for up to 2 concurrent 4Gi Bazel runner actors (2 x 2 CPU / 4Gi + 2Gi
+# worker headroom) per pod across 2 replicas (4 concurrent runners total).
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -21,7 +20,7 @@ metadata:
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: fork-worker
+  name: systrap-worker
   namespace: substrate-bazel-rbe
 automountServiceAccountToken: false
 ---
@@ -65,16 +64,13 @@ metadata:
     workload: bazel-rbe
 spec:
   replicas: 2
-  # The fork build of ateworker-gvisor, published by
-  # .github/workflows/substrate-fork-images.yml at fork commit 78f4530f5f4b.
-  workerImage: ghcr.io/jomcgi-org/homelab/substrate-fork/ateworker-gvisor:fork-78f4530f5f4b@sha256:91104261879b892a1df8e01baba9db6755155d6cbc5a00ad57355a19da8c735b
+  workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1@sha256:97ca74cd2cabc3fd28ac67790ed3b1f25b7b4247709a316ff374a428822c420e
   sandboxClasses:
     - name: gvisor
-      platform: kvm
       configRef:
-        name: gvisor-fork
+        name: gvisor-default
   template:
-    serviceAccountName: fork-worker
+    serviceAccountName: systrap-worker
     # Agent nodes only (projects/home-cluster/README.md, "Agent nodes").
     nodeAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:

@@ -101,24 +101,26 @@ def test_network_policies_restrict_refresher_to_api_and_ghcr() -> None:
     assert rule["toPorts"] == [{"ports": [{"port": "443", "protocol": "TCP"}]}]
 
 
-def test_build_template_fits_blue_green_seeds_in_bazel_rbe_pool() -> None:
+def test_build_template_uses_golden_snapshot_and_fits_bazel_rbe_pool() -> None:
     refresh = _load_module("refresh", "refresh.py")
     tpl = refresh.build_template(_DIGEST_A)
     assert tpl["metadata"] == {
         "atespace": "bazel-rbe",
-        "name": "bazel-rbe-aaaaaaaaaaaa",
+        "name": "bazel-rbe-gs-aaaaaaaaaaaa",
     }
     assert tpl["workerSelector"] == {"matchLabels": {"workload": "bazel-rbe"}}
     (container,) = tpl["containers"]
     assert container["image"] == f"ghcr.io/jomcgi-org/homelab/bazel-seed@{_DIGEST_A}"
     env = {e["name"]: e["value"] for e in container["env"]}
-    assert env["ATE_FORK_ALLOW_LOOPBACK"] == "1"
-    assert int(env["ATE_FORK_ROOT_OVERLAY_BYTES"]) >= 1024**3
+    assert env["BAZEL_SEED_CHECKPOINT"] == "0"
     assert env["NODE_EXTRA_CA_CERTS"] == "/etc/substrate/ca/egress-mitm.crt"
+    assert "ATE_FORK_ALLOW_LOOPBACK" not in env
     for name in env:
         assert not any(
             k in name.upper() for k in ("TOKEN", "SECRET", "KEY", "PASSWORD")
         )
+    assert container["wakeupProbe"]["httpGet"] == {"path": "/healthz", "port": 80}
+    assert container["wakeupProbe"]["timeoutSeconds"] >= 180
     assert container["volumeMounts"] == [
         {"name": "egress-mitm-ca", "mountPath": "/etc/substrate/ca"}
     ]
@@ -138,14 +140,13 @@ def test_build_template_fits_blue_green_seeds_in_bazel_rbe_pool() -> None:
         }
     ]
 
-    fc = tpl["forkConfig"]
-    assert fc["mode"] == "FORK_MODE_SEED_AND_FORK"
-    assert fc["singleUse"] is True
-    assert fc["egress"] == "FORK_EGRESS_GATEWAY"
-    assert (
-        tpl["snapshotConfig"]["goldenSnapshotConfig"]["mode"]
-        == "GOLDEN_SNAPSHOT_MODE_DISABLED"
-    )
+    assert "forkConfig" not in tpl
+    assert tpl["snapshotConfig"] == {
+        "preferredFidelity": "SNAPSHOT_FIDELITY_MEMORY",
+        "goldenSnapshotConfig": {
+            "mode": "GOLDEN_SNAPSHOT_MODE_ENABLED",
+        },
+    }
 
     pool_docs = [
         d
@@ -153,19 +154,17 @@ def test_build_template_fits_blue_green_seeds_in_bazel_rbe_pool() -> None:
         if d
     ]
     pool = _one(pool_docs, "WorkerPool", "bazel-rbe")
+    assert pool["spec"]["sandboxClasses"] == [
+        {"name": "gvisor", "configRef": {"name": "gvisor-default"}}
+    ]
     limits = pool["spec"]["template"]["resources"]["limits"]
     pool_cpu_m = int(limits["cpu"]) * 1000
     pool_mem_b = int(limits["memory"].removesuffix("Gi")) * 1024**3
-    seed_cpu_m = fc["seedResources"]["limits"]["cpuMillicores"]
-    seed_mem_b = fc["seedResources"]["limits"]["memoryBytes"]
-    child_cpu_m = tpl["resources"]["limits"]["cpuMillicores"]
-    child_mem_b = tpl["resources"]["limits"]["memoryBytes"]
-    # Two seeds + one active child fit simultaneously during blue/green rollover.
-    assert 2 * seed_cpu_m + child_cpu_m <= pool_cpu_m
-    assert 2 * seed_mem_b + child_mem_b <= pool_mem_b
-    # One active seed + two concurrent forked children fit in CPU and memory.
-    assert seed_cpu_m + 2 * child_cpu_m <= pool_cpu_m
-    assert seed_mem_b + 2 * child_mem_b <= pool_mem_b
+    actor_cpu_m = tpl["resources"]["limits"]["cpuMillicores"]
+    actor_mem_b = tpl["resources"]["limits"]["memoryBytes"]
+    # Two concurrent runners fit per worker pod with 2Gi worker headroom.
+    assert 2 * actor_cpu_m <= pool_cpu_m
+    assert 2 * actor_mem_b + 2 * 1024**3 <= pool_mem_b
     assert pool["spec"]["replicas"] == 2
 
 
@@ -178,7 +177,7 @@ def test_read_ghcr_basic_auth_parses_dockerconfigjson(tmp_path: Path) -> None:
     assert refresh.read_ghcr_basic_auth(tmp_path / "missing") is None
 
 
-def test_refresh_noop_when_digest_unchanged_and_seed_running(monkeypatch) -> None:
+def test_refresh_noop_when_digest_unchanged_and_golden_ready(monkeypatch) -> None:
     refresh = _load_module("refresh", "refresh.py")
     monkeypatch.setattr(refresh, "resolve_image_digest", lambda: _DIGEST_A)
     calls: list[tuple[str, ...]] = []
@@ -204,26 +203,15 @@ def test_refresh_noop_when_digest_unchanged_and_seed_running(monkeypatch) -> Non
             out = json.dumps(
                 {
                     "actorTemplates": [
-                        {"metadata": {"name": "bazel-rbe-aaaaaaaaaaaa", "uid": "u-a"}}
-                    ]
-                }
-            )
-            return SimpleNamespace(returncode=0, stdout=out, stderr="")
-        if args[:2] == ("get", "workers"):
-            out = json.dumps(
-                {
-                    "workers": [
                         {
-                            "workerPool": "bazel-rbe",
+                            "metadata": {
+                                "name": "bazel-rbe-gs-aaaaaaaaaaaa",
+                                "uid": "u-a",
+                            },
                             "status": {
-                                "state": "WORKER_STATE_ACTIVE",
-                                "seeds": [
-                                    {
-                                        "seedActor": {"atespace": "bazel-rbe"},
-                                        "templateUid": "u-a",
-                                        "state": "ACTOR_STATE_RUNNING",
-                                    }
-                                ],
+                                "goldenSnapshotStatus": {
+                                    "goldenTag": {"atespace": "bazel-rbe", "name": "u-a"}
+                                }
                             },
                         }
                     ]
@@ -237,7 +225,7 @@ def test_refresh_noop_when_digest_unchanged_and_seed_running(monkeypatch) -> Non
     assert not any(c[0] in ("create", "delete") for c in calls)
 
 
-def test_refresh_blue_green_creates_new_seed_then_retires_old(
+def test_refresh_blue_green_creates_new_golden_then_retires_old(
     tmp_path: Path, monkeypatch
 ) -> None:
     refresh = _load_module("refresh", "refresh.py")
@@ -246,10 +234,11 @@ def test_refresh_blue_green_creates_new_seed_then_retires_old(
     monkeypatch.setattr(refresh, "resolve_image_digest", lambda: _DIGEST_B)
 
     created = False
+    polls = 0
     deleted: list[str] = []
 
     def fake_ate(*args: str):
-        nonlocal created
+        nonlocal created, polls
         if args[:2] == ("get", "atespace"):
             return SimpleNamespace(returncode=0, stdout="{}", stderr="")
         if args[:2] == ("get", "access-policy"):
@@ -264,7 +253,18 @@ def test_refresh_blue_green_creates_new_seed_then_retires_old(
             out = json.dumps(
                 {
                     "actorTemplates": [
-                        {"metadata": {"name": "bazel-rbe-aaaaaaaaaaaa", "uid": "u-a"}}
+                        {
+                            "metadata": {
+                                "name": "bazel-rbe-gs-aaaaaaaaaaaa",
+                                "uid": "u-a",
+                                "createTime": "2026-12-22T01:00:00Z",
+                            },
+                            "status": {
+                                "goldenSnapshotStatus": {
+                                    "goldenTag": {"atespace": "bazel-rbe", "name": "u-a"}
+                                }
+                            },
+                        }
                     ]
                 }
             )
@@ -274,32 +274,26 @@ def test_refresh_blue_green_creates_new_seed_then_retires_old(
             return SimpleNamespace(returncode=0, stdout="{}", stderr="")
         if args[:2] == ("get", "actor-template"):
             assert created
+            polls += 1
+            status = (
+                {"goldenSnapshotStatus": {"goldenTag": {"atespace": "bazel-rbe", "name": "u-b"}}}
+                if polls >= 2
+                else {}
+            )
             out = json.dumps(
-                {"metadata": {"name": "bazel-rbe-bbbbbbbbbbbb", "uid": "u-b"}}
+                {
+                    "metadata": {"name": "bazel-rbe-gs-bbbbbbbbbbbb", "uid": "u-b"},
+                    "status": status,
+                }
             )
             return SimpleNamespace(returncode=0, stdout=out, stderr="")
         if args[:2] == ("get", "workers"):
-            seeds = [
-                {
-                    "seedActor": {"atespace": "bazel-rbe"},
-                    "templateUid": "u-a",
-                    "state": "ACTOR_STATE_RUNNING",
-                }
-            ]
-            if created:
-                seeds.append(
-                    {
-                        "seedActor": {"atespace": "bazel-rbe"},
-                        "templateUid": "u-b",
-                        "state": "ACTOR_STATE_RUNNING",
-                    }
-                )
             out = json.dumps(
                 {
                     "workers": [
                         {
                             "workerPool": "bazel-rbe",
-                            "status": {"state": "WORKER_STATE_ACTIVE", "seeds": seeds},
+                            "status": {"state": "WORKER_STATE_ACTIVE"},
                         }
                     ]
                 }
@@ -313,10 +307,10 @@ def test_refresh_blue_green_creates_new_seed_then_retires_old(
     monkeypatch.setattr(refresh, "ate", fake_ate)
     assert refresh.main() == 0
     assert created is True
-    assert deleted == ["bazel-rbe-aaaaaaaaaaaa"]
+    assert deleted == ["bazel-rbe-gs-aaaaaaaaaaaa"]
 
 
-def test_refresh_prunes_excess_stale_templates_before_rollover(
+def test_refresh_prunes_excess_and_legacy_stale_templates_before_rollover(
     tmp_path: Path, monkeypatch
 ) -> None:
     refresh = _load_module("refresh", "refresh.py")
@@ -325,8 +319,6 @@ def test_refresh_prunes_excess_stale_templates_before_rollover(
     monkeypatch.setattr(refresh, "resolve_image_digest", lambda: _DIGEST_B)
 
     events: list[tuple[str, str]] = []
-    deleted: set[str] = set()
-    created = False
 
     templates = [
         {
@@ -338,29 +330,41 @@ def test_refresh_prunes_excess_stale_templates_before_rollover(
         },
         {
             "metadata": {
-                "name": "bazel-rbe-222222222222",
+                "name": "bazel-rbe-gs-222222222222",
                 "uid": "u-2",
                 "createTime": "2026-12-22T02:00:00Z",
-            }
+            },
+            "status": {
+                "goldenSnapshotStatus": {
+                    "goldenTag": {"atespace": "bazel-rbe", "name": "u-2"}
+                }
+            },
         },
         {
             "metadata": {
-                "name": "bazel-rbe-333333333333",
+                "name": "bazel-rbe-gs-333333333333",
                 "uid": "u-3",
                 "createTime": "2026-12-22T03:00:00Z",
-            }
+            },
+            "status": {
+                "goldenSnapshotStatus": {
+                    "goldenTag": {"atespace": "bazel-rbe", "name": "u-3"}
+                }
+            },
         },
         {
             "metadata": {
-                "name": "bazel-rbe-444444444444",
+                "name": "bazel-rbe-gs-444444444444",
                 "uid": "u-4",
                 "createTime": "2026-12-22T04:00:00Z",
-            }
+            },
+            "status": {
+                "goldenSnapshotStatus": {"errorMessage": "wakeupProbe failed"}
+            },
         },
     ]
 
     def fake_ate(*args: str):
-        nonlocal created
         if args[:2] == ("get", "atespace"):
             return SimpleNamespace(returncode=0, stdout="{}", stderr="")
         if args[:2] == ("get", "access-policy"):
@@ -380,90 +384,63 @@ def test_refresh_prunes_excess_stale_templates_before_rollover(
                 stderr="",
             )
         if args[:2] == ("create", "actor-template"):
-            created = True
-            events.append(("create", "bazel-rbe-bbbbbbbbbbbb"))
+            events.append(("create", "bazel-rbe-gs-bbbbbbbbbbbb"))
             return SimpleNamespace(returncode=0, stdout="{}", stderr="")
         if args[:2] == ("get", "actor-template"):
             out = json.dumps(
-                {"metadata": {"name": "bazel-rbe-bbbbbbbbbbbb", "uid": "u-b"}}
+                {
+                    "metadata": {"name": "bazel-rbe-gs-bbbbbbbbbbbb", "uid": "u-b"},
+                    "status": {
+                        "goldenSnapshotStatus": {
+                            "goldenTag": {"atespace": "bazel-rbe", "name": "u-b"}
+                        }
+                    },
+                }
             )
             return SimpleNamespace(returncode=0, stdout=out, stderr="")
         if args[:2] == ("get", "workers"):
-            # u-1 and u-3 are running; u-2 and u-4 are not running.
-            # New seed u-b only fits once excess stale templates are pruned.
-            seeds = []
-            for name, uid in (
-                ("bazel-rbe-111111111111", "u-1"),
-                ("bazel-rbe-333333333333", "u-3"),
-            ):
-                if name not in deleted:
-                    seeds.append(
-                        {
-                            "seedActor": {"atespace": "bazel-rbe"},
-                            "templateUid": uid,
-                            "state": "ACTOR_STATE_RUNNING",
-                        }
-                    )
-            if created and len(seeds) <= 1:
-                seeds.append(
-                    {
-                        "seedActor": {"atespace": "bazel-rbe"},
-                        "templateUid": "u-b",
-                        "state": "ACTOR_STATE_RUNNING",
-                    }
-                )
             out = json.dumps(
                 {
                     "workers": [
                         {
                             "workerPool": "bazel-rbe",
-                            "status": {"state": "WORKER_STATE_ACTIVE", "seeds": seeds},
+                            "status": {"state": "WORKER_STATE_ACTIVE"},
                         }
                     ]
                 }
             )
             return SimpleNamespace(returncode=0, stdout=out, stderr="")
         if args[:2] == ("delete", "actor-template"):
-            deleted.add(args[2])
             events.append(("delete", args[2]))
             return SimpleNamespace(returncode=0, stdout="", stderr="")
         raise AssertionError(f"unexpected call: {args}")
 
     monkeypatch.setattr(refresh, "ate", fake_ate)
     assert refresh.main() == 0
-    # Excess stale templates (u-1, u-2, u-4) are pruned BEFORE creating u-b;
-    # the newest running stale template (u-3) stays alive until u-b is running.
+    # Legacy fork (u-1), older golden (u-2), and failed golden (u-4) are pruned
+    # BEFORE creating u-b; newest ready golden (u-3) stays alive until u-b is ready.
     assert events == [
         ("delete", "bazel-rbe-111111111111"),
-        ("delete", "bazel-rbe-222222222222"),
-        ("delete", "bazel-rbe-444444444444"),
-        ("create", "bazel-rbe-bbbbbbbbbbbb"),
-        ("delete", "bazel-rbe-333333333333"),
+        ("delete", "bazel-rbe-gs-222222222222"),
+        ("delete", "bazel-rbe-gs-444444444444"),
+        ("create", "bazel-rbe-gs-bbbbbbbbbbbb"),
+        ("delete", "bazel-rbe-gs-333333333333"),
     ]
 
 
-def test_seed_is_running_requires_every_active_worker_in_pool(monkeypatch) -> None:
+def test_golden_is_ready_raises_on_error_message(monkeypatch) -> None:
     refresh = _load_module("refresh", "refresh.py")
-    seed_b = {
-        "seedActor": {"atespace": "bazel-rbe"},
-        "templateUid": "u-b",
-        "state": "ACTOR_STATE_RUNNING",
-    }
-    workers_state = [
-        {
-            "workerPool": "bazel-rbe",
-            "status": {"state": "WORKER_STATE_ACTIVE", "seeds": [seed_b]},
+    monkeypatch.setattr(
+        refresh,
+        "get_json",
+        lambda *_a: {
+            "status": {
+                "goldenSnapshotStatus": {"errorMessage": "wakeupProbe timed out"}
+            }
         },
-        {
-            "workerPool": "bazel-rbe",
-            "status": {"state": "WORKER_STATE_ACTIVE", "seeds": []},
-        },
-    ]
-    monkeypatch.setattr(refresh, "pool_workers", lambda: workers_state)
-    assert refresh.seed_is_running("u-b") is False
-
-    workers_state[1]["status"]["seeds"] = [seed_b]
-    assert refresh.seed_is_running("u-b") is True
+    )
+    with pytest.raises(refresh.Failed, match="wakeupProbe timed out"):
+        refresh.golden_is_ready("bazel-rbe-gs-bbbbbbbbbbbb")
 
 
 def test_refresh_skips_cleanly_before_initial_image_push(monkeypatch) -> None:

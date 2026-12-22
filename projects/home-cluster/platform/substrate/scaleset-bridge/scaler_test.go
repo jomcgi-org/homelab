@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"github.com/actions/scaleset"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type fakeJIT struct {
@@ -44,12 +47,13 @@ func (f *fakeSession) Session() scaleset.RunnerScaleSetSession {
 }
 
 type fakeSubstrate struct {
-	mu      sync.Mutex
-	seedTpl string
-	spawned []string
-	deleted []string
-	active  map[string]bool
-	exited  []string
+	mu          sync.Mutex
+	seedTpl     string
+	spawned     []string
+	deleted     []string
+	active      map[string]bool
+	exited      []string
+	capacityCap int
 }
 
 func (f *fakeSubstrate) ActiveSeedTemplate(context.Context) (string, error) {
@@ -59,6 +63,9 @@ func (f *fakeSubstrate) ActiveSeedTemplate(context.Context) (string, error) {
 func (f *fakeSubstrate) SpawnRunner(_ context.Context, actorName, _ string, _ string) (time.Duration, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.capacityCap > 0 && len(f.active) >= f.capacityCap {
+		return 0, fmt.Errorf("resume actor %s: %w", actorName, status.Error(codes.ResourceExhausted, "no worker has room for the actor"))
+	}
 	f.spawned = append(f.spawned, actorName)
 	if f.active == nil {
 		f.active = make(map[string]bool)
@@ -160,6 +167,31 @@ func TestScalerLifecycleAcquireForkCompleteReap(t *testing.T) {
 	scaler.Shutdown(context.Background())
 	if len(scaler.runners) != 0 {
 		t.Fatalf("expected 0 runners after Shutdown, got %d", len(scaler.runners))
+	}
+}
+
+func TestScalerKeepsActiveRunnersOnResourceExhausted(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.MaxRunners = 4
+	jit := &fakeJIT{}
+	sess := &fakeSession{}
+	sub := &fakeSubstrate{
+		seedTpl:     "bazel-rbe-gs-abcdef012345",
+		capacityCap: 2,
+	}
+	scaler := NewScaler(42, cfg, jit, sess, sub, NewMetrics(), nil)
+
+	err := scaler.Scale(context.Background(), &scaleset.RunnerScaleSetMessage{
+		Statistics: &scaleset.RunnerScaleSetStatistic{TotalAssignedJobs: 4},
+	})
+	if err != nil {
+		t.Fatalf("Scale() should return nil on ResourceExhausted backpressure, got %v", err)
+	}
+	if len(sub.spawned) != 2 {
+		t.Fatalf("expected 2 active runners spawned before capacity cap, got %d", len(sub.spawned))
+	}
+	if len(sub.deleted) != 0 {
+		t.Fatalf("expected no active runners deleted on capacity backpressure, got %v", sub.deleted)
 	}
 }
 

@@ -164,3 +164,58 @@ func TestEgressPolicyCRUDRequestsAndMethodNames(t *testing.T) {
 		t.Fatalf("GetActorEgressPolicyRequest mismatch:\ngot:  %v\nwant: %v", &getDecoded, getReq)
 	}
 }
+
+func TestListActorTemplatesWireFormat(t *testing.T) {
+	if got, want := Control_ListActorTemplates_FullMethodName, "/substrate.ateapi.v1.Control/ListActorTemplates"; got != want {
+		t.Fatalf("ListActorTemplates method = %q, want %q", got, want)
+	}
+
+	resp := &ListActorTemplatesResponse{
+		ActorTemplates: []*ActorTemplate{
+			{
+				Metadata: &ResourceMetadata{Atespace: "bazel-rbe", Name: "bazel-rbe-gs-abcdef012345", Uid: "tpl-uid-1"},
+				Status: &ActorTemplateStatus{
+					GoldenSnapshotStatus: &GoldenSnapshotStatus{
+						GoldenTag: &ObjectRef{Atespace: "bazel-rbe", Name: "tpl-uid-1"},
+					},
+				},
+			},
+		},
+		NextPageToken: "page-2",
+	}
+	raw, err := proto.Marshal(resp)
+	if err != nil {
+		t.Fatalf("Marshal(ListActorTemplatesResponse): %v", err)
+	}
+	var decoded ListActorTemplatesResponse
+	if err := proto.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("Unmarshal(ListActorTemplatesResponse): %v", err)
+	}
+	if !proto.Equal(resp, &decoded) {
+		t.Fatalf("round-trip mismatch:\ngot:  %v\nwant: %v", &decoded, resp)
+	}
+
+	// Verify ActorTemplate wire field numbers match upstream substrate ateapi.proto:
+	// field 1 = metadata (bytes), field 7 = status (bytes).
+	tplRaw, err := proto.Marshal(resp.ActorTemplates[0])
+	if err != nil {
+		t.Fatalf("Marshal(ActorTemplate): %v", err)
+	}
+	seen := map[protowire.Number]protowire.Type{}
+	for b := tplRaw; len(b) > 0; {
+		num, typ, n := protowire.ConsumeTag(b)
+		if n < 0 {
+			t.Fatalf("ConsumeTag error: %v", protowire.ParseError(n))
+		}
+		b = b[n:]
+		m := protowire.ConsumeFieldValue(num, typ, b)
+		if m < 0 {
+			t.Fatalf("ConsumeFieldValue error: %v", protowire.ParseError(m))
+		}
+		seen[num] = typ
+		b = b[m:]
+	}
+	if seen[1] != protowire.BytesType || seen[7] != protowire.BytesType || len(seen) != 2 {
+		t.Fatalf("unexpected ActorTemplate wire fields: %v", seen)
+	}
+}
