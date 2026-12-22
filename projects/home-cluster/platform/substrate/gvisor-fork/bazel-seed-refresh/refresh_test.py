@@ -316,6 +316,132 @@ def test_refresh_blue_green_creates_new_seed_then_retires_old(
     assert deleted == ["bazel-rbe-aaaaaaaaaaaa"]
 
 
+def test_refresh_prunes_excess_stale_templates_before_rollover(
+    tmp_path: Path, monkeypatch
+) -> None:
+    refresh = _load_module("refresh", "refresh.py")
+    monkeypatch.setattr(refresh, "WORK_DIR", tmp_path)
+    monkeypatch.setattr(refresh, "POLL", 0.01)
+    monkeypatch.setattr(refresh, "resolve_image_digest", lambda: _DIGEST_B)
+
+    events: list[tuple[str, str]] = []
+    deleted: set[str] = set()
+    created = False
+
+    templates = [
+        {
+            "metadata": {
+                "name": "bazel-rbe-111111111111",
+                "uid": "u-1",
+                "createTime": "2026-12-22T01:00:00Z",
+            }
+        },
+        {
+            "metadata": {
+                "name": "bazel-rbe-222222222222",
+                "uid": "u-2",
+                "createTime": "2026-12-22T02:00:00Z",
+            }
+        },
+        {
+            "metadata": {
+                "name": "bazel-rbe-333333333333",
+                "uid": "u-3",
+                "createTime": "2026-12-22T03:00:00Z",
+            }
+        },
+        {
+            "metadata": {
+                "name": "bazel-rbe-444444444444",
+                "uid": "u-4",
+                "createTime": "2026-12-22T04:00:00Z",
+            }
+        },
+    ]
+
+    def fake_ate(*args: str):
+        nonlocal created
+        if args[:2] == ("get", "atespace"):
+            return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+        if args[:2] == ("get", "access-policy"):
+            out = json.dumps(
+                {
+                    "metadata": {"uid": "p-1", "version": "1"},
+                    "bindings": [
+                        {"role": "editor", "members": [refresh.BRIDGE_EDITOR]}
+                    ],
+                }
+            )
+            return SimpleNamespace(returncode=0, stdout=out, stderr="")
+        if args[:2] == ("get", "actor-templates"):
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({"actorTemplates": templates}),
+                stderr="",
+            )
+        if args[:2] == ("create", "actor-template"):
+            created = True
+            events.append(("create", "bazel-rbe-bbbbbbbbbbbb"))
+            return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+        if args[:2] == ("get", "actor-template"):
+            out = json.dumps(
+                {"metadata": {"name": "bazel-rbe-bbbbbbbbbbbb", "uid": "u-b"}}
+            )
+            return SimpleNamespace(returncode=0, stdout=out, stderr="")
+        if args[:2] == ("get", "workers"):
+            # u-1 and u-3 are running; u-2 and u-4 are not running.
+            # New seed u-b only fits once excess stale templates are pruned.
+            seeds = []
+            for name, uid in (
+                ("bazel-rbe-111111111111", "u-1"),
+                ("bazel-rbe-333333333333", "u-3"),
+            ):
+                if name not in deleted:
+                    seeds.append(
+                        {
+                            "seedActor": {"atespace": "bazel-rbe"},
+                            "templateUid": uid,
+                            "state": "ACTOR_STATE_RUNNING",
+                        }
+                    )
+            if created and len(seeds) <= 1:
+                seeds.append(
+                    {
+                        "seedActor": {"atespace": "bazel-rbe"},
+                        "templateUid": "u-b",
+                        "state": "ACTOR_STATE_RUNNING",
+                    }
+                )
+            out = json.dumps(
+                {
+                    "workers": [
+                        {
+                            "workerPool": "bazel-rbe",
+                            "status": {"state": "WORKER_STATE_ACTIVE", "seeds": seeds},
+                        }
+                    ]
+                }
+            )
+            return SimpleNamespace(returncode=0, stdout=out, stderr="")
+        if args[:2] == ("delete", "actor-template"):
+            deleted.add(args[2])
+            events.append(("delete", args[2]))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        raise AssertionError(f"unexpected call: {args}")
+
+    monkeypatch.setattr(refresh, "ate", fake_ate)
+    assert refresh.main() == 0
+    # Excess stale templates (u-1, u-2, u-4) are pruned BEFORE creating u-b;
+    # the newest running stale template (u-3) stays alive until u-b is running.
+    assert events == [
+        ("delete", "bazel-rbe-111111111111"),
+        ("delete", "bazel-rbe-222222222222"),
+        ("delete", "bazel-rbe-444444444444"),
+        ("create", "bazel-rbe-bbbbbbbbbbbb"),
+        ("delete", "bazel-rbe-333333333333"),
+    ]
+
+
 def test_seed_is_running_requires_every_active_worker_in_pool(monkeypatch) -> None:
     refresh = _load_module("refresh", "refresh.py")
     seed_b = {

@@ -416,6 +416,44 @@ def seed_is_running(template_uid: str) -> bool:
     return all(_worker_has_running_seed(w, template_uid) for w in target_workers)
 
 
+def select_stale_to_prune_before_rollover(
+    by_name: dict[str, dict], stale: list[str], workers: list[dict]
+) -> tuple[list[str], list[str]]:
+    """Split stale templates into (prune_now, retire_after).
+
+    Blue/green rollover fits at most two seeds per worker (one old + one new).
+    Keep at most one currently-running stale template (the newest) so live forks
+    stay warm, and prune every other stale template upfront so accumulated
+    templates cannot exhaust worker capacity and deadlock rollover.
+    """
+    if not stale:
+        return [], []
+
+    active = [
+        w
+        for w in workers
+        if (w.get("status") or {}).get("state") == "WORKER_STATE_ACTIVE"
+    ]
+    target_workers = active or workers
+
+    running_stale: list[tuple[str, str]] = []
+    for name in stale:
+        meta = (by_name.get(name) or {}).get("metadata") or {}
+        uid = str(meta.get("uid") or "")
+        if uid and any(_worker_has_running_seed(w, uid) for w in target_workers):
+            created = str(meta.get("createTime") or "")
+            running_stale.append((created, name))
+
+    keep: str | None = None
+    if running_stale:
+        running_stale.sort()
+        keep = running_stale[-1][1]
+
+    prune_now = [n for n in stale if n != keep]
+    retire_after = [keep] if keep is not None else []
+    return prune_now, retire_after
+
+
 def wait_for(what: str, limit: float, check) -> float:
     start = time.monotonic()
     while True:
@@ -493,6 +531,13 @@ def run() -> int:
     )
     log(step="worker_ready", pool=WORKLOAD, seconds=worker_sec)
 
+    prune_now, retire_after = select_stale_to_prune_before_rollover(
+        by_name, stale, pool_workers()
+    )
+    for old_name in prune_now:
+        delete_template(old_name)
+        log(step="prune_excess_stale_template", template=old_name)
+
     if desired_name not in by_name:
         manifest_path = WORK_DIR / f"{desired_name}.json"
         manifest_path.write_text(json.dumps(desired, indent=2) + "\n")
@@ -511,7 +556,7 @@ def run() -> int:
     )
     log(step="seed_ready", template=desired_name, uid=uid, seconds=seed_sec)
 
-    for old_name in stale:
+    for old_name in retire_after:
         delete_template(old_name)
         log(step="retire_template", template=old_name)
 
@@ -519,7 +564,8 @@ def run() -> int:
         event="summary",
         result="ok",
         template=desired_name,
-        retired=len(stale),
+        pruned=len(prune_now),
+        retired=len(retire_after),
         seconds=f"{time.monotonic() - start:.2f}",
     )
     return 0
