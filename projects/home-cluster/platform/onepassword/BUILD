@@ -32,7 +32,7 @@ exports_files(
         "//projects/grimoire/corpus/chart:__pkg__",
         "//projects/home-cluster/platform/argocd/healer/chart:__pkg__",
         "//projects/home-cluster/platform/backup-mirror/chart:__pkg__",
-        "//projects/home-cluster/platform/substrate/scaleset-bridge/chart:__pkg__",
+        "//projects/home-cluster/platform/substrate/scaleset-bridge/deploy:__pkg__",
         "//projects/home-cluster/platform/t3-ate/chart:__pkg__",
     ],
 )

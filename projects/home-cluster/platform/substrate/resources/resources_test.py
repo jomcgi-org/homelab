@@ -1186,9 +1186,6 @@ _FORK_OBJECTS = {
     ("CiliumNetworkPolicy", "ate-system", "factory-v2-fork-provision"),
     ("CiliumNetworkPolicy", "ate-system", "ate-api-server-factory-v2-fork-provision"),
     ("Job", "ate-system", "factory-v2-fork-provision-12"),
-    ("CiliumNetworkPolicy", "ate-system", "bazel-seed-refresh"),
-    ("CiliumNetworkPolicy", "ate-system", "ate-api-server-bazel-seed-refresh"),
-    ("CronJob", "ate-system", "bazel-seed-refresh"),
 }
 _GVISOR_DEFAULT = "sandboxconfig.ate.dev/is-class-default"
 
@@ -1227,7 +1224,6 @@ def test_gvisor_fork_slice_is_wired() -> None:
     # The generated ConfigMaps carry a content hash in their names.
     configmaps = {k for k in rendered if k[0] == "ConfigMap"}
     assert {k[2].rsplit("-", 1)[0] for k in configmaps} == {
-        "bazel-seed-refresh",
         "code-runner-provision",
         "code-runner-provision-v2",
         "code-runner-provision-v4",

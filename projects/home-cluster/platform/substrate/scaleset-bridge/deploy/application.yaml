@@ -13,16 +13,22 @@ metadata:
 spec:
   project: default
   sources:
-    - repoURL: ghcr.io/jomcgi/homelab/charts
-      chart: bazel-scaleset
-      targetRevision: 0.6.2
+    - repoURL: ghcr.io/jomcgi-org/charts
+      chart: ate-ci-runner
+      targetRevision: 0.3.0
       helm:
         releaseName: bazel-scaleset
         valueFiles:
           - $values/projects/home-cluster/platform/substrate/scaleset-bridge/deploy/values.yaml
+        ignoreMissingValueFiles: false
     - repoURL: https://github.com/jomcgi-org/homelab.git
       targetRevision: HEAD
       ref: values
+    - repoURL: https://github.com/jomcgi-org/homelab.git
+      targetRevision: HEAD
+      path: projects/home-cluster/platform/substrate/scaleset-bridge/deploy/onepassword
+      helm:
+        releaseName: bazel-scaleset-onepassword
   destination:
     server: https://kubernetes.default.svc
     namespace: ate-system

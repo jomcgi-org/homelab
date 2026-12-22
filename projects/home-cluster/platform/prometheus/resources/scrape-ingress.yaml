@@ -185,16 +185,17 @@ spec:
             - port: "9090"
               protocol: TCP
 ---
-# bazel-scaleset-bridge metrics listener (runner telemetry + bazel-rbe HPA demand).
+# ate-ci-runner metrics listener (runner telemetry + bazel-rbe HPA demand).
 apiVersion: cilium.io/v2
 kind: CiliumClusterwideNetworkPolicy
 metadata:
-  name: prometheus-scrape-bazel-scaleset-bridge
+  name: prometheus-scrape-ate-ci-runner
 spec:
   endpointSelector:
     matchLabels:
       k8s:io.kubernetes.pod.namespace: ate-system
-      app: bazel-scaleset-bridge
+      app.kubernetes.io/name: ate-ci-runner
+      app.kubernetes.io/component: controller
   ingress:
     - fromEndpoints:
         - matchLabels:

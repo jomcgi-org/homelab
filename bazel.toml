@@ -177,8 +177,6 @@ allow_manual_build_files = [
     "projects/home-cluster/platform/prometheus/resources/alert-relay/deploy/BUILD",
     "projects/home-cluster/platform/renovate/BUILD",
     "projects/home-cluster/platform/renovate/chart/BUILD",
-    "projects/home-cluster/platform/substrate/scaleset-bridge/BUILD",
-    "projects/home-cluster/platform/substrate/scaleset-bridge/chart/BUILD",
     "projects/home-cluster/platform/substrate/scaleset-bridge/deploy/BUILD",
     "projects/home-cluster/platform/substrate/credential-provider/BUILD",
     "projects/home-cluster/platform/substrate/egress-scan/BUILD",
@@ -457,16 +455,8 @@ test_data = ["@multitool//tools/kustomize"]
 test_env = { KUSTOMIZE_BIN = "$(rootpath @multitool//tools/kustomize)" }
 
 [python.packages."projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh"]
-exclude = ["refresh.py", "seed_entrypoint.py"]
-filegroups = [
-    { name = "kustomize_inputs", glob = ["*.yaml", "refresh.py"], visibility = ["//projects/home-cluster/platform/substrate/gvisor-fork:__pkg__", "//projects/home-cluster/platform/substrate/resources:__pkg__"] },
-]
-test_data_glob = ["*.yaml", "refresh.py", "seed_entrypoint.py"]
-test_data = [
-    "//projects/home-cluster/platform/substrate/gvisor-fork:bazel-rbe-pool.yaml",
-    "@multitool//tools/kustomize",
-]
-test_env = { KUSTOMIZE_BIN = "$(rootpath @multitool//tools/kustomize)" }
+exclude = ["seed_entrypoint.py"]
+test_data_glob = ["seed_entrypoint.py"]
 
 [python.packages."projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision"]
 exclude = ["legacy-provision.py", "provision.py", "v3-provision.py"]

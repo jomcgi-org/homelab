@@ -1,0 +1,5 @@
+apiVersion: v2
+name: bazel-scaleset-onepassword
+description: 1Password binding for the ate-ci-runner GitHub App credential
+type: application
+version: 0.1.0

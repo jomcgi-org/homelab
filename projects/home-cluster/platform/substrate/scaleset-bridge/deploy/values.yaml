@@ -1,12 +1,106 @@
-github:
-  registrationUrl: https://github.com/jomcgi-org/homelab
-  scaleSetName: homelab-bazel-fork
-  labels:
-    - homelab-bazel-fork
-  minRunners: 0
-  maxRunners: 4
-  onePassword:
-    enabled: true
-    secretName: bazel-runners-github-app
-    vault: k8s-homelab
-    item: bazel-runners-github-app
+# invariant: PLAT-1
+# invariant: PLAT-11
+# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.3.0.
+# The published chart pins the signed multi-arch image by digest.
+
+serviceAccount:
+  create: true
+  # Preserves the SPIFFE ID admitted by atenet-router (values/substrate.yaml)
+  # and the bazel-rbe atespace editor binding.
+  name: bazel-scaleset-bridge
+
+provider:
+  type: github
+  existingSecret: bazel-runners-github-app
+  github:
+    registrationUrl: https://github.com/jomcgi-org/homelab
+    scaleSetName: homelab-bazel-fork
+    runnerGroup: default
+    labels:
+      - homelab-bazel-fork
+
+runners:
+  cpu: "2"
+  memory: 4Gi
+  max: 4
+  min: 0
+  perWorker: 2
+  warmWorkers: 1
+  workDir: /tmp/runner-work
+  spawnTimeout: 60s
+  wakeupTimeoutSeconds: 300
+  reapInterval: 30s
+
+substrate:
+  ateApiEndpoint: api.ate-system.svc:443
+  ateApiServerName: api.ate-system.svc
+  ateApiTokenAudience: api.ate-system.svc
+  routerUrl: https://atenet-router.ate-system.svc:443
+  routerServerName: atenet-router.ate-system.svc
+  atespace: bazel-rbe
+  templatePrefix: bazel-rbe-
+  actorPrefix: gh-bazel-
+  # Compatibility with homelab's seed_entrypoint.py (/run-jit) baked by
+  # .github/workflows/bazel-warm-seed.yml.
+  dispatchMode: run-jit
+
+egress:
+  presets:
+    - github-actions
+    - bazel-bcr
+    - oci-registries
+    - go-proxy
+    - pypi
+    - npm
+    - alpine
+  allowedHosts:
+    - download.pytorch.org
+    - get.helm.sh
+  httpRules:
+    - hostnames:
+        - nativelink.nativelink.svc
+      ports:
+        - 50051
+
+rbe:
+  endpoint: grpc://nativelink.nativelink.svc:50051
+
+workerPool:
+  # WorkerPool/bazel-rbe and its HPA stay in gvisor-fork/bazel-rbe-pool.yaml
+  # (PLAT-6 worker egress invariant and substrate Application ignoreDifferences).
+  enabled: false
+  namespace: substrate-bazel-rbe
+  name: bazel-rbe
+  workloadLabel: bazel-rbe
+
+hpa:
+  enabled: false
+
+seedRefresh:
+  enabled: true
+  schedule: "*/15 * * * *"
+  serviceAccountName: ate-client
+  registryHost: ghcr.io
+  imageRepo: jomcgi-org/homelab/bazel-seed
+  imageTag: main
+  goldenTemplatePrefix: bazel-rbe-gs-
+  registryPullSecret: ghcr-imagepull-secret
+  containerCommand:
+    - /usr/bin/python3
+    - -I
+    - /seed-entrypoint.py
+  containerEnv:
+    BAZEL_SEED_CHECKPOINT: "0"
+    BAZEL_WARM_TARGETS: "//projects/home-cluster/platform/nativelink/resources:nativelink_test"
+
+networkPolicy:
+  mode: cilium
+  substrateNamespace: ate-system
+  allowSubstrateApiIngress: true
+  metricsIngress:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: prometheus
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: prometheus

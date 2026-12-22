@@ -1,0 +1,3 @@
+secretName: bazel-runners-github-app
+vault: k8s-homelab
+item: bazel-runners-github-app
