@@ -2,16 +2,15 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   base: "/",
-  esbuild: { jsx: "automatic" },
+  oxc: { jsx: { runtime: "automatic" } },
   build: {
     outDir: "dist",
     target: "es2022",
+    // Ship light-dark() and :dir() as Astryx wrote them. By default Vite lowers
+    // CSS for the browsers that `target` implies, which rewrites both.
+    cssTarget: false,
     assetsInlineLimit: 0,
     modulePreload: { polyfill: false },
-    rollupOptions: {
-      onwarn(warning, warn) {
-        if (warning.code !== "MODULE_LEVEL_DIRECTIVE") warn(warning);
-      },
-    },
+    rolldownOptions: { checks: { moduleLevelDirective: false } },
   },
 });

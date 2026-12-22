@@ -16,15 +16,13 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@esbuild/linux-x64": "0.27.4",
-    "@rollup/rollup-linux-x64-gnu": "4.68.0",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "happy-dom": "21.0.4",
     "typescript": "6.0.3",
-    "vite": "6.4.6",
-    "vitest": "4.1.12"
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
   }
 }

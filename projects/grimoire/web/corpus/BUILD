@@ -35,8 +35,6 @@ js_library(
         "vite.config.js",
     ],
     deps = [
-        ":node_modules/@esbuild/linux-x64",
-        ":node_modules/@rollup/rollup-linux-x64-gnu",
         ":node_modules/@sveltejs/vite-plugin-svelte",
         ":node_modules/svelte",
         ":node_modules/vite",

@@ -23,8 +23,8 @@ A thin Bazel rule that forces its `src` dependency to build under the exec
 The main use case is shielding platform-independent build outputs (Vite-produced
 HTML/CSS/JS) from platform transitions triggered by multi-arch container image
 rules. Without this wrapper, `py3_image`'s platform transitions can cause
-`aspect_rules_js` to select wrong-arch native binaries (esbuild, rollup) for
-the non-host variant.
+`aspect_rules_js` to select wrong-arch native binaries (Rolldown, Lightning
+CSS) for the non-host variant.
 
 ```python
 # projects/jomcgi-site/BUILD

@@ -1,5 +1,5 @@
 import { defineConfig, mergeConfig } from "vite";
-import app from "./vite.config";
+import app from "./vite.config.ts";
 
 // Builds the fixture preview: a static bundle that needs no backend.
 export default mergeConfig(

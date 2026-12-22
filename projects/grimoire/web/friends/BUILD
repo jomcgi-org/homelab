@@ -27,8 +27,6 @@ _RUNTIME_DEPS = [
 ]
 
 _BUILD_DEPS = [
-    ":node_modules/@esbuild/linux-x64",
-    ":node_modules/@rollup/rollup-linux-x64-gnu",
     ":node_modules/vite",
 ]
 

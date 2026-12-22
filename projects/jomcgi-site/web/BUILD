@@ -111,8 +111,6 @@ js_library(
         ":node_modules/@astryxdesign/charts",
         ":node_modules/@astryxdesign/core",
         ":node_modules/@astryxdesign/theme-neutral",
-        ":node_modules/@esbuild/linux-x64",
-        ":node_modules/@rollup/rollup-linux-x64-gnu",
         ":node_modules/@sparticuz/chromium",
         ":node_modules/@stylexjs/stylex",
         ":node_modules/@sveltejs/vite-plugin-svelte",
