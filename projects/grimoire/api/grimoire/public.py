@@ -48,6 +48,7 @@ from grimoire.models import (
     KnowledgeChunk,
     Relationship,
 )
+from grimoire.names import closest_name_first
 from grimoire.visibility import _SPINE_FIELDS, _flatten_detail, _generic_detail
 
 # Default and max page size for the paged entity list, matching the private
@@ -584,12 +585,12 @@ def search_public(
     tier today (the public knowledge router included) reaches that service
     from the public network path. Rather than wire a new cross-tier
     dependency for this PR, entity hits are a case-insensitive name-contains
-    match and lore hits are a case-insensitive chunk-content-contains match,
-    both capped to a small result count. A lore hit in a copyrighted book
-    names the book and section but has a null preview (see _public_preview).
-    See the plan's open question on
-    this: promoting to real semantic search is a follow-up once the public
-    tier's reachability to the embedding service is verified.
+    match with the closest names first, and lore hits are a case-insensitive
+    chunk-content-contains match, both capped to a small result count. A lore
+    hit in a copyrighted book names the book and section but has a null preview
+    (see _public_preview). See the plan's open question on this: promoting to
+    real semantic search is a follow-up once the public tier's reachability to
+    the embedding service is verified.
     """
     _MAX_HITS = 20
     needle = q.lower()
@@ -597,7 +598,7 @@ def search_public(
     entity_rows = session.exec(
         select(Entity)
         .where(func.lower(Entity.name).contains(needle), Entity.is_global)
-        .order_by(Entity.name)
+        .order_by(*closest_name_first(q))
         .limit(_MAX_HITS)
     ).all()
     entities = [

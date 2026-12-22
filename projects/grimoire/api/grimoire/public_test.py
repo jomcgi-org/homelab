@@ -378,6 +378,30 @@ class TestSearchPublic:
         body = public.search_public(session, "strahd")
         assert body["entities"] == []
 
+    def test_closest_names_lead_a_full_page_of_matches(self, session):
+        """Twenty earlier names used to push the exact one off the page."""
+        for i in range(20):
+            session.add(Entity(entity_type="creature", name=f"Arctic Wolf {i:02d}"))
+        for ident, name, is_global in (
+            ("e-2", "Wolf", True),
+            ("e-1", "wolf", True),
+            ("e-3", "Wolf Spider", True),
+            ("e-4", "Wolf", False),
+        ):
+            session.add(
+                Entity(id=ident, entity_type="creature", name=name, is_global=is_global)
+            )
+        session.commit()
+
+        entities = public.search_public(session, "WOLF")["entities"]
+
+        assert len(entities) == 20
+        assert {e["id"] for e in entities[:2]} == {"e-1", "e-2"}
+        assert entities[2]["id"] == "e-3"
+        assert [e["name"] for e in entities[3:]] == [
+            f"Arctic Wolf {i:02d}" for i in range(17)
+        ]
+
     def test_lore_content_hit(self, session):
         seed_corpus(session)
         body = public.search_public(session, "aberrations")
