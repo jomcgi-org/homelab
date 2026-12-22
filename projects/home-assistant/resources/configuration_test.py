@@ -210,3 +210,33 @@ def test_unshipped_include(resources):
         AssertionError, match="/config/packages/bedroom.yaml is not shipped"
     ):
         validate(resources)
+
+
+def test_mosquitto_persists_retained_state():
+    conf_lines = [
+        line.strip()
+        for line in (HERE / "mosquitto.conf").read_text().splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    assert "persistence true" in conf_lines
+    assert "persistence_location /mosquitto/data/" in conf_lines
+
+    docs = [
+        doc for doc in yaml.safe_load_all((HERE / "mosquitto.yaml").read_text()) if doc
+    ]
+    (claim,) = [d for d in docs if d["kind"] == "PersistentVolumeClaim"]
+    assert claim["metadata"]["name"] == "mosquitto-data"
+    assert (
+        claim["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
+        == "Prune=false,Delete=false"
+    )
+    deploy = next(d for d in docs if d["kind"] == "Deployment")
+    assert deploy["spec"]["strategy"] == {"type": "Recreate"}
+    pod = deploy["spec"]["template"]["spec"]
+    assert pod["securityContext"]["fsGroup"] == 1883
+    assert {
+        "name": "data",
+        "persistentVolumeClaim": {"claimName": "mosquitto-data"},
+    } in pod["volumes"]
+    container = next(c for c in pod["containers"] if c["name"] == "mosquitto")
+    assert {"name": "data", "mountPath": "/mosquitto/data"} in container["volumeMounts"]

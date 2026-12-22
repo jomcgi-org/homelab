@@ -4,12 +4,29 @@ metadata:
   name: mosquitto
 automountServiceAccountToken: false
 ---
+# Persist retained MQTT discovery and state across Mosquitto restarts.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  name: mosquitto-data
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 128Mi
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: mosquitto
 spec:
   replicas: 1
+  # One pod owns mosquitto.db on the local-path volume.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: mosquitto
@@ -24,6 +41,7 @@ spec:
         runAsNonRoot: true
         runAsUser: 1883
         runAsGroup: 1883
+        fsGroup: 1883
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -51,10 +69,15 @@ spec:
               mountPath: /mosquitto/config/mosquitto.conf
               subPath: mosquitto.conf
               readOnly: true
+            - name: data
+              mountPath: /mosquitto/data
       volumes:
         - name: config
           configMap:
             name: mosquitto
+        - name: data
+          persistentVolumeClaim:
+            claimName: mosquitto-data
 ---
 apiVersion: v1
 kind: Service
