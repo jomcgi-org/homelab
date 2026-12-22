@@ -398,7 +398,7 @@ def run(root, path, name):
                 "regression-vitest",
                 "sh",
                 "-ec",
-                'mkdir /tmp/project; cp -R "/src/$1/." /tmp/project/; cd /tmp/project; ln -s /deps/node_modules node_modules; ./node_modules/.bin/vitest run "./$2" -t "$3" --reporter=json',
+                'mkdir /tmp/project; cp -R "/src/$1/." /tmp/project/; cd /tmp/project; ln -s /deps/node_modules node_modules; status=0; ./node_modules/.bin/vitest run "./$2" -t "$3" --reporter=json --outputFile=/tmp/report.json >&2 || status=$?; cat /tmp/report.json; exit "$status"',
                 "vitest",
                 str(package),
                 str(relative),

@@ -255,6 +255,41 @@ def test_vitest_result_names_selected_file_and_case(repo, monkeypatch):
     assert run(repo, "app.test.js", "renders a view") == "unverified"
 
 
+def test_vitest_report_is_read_from_a_file(repo, monkeypatch, tmp_path_factory):
+    """Vitest 5 prints a notice, not the JSON report, on stdout."""
+    from regression_probe import run
+
+    (repo / "package.json").write_text("{}")
+    box = tmp_path_factory.mktemp("container")
+    (box / "tmp").mkdir()
+    vitest = box / "deps/node_modules/.bin/vitest"
+    vitest.parent.mkdir(parents=True)
+    vitest.write_text(
+        """#!/bin/sh
+report=default.json
+for arg; do case $arg in --outputFile=*) report=${arg#*=} ;; esac; done
+cat > "$report" <<'JSON'
+{"testResults": [{"name": "/tmp/project/app.test.js", "assertionResults":
+  [{"title": "renders a view", "status": "failed"}]}]}
+JSON
+echo "JSON report written to $report"
+exit 1
+"""
+    )
+    vitest.chmod(0o755)
+    real_run = subprocess.run
+
+    def launch(args, **kwargs):
+        script = args[args.index("sh") :]
+        for path, host in (("/tmp/", box / "tmp"), ("/deps/", box / "deps")):
+            script[2] = script[2].replace(path, f"{host}/")
+        script[2] = script[2].replace("/src/", f"{repo}/")
+        return real_run(script, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", launch)
+    assert run(repo, "app.test.js", "renders a view") == "reported-fail"
+
+
 def test_preview_config_used_only_by_fixture_build(repo):
     build = """js_library(name="preview_src", srcs=["vite.preview.config.ts"])
 js_run_binary(name="preview", srcs=[":preview_src"])
