@@ -20,6 +20,7 @@ package ateapi
 
 import (
 	context "context"
+
 	grpc "google.golang.org/grpc"
 	codes "google.golang.org/grpc/codes"
 	status "google.golang.org/grpc/status"
@@ -194,30 +195,39 @@ type UnimplementedControlServer struct{}
 func (UnimplementedControlServer) GetActor(context.Context, *GetActorRequest) (*Actor, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetActor not implemented")
 }
+
 func (UnimplementedControlServer) CreateActor(context.Context, *CreateActorRequest) (*Actor, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CreateActor not implemented")
 }
+
 func (UnimplementedControlServer) ResumeActor(context.Context, *ResumeActorRequest) (*ResumeActorResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ResumeActor not implemented")
 }
+
 func (UnimplementedControlServer) DeleteActor(context.Context, *DeleteActorRequest) (*Actor, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DeleteActor not implemented")
 }
+
 func (UnimplementedControlServer) ListActors(context.Context, *ListActorsRequest) (*ListActorsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListActors not implemented")
 }
+
 func (UnimplementedControlServer) ListActorTemplates(context.Context, *ListActorTemplatesRequest) (*ListActorTemplatesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListActorTemplates not implemented")
 }
+
 func (UnimplementedControlServer) GetActorEgressPolicy(context.Context, *GetActorEgressPolicyRequest) (*EgressPolicy, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetActorEgressPolicy not implemented")
 }
+
 func (UnimplementedControlServer) CreateActorEgressPolicy(context.Context, *CreateActorEgressPolicyRequest) (*EgressPolicy, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CreateActorEgressPolicy not implemented")
 }
+
 func (UnimplementedControlServer) UpdateActorEgressPolicy(context.Context, *UpdateActorEgressPolicyRequest) (*EgressPolicy, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method UpdateActorEgressPolicy not implemented")
 }
+
 func (UnimplementedControlServer) DeleteActorEgressPolicy(context.Context, *DeleteActorEgressPolicyRequest) (*EgressPolicy, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DeleteActorEgressPolicy not implemented")
 }
