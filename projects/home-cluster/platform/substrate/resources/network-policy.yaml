@@ -256,6 +256,7 @@ spec:
               - matchName: proxy.golang.org
               - matchName: sum.golang.org
               - matchName: download.pytorch.org
+              - matchName: nodejs.org
               - matchName: ghcr.io
               - matchName: pkg-containers.githubusercontent.com
               - matchName: index.docker.io
@@ -514,6 +515,7 @@ spec:
         - matchName: proxy.golang.org
         - matchName: sum.golang.org
         - matchName: download.pytorch.org
+        - matchName: nodejs.org
         - matchName: ghcr.io
         - matchName: pkg-containers.githubusercontent.com
         - matchName: index.docker.io
