@@ -250,7 +250,7 @@ jobs:
           sudo chmod 0755 "${work}/bazel-out" "${work}/usr" "${work}/usr/bin"
           chmod 0777 "${work}" "${work}/ws"
 
-          warm_query='let all_tests = tests(//...) in tests(rdeps(deps($all_tests), set("//projects/home-cluster/platform/nativelink/resources:BUILD")))'
+          warm_query='let all_tests = tests(//...) in tests(rdeps(deps($all_tests), set("//projects/home-cluster/platform/nativelink/resources:nativelink_test.py")))'
 
           # 1. Build pure-Go /usr/bin/homelab-gazelle (unless reused from :main) in a
           #    throwaway output_user_root sharing repo caches so compiled Go outputs do
@@ -313,11 +313,17 @@ jobs:
                 --install_base=/bazel-install \
                 --output_user_root=/bazel-out \
                 mod deps --lockfile_mode=update "${repo_flags[@]}"
-              /usr/local/bin/bazel \
+              q_rc=0
+              q_out="$(/usr/local/bin/bazel \
                 --install_base=/bazel-install \
                 --output_user_root=/bazel-out \
                 query --keep_going --lockfile_mode=update "${repo_flags[@]}" \
-                "${WARM_QUERY}" >/dev/null
+                "${WARM_QUERY}")" || q_rc=$?
+              if [[ "${q_rc}" -ne 0 && "${q_rc}" -ne 3 ]]; then
+                echo "ERROR: Layer 2 warm query failed with rc=${q_rc}" >&2
+                exit "${q_rc}"
+              fi
+              echo "${q_out}" | grep -Fxq "//projects/home-cluster/platform/nativelink/resources:nativelink_test"
 
               read -ra prefetch_arr <<< "${PREFETCH_TARGETS} ${WARM_TARGETS}"
               /usr/local/bin/bazel \
@@ -373,11 +379,17 @@ jobs:
                 --repository_cache=/bazel-out/repo-cache
                 --repo_contents_cache=/bazel-out/repo-contents-cache
               )
-              /usr/local/bin/bazel \
+              q_rc=0
+              q_out="$(/usr/local/bin/bazel \
                 --install_base=/bazel-install \
                 --output_user_root=/bazel-out \
                 query --keep_going "${repo_flags[@]}" \
-                "${WARM_QUERY}" >/dev/null
+                "${WARM_QUERY}")" || q_rc=$?
+              if [[ "${q_rc}" -ne 0 && "${q_rc}" -ne 3 ]]; then
+                echo "ERROR: Layer 2 offline verify query failed with rc=${q_rc}" >&2
+                exit "${q_rc}"
+              fi
+              echo "${q_out}" | grep -Fxq "//projects/home-cluster/platform/nativelink/resources:nativelink_test"
               read -ra warm_arr <<< "${WARM_TARGETS}"
               /usr/local/bin/bazel \
                 --install_base=/bazel-install \
