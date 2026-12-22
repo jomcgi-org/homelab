@@ -30,6 +30,10 @@ const (
 	defaultWorkItemDeliveryPollWait = 30 * time.Second
 	defaultWorkItemBlockerPollWait  = 60 * time.Second
 	defaultWorkItemMaxReviewRounds  = 3
+
+	// workItemStopWindow is how long an accepted stop waits for
+	// factory-artifacts and GitHub before the run fails.
+	workItemStopWindow = 24 * time.Hour
 )
 
 // WorkItemStopSignal requests a monotonic operator stop on a work item.
@@ -207,7 +211,27 @@ func shortRunToken(runID string) string {
 	return b.String()
 }
 
+// runWorkItemV2 delivers the item. A stop that the run accepted outlives each
+// other end, also a failure: without it the dispatcher starts the item again
+// (StopSettled in ../specs/work_item_stop).
 func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, error) {
+	var settleStop func() (settled bool, res WorkItemResult, err error)
+	res, err := deliverWorkItem(ctx, in, &settleStop)
+	if settleStop == nil || workflow.IsContinueAsNewError(err) {
+		return res, err
+	}
+	if settled, stopRes, stopErr := settleStop(); settled {
+		return stopRes, stopErr
+	}
+	return res, err
+}
+
+// deliverWorkItem sets *settleStop when its handlers can accept a stop.
+func deliverWorkItem(
+	ctx workflow.Context,
+	in WorkItemInput,
+	settleStop *func() (bool, WorkItemResult, error),
+) (WorkItemResult, error) {
 	state := in
 	if state.Repository == "" {
 		state.Repository = "jomcgi-org/homelab"
@@ -234,6 +258,9 @@ func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, erro
 		runID = info.WorkflowExecution.RunID
 	}
 	runScopedV1 := workflow.GetVersion(ctx, "work-item-run-scoped-turn-id", workflow.DefaultVersion, 1) >= 1
+	// stopFirst: the run reads an accepted stop before it starts a GitHub
+	// write (NoWriteAfterStop in ../specs/work_item_stop).
+	stopFirst := workflow.GetVersion(ctx, "work-item-stop-before-write", workflow.DefaultVersion, 1) >= 1
 
 	activeUpdates := 0
 	stopped := false
@@ -441,11 +468,22 @@ func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, erro
 		return true
 	}
 
+	stopHandled := false
 	handleStop := func() (WorkItemResult, error) {
+		stopHandled = true
 		if err := DrainHandlersAndSignals(ctx, &activeUpdates, drainStops, drainDelivery); err != nil {
 			return WorkItemResult{}, err
 		}
-		applyCtx := workflow.WithActivityOptions(ctx, applyAO)
+		// Three attempts end in seconds, and a short outage would drop the
+		// stop. Both activities can run again without harm.
+		stopAO := applyAO
+		stopAO.ScheduleToCloseTimeout = workItemStopWindow
+		stopAO.RetryPolicy = &temporal.RetryPolicy{
+			InitialInterval:    2 * time.Second,
+			BackoffCoefficient: 2.0,
+			MaximumInterval:    5 * time.Minute,
+		}
+		applyCtx := workflow.WithActivityOptions(ctx, stopAO)
 		var genRec author.RecordStopGenerationResult
 		if err := workflow.ExecuteActivity(applyCtx, authorActs.RecordStopGeneration, author.RecordStopGenerationInput{
 			WorkItemKey: workItemKey,
@@ -485,6 +523,47 @@ func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, erro
 			Reason:           comp.Summary,
 			CompensatedCount: comp.CompensatedCount,
 		}, nil
+	}
+
+	*settleStop = func() (bool, WorkItemResult, error) {
+		if stopHandled {
+			return false, WorkItemResult{}, nil
+		}
+		if err := DrainHandlersAndSignals(ctx, &activeUpdates, drainStops, drainDelivery); err != nil || !stopped {
+			return false, WorkItemResult{}, nil
+		}
+		res, err := handleStop()
+		return true, res, err
+	}
+
+	// waitOrStop waits for d, and reports true at once when a stop arrives.
+	waitOrStop := func(d time.Duration) bool {
+		tCtx, cancelTimer := workflow.WithCancel(ctx)
+		defer cancelTimer()
+		timer := workflow.NewTimer(tCtx, d)
+		for {
+			signalled := false
+			for drainStops() {
+				signalled = true
+			}
+			if signalled || (stopFirst && stopped) {
+				return true
+			}
+			if timer.IsReady() {
+				return false
+			}
+			sel := workflow.NewSelector(ctx)
+			sel.AddReceive(stopCh, func(workflow.ReceiveChannel, bool) {})
+			if stopFirst {
+				// An update sets stopped and wakes the run.
+				sel.AddReceive(wakeCh, func(c workflow.ReceiveChannel, _ bool) {
+					var wake struct{}
+					c.Receive(ctx, &wake)
+				})
+			}
+			sel.AddFuture(timer, func(workflow.Future) {})
+			sel.Select(ctx)
+		}
 	}
 
 	checkContinueAsNew := func() (bool, error) {
@@ -851,6 +930,13 @@ func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, erro
 			}).Get(ctx, &del); err != nil {
 				return WorkItemResult{}, err
 			}
+			if stopFirst {
+				for drainStops() {
+				}
+				if stopped {
+					return handleStop()
+				}
+			}
 			if del.PRNodeID != "" && state.PRNodeID == "" {
 				state.PRNodeID = del.PRNodeID
 			}
@@ -926,8 +1012,7 @@ func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, erro
 						backoff = time.Duration(del.BackoffSeconds) * time.Second
 					}
 					if backoff > 0 {
-						if stopTriggered := waitOrStop(ctx, backoff, stopCh, &state, &stopRequestedBy, &stopReason); stopTriggered {
-							stopped = true
+						if waitOrStop(backoff) {
 							return handleStop()
 						}
 					}
@@ -1056,34 +1141,6 @@ func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, erro
 			cancelTimer()
 		}
 	}
-}
-
-func waitOrStop(
-	ctx workflow.Context,
-	d time.Duration,
-	stopCh workflow.ReceiveChannel,
-	state *WorkItemInput,
-	requestedBy *string,
-	reason *string,
-) bool {
-	tCtx, cancel := workflow.WithCancel(ctx)
-	defer cancel()
-	timer := workflow.NewTimer(tCtx, d)
-	stopped := false
-	sel := workflow.NewSelector(ctx)
-	sel.AddReceive(stopCh, func(c workflow.ReceiveChannel, _ bool) {
-		var sig WorkItemStopSignal
-		c.Receive(ctx, &sig)
-		if sig.StopGeneration > state.StopGeneration {
-			state.StopGeneration = sig.StopGeneration
-		}
-		*requestedBy = sig.RequestedBy
-		*reason = sig.Reason
-		stopped = true
-	})
-	sel.AddFuture(timer, func(workflow.Future) {})
-	sel.Select(ctx)
-	return stopped
 }
 
 func executeAuthorTurn(

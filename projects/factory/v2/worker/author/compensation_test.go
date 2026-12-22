@@ -3,8 +3,10 @@ package author
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -70,6 +72,7 @@ type fakeCompGitHub struct {
 	dequeued  []string
 	commented []int
 	closed    []int
+	closeErr  error
 }
 
 func (g *fakeCompGitHub) GetPullRequest(_ context.Context, _, _ string, number int) (*PullRequestRecord, error) {
@@ -94,6 +97,9 @@ func (g *fakeCompGitHub) CommentPullRequest(_ context.Context, _, _ string, numb
 }
 
 func (g *fakeCompGitHub) ClosePullRequest(_ context.Context, _, _ string, number int) error {
+	if g.closeErr != nil {
+		return g.closeErr
+	}
 	g.closed = append(g.closed, number)
 	if pr := g.prs[number]; pr != nil {
 		pr.State = "closed"
@@ -220,6 +226,30 @@ func TestCompensateStoppedWorkItemHOME138(t *testing.T) {
 		}
 		if len(tr.comments) != 1 || !strings.Contains(tr.comments[0].Body, "without moving the stopped issue to Done") {
 			t.Fatalf("unexpected tracker comment: %+v", tr.comments)
+		}
+	})
+
+	t.Run("comments once when the close needs a retry", func(t *testing.T) {
+		pr := &PullRequestRecord{Number: 700, NodeID: "NODE_700", State: "open"}
+		fencing := &fakeFencingClient{gen: 1, state: "stopped"}
+		gh := &fakeCompGitHub{prs: map[int]*PullRequestRecord{700: pr}, branchPR: pr, closeErr: errors.New("HTTP 502")}
+		in := StopCompensationInput{
+			WorkItemKey:    "wi/homelab/HOME/HOME-140",
+			IssueKey:       "HOME-140",
+			Repository:     "jomcgi-org/homelab",
+			Branch:         "factory/home-140",
+			StopGeneration: 1,
+		}
+		if _, err := CompensateStoppedWorkItem(ctx, fencing, gh, &fakeTracker{}, in); err == nil {
+			t.Fatal("a failed close must fail the attempt")
+		}
+		gh.closeErr = nil
+		res, err := CompensateStoppedWorkItem(ctx, fencing, gh, &fakeTracker{}, in)
+		if err != nil {
+			t.Fatalf("CompensateStoppedWorkItem(retry): %v", err)
+		}
+		if len(gh.commented) != 1 || !slices.Equal(gh.closed, []int{700}) || res.CompensatedCount != 0 {
+			t.Fatalf("expected one comment, PR #700 closed and no compensated intent: commented=%v closed=%v res=%+v", gh.commented, gh.closed, res)
 		}
 	})
 }

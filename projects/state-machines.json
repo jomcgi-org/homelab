@@ -315,5 +315,15 @@
     ],
     "spec": "projects/home-cluster/platform/t3-ate/specs/thread_lifecycle.tla",
     "simulation": "projects/home-cluster/platform/t3-ate/thread_lifecycle_replay_test.go"
+  },
+  {
+    "name": "v2 work item stop and compensation",
+    "owner_paths": [
+      "projects/factory/v2/worker/workflows/work_item.go",
+      "projects/factory/v2/worker/author/activities.go",
+      "projects/factory/v2/worker/author/compensation.go"
+    ],
+    "spec": "projects/factory/v2/worker/specs/work_item_stop/work_item_stop.tla",
+    "simulation": "projects/factory/v2/worker/workflows/work_item_stop_replay_test.go"
   }
 ]

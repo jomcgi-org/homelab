@@ -1,0 +1,291 @@
+package workflows_test
+
+import (
+	"context"
+	"crypto/sha1"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/interceptor"
+	"go.temporal.io/sdk/log"
+	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/worker"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/payloadguard"
+)
+
+// A world is what a specification in ../specs models outside a run. A replay
+// test drives the real workflow against it, and checks the invariants of the
+// specification at each step and at the end of each run.
+type world struct {
+	t   testing.TB
+	env *testsuite.TestWorkflowEnvironment
+
+	// The test environment runs each activity body on its own goroutine, next
+	// to its main loop. order gives both one lock, and bodies has the start
+	// signal of each body, so the same steps always give the same trace.
+	order  sync.Mutex
+	bodies sync.Map
+
+	// Hooks and faults. started has the number of times that the runs
+	// scheduled each activity, and calls the number of times that the
+	// activities used each dependency.
+	started map[string]int
+	calls   map[string]int
+	onStart func(activity string, nth, attempt int)
+	fault   func(call string, nth int) callFault
+
+	// The runner: each grant and actor by its name, with its state, and the
+	// function that ends a turn.
+	grants map[string]string
+	actors map[string]string
+	commit func(turnID string)
+
+	trace     []string
+	violation string
+}
+
+var errDown = errors.New("dependency is down")
+
+// callFault is what goes wrong with one call to a dependency.
+type callFault int
+
+const (
+	callOK      callFault = iota
+	callRefused           // the call fails and has no effect
+	callLost              // the call has its effect and the answer is lost
+)
+
+func newWorld(t testing.TB) *world {
+	return &world{
+		t:       t,
+		started: map[string]int{},
+		calls:   map[string]int{},
+		grants:  map[string]string{},
+		actors:  map[string]string{},
+	}
+}
+
+func (w *world) note(format string, args ...any) {
+	w.trace = append(w.trace, fmt.Sprintf(format, args...))
+}
+
+// broken records the first violation of an invariant. check reports it.
+func (w *world) broken(format string, args ...any) {
+	if w.violation == "" {
+		w.violation = fmt.Sprintf(format, args...)
+		w.note("VIOLATION: %s", w.violation)
+	}
+}
+
+// check reports a violation with the trace that led to it.
+func (w *world) check(t *testing.T) {
+	t.Helper()
+	if w.violation != "" || t.Failed() {
+		t.Errorf("%s\ntrace:\n%s", w.violation, strings.Join(w.trace, "\n"))
+	}
+}
+
+// call is one call of an activity to a dependency.
+func (w *world) call(name string, effect func() error) error {
+	w.calls[name]++
+	f := callOK
+	if w.fault != nil {
+		f = w.fault(name, w.calls[name])
+	}
+	if f == callRefused {
+		w.note("  %s: refused", name)
+		return errDown
+	}
+	err := effect()
+	if f == callLost {
+		w.note("  %s: answer lost", name)
+		return errDown
+	}
+	if err != nil {
+		w.note("  %s: %v", name, err)
+	}
+	return err
+}
+
+// down refuses each call that the named activity makes during its first n
+// attempts.
+func (w *world) down(name string, n int) {
+	prev := w.onStart
+	w.onStart = func(activity string, nth, attempt int) {
+		if prev != nil {
+			prev(activity, nth, attempt)
+		}
+		w.fault = nil
+		if activity == name && nth == 1 && attempt <= n {
+			w.fault = func(string, int) callFault { return callRefused }
+		}
+	}
+}
+
+func worldSHA(parts ...any) string {
+	sum := sha1.Sum([]byte(fmt.Sprint(parts...)))
+	return hex.EncodeToString(sum[:])
+}
+
+// --- The test environment. ----------------------------------------------------
+
+// newEnv starts an environment for one run. before runs before each attempt
+// of an activity, and the hook onStart follows it.
+func (w *world) newEnv(before func(activity string, attempt int)) *testsuite.TestWorkflowEnvironment {
+	var s testsuite.WorkflowTestSuite
+	s.SetLogger(log.NewStructuredLogger(slog.New(slog.DiscardHandler)))
+	w.env = s.NewTestWorkflowEnvironment()
+	w.env.SetTestTimeout(30 * time.Second)
+	w.env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{
+		&inOrder{w: w}, payloadguard.NewInterceptor(nil),
+	}})
+	w.env.RegisterActivity(&worldRunner{w})
+	w.env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
+		w.order.Lock()
+		defer w.order.Unlock()
+		name, attempt := info.ActivityType.Name, int(info.Attempt)
+		if attempt == 1 {
+			w.started[name]++
+			w.note("run: %s #%d", name, w.started[name])
+		}
+		before(name, attempt)
+		if w.onStart != nil {
+			w.onStart(name, w.started[name], attempt)
+		}
+		// The queue of the environment has what the hook sent. The body starts
+		// when the run got it.
+		begin := make(chan struct{})
+		w.bodies.Store(bodyKey(info), begin)
+		w.env.RegisterDelayedCallback(func() {
+			w.order.Lock() // inOrder.ExecuteActivity unlocks it
+			close(begin)
+		}, 0)
+	})
+	return w.env
+}
+
+// step runs f on the main loop of the environment, if the run is open.
+func (w *world) step(d time.Duration, f func()) {
+	w.env.RegisterDelayedCallback(func() {
+		if !w.env.IsWorkflowCompleted() {
+			w.locked(f)
+		}
+	}, d)
+}
+
+func (w *world) locked(f func()) {
+	w.order.Lock()
+	defer w.order.Unlock()
+	f()
+}
+
+// after runs f when the run has waited for d on the mock clock. The half
+// second keeps f apart from the run's own timers, which end on full seconds.
+func (w *world) after(d time.Duration, f func()) { w.step(d+500*time.Millisecond, f) }
+
+func bodyKey(info *activity.Info) string {
+	return fmt.Sprintf("%s/%s/%d", info.ActivityID, info.ActivityType.Name, info.Attempt)
+}
+
+// inOrder runs one activity body at a time, after the environment released it.
+type inOrder struct {
+	interceptor.WorkerInterceptorBase
+	w *world
+}
+
+type inOrderActivity struct {
+	interceptor.ActivityInboundInterceptorBase
+	w *world
+}
+
+func (o *inOrder) InterceptActivity(_ context.Context, next interceptor.ActivityInboundInterceptor) interceptor.ActivityInboundInterceptor {
+	i := &inOrderActivity{w: o.w}
+	i.Next = next
+	return i
+}
+
+func (o *inOrderActivity) ExecuteActivity(ctx context.Context, in *interceptor.ExecuteActivityInput) (any, error) {
+	info := activity.GetInfo(ctx)
+	begin, ok := o.w.bodies.LoadAndDelete(bodyKey(&info))
+	if !ok {
+		return nil, fmt.Errorf("activity %s has no start", bodyKey(&info))
+	}
+	<-begin.(chan struct{})
+	defer o.w.order.Unlock()
+	return o.Next.ExecuteActivity(ctx, in)
+}
+
+// --- activities.RunnerActivities. ---------------------------------------------
+
+// worldRunner is the runner side of a turn. Its methods have the names of the
+// real activities (../activities), and its state follows factory-artifacts and
+// Agent Substrate: each call can run again without harm.
+type worldRunner struct{ *world }
+
+func (w worldRunner) ReserveGrant(_ context.Context, in activities.ReserveGrantInput) (activities.ReserveGrantResult, error) {
+	return activities.ReserveGrantResult{GrantID: in.TurnID, ActorName: in.ActorName}, w.call("grant.reserve", func() error {
+		if w.grants[in.TurnID] == "" {
+			w.grants[in.TurnID] = "reserved"
+		}
+		return nil
+	})
+}
+
+func (w worldRunner) ActivateGrant(_ context.Context, in activities.ActivateGrantInput) error {
+	return w.call("grant.activate", func() error {
+		if w.grants[in.TurnID] == "revoked" {
+			return fmt.Errorf("grant %s is revoked", in.TurnID)
+		}
+		w.grants[in.TurnID] = "active"
+		return nil
+	})
+}
+
+func (w worldRunner) RevokeGrant(_ context.Context, in activities.RevokeGrantInput) error {
+	return w.call("grant.revoke", func() error {
+		w.grants[in.TurnID] = "revoked"
+		return nil
+	})
+}
+
+func (w worldRunner) CreateActor(_ context.Context, in activities.CreateActorInput) (activities.CreateActorResult, error) {
+	return activities.CreateActorResult{ActorName: in.ActorName, ActorUID: "uid-" + in.ActorName}, w.call("actor.create", func() error {
+		w.actors[in.ActorName] = "created"
+		return nil
+	})
+}
+
+func (w worldRunner) CreateActorEgressPolicy(context.Context, activities.CreateActorEgressPolicyInput) error {
+	return w.call("actor.policy", func() error { return nil })
+}
+
+func (w worldRunner) ResumeActor(_ context.Context, in activities.ResumeActorInput) (activities.ResumeActorResult, error) {
+	return activities.ResumeActorResult{Resumed: true}, w.call("actor.resume", func() error {
+		w.actors[in.ActorName] = "running"
+		return nil
+	})
+}
+
+func (w worldRunner) DeleteActor(_ context.Context, in activities.DeleteActorInput) error {
+	return w.call("actor.delete", func() error {
+		delete(w.actors, in.ActorName)
+		return nil
+	})
+}
+
+func (w worldRunner) AwaitTurnCommit(_ context.Context, in activities.AwaitTurnCommitInput) (activities.AwaitTurnCommitResult, error) {
+	return activities.AwaitTurnCommitResult{TurnID: in.TurnID, Committed: true, Outcome: "succeeded"}, w.call("turn.await", func() error {
+		w.commit(in.TurnID)
+		return nil
+	})
+}

@@ -37,6 +37,7 @@ const (
 	IntentActionUpdatePR    = "update_pr"
 	IntentActionEnqueuePR   = "enqueue_pr"
 	IntentActionTrackerNote = "tracker_note"
+	IntentActionStopComment = "stop_comment"
 
 	// Intent statuses persisted in factory_v2.external_write_intent.
 	IntentStatusReserved    = "reserved"
