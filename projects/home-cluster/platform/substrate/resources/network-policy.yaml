@@ -262,6 +262,7 @@ spec:
               - matchName: registry-1.docker.io
               - matchName: auth.docker.io
               - matchName: production.cloudflare.docker.com
+              - matchName: production.cloudfront.docker.com
               - matchName: gcr.io
               - matchName: storage.googleapis.com
     - toEndpoints:
@@ -519,6 +520,7 @@ spec:
         - matchName: registry-1.docker.io
         - matchName: auth.docker.io
         - matchName: production.cloudflare.docker.com
+        - matchName: production.cloudfront.docker.com
         - matchName: gcr.io
         - matchName: storage.googleapis.com
       toPorts:
