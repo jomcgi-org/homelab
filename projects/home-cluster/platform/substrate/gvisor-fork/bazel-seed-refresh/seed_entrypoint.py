@@ -64,7 +64,7 @@ WARM_TARGETS = [
 ]
 DEFAULT_WARM_QUERY = (
     "let all_tests = tests(//...) in "
-    'tests(rdeps(deps($all_tests), set("//projects/home-cluster/platform/nativelink/resources:BUILD")))'
+    'tests(rdeps(deps($all_tests), set("//projects/home-cluster/platform/nativelink/resources:nativelink_test.py")))'
 )
 WARM_QUERY = os.environ.get("BAZEL_WARM_QUERY", DEFAULT_WARM_QUERY).strip()
 PORT = int(os.environ.get("BAZEL_SEED_PORT", "80"))
