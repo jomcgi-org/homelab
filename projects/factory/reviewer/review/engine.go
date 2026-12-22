@@ -174,8 +174,6 @@ func capCandidate(b *Binding, pr github.PullRequest) bool {
 // wrote last, read with its editor in one query, on the head under review.
 // A body anyone else edited is capUnverified, and the review keeps the
 // normal verdict. A failed read returns "", so the poll can try again.
-//
-// invariant: HOME-756-1
 func (e *Engine) reviewCap(ctx context.Context, b *Binding, pr github.PullRequest, l *slog.Logger) string {
 	if !capCandidate(b, pr) {
 		return ""
