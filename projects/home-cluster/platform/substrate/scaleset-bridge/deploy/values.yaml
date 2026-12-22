@@ -1,6 +1,6 @@
 # invariant: PLAT-1
 # invariant: PLAT-11
-# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.1.
+# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.2.
 # The published chart pins the signed multi-arch image by digest.
 
 serviceAccount:
@@ -59,7 +59,6 @@ egress:
     - alpine
     - rust
   allowedHosts:
-    - go.dev
     - download.pytorch.org
     - get.helm.sh
     - nodejs.org
@@ -138,7 +137,6 @@ tagRefresh:
       - alpine
       - rust
     allowedHosts:
-      - go.dev
       - download.pytorch.org
       - get.helm.sh
       - nodejs.org
@@ -166,6 +164,7 @@ tagRefresh:
   warmTimeout: "20m"
   suspendTimeout: "10m"
   tagWait: "5m"
+  scheduleTimeout: "5m"
 
 networkPolicy:
   mode: cilium
