@@ -53,11 +53,7 @@ const server = await createServer({
   appType: "custom",
   logLevel: "warn",
   cacheDir: join(tmpdir(), "jomcgi-site-vite"),
-  optimizeDeps: {
-    noDiscovery: true,
-    include: [],
-    esbuildOptions: { target: "es2022" },
-  },
+  optimizeDeps: { noDiscovery: true, include: [] },
   server: { middlewareMode: true, hmr: false, watch: null },
 });
 try {
@@ -105,21 +101,19 @@ try {
 await build({
   configFile: false,
   publicDir: false,
-  esbuild: { jsx: "automatic" },
+  oxc: { jsx: { runtime: "automatic" } },
   ssr: { noExternal: true },
   build: {
     ssr: "src/trips-render.tsx",
     outDir: "dist/.trips-renderer",
     target: "node22",
-    rollupOptions: {
+    rolldownOptions: {
       external: (id) => id === "maplibre-gl" || id.startsWith("maplibre-gl/"),
       output: {
         entryFileNames: "render.mjs",
         chunkFileNames: "[name]-[hash].mjs",
       },
-      onwarn(warning, warn) {
-        if (warning.code !== "MODULE_LEVEL_DIRECTIVE") warn(warning);
-      },
+      checks: { moduleLevelDirective: false },
     },
   },
 });

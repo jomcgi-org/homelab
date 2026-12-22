@@ -6,11 +6,10 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { blogContent } from "./blog-content.mjs";
 
 export default defineConfig({
-  plugins: [blogContent(), svelte()],
+  plugins: [blogContent(), svelte({ configFile: false })],
   resolve: { conditions: ["browser"] },
   define: homeDefines,
-  esbuild: { jsx: "automatic" },
-  optimizeDeps: { esbuildOptions: { target: "es2022" } },
+  oxc: { jsx: { runtime: "automatic" } },
   // Bazel provides the sibling fixtures without pnpm-workspace.yaml. Allow
   // their raw glob imports even when Vite treats this package as its root.
   server: {

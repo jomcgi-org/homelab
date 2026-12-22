@@ -28,7 +28,6 @@ export default defineConfig({
     modulePreload: { polyfill: false },
     sourcemap: false,
   },
-  optimizeDeps: { esbuildOptions: { target: "es2022" } },
   server: {
     proxy: { "/api": process.env.API_BASE || "http://localhost:8000" },
   },

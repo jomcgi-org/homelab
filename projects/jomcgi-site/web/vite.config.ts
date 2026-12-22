@@ -3,14 +3,14 @@ import { resolve } from "node:path";
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { blogContent, manifest } from "./blog-content.mjs";
-import { factoryFixtures } from "./factory-fixtures";
-import { built } from "./src/sections";
+import { factoryFixtures } from "./factory-fixtures.ts";
+import { built } from "./src/sections.ts";
 
 // Every page is its own HTML entry, so each route ships only its own chunks.
 // Hashed files go under /assets/, which public/_headers caches forever.
 //
 // Under Bazel the sources are symlinks into the sandbox. Absolute entries from
-// the working directory keep Rollup's page names inside the build root.
+// the working directory keep Rolldown's page names inside the build root.
 const page = (file: string) => resolve(process.cwd(), file);
 // A section that is not live has no input, so none of its code ships.
 const pages = (inputs: Record<string, string>) =>
@@ -26,7 +26,7 @@ export default defineConfig({
   resolve: { conditions: ["browser", "module", "import", "default"] },
   plugins: [
     blogContent(),
-    svelte(),
+    svelte({ configFile: false }),
     factoryFixtures(),
     {
       name: "stars-module-worker",
@@ -48,7 +48,7 @@ export default defineConfig({
       load(id) {
         const prefix = "\0stars-worker-url:";
         if (!id.startsWith(prefix)) return;
-        // Emit the worker in the page graph so Rollup shares its MapLibre dependencies.
+        // Emit the worker in the page graph so Rolldown shares its MapLibre dependencies.
         const ref = this.emitFile({
           type: "chunk",
           id: id.slice(prefix.length),
@@ -58,10 +58,9 @@ export default defineConfig({
       },
     },
   ],
-  esbuild: { jsx: "automatic" },
-  optimizeDeps: { esbuildOptions: { target: "es2022" } },
+  oxc: { jsx: { runtime: "automatic" } },
   worker: {
-    rollupOptions: {
+    rolldownOptions: {
       output: {
         // The CSP travels with the immutable worker response. Rotate its URL
         // when the policy changes, even when the worker bytes are identical.
@@ -76,9 +75,12 @@ export default defineConfig({
     outDir: "dist",
     manifest: true,
     target: "es2022",
+    // Ship light-dark() and :dir() as Astryx wrote them. By default Vite lowers
+    // CSS for the browsers that `target` implies, which rewrites both.
+    cssTarget: false,
     assetsInlineLimit: 0,
     modulePreload: { polyfill: false },
-    rollupOptions: {
+    rolldownOptions: {
       input: pages({
         index: "index.html",
         factory: "factory/index.html",
@@ -106,9 +108,7 @@ export default defineConfig({
         grimoire: "grimoire.html",
         "grimoire-chat": "grimoire/chat.html",
       }),
-      onwarn(warning, warn) {
-        if (warning.code !== "MODULE_LEVEL_DIRECTIVE") warn(warning);
-      },
+      checks: { moduleLevelDirective: false },
     },
   },
 });

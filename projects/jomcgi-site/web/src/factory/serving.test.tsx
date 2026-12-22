@@ -10,7 +10,7 @@ beforeAll(async () => {
   server = await createServer({
     configFile: false,
     plugins: [factoryFixtures()],
-    esbuild: { jsx: "automatic" },
+    oxc: { jsx: { runtime: "automatic" } },
     optimizeDeps: { noDiscovery: true, include: [] },
     server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
   });
