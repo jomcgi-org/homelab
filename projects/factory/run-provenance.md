@@ -19,7 +19,7 @@ files are in bucket `factory-bundles`, and INTSEC uses `factory-intsec-bundles`.
 ## Runs of factory v1
 
 The database `factory_connector` holds six inputs of each v1 coder and reviewer
-run from 2026-11-19 to 2026-12-15: `model`, `reasoning_effort`, `arm`,
+run from 2026-11-19 to 2026-12-13: `model`, `reasoning_effort`, `arm`,
 `base_sha`, `prompt_hash` and `task_class` in the tables `run` and
 `delivery_attempt`. An older run has null values. The [last
 version](https://github.com/jomcgi-org/homelab/blob/2d5803b6828ac7a87d2b44bc8904cd3e4e9589c6/projects/factory/run-provenance.md)
