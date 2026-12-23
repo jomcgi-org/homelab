@@ -1,0 +1,71 @@
+rule_files: [discord-backfill.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: no pass succeeds for a day
+    interval: 1m
+    input_series:
+      # The first pass of pod a fails, and the bridge restarts at 705.
+      - series: 'factory_discord_backfill_last_pass_finished_timestamp_seconds{job="factory-discord-bridge",pod="a"}'
+        values: "0x19 1200x684 stale"
+      - series: 'factory_discord_backfill_passes_total{job="factory-discord-bridge",pod="a",result="failure"}'
+        values: "_x20 1x684 stale"
+      # Pod b's pass succeeds at 1500, and the next one at 2950.
+      - series: 'factory_discord_backfill_last_pass_finished_timestamp_seconds{job="factory-discord-bridge",pod="b"}'
+        values: "_x706 0x793 90000x1449 177000x50"
+      - series: 'factory_discord_backfill_passes_total{job="factory-discord-bridge",pod="b",result="success"}'
+        values: "_x1500 1x1449 2x50"
+    alert_rule_test:
+      # The first 23 h.
+      - eval_time: 1369m
+        alertname: BosunHistoryPassMissing
+        exp_alerts: []
+      - eval_time: 1370m
+        alertname: BosunHistoryPassMissing
+        exp_alerts: &missing
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "0 passes of the Discord history backfill succeeded in the last day (minimum 1), so nothing repairs the message archive and the memory"
+              action: 'Read the "history backfill" lines in the log of the bridge. They show whether a server fails, or no pass ends.'
+              graph: job:discord_backfill_successes:increase1d
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/BosunHistoryPassMissing"
+      - eval_time: 1499m
+        alertname: BosunHistoryPassMissing
+        exp_alerts: *missing
+      # A success counts for a day.
+      - eval_time: 1500m
+        alertname: BosunHistoryPassMissing
+        exp_alerts: []
+      - eval_time: 2939m
+        alertname: BosunHistoryPassMissing
+        exp_alerts: []
+      - eval_time: 2940m
+        alertname: BosunHistoryPassMissing
+        exp_alerts: *missing
+      - eval_time: 2950m
+        alertname: BosunHistoryPassMissing
+        exp_alerts: []
+    promql_expr_test:
+      - expr: job:discord_backfill_successes:increase1d
+        eval_time: 2949m
+        exp_samples: [{ labels: "job:discord_backfill_successes:increase1d", value: 0 }]
+      - expr: job:discord_backfill_successes:increase1d
+        eval_time: 2950m
+        exp_samples: [{ labels: "job:discord_backfill_successes:increase1d", value: 1 }]
+
+  - name: a gap in Prometheus, or a bridge without the backfill, does not alert
+    interval: 1m
+    input_series:
+      - series: 'factory_discord_backfill_last_pass_finished_timestamp_seconds{job="factory-discord-bridge",pod="a"}'
+        values: "0x600 stale _x119 0x1000 stale"
+      - series: 'up{job="factory-discord-bridge",pod="b"}'
+        values: "_x1722 1x1000"
+    alert_rule_test:
+      # Two hours are missing in the last day.
+      - eval_time: 1721m
+        alertname: BosunHistoryPassMissing
+        exp_alerts: []
+      - eval_time: 2700m
+        alertname: BosunHistoryPassMissing
+        exp_alerts: []

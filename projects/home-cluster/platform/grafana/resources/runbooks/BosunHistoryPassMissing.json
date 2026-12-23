@@ -1,0 +1,13 @@
+{
+  "graph": "job:discord_backfill_successes:increase1d",
+  "check": "job:discord_backfill_successes:increase1d",
+  "condition": "ge",
+  "limit": 1,
+  "steps": "The check counts the passes of the history backfill that succeeded in the last day. Until a pass succeeds, the memory lacks the finished days. The message archive also keeps its gaps, and the text of messages that were deleted while the bridge was down.\n\n1. Read the passes in the log of the bridge:\nkubectl -n factory-discord logs deploy/discord-bridge --since=24h | grep 'history backfill'\n\n2. The line \"history backfill failed for a server\" has the server and the error:\n- discord: HTTP 401: Discord refuses the bot's token.\n- discord: HTTP 403 or 404: the bot is no longer a member of the server.\n- hindsight: read the log of Hindsight.\nkubectl -n hindsight-discord logs deploy/hindsight --since=3h\n\n3. If no line says \"history backfill pass finished\", the bridge restarts before a pass ends. Read when its pods started, and leave the bridge alone until a pass ends:\nkubectl -n factory-discord get pods\n\n4. The bridge starts a pass when it starts, and 6 hours after the last one ended. To run one now, restart the bridge:\nkubectl -n factory-discord rollout restart deploy/discord-bridge",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/discord-backfill.md"
+    }
+  ]
+}
