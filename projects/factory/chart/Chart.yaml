@@ -2,7 +2,7 @@ apiVersion: v2
 name: factory
 description: The software factory on the factory home cluster (projects/factory/v2-architecture.md). Installs the Factory v2 Temporal control plane, artifact proxies, role-scoped workers, credential brokers, itsaplan, GitHub webhook receiver, push guard, and MCP servers.
 type: application
-version: 0.506.1
+version: 0.506.4
 appVersion: "0.2.0"
 annotations:
   org.opencontainers.image.source: "https://github.com/jomcgi-org/homelab"
