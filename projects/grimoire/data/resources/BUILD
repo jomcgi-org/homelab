@@ -43,7 +43,10 @@ exports_files(
 
 exports_files(
     ["database.yaml"],
-    visibility = ["//projects/home-cluster/platform/image-audit:__pkg__"],
+    visibility = [
+        "//projects/home-cluster/platform/cloudnative-pg/tests:__pkg__",
+        "//projects/home-cluster/platform/image-audit:__pkg__",
+    ],
 )
 
 # The chart tests check the Secrets their pods import against the claims.
