@@ -90,6 +90,8 @@ In T3 Code, add a **Local ACP command**:
   - `--token-cmd` / `T3_ATE_TOKEN_CMD` (shell command printing a short-lived bearer token to stdout, cached 60s)
   - `--no-git-context` / `T3_ATE_NO_GIT_CONTEXT` (disable automatic local git repo/branch/HEAD propagation on the first turn)
 
+One process serves many threads. A slow bridge call holds back only its own thread. The process stops its turns and exits within 3 s after stdin closes, and within 1 s after SIGTERM. A turn stops when the bridge sends nothing for 45 s. [`acp/specs/`](acp/specs/README.md) models this.
+
 ## Workspace Git Context Propagation
 
 When a T3 thread starts inside a local git repository (unless `--no-git-context` is set):
@@ -109,7 +111,7 @@ Inside any T3 thread backed by `t3-ate-acp`, use these slash commands to inspect
 | `/ate-steer` | `<guidance>` | Interrupt an active task (if running) and interject with additional guidance mid-session |
 | `/ate-restart` | `[prompt]` | Recover/restart a crashed or suspended session from its durable snapshot and optionally send a new prompt |
 | `/ate-egress` | — | Show the full Substrate `EgressPolicy` allowlist (protocols, hostnames, ports, credential injection) |
-| `/ate-suspend` | `[async\|sync]` | Suspend the Substrate actor now (default `async`) to release worker compute while keeping snapshots |
+| `/ate-suspend` | `[async\|sync]` | Suspend the Substrate actor now (default `async`) to release worker compute while keeping snapshots. `sync` waits up to 3 min for the snapshot |
 | `/ate-revert` | — | Recover a crashed kagent session and Substrate actor from its last durable snapshot |
 | `/ate-delete` | `[force]` | Delete the kagent session and Substrate actor; the next message starts fresh (and unlocks agent switching) |
 | `/ate-agents` | — | List all allowlisted kagent Agents, harnesses, atespaces, repo patterns, and egress summaries |

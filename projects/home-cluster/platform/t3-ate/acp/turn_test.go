@@ -20,12 +20,32 @@ import (
 // hookBridge is a mockBridge whose calls a test can slow down or fail.
 type hookBridge struct {
 	*mockBridge
+	agents       func(context.Context) error
+	listThreads  func(context.Context) error
 	createThread func(context.Context) error
 	getThread    func(context.Context) error
 	getHistory   func(context.Context) error
 	cancelTurn   func(context.Context) error
 	deleteThread error
 	getActor     error
+}
+
+func (b *hookBridge) Agents(ctx context.Context) (*protocol.AgentsResponse, error) {
+	if b.agents != nil {
+		if err := b.agents(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return b.mockBridge.Agents(ctx)
+}
+
+func (b *hookBridge) ListThreads(ctx context.Context, agent string) (*protocol.ThreadsResponse, error) {
+	if b.listThreads != nil {
+		if err := b.listThreads(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return b.mockBridge.ListThreads(ctx, agent)
 }
 
 func (b *hookBridge) CreateThread(ctx context.Context, req protocol.CreateThreadRequest) (*protocol.ThreadDetail, error) {
@@ -263,6 +283,7 @@ func TestPromptOutcome(t *testing.T) {
 	}
 	cleanUp := func(context.Context) error { time.Sleep(15 * time.Second); return nil }
 	broken := func(context.Context) error { return errors.New("connection reset") }
+	silent := func(context.Context) error { return errStreamSilent }
 	for _, tc := range []struct {
 		name   string
 		events []protocol.TurnEvent
@@ -279,11 +300,12 @@ func TestPromptOutcome(t *testing.T) {
 		{"failed without a message", done("error", ""), cleanUp, "error: the agent reported an error"},
 		{"no done event", nil, broken, "error: turn failed: connection reset"},
 		{"stream ends without a done event", nil, nil, "error: turn stream ended unexpectedly before completion"},
+		{"silent connection", nil, silent, "error: turn failed: the bridge sent nothing for 45s"},
 	} {
 		for _, text := range []string{"go", "/ate-watch"} {
 			t.Run(tc.name+": "+text, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
-					b := newMockBridge()
+					b := &hookBridge{mockBridge: newMockBridge(), cancelTurn: context.Context.Err}
 					h := startTestHarness(t, b, "")
 					session := h.newSession()
 					h.prompt(2, session, "bind a thread")
@@ -310,15 +332,18 @@ func TestPromptOutcome(t *testing.T) {
 					if took := time.Since(start); took != 0 {
 						t.Errorf("the response came %s after the last event", took)
 					}
+					cancels := 0
+					if tc.name == "silent connection" && text == "go" {
+						cancels = 1 // the bridge may not see that the connection is gone
+					}
+					if n := len(b.cancelCalls); n != cancels || h.errBuf.Len() != 0 {
+						t.Errorf("the bridge got %d cancels, want %d. stderr: %s", n, cancels, h.errBuf.String())
+					}
 				})
 			})
 		}
 	}
 }
-
-type writerFunc func([]byte) (int, error)
-
-func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 // T3 Code sends the next message as soon as it reads a response.
 func TestSessionIsFreeWhenAResponseLeaves(t *testing.T) {
@@ -328,29 +353,29 @@ func TestSessionIsFreeWhenAResponseLeaves(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newMockBridge()
-			b.runTurnFn = play(nil, done)
-			in, client := io.Pipe()
-			var s *Server
-			s, err := NewServer(ServerConfig{Bridge: b, In: in, Out: writerFunc(func(frame []byte) (int, error) {
-				if strings.Contains(string(frame), `"id":2`) {
-					s.mu.Lock()
-					defer s.mu.Unlock()
-					if s.sessions["x"].activeTurn != nil {
-						t.Errorf("the session is busy when this leaves: %s", frame)
-					}
-					_ = client.Close()
-				}
-				return len(frame), nil
-			})})
-			if err != nil {
-				t.Fatal(err)
+			turns, finish := make(chan context.Context), make(chan struct{})
+			b.runTurnFn = func(ctx context.Context, _ string, _ protocol.TurnRequest, onEvent func(protocol.TurnEvent) error) error {
+				turns <- ctx
+				<-finish
+				return onEvent(done)
 			}
-			s.sessions["x"] = &sessionState{kagentSessionID: "ksess-1"}
-			go func() {
-				_, _ = io.WriteString(client, `{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"x","prompt":[{"type":"text","text":"go"}]}}`+"\n")
-			}()
-			if err := s.Serve(t.Context()); err != nil {
-				t.Error(err)
+			c := startStdio(t, b)
+			c.prompt(2, c.open())
+			turn := <-turns
+			c.server.mu.Lock() // so the session stays busy
+			close(finish)
+			<-turn.Done()
+			c.server.outbox.mu.Lock()
+			for _, frame := range c.server.outbox.frames {
+				if strings.Contains(string(frame), `"id":2`) {
+					t.Errorf("the session is busy when this leaves: %s", frame)
+				}
+			}
+			c.server.outbox.mu.Unlock()
+			c.server.mu.Unlock()
+			c.read(1)
+			if c.reply(2) == "" {
+				t.Error("the prompt got no response")
 			}
 		})
 	}
