@@ -529,7 +529,13 @@ def test_backups_are_scheduled_and_restorable():
     docs = resources("database.yaml")
     store = by_kind(docs, "Cluster")["grimoire"]["spec"]["backup"]["barmanObjectStore"]
     scheduled = by_kind(docs, "ScheduledBackup")["grimoire-daily"]["spec"]
-    assert scheduled["cluster"]["name"] == "grimoire"
+    assert scheduled == {
+        "schedule": "0 15 3 * * *",
+        "immediate": True,
+        "backupOwnerReference": "self",
+        "method": "barmanObjectStore",
+        "cluster": {"name": "grimoire"},
+    }
     recovery = read(f"{DEPLOY}/recovery.yaml")[0]["spec"]
     source = recovery["externalClusters"][0]["barmanObjectStore"]
     assert recovery["bootstrap"]["recovery"]["source"] == source["serverName"]
