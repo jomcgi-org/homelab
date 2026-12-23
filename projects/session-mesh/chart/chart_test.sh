@@ -25,8 +25,22 @@ check_manifest() {
 
 defaults=$("$helm" template test "$chart")
 check_manifest "$defaults"
+[[ $defaults != *'kind: ServiceMonitor'* ]]
 [[ $defaults != *outbox* && $defaults == *'endpoint: null'* ]]
 [[ $(grep -Ec 'image: "ghcr\.io/jomcgi-org/ate-mesh:[^"]+"' <<<"$defaults") == 2 ]]
+
+monitor=$("$helm" template test "$chart" --set metrics.serviceMonitor.enabled=true \
+	--show-only templates/servicemonitor.yaml)
+[[ $monitor == *'apiVersion: monitoring.coreos.com/v1'* && $monitor == *'kind: ServiceMonitor'* ]]
+[[ $monitor == *'port: http'* && $monitor == *'path: "/metrics"'* ]]
+if [[ -n ${YQ_BIN:-} ]]; then
+	"$YQ_BIN" -e '
+		.spec.selector.matchLabels."app.kubernetes.io/name" == "session-mesh" and
+		.spec.selector.matchLabels."app.kubernetes.io/instance" == "test" and
+		.spec.endpoints[0].port == "http" and .spec.endpoints[0].path == "/metrics" and
+		.spec.endpoints[0].interval == "30s" and .spec.endpoints[0].scrapeTimeout == "10s"
+	' <<<"$monitor" >/dev/null
+fi
 
 # The init container and the broker must use the same built image.
 digest=$(printf 'sha256:%064d' 0)
@@ -42,6 +56,7 @@ if [[ -n ${APPLICATION_YAML:-} ]]; then
 	staged=$("$YQ_BIN" -e '.spec.source.helm.valuesObject' "$APPLICATION_YAML" |
 		"$helm" template session-mesh "$chart" --namespace session-mesh -f - --set-string "image.digest=$digest")
 	[[ $staged == *'replicas: 0'* && $staged == *'ingress: []'* ]]
+	[[ $staged != *'kind: ServiceMonitor'* ]]
 	[[ $staged != *'kind: PodDisruptionBudget'* && $staged != *mesh-dist-tls* && $staged != *inet_tls* ]]
 	"$YQ_BIN" -e 'select(.kind == "ConfigMap") | .data."mesh.yaml" | from_yaml | .wedges.ingress.enabled == false' \
 		<<<"$staged" >/dev/null

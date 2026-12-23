@@ -9,6 +9,7 @@ defmodule Mesh.RouteSync do
   use GenServer
 
   alias Mesh.Ingress.Hostname
+  alias Mesh.Store.Route
   @group {__MODULE__, :owners}
   @defaults %{
     owner_actor_id: nil,
@@ -212,6 +213,7 @@ defmodule Mesh.RouteSync do
     )
 
     state = %{
+      store: route_store(opts),
       table: table,
       denies: denies,
       retired: retired,
@@ -228,14 +230,79 @@ defmodule Mesh.RouteSync do
       pg_ref: nil
     }
 
-    pg = opts[:pg] || :mesh_pg
+    case restore(state) do
+      {:ok, state} -> connect_peers(state, opts[:pg] || :mesh_pg)
+      {:error, reason} -> {:stop, reason}
+    end
+  end
 
+  defp connect_peers(state, pg) do
     if Process.whereis(pg) do
       {ref, members} = :pg.monitor(pg, @group)
       :ok = :pg.join(pg, @group, self())
       {:ok, join(%{state | pg_ref: ref}, members)}
     else
       {:ok, state}
+    end
+  end
+
+  defp route_store(opts) do
+    case opts[:config] do
+      %{adapters: %{route_store: %{backend: :runtime_derived}}} -> nil
+      _ -> opts[:route_store]
+    end
+  end
+
+  defp restore(%{store: nil} = state), do: {:ok, state}
+
+  defp restore(state) do
+    with {:ok, saved} <- Route.load_all(server: state.store) do
+      # Restore denies first, including the version of expired records. Never
+      # advertise a recovered grant before checking its retirement fence.
+      replay = %{state | store: nil}
+
+      version =
+        Enum.reduce(saved.tombstones, 0, fn {_key, deny}, version ->
+          install_deny(replay, deny)
+          max(version, deny.revocation_version)
+        end)
+
+      for id <- saved.retired do
+        retired = %{
+          kind: :route,
+          route_id: id,
+          tenant_id: nil,
+          revocation_version: 0,
+          expires_at_ms: 0,
+          deleted: true
+        }
+
+        :ets.insert_new(state.retired, {id, retired})
+      end
+
+      {seq, version} =
+        Enum.reduce(saved.routes, {0, version}, fn route, {seq, version} ->
+          version = max(version, route.revocation_version)
+
+          cond do
+            :ets.member(state.retired, route.route_id) ->
+              {seq, version}
+
+            route.owner_node != Atom.to_string(node()) ->
+              # A restart cannot renew a remote lease. Keep its identity and
+              # epoch until the peer supplies a fresh snapshot.
+              expire_route(state, route)
+              {seq, version}
+
+            true ->
+              # A new incarnation must include recovered routes in peer pulls.
+              route = %{route | owner_incarnation: state.owner, owner_node: node(), seq: seq + 1}
+              store_route(replay, route)
+              {seq + 1, version}
+          end
+        end)
+
+      {:ok, publish(state, state.owner, seq, version)}
     end
   end
 
@@ -341,8 +408,29 @@ defmodule Mesh.RouteSync do
   end
 
   defp store_route(state, route) do
+    if state.store do
+      # Node names from a previous VM may not exist in the new atom table.
+      saved = %{route | owner_node: to_string(route.owner_node)}
+      :ok = Route.put_route(saved, server: state.store)
+    end
+
     :ets.insert(state.table, {route.route_id, route})
     :ets.delete(state.table, {:expired, route.route_id})
+  end
+
+  defp expire_route(state, route) do
+    fence =
+      Map.take(route, [
+        :tenant_id,
+        :hostname,
+        :owner_actor_uid,
+        :owner_incarnation,
+        :route_epoch,
+        :revocation_version
+      ])
+
+    :ets.insert(state.table, {{:expired, route.route_id}, fence})
+    :ets.delete(state.table, route.route_id)
   end
 
   defp local_deny(state, kind, tenant, subject, expiry, deleted) do
@@ -414,6 +502,8 @@ defmodule Mesh.RouteSync do
           else
             deny
           end
+
+        if state.store, do: :ok = Route.put_tombstone(key, deny, server: state.store)
 
         if deny.kind == :route do
           :ets.insert(state.retired, {deny.route_id, deny})
@@ -575,19 +665,7 @@ defmodule Mesh.RouteSync do
       expired =
         for {id, route} when is_binary(id) <- :ets.tab2list(state.table),
             owner in [route.owner_incarnation, route.owner_node] do
-          # Keep only the identity and epoch fence during a prolonged partition.
-          fence =
-            Map.take(route, [
-              :tenant_id,
-              :hostname,
-              :owner_actor_uid,
-              :owner_incarnation,
-              :route_epoch,
-              :revocation_version
-            ])
-
-          :ets.insert(state.table, {{:expired, id}, fence})
-          :ets.delete(state.table, id)
+          expire_route(state, route)
           # Cut local streams without retiring the remote owner's ID.
           notify(
             state,

@@ -10,6 +10,13 @@ service:
   port: 4000
   epmdPort: 4369
   distPort: 9100
+metrics:
+  # Cross-namespace scrapes also need an ingress policy for the Prometheus pods.
+  serviceMonitor:
+    enabled: false
+    interval: "30s"
+    scrapeTimeout: "10s"
+    path: "/metrics"
 cluster:
   dataRegion: "eu-west-1"
   netTicktimeMs: 10000

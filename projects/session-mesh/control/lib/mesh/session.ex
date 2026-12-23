@@ -6,6 +6,7 @@ defmodule Mesh.Session do
   """
   @behaviour :gen_statem
   alias Mesh.{Policy, Principal, ReplyToken, Runtime, SessionSup, Topic}
+  alias Mesh.Store.Mailbox
 
   def child_spec(arg),
     do: %{id: __MODULE__, start: {__MODULE__, :start_link, [arg]}, restart: :temporary}
@@ -133,6 +134,7 @@ defmodule Mesh.Session do
 
         data = %{
           opts: opts,
+          mailbox: mailbox(opts),
           principal: principal,
           topics: principal.attested_topics,
           generation: 1,
@@ -152,13 +154,65 @@ defmodule Mesh.Session do
           routes: %{}
         }
 
-        join(data, [actor, uid, {:tenant, principal.tenant_id} | topic_groups(data)])
-        data = if snapshot, do: merge_snapshot(data, snapshot), else: data
-        announce(state, data, peers)
-        timers = if state == :parked, do: [idle_timer(data)], else: []
-        {:ok, state, data, [expiry_timer(data) | timers]}
+        join(data, topic_groups(data))
+
+        with {:ok, data} <- restore(data, snapshot),
+             :ok <- persist(data) do
+          join(data, [actor, uid, {:tenant, principal.tenant_id}])
+          announce(state, data, peers)
+          timers = if state == :parked, do: [idle_timer(data)], else: []
+          {:ok, state, data, [expiry_timer(data) | timers]}
+        else
+          {:error, _} -> {:stop, :unavailable}
+        end
     end
   end
+
+  defp mailbox(opts) do
+    if opts[:config].adapters.mailbox_store.backend in [:disk, :postgres],
+      do: opts[:mailbox_store] || Mailbox
+  end
+
+  # A live handoff is authoritative. A previous local copy can contain
+  # messages already acknowledged on the node sending the handoff.
+  defp restore(data, snapshot) when not is_nil(snapshot), do: {:ok, merge_snapshot(data, snapshot)}
+  defp restore(%{mailbox: nil} = data, nil), do: {:ok, data}
+
+  defp restore(%{principal: p} = data, nil) do
+    case Mailbox.load(p.tenant_id, Principal.actor_uid(p), server: data.mailbox) do
+      :not_found ->
+        {:ok, data}
+
+      {:ok, saved} ->
+        next = merge_snapshot(data, Map.put(saved, :topics, []))
+        {:ok, %{next | session_epoch: max(saved.session_epoch, data.session_epoch)}}
+
+      error ->
+        error
+    end
+  end
+
+  defp persist(%{mailbox: nil}), do: :ok
+
+  defp persist(%{principal: p} = data) do
+    saved =
+      data
+      |> Map.take([:session_epoch, :pending, :consumed, :routes])
+      |> Map.put(:inbox, :queue.from_list(entries(data)))
+
+    Mailbox.save(p.tenant_id, Principal.actor_uid(p), saved, server: data.mailbox)
+  end
+
+  # Stop on an ambiguous write. The next attachment reads the committed
+  # snapshot before accepting further deliveries or acknowledging a retry.
+  defp commit(from, result, data) do
+    case persist(data) do
+      :ok -> respond(from, result, data)
+      {:error, _} -> unavailable(from)
+    end
+  end
+
+  defp unavailable(from), do: {:stop_and_reply, :normal, [{:reply, from, {:error, :unavailable}}]}
 
   @doc false
   def rank(%{session_epoch: epoch, state: state}, pid),
@@ -244,9 +298,12 @@ defmodule Mesh.Session do
   end
 
   def handle_event(:cast, {:handoff_state, snapshot}, state, data) when state in @active do
-    if same_owner?(snapshot.principal, data.principal),
-      do: {:keep_state, merge_snapshot(data, snapshot)},
-      else: :keep_state_and_data
+    if same_owner?(snapshot.principal, data.principal) do
+      next = merge_snapshot(data, snapshot)
+      if persist(next) == :ok, do: {:keep_state, next}, else: {:stop, :unavailable}
+    else
+      :keep_state_and_data
+    end
   end
 
   # A third node can supersede the winner before its transfer arrives.
@@ -260,7 +317,7 @@ defmodule Mesh.Session do
       next = merge_snapshot(data, snapshot)
       next = %{next | session_epoch: max(next.session_epoch, snapshot.session_epoch)}
       announce(state, next)
-      respond(from, {:ok, self()}, next)
+      commit(from, {:ok, self()}, next)
     else
       respond(from, {:error, :not_found})
     end
@@ -307,8 +364,12 @@ defmodule Mesh.Session do
         )
 
       next = update_topics(next, claimed)
-      announce(:attached, next)
-      {:next_state, :attached, next, [{:reply, from, {:ok, self()}}, expiry_timer(next)]}
+      if persist(next) == :ok do
+        announce(:attached, next)
+        {:next_state, :attached, next, [{:reply, from, {:ok, self()}}, expiry_timer(next)]}
+      else
+        unavailable(from)
+      end
     else
       respond(from, {:error, :not_found})
     end
@@ -498,7 +559,7 @@ defmodule Mesh.Session do
         MapSet.member?(ids, msg.msg_id)
       end)
 
-    respond(from, {:ok, length(removed)}, refill(data, kept))
+    commit(from, {:ok, length(removed)}, refill(data, kept))
   end
 
   defp dispatch({:topics, topics}, from, data) do
@@ -517,13 +578,13 @@ defmodule Mesh.Session do
     id = id()
     join(data, [{:route, data.principal.tenant_id, id}])
     route = Map.put(route, :route_id, id)
-    respond(from, {:ok, route}, put_in(data.routes[id], route))
+    commit(from, {:ok, route}, put_in(data.routes[id], route))
   end
 
   defp dispatch({:unexpose, id}, from, data) do
     if Map.has_key?(data.routes, id) do
       :pg.leave(scope(data), {:route, data.principal.tenant_id, id}, self())
-      respond(from, :ok, %{data | routes: Map.delete(data.routes, id)})
+      commit(from, :ok, %{data | routes: Map.delete(data.routes, id)})
     else
       respond(from, {:error, :not_found})
     end
@@ -543,7 +604,7 @@ defmodule Mesh.Session do
     with true <- is_nil(expected) or expected == data.principal,
          :ok <- authorize(sender, data.principal, action, data.opts),
          {:ok, next, msg_id} <- enqueue(data, sender, payload, topic, token) do
-      respond(from, {:ok, %{msg_id: msg_id}}, next)
+      commit(from, {:ok, %{msg_id: msg_id}}, next)
     else
       false -> respond(from, {:error, :not_found})
       error -> respond(from, error)
@@ -561,12 +622,12 @@ defmodule Mesh.Session do
         respond(from, {:error, :overloaded})
 
       true ->
-        respond(from, :ok, put_in(data.pending[id], expiry))
+        commit(from, :ok, put_in(data.pending[id], expiry))
     end
   end
 
   defp dispatch({:cancel, id}, from, data),
-    do: respond(from, :ok, %{data | pending: Map.delete(data.pending, id)})
+    do: commit(from, :ok, %{data | pending: Map.delete(data.pending, id)})
 
   defp dispatch({:reply, sender, claims, payload}, from, data) do
     with true <- claims.origin_id == data.principal.actor_id,
@@ -591,7 +652,7 @@ defmodule Mesh.Session do
           {:ok, next, _} ->
             consumed = Map.put(next.consumed, id, {hash, System.system_time(:millisecond)})
 
-            respond(from, {:ok, :accepted}, %{
+            commit(from, {:ok, :accepted}, %{
               next
               | pending: Map.delete(next.pending, id),
                 consumed: consumed

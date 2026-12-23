@@ -27,10 +27,14 @@ genrule(
         "@hex_archive//file",
         "@otp_ubuntu2204_amd64//:Install",
         "@otp_ubuntu2204_amd64//:otp",
+        "@postgres_test//:postgres",
         "@rebar3//file",
     ],
     outs = ["mix_test.txt"],
-    cmd = "ENVOY_BIN=\"$$PWD/$(location @envoy_proxy_test_bin//:binary)\" " +
+    cmd = "for f in $(locations @postgres_test//:postgres); do " +
+          "case $$f in */bin/initdb) export POSTGRES_BIN_DIR=\"$$PWD/$${f%/initdb}\"; break;; esac; done; " +
+          "test -x \"$$POSTGRES_BIN_DIR/postgres\"; " +
+          "ENVOY_BIN=\"$$PWD/$(location @envoy_proxy_test_bin//:binary)\" " +
           "SUBSTRATE_ADAPTER_BIN=\"$$PWD/$(location //projects/session-mesh/adapters/substrate:substrate-adapter)\" " +
           "KUBERNETES_ADAPTER_BIN=\"$$PWD/$(location //projects/session-mesh/adapters/kubernetes:kubernetes-adapter)\" " +
           "METER_ADAPTER_BIN=\"$$PWD/$(location //projects/session-mesh/adapters/meter:meter-adapter)\" " +

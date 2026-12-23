@@ -21,6 +21,7 @@ flowchart LR
 | `homelab` | `ate-bridge` maps Substrate actors to mesh principals. `broker-meter` connects spend reservations and settlements to `factory-broker`. | `projects/session-mesh/homelab` | `mesh.v1` | Actor credentials and charge tokens | Substrate and broker credentials at activation |
 | `image` | Wolfi/apko OCI image layering the OTP release onto `erlang-27` | `projects/session-mesh/image` | `erlang-27=27.3.4.16-r0` | None (build image) | None |
 | `chart` | Standalone Helm chart for 3-replica regional BEAM StatefulSet | `projects/session-mesh/chart` | Chart 0.1.0 | None (manifests) | References Kubernetes Secret for distribution TLS |
+| `observability` | Prometheus alerts and a Grafana dashboard for the control plane | `projects/session-mesh/observability` | promtool 3.15.1 / Grafana schema 39 | Metrics from `/metrics` | None |
 | `deploy` | Homelab zone policy and ArgoCD Application (`replicaCount: 0`). The parent sync excludes the TLS and Cilium manifests. | `projects/session-mesh/deploy` | Chart 0.1.0 | None (GitOps overlay) | None (staged off) |
 | `specs` | Formal TLA+ specs (`session_lifecycle`, `spend_conservation`) | `projects/session-mesh/specs` | TLC | None (models) | None |
 | `examples` | Local Docker Compose stack and declarative YAML configs | `projects/session-mesh/examples` | Envoy 1.40.2 | Local dev fixtures only | Dev-only fixture tokens |
