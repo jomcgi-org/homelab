@@ -12,12 +12,19 @@ py_test(
     args = ["$(rootpath backup_mirror_test.py)"],
     data = [
         ":chart",
+        "//projects/factory/db/resources:cluster.yaml",
+        "//projects/factory/temporal-db/resources:cluster.yaml",
+        "//projects/home-cluster/platform/authentik/chart",
         "//projects/home-cluster/platform/backup-mirror:manifests",
         "//projects/home-cluster/platform/garage/resources:backup_resources",
         "//projects/home-cluster/platform/onepassword:admission.yaml",
         "@multitool//tools/helm",
+        "@multitool//tools/rclone",
     ],
-    env = {"HELM_BIN": "$(rootpath @multitool//tools/helm)"},
+    env = {
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+        "RCLONE_BIN": "$(rootpath @multitool//tools/rclone)",
+    },
     deps = [
         "@pip//pytest",
         "@pip//pyyaml",

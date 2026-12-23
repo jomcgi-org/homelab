@@ -1,6 +1,6 @@
 apiVersion: v2
 name: backup-mirror
-description: Copy-only off-cluster R2 mirror for Garage backup buckets
+description: Encrypted off-cluster R2 copy of the Garage backup buckets
 type: application
 version: 0.1.0
 appVersion: "1.76.0"

@@ -244,7 +244,10 @@ firewall off on a node, run
 deletes only its own table. Add a node IP to the `nodes` set in
 `nodes/factory-firewall.nft` before the node joins.
 
-A lost cluster is rebuilt with steps 2 to 4. That recreates everything in
+A lost cluster is rebuilt with steps 2 to 4. If the off-site backup mirror was
+active, first do step 1 of its
+[restore guide](platform/backup-mirror/README.md#after-the-loss-of-the-cluster).
+Without that step, the databases start empty. The rebuild recreates everything in
 Git and new Substrate keys, but not Substrate's state: its PostgreSQL (actors,
 templates, atespaces) and its actor snapshots have no backup yet, so they are
 lost with the cluster or with the node holding their volume. The Substrate
@@ -1041,9 +1044,10 @@ To start empty instead, bump `serverName` to the next version. The old
 prefix ages out only by hand.
 
 After rollout, confirm two healthy instances, `ContinuousArchiving=True`
-and a completed base backup in Garage. Recovery also needs the existing
-`authentik-secrets`, including `AUTHENTIK_SECRET_KEY` and the OIDC client
-secrets. Their 1Password copies and an isolated restore drill remain on
+and a completed base backup in Garage. A restored database accepts new values in
+`authentik-secrets`: the blueprints write the OIDC client secrets to it, and a
+new `AUTHENTIK_SECRET_KEY` only ends the sessions. A 1Password copy of the
+Secret and an isolated restore drill remain on
 [#7952](https://github.com/jomcgi-org/homelab/issues/7952). Move the backup to
 the barman-cloud plugin before CNPG 1.32.
 
@@ -2462,6 +2466,7 @@ holds it (`public_test` checks this). A refused R2 key shows through
 | `factory-r2-public-mirror` | `<mirror>-r2` of each mirror CronJob in `factory-public` |
 | `r2-s3-public-read` | `jomcgi-site-r2-read` in `jomcgi-site-prod` and `jomcgi-site-dev` |
 | `grimoire-migration-r2` | `grimoire-migration-r2` in `grimoire` |
+| `factory-r2-offsite-backups` | The same name in `backup-mirror`, when the [mirror](platform/backup-mirror/README.md) is switched on |
 
 For `FactoryEgressIPChanged`, allow the new address in each credential:
 

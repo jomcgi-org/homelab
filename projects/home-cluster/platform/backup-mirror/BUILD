@@ -23,8 +23,10 @@ exports_files(
 filegroup(
     name = "manifests",
     srcs = [
+        "README.md",
         "application.yaml",
         "kustomization.yaml",
+        "offsite.sh",
     ],
     visibility = ["//projects/home-cluster/platform/backup-mirror/chart:__pkg__"],
 )

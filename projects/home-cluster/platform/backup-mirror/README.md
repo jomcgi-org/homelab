@@ -1,30 +1,262 @@
 # Off-cluster R2 backup mirror
 
-Copy-only daily mirror of the four platform Garage backup buckets
-(`factory-db-backups`, `temporal-db-backups`, `authentik-pg-backups`,
-`home-assistant-backups`) into a private Cloudflare R2 bucket.
+Each day at 04:00 UTC, a job copies the backups in four Garage buckets to one
+private Cloudflare R2 bucket: `factory-db-backups`, `temporal-db-backups`,
+`authentik-pg-backups` and `home-assistant-backups`. The job encrypts each
+object before it leaves the cluster.
 
-The job runs `rclone copy` and never runs `sync`, `delete`, or `purge`, so a
-compromised cluster pod cannot erase historical archives in R2. Retention is
-enforced on the Cloudflare R2 bucket via a bucket lifecycle rule under separate
-Cloudflare admin credentials.
+```mermaid
+flowchart LR
+    G["Garage<br/>backup buckets"] -->|new objects| C["rclone crypt<br/>password from 1Password"]
+    C -->|encrypted content| R["R2 bucket<br/>locked for 13 days"]
+    R -->|read back and decrypt| K{"Same bytes<br/>as Garage?"}
+    K -->|no| F["The Job fails"]
+    K -->|yes| D["Delete copies older than 14 days<br/>that Garage no longer holds"]
+```
+
+- **Cloudflare cannot read a backup.** It can see the names and sizes of the
+  objects. 1Password holds the password. Without it, nobody can restore a copy.
+- **A copy is final.** The job copies only new objects. Its token can also overwrite
+  and delete, so a
+  [bucket lock](https://developers.cloudflare.com/r2/buckets/bucket-locks/) refuses
+  both for 13 days. The token cannot change the lock.
+- **Each run tests the copies.** It reads back the copy of each object that Garage
+  holds, decrypts it and compares every byte. Only then does it delete old copies.
+- **Each Garage has its own directory in R2.** The name is the time when this Garage
+  made the bucket `factory-db-backups`, for example `20261114T103321`. A rebuilt
+  cluster makes new buckets. So its job cannot delete the copies of the lost cluster.
+  A new `factory-db-backups` or another first source in
+  [values.yaml](chart/values.yaml) starts a new directory too. Nothing prunes the old
+  one.
+- **A wrong delete in Garage reaches R2 after 14 days.** The job then deletes the
+  copies too, and it does not fail.
+- **A restore can lose more than one day of data.** The job runs one time each day,
+  and leaves out objects that are younger than 20 minutes.
+- **No drill reads R2.** The weekly drills restore
+  [`factory-db`](../../../factory/db/drill/recovery.yaml) and
+  [`temporal-db`](../../../factory/temporal-db/drill/recovery.yaml) from Garage.
+
+The job does not copy the other buckets in
+[bucket-owners.json](../garage/resources/bucket-owners.json), the etcd snapshots or
+the k3s server token.
 
 ## Activation
 
 The Application ships staged off (`suspend: true`, `onepassword.enabled: false`).
-Before activating:
+An operator activates it:
 
-1. In Cloudflare R2, create private bucket `factory-offsite-backups` with a
-   lifecycle rule expiring old objects (for example 30 days) and no public
-   domain or r2.dev access.
-2. Create a scoped R2 API token restricted to bucket `factory-offsite-backups`
-   (Object Read & Write, with Client IP Address Filtering matching the home
-   egress IPv4 address).
-3. In 1Password vault `k8s-homelab`, create item `factory-r2-offsite-backups`
-   with fields `access-key-id`, `secret-access-key`, and `s3-api-endpoint`
-   (`https://7c56b458cd657d96b095c63d181c051f.r2.cloudflarestorage.com`).
-4. Flip `onepassword.enabled: true` and `suspend: false` in `chart/values.yaml`
-   through a reviewed PR, then trigger one manual Job (`kubectl -n backup-mirror
-   create job --from=cronjob/backup-mirror manual-1`) and verify all four
-   prefixes (`factory-db/`, `temporal-db/`, `authentik-pg/`, `home-assistant/`)
-   populate in R2.
+1. Decide if the Discord archive may leave the cluster in encrypted form.
+   `factory-db-backups` holds it.
+   [server-agents.md](../../../factory/discord/server-agents.md) says that its rows
+   stay in the cluster and that no job exports them. Change that text in the PR of
+   step 6.
+2. In Cloudflare R2, create the private bucket `factory-offsite-backups`, with no
+   public domain and no r2.dev access. Add a bucket lock rule of 13 days for the
+   whole bucket. Do not add a lifecycle rule that deletes objects: it would delete
+   the last copies while the cluster is down.
+3. Create an Object Read & Write token for this bucket only. Set its client IP
+   filter to the home egress IPv4 address.
+4. In the 1Password vault `k8s-homelab`, create the item
+   `factory-r2-offsite-backups` with these fields:
+   - `access-key-id` and `secret-access-key`
+   - `s3-api-endpoint`:
+     `https://7c56b458cd657d96b095c63d181c051f.r2.cloudflarestorage.com`
+   - `crypt-password` and `crypt-salt`: 40 random letters and digits each. To change
+     them later, use a new bucket.
+5. Save the values of three Secrets of the namespace `factory` in 1Password:
+   `factory-itsaplan`, `factory-itsaplan-admin` and `factory-itsaplan-joe-sessions`.
+   The restored itsaplan needs them, and only the cluster holds them.
+6. In `chart/values.yaml`, set `onepassword.enabled: true` and `suspend: false`
+   through a reviewed PR.
+7. Wait for the first Job. Kubernetes starts it at once, because the CronJob missed
+   a run while it was suspended. The Job must end as Complete.
+8. On a computer that is not in the cluster, copy one object and open it. This
+   proves that the password in 1Password decrypts the copies:
+
+   ```sh
+   ./offsite.sh lsf --recursive OFFSITE:
+   ./offsite.sh copy "OFFSITE:<object>" .
+   ```
+
+9. Test the lock with the same object. This command must fail with
+   `ObjectLockedByBucketPolicy`. If it deletes the copy, correct the lock. The next
+   run copies the object again:
+
+   ```sh
+   ./offsite.sh deletefile "OFFSITE:<object>"
+   ```
+
+## Restore
+
+[offsite.sh](offsite.sh) runs rclone on the decrypted copies. It needs a signed-in
+1Password CLI and rclone (tested with 1.60.1 and 1.76.0), and nothing from the
+cluster:
+
+```sh
+./offsite.sh lsf --recursive OFFSITE:
+./offsite.sh copy "OFFSITE:<object>" .
+```
+
+The token in 1Password works only from the home address. In another place, first
+create an Object Read only token for the bucket. Put its two values in
+`RCLONE_CONFIG_R2_ACCESS_KEY_ID` and `RCLONE_CONFIG_R2_SECRET_ACCESS_KEY`.
+
+### After the loss of the cluster
+
+Argo CD builds what Git describes: empty databases. So change Git before the
+[rebuild](../../README.md#bootstrap-and-rebuild).
+
+1. Merge a PR that makes each database recover from the directory `from-r2` of its
+   Garage bucket. Its new backups get a new `serverName`, because a database does not
+   archive into a directory that holds other backups. Tests pin the old values, and
+   `factory review` runs in the lost cluster. So an organization admin merges this PR
+   past the checks, and a later PR corrects the tests.
+
+   For `factory-db`, set these values in
+   [cluster.yaml](../../../factory/db/resources/cluster.yaml). Use the new
+   `serverName` in the [drill](../../../factory/db/drill/recovery.yaml) too:
+
+   ```yaml
+   spec:
+     bootstrap:
+       recovery: # replaces initdb and keeps its fields
+         source: from-r2
+         database: itsaplan
+         owner: itsaplan
+         secret:
+           name: factory-db-itsaplan-login
+     externalClusters:
+       - name: from-r2
+         plugin:
+           name: barman-cloud.cloudnative-pg.io
+           parameters:
+             barmanObjectName: factory-db-backups
+             serverName: from-r2
+     plugins:
+       - name: barman-cloud.cloudnative-pg.io
+         enabled: true
+         isWALArchiver: true
+         parameters:
+           barmanObjectName: factory-db-backups
+           serverName: factory-db-v2
+   ```
+
+   For `temporal-db`, do the same in its
+   [cluster.yaml](../../../factory/temporal-db/resources/cluster.yaml) and its
+   [drill](../../../factory/temporal-db/drill/recovery.yaml). Keep the fields of its
+   own `initdb`. Its store is `temporal-db-backups`, and its new `serverName` is
+   `temporal-db-v2`.
+
+   For `authentik-pg`, merge these values into the `cnpg` block of
+   [values-factory.yaml](../authentik/chart/values-factory.yaml). Copy the two empty
+   ones from `cnpg.backup`:
+
+   ```yaml
+   cnpg:
+     bootstrap:
+       recovery:
+         source: from-r2
+         database: authentik
+         owner: authentik
+     externalClusters:
+       - name: from-r2
+         barmanObjectStore:
+           destinationPath:
+           endpointURL:
+           serverName: from-r2
+           s3Credentials:
+             accessKeyId: { name: authentik-pg-s3, key: AWS_ACCESS_KEY_ID }
+             secretAccessKey: { name: authentik-pg-s3, key: AWS_SECRET_ACCESS_KEY }
+             region: { name: authentik-pg-s3, key: AWS_REGION }
+     backup:
+       serverName: authentik-pg-v2
+   ```
+
+2. Do the rebuild. Each database repeats its recovery until it finds a base backup.
+   Until then, this status is normal:
+   `Cluster is unrecoverable and needs manual intervention`.
+3. Find the directory of the lost cluster, `<garage>` in the next steps. Its name is
+   the newest one from before the rebuild. The names of its base backups show their
+   dates, and the newest must be from the last days before the loss:
+
+   ```sh
+   ./offsite.sh lsf OFFSITE:
+   ./offsite.sh lsf --recursive --files-only --include backup.info "OFFSITE:<garage>"
+   ```
+
+4. With an operator kubeconfig, copy the backups of each database to Garage. A
+   recovery starts when it finds a `backup.info`, so these files go last:
+
+   ```sh
+   kubectl -n garage port-forward svc/garage 3900 &
+   export GARAGE_KEY_FROM=factory-db/factory-db-s3
+   from="OFFSITE:<garage>/factory-db/factory-db-v1"
+   to=GARAGE:factory-db-backups/from-r2
+   ./offsite.sh copy --exclude backup.info "$from" "$to" &&
+     ./offsite.sh copy "$from" "$to" &&
+     ./offsite.sh lsf "$to/base"
+   ```
+
+   The last command lists the base backups that arrived. After an error, run the
+   three commands again. An empty list means that `from` has a wrong name: rclone
+   copies nothing then, and reports no error.
+
+   | Directory in `<garage>` | Garage bucket | `GARAGE_KEY_FROM` |
+   | --- | --- | --- |
+   | `factory-db` | `factory-db-backups` | `factory-db/factory-db-s3` |
+   | `temporal-db` | `temporal-db-backups` | `temporal-db/temporal-db-s3` |
+   | `authentik-pg` | `authentik-pg-backups` | `authentik/authentik-pg-s3` |
+   | `home-assistant` | `home-assistant-backups` | `home-assistant/home-assistant-backups-s3` |
+
+5. Put the values from 1Password back in the three itsaplan Secrets
+   ([guide](../../README.md#itsaplan)). If itsaplan already runs, delete its pods,
+   because they hold the new keys. Authentik needs no old Secret: its blueprints write
+   the new client secrets to the restored database.
+6. Copy the newest archive of Home Assistant, and then the newest of Zigbee2MQTT:
+
+   ```sh
+   export GARAGE_KEY_FROM=home-assistant/home-assistant-backups-s3
+   ./offsite.sh lsf --recursive "OFFSITE:<garage>/home-assistant"
+   archive="home-assistant/home-assistant-<time>.tar.gz"
+   ./offsite.sh copyto "OFFSITE:<garage>/home-assistant/$archive" \
+     "GARAGE:home-assistant-backups/$archive"
+   ```
+
+   Then [restore each one by its name](../../../home-assistant/README.md#backup-and-restore),
+   because the new cluster makes newer archives of the empty volumes. Do it on the same
+   day: the nightly backup deletes each archive that is older than 30 days.
+7. Look for your data in each database. An empty database is healthy too.
+8. After 14 days of new backups in R2, delete what nothing prunes. For `from-r2`, use
+   the port and the key of step 4, and do it for each database:
+
+   ```sh
+   ./offsite.sh purge GARAGE:factory-db-backups/from-r2
+   ./offsite.sh purge "OFFSITE:<garage>"
+   ```
+
+If a database was already created empty, or if it recovered the wrong data, repeat
+its recovery after steps 1 and 4:
+
+1. Stop Argo CD for the Application, as in step 1 of the
+   [Home Assistant guide](../../../home-assistant/README.md#backup-and-restore).
+2. Delete the `Cluster`, and wait until its pods are gone. They archive one last WAL
+   file when they stop.
+3. Purge the directory of the new `serverName` from the Garage bucket, as in step 8
+   above. If `from` had a wrong name, purge `from-r2` too, and do step 4 above again.
+4. Start Argo CD for the Application. It makes the `Cluster` again. For `authentik-pg`,
+   then delete the Authentik pods, because they hold the old database password.
+
+## If the Job fails
+
+- `contents differ` or `sizes differ`: Garage changed an object after its copy.
+- `failed to authenticate decrypted block`: the copy is damaged, or the password
+  changed.
+- `0 backups in 12 objects`: the bucket in Garage holds no base backup and no archive.
+- `cannot read when Garage made factory-db-backups`: Garage did not answer, or the key
+  of the job has no access to this bucket. The job then copies and deletes nothing.
+
+After a changed object or a damaged copy, the job keeps the first copy. It fails each
+day until Garage deletes the object. This takes about 4 days for a database and 30
+days for Home Assistant. The next backup is a complete new copy. To end the failure
+sooner, remove the lock rule, delete the copy with `./offsite.sh deletefile`, and add
+the rule again.

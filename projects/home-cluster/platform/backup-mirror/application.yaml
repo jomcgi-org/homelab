@@ -1,4 +1,4 @@
-# Off-cluster copy-only mirror of Garage backup buckets to private Cloudflare R2.
+# Daily encrypted copy of Garage backup buckets to private Cloudflare R2.
 # Staged off (suspend: true, onepassword.enabled: false) until the private R2
 # bucket and 1Password item factory-r2-offsite-backups are provisioned.
 apiVersion: argoproj.io/v1alpha1
