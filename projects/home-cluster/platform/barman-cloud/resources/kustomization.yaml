@@ -39,3 +39,33 @@ patches:
       - op: replace
         path: /rules/5/verbs
         value: [get, list, watch]
+  # CloudNativePG loads this plugin before each reconcile of a database that uses
+  # it, failover included. Keep one replica serving on another node when a node dies.
+  - target:
+      kind: Deployment
+      name: barman-cloud
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: barman-cloud
+      spec:
+        replicas: 2
+        template:
+          spec:
+            priorityClassName: factory-platform
+            affinity:
+              podAntiAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  - labelSelector:
+                      matchLabels:
+                        app: barman-cloud
+                    topologyKey: kubernetes.io/hostname
+            containers:
+              - name: barman-cloud
+                resources:
+                  requests:
+                    cpu: 10m
+                    memory: 96Mi
+                  limits:
+                    memory: 256Mi
