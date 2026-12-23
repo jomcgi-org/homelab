@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -108,67 +110,127 @@ func (c *Adapter) tokenRequest(ctx context.Context, values url.Values) (provider
 	return c.tokenRequestBody(ctx, values.Encode())
 }
 
+// tokenRequestBody posts one OAuth form. A 200 can hold the only copy of a
+// rotated refresh token, so nothing else in the response can make it fail. The
+// error for a refused request quotes only an OAuth code, because an issuer can
+// repeat the credential in its text.
 func (c *Adapter) tokenRequestBody(ctx context.Context, body string) (provider.TokenResponse, error) {
-	var out provider.TokenResponse
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.issuer()+"/oauth/token", strings.NewReader(body))
 	if err != nil {
-		return out, err
+		return provider.TokenResponse{}, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
-		return out, err
+		return provider.TokenResponse{}, err
 	}
 	defer resp.Body.Close()
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return out, err
+	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxTokenResponse))
+	var wire struct {
+		IDToken      string          `json:"id_token"`
+		AccessToken  string          `json:"access_token"`
+		RefreshToken string          `json:"refresh_token"`
+		ExpiresIn    json.RawMessage `json:"expires_in"`
+		Error        json.RawMessage `json:"error"`
+		Code         json.RawMessage `json:"code"`
 	}
-	if err := json.Unmarshal(respBody, &out); err != nil {
-		return out, fmt.Errorf("decode token response: %w", err)
-	}
+	// A field of the wrong type stays empty and the others still decode. A
+	// response that is cut or not JSON has no token and no code.
+	_ = json.Unmarshal(raw, &wire)
 	if resp.StatusCode != http.StatusOK {
-		if out.Error != "" {
-			if out.Error == "refresh_token_reused" {
-				return out, fmt.Errorf("oauth token request: %w", provider.ErrRefreshTokenReused)
-			}
-			if out.Error == "invalid_grant" || out.Error == "invalid_request" || out.Error == "expired_token" {
-				return out, fmt.Errorf("oauth token request: %s: %w", out.Error, provider.ErrInvalidGrant)
-			}
-			return out, fmt.Errorf("oauth token request: %s", out.Error)
-		}
-		return out, fmt.Errorf("oauth token request returned %s", resp.Status)
+		return provider.TokenResponse{}, tokenError(resp.StatusCode, oauthCode(wire.Error, wire.Code))
 	}
-	if out.ExpiresIn > 0 {
-		out.ExpiresAt = time.Now().Add(time.Duration(out.ExpiresIn) * time.Second)
-	} else if out.AccessToken != "" {
-		out.ExpiresAt, err = jwtExpiry(out.AccessToken)
-		if err != nil {
-			return out, fmt.Errorf("parse access token expiry: %w", err)
+	if wire.AccessToken == "" && wire.RefreshToken == "" {
+		if readErr != nil {
+			return provider.TokenResponse{}, readErr
 		}
+		return provider.TokenResponse{}, errors.New("oauth token response holds no token")
+	}
+	out := provider.TokenResponse{IDToken: wire.IDToken, AccessToken: wire.AccessToken, RefreshToken: wire.RefreshToken}
+	if out.AccessToken != "" {
+		out.ExpiresAt = tokenExpiry(wire.ExpiresIn, out.AccessToken, time.Now())
 	}
 	return out, nil
 }
 
-func jwtExpiry(token string) (time.Time, error) {
+const (
+	// maxTokenResponse is far above a real response of a few KiB.
+	maxTokenResponse = 1 << 20
+	// unknownTokenLife applies when the response tells no usable expiry. Codex
+	// refreshes a token at the same age.
+	unknownTokenLife = 8 * 24 * time.Hour
+	// maxTokenLife rejects an expiry in the wrong unit. The grant Secret cannot
+	// give back a year above 9999.
+	maxTokenLife = 365 * 24 * time.Hour
+)
+
+// tokenError reports ErrInvalidGrant only for a refusal that Codex calls
+// permanent too, because the broker then waits for a new device login.
+func tokenError(status int, code string) error {
+	refused := status == http.StatusBadRequest || status == http.StatusUnauthorized
+	switch {
+	case code == "":
+		return fmt.Errorf("oauth token request returned HTTP %d", status)
+	case code == "refresh_token_reused":
+		return fmt.Errorf("oauth token request: %w", provider.ErrRefreshTokenReused)
+	case code == "refresh_token_expired", code == "refresh_token_invalidated",
+		refused && (code == "invalid_grant" || code == "expired_token"):
+		return fmt.Errorf("oauth token request: %s: %w", code, provider.ErrInvalidGrant)
+	}
+	return fmt.Errorf("oauth token request returned HTTP %d: %s", status, code)
+}
+
+// codeShape matches an OAuth error code and no credential.
+var codeShape = regexp.MustCompile(`^[a-z_]{1,64}$`)
+
+// oauthCode reads {"error":"<code>"}, {"error":{"code":"<code>"}} and
+// {"code":"<code>"}, in the order that Codex reads them. auth.openai.com
+// answers a refused refresh with the object.
+func oauthCode(errorField, codeField json.RawMessage) string {
+	var plain, topLevel string
+	var object struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal(errorField, &plain)
+	_ = json.Unmarshal(errorField, &object)
+	_ = json.Unmarshal(codeField, &topLevel)
+	for _, candidate := range []string{plain, object.Code, topLevel} {
+		if code := strings.ToLower(strings.TrimSpace(candidate)); codeShape.MatchString(code) {
+			return code
+		}
+	}
+	return ""
+}
+
+// tokenExpiry prefers expires_in, a number or a string, over the JWT's exp.
+func tokenExpiry(expiresIn json.RawMessage, access string, now time.Time) time.Time {
+	seconds, err := strconv.ParseFloat(strings.Trim(string(expiresIn), `"`), 64)
+	if err == nil && seconds > 0 && seconds <= maxTokenLife.Seconds() {
+		return now.Add(time.Duration(seconds * float64(time.Second)))
+	}
+	if expiry, ok := jwtExpiry(access); ok && !expiry.After(now.Add(maxTokenLife)) {
+		return expiry
+	}
+	return now.Add(unknownTokenLife)
+}
+
+func jwtExpiry(token string) (time.Time, bool) {
 	parts := strings.Split(token, ".")
 	if len(parts) < 2 {
-		return time.Time{}, errors.New("access token is not a JWT")
+		return time.Time{}, false
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, false
 	}
 	var claims struct {
-		Exp int64 `json:"exp"`
+		Exp float64 `json:"exp"`
 	}
-	if err := json.Unmarshal(raw, &claims); err != nil {
-		return time.Time{}, err
+	// 1e11 seconds is the year 5138, so a larger exp is in milliseconds.
+	if json.Unmarshal(raw, &claims) != nil || claims.Exp <= 0 || claims.Exp > 1e11 {
+		return time.Time{}, false
 	}
-	if claims.Exp == 0 {
-		return time.Time{}, errors.New("access token has no exp")
-	}
-	return time.Unix(claims.Exp, 0), nil
+	return time.Unix(int64(claims.Exp), 0), true
 }
 
 func (c *Adapter) postJSON(ctx context.Context, path string, payload any, out any) error {

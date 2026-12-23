@@ -45,13 +45,14 @@ type AuthorizationCodeResponse struct {
 	CodeVerifier      string `json:"code_verifier"`
 }
 
+// TokenResponse holds the fields that one response carried. An empty field was
+// absent, so the stored value stays valid.
 type TokenResponse struct {
-	IDToken      string    `json:"id_token"`
-	AccessToken  string    `json:"access_token"`
-	RefreshToken string    `json:"refresh_token"`
-	ExpiresIn    FlexInt   `json:"expires_in"`
-	ExpiresAt    time.Time `json:"-"`
-	Error        string    `json:"error"`
+	IDToken      string
+	AccessToken  string
+	RefreshToken string
+	// ExpiresAt belongs to AccessToken.
+	ExpiresAt time.Time
 }
 
 type Adapter interface {
