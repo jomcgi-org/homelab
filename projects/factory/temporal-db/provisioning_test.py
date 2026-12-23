@@ -220,6 +220,7 @@ def test_cluster_configuration_and_no_superuser():
         "limits": {"memory": "1Gi"},
     }
     assert spec["postgresql"]["parameters"] == {
+        "synchronous_commit": "local",
         "wal_compression": "zstd",
         "checkpoint_timeout": "15min",
     }
@@ -256,6 +257,23 @@ def test_cluster_configuration_and_no_superuser():
     assert vis["metadata"]["annotations"]["argocd.argoproj.io/sync-options"] == (
         "Prune=false,Delete=false"
     )
+
+
+def test_a_replica_that_missed_writes_does_not_become_the_primary():
+    cluster = next(
+        doc for doc in read("resources/cluster.yaml") if doc["kind"] == "Cluster"
+    )
+    postgresql = cluster["spec"]["postgresql"]
+    assert postgresql["synchronous"] == {
+        "method": "any",
+        # The operator refuses a number that is not below instances.
+        "number": cluster["spec"]["instances"] - 1,
+        # The default, required, stops all writes while the replica is away.
+        "dataDurability": "preferred",
+        "failoverQuorum": True,
+    }
+    # Commits do not wait for the replica.
+    assert postgresql["parameters"]["synchronous_commit"] == "local"
 
 
 def test_backup_plugin_and_objectstore(provisioning):

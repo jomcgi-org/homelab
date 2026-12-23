@@ -1046,6 +1046,48 @@ Secret and an isolated restore drill remain on
 [#7952](https://github.com/jomcgi-org/homelab/issues/7952). Move the backup to
 the barman-cloud plugin before CNPG 1.32.
 
+### Failover
+
+`factory-db` and `temporal-db` each have a primary and a replica. A commit does
+not wait for the replica, so a replica that was away misses writes until it
+streams again. The primary records in the object `FailoverQuorum` whether the
+replica has all writes:
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  empty: Record is empty
+  named: Record names the replica
+  [*] --> empty
+  empty --> named: the replica has all writes
+  named --> empty: the replica is not Ready
+```
+
+CloudNativePG reads this record when the primary is gone:
+
+| Record | Result |
+| --- | --- |
+| names the replica | The replica becomes the primary after about 75 seconds. |
+| is empty | The database is down until the node of the old primary returns. No write is lost. After 15 minutes, `CNPGPrimaryMissing` fires. |
+
+```bash
+kubectl -n temporal-db get failoverquorum temporal-db -o yaml
+```
+
+If that node is lost for good, promote the replica. The database then loses the
+writes that the replica missed. The WAL archive keeps them for three days, except
+for up to the last five minutes:
+
+```bash
+kubectl cnpg promote -n temporal-db temporal-db <replica pod>
+```
+
+The record has two limits. A primary that stops without warning can lose its
+last moments. A replica that is Ready but does not stream stays in the record,
+and a failover then loses the writes since the stream stopped.
+`CNPGReplicaMissing` reports such a replica after 30 minutes. `authentik-pg`
+keeps no such record.
+
 ### factory-db
 
 Install the barman-cloud plugin and its ObjectStore CRD first. Garage provisions
