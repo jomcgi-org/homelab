@@ -1,4 +1,5 @@
 {{- /* invariant: HOME-88-1 */ -}}
+{{- /* invariant: HOME-2226-1 */ -}}
 {{- if (.Values.githubApp | default dict).enabled }}
 apiVersion: v1
 kind: ConfigMap
@@ -44,7 +45,18 @@ data:
     maintain() (
       set -euo pipefail
       export MAINTENANCE_MODE="$1"
-      branch="renovate/${MAINTENANCE_MODE}-lock-maintenance"
+      # Renovate closes the PR of a renovate/ branch that it did not create.
+      branch="lock-maintenance/${MAINTENANCE_MODE}"
+      # The push below replaces this commit and no other. Read it before the
+      # checks, so that a commit that arrives later stops the push.
+      lease="$(git ls-remote origin "refs/heads/$branch" | cut -f1)"
+      if [[ -n "$lease" ]]; then
+        git fetch --depth=1 origin "$lease"
+        if [[ "$(git log -1 --format=%ce "$lease")" != "$(git config user.email)" ]]; then
+          echo "Preserving $branch: its last commit is not from this job"
+          return 0
+        fi
+      fi
       # Inspect existing ownership/holds before rewriting any remote branch.
       if node /opt/renovate-apko/pull-request.mjs preflight; then
         :
@@ -56,6 +68,8 @@ data:
       git reset --hard origin/main
       git checkout -B "$branch" origin/main
       git clean -fd
+      # Bazel reads generated files that git does not track.
+      ./bazel/sync/bazel-sync
       case "$MAINTENANCE_MODE" in
         apko)
           apko_roots=(projects)
@@ -93,13 +107,8 @@ data:
         [[ "$status" -eq 3 ]] && return 0
         return "$status"
       fi
-      if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
-        git fetch origin "$branch"
-        lease="$(git rev-parse FETCH_HEAD)"
-        git push --force-with-lease="refs/heads/${branch}:${lease}" origin "HEAD:refs/heads/${branch}"
-      else
-        git push origin "HEAD:refs/heads/${branch}"
-      fi
+      # An empty lease means that the branch must not exist.
+      git push --force-with-lease="refs/heads/${branch}:${lease}" origin "HEAD:refs/heads/${branch}"
       node /opt/renovate-apko/pull-request.mjs publish
     )
 

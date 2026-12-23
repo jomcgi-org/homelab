@@ -363,6 +363,7 @@ def test_factory_egress_matches_the_job_and_keeps_other_traffic_denied():
         "registry.k8s.io",
         "gcr.io",
         "bcr.bazel.build",
+        "bcr.cloudflaremirrors.com",
         "get.helm.sh",
         "helm.cilium.io",
         "cloudnative-pg.github.io",

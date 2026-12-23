@@ -2,24 +2,22 @@
 
 Renovate runs on the factory home cluster through the
 [factory Application](../application.yaml).
-It loads `values.yaml` then `values-factory.yaml` and renders a Kubernetes
-CronJob in namespace `renovate`. The factory has no Argo Workflows.
+It loads `values.yaml` then `values-factory.yaml` and renders two Kubernetes
+CronJobs in namespace `renovate`. The factory has no Argo Workflows.
 
-**The daily Renovate CronJob runs again (2026-11-29, HOME-953).** It was
-suspended from 2026-11-25 while its 4 GiB memory request fit no node. Its PRs
-come from `jomcgi-factory-renovate[bot]`, which is not in the reviewer's
-`reviewAuthors`, so they get no model review and wait for Joe while he
-assesses their frequency and usefulness. The weekly apko lock CronJob stays
-suspended: its PR comes from the factory App and would get a model review.
+| CronJob | Runs (America/Vancouver) | Work |
+| --- | --- | --- |
+| `renovate` | each hour | Scans the repository and opens dependency PRs. |
+| `renovate-apko-lock-maintenance` | Monday at 01:00 | Refreshes every `apko.lock.json` in one PR. |
+
+Both open their PRs as `jomcgi-factory-renovate[bot]`, and the factory reviewer
+reviews them. `suspend: true` in `values-factory.yaml` stops a schedule.
 HOME-878 moves the scan to a scheduled BuildBuddy action.
 
-**The CronJob ran daily until then.** Manual runs on 2026-11-15 verified the App's
-authentication, `jomcgi-factory-renovate[bot]` authorship and verified commits
-(#8075). #8041 then set `suspend: false` in `values-factory.yaml`; setting it
-back to `true` stops the scheduled writer. The factory owns weekly apko lock PRs through the same App. The weekly
-CronJob runs Mondays at 01:00 America/Vancouver with auto-merge disabled.
-After rollout, verify the first scheduled Job and its PR or current-lock log.
-The hub schedules left with the hub (HOME-262).
+Manual runs on 2026-11-15 verified the App's authentication, the bot authorship
+and verified commits (#8075). The weekly job is on since 2026-12-19, and its
+first run is due on 2026-12-28. After that run, check the Job and its PR, or its
+log line `apko pins are current` (HOME-1197).
 
 ## GitHub credential
 
@@ -98,10 +96,18 @@ unaffected dependency.
 
 ## Review and auto-merge
 
-Dependency PRs require manual landing through independent review, required
-checks and the merge queue. Both Renovate and the weekly factory apko job
-leave auto-merge disabled. The weekly job skips armed or queued PRs before
-regenerating or pushing locks.
+Every dependency PR needs the factory review, the required checks and the
+merge queue. `renovate.json` arms auto-merge for minor, patch and digest
+updates, but not for platform paths or held packages. All other PRs need manual
+landing, and so does the weekly lock PR.
+
+The weekly job works on the branch `lock-maintenance/apko`. The name is outside
+`renovate/`, because Renovate closes a PR on that prefix that it did not open.
+The job skips a PR that is held, armed or queued. It replaces only its own
+commit: it reads the branch before these checks, and its push fails if the
+branch has moved since. If the last commit is from somebody else, the job
+leaves the branch and logs `Preserving lock-maintenance/apko`. Merge or close
+that PR and delete its branch to let the job start again.
 
 Before rollout, reconcile **all open Renovate PRs**, including daily dependency
 updates. Inspect both `autoMergeRequest` and `mergeQueueEntry` in GitHub.
@@ -126,9 +132,9 @@ publisher never arms auto-merge. The separate CI credential isolation work is
 The [namespace policy](../resources/network-policy.yaml)
 selects only Renovate pods and permits TCP 443 to GitHub and the registries
 used by the enabled managers: npm, PyPI, the Go proxy and checksum service,
-GHCR, Docker Hub, Quay, ECR, Chainguard, registry.k8s.io, gcr.io, Bazel Central Registry,
-and the Helm repositories declared in this repository. It includes their
-artifact hosts and Node, Go, Bazel and Helm toolchain downloads.
+GHCR, Docker Hub, Quay, ECR, Chainguard, registry.k8s.io, gcr.io, Bazel Central Registry
+and its archive mirror, and the Helm repositories declared in this repository.
+It includes their artifact hosts and Node, Go, Bazel and Helm toolchain downloads.
 Cilium selects the pod by its `app.kubernetes.io/name: renovate` and
 `app.kubernetes.io/instance: renovate` labels. Its existing `api.github.com`
 TCP 443 grant also covers the init container, which shares the pod's network
@@ -180,9 +186,10 @@ gh api repos/jomcgi-org/homelab/pulls/<pr-number>/commits \
   --jq '.[] | {sha, author: .author.login, verified: .commit.verification.verified, reason: .commit.verification.reason}'
 ```
 
-Verify that each dependency PR has no auto-merge request and requires review
-and checks on its current head. Suspending the CronJob stops future
-scheduled Jobs; it does not stop a running Job or cancel an armed PR.
+Verify that only PRs that `renovate.json` allows have an auto-merge request, and
+that every PR requires review and checks on its current head.
+Suspending the CronJob stops future scheduled Jobs; it does not stop a running
+Job or cancel an armed PR.
 
 ## Repository checks
 

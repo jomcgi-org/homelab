@@ -54,6 +54,7 @@ spec:
               - matchName: gcr.io
               - matchPattern: "*-docker.pkg.dev"
               - matchName: bcr.bazel.build
+              - matchName: bcr.cloudflaremirrors.com
               - matchName: registry.bazel.build
               - matchName: mirror.bazel.build
               - matchName: releases.bazel.build
@@ -108,7 +109,10 @@ spec:
         - matchName: gcr.io
         - matchPattern: "*-docker.pkg.dev"
         # Bazel modules and the allowlisted Python lock compiler's toolchain.
+        # Bazel gets module archives from the mirror (`--module_mirrors` in
+        # bazel/tools/preset.bazelrc) and checks their hashes.
         - matchName: bcr.bazel.build
+        - matchName: bcr.cloudflaremirrors.com
         - matchName: registry.bazel.build
         - matchName: mirror.bazel.build
         - matchName: releases.bazel.build

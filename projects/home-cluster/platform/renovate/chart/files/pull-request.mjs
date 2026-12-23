@@ -4,7 +4,7 @@ const modes = new Set(["apko", "python", "atlas", "helm", "op", "claude"]);
 const mode = process.env.MAINTENANCE_MODE;
 if (!modes.has(mode)) throw new Error("Unknown maintenance mode");
 const repo = "jomcgi-org/homelab";
-const branch = `renovate/${mode}-lock-maintenance`;
+const branch = `lock-maintenance/${mode}`;
 const headers = {
   Accept: "application/vnd.github+json",
   Authorization: `Bearer ${process.env.RENOVATE_TOKEN}`,
