@@ -66,9 +66,11 @@ steps below record the restore and enablement procedure from retained backups:
    backups available for rollback.
    Load the approved slugs and (trip_slug,id) pairs into public_trips and
    public_points. Review highlight/default image references with each slug.
-2. Set `workloadsEnabled`. Run a one-off export. Verify the manifest's JSON
-   hashes, point counts, image references and all five WebP variants against
-   the hub snapshot. Provision the scoped R2 mirror credential in
+2. Set `workloadsEnabled`. Run a one-off export. If it stops at
+   `exportDeadlineSeconds`, run it again: it continues where it stopped. Verify
+   the manifest's JSON hashes, point counts, image references and all five WebP
+   variants against the hub snapshot. Provision the scoped R2
+   mirror credential in
    `vaults/k8s-homelab/items/trips-public-mirror`. The chart references this
    `itemPath` while the mirror is suspended. Verify the
    OnePasswordItem is Ready, then enable the mirror. Check root latest.json
@@ -118,3 +120,6 @@ full-size photo. Both handlers used local PostgreSQL 17 and the same
 filesystem. The Python S3 write was replaced with a local write and fsync.
 These figures exclude the gateway, the database process and object-store
 latency. The authenticated replay in step 3 measures the deployed pods.
+
+The four clients decoded in parallel. The handler now decodes one photo at a
+time, because a progressive photo can need 24 bytes for each pixel.
