@@ -245,12 +245,22 @@ def test_only_the_exact_invitation_landing_is_anonymous():
             "authorization": {"defaultAction": "Allow"},
         }
     ]
-    assert [
-        doc
+    # Anyone can call the landing. Each edge proxy counts all callers together.
+    limits = [
+        (doc["metadata"]["namespace"], doc["spec"])
         for doc in docs
         if doc["kind"] == "BackendTrafficPolicy"
         and any(ref["name"] == name for ref in doc["spec"]["targetRefs"])
-        and doc["spec"]["rateLimit"]["local"]["rules"]
+    ]
+    rule = {"limit": {"requests": 30, "unit": "Minute"}}
+    assert limits == [
+        (
+            "edge",
+            {
+                "targetRefs": policies[0]["spec"]["targetRefs"],
+                "rateLimit": {"type": "Local", "local": {"rules": [rule]}},
+            },
+        )
     ]
 
 
