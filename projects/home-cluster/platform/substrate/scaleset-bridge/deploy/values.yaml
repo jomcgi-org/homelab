@@ -136,9 +136,10 @@ seedRefresh:
 # checkpoint and upload RPCs), and retains the previous tag for rollback.
 tagRefresh:
   enabled: true
-  # Poll every 30m: skips in <1s with zero actors created when main is
-  # unchanged, when PR runners are active, or when disk/IO headroom is tight.
-  schedule: "*/30 * * * *"
+  # Refresh every 6h (4/day instead of 48/day) to reduce garage-snapshots NVMe
+  # wear on server drives until the snapshot store moves onto dedicated storage
+  # (HOME-2588). Skyframe incremental analysis stays fast (~20s) at 6h lag.
+  schedule: "0 */6 * * *"
   serviceAccountName: ate-client
   tagPrefix: bazel-rbe-t-
   maintActorPrefix: bazel-tag-refresh-
