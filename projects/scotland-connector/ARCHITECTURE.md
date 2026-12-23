@@ -304,8 +304,10 @@ index of the Database of British and Irish Hills. The store joins it to the
 walks once for each generation, before the swap. A walk's `summit_names` decide
 its hills. A walk without them takes the hills that its name holds and that its
 length and ascent can reach (`internal/walks/hills.go`), and an answer that
-uses such a match says so in `meta.notes`. `config.hillsKey` is only for a
-direct `config.walksKey`.
+uses such a match says so in `meta.notes`. The forecast does not wait for the
+hills: when the index is absent or refused, the walks keep the last good one, and
+the next refresh reads both again. `config.hillsKey` is only for a direct
+`config.walksKey`.
 
 **Why.** The name of a walk stands in for a missing summit list. Its position
 cannot: a walk with 800 m of ascent or more has 15 hills in reach on average.

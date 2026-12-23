@@ -99,15 +99,16 @@ func TestWalkManifestResolvesPayloadUnderItsPrefix(t *testing.T) {
 	}
 }
 
+const hillsV1 = `{"schema_version":1,"source":{"name":"DoBIH","version":"18.6","attribution":"The Database of British and Irish Hills v18.6","url":"https://www.hill-bagging.co.uk/dobih/","license":"https://creativecommons.org/licenses/by/4.0/","modifications":"Filtered and joined to walks."},"hills":[{"number":1347,"name":"Ben Nevis","classes":["Munro"],"height_m":1345,"lat":56.79685,"lon":-5.00351}]}`
+
 func TestManifestJoinsSummits(t *testing.T) {
 	route := strings.NewReplacer(`"name":"A"`, `"name":"Mountain Track","summit_names":["Ben Nevis"]`, `"lat":57,"lon":-4`, `"lat":56.8,"lon":-5.01`).Replace(walksV1)
-	hills := `{"schema_version":1,"source":{"name":"DoBIH","version":"18.6","attribution":"The Database of British and Irish Hills v18.6","url":"https://www.hill-bagging.co.uk/dobih/","license":"https://creativecommons.org/licenses/by/4.0/","modifications":"Filtered and joined to walks."},"hills":[{"number":1347,"name":"Ben Nevis","classes":["Munro"],"height_m":1345,"lat":56.79685,"lon":-5.00351}]}`
 	wk := fmt.Sprintf("walks-%x.json", sha256.Sum256([]byte(route)))
-	hk := fmt.Sprintf("hills-%x.json", sha256.Sum256([]byte(hills)))
+	hk := fmt.Sprintf("hills-%x.json", sha256.Sum256([]byte(hillsV1)))
 	f := &fakeR2{calls: map[string]int{}, objects: map[string]r2.Object{
 		"hikes/latest.json": {Body: []byte(fmt.Sprintf(`{"walks":%q,"hills":%q}`, wk, hk)), ETag: "manifest"},
 		"hikes/" + wk:       {Body: []byte(route), ETag: "walks"},
-		"hikes/" + hk:       {Body: []byte(hills), ETag: "hills"},
+		"hikes/" + hk:       {Body: []byte(hillsV1), ETag: "hills"},
 	}}
 	disabled := NewWalksManifest("factory-public", "hikes/latest.json", false, time.Minute, f, slog.Default())
 	if err := disabled.Refresh(context.Background()); err != nil {
@@ -124,6 +125,58 @@ func TestManifestJoinsSummits(t *testing.T) {
 	w := ds.Walks[0]
 	if ds.HillSource == nil || ds.HillSource.Version != "18.6" || len(w.Hills) != 1 || w.Hills[0].Name != "Ben Nevis" || w.Hills[0].Class != "Munro" || w.Hills[0].HeightM != 1345 {
 		t.Fatalf("unexpected joined walk %+v", w)
+	}
+}
+
+// A hill index that the connector cannot use must not stop the forecast.
+func TestRefusedHillIndexKeepsTheForecast(t *testing.T) {
+	f := &fakeR2{calls: map[string]int{}, tags: map[string]string{}, objects: map[string]r2.Object{}}
+	publish := func(hour, hills string) (key string) {
+		walks := strings.Replace(walksV1, "2026-10-20T12:20", "2026-10-20T"+hour+":20", 1)
+		wk, hk := fmt.Sprintf("walks-%x.json", sha256.Sum256([]byte(walks))), fmt.Sprintf("hills-%x.json", sha256.Sum256([]byte(hills)))
+		f.objects["hikes/latest.json"] = r2.Object{Body: fmt.Appendf(nil, `{"walks":%q,"hills":%q}`, wk, hk), ETag: hour}
+		f.objects["hikes/"+wk] = r2.Object{Body: []byte(walks), ETag: hour}
+		f.objects["hikes/"+hk] = r2.Object{Body: []byte(hills), ETag: hour}
+		return "hikes/" + hk
+	}
+	store := func() *WalkStore {
+		return NewWalksManifest("factory-public", "hikes/latest.json", true, time.Minute, f, slog.New(slog.DiscardHandler))
+	}
+	running := store()
+	publish("12", hillsV1)
+	if err := running.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	nextRelease := strings.ReplaceAll(hillsV1, "18.6", "18.7")
+	for _, tc := range []struct {
+		hour, cause string
+		spoil       func(index string)
+	}{
+		{"14", "missing source provenance", func(string) {}},
+		{"16", "not found", func(index string) { delete(f.objects, index) }},
+		{"18", "digest mismatch", func(index string) { f.objects[index] = r2.Object{Body: []byte(hillsV1)} }},
+	} {
+		tc.spoil(publish(tc.hour, nextRelease))
+		for name, s := range map[string]*WalkStore{"running": running, "new": store()} {
+			// The next refresh asks for the index again.
+			for range 2 {
+				if err := s.Refresh(t.Context()); err == nil || !strings.Contains(err.Error(), tc.cause) {
+					t.Errorf("a %s pod, want %q: %v", name, tc.cause, err)
+				}
+			}
+			if got := s.Current(); got == nil || got.FetchedAt.Format("15") != tc.hour || (got.HillSource != nil) != (s == running) {
+				t.Errorf("a %s pod with %q serves %+v", name, tc.cause, got)
+			}
+		}
+	}
+	publish("20", hillsV1)
+	for range 2 {
+		if err := running.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if tag := f.tags["hikes/latest.json"]; tag != "20" {
+		t.Errorf("a refresh after the good index has the tag %q", tag)
 	}
 }
 

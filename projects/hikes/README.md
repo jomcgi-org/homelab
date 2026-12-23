@@ -103,7 +103,8 @@ CC BY 4.0 terms with attribution
 If the generation has no index, the bootstrap hook adds it on the next sync.
 A new DoBIH release changes the archive digest, so the check fails until a
 reviewed change updates `hills.url`, `hills.sha256` and `hills.version`. The
-connector accepts only version 18.6 today.
+connector accepts only version 18.6 today: with another one it keeps the last
+index that it accepted.
 
 Live check after the rollout:
 
