@@ -441,6 +441,18 @@ def test_database_admits_only_grimoire_identities():
     assert accounts == {"grimoire-api", "grimoire-worker", "grimoire-restore", None}
 
 
+def test_the_database_ends_the_session_of_a_lost_client():
+    cluster = by_kind(resources("database.yaml"), "Cluster")["grimoire"]
+    parameters = cluster["spec"]["postgresql"]["parameters"]
+    idle, interval, count = (
+        int(parameters[f"tcp_keepalives_{name}"])
+        for name in ("idle", "interval", "count")
+    )
+    # PostgreSQL takes 0 as the default of the kernel, which is 2 hours.
+    assert min(idle, interval, count) > 0
+    assert idle + interval * count <= 60
+
+
 def test_private_buckets_have_scoped_keys_and_no_public_mirror():
     storage = resources("storage.yaml")
     claims = by_kind(storage, "ConfigMap")

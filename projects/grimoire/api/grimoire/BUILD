@@ -404,6 +404,7 @@ py_test(
     for name in [
         "aliases_postgres_test",
         "character_facts_postgres_test",
+        "db_postgres_test",
         "fact_extraction_postgres_test",
         "join_links_postgres_test",
         "play_embeddings_postgres_test",

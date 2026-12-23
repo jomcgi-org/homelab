@@ -37,6 +37,14 @@ spec:
     limits:
       memory: 1Gi
   postgresql:
+    # A client ends a connection that gets no answer (api/grimoire/db.py). When
+    # the network was away, the server does not hear of that. By default it keeps
+    # the session for 2 hours, with its row locks and one of the 16 connections of
+    # the login. With these limits it keeps them for 45 seconds.
+    parameters:
+      tcp_keepalives_idle: "30"
+      tcp_keepalives_interval: "5"
+      tcp_keepalives_count: "3"
     extensions:
       - name: vector
         image:
