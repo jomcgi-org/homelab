@@ -50,7 +50,7 @@ defmodule Mesh.Config do
               route_store: %{backend: :runtime_derived, data_dir: nil, dsn: nil, dsn_env: nil}
             },
             limits: %{
-              http_attachment_lease_ms: 30_000,
+              http_attachment_lease_ms: 10_000,
               max_payload_bytes: 65_536,
               mailbox_max_msgs: 256,
               mailbox_max_bytes: 1_048_576,

@@ -5,6 +5,10 @@ defmodule Mesh.RouteSync do
 
   A route epoch fences owners. The revocation clock fences grants. A route ID
   stays retired after its short-lived deny record expires.
+
+  Set :expected_peers (or :cluster_peers) to the cluster's stable node names
+  to require contact after restart. Local replicas can use :node_incarnation
+  IDs. Update this list for future starts when retiring a writer.
   """
   use GenServer
 
@@ -79,7 +83,9 @@ defmodule Mesh.RouteSync do
       route =
         result
         |> runtime_audience()
-        |> Map.take(Map.keys(@defaults) ++ [:shard, :tenant_id, :hostname])
+        |> Map.take(
+          Map.keys(@defaults) ++ [:shard, :tenant_id, :hostname, :upstream_protocol, :http2]
+        )
         |> Map.put(:route_id, id)
         |> Map.put_new(:shard, opts[:shard])
         |> Map.put_new(:owner_actor_uid, Map.get(result, :actor_uid))
@@ -111,6 +117,9 @@ defmodule Mesh.RouteSync do
   defp resolve_runtime_route(%{upstream_url: endpoint} = route, adapter, opts) do
     cond do
       http_url?(endpoint) ->
+        # LookupRoute authorizes the Service and port. ResolveEndpoint checks
+        # only the binding here, even when an older runtime returns a Pod URL.
+        route = Map.merge(route, %{service_url: endpoint, endpoint_name: nil})
         resolve(route, adapter, opts, route[:activation_id])
 
       is_binary(endpoint) and Regex.match?(~r/\A[A-Za-z0-9_.-]+\z/, endpoint) ->
@@ -148,7 +157,7 @@ defmodule Mesh.RouteSync do
          true <- is_nil(expected) or id == expected,
          parked when is_boolean(parked) <- Map.get(response, :parked),
          true <- is_binary(id) and String.trim(id) != "",
-         url = Map.get(response, :upstream_uri),
+         url = route[:service_url] || Map.get(response, :upstream_uri),
          true <- http_url?(url) or (parked and url in [nil, ""]) do
       {:ok,
        Map.merge(route, %{
@@ -173,29 +182,32 @@ defmodule Mesh.RouteSync do
       is_integer(age) and age >= 0 and age < ttl ->
         {:ok, route}
 
-      is_nil(verified) and is_nil(route[:endpoint_name]) ->
+      is_nil(verified) and is_nil(route[:endpoint_name]) and is_nil(route[:service_url]) ->
         {:ok, route}
 
       true ->
         {adapter, runtime_opts} = Mesh.Runtime.adapter(opts)
         # Pin the first selector lookup to its publisher. Later refreshes
         # ask for the current incarnation so replacement is observable.
-        expected = if is_nil(verified), do: route.activation_id
+        expected = if is_nil(verified) and is_nil(route[:service_url]), do: route.activation_id
 
         case resolve(route, adapter, runtime_opts, expected) do
           {:ok, resolved} ->
             GenServer.call(server(opts), {:refresh, route, resolved})
 
           {:error, _} = error ->
-            if verified, do: GenServer.call(server(opts), {:invalidate_endpoint, route})
+            if verified || route.upstream_url,
+              do: GenServer.call(server(opts), {:invalidate_endpoint, route})
             error
         end
     end
   end
 
   def same_grant?(left, right) do
-    Map.delete(left, :endpoint_verified_at_ms) == Map.delete(right, :endpoint_verified_at_ms)
+    grant(left) == grant(right)
   end
+
+  defp grant(route), do: Map.delete(route, :endpoint_verified_at_ms)
 
   @doc "Verify the wake binding and replace only the parked grant that initiated it."
   def refresh_wake(route, response, opts) do
@@ -291,6 +303,19 @@ defmodule Mesh.RouteSync do
 
   def expire_down_owner(owner, opts \\ []), do: GenServer.call(server(opts), {:down, owner})
 
+  @doc """
+  Retire a connected writer by PID, node or incarnation after draining its grants.
+  The writer must fence itself and send its final denies. A lost connection
+  alone never reduces the set of authorities required for renewal.
+  """
+  def retire_peer(peer_id, opts \\ []) do
+    with {:ok, writer} <- GenServer.call(server(opts), {:writer, peer_id}) do
+      GenServer.call(writer, :retire)
+    end
+  catch
+    :exit, _ -> {:error, :unavailable}
+  end
+
   def drain_routes(target, opts \\ []) do
     owner = get(table(opts), :owner)
 
@@ -333,6 +358,16 @@ defmodule Mesh.RouteSync do
     ttl = opts[:lease_ttl_ms] || 20_000
     vector = %{owners: %{owner => 0}, tombstone_version: 0}
 
+    # Seed the authority set before discovery. A restart during a partition
+    # must not grant a fresh lease until every configured writer has replied.
+    contacts =
+      (opts[:expected_peers] || opts[:cluster_peers] || [])
+      |> Enum.map(&peer_key/1)
+      |> Map.new(&{&1, nil})
+      |> Map.drop([self(), owner, peer_key(node())])
+
+    started = System.monotonic_time(:millisecond)
+
     :ets.insert(table,
       tables: %{denies: denies, retired: retired},
       owner: owner,
@@ -345,9 +380,11 @@ defmodule Mesh.RouteSync do
     state = %{
       store: route_store(opts),
       shared_store: match?(%{adapters: %{route_store: %{backend: :postgres}}}, opts[:config]),
-      clustered: Keyword.get(opts, :clustered, Node.alive?()),
-      fresh_at: System.monotonic_time(:millisecond),
-      peer_contacts: %{},
+      clustered: contacts != %{} or Keyword.get(opts, :clustered, Node.alive?()),
+      fresh_at: if(contacts == %{}, do: started, else: started - ttl),
+      peer_contacts: contacts,
+      retired_writers: MapSet.new(),
+      retiring: false,
       pulls: %{},
       table: table,
       denies: denies,
@@ -362,11 +399,12 @@ defmodule Mesh.RouteSync do
       peers: %{},
       down: %{},
       incomplete: MapSet.new(),
-      pg_ref: nil
+      pg_ref: nil,
+      pg: opts[:pg] || :mesh_pg
     }
 
     case restore(state) do
-      {:ok, state} -> connect_peers(state, opts[:pg] || :mesh_pg)
+      {:ok, state} -> connect_peers(state, state.pg)
       {:error, reason} -> {:stop, reason}
     end
   end
@@ -417,7 +455,7 @@ defmodule Mesh.RouteSync do
 
       {seq, version} =
         Enum.reduce(saved.routes, {0, version}, fn route, {seq, version} ->
-          route = Map.merge(@defaults, route)
+          route = Map.merge(@defaults, grant(route))
           version = max(version, route.revocation_version)
 
           cond do
@@ -437,7 +475,7 @@ defmodule Mesh.RouteSync do
 
             true ->
               # A new incarnation must include recovered routes in peer pulls.
-              route = %{
+              recovered = %{
                 route
                 | owner_incarnation: state.owner,
                   owner_node: node(),
@@ -446,8 +484,15 @@ defmodule Mesh.RouteSync do
               }
 
               # Persist the new fence before making it visible to any reader.
-              store_route(state, route)
-              {seq + 1, version}
+              case store_route(state, recovered) do
+                :ok ->
+                  {seq + 1, version}
+
+                {:error, _} ->
+                  # Another writer can win between load_all and recovery.
+                  expire_route(state, route)
+                  {seq, version}
+              end
           end
         end)
 
@@ -456,6 +501,32 @@ defmodule Mesh.RouteSync do
   end
 
   @impl true
+  def handle_call({:writer, id}, _, state) do
+    writer =
+      Enum.find_value([{self(), state.owner} | Map.to_list(state.peers)], fn {peer, owner} ->
+        if id == peer or (owner != nil and id == owner) or
+             id in [node(peer), Atom.to_string(node(peer))],
+          do: peer
+      end)
+
+    {:reply, if(writer, do: {:ok, writer}, else: {:error, :unknown_peer}), state}
+  end
+
+  def handle_call(:retire, _, state) do
+    # Messages from this process arrive in order, including a revoke issued
+    # immediately before retirement. Fence the incarnation even after leave.
+    broadcast(state, {:delta, state.owner, state.vector.owners[state.owner], [], denies(state)})
+    broadcast(state, {:mesh_peer_retired, {self(), state.owner}})
+    if state.pg_ref, do: :pg.leave(state.pg, @group, self())
+    for route <- list_routes(table: state.table), do: expire_route(state, route)
+    {:reply, :ok, advance(%{state | retiring: true})}
+  end
+
+  def handle_call(:authority_time, _, %{retiring: true} = state),
+    do: {:reply, System.monotonic_time(:millisecond) - state.ttl, state}
+
+  def handle_call(_, _, %{retiring: true} = state), do: {:reply, {:error, :retired}, state}
+
   def handle_call(:authority_time, _, state) do
     state =
       if not state.clustered and not state.shared_store and is_nil(state.store),
@@ -521,9 +592,9 @@ defmodule Mesh.RouteSync do
          route =
            %{route | revocation_version: version || route.revocation_version}
            |> Map.put(:owner_incarnation, state.owner),
-         :ok <- admissible(route, state) do
-      route = Map.merge(route, %{owner_node: node(), seq: seq, updated_at_ms: now()})
-      store_route(state, route)
+         :ok <- admissible(route, state),
+         route = Map.merge(route, %{owner_node: node(), seq: seq, updated_at_ms: now()}),
+         :ok <- store_route(state, route) do
       state = publish(state, state.owner, seq, route.revocation_version)
       broadcast(state, {:delta, state.owner, seq, [route], []})
       {:reply, {:ok, route}, state}
@@ -535,12 +606,11 @@ defmodule Mesh.RouteSync do
   def handle_call({:delete, id}, _, state) do
     route = get(state.table, id)
     tenant = route && route.tenant_id
-    {:reply, :ok, local_deny(state, :route, tenant, id, nil, true)}
+    local_deny(state, :route, tenant, id, nil, true)
   end
 
   def handle_call({:deny, kind, tenant, subject, expiry}, _, state) do
-    state = local_deny(state, kind, tenant, subject, expiry, false)
-    {:reply, {:ok, state.vector.tombstone_version}, state}
+    local_deny(state, kind, tenant, subject, expiry, false)
   end
 
   def handle_call({:merge, owner, seq, routes, tombstones}, _, state) do
@@ -551,7 +621,11 @@ defmodule Mesh.RouteSync do
         state
       end
 
-    state = if owner != state.owner, do: %{state | clustered: true}, else: state
+    state =
+      if owner != state.owner and not MapSet.member?(state.retired_writers, owner),
+        do: %{state | clustered: true},
+        else: state
+
     {:reply, :ok, merge(state, owner, seq, routes, tombstones)}
   end
 
@@ -607,14 +681,35 @@ defmodule Mesh.RouteSync do
   end
 
   defp store_route(state, route) do
-    if state.store do
-      # Node names from a previous VM may not exist in the new atom table.
-      saved = %{route | owner_node: to_string(route.owner_node)}
-      :ok = Route.put_route(saved, server: state.store)
+    with :ok <- persist_grant(state.store, route) do
+      :ets.insert(state.table, {route.route_id, route})
+      :ets.delete(state.table, {:expired, route.route_id})
+      :ok
     end
+  end
 
-    :ets.insert(state.table, {route.route_id, route})
-    :ets.delete(state.table, {:expired, route.route_id})
+  defp persist_grant(nil, _), do: :ok
+
+  defp persist_grant(store, route) do
+    # Verification time belongs to this replica. It cannot distinguish two
+    # grants at the same epoch or certify a binding after a restart.
+    saved = grant(%{route | owner_node: to_string(route.owner_node)})
+
+    case Route.put_route(saved, server: store) do
+      {:error, :stale_route_epoch} = error ->
+        # A pre-upgrade journal may still carry its writer's timestamp.
+        with {:ok, snapshot} <- Route.load_all(server: store),
+             true <- Enum.any?(snapshot.routes, &same_grant?(&1, saved)) do
+          :ok
+        else
+          _ -> error
+        end
+
+      result ->
+        result
+    end
+  catch
+    :exit, _ -> {:error, :unavailable}
   end
 
   defp expire_route(state, route) do
@@ -648,11 +743,20 @@ defmodule Mesh.RouteSync do
 
     seq = state.vector.owners[state.owner] + 1
 
-    if install_deny(state, deny) do
-      broadcast(state, {:delta, state.owner, seq, [], [deny]})
-      publish(state, state.owner, seq, version)
-    else
-      state
+    case install_deny(state, deny) do
+      {:error, _} = error ->
+        {:reply, error, state}
+
+      changed ->
+        state =
+          if changed do
+            broadcast(state, {:delta, state.owner, seq, [], [deny]})
+            publish(state, state.owner, seq, version)
+          else
+            state
+          end
+
+        {:reply, if(deleted, do: :ok, else: {:ok, state.vector.tombstone_version}), state}
     end
   end
 
@@ -703,25 +807,33 @@ defmodule Mesh.RouteSync do
             deny
           end
 
-        if state.store, do: :ok = Route.put_tombstone(key, deny, server: state.store)
-
-        if deny.kind == :route do
-          :ets.insert(state.retired, {deny.route_id, deny})
-          :ets.delete(state.table, deny.route_id)
-          :ets.delete(state.table, {:expired, deny.route_id})
-        end
-
-        if !deny[:deleted] and deny.expires_at_ms > now() do
-          :ets.insert(state.denies, {key, deny})
-
-          if deny.expires_at_ms != :infinity do
-            Process.send_after(self(), {:prune, key, deny}, max(0, deny.expires_at_ms - now()))
+        with :ok <- persist_deny(state.store, key, deny) do
+          if deny.kind == :route do
+            :ets.insert(state.retired, {deny.route_id, deny})
+            :ets.delete(state.table, deny.route_id)
+            :ets.delete(state.table, {:expired, deny.route_id})
           end
-        end
 
-        notify(state, {:mesh_tombstone, deny})
-        true
+          if !deny[:deleted] and deny.expires_at_ms > now() do
+            :ets.insert(state.denies, {key, deny})
+
+            if deny.expires_at_ms != :infinity do
+              Process.send_after(self(), {:prune, key, deny}, max(0, deny.expires_at_ms - now()))
+            end
+          end
+
+          notify(state, {:mesh_tombstone, deny})
+          true
+        end
     end
+  end
+
+  defp persist_deny(nil, _, _), do: :ok
+
+  defp persist_deny(store, key, deny) do
+    Route.put_tombstone(key, deny, server: store)
+  catch
+    :exit, _ -> {:error, :unavailable}
   end
 
   # Never gate denies on a route vector. A partition can deliver an older
@@ -735,23 +847,32 @@ defmodule Mesh.RouteSync do
           |> Map.put_new_lazy(:expires_at_ms, fn -> deadline(tombstone.kind, state) end)
           |> Map.put_new_lazy(:revocation_version, fn -> Map.fetch!(tombstone, :version) end)
 
-        {install_deny(state, deny) or changed, max(version, deny.revocation_version)}
+        # A peer's committed denial still cuts local streams if our copy fails.
+        installed =
+          case install_deny(state, deny) do
+            {:error, _} -> install_deny(%{state | store: nil}, deny)
+            result -> result
+          end
+
+        {installed or changed, max(version, deny.revocation_version)}
       end)
 
     known = Map.get(state.vector.owners, owner, -1)
 
     {changed, version} =
-      if seq >= known do
+      if seq >= known and not MapSet.member?(state.retired_writers, owner) do
         Enum.reduce(routes, {changed, version}, fn input, acc ->
-          with {:ok, route} <- normalize(Map.put(input, :owner_incarnation, owner), state),
-               :ok <- admissible(route, state) do
-            route =
-              route
-              |> Map.put_new(:owner_node, nil)
-              |> Map.put_new(:seq, seq)
-              |> Map.put_new_lazy(:updated_at_ms, &now/0)
+          input =
+            input
+            |> grant()
+            |> Map.put(:owner_incarnation, owner)
+            |> Map.put_new(:owner_node, nil)
+            |> Map.put_new(:seq, seq)
+            |> Map.put_new_lazy(:updated_at_ms, &now/0)
 
-            store_route(state, route)
+          with {:ok, route} <- normalize(input, state),
+               :ok <- admissible(route, state),
+               :ok <- store_route(state, route) do
             {true, max(elem(acc, 1), route.revocation_version)}
           else
             _ -> acc
@@ -791,11 +912,22 @@ defmodule Mesh.RouteSync do
 
   # A reconnect can replace the RouteSync PID on a remote node. Local
   # replicas have distinct PIDs but share the same node name.
-  defp peer_key(peer) when node(peer) == node(), do: peer
-  defp peer_key(peer), do: node(peer)
+  defp peer_key(peer) when is_pid(peer) and node(peer) == node(), do: peer
+  defp peer_key(peer) when is_pid(peer), do: peer_key(node(peer))
+  defp peer_key(peer) when is_atom(peer), do: Atom.to_string(peer)
+  defp peer_key(peer), do: peer
+
+  defp denies(state) do
+    # Retirement survives the shorter stream-cut notification window.
+    denies = for {_, deny} <- :ets.tab2list(state.denies), deny.kind != :route, do: deny
+    retired = for {_, deny} <- :ets.tab2list(state.retired), do: deny
+    denies ++ retired
+  end
 
   defp join(state, peers) do
-    Enum.reduce(peers -- [self()], state, fn peer, state ->
+    peers
+    |> Enum.reject(&(&1 == self() or MapSet.member?(state.retired_writers, &1)))
+    |> Enum.reduce(state, fn peer, state ->
       contacts = Map.put_new(state.peer_contacts, peer_key(peer), nil)
       state = %{state | clustered: true, peer_contacts: contacts}
       pull(put_in(state.peers[peer], nil), peer)
@@ -856,7 +988,44 @@ defmodule Mesh.RouteSync do
     end)
   end
 
+  defp expire_owner(state, owner, deadline) do
+    expired =
+      for {id, route} when is_binary(id) <- :ets.tab2list(state.table),
+          owner in [route.owner_incarnation, route.owner_node] do
+        expire_route(state, route)
+        # Cut local streams without retiring the remote owner's ID.
+        notify(
+          state,
+          {:mesh_tombstone,
+           %{
+             kind: :route,
+             tenant_id: route.tenant_id,
+             route_id: id,
+             reason: :lease_expired,
+             emitted_at_ms: deadline,
+             revocation_version: route.revocation_version
+           }}
+        )
+
+        route.owner_incarnation
+      end
+
+    state = %{
+      state
+      | down: Map.delete(state.down, owner),
+        incomplete:
+          if(MapSet.member?(state.retired_writers, owner),
+            do: MapSet.delete(state.incomplete, owner),
+            else: Enum.into(expired, state.incomplete)
+          )
+    }
+
+    if expired == [], do: state, else: advance(state)
+  end
+
   @impl true
+  def handle_info(_, %{retiring: true} = state), do: {:noreply, state}
+
   def handle_info(:sync_authority, state) do
     state = sync_store(state)
     state = Enum.reduce(Map.keys(state.peers), state, &pull(&2, &1))
@@ -878,12 +1047,32 @@ defmodule Mesh.RouteSync do
     {:noreply, state}
   end
 
+  def handle_info({:mesh_peer_retired, {peer, owner}}, state) do
+    peers = Map.delete(state.peers, peer)
+    key = peer_key(peer)
+    contacts = Map.delete(state.peer_contacts, owner)
+
+    # A delayed retirement must not drop a replacement on the same node.
+    contacts =
+      if Enum.any?(Map.keys(peers), &(peer_key(&1) == key)),
+        do: contacts,
+        else: Map.delete(contacts, key)
+
+    state = %{
+      state
+      | peers: peers,
+        pulls: Map.delete(state.pulls, peer),
+        peer_contacts: contacts,
+        clustered: contacts != %{},
+        retired_writers: state.retired_writers |> MapSet.put(owner) |> MapSet.put(peer)
+    }
+
+    {:noreply, expire_owner(state, owner, now())}
+  end
+
   def handle_info({:pull, peer, known, ref}, state) do
     seq = state.vector.owners[state.owner]
-    # Retirement survives the shorter stream-cut notification window.
-    denies = for {_, deny} <- :ets.tab2list(state.denies), deny.kind != :route, do: deny
-    retired = for {_, deny} <- :ets.tab2list(state.retired), do: deny
-    send(peer, {:owner, self(), state.owner, seq, denies ++ retired})
+    send(peer, {:owner, self(), state.owner, seq, denies(state)})
 
     if Map.get(known, state.owner, -1) < seq do
       list_routes(table: state.table)
@@ -916,7 +1105,15 @@ defmodule Mesh.RouteSync do
       {^ref, started} when :erlang.map_get(peer, state.peers) == owner ->
         # A leave never removes the missing writer from this lower bound.
         # Even a peer with no routes can revoke another owner's grant.
-        contacts = Map.put(state.peer_contacts, peer_key(peer), started)
+        key = peer_key(peer)
+
+        contacts =
+          if Map.has_key?(state.peer_contacts, owner) do
+            state.peer_contacts |> Map.delete(key) |> Map.put(owner, started)
+          else
+            Map.put(state.peer_contacts, key, started)
+          end
+
         times = Map.values(contacts)
 
         fresh_at =
@@ -943,34 +1140,7 @@ defmodule Mesh.RouteSync do
 
   def handle_info({:expire, owner, ref, deadline}, state) do
     if state.down[owner] == ref do
-      expired =
-        for {id, route} when is_binary(id) <- :ets.tab2list(state.table),
-            owner in [route.owner_incarnation, route.owner_node] do
-          expire_route(state, route)
-          # Cut local streams without retiring the remote owner's ID.
-          notify(
-            state,
-            {:mesh_tombstone,
-             %{
-               kind: :route,
-               tenant_id: route.tenant_id,
-               route_id: id,
-               reason: :lease_expired,
-               emitted_at_ms: deadline,
-               revocation_version: route.revocation_version
-             }}
-          )
-
-          route.owner_incarnation
-        end
-
-      state = %{
-        state
-        | down: Map.delete(state.down, owner),
-          incomplete: Enum.into(expired, state.incomplete)
-      }
-
-      {:noreply, if(expired == [], do: state, else: advance(state))}
+      {:noreply, expire_owner(state, owner, deadline)}
     else
       {:noreply, state}
     end

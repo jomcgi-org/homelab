@@ -88,13 +88,16 @@ defmodule Mesh.Adapter.GRPC do
   defp nonempty?(value), do: is_binary(value) and String.valid?(value) and String.trim(value) != ""
 
   @doc false
-  def bearer_transport(opts, call_opts, ca) do
+  def bearer_transport(opts, call_opts, ca), do: bearer_transport(opts, call_opts, ca, false)
+
+  defp bearer_transport(opts, call_opts, ca, caller_credential?) do
     channel = opts[:channel]
     host = if is_map(channel), do: Map.get(channel, :host), else: opts[:endpoint]
 
     cond do
-      is_nil(call_opts[:metadata]) or opts[:allow_insecure_local] == true -> :ok
-      loopback?(host) -> :ok
+      opts[:allow_insecure_local] == true -> :ok
+      not caller_credential? and is_nil(call_opts[:metadata]) -> :ok
+      loopback?(host) and (is_nil(channel) or not caller_credential?) -> :ok
       is_nil(channel) and nonempty?(ca) -> :ok
       verified_channel?(channel) -> :ok
       true -> {:error, :tls_required}
@@ -106,7 +109,7 @@ defmodule Mesh.Adapter.GRPC do
 
   defp loopback?(_), do: false
 
-  defp verified_channel?(%{cred: %{ssl: ssl}}) when is_list(ssl),
+  defp verified_channel?(%{scheme: "https", cred: %{ssl: ssl}}) when is_list(ssl),
     do: ssl[:verify] == :verify_peer and nonempty?(ssl[:cacertfile])
 
   defp verified_channel?(_), do: false
@@ -116,7 +119,11 @@ defmodule Mesh.Adapter.GRPC do
     call_opts = call_opts(opts, timeout)
 
     ca = tls_path(opts, :tls_ca_file, "CA_FILE")
-    transport = bearer_transport(opts, call_opts, ca)
+    # VerifyCaller carries a secret in the message even without service metadata.
+    caller_credential? =
+      match?(%V1.VerifyCallerRequest{credential: c} when c not in [nil, ""], request)
+
+    transport = bearer_transport(opts, call_opts, ca, caller_credential?)
 
     result =
       cond do

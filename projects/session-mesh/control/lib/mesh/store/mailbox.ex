@@ -2,82 +2,76 @@ defmodule Mesh.Store.Snapshot do
   @moduledoc false
   alias Mesh.Store.PgWire
 
-  @stale_ms 30_000
-
-  # Both journals use exclusive creation. Serialize reclaimers separately
-  # and recheck the same inode before removing it. An interrupted recovery
-  # leaves a guard subject to the same stale-owner check.
+  # Never unlink the lock inode. The helper holds flock until its stdin
+  # closes, including when the owning BEAM process or the VM dies.
   def locked(path, fun) do
-    lock = path <> ".lock"
-
-    case File.open(lock, [:write, :exclusive]) do
-      {:ok, file} ->
-        hold(lock, file, fun)
-
-      {:error, :eexist} ->
-        reclaim(lock, fun)
-
-      error ->
-        error
-    end
-  end
-
-  defp hold(lock, file, fun) do
-    owner = "#{System.pid()}:#{System.system_time(:millisecond)}\n"
-
-    try do
-      with :ok <- IO.binwrite(file, owner), do: fun.()
-    after
-      File.close(file)
-      if File.read(lock) == {:ok, owner}, do: File.rm(lock)
-    end
-  end
-
-  defp reclaim(lock, fun) do
-    with {:ok, stat} <- File.stat(lock, time: :posix),
-         true <- stale_lock?(lock, stat) do
-      locked(lock, fn ->
-        with {:ok, current} <- File.stat(lock, time: :posix),
-             true <- current.inode == stat.inode and stale_lock?(lock, current),
-             :ok <- File.rm(lock) do
-          # A new writer can still win the exclusive create. Never reclaim
-          # a second time while holding the recovery guard.
-          case File.open(lock, [:write, :exclusive]) do
-            {:ok, file} -> hold(lock, file, fun)
-            {:error, :eexist} -> {:error, :busy}
-            error -> error
+    with {:ok, port} <- open_lock(path <> ".lock") do
+      receive do
+        {^port, {:data, {:eol, "locked"}}} ->
+          try do
+            fun.()
+          after
+            release(port)
           end
-        else
-          _ -> {:error, :busy}
-        end
-      end)
-    else
-      _ -> {:error, :busy}
+
+        {^port, {:exit_status, 1}} ->
+          {:error, :busy}
+
+        {^port, {:exit_status, _}} ->
+          {:error, :lock_unavailable}
+      after
+        5_000 ->
+          close(port)
+          {:error, :lock_unavailable}
+      end
     end
   end
 
-  defp stale_lock?(lock, stat) do
-    now = System.system_time(:millisecond)
+  defp open_lock(lock) do
+    case System.find_executable("flock") do
+      nil ->
+        {:error, :lock_unavailable}
 
-    with {:ok, contents} <- File.read(lock),
-         [_, pid, timestamp] <- Regex.run(~r/\A([0-9]+):([0-9]+)\n?\z/, contents) do
-      now - String.to_integer(timestamp) > @stale_ms or
-        (:os.type() == {:unix, :linux} and File.dir?("/proc/self") and
-           not File.exists?("/proc/" <> pid))
-    else
-      # A crash can precede the PID write. Never reclaim a fresh empty file.
-      _ -> now - stat.mtime * 1_000 > @stale_ms
+      flock ->
+        # Pass the path as an argument, never as shell code. -n rejects
+        # concurrent writers even when the owner has paused indefinitely.
+        args = ["-x", "-n", Path.absname(lock), "/bin/sh", "-c", "echo locked; read release"]
+        {:ok, Port.open({:spawn_executable, flock}, [:binary, :exit_status, {:line, 32}, args: args])}
     end
+  rescue
+    ErlangError -> {:error, :lock_unavailable}
+  end
+
+  defp release(port) do
+    # Wait for the kernel to drop the lock before the next sequential write.
+    Port.command(port, "\n")
+
+    receive do
+      {^port, {:exit_status, _}} -> :ok
+    after
+      5_000 -> close(port)
+    end
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp close(port) do
+    Port.close(port)
+  rescue
+    ArgumentError -> :ok
   end
 
   # A failed write never replaces the last snapshot.
   def write(path, term) do
-    temp = path <> ".tmp"
+    temp = path <> ".tmp.#{System.pid()}.#{System.unique_integer([:positive])}"
 
-    with :ok <- File.write(temp, :erlang.term_to_binary(term), [:binary, :sync]),
+    with :ok <- File.write(temp, :erlang.term_to_binary(term), [:binary, :sync, :exclusive]),
          :ok <- File.rename(temp, path) do
       :ok
     else
+      {:error, :eexist} = error ->
+        error
+
       error ->
         File.rm(temp)
         error

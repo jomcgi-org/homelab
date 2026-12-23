@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"crypto/subtle"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -14,6 +16,7 @@ import (
 	"github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
@@ -109,7 +112,38 @@ func callerAuth(addr net.Addr, token string, live, dev bool) (grpc.UnaryServerIn
 	}, nil
 }
 
+func newRPCServer(auth grpc.UnaryServerInterceptor, certFile, keyFile, caFile string) (*grpc.Server, error) {
+	interceptor := grpc.UnaryInterceptor(auth)
+	if certFile == "" && keyFile == "" && caFile == "" {
+		return grpc.NewServer(interceptor), nil
+	}
+	if certFile == "" || keyFile == "" {
+		return nil, fmt.Errorf("TLS requires both -tls-cert and -tls-key")
+	}
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return nil, err
+	}
+	config := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}
+	if caFile != "" {
+		pem, err := os.ReadFile(caFile)
+		if err != nil {
+			return nil, err
+		}
+		config.ClientCAs = x509.NewCertPool()
+		if !config.ClientCAs.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("no client CA certificates in -tls-ca")
+		}
+		config.ClientAuth = tls.RequireAndVerifyClientCert
+	}
+	creds := credentials.NewTLS(config)
+	return grpc.NewServer(interceptor, grpc.Creds(creds)), nil
+}
+
 func main() {
+	cert := flag.String("tls-cert", "", "gRPC server certificate chain (PEM)")
+	key := flag.String("tls-key", "", "gRPC server private key (PEM)")
+	ca := flag.String("tls-ca", "", "require client certificates signed by this CA bundle (PEM)")
 	authToken := flag.String("auth-token", "", "caller bearer token (defaults to MESH_ADAPTER_AUTH_TOKEN)")
 	dev := flag.Bool("allow-insecure-local", false, "allow unauthenticated in-memory development listeners")
 	listen := flag.String("listen", "127.0.0.1:0", "TCP address for the gRPC server")
@@ -131,6 +165,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	rpc, err := newRPCServer(auth, *cert, *key, *ca)
+	if err != nil {
+		log.Fatal(err)
+	}
 	var adapter adapterServer
 	if !liveBackend {
 		adapter, err = loadServer(*path)
@@ -142,7 +180,6 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	rpc := grpc.NewServer(grpc.UnaryInterceptor(auth))
 	meshv1.RegisterRuntimeServiceServer(rpc, adapter)
 	meshv1.RegisterProvisionerServiceServer(rpc, adapter)
 	fmt.Printf("READY %s\n", listener.Addr())

@@ -305,15 +305,30 @@ func (b *kubeBackend) ResolveEndpoint(ctx context.Context, r *meshv1.ResolveEndp
 	if !p.ready() {
 		return nil, status.Error(codes.Unavailable, "pod is not ready")
 	}
+	// Coordination and Service routes only need to verify the binding.
+	response := &meshv1.ResolveEndpointResponse{RuntimeBinding: binding}
+	if r.Endpoint == "" {
+		return response, nil
+	}
 	for _, container := range p.Spec.Containers {
 		for _, port := range container.Ports {
-			if (r.Endpoint == "" || r.Endpoint == port.Name) && (port.Protocol == "" || port.Protocol == "TCP") && port.ContainerPort > 0 && port.ContainerPort <= 65535 {
-				uri := "http://" + net.JoinHostPort(p.Status.PodIP, strconv.Itoa(port.ContainerPort))
-				return &meshv1.ResolveEndpointResponse{RuntimeBinding: binding, UpstreamUri: uri}, nil
+			if (port.Protocol != "" && port.Protocol != "TCP") || port.ContainerPort < 1 || port.ContainerPort > 65535 {
+				continue
 			}
+			number := strconv.Itoa(port.ContainerPort)
+			if r.Endpoint != port.Name && r.Endpoint != number {
+				continue
+			}
+			if response.UpstreamUri != "" {
+				return nil, missing
+			}
+			response.UpstreamUri = "http://" + net.JoinHostPort(p.Status.PodIP, number)
 		}
 	}
-	return nil, missing
+	if response.UpstreamUri == "" {
+		return nil, missing
+	}
+	return response, nil
 }
 
 func (b *kubeBackend) LookupRoute(ctx context.Context, r *meshv1.LookupRouteRequest) (*meshv1.LookupRouteResponse, error) {

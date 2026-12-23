@@ -262,7 +262,8 @@ defmodule Mesh.Router do
     with true <- conn.host == opts[:config].wedges.ingress.auth_host,
          %{"code" => code, "state" => state} <- conn.query_params,
          {:ok, handoff} <- Login.complete_oauth(state, code, opts),
-         {:ok, route} <- RouteSync.lookup_route(handoff.route_id, opts),
+         lookup = Keyword.merge(opts, tenant_id: handoff.tenant_id, shard: handoff.shard),
+         {:ok, route} <- RouteSync.lookup_route(handoff.route_id, lookup),
          true <- route.tenant_id == handoff.tenant_id do
       location = "https://#{route.hostname}/.mesh/callback?code=#{handoff.code}"
 
@@ -294,7 +295,7 @@ defmodule Mesh.Router do
   defp browser(conn, :callback, host, opts) do
     with code when is_binary(code) <- conn.query_params["code"],
          {:ok, session} <- Login.exchange_handoff_code(code, host.route_id, opts),
-         {:ok, route} <- RouteSync.lookup_route(host.route_id, opts),
+         {:ok, route} <- browser_route(host, session.principal, opts),
          true <- route.hostname == host.host,
          true <- session.principal.tenant_id == route.tenant_id do
       conn
@@ -321,7 +322,7 @@ defmodule Mesh.Router do
            ),
          {:ok, {"__Host-mesh-session", token}} <- Browser.extract_mesh_cookie(conn.req_headers),
          {:ok, principal} <- Login.verify_cookie(token, host.route_id, opts),
-         {:ok, route} <- RouteSync.lookup_route(host.route_id, opts),
+         {:ok, route} <- browser_route(host, principal, opts),
          true <- route.hostname == host.host,
          true <- principal.tenant_id == route.tenant_id,
          false <-
@@ -340,6 +341,11 @@ defmodule Mesh.Router do
     else
       _ -> send_resp(conn, 403, "")
     end
+  end
+
+  defp browser_route(host, principal, opts) do
+    lookup = Keyword.merge(opts, tenant_id: principal.tenant_id, shard: opts[:shard] || host.shard)
+    RouteSync.lookup_route(host.route_id, lookup)
   end
 
   # Only the loopback ext_authz transport carries Envoy's canonical peer IP.

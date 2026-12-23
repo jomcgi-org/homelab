@@ -3,6 +3,7 @@
 {{- fail "replyKeys.secretName is required when distribution TLS is enabled and replicaCount is positive" }}
 {{- end }}
 {{- $meter := .Values.extensions.meter }}
+{{- $holderAuth := .Values.adapters.meter.holderAuthSecretName }}
 {{- $image := printf "%s:%s" .Values.image.repository .Values.image.tag }}
 {{- with .Values.image.digest }}
 {{- $image = printf "%s@%s" $.Values.image.repository . }}
@@ -107,7 +108,10 @@ spec:
               value: /etc/mesh/reply/keys.json
             {{- end }}
             {{- range $name, $adapter := .Values.adapters }}
-            {{- if $adapter.authSecretName }}
+            {{- if and (eq $name "meter") $holderAuth }}
+            - name: MESH_METER_AUTH_TOKEN_DIR
+              value: /etc/mesh/adapters/meter-auth
+            {{- else if $adapter.authSecretName }}
             - name: MESH_{{ $name | upper }}_AUTH_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -184,6 +188,9 @@ spec:
             - { name: {{ $name }}-tls, mountPath: /etc/mesh/adapters/{{ $name }}-tls, readOnly: true }
             {{- end }}
             {{- end }}
+            {{- if $holderAuth }}
+            - { name: meter-auth, mountPath: /etc/mesh/adapters/meter-auth, readOnly: true }
+            {{- end }}
             - { name: config, mountPath: /etc/mesh, readOnly: true }
             - { name: tmp, mountPath: /tmp }
             {{- if $tls.enabled }}
@@ -215,6 +222,12 @@ spec:
               - { key: tls.key, path: tls.key }
               {{- end }}
         {{- end }}
+        {{- end }}
+        {{- if $holderAuth }}
+        - name: meter-auth
+          secret:
+            secretName: {{ $holderAuth | quote }}
+            defaultMode: 0440
         {{- end }}
         - name: config
           configMap:

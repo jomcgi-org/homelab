@@ -25,6 +25,7 @@ defmodule Mesh.Ingress.Login do
 
     data = %{
       route_id: route_id,
+      shard: opts[:shard],
       return_to: return_to,
       nonce: nonce,
       code_verifier: verifier,
@@ -84,7 +85,13 @@ defmodule Mesh.Ingress.Login do
          true <- is_binary(nonce) and Plug.Crypto.secure_compare(nonce, data.nonce),
          false <- Principal.expired?(principal),
          {:ok, handoff} <- issue_handoff_code(principal, data.route_id, opts) do
-      {:ok, %{code: handoff, route_id: data.route_id, tenant_id: principal.tenant_id}}
+      {:ok,
+       %{
+         code: handoff,
+         route_id: data.route_id,
+         tenant_id: principal.tenant_id,
+         shard: data[:shard] || opts[:shard] || "a"
+       }}
     else
       _ -> {:error, :invalid_callback}
     end

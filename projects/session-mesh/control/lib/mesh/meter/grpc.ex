@@ -30,7 +30,8 @@ defmodule Mesh.Meter.GRPC do
     ]
 
     with endpoint when is_binary(endpoint) <- opts[:endpoint],
-         :ok <- transport(opts, [auth_token(opts), opts[:charge_token]]),
+         {:ok, auth} <- auth_token(opts),
+         :ok <- transport(opts, [auth, opts[:charge_token]]),
          {:ok, tls} <- tls_options(opts),
          {:ok, channel} <- GRPC.Stub.connect(endpoint, tls ++ options) do
       {:ok, channel}
@@ -45,8 +46,28 @@ defmodule Mesh.Meter.GRPC do
   end
 
   defp auth_token(opts) do
-    opts[:auth_token] || System.get_env("MESH_METER_AUTH_TOKEN") ||
-      System.get_env("MESH_ADAPTER_AUTH_TOKEN")
+    dir = opts[:auth_token_dir] || System.get_env("MESH_METER_AUTH_TOKEN_DIR")
+    holder = opts[:holder_id] || System.get_env("MESH_HOLDER_ID")
+
+    cond do
+      is_binary(opts[:auth_token]) ->
+        {:ok, opts[:auth_token]}
+
+      dir not in [nil, ""] and holder not in [nil, ""] ->
+        # Read on each call so a projected Secret can rotate on a live channel.
+        # A missing holder key must never select a shared credential.
+        with true <- Mesh.Meter.ChargeToken.opaque_id?(holder) and holder not in [".", ".."],
+             {:ok, data} <- File.read(Path.join(dir, holder)),
+             token = String.trim(data),
+             true <- Regex.match?(~r/\A[!-~]+\z/, token) do
+          {:ok, token}
+        else
+          _ -> {:error, :unavailable}
+        end
+
+      true ->
+        {:ok, System.get_env("MESH_METER_AUTH_TOKEN") || System.get_env("MESH_ADAPTER_AUTH_TOKEN")}
+    end
   end
 
   # Check both connection setup and each dispatch. A reused channel can
@@ -156,6 +177,13 @@ defmodule Mesh.Meter.GRPC do
   defp usage(:infra, data), do: {:infra, message(V1.InfraUsage, data)}
 
   defp rpc(method, request, opts, token) do
+    with {:ok, auth} <- auth_token(opts),
+         :ok <- transport(opts, [auth, token, opts[:charge_token]]) do
+      dispatch(method, request, opts, token, auth)
+    end
+  end
+
+  defp dispatch(method, request, opts, token, auth) do
     stub = opts[:stub] || Stub
     call_opts = [timeout: opts[:timeout] || 5_000]
 
@@ -165,8 +193,6 @@ defmodule Mesh.Meter.GRPC do
         value -> Keyword.put(call_opts, :metadata, %{"x-mesh-charge-token" => value})
       end
 
-    auth = auth_token(opts)
-
     call_opts =
       if is_binary(auth) and auth != "" do
         metadata = Map.put(call_opts[:metadata] || %{}, "authorization", "Bearer " <> auth)
@@ -175,10 +201,7 @@ defmodule Mesh.Meter.GRPC do
         call_opts
       end
 
-    result =
-      with :ok <- transport(opts, [auth, token, opts[:charge_token]]) do
-        invoke(fn channel -> apply(stub, method, [channel, request, call_opts]) end, opts)
-      end
+    result = invoke(fn channel -> apply(stub, method, [channel, request, call_opts]) end, opts)
 
     case result do
       {:error, :tls_required} = error ->

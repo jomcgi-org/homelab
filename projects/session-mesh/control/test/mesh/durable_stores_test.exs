@@ -3,7 +3,7 @@ defmodule Mesh.DurableStoresTest do
   import Mesh.TestSupport
   alias Mesh.{Config, RouteSync, Session, SessionSup}
   alias Mesh.Ingress.Hostname
-  alias Mesh.Store.{Mailbox, PgWire, Route}
+  alias Mesh.Store.{Mailbox, PgWire, Route, Snapshot}
 
   @tag :tmp_dir
   test "durable startup requires a persistent reply key even on a standalone VM", %{tmp_dir: dir} do
@@ -29,35 +29,78 @@ defmodule Mesh.DurableStoresTest do
   end
 
   @tag :tmp_dir
-  test "dead disk lock owners are reclaimed while live writers stay fenced", %{tmp_dir: dir} do
+  test "a paused disk writer stays fenced and a crashed writer releases its lock", %{tmp_dir: dir} do
     params = [name: nil, backend: :disk, data_dir: dir]
     mailbox = start_supervised!({Mailbox, params})
     routes = start_supervised!({Route, params})
-    now = System.system_time(:millisecond)
     assert :ok = Mailbox.save("t", "uid", %{}, server: mailbox)
-    [file] = Path.wildcard(Path.join(dir, "mailboxes/*"))
+    [file] =
+      Path.wildcard(Path.join(dir, "mailboxes/*"))
+      |> Enum.reject(&String.ends_with?(&1, ".lock"))
     {:ok, saved} = Mailbox.load("t", "uid", server: mailbox)
     route = %{route_id: "recovered", tenant_id: "t"}
+    assert :ok = Route.put_route(route, server: routes)
 
     for {path, write} <- [
           {file, fn -> Mailbox.save("t", "uid", saved, server: mailbox) end},
-          {Path.join(dir, "routes.bin"), fn -> Route.put_route(route, server: routes) end}
+          {Path.join(dir, "routes.bin"), fn -> Route.retire_route(route.route_id, server: routes) end}
         ] do
+      original = File.read!(path)
+      File.write!(path <> ".tmp", "unrelated")
+      {writer, ref} = pause_writer(path)
       lock = path <> ".lock"
-      File.write!(lock, "#{System.pid()}:#{now}\n")
+      inode = File.stat!(lock).inode
+      File.write!(lock, "#{System.pid()}:#{System.system_time(:millisecond) - 60_000}\n")
+      File.touch!(lock, System.system_time(:second) - 60)
       assert {:error, :busy} = write.()
-      assert File.read!(lock) == "#{System.pid()}:#{now}\n"
-      timestamp = if File.dir?("/proc/self"), do: now, else: now - 60_000
-      File.write!(lock, "999999999:#{timestamp}\n")
-      assert :ok = write.()
-      refute File.exists?(lock)
-      refute File.exists?(lock <> ".lock")
+      assert File.read!(path) == original
+      assert File.stat!(lock).inode == inode
+
+      Process.exit(writer, :kill)
+      assert_receive {:DOWN, ^ref, :process, ^writer, :killed}, 1_000
+      assert :ok = retry_busy(write, 100)
+      assert File.stat!(lock).inode == inode
+      assert File.read!(path <> ".tmp") == "unrelated"
+      assert Path.wildcard(path <> ".tmp.*") == []
     end
 
     assert {:ok, %{revision: 2}} = Mailbox.load("t", "uid", server: mailbox)
-    assert {:ok, %{routes: [^route]}} = Route.load_all(server: routes)
-    File.write!(file <> ".lock", "#{System.pid()}:#{now - 60_000}\n")
+    assert {:ok, %{routes: [], retired: ["recovered"]}} = Route.load_all(server: routes)
     assert :ok = Mailbox.delete("t", "uid", server: mailbox)
+  end
+
+  defp pause_writer(path) do
+    parent = self()
+
+    {pid, ref} =
+      spawn_monitor(fn ->
+        Snapshot.locked(path, fn ->
+          {:ok, snapshot} = Snapshot.read(path)
+          send(parent, {:locked, self()})
+
+          receive do
+            :resume -> Snapshot.write(path, snapshot)
+          after
+            10_000 -> :timeout
+          end
+        end)
+      end)
+
+    on_exit(fn -> Process.exit(pid, :kill) end)
+    assert_receive {:locked, ^pid}, 2_000
+    {pid, ref}
+  end
+
+  # The port sees EOF asynchronously after its BEAM owner dies.
+  defp retry_busy(write, attempts) do
+    case write.() do
+      {:error, :busy} when attempts > 0 ->
+        Process.sleep(10)
+        retry_busy(write, attempts - 1)
+
+      result ->
+        result
+    end
   end
 
   @tag :tmp_dir

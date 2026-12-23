@@ -100,17 +100,34 @@ To rotate keys without invalidating tokens, complete each rollout before the nex
 
 ### Connect to gRPC adapters
 
-Set these values under each of `adapters.runtime`, `adapters.provisioner` and `adapters.meter` that you use.
+For remote gRPC, start `kubernetes-adapter`, `substrate-adapter` or `meter-adapter` with both `-tls-cert` and `-tls-key`.
+Use a PEM certificate chain that covers the endpoint hostname and its matching private key.
+Without TLS flags the listener uses plaintext. Use plaintext only for isolated local tests.
 
-- Set `authSecretName` to a Secret with the raw bearer token in `authSecretKey` (default `token`).
-  Give the adapter server the same token in `MESH_ADAPTER_AUTH_TOKEN`.
-- For a TLS endpoint, set `tlsSecretName` to a Secret with the server CA in `ca.crt`.
-  For mutual TLS, set `tlsMtls=true` and include the client certificate `tls.crt` and private key `tls.key`.
-  The chart mounts these files read-only at `/etc/mesh/adapters/<name>-tls`.
+Configure each client under `adapters.runtime`, `adapters.provisioner` or `adapters.meter`.
+
+- Set `endpoint` to the server's `host:port`. Set `tlsSecretName` to a Secret with the server CA in `ca.crt`.
+  The chart mounts it read-only and sets `MESH_RUNTIME_TLS_CA_FILE`, `MESH_PROVISIONER_TLS_CA_FILE` or `MESH_METER_TLS_CA_FILE`.
+- For mutual TLS, pass the client CA bundle to the server with `-tls-ca`.
+  Set `tlsMtls=true` and include the client certificate `tls.crt` and private key `tls.key` in the client Secret.
+- For a shared bearer, set `authSecretName` to a Secret with the raw token in `authSecretKey` (default `token`).
+  Give the adapter server the same token in `MESH_ADAPTER_AUTH_TOKEN`. Mutual TLS still requires this bearer for live backends.
+
+### Use a separate credential for each meter holder
+
+For a meter that checks holder identity, set `adapters.meter.holderAuthSecretName` to a Secret with one raw bearer per pod.
+Use the full pod names as keys. For the `mesh` release, use `mesh-session-mesh-0`, `mesh-session-mesh-1` and `mesh-session-mesh-2`.
+For the homelab broker meter, add a matching `broker` entry with each `holder_id` and `token` to its `-auth-file`.
+The standalone `meter-adapter` accepts a single shared bearer.
+
+The chart mounts the whole Secret read-only at `/etc/mesh/adapters/meter-auth` on every replica.
+Each broker reads the file named by `MESH_HOLDER_ID` from `MESH_METER_AUTH_TOKEN_DIR` on each RPC.
+This setting takes precedence over `adapters.meter.authSecretName`. A missing or empty key blocks the call.
+Add the new pod keys before you scale up.
 
 ### Keep meter data across restarts
 
-1. Set `MESH_ADAPTER_AUTH_TOKEN` on `meter-adapter`. Start it with `-listen=:50052` and a PostgreSQL connection string in `-postgres-dsn`.
+1. Start `meter-adapter` with the credentials above, `-listen=:50052` and a PostgreSQL connection string in `-postgres-dsn`.
 2. Set `adapters.meter.endpoint` to the gRPC address. Enable `extensions.meter.enabled`.
 3. Keep `extensions.meter.outbox.persistent` enabled for a separate claim per broker.
 

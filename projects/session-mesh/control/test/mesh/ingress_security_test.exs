@@ -417,7 +417,7 @@ defmodule Mesh.IngressSecurityTest do
     assert {:allow, _} = ExtAuthz.check(request([@bearer]), ctx.opts)
   end
 
-  test "runtime HTTP lookups recheck suspension, replacement and IP changes", ctx do
+  test "named runtime endpoints recheck suspension, replacement and IP changes", ctx do
     opts = [runtime_fallback: true, endpoint_ttl_ms: 0] ++ ctx.opts
     host = "a-#{@other}.#{@domain}"
     req = request([@bearer], %{host: host})
@@ -426,7 +426,7 @@ defmodule Mesh.IngressSecurityTest do
       tenant_id: "t",
       actor_uid: "app",
       zone: "reviewer",
-      endpoint: "http://service.team.svc:80",
+      endpoint: "web",
       route_epoch: 1
     })
 

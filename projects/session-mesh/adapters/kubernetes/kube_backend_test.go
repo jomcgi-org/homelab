@@ -34,6 +34,10 @@ func kubeAPI(t *testing.T, handler http.HandlerFunc) *kubeBackend {
 }
 
 func podJSON(tenant, uid string, ready bool) string {
+	return podWithPorts(tenant, uid, ready, `{"name":"web","containerPort":8765}`)
+}
+
+func podWithPorts(tenant, uid string, ready bool, ports string) string {
 	condition := "False"
 	if ready {
 		condition = "True"
@@ -41,10 +45,10 @@ func podJSON(tenant, uid string, ready bool) string {
 	return fmt.Sprintf(`{
 		"metadata":{"namespace":"space","name":"worker","uid":%q,
 		  "labels":{"mesh.io/actor-uid":"a","mesh.io/tenant":%q,"mesh.io/zone":"batch","mesh.io/attested-role":"worker"}},
-		"spec":{"serviceAccountName":"runner","containers":[{"name":"app","ports":[{"name":"web","containerPort":8765}]}]},
+		"spec":{"serviceAccountName":"runner","containers":[{"name":"app","ports":[%s]}]},
 		"status":{"phase":"Running","podIP":"192.0.2.1","conditions":[{"type":"Ready","status":%q}],
 		  "containerStatuses":[{"name":"app","containerID":"runtime://%s"}]}
-	}`, uid, tenant, condition, uid)
+	}`, uid, tenant, ports, condition, uid)
 }
 
 func TestKubeContainerRestartChangesOpaqueActivation(t *testing.T) {
@@ -130,6 +134,45 @@ const (
 	servicesPath    = "/api/v1/namespaces/space/services"
 	deploymentsPath = "/apis/apps/v1/namespaces/space/deployments"
 )
+
+func TestKubeResolveEndpoint(t *testing.T) {
+	const web = `{"name":"web","containerPort":8765}`
+	const admin = `{"name":"admin","containerPort":9000}`
+	const multi = admin + "," + web
+	for _, tc := range []struct {
+		name, ports, endpoint, uri string
+		code                       codes.Code
+	}{
+		{"coordination only", "", "", "", codes.OK},
+		{"binding only", multi, "", "", codes.OK},
+		{"named", multi, "web", "http://192.0.2.1:8765", codes.OK},
+		{"numeric", multi, "8765", "http://192.0.2.1:8765", codes.OK},
+		{"missing", multi, "http", "", codes.NotFound},
+		{"not TCP", `{"name":"web","containerPort":8765,"protocol":"UDP"}`, "web", "", codes.NotFound},
+		{"duplicate name", web + `,{"name":"web","containerPort":8000}`, "web", "", codes.NotFound},
+		{"duplicate number", web + `,{"name":"other","containerPort":8765}`, "8765", "", codes.NotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pod := podWithPorts("team", "pod", true, tc.ports)
+			b := kubeAPI(t, func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprintf(w, `{"items":[%s]}`, pod)
+			})
+			req := &meshv1.ResolveEndpointRequest{
+				TenantId: "team", ActorUid: "a", ActivationId: activationID("runtime://pod"), Endpoint: tc.endpoint,
+			}
+			got, err := b.ResolveEndpoint(t.Context(), req)
+			if status.Code(err) != tc.code || got.GetUpstreamUri() != tc.uri {
+				t.Fatalf("resolve %q: %v, %v", tc.endpoint, got, err)
+			}
+			if err == nil {
+				binding := got.GetRuntimeBinding()
+				if got.Parked || binding.GetActorUid() != req.ActorUid || binding.GetRuntimeRef() != "pod" || binding.GetActivationId() != req.ActivationId {
+					t.Fatalf("wrong binding: %v", got)
+				}
+			}
+		})
+	}
+}
 
 func TestKubeTenantFences(t *testing.T) {
 	var hits atomic.Int32

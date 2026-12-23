@@ -658,7 +658,8 @@ defmodule Mesh.Session do
         # Only wake the destination's verified activation if it has changed.
         maybe_wake(data)
 
-      snapshot[:wake] == :sent and not is_nil(target) and target == wake_key(data.principal) ->
+      snapshot[:wake] == :sent and snapshot.session_epoch >= data.session_epoch and
+          not is_nil(target) and target == wake_key(data.principal) ->
         demonitor(data.wake_ref)
         %{data | wake: :sent, wake_target: target, wake_ref: nil}
 
