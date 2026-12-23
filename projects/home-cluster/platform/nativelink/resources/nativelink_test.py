@@ -203,9 +203,18 @@ def test_worker_scaling_spread_and_disk_quota_bounds(rendered):
     assert spread[0]["whenUnsatisfiable"] == "DoNotSchedule"
 
     assert pod_spec["shareProcessNamespace"] is True
-    worker_mounts = {
-        m["mountPath"]: m for m in pod_spec["containers"][0]["volumeMounts"]
-    }
+    worker_container = pod_spec["containers"][0]
+    worker_cmd = " ".join(worker_container["command"])
+    assert "chmod g-s /var/lib/nativelink/work /tmp/rbe-tmp" in worker_cmd
+    worker_env = {e["name"]: e["value"] for e in worker_container["env"]}
+    assert worker_env["TMPDIR"] == "/tmp/rbe-tmp"
+    config_map = next(d for d in rendered if d["kind"] == "ConfigMap")
+    assert (
+        'work_directory: "/var/lib/nativelink/work/run"'
+        in config_map["data"]["worker.json5"]
+    )
+
+    worker_mounts = {m["mountPath"]: m for m in worker_container["volumeMounts"]}
     assert worker_mounts["/var/tmp"] == {
         "name": "tmp",
         "mountPath": "/var/tmp",

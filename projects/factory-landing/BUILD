@@ -40,7 +40,7 @@ genrule(
         cp $(location server.mjs) "$(@D)/static-root/app/build/index.js"
         echo '{"type":"module"}' > "$(@D)/static-root/app/package.json"
         tar -C "$(@D)/static-root" --sort=name --mtime=@1672560000 --owner=65532 --group=65532 \
-            --numeric-owner --mode=0755 --format=gnu -cf $@ app
+            --numeric-owner --mode=00755 --format=gnu -cf $@ app
     """,
 )
 
