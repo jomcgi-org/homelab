@@ -24,7 +24,8 @@ type stubBridge struct {
 	readErr map[string]error // by atespace
 	reads   []string
 
-	threadErr, actorErr error // of the lists
+	threadErr, actorErr error             // of the lists
+	listErrs            map[string]string // by atespace, in the list of actors
 }
 
 func (b *stubBridge) ListThreads(context.Context, string) (*protocol.ThreadsResponse, error) {
@@ -38,7 +39,7 @@ func (b *stubBridge) ListActors(context.Context, string) (*protocol.ActorsRespon
 	if b.actorErr != nil {
 		return nil, b.actorErr
 	}
-	return &protocol.ActorsResponse{Actors: b.actors}, nil
+	return &protocol.ActorsResponse{Actors: b.actors, AtespaceErrors: b.listErrs}, nil
 }
 
 func (b *stubBridge) GetActor(_ context.Context, atespace, name string) (*protocol.ActorDetailResponse, error) {

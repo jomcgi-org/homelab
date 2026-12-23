@@ -71,7 +71,7 @@ func main() {
 	fs.StringVar(&defaultGroupFlag, "default-group", "", "Optional fallback <groupId>:<groupName> sidebar folder for threads not matching any --group-route (env: T3_DEFAULT_GROUP)")
 	fs.StringVar(&instanceIDFlag, "instance-id", "acpRegistry_ate", "T3 Code ACP provider instanceId (env: T3_INSTANCE_ID)")
 	fs.StringVar(&atespaceFlag, "atespace", "", "Optional atespace filter for synced actors")
-	fs.StringVar(&t3OriginFlag, "t3-origin", "", "T3 Code server HTTP origin (auto-discovered from ~/.t3/userdata/server-runtime.json if empty)")
+	fs.StringVar(&t3OriginFlag, "t3-origin", "", "T3 Code server HTTP origin (if empty, each call reads userdata/server-runtime.json in $T3CODE_HOME or ~/.t3)")
 	fs.StringVar(&t3BinFlag, "t3-bin", "", "Path to local t3 CLI binary used for minting bearer tokens")
 	fs.StringVar(&t3TokenFileFlag, "t3-token-file", "", "Optional bearer token file for T3 Code RPC auth")
 	fs.StringVar(&t3TokenCmdFlag, "t3-token-cmd", "", "Optional shell command printing a T3 Code bearer token")
@@ -259,8 +259,7 @@ func main() {
 	if onceFlag {
 		stats, err := s.SyncOnce(ctx)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "t3-ate-sync: %v\n", err)
-			os.Exit(1)
+			os.Exit(1) // The log has the error.
 		}
 		fmt.Fprintf(os.Stderr, "t3-ate-sync: considered=%d imported=%d existing=%d skipped=%d renamed=%d settled=%d enriched=%d refreshed=%d appended=%d errors=%d\n",
 			stats.Considered, stats.Imported, stats.Existing, stats.Skipped, stats.Renamed, stats.SettledChanged, stats.Enriched, stats.Refreshed, stats.MessagesAppended, stats.Errors)

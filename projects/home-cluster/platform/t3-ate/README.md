@@ -153,6 +153,7 @@ t3-ate-sync --project-id <t3-project-id> --interval 15s
 - **Titles** (`--sync-titles`, default `true`): a managed title shows the actor's state (🟢 running, ⏸ suspended, 🔴 crashed, ⚫ deleted) and its session name. A manual rename stays.
 - **Active and Settled** (`--sync-settled`, default `true`): a thread is active while its actor runs and after a crash. It is settled when the actor is `SUSPENDED`, `DELETING` or `DELETED`. A manual settle or unsettle stays until the actor starts to run, crashes or enters one of the settled states.
 - **Missing actors:** a thread becomes `DELETED` only when the bridge answers `not_found` for its actor. While an atespace does not answer, its threads stay as they are.
+- **Failures:** the log gets one line when a call starts to fail and one when it did not fail for 5 minutes. A failed import waits 30 seconds, then twice as long after each failure, up to 5 minutes.
 
 The daemon keeps the last applied state of each thread in `~/.local/state/t3-ate-sync/<instance-id>/<project-id>.json` (`$XDG_STATE_HOME` replaces `~/.local/state`). Only one process can use the file, so stop the daemon before a one-shot run for the same project. To import the deleted threads again, stop the daemon, delete the file and start the daemon. A damaged file moves to `<project-id>.json.damaged`, with the same effect. The protocol and its model are in [`syncer/specs`](syncer/specs/README.md).
 

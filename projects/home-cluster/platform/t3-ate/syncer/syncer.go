@@ -61,8 +61,11 @@ type SyncStats struct {
 
 // Syncer polls t3-ate-bridge and imports/reconciles matching sessions in T3 Code.
 type Syncer struct {
-	cfg   Config
-	state *stateFile
+	cfg        Config
+	state      *stateFile
+	problems   map[string]*problem // by call
+	interval   time.Duration       // between the passes, or zero for one pass
+	lastImport time.Time           // no import starts after it, unless it is zero
 
 	mu                 sync.Mutex
 	metaCache          map[string]SessionMetadata
@@ -94,6 +97,7 @@ func New(cfg Config) (*Syncer, error) {
 	return &Syncer{
 		cfg:                cfg,
 		state:              state,
+		problems:           make(map[string]*problem),
 		metaCache:          make(map[string]SessionMetadata),
 		enrichedLinks:      make(map[string]struct{}),
 		lastSyncedMsgCount: make(map[string]int),
@@ -128,7 +132,6 @@ func (s *Syncer) targetProjectIDs() []string {
 // T3 can have a thread that shows an older state than the import would record.
 func (s *Syncer) SyncOnce(ctx context.Context) (SyncStats, error) {
 	var stats SyncStats
-
 	view, err := s.readBridge(ctx, &stats)
 	if err != nil {
 		return stats, err
@@ -148,9 +151,18 @@ func (s *Syncer) SyncOnce(ctx context.Context) (SyncStats, error) {
 
 	candidates := s.collectCandidates(view)
 	stats.Considered = len(candidates)
+	// An import that failed before waits for the others.
+	slices.SortStableFunc(candidates, func(a, b syncCandidate) int {
+		return s.nextTry("import " + a.SessionID).Compare(s.nextTry("import " + b.SessionID))
+	})
+	s.limitImports()
 	for _, cand := range candidates {
+		if ctx.Err() != nil {
+			break
+		}
+		call := "import " + cand.SessionID
 		_, known := s.state.get(cand.SessionID)
-		if known && !incomplete[cand.SessionID] {
+		if known && !incomplete[cand.SessionID] || s.postponed(call) {
 			stats.Skipped++
 			continue
 		}
@@ -170,12 +182,11 @@ func (s *Syncer) SyncOnce(ctx context.Context) (SyncStats, error) {
 			Title:      title,
 			UpdatedAt:  cand.UpdatedAt,
 		})
-		if impErr != nil {
-			stats.Errors++
-			fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: import %s: %v\n", cand.SessionID, impErr)
+		if !s.check(&stats, call, impErr) {
 			continue
 		}
 
+		s.delay(call) // T3 can answer and load no history. The next try waits then.
 		if !known {
 			s.remember(cand.SessionID, cand.ActorState, &stats)
 		}
@@ -188,8 +199,9 @@ func (s *Syncer) SyncOnce(ctx context.Context) (SyncStats, error) {
 		if res.Imported {
 			th := ThreadShell{ID: res.ThreadID, ProjectID: cand.ProjectID}
 			stats.Imported++
-			fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: imported %s -> thread %s (%s)\n", cand.SessionID, res.ThreadID, title)
-			if known && cand.IsActor {
+			if !known {
+				fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: imported %s -> thread %s (%s)\n", cand.SessionID, res.ThreadID, title)
+			} else if cand.IsActor {
 				continue // This pass reconciled the thread already.
 			}
 			if hasMgr && cand.IsActor {
@@ -211,7 +223,8 @@ func (s *Syncer) SyncOnce(ctx context.Context) (SyncStats, error) {
 	}
 
 	s.saveState(&stats)
-	return stats, nil
+	s.endPass()
+	return stats, ctx.Err()
 }
 
 // Forget lets a later pass import the session of a thread again. Call it before
@@ -233,10 +246,7 @@ func (s *Syncer) remember(session, state string, stats *SyncStats) {
 }
 
 func (s *Syncer) saveState(stats *SyncStats) {
-	if err := s.state.save(); err != nil {
-		stats.Errors++
-		fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: save state: %v\n", err)
-	}
+	s.check(stats, "save state", s.state.save())
 }
 
 func (s *Syncer) resolveSessionMetadata(ctx context.Context, actor protocol.ActorSummary) (SessionMetadata, int) {
@@ -297,12 +307,16 @@ func (s *Syncer) reconcileExistingThreads(
 	stats *SyncStats,
 ) (map[string]bool, error) {
 	threads, err := s.listManagedThreads(ctx, mgr)
-	if err != nil {
-		return nil, fmt.Errorf("list T3 threads: %w", err)
+	if !s.check(stats, "list T3 threads", err) {
+		return nil, err
 	}
 
+	s.limitImports()
 	incomplete := make(map[string]bool)
 	for _, th := range threads {
+		if ctx.Err() != nil {
+			break
+		}
 		session, ok := importedSessionID(th, s.cfg.InstanceID)
 		if !ok {
 			continue
@@ -388,10 +402,7 @@ func (s *Syncer) reconcileExistingThreads(
 		s.applyState(ctx, mgr, th, session, desiredState, stateChanged, stats)
 
 		if s.cfg.SyncTitles && isManaged && th.Title != desiredTitle {
-			if err := mgr.RenameThread(ctx, th.ID, desiredTitle); err != nil {
-				stats.Errors++
-				fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: rename %s: %v\n", th.ID, err)
-			} else {
+			if s.check(stats, "rename "+th.ID, mgr.RenameThread(ctx, th.ID, desiredTitle)) {
 				stats.Renamed++
 				fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: renamed %s -> %s\n", th.ID, desiredTitle)
 			}
@@ -460,9 +471,7 @@ func (s *Syncer) applyState(ctx context.Context, mgr T3ThreadManager, th ThreadS
 		if !settle {
 			verb = "unsettle"
 		}
-		if err := mgr.SetThreadSettled(ctx, th.ID, settle); err != nil {
-			stats.Errors++
-			fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: %s %s: %v\n", verb, th.ID, err)
+		if !s.check(stats, verb+" "+th.ID, mgr.SetThreadSettled(ctx, th.ID, settle)) {
 			return
 		}
 		stats.SettledChanged++
@@ -480,7 +489,9 @@ func (s *Syncer) refreshLiveThreadHistory(
 	stats *SyncStats,
 ) {
 	sid := strings.TrimSpace(actor.SessionID)
-	if sid == "" {
+	call := "live-sync " + th.ID
+	// The refresh after the actor stopped does not wait, because no later pass repeats it.
+	if sid == "" || acp.IsActiveActorState(actor.State) && s.postponed(call) {
 		return
 	}
 	hist, err := s.cfg.Bridge.GetHistory(ctx, sid)
@@ -505,9 +516,7 @@ func (s *Syncer) refreshLiveThreadHistory(
 		SessionID:  acp.FormatActorSessionID(atespace, actorName),
 		Refresh:    true,
 	})
-	if err != nil {
-		stats.Errors++
-		fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: live-sync %s (%s/%s): %v\n", th.ID, atespace, actorName, err)
+	if !s.check(stats, call, err) {
 		return
 	}
 
@@ -637,21 +646,16 @@ func (s *Syncer) Run(ctx context.Context, interval time.Duration) error {
 		interval = 15 * time.Second
 	}
 
-	if _, err := s.SyncOnce(ctx); err != nil && ctx.Err() == nil {
-		fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: initial sync error: %v\n", err)
-	}
-
+	s.interval = interval
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
+		_, _ = s.SyncOnce(ctx) // The log has its errors.
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if _, err := s.SyncOnce(ctx); err != nil && ctx.Err() == nil {
-				fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: sync error: %v\n", err)
-			}
 		}
 	}
 }
@@ -681,18 +685,17 @@ func (s *Syncer) readBridge(ctx context.Context, stats *SyncStats) (*bridgeView,
 	view := &bridgeView{byRef: make(map[string]protocol.ActorSummary), failed: make(map[string]bool)}
 	if s.cfg.IncludeOwnThreads {
 		resp, err := s.cfg.Bridge.ListThreads(ctx, "")
-		if err != nil {
-			return nil, fmt.Errorf("list bridge threads: %w", err)
+		if !s.check(stats, "list bridge threads", err) {
+			return nil, err
 		}
 		view.threads = resp.Threads
 	}
 	resp, err := s.cfg.Bridge.ListActors(ctx, s.cfg.Atespace)
-	if err != nil {
-		return nil, fmt.Errorf("list bridge actors: %w", err)
+	if !s.check(stats, "list bridge actors", err) {
+		return nil, err
 	}
 	for atespace, msg := range resp.AtespaceErrors {
-		stats.Errors++
-		fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: list actors of %s: %s\n", atespace, msg)
+		s.check(stats, "list actors of "+atespace, errors.New(msg))
 	}
 	view.actors = slices.Clone(resp.Actors)
 	acp.SortActorsForSessionList(view.actors)
@@ -725,8 +728,7 @@ func (s *Syncer) findActor(ctx context.Context, view *bridgeView, atespace, name
 	}
 	// One failed read is enough. The rest of the atespace waits for the next pass.
 	view.failed[atespace] = true
-	stats.Errors++
-	fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: read actor %s/%s: %v\n", atespace, name, err)
+	s.check(stats, "read an actor of "+atespace, fmt.Errorf("%s: %w", name, err))
 	return actor, false, false
 }
 
@@ -771,8 +773,8 @@ func (s *Syncer) collectCandidates(view *bridgeView) []syncCandidate {
 		if a.Atespace == "" || a.Name == "" {
 			continue
 		}
-		// A session of the bridge has one thread, under its own session ID.
-		if s.cfg.IncludeOwnThreads && (a.OwnedByBridge || strings.HasPrefix(a.Name, bridgeActor)) {
+		// A session of the bridge has one thread at most, under its own session ID.
+		if a.OwnedByBridge || strings.HasPrefix(a.Name, bridgeActor) {
 			continue
 		}
 
