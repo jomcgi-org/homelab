@@ -1,9 +1,9 @@
 {
-  "graph": "max by (namespace, container) (increase(container_oom_events_total{namespace=~@namespace,container=~@container,job=\"kubelet-cadvisor\",container!=\"\",container!=\"POD\"}[5m]))",
-  "check": "max by (namespace, container) (increase(container_oom_events_total{job=\"kubelet-cadvisor\",container!=\"\",container!=\"POD\",container=~@container,namespace=~@namespace}[5m]))",
+  "graph": "max by (namespace, pod, container) (container_memory_working_set_bytes{job=\"kubelet-resource\",namespace=~@namespace,container=~@container}) / (max by (namespace, pod, container) (kube_pod_container_resource_limits{job=\"kube-state-metrics\",resource=\"memory\",unit=\"byte\",namespace=~@namespace,container=~@container}) > 0)",
+  "check": "count(time() - kube_pod_container_status_last_terminated_timestamp{job=\"kube-state-metrics\",namespace=~@namespace,container=~@container} < 3600 and on (namespace, pod, container) kube_pod_container_status_last_terminated_reason{job=\"kube-state-metrics\",reason=\"OOMKilled\"} or kube_pod_container_status_terminated_reason{job=\"kube-state-metrics\",reason=\"OOMKilled\",namespace=~@namespace,container=~@container} and on (namespace, pod) time() - kube_pod_completion_time{job=\"kube-state-metrics\"} < 3600) or 0 * count(kube_pod_container_status_restarts_total{job=\"kube-state-metrics\",namespace=~@namespace,container=~@container})",
   "condition": "le",
-  "limit": 0.0,
-  "steps": "Inspect pod termination status, events and previous container logs.",
+  "limit": 0,
+  "steps": "1. The check counts the containers that the kernel killed for lack of memory in the last hour. The graph gives their memory use as a part of the limit. A peak of a few seconds between two samples does not show.\nkubectl -n {namespace} get pods -o custom-columns='POD:.metadata.name,NODE:.spec.nodeName,LAST:.status.containerStatuses[*].lastState.terminated.reason,AT:.status.containerStatuses[*].lastState.terminated.finishedAt'\n\n2. Read the last lines of the killed container.\nkubectl -n {namespace} logs <pod> -c {container} --previous --tail=100\n\n3. If the use came near the limit, repair the cause in git. Raise the limit when the work needs it, or limit the work.\n\n4. If the use stayed far below the limit, the node had no memory left. Do the steps of NodeMemoryPressure for that node.",
   "links": [
     {
       "label": "Operator reference",

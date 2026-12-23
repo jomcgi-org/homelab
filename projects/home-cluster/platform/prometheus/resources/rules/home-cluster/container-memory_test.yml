@@ -13,8 +13,6 @@ tests:
         values: "100x70"
       - series: 'container_memory_working_set_bytes{namespace="app",container="unlimited",pod="unlimited",job="kubelet-resource"}'
         values: "999x70"
-      - series: 'container_oom_events_total{namespace="app",container="db",pod="steady",job="kubelet-cadvisor"}'
-        values: "0x1 1x70"
     alert_rule_test:
       - eval_time: 9m
         alertname: ContainerMemoryNearLimit
@@ -32,32 +30,6 @@ tests:
               graph: 'max by (namespace, pod, container) (container_memory_working_set_bytes{namespace="app",pod="steady",container="db",job="kubelet-resource",container!=""}) / (max by (namespace, pod, container) (kube_pod_container_resource_limits{namespace="app",pod="steady",container="db",job="kube-state-metrics",resource="memory",unit="byte"}) > 0)'
               threshold: '0.9'
               runbook: "https://factory-runbooks.jomcgi.dev/ContainerMemoryNearLimit"
-      - eval_time: 1m
-        alertname: ContainerOOMKilled
-        exp_alerts: []
-      - eval_time: 2m
-        alertname: ContainerOOMKilled
-        exp_alerts:
-          - exp_labels: {namespace: app, container: db, severity: warning}
-            exp_annotations:
-              summary: 'Container recorded an OOM event'
-              action: 'Inspect pod termination status, events and previous container logs.'
-              graph: 'max by (namespace, container) (increase(container_oom_events_total{namespace="app",container="db",job="kubelet-cadvisor",container!="",container!="POD"}[5m]))'
-              threshold: '0'
-              runbook: "https://factory-runbooks.jomcgi.dev/ContainerOOMKilled"
-      - eval_time: 60m
-        alertname: ContainerOOMKilled
-        exp_alerts:
-          - exp_labels: {namespace: app, container: db, severity: warning}
-            exp_annotations:
-              summary: 'Container recorded an OOM event'
-              action: 'Inspect pod termination status, events and previous container logs.'
-              graph: 'max by (namespace, container) (increase(container_oom_events_total{namespace="app",container="db",job="kubelet-cadvisor",container!="",container!="POD"}[5m]))'
-              threshold: '0'
-              runbook: "https://factory-runbooks.jomcgi.dev/ContainerOOMKilled"
-      - eval_time: 68m
-        alertname: ContainerOOMKilled
-        exp_alerts: []
   # The replicas hand off at minute 20. Neither has been high for 30 minutes.
   - interval: 1m
     input_series:
@@ -73,3 +45,97 @@ tests:
       - eval_time: 30m
         alertname: ContainerMemoryNearLimit
         exp_alerts: []
+  # Minute 10 kills the container "web", and it starts again in the same pod.
+  - interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_last_terminated_reason{namespace="app",pod="web-1",container="web",reason="OOMKilled",job="kube-state-metrics",instance="ksm-a"}'
+        values: "_x10 1x20"
+      - series: 'kube_pod_container_status_last_terminated_timestamp{namespace="app",pod="web-1",container="web",job="kube-state-metrics",instance="ksm-a"}'
+        values: "_x10 590x20"
+      # kube-state-metrics gets a new pod. Both report the kill for a minute.
+      - series: 'kube_pod_container_status_last_terminated_reason{namespace="app",pod="web-1",container="web",reason="OOMKilled",job="kube-state-metrics",instance="ksm-b"}'
+        values: "_x30 1x80"
+      - series: 'kube_pod_container_status_last_terminated_timestamp{namespace="app",pod="web-1",container="web",job="kube-state-metrics",instance="ksm-b"}'
+        values: "_x30 590x80"
+      - series: 'kube_pod_container_resource_limits{namespace="app",pod="web-1",container="web",job="kube-state-metrics",resource="memory",unit="byte"}'
+        values: "268435456x110"
+      # An older kill in another pod does not hide this one.
+      - series: 'kube_pod_container_status_last_terminated_reason{namespace="app",pod="web-0",container="web",reason="OOMKilled",job="kube-state-metrics",instance="ksm-a"}'
+        values: "1x110"
+      - series: 'kube_pod_container_status_last_terminated_timestamp{namespace="app",pod="web-0",container="web",job="kube-state-metrics",instance="ksm-a"}'
+        values: "-7200x110"
+      # The sidecar in the same pod stopped with an error at the same time.
+      - series: 'kube_pod_container_status_last_terminated_reason{namespace="app",pod="web-1",container="sidecar",reason="Error",job="kube-state-metrics",instance="ksm-a"}'
+        values: "_x10 1x100"
+      - series: 'kube_pod_container_status_last_terminated_timestamp{namespace="app",pod="web-1",container="sidecar",job="kube-state-metrics",instance="ksm-a"}'
+        values: "_x10 590x100"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: ContainerOOMKilled
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ContainerOOMKilled
+        exp_alerts:
+          - exp_labels: {namespace: app, container: web, severity: warning}
+            exp_annotations:
+              summary: 'app/web was killed for lack of memory 10s ago (limit 256MiB)'
+              action: 'Compare the memory use before the kill with the limit, and read the log of the killed container.'
+              graph: 'max by (namespace, pod, container) (container_memory_working_set_bytes{job="kubelet-resource",namespace="app",container="web"}) / (max by (namespace, pod, container) (kube_pod_container_resource_limits{job="kube-state-metrics",resource="memory",unit="byte",namespace="app",container="web"}) > 0)'
+              threshold: '1'
+              runbook: "https://factory-runbooks.jomcgi.dev/ContainerOOMKilled"
+    promql_expr_test:
+      # One alert from the kill until 15 minutes after its hour.
+      - expr: 'min_over_time((count(ALERTS{alertname="ContainerOOMKilled",alertstate="firing"}) or vector(0))[74m:1m])'
+        eval_time: 84m
+        exp_samples:
+          - labels: "{}"
+            value: 1
+      - expr: 'ALERTS{alertname="ContainerOOMKilled"}'
+        eval_time: 85m
+        exp_samples: []
+  # A Job's pod does not start again, and its container has no last state.
+  - interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_terminated_reason{namespace="app",pod="job-1",container="job",reason="OOMKilled",job="kube-state-metrics"}'
+        values: "_x10 1x80"
+      - series: 'kube_pod_container_status_terminated_reason{namespace="app",pod="job-1",container="log",reason="Completed",job="kube-state-metrics"}'
+        values: "_x10 1x80"
+      - series: 'kube_pod_completion_time{namespace="app",pod="job-1",job="kube-state-metrics"}'
+        values: "_x10 595x80"
+      # The next Job deletes this pod after 9 minutes.
+      - series: 'kube_pod_container_status_terminated_reason{namespace="app",pod="gone-1",container="gone",reason="OOMKilled",job="kube-state-metrics"}'
+        values: "_x10 1x9 stale"
+      - series: 'kube_pod_completion_time{namespace="app",pod="gone-1",job="kube-state-metrics"}'
+        values: "_x10 595x9 stale"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ContainerOOMKilled
+        exp_alerts:
+          - exp_labels: {namespace: app, container: job, severity: warning}
+            exp_annotations:
+              summary: 'app/job was killed for lack of memory 5s ago (no limit)'
+              action: 'Compare the memory use before the kill with the limit, and read the log of the killed container.'
+              graph: 'max by (namespace, pod, container) (container_memory_working_set_bytes{job="kubelet-resource",namespace="app",container="job"}) / (max by (namespace, pod, container) (kube_pod_container_resource_limits{job="kube-state-metrics",resource="memory",unit="byte",namespace="app",container="job"}) > 0)'
+              threshold: '1'
+              runbook: "https://factory-runbooks.jomcgi.dev/ContainerOOMKilled"
+          - exp_labels: {namespace: app, container: gone, severity: warning}
+            exp_annotations:
+              summary: 'app/gone was killed for lack of memory 5s ago (no limit)'
+              action: 'Compare the memory use before the kill with the limit, and read the log of the killed container.'
+              graph: 'max by (namespace, pod, container) (container_memory_working_set_bytes{job="kubelet-resource",namespace="app",container="gone"}) / (max by (namespace, pod, container) (kube_pod_container_resource_limits{job="kube-state-metrics",resource="memory",unit="byte",namespace="app",container="gone"}) > 0)'
+              threshold: '1'
+              runbook: "https://factory-runbooks.jomcgi.dev/ContainerOOMKilled"
+    promql_expr_test:
+      # The pod left at minute 20, so its alert ends 15 minutes later.
+      - expr: 'count by (container) (ALERTS{alertname="ContainerOOMKilled"})'
+        eval_time: 33m
+        exp_samples:
+          - labels: '{container="job"}'
+            value: 1
+          - labels: '{container="gone"}'
+            value: 1
+      - expr: 'count by (container) (ALERTS{alertname="ContainerOOMKilled"})'
+        eval_time: 35m
+        exp_samples:
+          - labels: '{container="job"}'
+            value: 1
