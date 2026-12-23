@@ -138,12 +138,16 @@ connector read. An issue that gets one of these labels stops publishing on
 the next cycle.
 
 The publisher redacts e-mail addresses and the project's assignee IDs. One
-gitleaks run then scans every turn, title and description, each as its own
-file. A matching turn keeps only its number, time and role. A matching title
+gitleaks run then scans every turn, title and description on its own. A
+matching turn keeps only its number, time and role. A matching title
 becomes the issue key, and a matching description becomes empty. Each
 withheld record gets one log line with its issue key and no text. A last
 gitleaks run scans every object and the manifest before the first write. A
 match stops the cycle.
+
+Each text and object has two scan files: its serialized form and its decoded
+strings. Both start with a line that gitleaks must report. gitleaks can skip a
+file, so a file without that report counts as a match.
 
 The factory chart's itsaplan bootstrap creates the publisher's key. The
 bootstrap Job creates the external agent `factory-storyboard` with no
