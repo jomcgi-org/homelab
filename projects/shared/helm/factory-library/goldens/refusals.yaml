@@ -143,7 +143,7 @@
         default: "runAsUser"
         reason: "Reviewed"
         value: 0
-  error: "exception runAsUser requires a positive numeric value"
+  error: "exception runAsUser requires a number from 1 to 2147483647"
 - set:
     workloads/app/securityContext:
       runAsNonRoot: false
@@ -153,6 +153,11 @@
       - hostPath:
           path: "/"
   error: "workload app: unsupported field volumes"
+- set:
+    workloads/app/ports:
+      - containerPort: 8080
+        hostPort: 8080
+  error: "ports: unsupported field hostPort"
 - set:
     workloads/app/kubernetesApi: "false"
   error: "kubernetesApi must be a boolean"
@@ -269,3 +274,23 @@
           r2Bucket: factory-public
           itemPath: vaults/k8s-homelab/items/factory-r2-public-mirror
   error: each R2 bucket must have only one mirror
+- set:
+    workloads/app/containerName: "on"
+  error: 'invalid resource name "on" (YAML does not read it as text)'
+- set:
+    workloads/app/writablePaths:
+      - name: "123"
+        mountPath: /tmp
+  error: 'invalid resource name "123" (YAML does not read it as text)'
+- set:
+    secrets:
+      "123": {}
+  error: 'invalid resource name "123" (YAML does not read it as text)'
+- set:
+    buckets:
+      - name: "123"
+        access: read
+  error: 'invalid resource name "123" (YAML does not read it as text)'
+- set:
+    factory-library/namespacePolicy/enabled: "false"
+  error: namespacePolicy.enabled must be a boolean

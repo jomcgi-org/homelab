@@ -15,9 +15,10 @@
 {{- fail "factory-library: activeDeadlineSeconds must be at most 9223372036" -}}
 {{- end -}}
 {{- end -}}
+{{- /* toJson keeps the quotes of a string. Without them, YAML reads "010" as 8. */ -}}
 {{- range $field := list "replicas" "backoffLimit" -}}
-{{- if and (hasKey $w $field) (not (regexMatch "^[0-9]+$" (toString (index $w $field)))) -}}
-{{- fail (printf "factory-library: %s must be a nonnegative integer" $field) -}}
+{{- if and (hasKey $w $field) (not (regexMatch "^(0|[1-9][0-9]{0,8})$" (toJson (index $w $field)))) -}}
+{{- fail (printf "factory-library: %s must be a number from 0 to 999999999" $field) -}}
 {{- end -}}
 {{- end -}}
 {{- if and $w.concurrencyPolicy (not (has $w.concurrencyPolicy (list "Allow" "Forbid" "Replace"))) -}}{{- fail "factory-library: invalid concurrencyPolicy" -}}{{- end -}}
@@ -28,6 +29,9 @@
 {{- if not (regexMatch "^-?[0-9]+$" (toString $w.hookWave)) -}}{{- fail "factory-library: hookWave must be an integer" -}}{{- end -}}
 {{- end -}}
 {{- include "factory-library.keys" (dict "path" (printf "workload %s" .name) "value" $w "allowed" (list "kind" "image" "containerName" "replicas" "schedule" "concurrencyPolicy" "backoffLimit" "activeDeadlineSeconds" "hook" "hookWave" "kubernetesApi" "resources" "command" "args" "env" "ports" "readinessProbe" "livenessProbe" "startupProbe" "writablePaths" "service" "network")) -}}
+{{- range $w.ports -}}
+{{- include "factory-library.keys" (dict "path" "ports" "value" . "allowed" (list "name" "containerPort" "protocol")) -}}
+{{- end -}}
 {{- $resources := $w.resources | default dict -}}
 {{- $requests := $resources.requests | default dict -}}
 {{- $limits := $resources.limits | default dict -}}
@@ -181,6 +185,7 @@ spec:
 {{- define "factory-library.cronjob" -}}
 {{- include "factory-library.validateExceptions" .root }}
 {{- $_ := set . "workload" (mergeOverwrite (deepCopy .workload) (dict "kind" "CronJob")) }}
+{{- if gt (len .name) 52 }}{{ fail (printf "factory-library: CronJob name %s must have at most 52 characters" .name) }}{{ end }}
 ---
 apiVersion: batch/v1
 kind: CronJob
