@@ -66,11 +66,11 @@ tests:
         values: "500+0x25 1200+0x15"
       - series: 'kube_job_created{namespace="factory-db-drill",job_name="factory-db-restore-1"}'
         values: "1000+0x40"
-      - series: 'kube_job_status_failed{namespace="factory-db-drill",job_name="factory-db-restore-1"}'
+      - series: 'kube_job_failed{namespace="factory-db-drill",job_name="factory-db-restore-1",condition="true"}'
         values: "1+0x40"
       - series: 'kube_job_created{namespace="other",job_name="factory-db-restore-1"}'
         values: "1000+0x40"
-      - series: 'kube_job_status_failed{namespace="other",job_name="factory-db-restore-1"}'
+      - series: 'kube_job_failed{namespace="other",job_name="factory-db-restore-1",condition="true"}'
         values: "1+0x40"
     alert_rule_test:
       - eval_time: 14m
@@ -85,12 +85,40 @@ tests:
             exp_annotations:
               summary: "Latest factory-db-restore drill Job in factory-db-drill failed after the last successful drill"
               action: "Inspect the failed factory-db-restore Job logs in namespace factory-db-drill and verify Garage archive recovery."
-              graph: 'max by (namespace) (kube_job_created{namespace="factory-db-drill",job_name=~"factory-db-restore-.*"} and on (namespace, job_name) (kube_job_status_failed{namespace="factory-db-drill",job_name=~"factory-db-restore-.*"} > 0)) - (max by (namespace) (kube_cronjob_status_last_successful_time{namespace="factory-db-drill",cronjob="factory-db-restore"}) or (max by (namespace) (kube_cronjob_created{namespace="factory-db-drill",cronjob="factory-db-restore"}) * 0))'
+              graph: 'max by (namespace) (kube_job_created{namespace="factory-db-drill",job_name=~"factory-db-restore-.*"} and on (namespace, job_name) (kube_job_failed{namespace="factory-db-drill",job_name=~"factory-db-restore-.*",condition="true"} == 1)) - (max by (namespace) (kube_cronjob_status_last_successful_time{namespace="factory-db-drill",cronjob="factory-db-restore"}) or (max by (namespace) (kube_cronjob_created{namespace="factory-db-drill",cronjob="factory-db-restore"}) * 0))'
               threshold: "0"
               runbook: "https://factory-runbooks.jomcgi.dev/FactoryDBRestoreDrillFailed"
       - eval_time: 26m
         alertname: FactoryDBRestoreDrillFailed
         exp_alerts: []
+
+  - name: FactoryDBRestoreDrillFailed waits while the Job still retries
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="factory-db-drill",cronjob="factory-db-restore"}'
+        values: "500x70"
+      - series: 'kube_job_created{namespace="factory-db-drill",job_name="factory-db-restore-1"}'
+        values: "1000x70"
+      - series: 'kube_job_status_failed{namespace="factory-db-drill",job_name="factory-db-restore-1"}'
+        values: "0x5 1x20 2x44"
+      - series: 'kube_job_failed{namespace="factory-db-drill",job_name="factory-db-restore-1",condition="true"}'
+        values: "_x50 1x20"
+    alert_rule_test:
+      - eval_time: 64m
+        alertname: FactoryDBRestoreDrillFailed
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: FactoryDBRestoreDrillFailed
+        exp_alerts:
+          - exp_labels:
+              namespace: factory-db-drill
+              severity: warning
+            exp_annotations:
+              summary: "Latest factory-db-restore drill Job in factory-db-drill failed after the last successful drill"
+              action: "Inspect the failed factory-db-restore Job logs in namespace factory-db-drill and verify Garage archive recovery."
+              graph: 'max by (namespace) (kube_job_created{namespace="factory-db-drill",job_name=~"factory-db-restore-.*"} and on (namespace, job_name) (kube_job_failed{namespace="factory-db-drill",job_name=~"factory-db-restore-.*",condition="true"} == 1)) - (max by (namespace) (kube_cronjob_status_last_successful_time{namespace="factory-db-drill",cronjob="factory-db-restore"}) or (max by (namespace) (kube_cronjob_created{namespace="factory-db-drill",cronjob="factory-db-restore"}) * 0))'
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryDBRestoreDrillFailed"
 
   - name: FactoryDBRestoreDrillFailed fires before any successful run exists
     interval: 1m
@@ -99,7 +127,7 @@ tests:
         values: "100+0x20"
       - series: 'kube_job_created{namespace="factory-db-drill",job_name="factory-db-restore-1"}'
         values: "200+0x20"
-      - series: 'kube_job_status_failed{namespace="factory-db-drill",job_name="factory-db-restore-1"}'
+      - series: 'kube_job_failed{namespace="factory-db-drill",job_name="factory-db-restore-1",condition="true"}'
         values: "1+0x20"
     alert_rule_test:
       - eval_time: 15m
@@ -111,6 +139,6 @@ tests:
             exp_annotations:
               summary: "Latest factory-db-restore drill Job in factory-db-drill failed after the last successful drill"
               action: "Inspect the failed factory-db-restore Job logs in namespace factory-db-drill and verify Garage archive recovery."
-              graph: 'max by (namespace) (kube_job_created{namespace="factory-db-drill",job_name=~"factory-db-restore-.*"} and on (namespace, job_name) (kube_job_status_failed{namespace="factory-db-drill",job_name=~"factory-db-restore-.*"} > 0)) - (max by (namespace) (kube_cronjob_status_last_successful_time{namespace="factory-db-drill",cronjob="factory-db-restore"}) or (max by (namespace) (kube_cronjob_created{namespace="factory-db-drill",cronjob="factory-db-restore"}) * 0))'
+              graph: 'max by (namespace) (kube_job_created{namespace="factory-db-drill",job_name=~"factory-db-restore-.*"} and on (namespace, job_name) (kube_job_failed{namespace="factory-db-drill",job_name=~"factory-db-restore-.*",condition="true"} == 1)) - (max by (namespace) (kube_cronjob_status_last_successful_time{namespace="factory-db-drill",cronjob="factory-db-restore"}) or (max by (namespace) (kube_cronjob_created{namespace="factory-db-drill",cronjob="factory-db-restore"}) * 0))'
               threshold: "0"
               runbook: "https://factory-runbooks.jomcgi.dev/FactoryDBRestoreDrillFailed"

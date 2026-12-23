@@ -12,13 +12,15 @@ groups:
           graph: '(time() - (max(kube_cronjob_status_last_successful_time{namespace="factory-db-drill",cronjob="factory-db-restore"}) or max(kube_cronjob_created{namespace="factory-db-drill",cronjob="factory-db-restore"}))) / 3600'
           threshold: "192"
           runbook: "https://factory-runbooks.jomcgi.dev/FactoryDBRestoreDrillStale"
+      # The Job tries again after a failed pod, for up to an hour. So this
+      # reads the result of the Job and not the number of its failed pods.
       - alert: FactoryDBRestoreDrillFailed
         expr: |
           (
             max by (namespace) (
               kube_job_created{namespace="factory-db-drill",job_name=~"factory-db-restore-.*"}
               and on (namespace, job_name)
-              (kube_job_status_failed{namespace="factory-db-drill",job_name=~"factory-db-restore-.*"} > 0)
+              (kube_job_failed{namespace="factory-db-drill",job_name=~"factory-db-restore-.*",condition="true"} == 1)
             )
             -
             (
@@ -33,6 +35,6 @@ groups:
         annotations:
           summary: "Latest factory-db-restore drill Job in {{ $labels.namespace }} failed after the last successful drill"
           action: "Inspect the failed factory-db-restore Job logs in namespace factory-db-drill and verify Garage archive recovery."
-          graph: 'max by (namespace) (kube_job_created{namespace="factory-db-drill",job_name=~"factory-db-restore-.*"} and on (namespace, job_name) (kube_job_status_failed{namespace="factory-db-drill",job_name=~"factory-db-restore-.*"} > 0)) - (max by (namespace) (kube_cronjob_status_last_successful_time{namespace="factory-db-drill",cronjob="factory-db-restore"}) or (max by (namespace) (kube_cronjob_created{namespace="factory-db-drill",cronjob="factory-db-restore"}) * 0))'
+          graph: 'max by (namespace) (kube_job_created{namespace="factory-db-drill",job_name=~"factory-db-restore-.*"} and on (namespace, job_name) (kube_job_failed{namespace="factory-db-drill",job_name=~"factory-db-restore-.*",condition="true"} == 1)) - (max by (namespace) (kube_cronjob_status_last_successful_time{namespace="factory-db-drill",cronjob="factory-db-restore"}) or (max by (namespace) (kube_cronjob_created{namespace="factory-db-drill",cronjob="factory-db-restore"}) * 0))'
           threshold: "0"
           runbook: "https://factory-runbooks.jomcgi.dev/FactoryDBRestoreDrillFailed"
