@@ -30,6 +30,48 @@ defmodule Mesh.MCPTest do
              ~w(attach detach mesh_inbox ack set_topics peers notify ask reply expose unexpose)
   end
 
+  test "attach validates the client counter and cannot lower the verified epoch", %{
+    url: url,
+    opts: opts,
+    a: a
+  } do
+    assert {:ok, ^a, 0} = Mesh.Runtime.verify_caller_with_epoch("a", opts)
+    Mesh.Adapter.Stub.put_token(opts[:stub], "a", a, session_epoch: 12)
+    assert {:ok, ^a} = Mesh.Runtime.verify_caller("a", opts)
+    assert {:ok, ^a, 12} = Mesh.Runtime.verify_caller_with_epoch("a", opts)
+
+    for epoch <- [-1, 0.5, "7", nil],
+        do: assert({400, _} = tool(url, "a", "attach", %{session_epoch: epoch}))
+
+    assert {200, _} = tool(url, "a", "attach", %{session_epoch: 1})
+    assert {:ok, pid} = SessionSup.owner(a, opts)
+    assert {:ok, %{session_epoch: 12}} = Session.info(pid)
+    assert {200, _} = tool(url, "a", "attach", %{session_epoch: 13})
+    assert {:ok, %{session_epoch: 13}} = Session.info(pid)
+    assert {400, _} = tool(url, "a", "detach", %{session_epoch: 13})
+    assert {404, _} = tool(url, "a", "attach", %{session_epoch: 2})
+  end
+
+  test "lagging sessions return HTTP 503 and the policy error code", %{opts: opts} do
+    for token <- ~w(a b), do: assert(request(opts, token, "attach") == 200)
+    table = :ets.new(:new_policy, [:set])
+    {:ok, snapshot} = Mesh.PolicyStore.get_snapshot(opts[:table])
+    :ets.insert(table, {:snapshot, %{snapshot | version: 2}})
+    caller = Keyword.put(opts, :table, table)
+
+    for tool <- ~w(notify ask) do
+      conn =
+        Plug.Test.conn(:post, "/mcp", Jason.encode!(rpc(tool, %{target: "b", payload: "q"})))
+        |> Plug.Conn.put_req_header("x-mesh-authorization", "Bearer a")
+        |> Mesh.Router.call(caller)
+
+      assert conn.status == 503
+
+      assert %{"error" => %{"code" => -32053, "message" => "policy_lagging"}} =
+               Jason.decode!(conn.resp_body)
+    end
+  end
+
   test "VerifyCaller is the only authority for an attachment", %{url: url} do
     assert {401, _} = post(url, nil, rpc("attach"), [{"authorization", "Bearer a"}])
 
@@ -190,7 +232,7 @@ defmodule Mesh.RuntimeBridgeTest do
             attested_topics: [%V1.Topic{kind: "role", key: "author", source: :ATTESTED}]
           }
 
-          {"0", %V1.VerifyCallerResponse{principal: caller}}
+          {"0", %V1.VerifyCallerResponse{principal: caller, session_epoch: 42}}
 
         _ ->
           {"16", nil}
@@ -224,6 +266,7 @@ defmodule Mesh.RuntimeBridgeTest do
              GRPC.verify_caller("valid", opts)
 
     assert_receive {"/mesh.v1.RuntimeService/VerifyCaller", [_deadline], _}
+    assert {:ok, %Principal{actor_id: "a"}, 42} = GRPC.verify_caller_with_epoch("valid", opts)
     assert {:error, :unauthorized} = GRPC.verify_caller("invalid", opts)
     assert {:ok, %{actor_uid: "uid"}} = GRPC.lookup_route("t", "web", opts)
     assert {:error, :not_found} = GRPC.lookup_route("other", "web", opts)

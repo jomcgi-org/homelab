@@ -12,11 +12,13 @@ defmodule Mesh.Supervisor do
           :table,
           :keys_server,
           :policy,
+          :cluster,
           :sessions,
           :audit_sup,
           :audit_server,
           :opt_in_sup,
           :stub,
+          :wakes,
           :wake_tasks
         ] do
       {key, Module.concat(namespace, key)}
@@ -33,6 +35,7 @@ defmodule Mesh.Supervisor do
 
   @impl true
   def init(opts) do
+    {reply_key, opts} = Keyword.pop(opts, :reply_key)
     config = opts[:config]
     store = opts[:store] || PolicyStore
     table = opts[:table] || :mesh_policy_store
@@ -42,8 +45,10 @@ defmodule Mesh.Supervisor do
     children = [
       {PolicyStore, name: store, table: table},
       %{id: :mesh_pg, start: {:pg, :start_link, [pg]}},
-      {Keys, name: opts[:keys_server] || Keys},
+      {Keys, name: opts[:keys_server] || Keys, reply_key: reply_key},
       {Policy, name: opts[:policy] || Policy, store: store, table: table, audit_server: audit},
+      {Mesh.Cluster,
+       name: opts[:cluster] || Mesh.Cluster, data_region: config.cluster.data_region},
       {SessionSup, opts},
       {AuditSup,
        name: opts[:audit_sup] || AuditSup,
@@ -89,7 +94,8 @@ defmodule Mesh.Supervisor do
       [
         {Task.Supervisor,
          name: opts[:wake_tasks] || Mesh.WakeTasks,
-         max_children: opts[:config].limits.wake_bulkhead_max}
+         max_children: opts[:config].limits.wake_bulkhead_max},
+        {Mesh.Runtime.Wakes, opts}
       ]
     else
       []
