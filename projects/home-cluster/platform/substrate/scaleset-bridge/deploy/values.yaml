@@ -22,10 +22,10 @@ provider:
 runners:
   cpu: "4"
   memory: 8Gi
-  # Bound concurrent PR runners to 1 per dedicated Bazel worker node (2 nodes)
-  # so two 14 GiB DurableDir unpacks never contend on a single NVMe (keeping
-  # host I/O stall low and root disk safely below NodeDiskCritical).
-  max: 2
+  # Burst up to 6 concurrent PR runners across two dedicated Bazel worker nodes
+  # (up to 3 per node, each with 128 GiB /var/lib/ate) while keeping 2 warm
+  # workers idle for instant dispatch.
+  max: 6
   min: 0
   perWorker: 1
   warmWorkers: 2
@@ -178,7 +178,9 @@ tagRefresh:
           - 50052
   rbe:
     endpoint: grpc://nativelink-trusted.nativelink.svc:50052
-  keepTags: 2
+  # Eagerly prune superseded tags from Substrate and S3 right after the new tag
+  # passes /healthz (pruneTags still skips any tag referenced by active actors).
+  keepTags: 1
   maxChainDepth: 24
   maxBaseAge: "24h"
   warmTimeout: "35m"

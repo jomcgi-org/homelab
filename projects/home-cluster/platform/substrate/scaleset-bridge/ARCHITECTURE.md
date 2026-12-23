@@ -25,7 +25,7 @@ flowchart LR
 | Component | Namespace | Source | Role | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- | --- |
 | `bazel-scaleset` | `ate-system` | `deploy/application.yaml`, `deploy/values.yaml` | Consumes `oci://ghcr.io/jomcgi-org/charts/ate-ci-runner`. Spawns one single-use PR runner per job from the newest ready `bazel-rbe-t-*` tag. | GitHub Actions scaleset job messages | GitHub App private key (`bazel-runners-github-app`), ate API token (`bazel-rbe` editor), router mTLS cert |
-| `WorkerPool/bazel-rbe` | `substrate-bazel-rbe` | `../gvisor-fork/bazel-rbe-pool.yaml` | Hosts Bazel actors on dedicated worker nodes labeled `factory.jomcgi.dev/bazel-rbe=true`. Bounded to 1 replica per labeled node (`HPA` `2..2`, `runners.max: 2`). | PR code inside gVisor sandboxes | None on worker pods (`automountServiceAccountToken: false`); router routes traffic |
+| `WorkerPool/bazel-rbe` | `substrate-bazel-rbe` | `../gvisor-fork/bazel-rbe-pool.yaml` | Hosts Bazel actors on dedicated worker nodes labeled `factory.jomcgi.dev/bazel-rbe=true` (128 GiB `/var/lib/ate`). Keeps 2 warm pods and bursts up to 6 (`HPA` `2..6`, `runners.max: 6`, max 3 per 11-CPU worker via `requests.cpu: "3"`). | PR code inside gVisor sandboxes | None on worker pods (`automountServiceAccountToken: false`); router routes traffic |
 | `bazel-scaleset-ate-ci-runner-refresh` | `ate-system` | `deploy/values.yaml` (`seedRefresh`) | Reconciles `bazel-seed:main` into `bazel-rbe-gs-*` templates. Keeps the prior template until the new template has a completed tag (HOME-2537). | Registry image manifest digest | `ghcr-imagepull-secret`, `ate-client` API token |
 | `bazel-scaleset-ate-ci-runner-tag-refresh` | `ate-system` | `deploy/values.yaml` (`tagRefresh`) | Tracks `main` on a rolling `bazel-rbe-t-*` tag chain. Runs `../gvisor-fork/bazel-seed-refresh/bazel-warm.sh` against writable NativeLink `:50052`, suspends asynchronously, verifies `/healthz`, and prunes old tags. | None (reads trusted `main` branch only) | `ate-client` API token, router mTLS cert |
 | `nativelink-0` | `nativelink` | `../../nativelink/resources/` | Exposes read-only Action Cache on `:50051` for PR runners, writable Action Cache on `:50052` for trusted `tagRefresh` actors and workers, and worker scheduler API on `:50061`. | Remote execution and CAS/AC gRPC requests | None (`automountServiceAccountToken: false`) |
@@ -42,10 +42,14 @@ Each Bazel `DurableDir` snapshot unpacks about 14 GiB onto `/var/lib/ate`. Two
 concurrent restores on one node contend for host NVMe I/O and push the node root
 filesystem toward kubelet eviction (HOME-2537).
 
-- **One actor per labeled node.** `WorkerPool/bazel-rbe` HPA sets `maxReplicas: 2`
-  across two dedicated worker nodes, requests 6 CPU per pod (> half of an
-  11-CPU worker node so the scheduler places at most one pod per node), and
-  `bazel-scaleset` sets `runners.max: 2`.
+- **Bounded burst per dedicated worker.** Dedicated Bazel worker nodes mount a
+  128 GiB `/var/lib/ate` loopback (`ATE_IMAGE_GIB=128`), keeping host root disk
+  below 70% even at full `/var/lib/ate`. `WorkerPool/bazel-rbe` requests 3 CPU
+  per pod so each 11-CPU worker hosts at most 3 pods, while `HPA` (`2..6`) and
+  `runners.max: 6` (`warmWorkers: 2`) burst on queue depth and drain back to 2.
+- **Eager tag pruning.** `tagRefresh.keepTags: 1` deletes superseded tags from
+  Substrate and S3 immediately after the new tag passes `/healthz` (skipping
+  any tag still referenced by an active actor).
 - **Single restore per PR.** `.github/workflows/pr-checks-bazel-fork-shadow.yml`
   checks the warm seed and executes tests inside one `homelab-bazel-fork` job,
   then reports the check status from a lightweight `ubuntu-24.04` job.
@@ -69,12 +73,12 @@ filesystem toward kubelet eviction (HOME-2537).
 To add runner concurrency without adding disk or I/O pressure to an existing
 node:
 
-1. Label an additional agent node with `factory.jomcgi.dev/bazel-rbe=true`.
+1. Grow `/var/lib/ate` on the dedicated agent node (`ATE_IMAGE_GIB=128 K3S_SERVICE=k3s-agent bash cap-ate.sh`) and label it `factory.jomcgi.dev/bazel-rbe=true`.
 2. Increase `HPA/bazel-rbe` `maxReplicas` in `../gvisor-fork/bazel-rbe-pool.yaml`
-   to match the count of labeled nodes.
+   by up to 3 per added 11-CPU worker node.
 3. Increase `runners.max` in `deploy/values.yaml` by the same amount.
-4. Keep `runners.perWorker: 1` so each labeled node hosts at most one Bazel
-   actor at a time.
+4. Keep `runners.perWorker: 1` and `requests.cpu: "3"` so each actor has its own
+   worker pod and each node caps at 3 pods.
 
 ## Direction
 
