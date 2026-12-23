@@ -117,6 +117,7 @@ configMapGenerator:
       - runbooks/FactoryCodexGrantNotReady.json
       - runbooks/FactoryCodexQuotaReadingStale.json
       - runbooks/SemgrepSyncFailed.json
+      - runbooks/AlertDirectDeliveryFailing.json
       - runbooks/AlertRelayDown.json
       - runbooks/AlertmanagerScrapeDown.json
       - runbooks/AlertNotificationsFailing.json

@@ -1,0 +1,16 @@
+groups:
+  # Alertmanager posts the relay's own alerts to Discord itself (integration
+  # discord), so AlertNotificationsFailing does not see a failure there. This
+  # alert goes through the relay.
+  - name: direct-delivery
+    rules:
+      - alert: AlertDirectDeliveryFailing
+        expr: sum(increase(alertmanager_notifications_failed_total{job="alertmanager",integration="discord"}[15m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          action: "Read the Alertmanager log for the receiver and the error, then check its Discord webhook."
+          graph: 'sum(increase(alertmanager_notifications_failed_total{job="alertmanager",integration="discord"}[15m]))'
+          threshold: "0"
+          runbook: "https://factory-runbooks.jomcgi.dev/AlertDirectDeliveryFailing"
+          summary: "Alertmanager failed to post directly to Discord in the last 15 minutes"

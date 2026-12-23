@@ -1,0 +1,13 @@
+{
+  "graph": "sum(increase(alertmanager_notifications_failed_total{job=\"alertmanager\",integration=\"discord\"}[15m]))",
+  "check": "sum(increase(alertmanager_notifications_failed_total{job=\"alertmanager\",integration=\"discord\"}[15m]))",
+  "condition": "le",
+  "limit": 0,
+  "steps": "Alertmanager posts AlertRelayDown and AlertNotificationsFailing to Discord itself. A direct post failed, so those alerts may not arrive.\n\n1. Read the receiver and the error in the Alertmanager log.\n\nexport KUBECONFIG=~/.kube/factory-sessions.yaml\nkubectl -n prometheus logs deploy/alertmanager --since=1h | grep -i discord\n\n2. Fix the cause. If the webhook file is missing or Discord refuses the webhook, make a new webhook for the field that the receiver reads (projects/home-cluster/README.md, \"Alerts\").\n\n3. Send a test alert on the direct path (the same README section). This alert clears 15 min after the last failure, and that does not show that the path works.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/direct-delivery.md"
+    }
+  ]
+}
