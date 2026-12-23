@@ -149,7 +149,8 @@ spec:
         - ports:
             - port: "9090"
               protocol: TCP
-    # Factory v2 artifact proxies, runner/apply workers, and Temporal server.
+    # Factory v2 artifact proxies, runner/apply workers, Temporal server, and
+    # factory-run.
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
@@ -163,6 +164,9 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
             app.kubernetes.io/name: temporal-server
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory
+            app.kubernetes.io/name: factory-run
       toPorts:
         - ports:
             - port: "9090"

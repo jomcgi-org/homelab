@@ -581,6 +581,7 @@ def test_factory_v2_scrape_paths():
         ("factory-artifacts-intsec", "10s"),
         ("factory-v2-worker", "10s"),
         ("temporal-server", None),
+        ("factory-run", None),
     ]
     for name, interval in expected:
         job = jobs[name]
@@ -607,6 +608,9 @@ def test_factory_v2_scrape_paths():
             and rule.get("toPorts") == port_9090
             for rule in netpol["spec"]["egress"]
         ), name
+        if name == "factory-run":
+            # The factory chart admits Prometheus in factory-run's own policy.
+            continue
         ingress = ingress_policies[f"prometheus-scrape-{name}"]
         assert ingress["spec"]["endpointSelector"] == target_selector
         assert ingress["spec"]["ingress"] == [
