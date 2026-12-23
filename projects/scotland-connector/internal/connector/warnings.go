@@ -1,6 +1,8 @@
 package connector
 
 import (
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/verdict"
@@ -85,6 +87,24 @@ func (s *warningScreen) walk(day int32, w *walks.Walk, a walks.Assessment) (verd
 		until = a.StartBy.Add(time.Duration(w.DurationH * float64(time.Hour)))
 	}
 	return s.assess(w.WarningRegion, from, until, a.Verdict, a.Why)
+}
+
+// addWarnings adds to a reason what it lacks of the warning text of another slot: a
+// note on the coverage, and three lines for each warning.
+func addWarnings(why, text string) string {
+	note, items, _ := strings.Cut(text, "\n")
+	parts := []string{note}
+	if items != "" {
+		for item := range slices.Chunk(strings.Split(items, "\n"), 3) {
+			parts = append(parts, "\n"+strings.Join(item, "\n"))
+		}
+	}
+	for _, part := range parts {
+		if !strings.Contains(why, part) {
+			why += part
+		}
+	}
+	return why
 }
 
 // Cache each region and

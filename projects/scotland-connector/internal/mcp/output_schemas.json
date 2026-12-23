@@ -1404,7 +1404,7 @@
       },
       "Slot": {
         "type": "object",
-        "description": "The day's best good-weather slot at the walk's start: daylight hours with at most 2 mm of rain and wind at most 80 km/h (or the caller's tighter limits), one bad hour tolerated.",
+        "description": "The day's best good-weather slot at the walk's start: daylight hours with at most 2 mm of rain and wind at most 80 km/h (or the caller's limits). It is the longest that holds the whole walk with wind of at most 50 km/h, else the longest with one bad hour tolerated. When the buses miss it or a Met Office warning limits it, it is the one with the best verdict.",
         "required": [
           "start",
           "end",
@@ -2068,7 +2068,7 @@
       },
       "Slot": {
         "type": "object",
-        "description": "The day's best good-weather slot at the walk's start: daylight hours with at most 2 mm of rain and wind at most 80 km/h (or the caller's tighter limits), one bad hour tolerated.",
+        "description": "The day's best good-weather slot at the walk's start: daylight hours with at most 2 mm of rain and wind at most 80 km/h (or the caller's limits). It is the longest that holds the whole walk with wind of at most 50 km/h, else the longest with one bad hour tolerated. When the buses miss it or a Met Office warning limits it, it is the one with the best verdict.",
         "required": [
           "start",
           "end",

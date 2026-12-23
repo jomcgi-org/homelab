@@ -2,6 +2,7 @@ package walks
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"testing"
 	"time"
@@ -51,6 +52,205 @@ func TestVerdicts(t *testing.T) {
 	}
 	if none := assessDay(t, 2); none.Verdict != verdict.No || !strings.Contains(none.Why, "No dry, calm daylight hour") {
 		t.Fatalf("none = %+v", none)
+	}
+}
+
+// dayOf is a walk whose hours from base on have this weather: "." good, "f" good
+// with the wind at the limit, "d" good with drizzle, "w" good but windy, "r" wet
+// and "b" too windy.
+func dayOf(t *testing.T, duration float64, weather string) *Dataset {
+	t.Helper()
+	var hours []string
+	for o, c := range weather {
+		rain, wind := 0.0, 20
+		switch c {
+		case 'f':
+			wind = windyKmh
+		case 'w':
+			wind = 60
+		case 'd':
+			rain = 1
+		case 'r':
+			rain = 4.7
+		case 'b':
+			wind = 90
+		}
+		hours = append(hours, fmt.Sprintf("[%d,9,%g,%d,40,0,20]", base.Add(time.Duration(o)*time.Hour).Unix(), rain, wind))
+	}
+	return mustParse(t, `{"schema_version":2,"fetched_at":"2026-06-15T06:20:00Z","walks":[`+
+		fmt.Sprintf(`{"forecast_fetched_at":"2026-06-15T06:20:00Z","id":"w","name":"W","url":"https://www.walkhighlands.co.uk/w.shtml","lat":57,"lon":-4,"distance_km":20,"ascent_m":900,"duration_h":%g,"hours":[%s]}`, duration, strings.Join(hours, ","))+`]}`)
+}
+
+// The longest run can hold a bad hour or a windy one while a shorter run is
+// clean. from and by are hours after base, which is 08:00 BST.
+func TestACalmSlotComesFirst(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		duration float64
+		weather  string
+		want     verdict.Verdict
+		from, by float64
+		why      string
+	}{
+		{"clean after the wet hour", 2, "..r...", verdict.Go, 3, 4, "3 good hours 11:00 to 14:00"},
+		{"first of two equal ones", 2, "..r..", verdict.Go, 0, 0, "2 good hours 08:00 to 10:00"},
+		{"the drier of two equal ones", 2, "ddr..", verdict.Go, 3, 3, "2 good hours 11:00 to 13:00"},
+		{"the drier of two equal ones, neither with a bad hour", 2, "ddrr..", verdict.Go, 4, 4, "2 good hours 12:00 to 14:00"},
+		{"calm before the wind", 2, "...ww", verdict.Go, 0, 1, "3 good hours 08:00 to 11:00, wind up to 20 km/h"},
+		{"wind at the limit", 2, "fffww", verdict.Go, 0, 1, "3 good hours 08:00 to 11:00, wind up to 50 km/h"},
+		{"longest of the calm ones", 1, ".r..w...", verdict.Go, 5, 7, "3 good hours 13:00 to 16:00"},
+		{"no run holds the walk", 3, "..r..", verdict.Marginal, 0, 2, "Fits with one wet hour mid-walk: 08:00 to 13:00"},
+		{"80% of the walk is not all of it", 2.5, "..r..", verdict.Marginal, 0, 2.5, "Fits with one wet hour mid-walk"},
+		{"wind in each run", 3, "..w..", verdict.Marginal, 0, 2, "Fits, but windy at the start: 08:00 to 13:00"},
+		{"one long clean run", 2, ".....", verdict.Go, 0, 3, "5 good hours 08:00 to 13:00"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ds := dayOf(t, c.duration, c.weather)
+			w := &ds.Walks[0]
+			d := ds.DayFor(w, LocalDay(base), base)
+			a := w.Assess(d, ds.HourlyUntil)
+			from, by := base.Add(time.Duration(c.from*float64(time.Hour))), base.Add(time.Duration(c.by*float64(time.Hour)))
+			if a.Verdict != c.want || w.Verdict(d) != c.want || !a.StartFrom.Equal(from) || !a.StartBy.Equal(by) || !strings.Contains(a.Why, c.why) {
+				t.Fatalf("got %+v, want %s from %v to %v: %s", a, c.want, from, by, c.why)
+			}
+		})
+	}
+}
+
+// The 80% rule lets a walk take longer than its slot. The reason names the bad
+// hours that it then meets.
+func TestBadHoursOutsideTheSlotAreNamed(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		duration float64
+		weather  string
+		verdict  verdict.Verdict
+		want     string
+	}{
+		{"before the slot", 5, "r....", verdict.Go, "The 5.0 h walk also meets one bad hour outside the slot (wet, up to 4.7 mm of rain and 20 km/h of wind)."},
+		{"both kinds", 10, "br........", verdict.Go, "The 10.0 h walk also meets 2 bad hours outside the slot (windy and wet, up to 4.7 mm of rain and 90 km/h of wind)."},
+		{"both kinds in the other order", 10, "rb........", verdict.Go, "2 bad hours outside the slot (wet and windy, up to 4.7 mm of rain and 90 km/h of wind)."},
+		{"good hours before the bad ones", 10, "..rr......", verdict.Marginal, "The 10.0 h walk also meets 2 bad hours outside the slot (wet, "},
+		{"after a slot that starts the day", 5, "....rr", verdict.Go, "The 5.0 h walk also meets one bad hour outside the slot (wet, "},
+		{"in the dark credit", 9, "rr......", verdict.Marginal, "The 9.0 h walk also meets 2 bad hours outside the slot (wet, up to 4.7 mm of rain and 20 km/h of wind)."},
+		{"half an hour of it", 4.5, "rr....", verdict.Go, "The 4.5 h walk also meets one bad hour outside the slot (wet, "},
+		{"the slot holds the walk", 5, "r.....", verdict.Go, ""},
+		{"no forecast before the slot", 5, "....", verdict.Go, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ds := dayOf(t, c.duration, c.weather)
+			w := &ds.Walks[0]
+			a := w.Assess(ds.DayFor(w, LocalDay(base), base), ds.HourlyUntil)
+			if a.Verdict != c.verdict || !strings.Contains(a.Why, c.want) || strings.Contains(a.Why, "also meets") != (c.want != "") {
+				t.Fatalf("got %+v, want %s: %s", a, c.verdict, c.want)
+			}
+		})
+	}
+}
+
+// The caller's limits, not the default ones, say which hours are bad.
+func TestBadHoursOutsideTheSlotFollowTheLimits(t *testing.T) {
+	ds := dayOf(t, 5, "d....")
+	w, dry := &ds.Walks[0], 0.0
+	a := w.Assess(ds.DayWithin(w, LocalDay(base), base, Limits{MaxPrecipMM: &dry}), ds.HourlyUntil)
+	if want := "one bad hour outside the slot (wet, up to 1.0 mm of rain and 20 km/h of wind)."; !strings.Contains(a.Why, want) {
+		t.Fatalf("got %+v, want %s", a, want)
+	}
+}
+
+// Each start of a random day against the slot that the day gets.
+func TestTheSlotAgainstEachStart(t *testing.T) {
+	random := rand.New(rand.NewPCG(20, 26))
+	const quarter = 15 * time.Minute
+	calmDays, namedDays := 0, 0
+	for range 4000 {
+		weather := make([]byte, 1+random.IntN(13))
+		for i := range weather {
+			weather[i] = "...dwrb"[random.IntN(7)]
+		}
+		took := time.Duration(1+random.IntN(40)) * quarter
+		ds := dayOf(t, took.Hours(), string(weather))
+		w := &ds.Walks[0]
+		now := base.Add(time.Duration(random.IntN(3)) * time.Hour)
+		d := ds.DayFor(w, LocalDay(base), now)
+		a := w.Assess(d, ds.HourlyUntil)
+
+		// met is the weather of the hours that a walk from start is out in.
+		met := func(start time.Time) (out []byte) {
+			for at := start.Truncate(time.Hour); at.Before(start.Add(took)); at = at.Add(time.Hour) {
+				if o := int(at.Sub(base) / time.Hour); o < len(weather) {
+					out = append(out, weather[o])
+				} else {
+					out = append(out, '?')
+				}
+			}
+			return out
+		}
+		calm := func(start time.Time) bool { return strings.Trim(string(met(start)), ".d") == "" }
+
+		longest := d
+		n, s, e := longestRun(d.Hours)
+		longest.Best, longest.Doable = w.run(d.Hours, n, s, e)
+		longest = w.assessSpell(longest)
+		want := w.Verdict(longest)
+		most, least := 0, 0 // the hours of the longest calm run, and the driest of that length
+		for at, run, rain := now, 0, 0; at.Before(base.Add(14 * time.Hour)); at = at.Add(time.Hour) {
+			if calm(at) {
+				want = verdict.Go
+			}
+			switch met(at)[0] {
+			case 'd':
+				rain++
+				run++
+			case '.':
+				run++
+			default:
+				run, rain = 0, 0
+			}
+			if run > most || run == most && rain < least {
+				most, least = run, rain
+			}
+		}
+		context := fmt.Sprintf("%v walk, %q, from %v: %+v", took, weather, now.Sub(base), a)
+		if a.Verdict != want || w.Verdict(d) != want {
+			t.Fatalf("want %s: %s", want, context)
+		}
+		if float64(most) >= took.Hours() {
+			calmDays++
+			if d.Best.GoodHours != most || d.Best.TotalPrecipMM != float32(least) {
+				t.Fatalf("slot of %d h with %g mm, want the longest calm run, %d h with %d mm: %s", d.Best.GoodHours, d.Best.TotalPrecipMM, most, least, context)
+			}
+			for start := a.StartFrom; !start.After(a.StartBy); start = start.Add(quarter) {
+				if !calm(start) {
+					t.Fatalf("a start at %v meets %q: %s", start, met(start), context)
+				}
+			}
+		} else if n > 0 && *d.Best != *longest.Best {
+			t.Fatalf("slot %+v, want the longest run %+v: %s", d.Best, longest.Best, context)
+		}
+		if a.StartFrom.IsZero() {
+			continue
+		}
+		bad := 0
+		for i, hour := range met(a.StartFrom) {
+			at := a.StartFrom.Truncate(time.Hour).Add(time.Duration(i) * time.Hour)
+			if (hour == 'r' || hour == 'b') && (at.Before(d.Best.Start) || !at.Before(d.Best.End)) {
+				bad++
+			}
+		}
+		if bad > 0 {
+			namedDays++
+		}
+		named := map[int]string{0: "", 1: "one bad hour outside the slot"}[bad]
+		if bad > 1 {
+			named = fmt.Sprintf("%d bad hours outside the slot", bad)
+		}
+		if !strings.Contains(a.Why, named) || strings.Contains(a.Why, "outside the slot") != (bad > 0) {
+			t.Fatalf("%d bad hours outside the slot: %s", bad, context)
+		}
+	}
+	if calmDays < 500 || namedDays < 100 {
+		t.Fatalf("%d calm days and %d with a bad hour outside the slot are too few", calmDays, namedDays)
 	}
 }
 
@@ -332,7 +532,7 @@ func TestRainFrequencyAdvice(t *testing.T) {
 		{"tolerated wet gap", []float32{0, 0, 3, 0}, 2, 0, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ds := mustParse(t, snapshot(walkJSON("w", 57, -4, 2, 0, 0, 1, 2, 3)))
+			ds := mustParse(t, snapshot(walkJSON("w", 57, -4, 3, 0, 0, 1, 2, 3)))
 			w := &ds.Walks[0]
 			for i := range w.Hours {
 				w.Hours[i].PrecipMM = tc.rain[i]

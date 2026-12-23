@@ -1131,7 +1131,8 @@ func TestCarFreePlan(t *testing.T) {
 func TestCarFreePlanSelectsReachableSpell(t *testing.T) {
 	for _, tc := range []struct {
 		name, arrival, want, from, by, warningEnd string
-		duration, good                            int
+		duration                                  float64
+		good                                      int
 		hours                                     []int
 	}{
 		// Two missing hours split the spells. A start exactly at bus arrival is excluded.
@@ -1141,6 +1142,14 @@ func TestCarFreePlanSelectsReachableSpell(t *testing.T) {
 		// The bus misses the first two-hour spell. Both later spells fit the one-hour walk.
 		{"longest reachable fallback", "10:30:00", "14:00", "14:00", "15:00", "", 1, 2, []int{7, 8, 11, 14, 15}},
 		{"partial first hour", "09:30:00", "13:00", "13:00", "13:00", "", 3, 3, []int{8, 9, 10, 13, 14, 15}},
+		// The bus misses the first clean spell. The two later ones have a bad hour between them.
+		{"clean spell before a longer one", "11:30:00", "11:00", "11:00", "11:00", "", 2, 2, []int{7, 8, 9, 11, 12, 14, 15}},
+		{"no clean spell left", "10:30:00", "09:00", "09:31", "12:00", "", 3, 5, []int{9, 10, 11, 13, 14}},
+		{"clean spell until the last bus", "11:30:00", "12:00", "12:00", "12:00", "", 3, 3, []int{7, 8, 9, 10, 12, 13, 14}},
+		// Four fifths of the walk fit after the bad hour, and the day's own slot keeps
+		// its place where the bus can reach it.
+		{"spell shorter than the walk", "11:59:00", "12:00", "11:15", "11:15", "", 3.75, 3, []int{7, 8, 9, 10, 12, 13, 14}},
+		{"reachable slot of the day", "11:59:00", "08:00", "11:00", "11:00", "", 5, 7, []int{8, 9, 10, 12, 13, 14, 15}},
 		{"evening return", "07:00:00", "09:00", "09:00", "09:00", "", 3, 3, []int{9, 10, 11, 15, 16, 17, 18}},
 		{"warning ends before bus start", "11:30:00", "10:00", "10:31", "11:00", "1015", 3, 4, []int{4, 5, 6, 7, 10, 11, 12, 13}},
 	} {
@@ -1154,7 +1163,7 @@ func TestCarFreePlanSelectsReachableSpell(t *testing.T) {
 			start := strings.Index(fixture.Walks, "[[")
 			end := start + strings.Index(fixture.Walks[start:], "]]") + 2
 			body := fixture.Walks[:start] + "[" + strings.Join(hours, ",") + "]" + fixture.Walks[end:]
-			body = strings.Replace(body, `"duration_h":3`, fmt.Sprintf(`"duration_h":%d`, tc.duration), 1)
+			body = strings.Replace(body, `"duration_h":3`, fmt.Sprintf(`"duration_h":%g`, tc.duration), 1)
 			ds, err := walks.Parse([]byte(body), "weather")
 			if err != nil {
 				t.Fatal(err)

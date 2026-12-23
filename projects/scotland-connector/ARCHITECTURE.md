@@ -484,6 +484,20 @@ by the hour in progress and the start window never lies in the past. The
 slot rule follows the hikes app's `_longest_good_run`, including its
 restart at a second gap (#7275).
 
+When that longest run is only `marginal`, for its bad hour or for wind over
+50 km/h, the slot is the longest run of good hours that holds the whole walk
+with less wind, if the day has one, and the drier of two equal ones. The slot
+stays unless the buses miss it or a warning limits it. Then the runs of the day
+and those between the buses are ranked by verdict after the warnings, then
+before them, then by start window, length and rain. The `why` names each warning
+that limited the first slot, and the bad hours that a walk longer than its slot
+meets outside it.
+**Why.** The answer offered a start with a wet or windy hour while a later one
+had none: on 2026-12-23 that was so for 245 of 3,324 walk-days. A slot chosen
+before the warnings and the buses could also rule out a day that had another
+one. The 80% rule makes a walk `go` when its slot leaves out a fifth of it, and
+35 of 109 such answers that day said nothing of a wet hour, up to 4.7 mm.
+
 ## Moon
 
 `internal/astro` computes the moon's altitude and lit fraction from

@@ -21,6 +21,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/astro"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/camping"
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/verdict"
 )
 
 // Snapshot shapes this package reads. Version 1 holds the good hours only,
@@ -855,7 +856,8 @@ func dayHours(hours []Hour, day int32, cutoff int64) ([]Hour, bool) {
 }
 
 // dayAt is the walk's assessed day: its good hours from cutoff (a Unix
-// time, the next top of the hour) on, and whether it can be decided.
+// time, the next top of the hour) on, and whether it can be decided. The slot
+// is the longest calm one that makes the walk a go, else the longest one.
 func (w *Walk) dayAt(day int32, cutoff int64, until time.Time, coverage Coverage, lim Limits) Day {
 	all, _ := dayHours(w.Hours, day, cutoff)
 	all = beforeHorizon(all, until)
@@ -892,17 +894,59 @@ func (w *Walk) dayAt(day int32, cutoff int64, until time.Time, coverage Coverage
 	d.From = time.Unix(cutoff, 0).UTC()
 	d.All, d.Test = all, test
 	d.Started, d.Limited, d.Coverage = started, limited, coverage
-	return w.assessSpell(d)
+	d = w.assessSpell(d)
+	if v := w.Verdict(d); v != verdict.Go && v != verdict.Marginal || v == verdict.Go && d.Best.TotalPrecipMM == 0 {
+		return d // no calm run, or none that is better
+	}
+	for calm := range w.CalmSpells(d) {
+		if w.Verdict(d) != verdict.Go || calm.Best.Better(d.Best) {
+			d = calm
+		}
+	}
+	return d
 }
 
-// Spells assesses each weather spell with the same forecast, limits and cutoff.
-func (w *Walk) Spells(d Day) iter.Seq[Day] {
+// Better reports whether r has more good hours than o, or less rain in as many.
+func (r *Run) Better(o *Run) bool {
+	return r.GoodHours > o.GoodHours || r.GoodHours == o.GoodHours && r.TotalPrecipMM < o.TotalPrecipMM
+}
+
+// Spells assesses each longest run of good hours, with one bad hour tolerated in
+// it, under the same forecast, limits and cutoff.
+func (w *Walk) Spells(d Day) iter.Seq[Day] { return w.assessed(d, spells(d.Hours)) }
+
+// CalmSpells assesses each run of consecutive good hours that holds the whole
+// walk, with wind of at most windyKmh. The walk is a go in each of them.
+func (w *Walk) CalmSpells(d Day) iter.Seq[Day] { return w.assessed(d, w.calmRuns(d.Hours)) }
+
+func (w *Walk) assessed(d Day, runs iter.Seq2[int, int]) iter.Seq[Day] {
 	return func(yield func(Day) bool) {
-		for s, e := range spells(d.Hours) {
-			d.Best, d.Doable = w.run(d.Hours, e-s+1, s, e)
-			if !yield(w.assessSpell(d)) {
+		for s, e := range runs {
+			spell := d
+			spell.Best, spell.Doable = w.run(d.Hours, e-s+1, s, e)
+			if !yield(w.assessSpell(spell)) {
 				return
 			}
+		}
+	}
+}
+
+func (w *Walk) calmRuns(hours []Hour) iter.Seq2[int, int] {
+	return func(yield func(int, int) bool) {
+		start := 0
+		for i, h := range hours {
+			if h.WindKmh > windyKmh {
+				start = i + 1
+				continue
+			}
+			ends := i+1 == len(hours) || hours[i+1].WindKmh > windyKmh || hours[i+1].Unix != h.Unix+3600
+			if !ends {
+				continue
+			}
+			if float64(i+1-start) >= w.DurationH && !yield(start, i) {
+				return
+			}
+			start = i + 1
 		}
 	}
 }

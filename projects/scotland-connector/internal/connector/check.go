@@ -270,11 +270,7 @@ func nearbyWalks(ds *walks.Dataset, w *walks.Walk, v verdict.Verdict, day int32,
 		if dist > nearbyWalkKm {
 			continue
 		}
-		d := ds.DayWithin(n, day, now, lim)
-		nv := n.Verdict(d)
-		if screen != nil {
-			nv, _ = screen.walk(day, n, n.Assess(d, ds.HourlyUntil))
-		}
+		nv := walkAsk{warnings: screen}.open(ds, n, ds.DayWithin(n, day, now, lim)).Verdict
 		if nv != verdict.Go && nv != verdict.Marginal || nv.Rank() >= v.Rank() {
 			continue
 		}
