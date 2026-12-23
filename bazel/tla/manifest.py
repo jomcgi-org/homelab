@@ -3,13 +3,13 @@
 The manifest sits beside the spec. Each anchor ties one TLA+ action, or one
 assumption ID from the spec's README, to a symbol in a source file:
 
-    spec = "work_item_writer.tla"
+    spec = "work_item_delivery.tla"
 
     [[anchor]]
-    name = "Claim"            # TLA+ action, or assumption ID
+    name = "AuthorDone"       # TLA+ action, or assumption ID
     kind = "action"           # or "assumption"
-    file = "projects/factory/connector/dispatch/engine.go"  # repo-relative
-    symbol = "Engine.HandleClaim"                            # Type.Method or function
+    file = "projects/factory/v2/worker/author/activities.go"  # repo-relative
+    symbol = "AuthorApplyActivities.InspectAuthorTurn"         # Type.Method or function
 
 One name can have several anchors. The parser is strict: an unknown key, a
 missing key or a wrong type is an error. `lint_spec.py` checks the anchors

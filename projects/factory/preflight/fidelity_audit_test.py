@@ -9,7 +9,8 @@ import pytest
 from preflight import fidelity_audit, workers_ai
 
 ROOT = Path(__file__).absolute().parents[3]
-SPECS = "projects/factory/connector/specs"
+# A real spec package. The BUILD target `fidelity_fixtures` there exports it.
+SPECS = "projects/factory/chart/specs"
 
 TLA = """\
 ---------------------------- MODULE model ----------------------------
@@ -483,30 +484,27 @@ def real_specs():
     }
 
 
-def test_the_connector_spec_package_parses():
+def test_a_real_spec_package_parses():
     base = real_specs()
     targets = fidelity_audit.tlc_targets(base[f"{SPECS}/BUILD"])
     failing = {name for name, target in targets.items() if target["expect"] == "fail"}
-    assert "work_item_writer_bug_late_send_test" in failing and len(failing) >= 6
+    assert "semgrep_sync_bug_send_once_test" in failing and len(failing) >= 6
     assert (
-        targets["work_item_writer_bug_late_send_test"]["cfg"]
-        == "work_item_writer_bug_late_send.cfg"
+        targets["semgrep_sync_bug_send_once_test"]["cfg"]
+        == "semgrep_sync_bug_send_once.cfg"
     )
-    config = fidelity_audit.parse_cfg(base[f"{SPECS}/work_item_writer.cfg"])
-    assert {"TypeOK", "OneActiveWriter"} <= config["invariants"]
-    assert (
-        config["constants"]["MaxEpoch"] == "2"
-        and config["constants"]["Runs"] == "{r1, r2}"
-    )
-    operators = fidelity_audit.parse_operators(base[f"{SPECS}/work_item_writer.tla"])
+    config = fidelity_audit.parse_cfg(base[f"{SPECS}/semgrep_sync.cfg"])
+    assert {"TypeOK", "AlertStaysOwed"} <= config["invariants"]
+    assert config["constants"]["Bug"] == '"none"'
+    operators = fidelity_audit.parse_operators(base[f"{SPECS}/semgrep_sync.tla"])
     assert config["invariants"] <= operators.keys()
 
     head = dict(base)
-    head[f"{SPECS}/work_item_writer.cfg"] = base[
-        f"{SPECS}/work_item_writer.cfg"
-    ].replace("    ClosedMeansStopped\n", "")
+    head[f"{SPECS}/semgrep_sync.cfg"] = base[f"{SPECS}/semgrep_sync.cfg"].replace(
+        "    NeverStuck\n", ""
+    )
     head[f"{SPECS}/BUILD"] = re.sub(
-        r'\n *\("late_send", "OneActiveWriter"\),', "", base[f"{SPECS}/BUILD"]
+        r'\n *\("send_once", "AlertStaysOwed"\),', "", base[f"{SPECS}/BUILD"]
     )
     assert head != base
     found, _, _ = fidelity_audit.deterministic(fidelity_audit.SnapshotDiff(base, head))
@@ -514,12 +512,12 @@ def test_the_connector_spec_package_parses():
         (
             "tlc_test_removed",
             f"{SPECS}/BUILD",
-            "tlc_test work_item_writer_bug_late_send_test",
+            "tlc_test semgrep_sync_bug_send_once_test",
         ),
         (
             "invariant_removed",
-            f"{SPECS}/work_item_writer.cfg",
-            "ClosedMeansStopped is no longer checked",
+            f"{SPECS}/semgrep_sync.cfg",
+            "NeverStuck is no longer checked",
         ),
     ]
     assert (
@@ -614,13 +612,10 @@ def test_a_model_exception_keeps_the_deterministic_findings(
     assert fidelity_audit.main(same + ["--enforce"]) == 0
 
 
-# The connector spec package before #9361 moved it to tla_spec_tests.
+# One package in both declaration forms: before and after #9361 moved the specs
+# from tlc_test calls to tla_spec_tests.
 DIRECT_FORM = """\
 load("//bazel/tla:defs.bzl", "tlc_test")
-
-# TLC checks of the connector work item writer model (README.md). The CI
-# bounds finish in under a minute on four cores. The large bound is the
-# scheduled run's (20 min, 2 GiB) and stays out of CI.
 
 _SPEC = "work_item_writer.tla"
 
@@ -674,6 +669,58 @@ tlc_test(
 )
 """
 
+MACRO_FORM = """\
+load("//bazel/tla:lint.bzl", "tla_spec_tests")
+
+tla_spec_tests(
+    name = "work_item_writer_lint_test",
+    manifest = "tla-manifest.toml",
+    spec = "work_item_writer.tla",
+    tests = [
+        {
+            "name": "work_item_writer_test",
+            "cfg": "work_item_writer.cfg",
+        },
+        {
+            "name": "work_item_writer_edits_test",
+            "cfg": "work_item_writer_edits.cfg",
+        },
+        # Non-vacuity: TLC must reach a reassigned turn after a takeover.
+        {
+            "name": "work_item_writer_witness_test",
+            "cfg": "work_item_writer_witness.cfg",
+            "expect": "fail",
+            "invariant": "NoReassignedTurnAfterTakeover",
+            "witness": True,
+        },
+        # Scheduled bound. "manual" keeps it out of //...; name the target to
+        # run it.
+        {
+            "name": "work_item_writer_large_test",
+            "cfg": "work_item_writer_large.cfg",
+            "size": "enormous",
+            "stop_after": 1200,
+            "tags": ["manual"],
+        },
+    ] + [
+        # Each deliberately broken protocol must fail the invariant it targets.
+        {
+            "name": "work_item_writer_bug_%s_test" % bug,
+            "cfg": "work_item_writer_bug_%s.cfg" % bug,
+            "expect": "fail",
+            "invariant": invariant,
+        }
+        for bug, invariant in [
+            ("close_on_timeout", "ClosedMeansStopped"),
+            ("expiry_without_scan", "ClosedMeansStopped"),
+            ("no_cancel_fence", "OneActiveWriter"),
+            ("rerender_retry", "RetransmitSameBytes"),
+            ("late_send", "OneActiveWriter"),
+        ]
+    ],
+)
+"""
+
 MACRO_BUILD = """\
 load("//bazel/tla:lint.bzl", "tla_spec_tests")
 
@@ -701,27 +748,16 @@ tla_spec_tests(
 """
 
 
-def writer_macro_form():
-    """The real BUILD up to the end of the work item writer's macro call.
-    Other specs in the package (session_slots, HOME-1516) are left out:
-    DIRECT_FORM declares only the writer's targets."""
-    build = real_specs()[f"{SPECS}/BUILD"]
-    start = build.index('tla_spec_tests(\n    name = "work_item_writer_lint_test"')
-    return build[: build.index("\n)\n", start) + 3]
-
-
 def test_a_move_between_declaration_forms_is_no_finding():
-    macro = writer_macro_form()
-    assert "tla_spec_tests(" in macro and "tlc_test(" in DIRECT_FORM
     old, new = (
         fidelity_audit.tlc_targets(DIRECT_FORM),
-        fidelity_audit.tlc_targets(macro),
+        fidelity_audit.tlc_targets(MACRO_FORM),
     )
     assert old == new and len(old) == 9
     assert new["work_item_writer_large_test"]["tags"] == "manual"
     for before, after in (
-        (DIRECT_FORM, macro),
-        (macro, DIRECT_FORM),
+        (DIRECT_FORM, MACRO_FORM),
+        (MACRO_FORM, DIRECT_FORM),
         (BUILD, MACRO_BUILD),
     ):
         base = {**BASE, "specs/BUILD": before}

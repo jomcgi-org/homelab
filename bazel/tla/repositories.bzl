@@ -1,11 +1,11 @@
-"""Prebuilt TLC model checker for the factory TLA+ specs.
+"""Prebuilt TLC model checker for the TLA+ specs.
 
-TLC (the TLA+ model checker, shipped as tla2tools.jar) checks the connector
-specs in `projects/factory/connector/specs/` during CI (HOME-1357). The
-checker's outputs (counterexample traces, "no error" verdicts) are
-architecture-independent, so a single linux-amd64 toolchain is by design.
-Nothing deployed uses either artifact. This toolchain first served the
-EmberVM specs; tag `hub-final` keeps them.
+TLC (the TLA+ model checker, shipped as tla2tools.jar) checks the specs in
+`projects/**/specs/` during CI (HOME-1357, README.md). The checker's outputs
+(counterexample traces, "no error" verdicts) are architecture-independent, so
+a single linux-amd64 toolchain is by design. Nothing deployed uses either
+artifact. This toolchain first served the EmberVM specs; tag `hub-final`
+keeps them.
 
 Both artifacts are fetched at repo-fetch time (the host has network; the RBE
 executor is network-less) and run natively on the Ubuntu 22.04 x86_64 executor:
@@ -15,14 +15,9 @@ executor is network-less) and run natively on the Ubuntu 22.04 x86_64 executor:
     pcal.trans (the PlusCal-to-TLA+ translator that the tlc.sh driver runs for
     its translation-freshness check). No separate PlusCal install is required.
 
-    We pin v1.7.4 (the newest tagged NON-prerelease that ships tla2tools.jar),
-    NOT the newer-looking v1.8.0. v1.8.0 ("The Clarke release") is a GitHub
-    prerelease whose tla2tools.jar asset is rebuilt in place on the same tag
-    (its manifest Build-TimeStamp advances daily), so its sha is a moving target
-    that would break a hermetic sha-pinned fetch the next time it is rebuilt.
-    v1.7.4's asset is immutable (published 2024-08, class timestamps 2024-08-08),
-    which is what a pinned fetch needs. TLC + PlusCal are stable across this gap;
-    the specs use no 1.8-only feature.
+    We pin v1.8.0, a release since 2026-12-16. Before that date it was a
+    prerelease whose jar upstream rebuilt in place, so its sha changed. The tag
+    `rolling` does that now, and a pinned fetch of it breaks at the next rebuild.
 
   - The Temurin 21 JRE (not JDK: TLC only runs bytecode, it never compiles) is
     fetched as an http_archive. This repo has no rules_java and no hermetic JDK

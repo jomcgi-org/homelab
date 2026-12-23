@@ -171,26 +171,6 @@ tla_drift_test(
     observe = True,
 )
 
-# The linter's own tests read these files (//bazel/tla:lint_spec_test).
-filegroup(
-    name = "lint_inputs",
-    srcs = glob([
-        "*.cfg",
-        "*.tla",
-    ]),
-    visibility = ["//bazel/tla:__pkg__"],
-)
-
-# The preflight fidelity audit test parses this package as a real fixture.
-filegroup(
-    name = "fidelity_fixtures",
-    srcs = ["BUILD"] + glob([
-        "*.cfg",
-        "*.tla",
-    ]),
-    visibility = ["//projects/factory/preflight:__pkg__"],
-)
-
 tlc_test(
     # invariant: HOME-1524-1
     name = "review_round_test",

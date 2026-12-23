@@ -96,7 +96,7 @@ py_test(
 py_test(
     name = "fidelity_audit_test",
     srcs = ["fidelity_audit_test.py"],  # keep
-    data = ["//projects/factory/connector/specs:fidelity_fixtures"],  # keep
+    data = ["//projects/factory/chart/specs:fidelity_fixtures"],  # keep
     # keep
     deps = [
         ":preflight",

@@ -92,7 +92,7 @@ symbol, and `grant_lifecycle_lint_test` checks that the symbols exist.
 [`tla-manifest.lock.json`](tla-manifest.lock.json) holds the hashes of the
 symbols that [`tla-manifest.toml`](tla-manifest.toml) anchors, and
 `grant_lifecycle_drift_test` prints each anchor that changed
-([procedure](../../../../../factory/connector/specs/README.md#code-anchors)).
+([procedure](../../../../../../bazel/tla/README.md#code-anchors)).
 
 ## Not modelled
 

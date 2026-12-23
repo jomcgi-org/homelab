@@ -14,35 +14,13 @@ from lint_spec import TlcTest, lint
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DATA = "bazel/tla/testdata"
-SPECS = "projects/factory/connector/specs"
+PACKS = "bazel/tla/packs"
 MANIFEST = f"{DATA}/tla-manifest.toml"
 
 PASS = TlcTest(f"{DATA}/jobs.cfg")
 BROKEN = TlcTest(f"{DATA}/jobs_bug.cfg", "fail", "OneOwner")
 WITNESS = TlcTest(f"{DATA}/jobs_witness.cfg", "fail", "NeverDone", witness=True)
 TESTS = [PASS, BROKEN, WITNESS]
-
-WRITER_BUGS = {
-    "close_on_timeout": "ClosedMeansStopped",
-    "expiry_without_scan": "ClosedMeansStopped",
-    "no_cancel_fence": "OneActiveWriter",
-    "rerender_retry": "RetransmitSameBytes",
-    "late_send": "OneActiveWriter",
-}
-WRITER_TESTS = [
-    TlcTest(f"{SPECS}/work_item_writer.cfg"),
-    TlcTest(f"{SPECS}/work_item_writer_edits.cfg"),
-    TlcTest(f"{SPECS}/work_item_writer_large.cfg"),
-    TlcTest(
-        f"{SPECS}/work_item_writer_witness.cfg",
-        "fail",
-        "NoReassignedTurnAfterTakeover",
-        witness=True,
-    ),
-] + [
-    TlcTest(f"{SPECS}/work_item_writer_bug_{bug}.cfg", "fail", invariant)
-    for bug, invariant in WRITER_BUGS.items()
-]
 
 
 def codes(findings):
@@ -51,6 +29,27 @@ def codes(findings):
 
 def run(spec="jobs.tla", tests=TESTS, **kwargs):
     return lint(f"{DATA}/{spec}", [], tests, root=ROOT, **kwargs)
+
+
+def lint_pack(pack, module=None):
+    """Lint the self test of one pack, or of an edited copy of its module."""
+    tests = []
+    for path in sorted((ROOT / PACKS / "selftest").glob(f"{pack}*.cfg")):
+        cfg = str(path.relative_to(ROOT))
+        # Each failing config checks the type invariant, then its target.
+        target = lint_spec.parse_cfg(cfg, path.read_text()).invariants[-1]
+        if path.stem == pack:
+            tests.append(TlcTest(cfg))
+        else:
+            tests.append(TlcTest(cfg, "fail", target, witness="_witness" in path.stem))
+    assert len(tests) >= 5
+    return lint(
+        f"{PACKS}/selftest/{pack}SelfTest.tla",
+        [],
+        tests,
+        module_paths=[module or f"{PACKS}/{pack}.tla"],
+        root=ROOT,
+    )
 
 
 def edited(tmp_path, source, old, new, name=None):
@@ -69,34 +68,12 @@ def test_fixture_has_no_findings():
     assert run(manifest_path=MANIFEST) == []
 
 
-def test_work_item_writer_has_no_findings():
-    assert lint(f"{SPECS}/work_item_writer.tla", [], WRITER_TESTS, root=ROOT) == []
-
-
 @pytest.mark.parametrize(
     "pack",
     ["GoSqlAdvisoryLock", "PostgresTx", "GitHubPR", "SubstratePool", "K8sController"],
 )
 def test_pack_has_no_findings(pack):
-    packs = "bazel/tla/packs"
-    tests = []
-    for path in sorted((ROOT / packs / "selftest").glob(f"{pack}*.cfg")):
-        cfg = str(path.relative_to(ROOT))
-        # Each failing config checks the type invariant, then its target.
-        target = lint_spec.parse_cfg(cfg, path.read_text()).invariants[-1]
-        if path.stem == pack:
-            tests.append(TlcTest(cfg))
-        else:
-            tests.append(TlcTest(cfg, "fail", target, witness="_witness" in path.stem))
-    assert len(tests) >= 5
-    findings = lint(
-        f"{packs}/selftest/{pack}SelfTest.tla",
-        [],
-        tests,
-        module_paths=[f"{packs}/{pack}.tla"],
-        root=ROOT,
-    )
-    assert findings == []
+    assert lint_pack(pack) == []
 
 
 # --- Check a: bug toggles ----------------------------------------------------
@@ -187,20 +164,16 @@ def test_toggle_in_a_helper_counts_for_the_action_that_uses_it(tmp_path):
     assert lint(spec, [], TESTS, root=ROOT) == []
 
 
-def test_real_toggle_removed_from_its_actions_fails(tmp_path):
-    source = f"{SPECS}/work_item_writer.tla"
-    text = (ROOT / source).read_text()
-    for old, new in [
-        ('(IF Bug = "no_cancel_fence" THEN "dispatched" ELSE "waiting")', '"waiting"'),
-        ('Bug = "no_cancel_fence" \\/ ~Canceling', "~Canceling"),
-    ]:
-        assert old in text
-        text = text.replace(old, new)
-    spec = tmp_path / "work_item_writer.tla"
-    spec.write_text(text)
-    findings = lint(str(spec), [], WRITER_TESTS, root=ROOT)
+def test_real_toggle_removed_from_its_action_fails(tmp_path):
+    module = edited(
+        tmp_path,
+        f"{PACKS}/GoSqlAdvisoryLock.tla",
+        'Bug = "bare_close" \\/ lockDepth[s] = 0',
+        "lockDepth[s] = 0",
+    )
+    findings = lint_pack("GoSqlAdvisoryLock", module)
     assert codes(findings) == [lint_spec.TOGGLE_NOT_IN_ACTION]
-    assert "no_cancel_fence" in findings[0].message
+    assert "bare_close" in findings[0].message
 
 
 def test_missing_next_state_relation_is_an_input_error(tmp_path):
