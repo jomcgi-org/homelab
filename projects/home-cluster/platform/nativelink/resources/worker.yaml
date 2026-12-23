@@ -17,7 +17,10 @@ spec:
   strategy:
     type: RollingUpdate
     rollingUpdate:
-      maxSurge: 1
+      # Delete one pod before scheduling its replacement so topologySpread
+      # (maxSkew: 1) always keeps an even split across agent nodes instead of
+      # surging onto one node and leaving an uneven 3/1 skew after rollout.
+      maxSurge: 0
       maxUnavailable: 1
   selector:
     matchLabels:

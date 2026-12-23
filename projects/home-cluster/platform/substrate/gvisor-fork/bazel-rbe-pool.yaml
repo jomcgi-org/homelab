@@ -6,12 +6,11 @@
 #
 # Sized for 1 x 4 CPU / 8Gi Bazel runner actor (+ 4Gi worker/checkpoint
 # headroom so runsc checkpoint never OOMKills the pod) per pod.
-# HorizontalPodAutoscaler scales between 2 and 3 replicas on
+# HorizontalPodAutoscaler scales between 1 and 2 replicas on
 # factory_worker_pool_workers_wanted (emitted by bazel-scaleset-bridge);
-# minReplicas=2 keeps two warm ~12Mi host pods ready for ~500ms tag restores
-# without starving tagRefresh behind an active PR job, and maxReplicas=3 leaves
-# headroom for 2 concurrent PR runners plus 1 tagRefresh maintenance actor
-# without stacking multiple 14 GiB DurableDirs onto a single agent node.
+# minReplicas=1 keeps a warm ~12Mi host pod ready for ~500ms tag restores,
+# and maxReplicas=2 caps concurrent 14 GiB DurableDir actors on dedicated
+# Bazel agent nodes so checkpoints never exhaust host root or ate storage.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -69,9 +68,9 @@ metadata:
   labels:
     workload: bazel-rbe
 spec:
-  # Initial replicas is 2; HorizontalPodAutoscaler owns replicas (ignored by
+  # Initial replicas is 1; HorizontalPodAutoscaler owns replicas (ignored by
   # Argo CD in egress-scan/deploy/application.yaml).
-  replicas: 2
+  replicas: 1
   workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1@sha256:97ca74cd2cabc3fd28ac67790ed3b1f25b7b4247709a316ff374a428822c420e
   sandboxClasses:
     - name: gvisor
@@ -79,12 +78,17 @@ spec:
         name: gvisor-default
   template:
     serviceAccountName: systrap-worker
-    # Agent nodes only (projects/home-cluster/README.md, "Agent nodes").
+    # Dedicated Bazel agent nodes only (HOME-2537): isolates heavy multi-GiB
+    # gVisor workspaces and checkpoints from agent nodes carrying stateful
+    # platform storage and control-plane I/O.
     nodeAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:
         nodeSelectorTerms:
           - matchExpressions:
               - key: factory.jomcgi.dev/agents
+                operator: In
+                values: ["true"]
+              - key: factory.jomcgi.dev/bazel-rbe
                 operator: In
                 values: ["true"]
     resources:
@@ -95,7 +99,7 @@ spec:
         cpu: 200m
         memory: 1Gi
 ---
-# Scales WorkerPool/bazel-rbe between 2 and 3 replicas on
+# Scales WorkerPool/bazel-rbe between 1 and 2 replicas on
 # factory_worker_pool_workers_wanted served by Prometheus Adapter.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
@@ -109,8 +113,8 @@ spec:
     apiVersion: ate.dev/v1
     kind: WorkerPool
     name: bazel-rbe
-  minReplicas: 2
-  maxReplicas: 3
+  minReplicas: 1
+  maxReplicas: 2
   metrics:
     - type: External
       external:

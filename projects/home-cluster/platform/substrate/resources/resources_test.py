@@ -96,6 +96,30 @@ _AGENT_NODES = {
     }
 }
 
+# Bazel RBE sandboxes carry multi-GiB DurableDirs and checkpoints, so they
+# run only on agent nodes dedicated with factory.jomcgi.dev/bazel-rbe=true
+# (HOME-2537).
+_BAZEL_RBE_NODES = {
+    "requiredDuringSchedulingIgnoredDuringExecution": {
+        "nodeSelectorTerms": [
+            {
+                "matchExpressions": [
+                    {
+                        "key": "factory.jomcgi.dev/agents",
+                        "operator": "In",
+                        "values": ["true"],
+                    },
+                    {
+                        "key": "factory.jomcgi.dev/bazel-rbe",
+                        "operator": "In",
+                        "values": ["true"],
+                    },
+                ]
+            }
+        ]
+    }
+}
+
 
 def test_every_worker_pool_runs_only_on_agent_nodes() -> None:
     docs = _docs()
@@ -110,7 +134,12 @@ def test_every_worker_pool_runs_only_on_agent_nodes() -> None:
         "pilot-systrap",
     }
     for pool in pools:
-        assert pool["spec"]["template"]["nodeAffinity"] == _AGENT_NODES
+        want = (
+            _BAZEL_RBE_NODES
+            if pool["metadata"]["name"] == "bazel-rbe"
+            else _AGENT_NODES
+        )
+        assert pool["spec"]["template"]["nodeAffinity"] == want
     # The control plane of Substrate stays on any node. So does the atelet:
     # Substrate terminates an actor through the atelet on the node that last
     # hosted it, even after that node left the pool (HOME-1516).
