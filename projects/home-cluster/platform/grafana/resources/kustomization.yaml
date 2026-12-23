@@ -76,6 +76,7 @@ configMapGenerator:
       - runbooks/NodeMemoryHigh.json
       - runbooks/NodeMemoryPressure.json
       - runbooks/NodeNotReady.json
+      - runbooks/NodeOutOfMemory.json
       - runbooks/NodePIDPressure.json
       - runbooks/NodeRestarted.json
       - runbooks/OtelExportFailing.json

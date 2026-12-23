@@ -1,0 +1,21 @@
+groups:
+  - name: node-oom
+    rules:
+      # cAdvisor books a kill on the root cgroup when no memory limit was the
+      # reason: the whole node had no memory left. The kernel then kills any
+      # large process, in a pod or not. On 2026-12-22 a session process took
+      # the memory use of a control plane node from 21% to 89% in two minutes.
+      # The node did not answer for seven minutes, until the kernel killed that
+      # process. No alert named the node.
+      - alert: NodeOutOfMemory
+        expr: max by (node) (increase(container_oom_events_total{job="kubelet-cadvisor",id="/"}[1h])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            {{ $labels.node }} had no memory left, and the kernel killed a process
+            (kills in the last hour: {{ $value | printf "%.0f" }}, threshold 0)
+          action: "Find the killed process in the kernel log of the node, and limit what grew."
+          graph: 'max by (node) (node_memory_working_set_bytes{job="kubelet-resource",node={{ printf "%q" $labels.node }}}) / max by (node) (machine_memory_bytes{job="kubelet-cadvisor",node={{ printf "%q" $labels.node }}})'
+          threshold: "1"
+          runbook: "https://factory-runbooks.jomcgi.dev/NodeOutOfMemory"

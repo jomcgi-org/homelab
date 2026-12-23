@@ -419,6 +419,46 @@ def test_every_scrape_job_has_an_alert():
     assert discovered - left_out <= required <= jobs - left_out
 
 
+def scraped(job, labels):
+    """Whether the metric filters of a scrape job keep a series."""
+    for rule in job.get("metric_relabel_configs", []):
+        if (action := rule.get("action", "replace")) in ("keep", "drop"):
+            value = ";".join(labels.get(name, "") for name in rule["source_labels"])
+            if bool(re.fullmatch(rule["regex"], value)) != (action == "keep"):
+                return False
+    return True
+
+
+def test_rules_read_series_that_the_scrape_keeps():
+    # A rule on a series that its scrape job drops never fires, and nothing
+    # else shows that.
+    config = yaml.safe_load((RULES.parent / "prometheus.yml").read_text())
+    jobs = {job["job_name"]: job for job in config["scrape_configs"]}
+    exprs = [
+        rule["expr"]
+        for file in rule_files()
+        for group in yaml.safe_load(file.read_text())["groups"]
+        for rule in group["rules"]
+    ]
+    read = [
+        {"__name__": metric, **dict(re.findall(r'(\w+)="([^"]*)"', selector))}
+        for expr in exprs
+        for metric, selector in re.findall(r"(\w+)\{([^}]*)\}", expr)
+        # Prometheus writes `up` itself, after the filters.
+        if metric != "up"
+    ]
+    checked = [labels for labels in read if labels.get("job") in jobs]
+    assert checked
+    for labels in checked:
+        assert scraped(jobs[labels["job"]], labels), f"the scrape drops {labels}"
+    # The filters drop the counter of a container, and a metric not in the list.
+    for labels in (
+        {"__name__": "container_oom_events_total", "id": "/kubepods.slice/a"},
+        {"__name__": "container_memory_rss", "id": "/"},
+    ):
+        assert not scraped(jobs["kubelet-cadvisor"], labels)
+
+
 def test_every_database_has_a_primary_alert():
     config = yaml.safe_load((RULES.parent / "prometheus.yml").read_text())
     (job,) = [job for job in config["scrape_configs"] if job["job_name"] == "cnpg"]
