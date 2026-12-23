@@ -2089,15 +2089,10 @@ emptyDir: a restart forgets them.
 | [FactoryEgressIPChanged](https://factory-runbooks.jomcgi.dev/FactoryEgressIPChanged) | [cloudflare](platform/prometheus/resources/rules/cloudflare.md) |
 | [FactoryHealthStale](https://factory-runbooks.jomcgi.dev/FactoryHealthStale) | [factory-health](platform/prometheus/resources/rules/factory-health.md) |
 | [FactoryHealthUnhealthy](https://factory-runbooks.jomcgi.dev/FactoryHealthUnhealthy) | [factory-health](platform/prometheus/resources/rules/factory-health.md) |
-| [FactoryIdleRoundsParked](https://factory-runbooks.jomcgi.dev/FactoryIdleRoundsParked) | [factory-delivery](platform/prometheus/resources/rules/factory-delivery.md) |
 | [FactoryItsaplanOutage](https://factory-runbooks.jomcgi.dev/FactoryItsaplanOutage) | [factory-connector](platform/prometheus/resources/rules/factory-connector.md) |
 | [FactoryGuardedPushCleanupOverdue](https://factory-runbooks.jomcgi.dev/FactoryGuardedPushCleanupOverdue) | [Guarded push probe](../factory/push-guard/README.md) |
 | [FactoryGuardedPushProbeFailed](https://factory-runbooks.jomcgi.dev/FactoryGuardedPushProbeFailed) | [Guarded push probe](../factory/push-guard/README.md) |
-| [FactoryMergeQueueNeedsPerson](https://factory-runbooks.jomcgi.dev/FactoryMergeQueueNeedsPerson) | [factory-delivery](platform/prometheus/resources/rules/factory-delivery.md) |
 | [FactoryPlannerBreakerOpen](https://factory-runbooks.jomcgi.dev/FactoryPlannerBreakerOpen) | [factory-connector](platform/prometheus/resources/rules/factory-connector.md) |
-| [FactorySessionDeletesRefused](https://factory-runbooks.jomcgi.dev/FactorySessionDeletesRefused) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
-| [FactoryStuckTurnDeleteRefused](https://factory-runbooks.jomcgi.dev/FactoryStuckTurnDeleteRefused) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
-| [FactoryUnresolvedPRCreate](https://factory-runbooks.jomcgi.dev/FactoryUnresolvedPRCreate) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
 | [FactoryV2ArtifactsDown](https://factory-runbooks.jomcgi.dev/FactoryV2ArtifactsDown) | [factory-v2](platform/prometheus/resources/rules/factory-v2.md) |
 | [FactoryV2ArtifactsIntsecDown](https://factory-runbooks.jomcgi.dev/FactoryV2ArtifactsIntsecDown) | [factory-v2](platform/prometheus/resources/rules/factory-v2.md) |
 | [FactoryV2SchedulesStopped](https://factory-runbooks.jomcgi.dev/FactoryV2SchedulesStopped) | [factory-v2-runs](platform/prometheus/resources/rules/factory-v2-runs.md) |
@@ -2123,10 +2118,6 @@ emptyDir: a restart forgets them.
 | [CronJobNotSucceeding](https://factory-runbooks.jomcgi.dev/CronJobNotSucceeding) | [jobs](platform/prometheus/resources/rules/jobs.md) |
 | [EtcdSnapshotMetricsMissing](https://factory-runbooks.jomcgi.dev/EtcdSnapshotMetricsMissing) | [etcd-snapshots](platform/prometheus/resources/rules/etcd-snapshots.md) |
 | [EtcdSnapshotStale](https://factory-runbooks.jomcgi.dev/EtcdSnapshotStale) | [etcd-snapshots](platform/prometheus/resources/rules/etcd-snapshots.md) |
-| [FactoryRecoveryHoldUnattested](https://factory-runbooks.jomcgi.dev/FactoryRecoveryHoldUnattested) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
-| [FactoryReviewerGitHubFailing](https://factory-runbooks.jomcgi.dev/FactoryReviewerGitHubFailing) | [reviewer-github](platform/prometheus/resources/rules/reviewer-github.md) |
-| [FactoryReviewStarved](https://factory-runbooks.jomcgi.dev/FactoryReviewStarved) | [reviewer-starved](platform/prometheus/resources/rules/reviewer-starved.md) |
-| [FactorySessionMergeUnclosed](https://factory-runbooks.jomcgi.dev/FactorySessionMergeUnclosed) | [factory-session-merge](platform/prometheus/resources/rules/factory-session-merge.md) |
 | [GarageBootstrapStale](https://factory-runbooks.jomcgi.dev/GarageBootstrapStale) | [garage-bootstrap](platform/prometheus/resources/rules/garage-bootstrap.md) |
 | [GarageClusterUnhealthy](https://factory-runbooks.jomcgi.dev/GarageClusterUnhealthy) | [garage](platform/prometheus/resources/rules/garage.md) |
 | [GarageNodeDown](https://factory-runbooks.jomcgi.dev/GarageNodeDown) | [garage](platform/prometheus/resources/rules/garage.md) |
@@ -2146,9 +2137,6 @@ emptyDir: a restart forgets them.
 | [OtelSpansDiscarded](https://factory-runbooks.jomcgi.dev/OtelSpansDiscarded) | [otel](platform/prometheus/resources/rules/otel.md) |
 | [PodCrashLooping](https://factory-runbooks.jomcgi.dev/PodCrashLooping) | [workloads](platform/prometheus/resources/rules/workloads.md) |
 | [WorkloadUnavailable](https://factory-runbooks.jomcgi.dev/WorkloadUnavailable) | [workloads](platform/prometheus/resources/rules/workloads.md) |
-| [FactoryReviewSessionDeletesFailing](https://factory-runbooks.jomcgi.dev/FactoryReviewSessionDeletesFailing) | [review-session-deletes](platform/prometheus/resources/rules/review-session-deletes.md) |
-| [FactoryNoRunnableWork](https://factory-runbooks.jomcgi.dev/FactoryNoRunnableWork) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
-| [FactoryWorkerWaitNotHolding](https://factory-runbooks.jomcgi.dev/FactoryWorkerWaitNotHolding) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
 | [GarageS3ServerErrors](https://factory-runbooks.jomcgi.dev/GarageS3ServerErrors) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [NodeDiskCritical](https://factory-runbooks.jomcgi.dev/NodeDiskCritical) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [NodeDiskFilling](https://factory-runbooks.jomcgi.dev/NodeDiskFilling) | [nodes](platform/prometheus/resources/rules/nodes.md) |
@@ -2157,10 +2145,8 @@ emptyDir: a restart forgets them.
 | [PodsUnschedulable](https://factory-runbooks.jomcgi.dev/PodsUnschedulable) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [PrometheusMemoryNearLimit](https://factory-runbooks.jomcgi.dev/PrometheusMemoryNearLimit) | [prometheus](platform/prometheus/resources/rules/prometheus.md) |
 | [PrometheusRuleEvaluationFailures](https://factory-runbooks.jomcgi.dev/PrometheusRuleEvaluationFailures) | [prometheus](platform/prometheus/resources/rules/prometheus.md) |
-| [ReviewerGitHubQuotaLow](https://factory-runbooks.jomcgi.dev/ReviewerGitHubQuotaLow) | [reviewer-quota](platform/prometheus/resources/rules/reviewer-quota.md) |
 | [RunnerWarmTagStale](https://factory-runbooks.jomcgi.dev/RunnerWarmTagStale) | [runner-warm-tag](platform/prometheus/resources/rules/runner-warm-tag.md) |
 | [ScotlandForecastStale](https://factory-runbooks.jomcgi.dev/ScotlandForecastStale) | [scotland-forecasts](platform/prometheus/resources/rules/scotland-forecasts.md) |
-| [SemgrepSyncFailed](https://factory-runbooks.jomcgi.dev/SemgrepSyncFailed) | [factory-semgrep-sync](platform/prometheus/resources/rules/factory-semgrep-sync.md) |
 | [SandboxActorsNotStarting](https://factory-runbooks.jomcgi.dev/SandboxActorsNotStarting) | [actor-starts](platform/prometheus/resources/rules/actor-starts.md) |
 | [SandboxCPUThrottled](https://factory-runbooks.jomcgi.dev/SandboxCPUThrottled) | [cpu-throttle](platform/prometheus/resources/rules/cpu-throttle.md) |
 | [ScrapeJobMissing](https://factory-runbooks.jomcgi.dev/ScrapeJobMissing) | [scrape](platform/prometheus/resources/rules/scrape.md) |
@@ -2310,23 +2296,10 @@ change a new alert and a new message; put it in an annotation
 clear and return within minutes, set `keep_firing_for`. If one alert
 implies another, add an inhibit rule in `platform/prometheus/stack/alertmanager.yml`.
 
-#### SemgrepSyncFailed
-
-With the factory kubeconfig, run `kubectl -n <namespace> logs job/<job_name>`
-using the namespace and Job name in the alert summary. The alert clears 45 min
-after a newer sync Job replaces the failed one, unless that Job also fails.
-
 #### AlertRelayDown
 
 Inspect the alert-relay Deployment and pod events in the prometheus namespace.
 Restore one ready replica and post the test alert above to verify delivery.
-
-#### ReviewerGitHubQuotaLow
-
-Check the installation and resource in the alert. For core quota, compare changed and
-unchanged reads in `factory_reviewer_github_conditional_reads_total`. For GraphQL,
-inspect the open PR backlog and merge queue. Space reviewer polls further apart
-if usage continues to fall before the hourly reset.
 
 #### FactoryCodexQuotaLow, FactoryCodexQuotaExhausted
 

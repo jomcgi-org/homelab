@@ -14,15 +14,6 @@ has the Discord path and the runbooks.
 | `<group>_30s_test.yml` | Optional tests on the production 30 s rule grid |
 | `<group>.md` | The alerts of the group and when each one fires |
 
-| Alert | Fires when |
-| --- | --- |
-| [FactoryReviewerGitHubFailing](reviewer-github.md) | A binding exceeds 30 failed pull request head reads per 15 minutes for 15 minutes. |
-| [FactoryReviewStarved](reviewer-starved.md) | A green head has no review 2 hours after its push, past the reviewer's 45-minute aging, for 15 minutes. |
-
-| Review session alert | Runbook |
-| --- | --- |
-| [FactoryReviewSessionDeletesFailing](review-session-deletes.md) | [Inspect sessions and actors](https://factory-runbooks.jomcgi.dev/FactoryReviewSessionDeletesFailing) |
-
 ## Add an alert
 
 Add a new alert as a new group in new files. Two PRs that add alerts then

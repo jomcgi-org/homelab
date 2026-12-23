@@ -87,23 +87,13 @@ def test_argocd_links_follow_alert_labels(monkeypatch):
         assert "<script>" not in links
 
 
-def test_worker_wait_queries_keep_failure_filter_on_bare_and_bound_links():
-    app = runpy.run_path(str(Path(__file__).parent / "runbooks/server.py"))
-    book = app["BOOKS"]["FactoryWorkerWaitNotHolding"]
-    for field in ("graph", "check"):
-        for params, matcher in (
-            ({}, '=~".*"'),
-            ({"outcome": ["unknown"]}, '="unknown"'),
-        ):
-            query = app["bind"](book[field], params)
-            assert 'outcome=~"timeout|unknown"' in query
-            assert "outcome" + matcher in query
-            assert "sum by (outcome)" in query
-
-
-def test_reviewer_github_queries_select_the_linked_binding():
-    app = runpy.run_path(str(Path(__file__).parent / "runbooks/server.py"))
-    book = app["BOOKS"]["FactoryReviewerGitHubFailing"]
-    for field in ("check", "graph"):
-        assert 'binding=~".*"' in app["bind"](book[field], {})
-        assert 'binding="homelab"' in app["bind"](book[field], {"binding": ["homelab"]})
+def test_a_page_query_selects_the_label_of_the_link():
+    bind = runpy.run_path(str(Path(__file__).parent / "runbooks/server.py"))["bind"]
+    query = 'up{pod=~"web-.*",pod=~@pod}'
+    for params, matcher in (
+        ({}, '=~".*"'),
+        ({"pod": ["web-1"]}, '="web-1"'),
+        # A crafted link stays inside the quotes.
+        ({"pod": ['"} or vector(1) #']}, r'="\"} or vector(1) #"'),
+    ):
+        assert bind(query, params) == 'up{pod=~"web-.*",pod' + matcher + "}"
