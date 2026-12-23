@@ -17,12 +17,12 @@
 #
 # MAIN MUST NAME THE CONTENT OF THE NEWEST PUBLISHED COMMIT, in whatever order
 # the runs finish. BuildBuddy exempts the default branch from superseded-run
-# cancellation, so two merges in quick succession run two of these. Each
-# attempt starts from the newest main and follows these rules for a chart:
+# cancellation, so two merges in quick succession run two of these.
+# refs/published/charts names the newest commit whose run is complete. Each
+# attempt starts from this ref and the newest main, and follows these rules:
 #
-#   1. Main has the receipt of a newer commit: leave the version. That run
-#      compared its content with main, so older content must not replace the
-#      result.
+#   1. The ref names this commit or a newer one: stop. That run compared its
+#      content with main, so older content must not replace the result.
 #   2. Main names a version with the same content: leave it. A second version
 #      restarts workloads for no change.
 #   3. The recorded version is higher: write it. The number of a commit is
@@ -31,34 +31,29 @@
 #      because its content was the same. After that, a slower run for an older
 #      commit released other content, which this commit reverts.
 #
-# Usage: write-back-versions.sh <record_dir> [--record-publication]
-# With --record-publication, the caller asserts that all chart pushes succeeded.
-# Record that completion even when no version file changes. Generated commits
-# keep the existing subject prefix so CI does not recursively publish receipts.
+# One transaction then moves the ref to this commit and pushes the new versions
+# to main. It fails if the ref or main moved after this run read them, and the
+# next attempt decides again. So a run cannot miss a run that overlaps it, also
+# if that run changes no version. Such a run pushes nothing to main, because
+# each push to main makes the merge queue test all waiting groups again.
+#
+# Usage: write-back-versions.sh <record_dir> --record-publication
+# With the option, the caller asserts that all chart pushes succeeded.
 # Env:
 #   WRITE_BACK_TRIES  push attempts before giving up (default 5)
 #   WRITE_BACK_DRY_RUN  if non-empty, print what would change and do not push
 #   WRITE_BACK_PUBLISH  publishes the checkout again (default push-changed.sh)
 set -o errexit -o nounset -o pipefail
 
-RECORD_DIR="${1:?Usage: write-back-versions.sh <record_dir>}"
+RECORD_DIR="${1:?Usage: write-back-versions.sh <record_dir> --record-publication}"
+if [[ "${2:-}" != --record-publication ]]; then
+	echo "Usage: write-back-versions.sh <record_dir> --record-publication" >&2
+	exit 2
+fi
+PUBLISHED_REF=refs/published/charts
 TRIES="${WRITE_BACK_TRIES:-5}"
 DRY_RUN="${WRITE_BACK_DRY_RUN:-}"
 PUBLISH="${WRITE_BACK_PUBLISH:-./bazel/images/push/push-changed.sh}"
-RECORD_PUBLICATION=false
-case "${2:-}" in
-"") ;;
---record-publication) RECORD_PUBLICATION=true ;;
-*)
-	echo "Unknown publication option: ${2}" >&2
-	exit 2
-	;;
-esac
-
-if [[ ! -d "$RECORD_DIR" && "$RECORD_PUBLICATION" == false ]]; then
-	echo "No record directory at ${RECORD_DIR}; nothing was published, nothing to write back."
-	exit 0
-fi
 
 # Capture the publishing checkout before the retry loop moves it to newer main.
 # The write-back parent can contain unrelated merges and is not build provenance.
@@ -71,16 +66,9 @@ read_records() {
 	shopt -s nullglob
 	RECORDS=("$RECORD_DIR"/*)
 	shopt -u nullglob
-	PUBLICATION_TRAILERS="Chart-Source-Commit: ${PUBLISHED_SOURCE_COMMIT}"
-	if [[ "$RECORD_PUBLICATION" == true ]]; then
-		PUBLICATION_TRAILERS=$(bash "${BASH_SOURCE[0]%/*}/publication-receipt.sh" "$RECORD_DIR" "$PUBLISHED_SOURCE_COMMIT")
-	fi
+	PUBLICATION_TRAILERS=$(bash "${BASH_SOURCE[0]%/*}/publication-receipt.sh" "$RECORD_DIR" "$PUBLISHED_SOURCE_COMMIT")
 }
 read_records
-if [[ "${#RECORDS[@]}" -eq 0 && "$RECORD_PUBLICATION" == false ]]; then
-	echo "No published charts recorded; nothing to write back."
-	exit 0
-fi
 
 # A targetRevision line pinning an OCI chart version, as opposed to a git ref.
 # Anchored end to end so `targetRevision: HEAD` and `targetRevision: main` can
@@ -90,19 +78,6 @@ SEMVER_TR_RE='^[[:space:]]*targetRevision:[[:space:]]*"?[0-9]+\.[0-9]+\.[0-9]+"?
 # published_version, loaded now because the loop below replaces the checkout.
 # shellcheck source=bazel/helm/published-version.sh
 source "${BASH_SOURCE[0]%/*}/published-version.sh"
-
-# True if main has the receipt of a commit that is newer than this source.
-newer_commit_published() {
-	local sources source
-	sources=$(git log --format='%(trailers:key=Chart-Source-Commit,valueonly,separator=)' \
-		"${PUBLISHED_SOURCE_COMMIT}..origin/main") || exit 1
-	for source in $sources; do
-		if git merge-base --is-ancestor "$PUBLISHED_SOURCE_COMMIT" "$source"; then
-			return 0
-		fi
-	done
-	return 1
-}
 
 # Numeric semver comparison. `sort -V` is not enough on its own: it happily
 # reports equality-ish orderings for strings that are not versions at all, so
@@ -138,16 +113,15 @@ git config user.email "chart-version-bot@users.noreply.github.com"
 
 attempt=1
 while [[ "$attempt" -le "$TRIES" ]]; do
-	# Re-read main every attempt. On a retry another run's write-back has landed,
-	# and the monotonic check below has to see ITS versions, not the ones this
-	# process read before losing the race.
+	# Read both again in every attempt. On a retry another run's write-back has
+	# landed, and the monotonic check below has to see ITS versions, not the ones
+	# this process read before losing the race. Read the ref first: main then has
+	# the versions of each run that the ref counts.
+	PUBLISHED=$(git ls-remote origin "$PUBLISHED_REF" | cut -f1)
 	git fetch --quiet origin main
 	git checkout --quiet -B write-back-main origin/main
-	if [[ "$RECORD_PUBLICATION" == true ]] &&
-		[[ -n "$(git log -1 --format=%H --all-match --fixed-strings \
-			--grep="Chart-Source-Commit: ${PUBLISHED_SOURCE_COMMIT}" \
-			--grep="Chart-Publication-Complete: true" origin/main)" ]]; then
-		echo "Publication already recorded for ${PUBLISHED_SOURCE_COMMIT}."
+	if [[ -n "$PUBLISHED" ]] && git merge-base --is-ancestor "$PUBLISHED_SOURCE_COMMIT" "$PUBLISHED"; then
+		echo "The charts of ${PUBLISHED} are published, and it contains this commit; nothing to write back."
 		rm -rf "$RECORD_DIR"
 		exit 0
 	fi
@@ -155,12 +129,7 @@ while [[ "$attempt" -le "$TRIES" ]]; do
 	CHANGED=0
 	REPLACED=""
 	SUMMARY=()
-	TO_WRITE=(${RECORDS[@]+"${RECORDS[@]}"})
-	if newer_commit_published; then
-		echo "Main has the receipt of a newer commit; not changing any version."
-		TO_WRITE=()
-	fi
-	for record in ${TO_WRITE[@]+"${TO_WRITE[@]}"}; do
+	for record in ${RECORDS[@]+"${RECORDS[@]}"}; do
 		read -r CHART_DIR VERSION CONTENT <"$record"
 		[[ -z "${CHART_DIR:-}" || -z "${VERSION:-}" ]] && continue
 
@@ -233,12 +202,6 @@ while [[ "$attempt" -le "$TRIES" ]]; do
 		continue
 	fi
 
-	if [[ "$CHANGED" -eq 0 && "$RECORD_PUBLICATION" == false ]]; then
-		echo "Nothing to write back; main already carries every published version."
-		rm -rf "$RECORD_DIR"
-		exit 0
-	fi
-
 	printf 'Writing back %d chart version(s):\n' "$CHANGED"
 	printf '  %s\n' ${SUMMARY[@]+"${SUMMARY[@]}"}
 
@@ -247,25 +210,30 @@ while [[ "$attempt" -le "$TRIES" ]]; do
 		exit 0
 	fi
 
-	# The commit touches ONLY Chart.yaml and application.yaml, never templates,
-	# so the next publish rebuilds identical image digests and does nothing.
-	# That, plus the chart-version-bot author check in push.sh.tpl, is the loop
-	# guard.
-	git commit --quiet --allow-empty -m "chore(charts): publish ${CHANGED} chart version(s)
+	UPDATES=("${PUBLISHED_SOURCE_COMMIT}:${PUBLISHED_REF}")
+	if [[ "$CHANGED" -gt 0 ]]; then
+		# The commit touches ONLY Chart.yaml and application.yaml, never
+		# templates, so the next publish rebuilds identical image digests and
+		# does nothing. That, plus the chart-version-bot author check in
+		# push.sh.tpl, is the loop guard.
+		git commit --quiet -m "chore(charts): publish ${CHANGED} chart version(s)
 
-$(printf '%s\n' ${SUMMARY[@]+"${SUMMARY[@]}"})
+$(printf '%s\n' "${SUMMARY[@]}")
 
 Written back by write-back-versions.sh (ADR platform/009 decision 1).
 
 ${PUBLICATION_TRAILERS}"
+		UPDATES+=(HEAD:refs/heads/main)
+	fi
 
 	# `|| PUSH_RC=$?` keeps errexit from aborting on the very failure this loop
 	# exists to handle, and captures the message so the two causes below can be
-	# told apart.
+	# told apart. The lease is the value that this attempt read. It is empty if
+	# there was no ref, and then the push fails if there is one now.
 	PUSH_RC=0
-	PUSH_ERR=$(git push --quiet origin HEAD:main 2>&1) || PUSH_RC=$?
+	PUSH_ERR=$(git push --quiet --atomic --force-with-lease="${PUBLISHED_REF}:${PUBLISHED}" origin "${UPDATES[@]}" 2>&1) || PUSH_RC=$?
 	if [[ "$PUSH_RC" -eq 0 ]]; then
-		echo "Write-back pushed on attempt ${attempt}."
+		echo "Publication of ${PUBLISHED_SOURCE_COMMIT} recorded on attempt ${attempt}."
 		rm -rf "$RECORD_DIR"
 		exit 0
 	fi
