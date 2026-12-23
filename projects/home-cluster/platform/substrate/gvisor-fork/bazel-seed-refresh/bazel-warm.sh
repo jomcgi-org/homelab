@@ -19,7 +19,7 @@ repo_url="${BAZEL_WARM_REPO_URL:-https://github.com/jomcgi-org/homelab.git}"
 target_rev="${TARGET_REVISION:?TARGET_REVISION must be set by ate-ci-runner agent}"
 endpoint="${NATIVELINK_ENDPOINT:?NATIVELINK_ENDPOINT must be set by tagRefresh}"
 
-mkdir -p "${ws}" "${out_root}/repo-cache" "${out_root}/repo-contents-cache"
+mkdir -p "${ws}" "${out_root}"
 
 # ---- 1. Incremental git sync into /ws ------------------------------------
 if [[ ! -d "${ws}/.git" ]]; then
@@ -53,9 +53,8 @@ if [[ ! -x /usr/bin/homelab-gazelle || "$(cat "${stamp_file}" 2>/dev/null || tru
 		"--remote_cache=${endpoint}" \
 		--remote_download_toplevel \
 		--lockfile_mode=update \
-		--noexperimental_repository_cache_hardlinks \
-		"--repository_cache=${out_root}/repo-cache" \
-		"--repo_contents_cache=${out_root}/repo-contents-cache" \
+		--repository_cache= \
+		--repo_contents_cache= \
 		--@rules_go//go/config:pure \
 		-- //bazel/tools/image:gazelle_tar_linux_amd64
 	tmp_gazelle="$(mktemp -d)"
@@ -90,9 +89,8 @@ bazel_cmd=(
 	"--remote_cache=${endpoint}" \
 	--build_tests_only \
 	--lockfile_mode=update \
-	--noexperimental_repository_cache_hardlinks \
-	"--repository_cache=${out_root}/repo-cache" \
-	"--repo_contents_cache=${out_root}/repo-contents-cache" \
+	--repository_cache= \
+	--repo_contents_cache= \
 	--test_output=errors \
 	--test_summary=short \
 	--test_tag_filters=-no-remote-exec,-manual \
