@@ -40,7 +40,7 @@ Every implementation and configuration must uphold these invariants. Operators c
 | `MESH-7` | **Auth before wake:** Always evaluate rate limit, authenticate, authorize, then wake. Return identical pre-auth responses for real and nonexistent routes. Require an explicit user click before waking for any `Sec-Fetch-Site` value other than `same-origin` or `none`. |
 | `MESH-8` | **Active stream revocation:** Propagate deny tombstones even while unsynced. Terminate long-lived streams in a proxy owned by the mesh that fails closed when its control-plane lease expires, enforcing `revocation_bound` without relying on a runtime abort RPC. |
 | `MESH-9` | **Retry-safe recipient-bound `reply_token`:** AEAD-encrypt with a dedicated key binding `{tenant_id, origin_id, origin_actor_uid, ask_id, replier_actor_id, replier_actor_uid, expiry}` (bound to durable `actor_uid`, not transient `activation_id`, so suspended requesters still receive replies). Record consumption at the owning session (or shared store); return original `200` on retry with identical `ask_id` and payload hash within a short window, and `404` on mismatch, expiry, or unauthorized caller. |
-| `MESH-10` | **Throughput vs money:** Co-operative leases apply only to renewable rate and wake quotas. Finite spend uses replay-safe `Reserve` / `Settle` reservations with mandatory ledger claims, write-ahead watermarks acknowledged before dispatch, broker-enforced per-call token ceilings, late fenced-epoch debiting, and broker-minted `usage_event_id`. |
+| `MESH-10` | **Throughput vs money:** Co-operative leases apply only to renewable rate and wake quotas. Finite spend uses replay-safe `Reserve` / `Settle` reservations across distinct accounting dimensions (`customer_credits`, `execution_budget`, `provider_cash_exposure`), with atomic `jti` + ancestor-prefix claims, durable attempt records, acknowledged watermarks before dispatch, per-call token ceilings, and broker-minted `usage_event_id`. |
 | `MESH-11` | **Zero PII in immutable stores:** `subjects` and immutable audit, OTel, or billing sinks carry opaque random IDs only. Keep the identity map in one erasable store per `data_region`. |
 | `MESH-12` | **Audit isolation:** Audit outages fail closed only on named admin actions (`policy_reload`, `mesh explain`, admin writes). Live data-plane traffic keeps serving. |
 
@@ -147,28 +147,29 @@ Attribution attaches an ordered `{kind, id}` path (`subjects`) using opaque rand
 
 ### 6.1 Replay-safe `Reserve` and `Settle` contract (`MESH-10`)
 
-- `Reserve(request_id, subjects, holder_id, unit_kind, requested_units, min_units, ttl)`
-  - Idempotent on `request_id`.
-  - Deducts at least `min_units` (or grants `0` to prevent partial-grant starvation).
-  - Returns `{reservation_id, fencing_epoch, granted_units, expires_at}`.
-- `Settle(reservation_id, fencing_epoch, settle_seq, spent_units, authorized_through_units, usage_events[], final)`
-  - `spent_units` is **cumulative**; ledger ignores stale `settle_seq` or fenced epochs (except already-issued usage events).
-  - `final: false` renews `expires_at` and advances the write-ahead watermark `authorized_through_units`.
-  - `final: true` is terminal and idempotent; sent only when in-flight calls reach zero and on graceful `SIGTERM`.
+- `Reserve(request_id, subjects, holder_id, jti_opt, jti_cap_opt, request_hash_opt, unit_kind, cost_basis, requested_units, min_units, ttl)`
+  - Idempotent on `request_id`; conflicting payload replays for an existing `request_id` or `jti` return `409 Conflict`.
+  - Atomically claims `jti` (if provided) and debits **all ancestor prefixes** of `subjects` in one ledger transaction; if any ancestor lacks funds, the whole reservation fails.
+  - `cost_basis` binds `{model, input_tokens_est, max_output_tokens, service_tier, price_version, credential_source}` so worst-case cost is deterministic.
+  - Deducts at least `min_units` (falling back automatically to exact 1-call `min_units` when a percentage bucket is smaller than `min_units` but `remaining_balance >= min_units`, preventing starvation) and returns `{reservation_id, fencing_epoch, granted_units, expires_at}`.
+- `Settle(reservation_id, fencing_epoch, settle_seq, spent_units, authorized_through_units, usage_events[], unresolved_attempt_ids[], final)`
+  - Enforces monotonic bounds `0 <= spent_units <= authorized_through_units <= granted_units`; ledger rejects watermark regressions and ignores stale `settle_seq`.
+  - Fenced epochs are rejected except for usage events backed by a **durable pre-dispatch attempt record** written before upstream execution; those still debit the account balance.
+  - `final: false` renews `expires_at` and commits `authorized_through_units` (broker waits for durable ledger ACK before dispatching calls past the previous watermark).
+  - `final: true` is terminal and idempotent; on `SIGTERM`, broker stops admission first, settles finished calls, and marks still-open calls in `unresolved_attempt_ids` (holding their reserved worst-case cost rather than releasing capacity early).
 
 ### 6.2 Unified conservation tiers
 
-One 2-RPC contract lets the external ledger pick the strategy per account:
+One 2-RPC contract lets the external ledger enforce distinct non-fungible `unit_kind` dimensions (`customer_credits`, `execution_budget` including BYOK, and `provider_cash_exposure`) per account:
 
 | Strategy | Ledger behavior | Crash and outage bound |
 | --- | --- | --- |
-| **Pre-reserved pod buckets** *(default for active/shared accounts)* | Deducts `min(target_bucket, 10% of balance)` keyed by `(subjects, stable_holder_id)` up to an account outstanding cap | On expiry, holds only `authorized_through_units` and releases the rest; `$0` default outage fallback |
+| **Pre-reserved pod buckets** *(default for active/shared accounts)* | Deducts `min(target_bucket, 10% of balance)` keyed by `(subjects, stable_holder_id)` up to an account outstanding cap, falling back to exact `min_units` when `10% < min_units <= balance` | On expiry, holds `authorized_through_units` plus unresolved attempts and releases the rest; `$0` default outage fallback |
 | **Exact 1-call reserve** | Grants worst-case cost for one call; settles `final: true` immediately | `$0` overspend |
 | **Postpaid / soft cap** | Grants soft cap; settles asynchronously | Bounded by in-flight calls plus lag |
 
-Brokers enforce a hard per-call token ceiling matching their worst-case reservation, wait for ledger acknowledgement of `authorized_through_units` before upstream dispatch, and stop admitting calls at `expires_at - max_call_duration`.
-Late usage from fenced epochs still debits the account balance.
-Sticky routing by `session_id` is an optimization; single-owner `jti` conservation uses mandatory atomic ledger claims.
+Brokers enforce a hard per-call token ceiling matching `cost_basis`, persist a durable pre-dispatch attempt record before dialing upstream, and stop admitting calls at `expires_at - max_call_duration`.
+Sticky routing by `session_id` is an optimization; single-owner `jti` conservation uses the atomic ledger claim in `Reserve`.
 
 ### 6.3 Charge tokens and raw-unit emitters
 
