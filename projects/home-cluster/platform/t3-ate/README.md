@@ -140,10 +140,14 @@ t3-ate-sync --once --project-id <t3-project-id>
 t3-ate-sync --project-id <t3-project-id> --interval 15s
 ```
 
-`t3-ate-sync` polls `/v1/actors` and `/v1/threads` over the local bridge socket and calls T3 Code's WebSocket RPCs idempotently:
-- Imports `RUNNING`, `CRASHED`, and the newest `--include-suspended` factory actors via `server.importAcpRegistrySession`, using the real `kagent` session name when available.
-- Updates managed thread titles on state transitions (`🟢 RUNNING` → `⏸ SUSPENDED`, `🔴 CRASHED`, or `⚫ DELETED`) and session-name upgrades via `thread.metadata.update`, while preserving any custom manual renames (`--sync-titles`, default `true`).
-- Mirrors actor lifecycle into T3's Active vs Settled sections (`RUNNING`/`CRASHED` active, `SUSPENDED`/`DELETED` settled) via `thread.settle` / `thread.unsettle` on state transitions, while respecting manual settle/unsettle overrides (`--sync-settled`, default `true`).
+`t3-ate-sync` polls `/v1/actors` and `/v1/threads` over the local bridge socket. Each pass first updates the threads that T3 has and then imports the missing ones over T3 Code's WebSocket RPCs:
+
+- **Import:** each bridge session, each running or crashed factory actor and the newest `--include-suspended` suspended actors get one thread. The actor of a bridge session (`t3-ate-<uuid>`, then the number of the turn) gets no second one. A thread that the user deleted does not come back.
+- **Titles** (`--sync-titles`, default `true`): a managed title shows the actor's state (🟢 running, ⏸ suspended, 🔴 crashed, ⚫ deleted) and its session name. A manual rename stays.
+- **Active and Settled** (`--sync-settled`, default `true`): a thread is active while its actor runs and after a crash. It is settled when the actor is `SUSPENDED`, `DELETING` or `DELETED`. A manual settle or unsettle stays until the actor starts to run, crashes or enters one of the settled states.
+- **Missing actors:** a thread becomes `DELETED` only when the bridge answers `not_found` for its actor. While an atespace does not answer, its threads stay as they are.
+
+The daemon keeps the last applied state of each thread in `~/.local/state/t3-ate-sync/<instance-id>/<project-id>.json` (`$XDG_STATE_HOME` replaces `~/.local/state`). Only one process can use the file, so stop the daemon before a one-shot run for the same project. To import the deleted threads again, stop the daemon, delete the file and start the daemon. A damaged file moves to `<project-id>.json.damaged`, with the same effect. The protocol and its model are in [`syncer/specs`](syncer/specs/README.md).
 
 ## Configuration & Pluggable Auth
 

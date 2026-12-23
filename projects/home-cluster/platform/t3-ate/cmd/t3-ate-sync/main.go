@@ -5,8 +5,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -180,6 +182,18 @@ func main() {
 		defaultGroup = &parsed
 	}
 
+	state, err := statePath(instanceID, projectID)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "t3-ate-sync: locate state directory: %v\n", err)
+		os.Exit(1)
+	}
+	lock, err := lockState(state)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "t3-ate-sync: %v\n", err)
+		os.Exit(1)
+	}
+	defer lock.Close()
+
 	s, err := syncer.New(syncer.Config{
 		Bridge:            bridgeClient,
 		Importer:          t3Client,
@@ -196,6 +210,7 @@ func main() {
 		SyncSettled:       syncSettled,
 		SmartTitles:       smartTitles,
 		LiveHistorySync:   liveHistorySync,
+		StatePath:         state,
 		LogOut:            os.Stderr,
 	})
 	if err != nil {
@@ -228,6 +243,10 @@ func main() {
 				skipped++
 				continue
 			}
+			if err := s.Forget(th); err != nil {
+				fmt.Fprintf(os.Stderr, "t3-ate-sync: migrate-from save state: %v\n", err)
+				os.Exit(1)
+			}
 			if err := t3Client.DeleteThread(ctx, th.ID); err != nil {
 				fmt.Fprintf(os.Stderr, "t3-ate-sync: migrate-from delete %s: %v\n", th.ID, err)
 				continue
@@ -255,6 +274,36 @@ func main() {
 		fmt.Fprintf(os.Stderr, "t3-ate-sync: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+// statePath returns the state file of one provider instance and project.
+func statePath(instanceID, projectID string) (string, error) {
+	base := os.Getenv("XDG_STATE_HOME")
+	if !filepath.IsAbs(base) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		base = filepath.Join(home, ".local", "state")
+	}
+	return filepath.Join(base, "t3-ate-sync", url.PathEscape(instanceID), url.PathEscape(projectID)+".json"), nil
+}
+
+// lockState reserves the state file until the process ends. Two processes would
+// overwrite each other's records.
+func lockState(path string) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = lock.Close()
+		return nil, fmt.Errorf("another t3-ate-sync uses %s: %w", path, err)
+	}
+	return lock, nil
 }
 
 func firstNonEmpty(vals ...string) string {

@@ -197,6 +197,7 @@ allow_manual_build_files = [
     "projects/home-cluster/platform/t3-ate/chart/BUILD",
     "projects/home-cluster/platform/t3-ate/deploy/BUILD",
     "projects/home-cluster/platform/t3-ate/specs/BUILD",
+    "projects/home-cluster/platform/t3-ate/syncer/specs/BUILD",
     "projects/home-cluster/platform/t3/resources/BUILD",
     "projects/inference/chart/BUILD",
     "projects/inference/deploy/BUILD",
@@ -653,6 +654,14 @@ exports_files_visibility = ["//projects/home-cluster/platform/t3-ate/acp/specs:_
 [go.packages."projects/home-cluster/platform/t3-ate/bridge"]
 exports_files = ["service.go"]
 exports_files_visibility = ["//projects/home-cluster/platform/t3-ate/specs:__pkg__"]
+
+[go.packages."projects/home-cluster/platform/t3-ate/cmd/t3-ate-sync"]
+exports_files = ["main.go"]
+exports_files_visibility = ["//projects/home-cluster/platform/t3-ate/syncer/specs:__pkg__"]
+
+[go.packages."projects/home-cluster/platform/t3-ate/syncer"]
+exports_files = ["state.go", "syncer.go", "t3client.go"]
+exports_files_visibility = ["//projects/home-cluster/platform/t3-ate/syncer/specs:__pkg__"]
 
 [go.packages."projects/scotland-connector/cmd/hikes-writer"]
 test_data_glob = ["testdata/**"]

@@ -20,8 +20,6 @@ import (
 	"time"
 
 	"nhooyr.io/websocket"
-
-	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/acp"
 )
 
 // T3ClientConfig configures a local T3 Code WebSocket RPC client.
@@ -100,11 +98,18 @@ type ThreadShell struct {
 	SettledOverride        *string                `json:"settledOverride"`
 	SettledAt              *string                `json:"settledAt"`
 	ActiveProviderThreadID *string                `json:"activeProviderThreadId"`
+	HistoryOrigin          string                 `json:"historyOrigin"`
 	Group                  *ThreadGroup           `json:"group"`
 	ModelSelection         *ThreadModelSelection  `json:"modelSelection"`
 	PullRequests           []ThreadPullRequestRef `json:"pullRequests"`
 	Issues                 []ThreadIssueRef       `json:"issues"`
 	Tags                   []string               `json:"tags"`
+}
+
+// lacksHistory reports that T3 created the thread and did not load its session.
+// Another import of the session loads it, until a run starts in the thread.
+func (th ThreadShell) lacksHistory() bool {
+	return th.HistoryOrigin != "v1_import" && th.LatestRunID == nil
 }
 
 // T3Importer imports native ACP sessions into a T3 Code project.
@@ -142,43 +147,28 @@ type T3ThreadGrouper interface {
 	SetThreadGroup(ctx context.Context, threadID string, group *ThreadGroup) error
 }
 
-// ParseImportedActorSessionID extracts (atespace, actorName) from a T3 Code
-// deterministic imported ACP thread ID or providerThreadId for the given
-// provider instanceId.
-func ParseImportedActorSessionID(id, instanceID string) (atespace, actorName string, ok bool) {
-	inst := strings.TrimSpace(instanceID)
-	prefixes := []string{
-		fmt.Sprintf("thread:provider:acpRegistry:provider-instance:%s:native-thread:", inst),
-		fmt.Sprintf("provider-thread:provider:acpRegistry:provider-instance:%s:native-thread:", inst),
-	}
-	for _, prefix := range prefixes {
-		if !strings.HasPrefix(id, prefix) {
-			continue
-		}
-		encoded := strings.TrimPrefix(id, prefix)
-		if encoded == "" {
-			return "", "", false
-		}
-		sessionID, err := url.PathUnescape(encoded)
-		if err != nil {
-			return "", "", false
-		}
-		return acp.ParseActorSessionID(sessionID)
-	}
-	return "", "", false
-}
-
-// ResolveImportedActorRef resolves (atespace, actorName) from a ThreadShell,
-// supporting both legacy deterministic thread IDs (T3 <= 0.1.9) and UUID
-// thread IDs backed by activeProviderThreadId (T3 >= 0.1.15).
-func ResolveImportedActorRef(th ThreadShell, instanceID string) (atespace, actorName string, ok bool) {
-	if a, n, matched := ParseImportedActorSessionID(th.ID, instanceID); matched {
-		return a, n, true
-	}
+// importedSessionID returns the native ACP session ID behind a T3 thread of the
+// given provider instance. T3 <= 0.1.9 puts it into the thread ID, T3 >= 0.1.15
+// into activeProviderThreadId. A session that had an earlier thread gets
+// provider-thread:reimport:<thread ID>:<that ID>, with both parts escaped.
+func importedSessionID(th ThreadShell, instanceID string) (string, bool) {
+	ids := []string{th.ID}
 	if th.ActiveProviderThreadID != nil {
-		return ParseImportedActorSessionID(*th.ActiveProviderThreadID, instanceID)
+		id := *th.ActiveProviderThreadID
+		if again, ok := strings.CutPrefix(id, "provider-thread:reimport:"); ok {
+			_, id, _ = strings.Cut(again, ":")
+			id, _ = url.PathUnescape(id)
+		}
+		ids = append(ids, strings.TrimPrefix(id, "provider-"))
 	}
-	return "", "", false
+	prefix := fmt.Sprintf("thread:provider:acpRegistry:provider-instance:%s:native-thread:", strings.TrimSpace(instanceID))
+	for _, id := range ids {
+		if encoded, ok := strings.CutPrefix(id, prefix); ok {
+			session, err := url.PathUnescape(encoded)
+			return session, err == nil && session != ""
+		}
+	}
+	return "", false
 }
 
 // T3RPCClient calls T3 Code's Effect RPC endpoints over WebSocket.

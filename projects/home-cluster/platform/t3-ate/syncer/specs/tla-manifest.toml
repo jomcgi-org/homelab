@@ -1,0 +1,127 @@
+spec = "thread_sync.tla"
+
+[[anchor]]
+name = "ListSessions"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/syncer/syncer.go"
+symbol = "Syncer.readBridge"
+
+[[anchor]]
+name = "ListActors"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/syncer/syncer.go"
+symbol = "Syncer.readBridge"
+
+[[anchor]]
+name = "ListThreads"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/syncer/syncer.go"
+symbol = "Syncer.reconcileExistingThreads"
+
+[[anchor]]
+name = "FindActor"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/syncer/syncer.go"
+symbol = "Syncer.findActor"
+
+[[anchor]]
+name = "Section"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/syncer/syncer.go"
+symbol = "section"
+
+[[anchor]]
+name = "Apply"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/syncer/syncer.go"
+symbol = "Syncer.applyState"
+
+[[anchor]]
+name = "T3Moves"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/syncer/syncer.go"
+symbol = "Syncer.applyState"
+
+[[anchor]]
+name = "T3Fails"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/syncer/syncer.go"
+symbol = "Syncer.applyState"
+
+[[anchor]]
+name = "RenameThread"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/syncer/syncer.go"
+symbol = "Syncer.reconcileExistingThreads"
+
+[[anchor]]
+name = "WantsActor"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/syncer/syncer.go"
+symbol = "Syncer.collectCandidates"
+
+[[anchor]]
+name = "ImportSession"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/syncer/syncer.go"
+symbol = "Syncer.SyncOnce"
+
+[[anchor]]
+name = "ImportActor"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/syncer/syncer.go"
+symbol = "Syncer.SyncOnce"
+
+[[anchor]]
+name = "FinishPass"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/syncer/syncer.go"
+symbol = "Syncer.SyncOnce"
+
+[[anchor]]
+name = "Save"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/syncer/state.go"
+symbol = "stateFile.save"
+
+[[anchor]]
+name = "Restart"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/syncer/state.go"
+symbol = "openState"
+
+[[anchor]]
+name = "A1"
+kind = "assumption"
+file = "projects/home-cluster/platform/t3-ate/cmd/t3-ate-sync/main.go"
+symbol = "lockState"
+
+[[anchor]]
+name = "A2"
+kind = "assumption"
+file = "projects/home-cluster/platform/t3-ate/syncer/syncer.go"
+symbol = "Syncer.reconcileExistingThreads"
+
+[[anchor]]
+name = "A3"
+kind = "assumption"
+file = "projects/home-cluster/platform/t3-ate/syncer/t3client.go"
+symbol = "importedSessionID"
+
+[[anchor]]
+name = "A4"
+kind = "assumption"
+file = "projects/home-cluster/platform/t3-ate/syncer/state.go"
+symbol = "stateFile.save"
+
+[[anchor]]
+name = "A5"
+kind = "assumption"
+file = "projects/home-cluster/platform/t3-ate/syncer/syncer.go"
+symbol = "Syncer.findActor"
+
+[[anchor]]
+name = "A6"
+kind = "assumption"
+file = "projects/home-cluster/platform/t3-ate/syncer/syncer.go"
+symbol = "Syncer.collectCandidates"

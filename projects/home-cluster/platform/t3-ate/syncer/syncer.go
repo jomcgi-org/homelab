@@ -2,8 +2,10 @@ package syncer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -37,7 +39,10 @@ type Config struct {
 	// server.importAcpRegistrySession(refresh: true) whenever new kagent messages
 	// land on active or newly completed actors.
 	LiveHistorySync bool
-	LogOut          io.Writer
+	// StatePath is the file that keeps the record of each thread across
+	// restarts. When empty, a restart forgets it.
+	StatePath string
+	LogOut    io.Writer
 }
 
 // SyncStats summarizes one sync pass.
@@ -56,11 +61,10 @@ type SyncStats struct {
 
 // Syncer polls t3-ate-bridge and imports/reconciles matching sessions in T3 Code.
 type Syncer struct {
-	cfg Config
+	cfg   Config
+	state *stateFile
 
 	mu                 sync.Mutex
-	imported           map[string]struct{}
-	lastState          map[string]string
 	metaCache          map[string]SessionMetadata
 	enrichedLinks      map[string]struct{}
 	lastSyncedMsgCount map[string]int
@@ -83,10 +87,13 @@ func New(cfg Config) (*Syncer, error) {
 	if cfg.LogOut == nil {
 		cfg.LogOut = io.Discard
 	}
+	state, err := openState(cfg.StatePath, cfg.LogOut)
+	if err != nil {
+		return nil, err
+	}
 	return &Syncer{
 		cfg:                cfg,
-		imported:           make(map[string]struct{}),
-		lastState:          make(map[string]string),
+		state:              state,
 		metaCache:          make(map[string]SessionMetadata),
 		enrichedLinks:      make(map[string]struct{}),
 		lastSyncedMsgCount: make(map[string]int),
@@ -116,11 +123,13 @@ func (s *Syncer) targetProjectIDs() []string {
 	return out
 }
 
-// SyncOnce performs a single poll, import, and state-reconciliation pass.
+// SyncOnce performs one pass: it reconciles the threads that T3 lists and then
+// imports the sessions that have none. Without T3's list the pass ends, because
+// T3 can have a thread that shows an older state than the import would record.
 func (s *Syncer) SyncOnce(ctx context.Context) (SyncStats, error) {
 	var stats SyncStats
 
-	candidates, actorsByRef, err := s.collectCandidates(ctx)
+	view, err := s.readBridge(ctx, &stats)
 	if err != nil {
 		return stats, err
 	}
@@ -128,14 +137,20 @@ func (s *Syncer) SyncOnce(ctx context.Context) (SyncStats, error) {
 	mgr, hasMgr := s.cfg.Importer.(T3ThreadManager)
 	enricher, hasEnricher := s.cfg.Importer.(T3ThreadEnricher)
 	grouper, hasGrouper := s.cfg.Importer.(T3ThreadGrouper)
-	newlyImported := make(map[string]struct{})
 
+	var incomplete map[string]bool
+	if hasMgr {
+		incomplete, err = s.reconcileExistingThreads(ctx, mgr, enricher, hasEnricher, grouper, hasGrouper, view, &stats)
+		if err != nil {
+			return stats, err
+		}
+	}
+
+	candidates := s.collectCandidates(view)
 	stats.Considered = len(candidates)
 	for _, cand := range candidates {
-		s.mu.Lock()
-		_, already := s.imported[cand.SessionID]
-		s.mu.Unlock()
-		if already {
+		_, known := s.state.get(cand.SessionID)
+		if known && !incomplete[cand.SessionID] {
 			stats.Skipped++
 			continue
 		}
@@ -161,52 +176,67 @@ func (s *Syncer) SyncOnce(ctx context.Context) (SyncStats, error) {
 			continue
 		}
 
-		s.mu.Lock()
-		s.imported[cand.SessionID] = struct{}{}
-		if res != nil && res.ThreadID != "" && cand.IsActor {
-			s.lastState[res.ThreadID] = cand.ActorState
-			if res.Imported && initialMsgCount > 0 {
-				s.lastSyncedMsgCount[res.ThreadID] = initialMsgCount
-			}
+		if !known {
+			s.remember(cand.SessionID, cand.ActorState, &stats)
 		}
-		s.mu.Unlock()
+		if res.Imported && initialMsgCount > 0 {
+			s.mu.Lock()
+			s.lastSyncedMsgCount[res.ThreadID] = initialMsgCount
+			s.mu.Unlock()
+		}
 
-		if res != nil && res.Imported {
+		if res.Imported {
+			th := ThreadShell{ID: res.ThreadID, ProjectID: cand.ProjectID}
 			stats.Imported++
-			newlyImported[res.ThreadID] = struct{}{}
 			fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: imported %s -> thread %s (%s)\n", cand.SessionID, res.ThreadID, title)
-			if hasMgr && s.cfg.SyncSettled && cand.IsActor && acp.ActorShouldBeSettled(cand.ActorState) {
-				if err := mgr.SetThreadSettled(ctx, res.ThreadID, true); err != nil {
-					stats.Errors++
-					fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: settle %s: %v\n", res.ThreadID, err)
-				} else {
-					stats.SettledChanged++
-				}
+			if known && cand.IsActor {
+				continue // This pass reconciled the thread already.
 			}
-			if hasGrouper && res.ThreadID != "" && cand.Group != nil {
+			if hasMgr && cand.IsActor {
+				s.applyState(ctx, mgr, th, cand.SessionID, cand.ActorState, false, &stats)
+			}
+			if hasGrouper && cand.Group != nil {
 				if err := grouper.SetThreadGroup(ctx, res.ThreadID, cand.Group); err != nil {
 					fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: group %s (%s): %v\n", res.ThreadID, cand.Group.ID, err)
 				} else {
 					stats.Enriched++
 				}
 			}
-			if hasEnricher && s.cfg.SmartTitles && cand.IsActor && res.ThreadID != "" {
-				s.enrichThread(ctx, enricher, ThreadShell{
-					ID:        res.ThreadID,
-					ProjectID: cand.ProjectID,
-				}, cand.Actor, meta, &stats)
+			if hasEnricher && s.cfg.SmartTitles && cand.IsActor {
+				s.enrichThread(ctx, enricher, th, cand.Actor, meta, &stats)
 			}
 		} else {
 			stats.Existing++
 		}
 	}
 
-	hasGroupConfig := len(s.cfg.GroupRoutes) > 0 || s.cfg.DefaultGroup != nil
-	if hasMgr && (s.cfg.SyncTitles || s.cfg.SyncSettled || (s.cfg.SmartTitles && hasEnricher) || (hasGroupConfig && hasGrouper) || s.cfg.LiveHistorySync) {
-		s.reconcileExistingThreads(ctx, mgr, enricher, hasEnricher, grouper, hasGrouper, actorsByRef, newlyImported, &stats)
-	}
-
+	s.saveState(&stats)
 	return stats, nil
+}
+
+// Forget lets a later pass import the session of a thread again. Call it before
+// the thread is deleted: a record without a thread means that the user deleted
+// the thread.
+func (s *Syncer) Forget(th ThreadShell) error {
+	if session, ok := importedSessionID(th, s.cfg.InstanceID); ok {
+		s.state.remove(session)
+	}
+	return s.state.save()
+}
+
+// remember records the state that the thread reflects. The file gets it at
+// once, because the user can act on the thread before the pass ends.
+func (s *Syncer) remember(session, state string, stats *SyncStats) {
+	if s.state.set(session, record{State: state}) {
+		s.saveState(stats)
+	}
+}
+
+func (s *Syncer) saveState(stats *SyncStats) {
+	if err := s.state.save(); err != nil {
+		stats.Errors++
+		fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: save state: %v\n", err)
+	}
 }
 
 func (s *Syncer) resolveSessionMetadata(ctx context.Context, actor protocol.ActorSummary) (SessionMetadata, int) {
@@ -255,6 +285,7 @@ func (s *Syncer) listManagedThreads(ctx context.Context, mgr T3ThreadManager) ([
 	return all, nil
 }
 
+// reconcileExistingThreads returns the sessions whose thread lacks its history.
 func (s *Syncer) reconcileExistingThreads(
 	ctx context.Context,
 	mgr T3ThreadManager,
@@ -262,30 +293,33 @@ func (s *Syncer) reconcileExistingThreads(
 	hasEnricher bool,
 	grouper T3ThreadGrouper,
 	hasGrouper bool,
-	actorsByRef map[string]protocol.ActorSummary,
-	newlyImported map[string]struct{},
+	view *bridgeView,
 	stats *SyncStats,
-) {
+) (map[string]bool, error) {
 	threads, err := s.listManagedThreads(ctx, mgr)
 	if err != nil {
-		stats.Errors++
-		fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: list project threads: %v\n", err)
-		return
+		return nil, fmt.Errorf("list T3 threads: %w", err)
 	}
 
+	incomplete := make(map[string]bool)
 	for _, th := range threads {
-		if _, fresh := newlyImported[th.ID]; fresh {
+		session, ok := importedSessionID(th, s.cfg.InstanceID)
+		if !ok {
 			continue
 		}
-		atespace, actorName, ok := ResolveImportedActorRef(th, s.cfg.InstanceID)
-		if !ok {
+		if th.lacksHistory() {
+			incomplete[session] = true
+		}
+		prev, hasPrev := s.state.get(session)
+		wasGone := prev.State == acp.ActorStateDeleted
+		atespace, actorName, isActor := acp.ParseActorSessionID(session)
+		if !isActor {
+			s.state.set(session, record{})
 			continue
 		}
 		if s.cfg.Atespace != "" && atespace != s.cfg.Atespace {
 			continue
 		}
-
-		actor, exists := actorsByRef[atespace+"/"+actorName]
 
 		var prevLabel, prevTitleState string
 		var isManaged bool
@@ -296,6 +330,21 @@ func (s *Syncer) reconcileExistingThreads(
 			isManaged = legacyManaged && prevAtespace == atespace
 			prevLabel = pl
 			prevTitleState = ps
+		}
+
+		if !hasPrev && isManaged && s.cfg.SyncTitles {
+			// An older version made the thread, or the state file is gone. The
+			// title then has the last state. An older version could also call a
+			// live actor deleted, so that state waits for the bridge's answer.
+			prev, hasPrev = record{State: prevTitleState}, true
+			if prev.State != acp.ActorStateDeleted {
+				s.state.set(session, prev)
+			}
+		}
+
+		actor, exists, known := s.findActor(ctx, view, atespace, actorName, wasGone, stats)
+		if !known {
+			continue
 		}
 
 		var desiredState, desiredTitle string
@@ -334,60 +383,17 @@ func (s *Syncer) reconcileExistingThreads(
 			}
 		}
 
-		s.mu.Lock()
-		prevKnownState, hasKnownState := s.lastState[th.ID]
-		s.mu.Unlock()
+		// The record comes first, because the title stands in for a lost record.
+		stateChanged := hasPrev && section(prev.State) != section(desiredState)
+		s.applyState(ctx, mgr, th, session, desiredState, stateChanged, stats)
 
-		var stateChanged bool
-		switch {
-		case isManaged:
-			if s.cfg.SmartTitles {
-				stateChanged = ActorStateEmoji(prevTitleState) != ActorStateEmoji(desiredState)
-			} else {
-				stateChanged = prevTitleState != desiredState
-			}
-		case hasKnownState:
-			stateChanged = prevKnownState != desiredState
-		default:
-			stateChanged = false
-		}
-
-		reconcileErr := false
 		if s.cfg.SyncTitles && isManaged && th.Title != desiredTitle {
 			if err := mgr.RenameThread(ctx, th.ID, desiredTitle); err != nil {
 				stats.Errors++
-				reconcileErr = true
 				fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: rename %s: %v\n", th.ID, err)
 			} else {
 				stats.Renamed++
 				fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: renamed %s -> %s\n", th.ID, desiredTitle)
-			}
-		}
-
-		if s.cfg.SyncSettled {
-			wantSettled := acp.ActorShouldBeSettled(desiredState)
-			isSettled := th.SettledOverride != nil && *th.SettledOverride == "settled"
-			isUntouched := th.SettledOverride == nil
-
-			switch {
-			case wantSettled && !isSettled && (isUntouched || stateChanged):
-				if err := mgr.SetThreadSettled(ctx, th.ID, true); err != nil {
-					stats.Errors++
-					reconcileErr = true
-					fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: settle %s: %v\n", th.ID, err)
-				} else {
-					stats.SettledChanged++
-					fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: settled %s (%s)\n", th.ID, desiredState)
-				}
-			case !wantSettled && isSettled && stateChanged:
-				if err := mgr.SetThreadSettled(ctx, th.ID, false); err != nil {
-					stats.Errors++
-					reconcileErr = true
-					fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: unsettle %s: %v\n", th.ID, err)
-				} else {
-					stats.SettledChanged++
-					fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: unsettled %s (%s)\n", th.ID, desiredState)
-				}
 			}
 		}
 
@@ -417,13 +423,52 @@ func (s *Syncer) reconcileExistingThreads(
 		if s.cfg.LiveHistorySync && exists && th.LatestRunID == nil && (acp.IsActiveActorState(desiredState) || stateChanged) {
 			s.refreshLiveThreadHistory(ctx, th, atespace, actorName, actor, stats)
 		}
-
-		if !reconcileErr {
-			s.mu.Lock()
-			s.lastState[th.ID] = desiredState
-			s.mu.Unlock()
-		}
 	}
+	return incomplete, nil
+}
+
+// section names the part of T3's sidebar that an actor state asks for. A
+// thread moves only when its actor enters another section, so the user's own
+// Settle or Unsettle holds until then. A crash needs the user, so it is a
+// section of its own. Other states, such as REVERTING, decide nothing.
+func section(state string) string {
+	switch {
+	case acp.IsActiveActorState(state):
+		return "active"
+	case state == "CRASHED":
+		return "crashed"
+	case state == "DELETING", acp.ActorShouldBeSettled(state):
+		return "settled"
+	}
+	return ""
+}
+
+// applyState settles or unsettles the thread when the actor entered another
+// section, and records the state.
+func (s *Syncer) applyState(ctx context.Context, mgr T3ThreadManager, th ThreadShell, session, state string, changed bool, stats *SyncStats) {
+	target := section(state)
+	if target == "" {
+		return
+	}
+	settle := target == "settled"
+	isSettled := th.SettledOverride != nil && *th.SettledOverride == "settled"
+	if s.cfg.SyncSettled && settle != isSettled && (changed || settle && th.SettledOverride == nil) {
+		// The file has no state while the thread moves. A crash or a failed call
+		// then makes the next pass decide again.
+		s.remember(session, "", stats)
+		verb := "settle"
+		if !settle {
+			verb = "unsettle"
+		}
+		if err := mgr.SetThreadSettled(ctx, th.ID, settle); err != nil {
+			stats.Errors++
+			fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: %s %s: %v\n", verb, th.ID, err)
+			return
+		}
+		stats.SettledChanged++
+		fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: %sd %s (%s)\n", verb, th.ID, state)
+	}
+	s.remember(session, state, stats)
 }
 
 func (s *Syncer) refreshLiveThreadHistory(
@@ -622,20 +667,79 @@ type syncCandidate struct {
 	Actor      protocol.ActorSummary
 }
 
-func (s *Syncer) collectCandidates(ctx context.Context) ([]syncCandidate, map[string]protocol.ActorSummary, error) {
-	var (
-		out                []syncCandidate
-		seenThreadSessions = make(map[string]struct{})
-		seenActorNames     = make(map[string]struct{})
-		actorsByRef        = make(map[string]protocol.ActorSummary)
-	)
+// bridgeView is what one pass read from the bridge. A missing row proves
+// nothing about an actor: its atespace can fail to list, the list can stop
+// early, and the thread can be newer than the list.
+type bridgeView struct {
+	threads []protocol.ThreadSummary
+	actors  []protocol.ActorSummary
+	byRef   map[string]protocol.ActorSummary // key: <atespace>/<name>
+	failed  map[string]bool                  // atespaces with a failed read of an actor
+}
+
+func (s *Syncer) readBridge(ctx context.Context, stats *SyncStats) (*bridgeView, error) {
+	view := &bridgeView{byRef: make(map[string]protocol.ActorSummary), failed: make(map[string]bool)}
+	if s.cfg.IncludeOwnThreads {
+		resp, err := s.cfg.Bridge.ListThreads(ctx, "")
+		if err != nil {
+			return nil, fmt.Errorf("list bridge threads: %w", err)
+		}
+		view.threads = resp.Threads
+	}
+	resp, err := s.cfg.Bridge.ListActors(ctx, s.cfg.Atespace)
+	if err != nil {
+		return nil, fmt.Errorf("list bridge actors: %w", err)
+	}
+	for atespace, msg := range resp.AtespaceErrors {
+		stats.Errors++
+		fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: list actors of %s: %s\n", atespace, msg)
+	}
+	view.actors = slices.Clone(resp.Actors)
+	acp.SortActorsForSessionList(view.actors)
+	for _, a := range view.actors {
+		view.byRef[a.Atespace+"/"+a.Name] = a
+	}
+	return view, nil
+}
+
+// findActor returns the actor behind a thread, or exists = false for an actor
+// that is gone. known is false when the bridge cannot tell. wasGone says that
+// the bridge answered not_found in an earlier pass.
+func (s *Syncer) findActor(ctx context.Context, view *bridgeView, atespace, name string, wasGone bool, stats *SyncStats) (actor protocol.ActorSummary, exists, known bool) {
+	if a, ok := view.byRef[atespace+"/"+name]; ok {
+		return a, true, true
+	}
+	if wasGone {
+		return actor, false, true
+	}
+	if view.failed[atespace] {
+		return actor, false, false
+	}
+	detail, err := s.cfg.Bridge.GetActor(ctx, atespace, name)
+	if err == nil {
+		return detail.ActorSummary, true, true
+	}
+	var bridgeErr *acp.BridgeError
+	if errors.As(err, &bridgeErr) && bridgeErr.Code == "not_found" {
+		return actor, false, true
+	}
+	// One failed read is enough. The rest of the atespace waits for the next pass.
+	view.failed[atespace] = true
+	stats.Errors++
+	fmt.Fprintf(s.cfg.LogOut, "t3-ate-sync: read actor %s/%s: %v\n", atespace, name, err)
+	return actor, false, false
+}
+
+// bridgeActor starts the name of each actor that runs a session of the bridge.
+// The bridge marks such an actor as its own only until it restarts, because it
+// keeps its sessions in memory.
+var bridgeActor = protocol.ActorName("ate-")
+
+func (s *Syncer) collectCandidates(view *bridgeView) []syncCandidate {
+	var out []syncCandidate
 
 	if s.cfg.IncludeOwnThreads {
-		threadsResp, err := s.cfg.Bridge.ListThreads(ctx, "")
-		if err != nil {
-			return nil, nil, fmt.Errorf("list bridge threads: %w", err)
-		}
-		for _, t := range threadsResp.Threads {
+		for _, t := range view.threads {
 			if t.SessionID == "" {
 				continue
 			}
@@ -657,38 +761,19 @@ func (s *Syncer) collectCandidates(ctx context.Context) ([]syncCandidate, map[st
 				Title:     title,
 				UpdatedAt: updatedAt,
 			})
-			seenThreadSessions[t.SessionID] = struct{}{}
-			if t.ActorName != "" {
-				seenActorNames[t.ActorName] = struct{}{}
-			}
 		}
 	}
-
-	actorsResp, err := s.cfg.Bridge.ListActors(ctx, s.cfg.Atespace)
-	if err != nil {
-		return nil, nil, fmt.Errorf("list bridge actors: %w", err)
-	}
-
-	actors := make([]protocol.ActorSummary, len(actorsResp.Actors))
-	copy(actors, actorsResp.Actors)
-	acp.SortActorsForSessionList(actors)
 
 	// Apply IncludeSuspended per (projectID, groupID) bucket so high-volume coder
 	// runs do not crowd out reviewer, planner, ops, or Discord folders.
 	suspendedByBucket := make(map[string]int)
-	for _, a := range actors {
+	for _, a := range view.actors {
 		if a.Atespace == "" || a.Name == "" {
 			continue
 		}
-		actorsByRef[a.Atespace+"/"+a.Name] = a
-
-		if a.OwnedByBridge {
-			if _, dup := seenThreadSessions[a.SessionID]; dup {
-				continue
-			}
-			if _, dup := seenActorNames[a.Name]; dup {
-				continue
-			}
+		// A session of the bridge has one thread, under its own session ID.
+		if s.cfg.IncludeOwnThreads && (a.OwnedByBridge || strings.HasPrefix(a.Name, bridgeActor)) {
+			continue
 		}
 
 		projectID := ResolveProjectID(s.cfg.ProjectRoutes, s.cfg.ProjectID, a.Atespace, a.AgentID)
@@ -713,6 +798,8 @@ func (s *Syncer) collectCandidates(ctx context.Context) ([]syncCandidate, map[st
 				continue
 			}
 			suspendedByBucket[bucket]++
+		case state == "DELETING":
+			continue
 		default:
 			// Unknown non-suspended states are included so anomalies stay visible.
 		}
@@ -728,5 +815,5 @@ func (s *Syncer) collectCandidates(ctx context.Context) ([]syncCandidate, map[st
 		})
 	}
 
-	return out, actorsByRef, nil
+	return out
 }
