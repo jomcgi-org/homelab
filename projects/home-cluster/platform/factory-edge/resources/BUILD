@@ -1,3 +1,5 @@
+load("//bazel/tools/pytest:defs.bzl", "py_test")
+
 exports_files(
     ["cloudflared-pdb.yaml"],
     visibility = ["//projects/home-cluster/platform/edge/chart:__pkg__"],
@@ -23,4 +25,11 @@ filegroup(
         "//projects/home-cluster/platform/edge-admission/admission:__pkg__",
         "//projects/home-cluster/platform/image-audit:__pkg__",
     ],
+)
+
+py_test(
+    name = "factory_edge_test",
+    srcs = ["factory_edge_test.py"],
+    data = glob(["*.yaml"]),
+    deps = ["@pip//pyyaml"],
 )

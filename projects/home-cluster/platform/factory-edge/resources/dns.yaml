@@ -7,6 +7,9 @@ kind: CloudflareDNS
 metadata:
   name: factory
   namespace: cfgate-system
+  annotations:
+    # cfgate deletes all its DNS records together with this object.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   tunnelRef:
     name: factory
