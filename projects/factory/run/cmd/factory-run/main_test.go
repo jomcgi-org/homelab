@@ -1,12 +1,22 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
+	factoryrun "github.com/jomcgi/homelab/projects/factory/run"
 )
 
 func TestParseFlagsValidation(t *testing.T) {
@@ -124,5 +134,177 @@ func TestServeStartupErrors(t *testing.T) {
 				t.Fatalf("expected %q, got %v", tc.want, err)
 			}
 		})
+	}
+}
+
+func listen(t *testing.T) net.Listener {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	return ln
+}
+
+// waitClosed waits until the port refuses connections.
+func waitClosed(t *testing.T, addr string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			return
+		}
+		_ = conn.Close()
+	}
+	t.Fatalf("%s still accepts connections", addr)
+}
+
+// startHTTP runs serveHTTP with the handler on the MCP port. The stop function
+// stands for SIGTERM.
+func startHTTP(t *testing.T, handler http.Handler, drain, cleanup time.Duration) (addr string, stop context.CancelFunc, done <-chan error) {
+	t.Helper()
+	mcpLn, adminLn := listen(t), listen(t)
+	ctx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	errc := make(chan error, 1)
+	go func() {
+		errc <- serveHTTP(ctx, &http.Server{Handler: handler}, mcpLn, &http.Server{}, adminLn, drain, cleanup)
+	}()
+	return mcpLn.Addr().String(), stop, errc
+}
+
+// post sends one MCP request and returns the body of the answer, or the error.
+func post(addr, body string) <-chan string {
+	answer := make(chan string, 1)
+	go func() {
+		req, err := http.NewRequest(http.MethodPost, "http://"+addr+"/mcp", strings.NewReader(body))
+		if err != nil {
+			answer <- err.Error()
+			return
+		}
+		req.Header.Set("Authorization", "Bearer token")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			answer <- err.Error()
+			return
+		}
+		defer resp.Body.Close()
+		b, err := io.ReadAll(resp.Body)
+		answer <- fmt.Sprintf("%s %v", b, err)
+	}()
+	return answer
+}
+
+type anyCaller struct{}
+
+func (anyCaller) Verify(context.Context, string) (actorjwt.Identity, error) {
+	return actorjwt.Identity{Atespace: "one"}, nil
+}
+
+// endlessChild is the control plane and the router of a child whose script runs
+// until its request is canceled.
+type endlessChild struct {
+	running chan struct{}
+	deleted atomic.Bool
+}
+
+func (*endlessChild) Create(context.Context, string, actorjwt.Identity, string) error { return nil }
+func (*endlessChild) Resume(context.Context, string) error                            { return nil }
+
+func (c *endlessChild) Run(ctx context.Context, _ string, _ factoryrun.RunPayload) (string, error) {
+	close(c.running)
+	<-ctx.Done()
+	return "", &factoryrun.RouterError{Kind: "timeout"}
+}
+
+func (c *endlessChild) Delete(ctx context.Context, _ string) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(50 * time.Millisecond):
+		c.deleted.Store(true)
+		return nil
+	}
+}
+
+func TestStopDeletesTheChildOfARunThatIsCut(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "catalog.yaml")
+	if err := os.WriteFile(path, []byte("callers: {one: {}}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := factoryrun.LoadCatalogFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := &endlessChild{running: make(chan struct{})}
+	addr, stop, done := startHTTP(t, &factoryrun.Handler{
+		Catalog: catalog, Verifier: anyCaller{}, Actors: child, Router: child, Log: slog.New(slog.DiscardHandler),
+	}, 10*time.Millisecond, 10*time.Second)
+
+	answer := post(addr, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"run","arguments":{"script":"work()"}}}`)
+	<-child.running
+	stop()
+	if err := <-done; err != nil {
+		t.Errorf("serveHTTP = %v", err)
+	}
+	if !child.deleted.Load() {
+		t.Error("the servers stopped before the child was deleted")
+	}
+	if got := <-answer; !strings.Contains(got, `"isError":true`) {
+		t.Errorf("answer = %q, want a tool error", got)
+	}
+}
+
+func TestStopLetsAnOpenRequestFinish(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	addr, stop, done := startHTTP(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-release
+		fmt.Fprintf(w, "finished, canceled: %t", r.Context().Err() != nil)
+	}), time.Minute, time.Minute)
+
+	answer := post(addr, "")
+	<-started
+	stop()
+	waitClosed(t, addr)
+	close(release)
+	if got := <-answer; got != "finished, canceled: false <nil>" {
+		t.Errorf("answer = %q", got)
+	}
+	if err := <-done; err != nil {
+		t.Errorf("serveHTTP = %v", err)
+	}
+}
+
+func TestStopReportsARequestThatDoesNotEnd(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	addr, stop, done := startHTTP(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		close(started)
+		<-release
+	}), time.Millisecond, 20*time.Millisecond)
+
+	post(addr, "")
+	<-started
+	stop()
+	if err := <-done; !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("serveHTTP = %v, want %v", err, context.DeadlineExceeded)
+	}
+}
+
+func TestAFailedServerStopsTheOther(t *testing.T) {
+	mcpLn, adminLn := listen(t), listen(t)
+	_ = adminLn.Close()
+	err := serveHTTP(context.Background(), &http.Server{}, mcpLn, &http.Server{}, adminLn, time.Minute, time.Minute)
+	if !errors.Is(err, net.ErrClosed) {
+		t.Errorf("serveHTTP = %v, want %v", err, net.ErrClosed)
+	}
+	waitClosed(t, mcpLn.Addr().String())
+}
+
+func TestStopEndsBeforeKubernetesKillsTheProcess(t *testing.T) {
+	if total := drainTimeout + cleanupTimeout + flushTimeout; total >= 30*time.Second {
+		t.Errorf("a stop can take %s", total)
 	}
 }
