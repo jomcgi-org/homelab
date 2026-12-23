@@ -493,6 +493,115 @@ func TestFrameReplies(t *testing.T) {
 	}
 }
 
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// FuzzServe sends any lines to a server whose bridge refuses the calls that failing says. Each
+// request gets one reply before EOF, and a notification gets none.
+func FuzzServe(f *testing.F) {
+	const bound, fresh = "bound", "fresh"
+	call := func(method, params string) string {
+		return fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":%q,"params":%s}`, method, params)
+	}
+	on := func(method, session, more string) string {
+		return call(method, fmt.Sprintf(`{"sessionId":%q%s}`, session, more))
+	}
+	say := func(session, text string) string {
+		return on(MethodSessionPrompt, session, fmt.Sprintf(`,"prompt":[{"type":"text","text":%q}]`, text))
+	}
+	const stop = `{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"bound"}}`
+	for _, lines := range [][]string{
+		{`{`, `[]`, `5`, ``, `{"jsonrpc":"1.0","id":1}`, `{"jsonrpc":"2.0","method":5}`, `{"jsonrpc":"2.0","id":1}`, stop},
+		{call(MethodInitialize, `{"protocolVersion":1}`), call(MethodAuthenticate, `{}`), call(MethodSessionNew, `{"cwd":"/repo"}`), call(MethodSessionList, `{}`)},
+		{on(MethodSessionLoad, bound, ""), on(MethodSessionResume, fresh, ""), on(MethodSessionLoad, "gone", ""), on(MethodSessionLoad, actorSession, "")},
+		{on(MethodSessionSetMode, fresh, `,"modeId":"ate-sandbox"`), on(MethodSessionSetModel, fresh, `,"modelId":"ops/sre"`), on(MethodSessionSetConfigOption, fresh, `,"configId":"model","value":"ops/sre"`)},
+		{say(fresh, "go"), say(bound, "go"), stop, say(bound, "/ate-steer go"), say(bound, "/ate-steer go"), on(MethodSessionCancel, bound, "")},
+		{say(bound, "/ate-restart go"), say(bound, "/ate-delete"), say(actorSession, "status"), say(actorSession, "revert"), say(actorSession, "look")},
+		{on(MethodSessionPrompt, bound, `,"prompt":[{"type":"text","text":"look"},{"type":"image","data":"aGk="},{"type":"resource_link","uri":"file:///a"},{"type":"resource","resource":{"uri":"file:///b","text":"b"}}]`)},
+	} {
+		f.Add(strings.Join(lines, "\n"), uint8(0))
+		f.Add(strings.Join(lines, "\n"), uint8(0xff))
+	}
+	f.Fuzz(func(t *testing.T, input string, failing uint8) {
+		lines := strings.Split(input, "\n")
+		if len(lines) > maxOutbox/4 {
+			t.Skip("the replies do not fit in the outbox")
+		}
+		want := 0
+		for _, line := range lines {
+			var req Request
+			if line = strings.TrimSpace(line); line == "" {
+				continue
+			}
+			if json.Unmarshal([]byte(line), &req) != nil || req.JSONRPC != JSONRPCVersion || !req.IsNotification() {
+				want++
+			}
+		}
+
+		b := &hookBridge{mockBridge: newMockBridge()}
+		thread, err := b.CreateThread(t.Context(), protocol.CreateThreadRequest{AgentID: "kagent/coder"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		refuses := func(bit, status int) func(context.Context) error {
+			return func(context.Context) error {
+				if failing>>bit&1 == 0 {
+					return nil
+				}
+				return &BridgeError{StatusCode: status}
+			}
+		}
+		b.agents, b.listThreads = refuses(0, http.StatusServiceUnavailable), refuses(1, http.StatusServiceUnavailable)
+		b.createThread, b.cancelTurn = refuses(2, http.StatusServiceUnavailable), refuses(3, http.StatusServiceUnavailable)
+		b.getThread, b.getHistory = refuses(4, http.StatusNotFound), refuses(5, http.StatusNotFound)
+		b.getActor = refuses(6, http.StatusNotFound)(t.Context())
+		if refuses(7, http.StatusConflict)(t.Context()) != nil {
+			b.runTurnFn = play(refuses(7, http.StatusConflict))
+		}
+
+		replies, replied := 0, make(chan struct{})
+		if want == 0 {
+			close(replied)
+		}
+		in, client := io.Pipe()
+		defer in.Close()
+		s, err := NewServer(ServerConfig{Bridge: b, In: in, DisableGitContext: true, Out: writerFunc(func(frame []byte) (int, error) {
+			var m rawEnvelope
+			if err := json.Unmarshal(frame, &m); err != nil || m.JSONRPC != JSONRPCVersion || bytes.IndexByte(frame, '\n') != len(frame)-1 {
+				t.Errorf("stdout has %q: %v", frame, err)
+			}
+			if m.Method == "" {
+				if replies++; replies == want {
+					close(replied)
+				}
+			}
+			return len(frame), nil
+		})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.sessions[bound] = &sessionState{acpSessionID: bound, agentID: "kagent/coder", kagentSessionID: thread.SessionID}
+		s.sessions[fresh] = &sessionState{acpSessionID: fresh, agentID: "kagent/coder"}
+		s.sessions[actorSession] = &sessionState{acpSessionID: actorSession, actorAtespace: "ate", actorName: "a"}
+		go func() {
+			_, _ = io.WriteString(client, input+"\n")
+			select {
+			case <-replied:
+			case <-time.After(10 * time.Second):
+				t.Error("a request waits for a reply")
+			}
+			_ = client.Close()
+		}()
+		if err := s.Serve(t.Context()); err != nil {
+			t.Errorf("Serve: %v", err)
+		}
+		if replies != want {
+			t.Errorf("%d replies to %d requests", replies, want)
+		}
+	})
+}
+
 func TestReadFrame(t *testing.T) {
 	const limit = 40 // more than one read of the 16 byte buffer
 	for _, tc := range []struct {
@@ -574,6 +683,7 @@ func TestErrorCodes(t *testing.T) {
 		check("no model", MethodSessionSetModel, on(fresh, model("")), ErrCodeInvalidParams)
 		check("wrong prompt", MethodSessionPrompt, on(fresh, `,"prompt":5`), ErrCodeInvalidParams)
 		check("broken image", MethodSessionPrompt, on(fresh, `,"prompt":[{"type":"image","data":"%"}]`), ErrCodeInvalidParams)
+		check("audio", MethodSessionPrompt, on(fresh, `,"prompt":[{"type":"audio","data":"aGk="}]`), ErrCodeInvalidParams)
 		c.call(5, MethodSessionLoad, on("actor:ate/a", ""))
 		synctest.Wait()
 

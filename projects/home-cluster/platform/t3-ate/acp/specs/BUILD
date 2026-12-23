@@ -65,19 +65,3 @@ tla_drift_test(
     manifest = "tla-manifest.toml",
     observe = True,
 )
-
-filegroup(
-    name = "model_inputs",
-    srcs = glob([
-        "*.cfg",
-        "*.tla",
-    ]) + glob(
-        [
-            "*.json",
-            "*.jsonl",
-        ],
-        allow_empty = True,
-        exclude = ["tla-manifest.lock.json"],
-    ),
-    visibility = ["//projects/home-cluster/platform/t3-ate/acp:__pkg__"],
-)

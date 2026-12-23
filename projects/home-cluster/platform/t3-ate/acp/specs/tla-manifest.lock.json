@@ -9,12 +9,12 @@
       "file": "projects/home-cluster/platform/t3-ate/acp/transport.go",
       "symbol": "Server.handleLine",
       "body": "sha256:c9a6db90438055bd7aaa785810839396005d6f21c1e001e63df8f356d08c830e",
-      "callee_slice": "sha256:394fe706b70e67a9223239aace334fbd1dafab71403b7fbf5b1de0a2a07b9a99",
+      "callee_slice": "sha256:4dbe4dc70849f990c888282211e306403fbd58d1a6928853f0f10f49b4c28285",
       "callees": {
         "Server.handleAuthenticate": "sha256:a580b36dd6c3cb1474b0c2bce8ca081519764e9ad5c1b2f54e66a85aadd4ee87",
         "Server.handleInitialize": "sha256:7cf9cf1d34e40d94a0e09e0fbae5c8d39620d6b27b218604283f8201b5a7b75f",
         "Server.handleSessionCancel": "sha256:586fc17de8128a378d253fd1633e4ece53e721a0aa2e43877e8154e741f15553",
-        "Server.handleSessionList": "sha256:68b84fd2c2034c15683479137dee797c5546eed1acff516206a60b51d30f35b8",
+        "Server.handleSessionList": "sha256:9438d10331475270f0bbc67d1d741d92b50dfab45f8bce07ddff353ed7c45642",
         "Server.handleSessionNew": "sha256:c2d57111f3e19ea54b03dfbd0b8577abc83fd3bd05291449afe72eada8c86de1",
         "Server.queueCall": "sha256:3f5c1e8db20078b00864a2761960c4f6711383d75818724989ab26d668f3f3bc",
         "Server.writeError": "sha256:07e63556ec61fea290778c725d70e712b8780050b386cff7c1bbc6d0c4420b0e"
@@ -26,12 +26,12 @@
       "file": "projects/home-cluster/platform/t3-ate/acp/transport.go",
       "symbol": "Server.handleLine",
       "body": "sha256:c9a6db90438055bd7aaa785810839396005d6f21c1e001e63df8f356d08c830e",
-      "callee_slice": "sha256:394fe706b70e67a9223239aace334fbd1dafab71403b7fbf5b1de0a2a07b9a99",
+      "callee_slice": "sha256:4dbe4dc70849f990c888282211e306403fbd58d1a6928853f0f10f49b4c28285",
       "callees": {
         "Server.handleAuthenticate": "sha256:a580b36dd6c3cb1474b0c2bce8ca081519764e9ad5c1b2f54e66a85aadd4ee87",
         "Server.handleInitialize": "sha256:7cf9cf1d34e40d94a0e09e0fbae5c8d39620d6b27b218604283f8201b5a7b75f",
         "Server.handleSessionCancel": "sha256:586fc17de8128a378d253fd1633e4ece53e721a0aa2e43877e8154e741f15553",
-        "Server.handleSessionList": "sha256:68b84fd2c2034c15683479137dee797c5546eed1acff516206a60b51d30f35b8",
+        "Server.handleSessionList": "sha256:9438d10331475270f0bbc67d1d741d92b50dfab45f8bce07ddff353ed7c45642",
         "Server.handleSessionNew": "sha256:c2d57111f3e19ea54b03dfbd0b8577abc83fd3bd05291449afe72eada8c86de1",
         "Server.queueCall": "sha256:3f5c1e8db20078b00864a2761960c4f6711383d75818724989ab26d668f3f3bc",
         "Server.writeError": "sha256:07e63556ec61fea290778c725d70e712b8780050b386cff7c1bbc6d0c4420b0e"
@@ -105,9 +105,9 @@
       "file": "projects/home-cluster/platform/t3-ate/acp/transport.go",
       "symbol": "Server.runCalls",
       "body": "sha256:321201a6f9ee79c882372d1102581cd83a7617b0e47fbe74d0ada516853ec356",
-      "callee_slice": "sha256:e25e1a10c0a13d172ad0d5d6189c4cf83e7096e5c30cb4a068d497113239279f",
+      "callee_slice": "sha256:76ff1ba62a1c44fac5eb9b508a7a603230d1813989b748210367c2f8392ba2ae",
       "callees": {
-        "Server.handleSessionLoad": "sha256:bca726872ba13de63c0ff09dda077d4ded29d4ed3d9a95a1b11e9a594a1b0476",
+        "Server.handleSessionLoad": "sha256:cc96c79869e892e6e47cc2e287acfaad2ed2c7b3bf1892e6a9777864dc0d5866",
         "Server.handleSessionPrompt": "sha256:9a99ad0b5edb794c7b1f7b2b3a74dda07538d6803a5def24831b891e5058de12",
         "Server.handleSessionResume": "sha256:77b1b769a071bf5ffc8bbf0daba8323bcb9bb4b9d57086ba5ff98162110ab457",
         "Server.handleSessionSetConfigOption": "sha256:c626126c1c1d09b4e4fd3d85e6c14590da7ae728874dcd2ef13bbf05f8af4f4a",
@@ -121,9 +121,9 @@
       "file": "projects/home-cluster/platform/t3-ate/acp/server.go",
       "symbol": "Server.handleSessionPrompt",
       "body": "sha256:9a99ad0b5edb794c7b1f7b2b3a74dda07538d6803a5def24831b891e5058de12",
-      "callee_slice": "sha256:5c07ace3e30be84f7cab6e3c4d2314609d2ebfa060ec2c3674d64a9fb88a3b9b",
+      "callee_slice": "sha256:80faf9a30810aaaa32fd3b6725be2c25d75a862654c64ea2ab26122012f96861",
       "callees": {
-        "Server.runPrompt": "sha256:c444111c31503970b6fad41661b8e77ff928b7db0daebbf2f87f1a2f12d12004",
+        "Server.runPrompt": "sha256:d6505cb45cf04f587f832ec0e7437d8df9983599d1bf68b2a3c1f198deed20a1",
         "Server.writeError": "sha256:07e63556ec61fea290778c725d70e712b8780050b386cff7c1bbc6d0c4420b0e",
         "Server.writeFailure": "sha256:f08f4c455426be53d228b4762fab135cf36815c09edec946eec03283d6f157e4",
         "sessionNotFound": "sha256:9b3854890096e65edb27d3f4114349b0d31a49680c9a34d24f0b8c4c8e5b52b6"
@@ -162,22 +162,24 @@
       "kind": "action",
       "file": "projects/home-cluster/platform/t3-ate/acp/server.go",
       "symbol": "Server.runPrompt",
-      "body": "sha256:c444111c31503970b6fad41661b8e77ff928b7db0daebbf2f87f1a2f12d12004",
-      "callee_slice": "sha256:0011cf32f8e58700773d3e486ed89f3d972e5e53d83ca7df5a720dd9fd12b4ea",
+      "body": "sha256:d6505cb45cf04f587f832ec0e7437d8df9983599d1bf68b2a3c1f198deed20a1",
+      "callee_slice": "sha256:a75407f968e2148212f67937ed5da267f8b1344d85fde28fe7b08c5e367802c6",
       "callees": {
         "Server.consumeFirstTurnGitPreamble": "sha256:b2e01e423bd11d494c1ca8dd56874c25456e3a42e611bb22d05bfda64c3113e8",
         "Server.emitSessionUpdate": "sha256:1370bc962c4953ee96aafcd699c748879644ae8cd9805cb8dfe98f57e2a36e18",
         "Server.explainLostThread": "sha256:4c34e029f1a9c3a8d9020cdf50f6d4598ebaee06bb471f0964d1b42368056910",
-        "Server.planActorPrompt": "sha256:d470c14149ea26de832af4e1b3a5f8afd973e66315f39e026f39fa187d9b5c58",
-        "Server.planSlashCommand": "sha256:c3b509ec466a00d449b9298acc2377d95b11fec55a68ebb4775516aa77551259",
+        "Server.keepNotes": "sha256:b39acf775dda973429cb571fc0d56a89ed773e6c8d2766f13bc08518d5c4aed3",
+        "Server.keptNotes": "sha256:7c97ebfcab5de618760033c2bc7d493a6734e7f1c11dbf1525fc2a2d4b7f38cb",
+        "Server.planActorPrompt": "sha256:1d7fd340059821bc9e04537494df70d3ee62147d9dc63a43bb99be9ef4b65371",
+        "Server.planSlashCommand": "sha256:8cd3466e43b62e71e935d84152d37fbf75ffc7b202bafd5baba703af51414c76",
         "Server.sessionActorRef": "sha256:0b83e778846035656aaa7ae38a268b263daa66b712d9972a0eb1b73647d4766a",
         "Server.sessionCreateSnapshot": "sha256:610d439cf78e4d17b096271d121dedafbe6466f466646deae627d73fcba726a4",
         "Server.streamTurnEvents": "sha256:5e046048c53605c2065a14017ecce824bbd4a606ef45c811349c5c89cc4ef4ff",
         "Server.writeFailure": "sha256:f08f4c455426be53d228b4762fab135cf36815c09edec946eec03283d6f157e4",
         "Server.writeResult": "sha256:f53ccc9531f8d06a663982ad65ea7853dd940c614e6eba5291c777ae796dd7d5",
-        "buildThreadTitle": "sha256:576eb6a9966ede9c31e86446c0a2744d9c64ff760542ee063dd9a17618f1d318",
-        "buildTurnRequest": "sha256:2fe11fb7c6125c4e1722c551e2a9cc42f525ecad6ed29b19f4b0f70d512209c8",
-        "parseSlashCommand": "sha256:9f33bf5c90323c76d930de1c56f279adafc3a292f654f0353770822b92397879"
+        "buildThreadTitle": "sha256:213e71b2548bb34ef03b86997a19f84cc4091d27edf193995b4629135367f1db",
+        "nonEmpty": "sha256:86282a8dfd8701e1c648cc739a88980d8912a9df9b1362ccabd99dafffac1b8a",
+        "readPrompt": "sha256:b329ade9e9326207afdd9dd410611a9f55af631189848a0fb2bfc7d12b89f8b5"
       }
     },
     {
@@ -185,8 +187,8 @@
       "kind": "action",
       "file": "projects/home-cluster/platform/t3-ate/acp/server.go",
       "symbol": "Server.handleSessionLoad",
-      "body": "sha256:bca726872ba13de63c0ff09dda077d4ded29d4ed3d9a95a1b11e9a594a1b0476",
-      "callee_slice": "sha256:a761ead4b442f689ace874f2de9204f186f1e5d7baeee7f61b61d3170852d42e",
+      "body": "sha256:cc96c79869e892e6e47cc2e287acfaad2ed2c7b3bf1892e6a9777864dc0d5866",
+      "callee_slice": "sha256:fa4d0baff9f9321d41aa1c06917ca3fa79506236eb0addeb9dfa0c87407797d6",
       "callees": {
         "Server.emitAvailableCommands": "sha256:6aa8545f80d7dddca1bd6e2be699d8a6a553a7fa3513d3be301dfc8c059bcc11",
         "Server.emitSessionUpdate": "sha256:1370bc962c4953ee96aafcd699c748879644ae8cd9805cb8dfe98f57e2a36e18",
@@ -197,7 +199,7 @@
         "Server.writeFailure": "sha256:f08f4c455426be53d228b4762fab135cf36815c09edec946eec03283d6f157e4",
         "Server.writeResult": "sha256:f53ccc9531f8d06a663982ad65ea7853dd940c614e6eba5291c777ae796dd7d5",
         "buildSessionMetadata": "sha256:099acf263dd92e69e284864ce76402175379a42fddd7d87bca652b5be57be981",
-        "formatActorSessionOverview": "sha256:f83c291979275ea70af55149d629d18e107f7d30710da93bf016f38c32aaf94a",
+        "formatActorSessionOverview": "sha256:bf3664263e92405a21c79c10bb1e26f3c39d3d51cde34f0b278f20f0a52951f1",
         "hasAgent": "sha256:e7894ed41e1ba3d98eb696960fd0da0bd4c961dd61875c193a23b7930b8f846c",
         "selectDefaultAgent": "sha256:2f843005d5e7a7ae75dcbd6bd1b657b3029c40edd472331ee08e927e82a688bb"
       }

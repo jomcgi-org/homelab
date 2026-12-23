@@ -112,20 +112,27 @@ Inside any T3 thread backed by `t3-ate-acp`, use these slash commands to inspect
 | `/ate-restart` | `[prompt]` | Recover/restart a crashed or suspended session from its durable snapshot and optionally send a new prompt |
 | `/ate-egress` | — | Show the full Substrate `EgressPolicy` allowlist (protocols, hostnames, ports, credential injection) |
 | `/ate-suspend` | `[async\|sync]` | Suspend the Substrate actor now (default `async`) to release worker compute while keeping snapshots. `sync` waits up to 3 min for the snapshot |
-| `/ate-revert` | — | Recover a crashed kagent session and Substrate actor from its last durable snapshot |
+| `/ate-revert` | — | Recover a crashed kagent session and Substrate actor from its last durable snapshot. Without a crash it changes nothing, because a revert drops all work since that snapshot |
 | `/ate-delete` | `[force]` | Delete the kagent session and Substrate actor; the next message starts fresh (and unlocks agent switching) |
 | `/ate-agents` | — | List all allowlisted kagent Agents, harnesses, atespaces, repo patterns, and egress summaries |
-| `/ate-factory` (`/ate-actors`) | `[atespace \| inspect\|suspend\|revert <atespace>/<actor>]` | View live factory and T3 Substrate actors across allowlisted & monitored atespaces, inspect one actor's egress/placement, or suspend/revert it |
+| `/ate-factory` (`/ate-actors`) | `[atespace \| inspect\|suspend\|revert <atespace>/<actor>]` | View live factory and T3 Substrate actors across allowlisted & monitored atespaces, inspect one actor's egress/placement, suspend it, or revert it after a crash |
+| `/ate-workflow` | `<workflowId>` | Show the state of a Factory v2 Temporal workflow |
+| `/steer` | `<workflowId> [rev=<n>] [head=<sha>] <message>` | Give a Factory v2 workflow guidance for its next run |
+| `/decide` | `<workflowId> [rev=<n>] [head=<sha>] <decision> [reason]` | Send a decision to a Factory v2 workflow. Only `stop` and `cancel` change its run |
+
+A slash command is the first word of a message that has no image. A workflow refuses `/steer` and `/decide` unless `rev` is its current revision (0 before the first update) and `head` is the full SHA of its pushed branch, if it has one. The reply shows the `rev` of the next update.
+
+The agent reads only text. The bridge does not pass an image on yet, and T3 Code sends any other file as a path on the workstation, which the agent cannot open.
 
 A stop names the turn that its own prompt started, and waits up to 8 s until the bridge confirms it. The bridge keeps sessions in memory. After a bridge restart, the first message on an older thread fails with a notice, and the next one starts a new session without the old history.
 
 ## Factory Project & Live Thread Sync (`t3-ate-sync`)
 
-`t3-ate-acp` exposes both bridge-owned kagent sessions and cluster/factory Substrate actors (`actor:<atespace>/<name>`) through ACP `session/list`, `session/load`, and `session/resume`:
+`t3-ate-acp` exposes the threads of the bridge, and the cluster/factory Substrate actors that the bridge does not own (`actor:<atespace>/<name>`), through ACP `session/list`, `session/load`, and `session/resume`:
 
 - **Cluster-wide discovery & scoped delegated factory session access:** When `discoverAllAgents: true` is enabled on `t3-ate-bridge`, the bridge holds a read-only `ClusterRole` (`get`, `list` on `api.kagent.dev/agents` only) to dynamically discover every cluster `kagent` `Agent` and its native metadata, merging any rich overrides defined in `agents`. When `delegatedIdentities` is configured, the bridge uses namespaced, `resourceNames`-scoped Kubernetes `TokenRequest` RBAC (`create` on `serviceaccounts/token` for specific factory caller ServiceAccounts, keeping `automountServiceAccountToken: false`) to mint short-lived `kagent-invocation` tokens (with `agentIds: ["*"]` covering every discovered agent).
 - Opening an interactive factory actor thread replays its live actor overview **and** its `kagent` conversation transcript.
-- Inside an interactive actor thread, type guidance directly to continue or steer mid-run (cancelling an active task cleanly before dispatching your message, or auto-reverting if crashed), or run `history`, `watch` (read-only live tail), `steer <msg>`, `restart [prompt]`, `status`, `suspend`, `revert`, `/ate-egress`, or `/ate-factory`. Actors without a configured delegated identity automatically fall back to monitor/control mode.
+- Inside an interactive actor thread, type guidance directly to continue or steer mid-run (cancelling an active task cleanly before dispatching your message, or auto-reverting if crashed). `status`, `history [N|all]`, `watch` (read-only live tail), `restart`, `suspend [async|sync]` and `revert` are commands only as the whole message. The slash commands above also work. Actors without a configured delegated identity automatically fall back to monitor/control mode.
 
 To automatically populate a dedicated non-git T3 project (for example `Factory`) with active, crashed, and recent suspended factory actors as sidebar threads, build and run `t3-ate-sync`:
 

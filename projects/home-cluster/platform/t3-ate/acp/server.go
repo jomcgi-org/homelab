@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +41,7 @@ type sessionState struct {
 	cwd             string
 	gitCtx          *GitContext
 	gitContextSent  bool
+	notes           string // of T3 Code, not in a turn yet
 	activeTurn      *activeTurnState
 }
 
@@ -221,8 +223,6 @@ func (s *Server) handleSessionList(ctx context.Context, req *Request) {
 		return
 	}
 
-	seenThreadSessions := make(map[string]struct{}, len(threadsResp.Threads))
-	seenActorNames := make(map[string]struct{}, len(threadsResp.Threads))
 	sessions := make([]SessionInfo, 0, len(threadsResp.Threads))
 	for _, t := range threadsResp.Threads {
 		title := strings.TrimSpace(t.Name)
@@ -243,12 +243,6 @@ func (s *Server) handleSessionList(ctx context.Context, req *Request) {
 			Title:     title,
 			UpdatedAt: updatedAt,
 		})
-		if t.SessionID != "" {
-			seenThreadSessions[t.SessionID] = struct{}{}
-		}
-		if t.ActorName != "" {
-			seenActorNames[t.ActorName] = struct{}{}
-		}
 	}
 
 	// Best-effort: surface cluster & factory Substrate actors in session/list so
@@ -261,16 +255,8 @@ func (s *Server) handleSessionList(ctx context.Context, req *Request) {
 			if len(sessions) >= maxListedSessions {
 				break
 			}
-			if a.Atespace == "" || a.Name == "" {
-				continue
-			}
-			if a.OwnedByBridge {
-				if _, dup := seenThreadSessions[a.SessionID]; dup {
-					continue
-				}
-				if _, dup := seenActorNames[a.Name]; dup {
-					continue
-				}
+			if a.Atespace == "" || a.Name == "" || a.OwnedByBridge {
+				continue // the session of an actor that the bridge owns is its thread
 			}
 			sessions = append(sessions, SessionInfo{
 				SessionID: FormatActorSessionID(a.Atespace, a.Name),
@@ -313,20 +299,24 @@ func (s *Server) handleSessionLoad(ctx context.Context, req *Request) {
 			s.writeFailure(req.ID, fmt.Errorf("load actor %s/%s: %w", atespace, actorName, detailErr))
 			return
 		}
+		overview := formatActorSessionOverview(detail)
+		history := &protocol.HistoryResponse{}
+		if detail.Interactive && detail.SessionID != "" {
+			loaded, histErr := s.bridge.GetHistory(ctx, detail.SessionID)
+			if histErr != nil {
+				overview += fmt.Sprintf("\n\n**History unavailable** (%v). Use `/ate-history` to try again.", histErr)
+			} else {
+				history = loaded
+			}
+		}
 		s.emitSessionUpdate(params.SessionID, MessageChunkUpdate{
 			SessionUpdate: UpdateAgentMessageChunk,
-			Content:       TextContent{Type: "text", Text: formatActorSessionOverview(detail)},
+			Content:       TextContent{Type: "text", Text: overview},
 			Meta:          map[string]any{"isReplay": true},
 		})
-		if detail != nil && detail.Interactive && detail.SessionID != "" {
-			if history, histErr := s.bridge.GetHistory(ctx, detail.SessionID); histErr == nil && history != nil {
-				if err := s.replayHistory(ctx, params.SessionID, history); err != nil {
-					s.writeFailure(req.ID, err)
-					return
-				}
-			} else if histErr != nil {
-				fmt.Fprintf(s.errOut, "t3-ate-acp: load history for actor %s/%s (session %s): %v\n", atespace, actorName, detail.SessionID, histErr)
-			}
+		if err := s.replayHistory(ctx, params.SessionID, history); err != nil {
+			s.writeFailure(req.ID, err)
+			return
 		}
 	} else if kagentID != "" {
 		history, err := s.bridge.GetHistory(ctx, kagentID)
@@ -575,15 +565,22 @@ func (s *Server) runPrompt(turnCtx context.Context, sessionID string, req *Reque
 		respondFailure(&RPCError{Code: ErrCodeInvalidParams, Message: "invalid session/prompt params: " + err.Error()})
 		return
 	}
-	turnReq, err := buildTurnRequest(params.Prompt)
+	prompt, err := readPrompt(params.Prompt)
 	if err != nil {
 		respondFailure(&RPCError{Code: ErrCodeInvalidParams, Message: err.Error()})
 		return
 	}
 
 	sendTurn := func(kagentSessionID string, turnReq protocol.TurnRequest) {
+		notes := s.keptNotes(sessionID)
+		turnReq.Text = strings.Join(nonEmpty(notes, turnReq.Text), "\n\n")
 		turnState.begin(kagentSessionID, turnReq.MessageID)
-		s.streamTurnEvents(turnCtx, sessionID, kagentSessionID, turnState, false, respondResult, respondFailure, func(onEvent func(protocol.TurnEvent) error) error {
+		s.streamTurnEvents(turnCtx, sessionID, kagentSessionID, turnState, false, func(res SessionPromptResult) {
+			if notes != "" && res.StopReason == protocol.StopEndTurn {
+				s.keepNotes(sessionID, "")
+			}
+			respondResult(res)
+		}, respondFailure, func(onEvent func(protocol.TurnEvent) error) error {
 			return s.bridge.RunTurn(turnCtx, kagentSessionID, turnReq, onEvent)
 		})
 	}
@@ -606,27 +603,25 @@ func (s *Server) runPrompt(turnCtx context.Context, sessionID string, req *Reque
 	}
 
 	// Built-in /ate-* slash commands run directly without materializing a session.
-	if len(turnReq.Images) == 0 {
-		if cmd, args, ok := parseSlashCommand(turnReq.Text); ok {
-			action, cmdErr := s.planSlashCommand(turnCtx, sessionID, turnReq.MessageID, cmd, args)
-			if cmdErr != nil {
-				if turnState.isCancelled() || errors.Is(cmdErr, context.Canceled) {
-					respondResult(SessionPromptResult{StopReason: protocol.StopCancelled})
-					return
-				}
-				respondFailure(s.explainLostThread(turnCtx, sessionID, cmdErr))
+	if cmd, args, ok := prompt.command(); ok {
+		action, cmdErr := s.planSlashCommand(turnCtx, sessionID, prompt.turn.MessageID, cmd, args)
+		if cmdErr != nil {
+			if turnState.isCancelled() || errors.Is(cmdErr, context.Canceled) {
+				respondResult(SessionPromptResult{StopReason: protocol.StopCancelled})
 				return
 			}
-			executeAction(action)
+			respondFailure(s.explainLostThread(turnCtx, sessionID, cmdErr))
 			return
 		}
+		executeAction(action)
+		return
 	}
 
 	// Imported factory Substrate actor sessions support interactive kagent
 	// steering, live watch, history, and restart when backed by a delegated
 	// identity, with automatic monitor/control fallback otherwise.
 	if atespace, actorName, isActor := s.sessionActorRef(sessionID); isActor {
-		action, actorErr := s.planActorPrompt(turnCtx, sessionID, atespace, actorName, turnReq)
+		action, actorErr := s.planActorPrompt(turnCtx, sessionID, atespace, actorName, prompt)
 		if actorErr != nil {
 			if turnState.isCancelled() || errors.Is(actorErr, context.Canceled) {
 				respondResult(SessionPromptResult{StopReason: protocol.StopCancelled})
@@ -635,13 +630,17 @@ func (s *Server) runPrompt(turnCtx context.Context, sessionID string, req *Reque
 			respondFailure(s.explainLostThread(turnCtx, sessionID, actorErr))
 			return
 		}
+		if action.kind != actorActionSendTurn {
+			// T3 Code counts the notes of an answered prompt as read, but the agent did not get these.
+			s.keepNotes(sessionID, strings.Join(nonEmpty(s.keptNotes(sessionID), prompt.appContext), "\n\n"))
+		}
 		executeAction(action)
 		return
 	}
 
 	kagentID, agentID, createReqID := s.sessionCreateSnapshot(sessionID)
 	if kagentID == "" {
-		title := buildThreadTitle(sessionID, turnReq.Text)
+		title := buildThreadTitle(sessionID, prompt.message)
 		detail, err := s.bridge.CreateThread(turnCtx, protocol.CreateThreadRequest{
 			AgentID:   agentID,
 			RequestID: createReqID,
@@ -673,6 +672,7 @@ func (s *Server) runPrompt(turnCtx context.Context, sessionID string, req *Reque
 		}
 	}
 
+	turnReq := prompt.turn
 	if preamble := s.consumeFirstTurnGitPreamble(turnCtx, sessionID); preamble != "" {
 		if strings.TrimSpace(turnReq.Text) != "" {
 			turnReq.Text = preamble + "\n\n" + turnReq.Text
@@ -1063,6 +1063,24 @@ func (s *Server) explainLostThread(ctx context.Context, acpSessionID string, err
 	return fmt.Errorf("%w. The bridge no longer has thread %s, so its history is gone. %s", err, threadID, next)
 }
 
+// keptNotes returns the notes of T3 Code that no turn has had yet.
+func (s *Server) keptNotes(acpSessionID string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sess, ok := s.sessions[acpSessionID]; ok {
+		return sess.notes
+	}
+	return ""
+}
+
+func (s *Server) keepNotes(acpSessionID, notes string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sess, ok := s.sessions[acpSessionID]; ok {
+		sess.notes = notes
+	}
+}
+
 func (s *Server) consumeFirstTurnGitPreamble(ctx context.Context, acpSessionID string) string {
 	if s.disableGitContext {
 		return ""
@@ -1283,74 +1301,107 @@ func formatAgentDescription(a protocol.AgentDescriptor) string {
 	return a.Description
 }
 
-func buildTurnRequest(blocks []ContentBlock) (protocol.TurnRequest, error) {
-	var (
-		textParts []string
-		images    []protocol.ImageInput
-	)
+// promptInput is a prompt from the client. T3 Code puts sections of its own around the message.
+type promptInput struct {
+	turn       protocol.TurnRequest // all blocks
+	message    string               // the user's part, for commands, the title and factory actors
+	appContext string               // notes that T3 Code sends once and then counts as read
+}
 
-	for _, b := range blocks {
+// command returns the slash command of a prompt. A prompt with an image is always for the agent.
+func (p promptInput) command() (name, args string, ok bool) {
+	if len(p.turn.Images) > 0 {
+		return "", "", false
+	}
+	return parseSlashCommand(p.message)
+}
+
+func readPrompt(blocks []ContentBlock) (promptInput, error) {
+	var (
+		texts, message, appContext []string
+		images                     []protocol.ImageInput
+	)
+	addImage := func(raw, mimeType, name string) error {
+		data, mediaType, err := decodeBase64Data(raw, mimeType)
+		if err != nil {
+			return fmt.Errorf("invalid image %q: %w", name, err)
+		}
+		images = append(images, protocol.ImageInput{Data: data, MediaType: fallback(mediaType, "image/png"), Filename: name})
+		return nil
+	}
+
+	for i, b := range blocks {
+		var text string
 		switch b.Type {
 		case "text":
-			if b.Text != "" {
-				textParts = append(textParts, b.Text)
-			}
+			text = b.Text
 		case "image":
-			data, mediaType, err := decodeBase64Data(b.Data, b.MimeType)
-			if err != nil {
-				return protocol.TurnRequest{}, fmt.Errorf("invalid image block: %w", err)
+			if err := addImage(b.Data, b.MimeType, b.Name); err != nil {
+				return promptInput{}, err
 			}
-			if mediaType == "" {
-				mediaType = "image/png"
-			}
-			images = append(images, protocol.ImageInput{
-				Data:      data,
-				MediaType: mediaType,
-				Filename:  b.Name,
-			})
 		case "resource_link":
 			label := fallback(b.Title, fallback(b.Name, b.URI))
-			var entry strings.Builder
 			if b.URI != "" {
-				entry.WriteString(fmt.Sprintf("[Resource: %s](%s)", label, b.URI))
+				text = fmt.Sprintf("[Resource: %s](%s)", label, b.URI)
 			} else if label != "" {
-				entry.WriteString(fmt.Sprintf("[Resource: %s]", label))
+				text = fmt.Sprintf("[Resource: %s]", label)
 			}
 			if b.Description != "" {
-				entry.WriteString(" — " + b.Description)
-			}
-			if entry.Len() > 0 {
-				textParts = append(textParts, entry.String())
+				text += " — " + b.Description
 			}
 		case "resource":
-			if b.Resource == nil {
-				continue
-			}
-			if b.Resource.Text != "" {
-				header := b.Resource.URI
-				if header == "" {
-					header = "embedded-resource"
+			res := b.Resource
+			switch {
+			case res == nil:
+				return promptInput{}, errors.New("a resource block has no resource")
+			case res.Text != "" || res.Blob == "":
+				text = fmt.Sprintf("--- %s ---\n%s", fallback(res.URI, "embedded-resource"), res.Text)
+			case strings.HasPrefix(strings.ToLower(res.MimeType), "image/"):
+				if err := addImage(res.Blob, res.MimeType, res.URI); err != nil {
+					return promptInput{}, err
 				}
-				textParts = append(textParts, fmt.Sprintf("--- %s ---\n%s", header, b.Resource.Text))
-			} else if b.Resource.Blob != "" && strings.HasPrefix(strings.ToLower(b.Resource.MimeType), "image/") {
-				data, mediaType, err := decodeBase64Data(b.Resource.Blob, b.Resource.MimeType)
-				if err != nil {
-					return protocol.TurnRequest{}, fmt.Errorf("invalid embedded image resource: %w", err)
-				}
-				images = append(images, protocol.ImageInput{
-					Data:      data,
-					MediaType: mediaType,
-					Filename:  b.Resource.URI,
-				})
+			default:
+				return promptInput{}, unsupportedContent(res.URI, res.MimeType)
 			}
+		default:
+			return promptInput{}, unsupportedContent(b.Type, b.MimeType)
+		}
+		if text == "" {
+			continue
+		}
+		texts = append(texts, text)
+		switch {
+		case b.Type != "text":
+			message = append(message, text)
+		case i == len(appContext) && i < len(blocks)-1 && isAppContext(text):
+			appContext = append(appContext, text)
+		case i == len(blocks)-1 && i > len(appContext) && strings.HasPrefix(text, "<runtime_info>"):
+			// T3 Code ends a prompt with a block about itself.
+		default:
+			message = append(message, userText(text))
 		}
 	}
 
-	return protocol.TurnRequest{
-		MessageID: uuid.NewString(),
-		Text:      strings.Join(textParts, "\n\n"),
-		Images:    images,
+	return promptInput{
+		turn: protocol.TurnRequest{
+			MessageID: uuid.NewString(),
+			Text:      strings.Join(texts, "\n\n"),
+			Images:    images,
+		},
+		message:    strings.TrimSpace(strings.Join(message, "\n\n")),
+		appContext: strings.Join(appContext, "\n\n"),
 	}, nil
+}
+
+func unsupportedContent(name, mimeType string) error {
+	return fmt.Errorf("a prompt can have only text and images, so the agent cannot get %s", strings.Join(nonEmpty(name, mimeType), " "))
+}
+
+// isAppContext reports whether a text block is one <external_KEY> section.
+func isAppContext(text string) bool {
+	rest, ok := strings.CutPrefix(text, "<external_")
+	key := rest[:max(0, strings.IndexAny(rest, " >"))]
+	return ok && key != "" && strings.HasSuffix(text, "</external_"+key+">")
 }
 
 func decodeBase64Data(raw, mimeType string) ([]byte, string, error) {
@@ -1381,11 +1432,10 @@ func decodeBase64Data(raw, mimeType string) ([]byte, string, error) {
 	return data, mimeType, nil
 }
 
-func buildThreadTitle(acpSessionID, promptText string) string {
+func buildThreadTitle(acpSessionID, message string) string {
 	prefix := "[t3:" + acpSessionID + "]"
-	cleaned := stripPromptWrappers(promptText)
 	firstLine := ""
-	for _, line := range strings.Split(cleaned, "\n") {
+	for _, line := range strings.Split(message, "\n") {
 		if trimmed := strings.TrimSpace(line); trimmed != "" {
 			firstLine = trimmed
 			break
@@ -1397,43 +1447,16 @@ func buildThreadTitle(acpSessionID, promptText string) string {
 	return prefix + " " + truncateRunes(firstLine, 80)
 }
 
-var promptWrapperTags = []string{
-	"t3_code_instructions",
-	"runtime_info",
-	"t3_workspace_git_context",
-	"pull_request_linking",
-	"ADDITIONAL_METADATA",
-}
+// promptEnvelope is what T3 Code puts around a message when its own instructions change. The user can
+// type each of these tags too, so nothing else is cut from a message.
+var promptEnvelope = regexp.MustCompile(`(?s)^<t3_code_instructions>.*?</t3_code_instructions>\s*<user_request>(.*)</user_request>\s*(?:<runtime_info>.*)?$`)
 
-var promptUnwrapTags = []string{
-	"user_request",
-	"USER_REQUEST",
-}
-
-func stripPromptWrappers(text string) string {
-	out := text
-	for _, tag := range promptWrapperTags {
-		openTag := "<" + tag + ">"
-		closeTag := "</" + tag + ">"
-		for {
-			start := strings.Index(out, openTag)
-			if start < 0 {
-				break
-			}
-			end := strings.Index(out[start+len(openTag):], closeTag)
-			if end < 0 {
-				out = out[:start]
-				break
-			}
-			after := start + len(openTag) + end + len(closeTag)
-			out = out[:start] + out[after:]
-		}
+// userText returns what the user typed in a text block.
+func userText(block string) string {
+	if m := promptEnvelope.FindStringSubmatch(block); m != nil {
+		block = m[1]
 	}
-	for _, tag := range promptUnwrapTags {
-		out = strings.ReplaceAll(out, "<"+tag+">", "")
-		out = strings.ReplaceAll(out, "</"+tag+">", "")
-	}
-	return out
+	return strings.TrimSpace(block)
 }
 
 func truncateRunes(s string, maxRunes int) string {
