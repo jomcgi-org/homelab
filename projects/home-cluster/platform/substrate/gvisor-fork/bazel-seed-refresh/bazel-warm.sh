@@ -40,10 +40,33 @@ trap 'rm -rf "${gazelle_out}" "${tmp_gazelle}"' EXIT
 rm -rf "${gazelle_out}" "${tmp_gazelle}"
 
 gazelle_hash="$(
-	{
-		cat BUILD MODULE.bazel go.mod
-		find bazel/helm/gazelle -type f -name '*.go' -print0 | LC_ALL=C sort -z | xargs -0 cat
-	} | sha256sum | awk '{print substr($1, 1, 12)}'
+	python3 - "${ws}" <<'PY'
+import hashlib, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+# Keep in parity with gazelle_stamp() in bazel/sync/sync-all.sh so any Bazel,
+# Go, patch, rc, or Gazelle extension change rebuilds /usr/bin/homelab-gazelle.
+inputs = (
+    ".bazelrc",
+    ".bazelversion",
+    "BUILD",
+    "MODULE.bazel",
+    "bazel/helm/gazelle",
+    "bazel/patches",
+    "bazel/remote.bazelrc",
+    "bazel/sync/sync-all.sh",
+    "bazel/tools/preset.bazelrc",
+    "go.mod",
+    "go.sum",
+    "user.bazelrc",
+)
+h = hashlib.sha256()
+for rel in inputs:
+    top = root / rel
+    for p in sorted(top.rglob("*")) if top.is_dir() else [top]:
+        if p.is_file():
+            h.update(p.relative_to(root).as_posix().encode() + b"\0" + p.read_bytes() + b"\0")
+print(h.hexdigest()[:12])
+PY
 )"
 stamp_file="${out_root}/.gazelle-hash"
 if [[ ! -x /usr/bin/homelab-gazelle || "$(cat "${stamp_file}" 2>/dev/null || true)" != "${gazelle_hash}" ]]; then
@@ -113,6 +136,34 @@ warm_rc=0
 	-//projects/factory/reviewer/harness/... \
 	-//projects/factory/v2/seeds/... \
 	-//projects/factory-storyboard/harness/... || warm_rc=$?
+
+# Retry once on transient repository fetch failures (for example proxy.golang.org
+# TLS timeouts) while reusing every repo already fetched into /bazel-out.
+if [[ "${warm_rc}" -ne 0 && "${warm_rc}" -ne 3 ]]; then
+	echo "bazel-warm: transient exit ${warm_rc} on attempt 1; retrying with warmed /bazel-out repos" >&2
+	sleep 5
+	warm_rc=0
+	"${bazel_cmd[@]}" test \
+		--config=nativelink \
+		"--remote_executor=${endpoint}" \
+		"--remote_cache=${endpoint}" \
+		--build_tests_only \
+		--lockfile_mode=update \
+		--repository_cache= \
+		--repo_contents_cache= \
+		--test_output=errors \
+		--test_summary=short \
+		--test_tag_filters=-no-remote-exec,-manual,-no-nativelink \
+		-- \
+		//projects/... \
+		//bazel/... \
+		-//bazel/tools/mandoline/... \
+		-//projects/factory/mandoline:mandoline_test \
+		-//projects/factory/harness/... \
+		-//projects/factory/reviewer/harness/... \
+		-//projects/factory/v2/seeds/... \
+		-//projects/factory-storyboard/harness/... || warm_rc=$?
+fi
 
 # Exit 0 = all tests passed; exit 3 = build & analysis succeeded (Skyframe JVM
 # and NativeLink AC are warm) with one or more test failures. Do not discard a

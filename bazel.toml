@@ -257,6 +257,7 @@ exclude_dirs = [
     "projects/capacity-forecast/chart/files",
     "projects/factory-public/chart/files",
     "projects/factory/chart/files",
+    "projects/home-cluster/platform/substrate/scaleset-bridge/deploy/trigger",
     "projects/factory/intsec-harness/intsec_harness",
     "projects/factory/intsec-harness/testdata",
     "projects/factory/intsec-harness/tests",
