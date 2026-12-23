@@ -62,7 +62,7 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
 
     assert values["runners"]["cpu"] == "4"
     assert values["runners"]["memory"] == "8Gi"
-    assert values["runners"]["max"] == 8
+    assert values["runners"]["max"] == 7
     assert values["runners"]["perWorker"] == 1
     assert values["runners"]["warmWorkers"] == 2
 

@@ -1,6 +1,6 @@
 # invariant: PLAT-1
 # invariant: PLAT-11
-# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.14.
+# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.15.
 # The published chart pins the signed multi-arch image by digest.
 
 serviceAccount:
@@ -22,10 +22,11 @@ provider:
 runners:
   cpu: "4"
   memory: 8Gi
-  # Burst up to 8 concurrent PR runners across dedicated Bazel worker nodes
-  # (5 on the 45 GiB worker + 3 on the 29 GiB worker, bounded by 7Gi memory
-  # requests) while keeping 2 warm workers idle for instant dispatch.
-  max: 8
+  # Burst up to 7 concurrent PR runners across dedicated Bazel worker nodes
+  # (4 on the 45 GiB worker + 3 on the 29 GiB worker, bounded by 7Gi memory
+  # requests to avoid peak OOM alongside NativeLink workers) while keeping 2
+  # warm workers idle for instant dispatch.
+  max: 7
   min: 0
   perWorker: 1
   warmWorkers: 2
