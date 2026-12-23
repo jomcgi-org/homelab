@@ -182,6 +182,7 @@ spec:
       volumes:
         - name: nativelink-bin
           emptyDir:
+            medium: Memory
             sizeLimit: 128Mi
         - name: config
           configMap:
@@ -191,4 +192,5 @@ spec:
             sizeLimit: 16Gi
         - name: tmp
           emptyDir:
+            medium: Memory
             sizeLimit: 2Gi

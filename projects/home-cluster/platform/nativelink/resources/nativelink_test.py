@@ -326,7 +326,9 @@ def test_worker_scaling_spread_and_disk_quota_bounds(rendered):
         vols = {v["name"]: v for v in pod_spec["volumes"]}
         assert _parse_gi(vols["work"]["emptyDir"]["sizeLimit"]) <= 16.0
         assert _parse_gi(vols["tmp"]["emptyDir"]["sizeLimit"]) <= 2.0
+        assert vols["tmp"]["emptyDir"]["medium"] == "Memory"
         assert _parse_gi(vols["nativelink-bin"]["emptyDir"]["sizeLimit"]) <= 0.125
+        assert vols["nativelink-bin"]["emptyDir"]["medium"] == "Memory"
 
     config_map = next(d for d in rendered if d["kind"] == "ConfigMap")
     assert (
