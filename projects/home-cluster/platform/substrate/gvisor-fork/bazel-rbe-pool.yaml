@@ -131,7 +131,7 @@ spec:
           periodSeconds: 15
     scaleDown:
       tolerance: "0"
-      stabilizationWindowSeconds: 300
+      stabilizationWindowSeconds: 900
       policies:
         - type: Pods
           value: 1

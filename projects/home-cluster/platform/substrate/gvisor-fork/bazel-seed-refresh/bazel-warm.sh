@@ -79,6 +79,7 @@ bazel_cmd=(
 	/usr/local/bin/bazel
 	--nohome_rc
 	--max_idle_secs=0
+	--host_jvm_args=-Xmx3g
 	"--install_base=${install_base}"
 	"--output_user_root=${out_root}"
 )
@@ -99,6 +100,7 @@ bazel_cmd=(
 	//projects/... \
 	//bazel/... \
 	-//bazel/tools/mandoline/... \
+	-//projects/factory/mandoline:mandoline_test \
 	-//projects/factory/harness/... \
 	-//projects/factory/reviewer/harness/... \
 	-//projects/factory/v2/seeds/... \
