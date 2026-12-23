@@ -48,7 +48,7 @@ agents:
     name: t3-operator
     atespace: t3-operator
     pool: t3-operator
-    actorTemplate: t3-operator
+    actorTemplate: t3-operator-r2
     poolClass: systrap
     temporalNamespace: factory
     taskQueue: author-runner
