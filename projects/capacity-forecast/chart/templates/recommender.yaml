@@ -22,7 +22,7 @@ spec:
   jobTemplate:
     spec:
       # Seven attempts over ten minutes outlast a Prometheus restart. After a
-      # failed run, Argo CD shows this app as Degraded until the next Wednesday.
+      # failed run, Argo CD shows this app as Degraded until the next Thursday.
       backoffLimit: 6
       activeDeadlineSeconds: 1800
       template:

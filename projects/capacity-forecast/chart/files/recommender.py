@@ -95,30 +95,42 @@ def score_queries(workload):
     if "scorecard" not in workload:
         return {}
     card = f'namespace="{workload["namespace"]}",workload="{workload["scorecard"]}"'
-    score = "capacity:workload_pod_memory_budget"
 
     def policies(metric):
         return [
-            f'{score}_{metric}{{{card},policy="{policy}"}}'
+            f'capacity:workload_pod_memory_{metric}{{{card},policy="{policy}"}}'
             for policy in ("timestral", "baseline")
         ]
 
+    def extra(metric):
+        return f"({' - on (pod) '.join(policies(metric))})"
+
     def half_days(metric):
-        extra = f"({' - on (pod) '.join(policies(metric))})[12h:5m]"
+        slots = f"{extra(metric)}[12h:5m]"
         # A half-day needs half of its 144 slots.
         return (
-            f"(sum(sum_over_time({extra})) / "
-            f"(sum(count_over_time({extra})) >= 72))[7d:12h]"
+            f"(sum(sum_over_time({slots})) / "
+            f"(sum(count_over_time({slots})) >= 72))[7d:12h]"
         )
 
-    surplus = half_days("surplus_bytes")
+    surplus = half_days("budget_surplus_bytes")
+    # The pinball loss of a 90th percentile is surplus - 0.9 * (budget - memory).
+    # Both policies face the same memory, so it leaves the difference. The mean
+    # covers each shared slot, because a deep miss counts in a short half-day too.
+    loss = (
+        f"({extra('budget_surplus_bytes')} - on (pod) "
+        f"0.9 * {extra('due_budget_bytes')})[7d:5m]"
+    )
+    shared = f"sum(count_over_time({loss}))"
+    baseline = policies("budget_surplus_bytes")[1]
     return {
-        "scored": " / on () ".join(policies("scored_samples:count_7d")),
+        "scored": f"{shared} / sum(count_over_time({baseline}[7d:5m]))",
         "half_days": f"count_over_time({surplus})",
-        "exceeded": policies("exceeded:ratio_7d")[0],
-        "extra_exceeded": f"avg_over_time({half_days('exceeded')})",
+        "exceeded": policies("budget_exceeded:ratio_7d")[0],
+        "extra_exceeded": f"avg_over_time({half_days('budget_exceeded')})",
         "extra_surplus_mib": f"(avg_over_time({surplus}) + {T_95} * "
         f"stddev_over_time({surplus}) / sqrt(count_over_time({surplus}) - 1)) / {MIB}",
+        "extra_loss_mib": f"sum(sum_over_time({loss})) / {shared} / {MIB}",
     }
 
 
@@ -143,7 +155,7 @@ def gate(scores):
 
     Every check states what must hold, so a NaN score fails it.
     """
-    if len(scores) < 5:
+    if len(scores) < 6:
         return ["too few slots that both policies scored"]
     week = SimpleNamespace(**scores)
     checks = {
@@ -157,6 +169,7 @@ def gate(scores):
         <= MAX_EXTRA_EXCEEDED,
         "Timestral can waste as much headroom as the baseline": week.extra_surplus_mib
         < 0,
+        "Timestral has as much pinball loss as the baseline": week.extra_loss_mib < 0,
     }
     return [reason for reason, holds in checks.items() if not holds]
 
@@ -187,6 +200,8 @@ def recommend(workload, usage, margin):
         holds.append("running pods do not share one memory request")
     if change < 0 and usage["oom_kills"]:
         holds.append("an OOM kill can hide the real peak")
+    if change < 0 and proposed < peak:
+        holds.append("max is below the peak")
     large = abs(change) > max(MIN_CHANGE_BYTES, MIN_CHANGE_RATIO * current)
     return {
         **row,
@@ -217,6 +232,7 @@ Set the memory request to {row["proposed_mib"]}Mi in `{workload["source"]}`.
 - Samples cover {row["coverage"]:.0%} of the week, and the Timestral shadow passed its gate (HOME-1933).
 - While the issue is in Backlog, the recommender replaces this text in each week that proposes a change.
 - Stop if the manifest on `main` no longer requests {row["request_mib"]}Mi, or if the seven days ended more than 14 days ago.
+- Read the commit or the issue that set {row["request_mib"]}Mi. Stop if its reason still holds and rules out {row["proposed_mib"]}Mi, because seven days can be a quiet week.
 
 ## Out of scope
 Memory limits and direct changes to pods.

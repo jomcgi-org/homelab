@@ -29,7 +29,9 @@ profiles:
 # and prints one JSON line for each container in workloads.
 recommender:
   enabled: true
-  schedule: "15 8 * * 3"
+  # The gate counts half-days that end at 00:00 and 12:00 UTC. Prometheus keeps
+  # seven days, so all 14 are complete only just after one of them ends.
+  schedule: "15 0 * * 4"
   pythonImage: "docker.io/library/python:3.13-alpine3.22@sha256:e81548ac35b07a3bd4805f275107592ef458b1e893c0e04d45aedaa19416cca5"
   # The request is the seven-day 99th percentile plus this share, the rule for
   # steady services since HOME-142. A smaller request also covers the peak.

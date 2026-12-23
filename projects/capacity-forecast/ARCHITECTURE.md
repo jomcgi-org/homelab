@@ -44,12 +44,13 @@ worker reads Prometheus and serves metrics over a cluster-local Service.
 It has no Kubernetes credentials and changes no workload resources.
 
 A failed query or forecast costs one signal, one pod or one profile until the
-next batch, and the log gives the reason. A profile without a query stops the
-start. A batch without any forecast still counts as a batch, because a restart
-does not help while Prometheus is down. `/healthz` fails when no batch ended
-in the last 15 minutes. The kubelet restarts the worker about five minutes
-later. `capacity_forecast_last_batch_age_seconds` shows the age of the last
-batch.
+next batch, and the log gives the reason. Two cases have no log line: a pod
+without a sample in the newest slot, and a budget that is not a finite number.
+A profile without a query stops the start. A batch without any forecast still
+counts as a batch, because a restart does not help while Prometheus is down.
+`/healthz` fails when no batch ended in the last 15 minutes. The kubelet restarts
+the worker about five minutes later. `capacity_forecast_last_batch_age_seconds`
+shows the age of the last batch.
 
 CI publishes the image and chart before Argo CD can deploy the chart.
 Activation also requires the Prometheus scrape job and both Prometheus
@@ -81,38 +82,57 @@ Only Hindsight had scores. Timestral exceeded its budget less often there, and
 it wasted more headroom.
 
 HOME-1933 asks for less wasted headroom than the baseline at an equal or lower
-exceedance rate. The weekly recommender tests that with five rules. The shadow
+exceedance rate. The weekly recommender tests that with six rules. The shadow
 passes only if all of them hold:
 
 | Rule | Reason |
 | --- | --- |
-| Timestral scored at least 99% as many slots as the baseline | It must not look better because it skipped the hard slots. |
-| Both policies scored at least 12 of 14 half-days | Less data is no evidence. A half-day counts if both scored half of its slots. |
+| Timestral scored at least 99% of the slots that the baseline scored | It must not look better because it skipped the hard slots. |
+| Both policies scored at least 12 of 14 half-days | Less data is no evidence. A half-day counts from 72 slots that both scored, all pods together. |
 | Timestral exceeds its budget in at most 15% of slots | Its target is 10%. A correct forecast passes in about 99 of 100 weeks. |
 | It exceeds at most 2 points more often than the baseline | The rates of two equal forecasts differ by about 2 points in a week. |
 | It wastes less headroom than the baseline, at 95% confidence | This is the gain that HOME-1933 asks for. |
+| It has less pinball loss than the baseline | The other rules ignore the size of a miss. This loss counts a missing byte as nine unused bytes. |
 
 **Why.** Seven-day averages alone show a winner by chance. Errors last for
-hours, so 2,016 slots hold far fewer independent samples. The gate compares only
-slots that both policies scored, and counts each half-day as one sample. In a
-simulation, averages alone passed a forecast that saves nothing in half of the
-weeks. These rules passed it in at most 5% of them, and they passed a correct
-forecast in 69 to 99%.
+hours, so 2,016 slots hold far fewer independent samples. The comparisons use
+only slots that both policies scored, and the 95% test counts each half-day as
+one sample. In a simulation, averages alone passed a forecast that saves nothing
+in 45 to 49% of the weeks. These rules passed it in 0 to 6%, and they passed a
+correct forecast in 73 to 100%.
+
+Without the last rule, a correct forecast that drops to zero for 30 minutes a day
+passed in 70 to 98% of the weeks. With the rule, it passed in none. The rule has
+no 95% test, because one half-day with a very large gain makes that range too
+wide. In the week to 2026-12-23, Timestral's loss was 71% lower after one step of
+64 MiB, and its upper bound was still above zero.
+
+**Limits.** The percentages come from the same simulation.
+
+- An error that lasts as long as a pod looks like a gain for the whole week. With
+  such errors, a forecast that saves nothing passed in up to 21% of the weeks.
+  One pass is weak evidence if one pod lived through that week.
+- The loss is a balance, so savings can pay for a short failure. A correct
+  forecast that drops to zero for five minutes a day passed in up to 96%.
+- A large step in the memory widens the range of the headroom rule. In a week
+  with one step, a correct forecast passed in 27 to 99%.
 
 ## Weekly recommender
 
-The CronJob `capacity-recommender` runs every Wednesday at 08:15 UTC. It
-proposes a memory request for each container in `recommender.workloads`: the
-seven-day 99th percentile of the largest pod plus `margin`, rounded up to
-32 MiB. The percentile ignores the highest 100 minutes of the week, so a
-smaller request must also cover the peak. A peak alone never raises a request.
-The workload's `min` and `max` and the live memory limit bound it.
+The CronJob `capacity-recommender` runs every Thursday at 00:15 UTC, when all 14
+half-days of the gate are complete. It proposes a memory request for each
+container in `recommender.workloads`: the seven-day 99th percentile of the
+largest pod plus `margin`, rounded up to 32 MiB. The percentile reads one sample
+in five minutes and ignores the highest 100 minutes of the week. A smaller
+request must therefore also cover the peak of all samples. A peak alone never
+raises a request. The workload's `min` and `max` and the live memory limit bound
+it.
 
 ```mermaid
 flowchart TD
     samples[Seven days of samples] --> any{Any sample?}
     any -- no --> error[error: stale entry]
-    any -- yes --> weak{Weak evidence?}
+    any -- yes --> weak{A reason to hold?}
     weak -- yes --> hold[hold]
     weak -- no --> large{"Change above 15% and 128 MiB?"}
     large -- no --> keep[keep]
@@ -122,13 +142,15 @@ flowchart TD
     gate -- yes --> issue[HOME issue in Backlog]
 ```
 
-Evidence is weak in four cases:
+The Job holds a change in five cases:
 
-- Samples cover less than 90% of the week.
+- Less than 90% of the week's five-minute slots have a sample.
 - No running pod shows a memory request.
 - The running pods have different requests.
-- A container that would shrink had an OOM kill in the seven days. If another
-  exit followed an older kill, the hold can last up to seven days longer.
+- The container would shrink, and it had an OOM kill in the seven days. The
+  first exit after a kill also counts, because the pod reports the kill until
+  then.
+- The container would shrink to `max`, and its peak was higher.
 
 **Why.** The forecasts do not set the request. They reach 30 minutes ahead, and
 a request in Git stays for weeks. The 99th percentile plus 10% is the rule for
@@ -140,10 +162,15 @@ file cache, which the kernel drops when a pod needs the memory. An idle coder
 worker showed 5 GiB on 2026-12-18. Commit `2fa7bbef6d` sizes the worker pools
 from anonymous and shared memory, which Prometheus does not collect.
 
+Seven days can also be a quiet week. On 2026-12-23 this method gave 416 MiB for
+the `factory-db` primary, which used up to 1,022 MB in early December
+([HOME-1257](https://factory-plan.jomcgi.dev/factory/issue/HOME-1257)). The
+issue text therefore asks the coder to read why the present request was set.
+
 **Failures.** The Job fails when it cannot read Prometheus in seven attempts.
-Argo CD then shows the app as `Degraded` until the next weekly success, and
-`ArgoCDAppStuck` fires. A failure before the first success shows only in the
-Job. A stale entry is a row in the report and does not fail the Job.
+`CronJobNotSucceeding` then fires two hours after the due time. Argo CD shows
+the app as `Degraded` until the next weekly success, and `ArgoCDAppStuck` fires.
+A stale entry is a row in the report and does not fail the Job.
 
 **Filing.** It is staged off behind `recommender.filing.enabled`. It needs a
 Secret with an itsaplan agent key, and tracker ingress for this Job. An issue has
