@@ -29,10 +29,10 @@ def _layers(layout: Path) -> list[str]:
     return [layer["digest"] for layer in _manifest(layout)["layers"]]
 
 
-def _added(index: int) -> Path:
+def _added() -> list[Path]:
     base = _layers(Path(os.environ["BASE_LAYOUT"]))
     layout = Path(os.environ["IMAGE_LAYOUT"])
-    return _blob(layout, _layers(layout)[len(base) + index])
+    return [_blob(layout, digest) for digest in _layers(layout)[len(base) :]]
 
 
 def _names(layer: Path) -> set[str]:
@@ -40,18 +40,19 @@ def _names(layer: Path) -> set[str]:
         return {m.name.removeprefix("./") for m in tar.getmembers()}
 
 
-def test_seed_keeps_claude_harness_base_and_adds_five_layers() -> None:
+def test_seed_keeps_claude_harness_base_and_adds_its_layers() -> None:
     base = _layers(Path(os.environ["BASE_LAYOUT"]))
     image = _layers(Path(os.environ["IMAGE_LAYOUT"]))
     assert image[: len(base)] == base
-    # python, go, goproxy, seed_config, turn-agent.
-    assert len(image) == len(base) + 5
+    # python, go, the goproxy layers, seed_config, turn-agent.
+    goproxy = os.environ["GOPROXY_LAYERS"].split()
+    assert len(image) == len(base) + 4 + len(goproxy)
 
 
 def test_toolchain_layers_provide_python_go_and_goproxy() -> None:
-    python_names = _names(_added(0))
+    python_names = _names(_added()[0])
     assert "opt/python/bin/python3" in python_names
-    with tarfile.open(_added(1)) as go_layer:
+    with tarfile.open(_added()[1]) as go_layer:
         go_names = {m.name.removeprefix("./") for m in go_layer.getmembers()}
         assert {"usr/local/go/bin/go", "usr/local/go/bin/gofmt"} <= go_names
         version_member = next(
@@ -61,7 +62,11 @@ def test_toolchain_layers_provide_python_go_and_goproxy() -> None:
         )
         version = go_layer.extractfile(version_member).read().decode("utf-8")
         assert version.startswith("go1.")
-    proxy_names = _names(_added(2))
+    proxy_names = set()
+    goproxy = os.environ["GOPROXY_LAYERS"].split()
+    for blob, layer in zip(_added()[2:-2], goproxy, strict=True):
+        assert _names(blob) == _names(Path(layer)), layer
+        proxy_names |= _names(blob)
     assert any(
         n.startswith("opt/go-proxy/") and n.endswith(".zip") for n in proxy_names
     )
@@ -71,7 +76,7 @@ def test_toolchain_layers_provide_python_go_and_goproxy() -> None:
 def test_seed_config_layer_contains_static_settings_work_dirs_and_path_symlinks() -> (
     None
 ):
-    with tarfile.open(_added(3)) as layer:
+    with tarfile.open(_added()[-2]) as layer:
         members = {m.name.removeprefix("./"): m for m in layer.getmembers()}
         assert "etc/factory-v2/claude/settings.json" in members
         assert "workspace" in members and members["workspace"].isdir()
@@ -99,7 +104,7 @@ def test_seed_config_layer_contains_static_settings_work_dirs_and_path_symlinks(
 
 
 def test_turn_agent_layer_contains_runnable_static_binary() -> None:
-    with tempfile.TemporaryDirectory() as tmp, tarfile.open(_added(4)) as layer:
+    with tempfile.TemporaryDirectory() as tmp, tarfile.open(_added()[-1]) as layer:
         member = next(
             m
             for m in layer.getmembers()

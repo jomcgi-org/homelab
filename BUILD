@@ -126,6 +126,12 @@ exports_files(
     visibility = ["//bazel/tools/py_binary:__pkg__"],
 )
 
+# The test of the seeds' Go module proxy compares its layers with go.mod.
+exports_files(
+    ["go.mod"],
+    visibility = ["//projects/factory/harness/claude:__pkg__"],
+)
+
 # The guard tests of the Pro engine image workflow read this file (they used to
 # skip under Bazel, which had no .github in the runfiles).
 exports_files(

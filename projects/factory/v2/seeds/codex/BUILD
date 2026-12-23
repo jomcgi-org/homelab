@@ -34,7 +34,7 @@ oci_image(
         "//projects/factory/harness/codex:explorer_layer",
         "@intsec_toolchain//:python.tar",
         "@intsec_toolchain//:go.tar",
-        "@intsec_toolchain//:goproxy.tar",
+        "@intsec_toolchain//:goproxy_layers",
         ":seed_config_layer",
         "//projects/factory/v2/turn-agent:layer",
     ],
@@ -64,9 +64,11 @@ py_test(
     data = [
         ":image",
         "@codex_harness_linux_amd64",
+        "@intsec_toolchain//:goproxy_layers",
     ],
     env = {
         "BASE_LAYOUT": "$(rootpath @codex_harness_linux_amd64)",
+        "GOPROXY_LAYERS": "$(rootpaths @intsec_toolchain//:goproxy_layers)",
         "IMAGE_LAYOUT": "$(rootpath :image)",
     },
     target_compatible_with = [

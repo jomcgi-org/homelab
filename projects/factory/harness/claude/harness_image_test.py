@@ -15,6 +15,9 @@ _MANDOLINE = "usr/local/libexec/mandoline-bin"
 # The files that depend only on a module version. The rest of Go's download cache
 # (locks, partial files, the checksum database) depends on the download.
 _MODULE_FILE = re.compile(r"opt/go-proxy/.+/@v/(list|v[^/]+\.(info|mod|zip|ziphash))")
+# go.mod's require blocks, and one module of a block.
+_REQUIRE = re.compile(r"^require \($(.*?)^\)$", re.M | re.S)
+_MODULE = re.compile(r"^\t(\S+) (v\S+)", re.M)
 _RUNNER = "usr/local/bin/factory-mandoline"
 _WRAPPER = "usr/local/bin/mandoline"
 
@@ -38,11 +41,15 @@ def _layers(layout: Path) -> list[str]:
     return [layer["digest"] for layer in _manifest(layout)["layers"]]
 
 
-def _added(index: int) -> Path:
-    """The blob of the image's index-th layer above the harness base."""
+def _proxy_layers() -> list[Path]:
+    return [Path(p) for p in os.environ["GOPROXY_LAYERS"].split()]
+
+
+def _added() -> list[Path]:
+    """The blobs of the image's layers above the harness base."""
     base = _layers(Path(os.environ["BASE_LAYOUT"]))
     layout = Path(os.environ["IMAGE_LAYOUT"])
-    return _blob(layout, _layers(layout)[len(base) + index])
+    return [_blob(layout, digest) for digest in _layers(layout)[len(base) :]]
 
 
 def test_image_keeps_the_pinned_harness_and_adds_the_audit_layers() -> None:
@@ -51,7 +58,9 @@ def test_image_keeps_the_pinned_harness_and_adds_the_audit_layers() -> None:
     assert image[: len(base)] == base
     # mandoline, factory-mandoline, Python, Go, the Go module proxy and the
     # wrapper.
-    assert len(image) == len(base) + 6
+    assert len(image) == len(base) + 5 + len(_proxy_layers())
+    # Docker stops at 125 layers.
+    assert len(image) <= 100
 
 
 def _names(layer: Path) -> set[str]:
@@ -67,23 +76,36 @@ def test_image_holds_python_go_and_the_module_proxy() -> None:
         version = tar.extractfile("./usr/local/go/VERSION").read().decode()
     # The release go.mod names: toolchain.bzl fails the build otherwise.
     assert version.startswith("go1.")
-    with tarfile.open(Path(os.environ["GOPROXY_LAYER"])) as tar:
-        proxy = [m.name.removeprefix("./") for m in tar.getmembers() if not m.isdir()]
-    assert any(
-        n.startswith("opt/go-proxy/google.golang.org/grpc/@v/") and n.endswith(".zip")
-        for n in proxy
-    )
+    proxy = []
+    for layer in _proxy_layers():
+        with tarfile.open(layer) as tar:
+            members = {m.name.removeprefix("./"): m for m in tar.getmembers()}
+        # Each layer sets the owner, mode and time of its parent directories.
+        for name, member in members.items():
+            assert name == "opt" or os.path.dirname(name) in members, name
+            assert member.mode == (0o755 if member.isdir() else 0o644), name
+            assert (member.uid, member.gid, member.mtime) == (0, 0, 0), name
+        proxy += [n for n, m in members.items() if not m.isdir()]
     assert [n for n in proxy if not _MODULE_FILE.fullmatch(n)] == []
+    assert len(proxy) == len(set(proxy)), "a module file is in two layers"
+    blocks = _REQUIRE.findall(Path(os.environ["GO_MOD"]).read_text())
+    wanted = _MODULE.findall("".join(blocks))
+    assert len(wanted) > 100
+    for module, version in wanted:
+        # The proxy writes a capital letter as "!" and the small letter.
+        path = re.sub("[A-Z]", lambda m: "!" + m[0].lower(), module)
+        assert f"opt/go-proxy/{path}/@v/{version}.zip" in proxy
     # The image carries these layers in this order.
-    for i, env in enumerate(["PYTHON_LAYER", "GO_LAYER", "GOPROXY_LAYER"], start=2):
-        blob = _added(i).read_bytes()
-        if blob[:2] == b"\x1f\x8b":
-            blob = gzip.decompress(blob)
-        assert blob == Path(os.environ[env]).read_bytes(), env
+    layers = [Path(os.environ[env]) for env in ["PYTHON_LAYER", "GO_LAYER"]]
+    for blob, layer in zip(_added()[2:-1], layers + _proxy_layers(), strict=True):
+        content = blob.read_bytes()
+        if content[:2] == b"\x1f\x8b":
+            content = gzip.decompress(content)
+        assert content == layer.read_bytes(), layer.name
 
 
 def test_image_runs_the_pinned_mandoline() -> None:
-    last = _added(0)
+    last = _added()[0]
     with tempfile.TemporaryDirectory() as tmp, tarfile.open(last) as layer:
         member = next(
             m for m in layer.getmembers() if m.name.removeprefix("./") == _MANDOLINE
@@ -99,7 +121,7 @@ def test_image_runs_the_pinned_mandoline() -> None:
 
 
 def test_image_runs_the_factory_mandoline_command() -> None:
-    runner_layer = _added(1)
+    runner_layer = _added()[1]
     with tempfile.TemporaryDirectory() as tmp, tarfile.open(runner_layer) as layer:
         member = next(
             m for m in layer.getmembers() if m.name.removeprefix("./") == _RUNNER
@@ -118,7 +140,7 @@ def test_image_runs_the_factory_mandoline_command() -> None:
 
 
 def test_image_installs_the_read_only_wrapper(tmp_path: Path) -> None:
-    with tempfile.TemporaryDirectory() as tmp, tarfile.open(_added(5)) as layer:
+    with tempfile.TemporaryDirectory() as tmp, tarfile.open(_added()[-1]) as layer:
         (member,) = [m for m in layer.getmembers() if not m.isdir()]
         assert member.name.removeprefix("./") == _WRAPPER
         assert member.isfile() and member.mode & 0o111
