@@ -54,6 +54,9 @@ type Region struct {
 	CheckedAt time.Time `json:"checked_at"`
 	Complete  bool      `json:"complete"`
 	Items     []Item    `json:"items"`
+	// Failure says why a read is not complete. It is for the producer's log: a
+	// connector refuses a document with a field that it does not know.
+	Failure string `json:"-"`
 }
 type Snapshot struct {
 	Digest    string    `json:"-"`
@@ -75,7 +78,7 @@ func validLink(raw string) bool {
 
 func validateItem(i Item) error {
 	if i.Title == "" || i.Description == "" || len(i.Title) > 2048 || len(i.Description) > 16384 || len(i.Link) > 4096 || !validLink(i.Link) {
-		return fmt.Errorf("warnings: invalid item")
+		return fmt.Errorf("warnings: invalid item %.80q, link %.120q", i.Title, i.Link)
 	}
 	return nil
 }

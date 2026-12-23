@@ -258,6 +258,11 @@ func TestCollectorRealHTTPContractAndPartial(t *testing.T) {
 			if calls != 6 || s.Regions[1].Complete != (failure == "none") {
 				t.Fatal(calls, s)
 			}
+			for i, r := range s.Regions {
+				if (r.Failure != "") != (i == 1 && failure != "none") {
+					t.Errorf("region %s: failure %q", r.Code, r.Failure)
+				}
+			}
 			b, e := json.Marshal(s)
 			if e != nil {
 				t.Fatal(e)

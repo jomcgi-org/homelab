@@ -60,7 +60,7 @@ func parseFeed(body []byte, name string) ([]Item, error) {
 		switch v := t.(type) {
 		case xml.StartElement:
 			if v.Name.Space != "" && !(v.Name.Local == "creator" && v.Name.Space == "http://purl.org/dc/elements/1.1/") {
-				return nil, fmt.Errorf("warnings: unexpected namespace")
+				return nil, fmt.Errorf("warnings: unexpected namespace %.80q on %.40q", v.Name.Space, v.Name.Local)
 			}
 			parent := ""
 			if len(stack) > 0 {
@@ -68,7 +68,7 @@ func parseFeed(body []byte, name string) ([]Item, error) {
 			}
 			allowed := map[string]string{"": " rss ", "rss": " channel ", "channel": " title link description language copyright pubDate creator item ", "item": " title link description guid enclosure "}
 			if !strings.Contains(allowed[parent], " "+v.Name.Local+" ") {
-				return nil, fmt.Errorf("warnings: unexpected XML element")
+				return nil, fmt.Errorf("warnings: unexpected XML element %.40q in %q", v.Name.Local, parent)
 			}
 			if parent == "" {
 				roots++
@@ -120,10 +120,12 @@ func parseFeed(body []byte, name string) ([]Item, error) {
 	}
 	c := f.Channels[0]
 	if c.Title != "Met Office warnings for "+name || c.Link != OfficialURL || c.Description != "Weather warnings of severe and extreme weather from the Met Office" || len(c.Items) > MaxItems {
-		return nil, fmt.Errorf("warnings: unexpected channel")
+		return nil, fmt.Errorf("warnings: unexpected channel %.80q, link %.120q, %d items", c.Title, c.Link, len(c.Items))
 	}
+	// No age limit. A quiet feed keeps an old date: the six feeds of 2026-11-13
+	// were empty and dated 2026-11-10.
 	if _, e := http.ParseTime(c.Published); e != nil {
-		return nil, fmt.Errorf("warnings: missing channel issue date")
+		return nil, fmt.Errorf("warnings: channel issue date %.40q", c.Published)
 	}
 	out := make([]Item, 0, len(c.Items))
 	for _, raw := range c.Items {
@@ -138,41 +140,46 @@ func parseFeed(body []byte, name string) ([]Item, error) {
 
 // Collect fetches exactly six fixed public destinations, with no credentials,
 // redirects, revalidation or configurable upstream URL. A failure emits a region
-// with Complete=false and no source clock. Every successful read is a full 200.
+// with Complete=false, no source clock and its Failure. Every successful read is
+// a full 200.
 func Collect(ctx context.Context, transport http.RoundTripper, now func() time.Time) *Snapshot {
 	client := &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	s := &Snapshot{Version: 1}
 	for _, code := range Regions {
 		r := Region{Code: code}
-		func() {
+		if e := func() error {
 			req, e := http.NewRequestWithContext(ctx, http.MethodGet, FeedBase+code, nil)
 			if e != nil {
-				return
+				return e
 			}
 			req.Header.Set("User-Agent", "scotland-connector-warnings/1 (+https://jomcgi.dev/scotland/v1/method)")
 			req.Header.Set("Cache-Control", "no-cache")
 			resp, e := client.Do(req)
 			if e != nil {
-				return
+				return e
 			}
 			defer resp.Body.Close()
 			if resp.StatusCode != http.StatusOK {
-				return
+				return fmt.Errorf("HTTP %d", resp.StatusCode)
 			}
 			// Reject known intermediary cache age: collection must observe upstream.
 			if age := resp.Header.Get("Age"); age != "" && age != "0" {
-				return
+				return fmt.Errorf("copy from a cache, Age %.20q", age)
 			}
 			b, e := io.ReadAll(io.LimitReader(resp.Body, MaxFeedBytes+1))
 			if e != nil {
-				return
+				return e
 			}
 			items, e := ParseFeed(b, code)
 			if e != nil {
-				return
+				return e
 			}
 			r.Items, r.Complete, r.CheckedAt = items, true, now().UTC()
-		}()
+			return nil
+		}(); e != nil {
+			// An XML error can quote a name as long as the feed.
+			r.Failure = fmt.Sprintf("%.400s", e)
+		}
 		s.Regions = append(s.Regions, r)
 	}
 	s.CreatedAt = now().UTC()

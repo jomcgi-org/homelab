@@ -83,16 +83,20 @@ func encode(s *warnings.Snapshot) ([]byte, error) {
 	return body, nil
 }
 
-// incomplete names the regions that a run did not observe.
+// incomplete names the regions that a run did not observe, each with its cause.
 func incomplete(s *warnings.Snapshot) []string {
 	var out []string
 	for _, r := range s.Regions {
 		if !r.Complete {
-			out = append(out, r.Code)
+			out = append(out, r.Code+": "+r.Failure)
 		}
 	}
 	return out
 }
+
+// logLine is one line of the failure log. The cluster's log agent drops a line
+// without a level. The quotes keep control characters of a feed out of the log.
+func logLine(err error) string { return fmt.Sprintf("level=warn msg=%q", err.Error()) }
 
 func main() {
 	collect := flag.Bool("collect", false, "explicitly fetch the six public RSS feeds")
@@ -126,7 +130,7 @@ func main() {
 	}
 	s := warnings.Collect(ctx, transport, now)
 	if err := run(ctx, s, pub, *publish); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, logLine(err))
 		os.Exit(1)
 	}
 }
@@ -143,14 +147,17 @@ func run(ctx context.Context, s *warnings.Snapshot, pub publication, publish boo
 	if _, err := os.Stdout.Write(append(body, '\n')); err != nil {
 		return err
 	}
+	// A failed write must not hide why a region failed.
+	var failed []error
+	if missing := incomplete(s); len(missing) > 0 {
+		failed = append(failed, fmt.Errorf("incomplete regions %s", strings.Join(missing, "; ")))
+	}
 	if publish {
 		if err := pub.client.Put(ctx, pub.bucket, pub.key, body, publishCache); err != nil {
-			return fmt.Errorf("publish %s/%s: %w", pub.bucket, pub.key, err)
+			failed = append(failed, fmt.Errorf("publish %s/%s: %w", pub.bucket, pub.key, err))
+		} else {
+			fmt.Fprintf(os.Stderr, "published %s/%s (%d bytes)\n", pub.bucket, pub.key, len(body))
 		}
-		fmt.Fprintf(os.Stderr, "published %s/%s (%d bytes)\n", pub.bucket, pub.key, len(body))
 	}
-	if missing := incomplete(s); len(missing) > 0 {
-		return fmt.Errorf("incomplete regions %s", strings.Join(missing, ","))
-	}
-	return nil
+	return errors.Join(failed...)
 }
