@@ -178,7 +178,9 @@ patches:
   # Private ghcr.io pulls through a kubelet credential plugin (HOME-539).
   - path: patches/atelet-image-credentials.yaml
   # Allow a minute for new checkpoints to accumulate before uploading. After five
-  # minutes the atelet can detach a checkpoint with a durable remote copy.
+  # minutes the atelet can detach a checkpoint with a durable remote copy. Cap
+  # the node-local shared snapshot file cache at 20 GiB (default 0 is unbounded)
+  # so retired tag snapshots are LRU-evicted before filling /var/lib/ate.
   - target:
       kind: DaemonSet
       name: atelet
@@ -192,6 +194,9 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/args/-
         value: --snapshot-detach-delay=5m
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --snapshot-cache-max-bytes=21474836480
   # Worker pods request their atunnel identity certificate on P-384 (HOME-1425,
   # fork flag). The podidentity CA does not change here; HOME-1426 rotates the
   # CA pools.
