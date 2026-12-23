@@ -113,9 +113,9 @@ func (s *Store) EstimateMicros(_ string, _ string, requestBytes int64) int64 {
 	}
 	est := DefaultCallEstimateMicros
 	if requestBytes > 0 {
-		// ~4 bytes per token, ~$3/1M input tokens = 0.003 micros/token; keep conservative floor.
-		extra := (requestBytes / 4) * 3 / 1000
-		est += extra
+		// About 4 bytes per token and $3 per million input tokens, which is
+		// 3 microdollars per token.
+		est += requestBytes / 4 * 3
 	}
 	return est
 }
@@ -127,7 +127,8 @@ func (s *Store) ActualMicros(_ string, _ string, u relay.TokenUsage) int64 {
 		uncached = 0
 	}
 	// Conservative blended rate: $3/M uncached input, $0.30/M cached input, $15/M output.
-	micros := (uncached*3000 + u.CachedInput*300 + u.Output*15000) / 1_000_000
+	// The factors are in thousandths of a microdollar per token.
+	micros := (uncached*3000 + u.CachedInput*300 + u.Output*15000) / 1000
 	if micros == 0 && (u.Input > 0 || u.Output > 0) {
 		return 1
 	}
