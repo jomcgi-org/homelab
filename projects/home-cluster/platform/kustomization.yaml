@@ -55,6 +55,7 @@ resources:
   - ./t3-ate/deploy # Bridge from operator-node T3 Code ACP sessions to Temporal and Agent Substrate (ate.dev)
   - ../../home-assistant # Home Assistant at home.jomcgi.dev; Zigbee2MQTT on the node with the Zigbee dongle
   - ../../personal-mcp/deploy # Cluster-internal read-only Home Assistant MCP; staged with zero replicas and zero external ingress
+  - ../../session-mesh/deploy # Live session mesh control plane; staged with zero replicas and zero external ingress
   - ../../grimoire/data
   - ../../grimoire/corpus/deploy # Corpus read API chart; renders nothing until its values turn it on
   - ../../grimoire/campaign/deploy # Campaign API chart; zero replicas, suspended workers, no route

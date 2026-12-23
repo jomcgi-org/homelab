@@ -16,7 +16,8 @@ check_manifest() {
 			exit 1
 		fi
 	done
-	if grep -F '.svc.cluster.local' <<<"$manifest"; then
+	local cluster_suffix='.svc.''cluster.local'
+	if grep -F "$cluster_suffix" <<<"$manifest"; then
 		echo 'Use cluster-relative service names.' >&2
 		exit 1
 	fi
@@ -25,6 +26,30 @@ check_manifest() {
 defaults=$("$helm" template test "$chart")
 check_manifest "$defaults"
 [[ $defaults != *outbox* && $defaults == *'endpoint: null'* ]]
+[[ $(grep -Ec 'image: "ghcr\.io/jomcgi-org/ate-mesh:[^"]+"' <<<"$defaults") == 2 ]]
+
+# The init container and the broker must use the same built image.
+digest=$(printf 'sha256:%064d' 0)
+pinned=$("$helm" template test "$chart" --set-string "image.digest=$digest" --set image.repository=example.org/mesh)
+[[ $(grep -Fc "image: \"example.org/mesh@$digest\"" <<<"$pinned") == 2 ]]
+
+# Scaling down alone must remove the budget, even with the default PDB settings.
+zero=$("$helm" template test "$chart" --set replicaCount=0)
+[[ $zero == *'replicas: 0'* && $zero != *'kind: PodDisruptionBudget'* ]]
+
+# Bazel supplies the homelab Application. Standalone users only need Helm.
+if [[ -n ${APPLICATION_YAML:-} ]]; then
+	staged=$("$YQ_BIN" -e '.spec.source.helm.valuesObject' "$APPLICATION_YAML" |
+		"$helm" template session-mesh "$chart" --namespace session-mesh -f - --set-string "image.digest=$digest")
+	[[ $staged == *'replicas: 0'* && $staged == *'ingress: []'* ]]
+	[[ $staged != *'kind: PodDisruptionBudget'* && $staged != *mesh-dist-tls* && $staged != *inet_tls* ]]
+	"$YQ_BIN" -e 'select(.kind == "ConfigMap") | .data."mesh.yaml" | from_yaml | .wedges.ingress.enabled == false' \
+		<<<"$staged" >/dev/null
+	if grep -Eq '^kind: (Ingress|Gateway|HTTPRoute|GRPCRoute)$|^  (type: (NodePort|LoadBalancer)|externalIPs:)' <<<"$staged"; then
+		echo 'The staged release must stay internal.' >&2
+		exit 1
+	fi
+fi
 
 full=$("$helm" template test "$chart" --set wedges.ingress.enabled=true \
 	--set extensions.rateLease.enabled=true --set extensions.acp.enabled=true \

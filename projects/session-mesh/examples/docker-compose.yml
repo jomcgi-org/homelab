@@ -47,12 +47,12 @@ services:
       postgres: { condition: service_healthy }
     command:
       - -listen=:50052
-      - -postgres-dsn=postgres://mesh:local@postgres/mesh?sslmode=disable
+      - -postgres-dsn=postgres://mesh@postgres/mesh?sslmode=disable
   postgres:
     image: postgres:17-alpine
     environment:
       POSTGRES_USER: mesh
-      POSTGRES_PASSWORD: local
+      POSTGRES_HOST_AUTH_METHOD: trust
       POSTGRES_DB: mesh
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "mesh"]

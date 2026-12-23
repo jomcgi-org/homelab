@@ -1,0 +1,8 @@
+base = "busybox"
+repository = "ghcr.io/jomcgi/homelab/projects/session-mesh/adapters/kubernetes"
+entrypoint = ["/usr/local/bin/kubernetes-adapter"]
+build_test = true
+
+[[binaries]]
+target = "//projects/session-mesh/adapters/kubernetes:kubernetes-adapter"
+dest = "/usr/local/bin/kubernetes-adapter"

@@ -23,6 +23,7 @@ APPLICATIONS = [
     "jomcgi-site",
     "personal-mcp",
     "scotland-connector",
+    "session-mesh",
     "stars-forecast",
 ]
 
