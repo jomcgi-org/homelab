@@ -65,10 +65,14 @@ DEPLOY = {
         "  - ref: values\n"
         "    targetRevision: HEAD\n"
     ),
+    "deploy/application-prod.yaml": (
+        "source:\n  chart: demo\n  targetRevision: 0.0.9\n"
+    ),
     "deploy/values.yaml": "size: 1\n",
     "deploy/BUILD": "# one target\n",
+    "deploy/runbook.md": "About the alerts.\n",
     "dev/deploy/values.yaml": "size: 1\n",
-    "README.md": "About the demo.\n",
+    "server/main.go": "package main\n",
 }
 
 
@@ -137,7 +141,17 @@ def digest(tmp_path, monkeypatch):
             edit(DEPLOY, "deploy/application.yaml", "0.1.0", "0.2.0"),
             id="version that the Application names",
         ),
+        pytest.param(
+            PACKAGE,
+            edit(DEPLOY, "deploy/application-prod.yaml", "0.0.9", "0.1.0"),
+            id="promotion to production",
+        ),
         pytest.param(PACKAGE, without(DEPLOY, "deploy/BUILD"), id="BUILD file"),
+        pytest.param(
+            PACKAGE,
+            edit(DEPLOY, "deploy/runbook.md", "alerts", "metrics"),
+            id="Markdown file beside the deploy files",
+        ),
         pytest.param(
             without(PACKAGE, "charts/library/BUILD")
             | {"charts/library/defs.bzl": "", "charts/library/BUILD.bazel": ""},
@@ -146,7 +160,7 @@ def digest(tmp_path, monkeypatch):
         ),
         pytest.param(
             PACKAGE,
-            DEPLOY | {"README.md": "New text.\n"},
+            DEPLOY | {"server/main.go": "package other\n"},
             id="file outside the release",
         ),
     ],
@@ -240,6 +254,16 @@ def test_annotations_only_for_the_source_commit(digest, built):
             PACKAGE,
             edit(DEPLOY, "deploy/application.yaml", "HEAD", "stable"),
             id="git ref that the Application names",
+        ),
+        pytest.param(
+            PACKAGE,
+            edit(DEPLOY, "deploy/application-prod.yaml", "demo", "other"),
+            id="chart that the Application of production names",
+        ),
+        pytest.param(
+            PACKAGE | {"files/prompt.md": "Be kind.\n"},
+            DEPLOY,
+            id="Markdown file in the package",
         ),
     ],
 )
