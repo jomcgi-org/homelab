@@ -38,6 +38,9 @@ var (
 	ErrLoginRequired = errors.New("codex_login_required")
 	// ErrUnavailable is a transient refresh or storage failure.
 	ErrUnavailable = errors.New("codex_grant_unavailable")
+	// errCallerLeft answers a caller whose context ended first. That says
+	// nothing about the grant, so nothing is recorded.
+	errCallerLeft = fmt.Errorf("%w: the caller left", ErrUnavailable)
 )
 
 // Token is a usable Codex access token and its ChatGPT account.
@@ -149,13 +152,15 @@ func (m *Manager) AccessToken(ctx context.Context) (result Token, resultErr erro
 	ctx, logger, report := m.diagnostics(ctx)
 	var refreshFailed bool
 	defer func() {
-		if resultErr != nil || refreshFailed {
+		if refreshFailed || resultErr != nil && !errors.Is(resultErr, errCallerLeft) {
 			report()
 		}
 	}()
 
 	grant := m.opts.Grant
 	if m.broker.NeedsLogin(grant) {
+		// The provider can refuse the grant after the last caller has left.
+		m.opts.Metrics.SetGrantState(grant, "login_required")
 		return m.cached(ctx, logger, ErrLoginRequired)
 	}
 	if m.refreshBlocked() {
@@ -171,6 +176,9 @@ func (m *Manager) AccessToken(ctx context.Context) (result Token, resultErr erro
 	if err == nil {
 		m.recordSuccess(expiry)
 		return m.token(logger, access, expiry)
+	}
+	if callerLeft(ctx, err) {
+		return Token{}, errCallerLeft
 	}
 	refreshFailed = true
 	switch {
@@ -197,6 +205,12 @@ func (m *Manager) AccessToken(ctx context.Context) (result Token, resultErr erro
 	m.opts.Metrics.SetGrantState(grant, state)
 	logger.Error("codex grant refresh failed", "grant", grant, "state", state, "err", err)
 	return m.cached(ctx, logger, ErrUnavailable)
+}
+
+// callerLeft reports that err only says that ctx ended. A refresh goes on
+// without its callers, so its own failure still counts.
+func callerLeft(ctx context.Context, err error) bool {
+	return ctx.Err() != nil && errors.Is(err, ctx.Err())
 }
 
 // refreshBlocked exposes a consumed token as an operator recovery condition.
@@ -247,7 +261,7 @@ func (m *Manager) recordSuccess(expiry time.Time) {
 func (m *Manager) RefreshRejected(ctx context.Context, rejected string) (result Token, resultErr error) {
 	ctx, logger, report := m.diagnostics(ctx)
 	defer func() {
-		if resultErr != nil {
+		if resultErr != nil && !errors.Is(resultErr, errCallerLeft) {
 			report()
 		}
 	}()
@@ -263,7 +277,9 @@ func (m *Manager) RefreshRejected(ctx context.Context, rejected string) (result 
 	case m.rejectSlot <- struct{}{}:
 		defer func() { <-m.rejectSlot }()
 	case <-ctx.Done():
-		return Token{}, ErrUnavailable
+	}
+	if ctx.Err() != nil {
+		return Token{}, errCallerLeft
 	}
 	if access, expiry, err := m.broker.CachedAccessToken(grant, ctx); err == nil && access != rejected {
 		return m.token(logger, access, expiry)
@@ -346,6 +362,9 @@ func (m *Manager) Run(ctx context.Context) {
 func (m *Manager) Check(ctx context.Context) {
 	outcome := "ok"
 	_, err := m.AccessToken(ctx)
+	if ctx.Err() != nil {
+		return
+	}
 	switch {
 	case errors.Is(err, ErrLoginRequired):
 		outcome = "login_required"

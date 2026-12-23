@@ -667,6 +667,61 @@ func TestRelayRejectedGrantDiagnostics(t *testing.T) {
 	}
 }
 
+// leavingCaller closes the actor's request just before the relay asks the
+// grant for a token, or for a new one after a refusal.
+type leavingCaller struct {
+	TokenSource
+	leave     context.CancelFunc
+	atRefusal bool
+}
+
+func (l leavingCaller) AccessToken(ctx context.Context) (grant.Token, error) {
+	if !l.atRefusal {
+		l.leave()
+	}
+	return l.TokenSource.AccessToken(ctx)
+}
+
+func (l leavingCaller) RefreshRejected(ctx context.Context, rejected string) (grant.Token, error) {
+	l.leave()
+	return l.TokenSource.RefreshRejected(ctx, rejected)
+}
+
+func TestRelayActorThatLeavesIsNoGrantFailure(t *testing.T) {
+	for _, atRefusal := range []bool{false, true} {
+		t.Run(fmt.Sprintf("atRefusal=%t", atRefusal), func(t *testing.T) {
+			h := newHarness(t, true)
+			h.backend.set(func(b *backend) { b.accepts = func(string) bool { return false } })
+			recorder := recordRelaySpans(t, true)
+			ctx, leave := context.WithCancel(context.Background())
+			defer leave()
+			h.handler.Tokens = leavingCaller{h.handler.Tokens, leave, atRefusal}
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{}`)).WithContext(ctx)
+			req.Header.Set("Authorization", "Bearer "+h.actorJWT())
+			rec := httptest.NewRecorder()
+			h.handler.ServeHTTP(rec, req)
+			if got := testutil.ToFloat64(h.metrics.RelayRequests.WithLabelValues("client_canceled", "4xx")); got != 1 || rec.Body.Len() != 0 {
+				t.Errorf("client_canceled = %v, answer %q", got, rec.Body)
+			}
+			if h.auth.RefreshCalls() != 0 {
+				t.Errorf("%d refreshes for an actor that left", h.auth.RefreshCalls())
+			}
+			for _, state := range []string{"error", "login_required", "missing", "refresh_blocked"} {
+				if testutil.ToFloat64(h.metrics.GrantState.WithLabelValues("codex-primary", state)) != 0 {
+					t.Errorf("grant state is %s", state)
+				}
+			}
+			for _, span := range recorder.Ended() {
+				for _, event := range span.Events() {
+					if event.Name == "grant.failure" {
+						t.Errorf("span %s has a grant failure", span.Name())
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestRelayRefusesUpstreamRedirects(t *testing.T) {
 	h := newHarness(t, true)
 	var followed atomic.Int64

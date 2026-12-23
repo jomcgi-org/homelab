@@ -424,6 +424,9 @@ func (rl *Relay) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 			if v2Guard != nil {
 				v2Guard.cleanZero = true
 			}
+			if r.Context().Err() != nil {
+				return outcome{"client_canceled", 499}
+			}
 			w.Header().Set("Retry-After", "60")
 			return writeError(w, http.StatusServiceUnavailable, ErrGrantUnavailable, "grant_unavailable", nil)
 		}
@@ -523,6 +526,8 @@ func (rl *Relay) token(w http.ResponseWriter, ctx context.Context) (grant.Token,
 	switch {
 	case errors.Is(err, grant.ErrLoginRequired):
 		return tok, writeError(w, http.StatusUnauthorized, ErrLoginRequired, "login_required", nil), false
+	case err != nil && ctx.Err() != nil:
+		return tok, outcome{"client_canceled", 499}, false
 	case err != nil:
 		w.Header().Set("Retry-After", "60")
 		return tok, writeError(w, http.StatusServiceUnavailable, ErrGrantUnavailable, "grant_unavailable", nil), false
