@@ -806,6 +806,120 @@ defmodule Mesh.RouteSyncTest do
     assert Enum.any?(recovered_cfg.virtual_hosts, &(&1.name == live.route_id))
   end
 
+  @tag :tmp_dir
+  test "same-sequence recovery preserves unpublished route changes across a failed deny retry", ctx do
+    start_supervised!(%{id: :retry_seq_pg, start: {:pg, :start_link, [__MODULE__.RetrySeqPG]}})
+    real_store = start_supervised!({Mesh.Store.Route, name: nil, backend: :disk, data_dir: ctx.tmp_dir})
+    flaky = start_supervised!({FlakyStore, store: real_store})
+
+    peer_opts = [
+      route_table: __MODULE__.RetrySeqPeerTable,
+      route_sync: __MODULE__.RetrySeqPeer,
+      node_incarnation: "retry-seq-owner",
+      clustered: true,
+      pg: __MODULE__.RetrySeqPG,
+      lease_ttl_ms: 5_000,
+      sandbox_domain: @domain
+    ]
+
+    peer =
+      start_supervised!({RouteSync, Keyword.put(peer_opts, :name, peer_opts[:route_sync])},
+        id: :retry_seq_peer
+      )
+
+    {:ok, live} = RouteSync.put_route(route(), peer_opts)
+
+    opts = [
+      route_table: __MODULE__.RetrySeqTable,
+      route_sync: __MODULE__.RetrySeqSync,
+      route_store: flaky,
+      clustered: true,
+      pg: __MODULE__.RetrySeqPG,
+      lease_ttl_ms: 50,
+      sandbox_domain: @domain
+    ]
+
+    sync = start_supervised!({RouteSync, Keyword.put(opts, :name, opts[:route_sync])}, id: :retry_seq_sync)
+
+    rds_opts =
+      Keyword.merge(opts,
+        xds: __MODULE__.RetrySeqXDS,
+        experimental_rds: true,
+        local_dev_only: true
+      )
+
+    start_supervised!({Mesh.XDS, Keyword.put(rds_opts, :name, rds_opts[:xds])}, id: :retry_seq_xds)
+
+    assert_eventually(fn ->
+      match?({:ok, _}, RouteSync.lookup_route(live.route_id, opts)) and
+        not MapSet.member?(:sys.get_state(sync).incomplete, "retry-seq-owner")
+    end)
+
+    # Disconnect the peer and let its lease expire on the replica.
+    :ok = :pg.leave(__MODULE__.RetrySeqPG, {RouteSync, :owners}, peer)
+
+    assert_eventually(fn ->
+      RouteSync.lookup_route(live.route_id, opts) == {:error, :not_found} and
+        MapSet.member?(:sys.get_state(sync).incomplete, "retry-seq-owner")
+    end, 400)
+
+    assert {:ok, %{"version_info" => post_expiry_version, "resources" => [post_expiry_cfg]}} =
+             Mesh.XDS.handle_rds_request(%{}, rds_opts)
+
+    refute Enum.any?(post_expiry_cfg.virtual_hosts, &(&1.name == live.route_id))
+
+    # Block deny writes and inject an unrelated pending deny while reconnecting the
+    # peer at the same sequence so the route restores on a failed pull.
+    :ok = FlakyStore.set_fail_deny(flaky, true)
+
+    unrelated_deny = %{
+      kind: :principal,
+      tenant_id: "t",
+      actor_uid: "unrelated-actor",
+      revocation_version: 1,
+      expires_at_ms: System.system_time(:millisecond) + 60_000,
+      emitted_at_ms: System.system_time(:millisecond),
+      deleted: false
+    }
+
+    :ok = RouteSync.merge_remote_snapshot("other-owner", 1, [], [unrelated_deny], opts)
+    assert map_size(:sys.get_state(sync).pending_denies) == 1
+
+    # Capture the vector version after the unrelated deny landed (still missing the route).
+    assert {:ok, %{"version_info" => before_retry_version, "resources" => [before_retry_cfg]}} =
+             Mesh.XDS.handle_rds_request(%{}, rds_opts)
+
+    refute Enum.any?(before_retry_cfg.virtual_hosts, &(&1.name == live.route_id))
+
+    :ok = :pg.join(__MODULE__.RetrySeqPG, {RouteSync, :owners}, peer)
+
+    # The route restores in ETS, but completion fails due to the pending deny.
+    assert_eventually(fn ->
+      s = :sys.get_state(sync)
+
+      match?({:ok, _}, RouteSync.lookup_route(live.route_id, opts)) and
+        MapSet.member?(s.changed_owners, "retry-seq-owner") and
+        MapSet.member?(s.incomplete, "retry-seq-owner")
+    end, 400)
+
+    # Now recover deny writes. On the retry pull the route is already live and
+    # skipped, yet completion must still advance the vector so RDS serves it.
+    :ok = FlakyStore.set_fail_deny(flaky, false)
+    send(sync, :sync_authority)
+
+    assert_eventually(fn ->
+      s = :sys.get_state(sync)
+      s.pending_denies == %{} and not MapSet.member?(s.incomplete, "retry-seq-owner")
+    end, 400)
+
+    assert {:ok, %{"version_info" => recovered_version, "resources" => [recovered_cfg]}} =
+             Mesh.XDS.handle_rds_request(%{"version_info" => before_retry_version}, rds_opts)
+
+    assert recovered_version != before_retry_version
+    assert recovered_version != post_expiry_version
+    assert Enum.any?(recovered_cfg.virtual_hosts, &(&1.name == live.route_id))
+  end
+
   @tag :cluster
   test "pg joins pull existing routes, drain transfers ownership and revokes reach peers", %{
     route: route
