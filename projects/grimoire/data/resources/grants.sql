@@ -107,6 +107,7 @@ $grants$;
 -- A policy change locks its table, and page reads queue behind a waiting lock.
 -- After 5 seconds the wait fails, and the Job tries again.
 SET LOCAL lock_timeout = '5s';
+/* invariant: HOME-2264-1 */
 DO $corpus$
 DECLARE
   -- IN hashes the shared entities once for each query. EXISTS made the graph
