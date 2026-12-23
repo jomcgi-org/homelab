@@ -17,7 +17,7 @@ type transport func(*http.Request) (*http.Response, error)
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // stuckApp is an enrolled app whose operation has run for two hours.
-const stuckApp = `{"metadata":{"resourceVersion":"43"},"spec":{"project":"default","source":{"targetRevision":"HEAD"},"syncPolicy":{"automated":{}}},"operation":{"sync":{"revision":"old"}},"status":{"sync":{"revision":"abc"},"operationState":{"phase":"Running","startedAt":"%s"}}}`
+const stuckApp = `{"metadata":{"resourceVersion":"43"},"spec":{"project":"default","source":{"targetRevision":"HEAD"},"syncPolicy":{"automated":{}}},"operation":{"sync":{"revision":"old"}},"status":{"sync":{"revision":"abc"},"operationState":{"phase":"Running","startedAt":"%s","syncResult":{"revision":"old"}}}}`
 
 func stuck(started time.Time) (application, string) {
 	raw := fmt.Sprintf(stuckApp, started.UTC().Format(time.RFC3339))
@@ -28,16 +28,20 @@ func stuck(started time.Time) (application, string) {
 	return a, raw
 }
 
+// rendered answers a manifests request. Each revision has its own manifest.
+func rendered(r *http.Request) (*http.Response, error) {
+	return answer(fmt.Sprintf(`{"manifests":["{\"kind\":\"ConfigMap\",\"data\":{\"rev\":\"%s\"}}"]}`, r.URL.Query().Get("revision")))
+}
+
 func TestPinnedRevisionSequence(t *testing.T) {
 	var calls []string
-	raw := `{"metadata":{"resourceVersion":"43"},"spec":{"project":"default","source":{"targetRevision":"0.211.18"},"syncPolicy":{"automated":{}}},"operation":{"sync":{"revision":"0.202.16"}},"status":{"sync":{"revision":"0.211.18"},"operationState":{"retryCount":60,"phase":"Running","startedAt":"2026-12-04T08:43:00Z"}}}`
+	raw := `{"metadata":{"resourceVersion":"43"},"spec":{"project":"default","source":{"targetRevision":"0.211.18"},"syncPolicy":{"automated":{}}},"operation":{"sync":{"revision":"0.202.16"}},"status":{"sync":{"revision":"0.211.18"},"operationState":{"retryCount":60,"phase":"Running","startedAt":"2026-12-04T08:43:00Z","syncResult":{"revision":"0.202.16"}}}}`
 	var a application
 	if err := json.Unmarshal([]byte(raw), &a); err != nil {
 		t.Fatal(err)
 	}
 	current := a
-	op := json.RawMessage(`{"sync":{"revision":"0.211.18"}}`)
-	current.Operation = &op
+	current.Status.OperationState.SyncResult.Revision = "0.211.18"
 	if eligible(current, "0.211.18") {
 		t.Fatal("current revision eligible for termination")
 	}
@@ -45,7 +49,7 @@ func TestPinnedRevisionSequence(t *testing.T) {
 		calls = append(calls, r.Method+" "+r.URL.RequestURI())
 		body := raw
 		if strings.HasSuffix(r.URL.Path, "/manifests") {
-			body = `{"revision":"0.211.18","manifests":["{\"kind\":\"ConfigMap\"}"]}`
+			return rendered(r)
 		}
 		switch r.Method {
 		case "DELETE":
@@ -74,7 +78,7 @@ func TestPinnedRevisionSequence(t *testing.T) {
 	if err := heal(path, "0.211.18", &a, 2); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"GET /api/v1/applications/app?refresh=hard", "GET /api/v1/applications/app/manifests?revision=0.211.18", "GET /api/v1/applications/app", "DELETE /api/v1/applications/app/operation", "GET /api/v1/applications/app", "GET /api/v1/applications/app/manifests?revision=0.211.18", "POST /api/v1/applications/app/sync"}
+	want := []string{"GET /api/v1/applications/app?refresh=hard", "GET /api/v1/applications/app?refresh=normal", "GET /api/v1/applications/app/manifests?revision=0.211.18", "GET /api/v1/applications/app/manifests?revision=0.202.16", "GET /api/v1/applications/app/manifests?revision=0.211.18", "GET /api/v1/applications/app", "DELETE /api/v1/applications/app/operation", "GET /api/v1/applications/app", "GET /api/v1/applications/app/manifests?revision=0.211.18", "POST /api/v1/applications/app/sync"}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatal(calls)
 	}
@@ -161,7 +165,7 @@ func TestStuckAlertConsumesBudgetAndExportsFailure(t *testing.T) {
 				body = strings.Replace(body, "Running", "Failed", 1)
 			}
 		case syncAttempt && strings.HasSuffix(r.URL.Path, "/manifests"):
-			body = `{"revision":"abc","manifests":["{\"kind\":\"ConfigMap\"}"]}`
+			body = `{"manifests":["{\"kind\":\"ConfigMap\"}"]}`
 		case syncAttempt && r.Method == "POST":
 			body = "{}"
 
@@ -249,6 +253,9 @@ func TestStuckAlertConsumesBudgetAndExportsFailure(t *testing.T) {
 			t.Fatal("matching recovery count", err)
 		}
 	}
+	if !strings.Contains(metrics.Load().(string), `argocd_healer_covering{name="grafana"} 0`) {
+		t.Fatal("covers a revision with no attempts left")
+	}
 }
 
 func TestRecoveryIdentity(t *testing.T) {
@@ -265,13 +272,24 @@ func TestRecoveryIdentity(t *testing.T) {
 }
 
 func TestTerminationGuard(t *testing.T) {
+	started := time.Now().Add(-2 * time.Hour)
 	for _, tc := range []struct{ from, to string }{
-		{"default", "other"}, {"Running", "Terminating"}, {`"sync":{"revision":"old"}},`, `"sync":{"revision":"abc"}},`}, {`"phase":"Running"`, `"syncResult":{"resources":[{"hookType":"PreSync","hookPhase":"Running"}]},"phase":"Running"`}, {"43", "44"},
+		{started.UTC().Format(time.RFC3339), started.Add(time.Minute).UTC().Format(time.RFC3339)},
+		{`"operation":{"sync":{"revision":"old"}}`, `"operation":{"sync":{"revision":"other"}}`},
+		{`"operation":{"sync":{"revision":"old"}},`, ""},
+		{"default", "other"},
+		{"Running", "Terminating"},
+		{`"syncResult":{"revision":"old"}`, `"syncResult":{"revision":"abc"}`},
+		{`"syncResult":{"revision":"old"}`, `"syncResult":{"revision":"old","resources":[{"hookType":"PreSync","hookPhase":"Running"}]}`},
+		{"43", "44"},
 	} {
-		a, raw := stuck(time.Now().Add(-2 * time.Hour))
+		a, raw := stuck(started)
 		client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Query().Get("refresh") == "normal" {
+				return answer(raw)
+			}
 			if strings.HasSuffix(r.URL.Path, "/manifests") {
-				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"revision":"abc","manifests":["{\"kind\":\"ConfigMap\"}"]}`))}, nil
+				return rendered(r)
 			}
 			if r.Method != "GET" {
 				t.Fatal("unsafe termination", tc)
@@ -283,9 +301,10 @@ func TestTerminationGuard(t *testing.T) {
 		}
 	}
 	client.Transport = nil
-	young, _ := stuck(time.Now())
-	if eligible(young, "abc") {
-		t.Fatal("young operation eligible")
+	for minutes, want := range map[time.Duration]bool{59: false, 61: true} {
+		if a, _ := stuck(time.Now().Add(-minutes * time.Minute)); eligible(a, "abc") != want {
+			t.Fatalf("operation of %d minutes: eligible = %t", minutes, !want)
+		}
 	}
 }
 
@@ -300,8 +319,11 @@ func TestUnsafeApplicationOptions(t *testing.T) {
 }
 
 func TestRenderFailurePreservesRunningOperation(t *testing.T) {
-	a, _ := stuck(time.Now().Add(-2 * time.Hour))
+	a, raw := stuck(time.Now().Add(-2 * time.Hour))
 	client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Query().Get("refresh") == "normal" {
+			return answer(raw)
+		}
 		if r.Method != "GET" || !strings.HasSuffix(r.URL.Path, "/manifests") {
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL)
 		}
@@ -313,6 +335,33 @@ func TestRenderFailurePreservesRunningOperation(t *testing.T) {
 	}
 }
 
+// Most commits do not change the app. The running sync then applies the
+// manifests of the target already. When one of the three renders fails, the
+// healer cannot tell. It leaves the sync alone in each case.
+func TestUnchangedManifestsKeepTheSync(t *testing.T) {
+	defer func() { client.Transport = nil }()
+	for failing, want := range []string{"the running sync applies the manifests of the target", "HTTP 500", "HTTP 500", "HTTP 500"} {
+		a, raw := stuck(time.Now().Add(-2 * time.Hour))
+		renders := 0
+		client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+			if r.Method != "GET" {
+				t.Fatalf("%s although render %d failed or changed nothing", r.Method, failing)
+			}
+			if !strings.HasSuffix(r.URL.Path, "/manifests") {
+				return answer(raw)
+			}
+			res, err := answer(`{"manifests":["{\"kind\":\"ConfigMap\"}"]}`)
+			if renders++; renders == failing {
+				res.StatusCode = 500
+			}
+			return res, err
+		})
+		if err := heal(api+"app", "abc", &a, 2); err == nil || err.Error() != want {
+			t.Fatal(failing, err)
+		}
+	}
+}
+
 func TestRunningReplacementWithheld(t *testing.T) {
 	for _, advanced := range []bool{true, false} {
 		a, raw := stuck(time.Now().Add(-2 * time.Hour))
@@ -321,14 +370,9 @@ func TestRunningReplacementWithheld(t *testing.T) {
 			body := raw
 			switch {
 			case strings.HasSuffix(r.URL.Path, "/manifests"):
-				if r.URL.Query().Get("revision") != "HEAD" {
-					t.Fatal(r.URL)
-				}
-				revision := "abc"
-				if advanced {
-					revision = "def"
-				}
-				body = fmt.Sprintf(`{"revision":"%s","manifests":["{\"kind\":\"ConfigMap\"}"]}`, revision)
+				return rendered(r)
+			case advanced && r.URL.Query().Get("refresh") == "normal":
+				body = strings.Replace(raw, `"abc"`, `"def"`, 1)
 			case r.Method == "DELETE":
 				if advanced {
 					t.Fatal("terminated after target advanced")
@@ -438,5 +482,118 @@ func TestHealStopsAtInvalidRender(t *testing.T) {
 				t.Fatalf("heal returned %v after %d requests", err, calls)
 			}
 		})
+	}
+}
+
+// fakeArgo answers the alert query and the list, and counts the requests that
+// touch the Application itself.
+type fakeArgo struct {
+	alert string
+	app   func() string
+	calls int
+}
+
+func answer(body string) (*http.Response, error) {
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func (f *fakeArgo) RoundTrip(r *http.Request) (*http.Response, error) {
+	switch r.URL.Path {
+	case "/api/v1/query":
+		return answer(fmt.Sprintf(`{"status":"success","data":{"result":[{"metric":{"name":%q}}]}}`, f.alert))
+	case "/api/v1/applications":
+		return answer(`{"items":[` + f.app() + `]}`)
+	}
+	f.calls++
+	return answer("{}")
+}
+
+// The healer acts on each state that fires ArgoCDAppStuck, and on no other.
+func TestStuckStates(t *testing.T) {
+	for state, want := range map[string]bool{
+		`"operationState":{"phase":"Running"}`:                                                               true,
+		`"operationState":{"phase":"Terminating"}`:                                                           true,
+		`"sync":{"status":"OutOfSync"},"operationState":{"phase":"Failed"}`:                                  true,
+		`"sync":{"status":"OutOfSync"},"operationState":{"phase":"Error"}`:                                   true,
+		`"sync":{"status":"Synced"},"operationState":{"phase":"Failed"}`:                                     false,
+		`"sync":{"status":"Synced"},"operationState":{"phase":"Error"}`:                                      false,
+		`"sync":{"status":"Unknown"},"operationState":{"phase":"Succeeded"}`:                                 true,
+		`"sync":{"status":"OutOfSync"},"operationState":{"phase":"Succeeded"},"health":{"status":"Healthy"}`: false,
+		`"health":{"status":"Degraded"}`:                                                                     true,
+		`"health":{"status":"Missing"}`:                                                                      true,
+		`"health":{"status":"Progressing"}`:                                                                  false,
+	} {
+		var a application
+		if err := json.Unmarshal([]byte(`{"status":{`+state+`}}`), &a); err != nil {
+			t.Fatal(err)
+		}
+		if a.stuck() != want {
+			t.Errorf("%s: stuck = %t", state, !want)
+		}
+	}
+}
+
+// A retry with refresh resolves the target again, but the target that the
+// operation started with. jomcgi-site-dev looped 12 hours on an old chart version.
+func TestStaleRunningReadsTheRunningAttempt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		state string
+		want  bool
+	}{
+		"applies the old revision":    {`"syncResult":{"revision":"old"}`, true},
+		"applies the newest revision": {`"syncResult":{"revision":"abc"}`, false},
+		"waits for its next retry":    {`"finishedAt":"2026-12-04T08:43:00Z","operation":{"retry":{"refresh":true}},"syncResult":{"revision":"old","source":{"targetRevision":"HEAD"}}`, false},
+		"waits without refresh":       {`"finishedAt":"2026-12-04T08:43:00Z","syncResult":{"revision":"old","source":{"targetRevision":"HEAD"}}`, true},
+		"waits with an old target":    {`"finishedAt":"2026-12-04T08:43:00Z","operation":{"retry":{"refresh":true}},"syncResult":{"revision":"old","source":{"targetRevision":"0.202.16"}}`, true},
+		"has not resolved a revision": {`"retryCount":4`, false},
+	} {
+		raw := fmt.Sprintf(`{"spec":{"project":"default","source":{"targetRevision":"HEAD"}},"operation":{"sync":{"revision":"old"}},"status":{"sync":{"revision":"abc"},"operationState":{"phase":"Running","startedAt":"2026-12-04T08:43:00Z",%s}}}`, tc.state)
+		var a application
+		if err := json.Unmarshal([]byte(raw), &a); err != nil {
+			t.Fatal(err)
+		}
+		if got := eligible(a, "abc"); got != tc.want {
+			t.Errorf("an attempt that %s: eligible = %t, want %t", name, got, tc.want)
+		}
+		// After a failed render, the revision is the text of the target.
+		a.Status.Sync.Revision, a.Status.Sync.Status = "HEAD", "Unknown"
+		if eligible(a, "HEAD") {
+			t.Errorf("an attempt that %s: ended without a resolved target", name)
+		}
+	}
+}
+
+// The apply strategy runs no hooks, so a sync would skip a migration Job.
+func TestManifestWithHookIsRefused(t *testing.T) {
+	defer func() { client.Transport = nil }()
+	for _, annotation := range []string{"argocd.argoproj.io/hook", "helm.sh/hook"} {
+		client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+			if r.Method != "GET" {
+				t.Fatalf("%s sent with a %s manifest", r.Method, annotation)
+			}
+			job := fmt.Sprintf(`{"kind":"Job","metadata":{"annotations":{%q:"PreSync"}}}`, annotation)
+			b, _ := json.Marshal(map[string]any{"manifests": []string{job}})
+			return answer(string(b))
+		})
+		var a application
+		a.Metadata.ResourceVersion, a.Status.Sync.Revision = "42", "abc"
+		if err := heal(api+"app", "abc", &a, 2); err == nil {
+			t.Errorf("synced with a %s manifest", annotation)
+		}
+	}
+}
+
+func TestRunningHookKeepsBudget(t *testing.T) {
+	f := &fakeArgo{alert: "grafana", app: func() string {
+		return `{"metadata":{"name":"grafana","resourceVersion":"43"},"spec":{"project":"default"},"operation":{"sync":{"revision":"old"}},"status":{"sync":{"revision":"abc"},"operationState":{"phase":"Running","startedAt":"2026-12-04T08:43:00Z","syncResult":{"revision":"old","resources":[{"hookType":"PreSync","hookPhase":"Running"}]}}}}`
+	}}
+	client.Transport = f
+	defer func() { client.Transport = nil }()
+	db := database{"grafana": &history{Budgets: map[string]budget{"abc": {Tries: 1}}}}
+	if err := cycle(db, t.TempDir()+"/b.json"); err != nil {
+		t.Fatal(err)
+	}
+	if tries := db["grafana"].Budgets["abc"].Tries; tries != 1 || f.calls != 0 {
+		t.Fatalf("%d attempts and %d requests while a hook runs", tries, f.calls)
 	}
 }
