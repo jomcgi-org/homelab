@@ -67,6 +67,15 @@ class InitiativeAdvanceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     direction: Direction
+    # The turn on the DM's screen. A request from another turn changes nothing,
+    # so the same request sent twice moves the turn once.
+    from_round: int | None = Field(default=None, ge=1)
+    from_index: int | None = Field(default=None, ge=0)
+
+    def is_stale(self, row: Any) -> bool:
+        return (self.from_round is not None and self.from_round != row.round) or (
+            self.from_index is not None and self.from_index != row.active_index
+        )
 
 
 def stored_entries(entries: list[InitiativeEntry]) -> list[dict[str, Any]]:
@@ -146,8 +155,11 @@ def dm_view(row: Any) -> dict[str, Any]:
     }
 
 
-def advance(row: Any, direction: Direction) -> None:
-    """Move the active turn in place, wrapping rounds at either end."""
+def advance(row: Any, direction: Direction) -> bool:
+    """Move the active turn in place, wrapping rounds at either end.
+
+    False when nothing comes before the turn: the first one of round 1.
+    """
     count = len(row.entries)
     if count == 0:
         raise EmptyOrderError("Initiative order is empty")
@@ -162,3 +174,6 @@ def advance(row: Any, direction: Direction) -> None:
     elif row.round > 1:
         row.active_index = count - 1
         row.round -= 1
+    else:
+        return False
+    return True

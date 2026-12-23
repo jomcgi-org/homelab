@@ -12,6 +12,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { afterCommand, rollDice } from "../../api/session";
 import { useAction } from "../../app/useAction";
+import { useRequestId } from "../../app/useRequestId";
 import { sheetRolls } from "../../lib/sheet-rolls.js";
 import type { Table } from "./useTable";
 
@@ -56,23 +57,42 @@ export function DiceTray({
   const [visibility, setVisibility] = useState<Visibility>(dm ? "dm" : "table");
   const [lastRoll, setLastRoll] = useState<RollOutcome | null>(null);
   const announce = useAnnounce({ hasReplace: true });
-  const roll = useAction(rollDice, {
-    invalidate: afterCommand(campaignId, sessionId),
-    onSuccess: (event, input) => {
-      const body = (event.body ?? {}) as Partial<RollOutcome>;
-      if (typeof body.total === "number") {
-        const outcome: RollOutcome = {
-          total: body.total,
-          label: body.label || input.roll.label || "Roll",
-          formula: body.formula || input.roll.formula,
-          rolls: Array.isArray(body.rolls) ? body.rolls : [],
-          kept: Array.isArray(body.kept) ? body.kept : [],
-        };
-        setLastRoll(outcome);
-        announce(`${outcome.label}: ${outcome.total} (${outcome.formula}).`);
-      }
+  const request = useRequestId();
+  const rollOnce = async (input: Parameters<typeof rollDice>[0]) => {
+    const event = await rollDice({
+      ...input,
+      roll: { ...input.roll, request_id: request.idFor(input) },
+    });
+    request.settle(input);
+    return event;
+  };
+  const roll = useAction(
+    async (input: Parameters<typeof rollDice>[0]) => {
+      const event = await rollOnce(input);
+      // The answer to an earlier roll was lost, but its dice are in the story
+      // by now, so this is a new roll.
+      return table.events.some((shown) => shown.id === event.id)
+        ? rollOnce(input)
+        : event;
     },
-  });
+    {
+      invalidate: afterCommand(campaignId, sessionId),
+      onSuccess: (event, input) => {
+        const body = (event.body ?? {}) as Partial<RollOutcome>;
+        if (typeof body.total === "number") {
+          const outcome: RollOutcome = {
+            total: body.total,
+            label: body.label || input.roll.label || "Roll",
+            formula: body.formula || input.roll.formula,
+            rolls: Array.isArray(body.rolls) ? body.rolls : [],
+            kept: Array.isArray(body.kept) ? body.kept : [],
+          };
+          setLastRoll(outcome);
+          announce(`${outcome.label}: ${outcome.total} (${outcome.formula}).`);
+        }
+      },
+    },
+  );
   const send = (rollFormula: string, rollLabel = "") =>
     roll.run({
       campaignId,

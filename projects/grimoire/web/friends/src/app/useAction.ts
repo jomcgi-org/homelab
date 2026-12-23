@@ -5,14 +5,26 @@ import {
 } from "@tanstack/react-query";
 import { useRef } from "react";
 import { useToast } from "@astryxdesign/core/Toast";
-import { errorMessage, SignInError } from "../api/client";
+import {
+  errorMessage,
+  isUnconfirmed,
+  MAYBE_SAVED,
+  SignInError,
+  TRY_AGAIN,
+} from "../api/client";
 
 interface ActionOptions<TInput, TResult> {
-  /** Queries to refetch once the change is saved. */
+  /** Queries to refetch once the change is saved, or may have been. */
   invalidate?: QueryKey[];
   /** Confirmation toast. Omit when the change is visible on its own. */
   success?: string | ((result: TResult, input: TInput) => string);
   onSuccess?: (result: TResult, input: TInput) => void;
+  /**
+   * Sending the same input again does no harm: the request carries an id, or
+   * it saves nothing that a second one would double. After a lost answer the
+   * user can then simply try again.
+   */
+  repeatable?: boolean;
 }
 
 /**
@@ -31,14 +43,16 @@ export function useAction<TInput, TResult>(
   const toast = useToast();
   // Keyboard handlers can run twice before React renders isPending.
   const running = useRef(false);
+  const refetch = () =>
+    Promise.all(
+      (options.invalidate ?? []).map((queryKey) =>
+        client.invalidateQueries({ queryKey }),
+      ),
+    );
   const mutation = useMutation({
     mutationFn: action,
     onSuccess: async (result, input) => {
-      await Promise.all(
-        (options.invalidate ?? []).map((queryKey) =>
-          client.invalidateQueries({ queryKey }),
-        ),
-      );
+      await refetch();
       const message =
         typeof options.success === "function"
           ? options.success(result, input)
@@ -49,7 +63,11 @@ export function useAction<TInput, TResult>(
     onError: (error) => {
       // The sign-in notice already explains an expired session.
       if (error instanceof SignInError) return;
-      toast({ body: errorMessage(error), type: "error" });
+      const unconfirmed = isUnconfirmed(error);
+      // The write may have arrived: show what the backend has now.
+      if (unconfirmed) void refetch();
+      const lost = options.repeatable ? TRY_AGAIN : MAYBE_SAVED;
+      toast({ body: unconfirmed ? lost : errorMessage(error), type: "error" });
     },
   });
   return {

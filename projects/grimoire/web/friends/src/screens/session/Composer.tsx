@@ -142,6 +142,7 @@ export function Composer({
   const input = useRef<HTMLTextAreaElement>(null);
 
   const send = useAction(postEvent, {
+    repeatable: true,
     invalidate: afterCommand(campaignId, sessionId),
     onSuccess: (_event, sent) => {
       if (!mounted.current || sent.sessionId !== currentSession.current) return;

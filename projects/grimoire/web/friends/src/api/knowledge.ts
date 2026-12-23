@@ -7,7 +7,7 @@
  * the open-ended detail fields as `unknown`.
  */
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { api, ApiError, SignInError } from "./client";
+import { api, ApiError, isUnconfirmed, SignInError } from "./client";
 import type { BulkGrantItem, GrantView, Operations } from "./schema";
 
 export type GrantScope = GrantView["grant_scope"];
@@ -220,7 +220,11 @@ export async function disputeFact(input: {
       params: { campaign_id: input.campaignId, fact_id: input.factId },
     });
   } catch (error) {
-    if (error instanceof ApiError && !(error instanceof SignInError))
+    if (
+      error instanceof ApiError &&
+      !(error instanceof SignInError) &&
+      !isUnconfirmed(error)
+    )
       throw new ApiError(
         error.status,
         "The fact could not be disputed. Try again.",

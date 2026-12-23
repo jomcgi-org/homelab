@@ -1711,6 +1711,72 @@ def test_roll_audience_and_seeded_body(
         )
 
 
+def test_a_repeated_roll_request_keeps_the_first_dice(http_harness):
+    h, client = http_harness
+    rng = random.Random(42)
+    client.app.dependency_overrides[get_dice_rng] = lambda: rng
+    request_id = str(uuid4())
+    first = _roll(h, client, request_id=request_id)
+    assert first.status_code == 200, first.text
+    before = h.snapshot()
+    again = _roll(h, client, request_id=request_id)
+    assert (again.status_code, again.json()) == (200, first.json())
+    for change in ({"formula": "4d6"}, {"label": "Stealth"}, {"visibility": "self"}):
+        refused = _roll(h, client, request_id=request_id, **change)
+        assert refused.status_code == 409, change
+    assert h.snapshot() == before
+    # The id names one roll of one member.
+    for viewer, other_id in (("player_b", request_id), ("player_a", str(uuid4()))):
+        other = _roll(h, client, viewer, request_id=other_id)
+        assert other.status_code == 200, other.text
+        assert other.json()["id"] != first.json()["id"]
+
+
+def test_a_repeated_roll_request_compares_the_visibility(http_harness):
+    """A DM's own roll and a roll for the DM have the same audience."""
+    h, client = http_harness
+    request_id = str(uuid4())
+    for visibility, status in (("dm", 200), ("self", 409)):
+        response = _roll(h, client, "dm", request_id=request_id, visibility=visibility)
+        assert response.status_code == status, visibility
+
+
+def test_a_request_id_names_one_roll_in_each_session(http_harness):
+    h, client = http_harness
+    other = GameSession(campaign_id=h.rows["campaign"].id, status="active")
+    h.session.add(other)
+    h.session.commit()
+    body = {"formula": "1d20", "request_id": str(uuid4())}
+    rolls = [
+        client.post(url, headers=h.headers("player_a"), json=body).json()["id"]
+        for url in (_url(h, "/rolls"), _url(h, "/rolls", game_session=other.id))
+    ]
+    assert rolls[0] != rolls[1]
+
+
+def test_a_repeated_message_compares_the_kind_and_the_audience(http_harness):
+    h, client = http_harness
+    pcs = {"audience": "pcs", "audience_pc_ids": [h.rows["character_a"].id]}
+    for first, second in (
+        (pcs, {**pcs, "kind": "action"}),
+        ({"audience": "table"}, {"audience": "dm"}),
+        (pcs, {**pcs, "audience_pc_ids": [h.rows["character"].id]}),
+    ):
+        base = {"kind": "narration", "request_id": str(uuid4())}
+        assert _post(h, client, "dm", **{**base, **first}).status_code == 200
+        assert _post(h, client, "dm", **{**base, **second}).status_code == 409, second
+
+
+def test_a_repeated_roll_request_answers_after_the_session_ends(http_harness):
+    h, client = http_harness
+    request_id = str(uuid4())
+    first = _roll(h, client, request_id=request_id)
+    h.rows["campaign_session"].status = "ended"
+    h.session.commit()
+    assert _roll(h, client, request_id=request_id).json() == first.json()
+    assert _roll(h, client, request_id=str(uuid4())).status_code == 409
+
+
 @pytest.mark.parametrize("visibility", ("dm", "self"))
 def test_characterless_restricted_roll_is_refused_before_formula(
     http_harness, visibility

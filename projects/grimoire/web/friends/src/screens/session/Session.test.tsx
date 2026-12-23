@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { Routes } from "../../test/backend";
+import { MAYBE_SAVED, TRY_AGAIN } from "../../api/client";
+import { loseAnswer, type Routes } from "../../test/backend";
 import { findToast, openApp } from "../../test/app";
 import {
   campaigns,
@@ -16,6 +17,7 @@ import {
   sessionRoutes,
   story,
 } from "../../test/fixtures/session";
+import { dmOrder, turnsRoutes } from "../../test/fixtures/turns";
 
 const path = `/campaigns/${ids.owned}/session`;
 const dm: Routes = {
@@ -182,6 +184,22 @@ describe("Session", () => {
     expect(ids[0]).toBe(ids[1]);
   });
 
+  it("offers to send a message again when its answer is lost", async () => {
+    const { user } = openApp(
+      {
+        ...dm,
+        "POST /campaigns/{campaign_id}/sessions/{session_id}/events":
+          loseAnswer,
+      },
+      path,
+    );
+    const box = await screen.findByLabelText("Set the scene");
+    await user.type(box, "The door creaks.");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(await findToast(TRY_AGAIN)).toBeTruthy();
+    expect((box as HTMLTextAreaElement).value).toBe("The door creaks.");
+  });
+
   it("lets the DM reply privately to a waiting action", async () => {
     const { user, backend } = openApp(
       {
@@ -260,7 +278,65 @@ describe("Session", () => {
       backend.callsTo(
         "POST /campaigns/{campaign_id}/sessions/{session_id}/rolls",
       )[0]?.body,
-    ).toEqual({ formula: "1d20adv", label: "", visibility: "dm" });
+    ).toEqual({
+      formula: "1d20adv",
+      label: "",
+      visibility: "dm",
+      request_id: expect.any(String),
+    });
+  });
+
+  const ADVANCE =
+    "POST /campaigns/{campaign_id}/sessions/{session_id}/initiative/advance";
+  const turnControls = async () =>
+    within(await screen.findByRole("group", { name: "Quick turn controls" }));
+
+  it("moves the turn on from the turn the DM sees", async () => {
+    let turn = 0;
+    const order = () => ({ ...dmOrder, active_index: turn });
+    const { user, backend } = openApp(
+      {
+        ...dm,
+        ...turnsRoutes,
+        "GET /campaigns/{campaign_id}/sessions/{session_id}/initiative": order,
+        [ADVANCE]: (call) => {
+          const { direction } = call.body as { direction: string };
+          turn += direction === "next" ? 1 : -1;
+          return order();
+        },
+      },
+      path,
+    );
+    const controls = await turnControls();
+    const presses = ["Next turn", "Next turn", "Previous turn"];
+    for (const [index, name] of presses.entries()) {
+      const button = controls.getByRole("button", { name });
+      await waitFor(() =>
+        expect(
+          button.hasAttribute("disabled") ||
+            button.getAttribute("aria-disabled") === "true",
+        ).toBe(false),
+      );
+      await user.click(button);
+      await waitFor(() =>
+        expect(backend.callsTo(ADVANCE)).toHaveLength(index + 1),
+      );
+    }
+    expect(backend.callsTo(ADVANCE).map((call) => call.body)).toEqual([
+      { direction: "next", from_round: 2, from_index: 0 },
+      { direction: "next", from_round: 2, from_index: 1 },
+      { direction: "previous", from_round: 2, from_index: 2 },
+    ]);
+  });
+
+  it("asks the DM to check the turn when its answer is lost", async () => {
+    const { user } = openApp(
+      { ...dm, ...turnsRoutes, [ADVANCE]: loseAnswer },
+      path,
+    );
+    const controls = await turnControls();
+    await user.click(controls.getByRole("button", { name: "Next turn" }));
+    expect(await findToast(MAYBE_SAVED)).toBeTruthy();
   });
 
   it("sends with Ctrl+Enter and leaves a plain Enter as a new line", async () => {
@@ -374,6 +450,7 @@ describe("Session", () => {
       formula: "1d8+1d6+4",
       label: "Smite",
       visibility: "dm",
+      request_id: expect.any(String),
     });
     const outcome = await within(dialog).findByRole("status", {
       name: "Latest roll",

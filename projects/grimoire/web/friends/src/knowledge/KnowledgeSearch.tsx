@@ -90,6 +90,7 @@ function Search({
     gcTime: 0,
   });
   const dispute = useAction(disputeFact, {
+    repeatable: true,
     onSuccess: (_result, input) => setDisputed((ids) => [...ids, input.factId]),
   });
 

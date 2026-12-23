@@ -1,8 +1,9 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { TRY_AGAIN } from "../api/client";
 import type { FactHit } from "../api/knowledge";
 import { findToast } from "../test/app";
-import type { Routes } from "../test/backend";
+import { gatewayPage, loseAnswer, type Routes } from "../test/backend";
 import { ids } from "../test/fixtures";
 import { entityIds, searchHits } from "../test/fixtures/knowledge";
 import { sessionId } from "../test/fixtures/session";
@@ -194,6 +195,18 @@ describe("character knowledge search", () => {
       screen.getByRole<HTMLButtonElement>("button", { name: "Dispute fact" })
         .disabled,
     ).toBe(false);
+  });
+
+  it.each([
+    ["the connection breaks", loseAnswer],
+    ["a gateway answers", gatewayPage],
+  ])("offers to dispute again when %s", async (_case, reply) => {
+    const { search, user } = render({ [SEARCH]: [ownFact], [DISPUTE]: reply });
+    await search("favour");
+    await user.click(
+      within(await results()).getByRole("button", { name: "Dispute fact" }),
+    );
+    expect(await findToast(TRY_AGAIN)).toBeTruthy();
   });
 
   it.each([403, 404, 503])(

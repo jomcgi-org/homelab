@@ -220,10 +220,12 @@ export function EntityReveal({
 
   const invalidate = afterGrantChange(campaignId);
   const preview = useAction(previewGrants, {
+    repeatable: true,
     onSuccess: (rows, input) =>
       setPreviewed({ signature: JSON.stringify(input), rows }),
   });
   const previewEdit = useAction(previewGrants, {
+    repeatable: true,
     onSuccess: ([row], input) =>
       row &&
       setEditPreviewed({

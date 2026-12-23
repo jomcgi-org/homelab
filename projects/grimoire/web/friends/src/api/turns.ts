@@ -26,11 +26,22 @@ export const setInitiative = async (
   })) as TurnOrder;
 
 export const advanceInitiative = async (
-  input: SessionRef & { direction: "next" | "previous" },
+  input: SessionRef & {
+    direction: "next" | "previous";
+    /** The order on the DM's screen. From another turn nothing moves. */
+    from: TurnOrder;
+  },
 ): Promise<TurnOrder> =>
   (await api(
     "POST /campaigns/{campaign_id}/sessions/{session_id}/initiative/advance",
-    { params: params(input), body: { direction: input.direction } },
+    {
+      params: params(input),
+      body: {
+        direction: input.direction,
+        from_round: input.from?.round,
+        from_index: input.from?.active_index,
+      },
+    },
   )) as TurnOrder;
 
 export const endInitiative = async (input: SessionRef): Promise<TurnOrder> =>

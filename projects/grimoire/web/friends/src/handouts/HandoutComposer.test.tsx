@@ -2,10 +2,17 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it } from "vitest";
+import { TRY_AGAIN } from "../api/client";
 import { createQueryClient, Providers } from "../app/Providers";
 import type { TableCharacter } from "../screens/session/table";
 import { findToast } from "../test/app";
-import { installBackend, type Backend, type Routes } from "../test/backend";
+import {
+  gatewayPage,
+  installBackend,
+  loseAnswer,
+  type Backend,
+  type Routes,
+} from "../test/backend";
 import { ids } from "../test/fixtures";
 import { handoutsRoutes, uploadKey } from "../test/fixtures/handouts";
 import { sessionId } from "../test/fixtures/session";
@@ -139,6 +146,39 @@ describe("HandoutComposer", () => {
     await user.click(sendButton());
     await waitFor(() => expect(backend.callsTo(EVENTS)).toHaveLength(2));
     expect(sent(1).request_id).toBe(sent(0).request_id);
+  });
+
+  it("sends the same handout twice when the DM asks twice", async () => {
+    const { user, backend } = composer();
+    for (const count of [1, 2]) {
+      await user.type(titleBox(), "Map");
+      await user.click(sendButton());
+      await waitFor(() => expect(backend.callsTo(EVENTS)).toHaveLength(count));
+      await waitFor(() =>
+        expect((titleBox() as HTMLInputElement).value).toBe(""),
+      );
+    }
+    expect(sent(1).body).toEqual(sent(0).body);
+    expect(sent(1).request_id).not.toBe(sent(0).request_id);
+  });
+
+  describe.each([
+    ["the connection breaks", loseAnswer],
+    ["a gateway answers", gatewayPage],
+  ])("when %s", (_case, reply) => {
+    it("offers to upload again", async () => {
+      const { user } = composer({ [UPLOADS]: reply });
+      await user.upload(fileBox(), png());
+      expect(await findToast(TRY_AGAIN)).toBeTruthy();
+    });
+
+    it("offers to send again and keeps the draft", async () => {
+      const { user } = composer({ [EVENTS]: reply });
+      await user.type(titleBox(), "Map");
+      await user.click(sendButton());
+      expect(await findToast(TRY_AGAIN)).toBeTruthy();
+      expect((titleBox() as HTMLInputElement).value).toBe("Map");
+    });
   });
 
   it("uploads an image without its filename and sends its reference", async () => {

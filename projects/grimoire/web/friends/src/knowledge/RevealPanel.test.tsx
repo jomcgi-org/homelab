@@ -1,10 +1,11 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { TRY_AGAIN } from "../api/client";
 import type { EntityProjection } from "../api/knowledge";
 import type { BulkGrantRequest } from "../api/schema";
 import fixture from "../lib/fixtures/reveal-projections.json";
 import { chooseOption, findToast } from "../test/app";
-import type { Routes } from "../test/backend";
+import { loseAnswer, type Routes } from "../test/backend";
 import { ids } from "../test/fixtures";
 import { mount } from "./mount.testing";
 import { fieldLabel } from "./KnowledgeDetails";
@@ -297,6 +298,16 @@ describe("revealing", () => {
     ).toEqual({ race: fixture.details.private.race, clue: "Seen at night" });
   });
 
+  it("offers another preview when its answer is lost", async () => {
+    const { user, dialog } = await openEntity({
+      ...routes(),
+      [PREVIEW]: loseAnswer,
+    });
+    await user.click(within(dialog).getByRole("checkbox", { name: "Aria" }));
+    await user.click(button(dialog, "Preview knowledge"));
+    expect(await findToast(TRY_AGAIN)).toBeTruthy();
+  });
+
   it("shows the backend's refusal and keeps the draft", async () => {
     const { user, dialog } = await openEntity({
       ...routes(),
@@ -391,6 +402,16 @@ describe("retracting", () => {
     );
     expect(call?.params.grant_id).toBe(partialBram.id);
     expect(call?.body).toEqual({ grant_scope: "full", revealed_details: {} });
+  });
+
+  it("offers another preview of an edit when its answer is lost", async () => {
+    const { user, dialog } = await openEntity({
+      ...routes(undefined, { ...dmEntity, grants: [bramGrant] }),
+      [PREVIEW]: loseAnswer,
+    });
+    await user.click(button(dialog, "Edit grant for Bram"));
+    await user.click(button(dialog, "Preview update"));
+    expect(await findToast(TRY_AGAIN)).toBeTruthy();
   });
 
   it("offers no retraction when nobody holds a grant", async () => {

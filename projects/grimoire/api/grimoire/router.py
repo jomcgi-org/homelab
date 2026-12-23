@@ -1023,6 +1023,9 @@ class InventoryMoveRequest(BaseModel):
     owner: str
     quantity: int | None = Field(default=None, ge=1, le=1000000)
     reason: str = Field(default="", max_length=500)
+    # The item's ``updated_at`` on the caller's screen. A repeated split would
+    # move the quantity twice.
+    expected_updated_at: AwareDatetime | None = None
 
     @field_validator("quantity")
     @classmethod
@@ -1348,6 +1351,13 @@ def move_inventory(
     member = _get_member_or_404(session, campaign_id, email)
     viewer = _viewer_for_member(session, campaign_id, member)
     row = _get_inventory_or_404(session, campaign_id, item_id, viewer, lock=True)
+    expected = body.expected_updated_at
+    updated_at = datetime.fromisoformat(_inventory_iso(row.updated_at))
+    # Compared as instants: a date at either end of the calendar has no UTC form.
+    if expected is not None and expected != updated_at:
+        raise HTTPException(
+            409, detail="This item changed. Close this form and open it again."
+        )
     if viewer != "dm" and not (
         not row.hidden_from_party
         and (
@@ -3526,6 +3536,7 @@ class RollRequest(BaseModel):
     formula: str
     label: str | None = None
     visibility: Literal["table", "dm", "self"] | None = None
+    request_id: UUID | None = None
 
     @field_validator("label")
     @classmethod
@@ -3878,8 +3889,10 @@ def create_roll(
             audience=audience,
             author_member_id=member.id,
             body={**result, "label": body.label, "visibility": visibility},
+            request_id=body.request_id,
+            request_keys=("formula", "label", "visibility"),
         )
-    except SessionEndedError as exc:
+    except (SessionEndedError, EventRequestConflictError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     session.commit()
     session.refresh(row)
@@ -4253,7 +4266,8 @@ def advance_initiative(
     row = _initiative_row(session, session_id, lock=True)
     if row is None or not row.entries:
         raise HTTPException(status_code=409, detail="initiative order is empty")
-    initiative_logic.advance(row, body.direction)
+    if body.is_stale(row) or not initiative_logic.advance(row, body.direction):
+        return initiative_logic.dm_view(row)
     row.updated_at = datetime.now(timezone.utc)
     session.flush()
     _append_turn_event(

@@ -167,10 +167,24 @@ export function api<K extends Operation>(
   });
 }
 
+/**
+ * True when the failure does not say whether the backend applied a write: the
+ * connection failed, or the answer was not the backend's.
+ */
+export const isUnconfirmed = (error: unknown): boolean =>
+  !(error instanceof ApiError) || error instanceof UnexpectedResponseError;
+
+/** For a failure that did no harm: nothing was sent twice or lost. */
+export const TRY_AGAIN = "Connection interrupted. Nothing was lost; try again.";
+
+/** For a write without an answer that must not be sent again unseen. */
+export const MAYBE_SAVED =
+  "The connection failed. This may have been saved, so check before you try again.";
+
 /** The message to show for any thrown value. */
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) return error.message;
   if (error instanceof TypeError || (error as Error)?.name === "TimeoutError")
-    return "Connection interrupted. Nothing was lost; try again.";
+    return TRY_AGAIN;
   return "Something went wrong. Try again.";
 }

@@ -1,7 +1,8 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { TRY_AGAIN } from "../../api/client";
 import type { GrantView } from "../../api/schema";
-import type { Routes } from "../../test/backend";
+import { loseAnswer, type Routes } from "../../test/backend";
 import { chooseOption, findToast, openApp } from "../../test/app";
 import { campaigns, characters, ids, lobby } from "../../test/fixtures";
 import {
@@ -245,6 +246,17 @@ describe("Grants", () => {
     expect(
       backend.callsTo("GET /campaigns/{campaign_id}/grants").length,
     ).toBeGreaterThan(1);
+  });
+
+  it("offers another preview when its answer is lost", async () => {
+    const { user, dialog } = await edit(
+      { ...dm, [PREVIEW]: loseAnswer },
+      "Edit Orla Fenn for Brannoch Stone: Partial",
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Preview knowledge" }),
+    );
+    expect(await findToast(TRY_AGAIN)).toBeTruthy();
   });
 
   it("saves the picked fields and clue of a partial grant", async () => {

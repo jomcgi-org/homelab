@@ -1,10 +1,11 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { MAYBE_SAVED } from "../api/client";
 import type { MemberView, SessionEventView } from "../api/schema";
 import type { TurnOrder } from "../api/session";
 import type { TableCharacter } from "../screens/session/table";
 import { chooseOption, findToast } from "../test/app";
-import type { Routes } from "../test/backend";
+import { loseAnswer, type Routes } from "../test/backend";
 import { ids, members } from "../test/fixtures";
 import { event, sessionId } from "../test/fixtures/session";
 import { dmOrder, turnsRoutes } from "../test/fixtures/turns";
@@ -348,9 +349,15 @@ describe("InitiativeEditor", () => {
     await user.click(button("Previous turn"));
     await waitFor(() => expect(backend.callsTo(ADVANCE)).toHaveLength(2));
     expect(backend.callsTo(ADVANCE).map((call) => call.body)).toEqual([
-      { direction: "next" },
-      { direction: "previous" },
+      { direction: "next", from_round: 2, from_index: 0 },
+      { direction: "previous", from_round: 2, from_index: 0 },
     ]);
+  });
+
+  it("asks the DM to check the turn when its answer is lost", async () => {
+    const { user } = open({}, { ...turnsRoutes, [ADVANCE]: loseAnswer });
+    await user.click(button("Next turn"));
+    expect(await findToast(MAYBE_SAVED)).toBeTruthy();
   });
 
   it("ends the encounter only after confirmation", async () => {

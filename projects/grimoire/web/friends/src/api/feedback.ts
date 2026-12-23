@@ -1,6 +1,6 @@
 /** Sending feedback, the shared roadmap, and the operator's triage inbox. */
 import { useQuery } from "@tanstack/react-query";
-import { api, ApiError, UnexpectedResponseError } from "./client";
+import { api, ApiError, isUnconfirmed } from "./client";
 
 export const keys = {
   inbox: ["feedback", "new"] as const,
@@ -58,11 +58,7 @@ export const fileFeedback = async (input: {
   } catch (error) {
     // Keep delivered API refusals (including sign-in and conflict handling).
     // Transport, timeout and unreadable responses leave publication unknown.
-    if (
-      error instanceof ApiError &&
-      !(error instanceof UnexpectedResponseError)
-    )
-      throw error;
+    if (!isUnconfirmed(error)) throw error;
     throw new ApiError(
       502,
       "itsaplan did not confirm the issue. Check the HOME board before filing again.",

@@ -415,6 +415,7 @@ function TableView({
                       campaignId,
                       sessionId: session!.id,
                       direction: "previous",
+                      from: table.initiative,
                     })
                 : undefined
             }
@@ -425,6 +426,7 @@ function TableView({
                       campaignId,
                       sessionId: session!.id,
                       direction: "next",
+                      from: table.initiative,
                     })
                 : undefined
             }

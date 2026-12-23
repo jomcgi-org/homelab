@@ -1,4 +1,3 @@
-import { useRef } from "react";
 import {
   platformKeys,
   sendCommand,
@@ -6,6 +5,7 @@ import {
   type CommandResult,
 } from "../../api/platform";
 import { useAction } from "../../app/useAction";
+import { useRequestId } from "../../app/useRequestId";
 
 const SAVED: Partial<Record<Command["action"], string>> = {
   bootstrap: "Operator identity imported.",
@@ -15,28 +15,26 @@ const SAVED: Partial<Record<Command["action"], string>> = {
   revoke_grant: "Permission revoked.",
 };
 
-/**
- * Sends account changes. Each distinct change gets its own request id; trying
- * the same change again after a failure reuses it, so the backend applies a
- * change whose first answer was lost only once.
- */
+/** Sends account changes. A retry keeps its request id, so it counts once. */
 export function useCommand(
   onSuccess?: (result: CommandResult, command: Command) => void,
 ) {
-  const unsettled = useRef<{ change: string; id: string } | null>(null);
+  const request = useRequestId();
   return useAction(
     async (command: Command) => {
-      const change = JSON.stringify(command);
-      if (unsettled.current?.change !== change)
-        unsettled.current = { change, id: crypto.randomUUID() };
       const result = await sendCommand({
         ...command,
-        request_id: unsettled.current.id,
+        // The backend shows a new link once. Each reissue makes another link.
+        request_id:
+          command.action === "reissue"
+            ? crypto.randomUUID()
+            : request.idFor(command),
       });
-      unsettled.current = null;
+      request.settle(command);
       return result;
     },
     {
+      repeatable: true,
       invalidate: [platformKeys.all],
       success: (_result, command) =>
         command.action === "set_active"
