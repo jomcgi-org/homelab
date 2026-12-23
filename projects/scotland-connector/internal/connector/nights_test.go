@@ -241,3 +241,40 @@ func TestMidsummerPlanDoesNotBlameCloud(t *testing.T) {
 		t.Fatalf("plan = %+v %q", options, note)
 	}
 }
+
+// The best site of an undecided night can be in a region without a warning.
+// The note still gives the warning at the point.
+func TestUndecidedPlanKeepsTheWarningAtThePoint(t *testing.T) {
+	now := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
+	night := stars.NightDay(now.Add(8 * time.Hour))
+	unknown := now.Add(-50 * time.Hour) // a forecast that ends before the night
+	var crowd []nightSite
+	for n := 0; n < 60; n++ {
+		crowd = append(crowd, nightSite{id: fmt.Sprintf("crowd-%02d", n), zone: "pristine", region: "he", lat: 57.05 + float64(n)*0.0005, lon: -3.5, fetched: unknown})
+	}
+	point := nightSite{id: "point", zone: "rural", region: "gr", lat: 57.001, lon: -3.5, fetched: unknown}
+	cloudy := nightSite{id: "cloudy", zone: "rural", region: "gr", lat: 57.001, lon: -3.5, fetched: now}
+	const amber = " At site %s, 0.1 km away:\nAmber warning of wind affecting Grampian\n"
+	const unread = " At site %s, 0.1 km away: Met Office warnings unknown: "
+	for _, tc := range []struct {
+		name, severity string
+		sites          []nightSite
+		first, warning string
+	}{
+		{"amber", "Amber", append(crowd, point), "Night weather unknown.", fmt.Sprintf(amber, "point")},
+		{"unread feed", "", append(crowd, point), "Night weather unknown.", fmt.Sprintf(unread, "point")},
+		{"yellow does not decide a night", "Yellow", append(crowd, point), "Night weather unknown.", ""},
+		{"no unknown site but the point", "", []nightSite{point}, "Night weather unknown. ", ""},
+		{"cloudy at the point", "Amber", append(crowd[:3:3], cloudy), "At site crowd-00, 5.6 km away: Night weather unknown.", fmt.Sprintf(amber, "cloudy")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			options, note := planNights(nightSky(t, tc.sites), PlanQuery{Lat: 57, Lon: -3.5, RadiusKm: 30, Limit: 3}, night, now, grampianWarning(now, tc.severity))
+			if len(options) != 0 || !strings.HasPrefix(note, tc.first) || !strings.Contains(note, tc.warning) {
+				t.Errorf("plan = %+v %q, want %q and %q", options, note, tc.first, tc.warning)
+			}
+			if tc.warning == "" && strings.Contains(note, "At site") || strings.Count(note, "Met Office warnings unknown") > 1 {
+				t.Errorf("note = %q", note)
+			}
+		})
+	}
+}
