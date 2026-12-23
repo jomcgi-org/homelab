@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/internal/pgtest"
 )
@@ -65,9 +66,10 @@ func files(root string) []string {
 }
 
 // Call number FAKE_FAIL_AT copies at most one file and then fails, as rclone
-// does when a node or the bucket goes away.
+// does when a node or the bucket goes away. Each FAKE_FAIL_COMMAND call fails.
+// With FAKE_OTHER_EXPORT, another export publishes during the first copy.
 func fakeRclone(args []string) int {
-	failing := strconv.Itoa(count("rclone")) == os.Getenv("FAKE_FAIL_AT")
+	failing := strconv.Itoa(count("rclone")) == os.Getenv("FAKE_FAIL_AT") || args[0] == os.Getenv("FAKE_FAIL_COMMAND")
 	var err error
 	switch args[0] {
 	case "copy":
@@ -92,8 +94,16 @@ func fakeRclone(args []string) int {
 			}
 			err = errors.Join(err, copyFile(from, to))
 		}
+		if os.Getenv("FAKE_OTHER_EXPORT") != "" && count("other") == 1 {
+			other := fmt.Appendf(nil, `{"asOf":%q,"other":true}`, time.Now().Format(time.RFC3339Nano))
+			err = errors.Join(err, os.WriteFile(filepath.Join(os.Getenv("FAKE_BUCKET_DIR"), "latest.json"), other, 0o600))
+		}
 	case "copyto":
 		err = copyFile(args[1], bucketPath(args[2]))
+	case "cat", "lsf", "delete":
+		if !failing {
+			err = fakeBucket(args[0], bucketPath(args[1]), args[2:])
+		}
 	default:
 		err = fmt.Errorf("unexpected rclone command %q", args[0])
 	}
@@ -111,6 +121,10 @@ func copyFile(src, dest string) error {
 	data, err := os.ReadFile(src)
 	if err != nil {
 		return err
+	}
+	// rclone leaves an object with the same bytes alone, so its time stays.
+	if held, readErr := os.ReadFile(dest); readErr == nil && string(held) == string(data) {
+		return nil
 	}
 	if err = os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return err

@@ -86,6 +86,19 @@ steps below record the restore and enablement procedure from retained backups:
    export schedule (`exportSuspended: false`) and retire the hub handler and
    schedule.
 
+## Withdraw an approval
+
+1. Delete the row from `public_points` for a photo, or from `public_trips` for a
+   trip. An approved trip also publishes its `default_image` and the images of
+   its `highlights`, so clear a withdrawn photo there too.
+2. The next export removes it from the manifest. The export after that deletes
+   its payloads from the Garage claim, and the mirror then deletes them from R2.
+   The exports must be at least 30 minutes apart, because readers and the mirror
+   can still hold the outgoing manifest. To finish on the same day, start both
+   exports by hand.
+3. The log of the second export names each deleted payload. Purge these URLs
+   from the Cloudflare cache, which can keep them for a year.
+
 ## Local upload replay
 
 Measured on 2026-11-20 with the full JPEG raster decode in the Go handler.
