@@ -376,6 +376,59 @@ func TestRelayRejectsActors(t *testing.T) {
 	}
 }
 
+// Without a key set the broker cannot judge a token. A 401 would tell the
+// actor that its token is bad.
+func TestRelaysRefuseATokenWithoutItsKey(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason, code, retryAfter string
+		cold                           bool
+		status                         int
+	}{
+		{"no key set yet", actorjwt.ReasonKeysUnavailable, ErrActorKeysUnavailable, "30", true, http.StatusServiceUnavailable},
+		{"key not in the set", actorjwt.ReasonUnknownKey, ErrActorUnauthenticated, "", false, http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			codex, claude := newHarness(t, true), newClaudeHarness(t, nil)
+			sendCodex := func() *http.Response { return codex.post("/v1/responses", codex.actorJWT()) }
+			sendClaude := func() *http.Response {
+				rec := httptest.NewRecorder()
+				claude.ServeHTTP(rec, claude.request(t, "/anthropic/v1/messages", claudeBody))
+				return rec.Result()
+			}
+			if tc.cold {
+				codex.idp.PublishJWKs()
+				claude.idp.PublishJWKs()
+			} else {
+				if a, b := sendCodex().StatusCode, sendClaude().StatusCode; a != http.StatusOK || b != http.StatusOK {
+					t.Fatalf("statuses with the key = %d and %d", a, b)
+				}
+				codex.signer, claude.signer = fakes.NewECSigner(t, "unpublished"), fakes.NewECSigner(t, "unpublished")
+			}
+			before := codex.backend.count() + int(claude.calls.Load())
+			for relay, send := range map[string]func() *http.Response{"codex": sendCodex, "claude": sendClaude} {
+				// The second request comes inside the verifier's refetch interval.
+				for range 2 {
+					resp := send()
+					if resp.StatusCode != tc.status || resp.Header.Get("Retry-After") != tc.retryAfter {
+						t.Errorf("%s status = %d, Retry-After %q", relay, resp.StatusCode, resp.Header.Get("Retry-After"))
+					}
+					if got := factoryError(t, resp)["factory_error"]; got != tc.code {
+						t.Errorf("%s error = %q, want %q", relay, got, tc.code)
+					}
+				}
+			}
+			for relay, m := range map[string]*metrics.Metrics{"codex": codex.metrics, "claude": claude.Metrics} {
+				if got := testutil.ToFloat64(m.ActorRejections.WithLabelValues(tc.reason)); got != 2 {
+					t.Errorf("%s %s rejections = %v, want 2", relay, tc.reason, got)
+				}
+			}
+			if after := codex.backend.count() + int(claude.calls.Load()); after != before {
+				t.Errorf("%d refused requests reached a provider", after-before)
+			}
+		})
+	}
+}
+
 func TestRelayDeadGrant(t *testing.T) {
 	h := newHarness(t, false)
 	resp := h.post("/responses", h.actorJWT())
