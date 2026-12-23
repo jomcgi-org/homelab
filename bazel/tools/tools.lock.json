@@ -61,22 +61,22 @@
     "binaries": [
       {
         "kind": "file",
-        "url": "https://github.com/buildbuddy-io/bazel/releases/download/5.0.517/bazel-5.0.517-linux-arm64",
-        "sha256": "a2725f29b972d372f51896603f1fa9b6649eeafaf77b30551696fde9ec3946a9",
+        "url": "https://github.com/buildbuddy-io/bazel/releases/download/5.0.518/bazel-5.0.518-linux-arm64",
+        "sha256": "5ebdf66537610cdd21a809a4886309816e8130105d2204c12f4fb2a1be4b8524",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/buildbuddy-io/bazel/releases/download/5.0.517/bazel-5.0.517-linux-x86_64",
-        "sha256": "5acd7bdc6d79539c1fe8db1502c20e86119624a403aae257160f3ab24598ae69",
+        "url": "https://github.com/buildbuddy-io/bazel/releases/download/5.0.518/bazel-5.0.518-linux-x86_64",
+        "sha256": "3208a2d0e0ef13939f8602f53a377c8772cecfdda7dd4d344404aeae707ff522",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "file",
-        "url": "https://github.com/buildbuddy-io/bazel/releases/download/5.0.517/bazel-5.0.517-darwin-arm64",
-        "sha256": "f59adaa21240583a977fa716d4c9fb270826849eaa1813dda396e4d6dfa9a788",
+        "url": "https://github.com/buildbuddy-io/bazel/releases/download/5.0.518/bazel-5.0.518-darwin-arm64",
+        "sha256": "8c0240212cae10cccbe7cbd5f9dbb818eafcabca00e4c9c773ccf0ecd6a60a3a",
         "os": "macos",
         "cpu": "arm64"
       }
@@ -235,25 +235,25 @@
     "binaries": [
       {
         "kind": "archive",
-        "url": "https://github.com/cli/cli/releases/download/v2.107.0/gh_2.107.0_linux_arm64.tar.gz",
-        "file": "gh_2.107.0_linux_arm64/bin/gh",
-        "sha256": "2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f",
+        "url": "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_arm64.tar.gz",
+        "file": "gh_2.108.0_linux_arm64/bin/gh",
+        "sha256": "46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/cli/cli/releases/download/v2.107.0/gh_2.107.0_linux_amd64.tar.gz",
-        "file": "gh_2.107.0_linux_amd64/bin/gh",
-        "sha256": "3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270",
+        "url": "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_amd64.tar.gz",
+        "file": "gh_2.108.0_linux_amd64/bin/gh",
+        "sha256": "09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/cli/cli/releases/download/v2.107.0/gh_2.107.0_macOS_arm64.zip",
-        "file": "gh_2.107.0_macOS_arm64/bin/gh",
-        "sha256": "91e143fc21df77ec3130b7e68711f71075dd6aae330296f25fc8819a2f574fbe",
+        "url": "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_macOS_arm64.zip",
+        "file": "gh_2.108.0_macOS_arm64/bin/gh",
+        "sha256": "1d64e18a3b08c9c22109179b4c7e71efee59851afdcf36a67f0dbedbb77dc509",
         "os": "macos",
         "cpu": "arm64"
       }
@@ -464,33 +464,33 @@
     "binaries": [
       {
         "kind": "archive",
-        "url": "https://github.com/rclone/rclone/releases/download/v1.76.0/rclone-v1.76.0-linux-arm64.zip",
-        "file": "rclone-v1.76.0-linux-arm64/rclone",
-        "sha256": "ee169016675e23a69d77240565133ff7dbc9b33d16fa8f7053d4af39f1eaeb78",
+        "url": "https://github.com/rclone/rclone/releases/download/v1.76.1/rclone-v1.76.1-linux-arm64.zip",
+        "file": "rclone-v1.76.1-linux-arm64/rclone",
+        "sha256": "3eef4b7ed3f71f9d8c37ab63939caafb35f61441819bb91c53b4ce5c1181c698",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/rclone/rclone/releases/download/v1.76.0/rclone-v1.76.0-linux-amd64.zip",
-        "file": "rclone-v1.76.0-linux-amd64/rclone",
-        "sha256": "b00f00b3266c3764413afe599d3ec316f6f43b3e0ea8a0bc1d186d2133e46df7",
+        "url": "https://github.com/rclone/rclone/releases/download/v1.76.1/rclone-v1.76.1-linux-amd64.zip",
+        "file": "rclone-v1.76.1-linux-amd64/rclone",
+        "sha256": "76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/rclone/rclone/releases/download/v1.76.0/rclone-v1.76.0-osx-arm64.zip",
-        "file": "rclone-v1.76.0-osx-arm64/rclone",
-        "sha256": "e72dc90b70f4947a7b72b61bde4a4fbba5777b2874fb448951ffdde67ebd0ab7",
+        "url": "https://github.com/rclone/rclone/releases/download/v1.76.1/rclone-v1.76.1-osx-arm64.zip",
+        "file": "rclone-v1.76.1-osx-arm64/rclone",
+        "sha256": "f8a11796fca19cf93e8f2ea9975c63ce976b48975af3f3ccf734441479eac292",
         "os": "macos",
         "cpu": "arm64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/rclone/rclone/releases/download/v1.76.0/rclone-v1.76.0-osx-amd64.zip",
-        "file": "rclone-v1.76.0-osx-amd64/rclone",
-        "sha256": "4f5835733d52b818340f97b1fc0348a70461534d123363a183ca2b660219595a",
+        "url": "https://github.com/rclone/rclone/releases/download/v1.76.1/rclone-v1.76.1-osx-amd64.zip",
+        "file": "rclone-v1.76.1-osx-amd64/rclone",
+        "sha256": "e87e6578a46f1f4fc6c47f06cc998b738c6ef4499ead8409f1a85fef63386213",
         "os": "macos",
         "cpu": "x86_64"
       }
@@ -500,25 +500,25 @@
     "binaries": [
       {
         "kind": "archive",
-        "url": "https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-aarch64-unknown-linux-gnu.tar.gz",
+        "url": "https://github.com/astral-sh/ruff/releases/download/0.17.8/ruff-aarch64-unknown-linux-gnu.tar.gz",
         "file": "ruff-aarch64-unknown-linux-gnu/ruff",
-        "sha256": "e89128ab7eee13d3d641b40098146ad7d4171f70bbb11a358838dc019a9dede3",
+        "sha256": "331d7d3e4a1c2f2faf54336f796c5b77f31befd57fab370b9eeec02b29c46e19",
         "os": "linux",
         "cpu": "arm64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-x86_64-unknown-linux-gnu.tar.gz",
+        "url": "https://github.com/astral-sh/ruff/releases/download/0.17.8/ruff-x86_64-unknown-linux-gnu.tar.gz",
         "file": "ruff-x86_64-unknown-linux-gnu/ruff",
-        "sha256": "1dedddb9cf7cf14b1e15192a5b8fc916a0fcab9517ada3a1a861f9cbcdd3a3cf",
+        "sha256": "eb8f0373b712c82e328f85665d1db98ca3442c7e3a7bf6ba64bc9cbaaf94d5d5",
         "os": "linux",
         "cpu": "x86_64"
       },
       {
         "kind": "archive",
-        "url": "https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-aarch64-apple-darwin.tar.gz",
+        "url": "https://github.com/astral-sh/ruff/releases/download/0.17.8/ruff-aarch64-apple-darwin.tar.gz",
         "file": "ruff-aarch64-apple-darwin/ruff",
-        "sha256": "85eeaf4bebec0a151e030f923096612a2a4eb6b55c676a8842f407ad2fac5ccf",
+        "sha256": "4a03725c823daa642e533db3a50b8d76b11149626ec39b0bcc1ad4b356704f5b",
         "os": "macos",
         "cpu": "arm64"
       }
