@@ -50,7 +50,18 @@ spec:
   # Discord message archive keeps its per-server logins and row security as
   # its only readers, and itsaplan holds better-auth's session tokens in
   # plain text. They come before the operator's default host rule.
+  #
+  # synchronous keeps a replica that missed writes from becoming the primary,
+  # and commits do not wait for the replica. temporal-db has the same setting,
+  # and its manifest gives the reason.
   postgresql:
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: preferred
+      failoverQuorum: true
+    parameters:
+      synchronous_commit: local
     pg_hba:
       - host factory_discord_archive bosun_reader all reject
       - host factory_discord_archive bosun_gloves_reader all reject
@@ -290,11 +301,11 @@ spec:
           name: factory-db-bosun-gloves-reader-login
       # factory_reader (HOME-1163): factory_sql for the coder, reviewer and
       # planner agents. No role, the same pg_hba rejects and gloves-off row
-      # security as bosun_reader. The connector's factory_reader_provision
-      # (migration HOME-1163_factory_reader_rows.sql, and every connector
-      # start) creates its embargo row policies, then its SELECT grants on
-      # factory_connector, once this role exists; before that it reads
-      # nothing.
+      # security as bosun_reader. The function factory_reader_provision
+      # (migration HOME-1163_factory_reader_rows.sql, and each start of a
+      # factory-github-receiver pod) creates its embargo row policies, then
+      # its SELECT grants on factory_connector, once this role exists; before
+      # that it reads nothing.
       - name: factory_reader
         ensure: present
         login: true

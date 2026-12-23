@@ -909,3 +909,20 @@ def test_setup_cannot_apply_another_store(provisioning):
             "/apis/barmancloud.cnpg.io/v1/namespaces/factory-db/objectstores/other?fieldManager=factory-db-init",
             {"metadata": {"name": "other"}},
         )
+
+
+def test_a_replica_that_missed_writes_does_not_become_the_primary():
+    cluster = next(
+        doc for doc in read("resources/cluster.yaml") if doc["kind"] == "Cluster"
+    )
+    postgresql = cluster["spec"]["postgresql"]
+    assert postgresql["synchronous"] == {
+        "method": "any",
+        # The operator refuses a number that is not below instances.
+        "number": cluster["spec"]["instances"] - 1,
+        # The default, required, stops all writes while the replica is away.
+        "dataDurability": "preferred",
+        "failoverQuorum": True,
+    }
+    # Commits do not wait for the replica.
+    assert postgresql["parameters"]["synchronous_commit"] == "local"

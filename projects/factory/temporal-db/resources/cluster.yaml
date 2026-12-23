@@ -35,8 +35,21 @@ spec:
       memory: 512Mi
     limits:
       memory: 1Gi
+  # A replica that was away misses the writes of that time until it streams
+  # again. On 21 December 2026 such a replica became the primary, and those
+  # writes were lost (HOME-2556). failoverQuorum prevents that: the primary
+  # records when the replica has all its WAL, and the operator starts no failover
+  # without that record (projects/home-cluster/README.md, "Postgres").
+  # Commits still do not wait for the replica: synchronous_commit is local.
+  # One instance needs this stanza removed: number must be below instances.
   postgresql:
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: preferred
+      failoverQuorum: true
     parameters:
+      synchronous_commit: local
       wal_compression: zstd
       checkpoint_timeout: 15min
   bootstrap:
