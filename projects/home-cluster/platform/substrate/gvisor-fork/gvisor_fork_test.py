@@ -767,7 +767,7 @@ def test_bazel_rbe_pool_uses_systrap_gvisor_default() -> None:
         }
     }
     assert template["resources"] == {
-        "requests": {"cpu": "3", "memory": "1Gi"},
+        "requests": {"cpu": "2800m", "memory": "1Gi"},
         "limits": {"cpu": "6", "memory": "12Gi"},
     }
     account = _one(docs, "ServiceAccount", "systrap-worker", "substrate-bazel-rbe")
