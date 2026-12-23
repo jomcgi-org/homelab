@@ -25,12 +25,9 @@ spec:
       priorityClassName: factory-platform
       nodeSelector:
         kubernetes.io/hostname: node-1
-      # The relay is pinned to one node. Let it schedule back while that node
-      # keeps its disk-pressure taint.
-      tolerations:
-        - key: node.kubernetes.io/disk-pressure
-          operator: Exists
-          effect: NoSchedule
+      # Do not tolerate the disk-pressure taint. The kubelet refuses every pod
+      # below system-critical priority while the pressure lasts, so the
+      # Deployment would replace an evicted relay pod again and again.
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
