@@ -39,6 +39,12 @@ tar(
 )
 
 sh_test(
+    name = "check_publishers_test",
+    srcs = ["check-publishers_test.sh"],
+    data = ["check-publishers.sh"],
+)
+
+sh_test(
     name = "mandoline_test",
     srcs = ["mandoline_test.sh"],
     args = ["$(rootpath :mandoline)"],

@@ -1,13 +1,11 @@
-load("@aspect_bazel_lib//lib:expand_template.bzl", "expand_template")
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
-load("@rules_oci//oci:defs.bzl", "oci_image", "oci_push")
-load("//bazel/tools/oci:providers.bzl", "oci_image_info")
+load("@rules_oci//oci:defs.bzl", "oci_image")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # The private Claude+mandoline Harness image (HOME-684): the pinned Claude
 # harness plus Semgrep mandoline, Python, Go and a Go module proxy directory,
-# for the INTSEC audit binding (HOME-235). Rebuild it when go.sum changes. Push
-# it only to a private package. Codex agents use ../codex (HOME-652).
+# for the INTSEC audit binding (HOME-235). CI builds and tests it but does not
+# publish it: nothing runs it since factory v1 left (HOME-2506).
 # gazelle:ignore
 
 oci_image(
@@ -24,36 +22,6 @@ oci_image(
         # The read-only factory wrapper at /usr/local/bin/mandoline.
         "//projects/factory/mandoline/wrapper/cmd/mandoline:ro_intsec_layer",
     ],
-)
-
-expand_template(
-    name = "image_stamped_tags",
-    out = "image_stamped.tags.txt",
-    stamp_substitutions = {
-        "{STABLE_IMAGE_TAG}": "{{STABLE_IMAGE_TAG}}",
-    },
-    template = ["{STABLE_IMAGE_TAG}"],
-)
-
-# The package owner verified this destination was absent and approved its
-# first private publication.
-# https://github.com/jomcgi-org/homelab/pull/8454#issuecomment-7055813923
-# GHCR assigns private visibility on first publication.
-oci_push(
-    name = "image.push",
-    image = ":image",
-    remote_tags = "image_stamped_tags",
-    repository = "ghcr.io/jomcgi/homelab/projects/factory/harness/claude",
-    visibility = ["//bazel/images:__pkg__"],
-)
-
-oci_image_info(
-    name = "image.info",
-    image = ":image",
-    image_digest = ":image.digest",
-    image_tags = "image_stamped.tags.txt",
-    repository = "ghcr.io/jomcgi/homelab/projects/factory/harness/claude",
-    visibility = ["//visibility:public"],
 )
 
 py_test(

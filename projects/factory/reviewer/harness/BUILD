@@ -1,12 +1,13 @@
-load("@rules_oci//oci:defs.bzl", "oci_image", "oci_push")
-load("//bazel/tools/oci:providers.bzl", "oci_image_info")
+load("@rules_oci//oci:defs.bzl", "oci_image")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # The reviewer's private harness: the Codex+mandoline image with the
 # read-only factory wrapper at /usr/local/bin/mandoline in place of the
 # coders' read-write one. The HOME-529 runner stays factory-mandoline.
 # The review agent runs /usr/local/bin/factory-model, so this image also
-# adds Alpine's python3 (HOME-1384). The base has no python3.
+# adds Alpine's python3 (HOME-1384). The base has no python3. CI builds and
+# tests it but does not publish it: nothing runs it since factory v1 left
+# (HOME-2506).
 # gazelle:ignore
 
 genrule(
@@ -27,23 +28,6 @@ oci_image(
         ":python_layer",
         "//projects/factory/mandoline/wrapper/cmd/mandoline:ro_layer",
     ],
-)
-
-oci_push(
-    name = "image.push",
-    image = ":image",
-    remote_tags = "//projects/factory/harness/codex:image_stamped_tags",
-    repository = "ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness",
-    visibility = ["//bazel/images:__pkg__"],
-)
-
-oci_image_info(
-    name = "image.info",
-    image = ":image",
-    image_digest = ":image.digest",
-    image_tags = "//projects/factory/harness/codex:image_stamped_tags",
-    repository = "ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness",
-    visibility = ["//visibility:public"],
 )
 
 py_test(
