@@ -138,8 +138,9 @@ tagRefresh:
   enabled: true
   # Refresh every 6h (4/day instead of 48/day) to reduce garage-snapshots NVMe
   # wear on server drives until the snapshot store moves onto dedicated storage
-  # (HOME-2588). Skyframe incremental analysis stays fast (~20s) at 6h lag.
-  schedule: "0 */6 * * *"
+  # (HOME-2588). Phased at :25 on 3,9,15,21 UTC so the first post-isolation
+  # rebase runs promptly after bazel-seed and NativeLink rollout.
+  schedule: "25 3,9,15,21 * * *"
   serviceAccountName: ate-client
   tagPrefix: bazel-rbe-t-
   maintActorPrefix: bazel-tag-refresh-
