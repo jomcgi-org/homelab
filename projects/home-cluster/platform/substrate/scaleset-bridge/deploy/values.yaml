@@ -1,6 +1,6 @@
 # invariant: PLAT-1
 # invariant: PLAT-11
-# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.10.
+# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.11.
 # The published chart pins the signed multi-arch image by digest.
 
 serviceAccount:
@@ -182,10 +182,10 @@ tagRefresh:
   maxChainDepth: 24
   maxBaseAge: "24h"
   warmTimeout: "35m"
-  suspendTimeout: "10m"
+  suspendTimeout: "15m"
   tagWait: "5m"
   scheduleTimeout: "5m"
-  activeDeadlineSeconds: 3000
+  activeDeadlineSeconds: 3600
   # Fail closed without starting any maintenance actor unless every node
   # hosting substrate-bazel-rbe has >= 32 GiB free on /var/lib/ate (a refresh
   # + checkpoint uses ~16 GiB median, leaving room even if 1 PR runner starts),
