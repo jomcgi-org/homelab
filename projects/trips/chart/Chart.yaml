@@ -2,7 +2,7 @@ apiVersion: v2
 name: trips
 description: Private Trips ingestion and daily public export
 type: application
-version: 0.108.22
+version: 0.109.6
 dependencies:
   - name: factory-library
     version: "0.1.1"
