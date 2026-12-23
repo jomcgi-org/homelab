@@ -486,7 +486,7 @@ func (rl *Relay) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		return writeError(w, http.StatusBadGateway, ErrUpstream, "upstream_error", nil)
 	}
-	return rl.stream(w, resp, observer)
+	return rl.stream(r.Context(), w, resp, observer)
 }
 
 func (rl *Relay) upstreamFailure(w http.ResponseWriter, r *http.Request, err error) outcome {
@@ -692,7 +692,7 @@ func (b *responseBody) Close() error {
 
 // stream copies the response to the actor, flushing as bytes arrive so SSE
 // events are not held back. The response body owns the idle watchdog.
-func (rl *Relay) stream(w http.ResponseWriter, resp *http.Response, observer *tokenObserver) outcome {
+func (rl *Relay) stream(ctx context.Context, w http.ResponseWriter, resp *http.Response, observer *tokenObserver) outcome {
 	if observer != nil {
 		observer.sse = isSSE(resp.Header.Get("Content-Type"))
 		defer func() {
@@ -708,10 +708,10 @@ func (rl *Relay) stream(w http.ResponseWriter, resp *http.Response, observer *to
 			}
 		}()
 	}
-	return streamResponse(w, resp, rl.Logger, "codex", rl.streamIdleTimeout(), observer)
+	return streamResponse(ctx, w, resp, rl.Logger, "codex", rl.streamIdleTimeout(), observer)
 }
 
-func streamResponse(w http.ResponseWriter, resp *http.Response, logger *slog.Logger, provider string, idle time.Duration, observer *tokenObserver) outcome {
+func streamResponse(ctx context.Context, w http.ResponseWriter, resp *http.Response, logger *slog.Logger, provider string, idle time.Duration, observer *tokenObserver) outcome {
 	for name, values := range resp.Header {
 		if !hopHeaders[http.CanonicalHeaderKey(name)] {
 			w.Header()[name] = append([]string(nil), values...)
@@ -732,7 +732,9 @@ func streamResponse(w http.ResponseWriter, resp *http.Response, logger *slog.Log
 				return writeFailure(werr, resp.StatusCode)
 			}
 		}
-		if err == io.EOF {
+		// Codex closes its connection at the last event, so the read can also
+		// fail after a complete response.
+		if err == io.EOF || err != nil && observer.ended() {
 			if observer != nil {
 				observer.finish()
 				if observer.providerFailed {
@@ -740,6 +742,9 @@ func streamResponse(w http.ResponseWriter, resp *http.Response, logger *slog.Log
 				}
 			}
 			break
+		}
+		if err != nil && ctx.Err() != nil {
+			return outcome{"client_canceled", resp.StatusCode}
 		}
 		if err != nil {
 			span := trace.SpanFromContext(context.Background())

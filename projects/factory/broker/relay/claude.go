@@ -342,7 +342,7 @@ func (c *Claude) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 			}
 		}()
 	}
-	return streamResponse(w, resp, c.Logger, "claude", c.StreamIdleTimeout, observer)
+	return streamResponse(r.Context(), w, resp, c.Logger, "claude", c.StreamIdleTimeout, observer)
 }
 
 // Walk validated JSON in place so large prompts and wide objects do not

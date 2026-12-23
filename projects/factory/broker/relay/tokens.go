@@ -253,6 +253,19 @@ func (o *tokenObserver) finish() {
 	}
 }
 
+// ended reports whether the provider's last event, or a whole JSON body, has
+// passed.
+func (o *tokenObserver) ended() bool {
+	if o == nil {
+		return false
+	}
+	switch o.lastType {
+	case "response.completed", "response.incomplete", "message_stop":
+		return true
+	}
+	return o.recorded || o.providerFailed
+}
+
 func (o *tokenObserver) emitClaudeUsage() {
 	if o.recorded || o.onUsage == nil || o.claudeID == "" || !o.claudeHasInput || !o.claudeHasOutput {
 		return
