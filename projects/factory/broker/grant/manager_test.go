@@ -460,6 +460,37 @@ func TestDeviceLogin(t *testing.T) {
 	}
 }
 
+func TestDeviceLoginStartKeepsTheAnswerOutOfTheLog(t *testing.T) {
+	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "private-answer", http.StatusForbidden)
+	}))
+	defer refusing.Close()
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	for _, tc := range []struct{ name, issuer, want string }{
+		{"refused", refusing.URL, `"http_status":403`},
+		{"no connection", closed.URL, `"error_type":"*net.OpError","http_status":0`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			var log bytes.Buffer
+			h.mgr.opts.Logger = slog.New(slog.NewJSONHandler(&log, nil))
+			h.mgr.opts.Adapter = &codexchatgpt.Adapter{Issuer: tc.issuer}
+			rec := httptest.NewRecorder()
+			h.mgr.AdminHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/codex/login", nil))
+			if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), `"device_code_failed"`) {
+				t.Fatalf("login start = %d %s", rec.Code, rec.Body)
+			}
+			if !strings.Contains(log.String(), `"codex device login start failed"`) || !strings.Contains(log.String(), tc.want) {
+				t.Errorf("log lacks %s: %s", tc.want, &log)
+			}
+			if strings.Contains(log.String()+rec.Body.String(), "private-answer") {
+				t.Errorf("the provider's answer was kept: %s", &log)
+			}
+		})
+	}
+}
+
 type loginAdapter struct {
 	starts, exchanges            int
 	refreshCalls                 int

@@ -10,7 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -488,11 +487,10 @@ func (rl *Relay) upstreamFailure(w http.ResponseWriter, r *http.Request, err err
 	if r.Context().Err() != nil {
 		return outcome{"client_canceled", 499}
 	}
-	// The span keeps only the error's type: its text can name the backend
-	// address and dial details.
 	span := trace.SpanFromContext(r.Context())
-	span.AddEvent("codex upstream request failed", trace.WithAttributes(attribute.String("error.type", fmt.Sprintf("%T", err))))
-	logUntraced(span, rl.Logger, slog.LevelError, "codex upstream request failed", "err", err)
+	errorType := metrics.ErrorType(err)
+	span.AddEvent("codex upstream request failed", trace.WithAttributes(attribute.String("error.type", errorType)))
+	logUntraced(span, rl.Logger, slog.LevelError, "codex upstream request failed", "error_type", errorType)
 	return writeError(w, http.StatusBadGateway, ErrUpstreamUnreachable, "upstream_unreachable", nil)
 }
 

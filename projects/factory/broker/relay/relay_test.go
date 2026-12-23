@@ -530,6 +530,51 @@ func TestRelayUpstreamFailureSpan(t *testing.T) {
 	}
 }
 
+// The text of a failed request holds the caller's query, and it can hold
+// bytes of the backend's answer.
+func TestRelayUpstreamFailureKeepsOnlyTheErrorType(t *testing.T) {
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	garbled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		_, _ = io.WriteString(conn, "private-answer\r\n\r\n")
+	}))
+	defer garbled.Close()
+	for _, tc := range []struct{ name, upstream, errorType string }{
+		{"no connection", closed.URL, "*net.OpError"},
+		{"answer is not HTTP", garbled.URL, ""},
+	} {
+		for _, tracing := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, tracing=%t", tc.name, tracing), func(t *testing.T) {
+				h := newHarness(t, true)
+				h.handler.Upstream = tc.upstream
+				recorder := recordRelaySpans(t, tracing)
+				resp := h.post("/v1/responses?client=private-query", h.actorJWT())
+				if resp.StatusCode != http.StatusBadGateway || factoryError(t, resp)["factory_error"] != ErrUpstreamUnreachable {
+					t.Fatalf("status %d", resp.StatusCode)
+				}
+				h.relay.Close()
+				log := h.logText()
+				if got := strings.Contains(log, `"msg":"codex upstream request failed","error_type":"`+tc.errorType); got == tracing {
+					t.Errorf("log has the failure = %t: %s", got, log)
+				}
+				spans := fmt.Sprint(tracetest.SpanStubsFromReadOnlySpans(recorder.Ended()))
+				if got := strings.Contains(spans, `"error.type":"`+tc.errorType); got != tracing {
+					t.Errorf("span lacks error type %s: %s", tc.errorType, spans)
+				}
+				if strings.Contains(log+spans, "private-") {
+					t.Errorf("the failure's text was kept: %s %s", log, spans)
+				}
+			})
+		}
+	}
+}
+
 func TestRelayRejectedGrantDiagnostics(t *testing.T) {
 	for _, tracing := range []bool{false, true} {
 		t.Run(fmt.Sprintf("tracing=%t", tracing), func(t *testing.T) {

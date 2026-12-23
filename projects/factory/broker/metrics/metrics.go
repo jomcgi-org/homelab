@@ -3,6 +3,9 @@
 package metrics
 
 import (
+	"errors"
+	"fmt"
+	"net/url"
 	"sync"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/toolmetrics"
@@ -126,6 +129,17 @@ func (m *Metrics) SetGrantPlan(grant, plan string) {
 	defer m.planMu.Unlock()
 	m.grantPlan.DeletePartialMatch(prometheus.Labels{"grant": grant})
 	m.grantPlan.WithLabelValues(grant, plan).Set(1)
+}
+
+// ErrorType names an error by its type, for a span or a log. The text of a
+// failed request holds its URL and can hold bytes of the answer. An HTTP
+// client wraps every failure in *url.Error, so this names the error inside.
+func ErrorType(err error) string {
+	var request *url.Error
+	if errors.As(err, &request) {
+		err = request.Err
+	}
+	return fmt.Sprintf("%T", err)
 }
 
 // StatusClass buckets an HTTP status as "2xx", "4xx" and so on.
