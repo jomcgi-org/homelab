@@ -63,8 +63,9 @@ func score(s site, series []entry) []hour {
 		}
 		hours = append(hours, hour{t, cloud, sun})
 	}
-	sort.Slice(hours, func(i, j int) bool { return hours[i].Time.Before(hours[j].Time) })
-	return hours
+	sort.SliceStable(hours, func(i, j int) bool { return hours[i].Time.Before(hours[j].Time) })
+	// A step that the response holds twice is one hour.
+	return slices.CompactFunc(hours, func(a, b hour) bool { return a.Time.Equal(b.Time) })
 }
 
 // throttled is a refusal that asks the client to stop for a while.

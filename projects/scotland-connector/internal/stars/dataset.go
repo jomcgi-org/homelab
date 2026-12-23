@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -49,9 +50,9 @@ type Site struct {
 	AltitudeM     int
 	LPZone        string
 	// ClearDark and ClearTwilight are the snapshot's counts over the whole
-	// forecast horizon. The public snapshot caps Hours; the opt-in connector
-	// snapshot retains all qualifying hours. ClearTwilight > len(Hours)
-	// detects a truncated list in either selected object (#7246).
+	// forecast horizon. The public snapshot caps Hours, and the connector's own
+	// snapshot holds them all. ClearTwilight > len(Hours) detects a truncated
+	// list in either.
 	ClearDark     int
 	ClearTwilight int
 	Hours         []Hour
@@ -207,6 +208,9 @@ func Parse(sitesJSON, historyJSON []byte, version string) (*Dataset, error) {
 			site.Hours = append(site.Hours, Hour{Unix: t.Unix(), Night: NightDay(t), Cloud: float32(h.Cloud), Dark: h.Dark})
 		}
 		sort.Slice(site.Hours, func(i, j int) bool { return site.Hours[i].Unix < site.Hours[j].Unix })
+		// An hour that is listed twice is one clear hour. The list is then shorter
+		// than its count, like a capped one.
+		site.Hours = slices.CompactFunc(site.Hours, func(a, b Hour) bool { return a.Unix == b.Unix })
 		for i := range site.Hours {
 			h := &site.Hours[i]
 			if !h.Dark {

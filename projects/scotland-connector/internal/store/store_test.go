@@ -195,7 +195,8 @@ func TestFullSnapshotIsReadAgainOnlyWhenThatHelps(t *testing.T) {
 			t.Errorf("%s: %d warnings, want %d: %s", full, got, wantWarnings, &log)
 		}
 	}
-	for _, unusable := range []string{`{`, `{"sites":[]}`, string(capped)} {
+	twice := strings.Replace(string(producerSnapshot), "2026-10-19T17:00:00", "2026-10-19T16:00:00", 1)
+	for _, unusable := range []string{`{`, `{"sites":[]}`, string(capped), twice} {
 		full := put("connector-sites", []byte(unusable))
 		publish(full)
 		poll(full, true, 1, 1)

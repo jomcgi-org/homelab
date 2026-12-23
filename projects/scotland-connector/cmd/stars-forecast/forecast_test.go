@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -406,6 +408,72 @@ func TestRefreshGeneration(t *testing.T) {
 			t.Fatalf("overwrote public object during outage: %s", key)
 		}
 	}
+}
+
+// The two objects of one generation differ only in the length of their hour
+// lists. A step that the provider sends twice is one hour in both.
+func TestFullObjectAgreesWithThePublicOne(t *testing.T) {
+	t.Setenv("STARS_PUBLISH_CONNECTOR_SITES", "true")
+	simulate(t, 40, func(t *testing.T, w *world) {
+		// At this time of the year a night has whole hours at each side that are
+		// dark enough to list and not yet dark.
+		time.Sleep(time.Until(at(t, "2027-01-27T12:50:00Z")))
+		start := time.Now().UTC().Truncate(time.Hour)
+		w.met = func(_ *http.Request, asked int) (*http.Response, error) {
+			rng := rand.New(rand.NewPCG(uint64(asked), 5))
+			series := make([]string, 90)
+			for h := range series {
+				series[h] = fmt.Sprintf(`{"time":%q,"data":{"instant":{"details":{"cloud_area_fraction":%.1f}}}}`,
+					start.Add(time.Duration(h)*time.Hour).Format(time.RFC3339), 12*rng.Float64())
+			}
+			series = append(series, series[:12]...)
+			return reply(200, `{"properties":{"timeseries":[`+strings.Join(series, ",")+`]}}`), nil
+		}
+		if err := run(t.Context(), "refresh"); err != nil {
+			t.Fatal(err)
+		}
+		var manifest struct{ Files map[string]string }
+		if err := json.Unmarshal(w.objects["/public/latest.json"], &manifest); err != nil {
+			t.Fatal(err)
+		}
+		object := func(name string) []byte { return w.objects["/public/"+manifest.Files[name]] }
+		read := func(name string) []stars.Site {
+			ds, err := stars.Parse(object(name), object("historyMap"), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ds.Sites
+		}
+		public, full := read("sites"), read("connectorSites")
+		cut, twilight := 0, 0
+		for i, all := range full {
+			short, dark := public[i], 0
+			for _, h := range all.Hours {
+				if h.Dark {
+					dark++
+				}
+			}
+			if len(all.Hours) != all.ClearTwilight || dark != all.ClearDark {
+				t.Fatalf("site %s lists %d hours, %d of them dark, and counts %d and %d", all.ID, len(all.Hours), dark, all.ClearTwilight, all.ClearDark)
+			}
+			if len(short.Hours) != min(25, len(all.Hours)) || !reflect.DeepEqual(short.Hours, all.Hours[:len(short.Hours)]) {
+				t.Fatalf("site %s: the public list is not the start of the full one", all.ID)
+			}
+			cut += len(all.Hours) - len(short.Hours)
+			twilight += all.ClearTwilight - all.ClearDark
+			all.Hours, short.Hours = nil, nil
+			if !reflect.DeepEqual(all, short) {
+				t.Fatalf("one site is %+v and %+v", all, short)
+			}
+		}
+		if cut == 0 || twilight == 0 {
+			t.Fatalf("%d hours are cut, and %d are not dark", cut, twilight)
+		}
+		// The connector does not read the list of the web card.
+		if strings.Contains(string(object("connectorSites")), "cloud_area_fraction") {
+			t.Fatal("the full object holds the public list too")
+		}
+	})
 }
 
 func TestConnectorGridSize(t *testing.T) {
