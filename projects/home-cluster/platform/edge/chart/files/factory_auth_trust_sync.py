@@ -1,7 +1,8 @@
 """Publish the internal factory-auth CA certificate to ConfigMap and ClusterTrustBundle.
 
 cert-manager writes the self-signed internal CA to Secret/factory-auth-internal-ca
-in the edge namespace. This job waits for that Secret's ca.crt entry, then:
+in the edge namespace. This job waits for that Secret's ca.crt entry and adds
+the CA that signed the served certificate, if it is another one. Then it:
   1. Updates ConfigMap/factory-auth-internal-ca in edge (for BackendTLSPolicy).
   2. Creates or updates the certificates.k8s.io/v1 ClusterTrustBundle
      factory-auth-internal (for projected volumes in every other namespace).
@@ -19,6 +20,7 @@ import urllib.request
 
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 SECRET_NAME = "factory-auth-internal-ca"
+SERVED_SECRET_NAME = "factory-auth-internal-tls"
 CONFIGMAP_NAME = "factory-auth-internal-ca"
 TRUST_BUNDLE_NAME = "factory-auth-internal"
 DEFAULT_TIMEOUT_SECONDS = 300.0
@@ -106,6 +108,21 @@ def wait_for_ca_cert(
         sleep(poll_interval)
 
 
+def add_served_ca(client, namespace, ca_crt, secret_name=SERVED_SECRET_NAME):
+    """Append the CA that signed the served certificate, if it is another one.
+
+    cert-manager does not issue that certificate again for a new CA. It keeps
+    its old signature until it renews.
+    """
+    path = f"/api/v1/namespaces/{namespace}/secrets/{secret_name}"
+    _, secret = client.request("GET", path, allow_statuses=(404,))
+    raw = ((secret or {}).get("data") or {}).get("ca.crt", "")
+    served = base64.b64decode(raw).decode("utf-8")
+    if served.strip() in ca_crt:
+        return ca_crt
+    return f"{ca_crt.strip()}\n{served}"
+
+
 def sync_configmap(client, namespace, ca_crt, name=CONFIGMAP_NAME):
     """Ensure ConfigMap/<name> in <namespace> holds ca.crt."""
     path = f"/api/v1/namespaces/{namespace}/configmaps/{name}"
@@ -171,6 +188,7 @@ def sync_trust(
         monotonic=monotonic,
         sleep=sleep,
     )
+    ca_crt = add_served_ca(client, namespace, ca_crt)
     sync_configmap(client, namespace, ca_crt, name=configmap_name)
     sync_cluster_trust_bundle(client, ca_crt, name=trust_bundle_name)
     return ca_crt

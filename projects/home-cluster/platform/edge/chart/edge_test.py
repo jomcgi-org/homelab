@@ -1090,7 +1090,7 @@ def test_factory_auth_trust_sync_job_rbac_and_network_policy(docs):
         {
             "apiGroups": [""],
             "resources": ["secrets"],
-            "resourceNames": ["factory-auth-internal-ca"],
+            "resourceNames": ["factory-auth-internal-ca", "factory-auth-internal-tls"],
             "verbs": ["get"],
         },
         {
@@ -1116,6 +1116,14 @@ def test_factory_auth_trust_sync_job_rbac_and_network_policy(docs):
     ]
     job = docs["Job", "factory-auth-trust-sync"]
     assert job["metadata"]["namespace"] == "edge"
+    # Argo CD cannot compare a changed Job that is not a hook, and the failed
+    # comparison stops every sync.
+    assert job["metadata"]["annotations"] == {
+        "argocd.argoproj.io/hook": "Sync",
+        "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation",
+    }
+    # Without a deadline, a pod that cannot start holds the sync open.
+    assert job["spec"]["activeDeadlineSeconds"] == 900
     pod = job["spec"]["template"]["spec"]
     assert pod["serviceAccountName"] == "factory-auth-trust-sync"
     assert pod["securityContext"]["runAsNonRoot"] is True
