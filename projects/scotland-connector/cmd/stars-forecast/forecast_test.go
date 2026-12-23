@@ -101,7 +101,7 @@ func TestRefreshGeneration(t *testing.T) {
 			}
 			writes = append(writes, key)
 			if failPrefix != "" && strings.HasPrefix(key, failPrefix) {
-				http.Error(w, "fixture upload failure", http.StatusInternalServerError)
+				http.Error(w, "fixture upload failure", http.StatusForbidden)
 				return
 			}
 			objects[key] = body
@@ -154,7 +154,9 @@ func TestRefreshGeneration(t *testing.T) {
 	if err := run(ctx, "refresh"); err != nil {
 		t.Fatal(err)
 	}
-	if writes[len(writes)-1] != "/public/latest.json" {
+	// Only the private ledger can follow the manifest.
+	published := slices.Index(writes, "/public/latest.json")
+	if published < 0 || slices.ContainsFunc(writes[published+1:], func(key string) bool { return strings.HasPrefix(key, "/public/") }) {
 		t.Fatal(writes)
 	}
 	var manifest struct{ Files map[string]string }

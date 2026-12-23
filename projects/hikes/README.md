@@ -148,6 +148,9 @@ resets that window. The prefix mirror publishes the replacement manifest
 and retains its retiring references in R2 for at least 24 hours after the switch.
 
 The writer stores its retirement timers in `hikes-state/retention.json`.
+It deletes old payloads after it publishes, so a cleanup failure cannot stop a
+new generation. After a short outage, the next run continues the cleanup. If the
+store refuses the cleanup, the Job fails after the publication.
 The public mirror reads a separate bucket, including after a mirror rollback.
 The writer resets its timers if an older writer published a manifest.
 

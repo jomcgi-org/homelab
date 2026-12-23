@@ -139,7 +139,12 @@ func (s *Store) refreshManifest(ctx context.Context) error {
 	}
 	var key string
 	if json.Unmarshal(index.Files.ConnectorSites, &key) == nil && key != "" {
-		if err := s.publishConnector(ctx, key, history, manifest.ETag); err != nil {
+		// A read repeats until its context ends. Leave half of the first load for
+		// the capped snapshot.
+		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		err := s.publishConnector(cctx, key, history, manifest.ETag)
+		cancel()
+		if err != nil {
 			s.log.Warn("loading capped stars snapshot", "err", err)
 		} else {
 			s.manifestTag = manifest.ETag
