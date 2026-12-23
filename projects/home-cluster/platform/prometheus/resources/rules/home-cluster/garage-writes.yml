@@ -1,0 +1,30 @@
+groups:
+  - name: garage-writes
+    rules:
+      # The writes that Garage refused with a 403 in the last hour. The counter
+      # has no series before its first refusal, so a new series counts in full.
+      # Without a refusal the sum is 0, but only while a scrape works.
+      - record: job:garage_refused_writes:increase1h
+        expr: |
+          round(sum(
+            (
+              max_over_time(api_s3_error_counter{job="garage",status_code="403",api_endpoint=~"(Put|Copy)Object|UploadPart(Copy)?|(Create|Complete)MultipartUpload"}[1h])
+              unless
+              last_over_time(api_s3_error_counter{job="garage",status_code="403",api_endpoint=~"(Put|Copy)Object|UploadPart(Copy)?|(Create|Complete)MultipartUpload"}[1h] offset 1h)
+            )
+            or
+            increase(api_s3_error_counter{job="garage",status_code="403",api_endpoint=~"(Put|Copy)Object|UploadPart(Copy)?|(Create|Complete)MultipartUpload"}[1h])
+            or
+            0 * (up{job="garage"} == 1)
+          ))
+      # A daily writer is refused once a day, so one refusal is enough.
+      - alert: GarageWritesRefused
+        expr: job:garage_refused_writes:increase1h > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Garage refused {{ $value }} writes with a 403 in the last hour (threshold 0): a bucket is full, or a key has no write access"
+          action: 'Read the "error 403" lines in the logs of the Garage pods within 20 minutes. They name the bucket and the reason.'
+          graph: job:garage_refused_writes:increase1h
+          threshold: "0"
+          runbook: "https://factory-runbooks.jomcgi.dev/GarageWritesRefused"

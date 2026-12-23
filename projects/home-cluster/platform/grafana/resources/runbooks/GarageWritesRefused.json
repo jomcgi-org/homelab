@@ -1,0 +1,13 @@
+{
+  "graph": "job:garage_refused_writes:increase1h",
+  "check": "job:garage_refused_writes:increase1h",
+  "condition": "lt",
+  "limit": 1,
+  "steps": "1. The check counts the writes that Garage refused with a 403 in the last hour.\n\n2. Find the bucket and the reason. Garage's log goes back only about 20 minutes.\nfor i in 0 1 2; do kubectl -n garage logs garage-$i | grep \"error 403\"; done\n\n3. If the log is too short, look for a bucket at its limit. Each garage-bootstrap run prints the size of every bucket.\nkubectl -n garage get jobs --sort-by=.metadata.creationTimestamp\nkubectl -n garage logs job/<newest garage-bootstrap Job> | grep objects\n\n4. For a full bucket, delete objects or raise its limit in garage_init.py. The next garage-bootstrap run sets the limit. The objects in the bucket stay, and reads and deletes work.\n\n5. For a key without write access, read the last garage-bootstrap run. It makes each key, its access and its Secret.\n\n6. The alert clears one hour after the last refusal.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/garage-writes.md"
+    }
+  ]
+}

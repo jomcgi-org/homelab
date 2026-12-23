@@ -19,6 +19,7 @@ configMapGenerator:
       - egress-scan.yml
       - etcd-snapshots.yml
       - garage-bootstrap.yml
+      - garage-writes.yml
       - garage.yml
       - jobs.yml
       - node-restarts.yml
