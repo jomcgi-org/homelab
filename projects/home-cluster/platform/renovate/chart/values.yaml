@@ -31,7 +31,8 @@ apkoLockMaintenance:
   schedule: "0 1 * * 1"
   timezone: America/Vancouver
   suspend: false
-  startingDeadlineSeconds: 3600
+  # Three days: a run that an outage delays starts when the cluster is back.
+  startingDeadlineSeconds: 259200
   activeDeadlineSeconds: 14400
   resources:
     requests:

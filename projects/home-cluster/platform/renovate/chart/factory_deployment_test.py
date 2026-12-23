@@ -245,6 +245,8 @@ def test_factory_weekly_apko_uses_the_app_and_requires_review():
     spec = weekly["spec"]
     assert spec["schedule"] == "0 1 * * 1"
     assert spec["timeZone"] == "America/Vancouver"
+    # A run that an outage delays does not wait for the next week.
+    assert 86400 <= spec["startingDeadlineSeconds"] < 7 * 86400
     assert spec["suspend"] is False
     assert spec["concurrencyPolicy"] == "Forbid"
     job = spec["jobTemplate"]["spec"]
