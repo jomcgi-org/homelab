@@ -31,54 +31,6 @@ type ServerConfig struct {
 	GitDetector       GitDetector
 }
 
-type activeTurnState struct {
-	cancel        context.CancelFunc
-	mu            sync.Mutex
-	taskID        string
-	cancelled     bool
-	readOnlyWatch bool
-}
-
-func (a *activeTurnState) setReadOnlyWatch(v bool) {
-	a.mu.Lock()
-	a.readOnlyWatch = v
-	a.mu.Unlock()
-}
-
-func (a *activeTurnState) isReadOnlyWatch() bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.readOnlyWatch
-}
-
-func (a *activeTurnState) setTaskID(id string) {
-	if id == "" {
-		return
-	}
-	a.mu.Lock()
-	a.taskID = id
-	a.mu.Unlock()
-}
-
-func (a *activeTurnState) getTaskID() string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.taskID
-}
-
-func (a *activeTurnState) markCancelled() {
-	a.mu.Lock()
-	a.cancelled = true
-	a.mu.Unlock()
-	a.cancel()
-}
-
-func (a *activeTurnState) isCancelled() bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.cancelled
-}
-
 type sessionState struct {
 	acpSessionID    string
 	kagentSessionID string
@@ -111,6 +63,7 @@ type Server struct {
 
 	mu       sync.Mutex
 	sessions map[string]*sessionState
+	toolIDs  map[string]map[string]bool // session/new session ID to its tool call IDs
 
 	wg sync.WaitGroup
 }
@@ -145,6 +98,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		disableGitContext: cfg.DisableGitContext,
 		gitDetector:       detector,
 		sessions:          make(map[string]*sessionState),
+		toolIDs:           make(map[string]map[string]bool),
 	}, nil
 }
 
@@ -338,6 +292,7 @@ func (s *Server) handleSessionNew(ctx context.Context, req *Request) {
 		cwd:             params.Cwd,
 		gitCtx:          gitCtx,
 	}
+	s.toolIDs[acpSessionID] = make(map[string]bool)
 	s.mu.Unlock()
 
 	models, modes, configOptions := buildSessionMetadata(agentsResp.Agents, selectedAgent)
@@ -674,6 +629,10 @@ func (s *Server) setSessionAgent(ctx context.Context, sessionID, newAgentID stri
 			Message: fmt.Sprintf("cannot switch kagent agent from %q to %q: this thread is already bound to its kagent agent and atespace; start a new thread or run /ate-delete", current, newAgentID),
 		}
 	}
+	if sess.agentID != newAgentID {
+		// The bridge answers a repeated create key with the first thread, whatever its agent.
+		sess.createRequestID = uuid.NewString()
+	}
 	sess.agentID = newAgentID
 	s.mu.Unlock()
 
@@ -723,6 +682,7 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 	clearActiveTurn := func() {
 		clearOnce.Do(func() {
 			turnState.cancel()
+			turnState.end()
 			s.mu.Lock()
 			if sess, ok := s.sessions[params.SessionID]; ok && sess.activeTurn == turnState {
 				sess.activeTurn = nil
@@ -750,6 +710,13 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 		return
 	}
 
+	sendTurn := func(kagentSessionID string, turnReq protocol.TurnRequest) {
+		turnState.begin(kagentSessionID, turnReq.MessageID)
+		s.streamTurnEvents(turnCtx, params.SessionID, kagentSessionID, turnState, false, respondResult, respondError, func(onEvent func(protocol.TurnEvent) error) error {
+			return s.bridge.RunTurn(turnCtx, kagentSessionID, turnReq, onEvent)
+		})
+	}
+
 	executeAction := func(action actorPromptAction) {
 		switch action.kind {
 		case actorActionReply:
@@ -759,14 +726,11 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 			})
 			respondResult(SessionPromptResult{StopReason: protocol.StopEndTurn})
 		case actorActionWatch:
-			turnState.setReadOnlyWatch(true)
 			s.streamTurnEvents(turnCtx, params.SessionID, action.kagentSessionID, turnState, true, respondResult, respondError, func(onEvent func(protocol.TurnEvent) error) error {
 				return s.bridge.WatchThread(turnCtx, action.kagentSessionID, onEvent)
 			})
 		case actorActionSendTurn:
-			s.streamTurnEvents(turnCtx, params.SessionID, action.kagentSessionID, turnState, false, respondResult, respondError, func(onEvent func(protocol.TurnEvent) error) error {
-				return s.bridge.RunTurn(turnCtx, action.kagentSessionID, action.turnReq, onEvent)
-			})
+			sendTurn(action.kagentSessionID, action.turnReq)
 		}
 	}
 
@@ -779,7 +743,7 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 					respondResult(SessionPromptResult{StopReason: protocol.StopCancelled})
 					return
 				}
-				respondError(ErrCodeServerError, cmdErr.Error())
+				respondError(ErrCodeServerError, s.explainLostThread(turnCtx, params.SessionID, cmdErr).Error())
 				return
 			}
 			executeAction(action)
@@ -797,7 +761,7 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 				respondResult(SessionPromptResult{StopReason: protocol.StopCancelled})
 				return
 			}
-			respondError(ErrCodeServerError, actorErr.Error())
+			respondError(ErrCodeServerError, s.explainLostThread(turnCtx, params.SessionID, actorErr).Error())
 			return
 		}
 		executeAction(action)
@@ -846,13 +810,11 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 		}
 	}
 
-	s.streamTurnEvents(turnCtx, params.SessionID, kagentID, turnState, false, respondResult, respondError, func(onEvent func(protocol.TurnEvent) error) error {
-		return s.bridge.RunTurn(turnCtx, kagentID, turnReq, onEvent)
-	})
+	sendTurn(kagentID, turnReq)
 }
 
 func (s *Server) streamTurnEvents(
-	_ context.Context,
+	ctx context.Context,
 	acpSessionID string,
 	kagentSessionID string,
 	turnState *activeTurnState,
@@ -861,23 +823,21 @@ func (s *Server) streamTurnEvents(
 	respondError func(int, string),
 	streamFn func(onEvent func(protocol.TurnEvent) error) error,
 ) {
-	openTools := make(map[string]bool)
-	var openOrder []string
+	tools := toolCalls{
+		newID: func(agentID string) string { return s.claimToolID(acpSessionID, agentID) },
+		ids:   make(map[string]string),
+	}
 	var (
 		stopReason string
 		doneErr    string
 		sawDone    bool
-		toolSeq    int
 	)
 
 	runErr := streamFn(func(ev protocol.TurnEvent) error {
-		if ev.TaskID != "" {
-			turnState.setTaskID(ev.TaskID)
-		}
-
 		switch ev.Type {
 		case protocol.EventStarted:
-			// TaskID already captured above.
+			// Other events can carry the ID of an older turn that this one interrupts.
+			turnState.setTaskID(ev.TaskID)
 		case protocol.EventPhase:
 			msg := formatPhaseMessage(ev.Phase, ev.Detail)
 			if msg != "" {
@@ -901,18 +861,9 @@ func (s *Server) streamTurnEvents(
 				})
 			}
 		case protocol.EventToolCall:
-			toolID := ev.ToolCallID
-			if toolID == "" {
-				toolSeq++
-				toolID = fmt.Sprintf("tc-%d", toolSeq)
-			}
 			status := ev.ToolStatus
-			if status == "" {
+			if !isTerminalToolStatus(status) {
 				status = protocol.ToolStatusInProgress
-			}
-			if !isTerminalToolStatus(status) && !openTools[toolID] {
-				openTools[toolID] = true
-				openOrder = append(openOrder, toolID)
 			}
 			title := ev.ToolName
 			if title == "" {
@@ -920,20 +871,24 @@ func (s *Server) streamTurnEvents(
 			}
 			s.emitSessionUpdate(acpSessionID, ToolCallUpdate{
 				SessionUpdate: UpdateToolCall,
-				ToolCallID:    toolID,
+				ToolCallID:    tools.call(ev.ToolCallID, ev.ToolName, status),
 				Title:         title,
 				Kind:          inferToolKind(title),
 				Status:        status,
 				RawInput:      ev.ToolInput,
 			})
 		case protocol.EventToolResult:
-			toolID := ev.ToolCallID
 			status := ev.ToolStatus
-			if status == "" {
+			switch status {
+			case "":
 				status = protocol.ToolStatusCompleted
+			case protocol.ToolStatusInProgress, protocol.ToolStatusCompleted:
+			default:
+				status = protocol.ToolStatusFailed
 			}
-			if isTerminalToolStatus(status) {
-				delete(openTools, toolID)
+			toolID, open := tools.result(ev.ToolCallID, ev.ToolName, status)
+			if !open {
+				return nil
 			}
 			update := ToolCallStatusUpdate{
 				SessionUpdate: UpdateToolCallUpdate,
@@ -955,36 +910,33 @@ func (s *Server) streamTurnEvents(
 			})
 		case protocol.EventDone:
 			sawDone = true
-			if ev.StopReason != "" {
-				stopReason = ev.StopReason
+			stopReason, doneErr = ev.StopReason, ev.Error
+			if stopReason == "error" && doneErr == "" {
+				doneErr = "the agent reported an error"
 			}
-			if ev.Error != "" {
-				doneErr = ev.Error
-			}
+			return errTurnDone
 		}
 		return nil
 	})
+	if sawDone {
+		runErr = nil
+	}
 
 	wasCancelled := turnState.isCancelled() || errors.Is(runErr, context.Canceled) || stopReason == protocol.StopCancelled
 	truncated := runErr == nil && !sawDone && !wasCancelled
 
 	// Terminal settlement: guarantee every still-open tool call transitions to a
 	// terminal status before returning the session/prompt JSON-RPC response.
-	if len(openTools) > 0 {
-		settleStatus := protocol.ToolStatusCompleted
-		if wasCancelled || runErr != nil || doneErr != "" || truncated {
-			settleStatus = protocol.ToolStatusFailed
-		}
-		for _, id := range openOrder {
-			if !openTools[id] {
-				continue
-			}
-			s.emitSessionUpdate(acpSessionID, ToolCallStatusUpdate{
-				SessionUpdate: UpdateToolCallUpdate,
-				ToolCallID:    id,
-				Status:        settleStatus,
-			})
-		}
+	settleStatus := protocol.ToolStatusCompleted
+	if wasCancelled || runErr != nil || doneErr != "" || truncated {
+		settleStatus = protocol.ToolStatusFailed
+	}
+	for _, tool := range tools.open {
+		s.emitSessionUpdate(acpSessionID, ToolCallStatusUpdate{
+			SessionUpdate: UpdateToolCallUpdate,
+			ToolCallID:    tool.id,
+			Status:        settleStatus,
+		})
 	}
 
 	if wasCancelled {
@@ -1019,7 +971,7 @@ func (s *Server) streamTurnEvents(
 				}
 			}
 		}
-		respondError(ErrCodeServerError, fmt.Sprintf("turn failed: %v", runErr))
+		respondError(ErrCodeServerError, fmt.Sprintf("turn failed: %v", s.explainLostThread(ctx, acpSessionID, runErr)))
 		return
 	}
 	if doneErr != "" {
@@ -1030,10 +982,7 @@ func (s *Server) streamTurnEvents(
 		respondError(ErrCodeServerError, "turn stream ended unexpectedly before completion")
 		return
 	}
-	if stopReason == "" {
-		stopReason = protocol.StopEndTurn
-	}
-	respondResult(SessionPromptResult{StopReason: stopReason})
+	respondResult(SessionPromptResult{StopReason: acpStopReason(stopReason)})
 }
 
 func (s *Server) handleSessionCancel(ctx context.Context, req *Request) {
@@ -1045,33 +994,15 @@ func (s *Server) handleSessionCancel(ctx context.Context, req *Request) {
 		return
 	}
 
-	var (
-		activeTurn *activeTurnState
-		kagentID   string
-	)
+	var activeTurn *activeTurnState
 	s.mu.Lock()
 	if sess, ok := s.sessions[params.SessionID]; ok {
 		activeTurn = sess.activeTurn
-		kagentID = sess.kagentSessionID
 	}
 	s.mu.Unlock()
 
 	if activeTurn != nil {
-		taskID := activeTurn.getTaskID()
-		readOnly := activeTurn.isReadOnlyWatch()
-		activeTurn.markCancelled()
-
-		if kagentID != "" && !readOnly {
-			s.wg.Add(1)
-			go func(sessionID, task string) {
-				defer s.wg.Done()
-				cancelCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-				defer cancel()
-				if _, err := s.bridge.CancelTurn(cancelCtx, sessionID, task); err != nil {
-					fmt.Fprintf(s.errOut, "t3-ate-acp: cancel turn %s (task %s): %v\n", sessionID, task, err)
-				}
-			}(kagentID, taskID)
-		}
+		s.cancelTurn(ctx, activeTurn)
 	}
 
 	if !req.IsNotification() {
@@ -1240,6 +1171,30 @@ func (s *Server) unbindSession(acpSessionID string) {
 		sess.gitContextSent = false
 	}
 	s.mu.Unlock()
+}
+
+// runtimeStateDeleted is the state of a deleted thread that the bridge can still describe.
+const runtimeStateDeleted = "DELETED"
+
+// explainLostThread checks a failed bridge call. The bridge keeps threads in memory, so a restart
+// loses them. The session then unbinds, because no later call on that thread can succeed.
+func (s *Server) explainLostThread(ctx context.Context, acpSessionID string, err error) error {
+	threadID, _ := s.sessionSnapshot(acpSessionID)
+	status := bridgeStatus(err)
+	if threadID == "" || (status != http.StatusNotFound && status != http.StatusConflict) {
+		return err
+	}
+	detail, getErr := s.bridge.GetThread(ctx, threadID)
+	unknown := bridgeStatus(getErr) == http.StatusNotFound
+	if deleted := getErr == nil && detail.RuntimeState == runtimeStateDeleted; !unknown && !deleted {
+		return err
+	}
+	s.unbindSession(acpSessionID)
+	next := "The next message starts a new one"
+	if _, _, isActor := s.sessionActorRef(acpSessionID); isActor {
+		next = "The actor can still be viewed, suspended and reverted here"
+	}
+	return fmt.Errorf("%w. The bridge no longer has thread %s, so its history is gone. %s", err, threadID, next)
 }
 
 func (s *Server) consumeFirstTurnGitPreamble(ctx context.Context, acpSessionID string) string {
