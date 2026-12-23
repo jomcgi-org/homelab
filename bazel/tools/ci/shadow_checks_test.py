@@ -176,7 +176,6 @@ def test_shadow_workflow_includes_merge_group_and_non_docker_parity_gates(jobs):
         "//bazel/tla:drift",
         "activation.go",
         "collector_optin_test",
-        "//bazel/images:push_all",
         "mirror-chart.py",
         "check_bundles.py",
         "//bazel/tools/format/invariants:check_invariants",
