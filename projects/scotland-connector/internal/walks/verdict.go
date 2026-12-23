@@ -206,7 +206,36 @@ func (w *Walk) AssessWithin(d Day, hourlyUntil, from, by time.Time) (a Assessmen
 	default:
 		a.Why = fmt.Sprintf("%s %s to %s, %s.", goodHours(b.GoodHours), local(b.Start), local(b.End), weather)
 	}
+	a.Why += w.outsideSlot(d, a.StartFrom)
 	return a
+}
+
+// outsideSlot names the bad hours that a walk longer than its slot meets when
+// it starts at start.
+func (w *Walk) outsideSlot(d Day, start time.Time) string {
+	finish := start.Add(time.Duration(w.DurationH * float64(time.Hour)))
+	bad := 0
+	var rain, wind float32
+	var fails []string
+	for _, h := range d.All {
+		at := time.Unix(h.Unix, 0)
+		inSlot := !at.Before(d.Best.Start) && at.Before(d.Best.End)
+		if inSlot || d.Test.Good(h) || !at.Before(finish) || !at.Add(time.Hour).After(start) {
+			continue
+		}
+		bad++
+		rain, wind = max(rain, h.PrecipMM), max(wind, h.WindKmh)
+		fails = append(fails, d.Test.Fails(h)...)
+	}
+	if bad == 0 {
+		return ""
+	}
+	hours := "one bad hour"
+	if bad > 1 {
+		hours = fmt.Sprintf("%d bad hours", bad)
+	}
+	return fmt.Sprintf(" The %.1f h walk also meets %s outside the slot (%s, up to %.1f mm of rain and %.0f km/h of wind).",
+		w.DurationH, hours, failWords(fails), rain, wind)
 }
 
 // failWords reads Test.Fails codes as an adjective: "wet", "wet and windy".

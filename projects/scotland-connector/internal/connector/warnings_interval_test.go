@@ -86,3 +86,19 @@ func TestActiveWarningReasonAndCoverage(t *testing.T) {
 		}
 	}
 }
+
+// A note on the coverage comes before the warnings, and each warning has three
+// lines.
+func TestAddWarnings(t *testing.T) {
+	const note, amber, yellow = " Coverage unknown.", "\nAmber\nuntil 1255\nlink 1", "\nYellow\nuntil 2000\nlink 2"
+	for _, tc := range []struct{ why, text, want string }{
+		{"Dry.", "", "Dry."},
+		{"Dry.", note, "Dry." + note},
+		{"Dry.", note + amber + yellow, "Dry." + note + amber + yellow},
+		{"Dry." + note + yellow, note + amber + yellow, "Dry." + note + yellow + amber},
+	} {
+		if got := addWarnings(tc.why, tc.text); got != tc.want {
+			t.Errorf("%q with %q is %q", tc.why, tc.text, got)
+		}
+	}
+}

@@ -1,8 +1,11 @@
 package connector
 
 import (
+	"cmp"
 	"fmt"
 	"math"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/roadworks"
@@ -285,30 +288,89 @@ func slotOut(d *walks.Day, withHours bool) *SlotOut {
 // walkAsk is how a walk is assessed: the caller's weather limits, and
 // whether the slot comes back hour by hour.
 type walkAsk struct {
-	startFrom, startBy time.Time
-	lim                walks.Limits
-	hours              bool
-	warnings           *warningScreen
+	lim      walks.Limits
+	hours    bool
+	warnings *warningScreen
 }
 
 // walkOption assesses one walk on one day.
 func walkOption(ds *walks.Dataset, w *walks.Walk, day int32, now time.Time, ask walkAsk) (WalkOption, float64) {
-	return walkOptionForDay(ds, w, ds.DayWithin(w, day, now, ask.lim), ask)
+	return ask.open(ds, w, ds.DayWithin(w, day, now, ask.lim)).option(w, ask.hours)
 }
 
-func walkOptionForDay(ds *walks.Dataset, w *walks.Walk, d walks.Day, ask walkAsk) (WalkOption, float64) {
-	day := d.Day
-	a := w.AssessWithin(d, ds.HourlyUntil, ask.startFrom, ask.startBy)
-	a.Verdict, a.Why = ask.warnings.walk(day, w, a)
-	o := WalkOption{WalkFacts: walkFacts(w), Verdict: a.Verdict, Why: a.Why, Hills: w.Hills, hillsInferred: w.HillsInferred}
-	o.Camping = campingNote(w.Membership, day)
-	o.WinterNote = winterNote(day, w.Lat, w.Lon)
-	good := 0.0
-	if a.Verdict == verdict.Go || a.Verdict == verdict.Marginal {
-		o.StartFrom, o.StartBy, o.Slot = timep(a.StartFrom), timep(a.StartBy), slotOut(&d, ask.hours)
-		good = float64(d.Best.GoodHours)
+// offer is one slot of a walk with its assessment after the warnings.
+type offer struct {
+	walks.Assessment
+	day     walks.Day
+	weather verdict.Verdict // before the warnings
+}
+
+// open is the walk in the best slot of a day.
+func (a walkAsk) open(ds *walks.Dataset, w *walks.Walk, d walks.Day) offer {
+	always := func(walks.Day) (from, by time.Time, ok bool) { return from, by, true }
+	o, _ := a.offer(ds, w, d, always, func() []walks.Day {
+		return slices.AppendSeq(slices.Collect(w.CalmSpells(d)), w.Spells(d))
+	})
+	return o
+}
+
+// offer is the walk in the day's slot, unless starts leaves it no start window or
+// a warning limits it. Then it is the best of that slot and the others, and its
+// reason also names each warning that limited the first one.
+func (a walkAsk) offer(ds *walks.Dataset, w *walks.Walk, day walks.Day, starts func(walks.Day) (from, by time.Time, ok bool), others func() []walks.Day) (best offer, ok bool) {
+	avoided := ""
+	assess := func(d walks.Day) (o offer, ok bool) {
+		from, by, ok := starts(d)
+		if !ok {
+			return o, false
+		}
+		o = offer{day: d, Assessment: w.AssessWithin(d, ds.HourlyUntil, from, by)}
+		weather := o.Why
+		o.weather = o.Verdict
+		o.Verdict, o.Why = a.warnings.walk(d.Day, w, o.Assessment)
+		if o.Verdict != o.weather && avoided == "" {
+			avoided = strings.TrimPrefix(o.Why, weather)
+		}
+		return o, true
 	}
-	return o, good
+	if best, ok = assess(day); ok && best.Verdict == best.weather {
+		return best, true
+	}
+	for _, d := range others() {
+		if o, fits := assess(d); fits && (!ok || o.better(best)) {
+			best, ok = o, true
+		}
+	}
+	best.Why = addWarnings(best.Why, avoided)
+	return best, ok
+}
+
+// better compares the verdicts, then those for the weather alone, so that a slot
+// that only a warning limits names that warning. Then the longer start window wins,
+// because the buses can leave little of a long slot. Of two equal ones the longer
+// slot wins, and then the drier one.
+func (o offer) better(than offer) bool {
+	if c := cmp.Or(
+		o.Verdict.Rank()-than.Verdict.Rank(),
+		o.weather.Rank()-than.weather.Rank(),
+		cmp.Compare(than.StartBy.Sub(than.StartFrom), o.StartBy.Sub(o.StartFrom)),
+	); c != 0 {
+		return c < 0
+	}
+	return o.day.Best.Better(than.day.Best)
+}
+
+func (o offer) option(w *walks.Walk, hours bool) (WalkOption, float64) {
+	day := o.day.Day
+	out := WalkOption{WalkFacts: walkFacts(w), Verdict: o.Verdict, Why: o.Why, Hills: w.Hills, hillsInferred: w.HillsInferred}
+	out.Camping = campingNote(w.Membership, day)
+	out.WinterNote = winterNote(day, w.Lat, w.Lon)
+	good := 0.0
+	if o.Verdict == verdict.Go || o.Verdict == verdict.Marginal {
+		out.StartFrom, out.StartBy, out.Slot = timep(o.StartFrom), timep(o.StartBy), slotOut(&o.day, hours)
+		good = float64(o.day.Best.GoodHours)
+	}
+	return out, good
 }
 
 // WeatherLimits change what counts as a good walking hour from the default

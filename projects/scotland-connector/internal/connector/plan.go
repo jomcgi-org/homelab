@@ -3,6 +3,7 @@ package connector
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -212,16 +213,14 @@ func has(list []string, v string) bool {
 	return false
 }
 
-// walkCandidate is a walk ranked by its verdict before its option is built:
-// building every option would format a reason for walks that are dropped.
+// walkCandidate is a walk with its offer on the day, ranked by its verdict.
 type walkCandidate struct {
-	selected           walks.Day
-	access             *WalkAccess
-	startFrom, startBy time.Time
-	w                  *walks.Walk
-	rank               int
-	good               int
-	dist               float64
+	offer  offer
+	access *WalkAccess
+	w      *walks.Walk
+	rank   int
+	good   int
+	dist   float64
 }
 
 func (a walkCandidate) better(b walkCandidate) bool {
@@ -276,45 +275,35 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 				}
 				continue
 			}
-			c.access, c.startFrom, c.startBy = accessFor(access, w, d.Best.Start)
-			if c.access == nil {
+			stop, earliest, latest := accessFor(access, w, d.Best.Start)
+			if stop == nil {
 				continue
 			}
-			earliest, latest := c.startFrom, c.startBy
-			from, by, fits := transitStarts(w, d, ds.HourlyUntil, earliest, latest)
+			o, fits := reachableSpell(ds, w, d, now, ask, earliest, latest)
 			if !fits {
-				covered := !w.Horizon(ds.HourlyUntil).Before(lastGoodEnd(w, day, latest))
-				d, from, by, fits = reachableSpell(ds, w, day, now, ask.lim, earliest, latest)
-				if !fits {
-					// Hours past the forecast may still hold a slot between the buses.
-					if !covered {
-						unknown = w
-					}
-					continue
+				// Hours past the forecast may still hold a slot between the buses.
+				if w.Horizon(ds.HourlyUntil).Before(lastGoodEnd(w, day, latest)) {
+					unknown = w
 				}
+				continue
 			}
-			c.startFrom, c.startBy = from, by
+			c.access, c.offer = stop, o
+		} else {
+			c.offer = ask.open(ds, w, d)
 		}
-		v := w.Verdict(d)
-		undecided := v == verdict.Unknown
-		if screen != nil {
-			weather := w.AssessWithin(d, ds.HourlyUntil, c.startFrom, c.startBy)
-			var reason string
-			v, reason = screen.walk(day, w, weather)
-			if warningExclusion == "" && (weather.Verdict == verdict.Go || weather.Verdict == verdict.Marginal) && (v == verdict.No || v == verdict.Unknown) {
-				warningExclusion = reason
-			}
+		v, weather := c.offer.Verdict, c.offer.weather
+		if warningExclusion == "" && (weather == verdict.Go || weather == verdict.Marginal) && (v == verdict.No || v == verdict.Unknown) {
+			warningExclusion = c.offer.Why
 		}
 		// An Amber or Red warning makes an undecided day a no. The note says
 		// both, so it speaks for a walk that the warning covers.
-		if undecided && (unknown == nil || v == verdict.No && !warned) {
+		if weather == verdict.Unknown && (unknown == nil || v == verdict.No && !warned) {
 			unknown, warned = w, v == verdict.No
 		}
 		if v != verdict.Go && v != verdict.Marginal {
 			continue
 		}
-		c.rank, c.good = v.Rank(), d.Best.GoodHours
-		c.selected = d
+		c.rank, c.good = v.Rank(), c.offer.day.Best.GoodHours
 		top = append(top, c)
 	}
 	switch {
@@ -358,11 +347,8 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 	top = diverseWalks(top, q.Limit)
 	out := make([]WalkOption, len(top))
 	for i, c := range top {
-		ask.startFrom, ask.startBy = c.startFrom, c.startBy
-		out[i], _ = walkOptionForDay(ds, c.w, c.selected, ask)
-		if c.access != nil {
-			out[i].Access = c.access
-		}
+		out[i], _ = c.offer.option(c.w, false)
+		out[i].Access = c.access
 		km := round(c.dist, 1)
 		out[i].FromPointKm = &km
 	}
@@ -608,7 +594,7 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 		options = append(options, day.Walks...)
 	}
 	hillMeta(&meta, wk, q.HillFilter, options)
-	parts := []string{"plan-v6", meta.DataVersion, meta.AsOf, canonical(q)}
+	parts := []string{"plan-v7", meta.DataVersion, meta.AsOf, canonical(q)}
 	if wk != nil && s.RoadworksData != nil {
 		parts = append(parts, roads.Validator(now))
 	}
@@ -671,17 +657,16 @@ func accessFor(snapshot *walks.AccessSnapshot, w *walks.Walk, serviceDate time.T
 	return &WalkAccess{Stop: stop.Name, Services: day.Routes, Arrive: day.Arrival, Depart: day.Departure, Note: "timetable, not live"}, earliest, latest
 }
 
-// reachableSpell checks each run against the exact bus times.
-func reachableSpell(ds *walks.Dataset, w *walks.Walk, day int32, now time.Time, lim walks.Limits, earliest, latest time.Time) (best walks.Day, from, by time.Time, fits bool) {
-	finish := latest.Add(time.Duration(w.DurationH * float64(time.Hour)))
-	available := ds.DayBetween(w, day, now, lim, earliest, finish)
-	for candidate := range w.Spells(available) {
-		f, b, ok := transitStarts(w, candidate, ds.HourlyUntil, earliest, latest)
-		if ok && (!fits || candidate.Best.GoodHours > best.Best.GoodHours) {
-			best, from, by, fits = candidate, f, b, true
-		}
+// reachableSpell is the walk in the best slot that leaves a start window between
+// the buses: a run of the day, or of the hours between the buses.
+func reachableSpell(ds *walks.Dataset, w *walks.Walk, d walks.Day, now time.Time, ask walkAsk, earliest, latest time.Time) (offer, bool) {
+	starts := func(d walks.Day) (from, by time.Time, ok bool) {
+		return transitStarts(w, d, ds.HourlyUntil, earliest, latest)
 	}
-	return
+	return ask.offer(ds, w, d, starts, func() []walks.Day {
+		between := ds.DayBetween(w, d.Day, now, ask.lim, earliest, latest.Add(time.Duration(w.DurationH*float64(time.Hour))))
+		return slices.AppendSeq(slices.AppendSeq(slices.Collect(w.CalmSpells(between)), w.Spells(d)), w.Spells(between))
+	})
 }
 
 // lastGoodEnd is the end of the last hour that can count on a day: a walk from

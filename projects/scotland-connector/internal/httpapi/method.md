@@ -88,12 +88,15 @@ dark credit counts only on a side of the slot that meets real darkness
 not fit, and with only the far side, it starts with the slot and finishes in
 the dark.
 
-The **slot** is the day's longest run of good hours, with one bad hour
-tolerated inside it. A walk **fits** when the slot holds at least 80% of its
-estimated time; walks over seven hours get two hours of credit for starting
-or finishing in the dark. Only hours that have not begun count, so at 11:20
-today's slot starts at 12:00 at the earliest, and the start window never lies
-in the past.
+The **slot** is the day's longest run of good hours that holds the whole walk
+with wind of at most 50 km/h, or the drier of two equally long ones. On a day
+without one, it is the longest run of good hours with one bad hour tolerated
+inside it. When the buses miss that slot or a Met Office warning limits it, the
+run with the best verdict takes its place. A walk **fits** when the slot holds
+at least 80% of its estimated time; walks over seven hours get two hours of
+credit for starting or finishing in the dark. Only hours that have not begun
+count, so at 11:20 today's slot starts at 12:00 at the earliest, and the start
+window never lies in the past.
 
 - **go** when it fits in daylight, with no bad hour inside the slot and wind
   at most 50 km/h.
@@ -106,7 +109,8 @@ in the past.
 `start_from` and `start_by` bound the start time that keeps the walk inside
 the slot. A walk longer than its slot gets one start: before the slot, so it
 finishes at the slot's end, or at sunrise when that would be dark, so it runs
-past the slot's end. A walk that needs the dark either way is `marginal`. The slot carries its highest wind, total rain, wettest hour
+past the slot's end. The `why` then names the bad hours that it meets outside
+the slot. A walk that needs the dark either way is `marginal`. The slot carries its highest wind, total rain, wettest hour
 (`max_rain_mm_h`), `wet_hours` (good hours with at least 0.1 mm of rain) and
 temperature range across its good hours, so an agent can tell a dry, calm
 slot from a drizzly, breezy one. A check also returns the checked walk's slot
@@ -367,7 +371,7 @@ Sources: [NOAA product and fallback description](https://www.spaceweather.gov/pr
 
 ## Met Office warnings
 
-Plan, check and light list the `Met Office` source in `meta.sources` when they screen activities for regional warnings. If that source is absent, the answer includes no warning assessment. Each walk or site fixture supplies a warning_region code from one of the six Scottish RSS feeds. The writers derive it from the OS Boundary-Line council area that contains the walk start or site. A missing region, incomplete observation or observation older than five minutes produces unknown coverage with the official Met Office link. Yellow caps go at marginal. Amber and Red yield no. The assessment includes the original warning title, description and link.
+Plan, check and light list the `Met Office` source in `meta.sources` when they screen activities for regional warnings. If that source is absent, the answer includes no warning assessment. Each walk or site fixture supplies a warning_region code from one of the six Scottish RSS feeds. The writers derive it from the OS Boundary-Line council area that contains the walk start or site. A missing region, incomplete observation or observation older than five minutes produces unknown coverage with the official Met Office link. Yellow caps go at marginal. Amber and Red yield no. A warning counts for a walk when it is in force between the first offered start and the finish of the last one, or on the whole date when no start is offered, and for a night between noon and noon. The assessment includes the original warning title, description and link, also when the walk moved to another slot to avoid the warning.
 
 ## Stargazing outlook
 
