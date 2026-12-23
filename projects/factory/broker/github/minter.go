@@ -167,6 +167,16 @@ func (m *Minter) ConnectorToken(ctx context.Context, repository string) (Token, 
 	return tok, nil
 }
 
+// forget drops a cached connector token that GitHub refused. It keeps a token
+// that already replaced the refused one.
+func (m *Minter) forget(refused Token) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.connector[refused.Repository].Token == refused.Token {
+		delete(m.connector, refused.Repository)
+	}
+}
+
 var errUnbound = errors.New("repository has no binding")
 
 // ConnectorHandler serves GET /github/connector-token?repository=owner/name.

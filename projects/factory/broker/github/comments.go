@@ -294,7 +294,11 @@ func (p *CommentProxy) send(ctx context.Context, repo, method, path string, body
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	return a.client().Do(req)
+	resp, err := a.client().Do(req)
+	if err == nil && resp.StatusCode == http.StatusUnauthorized {
+		p.Minter.forget(tok)
+	}
+	return resp, err
 }
 
 // call sends one REST request and decodes its answer whole.

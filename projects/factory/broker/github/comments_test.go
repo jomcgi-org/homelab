@@ -30,6 +30,7 @@ type fakeComments struct {
 	calls    []string
 	tokens   []string
 	endless  map[int]bool // always name a next page
+	refuse   string       // a token that GitHub no longer accepts
 }
 
 type ghCommentFixture struct {
@@ -72,6 +73,11 @@ func (f *fakeComments) serve(t *testing.T, w http.ResponseWriter, r *http.Reques
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, r.Method+" "+r.URL.Path)
 	f.tokens = append(f.tokens, r.Header.Get("Authorization"))
+	if f.refuse != "" && r.Header.Get("Authorization") == "Bearer "+f.refuse {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"message":"Bad credentials"}`))
+		return
+	}
 	path := strings.TrimPrefix(r.URL.Path, "/repos/example-org/homelab")
 	if path == r.URL.Path {
 		http.NotFound(w, r)
@@ -196,6 +202,31 @@ func (f *fakeComments) listCalls() int {
 		}
 	}
 	return n
+}
+
+// GitHub can refuse a cached token before it expires, and the proxy must then
+// ask for another one.
+func TestCommentProxyReplacesARefusedToken(t *testing.T) {
+	h, f, p := newCommentHarness(t)
+	findComment(t, p, 7)
+	f.mu.Lock()
+	f.refuse = "ghs_fake1"
+	f.mu.Unlock()
+	if rec := doProxy(p, http.MethodGet, "/github/reviewer-comments?repository=example-org/homelab&prefix=m&number=7", ""); rec.Code != http.StatusBadGateway {
+		t.Fatalf("find with a refused token = %d %s", rec.Code, rec.Body)
+	}
+	for range 2 {
+		findComment(t, p, 7)
+	}
+	if got := len(h.gh.lastRequests()); got != 2 {
+		t.Fatalf("%d tokens minted, want the first and its replacement", got)
+	}
+	// A late refusal of the first token leaves its replacement in place.
+	h.minter.forget(Token{Token: "ghs_fake1", Repository: "example-org/homelab"})
+	findComment(t, p, 7)
+	if got := len(h.gh.lastRequests()); got != 2 {
+		t.Fatalf("%d tokens minted after a late refusal, want 2", got)
+	}
 }
 
 func TestCommentProxyFindsTheBotsOldestComment(t *testing.T) {
