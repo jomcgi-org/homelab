@@ -1,3 +1,4 @@
+load("@rules_go//go:def.bzl", "go_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//bazel/helm:defs.bzl", "argocd_app")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
@@ -47,6 +48,29 @@ sh_test(
     tags = [
         "local",
         "manual",
+    ],
+)
+
+# Sends requests through the policy on a private API server.
+go_test(
+    name = "onepassword_test",
+    size = "medium",
+    srcs = ["admission_test.go"],
+    data = [
+        "admission.yaml",
+        "//projects/home-cluster/platform/onepassword/chart",
+        "@envtest_1_37_0_linux_amd64//:assets",
+        "@envtest_1_37_0_linux_amd64//:kube-apiserver",
+    ],
+    env = {"TEST_APISERVER": "$(rootpath @envtest_1_37_0_linux_amd64//:kube-apiserver)"},
+    deps = [
+        "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
+        "@io_k8s_apimachinery//pkg/apis/meta/v1/unstructured",
+        "@io_k8s_apimachinery//pkg/runtime/schema",
+        "@io_k8s_apimachinery//pkg/util/yaml",
+        "@io_k8s_client_go//dynamic",
+        "@io_k8s_client_go//rest",
+        "@io_k8s_sigs_controller_runtime//pkg/envtest",
     ],
 )
 

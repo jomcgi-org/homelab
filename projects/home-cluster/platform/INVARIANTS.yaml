@@ -161,8 +161,8 @@ invariants:
   statement: OnePasswordItem creates and updates are checked against the requesting namespace's assigned item paths.
   mechanism:
   - projects/home-cluster/platform/onepassword/admission.yaml
-  test: //projects/home-cluster/platform/onepassword:admission_test
-  state: unproven
+  test: //projects/home-cluster/platform/onepassword:onepassword_test
+  state: live
 - id: HOME-544-1
   statement: Factory actor pods cannot submit OTLP directly to the trace gateway; only the factory services can.
   mechanism:
