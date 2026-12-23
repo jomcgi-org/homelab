@@ -460,12 +460,21 @@ func TestParseV2AndTheDefaultTest(t *testing.T) {
 	}
 }
 
-// One hour row without a time is skipped and counted; the rest of the walk
-// and the snapshot stand.
-func TestParseSkipsAnHourWithoutATime(t *testing.T) {
-	ds := mustParse(t, `{"schema_version":1,"walks":[{"forecast_fetched_at":"2026-06-15T06:20:00Z","id":"a","name":"A","url":"u","duration_h":3,"hours":[[null,9,0,10,20],[1781506800,9,0,10,20]]}]}`)
-	if ds.SkippedHours != 1 || len(ds.Walks[0].Hours) != 1 {
-		t.Fatalf("skipped %d, hours %d", ds.SkippedHours, len(ds.Walks[0].Hours))
+// An hour row without a time, a temperature, rain or wind is skipped and
+// counted; the rest of the walk and the snapshot stand.
+func TestParseSkipsAnIncompleteHour(t *testing.T) {
+	ds := mustParse(t, `{"schema_version":1,"walks":[{"forecast_fetched_at":"2026-06-15T06:20:00Z","id":"a","name":"A","url":"u","duration_h":3,"hours":[
+		[null,9,0,10,20],[1781506800,9,0,10,20],[1781510400,null,0,10,20],[1781514000,9,null,10,20],[1781517600,9,0,null,20],[1781521200,9,0,10,null]]}]}`)
+	if h := ds.Walks[0].Hours; ds.SkippedHours != 4 || len(h) != 2 || h[1].Unix != 1781521200 || h[1].CloudPct != 50 {
+		t.Fatalf("skipped %d, hours %+v", ds.SkippedHours, h)
+	}
+	// The live snapshot is version 2. A temperature, rain or wind of 0 is a value.
+	if ds := mustParse(t, `{"schema_version":2,"walks":[{"id":"a","name":"A","url":"u","duration_h":3,"hours":[[1781506800,null,0,10,20,1,2],[1781510400,0,0,0,20,null,null]]}]}`); ds.SkippedHours != 1 || len(ds.Walks[0].Hours) != 1 {
+		t.Fatalf("skipped %d, hours %+v", ds.SkippedHours, ds.Walks[0].Hours)
+	}
+	// They do not extend the forecast either.
+	if ds := mustParse(t, `{"schema_version":1,"walks":[{"id":"a","name":"A","url":"u","duration_h":3,"hours":[[1781506800,9,0,10,20],[1781510400,9,0,null,20]]}]}`); ds.HourlyUntil.Unix() != 1781510400 {
+		t.Fatalf("the forecast reaches %s", ds.HourlyUntil)
 	}
 }
 

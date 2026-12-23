@@ -43,8 +43,8 @@ type step struct {
 	Data struct {
 		Instant struct {
 			Details struct {
-				Temp  float64  `json:"air_temperature"`
-				Wind  float64  `json:"wind_speed"`
+				Temp  *float64 `json:"air_temperature"`
+				Wind  *float64 `json:"wind_speed"`
 				Cloud *float64 `json:"cloud_area_fraction"`
 				Low   *float64 `json:"cloud_area_fraction_low"`
 				Fog   *float64 `json:"fog_area_fraction"`
@@ -52,7 +52,7 @@ type step struct {
 		}
 		Next *struct {
 			Details struct {
-				Rain float64 `json:"precipitation_amount"`
+				Rain *float64 `json:"precipitation_amount"`
 			}
 		} `json:"next_1_hours"`
 	}
@@ -67,7 +67,8 @@ func rounded(p *float64) *float64 {
 }
 
 // forecast replaces the daylight hours of w. A response without a usable hour
-// says nothing, so it is an error and the last forecast stays.
+// says nothing, and the readers take an absent daylight hour for a bad one. Both
+// are errors, so the last forecast stays.
 func forecast(r io.Reader, w *walk, now time.Time) error {
 	var data struct{ Properties struct{ Timeseries []step } }
 	if err := json.NewDecoder(r).Decode(&data); err != nil {
@@ -85,16 +86,21 @@ func forecast(r io.Reader, w *walk, now time.Time) error {
 		if s.Data.Next == nil || s.Time.Before(now) || s.Time.After(now.AddDate(0, 0, 7)) {
 			continue
 		}
-		usable = true
+		// An hour without one of these values is not a mild, calm or dry one.
+		d, amount := s.Data.Instant.Details, s.Data.Next.Details.Rain
+		complete := d.Temp != nil && d.Wind != nil && amount != nil
+		usable = usable || complete
 		rise, set, ok := astro.SunTimes(s.Time, w.Lat, w.Lon)
 		if !ok || s.Time.Before(rise) || s.Time.Add(time.Hour).After(set) {
 			continue
 		}
-		d := s.Data.Instant.Details
+		if !complete {
+			return fmt.Errorf("the hour %s lacks a temperature, a rain amount or a wind speed", s.Time.Format(time.RFC3339))
+		}
 		ts := float64(s.Time.Unix())
-		temp := math.RoundToEven(d.Temp*10) / 10
-		wind := math.RoundToEven(d.Wind*360) / 100
-		rain := math.RoundToEven(math.Max(0, s.Data.Next.Details.Rain)*10) / 10
+		temp := math.RoundToEven(*d.Temp*10) / 10
+		wind := math.RoundToEven(*d.Wind*360) / 100
+		rain := math.RoundToEven(math.Max(0, *amount)*10) / 10
 		cloud := 50.
 		if d.Cloud != nil {
 			cloud = math.RoundToEven(*d.Cloud)
