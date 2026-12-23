@@ -98,8 +98,9 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
 
     assert values["networkPolicy"]["mode"] == "cilium"
     assert values["networkPolicy"]["allowSubstrateApiIngress"] is True
-    assert "prometheus.prometheus.svc*" in (
-        values["networkPolicy"]["cilium"]["tagRefreshDnsPatterns"]
+    assert (
+        "prometheus.prometheus.svc*"
+        in (values["networkPolicy"]["cilium"]["tagRefreshDnsPatterns"])
     )
 
 
