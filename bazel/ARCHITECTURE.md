@@ -63,7 +63,7 @@ targets. Python's unused `multiarch_tars` argument is removed; concrete layers
 belong in `tars`. The build-only per-domain image scaffold was retired under
 #7026; shared Python base platform registrations are unchanged.
 
-Digests are reproducible: `.bazelrc` pins `SOURCE_DATE_EPOCH` to a constant so apko stops stamping a wall-clock `created` time, and `--stamp` is applied only by the push job, never by `--config=ci`, because a stamped graph turns every image's digest rule into a cache miss. On main, `bazel/images/push/push-changed.sh` builds everything, reads each image's content digest from `//bazel/images/digests:manifest`, and pushes only what the registry does not already hold; PR branches `bazel build` the images and push nothing.
+Digests are reproducible: `.bazelrc` pins `SOURCE_DATE_EPOCH` to a constant so apko stops stamping a wall-clock `created` time, and `--stamp` is applied only by the push job, never by `--config=ci`, because a stamped graph turns every image's digest rule into a cache miss. A layer rule here must give its files a fixed time, owner, mode and order, and leave out files that depend on the download. A cache miss then builds the same digest again. One layer does not do this yet: `next build` writes the CPU count of the executor into `//projects/factory/itsaplan-web:standalone_tar`. On main, `bazel/images/push/push-changed.sh` builds everything, reads each image's content digest from `//bazel/images/digests:manifest`, and pushes only what the registry does not already hold; PR branches `bazel build` the images and push nothing.
 
 Before the first selected image is pushed, the publisher checks every selected
 push target's real runfiles with `bazel run --run_under` and the same CI flags.

@@ -69,7 +69,7 @@ def _read_member(
     layer: pathlib.Path, name: str, limit: int | None = None
 ) -> bytes | None:
     with tarfile.open(layer, "r:*") as archive:
-        for member in archive.getmembers():
+        for member in archive:
             if member.name.removeprefix("./").lstrip("/") != name:
                 continue
             extracted = archive.extractfile(member)
@@ -134,6 +134,22 @@ def test_every_platform_contains_executable_commands(platform: str) -> None:
     combined_members = set().union(*(_members(layer) for layer in layers))
     assert "usr/bin/agent-run" not in combined_members
     assert "usr/bin/node" in combined_members
+
+
+@pytest.mark.parametrize("platform", TEST_PLATFORMS)
+def test_layer_bytes_depend_only_on_the_files(platform: str) -> None:
+    packages = [_runfile("pnpm.tar"), _runfile("prettier.tar")]
+    for layer in {*_layers(platform), *packages}:
+        with layer.open("rb") as compressed:
+            # A gzip header without a file name and with time zero.
+            assert compressed.read(8) == b"\x1f\x8b\x08" + bytes(5), layer.name
+        assert {(m.mtime, m.uid, m.gid, m.mode) for m in _members(layer).values()} == {
+            (1672560000, 0, 0, 0o755)
+        }, layer.name
+    for layer in packages:
+        # The order of a sorted walk, which compares one path component at a time.
+        paths = [name.split("/") for name in _members(layer)]
+        assert paths == sorted(paths), layer.name
 
 
 def _assert_native_host(platform: str) -> None:

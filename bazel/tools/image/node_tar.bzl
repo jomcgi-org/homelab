@@ -5,6 +5,8 @@ sourced from the platform-specific @nodejs_<platform> repos registered
 by rules_nodejs in MODULE.bazel.
 """
 
+load(":layer_tar.bzl", "layer_tar")
+
 # Map from our platform keys to rules_nodejs repo suffixes.
 _PLATFORMS = {
     "linux_amd64": "linux_amd64",
@@ -28,22 +30,8 @@ def node_tar(name, package_dir = "/usr/bin", visibility = None):
         :{name}_darwin_arm64 - tar with node binary for darwin/arm64
     """
     for platform_key, repo_suffix in _PLATFORMS.items():
-        node_src = "@nodejs_{suffix}//:node_bin".format(suffix = repo_suffix)
-
-        native.genrule(
+        layer_tar(
             name = name + "_" + platform_key,
-            srcs = [node_src],
-            outs = [name + "_" + platform_key + ".tar"],
-            cmd = "\n".join([
-                "mkdir -p tmp/{package_dir}".format(package_dir = package_dir.lstrip("/")),
-                "cp $(location {src}) tmp/{package_dir}/node".format(
-                    src = node_src,
-                    package_dir = package_dir.lstrip("/"),
-                ),
-                "chmod 0755 tmp/{package_dir}/node".format(
-                    package_dir = package_dir.lstrip("/"),
-                ),
-                "tar -C tmp -cf $@ .",
-            ]),
+            files = {"@nodejs_{}//:node_bin".format(repo_suffix): package_dir + "/node"},
             visibility = visibility,
         )

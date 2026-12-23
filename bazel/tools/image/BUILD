@@ -52,6 +52,9 @@ node_tar(
     visibility = ["//:__subpackages__"],
 )
 
+# The pnpm and prettier layers set every time, owner, mode and the order, as
+# layer_tar does: a layer that differs at each cache miss is pushed again.
+
 # Package pnpm from the aspect_rules_js-managed @pnpm repo.
 # pnpm is a JS script (cross-platform) that runs on Node.js.
 # Places the package at /usr/local/lib/node_modules/pnpm/
@@ -71,7 +74,10 @@ genrule(
         chmod 755 "$$DEST/bin/pnpm.cjs"
         mkdir -p "$$WORK/usr/bin"
         ln -s "../local/lib/node_modules/pnpm/bin/pnpm.cjs" "$$WORK/usr/bin/pnpm"
-        tar -cf $@ -C "$$WORK" .
+        # One mode for all: a remote executor marks each input executable, and
+        # a local run does not.
+        tar --sort=name --mtime=@1672560000 --owner=0 --group=0 --numeric-owner \
+            --mode=0755 --format=gnu -I "gzip -n" -cf $@ -C "$$WORK" .
         rm -rf "$$WORK"
     """,
 )
@@ -133,7 +139,10 @@ fi
 exec "$$ROOT/usr/local/lib/node_modules/prettier/bin/prettier.cjs" "$$@"
 WRAPPER
         chmod 755 "$$WORK/usr/bin/prettier"
-        tar -cf $@ -C "$$WORK" .
+        # One mode for all: a remote executor marks each input executable, and
+        # a local run does not.
+        tar --sort=name --mtime=@1672560000 --owner=0 --group=0 --numeric-owner \
+            --mode=0755 --format=gnu -I "gzip -n" -cf $@ -C "$$WORK" .
         rm -rf "$$WORK"
     """,
 )
@@ -269,6 +278,7 @@ py_test(
         ":node_tar_darwin_arm64",
         ":node_tar_linux_amd64",
         ":node_tar_linux_arm64",
+        ":pnpm_tar",
         ":prettier_tar",
         ":tools_tar_darwin_arm64",
         ":tools_tar_linux_amd64",
@@ -286,6 +296,7 @@ py_test(
     data = [
         ":gazelle_tar_linux_arm64",
         ":node_tar_linux_arm64",
+        ":pnpm_tar",
         ":prettier_tar",
         ":tools_tar_linux_arm64",
     ],
@@ -304,6 +315,7 @@ py_test(
     data = [
         ":gazelle_tar_darwin_arm64",
         ":node_tar_darwin_arm64",
+        ":pnpm_tar",
         ":prettier_tar",
         ":tools_tar_darwin_arm64",
     ],
@@ -316,7 +328,15 @@ py_test(
 )
 
 bzl_library(
+    name = "layer_tar",
+    srcs = ["layer_tar.bzl"],
+    visibility = ["//visibility:public"],
+    deps = ["@aspect_bazel_lib//lib:tar"],
+)
+
+bzl_library(
     name = "multitool_tar",
     srcs = ["multitool_tar.bzl"],
     visibility = ["//visibility:public"],
+    deps = [":layer_tar"],
 )

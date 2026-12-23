@@ -4,7 +4,7 @@ Builds the multi-arch developer tools OCI image pushed to
 `ghcr.io/jomcgi/homelab/bazel/tools/image`.
 
 This is a single-purpose package. It does not expose reusable macros to the
-rest of the repo. The three `.bzl` files here are internal helpers for
+rest of the repo. The `.bzl` files here are internal helpers for
 assembling per-platform tar layers; they are not loaded by any other package.
 If you are looking for macros to build application service images (Go and
 Python services), those live in [`//bazel/tools/oci`](../oci/README.md).
@@ -90,8 +90,16 @@ download and extraction cost paid by each developer after an image update.
 
 ## Internal macros
 
-These three macros are used only within this package's own `BUILD` file. Do not
+These macros are used only within this package's own `BUILD` file. Do not
 load them elsewhere.
+
+### `layer_tar`
+
+Writes named executables to one gzip layer with a fixed time, owner and mode.
+`multitool_tar`, `node_tar` and `gazelle_tar` use it, and the `:pnpm_tar` and
+`:prettier_tar` genrules set the same fields. The bytes of a layer therefore
+depend only on its files. A layer with the build time gets a new digest at each
+cache miss, and then CI pushes the image and each bootstrap downloads it again.
 
 ### `multitool_tar`
 
@@ -105,10 +113,10 @@ multitool_tar(
 # Creates :tools_tar_linux_amd64, :tools_tar_linux_arm64, :tools_tar_darwin_arm64
 ```
 
-For each platform, generates a `genrule` that copies the named tool binaries
-out of their per-platform multitool repos
+For each platform, packages the named tool binaries
+from their per-platform multitool repos
 (`@multitool.<tool>.<os>_<cpu>//tools/<tool>:<os>_<cpu>_executable`) into a
-tar at `package_dir` (default `/usr/bin`). Avoids platform transitions by
+layer at `package_dir` (default `/usr/bin`). Avoids platform transitions by
 referencing the platform-specific repos that `rules_multitool` creates
 directly.
 

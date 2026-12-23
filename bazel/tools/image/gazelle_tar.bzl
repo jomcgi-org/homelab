@@ -5,6 +5,7 @@ using rules_go's go_cross_binary and packages each binary at /usr/bin/homelab-ga
 """
 
 load("@rules_go//go:def.bzl", "go_cross_binary")
+load(":layer_tar.bzl", "layer_tar")
 
 _PLATFORMS = {
     "linux_amd64": "//bazel/tools/platforms:linux_x86_64",
@@ -25,7 +26,6 @@ def gazelle_tar(
         :{name}_linux_arm64  - tar with /usr/bin/homelab-gazelle for linux/arm64
         :{name}_darwin_arm64 - tar with /usr/bin/homelab-gazelle for darwin/arm64
     """
-    pkg_dir = package_dir.lstrip("/")
     for platform_key, platform_label in _PLATFORMS.items():
         cross_name = "{name}_bin_{platform}".format(name = name, platform = platform_key)
         go_cross_binary(
@@ -34,24 +34,8 @@ def gazelle_tar(
             target = binary,
         )
 
-        native.genrule(
+        layer_tar(
             name = "{name}_{platform}".format(name = name, platform = platform_key),
-            srcs = [":" + cross_name],
-            outs = ["{name}_{platform}.tar".format(name = name, platform = platform_key)],
-            cmd = "\n".join([
-                "WORK=$$(mktemp -d)",
-                "mkdir -p \"$$WORK/{pkg_dir}\"".format(pkg_dir = pkg_dir),
-                "cp -L $(location :{cross}) \"$$WORK/{pkg_dir}/{bin}\"".format(
-                    cross = cross_name,
-                    pkg_dir = pkg_dir,
-                    bin = binary_name,
-                ),
-                "chmod 0755 \"$$WORK/{pkg_dir}/{bin}\"".format(
-                    pkg_dir = pkg_dir,
-                    bin = binary_name,
-                ),
-                "tar -C \"$$WORK\" -cf $@ .",
-                "rm -rf \"$$WORK\"",
-            ]),
+            files = {":" + cross_name: package_dir + "/" + binary_name},
             visibility = visibility,
         )
