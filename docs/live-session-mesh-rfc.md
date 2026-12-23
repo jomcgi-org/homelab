@@ -1,7 +1,7 @@
 # RFC: Distributed Elixir/OTP and Envoy Live Session Mesh
 
 Status: Draft v1.1 (comprehensive E2E plan for review)
-Scope: Generic live coordination, peer discovery, user/group-scoped routing, and pluggable per-user spend attribution in front of isolated agent runtimes (such as Agent Substrate)
+Scope: Generic live coordination, peer discovery, scoped routing, and pluggable spend attribution in front of isolated agent runtimes (such as Agent Substrate)
 
 ## 1. Problem and scope
 
@@ -222,40 +222,46 @@ Admission control runs **before** enqueueing into `Mesh.Session`:
 - Cap payload size (default 64 KiB), mailbox bytes/count, pending asks, topics, exposed routes, and outbound stream buffers (`429 overloaded`; disconnect slow readers).
 - Coalesce `wake` calls asynchronously (at most one in flight per actor, exponential backoff, per-sender wake budget, no wake on broadcast).
 
-## 6. Pluggable per-user spend attribution and metering (zero lock-in)
+## 6. Pluggable spend attribution and metering (zero lock-in)
 
 Spend is metered in **normalized cost (microdollars or credits)**, not turn counts.
-To record and visualize per-user spend without coupling the mesh to one billing system, database, or LLM proxy, the mesh separates **attribution** from **accounting**:
+Rather than hardcoding users, teams, or tickets, metering attaches an ordered list of **attribution subjects** (`subjects: [{kind, id}]`, matching the `{kind, id}` shape of topics):
+
+- Interactive user session: `[{"user", "joe"}, {"group", "discord:guild:123"}]`
+- Autonomous work item: `[{"task", "HOME-1728"}, {"repo", "org/homelab"}]`
+- Multi-tenant service call: `[{"tenant", "acme"}, {"service", "snowflake-agent"}, {"user", "alice"}]`
+
+This lets an external ledger enforce hierarchical budgets (for example, per-user daily caps, per-task caps, and per-tenant monthly caps simultaneously) from the same token and event stream.
 
 ```mermaid
 sequenceDiagram
-  participant U as "User (Browser / T3)"
+  participant C as "Caller (User, Agent, or Task)"
   participant B as "Elixir/OTP Mesh"
-  participant S as "Shared Sandbox"
+  participant S as "Sandbox / Specialist Pool"
   participant G as "External LLM Broker / Ledger"
 
-  U->>B: trigger action (verified user_id, groups)
-  B->>B: optional Mesh.Meter.check_budget(user_id, group)
+  C->>B: trigger action (verified principal + subjects)
+  B->>B: optional Mesh.Meter.check_budget(subjects, action)
   B->>S: forward action + signed x-mesh-charge-token
   S->>G: model request + Actor JWT + x-mesh-charge-token
-  G->>G: reserve + settle actual tokens against user_id ledger
+  G->>G: reserve + settle actual tokens against subject ledger(s)
   G-->>B: optional usage / budget_exhausted webhook or event
-  B-->>U: stream live cost badge or pause model actions (read-only stays live)
+  B-->>C: stream live cost badge or pause model actions (read-only stays live)
 ```
 
-- **Signed per-user attribution (`x-mesh-charge-token`):** On user-initiated requests to a shared sandbox or pooled specialist agent (`Mesh.ServicePool`), BEAM mints a short-lived signed token `{user_id, group_id, route_id, trace_id, max_microdollars, exp}` (attenuating `max_microdollars` as a capped sub-budget across transitive hops). Sandboxes pass it to the LLM gateway and cannot forge another user's budget or widen permissions.
+- **Signed subject attribution (`x-mesh-charge-token`):** On requests into a shared sandbox or pooled specialist agent (`Mesh.ServicePool`), BEAM mints a short-lived signed token `{subjects, route_id, trace_id, max_microdollars, exp}` (attenuating `max_microdollars` as a capped sub-budget across transitive hops). Sandboxes pass it to the LLM gateway and cannot forge another subject's budget or widen permissions.
 - **No durable ledger in BEAM RAM:** The authoritative spend ledger lives externally (for example, Postgres `FACT-12` broker, Stripe, or Redis). BEAM caches short budget leases and never resets budgets on restart.
 - **Zero-lock-in observability:**
-  - **Metrics (Prometheus / OTel):** Emit low-cardinality counters and histograms keyed by `{zone, group, route_kind}` (never raw `user_id` labels in Prometheus).
-  - **Per-user usage stream (`Mesh.Meter.emit_usage/1`):** Emit immutable raw-unit usage envelopes across three authoritative emitters so pricing stays outside the mesh and any dashboard (Grafana, Discord `/usage`, T3 status bar) or billing ledger can join them by `(user_id, group_id, session_id, trace_id)`:
+  - **Metrics (Prometheus / OTel):** Emit low-cardinality counters and histograms keyed by `{zone, subject_kind, route_kind}` (never unbounded `id` values as Prometheus labels).
+  - **Usage event stream (`Mesh.Meter.emit_usage/1`):** Emit immutable raw-unit usage envelopes across three authoritative emitters so pricing stays outside the mesh and any dashboard (Grafana, Discord `/usage`, T3 status bar, task receipts) or billing ledger can join them by `(subjects, session_id, trace_id)`:
 
 | `kind` | Authoritative emitter | Raw units recorded | Correlated by |
 | --- | --- | --- | --- |
-| `:turn` | Elixir `Mesh.Session` | `turns`, `actions`, `peer_msgs`, `wakes`, `duration_ms` | `user_id`, `group_id`, `session_id`, `route_id`, `trace_id` |
+| `:turn` | Elixir `Mesh.Session` | `turns`, `actions`, `peer_msgs`, `wakes`, `duration_ms` | `subjects`, `session_id`, `route_id`, `trace_id` |
 | `:tokens` | LLM broker / gateway | `model`, `input_tokens`, `cached_tokens`, `output_tokens`, `reasoning_tokens`, `cost_microdollars` | Verified `x-mesh-charge-token` + `Actor JWT` |
-| `:infra` | `Mesh.Runtime` (Substrate / k8s) | `wall_sec`, `cpu_ms`, `memory_mib_sec`, `snapshot_mib`, `egress_bytes`, `pool_class` | `actor_id`, `incarnation`, `session_id` (rolled up to `user_id` / `group_id`) |
+| `:infra` | `Mesh.Runtime` (Substrate / k8s) | `wall_sec`, `cpu_ms`, `memory_mib_sec`, `snapshot_mib`, `egress_bytes`, `pool_class` | `actor_id`, `incarnation`, `session_id` (rolled up to `subjects`) |
 
-No sandbox self-reports usage. Downstream sinks apply operator rate cards to compute total spend across tokens and compute or efficiency metrics such as cost per turn.
+No sandbox self-reports usage. Downstream sinks apply operator rate cards to compute total spend across tokens and compute or efficiency metrics such as cost per turn or cost per task.
 
 ## 7. Pluggable Elixir behaviours
 
@@ -284,7 +290,9 @@ defmodule Mesh.Runtime.Provisioner do
 end
 
 defmodule Mesh.Meter do
-  @callback check_budget(principal :: Mesh.Principal.t(), action :: map()) ::
+  @type subject :: {kind :: String.t(), id :: String.t()}
+
+  @callback check_budget(subjects :: [subject()], action :: map()) ::
               {:ok, max_microdollars :: non_neg_integer() | :unlimited} | {:error, :budget_exceeded}
 
   @callback emit_usage(event :: map()) :: :ok
