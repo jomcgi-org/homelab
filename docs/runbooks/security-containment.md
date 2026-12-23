@@ -62,9 +62,9 @@ audit logs and running pods in `factory` and `factory-review-broker`.
 
 1. Pause ArgoCD automated sync on `factory-root`, `factory` and
    `software-factory`.
-2. Delete the webhook receiver HPA (`minReplicas: 2` reverts a scale to zero),
-   then scale down both brokers, the webhook receiver, `factory-push-guard` and
-   all six Factory v2 worker Deployments:
+2. Delete the webhook receiver HPA, so that it cannot change the count at the
+   same time. Then scale down both brokers, the webhook receiver,
+   `factory-push-guard` and all six Factory v2 worker Deployments:
 
    ```bash
    for app in factory-root factory software-factory; do
@@ -75,7 +75,8 @@ audit logs and running pods in `factory` and `factory-review-broker`.
    kubectl -n factory scale deploy \
      factory-broker author-runner reviewer-runner intsec-runner \
      author-apply review-apply intsec-apply factory-github-receiver \
-     factory-push-guard --replicas=0
+     --replicas=0
+   kubectl -n factory-r-homelab scale deploy factory-push-guard --replicas=0
    kubectl -n factory-review-broker scale deploy factory-review-broker --replicas=0
    ```
 
@@ -98,8 +99,8 @@ audit logs and running pods in `factory` and `factory-review-broker`.
 
 **Verify:**
 
-- `kubectl -n factory get deploy` and `kubectl -n factory-review-broker get deploy`
-  show `0/0` ready for every scaled Deployment.
+- `kubectl get deploy` in `factory`, `factory-r-homelab` and
+  `factory-review-broker` shows `0/0` ready for every scaled Deployment.
 - GitHub App audit logs show no installation tokens minted after the key
   revocation timestamp.
 
@@ -131,16 +132,28 @@ kubectl -n <pool-namespace> logs <pod> --all-containers > /tmp/suspect-pod.log
    kubectl -n ate-system scale deploy atenet-egress atenet-router --replicas=0
    ```
 
-3. If the agent can still queue pushes or trigger runs, pause `software-factory`
-   and scale `author-runner`, `reviewer-runner`, `intsec-runner` and
-   `factory-push-guard` in namespace `factory` to 0.
-4. Delete the suspect pod. If an HPA keeps scaling its `WorkerPool` back up,
-   delete the pool HPA first and scale the `WorkerPool` to 0:
+3. If the agent can still queue pushes or trigger runs, pause `software-factory`.
+   Then stop the runners, `factory-run`, the apply workers that write to GitHub
+   and the tracker, and the push guard:
+
+   ```bash
+   kubectl -n argocd patch application software-factory --type=merge \
+     -p '{"spec":{"syncPolicy":{"automated":null}}}'
+   kubectl -n factory scale deploy \
+     author-runner reviewer-runner intsec-runner factory-run \
+     author-apply review-apply intsec-apply --replicas=0
+   kubectl -n factory-r-homelab scale deploy factory-push-guard --replicas=0
+   ```
+
+4. Delete the suspect pod. Keep `--grace-period=1`, because a worker pod can
+   otherwise drain its turns for up to an hour. If an HPA keeps scaling its
+   `WorkerPool` back up, delete the pool HPA first and scale the `WorkerPool`
+   to 0:
 
    ```bash
    kubectl -n <pool-namespace> delete hpa <pool-name> --ignore-not-found
    kubectl -n <pool-namespace> scale workerpools.ate.dev <pool-name> --replicas=0
-   kubectl -n <pool-namespace> delete pod <pod>
+   kubectl -n <pool-namespace> delete pod <pod> --grace-period=1
    ```
 
 **Verify:**
@@ -187,13 +200,29 @@ kubectl -n authentik port-forward svc/authentik-server 9000:80
    - Remove unauthorized members from `authentik Admins`, `factory-operators`
      and `factory-kube-viewers`.
    - Reset compromised passwords and re-enrol MFA devices.
-3. If `AUTHENTIK_SECRET_KEY` or an OIDC client secret may be exposed, rotate it
-   in 1Password and restart both Authentik Deployments (1Password Operator runs
-   with `AUTO_RESTART=false`):
+3. If `AUTHENTIK_SECRET_KEY` or an OIDC client secret may be exposed, remove it
+   from `authentik-secrets` and sync the whole Application. The Job
+   `authentik-secret-init` then generates a new value and copies a client secret
+   to its client. 1Password does not hold these values:
 
    ```bash
+   kubectl config set-context --current --namespace argocd
+   kubectl -n authentik patch secret authentik-secrets --type=json \
+     -p '[{"op":"remove","path":"/data/<KEY>"}]'
+   argocd app sync authentik --core
    kubectl -n authentik rollout restart deploy/authentik-server deploy/authentik-worker
    ```
+
+   A new `AUTHENTIK_SECRET_KEY` ends every session. A new client secret needs
+   two more steps:
+   - Open **Customization → Blueprints** in the admin UI and apply the blueprint
+     of that client again. Authentik does this by itself only when the file
+     changes.
+   - Restart Grafana, or sync `software-factory` for itsaplan. Envoy and Argo CD
+     read the new Secret by themselves.
+4. If a GitHub, Google or Discord sign-in key may be exposed, replace it at the
+   provider and in its 1Password item. Then apply the social sign-in blueprint
+   again.
 
 **Verify:**
 
@@ -216,22 +245,25 @@ kubectl -n t3 get pod -o wide
 
 **Contain:**
 
-1. Cut browser access to the workstation T3 bridge by pausing `t3` and scaling
-   `t3-relay` to 0:
+1. Pause `t3` and `t3-ate` and scale both bridges to 0. `t3-relay` gives a
+   browser access to the workstation. `t3-ate-bridge` lets a process on the
+   workstation start agent turns and steer factory runs:
 
    ```bash
-   for app in factory-root factory t3; do
+   for app in factory-root factory t3 t3-ate; do
      kubectl -n argocd patch application "$app" --type=merge \
        -p '{"spec":{"syncPolicy":{"automated":null}}}'
    done
    kubectl -n t3 scale deploy t3-relay --replicas=0
+   kubectl -n t3-ate scale deploy t3-ate-bridge --replicas=0
    ```
 
 2. If you still control the workstation, stop its local socket services:
 
    ```bash
-   sudo systemctl disable --now t3-cluster.socket factory-session-token.socket
-   sudo systemctl stop t3-cluster.service
+   sudo systemctl disable --now \
+     t3-cluster.socket t3-ate-bridge.socket factory-session-token.socket
+   sudo systemctl stop t3-cluster.service t3-ate-bridge.service
    ```
 
 3. Remove the host from Tailscale in the Tailscale admin console, disconnect its
@@ -244,7 +276,8 @@ kubectl -n t3 get pod -o wide
 
 **Verify:**
 
-- `kubectl -n t3 get deploy t3-relay` shows `0/0` ready.
+- `kubectl -n t3 get deploy t3-relay` and
+  `kubectl -n t3-ate get deploy t3-ate-bridge` show `0/0` ready.
 - `kubectl get nodes` no longer shows the fenced host as `Ready`.
 - Revoked Tailscale and GitHub sessions fail authentication.
 
@@ -252,9 +285,13 @@ kubectl -n t3 get pod -o wide
 
 1. Merge permanent fixes (rotated secret references, revoked grants or lowered
    pins) to `main` before restoring ArgoCD automated sync.
-2. Restore automated sync bottom-up, matching each Application's `prune`
+2. If an agent run caused the incident, remove the delegate of its issue in
+   itsaplan. A failed run starts again from an issue that still has one. A push
+   that waited for `author-apply` goes out when that worker returns, so close
+   the PR that it opens.
+3. Restore automated sync bottom-up, matching each Application's `prune`
    setting. Restore `prune: true` for standard Applications (`software-factory`,
-   `substrate`, `cfgate`, `factory-edge`, `t3` and `factory`):
+   `substrate`, `cfgate`, `factory-edge`, `t3`, `t3-ate` and `factory`):
 
    ```bash
    for app in <child-apps> factory; do
@@ -272,13 +309,28 @@ kubectl -n t3 get pod -o wide
    done
    ```
 
-3. Verify every Application returns to `Synced` and `Healthy`:
+4. Start the workloads that a sync does not start. Git holds no count for them,
+   and an HPA ignores a target that a person set to 0:
+
+   ```bash
+   kubectl -n factory scale deploy factory-github-receiver --replicas=2
+   kubectl -n <pool-namespace> scale workerpools.ate.dev <pool-name> --replicas=1
+   ```
+
+   On a workstation that stays in use, enable the sockets again:
+
+   ```bash
+   sudo systemctl enable --now \
+     t3-cluster.socket t3-ate-bridge.socket factory-session-token.socket
+   ```
+
+5. Verify every Application returns to `Synced` and `Healthy`:
 
    ```bash
    KUBECONFIG=~/.kube/factory.yaml kubectl config set-context --current --namespace argocd
    KUBECONFIG=~/.kube/factory.yaml argocd app list --core
    ```
 
-4. Record findings and root cause privately per
+6. Record findings and root cause privately per
    [threat-model-maintenance.md](threat-model-maintenance.md), and refresh the
    offline copy of this runbook if any step changed.
