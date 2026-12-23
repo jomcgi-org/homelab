@@ -175,3 +175,11 @@ invariants:
   - projects/home-cluster/platform/substrate/egress-scan/gate/specs
   test: //projects/home-cluster/platform/substrate/egress-scan/gate:gate_test
   state: live
+# HOME-2064-1: an unreadable or empty claim list proves no withdrawal, so such a
+# run revokes nothing. The key and its Secret stay.
+- id: HOME-2064-1
+  statement: A garage-init run that reads every grant and claim revokes all access of each key it issued that none of them declares.
+  mechanism:
+  - projects/home-cluster/platform/garage/resources/garage_init.py
+  test: //projects/home-cluster/platform/garage/resources:garage_init_test
+  state: live

@@ -838,6 +838,12 @@ garage-init leaves both sides as they are. Delete the Garage key
 the Kubernetes Secret's credentials. To get a new key instead, empty the
 Secret's data.
 
+A key has access only while a row in `GRANTS` (`garage_init.py`) or a bucket
+claim declares it. When the declaration goes, the next run revokes that access
+and logs `no grant or claim declares <namespace>/<Secret>`. A run that cannot
+read every claim, or finds none, revokes nothing. To undo a revocation, restore
+the declaration. The next run gives the same key its access back.
+
 garage-init never changes an existing layout. If a Garage pod loses its
 metadata volume, it comes back with a new node ID, and garage-init logs
 `WARNING: nodes without a role`. Replace the node from a Garage pod to get
@@ -871,6 +877,16 @@ The trade-offs:
   partitions hosted on the down node wait until that node returns.
 - With two nodes down, objects whose two copies are both on those nodes are
   unavailable.
+
+Before you restart a Garage node or drain its host on purpose, check that every
+partition has both replicas. A garage-bootstrap run also succeeds with one node
+down, so its success does not prove that.
+
+```bash
+kubectl -n garage exec garage-0 -- /garage -c /etc/garage/garage.toml json-api GetClusterHealth
+```
+
+Go on only when `partitionsAllOk` equals `partitions`.
 
 A change of replication factor needs a new layout on all nodes at once: a
 node refuses to start with a stored layout of another factor, and exits
@@ -1024,7 +1040,7 @@ daily backup again.
 
 Every Sunday at 05:15 UTC, `factory-db-restore` in `factory-db-drill` restores the newest base backup from `factory-db-v1` and replays available WAL. A Complete Job means the restored `itsaplan.public."user"` table contained a row, the last replayed WAL transaction (`pg_last_xact_replay_timestamp()`) was within 30 hours, and cleanup succeeded. For a Failed Job, inspect `kubectl -n factory-db-drill logs job/<job-name>` for recovery, SQL, freshness or cleanup errors. The next run removes any interrupted scratch cluster first.
 
-The drill needs CloudNativePG, local-path storage, a recoverable Garage archive and the read-only Secret filled by garage-init. After reverting, revoke the drill key in Garage and check the namespace for an interrupted scratch cluster and PVC.
+The drill needs CloudNativePG, local-path storage, a recoverable Garage archive and the read-only Secret filled by garage-init. After reverting, garage-init revokes the drill key. Check the namespace for an interrupted scratch cluster and PVC.
 
 Run `python3 -m pytest -q projects/factory/db/provisioning_test.py`
 to check provisioning. The test runs the initializer against the declared Secret

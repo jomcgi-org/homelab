@@ -16,6 +16,7 @@ back. ArgoCD creates every Secret named here empty and ignores its data; this
 script only updates those names. Library charts declare authorizations in the
 garage namespace, protected by RBAC and ArgoCD-only admission. Consumer
 ConfigMaps and Secret labels cannot authorize grants. Discovery never lists Secrets.
+A key whose grant or claim is gone loses its access in the next run.
 
 Uses only the standard library and the pod's service account token.
 """
@@ -404,7 +405,9 @@ def expire_by_receipt(name, days, prefixes, key_id, secret, now=None, deadline=N
             query = {"list-type": "2", "prefix": prefix, "max-keys": "1000"}
             if token:
                 query["continuation-token"] = token
-            _, _, body = s3("GET", f"/{name}", query, b"", key_id, secret)
+            _, _, body = until_key_known(
+                lambda: s3("GET", f"/{name}", query, b"", key_id, secret)
+            )
             root = ET.fromstring(body)
             ns = root.tag[: root.tag.index("}") + 1] if root.tag.startswith("{") else ""
             for item in root.iter(f"{ns}Contents"):
@@ -436,11 +439,12 @@ def expire_by_receipt(name, days, prefixes, key_id, secret, now=None, deadline=N
     return deleted, skipped, True
 
 
-# The main Garage writes metadata with quorum 1 (garage.toml), so a key made
-# by one node can be unknown for a few seconds to the node that serves the
-# next admin or S3 call: AllowBucketKey and DeleteKey return 404 and S3 calls
-# 403. On 2026-12-04, 3 of 6 runs from 19:20Z failed that way. Such a call
-# is tried again, a bounded number of times.
+# Each node reads keys from its own copy, and a write returns before the last
+# node has it. So a new key can be unknown for a few seconds to the node that
+# serves the next admin or S3 call: AllowBucketKey and DeleteKey return 404
+# and S3 calls 403. On 2026-12-04, 3 of 6 runs from 19:20Z failed that way.
+# Such a call is tried again, a bounded number of times. One success does not
+# prove that the next node knows the key.
 KEY_READY_TRIES = 6
 KEY_READY_WAIT = 5  # seconds
 UNKNOWN_KEY = re.compile(r": (403|404)$")
@@ -456,11 +460,17 @@ def until_key_known(call, tries=KEY_READY_TRIES, wait=KEY_READY_WAIT):
             time.sleep(wait)
 
 
-def delete_temp_key(key_id):
-    """Delete this run's key. A key that stays unknown expires within the
-    hour, and the next run deletes it by name, so a failure only logs."""
+def delete_temp_key(key_id, leftover=False):
+    """Delete this run's key, or one that an earlier call left. For a leftover
+    key a 404 means that it is gone: a node can still list a key that another
+    node has deleted. A key that stays unknown expires within the hour, and
+    the next run deletes it by name, so a failure only logs."""
     try:
-        until_key_known(lambda: garage("POST", "DeleteKey", query={"id": key_id}))
+        until_key_known(
+            lambda: garage(
+                "POST", "DeleteKey", query={"id": key_id}, missing_ok=leftover
+            )
+        )
     except SystemExit as e:
         print(f"WARNING: temporary key not deleted ({e}); it expires within an hour")
 
@@ -472,7 +482,7 @@ def temp_key(bucket_id, name):
     returned once an S3 call with it succeeds."""
     for key in garage("GET", "ListKeys") or []:
         if key.get("name") == LIFECYCLE_KEY:
-            delete_temp_key(key["id"])
+            delete_temp_key(key["id"], leftover=True)
     expires = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
     key = garage(
         "POST",
@@ -705,10 +715,14 @@ def ensure_layout(nodes):
     # Each admin call can reach another pod. During a restart one pod can
     # report roles and another none, so a run that waited only for QUORUM
     # nodes must not assign the first layout: a node left out of it never
-    # gets a role (garage-init never changes an existing layout).
-    if len(nodes) < NODES:
+    # gets a role (garage-init never changes an existing layout). An extra
+    # peer, or a second ID of one pod, must not get a role for the same reason.
+    expected = sorted(f"garage-{i}" for i in range(NODES))
+    up = sorted(n["hostname"] for n in nodes)
+    if up != expected:
         raise SystemExit(
-            f"no layout yet and only {len(nodes)} of {NODES} nodes up; waiting for the next run"
+            f"no layout yet: {', '.join(up)} up, and the first layout takes "
+            f"exactly {', '.join(expected)}; waiting for the next run"
         )
     roles = [
         {
@@ -870,25 +884,59 @@ def claim_name(namespace, secret):
     )
 
 
+def revoke_key(key_id):
+    """Take every right from a key. Returns how many buckets it had."""
+    buckets = garage("GET", "GetKeyInfo", query={"id": key_id})["buckets"]
+    for bucket in buckets:
+        garage(
+            "POST",
+            "DenyBucketKey",
+            {
+                "bucketId": bucket["id"],
+                "accessKeyId": key_id,
+                "permissions": {"read": True, "write": True, "owner": True},
+            },
+        )
+    return len(buckets)
+
+
 def revoke_claim_key(namespace, name):
     # ImportKey names each managed key after its destination Secret. Query
     # Garage directly so revocation also works after that Secret disappears.
     if any(grant[1:3] == (namespace, name) for grant in GRANTS):
         return  # Bootstrap reconciles this platform-managed key separately.
     for key in garage("GET", "ListKeys"):
-        if key.get("name") != f"{namespace}/{name}":
+        if key.get("name") == f"{namespace}/{name}":
+            revoke_key(key["id"])
+
+
+MANAGED_KEY = re.compile(r"[a-z0-9-]+/[a-z0-9.-]+")  # ImportKey's name
+
+
+# invariant: HOME-2064-1
+def revoke_withdrawn_keys(grants):
+    """Take the rights from each managed key that `grants` does not declare.
+
+    `grants` must be complete: only then is a missing entry a withdrawal. The
+    key, its Secret and the objects stay, so a declaration that returns gets
+    the same credentials. Returns what failed."""
+    if CLAIMS and len(grants) == len(GRANTS):
+        # A wrong label or a failed sync can hide every claim at once.
+        print("WARNING: no bucket claim found, so no key is revoked")
+        return []
+    declared = {f"{namespace}/{name}" for _, namespace, name, _ in grants}
+    failed = []
+    for key in garage("GET", "ListKeys"):
+        name = key.get("name") or ""
+        if name in declared or not MANAGED_KEY.fullmatch(name):
             continue
-        info = garage("GET", "GetKeyInfo", query={"id": key["id"]})
-        for bucket in info["buckets"]:
-            garage(
-                "POST",
-                "DenyBucketKey",
-                {
-                    "bucketId": bucket["id"],
-                    "accessKeyId": key["id"],
-                    "permissions": {"read": True, "write": True, "owner": True},
-                },
-            )
+        try:
+            if revoke_key(key["id"]):
+                print(f"WARNING: no grant or claim declares {name}; access revoked")
+        except (Exception, SystemExit) as e:
+            print(f"ERROR: revocation of {name}: {e}")
+            failed.append(f"revocation of {name}")
+    return failed
 
 
 # invariant: PLAT-8
@@ -954,16 +1002,12 @@ def bootstrap():
     ensure_layout(nodes)
     ids = {name: ensure_bucket(name) for name in BUCKETS}
     failed = []
-    for name, bucket_id in ids.items():
-        try:
-            ensure_website(bucket_id, name)
-        except (Exception, SystemExit) as e:
-            print(f"ERROR: website {name}: {e}")
-            failed.append(f"website {name}")
     grants = [grant if len(grant) == 4 else (*grant, "readwrite") for grant in GRANTS]
     try:
         if CLAIMS:
             grants.extend(discover_grants())
+        # Reached only with every page of claims read and accepted.
+        failed.extend(revoke_withdrawn_keys(grants))
     except (Exception, SystemExit) as e:
         print(f"ERROR: claim discovery: {e}")
         failed.append("claim discovery")
@@ -1002,6 +1046,13 @@ def bootstrap():
         except (Exception, SystemExit) as e:
             print(f"ERROR: {namespace}/{name}: {e}")
             failed.append(f"{namespace}/{name}")
+    # Every bucket of this run, so the claimed ones too.
+    for name, bucket_id in ids.items():
+        try:
+            ensure_website(bucket_id, name)
+        except (Exception, SystemExit) as e:
+            print(f"ERROR: website {name}: {e}")
+            failed.append(f"website {name}")
     # Sweeps last, within one time budget, so a slow Garage never delays a
     # grant or a key import.
     deadline = time.monotonic() + SWEEP_BUDGET
