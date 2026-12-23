@@ -906,10 +906,8 @@ func (w *itemWorld) run(in workflows.WorkItemInput) itemRun {
 			Artifacts: worldArtifacts{w}, Fencing: worldFence{w}, GitHub: worldGitHub{w}, PushGuard: worldGitHub{w},
 			Tracker: worldTracker{w}, VerifyPatch: w.verifyPatch, Now: env.Now,
 		})
-		env.ExecuteWorkflow(workflows.WorkItemWorkflow, in)
-		w.clock = env.Now()
+		err := w.runs(workflows.WorkItemWorkflow, in)
 		var next *workflow.ContinueAsNewError
-		err := env.GetWorkflowError()
 		if !errors.As(err, &next) {
 			out := itemRun{err: err}
 			if err == nil {

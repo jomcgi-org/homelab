@@ -1,0 +1,129 @@
+# Code that scheduled_pass.tla models (bazel/tla/manifest.py has the schema).
+# `name` is a TLA+ action, or an assumption ID from README.md.
+#
+# drift.py follows a call into the same package only. An activity that the
+# workflow starts has its own anchor.
+#
+# After a change here, write the lock again:
+#   bazel run //bazel/tla:drift -- lock
+spec = "scheduled_pass.tla"
+
+[[anchor]]
+name = "PrepareSkips"
+kind = "action"
+file = "projects/factory/v2/worker/workflows/scheduled_pass.go"
+symbol = "runSystrapAgentPass"
+
+[[anchor]]
+name = "SweepDone"
+kind = "action"
+file = "projects/factory/v2/worker/workflows/scheduled_pass.go"
+symbol = "runIntsecPass"
+
+[[anchor]]
+name = "Placed"
+kind = "action"
+file = "projects/factory/v2/worker/workflows/scheduled_pass.go"
+symbol = "passRun.turn"
+
+[[anchor]]
+name = "CancelHeard"
+kind = "action"
+file = "projects/factory/v2/worker/workflows/scheduled_pass.go"
+symbol = "passRun.race"
+
+[[anchor]]
+name = "Rollout"
+kind = "action"
+file = "projects/factory/v2/worker/schedules/reconcile.go"
+symbol = "ReconcileSchedules"
+
+[[anchor]]
+name = "RunLimit"
+kind = "action"
+file = "projects/factory/v2/worker/schedules/reconcile.go"
+symbol = "buildScheduleOptions"
+
+[[anchor]]
+name = "SweepDeletes"
+kind = "action"
+file = "projects/factory/v2/worker/schedules/orphan_sweep.go"
+symbol = "OrphanSweeper.Sweep"
+
+[[anchor]]
+name = "PrepareDone"
+kind = "action"
+file = "projects/factory/v2/worker/intsec/apply.go"
+symbol = "ApplyActivities.PrepareIntsecPass"
+
+[[anchor]]
+name = "PrepareDone"
+kind = "action"
+file = "projects/factory/v2/worker/live_wiring.go"
+symbol = "liveIntsecTracker.ListOpenSyncIssues"
+
+[[anchor]]
+name = "Committed"
+kind = "action"
+file = "projects/factory/v2/worker/activities/activities.go"
+symbol = "RunnerActivities.AwaitTurnCommit"
+
+[[anchor]]
+name = "TurnFails"
+kind = "action"
+file = "projects/factory/v2/worker/activities/activities.go"
+symbol = "RunnerActivities.ResumeActor"
+
+[[anchor]]
+name = "CleanupDone"
+kind = "action"
+file = "projects/factory/v2/worker/activities/activities.go"
+symbol = "RunnerActivities.RevokeGrant"
+
+[[anchor]]
+name = "CleanupDone"
+kind = "action"
+file = "projects/factory/v2/worker/activities/activities.go"
+symbol = "RunnerActivities.DeleteActor"
+
+[[anchor]]
+name = "ApplyDone"
+kind = "action"
+file = "projects/factory/v2/worker/intsec/apply.go"
+symbol = "ApplyActivities.VerifyAndApplyIntsecPass"
+
+[[anchor]]
+name = "ApplyFault"
+kind = "action"
+file = "projects/factory/v2/worker/live_wiring.go"
+symbol = "liveHomeFixTracker.FindByRef"
+
+[[anchor]]
+name = "ApplyFault"
+kind = "action"
+file = "projects/factory/v2/worker/live_wiring.go"
+symbol = "liveHomeFixTracker.CreateNeutralIssue"
+
+[[anchor]]
+name = "A1"
+kind = "assumption"
+file = "projects/factory/v2/worker/workflows/scheduled_pass.go"
+symbol = "passSetupWindow"
+
+[[anchor]]
+name = "A2"
+kind = "assumption"
+file = "projects/factory/v2/worker/workflows/scheduled_pass.go"
+symbol = "passApplyOptions"
+
+[[anchor]]
+name = "A3"
+kind = "assumption"
+file = "projects/factory/v2/worker/schedules/reconcile.go"
+symbol = "turnRunTimeout"
+
+[[anchor]]
+name = "A5"
+kind = "assumption"
+file = "projects/factory/v2/worker/workflows/scheduled_pass.go"
+symbol = "passGrantMargin"

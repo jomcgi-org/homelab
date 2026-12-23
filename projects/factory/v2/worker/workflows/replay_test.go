@@ -27,6 +27,17 @@ func TestGoldenHistoryReplayDeterminism(t *testing.T) {
 		// after a stop. The current code does each of these another way.
 		"work_item_open_run.json",
 		"scheduled_pass_workflow.json",
+		// An open run of an older worker. It does not sweep, a cancel does not stop
+		// its turn, and it frees its worker after the apply. The current code does
+		// each of these another way.
+		"scheduled_pass_open_run.json",
+		// An open run of an older worker that a person cancels in Temporal. It
+		// revokes its grant in the task of the cancel. The current code waits for
+		// the turn to end first.
+		"scheduled_pass_temporal_cancel.json",
+		// The model commits its bundle at the time of the cancel, and the run
+		// applies it. The test environment cannot give this order.
+		"scheduled_pass_commit_with_cancel.json",
 		"pilot_turn_workflow.json",
 	}
 

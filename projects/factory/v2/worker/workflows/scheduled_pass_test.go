@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/mock"
 	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/interceptor"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
@@ -54,6 +55,9 @@ func TestScheduledPassControlPlaneAndContinueAsNew(t *testing.T) {
 	env.OnActivity(passActs.ExecuteControlPlanePass, mock.Anything, mock.Anything).Return(
 		func(_ context.Context, in schedules.ControlPlanePassInput) (schedules.ControlPlanePassResult, error) {
 			calls++
+			if want := []string{"", "page-2"}[calls-1]; in.Cursor != want {
+				t.Errorf("step %d reads the page %q, want %q", calls, in.Cursor, want)
+			}
 			if calls == 1 {
 				return schedules.ControlPlanePassResult{
 					PassName:       in.PassName,
@@ -94,6 +98,21 @@ func TestScheduledPassControlPlaneAndContinueAsNew(t *testing.T) {
 		t.Fatalf("unexpected ScheduledPassResult: %+v", out)
 	}
 	env.AssertExpectations(t)
+}
+
+func TestScheduledPassControlPlaneStopsBetweenPages(t *testing.T) {
+	env, _, passActs, _, _ := newGuardedScheduledPassEnv(t)
+	env.OnActivity(passActs.ExecuteControlPlanePass, mock.Anything, mock.Anything).Run(func(mock.Arguments) {
+		env.SignalWorkflow(workflows.SignalScheduledPassCancel, workflows.ScheduledPassCancelSignal{RequestedBy: "jomcgi"})
+	}).Return(schedules.ControlPlanePassResult{ItemsProcessed: 10, HasMore: true, NextCursor: "page-2"}, nil).Once()
+
+	env.ExecuteWorkflow(workflows.ScheduledPassWorkflow, workflows.ScheduledPassInput{
+		PassName: schedules.PassEscapedDefectScan, Bucket: "b", Mode: string(schedules.PassModeControlPlane), Namespace: roles.NamespaceFactory,
+	})
+	var out workflows.ScheduledPassResult
+	if err := env.GetWorkflowResult(&out); err != nil || out.Status != "cancelled" || out.ItemsProcessed != 10 {
+		t.Fatalf("got %+v, %v, want a cancelled pass with one page", out, err)
+	}
 }
 
 func TestScheduledPassSystrapAgentLifecycleAndMultiTurnContinueAsNew(t *testing.T) {
@@ -182,6 +201,31 @@ func TestScheduledPassSystrapAgentLifecycleAndMultiTurnContinueAsNew(t *testing.
 		t.Fatalf("order = %v, want %v", order, wantOrder)
 	}
 	env.AssertExpectations(t)
+
+	// The next turn resumes the session, and a turn has a limit.
+	var next workflows.ScheduledPassInput
+	if err := converter.GetDefaultDataConverter().FromPayloads(canErr.Input, &next); err != nil {
+		t.Fatal(err)
+	}
+	env, runnerActs, passActs, _, _ = newGuardedScheduledPassEnv(t)
+	env.OnActivity(passActs.PrepareAgentPass, mock.Anything, mock.Anything).Return(schedules.PrepareAgentPassResult{
+		Action: "run", Atespace: schedules.AtespaceFable, MaxTurnSeconds: 7200,
+	}, nil).Once()
+	var grant activities.ReserveGrantInput
+	env.OnActivity(runnerActs.ReserveGrant, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+		grant = args.Get(1).(activities.ReserveGrantInput)
+	}).Return(activities.ReserveGrantResult{}, temporal.NewNonRetryableApplicationError("enough", "Stop", nil)).Once()
+	env.OnActivity(runnerActs.RevokeGrant, mock.Anything, mock.Anything).Return(nil).Once()
+	env.OnActivity(runnerActs.DeleteActor, mock.Anything, mock.Anything).Return(nil).Once()
+	env.ExecuteWorkflow(workflows.ScheduledPassWorkflow, next)
+
+	session := activities.InputRef{Name: "session/cli_state.jsonl.gz", S3Key: "v2/runs/fable/session/cli_state.jsonl.gz", SHA256: "sess-sha-1"}
+	if grant.TurnSeq != 2 || !grant.Assignment.Resume || !slices.Equal(grant.InputKeys, []activities.InputRef{session}) {
+		t.Errorf("the second turn has the grant %+v and the assignment %+v, want the session of the first one", grant, grant.Assignment)
+	}
+	if grant.Assignment.MaxLifetimeSeconds != workflows.MaxChildTurnSeconds {
+		t.Errorf("a turn can take %d seconds, want %d", grant.Assignment.MaxLifetimeSeconds, workflows.MaxChildTurnSeconds)
+	}
 }
 
 func TestScheduledPassIntsecIsolationAndEndToEnd(t *testing.T) {

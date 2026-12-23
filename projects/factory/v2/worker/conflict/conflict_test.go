@@ -35,6 +35,15 @@ func TestIsConflict(t *testing.T) {
 	if !errors.Is(missing, conflict.ErrNotFound) || errors.Is(retryable, conflict.ErrNotFound) || errors.Is(cErr, conflict.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound only for 404, got %v, %v and %v", missing, retryable, cErr)
 	}
+	for status, refused := range map[int]bool{
+		http.StatusBadRequest: true, http.StatusNotFound: true, http.StatusUnprocessableEntity: true,
+		// A new token or a later try can end these.
+		http.StatusUnauthorized: false, http.StatusForbidden: false, http.StatusTooManyRequests: false, http.StatusBadGateway: false,
+	} {
+		if err := conflict.WrapHTTPStatus(status, "github", ""); errors.Is(err, conflict.ErrRefused) != refused {
+			t.Errorf("HTTP %d: refused = %t, want %t", status, !refused, refused)
+		}
+	}
 
 	if okErr := conflict.WrapHTTPStatus(http.StatusOK, "itsaplan", ""); okErr != nil {
 		t.Fatalf("expected nil for 200, got %v", okErr)

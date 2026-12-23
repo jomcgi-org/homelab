@@ -26,7 +26,28 @@ const (
 	MaxChildTurnSeconds     = 3600
 	defaultChildTurnSeconds = 1200
 	maxControlPlaneSteps    = 25
+
+	// passSetupWindow is how long a pass waits for its grant, its actor and a
+	// worker. The passes of a pool share one or two workers, and the turn of
+	// another pass takes up to 40 minutes.
+	passSetupWindow = time.Hour
+
+	// passCleanupWindow is how long a pass tries to revoke its grant, and then to
+	// delete its actor. What stays holds a worker until the grant expires and a
+	// sweep finds it. A private pass also sweeps for this long.
+	passCleanupWindow = 10 * time.Minute
+
+	// passGrantMargin keeps the grant alive through the last attempts of the
+	// steps before the turn, and through the upload of the bundle after it.
+	passGrantMargin = 10 * time.Minute
+
+	// The time of one attempt on the runner, and on the apply worker.
+	passStepTimeout  = 30 * time.Second
+	passApplyTimeout = 3 * time.Minute
 )
+
+// errPassCancelled says that the cancel signal ended the steps of a pass.
+var errPassCancelled = errors.New("the pass is cancelled")
 
 // ScheduledPassCancelSignal requests graceful cancellation of a scheduled pass.
 type ScheduledPassCancelSignal struct {
@@ -129,25 +150,11 @@ func runScheduledPassV2(ctx workflow.Context, in ScheduledPassInput) (ScheduledP
 	}
 	in.Bucket = effectivePassBucket(ctx, in.PassName, in.Bucket)
 
-	cancelCh := workflow.GetSignalChannel(ctx, SignalScheduledPassCancel)
-	cancelled := false
-	drainCancel := func() bool {
-		var sig ScheduledPassCancelSignal
-		if !cancelCh.ReceiveAsync(&sig) {
-			return false
-		}
-		cancelled = true
-		return true
+	cancel := &passCancel{ch: workflow.GetSignalChannel(ctx, SignalScheduledPassCancel)}
+	for cancel.drain() {
 	}
-	for drainCancel() {
-	}
-	if cancelled {
-		return ScheduledPassResult{
-			PassName: in.PassName,
-			Bucket:   in.Bucket,
-			Status:   "cancelled",
-			Mode:     in.Mode,
-		}, nil
+	if cancel.heard {
+		return cancelledPass(in), nil
 	}
 
 	// Preserve legacy compatibility when callers pass only {PassName, Bucket}
@@ -159,17 +166,43 @@ func runScheduledPassV2(ctx workflow.Context, in ScheduledPassInput) (ScheduledP
 
 	switch schedules.PassMode(mode) {
 	case schedules.PassModeControlPlane:
-		return runControlPlanePass(ctx, in, drainCancel, &cancelled)
+		return runControlPlanePass(ctx, in, cancel)
 	case schedules.PassModeAgent:
-		return runSystrapAgentPass(ctx, in, drainCancel, &cancelled)
+		return runSystrapAgentPass(ctx, in, cancel)
 	case schedules.PassModeIntsec:
-		return runIntsecPass(ctx, in, drainCancel, &cancelled)
+		return runIntsecPass(ctx, in, cancel)
 	default:
 		return ScheduledPassResult{}, temporal.NewNonRetryableApplicationError(
 			fmt.Sprintf("scheduled pass: unsupported mode %q", mode),
 			"InvalidScheduledPassMode",
 			nil,
 		)
+	}
+}
+
+// passCancel is the cancel signal of a run.
+type passCancel struct {
+	ch    workflow.ReceiveChannel
+	heard bool
+}
+
+// drain takes a signal that waits in the channel.
+func (c *passCancel) drain() bool {
+	if !c.ch.ReceiveAsync(nil) {
+		return false
+	}
+	c.heard = true
+	return true
+}
+
+// cancelledPass is the result of a pass whose last turn is in.TurnSequence.
+func cancelledPass(in ScheduledPassInput) ScheduledPassResult {
+	return ScheduledPassResult{
+		PassName: in.PassName,
+		Bucket:   in.Bucket,
+		Status:   "cancelled",
+		Mode:     in.Mode,
+		TurnsRun: in.TurnSequence,
 	}
 }
 
@@ -191,12 +224,7 @@ func effectivePassBucket(ctx workflow.Context, passName, rawBucket string) strin
 	return workflow.Now(ctx).UTC().Format("2006-01-02T15:04:05Z")
 }
 
-func runControlPlanePass(
-	ctx workflow.Context,
-	in ScheduledPassInput,
-	drainCancel func() bool,
-	cancelled *bool,
-) (ScheduledPassResult, error) {
+func runControlPlanePass(ctx workflow.Context, in ScheduledPassInput, cancel *passCancel) (ScheduledPassResult, error) {
 	state := in
 	if state.Namespace == roles.NamespaceFactoryIntsec || state.Atespace == intsec.Atespace {
 		return ScheduledPassResult{}, temporal.NewNonRetryableApplicationError(
@@ -225,9 +253,9 @@ func runControlPlanePass(
 	steps := 0
 
 	for {
-		for drainCancel() {
+		for cancel.drain() {
 		}
-		if *cancelled {
+		if cancel.heard {
 			return ScheduledPassResult{
 				PassName:       state.PassName,
 				Bucket:         state.Bucket,
@@ -273,10 +301,10 @@ func runControlPlanePass(
 
 		state.Cursor = out.NextCursor
 		if ShouldContinueAsNew(ctx) || steps >= maxControlPlaneSteps {
-			if err := DrainHandlersAndSignals(ctx, nil, drainCancel); err != nil {
+			if err := DrainHandlersAndSignals(ctx, nil, cancel.drain); err != nil {
 				return ScheduledPassResult{}, err
 			}
-			if *cancelled {
+			if cancel.heard {
 				return ScheduledPassResult{
 					PassName:       state.PassName,
 					Bucket:         state.Bucket,
@@ -292,12 +320,201 @@ func runControlPlanePass(
 	}
 }
 
-func runSystrapAgentPass(
-	ctx workflow.Context,
-	in ScheduledPassInput,
-	drainCancel func() bool,
-	cancelled *bool,
-) (res ScheduledPassResult, retErr error) {
+// passRun is one run of a pass with a model turn, in either trust domain
+// (../specs/scheduled_pass).
+type passRun struct {
+	cancel *passCancel
+	// recovery: the run hears a cancel in each step, and frees its worker before
+	// the apply. An older run did both at its end.
+	recovery bool
+}
+
+func newPassRun(ctx workflow.Context, cancel *passCancel) passRun {
+	return passRun{
+		cancel:   cancel,
+		recovery: workflow.GetVersion(ctx, "scheduled-pass-recovery", workflow.DefaultVersion, 1) >= 1,
+	}
+}
+
+// race runs steps until they end or the cancel signal comes. The signal stops
+// the step that runs. A last step that ends with the signal counts.
+func (r passRun) race(ctx workflow.Context, steps func(workflow.Context) error) error {
+	if !r.recovery {
+		return steps(ctx)
+	}
+	stepCtx, stop := workflow.WithCancel(ctx)
+	defer stop()
+	done, settle := workflow.NewFuture(ctx)
+	workflow.Go(stepCtx, func(ctx workflow.Context) { settle.Set(nil, steps(ctx)) })
+	for !done.IsReady() {
+		sel := workflow.NewSelector(ctx).AddFuture(done, func(workflow.Future) {})
+		if !r.cancel.heard {
+			sel.AddReceive(r.cancel.ch, func(c workflow.ReceiveChannel, _ bool) {
+				c.Receive(ctx, nil)
+				r.cancel.heard = true
+				stop()
+			})
+		}
+		sel.Select(ctx)
+	}
+	err := done.Get(ctx, nil)
+	if err != nil && r.cancel.heard {
+		return errPassCancelled
+	}
+	return err
+}
+
+// passTurn is one model turn of a pass, with the activities of its trust domain.
+type passTurn struct {
+	grant activities.ReserveGrantInput
+
+	// These activities run on the queue of the workflow.
+	reserve, create, activate, allowEgress, resume, await, revoke, remove any
+
+	// These two run on applyQueue.
+	applyQueue        string
+	stage, stageInput any
+	apply             func(ctx workflow.Context, committed activities.AwaitTurnCommitResult) error
+}
+
+// turn takes a turn from its grant to the apply of its bundle.
+func (r passRun) turn(ctx workflow.Context, t passTurn) (activities.AwaitTurnCommitResult, error) {
+	var reserved activities.ReserveGrantResult
+	var created activities.CreateActorResult
+	var committed activities.AwaitTurnCommitResult
+
+	maxTurn := time.Duration(t.grant.Assignment.MaxLifetimeSeconds) * time.Second
+	t.grant.ExpiresInSeconds = int64((passSetupWindow + maxTurn + passGrantMargin) / time.Second)
+
+	err := r.race(ctx, func(ctx workflow.Context) error {
+		end := workflow.Now(ctx).Add(passSetupWindow)
+		step := func(queue string, attempt time.Duration, activity, in, out any) error {
+			left := end.Sub(workflow.Now(ctx))
+			if left <= 0 && r.recovery {
+				// The grant is too short for a turn that starts later.
+				return temporal.NewApplicationError("the turn had no start in "+passSetupWindow.String(), "PassSetupTimeout")
+			}
+			ctx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+				TaskQueue:              queue,
+				ScheduleToCloseTimeout: max(left, attempt),
+				StartToCloseTimeout:    attempt,
+				WaitForCancellation:    r.recovery,
+				RetryPolicy:            passStepRetry(),
+			})
+			return workflow.ExecuteActivity(ctx, activity, in).Get(ctx, out)
+		}
+		if err := step("", passStepTimeout, t.reserve, t.grant, &reserved); err != nil {
+			return err
+		}
+		if err := step(t.applyQueue, passApplyTimeout, t.stage, t.stageInput, nil); err != nil {
+			return err
+		}
+		if err := step("", passStepTimeout, t.create, activities.CreateActorInput{
+			Atespace:      t.grant.Atespace,
+			ActorTemplate: t.grant.ActorTemplate,
+			ActorName:     reserved.ActorName,
+		}, &created); err != nil {
+			return err
+		}
+		if err := step("", passStepTimeout, t.activate, activities.ActivateGrantInput{
+			TurnID:    t.grant.TurnID,
+			GrantID:   reserved.GrantID,
+			Atespace:  t.grant.Atespace,
+			ActorName: reserved.ActorName,
+			ActorUID:  created.ActorUID,
+		}, nil); err != nil {
+			return err
+		}
+		if err := step("", passStepTimeout, t.allowEgress, activities.CreateActorEgressPolicyInput{
+			Atespace:  t.grant.Atespace,
+			ActorName: reserved.ActorName,
+		}, nil); err != nil {
+			return err
+		}
+		// ResumeActor fails while the pool has no free worker.
+		if err := step("", passStepTimeout, t.resume, activities.ResumeActorInput{
+			Atespace:  t.grant.Atespace,
+			ActorName: reserved.ActorName,
+		}, nil); err != nil {
+			return err
+		}
+		ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+			ScheduleToCloseTimeout: maxTurn + passGrantMargin,
+			StartToCloseTimeout:    maxTurn + passGrantMargin,
+			HeartbeatTimeout:       30 * time.Second,
+			WaitForCancellation:    r.recovery,
+			RetryPolicy:            passStepRetry(),
+		})
+		return workflow.ExecuteActivity(ctx, t.await, activities.AwaitTurnCommitInput{
+			TurnID:    t.grant.TurnID,
+			Atespace:  t.grant.Atespace,
+			ActorName: reserved.ActorName,
+		}).Get(ctx, &committed)
+	})
+
+	// The answer of a reservation can get lost, so the grant goes by its turn.
+	cleanup := func() {
+		reason := "completed"
+		switch {
+		case errors.Is(err, errPassCancelled):
+			reason = "cancelled"
+		case err != nil:
+			reason = "failed"
+		}
+		ctx, stop := workflow.NewDisconnectedContext(ctx)
+		defer stop()
+		ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+			ScheduleToCloseTimeout: passCleanupWindow,
+			StartToCloseTimeout:    passStepTimeout,
+			RetryPolicy:            passStepRetry(),
+		})
+		_ = workflow.ExecuteActivity(ctx, t.revoke, activities.RevokeGrantInput{
+			TurnID:  t.grant.TurnID,
+			GrantID: reserved.GrantID,
+			Reason:  reason,
+		}).Get(ctx, nil)
+		_ = workflow.ExecuteActivity(ctx, t.remove, activities.DeleteActorInput{
+			Atespace:  t.grant.Atespace,
+			ActorName: reserved.ActorName,
+			ActorUID:  created.ActorUID,
+		}).Get(ctx, nil)
+	}
+	if r.recovery {
+		cleanup()
+	}
+	if err == nil {
+		err = t.apply(workflow.WithActivityOptions(ctx, passApplyOptions(t.applyQueue)), committed)
+	}
+	if !r.recovery {
+		cleanup()
+	}
+	return committed, err
+}
+
+func passStepRetry() *temporal.RetryPolicy {
+	return &temporal.RetryPolicy{
+		InitialInterval:    time.Second,
+		BackoffCoefficient: 2.0,
+		MaximumInterval:    10 * time.Second,
+	}
+}
+
+// passApplyOptions make a step on the apply worker last through an outage. The
+// schedule starts no other run of the pass in that time.
+func passApplyOptions(queue string) workflow.ActivityOptions {
+	return workflow.ActivityOptions{
+		TaskQueue:              queue,
+		ScheduleToCloseTimeout: workItemOutageWindow,
+		StartToCloseTimeout:    passApplyTimeout,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval:    2 * time.Second,
+			BackoffCoefficient: 2.0,
+			MaximumInterval:    time.Minute,
+		},
+	}
+}
+
+func runSystrapAgentPass(ctx workflow.Context, in ScheduledPassInput, cancel *passCancel) (ScheduledPassResult, error) {
 	state := in
 	if state.Namespace == roles.NamespaceFactoryIntsec || state.Atespace == intsec.Atespace {
 		return ScheduledPassResult{}, temporal.NewNonRetryableApplicationError(
@@ -319,35 +536,30 @@ func runSystrapAgentPass(
 		)
 	}
 
+	run := newPassRun(ctx, cancel)
 	state.TurnSequence++
 	if state.Generation <= 0 {
 		state.Generation = 1
 	}
 	turnID := fmt.Sprintf("pass-%s-%s-t%d", sanitizeTurnToken(state.PassName), sanitizeTurnToken(state.Bucket), state.TurnSequence)
-	actorName := activities.DeterministicActorName(turnID, state.Generation)
 
 	var passActs *schedules.PassActivities
 	var runnerActs *activities.RunnerActivities
 
-	applyAO := workflow.ActivityOptions{
-		TaskQueue:           applyQueue,
-		StartToCloseTimeout: 3 * time.Minute,
-		RetryPolicy: &temporal.RetryPolicy{
-			InitialInterval:    2 * time.Second,
-			BackoffCoefficient: 2.0,
-			MaximumInterval:    30 * time.Second,
-			MaximumAttempts:    3,
-		},
-	}
-	applyCtx := workflow.WithActivityOptions(ctx, applyAO)
-
 	var prep schedules.PrepareAgentPassResult
-	if err := workflow.ExecuteActivity(applyCtx, passActs.PrepareAgentPass, schedules.PrepareAgentPassInput{
-		PassName:     state.PassName,
-		Bucket:       state.Bucket,
-		TurnID:       turnID,
-		TurnSequence: state.TurnSequence,
-	}).Get(ctx, &prep); err != nil {
+	err := run.race(ctx, func(ctx workflow.Context) error {
+		ctx = workflow.WithActivityOptions(ctx, passApplyOptions(applyQueue))
+		return workflow.ExecuteActivity(ctx, passActs.PrepareAgentPass, schedules.PrepareAgentPassInput{
+			PassName:     state.PassName,
+			Bucket:       state.Bucket,
+			TurnID:       turnID,
+			TurnSequence: state.TurnSequence,
+		}).Get(ctx, &prep)
+	})
+	if cancel.heard {
+		return cancelledPass(in), nil
+	}
+	if err != nil {
 		return ScheduledPassResult{}, err
 	}
 	if prep.Action == "skip" {
@@ -389,17 +601,6 @@ func runSystrapAgentPass(
 		workflowID = info.WorkflowExecution.ID
 	}
 
-	shortAO := workflow.ActivityOptions{
-		StartToCloseTimeout: 30 * time.Second,
-		RetryPolicy: &temporal.RetryPolicy{
-			InitialInterval:    time.Second,
-			BackoffCoefficient: 2.0,
-			MaximumInterval:    10 * time.Second,
-			MaximumAttempts:    3,
-		},
-	}
-	shortCtx := workflow.WithActivityOptions(ctx, shortAO)
-
 	var inputKeys []activities.InputRef
 	if state.PreviousSessionKey != "" {
 		inputKeys = append(inputKeys, activities.InputRef{
@@ -416,151 +617,74 @@ func runSystrapAgentPass(
 		modelAllow = []string{modelName}
 	}
 
-	var reserved activities.ReserveGrantResult
-	if err := workflow.ExecuteActivity(shortCtx, runnerActs.ReserveGrant, activities.ReserveGrantInput{
-		TurnID:         turnID,
-		WorkflowID:     workflowID,
-		TurnSeq:        state.TurnSequence,
-		Generation:     state.Generation,
-		Atespace:       atespace,
-		ActorTemplate:  actorTemplate,
-		ActorName:      actorName,
-		Pool:           pool,
-		PoolNamespace:  poolNamespace,
-		PoolName:       poolName,
-		Role:           state.PassName,
-		ModelAllowlist: modelAllow,
-		InputKeys:      inputKeys,
-		Assignment: &activities.TurnAssignment{
-			CLI:                cliName,
-			Model:              modelName,
-			ReasoningEffort:    reasoningEffort,
-			Resume:             state.PreviousSessionKey != "",
-			MaxLifetimeSeconds: maxTurnSec,
-			TargetFiles:        prep.TargetFiles,
-		},
-	}).Get(ctx, &reserved); err != nil {
-		return ScheduledPassResult{}, err
-	}
-
-	var actorUID string
-	defer func() {
-		cleanupCtx, cancel := workflow.NewDisconnectedContext(ctx)
-		defer cancel()
-		cleanActCtx := workflow.WithActivityOptions(cleanupCtx, shortAO)
-		reason := "completed"
-		if retErr != nil {
-			reason = "failed"
-		}
-		_ = workflow.ExecuteActivity(cleanActCtx, runnerActs.RevokeGrant, activities.RevokeGrantInput{
-			TurnID:  turnID,
-			GrantID: reserved.GrantID,
-			Reason:  reason,
-		}).Get(cleanupCtx, nil)
-		_ = workflow.ExecuteActivity(cleanActCtx, runnerActs.DeleteActor, activities.DeleteActorInput{
-			Atespace:  atespace,
-			ActorName: reserved.ActorName,
-			ActorUID:  actorUID,
-		}).Get(cleanupCtx, nil)
-	}()
-
-	var staged schedules.StagePassInputsResult
-	if err := workflow.ExecuteActivity(applyCtx, passActs.StagePassInputs, schedules.StagePassInputsInput{
-		PassName:     state.PassName,
-		Bucket:       state.Bucket,
-		TurnID:       turnID,
-		TurnSequence: state.TurnSequence,
-		InputDigest:  prep.InputDigest,
-	}).Get(ctx, &staged); err != nil {
-		return ScheduledPassResult{}, err
-	}
-
-	var created activities.CreateActorResult
-	if err := workflow.ExecuteActivity(shortCtx, runnerActs.CreateActor, activities.CreateActorInput{
-		Atespace:      atespace,
-		ActorTemplate: actorTemplate,
-		ActorName:     reserved.ActorName,
-	}).Get(ctx, &created); err != nil {
-		return ScheduledPassResult{}, err
-	}
-	actorUID = created.ActorUID
-
-	if err := workflow.ExecuteActivity(shortCtx, runnerActs.ActivateGrant, activities.ActivateGrantInput{
-		TurnID:    turnID,
-		GrantID:   reserved.GrantID,
-		Atespace:  atespace,
-		ActorName: reserved.ActorName,
-		ActorUID:  actorUID,
-	}).Get(ctx, nil); err != nil {
-		return ScheduledPassResult{}, err
-	}
-
-	if err := workflow.ExecuteActivity(shortCtx, runnerActs.CreateActorEgressPolicy, activities.CreateActorEgressPolicyInput{
-		Atespace:  atespace,
-		ActorName: reserved.ActorName,
-	}).Get(ctx, nil); err != nil {
-		return ScheduledPassResult{}, err
-	}
-
-	// Bounded 90-second placement window for scale-to-zero Systrap pools.
-	resumeCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
-		ScheduleToCloseTimeout: SystrapPlacementWindow,
-		StartToCloseTimeout:    30 * time.Second,
-		RetryPolicy: &temporal.RetryPolicy{
-			InitialInterval:    2 * time.Second,
-			BackoffCoefficient: 1.5,
-			MaximumInterval:    10 * time.Second,
-		},
-	})
-	if err := workflow.ExecuteActivity(resumeCtx, runnerActs.ResumeActor, activities.ResumeActorInput{
-		Atespace:  atespace,
-		ActorName: reserved.ActorName,
-	}).Get(ctx, nil); err != nil {
-		return ScheduledPassResult{}, err
-	}
-
-	maxWait := time.Duration(maxTurnSec) * time.Second
-	commitCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
-		ScheduleToCloseTimeout: maxWait,
-		StartToCloseTimeout:    maxWait,
-		HeartbeatTimeout:       30 * time.Second,
-		RetryPolicy: &temporal.RetryPolicy{
-			InitialInterval:    2 * time.Second,
-			BackoffCoefficient: 1.5,
-			MaximumInterval:    10 * time.Second,
-		},
-	})
-	var committed activities.AwaitTurnCommitResult
-	if err := workflow.ExecuteActivity(commitCtx, runnerActs.AwaitTurnCommit, activities.AwaitTurnCommitInput{
-		TurnID:    turnID,
-		Atespace:  atespace,
-		ActorName: reserved.ActorName,
-	}).Get(ctx, &committed); err != nil {
-		return ScheduledPassResult{}, err
-	}
-
 	var applied schedules.ApplyAgentPassResult
-	if err := workflow.ExecuteActivity(applyCtx, passActs.ApplyAgentPassOutcome, schedules.ApplyAgentPassInput{
-		PassName:       state.PassName,
-		Bucket:         state.Bucket,
-		TurnID:         turnID,
-		TurnSequence:   state.TurnSequence,
-		ManifestKey:    committed.ManifestKey,
-		ManifestSHA256: committed.ManifestSHA256,
-		Outcome:        committed.Outcome,
-	}).Get(ctx, &applied); err != nil {
+	committed, err := run.turn(ctx, passTurn{
+		grant: activities.ReserveGrantInput{
+			TurnID:         turnID,
+			WorkflowID:     workflowID,
+			TurnSeq:        state.TurnSequence,
+			Generation:     state.Generation,
+			Atespace:       atespace,
+			ActorTemplate:  actorTemplate,
+			ActorName:      activities.DeterministicActorName(turnID, state.Generation),
+			Pool:           pool,
+			PoolNamespace:  poolNamespace,
+			PoolName:       poolName,
+			Role:           state.PassName,
+			ModelAllowlist: modelAllow,
+			InputKeys:      inputKeys,
+			Assignment: &activities.TurnAssignment{
+				CLI:                cliName,
+				Model:              modelName,
+				ReasoningEffort:    reasoningEffort,
+				Resume:             state.PreviousSessionKey != "",
+				MaxLifetimeSeconds: maxTurnSec,
+				TargetFiles:        prep.TargetFiles,
+			},
+		},
+		reserve:     runnerActs.ReserveGrant,
+		create:      runnerActs.CreateActor,
+		activate:    runnerActs.ActivateGrant,
+		allowEgress: runnerActs.CreateActorEgressPolicy,
+		resume:      runnerActs.ResumeActor,
+		await:       runnerActs.AwaitTurnCommit,
+		revoke:      runnerActs.RevokeGrant,
+		remove:      runnerActs.DeleteActor,
+		applyQueue:  applyQueue,
+		stage:       passActs.StagePassInputs,
+		stageInput: schedules.StagePassInputsInput{
+			PassName:     state.PassName,
+			Bucket:       state.Bucket,
+			TurnID:       turnID,
+			TurnSequence: state.TurnSequence,
+			InputDigest:  prep.InputDigest,
+		},
+		apply: func(ctx workflow.Context, committed activities.AwaitTurnCommitResult) error {
+			return workflow.ExecuteActivity(ctx, passActs.ApplyAgentPassOutcome, schedules.ApplyAgentPassInput{
+				PassName:       state.PassName,
+				Bucket:         state.Bucket,
+				TurnID:         turnID,
+				TurnSequence:   state.TurnSequence,
+				ManifestKey:    committed.ManifestKey,
+				ManifestSHA256: committed.ManifestSHA256,
+				Outcome:        committed.Outcome,
+			}).Get(ctx, &applied)
+		},
+	})
+	if errors.Is(err, errPassCancelled) {
+		return cancelledPass(in), nil
+	}
+	if err != nil {
 		return ScheduledPassResult{}, err
 	}
 
-	for drainCancel() {
-	}
-	if !*cancelled && applied.ContinueNextTurn && state.TurnSequence < maxTurns {
+	if applied.ContinueNextTurn && state.TurnSequence < maxTurns {
 		state.PreviousSessionKey = applied.NextSessionKey
 		state.PreviousSessionSHA256 = applied.NextSessionSHA256
-		if err := DrainHandlersAndSignals(ctx, nil, drainCancel); err != nil {
+		if err := DrainHandlersAndSignals(ctx, nil, cancel.drain); err != nil {
 			return ScheduledPassResult{}, err
 		}
-		if !*cancelled {
+		if !cancel.heard {
 			return ScheduledPassResult{}, workflow.NewContinueAsNewError(ctx, ScheduledPassWorkflow, state)
 		}
 	}
@@ -583,12 +707,7 @@ func runSystrapAgentPass(
 	}, nil
 }
 
-func runIntsecPass(
-	ctx workflow.Context,
-	in ScheduledPassInput,
-	drainCancel func() bool,
-	cancelled *bool,
-) (res ScheduledPassResult, retErr error) {
+func runIntsecPass(ctx workflow.Context, in ScheduledPassInput, cancel *passCancel) (ScheduledPassResult, error) {
 	state := in
 	if err := intsec.GuardNamespace(state.Namespace); err != nil {
 		return ScheduledPassResult{}, err
@@ -610,36 +729,44 @@ func runIntsecPass(
 		)
 	}
 
+	run := newPassRun(ctx, cancel)
 	state.TurnSequence++
 	if state.Generation <= 0 {
 		state.Generation = 1
 	}
 	turnID := fmt.Sprintf("intsec-%s-%s-t%d", sanitizeTurnToken(state.PassName), sanitizeTurnToken(state.Bucket), state.TurnSequence)
-	actorName := activities.DeterministicActorName(turnID, state.Generation)
 
 	var intsecRunner *intsec.RunnerActivities
 	var intsecApply *intsec.ApplyActivities
 
-	applyAO := workflow.ActivityOptions{
-		TaskQueue:           intsec.ApplyTaskQueue,
-		StartToCloseTimeout: 3 * time.Minute,
-		RetryPolicy: &temporal.RetryPolicy{
-			InitialInterval:    2 * time.Second,
-			BackoffCoefficient: 2.0,
-			MaximumInterval:    30 * time.Second,
-			MaximumAttempts:    3,
-		},
-	}
-	applyCtx := workflow.WithActivityOptions(ctx, applyAO)
-
 	var prep intsec.PrepareIntsecPassResult
-	if err := workflow.ExecuteActivity(applyCtx, intsecApply.PrepareIntsecPass, intsec.PrepareIntsecPassInput{
-		PassName:     state.PassName,
-		Bucket:       state.Bucket,
-		TurnID:       turnID,
-		TurnSequence: state.TurnSequence,
-		MaxIssues:    state.MaxIssues,
-	}).Get(ctx, &prep); err != nil {
+	err := run.race(ctx, func(ctx workflow.Context) error {
+		if run.recovery {
+			// The orphan-sweep pass does not see this atespace. An actor that an
+			// earlier run left holds one of its two workers. A sweep that fails
+			// does not stop the pass.
+			sweepCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+				ScheduleToCloseTimeout: passCleanupWindow,
+				StartToCloseTimeout:    passApplyTimeout,
+				RetryPolicy:            passStepRetry(),
+			})
+			_ = workflow.ExecuteActivity(sweepCtx, intsecRunner.SweepIntsecOrphans, schedules.OrphanSweepInput{
+				Atespaces: []string{intsec.Atespace},
+			}).Get(ctx, nil)
+		}
+		ctx = workflow.WithActivityOptions(ctx, passApplyOptions(intsec.ApplyTaskQueue))
+		return workflow.ExecuteActivity(ctx, intsecApply.PrepareIntsecPass, intsec.PrepareIntsecPassInput{
+			PassName:     state.PassName,
+			Bucket:       state.Bucket,
+			TurnID:       turnID,
+			TurnSequence: state.TurnSequence,
+			MaxIssues:    state.MaxIssues,
+		}).Get(ctx, &prep)
+	})
+	if cancel.heard {
+		return cancelledPass(in), nil
+	}
+	if err != nil {
 		return ScheduledPassResult{}, err
 	}
 	if prep.Action == "skip" {
@@ -671,17 +798,6 @@ func runIntsecPass(
 		workflowID = info.WorkflowExecution.ID
 	}
 
-	shortAO := workflow.ActivityOptions{
-		StartToCloseTimeout: 30 * time.Second,
-		RetryPolicy: &temporal.RetryPolicy{
-			InitialInterval:    time.Second,
-			BackoffCoefficient: 2.0,
-			MaximumInterval:    10 * time.Second,
-			MaximumAttempts:    3,
-		},
-	}
-	shortCtx := workflow.WithActivityOptions(ctx, shortAO)
-
 	poolNamespace := firstNonEmptyStr(state.PoolNamespace, intsec.PoolNamespace)
 	cliName := firstNonEmptyStr(state.CLI, "claude")
 	modelName := firstNonEmptyStr(state.Model, "claude-sonnet-5-5")
@@ -690,147 +806,71 @@ func runIntsecPass(
 		modelAllow = []string{modelName}
 	}
 
-	var reserved activities.ReserveGrantResult
-	if err := workflow.ExecuteActivity(shortCtx, intsecRunner.ReserveIntsecGrant, activities.ReserveGrantInput{
-		TurnID:         turnID,
-		WorkflowID:     workflowID,
-		TurnSeq:        state.TurnSequence,
-		Generation:     state.Generation,
-		Atespace:       intsec.Atespace,
-		ActorTemplate:  actorTemplate,
-		ActorName:      actorName,
-		Pool:           pool,
-		PoolNamespace:  poolNamespace,
-		PoolName:       pool,
-		Role:           state.PassName,
-		ModelAllowlist: modelAllow,
-		Assignment: &activities.TurnAssignment{
-			CLI:                cliName,
-			Model:              modelName,
-			Resume:             state.PreviousSessionKey != "",
-			MaxLifetimeSeconds: maxTurnSec,
-			TargetFiles:        prep.TargetFiles,
-		},
-	}).Get(ctx, &reserved); err != nil {
-		return ScheduledPassResult{}, err
-	}
-
-	var actorUID string
-	defer func() {
-		cleanupCtx, cancel := workflow.NewDisconnectedContext(ctx)
-		defer cancel()
-		cleanActCtx := workflow.WithActivityOptions(cleanupCtx, shortAO)
-		reason := "completed"
-		if retErr != nil {
-			reason = "failed"
-		}
-		_ = workflow.ExecuteActivity(cleanActCtx, intsecRunner.RevokeIntsecGrant, activities.RevokeGrantInput{
-			TurnID:  turnID,
-			GrantID: reserved.GrantID,
-			Reason:  reason,
-		}).Get(cleanupCtx, nil)
-		_ = workflow.ExecuteActivity(cleanActCtx, intsecRunner.DeleteIntsecActor, activities.DeleteActorInput{
-			Atespace:  intsec.Atespace,
-			ActorName: reserved.ActorName,
-			ActorUID:  actorUID,
-		}).Get(cleanupCtx, nil)
-	}()
-
-	var staged intsec.StageIntsecInputsResult
-	if err := workflow.ExecuteActivity(applyCtx, intsecApply.StageIntsecInputs, intsec.StageIntsecInputsInput{
-		PassName:     state.PassName,
-		Bucket:       state.Bucket,
-		TurnID:       turnID,
-		TurnSequence: state.TurnSequence,
-		IssueIDs:     prep.IssueIDs,
-	}).Get(ctx, &staged); err != nil {
-		return ScheduledPassResult{}, err
-	}
-
-	var created activities.CreateActorResult
-	if err := workflow.ExecuteActivity(shortCtx, intsecRunner.CreateIntsecActor, activities.CreateActorInput{
-		Atespace:      intsec.Atespace,
-		ActorTemplate: actorTemplate,
-		ActorName:     reserved.ActorName,
-	}).Get(ctx, &created); err != nil {
-		return ScheduledPassResult{}, err
-	}
-	actorUID = created.ActorUID
-
-	if err := workflow.ExecuteActivity(shortCtx, intsecRunner.ActivateIntsecGrant, activities.ActivateGrantInput{
-		TurnID:    turnID,
-		GrantID:   reserved.GrantID,
-		Atespace:  intsec.Atespace,
-		ActorName: reserved.ActorName,
-		ActorUID:  actorUID,
-	}).Get(ctx, nil); err != nil {
-		return ScheduledPassResult{}, err
-	}
-
-	if err := workflow.ExecuteActivity(shortCtx, intsecRunner.CreateIntsecEgressPolicy, activities.CreateActorEgressPolicyInput{
-		Atespace:  intsec.Atespace,
-		ActorName: reserved.ActorName,
-	}).Get(ctx, nil); err != nil {
-		return ScheduledPassResult{}, err
-	}
-
-	resumeCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
-		ScheduleToCloseTimeout: SystrapPlacementWindow,
-		StartToCloseTimeout:    30 * time.Second,
-		RetryPolicy: &temporal.RetryPolicy{
-			InitialInterval:    2 * time.Second,
-			BackoffCoefficient: 1.5,
-			MaximumInterval:    10 * time.Second,
-		},
-	})
-	if err := workflow.ExecuteActivity(resumeCtx, intsecRunner.ResumeIntsecActor, activities.ResumeActorInput{
-		Atespace:  intsec.Atespace,
-		ActorName: reserved.ActorName,
-	}).Get(ctx, nil); err != nil {
-		return ScheduledPassResult{}, err
-	}
-
-	maxWait := time.Duration(maxTurnSec) * time.Second
-	commitCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
-		ScheduleToCloseTimeout: maxWait,
-		StartToCloseTimeout:    maxWait,
-		HeartbeatTimeout:       30 * time.Second,
-		RetryPolicy: &temporal.RetryPolicy{
-			InitialInterval:    2 * time.Second,
-			BackoffCoefficient: 1.5,
-			MaximumInterval:    10 * time.Second,
-		},
-	})
-	var committed activities.AwaitTurnCommitResult
-	if err := workflow.ExecuteActivity(commitCtx, intsecRunner.AwaitIntsecTurnCommit, activities.AwaitTurnCommitInput{
-		TurnID:    turnID,
-		Atespace:  intsec.Atespace,
-		ActorName: reserved.ActorName,
-	}).Get(ctx, &committed); err != nil {
-		return ScheduledPassResult{}, err
-	}
-
 	var applied intsec.VerifyAndApplyIntsecResult
-	if err := workflow.ExecuteActivity(applyCtx, intsecApply.VerifyAndApplyIntsecPass, intsec.VerifyAndApplyIntsecInput{
-		PassName:       state.PassName,
-		Bucket:         state.Bucket,
-		TurnID:         turnID,
-		TurnSequence:   state.TurnSequence,
-		ManifestKey:    committed.ManifestKey,
-		ManifestSHA256: committed.ManifestSHA256,
-		IssueIDs:       prep.IssueIDs,
-		TargetFiles:    prep.TargetFiles,
-	}).Get(ctx, &applied); err != nil {
+	committed, err := run.turn(ctx, passTurn{
+		grant: activities.ReserveGrantInput{
+			TurnID:         turnID,
+			WorkflowID:     workflowID,
+			TurnSeq:        state.TurnSequence,
+			Generation:     state.Generation,
+			Atespace:       intsec.Atespace,
+			ActorTemplate:  actorTemplate,
+			ActorName:      activities.DeterministicActorName(turnID, state.Generation),
+			Pool:           pool,
+			PoolNamespace:  poolNamespace,
+			PoolName:       pool,
+			Role:           state.PassName,
+			ModelAllowlist: modelAllow,
+			Assignment: &activities.TurnAssignment{
+				CLI:                cliName,
+				Model:              modelName,
+				Resume:             state.PreviousSessionKey != "",
+				MaxLifetimeSeconds: maxTurnSec,
+				TargetFiles:        prep.TargetFiles,
+			},
+		},
+		reserve:     intsecRunner.ReserveIntsecGrant,
+		create:      intsecRunner.CreateIntsecActor,
+		activate:    intsecRunner.ActivateIntsecGrant,
+		allowEgress: intsecRunner.CreateIntsecEgressPolicy,
+		resume:      intsecRunner.ResumeIntsecActor,
+		await:       intsecRunner.AwaitIntsecTurnCommit,
+		revoke:      intsecRunner.RevokeIntsecGrant,
+		remove:      intsecRunner.DeleteIntsecActor,
+		applyQueue:  intsec.ApplyTaskQueue,
+		stage:       intsecApply.StageIntsecInputs,
+		stageInput: intsec.StageIntsecInputsInput{
+			PassName:     state.PassName,
+			Bucket:       state.Bucket,
+			TurnID:       turnID,
+			TurnSequence: state.TurnSequence,
+			IssueIDs:     prep.IssueIDs,
+		},
+		apply: func(ctx workflow.Context, committed activities.AwaitTurnCommitResult) error {
+			return workflow.ExecuteActivity(ctx, intsecApply.VerifyAndApplyIntsecPass, intsec.VerifyAndApplyIntsecInput{
+				PassName:       state.PassName,
+				Bucket:         state.Bucket,
+				TurnID:         turnID,
+				TurnSequence:   state.TurnSequence,
+				ManifestKey:    committed.ManifestKey,
+				ManifestSHA256: committed.ManifestSHA256,
+				IssueIDs:       prep.IssueIDs,
+				TargetFiles:    prep.TargetFiles,
+			}).Get(ctx, &applied)
+		},
+	})
+	if errors.Is(err, errPassCancelled) {
+		return cancelledPass(in), nil
+	}
+	if err != nil {
 		return ScheduledPassResult{}, err
 	}
 
-	for drainCancel() {
-	}
-	if !*cancelled && applied.ContinueNextTurn && state.TurnSequence < maxTurns {
-		if err := DrainHandlersAndSignals(ctx, nil, drainCancel); err != nil {
+	if applied.ContinueNextTurn && state.TurnSequence < maxTurns {
+		if err := DrainHandlersAndSignals(ctx, nil, cancel.drain); err != nil {
 			return ScheduledPassResult{}, err
 		}
-		if !*cancelled {
+		if !cancel.heard {
 			return ScheduledPassResult{}, workflow.NewContinueAsNewError(ctx, ScheduledPassWorkflow, state)
 		}
 	}

@@ -51,8 +51,20 @@ type world struct {
 	outages []outage
 	dark    bool // the activity that started last has an outage
 
-	// The runner: each grant and actor by its name, with its state, and the
-	// functions that start and end a turn. A turn ends once.
+	// around runs the body of an attempt, and beat is the heartbeat of a body.
+	// gone has the activities of the run that it cancelled: Temporal starts no
+	// other attempt of them.
+	around func(ctx context.Context, info *activity.Info, body func(context.Context) (any, error)) (any, error)
+	beat   func()
+	gone   map[string]bool
+
+	// options gets the options of each activity that a run schedules.
+	options func(activity string, o workflow.ActivityOptions)
+
+	// The runner activities. The default is worldRunner: each grant and actor by
+	// its name, with its state, and the functions that start and end a turn. A
+	// turn ends once.
+	runner any
 	grants map[string]string
 	actors map[string]string
 	begin  func(activities.ReserveGrantInput)
@@ -94,8 +106,16 @@ type outage struct {
 	nth, attempts int
 }
 
+// obj is a JSON object of a fake API, and httpStatus the status of its refusal.
+type (
+	obj        = map[string]any
+	httpStatus int
+)
+
+func (s httpStatus) Error() string { return fmt.Sprintf("HTTP %d", int(s)) }
+
 func newWorld(t testing.TB) *world {
-	return &world{
+	w := &world{
 		t:       t,
 		started: map[string]int{},
 		calls:   map[string]int{},
@@ -104,8 +124,14 @@ func newWorld(t testing.TB) *world {
 		ends:    map[string]error{},
 		slots:   map[string]string{},
 		begin:   func(activities.ReserveGrantInput) {},
+		options: func(string, workflow.ActivityOptions) {},
 		clock:   time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		around: func(ctx context.Context, _ *activity.Info, body func(context.Context) (any, error)) (any, error) {
+			return body(ctx)
+		},
 	}
+	w.runner = &worldRunner{w}
+	return w
 }
 
 func (w *world) note(format string, args ...any) {
@@ -177,38 +203,59 @@ func (w *world) newEnv(before func(activity string, attempt int)) *testsuite.Tes
 	w.runID = fmt.Sprintf("run%05d", w.envs)
 	w.env.SetStartTime(w.clock)
 	w.env.SetTestTimeout(30 * time.Second)
-	w.env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{
-		&inOrder{w: w}, payloadguard.NewInterceptor(nil),
-	}})
-	w.env.RegisterActivity(&worldRunner{w})
+	w.env.SetWorkerOptions(worker.Options{
+		Interceptors:             []interceptor.WorkerInterceptor{&inOrder{w: w}, payloadguard.NewInterceptor(nil)},
+		DeadlockDetectionTimeout: 20 * time.Second, // the default is 1 second, and a loaded host needs more
+	})
+	w.env.RegisterActivity(w.runner)
+	w.gone = map[string]bool{}
+	w.env.SetOnActivityCanceledListener(func(info *activity.Info) { w.gone[info.ActivityID] = true })
 	if w.older != "" {
 		w.env.OnGetVersion(w.older, workflow.DefaultVersion, workflow.Version(1)).Return(workflow.DefaultVersion)
 	}
 	w.env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
-		w.order.Lock()
-		defer w.order.Unlock()
-		name, attempt := info.ActivityType.Name, int(info.Attempt)
-		if attempt == 1 {
-			w.started[name]++
-			w.note("run: %s #%d", name, w.started[name])
-		}
-		w.dark = slices.ContainsFunc(w.outages, func(o outage) bool {
-			return o.activity == name && o.nth == w.started[name] && attempt <= o.attempts
-		})
-		before(name, attempt)
-		if w.onStart != nil {
-			w.onStart(name, w.started[name], attempt)
-		}
-		// The queue of the environment has what the hook sent. The body starts
-		// when the run got it.
-		begin := make(chan struct{})
+		begin := make(chan bool)
 		w.bodies.Store(bodyKey(info), begin)
+		// A run that schedules an activity and cancels it in one workflow task
+		// starts no activity. The queue of the environment has the cancel then.
 		w.env.RegisterDelayedCallback(func() {
-			w.order.Lock() // inOrder.ExecuteActivity unlocks it
-			close(begin)
+			if w.gone[info.ActivityID] {
+				close(begin)
+				return
+			}
+			w.locked(func() { w.begins(info, before) })
+			// The queue has what the hooks sent. The body starts when the run got it.
+			w.env.RegisterDelayedCallback(func() {
+				w.order.Lock() // inOrder.ExecuteActivity unlocks it
+				begin <- true
+			}, 0)
 		}, 0)
 	})
 	return w.env
+}
+
+// runs plays one run to its end. An activity that the run cancelled can still
+// have its lock then.
+func (w *world) runs(workflow, in any) error {
+	w.env.ExecuteWorkflow(workflow, in)
+	w.locked(func() { w.clock = w.env.Now() })
+	return w.env.GetWorkflowError()
+}
+
+// begins runs the hooks of one attempt of an activity.
+func (w *world) begins(info *activity.Info, before func(activity string, attempt int)) {
+	name, attempt := info.ActivityType.Name, int(info.Attempt)
+	if attempt == 1 {
+		w.started[name]++
+		w.note("run: %s #%d", name, w.started[name])
+	}
+	w.dark = slices.ContainsFunc(w.outages, func(o outage) bool {
+		return o.activity == name && o.nth == w.started[name] && attempt <= o.attempts
+	})
+	before(name, attempt)
+	if w.onStart != nil {
+		w.onStart(name, w.started[name], attempt)
+	}
 }
 
 // step runs f on the main loop of the environment, if the run is open.
@@ -245,6 +292,11 @@ type inOrderActivity struct {
 	w *world
 }
 
+type inOrderHeartbeat struct {
+	interceptor.ActivityOutboundInterceptorBase
+	w *world
+}
+
 type inOrderWorkflow struct {
 	interceptor.WorkflowInboundInterceptorBase
 	w *world
@@ -273,10 +325,21 @@ func (o *inOrderSchedule) GetInfo(ctx workflow.Context) *workflow.Info {
 	return &info
 }
 
+func (o *inOrderSchedule) ExecuteActivity(ctx workflow.Context, activity string, args ...any) workflow.Future {
+	o.w.locked(func() { o.w.options(activity, workflow.GetActivityOptions(ctx)) })
+	return o.Next.ExecuteActivity(ctx, activity, args...)
+}
+
 func (o *inOrder) InterceptActivity(_ context.Context, next interceptor.ActivityInboundInterceptor) interceptor.ActivityInboundInterceptor {
 	i := &inOrderActivity{w: o.w}
 	i.Next = next
 	return i
+}
+
+func (o *inOrderActivity) Init(outbound interceptor.ActivityOutboundInterceptor) error {
+	h := &inOrderHeartbeat{w: o.w}
+	h.Next = outbound
+	return o.Next.Init(h)
 }
 
 func (o *inOrderActivity) ExecuteActivity(ctx context.Context, in *interceptor.ExecuteActivityInput) (any, error) {
@@ -285,9 +348,19 @@ func (o *inOrderActivity) ExecuteActivity(ctx context.Context, in *interceptor.E
 	if !ok {
 		return nil, fmt.Errorf("activity %s has no start", bodyKey(&info))
 	}
-	<-begin.(chan struct{})
+	if !<-begin.(chan bool) {
+		return nil, temporal.NewNonRetryableApplicationError("the run cancelled the activity", "Cancelled", nil)
+	}
 	defer o.w.order.Unlock()
-	return o.Next.ExecuteActivity(ctx, in)
+	return o.w.around(ctx, &info, func(ctx context.Context) (any, error) { return o.Next.ExecuteActivity(ctx, in) })
+}
+
+func (h *inOrderHeartbeat) RecordHeartbeat(ctx context.Context, details ...any) {
+	if h.w.beat != nil {
+		h.w.beat()
+		return
+	}
+	h.Next.RecordHeartbeat(ctx, details...)
 }
 
 // --- activities.RunnerActivities. ---------------------------------------------

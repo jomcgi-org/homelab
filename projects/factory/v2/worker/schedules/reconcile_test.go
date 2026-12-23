@@ -3,6 +3,7 @@ package schedules_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
@@ -78,6 +79,65 @@ func (c *fakeScheduleClient) GetHandle(_ context.Context, scheduleID string) sch
 	h := &fakeScheduleHandle{id: scheduleID, store: c.store}
 	c.handles[scheduleID] = h
 	return h
+}
+
+// Each worker that starts reconciles the schedules, so a rollout comes after
+// each pause.
+func TestReconcileSchedulesKeepsPauseOfPerson(t *testing.T) {
+	ctx := context.Background()
+	sc := newFakeScheduleClient()
+	pass, _ := schedules.LookupPass(schedules.PassTriage)
+	reconcile := func(paused bool) client.ScheduleOptions {
+		t.Helper()
+		if _, err := schedules.ReconcileSchedules(ctx, sc, schedules.ReconcileSchedulesOptions{
+			Namespace: roles.NamespaceFactory,
+			Paused:    paused,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return sc.store[pass.ScheduleID()]
+	}
+	toggle := func(paused bool, note string) {
+		got := sc.store[pass.ScheduleID()]
+		got.Paused, got.Note = paused, note
+		sc.store[pass.ScheduleID()] = got
+	}
+
+	reconcile(false)
+	toggle(true, "too many tickets")
+	if got := reconcile(false); !got.Paused || got.Note != "too many tickets" {
+		t.Errorf("after a rollout paused=%v note=%q, want the pause of the person", got.Paused, got.Note)
+	}
+	toggle(false, "resumed")
+	if got := reconcile(false); got.Paused {
+		t.Error("a rollout paused a schedule that a person resumed")
+	}
+	if got := reconcile(true); !got.Paused {
+		t.Error("the chart did not pause the schedule")
+	}
+	if got := reconcile(false); got.Paused {
+		t.Error("the chart did not resume the schedule that it paused")
+	}
+}
+
+// A schedule starts no run during another one, so each run needs an end.
+func TestScheduledRunsHaveLimit(t *testing.T) {
+	for _, ns := range []string{roles.NamespaceFactory, roles.NamespaceFactoryIntsec} {
+		sc := newFakeScheduleClient()
+		if _, err := schedules.ReconcileSchedules(context.Background(), sc, schedules.ReconcileSchedulesOptions{Namespace: ns}); err != nil {
+			t.Fatal(err)
+		}
+		for _, pass := range schedules.PassesForNamespace(ns) {
+			got := sc.store[pass.ScheduleID()].Action.(*client.ScheduleWorkflowAction).WorkflowRunTimeout
+			want := 72 * time.Hour
+			if pass.Mode == schedules.PassModeControlPlane {
+				want = time.Hour
+			}
+			if got != want {
+				t.Errorf("%s: a run ends after %v, want %v", pass.Name, got, want)
+			}
+		}
+	}
 }
 
 func TestReconcileSchedulesIdempotentUpsertAndNamespaceIsolation(t *testing.T) {

@@ -1,0 +1,242 @@
+{
+  "version": 1,
+  "hasher": "source-v1",
+  "spec": "scheduled_pass.tla",
+  "anchors": [
+    {
+      "name": "PrepareSkips",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/workflows/scheduled_pass.go",
+      "symbol": "runSystrapAgentPass",
+      "body": "sha256:4afa777d736455661da2d803d246f634a1065e0d830eca9131c703ed7b10b28b",
+      "callee_slice": "sha256:93105d91b8a7acf8debb610ce798a575372fd38c8576aed74519dd25cf1f06fd",
+      "callees": {
+        "DrainHandlersAndSignals": "sha256:789c117f204cd97b649ea7f5e230b51ebaa63a6632bdd0b0ef930a1bad3c6c8d",
+        "cancelledPass": "sha256:912196d25374787bc898acd2167c1a3541faa062cb83357ba00113770f84c5d2",
+        "clampChildTurnSeconds": "sha256:32117f4affb79fae251e275e08323d75d476abd5d3347650e6052c831d6fdf69",
+        "firstNonEmptyStr": "sha256:bbab4acfcc42b6188cb00aceaec631f89d4033737b8422183341350cf2e23bc4",
+        "firstPositiveInt": "sha256:fccc6de30a49d7fc53b7471907182823c43f64e5db6097b9ae864641d7f561e5",
+        "newPassRun": "sha256:56fc117cea51e877ef46ba601c9ca547a84556419b70648044592f7c58b18248",
+        "passApplyOptions": "sha256:d0a4a83f6bfc58cbac2f8a821a01cfaa603f1fa5b60ad004399d487ea369d602",
+        "sanitizeTurnToken": "sha256:21c3594223acaad3c9e7fee5547541ad4d45787c68a750938070d02cd129aae7"
+      }
+    },
+    {
+      "name": "SweepDone",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/workflows/scheduled_pass.go",
+      "symbol": "runIntsecPass",
+      "body": "sha256:d7c7f2bbfa364345c74a5c086c1bc8a5a1dc41c1683bb4c6336dff26a2e65009",
+      "callee_slice": "sha256:abda55e8d086e2c73b2c3d87c42da921f4bc3361083e3ccd25918bb7515a0d36",
+      "callees": {
+        "DrainHandlersAndSignals": "sha256:789c117f204cd97b649ea7f5e230b51ebaa63a6632bdd0b0ef930a1bad3c6c8d",
+        "cancelledPass": "sha256:912196d25374787bc898acd2167c1a3541faa062cb83357ba00113770f84c5d2",
+        "clampChildTurnSeconds": "sha256:32117f4affb79fae251e275e08323d75d476abd5d3347650e6052c831d6fdf69",
+        "firstNonEmptyStr": "sha256:bbab4acfcc42b6188cb00aceaec631f89d4033737b8422183341350cf2e23bc4",
+        "firstPositiveInt": "sha256:fccc6de30a49d7fc53b7471907182823c43f64e5db6097b9ae864641d7f561e5",
+        "newPassRun": "sha256:56fc117cea51e877ef46ba601c9ca547a84556419b70648044592f7c58b18248",
+        "passApplyOptions": "sha256:d0a4a83f6bfc58cbac2f8a821a01cfaa603f1fa5b60ad004399d487ea369d602",
+        "passStepRetry": "sha256:de8d20f39d179428beb45cd8f1c858ceb39ba2d1a86531ec978c776be0691c77",
+        "sanitizeTurnToken": "sha256:21c3594223acaad3c9e7fee5547541ad4d45787c68a750938070d02cd129aae7"
+      }
+    },
+    {
+      "name": "Placed",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/workflows/scheduled_pass.go",
+      "symbol": "passRun.turn",
+      "body": "sha256:4946019d25ee32a0b2b37e700c829f7aa655122de3e76edbd2e2fa7a8e9d81a3",
+      "callee_slice": "sha256:894d7ed19f7851d2271082374eeae8b9f5209cbb5e05e67aaf9add3501e3e3af",
+      "callees": {
+        "passApplyOptions": "sha256:d0a4a83f6bfc58cbac2f8a821a01cfaa603f1fa5b60ad004399d487ea369d602",
+        "passRun.race": "sha256:bc5eb8b1e9f7d2939a556736cc711dfca97bdb1dfeccad8aa367ca758c6dd5aa",
+        "passStepRetry": "sha256:de8d20f39d179428beb45cd8f1c858ceb39ba2d1a86531ec978c776be0691c77"
+      }
+    },
+    {
+      "name": "CancelHeard",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/workflows/scheduled_pass.go",
+      "symbol": "passRun.race",
+      "body": "sha256:bc5eb8b1e9f7d2939a556736cc711dfca97bdb1dfeccad8aa367ca758c6dd5aa",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Rollout",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/schedules/reconcile.go",
+      "symbol": "ReconcileSchedules",
+      "body": "sha256:7138fa53ff451b786cddae13bce625b99817dfea1b8cb3fc996a5261fd33f898",
+      "callee_slice": "sha256:6d8a580880f7b3903362f2a2051f28633af73dfc212932e94f35b3b0868ff245",
+      "callees": {
+        "PassesForNamespace": "sha256:2ee2a8fcdb5ca5e48461959db1ba953be33e906747d860669ccab8ecc921466d",
+        "buildScheduleOptions": "sha256:f83331c8bb95a734952a13e44fbf78006a1ea2460f48f84cd3afb62848e8e43e",
+        "isNotFoundErr": "sha256:f3128d79bb747ffb8ded98a84f4e2fe421e6aa3346b40c99b5ccbcbf1aca2547",
+        "pausedByPerson": "sha256:f10a3d630f58d9eed6fd79bd1e78866f6fc77e0546afaa005ddc0082945a809b"
+      }
+    },
+    {
+      "name": "RunLimit",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/schedules/reconcile.go",
+      "symbol": "buildScheduleOptions",
+      "body": "sha256:f83331c8bb95a734952a13e44fbf78006a1ea2460f48f84cd3afb62848e8e43e",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "SweepDeletes",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/schedules/orphan_sweep.go",
+      "symbol": "OrphanSweeper.Sweep",
+      "body": "sha256:f2623c78e3257c02498adcc1339b6c99a8bb3ddfb291b99d90ca4a8dffcda796",
+      "callee_slice": "sha256:0abc980f706b45ccb989446bccc1f59ee8500fb372557e4dbd8330b495696b41",
+      "callees": {
+        "OrphanSweeper.now": "sha256:835638f417ed0819301e3e96535ec165ff9742c0d884f1e968f62b201b6e1cba",
+        "indexActiveGrants": "sha256:6923964ae78f9c6898b4839501e090347ae2004f75b1bf8135d3654176c9c629",
+        "isActorOwned": "sha256:e241439d25a1403da4ff9d871c5965e565526c90096177bebb4e40714a2081cd",
+        "listAllActors": "sha256:5f6cb75b0b37108c7f917af940e51c77d236da656a08e5d4437d88b5ab50a905"
+      }
+    },
+    {
+      "name": "PrepareDone",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/intsec/apply.go",
+      "symbol": "ApplyActivities.PrepareIntsecPass",
+      "body": "sha256:39e2f9fd43bc7b905b792b111c537cdd4a388387845a4bc1ce989e7d3989b7f0",
+      "callee_slice": "sha256:33cfe85fdc37ac09462e8155d6c4666de3c809a59e310fe52273836871fb113b",
+      "callees": {
+        "ApplyActivities.validateDomain": "sha256:9d9688f09f822332d19a33236b3c9cc8b019e94479e96696e6b47eb742ab7727",
+        "GuardAtespace": "sha256:0a96de36171d91abd8c3f5a8645cd77021856937d87ade6be278c4ab03bb91ff",
+        "ParseFinding": "sha256:ea827fc1d5ec4dd9c9423c623b4fd84a23c452b38eb5792ce8828fe6acaf67c7",
+        "alreadyTriaged": "sha256:591ac6b632a75017d3f54da14edb5f972030b4792e9f17f075d5212d4dc70f46"
+      }
+    },
+    {
+      "name": "PrepareDone",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/live_wiring.go",
+      "symbol": "liveIntsecTracker.ListOpenSyncIssues",
+      "body": "sha256:65cacdeb6bfe6d648e0c946beb3996a54e606d2cbe16fd219e4c4b2c57c24275",
+      "callee_slice": "sha256:8e11b817a631a34d6998b5236f52e525a22eb803e15c5c6c2d5d1af9ea74031f",
+      "callees": {
+        "liveIntsecTracker.comments": "sha256:5bc8c879b4b90570cb8b3ce8dbf7a9dcbf4a6d3e32dee79809e9590085b8d02e"
+      }
+    },
+    {
+      "name": "Committed",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/activities/activities.go",
+      "symbol": "RunnerActivities.AwaitTurnCommit",
+      "body": "sha256:e6a8cd673ac7a2e29692291e408994883be7eb6d4e5fbf0e11261baec11e7e13",
+      "callee_slice": "sha256:8b09610cc9eaaf6635a787eb670c2803976efe009ac6eea105f4b6912fbc45c1",
+      "callees": {
+        "RunnerActivities.actorEnded": "sha256:b6a2cd531ce2867296e909b360081ebc14962482d2fd05004bb1d09d42a0d4ca",
+        "RunnerActivities.getArtifactsJSON": "sha256:1b54941000b87b4e3a3a913784092304496e2dfb0a0addab06a1365637d7f0dd"
+      }
+    },
+    {
+      "name": "TurnFails",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/activities/activities.go",
+      "symbol": "RunnerActivities.ResumeActor",
+      "body": "sha256:83374bc41dafc77f4a3306e1fa330a95f717b531a62ea3064bd7456c20ef8531",
+      "callee_slice": "sha256:05cdbd6533c2944a07c5a6834dbd4059857a6608641d380fe65df2b9ecd05e0a",
+      "callees": {
+        "RunnerActivities.actorEnded": "sha256:b6a2cd531ce2867296e909b360081ebc14962482d2fd05004bb1d09d42a0d4ca"
+      }
+    },
+    {
+      "name": "CleanupDone",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/activities/activities.go",
+      "symbol": "RunnerActivities.RevokeGrant",
+      "body": "sha256:98e3f5041d832bc3e00ddf694b0f1449d5166a1cf3d2ad1e3dfe66be91006a35",
+      "callee_slice": "sha256:e156dac46db3f7e05797c86dc82be118526e91eed1d8abb549e00388977f7822",
+      "callees": {
+        "RunnerActivities.postArtifactsJSON": "sha256:c6838ef07a810e39f6660ec6b76b08612043cd047c796f67b68c30b5cbadb1b5"
+      }
+    },
+    {
+      "name": "CleanupDone",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/activities/activities.go",
+      "symbol": "RunnerActivities.DeleteActor",
+      "body": "sha256:8f3de9b34001a6ca0cf0a36365533a2f3b02518be34f9f92fc9e9d3c9df1fc72",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "ApplyDone",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/intsec/apply.go",
+      "symbol": "ApplyActivities.VerifyAndApplyIntsecPass",
+      "body": "sha256:0b97b08c52207b555eb793a8947d99aa213b8602d74eec7dcadd76db5d11d6f5",
+      "callee_slice": "sha256:21e1498d0b3641c1b16756e7526055c412b4baa804a5311103089d0ecc120672",
+      "callees": {
+        "ApplyActivities.applyFalsePositive": "sha256:9716e2d161bab5c0a19390bcf63406b4d0df948fe4934c8f729882e6f2a4a292",
+        "ApplyActivities.applyTicket": "sha256:0d8f6d0ed08a316a0a692f14b83ce28e2a8dd6a466e8291dbd8dab53c499158e",
+        "ApplyActivities.validateDomain": "sha256:9d9688f09f822332d19a33236b3c9cc8b019e94479e96696e6b47eb742ab7727",
+        "ParseFinding": "sha256:ea827fc1d5ec4dd9c9423c623b4fd84a23c452b38eb5792ce8828fe6acaf67c7",
+        "ParseTriageVerdicts": "sha256:a8dc0c1b7a34ebafc467c52a058f495e2796a4753f5afd25f8c6ebf654b2665f",
+        "VerifyIntsecBundle": "sha256:64b34d16573851cfa8db83ae874b373b4772d66e7624e1859e1a9020d1582b34",
+        "rejects": "sha256:865694172b80532329a0119b9c561223eecb56d22af091e3062b2ca296142791"
+      }
+    },
+    {
+      "name": "ApplyFault",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/live_wiring.go",
+      "symbol": "liveHomeFixTracker.FindByRef",
+      "body": "sha256:d1d22f76fc7a0997d16e7b6a603bb24f780f8d5ff167107794207625ff868272",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "ApplyFault",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/live_wiring.go",
+      "symbol": "liveHomeFixTracker.CreateNeutralIssue",
+      "body": "sha256:984fc911dade0ad06459f6a0cb791ea5ab9e49dface0315c38923fc3fadd2952",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A1",
+      "kind": "assumption",
+      "file": "projects/factory/v2/worker/workflows/scheduled_pass.go",
+      "symbol": "passSetupWindow",
+      "body": "sha256:13513ec78ff04b6f1023f76130c8eefcb4f384c8b92994118cef59eea10a8268",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A2",
+      "kind": "assumption",
+      "file": "projects/factory/v2/worker/workflows/scheduled_pass.go",
+      "symbol": "passApplyOptions",
+      "body": "sha256:d0a4a83f6bfc58cbac2f8a821a01cfaa603f1fa5b60ad004399d487ea369d602",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A3",
+      "kind": "assumption",
+      "file": "projects/factory/v2/worker/schedules/reconcile.go",
+      "symbol": "turnRunTimeout",
+      "body": "sha256:84c9d277bc600938892f8b249c1c5f27cc08b10d0884940513fa822ac4d6fda1",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A5",
+      "kind": "assumption",
+      "file": "projects/factory/v2/worker/workflows/scheduled_pass.go",
+      "symbol": "passGrantMargin",
+      "body": "sha256:754edc123b325ed6161c17143844a61b94914b2bd494ef3edde97a5ad2b05f43",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    }
+  ]
+}

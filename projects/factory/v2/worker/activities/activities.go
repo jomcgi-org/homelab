@@ -546,7 +546,12 @@ func (a *RunnerActivities) ResumeActor(ctx context.Context, in ResumeActorInput)
 		},
 	})
 	if err != nil {
-		return ResumeActorResult{}, fmt.Errorf("resume actor %s/%s: %w", in.Atespace, in.ActorName, err)
+		err = fmt.Errorf("resume actor %s/%s: %w", in.Atespace, in.ActorName, err)
+		// A start that fails can crash the actor, and then each later one is refused.
+		if ended := a.actorEnded(outCtx, in.Atespace, in.ActorName, err); ended != nil {
+			return ResumeActorResult{}, ended
+		}
+		return ResumeActorResult{}, err
 	}
 	return ResumeActorResult{
 		Resumed: resp.GetResumed(),
@@ -624,54 +629,15 @@ func (a *RunnerActivities) AwaitTurnCommit(ctx context.Context, in AwaitTurnComm
 		}
 		if a.ATEClient != nil && strings.TrimSpace(in.Atespace) != "" && strings.TrimSpace(in.ActorName) != "" {
 			outCtx := metadata.AppendToOutgoingContext(ctx, ATEPreviewHeader, "true")
-			actor, actorErr := a.ATEClient.GetActor(outCtx, &ateapi.GetActorRequest{
-				Actor: &ateapi.ObjectRef{
-					Atespace: in.Atespace,
-					Name:     in.ActorName,
-				},
-			})
-			if actorErr != nil {
-				if status.Code(actorErr) == codes.NotFound {
-					// Substrate auto-deletes exited fork actors; re-check grant
-					// once in case commit raced actor deletion.
-					if finalRes, finalDone, _ := checkGrant(); finalDone {
-						return finalRes, nil
-					}
-					return AwaitTurnCommitResult{}, temporal.NewNonRetryableApplicationError(
-						fmt.Sprintf("actor %s/%s disappeared before committing turn %s", in.Atespace, in.ActorName, in.TurnID),
-						"ActorNotFound",
-						nil,
-					)
+			if ended := a.actorEnded(outCtx, in.Atespace, in.ActorName, nil); ended != nil {
+				// The commit can come just before the end of the actor, so the grant
+				// has the last word. An outage is no answer: the next poll asks again.
+				res, done, err := checkGrant()
+				if done {
+					return res, nil
 				}
-			} else {
-				st := actor.GetStatus()
-				crashed := st.GetState() == ateapi.ActorState_ACTOR_STATE_CRASHED
-				deleting := st.GetState() == ateapi.ActorState_ACTOR_STATE_DELETING
-				exited := st.GetFork() != nil && st.GetFork().GetExitTime() != nil
-				if crashed || deleting || exited {
-					// Re-check grant once in case commit raced container exit.
-					if finalRes, finalDone, _ := checkGrant(); finalDone {
-						return finalRes, nil
-					}
-					if crashed {
-						return AwaitTurnCommitResult{}, temporal.NewNonRetryableApplicationError(
-							fmt.Sprintf("actor %s/%s crashed before committing turn %s", in.Atespace, in.ActorName, in.TurnID),
-							"ActorCrashed",
-							nil,
-						)
-					}
-					if deleting {
-						return AwaitTurnCommitResult{}, temporal.NewNonRetryableApplicationError(
-							fmt.Sprintf("actor %s/%s deleting before committing turn %s", in.Atespace, in.ActorName, in.TurnID),
-							"ActorDeleting",
-							nil,
-						)
-					}
-					return AwaitTurnCommitResult{}, temporal.NewNonRetryableApplicationError(
-						fmt.Sprintf("actor %s/%s exited (code=%d) before committing turn %s", in.Atespace, in.ActorName, st.GetFork().GetExitCode(), in.TurnID),
-						"ActorExitedWithoutCommit",
-						nil,
-					)
+				if err == nil || errors.Is(err, conflict.ErrRefused) {
+					return AwaitTurnCommitResult{}, ended
 				}
 			}
 		}
@@ -686,8 +652,38 @@ func (a *RunnerActivities) AwaitTurnCommit(ctx context.Context, in AwaitTurnComm
 	}
 }
 
+// actorEnded says why an actor can no longer commit its turn, or nil. Only the
+// answer of Agent Substrate counts: an outage ends no turn.
+func (a *RunnerActivities) actorEnded(ctx context.Context, atespace, name string, cause error) error {
+	ended := func(kind, how string) error {
+		return temporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("actor %s/%s %s before its turn committed", atespace, name, how), kind, cause)
+	}
+	actor, err := a.ATEClient.GetActor(ctx, &ateapi.GetActorRequest{
+		Actor: &ateapi.ObjectRef{Atespace: atespace, Name: name},
+	})
+	if err != nil {
+		// Substrate deletes an exited fork actor.
+		if status.Code(err) == codes.NotFound {
+			return ended("ActorNotFound", "disappeared")
+		}
+		return nil
+	}
+	st := actor.GetStatus()
+	switch {
+	case st.GetState() == ateapi.ActorState_ACTOR_STATE_CRASHED:
+		return ended("ActorCrashed", "crashed")
+	case st.GetState() == ateapi.ActorState_ACTOR_STATE_DELETING:
+		return ended("ActorDeleting", "was deleted")
+	case st.GetFork() != nil && st.GetFork().GetExitTime() != nil:
+		return ended("ActorExitedWithoutCommit", fmt.Sprintf("exited (code=%d)", st.GetFork().GetExitCode()))
+	}
+	return nil
+}
+
 // RevokeGrant revokes a turn grant on factory-artifacts via
-// POST /internal/v1/grants/{turn_id}/revoke.
+// POST /internal/v1/grants/{turn_id}/revoke. A turn without a grant has nothing
+// to revoke.
 func (a *RunnerActivities) RevokeGrant(ctx context.Context, in RevokeGrantInput) error {
 	turnID := strings.TrimSpace(in.TurnID)
 	if turnID == "" {
@@ -697,7 +693,11 @@ func (a *RunnerActivities) RevokeGrant(ctx context.Context, in RevokeGrantInput)
 		return nil
 	}
 	path := "/internal/v1/grants/" + url.PathEscape(turnID) + "/revoke"
-	return a.postArtifactsJSON(ctx, path, map[string]string{"reason": in.Reason}, nil)
+	err := a.postArtifactsJSON(ctx, path, map[string]string{"reason": in.Reason}, nil)
+	if errors.Is(err, conflict.ErrNotFound) {
+		return nil
+	}
+	return err
 }
 
 // DeleteActor reconciles the actor UID via GetActor if omitted and deletes the actor
