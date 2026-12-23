@@ -10,6 +10,14 @@ cd "${BUILD_WORKSPACE_DIRECTORY:-$(git rev-parse --show-toplevel)}"
 TMPDIR_CHECK=$(mktemp -d)
 trap 'rm -rf "$TMPDIR_CHECK"' EXIT
 
+# Stub the private @mandoline_layer repository during graph queries so this
+# check never downloads private GHCR blobs or requires personal-namespace
+# credentials just to inspect workspace rdeps of //bazel/tools/mandoline:layer.
+MANDOLINE_STUB="$TMPDIR_CHECK/mandoline_layer_stub"
+mkdir -p "$MANDOLINE_STUB"
+: >"$MANDOLINE_STUB/REPO.bazel"
+printf '%s\n' 'exports_files(["layer.tar.gz"])' >"$MANDOLINE_STUB/BUILD.bazel"
+
 # Retry `bazel query` on transient external/infrastructure exit codes.
 # Bazel exit codes: 32=REMOTE_ENVIRONMENTAL_ERROR, 34=REMOTE_ERROR,
 # 36=LOCAL_ENVIRONMENTAL_ERROR, 37=INTERNAL_ERROR, 38=EXTERNAL_DEPS_ERROR,
@@ -25,7 +33,7 @@ bazel_query_retry() {
 	local stderr
 	while [ "$attempt" -le "$max" ]; do
 		stderr=$(mktemp "$TMPDIR_CHECK/stderr.XXXXXX")
-		if bazel query "$query" 2>"$stderr"; then
+		if bazel query "$query" "--override_repository=+private_oci_layer+mandoline_layer=$MANDOLINE_STUB" 2>"$stderr"; then
 			rm -f "$stderr"
 			return 0
 		else
