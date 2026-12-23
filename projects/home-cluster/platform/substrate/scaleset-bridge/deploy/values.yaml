@@ -1,6 +1,6 @@
 # invariant: PLAT-1
 # invariant: PLAT-11
-# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.13.
+# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.14.
 # The published chart pins the signed multi-arch image by digest.
 
 serviceAccount:
@@ -30,9 +30,10 @@ runners:
   perWorker: 1
   warmWorkers: 2
   workDir: /tmp/runner-work
-  # Allow cold-node first download of a newly promoted tag (~60-90s); warm
+  # Allow cold-node download or concurrent 15 GiB snapshot unpacks under heavy
+  # I/O without falsely timing out and triggering rollback deletes; warm
   # node-cached restores still complete in ~3-6s.
-  spawnTimeout: 180s
+  spawnTimeout: 300s
   wakeupTimeoutSeconds: 300
   reapInterval: 15s
 
@@ -136,11 +137,10 @@ seedRefresh:
 # checkpoint and upload RPCs), and retains the previous tag for rollback.
 tagRefresh:
   enabled: true
-  # Refresh every 6h (4/day instead of 48/day) to reduce garage-snapshots NVMe
-  # wear on server drives until the snapshot store moves onto dedicated storage
-  # (HOME-2588). Phased at :40 on 3,9,15,21 UTC so the first post-isolation
-  # rebase runs promptly after bazel-seed and NativeLink rollout.
-  schedule: "40 3,9,15,21 * * *"
+  # Refresh hourly now that garage-snapshots runs on dedicated storage
+  # (HOME-2588), keeping trusted AC_MAIN_STORE and Skyframe warm with low
+  # incremental lag.
+  schedule: "20 * * * *"
   serviceAccountName: ate-client
   tagPrefix: bazel-rbe-t-
   maintActorPrefix: bazel-tag-refresh-
