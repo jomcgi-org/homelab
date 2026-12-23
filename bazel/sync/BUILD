@@ -26,3 +26,23 @@ py_test(
     data = ["bazel-sync"],
     deps = [":sync_lib"],
 )
+
+# The files of this repository that the Gazelle binary is built from.
+genquery(
+    name = "gazelle_sources",
+    expression = "filter('^//', kind('source file', deps(//:gazelle_binary)))",
+    scope = ["//:gazelle_binary"],
+)
+
+py_test(
+    name = "sync_all_test",
+    srcs = ["sync_all_test.py"],
+    data = [
+        "sync-all.sh",
+        ":gazelle_sources",
+    ],
+    env = {
+        "GAZELLE_SOURCES": "$(rootpath :gazelle_sources)",
+        "SYNC_ALL": "$(rootpath sync-all.sh)",
+    },
+)

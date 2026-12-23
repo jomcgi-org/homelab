@@ -1,0 +1,150 @@
+"""sync-all.sh builds Gazelle again after a change of anything the binary comes from."""
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+_SOURCES = [
+    label.removeprefix("//").removeprefix(":").replace(":", "/")
+    for label in Path(os.environ["GAZELLE_SOURCES"]).read_text().split()
+]
+_INPUTS = sorted(
+    {
+        ".bazelrc",
+        ".bazelversion",
+        "BUILD",
+        "MODULE.bazel",
+        "bazel/helm/gazelle/BUILD",
+        "bazel/patches/a.patch",
+        "bazel/remote.bazelrc",
+        "bazel/sync/sync-all.sh",
+        "bazel/tools/preset.bazelrc",
+        "go.mod",
+        "go.sum",
+        "user.bazelrc",
+        *_SOURCES,
+    }
+)
+_TOOLS = ("bash", "cat", "chmod", "cp", "mkdir", "mv", "touch")
+_STUBS = {
+    "bin/python3": f'exec "{sys.executable}" "$@"\n',
+    "bin/bazel": """\
+echo "$*" >>"$BUILDS"
+[[ ! -e build-fails ]]
+mkdir -p bazel-bin/gazelle_binary_
+printf '#!/usr/bin/env bash\\necho "$*" >>"$RUNS"\\n' >bazel-bin/gazelle_binary_/gazelle_binary
+chmod 0755 bazel-bin/gazelle_binary_/gazelle_binary
+""",
+    "bazel/sync/bazel-sync": """\
+case "$1" in
+--check-go-stamp) [[ -e synced ]] ;;
+--seed-go) touch bazel/generated.go_repo_config.WORKSPACE ;;
+--post-gazelle) touch synced ;;
+esac
+""",
+}
+
+
+class Workspace:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        for rel in _INPUTS:
+            self.write(rel, "first\n")
+        for rel, body in _STUBS.items():
+            self.write(rel, "#!/usr/bin/env bash\nset -eu\n" + body, 0o755)
+        for tool in _TOOLS:
+            (root / "bin" / tool).symlink_to(shutil.which(tool))
+        shutil.copy(os.environ["SYNC_ALL"], root / "bazel/sync/sync-all.sh")
+
+    def write(self, rel: str, text: str, mode: int = 0o644) -> None:
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        path.chmod(mode)
+
+    def change(self, rel: str) -> None:
+        with (self.root / rel).open("a") as file:
+            file.write("# changed\n")
+
+    def sync(self) -> tuple[int, int]:
+        """Runs the script and returns the builds and runs of Gazelle so far."""
+        logs = {"BUILDS": self.root / "builds", "RUNS": self.root / "runs"}
+        subprocess.run(
+            ["bash", "bazel/sync/sync-all.sh"],
+            cwd=self.root,
+            env={
+                "BUILD_WORKSPACE_DIRECTORY": str(self.root),
+                # No other directory: it could hold an installed homelab-gazelle.
+                "PATH": f"{self.root}/bin",
+                **{name: str(path) for name, path in logs.items()},
+            },
+            check=True,
+        )
+        builds, runs = (
+            len(path.read_text().splitlines()) if path.exists() else 0
+            for path in logs.values()
+        )
+        return builds, runs
+
+
+@pytest.fixture
+def workspace(tmp_path: Path) -> Workspace:
+    return Workspace(tmp_path)
+
+
+def test_the_query_finds_the_gazelle_extension() -> None:
+    assert "bazel/helm/gazelle/generate.go" in _SOURCES
+
+
+def test_an_unchanged_workspace_runs_nothing_again(workspace: Workspace) -> None:
+    assert workspace.sync() == (1, 1)
+    assert workspace.sync() == (1, 1)
+
+
+def test_a_go_change_runs_the_kept_binary(workspace: Workspace) -> None:
+    workspace.sync()
+    (workspace.root / "synced").unlink()
+    assert workspace.sync() == (1, 2)
+
+
+@pytest.mark.parametrize("rel", _INPUTS)
+def test_a_changed_input_builds_and_runs_the_binary_again(
+    workspace: Workspace, rel: str
+) -> None:
+    workspace.sync()
+    workspace.change(rel)
+    assert workspace.sync() == (2, 2)
+
+
+def test_a_failed_build_does_not_keep_the_previous_binary(
+    workspace: Workspace,
+) -> None:
+    workspace.sync()
+    workspace.change("go.mod")
+    workspace.write("build-fails", "")
+    with pytest.raises(subprocess.CalledProcessError):
+        workspace.sync()
+    (workspace.root / "build-fails").unlink()
+    builds, runs = workspace.sync()
+    assert (builds, runs) == (4, 2)  # The failed sync also tried `bazel run`.
+
+
+def test_an_installed_gazelle_ignores_the_kept_binary(workspace: Workspace) -> None:
+    workspace.sync()
+    workspace.write(
+        "bin/homelab-gazelle", '#!/usr/bin/env bash\necho >>"$RUNS"\n', 0o755
+    )
+    workspace.change("go.mod")
+    assert workspace.sync() == (1, 1)
+    (workspace.root / "synced").unlink()
+    assert workspace.sync() == (1, 2)
+
+
+def test_a_new_source_file_builds_the_binary_again(workspace: Workspace) -> None:
+    workspace.sync()
+    workspace.write("bazel/helm/gazelle/new.go", "package gazelle\n")
+    assert workspace.sync() == (2, 2)

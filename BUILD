@@ -49,7 +49,10 @@ gazelle_binary(
         "@gazelle//language/go",
         "@gazelle//language/proto",
     ],
-    visibility = ["//bazel/tools/image:__pkg__"],
+    visibility = [
+        "//bazel/sync:__pkg__",
+        "//bazel/tools/image:__pkg__",
+    ],
 )
 
 gazelle(
