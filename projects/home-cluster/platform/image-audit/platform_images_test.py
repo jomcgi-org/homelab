@@ -121,6 +121,8 @@ def test_factory_platform_images(component):
         source for source in sources if (ROOT / source["path"] / "Chart.yaml").exists()
     )
     helm = chart.get("helm", {})
+    # Argo CD must not skip a values file that this render needs.
+    assert not helm.get("ignoreMissingValueFiles")
     arguments = [helm.get("releaseName", component), "."]
     arguments += ["-n", spec["destination"]["namespace"]]
     for values in helm.get("valueFiles", []):
