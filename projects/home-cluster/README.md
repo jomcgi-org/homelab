@@ -2158,6 +2158,7 @@ emptyDir: a restart forgets them.
 | [PrometheusMemoryNearLimit](https://factory-runbooks.jomcgi.dev/PrometheusMemoryNearLimit) | [prometheus](platform/prometheus/resources/rules/prometheus.md) |
 | [PrometheusRuleEvaluationFailures](https://factory-runbooks.jomcgi.dev/PrometheusRuleEvaluationFailures) | [prometheus](platform/prometheus/resources/rules/prometheus.md) |
 | [ReviewerGitHubQuotaLow](https://factory-runbooks.jomcgi.dev/ReviewerGitHubQuotaLow) | [reviewer-quota](platform/prometheus/resources/rules/reviewer-quota.md) |
+| [RunnerWarmTagStale](https://factory-runbooks.jomcgi.dev/RunnerWarmTagStale) | [runner-warm-tag](platform/prometheus/resources/rules/runner-warm-tag.md) |
 | [ScotlandForecastStale](https://factory-runbooks.jomcgi.dev/ScotlandForecastStale) | [scotland-forecasts](platform/prometheus/resources/rules/scotland-forecasts.md) |
 | [SemgrepSyncFailed](https://factory-runbooks.jomcgi.dev/SemgrepSyncFailed) | [factory-semgrep-sync](platform/prometheus/resources/rules/factory-semgrep-sync.md) |
 | [SandboxActorsNotStarting](https://factory-runbooks.jomcgi.dev/SandboxActorsNotStarting) | [actor-starts](platform/prometheus/resources/rules/actor-starts.md) |

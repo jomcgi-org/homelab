@@ -1,0 +1,13 @@
+{
+  "graph": "clamp_min(time() - (ate_ci_runner_warm_tag_timestamp_seconds{job=\"ate-ci-runner\",pool_namespace=~@pool_namespace,pool=~@pool} > 0), 0)",
+  "check": "max((time() - (ate_ci_runner_warm_tag_timestamp_seconds{job=\"ate-ci-runner\",pool_namespace=~@pool_namespace,pool=~@pool} > 0)) or (ate_ci_runner_warm_tag_timestamp_seconds{job=\"ate-ci-runner\",pool_namespace=~@pool_namespace,pool=~@pool} == 0) + 1e9)",
+  "condition": "le",
+  "limit": 86400,
+  "steps": "1. The check reports the age in seconds of the active warm snapshot tag for {pool_namespace}/{pool} (or 1e9 when no warm tag exists). The threshold is 86400 s (24 h).\n\n2. Inspect recent tag-refresh Jobs in namespace ate-system to see whether pre-flight guards skipped runs or a warm run failed:\nkubectl -n ate-system get jobs -l app.kubernetes.io/component=tag-refresh --sort-by=.metadata.creationTimestamp\nkubectl -n ate-system logs -l app.kubernetes.io/component=tag-refresh --tail=50\n\n3. If pre-flight checks skipped repeatedly because disk or I/O stayed tight on the runner node, inspect NodeDiskCritical and AteFilesystemCritical. Otherwise inspect the failing warm step or Substrate checkpoint error.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/runner-warm-tag.md"
+    }
+  ]
+}

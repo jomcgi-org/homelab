@@ -1,0 +1,22 @@
+groups:
+  - name: runner-warm-tag
+    rules:
+      # tagRefresh skips without error when pre-flight disk, I/O, or active-runner
+      # guards are tight. Alert when no ready warm tag exists (timestamp 0) or
+      # when the active warm tag is older than 24 hours.
+      - alert: RunnerWarmTagStale
+        expr: |
+          max by (pool_namespace, pool) (
+            (time() - (ate_ci_runner_warm_tag_timestamp_seconds{job="ate-ci-runner"} > 0))
+            or
+            (ate_ci_runner_warm_tag_timestamp_seconds{job="ate-ci-runner"} == 0) + 1e9
+          ) > 86400
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.pool_namespace }}/{{ $labels.pool }}: warm snapshot tag is missing or older than 24 h (threshold 86400 s)"
+          action: "Inspect recent tag-refresh Job logs in namespace ate-system to see which pre-flight guard or warm step blocked tag promotion."
+          graph: 'max by (pool_namespace, pool) (time() - (ate_ci_runner_warm_tag_timestamp_seconds{job="ate-ci-runner",pool_namespace={{ printf "%q" $labels.pool_namespace }},pool={{ printf "%q" $labels.pool }}} > 0))'
+          threshold: "86400"
+          runbook: "https://factory-runbooks.jomcgi.dev/RunnerWarmTagStale"

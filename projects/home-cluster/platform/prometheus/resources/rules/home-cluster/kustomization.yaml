@@ -27,5 +27,6 @@ configMapGenerator:
       - prometheus.yml
       - recovery-jobs.yml
       - relay.yml
+      - runner-warm-tag.yml
       - scrape.yml
       - workloads.yml
