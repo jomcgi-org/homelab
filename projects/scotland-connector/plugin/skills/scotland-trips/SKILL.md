@@ -30,8 +30,9 @@ conditions for that window.
   Saturday", "if not Saturday, when", "a walk in Glencoe then stars on
   Rannoch Moor on Friday". Name walks with `walk_name` (words from the
   Walkhighlands name) or a `walk_id` from an earlier plan. Several items can
-  go in one call. When `match_note` is set, the name was ambiguous: say which
-  walk was checked and offer the `also_matched` alternatives.
+  go in one call. When `match_note` is set, a word was corrected or several
+  walks match: say which walk was checked and offer the `also_matched`
+  alternatives.
 
 Dates are UK calendar dates (`YYYY-MM-DD`). A stargazing date is the evening
 the night starts. A plan covers today and the next two days unless you pass

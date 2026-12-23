@@ -348,7 +348,8 @@ func TestCheckSaysWhenWalkNameIsATieBreak(t *testing.T) {
 	body := `{"schema_version":1,"fetched_at":"2026-10-19T14:20:00+00:00","walks":[` +
 		walk("ledi", "Ben Ledi") + `,` + walk("hope", "Ben Hope") + `,` + walk("nevis", "Ben Nevis by the Mountain Track") + `,` + walk("vrackie", "Ben Vrackie") + `,` +
 		strings.Replace(walk("eighe-a", "Beinn Eighe (western summits)"), "eighe-a.shtml", "eighe.shtml", 1) + `,` +
-		strings.Replace(walk("eighe-b", "Beinn Eighe (western summits)"), "eighe-b.shtml", "eighe.shtml", 1) + `]}`
+		strings.Replace(walk("eighe-b", "Beinn Eighe (western summits)"), "eighe-b.shtml", "eighe.shtml", 1) + `,` +
+		walk("gorge", "Nevis Gorge") + `,` + walk("vorlich-a", "Stob Vorlich") + `,` + walk("vorlich-b", "Stob Vorlich") + `,` + walk("vorlich-c", "Stob Vorlich Ridge") + `]}`
 	wk, err := walks.Parse([]byte(body), "w")
 	if err != nil {
 		t.Fatal(err)
@@ -358,8 +359,11 @@ func TestCheckSaysWhenWalkNameIsATieBreak(t *testing.T) {
 	for _, c := range []struct{ name, walk, note string }{
 		{"ben", "Ben Hope", `4 walks match "ben" equally well; Ben Hope was checked`},
 		{"Ben Ledi", "Ben Ledi", ""},
-		{"nevis", "Ben Nevis by the Mountain Track", ""},
+		{"nevis", "Nevis Gorge", ""}, // "Ben Nevis ..." is a lower match, not a tie
 		{"beinn eighe western", "Beinn Eighe (western summits)", ""},
+		{"ben vrakie", "Ben Vrackie", `No walk name has "vrakie", so it was read as "vrackie".`},
+		{"stob vorlich", "Stob Vorlich", `2 walks match "stob vorlich" equally well; Stob Vorlich was checked`},
+		{"vorlick", "Stob Vorlich", `No walk name has "vorlick", so it was read as "vorlich". 3 walks match "vorlick" equally well`},
 	} {
 		env, err := svc.Check(connector.CheckParams{Items: []connector.CheckItem{{Activity: "walk", Date: "2026-10-20", WalkName: c.name}}})
 		if err != nil {
@@ -373,9 +377,21 @@ func TestCheckSaysWhenWalkNameIsATieBreak(t *testing.T) {
 			t.Errorf("%q note = %q, want %q", c.name, it.Walk.MatchNote, c.note)
 		}
 		for _, other := range it.Walk.AlsoMatched {
-			if other == c.walk {
+			if other == c.walk && c.note == "" {
 				t.Errorf("%q also matched the same route: %v", c.name, it.Walk.AlsoMatched)
 			}
+		}
+	}
+	for name, want := range map[string]string{
+		"The Cobbler":     `No Walkhighlands walk name matches "The Cobbler". Use plan to see the walks near a place.`,
+		"Ben Ledi summit": `No Walkhighlands walk name matches "Ben Ledi summit". Did you mean: Ben Ledi, `,
+	} {
+		env, err := svc.Check(connector.CheckParams{Items: []connector.CheckItem{{Activity: "walk", Date: "2026-10-20", WalkName: name}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := env.Data.(connector.CheckResult).Items[0].Error; !strings.HasPrefix(got, want) {
+			t.Errorf("error %q, want %q", got, want)
 		}
 	}
 }

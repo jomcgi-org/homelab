@@ -1633,7 +1633,7 @@
                   },
                   "match_note": {
                     "type": "string",
-                    "description": "Set when walk_name matched several routes equally well, so the walk checked is a tie-break; also_matched lists others."
+                    "description": "Set when a misspelt word of walk_name was corrected, or when several routes matched equally well, so the walk checked is a tie-break; also_matched lists others."
                   }
                 }
               }

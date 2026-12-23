@@ -1,7 +1,10 @@
 package walks
 
 import (
+	"encoding/json"
 	"fmt"
+	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -315,6 +318,9 @@ func TestNameMatching(t *testing.T) {
 		strings.Replace(walkJSON("sch", 57, -4, 3, 0), `"Walk sch"`, `"Schiehallion"`, 1),
 		strings.Replace(walkJSON("gf", 57, -4, 3, 0), `"Walk gf"`, `"Glenashdale Falls & Giant’s Graves"`, 1),
 		strings.Replace(walkJSON("st", 57, -4, 3, 0), `"Walk st"`, `"The Storr, via the Old Man"`, 1),
+		strings.Replace(walkJSON("so", 58.2, -5.4, 3, 0), `"Walk so"`, `"The Old Man of Stoer and the point"`, 1),
+		strings.Replace(walkJSON("go", 55.6, -5.2, 7, 850), `"Walk go"`, `"Goatfell, from Corrie"`, 1),
+		strings.Replace(walkJSON("gb", 55.6, -5.1, 7, 850), `"Walk gb"`, `"A' Chir and Goatfell"`, 1),
 	))
 	for _, c := range []struct {
 		query string
@@ -330,7 +336,16 @@ func TestNameMatching(t *testing.T) {
 		{"ben lomond", ""},
 		{"Schiehallion walk", "sch"},
 		{"Glenashdale Falls and Giants Graves", "gf"},
+		{"giants grav", "gf"},
+		{"giants giant graves", ""}, // one word of the name for each query word
 		{"Old Man of Storr", "st"},
+		{"Old Man of Stoer", "so"},
+		{"goatfell", "go,gb"},  // the longer name starts with the query
+		{"Goat Fell", "gb,go"}, // the same letters with other spaces
+		{"Dundeardail", "dd"},
+		{"Nevisby the", "bn"},
+		{"ardail fort", ""}, // but only whole words of the name
+		{"dundear", ""},
 		{"ben nevs", "bn,cmd"},
 		{"Ben Nevis Nevise", ""},
 		{"ben nevxx", ""},
@@ -566,9 +581,179 @@ func TestDoableMatchesHikesAtFractionalSunset(t *testing.T) {
 	}
 }
 
-func TestNearestDistinctNames(t *testing.T) {
-	ds := mustParse(t, snapshot(walkJSON("aa", 57, -4, 3, 0), walkJSON("ab", 57, -4, 3, 0), walkJSON("abc", 57, -4, 3, 0), walkJSON("abcd", 57, -4, 3, 0), walkJSON("aa", 57, -4, 3, 0)))
-	if got := strings.Join(ds.Suggestions("walk ax"), ","); got != "Walk aa,Walk ab,Walk abc" {
-		t.Fatal(got)
+// named is a dataset of walks with these names and nothing else of interest.
+func named(t *testing.T, names ...string) *Dataset {
+	t.Helper()
+	rows := make([]string, len(names))
+	for i, name := range names {
+		id := fmt.Sprintf("w%02d", i)
+		quoted, err := json.Marshal(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows[i] = strings.Replace(walkJSON(id, 57, -4, 3, 0), `"Walk `+id+`"`, string(quoted), 1)
+	}
+	return mustParse(t, snapshot(rows...))
+}
+
+var realNames = []string{
+	"The Old Man of Stoer and the point", "The Storr - ascent", "Storr to Portree coast", "The Old Man of Hoy from Rackwick",
+	"Ben Nevis by the Mountain Path", "The North Face of Ben Nevis & Allt a' Mhuilinn", "Arthur's Seat and Holyrood Park",
+	"Old Town, Edinburgh", "Braid Hills, Edinburgh", "Buachaille Etive Mòr", "Schiehallion", "Stac Pollaidh ridge and circuit",
+	"Goatfell, from Corrie", "Goatfell, from Brodick Castle", "Glenashdale Falls & Giant’s Graves", "Bidean nam Bian",
+	"Fairy Pools and Coire na Creiche", "Sgùrr nan Gillean", "Falls of Glomach", "Ben Ledi", "Ben Lomond",
+	"The Brack and Cnoc Còinnich", "Beinn Stacath", "Loch an Eilein", "Neist Point lighthouse",
+}
+
+// The Old Man of Storr is on Skye and the Old Man of Stoer 100 km away in
+// Assynt. One letter differs, so a correction would check the wrong walk.
+func TestAWordOfAnotherWalkIsNotCorrected(t *testing.T) {
+	ds := named(t, realNames...)
+	if hits := ds.Named(Normalize("Old Man of Storr")); len(hits) != 0 {
+		t.Fatalf("matched %q", hits[0].Name)
+	}
+	if got := ds.Suggestions(Normalize("Old Man of Storr")); !slices.Contains(got, "The Storr - ascent") || got[0] != "The Old Man of Stoer and the point" {
+		t.Fatalf("suggested %q", got)
+	}
+	// A filter that leaves only the Old Man of Stoer does not change that.
+	filtered := *ds
+	filtered.Walks = ds.Walks[:1]
+	if hits := filtered.Named(Normalize("Old Man of Storr")); len(hits) != 0 {
+		t.Fatalf("filtered snapshot matched %q", hits[0].Name)
+	}
+}
+
+// One mistake in a long word finds the walk and reports the word. When another
+// walk has the wrong word too, the answer may be another walk that has each
+// word, or else the suggestions name the walk. No hit ever lacks a query word
+// without saying so.
+func TestOneWrongLetterIsReported(t *testing.T) {
+	ds := named(t, realNames...)
+	rng := rand.New(rand.NewPCG(1532, 1239))
+	letter := func() string { return string(rune('a' + rng.IntN(26))) }
+	corrected, refused := 0, 0
+	for i := range ds.Walks {
+		w := &ds.Walks[i]
+		words := significant(w.nameTokens, true)
+		for k, word := range words {
+			for range 40 {
+				at := rng.IntN(len(word))
+				mistakes := []string{
+					word[:at] + letter() + word[at+1:],
+					word[:at] + letter() + word[at:],
+					word[:at] + word[at+1:],
+				}
+				if at > 0 {
+					mistakes = append(mistakes, word[:at-1]+word[at:at+1]+word[at-1:at]+word[at+1:])
+				}
+				wrong := mistakes[rng.IntN(len(mistakes))]
+				query := append(slices.Clone(words), "")[:len(words)]
+				query[k] = wrong
+				hits := ds.Named(strings.Join(query, " "))
+				found := false
+				for _, h := range hits {
+					found = found || h.Walk == w
+					if h.Read != "" {
+						corrected++
+						if h.Misspelt != wrong || ds.known(wrong) || distance(wrong, h.Read) != 1 || !slices.Contains(h.relaxedTokens, h.Read) {
+							t.Fatalf("%q read %q as %q for %q", query, h.Misspelt, h.Read, h.Name)
+						}
+						continue
+					}
+					for _, q := range query {
+						if !slices.ContainsFunc(slices.Concat(h.nameTokens, h.relaxedTokens), func(n string) bool { return strings.HasPrefix(n, q) }) {
+							t.Fatalf("%q matched %q, which has no %q, without a correction", query, h.Name, q)
+						}
+					}
+				}
+				if len(word) >= 5 && !ds.known(wrong) && !found {
+					t.Fatalf("%q did not find %q", query, w.Name)
+				}
+				if len(word) >= 5 && len(hits) == 0 {
+					refused++
+					if got := ds.Suggestions(strings.Join(query, " ")); !slices.Contains(got, w.Name) {
+						t.Fatalf("%q suggested %q, not %q", query, got, w.Name)
+					}
+				}
+			}
+		}
+	}
+	if corrected < 500 || refused < 5 {
+		t.Fatalf("only %d corrections and %d refusals were tested", corrected, refused)
+	}
+}
+
+// Every word of up to four letters from "abc" against every other.
+func TestDistanceOfOneEdit(t *testing.T) {
+	words := []string{""}
+	for i := 0; len(words[i]) < 4; i++ {
+		words = append(words, words[i]+"a", words[i]+"b", words[i]+"c")
+	}
+	for _, a := range words {
+		near := map[string]bool{}
+		for i := range len(a) + 1 {
+			for _, letter := range []string{"a", "b", "c"} {
+				near[a[:i]+letter+a[i:]] = true
+				if i < len(a) {
+					near[a[:i]+letter+a[i+1:]] = true
+				}
+			}
+			if i < len(a) {
+				near[a[:i]+a[i+1:]] = true
+			}
+			if i+1 < len(a) {
+				near[a[:i]+a[i+1:i+2]+a[i:i+1]+a[i+2:]] = true
+			}
+		}
+		for _, b := range words {
+			want := 2
+			if a == b {
+				want = 0
+			} else if near[b] {
+				want = 1
+			}
+			if got := distance(a, b); min(got, 2) != want {
+				t.Fatalf("distance(%q, %q) = %d, want %d", a, b, got, want)
+			}
+		}
+	}
+}
+
+func TestSuggestions(t *testing.T) {
+	names := slices.Clone(realNames)
+	for i := range 21 {
+		names = append(names, fmt.Sprintf("Beinn %c%c", 'a'+i, 'a'+i))
+	}
+	names = append(names, "Falls of Bruar", "Falls of Bruar", "Falls of Shin", "Falls of Foyers")
+	names = append(names, "Beinn an Lochain", "An Lochan Uaine", "Lochan Mor", "Lochan Fada", "Beinn Mhoir", "Cnoc Mhor", "Allt Mhor", "Druim Mhor")
+	ds := named(t, names...)
+	for _, c := range []struct {
+		query string
+		want  []string
+	}{
+		// Words that are not in the name do not hide the walk.
+		{"Arthur's Seat Edinburgh", []string{"Arthur's Seat and Holyrood Park", "Old Town, Edinburgh", "Braid Hills, Edinburgh"}},
+		{"Ben Nevis mountain track", []string{"Ben Nevis by the Mountain Path", "The North Face of Ben Nevis & Allt a' Mhuilinn", "The Brack and Cnoc Còinnich"}},
+		// A word that is only near counts for less than a shared one.
+		{"Nevis track", []string{"Ben Nevis by the Mountain Path", "The North Face of Ben Nevis & Allt a' Mhuilinn", "The Brack and Cnoc Còinnich"}},
+		// At most a quarter of the letters differ.
+		{"Schiehalian", []string{"Schiehallion"}},
+		{"edi", []string{"Old Town, Edinburgh", "Braid Hills, Edinburgh", "Ben Ledi"}},
+		// The word itself before a longer one, then shorter names. One name
+		// is listed once.
+		{"Stac Polly", []string{"Stac Pollaidh ridge and circuit", "Beinn Stacath"}},
+		{"Falls", []string{"Falls of Shin", "Falls of Bruar", "Falls of Foyers"}},
+		{"giant pool", []string{"Glenashdale Falls & Giant’s Graves", "Fairy Pools and Coire na Creiche"}},
+		// Another walk has the misspelt word: the name one edit away is first.
+		{"Beinn an Lochan", []string{"Beinn an Lochain", "An Lochan Uaine", "Lochan Mor"}},
+		{"Beinn Mhor", []string{"Beinn Mhoir", "Cnoc Mhor", "Allt Mhor"}},
+		// Nothing useful: no shared word, or only one that many names have.
+		{"The Cobbler", nil},
+		{"Beinn Alligin", nil},
+		{"the walk from", nil},
+	} {
+		if got := ds.Suggestions(Normalize(c.query)); !slices.Equal(got, c.want) {
+			t.Errorf("%q suggested %q, want %q", c.query, got, c.want)
+		}
 	}
 }
