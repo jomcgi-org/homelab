@@ -293,7 +293,7 @@ flowchart LR
 | Reviewer WorkerPool (`homelab-reviewer`) | preferred label (weight 100): agent nodes first, the workstation node when they are full | `agents.reviewer.worker.agentNodes: preferred` in the [factory chart](../factory/chart/values.yaml) (Joe, 2026-12-04, [HOME-1659](https://factory-plan.jomcgi.dev/factory/issue/HOME-1659#comment-25241)) |
 | Substrate spike pools (`microvm-spike`, `gvisor-fork`) | required label | [microvm-spike.yaml](platform/substrate/resources/microvm-spike.yaml), [kvm-pool.yaml](platform/substrate/gvisor-fork/kvm-pool.yaml) |
 | atelet DaemonSet | every node | Substrate terminates an actor through the atelet on the node it last ran on. Without one there, `DeleteActor` fails with `no atelet pod found on node` and the session stays DELETING (HOME-1516). With no worker on the node, the atelet starts no actor |
-| Snapshot Garage (`garage-snapshots`) | required label, one pod per agent node | [garage-snapshots.yaml](platform/garage/resources/garage-snapshots.yaml) |
+| Snapshot Garage (`garage-snapshots`) | required storage label (`storage-1`) | [garage-snapshots.yaml](platform/garage/resources/garage-snapshots.yaml) |
 | ate-api-server, ate-controller, Substrate PostgreSQL, kagent, factory services | any node | no change |
 | ate-exporter | every node | It reads `/var/lib/ate`, which keeps old state on a node that left the pool |
 
@@ -319,10 +319,10 @@ with a kubeconfig that can patch nodes:
 
 ```bash
 ws="$(hostname -s)"
-kubectl get nodes -o name | grep -vx "node/${ws}" |
+kubectl get nodes -l '!factory.jomcgi.dev/storage' -o name | grep -vx "node/${ws}" |
   xargs -I{} kubectl label {} factory.jomcgi.dev/agents=true --overwrite
 kubectl label node "${ws}" factory.jomcgi.dev/agents-
-kubectl get nodes -L factory.jomcgi.dev/agents
+kubectl get nodes -L factory.jomcgi.dev/agents,factory.jomcgi.dev/storage
 ```
 
 ### First rollout
@@ -896,37 +896,27 @@ old node's zone and capacity, `garage layout remove` the old ID, then
 
 ### Replication and consistency
 
-Garage keeps two copies of each object on three nodes, in `consistent` mode
-(write quorum 2, read quorum 1), with `metadata_fsync = true` on both the
-two-copy store and the snapshot store so an unclean node reboot does not
-corrupt LMDB metadata. Replication factor 2 replaced 3 on 2026-12-02 because
-RF 3 kept a full copy on each node and filled the workstation node
-([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1172#comment-18606)).
-`dangerous` mode (write quorum 1, read quorum 1) was replaced by `consistent`
-because multipart `CompleteMultipartUpload` requests could hit a replica
-without the latest part metadata and fail with `400 InvalidPart`.
-
-| Mode on 3 nodes | Copies | Write quorum | Read quorum | Writes with one node down |
-| --- | --- | --- | --- | --- |
-| RF 3 `consistent` (before) | 3 | 2 | 2 | yes |
-| RF 2 `dangerous` (before) | 2 | 1 | 1 | yes |
-| RF 2 `consistent` (now) | 2 | 2 | 1 | no |
+Garage (`garage` and `garage-snapshots`) runs centralized on the dedicated
+storage node (`storage-1`, `factory.jomcgi.dev/storage=true`) at
+`replication_factor = 1` in `consistent` mode with `metadata_fsync = true`
+(HOME-2588). Earlier layouts ran RF 3 and then RF 2 across the three servers
+(HOME-1172), which filled their 512 GB NVMe drives and competed with etcd I/O.
+Centralizing both stores onto `storage-1`'s 2 TB NVMe frees ~147 GB across the
+three servers and keeps all S3 writes off etcd disks.
 
 The trade-offs:
 
-- Every write reaches both replicas before returning, giving strong
-  read-after-write consistency across all three nodes.
-- Reads still succeed with one node down (read quorum 1), while writes to
-  partitions hosted on the down node wait until that node returns.
-- With two nodes down, objects whose two copies are both on those nodes are
-  unavailable.
+- Single-node RF 1 gives strong local consistency and full 1.8 TB NVMe capacity.
+- While `storage-1` is down, S3 reads and writes wait until it returns.
+- Database and Home Assistant backup buckets are targeted for off-cluster
+  mirroring via `backup-mirror`; old multi-node PVCs stay retained on the
+  servers until verified and cleaned up.
 
-Before you restart a Garage node or drain its host on purpose, check that every
-partition has both replicas. A garage-bootstrap run also succeeds with one node
-down, so its success does not prove that.
+Before you restart the Garage pod or drain `storage-1` on purpose, check cluster
+health so you know the store is clean before taking it offline:
 
 ```bash
-kubectl -n garage exec garage-0 -- /garage -c /etc/garage/garage.toml json-api GetClusterHealth
+kubectl -n garage exec garage-s3-0 -- /garage -c /etc/garage/garage.toml json-api GetClusterHealth
 ```
 
 Go on only when `partitionsAllOk` equals `partitions`.

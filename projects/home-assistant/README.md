@@ -136,11 +136,11 @@ a change in Settings → System → Network is lost at the next restart.
 ## Backup and restore
 
 Two CronJobs copy each volume to the Garage bucket `home-assistant-backups`
-(`resources/backup.yaml`). Garage keeps two copies of each object across three nodes.
-In [consistent mode](../home-cluster/platform/garage/resources/garage.toml#L13-L23),
-reads need one replica and writes need both. With one node down, reads can
-continue, but writes to partitions on that node must wait for its return. A backup
-upload touching one of those partitions cannot finish during maintenance, so each
+(`resources/backup.yaml`). Garage keeps one copy of each object on the
+dedicated storage node (`storage-1`). In [consistent mode](../home-cluster/platform/garage/resources/garage.toml#L13-L20),
+one node on `storage-1` holds the single copy of each object. While `storage-1`
+is down, S3 reads and writes wait for its return. A backup
+upload cannot finish during `storage-1` maintenance, so each
 run tries again every 5 minutes for 10 hours. A run also waits for the node of its
 volume. It stops 12 hours after its start.
 

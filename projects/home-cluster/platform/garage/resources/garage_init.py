@@ -41,20 +41,17 @@ import xml.etree.ElementTree as ET
 
 SA = "/var/run/secrets/kubernetes.io/serviceaccount"
 NAMESPACE = "garage"
-SECRETS = "garage-secrets"
+SECRETS = "garage-storage-secrets"
 ADMIN = os.environ.get("GARAGE_ADMIN_URL", "http://garage-admin.garage.svc:3903")
 S3_ENDPOINT = "http://garage.garage.svc:3900"
 S3_DATA_ENDPOINT = ""
 REGION = "garage"
 
-# Garage pods and the initial layout. Each pod runs on its own node
-# (required anti-affinity), so the pod's hostname is its zone. The first
-# layout waits for all of them; later runs need two, which together hold a
-# copy of every object (replication factor 2, garage.toml).
-POD_PREFIX = "garage"
-NODES = 3
-QUORUM = 2
-CAPACITY = 50 * 10**9  # bytes per node; used for balancing, not enforced
+# Single-node RF=1 Garage on the dedicated storage node (storage-1, HOME-2588).
+POD_PREFIX = "garage-s3"
+NODES = 1
+QUORUM = 1
+CAPACITY = 1500 * 10**9  # bytes; used for layout capacity, not enforced
 READ_ONLY_SECRETS = False
 
 BUCKETS = [
@@ -125,12 +122,11 @@ WEBSITES = {
     # fails on the quota.
     "bosun-libs": (64 * 2**20, 200),
 }
-# What every other bucket may hold (bytes, objects), because Garage shares
-# its disks with the nodes. Garage counts an object once and uncompressed,
-# and refuses a write above the limit with a 403 (GarageWritesRefused). Stored
-# objects stay, and deletes work. With two copies on three nodes, 10 GiB take
-# about 7 GiB of each node, and the records of a million objects up to 2 GiB
-# more.
+# What every other bucket may hold (bytes, objects). Garage counts an object
+# once and uncompressed, and refuses a write above the limit with a 403
+# (GarageWritesRefused). Stored objects stay, and deletes work. On storage-1
+# (RF=1), 10 GiB take about 10 GiB plus up to 2 GiB of metadata per million
+# objects.
 DEFAULT_LIMIT = (10 * 2**30, 1_000_000)
 # Buckets with another limit; None is no limit. stars-state needs its own one
 # before the stars archive starts, because that adds about a million objects in
@@ -280,14 +276,14 @@ SNAPSHOT_BINDINGS = ["factory-r-homelab", "factory-r-homelab-review"]
 PROFILES = {
     "snapshots": {
         "NAMESPACE": "garage-snapshots",
+        "SECRETS": "garage-storage-secrets",
         "ADMIN": "http://garage-admin.garage-snapshots.svc:3903",
         "S3_ENDPOINT": "http://garage.garage-snapshots.svc:3900",
-        # One pod on each agent node (garage-snapshots.yaml replicas). One
-        # copy of each object: no number of nodes holds every object, so a
-        # run with a layout goes on with any one node up, and a node with a
-        # broken database restarts while the other answers.
-        "NODES": 2,
+        "POD_PREFIX": "garage-s3",
+        # Single-node RF=1 snapshot Garage on the dedicated storage node.
+        "NODES": 1,
         "QUORUM": 1,
+        "CAPACITY": 500 * 10**9,
         "BUCKETS": ["ate-snapshots"],
         "GRANTS": [("ate-snapshots", "ate-system", "ate-snapshots-rf1-s3")],
         "WEBSITES": {},
@@ -692,9 +688,8 @@ DB_ERROR = re.compile(r"DB error|LMDB|MDB_", re.IGNORECASE)
 
 def restart_broken_node(nodes):
     """Delete the pod of one node whose local database fails, when every
-    other node reads its own. The StatefulSet starts it again, and a fresh
-    process reopens the database. One pod per run, and only while the other
-    two nodes answer, because together they hold a copy of every object."""
+    other node reads its own (at least NODES - 1 healthy). The StatefulSet
+    starts it again, and a fresh process reopens the database."""
     stats = garage("GET", "GetNodeStatistics", query={"node": "*"})
     healthy = set(stats.get("success") or {})
     broken = sorted(
@@ -707,10 +702,10 @@ def restart_broken_node(nodes):
     hostnames = {n["id"]: n.get("hostname") for n in nodes}
     node_id = broken[0]
     pod = hostnames.get(node_id)
-    if len(broken) > 1 or len(healthy) < QUORUM:
+    if len(broken) > 1 or len(healthy) < NODES - 1:
         print(
             f"ERROR: database errors on {len(broken)} node(s) with "
-            f"{len(healthy)} healthy; no restart unless two other nodes answer"
+            f"{len(healthy)} healthy; refusing unsafe restart"
         )
         return None
     if not pod or not re.fullmatch(rf"{re.escape(POD_PREFIX)}-\d+", pod):
@@ -1260,7 +1255,27 @@ def migrate_keys():
     src_token = os.environ["SOURCE_ADMIN_TOKEN"]
     dst_url = os.environ["TARGET_ADMIN_URL"]
     dst_token = os.environ["TARGET_ADMIN_TOKEN"]
+    cutover_url = os.environ.get("CUTOVER_ADMIN_URL", src_url)
     env_path = Path(os.environ.get("MIGRATE_ENV_PATH", "/work/keys.env"))
+
+    # Idempotency and retry-recovery guard: once wave -1 has scaled the old
+    # StatefulSet/garage to 0 (or deleted it), the final delta copy already
+    # succeeded. Checking the StatefulSet directly ensures a sync retry after
+    # wave -1 (even before garage-s3-0 is ready) skips cleanly and reaches
+    # wave 1 instead of blocking on a missing source pod.
+    old_sts = k8s("GET", f"/apis/apps/v1/namespaces/{NAMESPACE}/statefulsets/garage")
+    if old_sts is None or (old_sts.get("spec") or {}).get("replicas", 1) == 0:
+        env_path.write_text("SKIP=1\n")
+        print(f"old {NAMESPACE}/garage scaled to 0; skipping delta copy")
+        return
+
+    try:
+        _garage_call(cutover_url, dst_token, "GET", "GetClusterHealth")
+        env_path.write_text("SKIP=1\n")
+        print("cutover already complete; skipping delta copy")
+        return
+    except (SystemExit, urllib.error.URLError, OSError):
+        pass
 
     src_buckets = []
     for entry in _garage_call(src_url, src_token, "GET", "ListBuckets") or []:
@@ -1329,9 +1344,28 @@ def migrate_keys():
     print(f"prepared migration keys for {len(src_buckets)} bucket(s): {names}")
 
 
+def wait_stopped():
+    """Wait until the staging Garage pod is fully gone (404) so no two pods
+    open the same local-path LMDB volume concurrently."""
+    pod_name = os.environ.get("WAIT_POD_NAME", "garage-storage-0")
+    poll = float(os.environ.get("WAIT_POLL_SECONDS", "2"))
+    timeout = float(os.environ.get("WAIT_TIMEOUT_SECONDS", "180"))
+    deadline = time.monotonic() + timeout
+    path = f"/api/v1/namespaces/{NAMESPACE}/pods/{pod_name}"
+    while True:
+        if k8s("GET", path) is None:
+            print(f"{NAMESPACE}/{pod_name} is gone")
+            return
+        if time.monotonic() > deadline:
+            raise SystemExit(f"{NAMESPACE}/{pod_name} still exists after {timeout}s")
+        print(f"waiting for {NAMESPACE}/{pod_name} to terminate")
+        time.sleep(poll)
+
+
 if __name__ == "__main__":
     {
         "secrets": ensure_secrets,
         "bootstrap": bootstrap,
         "migrate-keys": migrate_keys,
+        "wait-stopped": wait_stopped,
     }[sys.argv[1]]()

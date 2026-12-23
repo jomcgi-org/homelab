@@ -41,12 +41,12 @@ rules:
     verbs: [list]
   - apiGroups: [""]
     resources: [secrets]
-    resourceNames: [garage-secrets]
+    resourceNames: [garage-storage-secrets]
     verbs: [get, update]
   # Restart a node whose metadata database fails (restart_broken_node).
   - apiGroups: [""]
     resources: [pods]
-    resourceNames: [garage-0, garage-1, garage-2]
+    resourceNames: [garage-s3-0]
     verbs: [delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -153,7 +153,7 @@ spec:
                 - name: GARAGE_ADMIN_TOKEN
                   valueFrom:
                     secretKeyRef:
-                      name: garage-secrets
+                      name: garage-storage-secrets
                       key: admin-token
               resources:
                 requests:
