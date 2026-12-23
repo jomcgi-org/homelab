@@ -200,7 +200,10 @@ workloads:
     kind: CronJob
     args: [jobs, grimoire-embed-play]
     schedule: "*/5 * * * *"
-    activeDeadlineSeconds: 240
+    # A text that the embedder has no time for costs up to seven timeouts of 180
+    # seconds, until the client asks for that text alone. This also holds for the
+    # chunk loader.
+    activeDeadlineSeconds: 1800
     resources:
       requests: {cpu: 100m, memory: 256Mi}
       limits: {memory: 256Mi}
@@ -216,7 +219,7 @@ workloads:
     kind: CronJob
     args: [jobs, grimoire-load-chunks]
     schedule: "0 2 * * *"
-    activeDeadlineSeconds: 600
+    activeDeadlineSeconds: 1800
     resources:
       requests: {cpu: 250m, memory: 512Mi}
       limits: {memory: 512Mi}

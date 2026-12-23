@@ -28,11 +28,13 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections.abc import Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from typing import Any, Protocol
 
+from sqlalchemy import and_, or_, update
 from sqlmodel import Session, select
 
+from grimoire.inference import embed_texts
 from grimoire.models import Book, Embedding, KnowledgeChunk
 from grimoire.s3 import shared_client
 
@@ -70,31 +72,22 @@ _MANIFEST_SUFFIX = ".ndjson"
 # chunk manifests from other book files and delimits the book id in the key.
 _CHUNKS_SEGMENT = "/chunks/"
 
-# Embeddings are grouped by a content-size budget, not a fixed item count. The
-# embedding server's latency is token-bound: 64 small front-matter chunks embed
-# in ~4s, but 64 stat-block chunks (~32k tokens) took ~78s and blew the client's
-# 60s read timeout, so the loader retried forever and left the book unembedded.
-# Capping each batch by summed content chars (~4 chars/token) keeps every request
-# well under the timeout regardless of chunk sizes; the item cap stops a flood of
-# tiny chunks from building an oversized request array.
-EMBED_CHAR_BUDGET = (
-    60000  # ~15k tokens, ~36s server-side, safe even under the default 60s read timeout
-)
-EMBED_MAX_BATCH = 64
-# Hard cap on a SINGLE text sent for embedding. The llama.cpp embedding server
-# rejects (HTTP 500) any input longer than its 8192-token slot, and dense table
-# chunks tokenize at roughly 2.5-3 chars/token, so 12000 chars keeps the worst
-# case comfortably inside the window. Applies to the embed INPUT only: the
-# stored chunk keeps its full content for retrieval. Seen live 2026-07-04:
-# 20k-47k char merged-table chunks (DMG'24 magic items, PHB'24 spell lists)
-# failed every grimoire-load-chunks run until capped.
-EMBED_INPUT_MAX_CHARS = 12000
+# Embedding.content_hash of a chunk vector that does not stand for the whole text.
+# Search finds the chunk by it until a later run stores the vector of that text.
+STALE = "stale"  # It stands for an older text.
+# It stands for the beginning, because the embedder refused the text. The length of
+# the beginning follows, for example ``cut6000``.
+CUT = "cut"
+# These lengths, in characters. The first one that the embedder takes is the best.
+CUTS = (6_000, 3_000, 1_500)
 
 
 class _Embedder(Protocol):
     model: str
 
-    async def embed_batch(self, texts: list[str]) -> list[list[float]]: ...
+    async def embed_batch(
+        self, texts: list[str], *, final: Callable[[Exception], bool] = ...
+    ) -> list[list[float]]: ...
 
 
 def build_s3_client():
@@ -183,53 +176,44 @@ def parse_manifest_lines(book_id: str, lines: Iterable[str]) -> tuple[list[dict]
     return valid, errors
 
 
-def _embed_batches(rows: list, char_budget: int, max_count: int):
-    """Yield sub-lists of ``rows`` bounded by both summed content length and item
-    count, so each embedding request finishes within the client read timeout
-    regardless of how large individual chunks are. A single row whose content
-    already exceeds ``char_budget`` is yielded alone rather than dropped.
+def _texts_to_embed(
+    session: Session, book_ids: Collection[str], model: str
+) -> tuple[dict[str, str], dict[str, int]]:
+    """The text of each chunk in ``book_ids`` without a vector of that text.
+
+    These are the new and the changed chunks, those that an interrupted run left
+    over, and those whose text the embedder refused. A chunk without any vector
+    comes first, because search cannot find it. A chunk with the vector of its
+    beginning comes last, and the second value holds the length of that beginning.
     """
-    batch: list = []
-    size = 0
-    for row in rows:
-        clen = len(row.content or "")
-        if batch and (size + clen > char_budget or len(batch) >= max_count):
-            yield batch
-            batch, size = [], 0
-        batch.append(row)
-        size += clen
-    if batch:
-        yield batch
-
-
-def _chunks_missing_embedding(session: Session, book_ids, model: str) -> list:
-    """Chunks in ``book_ids`` with no embedding row for ``model`` yet.
-
-    Self-heal for a prior partial embed failure: such chunks are unchanged on a
-    re-run so ``_upsert_book_chunks`` never re-queues them, yet they still have no
-    vector. Selecting them here lets a plain re-run finish an interrupted embed.
-    """
-    if not book_ids:
-        return []
-    embedding_exists = (
-        select(Embedding.embeddable_id)
+    cut = Embedding.content_hash.startswith(CUT)
+    rows = session.execute(
+        select(KnowledgeChunk.id, KnowledgeChunk.content, Embedding.content_hash)
+        .outerjoin(
+            Embedding,
+            and_(
+                Embedding.embeddable_kind == "chunk",
+                Embedding.embeddable_id == KnowledgeChunk.id,
+                Embedding.model == model,
+            ),
+        )
         .where(
-            Embedding.embeddable_kind == "chunk",
-            Embedding.embeddable_id == KnowledgeChunk.id,
-            Embedding.model == model,
+            KnowledgeChunk.book_id.in_(book_ids),
+            or_(Embedding.id.is_(None), Embedding.content_hash == STALE, cut),
         )
-        .exists()
-    )
-    return list(
-        session.execute(
-            select(KnowledgeChunk).where(
-                KnowledgeChunk.book_id.in_(list(book_ids)),
-                ~embedding_exists,
-            )
+        .order_by(
+            Embedding.id.is_not(None),
+            cut,
+            KnowledgeChunk.book_id,
+            KnowledgeChunk.seq,
         )
-        .scalars()
-        .all()
-    )
+    ).all()
+    beginnings = {
+        chunk_id: int(mark.removeprefix(CUT))
+        for chunk_id, _, mark in rows
+        if mark and mark.startswith(CUT)
+    }
+    return {chunk_id: content for chunk_id, content, _ in rows}, beginnings
 
 
 def _list_manifest_keys(s3_client, bucket: str, prefix: str) -> list[str]:
@@ -270,10 +254,11 @@ def _upsert_book(session: Session, book_id: str) -> None:
     """Ensure a grimoire.book row exists for ``book_id`` (display_name defaults
     to the id until renamed from the Library UI). Never overwrites an existing
     display_name: a rename must survive re-uploads. Own savepoint so a book-row
-    failure cannot roll back the chunk upserts that follow.
+    failure cannot roll back the chunk upserts that follow. The row stays locked
+    until those upserts are committed (see _store_vectors).
     """
     with session.begin_nested():
-        if session.get(Book, book_id) is None:
+        if session.get(Book, book_id, with_for_update=True) is None:
             session.add(
                 Book(
                     id=book_id,
@@ -283,9 +268,7 @@ def _upsert_book(session: Session, book_id: str) -> None:
             )
 
 
-def _upsert_book_chunks(
-    session: Session, book_id: str, parsed: list[dict]
-) -> tuple[list[KnowledgeChunk], int]:
+def _upsert_book_chunks(session: Session, book_id: str, parsed: list[dict]) -> int:
     """Sync upsert of one book's parsed chunks, keyed on (book_id, chunk_ref).
 
     Inserts new chunks, updates changed content/section_path/image_ref, and
@@ -294,11 +277,9 @@ def _upsert_book_chunks(
     or inserts lines produces correct reading order even for chunks whose
     content is otherwise unchanged. A pure seq move does not touch the vector.
     Each chunk gets its own savepoint so one bad row cannot roll back the rest
-    of the batch. Returns the rows that need (re-)embedding and how many chunks
-    were upserted (inserted or content/metadata-changed; a seq-only shift does
-    not count as an upsert).
+    of the batch. Returns how many chunks were upserted (inserted or
+    content/metadata-changed; a seq-only shift does not count as an upsert).
     """
-    pending_embed: list[KnowledgeChunk] = []
     upserted = 0
     for seq, item in enumerate(parsed):
         with session.begin_nested():
@@ -320,9 +301,7 @@ def _upsert_book_chunks(
                     seq=seq,
                 )
                 session.add(row)
-                session.flush()
                 upserted += 1
-                pending_embed.append(row)
             else:
                 content_changed = existing.content != item["content"]
                 # section_hierarchy is extraction-context metadata (not embedded),
@@ -356,38 +335,48 @@ def _upsert_book_chunks(
                     existing.image_ref = item["image_ref"]
                     upserted += 1
                     # Only re-embed when the embedded text (content) changed; a
-                    # metadata-only fix does not move the vector.
+                    # metadata-only fix does not move the vector. The mark is in
+                    # the transaction of the new text, so it survives a run that
+                    # stops before it embeds.
                     if content_changed:
-                        pending_embed.append(existing)
+                        session.execute(
+                            update(Embedding)
+                            .where(
+                                Embedding.embeddable_kind == "chunk",
+                                Embedding.embeddable_id == existing.id,
+                            )
+                            .values(content_hash=STALE)
+                        )
                 # else: content/metadata unchanged (seq may have been corrected).
     session.commit()
-    return pending_embed, upserted
+    return upserted
 
 
 def upsert_embedding_batch(
     session: Session,
     model: str,
     embeddable_kind: str,
-    rows: list,
-    vectors: list[list[float]],
+    vectors: Mapping[str, list[float]],
+    mark: str | None = None,
 ) -> int:
     """Sync upsert of one batch's embedding rows. Returns the count embedded.
 
+    ``vectors`` holds the vector of each row id. ``mark`` goes into
+    ``content_hash``, and is None for a vector that stands for the whole text.
+
     Public (not module-private) because it is shared across every
-    embeddable kind: chunks here, entities in ``extract.py``. ``rows`` only
-    needs an ``.id`` attribute, so it accepts any embeddable row type.
+    embeddable kind: chunks here, entities in ``extract.py``.
     ``model``/``dim`` are recorded from the embed call itself (``model`` is
     the client's own model name, ``dim`` is ``len(vector)``), not a separate
     hardcoded constant. Each row gets its own savepoint, mirroring
     ``_upsert_book_chunks``.
     """
-    embedded = 0
-    for row, vector in zip(rows, vectors, strict=True):
+    for row_id, vector in vectors.items():
         with session.begin_nested():
             existing = session.execute(
                 select(Embedding).where(
                     Embedding.embeddable_kind == embeddable_kind,
-                    Embedding.embeddable_id == row.id,
+                    Embedding.embeddable_id == row_id,
                     Embedding.model == model,
                 )
             ).scalar_one_or_none()
@@ -395,18 +384,69 @@ def upsert_embedding_batch(
                 session.add(
                     Embedding(
                         embeddable_kind=embeddable_kind,
-                        embeddable_id=row.id,
+                        embeddable_id=row_id,
                         model=model,
                         dim=len(vector),
                         vector=vector,
+                        content_hash=mark,
                     )
                 )
             else:
                 existing.vector = vector
                 existing.dim = len(vector)
-            embedded += 1
+                existing.content_hash = mark
     session.commit()
-    return embedded
+    return len(vectors)
+
+
+def _store_vectors(
+    session: Session,
+    model: str,
+    texts: Mapping[str, str],
+    vectors: Mapping[str, list[float] | None],
+    mark: str | None,
+) -> int:
+    """Store the vectors of the chunks that still have the text in ``texts``.
+
+    Another run of the loader can store a newer text during the request. The row
+    of the book is the lock: one run at a time changes the chunks of a book.
+    """
+    books = select(KnowledgeChunk.book_id).where(KnowledgeChunk.id.in_(vectors))
+    session.execute(
+        select(Book.id).where(Book.id.in_(books)).order_by(Book.id).with_for_update()
+    )
+    rows = session.execute(
+        select(KnowledgeChunk.id, KnowledgeChunk.content).where(
+            KnowledgeChunk.id.in_(vectors)
+        )
+    )
+    now = {chunk_id: content for chunk_id, content in rows}
+    current = {
+        key: vector
+        for key, vector in vectors.items()
+        if vector is not None and now.get(key) == texts[key]
+    }
+    return upsert_embedding_batch(session, model, "chunk", current, mark)
+
+
+async def _embed_chunks(
+    session: Session,
+    client: _Embedder,
+    texts: Mapping[str, str],
+    size: int | None = None,
+    mark: str | None = None,
+) -> tuple[int, set[str]]:
+    """Embed the first ``size`` characters of each text, or all of it.
+
+    Returns the number of stored vectors and the ids of the refused texts. Each
+    part is stored before the next request, so an interrupted run keeps it.
+    """
+    stored, refused = 0, set()
+    asked = {chunk_id: text[:size] for chunk_id, text in texts.items()}
+    async for vectors in embed_texts(client, asked):
+        stored += _store_vectors(session, client.model, texts, vectors, mark)
+        refused |= {chunk_id for chunk_id, vector in vectors.items() if vector is None}
+    return stored, refused
 
 
 async def load_chunks(
@@ -427,9 +467,7 @@ async def load_chunks(
     keys = _list_manifest_keys(s3_client, bucket, prefix)
 
     chunks_upserted = 0
-    chunks_embedded = 0
     errors = 0
-    pending_embed: list[KnowledgeChunk] = []
 
     # Concatenate every manifest belonging to a book before upserting, so ``seq``
     # is assigned once over the book's full chunk sequence. A book may span
@@ -450,33 +488,27 @@ async def load_chunks(
         parsed_by_book.setdefault(book_id, []).extend(parsed)
 
     books = len(parsed_by_book)
-    book_ids: set[str] = set(parsed_by_book)
 
     for book_id, parsed in parsed_by_book.items():
         _upsert_book(session, book_id)
-        book_pending, book_upserted = _upsert_book_chunks(session, book_id, parsed)
-        chunks_upserted += book_upserted
-        pending_embed.extend(book_pending)
+        chunks_upserted += _upsert_book_chunks(session, book_id, parsed)
 
-    # Also (re-)embed chunks that exist but have no vector for this model, e.g.
-    # left behind when a prior run's embed step failed partway. Dedupe against
-    # the rows already queued from this run's upserts.
-    queued = {row.id for row in pending_embed}
-    for row in _chunks_missing_embedding(session, book_ids, embed_client.model):
-        if row.id not in queued:
-            pending_embed.append(row)
-            queued.add(row.id)
-
-    # Each batch commits its own embeddings (see upsert_embedding_batch), so an
-    # interrupted run leaves durable partial progress and the next run's
-    # self-heal finishes the rest.
-    for batch in _embed_batches(pending_embed, EMBED_CHAR_BUDGET, EMBED_MAX_BATCH):
-        vectors = await embed_client.embed_batch(
-            [(row.content or "")[:EMBED_INPUT_MAX_CHARS] for row in batch]
+    texts, beginnings = _texts_to_embed(session, parsed_by_book, embed_client.model)
+    chunks_embedded, refused = await _embed_chunks(session, embed_client, texts)
+    errors += len(refused)
+    # The next run asks for these texts again: the fault can be the embedder's. Until
+    # then the beginning of a text must do, if it is longer than the stored one.
+    for size in CUTS:
+        longer = {
+            chunk_id: text
+            for chunk_id, text in texts.items()
+            if chunk_id in refused and len(text) > size > beginnings.get(chunk_id, 0)
+        }
+        stored, again = await _embed_chunks(
+            session, embed_client, longer, size, f"{CUT}{size}"
         )
-        chunks_embedded += upsert_embedding_batch(
-            session, embed_client.model, "chunk", batch, vectors
-        )
+        chunks_embedded += stored
+        refused -= longer.keys() - again
 
     summary = {
         "books": books,

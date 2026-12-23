@@ -264,12 +264,6 @@ def _persist_play_vectors(model: str, inputs, vectors) -> int:
 
 async def grimoire_embed_play(session: Session) -> None:
     """Offload live notes and player-safe event projections to the embedder."""
-    from grimoire.ingest import (
-        EMBED_CHAR_BUDGET,
-        EMBED_MAX_BATCH,
-        EMBED_INPUT_MAX_CHARS,
-    )
-
     client = _embedding_client()
     # Off until an endpoint is chosen: a different model breaks vector search
     # over the restored vectors (HOME-1837).
@@ -277,32 +271,16 @@ async def grimoire_embed_play(session: Session) -> None:
         logger.warning("grimoire_embed_play: EMBEDDING_URL unset, skipping run")
         return None
     limit = _positive_int_env("GRIMOIRE_EMBED_PLAY_LIMIT", 500, "grimoire_embed_play")
-    inputs = await asyncio.to_thread(_collect_play_inputs, client.model, limit)
+    selected = await asyncio.to_thread(_collect_play_inputs, client.model, limit)
+    inputs = {(item.kind, item.source_id): item for item in selected}
+    texts = {key: item.text for key, item in inputs.items()}
     written = 0
-    # Reuse the loader's character budget and per-input server bound.
-    batch = []
-    chars = 0
-    for item in inputs:
-        size = min(len(item.text), EMBED_INPUT_MAX_CHARS)
-        if batch and (
-            chars + size > EMBED_CHAR_BUDGET or len(batch) == EMBED_MAX_BATCH
-        ):
-            vectors = await client.embed_batch(
-                [row.text[:EMBED_INPUT_MAX_CHARS] for row in batch]
-            )
-            written += await asyncio.to_thread(
-                _persist_play_vectors, client.model, batch, vectors
-            )
-            batch = []
-            chars = 0
-        batch.append(item)
-        chars += size
-    if batch:
-        vectors = await client.embed_batch(
-            [row.text[:EMBED_INPUT_MAX_CHARS] for row in batch]
-        )
+    async for vectors in inference.embed_texts(client, texts):
         written += await asyncio.to_thread(
-            _persist_play_vectors, client.model, batch, vectors
+            _persist_play_vectors,
+            client.model,
+            [inputs[key] for key in vectors],
+            list(vectors.values()),
         )
     logger.info("grimoire_embed_play: selected=%d written=%d", len(inputs), written)
 

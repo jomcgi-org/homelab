@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import yaml
 
+from grimoire import inference
 from grimoire.jobs_main import COMMANDS
 
 CHART = Path(__file__).resolve().parent
@@ -23,9 +24,9 @@ VAULT = "k8s-homelab"
 BY_HAND = "0 0 1 1 *"
 # The schedule of each worker and the seconds after which its run is stopped.
 SCHEDULES = {
-    "grimoire-embed-play": ("*/5 * * * *", 240),
+    "grimoire-embed-play": ("*/5 * * * *", 1800),
     "grimoire-extract-facts": ("*/10 * * * *", 540),
-    "grimoire-load-chunks": ("0 2 * * *", 600),
+    "grimoire-load-chunks": ("0 2 * * *", 1800),
     "grimoire-redact-transcripts": ("32 3 * * *", 600),
     "grimoire-extract-entities": (BY_HAND, 1500),
     "grimoire-verify-entities": (BY_HAND, 1500),
@@ -367,11 +368,11 @@ def test_a_rollout_fits_the_quota(resource):
     assert sum(used.values()) <= amount(quota[resource]), used
 
 
-def test_a_worker_run_ends_before_the_next_one_starts():
+def test_a_worker_has_one_run_at_a_time():
     for name, job in by_kind(deployed(), "CronJob").items():
         limit = job["spec"]["jobTemplate"]["spec"]["activeDeadlineSeconds"]
         assert (job["spec"]["schedule"], limit) == SCHEDULES[name], name
-        # A run that an operator starts can still be busy.
+        # The play embedder can need longer than its five minutes.
         assert job["spec"]["concurrencyPolicy"] == "Forbid", name
 
 
@@ -461,6 +462,15 @@ def test_each_worker_runs_one_job_as_grimoire_worker(name):
     rendered = yaml.safe_dump(cronjob)
     for secret in ("grimoire-api-login", "grimoire-api-s3"):
         assert secret not in rendered
+
+
+@pytest.mark.parametrize("name", ["grimoire-embed-play", "grimoire-load-chunks"])
+def test_a_slow_text_does_not_use_up_the_time_of_a_job(name):
+    """The client halves a request until the slow text is alone. Each try can time out."""
+    tries = 1 + math.ceil(math.log2(inference.EMBED_MAX_TEXTS))
+    job = by_kind(render(), "CronJob")[name]["spec"]["jobTemplate"]["spec"]
+    slowest = tries * inference.EmbeddingClient().read_timeout
+    assert slowest < job["activeDeadlineSeconds"]
 
 
 def test_fact_extraction_claims_nothing():

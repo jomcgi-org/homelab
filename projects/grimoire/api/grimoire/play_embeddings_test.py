@@ -2,13 +2,14 @@
 
 import asyncio
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
-from grimoire import jobs
+from grimoire import inference, jobs
 from grimoire.models import Embedding, Note, SessionEvent
 from grimoire.play_embeddings import (
     audience_columns,
@@ -210,10 +211,20 @@ class FakeEmbedder:
         self.inputs = []
         self.batches = []
 
-    async def embed_batch(self, texts):
+    async def embed_batch(self, texts, *, final=None):
         self.inputs.extend(texts)
         self.batches.append(texts)
         return [[float(len(text)) / 1000] * 1024 for text in texts]
+
+
+class RefusingEmbedder(FakeEmbedder):
+    """Like llama.cpp: a request with an UNREADABLE text gets a 500."""
+
+    async def embed_batch(self, texts, *, final=None):
+        if any("UNREADABLE" in text for text in texts):
+            request = httpx.Request("POST", "http://embed.example.test")
+            httpx.Response(500, request=request).raise_for_status()
+        return await super().embed_batch(texts)
 
 
 def run_job(h, monkeypatch, client, limit=500):
@@ -462,12 +473,6 @@ def test_job_removes_existing_event_vectors_when_source_changes(
 def test_job_batches_inputs_and_caps_long_text_without_reembedding(
     harness, monkeypatch
 ):
-    from grimoire.ingest import (
-        EMBED_CHAR_BUDGET,
-        EMBED_INPUT_MAX_CHARS,
-        EMBED_MAX_BATCH,
-    )
-
     h = harness
     client = FakeEmbedder()
     notes = [
@@ -475,7 +480,7 @@ def test_job_batches_inputs_and_caps_long_text_without_reembedding(
             campaign_id=h.rows["campaign"].id,
             kind="party",
             title=f"Long {i}",
-            markdown="x" * (EMBED_INPUT_MAX_CHARS + 1),
+            markdown="x" * (inference.EMBED_MAX_CHARS + 1),
         )
         for i in range(7)
     ]
@@ -483,12 +488,124 @@ def test_job_batches_inputs_and_caps_long_text_without_reembedding(
     h.session.commit()
     run_job(h, monkeypatch, client)
     assert len(client.batches) > 1
-    assert all(len(batch) <= EMBED_MAX_BATCH for batch in client.batches)
-    assert all(sum(map(len, batch)) <= EMBED_CHAR_BUDGET for batch in client.batches)
-    assert all(len(value) <= EMBED_INPUT_MAX_CHARS for value in client.inputs)
+    assert all(len(batch) <= inference.EMBED_MAX_TEXTS for batch in client.batches)
+    assert max(sum(map(len, b)) for b in client.batches) == inference.EMBED_MAX_CHARS
     before = list(client.inputs)
     run_job(h, monkeypatch, client)
     assert client.inputs == before
+
+
+def test_job_embeds_the_rest_when_a_text_is_refused(harness, monkeypatch, caplog):
+    h = harness
+    run_job(h, monkeypatch, FakeEmbedder())
+    caplog.set_level("INFO")
+    # The ids give the order: one refused text in a full batch, one in the last.
+    monkeypatch.setattr(inference, "EMBED_MAX_TEXTS", 3)
+    texts = ["Text 0", "UNREADABLE 1", "Text 2", "UNREADABLE 3", "Text 4"]
+    rows = {
+        text: event(h, "narration", {"text": text}, id=str(UUID(int=number))).id
+        for number, text in enumerate(texts)
+    }
+    run_job(h, monkeypatch, RefusingEmbedder())
+    embedded = {row.embeddable_id for row in h.session.exec(select(Embedding))}
+    assert {text for text in texts if rows[text] in embedded} == {
+        "Text 0",
+        "Text 2",
+        "Text 4",
+    }
+    assert [message for message in caplog.messages if "refused" in message] == [
+        f"The embedder refused {('event', rows[text])}"
+        for text in ("UNREADABLE 1", "UNREADABLE 3")
+    ]
+    assert "UNREADABLE" not in caplog.text
+    assert "grimoire_embed_play: selected=5 written=3" in caplog.messages
+
+
+def test_job_drops_the_old_vector_when_the_new_text_is_refused(harness, monkeypatch):
+    h = harness
+    run_job(h, monkeypatch, FakeEmbedder())
+    note = h.rows["note_private"]
+    # Another model keeps its own vector: its job asks for itself.
+    kept = {row.id for row in h.session.exec(select(Embedding))}
+    old = h.session.exec(
+        select(Embedding).where(
+            Embedding.embeddable_id == note.id, Embedding.model == "play-test"
+        )
+    ).one()
+    kept = (kept - {old.id}) | {embedding(h.session, note, "other")}
+    note.markdown = "UNREADABLE"
+    h.session.commit()
+    run_job(h, monkeypatch, RefusingEmbedder())
+    h.session.expire_all()
+    assert {row.id for row in h.session.exec(select(Embedding))} == kept
+
+
+def test_job_drops_the_vector_of_a_refused_text_with_a_new_audience(
+    harness, monkeypatch
+):
+    h = harness
+    row = event(h, "narration", {"text": "UNREADABLE"})
+    eid = embedding(h.session, row, "play-test")
+    # An entity can have the same id. Its vector is another row.
+    entity = Embedding(
+        embeddable_kind="entity",
+        embeddable_id=row.id,
+        model="play-test",
+        dim=1024,
+        vector=[0.1] * 1024,
+    )
+    h.session.add(entity)
+    row.audience = "dm"
+    h.session.commit()
+    kept = entity.id
+    run_job(h, monkeypatch, RefusingEmbedder())
+    assert stored(h, eid) is None
+    assert stored(h, kept) is not None
+
+
+def test_a_late_refusal_keeps_the_vector_of_a_newer_text(harness):
+    h = harness
+    row = event(h, "narration", {"text": "Before the request"})
+    inputs = [
+        item
+        for item in collect_play_inputs(h.session, "race", 500)
+        if item.source_id == row.id
+    ]
+    row.body = {"text": "After the request"}
+    h.session.commit()
+    eid = embedding(h.session, row, "race")
+    assert persist_play_vectors(h.session, "race", inputs, [None]) == 0
+    h.session.commit()
+    assert stored(h, eid) is not None
+
+
+def test_job_stores_each_part_of_a_split_request(harness, monkeypatch):
+    """The server refuses a request of 8, takes its first half and goes away."""
+
+    class Client(RefusingEmbedder):
+        async def embed_batch(self, texts, *, final=None):
+            if len(self.inputs) > 4:
+                raise httpx.ConnectError("down")
+            return await super().embed_batch(texts)
+
+    h = harness
+    run_job(h, monkeypatch, FakeEmbedder())
+    before = {row.id for row in h.session.exec(select(Embedding))}
+    texts = ["x" * number for number in range(1, 8)] + ["UNREADABLE"]
+    rows = [
+        event(h, "narration", {"text": text}, id=str(UUID(int=number)))
+        for number, text in enumerate(texts)
+    ]
+    # The vector of each text is its length.
+    expected = {row.id: pytest.approx(len(event_text(row)) / 1000) for row in rows[:4]}
+    with pytest.raises(httpx.ConnectError):
+        run_job(h, monkeypatch, Client())
+    h.session.expire_all()
+    assert {
+        row.embeddable_id: row.vector[0]
+        for row in h.session.exec(select(Embedding))
+        if row.id not in before
+    } == expected
 
 
 def test_player_reveal_text_excludes_retracted_items_and_outer_metadata(harness):

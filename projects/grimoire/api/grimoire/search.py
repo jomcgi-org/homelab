@@ -14,6 +14,7 @@ an async function body.
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Protocol
 
 import httpx
@@ -46,6 +47,8 @@ from grimoire.play_embeddings import (
 )
 from grimoire.visibility import Viewer, project_entity, visible_entities_query
 from grimoire.voices import speaker_ref
+
+logger = logging.getLogger(__name__)
 
 # How many extra candidates to pull past ``k`` before visibility filtering and
 # trimming, so grant-invisible hits do not starve the final result set.
@@ -305,7 +308,7 @@ def _lexical_search_knowledge(
     *,
     for_context: bool = False,
 ) -> list[dict[str, Any]]:
-    """Audience-scoped lexical SQL fallback when EMBEDDING_URL is unset."""
+    """Audience-scoped lexical SQL fallback for a search without an embedder."""
     from grimoire.character_facts import project_fact, visible_facts_predicate
 
     needle = q.strip().casefold()
@@ -518,8 +521,8 @@ async def search_knowledge(
 ) -> list[dict[str, Any]]:
     """Search visible corpus and play knowledge, with a live-source re-check.
 
-    When EMBEDDING_URL is unset (empty ``base_url``), falls back to an
-    audience-scoped lexical SQL search instead of raising UnsupportedProtocol.
+    Falls back to an audience-scoped lexical SQL search when EMBEDDING_URL is unset
+    (empty ``base_url``), or when the embedder gives no vector in time.
     """
     base_url = getattr(embed_client, "base_url", None)
     if isinstance(base_url, str) and not base_url.strip():
@@ -528,7 +531,9 @@ async def search_knowledge(
         )
     try:
         query_vector = await embed_client.embed(q)
-    except httpx.UnsupportedProtocol:
+    except (httpx.HTTPError, TimeoutError, ValueError) as exc:
+        # The query is private, and an error can quote it.
+        logger.warning("Search without the embedder: %s", type(exc).__name__)
         return _lexical_search_knowledge(
             session, campaign_id, viewer, member, q, k, for_context=for_context
         )

@@ -21,6 +21,7 @@ from sqlalchemy.orm import aliased
 from sqlmodel import Session, select
 
 from grimoire.db import retryable_conflict
+from grimoire.inference import embed_texts
 from grimoire.models import (
     ENTITY_DETAIL_MODELS,
     AliasCandidate,
@@ -1147,10 +1148,14 @@ async def execute_approved_candidate(
 
     vector = None
     if plan.embedding_needed:
-        vectors = await embed_client.embed_batch([plan.embedding_text])
-        if len(vectors) != 1 or not vectors[0]:
+        texts = {plan.candidate_id: plan.embedding_text}
+        try:
+            async for vectors in embed_texts(embed_client, texts):
+                vector = vectors[plan.candidate_id]
+        except ValueError:
+            vector = None  # The answer held no usable vector.
+        if not vector:
             raise AliasError("embedding service returned no replacement vector")
-        vector = vectors[0]
     for attempt in range(MAX_CONFLICT_RETRIES):
         try:
             return _apply_merge(session, plan, embed_client.model, vector)
