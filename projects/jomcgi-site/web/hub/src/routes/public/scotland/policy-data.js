@@ -9,7 +9,7 @@ import { METHOD_URL } from "./scotland-data.js";
 // query string, and no request bodies.
 
 export const CONTACT_EMAIL = "joe@jomcgi.dev";
-export const UPDATED = "2026-10-21";
+export const UPDATED = "2026-12-23";
 
 export const policyLinks = [
   { href: "/scotland/privacy", label: "privacy" },
@@ -113,7 +113,7 @@ export const terms = {
       heading: "Credit the sources",
       paras: [
         "Answers draw on MET Norway, Copernicus CERRA, OpenStreetMap and Natural Earth under their own licences, and every response lists the sources to credit. Walk routes, maps and descriptions stay on Walkhighlands; each walk links to its page there.",
-        "When an answer includes a confirmed summit match, the summit name on the walk comes from Walkhighlands. Hill classifications come from The Database of British and Irish Hills v18.6 (DoBIH). The catalogue filters the database to Scottish hill classes and matches its entries to walk summit names.",
+        "When an answer includes a summit match, the summit name comes from Walkhighlands: from the summit list on the walk's page or, when it has no list, from the name of the walk. A note in the answer says when a match comes from the name of the walk. Hill classifications come from The Database of British and Irish Hills v18.6 (DoBIH). The catalogue filters the database to Scottish hill classes and matches its entries to those names.",
       ],
       rows: [
         {
