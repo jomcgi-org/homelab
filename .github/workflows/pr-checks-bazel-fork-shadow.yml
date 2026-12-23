@@ -7,8 +7,10 @@
 #
 # A runner forks from the newest warm snapshot tag. While no tag is ready it
 # starts cold: no generated BUILD files, no BUILD generator, no Skyframe state.
-# The runner state job finds that out first, and then the checks show as skipped.
-# A cold run cannot load the packages, and a pass without a test would be false.
+# One homelab-bazel-fork job checks the seed and runs the tests on the same
+# runner (one 15 GiB restore per PR). A lightweight ubuntu-24.04 job then
+# publishes the check status only when the runner was warm, so a cold runner
+# shows the checks as skipped instead of a false pass.
 name: PR checks (Bazel fork shadow)
 
 on:
@@ -38,17 +40,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  shadow-pr-checks:
-    name: Shadow PR checks (gVisor fork + NativeLink RBE)
+  shadow-runner:
+    name: Shadow runner
     # Never dispatch untrusted external fork PRs onto self-hosted cluster runners.
+    # The status job needs this job, so it is skipped for them too.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: homelab-bazel-fork
     timeout-minutes: 20
-    # Non-blocking shadow mode: a failure does not fail the workflow run, and no
-    # branch rule requires this check. The check itself still turns red on the PR.
+    # Non-blocking shadow mode: a failure does not fail the workflow run, while
+    # the check itself stays red if this job crashes or tests fail.
     continue-on-error: true
+    outputs:
+      warm: ${{ steps.state.outputs.warm }}
+      rc: ${{ steps.checks.outputs.rc }}
     steps:
       - name: Look for the warm seed
         id: state
@@ -68,6 +74,7 @@ jobs:
           fi
 
       - name: Run shadow PR checks on warm gVisor-fork Bazel runner
+        id: checks
         if: steps.state.outputs.warm == 'true'
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -253,11 +260,34 @@ jobs:
             echo "| Stage timings | git=${t_git}s, sync=${t_sync}s, ratchets=${t_ratchet}s, test=${t_test}s, total=**${t_total}s** |"
           } >> "${GITHUB_STEP_SUMMARY}"
 
+          final_rc=0
           if [[ -n "${seed_pid}" && "${child_pid}" != "${seed_pid}" ]]; then
             echo "ERROR: expected warm Bazel JVM pid ${seed_pid}, got ${child_pid}" >&2
-            exit 1
+            final_rc=1
+          elif [[ "${ratchet_rc}" -ne 0 ]]; then
+            final_rc="${ratchet_rc}"
+          else
+            final_rc="${test_rc}"
           fi
-          if [[ "${ratchet_rc}" -ne 0 ]]; then
-            exit "${ratchet_rc}"
+          if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+            echo "rc=${final_rc}" >> "${GITHUB_OUTPUT}"
           fi
-          exit "${test_rc}"
+          exit "${final_rc}"
+
+  shadow-pr-checks:
+    name: Shadow PR checks (gVisor fork + NativeLink RBE)
+    needs: shadow-runner
+    if: always() && needs.shadow-runner.outputs.warm == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # Non-blocking shadow mode: a failure does not fail the workflow run, and no
+    # branch rule requires this check. The check itself still turns red on the PR.
+    continue-on-error: true
+    steps:
+      - name: Report warm shadow PR checks result
+        env:
+          SHADOW_RC: ${{ needs.shadow-runner.outputs.rc }}
+        run: |
+          set -euo pipefail
+          rc="${SHADOW_RC:-1}"
+          exit "${rc}"
