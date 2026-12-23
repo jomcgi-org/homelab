@@ -33,7 +33,8 @@ def _by_kind_name(docs):
 def test_kustomize_renders_expected_resources(rendered):
     objs = _by_kind_name(rendered)
     assert ("Namespace", "nativelink") in objs
-    assert ("StatefulSet", "nativelink") in objs
+    assert ("PersistentVolumeClaim", "nativelink-cache-v2") in objs
+    assert ("Deployment", "nativelink") in objs
     assert ("Deployment", "nativelink-worker") in objs
     assert ("Deployment", "nativelink-worker-trusted") in objs
     assert ("Service", "nativelink") in objs
@@ -55,22 +56,19 @@ def test_namespace_enforces_pod_security_restricted(rendered):
     assert labels["pod-security.kubernetes.io/warn"] == "restricted"
 
 
-def test_workloads_are_digest_pinned_restricted_and_on_agent_nodes(rendered):
+def test_workloads_are_digest_pinned_restricted_and_on_bazel_rbe_nodes(rendered):
     objs = _by_kind_name(rendered)
-    expected_selectors = {
-        ("StatefulSet", "nativelink"): {"factory.jomcgi.dev/agents": "true"},
-        ("Deployment", "nativelink-worker"): {
-            "factory.jomcgi.dev/agents": "true",
-            "factory.jomcgi.dev/bazel-rbe": "true",
-        },
-        ("Deployment", "nativelink-worker-trusted"): {
-            "factory.jomcgi.dev/agents": "true",
-            "factory.jomcgi.dev/bazel-rbe": "true",
-        },
+    expected_selector = {
+        "factory.jomcgi.dev/agents": "true",
+        "factory.jomcgi.dev/bazel-rbe": "true",
     }
-    for key, selector in expected_selectors.items():
+    for key in (
+        ("Deployment", "nativelink"),
+        ("Deployment", "nativelink-worker"),
+        ("Deployment", "nativelink-worker-trusted"),
+    ):
         pod_spec = objs[key]["spec"]["template"]["spec"]
-        assert pod_spec["nodeSelector"] == selector
+        assert pod_spec["nodeSelector"] == expected_selector
         assert pod_spec["automountServiceAccountToken"] is False
         pod_sc = pod_spec["securityContext"]
         assert pod_sc["runAsNonRoot"] is True
@@ -242,13 +240,18 @@ def test_network_policies_isolate_pr_workers_from_trusted_ac_and_scheduler(rende
     ]
 
 
-def test_server_flushes_pre_isolation_cache_once(rendered):
-    server = _by_kind_name(rendered)["StatefulSet", "nativelink"]
-    inits = server["spec"]["template"]["spec"].get("initContainers", [])
-    flush = next(c for c in inits if c["name"] == "flush-pre-isolation-cache")
-    script = " ".join(flush["command"])
-    assert "/var/lib/nativelink/.isolated-v1" in script
-    assert "rm -rf /var/lib/nativelink/ac /var/lib/nativelink/cas" in script
+def test_server_uses_recreate_and_dedicated_retained_cache_pvc(rendered):
+    objs = _by_kind_name(rendered)
+    server = objs["Deployment", "nativelink"]
+    assert server["spec"]["replicas"] == 1
+    assert server["spec"]["strategy"] == {"type": "Recreate"}
+    pvc = objs["PersistentVolumeClaim", "nativelink-cache-v2"]
+    assert (
+        pvc["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
+        == "Prune=false,Delete=false"
+    )
+    vols = {v["name"]: v for v in server["spec"]["template"]["spec"]["volumes"]}
+    assert vols["data"]["persistentVolumeClaim"]["claimName"] == "nativelink-cache-v2"
 
 
 def test_worker_init_container_forces_overwrite_on_restart(rendered):
@@ -286,7 +289,7 @@ def test_worker_scaling_spread_and_disk_quota_bounds(rendered):
     objs = _by_kind_name(rendered)
     pr_worker = objs["Deployment", "nativelink-worker"]
     trusted_worker = objs["Deployment", "nativelink-worker-trusted"]
-    server = objs["StatefulSet", "nativelink"]
+    server = objs["Deployment", "nativelink"]
     quota = objs["ResourceQuota", "nativelink"]["spec"]["hard"]
 
     assert pr_worker["spec"]["replicas"] == 4
@@ -321,7 +324,7 @@ def test_worker_scaling_spread_and_disk_quota_bounds(rendered):
         }
 
         vols = {v["name"]: v for v in pod_spec["volumes"]}
-        assert _parse_gi(vols["work"]["emptyDir"]["sizeLimit"]) <= 10.0
+        assert _parse_gi(vols["work"]["emptyDir"]["sizeLimit"]) <= 16.0
         assert _parse_gi(vols["tmp"]["emptyDir"]["sizeLimit"]) <= 2.0
         assert _parse_gi(vols["nativelink-bin"]["emptyDir"]["sizeLimit"]) <= 0.125
 

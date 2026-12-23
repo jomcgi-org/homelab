@@ -124,6 +124,27 @@ elif [[ "${warm_rc}" -ne 0 ]]; then
 	exit "${warm_rc}"
 fi
 
+# ---- 4b. Pre-warm PR parity-gate binaries into trusted AC + snapshot -----
+# `bazel test --build_tests_only` skips non-test binaries invoked via `bazel run`
+# by pr-checks-bazel-fork-shadow.yml. Building them here with
+# --remote_download_toplevel populates trusted AC_MAIN_STORE and materializes
+# their outputs in the warm tag so PR parity gates hit cache in seconds.
+"${bazel_cmd[@]}" build \
+	--config=nativelink \
+	"--remote_executor=${endpoint}" \
+	"--remote_cache=${endpoint}" \
+	--remote_download_toplevel \
+	--lockfile_mode=update \
+	--repository_cache= \
+	--repo_contents_cache= \
+	-- \
+	//projects/home-cluster/platform/network-policy:consumer_dns_inventory \
+	//projects/factory/reviewer/cmd/check-invariants \
+	//bazel/tla:drift \
+	//bazel/tools/format/invariants:check_invariants \
+	//bazel/tools/format/doc_links:check_doc_links \
+	//bazel/helm/gazelle:gazelle_test
+
 # ---- 5. Record warm Skyframe JVM metadata for PR runner verification -----
 rm -rf "${out_root}"/*/sandbox
 server_pid="$("${bazel_cmd[@]}" info server_pid | tail -n 1 | tr -d '[:space:]')"
