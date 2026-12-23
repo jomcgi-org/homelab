@@ -1,0 +1,53 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: session-mesh-bootstrap
+  namespace: session-mesh
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: session-mesh-dist-ca
+  namespace: session-mesh
+spec:
+  isCA: true
+  commonName: session-mesh-dist-ca
+  duration: 87600h
+  renewBefore: 8760h
+  secretName: session-mesh-dist-ca
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    group: cert-manager.io
+    kind: Issuer
+    name: session-mesh-bootstrap
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: session-mesh-dist-ca
+  namespace: session-mesh
+spec:
+  ca:
+    secretName: session-mesh-dist-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: session-mesh-dist-tls
+  namespace: session-mesh
+spec:
+  secretName: mesh-dist-tls
+  duration: 2160h
+  renewBefore: 720h
+  uris: ["spiffe://mesh.local/region/homelab-node1/node"]
+  usages: ["server auth", "client auth"]
+  privateKey:
+    algorithm: Ed25519
+  issuerRef:
+    group: cert-manager.io
+    kind: Issuer
+    name: session-mesh-dist-ca

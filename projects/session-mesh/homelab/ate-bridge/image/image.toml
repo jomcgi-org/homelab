@@ -1,0 +1,8 @@
+base = "busybox"
+repository = "ghcr.io/jomcgi/homelab/projects/session-mesh/homelab/ate-bridge"
+entrypoint = ["/usr/local/bin/ate-bridge"]
+build_test = true
+
+[[binaries]]
+target = "//projects/session-mesh/homelab/ate-bridge:ate-bridge"
+dest = "/usr/local/bin/ate-bridge"

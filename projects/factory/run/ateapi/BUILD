@@ -16,6 +16,7 @@ go_library(
     # keep
     visibility = [
         "//projects/factory:__subpackages__",
+        "//projects/session-mesh/homelab/ate-bridge:__pkg__",
     ],
     deps = [
         "@org_golang_google_grpc//:grpc",
