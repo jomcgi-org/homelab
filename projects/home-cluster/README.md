@@ -2085,6 +2085,7 @@ emptyDir: a restart forgets them.
 | [FactoryReviewerGitHubFailing](https://factory-runbooks.jomcgi.dev/FactoryReviewerGitHubFailing) | [reviewer-github](platform/prometheus/resources/rules/reviewer-github.md) |
 | [FactoryReviewStarved](https://factory-runbooks.jomcgi.dev/FactoryReviewStarved) | [reviewer-starved](platform/prometheus/resources/rules/reviewer-starved.md) |
 | [FactorySessionMergeUnclosed](https://factory-runbooks.jomcgi.dev/FactorySessionMergeUnclosed) | [factory-session-merge](platform/prometheus/resources/rules/factory-session-merge.md) |
+| [GarageBootstrapStale](https://factory-runbooks.jomcgi.dev/GarageBootstrapStale) | [garage-bootstrap](platform/prometheus/resources/rules/garage-bootstrap.md) |
 | [GarageClusterUnhealthy](https://factory-runbooks.jomcgi.dev/GarageClusterUnhealthy) | [garage](platform/prometheus/resources/rules/garage.md) |
 | [GarageNodeDown](https://factory-runbooks.jomcgi.dev/GarageNodeDown) | [garage](platform/prometheus/resources/rules/garage.md) |
 | [GaragePodRestarting](https://factory-runbooks.jomcgi.dev/GaragePodRestarting) | [garage](platform/prometheus/resources/rules/garage.md) |

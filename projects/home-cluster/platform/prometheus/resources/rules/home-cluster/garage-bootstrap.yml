@@ -1,0 +1,17 @@
+groups:
+  - name: garage-bootstrap
+    rules:
+      - alert: GarageBootstrapStale
+        # The CronJob runs every 10 minutes. After a full outage the first run
+        # can take 16 minutes to finish, so one hour alone is not enough.
+        expr: |
+          (time() - (max by (namespace) (kube_cronjob_status_last_successful_time{job="kube-state-metrics",namespace=~"garage|garage-snapshots",cronjob="garage-bootstrap"}) or max by (namespace) (kube_cronjob_created{job="kube-state-metrics",namespace=~"garage|garage-snapshots",cronjob="garage-bootstrap"}))) / 60 >= 60
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'No garage-bootstrap run in {{ $labels.namespace }} has succeeded for {{ printf "%.0f" $value }} minutes (threshold 60 minutes)'
+          action: "Read the log of the newest garage-bootstrap Job. Until a run succeeds, a new claim can have no key and a withdrawn one can keep its access."
+          graph: '(time() - (max by (namespace) (kube_cronjob_status_last_successful_time{job="kube-state-metrics",namespace={{ printf "%q" $labels.namespace }},cronjob="garage-bootstrap"}) or max by (namespace) (kube_cronjob_created{job="kube-state-metrics",namespace={{ printf "%q" $labels.namespace }},cronjob="garage-bootstrap"}))) / 60'
+          threshold: "60"
+          runbook: "https://factory-runbooks.jomcgi.dev/GarageBootstrapStale"

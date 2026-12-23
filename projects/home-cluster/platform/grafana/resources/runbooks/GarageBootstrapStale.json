@@ -1,0 +1,13 @@
+{
+  "graph": "(time() - (max by (namespace) (kube_cronjob_status_last_successful_time{job=\"kube-state-metrics\",namespace=~\"garage|garage-snapshots\",namespace=~@namespace,cronjob=\"garage-bootstrap\"}) or max by (namespace) (kube_cronjob_created{job=\"kube-state-metrics\",namespace=~\"garage|garage-snapshots\",namespace=~@namespace,cronjob=\"garage-bootstrap\"}))) / 60",
+  "check": "(time() - (max by (namespace) (kube_cronjob_status_last_successful_time{job=\"kube-state-metrics\",namespace=~\"garage|garage-snapshots\",namespace=~@namespace,cronjob=\"garage-bootstrap\"}) or max by (namespace) (kube_cronjob_created{job=\"kube-state-metrics\",namespace=~\"garage|garage-snapshots\",namespace=~@namespace,cronjob=\"garage-bootstrap\"}))) / 60",
+  "condition": "lt",
+  "limit": 60.0,
+  "steps": "Read the log of the newest garage-bootstrap Job in the namespace. Its last line names each part that failed, and an ERROR line above it gives the reason. If every call gets a 5xx, check the Garage nodes first.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/garage-bootstrap.md"
+    }
+  ]
+}
