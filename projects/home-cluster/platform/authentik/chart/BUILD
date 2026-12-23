@@ -105,6 +105,20 @@ py_test(
     ],
 )
 
+py_test(
+    name = "sign_in_clients_test",
+    srcs = ["sign_in_clients_test.py"],
+    data = [
+        ":chart",
+        "@multitool//tools/helm",
+    ],
+    env = {"HELM_BIN": "$(rootpath @multitool//tools/helm)"},
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
 # The Grimoire blueprints from the hub (HOME-1833): off by default, and
 # enabling them adds only their own ConfigMap keys.
 py_test(
