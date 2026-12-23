@@ -8,15 +8,9 @@ if [[ -z "$workspace" ]]; then
 fi
 cd "$workspace"
 
-# Fast path: sync non-Go generated files (zero-write when unchanged) and skip
-# --seed-go / Gazelle / --post-gazelle when the hermetic Go input+output stamp matches.
-if ./bazel/sync/bazel-sync --check-go-stamp; then
-	exit 0
-fi
-
-./bazel/sync/bazel-sync --seed-go
-
 repo_config="$workspace/bazel/generated.go_repo_config.WORKSPACE"
+kept_gazelle="$workspace/bazel/.homelab-gazelle"
+kept_stamp="$workspace/bazel/.gazelle-binary.stamp"
 
 bazel_cmd() {
 	if command -v bazel >/dev/null 2>&1; then
@@ -32,53 +26,83 @@ gazelle_stamp() {
 	python3 - "$workspace" <<'PY'
 import hashlib, pathlib, sys
 root = pathlib.Path(sys.argv[1])
+# The files that decide what //:gazelle_binary contains. A kept binary must not
+# outlive a change of its code, Go version, modules or build options.
+inputs = (
+    ".bazelrc",
+    ".bazelversion",
+    "BUILD",
+    "MODULE.bazel",
+    "bazel/helm/gazelle",
+    "bazel/patches",
+    "bazel/remote.bazelrc",
+    "bazel/sync/sync-all.sh",
+    "bazel/tools/preset.bazelrc",
+    "go.mod",
+    "go.sum",
+    "user.bazelrc",
+)
 h = hashlib.sha256()
-for rel in ("BUILD", "MODULE.bazel"):
-    p = root / rel
-    if p.is_file():
-        h.update(rel.encode() + b"\0" + p.read_bytes() + b"\0")
-helm_dir = root / "bazel/helm/gazelle"
-if helm_dir.is_dir():
-    for p in sorted(helm_dir.rglob("*.go")):
-        h.update(p.relative_to(root).as_posix().encode() + b"\0" + p.read_bytes() + b"\0")
+for rel in inputs:
+    top = root / rel
+    for p in sorted(top.rglob("*")) if top.is_dir() else [top]:
+        if p.is_file():
+            h.update(p.relative_to(root).as_posix().encode() + b"\0" + p.read_bytes() + b"\0")
 print(h.hexdigest())
 PY
 }
 
-resolve_gazelle_bin() {
+installed_gazelle() {
 	if [[ -n "${HOMELAB_GAZELLE_BIN:-}" && -x "$HOMELAB_GAZELLE_BIN" ]]; then
 		printf '%s\n' "$HOMELAB_GAZELLE_BIN"
-		return 0
-	fi
-	if command -v homelab-gazelle >/dev/null 2>&1; then
+	else
 		command -v homelab-gazelle
+	fi
+}
+
+# True when the last sync used a kept binary and an input of it changed since.
+kept_gazelle_is_stale() {
+	[[ -f "$kept_stamp" ]] && ! installed_gazelle >/dev/null &&
+		[[ "$(cat "$kept_stamp")" != "$(gazelle_stamp)" ]]
+}
+
+resolve_gazelle_bin() {
+	if installed_gazelle; then
 		return 0
 	fi
-	local cached="$workspace/bazel/.homelab-gazelle"
 	local built="$workspace/bazel-bin/gazelle_binary_/gazelle_binary"
-	local stamp_file="$workspace/bazel/.gazelle-binary.stamp"
 	local want_stamp=""
 	want_stamp="$(gazelle_stamp)"
-	if [[ -x "$cached" && -f "$stamp_file" && "$(cat "$stamp_file")" == "$want_stamp" ]]; then
-		printf '%s\n' "$cached"
+	if [[ -x "$kept_gazelle" && -f "$kept_stamp" && "$(cat "$kept_stamp")" == "$want_stamp" ]]; then
+		printf '%s\n' "$kept_gazelle"
 		return 0
 	fi
 	local bazel_bin=""
 	if bazel_bin="$(bazel_cmd)"; then
 		# --remote_download_toplevel ensures the binary is materialized locally even
-		# when --config=ci enables --remote_download_outputs=minimal.
-		"$bazel_bin" build --config=ci --remote_download_toplevel //:gazelle_binary >&2
+		# when --config=ci enables --remote_download_outputs=minimal. A failed build
+		# leaves the previous binary in place, and it must not get the new stamp.
+		"$bazel_bin" build --config=ci --remote_download_toplevel //:gazelle_binary >&2 || return 1
 		if [[ -x "$built" ]]; then
-			cp -fL "$built" "$cached.tmp"
-			chmod 0755 "$cached.tmp"
-			mv -f "$cached.tmp" "$cached"
-			printf '%s\n' "$want_stamp" >"$stamp_file"
-			printf '%s\n' "$cached"
+			cp -fL "$built" "$kept_gazelle.tmp"
+			chmod 0755 "$kept_gazelle.tmp"
+			mv -f "$kept_gazelle.tmp" "$kept_gazelle"
+			printf '%s\n' "$want_stamp" >"$kept_stamp"
+			printf '%s\n' "$kept_gazelle"
 			return 0
 		fi
 	fi
 	return 1
 }
+
+# Fast path: sync non-Go generated files (zero-write when unchanged) and skip
+# --seed-go / Gazelle / --post-gazelle when the hermetic Go input+output stamp matches.
+# A new generator can write other files from the same Go inputs, so it always runs.
+if ! kept_gazelle_is_stale && ./bazel/sync/bazel-sync --check-go-stamp; then
+	exit 0
+fi
+
+./bazel/sync/bazel-sync --seed-go
 
 if [[ -f "$repo_config" ]] && gazelle_bin="$(resolve_gazelle_bin)"; then
 	BUILD_WORKSPACE_DIRECTORY="$workspace" \
