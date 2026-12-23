@@ -1,0 +1,104 @@
+rule_files: [garage-writes.yml]
+evaluation_interval: 1m
+tests:
+  # The first refusal at minute 30 makes the series.
+  - name: a daily writer is refused once
+    interval: 1m
+    input_series:
+      - series: 'up{job="garage",pod="garage-0"}'
+        values: "1x100"
+      - series: 'api_s3_error_counter{job="garage",pod="garage-0",api_endpoint="PutObject",status_code="403"}'
+        values: "_x30 1x70"
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: GarageWritesRefused
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: GarageWritesRefused
+        exp_alerts: &refused
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Garage refused 1 writes with a 403 in the last hour (threshold 0): a bucket is full, or a key has no write access"
+              action: 'Read the "error 403" lines in the logs of the Garage pods within 20 minutes. They name the bucket and the reason.'
+              graph: job:garage_refused_writes:increase1h
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/GarageWritesRefused"
+      - eval_time: 89m
+        alertname: GarageWritesRefused
+        exp_alerts: *refused
+      - eval_time: 90m
+        alertname: GarageWritesRefused
+        exp_alerts: []
+
+  # Three old refusals, and two new ones at minute 120.
+  - name: a series that exists already
+    interval: 1m
+    input_series:
+      - series: 'api_s3_error_counter{job="garage",pod="garage-1",api_endpoint="UploadPart",status_code="403"}'
+        values: "3x119 5x60"
+    promql_expr_test:
+      - expr: job:garage_refused_writes:increase1h
+        eval_time: 119m
+        exp_samples:
+          - labels: job:garage_refused_writes:increase1h
+            value: 0
+      - expr: job:garage_refused_writes:increase1h
+        eval_time: 120m
+        exp_samples:
+          - labels: job:garage_refused_writes:increase1h
+            value: 2
+      - expr: job:garage_refused_writes:increase1h
+        eval_time: 178m
+        exp_samples:
+          - labels: job:garage_refused_writes:increase1h
+            value: 2
+
+  - name: each write of an object counts, and nothing else
+    interval: 1m
+    input_series:
+      - series: 'api_s3_error_counter{job="garage",pod="garage-0",api_endpoint="PutObject",status_code="403"}'
+        values: "1x5"
+      - series: 'api_s3_error_counter{job="garage",pod="garage-1",api_endpoint="PutObject",status_code="403"}'
+        values: "1x5"
+      - series: 'api_s3_error_counter{job="garage",pod="garage-0",api_endpoint="CopyObject",status_code="403"}'
+        values: "1x5"
+      - series: 'api_s3_error_counter{job="garage",pod="garage-0",api_endpoint="CreateMultipartUpload",status_code="403"}'
+        values: "1x5"
+      - series: 'api_s3_error_counter{job="garage",pod="garage-0",api_endpoint="UploadPart",status_code="403"}'
+        values: "1x5"
+      - series: 'api_s3_error_counter{job="garage",pod="garage-0",api_endpoint="UploadPartCopy",status_code="403"}'
+        values: "1x5"
+      - series: 'api_s3_error_counter{job="garage",pod="garage-0",api_endpoint="CompleteMultipartUpload",status_code="403"}'
+        values: "1x5"
+      - series: 'api_s3_error_counter{job="garage",pod="garage-0",api_endpoint="GetObject",status_code="403"}'
+        values: "10x5"
+      - series: 'api_s3_error_counter{job="garage",pod="garage-0",api_endpoint="DeleteObject",status_code="403"}'
+        values: "10x5"
+      - series: 'api_s3_error_counter{job="garage",pod="garage-0",api_endpoint="PutBucketLifecycleConfiguration",status_code="403"}'
+        values: "10x5"
+      - series: 'api_s3_error_counter{job="garage",pod="garage-0",api_endpoint="PutObject",status_code="503"}'
+        values: "10x5"
+    promql_expr_test:
+      - expr: job:garage_refused_writes:increase1h
+        eval_time: 5m
+        exp_samples:
+          - labels: job:garage_refused_writes:increase1h
+            value: 7
+
+  # The page says Pass for 0, and Unknown without a number.
+  - name: no refusal is 0 only while a scrape works
+    interval: 1m
+    input_series:
+      - series: 'up{job="garage",pod="garage-0"}'
+        values: "1x5 0x5"
+      - series: 'up{job="other",pod="other-0"}'
+        values: "1x10"
+    promql_expr_test:
+      - expr: job:garage_refused_writes:increase1h
+        eval_time: 5m
+        exp_samples:
+          - labels: job:garage_refused_writes:increase1h
+            value: 0
+      - expr: job:garage_refused_writes:increase1h
+        eval_time: 10m
+        exp_samples: []

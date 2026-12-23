@@ -21,6 +21,7 @@ configMapGenerator:
       - etcd-snapshots.yml
       - failed-pods.yml
       - garage-bootstrap.yml
+      - garage-writes.yml
       - garage.yml
       - jobs.yml
       - node-oom.yml

@@ -2132,6 +2132,7 @@ emptyDir: a restart forgets them.
 | [GarageNodeDown](https://factory-runbooks.jomcgi.dev/GarageNodeDown) | [garage](platform/prometheus/resources/rules/garage.md) |
 | [GaragePodRestarting](https://factory-runbooks.jomcgi.dev/GaragePodRestarting) | [garage](platform/prometheus/resources/rules/garage.md) |
 | [GarageResyncErrors](https://factory-runbooks.jomcgi.dev/GarageResyncErrors) | [garage](platform/prometheus/resources/rules/garage.md) |
+| [GarageWritesRefused](https://factory-runbooks.jomcgi.dev/GarageWritesRefused) | [garage-writes](platform/prometheus/resources/rules/garage-writes.md) |
 | [HomeAssistantBackupStale](https://factory-runbooks.jomcgi.dev/HomeAssistantBackupStale) | [home-assistant-backups](platform/prometheus/resources/rules/home-assistant-backups.md) |
 | [RecoveryCronJobMissing](https://factory-runbooks.jomcgi.dev/RecoveryCronJobMissing) | [recovery-jobs](platform/prometheus/resources/rules/recovery-jobs.md) |
 | [ClaudeScratchCleanupFailed](https://factory-runbooks.jomcgi.dev/ClaudeScratchCleanupFailed) | [nodes](platform/prometheus/resources/rules/nodes.md) |
