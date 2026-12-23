@@ -266,6 +266,51 @@ func TestBuildSummitsOmitsFaultyFields(t *testing.T) {
 	}
 }
 
+// One sound field is worth a publication. A run without one must not replace the last
+// snapshot, whose values are of use for 12 hours.
+func TestUKVRunNeedsAValue(t *testing.T) {
+	cells := [4]float32{5, 9, 100, 300} // in the order of ukvFields
+	faulty, empty := flat(5), flat(float32(math.NaN()))
+	faulty[0][0] = ukvFill // not the sampled cell
+	// The run has the files of T+12 and T+54. In the other fields they are:
+	for name, others := range map[string][2][][]float32{"faulty at T+54": {flat(5), faulty}, "empty": {empty, empty}} {
+		for sound := range len(cells) + 1 { // the last is no field
+			files := map[string][][]float32{}
+			for k, field := range ukvFields {
+				grids := others
+				if k == sound {
+					grids = [2][][]float32{flat(cells[k]), nil} // one value in the run
+				}
+				for step := 12; step <= ukvHorizon; step++ {
+					_, key, _ := strings.Cut(ukvKey("", ukvTestRun, step, field), "Z-")
+					files[strings.TrimSuffix(key, ".nc")] = map[int][][]float32{12: grids[0], ukvHorizon: grids[1]}[step]
+				}
+			}
+			payload, err := buildSummits(serveUKV(t, files), []walk{ukvTestWalk}, ukvTestRun, ukvTestRun.Add(12*time.Hour))
+			if sound == len(cells) {
+				if err == nil {
+					t.Errorf("each field is %s: published %s", name, payload)
+				}
+				continue
+			}
+			if err != nil {
+				t.Errorf("only %s is sound, the others are %s: %v", ukvFields[sound], name, err)
+				continue
+			}
+			d, err := summits.Parse(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := d.Points[0].Hours[0]
+			for k, value := range []*float64{h.Wind, h.Gust, h.Cloud, h.Freezing} {
+				if (value != nil) != (k == sound) {
+					t.Errorf("only %s is sound, the others are %s: published %s", ukvFields[sound], name, payload)
+				}
+			}
+		}
+	}
+}
+
 // smooth is a field with the same mean step along both axes.
 func smooth(ny, nx int) [][]float32 {
 	g := make([][]float32, ny)

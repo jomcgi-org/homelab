@@ -336,7 +336,6 @@ func buildSummits(src ukvSource, walks []walk, run, now time.Time) ([]byte, erro
 	if elapsed := now.Truncate(time.Hour).Sub(run); elapsed > 0 {
 		first = int(elapsed / time.Hour)
 	}
-	fetched := 0
 	// dropped holds, for each field, the first fault found in the run.
 	dropped := make([]string, len(ukvFields))
 	drop := func(k int, valid time.Time, why string) {
@@ -361,7 +360,6 @@ func buildSummits(src ukvSource, walks []walk, run, now time.Time) ([]byte, erro
 				return nil, fmt.Errorf("UKV T+%d %s: grid differs from orography", step, name)
 			}
 			present = true
-			fetched++
 			if why := g.fault(orography); why != "" {
 				drop(k, valid, why)
 				continue
@@ -412,9 +410,6 @@ func buildSummits(src ukvSource, walks []walk, run, now time.Time) ([]byte, erro
 			s.point.Hours = append(s.point.Hours, h)
 		}
 	}
-	if fetched == 0 {
-		return nil, errors.New("no UKV hours fetched")
-	}
 	var omissions []summits.Omission
 	for k, why := range dropped {
 		if why != "" {
@@ -422,6 +417,7 @@ func buildSummits(src ukvSource, walks []walk, run, now time.Time) ([]byte, erro
 		}
 	}
 	points := make([]summits.Point, len(samples))
+	values := 0
 	for n, s := range samples {
 		points[n] = s.point
 		if points[n].Hours == nil {
@@ -429,11 +425,16 @@ func buildSummits(src ukvSource, walks []walk, run, now time.Time) ([]byte, erro
 		}
 		for h := range points[n].Hours {
 			for k, why := range dropped {
-				if why != "" {
-					*field(&points[n].Hours[h], k) = nil
+				if v := field(&points[n].Hours[h], k); why != "" {
+					*v = nil
+				} else if *v != nil {
+					values++
 				}
 			}
 		}
+	}
+	if values == 0 {
+		return nil, errors.New("UKV run has no sound value at a walk start, so the last snapshot stays")
 	}
 	payload, err := json.Marshal(summits.Snapshot{
 		SchemaVersion: 1, GeneratedAt: now, RunAt: run, Source: summits.Source,
