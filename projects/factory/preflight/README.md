@@ -4,7 +4,8 @@ Three command-line tools that give an invariant agent cheap, bounded context
 before it reads code (HOME-1438). They use only the Python standard library.
 Design and reasons: [invariant agents](../../../docs/agents/invariant-agents.md).
 
-The weekly Fable reliability agent (`fable.enabled: true`, `fable.workersAI: true`) runs `preflight.surface_scan` and `preflight.preload_protocol` live.
+Run them by hand in a checkout. The prompt of the weekly v2 `fable` pass names
+them, but its sandbox gets no checkout and no Workers AI route.
 
 ## Quickstart
 
@@ -132,14 +133,18 @@ outside the top set has `"model": null`. `rank_source` is `model` or
 
 ### Audit a change to a model
 
-`fidelity_audit` compares two revisions with `--base` and `--head`, or two
-directory trees with `--base-dir` and `--head-dir`. The deterministic tier
-uses no model. Its finding kinds:
+`fidelity_audit` reports what a merge of `--head` into `--base` changes. A
+branch that is only behind has no finding, and a check that only `--base` has
+counts too. A merge conflict is a tool error, so rebase first. The merge needs
+Git 2.38. To compare two versions of one branch, such as before and after an
+amended commit, give two directory trees with `--base-dir` and `--head-dir`.
+
+The deterministic tier uses no model. Its finding kinds:
 
 | Kind | Meaning |
 | --- | --- |
 | `invariant_removed`, `property_removed` | A TLC config no longer checks the name |
-| `invariant_changed` | The body of an invariant, or of an operator it uses, changed or went. `before` and `after` hold the bodies without comments |
+| `invariant_changed` | The body of an invariant, or of an operator of the same module that it uses, changed or went. `before` and `after` hold the bodies without comments |
 | `tlc_test_removed` | A `tlc_test` target went. Targets come from direct `tlc_test(...)` calls and from the `tests` list of `tla_spec_tests(...)`; a move between the two forms with the same targets is no finding |
 | `expect_fail_dropped` | A `tlc_test` lost `expect = "fail"` |
 | `tlc_test_changed` | A kept `tlc_test` has a different `cfg`, `invariant`, `spec` or `tags`, such as a weaker config or `tags = ["manual"]` |
@@ -152,6 +157,11 @@ uses no model. Its finding kinds:
 
 The kind names are the contract that the Go port (#9355) shares. The
 `detail`, `before` and `after` text can differ between the two.
+
+No finding is no proof that the model is as strong as before. The tool does not
+compare `Init`, `Next`, fairness, an `ASSUME`, a `SPECIFICATION` line, a
+constant replacement (`X <- Y`), or an operator that an invariant takes from
+another module. Read the diff for those.
 
 The triage tier asks `clef-flash` three questions about each changed hunk of
 an anchored `.go`, `.py`, `.ts` or `.tsx` file: `changes_state_transition`,
@@ -170,7 +180,8 @@ labels. It does not read or change the deterministic findings.
 ```
 
 The exit code is 0 by default. With `--enforce` it is 1 when `deterministic`
-has a finding. A tool error, such as an unknown revision, exits 2.
+has a finding. A tool error, such as an unknown revision, a merge conflict or
+a missing directory, exits 2.
 
 `--drift-json` schema:
 
@@ -181,7 +192,10 @@ has a finding. A tool error, such as an unknown revision, exits 2.
                          "change": "body", "callee": ""}]}]}
 ```
 
-`change` is `body`, `callee` or `missing`.
+`change` is `body`, `callee`, `missing`, `anchor-removed` or `manifest-removed`.
+[drift.py](../../../bazel/tla/drift.py) `pr-drift` writes this report and defines
+the values. It compares the two commits that you name, so give it the merge
+base: `--base "$(git merge-base origin/main HEAD)"`.
 
 ### Test
 
@@ -193,7 +207,7 @@ ci test -- //projects/factory/preflight/...
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| Each model result has reason `http` | The sandbox has no `workers-ai` egress route, so the gateway answers 403 | Add `workers-ai` to the Agent's `egressPolicyRefs` |
+| Each model result has reason `http` | The sandbox has no `workers-ai` egress route, so the gateway answers 403 | Add `--offline`. The v2 egress policy has no Workers AI route |
 | Each model result has reason `malformed` | The model answer does not map each question to a boolean | Read `_answers` in `workers_ai.py` and compare it with one live answer |
 | Results change to reason `cap` during a run | The run reached `--max-requests` or `--max-input-bytes` | Raise the flag for that run |
 | `callgraph.status` is `unrecognized` | The Mandoline result has no `caller` and `callee` objects and no `callers` or `callees` lists | Compare `_edges` in `preload_protocol.py` with the result |

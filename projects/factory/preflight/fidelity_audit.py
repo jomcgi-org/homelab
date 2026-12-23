@@ -32,7 +32,8 @@ TRIAGE_SUFFIXES = (".go", ".py", ".ts", ".tsx")
 HUNK_BYTES = 6000
 TEXT_LIMIT = 2000
 LOCK_NAME = "tla-manifest.lock.json"
-DRIFT_CHANGES = ("body", "callee", "missing")
+# The `change` values of `bazel/tla/drift.py pr-drift`.
+DRIFT_CHANGES = ("body", "callee", "missing", "anchor-removed", "manifest-removed")
 
 _CFG_SECTIONS = {
     "SPECIFICATION", "INIT", "NEXT", "INVARIANT", "INVARIANTS", "PROPERTY",
@@ -80,9 +81,12 @@ class SnapshotDiff:
 def directory_diff(base: Path, head: Path) -> SnapshotDiff:
     """Two directory trees as a SnapshotDiff."""
 
+    def fail(error: OSError) -> None:
+        raise error
+
     def load(root: Path) -> dict[str, str]:
         files = {}
-        for directory, subdirs, names in os.walk(root):
+        for directory, subdirs, names in os.walk(root, onerror=fail):
             subdirs[:] = [d for d in subdirs if d != ".git"]
             for name in names:
                 path = Path(directory) / name
@@ -95,10 +99,16 @@ def directory_diff(base: Path, head: Path) -> SnapshotDiff:
 
 
 class GitDiff:
-    """`git diff base..head` in a checkout."""
+    """What a merge of `head` into `base` changes.
+
+    Work that only `base` has is no removal, and its new checks count.
+    """
 
     def __init__(self, repo: Path, base: str, head: str) -> None:
-        self._repo, self._revs = repo, {"base": base, "head": head}
+        self._repo = repo
+        # The exit code is 1 for a conflict, and the output names the files.
+        merged = self._git("merge-tree", "--write-tree", "--name-only", base, head)
+        self._revs = {"base": base, "head": merged.decode().split()[0]}
         self._paths: dict[str, list[str]] = {}
         self._known: dict[str, set[str]] = {}
 
@@ -112,7 +122,10 @@ class GitDiff:
 
     def paths(self, side: str) -> list[str]:
         if side not in self._paths:
-            out = self._git("ls-tree", "-r", "--name-only", "-z", self._revs[side])
+            # `git diff` prints paths from the root, and `git ls-tree` does not.
+            out = self._git(
+                "ls-tree", "-r", "--full-tree", "--name-only", "-z", self._revs[side]
+            )
             self._paths[side] = sorted(os.fsdecode(p) for p in out.split(b"\0") if p)
             self._known[side] = set(self._paths[side])
         return self._paths[side]
@@ -129,6 +142,7 @@ class GitDiff:
         out = self._git(
             "diff",
             "--name-only",
+            "--no-relative",
             "--no-renames",
             "-z",
             self._revs["base"],
@@ -510,15 +524,27 @@ def _invariant_names(source: Any, side: str, directory: str) -> set[str]:
     return names
 
 
+def _checked_names(source: Any) -> set[str]:
+    """Names that a config or a tlc_test of any spec checks on the base side.
+
+    A spec in another directory can check an invariant of a shared module.
+    """
+    names: set[str] = set()
+    for directory in {
+        os.path.dirname(p) for p in source.paths("base") if p.endswith(".tla")
+    }:
+        names |= _invariant_names(source, "base", directory)
+    return names
+
+
 def _audit_tla(
-    source: Any, path: str, before: str, after: str | None
+    path: str, before: str, after: str | None, checked: set[str]
 ) -> list[dict[str, str]]:
     if after is None:
         return [_finding("spec_removed", path, "TLA+ module deleted")]
     old, new = parse_operators(before), parse_operators(after)
-    names = _invariant_names(source, "base", os.path.dirname(path))
     findings = []
-    for name, origin in sorted(_closure(names, old).items()):
+    for name, origin in sorted(_closure(checked, old).items()):
         if old[name] == new.get(name):
             continue
         reach = (
@@ -612,15 +638,14 @@ def drift_findings(document: Any) -> tuple[list[dict[str, str]], set[str]]:
             callee = anchor.get("callee", "")
             if not isinstance(callee, str):
                 raise ValueError("drift JSON: callee must be a string")
-            detail = (
-                f"{text(spec, 'spec')} anchor {text(anchor, 'name')} "
-                f"({text(anchor, 'symbol')}): {anchor['change']}"
-            )
+            manifest, file = text(spec, "manifest"), text(anchor, "file")
+            symbol = f" anchor {text(anchor, 'name')} ({text(anchor, 'symbol')})"
+            # The anchor of a removed manifest has no name, file or symbol.
+            detail = f"{text(spec, 'spec')}{symbol if file else ''}: {anchor['change']}"
             if callee:
                 detail += f" {callee}"
-            findings.append(_finding("manifest_drift", text(anchor, "file"), detail))
-            anchored.add(anchor["file"])
-            text(spec, "manifest")
+            findings.append(_finding("manifest_drift", file or manifest, detail))
+            anchored.add(file)
     return findings, anchored
 
 
@@ -662,14 +687,16 @@ def deterministic(
             anchored |= files
         except ValueError as error:
             findings.append(_finding("drift_input_invalid", "", str(error)))
-    scope = []
+    scope, checked = [], None
     for path in source.changed():
         before, after = source.read("base", path), source.read("head", path)
         in_scope = path in anchored
         if path.endswith(".tla"):
             in_scope = True
             if before is not None:
-                findings += _audit_tla(source, path, before, after)
+                if checked is None:
+                    checked = _checked_names(source)
+                findings += _audit_tla(path, before, after, checked)
         elif path.endswith(".cfg") and (is_tlc_cfg(before) or is_tlc_cfg(after)):
             in_scope = True
             if before is not None:
@@ -750,8 +777,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--repo-root", default=".", help="git checkout for --base and --head"
     )
-    parser.add_argument("--base", help="base revision")
-    parser.add_argument("--head", help="head revision")
+    parser.add_argument("--base", help="revision that --head merges into")
+    parser.add_argument("--head", help="revision to audit")
     parser.add_argument("--base-dir", help="base tree on disk, in place of git")
     parser.add_argument("--head-dir", help="head tree on disk, in place of git")
     parser.add_argument("--drift-json", help="manifest drift report, schema version 1")
@@ -763,23 +790,28 @@ def main(argv: list[str] | None = None) -> int:
     workers_ai.add_arguments(parser)
     args = parser.parse_args(argv)
 
-    if args.base_dir and args.head_dir:
-        source: Any = directory_diff(Path(args.base_dir), Path(args.head_dir))
-    elif args.base and args.head:
-        source = GitDiff(Path(args.repo_root), args.base, args.head)
-    else:
+    directories = args.base_dir and args.head_dir
+    if not directories and not (args.base and args.head):
         parser.error("give --base and --head, or --base-dir and --head-dir")
     drift = None
     if args.drift_json:
         try:
-            drift = json.loads(Path(args.drift_json).read_text(encoding="utf-8"))
+            # A null report is an invalid one. It must not read as "no report".
+            drift = json.loads(Path(args.drift_json).read_text(encoding="utf-8")) or {}
         except (OSError, ValueError) as error:
             # An unreadable report is a finding, so it cannot look like "no drift".
             drift = {"unreadable": str(error)}
     try:
+        source: Any = (
+            directory_diff(Path(args.base_dir), Path(args.head_dir))
+            if directories
+            else GitDiff(Path(args.repo_root), args.base, args.head)
+        )
         report = audit(source, workers_ai.from_args(args), drift)
-    except (OSError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"fidelity_audit: {error}", file=sys.stderr)
+        for output in (getattr(error, "stdout", None), getattr(error, "stderr", None)):
+            sys.stderr.write((output or b"").decode(errors="replace"))
         return 2
     json.dump(report, sys.stdout, indent=1)
     sys.stdout.write("\n")
