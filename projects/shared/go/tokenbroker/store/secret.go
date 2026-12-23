@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -114,6 +116,44 @@ func (s *SecretStore) SecretName(name string) string {
 	return s.NamePrefix + name
 }
 
+// refusedError is a refusal by the API server without the server's text, which
+// can quote the Secret in its message and in its reason. errors.Is and the
+// apierrors predicates still see the cause.
+type refusedError struct {
+	cause error
+	code  int
+}
+
+func (e *refusedError) Error() string {
+	return fmt.Sprintf("API server refused the grant Secret request: %d %s", e.code, http.StatusText(e.code))
+}
+
+func (e *refusedError) Unwrap() error { return e.cause }
+
+func hideRefusal(err error) error {
+	var refusal apierrors.APIStatus
+	if !errors.As(err, &refusal) {
+		return err
+	}
+	return &refusedError{cause: err, code: int(refusal.Status().Code)}
+}
+
+func (s *SecretStore) get(ctx context.Context, name string) (*corev1.Secret, error) {
+	secret, err := s.Client.CoreV1().Secrets(s.Namespace).Get(ctx, s.SecretName(name), metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil, fmt.Errorf("chart-managed OAuth Secret %q not found", s.SecretName(name))
+	}
+	return secret, hideRefusal(err)
+}
+
+// put writes the grant over the Secret that get returned. The API server
+// refuses it when another writer changed the Secret since.
+func (s *SecretStore) put(ctx context.Context, secret *corev1.Secret, g Grant) error {
+	secret.Data = data(g)
+	_, err := s.Client.CoreV1().Secrets(s.Namespace).Update(ctx, secret, metav1.UpdateOptions{})
+	return hideRefusal(err)
+}
+
 func (s *SecretStore) LoadGrant(name string) (Grant, error) {
 	return s.LoadGrantContext(s.ctx(), name)
 }
@@ -121,39 +161,26 @@ func (s *SecretStore) LoadGrant(name string) (Grant, error) {
 func (s *SecretStore) LoadGrantContext(ctx context.Context, name string) (Grant, error) {
 	ctx, cancel := context.WithTimeout(ctx, RequestTimeout)
 	defer cancel()
-	secret, err := s.Client.CoreV1().Secrets(s.Namespace).Get(ctx, s.SecretName(name), metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return Grant{}, fmt.Errorf("chart-managed OAuth Secret %q not found", s.SecretName(name))
-	}
+	secret, err := s.get(ctx, name)
 	if err != nil {
 		return Grant{}, err
 	}
-	b, err := grantVersion(secret.Data)
+	g, err := grantVersion(secret.Data)
 	if err != nil {
 		return Grant{}, err
 	}
-	b.Name = name
-	decode := func(key string) (string, error) {
-		v, ok := secret.Data[key]
-		if !ok {
-			return "", nil
-		}
-		return string(v), nil
+	g.Name = name
+	g.TokenBundle = TokenBundle{
+		IDToken:      string(secret.Data["id_token"]),
+		AccessToken:  string(secret.Data["access_token"]),
+		RefreshToken: string(secret.Data["refresh_token"]),
+		AccountID:    string(secret.Data["account_id"]),
+		LastRefresh:  g.LastRefresh,
 	}
-	if b.TokenBundle.IDToken, err = decode("id_token"); err != nil {
-		return b, err
-	}
-	b.TokenBundle.AccessToken, _ = decode("access_token")
-	b.TokenBundle.RefreshToken, _ = decode("refresh_token")
-	b.TokenBundle.AccountID, _ = decode("account_id")
-	if v, _ := decode("expires_at"); v != "" {
-		b.TokenBundle.ExpiresAt, err = time.Parse(time.RFC3339Nano, v)
-		if err != nil {
-			return b, fmt.Errorf("parse expires_at: %w", err)
-		}
-	}
-	b.TokenBundle.LastRefresh = b.LastRefresh
-	return b, nil
+	// An unreadable expiry counts as unknown: the next refresh replaces it. An
+	// error here would also stop a new device login, which reads the grant first.
+	g.TokenBundle.ExpiresAt, _ = time.Parse(time.RFC3339Nano, string(secret.Data["expires_at"]))
+	return g, nil
 }
 
 func data(g Grant) map[string][]byte {
@@ -174,17 +201,11 @@ func data(g Grant) map[string][]byte {
 func (s *SecretStore) SaveGrant(g Grant) error {
 	ctx, cancel := context.WithTimeout(s.ctx(), RequestTimeout)
 	defer cancel()
-	secrets := s.Client.CoreV1().Secrets(s.Namespace)
-	current, err := secrets.Get(ctx, s.SecretName(g.Name), metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return fmt.Errorf("chart-managed OAuth Secret %q not found", s.SecretName(g.Name))
-	}
+	current, err := s.get(ctx, g.Name)
 	if err != nil {
 		return err
 	}
-	current.Data = data(g)
-	_, err = secrets.Update(ctx, current, metav1.UpdateOptions{})
-	return err
+	return s.put(ctx, current, g)
 }
 
 var ErrGrantNotNewer = errors.New("grant_not_newer")
@@ -197,11 +218,7 @@ func (s *SecretStore) SaveGrantIfNewer(g Grant) error {
 func (s *SecretStore) SaveGrantIfNewerContext(ctx context.Context, g Grant) error {
 	ctx, cancel := context.WithTimeout(ctx, RequestTimeout)
 	defer cancel()
-	secrets := s.Client.CoreV1().Secrets(s.Namespace)
-	current, err := secrets.Get(ctx, s.SecretName(g.Name), metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return fmt.Errorf("chart-managed OAuth Secret %q not found", s.SecretName(g.Name))
-	}
+	current, err := s.get(ctx, g.Name)
 	if err != nil {
 		return err
 	}
@@ -212,7 +229,5 @@ func (s *SecretStore) SaveGrantIfNewerContext(ctx context.Context, g Grant) erro
 	if (previous.LoginID != "" || !previous.LastRefresh.IsZero()) && CompareGrantVersion(g, previous) <= 0 {
 		return ErrGrantNotNewer
 	}
-	current.Data = data(g)
-	_, err = secrets.Update(ctx, current, metav1.UpdateOptions{})
-	return err
+	return s.put(ctx, current, g)
 }
