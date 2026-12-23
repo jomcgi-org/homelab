@@ -1,17 +1,12 @@
-# Non-blocking shadow PR checks running on gVisor-forked warm Bazel 9.x
+# Required PR and merge-queue checks running on gVisor-forked warm Bazel 9.x
 # runners backed by in-cluster NativeLink RBE (HOME-2497).
 #
 # Runs configured `bazel test --build_tests_only` directly on Skyframe +
 # NativeLink RBE (no unconfigured `rdeps(deps(tests(//...)), ...)` query) and
-# reports honest execution counts, cache hits, peak memory, and disk usage.
-#
-# A runner forks from the newest warm snapshot tag. While no tag is ready it
-# starts cold: no generated BUILD files, no BUILD generator, no Skyframe state.
-# One homelab-bazel-fork job checks the seed and runs the tests on the same
-# runner (one 15 GiB restore per PR). A lightweight ubuntu-24.04 job then
-# publishes the check status only when the runner was warm, so a cold runner
-# shows the checks as skipped instead of a false pass.
-name: PR checks (Bazel fork shadow)
+# all non-Docker parity gates in one single-restore job (`name: pr-checks`).
+# A runner forks from the newest warm snapshot tag. If no tag is ready and the
+# runner boots cold, the job fails closed instead of skipping a required check.
+name: PR checks
 
 on:
   pull_request:
@@ -40,47 +35,39 @@ permissions:
   packages: read
 
 concurrency:
-  group: pr-checks-bazel-fork-shadow-${{ github.event.pull_request.number || github.ref }}
+  group: pr-checks-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
-  shadow-runner:
-    name: Shadow runner
+  pr-checks:
+    name: pr-checks
     # Never dispatch untrusted external fork PRs onto self-hosted cluster runners.
-    # The status job needs this job, so it is skipped for them too.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'merge_group' ||
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: homelab-bazel-fork
-    timeout-minutes: 20
-    # Non-blocking shadow mode: a failure does not fail the workflow run, while
-    # the check itself stays red if this job crashes or tests fail.
-    continue-on-error: true
-    outputs:
-      warm: ${{ steps.state.outputs.warm }}
-      rc: ${{ steps.checks.outputs.rc }}
+    timeout-minutes: 25
     steps:
-      - name: Look for the warm seed
+      - name: Verify warm seed
         id: state
         run: |
           set -euo pipefail
           # A finished tag refresh (bazel-warm.sh) leaves both of these behind.
-          # Checking in-job avoids restoring a second 15 GiB snapshot per PR.
+          # Fail closed if a runner boots cold so branch protection and the
+          # merge queue never treat a skipped required check as passing.
           seed_commit="${BAZEL_SEED_COMMIT:-$(cat "${BAZEL_OUTPUT_USER_ROOT:-/bazel-out}/.seed-commit" 2>/dev/null || true)}"
           if [[ -n "${seed_commit}" && -x "${HOMELAB_GAZELLE_BIN:-/usr/bin/homelab-gazelle}" ]]; then
-            echo "warm=true" >> "${GITHUB_OUTPUT}"
             echo "Warm runner, seeded at \`${seed_commit:0:12}\`." >> "${GITHUB_STEP_SUMMARY}"
           else
-            reason="No warm snapshot tag is ready, so this runner is cold and the shadow checks are skipped."
-            echo "warm=false" >> "${GITHUB_OUTPUT}"
+            reason="No warm snapshot tag is ready. Failing closed instead of skipping required pr-checks."
             echo "${reason}" >> "${GITHUB_STEP_SUMMARY}"
-            echo "::warning title=Cold Bazel runner::${reason}"
+            echo "::error title=Cold Bazel runner::${reason}"
+            exit 1
           fi
 
-      - name: Run shadow PR checks on warm gVisor-fork Bazel runner
+      - name: Run PR checks on warm gVisor-fork Bazel runner
         id: checks
-        if: steps.state.outputs.warm == 'true'
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
@@ -88,7 +75,7 @@ jobs:
           INPUT_REF: ${{ inputs.ref }}
           INPUT_BASE_REF: ${{ inputs.base_ref }}
           INPUT_TARGET: ${{ inputs.target }}
-          SHADOW_GHCR_AUTH: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_READ_AUTH: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
 
@@ -153,12 +140,12 @@ jobs:
 
           # Configure read-only GHCR auth from built-in GITHUB_TOKEN without
           # requiring the docker CLI inside gVisor sandboxes.
-          if [[ -n "${SHADOW_GHCR_AUTH:-}" ]]; then
+          if [[ -n "${GHCR_READ_AUTH:-}" ]]; then
             mkdir -p "${HOME}/.docker"
             chmod 700 "${HOME}/.docker"
             python3 -c '
           import base64, json, os
-          token = os.environ["SHADOW_GHCR_AUTH"]
+          token = os.environ["GHCR_READ_AUTH"]
           auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
           path = os.path.join(os.environ["HOME"], ".docker", "config.json")
           with open(path, "w") as f:
@@ -338,7 +325,7 @@ jobs:
               mirror_source=(--source)
             fi
             run_parity_gate "chart_mirrors" \
-              env GHCR_TOKEN="$SHADOW_GHCR_AUTH" GHCR_USER=x-access-token \
+              env GHCR_TOKEN="$GHCR_READ_AUTH" GHCR_USER=x-access-token \
                 python3 ./bazel/helm/mirror-chart.py check "${mirror_source[@]}" "${chart_mirrors[@]}"
           fi
 
@@ -416,9 +403,9 @@ jobs:
             parity_note="FAILED (${parity_failed[*]})"
           fi
 
-          # ---- 6. Publish honest shadow benchmark summary ------------------
+          # ---- 6. Publish honest benchmark summary -------------------------
           {
-            echo "### Bazel Fork Shadow PR Checks"
+            echo "### PR Checks (gVisor fork + NativeLink RBE)"
             echo
             echo "| Metric | Value |"
             echo "| --- | --- |"
@@ -447,25 +434,4 @@ jobs:
           else
             final_rc="${parity_rc}"
           fi
-          if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-            echo "rc=${final_rc}" >> "${GITHUB_OUTPUT}"
-          fi
           exit "${final_rc}"
-
-  shadow-pr-checks:
-    name: Shadow PR checks (gVisor fork + NativeLink RBE)
-    needs: shadow-runner
-    if: always() && needs.shadow-runner.outputs.warm == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    # Non-blocking shadow mode: a failure does not fail the workflow run, and no
-    # branch rule requires this check. The check itself still turns red on the PR.
-    continue-on-error: true
-    steps:
-      - name: Report warm shadow PR checks result
-        env:
-          SHADOW_RC: ${{ needs.shadow-runner.outputs.rc }}
-        run: |
-          set -euo pipefail
-          rc="${SHADOW_RC:-1}"
-          exit "${rc}"

@@ -1,8 +1,7 @@
-# Cancels queued or running non-blocking Bazel shadow checks when a PR closes
-# or merges, and sweeps orphaned merge_group shadow runs whose queue branches
-# have been destroyed whenever a new merge_group enters checks. Completed checks
-# are never touched.
-name: Cancel shadow PR checks on close
+# Cancels queued or running PR checks when a PR closes or merges, and sweeps
+# orphaned merge_group runs whose queue branches have been destroyed whenever a
+# new merge_group enters checks. Completed checks are never touched.
+name: Cancel stale PR checks on close
 
 on:
   pull_request:
@@ -15,8 +14,8 @@ on:
 permissions: {}
 
 jobs:
-  cancel-stale-shadow:
-    name: Cancel queued shadow runs
+  cancel-stale-pr-checks:
+    name: Cancel queued PR checks
     if: >-
       github.event_name == 'merge_group' ||
       github.event.pull_request.head.repo.full_name == github.repository
@@ -26,7 +25,7 @@ jobs:
       actions: write
       contents: read
     steps:
-      - name: Cancel stale shadow runs for closed PR or destroyed merge groups
+      - name: Cancel stale PR checks for closed PR or destroyed merge groups
         env:
           EVENT_NAME: ${{ github.event_name }}
           TOKEN: ${{ github.token }}
@@ -37,25 +36,25 @@ jobs:
           if [[ "${EVENT_NAME}" == "pull_request" ]]; then
             ids="$(
               GH_TOKEN="${TOKEN}" gh api \
-                "repos/${REPO}/actions/workflows/pr-checks-bazel-fork-shadow.yml/runs?head_sha=${HEAD_SHA}&per_page=100" \
+                "repos/${REPO}/actions/workflows/pr-checks.yml/runs?head_sha=${HEAD_SHA}&per_page=100" \
                 --jq '.workflow_runs[] | select(.status == "queued" or .status == "in_progress" or .status == "waiting" or .status == "pending") | .id'
             )"
             for id in ${ids}; do
-              echo "Cancelling stale shadow run ${id} for closed PR ${HEAD_SHA}"
+              echo "Cancelling stale PR check run ${id} for closed PR ${HEAD_SHA}"
               GH_TOKEN="${TOKEN}" gh api -X POST "repos/${REPO}/actions/runs/${id}/cancel" >/dev/null || true
             done
           else
             # GitHub Actions does not trigger workflows on merge_group:destroyed,
-            # so sweep active merge_group shadow runs whose queue ref is gone.
+            # so sweep active merge_group runs whose queue ref is gone.
             GH_TOKEN="${TOKEN}" gh api \
-              "repos/${REPO}/actions/workflows/pr-checks-bazel-fork-shadow.yml/runs?event=merge_group&per_page=100" \
+              "repos/${REPO}/actions/workflows/pr-checks.yml/runs?event=merge_group&per_page=100" \
               --jq '.workflow_runs[] | select(.status == "queued" or .status == "in_progress" or .status == "waiting" or .status == "pending") | "\(.id) \(.head_sha) \(.head_branch)"' |
             while read -r id sha branch; do
               [[ -z "${id}" || "${sha}" == "${HEAD_SHA}" ]] && continue
               if out="$(GH_TOKEN="${TOKEN}" gh api "repos/${REPO}/git/ref/heads/${branch}" 2>&1)"; then
                 :
               elif grep -q 'HTTP 404' <<<"${out}"; then
-                echo "Cancelling orphaned merge_group shadow run ${id} (${branch})"
+                echo "Cancelling orphaned merge_group run ${id} (${branch})"
                 GH_TOKEN="${TOKEN}" gh api -X POST "repos/${REPO}/actions/runs/${id}/cancel" >/dev/null || true
               fi
             done
