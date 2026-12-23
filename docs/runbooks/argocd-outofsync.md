@@ -110,7 +110,9 @@ Known wedge modes:
 
 - **Stuck PreSync hook Job**: a hook Job blocks the operation indefinitely.
 - **Dangling kustomize reference**: a file was deleted but is still listed in a `kustomization.yaml`. This puts the root into `ComparisonError` with `sync=Unknown`.
-- **Kept Job with a changed template**: an Application with `ServerSideDiff=true` dry-runs every rendered resource. If a kept Job's rendered template changes (a new image), the dry run fails with `field is immutable`, and the Application goes to `ComparisonError` with `sync=Unknown`. `ignoreDifferences` does not stop the dry run. `software-factory` stopped this way on 2026-11-25 on `discord-import-1`. Stop rendering the finished Job, or give each run a new Job name.
+- **Kept Job with a changed template**: since Argo CD 3.6, an Application with `ServerSideApply=true` dry-runs each object that is already in the cluster. A Job's pod template is immutable, so a new image or a new script hash fails the dry run with `field is immutable`. The Application goes to `ComparisonError` with `sync=Unknown`, and auto-sync skips it. `Replace=true,Force=true` on the Job does not help, because Argo CD compares before it syncs. `ignoreDifferences` does not stop the dry run. `software-factory` stopped this way on 2026-11-25 on `discord-import-1`, and `factory-db` on 2026-12-23 on `factory-db-init`.
+  - **Recover:** an authorized operator deletes the old Job. Argo CD then creates the new one.
+  - **Prevent:** make the Job a hook (`argocd.argoproj.io/hook: Sync` with `argocd.argoproj.io/hook-delete-policy: BeforeHookCreation`), because Argo CD does not compare hooks. Or give each run a new Job name, or stop rendering a finished Job. The Application annotation `argocd.argoproj.io/compare-options: ServerSideDiff=false` stops the dry run of all its objects, as in [garage](../../projects/home-cluster/platform/garage/application.yaml).
 
 **Diagnose:**
 
