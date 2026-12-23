@@ -239,13 +239,18 @@ export function StarsPage() {
   const listHeading = useRef<HTMLHeadingElement>(null);
   const origin = useRef<HTMLElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  // Only a reader who chooses a site moves to its card. A month or a night
+  // that brings the card back leaves focus where it is.
+  const chosen = useRef(false);
   useLayoutEffect(() => {
-    heading.current?.focus();
+    if (chosen.current) heading.current?.focus();
+    chosen.current = false;
   }, [selected?.id]);
 
   function selectSite(id: Site["id"] | null, control: HTMLElement) {
     origin.current = control;
     if (id === selectedId) heading.current?.focus();
+    else chosen.current = true;
     setSelectedId(id);
   }
 
@@ -404,7 +409,7 @@ export function StarsPage() {
       )}
       {view.mode === "historical" && !history && !historyError && (
         <p role="status">
-          Loading history… The forecast snapshot remains above.
+          Loading history… The forecast snapshot remains below.
         </p>
       )}
       {view.mode === "historical" && history?.asOf && (
@@ -418,7 +423,7 @@ export function StarsPage() {
         <p role="status">
           {history
             ? "Could not refresh history. Showing the last available data."
-            : "Could not load historical data. The forecast snapshot remains above."}{" "}
+            : "Could not load historical data. The forecast snapshot remains below."}{" "}
           <button type="button" onClick={() => setRetry((n) => n + 1)}>
             Retry history
           </button>
@@ -472,12 +477,22 @@ export function StarsPage() {
               ? `Sites with history ${view.selectedMonth ? `in ${MONTHS[view.selectedMonth - 1]}` : "across the year"}`
               : "Sites with upcoming viewing windows"}
           </h2>
-          <p>
-            {rows.length} sites. Select a site to see{" "}
-            {view.mode === "live" ? "its clear hours" : "its 12-month chart"}.
-          </p>
           {rows.length ? (
             <>
+              <p>
+                {rows.length} sites
+                {view.mode === "live" &&
+                  nights.length > 1 &&
+                  effectiveNight === "all" &&
+                  ", each with the clear hours of its best night"}
+                . Select a site to see{" "}
+                {view.mode === "live"
+                  ? "its clear hours"
+                  : "its 12-month chart"}
+                .
+                {view.mode === "live" &&
+                  " The forecast is hourly for about two and a half days. After that it has one reading every six hours, so a later night shows three hours at most."}
+              </p>
               <p role="status">
                 Showing {pageStart + 1}–{Math.min(pageStart + 30, rows.length)}{" "}
                 of {rows.length} sites.
@@ -528,9 +543,11 @@ export function StarsPage() {
             </>
           ) : (
             <p>
-              {view.mode === "live"
-                ? "No dark-sky windows in the next few nights. Check back after the next forecast refresh."
-                : "No clear dark hours for this selection. Try another month."}
+              {view.mode !== "live"
+                ? "No clear dark hours for this selection. Try another month."
+                : isStale(snapshot?.fetched_at ?? null, now)
+                  ? "The last forecast is out of date and has no windows left. Check back after the next forecast refresh."
+                  : "No dark-sky windows in the next few nights. Check back after the next forecast refresh."}
             </p>
           )}
         </section>

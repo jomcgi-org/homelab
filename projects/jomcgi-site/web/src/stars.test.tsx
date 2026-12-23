@@ -176,6 +176,217 @@ describe("stars static and interactive page", () => {
     expect(fetcher).toHaveBeenCalledTimes(requests);
   });
 
+  it("lists every clear hour of a night in the site card, in order", () => {
+    const start = Date.parse("2026-11-17T20:00:00Z");
+    const { container } = render(
+      <StarsCard
+        site={{
+          id: "fixture",
+          lat: 57.274,
+          lon: -2.045,
+          best_hours: Array.from({ length: 11 }, (_, i) => ({
+            time: new Date(start + (10 - i) * 3_600_000).toISOString(),
+            cloud_area_fraction: 3,
+          })),
+        }}
+        mode="live"
+        darkness="astronomical"
+        nights={new Set(["2026-11-17"])}
+        now={now}
+        onClose={() => {}}
+      />,
+    );
+    const times = [...container.querySelectorAll("tbody time")];
+    expect(times).toHaveLength(11);
+    expect(times[0]!.textContent).toBe("20:00");
+    expect(times.at(-1)!.textContent).toBe("06:00");
+    expect(container.textContent).not.toContain("this site has more");
+  });
+  // A chosen night shows one of the two listed hours, and that is no cut.
+  it.each([
+    ["live", 2, [], false],
+    ["live", 2, ["2026-11-17"], false],
+    ["live", 3, [], true],
+    ["live", 3, ["2026-11-17"], true],
+    ["historical", 3, [], false],
+  ] as const)(
+    "says in the %s card of a site with %i clear hours, for nights %j, when its list of 2 is cut: %s",
+    (mode, clear_twilight_hours, nights, cut) => {
+      const { container } = render(
+        <StarsCard
+          site={{ ...snapshot.sites[0]!, clear_twilight_hours }}
+          mode={mode}
+          darkness="astronomical"
+          nights={new Set(nights)}
+          now={now}
+          onClose={() => {}}
+        />,
+      );
+      expect(
+        container.textContent!.includes(
+          "The forecast holds only the first 2 clear hours of a site, and this site has more.",
+        ),
+      ).toBe(cut);
+    },
+  );
+  it.each([
+    [["2026-11-17"], "Upcoming clear dark hours"],
+    [[], "Upcoming clear windows"],
+  ])("titles the card by the hours of nights %j: %s", (nights, title) => {
+    const [dark, twilight] = snapshot.sites[0]!.best_hours!;
+    render(
+      <StarsCard
+        site={{
+          ...snapshot.sites[0]!,
+          best_hours: [
+            { ...dark!, dark: true },
+            { ...twilight!, dark: false },
+          ],
+        }}
+        mode="live"
+        darkness="twilight"
+        nights={new Set(nights)}
+        now={now}
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getByRole("heading", { level: 3 }).textContent).toBe(title);
+  });
+  it("keeps focus on the night chip that brings a chosen site back", async () => {
+    const { sites } = snapshot;
+    const site = sites[0]!;
+    snapshot.sites = [
+      { ...site, best_hours: site.best_hours!.slice(0, 1) },
+      { ...site, id: "two", name: "North Coast" },
+    ];
+    try {
+      page();
+      fireEvent.click(await screen.findByRole("button", { name: "Galloway" }));
+      for (const night of ["Wed 18", "Tue 17"]) {
+        const chip = screen.getByRole("button", { name: night });
+        chip.focus();
+        fireEvent.click(chip);
+        expect(document.activeElement).toBe(chip);
+        expect(
+          Boolean(screen.queryByRole("button", { name: "Close site card" })),
+        ).toBe(night === "Tue 17");
+      }
+    } finally {
+      snapshot.sites = sites;
+    }
+  });
+  it("keeps focus on the month chip that brings a chosen site back", async () => {
+    const dark = history.sites[0]!.dark;
+    const june = dark[5]!;
+    dark[5] = 0;
+    try {
+      window.history.replaceState(null, "", "/stars?mode=historical");
+      page();
+      fireEvent.click(await screen.findByRole("button", { name: "Galloway" }));
+      // Choosing a site moves focus to its card.
+      expect(document.activeElement?.textContent).toBe("Galloway");
+      for (const month of ["June", "July"]) {
+        const chip = screen.getByRole("button", { name: month });
+        chip.focus();
+        fireEvent.click(chip);
+        expect(document.activeElement).toBe(chip);
+        expect(
+          Boolean(screen.queryByText(/No clear dark hours for this selection/)),
+        ).toBe(month === "June");
+      }
+    } finally {
+      dark[5] = june;
+    }
+  });
+  // The forecast is of 18:00 on the 17th. Its last hour here is 22:00.
+  it.each([
+    ["2026-11-18T02:59:00Z", "No dark-sky windows in the next few nights"],
+    ["2026-11-18T03:01:00Z", "The last forecast is out of date"],
+  ])("explains a list without a window at %s: %s", async (time, reason) => {
+    const { sites } = snapshot;
+    const site = sites[0]!;
+    snapshot.sites = [{ ...site, best_hours: site.best_hours!.slice(0, 1) }];
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse(time));
+    try {
+      page();
+      const [line, ...more] = await screen.findAllByText(
+        /No dark-sky windows|The last forecast is out of date/,
+      );
+      expect(line!.textContent).toContain(reason);
+      expect(more).toEqual([]);
+      // There is no site to select.
+      expect(screen.queryByText(/Select a site/)).toBeNull();
+    } finally {
+      snapshot.sites = sites;
+    }
+  });
+  it.each([
+    ["loads", () => new Promise<Response>(() => {})],
+    ["fails", async () => new Response("", { status: 404 })],
+  ])(
+    "calls its list out of date while the site file of a new forecast %s",
+    async (_case, sites) => {
+      vi.useFakeTimers();
+      page();
+      await advance(50);
+      expect(screen.getByRole("button", { name: "Galloway" })).toBeTruthy();
+      const later = now + 3 * 24 * 3_600_000;
+      vi.spyOn(Date, "now").mockReturnValue(later);
+      const files = {
+        ...index.files,
+        sites: "/data/stars/v/sites-123456abcdef.json",
+        summary: "/data/stars/v/summary-123456abcdef.json",
+      };
+      const asOf = new Date(later).toISOString();
+      const fresh = { ...snapshot, fetched_at: asOf };
+      fetcher.mockResolvedValueOnce(
+        new Response(JSON.stringify({ ...index, asOf, files })),
+      );
+      fetcher.mockResolvedValueOnce(
+        new Response(JSON.stringify(makeSummary(fresh, later))),
+      );
+      fetcher.mockImplementationOnce(sites);
+      await advance(30 * 60_000);
+      expect(screen.queryByText(/No dark-sky windows/)).toBeNull();
+      expect(screen.getByText(/The last forecast is out of date/)).toBeTruthy();
+    },
+  );
+  it("says when the hours of the sites are those of their best night", async () => {
+    page();
+    const row = (
+      await screen.findByRole("button", { name: "Galloway" })
+    ).closest("li")!;
+    expect(row.textContent).toBe("Galloway — 1 clear dark hours");
+    const about = screen.getByText(/a later night shows three hours at most/);
+    expect(about.textContent).toMatch(
+      /^\d+ sites, each with the clear hours of its best night\. Select a site /,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Tue 17" }));
+    expect(about.textContent).toMatch(/^\d+ sites\. Select a site /);
+  });
+  it.each([
+    ["one night is left", "", "2026-11-18T12:00:00Z"],
+    ["the page shows history", "?mode=historical", "2026-11-17T20:00:00Z"],
+  ])("names no best night when %s", async (_case, query, time) => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse(time));
+    window.history.replaceState(null, "", `/stars${query}`);
+    page();
+    const about = await screen.findByText(/Select a site/);
+    expect(about.textContent).toMatch(/^\d+ sites\. Select a site /);
+    expect(about.textContent!.includes("a later night shows")).toBe(!query);
+  });
+  it("points down to the forecast snapshot while history loads", async () => {
+    window.history.replaceState(null, "", "/stars?mode=historical");
+    page();
+    const loading = screen.getByText(/Loading history…/);
+    expect(
+      loading.compareDocumentPosition(
+        screen.getByLabelText("Forecast snapshot"),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(loading.textContent).toContain("remains below");
+    await screen.findByRole("button", { name: "Galloway" });
+  });
   it("restores a historical deep link", async () => {
     window.history.replaceState(null, "", "/stars?mode=historical&month=12");
     page();
