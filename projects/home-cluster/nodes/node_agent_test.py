@@ -83,9 +83,10 @@ def test_bootstrap_copies_agent_config_and_joins_agents_without_internal_auth():
     )
 
 
-def test_storage_pool_drop_in_sets_only_storage_label():
+def test_storage_pool_drop_in_sets_storage_label_and_prefer_no_schedule_taint():
     assert yaml.safe_load((HERE / "k3s-storage-pool.yaml").read_text()) == {
-        "node-label": ["factory.jomcgi.dev/storage=true"]
+        "node-label": ["factory.jomcgi.dev/storage=true"],
+        "node-taint": ["factory.jomcgi.dev/storage=true:PreferNoSchedule"],
     }
     install_script = (HERE / "install-node.sh").read_text()
     assert (

@@ -273,7 +273,7 @@ single NVMe disk, which also serves etcd, a two-copy Garage replica and a
 Postgres replica. etcd slowed, and `kubectl exec`, `port-forward` and
 API-to-kubelet calls failed.
 
-The agent nodes are the joining servers and dedicated k3s agents (`worker-1`, `worker-2`). Dedicated storage nodes (`storage-1`) join as k3s agents labelled `factory.jomcgi.dev/storage=true` without the agent-pool label (`FACTORY_AGENT_NODE=false FACTORY_STORAGE_NODE=true`), keeping coder and Bazel workloads off storage disks. The first server, the operator workstation node, is not an agent node. The three servers stay k3s servers and embedded etcd members; dedicated agents and storage nodes join via `install-node.sh agent` with `nodes/k3s-agent-config.yaml` and systemd drop-ins under `/etc/systemd/system/k3s-agent.service.d/`.
+The agent nodes are the joining servers and dedicated k3s agents (`worker-1`, `worker-2`). Dedicated storage nodes (`storage-1`) join as k3s agents labelled `factory.jomcgi.dev/storage=true` and tainted `factory.jomcgi.dev/storage=true:PreferNoSchedule` without the agent-pool label (`FACTORY_AGENT_NODE=false FACTORY_STORAGE_NODE=true`), keeping coder, Bazel, and ordinary Deployment workloads off storage disks. The first server, the operator workstation node, is not an agent node. The three servers stay k3s servers and embedded etcd members; dedicated agents and storage nodes join via `install-node.sh agent` with `nodes/k3s-agent-config.yaml` and systemd drop-ins under `/etc/systemd/system/k3s-agent.service.d/`.
 
 ```mermaid
 flowchart LR
@@ -316,21 +316,25 @@ the same disk work as on an agent node: the local atelet checkpoints each
 idle session to `/var/lib/ate`, uploads the snapshot, and restores it on the
 next send.
 
-The label in Git: `nodes/k3s-agent-pool.yaml` is a k3s drop-in.
-`install-node.sh` installs it to `/etc/rancher/k3s/config.yaml.d/` when
-`FACTORY_AGENT_NODE=true`, and `bootstrap-nodes.sh` sets that on each
-joining server. k3s applies `node-label` only when a node registers, so a
-node that is already in the cluster gets the live label from `kubectl`.
+The labels and storage taint in Git: `nodes/k3s-agent-pool.yaml` and
+`nodes/k3s-storage-pool.yaml` are k3s drop-ins. `install-node.sh` installs them
+to `/etc/rancher/k3s/config.yaml.d/` when `FACTORY_AGENT_NODE=true` or
+`FACTORY_STORAGE_NODE=true`. k3s applies `node-label` and `node-taint` only
+when a node registers, so a node that is already in the cluster gets the live
+label and taint from `kubectl`.
 
-Make the live labels match Git. Run this on the operator workstation node,
-with a kubeconfig that can patch nodes:
+Make the live labels and storage taint match Git. Run this on the operator
+workstation node, with a kubeconfig that can patch nodes:
 
 ```bash
 ws="$(hostname -s)"
 kubectl get nodes -l '!factory.jomcgi.dev/storage' -o name | grep -vx "node/${ws}" |
   xargs -I{} kubectl label {} factory.jomcgi.dev/agents=true --overwrite
 kubectl label node "${ws}" factory.jomcgi.dev/agents-
-kubectl get nodes -L factory.jomcgi.dev/agents,factory.jomcgi.dev/storage
+kubectl taint nodes -l factory.jomcgi.dev/storage=true \
+  factory.jomcgi.dev/storage=true:PreferNoSchedule --overwrite
+kubectl get nodes -L factory.jomcgi.dev/agents,factory.jomcgi.dev/storage \
+  -o custom-columns='NAME:.metadata.name,AGENTS:.metadata.labels.factory\.jomcgi\.dev/agents,STORAGE:.metadata.labels.factory\.jomcgi\.dev/storage,TAINTS:.spec.taints'
 ```
 
 ### First rollout
