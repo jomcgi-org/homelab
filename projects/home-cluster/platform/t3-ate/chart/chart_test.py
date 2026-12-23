@@ -84,22 +84,6 @@ def test_deployment_security_posture_podidentity_artifacts_temporal_and_socket()
     assert pod["serviceAccountName"] == "t3-ate-bridge"
     assert pod["automountServiceAccountToken"] is False
     assert pod["priorityClassName"] == "factory-platform"
-    assert pod["affinity"] == {
-        "nodeAffinity": {
-            "requiredDuringSchedulingIgnoredDuringExecution": {
-                "nodeSelectorTerms": [
-                    {
-                        "matchExpressions": [
-                            {
-                                "key": "factory.jomcgi.dev/agents",
-                                "operator": "DoesNotExist",
-                            }
-                        ]
-                    }
-                ]
-            }
-        }
-    }
     assert pod["securityContext"] == {
         "runAsNonRoot": True,
         "runAsUser": 65532,
@@ -200,6 +184,33 @@ def test_deployment_security_posture_podidentity_artifacts_temporal_and_socket()
         "name": "socket-directory",
         "hostPath": {"path": "/run/t3-ate-bridge", "type": "Directory"},
     }
+
+
+def test_the_bridge_runs_only_on_the_node_with_its_socket_directory() -> None:
+    """On another node the pod waits for ever, because the hostPath must exist."""
+    docs = _render(use_deploy_values=True)
+    deploy = _one(docs, "Deployment", "t3-ate-bridge", namespace="t3-ate")
+    pod = deploy["spec"]["template"]["spec"]
+    (socket,) = [v["hostPath"] for v in pod["volumes"] if "hostPath" in v]
+    assert socket == {"path": "/run/t3-ate-bridge", "type": "Directory"}
+
+    required = "requiredDuringSchedulingIgnoredDuringExecution"
+    (term,) = pod["affinity"]["nodeAffinity"][required]["nodeSelectorTerms"]
+    rules = {(rule["key"], rule["operator"]) for rule in term["matchExpressions"]}
+    assert {operator for _, operator in rules} <= {"Exists", "DoesNotExist"}
+    server = "node-role.kubernetes.io/control-plane"
+    agents = "factory.jomcgi.dev/agents"
+    nodes = {
+        "workstation": {server},
+        "server with agents": {server, agents},
+        "agent": {agents, "factory.jomcgi.dev/bazel-rbe"},
+        "storage": {"factory.jomcgi.dev/storage"},
+    }
+    assert [
+        name
+        for name, labels in nodes.items()
+        if all((key in labels) == (operator == "Exists") for key, operator in rules)
+    ] == ["workstation"]
 
 
 def test_network_policy_denies_all_ingress_and_allows_temporal_artifacts_ate() -> None:

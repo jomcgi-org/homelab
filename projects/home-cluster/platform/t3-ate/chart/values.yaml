@@ -60,15 +60,8 @@ healthPort: 8080
 
 nodeSelector: {}
 
-# Pin to the operator workstation node, which is the only control-plane node
-# without factory.jomcgi.dev/agents (projects/home-cluster/nodes/k3s-agent-pool.yaml).
-affinity:
-  nodeAffinity:
-    requiredDuringSchedulingIgnoredDuringExecution:
-      nodeSelectorTerms:
-        - matchExpressions:
-            - key: factory.jomcgi.dev/agents
-              operator: DoesNotExist
+# deploy/values.yaml pins the pod to the node that has unixSocket.hostDir.
+affinity: {}
 
 # Pinned to the operator node; let the bridge reschedule even while that node
 # carries a disk-pressure taint, matching projects/home-cluster/platform/t3.
