@@ -82,7 +82,7 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert values["seedRefresh"]["registryPullSecret"] == "ghcr-imagepull-secret"
 
     assert values["tagRefresh"]["enabled"] is True
-    assert values["tagRefresh"]["schedule"] == "0 */2 * * *"
+    assert values["tagRefresh"]["schedule"] == "*/30 * * * *"
     assert values["tagRefresh"]["serviceAccountName"] == "ate-client"
     assert values["tagRefresh"]["tagPrefix"] == "bazel-rbe-t-"
     assert values["tagRefresh"]["rbe"]["endpoint"] == (
@@ -95,10 +95,12 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
         "ate-free-bytes",
         "node-root-free-ratio",
         "node-io-headroom",
+        "idle-runner-pool",
     }
-    assert checks["ate-free-bytes"]["minValue"] >= 20 * 1024**3
+    assert checks["ate-free-bytes"]["minValue"] >= 32 * 1024**3
     assert checks["node-root-free-ratio"]["minValue"] >= 0.25
     assert checks["node-io-headroom"]["minValue"] >= 0.70
+    assert checks["idle-runner-pool"]["minValue"] >= 1
     assert values["rbe"]["endpoint"] == "grpc://nativelink.nativelink.svc:50051"
 
     assert values["networkPolicy"]["mode"] == "cilium"

@@ -137,7 +137,9 @@ seedRefresh:
 # checkpoint and upload RPCs), and retains the previous tag for rollback.
 tagRefresh:
   enabled: true
-  schedule: "0 */2 * * *"
+  # Poll every 30m: skips in <1s with zero actors created when main is
+  # unchanged, when PR runners are active, or when disk/IO headroom is tight.
+  schedule: "*/30 * * * *"
   serviceAccountName: ate-client
   tagPrefix: bazel-rbe-t-
   maintActorPrefix: bazel-tag-refresh-
@@ -186,16 +188,17 @@ tagRefresh:
   scheduleTimeout: "5m"
   activeDeadlineSeconds: 3000
   # Fail closed without starting any maintenance actor unless every node
-  # hosting substrate-bazel-rbe has >= 20 GiB free on /var/lib/ate,
+  # hosting substrate-bazel-rbe has >= 32 GiB free on /var/lib/ate (a refresh
+  # + checkpoint uses ~16 GiB median, leaving room even if 1 PR runner starts),
   # >= 25% free on root LVM (strictly below the 78% NodeDiskCritical threshold
-  # and well above kubelet's 10% DiskPressure floor), and <= 30% root I/O
-  # stall (io headroom >= 0.70).
+  # and well above kubelet's 10% DiskPressure floor), <= 30% root I/O stall
+  # (io headroom >= 0.70), and zero active PR runners on the pool.
   preflight:
     prometheusUrl: http://prometheus.prometheus.svc:9090
     timeout: "10s"
     checks:
       - name: ate-free-bytes
-        minValue: 21474836480
+        minValue: 34359738368
         query: 'min(ate_filesystem_available_bytes and on(node) count by (node) (kube_pod_info{namespace="substrate-bazel-rbe"}))'
       - name: node-root-free-ratio
         minValue: 0.25
@@ -203,6 +206,9 @@ tagRefresh:
       - name: node-io-headroom
         minValue: 0.70
         query: 'min((1 - rate(container_pressure_io_stalled_seconds_total{id="/"}[2m])) and on(node) count by (node) (kube_pod_info{namespace="substrate-bazel-rbe"}))'
+      - name: idle-runner-pool
+        minValue: 1
+        query: 'min(1 - ate_ci_runner_actors_active{pool_namespace="substrate-bazel-rbe",pool="bazel-rbe"})'
 
 networkPolicy:
   mode: cilium
