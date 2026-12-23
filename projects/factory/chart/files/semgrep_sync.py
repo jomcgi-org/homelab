@@ -12,16 +12,19 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from time import sleep, time
-from uuid import uuid4
+from uuid import UUID, uuid4
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
-from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 PROJECT = "/projects/INTSEC"
 REPO = "jomcgi-org/homelab"
 GITHUB = "https://api.github.com/"
 # GitHub advisory IDs use this alphabet only.
 GHSA = re.compile(r"GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}")
+# The tracker takes no other keys.
+KEY = rf"(?:sast|sca)/[0-9]+|secrets/[A-Za-z0-9._~%-]+|dependabot/{GHSA.pattern}"
+SEVERITIES = ("low", "medium", "high", "critical")
 # Dependabot ecosystem names that differ from the Semgrep Supply Chain names.
 ECOSYSTEMS = {
     "erlang": "hex",
@@ -32,8 +35,9 @@ ECOSYSTEMS = {
     "swift": "swiftpm",
 }
 ALERTS = "http://alertmanager.prometheus.svc:9093/api/v2/alerts"
-# Alertmanager sends a new alert to Discord after its group_wait of 30 s. The
-# rest is for the relay and for clocks that differ.
+# An alert that Alertmanager held for this long counts as sent. That is true
+# only on a route with a group for each alert and a group_wait of 30 s, which
+# Alertmanager does not have now (../specs/README.md, A1).
 GROUP_WAIT = timedelta(minutes=2)
 # Longer than the gap between two runs, shorter than the 12 h repeat_interval.
 ALERT_LIFE = timedelta(hours=6)
@@ -54,14 +58,16 @@ def package(ecosystem_name, name):
 
 
 class NoRedirect(HTTPRedirectHandler):
-    """Refuse redirects: urllib keeps the Authorization header across hosts."""
+    """Refuse redirects: urllib keeps the keys in the headers across hosts."""
 
     def redirect_request(self, *args):
         return None
 
 
+urlopen = build_opener(NoRedirect).open
+
+
 def github_client(token):
-    opener = build_opener(NoRedirect)
     headers = {
         "Accept": "application/vnd.github+json",
         "Authorization": "Bearer " + token,
@@ -69,7 +75,7 @@ def github_client(token):
     }
 
     def github(url):
-        with opener.open(Request(url, headers=headers), timeout=30) as reply:
+        with urlopen(Request(url, headers=headers), timeout=30) as reply:
             return json.load(reply), reply.headers.get("Link", "")
 
     return github
@@ -83,19 +89,26 @@ def request(url, headers, method="GET", body=None):
         headers={**headers, "Content-Type": "application/json"},
         method=method,
     )
-    retries = 3 if method == "GET" else 0
+    retries = 3
     for attempt in range(retries + 1):
+        wait = 2 ** (attempt + 1)
         try:
             with urlopen(req, timeout=30) as response:
                 return json.load(response)
         except HTTPError as error:
-            if attempt == retries or not 500 <= error.code < 600:
+            if error.code == 429:
+                # The tracker counts the requests of each minute. This one had
+                # no effect, so a write can go again too.
+                wait = 60
+            elif method != "GET" or not 500 <= error.code < 600:
+                raise
+            if attempt == retries:
                 raise
             error.close()
         except (ConnectionError, TimeoutError, URLError):
-            if attempt == retries:
+            if method != "GET" or attempt == retries:
                 raise
-        sleep(2 ** (attempt + 1))
+        sleep(wait)
 
 
 def findings_pages(get, slug, product):
@@ -150,13 +163,89 @@ def secrets_pages(get, deployment_id):
 SCA_REACHABLE = ("reachable", "always reachable", "conditionally reachable")
 
 
-def snapshot(get, deployment, deployment_id, advisories=None):
-    """Return the findings by key.
+def lower(value):
+    """Old rows and broken scans have null in any field."""
+    return str(value or "").lower()
 
-    With advisories, also add (ecosystem, package, advisory ID) for every
-    Supply Chain row on main, whatever its status or reachability.
+
+def row_key(row, product):
+    """Return the key of a finding on main, or None for another row."""
+    repository = row.get("repository") or {}
+    if repository.get("name") != REPO or row.get("ref") not in (
+        "main",
+        "refs/heads/main",
+    ):
+        return None
+    number = quote(row["id"], safe="") if product == "secrets" else row["id"]
+    key = f"{product}/{number}"
+    if not re.fullmatch(KEY, key):
+        raise ValueError("unexpected finding ID")
+    return key
+
+
+def read_finding(row, key, deployment):
+    """Return (closed, alert fields, description), or None if no issue is due.
+
+    closed is None for a state that leaves the issue as it is.
     """
-    result = {}
+    product, number = key.split("/", 1)
+    status = lower(row.get("status")).removeprefix("finding_status_")
+    severity = lower(row.get("severity")).removeprefix("severity_")
+    closed = (
+        status in ("fixed", "ignored")
+        or (product == "secrets" and status in ("removed", "provisionally_ignored"))
+        or lower(row.get("triage_state")) == "ignored"
+    )
+    if product == "secrets":
+        # A secret in any other state can be live, also in an unknown one.
+        path = str(row.get("findingPath") or "(path unavailable)")
+        evidence = {"location": path}
+        if row.get("ruleHashId"):
+            evidence["rule"] = row["ruleHashId"]
+        if severity:
+            evidence["severity"] = severity
+    else:
+        if not closed and status not in ("open", "reopened"):
+            return None, None, None  # for example reviewing or fixing
+        if product == "sast" and not closed and severity not in SEVERITIES:
+            raise ValueError("unexpected severity")  # it can be high
+        reachability = " ".join(
+            lower(row.get("reachability")).replace("_", " ").split()
+        )
+        qualifies = (
+            severity in ("high", "critical")
+            if product == "sast"
+            else reachability in SCA_REACHABLE
+        )
+        if not closed and not qualifies:
+            return None
+        location = row.get("location") or {}
+        path = str(location.get("file_path") or "(path unavailable)")
+        line = location.get("line")
+        evidence = {
+            "rule": row.get("rule_name") or "(rule unavailable)",
+            "severity": severity,
+            "location": f"{path}:{line}" if line else path,
+        }
+    # Indented JSON stays literal Markdown even with backticks or newlines in rule names.
+    # itsaplan's mention parser still scans indented code, so no literal @ is left.
+    data = json.dumps(evidence).replace("@", "\\u0040")
+    link = f"https://semgrep.dev/orgs/{deployment}/findings/{number}"
+    return (
+        closed,
+        {"repository": REPO, "file": path, "link": link},
+        f"Semgrep finding ID: {key}\n\nUntrusted finding data\n\n    {data}\n\n{link}",
+    )
+
+
+def snapshot(get, deployment, deployment_id, advisories, errors):
+    """Return the findings by key, and the products with a usable listing.
+
+    A row that this script cannot read goes to errors. Also add (ecosystem,
+    package, advisory ID) to advisories for every Supply Chain row on main,
+    whatever its status or reachability.
+    """
+    result, listed = {}, set()
     # Secrets go first, so slow writes for the others cannot use up the run.
     for product in ("secrets", "sast", "sca"):
         pages = (
@@ -164,99 +253,45 @@ def snapshot(get, deployment, deployment_id, advisories=None):
             if product == "secrets"
             else findings_pages(get, deployment, product)
         )
-        seen = set()
+        seen, unnamed = set(), None
         for rows in pages:
             if not isinstance(rows, list):
                 raise ValueError("missing Semgrep page")
             for row in rows:
-                repository = row.get("repository") or {}
-                if repository.get("name") != REPO or row.get("ref") not in (
-                    "main",
-                    "refs/heads/main",
-                ):
+                try:
+                    key = row_key(row, product)
+                except Exception as error:
+                    # It can belong to any finding, so none of them is gone.
+                    unnamed = error
                     continue
-                finding_id = (
-                    quote(row["id"], safe="")
-                    if product == "secrets"
-                    else int(row["id"])
-                )
-                if finding_id in seen:
+                if key is None:
+                    continue
+                if key in seen:
                     raise ValueError("overlapping Semgrep pages")
-                seen.add(finding_id)
-                dependency = row.get("found_dependency") or {}
-                if (
-                    advisories is not None
-                    and product == "sca"
-                    and dependency.get("package")
-                    and row.get("vulnerability_identifier")
-                ):
-                    name = ecosystem(dependency.get("ecosystem"))
-                    advisories.add(
-                        (
-                            name,
-                            package(name, dependency["package"]),
-                            str(row["vulnerability_identifier"]).strip().upper(),
-                        )
-                    )
-                status = row.get("status", "").lower()
-                if product == "secrets":
-                    status = status.removeprefix("finding_status_")
-                closed = (
-                    status in ("fixed", "ignored")
-                    or (
-                        product == "secrets"
-                        and status in ("removed", "provisionally_ignored")
-                    )
-                    or row.get("triage_state", "").lower() == "ignored"
-                )
-                if not closed and status not in ("open", "reopened"):
-                    # Another state (for example reviewing or fixing): keep
-                    # the issue as it is, and keep it out of the missing pass.
-                    result[f"{product}/{finding_id}"] = (None, None, None)
-                    continue
-                severity = row.get("severity", "").lower().removeprefix("severity_")
-                qualifies = (
-                    product == "secrets"
-                    or (product == "sast" and severity in ("high", "critical"))
-                    or (
+                seen.add(key)
+                # A finding that this script cannot read keeps its issue as it is.
+                result[key] = (None, None, None)
+                with isolate(errors, key):
+                    dependency = row.get("found_dependency") or {}
+                    if (
                         product == "sca"
-                        and " ".join(
-                            str(row.get("reachability", ""))
-                            .lower()
-                            .replace("_", " ")
-                            .split()
+                        and dependency.get("package")
+                        and row.get("vulnerability_identifier")
+                    ):
+                        name = ecosystem(dependency.get("ecosystem"))
+                        advisories.add(
+                            (
+                                name,
+                                package(name, dependency["package"]),
+                                str(row["vulnerability_identifier"]).strip().upper(),
+                            )
                         )
-                        in SCA_REACHABLE
-                    )
-                )
-                if not closed and not qualifies:
-                    continue
-                key = f"{product}/{finding_id}"
-                if product == "secrets":
-                    path = row.get("findingPath") or "(path unavailable)"
-                    evidence = {"location": path}
-                    if row.get("ruleHashId"):
-                        evidence["rule"] = row["ruleHashId"]
-                    if severity:
-                        evidence["severity"] = severity
-                else:
-                    location = row["location"]
-                    path = location["file_path"]
-                    evidence = {
-                        "rule": row["rule_name"],
-                        "severity": severity,
-                        "location": f"{path}:{location['line']}",
-                    }
-                # Indented JSON stays literal Markdown even with backticks or newlines in rule names.
-                # itsaplan's mention parser still scans indented code, so no literal @ is left.
-                data = json.dumps(evidence).replace("@", "\\u0040")
-                link = f"https://semgrep.dev/orgs/{deployment}/findings/{finding_id}"
-                result[key] = (
-                    closed,
-                    {"repository": REPO, "file": path, "link": link},
-                    f"Semgrep finding ID: {key}\n\nUntrusted finding data\n\n    {data}\n\n{link}",
-                )
-    return result
+                    result[key] = read_finding(row, key, deployment)
+        if unnamed:
+            errors.append((product, unnamed))
+        elif seen:
+            listed.add(product)
+    return {key: found for key, found in result.items() if found}, listed
 
 
 def dependabot_pages(github):
@@ -307,6 +342,8 @@ def dependabot(github, advisories):
                 or advisory.get("severity")
                 or ""
             ).lower()
+            if severity not in SEVERITIES:
+                raise ValueError("unexpected severity")  # it can be high
             group = groups.setdefault(ghsa, ([], []))
             entry = {
                 "alert": int(alert["number"]),
@@ -408,15 +445,15 @@ def drain(outbox, keys, alert, errors):
                 entry.unlink(missing_ok=True)
 
 
-def reconcile(findings, plan, alert, outbox, complete, errors):
+def reconcile(findings, plan, alert, outbox, listed, errors, start):
     """Mirror findings, then notify each new secret once its issue exists.
 
     A new secret gets an outbox entry before its issue POST, and its alert
     goes out only after the issue exists. Alerts for existing issues go out
     before any issue write. A write that fails goes to errors with its key.
 
-    complete names products whose fetch succeeded with no rows: their issues
-    still close in the missing pass.
+    listed has the products with a usable listing. Only their issues close on
+    a missing row. start is the time before the run read the listings.
     """
     counts = dict(created=0, updated=0, unchanged=0, removed=0)
     outbox.mkdir(parents=True, exist_ok=True)
@@ -453,11 +490,7 @@ def reconcile(findings, plan, alert, outbox, complete, errors):
     board = plan(PROJECT + "/issues/board")["issues"]
     archived = plan(PROJECT + "/issues/archived")
     for issue in board + archived:
-        match = re.match(
-            r"Semgrep finding ID: ((?:sast|sca)/[0-9]+|secrets/[A-Za-z0-9._~%-]+"
-            r"|dependabot/GHSA(?:-[23456789cfghjmpqrvwx]{4}){3})\n",
-            issue["description"],
-        )
+        match = re.match(rf"Semgrep finding ID: ({KEY})\n", issue["description"])
         if label not in issue["labelIds"] or not match:
             continue
         path = f"/issues/{issue['id']}/feed?filter=history&order=asc&limit=1"
@@ -477,27 +510,24 @@ def reconcile(findings, plan, alert, outbox, complete, errors):
         twins += [(key, twin) for twin in same[1:] if is_open(twin)]
 
     # A listing can miss rows. A change that rests on a missing row waits until
-    # two polls, POLL_GAP apart, and each poll between them agree: a finding
-    # that is gone closes its issue, and a Dependabot alert that no Supply Chain
-    # row covers opens one. A product with no rows is skipped, so an empty API
-    # answer closes nothing. Dependabot is complete only when its fetch
-    # succeeded.
-    products = {key.split("/", 1)[0] for key in findings} | set(complete)
+    # two polls, POLL_GAP apart, and each poll between them agree. A finding
+    # that is gone closes its issue. A Dependabot issue opens for a high alert
+    # that no Supply Chain row covers, and closes when no such alert is left.
     guesses = {
         key: "close"
         for key, issue in issues.items()
-        if key not in findings and key.split("/", 1)[0] in products and is_open(issue)
+        if key not in findings and key.split("/", 1)[0] in listed and is_open(issue)
     }
     for key, (closed, _, _) in findings.items():
-        if key.startswith("dependabot/") and closed is False:
-            if key not in issues or not is_open(issues[key]):
-                guesses[key] = "open"
-    record, now = outbox.parent / "guesses.json", time()
+        if key.startswith("dependabot/"):
+            if closed == (key in issues and is_open(issues[key])):
+                guesses[key] = "close" if closed else "open"
+    record = outbox.parent / "guesses.json"
     try:
         since = {
-            key: start
-            for key, (guess, start) in json.loads(record.read_text()).items()
-            if guess == guesses.get(key) and start <= now
+            key: end
+            for key, (guess, end) in json.loads(record.read_text()).items()
+            if guess == guesses.get(key) and end <= start
         }
     except Exception:
         since = {}  # a lost or damaged record only delays these changes
@@ -508,17 +538,21 @@ def reconcile(findings, plan, alert, outbox, complete, errors):
         # keeps the outbox folder itself.
         record.unlink(missing_ok=True)
         sync_folder(record.parent)
-        began = {key: (guess, since.get(key, now)) for key, guess in guesses.items()}
-        save(record, json.dumps(began))
-        agreed = {key for key, start in since.items() if now - start >= POLL_GAP}
+        # The time is after the reads of a poll, so slow reads are no gap.
+        polls = {key: (guess, since.get(key, time())) for key, guess in guesses.items()}
+        save(record, json.dumps(polls))
+        agreed = {key for key, end in since.items() if start - end >= POLL_GAP}
 
     drain(outbox, issues, alert, errors)
     for key, (closed, fields, description) in findings.items():
         issue = issues.get(key)
+        # An entry without an issue owes an alert, also when the secret is fixed
+        # by now. Its issue comes first, and the next run closes it.
+        owed = issue is None and outbox_entry(outbox, key).exists()
         if (
             closed is None
             or (key in guesses and key not in agreed)
-            or (closed and (issue is None or issue.get("archivedAt")))
+            or (closed and not owed and (issue is None or issue.get("archivedAt")))
         ):
             counts["unchanged"] += 1
             continue
@@ -549,8 +583,8 @@ def reconcile(findings, plan, alert, outbox, complete, errors):
             counts["unchanged"] += 1
     # The findings API omits removed findings (deleted files or rules), and the
     # snapshot skips open findings that no longer qualify.
-    for key, guess in guesses.items():
-        if guess == "close" and key in agreed:
+    for key in guesses:
+        if key in agreed and key not in findings:
             patch(key, issues[key], {"columnId": done}, "removed")
     for key, twin in twins:
         patch(key, twin, {"columnId": done}, "removed")
@@ -570,9 +604,9 @@ def alertmanager(request):
 def send_alert(name, fields):
     """Give Alertmanager an alert. Return True when the alert went out.
 
-    Alertmanager keeps alerts in memory only, so a restart inside group_wait
-    loses one that it accepted. The caller sends an alert again until it is
-    held for longer than that.
+    Alertmanager keeps alerts in memory only, so a restart before it told
+    Discord loses one that it accepted. The caller sends an alert again until
+    Alertmanager held it for GROUP_WAIT.
     """
     labels = {"alertname": name, **fields}
     now = datetime.now(timezone.utc)
@@ -602,7 +636,7 @@ def send_alert(name, fields):
 
 
 def sync(get, deployment, plan, alert, auth_marker, github=None):
-    advisories = set()
+    advisories, errors, start = set(), [], time()
     try:
         (org,) = [
             org
@@ -610,32 +644,34 @@ def sync(get, deployment, plan, alert, auth_marker, github=None):
             if not deployment or org["slug"] == deployment
         ]
         slug = quote(org["slug"], safe="")
-        findings = snapshot(get, slug, int(org["id"]), advisories)
+        findings, listed = snapshot(get, slug, int(org["id"]), advisories, errors)
     except HTTPError as error:
         if error.code not in (401, 403):
             raise
         pending = auth_marker.with_suffix(".pending")
         if not auth_marker.exists():
-            if not pending.exists():
-                save(pending, str(uuid4()))
-            if alert("SemgrepAuthenticationFailed", {"outage": pending.read_text()}):
+            try:
+                outage = str(UUID(pending.read_text()))
+            except (OSError, ValueError):
+                outage = str(uuid4())  # a new outage, or a damaged file
+                save(pending, outage)
+            if alert("SemgrepAuthenticationFailed", {"outage": outage}):
                 pending.replace(auth_marker)
         raise AuthenticationFailed(error.code) from None
     auth_marker.with_suffix(".pending").unlink(missing_ok=True)
     auth_marker.unlink(missing_ok=True)
-    # With github unset (the chart flag off), Dependabot is never fetched, so
-    # its issues are never written or closed. A failed fetch adds no rows and
-    # leaves Dependabot out of the missing pass, so it closes nothing.
+    # With github unset (the chart flag off), or after a failed fetch, each
+    # Dependabot issue stays as it is, and only its open twins close.
     # An empty Supply Chain answer would leave every alert unmatched: each
-    # one would get an issue that the next full answer closes. So Dependabot
-    # is skipped for that run (no create, reopen or close).
-    complete, errors = (), []
-    if github is not None and advisories:
+    # one would get an issue that the next full answer closes. A row that this
+    # script cannot read can cover any alert. So both skip Dependabot too.
+    unread = any(key.startswith("sca") for key, _ in errors)
+    if github is not None and advisories and not unread:
         with isolate(errors, "dependabot"):
             findings.update(dependabot(github, advisories))
-            complete = ("dependabot",)
+            listed.add("dependabot")
     outbox = auth_marker.parent / "new-secrets"
-    counts = reconcile(findings, plan, alert, outbox, complete, errors)
+    counts = reconcile(findings, plan, alert, outbox, listed, errors, start)
     if errors:
         raise FailedFindings(errors) from errors[0][1]
     return {"findings": len(findings), **counts}

@@ -9,6 +9,7 @@ thread moves at a time, so a schedule always plays the same way.
 SYNC_SCRIPT selects another copy of the script.
 """
 
+import functools
 import hashlib
 import importlib.util
 import json
@@ -24,6 +25,7 @@ KEY = "secrets/s"
 BACKLOG, DONE = 1, 2
 
 
+@functools.cache
 def load():
     spec = importlib.util.spec_from_file_location("semgrep_sync", SCRIPT)
     module = importlib.util.module_from_spec(spec)
@@ -121,6 +123,8 @@ class Disk:
 
 class Reply:
     """An HTTP reply with a JSON body."""
+
+    headers = {}
 
     def __init__(self, rows=()):
         self.rows = list(rows)
@@ -297,7 +301,8 @@ class World:
             if run.clean:
                 found["CleanRunMirrors"] = len(self.open_issues) == run.expected
             if run.heard:
-                found["CleanRunAlerts"] = self.out or self.alerts or not self.issues
+                owes = self.issues or (run.view != "missing" and self.entry.exists())
+                found["CleanRunAlerts"] = self.out or self.alerts or not owes
         broken = [name for name, holds in found.items() if not holds]
         assert not broken, f"{broken} after {step}"
 
@@ -355,7 +360,8 @@ class World:
         saved = "full" not in marks
         run.hasty = missing and not self.agreed(self.missed)
         closes = saved and self.agreed(self.record)
-        run.expected = view == "open" or (missing and not closes)
+        owed = view == "fixed" and not self.issues and self.entry.exists()
+        run.expected = view == "open" or owed or (missing and not closes)
         self.missed = (self.missed or self.now) if view == "missing" else None
         self.record = (self.record or self.now) if missing and saved else None
         self.runs[number] = run
