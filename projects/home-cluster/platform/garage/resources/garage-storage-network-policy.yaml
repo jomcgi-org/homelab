@@ -36,6 +36,11 @@ spec:
     matchLabels:
       app.kubernetes.io/name: garage-migrate-copy
   egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
     - toEndpoints:
         - matchLabels:
             app.kubernetes.io/name: garage
@@ -84,6 +89,11 @@ spec:
     matchLabels:
       app.kubernetes.io/name: garage-migrate-copy
   egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
     - toEndpoints:
         - matchLabels:
             app.kubernetes.io/name: garage

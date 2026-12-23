@@ -2,7 +2,7 @@
 
 | Alert | Fires when |
 | --- | --- |
-| `GarageNodeDown` | Fewer than three pods scrape successfully or a node sees fewer than three connected nodes for 10 minutes (warning). |
+| `GarageNodeDown` | The Garage pod fails to scrape or reports zero connected nodes for 10 minutes (warning). |
 | `GarageClusterUnhealthy` | Any node reports an unhealthy cluster for 10 minutes (critical). |
 | `GarageResyncErrors` | A pod reports errored blocks for 2 hours: the bootstrap CronJob did not heal them (warning). |
 | `GaragePodRestarting` | A Garage container in `garage` or `garage-snapshots` restarts two or more times in 24 hours for 10 minutes (warning). |

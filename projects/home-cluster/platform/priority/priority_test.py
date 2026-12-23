@@ -29,7 +29,13 @@ def test_platform_priority_class():
     "source,release,kind,name,path",
     [
         ("../../factory/db/resources/cluster.yaml", "", "Cluster", "factory-db", ""),
-        ("garage/resources/garage.yaml", "", "StatefulSet", "garage", "template.spec"),
+        (
+            "garage/resources/garage.yaml",
+            "",
+            "StatefulSet",
+            "garage-s3",
+            "template.spec",
+        ),
         ("authentik/chart", "authentik", "Cluster", "authentik-pg", ""),
         (
             "onepassword/chart",

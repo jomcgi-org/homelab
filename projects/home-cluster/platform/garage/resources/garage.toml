@@ -10,27 +10,16 @@ metadata_fsync = true
 # from the node's own copy instead of a full resync from its peers.
 metadata_auto_snapshot_interval = "24h"
 
-# Two copies of each object on three nodes, in consistent mode (write quorum 2,
-# read quorum 1). Every write reaches both replicas before returning, so
-# read-after-write consistency holds and multipart CompleteMultipartUpload
-# cannot hit a stale metadata replica with 400 InvalidPart. Reads continue with
-# one node down; writes to partitions hosted on a down node wait until that
-# node returns. Replication factor 2 replaced 3 on 2026-12-02 (HOME-1172). A
-# node refuses to start when its stored layout has another replication factor,
-# and exits when a peer reports a higher one: changing replication_factor needs
-# a new layout on all nodes at once (README, "Replication and consistency").
-replication_factor = 2
+# One copy of each object on the dedicated storage node (storage-1, RF=1,
+# consistent mode, HOME-2588). metadata_fsync keeps LMDB durable across
+# unclean reboots. Single-node RPC stays on loopback with no peer discovery.
+replication_factor = 1
 consistency_mode = "consistent"
 compression_level = 1
 
-rpc_bind_addr = "0.0.0.0:3901"
-# Each node advertises its pod IP through the GarageNode it publishes.
-
-[kubernetes_discovery]
-namespace = "garage"
-service_name = "garage"
-# The CRD is in crd.yaml, so the pods need no cluster-scoped access.
-skip_crd = true
+rpc_bind_addr = "127.0.0.1:3901"
+rpc_public_addr = "127.0.0.1:3901"
+bootstrap_peers = []
 
 [s3_api]
 api_bind_addr = "0.0.0.0:3900"

@@ -1,13 +1,10 @@
-# Garage v2.5.0: three nodes, one per k3s node, replication factor 2 in
-# consistent mode (write quorum 2, read quorum 1; garage.toml)
-# (projects/home-cluster/README.md, "Object storage"). Plain manifests
-# rather than the upstream chart, which lives only in Garage's Git repository
-# (no published release to pin by digest) and generates its RPC secret with
-# Helm's lookup and randHex.
-#
-# Nodes find each other through Garage's Kubernetes discovery: each publishes
-# a GarageNode with its pod IP on start, so peers survive pod IPs changing.
-# garage-init (bootstrap.yaml) assigns the layout and creates buckets and keys.
+# Garage v2.5.0: single-node RF=1 on the dedicated storage node (storage-1,
+# factory.jomcgi.dev/storage=true, HOME-2588). StatefulSet/garage-s3 carries
+# app.kubernetes.io/name: garage so existing Services, Cilium egress policies,
+# and Prometheus scraping keep working unchanged, and mounts the populated
+# storage-1 PVCs (meta-garage-storage-0, data-garage-storage-0).
+# Old StatefulSet/garage is scaled to 0 in wave -1 before garage-s3 starts in
+# wave 0; its retained PVCs stay on the servers for rollback until cleaned up.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -44,11 +41,15 @@ kind: Service
 metadata:
   name: garage
   namespace: garage
+  annotations:
+    # Stop client writes to the old cluster before the wave -2 delta copy.
+    argocd.argoproj.io/sync-wave: "-3"
   labels:
     app.kubernetes.io/name: garage
 spec:
   selector:
     app.kubernetes.io/name: garage
+    app.kubernetes.io/component: storage-node
   ports:
     - name: s3
       port: 3900
@@ -61,11 +62,14 @@ kind: Service
 metadata:
   name: garage-web
   namespace: garage
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
   labels:
     app.kubernetes.io/name: garage
 spec:
   selector:
     app.kubernetes.io/name: garage
+    app.kubernetes.io/component: storage-node
   ports:
     - name: web
       port: 3902
@@ -77,11 +81,14 @@ kind: Service
 metadata:
   name: garage-admin
   namespace: garage
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
   labels:
     app.kubernetes.io/name: garage
 spec:
   selector:
     app.kubernetes.io/name: garage
+    app.kubernetes.io/component: storage-node
   ports:
     - name: admin
       port: 3903
@@ -92,6 +99,8 @@ kind: Service
 metadata:
   name: garage-headless
   namespace: garage
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
   labels:
     app.kubernetes.io/name: garage
 spec:
@@ -100,31 +109,27 @@ spec:
   selector:
     app.kubernetes.io/name: garage
   ports:
+    - name: s3
+      port: 3900
+      targetPort: s3
     - name: rpc
       port: 3901
       targetPort: rpc
----
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-metadata:
-  name: garage
-  namespace: garage
-spec:
-  # Each object has two copies and reads need one live copy; drain one
-  # node at a time so that every object stays readable during maintenance.
-  maxUnavailable: 1
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: garage
+    - name: admin
+      port: 3903
+      targetPort: admin
 ---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: garage
   namespace: garage
+  annotations:
+    # Stop old 3-node pods before wave 0 starts garage-s3 on storage-1.
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   serviceName: garage-headless
-  replicas: 3
+  replicas: 0
   # All nodes start together: none is ready for S3 until the layout exists.
   podManagementPolicy: Parallel
   # PVCs outlive scale-down and StatefulSet deletion.
@@ -250,3 +255,104 @@ spec:
           # (garage_init.py) is what balances data.
           requests:
             storage: 50Gi
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: garage-s3
+  namespace: garage
+  annotations:
+    # Starts only after wave 0 confirms garage-storage-0 is gone (404).
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  serviceName: garage
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: garage
+      app.kubernetes.io/component: storage-node
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: garage
+        app.kubernetes.io/component: storage-node
+    spec:
+      priorityClassName: factory-platform
+      automountServiceAccountToken: false
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: factory.jomcgi.dev/storage
+                    operator: In
+                    values: ["true"]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: garage
+          image: docker.io/dxflrs/garage:v2.5.0@sha256:677e5b758e4425a325b811c425c026bf35a4bf42f7ddbaa773de3f4fd779a5a5
+          command: [/garage, -c, /etc/garage/garage.toml, server]
+          env:
+            - name: GARAGE_RPC_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: garage-storage-secrets
+                  key: rpc-secret
+            - name: GARAGE_ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: garage-storage-secrets
+                  key: admin-token
+          ports:
+            - name: s3
+              containerPort: 3900
+            - name: web
+              containerPort: 3902
+            - name: admin
+              containerPort: 3903
+          readinessProbe:
+            tcpSocket:
+              port: s3
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: admin
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/garage
+              readOnly: true
+            - name: meta
+              mountPath: /var/lib/garage/meta
+            - name: data
+              mountPath: /var/lib/garage/data
+      volumes:
+        - name: config
+          configMap:
+            name: garage-config
+        - name: meta
+          persistentVolumeClaim:
+            claimName: meta-garage-storage-0
+        - name: data
+          persistentVolumeClaim:
+            claimName: data-garage-storage-0

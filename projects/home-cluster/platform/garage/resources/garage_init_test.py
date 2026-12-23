@@ -246,13 +246,13 @@ def test_discovery_rbac_and_garage_ingress():
         {
             "apiGroups": [""],
             "resources": ["secrets"],
-            "resourceNames": ["garage-secrets"],
+            "resourceNames": ["garage-storage-secrets"],
             "verbs": ["get", "update"],
         },
         {
             "apiGroups": [""],
             "resources": ["pods"],
-            "resourceNames": ["garage-0", "garage-1", "garage-2"],
+            "resourceNames": ["garage-s3-0"],
             "verbs": ["delete"],
         },
     ]
@@ -784,10 +784,10 @@ def test_the_sweep_stops_at_its_time_budget(monkeypatch):
 @pytest.mark.parametrize(
     "hostnames",
     [
-        ["garage-0", "garage-1"],
-        # An extra peer, and two IDs that name one pod.
-        ["garage-0", "garage-1", "garage-2", "garage-3"],
-        ["garage-0", "garage-1", "garage-1"],
+        [],
+        # An extra peer, or the wrong pod name.
+        ["garage-s3-0", "garage-s3-1"],
+        ["garage-0"],
     ],
 )
 def test_first_layout_takes_exactly_the_expected_nodes(monkeypatch, hostnames):
@@ -811,9 +811,7 @@ def test_first_layout_takes_exactly_the_expected_nodes(monkeypatch, hostnames):
 
 
 NODES = [
-    {"id": "a" * 64, "hostname": "garage-0", "isUp": True},
-    {"id": "b" * 64, "hostname": "garage-1", "isUp": True},
-    {"id": "c" * 64, "hostname": "garage-2", "isUp": True},
+    {"id": "a" * 64, "hostname": "garage-s3-0", "isUp": True},
 ]
 BAD_DBI = (
     "Internal error: DB error: database error: LMDB: MDB_BAD_DBI: "
@@ -832,25 +830,23 @@ def record_k8s(monkeypatch):
 
 
 def test_a_node_with_a_broken_database_is_restarted(monkeypatch):
-    calls = record_garage(monkeypatch, stats("ac", {"b" * 64: BAD_DBI}))
+    calls = record_garage(monkeypatch, stats("", {"a" * 64: BAD_DBI}))
     deleted = record_k8s(monkeypatch)
-    assert INIT.restart_broken_node(NODES) == "garage-1"
+    assert INIT.restart_broken_node(NODES) == "garage-s3-0"
     assert calls == [("GET", "GetNodeStatistics", None, {"node": "*"})]
-    assert deleted == [("DELETE", "/api/v1/namespaces/garage/pods/garage-1")]
+    assert deleted == [("DELETE", "/api/v1/namespaces/garage/pods/garage-s3-0")]
 
 
 @pytest.mark.parametrize(
     "result",
     [
-        stats("abc", {}),
+        stats("a", {}),
         # A node that does not answer is not a database failure.
-        stats("ac", {"b" * 64: "Timeout"}),
-        # Two broken nodes: a restart would drop below quorum.
-        stats("a", {"b" * 64: BAD_DBI, "c" * 64: BAD_DBI}),
-        # One broken, one unreachable: only one node reads its database.
-        stats("a", {"b" * 64: BAD_DBI, "c" * 64: "Timeout"}),
+        stats("", {"a" * 64: "Timeout"}),
+        # Two broken nodes: refuse to restart.
+        stats("", {"a" * 64: BAD_DBI, "b" * 64: BAD_DBI}),
         # An ID that is not a current node has no pod to restart.
-        stats("abc", {"d" * 64: BAD_DBI}),
+        stats("a", {"d" * 64: BAD_DBI}),
     ],
 )
 def test_no_restart_without_a_safe_single_database_failure(monkeypatch, result):
@@ -990,13 +986,19 @@ def test_the_snapshot_garage_keeps_one_copy_and_its_own_rbac():
     assert config["replication_factor"] == 1
     assert config["consistency_mode"] == "consistent"
     assert config["metadata_fsync"] is True
-    assert config["kubernetes_discovery"]["namespace"] == "garage-snapshots"
+    assert config["rpc_bind_addr"] == "127.0.0.1:3901"
+    assert config["rpc_public_addr"] == "127.0.0.1:3901"
+    assert "kubernetes_discovery" not in config
     assert "s3_web" not in config
-    # The two-copy Garage keeps two copies in consistent mode with LMDB fsync.
+    # Primary Garage is centralized on storage-1 at RF=1 with consistent mode and LMDB fsync.
     main = tomllib.loads((here / "garage.toml").read_text())
-    assert main["replication_factor"] == 2
+    assert main["replication_factor"] == 1
     assert main["consistency_mode"] == "consistent"
     assert main["metadata_fsync"] is True
+    assert main["rpc_bind_addr"] == "127.0.0.1:3901"
+    assert main["rpc_public_addr"] == "127.0.0.1:3901"
+    assert "kubernetes_discovery" not in main
+    assert "s3_web" in main
     docs = [
         d for d in yaml.safe_load_all((here / "garage-snapshots.yaml").read_text()) if d
     ]
@@ -1047,7 +1049,7 @@ def test_a_stuck_run_ends():
 
 
 def test_the_snapshot_garage_runs_one_pod_on_each_agent_node(monkeypatch):
-    # Agent nodes (Joe, 2026-12-03, projects/home-cluster/README.md).
+    # Centralized on the dedicated storage node (HOME-2588).
     import yaml
 
     snap = load_profile(monkeypatch, "snapshots")
@@ -1058,8 +1060,12 @@ def test_the_snapshot_garage_runs_one_pod_on_each_agent_node(monkeypatch):
         )
         if d
     ]
-    sts = next(d for d in docs if d["kind"] == "StatefulSet")
-    assert sts["spec"]["replicas"] == snap.NODES == 2
+    sts = next(
+        d
+        for d in docs
+        if d["kind"] == "StatefulSet" and d["metadata"]["name"] == "garage-s3"
+    )
+    assert sts["spec"]["replicas"] == snap.NODES == 1
     assert snap.QUORUM == 1
     affinity = sts["spec"]["template"]["spec"]["affinity"]
     assert affinity["nodeAffinity"] == {
@@ -1068,7 +1074,7 @@ def test_the_snapshot_garage_runs_one_pod_on_each_agent_node(monkeypatch):
                 {
                     "matchExpressions": [
                         {
-                            "key": "factory.jomcgi.dev/agents",
+                            "key": "factory.jomcgi.dev/storage",
                             "operator": "In",
                             "values": ["true"],
                         }
@@ -1084,9 +1090,9 @@ def test_the_snapshot_garage_runs_one_pod_on_each_agent_node(monkeypatch):
         if d["kind"] == "Role" and d["metadata"]["name"] == "garage-init"
     )
     (pods,) = [r for r in role["rules"] if r["resources"] == ["pods"]]
-    assert pods["resourceNames"] == [f"garage-{i}" for i in range(snap.NODES)]
-    # The two-copy Garage keeps three nodes.
-    assert (INIT.NODES, INIT.QUORUM) == (3, 2)
+    assert pods["resourceNames"] == [f"garage-s3-{i}" for i in range(snap.NODES)]
+    # Primary Garage runs single-node RF=1 on storage-1 too.
+    assert (INIT.NODES, INIT.QUORUM) == (1, 1)
 
 
 def test_the_snapshot_garage_lays_out_both_agent_nodes(monkeypatch):
@@ -1103,24 +1109,26 @@ def test_the_snapshot_garage_lays_out_both_agent_nodes(monkeypatch):
     with pytest.raises(SystemExit):
         snap.ensure_layout([{"id": "n0", "hostname": "garage-0"}])
     calls.clear()
-    snap.ensure_layout([{"id": f"n{i}", "hostname": f"garage-{i}"} for i in range(2)])
+    snap.ensure_layout([{"id": "n0", "hostname": "garage-s3-0"}])
     assert [c[0] for c in calls] == [
         "GetClusterLayout",
         "UpdateClusterLayout",
         "ApplyClusterLayout",
     ]
-    assert [r["id"] for r in calls[1][1]["roles"]] == ["n0", "n1"]
+    assert [r["id"] for r in calls[1][1]["roles"]] == ["n0"]
 
 
 def test_the_snapshot_garage_restarts_a_broken_node_beside_one_healthy(monkeypatch):
     snap = load_profile(monkeypatch, "snapshots")
-    two = NODES[:2]
-    stats_result = stats("a", {"b" * 64: BAD_DBI})
+    one = NODES[:1]
+    stats_result = stats("", {"a" * 64: BAD_DBI})
     monkeypatch.setattr(snap, "garage", lambda *args, **kwargs: stats_result)
     deleted = []
     monkeypatch.setattr(snap, "k8s", lambda *args, **kwargs: deleted.append(args))
-    assert snap.restart_broken_node(two) == "garage-1"
-    assert deleted == [("DELETE", "/api/v1/namespaces/garage-snapshots/pods/garage-1")]
+    assert snap.restart_broken_node(one) == "garage-s3-0"
+    assert deleted == [
+        ("DELETE", "/api/v1/namespaces/garage-snapshots/pods/garage-s3-0")
+    ]
 
 
 def block_garage(blocks, calls):
@@ -1770,8 +1778,11 @@ def test_guides_describe_primary_garage_quorum(guide):
     path = projects / guide
     text = " ".join(path.read_text().split())
     assert "write quorum 1" not in text.lower()
-    assert "reads need one replica and writes need both" in text
-    assert "writes to partitions on that node must wait" in text
+    assert "one node on `storage-1` holds the single copy of each object" in text
+    assert (
+        "while `storage-1` is down, s3 reads and writes wait for its return"
+        in text.lower()
+    )
 
 
 # invariant: PLAT-8
@@ -1849,7 +1860,8 @@ def test_storage_staging_profiles_and_manifests(monkeypatch):
     }
     for sts in statefulsets:
         assert sts["metadata"]["name"] == "garage-storage"
-        assert sts["spec"]["replicas"] == 1
+        assert sts["spec"]["replicas"] == 0
+        assert sts["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] == "-1"
         pod_spec = sts["spec"]["template"]["spec"]
         assert pod_spec["priorityClassName"] == "factory-platform"
         assert pod_spec["automountServiceAccountToken"] is False
@@ -1871,11 +1883,24 @@ def test_storage_staging_profiles_and_manifests(monkeypatch):
     for job in (d for d in docs if d["kind"] == "Job"):
         assert job["spec"]["activeDeadlineSeconds"] >= 1800
         if job["metadata"]["name"] == "garage-migrate-copy":
+            ann = job["metadata"]["annotations"]
+            assert ann["argocd.argoproj.io/hook"] == "Sync"
+            assert ann["argocd.argoproj.io/sync-wave"] == "-2"
             pod = job["spec"]["template"]["spec"]
             assert pod["restartPolicy"] == "Never"
+            init_env = {
+                e["name"]: e.get("value") for e in pod["initContainers"][0]["env"]
+            }
+            assert "garage-0.garage-headless" in init_env["SOURCE_ADMIN_URL"]
+            assert "garage-admin" in init_env["CUTOVER_ADMIN_URL"]
             script = pod["containers"][0]["command"][-1]
             assert "--metadata" in script
+            assert "--update" in script
             assert "--bwlimit" in script
+        if job["metadata"]["name"] == "garage-storage-wait-stopped":
+            ann = job["metadata"]["annotations"]
+            assert ann["argocd.argoproj.io/hook"] == "Sync"
+            assert ann["argocd.argoproj.io/sync-wave"] == "0"
 
     storage = load_profile(monkeypatch, "storage")
     assert (storage.NODES, storage.QUORUM, storage.POD_PREFIX) == (
@@ -1938,12 +1963,23 @@ def test_migrate_keys_mints_scoped_expiring_keys_and_writes_env(monkeypatch, tmp
     monkeypatch.setenv("TARGET_ADMIN_TOKEN", "dst-tok")
     monkeypatch.setenv("MIGRATE_ENV_PATH", str(env_file))
     monkeypatch.setenv("GARAGE_KEY_PROPAGATE_SECONDS", "0")
+    monkeypatch.setattr(
+        INIT,
+        "k8s",
+        lambda method, path, *args, **kwargs: {"spec": {"replicas": 3}},
+    )
 
     calls = []
 
     def fake_call(
         admin_url, token, method, endpoint, body=None, query=None, missing_ok=False
     ):
+        if (
+            endpoint == "GetClusterHealth"
+            and admin_url == "http://src:3903"
+            and token == "dst-tok"
+        ):
+            raise SystemExit("GET GetClusterHealth: 403")
         calls.append((admin_url, method, endpoint, body, query))
         if endpoint == "ListBuckets":
             return [
@@ -1999,3 +2035,78 @@ def test_migrate_keys_mints_scoped_expiring_keys_and_writes_env(monkeypatch, tmp
     assert "export RCLONE_CONFIG_SRC_ACCESS_KEY_ID=GKSRC123" in text
     assert "export RCLONE_CONFIG_DST_ACCESS_KEY_ID=GKDST123" in text
     assert "BUCKETS='alpha beta'" in text
+
+
+def test_migrate_keys_skips_after_cutover(monkeypatch, tmp_path):
+    env_file = tmp_path / "keys.env"
+    monkeypatch.setenv("CUTOVER_ADMIN_URL", "http://cutover:3903")
+    monkeypatch.setenv("SOURCE_ADMIN_URL", "http://src:3903")
+    monkeypatch.setenv("SOURCE_ADMIN_TOKEN", "src-tok")
+    monkeypatch.setenv("TARGET_ADMIN_URL", "http://dst:3903")
+    monkeypatch.setenv("TARGET_ADMIN_TOKEN", "dst-tok")
+    monkeypatch.setenv("MIGRATE_ENV_PATH", str(env_file))
+    monkeypatch.setattr(
+        INIT,
+        "k8s",
+        lambda method, path, *args, **kwargs: {"spec": {"replicas": 3}},
+    )
+
+    def fake_call(
+        admin_url, token, method, endpoint, body=None, query=None, missing_ok=False
+    ):
+        assert (admin_url, token, endpoint) == (
+            "http://cutover:3903",
+            "dst-tok",
+            "GetClusterHealth",
+        )
+        return {"status": "healthy"}
+
+    monkeypatch.setattr(INIT, "_garage_call", fake_call)
+    INIT.migrate_keys()
+    assert env_file.read_text() == "SKIP=1\n"
+
+
+@pytest.mark.parametrize("sts_obj", [None, {"spec": {"replicas": 0}}])
+def test_migrate_keys_skips_when_old_statefulset_scaled_to_zero(
+    monkeypatch, tmp_path, sts_obj
+):
+    env_file = tmp_path / "keys.env"
+    monkeypatch.setenv("CUTOVER_ADMIN_URL", "http://cutover:3903")
+    monkeypatch.setenv("SOURCE_ADMIN_URL", "http://src:3903")
+    monkeypatch.setenv("SOURCE_ADMIN_TOKEN", "src-tok")
+    monkeypatch.setenv("TARGET_ADMIN_URL", "http://dst:3903")
+    monkeypatch.setenv("TARGET_ADMIN_TOKEN", "dst-tok")
+    monkeypatch.setenv("MIGRATE_ENV_PATH", str(env_file))
+    monkeypatch.setattr(
+        INIT,
+        "k8s",
+        lambda method, path, *args, **kwargs: sts_obj,
+    )
+    monkeypatch.setattr(
+        INIT,
+        "_garage_call",
+        lambda *args, **kwargs: pytest.fail(
+            "must skip without calling source or cutover admin when old StatefulSet is scaled to 0"
+        ),
+    )
+    INIT.migrate_keys()
+    assert env_file.read_text() == "SKIP=1\n"
+
+
+def test_wait_stopped_waits_until_pod_is_gone(monkeypatch):
+    monkeypatch.setenv("WAIT_POD_NAME", "garage-storage-0")
+    monkeypatch.setenv("WAIT_POLL_SECONDS", "0")
+    monkeypatch.setenv("WAIT_TIMEOUT_SECONDS", "5")
+    responses = [{"metadata": {"name": "garage-storage-0"}}, None]
+    calls = []
+
+    def fake_k8s(method, path, body=None, metadata_only=False):
+        calls.append((method, path))
+        return responses.pop(0)
+
+    monkeypatch.setattr(INIT, "k8s", fake_k8s)
+    INIT.wait_stopped()
+    assert calls == [
+        ("GET", "/api/v1/namespaces/garage/pods/garage-storage-0"),
+        ("GET", "/api/v1/namespaces/garage/pods/garage-storage-0"),
+    ]

@@ -118,10 +118,10 @@ none of it on their own disks.
 | Secret `factory-itsaplan` | The session key and the encryption key of the tracker | Neither key may change. If the Secret is lost and the database holds rows, the init Job stops and makes no new key ([recovery](../home-cluster/README.md#itsaplan)) |
 | PVC `factory-push-guard` in `factory-r-homelab` | The private index of the push guard | On the disk of one node. An operator copies the index there by hand |
 
-Garage keeps two copies of each object across three nodes. In [consistent
-mode](../home-cluster/platform/garage/resources/garage.toml#L13-L23), reads
-need one replica and writes need both. With one node down, reads can continue,
-but writes to partitions on that node must wait for its return. A copy of the
+Garage runs centralized on `storage-1` at RF=1. In [consistent
+mode](../home-cluster/platform/garage/resources/garage.toml#L13-L20), one node
+on `storage-1` holds the single copy of each object. While `storage-1` is down,
+S3 reads and writes wait for its return. A copy of the
 backups outside the cluster is `staged off` ([backup
 mirror](../home-cluster/platform/backup-mirror/README.md)).
 

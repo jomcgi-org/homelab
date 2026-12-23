@@ -9,7 +9,7 @@ metadata:
   name: garage-storage-secrets
   namespace: garage
   annotations:
-    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-wave: "-3"
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 type: Opaque
 ---
@@ -19,7 +19,7 @@ metadata:
   name: garage-storage-init
   namespace: garage
   annotations:
-    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-wave: "-3"
 rules:
   - apiGroups: [""]
     resources: [secrets]
@@ -28,7 +28,7 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     resourceNames: [garage-storage-0]
-    verbs: [delete]
+    verbs: [get, delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -36,7 +36,7 @@ metadata:
   name: garage-storage-init
   namespace: garage
   annotations:
-    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-wave: "-3"
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -44,6 +44,43 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: garage-init
+    namespace: garage
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: garage-migrate-copy
+  namespace: garage
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: garage-migrate-copy
+  namespace: garage
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+rules:
+  - apiGroups: [apps]
+    resources: [statefulsets]
+    resourceNames: [garage]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: garage-migrate-copy
+  namespace: garage
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: garage-migrate-copy
+subjects:
+  - kind: ServiceAccount
+    name: garage-migrate-copy
     namespace: garage
 ---
 apiVersion: batch/v1
@@ -133,9 +170,12 @@ kind: StatefulSet
 metadata:
   name: garage-storage
   namespace: garage
+  annotations:
+    # Stop staging pod cleanly in wave -1 before wave 0 mounts its PVCs on garage-s3.
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   serviceName: garage-storage
-  replicas: 1
+  replicas: 0
   persistentVolumeClaimRetentionPolicy:
     whenDeleted: Retain
     whenScaled: Retain
@@ -249,69 +289,13 @@ spec:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: garage-storage-bootstrap
-  namespace: garage
-  annotations:
-    argocd.argoproj.io/hook: PostSync
-    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
-    argocd.argoproj.io/sync-wave: "0"
-spec:
-  activeDeadlineSeconds: 1800
-  backoffLimit: 4
-  template:
-    metadata:
-      labels:
-        app.kubernetes.io/name: garage-init
-    spec:
-      serviceAccountName: garage-init
-      restartPolicy: OnFailure
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 65532
-        runAsGroup: 65532
-        seccompProfile:
-          type: RuntimeDefault
-      containers:
-        - name: bootstrap
-          image: docker.io/library/python:3.13-alpine3.22@sha256:e81548ac35b07a3bd4805f275107592ef458b1e893c0e04d45aedaa19416cca5
-          command: [python3, -I, -u, /scripts/garage_init.py, bootstrap]
-          env:
-            - name: GARAGE_PROFILE
-              value: storage
-            - name: GARAGE_ADMIN_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: garage-storage-secrets
-                  key: admin-token
-          resources:
-            requests:
-              cpu: 10m
-              memory: 32Mi
-            limits:
-              memory: 64Mi
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: [ALL]
-          volumeMounts:
-            - name: scripts
-              mountPath: /scripts
-              readOnly: true
-      volumes:
-        - name: scripts
-          configMap:
-            name: garage-init
----
-apiVersion: batch/v1
-kind: Job
-metadata:
   name: garage-migrate-copy
   namespace: garage
   annotations:
-    argocd.argoproj.io/hook: PostSync
+    # Runs in wave -2 after wave -3 updates ConfigMaps and pauses client writes.
+    argocd.argoproj.io/hook: Sync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
-    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-wave: "-2"
 spec:
   activeDeadlineSeconds: 3600
   backoffLimit: 2
@@ -320,7 +304,7 @@ spec:
       labels:
         app.kubernetes.io/name: garage-migrate-copy
     spec:
-      automountServiceAccountToken: false
+      serviceAccountName: garage-migrate-copy
       restartPolicy: Never
       securityContext:
         runAsNonRoot: true
@@ -333,8 +317,12 @@ spec:
           image: docker.io/library/python:3.13-alpine3.22@sha256:e81548ac35b07a3bd4805f275107592ef458b1e893c0e04d45aedaa19416cca5
           command: [python3, -I, -u, /scripts/garage_init.py, migrate-keys]
           env:
-            - name: SOURCE_ADMIN_URL
+            - name: GARAGE_PROFILE
+              value: storage
+            - name: CUTOVER_ADMIN_URL
               value: http://garage-admin.garage.svc:3903
+            - name: SOURCE_ADMIN_URL
+              value: http://garage-0.garage-headless.garage.svc:3903
             - name: SOURCE_ADMIN_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -376,11 +364,15 @@ spec:
               set -eu
               . /work/keys.env
               rm -f /work/keys.env
+              if [ "${SKIP:-0}" = "1" ]; then
+                echo "cutover already complete; skipping delta copy"
+                exit 0
+              fi
               failed=0
               for bucket in $BUCKETS; do
                 echo "copying bucket $bucket"
                 if ! rclone --config /dev/null --s3-no-check-bucket copy \
-                  --metadata --bwlimit 40M \
+                  --metadata --update --bwlimit 40M \
                   --transfers 4 --checkers 8 --stats 30s --stats-one-line \
                   "SRC:$bucket" "DST:$bucket"; then
                   echo "copy failed for $bucket" >&2
@@ -402,7 +394,7 @@ spec:
             - name: RCLONE_CONFIG_SRC_FORCE_PATH_STYLE
               value: "true"
             - name: RCLONE_CONFIG_SRC_ENDPOINT
-              value: http://garage.garage.svc:3900
+              value: http://garage-0.garage-headless.garage.svc:3900
             - name: RCLONE_CONFIG_DST_TYPE
               value: s3
             - name: RCLONE_CONFIG_DST_PROVIDER
@@ -438,13 +430,69 @@ spec:
         - name: tmp
           emptyDir: {}
 ---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: garage-storage-wait-stopped
+  namespace: garage
+  annotations:
+    # Wave 0 barrier: wait for garage-storage-0 (scaled to 0 in wave -1) to
+    # return 404 before wave 1 opens its LMDB volume in garage-s3-0.
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  activeDeadlineSeconds: 1800
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: garage-init
+    spec:
+      serviceAccountName: garage-init
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: wait-stopped
+          image: docker.io/library/python:3.13-alpine3.22@sha256:e81548ac35b07a3bd4805f275107592ef458b1e893c0e04d45aedaa19416cca5
+          command: [python3, -I, -u, /scripts/garage_init.py, wait-stopped]
+          env:
+            - name: GARAGE_PROFILE
+              value: storage
+            - name: WAIT_POD_NAME
+              value: garage-storage-0
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+      volumes:
+        - name: scripts
+          configMap:
+            name: garage-init
+---
 apiVersion: v1
 kind: Secret
 metadata:
   name: garage-storage-secrets
   namespace: garage-snapshots
   annotations:
-    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-wave: "-3"
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 type: Opaque
 ---
@@ -454,7 +502,7 @@ metadata:
   name: garage-storage-init
   namespace: garage-snapshots
   annotations:
-    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-wave: "-3"
 rules:
   - apiGroups: [""]
     resources: [secrets]
@@ -463,7 +511,7 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     resourceNames: [garage-storage-0]
-    verbs: [delete]
+    verbs: [get, delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -471,7 +519,7 @@ metadata:
   name: garage-storage-init
   namespace: garage-snapshots
   annotations:
-    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-wave: "-3"
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -479,6 +527,43 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: garage-init
+    namespace: garage-snapshots
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: garage-migrate-copy
+  namespace: garage-snapshots
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: garage-migrate-copy
+  namespace: garage-snapshots
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+rules:
+  - apiGroups: [apps]
+    resources: [statefulsets]
+    resourceNames: [garage]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: garage-migrate-copy
+  namespace: garage-snapshots
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: garage-migrate-copy
+subjects:
+  - kind: ServiceAccount
+    name: garage-migrate-copy
     namespace: garage-snapshots
 ---
 apiVersion: batch/v1
@@ -568,9 +653,12 @@ kind: StatefulSet
 metadata:
   name: garage-storage
   namespace: garage-snapshots
+  annotations:
+    # Stop staging pod cleanly in wave -1 before wave 0 mounts its PVCs on garage-s3.
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   serviceName: garage-storage
-  replicas: 1
+  replicas: 0
   persistentVolumeClaimRetentionPolicy:
     whenDeleted: Retain
     whenScaled: Retain
@@ -684,69 +772,13 @@ spec:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: garage-storage-bootstrap
-  namespace: garage-snapshots
-  annotations:
-    argocd.argoproj.io/hook: PostSync
-    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
-    argocd.argoproj.io/sync-wave: "0"
-spec:
-  activeDeadlineSeconds: 1800
-  backoffLimit: 4
-  template:
-    metadata:
-      labels:
-        app.kubernetes.io/name: garage-init
-    spec:
-      serviceAccountName: garage-init
-      restartPolicy: OnFailure
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 65532
-        runAsGroup: 65532
-        seccompProfile:
-          type: RuntimeDefault
-      containers:
-        - name: bootstrap
-          image: docker.io/library/python:3.13-alpine3.22@sha256:e81548ac35b07a3bd4805f275107592ef458b1e893c0e04d45aedaa19416cca5
-          command: [python3, -I, -u, /scripts/garage_init.py, bootstrap]
-          env:
-            - name: GARAGE_PROFILE
-              value: snapshots-storage
-            - name: GARAGE_ADMIN_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: garage-storage-secrets
-                  key: admin-token
-          resources:
-            requests:
-              cpu: 10m
-              memory: 32Mi
-            limits:
-              memory: 64Mi
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: [ALL]
-          volumeMounts:
-            - name: scripts
-              mountPath: /scripts
-              readOnly: true
-      volumes:
-        - name: scripts
-          configMap:
-            name: garage-init
----
-apiVersion: batch/v1
-kind: Job
-metadata:
   name: garage-migrate-copy
   namespace: garage-snapshots
   annotations:
-    argocd.argoproj.io/hook: PostSync
+    # Runs in wave -2 after wave -3 updates ConfigMaps and pauses client writes.
+    argocd.argoproj.io/hook: Sync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
-    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-wave: "-2"
 spec:
   activeDeadlineSeconds: 3600
   backoffLimit: 2
@@ -755,7 +787,7 @@ spec:
       labels:
         app.kubernetes.io/name: garage-migrate-copy
     spec:
-      automountServiceAccountToken: false
+      serviceAccountName: garage-migrate-copy
       restartPolicy: Never
       securityContext:
         runAsNonRoot: true
@@ -768,8 +800,12 @@ spec:
           image: docker.io/library/python:3.13-alpine3.22@sha256:e81548ac35b07a3bd4805f275107592ef458b1e893c0e04d45aedaa19416cca5
           command: [python3, -I, -u, /scripts/garage_init.py, migrate-keys]
           env:
-            - name: SOURCE_ADMIN_URL
+            - name: GARAGE_PROFILE
+              value: snapshots-storage
+            - name: CUTOVER_ADMIN_URL
               value: http://garage-admin.garage-snapshots.svc:3903
+            - name: SOURCE_ADMIN_URL
+              value: http://garage-0.garage-headless.garage-snapshots.svc:3903
             - name: SOURCE_ADMIN_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -811,11 +847,15 @@ spec:
               set -eu
               . /work/keys.env
               rm -f /work/keys.env
+              if [ "${SKIP:-0}" = "1" ]; then
+                echo "cutover already complete; skipping delta copy"
+                exit 0
+              fi
               failed=0
               for bucket in $BUCKETS; do
                 echo "copying bucket $bucket (excluding ephemeral coder/reviewer actor snapshots)"
                 if ! rclone --config /dev/null --s3-no-check-bucket copy \
-                  --metadata --bwlimit 40M \
+                  --metadata --update --bwlimit 40M \
                   --transfers 4 --checkers 8 --stats 30s --stats-one-line \
                   --exclude "factory-r-homelab/atespaces/factory-r-homelab/actors/**" \
                   --exclude "factory-r-homelab-review/atespaces/factory-r-homelab-review/actors/**" \
@@ -839,7 +879,7 @@ spec:
             - name: RCLONE_CONFIG_SRC_FORCE_PATH_STYLE
               value: "true"
             - name: RCLONE_CONFIG_SRC_ENDPOINT
-              value: http://garage.garage-snapshots.svc:3900
+              value: http://garage-0.garage-headless.garage-snapshots.svc:3900
             - name: RCLONE_CONFIG_DST_TYPE
               value: s3
             - name: RCLONE_CONFIG_DST_PROVIDER
@@ -874,3 +914,59 @@ spec:
           emptyDir: {}
         - name: tmp
           emptyDir: {}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: garage-storage-wait-stopped
+  namespace: garage-snapshots
+  annotations:
+    # Wave 0 barrier: wait for garage-storage-0 (scaled to 0 in wave -1) to
+    # return 404 before wave 1 opens its LMDB volume in garage-s3-0.
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  activeDeadlineSeconds: 1800
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: garage-init
+    spec:
+      serviceAccountName: garage-init
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: wait-stopped
+          image: docker.io/library/python:3.13-alpine3.22@sha256:e81548ac35b07a3bd4805f275107592ef458b1e893c0e04d45aedaa19416cca5
+          command: [python3, -I, -u, /scripts/garage_init.py, wait-stopped]
+          env:
+            - name: GARAGE_PROFILE
+              value: snapshots-storage
+            - name: WAIT_POD_NAME
+              value: garage-storage-0
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+      volumes:
+        - name: scripts
+          configMap:
+            name: garage-init
