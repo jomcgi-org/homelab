@@ -62,13 +62,13 @@ names and technical verbs.
   step, has 20 or fewer.
 - One topic in each sentence, and one action in each instruction. Put a
   condition first: "If the probe fails, lower the pin to 0.29.10."
-- Active voice, with the actor named: "the connector rewrites the body".
+- Active voice, with the actor named: "the broker mints the token".
 - Simple tenses. Use the present for what the code does and the simple past
   for what happened or ran. Do not use the present perfect ("has fixed").
 - Noun clusters of three words or fewer. A code identifier counts as one
   word.
-- One word for one thing. Use the repository's names (`connector`,
-  `coder`, `reviewer`, `HOME-N`) and keep each one through the text.
+- One word for one thing. Use the repository's names (`broker`, `coder`,
+  `reviewer`, `HOME-N`) and keep each one through the text.
 - Specific words: a count, a time or a name, over "some", "several" or
   "quickly".
 - Prose keeps its articles and verbs. A bullet keyed by a path can be a

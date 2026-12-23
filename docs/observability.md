@@ -18,7 +18,7 @@ retired with the hub (HOME-262); tag `hub-final` keeps them.
 
 ```mermaid
 graph LR
-    SVC[factory connector, broker, reviewer] -->|OTLP traces| GW[collector gateway]
+    SVC[factory-broker, factory-run] -->|OTLP traces| GW[collector gateway]
     GW -->|OTLP over HTTP| H[Honeycomb]
     PODS["/var/log/pods"] -->|warn+ lines, discord turns| LA[node DaemonSet]
     AUDIT["/var/log/k3s-audit"] -->|filtered audit| LA
@@ -34,7 +34,7 @@ The collector exports over OTLP/HTTP (`honeycomb.protocol: "http"`).
 
 Record work in code we write as spans with attributes describing the operation and its outcome. Use logs for startup, crashes and third-party components.
 
-The factory broker follows this rule. With tracing on, its relays write no per-request log line: the actor, status and outcome go on the relay span. The [factory collector sampling policy](../projects/home-cluster/platform/otel-collector/chart/values-factory.yaml) keeps every error trace, every trace lasting at least 10 seconds, and every trace with a span whose `factory.lifecycle` attribute is `pr_head_delivery` or `review_transition`. Traces outside these rules are sampled at a baseline rate of 0.1%, so most fast successful relay requests leave no per-request record. Joe accepted this ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-510#comment-7036)). Grant manager log lines written during a traced relay request, such as a failed refresh after a backend 401, move to HOME-649 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-510#comment-7476)).
+The factory broker follows this rule. With tracing on, its relays write no per-request log line: the actor, status and outcome go on the relay span. The [factory collector sampling policy](../projects/home-cluster/platform/otel-collector/chart/values-factory.yaml) keeps every error trace and every trace lasting at least 10 seconds. It also keeps two kinds that no program sends now: the `factory.run` traces of the Homelab Discord server, for run-ID verification, and the lifecycle spans of v1. Traces outside these rules are sampled at a baseline rate of 0.1%, so most fast successful relay requests leave no per-request record. Joe accepted this ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-510#comment-7036)). Grant manager log lines written during a traced relay request, such as a failed refresh after a backend 401, move to HOME-649 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-510#comment-7476)).
 
 ## Trace admission is deny-by-default
 
@@ -60,7 +60,7 @@ If traces are missing after a successful export, check the span’s resource
 attribute `service.name` against `allowedServices`. The collector
 [drops each span with a missing or unlisted name](../projects/home-cluster/platform/otel-collector/chart/templates/configmap.yaml#L80-L89).
 
-The factory gateway accepts only traces, and only from the `factory-connector`, `factory-broker`, `factory-reviewer` and `factory-run` pods and the kagent controller. The gateway retains Homelab Discord `factory.run` spans for run-ID verification, including successful calls below the latency threshold. Actor pods have no route to it. A Codex harness sends its spans to the kagent controller over its control plane route. The controller accepts them only from a verified actor, keeps an attribute allowlist, sets `service.name` to `kagent-harness` and `kagent.session.id` to the actor's Session, and exports them to the gateway (`kagent.config.runtimeDefaults.traceRelay`, HOME-862). Before sampling, the factory collector deletes `gen_ai` prompt, completion, message, system instruction and tool call argument and result attributes from spans and span events. Token counts, model names and tool names remain.
+The factory gateway accepts only traces, and only from the pods `factory-broker`, `factory-run` and `factory-artifacts`. The first two send their own spans. `factory-artifacts` relays the spans of actors, with a list of permitted attributes ([`otlp`](../projects/factory/v2/artifacts/otlp)), and no actor sends spans yet. An actor has no route to the gateway, and the INTSEC artifacts service relays nothing. Before sampling, the factory collector deletes `gen_ai` prompt, completion, message, system instruction and tool call argument and result attributes from spans and span events. Token counts, model names and tool names remain.
 
 ## Pod logs
 
@@ -68,7 +68,10 @@ A node-level log agent (a DaemonSet in the same chart, enabled by
 `logs.enabled` in `values-factory.yaml`) tails `/var/log/pods` for the
 namespaces in `logs.namespaces`, less `logs.excludeNamespaces`, and exports
 warning-and-above lines directly to the Honeycomb `factory-k8s-logs` dataset,
-using the same ingest key as the gateway. `values-factory.yaml` also runs two
+using the same ingest key as the gateway. It drops each record of a sandbox
+worker, which it finds by the pod label `ate.dev/worker-pool`, except in the
+namespaces of `logs.exportSandboxNamespaces`. It also drops the record of a
+pod that it cannot identify. `values-factory.yaml` also runs two
 narrower pipelines to `factory-k8s-logs`: `logs/audit` tails filtered k3s API
 audit events from `/var/log/k3s-audit`, and `logs/discord-turns` ships
 INFO-level `"discord turn"` records from `factory-discord/discord-bridge`.
