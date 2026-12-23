@@ -644,16 +644,18 @@ findings, and the code computes the verdict:
 | Failure | `N blocking finding(s)` | A critical, high or medium finding is open. A low, deferred or advisory finding never blocks |
 | Failure | `Waiting for human approval on this exact head` | A human gate applies, and nothing clears it |
 | Failure | `Waiting for required checks` | `pr-checks` did not pass on this head |
+| Failure | `No review report` | Three turns in a row gave no complete report. The check names the reason and the time of the next turn |
 | Success | `No blocking findings` | None of the conditions above applies |
 | Success | `Human gate cleared by LOGIN` | A gate applies, and this person approved the exact head |
 | Success | `Review skipped: author approves` | The [authorship pass](#authorship-pass) applies |
 
-Each changed result adds a completed check run to the head. A review that fails
-publishes nothing, so the last result stays, and `github-reconcile` starts
-another review within 10 minutes. A PR has one review comment, and each review
-replaces its text. For a merge group, the check on the group commit repeats the
-state of the queued PR: `Reviewed in the queued PR`, `Queued PR not reviewed`
-or `Queued PR no longer passes`. The v2 page describes [the reuse of
+Each changed result adds a completed check run to the head. During an outage the
+last result stays, and the run tries again every 1 to 10 minutes. A check that
+passes does not wait for a turn: it fails at once when a human gate applies. A
+PR has one review comment, and each review replaces its text. For a merge group,
+the check on the group commit repeats the state of the queued PR: `Reviewed in
+the queued PR`, `Queued PR not reviewed` or `Queued PR no longer passes`. The v2
+page describes [the reuse of
 findings](v2-architecture.md#prreviewworkflow-and-candidate_review_v1).
 
 These parts of the v1 review have no effect in v2 yet: the goal check
@@ -674,8 +676,7 @@ A human gate applies to a head when one of these is true:
   [`roles.go`](v2/worker/roles/roles.go), and
   [`gate_config.json`](chart/gate/gate_config.json) pins what the chart renders
   (HOME-1769).
-- The change removes or weakens a rule in an `INVARIANTS.yaml` file. The code
-  does not compare the root file yet (HOME-1374).
+- The change removes or weakens a rule in an `INVARIANTS.yaml` file.
 - The PR has the label `human`, `needs-human` or `hold`.
 - The review reports a gate finding.
 
@@ -783,12 +784,12 @@ or repeated delivery costs one read, and at most one more turn of the review
   with that head in the stored facts, and wakes only a review that waits for CI.
 - **Repair.** The answer to GitHub does not wait for Temporal. The receiver
   repeats a refused signal for up to one hour, and a stopping pod does so for up
-  to 4 minutes. A late signal costs at most one more turn of the review. The
-  receiver logs each signal that it gives up. The pass `github-reconcile` reads
-  the open PRs and the merge queue every 10 minutes. It repairs a lost new head,
-  a wait for `pr-checks`, a failed review run and a merge group without its
-  check. It does not see an approval, a comment, a label or a draft that is
-  ready now, so redeliver such a lost event by hand.
+  to 4 minutes. A late signal costs one read of the PR. A late signal of a push
+  that the run does not know also stops the turn that runs. The receiver logs each
+  signal that it gives up. The pass `github-reconcile` reads the open PRs and the
+  merge queue every 10 minutes. It repairs each lost change of an open PR, which
+  it finds by the `updated_at` of the PR, a wait for `pr-checks`, a failed review
+  run and a merge group without its check.
 - **Readers of the facts.** The receiver reads the PR facts to find the PRs of a
   `status`. No other running program reads the stored facts. The view
   `factory_private.step_in` (HOME-1789) uses them, and only v1 read that view.

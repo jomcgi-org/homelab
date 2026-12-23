@@ -15,12 +15,33 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"go.temporal.io/sdk/temporal"
 )
 
 const (
 	maxModelVerifyResponseBytes = 64 * 1024
 	defaultModelVerifyTimeout   = 2 * time.Minute
+
+	// maxFindingIDBytes and maxRoundEntries let two lists of IDs fit into a
+	// payload.
+	maxFindingIDBytes = 100
 )
+
+// ErrorTypeTurnRejected is the type of the error that VerifyAndPublishReview
+// gives for a turn without a complete report. The same turn never passes.
+const ErrorTypeTurnRejected = "TurnRejected"
+
+// errOutage marks the failure of a service, which says nothing about the turn.
+var errOutage = errors.New("service outage")
+
+// rejects makes err reject the turn, unless a service failed.
+func rejects(err error) error {
+	if errors.Is(err, errOutage) {
+		return err
+	}
+	return temporal.NewNonRetryableApplicationError(err.Error(), ErrorTypeTurnRejected, err)
+}
 
 // VerifiedTurnBundle holds the cryptographically and scope-verified artifacts
 // from a committed review turn (FACT-10).
@@ -41,6 +62,8 @@ type VerifiedTurnBundle struct {
 //     and covers every expected target file (ignoring any child-reported closure_eligible: true).
 //  5. Parses the structured ReviewReport JSON from result.json, stripping any agent-supplied
 //     service-only Kind overrides.
+//
+// A failed read that is not a missing blob is an outage.
 func VerifyTurnBundle(
 	ctx context.Context,
 	store ArtifactsStore,
@@ -55,7 +78,14 @@ func VerifyTurnBundle(
 		return nil, errors.New("verify turn bundle: turn_id is required")
 	}
 
-	manifestRaw, err := store.GetBlob(ctx, turnID, "manifest.json")
+	getBlob := func(name string) ([]byte, error) {
+		data, err := store.GetBlob(ctx, turnID, name)
+		if err != nil && !isNotFoundErr(err) {
+			err = fmt.Errorf("%w: %w", errOutage, err)
+		}
+		return data, err
+	}
+	manifestRaw, err := getBlob("manifest.json")
 	if err != nil {
 		return nil, fmt.Errorf("fetch manifest.json: %w", err)
 	}
@@ -95,7 +125,7 @@ func VerifyTurnBundle(
 		if strings.TrimSpace(entry.SHA256) == "" {
 			return nil, fmt.Errorf("manifest artifact %q is missing sha256", name)
 		}
-		data, err := store.GetBlob(ctx, turnID, name)
+		data, err := getBlob(name)
 		if err != nil {
 			return nil, fmt.Errorf("fetch artifact %q: %w", name, err)
 		}
@@ -153,14 +183,14 @@ func VerifyTurnBundle(
 // ValidateCoverage enforces FACT-10 scope completeness. Child-reported
 // closure_eligible: true carries zero authority and is ignored.
 func ValidateCoverage(cov CoverageReport, expectedTargetFiles []string) error {
-	if strings.ToLower(strings.TrimSpace(cov.Status)) != "complete" {
-		return fmt.Errorf("coverage status is %q, require complete", cov.Status)
-	}
 	if len(cov.SkippedFiles) > 0 {
 		return fmt.Errorf("coverage skipped %d file(s): %s", len(cov.SkippedFiles), strings.Join(cov.SkippedFiles, ", "))
 	}
 	if len(cov.DegradedReasons) > 0 {
 		return fmt.Errorf("coverage degraded: %s", strings.Join(cov.DegradedReasons, "; "))
+	}
+	if strings.ToLower(strings.TrimSpace(cov.Status)) != "complete" {
+		return fmt.Errorf("coverage status is %q, require complete", cov.Status)
 	}
 	inspected := make(map[string]bool, len(cov.InspectedFiles))
 	for _, f := range cov.InspectedFiles {
@@ -189,31 +219,54 @@ func ValidateCoverage(cov CoverageReport, expectedTargetFiles []string) error {
 	return nil
 }
 
-var fencedJSONRe = regexp.MustCompile("(?s)```(?:json)?\\s*(\\{.*?\\})\\s*```")
+var fencedObjectRe = regexp.MustCompile("(?i)```(?:json\\w*)?\\s*\\{")
 
 // ParseReviewReport extracts and validates the reviewer agent's JSON findings
-// report from raw final text (either raw JSON or fenced markdown block).
+// report from raw final text (either raw JSON or fenced markdown blocks). The
+// text must have one report, with a summary and a findings list, and a block must
+// end after its object: any other text is an error, and no review without findings.
 // Agent-supplied service-only fields (Kind) are cleared so an agent cannot forge
 // service holds or bypass findings policy.
 func ParseReviewReport(text string) (ReviewReport, error) {
-	trimmed := strings.TrimSpace(text)
-	if trimmed == "" {
-		return ReviewReport{}, errors.New("empty review output")
-	}
-	candidate := trimmed
-	if !strings.HasPrefix(candidate, "{") {
-		matches := fencedJSONRe.FindAllStringSubmatch(trimmed, -1)
-		if len(matches) > 0 {
-			candidate = matches[len(matches)-1][1]
+	var objects []json.RawMessage
+	if rest := strings.TrimSpace(text); strings.HasPrefix(rest, "{") {
+		objects = append(objects, json.RawMessage(rest))
+	} else {
+		for start := fencedObjectRe.FindStringIndex(rest); start != nil; start = fencedObjectRe.FindStringIndex(rest) {
+			rest = rest[start[1]-1:]
+			var object json.RawMessage
+			dec := json.NewDecoder(strings.NewReader(rest))
+			if err := dec.Decode(&object); err != nil {
+				return ReviewReport{}, fmt.Errorf("decode review JSON: %w", err)
+			}
+			objects = append(objects, object)
+			rest = strings.TrimSpace(rest[dec.InputOffset():])
+			if !strings.HasPrefix(rest, "```") {
+				return ReviewReport{}, errors.New("a JSON block of the review output does not end after its object")
+			}
 		}
 	}
-	var report ReviewReport
-	if err := json.Unmarshal([]byte(candidate), &report); err != nil {
-		return ReviewReport{}, fmt.Errorf("decode review JSON: %w", err)
+	var reports []ReviewReport
+	for _, object := range objects {
+		var r ReviewReport
+		if err := json.Unmarshal(object, &r); err != nil {
+			return ReviewReport{}, fmt.Errorf("decode review JSON: %w", err)
+		}
+		if r.Findings != nil {
+			reports = append(reports, r)
+		}
+	}
+	if len(reports) != 1 {
+		return ReviewReport{}, fmt.Errorf("the review output has %d reports with a findings list, want one", len(reports))
+	}
+	report := reports[0]
+	if strings.TrimSpace(report.Summary) == "" {
+		return ReviewReport{}, errors.New("the report has no summary")
 	}
 	for i := range report.Findings {
 		f := &report.Findings[i]
 		f.ID = strings.TrimSpace(f.ID)
+		f.ID = strings.ToValidUTF8(f.ID[:min(len(f.ID), maxFindingIDBytes)], "")
 		f.Severity = strings.ToLower(strings.TrimSpace(f.Severity))
 		if f.ID == "" {
 			return ReviewReport{}, fmt.Errorf("finding[%d] missing id", i)
@@ -241,7 +294,8 @@ type HTTPModelVerifier struct {
 
 // Verify posts req to the model-verifier sidecar, retrying HTTP 503 busy replies
 // briefly until ctx expires, and enforces strict receipt matching (head, mode,
-// config, input, violation-trace consistency).
+// config, input, violation-trace consistency). A run that takes too long is no
+// outage: the next try takes as long.
 func (v *HTTPModelVerifier) Verify(ctx context.Context, req ModelVerifyRequest) (*ModelVerifyReceipt, error) {
 	endpoint := strings.TrimSpace(v.Endpoint)
 	if endpoint == "" {
@@ -266,8 +320,12 @@ func (v *HTTPModelVerifier) Verify(ctx context.Context, req ModelVerifyRequest) 
 		}
 		httpReq.Header.Set("Content-Type", "application/json")
 		resp, err := hc.Do(httpReq)
-		if err != nil {
-			return nil, fmt.Errorf("model-verifier unavailable: %w", err)
+		var timeout interface{ Timeout() bool }
+		switch {
+		case errors.As(err, &timeout) && timeout.Timeout():
+			return nil, fmt.Errorf("model-verifier gave no receipt in time: %w", err)
+		case err != nil:
+			return nil, fmt.Errorf("model-verifier unavailable: %w: %w", errOutage, err)
 		}
 		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxModelVerifyResponseBytes+1))
 		resp.Body.Close()
@@ -275,18 +333,21 @@ func (v *HTTPModelVerifier) Verify(ctx context.Context, req ModelVerifyRequest) 
 		if resp.StatusCode == http.StatusServiceUnavailable {
 			select {
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return nil, fmt.Errorf("model-verifier busy: %w: %w", errOutage, ctx.Err())
 			case <-time.After(200 * time.Millisecond):
 				continue
 			}
 		}
 		if readErr != nil {
-			return nil, fmt.Errorf("read model-verifier response: %w", readErr)
+			return nil, fmt.Errorf("read model-verifier response: %w: %w", errOutage, readErr)
 		}
 		if len(raw) > maxModelVerifyResponseBytes {
 			return nil, errors.New("model-verifier receipt exceeds 64 KiB limit")
 		}
-		if resp.StatusCode != http.StatusOK {
+		switch {
+		case resp.StatusCode >= http.StatusInternalServerError:
+			return nil, fmt.Errorf("model-verifier: %w: HTTP %d", errOutage, resp.StatusCode)
+		case resp.StatusCode != http.StatusOK:
 			return nil, fmt.Errorf("model-verifier HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 		}
 		var receipt ModelVerifyReceipt
@@ -298,7 +359,7 @@ func (v *HTTPModelVerifier) Verify(ctx context.Context, req ModelVerifyRequest) 
 		}
 		return &receipt, nil
 	}
-	return nil, errors.New("model-verifier remained busy after retries")
+	return nil, fmt.Errorf("model-verifier remained busy after retries: %w", errOutage)
 }
 
 // ValidateModelReceipt checks that a sidecar receipt matches the requested run
@@ -311,7 +372,7 @@ func ValidateModelReceipt(req ModelVerifyRequest, receipt ModelVerifyReceipt) er
 		return errors.New("model-verifier receipt violation/trace mismatch")
 	}
 	switch receipt.Status {
-	case "ok", "pass", "passed", "violation":
+	case "complete", "violation": // ../../../harness/codex/factory-model
 		return nil
 	default:
 		return fmt.Errorf("model-verifier receipt has non-passing status %q", receipt.Status)
@@ -322,11 +383,10 @@ func ValidateModelReceipt(req ModelVerifyRequest, receipt ModelVerifyReceipt) er
 
 // VerdictInput collects all independently verified inputs for ComputeVerdict.
 type VerdictInput struct {
+	NoReport              string // why no turn gave a report
 	Findings              []Finding
 	Gate                  GateEvalResult
 	Semgrep               SemgrepStatus
-	ModelVerifierFailed   bool
-	ModelVerifierReason   string
 	ModelViolations       []ModelVerifyReceipt
 	RequiredChecksGreen   bool
 	PendingRequiredChecks []string
@@ -350,6 +410,14 @@ type VerdictResult struct {
 // model-verifier receipts, FACT-11 human gates & Joe exact-head approval,
 // required CI checks, and merge-group state into the final authoritative verdict.
 func ComputeVerdict(in VerdictInput) VerdictResult {
+	if in.NoReport != "" {
+		return VerdictResult{
+			Verdict:    VerdictNoReport,
+			Conclusion: ConclusionFailure,
+			Title:      noReportTitle,
+			Summary:    in.NoReport,
+		}
+	}
 	if in.AuthorApproved && !in.Gate.ReviewRequired && (!in.Semgrep.Configured || in.Semgrep.Verified) {
 		return VerdictResult{
 			Verdict:    VerdictAuthorApproved,
@@ -378,15 +446,6 @@ func ComputeVerdict(in VerdictInput) VerdictResult {
 		})
 	}
 
-	if in.ModelVerifierFailed {
-		blocking = append(blocking, Finding{
-			ID:       ModelFindingPrefix + "verifier-failed",
-			Severity: SeverityHigh,
-			Kind:     KindHold,
-			Title:    "Independent model verification incomplete",
-			Detail:   in.ModelVerifierReason,
-		})
-	}
 	for _, mv := range in.ModelViolations {
 		blocking = append(blocking, Finding{
 			ID:       ModelFindingPrefix + mv.Config + ":" + mv.Invariant,

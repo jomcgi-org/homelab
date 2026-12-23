@@ -598,6 +598,9 @@ func anchorTouched(s *DiffScope, b Finding, issueChanged bool) bool {
 	}
 }
 
+// BoundIDs cuts a list of finding IDs that does not fit into a payload.
+func BoundIDs(ids []string) []string { return ids[:min(len(ids), maxRoundEntries)] }
+
 // BuildRoundRecord builds the HOME-1519-3 RoundRecord for a head.
 // Re-reviewing the same head preserves existing to avoid double-counting.
 func BuildRoundRecord(head, priorHead, firstHead string, facts RoundFacts, blocking []Finding, existing *RoundRecord) *RoundRecord {

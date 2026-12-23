@@ -3,12 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/api/workflowservice/v1"
@@ -118,9 +118,11 @@ func TestLiveGitHubReconcilerSignalsOpenPRs(t *testing.T) {
 		base      = "1111111111111111111111111111111111111111"
 		unchecked = "2222222222222222222222222222222222222222"
 		checked   = "3333333333333333333333333333333333333333"
+		changed   = `"updated_at":"2026-12-15T22:31:05Z"`
 	)
 	answers := map[string]string{
-		repo + "/pulls?state=open&per_page=100": `[{"number":10301,"head":{"sha":"abcdef1234567890"}},{"number":10302,"head":{"sha":"b"}},{"number":10303,"head":{"sha":"c"}}]`,
+		repo + "/pulls?state=open&per_page=100": `[{"number":10301,` + changed + `,"head":{"sha":"abcdef1234567890"}},
+			{"number":10302,` + changed + `,"head":{"sha":"b"}},{"number":10303,` + changed + `,"head":{"sha":"c"}}]`,
 		queue: `[{"ref":"refs/heads/gh-readonly-queue/main/pr-10302-` + base + `","object":{"sha":"` + unchecked + `"}},
 			{"ref":"refs/heads/gh-readonly-queue/main/pr-10303-` + unchecked + `","object":{"sha":"` + checked + `"}}]`,
 		repo + "/commits/" + unchecked + "/check-runs?check_name=factory+review": `{"total_count":0,"check_runs":[]}`,
@@ -136,7 +138,8 @@ func TestLiveGitHubReconcilerSignalsOpenPRs(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// The pass names the commit of a merge group that has no review check.
+	// The pass sends the time of the last change of each PR, and names the commit
+	// of a merge group that has no review check.
 	reconcile := func(group string) error {
 		t.Helper()
 		wf := &fakeWorkflowStarter{}
@@ -145,17 +148,19 @@ func TestLiveGitHubReconcilerSignalsOpenPRs(t *testing.T) {
 		if res.ItemsProcessed != 3 || res.ItemsCreated != 3 {
 			t.Errorf("unexpected result: %+v", res)
 		}
-		got := map[string]string{}
+		got := map[string]workflows.PRHeadSignal{}
 		for i, id := range wf.signaled {
-			got[id] = wf.signals[i].(workflows.PRHeadSignal).MergeGroupHead
+			got[id] = wf.signals[i].(workflows.PRHeadSignal)
 		}
-		want := map[string]string{
+		for id, want := range map[string]string{
 			"pr-review/jomcgi-org/homelab/10301": "",
 			"pr-review/jomcgi-org/homelab/10302": group,
 			"pr-review/jomcgi-org/homelab/10303": "",
-		}
-		if !maps.Equal(got, want) {
-			t.Errorf("signaled %v, want %v", got, want)
+		} {
+			sig := got[id]
+			if sig.Action != "reconcile" || sig.MergeGroupHead != want || !sig.UpdatedAt.Equal(time.Date(2026, 12, 15, 22, 31, 5, 0, time.UTC)) {
+				t.Errorf("%s got %+v, want the merge group %q and the time of the last change", id, sig, want)
+			}
 		}
 		return err
 	}

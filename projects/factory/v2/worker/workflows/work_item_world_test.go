@@ -964,6 +964,11 @@ func (w *itemWorld) ended(run itemRun) {
 	} else {
 		w.note("run: ended as %s", run.result.Status)
 	}
+	for id, state := range w.slots {
+		if state != "ended" {
+			w.broken("SlotFreed: the run ended, and the slot %s is %s", id, state)
+		}
+	}
 	if w.accepted {
 		if w.gen == 0 {
 			w.broken("StopSettled: the run ended and no stop raised the fence")
