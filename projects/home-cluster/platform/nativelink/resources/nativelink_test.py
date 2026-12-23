@@ -202,10 +202,17 @@ def test_worker_scaling_spread_and_disk_quota_bounds(rendered):
     assert spread[0]["topologyKey"] == "kubernetes.io/hostname"
     assert spread[0]["whenUnsatisfiable"] == "DoNotSchedule"
 
-    assert pod_spec["shareProcessNamespace"] is True
+    # Do not enable shareProcessNamespace: exposing the unconfined pause pod
+    # as PID 1 floods kernel logs with AppArmor ptrace DENIED lines when
+    # nativelink reads /proc. Reap orphaned grandchildren in-container instead.
+    assert not pod_spec.get("shareProcessNamespace")
     worker_container = pod_spec["containers"][0]
     worker_cmd = " ".join(worker_container["command"])
-    assert "chmod g-s /var/lib/nativelink/work /tmp/rbe-tmp" in worker_cmd
+    assert "/var/lib/nativelink/work" in worker_cmd
+    assert "/tmp/rbe-tmp" in worker_cmd
+    assert "0o755" in worker_cmd
+    assert "os.waitpid(-1, 0)" in worker_cmd
+    assert "/opt/nativelink/nativelink" in worker_cmd
     worker_env = {e["name"]: e["value"] for e in worker_container["env"]}
     assert worker_env["TMPDIR"] == "/tmp/rbe-tmp"
     config_map = next(d for d in rendered if d["kind"] == "ConfigMap")
