@@ -11,9 +11,6 @@ route:
     # ArgoCDHealerCovering only holds back ArgoCDAppStuck (below).
     - matchers: ['alertname="ArgoCDHealerCovering"']
       receiver: silent
-    - matchers: ['alertname=~"Semgrep(NewSecret|AuthenticationFailed)"']
-      receiver: relay-no-resolved
-      group_by: ["..."]
     - matchers: ['alertname=~"FactoryGuardedPush(ProbeFailed|CleanupOverdue)"']
       receiver: delivery-owner
       continue: true
