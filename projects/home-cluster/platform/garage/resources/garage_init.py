@@ -753,6 +753,11 @@ def ensure_bucket(name):
 def ensure_website(bucket_id, name, info=None):
     """Website access and quotas for WEBSITES; website off for the rest."""
     info = info or garage("GET", "GetBucketInfo", query={"id": bucket_id})
+    # Garage has no metric for the size of a bucket.
+    print(
+        f"bucket {name}: {info['bytes'] / 2**20:.1f} MiB in {info['objects']} objects, "
+        f"{info['unfinishedMultipartUploadBytes'] / 2**20:.1f} MiB in unfinished uploads"
+    )
     if name in WEBSITES:
         max_size, max_objects = WEBSITES[name]
         want = {

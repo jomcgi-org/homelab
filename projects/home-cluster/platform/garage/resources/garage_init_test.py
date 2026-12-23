@@ -278,12 +278,16 @@ def test_discovery_rbac_and_garage_ingress():
     ]
 
 
+# What GetBucketInfo of Garage v2.5.0 always sends for an empty bucket.
+EMPTY = {"bytes": 0, "objects": 0, "unfinishedMultipartUploadBytes": 0}
+
+
 def record_garage(monkeypatch, info):
     calls = []
 
     def garage(method, endpoint, body=None, query=None, missing_ok=False):
         calls.append((method, endpoint, body, query))
-        return info
+        return {**EMPTY, **info}
 
     monkeypatch.setattr(INIT, "garage", garage)
     return calls
@@ -335,6 +339,17 @@ def test_website_is_turned_off_on_other_buckets(monkeypatch):
     calls = record_garage(monkeypatch, {"websiteAccess": False})
     INIT.ensure_website("id2", "factory-evidence")
     assert [c[1] for c in calls] == ["GetBucketInfo"]
+
+
+def test_a_run_prints_what_a_bucket_holds(monkeypatch, capsys):
+    held = {"bytes": 3 * 2**20, "objects": 7, "unfinishedMultipartUploadBytes": 2**19}
+    for name in ("bosun-libs", "factory-db-backups", "hikes"):
+        record_garage(monkeypatch, held)
+        INIT.ensure_website("id3", name)
+        assert (
+            f"bucket {name}: 3.0 MiB in 7 objects, 0.5 MiB in unfinished uploads"
+            in capsys.readouterr().out
+        )
 
 
 def test_the_artifact_share_key_is_read_only(monkeypatch):
@@ -1420,7 +1435,7 @@ class Store:
     def garage(self, method, endpoint, body=None, query=None, missing_ok=False):
         if endpoint == "GetBucketInfo":
             bucket = query.get("id") or "id-" + query["globalAlias"]
-            return {"id": bucket, "websiteAccess": bucket in self.websites}
+            return {**EMPTY, "id": bucket, "websiteAccess": bucket in self.websites}
         if endpoint == "UpdateBucket":
             assert body == {"websiteAccess": {"enabled": False}}
             self.websites.discard(query["id"])
