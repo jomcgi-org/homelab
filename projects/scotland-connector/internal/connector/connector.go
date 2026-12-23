@@ -63,6 +63,9 @@ const (
 	// siteSpacingKm keeps a plan's stargazing options apart: grid sites
 	// 2 km apart are one place to a person.
 	siteSpacingKm = 5
+	// nightCandidates is enough sites for MaxOptions options: 21 sites of the
+	// 2 km grid at most are within siteSpacingKm of one, itself included.
+	nightCandidates = 21*(MaxOptions-1) + 1
 )
 
 func dayName(day int32) string { return time.Unix(int64(day)*86400, 0).UTC().Format("2006-01-02") }

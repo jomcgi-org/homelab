@@ -414,11 +414,6 @@ func diverseWalks(candidates []walkCandidate, limit int) []walkCandidate {
 	return out
 }
 
-type rankedNight struct {
-	o     NightOption
-	score float64
-}
-
 // undecidedNote is the note of a night whose best site is unknown. It names that
 // site when others are ruled out. It also gives the warnings at the nearest
 // site, because the best one can be in another warning region.
@@ -434,54 +429,42 @@ func undecidedNote(ds *stars.Dataset, q PlanQuery, night int32, screen *warningS
 	return note
 }
 
-// planNights is the night's best dark-sky sites near the point, kept at least
-// siteSpacingKm apart so the options are different places.
+// nightOptions is the first few of the ranked sites with a verdict of least or
+// better, siteSpacingKm apart so that the options are different places.
+func nightOptions(windows []stars.Window, limit int, least verdict.Verdict, assess func(*stars.Window) NightOption) []NightOption {
+	var out []NightOption
+	for i := range windows {
+		site := windows[i].Site
+		if slices.ContainsFunc(out, func(o NightOption) bool { return stars.DistanceKm(o.Lat, o.Lon, site.Lat, site.Lon) < siteSpacingKm }) {
+			continue
+		}
+		o := assess(&windows[i])
+		if o.Verdict.Rank() > least.Rank() {
+			break // and so are the sites after it
+		}
+		if out = append(out, o); len(out) == limit {
+			break
+		}
+	}
+	return out
+}
+
+// planNights is the night's best dark-sky sites near the point.
 func planNights(ds *stars.Dataset, q PlanQuery, night int32, now time.Time, screens ...*warningScreen) ([]NightOption, string) {
 	screen := firstScreen(screens)
-	windows := ds.Windows(stars.WindowsQuery{Lat: q.Lat, Lon: q.Lon, RadiusKm: q.RadiusKm, Nights: 1, Night: night, Limit: 50, Now: now, Rank: nightRank(ds, night, screen)})
+	windows := ds.Windows(stars.WindowsQuery{Lat: q.Lat, Lon: q.Lon, RadiusKm: q.RadiusKm, Nights: 1, Night: night, Limit: nightCandidates, Now: now, Rank: nightRank(ds, night, screen)})
 	if len(windows) == 0 {
 		return nil, fmt.Sprintf("No dark-sky site within %.0f km.", q.RadiusKm)
 	}
-	ranked := make([]rankedNight, len(windows))
-	for i := range windows {
-		o, score := nightOption(ds, &windows[i], night, now, screen, stars.NightAssessmentOptions{OmitHourlyUntil: true})
-		ranked[i] = rankedNight{o, score}
+	assess := func(w *stars.Window) NightOption {
+		return nightOption(ds, w, night, now, screen, stars.NightAssessmentOptions{OmitHourlyUntil: true})
 	}
-	sort.SliceStable(ranked, func(i, j int) bool {
-		a, b := ranked[i], ranked[j]
-		if ra, rb := a.o.Verdict.Rank(), b.o.Verdict.Rank(); ra != rb {
-			return ra < rb
-		}
-		if a.score != b.score {
-			return a.score > b.score
-		}
-		return a.o.FromPointKm < b.o.FromPointKm
-	})
-	var out []NightOption
-	for _, r := range ranked {
-		if r.o.Verdict != verdict.Go && r.o.Verdict != verdict.Marginal {
-			break
-		}
-		near := false
-		for _, o := range out {
-			if stars.DistanceKm(o.Lat, o.Lon, r.o.Lat, r.o.Lon) < siteSpacingKm {
-				near = true
-				break
-			}
-		}
-		if !near {
-			out = append(out, r.o)
-		}
-		if len(out) == q.Limit {
-			break
-		}
-	}
-	if len(out) > 0 {
+	if out := nightOptions(windows, q.Limit, verdict.Marginal, assess); len(out) > 0 {
 		return out, ""
 	}
-	best := ranked[0].o
+	best := assess(&windows[0])
 	if best.Verdict == verdict.Unknown {
-		return nil, undecidedNote(ds, q, night, screen, best, ranked[len(ranked)-1].o.Verdict == verdict.No)
+		return nil, undecidedNote(ds, q, night, screen, best, assess(&windows[len(windows)-1]).Verdict == verdict.No)
 	}
 	if screen != nil || !stars.GetsDark(night, q.Lat, q.Lon) {
 		return nil, best.Why

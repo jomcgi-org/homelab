@@ -509,12 +509,13 @@ and shared across sites. Each night reports the lit fraction and
 moonless clear-dark hours. A night's dark score weighs each clear-dark hour
 by the moon: a moonless hour counts 1 and a moonlit one 1 minus the lit
 fraction, so a long night under a thin crescent still beats one moonless
-hour. A score of 3 is a go. The parser marks the moonless hours, and a search
-ranks each site in range by its verdict, warnings included, then by its dark
-score, before it keeps the best 50. `internal/astro` also gives sunrise and
-sunset, the times at which that sun is 0.833 degrees below the horizon, for
-every plan day and check item. A test holds them to the published times of the
-US Naval Observatory.
+hour. A score of 3 is a go. The parser marks the moonless hours. A search ranks
+each site in range by its verdict, warnings included, then by its dark score, then
+by its distance. Among sites without a clear-dark hour, the hours of clear twilight
+count before the distance. It keeps the first 85, which on the 2 km grid is enough
+for five options 5 km apart. `internal/astro` also gives sunrise and sunset, the
+times at which that sun is 0.833 degrees below the horizon, for every plan day and
+check item. A test holds them to the published times of the US Naval Observatory.
 
 **Why.** Moonlight decides a stargazing night as much as cloud, and a
 computed moon needs no data source or licence.

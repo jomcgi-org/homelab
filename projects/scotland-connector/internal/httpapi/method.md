@@ -291,10 +291,12 @@ snapshot, not forecast cloudy.
 `clear_from` and `clear_until` bound the night's clear-dark hours (its
 clear-twilight hours when none is dark), which may have gaps.
 
-**In a plan**, sites within `radius_km` are ranked by verdict, then dark
-score, then distance, and kept at least 5 km apart. **In a check**, the
-answer is the best site within 10 km of the point, widening to 30 km with a
-`site_note` when none is that close.
+Sites are ranked by verdict, then dark score, then distance. Among sites
+without a clear-dark hour, as at midsummer, more clear-twilight hours come
+before distance. **In a plan**, the options are the first sites within
+`radius_km`, at least 5 km apart. **In a check**, the answer is the first site
+within 10 km of the point, widening to 30 km with a `site_note` when none is
+that close.
 
 **Clear-sky odds** are the share of dark hours that were clear in that
 calendar month over the Copernicus CERRA reanalysis record.
