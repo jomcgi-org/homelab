@@ -494,7 +494,7 @@ test_data_glob_exclude = ["BUILD", "engine_test.py"]
 [python.packages."projects/home-cluster/platform/substrate/gvisor-fork/factory-v2-provision"]
 exclude = ["provision.py"]
 filegroups = [
-    { name = "kustomize_inputs", glob = ["*.json", "*.yaml", "provision.py"], visibility = ["//projects/home-cluster/platform/substrate/gvisor-fork:__pkg__", "//projects/home-cluster/platform/substrate/resources:__pkg__"] },
+    { name = "kustomize_inputs", glob = ["*.json", "*.yaml", "provision.py"], visibility = ["//projects/home-cluster/platform/substrate/gvisor-fork:__pkg__", "//projects/home-cluster/platform/substrate/resources:__pkg__", "//projects/home-cluster/platform/t3-ate/chart:__pkg__"] },
 ]
 test_data_glob = ["*.json", "*.yaml", "provision.py"]
 test_data = [

@@ -57,12 +57,14 @@ type AgentDescriptor struct {
 	DisplayName       string   `json:"displayName"`
 	Description       string   `json:"description,omitempty"`
 	Atespace          string   `json:"atespace"`
+	PoolNamespace     string   `json:"poolNamespace,omitempty"`
 	Pool              string   `json:"pool,omitempty"`
 	ActorTemplate     string   `json:"actorTemplate,omitempty"`
 	PoolClass         string   `json:"poolClass,omitempty"`
 	TemporalNamespace string   `json:"temporalNamespace,omitempty"`
 	TaskQueue         string   `json:"taskQueue,omitempty"`
 	Harness           string   `json:"harness,omitempty"`
+	Model             string   `json:"model,omitempty"`
 	EgressSummary     string   `json:"egressSummary,omitempty"`
 	RepoPatterns      []string `json:"repoPatterns,omitempty"`
 }
@@ -318,9 +320,20 @@ func ValidateSessionID(id string) error {
 	return nil
 }
 
-// ActorName returns the Agent Substrate actor name assigned to a session.
-func ActorName(sessionID string) string {
-	return "session-" + strings.ToLower(strings.TrimSpace(sessionID))
+// ActorName returns the Agent Substrate actor name of a session or of one of
+// its turns. factory-broker takes a name that starts with "session-" for a
+// factory v1 session and does not read its turn grant.
+func ActorName(id string) string {
+	return "t3-" + strings.ToLower(strings.TrimSpace(id))
+}
+
+var uuidTailRe = regexp.MustCompile(`-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(-[0-9]+)?$`)
+
+// ShortActorName keeps the first group of the UUID in an actor name and the
+// number of the turn: "t3-ate-01a238bc-42ec-7cbe-9624-2bc7e50f8c5b-2" gives
+// "t3-ate-01a238bc-2".
+func ShortActorName(name string) string {
+	return uuidTailRe.ReplaceAllString(strings.TrimSpace(name), "$1")
 }
 
 // AgentID formats a canonical "<namespace>/<name>" agent identifier.

@@ -100,7 +100,7 @@
       "kind": "action",
       "file": "projects/home-cluster/platform/t3-ate/bridge/service.go",
       "symbol": "Service.executeTurn",
-      "body": "sha256:2febe75c0912b998fe5f1923a945e4b897e967a77c560b22151dc2730748b4f8",
+      "body": "sha256:822abb27e165dda117619bc5220fd8594ca77143b6b717db1bcac921f0985e4a",
       "callee_slice": "sha256:0a9e212c39499a8077f3bf72e9920ec9bb7db105980b4857ecd2183bf25b2c25",
       "callees": {
         "Service.CancelTurn": "sha256:18eac0ebbf57e3c449d5ac64e65d8b52a7e74eb3024310d802ea0c68043a85cf",

@@ -316,7 +316,7 @@ func (s *Syncer) reconcileExistingThreads(
 			if s.cfg.SmartTitles {
 				label := prevLabel
 				if label == "" {
-					label = shortenActorLabel(actorName)
+					label = protocol.ShortActorName(actorName)
 				}
 				desiredTitle = FormatCompactActorTitle(desiredState, label)
 			} else {

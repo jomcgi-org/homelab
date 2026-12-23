@@ -123,8 +123,8 @@ func TestThreadLifecycleReplayInvariants(t *testing.T) {
 	cfg := bridge.Config{
 		DefaultAgentID: "t3-operator/t3-operator",
 		Agents: []protocol.AgentDescriptor{
-			{ID: "t3-operator/t3-operator", Namespace: "t3-operator", Name: "t3-operator", Atespace: "t3-operator", PoolClass: protocol.PoolClassSystrap},
-			{ID: "factory-r-homelab/coder-v2", Namespace: "factory-r-homelab", Name: "coder-v2", Atespace: "factory-r-homelab", PoolClass: protocol.PoolClassKVM},
+			{ID: "t3-operator/t3-operator", Namespace: "t3-operator", Name: "t3-operator", Atespace: "t3-operator", PoolClass: protocol.PoolClassSystrap, Model: "test-model"},
+			{ID: "factory-r-homelab/coder-v2", Namespace: "factory-r-homelab", Name: "coder-v2", Atespace: "factory-r-homelab", PoolClass: protocol.PoolClassKVM, Model: "test-model"},
 		},
 	}
 

@@ -48,9 +48,10 @@ func ParseConfig(data []byte) (*Config, error) {
 	return &cfg, nil
 }
 
-// Normalize fills derived defaults (ID, Atespace, Pool, ActorTemplate,
-// PoolClass, TemporalNamespace, DisplayName, DefaultAgentID) and validates
-// that the authorized agent registry is non-empty, well-formed, and unique.
+// Normalize fills derived defaults (ID, Atespace, PoolNamespace, Pool,
+// ActorTemplate, PoolClass, TemporalNamespace, DisplayName, DefaultAgentID)
+// and validates that the authorized agent registry is non-empty, well-formed,
+// and unique. Each agent must name its model.
 func (c *Config) Normalize() error {
 	c.TemporalNamespace = strings.TrimSpace(c.TemporalNamespace)
 	if c.TemporalNamespace == "" {
@@ -68,12 +69,14 @@ func (c *Config) Normalize() error {
 		a.Name = strings.TrimSpace(a.Name)
 		a.ID = strings.TrimSpace(a.ID)
 		a.Atespace = strings.TrimSpace(a.Atespace)
+		a.PoolNamespace = strings.TrimSpace(a.PoolNamespace)
 		a.Pool = strings.TrimSpace(a.Pool)
 		a.ActorTemplate = strings.TrimSpace(a.ActorTemplate)
 		a.PoolClass = strings.ToLower(strings.TrimSpace(a.PoolClass))
 		a.TemporalNamespace = strings.TrimSpace(a.TemporalNamespace)
 		a.TaskQueue = strings.TrimSpace(a.TaskQueue)
 		a.DisplayName = strings.TrimSpace(a.DisplayName)
+		a.Model = strings.TrimSpace(a.Model)
 
 		if a.Namespace == "" && a.Name == "" && a.ID != "" {
 			ns, name, err := protocol.ParseAgentID(a.ID)
@@ -103,7 +106,17 @@ func (c *Config) Normalize() error {
 		} else if err := protocol.ValidateSessionID(a.Atespace); err != nil {
 			return fmt.Errorf("bridge: agent %q: invalid atespace %q", a.ID, a.Atespace)
 		}
+		// factory-broker refuses each Claude call of a grant without a model.
+		if a.Model == "" {
+			return fmt.Errorf("bridge: agent %q: model is required", a.ID)
+		}
 
+		// The autoscaler of a pool reads the demand of this namespace only.
+		if a.PoolNamespace == "" {
+			a.PoolNamespace = a.Atespace
+		} else if err := protocol.ValidateSessionID(a.PoolNamespace); err != nil {
+			return fmt.Errorf("bridge: agent %q: invalid poolNamespace %q", a.ID, a.PoolNamespace)
+		}
 		if a.Pool == "" {
 			a.Pool = a.Name
 		}

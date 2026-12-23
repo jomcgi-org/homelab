@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,11 @@ type fakeArtifacts struct {
 }
 
 func (f *fakeArtifacts) ReserveGrant(_ context.Context, req ReserveGrantRequest) (*GrantReceipt, error) {
+	for _, old := range f.reserved {
+		if old.Atespace == req.Atespace && old.ActorName == req.ActorName {
+			return nil, fmt.Errorf("%w: factory-artifacts grant_conflict", ErrConflict)
+		}
+	}
 	f.reserved = append(f.reserved, req)
 	return &GrantReceipt{
 		TurnID:    req.TurnID,
@@ -181,6 +187,7 @@ func testConfig() Config {
 				ActorTemplate: "t3-operator",
 				PoolClass:     protocol.PoolClassSystrap,
 				Harness:       "claude",
+				Model:         "claude-test",
 			},
 			{
 				ID:            "factory-r-homelab/coder-v2",
@@ -188,10 +195,12 @@ func testConfig() Config {
 				Name:          "coder-v2",
 				DisplayName:   "Homelab Coder v2 (KVM)",
 				Atespace:      "factory-r-homelab",
+				PoolNamespace: "substrate-coder-v2",
 				Pool:          "coder-v2",
 				ActorTemplate: "coder-v2",
 				PoolClass:     protocol.PoolClassKVM,
 				Harness:       "codex",
+				Model:         "codex-test",
 			},
 		},
 	}
@@ -201,22 +210,30 @@ func TestConfigAuthorizedRegistryDefaultsAndValidation(t *testing.T) {
 	if _, err := ParseConfig([]byte(`{"agents":[]}`)); err == nil {
 		t.Fatal("expected error for empty authorized agent registry")
 	}
-	if _, err := ParseConfig([]byte(`{"agents":[{"namespace":"t3-operator","name":"t3-operator","poolClass":"invalid"}]}`)); err == nil {
-		t.Fatal("expected error for invalid poolClass")
+	for name, agent := range map[string]string{
+		"poolClass":     `"model":"m","poolClass":"invalid"`,
+		"poolNamespace": `"model":"m","poolNamespace":"Not A Namespace"`,
+		"model":         `"model":" "`,
+	} {
+		raw := `{"agents":[{"namespace":"t3-operator","name":"t3-operator",` + agent + `}]}`
+		if _, err := ParseConfig([]byte(raw)); err == nil || !strings.Contains(err.Error(), name) {
+			t.Fatalf("ParseConfig(%s) error = %v, want one that names %s", raw, err, name)
+		}
 	}
 
 	cfg, err := ParseConfig([]byte(`{
 		"agents": [
-			{"namespace": "t3-operator", "name": "t3-operator"}
+			{"namespace": "discord-explorer", "name": "explorer", "model": " claude-test "}
 		]
 	}`))
 	if err != nil {
 		t.Fatalf("ParseConfig failed: %v", err)
 	}
-	if cfg.DefaultAgentID != "t3-operator/t3-operator" {
+	if cfg.DefaultAgentID != "discord-explorer/explorer" {
 		t.Errorf("DefaultAgentID = %q", cfg.DefaultAgentID)
 	}
-	if cfg.Agents[0].PoolClass != protocol.PoolClassSystrap || cfg.Agents[0].Pool != "t3-operator" || cfg.Agents[0].TemporalNamespace != "factory" {
+	if cfg.Agents[0].PoolClass != protocol.PoolClassSystrap || cfg.Agents[0].Pool != "explorer" || cfg.Agents[0].TemporalNamespace != "factory" ||
+		cfg.Agents[0].PoolNamespace != "discord-explorer" || cfg.Agents[0].Model != "claude-test" {
 		t.Errorf("unexpected normalized agent: %+v", cfg.Agents[0])
 	}
 }
@@ -303,6 +320,126 @@ func TestServiceDirectATETurnStreamingAndCrashRecovery(t *testing.T) {
 	}
 	if len(hist.Messages) != 2 || hist.Messages[0].Role != "user" || hist.Messages[1].Text != "Hello from Systrap direct-ATE" {
 		t.Fatalf("unexpected history: %+v", hist.Messages)
+	}
+}
+
+// factory-broker refuses each Claude call of a grant without a model and reads
+// no grant for an actor with the name of a factory v1 session. The autoscaler
+// of a pool reads the demand of its own namespace.
+func TestTurnGrantNamesTheModelAndThePool(t *testing.T) {
+	art := &fakeArtifacts{events: []protocol.TurnEvent{{Type: protocol.EventDone}}}
+	svc, err := NewService(testConfig(), NewMemoryThreadStore(), &DirectATETurnRunner{Artifacts: art}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct{ agent, model, poolNamespace, pool string }{
+		{"t3-operator/t3-operator", "claude-test", "t3-operator", "t3-operator"},
+		{"factory-r-homelab/coder-v2", "codex-test", "substrate-coder-v2", "coder-v2"},
+	} {
+		thread, err := svc.CreateThread(context.Background(), protocol.CreateThreadRequest{AgentID: want.agent})
+		if err != nil {
+			t.Fatal(err)
+		}
+		art.reserved = nil
+		if err := svc.RunTurn(context.Background(), thread.SessionID, protocol.TurnRequest{Text: "hello"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if len(art.reserved) != 1 {
+			t.Fatalf("%s: reserved %d grants, want 1", want.agent, len(art.reserved))
+		}
+		if actor := art.reserved[0].ActorName; strings.HasPrefix(actor, "session-") {
+			t.Errorf("%s: actor %q has the name of a factory v1 session", want.agent, actor)
+		}
+		raw, err := json.Marshal(art.reserved[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			PoolNamespace  string   `json:"pool_namespace"`
+			PoolName       string   `json:"pool_name"`
+			ModelAllowlist []string `json:"model_allowlist"`
+			Assignment     struct {
+				Model string `json:"model"`
+			} `json:"assignment"`
+		}
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.PoolNamespace != want.poolNamespace || got.PoolName != want.pool ||
+			len(got.ModelAllowlist) != 1 || got.ModelAllowlist[0] != want.model || got.Assignment.Model != want.model {
+			t.Errorf("%s: grant = %s", want.agent, raw)
+		}
+	}
+}
+
+// factory-artifacts takes an actor name for one grant only.
+func TestEachTurnOfAThreadRunsItsOwnActor(t *testing.T) {
+	art, ateCtl := &fakeArtifacts{}, &fakeAte{}
+	svc, err := NewService(testConfig(), NewMemoryThreadStore(), &DirectATETurnRunner{Artifacts: art, Ate: ateCtl}, ateCtl, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread, err := svc.CreateThread(context.Background(), protocol.CreateThreadRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shown []string
+	art.streamFn = func(ctx context.Context, _ string, onEvent func(protocol.TurnEvent) error) error {
+		detail, err := svc.GetThread(ctx, thread.SessionID)
+		if err != nil {
+			return err
+		}
+		shown = append(shown, detail.ActorName)
+		return onEvent(protocol.TurnEvent{Type: protocol.EventDone})
+	}
+	var want, wantCreated, wantDeleted []string
+	for turn := 1; turn <= 2; turn++ {
+		if err := svc.RunTurn(context.Background(), thread.SessionID, protocol.TurnRequest{Text: "hello"}, nil); err != nil {
+			t.Fatalf("turn %d: %v", turn, err)
+		}
+		name := fmt.Sprintf("t3-%s-%d", thread.SessionID, turn)
+		want = append(want, name)
+		wantCreated = append(wantCreated, "t3-operator/"+name+":t3-operator")
+		wantDeleted = append(wantDeleted, "t3-operator/"+name+":uid-"+name)
+	}
+	if !slices.Equal(shown, want) || !slices.Equal(ateCtl.created, wantCreated) || !slices.Equal(ateCtl.deleted, wantDeleted) {
+		t.Fatalf("shown = %v, created = %v, deleted = %v, want %v", shown, ateCtl.created, ateCtl.deleted, want)
+	}
+	for i, grant := range art.reserved {
+		if grant.ActorName != want[i] || grant.Generation != int64(i+1) {
+			t.Errorf("grant %d = %+v", i+1, grant)
+		}
+	}
+
+	// The actor of the first turn still exists. T3 must not take it for a
+	// session of its own.
+	ateCtl.actors = map[string][]protocol.ActorInfo{
+		"t3-operator":       {{Atespace: "t3-operator", Name: want[0]}, {Atespace: "t3-operator", Name: want[1]}, {Atespace: "t3-operator", Name: "turn-1-g1"}},
+		"factory-r-homelab": {{Atespace: "factory-r-homelab", Name: want[0]}},
+	}
+	listed, err := svc.ListActors(t.Context(), "")
+	if err != nil || len(listed.Actors) != 4 {
+		t.Fatalf("ListActors() = %+v, %v", listed, err)
+	}
+	for _, actor := range listed.Actors {
+		owned := actor.Atespace == "t3-operator" && slices.Contains(want, actor.Name)
+		if actor.OwnedByBridge != owned || (actor.SessionID == thread.SessionID) != owned {
+			t.Errorf("actor %s/%s of the bridge = %t, session %q", actor.Atespace, actor.Name, actor.OwnedByBridge, actor.SessionID)
+		}
+		if detail, err := svc.GetActorDetail(t.Context(), actor.Atespace, actor.Name); err != nil || detail.ActorSummary != actor {
+			t.Errorf("GetActorDetail() = %+v, %v, want %+v", detail, err, actor)
+		}
+	}
+
+	if _, err := svc.SuspendThread(t.Context(), thread.SessionID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DeleteThread(t.Context(), thread.SessionID, false); err != nil {
+		t.Fatal(err)
+	}
+	newest := "t3-operator/" + want[1] + ":"
+	if !slices.Equal(ateCtl.suspend, []string{newest + "async"}) || !slices.Equal(ateCtl.deleted[2:], []string{newest}) {
+		t.Errorf("suspended %v, deleted %v, want the actor of the newest turn", ateCtl.suspend, ateCtl.deleted[2:])
 	}
 }
 

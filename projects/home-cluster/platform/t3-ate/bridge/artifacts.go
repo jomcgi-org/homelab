@@ -21,6 +21,7 @@ import (
 // TurnAssignmentSpec matches factory-artifacts's assignment payload for interactive turns.
 type TurnAssignmentSpec struct {
 	CLI         string `json:"cli,omitempty"`
+	Model       string `json:"model,omitempty"`
 	Prompt      string `json:"prompt,omitempty"`
 	SessionID   string `json:"session_id,omitempty"`
 	Interactive bool   `json:"interactive,omitempty"`
@@ -28,15 +29,16 @@ type TurnAssignmentSpec struct {
 
 // ReserveGrantRequest reserves a direct-ATE turn grant on factory-artifacts.
 type ReserveGrantRequest struct {
-	TurnID        string              `json:"turn_id"`
-	WorkflowID    string              `json:"workflow_id"`
-	Atespace      string              `json:"atespace"`
-	PoolNamespace string              `json:"pool_namespace"`
-	PoolName      string              `json:"pool_name"`
-	ActorName     string              `json:"actor_name"`
-	Generation    int64               `json:"generation"`
-	Role          string              `json:"role"`
-	Assignment    *TurnAssignmentSpec `json:"assignment,omitempty"`
+	TurnID         string              `json:"turn_id"`
+	WorkflowID     string              `json:"workflow_id"`
+	Atespace       string              `json:"atespace"`
+	PoolNamespace  string              `json:"pool_namespace"`
+	PoolName       string              `json:"pool_name"`
+	ActorName      string              `json:"actor_name"`
+	Generation     int64               `json:"generation"`
+	Role           string              `json:"role"`
+	ModelAllowlist []string            `json:"model_allowlist"`
+	Assignment     *TurnAssignmentSpec `json:"assignment,omitempty"`
 }
 
 // GrantReceipt is the compact grant record returned by factory-artifacts.

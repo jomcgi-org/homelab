@@ -23,9 +23,23 @@ func TestValidateSessionID(t *testing.T) {
 }
 
 func TestActorName(t *testing.T) {
-	got := ActorName("550E8400-E29B")
-	if got != "session-550e8400-e29b" {
-		t.Fatalf("ActorName = %q, want session-550e8400-e29b", got)
+	got := ActorName("ate-550E8400-E29B")
+	if got != "t3-ate-550e8400-e29b" {
+		t.Fatalf("ActorName = %q, want t3-ate-550e8400-e29b", got)
+	}
+}
+
+func TestShortActorName(t *testing.T) {
+	for name, want := range map[string]string{
+		"t3-ate-01a238bc-42ec-7cbe-9624-2bc7e50f8c5b":    "t3-ate-01a238bc",
+		"t3-ate-01a238bc-42ec-7cbe-9624-2bc7e50f8c5b-12": "t3-ate-01a238bc-12",
+		"session-01a238bc-42ec-7cbe-9624-2bc7e50f8c5b":   "session-01a238bc",
+		"turn-0123456789abcdef-g2":                       "turn-0123456789abcdef-g2",
+		"":                                               "",
+	} {
+		if got := ShortActorName(name); got != want {
+			t.Errorf("ShortActorName(%q) = %q, want %q", name, got, want)
+		}
 	}
 }
 
