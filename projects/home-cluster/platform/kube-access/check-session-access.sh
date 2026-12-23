@@ -5,45 +5,57 @@ session=(kubectl "$@" auth can-i)
 expect_denied() {
 	local answer
 	answer=$("${session[@]}" "$@") && return 1
-	[[ $answer == no ]]
+	# kubectl adds a reason when some binding names a missing role.
+	[[ $answer == no || $answer == "no - "* ]]
 }
-# The role explicitly lists API groups. Discovery also includes groups the
-# cluster installed after the role was defined.
-groups=$(kubectl "$@" get clusterrole factory-sessions -o \
-	'go-template={{range .rules}}{{range .apiGroups}}{{if .}}{{printf "%s\n" .}}{{end}}{{end}}{{end}}')
-[[ -n $groups ]]
-if grep -Fxq '*' <<<"$groups"; then
-	echo "The factory-sessions role has a wildcard API group" >&2
-	exit 1
-fi
+# Read the grants from this checkout. The live role can hold a grant that Git
+# does not have.
+# shellcheck disable=SC2016 # The template holds Go variables, not shell ones.
+granted=$(kubectl "$@" create --dry-run=client --validate=false \
+	-f "$(dirname "$0")/resources/sessions.yaml" -o \
+	'go-template={{if eq .kind "ClusterRole"}}{{range .rules}}{{$kinds := .resources}}{{range $group := .apiGroups}}{{range $kinds}}{{.}}{{if $group}}.{{$group}}{{end}}{{"\n"}}{{end}}{{end}}{{end}}{{end}}')
+[[ -n $granted ]]
+# Discovery also lists kinds that the role does not name, such as one that a
+# later install or upgrade added. Those must stay denied.
 for verb in get list watch; do
 	resources=$(kubectl "$@" api-resources --verbs="$verb" -o name)
 	[[ -n $resources ]]
 	for resource in $resources; do
-		[[ $resource == secrets ]] && continue
-		if [[ $resource == *.* ]] && ! grep -Fxq -- "${resource#*.}" <<<"$groups"; then
+		if grep -Fxq -- "$resource" <<<"$granted"; then
+			"${session[@]}" "$verb" "$resource" --all-namespaces --quiet || {
+				echo "Missing cluster-wide $verb on $resource" >&2
+				exit 1
+			}
+		else
 			expect_denied "$verb" "$resource" --all-namespaces || {
 				echo "Unexpected cluster-wide $verb on $resource" >&2
 				exit 1
 			}
-			continue
 		fi
-		"${session[@]}" "$verb" "$resource" --all-namespaces --quiet || {
-			echo "Missing cluster-wide $verb on $resource" >&2
+	done
+done
+served=$(kubectl "$@" api-resources -o name)
+for resource in $granted; do
+	if [[ $resource == */* ]]; then
+		# api-resources lists no subresources.
+		"${session[@]}" get "${resource%/*}" --subresource="${resource#*/}" --all-namespaces --quiet || {
+			echo "Missing cluster-wide get on $resource" >&2
+			exit 1
+		}
+	elif ! grep -Fxq -- "$resource" <<<"$served"; then
+		echo "Not checked, because the cluster does not serve it: $resource" >&2
+	fi
+done
+# A Role in one namespace does not change the cluster-wide answers.
+namespaces=$(kubectl "$@" get namespaces -o 'jsonpath={.items[*].metadata.name}')
+[[ -n $namespaces ]]
+for namespace in $namespaces; do
+	for verb in get list; do
+		expect_denied "$verb" secrets -n "$namespace" || {
+			echo "Unexpected $verb on secrets in $namespace" >&2
 			exit 1
 		}
 	done
-done
-# api-resources lists no subresources. Check the readable core ones here; keep
-# this list equal to the one in resources/sessions.yaml.
-for subresource in namespaces/status nodes/status persistentvolumeclaims/status \
-	persistentvolumes/status pods/ephemeralcontainers pods/log pods/resize \
-	pods/status replicationcontrollers/scale replicationcontrollers/status \
-	resourcequotas/status services/status; do
-	"${session[@]}" get "${subresource%/*}" --subresource="${subresource#*/}" --all-namespaces --quiet || {
-		echo "Missing cluster-wide get on $subresource" >&2
-		exit 1
-	}
 done
 "${session[@]}" -n factory get secrets/factory-itsaplan-joe-sessions --quiet
 for verb in get create; do
