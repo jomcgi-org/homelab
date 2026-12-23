@@ -69,6 +69,8 @@ def garage_writers():
 # The scripts call the real rclone through this program. It logs each call and turns
 # each S3 remote into a directory, so that a test can read and damage the files. The
 # list of the bucket BAD_LIST ends with an error, after the objects that came first.
+# R2 refuses what the bucket lock and the limits of the token forbid. ANSWERS changes the
+# answer, and null lets the command through.
 RCLONE = """
 import json, os, subprocess, sys
 env = dict(os.environ)
@@ -82,7 +84,16 @@ for key, value in os.environ.items():
 if "lsf" in sys.argv and sys.argv[-1] == env.get("BAD_LIST"):
     subprocess.run([env["REAL_RCLONE"], *sys.argv[1:]], env=env)
     sys.exit(1)
+answers = {"deletefile": "ObjectLockedByBucketPolicy", "R2:factory-public": "AccessDenied"}
+for word, code in {**answers, **json.loads(env.get("ANSWERS", "{}"))}.items():
+    if word in sys.argv and code:
+        sys.exit(f"Failed: api error {code}: refused")
 os.execve(env["REAL_RCLONE"], ["rclone", *sys.argv[1:]], env)
+"""
+DATE = """
+import os, sys
+assert sys.argv[1:] == ["-u", "+%Y%m%dT%H%M%S"], sys.argv
+print(os.environ["NOW"])
 """
 # op holds one item, and kubectl holds the Secrets.
 OP = """
@@ -106,6 +117,8 @@ MARKER = b"plain text of a backup"
 MINUTE, HOUR, DAY = 60, 3600, 86400
 # The names of two Garages in R2: the time when each one made the first bucket.
 LOST, REBUILT = "20261114T103321", "20270102T080910"
+# The start time of a run.
+FIRST = "20261224T040002"
 
 
 def offsite_item():
@@ -194,7 +207,8 @@ class Lab:
         self.r2 = root / "r2" / load_values()["r2"]["bucket"]
         self.r2.mkdir(parents=True)
         (root / "bin").mkdir()
-        for name, body in {"rclone": RCLONE, "op": OP, "kubectl": KUBECTL}.items():
+        programs = {"rclone": RCLONE, "date": DATE, "op": OP, "kubectl": KUBECTL}
+        for name, body in programs.items():
             program = root / "bin" / name
             program.write_text(f"#!{shutil.which('python3')}\n{body}")
             program.chmod(0o755)
@@ -248,7 +262,7 @@ class Lab:
             assert value not in result.stdout + result.stderr
         return result, calls
 
-    def job(self, **changes):
+    def job(self, now=FIRST, **changes):
         # Garage makes the buckets one after the other. rclone gives the time of a
         # bucket as the time of its directory.
         made = calendar.timegm(time.strptime(self.made, "%Y%m%dT%H%M%S"))
@@ -256,7 +270,7 @@ class Lab:
             if (bucket := self.garage / source["bucket"]).exists():
                 os.utime(bucket, (made + number, made + number))
         command, env = mirror_job()
-        return self.run(command, {**env, **changes})
+        return self.run(command, {**env, "NOW": now, **changes})
 
     def offsite(self, *args, fields=None, **env):
         return self.operator(["./offsite.sh", *args], fields, **env)
@@ -277,32 +291,35 @@ def lab(tmp_path):
     return Lab(tmp_path)
 
 
+def copied(garage, base, now=FIRST):
+    """The names in R2 after a good run, when each source holds this one backup."""
+    return {
+        f"{garage}/{source['prefix']}/{source['name']}-v1/base/{base}/data.tar.gz.bin"
+        for source in load_values()["sources"]
+    } | {f"{garage}/lock-test/{now}.bin"}
+
+
 def test_mirror_copies_each_source_encrypted(lab):
     sources = load_values()["sources"]
     lab.put(sources[0], "wals/2.gz", 10 * MINUTE)
     result, calls = lab.job()
     assert result.returncode == 0, result.stderr
     # The WAL file waits for the next run.
-    assert set(tree(lab.r2)) == {
-        f"{LOST}/{source['prefix']}/{source['name']}-v1/base/1/data.tar.gz.bin"
-        for source in sources
-    }
+    assert set(tree(lab.r2)) == copied(LOST, 1)
     for data in tree(lab.r2).values():
         assert MARKER not in data
     # A directory hides a missing flag here: it has only one time for each file, and
     # Garage deletes nothing during this run.
-    flags = {
-        "lsf": "--use-server-modtime",
-        "delete": "--use-server-modtime",
-        "check": "--one-way",
-    }
     for call in calls:
         assert call["args"][:3] == ["--config", "/dev/null", "--s3-no-check-bucket"]
-    calls = [call["args"][3:] for call in calls]
-    start, each = ["obscure", "obscure", "lsf"], ["lsf", "copy", "check", "delete"]
-    assert [verb for verb, *_ in calls] == start + each * len(sources)
-    for verb, *args in calls[len(start) :]:
-        assert verb not in flags or flags[verb] in args
+        by_age = {"--min-age", "--max-age"} & set(call["args"])
+        assert not by_age or "--use-server-modtime" in call["args"]
+        assert "check" not in call["args"] or "--one-way" in call["args"]
+    assert [call["args"][3] for call in calls] == [
+        *("obscure", "obscure", "lsf", "rcat"),
+        *("lsf", "copy", "check", "delete") * len(sources),
+        *("lsf", "deletefile", "lsf", "delete"),
+    ]
 
 
 def test_a_good_run_deletes_only_old_copies_that_garage_does_not_hold(lab):
@@ -331,10 +348,7 @@ def test_a_rebuilt_cluster_cannot_delete_the_copies_of_the_lost_one(lab):
     assert result.returncode == 0, result.stderr
     copies = tree(lab.r2)
     assert {name: copies.pop(name) for name in lost} == lost
-    assert set(copies) == {
-        f"{REBUILT}/{source['prefix']}/{source['name']}-v1/base/2/data.tar.gz.bin"
-        for source in load_values()["sources"]
-    }
+    assert set(copies) == copied(REBUILT, 2)
 
 
 def test_the_job_changes_nothing_in_r2_without_the_name_of_its_directory(lab):
@@ -385,6 +399,45 @@ def test_a_fault_fails_the_job_and_keeps_every_copy_of_its_source(lab, fault):
     assert tree(lab.copies(faulty)) == before
     for source in others:
         assert set(tree(lab.copies(source))) == {"base/1/data.tar.gz.bin"}
+
+
+@pytest.mark.parametrize(
+    ("command", "answer"),
+    [
+        ("deletefile", None),
+        ("deletefile", "InternalError"),
+        ("R2:factory-public", None),
+        ("R2:factory-public", "InternalError"),
+        ("rcat", "InternalError"),
+    ],
+)
+def test_a_failed_lock_test_fails_the_job_but_not_the_copies(lab, command, answer):
+    """Nothing else shows that the lock is missing, or that the token is too wide."""
+    (lab.r2.parent / "factory-public").mkdir()
+    # The object of an earlier run. Without it, a failed write also fails the last command.
+    write(lab.r2 / LOST / "lock-test/20261223T040001.bin", DAY)
+    result, _ = lab.job(ANSWERS=json.dumps({command: answer}))
+    assert result.returncode == 1
+    if answer:
+        assert f"api error {answer}" in result.stderr
+    else:
+        assert re.search(rf"^R2 did not refuse: .*{command}", result.stderr, re.M)
+    backups = {name for name in copied(LOST, 1) if "lock-test" not in name}
+    assert backups <= set(tree(lab.r2))
+
+
+def test_the_lock_must_hold_the_oldest_object_of_12_days(lab):
+    """A new object alone cannot show that the lock is too short."""
+    probes = lab.r2 / LOST / "lock-test"
+    for day, age in {"09": 15, "11": 13, "13": 11, "14": 10}.items():
+        write(probes / f"202612{day}T040001.bin", age * DAY)
+    result, calls = lab.job()
+    assert result.returncode == 0, result.stderr
+    (tried,) = [call["args"][-1] for call in calls if "deletefile" in call["args"]]
+    assert tried == f"OFFSITE:{LOST}/lock-test/20261213T040001"
+    # The last command deletes the ones that the lock does not hold any more.
+    names = {"20261211T040001", "20261213T040001", "20261214T040001", FIRST}
+    assert set(tree(probes)) == {f"{name}.bin" for name in names}
 
 
 @pytest.mark.parametrize("name", ["CRYPT_PASSWORD", "CRYPT_SALT"])

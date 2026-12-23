@@ -22,6 +22,10 @@ flowchart LR
   both for 13 days. The token cannot change the lock.
 - **Each run tests the copies.** It reads back the copy of each object that Garage
   holds, decrypts it and compares every byte. Only then does it delete old copies.
+- **Each run tests the lock and the token.** It writes a small object to the directory
+  `lock-test`, and tries to delete the oldest one of the last 12 days. It also tries to
+  list another bucket, `factory-public`. The Job fails if R2 does not refuse both. It
+  cannot test the client IP filter of the token.
 - **Each Garage has its own directory in R2.** The name is the time when this Garage
   made the bucket `factory-db-backups`, for example `20261114T103321`. A rebuilt
   cluster makes new buckets. So its job cannot delete the copies of the lost cluster.
@@ -69,21 +73,14 @@ An operator activates it:
 6. In `chart/values.yaml`, set `onepassword.enabled: true` and `suspend: false`
    through a reviewed PR.
 7. Wait for the first Job. Kubernetes starts it at once, because the CronJob missed
-   a run while it was suspended. The Job must end as Complete.
+   a run while it was suspended. The Job must end as Complete. It then also tested the
+   lock and the token.
 8. On a computer that is not in the cluster, copy one object and open it. This
    proves that the password in 1Password decrypts the copies:
 
    ```sh
    ./offsite.sh lsf --recursive OFFSITE:
    ./offsite.sh copy "OFFSITE:<object>" .
-   ```
-
-9. Test the lock with the same object. This command must fail with
-   `ObjectLockedByBucketPolicy`. If it deletes the copy, correct the lock. The next
-   run copies the object again:
-
-   ```sh
-   ./offsite.sh deletefile "OFFSITE:<object>"
    ```
 
 ## Restore
@@ -254,6 +251,11 @@ its recovery after steps 1 and 4:
 - `0 backups in 12 objects`: the bucket in Garage holds no base backup and no archive.
 - `cannot read when Garage made factory-db-backups`: Garage did not answer, or the key
   of the job has no access to this bucket. The job then copies and deletes nothing.
+- `R2 did not refuse: deletefile`: the bucket has no lock rule, or the rule has a prefix
+  or less than 13 days. The job tests this after the copies.
+- `R2 did not refuse: lsf`: the token can use other buckets. Make a new token.
+- `R2 did not answer`: the request failed for another reason, which the message names.
+  For `lsf`, look if the bucket `factory-public` still exists.
 
 After a changed object or a damaged copy, the job keeps the first copy. It fails each
 day until Garage deletes the object. This takes about 4 days for a database and 30
