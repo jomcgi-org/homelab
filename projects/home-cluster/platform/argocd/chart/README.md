@@ -27,8 +27,11 @@ Renovate proposes the next versions.
   these pods.
 - **CronJob health.** A failed CronJob can make its Application Degraded.
   Repair the CronJob, and do not hide its health.
-- **Redis and Dex.** `values-factory.yaml` pins both. Redis stays on 7.2, the
-  last line with the BSD license. No sign-in uses Dex.
+- **Redis.** `values-factory.yaml` pins the image. It stays on 7.2, the last line
+  with the BSD license.
+- **Not in use.** `values.yaml` turns off Dex and the notifications, and gives the
+  ApplicationSet controller zero replicas. Sign-in goes to Authentik, and alerts
+  come from Prometheus.
 
 ## Upgrade and rollback
 
