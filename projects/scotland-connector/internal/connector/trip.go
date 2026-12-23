@@ -453,7 +453,7 @@ func siteFacts(site *stars.Site, c *stars.Climate) SiteFacts {
 }
 
 // nightOption assesses one window (a site on one night).
-func nightOption(ds *stars.Dataset, w *stars.Window, night int32, now time.Time, screen *warningScreen, options ...stars.NightAssessmentOptions) (NightOption, float64) {
+func nightOption(ds *stars.Dataset, w *stars.Window, night int32, now time.Time, screen *warningScreen, options ...stars.NightAssessmentOptions) NightOption {
 	n := &w.Nights[0]
 	a := ds.AssessNight(w.Site, n, night, now, w.Climate, options...)
 	a.Verdict, a.Why = screen.apply(w.Site.WarningRegion, night, true, a.Verdict, a.Why)
@@ -468,7 +468,7 @@ func nightOption(ds *stars.Dataset, w *stars.Window, night int32, now time.Time,
 	if until, ok := n.ClearUntil(); ok {
 		o.ClearUntil = strp(rfc3339(until))
 	}
-	return o, stars.DarkScore(n)
+	return o
 }
 
 // nightRank is the rank of nightOption's verdict, for the search to apply to

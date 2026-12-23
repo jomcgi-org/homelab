@@ -291,25 +291,20 @@ func (s *Service) checkNight(ds *stars.Dataset, cp checkPlan, now time.Time, scr
 	r := CheckResultItem{Activity: ActivityStargaze, Date: cp.item.Date}
 	sky := skyAt(cp.day, cp.lat, cp.lon)
 	r.Sky = &sky
-	query := func(radius float64) []stars.Window {
-		return ds.Windows(stars.WindowsQuery{Lat: cp.lat, Lon: cp.lon, RadiusKm: radius, Nights: 1, Night: cp.day, Limit: 50, Now: now, Rank: nightRank(ds, cp.day, screen)})
+	query := func(radius float64, limit int) []stars.Window {
+		return ds.Windows(stars.WindowsQuery{Lat: cp.lat, Lon: cp.lon, RadiusKm: radius, Nights: 1, Night: cp.day, Limit: limit, Now: now, Rank: nightRank(ds, cp.day, screen)})
 	}
 	note := ""
-	windows := query(siteKm)
+	windows := query(siteKm, 1)
 	if len(windows) == 0 {
-		if windows = query(siteFarKm); len(windows) == 0 {
+		if windows = query(siteFarKm, 1); len(windows) == 0 {
 			r.Error = fmt.Sprintf("No dark-sky site within %d km of the point: the sky there is too light-polluted or too far from a road.", siteFarKm)
 			return r
 		}
 		note = fmt.Sprintf("No dark-sky site within %d km of the point; this is the best within %d km.", siteKm, siteFarKm)
 	}
-	best, bestScore := nightOption(ds, &windows[0], cp.day, now, screen)
-	for i := 1; i < len(windows); i++ {
-		o, score := nightOption(ds, &windows[i], cp.day, now, screen)
-		if o.Verdict.Rank() < best.Verdict.Rank() || (o.Verdict == best.Verdict && score > bestScore) {
-			best, bestScore = o, score
-		}
-	}
+	assess := func(w *stars.Window) NightOption { return nightOption(ds, w, cp.day, now, screen) }
+	best := assess(&windows[0])
 	r.Verdict, r.Why = best.Verdict, best.Why
 	r.Night = &CheckNight{NightOption: best, SiteNote: note}
 	today := stars.FirstNight(now)
@@ -322,56 +317,14 @@ func (s *Service) checkNight(ds *stars.Dataset, cp checkPlan, now time.Time, scr
 		a := ds.AssessNight(ws[0].Site, &ws[0].Nights[0], night, now, ws[0].Climate)
 		return screen.apply(ws[0].Site.WarningRegion, night, true, a.Verdict, a.Why)
 	})
-	if best.Verdict != verdict.Go {
-		var near []rankedNight
-		for i := range windows {
-			o, score := nightOption(ds, &windows[i], cp.day, now, screen)
-			if o.Verdict.Rank() < best.Verdict.Rank() && o.Verdict != verdict.Unknown {
-				near = append(near, rankedNight{o, score})
-			}
+	if best.Verdict != verdict.Go && note == "" {
+		better := verdict.Marginal
+		if best.Verdict == verdict.Marginal {
+			better = verdict.Go
 		}
-		if len(windows) > 0 && note == "" {
-			for _, w := range query(siteFarKm) {
-				if w.DistanceKm <= siteKm {
-					continue
-				}
-				o, score := nightOption(ds, &w, cp.day, now, screen)
-				if o.Verdict.Rank() < best.Verdict.Rank() && o.Verdict != verdict.Unknown {
-					near = append(near, rankedNight{o, score})
-				}
-			}
-		}
-		sort.SliceStable(near, func(i, j int) bool {
-			if ra, rb := near[i].o.Verdict.Rank(), near[j].o.Verdict.Rank(); ra != rb {
-				return ra < rb
-			}
-			if near[i].score != near[j].score {
-				return near[i].score > near[j].score
-			}
-			if near[i].o.FromPointKm != near[j].o.FromPointKm {
-				return near[i].o.FromPointKm < near[j].o.FromPointKm
-			}
-			return near[i].o.SiteID < near[j].o.SiteID
-		})
-		r.NearbyNights = distinctNearbyNights(near)
+		r.NearbyNights = nightOptions(query(siteFarKm, nightCandidates), 2, better, assess)
 	}
 	return r
-}
-
-// Keep ranking intact while selecting at most two distinct destinations.
-// Match planNights: a nearby grid cell is not another destination.
-func distinctNearbyNights(ranked []rankedNight) []NightOption {
-	var out []NightOption
-	for _, n := range ranked {
-		if len(out) > 0 && stars.DistanceKm(out[0].Lat, out[0].Lon, n.o.Lat, n.o.Lon) < siteSpacingKm {
-			continue
-		}
-		out = append(out, n.o)
-		if len(out) == 2 {
-			break
-		}
-	}
-	return out
 }
 
 // Check answers "is my plan on": a verdict, its reason and timing for each
