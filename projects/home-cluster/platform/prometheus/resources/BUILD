@@ -138,6 +138,13 @@ exports_files(
     ],
 )
 
+# The runbook page test replays the promtool fixtures.
+filegroup(
+    name = "rules_and_fixtures",
+    srcs = glob(["rules/**/*.yml"]),
+    visibility = ["//projects/home-cluster/platform/grafana/resources:__pkg__"],
+)
+
 # The image audit renders this directory with kustomize
 # (//projects/home-cluster/platform/image-audit:platform_images_test).
 filegroup(

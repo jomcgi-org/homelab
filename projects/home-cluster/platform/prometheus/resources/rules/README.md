@@ -36,14 +36,18 @@ only when it reads a recording rule of that group.
    For a new project, register its directory under `components` in
    [the parent kustomization](../kustomization.yaml).
 4. Write `<group>.md` in this runbook directory with one table row for each alert.
-5. Add the alertx27s JSON page to the Grafana runbooks ConfigMap and link its
+5. Add the alert's JSON page to the Grafana runbooks ConfigMap and link its
    URL from the rule annotation and the [alert table](../../../../README.md#alerts).
+   The page's `check` must say Fail while the alert's condition is true. It
+   must not say Pass when Prometheus has no samples.
 
 The Bazel targets take the new files from a glob.
 `//projects/home-cluster/platform/prometheus/resources:rules_test` runs
 promtool on every rule file and test file.
 `//projects/home-cluster/platform/prometheus/stack:rollout_test` checks the
 list, the mount, the group name, the annotations and the labels.
+`//projects/home-cluster/platform/grafana/resources:runbook_checks_test`
+replays every test file against the pages of its alerts.
 
 The scrape group is staged in `../staged-rules/`. Move its rule and test to
 `rules/home-cluster/` and register it in that component after all three Cilium scrape jobs are healthy.
