@@ -255,16 +255,19 @@ def run_batch(model, url, profiles):
     MetricsHandler.last_batch = time.monotonic()
 
 
-def main():
-    # The kernel ignores SIGTERM for process 1 unless the process handles it.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+def load_model():
     torch.set_num_threads(2)
-    model_dir = os.environ.get("TIMESTRAL_MODEL_DIR")
-    model = TimestralForecaster.from_pretrained(
-        model_dir or "mistralai/Timestral-5M",
+    return TimestralForecaster.from_pretrained(
+        os.environ.get("TIMESTRAL_MODEL_DIR") or "mistralai/Timestral-5M",
         revision=MODEL_REVISION,
         local_files_only=True,
     )
+
+
+def main():
+    # The kernel ignores SIGTERM for process 1 unless the process handles it.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    model = load_model()
     if len(sys.argv) in (2, 3) and sys.argv[1] == "--replay":
         replay = json.load(sys.stdin)
         samples = replay["data"]["result"][0]["values"]

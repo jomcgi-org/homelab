@@ -59,6 +59,20 @@ After rollout, verify that Prometheus scrapes the worker and receives all
 six Timestral horizons. Check the 30-minute comparison after its first
 target observation arrives.
 
+## Backtest
+
+`backtest_test.py` runs the pinned weights through the worker's code in CI. It
+forecasts three synthetic pods for a week each: one with steady memory use, one
+that drifts, and one with a daily cycle. Each pod is one day old at its first
+forecast, because in the week to 2026-12-23 no live pod reached seven days.
+
+The test fails if the pinball loss of the 30-minute budget is more than 3% above
+the loss of the pinned weights. The test prints each loss. After a deliberate
+change to the model, set the limits from that output.
+
+It does not cover the CPU signal of the `homelab-codex` profile, and it says
+nothing about a live workload. The shadow scores do that.
+
 ## Shadow verdict
 
 The shadow did not pass its gate in the week to 2026-12-23

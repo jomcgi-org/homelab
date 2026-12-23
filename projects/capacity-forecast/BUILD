@@ -88,6 +88,33 @@ py_test(
     ],
 )
 
+py_test(
+    name = "backtest_test",
+    srcs = [
+        "backtest_test.py",
+        "worker.py",
+    ],
+    args = [
+        "$(rootpath @timestral_config//file)",
+        "$(rootpath @timestral_weights//file)",
+    ],
+    data = [
+        "@timestral_config//file",
+        "@timestral_weights//file",
+    ],
+    imports = ["."],
+    main = "backtest_test.py",
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+    deps = [
+        "@capacity_forecast_pip//numpy",
+        "@capacity_forecast_pip//torch",
+        "@timestral_source//:timestral",
+    ],
+)
+
 sh_test(
     name = "scorecard_test",
     srcs = ["scorecard_test.sh"],
