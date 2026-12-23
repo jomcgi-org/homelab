@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timezone
 
 from auth.api import Authority, Principal, PrincipalKind
+from botocore.exceptions import ClientError
 from grimoire.db import get_session
 from fastapi import FastAPI, HTTPException, Request
 from grimoire.embedding import get_embedding_client
@@ -814,7 +815,7 @@ class FakeS3Client:
 
     def get_object(self, *, Bucket, Key, **_):
         if (Bucket, Key) not in self.objects:
-            raise KeyError(Key)
+            raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
         data, content_type = self.objects[Bucket, Key]
         return {"Body": _FakeBody(data), "ContentType": content_type}
 
@@ -837,7 +838,7 @@ def seed_handouts(h: LeakHarness) -> FakeS3Client:
     Rows: an open-licensed book, a copyrighted one and an unclassified one, each
     with one image chunk; a live handout to ``character_a`` only (referencing the
     DM-only ``private`` entity, so projections must drop it) and a retracted twin.
-    Callers patch ``grimoire.ingest.build_s3_client`` to return the client.
+    Callers patch ``grimoire.images.storage`` to return the client.
     """
     rows = h.rows
     objects = []

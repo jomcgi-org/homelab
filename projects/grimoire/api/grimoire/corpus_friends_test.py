@@ -8,13 +8,14 @@ back in full. Campaign-private entities still never show.
 from __future__ import annotations
 
 import pytest
+from auth.api import Authority, Principal, PrincipalKind
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from grimoire import images
-from grimoire.access import get_authenticated_email
+from grimoire.access import get_authenticated_email, get_authenticated_identity
 from grimoire.corpus_friends import router
-from grimoire.db import get_corpus_session
+from grimoire.db import get_corpus_session, get_session
 from grimoire.models import (
     Adventure,
     Book,
@@ -105,6 +106,7 @@ def client_fixture(session):
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_corpus_session] = lambda: session
+    app.dependency_overrides[get_session] = lambda: session
     app.dependency_overrides[get_authenticated_email] = lambda: "friend@example.test"
     yield TestClient(app)
 
@@ -167,6 +169,45 @@ def test_chunk_image_of_a_copyrighted_book(client, monkeypatch):
     assert response.headers["cache-control"] == "private, no-store"
     assert calls == [("books/curse/map.png", "display")]
     assert client.get("/api/grimoire/corpus/chunks/c-1/image").status_code == 404
+
+
+def test_chunk_image_outage_is_503(client, monkeypatch):
+    def derivative(key, preset):
+        raise images.StorageUnavailable("down")
+
+    monkeypatch.setattr(images, "derivative", derivative)
+    response = client.get("/api/grimoire/corpus/chunks/c-2/image")
+    assert response.status_code == 503
+    assert response.headers["cache-control"] == "private, no-store"
+
+
+def test_chunk_image_work_holds_no_database_transaction(client, session, monkeypatch):
+    """The sign-in check and the corpus read each use their own connection."""
+    friend = Principal(
+        subject="friend",
+        issuer="https://issuer.example.test/",
+        actor=(),
+        scope=(),
+        groups=(),
+        email="friend@example.test",
+        kind=PrincipalKind.HUMAN,
+        authority=Authority.STANDING,
+    )
+    seen = []
+    with sqlite_session() as sign_in:
+        overrides = client.app.dependency_overrides
+        del overrides[get_authenticated_email]
+        overrides[get_authenticated_identity] = lambda: friend
+        overrides[get_session] = lambda: sign_in
+
+        def derivative(key, preset):
+            seen.append((session.in_transaction(), sign_in.in_transaction()))
+            return b"webp"
+
+        monkeypatch.setattr(images, "derivative", derivative)
+        response = client.get("/api/grimoire/corpus/chunks/c-2/image")
+    assert response.status_code == 200
+    assert seen == [(False, False)]
 
 
 def test_private_entities_never_show(client):

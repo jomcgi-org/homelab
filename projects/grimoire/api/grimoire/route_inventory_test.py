@@ -17,7 +17,7 @@ from fastapi import FastAPI
 from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 
-from grimoire import join_links, search
+from grimoire import images, join_links, search
 from grimoire.app_campaign import app as campaign_app
 from grimoire.app_campaign import register
 from grimoire.handouts import MAX_UPLOAD_BYTES
@@ -337,7 +337,7 @@ def harness(tmp_path, monkeypatch):
     with sqlite_harness(tmp_path / "inventory.db") as h:
         monkeypatch.setattr(search, "knn_embeddings", fake_knn)
         s3 = seed_handouts(h)
-        monkeypatch.setattr("grimoire.ingest.build_s3_client", lambda: s3)
+        monkeypatch.setattr(images, "storage", lambda: s3)
         links = []
         for key, campaign, owner, recipient in (
             ("join_link", "campaign", "dm", "outsider"),

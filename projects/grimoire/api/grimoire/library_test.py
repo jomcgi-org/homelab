@@ -460,7 +460,7 @@ def buckets_fixture(monkeypatch):
     return SimpleNamespace(corpus=corpus, derivatives=derivatives)
 
 
-def width_of(response):
+def size_of(response):
     from io import BytesIO
 
     from PIL import Image
@@ -468,7 +468,11 @@ def width_of(response):
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/webp"
     assert response.headers["cache-control"] == NO_STORE
-    return Image.open(BytesIO(response.content)).width
+    return Image.open(BytesIO(response.content)).size
+
+
+def width_of(response):
+    return size_of(response)[0]
 
 
 def refused(response, buckets):
@@ -594,20 +598,180 @@ def test_any_decode_error_is_404(session, client, buckets, monkeypatch, error):
     assert refused(client.get(url), buckets)
 
 
-def test_exif_orientation_is_applied_before_the_resize(session, client, buckets):
+def test_exif_orientation_is_applied_before_the_resize(
+    session, client, buckets, monkeypatch
+):
     from PIL import Image
+
+    from grimoire import images
 
     exif = Image.Exif()
     exif[0x0112] = 6  # rotate 90 degrees
     url = image_chunk(session)
     buckets.corpus.objects[IMAGE_KEY] = picture(400, 100, fmt="JPEG", exif=exif)
-    assert width_of(client.get(url)) == 100
+    assert size_of(client.get(url)) == (100, 400)
+    monkeypatch.setattr(images, "MAX_FULL_PIXELS", 10_000)
+    assert size_of(client.get(f"{url}?preset=full")) == (50, 200)
 
 
 def test_full_fits_the_webp_side_limit(session, client, buckets):
     url = image_chunk(session)
     buckets.corpus.objects[IMAGE_KEY] = picture(16400, 2, mode="1")
-    assert width_of(client.get(f"{url}?preset=full")) == 16383
+    assert size_of(client.get(f"{url}?preset=full")) == (16383, 2)
+
+
+def test_full_fits_the_pixel_limit_and_keeps_its_shape(
+    session, client, buckets, monkeypatch
+):
+    from grimoire import images
+
+    assert images.MAX_FULL_PIXELS == 16_000_000
+    width, height = images._full_box(5001, 7999)
+    assert (width, height) == (3162, 5058)
+    assert images._full_box(40_000_000, 1) == (16383, 1)
+    monkeypatch.setattr(images, "MAX_FULL_PIXELS", 20_000)
+    url = image_chunk(session)
+    buckets.corpus.objects[IMAGE_KEY] = picture(2000, 500)
+    assert size_of(client.get(f"{url}?preset=full")) == (280, 70)
+    assert size_of(client.get(f"{url}?preset=display")) == (1920, 480)
+
+
+def test_the_decoder_is_gone_before_the_encoder_starts(monkeypatch):
+    """A WebP decoder keeps two copies of the pixels: 320 MiB at the pixel cap."""
+    from weakref import ref
+
+    from PIL import Image
+
+    from grimoire import images
+
+    opened, alive = [], []
+    open_, save = Image.open, Image.Image.save
+
+    def spy_open(*args, **kwargs):
+        image = open_(*args, **kwargs)
+        opened.append(ref(image))
+        return image
+
+    def spy_save(self, *args, **kwargs):
+        alive.append(opened[0]() is not None)
+        return save(self, *args, **kwargs)
+
+    data = picture(10, fmt="WEBP")
+    monkeypatch.setattr(Image, "open", spy_open)
+    monkeypatch.setattr(Image.Image, "save", spy_save)
+    assert images.render(data, "full")
+    assert alive == [False]
+
+
+def test_requests_for_one_new_image_render_it_once(buckets, monkeypatch):
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, current_thread
+
+    from grimoire import images
+
+    buckets.corpus.objects[IMAGE_KEY] = picture(10)
+    both_missed = Barrier(2, timeout=30)
+    get, render, misses, renders = buckets.derivatives.get_object, images.render, [], []
+
+    def get_object(**kwargs):
+        try:
+            return get(**kwargs)
+        except Exception:
+            misses.append(kwargs["Key"])
+            if len(misses) <= 2:
+                both_missed.wait()
+            raise
+
+    def slow_render(data, preset):
+        renders.append(current_thread().name)
+        # Long enough for a second request that does not wait to start its own.
+        time.sleep(0.2)
+        return render(data, preset)
+
+    monkeypatch.setattr(buckets.derivatives, "get_object", get_object)
+    monkeypatch.setattr(images, "render", slow_render)
+    with ThreadPoolExecutor(2) as pool:
+        first, second = pool.map(
+            lambda preset: images.derivative(IMAGE_KEY, preset), ["display"] * 2
+        )
+    assert first == second
+    # Not on a request thread, because each thread keeps memory that it freed.
+    assert renders == ["render_0"]
+    assert len(buckets.derivatives.puts) == 1
+
+
+def test_a_request_behind_a_long_render_is_503_and_leaves_the_queue(
+    session, client, buckets, monkeypatch
+):
+    from threading import Event
+
+    from grimoire import images
+
+    assert images.RENDER_WAIT_SECONDS == 10
+    url = image_chunk(session)
+    buckets.corpus.objects[IMAGE_KEY] = picture(10)
+    assert width_of(client.get(url)) == 10
+    release = Event()
+    # Its turn comes after 10 seconds, if the request does not give up first.
+    images._renders.submit(release.wait, 10)
+    try:
+        # A stored image needs no render.
+        assert width_of(client.get(url)) == 10
+        monkeypatch.setattr(images, "RENDER_WAIT_SECONDS", 0.01)
+        response = client.get(f"{url}?preset=full")
+        assert response.status_code == 503
+        assert response.json() == {"detail": "image storage unavailable"}
+        assert response.headers["cache-control"] == NO_STORE
+    finally:
+        release.set()
+    images._renders.submit(int).result(30)
+    # The request that waited held no original, and nobody renders for it now.
+    assert buckets.corpus.gets == [IMAGE_KEY]
+    assert len(buckets.derivatives.puts) == 1
+
+
+def test_a_render_goes_on_after_its_request_gave_up(
+    session, client, buckets, monkeypatch
+):
+    from threading import Event
+
+    from grimoire import images
+
+    release, render, renders = Event(), images.render, []
+
+    def slow_render(data, preset):
+        renders.append(preset)
+        assert release.wait(30)
+        return render(data, preset)
+
+    monkeypatch.setattr(images, "render", slow_render)
+    monkeypatch.setattr(images, "RENDER_WAIT_SECONDS", 0.2)
+    url = image_chunk(session)
+    buckets.corpus.objects[IMAGE_KEY] = picture(10)
+    try:
+        assert client.get(url).status_code == 503
+    finally:
+        release.set()
+    images._renders.submit(int).result(30)
+    assert width_of(client.get(url)) == 10
+    assert renders == ["display"]
+
+
+def test_image_work_holds_no_database_transaction(
+    session, client, buckets, monkeypatch
+):
+    url = image_chunk(session)
+    buckets.corpus.objects[IMAGE_KEY] = picture(10)
+    get, open_transactions = buckets.derivatives.get_object, []
+
+    def get_object(**kwargs):
+        open_transactions.append(session.in_transaction())
+        return get(**kwargs)
+
+    monkeypatch.setattr(buckets.derivatives, "get_object", get_object)
+    assert width_of(client.get(url)) == 10
+    assert open_transactions == [False, False]
 
 
 @pytest.mark.parametrize("copyrighted", [True, None])
@@ -673,6 +837,7 @@ def storage_errors():
 
     return [
         ClientError({"Error": {"Code": "AccessDenied"}}, "GetObject"),
+        ClientError({"Error": {"Code": "NoSuchBucket"}}, "GetObject"),
         EndpointConnectionError(endpoint_url="http://garage.invalid"),
         ReadTimeoutError(endpoint_url="http://garage.invalid"),
         ConnectionClosedError(endpoint_url="http://garage.invalid"),
@@ -754,7 +919,7 @@ def test_storage_clients_are_lazy_path_style_and_separate(monkeypatch):
     config = client.meta.config
     assert client.meta.endpoint_url == "http://derivatives.invalid:3900"
     assert config.s3["addressing_style"] == "path"
-    assert (config.connect_timeout, config.read_timeout) == (3, 5)
+    assert (config.connect_timeout, config.read_timeout) == (3, 10)
     assert config.retries == {"total_max_attempts": 2, "mode": "standard"}
     assert client is images.derivative_storage()
     assert client is not images.storage()

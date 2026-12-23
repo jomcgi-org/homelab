@@ -16,6 +16,7 @@ the corpus app, so no campaign's private entities show. They read through
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Literal
 from uuid import UUID
 
@@ -25,8 +26,10 @@ from sqlmodel import Session
 
 from grimoire import explore, images, library, public
 from grimoire.access import get_authenticated_email
-from grimoire.db import get_corpus_session
+from grimoire.db import get_corpus_session, get_session
 from grimoire.models import EntityType, KnowledgeChunk
+
+logger = logging.getLogger(__name__)
 
 PREFIX = "/api/grimoire/corpus"
 NO_STORE = {"Cache-Control": "private, no-store"}
@@ -384,6 +387,7 @@ def chunk_image(
     chunk_id: str,
     preset: Literal["display", "full"] = "display",
     session: Session = Depends(get_corpus_session),
+    sign_in: Session = Depends(get_session),
 ) -> Response:
     """A chunk's scan as WebP from the private bucket.
 
@@ -396,9 +400,14 @@ def chunk_image(
     key = images.corpus_key(row.image_ref) if row is not None else None
     if key is None:
         raise HTTPException(404, "image not found", headers=NO_STORE)
+    # A render can take seconds: give both database connections back first. The
+    # sign-in check read the user on the other one.
+    session.rollback()
+    sign_in.rollback()
     try:
         data = images.derivative(key, preset)
     except images.StorageUnavailable as exc:
+        logger.warning("no image for %s", key, exc_info=True)
         raise HTTPException(503, "image storage unavailable", headers=NO_STORE) from exc
     if data is None:
         raise HTTPException(404, "image not found", headers=NO_STORE)
