@@ -77,7 +77,7 @@ genrule(
         # One mode for all: a remote executor marks each input executable, and
         # a local run does not.
         tar --sort=name --mtime=@1672560000 --owner=0 --group=0 --numeric-owner \
-            --mode=0755 --format=gnu -I "gzip -n" -cf $@ -C "$$WORK" .
+            --mode=00755 --format=gnu -I "gzip -n" -cf $@ -C "$$WORK" .
         rm -rf "$$WORK"
     """,
 )
@@ -142,7 +142,7 @@ WRAPPER
         # One mode for all: a remote executor marks each input executable, and
         # a local run does not.
         tar --sort=name --mtime=@1672560000 --owner=0 --group=0 --numeric-owner \
-            --mode=0755 --format=gnu -I "gzip -n" -cf $@ -C "$$WORK" .
+            --mode=00755 --format=gnu -I "gzip -n" -cf $@ -C "$$WORK" .
         rm -rf "$$WORK"
     """,
 )

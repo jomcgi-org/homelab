@@ -27,7 +27,7 @@ genrule(
         cp $(location run.sh) "$(@D)/site-root/app/site/run.sh"
         chmod 0755 "$(@D)/site-root/app/site/run.sh"
         tar -C "$(@D)/site-root" --sort=name --mtime=@1672560000 --owner=65532 --group=65532 \
-            --numeric-owner --mode=0755 --format=gnu -cf $@ app/site
+            --numeric-owner --mode=00755 --format=gnu -cf $@ app/site
     """,
 )
 

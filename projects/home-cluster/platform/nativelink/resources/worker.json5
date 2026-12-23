@@ -60,7 +60,7 @@
         upload_action_result: {
           ac_store: "GRPC_AC_STORE",
         },
-        work_directory: "/var/lib/nativelink/work",
+        work_directory: "/var/lib/nativelink/work/run",
         platform_properties: {
           cpu_count: {
             values: ["4"],
