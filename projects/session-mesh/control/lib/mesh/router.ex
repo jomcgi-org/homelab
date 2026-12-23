@@ -1,6 +1,6 @@
 defmodule Mesh.Router do
   use Plug.Router
-  alias Mesh.{MCP, Runtime, RouteSync, StreamProxy, XDS}
+  alias Mesh.{MCP, Metrics, Runtime, RouteSync, StreamProxy, XDS}
   alias Mesh.Ingress.{Browser, ExtAuthz, Hostname, Login}
 
   plug(:match)
@@ -19,6 +19,15 @@ defmodule Mesh.Router do
     json(conn, {200, %{status: "ok"}})
   end
 
+  get "/metrics" do
+    opts = conn.private.mesh
+    body = Metrics.render(metrics_table: opts[:metrics_table], live: opts)
+
+    conn
+    |> put_resp_header("content-type", "text/plain; version=0.0.4; charset=utf-8")
+    |> send_resp(200, body)
+  end
+
   post "/mcp" do
     opts = conn.private.mesh
 
@@ -28,22 +37,23 @@ defmodule Mesh.Router do
            {:ok, body, conn} <-
              read_body(conn, length: opts[:config].limits.max_payload_bytes + 65_536),
            {:ok, request} <- Jason.decode(body) do
-        json(conn, MCP.handle(request, principal, Keyword.put(opts, :session_epoch, epoch)))
+        response = MCP.handle(request, principal, Keyword.put(opts, :session_epoch, epoch))
+        mcp_json(conn, response, request)
       else
         {:more, _, conn} ->
-          json(conn, MCP.error(nil, :overloaded))
+          mcp_json(conn, MCP.error(nil, :overloaded))
 
         {:error, %Jason.DecodeError{}} ->
-          json(conn, MCP.error(nil, :parse_error))
+          mcp_json(conn, MCP.error(nil, :parse_error))
 
         {:error, reason} when reason in [:unauthorized, :unavailable] ->
-          json(conn, MCP.error(nil, reason))
+          mcp_json(conn, MCP.error(nil, reason))
 
         _ ->
-          json(conn, MCP.error(nil, :invalid_request))
+          mcp_json(conn, MCP.error(nil, :invalid_request))
       end
     else
-      json(conn, MCP.error(nil, :not_found))
+      mcp_json(conn, MCP.error(nil, :not_found))
     end
   end
 
@@ -83,7 +93,32 @@ defmodule Mesh.Router do
     ingress(conn, :proxy)
   end
 
-  defp ingress(conn, action) do
+  defp mcp_json(conn, {status, _} = response, request \\ nil) do
+    tool =
+      case request do
+        %{"method" => "tools/call", "params" => %{"name" => name}} -> name
+        %{"method" => method} -> method
+        _ -> :unknown
+      end
+
+    Metrics.request(:mcp, tool, status, conn.private.mesh)
+    json(conn, response)
+  end
+
+  defp ingress(conn, action) when action in [:authz, :proxy] do
+    mode = if action == :authz, do: :ext_authz, else: :proxy
+
+    conn
+    |> register_before_send(fn conn ->
+      Metrics.request(:ingress, mode, conn.status, conn.private.mesh)
+      conn
+    end)
+    |> serve_ingress(action)
+  end
+
+  defp ingress(conn, action), do: serve_ingress(conn, action)
+
+  defp serve_ingress(conn, action) do
     opts = conn.private.mesh
     settings = opts[:config].wedges.ingress
 

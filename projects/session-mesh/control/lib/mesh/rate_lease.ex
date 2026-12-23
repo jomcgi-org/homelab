@@ -46,6 +46,7 @@ defmodule Mesh.RateLease do
       refresh: opts[:refresh_ms] || 5_000,
       mode: opts[:mode] || :even_share,
       clock: opts[:clock] || fn -> System.monotonic_time(:millisecond) end,
+      metrics_table: opts[:metrics_table],
       quotas: %{}
     }
 
@@ -74,14 +75,30 @@ defmodule Mesh.RateLease do
     case state.quotas[key] do
       nil ->
         reason = if op == :consume, do: :lease_expired, else: :unknown_quota
+        emit_decision({:error, reason}, state.metrics_table)
         {:reply, {:error, reason}, state}
 
       quota ->
         now = state.clock.()
         nodes = active(quota.nodes, now)
         {result, nodes} = update(op, quota, nodes, id, value, now, state.ttl)
+        emit_decision(result, state.metrics_table)
         {:reply, result, put_in(state.quotas[key].nodes, nodes)}
     end
+  end
+
+  defp emit_decision(result, metrics_table) do
+    outcome =
+      case result do
+        :ok -> :allow
+        {:ok, _} -> :ok
+        {:error, reason} -> reason
+      end
+
+    :telemetry.execute([:mesh, :rate_lease, :decision], %{count: 1}, %{
+      result: outcome,
+      metrics_table: metrics_table
+    })
   end
 
   @impl true

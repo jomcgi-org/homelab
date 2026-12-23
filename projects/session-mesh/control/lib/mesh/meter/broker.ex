@@ -8,6 +8,7 @@ defmodule Mesh.Meter.Broker do
   is prepaid inside that watermark. An outage never creates new credit.
   """
   use GenServer
+  alias Mesh.Metrics
   alias Mesh.Meter.{ChargeToken, Outbox}
 
   def start_link(opts \\ []) do
@@ -41,6 +42,7 @@ defmodule Mesh.Meter.Broker do
       holder: Keyword.fetch!(opts, :holder_id),
       adapter: adapter,
       rpc: rpc,
+      metrics: Keyword.take(opts, [:metrics_table]),
       owns_channel: adapter == Mesh.Meter.GRPC and is_nil(rpc[:channel]),
       outbox: [server: opts[:outbox] || Outbox],
       token_opts: Keyword.take(opts, [:keys_server, :invalidated_jtis]),
@@ -282,10 +284,12 @@ defmodule Mesh.Meter.Broker do
           ttl_seconds: state.ttl
         }
 
-        case rpc(state, :reserve, params) do
+        case rpc(state, :reserve, params, spec[:charge_token]) do
           {:ok, grant} when grant.granted_units >= spec.estimated_units ->
             bucket = %{
               key: key,
+              # Keep the verified credential with its grant, never in the outbox or channel.
+              charge_token: spec[:charge_token],
               cap: cap,
               request_hash: params.request_hash,
               cost_basis: params.cost_basis,
@@ -410,6 +414,14 @@ defmodule Mesh.Meter.Broker do
 
     :ok = Outbox.complete_attempt(attempt.attempt_id, units, event, state.outbox)
 
+    # Settlement retries carry cumulative totals. Count each completed attempt once.
+    Metrics.inc(
+      :session_mesh_meter_units_spent_total,
+      %{unit_kind: attempt.unit_kind},
+      units,
+      state.metrics
+    )
+
     receipt = %{
       response: response,
       charged_units: units,
@@ -495,7 +507,7 @@ defmodule Mesh.Meter.Broker do
       unresolved_attempt_ids: if(final, do: MapSet.to_list(bucket.open), else: [])
     }
 
-    case rpc(state, :settle, request) do
+    case rpc(state, :settle, request, bucket.charge_token) do
       {:ok, ack}
       when ack.settle_seq == request.settle_seq and
              ack.authorized_through_units == watermark and ack.final == final ->
@@ -600,8 +612,30 @@ defmodule Mesh.Meter.Broker do
     end)
   end
 
-  defp rpc(state, method, params) do
-    case apply(state.adapter, method, [params, state.rpc]) do
+  defp rpc(state, method, params, token \\ nil) do
+    opts = if token, do: Keyword.put(state.rpc, :charge_token, token), else: state.rpc
+    reply = invoke(state.adapter, method, params, opts)
+
+    result =
+      case reply do
+        {:ok, _} -> :ok
+        {:error, reason} -> reason
+      end
+
+    case method do
+      :reserve ->
+        labels = %{unit_kind: params.unit_kind, result: result}
+        Metrics.inc(:session_mesh_meter_reserve_total, labels, 1, state.metrics)
+
+      :settle ->
+        Metrics.inc(:session_mesh_meter_settle_total, %{result: result}, 1, state.metrics)
+    end
+
+    reply
+  end
+
+  defp invoke(adapter, method, params, opts) do
+    case apply(adapter, method, [params, opts]) do
       {:error, reason} when reason in [:unavailable, :timeout] -> {:error, :ledger_unavailable}
       other -> other
     end
