@@ -83,6 +83,11 @@ bucket hikes without the writer lock: a manifest names an immutable payload. */}
 first crawl gets one request from the second. */}}
 {{- $_ := set $workload "activeDeadlineSeconds" $.Values.catalogueDeadlineSeconds }}
 {{- $_ := set $workload "backoffLimit" 1 }}
+{{- else if eq $mode "refresh" }}
+{{- /* A Stars refresh can start ten minutes after this Job and shares the
+met.no limit, so the Job ends then with its one retry. */}}
+{{- $_ := set $workload "activeDeadlineSeconds" 600 }}
+{{- $_ := set $workload "backoffLimit" 1 }}
 {{- end }}
 {{- $_ := set $writers (printf "hikes-%s" $mode) (include "factory-library.cronjob" (dict "root" $ "name" (printf "hikes-%s" $mode) "workload" $workload)) }}
 {{- end }}

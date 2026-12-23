@@ -1,10 +1,17 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
+	"math/rand/v2"
+	"net/http"
+	"strconv"
+	"sync"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/camping"
@@ -58,6 +65,8 @@ func rounded(p *float64) *float64 {
 	return &v
 }
 
+// forecast replaces the daylight hours of w. A response without a usable hour
+// says nothing, so it is an error and the last forecast stays.
 func forecast(r io.Reader, w *walk, now time.Time) error {
 	var data struct{ Properties struct{ Timeseries []step } }
 	if err := json.NewDecoder(r).Decode(&data); err != nil {
@@ -66,6 +75,7 @@ func forecast(r io.Reader, w *walk, now time.Time) error {
 	if len(data.Properties.Timeseries) == 0 {
 		return fmt.Errorf("missing timeseries")
 	}
+	usable := false
 	hours := make([][7]*float64, 0, 48)
 	for _, s := range data.Properties.Timeseries {
 		if s.Time.IsZero() {
@@ -74,6 +84,7 @@ func forecast(r io.Reader, w *walk, now time.Time) error {
 		if s.Data.Next == nil || s.Time.Before(now) || s.Time.After(now.AddDate(0, 0, 7)) {
 			continue
 		}
+		usable = true
 		rise, set, ok := astro.SunTimes(s.Time, w.Lat, w.Lon)
 		if !ok || s.Time.Before(rise) || s.Time.Add(time.Hour).After(set) {
 			continue
@@ -89,7 +100,122 @@ func forecast(r io.Reader, w *walk, now time.Time) error {
 		}
 		hours = append(hours, [7]*float64{&ts, &temp, &rain, &wind, &cloud, rounded(d.Fog), rounded(d.Low)})
 	}
+	if !usable {
+		return errors.New("no usable hour in the timeseries")
+	}
 	w.Hours = hours
 	w.Fetched = &now
 	return nil
+}
+
+// fetchBudget ends the requests in time to publish. The Job ends after ten
+// minutes, because a Stars refresh can start then and shares the met.no limit.
+const fetchBudget = 8 * time.Minute
+
+// throttled is a refusal that asks for a pause. It unwraps to its status, so
+// the catalogue still counts a 429 as a refusal.
+type throttled struct {
+	httpStatus
+	pause time.Duration
+}
+
+func (t throttled) Unwrap() error { return t.httpStatus }
+
+// retryAfter reads both forms of the header: seconds, or a date.
+func retryAfter(header string) time.Duration {
+	if seconds, err := strconv.ParseUint(header, 10, 32); err == nil {
+		return time.Duration(seconds) * time.Second
+	}
+	if at, err := http.ParseTime(header); err == nil {
+		return time.Until(at)
+	}
+	return 30 * time.Second
+}
+
+// pacer spaces request starts at least gap apart.
+type pacer struct {
+	gap  time.Duration
+	mu   sync.Mutex
+	next time.Time
+}
+
+// wait returns when the next request can start, or an error when ctx ends.
+func (p *pacer) wait(ctx context.Context) error {
+	for {
+		p.mu.Lock()
+		delay := time.Until(p.next)
+		if delay <= 0 {
+			p.next = time.Now().Add(p.gap)
+		}
+		p.mu.Unlock()
+		if delay <= 0 {
+			return ctx.Err()
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+}
+
+// pause lets no request start for d.
+func (p *pacer) pause(d time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if until := time.Now().Add(d); until.After(p.next) {
+		p.next = until
+	}
+}
+
+// refresh replaces the forecast of each walk that met.no answers for within
+// fetchBudget, and returns their number. It asks a second time for the walks that
+// failed, so a fault of a minute does not cost the run.
+func refresh(ctx context.Context, walks []walk, now time.Time) int {
+	ctx, stop := context.WithTimeout(ctx, fetchBudget)
+	defer stop()
+	limit := &pacer{gap: 60 * time.Millisecond}
+	// A run that stops early must not leave out the same walks each time.
+	missing := rand.Perm(len(walks))
+	for range 2 {
+		missing = ask(ctx, limit, walks, missing, now)
+	}
+	n := len(walks) - len(missing)
+	log.Printf("fetched forecasts for %d/%d walks", n, len(walks))
+	return n
+}
+
+// ask requests the forecast of each walk in order, and returns those that failed.
+func ask(ctx context.Context, limit *pacer, walks []walk, order []int, now time.Time) (failed []int) {
+	jobs := make(chan int)
+	var mu sync.Mutex
+	var workers sync.WaitGroup
+	for range 8 {
+		workers.Go(func() {
+			for i := range jobs {
+				w := &walks[i]
+				err := limit.wait(ctx)
+				if err == nil {
+					u := fmt.Sprintf("https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=%.4f&lon=%.4f", w.Lat, w.Lon)
+					if err = fetch(u, func(r io.Reader) error { return forecast(r, w, now) }); err == nil {
+						continue
+					}
+					log.Printf("walk %s: %v", w.ID, err)
+					var t throttled
+					if errors.As(err, &t) {
+						limit.pause(t.pause)
+					}
+				}
+				mu.Lock()
+				failed = append(failed, i)
+				mu.Unlock()
+			}
+		})
+	}
+	for _, i := range order {
+		jobs <- i
+	}
+	close(jobs)
+	workers.Wait()
+	return failed
 }
