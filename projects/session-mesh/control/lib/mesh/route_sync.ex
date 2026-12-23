@@ -1,0 +1,631 @@
+defmodule Mesh.RouteSync do
+  @moduledoc """
+  Route ownership is independent of sessions. One writer serializes grants,
+  retirement and peer snapshots. Request handlers read protected ETS directly.
+
+  A route epoch fences owners. The revocation clock fences grants. A route ID
+  stays retired after its short-lived deny record expires.
+  """
+  use GenServer
+
+  alias Mesh.Ingress.Hostname
+  @group {__MODULE__, :owners}
+  @defaults %{
+    owner_actor_id: nil,
+    owner_actor_uid: nil,
+    owner_zone: nil,
+    activation_id: nil,
+    upstream_url: nil,
+    route_epoch: 1,
+    revocation_version: 0,
+    allow_principals: [],
+    allow_groups: [],
+    allow_iframe_embed: false,
+    frame_ancestors: [],
+    interstitial_enabled: true,
+    parked: false
+  }
+
+  def start_link(opts \\ []) do
+    GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
+  end
+
+  defp server(opts),
+    do:
+      opts[:route_sync] || opts[:server] ||
+        if(opts[:config], do: __MODULE__, else: opts[:name] || __MODULE__)
+
+  defp table(opts), do: opts[:route_table] || opts[:table] || :mesh_route_sync
+  defp now, do: System.system_time(:millisecond)
+  defp get(table, key), do: :ets.lookup_element(table, key, 2, nil)
+
+  @spec put_route(map(), keyword()) :: {:ok, map()} | {:error, atom()}
+  def put_route(route, opts \\ []) do
+    GenServer.call(server(opts), {:put, route, opts[:revocation_version]})
+  end
+
+  def delete_route(id, opts \\ []), do: GenServer.call(server(opts), {:delete, id})
+
+  @spec lookup_route(String.t(), keyword()) :: {:ok, map()} | {:error, :not_found | :revoked}
+  def lookup_route(id, opts \\ []) when is_binary(id) do
+    table = table(opts)
+    %{denies: denies, retired: retired} = get(table, :tables)
+    route = get(table, id)
+    tenant = (route && route.tenant_id) || opts[:tenant_id]
+
+    cond do
+      route && opts[:tenant_id] && opts[:tenant_id] != tenant -> {:error, :not_found}
+      denied?(denies, tenant, id, nil, route) -> {:error, :revoked}
+      :ets.member(retired, id) -> {:error, :not_found}
+      route -> {:ok, route}
+      opts[:runtime_fallback] && tenant -> from_runtime(tenant, id, opts)
+      true -> {:error, :not_found}
+    end
+  rescue
+    ArgumentError -> {:error, :not_found}
+  end
+
+  defp from_runtime(tenant, id, opts) do
+    {adapter, runtime_opts} =
+      Mesh.Runtime.adapter(Keyword.put_new_lazy(opts, :config, &Mesh.Config.default/0))
+
+    with {:ok, %{tenant_id: ^tenant} = result} <- adapter.lookup_route(tenant, id, runtime_opts),
+         ^id <- Map.get(result, :route_id, id) do
+      route =
+        result
+        |> Map.take(Map.keys(@defaults) ++ [:shard, :tenant_id, :hostname])
+        |> Map.put(:route_id, id)
+        |> Map.put_new(:shard, opts[:shard])
+        |> Map.put_new(:owner_actor_uid, Map.get(result, :actor_uid))
+        |> Map.put_new(:owner_zone, Map.get(result, :zone))
+        |> Map.put_new(:upstream_url, Map.get(result, :endpoint))
+
+      # The lookup may have raced a revoke or a newer grant.
+      put_route(route, opts)
+      lookup_route(id, Keyword.delete(opts, :runtime_fallback))
+    else
+      _ -> {:error, :not_found}
+    end
+  catch
+    :exit, _ -> {:error, :not_found}
+  end
+
+  def revoke_route(tenant, id, opts \\ []), do: revoke(:route, tenant, id, opts)
+  def kill_tenant(tenant, opts \\ []), do: revoke(:tenant, tenant, nil, opts)
+  def revoke_principal(tenant, uid, opts \\ []), do: revoke(:principal, tenant, uid, opts)
+
+  defp revoke(kind, tenant, subject, opts) do
+    GenServer.call(server(opts), {:deny, kind, tenant, subject, opts[:credential_expires_at_ms]})
+  end
+
+  def revoked?(tenant, id, uid, opts \\ []) do
+    table = table(opts)
+    %{denies: denies} = get(table, :tables)
+    denied?(denies, tenant, id, uid, get(table, id))
+  rescue
+    ArgumentError -> true
+  end
+
+  defp denied?(denies, tenant, id, uid, route) do
+    route_denied =
+      case get(denies, {:route, id}) do
+        %{tenant_id: owner, expires_at_ms: expiry} when owner == tenant or is_nil(tenant) ->
+          expiry > now()
+
+        _ ->
+          false
+      end
+
+    killed = get(denies, {:tenant, tenant})
+    principal = get(denies, {:principal, tenant, uid})
+
+    route_denied or
+      (killed != nil and
+         (route == nil or route.tenant_id != tenant or
+            killed.revocation_version >= route.revocation_version)) or
+      (principal != nil and principal.expires_at_ms > now())
+  end
+
+  def subscribe(pid \\ self(), opts \\ []), do: GenServer.call(server(opts), {:subscribe, pid})
+
+  def list_routes(opts \\ []) do
+    table = table(opts)
+    %{denies: denies} = get(table, :tables)
+
+    for {id, route} when is_binary(id) <- :ets.tab2list(table),
+        not denied?(denies, route.tenant_id, id, nil, route) do
+      route
+    end
+    |> Enum.sort_by(& &1.route_id)
+  rescue
+    ArgumentError -> []
+  end
+
+  def version_vector(opts \\ []), do: get(table(opts), :vector)
+
+  # Each component can only increase. The fixed-width sum gives lexical order,
+  # while the digest distinguishes incomparable vectors with the same sum.
+  def encode_version(%{owners: owners, tombstone_version: version} = vector) do
+    total = version + map_size(owners) + Enum.sum(Map.values(owners))
+    digest = :crypto.hash(:sha256, :erlang.term_to_binary(vector, [:deterministic]))
+
+    String.pad_leading(Integer.to_string(total), 32, "0") <>
+      "-" <> Base.url_encode64(digest, padding: false)
+  end
+
+  def snapshot_chunks(opts \\ []),
+    do: Enum.chunk_every(list_routes(opts), opts[:chunk_size] || 256)
+
+  def merge_remote_snapshot(owner, seq, routes, tombstones, opts \\ []) do
+    GenServer.call(server(opts), {:merge, owner, seq, routes, tombstones})
+  end
+
+  def expire_down_owner(owner, opts \\ []), do: GenServer.call(server(opts), {:down, owner})
+
+  def drain_routes(target, opts \\ []) do
+    owner = get(table(opts), :owner)
+
+    remote =
+      opts[:remote_opts] || Keyword.take(opts, [:route_sync, :server, :route_table, :table])
+
+    routes = Enum.filter(list_routes(opts), &(&1.owner_incarnation == owner))
+
+    count = Enum.count(routes, &handoff(&1, target, remote, opts))
+    {:ok, count}
+  end
+
+  defp handoff(route, target, remote, opts) do
+    grant = %{route | route_epoch: route.route_epoch + 1}
+
+    with {:ok, adopted} <-
+           :erpc.call(target, __MODULE__, :put_route, [grant, remote], opts[:timeout_ms] || 5_000) do
+      :ok = merge_remote_snapshot(adopted.owner_incarnation, adopted.seq, [adopted], [], opts)
+      true
+    else
+      _ -> false
+    end
+  catch
+    :error, {:erpc, _} -> false
+    :error, {:exception, _, _} -> false
+    :exit, _ -> false
+  end
+
+  def record_idp_lag(ms, opts \\ []) when is_integer(ms) and ms >= 0,
+    do: GenServer.call(server(opts), {:lag, ms})
+
+  def idp_lag_ms(opts \\ []), do: get(table(opts), :lag)
+
+  @impl true
+  def init(opts) do
+    table = :ets.new(table(opts), [:named_table, :protected, read_concurrency: true])
+    denies = :ets.new(:denies, [:protected, read_concurrency: true])
+    retired = :ets.new(:retired, [:protected, read_concurrency: true])
+    owner = opts[:node_incarnation] || Hostname.mint_route_id()
+    ttl = opts[:lease_ttl_ms] || 20_000
+    vector = %{owners: %{owner => 0}, tombstone_version: 0}
+
+    :ets.insert(table,
+      tables: %{denies: denies, retired: retired},
+      owner: owner,
+      vector: vector,
+      lag: 0
+    )
+
+    state = %{
+      table: table,
+      denies: denies,
+      retired: retired,
+      domain: opts[:sandbox_domain] || "mesh.localhost",
+      ttl: ttl,
+      retention: ttl + (opts[:max_partition_ms] || 60_000),
+      credential_ttl: opts[:max_credential_ttl_ms] || 86_400_000,
+      owner: owner,
+      vector: vector,
+      subscribers: %{},
+      peers: %{},
+      down: %{},
+      incomplete: MapSet.new(),
+      pg_ref: nil
+    }
+
+    pg = opts[:pg] || :mesh_pg
+
+    if Process.whereis(pg) do
+      {ref, members} = :pg.monitor(pg, @group)
+      :ok = :pg.join(pg, @group, self())
+      {:ok, join(%{state | pg_ref: ref}, members)}
+    else
+      {:ok, state}
+    end
+  end
+
+  @impl true
+  def handle_call({:subscribe, pid}, _, state) do
+    subscribers = Map.put_new_lazy(state.subscribers, pid, fn -> Process.monitor(pid) end)
+    {:reply, :ok, %{state | subscribers: subscribers}}
+  end
+
+  def handle_call({:lag, lag}, _, state) do
+    :ets.insert(state.table, {:lag, lag})
+    {:reply, :ok, state}
+  end
+
+  def handle_call({:put, route, version}, _, state) do
+    seq = state.vector.owners[state.owner] + 1
+
+    with {:ok, route} <- normalize(route, state),
+         route =
+           %{route | revocation_version: version || route.revocation_version}
+           |> Map.put(:owner_incarnation, state.owner),
+         :ok <- admissible(route, state) do
+      route = Map.merge(route, %{owner_node: node(), seq: seq, updated_at_ms: now()})
+      store_route(state, route)
+      state = publish(state, state.owner, seq, route.revocation_version)
+      broadcast(state, {:delta, state.owner, seq, [route], []})
+      {:reply, {:ok, route}, state}
+    else
+      error -> {:reply, error, state}
+    end
+  end
+
+  def handle_call({:delete, id}, _, state) do
+    route = get(state.table, id)
+    tenant = route && route.tenant_id
+    {:reply, :ok, local_deny(state, :route, tenant, id, nil, true)}
+  end
+
+  def handle_call({:deny, kind, tenant, subject, expiry}, _, state) do
+    state = local_deny(state, kind, tenant, subject, expiry, false)
+    {:reply, {:ok, state.vector.tombstone_version}, state}
+  end
+
+  def handle_call({:merge, owner, seq, routes, tombstones}, _, state) do
+    state =
+      if seq >= Map.get(state.vector.owners, owner, -1) do
+        %{state | down: Map.delete(state.down, owner)}
+      else
+        state
+      end
+
+    {:reply, :ok, merge(state, owner, seq, routes, tombstones)}
+  end
+
+  def handle_call({:down, owner}, _, state), do: {:reply, :ok, hold(state, owner)}
+
+  defp normalize(%{route_id: id, shard: shard, tenant_id: tenant} = input, state)
+       when is_binary(tenant) and tenant != "" do
+    with {:ok, host} <- Hostname.format_host(shard, id, state.domain),
+         ^host <- Map.get(input, :hostname, host) do
+      {:ok, @defaults |> Map.merge(input) |> Map.put(:hostname, host)}
+    else
+      _ -> {:error, :invalid_host}
+    end
+  end
+
+  defp normalize(_, _), do: {:error, :invalid_route}
+
+  defp admissible(route, state) do
+    live = get(state.table, route.route_id)
+    previous = live || get(state.table, {:expired, route.route_id})
+    tenant_deny = get(state.denies, {:tenant, route.tenant_id})
+
+    cond do
+      not is_integer(route.route_epoch) or route.route_epoch < 0 or
+        not is_integer(route.revocation_version) or route.revocation_version < 0 ->
+        {:error, :invalid_route}
+
+      :ets.member(state.retired, route.route_id) ->
+        {:error, :route_id_reused}
+
+      previous &&
+          (previous.tenant_id != route.tenant_id or previous.hostname != route.hostname or
+             previous.owner_actor_uid != route.owner_actor_uid) ->
+        {:error, :route_id_reused}
+
+      previous && route.route_epoch < previous.route_epoch ->
+        {:error, :stale_route_epoch}
+
+      previous && route.route_epoch == previous.route_epoch &&
+          (live != nil or previous.owner_incarnation != route[:owner_incarnation]) ->
+        {:error, :stale_route_epoch}
+
+      previous && route.revocation_version < previous.revocation_version ->
+        {:error, :revoked}
+
+      tenant_deny && tenant_deny.revocation_version >= route.revocation_version ->
+        {:error, :revoked}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp store_route(state, route) do
+    :ets.insert(state.table, {route.route_id, route})
+    :ets.delete(state.table, {:expired, route.route_id})
+  end
+
+  defp local_deny(state, kind, tenant, subject, expiry, deleted) do
+    version = state.vector.tombstone_version + 1
+
+    deny = %{
+      kind: kind,
+      tenant_id: tenant,
+      route_id: if(kind == :route, do: subject),
+      actor_uid: if(kind == :principal, do: subject),
+      revocation_version: version,
+      expires_at_ms: if(kind == :principal && expiry, do: expiry, else: deadline(kind, state)),
+      deleted: deleted
+    }
+
+    seq = state.vector.owners[state.owner] + 1
+
+    if install_deny(state, deny) do
+      broadcast(state, {:delta, state.owner, seq, [], [deny]})
+      publish(state, state.owner, seq, version)
+    else
+      state
+    end
+  end
+
+  defp deadline(:tenant, _), do: :infinity
+  defp deadline(:route, state), do: now() + state.retention
+  defp deadline(:principal, state), do: now() + state.credential_ttl
+
+  defp deny_key(%{kind: :route, route_id: id}), do: {:route, id}
+  defp deny_key(%{kind: :tenant, tenant_id: tenant}), do: {:tenant, tenant}
+
+  defp deny_key(%{kind: :principal, tenant_id: tenant, actor_uid: uid}),
+    do: {:principal, tenant, uid}
+
+  defp install_deny(state, deny) do
+    key = deny_key(deny)
+    previous = get(state.denies, key)
+
+    route =
+      deny.kind == :route &&
+        (get(state.table, deny.route_id) || get(state.table, {:expired, deny.route_id}))
+
+    retired = deny.kind == :route && get(state.retired, deny.route_id)
+
+    cond do
+      route && (deny.tenant_id != nil and route.tenant_id != deny.tenant_id) ->
+        false
+
+      route && route.revocation_version > deny.revocation_version ->
+        false
+
+      previous &&
+          {previous.revocation_version, previous.expires_at_ms} >=
+            {deny.revocation_version, deny.expires_at_ms} ->
+        false
+
+      retired && retired.revocation_version >= deny.revocation_version ->
+        false
+
+      deny.kind == :principal and deny.expires_at_ms <= now() ->
+        false
+
+      true ->
+        # A second credential may expire before the first one.
+        deny =
+          if previous && deny.kind == :principal do
+            %{deny | expires_at_ms: max(previous.expires_at_ms, deny.expires_at_ms)}
+          else
+            deny
+          end
+
+        if deny.kind == :route do
+          :ets.insert(state.retired, {deny.route_id, deny})
+          :ets.delete(state.table, deny.route_id)
+          :ets.delete(state.table, {:expired, deny.route_id})
+        end
+
+        if !deny[:deleted] and deny.expires_at_ms > now() do
+          :ets.insert(state.denies, {key, deny})
+
+          if deny.expires_at_ms != :infinity do
+            Process.send_after(self(), {:prune, key, deny}, max(0, deny.expires_at_ms - now()))
+          end
+        end
+
+        notify(state, {:mesh_tombstone, deny})
+        true
+    end
+  end
+
+  # Never gate denies on a route vector. A partition can deliver an older
+  # owner's tombstone after a more recent snapshot from that owner.
+  defp merge(state, owner, seq, routes, tombstones) do
+    {changed, version} =
+      Enum.reduce(tombstones, {false, state.vector.tombstone_version}, fn tombstone,
+                                                                          {changed, version} ->
+        deny =
+          tombstone
+          |> Map.put_new_lazy(:expires_at_ms, fn -> deadline(tombstone.kind, state) end)
+          |> Map.put_new_lazy(:revocation_version, fn -> Map.fetch!(tombstone, :version) end)
+
+        {install_deny(state, deny) or changed, max(version, deny.revocation_version)}
+      end)
+
+    known = Map.get(state.vector.owners, owner, -1)
+
+    {changed, version} =
+      if seq >= known do
+        Enum.reduce(routes, {changed, version}, fn input, acc ->
+          with {:ok, route} <- normalize(Map.put(input, :owner_incarnation, owner), state),
+               :ok <- admissible(route, state) do
+            route =
+              route
+              |> Map.put_new(:owner_node, nil)
+              |> Map.put_new(:seq, seq)
+              |> Map.put_new_lazy(:updated_at_ms, &now/0)
+
+            store_route(state, route)
+            {true, max(elem(acc, 1), route.revocation_version)}
+          else
+            _ -> acc
+          end
+        end)
+      else
+        {changed, version}
+      end
+
+    cond do
+      seq > known or version > state.vector.tombstone_version ->
+        publish(state, owner, max(seq, known), version)
+
+      changed ->
+        advance(state)
+
+      true ->
+        state
+    end
+  end
+
+  defp advance(state), do: publish(state, state.owner, state.vector.owners[state.owner] + 1, 0)
+
+  defp publish(state, owner, seq, version) do
+    vector = %{
+      owners: Map.put(state.vector.owners, owner, seq),
+      tombstone_version: max(state.vector.tombstone_version, version)
+    }
+
+    :ets.insert(state.table, {:vector, vector})
+    notify(state, {:mesh_route_update, vector})
+    %{state | vector: vector}
+  end
+
+  defp notify(state, message), do: Enum.each(Map.keys(state.subscribers), &send(&1, message))
+  defp broadcast(state, message), do: Enum.each(Map.keys(state.peers), &send(&1, message))
+
+  defp join(state, peers) do
+    Enum.reduce(peers -- [self()], state, fn peer, state ->
+      # A peer may have disconnected halfway through a multi-chunk snapshot.
+      known =
+        Map.drop(state.vector.owners, Map.keys(state.down) ++ MapSet.to_list(state.incomplete))
+
+      send(peer, {:pull, self(), known})
+      put_in(state.peers[peer], nil)
+    end)
+  end
+
+  defp hold(state, owner) do
+    update_in(state.down, fn timers ->
+      Map.put_new_lazy(timers, owner, fn ->
+        ref = make_ref()
+        Process.send_after(self(), {:expire, owner, ref}, state.ttl)
+        ref
+      end)
+    end)
+  end
+
+  @impl true
+  def handle_info({ref, :join, @group, members}, %{pg_ref: ref} = state),
+    do: {:noreply, join(state, members)}
+
+  def handle_info({ref, :leave, @group, members}, %{pg_ref: ref} = state) do
+    state =
+      Enum.reduce(members, state, fn peer, state ->
+        {owner, state} = pop_in(state.peers[peer])
+        if owner, do: hold(state, owner), else: state
+      end)
+
+    {:noreply, state}
+  end
+
+  def handle_info({:pull, peer, known}, state) do
+    seq = state.vector.owners[state.owner]
+    # Retirement survives the shorter stream-cut notification window.
+    denies = for {_, deny} <- :ets.tab2list(state.denies), deny.kind != :route, do: deny
+    retired = for {_, deny} <- :ets.tab2list(state.retired), do: deny
+    send(peer, {:owner, self(), state.owner, seq, denies ++ retired})
+
+    if Map.get(known, state.owner, -1) < seq do
+      list_routes(table: state.table)
+      |> Enum.filter(&(&1.owner_incarnation == state.owner))
+      |> Enum.chunk_every(256)
+      |> Enum.each(&send(peer, {:delta, state.owner, seq, &1, []}))
+    end
+
+    send(peer, {:complete, state.owner})
+    {:noreply, state}
+  end
+
+  def handle_info({:owner, peer, owner, seq, denies}, state) do
+    state = put_in(state.peers[peer], owner)
+
+    state = %{
+      state
+      | down: Map.delete(state.down, owner),
+        incomplete: MapSet.put(state.incomplete, owner)
+    }
+
+    {:noreply, merge(state, owner, seq, [], denies)}
+  end
+
+  def handle_info({:complete, owner}, state),
+    do: {:noreply, %{state | incomplete: MapSet.delete(state.incomplete, owner)}}
+
+  def handle_info({:delta, owner, seq, routes, denies}, state),
+    do: {:noreply, merge(state, owner, seq, routes, denies)}
+
+  def handle_info({:expire, owner, ref}, state) do
+    if state.down[owner] == ref do
+      expired =
+        for {id, route} when is_binary(id) <- :ets.tab2list(state.table),
+            owner in [route.owner_incarnation, route.owner_node] do
+          # Keep only the identity and epoch fence during a prolonged partition.
+          fence =
+            Map.take(route, [
+              :tenant_id,
+              :hostname,
+              :owner_actor_uid,
+              :owner_incarnation,
+              :route_epoch,
+              :revocation_version
+            ])
+
+          :ets.insert(state.table, {{:expired, id}, fence})
+          :ets.delete(state.table, id)
+          # Cut local streams without retiring the remote owner's ID.
+          notify(
+            state,
+            {:mesh_tombstone,
+             %{
+               kind: :route,
+               tenant_id: route.tenant_id,
+               route_id: id,
+               reason: :lease_expired,
+               revocation_version: route.revocation_version
+             }}
+          )
+
+          route.owner_incarnation
+        end
+
+      state = %{
+        state
+        | down: Map.delete(state.down, owner),
+          incomplete: Enum.into(expired, state.incomplete)
+      }
+
+      {:noreply, if(expired == [], do: state, else: advance(state))}
+    else
+      {:noreply, state}
+    end
+  end
+
+  def handle_info({:prune, key, deny}, state) do
+    :ets.delete_object(state.denies, {key, deny})
+    {:noreply, state}
+  end
+
+  def handle_info({:DOWN, ref, :process, pid, _}, state) do
+    if state.subscribers[pid] == ref do
+      {:noreply, %{state | subscribers: Map.delete(state.subscribers, pid)}}
+    else
+      {:noreply, state}
+    end
+  end
+end

@@ -19,7 +19,14 @@ defmodule Mesh.Supervisor do
           :opt_in_sup,
           :stub,
           :wakes,
-          :wake_tasks
+          :wake_tasks,
+          :xds_sup,
+          :route_sync,
+          :route_table,
+          :xds,
+          :ingress_login,
+          :wake_gate,
+          :stream_proxy
         ] do
       {key, Module.concat(namespace, key)}
     end
@@ -54,7 +61,7 @@ defmodule Mesh.Supervisor do
        name: opts[:audit_sup] || AuditSup,
        audit_name: audit,
        fail_closed_actions: config.audit.fail_closed_actions},
-      {OptInSup, name: opts[:opt_in_sup] || OptInSup, config: config}
+      {OptInSup, Keyword.put(opts, :name, opts[:opt_in_sup] || OptInSup)}
     ]
 
     Supervisor.init(children ++ bootstrap(opts) ++ runtime(opts) ++ wakes(opts) ++ http(opts),
@@ -105,16 +112,30 @@ defmodule Mesh.Supervisor do
   defp http(opts) do
     http = opts[:config].http
 
-    if http.enabled do
-      [
+    control =
+      if http.enabled do
+        [
+          {Bandit,
+           plug: {Mesh.Router, opts},
+           ip: http.ip,
+           port: opts[:port] || http.port,
+           startup_log: false}
+        ]
+      else
+        []
+      end
+
+    if opts[:config].wedges.ingress.enabled && opts[:proxy_port] do
+      proxy =
         {Bandit,
-         plug: {Mesh.Router, opts},
-         ip: http.ip,
-         port: opts[:port] || http.port,
+         plug: {Mesh.Router, Keyword.put(opts, :proxy_only, true)},
+         ip: {127, 0, 0, 1},
+         port: opts[:proxy_port],
          startup_log: false}
-      ]
+
+      control ++ [Supervisor.child_spec(proxy, id: :mesh_stream_proxy)]
     else
-      []
+      control
     end
   end
 end

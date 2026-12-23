@@ -13,7 +13,11 @@ defmodule Mesh.Config do
                 enabled: false,
                 mode: :ext_authz,
                 sandbox_domain: "mesh.localhost",
-                interstitial_enabled: true
+                interstitial_enabled: true,
+                auth_host: "auth.localhost",
+                mesh_issuer: "mesh",
+                local_dev_only: false,
+                lease_ttl_ms: 20_000
               }
             },
             extensions: %{
@@ -66,9 +70,15 @@ defmodule Mesh.Config do
     {values, errors} = section(settings, Map.from_struct(default()), "")
     lease = values.extensions.rate_lease
     cluster = values.cluster
+    ingress = values.wedges.ingress
 
     errors =
       for {valid, message} <- [
+            {ingress.lease_ttl_ms < cluster.revocation_bound_ms,
+             "ingress.lease_ttl_ms must be below revocation_bound_ms"},
+            {not ingress.local_dev_only or
+               String.ends_with?(ingress.sandbox_domain, ".localhost"),
+             "local_dev_only requires a .localhost sandbox domain"},
             {lease.refresh_ms < lease.ttl_ms, "rate_lease.refresh_ms must be below ttl_ms"},
             {cluster.net_ticktime_ms < lease.ttl_ms, "net_ticktime_ms must be below ttl_ms"},
             {lease.ttl_ms < cluster.revocation_bound_ms,
@@ -115,7 +125,9 @@ defmodule Mesh.Config do
 
   defp field("wedges.ingress.mode", value, _), do: enum(value, [:ext_authz, :rds])
 
-  defp field("wedges.ingress.sandbox_domain", value, _) when is_binary(value) do
+  defp field(path, value, _)
+       when path in ["wedges.ingress.sandbox_domain", "wedges.ingress.auth_host"] and
+              is_binary(value) do
     labels = String.split(value, ".")
 
     valid =
