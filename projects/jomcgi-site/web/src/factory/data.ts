@@ -241,12 +241,6 @@ export function createLoader() {
     else {
       const records = await collection("issue", manifest.issues, signal);
       all = records;
-      const summaries = new Map(
-        [
-          ...(story?.workInProgress ?? []),
-          ...(story?.recentlyShipped ?? []),
-        ].map((summary) => [summary.issueKey, summary]),
-      );
       const projects = new Map<string, string>();
       for (const [id, goal] of Object.entries(goals))
         for (const key of goal?.issueKeys ?? []) projects.set(key, id);
@@ -254,10 +248,7 @@ export function createLoader() {
         const issue = records[key];
         return issue
           ? entryOf(issue)
-          : (summaries.get(key) ?? {
-              issueKey: key,
-              goalId: projects.get(key) ?? "",
-            });
+          : { issueKey: key, goalId: projects.get(key) ?? "" };
       });
     }
     index.sort((a, b) => natural.compare(a.issueKey, b.issueKey));

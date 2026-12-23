@@ -13,11 +13,16 @@ import type {
   TimelineEvent,
 } from "../../../../factory-storyboard/schema/types";
 import type { ChartPoint } from "../DashboardChart";
-import type { Entry, Snapshot } from "./data";
+import { createLoader, type Entry, type Snapshot } from "./data";
 import { missingRounds, reviewParts, standing } from "./Issue";
 import { Pages } from "./Pages";
 import { ActionsContext, type Actions } from "./parts";
-import { fixtureSnapshot } from "./test-fixtures";
+import {
+  fixtureFiles,
+  fixtureManifest,
+  fixtureSnapshot,
+  mockFiles,
+} from "./test-fixtures";
 import { pageSize } from "./Work";
 
 beforeEach(() => window.history.replaceState(null, "", "/factory"));
@@ -302,7 +307,7 @@ it("words the difference between shipped and merged from the index", async () =>
           entry(1, "Shipped", true),
           entry(2, "Shipped", false),
           entry(3, "Shipped", false),
-          entry(4, "Stopped", true),
+          entry(4, "In review", true),
           { issueKey: "DEMO-5", goalId: "reading-list" },
         ],
       }}
@@ -310,7 +315,7 @@ it("words the difference between shipped and merged from the index", async () =>
     />,
   );
   expect(container.querySelector(".definition")?.textContent).toBe(
-    "An issue is shipped when its work is done: 3 issues of 4. An issue is merged when a pull request the factory opened for it has merged: 2 issues. 2 shipped issues have no factory pull request. One merged issue is not shipped: its state changed after the merge.",
+    "An issue is shipped when its work is done: 3 issues of 4. An issue is merged when a pull request the factory opened for it has merged: 2 issues. 2 shipped issues have no merged factory pull request on record. One merged issue is not shipped.",
   );
   // A week that has ended is final: no "so far", no note.
   expect(
@@ -675,7 +680,9 @@ it("says where an issue stands when its dates do not", async () => {
       ...shipped,
       timeline: shipped.timeline.filter(({ kind }) => kind !== "merged"),
     }),
-  ).toEqual({ text: "The snapshot records no factory pull request for it." });
+  ).toEqual({
+    text: "The snapshot records no merged factory pull request for it.",
+  });
   // The reason work stopped, when the snapshot gives one.
   expect(standing(snapshot.issues["DEMO-105"]!)?.text).toMatch(
     /^Stopped: Topic labels were paused/,
@@ -740,7 +747,7 @@ it("says where an issue stands when its dates do not", async () => {
   });
   expect(
     standing({ ...shipped, state: "Working", timeline: [opened] })?.text,
-  ).toBe("No coding session has started yet.");
+  ).toBe("The snapshot has no finished session turn for it yet.");
   expect(
     standing({
       ...shipped,
@@ -821,6 +828,85 @@ it("leads an issue in review with its last review, and opens that round from the
     ),
   ).toBeDefined();
 });
+
+it("does not deny a pull request it lists", async () => {
+  const snapshot = await fixtureSnapshot();
+  const issue = snapshot.issues["DEMO-104"]!;
+  // The pull request opened and was approved. The snapshot has no merge of it.
+  const changed: Issue = {
+    ...issue,
+    timeline: [
+      { kind: "opened", at: at(0), text: "Issue opened" },
+      { kind: "pullRequest", at: at(1), text: "PR", prNumber: 7 },
+      {
+        kind: "review",
+        at: at(2),
+        text: "Review approved",
+        prNumber: 7,
+        round: 1,
+        outcome: "Approved",
+      },
+    ],
+  };
+  render(
+    <Pages
+      snapshot={withIssue(snapshot, changed)}
+      path="/factory/issues/DEMO-104"
+    />,
+  );
+  expect(
+    screen.getByRole("list", { name: "Pull requests" }).textContent,
+  ).toContain("Round 1: approved");
+  expect(document.querySelector(".standing")?.textContent).toBe(
+    "The snapshot records no merged factory pull request for it.",
+  );
+});
+
+it("does not deny the session behind an issue that has a pull request", async () => {
+  const snapshot = await fixtureSnapshot();
+  const issue = snapshot.issues["DEMO-104"]!;
+  const timeline: TimelineEvent[] = [
+    { kind: "opened", at: at(0), text: "Issue opened" },
+    { kind: "pullRequest", at: at(1), text: "PR", prNumber: 7 },
+  ];
+  for (const state of ["Working", "In review", "In merge queue"] as const) {
+    expect(standing({ ...issue, state, timeline })).toBeUndefined();
+    expect(
+      standing({ ...issue, state, timeline: timeline.slice(0, 1) })?.text,
+    ).toBe("The snapshot has no finished session turn for it yet.");
+  }
+});
+
+it.each([
+  // The story lists both: it has the state of DEMO-104, and not its merge.
+  ["DEMO-101", "2 issues", "1 issue of 4", "1 issue", "5 0 1 1 1 1 1"],
+  ["DEMO-104", "3 issues", "0 issues of 4", "0 issues", "5 1 1 1 0 1 1"],
+])(
+  "leaves %s out of the counts of each page when its record did not load",
+  async (key, active, shipped, merged, tabs) => {
+    const files = fixtureFiles();
+    files.delete(`/data/factory/${fixtureManifest().issues[key]!}`);
+    mockFiles(files);
+    const load = createLoader();
+    const snapshot = await load(new AbortController().signal, "/factory");
+    const page = (path: string) => <Pages snapshot={snapshot} path={path} />;
+    const { container, rerender } = render(page("/factory"));
+    const notice =
+      "The details of one issue did not load, so the counts leave it out.";
+    expect(container.textContent).toContain(notice);
+    // In progress now: neither shipped nor stopped.
+    expect(container.querySelector(".figures dd")?.textContent).toBe(active);
+    rerender(page("/factory/metrics"));
+    expect(container.textContent).toContain(notice);
+    expect(container.querySelector(".definition")?.textContent).toBe(
+      `An issue is shipped when its work is done: ${shipped}. An issue is merged when a pull request the factory opened for it has merged: ${merged}.`,
+    );
+    // All, the five states, and the issues that did not load.
+    rerender(page("/factory/work"));
+    const counts = [...container.querySelectorAll(".tab-count")];
+    expect(counts.map((count) => count.textContent).join(" ")).toBe(tabs);
+  },
+);
 
 it("names the review rounds a pull request's history skips", async () => {
   const snapshot = await fixtureSnapshot();

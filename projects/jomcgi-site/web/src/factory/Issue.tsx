@@ -505,8 +505,9 @@ export function issueSentence(issue: Issue): string {
   return `${sentence[0]!.toUpperCase()}${sentence.slice(1)}.`;
 }
 /** Where the issue stands now, when the sentence of dates does not say:
- * the last review of work in progress, the reason work stopped, or that
- * nothing has started. A shipped issue with a merge needs no more words. */
+ * the last review of work in progress, the reason work stopped, or that no
+ * turn has finished: the snapshot has no record of a turn that still runs.
+ * A shipped issue with a merge needs no more words. */
 export function standing(
   issue: Issue,
 ): { text: string; review?: ReviewEvent; count?: string } | undefined {
@@ -514,7 +515,7 @@ export function standing(
   if (issue.state === "Shipped")
     return merged
       ? undefined
-      : { text: "The snapshot records no factory pull request for it." };
+      : { text: "The snapshot records no merged factory pull request for it." };
   if (issue.state === "Stopped") {
     const reason = lastOf(issue, "stopped")?.text;
     return {
@@ -539,8 +540,12 @@ export function standing(
       count,
     };
   }
-  if (!issue.timeline.some((event) => event.kind === "session"))
-    return { text: "No coding session has started yet." };
+  if (
+    !issue.timeline.some(
+      (event) => event.kind === "session" || event.kind === "pullRequest",
+    )
+  )
+    return { text: "The snapshot has no finished session turn for it yet." };
   return undefined;
 }
 /** Review rounds a pull request's history skips. The page says so, and

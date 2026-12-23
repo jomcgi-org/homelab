@@ -123,7 +123,9 @@ function Figures({ story, snapshot }: { story: Story; snapshot: Snapshot }) {
   const now = snapshot.manifest.generatedAt;
   const week = story.charts.shippedPerWeek.at(-1);
   const middle = median(story.charts.issueToMergeHours.map((p) => p.value));
-  const active = story.workInProgress.length;
+  const active = snapshot.index.filter(
+    ({ state }) => state && state !== "Shipped" && state !== "Stopped",
+  ).length;
   const figures: [string, ReactNode][] = [];
   figures.push([plural(active, "issue"), "in progress now"]);
   if (week)
@@ -334,11 +336,11 @@ function definition(snapshot: Snapshot): string {
   ];
   if (without)
     parts.push(
-      `${without === 1 ? "One shipped issue has" : `${without} shipped issues have`} no factory pull request.`,
+      `${without === 1 ? "One shipped issue has" : `${without} shipped issues have`} no merged factory pull request on record.`,
     );
   if (stopped)
     parts.push(
-      `${stopped === 1 ? "One merged issue is" : `${stopped} merged issues are`} not shipped: ${stopped === 1 ? "its" : "their"} state changed after the merge.`,
+      `${stopped === 1 ? "One merged issue is" : `${stopped} merged issues are`} not shipped.`,
     );
   return parts.join(" ");
 }
