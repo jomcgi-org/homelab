@@ -31,7 +31,10 @@ _fail() {
 # Pull the values of every recorded chart, eight at a time. One pull takes
 # about 1 s, so 20 of them in the loop below took 25 s of every publish. The
 # rename keeps a failed pull from leaving a partial file, and a chart without a
-# file has no final artifact bytes.
+# file has no final artifact bytes. The pinned Helm does not repeat a request
+# after a server or connection error, so each pull has three attempts, after
+# these seconds.
+export PULL_DELAYS="${PULL_DELAYS:-0 1 3}"
 PUBLISHED="$TMP/published"
 mkdir "$PUBLISHED"
 for record in "$CHART_RECORD_DIR"/*; do
@@ -39,7 +42,10 @@ for record in "$CHART_RECORD_DIR"/*; do
 	read -r _ version _ <"$record" || true
 	printf '%s\0%s\0' "${record##*/}" "$version"
 done | xargs -0 -r -n 2 -P 8 bash -c '
-	"$1" show values "$2/$4" --version "$5" >"$3/.$4" && mv "$3/.$4" "$3/$4"
+	for delay in $PULL_DELAYS; do
+		sleep "$delay"
+		"$1" show values "$2/$4" --version "$5" >"$3/.$4" && exec mv "$3/.$4" "$3/$4"
+	done
 ' _ "$HELM" "$CHART_REPOSITORY" "$PUBLISHED" || true
 
 # Print sorted repository<TAB>digest rows from a chart values file. A tag-only

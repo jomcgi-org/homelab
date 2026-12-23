@@ -139,7 +139,7 @@ if [ -n "\${STUB_LOOKUPS_AT_ONCE:-}" ] && [[ "\$2" == *@* ]]; then
 fi
 if printf '%s\n' "$published" | grep -qxF "\$2"; then
 	printf '%s\n' "\${2##*@}"
-	exit 0
+	exit "\${STUB_LOOKUP_STATUS:-0}"
 fi
 case "\$2" in
 	ghcr.io/jomcgi/homelab/alpha:tag-alpha) echo sha256:aaa ;;
@@ -273,6 +273,17 @@ if grep -q "alpha:image.push" <<<"$LOG" &&
 	pass "pushes everything when the registry lookup fails"
 else
 	fail "pushes everything when the registry lookup fails" "$LOG"
+fi
+teardown
+
+# FAIL CLOSED: what a lookup prints before it fails is no answer, even when it
+# is the right digest.
+setup "$MANIFEST_3" "$ALL_PUBLISHED"
+OUT=$(STUB_LOOKUP_STATUS=1 run_script)
+if [ "$(grep -c "image.push" "$STUB_RUN_LOG")" = 3 ]; then
+	pass "pushes an image whose lookup prints its digest and then fails"
+else
+	fail "pushes an image whose lookup prints its digest and then fails" "$(cat "$STUB_RUN_LOG")"
 fi
 teardown
 

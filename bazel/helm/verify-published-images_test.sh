@@ -22,6 +22,7 @@ SCRIPT="$(cd "$(dirname "$SCRIPT")" && pwd)/$(basename "$SCRIPT")"
 
 YQ=$(realpath "${1:-$(command -v yq)}")
 export YQ
+export PULL_DELAYS="0 0 0"
 TMP="${TEST_TMPDIR:-$(mktemp -d)}"
 FAILURES=0
 RUN="source-commit-123"
@@ -66,6 +67,10 @@ case "${3:-}" in
         sleep 0.1
       done
       [[ $(ls "$case_dir/pulls" | wc -l) -ge $PULLS_AT_ONCE ]] || exit 1
+    fi
+    if [[ -n "${FAIL_FIRST:-}" ]]; then
+      echo >>"$case_dir/pulls/${3##*/}"
+      [[ $(wc -l <"$case_dir/pulls/${3##*/}") -gt $FAIL_FIRST ]] || exit 1
     fi
     values="$case_dir/published/${3##*/}-$5"
     [[ -f "$values" ]] || values="${FINAL_VALUES:-}"
@@ -360,6 +365,24 @@ if out=$(PULLS_AT_ONCE=3 run_case); then
 	pass "pulls the published charts at the same time"
 else
 	fail "pulls the published charts at the same time" "$out"
+fi
+
+# A registry error does not stop the publish while an attempt is left. This
+# case uses the delays of the script.
+charts two-registry-errors
+if out=$(PULL_DELAYS='' FAIL_FIRST=2 run_case); then
+	pass "pulls a chart again after a registry error"
+else
+	fail "pulls a chart again after a registry error" "$out"
+fi
+
+charts lasting-registry-error
+if out=$(FAIL_FIRST=3 run_case); then
+	fail "a lasting registry error" "expected non-zero"
+elif [[ "$out" == *"3 published image verification failure(s)" ]]; then
+	pass "a lasting registry error fails closed"
+else
+	fail "lasting registry error diagnostics" "$out"
 fi
 
 charts one-missing-chart
