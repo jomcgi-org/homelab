@@ -23,6 +23,13 @@ func (c *Client) ProjectIssues(ctx context.Context, key string) ([]Issue, error)
 	return out.Issues, err
 }
 
+// ArchivedIssues reads the project's archived issues, which the board omits.
+func (c *Client) ArchivedIssues(ctx context.Context, key string) ([]Issue, error) {
+	var out []Issue
+	err := c.do(ctx, c.Coordinator, http.MethodGet, "/projects/"+url.PathEscape(key)+"/issues/archived", nil, &out)
+	return out, err
+}
+
 type DeferredRequest struct {
 	ProjectID      int64  `json:"projectId"`
 	StartDate      string `json:"startDate"`

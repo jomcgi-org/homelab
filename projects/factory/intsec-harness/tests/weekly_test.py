@@ -238,7 +238,7 @@ def test_result_line_stays_under_the_budget_dropping_low_severity_first():
     assert dropped == envelope["dropped"] == len(records) - len(kept) > 0
     order = [weekly._RANK[r["severity"]] for r in kept]
     assert order == sorted(order) and order[0] == 0
-    # Free text is clipped; keys the job checks are exact.
+    # Free text is clipped; keys a caller checks are exact.
     assert len(kept[0]["impact"]) == weekly.FIELD_LIMIT + 3
     assert len(kept[0]["verification"]["test_command"]) == weekly.FIELD_LIMIT + 3
     assert kept[0]["fingerprint"].startswith("intsec:a")

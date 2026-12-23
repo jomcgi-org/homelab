@@ -351,8 +351,7 @@ func (e *Engine) triageSemgrep(ctx context.Context, b *Binding, pr github.PullRe
 	o.Comment.Note = strings.TrimSpace(o.Comment.Note + " " + feedback)
 }
 
-// ignoreSemgrep uses the shared write-back (connector/semgreptriage), which
-// the daily INTSEC triage (HOME-86) also uses.
+// ignoreSemgrep uses the write-back in connector/semgreptriage.
 func ignoreSemgrep(ctx context.Context, client *http.Client, key, org string, id int64, d semgrepDecision) ([]int64, bool) {
 	return semgreptriage.Ignore(ctx, client, key, org, "sast", id, strings.ReplaceAll(d.Reason, " ", "_"), d.Note)
 }
