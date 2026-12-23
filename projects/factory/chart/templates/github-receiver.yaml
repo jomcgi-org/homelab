@@ -39,14 +39,24 @@ spec:
     spec:
       {{- if .Values.v2.enabled }}
       serviceAccountName: factory-github-receiver
+      {{- /* When only the node of the first pod has room, the second one can take
+      the room of an agent worker on another node. */}}
+      priorityClassName: factory-control
       {{- end }}
       automountServiceAccountToken: false
       {{- /* A stopping pod waits up to 4 minutes for a Temporal that restarts. */}}
       terminationGracePeriodSeconds: 300
       topologySpreadConstraints:
+        {{- /* Nothing moves a running pod, so the first two must start on two nodes.
+        The pods of the old revision do not count: they could put both new pods on
+        one node, or keep one waiting for a drained node. A drained or lost node
+        does not count either, or no third pod could start. */}}
         - maxSkew: 1
+          minDomains: 2
           topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
+          whenUnsatisfiable: DoNotSchedule
+          matchLabelKeys: [pod-template-hash]
+          nodeTaintsPolicy: Honor
           labelSelector:
             matchLabels: {app.kubernetes.io/name: factory-github-receiver}
       {{- include "factory.imagePullSecrets" . | nindent 6 }}
@@ -143,6 +153,10 @@ spec:
   minReplicas: 2
   # factory_webhook allows 18 connections: 3 per pod (main.go).
   maxReplicas: 6
+  # A scale-in takes a pod from the node with the most of them. Several at a time
+  # could leave the last two on one node.
+  behavior:
+    scaleDown: {policies: [{type: Pods, value: 1, periodSeconds: 60}]}
   metrics:
     - type: Resource
       resource:
