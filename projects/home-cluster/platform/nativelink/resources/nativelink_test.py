@@ -136,7 +136,8 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
     assert "grpc://nativelink-pr-worker-api:50062" in pr_worker_code
     assert "50052" not in pr_worker_code
     assert "50061" not in pr_worker_code
-    assert "upload_action_result" not in pr_worker_code
+    assert 'upload_ac_results_strategy: "never"' in pr_worker_code
+    assert "ac_store" not in pr_worker_code
 
     # Trusted workers serve TRUSTED_SCHEDULER (:50061) and write AC (:50052).
     assert "grpc://nativelink-trusted:50052" in trusted_worker_cfg
