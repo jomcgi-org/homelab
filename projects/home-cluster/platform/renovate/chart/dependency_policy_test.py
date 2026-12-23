@@ -1103,11 +1103,15 @@ def test_failed_or_held_maintenance_never_pushes(tmp_path, generator_exit):
     (workspace / "projects" / "example").mkdir(parents=True)
     (workspace / "projects" / "example" / "apko.yaml").write_text("contents: {}")
     (workspace / "projects" / "example" / "apko.lock.json").write_text("{}")
+    sync = workspace / "bazel" / "sync" / "bazel-sync"
+    sync.parent.mkdir(parents=True)
+    sync.write_text("#!/bin/sh\n")
+    sync.chmod(0o755)
     log = tmp_path / "commands.log"
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     commands = {
-        "git": 'case "$1 $2" in "diff --quiet"|"ls-remote --exit-code") exit 1;; esac',
+        "git": 'test "$1" != diff',
         "node": 'if [ "$MAINTENANCE_MODE" = helm ]; then exit 3; fi',
         "bazel": f'if [ "$MAINTENANCE_MODE" = apko ]; then exit {generator_exit}; fi',
         "python3": "true",

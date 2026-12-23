@@ -91,7 +91,7 @@ def test_publisher_leaves_new_pr_open(resources, tmp_path):
           assert.equal(options.method ?? 'GET', method);
           assert.equal(new URL(url).pathname, path);
           if (result.number) {
-            assert.equal(JSON.parse(options.body).head, 'renovate/apko-lock-maintenance');
+            assert.equal(JSON.parse(options.body).head, 'lock-maintenance/apko');
             assert.equal(JSON.parse(options.body).base, 'main');
           }
           return {ok: true, json: async () => result};
@@ -118,13 +118,14 @@ def test_changed_locks_invoke_publisher(resources, tmp_path):
     (tmp_path / "git-author").write_text("Fixture <fixture@example.org>")
     repo = tmp_path / "dependency-maintenance"
     (repo / "projects").mkdir(parents=True)
-    generator = repo / "bazel/tools/format/run-generators.sh"
-    generator.parent.mkdir(parents=True)
-    generator.write_text("#!/bin/sh\nexit 0\n")
-    generator.chmod(0o755)
+    for name in ("bazel/sync/bazel-sync", "bazel/tools/format/run-generators.sh"):
+        generator = repo / name
+        generator.parent.mkdir(parents=True)
+        generator.write_text("#!/bin/sh\nexit 0\n")
+        generator.chmod(0o755)
 
     commands = {
-        "git": 'case "$1" in diff|ls-remote) exit 1 ;; esac',
+        "git": 'test "$1" != diff',
         "node": """
             test "$RENOVATE_TOKEN" = "$(cat "$EXPECTED_TOKEN_FILE")"
             test "$MAINTENANCE_MODE" = apko

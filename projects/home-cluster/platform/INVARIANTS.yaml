@@ -164,6 +164,12 @@ invariants:
   - projects/home-cluster/platform/renovate/chart/templates/apko-lock-script.yaml
   test: //projects/home-cluster/platform/renovate/chart:apko_review_test
   state: live
+- id: HOME-2226-1
+  statement: The weekly lock job never overwrites a commit that it did not make, also when the commit arrives during its run.
+  mechanism:
+  - projects/home-cluster/platform/renovate/chart/templates/apko-lock-script.yaml
+  test: //projects/home-cluster/platform/renovate/chart:apko_branch_test
+  state: live
 # HOME-1457-1: gate_test holds the Go replay (TestPoolSweepModelReplay). The
 # TLA+ proof is
 # //projects/home-cluster/platform/substrate/egress-scan/gate/specs:pool_sweep_test,

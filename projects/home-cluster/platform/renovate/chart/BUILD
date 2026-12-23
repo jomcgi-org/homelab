@@ -89,6 +89,27 @@ py_test(
     deps = ["@pip//pyyaml"],
 )
 
+# Runs the job with a real git on a local repository.
+py_test(
+    name = "apko_branch_test",
+    srcs = ["apko_branch_test.py"],
+    args = ["$(rootpath apko_branch_test.py)"],
+    data = [
+        ":chart",
+        "//:renovate.json",
+        "@multitool//tools/helm",
+        "@nodejs_linux_amd64//:node_bin",
+    ],
+    env = {
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+        "NODE_BIN": "$(rootpath @nodejs_linux_amd64//:node_bin)",
+    },
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
 py_test(
     name = "apko_review_test",
     srcs = ["apko_review_test.py"],
