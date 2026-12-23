@@ -252,7 +252,7 @@ func page(r io.Reader, base *url.URL, level int) ([]string, walk, error) {
 			v := strings.ToLower(content(value))
 			switch {
 			case strings.Contains(label, "distance"):
-				if m := km.FindStringSubmatch(v); m != nil {
+				if m := km.FindStringSubmatch(fractions.Replace(v)); m != nil {
 					w.Distance, err = strconv.ParseFloat(m[1], 64)
 					haveDistance = err == nil
 				}

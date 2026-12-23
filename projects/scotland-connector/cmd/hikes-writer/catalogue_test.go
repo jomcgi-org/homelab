@@ -516,3 +516,18 @@ func TestRouteHours(t *testing.T) {
 		}
 	}
 }
+
+func TestRouteDistance(t *testing.T) {
+	for text, want := range map[string]float64{
+		"10½km (6½ miles)":        10.5,
+		"10½ km":                  10.5,
+		"¾ km":                    0.75,
+		"11.75km\u00a0(7¼ miles)": 11.75,
+		"9km":                     9,
+	} {
+		_, got, err := page(strings.NewReader(strings.Replace(routeFixture, "5 km", text, 1)), nil, 3)
+		if err != nil || got.Distance != want {
+			t.Errorf("%q gives %v km and error %v, want %v km", text, got.Distance, err, want)
+		}
+	}
+}
