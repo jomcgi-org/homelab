@@ -2,5 +2,5 @@ apiVersion: v2
 name: t3-ate
 description: In-cluster bridge from operator-node T3 Code ACP sessions to direct Agent Substrate (ate.dev) turns and Factory v2 Temporal workflows
 type: application
-version: 0.38.25
+version: 0.39.7
 appVersion: "2.0.0"
