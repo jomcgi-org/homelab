@@ -1,72 +1,69 @@
-# RFC: Distributed OTP and Envoy Live Session Mesh
+# RFC: Distributed Elixir/OTP and Envoy Live Session Mesh
 
-Status: Draft v1.0 (v0 decisions locked: Elixir/OTP, dynamic Envoy xDS, MCP-first delivery)
-Scope: Generic live coordination, peer discovery, and scoped routing in front of isolated agent runtimes (such as Agent Substrate)
+Status: Draft v1.1 (comprehensive E2E plan for review)
+Scope: Generic live coordination, peer discovery, user/group-scoped routing, and pluggable per-user spend attribution in front of isolated agent runtimes (such as Agent Substrate)
 
 ## 1. Problem and scope
 
-Isolated agent runtimes manage sandbox lifecycle, compute isolation, and secret injection.
-Durable workflow engines manage multi-day state machines and external side effects.
-Live agents also need a low-latency way to discover peers on related tasks, exchange direct messages across asymmetric trust boundaries, and expose temporary endpoints without a stateful singleton or central database.
+Isolated agent runtimes manage sandbox isolation and secret injection.
+Durable workflow engines manage multi-day delivery state.
+Neither layer gives concurrent agents, user threads, and model-driven interactive pages a generic, horizontally scalable way to discover peers, exchange messages across asymmetric trust boundaries, share live browser origins safely, and attribute per-user spend without a stateful singleton or vendor lock-in.
 
-This RFC defines a horizontally scalable live mesh built from two components:
+This RFC defines a live session fabric built from two core components plus two pluggable boundaries:
 
-- A distributed **Elixir/OTP cluster** that owns live session presence, topic discovery, mailboxes, policy checks, and dynamic Envoy xDS route pushing.
-- An **Envoy gateway fleet** that owns L7 ingress, JWT verification, per-route RBAC, credential sanitation, rate limits, streaming timeouts, and direct data-plane forwarding to sandboxes.
+- **Elixir/OTP cluster (core):** Owns live session presence, `:pg` topic discovery, mailboxes, multiplayer room fan-out, directed zone policy, and dynamic Envoy RDS route pushing.
+- **Envoy gateway fleet (core):** Owns L7 ingress, mesh JWT validation, per-route RBAC (zone, user, and group), credential stripping, streaming timeouts, and direct data-plane forwarding.
+- **`Mesh.Runtime` (pluggable):** Connects any sandbox runtime (Agent Substrate, Firecracker, Kubernetes pods, local stubs).
+- **`Mesh.Meter` (pluggable):** Connects any spend ledger, LLM broker, or telemetry sink without coupling the mesh to one billing or database stack.
 
 ### Non-goals
 
 - Durable multi-day workflow orchestration (retries, merge queues, scheduled sweeps).
 - Sandbox isolation or outbound secret injection (owned by the runtime substrate).
-- Shared persistent storage or strong consensus across BEAM nodes.
+- Storing durable financial ledgers inside BEAM RAM or requiring consensus on the session hot path.
 
-## 2. System topology
+## 2. End-to-end topology
 
 ```mermaid
 flowchart LR
-  C["Clients and Peer Agents"] -->|"TLS + credential or mesh JWT"| E["Envoy Gateway Fleet (RDS + RBAC)"]
-  E -->|"Control API and MCP/SSE"| B1["BEAM Node 1"]
-  E -->|"Control API and MCP/SSE"| B2["BEAM Node 2"]
-  B1 <-->|"TLS dist, pg, route sync"| B2
-  B1 -. "xDS RDS + JWKS" .-> E
-  B2 -. "xDS RDS + JWKS" .-> E
-  E -->|"Direct data path (credentials stripped, target set)"| R["Runtime Router or Direct Workload"]
-  R --> A["Isolated Agent Sandboxes"]
-  B1 -. "Async wake RPC" .-> S["Runtime Control API"]
-  B2 -. "Async wake RPC" .-> S
+  U["Users (T3 ACP, Browser, Discord)"] -->|"OIDC / per-origin mesh JWT"| E["Envoy Fleet (RDS + RBAC)"]
+  A["Peer Agents (MCP)"] -->|"Runtime credential / mesh JWT"| E
+  E -->|"Control API, MCP, ACP, live rooms"| B["Elixir/OTP Cluster (:pg + Mesh.Session)"]
+  B -. "Dynamic RDS + JWKS" .-> E
+  E -->|"Direct data path (creds stripped, x-mesh-user + charge_token)"| R["Runtime Router / Sandboxes"]
+  B -. "Optional wake / ensure_actor" .-> S["Runtime Control API"]
+  R -. "LLM call + signed charge_token" .-> M["Pluggable LLM Broker / Ledger"]
+  B -. "Usage events + OTel metrics" .-> M
 ```
 
 Only Envoy gateways may reach the runtime router and BEAM control listeners.
-BEAM never sits on the data-plane byte path; once BEAM pushes a route to Envoy, HTTP and gRPC traffic flows straight from Envoy to the runtime router or workload.
+BEAM stays off the data-plane byte path for warm sandboxes; while a sandbox is `parked`, BEAM temporarily serves a wake splash route and swaps Envoy RDS directly to the runtime router when the sandbox attaches.
 
 ## 3. Core primitives
 
-Five composable primitives define the mesh. None assume a specific tracker, repository, or domain.
+### 3.1 Principal, groups, and optional runtime binding
 
-### 3.1 Principal and optional runtime binding
-
-Every caller authenticates once at request entry through `Mesh.Runtime.verify_caller/1`.
-Verification produces an immutable `Mesh.Principal` struct:
+Every caller authenticates once through `Mesh.Runtime.verify_caller/1`, producing an immutable `Mesh.Principal`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `actor_id` | `String.t()` | Stable unique identity of the caller |
+| `actor_id` | `String.t()` | Stable unique identity (agent UID or user ID) |
 | `zone` | `String.t()` | Verified trust zone label |
-| `expires_at` | `integer()` | Monotonic or UTC expiry of the verified credential |
+| `groups` | `[String.t()]` | Verified group memberships (for example, OIDC groups or Discord guild IDs) |
+| `expires_at` | `integer()` | Expiry of the verified credential |
 | `attested_topics` | `[topic()]` | Reserved topics derived strictly from verified claims (for example, roles) |
 | `runtime_binding` | `nil \| Mesh.RuntimeBinding.t()` | Optional sandbox locator (`incarnation`, `runtime_ref`) |
 
-Human operators and CI clients attach with `runtime_binding: nil` so they can participate in discovery and messaging without synthetic sandboxes.
-Callers never self-assert `actor_id`, `zone`, or `attested_topics`.
+Human users, T3 clients, and CI jobs attach with `runtime_binding: nil`. Callers never self-assert `actor_id`, `zone`, `groups`, or `attested_topics`.
 
 ### 3.2 Attested and claimed topics (`:pg`)
 
-A topic is an opaque `{kind, key}` string tuple (for example, `{"repo", "org/app"}` or `{"path", "src/auth"}`).
+A topic is an opaque `{kind, key}` string tuple (for example, `{"repo", "org/app"}`, `{"path", "src/auth"}`, or `{"page", route_id}`).
 
-- **Attested topics** (such as `{"role", "reviewer"}`) come exclusively from `verify_caller/1` and cannot be self-claimed.
-- **Claimed topics** (such as file paths or ticket IDs) are advisory hints governed by a per-zone `join` policy (default deny for reserved kinds).
-- `peers` output marks each topic as `attested` or `claimed`.
-- Each topic maps to an OTP `:pg` group in scope `:mesh_pg`. `:pg` replicates `{group, [pid]}` across BEAM nodes and removes dead processes on `DOWN`.
+- **Attested topics** (such as `{"role", "reviewer"}`) come exclusively from `verify_caller/1`.
+- **Claimed topics** are advisory hints governed by a per-zone `join` policy (default deny for reserved kinds).
+- `peers` marks every topic `attested` or `claimed`.
+- Each topic maps to an OTP `:pg` group in scope `:mesh_pg`. `:pg` replicates `{group, [pid]}` across nodes and cleans up on `DOWN`.
 
 ### 3.3 Directed zone policy
 
@@ -75,28 +72,27 @@ Granting a capability on `(A, B)` grants zero capabilities on `(B, A)`.
 
 | Capability | Effect for `(from_zone, to_zone)` | Notes |
 | --- | --- | --- |
-| `discover` | See `to_zone` sessions in `peers` and topic events | Controls visibility of sender identity on `notify` and `ask` |
+| `discover` | See `to_zone` sessions in `peers` and topic events | Controls sender identity visibility on `notify` and `ask` |
 | `notify` | Send one-way async messages to `to_zone` | Uses `hidden_sender_alias` if `discover(to, from)` is false |
 | `ask` | Send request to `to_zone` and receive one reply | Uses burned single-use `reply_token` and `hidden_sender_alias` |
-| `route` | Initiate HTTP or gRPC calls to `to_zone` endpoints | Grants a **bidirectional** L7 stream initiated by `from_zone`; BEAM hooks do not inspect data-plane bytes |
+| `route` | Initiate HTTP or gRPC calls to `to_zone` endpoints | Grants a **bidirectional** L7 stream; BEAM hooks do not inspect data-plane bytes |
 
-Policy also defines per-zone `join` rules for topic kinds and an optional `hidden_sender_alias` per edge (default `"anonymous"`).
 Policy snapshots carry a monotonic `policy_version`; nodes reject stale reloads and fail closed on invalid policy.
-A static policy check at load time warns on transitive paths that contradict a direct deny (for example, `A` reaching `C` through an automated agent zone `B`).
+Load-time validation warns on transitive paths that contradict a direct deny (for example, `A` reaching `C` through an automated agent zone `B`).
 
 > [!NOTE]
-> Allowing `notify` or `ask` from a higher-confidentiality zone to a lower-confidentiality zone creates a write-down channel. Deployments decide per edge whether to deny it, attach an optional edge middleware, or accept the risk.
+> Allowing `notify` or `ask` from a higher-confidentiality zone to a lower-confidentiality zone creates a write-down channel. Deployments choose per edge to deny it, attach an optional edge middleware, or accept the risk.
 
 ### 3.4 Session actor, ownership, and supervision
 
-Each attached actor runs as a `temporary` `:gen_statem` (`Mesh.Session`) on the BEAM node handling its connection.
+Each live actor, user thread, or shared interactive page runs as a `temporary` `:gen_statem` (`Mesh.Session`) under `Mesh.SessionSup`.
 
 ```mermaid
 stateDiagram-v2
   [*] --> attached: attach (stream open)
   attached --> parked: stream closed within idle TTL
   parked --> attached: same-node reconnect
-  parked --> parked: incoming msg (enqueue and async wake)
+  parked --> parked: incoming msg or visit (enqueue + async wake)
   attached --> draining: node SIGTERM
   parked --> draining: node SIGTERM
   attached --> superseded: newer attachment wins
@@ -112,57 +108,46 @@ flowchart TD
   SUP["Mesh.Supervisor (rest_for_one)"]
   SUP --> PG[":pg scope (:mesh_pg)"]
   SUP --> POL["Mesh.Policy (versioned ETS)"]
-  SUP --> RSYNC["Mesh.RouteSync (owner-versioned route table)"]
+  SUP --> RSYNC["Mesh.RouteSync (owner-versioned routes)"]
   SUP --> XDS["Mesh.XDS (Envoy RDS gRPC server)"]
   SUP --> SESS["Mesh.SessionSup (DynamicSupervisor, temporary)"]
   SESS --> S1["Mesh.Session (:gen_statem)"]
   SESS --> S2["Mesh.Session (:gen_statem)"]
 ```
 
-Supervision uses `rest_for_one` with `:mesh_pg` started first, so a `:pg` restart never leaves invisible orphan sessions running.
+- **Supervision:** `rest_for_one` starts `:mesh_pg` first so a `:pg` restart never leaves invisible orphan sessions.
+- **Duplicate ownership:** Sessions join `{:actor, actor_id}` with `{incarnation, session_epoch, node}` (never wall clock). On duplicate attachments or healed netsplits, every node applies the same total order; the loser forwards buffered messages best-effort and exits as `superseded`.
+- **Generation tagging:** Stream monitors, timers, and async `wake` replies carry attachment generation; stale events are ignored.
+- **Delivery contract:** Monotonic `msg_id` plus cumulative `ack` gives **at-least-once delivery within one live attachment** and **best-effort across node failure**. Parked queues on a crashed node are lost; graceful drain wakes queued parked actors or hands off state before shutdown.
+- **Unary forwarding:** Any BEAM node forwards unary calls for remote sessions via `{:actor, actor_id}` in `:pg` (`503 owner_unreachable` if absent).
 
-#### Ownership, delivery, and parking contracts
+### 3.5 Data plane: dynamic Envoy RDS, subdomains, and user/group RBAC
 
-- **Duplicate attachments:** Every session joins `{:actor, actor_id}` in `:pg` with `{incarnation, session_epoch, node}` (incremented per attach, never ordered by wall clock). If two sessions exist (half-open TCP, cross-node reconnect, or healed netsplit), every node applies the same total order; the loser forwards any buffered messages best-effort to the winner and transitions to `superseded`.
-- **Generation tagging:** Stream monitors, timers, and async `wake` replies carry the current attachment generation. Stale `DOWN` or wake events are ignored.
-- **Delivery guarantee:** Messages carry monotonic `msg_id`s with cumulative client `ack`. Delivery is **at-least-once within one live attachment** and **best-effort across node failure**.
-- **Parked sessions on node loss:** Parked queues live in BEAM memory only. On graceful drain, the node wakes parked actors with non-empty queues (or transfers state to a peer) before shutdown. On hard node crash, parked queues and pending asks on that node are lost.
-- **Unary request routing:** Any BEAM node can receive unary calls (`set_topics`, `mesh_inbox`, `ack`, `notify`, `ask`, `reply`, `expose`, `unexpose`). If the caller's session lives on another node, the receiver looks up `{:actor, actor_id}` in `:pg` and forwards the call, returning `503 owner_unreachable` if the owner disappears.
+Exposed endpoints use **subdomain isolation**, `<route_id>.<sandbox-domain>`, on a separate registrable domain from the control API (zero parent-domain cookies). This isolates browser origins across generated pages and preserves root paths (`/package.Service/Method`) for native gRPC.
 
-### 3.5 Data plane: dynamic Envoy xDS and subdomain isolation
+#### Unified authentication via short-lived mesh JWTs
 
-Exposed sandbox endpoints are addressed by **subdomain**, `<route_id>.<sandbox-domain>`, on a separate registrable domain from the control API (with no parent-domain cookies).
-Subdomain addressing isolates browser origins between sandboxes and preserves root paths (`/package.Service/Method`) for native gRPC.
+1. Callers authenticate once through `Mesh.Runtime.verify_caller/1` (Agent JWT, SPIFFE mTLS, or OIDC).
+2. BEAM mints a short-lived **mesh JWT** (`sub: actor_id`, `zone`, `groups`, `aud: mesh-data-plane`, short TTL) signed by rotating Ed25519 keys exposed to Envoy via JWKS.
+3. For browser navigation to `<route_id>.<sandbox-domain>`, an unauthenticated hit redirects through a mesh auth endpoint that mints a short-lived `HttpOnly; SameSite=Lax` mesh JWT cookie scoped strictly to that single `<route_id>.<sandbox-domain>` origin.
+4. Envoy validates the JWT (header or per-origin cookie) via `jwt_authn` and evaluates per-route RBAC against `zone`, `sub`, and `groups`, returning **`404`** when `discover` is denied.
 
-#### Single-authority authentication via short-lived mesh JWTs
+#### Audience narrowing on `expose`
 
-To keep Envoy runtime-agnostic without duplicating `verify_caller/1`:
+An actor calling `expose` may optionally pass `allow_principals` or `allow_groups` (for example, a single user or a Discord guild). Audience filters can **only narrow** within the zone policy, never widen past it.
 
-1. Callers authenticate once at `attach` through `Mesh.Runtime.verify_caller/1` (whether using a runtime JWT, SPIFFE mTLS cert, or OIDC token).
-2. BEAM mints a short-lived **mesh JWT** (`sub: actor_id`, `zone`, `aud: mesh-data-plane`, short TTL) signed by rotating Ed25519 cluster keys exposed to Envoy via JWKS.
-3. Envoy validates the mesh JWT with `jwt_authn` and enforces per-route RBAC strictly on the verified `zone` claim, returning **`404`** on RBAC deny when `discover` is denied (matching nonexistent routes so hidden zones cannot be probed).
+#### Owner-versioned route replication and xDS invariants
 
-#### Owner-versioned route replication and xDS pushing
-
-`:pg` replicates `{group, [pid]}` only, so route records live in `Mesh.RouteSync`:
-
-1. Each BEAM node is authoritative for routes owned by its local sessions, tagged with `{owner_node, owner_incarnation, seq}` and an explicit lease expiry.
-2. On `nodeup`, restart, or sequence gap, `Mesh.RouteSync` pulls full owner snapshots from peers and broadcasts ordered deltas thereafter.
-3. **Readiness gate:** `Mesh.XDS` refuses to serve xDS snapshots until initial peer sync completes (or a bounded startup timeout elapses), and never sends removals while unsynced. Resource versions are content hashes so every synced BEAM node produces the identical RDS snapshot.
-4. **v0 RDS and SRDS upgrade path:** v0 pushes standard **RDS** with a configured route cap and batched updates. If measured RDS rebuild CPU becomes a bottleneck under high churn, upgrade to **Delta SRDS** by adding an extractable shard label in the authority (`<route_id>.<shard>.<sandbox-domain>`) so Envoy's `ScopeKeyBuilder` selects a fixed hash scope cleanly.
-5. **Make-before-break and revocation bounds:** `route_id` is stable per `(actor_id, incarnation, label)` (for example, a keyed hash). During drain or reconnect, the new session claims the route before the old session exits so the URL stays live. Each route carries a short lease TTL and Envoy resource TTL (where supported) so Envoy cannot fail open indefinitely if all xDS servers vanish. `expose` returns `pending` until xDS ACK or `ready` after convergence.
-
-#### Mandatory Envoy data-plane invariants
-
-- **Credential stripping:** Envoy strips all mesh JWTs, `Authorization`, `Cookie`, `x-forwarded-client-cert`, `x-forwarded-for`, trace headers, and all caller-supplied runtime selector headers before forwarding upstream, setting only the verified target selector and an optional policy-approved caller alias. This prevents a lower-zone sandbox from replaying a high-zone caller's credential.
-- **Path hygiene:** Envoy normalizes paths, rejects escaped slashes, and rejects duplicate routing headers.
-- **Timeouts:** Data-plane routes set `route_timeout: 0` with explicit `idle_timeout`, heartbeats, and `max_stream_duration` (bounded by mesh JWT expiry).
-- **Pool isolation:** Configure explicit per-cluster, per-route, and per-caller stream caps so one sandbox cannot exhaust Envoy's default 1024-connection cluster limit.
-- **Incarnation binding:** The runtime router must enforce incarnation binding on every request (or prohibit name and IP reuse within the lease plus drain window) so recycled sandboxes never inherit live routes even during an xDS outage.
+1. `Mesh.RouteSync` replicates routes with `{owner_node, owner_incarnation, seq}` and explicit lease expiry (full sync on `nodeup` or sequence gap, ordered deltas thereafter).
+2. **Readiness gate:** `Mesh.XDS` refuses to serve Envoy until initial peer sync finishes and never sends removals while unsynced. Resource versions are content hashes so every synced node emits the identical RDS snapshot.
+3. **v0 RDS and SRDS upgrade path:** v0 pushes plain **RDS** with a route cap and batched updates. Above ~2,000 to 5,000 active routes or high churn, switch to **Delta SRDS** using an explicit shard label (`<route_id>.<shard>.<sandbox-domain>`).
+4. **Make-before-break and parked wake swap:** `route_id` is stable per `(actor_id, incarnation, label)`. On drain, the new session claims the route before the old one exits. While a sandbox is `parked`, Envoy routes `<route_id>.<sandbox-domain>` to BEAM's wake splash handler and swaps RDS straight to the runtime router once attached.
+5. **Credential stripping (mandatory):** Envoy strips mesh JWTs, `Authorization`, `Cookie`, `x-forwarded-client-cert`, `x-forwarded-for`, trace headers, and all caller runtime selectors before forwarding upstream, injecting only the verified target selector, safe caller identity headers (`x-mesh-user`, `x-mesh-groups`), and optional signed `x-mesh-charge-token`.
+6. **Streaming, pools, and incarnation safety:** Routes set `route_timeout: 0`, explicit `idle_timeout`, `max_stream_duration` (bounded by JWT expiry), per-cluster/per-route/per-caller stream limits, path normalization, and escaped-slash rejection. Runtime routers must enforce incarnation binding or forbid name/IP reuse within the lease plus drain window.
 
 ## 4. One-way `ask` via sealed reply tokens
 
-When `(A, B)` has `ask` permission and `(B, A)` has zero permissions, `ask` uses a recipient-bound, single-use sealed token owned by `A`'s `Mesh.Session`:
+When `(A, B)` has `ask` permission and `(B, A)` has zero permissions, `A`'s `Mesh.Session` owns the pending ask and mints a recipient-bound, single-use AEAD token:
 
 ```mermaid
 sequenceDiagram
@@ -172,55 +157,77 @@ sequenceDiagram
   A->>A: check allow(A.zone, B.zone, ask), store pending ask + timer
   A->>A: AEAD-seal reply_token = {origin_id, origin_incarnation, ask_id, B.actor_id, expiry}
   A->>B: deliver envelope(from=alias_or_id, reply_to=reply_token, payload)
-  B->>A: reply(reply_token, answer) via origin_id lookup
+  B->>A: reply(reply_token, answer) via trusted origin table
   A->>A: decrypt, verify caller == B.actor_id and now <= expiry
-  A->>A: consume ask_id (idempotent ok window for retries)
+  A->>A: consume ask_id (short idempotent ok window)
   Note over B,A: Wrong caller, expired, or reused token returns 404
 ```
 
-- Pending asks live in `A`'s `Mesh.Session` state (capped per session, timer per ask, cleaned up automatically when `A` exits).
-- `reply_token` is AEAD-encrypted with rotating cluster keys. Nodes resolve `origin_id` through a bounded trusted node table and never call `:erlang.binary_to_term/1` on untrusted bytes.
-- Guarantee: **at-most-once redemption** with best-effort delivery. If `origin_id` is unreachable, `reply` returns `503`.
+- Tokens use rotating cluster keys and resolve `origin_id` via a bounded trusted node table (never `:erlang.binary_to_term/1` on untrusted bytes).
+- Guarantee: **at-most-once redemption** with best-effort delivery (`503` if origin is unreachable).
 
-## 5. Agent-facing protocol (MCP-first)
+## 5. Pluggable frontends and agent protocol
 
-The primary agent transport is a **standard Remote MCP server** (Streamable HTTP/SSE) reached outbound through the runtime's normal egress proxy with the caller's runtime credential.
-Using MCP avoids harness-specific patches across Claude Code, Codex, Hermes, Pi, T3, and custom SDKs.
+Core `Mesh.Session` primitives support multiple client frontends without duplicating policy or routing:
 
-Three layered delivery mechanisms work without special-casing any harness:
+- **MCP frontend (default for agents):** Standard Remote MCP (Streamable HTTP/SSE) reached outbound through the runtime's egress proxy. Zero harness special-casing across Claude Code, Codex, Hermes, Pi, and T3:
+  1. Push via MCP `notifications/message` where supported.
+  2. Pull via `mesh_inbox` plus unread header piggybacking on every `mesh_*` tool response for synchronous harnesses.
+  3. Optional turn-boundary drain for scale-to-zero orchestrators.
+- **ACP frontend (optional for interactive user threads):** Maps one IDE/T3 thread to one `Mesh.Session` using optional `Mesh.Runtime.Provisioner` (`ensure_actor/2`, `suspend/1`).
+- **Multiplayer room stream (optional for shared pages):** Browser SSE/WebSockets terminate on BEAM (`:pg` room per page), letting hundreds of members share presence and live model-driven UI diffs while avoiding runtime router stream timeouts and letting idle sandboxes sleep.
 
-1. **Live push:** Harnesses supporting MCP server notifications receive incoming peer messages in real time via `notifications/message` (or resource updates).
-2. **Pull plus piggybacking:** Harnesses limited to synchronous tool calls read messages with `mesh_inbox` and receive unread message headers piggybacked in the metadata of every `mesh_*` tool response.
-3. **Optional turn-boundary drain:** Scale-to-zero or turn-based orchestrators can call `mesh_inbox` between turns as an additive layer.
-
-All peer deliveries use a **fixed untrusted envelope** (`msg_id`, `from` or alias, `from_zone`, `topic`, `reply_to`, `payload`) that carries no execution authority.
+All peer deliveries use a **fixed untrusted envelope** (`msg_id`, `from` or alias, `from_zone`, `topic`, `reply_to`, `payload`) granting zero execution authority.
 
 | Operation | Input | Output | Policy and semantics |
 | --- | --- | --- | --- |
-| `attach` | `topics[]`, `last_msg_id` | `session_id`, `mesh_jwt`, event stream | Opens MCP/SSE stream; mints short-lived mesh JWT for Envoy data plane; subscribes to topic events |
-| `detach` | `session_id` | `ok` | Explicit clean leave; drops topics and routes immediately |
-| `mesh_inbox` | `after_msg_id`, `limit` | `[envelope()]` | Pulls queued peer messages and replies; pairs with `ack` |
-| `ack` | `msg_id` | `ok` | Cumulative ack for at-least-once delivery within one attachment |
-| `set_topics` | `topics[]` | `ok` | Idempotent replacement of claimed topics; enforces zone `join` policy |
-| `peers` | `topics[]` | `[{peer_id, zone, matched_topics, routes, state}]` | Filters by `discover`; returns only queried topics and `route`-allowed endpoints |
-| `notify` | `target \| topic`, `payload`, `ttl` | `accepted` | Async delivery; never returns counts for hidden zones; no wake on broadcast by default |
-| `ask` | `target`, `payload`, `timeout` | `ask_id` (async) or `reply` | Non-blocking so callers can answer incoming requests while waiting |
+| `attach` | `topics[]`, `last_msg_id` | `session_id`, `mesh_jwt`, stream | Opens stream; mints short-lived mesh JWT; subscribes to topic events |
+| `detach` | `session_id` | `ok` | Explicit leave; drops topics and routes immediately |
+| `mesh_inbox` | `after_msg_id`, `limit` | `[envelope()]` | Pulls queued messages and replies; pairs with `ack` |
+| `ack` | `msg_id` | `ok` | Cumulative ack within one attachment |
+| `set_topics` | `topics[]` | `ok` | Idempotent claimed-topic replacement; enforces `join` policy |
+| `peers` | `topics[]` | `[{peer_id, zone, matched_topics, routes, state}]` | Filters by `discover`; returns queried topics and `route`-allowed endpoints |
+| `notify` | `target \| topic`, `payload`, `ttl` | `accepted` | Async; never returns hidden peer counts; no wake on broadcast by default |
+| `ask` | `target`, `payload`, `timeout` | `ask_id` or `reply` | Non-blocking so callers can reply to peers while waiting |
 | `reply` | `reply_token`, `payload` | `ok`, `404`, or `503` | Verifies `caller.actor_id` before consuming token |
-| `expose` | `port`, `protocol`, `label`, `ttl` | `route_id`, `url`, `status` | Requires non-nil `runtime_binding`; renewable lease; `pending` or `ready` |
+| `expose` | `port`, `protocol`, `label`, `ttl`, `allow_principals`, `allow_groups` | `route_id`, `url`, `status` | Requires `runtime_binding`; narrows within zone policy; `pending` or `ready` |
 | `unexpose` | `route_id` | `ok` | Owning principal only |
 
 ### Quotas and backpressure
 
-Admission control runs **before** enqueueing messages into a `Mesh.Session` mailbox:
+Admission control runs **before** enqueueing into `Mesh.Session`:
 
-- Cap payload size (default 64 KiB; pass larger artifacts by reference).
-- Cap per-session mailbox bytes, message count, pending asks, topics, exposed routes, and outbound stream buffer (return `429 overloaded`; disconnect slow SSE readers).
-- Coalesce `wake` calls asynchronously: at most one wake in flight per actor, exponential backoff, per-sender wake budget, and no wake on topic broadcast by default.
-- Audit logs record metadata and a SHA-256 payload hash by default, never credentials, reply tokens, or raw payloads.
+- Cap payload size (default 64 KiB), mailbox bytes/count, pending asks, topics, exposed routes, and outbound stream buffers (`429 overloaded`; disconnect slow readers).
+- Coalesce `wake` calls asynchronously (at most one in flight per actor, exponential backoff, per-sender wake budget, no wake on broadcast).
 
-## 6. Runtime adapter behaviour
+## 6. Pluggable per-user spend attribution and metering (zero lock-in)
 
-All runtime-specific integration lives behind one three-callback Elixir behaviour (`Mesh.Runtime`):
+Spend is metered in **normalized cost (microdollars or credits)**, not turn counts.
+To record and visualize per-user spend without coupling the mesh to one billing system, database, or LLM proxy, the mesh separates **attribution** from **accounting**:
+
+```mermaid
+sequenceDiagram
+  participant U as "User (Browser / T3)"
+  participant B as "Elixir/OTP Mesh"
+  participant S as "Shared Sandbox"
+  participant G as "External LLM Broker / Ledger"
+
+  U->>B: trigger action (verified user_id, groups)
+  B->>B: optional Mesh.Meter.check_budget(user_id, group)
+  B->>S: forward action + signed x-mesh-charge-token
+  S->>G: model request + Actor JWT + x-mesh-charge-token
+  G->>G: reserve + settle actual tokens against user_id ledger
+  G-->>B: optional usage / budget_exhausted webhook or event
+  B-->>U: stream live cost badge or pause model actions (read-only stays live)
+```
+
+- **Signed per-user attribution (`x-mesh-charge-token`):** On user-initiated requests to a shared sandbox, BEAM mints a short-lived signed token `{user_id, group_id, route_id, max_microdollars, exp}`. Sandboxes pass it to the LLM gateway and cannot forge another user's budget.
+- **No durable ledger in BEAM RAM:** The authoritative spend ledger lives externally (for example, Postgres `FACT-12` broker, Stripe, or Redis). BEAM caches short budget leases and never resets budgets on restart.
+- **Zero-lock-in observability:**
+  - **Metrics (Prometheus / OTel):** Emit low-cardinality counters and histograms keyed by `{zone, group, route_kind}` (never raw `user_id` labels in Prometheus).
+  - **Per-user usage stream (`Mesh.Meter.emit_usage/1`):** Emit immutable, structured usage envelopes (`{timestamp, user_id, group_id, session_id, actor_id, kind: :compute | :wake | :model_action, units, cost_microdollars_opt, trace_id}`) to a pluggable sink (stdout JSON, OTel logs, ClickHouse, Postgres, or a custom dashboard). Any visualization tool (Grafana, Discord `/usage`, T3 status bar) reads from the operator's chosen sink.
+
+## 7. Pluggable Elixir behaviours
 
 ```elixir
 defmodule Mesh.Runtime do
@@ -229,18 +236,8 @@ defmodule Mesh.Runtime do
 
   @callback resolve_endpoint(binding :: Mesh.RuntimeBinding.t(), endpoint :: map()) ::
               {:ok,
-               {:router,
-                %{
-                  cluster: String.t(),
-                  headers_to_strip: [String.t()],
-                  headers_to_set: [{String.t(), String.t()}]
-                }}
-               | {:direct,
-                  %{
-                    ip: :inet.ip_address(),
-                    port: :inet.port_number(),
-                    tls_sni: String.t() | nil
-                  }}}
+               {:router, %{cluster: String.t(), headers_to_strip: [String.t()], headers_to_set: [{String.t(), String.t()}]}}
+               | {:direct, %{ip: :inet.ip_address(), port: :inet.port_number(), tls_sni: String.t() | nil}}}
               | {:error, term()}
 
   @callback wake(binding :: Mesh.RuntimeBinding.t()) ::
@@ -248,76 +245,65 @@ defmodule Mesh.Runtime do
 
   @optional_callbacks wake: 1
 end
+
+defmodule Mesh.Runtime.Provisioner do
+  @callback ensure_actor(principal :: Mesh.Principal.t(), spec :: map()) ::
+              {:ok, Mesh.RuntimeBinding.t()} | {:error, term()}
+
+  @callback suspend(binding :: Mesh.RuntimeBinding.t()) :: :ok | {:error, term()}
+end
+
+defmodule Mesh.Meter do
+  @callback check_budget(principal :: Mesh.Principal.t(), action :: map()) ::
+              {:ok, max_microdollars :: non_neg_integer() | :unlimited} | {:error, :budget_exceeded}
+
+  @callback emit_usage(event :: map()) :: :ok
+end
 ```
 
-Adapters that run behind a shared L7 router must document whether the router supports long streams (no 60-second cutoff) and per-request incarnation checks.
+## 8. Clustering, failure modes, and scaling breakpoints
 
-## 7. Clustering and failure modes
+- **Transport:** BEAM nodes require `-proto_dist inet_tls` with workload mTLS certs (SPIFFE URI SAN check and rotation). Keep `epmd` private; treat admitted BEAM nodes as full-trust.
+- **Partitions:** Tune `net_ticktime`, add reconnect jitter, and test asymmetric link loss (`prevent_overlapping_partitions` is on by default).
 
-- **Cluster transport:** BEAM nodes require `-proto_dist inet_tls` with workload mTLS certificates (for example, SPIFFE URI SAN verification and rotation). The Erlang cookie is still present and is not a security boundary; every admitted BEAM node has full control of the cluster. Keep `epmd` unexposed outside the cluster network.
-- **Discovery and partitions:** Nodes discover peers via headless DNS. Tune `net_ticktime` for the target failure-detection bound, add client reconnect jitter, and test asymmetric link loss (OTP enables `prevent_overlapping_partitions` by default).
-- **Scale boundary:** Benchmark target cluster size with mass-reconnect tests before setting limits; shard larger deployments into independent BEAM cells by tenant at the edge.
+### Failure modes
 
 | Failure | Impact | Recovery |
 | --- | --- | --- |
-| BEAM node crashes | Attached streams disconnect; parked queues and pending asks on that node are lost | Surviving nodes drop `:pg` entries at net tick; live sandboxes reconnect with jitter and re-attach; established data-plane streams through Envoy continue |
-| Rolling BEAM deploy | Draining node stops accepting new attaches, wakes queued parked actors, emits `reconnect` hints | Clients move to healthy nodes before pod exit |
-| Envoy instance restarts | Active streams on that Envoy drop | Clients reconnect to healthy Envoys; new Envoy receives full current RDS snapshot from any synced BEAM `Mesh.XDS` server |
-| Network partition | Sides see partial peer lists; duplicate attachments may exist briefly | Total-order `(incarnation, epoch, node)` superseding resolves duplicates on heal |
-| Parked sandbox scales to zero | Inbound direct `notify` or `ask` buffers in `Mesh.Session` | Coalesced async `wake/1` resumes actor; actor drains mailbox on `attach` |
+| BEAM node crashes | Streams disconnect; parked queues and pending asks on that node are lost | Surviving nodes drop `:pg` entries at net tick; live actors reconnect with jitter; established Envoy streams continue |
+| Rolling BEAM deploy | Draining node wakes queued parked actors and emits `reconnect` hints | Clients move to healthy nodes; make-before-break keeps routes live |
+| Envoy instance restarts | Streams on that Envoy drop | Clients reconnect; new Envoy gets full RDS snapshot from any synced `Mesh.XDS` |
+| Network partition | Partial peer lists and brief duplicate sessions | Deterministic `(incarnation, epoch, node)` superseding reconciles on heal |
+| Parked sandbox wakes | Inbound message or browser hit arrives while sleeping | Async coalesced `wake/1` resumes actor; Envoy swaps splash route to runtime router |
 
-## 8. Example deployment: coding, review, and security mesh
+### Scaling breakpoints (10 to 100k users)
 
-This section shows one instantiation on Agent Substrate (`ate.dev`). None of these zone names or topics appear in mesh code.
+| Scale | Primary bottleneck | Mitigation built into design |
+| --- | --- | --- |
+| **10 to 100 users** | Cluster RAM from idle sandboxes | Idle suspend (30 to 120s); BEAM holds live viewer SSE/WS while sandboxes sleep |
+| **1,000 to 10k users** | 1. Envoy plain RDS rebuilds (~2k to 5k routes)<br/>2. Cold-start / snapshot IOPS bursts<br/>3. Shared guild DB row locks on spend | 1. Upgrade to Delta SRDS (`<route_id>.<shard>.<domain>`)<br/>2. Pre-warmed fork pools + freeze completed read-only pages to static assets<br/>3. Local spend-slice leases from durable ledger |
+| **100k+ users** | 1. Full-mesh BEAM ceiling (~30 to 50 nodes)<br/>2. Single k8s cluster (~5k pods) and router limits<br/>3. LLM provider RPM/TPM caps | 1. Independent 10 to 20 node BEAM + Envoy + Substrate **cells** routed by `<route_id>.<cell>.<domain>`<br/>2. Multi-cluster pools per cell<br/>3. Multi-provider routing + credit gate before wake |
 
-### Adapter (`Mesh.Runtime.Substrate`)
+## 9. Example deployment: homelab coding, review, security, and Discord
 
-- `verify_caller/1`: Validates the Substrate Actor JWT, maps `atespace` to `zone`, `{atespace, actor_uid}` to `actor_id`, `actor_uid` to `incarnation`, and derives attested `{"role", ...}` topics from `atespace`.
-- `resolve_endpoint/2`: Returns `{:router, ...}` targeting `atenet-router`, stripping caller `ate-target-actor` and port headers and setting target actor and port headers. Note: `atenet-router`'s 60-second HTTP timeout caps direct streams unless raised or replaced, and `atenet-router` must validate `actor_uid` or forbid name reuse within the lease window.
-- `wake/1`: Calls `ateapi.ResumeActor`.
+This section is one instantiation on Agent Substrate (`ate.dev`). None of these names exist in mesh code.
 
-### Example directed zone policy
+- **Adapter (`Mesh.Runtime.Substrate`):** Validates Substrate Actor JWTs (`atespace` maps to `zone`, `actor_uid` to `incarnation`), routes through `atenet-router`, wakes via `ateapi.ResumeActor`.
+- **Metering (`Mesh.Meter.FactoryBroker`):** Delegates spend reserve/settle to `factory-broker` (`FACT-12`) using signed `x-mesh-charge-token` headers and streams usage events to OTel/Grafana without tying the mesh to `factory-db`.
+- **Zones:** `coder`, `reviewer`, `agent_operator`, `human_operator`, `intsec`, and per-guild `discord_guild` zones. Human and agent operators stay separate to prevent transitive relays to `intsec`.
+- **Policy:** `coder`, `reviewer`, and `agent_operator` communicate symmetrically and get `404` on `intsec`. `intsec` can `discover`, `notify`, `ask` (alias `"security"`, burned reply tokens), and `route` to any zone (deployment explicitly accepts `intsec` write-down risk). Discord guild sandboxes expose shared interactive pages with `allow_groups: ["discord:guild:<id>"]`, terminating member SSE/WebSockets on BEAM so 60-second `atenet-router` timeouts never cut live viewers.
 
-Human operators (`human_operator`) and automated operator agents (`agent_operator`) stay in separate zones so transitive agent relays cannot bypass the `intsec` deny rule.
-
-| From \ To | `coder` | `reviewer` | `agent_operator` | `human_operator` | `intsec` |
-| --- | --- | --- | --- | --- | --- |
-| `coder` | all | all | all | all | deny |
-| `reviewer` | all | all | all | all | deny |
-| `agent_operator` | all | all | all | all | deny |
-| `human_operator` | all | all | all | all | all |
-| `intsec` | all *(alias `"security"`)* | all *(alias `"security"`)* | all *(alias `"security"`)* | all | all |
-
-*`all` = `[discover, notify, ask, route]`.*
-
-- Coders and reviewers join claimed `{"repo", ...}`, `{"path", ...}`, `{"issue", ...}`, and `{"pr", ...}` topics; `{"role", "reviewer"}` is attested from `atespace` only.
-- `intsec` discovers and messages any zone and receives single-use replies via burned tokens; non-`intsec` agents get `404` on any `intsec` target or route. This deployment explicitly accepts `intsec` write-down risk and keeps durable git pushes, CI checks, and merge queue outside the mesh.
-
-## 9. Required acceptance tests before v0 release
-
-| Test | Required outcome |
-| --- | --- |
-| Kill a BEAM node holding parked sessions and live routes | Active streams survive; new requests move or expire within lease bound; parked loss matches documented contract |
-| Reconnect to Node 2 while Node 1 holds a live or parked session | Higher `(incarnation, epoch, node)` wins; loser forwards queue and exits |
-| Partition cluster, register on both sides, then heal | Single winner per actor after heal; no orphaned routes |
-| Replay a `reply_token` from a different actor, after expiry, or twice | Rejected with `404`; single valid redemption only; zero leaked memory |
-| Probe hidden zones via `peers`, `notify`, `ask`, and Envoy routes | Identical responses (`accepted` / `404`) for hidden and nonexistent targets |
-| High-zone caller calls a low-zone exposed endpoint | Target sandbox receives zero caller credentials, cookies, or identity headers |
-| Recycle sandbox name or IP while an old route lease exists | Old route cannot reach the replacement incarnation |
-| Hold 1,100 streams against one sandbox and flood topics or wakes | Other sandboxes stay healthy; quotas return `429`; wake calls stay coalesced |
-| Restart `:mesh_pg`, `Mesh.Policy`, `Mesh.RouteSync`, and `Mesh.XDS` independently | Deterministic recovery; unsynced `Mesh.XDS` never wipes live Envoy routes |
-| Kill xDS owner, retain Envoy, recycle sandbox name and IP | Old route expires within lease bound and cannot reach the replacement incarnation |
-
-## 10. Locked v0 stack and implementation plan
+## 10. End-to-end build plan and acceptance gates
 
 ### Stack
 
-- **Language and OTP:** Elixir (`Mix`) running directly on `:pg`, `:gen_statem`, `DynamicSupervisor`, and `-proto_dist inet_tls`.
-- **HTTP, MCP, and JWT:** `Bandit` + `Plug` for Streamable HTTP/SSE Remote MCP and JWKS, `JOSE` for rotating Ed25519 mesh JWTs.
-- **Envoy xDS and runtime gRPC:** `grpcbox` (Erlang, called directly from Elixir) or `protobuf` + `grpc` compiling only the minimal Envoy v3 RDS/RBAC/JWT proto subset.
+- **Elixir/OTP (`Mix`):** `:pg`, `:gen_statem`, `DynamicSupervisor`, `-proto_dist inet_tls`, `Bandit`/`Plug`, `JOSE`, and `grpcbox` (or `protobuf`/`grpc`) for Envoy v3 RDS/RBAC/JWT protos.
 
-### v0 build slices
+### Four reversible build slices
 
-1. **Slice 1 (OTP core + MCP + stub runtime):** `Mesh.Policy`, `Mesh.Session` (`:gen_statem` with superseding, quotas, and AEAD `reply_token`s), `:pg` discovery, Remote MCP endpoint (`mesh_inbox`, `peers`, `notify`, `ask`, `reply`), and multi-node ExUnit tests for partitions, duplicates, and existence-leak parity.
-2. **Slice 2 (Dynamic Envoy RDS + JWKS):** `Mesh.RouteSync` (owner-versioned replication + readiness gate), `Mesh.XDS` (Envoy RDS + per-route RBAC + credential stripping + subdomain isolation), and integration tests against a real pinned Envoy container.
-3. **Slice 3 (Agent Substrate adapter):** `Mesh.Runtime.Substrate` (Actor JWT verification, `atenet-router` route bindings, `ateapi.ResumeActor`) and end-to-end tests with live sandboxes.
+| Slice | Deliverables | Exit gates (must pass before next slice) |
+| --- | --- | --- |
+| **1. OTP core + MCP** | `Mesh.Policy`, `Mesh.Session` (`:gen_statem`), `:pg` discovery, quotas, AEAD `reply_token`, Remote MCP (`mesh_inbox`, `peers`, `notify`, `ask`, `reply`), stub runtime | Multi-node ExUnit tests pass: duplicate reconnect superseding, partition heal, `reply_token` actor-binding and replay (`404`), hidden-zone existence parity, `rest_for_one` restarts, 1,100-stream/flood `429` limits |
+| **2. Dynamic Envoy RDS + Subdomains** | `Mesh.RouteSync` (versioned replication + readiness gate), `Mesh.XDS` (RDS + JWKS + per-route zone/user/group RBAC + credential stripping + wake splash swap) | Real pinned Envoy integration tests pass: unsynced BEAM never wipes live routes, low-zone sandbox receives zero caller creds/cookies, recycled name/IP blocked within lease bound, native gRPC + browser origin isolation verified |
+| **3. Substrate + Interactive Frontends** | `Mesh.Runtime.Substrate`, optional `Provisioner` (`ensure_actor`, `suspend`), ACP thread frontend (T3), BEAM multiplayer room SSE/WS + per-origin browser cookie exchange | Live Agent Substrate tests pass: T3 thread suspend/resume, coder/reviewer peer discovery, Discord guild shared page with 50+ concurrent BEAM viewers and zero cross-guild access |
+| **4. Pluggable Metering + Scale Soak** | `Mesh.Meter` behaviour, signed `x-mesh-charge-token`, OTel/Prometheus counters + structured usage event stream, example `factory-broker` adapter, RDS vs SRDS benchmark | Per-user budget enforcement verified (forged charge token rejected, read-only page survives budget exhaustion), RDS rebuild CPU and mass-reconnect benchmarks recorded to set SRDS/cell thresholds |
