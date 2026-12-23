@@ -35,13 +35,16 @@ type ExecResult struct {
 	GracefulShutdown bool
 }
 
+// defaultLifetimeSeconds is the lifetime of a turn without a limit of its own.
+const defaultLifetimeSeconds = 300
+
 // GracefulDeadline computes the CLI execution budget leaving 90s for
 // checkpoint validation, artifact capture, and blob upload. When
 // maxLifetimeSeconds <= 120s, it clamps sensibly so short test/spike turns
 // still have useful execution headroom plus clean upload time.
 func GracefulDeadline(maxLifetimeSeconds int) time.Duration {
 	if maxLifetimeSeconds <= 0 {
-		return 210 * time.Second // 300s default - 90s margin
+		maxLifetimeSeconds = defaultLifetimeSeconds
 	}
 	if maxLifetimeSeconds > 120 {
 		return time.Duration(maxLifetimeSeconds-90) * time.Second

@@ -156,10 +156,16 @@ func Run(ctx context.Context, cfg Config) error {
 	return RunTurn(ctx, cfg, client)
 }
 
+// uploadWindow is how long a turn that is out of time goes on with its upload.
+// The bundle is paid for, and a workflow that gives up deletes the actor.
+const uploadWindow = 10 * time.Minute
+
 // RunTurn performs one full outbound turn against factory-artifacts:
 // assignment -> hydrate -> CLI execution -> session validation -> artifact
 // capture -> SHA-256 blob uploads -> single-winner manifest commit.
 func RunTurn(ctx context.Context, cfg Config, client *ArtifactsClient) error {
+	started := time.Now()
+	client.giveUp = started.Add(startWindow)
 	assignment, err := client.GetAssignment(ctx)
 	if err != nil {
 		return err
@@ -228,7 +234,14 @@ func RunTurn(ctx context.Context, cfg Config, client *ArtifactsClient) error {
 			maxLife = assignment.MaxLifetimeSeconds
 		}
 	}
-	budget := GracefulDeadline(maxLife)
+	if maxLife <= 0 {
+		maxLife = defaultLifetimeSeconds
+	}
+	// The workflow waits for the turn from the start of the actor.
+	budget := GracefulDeadline(maxLife) - time.Since(started)
+	if budget <= 0 {
+		return fmt.Errorf("no time for the model: the start took %s of %d seconds", time.Since(started).Round(time.Second), maxLife)
+	}
 
 	_ = client.PostProgress(ctx, ProgressReport{
 		TurnID:    assignment.TurnID,
@@ -248,6 +261,7 @@ func RunTurn(ctx context.Context, cfg Config, client *ArtifactsClient) error {
 	if err != nil {
 		return fmt.Errorf("execute turn command: %w", err)
 	}
+	client.giveUp = started.Add(time.Duration(maxLife)*time.Second + uploadWindow)
 
 	_ = client.PostProgress(ctx, ProgressReport{
 		TurnID:    assignment.TurnID,
