@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -25,6 +26,18 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
 	factoryrun "github.com/jomcgi/homelab/projects/factory/run"
+)
+
+// Kubernetes kills the process 30 seconds after SIGTERM, so these limits
+// together stay below that.
+const (
+	// drainTimeout is how long an open request may continue after SIGTERM.
+	drainTimeout = 15 * time.Second
+	// cleanupTimeout is how long the handler of a canceled request has to
+	// delete its child actor and to answer the caller.
+	cleanupTimeout = 10 * time.Second
+	// flushTimeout bounds the export of the last spans.
+	flushTimeout = 4 * time.Second
 )
 
 type config struct {
@@ -129,7 +142,7 @@ func serve(cfg config, log *slog.Logger) error {
 		)
 		otel.SetTracerProvider(provider)
 		defer func() {
-			flush, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			flush, cancel := context.WithTimeout(context.Background(), flushTimeout)
 			defer cancel()
 			_ = provider.Shutdown(flush)
 		}()
@@ -208,23 +221,26 @@ func serve(cfg config, log *slog.Logger) error {
 	})
 
 	mcpSrv := &http.Server{
-		Addr:              cfg.Addr,
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      cfg.RunTimeout + 15*time.Second,
 	}
 	adminSrv := &http.Server{
-		Addr:              cfg.MetricsAddr,
 		Handler:           adminMux,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
 	}
 
-	errc := make(chan error, 2)
-	go func() { errc <- mcpSrv.ListenAndServe() }()
-	go func() { errc <- adminSrv.ListenAndServe() }()
+	mcpLn, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
+		return err
+	}
+	adminLn, err := net.Listen("tcp", cfg.MetricsAddr)
+	if err != nil {
+		return errors.Join(err, mcpLn.Close())
+	}
 
 	log.Info("factory-run listening",
 		"addr", cfg.Addr,
@@ -234,18 +250,32 @@ func serve(cfg config, log *slog.Logger) error {
 		"code_runner_atespace", cfg.CodeRunnerAtespace,
 		"code_runner_template", cfg.CodeRunnerTemplate,
 	)
+	return serveHTTP(ctx, mcpSrv, mcpLn, adminSrv, adminLn, drainTimeout, cleanupTimeout)
+}
 
+// serveHTTP serves until ctx ends or a server fails, then stops both servers.
+// Open MCP requests continue for the drain time. The rest are then canceled,
+// and their handlers have the cleanup time to delete the child actor and to
+// answer. An exit without the cancel leaves the child running until its maximum
+// lifetime, and the caller without an answer.
+func serveHTTP(ctx context.Context, mcpSrv *http.Server, mcpLn net.Listener, adminSrv *http.Server, adminLn net.Listener, drain, cleanup time.Duration) error {
+	requests, cancelRequests := context.WithCancel(context.Background())
+	defer cancelRequests()
+	mcpSrv.BaseContext = func(net.Listener) context.Context { return requests }
+
+	errc := make(chan error, 2)
+	go func() { errc <- mcpSrv.Serve(mcpLn) }()
+	go func() { errc <- adminSrv.Serve(adminLn) }()
+
+	var err error
 	select {
 	case <-ctx.Done():
-	case err := <-errc:
-		if !errors.Is(err, http.ErrServerClosed) {
-			return err
-		}
+	case err = <-errc:
 	}
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	timer := time.AfterFunc(drain, cancelRequests)
+	defer timer.Stop()
+	stop, cancel := context.WithTimeout(context.Background(), drain+cleanup)
 	defer cancel()
-	_ = mcpSrv.Shutdown(shutdownCtx)
-	_ = adminSrv.Shutdown(shutdownCtx)
-	return nil
+	return errors.Join(err, mcpSrv.Shutdown(stop), adminSrv.Shutdown(stop))
 }
