@@ -8,7 +8,9 @@ import (
 	"image/jpeg"
 	"io"
 	"math"
+	"runtime"
 	"strings"
+	"sync"
 )
 
 // JPEG segments are at most 64 KiB. Skip unrelated markers without copying the
@@ -54,9 +56,13 @@ func jpegCamera(r io.Reader) (camera, error) {
 	}
 }
 
-// A JPEG raster may hold at most this many pixels. Decoding one needs about
-// 1.5 bytes per pixel, so four concurrent uploads stay below 1 GiB.
+// A JPEG raster may hold at most this many pixels. A baseline photo with 4:2:0
+// chroma needs 1.5 bytes per pixel to decode. A progressive photo needs up to
+// 24, for four full components, so one raster takes at most 2.4 GB.
 const maxPixels = 100_000_000
+
+// Uploads take turns to decode, because the pod has memory for one raster.
+var raster sync.Mutex
 
 // decodeJPEG decodes the full raster within the pixel bound. A truncated scan,
 // even one followed by an end marker, fails to decode. Bytes after the end
@@ -75,7 +81,10 @@ func decodeJPEG(f io.ReadSeeker) error {
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
+	raster.Lock()
+	defer raster.Unlock()
 	_, err = jpeg.Decode(bufio.NewReader(f))
+	runtime.GC() // Free this raster before the next one.
 	return err
 }
 

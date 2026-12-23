@@ -1,6 +1,16 @@
 {{ include "factory-library.all" . }}
 {{- if .Values.workloadsEnabled }}
 ---
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: ghcr-imagepull-secret
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+type: kubernetes.io/dockerconfigjson
+spec:
+  itemPath: {{ printf "vaults/%s/items/%s" .Values.imagePullSecret.vault .Values.imagePullSecret.item }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -14,7 +24,8 @@ spec:
       labels: {app: trips-ingest, app.kubernetes.io/name: trips}
     spec:
       automountServiceAccountToken: false
-      securityContext: {runAsNonRoot: true, runAsUser: 65532, fsGroup: 65532}
+      imagePullSecrets: [{name: ghcr-imagepull-secret}]
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: ingest
           image: {{ printf "%s@%s" .Values.image.repository (required "image.digest is required" .Values.image.digest) | quote }}
@@ -24,10 +35,20 @@ spec:
             - name: DATABASE_URL
               valueFrom: {secretKeyRef: {name: {{ .Values.databaseSecret }}, key: DATABASE_URL}}
             - {name: TRIPS_ORIGINALS, value: /originals}
-          volumeMounts: [{name: originals, mountPath: /originals}]
+            - {name: MAGICK_MEMORY_LIMIT, value: 512MiB}
+          readinessProbe: {httpGet: {path: /, port: 8080}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources:
+            requests: {cpu: 50m, memory: 256Mi}
+            limits: {memory: 3Gi} # One raster of 2.4 GB.
+          volumeMounts:
+            - {name: originals, mountPath: /originals}
+            - {name: temp, mountPath: /tmp}
       volumes:
         - name: originals
           persistentVolumeClaim: {claimName: {{ .Values.originalsClaim }}}
+        - name: temp
+          emptyDir: {sizeLimit: 2Gi} # The pixel cache of a WebP file.
 ---
 apiVersion: v1
 kind: Service
@@ -48,12 +69,15 @@ spec:
   concurrencyPolicy: Forbid
   jobTemplate:
     spec:
+      activeDeadlineSeconds: {{ .Values.exportDeadlineSeconds }}
+      backoffLimit: 3
       template:
         metadata:
           labels: {app: trips-export, app.kubernetes.io/name: trips, factory.jomcgi.dev/garage-client: "true"}
         spec:
           automountServiceAccountToken: false
-          securityContext: {runAsNonRoot: true, runAsUser: 65532, fsGroup: 65532}
+          imagePullSecrets: [{name: ghcr-imagepull-secret}]
+          securityContext: {runAsNonRoot: true, runAsUser: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
           restartPolicy: Never
           containers:
             - name: export
@@ -66,6 +90,16 @@ spec:
                   valueFrom: {secretKeyRef: {name: {{ .Values.databaseSecret }}, key: DATABASE_URL}}
                 - {name: TRIPS_ORIGINALS, value: /originals}
                 - {name: TRIPS_PUBLIC_BASE, value: {{ .Values.publicBase | quote }}}
+                # ImageMagick sizes its pixel cache from the memory of the node, so
+                # it needs the bound of this pod. Larger rasters go to /tmp. The
+                # WebP encoder needs another GiB for a photo of 89 megapixels.
+                - {name: MAGICK_MEMORY_LIMIT, value: 512MiB}
+                # rclone makes its configuration directory here.
+                - {name: HOME, value: /tmp}
+              securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+              resources:
+                requests: {cpu: 100m, memory: 256Mi}
+                limits: {memory: 2Gi}
               volumeMounts:
                 - {name: originals, mountPath: /originals, readOnly: true}
                 - {name: temp, mountPath: /tmp}
@@ -73,7 +107,7 @@ spec:
             - name: originals
               persistentVolumeClaim: {claimName: {{ .Values.originalsClaim }}, readOnly: true}
             - name: temp
-              emptyDir: {}
+              emptyDir: {sizeLimit: {{ .Values.exportScratchSize }}}
 {{- end }}
 {{- if .Values.workloadsEnabled }}
 ---

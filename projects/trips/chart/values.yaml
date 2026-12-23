@@ -1,8 +1,17 @@
 image:
   repository: ghcr.io/jomcgi/homelab/projects/trips
   digest: ""
+imagePullSecret:
+  vault: k8s-homelab
+  item: ghcr-read-permissions
 workloadsEnabled: false
 exportSuspended: true
+# A hung export blocks every later one, so it must end before the next daily
+# start. The first export renders every photo, which can take longer. The next
+# run continues where it stopped.
+exportDeadlineSeconds: 82800
+# Scratch holds the derivatives of 100 photos and one pixel cache.
+exportScratchSize: 8Gi
 publicBase: https://trips-data.jomcgi.dev
 originalsClaim: trips-originals
 databaseSecret: trips-postgres

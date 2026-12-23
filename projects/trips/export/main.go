@@ -133,7 +133,7 @@ var presets = []preset{
 	{"gallery", "600x600>", "80"},
 	{"preview", "1200x1200>", "82"},
 	{"display", "1920x1080>", "82"},
-	{"full", "", "90"},
+	{"full", "16383x16383>", "90"}, // The largest WebP.
 }
 
 // Check the RIFF container before allowing any bytes onto the mirror. Only the
