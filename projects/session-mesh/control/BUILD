@@ -17,6 +17,8 @@ genrule(
         ":srcs",
         "mix.exs",
         "//bazel/erlang:hex_tarballs",
+        "//projects/session-mesh/adapters/kubernetes:kubernetes-adapter",
+        "//projects/session-mesh/adapters/substrate:substrate-adapter",
         "//projects/session-mesh/proto/mesh/v1:elixir_srcs",
         "@elixir_1_18_4//:bin/elixir",
         "@elixir_1_18_4//:elixir",
@@ -28,6 +30,8 @@ genrule(
     ],
     outs = ["mix_test.txt"],
     cmd = "ENVOY_BIN=\"$$PWD/$(location @envoy_proxy_test_bin//:binary)\" " +
+          "SUBSTRATE_ADAPTER_BIN=\"$$PWD/$(location //projects/session-mesh/adapters/substrate:substrate-adapter)\" " +
+          "KUBERNETES_ADAPTER_BIN=\"$$PWD/$(location //projects/session-mesh/adapters/kubernetes:kubernetes-adapter)\" " +
           "MIX_REBAR3_SRC=\"$(location @rebar3//file)\" " +
           "MIX_GENERATED_PB_SRCS=\"$(locations //projects/session-mesh/proto/mesh/v1:elixir_srcs)\" " +
           "$(location //bazel/erlang:mix_test.sh) \"$(location @otp_ubuntu2204_amd64//:Install)\" " +
