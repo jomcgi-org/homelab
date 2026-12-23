@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -260,6 +261,44 @@ type liveGitHubReconciler struct {
 
 var _ schedules.GitHubReconciler = (*liveGitHubReconciler)(nil)
 
+// groupRef is the branch of a merge group. It names the PR that the group adds.
+var groupRef = regexp.MustCompile(`^refs/heads/gh-readonly-queue/[^ ]+/pr-([1-9][0-9]*)-[0-9a-f]{40}$`)
+
+// groupsWithoutCheck maps the PR of each merge group that has no review check to
+// the commit of the group. Such a group stops the merge queue, and GitHub sends
+// its webhook only once.
+func (r *liveGitHubReconciler) groupsWithoutCheck(ctx context.Context, owner, repo string) (map[int]string, error) {
+	root := fmt.Sprintf("/repos/%s/%s", url.PathEscape(owner), url.PathEscape(repo))
+	var refs []struct {
+		Ref    string `json:"ref"`
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	if err := r.GitHub.doJSON(ctx, owner+"/"+repo, http.MethodGet, root+"/git/matching-refs/heads/gh-readonly-queue/", &refs); err != nil {
+		return nil, err
+	}
+	groups := map[int]string{}
+	for _, ref := range refs {
+		m := groupRef.FindStringSubmatch(ref.Ref)
+		if m == nil {
+			continue
+		}
+		var checks struct {
+			TotalCount int `json:"total_count"`
+		}
+		p := fmt.Sprintf("%s/commits/%s/check-runs?check_name=%s", root, ref.Object.SHA, url.QueryEscape(review.DefaultCheckName))
+		if err := r.GitHub.doJSON(ctx, owner+"/"+repo, http.MethodGet, p, &checks); err != nil {
+			return nil, err
+		}
+		if checks.TotalCount == 0 {
+			number, _ := strconv.Atoi(m[1])
+			groups[number] = ref.Object.SHA
+		}
+	}
+	return groups, nil
+}
+
 func (r *liveGitHubReconciler) ReconcileGitHub(ctx context.Context, bucket, _ string) (schedules.ControlPlanePassResult, error) {
 	if r.GitHub == nil {
 		return schedules.ControlPlanePassResult{}, errors.New("github-reconcile: github client not configured")
@@ -291,6 +330,8 @@ func (r *liveGitHubReconciler) ReconcileGitHub(ctx context.Context, bucket, _ st
 	if r.Temporal == nil {
 		return res, nil
 	}
+	// The PRs get their signals also when GitHub does not show the merge queue.
+	groups, groupsErr := r.groupsWithoutCheck(ctx, owner, repo)
 	for _, pr := range pulls {
 		headSHA := strings.TrimSpace(pr.Head.SHA)
 		if pr.Number <= 0 || headSHA == "" {
@@ -304,6 +345,8 @@ func (r *liveGitHubReconciler) ReconcileGitHub(ctx context.Context, bucket, _ st
 			EventKind:  "pull_request",
 			Action:     "reconcile",
 			Draft:      pr.Draft,
+
+			MergeGroupHead: groups[pr.Number],
 		}
 		initIn := workflows.PRReviewInput{
 			Owner:    owner,
@@ -320,6 +363,9 @@ func (r *liveGitHubReconciler) ReconcileGitHub(ctx context.Context, bucket, _ st
 			continue
 		}
 		res.ItemsCreated++
+	}
+	if groupsErr != nil {
+		return res, fmt.Errorf("github-reconcile: read the merge queue: %w", groupsErr)
 	}
 	return res, nil
 }

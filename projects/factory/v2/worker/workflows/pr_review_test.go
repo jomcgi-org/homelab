@@ -1,6 +1,8 @@
 package workflows_test
 
 import (
+	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -231,4 +233,28 @@ func TestPRReviewTurnIDScopedByRunIDAndReconcileRechecksWaitingCI(t *testing.T) 
 		t.Fatalf("expected VerdictApproved after 2 rounds, got %+v", out)
 	}
 	env.AssertExpectations(t)
+}
+
+// The reconcile pass names a merge group whose own webhook got lost.
+func TestPRReviewWorkflowTakesAMergeGroupFromTheReconcilePass(t *testing.T) {
+	env, _, reviewActs := newGuardedPRReviewEnv(t)
+	env.OnActivity(reviewActs.PrepareReview, mock.Anything, mock.Anything).Return(
+		review.PrepareReviewResult{Action: review.ActionAuthorApproved, HeadSHA: "head", AuthorApproved: true}, nil)
+	var groups []string
+	env.OnActivity(reviewActs.VerifyAndPublishReview, mock.Anything, mock.Anything).Return(
+		func(_ context.Context, in review.VerifyAndPublishInput) (review.VerifyAndPublishResult, error) {
+			groups = append(groups, in.MergeGroupHead)
+			return review.VerifyAndPublishResult{HeadSHA: "head", Verdict: review.VerdictAuthorApproved, Conclusion: review.ConclusionSuccess}, nil
+		})
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(workflows.SignalPRHeadUpdated, workflows.PRHeadSignal{
+			HeadSHA: "head", EventKind: "pull_request", Action: "reconcile", MergeGroupHead: "group",
+		})
+	}, time.Second)
+	env.ExecuteWorkflow(workflows.PRReviewWorkflow, workflows.PRReviewInput{
+		Owner: "jomcgi-org", Repo: "homelab", PRNumber: 10293, HeadSHA: "head", IdleTimeoutSeconds: 10,
+	})
+	if err, want := env.GetWorkflowError(), []string{"", "group"}; err != nil || !slices.Equal(groups, want) {
+		t.Errorf("published for the merge groups %q, %v, want %q", groups, err, want)
+	}
 }

@@ -775,10 +775,11 @@ stale or repeated delivery costs one read ([Merge authority](#merge-authority)).
   `pr-checks`, names no PR. The receiver finds the open PRs with that head in
   the stored facts, and wakes only a review that waits for CI.
 - **Repair.** If Temporal does not answer, the receiver logs the error and
-  still answers 204. The pass `github-reconcile` reads the open PRs every
-  10 minutes. It repairs a lost new head, a wait for `pr-checks` and a failed
-  review run. It does not see an approval, a comment, a label, a merge group or
-  a draft that is ready now, so redeliver such a lost event by hand.
+  still answers 204. The pass `github-reconcile` reads the open PRs and the
+  merge queue every 10 minutes. It repairs a lost new head, a wait for
+  `pr-checks`, a failed review run and a merge group without its check. It does
+  not see an approval, a comment, a label or a draft that is ready now, so
+  redeliver such a lost event by hand.
 - **Readers of the facts.** The receiver reads the PR facts to find the PRs of a
   `status`. No other running program reads the stored facts. The view
   `factory_private.step_in` (HOME-1789) uses them, and only v1 read that view.
@@ -796,10 +797,9 @@ answers 403 ([route and
 policy](../home-cluster/platform/edge/chart/templates/github-hooks-route.yaml)).
 
 To take the receiver out of service, disable the repository webhook first and
-then remove the route. `github-reconcile` still reviews each new head, at most
-10 minutes later. Merges stop, because only the webhook reports a merge group.
-A group without a check leaves the queue after 60 minutes. The receipts and
-facts stay in `factory-db`.
+then remove the route. `github-reconcile` still reviews each new head, and
+finds each merge group without a check, at most 10 minutes later. The receipts
+and facts stay in `factory-db`.
 
 ## Direction
 

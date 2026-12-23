@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +21,7 @@ import (
 
 type fakeWorkflowStarter struct {
 	signaled      []string
+	signals       []any
 	started       []string
 	already       map[string]bool
 	lastIn        any
@@ -31,8 +33,9 @@ func (f *fakeWorkflowStarter) CountWorkflow(_ context.Context, _ *workflowservic
 	return &workflowservice.CountWorkflowExecutionsResponse{Count: f.runningCount}, nil
 }
 
-func (f *fakeWorkflowStarter) SignalWithStartWorkflow(_ context.Context, workflowID, _ string, _ any, _ client.StartWorkflowOptions, _ any, _ ...any) (client.WorkflowRun, error) {
+func (f *fakeWorkflowStarter) SignalWithStartWorkflow(_ context.Context, workflowID, _ string, signal any, _ client.StartWorkflowOptions, _ any, _ ...any) (client.WorkflowRun, error) {
 	f.signaled = append(f.signaled, workflowID)
+	f.signals = append(f.signals, signal)
 	return nil, nil
 }
 
@@ -106,29 +109,60 @@ func TestHTTPActiveGrantLister(t *testing.T) {
 }
 
 func TestLiveGitHubReconcilerSignalsOpenPRs(t *testing.T) {
+	const (
+		repo      = "/repos/jomcgi-org/homelab"
+		queue     = repo + "/git/matching-refs/heads/gh-readonly-queue/"
+		base      = "1111111111111111111111111111111111111111"
+		unchecked = "2222222222222222222222222222222222222222"
+		checked   = "3333333333333333333333333333333333333333"
+	)
+	answers := map[string]string{
+		repo + "/pulls?state=open&per_page=100": `[{"number":10301,"head":{"sha":"abcdef1234567890"}},{"number":10302,"head":{"sha":"b"}},{"number":10303,"head":{"sha":"c"}}]`,
+		queue: `[{"ref":"refs/heads/gh-readonly-queue/main/pr-10302-` + base + `","object":{"sha":"` + unchecked + `"}},
+			{"ref":"refs/heads/gh-readonly-queue/main/pr-10303-` + unchecked + `","object":{"sha":"` + checked + `"}}]`,
+		repo + "/commits/" + unchecked + "/check-runs?check_name=factory+review": `{"total_count":0,"check_runs":[]}`,
+		repo + "/commits/" + checked + "/check-runs?check_name=factory+review":   `{"total_count":1,"check_runs":[{"id":1}]}`,
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/repos/jomcgi-org/homelab/pulls" {
+		answer, ok := answers[r.URL.RequestURI()]
+		if !ok {
 			http.NotFound(w, r)
 			return
 		}
-		_, _ = w.Write([]byte(`[{"number":10301,"draft":false,"head":{"sha":"abcdef1234567890"}}]`))
+		_, _ = w.Write([]byte(answer))
 	}))
 	defer srv.Close()
 
-	wf := &fakeWorkflowStarter{}
-	rec := &liveGitHubReconciler{
-		GitHub:   &liveGitHubREST{BaseURL: srv.URL},
-		Temporal: wf,
+	// The pass names the commit of a merge group that has no review check.
+	reconcile := func(group string) error {
+		t.Helper()
+		wf := &fakeWorkflowStarter{}
+		rec := &liveGitHubReconciler{GitHub: &liveGitHubREST{BaseURL: srv.URL}, Temporal: wf}
+		res, err := rec.ReconcileGitHub(context.Background(), "2026-12-15T22:40Z", "")
+		if res.ItemsProcessed != 3 || res.ItemsCreated != 3 {
+			t.Errorf("unexpected result: %+v", res)
+		}
+		got := map[string]string{}
+		for i, id := range wf.signaled {
+			got[id] = wf.signals[i].(workflows.PRHeadSignal).MergeGroupHead
+		}
+		want := map[string]string{
+			"pr-review/jomcgi-org/homelab/10301": "",
+			"pr-review/jomcgi-org/homelab/10302": group,
+			"pr-review/jomcgi-org/homelab/10303": "",
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("signaled %v, want %v", got, want)
+		}
+		return err
 	}
-	res, err := rec.ReconcileGitHub(context.Background(), "2026-12-15T22:40Z", "")
-	if err != nil {
-		t.Fatalf("ReconcileGitHub: %v", err)
+	if err := reconcile(unchecked); err != nil {
+		t.Errorf("ReconcileGitHub: %v", err)
 	}
-	if res.ItemsProcessed != 1 || res.ItemsCreated != 1 {
-		t.Fatalf("unexpected result: %+v", res)
-	}
-	if len(wf.signaled) != 1 || wf.signaled[0] != "pr-review/jomcgi-org/homelab/10301" {
-		t.Fatalf("unexpected signaled workflows: %v", wf.signaled)
+
+	delete(answers, queue)
+	if reconcile("") == nil {
+		t.Error("the pass hides that it cannot read the merge queue")
 	}
 }
 
