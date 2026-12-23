@@ -202,8 +202,10 @@ def test_worker_scaling_spread_and_disk_quota_bounds(rendered):
     assert spread[0]["topologyKey"] == "kubernetes.io/hostname"
     assert spread[0]["whenUnsatisfiable"] == "DoNotSchedule"
 
+    assert pod_spec["shareProcessNamespace"] is True
+
     vols = {v["name"]: v for v in pod_spec["volumes"]}
-    assert _parse_gi(vols["work"]["emptyDir"]["sizeLimit"]) <= 6.0
+    assert _parse_gi(vols["work"]["emptyDir"]["sizeLimit"]) <= 10.0
     assert _parse_gi(vols["tmp"]["emptyDir"]["sizeLimit"]) <= 2.0
     assert _parse_gi(vols["nativelink-bin"]["emptyDir"]["sizeLimit"]) <= 0.125
 

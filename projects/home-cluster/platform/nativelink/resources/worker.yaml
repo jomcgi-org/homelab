@@ -55,6 +55,9 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
+      # Make the pod's pause container PID 1 so orphaned test grandchildren are
+      # reaped instead of lingering as zombies under the nativelink worker.
+      shareProcessNamespace: true
       terminationGracePeriodSeconds: 30
       initContainers:
         - name: copy-nativelink
@@ -141,7 +144,7 @@ spec:
             name: nativelink-config
         - name: work
           emptyDir:
-            sizeLimit: 6Gi
+            sizeLimit: 10Gi
         - name: tmp
           emptyDir:
             sizeLimit: 2Gi

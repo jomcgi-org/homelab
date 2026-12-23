@@ -83,6 +83,7 @@ bazel_cmd=(
 	"--output_user_root=${out_root}"
 )
 
+warm_rc=0
 "${bazel_cmd[@]}" test \
 	--config=nativelink \
 	"--remote_executor=${endpoint}" \
@@ -102,7 +103,17 @@ bazel_cmd=(
 	-//projects/factory/harness/... \
 	-//projects/factory/reviewer/harness/... \
 	-//projects/factory/v2/seeds/... \
-	-//projects/factory-storyboard/harness/...
+	-//projects/factory-storyboard/harness/... || warm_rc=$?
+
+# Exit 0 = all tests passed; exit 3 = build & analysis succeeded (Skyframe JVM
+# and NativeLink AC are warm) with one or more test failures. Do not discard a
+# warm snapshot over an individual test flake — PR checks enforce exit 0.
+# Any other exit code (build/analysis/infra error) must fail the tag refresh.
+if [[ "${warm_rc}" -eq 3 ]]; then
+	echo "bazel-warm: WARNING: bazel test exited 3 (some tests failed, build/analysis warm); proceeding to snapshot tag" >&2
+elif [[ "${warm_rc}" -ne 0 ]]; then
+	exit "${warm_rc}"
+fi
 
 # ---- 5. Record warm Skyframe JVM metadata for PR runner verification -----
 server_pid="$("${bazel_cmd[@]}" info server_pid | tail -n 1 | tr -d '[:space:]')"
