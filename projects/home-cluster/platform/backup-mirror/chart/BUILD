@@ -14,6 +14,8 @@ py_test(
         ":chart",
         "//projects/factory/db/resources:cluster.yaml",
         "//projects/factory/temporal-db/resources:cluster.yaml",
+        "//projects/grimoire/data/resources:database.yaml",
+        "//projects/grimoire/data/resources:storage.yaml",
         "//projects/home-cluster/platform/authentik/chart",
         "//projects/home-cluster/platform/backup-mirror:manifests",
         "//projects/home-cluster/platform/garage/resources:backup_resources",

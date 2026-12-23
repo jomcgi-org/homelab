@@ -1,25 +1,42 @@
 # Off-cluster R2 backup mirror
 
-Each day at 04:00 UTC, a job copies the backups in four Garage buckets to one
-private Cloudflare R2 bucket: `factory-db-backups`, `temporal-db-backups`,
-`authentik-pg-backups` and `home-assistant-backups`. The job encrypts each
-object before it leaves the cluster.
+Each day at 04:00 UTC, a job copies nine Garage buckets to one private Cloudflare R2
+bucket. The job encrypts each object before it leaves the cluster.
+
+| Directory in R2 | Garage bucket | Holds | Key that can write to the bucket |
+| --- | --- | --- | --- |
+| `factory-db` | `factory-db-backups` | Database backups | `factory-db/factory-db-s3` |
+| `temporal-db` | `temporal-db-backups` | Database backups | `temporal-db/temporal-db-s3` |
+| `authentik-pg` | `authentik-pg-backups` | Database backups | `authentik/authentik-pg-s3` |
+| `home-assistant` | `home-assistant-backups` | Volume archives | `home-assistant/home-assistant-backups-s3` |
+| `grimoire` | `grimoire-backups` | Database backups | `grimoire/grimoire-backup-s3` |
+| `grimoire-private` | `grimoire-private` | Books and handouts | `grimoire/grimoire-worker-s3` |
+| `bosun-notes` | `bosun-notes` | Notes vault | `factory-discord/bosun-notes-s3` |
+| `bosun-artifacts` | `bosun-artifacts` | Artifact pages | `factory-discord/bosun-artifacts-s3` |
+| `factory-itsaplan` | `factory-itsaplan` | Attachments of the tracker | `factory/factory-itsaplan-s3` |
 
 ```mermaid
 flowchart LR
-    G["Garage<br/>backup buckets"] -->|new objects| C["rclone crypt<br/>password from 1Password"]
+    G["Garage<br/>nine buckets"] -->|new objects| C["rclone crypt<br/>password from 1Password"]
     C -->|encrypted content| R["R2 bucket<br/>locked for 13 days"]
     R -->|read back and decrypt| K{"Same bytes<br/>as Garage?"}
     K -->|no| F["The Job fails"]
     K -->|yes| D["Delete copies older than 14 days<br/>that Garage no longer holds"]
 ```
 
-- **Cloudflare cannot read a backup.** It can see the names and sizes of the
-  objects. 1Password holds the password. Without it, nobody can restore a copy.
+- **Cloudflare cannot read an object.** It can see the size of each one, and the names
+  in the first six directories. 1Password holds the password. Without it, nobody can
+  restore a copy.
 - **A copy is final.** The job copies only new objects. Its token can also overwrite
   and delete, so a
   [bucket lock](https://developers.cloudflare.com/r2/buckets/bucket-locks/) refuses
   both for 13 days. The token cannot change the lock.
+- **The last three directories get one zip file in each run.** It hides the names of the
+  objects, because people choose them. The notes and the pages also change in place. The
+  name of the file is the start time of the run, for example `20261224T040002.zip`. The
+  job deletes it after 14 days. An empty bucket gets no file, and its old files stay. The
+  job then fails, but not for `factory-itsaplan`, because a tracker can have no
+  attachments.
 - **Each run tests the copies.** It reads back the copy of each object that Garage
   holds, decrypts it and compares every byte. Only then does it delete old copies.
 - **Each run tests the lock and the token.** It writes a small object to the directory
@@ -32,10 +49,11 @@ flowchart LR
   A new `factory-db-backups` or another first source in
   [values.yaml](chart/values.yaml) starts a new directory too. Nothing prunes the old
   one.
-- **A wrong delete in Garage reaches R2 after 14 days.** The job then deletes the
-  copies too, and it does not fail.
+- **A wrong delete in Garage can reach R2.** The job deletes a copy 14 days after its
+  upload if Garage no longer holds the object, and it does not fail. It never deletes a
+  copy in `grimoire-private`, because the books stay in Garage for years.
 - **A restore can lose more than one day of data.** The job runs one time each day,
-  and leaves out objects that are younger than 20 minutes.
+  and leaves out backups that are younger than 20 minutes.
 - **No drill reads R2.** The weekly drills restore
   [`factory-db`](../../../factory/db/drill/recovery.yaml) and
   [`temporal-db`](../../../factory/temporal-db/drill/recovery.yaml) from Garage.
@@ -103,6 +121,9 @@ create an Object Read only token for the bucket. Put its two values in
 Argo CD builds what Git describes: empty databases. So change Git before the
 [rebuild](../../README.md#bootstrap-and-rebuild).
 
+If only Garage lost its data, skip steps 1, 2 and 4 to 6, but start the `port-forward`
+of step 4. The databases and Home Assistant make new backups themselves.
+
 1. Merge a PR that makes each database recover from the directory `from-r2` of its
    Garage bucket. Its new backups get a new `serverName`, because a database does not
    archive into a directory that holds other backups. Tests pin the old values, and
@@ -143,6 +164,15 @@ Argo CD builds what Git describes: empty databases. So change Git before the
    [drill](../../../factory/temporal-db/drill/recovery.yaml). Keep the fields of its
    own `initdb`. Its store is `temporal-db-backups`, and its new `serverName` is
    `temporal-db-v2`.
+
+   For `grimoire`, change its
+   [database.yaml](../../../grimoire/data/resources/database.yaml):
+   - In `bootstrap`, `recovery` replaces `initdb`. It has the source `from-r2`, the
+     database `grimoire` and the owner `grimoire_restore`, and no SQL.
+   - Copy `externalClusters` from
+     [recovery.yaml](../../../grimoire/deploy/recovery.yaml). Set its name and its
+     `serverName` to `from-r2`.
+   - In `backup`, the new `serverName` is `grimoire-v2`. Use it in `recovery.yaml` too.
 
    For `authentik-pg`, merge these values into the `cnpg` block of
    [values-factory.yaml](../authentik/chart/values-factory.yaml). Copy the two empty
@@ -196,14 +226,8 @@ Argo CD builds what Git describes: empty databases. So change Git before the
 
    The last command lists the base backups that arrived. After an error, run the
    three commands again. An empty list means that `from` has a wrong name: rclone
-   copies nothing then, and reports no error.
-
-   | Directory in `<garage>` | Garage bucket | `GARAGE_KEY_FROM` |
-   | --- | --- | --- |
-   | `factory-db` | `factory-db-backups` | `factory-db/factory-db-s3` |
-   | `temporal-db` | `temporal-db-backups` | `temporal-db/temporal-db-s3` |
-   | `authentik-pg` | `authentik-pg-backups` | `authentik/authentik-pg-s3` |
-   | `home-assistant` | `home-assistant-backups` | `home-assistant/home-assistant-backups-s3` |
+   copies nothing then, and reports no error. For the other databases, take the bucket
+   and the key from the table at the top.
 
 5. Put the values from 1Password back in the three itsaplan Secrets
    ([guide](../../README.md#itsaplan)). If itsaplan already runs, delete its pods,
@@ -222,9 +246,26 @@ Argo CD builds what Git describes: empty databases. So change Git before the
    Then [restore each one by its name](../../../home-assistant/README.md#backup-and-restore),
    because the new cluster makes newer archives of the empty volumes. Do it on the same
    day: the nightly backup deletes each archive that is older than 30 days.
-7. Look for your data in each database. An empty database is healthy too.
-8. After 14 days of new backups in R2, delete what nothing prunes. For `from-r2`, use
-   the port and the key of step 4, and do it for each database:
+7. Copy the books of Grimoire, and then the newest zip file of the notes vault:
+
+   ```sh
+   export GARAGE_KEY_FROM=grimoire/grimoire-worker-s3
+   ./offsite.sh copy "OFFSITE:<garage>/grimoire-private" GARAGE:grimoire-private
+
+   export GARAGE_KEY_FROM=factory-discord/bosun-notes-s3
+   ./offsite.sh lsf "OFFSITE:<garage>/bosun-notes"
+   ./offsite.sh copy ":archive:OFFSITE:<garage>/bosun-notes/<time>.zip" GARAGE:bosun-notes
+   ```
+
+   Do the last three commands for `bosun-artifacts` and `factory-itsaplan` too. An
+   rclone before 1.72 cannot read a zip file in R2. Then copy the file to the computer,
+   open it, and copy its directory to Garage. A zip file holds no content types, so a
+   browser can download a restored Markdown page and not show it.
+8. Look for your data in each database, and for the objects in each bucket of step 7. An
+   empty database is healthy too, and rclone reports no error for a wrong name.
+9. After 14 days of new backups in R2, and only if step 8 found everything, delete what
+   nothing prunes. For `from-r2`, use the port and the key of step 4, and do it for each
+   database:
 
    ```sh
    ./offsite.sh purge GARAGE:factory-db-backups/from-r2
@@ -238,7 +279,7 @@ its recovery after steps 1 and 4:
    [Home Assistant guide](../../../home-assistant/README.md#backup-and-restore).
 2. Delete the `Cluster`, and wait until its pods are gone. They archive one last WAL
    file when they stop.
-3. Purge the directory of the new `serverName` from the Garage bucket, as in step 8
+3. Purge the directory of the new `serverName` from the Garage bucket, as in step 9
    above. If `from` had a wrong name, purge `from-r2` too, and do step 4 above again.
 4. Start Argo CD for the Application. It makes the `Cluster` again. For `authentik-pg`,
    then delete the Authentik pods, because they hold the old database password.
@@ -249,6 +290,10 @@ its recovery after steps 1 and 4:
 - `failed to authenticate decrypted block`: the copy is damaged, or the password
   changed.
 - `0 backups in 12 objects`: the bucket in Garage holds no base backup and no archive.
+  With `0 objects`, the bucket is empty.
+- `parameter not set`: the Secret of this source has no key yet.
+  [garage_init.py](../garage/resources/garage_init.py) fills it in a run every 10
+  minutes, and its log names each refused key.
 - `cannot read when Garage made factory-db-backups`: Garage did not answer, or the key
   of the job has no access to this bucket. The job then copies and deletes nothing.
 - `R2 did not refuse: deletefile`: the bucket has no lock rule, or the rule has a prefix
@@ -259,6 +304,8 @@ its recovery after steps 1 and 4:
 
 After a changed object or a damaged copy, the job keeps the first copy. It fails each
 day until Garage deletes the object. This takes about 4 days for a database and 30
-days for Home Assistant. The next backup is a complete new copy. To end the failure
-sooner, remove the lock rule, delete the copy with `./offsite.sh deletefile`, and add
-the rule again.
+days for Home Assistant. The next backup is a complete new copy. For
+`grimoire-private`, or to end the failure sooner, delete the copy with
+`./offsite.sh deletefile`. The next run then copies the object again. R2 refuses to delete
+a copy in its first 13 days. Then remove the lock rule, delete the copy, and add the rule
+again. The last three directories need no repair: the next run makes a new file.

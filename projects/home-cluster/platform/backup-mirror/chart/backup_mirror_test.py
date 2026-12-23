@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import textwrap
 import time
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -48,6 +49,19 @@ def load_values():
     return yaml.safe_load((CHART / "values.yaml").read_text())
 
 
+def sources(zipped=None):
+    """The sources, or only those with or without one zip file in each run."""
+    every = load_values()["sources"]
+    if zipped is None:
+        return every
+    return [source for source in every if bool(source.get("zip")) == zipped]
+
+
+def named(name):
+    (source,) = [source for source in sources() if source["name"] == name]
+    return source
+
+
 def load_garage_init():
     spec = importlib.util.spec_from_file_location(
         "garage_init", PLATFORM / "garage/resources/garage_init.py"
@@ -57,18 +71,38 @@ def load_garage_init():
     return module
 
 
+def claims(docs):
+    """What each Garage claim in these manifests asks for."""
+    return [
+        doc["data"]
+        for doc in docs
+        if doc["kind"] == "ConfigMap" and doc["metadata"]["namespace"] == "garage"
+    ]
+
+
+def grimoire(name):
+    path = PLATFORM.parents[1] / "grimoire/data/resources" / name
+    return [doc for doc in yaml.safe_load_all(path.read_text()) if doc]
+
+
 def garage_writers():
-    """The Secret with the key that can write to each bucket."""
-    return {
-        bucket: f"{namespace}/{secret}"
-        for bucket, namespace, secret, *access in load_garage_init().GRANTS
-        if not access
-    }
+    """The Secrets with a key that can write to each bucket."""
+    writers = {}
+    for bucket, namespace, secret, *access in load_garage_init().GRANTS:
+        if not access:
+            writers.setdefault(bucket, []).append(f"{namespace}/{secret}")
+    for claim in claims(grimoire("storage.yaml")):
+        if claim["access"] == "readwrite":
+            key = f"{claim['namespace']}/{claim['secretName']}"
+            writers.setdefault(claim["bucket"], []).append(key)
+    return writers
 
 
 # The scripts call the real rclone through this program. It logs each call and turns
 # each S3 remote into a directory, so that a test can read and damage the files. The
 # list of the bucket BAD_LIST ends with an error, after the objects that came first.
+# The object CHANGED gets other bytes of the same size after its copy, before the check
+# of the copy.
 # R2 refuses what the bucket lock and the limits of the token forbid. ANSWERS changes the
 # answer, and null lets the command through.
 RCLONE = """
@@ -84,6 +118,11 @@ for key, value in os.environ.items():
 if "lsf" in sys.argv and sys.argv[-1] == env.get("BAD_LIST"):
     subprocess.run([env["REAL_RCLONE"], *sys.argv[1:]], env=env)
     sys.exit(1)
+if "check" in sys.argv and "CHANGED" in env:
+    with open(env["CHANGED"], "r+b") as changed:
+        data = changed.read()
+        changed.seek(0)
+        changed.write(data.swapcase())
 answers = {"deletefile": "ObjectLockedByBucketPolicy", "R2:factory-public": "AccessDenied"}
 for word, code in {**answers, **json.loads(env.get("ANSWERS", "{}"))}.items():
     if word in sys.argv and code:
@@ -117,8 +156,8 @@ MARKER = b"plain text of a backup"
 MINUTE, HOUR, DAY = 60, 3600, 86400
 # The names of two Garages in R2: the time when each one made the first bucket.
 LOST, REBUILT = "20261114T103321", "20270102T080910"
-# The start time of a run.
-FIRST = "20261224T040002"
+# The start times of two runs.
+FIRST, SECOND = "20261224T040002", "20261225T040003"
 
 
 def offsite_item():
@@ -132,11 +171,14 @@ def offsite_item():
     }
 
 
-def mirror_job():
-    """The container's command, and its environment with each Secret filled in."""
+def mirror_job(without=None):
+    """The container's command, and its environment. Each Secret is filled in, except
+    the one of the source `without`."""
     values = load_values()
     secrets = {values["r2"]["secretName"]: offsite_item()}
     for source in values["sources"]:
+        if source == without:
+            continue
         secrets[source["secretName"]] = {
             "AWS_ACCESS_KEY_ID": "example-reader",
             "AWS_SECRET_ACCESS_KEY": "example-reader-secret",
@@ -153,6 +195,8 @@ def mirror_job():
             env[var["name"]] = var["value"]
         else:
             ref = var["valueFrom"]["secretKeyRef"]
+            if ref.get("optional") and ref["name"] not in secrets:
+                continue
             env[var["name"]] = secrets[ref["name"]][ref["key"]]
     return container["command"], env
 
@@ -200,7 +244,7 @@ def cluster_spec(directory):
 
 
 class Lab:
-    """Garage and R2 as directories. Each source holds one base backup."""
+    """Garage and R2 as directories. Each source holds one object."""
 
     def __init__(self, root):
         self.root, self.garage, self.made = root, root / "garage", LOST
@@ -212,7 +256,7 @@ class Lab:
             program = root / "bin" / name
             program.write_text(f"#!{shutil.which('python3')}\n{body}")
             program.chmod(0o755)
-        for source in load_values()["sources"]:
+        for source in sources():
             self.put(source, "base/1/data.tar.gz", HOUR)
 
     def held(self, source):
@@ -225,11 +269,16 @@ class Lab:
         """A new Garage. It holds the first backups of empty databases."""
         shutil.rmtree(self.garage)
         self.made = REBUILT
-        for source in load_values()["sources"]:
+        for source in sources():
             self.put(source, "base/2/data.tar.gz", HOUR)
 
     def copies(self, source):
+        """The copies of a source that gets no zip files."""
         return self.r2 / self.made / source["prefix"] / f"{source['name']}-v1"
+
+    def zips(self, source):
+        """The zip files of a source that gets one in each run."""
+        return self.r2 / self.made / source["prefix"]
 
     def run(self, command, env):
         """The result of the command, and the calls of rclone."""
@@ -262,15 +311,25 @@ class Lab:
             assert value not in result.stdout + result.stderr
         return result, calls
 
-    def job(self, now=FIRST, **changes):
+    def job(self, now=FIRST, without=None, **changes):
         # Garage makes the buckets one after the other. rclone gives the time of a
         # bucket as the time of its directory.
         made = calendar.timegm(time.strptime(self.made, "%Y%m%dT%H%M%S"))
-        for number, source in enumerate(load_values()["sources"]):
+        for number, source in enumerate(sources()):
             if (bucket := self.garage / source["bucket"]).exists():
                 os.utime(bucket, (made + number, made + number))
-        command, env = mirror_job()
+        command, env = mirror_job(without)
         return self.run(command, {**env, "NOW": now, **changes})
+
+    def opened(self, source, now):
+        """The files in a zip file, after its copy to a computer."""
+        copy = f"OFFSITE:{self.made}/{source['prefix']}/{now}.zip"
+        result, _ = self.offsite("copy", copy, str(self.root / "opened"))
+        assert result.returncode == 0, result.stderr
+        with zipfile.ZipFile(self.root / "opened" / f"{now}.zip") as files:
+            return {
+                i.filename: files.read(i) for i in files.infolist() if not i.is_dir()
+            }
 
     def offsite(self, *args, fields=None, **env):
         return self.operator(["./offsite.sh", *args], fields, **env)
@@ -295,19 +354,26 @@ def copied(garage, base, now=FIRST):
     """The names in R2 after a good run, when each source holds this one backup."""
     return {
         f"{garage}/{source['prefix']}/{source['name']}-v1/base/{base}/data.tar.gz.bin"
-        for source in load_values()["sources"]
-    } | {f"{garage}/lock-test/{now}.bin"}
+        for source in sources(zipped=False)
+    } | {
+        *(f"{garage}/{s['prefix']}/{now}.zip.bin" for s in sources(zipped=True)),
+        f"{garage}/lock-test/{now}.bin",
+    }
+
+
+def failures(result):
+    return re.findall(r"^mirror failed for (.*)$", result.stderr, re.M)
 
 
 def test_mirror_copies_each_source_encrypted(lab):
-    sources = load_values()["sources"]
-    lab.put(sources[0], "wals/2.gz", 10 * MINUTE)
+    lab.put(sources()[0], "wals/2.gz", 10 * MINUTE)
     result, calls = lab.job()
     assert result.returncode == 0, result.stderr
     # The WAL file waits for the next run.
     assert set(tree(lab.r2)) == copied(LOST, 1)
+    # A zip file holds the names of its objects.
     for data in tree(lab.r2).values():
-        assert MARKER not in data
+        assert MARKER not in data and b"data.tar.gz" not in data
     # A directory hides a missing flag here: it has only one time for each file, and
     # Garage deletes nothing during this run.
     for call in calls:
@@ -317,16 +383,18 @@ def test_mirror_copies_each_source_encrypted(lab):
         assert "check" not in call["args"] or "--one-way" in call["args"]
     assert [call["args"][3] for call in calls] == [
         *("obscure", "obscure", "lsf", "rcat"),
-        *("lsf", "copy", "check", "delete") * len(sources),
+        *("lsf", "copy", "check", "delete") * len(sources(zipped=False)),
+        *("lsf", "archive", "check", "delete") * len(sources(zipped=True)),
         *("lsf", "deletefile", "lsf", "delete"),
     ]
 
 
 def test_a_good_run_deletes_only_old_copies_that_garage_does_not_hold(lab):
-    source = load_values()["sources"][0]
+    source, books = sources()[0], named("grimoire-private")
     lab.put(source, "wals/held.gz", 20 * DAY)
     for name, age in {"base/0/data.tar.gz": 15 * DAY, "wals/1.gz": 13 * DAY}.items():
         write(lab.copies(source) / f"{name}.bin", age)
+    write(lab.copies(books) / "base/0/data.tar.gz.bin", 3650 * DAY)
     result, _ = lab.job()
     assert result.returncode == 0, result.stderr
     assert set(tree(lab.copies(source))) == {
@@ -334,6 +402,33 @@ def test_a_good_run_deletes_only_old_copies_that_garage_does_not_hold(lab):
         "wals/1.gz.bin",
         "wals/held.gz.bin",
     }
+    # A book stays in Garage for years. So after a wrong delete, its copy is old too.
+    names = {"base/0/data.tar.gz.bin", "base/1/data.tar.gz.bin"}
+    assert set(tree(lab.copies(books))) == names
+
+
+def test_a_good_run_deletes_old_zip_files(lab):
+    source = named("bosun-notes")
+    for name, age in {"20261209T040001": 15 * DAY, "20261211T040001": 13 * DAY}.items():
+        write(lab.zips(source) / f"{name}.zip.bin", age)
+    result, _ = lab.job()
+    assert result.returncode == 0, result.stderr
+    names = {"20261211T040001.zip.bin", f"{FIRST}.zip.bin"}
+    assert set(tree(lab.zips(source))) == names
+
+
+def test_each_run_keeps_the_version_of_an_object_that_changes_in_place(lab):
+    source, name = named("bosun-notes"), "plan [draft] (2).md"
+    versions = {FIRST: b"first version", SECOND: b"second version"}
+    for now, data in versions.items():
+        lab.put(source, name, 0, data)
+        result, _ = lab.job(now)
+        assert result.returncode == 0, result.stderr
+    for now, data in versions.items():
+        assert lab.opened(source, now) == {
+            f"bosun-notes-v1/{name}": data,
+            "bosun-notes-v1/base/1/data.tar.gz": MARKER,
+        }
 
 
 def test_a_rebuilt_cluster_cannot_delete_the_copies_of_the_lost_one(lab):
@@ -356,7 +451,7 @@ def test_the_job_changes_nothing_in_r2_without_the_name_of_its_directory(lab):
     write(lab.r2 / LOST / "temporal-db/temporal-db-v1/base/0/data.tar.gz.bin", 15 * DAY)
     before = tree(lab.r2)
     # Garage shows a key only the buckets that the key can use.
-    shutil.rmtree(lab.garage / load_values()["sources"][0]["bucket"])
+    shutil.rmtree(lab.garage / sources()[0]["bucket"])
     result, _ = lab.job()
     assert result.returncode == 1
     assert "cannot read when Garage made factory-db-backups" in result.stderr
@@ -374,12 +469,12 @@ def test_the_job_changes_nothing_in_r2_without_the_name_of_its_directory(lab):
     ],
 )
 def test_a_fault_fails_the_job_and_keeps_every_copy_of_its_source(lab, fault):
-    sources = load_values()["sources"]
-    faulty, others = sources[1], [sources[0], *sources[2:]]
+    faulty = named("temporal-db")
+    others = [source for source in sources(zipped=False) if source != faulty]
     changes = {}
     result, _ = lab.job()
     assert result.returncode == 0, result.stderr
-    for source in sources:
+    for source in sources(zipped=False):
         write(lab.copies(source) / "base/0/data.tar.gz.bin", 15 * DAY)
     if fault == "changed object":
         lab.put(faulty, "base/1/data.tar.gz", HOUR, MARKER.upper())
@@ -392,13 +487,69 @@ def test_a_fault_fails_the_job_and_keeps_every_copy_of_its_source(lab, fault):
     if fault == "no base backup":
         lab.put(faulty, "wals/1.gz", HOUR)
     before = tree(lab.copies(faulty))
-    result, _ = lab.job(**changes)
+    result, _ = lab.job(SECOND, **changes)
     assert result.returncode == 1
-    failures = re.findall(r"^mirror failed for (.*)$", result.stderr, re.M)
-    assert failures == [faulty["name"]]
+    assert failures(result) == [faulty["name"]]
     assert tree(lab.copies(faulty)) == before
     for source in others:
-        assert set(tree(lab.copies(source))) == {"base/1/data.tar.gz.bin"}
+        old = "base/0/data.tar.gz.bin" in tree(lab.copies(source))
+        assert old == (source["name"] == "grimoire-private")
+        assert "base/1/data.tar.gz.bin" in tree(lab.copies(source))
+
+
+@pytest.mark.parametrize("fault", ["changed object", "unfinished list"])
+def test_a_fault_fails_the_job_and_keeps_every_zip_file_of_its_source(lab, fault):
+    faulty = named("bosun-notes")
+    note = lab.held(faulty) / "base/1/data.tar.gz"
+    old = "20261209T040001.zip.bin"
+    for source in sources(zipped=True):
+        write(lab.zips(source) / old, 15 * DAY)
+    changes = {}
+    if fault == "changed object":
+        changes["CHANGED"] = str(note)
+    else:
+        changes["BAD_LIST"] = f"SRC{sources().index(faulty)}:{faulty['bucket']}"
+    result, _ = lab.job(**changes)
+    assert result.returncode == 1
+    assert failures(result) == [faulty["name"]]
+    for source in sources(zipped=True):
+        assert (old in tree(lab.zips(source))) == (source == faulty)
+
+
+def test_an_empty_bucket_keeps_its_old_zip_files(lab):
+    """They are the last copies when somebody deleted the objects by mistake. The tracker
+    can have no attachments. Bosun's tools cannot empty the other two buckets."""
+    for source in sources(zipped=True):
+        (lab.held(source) / "base/1/data.tar.gz").unlink()
+        write(lab.zips(source) / "20261209T040001.zip.bin", 15 * DAY)
+    result, _ = lab.job()
+    assert result.returncode == 1
+    assert failures(result) == ["bosun-notes", "bosun-artifacts"]
+    for source in sources(zipped=True):
+        assert set(tree(lab.zips(source))) == {"20261209T040001.zip.bin"}
+
+
+def test_books_need_no_backup_among_them(lab):
+    source = named("grimoire-private")
+    book = lab.held(source) / "base/1/data.tar.gz"
+    book.rename(book.with_name("page.jpeg"))
+    result, _ = lab.job()
+    assert result.returncode == 0, result.stderr
+    assert set(tree(lab.copies(source))) == {"base/1/page.jpeg.bin"}
+    book.with_name("page.jpeg").unlink()
+    result, _ = lab.job(SECOND)
+    assert failures(result) == [source["name"]]
+
+
+@pytest.mark.parametrize("name", ["temporal-db", "bosun-notes"])
+def test_a_source_without_its_key_fails_alone(lab, name):
+    result, _ = lab.job(without=named(name))
+    assert result.returncode == 1
+    assert failures(result) == [name]
+    assert {copy.split("/")[1] for copy in tree(lab.r2)} == {
+        *(source["prefix"] for source in sources() if source["name"] != name),
+        "lock-test",
+    }
 
 
 @pytest.mark.parametrize(
@@ -479,7 +630,7 @@ ARCHIVE = "home-assistant/home-assistant-20261222T033001Z.tar.gz"
 def backups(lab):
     """The files in Garage when the first cluster is lost, after their copy to R2.
     The cluster is rebuilt, and its own job has run."""
-    database, *_, files = load_values()["sources"]
+    database, files = named("factory-db"), named("home-assistant")
     lab.put(database, "base/1/backup.info", HOUR)
     lab.put(database, "wals/1.gz", HOUR, MARKER * 1000)
     write(lab.garage / files["bucket"] / ARCHIVE, HOUR)
@@ -492,43 +643,50 @@ def backups(lab):
 
 
 def test_readme_restores_the_lost_cluster_from_r2(lab, backups):
-    """This test does steps 3, 4, 6 and 8 in this order."""
-    new = tree(lab.garage)
+    """This test does steps 3, 4, 6, 7 and 9 in this order."""
+    held = tree(lab.garage)
     writers = garage_writers()
 
     def step(text, key="", **names):
         command = readme_commands(text, garage=LOST, **names)
         result, calls = lab.operator(command, GARAGE_KEY_FROM=key)
         assert result.returncode == 0, result.stderr
-        return result.stdout.split(), calls[-1]["env"]
+        for call in calls:
+            for bucket in re.findall(r"^GARAGE:([^/]+)", "\n".join(call["args"]), re.M):
+                used = call["env"]["RCLONE_CONFIG_GARAGE_ACCESS_KEY_ID"]
+                assert used.removesuffix("/AWS_ACCESS_KEY_ID") in writers[bucket]
+        return result.stdout.split()
 
-    shown, _ = step("--include backup.info")
     base = "factory-db/factory-db-v1/base/1/backup.info"
-    assert shown == [f"{LOST}/", f"{REBUILT}/", base]
+    assert step("--include backup.info") == [f"{LOST}/", f"{REBUILT}/", base]
 
-    bucket = "factory-db-backups"
-    shown, env = step("port-forward")
-    assert shown == ["1/"]
-    key = f"{writers[bucket]}/AWS_ACCESS_KEY_ID"
-    assert env["RCLONE_CONFIG_GARAGE_ACCESS_KEY_ID"] == key
+    assert step("port-forward") == ["1/"]
     restored = {
         name.replace("/factory-db-v1/", "/from-r2/"): data
         for name, data in backups.items()
-        if name.startswith(f"{bucket}/")
+        if name.startswith("factory-db-backups/")
     }
-    assert tree(lab.garage) == {**new, **restored}
+    assert tree(lab.garage) == {**held, **restored}
 
-    bucket = "home-assistant-backups"
-    shown, env = step("archive=", time="20261222T033001Z")
-    assert ARCHIVE in shown
-    key = f"{writers[bucket]}/AWS_ACCESS_KEY_ID"
-    assert env["RCLONE_CONFIG_GARAGE_ACCESS_KEY_ID"] == key
-    new[f"{bucket}/{ARCHIVE}"] = backups[f"{bucket}/{ARCHIVE}"]
-    assert tree(lab.garage) == {**new, **restored}
+    assert ARCHIVE in step("archive=", time="20261222T033001Z")
+    held |= {
+        name: data
+        for name, data in backups.items()
+        if name == f"home-assistant-backups/{ARCHIVE}"
+    }
+    assert tree(lab.garage) == {**held, **restored}
+
+    assert step(":archive:", time=FIRST) == [f"{FIRST}.zip"]
+    held |= {
+        name: data
+        for name, data in backups.items()
+        if name.startswith(("grimoire-private/", "bosun-notes/"))
+    }
+    assert tree(lab.garage) == {**held, **restored}
 
     copies = tree(lab.r2)
     step("purge", key="factory-db/factory-db-s3")
-    assert tree(lab.garage) == new
+    assert tree(lab.garage) == held
     assert tree(lab.r2) == {
         name: data for name, data in copies.items() if name.startswith(REBUILT)
     }
@@ -608,6 +766,20 @@ def test_readme_recovery_changes_only_the_directories_of_a_database():
     assert len({names[1], old["parameters"]["serverName"], "from-r2"}) == 3
 
 
+def test_readme_recovery_of_grimoire_has_the_names_of_its_database():
+    text = " ".join((CHART.parent / "README.md").read_text().split())
+    (cluster,) = [
+        doc["spec"] for doc in grimoire("database.yaml") if doc["kind"] == "Cluster"
+    ]
+    names = re.findall(r"the database `(\S+)` and the owner `(\S+)`, and no SQL", text)
+    initdb = cluster["bootstrap"]["initdb"]
+    assert names == [(initdb["database"], initdb["owner"])]
+    (new,) = re.findall(r"In `backup`, the new `serverName` is `(\S+)`", text)
+    store = cluster["backup"]["barmanObjectStore"]
+    assert len({new, store["serverName"], "from-r2"}) == 3
+    assert store["destinationPath"].split("/")[2] == named("grimoire")["bucket"]
+
+
 def test_readme_recovery_of_authentik_reads_the_copied_backups(tmp_path):
     """The chart takes no database or owner from its other values for a recovery."""
     chart = PLATFORM / "authentik/chart"
@@ -666,6 +838,21 @@ def test_staged_render_is_suspended_and_restricted():
         "readOnlyRootFilesystem": True,
         "capabilities": {"drop": ["ALL"]},
     }
+
+
+def test_the_pod_waits_for_the_r2_key_but_not_for_a_garage_key():
+    (cronjob,) = [doc for doc in render_docs() if doc["kind"] == "CronJob"]
+    pod = cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    (container,) = pod["containers"]
+    refs = [
+        var["valueFrom"]["secretKeyRef"]
+        for var in container["env"]
+        if "valueFrom" in var
+    ]
+    garage = {source["secretName"] for source in sources()}
+    assert {ref["name"] for ref in refs} == {load_values()["r2"]["secretName"], *garage}
+    for ref in refs:
+        assert ref.get("optional", False) == (ref["name"] in garage)
 
 
 def test_unsuspended_without_onepassword_fails_closed():
@@ -737,32 +924,60 @@ def test_garage_readonly_grants_and_secrets_match():
     expected_grants = [
         (source["bucket"], "backup-mirror", source["secretName"], "read")
         for source in values["sources"]
+        if not source.get("claim")
     ]
     actual_grants = [g for g in garage.GRANTS if g[1] == "backup-mirror"]
     assert actual_grants == expected_grants
-    for source in values["sources"]:
-        assert source["bucket"] in garage.BUCKETS
-        assert {
+    for bucket, *_ in expected_grants:
+        assert bucket in garage.BUCKETS
+    assert app["ignoreDifferences"] == [
+        {
             "kind": "Secret",
             "namespace": "backup-mirror",
-            "name": source["secretName"],
+            "name": name,
             "jsonPointers": ["/data"],
-        } in app["ignoreDifferences"]
+        }
+        for name in expected_secrets
+    ]
 
 
-def test_readme_names_the_key_that_can_write_to_each_bucket():
+# invariant: PLAT-8
+def test_garage_accepts_each_claim(monkeypatch):
+    """The bootstrap Job of Garage reads the claims with this code and owner list."""
+    garage = load_garage_init()
+    maps = [doc for doc in render_docs() if doc["kind"] == "ConfigMap"]
+    for doc in maps:
+        assert doc["metadata"]["labels"] == {garage.CLAIM_LABEL: "true"}
+    monkeypatch.setattr(garage, "k8s", lambda *_: {"metadata": {}, "items": maps})
+    claimed = [source for source in sources() if source.get("claim")]
+    assert list(garage.discover_grants()) == [
+        (source["bucket"], "backup-mirror", source["secretName"], "read")
+        for source in claimed
+    ]
+    owners = json.loads((PLATFORM / "garage/resources/bucket-owners.json").read_text())
+    assert {
+        bucket: owner["backup-mirror"]
+        for bucket, owner in owners.items()
+        if "backup-mirror" in owner
+    } == {source["bucket"]: "read" for source in claimed}
+
+
+def test_readme_names_a_key_that_can_write_to_each_bucket():
     """Restoring needs these names when nobody can look them up in a cluster."""
     text = (CHART.parent / "README.md").read_text()
     rows = [
-        tuple(cell.strip(" `") for cell in line.split("|")[1:4])
+        tuple(cell.strip(" `") for cell in line.split("|")[1:5])
         for line in text.splitlines()
         if line.lstrip().startswith("| `")
     ]
-    writers = garage_writers()
-    assert rows == [
-        (source["prefix"], source["bucket"], writers[source["bucket"]])
-        for source in load_values()["sources"]
+    assert [(prefix, bucket) for prefix, bucket, *_ in rows] == [
+        (source["prefix"], source["bucket"]) for source in sources()
     ]
+    # The README says that the last three directories get zip files.
+    assert sources()[-3:] == sources(zipped=True)
+    writers = garage_writers()
+    for _, bucket, _, key in rows:
+        assert key in writers[bucket]
 
 
 def test_network_policies_allow_only_garage_r2_and_dns():

@@ -25,23 +25,71 @@ onepassword:
   item: factory-r2-offsite-backups
 
 # The first bucket gives the directory in R2 its name (templates/cronjob.yaml).
+# holds: the job fails if no object name matches this pattern. Without a pattern, the
+#   bucket can be empty.
+# zip: each run makes one zip file of the bucket, because its objects change in place,
+#   or because Cloudflare must not see their names.
+# keep: replaces the time above for one source.
+# claim: this chart asks Garage for the read key (templates/secrets.yaml). The other
+#   keys are in GRANTS of ../../garage/resources/garage_init.py.
 sources:
   - name: factory-db
     bucket: factory-db-backups
     prefix: factory-db
     secretName: backup-mirror-factory-db-s3
+    holds: "[.]tar"
   - name: temporal-db
     bucket: temporal-db-backups
     prefix: temporal-db
     secretName: backup-mirror-temporal-db-s3
+    holds: "[.]tar"
   - name: authentik-pg
     bucket: authentik-pg-backups
     prefix: authentik-pg
     secretName: backup-mirror-authentik-pg-s3
+    holds: "[.]tar"
   - name: home-assistant
     bucket: home-assistant-backups
     prefix: home-assistant
     secretName: backup-mirror-home-assistant-s3
+    holds: "[.]tar"
+  - name: grimoire
+    bucket: grimoire-backups
+    prefix: grimoire
+    secretName: backup-mirror-grimoire-s3
+    holds: "[.]tar"
+    claim: true
+  # Books and handouts. They stay in Garage for years. So most copies are older than 14
+  # days, and a wrong delete in Garage would reach them in the next run.
+  - name: grimoire-private
+    bucket: grimoire-private
+    prefix: grimoire-private
+    secretName: backup-mirror-grimoire-private-s3
+    holds: "."
+    keep: 100y
+    claim: true
+  # Bosun's tools cannot empty this bucket or the next one, so an empty one is a loss.
+  - name: bosun-notes
+    bucket: bosun-notes
+    prefix: bosun-notes
+    secretName: backup-mirror-bosun-notes-s3
+    holds: "."
+    zip: true
+    claim: true
+  - name: bosun-artifacts
+    bucket: bosun-artifacts
+    prefix: bosun-artifacts
+    secretName: backup-mirror-bosun-artifacts-s3
+    holds: "."
+    zip: true
+    claim: true
+  # Attachments of the tracker. It had none on 2026-12-23.
+  - name: factory-itsaplan
+    bucket: factory-itsaplan
+    prefix: factory-itsaplan
+    secretName: backup-mirror-factory-itsaplan-s3
+    zip: true
+    claim: true
 
 resources:
   requests:
