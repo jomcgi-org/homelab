@@ -6,17 +6,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/crc32"
 	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"io"
+	"io/fs"
 	"log"
 	"math"
 	"mime/multipart"
@@ -46,36 +42,6 @@ func metadata(ctx context.Context, path string) (camera, error) {
 		return camera{}, err
 	}
 	return readTIFF(bytes.TrimPrefix(data, []byte("Exif\x00\x00")))
-}
-
-// Pillow verifies PNG chunk checksums before accepting metadata. Stream the
-// raster through CRC32 so even a large IDAT needs only a small copy buffer.
-func verifyPNG(f *os.File) error {
-	if _, err := f.Seek(8, io.SeekStart); err != nil {
-		return err
-	}
-	for {
-		var chunk [8]byte
-		if _, err := io.ReadFull(f, chunk[:]); err != nil {
-			return err
-		}
-		size := int64(binary.BigEndian.Uint32(chunk[:4]))
-		crc := crc32.NewIEEE()
-		crc.Write(chunk[4:])
-		if _, err := io.CopyN(crc, f, size); err != nil {
-			return err
-		}
-		var checksum [4]byte
-		if _, err := io.ReadFull(f, checksum[:]); err != nil {
-			return err
-		}
-		if crc.Sum32() != binary.BigEndian.Uint32(checksum[:]) {
-			return errors.New("invalid PNG checksum")
-		}
-		if string(chunk[4:]) == "IEND" {
-			return nil
-		}
-	}
 }
 
 func respond(w http.ResponseWriter, status int, value any) {
@@ -164,22 +130,9 @@ func (s service) store(w http.ResponseWriter, r *http.Request, q url.Values, p *
 		reject(w, 422, fmt.Sprintf("image too small (%d bytes), likely corrupt or an error body", n))
 		return
 	}
-	if _, err = f.Seek(0, 0); err != nil {
-		reject(w, 500, "private storage unavailable")
-		return
-	}
-	_, format, err := image.DecodeConfig(f)
-	if err != nil {
-		var header [12]byte
-		_, headErr := f.ReadAt(header[:], 0)
-		if headErr == nil && string(header[:4]) == "RIFF" && string(header[8:]) == "WEBP" && int64(binary.LittleEndian.Uint32(header[4:8]))+8 <= n {
-			format = "webp"
-			err = exec.CommandContext(r.Context(), "identify", "-ping", "webp:"+f.Name()+"[0]").Run()
-		}
-	} else if format == "png" {
-		err = verifyPNG(f)
-	} else if format == "jpeg" {
-		err = decodeJPEG(f)
+	format, err := decodeRaster(f)
+	if errors.Is(err, image.ErrFormat) {
+		format, err = "webp", decodeWebP(r.Context(), f, n)
 	}
 	if err != nil {
 		reject(w, 422, "not a valid image")
@@ -205,7 +158,12 @@ func (s service) store(w http.ResponseWriter, r *http.Request, q url.Values, p *
 	id := hex.EncodeToString(hash.Sum(nil)[:6])
 	key := "img_" + id + ".jpg"
 	var zone string
-	if err := s.db.QueryRowContext(r.Context(), "SELECT timezone FROM trips.trips WHERE slug=$1", q.Get("trip")).Scan(&zone); err != nil {
+	err = s.db.QueryRowContext(r.Context(), "SELECT timezone FROM trips.trips WHERE slug=$1", q.Get("trip")).Scan(&zone)
+	if errors.Is(err, sql.ErrNoRows) {
+		reject(w, 404, "trip not found")
+		return
+	}
+	if err != nil {
 		reject(w, 500, "trip unavailable")
 		return
 	}
@@ -251,11 +209,14 @@ func (s service) store(w http.ResponseWriter, r *http.Request, q url.Values, p *
 			light = &lv
 		}
 	}
-	if err = f.Sync(); err != nil {
-		reject(w, 500, "private storage unavailable")
+	if err = f.Sync(); err == nil {
+		err = s.keep(f.Name(), key, hash.Sum(nil))
+	}
+	if errors.Is(err, errTaken) {
+		reject(w, 409, err.Error())
 		return
 	}
-	if err = os.Rename(f.Name(), filepath.Join(s.originals, key)); err != nil {
+	if err != nil {
 		reject(w, 500, "private storage unavailable")
 		return
 	}
@@ -264,6 +225,53 @@ func (s service) store(w http.ResponseWriter, r *http.Request, q url.Values, p *
 		return
 	}
 	respond(w, 201, map[string]string{"id": id, "image": key})
+}
+
+var errTaken = errors.New("another photo has this key")
+
+// keep gives a complete upload its name. The name holds only 48 bits of the
+// digest, so it can belong to another photo, which the upload must not replace.
+// A stored file that cannot be read, or whose bytes do not match its own name, is
+// damaged, and the upload replaces it. The directory sync makes the name survive
+// a power loss, because the caller can delete its copy after a 201.
+func (s service) keep(upload, key string, digest []byte) error {
+	path := filepath.Join(s.originals, key)
+	err := os.Link(upload, path)
+	if errors.Is(err, fs.ErrExist) {
+		held, damage := fileDigest(path)
+		if damage == nil && !bytes.Equal(held[:6], digest[:6]) {
+			damage = errors.New("its bytes do not match its name")
+		}
+		switch {
+		case damage != nil:
+			log.Printf("replace damaged original %s: %v", key, damage)
+			err = os.Rename(upload, path)
+		case !bytes.Equal(held, digest):
+			err = errTaken
+		default:
+			err = nil
+		}
+	}
+	if err != nil {
+		return err
+	}
+	dir, err := os.Open(s.originals)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
+
+func fileDigest(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	hash := sha256.New()
+	_, err = io.Copy(hash, f)
+	return hash.Sum(nil), err
 }
 
 // An approval covers the published values it was given for. A replay that

@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -18,7 +19,17 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/internal/pgtest"
 )
 
-func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
+// The test binary stands in for exiftool and identify. The service finds them
+// on PATH as symlinks to this binary, so the test needs no host tools.
+func TestMain(m *testing.M) {
+	switch filepath.Base(os.Args[0]) {
+	case "exiftool":
+		os.Exit(fakeExiftool(os.Args[1:]))
+	case "identify":
+		os.Exit(fakeIdentify(os.Args[1:]))
+	}
+	os.Exit(pgtest.Main(m))
+}
 
 func setup(t *testing.T) (service, *sql.DB) {
 	t.Helper()
@@ -74,7 +85,7 @@ func fixture(t *testing.T, name string) []byte {
 	return data
 }
 
-// Invalid uploads keep the hub's status codes and write nothing.
+// Invalid uploads write nothing.
 func TestInvalidUploads(t *testing.T) {
 	s, db := setup(t)
 	photo := fixture(t, "geotagged.jpg")
@@ -95,7 +106,7 @@ func TestInvalidUploads(t *testing.T) {
 		{"truncated raster", "trip=yukon", photo[:(scan+len(photo))/2], 422},
 		{"truncated raster with end marker", "trip=yukon", append(append([]byte{}, photo[:scan+16]...), 255, 0xd9), 422},
 		{"no GPS", "trip=yukon", fixture(t, "no_gps.jpg"), 422},
-		{"unknown trip", "trip=nowhere", photo, 500},
+		{"unknown trip", "trip=nowhere", photo, 404},
 	}
 	for _, c := range cases {
 		if status, out := upload(t, s, c.query, c.image); status != c.status || out["detail"] == nil {
@@ -108,6 +119,52 @@ func TestInvalidUploads(t *testing.T) {
 	}
 	if files, _ := filepath.Glob(filepath.Join(s.originals, "*")); len(files) != 0 {
 		t.Fatalf("invalid uploads left files: %v", files)
+	}
+}
+
+// These two photos differ only after the end marker, and their digests share
+// the first 48 bits. The second must not replace the first.
+func TestKeyOfAnotherPhoto(t *testing.T) {
+	s, db := setup(t)
+	photo := append(fixture(t, "geotagged.jpg"), "3773ab7be8bf"...)
+	other := append(fixture(t, "geotagged.jpg"), "52b9914dbd81"...)
+	status, first := upload(t, s, "trip=yukon&tags=lake", photo)
+	if status != 201 || first["id"] != "5ca8b77419a6" {
+		t.Fatalf("first photo: %d %v", status, first)
+	}
+	if status, out := upload(t, s, "trip=yukon&tags=home", other); status != 409 {
+		t.Errorf("photo with the key of another photo: %d %v, want 409", status, out)
+	}
+	path := filepath.Join(s.originals, first["image"].(string))
+	holds := func() {
+		t.Helper()
+		if stored, err := os.ReadFile(path); err != nil || !bytes.Equal(stored, photo) {
+			t.Fatalf("the original is not the first photo (%v)", err)
+		}
+		if names, _ := filepath.Glob(filepath.Join(s.originals, "*")); len(names) != 1 {
+			t.Fatalf("private storage holds %v, want one original", names)
+		}
+	}
+	holds()
+	var tag string
+	if err := db.QueryRow("SELECT tags[1] FROM trips.points").Scan(&tag); err != nil || tag != "lake" {
+		t.Fatalf("the point has tag %q (%v), want that of the first photo", tag, err)
+	}
+	// A damaged original no longer matches its name, or cannot be read. A replay
+	// repairs it.
+	for damage, spoil := range map[string]func() error{
+		"half a file": func() error { return os.WriteFile(path, photo[:len(photo)/2], 0o600) },
+		"no content": func() error {
+			return errors.Join(os.Remove(path), os.Symlink(filepath.Join(s.originals, "gone"), path))
+		},
+	} {
+		if err := spoil(); err != nil {
+			t.Fatal(err)
+		}
+		if status, out := upload(t, s, "trip=yukon&tags=lake", photo); status != 201 {
+			t.Fatalf("replay over %s: %d %v", damage, status, out)
+		}
+		holds()
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/jpeg"
 	"runtime"
+	"runtime/debug"
 	"testing"
 	"time"
 )
@@ -37,9 +38,13 @@ func TestOneRasterAtATime(t *testing.T) {
 	second := &gate{Reader: bytes.NewReader(photo), started: make(chan struct{}), open: make(chan struct{})}
 	close(second.open)
 	decoded := make(chan error, 2)
-	go func() { decoded <- decodeJPEG(first) }()
+	decode := func(photo *gate) {
+		_, err := decodeRaster(photo)
+		decoded <- err
+	}
+	go decode(first)
 	<-first.started
-	go func() { decoded <- decodeJPEG(second) }()
+	go decode(second)
 	select {
 	case <-second.started:
 		t.Error("two rasters are in memory")
@@ -53,20 +58,24 @@ func TestOneRasterAtATime(t *testing.T) {
 	}
 }
 
-// The next upload starts to decode with the memory of the last raster free.
+// The next raster starts with the memory of the last one free. ImageMagick can
+// decode it, so the memory must go back to the pod.
 func TestRasterIsFreed(t *testing.T) {
 	var photo bytes.Buffer
-	if err := jpeg.Encode(&photo, image.NewGray(image.Rect(0, 0, 3000, 3000)), nil); err != nil {
+	if err := jpeg.Encode(&photo, image.NewGray(image.Rect(0, 0, 6000, 6000)), nil); err != nil {
 		t.Fatal(err)
 	}
-	var before, after runtime.MemStats
-	runtime.GC()
-	runtime.ReadMemStats(&before)
-	if err := decodeJPEG(bytes.NewReader(photo.Bytes())); err != nil {
+	held := func() uint64 {
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return m.HeapSys - m.HeapReleased
+	}
+	debug.FreeOSMemory()
+	before := held()
+	if _, err := decodeRaster(bytes.NewReader(photo.Bytes())); err != nil {
 		t.Fatal(err)
 	}
-	runtime.ReadMemStats(&after)
-	if after.HeapAlloc > before.HeapAlloc+1<<20 {
-		t.Errorf("%d bytes of a 9 MB raster stay in memory", after.HeapAlloc-before.HeapAlloc)
+	if after := held(); after > before+8<<20 {
+		t.Errorf("the pod keeps %d MB after a raster of 36 MB", (after-before)>>20)
 	}
 }

@@ -34,12 +34,14 @@ old bytes for a year.
 
 The ingest tests use the hub's fixtures and a real PostgreSQL. They replay
 invalid uploads (missing fields, too small, not an image, truncated raster, no
-GPS, unknown trip) and duplicate uploads. The service decodes the full JPEG
-raster within a 100 MP bound, so a truncated scan fails even with an end
-marker. An identical replay keeps one row, its elevation and its approval. A
-replay that changes a published field, such as tags, revokes the approval in
-the same transaction. An unreadable camera time falls back to the upload time,
-and a replay of the same bytes keeps the stored time.
+GPS, unknown trip) and duplicate uploads. The service decodes the full raster
+of each photo, up to 100 MP and 65,500 pixels a side, so a truncated scan fails
+even with an end marker. ImageMagick decodes WebP files, and Go decodes the
+others. An EXIF location counts only with its two hemisphere letters. An
+identical replay keeps one row, its elevation and its approval. A replay that
+changes a published field, such as tags, revokes the approval in the same
+transaction. An unreadable camera time falls back to the upload time, and a
+replay of the same bytes keeps the stored time.
 
 The export tests run the exporter against a real PostgreSQL with approved and
 unapproved trips and points. They check that the bucket holds only WebP
@@ -47,6 +49,14 @@ variants of approved images and JSON with approved points and published
 fields. A derivative with EXIF, XMP, an ICC profile or an unknown chunk stops
 the export, and one that is public already is replaced. A failure at any rclone
 call leaves a manifest whose payloads are all complete.
+
+## Originals
+
+An original keeps every byte of its upload. Its name holds the first 48 bits of
+the SHA-256 digest, so two photos can have the same name. The service keeps the
+first photo and answers 409 to the second. A replay repairs an original that is
+unreadable or whose bytes no longer match its name. After a 201, the original
+survives a power loss, but the volume is one copy on one node and has no backup.
 
 ## Cutover
 
