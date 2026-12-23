@@ -251,7 +251,7 @@ stateDiagram-v2
 
 | Pass | Schedule | Effect now |
 | --- | --- | --- |
-| `github-reconcile` | Every 10 minutes | Starts or signals `PRReviewWorkflow` for each open PR |
+| `github-reconcile` | Every 10 minutes | Starts or signals `PRReviewWorkflow` for each open PR, and names its merge group when that has no check |
 | `itsaplan-reconcile` | Every 10 minutes | Starts work items |
 | `session-merge-closes` | Every 10 minutes | Moves the open issues in the `Closes` lines of a merged session PR to Done. It does not keep every rule of `HOME-1572-1` (HOME-2523) |
 | `orphan-sweep` | Every 2 minutes | Protocol rule 7 |
