@@ -28,7 +28,7 @@ def check_admission_scope(resources):
         "namespace": config["metadata"]["namespace"],
         "parameterNotFoundAction": "Deny",
     }
-    assert set(binding["validationActions"]) & {"Warn", "Audit", "Deny"}
+    assert binding["validationActions"] == ["Warn", "Audit"]
     assert "matchResources" not in binding
     assert spec["paramKind"] == {"apiVersion": "v1", "kind": "ConfigMap"}
     assert spec["failurePolicy"] == "Fail"
