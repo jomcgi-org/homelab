@@ -438,6 +438,9 @@ func TestAuthorApplyStageInputsBaseBundlePriorWorkspaceAndGraphQLDelivery(t *tes
 	if !strings.Contains(prompt, "Fix pre-push reuse") || !strings.Contains(prompt, "include tests") {
 		t.Fatalf("prompt.md missing live issue details: %s", prompt)
 	}
+	if !strings.Contains(prompt, "## Execution Environment") || !strings.Contains(prompt, "Refs HOME-42") || !strings.Contains(prompt, "patch.bundle") {
+		t.Fatalf("prompt.md missing Factory v2 sandbox commit instructions: %s", prompt)
+	}
 
 	// HTTPGitHubClient.GetPullRequest enriches delivery fields from GraphQL.
 	removedAt := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)

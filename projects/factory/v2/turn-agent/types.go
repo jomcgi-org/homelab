@@ -57,6 +57,7 @@ type Assignment struct {
 	CLI                string                 `json:"cli"`
 	CLIVersion         string                 `json:"cli_version,omitempty"`
 	Model              string                 `json:"model,omitempty"`
+	ReasoningEffort    string                 `json:"reasoning_effort,omitempty"`
 	Prompt             string                 `json:"prompt,omitempty"`
 	BaseSHA            string                 `json:"base_sha,omitempty"`
 	SessionID          string                 `json:"session_id,omitempty"`

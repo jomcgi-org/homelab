@@ -1,66 +1,75 @@
 # Factory architecture
 
 The factory runs on the home cluster and delivers reviewed changes for maintainers who delegate repository work in itsaplan.
-The connector dispatches the work to a kagent coding session and opens the pull request.
-The broker supplies credentials, the independent reviewer reports its verdict, and GitHub enforces the checks before merge.
+Self-hosted Temporal orchestrates direct Agent Substrate (`ate.dev`) actors through role-scoped runner and apply workers (Factory v2, [v2-architecture.md](v2-architecture.md)).
+The v1 `kagent` runtime, `factory-connector`, `factory-reviewer`, `factory-reaper`, and `kagent-postgres` are retired (`03a9ee777b`).
+The credential broker supplies model relays and scoped GitHub App tokens, `review-apply` publishes the independent required review check, and GitHub enforces checks before merge.
 
 ```mermaid
 flowchart LR
   subgraph cluster["Factory home cluster"]
     itsaplan["itsaplan · untrusted issue text"]
-    connector["connector · agent keys"]
-    kagent["kagent · isolated sessions"]
-    broker["broker · OAuth grant and author App key"]
-    reviewer["reviewer · scoped token"]
+    temporal["temporal-server · mTLS + Authorizer"]
+    runners["Runner workers · author | reviewer | intsec"]
+    apply["Apply workers · author | review | intsec"]
+    artifacts["factory-artifacts · grants and bundles"]
+    ate["Agent Substrate · KVM fork and Systrap actors"]
+    broker["broker + review-broker · OAuth and App keys"]
+    pushguard["factory-push-guard · mTLS + Mandoline"]
   end
-  itsaplan -->|delegated run| connector
-  connector -->|coding task| kagent
-  kagent -->|actor requests via egress gateway| broker
-  connector -->|open PR and enqueue| github["GitHub · untrusted diff"]
-  github -->|PR head| reviewer
-  reviewer -->|review task| kagent
-  broker -->|scoped token| reviewer
-  reviewer -->|PR comment request| broker
-  broker -->|post with separate comment token| github
-  reviewer -->|head-bound check| github
-  connector -->|run result| itsaplan
+  itsaplan -->|delegated Todo issues| apply
+  apply -->|WorkItemWorkflow| temporal
+  github["GitHub · untrusted diff"] -->|HMAC webhook| receiver["github-receiver"]
+  receiver -->|PRReviewWorkflow| temporal
+  temporal -->|run activities| runners
+  temporal -->|privileged apply activities| apply
+  runners -->|CreateActor and ResumeActor| ate
+  runners -->|grant lifecycle| artifacts
+  ate -->|outbound Actor JWT| artifacts
+  ate -->|outbound Actor JWT| broker
+  apply -->|mTLS verified bundle push| pushguard
+  pushguard -->|force-with-lease| github
+  apply -->|PRs, checks, and keyed receipts| github
+  apply -->|keyed upserts and completion| itsaplan
 ```
 
 | Component | Role | Code | Pin | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- | --- |
-| itsaplan | Owns requests and run history | `chart/templates/itsaplan.yaml` | Community 1.13.0 | Issues and comments | Database, S3 and OIDC secrets |
+| itsaplan | Owns requests, keyed factory upserts, and run receipts | `chart/templates/itsaplan.yaml`, `chart/files/itsaplan/factory.ts` | Community 1.13.0 | Issues and comments | Database, S3 and OIDC secrets |
 | itsaplan-web | Renders the native issue and Agent runs UI | `itsaplan-web/` | Community 1.13.0 with the factory patch | Authorized issue and run responses | Browser session cookie |
-| connector | Claims runs and reconciles delivery | `connector/` | Built from this repo | Issue text, agent output and PR state | itsaplan agent keys, projected tokens and short-lived author App token |
-| taskpin | Returns the assigned main commit for an active coder or review task | `taskpin/` | Built from this repo | Actor requests | Short-lived actor JWT in transit |
-| kagent | Owns agents and sessions | `chart/Chart.yaml`, `deploy/values.yaml` | Charts 1.0.1, controller fork 004cfdd39039 | Tasks and session messages | Controller ServiceAccount |
-| Agent Substrate | Isolates actors and injects credentials at egress | `../home-cluster/platform/substrate/` | Fork charts 1.0.1, source `7ce6f439`; `ateapi`, `atecontroller`, `atelet` and the WorkerPool CRD from the fork at `8aafbf768247` | Workspace traffic | Actor identity and credentials scoped by policy |
-| browser-comparison | Compares CLI and MCP evidence on a loopback fixture | `browser-comparison/` | See package-lock.json | Fixture HTML | None |
-| toolchain | Installs local checks for the coding binding | `toolchain/` | Built from this repo | Tool downloads | None |
-| t3_usage | Aggregates a supplied local T3 Codex export | `t3_usage/` | Built from this repo | Local usage deltas | None |
-| push-guard | Inspects blobs before forwarding factory work branches | `push-guard/` | Live receiver hook (enabled on homelab coder pushes) | Private fingerprint index and Git objects | Upstream Git write credential |
-| Codex CLI | Edits and checks the bound repository | `deploy/values.yaml`, `toolchain/` | 0.169.1 | Task and checkout | Gateway placeholders |
-| Claude Code | Claude harness on the live Claude relay (`broker.claude.enabled: true`) | Upstream kagent harness | 2.1.329 | Session messages | Gateway placeholder |
-| acceptance | Reads the role criteria mounted with factory service configuration | `acceptance/` | Built from this repo | Reviewed role file | None |
-| broker | Relays model calls and mints repository credentials | `broker/` | Built from this repo | Actor requests | Codex OAuth grant, author App private key and optional Claude OAuth token |
-| reviewer | Publishes the independent required check | `reviewer/` | Built from this repo | PR content and review replies | Projected ServiceAccount token and scoped reviewer installation token |
-| github-receiver | Validates signed GitHub webhooks, stores PR and check facts and wakes connector and reviewer (HOME-1096) | `github-receiver/`, `connector/cmd/github-receiver/` | Built from this repo | GitHub webhook deliveries | Webhook HMAC secret and scoped `factory-db` write login |
+| temporal-server | Compiled Bazel Go Temporal server with SPIFFE mTLS `ClaimMapper` and namespace `Authorizer` (`factory` and `factory-intsec`) | `v2/temporal-server/` | Built from this repo | Compact workflow IDs and receipts (`<= 16 KiB`) | Dedicated `temporal-db` CNPG logins |
+| temporal-db | Dedicated PostgreSQL 16 CNPG Cluster for Temporal and its credentials Secret in `factory` | `temporal-db/` | CNPG operator | `temporal-server` queries | Generated database login and Garage backup key |
+| factory-artifacts | Durable turn grants (Postgres RLS for non-INTSEC), Garage `factory-bundles` proxy, live SSE event fan-out, HPA pending-demand exporter, and allowlisted OTLP relay | `v2/artifacts/` | Built from this repo | Non-INTSEC sandbox uploads | Garage `factory-bundles` key, `factory_v2_artifacts` RLS DB login |
+| factory-artifacts-intsec | Dedicated INTSEC instance of `factory-artifacts` (RLS `factory-intsec` only), HPA pending-demand exporter, zero OTLP relay, zero `HOME` bucket access | `v2/artifacts/` | Built from this repo | `factory-intsec` sandbox uploads only | Garage `factory-intsec-bundles` key, `factory_v2_intsec` RLS DB login |
+| v2 workers | Six role-scoped Deployments from one Go binary: `author-runner`, `author-apply`, `reviewer-runner`, `review-apply`, `intsec-runner`, `intsec-apply` | `v2/worker/` | Built from this repo | Compact turn status rows, frozen bundles, and GitHub/itsaplan payloads | Role-scoped Temporal mTLS cert, projected SA JWTs (`api.ate-system.svc` on runners; broker/itsaplan/push-guard credentials on apply workers) |
+| turn-agent and seeds | Outbound actor entrypoint and static-config Codex/Claude seed images | `v2/turn-agent/`, `v2/seeds/` | Built from this repo on pinned Codex `0.169.1` and Claude `2.1.329` harnesses | Untrusted repo, tool, and model execution inside actors | None in actors (`turn-agent` relies on gateway-injected Actor JWTs) |
+| Agent Substrate | Isolates KVM fork and scale-to-zero Systrap actors and injects credentials at egress | `../home-cluster/platform/substrate/` | Fork charts and `gvisor-fork` pools | Workspace traffic | Actor identity and credentials scoped by policy |
+| github-receiver | Validates signed GitHub webhooks, stores PR and check facts, and signals Temporal `PRReviewWorkflow` (HOME-1096) | `connector/cmd/github-receiver/` | Built from this repo | GitHub webhook deliveries | Webhook HMAC secret, `factory-db` write login, Temporal mTLS cert |
+| push-guard | Scans newly reachable blobs against the private Mandoline index before forwarding `author-apply` pushes over mTLS | `push-guard/` | Live receiver hook | Private fingerprint index and Git objects | Upstream Git write credential and mTLS CA |
+| broker | Relays Codex and Claude calls with durable `factory_v2` turn grants (`FACT-12`) and mints Author App tokens | `broker/` | Built from this repo | Actor requests | Codex OAuth grant, Claude credential, Author App private key |
+| review-broker | Mints Reviewer App tokens and hosts `CommentProxy` in namespace `factory-review-broker` (`HOME-294-1`) | `broker/` | Built from this repo | Calls from `review-apply` | Reviewer GitHub App key |
 | GitHub | Owns PRs, checks and the merge queue | External service | Hosted | Branches and PRs | GitHub App installations |
 | Hindsight | Stores reusable coding lessons | `../hindsight/` | Image 1.2.1, embeddings `mongodb/voyage-4-large`, decision model `typesafe/jev-1.14` | Recalled and retained text | Database and model credentials |
-| db | The factory's CNPG Cluster (itsaplan, later the connector) and its Secrets | `db/` | CNPG operator | Database clients in the factory namespaces | Generated database logins |
-| temporal-db | Dedicated PostgreSQL 16 CNPG Cluster for Temporal (Factory v2) and its credentials Secret in `factory` | `temporal-db/` | CNPG operator | `temporal-server` queries | Generated database login and Garage backup key |
-| kagent-postgres | kagent's CNPG Cluster and the Secrets the factory chart reads | `kagent-postgres/` | CNPG operator | kagent controller queries | Generated database logins |
-| buckets | The factory namespace's Garage bucket keys | `buckets/` | Garage | None | Garage bucket keys |
-| discord | Routes mentions to Bosun | `discord/` | Built from this repo | Discord messages | Bot token and Discord memory access |
-| observe | Serves read-only cluster tools (metrics, alerts, logs, rollout status, allowlisted objects, triage state, read-only SQL on factory-db) to Discord server agents (HOME-504), live cluster reads at `/repository/mcp` (`metrics`, `alerts`, `rollout_status`, `k8s_get`, `logs`, plus `ci_log` for coder) to homelab coder and reviewer (`observe.repositoryReads.homelab: true`), and read-only SQL (`factory_schema`, `factory_sql`) to planner and non-`repositoryReads` repos (HOME-1163) | `observe/` | Built from this repo | Log lines, events, object text and database rows | Projected ServiceAccount token with get and list only, no Secrets or ConfigMaps; the SELECT-only `factory_observe` login; the `bosun_reader`, `bosun_gloves_reader` and `factory_reader` logins, with SELECT on factory_connector only |
-| run | Serves the static three-tool MCP server (`find_tools`, `run`, `call`) that runs agent scripts in single-use `code-runner` gVisor fork children with the caller's verified MCP rights (HOME-928) | `run/` | Built from this repo | Agent scripts, tool arguments and upstream MCP output | Projected ServiceAccount token for `ateapi`, P-384 podCertificate for `atenet-router`, and per-request caller actor JWT passed to `CreateActor` |
+| db | The factory's CNPG Cluster (`itsaplan`, `factory-artifacts`, `github-receiver`, Hindsight) and its Secrets | `db/` | CNPG operator | Database clients in the factory namespaces | Generated database logins |
+| buckets | The factory namespace's Garage bucket keys (`factory-itsaplan`, `factory-bundles`, `factory-intsec-bundles`) | `buckets/` | Garage | None | Garage bucket keys |
+| observe | Serves read-only cluster tools (`metrics`, `alerts`, `rollout_status`, `k8s_get`, `logs`, `ci_log`) and read-only SQL (`factory_schema`, `factory_sql`) to allowlisted agents (HOME-504, HOME-1163) | `observe/` | Built from this repo | Log lines, events, object text and database rows | Projected SA token with get/list only, SELECT-only DB logins |
+| run | Serves the static three-tool MCP server (`find_tools`, `run`, `call`) running agent scripts in single-use `code-runner` gVisor fork children (HOME-928) | `run/` | Built from this repo | Agent scripts, tool arguments and upstream MCP output | Projected SA token for `ateapi`, P-384 podCertificate for `atenet-router` |
 | alert-relay | Forwards Alertmanager notifications to Discord | `alert-relay/` | Built from this repo | Alertmanager webhooks | Discord webhook URL |
-| arbiter-notices | Delivers arbiter decisions and reconciles post-merge vetoes | `arbiter-notices/` | Scheduled Python worker | Reviewer audit records, tracker comments and merged PR heads | Audit bucket, tracker coordinator, Discord alerts webhook and GitHub revert token |
 | harness | Builds the reviewer's model-verifier image (`harness/model`), the layers that the v2 Codex seed adds (`harness/codex`), and private Codex and Claude images with Semgrep Mandoline | `harness/` | Built from this repo on the pinned Codex and Claude harness images | Task and checkout | Gateway placeholders |
-| lessons | Parses and checks the optional lesson line at the end of an agent result: up to 5 `code` or `tool-usage` lessons. Builds the Hindsight retain body; the connector retains code lessons after the merge and tool lessons when the run ends ([memory.md](memory.md)) | `lessons/` | None | Agent final results | None |
-| mandoline | `factory-mandoline` runs bounded, attested analysis on a pinned, clean checkout. The `mandoline` wrapper runs the free-form CLI with Git and cache hygiene, refuses edits and checkout configuration for read-only roles, appends one line of enum-only telemetry for each call to `/tmp/mandoline-telemetry.jsonl` in the actor pod, and posts the same enums to factory-broker, which exports `factory_mandoline_*` counters (HOME-1461); `mandoline/digest/digest.py` summarizes the log (HOME-1460) | `mandoline/` | Static commands in the private Codex and Claude harnesses only | Tool output and checkout | None; sends no OTLP (HOME-544-1) |
-| preflight | Gives invariant agents deterministic scans and capped Workers AI triage before they read code (HOME-1438) | `preflight/` | Built from this repo; live in the weekly Fable reliability agent (`fable.workersAI: true`) | Checkout, diffs, Mandoline output and model answers | None; the egress gateway adds the Workers AI token |
-| intsec-harness | Finds and verifies security bugs in one git range of one subsystem (HOME-233) | `intsec-harness/` | Fork of defending-code-reference-harness d3bea6b5793b; trailofbits/skills pinned at run time | Checkout and agent output | None; runs in the private Claude harness |
-| v2 | Factory v2 components (`turn-agent`, static-config seed images, and planned Temporal/direct-ATE services; [v2-architecture.md](v2-architecture.md)) | `v2/` | Built from this repo on the pinned Codex 0.169.1 and Claude 2.1.329 harnesses | Untrusted repo, tool, and model execution inside actors | None in actors (`turn-agent` relies on gateway-injected Actor JWTs) |
+| toolchain | Installs local check tools for the coding sandbox | `toolchain/` | Built from this repo | Tool downloads | None |
+| browser-comparison | Compares CLI and MCP evidence on a loopback fixture | `browser-comparison/` | See package-lock.json | Fixture HTML | None |
+| acceptance | Reads role criteria mounted with factory service configuration | `acceptance/` | Built from this repo | Reviewed role file | None |
+| lessons | Parses optional lesson lines from agent output for Hindsight retention ([memory.md](memory.md)) | `lessons/` | Built from this repo | Agent final results | None |
+| mandoline | Bounded, attested code analysis tools (`factory-mandoline`, `mandoline`, `mandoline/digest/digest.py`) | `mandoline/` | Built from this repo | Tool output and checkout | None; sends no OTLP (HOME-544-1) |
+| preflight | Gives invariant agents deterministic scans and capped Workers AI triage before reading code (HOME-1438) | `preflight/` | Built from this repo | Checkout, diffs, Mandoline output and model answers | None; egress gateway adds Workers AI token |
+| intsec-harness | Finds and verifies security bugs in one git range of one subsystem (HOME-233) | `intsec-harness/` | Fork of defending-code-reference-harness | Checkout and agent output | None |
+| t3_usage | Aggregates a supplied local T3 Codex export | `t3_usage/` | Built from this repo | Local usage deltas | None |
+| connector | Retired v1 connector source; `connector/cmd/github-receiver/` still builds `github-receiver` | `connector/` | Retired (except `github-receiver`) | GitHub webhook deliveries (`github-receiver` only) | Webhook HMAC secret, `factory-db` write login, Temporal mTLS cert |
+| reviewer | Retired v1 reviewer daemon source; `review-apply` in `v2/worker/` replaced it | `reviewer/` | Retired | None live | None live |
+| taskpin | Retired v1 task-pin service source; replaced by `factory-artifacts` grants | `taskpin/` | Retired | None live | None live |
+| arbiter-notices | Retired v1 arbiter notice worker source; replaced by v2 `ScheduledPassWorkflow` | `arbiter-notices/` | Retired | None live | None live |
+| discord | Retired in-chart Discord bridge source; moved to standalone `projects/bosun/` | `discord/` | Retired (moved to `../bosun/`) | None live | None live |
+| Bosun (standalone) | Discord bot and interactive server agents running on scale-to-zero Systrap direct-ATE pools | `../bosun/` | Separate Argo CD Application | Discord messages | Bot token and per-server Hindsight banks |
 
 ## Current state
 
@@ -68,122 +77,49 @@ Component paths are relative to `projects/factory/`. [Deployment values](deploy/
 
 ### Umbrella chart
 
-Argo CD installs the factory chart with the homelab binding in `deploy/values.yaml`. The chart renders itsaplan, the broker, connector and reviewer, plus kagent resources for each repository binding. Substrate, Authentik, the edge gateway, Postgres and Garage run as separate installations.
+Argo CD installs the `factory` chart with the homelab values in `deploy/values.yaml`.
+The chart renders `itsaplan`, `temporal-server`, `factory-artifacts`, `factory-artifacts-intsec`, the six Factory v2 worker Deployments (`author-runner`, `author-apply`, `reviewer-runner`, `review-apply`, `intsec-runner`, `intsec-apply`), `factory-broker`, `factory-review-broker`, `factory-github-receiver`, `factory-push-guard`, `factory-observe`, and `factory-run`.
+Agent Substrate, its KVM fork and Systrap `WorkerPool`s, standalone Bosun (`projects/bosun/`), Authentik, the edge gateway, `factory-db`, `temporal-db`, and Garage run as separate installations.
 
-Before removing the Git values source in #7909, render both the published cutover chart and its rollback target with each archive’s own `values-homelab.yaml`. A release without the bundled file cannot render after the switch.
+**Work item dispatch and completion.** `ScheduledPassWorkflow` runs `itsaplan-reconcile` every 10 minutes on `author-apply`.
+It queries `Todo`/`Ready` columns, skips archived issues, human assignees, non-coding delegates, blocked labels (`human`, `needs-human`, `hold`, `security`, `deferred`), and issues with open or canceled `blocks`/`blocked_by` links, sorts by priority, and starts `WorkItemWorkflow` (`wi/homelab/HOME/HOME-N`) with `WorkflowExecutionErrorWhenAlreadyStarted: true` up to `MaxConcurrent` running workflows.
+`author-runner` reserves a turn grant in `factory-artifacts`, drives a direct Agent Substrate actor on KVM fork pool `substrate-coder-v2`, and awaits `manifest.json` commit.
+`author-apply` verifies `patch.bundle` in a fresh hookless bare repo, runs bounded hot pre-push review via `reviewer-runner` on `substrate-reviewer-v2`, pushes verified commits through `factory-push-guard` over mTLS + Basic auth, opens or updates the PR, and moves the `itsaplan` issue to `Done` with `delegateUserId: null` when the merged run receipt is recorded.
 
-A binding can hold new coder claims until the issue description contains a
-countable Done when list. After Joe approves the hold and the supporting chart and connector are deployed, set
-`connector.bindings.<name>.criteriaHoldFrom` to the UTC activation timestamp.
-Keep the timestamp fixed across restarts. The connector checks claims at or after that timestamp using the reviewer's
-parser and verifies the description editor against itsaplan history. Recorded
-activation follow-ups and planner filings bypass this check. Removing the
-setting releases criteria holds at the next admission poll subject to the
-other admission checks. Existing tracker comments and run journals persist.
-
-After rollout, verify the binding with a new ordinary coder claim created at
-or after the cutoff. Use an otherwise eligible issue with a brief and no
-countable criteria, and leave a coder slot free. Check that the run waits,
-posts the criteria reason once across polls, and consumes no slot. Have a
-trusted editor add a countable list. On the next admission poll, check that
-the same run clears its hold and starts. Record the run and poll evidence in
-the activation issue.
-
-**Repository bindings.** kagent runs an Agent's actors in the atespace
-named after its namespace, so the binding namespace is also the atespace that
-Substrate's credential provider grants. A Harness needs a Substrate
-WorkerPool in its own namespace, so each binding has one. Its replicas
-are the agent's concurrency, with one actor per worker, unless
-[autoscaling](#worker-pool-autoscaling) owns them. kagent sets
-one CPU and memory limit for every runtime (`config.runtimeDefaults`), so
-each agent's resource limits must equal it, and the chart refuses others. A
-worker's capacity is its pod memory limit less a 64Mi reserve, and each actor
-books its limit plus the gVisor sentry, so worker pods get 1Gi more memory
-than their actor.
-Substrate's egress gateway admits actors to the broker's relay and to
-`github.com`. Its credential provider reads a binding namespace only through
-the chart's RoleBinding and the namespace's `namespacePolicies` entry.
-
-The chart installs CRDs and waits for database readiness before starting the API. It creates repository Agents after the controller is available.
+**Pull request review.** `factory-github-receiver` validates GitHub webhook signatures, stores receipts in `factory-db`, and signals `PRReviewWorkflow` (`pr-review/jomcgi-org/homelab/<n>`).
+`reviewer-runner` and `review-apply` evaluate checks, `model-verifier`, Semgrep findings, and exact-head human gates (`FACT-10`, `FACT-11`), publishing the required `factory review` check through `factory-review-broker`.
 
 ### Worker reaper
 
-The reaper reads Substrate's actor assignments from atepg and records the worker
-namespace, pod UID and session against the connector attempt. Every 15 seconds it
-checks the Kubernetes API for that UID. On disappearance the reaper records the actor UID and
-version. The connector expires that attempt's lease immediately and checks the
-task's outcome. A completed turn proceeds to result delivery. For a running
-turn, the connector journals a force deletion of its session. Only confirmation that the session is deleted
-or absent releases the attempt for a fresh-session retry. That fence covers a
-replacement worker assigned after the observed revision. API errors
-leave the attempt open. The reaper can also delete a worker whose actor has
-remained SUSPENDING for five minutes, using the assigned UID as a delete
-precondition. Each deletion first checks the reaper's own writer epoch (an
-advisory lock and the `reaper_writer` row) and is journaled in
-`worker_deletion` under a stable operation ID, so it never repeats. The
-reaper connects as `factory_reaper`, which can read open attempts and write
-only its fence and deletion tables. The connector retains ownership of
-session recovery calls.
-[Joe's scoped reaper decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-320#comment-2891).
-If Substrate clears an assignment before the reaper first reads it, the
-reaper has no pod UID, and the attempt recovers through the ordinary
-liveness lease.
-[Joe deferred that case](https://factory-plan.jomcgi.dev/factory/issue/HOME-320#comment-4033).
-A pod that is gone while Substrate already shows a replacement assignment
-is superseded by the replacement, so a turn stuck on the old pod also waits
-for the lease.
-[Joe deferred that case too](https://factory-plan.jomcgi.dev/factory/issue/HOME-320#comment-4256).
-The release also waits for kagent to confirm the session deletion, which
-normally takes seconds; if kagent cannot confirm, the lease frees the run.
-[Joe deferred that dependency](https://factory-plan.jomcgi.dev/factory/issue/HOME-320#comment-4259).
-
-The Substrate certificate controller
-parses the repeatable `--postgres-client` flag and appends the extra identity
-to the existing PostgreSQL clients. [Flag and startup wiring](https://github.com/kagent-dev/substrate/blob/7ce6f439239c568285f6d897aaa4afd47752c775/cmd/podcertcontroller/main.go#L89-L105),
-[signer client list](https://github.com/kagent-dev/substrate/blob/7ce6f439239c568285f6d897aaa4afd47752c775/cmd/podcertcontroller/internal/postgressigner/postgressigner.go#L88-L97).
-
-The reaper decodes Actor metadata and status from this release. Suspend writes
-SUSPENDING through UpdateActor, and the store stamps each update with its time.
-Five minutes since the latest mutation therefore gives a lower bound on time
-spent in that state. [Wire schema](https://github.com/kagent-dev/substrate/blob/7ce6f439239c568285f6d897aaa4afd47752c775/api/ateapi/v1/ateapi.proto#L412-L1015),
-[suspend transition](https://github.com/kagent-dev/substrate/blob/7ce6f439239c568285f6d897aaa4afd47752c775/cmd/ateapi/internal/controlapi/workflow_suspend.go#L182-L191),
-[update timestamp](https://github.com/kagent-dev/substrate/blob/7ce6f439239c568285f6d897aaa4afd47752c775/cmd/ateapi/internal/store/atepg/atepg.go#L438-L450).
+The v1 `factory-reaper` service is retired.
+In Factory v2, `ScheduledPassWorkflow` runs `orphan-sweep` every 2 minutes on `author-runner`.
+It reads active turn grants from `factory-artifacts` (with a 90-second grace window), lists live actors via `ateapi.ListActors` without Substrate Postgres access, skips `FORK_ROLE_SEED` actors, and deletes unowned child actors via `ateapi.DeleteActor`.
+`author-runner`, `reviewer-runner`, and `intsec-runner` also run a 15-second `ateapi.ListActors` census loop exporting `factory_worker_pool_demand{source="actors"}` and `factory_worker_pool_spare` for HPA scale-to-zero.
 
 ### Worker pool autoscaling
 
-A pool can scale to zero when idle. See [Worker pool autoscaling](worker-pool-autoscaling.md).
+A Systrap pool scales to zero when idle and scales from zero on pending `factory-artifacts` turn grants plus runner actor census metrics.
+Hot coding and review pools (`substrate-coder-v2`, `substrate-reviewer-v2`) stay warm at `replicas >= 1` for KVM seed-and-fork startup.
+See [Worker pool autoscaling](worker-pool-autoscaling.md) and [v2-architecture.md](v2-architecture.md#worker-pool-split-kvm-forks-vs-scale-to-zero-systrap).
 
 ### Agent nodes
 
-Every WorkerPool that the chart renders, and the Bosun browser, has a
-required node affinity for `workers.agentNodeLabel`
-(`factory.jomcgi.dev/agents=true`). The exception is the reviewer pool
-(`agents.reviewer.worker.agentNodes: preferred`): it prefers agent nodes and
-falls back to the workstation node when they are full (Joe, 2026-12-04,
-[HOME-1659](https://factory-plan.jomcgi.dev/factory/issue/HOME-1659#comment-25241)).
-A reviewer worker there brings its session snapshots and restores to that
-node's disk. The snapshot Garage requires the same agent label, while `atelet`
-runs on every node so `DeleteActor` can terminate actors on any node (HOME-1516).
-Workers, sandbox I/O and snapshot storage stay off the operator workstation
-node, whose disk also serves etcd. The broker, connector, reviewer service,
-reaper and kagent controller run on any node.
+Every Substrate `WorkerPool` that runs coding, review, or scheduled factory turns uses node affinity for `workers.agentNodeLabel` (`factory.jomcgi.dev/agents=true`), while `atelet` runs on every node so `DeleteActor` can terminate actors on any node (HOME-1516).
+Workers, sandbox I/O, and snapshot storage stay off the operator workstation node, whose disk also serves etcd.
+`temporal-server`, `factory-artifacts`, the six v2 workers, `factory-broker`, `factory-review-broker`, and `factory-github-receiver` run on any node.
 
 ```mermaid
 flowchart LR
   subgraph AG[agent nodes]
-    W[WorkerPool workers] --> SG[snapshot Garage]
-    B[Bosun browser]
+    W[KVM fork and Systrap WorkerPools] --> SG[snapshot store]
   end
   subgraph ANY[any node, workstation included]
-    C[connector, reviewer, broker, reaper, kagent, Substrate API, atelet]
+    C[temporal-server, v2 workers, factory-artifacts, broker, github-receiver, Substrate API, atelet]
   end
   C -->|places actors| W
 ```
 
-With no agent node, workers stay Pending and the connector's `workerWait`
-holds sends. Joe asked for this on 2026-12-03 in a session (no comment
-link). Labels, rollout and pool changes:
-[Agent nodes](../home-cluster/README.md#agent-nodes).
+Labels, rollout and pool changes: [Agent nodes](../home-cluster/README.md#agent-nodes).
 
 ### Sandbox checks
 
@@ -1467,7 +1403,7 @@ state remain in factory-db for inspection.
 | Isolate fork PRs. Agents preview pages locally (HOME-877), so no public preview host is planned. | [#7923](https://github.com/jomcgi-org/homelab/issues/7923) | designed |
 | Enforce the spec fidelity gate after it observed 10 PRs. | [HOME-1459](https://factory-plan.jomcgi.dev/factory/issue/HOME-1459) | observe mode |
 | Give `reviewer.arbiter` an effect after Joe sets the notice, veto window and overturn threshold (`connector.holdArbiter` is live in enforce mode). | [HOME-1445](https://factory-plan.jomcgi.dev/factory/issue/HOME-1445) | `reviewer.arbiter` observe; `connector.holdArbiter` live enforce |
-| Replace `kagent` and custom reconcilers with Temporal, direct Agent Substrate actors, native CLI session resume, and keyed `itsaplan` upserts. | [v2-architecture.md](v2-architecture.md) | designed |
+| Replace `kagent` and custom reconcilers with Temporal, direct Agent Substrate actors, native CLI session resume, and keyed `itsaplan` upserts. | [v2-architecture.md](v2-architecture.md) | live (`03a9ee777b` retired v1 `kagent`) |
 
 ### Discord operator session
 

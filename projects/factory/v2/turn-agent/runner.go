@@ -97,6 +97,7 @@ func BuildCLICommand(a *Assignment) (string, []string, error) {
 	case "claude":
 		args := []string{
 			"-p",
+			"--dangerously-skip-permissions",
 			"--output-format", "stream-json",
 			"--verbose",
 		}
@@ -114,9 +115,9 @@ func BuildCLICommand(a *Assignment) (string, []string, error) {
 	case "codex":
 		var args []string
 		if a.Resume && a.SessionID != "" {
-			args = []string{"exec", "resume", "--json", "--skip-git-repo-check"}
+			args = []string{"exec", "resume", "--dangerously-bypass-approvals-and-sandbox", "--json", "--skip-git-repo-check"}
 		} else {
-			args = []string{"exec", "--json", "--skip-git-repo-check"}
+			args = []string{"exec", "--dangerously-bypass-approvals-and-sandbox", "--json", "--skip-git-repo-check"}
 		}
 		baseURL := strings.TrimSpace(a.Env["OPENAI_BASE_URL"])
 		if baseURL == "" {
@@ -124,6 +125,9 @@ func BuildCLICommand(a *Assignment) (string, []string, error) {
 		}
 		if baseURL != "" {
 			args = append(args, "-c", fmt.Sprintf("model_providers.broker.base_url=%q", baseURL))
+		}
+		if effort := strings.TrimSpace(a.ReasoningEffort); effort != "" {
+			args = append(args, "-c", fmt.Sprintf("model_reasoning_effort=%q", effort))
 		}
 		if a.Model != "" {
 			args = append(args, "--model", a.Model)

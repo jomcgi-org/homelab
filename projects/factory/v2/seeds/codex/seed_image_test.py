@@ -92,6 +92,8 @@ def test_seed_config_layer_contains_static_toml_work_dirs_and_path_symlinks() ->
     assert cfg["model_catalog_json"] == "/etc/codex/models.json"
     assert cfg["check_for_update_on_startup"] is False
     assert cfg["model_provider"] == "broker"
+    assert cfg["approval_policy"] == "never"
+    assert cfg["sandbox_mode"] == "danger-full-access"
     assert cfg["model_providers"]["broker"] == {
         "name": "broker",
         "wire_api": "responses",

@@ -115,6 +115,9 @@ func (a *AuthorApplyActivities) StageAuthorInputs(ctx context.Context, in StageA
 	}
 	fmt.Fprintf(&b, "Repository: %s\nBase ref: %s (%s)\nTarget branch: %s\n\n",
 		in.Repository, in.BaseRef, res.ResolvedBase, in.Branch)
+	b.WriteString("## Execution Environment\n\n")
+	fmt.Fprintf(&b, "- This `/workspace` directory is an isolated ephemeral Factory v2 sandbox checked out at `%s` (detached HEAD). Edit files directly inside `/workspace`; do not create a separate worktree or run `git push`.\n", res.ResolvedBase)
+	fmt.Fprintf(&b, "- Commit all completed changes locally on `HEAD` with Conventional Commit messages that include `Refs %s`, and leave a clean working tree (`git status` clean) before finishing. Only committed changes beyond `%s` are collected into `patch.bundle` for pre-push review and guarded publication.\n\n", strings.TrimSpace(in.IssueKey), res.ResolvedBase)
 	if issueDetail != nil && strings.TrimSpace(issueDetail.Description) != "" {
 		b.WriteString("## Issue Description\n\n")
 		b.WriteString(strings.TrimSpace(issueDetail.Description))
