@@ -231,9 +231,9 @@ def apko_image(
     )
 
     # Expose OciImageInfo provider for use by helm_chart(images = {...}). The
-    # image is referenced so the chart-version bot's dependency closure reaches
-    # content layered into the image (e.g. fc-agent-init bundled into the harness
-    # image), not just this package; see oci_image_info in providers.bzl.
+    # image is referenced so that a query of the dependencies of a chart reaches
+    # content layered into the image, not just this package; see oci_image_info in
+    # providers.bzl.
     oci_image_info(
         name = name + ".info",
         repository = _repository,

@@ -14,8 +14,8 @@ reads it, asks the registry whether each digest is already published, and runs
 only the pushes that would actually change something.
 
 Digests are content-stable across rebuilds: --stamp feeds only oci_push's
-remote_tags, never the image itself. The missed-chart-bump guard
-(bazel/helm/check-missed-bump.sh) already depends on that same property.
+remote_tags, never the image itself. bazel/helm/release-digest.py depends on
+that same property.
 
 NAMING CONSTRAINT: this rule must not contain `oci_push`, `apko_push` or
 `helm_push` as a substring. `kind()` is a REGEX and

@@ -79,10 +79,14 @@ new_env() {
 	echo "$clone"
 }
 
+digest_of() { printf 'sha256:%s' "$(printf '%s' "$1" | sha256sum | cut -c1-64)"; }
+
+# record <dir> <chart> <chart dir> <version> [content]: what push.sh.tpl records.
+# Each version has its own content if the case does not name one.
 record() {
 	local dir="$1" chart="$2" chart_dir="$3" version="$4"
 	mkdir -p "$dir"
-	printf '%s %s\n' "$chart_dir" "$version" >"${dir}/${chart}"
+	printf '%s %s %s\n' "$chart_dir" "$version" "$(digest_of "${5:-$version}")" >"${dir}/${chart}"
 }
 
 # Read the version out of a file as it exists on origin/main. Uses the LAST
@@ -147,6 +151,109 @@ record "$TMP/rec-mono" demo projects/demo/chart 0.1.5
 git -C "$clone" fetch --quiet origin main
 expect "refuses to lower" "0.2.0" \
 	"$(version_on_main "$clone" projects/demo/chart/Chart.yaml)" "0.1.5 is older"
+
+# Two publish runs overlap. Whichever run ends last, main must name the content
+# of the newer commit, and content that main has must keep its version. Main
+# starts at 0.1.1 with content A. The older run has 0.1.2, the newer run 0.1.3.
+two_runs() {
+	local run base
+	base=$(new_env "$1" 0.1.0)
+	finish "$base" 0.1.1 A >/dev/null
+	mkdir -p "$TMP/$1-seed/projects/other/chart"
+	printf 'name: other\nversion: 0.1.0\n' >"$TMP/$1-seed/projects/other/chart/Chart.yaml"
+	git -C "$TMP/$1-seed" add -A
+	for run in older newer; do
+		git -C "$TMP/$1-seed" pull --quiet "$TMP/$1.git" main
+		git -C "$TMP/$1-seed" commit --quiet --allow-empty -m "fix: $run merge"
+		git -C "$TMP/$1-seed" push --quiet "$TMP/$1.git" main
+		git clone --quiet "$TMP/$1.git" "$TMP/$1-$run"
+	done
+	OLDER="$TMP/$1-older" NEWER="$TMP/$1-newer"
+}
+# finish <checkout> <version> <content>: prints the version that main names then.
+finish() {
+	record "$1.records" demo projects/demo/chart "$2" "$3"
+	(cd "$1" && bash "$SCRIPT" "$1.records" --record-publication >"$TMP/log" 2>&1) || echo "exit $?"
+	git -C "$1" fetch --quiet origin main
+	version_on_main "$1" projects/demo/chart/Chart.yaml
+}
+
+two_runs newer-same
+expect "newer run without a change" 0.1.1 "$(finish "$NEWER" 0.1.1 A)" "it kept the version"
+expect "older change after it" 0.1.1 "$(finish "$OLDER" 0.1.2 B)" "main must not get older content"
+expect "receipt keeps the older version" "projects/demo/chart 0.1.2" \
+	"$(git -C "$OLDER" log -1 --format='%(trailers:key=Chart-Published,valueonly,separator=)' origin/main)" \
+	"each complete run has a receipt"
+
+two_runs newer-change
+expect "newer change" 0.1.3 "$(finish "$NEWER" 0.1.3 C)" "new content"
+expect "older change after the newer one" 0.1.3 "$(finish "$OLDER" 0.1.2 B)" "main must not get older content"
+
+two_runs in-order
+expect "older change" 0.1.2 "$(finish "$OLDER" 0.1.2 B)" "new content"
+expect "newer change after it" 0.1.3 "$(finish "$NEWER" 0.1.3 C)" "new content"
+
+two_runs in-order-same
+expect "older change first" 0.1.2 "$(finish "$OLDER" 0.1.2 B)" "new content"
+expect "newer run with the same content" 0.1.2 "$(finish "$NEWER" 0.1.3 B)" "a second version restarts workloads"
+
+two_runs in-order-revert
+expect "older change before a revert" 0.1.2 "$(finish "$OLDER" 0.1.2 B)" "new content"
+expect "newer revert" 0.1.3 "$(finish "$NEWER" 0.1.3 A)" "main has other content now"
+
+# The newer commit reverts the older one. Its run kept 0.1.1, and then the older
+# run wrote 0.1.2. The newer run publishes again, from its own commit. What its
+# first attempt changed for another chart does not stay.
+two_runs kept
+cat >"$TMP/publish" <<PUBLISH
+#!/usr/bin/env bash
+git log -1 --format='%D: %s' >>"$TMP/published"
+cp "$TMP/again/"* "$TMP/kept-newer.records" 2>/dev/null || true
+PUBLISH
+chmod +x "$TMP/publish"
+export WRITE_BACK_PUBLISH="$TMP/publish"
+record "$TMP/kept-newer.records" other projects/other/chart 0.1.3
+record "$TMP/again" demo projects/demo/chart 0.1.3 A
+record "$TMP/again" other projects/other/chart 0.1.0
+expect "older change before the revert" 0.1.2 "$(finish "$OLDER" 0.1.2 B)" "new content"
+expect "revert that kept its version" 0.1.3 "$(finish "$NEWER" 0.1.1 A)" "it publishes again"
+expect "second publish" "HEAD -> main: fix: newer merge" "$(cat "$TMP/published")" "once, from the source commit"
+expect "receipt of the second publish" "projects/demo/chart 0.1.3 projects/other/chart 0.1.0" \
+	"$(git -C "$NEWER" log -1 --format='%(trailers:key=Chart-Published,valueonly,separator= )' origin/main)" \
+	"the records of the first one are obsolete"
+expect "other chart" 0.1.0 "$(version_on_main "$NEWER" projects/other/chart/Chart.yaml)" "first attempt leaves nothing"
+
+# A second publish that does not help ends after the last attempt.
+two_runs kept-again
+rm -r "$TMP/again" "$TMP/published"
+expect "older change before the next revert" 0.1.2 "$(finish "$OLDER" 0.1.2 B)" "new content"
+expect "dry run of that revert" 0.1.2 "$(WRITE_BACK_DRY_RUN=1 finish "$NEWER" 0.1.1 A)" "it changes nothing"
+expect "publishes of the dry run" no "$([[ -e "$TMP/published" ]] && echo yes || echo no)" "it publishes nothing"
+expect "revert that cannot publish" "exit 1 0.1.2" "$(finish "$NEWER" 0.1.1 A | paste -sd ' ')" "fails closed"
+expect "attempts" 5 "$(wc -l <"$TMP/published")" "no endless loop"
+unset WRITE_BACK_PUBLISH
+
+# The other run can also finish between the fetch and the push of this run. The
+# hook does that: git runs it after it read the refs of the remote. The push is
+# then refused, and the next attempt must decide again.
+lose_race() {
+	local loser="$1" winner="$2" version="$3" content="$4"
+	record "$winner.records" demo projects/demo/chart "$version" "$content"
+	cat >"$loser/.git/hooks/pre-push" <<-HOOK
+		#!/usr/bin/env bash
+		rm "\$0"
+		unset \$(git rev-parse --local-env-vars)
+		cd "$winner" && bash "$SCRIPT" "$winner.records" --record-publication
+	HOOK
+	chmod +x "$loser/.git/hooks/pre-push"
+}
+two_runs race-older
+lose_race "$OLDER" "$NEWER" 0.1.1 A
+expect "older change loses the race" 0.1.1 "$(finish "$OLDER" 0.1.2 B)" "main must not get older content"
+expect "refused push" 1 "$(grep -c "another publish landed first" "$TMP/log")" "the hook ran"
+two_runs race-newer
+lose_race "$NEWER" "$OLDER" 0.1.2 B
+expect "newer revert loses the race" 0.1.3 "$(finish "$NEWER" 0.1.3 A)" "main has other content now"
 
 # 4. Republishing the version main already carries makes no commit at all, so
 # the write-back cannot loop against itself.
@@ -287,6 +394,23 @@ expect "multiline chart record fails closed" "1" "$multiline_rc" "every record c
 git -C "$clone" fetch --quiet origin main
 expect "multiline receipt leaves main untouched" "$source" \
 	"$(git -C "$clone" rev-parse origin/main)" "no completion claim on failure"
+
+# published-version.sh reads the digest of a release back from its receipt.
+clone=$(new_env receipt-content 0.1.0)
+record "$TMP/rec-content" demo projects/demo/chart 0.1.1 A
+(cd "$clone" && bash "$SCRIPT" "$TMP/rec-content" --record-publication >/dev/null 2>&1)
+git -C "$clone" fetch --quiet origin main
+expect "receipt has the content" "projects/demo/chart $(digest_of A)" \
+	"$(git -C "$clone" log -1 --format='%(trailers:key=Chart-Content,valueonly,separator=)' origin/main)" \
+	"the next write-back compares with it"
+for bad in "demo/chart 0.1.2" "demo/chart 0.1.2 sha256:0123" "demo/chart 0.1.2 $(digest_of A) more" \
+	"gone/chart 0.1.2 $(digest_of A)"; do
+	mkdir -p "$TMP/rec-content"
+	echo "projects/$bad" >"$TMP/rec-content/demo"
+	bad_rc=0
+	(cd "$clone" && bash "$SCRIPT" "$TMP/rec-content" --record-publication >/dev/null 2>&1) || bad_rc=$?
+	expect "record '$bad' fails closed" "1" "$bad_rc" "every record has a chart, a version and one digest"
+done
 
 clone=$(new_env receipt-duplicate 0.1.0)
 source=$(git -C "$clone" rev-parse HEAD)

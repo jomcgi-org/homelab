@@ -12,8 +12,8 @@
 # this repo moves and its single largest source.
 #
 # HOW. Image digests are content-stable: --stamp feeds oci_push's remote_tags,
-# never the image itself, which is the same property the missed-chart-bump
-# guard already relies on. So an image whose manifest digest is already in the
+# never the image itself, which is the same property release-digest.py relies
+# on. So an image whose manifest digest is already in the
 # registry has nothing to publish. The only thing a push would add is one more
 # build-timestamped tag over identical bytes, and nothing reads those tags:
 # every chart here deploys `repository@digest`.
@@ -349,7 +349,12 @@ done <"$TO_PUSH"
 # images to completion first makes the pinned digest present by construction.
 echo ""
 echo "==> Publishing charts"
-#
+
+# push.sh.tpl compares each chart with the version that main names. Another run
+# can write a version while this one pushes images, so read main again.
+# write-back-versions.sh compares once more, so an old view is no danger.
+git fetch --quiet origin main || echo "WARNING: could not fetch main; comparing with the main of this checkout" >&2
+
 # "${CHECK_OUTPUTS[@]}" for the same reason as the image pushes above. A chart
 # with no images (factory) has no stamp-dependent input, so its .package action
 # is a LOCAL action cache hit carried over from the unstamped test invocation,

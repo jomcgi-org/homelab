@@ -5,22 +5,26 @@
 # gazelle:exclude render-applications.py
 # CI runs this mirror directly with python3; mirror_chart_test loads it by path.
 # gazelle:exclude mirror-chart.py
+# push.sh.tpl runs this directly with python3; release_digest_test loads it by path.
+# gazelle:exclude release-digest.py
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 load(":generation_contract_test.bzl", "helm_admissibility_consumers_test")
+load(":push.bzl", "helm_package")
 
 exports_files([
     "chart-admissibility-test.sh",
     "mirror-chart.py",
     "mirror-cilium-images.sh",
     "chart-version.sh",
-    "check-missed-bump.sh",
     "helm-template-test.sh",
     "lint.sh",
     "publication-receipt.sh",
+    "published-version.sh",
     "push.sh.tpl",
+    "release-digest.py",
     "render.sh",
     "render-manifests.sh",
     "verify-published-images.sh",
@@ -163,12 +167,6 @@ sh_test(
 )
 
 sh_test(
-    name = "check_missed_bump_test",
-    srcs = ["check-missed-bump_test.sh"],
-    data = [":check-missed-bump.sh"],
-)
-
-sh_test(
     name = "standalone_lint_test",
     srcs = ["lint_test.sh"],
     data = [
@@ -201,7 +199,10 @@ sh_test(
 sh_test(
     name = "chart_version_test",
     srcs = ["chart-version_test.sh"],
-    data = [":chart-version.sh"],
+    data = [
+        ":chart-version.sh",
+        ":published-version.sh",
+    ],
 )
 
 sh_test(
@@ -209,6 +210,7 @@ sh_test(
     srcs = ["write-back-versions_test.sh"],
     data = [
         ":publication-receipt.sh",
+        ":published-version.sh",
         ":write-back-versions.sh",
     ],
 )
@@ -216,7 +218,14 @@ sh_test(
 sh_test(
     name = "push_test",
     srcs = ["push_test.sh"],
-    data = [":push.sh.tpl"],
+    data = [
+        ":chart-version.sh",
+        ":publication-receipt.sh",
+        ":published-version.sh",
+        ":push.sh.tpl",
+        ":release-digest.py",
+        ":write-back-versions.sh",
+    ],
 )
 
 sh_test(
@@ -264,6 +273,28 @@ sh_test(
         "@multitool//tools/kustomize",
         "@multitool//tools/yq",
     ],
+)
+
+# The package of a chart that has a library chart, for release_digest_test.
+helm_package(
+    name = "library_user",
+    testonly = True,
+    srcs = ["//projects/inference/chart"],
+)
+
+py_test(
+    name = "release_digest_test",
+    srcs = ["release_digest_test.py"],
+    data = [
+        "release-digest.py",
+        ":library_user",
+        "@multitool//tools/helm",
+    ],
+    env = {
+        "CHART_PACKAGE": "$(rootpath :library_user)",
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+    },
+    deps = ["@pip//pytest"],
 )
 
 py_test(
