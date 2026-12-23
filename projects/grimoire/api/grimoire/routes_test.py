@@ -51,6 +51,17 @@ def test_every_corpus_route_requires_admission(monkeypatch, cookie):
                 assert response.headers["cache-control"] == "private, no-store", path
 
 
+def test_an_oversized_admission_body_is_refused(monkeypatch):
+    monkeypatch.setenv("GRIMOIRE_ADMISSION_KEY", "test")
+    monkeypatch.setenv("TURNSTILE_SECRET_KEY", "test-secret")
+    verify = AsyncMock()
+    monkeypatch.setattr(httpx.AsyncClient, "post", verify)
+    with TestClient(app, base_url="https://testserver") as client:
+        response = client.post("/api/grimoire/admission", json={"token": "x" * 65536})
+    assert response.status_code == 413
+    verify.assert_not_called()
+
+
 @pytest.mark.parametrize("outcome", ["denied", "timeout", "passed"])
 def test_siteverify_cookie(monkeypatch, outcome):
     monkeypatch.setenv("GRIMOIRE_ADMISSION_KEY", "test")
@@ -66,7 +77,8 @@ def test_siteverify_cookie(monkeypatch, outcome):
         verify.side_effect = httpx.ReadTimeout("timeout")
     monkeypatch.setattr(httpx.AsyncClient, "post", verify)
     with TestClient(app, base_url="https://testserver") as client:
-        response = client.post("/api/grimoire/admission", json={"token": "solved"})
+        # The longest token that Turnstile sends.
+        response = client.post("/api/grimoire/admission", json={"token": "x" * 2048})
         if outcome != "passed":
             assert response.status_code in (401, 503)
             assert "set-cookie" not in response.headers

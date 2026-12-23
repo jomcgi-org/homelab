@@ -68,11 +68,16 @@ def event_note_markdown(body: dict, kind: str | None = None) -> str:
         return markdown if isinstance(markdown, str) else ""
     if "reveals" in body:
         return "\n\n".join(event_note_markdown(item) for item in reveal_items(body))
-    if body.get("text"):
-        return body["text"]
+    text = body.get("text")
+    if isinstance(text, str) and text:
+        return text
     title = body.get("name") or body.get("label") or "Session update"
     projection = body.get("projection") or body.get("entity") or body
+    if not isinstance(projection, dict):
+        projection = {}
     details = projection.get("revealed_details") or projection
+    if not isinstance(details, dict):
+        details = {}
     hidden = {
         "id",
         "entity_id",

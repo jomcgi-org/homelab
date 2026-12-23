@@ -67,6 +67,12 @@ def register(app: FastAPI) -> None:
     mount_web(app)
 
 
-app = FastAPI(openapi_url=None)
+# FastAPI parses a body before it checks the caller's identity, and parsed JSON
+# can take 40 times its size in memory. The app's largest bodies, a note of 20,000
+# characters or one clue for each character, stay far below this limit. A route
+# that takes a file sets its own limit.
+MAX_BODY_BYTES = 1024 * 1024
+
+app = FastAPI(openapi_url=None, max_body_size=MAX_BODY_BYTES)
 app.add_exception_handler(AuthError, auth_error_handler)
 register(app)

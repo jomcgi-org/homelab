@@ -4,7 +4,8 @@ from grimoire.admission import router as admission_router
 from grimoire.corpus_web import router as web_router
 from grimoire.router_public import router
 
-app = FastAPI(openapi_url=None)
+# The only body is the Turnstile token, which has at most 2,048 characters.
+app = FastAPI(openapi_url=None, max_body_size=64 * 1024)
 app.include_router(router)
 app.include_router(admission_router)
 # Last: the bundle's catch-all must not shadow an API route.

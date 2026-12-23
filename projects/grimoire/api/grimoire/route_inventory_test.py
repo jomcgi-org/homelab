@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from grimoire import join_links, search
 from grimoire.app_campaign import app as campaign_app
 from grimoire.app_campaign import register
+from grimoire.handouts import MAX_UPLOAD_BYTES
 from grimoire.models import CampaignJoinLink
 from grimoire.router_public import router as public_router
 from grimoire.testing.leak_harness import (
@@ -429,6 +430,56 @@ def test_campaign_app_matches_the_plan():
         if context.path.startswith("/api/grimoire")
     }
     assert actual == expected
+
+
+def _multipart(size: int) -> dict:
+    return {"files": {"file": ("handout", b"x" * size, "image/png")}}
+
+
+def _json_body(size: int) -> dict:
+    return {
+        "content": b'"' + b"x" * (size - 2) + b'"',
+        "headers": {"content-type": "application/json"},
+    }
+
+
+@pytest.mark.parametrize("chunked", (False, True))
+def test_the_campaign_app_refuses_an_oversized_body(chunked):
+    """The 413 must come first: no identity is sent and there is no database."""
+    routes = [route for route, case in CASES.items() if case.body is not None]
+    routes += CAPABILITY_CASES
+    assert len(routes) > 20
+    upload = PREFIX + "/handouts/uploads"
+    requests = [
+        *((method, path, _json_body(1024 * 1024 + 1)) for method, path in routes),
+        ("POST", upload, _multipart(MAX_UPLOAD_BYTES + 64 * 1024)),
+    ]
+    with TestClient(campaign_app) as client:
+        for method, path, body in requests:
+            request = client.build_request(
+                method, re.sub(r"{[^}]+}", "1", path), **body
+            )
+            if chunked:
+                content = request.read()
+                request = client.build_request(
+                    method,
+                    request.url,
+                    content=iter([content[:1000], content[1000:]]),
+                    headers={"content-type": request.headers["content-type"]},
+                )
+                assert "content-length" not in request.headers
+            assert client.send(request).status_code == 413, f"{method} {path}"
+
+
+def test_the_campaign_app_reads_a_body_at_the_limit():
+    """An accepted size reaches the identity check, which refuses the caller."""
+    with TestClient(campaign_app) as client:
+        for path, body in (
+            (PREFIX + "/notes", _json_body(1024 * 1024)),
+            (PREFIX + "/handouts/uploads", _multipart(MAX_UPLOAD_BYTES)),
+        ):
+            url = path.replace("{campaign_id}", "1")
+            assert client.post(url, **body).status_code in (401, 403), path
 
 
 def test_retired_private_routes_absent_and_supported_neighbors_remain():
