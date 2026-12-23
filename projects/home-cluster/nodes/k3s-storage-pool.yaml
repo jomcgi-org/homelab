@@ -1,0 +1,9 @@
+# k3s drop-in for dedicated storage nodes. install-node.sh installs it as
+# /etc/rancher/k3s/config.yaml.d/50-storage-pool.yaml when
+# FACTORY_STORAGE_NODE is true, and removes it otherwise.
+#
+# Dedicated storage nodes stay out of the agent workload pool
+# (FACTORY_AGENT_NODE=false) so coder/reviewer/Bazel pods do not compete with
+# S3 and storage I/O.
+node-label:
+  - factory.jomcgi.dev/storage=true

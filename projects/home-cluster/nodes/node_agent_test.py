@@ -68,12 +68,29 @@ def test_bootstrap_copies_agent_config_and_joins_agents_without_internal_auth():
     script = (HERE / "bootstrap-nodes.sh").read_text()
 
     assert ",k3s-agent-config.yaml," in script
+    assert ",k3s-storage-pool.yaml," in script
     assert ",firewall-peers.sh," in script
     assert 'read -r -a AGENTS <<<"${AGENTS-worker-1 worker-2}"' in script
+    assert 'read -r -a STORAGE_NODES <<<"${STORAGE_NODES-storage-1}"' in script
     assert "k3s token create --ttl 1h" in script
     assert "install-node.sh agent https://${FIRST_IP}:6443" in script
     assert (
+        "FACTORY_AGENT_NODE=false FACTORY_STORAGE_NODE=true bash /tmp/factory-node/install-node.sh agent"
+        in script
+    )
+    assert (
         'NODES="${FIRST} ${JOINERS[*]}" bash "${HERE}/sync-internal-auth.sh"' in script
+    )
+
+
+def test_storage_pool_drop_in_sets_only_storage_label():
+    assert yaml.safe_load((HERE / "k3s-storage-pool.yaml").read_text()) == {
+        "node-label": ["factory.jomcgi.dev/storage=true"]
+    }
+    install_script = (HERE / "install-node.sh").read_text()
+    assert (
+        'install -m 0600 "${HERE}/k3s-storage-pool.yaml" /etc/rancher/k3s/config.yaml.d/50-storage-pool.yaml'
+        in install_script
     )
 
 
