@@ -105,6 +105,17 @@ py_test(
     deps = ["@pip//pyyaml"],
 )
 
+py_test(
+    name = "kube_state_metrics_test",
+    srcs = ["kube_state_metrics_test.py"],
+    data = [
+        "kube-state-metrics.yaml",
+        "kube-state-metrics-argocd.yaml",
+        "rules/home-cluster/cfgate.yml",
+    ],
+    deps = ["@pip//pyyaml"],
+)
+
 filegroup(
     name = "kustomize_base",
     srcs = glob(

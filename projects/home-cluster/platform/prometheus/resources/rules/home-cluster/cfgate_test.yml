@@ -1,0 +1,126 @@
+rule_files: [cfgate.yml]
+evaluation_interval: 1m
+tests:
+  - name: normal passes and a missing connector do not alert
+    interval: 1m
+    input_series:
+      - series: 'cfgate_dns_condition{job="kube-state-metrics",customresource_kind="CloudflareDNS",type="Ready"}'
+        values: "1x120"
+      # A pass every 6 minutes.
+      - series: 'cfgate_dns_last_sync_timestamp_seconds{job="kube-state-metrics",customresource_kind="CloudflareDNS"}'
+        values: "0x5 360x5 720x5 1080x5 1440x5 1800x5 2160x5 2520x5 2880x5 3240x5 3600x5 3960x5 4320x5 4680x5 5040x5 5400x5 5760x5 6120x5 6480x5 6840x6"
+      # A node is down, so one connector is missing.
+      - series: 'cfgate_tunnel_condition{job="kube-state-metrics",customresource_kind="CloudflareTunnel",type="Ready"}'
+        values: "0x120"
+      - series: 'cfgate_tunnel_condition{job="kube-state-metrics",customresource_kind="CloudflareTunnel",type="CloudflaredDeployed"}'
+        values: "0x120"
+      - series: 'cfgate_tunnel_condition{job="kube-state-metrics",customresource_kind="CloudflareTunnel",type="ConfigurationSynced"}'
+        values: "1x120"
+      # A pass after 35 minutes, and the next one after 59.
+      - series: 'cfgate_tunnel_last_sync_timestamp_seconds{job="kube-state-metrics",customresource_kind="CloudflareTunnel"}'
+        values: "0x34 2100x58 5640x26"
+    promql_expr_test:
+      - expr: 'count_over_time(ALERTS{alertname="CloudflarePublishFailing"}[2h])'
+        eval_time: 120m
+        exp_samples: []
+      - expr: 'min_over_time(cfgate:can_publish:min[2h])'
+        eval_time: 120m
+        exp_samples:
+          - labels: '{customresource_kind="CloudflareDNS"}'
+            value: 1
+          - labels: '{customresource_kind="CloudflareTunnel"}'
+            value: 1
+  - name: a DNS pass that fails to write a record alerts until one succeeds
+    interval: 1m
+    input_series:
+      # The pass itself completes, so only the condition shows the failure.
+      - series: 'cfgate_dns_condition{job="kube-state-metrics",customresource_kind="CloudflareDNS",type="Ready"}'
+        values: "1x9 0x19 1x10"
+      - series: 'cfgate_dns_last_sync_timestamp_seconds{job="kube-state-metrics",customresource_kind="CloudflareDNS"}'
+        values: "0+60x40"
+      - series: 'cfgate_tunnel_condition{job="kube-state-metrics",customresource_kind="CloudflareTunnel",type="ConfigurationSynced"}'
+        values: "1x40"
+      - series: 'cfgate_tunnel_last_sync_timestamp_seconds{job="kube-state-metrics",customresource_kind="CloudflareTunnel"}'
+        values: "0+60x40"
+    alert_rule_test:
+      - eval_time: 24m
+        alertname: CloudflarePublishFailing
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: CloudflarePublishFailing
+        exp_alerts:
+          - exp_labels:
+              customresource_kind: CloudflareDNS
+              severity: warning
+            exp_annotations:
+              summary: "cfgate cannot publish CloudflareDNS changes to Cloudflare (can publish 0, minimum 1)"
+              action: "Read the resource's status conditions, then the log of cfgate-controller-manager. Hostnames that work keep working, but a new or changed one does not take effect."
+              graph: 'cfgate:can_publish:min{customresource_kind="CloudflareDNS"}'
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/CloudflarePublishFailing"
+      - eval_time: 30m
+        alertname: CloudflarePublishFailing
+        exp_alerts: []
+  - name: each tunnel condition that a publish needs alerts by itself
+    interval: 1m
+    input_series:
+      - series: 'cfgate_tunnel_condition{job="kube-state-metrics",customresource_kind="credentials",type="CredentialsValid"}'
+        values: "0x20"
+      - series: 'cfgate_tunnel_condition{job="kube-state-metrics",customresource_kind="credentials",type="ConfigurationSynced"}'
+        values: "1x20"
+      - series: 'cfgate_tunnel_condition{job="kube-state-metrics",customresource_kind="tunnel",type="TunnelReady"}'
+        values: "0x20"
+      - series: 'cfgate_tunnel_condition{job="kube-state-metrics",customresource_kind="configuration",type="ConfigurationSynced"}'
+        values: "0x20"
+    promql_expr_test:
+      - expr: 'count by (customresource_kind) (ALERTS{alertname="CloudflarePublishFailing", alertstate="firing"})'
+        eval_time: 15m
+        exp_samples:
+          - labels: '{customresource_kind="credentials"}'
+            value: 1
+          - labels: '{customresource_kind="tunnel"}'
+            value: 1
+          - labels: '{customresource_kind="configuration"}'
+            value: 1
+  - name: a controller that stops alerts although its last conditions were good
+    interval: 1m
+    input_series:
+      - series: 'cfgate_dns_condition{job="kube-state-metrics",customresource_kind="CloudflareDNS",type="Ready"}'
+        values: "1x90"
+      - series: 'cfgate_dns_last_sync_timestamp_seconds{job="kube-state-metrics",customresource_kind="CloudflareDNS"}'
+        values: "0x90"
+      - series: 'cfgate_tunnel_condition{job="kube-state-metrics",customresource_kind="CloudflareTunnel",type="ConfigurationSynced"}'
+        values: "1x90"
+      - series: 'cfgate_tunnel_last_sync_timestamp_seconds{job="kube-state-metrics",customresource_kind="CloudflareTunnel"}'
+        values: "0 600x89"
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="CloudflarePublishFailing", alertstate="firing"}'
+        eval_time: 74m
+        exp_samples: []
+      - expr: 'ALERTS{alertname="CloudflarePublishFailing", alertstate="firing"}'
+        eval_time: 75m
+        exp_samples:
+          - labels: 'ALERTS{alertname="CloudflarePublishFailing",alertstate="firing",customresource_kind="CloudflareDNS",severity="warning"}'
+            value: 1
+      - expr: 'count(ALERTS{alertname="CloudflarePublishFailing", alertstate="firing"})'
+        eval_time: 85m
+        exp_samples:
+          - labels: "{}"
+            value: 2
+  - name: the first pass after a full outage has 15 minutes
+    interval: 1m
+    input_series:
+      # No sample while the cluster is down, from minute 1 to minute 119.
+      - series: 'cfgate_dns_condition{job="kube-state-metrics",customresource_kind="CloudflareDNS",type="Ready"}'
+        values: "1 _x118 1x40"
+      - series: 'cfgate_dns_last_sync_timestamp_seconds{job="kube-state-metrics",customresource_kind="CloudflareDNS"}'
+        values: "0 _x118 0x13 8040x26"
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="CloudflarePublishFailing", alertstate="pending"}'
+        eval_time: 132m
+        exp_samples:
+          - labels: 'ALERTS{alertname="CloudflarePublishFailing",alertstate="pending",customresource_kind="CloudflareDNS",severity="warning"}'
+            value: 1
+      - expr: 'ALERTS{alertname="CloudflarePublishFailing"}'
+        eval_time: 135m
+        exp_samples: []

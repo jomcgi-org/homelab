@@ -1,0 +1,13 @@
+{
+  "graph": "cfgate:can_publish:min{customresource_kind=~@customresource_kind}",
+  "check": "cfgate:can_publish:min{customresource_kind=~@customresource_kind}",
+  "condition": "ge",
+  "limit": 1.0,
+  "steps": "1. If CloudflareCredentialRefused also fires, start with that token.\n\n2. Read the reason and message of each condition that is not True.\nkubectl -n cfgate-system get cloudflaredns,cloudflaretunnel -o yaml\n\n3. If every condition is True but status.lastSyncTime is more than an hour old, the controller stopped. Read its log.\nkubectl -n cfgate-system logs deploy/cfgate-controller-manager --tail=100\n\ncfgate tries a failed step again every 30 seconds, so a repair needs no restart.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/cfgate.md"
+    }
+  ]
+}
