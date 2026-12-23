@@ -7,10 +7,12 @@ groups:
   #
   # Stuck means, for 1 h: the operation is Running or Terminating (a sync that
   # hangs, or its retries), or it Failed or Errored and the app is not Synced,
-  # or the health is Degraded or Missing. OutOfSync after a Succeeded sync is
-  # drift, not stuck. kube-state-metrics reads these from each Application
-  # (kube-state-metrics-argocd.yaml). The rule groups by name only, so a move
-  # from Running to Failed keeps the 1 h timer.
+  # or the health is Degraded or Missing, or the sync status is Unknown.
+  # Unknown means that Argo CD cannot compare the app with Git, so it applies
+  # no new revision (software-factory, 2026-11-25). OutOfSync after a Succeeded
+  # sync is drift, not stuck. kube-state-metrics reads these from each
+  # Application (kube-state-metrics-argocd.yaml). The rule groups by name only,
+  # so a move from Running to Failed keeps the 1 h timer.
   - name: argocd
     rules:
       - alert: ArgoCDAppStuck
@@ -23,6 +25,7 @@ groups:
             )
             or argocd_application_operation_phase{job="kube-state-metrics", phase=~"Running|Terminating"} == 1
             or argocd_application_health_status{job="kube-state-metrics", status=~"Degraded|Missing"} == 1
+            or argocd_application_sync_status{job="kube-state-metrics", status="Unknown"} == 1
           ) > 0
         for: 1h
         labels:

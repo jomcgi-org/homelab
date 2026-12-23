@@ -2243,7 +2243,9 @@ last sync result. Find the failing or Degraded resource and fix its cause.
 Land the fix on main, and the next retry applies it. After a fix outside Git, check whether the app still
 needs a sync. If so, terminate any running operation and wait until no
 operation is active. Sync only if the app still needs it. OutOfSync after a Succeeded sync is
-drift and does not fire the alert; fix the manifest. A one-time Job (a gate
+drift and does not fire the alert; fix the manifest. Sync status Unknown for
+1 h fires it too, because Argo CD then cannot compare the app with Git and
+applies nothing. A one-time Job (a gate
 run) whose result is read from its log carries
 `argocd.argoproj.io/ignore-healthcheck: "true"`, so its failure does not make
 the app Degraded.
