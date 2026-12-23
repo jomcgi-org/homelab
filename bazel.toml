@@ -457,6 +457,8 @@ test_env = { KUSTOMIZE_BIN = "$(rootpath @multitool//tools/kustomize)" }
 
 [python.packages."projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh"]
 exclude = ["seed_entrypoint.py"]
+exports_files = ["bazel-warm.sh"]
+exports_files_visibility = ["//bazel/tools/ci:__pkg__"]
 test_data_glob = ["seed_entrypoint.py"]
 
 [python.packages."projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision"]

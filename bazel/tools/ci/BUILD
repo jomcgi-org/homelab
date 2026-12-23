@@ -100,6 +100,19 @@ py_test(
     ],
 )
 
+py_test(
+    name = "shadow_checks_test",
+    srcs = ["shadow_checks_test.py"],
+    data = [
+        "//:.github/workflows/pr-checks-bazel-fork-shadow.yml",
+        "//projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh:bazel-warm.sh",
+    ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
 sh_test(
     name = "ci_test",
     srcs = ["ci_test.sh"],
