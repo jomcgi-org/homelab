@@ -166,6 +166,43 @@ func TestBackfillRunsAfterReadyThenEachInterval(t *testing.T) {
 	}
 }
 
+// GUILD_CREATE comes after READY: a pass waits for it, so stored text names
+// channels. A server that never comes does not stop the pass.
+func TestBackfillWaitsForTheServersNames(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		after int // the wait that GUILD_CREATE ends; 0: it never comes
+		waits int
+		want  string
+	}{
+		{"server arrives", 3, 3, "ann (2026-11-15T09:00:00Z): see #plans"},
+		{"server never arrives", 0, 30, "ann (2026-11-15T09:00:00Z): see #unknown-channel"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := &fakeHistory{
+				channels: map[string][]Channel{"g1": {{ID: "c1", Name: "general"}}},
+				messages: map[string][]HistoryMessage{"c1": {msg("m1", "ann", day(15, 9), "see <#77>")}},
+			}
+			docs := &fakeDocs{}
+			im := newImporter(src, docs, map[string]Guild{"g1": {History: true}})
+			im.Places = &Places{}
+			im.Places.Learn("g1", User{ID: "ann", Username: "ann"}) // A message comes before the server.
+			waits := 0
+			im.Sleep = func(context.Context, time.Duration) error {
+				if waits++; waits == tc.after {
+					im.Places.Apply("GUILD_CREATE", []byte(`{"id": "g1", "name": "s", "channels": [{"id": "77", "name": "plans"}]}`))
+				}
+				return nil
+			}
+			b := &Backfill{Importer: im, Log: im.Log}
+			b.pass(context.Background())
+			if got := docs.docs["g1/discord:c1:2026-11-15:history"].Content; got != tc.want || waits != tc.waits {
+				t.Errorf("stored %q after %d waits, want %q after %d", got, waits, tc.want, tc.waits)
+			}
+		})
+	}
+}
+
 func TestBackfillSurvivesAFailingServer(t *testing.T) {
 	r := newBackfillRig(t, map[string]Guild{"g1": {History: true}, "g2": {History: true}})
 	r.src.set("g1", true)
@@ -244,6 +281,7 @@ func TestParsePolicyChecksIngestSince(t *testing.T) {
 // Every Discord read and Hindsight call waits for Pace first.
 func TestBackfillPacesEveryCall(t *testing.T) {
 	src := history()
+	src.channels["g1"] = append(src.channels["g1"], Channel{ID: "c3", Name: "emptied", LastMessageID: "gone"})
 	docs := &countingDocs{}
 	im := newImporter(src, nil, map[string]Guild{"g1": {History: true}})
 	im.Store = docs
@@ -290,6 +328,16 @@ func (c *countingHistory) Threads(ctx context.Context, g string, ch []Channel) (
 func (c *countingHistory) MessagesBefore(ctx context.Context, ch, before string) ([]HistoryMessage, error) {
 	c.calls++
 	return c.fakeHistory.MessagesBefore(ctx, ch, before)
+}
+
+func (c *countingHistory) MessagesAfter(ctx context.Context, ch, after string) ([]HistoryMessage, error) {
+	c.calls++
+	return c.fakeHistory.MessagesAfter(ctx, ch, after)
+}
+
+func (c *countingHistory) ReadsHistory(ctx context.Context, ch string) (bool, error) {
+	c.calls++
+	return c.fakeHistory.ReadsHistory(ctx, ch)
 }
 
 type countingDocs struct {

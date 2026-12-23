@@ -81,11 +81,15 @@ func withUnsafeFooter(text string, end time.Time) string {
 }
 
 // IsUnsafeReply reports whether text is an unsafe mode reply: its last
-// line is the footer. The marker quoted inside a message does not count.
+// line is the footer. The images of an answer that was cut follow the footer
+// (WithImages). The marker quoted inside a message does not count.
 func IsUnsafeReply(text string) bool {
-	text = strings.TrimRight(text, " \n")
-	last := text[strings.LastIndex(text, "\n")+1:]
-	return strings.HasPrefix(last, unsafeMarker)
+	lines := strings.Split(strings.TrimRight(text, " \n"), "\n")
+	last := len(lines) - 1
+	for last > 0 && strings.HasPrefix(lines[last], "[image: ") {
+		last--
+	}
+	return strings.HasPrefix(lines[last], unsafeMarker)
 }
 
 // unsafeReplyRef returns the message that h, an unsafe mode reply by bot,

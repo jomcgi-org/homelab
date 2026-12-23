@@ -13,6 +13,10 @@ import (
 // and the start of the next.
 const DefaultBackfillInterval = 6 * time.Hour
 
+// maxServerWait bounds the wait for a server's GUILD_CREATE, which follows
+// READY. Without it, stored text says #unknown-channel.
+const maxServerWait = 30 * time.Second
+
 // Backfill runs the history Importer inside the bridge (HOME-836): one pass
 // after the gateway is ready, then one pass each Interval after the last
 // pass ends. A pass imports each server with `history: true` in turn. Stored
@@ -70,6 +74,7 @@ func (b *Backfill) pass(ctx context.Context) {
 	start := b.now()
 	var total ImportStats
 	for _, gid := range b.Importer.Config.HistoryGuilds() {
+		b.awaitServer(ctx, gid)
 		stats, err := b.Importer.RunGuild(ctx, gid)
 		total.Channels += stats.Channels
 		total.Retained += stats.Retained
@@ -90,6 +95,14 @@ func (b *Backfill) pass(ctx context.Context) {
 	b.Log.Info("history backfill pass finished", "channels", total.Channels, "retained", total.Retained,
 		"skipped", total.Skipped, "failed", failed, "duration", b.now().Sub(start).String(),
 		"next", b.interval().String())
+}
+
+func (b *Backfill) awaitServer(ctx context.Context, gid string) {
+	for waited := time.Duration(0); waited < maxServerWait && !b.Importer.Places.Cached(gid); waited += time.Second {
+		if b.Importer.sleep(ctx, time.Second) != nil {
+			return
+		}
+	}
 }
 
 func (b *Backfill) interval() time.Duration {

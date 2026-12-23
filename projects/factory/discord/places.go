@@ -167,6 +167,18 @@ func (p *Places) Lookup(guildID, channelID string) Place {
 	return place
 }
 
+// Cached reports whether a server's GUILD_CREATE has arrived. Before it, a
+// mention of a channel or a role has no name. A nil Places waits for none.
+func (p *Places) Cached(guildID string) bool {
+	if p == nil {
+		return true
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	pg, ok := p.guilds[guildID]
+	return ok && pg.server.Name != ""
+}
+
 func (p *Places) keep(guildID string) bool { return p.Keep == nil || p.Keep(guildID) }
 
 // guild returns a server's entry, made if new. p.mu is held.

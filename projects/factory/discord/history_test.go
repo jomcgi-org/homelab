@@ -22,6 +22,7 @@ type fakeHistory struct {
 	threads   map[string][]Channel
 	messages  map[string][]HistoryMessage // newest first
 	forbidden map[string]bool
+	broken    map[string]bool // channels whose history read fails
 }
 
 func (f *fakeHistory) GuildChannels(_ context.Context, g string) ([]Channel, error) {
@@ -36,6 +37,9 @@ func (f *fakeHistory) MessagesBefore(_ context.Context, c, before string) ([]His
 	if f.forbidden[c] {
 		return nil, &HTTPError{Status: http.StatusForbidden}
 	}
+	if f.broken[c] {
+		return nil, &HTTPError{Status: http.StatusBadGateway}
+	}
 	all := f.messages[c]
 	start := 0
 	if before != "" {
@@ -47,6 +51,16 @@ func (f *fakeHistory) MessagesBefore(_ context.Context, c, before string) ([]His
 	}
 	end := min(start+2, len(all))
 	return all[start:end], nil
+}
+
+// MessagesAfter serves the channel's oldest page: the walk asks for no other.
+func (f *fakeHistory) MessagesAfter(_ context.Context, c, _ string) ([]HistoryMessage, error) {
+	all := f.messages[c]
+	return all[max(len(all)-2, 0):], nil
+}
+
+func (f *fakeHistory) ReadsHistory(_ context.Context, c string) (bool, error) {
+	return !f.forbidden[c], nil
 }
 
 type fakeDocs struct {
@@ -162,6 +176,31 @@ func TestImportStoresOneChronologicalDocumentPerChannelDay(t *testing.T) {
 	}
 }
 
+// The live bridge stores the last messages of a day after midnight, so a pass
+// in that time would store them twice.
+func TestImportWaitsForTheEndOfADay(t *testing.T) {
+	for _, tc := range []struct {
+		now  time.Time
+		want int
+	}{{day(17, 0).Add(maxHold + defaultIngestWindow), 1}, {day(17, 2), 2}} {
+		docs := &fakeDocs{}
+		im := newImporter(history(), docs, map[string]Guild{"g1": {History: true}})
+		im.Now = func() time.Time { return tc.now }
+		if _, err := im.Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, id := range docs.ids() {
+			if strings.HasPrefix(id, "g1/discord:c1:") {
+				n++
+			}
+		}
+		if n != tc.want {
+			t.Errorf("at %s: %q, want %d days", tc.now.Format("15:04"), docs.ids(), tc.want)
+		}
+	}
+}
+
 func TestImportFiltersChannelsCapsAndSkipsUnreadableChannels(t *testing.T) {
 	// A channel list admits only listed IDs, as the live bridge does: a
 	// thread of a listed channel needs its own entry.
@@ -189,7 +228,7 @@ func TestImportFiltersChannelsCapsAndSkipsUnreadableChannels(t *testing.T) {
 	im := newImporter(history(), docs, map[string]Guild{"g1": {History: true}})
 	im.MaxDocuments, im.Workers = 1, 1
 	stats, err := im.Run(context.Background())
-	if !errors.Is(err, ErrCapped) || !stats.Capped || len(docs.ids()) != 1 {
+	if !errors.Is(err, ErrCapped) || !stats.Capped || len(docs.ids()) != 1 || strings.Count(err.Error(), "cap") != 1 {
 		t.Fatalf("capped run = %+v, %v, %v", stats, err, docs.ids())
 	}
 	im = newImporter(history(), docs, map[string]Guild{"g1": {History: true}})
@@ -209,6 +248,39 @@ func TestImportFiltersChannelsCapsAndSkipsUnreadableChannels(t *testing.T) {
 	im.IncludeBots = true
 	if _, err := im.Run(context.Background()); err != nil || !strings.Contains(docs.docs["g1/discord:c1:2026-11-16:history"].Content, "alertbot") {
 		t.Fatalf("include bots = %v, %+v", err, docs.docs["g1/discord:c1:2026-11-16:history"])
+	}
+}
+
+// A channel that fails leaves the others to the run. The third one stops it:
+// Discord or the store is down.
+func TestImportGoesOnAfterAFailedChannel(t *testing.T) {
+	docs := &fakeDocs{}
+	src := history()
+	src.broken = map[string]bool{"c1": true}
+	im := newImporter(src, docs, map[string]Guild{"g1": {History: true}})
+	im.Workers = 1
+	stats, err := im.Run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "channel c1") || stats.Capped {
+		t.Fatalf("run with a failed channel = %+v, %v", stats, err)
+	}
+	if got := docs.ids(); !slices.Equal(got, []string{"g1/discord:t1:2026-11-14:history"}) {
+		t.Fatalf("documents = %v, want the thread behind the failed channel", got)
+	}
+
+	src = &fakeHistory{channels: map[string][]Channel{}, broken: map[string]bool{}}
+	for n := range 12 {
+		id := fmt.Sprint("b", n)
+		src.channels["g1"] = append(src.channels["g1"], Channel{ID: id})
+		src.broken[id] = true
+	}
+	counted := &countingHistory{fakeHistory: src}
+	im = newImporter(src, docs, map[string]Guild{"g1": {History: true}})
+	im.Source, im.Workers = counted, 1
+	if _, err := im.Run(context.Background()); err == nil || strings.Count(err.Error(), "HTTP 502") != 3 || errors.Is(err, context.Canceled) {
+		t.Fatalf("run without Discord = %v, want 3 failures", err)
+	}
+	if counted.calls != 5 { // Channels, threads and 3 channels.
+		t.Errorf("Discord calls = %d, want 5", counted.calls)
 	}
 }
 
