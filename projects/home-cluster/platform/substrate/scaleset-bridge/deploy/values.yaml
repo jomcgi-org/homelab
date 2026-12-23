@@ -22,13 +22,13 @@ provider:
 runners:
   cpu: "4"
   memory: 8Gi
-  # Bound concurrent PR runners to 1 per dedicated Bazel agent node so two
-  # 14 GiB DurableDir unpacks never contend on a single NVMe (keeping host
-  # I/O stall low and root disk safely below NodeDiskCritical).
-  max: 1
+  # Bound concurrent PR runners to 1 per dedicated Bazel worker node (2 nodes)
+  # so two 14 GiB DurableDir unpacks never contend on a single NVMe (keeping
+  # host I/O stall low and root disk safely below NodeDiskCritical).
+  max: 2
   min: 0
   perWorker: 1
-  warmWorkers: 1
+  warmWorkers: 2
   workDir: /tmp/runner-work
   # Allow cold-node first download of a newly promoted tag (~60-90s); warm
   # node-cached restores still complete in ~3-6s.
@@ -189,9 +189,11 @@ tagRefresh:
   # Fail closed without starting any maintenance actor unless every node
   # hosting substrate-bazel-rbe has >= 32 GiB free on /var/lib/ate (a refresh
   # + checkpoint uses ~16 GiB median, leaving room even if 1 PR runner starts),
-  # >= 25% free on root LVM (strictly below the 78% NodeDiskCritical threshold
-  # and well above kubelet's 10% DiskPressure floor), <= 30% root I/O stall
-  # (io headroom >= 0.70), and zero active PR runners on the pool.
+  # >= 25% free on its root filesystem (strictly below the 78% NodeDiskCritical
+  # threshold and well above kubelet's 10% DiskPressure floor, supporting both
+  # LVM and raw NVMe root partitions while excluding small /boot mounts),
+  # <= 30% root I/O stall (io headroom >= 0.70), and at least 1 free worker pod
+  # slot on the pool.
   preflight:
     prometheusUrl: http://prometheus.prometheus.svc:9090
     timeout: "10s"
@@ -201,13 +203,13 @@ tagRefresh:
         query: 'min(ate_filesystem_available_bytes and on(node) count by (node) (kube_pod_info{namespace="substrate-bazel-rbe"}))'
       - name: node-root-free-ratio
         minValue: 0.25
-        query: 'min(((container_fs_limit_bytes{id="/",device="/dev/mapper/ubuntu--vg-ubuntu--lv"} - container_fs_usage_bytes{id="/",device="/dev/mapper/ubuntu--vg-ubuntu--lv"}) / container_fs_limit_bytes{id="/",device="/dev/mapper/ubuntu--vg-ubuntu--lv"}) and on(node) count by (node) (kube_pod_info{namespace="substrate-bazel-rbe"}))'
+        query: 'min(min by (node) ((container_fs_limit_bytes{id="/",device=~"/dev/mapper/ubuntu--vg-ubuntu--lv|/dev/nvme0n1p2"} - container_fs_usage_bytes{id="/",device=~"/dev/mapper/ubuntu--vg-ubuntu--lv|/dev/nvme0n1p2"}) / (container_fs_limit_bytes{id="/",device=~"/dev/mapper/ubuntu--vg-ubuntu--lv|/dev/nvme0n1p2"} > 50e9)) and on(node) count by (node) (kube_pod_info{namespace="substrate-bazel-rbe"}))'
       - name: node-io-headroom
         minValue: 0.70
         query: 'min((1 - rate(container_pressure_io_stalled_seconds_total{id="/"}[2m])) and on(node) count by (node) (kube_pod_info{namespace="substrate-bazel-rbe"}))'
       - name: idle-runner-pool
         minValue: 1
-        query: 'min(1 - ate_ci_runner_actors_active{pool_namespace="substrate-bazel-rbe",pool="bazel-rbe"})'
+        query: 'min(count(kube_pod_status_phase{namespace="substrate-bazel-rbe",phase="Running"} == 1) - on() max(ate_ci_runner_actors_active{pool_namespace="substrate-bazel-rbe",pool="bazel-rbe"}))'
 
 networkPolicy:
   mode: cilium

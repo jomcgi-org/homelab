@@ -6,10 +6,10 @@
 #
 # Sized for 1 x 4 CPU / 8Gi Bazel runner actor (+ 4Gi worker/checkpoint
 # headroom so runsc checkpoint never OOMKills the pod) per pod.
-# HorizontalPodAutoscaler bounds replicas to 1 on a single dedicated Bazel
-# agent node (scale maxReplicas 1:1 with dedicated nodes) so at most one
-# 14 GiB DurableDir actor ever runs on a node at a time, keeping host root
-# disk strictly below the 78% NodeDiskCritical threshold and I/O stall low.
+# HorizontalPodAutoscaler bounds replicas to 2 across two dedicated Bazel
+# worker nodes (scale maxReplicas 1:1 with dedicated nodes) so at most one
+# 14 GiB DurableDir actor runs per node, keeping host root disk strictly below
+# the 78% NodeDiskCritical threshold and I/O stall low.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -67,9 +67,9 @@ metadata:
   labels:
     workload: bazel-rbe
 spec:
-  # Initial replicas is 1; HorizontalPodAutoscaler owns replicas (ignored by
+  # Initial replicas is 2; HorizontalPodAutoscaler owns replicas (ignored by
   # Argo CD in egress-scan/deploy/application.yaml).
-  replicas: 1
+  replicas: 2
   workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1@sha256:97ca74cd2cabc3fd28ac67790ed3b1f25b7b4247709a316ff374a428822c420e
   sandboxClasses:
     - name: gvisor
@@ -112,8 +112,8 @@ spec:
     apiVersion: ate.dev/v1
     kind: WorkerPool
     name: bazel-rbe
-  minReplicas: 1
-  maxReplicas: 1
+  minReplicas: 2
+  maxReplicas: 2
   metrics:
     - type: External
       external:
