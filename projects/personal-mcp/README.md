@@ -48,6 +48,9 @@ Lower `targetRevision` only to a chart that CI published after [policy.go](polic
 | --- | --- | --- |
 | Pod exits with `ACTOR_JWT_ATESPACES is required` | `actorJwt.atespaces` is empty | Set at least one Substrate atespace in `deploy/application.yaml` |
 | Pod fails `CreateContainerConfigError` on secret `personal-mcp-home-assistant` | 1Password item is missing or `homeAssistant.onepassword.enabled` is false | Create the 1Password item and enable `homeAssistant.onepassword.enabled` |
+| Pod is not ready, and its log repeats `no actor JWT keys yet` | The pod cannot read the signing keys of the actor JWT issuer | Check `ate-system/ate-idp-server`. The pod asks again 5 seconds after each failure |
+| Tool returns `No answer in time; try again later.` | Home Assistant took more than 15 seconds, or other calls used it until the 30-second deadline of this call. Calls take turns | Check the response time of Home Assistant |
+| Tool returns `Backend error; try again.`, and the pod log shows `Home Assistant response exceeded 4 MiB limit` | `GET /api/states` returns more than the reader accepts | Raise `maxHABody` in [ha.go](ha.go), and measure the memory of the pod with a body of that size |
 | Tool returns `Home Assistant HTTP 401` | Long-lived token is invalid or revoked | Rotate the token in Home Assistant and update 1Password item `personal-mcp-home-assistant` |
 | `home_faults` does not list a dead Zigbee device | Zigbee2MQTT does not check availability by default, so Home Assistant keeps the last state | Turn on `availability` in the Zigbee2MQTT web UI. A battery device then becomes unavailable after 25 silent hours |
 | An answer omits a radiator valve or a battery | No row of [policy.go](policy.go) matches its entity. Most rows need an entity ID that starts with the Zigbee address, such as `sensor.0xa4c13805e32c55b5_battery` | Restore the entity ID in Home Assistant, or add a row to the policy and update `policy_test.go` |

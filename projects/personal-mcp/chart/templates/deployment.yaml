@@ -62,6 +62,8 @@ spec:
               value: {{ .Values.actorJwt.caFile | quote }}
             - name: ACTOR_JWT_ATESPACES
               value: {{ join "," .Values.actorJwt.atespaces | quote }}
+            - name: GOMEMLIMIT
+              value: {{ .Values.goMemLimit | quote }}
           readinessProbe:
             httpGet:
               path: /readyz

@@ -148,6 +148,9 @@ def test_staged_off_defaults_and_pod_security():
     assert env["ACTOR_JWT_AUDIENCE"]["value"] == "personal-mcp"
     # The binary refuses to start with an empty allowlist.
     assert env["ACTOR_JWT_ATESPACES"]["value"] == ""
+    # A pod that gets more memory needs a higher limit for the Go runtime too.
+    assert env["GOMEMLIMIT"]["value"] == "48MiB"
+    assert c["resources"]["limits"]["memory"] == "64Mi"
 
     # By default only the existing GHCR pull secret OnePasswordItem renders;
     # the new Home Assistant token item stays disabled until created in 1Password.

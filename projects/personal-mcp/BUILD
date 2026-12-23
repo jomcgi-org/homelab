@@ -22,6 +22,7 @@ go_test(
     name = "personal-mcp_test",
     srcs = [
         "campaigns_test.go",
+        "limits_test.go",
         "personal_mcp_test.go",
         "policy_test.go",
     ],

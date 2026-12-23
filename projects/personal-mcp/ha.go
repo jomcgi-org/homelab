@@ -25,8 +25,14 @@ const (
 	MaxFaultLimit = 200
 	// DefaultBatteryThreshold is the battery percentage at or below which a sensor is flagged low.
 	DefaultBatteryThreshold = 20.0
-	// maxHABody bounds one Home Assistant /api/states response body (16 MiB).
-	maxHABody = 16 << 20
+	// maxHABody bounds one Home Assistant /api/states response body (4 MiB).
+	maxHABody = 4 << 20
+	// maxEntity bounds the JSON text of one entity (16 KiB). A larger one stays
+	// private: a radiator valve has about 1 KiB, and a long list takes many times
+	// its text in memory.
+	maxEntity = 16 << 10
+	// ReadTimeout bounds one read of Home Assistant.
+	ReadTimeout = 15 * time.Second
 )
 
 // ParamError is a rejected tool argument.
@@ -77,7 +83,7 @@ func (r *Reader) httpClient() *http.Client {
 		return r.Client
 	}
 	return &http.Client{
-		Timeout: 15 * time.Second,
+		Timeout: ReadTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -111,23 +117,44 @@ func (r *Reader) FetchStates(ctx context.Context) ([]HAState, error) {
 		return nil, &APIError{Status: resp.StatusCode}
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxHABody+1))
+	body := &io.LimitedReader{R: resp.Body, N: maxHABody}
+	states, err := decodeStates(body)
+	if err != nil && body.N == 0 {
+		return nil, errors.New("Home Assistant response exceeded 4 MiB limit")
+	}
 	if err != nil {
-		return nil, err
-	}
-	if len(body) > maxHABody {
-		return nil, errors.New("Home Assistant response exceeded 16 MiB limit")
-	}
-
-	var all []HAState
-	if err := json.Unmarshal(body, &all); err != nil {
 		return nil, fmt.Errorf("decode Home Assistant states: %w", err)
 	}
-	states := shareStates(all)
 	sort.Slice(states, func(i, j int) bool {
 		return states[i].EntityID < states[j].EntityID
 	})
 	return states, nil
+}
+
+// decodeStates applies the sharing policy to one entity at a time, so it never
+// holds the whole home.
+func decodeStates(body io.Reader) ([]HAState, error) {
+	dec := json.NewDecoder(body)
+	if start, err := dec.Token(); err != nil || start != json.Delim('[') {
+		return nil, errors.Join(errors.New("the body is not a list"), err)
+	}
+	states := make([]HAState, 0)
+	for dec.More() {
+		var entity json.RawMessage
+		if err := dec.Decode(&entity); err != nil {
+			return nil, err
+		}
+		if len(entity) > maxEntity {
+			continue
+		}
+		var st HAState
+		if err := json.Unmarshal(entity, &st); err != nil {
+			return nil, err
+		}
+		states = append(states, shareStates([]HAState{st})...)
+	}
+	_, err := dec.Token()
+	return states, err
 }
 
 // HomeStateArgs filters entities returned by home_state.
@@ -330,8 +357,8 @@ func isHeatingHelper(st HAState, valvePrefixes map[string]bool, narrowed bool) b
 		return false
 	}
 	// Sibling valve sensors (e.g. sensor.0xa4c138..._battery, _fault_status, _valve_position).
-	for prefix := range valvePrefixes {
-		if strings.HasPrefix(objectID, prefix+"_") {
+	for i := range objectID {
+		if objectID[i] == '_' && valvePrefixes[objectID[:i]] {
 			return true
 		}
 	}
