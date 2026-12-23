@@ -320,20 +320,33 @@ jobs:
 
           mapfile -t chart_mirrors < <(git ls-files -- ':(glob)projects/**/chart-mirror.json')
           if [[ "${#chart_mirrors[@]}" -gt 0 ]]; then
-            mirror_source=()
+            # Unprivileged PR runners never hold the personal GHCR PAT needed to
+            # query private jomcgi/homelab/upstream-charts manifests (main publish
+            # verifies + pushes the registry tag on BuildBuddy). Validate every lock
+            # schema on PRs, and rebuild/verify the digest when a lock changes.
             if ! git diff --quiet "${merge_base}" HEAD -- "${chart_mirrors[@]}" bazel/helm/mirror-chart.py; then
-              mirror_source=(--source)
+              run_parity_gate "chart_mirrors" \
+                python3 ./bazel/helm/mirror-chart.py digest "${chart_mirrors[@]}"
+            else
+              run_parity_gate "chart_mirrors" \
+                python3 -c '
+          import importlib.util, sys
+          spec = importlib.util.spec_from_file_location("mirror_chart", "./bazel/helm/mirror-chart.py")
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          for p in sys.argv[1:]:
+              mod.load_lock(p)
+          print(f"Verified {len(sys.argv) - 1} chart-mirror lock(s) schema")
+          ' "${chart_mirrors[@]}"
             fi
-            run_parity_gate "chart_mirrors" \
-              env GHCR_TOKEN="$GHCR_READ_AUTH" GHCR_USER=x-access-token \
-                python3 ./bazel/helm/mirror-chart.py check "${mirror_source[@]}" "${chart_mirrors[@]}"
           fi
 
           run_parity_gate "document_bundles" \
             python3 ./bazel/tools/format/document_bundles/check_bundles.py
 
           run_parity_gate "format_invariants" \
-            "${warm_bazel}" run "${common_nativelink_flags[@]}" \
+            env PATH="${warm_bazel_bin}:${PATH}" \
+              "${warm_bazel}" run "${common_nativelink_flags[@]}" \
               //bazel/tools/format/invariants:check_invariants -- \
               --base "${merge_base}" --target origin/main
 
