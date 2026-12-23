@@ -57,6 +57,7 @@ allow_manual_build_files = [
     "projects/factory/buckets/resources/BUILD",
     "projects/factory/chart/BUILD",
     "projects/factory/chart/gate/BUILD",
+    "projects/factory/chart/specs/BUILD",
     "projects/factory/connector/dispatch/BUILD",
     "projects/factory/connector/image/BUILD",
     "projects/factory/connector/internal/reaper/specs/BUILD",

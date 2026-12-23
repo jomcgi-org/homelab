@@ -1,13 +1,17 @@
-"""Mirror main findings into issues owned by the INTSEC sync identity."""
+"""Mirror main findings into issues owned by the INTSEC sync identity.
+
+../specs/README.md states the rules that this script keeps.
+"""
 
 import hashlib
 import json
 import os
 import re
 import sys
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from time import sleep
+from time import sleep, time
 from uuid import uuid4
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
@@ -27,6 +31,15 @@ ECOSYSTEMS = {
     "rust": "cargo",
     "swift": "swiftpm",
 }
+ALERTS = "http://alertmanager.prometheus.svc:9093/api/v2/alerts"
+# Alertmanager sends a new alert to Discord after its group_wait of 30 s. The
+# rest is for the relay and for clocks that differ.
+GROUP_WAIT = timedelta(minutes=2)
+# Longer than the gap between two runs, shorter than the 12 h repeat_interval.
+ALERT_LIFE = timedelta(hours=6)
+# Seconds. Runs start 15 minutes apart, but a failed run starts again at once
+# and can get the same short listing.
+POLL_GAP = 600
 
 
 def ecosystem(name):
@@ -94,6 +107,7 @@ def findings_pages(get, slug, product):
         page_size=3000,
         page=0,
     )
+    empty = False
     while True:
         try:
             payload = get(f"/{slug}/findings?{urlencode(params)}")
@@ -108,9 +122,11 @@ def findings_pages(get, slug, product):
             raise
         rows = payload["findings"]
         yield rows
+        # An empty page can have a next link. Two in a row end the listing.
         paging = payload.get("paging") or {}
-        if not rows or ("next" in paging and not paging["next"]):
+        if not paging.get("next", rows) or (empty and not rows):
             return
+        empty = not rows
         params["page"] += 1
 
 
@@ -141,7 +157,8 @@ def snapshot(get, deployment, deployment_id, advisories=None):
     Supply Chain row on main, whatever its status or reachability.
     """
     result = {}
-    for product in ("sast", "sca", "secrets"):
+    # Secrets go first, so slow writes for the others cannot use up the run.
+    for product in ("secrets", "sast", "sca"):
         pages = (
             secrets_pages(get, deployment_id)
             if product == "secrets"
@@ -315,10 +332,6 @@ def dependabot(github, advisories):
     return result
 
 
-class DependabotFailed(Exception):
-    """The Dependabot fetch failed; the Semgrep findings were reconciled."""
-
-
 class AuthenticationFailed(Exception):
     """Semgrep refused the token; the outage alert is already sent."""
 
@@ -327,43 +340,84 @@ class AuthenticationFailed(Exception):
         self.status = status
 
 
-class DeferredFindings(Exception):
-    """Findings the API refused to move; every other finding was reconciled."""
-
-    def __init__(self, keys):
-        super().__init__("deferred linked findings: " + ", ".join(keys))
-        self.keys = keys
+class AlertmanagerDown(Exception):
+    """Alertmanager gave no answer. The other alerts wait for the next run."""
 
 
-def drain(outbox, issues, alert, final=False):
-    """Send each outbox alert whose issue exists, then remove its entry.
+class FailedFindings(Exception):
+    """What failed in this run, by key; every other finding was reconciled."""
 
-    With final, also remove entries without an issue: their finding closed
-    before its POST succeeded, and a later reopen writes a new entry.
+    def __init__(self, errors):
+        super().__init__("; ".join(f"{key}: {error!r}" for key, error in errors))
+        self.keys = [key for key, _ in errors]
+
+
+@contextmanager
+def isolate(errors, key):
+    """Keep an error for the end of the run, so one finding never stops another."""
+    try:
+        yield
+    except Exception as error:
+        errors.append((key, error))
+
+
+def sync_folder(path):
+    """Put new and removed names on the disk."""
+    folder = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+
+
+def save(path, text):
+    """Write a file so that a power loss leaves the old content or the new."""
+    staged = path.with_suffix(".tmp")
+    with staged.open("w") as file:
+        file.write(text)
+        file.flush()
+        os.fsync(file.fileno())
+    staged.replace(path)
+    sync_folder(path.parent)
+
+
+def outbox_entry(outbox, key):
+    return outbox / hashlib.sha256(key.encode()).hexdigest()
+
+
+def drain(outbox, keys, alert, errors):
+    """Send the alert of each key that has an outbox entry.
+
+    keys are findings whose issue exists. An entry goes away only when its
+    alert went out, so each run sends it again until then. An entry without
+    an issue stays: a POST that failed here can still commit.
     """
-    for entry in sorted(e for e in outbox.iterdir() if e.suffix != ".tmp"):
-        pending = json.loads(entry.read_text())
-        if pending["key"] in issues:
-            alert("SemgrepNewSecret", pending["fields"])
-        elif not final:
+    for key in keys:
+        if any(isinstance(error, AlertmanagerDown) for _, error in errors):
+            return
+        entry = outbox_entry(outbox, key)
+        try:
+            fields = json.loads(entry.read_text())["fields"]
+        except FileNotFoundError:
             continue
-        entry.unlink()
+        except Exception:
+            # The entry is damaged, but its name proves that an alert is due.
+            fields = {"repository": REPO, "file": key}
+        with isolate(errors, key):
+            if alert("SemgrepNewSecret", fields):
+                entry.unlink(missing_ok=True)
 
 
-def reconcile(findings, plan, alert, outbox, complete=()):
+def reconcile(findings, plan, alert, outbox, complete, errors):
     """Mirror findings, then notify each new secret once its issue exists.
 
-    A new secret gets an outbox entry before its issue POST. The alert goes
-    out only after the issue exists, and the entry is removed only after the
-    alert is sent. A failed POST sends no alert; a failed send retries on the
-    next poll, which sees the issue and skips a second POST. Pending alerts
-    for existing issues go out before any issue write, so a write that keeps
-    failing for another finding cannot hold them back.
+    A new secret gets an outbox entry before its issue POST, and its alert
+    goes out only after the issue exists. Alerts for existing issues go out
+    before any issue write. A write that fails goes to errors with its key.
 
     complete names products whose fetch succeeded with no rows: their issues
     still close in the missing pass.
     """
-    deferred = []
     counts = dict(created=0, updated=0, unchanged=0, removed=0)
     outbox.mkdir(parents=True, exist_ok=True)
     me = plan("/me")
@@ -378,7 +432,24 @@ def reconcile(findings, plan, alert, outbox, complete=()):
     columns = {col["id"]: col["stateType"] for col in setup["columns"]}
     backlog = next(i for i, state in columns.items() if state == "backlog")
     done = next(i for i, state in columns.items() if state == "completed")
-    issues = {}
+
+    def closed_column(issue):
+        return columns[issue["columnId"]] in ("completed", "canceled")
+
+    def is_open(issue):
+        return not issue.get("archivedAt") and not closed_column(issue)
+
+    def patch(key, issue, changes, count):
+        # The API refuses to move an issue that is linked to another one (409).
+        with isolate(errors, key):
+            plan(
+                f"/issues/{issue['id']}/factory-semgrep",
+                "PATCH",
+                {"finding": key, **changes},
+            )
+            counts[count] += 1
+
+    owned = {}
     board = plan(PROJECT + "/issues/board")["issues"]
     archived = plan(PROJECT + "/issues/archived")
     for issue in board + archived:
@@ -396,111 +467,138 @@ def reconcile(findings, plan, alert, outbox, complete=()):
             and entries[0]["action"] == "created"
             and entries[0]["actorUserId"] == me["user"]["id"]
         ):
-            key = match[1]
-            if key in issues:
-                raise ValueError("duplicate owned finding")
-            issues[key] = issue
-    drain(outbox, issues, alert)
+            owned.setdefault(match[1], []).append(issue)
+    # Two runs that overlap, or a POST that commits late, give one finding two
+    # issues. The open, oldest one counts, and the other open ones close.
+    issues, twins = {}, []
+    for key, same in owned.items():
+        same.sort(key=lambda i: (not is_open(i), bool(i.get("archivedAt")), i["id"]))
+        issues[key] = same[0]
+        twins += [(key, twin) for twin in same[1:] if is_open(twin)]
+
+    # A listing can miss rows. A change that rests on a missing row waits until
+    # two polls, POLL_GAP apart, and each poll between them agree: a finding
+    # that is gone closes its issue, and a Dependabot alert that no Supply Chain
+    # row covers opens one. A product with no rows is skipped, so an empty API
+    # answer closes nothing. Dependabot is complete only when its fetch
+    # succeeded.
+    products = {key.split("/", 1)[0] for key in findings} | set(complete)
+    guesses = {
+        key: "close"
+        for key, issue in issues.items()
+        if key not in findings and key.split("/", 1)[0] in products and is_open(issue)
+    }
+    for key, (closed, _, _) in findings.items():
+        if key.startswith("dependabot/") and closed is False:
+            if key not in issues or not is_open(issues[key]):
+                guesses[key] = "open"
+    record, now = outbox.parent / "guesses.json", time()
+    try:
+        since = {
+            key: start
+            for key, (guess, start) in json.loads(record.read_text()).items()
+            if guess == guesses.get(key) and start <= now
+        }
+    except Exception:
+        since = {}  # a lost or damaged record only delays these changes
+    agreed = set()
+    with isolate(errors, record.name):
+        # Before any write, and the old record goes first: a run that fails or
+        # stops early cannot leave the guesses of an older poll. The sync also
+        # keeps the outbox folder itself.
+        record.unlink(missing_ok=True)
+        sync_folder(record.parent)
+        began = {key: (guess, since.get(key, now)) for key, guess in guesses.items()}
+        save(record, json.dumps(began))
+        agreed = {key for key, start in since.items() if now - start >= POLL_GAP}
+
+    drain(outbox, issues, alert, errors)
     for key, (closed, fields, description) in findings.items():
-        if closed is None:
+        issue = issues.get(key)
+        if (
+            closed is None
+            or (key in guesses and key not in agreed)
+            or (closed and (issue is None or issue.get("archivedAt")))
+        ):
             counts["unchanged"] += 1
             continue
-        issue = issues.get(key)
         desired = {"title": f"Semgrep {key}", "description": description}
         if issue is None:
-            if not closed:
+            with isolate(errors, key):
                 if key.startswith("secrets/"):
-                    entry = outbox / hashlib.sha256(key.encode()).hexdigest()
-                    staged = entry.with_suffix(".tmp")
-                    staged.write_text(json.dumps({"key": key, "fields": fields}))
-                    staged.replace(entry)
+                    save(
+                        outbox_entry(outbox, key),
+                        json.dumps({"key": key, "fields": fields}),
+                    )
                 plan(
                     PROJECT + "/factory-semgrep",
                     "POST",
                     {"finding": key, "description": description},
                 )
-                issues[key] = desired
                 counts["created"] += 1
-                if key.startswith("secrets/"):
-                    drain(outbox, {key}, alert)
-            else:
-                counts["unchanged"] += 1
+                drain(outbox, [key], alert, errors)
             continue
-        if issue.get("archivedAt"):
-            if closed:
-                counts["unchanged"] += 1
-                continue
-        terminal = columns[issue["columnId"]] in ("completed", "canceled")
-        if closed != terminal:
+        if closed != closed_column(issue):
             desired["columnId"] = done if closed else backlog
         changes = {k: v for k, v in desired.items() if issue[k] != v}
         if issue.get("archivedAt"):
             changes["restore"] = True
         if changes:
-            try:
-                plan(
-                    f"/issues/{issue['id']}/factory-semgrep",
-                    "PATCH",
-                    {"finding": key, **changes},
-                )
-                counts["updated"] += 1
-            except HTTPError as error:
-                # 409: the finding is linked to another issue, which the API
-                # refuses to move. Report it and keep reconciling the rest.
-                if error.code != 409:
-                    raise
-                deferred.append(key)
+            patch(key, issue, changes, "updated")
         else:
             counts["unchanged"] += 1
     # The findings API omits removed findings (deleted files or rules), and the
-    # snapshot skips open findings that no longer qualify. Close the owned open
-    # issues of those findings. A product with no rows in the snapshot is
-    # skipped, so an empty API answer cannot close every issue of that product.
-    # Dependabot is complete only when its fetch succeeded.
-    products = {key.split("/", 1)[0] for key in findings} | set(complete)
-    for key, issue in issues.items():
-        if key in findings or key.split("/", 1)[0] not in products:
-            continue
-        if issue.get("archivedAt") or columns[issue["columnId"]] in (
-            "completed",
-            "canceled",
-        ):
-            continue
-        try:
-            plan(
-                f"/issues/{issue['id']}/factory-semgrep",
-                "PATCH",
-                {"finding": key, "columnId": done},
-            )
-            counts["removed"] += 1
-        except HTTPError as error:
-            if error.code != 409:
-                raise
-            deferred.append(key)
-    drain(outbox, issues, alert, final=True)
-    if deferred:
-        raise DeferredFindings(deferred)
+    # snapshot skips open findings that no longer qualify.
+    for key, guess in guesses.items():
+        if guess == "close" and key in agreed:
+            patch(key, issues[key], {"columnId": done}, "removed")
+    for key, twin in twins:
+        patch(key, twin, {"columnId": done}, "removed")
     return counts
 
 
+def alertmanager(request):
+    try:
+        with urlopen(request, timeout=30) as reply:
+            return reply.read()
+    except HTTPError:
+        raise  # an answer, for this alert only
+    except OSError as error:
+        raise AlertmanagerDown(str(error)) from error
+
+
 def send_alert(name, fields):
+    """Give Alertmanager an alert. Return True when the alert went out.
+
+    Alertmanager keeps alerts in memory only, so a restart inside group_wait
+    loses one that it accepted. The caller sends an alert again until it is
+    held for longer than that.
+    """
+    labels = {"alertname": name, **fields}
+    now = datetime.now(timezone.utc)
+    query = urlencode({"filter": f'alertname="{name}"'})
+    for held in json.loads(alertmanager(f"{ALERTS}?{query}")):
+        if held["labels"] == labels:
+            return now - datetime.fromisoformat(held["updatedAt"]) > GROUP_WAIT
     summary = (
         f"{fields['repository']} {fields['file']}"
         if name == "SemgrepNewSecret"
         else "Semgrep sync authentication failed"
     )
     alert = {
-        "labels": {"alertname": name, **fields},
+        "labels": labels,
         "annotations": {"summary": summary, "description": fields.get("link", "")},
-        "endsAt": (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat(),
+        "startsAt": now.isoformat(),
+        "endsAt": (now + ALERT_LIFE).isoformat(),
     }
-    req = Request(
-        "http://alertmanager.prometheus.svc:9093/api/v2/alerts",
-        data=json.dumps([alert]).encode(),
-        headers={"Content-Type": "application/json"},
+    alertmanager(
+        Request(
+            ALERTS,
+            data=json.dumps([alert]).encode(),
+            headers={"Content-Type": "application/json"},
+        )
     )
-    with urlopen(req, timeout=30):
-        pass
+    return False
 
 
 def sync(get, deployment, plan, alert, auth_marker, github=None):
@@ -519,11 +617,9 @@ def sync(get, deployment, plan, alert, auth_marker, github=None):
         pending = auth_marker.with_suffix(".pending")
         if not auth_marker.exists():
             if not pending.exists():
-                staged = pending.with_suffix(".tmp")
-                staged.write_text(str(uuid4()))
-                staged.replace(pending)
-            alert("SemgrepAuthenticationFailed", {"outage": pending.read_text()})
-            pending.replace(auth_marker)
+                save(pending, str(uuid4()))
+            if alert("SemgrepAuthenticationFailed", {"outage": pending.read_text()}):
+                pending.replace(auth_marker)
         raise AuthenticationFailed(error.code) from None
     auth_marker.with_suffix(".pending").unlink(missing_ok=True)
     auth_marker.unlink(missing_ok=True)
@@ -533,20 +629,15 @@ def sync(get, deployment, plan, alert, auth_marker, github=None):
     # An empty Supply Chain answer would leave every alert unmatched: each
     # one would get an issue that the next full answer closes. So Dependabot
     # is skipped for that run (no create, reopen or close).
-    complete, failed = (), None
+    complete, errors = (), []
     if github is not None and advisories:
-        try:
-            alerts = dependabot(github, advisories)
-        except Exception as error:
-            failed = error
-        else:
-            findings.update(alerts)
+        with isolate(errors, "dependabot"):
+            findings.update(dependabot(github, advisories))
             complete = ("dependabot",)
-    counts = reconcile(
-        findings, plan, alert, auth_marker.parent / "new-secrets", complete
-    )
-    if failed is not None:
-        raise DependabotFailed(type(failed).__name__) from failed
+    outbox = auth_marker.parent / "new-secrets"
+    counts = reconcile(findings, plan, alert, outbox, complete, errors)
+    if errors:
+        raise FailedFindings(errors) from errors[0][1]
     return {"findings": len(findings), **counts}
 
 
@@ -580,8 +671,5 @@ if __name__ == "__main__":
         )
     except AuthenticationFailed as error:
         print(f"semgrep-sync: authentication failed: {error}", file=sys.stderr)
-        sys.exit(1)
-    except DependabotFailed as error:
-        print(f"semgrep-sync: Dependabot fetch failed: {error}", file=sys.stderr)
         sys.exit(1)
     print("semgrep-sync: ok " + " ".join(f"{k}={v}" for k, v in counts.items()))
