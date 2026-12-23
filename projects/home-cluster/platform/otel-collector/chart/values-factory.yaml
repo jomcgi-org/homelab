@@ -29,6 +29,9 @@
 # most 32,000. Expect 65,000 to 95,000 audit events on such a day and about
 # half on a mean day (1.7M unfiltered): about 1M a month. To check, count
 # events with audit.keep in factory-k8s-logs, grouped by audit.keep.
+# Routine changes that admission reports (HOME-2370) add fewer than 200 a
+# day: the pods and ReplicaSets of the worker namespaces, which Pod
+# Security's baseline reports.
 
 # The hub's ingest key (vault k8s-homelab, fields honeycomb-key-secret and
 # honeycomb-key-id). It writes to the homelab environment.

@@ -1108,7 +1108,15 @@ def _audit(user, verb, resource=None, sub=None, **fields):
         "user": {"username": user, "groups": ["system:authenticated"]},
         "sourceIPs": ["192.0.2.10"],
         "responseStatus": {"metadata": {}, "code": fields.pop("code", 200)},
+        # Written for every request that RBAC allows.
+        "annotations": {
+            "authorization.k8s.io/decision": "allow",
+            "authorization.k8s.io/reason": "private-reason",
+            **fields.pop("annotations", {}),
+        },
     }
+    if "message" in fields:
+        event["responseStatus"]["message"] = fields.pop("message")
     if resource:
         ref = {"resource": resource, "namespace": "factory", "name": "example"}
         path = path or f"/api/v1/namespaces/factory/{resource}/example"
@@ -1132,6 +1140,42 @@ def _audit(user, verb, resource=None, sub=None, **fields):
 
 DRY_RUN = "?dryRun=All&fieldManager=argocd-controller&force=true"
 
+
+def _policy_failures(*policies):
+    """The annotation for a request that fails policies in audit mode."""
+    return {
+        "validation.policy.admission.k8s.io/validation_failure": json.dumps(
+            [
+                {
+                    "message": f"Reported by {policy}.",
+                    "policy": policy,
+                    "binding": policy,
+                    "expressionIndex": 0,
+                    "validationActions": ["Audit", "Warn"],
+                }
+                for policy in policies
+            ],
+            separators=(",", ":"),
+        )
+    }
+
+
+# The audit level of Pod Security, and what it writes for a pod that passes.
+POD_SECURITY = {
+    "pod-security.kubernetes.io/enforce-policy": "privileged:latest",
+    "pod-security.kubernetes.io/audit-violations": (
+        'would violate PodSecurity "baseline:latest": '
+        'hostPath volumes (volume "ate-base")'
+    ),
+}
+POD_SECURITY_PASSED = {"pod-security.kubernetes.io/enforce-policy": "baseline:latest"}
+DENIED = (
+    'pods "example-" is forbidden: ValidatingAdmissionPolicy '
+    "'factory-t3-socket' with binding 'example-binding' denied request: "
+    "private-message"
+)
+REPLICASETS = KUBE_SYSTEM + "replicaset-controller"
+
 # (name, expected audit.keep or None when the event is dropped, event). Each
 # rule of transform/audit and each routine entry has a case.
 AUDIT_CASES = [
@@ -1147,6 +1191,17 @@ AUDIT_CASES = [
         "refused-health",
         "refused",
         _audit("system:anonymous", "get", uri="/readyz", code=403),
+    ),
+    # A policy that denies answers 422. Its dry run is refused in the same way.
+    (
+        "refused-policy",
+        "refused",
+        _audit(REPLICASETS, "create", "pods", code=422, message=DENIED),
+    ),
+    (
+        "refused-policy-dry-run",
+        "refused",
+        _audit(ARGOCD, "patch", "pods", code=422, message=DENIED, query=DRY_RUN),
     ),
     # An identity that is not a machine: every request, reads included.
     ("user-oidc-read", "user", _audit("authentik:joe", "list", "pods")),
@@ -1170,6 +1225,27 @@ AUDIT_CASES = [
     ),
     ("service-proxy", "interactive", _audit(SESSIONS, "get", "services", "proxy")),
     ("node-proxy", "interactive", _audit(KAGENT, "get", "nodes", "proxy")),
+    # A change that admission let through and reported, also when it is routine.
+    (
+        "policy-routine",
+        "policy",
+        _audit(REPLICASETS, "create", "pods", annotations=_policy_failures("a", "b")),
+    ),
+    (
+        "policy-change",
+        "policy",
+        _audit(ARGOCD, "patch", "onepassworditems", annotations=_policy_failures("a")),
+    ),
+    (
+        "policy-pod-security",
+        "policy",
+        _audit(REPLICASETS, "create", "pods", annotations=POD_SECURITY),
+    ),
+    (
+        "user-policy",
+        "user",
+        _audit("system:admin", "create", "pods", annotations=_policy_failures("a")),
+    ),
     # Secret reads by machine identities.
     ("secret-get", "secret", _audit(KAGENT, "get", "secrets")),
     ("secret-list", "secret", _audit(ARGOCD, "list", "secrets")),
@@ -1241,6 +1317,23 @@ AUDIT_CASES = [
         None,
         _audit(ARGOCD, "create", "services", query="?fieldManager=x&dryRun=All"),
     ),
+    # Argo CD repeats a dry run on every refresh, so a report on one is dropped.
+    (
+        "dry-run-policy",
+        None,
+        _audit(
+            ARGOCD,
+            "patch",
+            "onepassworditems",
+            query=DRY_RUN,
+            annotations=_policy_failures("a"),
+        ),
+    ),
+    (
+        "dry-run-invalid",
+        None,
+        _audit(ARGOCD, "patch", "pods", query=DRY_RUN, code=422, message="private"),
+    ),
     # Health endpoints are dropped for every identity.
     ("health-readyz", None, _audit("system:anonymous", "get", uri="/readyz")),
     ("health-livez", None, _audit("system:admin", "get", uri="/livez/ping")),
@@ -1281,6 +1374,11 @@ AUDIT_CASES = [
         _audit("system:kube-scheduler", "create", "pods", "binding"),
     ),
     ("routine-job-pod", None, _audit(KUBE_SYSTEM + "job-controller", "create", "pods")),
+    (
+        "routine-admitted-pod",
+        None,
+        _audit(REPLICASETS, "create", "pods", annotations=POD_SECURITY_PASSED),
+    ),
     (
         "routine-cronjob",
         None,
@@ -1366,7 +1464,8 @@ def _factory_routine():
     return base["routine"] + extra
 
 
-def test_factory_audit_filter_exports_security_events_only(tmp_path):
+def _export_audit_cases(tmp_path):
+    """The attributes of each case that leaves the node, by case name."""
     output, collect = _factory_audit_pipeline(tmp_path)
     names = [name for name, _, _ in AUDIT_CASES]
     assert len(set(names)) == len(names)
@@ -1391,8 +1490,13 @@ def test_factory_audit_filter_exports_security_events_only(tmp_path):
                     assert record["body"] == {"stringValue": "Kubernetes API audit"}
                     assert attrs["audit.id"] not in exported
                     exported[attrs["audit.id"]] = attrs
+    assert exported.pop("last-line")["audit.keep"] == "user"
+    return exported
+
+
+def test_factory_audit_filter_exports_security_events_only(tmp_path):
+    exported = _export_audit_cases(tmp_path)
     kept = {name: attrs["audit.keep"] for name, attrs in exported.items()}
-    assert kept.pop("last-line") == "user"
     assert kept == {name: keep for name, keep, _ in AUDIT_CASES if keep}
 
     # The fields a query groups by.
@@ -1415,6 +1519,35 @@ def test_factory_audit_filter_exports_security_events_only(tmp_path):
     assert "audit.dry_run" not in exported["spoof-dry-run-segment"]
     assert "audit.dry_run" not in exported["spoof-dry-run-delete"]
     assert "audit.resource" not in exported["refused-anonymous"]
+
+
+# invariant: HOME-2370-1
+def test_factory_audit_export_names_the_policy(tmp_path):
+    exported = _export_audit_cases(tmp_path)
+    reports = {
+        name: {
+            key: value
+            for key, value in attrs.items()
+            if key in ("audit.policy_failures", "audit.pod_security", "audit.denied_by")
+        }
+        for name, attrs in exported.items()
+    }
+    (failed_a,) = _policy_failures("a").values()
+    (failed_both,) = _policy_failures("a", "b").values()
+    assert {name: report for name, report in reports.items() if report} == {
+        "refused-policy": {"audit.denied_by": "factory-t3-socket"},
+        "refused-policy-dry-run": {"audit.denied_by": "factory-t3-socket"},
+        "policy-routine": {"audit.policy_failures": failed_both},
+        "policy-change": {"audit.policy_failures": failed_a},
+        "policy-pod-security": {
+            "audit.pod_security": POD_SECURITY[
+                "pod-security.kubernetes.io/audit-violations"
+            ]
+        },
+        "user-policy": {"audit.policy_failures": failed_a},
+    }
+    # Other annotations and messages can quote the object, so they stay here.
+    assert "private" not in json.dumps(exported)
 
 
 def test_audit_routine_entries_cover_no_secret_or_rbac_change():
