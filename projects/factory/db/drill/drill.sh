@@ -37,10 +37,23 @@ until [ "$phase" = 'Cluster in healthy state' ]; do
 	sleep 5
 	phase=$(kubectl get "$cluster" -o jsonpath='{.status.phase}') || true
 done
-result=$(kubectl exec scratch-1 -c postgres -- psql -XAt -v ON_ERROR_STOP=1 -U postgres -d itsaplan \
-	-c 'SELECT EXISTS (SELECT 1 FROM public."user")')
-if [ "$result" != t ]; then
-	echo 'Restored itsaplan user table is empty' >&2
-	exit 1
-fi
-echo "Restored itsaplan user table contains data, and replay passed $target"
+query() {
+	kubectl exec scratch-1 -c postgres -- psql -XAt -v ON_ERROR_STOP=1 -U postgres -d "$1" -c "$2"
+}
+# These tables always hold rows, so an empty one means lost data.
+for table in itsaplan:user factory_hindsight:memory_units factory_discord_hindsight:memory_units; do
+	result=$(query "${table%:*}" "SELECT EXISTS (SELECT 1 FROM public.\"${table#*:}\")")
+	if [ "$result" != t ]; then
+		echo "Restored table ${table#*:} in ${table%:*} is empty" >&2
+		exit 1
+	fi
+done
+# Replay reads only the pages that it changes. Dump every database, so that an
+# unreadable row elsewhere fails the drill too. A dump can outlast the 30 seconds
+# between TERM and KILL, and TERM ends a wait but not a foreground command.
+databases=$(query postgres 'SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate')
+for database in $databases; do
+	kubectl exec scratch-1 -c postgres -- pg_dump -U postgres -d "$database" -f /dev/null &
+	wait "$!"
+done
+echo "Replay passed $target, and every table of every database is readable"
