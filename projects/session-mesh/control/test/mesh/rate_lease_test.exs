@@ -127,6 +127,9 @@ defmodule Mesh.RateLeaseTest do
             ~w(customer_credits execution_budget provider_cash_exposure) do
       assert {:stop, :finite_spend_forbidden} = RateLease.init(initial_quotas: [{finite, 10}])
     end
+
+    assert {:stop, :invalid_lease_options} = RateLease.init(initial_quotas: [req_per_sec: 0])
+    assert {:stop, :invalid_lease_options} = RateLease.init(initial_quotas: :invalid)
   end
 
   test "rolling quota decrease takes precedence over surviving peers and preserves usage" do

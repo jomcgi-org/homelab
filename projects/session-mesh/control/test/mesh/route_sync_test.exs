@@ -637,6 +637,175 @@ defmodule Mesh.RouteSyncTest do
     assert is_integer(complete.peer_contacts[peer])
   end
 
+  @tag :tmp_dir
+  test "store replay after last-peer retirement preserves pending extended denies and blocks freshness", ctx do
+    start_supervised!(%{id: :replay_pg, start: {:pg, :start_link, [__MODULE__.ReplayPG]}})
+    real_store = start_supervised!({Mesh.Store.Route, name: nil, backend: :disk, data_dir: ctx.tmp_dir})
+    now = System.system_time(:millisecond)
+    older_expiry = now + 60_000
+    extended_expiry = now + 600_000
+
+    :ok =
+      Mesh.Store.Route.put_tombstone(
+        {:principal, "t", "actor-ext"},
+        %{
+          kind: :principal,
+          tenant_id: "t",
+          actor_uid: "actor-ext",
+          revocation_version: 1,
+          expires_at_ms: older_expiry,
+          emitted_at_ms: now,
+          deleted: false
+        },
+        server: real_store
+      )
+
+    flaky = start_supervised!({FlakyStore, store: real_store})
+
+    peer_opts = [
+      route_table: __MODULE__.ReplayPeerTable,
+      route_sync: __MODULE__.ReplayPeer,
+      node_incarnation: "retiring-peer",
+      clustered: true,
+      pg: __MODULE__.ReplayPG,
+      lease_ttl_ms: 5_000,
+      sandbox_domain: @domain
+    ]
+
+    peer =
+      start_supervised!({RouteSync, Keyword.put(peer_opts, :name, peer_opts[:route_sync])},
+        id: :replay_peer
+      )
+
+    {:ok, _} =
+      RouteSync.revoke_principal(
+        "t",
+        "actor-ext",
+        [credential_expires_at_ms: extended_expiry] ++ peer_opts
+      )
+
+    :ok = FlakyStore.set_fail_deny(flaky, true)
+
+    opts = [
+      route_table: __MODULE__.ReplayTable,
+      route_sync: __MODULE__.ReplaySync,
+      route_store: flaky,
+      clustered: true,
+      pg: __MODULE__.ReplayPG,
+      lease_ttl_ms: 5_000,
+      sandbox_domain: @domain
+    ]
+
+    sync = start_supervised!({RouteSync, Keyword.put(opts, :name, opts[:route_sync])}, id: :replay_sync)
+
+    assert_eventually(fn ->
+      s = :sys.get_state(sync)
+      map_size(s.pending_denies) == 1 and s.pulls == %{}
+    end)
+
+    # Retire the last peer so the replica falls back to store polling.
+    assert :ok = RouteSync.retire_peer(peer, opts)
+    stop_supervised!(:replay_peer)
+    before_fresh = RouteSync.authority_time(opts)
+
+    Process.sleep(15)
+    send(sync, :sync_authority)
+    after_failed_replay = RouteSync.authority_time(opts)
+    state_after_replay = :sys.get_state(sync)
+
+    assert map_size(state_after_replay.pending_denies) == 1
+    assert after_failed_replay == before_fresh
+
+    assert {:ok, %{tombstones: [{{:principal, "t", "actor-ext"}, %{expires_at_ms: ^older_expiry}}]}} =
+             Mesh.Store.Route.load_all(server: real_store)
+
+    # Once the store recovers, the extended deny persists and freshness advances.
+    :ok = FlakyStore.set_fail_deny(flaky, false)
+    Process.sleep(15)
+    send(sync, :sync_authority)
+
+    assert_eventually(fn ->
+      :sys.get_state(sync).pending_denies == %{} and RouteSync.authority_time(opts) > before_fresh
+    end)
+
+    assert {:ok, %{tombstones: [{{:principal, "t", "actor-ext"}, %{expires_at_ms: ^extended_expiry}}]}} =
+             Mesh.Store.Route.load_all(server: real_store)
+  end
+
+  test "same-sequence reconnection after lease expiry advances the vector for RDS" do
+    start_supervised!(%{id: :same_seq_pg, start: {:pg, :start_link, [__MODULE__.SameSeqPG]}})
+
+    peer_opts = [
+      route_table: __MODULE__.SameSeqPeerTable,
+      route_sync: __MODULE__.SameSeqPeer,
+      node_incarnation: "same-seq-owner",
+      clustered: true,
+      pg: __MODULE__.SameSeqPG,
+      lease_ttl_ms: 5_000,
+      sandbox_domain: @domain
+    ]
+
+    peer =
+      start_supervised!({RouteSync, Keyword.put(peer_opts, :name, peer_opts[:route_sync])},
+        id: :same_seq_peer
+      )
+
+    {:ok, live} = RouteSync.put_route(route(), peer_opts)
+
+    opts = [
+      route_table: __MODULE__.SameSeqTable,
+      route_sync: __MODULE__.SameSeqSync,
+      clustered: true,
+      pg: __MODULE__.SameSeqPG,
+      lease_ttl_ms: 50,
+      sandbox_domain: @domain
+    ]
+
+    sync = start_supervised!({RouteSync, Keyword.put(opts, :name, opts[:route_sync])}, id: :same_seq_sync)
+
+    rds_opts =
+      Keyword.merge(opts,
+        xds: __MODULE__.SameSeqXDS,
+        experimental_rds: true,
+        local_dev_only: true
+      )
+
+    start_supervised!({Mesh.XDS, Keyword.put(rds_opts, :name, rds_opts[:xds])}, id: :same_seq_xds)
+
+    assert_eventually(fn ->
+      match?({:ok, _}, RouteSync.lookup_route(live.route_id, opts)) and
+        not MapSet.member?(:sys.get_state(sync).incomplete, "same-seq-owner")
+    end)
+
+    # Disconnect the peer and let its lease expire on the replica.
+    :ok = :pg.leave(__MODULE__.SameSeqPG, {RouteSync, :owners}, peer)
+
+    assert_eventually(fn ->
+      RouteSync.lookup_route(live.route_id, opts) == {:error, :not_found} and
+        MapSet.member?(:sys.get_state(sync).incomplete, "same-seq-owner")
+    end, 400)
+
+    assert {:ok, %{"version_info" => post_expiry_version, "resources" => [post_expiry_cfg]}} =
+             Mesh.XDS.handle_rds_request(%{}, rds_opts)
+
+    refute Enum.any?(post_expiry_cfg.virtual_hosts, &(&1.name == live.route_id))
+    assert :not_modified = Mesh.XDS.handle_rds_request(%{"version_info" => post_expiry_version}, rds_opts)
+
+    # Reconnect the same peer without advancing its sequence.
+    :ok = :pg.join(__MODULE__.SameSeqPG, {RouteSync, :owners}, peer)
+
+    assert_eventually(fn ->
+      match?({:ok, _}, RouteSync.lookup_route(live.route_id, opts)) and
+        not MapSet.member?(:sys.get_state(sync).incomplete, "same-seq-owner")
+    end, 400)
+
+    assert {:ok, %{"version_info" => recovered_version, "resources" => [recovered_cfg]}} =
+             Mesh.XDS.handle_rds_request(%{"version_info" => post_expiry_version}, rds_opts)
+
+    assert recovered_version != post_expiry_version
+    assert Enum.any?(recovered_cfg.virtual_hosts, &(&1.name == live.route_id))
+  end
+
   @tag :cluster
   test "pg joins pull existing routes, drain transfers ownership and revokes reach peers", %{
     route: route

@@ -401,6 +401,7 @@ defmodule Mesh.RouteSync do
       down: %{},
       incomplete: MapSet.new(),
       failed_owners: MapSet.new(),
+      changed_owners: MapSet.new(),
       pending_denies: %{},
       pg_ref: nil,
       pg: opts[:pg] || :mesh_pg
@@ -858,6 +859,7 @@ defmodule Mesh.RouteSync do
 
           # A peer's committed denial still cuts local streams if our copy fails,
           # while recording it in pending_denies so durable persistence retries.
+          # During read-only replay (store: nil), never clear pending_denies.
           {installed, err, pending} =
             case install_deny(state, deny) do
               {:error, _} ->
@@ -865,20 +867,23 @@ defmodule Mesh.RouteSync do
                  Map.update(pending, key, deny, &newer_deny(&1, deny))}
 
               true ->
-                {true, err, Map.delete(pending, key)}
+                {true, err, if(is_nil(state.store), do: pending, else: Map.delete(pending, key))}
 
               false ->
-                case Map.fetch(pending, key) do
-                  {:ok, queued} ->
+                case {state.store, Map.fetch(pending, key)} do
+                  {nil, _} ->
+                    {false, err, pending}
+
+                  {store, {:ok, queued}} ->
                     candidate = newer_deny(queued, deny)
 
-                    case persist_deny(state.store, key, candidate) do
+                    case persist_deny(store, key, candidate) do
                       :ok -> {false, err, Map.delete(pending, key)}
                       {:error, :stale_version} -> {false, err, Map.delete(pending, key)}
                       {:error, _} -> {false, true, Map.put(pending, key, candidate)}
                     end
 
-                  :error ->
+                  {_, :error} ->
                     {false, err, pending}
                 end
             end
@@ -919,13 +924,20 @@ defmodule Mesh.RouteSync do
     failed = deny_failed or route_failed
 
     state =
-      if failed,
-        do: %{
+      cond do
+        failed ->
+          %{
+            state
+            | incomplete: MapSet.put(state.incomplete, owner),
+              failed_owners: MapSet.put(state.failed_owners, owner)
+          }
+
+        defer_seq? and changed ->
+          %{state | changed_owners: MapSet.put(state.changed_owners, owner)}
+
+        true ->
           state
-          | incomplete: MapSet.put(state.incomplete, owner),
-            failed_owners: MapSet.put(state.failed_owners, owner)
-        },
-        else: state
+      end
 
     cond do
       failed or defer_seq? ->
@@ -1075,7 +1087,12 @@ defmodule Mesh.RouteSync do
             merge(acc, owner, seq, routes, [])
           end)
 
-        %{replay | store: state.store, fresh_at: max(state.fresh_at, started)}
+        fresh_at =
+          if map_size(replay.pending_denies) == 0,
+            do: max(state.fresh_at, started),
+            else: state.fresh_at
+
+        %{replay | store: state.store, fresh_at: fresh_at}
 
       _ ->
         state
@@ -1208,6 +1225,7 @@ defmodule Mesh.RouteSync do
       | down: Map.delete(state.down, owner),
         incomplete: MapSet.put(state.incomplete, owner),
         failed_owners: MapSet.delete(state.failed_owners, owner),
+        changed_owners: MapSet.delete(state.changed_owners, owner),
         pulls: pulls
     }
 
@@ -1236,17 +1254,26 @@ defmodule Mesh.RouteSync do
              state
              | pulls: Map.delete(state.pulls, peer),
                failed_owners: MapSet.delete(state.failed_owners, owner),
+               changed_owners: MapSet.delete(state.changed_owners, owner),
                incomplete: MapSet.put(state.incomplete, owner)
            }}
         else
           # A leave never removes the missing writer from this lower bound.
           # Even a peer with no routes can revoke another owner's grant.
           known = Map.get(state.vector.owners, owner, -1)
+          owner_changed? = MapSet.member?(state.changed_owners, owner)
 
           state =
-            if is_integer(pull_seq) and pull_seq > known,
-              do: publish(state, owner, pull_seq, 0),
-              else: state
+            cond do
+              is_integer(pull_seq) and pull_seq > known ->
+                publish(state, owner, pull_seq, 0)
+
+              owner_changed? ->
+                advance(state)
+
+              true ->
+                state
+            end
 
           key = peer_key(peer)
 
@@ -1268,6 +1295,7 @@ defmodule Mesh.RouteSync do
            %{
              state
              | incomplete: MapSet.delete(state.incomplete, owner),
+               changed_owners: MapSet.delete(state.changed_owners, owner),
                pulls: Map.delete(state.pulls, peer),
                peer_contacts: contacts,
                fresh_at: fresh_at
