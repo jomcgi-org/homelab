@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -351,9 +352,12 @@ func TestLogsGrepTailAndRedact(t *testing.T) {
 	if !strings.Contains(api.paths[0], "sinceSeconds=7200") || !strings.Contains(api.paths[0], "tailLines=5000") {
 		t.Errorf("log query = %s", api.paths[0])
 	}
-	out, err = r.Logs(context.Background(), LogsArgs{Namespace: "factory", Pod: "p", Grep: "failed"})
+	out, err = r.Logs(context.Background(), LogsArgs{Namespace: "factory", Pod: "p", Grep: "failed", Previous: true})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if strings.Contains(api.paths[0], "previous=") || !strings.Contains(api.paths[1], "previous=true") {
+		t.Errorf("log queries = %q", api.paths)
 	}
 	if got := out.Pods[0].Lines[0]; strings.Contains(got, "abcdefghij") {
 		t.Errorf("line not redacted: %q", got)
@@ -364,6 +368,174 @@ func TestLogsGrepTailAndRedact(t *testing.T) {
 	var pe *ParamError
 	if _, err := r.Logs(context.Background(), LogsArgs{Namespace: "factory", Pod: "p", Since: "48h"}); !errors.As(err, &pe) {
 		t.Errorf("since 48h: %v", err)
+	}
+}
+
+// logReader serves a pod log as the kubelet does: the newest tailLines records,
+// and of those at most limitBytes from the oldest one. Line i is from second i.
+// A line over 16 KiB has several records.
+func logReader(t *testing.T, lines []string) *Reader {
+	t.Helper()
+	type record struct{ at, text string }
+	var records []record
+	for i, l := range lines {
+		at := logLine(i, "")
+		for l += "\n"; len(l) > 16<<10; l = l[16<<10:] {
+			records = append(records, record{at, l[:16<<10]})
+		}
+		records = append(records, record{at, l})
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tail, _ := strconv.Atoi(r.URL.Query().Get("tailLines"))
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limitBytes"))
+		var body strings.Builder
+		newLine := true
+		for _, rec := range records[max(0, len(records)-tail):] {
+			if newLine {
+				body.WriteString(rec.at)
+			}
+			body.WriteString(rec.text)
+			newLine = strings.HasSuffix(rec.text, "\n")
+		}
+		_, _ = io.WriteString(w, body.String()[:min(body.Len(), limit)])
+	}))
+	t.Cleanup(srv.Close)
+	return &Reader{Kube: &Kube{Host: srv.URL, Client: srv.Client()}, Namespaces: NewNamespaces([]string{"factory"})}
+}
+
+// logLine is line i of a log, one per second.
+func logLine(i int, text string) string {
+	return time.Unix(int64(i), 0).UTC().Format(time.RFC3339) + " " + text
+}
+
+func TestLogsSayWhatTheyRead(t *testing.T) {
+	const panics = "PANIC lost the lease"
+	ok := func(n int) []string { return slices.Repeat([]string{"ok"}, n) }
+	long, huge := strings.Repeat("a b ", 2560), strings.Repeat("z", 5<<20)
+	for _, tc := range []struct {
+		name string
+		log  []string
+		grep string
+		tail int
+		// The first line of the answer, the number of its lines, and whether
+		// older lines are missing. With grep, the time of the first line read.
+		first     int
+		lines     int
+		truncated bool
+		from      int
+	}{
+		{name: "all lines", log: ok(5), tail: 5, lines: 5},
+		{name: "the newest lines", log: ok(9), tail: 5, first: 4, lines: 5},
+		{name: "a search of all lines", log: append([]string{panics}, ok(grepLines-1)...), grep: "panic", lines: 1},
+		{name: "a search of the newest lines", log: append([]string{panics}, ok(grepLines)...), grep: "panic", from: 1},
+		// 500 lines of 10 KiB are over the limit of one read.
+		{name: "long lines", log: slices.Repeat([]string{long}, 600), tail: 500, first: 350, lines: 250, truncated: true},
+		{name: "a search of long lines", log: append(slices.Repeat([]string{long}, 600), panics), grep: "panic", first: 600, lines: 1, from: 601 - grepLines/16},
+		// The huge line has 321 records. The second read has the last 50 of them.
+		{name: "short lines after a huge one", log: append([]string{huge}, ok(200)...), tail: 500, lines: 201, truncated: true},
+		{name: "a search of short lines after a huge one", log: append(append([]string{huge}, ok(4000)...), panics), grep: "panic", first: 4001, lines: 1, from: 4002 - grepLines/2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := logReader(t, tc.log)
+			r.MaxResponse = 16 << 20
+			out, err := r.Logs(t.Context(), LogsArgs{Namespace: "factory", Pod: "p", Tail: tc.tail, Grep: tc.grep})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := out.Pods[0]
+			if len(got.Lines) != tc.lines || got.Truncated != tc.truncated {
+				t.Fatalf("%d lines, truncated %v", len(got.Lines), got.Truncated)
+			}
+			if tc.lines > 0 && !strings.HasPrefix(got.Lines[0], logLine(tc.first, tc.log[tc.first])[:22]) {
+				t.Errorf("the first line is %.40q, want line %d", got.Lines[0], tc.first)
+			}
+			from := ""
+			if tc.grep != "" {
+				from = strings.TrimSpace(logLine(tc.from, ""))
+			}
+			if got.SearchedFrom != from {
+				t.Errorf("searched from %q, want %q", got.SearchedFrom, from)
+			}
+		})
+	}
+	out, err := logReader(t, nil).Logs(t.Context(), LogsArgs{Namespace: "factory", Pod: "p", Grep: "panic"})
+	if err != nil || len(out.Pods[0].Lines) != 0 || out.Pods[0].SearchedFrom != "" {
+		t.Errorf("a search of an empty log = %+v, %v", out, err)
+	}
+	r, _ := newReader(t, map[string]string{"/api/v1/namespaces/factory/pods/p/log": "unable to retrieve container logs"})
+	out, err = r.Logs(t.Context(), LogsArgs{Namespace: "factory", Pod: "p", Grep: "unable"})
+	if err != nil || len(out.Pods[0].Lines) != 1 || out.Pods[0].SearchedFrom != "" {
+		t.Errorf("a search of an error of the kubelet = %+v, %v", out, err)
+	}
+}
+
+// answer calls a tool as an agent does. The structured form is nil when the
+// answer was too long and lost its end.
+func answer(t *testing.T, r *Reader, tool, args string) (string, map[string]any) {
+	t.Helper()
+	h := &Handler{Reader: r, Verifier: fakeVerifier{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	_, out := call(t, h, "Bearer x", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+tool+`","arguments":`+args+`}}`)
+	res := out["result"].(map[string]any)
+	structured, _ := res["structuredContent"].(map[string]any)
+	return res["content"].([]any)[0].(map[string]any)["text"].(string), structured
+}
+
+// JSON log lines grow when they are quoted in the answer, so a budget of plain
+// bytes lost the newest lines.
+func TestLogsAnswerKeepsTheNewestLines(t *testing.T) {
+	line := func(pod string, i int) string {
+		return logLine(i, `{"level":"INFO","pod":"`+pod+`","n":"`+strconv.Itoa(i)+`","result":"ok","took":"1ms"}`)
+	}
+	routes := map[string]string{"/api/v1/namespaces/factory/pods": `{"items":[{"metadata":{"name":"a"}},{"metadata":{"name":"b"}},{"metadata":{"name":"c"}}]}`}
+	for _, pod := range []string{"a", "b"} {
+		var log strings.Builder
+		for i := range MaxLogLines {
+			log.WriteString(line(pod, i) + "\n")
+		}
+		routes["/api/v1/namespaces/factory/pods/"+pod+"/log"] = log.String()
+	}
+	r, _ := newReader(t, routes)
+	text, got := answer(t, r, "logs", `{"namespace":"factory","selector":"app=x","tail":500}`)
+	if got == nil || len(text) > DefaultMaxResponse || len(text) < DefaultMaxResponse*6/10 {
+		t.Fatalf("answer of %d bytes, structured %v", len(text), got != nil)
+	}
+	for i, pod := range []string{"a", "b"} {
+		p := got["pods"].([]any)[i].(map[string]any)
+		lines := p["lines"].([]any)
+		if lines[len(lines)-1] != line(pod, MaxLogLines-1) || p["truncated"] != true {
+			t.Errorf("pod %s: newest line %q, truncated %v", pod, lines[len(lines)-1], p["truncated"])
+		}
+	}
+	if c := got["pods"].([]any)[2].(map[string]any); c["error"] == nil || c["truncated"] != nil {
+		t.Errorf("pod without a log = %v", c)
+	}
+}
+
+// Whatever the size of the answer, render does not have to cut it.
+func TestLogsFitAnswerOfAnySize(t *testing.T) {
+	// The line cut left a part of a marker, and render writes a whole one.
+	line := strings.Repeat(".", 100) + " password=" + Redacted[:3] + "…"
+	uncut := func(l LogsResult, size int) bool {
+		_, structured := (&Handler{Reader: &Reader{MaxResponse: size}}).render(l)
+		return structured != nil
+	}
+	for size := 400; size < 1400; size++ {
+		for pods := 1; pods <= maxLogPods; pods++ {
+			var out LogsResult
+			for range pods {
+				out.Pods = append(out.Pods, PodLogs{Pod: "a", Lines: slices.Repeat([]string{line}, 20)})
+			}
+			out.fit(size)
+			if !out.Pods[0].Truncated || !uncut(out, size) {
+				t.Fatalf("%d pods do not fit in %d bytes: %+v", pods, size, out)
+			}
+			for i := range out.Pods {
+				out.Pods[i].Lines = append(out.Pods[i].Lines, line)
+			}
+			if uncut(out, size-10) {
+				t.Fatalf("%d pods leave room for more lines in %d bytes", pods, size)
+			}
+		}
 	}
 }
 
@@ -725,6 +897,70 @@ func TestRepositoryApplicationEvents(t *testing.T) {
 	}
 }
 
+// The API pages events by name, and a repeating event can count itself only in
+// its series.
+func TestEventsAreTheNewestOfEveryPage(t *testing.T) {
+	pages := []string{
+		`{"metadata":{"name":"a"},"reason":"Old","count":2,"lastTimestamp":"2026-12-23T01:00:00Z"}`,
+		`{"metadata":{"name":"b"},"reason":"Repeats","eventTime":"2026-12-22T10:00:00.000000Z","series":{"count":345,"lastObservedTime":"2026-12-23T08:00:00.000000Z"}}`,
+		`{"metadata":{"name":"c"},"reason":"Newer","count":1,"lastTimestamp":"2026-12-23T03:00:00Z","series":{"count":9}}`,
+	}
+	requests, expired := 0, -1
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		requests++
+		if got := req.URL.Query().Get("limit"); got != "500" {
+			t.Errorf("a page of %s events", got)
+		}
+		page, _ := strconv.Atoi(req.URL.Query().Get("continue"))
+		if page == expired {
+			w.WriteHeader(http.StatusGone)
+			return
+		}
+		meta := "{}"
+		if page+1 != len(pages) {
+			meta = fmt.Sprintf(`{"continue":"%d"}`, page+1)
+		}
+		_, _ = io.WriteString(w, `{"metadata":`+meta+`,"items":[`+pages[page]+`]}`)
+	}))
+	defer srv.Close()
+	r := &Reader{Kube: &Kube{Host: srv.URL, Client: srv.Client()}, Namespaces: NewNamespaces([]string{"factory"})}
+	get := func(limit int) GetResult {
+		t.Helper()
+		requests = 0
+		out, err := r.K8sGet(t.Context(), GetArgs{Kind: "events", Namespace: "factory", Limit: limit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	out := get(2)
+	if len(out.Items) != 2 || out.Items[0]["reason"] != "Repeats" || out.Items[1]["reason"] != "Newer" || out.Count != 3 || !out.Truncated {
+		t.Errorf("newest 2 of 3 = %+v", out)
+	}
+	if e := out.Items[0]; e["count"] != 345.0 || e["lastTimestamp"] != "2026-12-23T08:00:00.000000Z" {
+		t.Errorf("repeating event = %v", e)
+	}
+	if e := out.Items[1]; e["count"] != 1.0 || e["lastTimestamp"] != "2026-12-23T03:00:00Z" {
+		t.Errorf("event with a series that has no time = %v", e)
+	}
+	if out = get(3); len(out.Items) != 3 || out.Items[2]["count"] != 2.0 || out.Truncated {
+		t.Errorf("all 3 = %+v", out)
+	}
+	// The page token expired during the read.
+	expired = 1
+	if out, err := r.K8sGet(t.Context(), GetArgs{Kind: "events", Namespace: "factory"}); err == nil {
+		t.Errorf("a read without its second page = %+v", out)
+	}
+	expired = -1
+	pages = pages[:0:0]
+	for range maxEventPages + 5 {
+		pages = append(pages, `{"metadata":{"name":"x"}}`)
+	}
+	if out = get(50); requests != maxEventPages || out.Count != maxEventPages || !out.Truncated {
+		t.Errorf("%d requests, count %d, truncated %v", requests, out.Count, out.Truncated)
+	}
+}
+
 func TestRepositoryEventPagination(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		q := req.URL.Query()
@@ -776,6 +1012,25 @@ func TestRepositoryLogSummary(t *testing.T) {
 	args.Grep = "private"
 	if _, err := r.Logs(context.Background(), args); err == nil {
 		t.Fatal("text search allowed")
+	}
+}
+
+func TestRepositoryLogSummaryKeepsTheNewestMessages(t *testing.T) {
+	log := strings.Repeat(logLine(0, `{"msg":"waiting for itsaplan API keys"}`)+"\n", MaxLogLines-1) + logLine(1, `{"msg":"connector stopped"}`)
+	routes := map[string]string{"/api/v1/namespaces/factory/pods": `{"items":[{"metadata":{"name":"a"}},{"metadata":{"name":"b"}},{"metadata":{"name":"c"}}]}`}
+	for _, pod := range []string{"a", "b", "c"} {
+		routes["/api/v1/namespaces/factory/pods/"+pod+"/log"] = log
+	}
+	r, _ := newReader(t, routes)
+	r.restricted, r.MaxResponse = true, 8<<10
+	out, err := r.Logs(t.Context(), LogsArgs{Namespace: "factory", Selector: "app=x", Container: "connector", Tail: MaxLogLines})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range out.Pods {
+		if p.Lines[len(p.Lines)-1] != "connector stopped" || !p.Truncated {
+			t.Errorf("pod %s: %d lines, the newest is %q, truncated %v", p.Pod, len(p.Lines), p.Lines[len(p.Lines)-1], p.Truncated)
+		}
 	}
 }
 

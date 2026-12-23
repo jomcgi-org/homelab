@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -186,6 +187,23 @@ func TestCILogKeepsOnlyTheStartOfALongLineBetweenPages(t *testing.T) {
 	f.write(strings.Repeat("x", 4*ciScanLine))
 	if len(f.partial) > ciScanLine+1 {
 		t.Errorf("the filter holds %d bytes of an unfinished line", len(f.partial))
+	}
+}
+
+func TestCILogAnswerKeepsTheNewestLines(t *testing.T) {
+	var log strings.Builder
+	for i := range MaxCILines {
+		fmt.Fprintf(&log, "ERROR %d in \"a\", \"b\", \"c\" and \"d\": %s\n", i, strings.Repeat("x y ", 20))
+	}
+	log.WriteString("ERROR: Build did NOT complete successfully\n")
+	ci, _ := fakeBuildBuddy(t, []string{log.String()})
+	text, got := answer(t, &Reader{CI: ci}, "ci_log", fmt.Sprintf(`{"invocation":%q,"tail":%d}`, testInvocation, MaxCILines))
+	if got == nil || len(text) > DefaultMaxResponse || len(text) < DefaultMaxResponse*9/10 {
+		t.Fatalf("answer of %d bytes, structured %v", len(text), got != nil)
+	}
+	lines := got["lines"].([]any)
+	if lines[len(lines)-1] != "ERROR: Build did NOT complete successfully" || got["matched"] != float64(MaxCILines+1) {
+		t.Errorf("newest line %q, matched %v", lines[len(lines)-1], got["matched"])
 	}
 }
 
