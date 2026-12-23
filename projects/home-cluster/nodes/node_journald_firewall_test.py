@@ -30,6 +30,14 @@ def test_installer_and_bootstrap_deploy_journald_cap():
     assert ",factory-journald.conf," in bootstrap_script
 
 
+def test_installer_checks_the_firewall_before_it_replaces_the_boot_file():
+    script = (HERE / "install-node.sh").read_text()
+    peers = 'bash "${HERE}/firewall-peers.sh"\n'  # the file includes them
+    check = 'nft -c -f "${HERE}/factory-firewall.nft"\n'
+    replace = '"${HERE}/factory-firewall.nft" /etc/factory/firewall.nft\n'
+    assert script.index(peers) < script.index(check) < script.index(replace)
+
+
 def test_firewall_admits_peer_cilium_and_hubble_metrics_ports():
     firewall = (HERE / "factory-firewall.nft").read_text()
     match = re.search(

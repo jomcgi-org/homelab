@@ -66,6 +66,7 @@ table inet factory_fw {
 	}
 }
 
-# Additional cluster peer IPs (dedicated k3s agents), written by firewall-peers.sh
-# from operator SSH inventory so private LAN addresses stay out of this public repo.
+# Additional cluster peer IPs (dedicated k3s agents), written by firewall-peers.sh.
+# They come from the SSH inventory of the operator and from the Nodes of the
+# cluster, so private LAN addresses stay out of this public repo.
 include "/etc/factory/firewall-peers.d/*.nft"
