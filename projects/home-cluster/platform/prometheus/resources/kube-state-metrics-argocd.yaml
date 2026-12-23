@@ -1,6 +1,6 @@
 # Custom resource metrics for CNPG Clusters, Argo CD Applications, k3s etcd
-# snapshots, the CloudflareDNS and CloudflareTunnel resources of cfgate, and
-# the Certificates of cert-manager.
+# snapshots, the CloudflareDNS and CloudflareTunnel resources of cfgate, the
+# Certificates of cert-manager, and OnePasswordItems.
 kind: CustomResourceStateMetrics
 spec:
   resources:
@@ -151,3 +151,19 @@ spec:
             type: Gauge
             gauge:
               path: [status, notAfter]
+    - groupVersionKind:
+        group: onepassword.com
+        version: v1
+        kind: OnePasswordItem
+      metricNamePrefix: onepassword_item
+      labelsFromPath:
+        name: [metadata, name]
+        namespace: [metadata, namespace]
+      metrics:
+        - name: ready
+          help: 1 while the OnePasswordItem is Ready, else 0.
+          each:
+            type: Gauge
+            gauge:
+              path: [status, conditions, "[type=Ready]", status]
+              nilIsZero: true

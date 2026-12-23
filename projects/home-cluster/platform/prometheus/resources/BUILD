@@ -101,6 +101,7 @@ py_test(
         "kube-state-metrics-argocd.yaml",
         "rules/home-cluster/certificates.yml",
         "rules/home-cluster/cfgate.yml",
+        "rules/home-cluster/onepassword.yml",
     ],
     deps = ["@pip//pyyaml"],
 )

@@ -24,6 +24,7 @@ configMapGenerator:
       - jobs.yml
       - node-restarts.yml
       - nodes.yml
+      - onepassword.yml
       - otel.yml
       - prometheus.yml
       - recovery-jobs.yml

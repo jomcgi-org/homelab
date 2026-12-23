@@ -2146,6 +2146,7 @@ emptyDir: a restart forgets them.
 | [NodeDiskFilling](https://factory-runbooks.jomcgi.dev/NodeDiskFilling) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [NodeDiskMetricsMissing](https://factory-runbooks.jomcgi.dev/NodeDiskMetricsMissing) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [NodeDiskPressure](https://factory-runbooks.jomcgi.dev/NodeDiskPressure) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [OnePasswordSyncFailing](https://factory-runbooks.jomcgi.dev/OnePasswordSyncFailing) | [onepassword](platform/prometheus/resources/rules/onepassword.md) |
 | [PodsUnschedulable](https://factory-runbooks.jomcgi.dev/PodsUnschedulable) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [PrometheusMemoryNearLimit](https://factory-runbooks.jomcgi.dev/PrometheusMemoryNearLimit) | [prometheus](platform/prometheus/resources/rules/prometheus.md) |
 | [PrometheusRuleEvaluationFailures](https://factory-runbooks.jomcgi.dev/PrometheusRuleEvaluationFailures) | [prometheus](platform/prometheus/resources/rules/prometheus.md) |
