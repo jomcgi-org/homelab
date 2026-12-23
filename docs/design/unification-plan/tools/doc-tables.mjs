@@ -36,7 +36,7 @@ function table(id) {
   const light = { ...d.light }, dark = { ...d.dark };
   const out = ["| Role | Light | Dark | Job |", "| --- | --- | --- | --- |"];
   for (const [name, role, on, job] of ROWS) {
-    if (d.colourways && ["focal", "comparison", "third"].includes(role)) continue;
+    if (d.colourways && !d.colourwaysWhen && ["focal", "comparison", "third"].includes(role)) continue;
     out.push(`| ${name} | ${cell(light, role, on)} | ${cell(dark, role, on)} | ${job} |`);
   }
   const notes = [];
@@ -48,7 +48,8 @@ function table(id) {
       out.push(`| ${name[0].toUpperCase()}${name.slice(1)} | ${pair("focal")} | ${pair("comparison")} | ${pair("third")} |`);
     }
     notes.push("Each colourway cell is light / dark. All four are the listed values.");
-  } else {
+  }
+  if (!d.colourways || d.colourwaysWhen) {
     notes.push(
       `Measured OKLCH hues, light / dark: focal ${hue(light.focal)} / ${hue(dark.focal)}, ` +
         `comparison ${hue(light.comparison)} / ${hue(dark.comparison)}, third ${hue(light.third)} / ${hue(dark.third)}.`,

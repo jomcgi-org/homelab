@@ -4,11 +4,16 @@
 //   node verify.mjs ink manual      these directions only
 //   node verify.mjs --explorer      the explorer only
 //   --no-sheets                     skip the contact sheets
+//   node verify.mjs survey --motion the motion layer of these directions only
+//   node verify.mjs survey --story  the story page of these directions only
+//   --before <dir>                  with --motion: also compare the page without
+//                                   data-motion with <page>-<width>-<theme>.png
 // The browser packages come from SHOWCASE_BROWSER_ROOT; see HOOKS.md.
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -22,13 +27,17 @@ const DEAD_ROWS = 211;
 const SHEET_LIMIT = 400_000;
 
 const args = process.argv.slice(2);
+const beforeAt = args.indexOf('--before');
+const BEFORE = beforeAt < 0 ? null : args.splice(beforeAt, 2)[1];
 const flags = new Set(args.filter((a) => a.startsWith('--')));
 const all = JSON.parse(await readFile(path.join(ROOT, 'directions.json'), 'utf8')).map((d) => d.id);
 const named = args.filter((a) => !a.startsWith('--'));
 const unknown = named.filter((id) => !all.includes(id));
 if (unknown.length) throw new Error(`unknown direction: ${unknown.join(', ')}`);
 const ids = named.length ? named : flags.has('--explorer') ? [] : all;
-const withExplorer = flags.has('--explorer') || !named.length;
+const withMotion = flags.has('--motion');
+const withStory = flags.has('--story');
+const withExplorer = !withMotion && !withStory && (flags.has('--explorer') || !named.length);
 
 const browserRoot = process.env.SHOWCASE_BROWSER_ROOT;
 if (!browserRoot) throw new Error('set SHOWCASE_BROWSER_ROOT; see HOOKS.md "Build and verify"');
@@ -189,8 +198,9 @@ const settle = (page) => page.evaluate(async () => {
   await document.fonts.ready;
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 });
-async function open(url, width, theme, errors) {
+async function open(url, width, theme, errors, prepare) {
   const page = await browser.newPage();
+  if (prepare) await page.evaluateOnNewDocument(prepare);
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   await page.setViewport({ deviceScaleFactor: 1, ...VIEWPORTS[width] });
@@ -204,8 +214,9 @@ const specimen = (id, page, query = '') => `${pathToFileURL(path.join(ROOT, 'dis
 const sha = (s) => createHash('sha256').update(s).digest('hex').slice(0, 16);
 const hashes = {};
 
-async function smoke(id, page) {
-  const where = { direction: id, page, width: 390 };
+async function smoke(id, page, more = '') {
+  const where = { direction: id, page, width: 390, ...(more && { level: more }) };
+  const motion = more && `motion=${more}`;
   const errors = [];
   const text = (tab, sel) => tab.$eval(sel, (e) => e.textContent.trim()).catch(() => null);
   const need = async (tab, what, fn, arg, timeout = 7000) => {
@@ -222,7 +233,7 @@ async function smoke(id, page) {
   };
   const last = (status, wait) => [(s, w) => { const li = document.querySelector('.actlog > li:last-child'); return li.dataset.status === s && (!w || li.dataset.wait === w); }, status, wait];
 
-  const tab = await open(specimen(id, page), 390, 'light', errors);
+  const tab = await open(specimen(id, page, motion && `?${motion}`), 390, 'light', errors);
   await press(tab);
   await tab.$eval('.dispatch .btn', (e) => e.click());
   await need(tab, 'Undo did not take the action back', () => !document.querySelector('.dispatch') && ![...document.querySelectorAll('.actlog .act-status')].some((e) => /pending/.test(e.textContent)));
@@ -247,7 +258,7 @@ async function smoke(id, page) {
   }
   await tab.close();
 
-  const off = await open(specimen(id, page, '?connection=offline'), 390, 'light', errors);
+  const off = await open(specimen(id, page, `?connection=offline${motion && `&${motion}`}`), 390, 'light', errors);
   await press(off);
   await off.waitForFunction(fn, { timeout: 7000, polling: 50 }, 'pending', 'connection').catch(() => fail(where, 'interaction', 'offline: the action does not wait'));
   if (!/^Offline\s*1 change waits$/.test(await off.$eval('.sync', (e) => e.innerText.replace(/\s+/g, ' ').trim()).catch(() => '')) && !(await off.$('[data-sync="offline"]'))) fail(where, 'interaction', 'offline: the sync words are wrong');
@@ -601,11 +612,455 @@ async function checkExplorer() {
   server.close();
 }
 
+/* ---- Motion ---------------------------------------------------------- */
+
+/** Pixels that differ between two shots, and those that differ in earnest. */
+const pixels = (a, b) => lab.evaluate(async (...srcs) => {
+  const [x, y] = await Promise.all(srcs.map(async (src) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${src}`;
+    await img.decode();
+    const ctx = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }).getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+    return ctx.getImageData(0, 0, img.width, img.height);
+  }));
+  if (x.width !== y.width || x.height !== y.height) return { share: 1, count: Infinity, size: `${x.width}×${x.height} and ${y.width}×${y.height}` };
+  let count = 0;
+  // A step of 2 levels is the noise of the rasterizer.
+  for (let i = 0; i < x.data.length; i += 4) if ([0, 1, 2].some((k) => Math.abs(x.data[i + k] - y.data[i + k]) > 2)) count++;
+  return { count, share: count / (x.width * x.height) };
+}, a, b);
+const full = (tab) => tab.screenshot({ type: 'png', encoding: 'base64', fullPage: true });
+
+/** The box and the look of every element, without the reading route. */
+function snapshot() {
+  return [...document.body.querySelectorAll('*')].filter((e) => !['SCRIPT', 'STYLE'].includes(e.tagName) && !e.matches('.m-route')).map((el) => {
+    const r = el.getBoundingClientRect();
+    const look = [undefined, '::before', '::after'].map((p) => { const cs = getComputedStyle(el, p); return [cs.transform, cs.opacity, cs.clipPath, cs.filter].join(' '); });
+    const attrs = el.getAttributeNames().filter((n) => n !== 'style').map((n) => `${n}=${el.getAttribute(n)}`).join(' ');
+    return { name: `${el.tagName.toLowerCase()}.${el.className?.baseVal ?? el.className}`, box: [r.left + scrollX, r.top + scrollY, r.width, r.height], look: look.join('|'), style: el.getAttribute('style') ?? '', attrs, text: el.childElementCount ? '' : el.textContent };
+  });
+}
+async function scrollThrough() {
+  const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  for (let y = 0; y < document.documentElement.scrollHeight; y += innerHeight * 0.4) {
+    scrollTo({ top: y, behavior: 'instant' });
+    await frame();
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  await Motion.done;
+  scrollTo({ top: 0, behavior: 'instant' });
+  await frame();
+  await Motion.done;
+}
+
+const LEVELS = ['quiet', 'plotted', 'lively'];
+const BUDGETS = { quiet: [0, 0], plotted: [350, 1000], lively: [500, 1400] };
+
+/** The simulated peer changes its note every 12 s. A slow machine can cross
+    that moment between two pages that are compared, so the peer stands still. */
+function stillPeer() {
+  const every = window.setInterval;
+  window.setInterval = (fn, ms, ...more) => (ms >= 10000 ? 0 : every(fn, ms, ...more));
+}
+
+async function checkMotion(id) {
+  const from = failures.length;
+  const worst = { box: 0, pixels: 0, inert: 0 };
+  for (const page of PAGES) for (const width of [390, 1360]) for (const theme of THEMES) {
+    const at = { direction: id, page, theme, width };
+    const errors = [];
+    const still = await open(specimen(id, page, `?motion=still&theme=${theme}`), width, theme, errors, stillPeer);
+    for (const f of await still.evaluate(audit, { phone: width === 390 })) fail({ ...at, level: 'still' }, f.check, f.detail);
+    const wanted = await still.evaluate(snapshot), picture = await full(still);
+    await still.close();
+
+    for (const level of LEVELS) {
+      states++;
+      const where = { ...at, level };
+      const tab = await open(specimen(id, page, `?motion=${level}&theme=${theme}`), width, theme, errors, stillPeer);
+      await tab.evaluate(scrollThrough);
+      for (const f of await tab.evaluate(audit, { phone: width === 390 })) fail(where, f.check, f.detail);
+      const left = await tab.evaluate(() => document.getAnimations().length + document.querySelectorAll('[data-draw], [data-slide], [data-fold], .m-count, .m-ghost').length);
+      if (left) fail(where, 'end-state', `${left} animations or helper parts are left`);
+      const now = await tab.evaluate(snapshot);
+      if (now.length !== wanted.length) fail(where, 'end-state', `${now.length} elements, Still has ${wanted.length}`);
+      else now.forEach((e, i) => {
+        const w = wanted[i], off = Math.max(...e.box.map((v, k) => Math.abs(v - w.box[k])));
+        worst.box = Math.max(worst.box, off);
+        if (off > 0.5) fail(where, 'end-state', `${e.name} is ${off.toFixed(2)} px off`);
+        for (const key of ['look', 'style', 'attrs', 'text']) if (e[key] !== w[key]) fail(where, 'end-state', `${e.name} ${key}: ${e[key]} is not ${w[key]}`);
+      });
+      const diff = await pixels(await full(tab), picture);
+      worst.pixels = Math.max(worst.pixels, diff.share);
+      if (diff.share > 0.001) fail(where, 'end-state', `${(diff.share * 100).toFixed(3)}% of the pixels differ ${diff.size ?? ''}`);
+      await tab.close();
+    }
+
+    // Inert: the page without data-motion is the page without the layer.
+    const inert = { ...at, level: 'off' };
+    const bare = path.join(tmpdir(), `showcase-bare-${process.pid}.html`);
+    const [css, js, html] = await Promise.all([path.join(ROOT, 'motion.css'), path.join(ROOT, 'motion.js'), path.join(ROOT, 'dist', `${id}-${page}.html`)].map((f) => readFile(f, 'utf8')));
+    const without = html.split(css).join('').split(`<script>${js}</script>`).join('');
+    if (without.length !== html.length - css.length - js.length - 17) fail(inert, 'inert', 'the page does not hold the layer once; run build.mjs');
+    await writeFile(bare, without);
+    const plain = await open(String(pathToFileURL(bare)), width, theme, errors, stillPeer);
+    const tab = await open(specimen(id, page), width, theme, errors, stillPeer);
+    const [was, is] = [await plain.evaluate(snapshot), await tab.evaluate(snapshot)];
+    if (JSON.stringify(was) !== JSON.stringify(is)) fail(inert, 'inert', 'an element differs from the page without the layer');
+    if (await tab.evaluate(() => document.getAnimations().length)) fail(inert, 'inert', 'an animation runs');
+    const shot = await full(tab);
+    const pairs = [['the page without the layer', await full(plain)]];
+    if (BEFORE) pairs.push(['the before set', await readFile(path.join(BEFORE, `${page}-${width}-${theme}.png`), 'base64')]);
+    for (const [name, other] of pairs) {
+      const diff = await pixels(shot, other);
+      worst.inert = Math.max(worst.inert, diff.count);
+      // Two runs of one page can differ in one or two pixels of a diagonal.
+      if (diff.count > 8) fail(inert, 'inert', `${diff.count} pixels differ from ${name} ${diff.size ?? ''}`);
+    }
+    await plain.close();
+    await tab.close();
+    await rm(bare, { force: true });
+    errors.forEach((e) => fail(at, 'script', e));
+    console.log(`${id} ${page} ${width} ${theme}: ${failures.length - from} failures so far`);
+  }
+  console.log(`${id} end state: ${worst.box.toFixed(3)} px and ${(worst.pixels * 100).toFixed(4)}% of the pixels at most; inert: ${worst.inert} pixels at most`);
+
+  for (const level of LEVELS) for (const page of ['decision', 'console']) {
+    try { await smoke(id, page, level); } catch (e) { fail({ direction: id, page, width: 390, level }, 'interaction', `the test stopped: ${String(e).slice(0, 160)}`); }
+  }
+
+  // Reduced motion wins over the level.
+  for (const page of PAGES) {
+    const where = { direction: id, page, width: 390, level: 'lively, reduced motion' };
+    const tab = await browser.newPage();
+    await tab.setViewport({ deviceScaleFactor: 1, ...VIEWPORTS[390] });
+    await tab.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+    await tab.evaluateOnNewDocument(() => { window.samples = []; setInterval(() => window.samples.push(document.getAnimations().length), 50); });
+    await tab.goto(specimen(id, page, '?motion=lively'), { waitUntil: 'load' });
+    await sleep(1500);
+    if (page === 'console') {
+      await tab.$eval('#tab-queue', (e) => e.click());
+      await sleep(400);
+      await tab.$eval('#panel-queue .row summary', (e) => e.click());
+      await sleep(400);
+      if (!(await tab.$('#panel-queue .row details[open]'))) fail(where, 'reduced-motion', 'the row does not open');
+    }
+    const got = await tab.evaluate(() => ({ level: Motion.level, samples: window.samples }));
+    if (got.level !== 'still') fail(where, 'reduced-motion', `the level is ${got.level}`);
+    if (got.samples.length < 10 || got.samples.some(Boolean)) fail(where, 'reduced-motion', `${got.samples.length} samples, ${Math.max(...got.samples)} animations at most`);
+    for (const f of await tab.evaluate(motionCheck)) fail(where, f.check, f.detail);
+    await tab.close();
+  }
+
+  // The reading budget of the first phone screen.
+  for (const level of LEVELS) for (const page of PAGES) {
+    const where = { direction: id, page, width: 390, level };
+    const tab = await open(specimen(id, page, `?motion=${level}&hold=1`), 390, 'light', []);
+    const [text, numbers] = BUDGETS[level];
+    const late = await tab.evaluate((ms) => {
+      Motion.seek(ms);
+      const out = [];
+      const walk = document.createTreeWalker(document.querySelector('.page'), NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) {
+        const el = walk.currentNode.parentElement, r = el.getBoundingClientRect();
+        // The columns of a number have a budget of their own.
+        if (!walk.currentNode.data.trim() || r.top >= innerHeight || r.bottom <= 0 || !el.checkVisibility() || el.closest('.vh, .m-count')) continue;
+        let opacity = 1;
+        for (let e = el; e; e = e.parentElement) opacity *= getComputedStyle(e).opacity;
+        if (opacity < 0.999) out.push(`${walk.currentNode.data.trim().slice(0, 24)} ${opacity.toFixed(2)}`);
+      }
+      return out;
+    }, text);
+    if (late.length) fail(where, 'reading-budget', `at ${text} ms: ${late.join('; ')}`);
+    const rolling = await tab.evaluate((ms) => {
+      Motion.seek(ms);
+      return [...document.querySelectorAll('.m-count')].filter((e) => e.getBoundingClientRect().top < innerHeight && [...e.querySelectorAll('*')].some((s) => !/^(none|matrix\(1, 0, 0, 1, 0, 0\))$/.test(getComputedStyle(s).transform) || +getComputedStyle(s).opacity < 0.999)).map((e) => e.previousSibling.textContent);
+    }, numbers);
+    if (rolling.length) fail(where, 'reading-budget', `at ${numbers} ms these numbers roll: ${rolling.join(', ')}`);
+    await tab.close();
+  }
+
+  // The cost of an arrival on a slow phone. replay() builds and starts it.
+  for (const level of ['plotted', 'lively']) {
+    const tab = await open(specimen(id, 'report', `?motion=${level}`), 390, 'light', []);
+    await tab.evaluate(() => Motion.done);
+    await tab.emulateCPUThrottling(4);
+    const tasks = await tab.evaluate(async () => {
+      const long = [];
+      new PerformanceObserver((list) => long.push(...list.getEntries().map((e) => Math.round(e.duration)))).observe({ type: 'longtask' });
+      await new Promise((r) => setTimeout(r, 300));
+      long.length = 0;
+      setTimeout(() => Motion.replay());
+      await new Promise((r) => setTimeout(r, 2500));
+      return long;
+    });
+    console.log(`${id} ${level}: report arrival at 390 px, CPU 4 times slower: ${tasks.length} tasks over 50 ms, the longest ${Math.max(0, ...tasks) || 'under 50'} ms`);
+    await tab.close();
+  }
+  console.log(`${id} motion: ${failures.length - from} failures`);
+}
+
+/* ---- Story ----------------------------------------------------------- */
+
+const STORY_SIZES = { '390x844': { ...VIEWPORTS[390] }, '390x620': { ...VIEWPORTS[390], height: 620 }, '1360x900': { ...VIEWPORTS[1360] } };
+/** What the figure of each step shows, from the brief of the sample page. */
+const STORY = [
+  { points: 1, pen: 0, target: 0, note: 0, end: 0, values: '2.6' },
+  { points: 2, pen: 0.25, target: 0, note: 0, end: 0, values: '2.6 2.1' },
+  { points: 3, pen: 0.5, target: 0, note: 1, end: 0, values: '2.6 1.9' },
+  { points: 5, pen: 1, target: 1, note: 1, end: 1, values: '2.6' },
+  { focal: 0, other: 7, dim: 0, values: '', labels: 'last week 125' },
+  { focal: 7, other: 7, dim: 0, values: '24 27 31 27 18 12 9', labels: 'last week 125 this week 148' },
+  { focal: 7, other: 7, dim: 12, values: '31 20', labels: 'last week 125 this week 148' },
+  { focal: 1, other: 4, dim: 4, values: '14 min', labels: '' },
+  { focal: 1, other: 4, dim: 0, values: '1 8 7 14 min 1', labels: '' },
+];
+/** The steps that show the whole figure. */
+const WHOLE = [4, 6, 9];
+
+/** Reads what the reader sees: the current step, and the marks as drawn. */
+function readStory() {
+  const steps = [...document.querySelectorAll('.scene-steps > li')];
+  const at = steps.filter((li) => li.getAttribute('aria-current') === 'step').map((li) => steps.indexOf(li) + 1);
+  if (at.length !== 1) return { at };
+  const li = steps[at[0] - 1], scene = li.closest('.scene');
+  const wide = innerWidth >= 1000;
+  const pin = scene.querySelector(wide ? '.scene-figure' : '.scene-pin').getBoundingClientRect(), text = li.querySelector('p').getBoundingClientRect();
+  const chart = scene.querySelector('.chart'), all = (sel) => [...chart.querySelectorAll(sel)];
+  const seen = (e) => +getComputedStyle(e).opacity > 0.99;
+  const drawn = (e) => { const r = e.getBoundingClientRect(); return r.width > 2 && r.height > 2; };
+  const shown = (sel) => +all(sel).some(seen);
+  const words = (sel) => all(sel).filter(seen).map((e) => e.textContent).join(' ');
+  const state = chart.dataset.type === 'line' ? {
+    points: all('.point').filter(drawn).length,
+    pen: 1 - parseFloat(/calc\(([-\d.]+)%|\s([-\d.]+)%/.exec(getComputedStyle(all('.series-line')[0]).clipPath)?.slice(1).find(Boolean) ?? 0) / 100,
+    target: shown('.target-label'), note: shown('.note'), end: shown('.endpoint-label'),
+    // The value where the pen stops shows at that step only.
+    values: words('.value'),
+  } : {
+    focal: all('.bar[data-role="focal"]').filter(drawn).length,
+    other: all('.bar:not([data-role="focal"])').filter(drawn).length,
+    dim: all('.bar').filter((e) => drawn(e) && !seen(e)).length,
+    values: words('.value'), labels: words('.series-label'),
+  };
+  const order = steps.map((e) => e.dataset.state).join(' ');
+  return { at, state, order, y: scrollY, pin: { top: pin.top, bottom: pin.bottom, height: pin.height }, text: { top: text.top, bottom: text.bottom, left: text.left, right: text.right }, wide, sideways: document.documentElement.scrollWidth - innerWidth };
+}
+/** Scrolls down in small steps and notes where each step becomes current. */
+async function walkStory() {
+  const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const steps = [...document.querySelectorAll('.scene-steps > li')], found = {}, order = [];
+  scrollTo({ top: 0, behavior: 'instant' });
+  await frame();
+  for (let y = 0; y < document.documentElement.scrollHeight - innerHeight + 16; y += 16) {
+    scrollTo({ top: y, behavior: 'instant' });
+    await frame();
+    const now = steps.findIndex((li) => li.hasAttribute('aria-current')) + 1;
+    if (now && !(now in found)) { found[now] = scrollY; order.push(now); }
+  }
+  return { found, order };
+}
+const jump = (tab, y) => tab.evaluate(async (top) => {
+  const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  scrollTo({ top, behavior: 'instant' });
+  await frame();
+  for (let i = 0; i < 40 && document.getAnimations().length; i++) await new Promise((r) => setTimeout(r, 50));
+  await frame();
+}, y);
+/** The whole story as attributes and inline styles: what a move may not leave. */
+const storyMarks = (tab) => tab.evaluate(() => [...document.querySelectorAll('.story, .story *')].map((e) => [...e.attributes].map((a) => `${a.name}=${a.value}`).sort().join(' ')).join('\n'));
+
+async function openStory(id, size, query, { theme = 'light', features = [], html, script = true, height } = {}) {
+  const tab = await browser.newPage(), errors = [];
+  tab.on('pageerror', (e) => errors.push(String(e)));
+  tab.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  tab.on('request', (r) => { if (/^https?:/.test(r.url())) errors.push(`a request to ${r.url()}`); });
+  await tab.setJavaScriptEnabled(script);
+  await tab.setViewport({ deviceScaleFactor: 1, ...STORY_SIZES[size], ...(height ? { height } : {}) });
+  await tab.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }, ...features]);
+  await tab.goto(`${html ?? specimen(id, 'story')}?theme=${theme}${query}`, { waitUntil: 'load' });
+  if (script) await settle(tab);
+  return { tab, errors };
+}
+
+/** The plain document: no pin, no tall gap, every word there. */
+async function plainStory(tab, where, script) {
+  if (script) await tab.evaluate(async () => { await Motion.finish(); await new Promise((r) => setTimeout(r, 300)); });
+  const found = await tab.evaluate((drawn) => {
+    const out = [], pins = [...document.querySelectorAll('.scene, .scene *')].filter((e) => ['sticky', 'fixed'].includes(getComputedStyle(e).position));
+    if (pins.length) out.push(`${pins.length} parts are pinned`);
+    for (const scene of document.querySelectorAll('.scene')) {
+      const figure = scene.querySelector('.scene-figure').getBoundingClientRect(), list = [...scene.querySelectorAll('.scene-steps > li > p')].map((p) => p.getBoundingClientRect());
+      let end = figure.bottom;
+      for (const r of list) { if (r.top < end) out.push('a text overlaps the part before it'); if (r.top - end > 64) out.push(`a gap of ${Math.round(r.top - end)} px`); end = r.bottom; }
+    }
+    for (const p of document.querySelectorAll('.scene-steps p, .claim, .source')) if (!p.checkVisibility({ visibilityProperty: true, opacityProperty: true })) out.push(`hidden: ${p.textContent.slice(0, 30)}`);
+    if (document.querySelector('.story [aria-current], .story [data-off], .story [data-dim], .story [data-mute], .story [data-partial]')) out.push('a state is left');
+    if (drawn) for (const e of document.querySelectorAll('.story .chart-svg :is(text, .bar, .point)')) if (+getComputedStyle(e).opacity < 1 || !e.getBoundingClientRect().width) out.push('a mark is hidden');
+    return out;
+  }, script);
+  for (const f of new Set(found)) fail(where, 'plain', f);
+}
+
+async function checkStory(id) {
+  const from = failures.length;
+  for (const size of Object.keys(STORY_SIZES)) for (const theme of THEMES) {
+    states++;
+    const where = { direction: id, page: 'story', theme, width: size }, height = STORY_SIZES[size].height;
+    const { tab, errors } = await openStory(id, size, '&motion=plotted', { theme });
+    const { found, order } = await tab.evaluate(walkStory);
+    if (order.join() !== STORY.map((_, i) => i + 1).join()) { fail(where, 'steps', `the order is ${order.join(' ')}`); continue; }
+    let share = 0, worst = 0, room = Infinity, first = null;
+    for (let n = 1; n <= STORY.length; n++) {
+      await jump(tab, found[n]);
+      const got = await tab.evaluate(readStory), want = STORY[n - 1];
+      if (got.at.join() !== String(n)) { fail(where, 'current', `step ${n}: current is ${got.at.join(' ')}`); continue; }
+      if (got.order !== STORY.map((_, i) => (i < n - 1 ? 'done' : i === n - 1 ? 'now' : 'next')).join(' ')) fail(where, 'current', `step ${n}: the route is ${got.order}`);
+      if (got.sideways > 0) fail(where, 'overflow', `step ${n}: ${got.sideways} px`);
+      for (const key of Object.keys(want)) if (typeof want[key] === 'number' ? Math.abs(want[key] - got.state[key]) > 0.01 : want[key].split(' ').sort().join() !== got.state[key].split(' ').sort().join()) fail(where, 'figure', `step ${n}: ${key} is ${got.state[key]}, not ${want[key]}`);
+      if (got.text.bottom > height || got.text.top < 0 || (!got.wide && got.text.top < got.pin.bottom)) fail(where, 'text', `step ${n}: the text spans ${Math.round(got.text.top)} to ${Math.round(got.text.bottom)}, the figure ends at ${Math.round(got.pin.bottom)}`);
+      room = Math.min(room, height - got.text.bottom);
+      share = Math.max(share, got.pin.height / height);
+      if (!got.wide && got.pin.height > height * 0.48) fail(where, 'pin', `step ${n}: the figure takes ${(got.pin.height / height * 100).toFixed(1)}%`);
+      if (got.wide && got.pin.height > height * 0.86) fail(where, 'pin', `step ${n}: the figure is taller than its place`);
+      for (const f of await tab.evaluate(audit, { phone: !got.wide })) fail(where, f.check, `step ${n}: ${f.detail}`);
+      if (n === 1) first = JSON.stringify(got.state);
+
+      // Step 3 shows a part of the figure: there the test must see a difference.
+      if (WHOLE.includes(n) || n === 3) {
+        // The same drawing with the story switched off on every mark.
+        const shoot = () => tab.screenshot({ type: 'png', encoding: 'base64' });
+        const ours = await shoot();
+        await tab.evaluate((i) => {
+          const sheet = Object.assign(document.createElement('style'), { id: 'plain', textContent: '#plain-svg * { opacity: 1 !important; transform: none !important; clip-path: none !important; transition: none !important; } #plain-svg [data-mute] { display: none; }' });
+          document.head.append(sheet);
+          document.querySelectorAll('.scene-steps > li')[i].closest('.scene').querySelector('.chart-svg').id = 'plain-svg';
+        }, n - 1);
+        await settle(tab);
+        const diff = await pixels(ours, await shoot());
+        await tab.evaluate(() => { document.getElementById('plain').remove(); document.getElementById('plain-svg').removeAttribute('id'); });
+        if (n === 3 && diff.count < 200) fail(where, 'whole', `the test is blind: ${diff.count} pixels at step 3`);
+        if (n !== 3) worst = Math.max(worst, diff.count);
+        if (n !== 3 && diff.count > 40) fail(where, 'whole', `step ${n}: ${diff.count} pixels differ from the plain figure`);
+      }
+    }
+    // Back to the first step, then fast to the end and back.
+    await jump(tab, found[1]);
+    if (JSON.stringify((await tab.evaluate(readStory)).state) !== first) fail(where, 'back', 'the first state does not return');
+    const before = await storyMarks(tab);
+    const busy = await tab.evaluate(async (back) => {
+      let most = 0;
+      const wait = () => new Promise((r) => requestAnimationFrame(r));
+      const bottom = document.documentElement.scrollHeight - innerHeight;
+      for (const path of [(t) => t * bottom, (t) => (1 - t) * bottom]) for (let t = 0; t <= 1; t += 0.04) {
+        scrollTo({ top: path(t), behavior: 'instant' });
+        await wait();
+        // One clock for each property of each mark: nothing queues.
+        const count = new Map();
+        for (const a of document.getAnimations()) if (a instanceof CSSTransition) { const of = count.get(a.effect.target) ?? {}; const key = `${a.effect.pseudoElement ?? ''}${a.transitionProperty}`; of[key] = (of[key] ?? 0) + 1; most = Math.max(most, of[key]); count.set(a.effect.target, of); }
+      }
+      scrollTo({ top: back, behavior: 'instant' });
+      return most;
+    }, found[1]);
+    if (busy > 1) fail(where, 'queue', `${busy} moves of one property at once`);
+    await jump(tab, found[1]);
+    if ((await storyMarks(tab)) !== before) fail(where, 'left-over', 'attributes or styles differ after a fast scroll');
+
+    // Scrub works in the pinned figure, but only when the figure is whole.
+    for (const [n, whole] of [[2, false], [4, true]]) {
+      await jump(tab, found[n]);
+      const spot = await tab.$eval('.scene .chart-svg', (e) => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+      if (size.startsWith('390')) await tab.touchscreen.tap(spot.x, spot.y);
+      else { await tab.mouse.move(spot.x - 40, spot.y - 4); await tab.mouse.move(spot.x, spot.y); }
+      await sleep(200);
+      const box = Boolean(await tab.$('.scene .chart[data-scrub] .m-readout'));
+      if (box !== whole) fail(where, 'scrub', whole ? 'no value box in the whole pinned figure' : `a value box at step ${n}, before the figure is whole`);
+    }
+    errors.forEach((e) => fail(where, 'script', e));
+    await tab.close();
+    console.log(`${id} story ${size} ${theme}: the figure takes ${(share * 100).toFixed(1)}% at most, ${Math.round(room)} px under the lowest text, ${worst} pixels differ from the plain figure at most; ${failures.length - from} failures so far`);
+  }
+
+  // Quiet and lively come to the same states.
+  for (const level of ['quiet', 'lively']) {
+    const where = { direction: id, page: 'story', width: '390x844', level };
+    const { tab } = await openStory(id, '390x844', `&motion=${level}`);
+    const { found } = await tab.evaluate(walkStory);
+    for (const n of [9, 3, 7, 1]) {
+      await jump(tab, found[n]);
+      const { state } = await tab.evaluate(readStory);
+      for (const key of Object.keys(STORY[n - 1])) if (typeof state[key] === 'number' && Math.abs(state[key] - STORY[n - 1][key]) > 0.01) fail(where, 'figure', `step ${n}: ${key} is ${state[key]}`);
+    }
+    await tab.close();
+  }
+
+  // Each state is a cut without a level, at Still and with reduced motion.
+  for (const [level, query, features] of [['no level', '', []], ['still', '&motion=still', []], ['lively, reduced motion', '&motion=lively', [{ name: 'prefers-reduced-motion', value: 'reduce' }]]]) {
+    states++;
+    const where = { direction: id, page: 'story', width: '390x844', level };
+    const { tab, errors } = await openStory(id, '390x844', query, { features });
+    const { found, order } = await tab.evaluate(walkStory);
+    if (order.length !== STORY.length) fail(where, 'steps', `the order is ${order.join(' ')}`);
+    for (let n = 1; n <= STORY.length; n++) {
+      const moves = await tab.evaluate(async (y) => {
+        scrollTo({ top: y, behavior: 'instant' });
+        let most = 0;
+        for (let i = 0; i < 4; i++) { await new Promise((r) => requestAnimationFrame(r)); most = Math.max(most, document.getAnimations().length); }
+        const secs = (v) => Math.max(...v.split(',').map((t) => parseFloat(t) * (t.trim().endsWith('ms') ? 0.001 : 1)));
+        for (const e of document.querySelectorAll('.story, .story *')) for (const p of [undefined, '::before', '::after']) { const cs = getComputedStyle(e, p); if (secs(cs.transitionDuration) > 0.01 || (cs.animationName !== 'none' && secs(cs.animationDuration) > 0.01)) most++; }
+        return most;
+      }, found[n]);
+      if (moves) fail(where, 'reduced-motion', `step ${n}: ${moves} moves`);
+      const { at, state } = await tab.evaluate(readStory);
+      if (at.join() !== String(n) || Object.keys(STORY[n - 1]).some((k) => typeof state[k] === 'number' && Math.abs(state[k] - STORY[n - 1][k]) > 0.01)) fail(where, 'figure', `step ${n}: ${JSON.stringify(state)}`);
+    }
+    errors.forEach((e) => fail(where, 'script', e));
+    await tab.close();
+  }
+
+  // The plain document: a tall frame, no script, print, a low window.
+  const framed = path.join(tmpdir(), `showcase-story-${process.pid}.html`);
+  await writeFile(framed, (await readFile(path.join(ROOT, 'dist', `${id}-story.html`), 'utf8')).replace('<html ', '<html data-embedded data-frame="x" '));
+  for (const [level, options] of [['tall frame', { html: String(pathToFileURL(framed)), height: 3000 }], ['no script', { script: false }], ['print', {}], ['low window', { height: 400 }]]) for (const size of ['390x844', '1360x900']) {
+    states++;
+    const where = { direction: id, page: 'story', width: size, level };
+    const { tab, errors } = await openStory(id, size, level === 'no script' ? '' : '&motion=plotted', options);
+    if (level === 'print') { await jump(tab, 900); await tab.emulateMediaType('print'); await sleep(500); }
+    const found = level === 'print' ? await tab.evaluate(() => [...document.querySelectorAll('.scene, .scene *')].some((e) => getComputedStyle(e).position === 'sticky') || [...document.querySelectorAll('.story .chart-svg :is(text:not([data-mute]), .bar, .point)')].some((e) => +getComputedStyle(e).opacity < 1 || !e.getBoundingClientRect().width)) : false;
+    if (found) fail(where, 'plain', 'a pin or a hidden mark in print');
+    if (level !== 'print') await plainStory(tab, where, level !== 'no script');
+    if (size === '390x844' && level !== 'print') {
+      const dead = await deadRows(await full(tab));
+      if (dead.best > DEAD_ROWS) fail(where, 'dead-space', `${dead.best} px blank at ${dead.at}`);
+    }
+    errors.forEach((e) => fail(where, 'script', e));
+    await tab.close();
+  }
+  await rm(framed, { force: true });
+
+  // The frame turns tall and back while the page is open.
+  const { tab } = await openStory(id, '390x844', '&motion=plotted');
+  await jump(tab, 0);
+  const was = await storyMarks(tab);
+  await tab.evaluate(() => { document.documentElement.dataset.embedded = ''; });
+  await settle(tab);
+  await plainStory(tab, { direction: id, page: 'story', width: '390x844', level: 'turned plain' }, true);
+  await tab.evaluate(() => { delete document.documentElement.dataset.embedded; });
+  await jump(tab, 0);
+  if ((await storyMarks(tab)) !== was) fail({ direction: id, page: 'story', width: '390x844' }, 'left-over', 'the story differs after a turn to plain and back');
+  await tab.close();
+  console.log(`${id} story: ${failures.length - from} failures`);
+}
+
 /* ---- Run ------------------------------------------------------------- */
 
 await mkdir(EVIDENCE, { recursive: true });
 try {
   for (const id of ids) {
+    if (withMotion) await checkMotion(id);
+    if (withStory) await checkStory(id);
+    if (withMotion || withStory) continue;
     const before = failures.length;
     await checkDirection(id);
     console.log(`${id}: ${failures.length - before} failures`);
@@ -619,11 +1074,13 @@ try {
 let report = { directions: {} };
 try { report = JSON.parse(await readFile(REPORT, 'utf8')); } catch { /* first run */ }
 report.at = new Date().toISOString();
-for (const id of ids) report.directions[id] = { states: 16, failures: failures.filter((f) => f.direction === id) };
+if (withMotion) report.motion = { ...report.motion, ...Object.fromEntries(ids.map((id) => [id, { failures: failures.filter((f) => f.direction === id) }])) };
+if (withStory) report.story = { ...report.story, ...Object.fromEntries(ids.map((id) => [id, { failures: failures.filter((f) => f.direction === id && f.page === 'story') }])) };
+if (!withMotion && !withStory) for (const id of ids) report.directions[id] = { states: 16, failures: failures.filter((f) => f.direction === id) };
 if (withExplorer) report.explorer = { failures: failures.filter((f) => f.page === 'explorer') };
 report.content = { ...report.content, ...hashes };
 await writeFile(REPORT, `${JSON.stringify(report, null, 1)}\n`);
 
-for (const f of failures) console.log(`FAIL ${f.direction ?? ''} ${f.page} ${f.width ?? ''} ${f.theme ?? ''} [${f.check}] ${f.detail}`);
+for (const f of failures) console.log(`FAIL ${f.direction ?? ''} ${f.page} ${f.width ?? ''} ${f.theme ?? ''}${f.level ? ` ${f.level}` : ''} [${f.check}] ${f.detail}`);
 console.log(`${states} states, ${failures.length} failures`);
 process.exit(failures.length ? 1 : 0);

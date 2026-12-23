@@ -47,7 +47,7 @@
   --chart-grid: lines;
   --chart-endpoint: plain;
   --chart-blend: normal;
-  --chart-ground: grid;
+  --chart-ground: none;
 
   /* State marks as map symbols: ring, half ring, diamond, disc, flag, peak, cross. */
   --mark-queued: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm0 2.200a4.800 4.800 0 1 1 0 9.600 4.800 4.800 0 0 1 0-9.600z'/%3E%3C/svg%3E");
@@ -152,13 +152,13 @@
   .callout-title { color: var(--tone); }
   .callout p { max-width: var(--measure); font: italic 400 17px / 1.5 var(--font-note); }
 
-  /* A figure: claim over the frame, data on the grid, source under it. */
+  /* A figure: claim over the frame, source under it. The value lines are
+     the only grid: nothing else lies under the data. */
   .chart-plot, .flow {
     margin-inline: calc(var(--out) * -1);
     padding: calc(var(--u) * 4) calc(var(--out) - 2px);
-    background: linear-gradient(var(--hairline) 1px, transparent 1px) 0 0 / 24px 24px content-box padding-box, linear-gradient(90deg, var(--hairline) 1px, transparent 1px) 0 0 / 24px 24px content-box padding-box, var(--surface);
+    background: var(--surface);
   }
-  .gridline { stroke: var(--edge); }
   .baseline { stroke: var(--ink); }
   .target { stroke: var(--third); stroke-width: 2px; stroke-dasharray: 7 5; }
   .chart-svg .target-label { fill: var(--third); }
@@ -291,3 +291,133 @@
     .prov { grid-template-columns: repeat(4, auto); }
   }
 }
+
+/* Block 3: motion grammar. motion.js marks a drawn element with data-draw and
+   each item with its place, --k, then owns the draw-* animations. HOOKS.md
+   "Motion" has the contract. */
+@keyframes draw-frame { from { clip-path: inset(0 100% 100% 0); } to { clip-path: inset(0); } }
+@keyframes draw-pin { from { opacity: 0; transform: scale(0.4); } }
+@keyframes draw-down { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0); } }
+@keyframes draw-across { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+@keyframes draw-text { from { opacity: 0; } }
+
+[data-direction="survey"][data-motion] {
+  /* The time from one waypoint to the next. */
+  --leg: 110ms;
+
+  /* The neatline is drawn from the top left corner of the sheet. */
+  .hero[data-draw]::before { animation: draw-frame 450ms var(--e-out) backwards; }
+
+  /* The route: a waypoint pins, then its leg runs to the next one. */
+  :is(.steps, .timeline)[data-draw] > li {
+    &::before { animation: draw-pin 260ms var(--e-spring) calc(var(--k) * var(--leg)) backwards; }
+    &:not(:last-child)::after { animation: draw-down var(--leg) linear calc(var(--k) * var(--leg)) backwards; }
+  }
+
+  /* A tint reaches the edge of the sheet, as the open row does. */
+  .rows summary, .payload summary { margin-inline: calc(var(--out) * -1); padding-inline: var(--out); }
+
+  /* The frame of a chart is an outline, so the focus ring takes its place. */
+  .chart-plot:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+}
+[data-direction="survey"][data-motion="lively"] {
+  --leg: 160ms;
+  :is(.steps, .timeline)[data-draw] > li > * { animation: draw-text 300ms ease-out calc(var(--k) * var(--leg)) backwards; }
+}
+@media (min-width: 760px) {
+  [data-direction="survey"][data-motion] .steps[data-draw] > li:not(:last-child)::after { animation-name: draw-across; }
+}
+
+/* Block 4: marks. Two ideas from Riso, drawn as a map sheet has them. Each
+   one is on only when the root names it in data-marks, so that a reader can
+   compare the sheet with and without it. */
+
+/* marker: a walker marks a route on the sheet. Here the key numbers of the
+   claim have a wash of the focal tint on the lower half of the line. */
+[data-direction="survey"][data-marks~="marker"] {
+  --mark: color-mix(in oklab, var(--focal) 24%, var(--surface));
+  .hero h1 em {
+    padding-inline: 0.12em;
+    margin-inline: -0.12em;
+    background: linear-gradient(to top, transparent 0.1em, var(--mark) 0.1em 0.52em, transparent 0.52em);
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+}
+
+/* overprint: two series that share a column are tints with a fine outline,
+   and the tints print over each other. */
+[data-direction="survey"][data-marks~="overprint"] {
+  --chart-pair-overlap: 0.42;
+  --chart-blend: multiply;
+  .chart-plot { isolation: isolate; }
+  .chart[data-type="paired"] .bar { stroke-width: 1px; }
+  .chart[data-type="paired"] .bar[data-role="focal"] { fill: color-mix(in oklab, var(--focal) 66%, var(--surface)); stroke: var(--focal); }
+  .chart[data-type="paired"] .bar[data-role="comparison"] { fill: color-mix(in oklab, var(--comparison) 36%, var(--surface)); stroke: var(--comparison); }
+}
+
+/* At night ink cannot darken the sheet. The focal series lies in front, and
+   the other shows through it. */
+[data-direction="survey"][data-theme="dark"][data-marks~="marker"] { --mark: color-mix(in oklab, var(--focal) 30%, var(--surface)); }
+[data-direction="survey"][data-theme="dark"][data-marks~="overprint"] {
+  --chart-blend: normal;
+  .chart[data-type="paired"] .bar[data-role="focal"] { fill: var(--focal); fill-opacity: 0.88; }
+  .chart[data-type="paired"] .bar[data-role="comparison"] { fill: color-mix(in oklab, var(--comparison) 50%, var(--surface)); }
+}
+@media (prefers-color-scheme: dark) {
+  [data-direction="survey"]:not([data-theme])[data-marks~="marker"] { --mark: color-mix(in oklab, var(--focal) 30%, var(--surface)); }
+  [data-direction="survey"]:not([data-theme])[data-marks~="overprint"] {
+    --chart-blend: normal;
+    .chart[data-type="paired"] .bar[data-role="focal"] { fill: var(--focal); fill-opacity: 0.88; }
+    .chart[data-type="paired"] .bar[data-role="comparison"] { fill: color-mix(in oklab, var(--comparison) 50%, var(--surface)); }
+  }
+}
+
+/* Block 5: story grammar. The steps are the route of block 2, on one sheet. */
+[data-direction="survey"] {
+  .page[data-page="story"] { --sheet: "E"; }
+
+  .scene-steps > li { grid-template-columns: 28px minmax(0, 1fr); }
+  .scene-steps > li::before { z-index: 1; display: grid; place-items: center; width: 28px; min-width: 0; height: 28px; font-size: 14px; font-weight: 700; line-height: 1; color: var(--on-focal); background: var(--focal); border: 2px solid var(--focal); border-radius: 50%; }
+  .scene-steps > li[data-state="now"]::before { color: var(--ink); background: var(--ground); border-width: 3px; box-shadow: 0 0 0 3px var(--ground), 0 0 0 5px var(--focal); }
+  .scene-steps > li[data-state="next"]::before { color: var(--ink); background: var(--ground); border-color: var(--line); }
+  /* The route goes on from one scene to the next. It ends at the last step. */
+  .scene-steps > li::after { content: ""; position: absolute; left: 13px; top: 28px; bottom: 0; border-left: 2px dashed var(--focal); }
+  .scene-steps > li[data-state="now"]::after { top: 34px; }
+  .scene:last-child .scene-steps > li:last-child::after { display: none; }
+
+  /* The narrative voice is the upright serif, a key number the fact voice. */
+  .scene-steps p { font: 400 19px / 1.5 var(--font-note); }
+  .scene-steps em { font: 600 0.96em / 1 var(--font-text); }
+
+  /* The neatline is the lower edge of the pinned figure. The ground under it
+     is the band that the text passes behind. */
+  .story[data-live] .scene-pin { border-bottom: 0; }
+  .story[data-live] .chart-plot { padding-block: calc(var(--u) * 2.5); }
+}
+@media (min-width: 1000px) {
+  [data-direction="survey"] {
+    .scene-steps p { font-size: 20px; }
+    .story[data-live] .scene:not(:last-child) .scene-steps > li:last-child::after { bottom: calc(var(--u) * -14); }
+    .story[data-live] .chart-plot { padding-block: calc(var(--u) * 4); }
+  }
+}
+
+/* The marker reaches the key number with the reader. The wash is a part of
+   its own, so that it can grow with the step. */
+[data-direction="survey"][data-marks~="marker"] .story[data-live] .scene-steps em {
+  position: relative;
+  isolation: isolate;
+  white-space: nowrap;
+  &::before { content: ""; position: absolute; z-index: -1; inset: 0.55em -0.12em -0.04em; background: var(--mark); transform: scaleX(0); transform-origin: 0 50%; }
+}
+[data-direction="survey"][data-marks~="marker"] .story[data-live] [data-state="now"] em::before { transform: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-direction="survey"]:is([data-motion="quiet"], [data-motion="plotted"], [data-motion="lively"]) .story[data-live] {
+    .scene-steps em::before { transition: transform var(--t-fast) var(--e-out); }
+    .scene-steps [data-state="now"] em::before { transition-duration: calc(320ms * var(--m-scale, 1)); }
+    .scene-steps [data-state="now"]::before { animation: story-now var(--t-base) var(--e-spring); }
+  }
+}
+@keyframes story-now { from { transform: scale(0.7); } }

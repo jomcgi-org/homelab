@@ -1,9 +1,9 @@
 {
  "schema": "gate-report-1",
- "revision": 4,
+ "revision": 5,
  "pass": true,
  "counts": {
-  "measurements": 1368,
+  "measurements": 1872,
   "fail": 0,
   "warn": 0,
   "exception": 0
@@ -6220,6 +6220,6526 @@
    ],
    "value": 3.5256,
    "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink on ground",
+   "roles": [
+    "ink",
+    "ground"
+   ],
+   "value": 17.3225,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink on surface",
+   "roles": [
+    "ink",
+    "surface"
+   ],
+   "value": 17.7938,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink on band",
+   "roles": [
+    "ink",
+    "band"
+   ],
+   "value": 15.9391,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink2 on ground",
+   "roles": [
+    "ink2",
+    "ground"
+   ],
+   "value": 7.232,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink2 on surface",
+   "roles": [
+    "ink2",
+    "surface"
+   ],
+   "value": 7.4288,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink2 on band",
+   "roles": [
+    "ink2",
+    "band"
+   ],
+   "value": 6.6545,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 2,
+   "name": "line on ground",
+   "roles": [
+    "line",
+    "ground"
+   ],
+   "value": 3.9215,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 2,
+   "name": "line on surface",
+   "roles": [
+    "line",
+    "surface"
+   ],
+   "value": 4.0282,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 2,
+   "name": "focus on ground",
+   "roles": [
+    "focus",
+    "ground"
+   ],
+   "value": 17.3225,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 2,
+   "name": "focus on surface",
+   "roles": [
+    "focus",
+    "surface"
+   ],
+   "value": 17.7938,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 3,
+   "name": "good on ground",
+   "roles": [
+    "good",
+    "ground"
+   ],
+   "value": 6.407,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 3,
+   "name": "good on surface",
+   "roles": [
+    "good",
+    "surface"
+   ],
+   "value": 6.5813,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 3,
+   "name": "bad on ground",
+   "roles": [
+    "bad",
+    "ground"
+   ],
+   "value": 6.7814,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 3,
+   "name": "bad on surface",
+   "roles": [
+    "bad",
+    "surface"
+   ],
+   "value": 6.9659,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 3,
+   "name": "warn on ground",
+   "roles": [
+    "warn",
+    "ground"
+   ],
+   "value": 6.6616,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 3,
+   "name": "warn on surface",
+   "roles": [
+    "warn",
+    "surface"
+   ],
+   "value": 6.8428,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 4,
+   "name": "focal on ground",
+   "roles": [
+    "focal",
+    "ground"
+   ],
+   "value": 3.0992,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 4,
+   "name": "focal on surface",
+   "roles": [
+    "focal",
+    "surface"
+   ],
+   "value": 3.1835,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 4,
+   "name": "focal on band",
+   "roles": [
+    "focal",
+    "band"
+   ],
+   "value": 2.8517,
+   "status": "info"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 4,
+   "name": "comparison on ground",
+   "roles": [
+    "comparison",
+    "ground"
+   ],
+   "value": 5.1562,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 4,
+   "name": "comparison on surface",
+   "roles": [
+    "comparison",
+    "surface"
+   ],
+   "value": 5.2965,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 4,
+   "name": "comparison on band",
+   "roles": [
+    "comparison",
+    "band"
+   ],
+   "value": 4.7444,
+   "status": "info"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 4,
+   "name": "third on ground",
+   "roles": [
+    "third",
+    "ground"
+   ],
+   "value": 3.6111,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 4,
+   "name": "third on surface",
+   "roles": [
+    "third",
+    "surface"
+   ],
+   "value": 3.7094,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 4,
+   "name": "third on band",
+   "roles": [
+    "third",
+    "band"
+   ],
+   "value": 3.3227,
+   "status": "info"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 5,
+   "name": "onFocal on focal",
+   "roles": [
+    "onFocal",
+    "focal"
+   ],
+   "value": 5.5894,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 5,
+   "name": "onComparison on comparison",
+   "roles": [
+    "onComparison",
+    "comparison"
+   ],
+   "value": 5.2965,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 5,
+   "name": "onThird on third",
+   "roles": [
+    "onThird",
+    "third"
+   ],
+   "value": 4.797,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 5,
+   "name": "onAction on action",
+   "roles": [
+    "onAction",
+    "action"
+   ],
+   "value": 17.7938,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 5,
+   "name": "onHighlight on highlight",
+   "roles": [
+    "onHighlight",
+    "highlight"
+   ],
+   "value": 14.9738,
+   "min": 4.5,
+   "target": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 6,
+   "name": "onInverse on inverse",
+   "roles": [
+    "onInverse",
+    "inverse"
+   ],
+   "value": 14.5357,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 6,
+   "name": "onInverse2 on inverse",
+   "roles": [
+    "onInverse2",
+    "inverse"
+   ],
+   "value": 8.802,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 7,
+   "name": "focal to comparison, normal",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.3626,
+   "min": 0.1,
+   "target": 0.14,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 7,
+   "name": "focal to comparison, protan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.2579,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 7,
+   "name": "focal to comparison, deutan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.3471,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 7,
+   "name": "focal to comparison, tritan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.3451,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 7,
+   "name": "third to nearest, normal",
+   "roles": [
+    "third"
+   ],
+   "value": 0.1815,
+   "target": 0.04,
+   "near": "comparison",
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 7,
+   "name": "third to nearest, protan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.1169,
+   "target": 0.04,
+   "near": "focal",
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 7,
+   "name": "third to nearest, deutan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.175,
+   "target": 0.04,
+   "near": "focal",
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 7,
+   "name": "third to nearest, tritan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.073,
+   "target": 0.04,
+   "near": "comparison",
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 8,
+   "name": "focal to ink",
+   "roles": [
+    "focal",
+    "ink"
+   ],
+   "value": 0.5127,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 8,
+   "name": "focal chroma",
+   "roles": [
+    "focal"
+   ],
+   "value": 0.1989,
+   "min": 0.08,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 9,
+   "name": "focal hue",
+   "roles": [
+    "focal"
+   ],
+   "value": 36.757,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 9,
+   "name": "comparison hue",
+   "roles": [
+    "comparison"
+   ],
+   "value": 262.8301,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 9,
+   "name": "third hue",
+   "roles": [
+    "third"
+   ],
+   "value": 186.4696,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 10,
+   "name": "focal hue, light to dark",
+   "roles": [
+    "focal"
+   ],
+   "value": 0.4563,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 10,
+   "name": "comparison hue, light to dark",
+   "roles": [
+    "comparison"
+   ],
+   "value": 0.145,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 10,
+   "name": "third hue, light to dark",
+   "roles": [
+    "third"
+   ],
+   "value": 0.1042,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink on tintFocal",
+   "roles": [
+    "ink",
+    "focal"
+   ],
+   "value": 15.8228,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink2 on tintFocal",
+   "roles": [
+    "ink2",
+    "focal"
+   ],
+   "value": 6.6059,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 11,
+   "name": "good on tintFocal",
+   "roles": [
+    "good",
+    "focal"
+   ],
+   "value": 5.8523,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 11,
+   "name": "bad on tintFocal",
+   "roles": [
+    "bad",
+    "focal"
+   ],
+   "value": 6.1943,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 11,
+   "name": "warn on tintFocal",
+   "roles": [
+    "warn",
+    "focal"
+   ],
+   "value": 6.0848,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink on tintComparison",
+   "roles": [
+    "ink",
+    "comparison"
+   ],
+   "value": 15.5581,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink2 on tintComparison",
+   "roles": [
+    "ink2",
+    "comparison"
+   ],
+   "value": 6.4954,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 11,
+   "name": "good on tintComparison",
+   "roles": [
+    "good",
+    "comparison"
+   ],
+   "value": 5.7544,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 11,
+   "name": "bad on tintComparison",
+   "roles": [
+    "bad",
+    "comparison"
+   ],
+   "value": 6.0907,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 11,
+   "name": "warn on tintComparison",
+   "roles": [
+    "warn",
+    "comparison"
+   ],
+   "value": 5.983,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink on tintThird",
+   "roles": [
+    "ink",
+    "third"
+   ],
+   "value": 15.9103,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink2 on tintThird",
+   "roles": [
+    "ink2",
+    "third"
+   ],
+   "value": 6.6424,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 11,
+   "name": "good on tintThird",
+   "roles": [
+    "good",
+    "third"
+   ],
+   "value": 5.8846,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 11,
+   "name": "bad on tintThird",
+   "roles": [
+    "bad",
+    "third"
+   ],
+   "value": 6.2285,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 11,
+   "name": "warn on tintThird",
+   "roles": [
+    "warn",
+    "third"
+   ],
+   "value": 6.1185,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink on ground",
+   "roles": [
+    "ink",
+    "ground"
+   ],
+   "value": 15.8095,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink on surface",
+   "roles": [
+    "ink",
+    "surface"
+   ],
+   "value": 14.6432,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink on band",
+   "roles": [
+    "ink",
+    "band"
+   ],
+   "value": 13.3047,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink2 on ground",
+   "roles": [
+    "ink2",
+    "ground"
+   ],
+   "value": 8.6482,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink2 on surface",
+   "roles": [
+    "ink2",
+    "surface"
+   ],
+   "value": 8.0102,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink2 on band",
+   "roles": [
+    "ink2",
+    "band"
+   ],
+   "value": 7.278,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 2,
+   "name": "line on ground",
+   "roles": [
+    "line",
+    "ground"
+   ],
+   "value": 5.6079,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 2,
+   "name": "line on surface",
+   "roles": [
+    "line",
+    "surface"
+   ],
+   "value": 5.1942,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 2,
+   "name": "focus on ground",
+   "roles": [
+    "focus",
+    "ground"
+   ],
+   "value": 15.8095,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 2,
+   "name": "focus on surface",
+   "roles": [
+    "focus",
+    "surface"
+   ],
+   "value": 14.6432,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 3,
+   "name": "good on ground",
+   "roles": [
+    "good",
+    "ground"
+   ],
+   "value": 10.7053,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 3,
+   "name": "good on surface",
+   "roles": [
+    "good",
+    "surface"
+   ],
+   "value": 9.9155,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 3,
+   "name": "bad on ground",
+   "roles": [
+    "bad",
+    "ground"
+   ],
+   "value": 9.135,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 3,
+   "name": "bad on surface",
+   "roles": [
+    "bad",
+    "surface"
+   ],
+   "value": 8.4611,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 3,
+   "name": "warn on ground",
+   "roles": [
+    "warn",
+    "ground"
+   ],
+   "value": 10.5547,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 3,
+   "name": "warn on surface",
+   "roles": [
+    "warn",
+    "surface"
+   ],
+   "value": 9.7761,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 4,
+   "name": "focal on ground",
+   "roles": [
+    "focal",
+    "ground"
+   ],
+   "value": 8.1411,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 4,
+   "name": "focal on surface",
+   "roles": [
+    "focal",
+    "surface"
+   ],
+   "value": 7.5405,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 4,
+   "name": "focal on band",
+   "roles": [
+    "focal",
+    "band"
+   ],
+   "value": 6.8512,
+   "status": "info"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 4,
+   "name": "comparison on ground",
+   "roles": [
+    "comparison",
+    "ground"
+   ],
+   "value": 5.409,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 4,
+   "name": "comparison on surface",
+   "roles": [
+    "comparison",
+    "surface"
+   ],
+   "value": 5.01,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 4,
+   "name": "comparison on band",
+   "roles": [
+    "comparison",
+    "band"
+   ],
+   "value": 4.552,
+   "status": "info"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 4,
+   "name": "third on ground",
+   "roles": [
+    "third",
+    "ground"
+   ],
+   "value": 7.5069,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 4,
+   "name": "third on surface",
+   "roles": [
+    "third",
+    "surface"
+   ],
+   "value": 6.9531,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 4,
+   "name": "third on band",
+   "roles": [
+    "third",
+    "band"
+   ],
+   "value": 6.3175,
+   "status": "info"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 5,
+   "name": "onFocal on focal",
+   "roles": [
+    "onFocal",
+    "focal"
+   ],
+   "value": 8.1411,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 5,
+   "name": "onComparison on comparison",
+   "roles": [
+    "onComparison",
+    "comparison"
+   ],
+   "value": 5.409,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 5,
+   "name": "onThird on third",
+   "roles": [
+    "onThird",
+    "third"
+   ],
+   "value": 7.5069,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 5,
+   "name": "onAction on action",
+   "roles": [
+    "onAction",
+    "action"
+   ],
+   "value": 15.8095,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 5,
+   "name": "onHighlight on highlight",
+   "roles": [
+    "onHighlight",
+    "highlight"
+   ],
+   "value": 13.8089,
+   "min": 4.5,
+   "target": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 6,
+   "name": "onInverse on inverse",
+   "roles": [
+    "onInverse",
+    "inverse"
+   ],
+   "value": 15.8095,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 6,
+   "name": "onInverse2 on inverse",
+   "roles": [
+    "onInverse2",
+    "inverse"
+   ],
+   "value": 7.5794,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 7,
+   "name": "focal to comparison, normal",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.2861,
+   "min": 0.1,
+   "target": 0.14,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 7,
+   "name": "focal to comparison, protan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.2078,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 7,
+   "name": "focal to comparison, deutan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.2825,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 7,
+   "name": "focal to comparison, tritan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.2851,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 7,
+   "name": "third to nearest, normal",
+   "roles": [
+    "third"
+   ],
+   "value": 0.1761,
+   "target": 0.04,
+   "near": "comparison",
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 7,
+   "name": "third to nearest, protan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.0787,
+   "target": 0.04,
+   "near": "focal",
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 7,
+   "name": "third to nearest, deutan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.1269,
+   "target": 0.04,
+   "near": "focal",
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 7,
+   "name": "third to nearest, tritan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.085,
+   "target": 0.04,
+   "near": "comparison",
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 8,
+   "name": "focal to ink",
+   "roles": [
+    "focal",
+    "ink"
+   ],
+   "value": 0.237,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 8,
+   "name": "focal chroma",
+   "roles": [
+    "focal"
+   ],
+   "value": 0.1342,
+   "min": 0.08,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 9,
+   "name": "focal hue",
+   "roles": [
+    "focal"
+   ],
+   "value": 36.3007,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 9,
+   "name": "comparison hue",
+   "roles": [
+    "comparison"
+   ],
+   "value": 262.6851,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 9,
+   "name": "third hue",
+   "roles": [
+    "third"
+   ],
+   "value": 186.5737,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 10,
+   "name": "focal hue, light to dark",
+   "roles": [
+    "focal"
+   ],
+   "value": 0.4563,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 10,
+   "name": "comparison hue, light to dark",
+   "roles": [
+    "comparison"
+   ],
+   "value": 0.145,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 10,
+   "name": "third hue, light to dark",
+   "roles": [
+    "third"
+   ],
+   "value": 0.1042,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink on tintFocal",
+   "roles": [
+    "ink",
+    "focal"
+   ],
+   "value": 14.0955,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink2 on tintFocal",
+   "roles": [
+    "ink2",
+    "focal"
+   ],
+   "value": 7.7106,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 11,
+   "name": "good on tintFocal",
+   "roles": [
+    "good",
+    "focal"
+   ],
+   "value": 9.5446,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 11,
+   "name": "bad on tintFocal",
+   "roles": [
+    "bad",
+    "focal"
+   ],
+   "value": 8.1446,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 11,
+   "name": "warn on tintFocal",
+   "roles": [
+    "warn",
+    "focal"
+   ],
+   "value": 9.4104,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink on tintComparison",
+   "roles": [
+    "ink",
+    "comparison"
+   ],
+   "value": 14.4383,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink2 on tintComparison",
+   "roles": [
+    "ink2",
+    "comparison"
+   ],
+   "value": 7.8981,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 11,
+   "name": "good on tintComparison",
+   "roles": [
+    "good",
+    "comparison"
+   ],
+   "value": 9.7767,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 11,
+   "name": "bad on tintComparison",
+   "roles": [
+    "bad",
+    "comparison"
+   ],
+   "value": 8.3427,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 11,
+   "name": "warn on tintComparison",
+   "roles": [
+    "warn",
+    "comparison"
+   ],
+   "value": 9.6393,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink on tintThird",
+   "roles": [
+    "ink",
+    "third"
+   ],
+   "value": 14.0972,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink2 on tintThird",
+   "roles": [
+    "ink2",
+    "third"
+   ],
+   "value": 7.7116,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 11,
+   "name": "good on tintThird",
+   "roles": [
+    "good",
+    "third"
+   ],
+   "value": 9.5458,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 11,
+   "name": "bad on tintThird",
+   "roles": [
+    "bad",
+    "third"
+   ],
+   "value": 8.1456,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 11,
+   "name": "warn on tintThird",
+   "roles": [
+    "warn",
+    "third"
+   ],
+   "value": 9.4116,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink on ground",
+   "roles": [
+    "ink",
+    "ground"
+   ],
+   "value": 17.3225,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink on surface",
+   "roles": [
+    "ink",
+    "surface"
+   ],
+   "value": 17.7938,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink on band",
+   "roles": [
+    "ink",
+    "band"
+   ],
+   "value": 15.9391,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink2 on ground",
+   "roles": [
+    "ink2",
+    "ground"
+   ],
+   "value": 7.232,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink2 on surface",
+   "roles": [
+    "ink2",
+    "surface"
+   ],
+   "value": 7.4288,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink2 on band",
+   "roles": [
+    "ink2",
+    "band"
+   ],
+   "value": 6.6545,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 2,
+   "name": "line on ground",
+   "roles": [
+    "line",
+    "ground"
+   ],
+   "value": 3.9215,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 2,
+   "name": "line on surface",
+   "roles": [
+    "line",
+    "surface"
+   ],
+   "value": 4.0282,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 2,
+   "name": "focus on ground",
+   "roles": [
+    "focus",
+    "ground"
+   ],
+   "value": 17.3225,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 2,
+   "name": "focus on surface",
+   "roles": [
+    "focus",
+    "surface"
+   ],
+   "value": 17.7938,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 3,
+   "name": "good on ground",
+   "roles": [
+    "good",
+    "ground"
+   ],
+   "value": 6.407,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 3,
+   "name": "good on surface",
+   "roles": [
+    "good",
+    "surface"
+   ],
+   "value": 6.5813,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 3,
+   "name": "bad on ground",
+   "roles": [
+    "bad",
+    "ground"
+   ],
+   "value": 6.7814,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 3,
+   "name": "bad on surface",
+   "roles": [
+    "bad",
+    "surface"
+   ],
+   "value": 6.9659,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 3,
+   "name": "warn on ground",
+   "roles": [
+    "warn",
+    "ground"
+   ],
+   "value": 6.6616,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 3,
+   "name": "warn on surface",
+   "roles": [
+    "warn",
+    "surface"
+   ],
+   "value": 6.8428,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 4,
+   "name": "focal on ground",
+   "roles": [
+    "focal",
+    "ground"
+   ],
+   "value": 3.1133,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 4,
+   "name": "focal on surface",
+   "roles": [
+    "focal",
+    "surface"
+   ],
+   "value": 3.1981,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 4,
+   "name": "focal on band",
+   "roles": [
+    "focal",
+    "band"
+   ],
+   "value": 2.8647,
+   "status": "info"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 4,
+   "name": "comparison on ground",
+   "roles": [
+    "comparison",
+    "ground"
+   ],
+   "value": 3.7947,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 4,
+   "name": "comparison on surface",
+   "roles": [
+    "comparison",
+    "surface"
+   ],
+   "value": 3.898,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 4,
+   "name": "comparison on band",
+   "roles": [
+    "comparison",
+    "band"
+   ],
+   "value": 3.4917,
+   "status": "info"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 4,
+   "name": "third on ground",
+   "roles": [
+    "third",
+    "ground"
+   ],
+   "value": 5.4859,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 4,
+   "name": "third on surface",
+   "roles": [
+    "third",
+    "surface"
+   ],
+   "value": 5.6352,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 4,
+   "name": "third on band",
+   "roles": [
+    "third",
+    "band"
+   ],
+   "value": 5.0478,
+   "status": "info"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 5,
+   "name": "onFocal on focal",
+   "roles": [
+    "onFocal",
+    "focal"
+   ],
+   "value": 5.564,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 5,
+   "name": "onComparison on comparison",
+   "roles": [
+    "onComparison",
+    "comparison"
+   ],
+   "value": 4.5649,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 5,
+   "name": "onThird on third",
+   "roles": [
+    "onThird",
+    "third"
+   ],
+   "value": 5.6352,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 5,
+   "name": "onAction on action",
+   "roles": [
+    "onAction",
+    "action"
+   ],
+   "value": 17.7938,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 5,
+   "name": "onHighlight on highlight",
+   "roles": [
+    "onHighlight",
+    "highlight"
+   ],
+   "value": 14.9738,
+   "min": 4.5,
+   "target": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 6,
+   "name": "onInverse on inverse",
+   "roles": [
+    "onInverse",
+    "inverse"
+   ],
+   "value": 14.5357,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 6,
+   "name": "onInverse2 on inverse",
+   "roles": [
+    "onInverse2",
+    "inverse"
+   ],
+   "value": 8.802,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 7,
+   "name": "focal to comparison, normal",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.3514,
+   "min": 0.1,
+   "target": 0.14,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 7,
+   "name": "focal to comparison, protan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.2535,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 7,
+   "name": "focal to comparison, deutan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.3137,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 7,
+   "name": "focal to comparison, tritan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.3431,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 7,
+   "name": "third to nearest, normal",
+   "roles": [
+    "third"
+   ],
+   "value": 0.1836,
+   "target": 0.04,
+   "near": "comparison",
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 7,
+   "name": "third to nearest, protan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.1349,
+   "target": 0.04,
+   "near": "comparison",
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 7,
+   "name": "third to nearest, deutan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.0869,
+   "target": 0.04,
+   "near": "comparison",
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 7,
+   "name": "third to nearest, tritan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.1995,
+   "target": 0.04,
+   "near": "comparison",
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 8,
+   "name": "focal to ink",
+   "roles": [
+    "focal",
+    "ink"
+   ],
+   "value": 0.5118,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 8,
+   "name": "focal chroma",
+   "roles": [
+    "focal"
+   ],
+   "value": 0.1992,
+   "min": 0.08,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 9,
+   "name": "focal hue",
+   "roles": [
+    "focal"
+   ],
+   "value": 35.8702,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 9,
+   "name": "comparison hue",
+   "roles": [
+    "comparison"
+   ],
+   "value": 254.0771,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 9,
+   "name": "third hue",
+   "roles": [
+    "third"
+   ],
+   "value": 315.9855,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 10,
+   "name": "focal hue, light to dark",
+   "roles": [
+    "focal"
+   ],
+   "value": 0.0662,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 10,
+   "name": "comparison hue, light to dark",
+   "roles": [
+    "comparison"
+   ],
+   "value": 0.1381,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 10,
+   "name": "third hue, light to dark",
+   "roles": [
+    "third"
+   ],
+   "value": 0.0315,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink on tintFocal",
+   "roles": [
+    "ink",
+    "focal"
+   ],
+   "value": 15.8228,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink2 on tintFocal",
+   "roles": [
+    "ink2",
+    "focal"
+   ],
+   "value": 6.6059,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 11,
+   "name": "good on tintFocal",
+   "roles": [
+    "good",
+    "focal"
+   ],
+   "value": 5.8523,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 11,
+   "name": "bad on tintFocal",
+   "roles": [
+    "bad",
+    "focal"
+   ],
+   "value": 6.1943,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 11,
+   "name": "warn on tintFocal",
+   "roles": [
+    "warn",
+    "focal"
+   ],
+   "value": 6.0848,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink on tintComparison",
+   "roles": [
+    "ink",
+    "comparison"
+   ],
+   "value": 15.7507,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink2 on tintComparison",
+   "roles": [
+    "ink2",
+    "comparison"
+   ],
+   "value": 6.5758,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 11,
+   "name": "good on tintComparison",
+   "roles": [
+    "good",
+    "comparison"
+   ],
+   "value": 5.8256,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 11,
+   "name": "bad on tintComparison",
+   "roles": [
+    "bad",
+    "comparison"
+   ],
+   "value": 6.1661,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 11,
+   "name": "warn on tintComparison",
+   "roles": [
+    "warn",
+    "comparison"
+   ],
+   "value": 6.0571,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink on tintThird",
+   "roles": [
+    "ink",
+    "third"
+   ],
+   "value": 15.546,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink2 on tintThird",
+   "roles": [
+    "ink2",
+    "third"
+   ],
+   "value": 6.4903,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 11,
+   "name": "good on tintThird",
+   "roles": [
+    "good",
+    "third"
+   ],
+   "value": 5.7499,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 11,
+   "name": "bad on tintThird",
+   "roles": [
+    "bad",
+    "third"
+   ],
+   "value": 6.0859,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 11,
+   "name": "warn on tintThird",
+   "roles": [
+    "warn",
+    "third"
+   ],
+   "value": 5.9784,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink on ground",
+   "roles": [
+    "ink",
+    "ground"
+   ],
+   "value": 15.8095,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink on surface",
+   "roles": [
+    "ink",
+    "surface"
+   ],
+   "value": 14.6432,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink on band",
+   "roles": [
+    "ink",
+    "band"
+   ],
+   "value": 13.3047,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink2 on ground",
+   "roles": [
+    "ink2",
+    "ground"
+   ],
+   "value": 8.6482,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink2 on surface",
+   "roles": [
+    "ink2",
+    "surface"
+   ],
+   "value": 8.0102,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink2 on band",
+   "roles": [
+    "ink2",
+    "band"
+   ],
+   "value": 7.278,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 2,
+   "name": "line on ground",
+   "roles": [
+    "line",
+    "ground"
+   ],
+   "value": 5.6079,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 2,
+   "name": "line on surface",
+   "roles": [
+    "line",
+    "surface"
+   ],
+   "value": 5.1942,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 2,
+   "name": "focus on ground",
+   "roles": [
+    "focus",
+    "ground"
+   ],
+   "value": 15.8095,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 2,
+   "name": "focus on surface",
+   "roles": [
+    "focus",
+    "surface"
+   ],
+   "value": 14.6432,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 3,
+   "name": "good on ground",
+   "roles": [
+    "good",
+    "ground"
+   ],
+   "value": 10.7053,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 3,
+   "name": "good on surface",
+   "roles": [
+    "good",
+    "surface"
+   ],
+   "value": 9.9155,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 3,
+   "name": "bad on ground",
+   "roles": [
+    "bad",
+    "ground"
+   ],
+   "value": 9.135,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 3,
+   "name": "bad on surface",
+   "roles": [
+    "bad",
+    "surface"
+   ],
+   "value": 8.4611,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 3,
+   "name": "warn on ground",
+   "roles": [
+    "warn",
+    "ground"
+   ],
+   "value": 10.5547,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 3,
+   "name": "warn on surface",
+   "roles": [
+    "warn",
+    "surface"
+   ],
+   "value": 9.7761,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 4,
+   "name": "focal on ground",
+   "roles": [
+    "focal",
+    "ground"
+   ],
+   "value": 8.2027,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 4,
+   "name": "focal on surface",
+   "roles": [
+    "focal",
+    "surface"
+   ],
+   "value": 7.5976,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 4,
+   "name": "focal on band",
+   "roles": [
+    "focal",
+    "band"
+   ],
+   "value": 6.9031,
+   "status": "info"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 4,
+   "name": "comparison on ground",
+   "roles": [
+    "comparison",
+    "ground"
+   ],
+   "value": 7.149,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 4,
+   "name": "comparison on surface",
+   "roles": [
+    "comparison",
+    "surface"
+   ],
+   "value": 6.6216,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 4,
+   "name": "comparison on band",
+   "roles": [
+    "comparison",
+    "band"
+   ],
+   "value": 6.0164,
+   "status": "info"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 4,
+   "name": "third on ground",
+   "roles": [
+    "third",
+    "ground"
+   ],
+   "value": 5.1064,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 4,
+   "name": "third on surface",
+   "roles": [
+    "third",
+    "surface"
+   ],
+   "value": 4.7297,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 4,
+   "name": "third on band",
+   "roles": [
+    "third",
+    "band"
+   ],
+   "value": 4.2973,
+   "status": "info"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 5,
+   "name": "onFocal on focal",
+   "roles": [
+    "onFocal",
+    "focal"
+   ],
+   "value": 8.2027,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 5,
+   "name": "onComparison on comparison",
+   "roles": [
+    "onComparison",
+    "comparison"
+   ],
+   "value": 7.149,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 5,
+   "name": "onThird on third",
+   "roles": [
+    "onThird",
+    "third"
+   ],
+   "value": 5.1064,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 5,
+   "name": "onAction on action",
+   "roles": [
+    "onAction",
+    "action"
+   ],
+   "value": 15.8095,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 5,
+   "name": "onHighlight on highlight",
+   "roles": [
+    "onHighlight",
+    "highlight"
+   ],
+   "value": 13.8089,
+   "min": 4.5,
+   "target": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 6,
+   "name": "onInverse on inverse",
+   "roles": [
+    "onInverse",
+    "inverse"
+   ],
+   "value": 15.8095,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 6,
+   "name": "onInverse2 on inverse",
+   "roles": [
+    "onInverse2",
+    "inverse"
+   ],
+   "value": 7.5794,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 7,
+   "name": "focal to comparison, normal",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.2588,
+   "min": 0.1,
+   "target": 0.14,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 7,
+   "name": "focal to comparison, protan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.1874,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 7,
+   "name": "focal to comparison, deutan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.2362,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 7,
+   "name": "focal to comparison, tritan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.2774,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 7,
+   "name": "third to nearest, normal",
+   "roles": [
+    "third"
+   ],
+   "value": 0.1635,
+   "target": 0.04,
+   "near": "comparison",
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 7,
+   "name": "third to nearest, protan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.126,
+   "target": 0.04,
+   "near": "comparison",
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 7,
+   "name": "third to nearest, deutan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.0736,
+   "target": 0.04,
+   "near": "comparison",
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 7,
+   "name": "third to nearest, tritan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.1446,
+   "target": 0.04,
+   "near": "focal",
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 8,
+   "name": "focal to ink",
+   "roles": [
+    "focal",
+    "ink"
+   ],
+   "value": 0.2344,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 8,
+   "name": "focal chroma",
+   "roles": [
+    "focal"
+   ],
+   "value": 0.1326,
+   "min": 0.08,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 9,
+   "name": "focal hue",
+   "roles": [
+    "focal"
+   ],
+   "value": 35.9363,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 9,
+   "name": "comparison hue",
+   "roles": [
+    "comparison"
+   ],
+   "value": 254.2152,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 9,
+   "name": "third hue",
+   "roles": [
+    "third"
+   ],
+   "value": 315.954,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 10,
+   "name": "focal hue, light to dark",
+   "roles": [
+    "focal"
+   ],
+   "value": 0.0662,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 10,
+   "name": "comparison hue, light to dark",
+   "roles": [
+    "comparison"
+   ],
+   "value": 0.1381,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 10,
+   "name": "third hue, light to dark",
+   "roles": [
+    "third"
+   ],
+   "value": 0.0315,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink on tintFocal",
+   "roles": [
+    "ink",
+    "focal"
+   ],
+   "value": 14.0955,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink2 on tintFocal",
+   "roles": [
+    "ink2",
+    "focal"
+   ],
+   "value": 7.7106,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 11,
+   "name": "good on tintFocal",
+   "roles": [
+    "good",
+    "focal"
+   ],
+   "value": 9.5446,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 11,
+   "name": "bad on tintFocal",
+   "roles": [
+    "bad",
+    "focal"
+   ],
+   "value": 8.1446,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 11,
+   "name": "warn on tintFocal",
+   "roles": [
+    "warn",
+    "focal"
+   ],
+   "value": 9.4104,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink on tintComparison",
+   "roles": [
+    "ink",
+    "comparison"
+   ],
+   "value": 14.0484,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink2 on tintComparison",
+   "roles": [
+    "ink2",
+    "comparison"
+   ],
+   "value": 7.6849,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 11,
+   "name": "good on tintComparison",
+   "roles": [
+    "good",
+    "comparison"
+   ],
+   "value": 9.5127,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 11,
+   "name": "bad on tintComparison",
+   "roles": [
+    "bad",
+    "comparison"
+   ],
+   "value": 8.1174,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 11,
+   "name": "warn on tintComparison",
+   "roles": [
+    "warn",
+    "comparison"
+   ],
+   "value": 9.379,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink on tintThird",
+   "roles": [
+    "ink",
+    "third"
+   ],
+   "value": 14.5077,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink2 on tintThird",
+   "roles": [
+    "ink2",
+    "third"
+   ],
+   "value": 7.9361,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 11,
+   "name": "good on tintThird",
+   "roles": [
+    "good",
+    "third"
+   ],
+   "value": 9.8238,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 11,
+   "name": "bad on tintThird",
+   "roles": [
+    "bad",
+    "third"
+   ],
+   "value": 8.3829,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 11,
+   "name": "warn on tintThird",
+   "roles": [
+    "warn",
+    "third"
+   ],
+   "value": 9.6857,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink on ground",
+   "roles": [
+    "ink",
+    "ground"
+   ],
+   "value": 17.3225,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink on surface",
+   "roles": [
+    "ink",
+    "surface"
+   ],
+   "value": 17.7938,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink on band",
+   "roles": [
+    "ink",
+    "band"
+   ],
+   "value": 15.9391,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink2 on ground",
+   "roles": [
+    "ink2",
+    "ground"
+   ],
+   "value": 7.232,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink2 on surface",
+   "roles": [
+    "ink2",
+    "surface"
+   ],
+   "value": 7.4288,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink2 on band",
+   "roles": [
+    "ink2",
+    "band"
+   ],
+   "value": 6.6545,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 2,
+   "name": "line on ground",
+   "roles": [
+    "line",
+    "ground"
+   ],
+   "value": 3.9215,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 2,
+   "name": "line on surface",
+   "roles": [
+    "line",
+    "surface"
+   ],
+   "value": 4.0282,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 2,
+   "name": "focus on ground",
+   "roles": [
+    "focus",
+    "ground"
+   ],
+   "value": 17.3225,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 2,
+   "name": "focus on surface",
+   "roles": [
+    "focus",
+    "surface"
+   ],
+   "value": 17.7938,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 3,
+   "name": "good on ground",
+   "roles": [
+    "good",
+    "ground"
+   ],
+   "value": 6.407,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 3,
+   "name": "good on surface",
+   "roles": [
+    "good",
+    "surface"
+   ],
+   "value": 6.5813,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 3,
+   "name": "bad on ground",
+   "roles": [
+    "bad",
+    "ground"
+   ],
+   "value": 6.7814,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 3,
+   "name": "bad on surface",
+   "roles": [
+    "bad",
+    "surface"
+   ],
+   "value": 6.9659,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 3,
+   "name": "warn on ground",
+   "roles": [
+    "warn",
+    "ground"
+   ],
+   "value": 6.6616,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 3,
+   "name": "warn on surface",
+   "roles": [
+    "warn",
+    "surface"
+   ],
+   "value": 6.8428,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 4,
+   "name": "focal on ground",
+   "roles": [
+    "focal",
+    "ground"
+   ],
+   "value": 3.1132,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 4,
+   "name": "focal on surface",
+   "roles": [
+    "focal",
+    "surface"
+   ],
+   "value": 3.1979,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 4,
+   "name": "focal on band",
+   "roles": [
+    "focal",
+    "band"
+   ],
+   "value": 2.8646,
+   "status": "info"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 4,
+   "name": "comparison on ground",
+   "roles": [
+    "comparison",
+    "ground"
+   ],
+   "value": 5.3568,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 4,
+   "name": "comparison on surface",
+   "roles": [
+    "comparison",
+    "surface"
+   ],
+   "value": 5.5026,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 4,
+   "name": "comparison on band",
+   "roles": [
+    "comparison",
+    "band"
+   ],
+   "value": 4.929,
+   "status": "info"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 4,
+   "name": "third on ground",
+   "roles": [
+    "third",
+    "ground"
+   ],
+   "value": 3.6058,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 4,
+   "name": "third on surface",
+   "roles": [
+    "third",
+    "surface"
+   ],
+   "value": 3.7039,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 4,
+   "name": "third on band",
+   "roles": [
+    "third",
+    "band"
+   ],
+   "value": 3.3178,
+   "status": "info"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 5,
+   "name": "onFocal on focal",
+   "roles": [
+    "onFocal",
+    "focal"
+   ],
+   "value": 5.5642,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 5,
+   "name": "onComparison on comparison",
+   "roles": [
+    "onComparison",
+    "comparison"
+   ],
+   "value": 5.5026,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 5,
+   "name": "onThird on third",
+   "roles": [
+    "onThird",
+    "third"
+   ],
+   "value": 4.8041,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 5,
+   "name": "onAction on action",
+   "roles": [
+    "onAction",
+    "action"
+   ],
+   "value": 17.7938,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 5,
+   "name": "onHighlight on highlight",
+   "roles": [
+    "onHighlight",
+    "highlight"
+   ],
+   "value": 14.9738,
+   "min": 4.5,
+   "target": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 6,
+   "name": "onInverse on inverse",
+   "roles": [
+    "onInverse",
+    "inverse"
+   ],
+   "value": 14.5357,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 6,
+   "name": "onInverse2 on inverse",
+   "roles": [
+    "onInverse2",
+    "inverse"
+   ],
+   "value": 8.802,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 7,
+   "name": "focal to comparison, normal",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.3073,
+   "min": 0.1,
+   "target": 0.14,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 7,
+   "name": "focal to comparison, protan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.2436,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 7,
+   "name": "focal to comparison, deutan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.3168,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 7,
+   "name": "focal to comparison, tritan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.2848,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 7,
+   "name": "third to nearest, normal",
+   "roles": [
+    "third"
+   ],
+   "value": 0.2171,
+   "target": 0.04,
+   "near": "comparison",
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 7,
+   "name": "third to nearest, protan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.1017,
+   "target": 0.04,
+   "near": "focal",
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 7,
+   "name": "third to nearest, deutan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.1572,
+   "target": 0.04,
+   "near": "comparison",
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 7,
+   "name": "third to nearest, tritan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.127,
+   "target": 0.04,
+   "near": "comparison",
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 8,
+   "name": "focal to ink",
+   "roles": [
+    "focal",
+    "ink"
+   ],
+   "value": 0.5098,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 8,
+   "name": "focal chroma",
+   "roles": [
+    "focal"
+   ],
+   "value": 0.1945,
+   "min": 0.08,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 9,
+   "name": "focal hue",
+   "roles": [
+    "focal"
+   ],
+   "value": 31.6195,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 9,
+   "name": "comparison hue",
+   "roles": [
+    "comparison"
+   ],
+   "value": 292.5268,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 9,
+   "name": "third hue",
+   "roles": [
+    "third"
+   ],
+   "value": 189.3236,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 10,
+   "name": "focal hue, light to dark",
+   "roles": [
+    "focal"
+   ],
+   "value": 0.4779,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 10,
+   "name": "comparison hue, light to dark",
+   "roles": [
+    "comparison"
+   ],
+   "value": 0.0394,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 10,
+   "name": "third hue, light to dark",
+   "roles": [
+    "third"
+   ],
+   "value": 0.5011,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink on tintFocal",
+   "roles": [
+    "ink",
+    "focal"
+   ],
+   "value": 15.8326,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink2 on tintFocal",
+   "roles": [
+    "ink2",
+    "focal"
+   ],
+   "value": 6.61,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 11,
+   "name": "good on tintFocal",
+   "roles": [
+    "good",
+    "focal"
+   ],
+   "value": 5.8559,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 11,
+   "name": "bad on tintFocal",
+   "roles": [
+    "bad",
+    "focal"
+   ],
+   "value": 6.1981,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 11,
+   "name": "warn on tintFocal",
+   "roles": [
+    "warn",
+    "focal"
+   ],
+   "value": 6.0886,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink on tintComparison",
+   "roles": [
+    "ink",
+    "comparison"
+   ],
+   "value": 15.6056,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink2 on tintComparison",
+   "roles": [
+    "ink2",
+    "comparison"
+   ],
+   "value": 6.5152,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 11,
+   "name": "good on tintComparison",
+   "roles": [
+    "good",
+    "comparison"
+   ],
+   "value": 5.772,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 11,
+   "name": "bad on tintComparison",
+   "roles": [
+    "bad",
+    "comparison"
+   ],
+   "value": 6.1093,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 11,
+   "name": "warn on tintComparison",
+   "roles": [
+    "warn",
+    "comparison"
+   ],
+   "value": 6.0013,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink on tintThird",
+   "roles": [
+    "ink",
+    "third"
+   ],
+   "value": 15.8813,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink2 on tintThird",
+   "roles": [
+    "ink2",
+    "third"
+   ],
+   "value": 6.6303,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 11,
+   "name": "good on tintThird",
+   "roles": [
+    "good",
+    "third"
+   ],
+   "value": 5.8739,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 11,
+   "name": "bad on tintThird",
+   "roles": [
+    "bad",
+    "third"
+   ],
+   "value": 6.2172,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 11,
+   "name": "warn on tintThird",
+   "roles": [
+    "warn",
+    "third"
+   ],
+   "value": 6.1074,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink on ground",
+   "roles": [
+    "ink",
+    "ground"
+   ],
+   "value": 15.8095,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink on surface",
+   "roles": [
+    "ink",
+    "surface"
+   ],
+   "value": 14.6432,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink on band",
+   "roles": [
+    "ink",
+    "band"
+   ],
+   "value": 13.3047,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink2 on ground",
+   "roles": [
+    "ink2",
+    "ground"
+   ],
+   "value": 8.6482,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink2 on surface",
+   "roles": [
+    "ink2",
+    "surface"
+   ],
+   "value": 8.0102,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink2 on band",
+   "roles": [
+    "ink2",
+    "band"
+   ],
+   "value": 7.278,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 2,
+   "name": "line on ground",
+   "roles": [
+    "line",
+    "ground"
+   ],
+   "value": 5.6079,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 2,
+   "name": "line on surface",
+   "roles": [
+    "line",
+    "surface"
+   ],
+   "value": 5.1942,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 2,
+   "name": "focus on ground",
+   "roles": [
+    "focus",
+    "ground"
+   ],
+   "value": 15.8095,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 2,
+   "name": "focus on surface",
+   "roles": [
+    "focus",
+    "surface"
+   ],
+   "value": 14.6432,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 3,
+   "name": "good on ground",
+   "roles": [
+    "good",
+    "ground"
+   ],
+   "value": 10.7053,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 3,
+   "name": "good on surface",
+   "roles": [
+    "good",
+    "surface"
+   ],
+   "value": 9.9155,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 3,
+   "name": "bad on ground",
+   "roles": [
+    "bad",
+    "ground"
+   ],
+   "value": 9.135,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 3,
+   "name": "bad on surface",
+   "roles": [
+    "bad",
+    "surface"
+   ],
+   "value": 8.4611,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 3,
+   "name": "warn on ground",
+   "roles": [
+    "warn",
+    "ground"
+   ],
+   "value": 10.5547,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 3,
+   "name": "warn on surface",
+   "roles": [
+    "warn",
+    "surface"
+   ],
+   "value": 9.7761,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 4,
+   "name": "focal on ground",
+   "roles": [
+    "focal",
+    "ground"
+   ],
+   "value": 8.1263,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 4,
+   "name": "focal on surface",
+   "roles": [
+    "focal",
+    "surface"
+   ],
+   "value": 7.5268,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 4,
+   "name": "focal on band",
+   "roles": [
+    "focal",
+    "band"
+   ],
+   "value": 6.8388,
+   "status": "info"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 4,
+   "name": "comparison on ground",
+   "roles": [
+    "comparison",
+    "ground"
+   ],
+   "value": 5.2083,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 4,
+   "name": "comparison on surface",
+   "roles": [
+    "comparison",
+    "surface"
+   ],
+   "value": 4.8241,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 4,
+   "name": "comparison on band",
+   "roles": [
+    "comparison",
+    "band"
+   ],
+   "value": 4.3831,
+   "status": "info"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 4,
+   "name": "third on ground",
+   "roles": [
+    "third",
+    "ground"
+   ],
+   "value": 7.5326,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 4,
+   "name": "third on surface",
+   "roles": [
+    "third",
+    "surface"
+   ],
+   "value": 6.9769,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 4,
+   "name": "third on band",
+   "roles": [
+    "third",
+    "band"
+   ],
+   "value": 6.3391,
+   "status": "info"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 5,
+   "name": "onFocal on focal",
+   "roles": [
+    "onFocal",
+    "focal"
+   ],
+   "value": 8.1263,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 5,
+   "name": "onComparison on comparison",
+   "roles": [
+    "onComparison",
+    "comparison"
+   ],
+   "value": 5.2083,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 5,
+   "name": "onThird on third",
+   "roles": [
+    "onThird",
+    "third"
+   ],
+   "value": 7.5326,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 5,
+   "name": "onAction on action",
+   "roles": [
+    "onAction",
+    "action"
+   ],
+   "value": 15.8095,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 5,
+   "name": "onHighlight on highlight",
+   "roles": [
+    "onHighlight",
+    "highlight"
+   ],
+   "value": 13.8089,
+   "min": 4.5,
+   "target": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 6,
+   "name": "onInverse on inverse",
+   "roles": [
+    "onInverse",
+    "inverse"
+   ],
+   "value": 15.8095,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 6,
+   "name": "onInverse2 on inverse",
+   "roles": [
+    "onInverse2",
+    "inverse"
+   ],
+   "value": 7.5794,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 7,
+   "name": "focal to comparison, normal",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.2448,
+   "min": 0.1,
+   "target": 0.14,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 7,
+   "name": "focal to comparison, protan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.205,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 7,
+   "name": "focal to comparison, deutan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.2578,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 7,
+   "name": "focal to comparison, tritan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.2079,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 7,
+   "name": "third to nearest, normal",
+   "roles": [
+    "third"
+   ],
+   "value": 0.2158,
+   "target": 0.04,
+   "near": "comparison",
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 7,
+   "name": "third to nearest, protan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.0728,
+   "target": 0.04,
+   "near": "focal",
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 7,
+   "name": "third to nearest, deutan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.1205,
+   "target": 0.04,
+   "near": "focal",
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 7,
+   "name": "third to nearest, tritan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.1412,
+   "target": 0.04,
+   "near": "comparison",
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 8,
+   "name": "focal to ink",
+   "roles": [
+    "focal",
+    "ink"
+   ],
+   "value": 0.2353,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 8,
+   "name": "focal chroma",
+   "roles": [
+    "focal"
+   ],
+   "value": 0.1322,
+   "min": 0.08,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 9,
+   "name": "focal hue",
+   "roles": [
+    "focal"
+   ],
+   "value": 31.1416,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 9,
+   "name": "comparison hue",
+   "roles": [
+    "comparison"
+   ],
+   "value": 292.4875,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 9,
+   "name": "third hue",
+   "roles": [
+    "third"
+   ],
+   "value": 188.8225,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 10,
+   "name": "focal hue, light to dark",
+   "roles": [
+    "focal"
+   ],
+   "value": 0.4779,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 10,
+   "name": "comparison hue, light to dark",
+   "roles": [
+    "comparison"
+   ],
+   "value": 0.0394,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 10,
+   "name": "third hue, light to dark",
+   "roles": [
+    "third"
+   ],
+   "value": 0.5011,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink on tintFocal",
+   "roles": [
+    "ink",
+    "focal"
+   ],
+   "value": 14.0955,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink2 on tintFocal",
+   "roles": [
+    "ink2",
+    "focal"
+   ],
+   "value": 7.7106,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 11,
+   "name": "good on tintFocal",
+   "roles": [
+    "good",
+    "focal"
+   ],
+   "value": 9.5446,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 11,
+   "name": "bad on tintFocal",
+   "roles": [
+    "bad",
+    "focal"
+   ],
+   "value": 8.1446,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 11,
+   "name": "warn on tintFocal",
+   "roles": [
+    "warn",
+    "focal"
+   ],
+   "value": 9.4104,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink on tintComparison",
+   "roles": [
+    "ink",
+    "comparison"
+   ],
+   "value": 14.4677,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink2 on tintComparison",
+   "roles": [
+    "ink2",
+    "comparison"
+   ],
+   "value": 7.9142,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 11,
+   "name": "good on tintComparison",
+   "roles": [
+    "good",
+    "comparison"
+   ],
+   "value": 9.7967,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 11,
+   "name": "bad on tintComparison",
+   "roles": [
+    "bad",
+    "comparison"
+   ],
+   "value": 8.3597,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 11,
+   "name": "warn on tintComparison",
+   "roles": [
+    "warn",
+    "comparison"
+   ],
+   "value": 9.6589,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink on tintThird",
+   "roles": [
+    "ink",
+    "third"
+   ],
+   "value": 14.0972,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink2 on tintThird",
+   "roles": [
+    "ink2",
+    "third"
+   ],
+   "value": 7.7116,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 11,
+   "name": "good on tintThird",
+   "roles": [
+    "good",
+    "third"
+   ],
+   "value": 9.5458,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 11,
+   "name": "bad on tintThird",
+   "roles": [
+    "bad",
+    "third"
+   ],
+   "value": 8.1456,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 11,
+   "name": "warn on tintThird",
+   "roles": [
+    "warn",
+    "third"
+   ],
+   "value": 9.4116,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink on ground",
+   "roles": [
+    "ink",
+    "ground"
+   ],
+   "value": 17.3225,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink on surface",
+   "roles": [
+    "ink",
+    "surface"
+   ],
+   "value": 17.7938,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink on band",
+   "roles": [
+    "ink",
+    "band"
+   ],
+   "value": 15.9391,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink2 on ground",
+   "roles": [
+    "ink2",
+    "ground"
+   ],
+   "value": 7.232,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink2 on surface",
+   "roles": [
+    "ink2",
+    "surface"
+   ],
+   "value": 7.4288,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 1,
+   "name": "ink2 on band",
+   "roles": [
+    "ink2",
+    "band"
+   ],
+   "value": 6.6545,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 2,
+   "name": "line on ground",
+   "roles": [
+    "line",
+    "ground"
+   ],
+   "value": 3.9215,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 2,
+   "name": "line on surface",
+   "roles": [
+    "line",
+    "surface"
+   ],
+   "value": 4.0282,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 2,
+   "name": "focus on ground",
+   "roles": [
+    "focus",
+    "ground"
+   ],
+   "value": 17.3225,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 2,
+   "name": "focus on surface",
+   "roles": [
+    "focus",
+    "surface"
+   ],
+   "value": 17.7938,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 3,
+   "name": "good on ground",
+   "roles": [
+    "good",
+    "ground"
+   ],
+   "value": 6.407,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 3,
+   "name": "good on surface",
+   "roles": [
+    "good",
+    "surface"
+   ],
+   "value": 6.5813,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 3,
+   "name": "bad on ground",
+   "roles": [
+    "bad",
+    "ground"
+   ],
+   "value": 6.7814,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 3,
+   "name": "bad on surface",
+   "roles": [
+    "bad",
+    "surface"
+   ],
+   "value": 6.9659,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 3,
+   "name": "warn on ground",
+   "roles": [
+    "warn",
+    "ground"
+   ],
+   "value": 6.6616,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 3,
+   "name": "warn on surface",
+   "roles": [
+    "warn",
+    "surface"
+   ],
+   "value": 6.8428,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 4,
+   "name": "focal on ground",
+   "roles": [
+    "focal",
+    "ground"
+   ],
+   "value": 3.0909,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 4,
+   "name": "focal on surface",
+   "roles": [
+    "focal",
+    "surface"
+   ],
+   "value": 3.175,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 4,
+   "name": "focal on band",
+   "roles": [
+    "focal",
+    "band"
+   ],
+   "value": 2.844,
+   "status": "info"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 4,
+   "name": "comparison on ground",
+   "roles": [
+    "comparison",
+    "ground"
+   ],
+   "value": 5.0631,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 4,
+   "name": "comparison on surface",
+   "roles": [
+    "comparison",
+    "surface"
+   ],
+   "value": 5.2008,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 4,
+   "name": "comparison on band",
+   "roles": [
+    "comparison",
+    "band"
+   ],
+   "value": 4.6587,
+   "status": "info"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 4,
+   "name": "third on ground",
+   "roles": [
+    "third",
+    "ground"
+   ],
+   "value": 4.0138,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 4,
+   "name": "third on surface",
+   "roles": [
+    "third",
+    "surface"
+   ],
+   "value": 4.123,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 4,
+   "name": "third on band",
+   "roles": [
+    "third",
+    "band"
+   ],
+   "value": 3.6933,
+   "status": "info"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 5,
+   "name": "onFocal on focal",
+   "roles": [
+    "onFocal",
+    "focal"
+   ],
+   "value": 5.6044,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 5,
+   "name": "onComparison on comparison",
+   "roles": [
+    "onComparison",
+    "comparison"
+   ],
+   "value": 5.2008,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 5,
+   "name": "onThird on third",
+   "roles": [
+    "onThird",
+    "third"
+   ],
+   "value": 5.0933,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 5,
+   "name": "onAction on action",
+   "roles": [
+    "onAction",
+    "action"
+   ],
+   "value": 17.7938,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 5,
+   "name": "onHighlight on highlight",
+   "roles": [
+    "onHighlight",
+    "highlight"
+   ],
+   "value": 14.9738,
+   "min": 4.5,
+   "target": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 6,
+   "name": "onInverse on inverse",
+   "roles": [
+    "onInverse",
+    "inverse"
+   ],
+   "value": 14.5357,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 6,
+   "name": "onInverse2 on inverse",
+   "roles": [
+    "onInverse2",
+    "inverse"
+   ],
+   "value": 8.802,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 7,
+   "name": "focal to comparison, normal",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.3262,
+   "min": 0.1,
+   "target": 0.14,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 7,
+   "name": "focal to comparison, protan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.1576,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 7,
+   "name": "focal to comparison, deutan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.2814,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 7,
+   "name": "focal to comparison, tritan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.3393,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 7,
+   "name": "third to nearest, normal",
+   "roles": [
+    "third"
+   ],
+   "value": 0.1465,
+   "target": 0.04,
+   "near": "focal",
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 7,
+   "name": "third to nearest, protan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.0511,
+   "target": 0.04,
+   "near": "comparison",
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 7,
+   "name": "third to nearest, deutan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.135,
+   "target": 0.04,
+   "near": "comparison",
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 7,
+   "name": "third to nearest, tritan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.1259,
+   "target": 0.04,
+   "near": "focal",
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 8,
+   "name": "focal to ink",
+   "roles": [
+    "focal",
+    "ink"
+   ],
+   "value": 0.5128,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 8,
+   "name": "focal chroma",
+   "roles": [
+    "focal"
+   ],
+   "value": 0.196,
+   "min": 0.08,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 9,
+   "name": "focal hue",
+   "roles": [
+    "focal"
+   ],
+   "value": 9.702,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 9,
+   "name": "comparison hue",
+   "roles": [
+    "comparison"
+   ],
+   "value": 261.166,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 9,
+   "name": "third hue",
+   "roles": [
+    "third"
+   ],
+   "value": 328.9818,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 10,
+   "name": "focal hue, light to dark",
+   "roles": [
+    "focal"
+   ],
+   "value": 0.0399,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 10,
+   "name": "comparison hue, light to dark",
+   "roles": [
+    "comparison"
+   ],
+   "value": 0.1746,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 10,
+   "name": "third hue, light to dark",
+   "roles": [
+    "third"
+   ],
+   "value": 0.1046,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink on tintFocal",
+   "roles": [
+    "ink",
+    "focal"
+   ],
+   "value": 15.8822,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink2 on tintFocal",
+   "roles": [
+    "ink2",
+    "focal"
+   ],
+   "value": 6.6307,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 11,
+   "name": "good on tintFocal",
+   "roles": [
+    "good",
+    "focal"
+   ],
+   "value": 5.8743,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 11,
+   "name": "bad on tintFocal",
+   "roles": [
+    "bad",
+    "focal"
+   ],
+   "value": 6.2176,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 11,
+   "name": "warn on tintFocal",
+   "roles": [
+    "warn",
+    "focal"
+   ],
+   "value": 6.1077,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink on tintComparison",
+   "roles": [
+    "ink",
+    "comparison"
+   ],
+   "value": 15.5581,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink2 on tintComparison",
+   "roles": [
+    "ink2",
+    "comparison"
+   ],
+   "value": 6.4954,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 11,
+   "name": "good on tintComparison",
+   "roles": [
+    "good",
+    "comparison"
+   ],
+   "value": 5.7544,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 11,
+   "name": "bad on tintComparison",
+   "roles": [
+    "bad",
+    "comparison"
+   ],
+   "value": 6.0907,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 11,
+   "name": "warn on tintComparison",
+   "roles": [
+    "warn",
+    "comparison"
+   ],
+   "value": 5.983,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink on tintThird",
+   "roles": [
+    "ink",
+    "third"
+   ],
+   "value": 15.7361,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 11,
+   "name": "ink2 on tintThird",
+   "roles": [
+    "ink2",
+    "third"
+   ],
+   "value": 6.5697,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 11,
+   "name": "good on tintThird",
+   "roles": [
+    "good",
+    "third"
+   ],
+   "value": 5.8202,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 11,
+   "name": "bad on tintThird",
+   "roles": [
+    "bad",
+    "third"
+   ],
+   "value": 6.1604,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 11,
+   "name": "warn on tintThird",
+   "roles": [
+    "warn",
+    "third"
+   ],
+   "value": 6.0515,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink on ground",
+   "roles": [
+    "ink",
+    "ground"
+   ],
+   "value": 15.8095,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink on surface",
+   "roles": [
+    "ink",
+    "surface"
+   ],
+   "value": 14.6432,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink on band",
+   "roles": [
+    "ink",
+    "band"
+   ],
+   "value": 13.3047,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink2 on ground",
+   "roles": [
+    "ink2",
+    "ground"
+   ],
+   "value": 8.6482,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink2 on surface",
+   "roles": [
+    "ink2",
+    "surface"
+   ],
+   "value": 8.0102,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 1,
+   "name": "ink2 on band",
+   "roles": [
+    "ink2",
+    "band"
+   ],
+   "value": 7.278,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 2,
+   "name": "line on ground",
+   "roles": [
+    "line",
+    "ground"
+   ],
+   "value": 5.6079,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 2,
+   "name": "line on surface",
+   "roles": [
+    "line",
+    "surface"
+   ],
+   "value": 5.1942,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 2,
+   "name": "focus on ground",
+   "roles": [
+    "focus",
+    "ground"
+   ],
+   "value": 15.8095,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 2,
+   "name": "focus on surface",
+   "roles": [
+    "focus",
+    "surface"
+   ],
+   "value": 14.6432,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 3,
+   "name": "good on ground",
+   "roles": [
+    "good",
+    "ground"
+   ],
+   "value": 10.7053,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 3,
+   "name": "good on surface",
+   "roles": [
+    "good",
+    "surface"
+   ],
+   "value": 9.9155,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 3,
+   "name": "bad on ground",
+   "roles": [
+    "bad",
+    "ground"
+   ],
+   "value": 9.135,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 3,
+   "name": "bad on surface",
+   "roles": [
+    "bad",
+    "surface"
+   ],
+   "value": 8.4611,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 3,
+   "name": "warn on ground",
+   "roles": [
+    "warn",
+    "ground"
+   ],
+   "value": 10.5547,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 3,
+   "name": "warn on surface",
+   "roles": [
+    "warn",
+    "surface"
+   ],
+   "value": 9.7761,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 4,
+   "name": "focal on ground",
+   "roles": [
+    "focal",
+    "ground"
+   ],
+   "value": 8.0971,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 4,
+   "name": "focal on surface",
+   "roles": [
+    "focal",
+    "surface"
+   ],
+   "value": 7.4997,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 4,
+   "name": "focal on band",
+   "roles": [
+    "focal",
+    "band"
+   ],
+   "value": 6.8142,
+   "status": "info"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 4,
+   "name": "comparison on ground",
+   "roles": [
+    "comparison",
+    "ground"
+   ],
+   "value": 5.4249,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 4,
+   "name": "comparison on surface",
+   "roles": [
+    "comparison",
+    "surface"
+   ],
+   "value": 5.0247,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 4,
+   "name": "comparison on band",
+   "roles": [
+    "comparison",
+    "band"
+   ],
+   "value": 4.5654,
+   "status": "info"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 4,
+   "name": "third on ground",
+   "roles": [
+    "third",
+    "ground"
+   ],
+   "value": 6.7079,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 4,
+   "name": "third on surface",
+   "roles": [
+    "third",
+    "surface"
+   ],
+   "value": 6.2131,
+   "min": 3,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 4,
+   "name": "third on band",
+   "roles": [
+    "third",
+    "band"
+   ],
+   "value": 5.6451,
+   "status": "info"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 5,
+   "name": "onFocal on focal",
+   "roles": [
+    "onFocal",
+    "focal"
+   ],
+   "value": 8.0971,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 5,
+   "name": "onComparison on comparison",
+   "roles": [
+    "onComparison",
+    "comparison"
+   ],
+   "value": 5.4249,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 5,
+   "name": "onThird on third",
+   "roles": [
+    "onThird",
+    "third"
+   ],
+   "value": 6.7079,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 5,
+   "name": "onAction on action",
+   "roles": [
+    "onAction",
+    "action"
+   ],
+   "value": 15.8095,
+   "min": 4.5,
+   "target": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 5,
+   "name": "onHighlight on highlight",
+   "roles": [
+    "onHighlight",
+    "highlight"
+   ],
+   "value": 13.8089,
+   "min": 4.5,
+   "target": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 6,
+   "name": "onInverse on inverse",
+   "roles": [
+    "onInverse",
+    "inverse"
+   ],
+   "value": 15.8095,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 6,
+   "name": "onInverse2 on inverse",
+   "roles": [
+    "onInverse2",
+    "inverse"
+   ],
+   "value": 7.5794,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 7,
+   "name": "focal to comparison, normal",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.2599,
+   "min": 0.1,
+   "target": 0.14,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 7,
+   "name": "focal to comparison, protan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.1459,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 7,
+   "name": "focal to comparison, deutan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.2374,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 7,
+   "name": "focal to comparison, tritan",
+   "roles": [
+    "focal",
+    "comparison"
+   ],
+   "value": 0.2838,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 7,
+   "name": "third to nearest, normal",
+   "roles": [
+    "third"
+   ],
+   "value": 0.1112,
+   "target": 0.04,
+   "near": "focal",
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 7,
+   "name": "third to nearest, protan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.0448,
+   "target": 0.04,
+   "near": "comparison",
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 7,
+   "name": "third to nearest, deutan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.1174,
+   "target": 0.04,
+   "near": "focal",
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 7,
+   "name": "third to nearest, tritan",
+   "roles": [
+    "third"
+   ],
+   "value": 0.0645,
+   "target": 0.04,
+   "near": "focal",
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 8,
+   "name": "focal to ink",
+   "roles": [
+    "focal",
+    "ink"
+   ],
+   "value": 0.2333,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 8,
+   "name": "focal chroma",
+   "roles": [
+    "focal"
+   ],
+   "value": 0.1343,
+   "min": 0.08,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 9,
+   "name": "focal hue",
+   "roles": [
+    "focal"
+   ],
+   "value": 9.7419,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 9,
+   "name": "comparison hue",
+   "roles": [
+    "comparison"
+   ],
+   "value": 260.9913,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 9,
+   "name": "third hue",
+   "roles": [
+    "third"
+   ],
+   "value": 329.0864,
+   "note": "",
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 10,
+   "name": "focal hue, light to dark",
+   "roles": [
+    "focal"
+   ],
+   "value": 0.0399,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 10,
+   "name": "comparison hue, light to dark",
+   "roles": [
+    "comparison"
+   ],
+   "value": 0.1746,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 10,
+   "name": "third hue, light to dark",
+   "roles": [
+    "third"
+   ],
+   "value": 0.1046,
+   "max": 20,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink on tintFocal",
+   "roles": [
+    "ink",
+    "focal"
+   ],
+   "value": 14.0499,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink2 on tintFocal",
+   "roles": [
+    "ink2",
+    "focal"
+   ],
+   "value": 7.6857,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 11,
+   "name": "good on tintFocal",
+   "roles": [
+    "good",
+    "focal"
+   ],
+   "value": 9.5138,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 11,
+   "name": "bad on tintFocal",
+   "roles": [
+    "bad",
+    "focal"
+   ],
+   "value": 8.1183,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 11,
+   "name": "warn on tintFocal",
+   "roles": [
+    "warn",
+    "focal"
+   ],
+   "value": 9.38,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink on tintComparison",
+   "roles": [
+    "ink",
+    "comparison"
+   ],
+   "value": 14.4383,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink2 on tintComparison",
+   "roles": [
+    "ink2",
+    "comparison"
+   ],
+   "value": 7.8981,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 11,
+   "name": "good on tintComparison",
+   "roles": [
+    "good",
+    "comparison"
+   ],
+   "value": 9.7767,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 11,
+   "name": "bad on tintComparison",
+   "roles": [
+    "bad",
+    "comparison"
+   ],
+   "value": 8.3427,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 11,
+   "name": "warn on tintComparison",
+   "roles": [
+    "warn",
+    "comparison"
+   ],
+   "value": 9.6393,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink on tintThird",
+   "roles": [
+    "ink",
+    "third"
+   ],
+   "value": 14.3042,
+   "min": 7,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 11,
+   "name": "ink2 on tintThird",
+   "roles": [
+    "ink2",
+    "third"
+   ],
+   "value": 7.8248,
+   "min": 5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 11,
+   "name": "good on tintThird",
+   "roles": [
+    "good",
+    "third"
+   ],
+   "value": 9.6859,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 11,
+   "name": "bad on tintThird",
+   "roles": [
+    "bad",
+    "third"
+   ],
+   "value": 8.2652,
+   "min": 4.5,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 11,
+   "name": "warn on tintThird",
+   "roles": [
+    "warn",
+    "third"
+   ],
+   "value": 9.5498,
+   "min": 4.5,
    "status": "pass"
   },
   {
@@ -17938,6 +24458,198 @@
    "wcagPass": true,
    "oklabPass": true,
    "focalToBad": 0.0818,
+   "inkGap": 7.1613,
+   "ink": 15.8095,
+   "ink2": 8.6482,
+   "select": 14.6432,
+   "action": 14.6432
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "wcag": {
+    "focal": 3.0992,
+    "line": 3.9215,
+    "edge": 1.9683,
+    "hairline": 1.2508
+   },
+   "oklab": {
+    "focal": 0.3718,
+    "line": 0.3972,
+    "edge": 0.2164,
+    "hairline": 0.0779
+   },
+   "wcagPass": false,
+   "oklabPass": false,
+   "focalToBad": 0.1974,
+   "inkGap": 10.0905,
+   "ink": 17.3225,
+   "ink2": 7.232,
+   "select": 17.3225,
+   "action": 17.3225
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "wcag": {
+    "focal": 8.1411,
+    "line": 5.6079,
+    "edge": 2.3956,
+    "hairline": 1.3877
+   },
+   "oklab": {
+    "focal": 0.5887,
+    "line": 0.4548,
+    "edge": 0.2517,
+    "hairline": 0.118
+   },
+   "wcagPass": true,
+   "oklabPass": true,
+   "focalToBad": 0.0591,
+   "inkGap": 7.1613,
+   "ink": 15.8095,
+   "ink2": 8.6482,
+   "select": 14.6432,
+   "action": 14.6432
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "wcag": {
+    "focal": 3.1133,
+    "line": 3.9215,
+    "edge": 1.9683,
+    "hairline": 1.2508
+   },
+   "oklab": {
+    "focal": 0.3728,
+    "line": 0.3972,
+    "edge": 0.2164,
+    "hairline": 0.0779
+   },
+   "wcagPass": false,
+   "oklabPass": false,
+   "focalToBad": 0.1958,
+   "inkGap": 10.0905,
+   "ink": 17.3225,
+   "ink2": 7.232,
+   "select": 17.3225,
+   "action": 17.3225
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "wcag": {
+    "focal": 8.2027,
+    "line": 5.6079,
+    "edge": 2.3956,
+    "hairline": 1.3877
+   },
+   "oklab": {
+    "focal": 0.5902,
+    "line": 0.4548,
+    "edge": 0.2517,
+    "hairline": 0.118
+   },
+   "wcagPass": true,
+   "oklabPass": true,
+   "focalToBad": 0.0568,
+   "inkGap": 7.1613,
+   "ink": 15.8095,
+   "ink2": 8.6482,
+   "select": 14.6432,
+   "action": 14.6432
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "wcag": {
+    "focal": 3.1132,
+    "line": 3.9215,
+    "edge": 1.9683,
+    "hairline": 1.2508
+   },
+   "oklab": {
+    "focal": 0.3703,
+    "line": 0.3972,
+    "edge": 0.2164,
+    "hairline": 0.0779
+   },
+   "wcagPass": false,
+   "oklabPass": false,
+   "focalToBad": 0.1927,
+   "inkGap": 10.0905,
+   "ink": 17.3225,
+   "ink2": 7.232,
+   "select": 17.3225,
+   "action": 17.3225
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "wcag": {
+    "focal": 8.1263,
+    "line": 5.6079,
+    "edge": 2.3956,
+    "hairline": 1.3877
+   },
+   "oklab": {
+    "focal": 0.5879,
+    "line": 0.4548,
+    "edge": 0.2517,
+    "hairline": 0.118
+   },
+   "wcagPass": true,
+   "oklabPass": true,
+   "focalToBad": 0.0499,
+   "inkGap": 7.1613,
+   "ink": 15.8095,
+   "ink2": 8.6482,
+   "select": 14.6432,
+   "action": 14.6432
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "wcag": {
+    "focal": 3.0909,
+    "line": 3.9215,
+    "edge": 1.9683,
+    "hairline": 1.2508
+   },
+   "oklab": {
+    "focal": 0.3675,
+    "line": 0.3972,
+    "edge": 0.2164,
+    "hairline": 0.0779
+   },
+   "wcagPass": false,
+   "oklabPass": false,
+   "focalToBad": 0.1989,
+   "inkGap": 10.0905,
+   "ink": 17.3225,
+   "ink2": 7.232,
+   "select": 17.3225,
+   "action": 17.3225
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "wcag": {
+    "focal": 8.0971,
+    "line": 5.6079,
+    "edge": 2.3956,
+    "hairline": 1.3877
+   },
+   "oklab": {
+    "focal": 0.5878,
+    "line": 0.4548,
+    "edge": 0.2517,
+    "hairline": 0.118
+   },
+   "wcagPass": true,
+   "oklabPass": true,
+   "focalToBad": 0.0366,
    "inkGap": 7.1613,
    "ink": 15.8095,
    "ink2": 8.6482,

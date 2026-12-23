@@ -30,7 +30,7 @@ function showcaseCss(id, d) {
     `${sel} {\n  color-scheme: light dark;\n${decls(d, Object.keys(d.light))}\n}`,
     ...THEMES.map((t) => `${sel}[data-theme="${t}"] { color-scheme: ${t}; }`),
     ...Object.entries(d.colourways ?? {}).map(
-      ([name, c]) => `${sel}[data-colourway="${name}"] {\n${decls(c, Object.keys(c.light))}\n}`,
+      ([name, c]) => `${sel}${d.colourwaysWhen ?? ""}[data-colourway="${name}"] {\n${decls(c, Object.keys(c.light))}\n}`,
     ),
   ];
   return blocks.join("\n") + "\n";

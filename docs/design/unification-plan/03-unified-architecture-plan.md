@@ -2,7 +2,7 @@
 
 Assessment draft, 2026-12-22, on branch `t3/design-system-unification-plan`.
 It changes no production file. Each rule change in it needs Joe's decision
-(section 12).
+(section 12). Joe chose direction 05 Survey on 2026-12-23 (D1).
 
 Read it with the [audit](01-inventory-and-ux-audit.md), the
 [ten directions](02-aesthetic-directions.md) and [showcase.html](showcase.html).
@@ -17,7 +17,8 @@ The showcase is the working proof of sections 4 to 6.
 | Interactive artifacts | Local only. A page cannot save, sync, know its reader or call an agent | A typed block. It runs local on a public page and live in Roam behind sign-in |
 | Guidance | 14 files with 19 contradictions | `docs/visuals.md` is the one law. A surface guide adds only its own limits |
 | Checks | The site only. The Bosun lint warns after the page is public | Token gates in CI. A blocking lint and a render gate run before a page is stored |
-| Look | Each surface picks its own shape and font | One direction: a token set and one grammar file, chosen by Joe |
+| Look | Each surface picks its own shape and font | One direction, Survey (D1): a token set and one grammar file |
+| Motion | No rule in the guide. Each surface that moves has its own times | One motion layer in the kit. A page author writes none (section 8.1) |
 
 The audit counts are in sections 2, 6 and 8 of the audit.
 
@@ -106,6 +107,11 @@ close that gap. In the house direction all three are ink.
 Structure tokens belong to the direction's grammar file: font families, title
 scale, corner radius, rule weights, the spacing unit and the chart switches.
 
+Motion tokens are a third group: six durations, three easing curves, a travel
+distance and a press scale for each motion level (section 8.1). The prototype
+keeps them in `showcase-src/motion.css`. They move into the canonical file in
+P1.
+
 ### 4.2 Generated outputs
 
 | Output | Consumer | Replaces |
@@ -182,6 +188,9 @@ piece in both bindings, and a screenshot comparison keeps them equal.
    sent, done, refused and disconnected.
 8. **Shared items have ids.** Roam loses data when two people change an array
    by index.
+9. **Motion belongs to the piece.** A page declares no animation. The kit
+   binds each move to a piece, and one root attribute selects the level
+   (section 8.1).
 
 ### 5.3 Catalog
 
@@ -195,6 +204,7 @@ R is report, E is explainer, D is decision, C is console, I is inline graphic.
 | Chart | A table drawn as line, bars or paired bars | 6 chart themes | R D C I |
 | Flow | Nodes and verb edges, top to bottom on a phone | 5 diagram styles | E I |
 | Steps, Timeline | Ordered steps with a state; dated events | `ol.steps`, Astryx Stepper, `.event` list | E R |
+| Story | A result told step by step: a figure holds in place while short paragraphs pass, and each one changes it | Nothing today | R E |
 | Compare | 2 to 4 options, the pick first and named | `.compare`, `.decision-choices` | D |
 | Spec rows | Label and value rows | Chip rows, `.row` | all |
 | Table | Numbers right-aligned; stacks or scrolls on a phone | 5 tables | R D C |
@@ -482,10 +492,79 @@ Each rule sits in a piece, so an author cannot forget it. A gate proves it.
 | A state is a shape and a word | State | Lint: a mark has a word |
 | Direct labels; source, unit and date once | Chart, Figure, Foot | Lint: a figure has a claim and a source line |
 | Colour is never the only carrier | Deltas carry a sign; picks carry "Recommended" | Lint; greyscale screenshot |
-| Motion of 200 ms at most; reduced motion respected | Motion tokens | Lint: no other duration |
+| Motion inside the budgets of section 8.1; reduced motion gives the still page | Motion tokens; each move belongs to a piece | Lint: a page declares no animation. Render gate: section 8.1 |
 | Visible 2 px focus ring | `focus` role | Token gates; render gate |
 | Light and dark are equal | `light-dark()` in every role | Render gate runs both |
 | Loading, stale, failed and offline are designed | State pieces; Sync | Render gate with a failing fixture |
+
+### 8.1 Motion
+
+`docs/visuals.md` has no motion rule today, and each surface that moves uses
+its own times ([audit 5.3](01-inventory-and-ux-audit.md#53-series-type-shape-and-motion)).
+Round one of the showcase capped motion at 200 ms. Joe then asked for
+transitions and interactions that feel clean and engaging, so the kit gets a
+motion layer.
+
+**The rule.** The interface is quick and quiet. The data draws. It mirrors the
+colour rule: the interface is ink, and colour belongs to data.
+
+| Level | Adds | A control | A data draw |
+| --- | --- | --- | --- |
+| Still | Nothing moves. It is the reduced-motion form of every level | 0 ms | 0 ms |
+| Quiet | Press, Slide, Unfold, Swap, Wash, Turn | 200 ms | none |
+| Plotted | Arrive, Count, Plot, Route, Fill, Pin | 220 ms | 700 ms |
+| Lively | Springs that go past the mark, Reveal on scroll, a reading route | 300 ms | 1.1 s |
+
+| Move | Piece | What the reader sees |
+| --- | --- | --- |
+| Press | Button, Segmented | The control gives under the finger and springs back |
+| Slide | Tabs, Segmented | The mark of the selection moves to its new place |
+| Unfold | Rows | A row opens to its own height |
+| Swap | Dispatch, Action log | The action line comes in. The undo bar drains at one speed |
+| Wash | State, Sync | A changed word shows a tint that fades |
+| Turn | Page | A theme change cross-fades |
+| Arrive | Hero and the first screen | The blocks come in, in reading order |
+| Count | Stats, Meter | Each digit rolls to its value |
+| Plot | Chart | A line draws with a pen. Bars grow from the baseline |
+| Route | Steps, Timeline | The route runs from waypoint to waypoint. Survey's grammar |
+| Fill | Meter | The cells fill in order |
+| Pin | Presence, Ballot | A new person or choice drops in |
+| Scrub | Chart | A touch shows the value under the finger. Every level has it |
+| Step | Story | The scroll selects one step. The figure goes to the state of that step, forward or back |
+
+Rules:
+
+1. **A page author writes no motion.** Each move belongs to a piece. The root
+   attribute `data-motion` selects the level.
+2. **Every level ends in the same page.** When the moves end, the layout and
+   the pixels equal the Still page. A screenshot, a print and the render gate
+   use Still.
+3. **Motion never delays reading.** At Plotted, all text of the first phone
+   screen reads within 350 ms, and each number is final within 1 s.
+4. **Reduced motion gives Still.** Motion carries no information by itself:
+   the final state shows all of it.
+5. **A control answers in the same frame.** A move never blocks input, and a
+   new input ends the move or gives it a new target. A hover shows at once
+   and leaves in 140 ms.
+6. **A data draw runs once** for each element in a page view. Nothing loops,
+   except a sync mark while a change is on its way and the undo countdown.
+7. **Cheap properties first.** Transform, opacity, clip-path and stroke
+   offset carry each move. A small mark can also change its colour: a meter
+   cell, a changed word, the mark of a selection. Height moves only when a row
+   unfolds. Blur exists only at Lively, on the title, and it ends sharp.
+8. **Nothing lies under or over data**, except the scrub line while a reader
+   uses it.
+9. **A story is a document first.** Without script, in print, in an inline
+   host and in a low window each figure is whole and stands above its steps.
+   Scrub is off while a step holds parts of the figure back.
+
+The prototype is [motion.css](showcase-src/motion.css) and
+[motion.js](showcase-src/motion.js), with [story.css](showcase-src/story.css)
+and [story.js](showcase-src/story.js) for the story piece.
+[HOOKS.md](showcase-src/HOOKS.md) lists the hooks.
+[survey-round-2.html](survey-round-2.html) shows the four levels on the Survey
+pages, and [survey-round-3.html](survey-round-3.html) shows the story page.
+D16 asks which level becomes the default.
 
 ## 9. Gates
 
@@ -504,6 +583,7 @@ flowchart LR
 | Drift | Generated files equal a fresh run | CI | Merge |
 | Lint | House file and version, no colour literal, no inline style, no emoji mark, claim title, source line, state words, manifest valid | Artifact service, before storage. CI for templates | Storage |
 | Render | Overflow, target size, input size, computed text size, rendered contrast, dead space, label overlap and clipping, fonts loaded, console and CSP errors | Artifact service, before storage. Site CI, as today | Storage, merge |
+| Motion | The end state equals the still page. Nothing runs under reduced motion. The reading budget holds. No style of the layer stays on an element | With the render gate | Storage, merge |
 | Look | The author agent receives the four screenshots and must read them | With the render gate | Nothing by itself. It feeds the retry |
 | Visual change | Catalog screenshots against goldens | CI, on a piece or token change | Merge, with an approved-change path |
 | Conformance | Section 7.5 | On each Roam upgrade | The upgrade |
@@ -524,9 +604,9 @@ Each phase ships by itself. A later phase does not block an earlier one.
 
 | Phase | Outcome | Main work | Exit check |
 | --- | --- | --- | --- |
-| P0 Decide | Joe picks a direction and answers D1 to D6 | Read the showcase on a phone | Decisions recorded in `docs/visuals.md` |
+| P0 Decide | Joe picks a direction and answers D1 to D6, D16 and D17 | Read the showcase and rounds two and three on a phone. D1 is done: Survey | Decisions recorded in `docs/visuals.md` |
 | P1 Foundation | One token source with gates and generators | Move `tools/` and `tokens/` to the canonical home. Add the drift check. Record the direction, the focus token and the full Drift table in the guide. Fix contradictions C1 to C19. Point `docs/agents/reference.md` at the guide | Token gates and drift check run in CI |
-| P2 Artifacts | Bosun pages use the new kit and pass a blocking gate | `house-3` from the showcase pieces. Brief and templates for five archetypes. Blocking lint. Render gate. New Discord image theme and the 2x phone layout. Chat bridge | A page made by Bosun passes the render gate at 390 px. The author receives its screenshots |
+| P2 Artifacts | Bosun pages use the new kit and pass a blocking gate | `house-3` from the showcase pieces and their motion layer. Brief and templates for five archetypes. Blocking lint. Render gate. New Discord image theme and the 2x phone layout. Chat bridge | A page made by Bosun passes the render gate at 390 px. The author receives its screenshots |
 | P3 Sites | React surfaces and server pages share the tokens and pieces | Generated Astryx palette. Shared components for Compare, Foot, State and the state pieces. Viewers, runbook pages and the join page load `house-3` | One state mark on every surface. Site tests pass |
 | P4 Live | Signed-in artifacts run in Roam | Stages R0 to R4 | Section 7.4 |
 | P5 Retire | Old copies are gone | Remove the five technical-drawing copies. Split the archive out of `.impeccable.md`. Retire `house-1` when no live page loads it | A search finds one source for each value |
@@ -550,7 +630,7 @@ needs Joe's decision. The list stays in `docs/visuals.md`.
 | Grimoire | Its product register, if Joe keeps it (D13) | Token gates and the UX contract |
 
 The first four rows are in the guide today. The others are new and need Joe's
-decision with D1.
+decision before P1.
 
 One more case needs a ruling. The lifecycle dial on `/factory` uses four hues
 that no colourway lists (`palette.css:53-56`). The guide caps a chart at three.
@@ -562,16 +642,19 @@ The first option is the recommendation.
 
 ### Before P1
 
-**D1. Which direction becomes the house grammar?** The
-[brief](02-aesthetic-directions.md#recommendation) gives the reasons.
-1. 04 Manual. Bands, spec rows and keyed figures. It needs the least change
-   of the directions with character, and it joins the technical-drawing
-   family (D13).
-2. 02 Unigrid. The strongest first screen. It needs a new font, three new
-   hues and inverse bands.
-3. 01 Ink. Today's house values with the drift removed.
-4. Another direction, or a shortlist to refine. "Copy my picks" in the
-   showcase gives the list.
+**D1. Which direction becomes the house grammar?** Decided on 2026-12-23:
+**05 Survey**. Its [brief](02-aesthetic-directions.md#05-survey-the-map-sheet)
+has the rules. The choice brings these changes to `docs/visuals.md`, to record
+in P1:
+- New fonts: Source Sans 3 and Source Serif 4. With JetBrains Mono the payload
+  is 207 KiB.
+- New hues: route red, map blue and woodland green.
+- Blue-tinted neutrals, radius 2, tint washes that carry meaning, and spaced
+  capitals on section kickers.
+- No pattern under data. Joe found that the grid ground of round one made a
+  chart harder to read.
+
+The advice before the choice was 04 Manual, then 02 Unigrid, then 01 Ink.
 
 **D2. Migrate, or carry forward?** On 2026-12-05 Joe chose carry forward with
 no migration.
@@ -604,6 +687,42 @@ no migration.
    and generators, and no framework code.
 2. Stay in `projects/factory/discord/libs/house/`.
 3. Inside `projects/jomcgi-site/`.
+
+**D16. Which motion level is the default?**
+[Round two](survey-round-2.html) shows the four levels of section 8.1.
+Joe named two references on 2026-12-23, before he saw round two. Linear is
+the model for interactions: "CRISP is ideal". The Pudding is the model for a
+page that shares information, and he asked if that style suits such a page
+more than a page that a person operates. That is option 1. Quiet is the
+Linear register. Plotted is the first half of the Pudding register, and the
+story page of [round three](survey-round-3.html) is the second half.
+1. Plotted for a report, an explainer and a decision. Quiet for a console,
+   which a person opens many times a day.
+2. Plotted on every page.
+3. Quiet on every page. The 200 ms cap of round one stays.
+4. Lively for a page that a person opens once. It needs a blur as a start
+   state and a budget of 1.4 s for a draw.
+
+**D17. Which ideas of Riso and Plate does Survey take?** Joe liked the
+general look of both directions and found the execution weak. He asked if
+Survey could and should take some of their ideas (2026-12-23). The creative
+lead says yes for three ideas, because a map sheet already has each one
+([before and after](evidence/survey-marks-before-after.webp),
+[four colourways](evidence/survey-colourways.webp)).
+
+| Idea | From | On a map sheet | Cost |
+| --- | --- | --- | --- |
+| The marker | Riso's highlighter | A walker marks a route. Here the key numbers of the claim have a wash of the focal tint | None. The tint lies under a data value |
+| Overprint | Riso's two inks | Layers of tint print over each other. Two series that share a column are tints with a fine outline. In the dark theme the focal series lies in front | A tint has less contrast than a solid bar. The outline carries the 3:1 edge |
+| A colourway for each project | Plate | Each map series has its own cover colour | None. `docs/visuals.md` already gives each project one listed colourway. The four listed ones keep their hues on Survey's grounds |
+
+Survey leaves out the hard shadows and the stamps of Riso and the colour
+planes without borders of Plate. They work against a clean page.
+
+1. Take all three. [Round three](survey-round-3.html) shows them behind a
+   switch, beside Survey as chosen.
+2. Take the marker and the colourways. Paired bars stay solid.
+3. Take none until a real page needs one.
 
 ### Before P4
 
@@ -652,6 +771,14 @@ the landing page, runbooks, the join page and two Grimoire themes.
 1. Count the live pages that load it. Remove it at zero.
 2. Rewrite the old pages onto `house-3`, then remove it.
 
+**D18. Does a work row grow into its own sheet?** It is the move of a photo
+that grows from its thumbnail on a phone. A row keeps its title while it
+becomes the page of that record, and it goes back to its place in the list.
+The console opens a row in place today.
+1. Mock it on the console page in round four, beside the fold of today.
+2. Leave it until the factory site work in P3, where the pages exist.
+3. Drop it.
+
 ## 13. Risks and open points
 
 | Point | State |
@@ -663,14 +790,15 @@ the landing page, runbooks, the join page and two Grimoire themes.
 | Roam host memory use | No figure found. R0 measures it |
 | Where the render gate's browser runs | Open. It needs a design before P2 |
 | Bosun's live visual prompt is outside the repository | Open (audit Q1). P2 needs its location |
-| Font payload of the chosen direction | [02](02-aesthetic-directions.md) lists it for each direction |
+| Font payload of Survey | 207 KiB for three families ([02](02-aesthetic-directions.md#what-each-direction-asks-joe-to-change)) |
 | Pages behind sign-in were not audited | The landing page, live runbooks, viewers, Grafana and real artifacts |
 | The showcase's live host is a simulation | It shows the states. It proves nothing about Roam |
 
 ## 14. What this folder already proves
 
 - **Tokens and gates.** [tools/](tools/README.md) measures and repairs a token
-  file. [tokens/](tokens/gate-report.md) holds ten gated directions.
+  file. [tokens/](tokens/gate-report.md) holds ten gated directions, and the
+  four listed colourways on the grounds of Survey.
 - **Adapters.** [tokens/out/](tokens/out/README.md) holds six generated files
   for each direction, in each surface's own names.
 - **Pieces and directions.** [showcase.html](showcase.html) renders four
@@ -682,3 +810,12 @@ the landing page, runbooks, the join page and two Grimoire themes.
 - **The render gate.** `showcase-src/verify.mjs` runs the checks of section 9
   over every direction, theme and width. The last run passed 178 states with
   0 failures: 160 page states and 18 explorer states.
+- **The motion layer.** [survey-round-2.html](survey-round-2.html) runs the
+  moves of section 8.1 at four levels, in 41 kB of script and stylesheet. The
+  motion checks passed 48 states with 0 failures. Each level ends in the Still
+  page to the pixel, and the first phone screen keeps its reading budget.
+- **The story piece.** [survey-round-3.html](survey-round-3.html) tells one
+  result in nine steps from plain HTML, in 18 kB. The story checks passed 17
+  states with 0 failures. A fast scroll gives each mark one move, and the page
+  is a plain document in print, in an inline host and without script.
+- **The choice.** Joe chose Survey from the showcase, on a phone (D1).

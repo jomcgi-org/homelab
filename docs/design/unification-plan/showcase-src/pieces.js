@@ -167,6 +167,7 @@
       overlap: num('--chart-pair-overlap', 0),
       barShare: num('--chart-bar-share', 0.72),
       barSize: num('--chart-bar-size', 20),
+      rowSize: num('--chart-row-size', 0),
       height: num('--chart-height', el.clientWidth < 480 ? 230 : 290),
     };
   }
@@ -422,7 +423,7 @@
     const max = Math.max(...d.rows.map((r) => r.values[0]));
     const full = W - x0 - valueW;
     const barH = sw.barSize;
-    const rowH = stacked ? barH + 36 : Math.max(barH + 16, 38);
+    const rowH = stacked ? barH + 36 : sw.rowSize || Math.max(barH + 16, 38);
     const H = rowH * d.rows.length + (stacked ? -6 : 4);
     d.rows.forEach((r, i) => {
       const role = roleOf(r);
@@ -457,8 +458,12 @@
       if (!width) return;
       last = width;
       DRAW[data.type](plot, data, width, chartSwitches(box));
+      // The motion layer binds to the new marks.
+      box.dispatchEvent(new CustomEvent('pieces:draw', { bubbles: true }));
     };
     new ResizeObserver(() => Math.floor(box.clientWidth) !== last && draw()).observe(box);
+    // The story piece sizes its charts from the window, then draws them again.
+    box.redraw = draw;
     draw();
     // A second draw only if the first one measured a stand-in font.
     if (document.fonts.status !== 'loaded') redraws.push(draw);
@@ -498,7 +503,12 @@
       const px = (side) => parseFloat(cs[`border${side}Width`]);
       const w = r.width - px('Left') - px('Right') - (el.offsetWidth - el.clientWidth - Math.round(px('Left')) - Math.round(px('Right')));
       const tall = r.height - px('Top') - px('Bottom') - (el.offsetHeight - el.clientHeight - Math.round(px('Top')) - Math.round(px('Bottom')));
-      const x = r.left + scrollX + px('Left'), y = r.top + scrollY + px('Top');
+      let x = r.left + scrollX + px('Left'), y = r.top + scrollY + px('Top');
+      // A block that rises or slides is measured where it will stand.
+      for (let e = el; e; e = e.parentElement) {
+        const { transform } = getComputedStyle(e);
+        if (transform !== 'none') { const m = new DOMMatrix(transform); x -= m.m41; y -= m.m42; }
+      }
       for (const cue of cues) {
         const end = cue.dataset.edge === 'end';
         const [a, b] = end ? [cs.borderTopRightRadius, cs.borderBottomRightRadius] : [cs.borderTopLeftRadius, cs.borderBottomLeftRadius];
@@ -510,6 +520,7 @@
       }
     };
     el.addEventListener('scroll', sync, { passive: true });
+    place.cues = cues;
     scrollers.set(el, place);
     const watch = new ResizeObserver(place);
     watch.observe(el);
@@ -678,7 +689,17 @@
     const label = () => { fold.textContent = list.hasAttribute('data-open') ? 'Fold' : `${list.children.length} here`; };
     list.after(fold);
     host.presence.subscribe((people) => {
-      list.replaceChildren(...people.map(who));
+      // A person who stays keeps the same element, so only a newcomer is new.
+      const here = new Map([...list.children].map((li) => [li.dataset.who, li]));
+      people.forEach((person, i) => {
+        const li = here.get(person.id) ?? who(person);
+        const { activity, role } = person, note = $('.who-note', li), text = activity || role;
+        if (activity) li.dataset.activity = activity;
+        else delete li.dataset.activity;
+        if (note && note.textContent !== text) note.textContent = text;
+        if (list.children[i] !== li) list.insertBefore(li, list.children[i] ?? null);
+      });
+      while (list.children.length > people.length) list.lastElementChild.remove();
       label();
     });
   }
@@ -759,6 +780,7 @@
     function showDispatch(slot, action, say, from) {
       const el = h('div', 'dispatch');
       el.setAttribute('role', 'status');
+      el.style.setProperty('--undo', `${UNDO_MS}ms`);
       const what = h('p', 'dispatch-what');
       what.append(h('b', '', 'Send to Bosun:'), ` ${say}`);
       const undo = h('button', 'btn', 'Undo');
@@ -878,8 +900,15 @@
   /* ==== Start ========================================================= */
 
   function setTheme(theme) {
-    if (theme === 'light' || theme === 'dark') root.dataset.theme = theme;
-    else delete root.dataset.theme;
+    const next = theme === 'light' || theme === 'dark' ? theme : undefined;
+    if (root.dataset.theme === next) return;
+    const turn = () => {
+      if (next) root.dataset.theme = next;
+      else delete root.dataset.theme;
+    };
+    // The motion layer may cross-fade the change.
+    if (window.Motion?.change) window.Motion.change(turn);
+    else turn();
   }
   if (params.has('theme')) setTheme(params.get('theme'));
 
@@ -910,6 +939,7 @@
     placeCues();
     shown = true;
     post?.();
+    document.dispatchEvent(new CustomEvent('pieces:show'));
   };
   document.fonts.ready.then(() => { redraws.forEach((draw) => draw()); show(); });
   setTimeout(() => shown || show(), 1000);
@@ -931,6 +961,8 @@
       parent.postMessage({ type: 'specimen:key', id, key: e.key }, '*');
     });
   }
-  window.Pieces = { LocalHost, SimLiveHost, hosts, setTheme, setConnection };
+  /** The scroll cues of every scroller inside an element. */
+  const cuesIn = (el) => [...scrollers].flatMap(([scroller, place]) => (el.contains(scroller) ? place.cues : []));
+  window.Pieces = { LocalHost, SimLiveHost, hosts, setTheme, setConnection, placeCues, cuesIn };
   root.dataset.ready = '';
 })();

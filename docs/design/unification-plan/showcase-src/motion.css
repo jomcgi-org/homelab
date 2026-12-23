@@ -1,0 +1,135 @@
+/* Motion: see HOOKS.md "Motion". Nothing here applies until the root has
+   data-motion. motion.js reads the tokens as numbers. */
+
+/* Tokens: one set for each level */
+
+[data-motion] {
+  --m-press: 90ms;
+  --m-fast: 140ms;
+  --m-base: 200ms;
+  --m-slow: 320ms;
+  --m-draw: 700ms;
+  --m-gap: 45ms;
+  --m-rise: 0px;
+  --m-press-scale: 0.97;
+  --e-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --e-io: cubic-bezier(0.65, 0, 0.35, 1);
+  /* Damped spring, damping ratio 1 (critical): it lands and never passes. */
+  --e-spring: linear(0, 0.055, 0.173, 0.31, 0.442, 0.559, 0.657, 0.737, 0.801, 0.85, 0.888, 0.917, 0.939, 0.955, 0.967, 0.976, 0.983, 0.987, 0.991, 0.993, 0.995, 0.997, 0.998, 0.998, 1);
+
+  /* For a CSS rule: the same times, scaled by Motion.rate(). */
+  --t-press: calc(var(--m-press) * var(--m-scale, 1));
+  --t-fast: calc(var(--m-fast) * var(--m-scale, 1));
+  --t-base: calc(var(--m-base) * var(--m-scale, 1));
+}
+[data-motion="plotted"] { --m-base: 220ms; --m-rise: 6px; }
+[data-motion="lively"] {
+  --m-fast: 160ms;
+  --m-base: 300ms;
+  --m-slow: 520ms;
+  --m-draw: 1100ms;
+  --m-gap: 70ms;
+  --m-rise: 16px;
+  --m-press-scale: 0.95;
+  /* Damped spring, damping ratio 0.59: it passes the end by 10%, once. */
+  --e-spring: linear(0, 0.05, 0.171, 0.33, 0.499, 0.659, 0.798, 0.91, 0.994, 1.05, 1.084, 1.098, 1.099, 1.09, 1.076, 1.059, 1.043, 1.027, 1.015, 1.005, 0.998, 0.993, 0.991, 0.99, 0.99, 0.992, 0.993, 0.995, 0.996, 0.998, 0.999, 1, 1);
+}
+
+/* Geometry that the moves need */
+
+[data-motion] {
+  /* A panel that slides in must not widen the page. */
+  .page { overflow-x: clip; }
+  /* A bar grows from its own edge, not from the corner of the drawing. */
+  .chart-svg :is(.bar, .point) { transform-box: fill-box; transform-origin: center; }
+  /* A wash is as wide as its words. */
+  .readout { width: fit-content; }
+  .row-facts { justify-self: start; }
+}
+
+/* The odometer: the final digit is in the flow, the others stand above it. */
+.m-count { white-space: nowrap; }
+.m-digit { display: inline-block; clip-path: inset(0); }
+.m-strip { position: relative; display: inline-block; }
+.m-before { position: absolute; left: 0; bottom: 100%; white-space: pre; }
+
+/* The selected look on its way, under the words of every item. */
+[data-slide] { isolation: isolate; }
+[data-slide-from] { position: relative; }
+.m-ghost { position: absolute; z-index: -1; left: 0; top: 0; box-sizing: border-box; transform-origin: 0 0; pointer-events: none; }
+
+/* Clip the height only: a body can reach into the margin. */
+[data-fold] { overflow-y: clip; }
+
+/* Scrub: every level */
+
+[data-motion] {
+  .chart:is([data-type="line"], [data-type="bars"], [data-type="paired"]) .chart-plot { touch-action: pan-y; -webkit-tap-highlight-color: transparent; }
+  .chart[data-scrub] :is(.bar, .point):not([data-snap]) { opacity: 0.35; }
+  .chart[data-scrub] [data-for="note"] { display: block; fill: var(--chart-paper, var(--ground)); }
+}
+.m-hair { stroke: var(--ink); stroke-width: 1px; }
+.m-ring { fill: var(--chart-paper, var(--ground)); stroke: var(--focal); stroke-width: 2px; }
+.m-ring[data-role="comparison"] { stroke: var(--comparison); }
+.m-readout {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 3);
+  padding: calc(var(--u) * 0.5) calc(var(--u) * 2);
+  font-family: var(--font-label);
+  font-size: 14px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--ink);
+  border-radius: var(--r-control);
+  pointer-events: none;
+}
+.m-readout > span { display: inline-flex; align-items: center; gap: calc(var(--u) * 1.5); }
+.m-readout b { font-weight: 600; }
+.m-readout i { width: 8px; height: 8px; background: var(--focal); }
+.m-readout i[data-role="comparison"] { background: var(--comparison); }
+
+/* Moves that need no script */
+
+@keyframes m-pulse { 50% { opacity: 0.35; } }
+@keyframes m-check { from { transform: scale(0.6); } }
+
+@media (prefers-reduced-motion: no-preference) {
+  :is([data-motion="quiet"], [data-motion="plotted"], [data-motion="lively"]) {
+    /* Press: down at once, back on the spring. */
+    .btn { transition: opacity var(--t-fast), transform var(--t-base) var(--e-spring); }
+    .seg button { transition: transform var(--t-base) var(--e-spring); }
+    :is(.btn, .seg button):active:not(:disabled) { transform: scale(var(--m-press-scale)); transition-duration: var(--t-press); transition-timing-function: var(--e-out); }
+    :is(summary, [role="tab"]) { transition: background-color var(--t-fast) var(--e-out); }
+    :is(summary, [role="tab"]):active { background-color: var(--band); transition-duration: 0s; }
+    .toggle input:checked::before { animation: m-check calc(180ms * var(--m-scale, 1)) var(--e-spring); }
+
+    .chev { transition: transform var(--t-base) var(--e-out); }
+    details[data-fold="close"] > summary .chev { transform: none; }
+    .tabs { scroll-behavior: smooth; }
+
+    [data-sync="syncing"] .sync-mark { animation: m-pulse calc(900ms * var(--m-scale, 1)) ease-in-out infinite; }
+
+    .chart-svg :is(.bar, .point) { transition: opacity var(--t-fast); }
+    :is(.m-hair, .m-readout) { transition: transform calc(90ms * var(--m-scale, 1)) var(--e-out); }
+  }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :is([data-motion="quiet"], [data-motion="plotted"], [data-motion="lively"]) :is(summary, [role="tab"]):hover { background-color: var(--band); transition-duration: 0s; }
+}
+
+/* Turn: the old picture takes no clicks. */
+::view-transition { pointer-events: none; }
+::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root) { animation-duration: calc(200ms * var(--m-scale, 1)); }
+
+/* The reading route: lively only. */
+.m-route { position: fixed; inset: 0 0 auto; z-index: 6; border-top: 3px dashed var(--focal); clip-path: inset(0 100% 0 0); pointer-events: none; }
+
+@media print { .m-route { display: none; } }

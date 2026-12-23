@@ -1,0 +1,85 @@
+{
+  "base": "survey",
+  "file": "survey-round-3",
+  "title": "Survey, round three: a story page and three borrowed marks",
+  "search": "An explorer of one page design, called Survey, with ideas taken from two other designs. Choose a state (as chosen, with marks, or in project colours), one of four sample pages (story, report, decision, console), light or dark, and phone or desktop. The story page tells a result step by step: a figure stays in place and changes while the text moves past. Also called a scroll-told story, a scrollytelling demo or a design comparison.",
+  "pages": ["story", "report", "decision", "console"],
+  "pageAttrs": {
+    "console": { "data-motion": "quiet" }
+  },
+  "round": {
+    "noun": "state",
+    "plural": "states",
+    "count": "three",
+    "start": "marked",
+    "startWide": "ten",
+    "store": "showcase-round3-shortlist",
+    "motion": true,
+    "labels": {
+      "ruleChanges": "Rule change it needs",
+      "type": "Colour",
+      "lineage": "Taken from"
+    },
+    "gridNote": "First screens of sample pages. Choose one to open it. The story page is the new one: scroll it."
+  },
+  "variants": [
+    {
+      "id": "chosen",
+      "number": "A",
+      "name": "As chosen",
+      "attrs": {
+        "data-motion": "plotted"
+      },
+      "thesis": "Survey as chosen in round one, with the motion of round two. The base for the comparison.",
+      "moves": [
+        "The story page: a figure stays in place and changes while the text moves past.",
+        "A report, an explainer and a decision draw their data. A console only answers a touch."
+      ],
+      "bestFor": "A reader who wants the sheet as plain as it can be.",
+      "weakestAt": "The key numbers of a claim look the same as the words around them.",
+      "ruleChanges": "The rule changes of Survey itself, and no more.",
+      "type": "Route red, map blue and woodland green on every page.",
+      "lineage": "Round one and round two."
+    },
+    {
+      "id": "marked",
+      "number": "B",
+      "name": "Marked",
+      "attrs": {
+        "data-motion": "plotted",
+        "data-marks": "marker overprint"
+      },
+      "thesis": "Two ideas from Riso, drawn as a map sheet has them: a marker on the key numbers, and tints that print over each other.",
+      "moves": [
+        "Marker: the key numbers of the claim have a wash of the focal tint.",
+        "Overprint: two series that share a column are tints with a fine outline. Where they cross, the tints mix.",
+        "In the dark theme the focal series lies in front of the other."
+      ],
+      "bestFor": "A report or a story, where one claim and one comparison carry the page.",
+      "weakestAt": "A tint has less contrast than a solid bar. The outline carries the edge.",
+      "ruleChanges": "None. The wash lies under a data value, and the tints are data.",
+      "type": "Route red, map blue and woodland green on every page.",
+      "lineage": "Riso: the highlighter and the two inks."
+    },
+    {
+      "id": "project",
+      "number": "C",
+      "name": "Project colours",
+      "attrs": {
+        "data-motion": "plotted",
+        "data-marks": "marker overprint",
+        "data-colours": "project"
+      },
+      "thesis": "Marked, and each page takes the listed colourway of its project. One grammar then draws every project in its own colours.",
+      "moves": [
+        "The story and the report use Jasper, the decision Russet, the console Eosine.",
+        "The key in the hero names each colour once, and every chart follows it."
+      ],
+      "bestFor": "A house with many projects: a reader knows the project from its colours.",
+      "weakestAt": "The red route of Survey is no longer the same on every page.",
+      "ruleChanges": "None. The house guide already gives each project one listed colourway.",
+      "type": "Jasper, Peach, Russet or Eosine: the four listed colourways, each with its hues as listed.",
+      "lineage": "Plate: one colourway for each page, and a key that names it."
+    }
+  ]
+}

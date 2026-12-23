@@ -52,6 +52,7 @@ ol { padding: 0; list-style: none; }
 .arrow.right { transform: translateX(-2px) rotate(-45deg); }
 .arrow.down { transform: translateY(-2px) rotate(45deg); }
 .half { width: 18px; height: 18px; border: 2px solid currentColor; border-radius: 50%; background: linear-gradient(90deg, currentColor 50%, transparent 50%); }
+.again { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* The mark of a kept (check) or dropped (cross) direction. */
 .glyph { flex: none; position: relative; display: none; width: 14px; height: 14px; }
 .glyph[data-mark] { display: inline-block; }
@@ -88,6 +89,8 @@ ol { padding: 0; list-style: none; }
 .tools[data-open] { display: grid; }
 .tool { display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: center; font-size: 14px; }
 .tool .seg button { flex: 1 1 auto; }
+.tool-row { display: flex; gap: 8px; }
+.tool-row .seg { flex: 1 1 auto; }
 #scale-note { font-size: 14px; color: var(--fg2); }
 #scale-note:empty { display: none; }
 

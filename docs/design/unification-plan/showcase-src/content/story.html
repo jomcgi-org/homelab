@@ -1,0 +1,111 @@
+<main class="page" data-page="story">
+  <header class="hero">
+    <p class="kicker" data-no="5"><span class="kicker-name">Story</span> <span class="kicker-rev">rev 22 Dec</span></p>
+    <h1>Review got faster: <em>2.6 rounds</em> fell to <em>1.4</em> in five weeks</h1>
+    <p class="lede">One rule change did most of it. Scroll to follow the line.</p>
+    <dl class="meta">
+      <div data-k="period"><dt>Period</dt><dd>17 Nov–21 Dec 2026</dd></div>
+      <div data-k="state"><dt>State</dt><dd><span class="state" data-state="shipped">Healthy</span></dd></div>
+      <div data-k="as-of"><dt>As of</dt><dd>22 Dec, 08:00 UTC</dd></div>
+    </dl>
+    <ul class="roles" aria-label="Colour key">
+      <li data-role="focal">this week</li>
+      <li data-role="comparison">last week</li>
+      <li data-role="third">target</li>
+    </ul>
+  </header>
+
+  <section class="section story">
+    <div class="section-head"><h2>The line</h2><span class="head-fact">nine steps</span></div>
+
+    <div class="scene">
+      <figure class="figure scene-figure">
+        <figcaption class="claim">Review rounds per merged PR fell under the 1.5 target</figcaption>
+        <table class="table" data-chart="line" data-focal="Rounds" data-target="1.5" data-target-label="target 1.5" data-note-at="W49" data-note="severity rule narrowed">
+          <caption>Median review rounds per merged PR, by week</caption>
+          <thead><tr><th scope="col">Week</th><th scope="col" class="num">Rounds</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">W47</th><td class="num">2.6</td></tr>
+            <tr><th scope="row">W48</th><td class="num">2.1</td></tr>
+            <tr><th scope="row">W49</th><td class="num">1.9</td></tr>
+            <tr><th scope="row">W50</th><td class="num">1.7</td></tr>
+            <tr><th scope="row">W51</th><td class="num">1.4</td></tr>
+          </tbody>
+        </table>
+        <p class="source">Source: factory delivery database · Median review rounds per merged PR · Weeks 47–51, 2026</p>
+      </figure>
+      <ol class="scene-steps">
+        <li data-upto="W47" data-without="target note"><p>Five weeks ago a change went back to its author <em>2.6 times</em> before it merged.</p></li>
+        <li data-upto="W48" data-without="target note"><p>Each round is a wait. Review already takes 14 of the 31 minutes that a change needs.</p></li>
+        <li data-upto="W49" data-without="target"><p>In week 49 the severity rule narrowed. The reviewer now blocks a change only if someone would be harmed.</p></li>
+        <li><p>Two weeks later the line crossed the target of 1.5. Week 51 closed at <em>1.4</em>.</p></li>
+      </ol>
+    </div>
+
+    <div class="scene">
+      <figure class="figure scene-figure">
+        <figcaption class="claim">Midweek carried the gain: 31 merged on Wednesday against 20 a week before</figcaption>
+        <table class="table" data-chart="paired" data-focal="This week">
+          <caption>Merged PRs per day, this week and last week</caption>
+          <thead><tr><th scope="col">Day</th><th scope="col" class="num" data-label="last week 125">Last week</th><th scope="col" class="num" data-label="this week 148">This week</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Mon</th><td class="num">19</td><td class="num">24</td></tr>
+            <tr><th scope="row">Tue</th><td class="num">22</td><td class="num">27</td></tr>
+            <tr><th scope="row">Wed</th><td class="num">20</td><td class="num">31</td></tr>
+            <tr><th scope="row">Thu</th><td class="num">21</td><td class="num">27</td></tr>
+            <tr><th scope="row">Fri</th><td class="num">20</td><td class="num">18</td></tr>
+            <tr><th scope="row">Sat</th><td class="num">13</td><td class="num">12</td></tr>
+            <tr><th scope="row">Sun</th><td class="num">10</td><td class="num">9</td></tr>
+          </tbody>
+        </table>
+        <p class="source">Source: factory delivery database · Merged PRs per day · 8–21 Dec 2026</p>
+      </figure>
+      <ol class="scene-steps">
+        <li data-series="Last week"><p>Fewer rounds mean more merges. Last week the factory merged <em>125</em> changes.</p></li>
+        <li><p>This week it merged <em>148</em>. Monday to Thursday each beat the same day a week before.</p></li>
+        <li data-focus="Wed"><p>Wednesday carried the most: <em>31</em> merged against 20.</p></li>
+      </ol>
+    </div>
+
+    <div class="scene">
+      <figure class="figure scene-figure">
+        <figcaption class="claim">Review is the longest handoff: 14 of 31 median minutes</figcaption>
+        <table class="table" data-chart="hbars" data-focal="Review" data-unit="min">
+          <caption>Median minutes per stage</caption>
+          <thead><tr><th scope="col">Stage</th><th scope="col" class="num">Minutes</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Claim</th><td class="num">1</td></tr>
+            <tr><th scope="row">Build</th><td class="num">8</td></tr>
+            <tr><th scope="row">Check</th><td class="num">7</td></tr>
+            <tr><th scope="row">Review</th><td class="num">14</td></tr>
+            <tr><th scope="row">Land</th><td class="num">1</td></tr>
+          </tbody>
+        </table>
+        <p class="source">Source: factory delivery database · Median minutes per stage · Week 51, 2026</p>
+      </figure>
+      <ol class="scene-steps">
+        <li data-focus="Review"><p>Review is still the longest stage: <em>14</em> of 31 minutes.</p></li>
+        <li><p>The next gain is in the queue. Ejections rose from 12 to 19 this week, and one shared lock file caused most of them.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>What happens next</h2><span class="head-fact">one change</span></div>
+    <div class="section-body">
+      <aside class="callout" data-tone="note">
+        <strong class="callout-title">Note</strong>
+        <p>The lock file leaves the shared path this week. The next report shows if ejections fall.</p>
+      </aside>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <dl class="prov">
+      <div><dt>Source</dt><dd>Factory delivery database</dd></div>
+      <div><dt>Metric</dt><dd>Review rounds per PR, merged PRs, median minutes per stage</dd></div>
+      <div><dt>As of</dt><dd>22 Dec 2026, 08:00 UTC</dd></div>
+      <div><dt>Made by</dt><dd>Bosun</dd></div>
+    </dl>
+  </footer>
+</main>

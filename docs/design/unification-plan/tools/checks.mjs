@@ -13,17 +13,21 @@ export const tintsOf = (roles) =>
     Object.entries(TINTS).map(([tint, hue]) => [tint, mix(roles.ground, roles[hue], TINT_SHARE)]),
   );
 
-// One view per direction; plate gets one view per colourway.
+// One view per direction; plate gets one view per colourway. A direction
+// that shows its colourways only on request (colourwaysWhen) has hues of its
+// own, so its base block is a view too.
 export function viewsOf(tokens) {
   return Object.entries(tokens.directions).flatMap(([dir, d]) => {
-    if (!d.colourways) return [{ id: dir, dir, light: d.light, dark: d.dark }];
-    return Object.entries(d.colourways).map(([colourway, c]) => ({
+    const base = { id: dir, dir, light: d.light, dark: d.dark };
+    if (!d.colourways) return [base];
+    const ways = Object.entries(d.colourways).map(([colourway, c]) => ({
       id: `${dir}/${colourway}`,
       dir,
       colourway,
       light: { ...d.light, ...c.light },
       dark: { ...d.dark, ...c.dark },
     }));
+    return d.colourwaysWhen ? [base, ...ways] : ways;
   });
 }
 

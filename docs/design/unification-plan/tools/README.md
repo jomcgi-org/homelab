@@ -37,3 +37,7 @@ flowchart LR
 5. Plane text keeps the seed if it reaches 4.5:1. If not, it takes the direction's ink or paper, and pure black or white only when neither reaches 4.5:1.
 
 To change a colour, edit the seed file and run the four commands. Do not edit `tokens/` by hand.
+
+## Colourways
+
+A direction can list `colourways` in the seed: each one replaces the data hues. Plate has no hues of its own, so its views are its four colourways. A direction that also sets `colourwaysWhen` keeps its own hues as the base view. Its stylesheet applies a colourway only where the root also matches that selector. Survey uses `[data-colours="project"]`.

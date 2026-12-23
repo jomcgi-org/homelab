@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Builds ../showcase.html (one self-contained file), the standalone
 // specimens in dist/ and dist/showcase-artifact.html, the same explorer for a
-// host that frames it at a fixed size. See HOOKS.md "Build and verify".
+// host that frames it at a fixed size. Then one page for each later round
+// (round2.json, round3.json). See HOOKS.md "Build and verify".
 //   node build.mjs            build everything
 //   node build.mjs ink manual write only the dist/ specimens of these directions
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -13,8 +14,10 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const read = (...p) => readFile(path.join(ROOT, ...p), 'utf8');
 
 const PAGES = ['report', 'explainer', 'decision', 'console'];
+/** Pages that only a later round shows. Each is built when its file exists. */
+const MORE_PAGES = ['story'];
 /** Plate keeps one colourway per project, shown here as one per page. */
-const COLOURWAY = { report: 'jasper', explainer: 'peach', decision: 'russet', console: 'eosine' };
+const COLOURWAY = { report: 'jasper', explainer: 'peach', decision: 'russet', console: 'eosine', story: 'jasper' };
 
 const kebab = (s) => s.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
 
@@ -47,7 +50,22 @@ const pages = JSON.parse(await read('content', 'pages.json'));
 const fonts = await loadFonts(ROOT);
 const piecesCss = await read('pieces.css');
 const piecesJs = await read('pieces.js');
+/* The motion layer is part of the kit. It does nothing until the root has
+   data-motion, so a page without that attribute is the page as before. */
+const optional = (name) => read(name).catch(() => '');
+const motionCss = await optional('motion.css');
+const motionJs = await optional('motion.js');
+/* The story piece: a figure that stays in place while its steps pass. Its
+   script goes only to a page that holds a story. */
+const storyCss = await optional('story.css');
+const storyJs = await optional('story.js');
 const content = Object.fromEntries(await Promise.all(PAGES.map(async (p) => [p, await read('content', `${p}.html`)])));
+for (const p of MORE_PAGES) {
+  const html = await optional(path.join('content', `${p}.html`));
+  if (html && pages[p]) content[p] = html;
+}
+const extra = MORE_PAGES.filter((p) => content[p]);
+const scriptsFor = (page) => [piecesJs, motionJs, page === 'story' ? storyJs : ''].filter(Boolean);
 
 for (const d of directions) {
   const css = await read('directions', `${d.id}.css`);
@@ -60,7 +78,7 @@ for (const d of directions) {
   d.css = `@layer tokens, pieces, direction;\n@layer tokens {\n${tokens.css}\n}`;
   d.grammar = `@layer direction {\n${css}\n}`;
 }
-const pieces = `@layer pieces {\n${piecesCss}\n}`;
+const pieces = `@layer pieces {\n${piecesCss}\n${motionCss}\n${storyCss}\n}`;
 
 /** The same document shape the explorer builds at run time (explorer.js). */
 function specimen(d, page) {
@@ -77,7 +95,7 @@ function specimen(d, page) {
 </head>
 <body>
 <!--content-->${content[page]}<!--/content-->
-<script>${piecesJs}</script>
+${scriptsFor(page).map((js) => `<script>${js}</script>`).join('\n')}
 </body>
 </html>
 `;
@@ -87,7 +105,7 @@ const only = process.argv.slice(2).filter((a) => !a.startsWith('-'));
 await mkdir(path.join(ROOT, 'dist'), { recursive: true });
 for (const d of directions) {
   if (only.length && !only.includes(d.id)) continue;
-  for (const page of PAGES) await writeFile(path.join(ROOT, 'dist', `${d.id}-${page}.html`), specimen(d, page));
+  for (const page of [...PAGES, ...extra]) await writeFile(path.join(ROOT, 'dist', `${d.id}-${page}.html`), specimen(d, page));
 }
 
 if (only.length) {
@@ -102,12 +120,14 @@ const data = {
   pages: PAGES.map((id) => ({ id, ...pages[id], colourway: COLOURWAY[id], html: content[id] })),
   directions: directions.map(({ css, grammar, ...d }) => ({ ...d, css: strip(css), grammar: strip(grammar) })),
   pieces: { css: strip(pieces), js: piecesJs },
+  // Its own script: a fault in the motion layer cannot stop the kit.
+  ...(motionJs ? { motion: { js: motionJs } } : {}),
   fonts: Object.fromEntries(Object.entries(fonts).filter(([f]) => directions.some((d) => d.fonts.includes(f))).map(([f, v]) => [f, v.faces.map(({ css, data }) => ({ css, data }))])),
 };
 const json = JSON.stringify(data).replace(/</g, '\\u003c');
 const shell = await read('explorer', 'index.html');
 const parts = { css: await read('explorer', 'explorer.css'), data: json, js: await read('explorer', 'explorer.js') };
-const fill = (page) => Object.entries(parts).reduce((text, [name, part]) => text.split(`/*${name}*/`).join(part), page);
+const fill = (page, from = parts) => Object.entries(from).reduce((text, [name, part]) => text.split(`/*${name}*/`).join(part), page);
 const html = fill(shell);
 const out = path.join(ROOT, '..', 'showcase.html');
 await writeFile(out, html);
@@ -122,6 +142,34 @@ const mark = (text, from, to) => {
 };
 const framed = fill(mark(mark(shell, '<html lang="en">', '<html lang="en" data-host="screen">'), '</title>', `</title>\n<meta name="claude:search" content="${SEARCH}">`));
 await writeFile(path.join(ROOT, 'dist', 'showcase-artifact.html'), framed);
+
+/* A later round: the same shell with another list. Each entry is one
+   direction with more attributes on its root, such as a level of motion. A
+   round can name its own pages, and attributes that one page adds. */
+const pageData = (id, attrs) => ({ id, ...pages[id], colourway: COLOURWAY[id], html: content[id], ...(attrs ? { attrs } : {}) });
+for (const file of ['round2.json', 'round3.json']) {
+  const text = await optional(file);
+  if (!text) continue;
+  const round = JSON.parse(text);
+  const base = directions.find((d) => d.id === round.base);
+  const ids = (round.pages ?? PAGES).filter((id) => content[id]);
+  const roundData = {
+    round: round.round,
+    pages: ids.map((id) => pageData(id, round.pageAttrs?.[id])),
+    directions: round.variants.map((v) => ({ ...v, base: base.id, fonts: base.fonts, css: strip(base.css), grammar: strip(base.grammar) })),
+    pieces: data.pieces,
+    ...(data.motion ? { motion: data.motion } : {}),
+    ...(storyJs && ids.includes('story') ? { story: { js: storyJs } } : {}),
+    fonts: Object.fromEntries(Object.entries(data.fonts).filter(([f]) => base.fonts.includes(f))),
+  };
+  const roundParts = { ...parts, data: JSON.stringify(roundData).replace(/</g, '\\u003c') };
+  const roundShell = mark(shell, '<title>Ten design directions, one set of sample pages</title>', `<title>${round.title}</title>`);
+  const page = fill(roundShell, roundParts);
+  await writeFile(path.join(ROOT, '..', `${round.file}.html`), page);
+  const framedRound = fill(mark(mark(roundShell, '<html lang="en">', '<html lang="en" data-host="screen">'), '</title>', `</title>\n<meta name="claude:search" content="${round.search}">`), roundParts);
+  await writeFile(path.join(ROOT, 'dist', `${round.file}-artifact.html`), framedRound);
+  console.log(`${round.file}.html ${(Buffer.byteLength(page) / 1e6).toFixed(2)} MB`);
+}
 
 const mb = Buffer.byteLength(html) / 1e6;
 console.log(`showcase.html ${mb.toFixed(2)} MB (target 1.8, limit 2.5)`);

@@ -1,0 +1,75 @@
+/* Story: a figure stays in place while its steps pass. HOOKS.md "Story" has
+   the contract. Pen is the drawn share of a line, grow the length of a bar,
+   on shows a part. Only these numbers move, so a new step takes each mark on
+   from where it is. */
+@property --story-pen { syntax: "<number>"; inherits: true; initial-value: 1; }
+@property --story-grow { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --story-on { syntax: "<number>"; inherits: false; initial-value: 1; }
+
+.story { counter-reset: scene-step; }
+.scene + .scene { margin-top: calc(var(--u) * 14); }
+.scene-pin > .claim + * { margin-top: calc(var(--u) * 4); }
+.scene-steps { margin-top: calc(var(--u) * 6); }
+.scene-steps li { counter-increment: scene-step; position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: calc(var(--u) * 3); padding-bottom: calc(var(--u) * 5); }
+.scene-steps li::before { content: counter(scene-step); min-width: 1.5em; font: 600 16px / 1.7 var(--font-label); }
+.scene-steps p { max-width: 36em; font-size: 18px; line-height: 1.5; }
+
+@media screen {
+  .story[data-live] {
+    /* The pin holds at the top. The source closes the scene. */
+    .scene { display: grid; grid-template: var(--story-pin) auto auto / minmax(0, 1fr); }
+    .scene-figure { grid-area: 1 / 1 / -1 / 1; z-index: 1; display: grid; grid-template: subgrid / minmax(0, 1fr); pointer-events: none; }
+    .scene-pin { grid-area: 1 / 1 / -1 / 1; align-self: start; position: sticky; top: 0; z-index: 1; margin-inline: calc(var(--page-pad) * -1); padding: calc(var(--u) * 2) var(--page-pad); background: var(--ground); border-bottom: var(--rule) solid var(--edge); pointer-events: auto; }
+    .scene-pin > .claim + * { margin-top: calc(var(--u) * 2); }
+    .source { grid-area: 3 / 1; pointer-events: auto; }
+    .scene-steps { grid-area: 2 / 1; isolation: isolate; margin: 0; padding-top: calc(var(--u) * 9); color: var(--ink2); }
+    .scene-steps li { padding-bottom: calc(var(--story-h) * 0.22); }
+    .scene-steps li:last-child { padding-bottom: calc(var(--u) * 10); }
+    .scene-steps li[data-state="now"] { color: var(--ink); }
+
+    /* --s is the place of a part on the line, --i the place of a bar. */
+    [data-mute], [data-type="line"] [data-off] { --story-on: 0; }
+    .chart:not([data-type="line"]) [data-off] { --story-grow: 0; }
+    .chart:not([data-scrub]) [data-dim] { opacity: 0.35; }
+    [data-partial] .chart-plot { pointer-events: none; }
+    .chart-svg * { --at: clamp(0, (var(--story-pen) - var(--s, 0)) * 40 + 1, 1); }
+    .series-line { opacity: var(--story-on); clip-path: inset(-12px calc((1 - var(--story-pen)) * 100% - 3px) -12px -12px); }
+    .target { clip-path: inset(-12px calc((1 - var(--story-on)) * 100%) -12px -12px); }
+    :is(.point, .bar, .leader) { transform-box: fill-box; transform-origin: center; }
+    .point { transform: scale(calc(var(--story-on) * var(--at))); }
+    .bar { transform-origin: 50% 100%; transform: scaleY(max(0, var(--story-grow))); }
+    [data-type="hbars"] .bar { transform-origin: 0 50%; transform: scaleX(max(0, var(--story-grow))); }
+    .chart-svg :is(text:not(.tick, .bar-label), .leader, .endpoint-box, .label-tag) { opacity: calc(var(--story-on) * clamp(0, var(--story-grow) * 5 - 4, 1) * var(--at)); }
+    /* Its value is hidden, so the leader goes to the bar. */
+    .leader { transform-origin: 50% 0; }
+    .leader[data-reach] { transform: scaleY(var(--reach)); }
+  }
+
+  @media (min-width: 1000px) {
+    .story[data-live] {
+      .scene { grid-template: auto / 25rem minmax(0, 1fr); column-gap: calc(var(--u) * 20); }
+      .scene-figure { grid-area: 1 / 2; display: block; align-self: start; position: sticky; top: calc(var(--story-h) * 0.15); pointer-events: auto; }
+      .scene-pin { position: static; margin: 0; padding: 0; background: none; border: 0; }
+      .scene-pin > .claim + * { margin-top: calc(var(--u) * 4); }
+      .scene-steps { grid-area: 1 / 1; padding-top: 0; }
+      .scene-steps li { padding-bottom: calc(var(--story-h) * 0.36); }
+      .scene-steps li:last-child { padding-bottom: calc(var(--story-h) * 0.3); }
+      .scene:last-child .scene-steps li:last-child { padding-bottom: calc(var(--story-h) * 0.2); }
+    }
+  }
+}
+
+/* The moves. data-cut stops them for the set-up. */
+@media screen and (prefers-reduced-motion: no-preference) {
+  :is([data-motion="quiet"], [data-motion="plotted"], [data-motion="lively"]) .story[data-live] .chart-svg:not([data-cut]) {
+    --t-line: calc(450ms * var(--m-scale, 1));
+    /* The pen of the Plot move: near constant speed. */
+    --e-pen: cubic-bezier(0.36, 0.2, 0.64, 0.8);
+    --bar: --story-grow calc(340ms * var(--m-scale, 1)) var(--e-bar, var(--e-out)) calc(var(--i, 0) * 15ms * var(--m-scale, 1));
+    transition: --story-pen var(--t-line) var(--e-pen);
+    :is(.series-line, .leader, text, rect) { transition: var(--bar), --story-on var(--t-fast), transform var(--t-fast); }
+    :is(.bar, .point) { transition: var(--bar), --story-on var(--t-fast), opacity var(--t-fast); }
+    .target { transition: --story-on var(--t-line) var(--e-pen); }
+  }
+  [data-motion="lively"] { --e-bar: var(--e-spring); }
+}

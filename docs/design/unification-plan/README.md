@@ -4,22 +4,27 @@ An assessment for one decision: which look and which architecture make all
 agent-made content build from the same pieces. Drafted 2026-12-22 on branch
 `t3/design-system-unification-plan`. It changes no production file.
 
-The creative lead recommends direction 04, Manual. The
-[reasons](02-aesthetic-directions.md#recommendation) and the
+Joe chose direction 05, Survey, on 2026-12-23
+([the choice](02-aesthetic-directions.md#the-choice)). Round two tests four
+levels of motion on it. Round three adds a story page, and three marks taken
+from Riso and Plate. The
 [open decisions](03-unified-architecture-plan.md#12-decisions-for-joe) are in
-the two plan files.
+the plan.
 
 ## Read in this order
 
 | File | Answers |
 | --- | --- |
+| [survey-round-3.html](survey-round-3.html) | How a story page reads, and what the marker, overprint and project colourways add to Survey |
+| [survey-round-2.html](survey-round-2.html) | How Survey moves, at four levels of motion, on the same four pages |
 | [showcase.html](showcase.html) | What the ten directions look like, on four real pages, in light and dark, on a phone and a desktop |
 | [02-aesthetic-directions.md](02-aesthetic-directions.md) | What each direction is, what it costs and which one to pick |
 | [03-unified-architecture-plan.md](03-unified-architecture-plan.md) | How one token source, one piece kit and one block contract reach every surface, and what Joe must decide |
 | [01-inventory-and-ux-audit.md](01-inventory-and-ux-audit.md) | What exists today, where it drifts and where it fails a reader |
 
-`showcase.html` is one file of 1.8 MB. It loads nothing from the network. Open
-it in a browser, or on a phone.
+`showcase.html` is one file of 1.9 MB. `survey-round-2.html` and
+`survey-round-3.html` are 0.6 MB each. No file loads anything from the
+network. Open them in a browser, or on a phone.
 
 ## Use the showcase
 
@@ -35,14 +40,20 @@ it in a browser, or on a phone.
 The address keeps the direction, page, theme and view, so a link opens the
 same state.
 
+Round two uses the same controls for its four levels, and adds **Replay** and
+**Speed**. [How to judge the levels](02-aesthetic-directions.md#how-to-judge-the-levels)
+has the steps. Round three uses them for its three states.
+[How to judge round three](02-aesthetic-directions.md#how-to-judge-round-three)
+has the steps.
+
 ## Supporting files
 
 | Path | Holds |
 | --- | --- |
 | `tokens/` | The gated token file, the gate report, the per-direction stylesheets and the generated surface adapters |
 | `tools/` | The colour maths, the gates, the solver and the generators ([README](tools/README.md)) |
-| `showcase-src/` | The showcase source: pieces, the four content pages, one grammar file for each direction, the build and the checks. [SPEC.md](showcase-src/SPEC.md) is the brief. [HOOKS.md](showcase-src/HOOKS.md) is the contract between the pieces and a direction |
-| `evidence/` | Screenshots of today's surfaces for the audit, and contact sheets of the showcase |
+| `showcase-src/` | The showcase source: pieces, the motion layer, the story piece, five content pages, one grammar file for each direction, the build and the checks. [SPEC.md](showcase-src/SPEC.md) is the brief. [HOOKS.md](showcase-src/HOOKS.md) is the contract between the pieces and a direction |
+| `evidence/` | Screenshots of today's surfaces for the audit, contact sheets of the showcase, and film strips of the moves (`motion-*.webp`) |
 | `_research/` | The Roam, Chord and Rex research note, and the audit's raw notes |
 
 The lineage of four directions comes from the
@@ -58,15 +69,19 @@ node tools/solve.mjs             # seed-tokens.json to tokens/tokens.json
 node tools/gates.mjs             # gate report; exit 1 on a hard failure
 node tools/emit.mjs              # stylesheets, adapters, token tables
 node tools/doc-tables.mjs        # token tables inside 02-aesthetic-directions.md
-node showcase-src/build.mjs      # showcase.html
+node showcase-src/build.mjs      # showcase.html and the two round files
 node showcase-src/verify.mjs     # renders every direction, theme and width, and measures
+node showcase-src/verify.mjs survey --motion   # the motion layer, at each level
+node showcase-src/verify.mjs survey --story    # the story page
+node showcase-src/film.mjs story plotted --at steps   # a film strip of one move
 ```
 
 `verify.mjs` needs a headless Chromium. `showcase-src/HOOKS.md` says where it
 finds one.
 
-`build.mjs` also writes `showcase-src/dist/showcase-artifact.html`. Publish
-that file to a host that frames the page at a fixed size. It is the same
+`build.mjs` also writes `showcase-src/dist/showcase-artifact.html`,
+`survey-round-2-artifact.html` and `survey-round-3-artifact.html`. Publish
+those files to a host that frames the page at a fixed size. Each is the same
 explorer, and it fills the screen that the host gives it.
 
 To change a colour, edit `showcase-src/seed-tokens.json` and run the commands
@@ -76,20 +91,31 @@ in order. Never edit `tokens/` by hand.
 
 | Check | Last result |
 | --- | --- |
-| Token gates: contrast of text, lines and fills, separation of the data hues, the hue rule, constancy across themes ([report](tokens/gate-report.md)) | 1,368 measurements, 0 hard failures, 0 warnings, 0 hue exceptions |
+| Token gates: contrast of text, lines and fills, separation of the data hues, the hue rule, constancy across themes ([report](tokens/gate-report.md)) | 1,872 measurements over 17 views, 0 hard failures, 0 warnings, 0 hue exceptions. The views are 9 directions, and 4 colourways each for Survey and Plate |
 | Self-test of the colour maths and the gates | 259 of 259 checks pass |
 | `verify.mjs`: overflow, 44 px targets, text size, contrast, dead space, fonts, the live block, reduced motion, same content | 178 states, 0 failures: 160 page states and 18 explorer states |
-| Relative links and anchors in this folder | 45 checked, 0 bad |
+| `verify.mjs survey --motion`: each level ends in the Still page, the first phone screen keeps its reading budget, reduced motion gives Still | 48 states, 0 failures. The end state differs from Still by 0 pixels |
+| `verify.mjs survey --story`: one current step at each scroll place, the state of the figure at each step, one move for each property on a fast scroll, the plain document in print, in a tall frame, in a low window and without script | 17 states, 0 failures. The pinned figure takes 43.9% of a phone window at most |
+| Relative links and anchors in this folder | 72 checked, 0 bad |
 | Mermaid diagrams | 7 of 7 parse and render |
 
 What the checks do not cover:
 
 - **Browsers.** Each render ran in headless Chromium. No run used Safari or
   Firefox, and no run used a real phone. The stylesheets use CSS nesting,
-  `light-dark()` and `:has()`, so the showcase needs iOS 17.5 or later.
+  `light-dark()` and `:has()`, so the showcase needs iOS 17.5 or later. The
+  motion layer also uses `linear()` easing, and the story piece uses
+  registered custom properties.
+- **Frame rate.** The motion checks measure where each move ends and when the
+  text reads. No run measured the frame rate of a move on a phone.
+- **The round files.** `verify.mjs` checks the explorer of `showcase.html`
+  only. One-off scripts checked `survey-round-2.html` and
+  `survey-round-3.html`: the start state, the attributes of each specimen,
+  Replay, Speed, the picks line, and that the story runs in a specimen and in
+  a hosted frame 620 px high or more. Those scripts are not in this folder.
 - **The repository formatter.** These files did not go through `ci lint`.
-  `showcase.html` and `tokens/out/` are generated, so a PR must exempt them
-  from the formatter or format the sources.
+  `showcase.html`, the two round files and `tokens/out/` are generated, so a
+  PR must exempt them from the formatter or format the sources.
 - **The live host.** The live block runs on a simulated host. No test used a
   real Roam session.
 

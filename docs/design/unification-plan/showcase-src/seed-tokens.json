@@ -328,6 +328,57 @@
     "onInverse2": "#3d4b60",
     "highlight": "#331922",
     "onHighlight": "#e8eef6"
+   },
+   "colourwaysWhen": "[data-colours=\"project\"]",
+   "colourways": {
+    "jasper": {
+     "light": {
+      "focal": "#f85d2e",
+      "comparison": "#3767cb",
+      "third": "#2f938a"
+     },
+     "dark": {
+      "focal": "#f99073",
+      "comparison": "#5a89e6",
+      "third": "#39b7ac"
+     }
+    },
+    "peach": {
+     "light": {
+      "focal": "#f85c31",
+      "comparison": "#2c82e1",
+      "third": "#9148ac"
+     },
+     "dark": {
+      "focal": "#f99175",
+      "comparison": "#62a4f4",
+      "third": "#af6cc9"
+     }
+    },
+    "russet": {
+     "light": {
+      "focal": "#f75c43",
+      "comparison": "#7355c3",
+      "third": "#2d938d"
+     },
+     "dark": {
+      "focal": "#f98f7c",
+      "comparison": "#9078de",
+      "third": "#3ab7af"
+     }
+    },
+    "eosine": {
+     "light": {
+      "focal": "#f7577d",
+      "comparison": "#3269cd",
+      "third": "#b759b3"
+     },
+     "dark": {
+      "focal": "#f98b9e",
+      "comparison": "#568ae6",
+      "third": "#d47dcf"
+     }
+    }
    }
   },
   "broadsheet": {

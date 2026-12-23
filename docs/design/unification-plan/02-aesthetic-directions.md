@@ -14,6 +14,113 @@ that needs a waiver of that contract is not in this list.
 Four directions draw on the people in the [design catalog](../README.md): Ink
 and Ulm on Dieter Rams, Broadsheet and Riso on Tracy Ma.
 
+## The choice
+
+Joe chose **05 Survey** on 2026-12-23, after he used the showcase on a phone.
+
+| Joe said | What follows |
+| --- | --- |
+| Survey is the favourite, because it is clean | Survey becomes the house grammar (D1 in the [plan](03-unified-architecture-plan.md#12-decisions-for-joe)) |
+| The grid under the charts made them harder to read | The grid ground is gone ([before and after](evidence/survey-grid-before-after.webp)). The value lines are the only grid in a figure, and nothing else lies under data |
+| Riso and Plate have interesting ideas, and both feel generic | Neither becomes a second register. Their ideas are candidates for Survey (D17) |
+| His favourite websites make transitions, objects and interactions feel clean and engaging | Round one capped motion at 200 ms. Round two tests four levels of motion on Survey (D16) |
+| Linear is the model for interactions: "CRISP is ideal" | The Quiet level is the register for a page that a person operates |
+| The Pudding is the model for a narrative, and it may suit a page that shares information more than a page that a person operates | Plotted and a story piece are the register for a page that shares information. Round three builds the story piece |
+| The ideas of Riso and Plate were interesting and their execution was weak. Could Survey take some of them? | Yes, three: the marker, overprint and a colourway for each project. Round three shows them behind a switch (D17) |
+
+The [recommendation](#recommendation) at the end of this file was 04 Manual.
+It stays as a record of the advice.
+
+## Round two: motion on Survey
+
+[survey-round-2.html](survey-round-2.html) shows the four Survey pages at four
+levels of motion. The content and the layout are the same at every level, and
+every level ends in the same still page.
+
+The rule behind the levels mirrors the colour rule of the house. The interface
+is ink, and colour belongs to data. In the same way the interface is quick and
+quiet, and expressive motion belongs to data.
+
+| Level | What moves | Timing |
+| --- | --- | --- |
+| A Still | Nothing | 0 ms |
+| B Quiet | The page answers a touch: a press, a slide, a fold, a swap | 90 to 200 ms |
+| C **Plotted** | Quiet, and the data draws: the first screen arrives, numbers count, lines plot, the route runs, the slot grid fills | 220 ms for a control, 700 ms for a draw |
+| D Lively | Plotted, with springs that go past the mark, sections that rise on scroll and a route line that follows the reading | 300 ms for a control, 1.1 s for a draw |
+
+At every level a touch on a chart shows the value under the finger.
+
+### How to judge the levels
+
+1. **Open the file on the phone.** It starts at C Plotted. The arrows step
+   through the levels, and each step plays the arrival again. On a wide
+   screen the file opens with all four levels side by side.
+2. **Press Replay** (the round arrow) to see a move again. View, then Speed,
+   plays it at half or quarter speed.
+3. **Report page.** Watch the first screen arrive, then scroll to the first
+   chart. Touch the chart and drag sideways.
+4. **Console page.** Switch a tab, open a row, press Approve, then Undo.
+5. **Decision page.** Press Approve A and watch the action line and the log.
+6. **Mark Keep or Drop**, then "Copy my picks".
+
+The creative lead recommends **C Plotted** for a report, an explainer and a
+decision, and **B Quiet** for a console that a person opens many times a day.
+
+## Round three: a story page and three borrowed marks
+
+[survey-round-3.html](survey-round-3.html) adds one page, **Story**, and shows
+Survey in three states.
+
+**The story page** is the register of The Pudding, for a page that shares
+information. A figure stays in place while short paragraphs pass it. Each
+paragraph changes the figure: the line draws to a week, a second series comes
+in, one bar stays in focus. The scroll of the reader drives it, forward and
+back. A page author writes HTML only: a figure, a list of steps and one or
+two attributes on a step ([contract](showcase-src/HOOKS.md#story)).
+
+| Window | Form |
+| --- | --- |
+| Phone | The claim and the chart hold at the top, in 44% of the height at most. The steps pass under them |
+| Desktop | Steps at the left, the figure at the right |
+| Print, an inline host, a low window, no script | A plain document. Each figure is whole and stands above its steps |
+
+**The three states** answer D17.
+
+| State | What it adds |
+| --- | --- |
+| A As chosen | Nothing. Survey at the Plotted level |
+| B **Marked** | The marker under the key numbers. Overprint where two series share a column |
+| C Project colours | Marked, and each page takes the listed colourway of its project: Jasper for the story and the report, Russet for the decision, Eosine for the console |
+
+The Console page runs at Quiet in every state, as D16 advises.
+
+### How to judge round three
+
+1. **Open the file on the phone.** It starts on the Story page, at B Marked.
+2. **Scroll slowly.** Each numbered step changes the figure. Scroll back up,
+   and the figure goes back.
+3. **Flick through the page.** The figure must keep up with the text.
+4. **Step to A and C** with the arrows. Then open the Report page in each
+   state: its paired bars show the overprint.
+5. **Switch to dark.** There the focal series lies in front of the other.
+6. **Mark Keep or Drop**, then "Copy my picks".
+
+## What to look at next
+
+Joe asked what else to look at. The list is in the order that the creative
+lead recommends. Each look is a page of the same kind as round two: Survey,
+sample or real content, phone first.
+
+| Order | Look | Why | What Joe gets |
+| --- | --- | --- | --- |
+| 1 | Motion | His favourite sites feel clean because of how they move. Round one had almost no motion | Round two, ready now. Round three adds the story page |
+| 2 | Charts at phone width | The one complaint about Survey came from a chart. Charts carry the colour, and from round two they carry the motion | One page with each chart form of the house at 390 px: line, bars, paired bars, small multiples, meter and a table with bars. Touch works on each |
+| 3 | Real pages | Sample pages are kind to a design. A long real report and a real runbook are harder | Three live pages rebuilt in Survey at the chosen level, each beside the page of today |
+| 4 | A mark of our own | Survey is clean. Riso and Plate hold ideas that can make it ours (D17) | Round three, ready now: the marker, overprint and the project colourways, each behind a switch |
+| 5 | The states between | A site shows its quality when data loads, is empty, is late or fails | Each piece in its loading, empty, late and failed state, with the move between the states |
+| 6 | Outside the page | Most people meet a page first as a link card or an image in Discord | The link card, the Discord image and the printed sheet in Survey |
+| 7 | Between pages | A list row that opens into its own page gives a site its sense of place | A row that opens into its page with a shared title. It needs a shell with more than one page, so it comes with P3 |
+
 ## How to judge them
 
 Open [showcase.html](showcase.html) on the phone. Fifteen minutes is enough.
@@ -48,7 +155,7 @@ from a direction that loses.
 | 02 | **Unigrid** | Swiss signage. A black band carries every title; strip-map steps; lettered state discs. |
 | 03 | **Ulm** | A page is a product. Housing, display window, printed legends, keys. |
 | 04 | **Manual** | A sheet from a workshop manual. Bands, spec rows, keyed figures, a title block. |
-| 05 | **Survey** | A map sheet. Grid under data, a red route for steps, italic notes. |
+| 05 | **Survey** | A map sheet. Neatline frames, a red route for steps, italic notes. |
 | 06 | **Broadsheet** | The data desk. Salmon newsprint, serif headlines, red-tag charts. |
 | 07 | **Flight Deck** | Aviation documents and displays. Briefing strip, target bugs, checklists. |
 | 08 | **Blotter** | Terminal by night, green-bar ledger by day. Monospace density. |
@@ -360,9 +467,9 @@ numbers.
 
 ## 05 Survey: the map sheet
 
-**Thesis.** A page is a map sheet: a neat frame, a fine grid, layered tints
-and a route drawn in red. Type changes voice by meaning: upright sans for
-facts, italic serif for commentary.
+**Thesis.** A page is a map sheet: a neat frame, layered tints and a route
+drawn in red. Type changes voice by meaning: upright sans for facts, italic
+serif for commentary.
 
 **Lineage.** Ordnance Survey Landranger and Explorer sheets. Swiss national
 maps. Hill-walking route cards.
@@ -388,32 +495,40 @@ and, in italic, for ledes, notes and chart annotations.
 | Inverse plane | `#14233a` | `#e8eef6` | Bands, readout glass |
 | Text on inverse | `#f2f6fb` 14.5:1 | `#0d1420` 15.8:1 | Text on that plane |
 
-Measured OKLCH hues, light / dark: focal 20° / 15°, comparison 258° / 257°, third 155° / 159°. A ratio is the contrast against the ground, or against the inverse plane for its text.
+| Colourway | Focal | Comparison | Third |
+| --- | --- | --- | --- |
+| Jasper | `#f85d2e` 3.1:1 / `#f99073` 8.1:1 | `#3767cb` 5.2:1 / `#5a89e6` 5.4:1 | `#2f938a` 3.6:1 / `#39b7ac` 7.5:1 |
+| Peach | `#f85c31` 3.1:1 / `#f99175` 8.2:1 | `#2c82e1` 3.8:1 / `#62a4f4` 7.1:1 | `#9148ac` 5.5:1 / `#af6cc9` 5.1:1 |
+| Russet | `#f75c43` 3.1:1 / `#f98f7c` 8.1:1 | `#7355c3` 5.4:1 / `#9078de` 5.2:1 | `#2d938d` 3.6:1 / `#3ab7af` 7.5:1 |
+| Eosine | `#f7577d` 3.1:1 / `#f98b9e` 8.1:1 | `#3269cd` 5.1:1 / `#568ae6` 5.4:1 | `#b759b3` 4.0:1 / `#d47dcf` 6.7:1 |
+
+Each colourway cell is light / dark. All four are the listed values. Measured OKLCH hues, light / dark: focal 20° / 15°, comparison 258° / 257°, third 155° / 159°. A ratio is the contrast against the ground, or against the inverse plane for its text.
 <!-- tokens:survey:end -->
 
 **Surface, border, motion.**
 - The hero and each figure sit in a neatline (a thin line inside a thick
   one). Corners 2 px.
-- The grid lives under data and never under reading text.
+- Nothing lies under data. Round one drew a 24 px grid ground under each
+  figure, and Joe found that it made a chart harder to read.
 - Each section carries a grid reference ("B2") that notes can cite.
 
 **Data and diagrams.**
-- Charts sit on a 24 px grid ground. The focal line is the red route.
+- The value lines are the only grid of a chart. The focal line is the red
+  route.
 - Steps are a route: a dashed red line through numbered waypoints.
 - States are map symbols, and presence marks are pins. A boundary in a flow
   is a tinted area with a dashed edge.
 - A capacity meter is a map grid: one square is one slot.
 
-**Phone.** The route reads well as a vertical line. **Desktop.** Figures
-gain from the grid. **Tradeoff.** The italic and tint conventions need
+**Phone.** The route reads well as a vertical line. **Desktop.** The route
+runs across the page. **Tradeoff.** The italic and tint conventions need
 discipline; an agent that ignores them produces a plain page with odd
 italics.
 
 **Best for.** Explainers, journeys, trip and hike tools. **Weakest at.**
 Dense consoles.
 
-**Take from it.** A grid ground under data only. The italic voice for
-commentary. Section grid references.
+**Take from it.** The italic voice for commentary. Section grid references.
 
 ## 06 Broadsheet: the data desk
 
@@ -710,7 +825,8 @@ the key gives to last week.
 
 ## Recommendation
 
-The creative lead recommends **04 Manual** as the house grammar.
+Before the choice, the creative lead recommended **04 Manual** as the house
+grammar. Joe chose 05 Survey ([The choice](#the-choice)).
 
 1. **An agent cannot easily get it wrong.** The grammar is bands, spec rows,
    numbered sections and keyed figures. An agent that fills rows cannot build

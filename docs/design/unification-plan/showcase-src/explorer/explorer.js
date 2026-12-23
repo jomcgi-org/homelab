@@ -1,18 +1,27 @@
 /* Explorer. State lives in the URL hash; the shortlist in localStorage.
 
    Data contract (the JSON in #data, written by build.mjs):
-     pages[]       { id, tab, title, colourway, html }
+     pages[]       { id, tab, title, colourway, html, attrs? }: attrs go on
+                   the root after those of the entry, and win
      directions[]  a directions.json entry + { fonts: [family], css, grammar }
                    css = @layer order and tokens, grammar = directions/<id>.css
      pieces        { css, js }
+     motion        optional { js }: the motion layer, a script of its own
+     story         optional { js }: the story piece, for the page "story"
      fonts         { family: [{ css: "font-family:..;..", data: base64 }] }
+     round         optional. Another list for the same shell: { noun, plural,
+                   count, start, startWide, store, motion, labels }. An entry
+                   of directions[] can then carry { base, attrs, moves }: the
+                   direction that draws it, and more attributes for its root.
 
    A specimen is one of two documents:
      viewport   a real screen: fixed size, its own scroll, a fixed action bar.
      tall       data-embedded: as tall as its content, no scroll of its own.
 
-   Messages to a specimen:   { type: "specimen:set", theme?, connection? }
+   Messages to a specimen:   { type: "specimen:set", theme?, connection?, rate? }
                              { type: "specimen:go", place }        viewport
+                             { type: "specimen:arrive" }   the frame shows now
+                             { type: "specimen:replay" }
    Messages from a specimen: { type: "specimen:ready", id }        painted once
                              { type: "specimen:height", id, height }   tall
                              { type: "specimen:key", id, key }
@@ -38,19 +47,25 @@
   root.toggleAttribute('data-hosted', hosted);
   const HOSTED_SCREEN = 760;
 
+  /** The list that this file shows. Round one is ten directions. A later
+      round names its own list in data.round. */
+  const R = { noun: 'direction', plural: 'directions', count: 'ten', store: 'showcase-shortlist', ...data.round };
+  const ALL = `${R.count[0].toUpperCase()}${R.count.slice(1)} ${R.plural}`;
+
   /* ---- State --------------------------------------------------------- */
 
   const CHOICES = {
     d: data.directions.map((d) => [d.id, `${d.number} ${d.name}`]),
     a: data.pages.map((p) => [p.id, p.tab]),
-    v: [['one', 'One'], ['four', 'Four pages'], ['ten', 'Ten directions']],
+    v: [['one', 'One'], ['four', 'Four pages'], ['ten', ALL]],
     t: [['light', 'Light'], ['dark', 'Dark'], ['both', 'Both']],
     f: [['phone', 'Phone'], ['desktop', 'Desktop']],
     c: [['live', 'Live'], ['offline', 'Offline']],
+    r: [['1', 'Full'], ['0.5', 'Half'], ['0.25', 'Quarter']],
   };
   /* "both" is the default. Where two devices do not fit, it means the theme of
      the system. */
-  const state = { d: 'ink', a: 'report', t: 'both', f: 'phone', v: 'one', c: 'live' };
+  const state = { d: R.start ?? data.directions[0].id, a: data.pages[0].id, t: 'both', f: 'phone', v: 'one', c: 'live', ...(R.motion ? { r: '1' } : {}) };
 
   const systemDark = matchMedia('(prefers-color-scheme: dark)');
   const phoneForm = matchMedia('(max-width: 759px)');
@@ -63,6 +78,7 @@
     const params = new URLSearchParams(location.hash.slice(1));
     const change = {};
     for (const [key, options] of Object.entries(CHOICES)) {
+      if (!(key in state)) continue;
       const value = params.get(key);
       if (options.some(([id]) => id === value)) change[key] = value;
     }
@@ -86,7 +102,7 @@
 
   /* ---- Shortlist ------------------------------------------------------ */
 
-  const STORE = 'showcase-shortlist';
+  const STORE = R.store;
   let marks = {};
   try { marks = JSON.parse(localStorage.getItem(STORE)) ?? {}; } catch { /* no storage: marks last for this visit */ }
   function mark(id, value) {
@@ -155,6 +171,14 @@
       });
       cfg.start = () => go(cfg.place);
     }
+    // A page with a motion layer waits for the explorer to show its frame.
+    if (cfg.rate && cfg.rate !== '1') window.Motion?.rate?.(+cfg.rate);
+    addEventListener('message', (e) => {
+      if (e.source !== parent || !window.Motion) return;
+      if (e.data?.type === 'specimen:arrive') window.Motion.arrive?.();
+      if (e.data?.type === 'specimen:replay') window.Motion.replay?.();
+      if (e.data?.type === 'specimen:set' && +e.data.rate > 0) window.Motion.rate?.(+e.data.rate);
+    });
     addEventListener('pointerdown', () => tell('touch'), { passive: true });
     // Ready means: fonts in, charts drawn again with them, place found. The
     // explorer shows the frame only now, so nothing moves after first paint.
@@ -168,13 +192,15 @@
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
   function documentFor(item) {
     const { id, d, page, tall } = item;
-    const attrs = `lang="en" ${tall ? `data-embedded data-frame="${id}" ` : ''}data-direction="${d.id}" data-page="${page.id}" data-colourway="${page.colourway}" data-theme="${item.theme}"`;
+    // A page can set an attribute again: a console keeps the quiet level.
+    const more = Object.entries({ ...d.attrs, ...page.attrs }).map(([k, v]) => ` ${k}="${v}"`).join('') + (R.motion ? ' data-motion-hold' : '');
+    const attrs = `lang="en" ${tall ? `data-embedded data-frame="${id}" ` : ''}data-direction="${d.base ?? d.id}" data-page="${page.id}" data-colourway="${page.colourway}" data-theme="${item.theme}"${more}`;
     // A phone has no scrollbar that takes width. In the full-screen phone view
     // a scroll must not pull the page that holds the frame.
     const screen = tall ? '' : `html{scrollbar-width:none;overscroll-behavior:${phoneForm.matches && !hosted ? 'contain' : 'auto'}}`;
-    const cfg = { id, viewport: !tall, offline: state.c === 'offline', place };
-    item.sent = { theme: item.theme, connection: state.c };
-    return `<!doctype html><html ${attrs}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(`${page.title} · ${d.name}`)}</title><style>${fontCss(d.fonts)}</style><style>${d.css}</style><style>${data.pieces.css}</style><style>${d.grammar}</style><style>${screen}</style></head><body>${page.html}<script>${data.pieces.js}<\/script><script>(${bridge})(${JSON.stringify(cfg)})<\/script></body></html>`;
+    const cfg = { id, viewport: !tall, offline: state.c === 'offline', place, rate: state.r };
+    item.sent = sentTo(item);
+    return `<!doctype html><html ${attrs}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(`${page.title} · ${d.name}`)}</title><style>${fontCss(d.fonts)}</style><style>${d.css}</style><style>${data.pieces.css}</style><style>${d.grammar}</style><style>${screen}</style></head><body>${page.html}<script>${data.pieces.js}<\/script>${data.motion ? `<script>${data.motion.js}<\/script>` : ''}${data.story && page.id === 'story' ? `<script>${data.story.js}<\/script>` : ''}<script>(${bridge})(${JSON.stringify(cfg)})<\/script></body></html>`;
   }
 
   /* ---- Frames --------------------------------------------------------- */
@@ -239,11 +265,26 @@
   }
 
   const tellFrame = (item, message) => item.iframe.contentWindow?.postMessage(message, '*');
+  /** What a live document follows by message. */
+  const sentTo = (item) => ({ theme: item.theme, connection: state.c, ...(R.motion ? { rate: state.r } : {}) });
   function update(item) {
-    const now = { theme: item.theme, connection: state.c };
-    if (item.iframe.dataset.state !== 'ready' || (item.sent.theme === now.theme && item.sent.connection === now.connection)) return;
+    const now = sentTo(item);
+    if (item.iframe.dataset.state !== 'ready' || Object.keys(now).every((k) => item.sent[k] === now[k])) return;
     item.sent = now;
     tellFrame(item, { type: 'specimen:set', ...now });
+  }
+  /** The frames on screen start their motion together, when no document
+      loads, so two devices or a grid of levels can be compared. */
+  function arrive() {
+    if (!R.motion || busy || queue.length) return;
+    for (const item of live.values()) {
+      if (item.arrived || item.iframe.dataset.state !== 'ready' || item.box.closest('[data-pending]')) continue;
+      item.arrived = true;
+      tellFrame(item, { type: 'specimen:arrive' });
+    }
+  }
+  function replay() {
+    for (const item of live.values()) if (item.arrived) tellFrame(item, { type: 'specimen:replay' });
   }
   addEventListener('message', ({ data: m, source }) => {
     const item = live.get(m?.id);
@@ -263,6 +304,7 @@
       update(item);
       item.release();
       item.onReady?.();
+      arrive();
     }
   });
 
@@ -345,7 +387,8 @@
   }
   function viewTen() {
     const page = byId(data.pages, state.a);
-    const cols = phoneForm.matches ? phoneCols() : state.f === 'desktop' ? 2 : innerWidth >= 1100 ? 5 : 3;
+    const n = data.directions.length;
+    const cols = phoneForm.matches ? Math.min(phoneCols(), n) : state.f === 'desktop' ? 2 : n <= 4 ? (innerWidth >= 1000 ? n : 2) : innerWidth >= 1100 ? 5 : 3;
     index(data.directions.map((d) => ({ d, page, name: `${d.number} ${d.name}`, key: 'd', value: d.id })), cols);
   }
 
@@ -363,6 +406,7 @@
     if (key === 'a') place = 0;
     set({ [key]: value });
     if (key === 'v' || key === 'f') togglePanel(false);
+    if (key === 'r') replay();
     // In a grid the choice is already on screen: show where.
     frames.querySelector('.cell[data-current]')?.scrollIntoView({ block: 'nearest' });
   }
@@ -386,7 +430,7 @@
     $('keep').ariaPressed = String(marks[state.d] === 'keep');
     $('drop').ariaPressed = String(marks[state.d] === 'drop');
     glyph($('pick-mark'), marks[state.d]);
-    $('pick').ariaLabel = `${$('pick-name').textContent}${marks[state.d] ? `, marked ${WORD[marks[state.d]]}` : ''}. Show all ten directions`;
+    $('pick').ariaLabel = `${$('pick-name').textContent}${marks[state.d] ? `, marked ${WORD[marks[state.d]]}` : ''}. Show all ${R.count} ${R.plural}`;
     for (const b of document.querySelectorAll('#list-items button[data-mark]')) b.ariaPressed = String(marks[b.value] === b.dataset.mark);
     for (const c of document.querySelectorAll('.count')) c.textContent = `${marked('keep').length} kept, ${marked('drop').length} dropped`;
     for (const cell of frames.querySelectorAll('.cell[data-d]')) {
@@ -396,7 +440,8 @@
   }
 
   function facts(d) {
-    const list = [['Best for', d.bestFor], ['Weakest at', d.weakestAt], ['Rule changes it needs', d.ruleChanges], ['Type', d.type], ['Lineage', d.lineage], ['Content', 'Sample pages. Do not read the numbers as real results.']];
+    const L = { moves: 'What moves', bestFor: 'Best for', weakestAt: 'Weakest at', ruleChanges: 'Rule changes it needs', type: 'Type', lineage: 'Lineage', ...R.labels };
+    const list = [...Object.keys(L).filter((k) => d[k]).map((k) => [L[k], d[k]]), ['Content', 'Sample pages. Do not read the numbers as real results.']];
     return el('dl', { className: 'facts' }, ...list.map(([name, value]) => {
       const dd = Array.isArray(value) ? el('dd', {}, el('ul', {}, ...value.map((v) => el('li', { textContent: v })))) : el('dd', { textContent: value });
       return el('div', {}, el('dt', { textContent: name }), dd);
@@ -407,8 +452,8 @@
     const name = `${d.number} ${d.name}`;
     const grid = state.v === 'ten' || (state.v === 'four' && phoneForm.matches);
     $('pick-name').textContent = name;
-    $('sheet-name').textContent = state.v === 'ten' ? `Ten directions: ${page.tab}` : state.v === 'four' ? `${name}: four pages` : name;
-    $('sheet-thesis').textContent = grid ? 'First screens of sample pages. Choose one to open it.' : d.thesis;
+    $('sheet-name').textContent = state.v === 'ten' ? `${ALL}: ${page.tab}` : state.v === 'four' ? `${name}: four pages` : name;
+    $('sheet-thesis').textContent = grid ? R.gridNote ?? 'First screens of sample pages. Choose one to open it.' : d.thesis;
     $('sheet-facts').replaceChildren(facts(d));
     for (const li of $('list-items').children) li.ariaCurrent = li.dataset.d === state.d ? 'true' : null;
   }
@@ -489,12 +534,12 @@
   }));
   function showAbout(open) {
     const d = byId(data.directions, state.d);
-    $('list-title').textContent = open ? number(d) : 'Ten directions';
+    $('list-title').textContent = open ? number(d) : ALL;
     $('list-about').replaceChildren(el('p', { textContent: d.thesis }), facts(d));
     $('list-about').hidden = !open;
     $('list-items').hidden = open;
-    $('about').textContent = open ? 'All ten' : 'About';
-    $('about').ariaLabel = open ? 'Back to all ten directions' : `About ${number(d)}`;
+    $('about').textContent = open ? `All ${R.count}` : 'About';
+    $('about').ariaLabel = open ? `Back to all ${R.count} ${R.plural}` : `About ${number(d)}`;
   }
   $('about').addEventListener('click', () => showAbout($('list-about').hidden));
   $('pick').addEventListener('click', () => {
@@ -522,6 +567,15 @@
   $('prev').addEventListener('click', () => step('d', -1));
   $('next').addEventListener('click', () => step('d', 1));
   $('theme-quick').addEventListener('click', () => set({ t: theme() === 'dark' ? 'light' : 'dark' }));
+  $('prev').ariaLabel = `Previous ${R.noun}`;
+  $('next').ariaLabel = `Next ${R.noun}`;
+  $('keys-noun').textContent = R.noun;
+  // A round with motion: Replay takes the place of the theme key on a phone.
+  // The theme stays in the View panel.
+  for (const id of ['replay-quick', 'tool-speed', 'keys-motion']) $(id).hidden = !R.motion;
+  $('theme-quick').hidden = !!R.motion;
+  $('replay-quick').addEventListener('click', replay);
+  $('replay').addEventListener('click', replay);
   $('more').addEventListener('click', () => togglePanel());
   $('keep').addEventListener('click', () => mark(state.d, 'keep'));
   $('drop').addEventListener('click', () => mark(state.d, 'drop'));
@@ -536,6 +590,8 @@
     else if (k === 'arrowright') step('d', 1);
     else if (data.pages[k - 1]) choose('a', data.pages[k - 1].id);
     else if (k === 't' || k === 'f' || k === 'v') step(k, 1);
+    else if (k === 'r' && R.motion) replay();
+    else if (k === 's' && R.motion) step('r', 1);
     else if (k === 'k') mark(state.d, 'keep');
     else if (k === 'x') mark(state.d, 'drop');
   }
@@ -553,6 +609,7 @@
   new ResizeObserver(() => { fit(); renderSizes(); }).observe(bar);
   systemDark.addEventListener('change', render);
 
+  if (R.startWide && roomForBoth.matches) state.v = R.startWide;
   Object.assign(state, readHash());
   render();
 })();

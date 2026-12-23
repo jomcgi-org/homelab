@@ -20,6 +20,8 @@ define.
 | Tokens | `../tokens/tokens.json` (seed: `seed-tokens.json`) | Colour roles for light and dark, per direction. |
 | Structure tokens | `directions/<id>.css`, block 1 | Fonts, sizes, radii, border widths, switches. |
 | Pieces | `pieces.css`, `pieces.js` | Layout, behaviour and default look of every piece. Reads tokens only. No colour, font or radius literal. |
+| Motion | `motion.css`, `motion.js` | How each piece arrives and changes, by level. Part of the pieces layer. Inert without `data-motion` on the root. |
+| Story | `story.css`, `story.js` | The story piece: a figure that holds while its steps pass. Part of the pieces layer. The script loads only on a page that holds a story. |
 | Grammar | `directions/<id>.css`, block 2 | The direction's look for each piece, scoped to `[data-direction="<id>"]`. Up to 300 lines. |
 | Content | `content/<archetype>.html` | The four pages. No `style` attribute, no colour, no direction name. |
 
@@ -36,6 +38,8 @@ that a finished direction keeps its look.
 | 2 | Explorer builder; framework builder | The phone-first explorer of section 8. Additive fixes to the pieces. |
 | Parallel | Token gate builder | `../tokens/tokens.json` with verified values, gate report. |
 | 3 | Creative lead | Review of contact sheets, notes, polish round. |
+| 4 | Motion builder; creative lead | Round two on the chosen direction: `motion.css`, `motion.js`, the motion checks, and `round2.json` with the shell changes of section 8. |
+| 5 | Story builder; creative lead | Round three: `story.css`, `story.js`, `content/story.html`, the story checks, the marks in block 4 of `directions/survey.css`, the listed colourways in the token seed, and `round3.json`. |
 
 ## 3. UX contract (every direction, both themes, both widths)
 
@@ -62,9 +66,17 @@ that a finished direction keeps its look.
 - **Data.** Claim title with key numbers. Direct labels, no legend. Bars start
   at zero. Source, metric, units and as-of date once, in the figure's source
   line. Colour is never the only carrier; the claim reads in greyscale.
-- **Motion.** 120 ms state fades, 200 ms at most for a view change, transform
-  and opacity only. `prefers-reduced-motion: reduce` gets each change at
-  once. At most one motion signature per direction.
+- **Motion.** The interface is quick and quiet. The data draws. A page moves
+  only when its root has `data-motion` (`still`, `quiet`, `plotted` or
+  `lively`). Without the attribute the kit is still, as in round one. A
+  control answers within 220 ms. A chart draws once, in 700 ms at most. The
+  first screen of text is readable within 350 ms and each number is final
+  within 1 s. Transform, opacity, clip path and stroke dash offset carry each
+  move, and a small mark can also change its colour. The end state of every
+  level equals `still`. `prefers-reduced-motion: reduce`
+  gets `still`. Motion belongs to the piece: a page author writes none.
+  Nothing moves under or over data except the scrub line. Section 8.1 of
+  [the plan](../03-unified-architecture-plan.md) holds the full rule.
 - **Parity.** Light and dark are both first-class. One entity keeps one role
   and one hue family in both.
 - **Focus.** Visible 2 px focus ring on every control, in `--focus`.
@@ -304,6 +316,20 @@ its neighbour.
 - Empty state when a filter matches nothing.
 - Foot.
 
+### 6.5 Story: "Why review got faster"
+
+Round three only. Title: **Review got faster: 2.6 rounds fell to 1.4 in five
+weeks**. One section holds the story piece, with three scenes and nine steps.
+A callout and the foot close the page.
+
+| Scene | Chart | Steps |
+| --- | --- | --- |
+| 1 | Line: review rounds per merged PR, weeks 47 to 51, with the 1.5 target and one note | Four: the line draws to week 47, to week 48, to week 49, then the whole figure |
+| 2 | Paired bars: merged PRs per day, this week and last week | Three: last week alone, both weeks, Wednesday in focus |
+| 3 | Horizontal bars: median minutes per stage | Two: Review in focus, then the whole figure |
+
+HOOKS.md "Story" has the author contract.
+
 ## 7. The ten directions
 
 Each direction: thesis, lineage, type, ground and ink, structure, colour
@@ -484,8 +510,8 @@ Ink, Manual and Broadsheet follow their briefs.
 
 ### 05 `survey`: Survey (the map sheet)
 
-- **Thesis.** A page is a map sheet: a neat frame, a fine grid, layered
-  tints, a route drawn in red, a legend. Type changes voice by meaning:
+- **Thesis.** A page is a map sheet: a neat frame, layered tints, a route
+  drawn in red, a legend. Type changes voice by meaning:
   upright sans for facts, italic serif for commentary.
 - **Lineage.** Ordnance Survey Landranger and Explorer sheets; Swiss
   national maps; hill-walking route cards.
@@ -497,9 +523,10 @@ Ink, Manual and Broadsheet follow their briefs.
 - **Ground and ink.** Map-paper white, blue-black ink, blue-grey rules.
   Dark is a night map on deep blue.
 - **Structure.** Radius 2. No shadow. The hero and each figure sit inside a
-  **neatline** (1 px line, 3 px gap, 2 px line on the outer edge). Figures
-  have a faint grid ground (`--chart-ground: grid`, 24 px squares in
-  `--hairline`): the grid lives where data lives, never under reading text.
+  **neatline** (1 px line, 3 px gap, 2 px line on the outer edge). A figure
+  has no ground pattern. The value lines of a chart are its only grid, and
+  nothing else lies under data. Round one drew a 24 px grid ground there;
+  Joe found that it made a chart harder to read (2026-12-23).
   Sections carry a grid reference in mono at the right of the head ("B2")
   that the Key and callouts can cite.
 - **Colour stance.** Layered tints with fixed meanings: water tint
@@ -514,16 +541,24 @@ Ink, Manual and Broadsheet follow their briefs.
   running, diamond review, solid circle merged, flag shipped, triangle
   blocked, cross failed. Callouts are tinted panels by tone with an italic
   body. Compare: legend-box columns; the pick has the red route rule on top.
-  Chart: grid ground, 2.5 px red focal line, blue comparison, italic serif
+  Chart: value lines only, 2.5 px red focal line, blue comparison, italic serif
   annotations with a leader line. Flow: places joined by route lines (solid
   for a call, dashed for async); a boundary is a tinted area with a dashed
   green edge and a spaced-capitals label. Buttons: 1 px ink outline, radius
   2; primary ink. Tabs: sheet tabs with a 2 px ink top rule on the current.
   Presence: map pins (round head for people, square for agents). Foot: the
   sheet's marginal information in one ruled row.
-- **Signature.** Neatline frames; grid-ground figures; route-line steps;
-  italic annotations; grid references.
-- **Never.** A texture under body text, a compass rose, a fake fold.
+- **Signature.** Neatline frames; route-line steps; italic annotations;
+  grid references.
+- **Marks (round three, each behind a switch on the root).**
+  `data-marks="marker"` gives the key numbers of the claim a wash of the
+  focal tint, as a walker marks a route. `data-marks="overprint"` draws two
+  series that share a column as tints with a 1 px outline. The bars overlap
+  by 42% and the tints mix. In the dark theme the focal series lies in front.
+  `data-colours="project"` lets a page take its listed colourway from
+  `data-colourway`. D17 of the plan decides which marks stay.
+- **Never.** A pattern under data, a texture under body text, a compass
+  rose, a fake fold.
 
 ### 06 `broadsheet`: Broadsheet (the data desk)
 
@@ -789,6 +824,22 @@ built.
 - **Standalone specimens.** `build.mjs` also writes one standalone HTML per
   direction and page into `dist/` (not committed) for checks and for direct
   viewing.
+- **Round two.** `round2.json` names one direction and a list of variants.
+  `build.mjs` writes `../survey-round-2.html` and
+  `dist/survey-round-2-artifact.html` from the same shell. A variant is the
+  base direction with more root attributes, here one `data-motion` level.
+  The shell's nouns, its start state and its shortlist key come from the
+  `round` object. A motion round adds Replay and Speed (Full, Half,
+  Quarter) to the View panel, key R for Replay and key S for Speed. On a
+  phone, Replay takes the place of the theme key in the top row. The
+  specimens of a grid start together, so that the levels can be compared.
+  The hash gains `r` for the speed.
+- **Round three.** `round3.json` uses the same shell. A round can name its
+  pages, and `pageAttrs` gives one page its own root attributes: the console
+  runs at `quiet` in every state. The attributes of a page win over those of
+  a variant. `story.js` loads only in a specimen of the story page.
+  `build.mjs` writes `../survey-round-3.html` and
+  `dist/survey-round-3-artifact.html`.
 - The explorer itself passes section 3 at 360 px.
 
 ## 9. Rule changes a direction needs (state them in the explorer)
@@ -840,6 +891,14 @@ in headless Chromium with a 390 × 844 or 1360 × 900 viewport:
    longer than 0.01 s.
 10. Identical content: the content HTML of each page is byte-identical
     across directions (hash it).
+
+`verify.mjs <direction> --motion` checks the motion layer at each level. The
+end state equals `still` to the pixel, the reading budget of the first phone
+screen holds, and reduced motion gives `still`. `verify.mjs <direction>
+--story` checks the story page: one current step at each scroll place, the
+state of the figure at each step, the share of the window that the pinned
+figure takes, one move for each property on a fast scroll, and the plain
+document in print, in a tall frame, in a low window and without script.
 
 Write `verify-report.json` and a contact sheet per direction
 (`../evidence/showcase-<id>.webp`: the four pages at 390 px, light and dark)

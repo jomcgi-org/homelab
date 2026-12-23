@@ -71,9 +71,12 @@ text on a sibling's plane, give the text its own `background` too.
 | Attribute | Values |
 | --- | --- |
 | `data-direction` | your id |
-| `data-page` | `report`, `explainer`, `decision`, `console` |
+| `data-page` | `report`, `explainer`, `decision`, `console`, and `story` in round three |
 | `data-theme` | `light`, `dark`, or absent (follows the system) |
-| `data-colourway` | `jasper`, `peach`, `russet`, `eosine`; only Plate has token values for it |
+| `data-colourway` | `jasper`, `peach`, `russet`, `eosine`. Plate has token values for it. Survey has them too, and uses them only with `data-colours="project"` |
+| `data-colours` | `project`, or absent. Survey only: the page takes the colourway of `data-colourway` |
+| `data-marks` | A list of `marker` and `overprint`, or absent. Survey only, block 4 of its file |
+| `data-motion` | The motion level. See "Motion" |
 | `data-embedded` | present on a tall specimen in the explorer grids, where the frame is as tall as its content. A viewport specimen (the One view) does not have it |
 
 Breakpoints: `max-width: 759px` is the phone form, `min-width: 760px` the
@@ -311,3 +314,263 @@ direction.
 | No hook controls where a flow wraps | On desktop the second row of Broadsheet's flow starts with an arrow that has no source box |
 | No hook marks the key row of the focal part | The number of that row cannot take the focal colour |
 | The scroll cue of a code block covers 28 px of the code | Blotter's row bands stop under the cue |
+
+## Motion
+
+`motion.css` and `motion.js` are the motion layer. They do nothing until the
+root has `data-motion`. The principle: the interface is quick and quiet, and
+the data draws. Survey is the first direction with a motion grammar (block 3
+of `directions/survey.css`).
+
+### Levels
+
+Set `data-motion` on the root before the scripts run, or open the page with
+`?motion=<level>`. The query wins. Later, use `Motion.set(level)`: the script
+does not watch the attribute.
+
+| Level | What moves |
+| --- | --- |
+| none, or `off` | Nothing. The page is the page without the layer. |
+| `still` | Nothing moves. Scrub works, and each change is a cut. |
+| `quiet` | The answers to the reader: Press, Slide, Unfold, Swap, Wash, Turn, Hover, Sync and Scrub. |
+| `plotted` | Quiet, and the page draws once: Arrive, Count, Plot, Route, Fill and Pin. |
+| `lively` | Plotted with overshoot springs, longer draws, sections that rise on scroll and a reading route at the top of the window. |
+
+`prefers-reduced-motion: reduce` forces `still` at every level, also when the
+reader changes the setting while the page is open.
+
+### What the layer promises
+
+- The end state of each level is the page at `still`. A move takes its
+  helper parts, attributes and inline styles away when it ends.
+- A data part draws once per page view. A resize or a theme change shows the
+  end state. Only `Motion.replay()` draws again.
+- A watchdog ends a move that does not end by itself, 600 ms after its time.
+- No move blocks a click, a key or a scroll.
+
+### Tokens
+
+`motion.css` sets the tokens for each level. A direction can set them again in
+its block 3. `motion.js` reads them as numbers, so give a time in `ms` and a
+distance in `px`, not a `calc()`.
+
+| Token | Quiet | Plotted | Lively | Use |
+| --- | --- | --- | --- | --- |
+| `--m-press` | 90ms | 90ms | 90ms | A control goes down |
+| `--m-fast` | 140ms | 140ms | 160ms | Small fades. A hover shows at once and leaves in this time |
+| `--m-base` | 200ms | 220ms | 300ms | Slide, Unfold, the fade of Arrive |
+| `--m-slow` | 320ms | 320ms | 520ms | The rise of Arrive, Pin |
+| `--m-draw` | 700ms | 700ms | 1100ms | A line. Count takes 85% of it |
+| `--m-gap` | 45ms | 45ms | 70ms | From one block to the next |
+| `--m-rise` | 0px | 6px | 16px | How far a block rises |
+| `--m-press-scale` | 0.97 | 0.97 | 0.95 | The size of a pressed control |
+| `--e-out` | same | same | same | Decelerates. The default |
+| `--e-io` | same | same | same | Slow at both ends. For a direction to use |
+| `--e-spring` | critical | critical | overshoot of 10% | Press, Pin, points |
+
+Use `--t-press`, `--t-fast` and `--t-base` in a CSS transition. They are the
+same times, scaled by `Motion.rate()`.
+
+On a phone the text of the first screen is readable by 350 ms at `plotted`
+(500 ms at `lively`), and its numbers are final by 1000 ms (1400 ms). To keep
+that budget, `motion.js` makes `--m-gap` smaller when the screen has many
+blocks. A direction does not have to do this.
+
+### How a direction tunes a move
+
+1. Change a token. Start here.
+2. Write a draw in CSS. The script puts `data-draw` on the hero and on each
+   `ol.steps` and `ol.timeline` for the time of the draw. It gives each child
+   its place as `--k`, from 0. An animation whose name starts with `draw-`
+   on these elements, their children or their pseudo-elements then belongs to
+   the timeline: `Motion` holds it, plays it, seeks it and ends it.
+
+```css
+@keyframes draw-pin { from { opacity: 0; transform: scale(0.4); } }
+[data-direction="ulm"][data-motion] .steps[data-draw] > li::before {
+  animation: draw-pin 260ms var(--e-spring) calc(var(--k) * 110ms) backwards;
+}
+```
+
+Give each `draw-` animation the fill `backwards` and a finite count. Animate
+opacity, transform or clip-path. Write no hidden state outside the keyframes.
+A direction without a `draw-` rule shows its steps at once.
+
+Scope every rule with `[data-motion]`, so the page without the attribute does
+not change. Rule 5 at the top of this file is for block 2. The tokens replace
+it in block 3.
+
+### Attributes and parts
+
+The script owns these attributes. Style them if you need to, and do not set
+them, except the first two.
+
+| Hook | Set while |
+| --- | --- |
+| `[data-motion]` on the root | The layer is on. The host sets it |
+| `[data-motion-hold]` on the root, or `?hold=1` | The host sets it. The page waits at time 0 for `Motion.arrive()`, 2.4 s at most |
+| `[data-draw]` and `--k` | A CSS draw runs, or waits for the reader |
+| `[data-slide]`, `[data-slide-from]`, `.m-ghost` | The selected look goes from one tab or segment to another |
+| `[data-fold="open"]`, `[data-fold="close"]` | A row or a payload opens or closes |
+| `.m-count`, `.m-digit`, `.m-strip`, `.m-before` | A number rolls. The final text stays for assistive technology |
+| `.chart[data-scrub]`, `[data-snap]` on a mark | The reader scrubs a chart. The other marks go to 35%. The tag of a note shows in the paper colour, so the note masks the crosshair under it |
+| `.m-hair`, `.m-ring`, `.m-readout` | The crosshair, the ring on a point and the value box |
+| `.m-route` | The reading route, `lively` only, not in an embedded page |
+
+### API
+
+`window.Motion` exists on every page.
+
+| Call | Effect |
+| --- | --- |
+| `level` | The level in use: `off`, `still`, `quiet`, `plotted` or `lively` |
+| `set(level)` | Changes the level. The page stays in its end state. Call `replay()` to see the arrival |
+| `rate(x)`, `?rate=x` | The speed. 0.25 is four times slower. The undo bar ignores it, because it shows a real timer |
+| `arrive()` | Starts a page that is on hold. A second call does nothing |
+| `replay()` | Draws the page again |
+| `finish()` | Goes to the end state at once |
+| `seek(ms)` | Stops the clock and shows the page at that time. It does not start again by itself: call `finish()` or `replay()` |
+| `done` | A promise. It settles when no move runs |
+| `change(fn)` | Runs `fn` with a cross-fade of the whole page. Pieces uses it for the theme |
+
+### Hooks in pieces.js
+
+| Hook | Meaning |
+| --- | --- |
+| `pieces:draw` event on `.chart`, bubbles | The chart has new marks |
+| `pieces:show` event on `document` | The fonts are ready and the page shows |
+| `Pieces.placeCues()` | Puts the scroll cues in place again |
+| `Pieces.cuesIn(el)` | The scroll cues that belong to an element |
+| `--undo` on `.dispatch` | The length of the undo timer |
+
+A person who stays in the presence list keeps the same `li`, so only a new
+person pins.
+
+### Verify and film
+
+```sh
+node verify.mjs survey --motion                 # the motion checks only
+node verify.mjs survey --motion --before <dir>  # and compare with old shots
+node film.mjs report plotted                    # the arrival, 8 frames
+node film.mjs report plotted --at chart --n 2   # the second chart
+```
+
+`film.mjs <page> <level>` takes `--at arrive|chart|route|tabs|unfold|dispatch|scrub`,
+`--theme`, `--width`, `--n` (which chart or route) and `--direction`. It writes
+`../evidence/motion-<page>-<level>-<at>.webp`.
+
+## Story
+
+A story tells a result step by step. A figure stays in place while short
+paragraphs move past it, and each paragraph changes the figure. The scroll of
+the reader drives it. `story.css` is in the pieces layer. `story.js` runs
+after `motion.js`, only on a page that holds a story.
+
+### Author contract
+
+A page author writes HTML only. `content/story.html` is the sample.
+
+```html
+<section class="section story">
+  <div class="section-head"><h2>The line</h2></div>
+  <div class="scene">
+    <figure class="figure scene-figure">claim, chart table, source</figure>
+    <ol class="scene-steps">
+      <li data-upto="W47" data-without="target note"><p>...</p></li>
+      <li><p>The number is <em>1.4</em>.</p></li>
+    </ol>
+  </div>
+</section>
+```
+
+A step takes parts away from the figure or puts one row in focus. A step with
+no attribute shows the whole figure. End a scene with such a step where you
+can. One scene has one chart. `<em>` marks a key number: keep it to a few
+words, because it does not wrap when the marker is on.
+
+| Attribute on a step | Meaning | Charts |
+| --- | --- | --- |
+| `data-upto="<row>"` | The rows up to this one show. The parts of later rows, such as the note and the last value, wait too | all |
+| `data-series="<series>"` | Only this series shows, by its column head | `line`, `paired` |
+| `data-focus="<row>"` | This row stays strong and shows its value. The other marks go to 35% and hide their values | all |
+| `data-without="target note"` | The target line with its label, or the note with its leader, is absent | `line` |
+
+A focus prints the value that the chart does not print, such as last week
+beside this week. It prints none if a label stands in that place, so write the
+number in the text of the step.
+
+### Where it runs
+
+| Window | Form |
+| --- | --- |
+| Under 1000 px wide | The claim and the chart hold at the top, in 44% of the height at most. The source closes the scene, after the steps |
+| 1000 px and more | Steps at the left, the whole figure at the right, 15% from the top |
+| Under 480 px high, `data-embedded` on the root, print, no script | A plain document: each figure is whole and stands above its steps |
+
+The reading line is 40% down the room under the figure, or 45% down the window
+beside a figure. The last step whose top passed it is the current one. Above
+the first step no step is current, and the figure has the state of the first
+step.
+
+### Hooks
+
+| Hook | Set by | Meaning |
+| --- | --- | --- |
+| `.story[data-live]` | `story.js` | The figures hold and change |
+| `li[data-state="done, now or next"]` | `story.js` | The route. The current step also has `aria-current="step"` |
+| `.scene-pin` | `story.js` | Wraps the claim and the chart. Its ground covers the text that passes |
+| `--story-h`, `--story-pin` | `story.js` | The height of the window and of the pinned part, in px. The kit uses no viewport-height unit, because an inline host rejects it |
+| `--chart-height`, `--chart-row-size`, `--chart-bar-size` | `story.js`, on `.scene` | The size of the chart. `--chart-row-size` is new: the height of one row of an `hbars` chart |
+| `[data-off]`, `[data-mute]`, `[data-dim]` on a mark or label | `story.js` | Absent, value hidden, out of focus |
+| `[data-partial]` on a chart | `story.js` | The step holds parts of the figure back |
+| `[data-reach]`, `--reach` on a leader | `story.js` | The value under the leader is hidden, so the leader goes down to the bar |
+| `--s`, `--i` | `story.js` | The place of a part along the line, 0 to 1, and the place of a bar, from 0 |
+| `--story-pen`, `--story-grow`, `--story-on` | `story.css` | The three registered numbers that move |
+| `--e-bar` | a direction | The curve of a bar. `lively` sets it to `--e-spring` |
+
+The steps count through all scenes with the counter `scene-step`. A direction
+draws the number in `.scene-steps > li::before` and the route in `::after`.
+
+### Motion
+
+Each part has one state, and CSS transitions go to it. A fast scroll changes
+the goal of a move that runs. It adds no second move.
+
+| Change | Move |
+| --- | --- |
+| Line | The pen goes along the line in 450 ms, forward or back. A point, the note and the last value come and go as the pen passes |
+| Target | The line draws from the left in 450 ms, its label fades in `--m-fast` |
+| Bars | Grow or fall from the baseline in 340 ms, 15 ms after the bar before. A value shows when its bar has 80% of its length |
+| Focus | The other marks dim and their values fade in `--m-fast` |
+
+The pen has a near constant speed, as in the Plot move. On a line, a step with
+`data-upto` prints the value of that row at the end of the pen, for that step
+only.
+
+A chart has `[data-partial]` while a step holds parts back. Scrub is off for
+that time, so a reader gets values from the whole figure only.
+
+Without a level, at `still` and with reduced motion each state is a cut.
+`motion.js` does not draw a chart in a story on arrival. `chart.redraw()` in
+`pieces.js` draws a chart again at its new size.
+
+### Verify and film
+
+```sh
+node verify.mjs survey --story                  # the story checks only
+node film.mjs story plotted --at step --n 4     # the change into step 4
+node film.mjs story plotted --at scene          # from scene 1 to scene 2
+node film.mjs story plotted --at steps          # each step at rest
+```
+
+`--marks "marker overprint"` films the page with these marks.
+
+### Known limits
+
+- `data-upto` on a paired chart also hides a series label that stands over a
+  later row. Put the labels on early rows, or use `data-series`.
+- On a phone the route stops at the source line of a scene and starts again
+  at the next scene. On a desktop it runs through.
+- In a window 620 px high the first screen cuts the first figure.
+- The checks ran in headless Chromium only. If a browser does not register
+  the three numbers of `story.css`, each state is a cut.

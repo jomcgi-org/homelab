@@ -1,0 +1,106 @@
+{
+  "base": "survey",
+  "file": "survey-round-2",
+  "title": "Survey, round two: four levels of motion",
+  "search": "An explorer of four levels of motion for one page design, called Survey. Choose a level (Still, Quiet, Plotted or Lively), one of four sample pages (report, explainer, decision, console), light or dark, and phone or desktop. Replay the motion at full, half or quarter speed, then mark each level Keep or Drop. Also called a motion study, an animation comparison or a transition showcase.",
+  "round": {
+    "noun": "level",
+    "plural": "levels",
+    "count": "four",
+    "start": "plotted",
+    "startWide": "ten",
+    "store": "showcase-round2-shortlist",
+    "motion": true,
+    "labels": {
+      "ruleChanges": "Rule change it needs",
+      "type": "Timing",
+      "lineage": "Reference"
+    },
+    "gridNote": "First screens of sample pages. The levels start together: press Replay to compare them. Choose one to open it."
+  },
+  "variants": [
+    {
+      "id": "still",
+      "number": "A",
+      "name": "Still",
+      "attrs": {
+        "data-motion": "still"
+      },
+      "thesis": "Nothing moves. Each change shows at once, as in round one.",
+      "moves": [
+        "No motion.",
+        "You can touch a chart to read a value."
+      ],
+      "bestFor": "A print, a screenshot, and a reader who asks for reduced motion.",
+      "weakestAt": "It does not show what changed, or where a new thing came from.",
+      "ruleChanges": "None. Every other level becomes this one when the reader asks for reduced motion.",
+      "type": "0 ms.",
+      "lineage": "A printed sheet."
+    },
+    {
+      "id": "quiet",
+      "number": "B",
+      "name": "Quiet",
+      "attrs": {
+        "data-motion": "quiet"
+      },
+      "thesis": "The page answers your touch and adds nothing. A press, a slide and a fold, each within 200 ms.",
+      "moves": [
+        "Press: a button gives under the finger.",
+        "Slide: the mark of the selected tab moves to its new place.",
+        "Unfold: a row opens to its own height.",
+        "Swap: the action line comes in, and the undo bar drains at one speed.",
+        "Wash: a changed word shows a tint that fades."
+      ],
+      "bestFor": "A console that a person uses all day.",
+      "weakestAt": "A report. The page arrives all at once and the data does not draw.",
+      "ruleChanges": "None. The 200 ms cap of round one stays.",
+      "type": "90 ms for a press. 140 to 200 ms for the rest.",
+      "lineage": "Work tools that answer at once and then keep out of the way."
+    },
+    {
+      "id": "plotted",
+      "number": "C",
+      "name": "Plotted",
+      "attrs": {
+        "data-motion": "plotted"
+      },
+      "thesis": "The interface stays quick and quiet, and the data draws. A line plots, a number counts, the route runs.",
+      "moves": [
+        "All of Quiet.",
+        "Arrive: the first screen comes in, in reading order.",
+        "Count: each number rolls to its value.",
+        "Plot: a line draws with a pen, and bars grow from the baseline.",
+        "Route: the red route runs from waypoint to waypoint.",
+        "Fill: the slot grid fills square by square.",
+        "Pin: a new person or a choice drops in like a pin."
+      ],
+      "bestFor": "Reports, explainers and decisions. The eye follows the data in the order of the claim.",
+      "weakestAt": "A page that a person opens many times a day. The same draw plays each time.",
+      "ruleChanges": "The 200 ms cap becomes two budgets: 220 ms for a control and 1 s for a data draw. All text of the first screen reads within 350 ms.",
+      "type": "220 ms for a control. 700 ms for a draw. Each number is final within 1 s.",
+      "lineage": "A pen plotter, a trip counter, a pin in a wall map."
+    },
+    {
+      "id": "lively",
+      "number": "D",
+      "name": "Lively",
+      "attrs": {
+        "data-motion": "lively"
+      },
+      "thesis": "Everything arrives. Springs go past the mark and settle, each section rises as you scroll, and a route line follows your reading.",
+      "moves": [
+        "All of Plotted, with longer draws.",
+        "Springs that go about a tenth past the mark.",
+        "Reveal: each section rises as it enters the screen.",
+        "A dashed route line at the top edge that shows how far you have read.",
+        "A soft focus on the first screen as it arrives."
+      ],
+      "bestFor": "A page that a person opens once: a launch note or a showpiece explainer.",
+      "weakestAt": "Daily use. The motion takes attention from the data, and the first screen reads later.",
+      "ruleChanges": "The budgets grow to 300 ms for a control and 1.4 s for a draw. A blur is allowed as a start state.",
+      "type": "300 ms for a control. 1.1 s for a draw.",
+      "lineage": "Consumer apps with spring physics and scroll reveals."
+    }
+  ]
+}

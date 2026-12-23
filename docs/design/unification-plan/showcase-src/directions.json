@@ -4,7 +4,7 @@
     "number": "01",
     "name": "Ink",
     "thesis": "The house language with the drift removed: ink interface, hairlines and one hot data hue. Quiet by default, with one loud moment.",
-    "lineage": "The house layer in docs/visuals.md; the jomcgi.dev inner pages; Dieter Rams; Edward Tufte.",
+    "lineage": "The house layer in docs/visuals.md; the inner pages of the home site; Dieter Rams; Edward Tufte.",
     "type": "Inter for text and titles. JetBrains Mono for code and tabular facts.",
     "ruleChanges": ["No new colour, radius or shadow.", "JetBrains Mono replaces the system monospace stack.", "The focus ring becomes ink, so blue leaves the interface.", "Schibsted Grotesk leaves the artifact headings."],
     "bestFor": "Every kind of page, as the safe default. It needs the least migration work.",
@@ -47,12 +47,12 @@
     "id": "survey",
     "number": "05",
     "name": "Survey",
-    "thesis": "A page is a map sheet: a neat frame, a fine grid, layered tints and a route drawn in red. Upright sans states facts; italic serif comments on them.",
+    "thesis": "A page is a map sheet: a neat frame, layered tints and a route drawn in red. Upright sans states facts; italic serif comments on them.",
     "lineage": "Ordnance Survey Landranger and Explorer sheets; Swiss national maps; hill-walking route cards.",
     "type": "Source Sans 3 for text. Source Serif 4 for titles and italic notes. JetBrains Mono for grid references and code.",
     "ruleChanges": ["New fonts: Source Sans 3, Source Serif 4.", "New hues: route red, map blue, woodland green.", "Blue-tinted neutrals.", "Radius 2.", "Tint washes carry meaning.", "Spaced capitals on section kickers, a map convention."],
     "bestFor": "Explainers, journeys, and trip or hike tools, where a route is the story.",
-    "weakestAt": "Dense consoles: frames and grids add lines to a list."
+    "weakestAt": "Dense consoles: frames add lines to a list."
   },
   {
     "id": "broadsheet",
