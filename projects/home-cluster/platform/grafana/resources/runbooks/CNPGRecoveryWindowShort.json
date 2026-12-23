@@ -1,0 +1,13 @@
+{
+  "graph": "(time() - namespace_cluster:cnpg_first_recoverability_point{namespace=~@namespace,cluster=~@cluster}) / 86400",
+  "check": "(time() - namespace_cluster:cnpg_first_recoverability_point{namespace=~@namespace,cluster=~@cluster}) / 86400",
+  "condition": "ge",
+  "limit": 2.9,
+  "steps": "1. List the backups that the Cluster knows.\nkubectl -n {namespace} get backup --sort-by=.metadata.creationTimestamp\n\n2. Compare them with the base backups in the bucket of the cluster.\n\n3. If the bucket, the path or the server name changed on purpose, the alert clears when the new archive is 3 days old. Keep the old archive until then.\n\n4. If base backups were deleted, take a new one now. Then find what deleted them.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/cnpg-backups.md"
+    }
+  ]
+}

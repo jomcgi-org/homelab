@@ -1,6 +1,7 @@
 from datetime import datetime
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -353,6 +354,15 @@ def test_scrape_alerts():
     for rule in alerts:
         assert_alert_annotations(rule)
         assert_identity_labels(rule)
+
+
+def test_every_database_has_a_primary_alert():
+    config = yaml.safe_load((RULES.parent / "prometheus.yml").read_text())
+    (job,) = [job for job in config["scrape_configs"] if job["job_name"] == "cnpg"]
+    (discovery,) = job["kubernetes_sd_configs"]
+    (rule,) = [rule for rule in alert_rules() if rule["alert"] == "CNPGPrimaryMissing"]
+    named = re.findall(r'namespace="([^"]+)",cluster="[^"]+"', rule["expr"])
+    assert sorted(named) == sorted(discovery["namespaces"]["names"])
 
 
 def test_alert_runbook_coverage():

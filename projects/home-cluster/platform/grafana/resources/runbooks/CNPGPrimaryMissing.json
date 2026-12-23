@@ -1,0 +1,13 @@
+{
+  "graph": "count(cnpg_collector_up{job=\"cnpg\",namespace=~@namespace,cluster=~@cluster} == 1 and on (namespace, cluster, pod) cnpg_pg_replication_in_recovery{job=\"cnpg\",namespace=~@namespace,cluster=~@cluster} == 0) or vector(0)",
+  "check": "count(cnpg_collector_up{job=\"cnpg\",namespace=~@namespace,cluster=~@cluster} == 1 and on (namespace, cluster, pod) cnpg_pg_replication_in_recovery{job=\"cnpg\",namespace=~@namespace,cluster=~@cluster} == 0) or vector(0)",
+  "condition": "ge",
+  "limit": 1,
+  "steps": "1. Read the Cluster, its pods and their volumes.\nkubectl -n {namespace} get cluster,pod,pvc\n\n2. A Pending pod waits for the node that has its volume. Restore that node first, and keep the volume.\n\n3. If the pods run, read the state of the primary.\nkubectl cnpg status -n {namespace} {cluster}\n\n4. If the Cluster is gone, find the commit or the Argo CD sync that removed it. A Cluster that is created again starts empty and cannot archive next to the old backups. Restore it from those backups: read the operator reference first.\n\n5. If clients still reach the database, only its metrics are missing. Check the cnpg job on the Prometheus Targets page.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#postgres"
+    }
+  ]
+}
