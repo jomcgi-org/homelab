@@ -1,16 +1,22 @@
 package store
 
 import (
+	"context"
 	"errors"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/quota"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 )
 
 func TestQuotaStateStoreLoadAndCompareAndSwap(t *testing.T) {
@@ -36,6 +42,50 @@ func TestQuotaStateStoreLoadAndCompareAndSwap(t *testing.T) {
 	}
 	if _, err := store.CompareAndSwap("stale", []byte(`{}`)); !errors.Is(err, quota.ErrPersistenceConflict) {
 		t.Fatalf("stale CompareAndSwap error = %v", err)
+	}
+}
+
+// silentAPI does not answer requests of one method.
+type silentAPI struct{ method string }
+
+func (s silentAPI) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method == s.method {
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	}
+	body := `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"quota","resourceVersion":"1"}}`
+	return &http.Response{
+		StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)),
+	}, nil
+}
+
+func TestQuotaStateStoreStopsWaitingForTheAPIServer(t *testing.T) {
+	load := func(s *QuotaStateStore) error { _, _, err := s.Load(); return err }
+	swap := func(s *QuotaStateStore) error {
+		_, err := s.CompareAndSwap("1", []byte(`{"version":1,"providers":{},"grants":{}}`))
+		return err
+	}
+	for _, tc := range []struct {
+		name, method string
+		call         func(*QuotaStateStore) error
+	}{
+		{"load", http.MethodGet, load},
+		{"read before the swap", http.MethodGet, swap},
+		{"swap", http.MethodPut, swap},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				client, err := kubernetes.NewForConfig(&rest.Config{Host: "https://api.invalid", Transport: silentAPI{tc.method}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				begin := time.Now()
+				err = tc.call(&QuotaStateStore{Client: client, Namespace: "factory", Name: "quota"})
+				if waited := time.Since(begin); !errors.Is(err, context.DeadlineExceeded) || waited != RequestTimeout {
+					t.Fatalf("stopped after %s: %v", waited, err)
+				}
+			})
+		})
 	}
 }
 
