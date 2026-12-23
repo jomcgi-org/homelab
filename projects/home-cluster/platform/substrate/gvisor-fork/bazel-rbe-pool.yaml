@@ -6,10 +6,10 @@
 #
 # Sized for 1 x 4 CPU / 8Gi Bazel runner actor (+ 4Gi worker/checkpoint
 # headroom so runsc checkpoint never OOMKills the pod) per pod.
-# HorizontalPodAutoscaler bounds replicas to 2 across two dedicated Bazel
-# worker nodes (scale maxReplicas 1:1 with dedicated nodes) so at most one
-# 14 GiB DurableDir actor runs per node, keeping host root disk strictly below
-# the 78% NodeDiskCritical threshold and I/O stall low.
+# HorizontalPodAutoscaler keeps 2 warm replicas and bursts up to 6 across two
+# dedicated Bazel worker nodes (128 GiB /var/lib/ate each, requests.cpu: "3"
+# strictly bounding each 11-CPU worker to at most 3 pods) so queues drain fast
+# while keeping host root disk strictly below the 78% NodeDiskCritical threshold.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -90,19 +90,19 @@ spec:
               - key: factory.jomcgi.dev/bazel-rbe
                 operator: In
                 values: ["true"]
-    # Request 6 CPU per pod (> half of an 11-CPU worker node) so the scheduler
-    # strictly places at most one bazel-rbe pod per dedicated worker node
-    # (WorkerPool CRD has no podAntiAffinity field).
+    # Request 3 CPU per pod so an 11-CPU dedicated worker node (after ~0.8 CPU
+    # of DaemonSets/NativeLink) fits up to 3 bazel-rbe pods (9 CPU) and never
+    # schedules 4+ pods onto one node (WorkerPool CRD has no podAntiAffinity).
     resources:
       limits:
         cpu: "6"
         memory: 12Gi
       requests:
-        cpu: "6"
+        cpu: "3"
         memory: 1Gi
 ---
-# Bounds WorkerPool/bazel-rbe to 1 replica per dedicated Bazel agent node on
-# factory_worker_pool_workers_wanted served by Prometheus Adapter.
+# Scales WorkerPool/bazel-rbe from 2 warm replicas up to 6 (3 per dedicated
+# worker node) on factory_worker_pool_workers_wanted served by Prometheus Adapter.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
@@ -116,7 +116,7 @@ spec:
     kind: WorkerPool
     name: bazel-rbe
   minReplicas: 2
-  maxReplicas: 2
+  maxReplicas: 6
   metrics:
     - type: External
       external:
@@ -135,7 +135,7 @@ spec:
       stabilizationWindowSeconds: 0
       policies:
         - type: Pods
-          value: 2
+          value: 4
           periodSeconds: 15
     scaleDown:
       tolerance: "0"

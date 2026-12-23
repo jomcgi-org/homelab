@@ -62,8 +62,9 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
 
     assert values["runners"]["cpu"] == "4"
     assert values["runners"]["memory"] == "8Gi"
-    assert values["runners"]["max"] == 2
+    assert values["runners"]["max"] == 6
     assert values["runners"]["perWorker"] == 1
+    assert values["runners"]["warmWorkers"] == 2
 
     assert values["substrate"]["atespace"] == "bazel-rbe"
     assert values["substrate"]["tagPrefix"] == "bazel-rbe-t-"
@@ -85,6 +86,7 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert values["tagRefresh"]["schedule"] == "*/30 * * * *"
     assert values["tagRefresh"]["serviceAccountName"] == "ate-client"
     assert values["tagRefresh"]["tagPrefix"] == "bazel-rbe-t-"
+    assert values["tagRefresh"]["keepTags"] == 1
     assert values["tagRefresh"]["rbe"]["endpoint"] == (
         "grpc://nativelink-trusted.nativelink.svc:50052"
     )
