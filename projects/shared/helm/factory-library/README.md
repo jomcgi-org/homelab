@@ -119,7 +119,7 @@ the library does not expand that allowance. An ingress declaration grants only
 the receiving side; a remote peer may also need an egress rule, and vice versa.
 
 The selectors below are fixed in `chart/templates/_peers.tpl`, copied from the
-factory and platform-factory policies. Consumers cannot replace their labels.
+policies of the factory and the platform. Consumers cannot replace their labels.
 `namespace` means `k8s:io.kubernetes.pod.namespace`; name, instance and component
 mean the corresponding `app.kubernetes.io/*` labels.
 
@@ -142,6 +142,9 @@ mean the corresponding `app.kubernetes.io/*` labels.
 | `substrate-router` | `ate-system` | `app=atenet-router` |
 | `substrate-egress` | `ate-system` | `app=atenet-egress` |
 | `kube-apiserver` | Cilium entity | Egress only, requires `kubernetesApi: true`; use backend port 6443 on the factory's k3s cluster. |
+
+`kagent-controller`, `kagent-ui`, `connector`, `reviewer` and `kagent-postgres`
+name pods of factory v1. No such pod exists now, so these peers match nothing.
 
 An external peer has its own explicit name, exact `fqdn` and port, for example
 `{peer: github-api, fqdn: api.github.com, port: 443}`. FQDN peers are egress only
@@ -323,8 +326,7 @@ The garbage collector may update metadata only, preserving the entire spec.
 These checks require the factory cluster's per-controller ServiceAccounts
 (kube-controller-manager --use-service-account-credentials). The identities
 are fixed in the template. Verify them before enabling a new cluster; an
-unrecognized controller fails closed. The existing Substrate identity guard
-uses the same cluster convention. Cluster administrators, ArgoCD, the two
+unrecognized controller fails closed. Cluster administrators, ArgoCD, the two
 controllers and principals that can impersonate them remain trusted.
 Direct Secret reads and exec access require separate RBAC; these policies do
 not grant either capability. The mirror ServiceAccount has no API permissions.
@@ -447,31 +449,14 @@ token's item and a container with `R2_BUCKET=factory-public` (invariant
 LIB-8). The library tests prove the derived excludes and the prefix
 confinement (invariant LIB-7).
 
-## Delivery split for HOME-137
+## Admission tests
 
-This PR delivers the reusable library, Garage provisioning and their security
-tests. The first production consumer, chart publication, ArgoCD Application,
-deployment-specific tests and rollout guide are deferred to a separate PR.
-Their previous source is preserved in
-[commit 3db765152](https://github.com/jomcgi-org/homelab/tree/3db7651527f911e78ef74d21e658377a600360a2/projects/factory-public).
-No production mirror is registered by this part of the change.
-
-The [admission chart](admission/testdata/chart/values.yaml) is a render-only fixture
-with no publication target or Application. The full Pod, Job, CronJob, Garage RBAC
-and claim-authorization matrix remains in
-[admission_test.go](admission/admission_test.go). PR CI runs
-`//projects/shared/helm/factory-library/admission:admission_test` against a private
-Kubernetes API server.
-
-Provisioning uses the garage-init fallback. The operator's connectTo chart rendered
-locally, but pulling release 0.9.0 failed because ghcr.io did not resolve, and no
-live cluster connection was available. This establishes no operator defect; the
-fallback retains the existing layout and key ownership without an operator rollout.
-
-HOME-137's live criterion remains open for the deployment PR: verify the 1Password
-item and dedicated R2 inventory, then record delivery within two minutes, payload
-and manifest Cache-Control, and removal from R2 after Garage deletion. Neither the
-production prerequisites nor live acceptance are established by this library PR.
+The [admission chart](admission/testdata/chart/values.yaml) is a render-only
+fixture without a publication target or an Application.
+[admission_test.go](admission/admission_test.go) holds the full matrix for Pods,
+Jobs, CronJobs, the RBAC of Garage and the authorization of claims. PR CI runs
+it as `//projects/shared/helm/factory-library/admission:admission_test` against
+a private Kubernetes API server.
 
 ## Exceptions
 
@@ -503,9 +488,9 @@ The complete list for a workload appears as JSON in
 `factory.jomcgi.dev/exceptions` on its objects and pod template. This makes each
 reason visible in the rendered manifest.
 
-Factory-landing uses `network.defaultDeny` to retain its existing policy exactly,
-including the absence of `egress`. Its current cluster baseline supplies deny
-in both directions and DNS. No pod security exception is needed.
+Factory-landing uses `network.defaultDeny`, so its policy has no
+`enableDefaultDeny` field, as before the library. The cluster baseline supplies
+deny in both directions and DNS. No pod security exception is needed.
 
 ## Validation
 
