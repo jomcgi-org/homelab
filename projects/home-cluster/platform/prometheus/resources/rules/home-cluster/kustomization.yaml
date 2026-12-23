@@ -23,6 +23,7 @@ configMapGenerator:
       - garage-bootstrap.yml
       - garage.yml
       - jobs.yml
+      - node-oom.yml
       - node-restarts.yml
       - nodes.yml
       - onepassword.yml

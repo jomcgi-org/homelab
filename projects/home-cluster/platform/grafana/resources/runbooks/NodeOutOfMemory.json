@@ -1,0 +1,13 @@
+{
+  "graph": "max by (node) (node_memory_working_set_bytes{job=\"kubelet-resource\",node=~@node}) / max by (node) (machine_memory_bytes{job=\"kubelet-cadvisor\",node=~@node})",
+  "check": "max by (node) (increase(container_oom_events_total{job=\"kubelet-cadvisor\",id=\"/\",node=~@node}[1h]))",
+  "condition": "le",
+  "limit": 0,
+  "steps": "1. The check gives the kills of the last hour. The graph gives the memory use of the node as a part of its memory. A gap in the graph means that the kubelet did not answer.\n\n2. On the node, find the killed process. The first line names its cgroup (task_memcg), the second one its memory (anon-rss).\njournalctl -k --since -2h | grep -iE 'oom-kill:|out of memory:'\n\n3. The kernel kills a large process, which is not always the one that grew. Compare the pods with the time of the graph. Give a pod that grew a memory limit, or limit its work.\nmax by (namespace, pod) (pod_memory_working_set_bytes{job=\"kubelet-resource\",node=\"{node}\"})\n\n4. A cgroup below user.slice belongs to a session on the node and to no pod. End the session that grew.\n\n5. Check that the node is Ready and that its pods run again.\nkubectl get pods -A --field-selector spec.nodeName={node},status.phase!=Running,status.phase!=Succeeded",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/node-oom.md"
+    }
+  ]
+}

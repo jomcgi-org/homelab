@@ -8,4 +8,5 @@
 `ContainerOOMKilled` reads the pod status, because cAdvisor drops its counter of
 these kills together with the killed container. Kubernetes keeps only the last
 state of a container, so a later restart for another reason hides the kill. If
-the memory use was far below the limit, the node had no memory left.
+the memory use was far below the limit, the node had no memory left, and
+[`NodeOutOfMemory`](node-oom.md) fires as well.

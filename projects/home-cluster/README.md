@@ -2139,6 +2139,7 @@ emptyDir: a restart forgets them.
 | [NodeMemoryHigh](https://factory-runbooks.jomcgi.dev/NodeMemoryHigh) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [NodeMemoryPressure](https://factory-runbooks.jomcgi.dev/NodeMemoryPressure) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [NodeNotReady](https://factory-runbooks.jomcgi.dev/NodeNotReady) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [NodeOutOfMemory](https://factory-runbooks.jomcgi.dev/NodeOutOfMemory) | [node-oom](platform/prometheus/resources/rules/node-oom.md) |
 | [NodePIDPressure](https://factory-runbooks.jomcgi.dev/NodePIDPressure) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [NodeRestarted](https://factory-runbooks.jomcgi.dev/NodeRestarted) | [node-restarts](platform/prometheus/resources/rules/node-restarts.md) |
 | [OtelExportFailing](https://factory-runbooks.jomcgi.dev/OtelExportFailing) | [otel](platform/prometheus/resources/rules/otel.md) |
@@ -2480,6 +2481,7 @@ of result with its HTTP status:
 | `NodeMemoryPressure` | MemoryPressure is true for 5 min | Warning |
 | `NodePIDPressure` | PIDPressure is true for 5 min | Warning |
 | `NodeMemoryHigh` | The node working set exceeds 90% of machine memory for 30 min | Warning |
+| `NodeOutOfMemory` | The kernel killed a process in the last hour because the node had no memory left | Warning |
 
 While `NodeNotReady` fires, Alertmanager suppresses `NodeMemoryPressure`
 and `NodePIDPressure` notifications for that node.

@@ -200,6 +200,16 @@ RESUMES = 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-ser
             )
             for reason, expected in (("OOMKilled", FAIL), ("Completed", PASS))
         ),
+        # A container at its own limit says nothing about the node.
+        (
+            "NodeOutOfMemory",
+            {"node": "a"},
+            {
+                f'container_oom_events_total{{job="kubelet-cadvisor",id="{cgroup}",node="a"}}': values
+                for cgroup, values in (("/", "0x10"), ("/kubepods.slice/a", "0+1x10"))
+            },
+            PASS,
+        ),
         # Healthy series, for pages that cannot take zero from missing data.
         (
             "AlertDirectDeliveryFailing",

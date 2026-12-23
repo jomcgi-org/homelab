@@ -1,0 +1,35 @@
+rule_files: [node-oom.yml]
+evaluation_interval: 1m
+tests:
+  # The node does not answer for three minutes before the kill. An hour later
+  # k3s starts again, and the counter with it.
+  - interval: 1m
+    input_series:
+      - series: 'container_oom_events_total{job="kubelet-cadvisor",id="/",node="full",instance="full"}'
+        values: "0x10 _x3 1x40 0x60"
+      - series: 'container_oom_events_total{job="kubelet-cadvisor",id="/",node="quiet",instance="quiet"}'
+        values: "0x115"
+      # A container that reached its own limit says nothing about the node.
+      - series: 'container_oom_events_total{job="kubelet-cadvisor",id="/kubepods.slice/a",node="quiet",instance="quiet"}'
+        values: "0x10 1x104"
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: NodeOutOfMemory
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: NodeOutOfMemory
+        exp_alerts:
+          - exp_labels: { node: full, severity: warning }
+            exp_annotations:
+              summary: "full had no memory left, and the kernel killed a process (kills in the last hour: 1, threshold 0)"
+              action: "Find the killed process in the kernel log of the node, and limit what grew."
+              graph: 'max by (node) (node_memory_working_set_bytes{job="kubelet-resource",node="full"}) / max by (node) (machine_memory_bytes{job="kubelet-cadvisor",node="full"})'
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/NodeOutOfMemory"
+    promql_expr_test:
+      # One alert, and it ends when the last 0 before the kill is an hour old.
+      - expr: 'count_over_time(ALERTS{alertname="NodeOutOfMemory",alertstate="firing"}[2h])'
+        eval_time: 115m
+        exp_samples:
+          - labels: '{alertname="NodeOutOfMemory",alertstate="firing",node="full",severity="warning"}'
+            value: 56
