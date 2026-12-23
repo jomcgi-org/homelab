@@ -192,6 +192,36 @@ func newResult(s site) result {
 	return result{site: s, Membership: camping.Lookup(s.Lat, s.Lon), WarningRegion: warnregion.Lookup(s.Lat, s.Lon), Best: []window{}}
 }
 
+// maxSites bounds the rows of the sites dataset. The site publishes the dataset
+// as one static asset, and Cloudflare refuses an asset above 25 MiB.
+const maxSites = 24 << 20
+
+// fitBest drops the last hours of the longest lists until the encoded rows fit in
+// limit bytes. The counts stay, so a reader sees that a list is cut.
+func fitBest(rows []result, limit int) error {
+	longest := 0
+	for _, r := range rows {
+		longest = max(longest, len(r.Best))
+	}
+	for hours := longest; ; hours-- {
+		size := 0
+		for i, r := range rows {
+			rows[i].Best = r.Best[:min(hours, len(r.Best))]
+			row, err := json.Marshal(rows[i])
+			if err != nil {
+				return err
+			}
+			size += len(row) + 2 // a newline and a comma
+		}
+		if size <= limit || hours == 0 {
+			if hours < longest {
+				log.Printf("sites: at most %d clear hours for each site, so that the file fits", hours)
+			}
+			return nil
+		}
+	}
+}
+
 type (
 	mapSite struct {
 		location
@@ -591,6 +621,9 @@ func run(ctx context.Context, mode string) error {
 		return err
 	}
 	if err := enrichPlaces(placeData, sites, payload); err != nil {
+		return err
+	}
+	if err := fitBest(sites, maxSites); err != nil {
 		return err
 	}
 	files["sites"], err = dataset(ctx, public, "sites", payload, sites)
