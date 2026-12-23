@@ -169,10 +169,11 @@ tagRefresh:
   keepTags: 2
   maxChainDepth: 24
   maxBaseAge: "24h"
-  warmTimeout: "20m"
+  warmTimeout: "35m"
   suspendTimeout: "10m"
   tagWait: "5m"
   scheduleTimeout: "5m"
+  activeDeadlineSeconds: 3000
 
 networkPolicy:
   mode: cilium
