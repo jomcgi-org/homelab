@@ -95,4 +95,5 @@ The optional `transport.enabled` CronJob reads the current Garage walk
 snapshot and the anonymous [BODS Scotland GTFS timetable](https://data.bus-data.dft.gov.uk/timetable/download/gtfs-file/scotland/).
 It writes `public-transport.json` in the hikes bucket with credit **BODS Scotland (OGL)**.
 Each walk ID maps to its nearest served bus stop within 1 km. Schema version 2 keys each stop’s timetable by ISO service date. It covers
-the seven dates beginning on the run date and includes calendar exceptions. Disabling the job retains its last object.
+the seven dates beginning on the run date and includes calendar exceptions. It takes the calls from 04:00 to 03:59 the next morning, which GTFS
+writes as 27:59. A feed without a bus at any walk fails the job. Such a failure, or disabling the job, retains its last object.
