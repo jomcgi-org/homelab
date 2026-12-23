@@ -50,3 +50,10 @@ exports_files(
         "//projects:__pkg__",
     ],
 )
+
+# The image audit checks that it covers each of these Applications.
+filegroup(
+    name = "applications",
+    srcs = ["kustomization.yaml"],
+    visibility = ["//projects/home-cluster/platform/image-audit:__pkg__"],
+)

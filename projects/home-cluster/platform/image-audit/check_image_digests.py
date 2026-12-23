@@ -23,9 +23,15 @@ def images(node):
             } and isinstance(value, list):
                 for container in value:
                     yield container.get("image", "")
+                    # CloudNativePG adds this image to every instance Pod.
+                    for variable in container.get("env") or []:
+                        if variable["name"] == "OPERATOR_IMAGE_NAME":
+                            yield variable["value"]
             elif key == "image" and isinstance(value, dict) and "reference" in value:
                 yield value["reference"]
-            elif key in {"imageName", "workerImage"} and isinstance(value, str):
+            elif key in {"image", "imageName", "workerImage"} and isinstance(
+                value, str
+            ):
                 yield value
             else:
                 yield from images(value)
@@ -71,9 +77,8 @@ def violations(doc):
     ):
         provider = spec["provider"].get("kubernetes", {})
         workload = provider.get("envoyDaemonSet", provider.get("envoyDeployment", {}))
-        image = workload.get("container", {}).get("image", "")
-        if not DIGEST.search(image):
-            yield f"{namespace}/{name}: EnvoyProxy container: {image or 'missing image'}"
+        if not workload.get("container", {}).get("image"):
+            yield f"{namespace}/{name}: EnvoyProxy container: missing image"
     for image in images(spec):
         if not DIGEST.search(image):
             yield f"{namespace}/{name}: {image}"
