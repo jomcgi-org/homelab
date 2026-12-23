@@ -133,8 +133,6 @@ func (e *Engine) escapePass(ctx context.Context) error {
 // checkEscapedDefects scans one page of one merge and reports whether a
 // page was due. The persisted bound makes a retry or a takeover read the
 // same interval, and RecordEscapes makes the second pass change nothing.
-//
-// invariant: HOME-1520-1
 func (e *Engine) checkEscapedDefects(ctx context.Context) (bool, error) {
 	g, ok := e.gh.(EscapeGitHub)
 	if e.gh == nil || !ok {
@@ -397,8 +395,6 @@ func blamedTo(ranges []github.BlameRange, lines []int, merge string) bool {
 // change failure; a fix with the original's issue key, or one the
 // original's commit message names, is planned work. The rest wait for the
 // planner's judgment.
-//
-// invariant: HOME-1520-2
 func classifyEscape(origIssue, origMessage, fixMessage, sha string, at time.Time, paths []string) store.Escape {
 	subject, _, _ := strings.Cut(fixMessage, "\n")
 	var refs []string

@@ -112,7 +112,6 @@ func requeueKey(pr *store.PullRequest, n int) string {
 	return fmt.Sprintf("comment/requeue/%d/%s/%d", pr.ID, pr.EnqueuedHeadSHA, n)
 }
 
-// invariant: HOME-1513-1
 // requeueCount counts the re-queues of the enqueued head by their outbox
 // keys. Each key commits before its enqueue call, so the count never
 // undercounts a re-queue, and the cap holds across restarts.

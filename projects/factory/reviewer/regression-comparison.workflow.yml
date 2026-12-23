@@ -29,7 +29,6 @@ jobs:
           git fetch --no-tags origin "refs/pull/$PR_NUMBER/head"
           test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
           python3 -I bazel/tools/ci/regression_probe.py "$BASE_SHA" "$HEAD_SHA"
-  # invariant: FACT-REVIEW-3
   publish:
     needs: pr-checks
     runs-on: ubuntu-24.04

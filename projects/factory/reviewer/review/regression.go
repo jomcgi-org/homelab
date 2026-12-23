@@ -119,7 +119,6 @@ func (r *regressionReceipt) detail() string {
 	return fmt.Sprintf("%s (%s): merge base %s %s, head %s %s. Test execution is unverified.", r.Name, r.Path, r.Base, r.BaseResult, r.Head, r.HeadResult)
 }
 
-// invariant: FACT-REVIEW-2
 func (r *regressionReceipt) apply(a *Assessment) {
 	if r == nil || r.Name == "" {
 		return

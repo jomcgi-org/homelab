@@ -1,5 +1,3 @@
-// invariant: FACT-633
-// invariant: HOME-175-1
 package review
 
 import (
@@ -887,8 +885,6 @@ const (
 // keep blocking. stateOf keeps the deferred findings (State.Capped), so the
 // next head must still account for them, and the merge files them.
 //
-// invariant: HOME-756-2
-//
 // [Joe's decision]: https://factory-plan.jomcgi.dev/factory/issue/HOME-756#comment-10150
 func (a *Assessment) AtCap() {
 	var keep []Blocked
@@ -950,8 +946,6 @@ func patchHunks(patch string) []lineRange {
 	}
 	return out
 }
-
-// invariant: FACT-REVIEW-1
 
 // LaterScope is the scope of a head reviewed after since, or nil when there
 // is none to enforce: a first review, or an interdiff that is missing,
@@ -1522,8 +1516,6 @@ func loweredNote(f Finding) string {
 		"outside the hunks changed since the previous review, and named no change that introduced or exposed it (REVIEW.md \"Later heads\").",
 		oneLine(f.Lowered, 20))
 }
-
-// invariant: HOME-640-1
 
 // stateOf keeps an assessment's blocking findings for the next round, and
 // what this and earlier reviews cleared. The human gate is kept apart: only

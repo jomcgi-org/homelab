@@ -5,7 +5,6 @@ groups:
       - record: factory_connector:runnable_runs:max
         # An unavailable queue breaks the observed stall window.
         expr: max(factory_connector_runnable_runs{job="factory-connector"}) or vector(0)
-      # invariant: HOME-571-1
       - alert: FactoryConnectorStalled
         expr: |
           factory_connector:runnable_runs:max > 0

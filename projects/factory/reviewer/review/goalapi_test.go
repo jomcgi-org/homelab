@@ -12,7 +12,6 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 )
 
-// invariant: FACT-302
 // TestGoalReasonsAPIServesTheSelectedReplyForAHead returns a head's selected
 // goal reply without its JSON answer, and nothing for another head, a bad
 // query or another method.
@@ -146,7 +145,6 @@ func TestJSONOnlyGoalAssessmentReturnsTicketFeedback(t *testing.T) {
 	}
 }
 
-// invariant: FACT-302
 // TestUnauditedGoalCheckRefreshesBeforeServingReasons holds a completed check
 // whose goal verdict names no audit record, as one published before
 // GoalCheck.AuditID. The API answers 404 until a fresh goal call on the same

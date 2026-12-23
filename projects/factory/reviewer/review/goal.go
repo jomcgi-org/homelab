@@ -1,4 +1,3 @@
-// invariant: FACT-633
 package review
 
 import (
@@ -495,8 +494,6 @@ func (g *GoalCheck) ownershipFeedback() string {
 	}
 	return feedback.String()
 }
-
-// invariant: HOME-237-1
 
 var missingEvidenceLine = regexp.MustCompile(`^Searched ([^[:space:]]+); missing (.+)$`)
 

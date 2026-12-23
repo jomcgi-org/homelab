@@ -1,4 +1,3 @@
-// invariant: FACT-633
 package review
 
 import (

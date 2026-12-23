@@ -3274,7 +3274,6 @@ const (
 // flushOutbox delivers due results and comments in order. A failing item
 // backs off without holding back newer ones and is abandoned after
 // outboxMaxTries.
-// invariant: FACT-16
 func (e *Engine) flushOutbox(ctx context.Context) error {
 	now := e.cfg.Now()
 	retain := os.Getenv("FACTORY_MEMORY_KEY") != ""

@@ -1,4 +1,3 @@
-// invariant: HOME-640-1
 // Narrow, authenticated extension to the pinned itsaplan v1.13.0 API. Use the
 // upstream services so activity, status history, notifications, schedules and
 // webhook outboxes retain the same behavior as its ordinary routes.

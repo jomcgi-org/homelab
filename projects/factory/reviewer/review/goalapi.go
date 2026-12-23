@@ -46,7 +46,6 @@ var (
 	repoName         = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 )
 
-// invariant: FACT-302
 // reasons is the saved reply that the published check selected: the
 // record named by its AuditID, for the same PR, head, issue and evidence
 // digest. Its verdicts are the check's own, so a later or unused reply for

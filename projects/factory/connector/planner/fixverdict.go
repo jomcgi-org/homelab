@@ -97,7 +97,6 @@ type FixOutcome struct {
 	Extend          bool
 }
 
-// invariant: HOME-1522-4
 // ClassifyFix applies the verdict rules in order: revert, then a
 // confounding fix, then the sample size, then the measured change.
 func ClassifyFix(p FixPolicy, f FixFacts) FixOutcome {
