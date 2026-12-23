@@ -30,5 +30,8 @@ exports_files(
 filegroup(
     name = "vendored_resources",
     srcs = glob(["resources/**/*.yaml"]),
-    visibility = ["//projects:__pkg__"],
+    visibility = [
+        "//projects:__pkg__",
+        "//projects/home-cluster/platform/image-audit:__pkg__",
+    ],
 )

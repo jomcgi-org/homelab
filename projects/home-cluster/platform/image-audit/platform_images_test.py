@@ -1,7 +1,7 @@
 # invariant: PLAT-11
 # check_image_digests is a sibling source of this test target.
 # gazelle:ignore check_image_digests,check_image_digests.violations
-"""Audit workloads rendered with the factory Applications' Helm values."""
+"""Audit the images of each Application in the platform kustomization."""
 
 import os
 import subprocess
@@ -14,55 +14,30 @@ from check_image_digests import images, violations
 
 HERE = Path(__file__).absolute().parents[1]
 ROOT = HERE.parents[2]
+PIN = "@sha256:" + "a" * 64
 
+# Applications that render a chart from this repository.
+CHARTS = [
+    "argocd",
+    "authentik",
+    "backup-mirror",
+    "cert-manager",
+    "edge",
+    "kargo",
+    "onepassword",
+    "otel-collector",
+    "renovate",
+]
 
-@pytest.mark.parametrize(
-    "component",
-    [
-        "argocd",
-        "authentik",
-        "backup-mirror",
-        "cert-manager",
-        "edge",
-        "kargo",
-        "onepassword",
-        "otel-collector",
-        "renovate",
-    ],
-)
-def test_factory_platform_images(component):
-    spec = yaml.safe_load((HERE / component / "application.yaml").read_text())["spec"]
-    sources = spec.get("sources") or [spec["source"]]
-    chart = next(
-        source for source in sources if (ROOT / source["path"] / "Chart.yaml").exists()
-    )
-    helm = chart.get("helm", {})
-    command = [
-        str(Path(os.environ["HELM_BIN"]).absolute())
-        if "HELM_BIN" in os.environ
-        else "helm",
-        "template",
-        helm.get("releaseName", component),
-        ".",
-        "-n",
-        spec["destination"]["namespace"],
-    ]
-    for values in helm.get("valueFiles", []):
-        command.extend(["-f", values])
-    rendered = subprocess.check_output(command, cwd=ROOT / chart["path"], text=True)
-    missing = [
-        msg for doc in yaml.safe_load_all(rendered) if doc for msg in violations(doc)
-    ]
-    assert not missing, missing
-
-
-# Kustomize Applications whose manifests hold workloads. The remote charts
-# (CloudNativePG, External Secrets, Cilium) cannot render without network;
-# HOME-582 and HOME-583 move their render coverage to their vendoring.
+# Applications whose Kustomize manifests hold workloads.
 KUSTOMIZE_APPLICATIONS = [
     "authentik",
     "cfgate",
+    "cloudnative-pg",
+    "external-secrets",
+    "factory-edge",
     "../../factory/db",
+    "../../factory/temporal-db",
     "garage",
     "grafana",
     "../../grimoire/data",
@@ -74,6 +49,86 @@ KUSTOMIZE_APPLICATIONS = [
     "substrate",
     "t3",
 ]
+
+# Charts that this repository publishes, by the entry that deploys them.
+PUBLISHED_CHARTS = {
+    "../../bosun/deploy": "../../bosun/chart",
+    "prometheus": "prometheus/resources/alert-relay/chart",
+    "substrate": "substrate/egress-scan/chart",
+    "t3-ate/deploy": "t3-ate/chart",
+}
+
+# Another check reads these images.
+CHECKED_ELSEWHERE = {
+    "../../factory/deploy": "//projects/factory/chart:package_test",
+    "barman-cloud": "//projects/home-cluster/platform/barman-cloud:render_test",
+    "cilium": "check-images.sh, when CI mirrors the chart",
+    "prometheus-adapter": "//projects/home-cluster/platform/prometheus-adapter:adapter_test",
+    "substrate/scaleset-bridge/deploy": "the publisher of the registry chart",
+}
+
+# Entries that run nothing themselves.
+NO_WORKLOADS = {
+    "../../factory/buckets",
+    "edge-admission",
+    "edge-tunnel",
+    "kube-access",
+    "kube-system-defaults",
+    "network-policy",
+    "pod-host-access",
+    "runtimeclasses",
+}
+
+
+def helm_template(*arguments, **options):
+    helm = os.environ.get("HELM_BIN")
+    command = [str(Path(helm).absolute()) if helm else "helm", "template", *arguments]
+    rendered = subprocess.check_output(command, text=True, **options)
+    return [doc for doc in yaml.safe_load_all(rendered) if doc]
+
+
+def workload_images(docs):
+    return [image for doc in docs for image in images(doc.get("spec", {}))]
+
+
+def all_violations(docs):
+    return [msg for doc in docs for msg in violations(doc)]
+
+
+def test_every_platform_application_is_audited():
+    kustomization = yaml.safe_load((HERE / "kustomization.yaml").read_text())
+    entries = {
+        os.path.normpath(entry)
+        for entry in kustomization["resources"]
+        if not entry.endswith(".yaml")
+    }
+    listed = {*CHARTS, *KUSTOMIZE_APPLICATIONS, *PUBLISHED_CHARTS}
+    listed |= {*CHECKED_ELSEWHERE, *NO_WORKLOADS}
+    # The content rules check the application charts (PLAT-13).
+    applications = {
+        entry
+        for entry in entries - listed
+        if entry.startswith("../../") and entry.endswith("/deploy")
+    }
+    assert entries - applications == listed
+
+
+@pytest.mark.parametrize("component", CHARTS)
+def test_factory_platform_images(component):
+    spec = yaml.safe_load((HERE / component / "application.yaml").read_text())["spec"]
+    sources = spec.get("sources") or [spec["source"]]
+    chart = next(
+        source for source in sources if (ROOT / source["path"] / "Chart.yaml").exists()
+    )
+    helm = chart.get("helm", {})
+    arguments = [helm.get("releaseName", component), "."]
+    arguments += ["-n", spec["destination"]["namespace"]]
+    for values in helm.get("valueFiles", []):
+        arguments += ["-f", values]
+    docs = helm_template(*arguments, cwd=ROOT / chart["path"])
+    # Kargo installs only its CRDs until HOME-116 needs a controller.
+    assert workload_images(docs) or component == "kargo", "no workload"
+    assert not (missing := all_violations(docs)), missing
 
 
 @pytest.mark.parametrize("application", KUSTOMIZE_APPLICATIONS)
@@ -90,9 +145,31 @@ def test_factory_kustomize_images(application):
         text=True,
     )
     docs = [doc for doc in yaml.safe_load_all(rendered) if doc]
-    assert any(list(images(doc.get("spec", {}))) for doc in docs), "no workload"
-    missing = [msg for doc in docs for msg in violations(doc)]
-    assert not missing, missing
+    assert workload_images(docs), "no workload"
+    assert not (missing := all_violations(docs)), missing
+
+
+def with_digests(values):
+    """Fill the empty digests, as CI does for each image that it builds."""
+    if not isinstance(values, dict):
+        return values
+    return {
+        key: "sha256:" + "0" * 64
+        if key == "digest" and not value
+        else with_digests(value)
+        for key, value in values.items()
+    }
+
+
+@pytest.mark.parametrize("path", PUBLISHED_CHARTS.values())
+def test_published_chart_images(path):
+    chart = HERE / path
+    values = with_digests(yaml.safe_load((chart / "values.yaml").read_text()))
+    docs = helm_template(
+        "audit", ".", "-f", "-", cwd=chart, input=yaml.safe_dump(values)
+    )
+    assert workload_images(docs), "no workload"
+    assert not (missing := all_violations(docs)), missing
 
 
 @pytest.mark.parametrize(
@@ -121,8 +198,92 @@ def test_tag_only_image_reference(kind):
             "apiVersion": "postgresql.cnpg.io/v1",
             "kind": kind,
             "spec": {
-                "imageName": "postgres@sha256:" + "a" * 64,
+                "imageName": "postgres" + PIN,
                 "postgresql": {"extensions": [{"name": "vector", "image": image}]},
             },
         }
     assert list(violations(doc)) == ["/: example:v1"]
+
+
+PINNED = {"image": "envoy" + PIN}
+
+
+@pytest.mark.parametrize("role", ["shutdownManager", "rateLimitDeployment"])
+@pytest.mark.parametrize(
+    ("container", "reported"),
+    [(PINNED, None), ({"image": "envoy:v1"}, "envoy:v1"), ({}, "missing image")],
+)
+def test_envoy_gateway_role_needs_a_digest(role, container, reported):
+    containers = {"shutdownManager": PINNED, "rateLimitDeployment": PINNED}
+    containers[role] = container
+    kubernetes = {
+        "shutdownManager": containers["shutdownManager"],
+        "rateLimitDeployment": {"container": containers["rateLimitDeployment"]},
+    }
+    config = {"kind": "EnvoyGateway", "provider": {"kubernetes": kubernetes}}
+    doc = {
+        "kind": "ConfigMap",
+        "metadata": {"name": "config"},
+        "data": {"envoy-gateway.yaml": yaml.safe_dump(config)},
+    }
+    expected = [f"/config: {role}: {reported}"] if reported else []
+    assert list(violations(doc)) == expected
+
+
+@pytest.mark.parametrize("workload", ["envoyDaemonSet", "envoyDeployment"])
+@pytest.mark.parametrize(
+    ("container", "expected"),
+    [
+        (PINNED, []),
+        ({"image": "envoy:v1"}, ["/proxy: envoy:v1"]),
+        ({}, ["/proxy: EnvoyProxy container: missing image"]),
+    ],
+)
+def test_envoy_proxy_needs_a_digest(workload, container, expected):
+    kubernetes = {workload: {"container": container}}
+    doc = {
+        "apiVersion": "gateway.envoyproxy.io/v1alpha1",
+        "kind": "EnvoyProxy",
+        "metadata": {"name": "proxy"},
+        "spec": {"provider": {"type": "Kubernetes", "kubernetes": kubernetes}},
+    }
+    assert list(violations(doc)) == expected
+
+
+@pytest.mark.parametrize(
+    ("spec", "expected"),
+    [
+        ({"imageName": "postgres" + PIN}, []),
+        ({"imageName": "postgres:16"}, ["/db: postgres:16"]),
+        ({}, ["/db: missing spec.imageName"]),
+    ],
+)
+def test_postgres_operand_needs_a_digest(spec, expected):
+    doc = {
+        "apiVersion": "postgresql.cnpg.io/v1",
+        "kind": "Cluster",
+        "metadata": {"name": "db"},
+        "spec": spec,
+    }
+    assert list(violations(doc)) == expected
+
+
+def test_postgres_bootstrap_image_needs_a_digest():
+    # CloudNativePG runs this image as an init container of each instance.
+    env = [{"name": "OPERATOR_IMAGE_NAME", "value": "cloudnative-pg:1.31.0"}]
+    doc = {
+        "kind": "Deployment",
+        "metadata": {"name": "operator"},
+        "spec": {"containers": [{"image": "cloudnative-pg" + PIN, "env": env}]},
+    }
+    assert list(violations(doc)) == ["/operator: cloudnative-pg:1.31.0"]
+
+
+def test_image_field_of_a_custom_resource_needs_a_digest():
+    # cfgate runs this image for the edge tunnel.
+    doc = {
+        "kind": "CloudflareTunnel",
+        "metadata": {"name": "factory"},
+        "spec": {"cloudflared": {"image": "cloudflared:v1"}},
+    }
+    assert list(violations(doc)) == ["/factory: cloudflared:v1"]
