@@ -176,26 +176,29 @@ into a 10 s automatic reboot on kernel soft or hard lockups
 `/dev/watchdog0`.
 `kernel.hung_task_panic` stays 0 so transient NVMe I/O stalls do not cause false
 reboots. `install-node.sh` installs these files; to apply only the watchdog and
-sysctl settings on a running node without restarting k3s, copy the three files
+sysctl settings on a running node without restarting k3s, copy the four files
 to it and run:
 
 ```bash
 sudo install -m 0644 99-factory.conf /etc/sysctl.d/99-factory.conf
 sudo sysctl --system >/dev/null
 sudo rm -f /etc/modules-load.d/factory-watchdog.conf
+sudo install -D -m 0755 watchdog-load.sh /usr/local/libexec/factory-watchdog-load.sh
 sudo install -D -m 0644 factory-watchdog-load.service /etc/systemd/system/factory-watchdog-load.service
 sudo install -D -m 0644 factory-watchdog.conf /etc/systemd/system.conf.d/factory-watchdog.conf
-sudo modprobe iTCO_wdt
+sudo bash watchdog-load.sh
 sudo systemctl daemon-reload
 sudo systemctl enable factory-watchdog-load.service
 ```
 
 To undo on a node, disable and remove
-`/etc/systemd/system/factory-watchdog-load.service` and
-`/etc/systemd/system.conf.d/factory-watchdog.conf`, run
+`/etc/systemd/system/factory-watchdog-load.service`,
+`/etc/systemd/system.conf.d/factory-watchdog.conf` and
+`/usr/local/libexec/factory-watchdog-load.sh`, run
 `sudo systemctl daemon-reload`, and revert `/etc/sysctl.d/99-factory.conf` with
-`sudo sysctl --system`. The `iTCO_wdt` module stays loaded until reboot (with
-`/sys/class/watchdog/watchdog0/state` set to `inactive`).
+`sudo sysctl --system`. The loaded watchdog module (`iTCO_wdt` or `sp5100_tco`)
+stays loaded until reboot (with `/sys/class/watchdog/watchdog0/state` set to
+`inactive`).
 
 To turn off zram swap and pod swap, remove them from `nodes/` first. Then, on
 each node, delete the files that `install-node.sh` installed, because a rerun

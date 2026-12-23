@@ -70,11 +70,11 @@
               },
               {
                 "color": "orange",
-                "value": 2
+                "value": 5
               },
               {
                 "color": "green",
-                "value": 3
+                "value": 6
               }
             ]
           },
@@ -616,9 +616,9 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (node, device) (container_fs_usage_bytes{id=\"/\",device=~\"/dev/mapper/.+|/dev/nvme.+|/dev/sd.+\"} / container_fs_limit_bytes{id=\"/\",device=~\"/dev/mapper/.+|/dev/nvme.+|/dev/sd.+\"})",
+          "expr": "node:root_filesystem_usage:ratio",
           "refId": "A",
-          "legendFormat": "{{node}} {{device}}"
+          "legendFormat": "{{node}}"
         }
       ],
       "fieldConfig": {
