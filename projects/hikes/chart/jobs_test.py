@@ -163,12 +163,33 @@ def test_bootstrap_seeds_before_the_writers():
     }
 
 
-def test_retention_rollout_pauses_deployed_publishers(tmp_path):
+def test_the_pause_switch_covers_every_deployed_publisher(tmp_path):
+    """The deployed values with the switch in each position.
+
+    Neither position is pinned, so an operator can pause the writers without a
+    change to this test.
+    """
     application = Path(__file__).parents[1] / "deploy" / "application.yaml"
     source = yaml.safe_load(application.read_text())["spec"]["source"]
     values_file = tmp_path / "values.yaml"
-    values_file.write_text(yaml.safe_dump(source["helm"]["valuesObject"]))
-    result, documents = render(values_file=values_file)
+    values_file.write_text(yaml.safe_dump(source["helm"].get("valuesObject", {})))
+
+    result, documents = render("suspendWriters=false", values_file=values_file)
+    crons = {d["metadata"]["name"]: d for d in documents if d["kind"] == "CronJob"}
+    assert {name: d["spec"]["suspend"] for name, d in crons.items()} == {
+        "hikes-catalogue": False,
+        "hikes-prune": False,
+        "hikes-refresh": False,
+        "hikes-roadworks": False,
+        "hikes-transport": False,
+        "hikes-ukv": False,
+    }
+    assert [d["metadata"]["name"] for d in documents if d["kind"] == "Job"] == [
+        "hikes-bootstrap"
+    ]
+    assert_no_r2(result, documents)
+
+    result, documents = render("suspendWriters=true", values_file=values_file)
     crons = [d for d in documents if d["kind"] == "CronJob"]
     assert len(crons) == 3 and all(d["spec"]["suspend"] for d in crons)
     assert not [d for d in documents if d["kind"] == "Job"]
