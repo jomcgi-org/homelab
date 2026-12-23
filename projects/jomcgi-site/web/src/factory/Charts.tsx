@@ -1,6 +1,7 @@
 import { lazy, Suspense, useId } from "react";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import type { BurnPoint } from "../../../../factory-storyboard/schema/types";
+import { LazyBoundary } from "../LazyBoundary";
 import { formatDay } from "./data";
 
 const BurnUpPlot = lazy(() => import("./BurnUpPlot"));
@@ -46,9 +47,15 @@ export function BurnUp({
             role="img"
             aria-label={`${title}. Values are in the table that follows.`}
           >
-            <Suspense>
-              <BurnUpPlot points={points} />
-            </Suspense>
+            <LazyBoundary
+              fallback={
+                <p>The chart could not load. Reload the page to retry.</p>
+              }
+            >
+              <Suspense>
+                <BurnUpPlot points={points} />
+              </Suspense>
+            </LazyBoundary>
           </div>
           <div className="chart-values">
             <table>
