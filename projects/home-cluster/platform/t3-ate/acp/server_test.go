@@ -42,6 +42,7 @@ type mockBridge struct {
 		mode      string
 	}
 	revertCalls []string
+	revertErr   error
 	deleteCalls []struct {
 		sessionID string
 		force     bool
@@ -249,6 +250,9 @@ func (m *mockBridge) RevertThread(ctx context.Context, sessionID string) (*proto
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.revertCalls = append(m.revertCalls, sessionID)
+	if m.revertErr != nil {
+		return nil, m.revertErr
+	}
 	return &protocol.ActionResponse{
 		SessionID: sessionID,
 		Actor:     &protocol.ActorInfo{Name: protocol.ActorName(sessionID), State: "ready", SnapshotCount: 3, Available: true},
@@ -1018,6 +1022,9 @@ func TestSlashCommands(t *testing.T) {
 	bridge.mu.Unlock()
 
 	// /ate-revert
+	bridge.mu.Lock()
+	bridge.details["ksess-1"].Actor.State = "CRASHED"
+	bridge.mu.Unlock()
 	revertOut := runCmd(8, "/ate-revert")
 	if !strings.Contains(revertOut, "restored from snapshot #3") {
 		t.Errorf("unexpected /ate-revert output: %q", revertOut)
@@ -1580,9 +1587,11 @@ func TestSanitizeRemoteURLAndRepoMatching(t *testing.T) {
 }
 
 func TestBuildThreadTitleStripsT3Wrappers(t *testing.T) {
-	prompt := "<t3_code_instructions>\nDo not mention this.\n</t3_code_instructions>\n\n" +
-		"Fix the bridge auth middleware <runtime_info>harness=antigravity</runtime_info>\nSecond line"
-	got := buildThreadTitle("t3-abc", prompt)
+	p, err := readPrompt(texts(appNote, firstMessage("Fix the bridge auth middleware\nSecond line"), aboutT3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := buildThreadTitle("t3-abc", p.message)
 	want := "[t3:t3-abc] Fix the bridge auth middleware"
 	if got != want {
 		t.Fatalf("buildThreadTitle = %q, want %q", got, want)
@@ -1621,10 +1630,7 @@ func TestGitContextPropagationAndRepoAutoSelect(t *testing.T) {
 	// First prompt receives <t3_workspace_git_context> preamble and clean title.
 	h.sendRequest(2, MethodSessionPrompt, SessionPromptParams{
 		SessionID: newRes.SessionID,
-		Prompt: []ContentBlock{{
-			Type: "text",
-			Text: "<t3_code_instructions>internal</t3_code_instructions>\nCheck cluster health",
-		}},
+		Prompt:    texts(firstMessage("Check cluster health"), aboutT3),
 	})
 	h.readUntilResponse("2")
 
@@ -1691,6 +1697,10 @@ func TestSlashCommandFactoryViewer(t *testing.T) {
 			"restricted-space": "permission denied",
 		},
 	}
+	mb.actorDetails = map[string]*protocol.ActorDetailResponse{"factory-r-homelab/session-pr-42": {
+		ActorSummary: mb.actorsResp.Actors[0],
+		EgressPolicy: &protocol.EgressPolicyInfo{Available: true, Rules: []protocol.EgressRuleInfo{{Hostnames: []string{"github.com"}}}},
+	}}
 
 	h := startTestHarness(t, mb, "")
 
@@ -1830,9 +1840,18 @@ func TestSessionListAndLoadFactoryActors(t *testing.T) {
 				ActorInfo: protocol.ActorInfo{
 					Atespace: "discord-explorer",
 					Name:     "session-own-1",
-					State:    "SUSPENDED",
+					State:    "RUNNING",
 				},
 				SessionID:     "ksess-own-1",
+				OwnedByBridge: true,
+			},
+			{
+				ActorInfo: protocol.ActorInfo{
+					Atespace: "discord-explorer",
+					Name:     "t3-ate-own-2-1",
+					State:    "CRASHED",
+				},
+				SessionID:     "ksess-own-2", // a thread that the list does not have
 				OwnedByBridge: true,
 			},
 		},
@@ -2158,7 +2177,7 @@ func TestInteractiveFactoryActorSessionHistoryWatchSteerAndRestart(t *testing.T)
 
 	// 7. /ate-restart <prompt> on a crashed session calls RevertThread first, then RunTurn.
 	mb.mu.Lock()
-	mb.details[kagentSessID].Crashed = true
+	mb.details[kagentSessID].Actor = &protocol.ActorInfo{State: "CRASHED"}
 	mb.mu.Unlock()
 	if out, sr := sendPrompt(8, "/ate-restart Re-run bb test now"); sr != protocol.StopEndTurn || out != "ok" {
 		t.Fatalf("/ate-restart unexpected: stop=%q out=%q", sr, out)

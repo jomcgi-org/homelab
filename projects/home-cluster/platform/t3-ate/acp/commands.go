@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
 )
@@ -89,103 +90,39 @@ func availableCommands() []AvailableCommand {
 		{
 			Name:        cmdSteer,
 			Description: "Send an authenticated Temporal /steer UpdateWorkflow to a running Factory v2 workflow",
-			Input:       &CommandInput{Hint: "<workflowId> <message>"},
+			Input:       &CommandInput{Hint: "<workflowId> [rev=<n>] [head=<sha>] <message>"},
 		},
 		{
 			Name:        cmdDecide,
 			Description: "Send an authenticated Temporal /decide UpdateWorkflow to a Factory v2 workflow",
-			Input:       &CommandInput{Hint: "<workflowId> <decision> [reason]"},
+			Input:       &CommandInput{Hint: "<workflowId> [rev=<n>] [head=<sha>] <decision> [reason]"},
 		},
 	}
 }
 
-func parseSlashCommand(text string) (name, args string, ok bool) {
-	trimmed := strings.TrimSpace(stripPromptWrappers(text))
-	if !strings.HasPrefix(trimmed, "/") {
-		return "", "", false
-	}
-	rest := trimmed[1:]
-	if rest == "" || rest[0] == ' ' || rest[0] == '\t' || rest[0] == '\n' || rest[0] == '\r' {
-		return "", "", false
-	}
-	fields := strings.Fields(rest)
-	if len(fields) == 0 {
-		return "", "", false
-	}
-	cmd := strings.ToLower(fields[0])
-	switch cmd {
+func parseSlashCommand(message string) (name, args string, ok bool) {
+	word, args := cutWord(message)
+	name, slash := strings.CutPrefix(strings.ToLower(word), "/")
+	switch name {
 	case cmdAteStatus, cmdAteEgress, cmdAteHistory, cmdAteWatch, cmdAteSteer, cmdAteRestart,
 		cmdAteSuspend, cmdAteRevert, cmdAteDelete, cmdAteAgents, cmdAteFactory, cmdAteActors,
 		cmdAteWorkflow, cmdSteer, cmdDecide:
-		argStr := strings.TrimSpace(rest[len(fields[0]):])
-		return cmd, argStr, true
-	default:
-		return "", "", false
+		if slash {
+			return name, args, true
+		}
 	}
+	return "", "", false
 }
 
 func (s *Server) planSlashCommand(ctx context.Context, acpSessionID, messageID, cmd, args string) (actorPromptAction, error) {
+	if cmd == cmdAteRevert && args != "" {
+		return actorPromptAction{kind: actorActionReply, reply: "Usage: `/ate-revert`"}, nil
+	}
 	if atespace, actorName, isActor := s.sessionActorRef(acpSessionID); isActor {
 		switch cmd {
-		case cmdAteStatus:
-			return s.planActorPrompt(ctx, acpSessionID, atespace, actorName, protocol.TurnRequest{
-				MessageID: messageID,
-				Text:      "status",
-			})
-		case cmdAteEgress:
-			detail, err := s.bridge.GetActor(ctx, atespace, actorName)
-			if err != nil {
-				return actorPromptAction{}, err
-			}
-			return actorPromptAction{
-				kind: actorActionReply,
-				reply: formatEgressPolicyMarkdown(&protocol.ThreadDetail{
-					ThreadSummary: protocol.ThreadSummary{
-						SessionID: fallback(detail.SessionID, atespace+"/"+actorName),
-						AgentID:   fallback(detail.AgentID, atespace),
-					},
-					EgressPolicy: detail.EgressPolicy,
-				}),
-			}, nil
-		case cmdAteHistory:
-			return s.planActorPrompt(ctx, acpSessionID, atespace, actorName, protocol.TurnRequest{
-				MessageID: messageID,
-				Text:      strings.TrimSpace("history " + args),
-			})
-		case cmdAteWatch:
-			return s.planActorPrompt(ctx, acpSessionID, atespace, actorName, protocol.TurnRequest{
-				MessageID: messageID,
-				Text:      "watch",
-			})
-		case cmdAteSteer:
-			guidance := strings.TrimSpace(args)
-			if guidance == "" {
-				return actorPromptAction{kind: actorActionReply, reply: "Usage: `/ate-steer <guidance message>`"}, nil
-			}
-			return s.planActorPrompt(ctx, acpSessionID, atespace, actorName, protocol.TurnRequest{
-				MessageID: messageID,
-				Text:      "steer " + guidance,
-			})
-		case cmdAteRestart:
-			return s.planActorPrompt(ctx, acpSessionID, atespace, actorName, protocol.TurnRequest{
-				MessageID: messageID,
-				Text:      strings.TrimSpace("restart " + args),
-			})
-		case cmdAteSuspend:
-			return s.planActorPrompt(ctx, acpSessionID, atespace, actorName, protocol.TurnRequest{
-				MessageID: messageID,
-				Text:      strings.TrimSpace("suspend " + args),
-			})
-		case cmdAteRevert:
-			return s.planActorPrompt(ctx, acpSessionID, atespace, actorName, protocol.TurnRequest{
-				MessageID: messageID,
-				Text:      "revert",
-			})
-		case cmdAteDelete:
-			return actorPromptAction{
-				kind:  actorActionReply,
-				reply: fmt.Sprintf("Cannot delete external factory actor `%s/%s` from a T3 thread. Use `/ate-suspend` or `/ate-revert` instead.", atespace, actorName),
-			}, nil
+		case cmdAteStatus, cmdAteEgress, cmdAteHistory, cmdAteWatch, cmdAteSteer, cmdAteRestart,
+			cmdAteSuspend, cmdAteRevert, cmdAteDelete:
+			return s.planActorCommand(ctx, acpSessionID, atespace, actorName, messageID, cmd, args)
 		}
 	}
 
@@ -417,11 +354,13 @@ func (s *Server) cmdRevert(ctx context.Context, kagentSessionID string) (string,
 		return "No active kagent session or Substrate actor exists yet for this thread.", nil
 	}
 
-	resp, err := s.bridge.RevertThread(ctx, kagentSessionID)
+	detail, err := s.bridge.GetThread(ctx, kagentSessionID)
 	if err != nil {
 		return "", err
 	}
-	return formatActionMarkdown("Substrate Actor Reverted", "", resp), nil
+	return revertCrashed(kagentSessionID, threadState(detail), func() (*protocol.ActionResponse, error) {
+		return s.bridge.RevertThread(ctx, kagentSessionID)
+	})
 }
 
 func (s *Server) cmdDelete(ctx context.Context, acpSessionID, kagentSessionID, args string) (string, error) {
@@ -493,12 +432,8 @@ func formatThreadStatusMarkdown(d *protocol.ThreadDetail) string {
 	if d.PreparedRevision != "" {
 		b.WriteString(fmt.Sprintf("- **Prepared Revision:** `%s`\n", d.PreparedRevision))
 	}
-	if d.Crashed {
+	if isCrashed(threadState(d)) {
 		b.WriteString("- **Crashed:** **yes** (run `/ate-revert` to recover from snapshot)\n")
-	}
-	if d.FailureReason != "" || d.FailureMsg != "" {
-		reason := strings.TrimSpace(strings.Join(nonEmpty(d.FailureReason, d.FailureMsg), ": "))
-		b.WriteString(fmt.Sprintf("- **Failure:** %s\n", reason))
 	}
 
 	b.WriteString("\n#### Substrate Actor\n")
@@ -684,7 +619,7 @@ const factoryUsage = "Usage:\n" +
 	"- `/ate-factory <atespace>` — filter actors by atespace\n" +
 	"- `/ate-factory inspect <atespace>/<actor>` — inspect one actor's full status and egress policy\n" +
 	"- `/ate-factory suspend <atespace>/<actor> [async|sync]` — suspend a running actor\n" +
-	"- `/ate-factory revert <atespace>/<actor>` — recover a crashed actor from its last snapshot"
+	"- `/ate-factory revert <atespace>/<actor>` — restore a crashed actor from its last snapshot"
 
 func (s *Server) cmdFactory(ctx context.Context, args string) (string, error) {
 	fields := strings.Fields(args)
@@ -736,11 +671,11 @@ func (s *Server) cmdFactory(ctx context.Context, args string) (string, error) {
 		if !ok || len(rest) > 0 {
 			return "Usage: `/ate-factory revert <atespace>/<actor>`", nil
 		}
-		resp, err := s.bridge.RevertActor(ctx, atespace, actor)
+		detail, err := s.bridge.GetActor(ctx, atespace, actor)
 		if err != nil {
 			return "", err
 		}
-		return formatActionMarkdown(fmt.Sprintf("Substrate Actor Reverted (`%s/%s`)", atespace, actor), "", resp), nil
+		return s.revertActor(ctx, atespace, actor, detail)
 	default:
 		// Shorthand: `/ate-factory <atespace>/<actor>` inspects that actor directly;
 		// `/ate-factory <atespace>` lists actors in that atespace.
@@ -1034,51 +969,96 @@ func (s *Server) cmdTemporalWorkflow(ctx context.Context, args string) (string, 
 	return strings.TrimRight(b.String(), "\n"), nil
 }
 
+// workflowTarget names the workflow of a /steer or a /decide. The workflow refuses an update that
+// expects another revision or another pushed head than its own.
+type workflowTarget struct {
+	id       string
+	revision int64 // -1 without a rev=
+	head     string
+}
+
+// parseWorkflowTarget reads "<workflowId> [rev=<n>] [head=<sha>]" and returns the text after it.
+func parseWorkflowTarget(args string) (target workflowTarget, rest string, ok bool) {
+	target.revision = -1
+	target.id, rest = cutWord(args)
+	for {
+		word, after := cutWord(rest)
+		key, value, found := strings.Cut(strings.ToLower(word), "=")
+		switch {
+		case found && key == "rev" && target.revision < 0:
+			n, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || n < 0 {
+				return target, "", false
+			}
+			target.revision = n
+		case found && key == "head" && target.head == "":
+			target.head = value
+		default:
+			return target, rest, rest != ""
+		}
+		rest = after
+	}
+}
+
+// cutWord returns the first word of a text and the text after it.
+func cutWord(text string) (word, rest string) {
+	text = strings.TrimSpace(text)
+	if i := strings.IndexFunc(text, unicode.IsSpace); i >= 0 {
+		return text[:i], strings.TrimSpace(text[i:])
+	}
+	return text, ""
+}
+
 func (s *Server) cmdTemporalSteer(ctx context.Context, messageID, args string) (string, error) {
-	fields := strings.Fields(args)
-	if len(fields) < 2 {
-		return "Usage: `/steer <workflowId> <message>`", nil
+	target, msg, ok := parseWorkflowTarget(args)
+	if !ok {
+		return "Usage: `/steer <workflowId> [rev=<n>] [head=<sha>] <message>`", nil
 	}
 	tc, ok := s.bridge.(TemporalBridgeClient)
 	if !ok {
 		return "Temporal /steer is not enabled on this bridge client.", nil
 	}
-	wfID := fields[0]
-	msg := strings.TrimSpace(args[len(wfID):])
 	resp, err := tc.SteerWorkflow(ctx, protocol.WorkflowSteerRequest{
-		WorkflowID:     wfID,
-		Operator:       "joe",
-		IdempotencyKey: fallback(messageID, "steer-"+wfID),
-		Action:         "steer",
-		Message:        msg,
+		WorkflowID:       target.id,
+		Operator:         "joe",
+		ExpectedHeadSHA:  target.head,
+		ExpectedRevision: max(0, target.revision),
+		IdempotencyKey:   messageID,
+		Action:           "steer",
+		Message:          msg,
 	})
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("### Temporal `/steer` Accepted\n\n- **Workflow:** `%s`\n- **Accepted:** `%v`\n- **Idempotency Key:** `%s`", resp.WorkflowID, resp.Accepted, resp.IdempotencyKey), nil
+	return "### Temporal `/steer` Accepted\n\n" + formatWorkflowUpdate(resp), nil
 }
 
 func (s *Server) cmdTemporalDecide(ctx context.Context, messageID, args string) (string, error) {
-	fields := strings.Fields(args)
-	if len(fields) < 2 {
-		return "Usage: `/decide <workflowId> <decision> [reason]`", nil
+	target, rest, ok := parseWorkflowTarget(args)
+	if !ok {
+		return "Usage: `/decide <workflowId> [rev=<n>] [head=<sha>] <decision> [reason]`", nil
 	}
 	tc, ok := s.bridge.(TemporalBridgeClient)
 	if !ok {
 		return "Temporal /decide is not enabled on this bridge client.", nil
 	}
-	wfID := fields[0]
-	decision := fields[1]
-	reason := strings.TrimSpace(strings.Join(fields[2:], " "))
+	decision, reason := cutWord(rest)
 	resp, err := tc.DecideWorkflow(ctx, protocol.WorkflowDecideRequest{
-		WorkflowID:     wfID,
-		Operator:       "joe",
-		IdempotencyKey: fallback(messageID, "decide-"+wfID),
-		Decision:       decision,
-		Reason:         reason,
+		WorkflowID:       target.id,
+		Operator:         "joe",
+		ExpectedHeadSHA:  target.head,
+		ExpectedRevision: max(0, target.revision),
+		IdempotencyKey:   messageID,
+		Decision:         decision,
+		Reason:           reason,
 	})
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("### Temporal `/decide` Accepted\n\n- **Workflow:** `%s`\n- **Decision:** `%s`\n- **Accepted:** `%v`\n- **Idempotency Key:** `%s`", resp.WorkflowID, decision, resp.Accepted, resp.IdempotencyKey), nil
+	return fmt.Sprintf("### Temporal `/decide` Accepted\n\n- **Decision:** `%s`\n", decision) + formatWorkflowUpdate(resp), nil
+}
+
+func formatWorkflowUpdate(resp *protocol.WorkflowUpdateResponse) string {
+	return fmt.Sprintf("- **Workflow:** `%s`\n- **Accepted:** `%v`\n- **Revision:** `%d` *(the next update needs `rev=%d`)*\n- **Idempotency Key:** `%s`",
+		resp.WorkflowID, resp.Accepted, resp.Revision, resp.Revision, resp.IdempotencyKey)
 }
