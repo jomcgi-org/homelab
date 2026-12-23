@@ -80,6 +80,8 @@ tests:
         values: "1x40"
       - series: 'up{job="factory-review-broker"}'
         values: "1x40"
+      - series: 'up{job="factory-run"}'
+        values: "1x40"
       - series: 'up{job="hindsight"}'
         values: "1x40"
       - series: 'up{job="otel-collector"}'
