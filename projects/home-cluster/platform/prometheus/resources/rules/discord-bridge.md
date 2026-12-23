@@ -15,8 +15,10 @@ has the error:
 | `actor crashed`, `actor exited` | The log of the worker pod |
 | `context deadline exceeded` | The turn passed its time limit |
 
-A live write is a batch of new messages, an edit or a delete. The Bosun chart
-runs no history backfill, so nothing repeats a lost one:
+A live write is a batch of new messages, an edit or a delete. On a server with
+`history: true`, the next pass of the history backfill repairs a lost one. The
+bridge runs a pass when it starts, and 6 hours after the last pass ended. Until
+then:
 
 | Log line | Missing in the archive |
 | --- | --- |

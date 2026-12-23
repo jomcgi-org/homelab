@@ -32,7 +32,7 @@ func TestRequestRepliesAnswerOnceInAllowedServers(t *testing.T) {
 		case r.URL.Path == "/channels/701" && r.Method == "GET":
 			w.Write([]byte(`{"id":"701","guild_id":"999"}`))
 		case r.URL.Path == "/channels/700/messages" && r.Method == "GET":
-			var msgs []HistoryMessage
+			msgs := []HistoryMessage{}
 			for i, p := range posts {
 				m := HistoryMessage{Message: Message{ID: snowflakeAt(time.Now(), i+1), Author: User{ID: "9", Bot: true}}}
 				for _, c := range p.Components {

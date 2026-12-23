@@ -167,7 +167,9 @@ spec:
       serviceAccountName: {{ $sa }}
       automountServiceAccountToken: {{ ternary true false (not (empty $b.notify.enabled)) }}
       enableServiceLinks: false
-      terminationGracePeriodSeconds: {{ add (int $b.drainSeconds) 30 }}
+      # After the drain, the bridge needs up to 100 s to end its last turns,
+      # retain the buffered messages and empty the archive queue.
+      terminationGracePeriodSeconds: {{ add (int $b.drainSeconds) 120 }}
       {{- if .Values.imagePullSecret.enabled }}
       imagePullSecrets:
         - name: {{ .Values.imagePullSecret.name }}
@@ -216,9 +218,22 @@ spec:
             - name: DISCORD_RENDER_URL
               value: {{ printf "http://factory-discord-render.%s.svc:8080" $ns | quote }}
             {{- end }}
+            {{- if $b.backfill.enabled }}
+            - name: BACKFILL_ENABLED
+              value: "true"
+            {{- end }}
             {{- if $b.archive.enabled }}
             - name: ARCHIVE_DATABASE_URL_FILE
               value: /var/run/secrets/discord-archive/database-url
+            {{- with $b.archive.purge }}
+            {{- range . }}
+            {{- if not (regexMatch "^[0-9]{15,20}$" (toString .)) }}
+            {{- fail (printf "bridge.archive.purge: %v is no quoted server ID" .) }}
+            {{- end }}
+            {{- end }}
+            - name: ARCHIVE_PURGE
+              value: {{ join "," . | quote }}
+            {{- end }}
             {{- end }}
             {{- if $b.notify.enabled }}
             {{- $notifySubjects := list }}

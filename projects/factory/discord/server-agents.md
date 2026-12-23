@@ -1226,7 +1226,7 @@ image or embed body is stored. A full-text index covers the text with the
 `english` and `simple` configurations, and the author name.
 
 **What is not stored.** Joe's operator channels and their threads, other
-bots' and webhooks' messages (unless `backfill.includeBots`), system
+bots' and webhooks' messages (unless `BACKFILL_INCLUDE_BOTS=true`), system
 messages, and servers off `bridge.policy.guilds`.
 
 **Writes** (`archive.go`):
@@ -1286,10 +1286,10 @@ other people, the bridge must bind the server to the turn.
 They stay in the cluster: factory-db on local disks, and its 14-day base
 backups and WAL in the in-cluster Garage bucket `factory-db-backups`. No
 tool or job exports them. To delete a server's archive, remove it from
-`bridge.policy.guilds`, add its ID to `discord.archive.purge` and deploy:
+`bridge.policy.guilds`, add its ID to `bridge.archive.purge` and deploy:
 the bridge deletes its rows at start and logs the count. The bridge never
 purges an allowlisted server. Backups keep the rows until they age out (14
-days). Turn the whole archive off with `discord.archive.enabled: false`;
+days). Turn the whole archive off with `bridge.archive.enabled: false`;
 the rows stay until the database is dropped.
 
 **Wiring.** Deploy values bind it to the homelab agent

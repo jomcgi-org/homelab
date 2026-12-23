@@ -29,7 +29,7 @@ _EXPECTED_POOLS = {
 }
 
 
-def _render(*sets: str, use_deploy_values: bool = False) -> list[dict[str, Any]]:
+def _helm(*args: str) -> subprocess.CompletedProcess[str]:
     argv = [
         os.environ.get("HELM_BIN", "helm"),
         "template",
@@ -37,12 +37,16 @@ def _render(*sets: str, use_deploy_values: bool = False) -> list[dict[str, Any]]
         str(_CHART_DIR),
         "--namespace",
         "factory-discord",
+        *args,
     ]
-    if use_deploy_values:
-        argv += ["--values", str(_DEPLOY_VALUES)]
+    return subprocess.run(argv, capture_output=True, text=True, check=False)
+
+
+def _render(*sets: str, use_deploy_values: bool = False) -> list[dict[str, Any]]:
+    args = ["--values", str(_DEPLOY_VALUES)] if use_deploy_values else []
     for item in sets:
-        argv += ["--set", item]
-    result = subprocess.run(argv, capture_output=True, text=True, check=False)
+        args += ["--set", item]
+    result = _helm(*args)
     assert result.returncode == 0, result.stderr
     return [doc for doc in yaml.safe_load_all(result.stdout) if doc]
 
@@ -376,6 +380,80 @@ def test_only_the_homelab_pool_may_call_personal_mcp() -> None:
 
     # The chart itself grants nothing: a deployment names each server.
     assert not any("mcpServers" in pool for pool in _policy_pools(_render()).values())
+
+
+def _bridge(docs: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, str]]:
+    """The bridge's pod spec and its environment."""
+    deploy = _one(docs, "Deployment", "discord-bridge", namespace="factory-discord")
+    pod = deploy["spec"]["template"]["spec"]
+    (container,) = pod["containers"]
+    return pod, {item["name"]: item["value"] for item in container["env"]}
+
+
+def test_the_deployed_bridge_backfills_history() -> None:
+    """Only a backfill pass repairs what the bridge missed while it was down."""
+    docs = _render(use_deploy_values=True)
+    _, env = _bridge(docs)
+    assert env["BACKFILL_ENABLED"] == "true"
+    guilds = _policy(docs)["guilds"]
+    assert {guild for guild, rule in guilds.items() if rule.get("history")} == {
+        "185442367703220224",
+        "1290668195249917964",
+        "1501965852042330302",
+        "1512814732392927463",
+    }
+    # No server is on the purge list.
+    assert "ARCHIVE_PURGE" not in env
+
+    # A pass also repairs the memory, so it needs no archive.
+    _, env = _bridge(
+        _render("bridge.backfill.enabled=true", "bridge.archive.enabled=false")
+    )
+    assert env["BACKFILL_ENABLED"] == "true"
+
+    # The chart itself reads no history.
+    _, env = _bridge(_render())
+    assert "BACKFILL_ENABLED" not in env
+
+
+def test_the_purge_list_reaches_the_bridge() -> None:
+    removed = "bridge.archive.purge={100000000000000001,100000000000000002}"
+    _, env = _bridge(_render(removed))
+    assert env["ARCHIVE_PURGE"] == "100000000000000001,100000000000000002"
+    # One ID alone is still a string: an integer is no environment value.
+    _, env = _bridge(_render("bridge.archive.purge={100000000000000001}"))
+    assert env["ARCHIVE_PURGE"] == "100000000000000001"
+    # Without an archive there is nothing to purge.
+    _, env = _bridge(_render(removed, "bridge.archive.enabled=false"))
+    assert "ARCHIVE_PURGE" not in env
+
+
+def test_an_unquoted_server_on_the_purge_list_fails_the_render() -> None:
+    """YAML reads such an ID as a float, and its text names no server."""
+    result = _helm("--set-json", "bridge.archive.purge=[185442367703220224]")
+    assert result.returncode != 0
+    assert "bridge.archive.purge" in result.stderr
+
+
+def test_the_bridge_has_time_to_store_what_it_holds() -> None:
+    pod, env = _bridge(_render(use_deploy_values=True))
+    drain = int(env["DISCORD_DRAIN_TIMEOUT"].removesuffix("s"))
+    # After the drain: 65 s to end the last turns, 30 s to retain buffered
+    # messages and 5 s to empty the archive queue. SIGKILL would lose them.
+    assert pod["terminationGracePeriodSeconds"] >= drain + 100
+
+
+def test_the_renderer_gets_traffic_only_when_it_listens() -> None:
+    deploy = _one(
+        _render(use_deploy_values=True),
+        "Deployment",
+        "factory-discord-render",
+        namespace="factory-discord",
+    )
+    (container,) = deploy["spec"]["template"]["spec"]["containers"]
+    assert container["ports"] == [{"name": "http", "containerPort": 8080}]
+    # A GET would get HTTP 405.
+    assert container["readinessProbe"]["tcpSocket"] == {"port": "http"}
 
 
 def test_render_network_policy_enforces_home_585_1() -> None:

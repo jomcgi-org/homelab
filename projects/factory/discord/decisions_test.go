@@ -19,7 +19,7 @@ func buttonRevision(rev string) string {
 func TestEscalationDelivery(t *testing.T) {
 	rev := strings.Repeat("a", 64)
 	posts, edits := 0, 0
-	var history []map[string]any
+	history := []map[string]any{}
 	handoff := int64(1)
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

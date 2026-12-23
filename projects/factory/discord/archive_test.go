@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -298,6 +299,18 @@ func (p *partHistory) ReadsHistory(ctx context.Context, c string) (bool, error) 
 	return p.fakeHistory.ReadsHistory(ctx, c)
 }
 
+// emptyThen answers the first read with no message, and the next ones with page
+// and err.
+func emptyThen(page []HistoryMessage, err error) func(string) ([]HistoryMessage, error) {
+	reads := 0
+	return func(string) ([]HistoryMessage, error) {
+		if reads++; reads == 1 {
+			return nil, nil
+		}
+		return page, err
+	}
+}
+
 // A walk clears the archived messages older than the channel's first one, and
 // those of an emptied channel, only when Discord shows that it read the whole
 // channel. Without the permission to read the history, Discord returns an
@@ -352,6 +365,12 @@ func TestBackfillClearsTheArchiveBeforeAChannelsStart(t *testing.T) {
 		}},
 		{name: "permission check fails", last: id3, wantErr: true, src: partHistory{
 			reads: func(string) (bool, error) { return false, status(http.StatusBadGateway, "") },
+		}},
+		{name: "permission back after the walk", messages: page, last: id3, src: partHistory{
+			before: emptyThen(page, nil),
+		}},
+		{name: "second look fails", messages: page, last: id3, wantErr: true, src: partHistory{
+			before: emptyThen(nil, status(http.StatusBadGateway, "")),
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -408,6 +427,36 @@ func TestRESTReadsHistory(t *testing.T) {
 	}
 	if got != "GET /channels/c1/threads/archived/public?limit=100" {
 		t.Errorf("call = %q", got)
+	}
+}
+
+// Only a list without a message is an empty page.
+func TestRESTReadsAnEmptyPage(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) }))
+	defer srv.Close()
+	r := &REST{Base: srv.URL, Token: func() (string, error) { return "t", nil }}
+	for _, tc := range []struct {
+		body    string
+		wantErr bool
+	}{{"[]", false}, {"", true}, {"null", true}, {"{}", true}} {
+		body = tc.body
+		before, err := r.MessagesBefore(context.Background(), "c1", "")
+		after, aerr := r.MessagesAfter(context.Background(), "c1", "0")
+		if len(before)+len(after) != 0 || (err != nil) != tc.wantErr || (aerr != nil) != tc.wantErr {
+			t.Errorf("%q: %v, %v; %v, %v", tc.body, before, err, after, aerr)
+		}
+	}
+}
+
+// The log names the channel of cleared messages, and how many they are.
+func TestTheArchiveLogsWhatABackfillClears(t *testing.T) {
+	var log strings.Builder
+	a := newTestArchiver(&fakeArchive{})
+	a.Log = slog.New(slog.NewTextHandler(&log, nil))
+	a.Start(context.Background(), arcGuild, Channel{ID: arcChannel}, "")
+	if got := log.String(); !strings.Contains(got, "archive messages cleared") || !strings.Contains(got, "channel="+arcChannel+" messages=1") {
+		t.Errorf("log = %s", got)
 	}
 }
 

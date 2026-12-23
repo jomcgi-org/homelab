@@ -389,6 +389,10 @@ func (a *Archiver) reconcile(ctx context.Context, guildID string, c Channel, old
 		return
 	}
 	a.Metrics.wrote("backfill", "reconcile", int(n))
+	if n > 0 && a.Log != nil {
+		a.Log.Info("archive messages cleared, because Discord no longer returns them",
+			"guild", guildID, "channel", c.ID, "messages", n)
+	}
 }
 
 // settled is the newest message ID that a history read must return: a

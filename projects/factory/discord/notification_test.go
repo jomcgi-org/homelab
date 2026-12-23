@@ -89,7 +89,7 @@ func (f *fakeChannel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/users/@me":
 		w.Write([]byte(`{"id":"9"}`))
 	case r.URL.Path == "/channels/123/messages" && r.Method == "GET":
-		json.NewEncoder(w).Encode(f.msgs)
+		json.NewEncoder(w).Encode(append([]HistoryMessage{}, f.msgs...))
 	case r.URL.Path == "/channels/123/messages" && r.Method == "POST":
 		var post Reply
 		json.NewDecoder(r.Body).Decode(&post)
