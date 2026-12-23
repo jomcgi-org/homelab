@@ -212,6 +212,14 @@ def test_image_python_has_ctypes_and_libc(rootfs: Path) -> None:
     assert run.stdout.split() == ["/usr/local/bin/python3", "True"]
 
 
+def test_image_python_is_the_toolchain_python(rootfs: Path) -> None:
+    """The image has no Python pin of its own."""
+    env = _env(Path(os.environ["IMAGE_LAYOUT"]))
+    run = _chroot(rootfs, env, "python3", "-c", "import sys; print(sys.version)")
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.strip() == sys.version
+
+
 def test_factory_model_starts_in_the_image(rootfs: Path) -> None:
     env = _env(Path(os.environ["IMAGE_LAYOUT"]))
     run = _chroot(rootfs, env, "/usr/local/bin/factory-model", "--help")

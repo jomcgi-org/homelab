@@ -1,4 +1,5 @@
 load("@aspect_bazel_lib//lib:expand_template.bzl", "expand_template")
+load("@aspect_bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_push")
 load("//bazel/tools/oci:providers.bzl", "oci_image_info")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
@@ -11,11 +12,19 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # gazelle:ignore
 
 genrule(
-    name = "python_layer",
-    srcs = ["@factory_model_python//file"],
+    name = "python",
+    srcs = ["@rules_python//python:current_py_toolchain"],
     outs = ["python.tar"],
-    cmd = "python3 $(location python_layer.py) $@ $(location @factory_model_python//file)",
+    cmd = "echo $(SRCS) | python3 $(location python_layer.py) $@ $(PYTHON3)",
+    toolchains = ["@rules_python//python:current_py_toolchain"],
     tools = ["python_layer.py"],
+)
+
+# The image is amd64 on every build host.
+platform_transition_filegroup(
+    name = "python_layer",
+    srcs = [":python"],
+    target_platform = "//bazel/tools/platforms:linux_x86_64",
 )
 
 oci_image(
