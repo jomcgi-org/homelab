@@ -65,7 +65,8 @@ filesystem toward kubelet eviction (HOME-2537).
   - `/var/lib/ate` free space at least 32 GiB (`ate-free-bytes`).
   - Root filesystem free ratio at least 0.25 (`node-root-free-ratio`, below the
     78% `NodeDiskCritical` threshold, matching both LVM and raw NVMe root disks).
-  - Root I/O headroom at least 0.70 (`node-io-headroom`, stalling 30% or less).
+  - Sustained 5m root I/O headroom at least 0.30 (`node-io-headroom`, stalling
+    70% or less on dedicated non-etcd CI workers).
 - **Non-starving maintenance scheduling.** When `tagRefresh` creates a
   maintenance actor, `bazel-scaleset` (`ate-ci-runner` `0.5.13`) yields one
   runner slot while the maintenance actor is active so `tagRefresh` is never

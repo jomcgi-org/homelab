@@ -138,9 +138,9 @@ tagRefresh:
   enabled: true
   # Refresh every 6h (4/day instead of 48/day) to reduce garage-snapshots NVMe
   # wear on server drives until the snapshot store moves onto dedicated storage
-  # (HOME-2588). Phased at :25 on 3,9,15,21 UTC so the first post-isolation
+  # (HOME-2588). Phased at :40 on 3,9,15,21 UTC so the first post-isolation
   # rebase runs promptly after bazel-seed and NativeLink rollout.
-  schedule: "25 3,9,15,21 * * *"
+  schedule: "40 3,9,15,21 * * *"
   serviceAccountName: ate-client
   tagPrefix: bazel-rbe-t-
   maintActorPrefix: bazel-tag-refresh-
@@ -196,7 +196,9 @@ tagRefresh:
   # >= 25% free on its root filesystem (strictly below the 78% NodeDiskCritical
   # threshold and well above kubelet's 10% DiskPressure floor, supporting both
   # LVM and raw NVMe root partitions while excluding small /boot mounts), and
-  # <= 30% root I/O stall (io headroom >= 0.70). Capacity is coordinated by
+  # <= 70% sustained 5m root I/O stall (io headroom >= 0.30 on dedicated
+  # non-etcd CI workers, avoiding false skips from normal 15 GiB snapshot unpack
+  # bursts while still halting on severe thrashing). Capacity is coordinated by
   # ate-ci-runner 0.5.13 yielding one runner slot while a maintenance actor is
   # active so tag-refresh is not starved behind a PR backlog.
   preflight:
@@ -210,8 +212,8 @@ tagRefresh:
         minValue: 0.25
         query: 'min(min by (node) ((container_fs_limit_bytes{id="/",device=~"/dev/mapper/ubuntu--vg-ubuntu--lv|/dev/nvme0n1p2"} - container_fs_usage_bytes{id="/",device=~"/dev/mapper/ubuntu--vg-ubuntu--lv|/dev/nvme0n1p2"}) / (container_fs_limit_bytes{id="/",device=~"/dev/mapper/ubuntu--vg-ubuntu--lv|/dev/nvme0n1p2"} > 50e9)) and on(node) count by (node) (kube_pod_info{namespace="substrate-bazel-rbe"}))'
       - name: node-io-headroom
-        minValue: 0.70
-        query: 'min((1 - rate(container_pressure_io_stalled_seconds_total{id="/"}[2m])) and on(node) count by (node) (kube_pod_info{namespace="substrate-bazel-rbe"}))'
+        minValue: 0.30
+        query: 'min((1 - rate(container_pressure_io_stalled_seconds_total{id="/"}[5m])) and on(node) count by (node) (kube_pod_info{namespace="substrate-bazel-rbe"}))'
 
 networkPolicy:
   mode: cilium
