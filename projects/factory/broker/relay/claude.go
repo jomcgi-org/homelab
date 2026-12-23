@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -134,20 +133,12 @@ func (c *Claude) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 		return writeError(w, http.StatusNotFound, ErrNotFound, "not_found", nil)
 	}
 	raw, ok := claudeActorToken(r)
-	var err error
-	if ok {
-		*id, err = c.Verifier.Verify(r.Context(), raw)
+	if !ok {
+		return refuseActor(w, c.Metrics, &actorjwt.Error{Reason: actorjwt.ReasonMalformed})
 	}
-	if !ok || err != nil {
-		if c.Metrics != nil {
-			reason := actorjwt.ReasonMalformed
-			var jwtErr *actorjwt.Error
-			if errors.As(err, &jwtErr) {
-				reason = jwtErr.Reason
-			}
-			c.Metrics.ActorRejections.WithLabelValues(reason).Inc()
-		}
-		return writeError(w, http.StatusUnauthorized, ErrActorUnauthenticated, "actor_unauthenticated", nil)
+	var err error
+	if *id, err = c.Verifier.Verify(r.Context(), raw); err != nil {
+		return refuseActor(w, c.Metrics, err)
 	}
 	// These markers restrict accidental use by other SDKs. Authorization comes
 	// from the verified subject's allowlist, never from client-supplied markers.

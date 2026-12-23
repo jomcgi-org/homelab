@@ -39,6 +39,7 @@ import (
 // relay failures by these values.
 const (
 	ErrActorUnauthenticated = "actor_unauthenticated"
+	ErrActorKeysUnavailable = "actor_keys_unavailable"
 	ErrLoginRequired        = "codex_login_required"
 	ErrGrantUnavailable     = "codex_grant_unavailable"
 	ErrQuotaExhausted       = "codex_quota_exhausted"
@@ -263,18 +264,11 @@ func (rl *Relay) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 	}
 	raw, ok := auth.BearerToken(r)
 	if !ok {
-		rl.Metrics.ActorRejections.WithLabelValues(actorjwt.ReasonMalformed).Inc()
-		return writeError(w, http.StatusUnauthorized, ErrActorUnauthenticated, "actor_unauthenticated", nil)
+		return refuseActor(w, rl.Metrics, &actorjwt.Error{Reason: actorjwt.ReasonMalformed})
 	}
 	identity, err := rl.Verifier.Verify(r.Context(), raw)
 	if err != nil {
-		reason := "error"
-		var jwtErr *actorjwt.Error
-		if errors.As(err, &jwtErr) {
-			reason = jwtErr.Reason
-		}
-		rl.Metrics.ActorRejections.WithLabelValues(reason).Inc()
-		return writeError(w, http.StatusUnauthorized, ErrActorUnauthenticated, "actor_unauthenticated", nil)
+		return refuseActor(w, rl.Metrics, err)
 	}
 	*id = identity
 
@@ -487,6 +481,25 @@ func (rl *Relay) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 		return writeError(w, http.StatusBadGateway, ErrUpstream, "upstream_error", nil)
 	}
 	return rl.stream(r.Context(), w, resp, observer)
+}
+
+// refuseActor counts and answers a failed actor check. Without a key set the
+// broker cannot judge any token, so the actor gets a 503. Retry-After is the
+// verifier's default wait between key set fetches.
+func refuseActor(w http.ResponseWriter, m *metrics.Metrics, err error) outcome {
+	reason := "error"
+	var jwtErr *actorjwt.Error
+	if errors.As(err, &jwtErr) {
+		reason = jwtErr.Reason
+	}
+	if m != nil {
+		m.ActorRejections.WithLabelValues(reason).Inc()
+	}
+	if reason == actorjwt.ReasonKeysUnavailable {
+		w.Header().Set("Retry-After", "30")
+		return writeError(w, http.StatusServiceUnavailable, ErrActorKeysUnavailable, "actor_keys_unavailable", nil)
+	}
+	return writeError(w, http.StatusUnauthorized, ErrActorUnauthenticated, "actor_unauthenticated", nil)
 }
 
 func (rl *Relay) upstreamFailure(w http.ResponseWriter, r *http.Request, err error) outcome {
