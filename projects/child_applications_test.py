@@ -39,6 +39,16 @@ def test_rendered_children_survive_parent_prune_and_delete(rendered):
         ), child["name"]
 
 
+def test_rendered_priority_class_survives_parent_prune_and_delete(rendered):
+    # Admission refuses a new pod whose PriorityClass is missing.
+    resources = {(doc["kind"], doc["metadata"]["name"]): doc for doc in rendered}
+    metadata = resources["PriorityClass", "factory-platform"]["metadata"]
+    assert (
+        metadata["annotations"]["argocd.argoproj.io/sync-options"]
+        == "Prune=false,Delete=false"
+    )
+
+
 def test_healer_application_is_unenrolled_before_activation():
     argocd = Path(__file__).parent / "home-cluster/platform/argocd"
     resources = yaml.safe_load((argocd / "kustomization.yaml").read_text())["resources"]
