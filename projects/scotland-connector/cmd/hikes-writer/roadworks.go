@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/r2"
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/walks"
 )
 
 const srwrSource = "https://downloads.srwr.scot/disruptions-export/daily/"
@@ -96,7 +97,9 @@ func replayRoadworks(src io.Reader, modified, collected time.Time) ([]byte, erro
 		if startErr != nil || endErr != nil || updateErr != nil || start.IsZero() || end.IsZero() || updated.IsZero() || updated.After(collected) {
 			return nil, invalidRow
 		}
-		if end.Before(start) {
+		// SRWR ends a closure at midnight on its last day, so a closure of one day can
+		// end before it starts. The connector counts London dates too.
+		if walks.LocalDay(end) < walks.LocalDay(start) {
 			continue
 		}
 		if len(id) > 250 || len(ref) > 100 || len(phase) > 3 || len(street) > 2000 || len(get("Description")) > 16000 || len(get("Location")) > 2000 {
