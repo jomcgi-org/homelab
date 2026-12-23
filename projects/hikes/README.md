@@ -9,7 +9,7 @@ The schedules (UTC) follow the [met.no budget](../../docs/static-page-writers.md
 | Job | Runs | Does |
 | --- | --- | --- |
 | `hikes-bootstrap` | Argo CD Sync hook, wave 0, on every sync | If Garage has no `latest.json`, seeds from the hub snapshot, runs the catalogue and publishes one generation. If hills are on and `latest.json` names no hill index, runs the catalogue over the current generation. Otherwise it stops. |
-| `hikes-catalogue` | `45 5 1 * *`, wave 1 | Merges WalkHighlands route metadata and summit names by walk ID, and publishes the hill index. |
+| `hikes-catalogue` | `45 5 1 * *`, wave 1 | Merges WalkHighlands route metadata and summit names by route URL ([identity](ARCHITECTURE.md#route-identity)), and publishes the hill index. |
 | `hikes-refresh` | `40 1-23/2 * * *`, wave 1 | Replaces each walk's daylight hours from met.no. |
 | `hikes-prune` | `10 * * * *`, wave 1 | Removes elapsed hours. |
 | `hikes-roadworks` | `15 3,15 * * *`, wave 1 | Publishes the nightly SRWR export to Garage `roadworks` (HOME-1123). |
@@ -53,8 +53,13 @@ After the rollout:
    ```
 
    Only the factory writer writes Garage `hikes`, and the hub writes no `walks-<sha256>.json` key. A key under `hikes/` is thus a factory generation. After the first refresh, `fetched_at` is later than the rollout.
-3. Compare walk IDs, metadata, hourly windows and per-walk `forecast_fetched_at` with the hub's `stars/walks.json`. Every hub walk ID is in the factory generation. Check the refresh logs for fetch failures.
+3. Check the refresh logs for fetch failures.
 4. Check the monthly `hikes-catalogue` Job log for `catalogue summary: pages=N skipped=N name=N URL=N coordinates=N distance=N ascent=N time=N`. A route can lack several fields. A failed route fetch counts as one skip. The Job exits non-zero before publication when more than half the unique route pages are skipped. Exactly half is allowed.
+5. After a catalogue, count the routes that the snapshot has twice. Only a route that the crawl did not read can still be there twice:
+
+   ```bash
+   curl -sS "$base/$key" | jq '[.walks[].url] | length - (unique | length)'
+   ```
 
 ## Warning regions (HOME-1081)
 

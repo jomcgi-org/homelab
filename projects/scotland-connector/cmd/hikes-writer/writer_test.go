@@ -99,10 +99,10 @@ func TestBootstrapSeedKeepsHubWalks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	merge(&data, []walk{
-		{ID: "kept", Name: "New name", URL: "https://www.walkhighlands.co.uk/kept.shtml", Lat: 57, Lon: -4, Distance: 6, Ascent: 120, Duration: 2.5},
+	merge(&data, crawl{routes: []walk{
+		{ID: "at 57,-4", Name: "New name", URL: "https://www.walkhighlands.co.uk/kept.shtml", Lat: 57, Lon: -4, Distance: 6, Ascent: 120, Duration: 2.5},
 		{ID: "new", Name: "New route", URL: "https://www.walkhighlands.co.uk/new.shtml", Lat: 58, Lon: -3, Distance: 4, Ascent: 80, Duration: 1.5},
-	})
+	}})
 	byID := map[string]walk{}
 	for _, w := range data.Walks {
 		byID[w.ID] = w
@@ -161,13 +161,13 @@ func TestWalkHighlandsRouteLayouts(t *testing.T) {
 func TestCatalogueMergeSummitNames(t *testing.T) {
 	names := []string{"Ben Nevis"}
 	data := snapshot{Walks: []walk{{ID: "route", SummitNames: &names}}}
-	merge(&data, []walk{{ID: "route"}})
+	merge(&data, crawl{routes: []walk{{ID: "route"}}})
 	if got := data.Walks[0].SummitNames; got == nil || len(*got) != 1 || (*got)[0] != "Ben Nevis" {
 		t.Fatal("catalogue update lost existing summit coverage")
 	}
 
 	empty := []string{}
-	merge(&data, []walk{{ID: "route", SummitNames: &empty}})
+	merge(&data, crawl{routes: []walk{{ID: "route", SummitNames: &empty}}})
 	if got := data.Walks[0].SummitNames; got == nil || len(*got) != 0 {
 		t.Fatal("catalogue update did not retain explicit empty coverage")
 	}
@@ -267,6 +267,17 @@ func TestMissingRouteFields(t *testing.T) {
 		_, _, err := page(strings.NewReader(strings.Replace(routeFixture, marker, "", 1)), nil, 3)
 		if err == nil || err.Error() != "incomplete walk: missing "+field {
 			t.Errorf("missing %s: got %v", field, err)
+		}
+	}
+	for _, start := range []string{"0,0", "55,3", "55,-9.1", "53.9,-3", "61.1,-1", "-55,-3"} {
+		_, _, err := page(strings.NewReader(strings.Replace(routeFixture, "55,-3", start, 1)), nil, 3)
+		if err == nil || err.Error() != "incomplete walk: missing coordinates" {
+			t.Errorf("a start at %s: got %v", start, err)
+		}
+	}
+	for _, start := range []string{"54.6354,-4.9", "60.8127,-0.7508", "57.8,-8.5661"} {
+		if _, _, err := page(strings.NewReader(strings.Replace(routeFixture, "55,-3", start, 1)), nil, 3); err != nil {
+			t.Errorf("a start at %s: %v", start, err)
 		}
 	}
 }
