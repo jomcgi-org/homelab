@@ -384,13 +384,13 @@ def main(argv: list[str] | None = None, run_query: QueryRunner | None = None) ->
     try:
         if args.files_from:
             listed = Path(args.files_from).read_text(encoding="utf-8").splitlines()
-            paths = sorted({p.strip() for p in listed if is_candidate(p.strip())})
         else:
             runner = run_query or bazel_query_runner(args.bazel, str(root))
-            paths = candidates(args.scope, runner)
+            listed = candidates(args.scope, runner)
+        paths = [invariants.repo_path(root, p.strip()) for p in listed]
         report = scan(
             root,
-            paths,
+            [p for p in paths if is_candidate(p)],
             workers_ai.from_args(args),
             cache_path=Path(args.cache) if args.cache else None,
             top_n=args.top_n,

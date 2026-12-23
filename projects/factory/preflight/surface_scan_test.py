@@ -366,3 +366,35 @@ def test_a_model_exception_keeps_the_deterministic_report(repo, monkeypatch, cap
     printed = json.loads(capsys.readouterr().out)
     assert len(printed["ranked"]) == 2 and printed["model"] == "unavailable"
     assert printed["ranked"][0]["model"]["reason"] == "transport"
+
+
+@pytest.mark.parametrize("lead", ["./", " ./", "svc/../", "{root}/"])
+def test_files_from_takes_each_spelling_of_a_path(repo, capsys, lead):
+    listing = repo / "files.txt"
+    # The file also has the plain path, and the scan reads each file once.
+    listing.write_text("".join(f"{lead.format(root=repo)}{p}\n\n{p}\n" for p in PATHS))
+    args = ["--repo-root", str(repo), "--files-from", str(listing), "--offline"]
+    assert surface_scan.main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["candidates"] == len(PATHS)
+    assert [e["path"] for e in report["excluded"]] == [
+        "svc/anchored.go",
+        "svc/covered.go",
+    ]
+    assert [e["path"] for e in report["ranked"]] == ["svc/engine.go", "svc/cache.py"]
+
+
+def test_a_link_to_a_covered_file_is_covered(repo, capsys):
+    (repo / "svc/link.go").symlink_to("covered.go")
+    args = ["--repo-root", str(repo), "--scope", "//svc/...", "--offline"]
+    assert surface_scan.main(args, run_query=lambda _: ["//svc:link.go"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert [e["path"] for e in report["excluded"]] == ["svc/covered.go"]
+
+
+def test_files_from_refuses_a_path_outside_the_repository(repo, capsys):
+    listing = repo / "files.txt"
+    listing.write_text("../other/engine.go\n")
+    args = ["--repo-root", str(repo), "--files-from", str(listing), "--offline"]
+    assert surface_scan.main(args) == 2
+    assert capsys.readouterr().out == ""

@@ -13,6 +13,7 @@ import argparse
 import json
 import re
 import sys
+from itertools import accumulate
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,9 @@ SOURCE_BYTES = 6000
 MODEL_STRING_CHARS = 300
 MODEL_LIST_ITEMS = 50
 SYMBOL_CHARS = 200
+EXCERPT_CHARS = 400
+# How much of that is before the phrase that selected the paragraph.
+EXCERPT_LEAD = 160
 EXTRACT_FIELDS = ["assumptions", "deferred_cases"]
 DEFAULT_PACKS_DIR = "bazel/tla/packs"
 
@@ -336,10 +340,18 @@ def documented(root: Path, target: str, client: workers_ai.Client) -> dict[str, 
                 paragraph.append(line)
                 continue
             flat = " ".join(" ".join(paragraph).split())
-            if paragraph and _DOC_KEYWORDS.search(flat):
+            if hit := _DOC_KEYWORDS.search(flat):
                 selected.append(flat)
+                begin = min(hit.start() - EXCERPT_LEAD, len(flat) - EXCERPT_CHARS)
+                begin = max(begin, 0)
+                # In `flat`, each line ends with one blank.
+                ends = accumulate(len(" ".join(t.split())) + 1 for t in paragraph)
                 excerpts.append(
-                    {"file": architecture, "line": first, "text": flat[:400]}
+                    {
+                        "file": architecture,
+                        "line": first + sum(end <= hit.start() for end in ends),
+                        "text": flat[begin : begin + EXCERPT_CHARS],
+                    }
                 )
             paragraph = []
         sources.append(("architecture", architecture, "\n\n".join(selected)))
@@ -412,7 +424,7 @@ def preload(
 ) -> dict[str, Any]:
     """Build the preload report for `target`, a repository path."""
     root = root.resolve()
-    target = Path(target).as_posix()
+    target = invariants.repo_path(root, target)
     text = (root / target).read_text(encoding="utf-8", errors="replace")
     files = package_files(root, target)
     markers = surface_scan.analyze(target, text)["markers"]

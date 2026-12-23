@@ -43,6 +43,29 @@ def test_fact_1_row_is_read():
     assert fact.state in invariants.STATES
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["svc/a.go", "./svc/a.go", "svc/../svc//a.go", "svc/link.go", "{root}/svc/a.go"],
+)
+def test_each_name_of_a_file_gives_one_path(tmp_path, name):
+    (tmp_path / "real/svc").mkdir(parents=True)
+    (tmp_path / "real/svc/link.go").symlink_to("a.go")
+    root = tmp_path / "root"
+    root.symlink_to("real")
+    for checkout in (root, root.resolve()):
+        assert invariants.repo_path(checkout, name.format(root=root)) == "svc/a.go"
+
+
+@pytest.mark.parametrize("path", ["..", "../a.go", "/a.go", "/repository/a.go"])
+def test_a_path_outside_the_repository_is_an_error(path):
+    with pytest.raises(ValueError, match="outside the repository"):
+        invariants.repo_path(Path("/repo"), path)
+
+
+def test_a_name_can_start_with_two_dots():
+    assert invariants.repo_path(Path("/repo"), "..a/b.go") == "..a/b.go"
+
+
 VALID = """\
 # comment
 invariants:
