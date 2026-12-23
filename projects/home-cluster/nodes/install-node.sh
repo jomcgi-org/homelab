@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the pinned k3s server and gVisor on one factory home node.
+# Install the pinned k3s server or agent and gVisor on one factory home node.
 #
 # Idempotent: rerunning on an installed node rewrites the configuration and
 # restarts k3s at the pinned version. Run as root from this directory
@@ -7,6 +7,7 @@
 #
 #   sudo ./install-node.sh init                      # first server only
 #   sudo K3S_TOKEN=... ./install-node.sh join https://192.168.4.80:6443
+#   sudo K3S_TOKEN="$TOKEN" ./install-node.sh agent <server-url>
 #
 # FACTORY_AGENT_NODE=true makes the node an agent node (README "Agent nodes").
 set -euo pipefail
@@ -22,13 +23,23 @@ MODE="${1:-}"
 	exit 2
 }
 case "${MODE}" in
-init) ;;
-join)
-	SERVER="${2:?join needs the server URL}"
-	: "${K3S_TOKEN:?join needs K3S_TOKEN}"
+init)
+	K3S_SERVICE="k3s"
+	;;
+join | agent)
+	SERVER="${2:?${MODE} needs the server URL}"
+	if [[ -z "${K3S_TOKEN+x}" || -z "${K3S_TOKEN}" ]]; then
+		echo "${MODE} needs K3S_TOKEN" >&2
+		exit 2
+	fi
+	if [[ "${MODE}" == agent ]]; then
+		K3S_SERVICE="k3s-agent"
+	else
+		K3S_SERVICE="k3s"
+	fi
 	;;
 *)
-	echo "usage: $0 init | join <server-url>" >&2
+	echo "usage: $0 init | join <server-url> | agent <server-url>" >&2
 	exit 2
 	;;
 esac
@@ -64,6 +75,7 @@ systemctl restart systemd-journald
 
 # Host firewall: only nodes, pods and the tailnet reach host ports.
 install -D -m 0644 "${HERE}/factory-firewall.nft" /etc/factory/firewall.nft
+bash "${HERE}/firewall-peers.sh"
 install -m 0644 "${HERE}/factory-firewall.service" /etc/systemd/system/factory-firewall.service
 systemctl daemon-reload
 systemctl enable --quiet factory-watchdog-load.service
@@ -138,13 +150,17 @@ if [[ "$(/usr/local/bin/runsc --version 2>/dev/null | head -1)" != *"release-${G
 fi
 
 install -d -m 0755 /etc/rancher/k3s /var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.d
-bash "${HERE}/cap-ate.sh"
-install -d -m 0700 /var/log/k3s-audit
-install -m 0600 "${HERE}/audit-policy.yaml" /etc/rancher/k3s/audit-policy.yaml
-install -m 0600 "${HERE}/k3s-config.yaml" /etc/rancher/k3s/config.yaml
+K3S_SERVICE="${K3S_SERVICE}" bash "${HERE}/cap-ate.sh"
+if [[ "${MODE}" == agent ]]; then
+	install -m 0600 "${HERE}/k3s-agent-config.yaml" /etc/rancher/k3s/config.yaml
+else
+	install -d -m 0700 /var/log/k3s-audit
+	install -m 0600 "${HERE}/audit-policy.yaml" /etc/rancher/k3s/audit-policy.yaml
+	install -m 0600 "${HERE}/k3s-config.yaml" /etc/rancher/k3s/config.yaml
+	install -m 0644 "${HERE}/authentication-config.yaml" /etc/rancher/k3s/authentication-config.yaml
+	install -m 0644 "${HERE}/pod-security.yaml" /etc/rancher/k3s/pod-security.yaml
+fi
 install -m 0644 "${HERE}/registries.yaml" /etc/rancher/k3s/registries.yaml
-install -m 0644 "${HERE}/authentication-config.yaml" /etc/rancher/k3s/authentication-config.yaml
-install -m 0644 "${HERE}/pod-security.yaml" /etc/rancher/k3s/pod-security.yaml
 # Agent nodes (README "Agent nodes"): the node label comes from a drop-in,
 # so config.yaml stays the same on every node. k3s reads it only when the
 # node registers.
@@ -161,9 +177,9 @@ install -m 0644 "${HERE}/containerd-runsc.toml" \
 # The kubelet and k3s read these at start; the install below restarts k3s.
 install -D -m 0644 "${HERE}/kubelet-swap.conf" \
 	/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/50-swap.conf
-install -D -m 0644 "${HERE}/k3s-gogc.conf" /etc/systemd/system/k3s.service.d/10-gogc.conf
+install -D -m 0644 "${HERE}/k3s-gogc.conf" "/etc/systemd/system/${K3S_SERVICE}.service.d/10-gogc.conf"
 # Stage the optional IO policy until the device and baseline are verified.
-install -D -m 0644 "${HERE}/k3s-io.conf" /etc/systemd/system/k3s.service.d/30-io.conf.disabled
+install -D -m 0644 "${HERE}/k3s-io.conf" "/etc/systemd/system/${K3S_SERVICE}.service.d/30-io.conf.disabled"
 systemctl daemon-reload
 
 # The install script is taken from the pinned release tag, not get.k3s.io.
@@ -172,7 +188,10 @@ systemctl daemon-reload
 if [[ "${MODE}" == init ]]; then
 	INSTALL_K3S_VERSION="${K3S_VERSION}" INSTALL_K3S_FORCE_RESTART=true \
 		sh "${tmp}/install.sh" server --cluster-init
-else
+elif [[ "${MODE}" == join ]]; then
 	INSTALL_K3S_VERSION="${K3S_VERSION}" INSTALL_K3S_FORCE_RESTART=true \
 		K3S_TOKEN="${K3S_TOKEN}" sh "${tmp}/install.sh" server --server "${SERVER}"
+else
+	INSTALL_K3S_VERSION="${K3S_VERSION}" INSTALL_K3S_FORCE_RESTART=true \
+		K3S_TOKEN="${K3S_TOKEN}" sh "${tmp}/install.sh" agent --server "${SERVER}"
 fi

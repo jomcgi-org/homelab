@@ -96,5 +96,6 @@ if ((current < size)); then
 	losetup -c "$dev"
 	resize2fs "$dev"
 fi
-mkdir -p /etc/systemd/system/k3s.service.d
-printf '[Unit]\nRequiresMountsFor=%s\n' "$state" >/etc/systemd/system/k3s.service.d/20-ate.conf
+k3s_service="${K3S_SERVICE:-k3s}"
+mkdir -p "/etc/systemd/system/${k3s_service}.service.d"
+printf '[Unit]\nRequiresMountsFor=%s\n' "$state" >"/etc/systemd/system/${k3s_service}.service.d/20-ate.conf"

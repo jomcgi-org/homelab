@@ -1,0 +1,16 @@
+# k3s agent configuration shared by every factory home agent node.
+#
+# Installed to /etc/rancher/k3s/config.yaml by install-node.sh in agent mode.
+# Agent nodes run no API server or etcd, so only kubelet flags live here;
+# registries.yaml, containerd-runsc.toml, kubelet-swap.conf and the
+# 50-agent-pool.yaml node-label drop-in are installed alongside it.
+#
+# Keep kubelet-arg in sync with k3s-config.yaml (checked by node_agent_test.py).
+
+kubelet-arg:
+  - "pod-max-pids=4096"
+  - "system-reserved=cpu=500m,memory=1Gi"
+  - "kube-reserved=cpu=500m,memory=1Gi"
+  - "eviction-hard=memory.available<500Mi,nodefs.available<10%"
+  - "image-gc-high-threshold=70"
+  - "image-gc-low-threshold=60"
