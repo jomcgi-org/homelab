@@ -81,7 +81,7 @@ repositories:
 pushGuard:
   enabled: true
   image:
-    digest: sha256:0e85760c6a58ce650b215ab6b794bbf3ae27f4de2c111242d75b33eb7b9b2e2a
+    digest: sha256:849e5716e514481dda29d2c9fb64069f913202f2d9e987e100dce5584c8f21e5
   indexSHA256: ce0b00ecc07454e84a59b7da43c79668faa8bab65a5e200210a74ed7893882ed
   storageSize: 2Gi
 
