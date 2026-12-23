@@ -366,14 +366,39 @@ EOF
 
 	local -a remote_args=()
 	if [[ ${#targets[@]} -eq 0 ]]; then
-		local affected_script
+		local affected_script history_script merge_base commits
 		affected_script="$(cat "$ROOT/bazel/tools/ci/local-affected-test.sh")"
+		if ! merge_base="$(git merge-base "$BASE_REF" HEAD)"; then
+			err "ci test: cannot find the merge base of $BASE_REF and HEAD"
+			return 1
+		fi
+		commits="$(git rev-list --count "$merge_base..HEAD")"
+		# bb remote gives the runner one commit without its history. If GitHub has
+		# the branch, that commit is HEAD, and its changes show only against the
+		# merge base: without it, affected-targets.sh sees no change and the run
+		# passes with no test. If GitHub does not have the branch, bb remote sends
+		# the whole branch as uncommitted changes on the tip of main.
+		history_script=$(
+			cat <<'EOF'
+if [ "$(git rev-parse HEAD)" = "$CI_HEAD" ]; then
+  git fetch --quiet --depth="$CI_DEPTH" origin "$CI_HEAD"
+else
+  CI_BASE_REF=HEAD
+fi
+if ! git merge-base "$CI_BASE_REF" HEAD >/dev/null; then
+  echo "ci: the runner has no history from HEAD to $CI_BASE_REF" >&2
+  exit 1
+fi
+EOF
+		)
 		remote_args+=(
-			--env="CI_BASE_REF=$BASE_REF"
-			--script="$login_script"$'\n'"$affected_script"
+			--env="CI_BASE_REF=$merge_base"
+			--env="CI_HEAD=$(git rev-parse HEAD)"
+			--env="CI_DEPTH=$((commits + 1))"
+			--script="$login_script"$'\n'"$history_script"$'\n'"$affected_script"
 		)
 		log "test: bb remote affected targets (linux/amd64)"
-		dim "  bb remote --os=linux --arch=amd64 --env=CI_BASE_REF=$BASE_REF --script=<registry logins + affected-test>"
+		dim "  bb remote --os=linux --arch=amd64 --env=CI_BASE_REF=$merge_base --script=<registry logins + branch history + affected-test>"
 	else
 		local target_args=""
 		local t
@@ -475,6 +500,15 @@ EOF
 	if grep -qE "(^|${esc}\[[0-9;]*m)(Action failed:|Command failed: exit status)" "$out"; then
 		err "remote runner failed before or while running tests (see output above, issue #4118)"
 		return 1
+	fi
+	# The runner must see the changes that this checkout has.
+	if grep -qF 'affected-targets: no changes, nothing to test' "$out"; then
+		local local_changes
+		local_changes="$(changed_files ACMRD)" || return 1
+		if [[ -n "$local_changes" ]]; then
+			err "the runner saw no changed file, but this checkout has $(wc -l <<<"$local_changes") against $BASE_REF, so nothing was verified"
+			return 1
+		fi
 	fi
 	if grep -qE 'ci-local-affected: (no Bazel targets affected; skipping bazel test|affected targets contain no tests; build succeeded)' "$out"; then
 		return "$bb_status"

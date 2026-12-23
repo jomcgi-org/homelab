@@ -144,11 +144,11 @@ The repository remains rebase-only, the merge queue remains the authoritative pr
 
 ## 5. The local loop: `ci`
 
-`ci` (`bazel/tools/ci/ci`) runs lint, regen, ratchet, then test. `CI_BASE_REF` selects the base ref (default `origin/main`). Lint and regen select changed files against that base plus working-tree changes. `ci lint` formats only changed files with the PATH tools (buildifier is skipped if absent; CI covers BUILD files). `ci regen` runs `run-generators.sh` only when a generator input changed, syncs Helm dependencies when Chart.yaml, Chart.lock or charts/*.tgz changes, and runs the migration-ordering check only when a migration changed. Helm sync requires the bootstrapped `helm` on PATH and fails with a `./bootstrap.sh` hint if it is missing. `ci test` ships the local diff (committed, staged, unstaged and untracked) to one hosted Linux runner with `bb remote`. The image, exec properties and registry logins of that run mirror the `container_image`, `resource_requests` and logins of `pr-checks` (`ci_test.sh` asserts the parity). It runs `local-affected-test.sh` there with the PR test flags. `ci test -- //...` is the explicit full-suite escape hatch.
+`ci` (`bazel/tools/ci/ci`) runs lint, regen, ratchet, then test. `CI_BASE_REF` selects the base ref (default `origin/main`). Lint and regen select changed files against that base plus working-tree changes. `ci lint` formats only changed files with the PATH tools (buildifier is skipped if absent; CI covers BUILD files). `ci regen` runs `run-generators.sh` only when a generator input changed, syncs Helm dependencies when Chart.yaml, Chart.lock or charts/*.tgz changes, and runs the migration-ordering check only when a migration changed. Helm sync requires the bootstrapped `helm` on PATH and fails with a `./bootstrap.sh` hint if it is missing. `ci test` ships the local diff (committed, staged, unstaged and untracked) to one hosted Linux runner with `bb remote`. When GitHub has the branch, `bb remote` gives the runner the head commit without its history, so `ci` first makes the runner fetch the branch down to the merge base. The image, exec properties and registry logins of that run mirror the `container_image`, `resource_requests` and logins of `pr-checks` (`ci_test.sh` asserts the parity). It runs `local-affected-test.sh` there with the PR test flags. `ci test -- //...` is the explicit full-suite escape hatch.
 
 [`ci ratchet`](tools/ci/ci) resolves the merge base of `CI_BASE_REF` and `HEAD` and fails if it cannot find one. [`ratchets.sh`](tools/ci/ratchets.sh) runs `chart_version_guard.py` then `source_ratchet.py` against that base and committed `HEAD`. If `projects/home-cluster/nodes` exists, it also runs `factory-node-controls.sh`. `ci ratchet` then runs the two PR guards that pr-checks runs outside `ratchets.sh`: the invariant marker check (`check_invariants.py --records-only --base --target`) and `pr_content_scan.py`, both against the same base. They read commits, so commit before you run it. Bare `ci` runs this step before remote tests, including with `SKIP_REMOTE=1`. A guard failure stops the run. Standalone `ci test` skips this step.
 
-**Judge a run by its summary line, never by exit code.** `bb remote` exits 0 when the remote action fails (#4118), so `ci` requires positive evidence: an `Executed N out of M tests` line with no `FAILED`, or an explicit "no targets affected" line. A missing summary, an `Action failed`, a `Build did NOT complete`, and the apk duplicate-`Range` abort are each named and returned non-zero. `Executed 0` on an affected run gets a note: every affected test was a cache hit, so check that the changed targets are in the affected set (#5538). On a branch already pushed with no local delta the affected set is empty and the run tests nothing.
+**Judge a run by its summary line, never by exit code.** `bb remote` exits 0 when the remote action fails (#4118), so `ci` requires positive evidence: an `Executed N out of M tests` line with no `FAILED`, or an explicit "no targets affected" line. A missing summary, an `Action failed`, a `Build did NOT complete`, and the apk duplicate-`Range` abort are each named and returned non-zero. `Executed 0` on an affected run gets a note: every affected test was a cache hit, so check that the changed targets are in the affected set (#5538). A run also fails when the runner sees no change and the checkout has some (HOME-2503).
 
 Affected targets (`affected-targets.sh`) map changed files to source labels, probe them with one `set()` query, then take the tests that transitively depend on them over a test-only universe. The query fails closed to `//...` on any error, on an empty partial result, or on a timeout, after which the wedged Bazel server is shut down. Anything under `bazel/`, any BUILD, lock, `.bzl` or `.apko.yaml`, and any deleted file also fall back to `//...`. The same script runs on PR branches in `pr-checks`.
 
@@ -257,15 +257,20 @@ They explain earlier decisions; they are not measurements of today's runner.
   workflows only, so `runner-resources.env` holds the image. `ci test` also
   had no registry login, so its `//...` run stopped with HTTP 401 on an image
   of a private GHCR package. It now runs the logins of `pr-checks` (HOME-2500).
+- Until 2026-12-23, `ci` passed without a test on a branch that GitHub had. The
+  runner had one commit, so `git diff origin/main...HEAD` failed with "no merge
+  base", and `affected-targets.sh` read that as no change. The fetch down to the
+  merge base takes 0.5 s. It also replaces the fetch of `origin/main`, which
+  added 233 MB to a new runner (HOME-2503).
 
 The current shared interfaces preserve caller base resolution. Workflow stage 1
 fetches once and freezes a merge-base SHA, then passes it to `ratchets.sh base
 head` and `local-affected-test.sh resolved-base`. A positional affected-test base
-disables ref fetching. Local `ci ratchet` resolves its own merge base; local
-`ci test` embeds the same affected-test script, retains BuildBuddy patch cleanup
-and fetches an `origin/*` base. Explicit targets bypass selection. Both guards
-and selectors fail closed. Reachability remains a separate workflow stage.
-Hook-versus-CI duplication remains intentional for fast feedback.
+disables ref fetching. Local `ci ratchet` and `ci test` each resolve the merge
+base in the checkout. `ci test` sends it to the runner as a commit, with the same
+affected-test script and its BuildBuddy patch cleanup. Explicit targets bypass
+selection. Both guards and selectors fail closed. Reachability remains a separate
+workflow stage. Hook-versus-CI duplication remains intentional for fast feedback.
 
 ## Decision history
 

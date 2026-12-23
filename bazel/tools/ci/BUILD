@@ -104,6 +104,7 @@ sh_test(
     name = "ci_test",
     srcs = ["ci_test.sh"],
     data = [
+        "affected-targets.sh",
         "ci",
         "local-affected-test.sh",
         "ratchets.sh",

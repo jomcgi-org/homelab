@@ -48,6 +48,12 @@ if [[ -z "$LOCAL_AFFECTED_TEST" ]]; then
 	exit 1
 fi
 
+AFFECTED_TARGETS="${LOCAL_AFFECTED_TEST%/*}/affected-targets.sh"
+if [[ ! -f "$AFFECTED_TARGETS" ]]; then
+	echo "ERROR: cannot locate affected-targets.sh" >&2
+	exit 1
+fi
+
 PASS=0
 FAIL=0
 pass() {
@@ -375,6 +381,10 @@ cat >"$STUB_BIN/git" <<'EOF'
 #!/usr/bin/env bash
 if [[ "$1 ${2:-}" == "rev-parse --show-toplevel" ]]; then
 	echo "$CI_FAKE_ROOT"
+elif [[ "$*" == "rev-parse HEAD" ]]; then
+	echo local-head
+elif [[ "$1 ${2:-}" == "rev-list --count" ]]; then
+	echo 2
 elif [[ "$1" == "merge-base" ]]; then
 	[[ -z "${MERGE_BASE_LOG:-}" ]] || printf '%s\n' "$*" >>"$MERGE_BASE_LOG"
 	[[ "${FAIL_MERGE_BASE:-0}" == 0 ]] || exit 1
@@ -482,6 +492,11 @@ EOF
 cat >"$TMP/no_affected_targets" <<'EOF'
 ci-local-affected: no Bazel targets affected; skipping bazel test
 EOF
+cat >"$TMP/runner_saw_no_change" <<'EOF'
+affected-targets: diffing 0123456789abcdef...HEAD
+affected-targets: no changes, nothing to test
+ci-local-affected: no Bazel targets affected; skipping bazel test
+EOF
 cat >"$TMP/action_failed" <<'EOF'
 Command failed: exit status 1
 
@@ -583,10 +598,12 @@ run_guard_case() {
 	fi
 	local expected_base_calls=1
 	[[ "$failed_guard" != check_invariants.py ]] || expected_base_calls=0
+	# ci test resolves the base once more, for the runner.
+	[[ "$want_status" != 0 || "$skip_remote" != 0 ]] || expected_base_calls=2
 	if [[ "$(grep -cxF "merge-base ${base_ref:-origin/main} HEAD" "$base_log" || true)" == "$expected_base_calls" ]]; then
 		pass "$name merge base"
 	else
-		fail "$name merge base" "expected one ratchet resolution for ${base_ref:-origin/main}: $(<"$base_log")"
+		fail "$name merge base" "expected $expected_base_calls resolution(s) for ${base_ref:-origin/main}: $(<"$base_log")"
 	fi
 	if [[ "$want_status" == 0 && "$skip_remote" == 0 ]]; then
 		if [[ -s "$bb_log" ]]; then
@@ -726,6 +743,14 @@ run_image_control "image_yaml_removed_control" "$TMP/green_run_passes.bb.log" "d
 
 run_behavioral_case "singular_green_passes" "$TMP/singular_green_run" 0 0
 run_behavioral_case "no_affected_targets_passes" "$TMP/no_affected_targets" 0 0
+run_behavioral_case "runner_sees_no_change_either_passes" "$TMP/runner_saw_no_change" 0 0
+CI_CHANGED_FILE=projects/example/a.go run_behavioral_case "unseen_change_caught" "$TMP/runner_saw_no_change" 0 1
+CI_DELETED_FILE=projects/example/a.go run_behavioral_case "unseen_deletion_caught" "$TMP/runner_saw_no_change" 0 1
+if grep -qF "the runner saw no changed file, but this checkout has 1 against origin/main" "$TMP/unseen_change_caught.out"; then
+	pass "unseen_change_diagnosed"
+else
+	fail "unseen_change_diagnosed" "$(tr '\n' ' ' <"$TMP/unseen_change_caught.out")"
+fi
 run_behavioral_case "action_failed_caught" "$TMP/action_failed" 0 1
 run_behavioral_case "missing_summary_caught" "$TMP/missing_summary" 0 1
 run_behavioral_case "bb_failure_propagates" "$TMP/bb_failure" 1 1
@@ -752,7 +777,9 @@ else
 	fail "executed_zero_note" "$(tr '\n' ' ' <"$TMP/executed_zero_passes.out")"
 fi
 
-if grep -qxF -- "--env=CI_BASE_REF=origin/main" "$TMP/green_run_passes.bb.log" &&
+if grep -qxF -- "--env=CI_BASE_REF=resolved-merge-base" "$TMP/green_run_passes.bb.log" &&
+	grep -qxF -- "--env=CI_HEAD=local-head" "$TMP/green_run_passes.bb.log" &&
+	grep -qxF -- "--env=CI_DEPTH=3" "$TMP/green_run_passes.bb.log" &&
 	grep -qF -- "--script=#!/usr/bin/env bash" "$TMP/green_run_passes.bb.log" &&
 	grep -qF -- "--config=ci" "$TMP/green_run_passes.bb.log" &&
 	! grep -qxF "run" "$TMP/green_run_passes.bb.log"; then
@@ -760,7 +787,8 @@ if grep -qxF -- "--env=CI_BASE_REF=origin/main" "$TMP/green_run_passes.bb.log" &
 else
 	fail "default_uses_affected_runner" "args=$(tr '\n' ' ' <"$TMP/green_run_passes.bb.log")"
 fi
-affected_commands="$(cat "$LOCAL_AFFECTED_TEST")"
+# The branch history block of ci, then the shared script.
+affected_commands="$(sed -n '/^if \[ "$(git rev-parse HEAD)" = "$CI_HEAD" \]/,/^EOF$/p' "$CI" | sed '$d')"$'\n'"$(cat "$LOCAL_AFFECTED_TEST")"
 if check_script_parity "$TMP/green_run_passes.bb.log" "$affected_commands" &&
 	grep -qxF -- '--runner_exec_properties=include-secrets=true' "$TMP/green_run_passes.bb.log"; then
 	pass "exact_shared_script_and_secret_scope"
@@ -786,6 +814,82 @@ run_login_control "login_missing_control" "$TMP/no-login" \
 run_login_control "login_yaml_change_control" "$TMP/green_run_passes.bb.log" \
 	"registry-login.sh ghcr.io someone-else" "${pr_checks_logins/ghcr.io jomcgi/ghcr.io someone-else}"
 run_login_control "login_yaml_removed_control" "$TMP/green_run_passes.bb.log" "logs in to no registry" ""
+
+# Run the emitted script where bb remote runs it: a clone with one commit and no
+# history. Git, local-affected-test.sh and affected-targets.sh are real here. The
+# branch changes a file under bazel/, which selects //... without a query.
+HOSTED="$TMP/hosted"
+HOSTED_WORK="$HOSTED/work"
+mkdir -p "$HOSTED/bin" "$HOSTED_WORK/bazel/tools/ci" "$HOSTED_WORK/bazel/sync"
+cp "$STUB_BIN/bb" "$HOSTED/bin/bb"
+cp "$LOCAL_AFFECTED_TEST" "$AFFECTED_TARGETS" "${CI%/*}/runner-resources.env" "$HOSTED_WORK/bazel/tools/ci/"
+cat >"$HOSTED_WORK/bazel/tools/ci/registry-login.sh" <<'EOF'
+#!/usr/bin/env bash
+cat >/dev/null
+EOF
+cat >"$HOSTED_WORK/bazel/sync/sync-all.sh" <<'EOF'
+#!/usr/bin/env bash
+EOF
+cat >"$HOSTED/bin/bazel" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$BAZEL_LOG"
+EOF
+chmod +x "$HOSTED/bin/bazel" "$HOSTED_WORK/bazel/tools/ci"/*.sh "$HOSTED_WORK/bazel/sync/sync-all.sh"
+
+work_git() { git -C "$HOSTED_WORK" -c user.name=T -c user.email=t@example.invalid "$@"; }
+work_commit() {
+	mkdir -p "$HOSTED_WORK/${1%/*}"
+	echo change >"$HOSTED_WORK/$1"
+	work_git add -A
+	work_git commit -q -m "$1"
+}
+git init -q --bare "$HOSTED/origin.git"
+git init -q "$HOSTED_WORK"
+work_git remote add origin "file://$HOSTED/origin.git"
+work_git checkout -q -b feature
+work_commit bazel/base.txt
+work_git push -q origin feature:main
+work_commit bazel/one.txt
+work_commit bazel/two.txt
+work_git push -q origin feature
+# main moves on after the branch point.
+work_git checkout -q -b later origin/main
+work_commit bazel/later.txt
+work_git push -q origin later:main
+work_git checkout -q feature
+(cd "$HOSTED_WORK" && XDG_CACHE_HOME="$HOSTED/cache" PATH="$HOSTED/bin:$PATH" \
+	BB_FIXTURE="$TMP/green_run" BB_STATUS=0 BB_LOG="$HOSTED/bb.log" "$CI" test) >"$HOSTED/ci.out" 2>&1 ||
+	fail "hosted_script_emitted" "$(tr '\n' ' ' <"$HOSTED/ci.out")"
+sed -n '/^--script=/,$p' "$HOSTED/bb.log" | sed '1s/^--script=//' >"$HOSTED/script"
+
+# Arguments: name, commit that the runner fetches, wanted exit, wanted output,
+# and an optional variable that replaces an emitted one.
+run_hosted_case() {
+	local name="$1" commit="$2" want_status="$3" want_output="$4" override="${5:-CI_CASE=$1}"
+	local runner="$HOSTED/$name" got_status=0
+	local -a emitted=()
+	mapfile -t emitted < <(sed -n 's/^--env=//p' "$HOSTED/bb.log")
+	git init -q "$runner"
+	git -C "$runner" remote add origin "file://$HOSTED/origin.git"
+	git -C "$runner" fetch -q --depth=1 origin "$commit"
+	git -C "$runner" checkout -q -b feature "$commit"
+	work_git diff --binary "$commit" >"$runner.patch"
+	[[ ! -s "$runner.patch" ]] || git -C "$runner" apply "$runner.patch"
+	# The fixture login reads the token and drops it.
+	(cd "$runner" && env -u BUILD_WORKSPACE_DIRECTORY "${emitted[@]}" "$override" GHCR_TOKEN="$name" \
+		PATH="$HOSTED/bin:$PATH" BAZEL_LOG="$runner.bazel" bash "$HOSTED/script") >"$runner.out" 2>&1 || got_status=$?
+	if [[ "$got_status" == "$want_status" ]] && grep -qF "$want_output" "$runner.out" &&
+		[[ -e "$runner.bazel" || "$want_status" != 0 ]]; then
+		pass "$name"
+	else
+		fail "$name" "exit=$got_status: $(tr '\n' ' ' <"$runner.out")"
+	fi
+}
+hosted_tests="ci-local-affected: running bazel test on 1 affected target(s)"
+run_hosted_case "pushed_branch_is_tested" "$(work_git rev-parse feature)" 0 "$hosted_tests"
+run_hosted_case "local_branch_is_tested" "$(work_git rev-parse origin/main)" 0 "$hosted_tests"
+run_hosted_case "short_history_is_red" "$(work_git rev-parse feature)" 1 \
+	"ci: the runner has no history from HEAD to $(work_git merge-base origin/main feature)" CI_DEPTH=2
 
 explicit_output="$TMP/explicit_target.out"
 if (cd "$FAKE_ROOT" && HOME="$TMP/explicit-home" XDG_CACHE_HOME="$TMP/explicit-cache" \
