@@ -20,18 +20,24 @@ groups:
           graph: 'workload:replicas_missing:count{namespace="{{ $labels.namespace }}",workload="{{ $labels.workload }}"}'
           threshold: '0'
           runbook: "https://factory-runbooks.jomcgi.dev/WorkloadUnavailable"
+      # Each pod has its own hold. Several Deployments name their container
+      # "worker", so a container name does not identify a workload: on
+      # 2026-12-18 one alert covered six of them, and it stayed on while
+      # other pods started and stopped looping.
+      # The 5 min window spans a restart. The container runs for a moment
+      # between two waits, and one such sample must not restart the hold.
       - alert: PodCrashLooping
         expr: |
-          max by (namespace, container) (
-            (kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff"} == 1)
+          max by (namespace, pod, container) (
+            (max_over_time(kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff"}[5m]) == 1)
             unless on (namespace, pod) kube_pod_owner{owner_kind="Job"}
           )
-        for: 10m
+        for: 15m
         labels:
           severity: warning
         annotations:
-          summary: '{{ $labels.namespace }}/{{ $labels.container }} is in CrashLoopBackOff'
+          summary: '{{ $labels.namespace }}/{{ $labels.pod }}: container {{ $labels.container }} crash-looped for 15 min'
           action: 'Inspect previous container logs and pod events.'
-          graph: 'kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff",namespace="{{ $labels.namespace }}",container="{{ $labels.container }}"}'
+          graph: 'kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff",namespace="{{ $labels.namespace }}",pod="{{ $labels.pod }}",container="{{ $labels.container }}"}'
           threshold: '1'
           runbook: "https://factory-runbooks.jomcgi.dev/PodCrashLooping"
