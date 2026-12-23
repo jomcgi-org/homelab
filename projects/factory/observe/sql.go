@@ -402,6 +402,13 @@ func (f *FactorySQL) SQL(ctx context.Context, atespace string, a SQLArgs) (SQLRe
 	}
 	out := SQLResult{Database: a.Database, Columns: []string{}, Rows: [][]any{}}
 	err = f.readOnly(ctx, c, func(tx *sql.Tx) error {
+		// PostgreSQL parses the query alone first. A query that is only
+		// complete inside the wrapper could change what the wrapper does.
+		stmt, err := tx.PrepareContext(ctx, q)
+		if err != nil {
+			return err
+		}
+		stmt.Close()
 		from := " FROM (\n" + q + "\n) AS factory_sql LIMIT $1"
 		// The first pass reads only the column names.
 		rows, err := tx.QueryContext(ctx, "SELECT *"+from, 0)
