@@ -92,7 +92,7 @@ jobs:
                 dev.jomcgi.bazel-seed.bazel-version="${bazel_version}"
           RUN apt-get update -qq && \
               DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-                bash ca-certificates curl git jq libicu74 libkrb5-3 libssl3t64 libstdc++6 python3 unzip zlib1g && \
+                bash bzip2 ca-certificates curl file git jq libicu74 libkrb5-3 libssl3t64 libstdc++6 patch python3 unzip xz-utils zlib1g zstd && \
               rm -rf /var/lib/apt/lists/* && \
               git config --system --add safe.directory '*'
           COPY --from=agent /ko-app/ate-ci-runner /usr/local/bin/ate-ci-runner
