@@ -1,0 +1,36 @@
+groups:
+  - name: node-restarts
+    rules:
+      # No scraped metric has the boot time of a node. Cilium runs two
+      # DaemonSets on every node, so the older start of the two shows when the
+      # node started. One of them alone can also restart because it failed.
+      - record: node:started:timestamp_seconds
+        expr: |
+          min by (node) (
+            kube_pod_container_state_started{job="kube-state-metrics",namespace="kube-system",container=~"cilium-(agent|envoy)"}
+            * on (namespace, pod) group_left (node)
+            max by (namespace, pod, node) (kube_pod_info{job="kube-state-metrics",namespace="kube-system"})
+          )
+      # The restarts of the node since Cilium was last upgraded.
+      - record: node:restarts:total
+        expr: |
+          min by (node) (
+            kube_pod_container_status_restarts_total{job="kube-state-metrics",namespace="kube-system",container=~"cilium-(agent|envoy)"}
+            * on (namespace, pod) group_left (node)
+            max by (namespace, pod, node) (kube_pod_info{job="kube-state-metrics",namespace="kube-system"})
+          )
+      # An upgrade of Cilium starts new pods, and these have no restart yet.
+      - alert: NodeRestarted
+        expr: |
+          time() - node:started:timestamp_seconds < 1800
+          and on (node) node:restarts:total > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            {{ $labels.node }} restarted {{ $value | humanizeDuration }} ago
+            (restarts in 24 hours: {{ with printf `round(increase(node:restarts:total{node=%q}[1d]))` $labels.node | query }}{{ . | first | value }}{{ end }})
+          action: "If nobody planned it, read the last log lines before the restart and check that the node's pods run again."
+          graph: 'time() - node:started:timestamp_seconds{node={{ printf "%q" $labels.node }}}'
+          threshold: "1800"
+          runbook: "https://factory-runbooks.jomcgi.dev/NodeRestarted"

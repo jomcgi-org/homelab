@@ -1,0 +1,99 @@
+rule_files: [node-restarts.yml]
+evaluation_interval: 1m
+
+# Each sample is one minute.
+tests:
+  - name: a restart alerts for 30 minutes and names the restarts of the day
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_info{job="kube-state-metrics",namespace="kube-system",pod="cilium-a",node="a"}'
+        values: "1x160"
+      - series: 'kube_pod_info{job="kube-state-metrics",namespace="kube-system",pod="cilium-envoy-a",node="a"}'
+        values: "1x160"
+      # The node restarts in minutes 40 and 100. The kubelet reports the two pods
+      # one after the other.
+      - series: 'kube_pod_container_state_started{job="kube-state-metrics",namespace="kube-system",pod="cilium-a",container="cilium-agent"}'
+        values: "0x39 2400x59 6000x59"
+      - series: 'kube_pod_container_state_started{job="kube-state-metrics",namespace="kube-system",pod="cilium-envoy-a",container="cilium-envoy"}'
+        values: "0x39 2405x60 6005x58"
+      - series: 'kube_pod_container_status_restarts_total{job="kube-state-metrics",namespace="kube-system",pod="cilium-a",container="cilium-agent"}'
+        values: "2x39 3x59 4x59"
+      - series: 'kube_pod_container_status_restarts_total{job="kube-state-metrics",namespace="kube-system",pod="cilium-envoy-a",container="cilium-envoy"}'
+        values: "2x39 3x60 4x58"
+    alert_rule_test:
+      - eval_time: 39m
+        alertname: NodeRestarted
+        exp_alerts: []
+      - eval_time: 41m
+        alertname: NodeRestarted
+        exp_alerts:
+          - exp_labels: { node: a, severity: warning }
+            exp_annotations:
+              summary: "a restarted 1m 0s ago (restarts in 24 hours: 1)"
+              action: "If nobody planned it, read the last log lines before the restart and check that the node's pods run again."
+              graph: 'time() - node:started:timestamp_seconds{node="a"}'
+              threshold: "1800"
+              runbook: "https://factory-runbooks.jomcgi.dev/NodeRestarted"
+      - eval_time: 100m
+        alertname: NodeRestarted
+        exp_alerts: []
+      - eval_time: 102m
+        alertname: NodeRestarted
+        exp_alerts:
+          - exp_labels: { node: a, severity: warning }
+            exp_annotations:
+              summary: "a restarted 2m 0s ago (restarts in 24 hours: 2)"
+              action: "If nobody planned it, read the last log lines before the restart and check that the node's pods run again."
+              graph: 'time() - node:started:timestamp_seconds{node="a"}'
+              threshold: "1800"
+              runbook: "https://factory-runbooks.jomcgi.dev/NodeRestarted"
+      - eval_time: 129m
+        alertname: NodeRestarted
+        exp_alerts:
+          - exp_labels: { node: a, severity: warning }
+            exp_annotations:
+              summary: "a restarted 29m 0s ago (restarts in 24 hours: 2)"
+              action: "If nobody planned it, read the last log lines before the restart and check that the node's pods run again."
+              graph: 'time() - node:started:timestamp_seconds{node="a"}'
+              threshold: "1800"
+              runbook: "https://factory-runbooks.jomcgi.dev/NodeRestarted"
+      - eval_time: 130m
+        alertname: NodeRestarted
+        exp_alerts: []
+
+  - name: an upgrade or a failure of Cilium is no restart of the node
+    interval: 1m
+    input_series:
+      # b: an upgrade replaces both pods, and the new agent fails once.
+      - series: 'kube_pod_info{job="kube-state-metrics",namespace="kube-system",pod="cilium-b-new",node="b"}'
+        values: "_x60 1x59"
+      - series: 'kube_pod_info{job="kube-state-metrics",namespace="kube-system",pod="cilium-envoy-b-new",node="b"}'
+        values: "_x60 1x59"
+      - series: 'kube_pod_container_state_started{job="kube-state-metrics",namespace="kube-system",pod="cilium-b-new",container="cilium-agent"}'
+        values: "_x60 3600x4 3900x54"
+      - series: 'kube_pod_container_state_started{job="kube-state-metrics",namespace="kube-system",pod="cilium-envoy-b-new",container="cilium-envoy"}'
+        values: "_x60 3600x59"
+      - series: 'kube_pod_container_status_restarts_total{job="kube-state-metrics",namespace="kube-system",pod="cilium-b-new",container="cilium-agent"}'
+        values: "_x60 0x4 1x54"
+      - series: 'kube_pod_container_status_restarts_total{job="kube-state-metrics",namespace="kube-system",pod="cilium-envoy-b-new",container="cilium-envoy"}'
+        values: "_x60 0x59"
+      # c: only the agent fails.
+      - series: 'kube_pod_info{job="kube-state-metrics",namespace="kube-system",pod="cilium-c",node="c"}'
+        values: "1x120"
+      - series: 'kube_pod_info{job="kube-state-metrics",namespace="kube-system",pod="cilium-envoy-c",node="c"}'
+        values: "1x120"
+      - series: 'kube_pod_container_state_started{job="kube-state-metrics",namespace="kube-system",pod="cilium-c",container="cilium-agent"}'
+        values: "0x60 3600x59"
+      - series: 'kube_pod_container_state_started{job="kube-state-metrics",namespace="kube-system",pod="cilium-envoy-c",container="cilium-envoy"}'
+        values: "0x120"
+      - series: 'kube_pod_container_status_restarts_total{job="kube-state-metrics",namespace="kube-system",pod="cilium-c",container="cilium-agent"}'
+        values: "1x60 2x59"
+      - series: 'kube_pod_container_status_restarts_total{job="kube-state-metrics",namespace="kube-system",pod="cilium-envoy-c",container="cilium-envoy"}'
+        values: "1x120"
+    alert_rule_test:
+      - eval_time: 62m
+        alertname: NodeRestarted
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: NodeRestarted
+        exp_alerts: []
