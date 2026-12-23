@@ -354,6 +354,8 @@ export interface HandoutUploadView {
 
 export interface InitiativeAdvanceRequest {
   direction: "next" | "previous";
+  from_round?: number | null;
+  from_index?: number | null;
 }
 
 export interface InitiativeEntry {
@@ -385,6 +387,7 @@ export interface InventoryMoveRequest {
   owner: string;
   quantity?: number | null;
   reason?: string;
+  expected_updated_at?: string | null;
 }
 
 export interface InventoryPatchRequest {
@@ -548,6 +551,7 @@ export interface RollRequest {
   formula: string;
   label?: string | null;
   visibility?: "table" | "dm" | "self" | null;
+  request_id?: string | null;
 }
 
 export interface SessionEventRequest {

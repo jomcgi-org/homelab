@@ -127,6 +127,7 @@ function GrantForm({
 
   const invalidate = afterGrantChange(campaignId);
   const preview = useAction(previewGrants, {
+    repeatable: true,
     onSuccess: ([row], input) =>
       row &&
       setPreviewed({

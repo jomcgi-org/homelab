@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import {
@@ -16,6 +16,7 @@ import { handoutEventFor, uploadHandoutImage } from "../api/handouts";
 import type { HandoutUploadView, SessionEventRequest } from "../api/schema";
 import { afterCommand, postEvent } from "../api/session";
 import { useAction } from "../app/useAction";
+import { useRequestId } from "../app/useRequestId";
 import {
   HANDOUT_IMAGE_MAX_BYTES,
   HANDOUT_MARKDOWN_MAX,
@@ -50,10 +51,11 @@ export function HandoutComposer({
   const [picked, setPicked] = useState<string[]>([]);
   const [image, setImage] = useState<ChosenImage | null>(null);
   const [imageProblem, setImageProblem] = useState("");
-  const pending = useRef<{ signature: string; id: string } | null>(null);
+  const request = useRequestId();
 
-  const upload = useAction(uploadHandoutImage);
+  const upload = useAction(uploadHandoutImage, { repeatable: true });
   const send = useAction(postEvent, {
+    repeatable: true,
     invalidate: afterCommand(campaignId, sessionId),
     success: "Handout sent.",
     onSuccess: () => {
@@ -63,7 +65,6 @@ export function HandoutComposer({
       setPicked([]);
       setImage(null);
       setImageProblem("");
-      pending.current = null;
     },
   });
 
@@ -90,7 +91,7 @@ export function HandoutComposer({
     setImage(stored ? { file, stored } : null);
   };
 
-  const submit = () => {
+  const submit = async () => {
     if (!canSend) return;
     const draft = {
       title,
@@ -98,18 +99,16 @@ export function HandoutComposer({
       audience: toTable ? ("table" as const) : recipients,
       imageKey: image?.stored?.key ?? null,
     };
-    // A retry of the same content reuses its request id so it cannot post twice.
-    const signature = JSON.stringify({ sessionId, ...draft });
-    if (pending.current?.signature !== signature)
-      pending.current = { signature, id: crypto.randomUUID() };
+    const change = { sessionId, ...draft };
     let event: SessionEventRequest;
     try {
-      event = handoutEventFor({ ...draft, requestId: pending.current.id });
+      event = handoutEventFor({ ...draft, requestId: request.idFor(change) });
     } catch (problem) {
       toast({ body: (problem as Error).message, type: "error" });
       return;
     }
-    send.run({ campaignId, sessionId, event });
+    if (await send.run({ campaignId, sessionId, event }))
+      request.settle(change);
   };
 
   return (

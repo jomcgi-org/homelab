@@ -1,5 +1,6 @@
 """Inventory authorization, privacy, audit accounting and atomic table events."""
 
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
@@ -410,6 +411,58 @@ def test_dm_every_owner_and_player_pool_round_trip(http):
         expected = "you" if viewer == "player_a" else "character"
         assert changes[0]["changes"]["owner"] == {"from": expected, "to": "party"}
         assert changes[1]["changes"]["owner"] == {"from": "party", "to": expected}
+
+
+@pytest.mark.parametrize("viewer", ("dm", "player_a"))
+@pytest.mark.parametrize("quantity", (2, 5))
+def test_a_repeated_move_is_refused_without_a_second_write(http, viewer, quantity):
+    h, _ = http
+    item = create(http, owner=h.rows["character_a"].id)
+
+    def move(expected):
+        body = {"owner": "party", "quantity": quantity, "expected_updated_at": expected}
+        return request(http, "POST", viewer, item["id"], "/move", json=body)
+
+    moved = move(item["updated_at"])
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["quantity"] == quantity
+    before = h.snapshot()
+    again = move(item["updated_at"])
+    assert again.status_code == 409
+    assert again.json() == {
+        "detail": "This item changed. Close this form and open it again."
+    }
+    assert h.snapshot() == before
+
+
+def test_the_move_version_is_an_instant(http):
+    item = create(http)
+    seen = datetime.fromisoformat(item["updated_at"])
+    body = {"owner": http[0].rows["character_a"].id}
+
+    def move(version):
+        changed = {**body, "expected_updated_at": version}
+        return request(http, "POST", "dm", item["id"], "/move", json=changed)
+
+    # Neither of the first two has a time in UTC.
+    for version, status in (
+        ("0001-01-01T00:00:00+01:00", 409),
+        ("9999-12-31T23:59:59-01:00", 409),
+        ("2026-11-10T19:00:00", 422),
+        (seen.astimezone(timezone(timedelta(hours=2))).isoformat(), 200),
+    ):
+        assert move(version).status_code == status, version
+
+
+def test_an_edit_changes_the_move_version(http):
+    item = create(http)
+    assert request(http, "PATCH", "dm", item["id"], json={"quantity": 9}).is_success
+    body = {
+        "owner": http[0].rows["character_a"].id,
+        "expected_updated_at": item["updated_at"],
+    }
+    moved = request(http, "POST", "dm", item["id"], "/move", json=body)
+    assert moved.status_code == 409
 
 
 def test_bad_owner_links_provenance_and_bounds_are_write_free(http):

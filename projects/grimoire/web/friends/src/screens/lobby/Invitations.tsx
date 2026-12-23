@@ -53,7 +53,7 @@ export function Invitations({
       <Heading level={4}>Invitations</Heading>
       {links.isLoading ? (
         <Skeleton width={320} height={36} />
-      ) : links.isError ? (
+      ) : links.isError && !links.data ? (
         <InviteByEmail campaignId={campaign.id} />
       ) : (
         <JoinLinks

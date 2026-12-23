@@ -1,8 +1,9 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { TRY_AGAIN } from "../../api/client";
 import { lobby } from "../../test/fixtures";
 import { findToast, openApp } from "../../test/app";
-import type { Call, OtherRoutes } from "../../test/backend";
+import { loseAnswer, type Call, type OtherRoutes } from "../../test/backend";
 import {
   platformIds,
   platformInvitation,
@@ -207,6 +208,29 @@ describe("Platform accounts", () => {
     const [call] = backend.callsTo(DELIVER);
     expect(call?.params).toEqual({ invitation_id: platformIds.shown });
     expect(body(call).reissue).toBe(true);
+  });
+
+  it("asks for another link when the answer to a reissue is lost", async () => {
+    const { user, backend } = open({ [DELIVER]: loseAnswer });
+    const dialog = await manage(user, "Manage invitation for Corin");
+    const reissue = within(dialog).getByRole("button", {
+      name: "Reissue link",
+    });
+    for (const count of [1, 2]) {
+      await user.click(reissue);
+      await user.click(
+        within(await screen.findByRole("alertdialog")).getByRole("button", {
+          name: "Reissue link",
+        }),
+      );
+      await waitFor(() => expect(backend.callsTo(DELIVER)).toHaveLength(count));
+      expect(await findToast(TRY_AGAIN)).toBeTruthy();
+    }
+    // The first id would only answer that its link was already shown.
+    const [first, second] = backend
+      .callsTo(DELIVER)
+      .map((call) => body(call).request_id);
+    expect(second).not.toBe(first);
   });
 
   it("revokes an invitation after confirmation", async () => {

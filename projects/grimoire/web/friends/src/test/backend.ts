@@ -21,6 +21,7 @@ type Reply<K extends Operation> =
       call: Call,
     ) =>
       | ApiResponse<K>
+      | Response
       | { status: number; detail?: string }
       | Promise<ApiResponse<K> | { status: number; detail?: string }>);
 
@@ -32,6 +33,18 @@ export type Routes = { [K in Operation]?: Reply<K> };
  * covers only the Grimoire API.
  */
 export type OtherRoutes = Record<string, unknown | ((call: Call) => unknown)>;
+
+/** The connection breaks before an answer, so the caller cannot know more. */
+export const loseAnswer = (): never => {
+  throw new TypeError("Failed to fetch");
+};
+
+/** A gateway answers in place of the backend. */
+export const gatewayPage = () =>
+  new Response("<title>502</title>", {
+    status: 502,
+    headers: { "content-type": "text/html" },
+  });
 
 const isStatus = (
   value: unknown,
@@ -96,6 +109,7 @@ export function installBackend(
       const result = await (typeof reply === "function"
         ? (reply as (call: Call) => unknown)(call)
         : reply);
+      if (result instanceof Response) return result;
       if (isStatus(result)) {
         return new Response(
           result.status === 204

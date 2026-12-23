@@ -54,9 +54,11 @@ def _put(h, client, viewer="dm", *, entries=None, **changes):
     return client.put(_url(h), headers=h.headers(viewer), json=body)
 
 
-def _advance(h, client, direction, viewer="dm"):
+def _advance(h, client, direction, viewer="dm", **seen):
     return client.post(
-        _url(h, "/advance"), headers=h.headers(viewer), json={"direction": direction}
+        _url(h, "/advance"),
+        headers=h.headers(viewer),
+        json={"direction": direction, **seen},
     )
 
 
@@ -231,10 +233,41 @@ def test_round_wraps_and_previous_underflows(http_harness):
 
     # Round 1, index 0 is the floor: previous changes nothing.
     assert _put(h, client, active_index=0).status_code == 200
-    before = (_row(h).active_index, _row(h).round)
+    before = h.snapshot()
     body = _advance(h, client, "previous").json()
-    assert (body["active_index"], body["round"]) == (0, 1) == before
-    assert (_row(h).active_index, _row(h).round) == (0, 1)
+    assert (body["active_index"], body["round"]) == (0, 1)
+    assert h.snapshot() == before
+
+
+@pytest.mark.parametrize(
+    "start,direction,end",
+    [
+        ((1, 0), "next", (1, 1)),
+        ((2, 1), "previous", (2, 0)),
+        ((1, 2), "next", (2, 0)),
+    ],
+)
+def test_a_repeated_advance_moves_one_turn(http_harness, start, direction, end):
+    h, client = http_harness
+    assert _put(h, client, round=start[0], active_index=start[1]).status_code == 200
+    seen = {"from_round": start[0], "from_index": start[1]}
+    first = _advance(h, client, direction, **seen)
+    assert (first.json()["round"], first.json()["active_index"]) == end
+    before = h.snapshot()
+    again = _advance(h, client, direction, **seen)
+    assert (again.status_code, again.json()) == (200, first.json())
+    assert h.snapshot() == before
+    seen = {"from_round": end[0], "from_index": end[1]}
+    assert _advance(h, client, "next", **seen).json() != first.json()
+
+
+def test_a_repeated_advance_of_a_lone_entry_moves_one_round(http_harness):
+    """The index stays at 0, so only the round tells the turns apart."""
+    h, client = http_harness
+    assert _put(h, client, entries=[{"label": "Solo", "initiative": 4}]).is_success
+    for _ in range(2):
+        body = _advance(h, client, "next", from_round=1, from_index=0).json()
+        assert (body["round"], body["active_index"]) == (2, 0)
 
 
 def test_omit_mode_remaps_active_index(http_harness):

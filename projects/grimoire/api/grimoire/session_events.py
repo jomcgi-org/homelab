@@ -53,6 +53,7 @@ def append_event(
     author_member_id: str | None,
     body: dict,
     request_id: UUID | None = None,
+    request_keys: tuple[str, ...] | None = None,
 ) -> SessionEvent:
     """Lock the persisted session, validate, allocate its next seq, and flush.
 
@@ -60,6 +61,8 @@ def append_event(
     locked row avoids accepting an ended session from a stale identity-map row.
     An identical request ID returns its existing event, including after end or
     retraction; callers still authorize membership and project the result.
+    ``request_keys`` names the body keys that the client chose, for a body that
+    also has server-made values: dice fall differently on a retry.
     No database retries: IntegrityError exposes a broken serialization invariant.
     """
     locked = session.exec(
@@ -82,15 +85,20 @@ def append_event(
     if event_id is not None:
         existing = session.get(SessionEvent, event_id)
         if existing is not None:
+            same_body = (
+                existing.body == body
+                if request_keys is None
+                else all(existing.body.get(key) == body[key] for key in request_keys)
+            )
             if (
                 existing.kind != kind
-                or existing.body != body
+                or not same_body
                 or existing.audience != audience.kind
                 or {UUID(pc) for pc in existing.audience_pc_ids}
                 != {UUID(pc) for pc in audience.pc_ids}
             ):
                 raise EventRequestConflictError(
-                    "Retry token already used for a different message"
+                    "Retry token already used for a different event"
                 )
             return existing
     if locked.status == "ended":

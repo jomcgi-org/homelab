@@ -1,6 +1,7 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { Routes } from "../../test/backend";
+import { MAYBE_SAVED } from "../../api/client";
+import { loseAnswer, type Routes } from "../../test/backend";
 import { chooseOption, findToast, openApp } from "../../test/app";
 import { characters, ids, lobby, members } from "../../test/fixtures";
 
@@ -188,6 +189,30 @@ describe("Lobby, as the DM", () => {
       backend.callsTo("DELETE /campaigns/{campaign_id}/members/{member_id}")[0]
         ?.params.member_id,
     ).toBe(ids.playerMember);
+  });
+
+  it("keeps the link form when its list cannot be read again", async () => {
+    const LINKS = "GET /campaigns/{campaign_id}/join-links";
+    const { user, owned, backend } = await roster({
+      [LINKS]: [],
+      "POST /campaigns/{campaign_id}/join-links": loseAnswer,
+    });
+    const player = await within(owned).findByLabelText(
+      "Player's email or @username",
+    );
+    await user.type(player, "@wren");
+    const reads = backend.callsTo(LINKS).length;
+    backend.set({ [LINKS]: loseAnswer });
+    await user.click(
+      within(owned).getByRole("button", { name: "Create invitation link" }),
+    );
+    expect(await findToast(MAYBE_SAVED)).toBeTruthy();
+    await waitFor(() =>
+      expect(backend.callsTo(LINKS).length).toBeGreaterThan(reads),
+    );
+    expect(
+      within(owned).getByLabelText("Player's email or @username"),
+    ).toHaveProperty("value", "@wren");
   });
 
   it("falls back to email invitations when links are unavailable", async () => {

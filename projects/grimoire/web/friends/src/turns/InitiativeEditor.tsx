@@ -374,13 +374,17 @@ export function InitiativeEditor({
         <Button
           label="Previous turn"
           isDisabled={turnsHeld}
-          onClick={() => advance.run({ ...ref, direction: "previous" })}
+          onClick={() =>
+            advance.run({ ...ref, direction: "previous", from: initiative })
+          }
         />
         <Button
           label="Next turn"
           variant="primary"
           isDisabled={turnsHeld}
-          onClick={() => advance.run({ ...ref, direction: "next" })}
+          onClick={() =>
+            advance.run({ ...ref, direction: "next", from: initiative })
+          }
         />
         <Button
           label="End encounter"

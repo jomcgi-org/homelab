@@ -149,7 +149,8 @@ export const updateItem = (input: UpdateItemInput) =>
 
 export interface MoveItemInput {
   campaignId: string;
-  itemId: string;
+  /** The item on screen. The backend refuses the move if it changed since. */
+  item: Pick<InventoryItem, "id" | "updated_at">;
   owner: Owner;
   /** Fewer than the item holds splits it. */
   quantity: number;
@@ -158,11 +159,12 @@ export interface MoveItemInput {
 
 export const moveItem = (input: MoveItemInput) =>
   api("POST /campaigns/{campaign_id}/inventory/{item_id}/move", {
-    params: { campaign_id: input.campaignId, item_id: input.itemId },
+    params: { campaign_id: input.campaignId, item_id: input.item.id },
     body: {
       owner: input.owner,
       quantity: input.quantity,
       reason: input.reason,
+      expected_updated_at: input.item.updated_at,
     },
   });
 

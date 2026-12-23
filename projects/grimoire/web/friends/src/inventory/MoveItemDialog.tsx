@@ -49,7 +49,7 @@ export function MoveItemDialog({
   const valid = owner !== "" && validQuantity(quantity, 1, item.quantity);
   const submit = () => {
     if (!valid || move.isPending) return;
-    move.run({ campaignId, itemId: item.id, owner, quantity, reason });
+    move.run({ campaignId, item, owner, quantity, reason });
   };
   return (
     <FormDialog

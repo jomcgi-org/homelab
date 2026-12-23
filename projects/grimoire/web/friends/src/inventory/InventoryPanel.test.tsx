@@ -1,4 +1,5 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import type { QueryClient } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -37,10 +38,13 @@ afterEach(() => {
   backend = undefined;
 });
 
-function Panel(props: Partial<InventoryPanelProps>) {
+function Panel({
+  client = createQueryClient(),
+  ...props
+}: Partial<InventoryPanelProps> & { client?: QueryClient }) {
   return (
     <MemoryRouter>
-      <Providers client={createQueryClient()}>
+      <Providers client={client}>
         <InventoryPanel
           campaignId={ids.owned}
           dm={false}
@@ -61,9 +65,10 @@ async function openPanel(
 ) {
   const installed = installBackend(routes);
   backend = installed;
-  const view = render(<Panel {...props} />);
+  const client = createQueryClient();
+  const view = render(<Panel client={client} {...props} />);
   await screen.findByRole("heading", { name: "Party pool" });
-  return { user: userEvent.setup(), backend: installed, ...view };
+  return { user: userEvent.setup(), backend: installed, client, ...view };
 }
 
 const playerStore = (items = playerInventoryItems) =>
@@ -170,8 +175,18 @@ describe("InventoryPanel", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     expect(backend.callsTo(MOVE).map((call) => call.body)).toEqual([
-      { owner: "party", quantity: 2, reason: "Share" },
-      { owner: ids.spare, quantity: 1, reason: "" },
+      {
+        owner: "party",
+        quantity: 2,
+        reason: "Share",
+        expected_updated_at: "2026-11-10T19:10:00+00:00",
+      },
+      {
+        owner: ids.spare,
+        quantity: 1,
+        reason: "",
+        expected_updated_at: "2026-11-10T19:10:00+00:00",
+      },
     ]);
     expect(backend.callsTo(MOVE)[0]?.params.item_id).toBe(inventoryIds.rope);
     const [patch] = backend.callsTo(PATCH);
@@ -317,6 +332,27 @@ describe("InventoryPanel", () => {
     expect(backend.callsTo(MOVE)[0]?.body).toMatchObject({ quantity: 3 });
   });
 
+  it("moves the item that the form showed when the list is newer", async () => {
+    const { user, backend, client } = await openPanel();
+    await user.click(button("Take Potion of healing"));
+    const changed = playerInventoryItems.map((row) => ({
+      ...row,
+      quantity: 9,
+      updated_at: "2026-11-10T19:30:00+00:00",
+    }));
+    backend.set({ [ITEMS]: () => changed });
+    await act(() => client.invalidateQueries());
+    expect(await screen.findAllByText("× 9")).toHaveLength(changed.length);
+    await user.click(
+      within(dialog()).getByRole("button", { name: "Take Potion of healing" }),
+    );
+    await waitFor(() => expect(backend.callsTo(MOVE)).toHaveLength(1));
+    expect(backend.callsTo(MOVE)[0]?.body).toMatchObject({
+      quantity: 3,
+      expected_updated_at: "2026-11-10T19:10:00+00:00",
+    });
+  });
+
   it("loads an item's history when opened and names the owners", async () => {
     const onOpenKnowledge = vi.fn();
     const { user, backend } = await openPanel({ ...dmProps, onOpenKnowledge });
@@ -394,6 +430,7 @@ describe("InventoryPanel", () => {
       owner: wren.id,
       quantity: 5,
       reason: "",
+      expected_updated_at: "2026-11-10T19:10:00+00:00",
     });
     const pack = screen.getByRole("region", { name: "Wren Ashdown" });
     expect(await within(pack).findByText("Long rope")).toBeTruthy();
