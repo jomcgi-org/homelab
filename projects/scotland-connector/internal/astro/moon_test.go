@@ -45,10 +45,11 @@ func TestMoonMatchesEphem(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := MoonAltitude(at, r.lat, r.lon); math.Abs(got-r.alt) > 0.4 {
+		// The tolerance tests are negated, so that NaN fails them.
+		if got := MoonAltitude(at, r.lat, r.lon); !(math.Abs(got-r.alt) <= 0.4) {
 			t.Errorf("%s %s altitude %.2f, ephem %.2f", r.place, r.at, got, r.alt)
 		}
-		if got := MoonIllumination(at); math.Abs(got-r.lit) > 0.01 {
+		if got := MoonIllumination(at); !(math.Abs(got-r.lit) <= 0.01) {
 			t.Errorf("%s illumination %.3f, ephem %.3f", r.at, got, r.lit)
 		}
 	}
