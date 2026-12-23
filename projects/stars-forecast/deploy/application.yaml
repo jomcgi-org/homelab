@@ -12,7 +12,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: stars-forecast
-    targetRevision: 0.129.4
+    targetRevision: 0.130.7
     helm:
       releaseName: stars-forecast
       valuesObject:
