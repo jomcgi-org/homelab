@@ -139,9 +139,9 @@ patches:
   # state with it: the CRDs (every WorkerPool and SandboxConfig), the
   # namespaces holding bootstrap-substrate.sh's keys, and the snapshot volume.
   # The postgres volume comes from a volumeClaimTemplate, which ArgoCD does not
-  # own.
+  # own. The guard on SandboxConfigs stays too.
   - target:
-      kind: (CustomResourceDefinition|Namespace|PersistentVolumeClaim)
+      kind: (CustomResourceDefinition|Namespace|PersistentVolumeClaim|ValidatingAdmissionPolicy(Binding)?)
     patch: |-
       apiVersion: v1
       kind: Namespace

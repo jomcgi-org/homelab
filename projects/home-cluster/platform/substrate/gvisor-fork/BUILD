@@ -38,6 +38,7 @@ filegroup(
     ],
     visibility = [
         "//projects/home-cluster/platform/image-audit:__pkg__",
+        "//projects/home-cluster/platform/network-policy/tests:__pkg__",
         "//projects/home-cluster/platform/substrate/resources:__pkg__",
     ],
 )

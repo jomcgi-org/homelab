@@ -22,6 +22,8 @@ metadata:
   name: factory-broker-secrets
   labels:
     {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    {{- include "factory.keep" . | nindent 4 }}
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -50,6 +52,8 @@ metadata:
   name: factory-broker-secrets
   labels:
     {{- include "factory.labels" . | nindent 4 }}
+  annotations:
+    {{- include "factory.keep" . | nindent 4 }}
 spec:
   policyName: factory-broker-secrets
   validationActions: [Deny]
@@ -66,6 +70,7 @@ metadata:
     {{- include "factory.labels" . | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-wave: "-3"
+    {{- include "factory.keep" . | nindent 4 }}
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -91,6 +96,7 @@ metadata:
     {{- include "factory.labels" . | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-wave: "-3"
+    {{- include "factory.keep" . | nindent 4 }}
 spec:
   policyName: factory-broker-operator-pods
   validationActions: [Deny]
