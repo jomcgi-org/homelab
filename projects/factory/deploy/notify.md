@@ -39,10 +39,8 @@ another limit, and no row means 1,200:
 SELECT value FROM app_setting WHERE key = 'apiKeys';
 ```
 
-The Sync hook of the factory chart still writes 1,000 requests in 1,000 ms to
-table `apikey` ([`itsaplan-jobs.yaml`](../chart/templates/itsaplan-jobs.yaml)),
-but itsaplan 1.13.0 ignores it. The upstream limit of 100 caused an outage on
-2026-11-18.
+itsaplan 1.13.0 ignores the limit columns of table `apikey`. The limit of 100
+requests in them caused an outage on 2026-11-18.
 
 ## Alerts of the v1 connector
 
