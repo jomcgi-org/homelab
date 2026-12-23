@@ -44,7 +44,8 @@ type CILogArgs struct {
 	Tail int  `json:"tail,omitempty"`
 }
 
-// CILogResult is the newest matching lines of one invocation's log.
+// CILogResult is the newest matching lines of one invocation's log: at most
+// tail, and only as many as fit in the answer.
 type CILogResult struct {
 	Invocation string   `json:"invocation"`
 	Pages      int      `json:"pages"`
@@ -115,10 +116,10 @@ func (r *Reader) CILog(ctx context.Context, a CILogArgs) (CILogResult, error) {
 	}
 	f.flush()
 	res.Truncated = res.Truncated || f.cut
-	res.LinesRead, res.Matched, res.Lines = f.read, f.matched, f.out
-	if res.Lines == nil {
-		res.Lines = []string{}
-	}
+	res.LinesRead, res.Matched, res.Lines = f.read, f.matched, []string{}
+	empty, _ := json.Marshal(res)
+	lines, _ := newest(f.out, r.maxResponse()-len(empty))
+	res.Lines = append(res.Lines, lines...)
 	return res, nil
 }
 

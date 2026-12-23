@@ -137,6 +137,10 @@ func Summary(kind string, obj map[string]any) map[string]any {
 		for _, f := range []string{"type", "reason", "message", "count", "lastTimestamp", "eventTime"} {
 			out[f] = obj[f]
 		}
+		// An event that repeats can count itself only in its series.
+		if s := mapAt(obj, "series"); s["lastObservedTime"] != nil {
+			out["count"], out["lastTimestamp"] = s["count"], s["lastObservedTime"]
+		}
 	case "nodes":
 		out["unschedulable"] = spec["unschedulable"]
 		out["taints"] = len(listAt(spec, "taints"))
