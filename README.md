@@ -8,31 +8,31 @@ changes. I set the goals and make the decisions it cannot.
 ```mermaid
 flowchart LR
   J[Joe] -- "HOME issue" --> I[itsaplan]
-  I -- "run" --> C[connector]
-  C -- "task" --> K["coder agent<br/>(gVisor workspace)"]
-  K -- "recall lessons" --> H[Hindsight]
-  C -- "retain after merge" --> H
-  K -- "branch and PR" --> G[GitHub PR]
-  G --> T["pr-checks<br/>(BuildBuddy)"]
-  G --> R["factory review<br/>(reviewer agent)"]
-  R -- "findings start a revision round" --> C
-  T -- "green" --> Q[merge queue]
-  R -- "green" --> Q
+  I -- "delegated issue" --> W["Temporal workers"]
+  W -- "one turn" --> A["coder or reviewer<br/>(gVisor actor)"]
+  A -- "model calls" --> B["credential broker"]
+  A -- "patch or findings" --> W
+  W -- "branch and PR" --> G[GitHub PR]
+  G -- "webhook" --> W
+  G -- "head commit" --> T["BuildBuddy"]
+  T -- "pr-checks" --> Q[merge queue]
+  W -- "factory review" --> Q
   Q -- "main" --> P["CI publishes<br/>charts and images"]
-  P -- "ArgoCD sync" --> X[cluster]
+  P -- "Argo CD sync" --> X[cluster]
 ```
 
 | Part | Role | Code |
 | --- | --- | --- |
 | itsaplan | Tracker. Project HOME holds every open task and Joe's decisions | [chart](projects/factory/chart/) |
-| Connector | Relates an issue, its agent session and its PR. Starts revision rounds and enqueues | [connector](projects/factory/connector/) |
-| Coder and reviewer | kagent agents on separate GitHub Apps. Each run gets an isolated gVisor workspace | [architecture](projects/factory/ARCHITECTURE.md) |
-| Credential broker | Relays model calls and mints GitHub tokens. Credentials never enter a workspace | [broker](projects/factory/broker/) |
-| Hindsight | Long-term memory that the coder shares between runs | [hindsight](projects/hindsight/) |
+| Temporal workers | Start each turn, check its result, then push, open PRs and publish `factory review` | [v2](projects/factory/v2/) |
+| Coder and reviewer | Codex writes a change and Claude reviews it. Each turn runs in its own gVisor actor, which holds no credential | [architecture](projects/factory/v2-architecture.md) |
+| Credential broker | Relays model calls and mints GitHub tokens. Credentials never enter an actor | [broker](projects/factory/broker/) |
 
-Every PR needs `pr-checks` and `factory review`, whoever wrote it. Joe decides
-changes to the review rules themselves ([REVIEW.md](REVIEW.md)). The rules for
-every change are in [AGENTS.md](AGENTS.md).
+Factory v2 replaced the first version on 2026-12-15, and its [known
+gaps](projects/factory/v2-architecture.md#known-gaps) list what does not work
+yet. Every PR needs `pr-checks` and `factory review`, whoever wrote it. Joe
+decides changes to the review rules themselves ([REVIEW.md](REVIEW.md)). The
+rules for every change are in [AGENTS.md](AGENTS.md).
 
 ## Today and direction
 
@@ -46,14 +46,14 @@ hub is scaled to zero and retired (HOME-262); its data stays in snapshots.
 | Public site jomcgi.dev | Static site on Cloudflare with its data on R2 | Unchanged | [HOME-178](https://factory-plan.jomcgi.dev/factory/issue/HOME-178), [decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-178#comment-2358) |
 | Deploy | ArgoCD from Git | Kargo for every app. Cilium, 1Password Connect, ArgoCD, cert-manager and Kargo stay on ArgoCD. Verified Freight closes the HOME issue | [HOME-116](https://factory-plan.jomcgi.dev/factory/issue/HOME-116) |
 | Pod-to-pod identity | Cilium network policy | SPIFFE workload identity | [HOME-254](https://factory-plan.jomcgi.dev/factory/issue/HOME-254) |
-| Model choice | Codex coders, [reviewer on `gpt-6.3-astra`](projects/factory/deploy/values.yaml#L290-L291), and [scheduled planner on Codex with `gpt-6.3-astra`](projects/factory/deploy/values.yaml#L278-L280). [Coder trial weights](projects/factory/deploy/values.yaml#L793-L798) put 80% on `control` and 20% on `code-runner`. | Trial arms compared on production outcomes | [HOME-244](https://factory-plan.jomcgi.dev/factory/issue/HOME-244) |
+| Model choice | Coder and scheduled agent passes on `gpt-6.3-astra`. Reviewer and INTSEC passes on `claude-sonnet-5-5` ([passes](projects/factory/v2/worker/schedules/catalog.go)) | Models chosen from production outcomes | [HOME-244](https://factory-plan.jomcgi.dev/factory/issue/HOME-244) |
 
 The tracker links need a sign-in. Each domain's `ARCHITECTURE.md` records its
 current state, its direction and the reasons.
 
 ## Systems
 
-- [**Factory**](projects/factory/): the umbrella chart, connector, broker and reviewer above. Reusable for other repositories through a repository binding.
+- [**Factory**](projects/factory/): the umbrella chart, with the tracker, the Temporal workers and the broker above.
 - [**Bosun**](projects/bosun/): standalone Helm chart, Argo CD Application and runtime helpers for Bosun on Factory v2 Agent Substrate pools.
 - [**Capacity forecast**](projects/capacity-forecast/): shadow p90 memory forecasts for Hindsight pods with a baseline comparison in Grafana, and a weekly report of recommended memory requests.
 - [**Factory home cluster**](projects/home-cluster/): node bootstrap and ArgoCD root. [platform](projects/home-cluster/platform/) holds one Application for each shared component.
@@ -86,7 +86,7 @@ See [docs/security.md](docs/security.md) for the security model,
 | --- | --- |
 | Ingress | Cloudflare Tunnel to Envoy Gateway; Authentik sign-in by default, with approved exceptions for Authentik login endpoints, public `scotland-mcp.jomcgi.dev`, IP-filtered HMAC `github-hooks.jomcgi.dev`, anonymous rate-limited Grimoire `/join` and bearer-JWT `kubectl` |
 | Network | Cilium: default-deny, egress allowlists by domain name, WireGuard |
-| Sandboxing | gVisor workspaces from Agent Substrate |
+| Sandboxing | gVisor actors from Agent Substrate |
 | Storage | Local disks. [Garage](projects/home-cluster/platform/garage/resources/garage.toml#L22) uses a replication factor of 2; a second 1-copy Garage (`garage-snapshots`) stores Substrate actor snapshots. CloudNativePG instance counts vary by database ([2 for Factory](projects/factory/db/resources/cluster.yaml#L26), [1 for Grimoire](projects/grimoire/data/resources/database.yaml#L16)). Cloudflare R2 stores public data. |
 | Secrets | 1Password Operator syncs root secrets; External Secrets Operator in `factory-credentials` mints short-lived GitHub App tokens (Dependabot sync and triage). Nothing in Git |
 | Observability | OpenTelemetry collector to Honeycomb, plus Prometheus, Grafana and Discord alerts |
@@ -100,12 +100,12 @@ for Linux amd64, Linux arm64, and Darwin arm64. `ci` validates locally and Build
 
 ```
 projects/               # Services, operators and sites, each with its deploy config (major dirs shown)
-├── factory/            #   Software factory: umbrella chart, connector, broker, reviewer, its databases
+├── factory/            #   Software factory: umbrella chart, Temporal workers, broker, tracker, its databases
 ├── bosun/              #   Standalone Bosun chart, Argo CD Application and runtime helpers
 ├── home-cluster/       #   Home cluster: k3s nodes, Argo CD root and platform/<component> (chart + Application)
 ├── grimoire/           #   Grimoire and its data (database, buckets, identities)
 ├── inference/          #   CPU embedding service for Grimoire using voyage-4-nano
-├── hindsight/          #   Hindsight memory service for the factory agents
+├── hindsight/          #   Hindsight memory service of the factory; no factory turn uses it yet
 ├── hindsight-discord/  #   Hindsight memory bank for the Discord agents
 ├── home-assistant/     #   Home Assistant and Zigbee2MQTT
 ├── factory-landing/    #   Private landing page at factory.jomcgi.dev
