@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -1127,6 +1128,68 @@ func TestRelayFreesTheSlotOfAStalledReader(t *testing.T) {
 	}
 }
 
+// Codex closes its connection at the last event, and the provider can end the
+// response later.
+func TestRelayCountsAResponseClosedAtItsLastEventAsOK(t *testing.T) {
+	h := newHarness(t, true)
+	h.backend.set(func(b *backend) {
+		b.respond = func(w http.ResponseWriter, r *http.Request) {
+			sse(w, nil)
+			<-r.Context().Done()
+		}
+	})
+	resp := h.post("/v1/responses", h.actorJWT())
+	for lines := bufio.NewScanner(resp.Body); ; {
+		if !lines.Scan() {
+			t.Fatalf("the stream ended before its last event: %v", lines.Err())
+		}
+		if strings.Contains(lines.Text(), `{"type":"response.completed"}`) {
+			break
+		}
+	}
+	resp.Body.Close()
+	requests := h.metrics.RelayRequests
+	for deadline := time.Now().Add(5 * time.Second); testutil.CollectAndCount(requests) == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the relay never finished the request")
+		}
+	}
+	if got := testutil.ToFloat64(requests.WithLabelValues("ok", "2xx")); got != 1 {
+		t.Fatalf("ok metric = %v, want 1; logs: %s", got, h.logText())
+	}
+}
+
+func TestStreamResponseOutcomeWhenTheReadFails(t *testing.T) {
+	const partial = "data: {\"type\":\"response.output_text.delta\"}\n\n"
+	for _, tc := range []struct {
+		name, body   string
+		claude, left bool // left: the actor closed its connection
+		want         string
+	}{
+		{"actor leaves at the last event", partial + "data: {\"type\":\"response.completed\"}\n\n", false, true, "ok"},
+		{"actor leaves at an incomplete response", "data: {\"type\":\"response.incomplete\"}\n\n", false, true, "ok"},
+		{"actor leaves at a failure", partial + "data: {\"type\":\"response.failed\"}\n\n", false, true, "provider_stream_error"},
+		{"actor leaves before the last event", partial, false, true, "client_canceled"},
+		{"provider stops before the last event", partial, false, false, "upstream_stream_error"},
+		{"Claude Code leaves at the last event", "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n", true, true, "ok"},
+		{"Claude Code leaves before the last event", "event: ping\ndata: {\"type\":\"ping\"}\n\n", true, true, "client_canceled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.left {
+				cancel()
+			}
+			resp := &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(io.MultiReader(strings.NewReader(tc.body), iotest.ErrReader(context.Canceled)))}
+			observer := &tokenObserver{claude: tc.claude, sse: true, traceOnly: true, onUsage: func(TokenUsage) {}}
+			got := streamResponse(ctx, httptest.NewRecorder(), resp, slog.New(slog.DiscardHandler), "test", time.Minute, observer)
+			if got != (outcome{tc.want, http.StatusOK}) {
+				t.Errorf("outcome = %+v, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
 // deadlineWriter fails the test for a write that has no deadline.
 type deadlineWriter struct {
 	*httptest.ResponseRecorder
@@ -1158,7 +1221,7 @@ func (w *deadlineWriter) FlushError() error {
 func TestStreamResponseSetsAndClearsWriteDeadlines(t *testing.T) {
 	w := &deadlineWriter{ResponseRecorder: httptest.NewRecorder(), t: t}
 	resp := &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("data: {}\n\n"))}
-	if got := streamResponse(w, resp, nil, "codex", time.Hour, nil); got.name != "ok" {
+	if got := streamResponse(context.Background(), w, resp, nil, "codex", time.Hour, nil); got.name != "ok" {
 		t.Fatalf("outcome = %+v", got)
 	}
 	if w.writes < 2 || w.Body.String() != "data: {}\n\n" {
@@ -1785,7 +1848,7 @@ func TestStreamResponseFiltersHeaders(t *testing.T) {
 				Body: io.NopCloser(strings.NewReader("")),
 			}
 			rec := httptest.NewRecorder()
-			streamResponse(rec, resp, nil, "codex", time.Minute, nil)
+			streamResponse(context.Background(), rec, resp, nil, "codex", time.Minute, nil)
 			for key := range rec.Header() {
 				if strings.EqualFold(key, name) {
 					t.Errorf("stripped header %q reached the client", key)
