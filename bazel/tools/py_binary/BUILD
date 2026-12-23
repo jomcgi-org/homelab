@@ -1,6 +1,7 @@
 load("@aspect_rules_py//py:defs.bzl", "py_library")
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("//bazel/tools/pytest:defs.bzl", "py_test")
 load(":defs.bzl", "py_venv_binary")
 
 py_venv_binary(
@@ -12,6 +13,20 @@ py_venv_binary(
 build_test(
     name = "default_main_test",
     targets = [":fixture"],
+)
+
+py_test(
+    name = "environment_download_test",
+    srcs = ["environment_download_test.py"],
+    data = [
+        ":fixture",
+        "//:bazel/remote.bazelrc",
+    ],
+    env = {
+        "FIXTURE": "$(rootpath :fixture)",
+        "REMOTE_BAZELRC": "$(rootpath //:bazel/remote.bazelrc)",
+    },
+    deps = ["@pip//pytest"],
 )
 
 bzl_library(
