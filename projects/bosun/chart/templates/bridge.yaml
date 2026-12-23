@@ -447,6 +447,21 @@ spec:
             - port: {{ $b.archive.dbPort | quote }}
               protocol: TCP
     {{- end }}
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchName: discord.com
+              - matchPattern: "*.discord.gg"
+              - matchName: cdn.discordapp.com
+              - matchName: media.discordapp.net
+              - matchName: api.github.com
     - toFQDNs:
         - matchName: discord.com
         - matchPattern: "*.discord.gg"

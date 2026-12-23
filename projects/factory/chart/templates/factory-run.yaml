@@ -423,12 +423,7 @@ spec:
               protocol: TCP
     {{- end }}
     {{- if $needScotland }}
-    - toFQDNs:
-        - matchName: scotland-mcp.jomcgi.dev
-      toPorts:
-        - ports:
-            - port: "443"
-              protocol: TCP
+    {{- include "factory.outsideEgress" (list "scotland-mcp.jomcgi.dev") | nindent 4 }}
     {{- end }}
 {{- end }}
 {{- end }}

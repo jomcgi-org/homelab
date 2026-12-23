@@ -49,6 +49,19 @@ spec:
             - port: "5432"
               protocol: TCP
     # Haiku for the LLM work, and OpenRouter for embeddings.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchName: api.github.com
+              - matchName: api.anthropic.com
+              - matchName: openrouter.ai
     - toFQDNs:
         - matchName: api.github.com
         - matchName: api.anthropic.com

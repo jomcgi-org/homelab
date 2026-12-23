@@ -6,9 +6,17 @@ import sys
 
 import yaml
 
+from dns_preflight import inventory
 
 POLICIES = {"CiliumNetworkPolicy", "CiliumClusterwideNetworkPolicy"}
 API_PORTS = [{"ports": [{"port": "6443", "protocol": "TCP"}]}]
+# Only these files may allow every DNS name. The two Home Assistant pods may reach
+# every address on 443. baseline_policy_test.py pins each rule of the last folder.
+ANY_NAME = (
+    "home-assistant/resources/home-assistant.yaml",
+    "home-assistant/resources/zigbee2mqtt.yaml",
+    "home-cluster/platform/network-policy/resources/",
+)
 
 
 def check_api_ports(manifests, source):
@@ -28,6 +36,19 @@ def check_api_ports(manifests, source):
     return names
 
 
+def check_outside_names(manifests, source):
+    """Refuse an outside name without a DNS rule, and a rule for every name."""
+    docs = [doc for doc in yaml.safe_load_all(manifests) if isinstance(doc, dict)]
+    missing = [
+        row[:3]
+        for row in inventory(docs, "", any_name=False)
+        if row[3] == "missing"
+        and (row[2] != "*" or not str(source).startswith(ANY_NAME))
+    ]
+    if missing:
+        raise ValueError(f"{source}: name each DNS name of {missing}")
+
+
 def check_static_policies(projects):
     """Return the manifests that allow the API server. Helm templates need a render."""
     checked = set()
@@ -35,6 +56,8 @@ def check_static_policies(projects):
         name = path.relative_to(projects)
         if "templates" not in name.parts:
             manifests = path.read_text()
+            if "NetworkPolicy" in manifests:
+                check_outside_names(manifests, name)
             if "kube-apiserver" in manifests and check_api_ports(manifests, name):
                 checked.add(str(name))
     return checked

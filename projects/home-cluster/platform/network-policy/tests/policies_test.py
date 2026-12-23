@@ -9,7 +9,11 @@ import subprocess
 import pytest
 import yaml
 
-from consumer_dns_inventory import check_api_ports, check_static_policies
+from consumer_dns_inventory import (
+    check_api_ports,
+    check_outside_names,
+    check_static_policies,
+)
 
 PROJECTS = (
     Path(os.environ["TEST_SRCDIR"]) / os.environ["TEST_WORKSPACE"] / "projects"
@@ -79,35 +83,94 @@ def test_other_api_ports_are_refused(tmp_path, ports, field):
 
 
 @pytest.mark.parametrize(
-    "release,chart",
+    ("rule", "app", "port", "covered"),
     [
-        ("edge", PLATFORM / "edge/chart"),
-        ("external-secrets", PLATFORM / "external-secrets/chart"),
-        ("factory", PROJECTS / "factory/chart"),
+        ({"matchName": "api.example.org"}, "client", {}, True),
+        ({"matchPattern": "**.org"}, "client", {"protocol": "UDP"}, True),
+        ({"matchName": "www.example.org"}, "client", {}, False),
+        ({"matchPattern": "*"}, "client", {}, False),
+        ({"matchName": "api.example.org"}, "other", {}, False),
+        ({"matchName": "api.example.org"}, "client", {"protocol": "TCP"}, False),
     ],
 )
-def test_rendered_api_ports(release, chart):
-    args = []
-    namespace = release
-    if release == "factory":
-        args = [
-            "-f",
-            str(chart.parent / "deploy/values.yaml"),
-        ]
-        namespace = "factory"
-    rendered = subprocess.check_output(
-        [
-            os.environ.get("HELM_BIN", "helm"),
-            "template",
-            release,
-            str(chart),
-            "-n",
-            namespace,
-            *args,
+def test_outside_name_needs_its_own_dns_rule(tmp_path, rule, app, port, covered):
+    def spec(app, egress):
+        return {"endpointSelector": {"matchLabels": {"app": app}}, "egress": [egress]}
+
+    dns = [{"ports": [{"port": "53"} | port], "rules": {"dns": [rule]}}]
+    policy = {
+        "kind": "CiliumNetworkPolicy",
+        "metadata": {"name": "client", "namespace": "new"},
+        "specs": [
+            spec("client", {"toFQDNs": [{"matchName": "api.example.org"}]}),
+            spec(app, {"toPorts": dns}),
         ],
-        text=True,
-    )
-    assert check_api_ports(rendered, release)
+    }
+    (tmp_path / "policy.yaml").write_text(yaml.safe_dump(policy))
+    if covered:
+        check_static_policies(tmp_path)
+    else:
+        with pytest.raises(ValueError, match="policy.yaml.*client.*api.example.org"):
+            check_static_policies(tmp_path)
+
+
+COREDNS = {"k8s:io.kubernetes.pod.namespace": "kube-system", "k8s:k8s-app": "kube-dns"}
+
+
+@pytest.mark.parametrize(
+    "peer",
+    [
+        {"toEndpoints": [{"matchLabels": COREDNS}]},
+        {"toEntities": ["all"]},
+        {"toEntities": ["cluster"]},
+    ],
+)
+@pytest.mark.parametrize(
+    ("protocol", "rules"),
+    [
+        ("ANY", {}),
+        ("TCP", {}),
+        ("UDP", {"rules": {"dns": []}}),
+        ("ANY", {"rules": {"dns": [{"matchName": "a.org"}, {"matchPattern": "*"}]}}),
+    ],
+)
+def test_rule_for_every_name_is_refused(tmp_path, peer, protocol, rules):
+    port = {"ports": [{"port": "53", "protocol": protocol}]} | rules
+    policy = {
+        "kind": "CiliumNetworkPolicy",
+        "metadata": {"name": "client", "namespace": "new"},
+        "spec": {"endpointSelector": {}, "egress": [peer | {"toPorts": [port]}]},
+    }
+    (tmp_path / "policy.yaml").write_text(yaml.safe_dump(policy))
+    with pytest.raises(ValueError, match=r"policy.yaml.*client', '\*'"):
+        check_static_policies(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("release", "chart", "namespace"),
+    [
+        ("bosun", PROJECTS / "bosun/chart", "factory-discord"),
+        (
+            "capacity-forecast",
+            PROJECTS / "capacity-forecast/chart",
+            "capacity-forecast",
+        ),
+        ("edge", PLATFORM / "edge/chart", "edge"),
+        ("external-secrets", PLATFORM / "external-secrets/chart", "external-secrets"),
+        ("factory", PROJECTS / "factory/chart", "factory"),
+    ],
+)
+def test_rendered_policies(release, chart, namespace):
+    command = [os.environ.get("HELM_BIN", "helm"), "template", release, str(chart)]
+    command += ["-n", namespace]
+    if release in ("bosun", "factory"):
+        command += ["-f", str(chart.parent / "deploy/values.yaml")]
+    if release == "capacity-forecast":
+        command += ["--set", "image.digest=test"]
+    rendered = subprocess.check_output(command, text=True)
+    # Only the forecast does not call the API server.
+    assert check_api_ports(rendered, release) or release == "capacity-forecast"
+    check_outside_names(rendered, release)
 
 
 def test_argocd_dns_matches_only_declared_destinations():

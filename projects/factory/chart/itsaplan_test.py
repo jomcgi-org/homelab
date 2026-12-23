@@ -1423,7 +1423,7 @@ def test_dependabot_token_is_minted_in_factory_credentials_and_granted_by_name()
     worst = minutes[mint["refreshInterval"]] + minutes[copy["refreshInterval"]]
     assert worst < 60
 
-    # Only the ESO controller gets GitHub egress, on 443.
+    # Only the ESO controller can look up GitHub and reach it, on 443.
     egress = _one(docs, "CiliumNetworkPolicy", "external-secrets-github")
     assert egress["metadata"]["namespace"] == "external-secrets"
     assert egress["spec"] == {
@@ -1435,9 +1435,25 @@ def test_dependabot_token_is_minted_in_factory_credentials_and_granted_by_name()
         },
         "egress": [
             {
+                "toEndpoints": [
+                    {
+                        "matchLabels": {
+                            "k8s:io.kubernetes.pod.namespace": "kube-system",
+                            "k8s:k8s-app": "kube-dns",
+                        }
+                    }
+                ],
+                "toPorts": [
+                    {
+                        "ports": [{"port": "53", "protocol": "ANY"}],
+                        "rules": {"dns": [{"matchName": "api.github.com"}]},
+                    }
+                ],
+            },
+            {
                 "toFQDNs": [{"matchName": "api.github.com"}],
                 "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
-            }
+            },
         ],
     }
 

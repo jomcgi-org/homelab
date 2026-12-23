@@ -91,15 +91,9 @@ spec:
               protocol: TCP
     # OpenAI device login and refresh, the Codex backend, and GitHub App
     # token mints.
-    - toFQDNs:
-        - matchName: auth.openai.com
-        - matchName: chatgpt.com
-        - matchName: api.github.com
-        {{- if $b.claude.enabled }}
-        - matchName: api.anthropic.com
-        {{- end }}
-      toPorts:
-        - ports:
-            - port: "443"
-              protocol: TCP
+    {{- $names := list "auth.openai.com" "chatgpt.com" "api.github.com" }}
+    {{- if $b.claude.enabled }}
+    {{- $names = append $names "api.anthropic.com" }}
+    {{- end }}
+    {{- include "factory.outsideEgress" $names | nindent 4 }}
 {{- end }}

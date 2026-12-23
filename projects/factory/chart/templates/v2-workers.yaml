@@ -491,24 +491,14 @@ spec:
         - ports:
             - port: "8443"
               protocol: TCP
-    - toFQDNs:
-        - matchName: api.github.com
-        - matchName: github.com
-      toPorts:
-        - ports:
-            - port: "443"
-              protocol: TCP
+    {{- include "factory.outsideEgress" (list "api.github.com" "github.com") | nindent 4 }}
     {{- end }}
     {{- if eq $role "review-apply" }}
-    - toFQDNs:
-        - matchName: api.github.com
-        {{- if and $rev.semgrepCheckName (gt (int64 $rev.semgrepAppId) 0) }}
-        - matchName: semgrep.dev
-        {{- end }}
-      toPorts:
-        - ports:
-            - port: "443"
-              protocol: TCP
+    {{- $names := list "api.github.com" }}
+    {{- if and $rev.semgrepCheckName (gt (int64 $rev.semgrepAppId) 0) }}
+    {{- $names = append $names "semgrep.dev" }}
+    {{- end }}
+    {{- include "factory.outsideEgress" $names | nindent 4 }}
     {{- end }}
     {{- if and $spec.needsItsaplan $.Values.itsaplan.enabled }}
     - toEndpoints:

@@ -30,6 +30,24 @@ pytest -q projects/home-cluster/platform/network-policy/consumer_dns_test.py
 A workload DNS or FQDN pattern fails the test even when an exact allowance
 also exists. Keep the baseline wildcard in place during preparation.
 
+### Policies outside the factory library
+
+CI does the same comparison for each plain manifest under `projects/`
+(`consumer_dns_inventory.py`) and for the charts that
+`tests/policies_test.py` renders. It refuses two things:
+
+- An outside name without a DNS rule in the same file for the same pods.
+- A rule for every name, which is `*` or port 53 to CoreDNS without names.
+  `ANY_NAME` in the script lists the files that may hold one.
+
+The `backup-mirror`, `scotland-connector` and `t3-ate` charts pin their rules in
+their own tests. The `kargo`, `personal-mcp` and Argo CD healer charts open no
+outside name. CI does not see two cases:
+
+- A `world` rule has no names to compare. Give its pods a DNS rule by hand.
+- A Kubernetes `NetworkPolicy` cannot hold names, so port 53 in one allows every
+  name. Use a Cilium policy instead.
+
 ### Cluster-wide cutover
 
 The baseline selects every Cilium endpoint. After Argo CD syncs the workload

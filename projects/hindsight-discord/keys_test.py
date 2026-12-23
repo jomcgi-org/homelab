@@ -355,6 +355,22 @@ def test_network_allows_only_bridge_gateway_database_garage_and_openrouter(rende
             "toPorts": [{"ports": [{"port": "3900", "protocol": "TCP"}]}],
         },
         {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "kube-system",
+                        "k8s:k8s-app": "kube-dns",
+                    }
+                }
+            ],
+            "toPorts": [
+                {
+                    "ports": [{"port": "53", "protocol": "ANY"}],
+                    "rules": {"dns": [{"matchName": "openrouter.ai"}]},
+                }
+            ],
+        },
+        {
             "toFQDNs": [{"matchName": "openrouter.ai"}],
             "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
         },
