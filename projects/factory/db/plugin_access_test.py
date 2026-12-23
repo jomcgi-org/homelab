@@ -123,3 +123,14 @@ def test_argo_cd_compares_no_job():
             "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation",
         },
     }
+
+
+def test_a_job_that_cannot_start_ends_the_sync():
+    """A sync waits for its hook Jobs, and Argo CD applies no later commit."""
+    deadlines = {
+        name: job["spec"].get("activeDeadlineSeconds")
+        for (kind, name), job in render("resources").items()
+        if kind == "Job"
+    }
+    # The script waits up to 15 minutes, so that it can name what is missing.
+    assert deadlines == {"factory-db-init": 1800, "factory-db-setup": 1800}
