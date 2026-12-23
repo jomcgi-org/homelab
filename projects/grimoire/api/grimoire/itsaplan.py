@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 import httpx
+from pydantic import BaseModel, PositiveInt
 
 IssueState = Literal["open", "completed", "not_planned"]
 TIMEOUT = httpx.Timeout(10.0)
@@ -27,6 +28,47 @@ class TrackerIssue:
     id: int
     number: int
     key: str
+
+
+# What this client reads from itsaplan, which deploys on its own. An answer in
+# another shape is a ValidationError, so a ValueError: the callers handle that.
+class _Named(BaseModel):
+    key: str
+
+
+class _Column(BaseModel):
+    id: int
+    stateType: str
+
+
+class _Project(BaseModel):
+    project: _Named
+    columns: list[_Column]
+
+
+# A filing also reads the column order and the labels. A refresh does not, so
+# a change to them leaves the roadmap correct.
+class _OrderedColumn(_Column):
+    position: float | None = None
+
+
+class _Label(BaseModel):
+    id: int
+    name: str
+
+
+class _FilingProject(_Project):
+    columns: list[_OrderedColumn]
+    labels: list[_Label]
+
+
+class _Created(BaseModel):
+    id: PositiveInt
+    identifier: str
+
+
+class _Issue(BaseModel):
+    columnId: int
 
 
 def project_key() -> str:
@@ -69,21 +111,21 @@ def _json(response: httpx.Response):
     return response.json()
 
 
-def _project(client: httpx.Client, key: str) -> dict:
-    data = _json(client.get(f"/projects/{key}"))
-    if not isinstance(data, dict) or data.get("project", {}).get("key") != key:
+def _project[Shape: _Project](
+    client: httpx.Client, key: str, shape: type[Shape]
+) -> Shape:
+    data = shape.model_validate(_json(client.get(f"/projects/{key}")))
+    if data.project.key != key:
         raise ValueError("itsaplan returned another project")
     return data
 
 
-def _label_ids(labels: list[dict], names: list[str]) -> list[int]:
+def _label_ids(labels: list[_Label], names: list[str]) -> list[int]:
     """Resolve each name exactly, else by one case-insensitive match."""
     ids = []
     for name in names:
-        exact = [entry["id"] for entry in labels if entry["name"] == name]
-        loose = [
-            entry["id"] for entry in labels if entry["name"].lower() == name.lower()
-        ]
+        exact = [entry.id for entry in labels if entry.name == name]
+        loose = [entry.id for entry in labels if entry.name.lower() == name.lower()]
         found = exact or loose
         if len(found) != 1:
             raise ValueError(f"itsaplan label {name!r} is missing or ambiguous")
@@ -99,26 +141,28 @@ def create_issue(title: str, description: str, labels: list[str]) -> TrackerIssu
     """
     key = project_key()
     with _client() as client:
-        project = _project(client, key)
+        project = _project(client, key, _FilingProject)
         backlog = sorted(
-            (c for c in project["columns"] if c["stateType"] == "backlog"),
-            key=lambda c: c["position"],
+            (c for c in project.columns if c.stateType == "backlog"),
+            key=lambda c: c.position or 0,
         )
         if not backlog:
             raise ValueError("itsaplan project has no backlog column")
         body = {
             "title": title,
             "description": description,
-            "columnId": backlog[0]["id"],
-            "labelIds": _label_ids(project["labels"], labels),
+            "columnId": backlog[0].id,
+            "labelIds": _label_ids(project.labels, labels),
         }
-        created = _json(client.post(f"/projects/{key}/issues", json=body))
-    identifier = created.get("identifier") if isinstance(created, dict) else None
-    match = re.fullmatch(rf"{re.escape(key)}-([1-9][0-9]*)", identifier or "")
-    issue_id = created.get("id") if isinstance(created, dict) else None
-    if not match or not isinstance(issue_id, int) or issue_id <= 0:
-        raise ValueError("itsaplan issue response had an unexpected shape")
-    return TrackerIssue(id=issue_id, number=int(match.group(1)), key=identifier)
+        created = _Created.model_validate(
+            _json(client.post(f"/projects/{key}/issues", json=body))
+        )
+    match = re.fullmatch(rf"{re.escape(key)}-([1-9][0-9]*)", created.identifier)
+    if not match:
+        raise ValueError("itsaplan returned an unexpected issue identifier")
+    return TrackerIssue(
+        id=created.id, number=int(match.group(1)), key=created.identifier
+    )
 
 
 def issue_states(ids: list[int]) -> dict[int, IssueState]:
@@ -133,9 +177,8 @@ def issue_states(ids: list[int]) -> dict[int, IssueState]:
     states: dict[int, IssueState] = {}
     deadline = time.monotonic() + REFRESH_BUDGET
     with _client() as client:
-        columns = {
-            c["id"]: c["stateType"] for c in _project(client, project_key())["columns"]
-        }
+        project = _project(client, project_key(), _Project)
+        columns = {c.id: c.stateType for c in project.columns}
         for issue_id in ids:
             if time.monotonic() > deadline:
                 break
@@ -146,12 +189,10 @@ def issue_states(ids: list[int]) -> dict[int, IssueState]:
             if not response.is_success:
                 continue
             try:
-                issue = response.json()
+                issue = _Issue.model_validate(response.json())
             except ValueError:
                 continue
-            if not isinstance(issue, dict):
-                continue
-            kind = columns.get(issue.get("columnId"))
+            kind = columns.get(issue.columnId)
             if kind == "completed":
                 states[issue_id] = "completed"
             elif kind == "canceled":
