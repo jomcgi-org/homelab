@@ -273,6 +273,24 @@ WHERE m.guild_id = $2::bigint`, pq.StringArray(keep), guildID, channelID, pq.Str
 	return err
 }
 
+// Clear marks deleted the messages the archive holds and drops their text, as
+// Delete does. It adds no tombstone for the others.
+func (s *Store) Clear(ctx context.Context, guildID string, ids []string) error {
+	if !snowflake(guildID) {
+		return fmt.Errorf("archive: clear in %q: not a snowflake", guildID)
+	}
+	var keep []string
+	for _, id := range ids {
+		if snowflake(id) {
+			keep = append(keep, id)
+		}
+	}
+	_, err := s.DB.ExecContext(ctx, `
+UPDATE discord_message SET deleted = true, content = '', reply_to = NULL
+WHERE guild_id = $1::bigint AND id = ANY ($2::bigint[])`, guildID, pq.StringArray(keep))
+	return err
+}
+
 // Reconcile marks deleted the archived messages of a channel with IDs from
 // oldest to newest, both included, that are not in present: a history page
 // covered that range and Discord no longer returns them. It returns how many

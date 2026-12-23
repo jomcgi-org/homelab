@@ -28,6 +28,7 @@ flowchart LR
 - **Scale-to-zero Systrap pools:** `factory-discord-agent`, `factory-discord-operator`, and `discord-1501965852042330302` scale to zero with `600s` scale-down stabilization; `discord-explorer` and `discord-unsafe` use `900s`.
 - **Renderer isolation (`HOME-585-1`):** `factory-discord-render` sets `egressDeny: [{toEntities: [all]}]` and admits ingress only from `factory-discord-bridge` on TCP `8080`.
 - **MCP servers per Discord server (`HOME-1936-1`):** A pool's `mcpServers` list names cluster MCP servers. The bridge adds an egress rule, with an actor JWT for that server's audience, only to turns of the Discord server that the atespace is named for (`discord-<guild ID>`). Default, operator, explorer and unsafe turns get no rule. `pools.homelab` names `personal-mcp`; the policy routes no server to that pool yet.
+- **Operator channel (`HOME-2526-1`, `HOME-2526-2`):** `bridge.policy.operator` names Joe's operator channel. Its messages, and those of its threads, reach neither Hindsight nor the message archive. `operator.session: true` turns on Joe's operator session in the threads (HOME-314); it is off.
 - **Notification boundary (`FACT-228`, `HOME-228-1`):** `POST /notify` requires a projected ServiceAccount JWT verified via Kubernetes `TokenReview` (`aud: bosun-notify`, restricted to allowlisted subjects such as `system:serviceaccount:factory:author-apply`), allowlisted channel IDs, fixed fields, empty `allowed_mentions.parse`, and same-day UTC channel-history deduplication.
 
 ## Direction

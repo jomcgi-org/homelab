@@ -328,9 +328,28 @@ def test_bridge_consumes_factory_artifacts_sse_and_has_scoped_netpol() -> None:
     assert "ingress" not in no_notify_cnp
 
 
-def _policy_pools(docs: list[dict[str, Any]]) -> dict[str, Any]:
+def _policy(docs: list[dict[str, Any]]) -> dict[str, Any]:
     cm = _one(docs, "ConfigMap", "discord-bridge-policy", namespace="factory-discord")
-    return json.loads(cm["data"]["policy.json"])["directAte"]["pools"]
+    return json.loads(cm["data"]["policy.json"])
+
+
+def _policy_pools(docs: list[dict[str, Any]]) -> dict[str, Any]:
+    return _policy(docs)["directAte"]["pools"]
+
+
+def test_the_operator_channel_is_not_ordinary_chat() -> None:
+    """The bridge handles the operator channel only when its policy names it."""
+    policy = _policy(_render(use_deploy_values=True))
+    assert policy["operator"] == {
+        "guild": "1501965852042330302",
+        "channels": ["1575140752776757368"],
+    }
+
+
+def test_only_joe_starts_turns() -> None:
+    assert _policy(_render(use_deploy_values=True))["users"] == "operator"
+    # A deployment that names nobody answers nobody else either.
+    assert _policy(_render())["users"] == "operator"
 
 
 def test_only_the_homelab_pool_may_call_personal_mcp() -> None:

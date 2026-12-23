@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -382,6 +383,46 @@ func TestTheOperatorChannelAsksForAThread(t *testing.T) {
 	}
 }
 
+// With no session the operator channels still stay out of ordinary chat:
+// nothing is stored, no agent runs, and only Joe's tag gets a fixed reply.
+func TestOperatorChannelsStayApartWithoutASession(t *testing.T) {
+	b, agent, mem, rep := newOperatorBridge(nil, nil)
+	b.Operator = nil
+	ctx, cancel := context.WithCancel(context.Background())
+	for _, ch := range []string{opChannel, opThread} {
+		events := liveEvents(t, ch)
+		untagged := events[6]
+		untagged.ID, untagged.Mentions, untagged.Content = "18", nil, "a private plan"
+		for _, m := range append(events, untagged) {
+			m.ID += ch
+			b.Handle(ctx, m)
+		}
+	}
+	waitFor(t, func() bool { rep.mu.Lock(); defer rep.mu.Unlock(); return len(rep.sent) >= 2 })
+	time.Sleep(50 * time.Millisecond) // Let any wrongly queued turn run.
+	cancel()
+	b.Wait()
+	for _, ch := range []string{opChannel, opThread} {
+		if err := b.Ingest.Flush(context.Background(), guild, ch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(agent.prompts)+len(mem.recalls)+len(mem.retained) != 0 {
+		t.Errorf("an operator channel reached Bosun: %q %v %v", agent.prompts, mem.recalls, mem.retained)
+	}
+	var tags []string
+	for _, r := range rep.sent {
+		tags = append(tags, r.MessageReference.MessageID)
+		if r.Components[0].Content != ReplyOperatorOff {
+			t.Errorf("reply = %q", r.Components[0].Content)
+		}
+	}
+	slices.Sort(tags)
+	if want := []string{"17" + opChannel, "17" + opThread}; !slices.Equal(tags, want) {
+		t.Errorf("replied to %v, want %v", tags, want)
+	}
+}
+
 // With no operator in the policy, a message from Joe in any thread takes the
 // public path exactly as before, and no channel is looked up.
 func TestNoOperatorLeavesThePublicPathAsItWas(t *testing.T) {
@@ -415,8 +456,12 @@ func TestNoOperatorLeavesThePublicPathAsItWas(t *testing.T) {
 func TestPolicyPlacesTheOperatorInAnAllowlistedServer(t *testing.T) {
 	base := `"guilds":{"1":{}},"userLimit":{"count":5,"window":"10m"},"guildLimit":{"count":30,"window":"1h"},"globalLimit":{"count":200,"window":"24h"}`
 	c, err := ParsePolicy([]byte(`{` + base + `,"operator":{"guild":"1","channels":["5"]}}`))
-	if err != nil || c.Operator.Guild != "1" || len(c.Operator.Channels) != 1 || c.Operator.UserID != "" {
+	if err != nil || c.Operator.Guild != "1" || len(c.Operator.Channels) != 1 || c.Operator.UserID != "" || c.Operator.Session {
 		t.Fatalf("operator = %+v, %v", c.Operator, err)
+	}
+	c, err = ParsePolicy([]byte(`{` + base + `,"operator":{"guild":"1","channels":["5"],"session":true}}`))
+	if err != nil || !c.Operator.Session {
+		t.Fatalf("operator with a session = %+v, %v", c.Operator, err)
 	}
 	for _, bad := range []string{`{"guild":"2","channels":["5"]}`, `{"guild":"1","channels":[]}`, `{"guild":"1","channels":[""]}`, `{"channels":["5"]}`} {
 		if _, err := ParsePolicy([]byte(`{` + base + `,"operator":` + bad + `}`)); err == nil {

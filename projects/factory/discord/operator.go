@@ -14,22 +14,36 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 )
 
-// Operator places Joe's operator session (HOME-314): each thread under one
-// of Channels in Guild is one session. UserID is Joe's Discord user ID. It
-// comes from a Secret file, not the policy. A session's context holds only
-// messages whose author is UserID. This is a session-specific exception to
-// HOME-162 rules 1 and 4: no other author, bot, webhook, forward, reply
-// preview, channel history or channel memory reaches the operator Agent.
+// Operator places Joe's operator channels: Channels in Guild and the threads
+// under them. Their messages reach neither the shared memory nor the archive
+// (HOME-2526). With Session, each thread there is one operator session
+// (HOME-314). UserID is Joe's Discord user ID. It comes from a Secret file,
+// not the policy. A session's context holds only messages whose author is
+// UserID. This is a session-specific exception to HOME-162 rules 1 and 4: no
+// other author, bot, webhook, forward, reply preview, channel history or
+// channel memory reaches the operator Agent.
 type Operator struct {
 	Guild    string
 	Channels []string
+	Session  bool
 	UserID   string
 }
 
 func (o Operator) enabled() bool { return o.Guild != "" && len(o.Channels) > 0 }
 
-// ReplyOperatorThread answers Joe in an operator channel outside a thread.
-const ReplyOperatorThread = "Start a thread in this channel to open an operator session."
+// covers reports whether a channel is one of the operator's or a thread
+// under one.
+func (o Operator) covers(guildID, channelID, parentID string) bool {
+	return o.enabled() && guildID == o.Guild && (contains(o.Channels, channelID) || contains(o.Channels, parentID))
+}
+
+// Fixed replies to Joe's tag in the operator channels.
+const (
+	// ReplyOperatorThread answers in a channel, outside a thread.
+	ReplyOperatorThread = "Start a thread in this channel to open an operator session."
+	// ReplyOperatorOff answers while the policy turns no session on.
+	ReplyOperatorOff = "Operator sessions are off, so I don't answer in this channel."
+)
 
 // Thread channel types: announcement, public and private threads.
 var threadTypes = map[int]bool{10: true, 11: true, 12: true}
@@ -80,17 +94,19 @@ type OperatorAgent interface {
 // handles it. A message there is never ingested and never starts a public
 // turn. A channel whose parent is not known yet is held until the bridge
 // reads it, so nothing passes before the bridge knows where it is.
+//
+// invariant: HOME-2526-1
 func (b *Bridge) operatorScope(ctx context.Context, m Message) bool {
 	o := b.Config.Operator
 	if !o.enabled() || m.GuildID != o.Guild {
 		return false
 	}
 	if contains(o.Channels, m.ChannelID) {
-		if b.fromOperator(m) && m.MentionsUser(b.bot()) {
-			if notices, ok := b.admit(ctx, m); ok {
-				b.queueNotice(ctx, notices, m, ReplyOperatorThread)
-			}
+		text := ReplyOperatorThread
+		if b.Operator == nil {
+			text = ReplyOperatorOff
 		}
+		b.operatorNotice(ctx, m, text)
 		return true
 	}
 	b.mu.Lock()
@@ -121,6 +137,17 @@ func (b *Bridge) operatorScope(ctx context.Context, m Message) bool {
 	}
 	b.operatorMessage(ctx, m)
 	return true
+}
+
+// operatorNotice answers Joe's tag in the operator's channels with a fixed
+// text. Any other message there gets no reply.
+func (b *Bridge) operatorNotice(ctx context.Context, m Message, text string) {
+	if !b.fromOperator(m) || !m.MentionsUser(b.bot()) {
+		return
+	}
+	if notices, ok := b.admit(ctx, m); ok {
+		b.queueNotice(ctx, notices, m, text)
+	}
 }
 
 // place reads a channel's parent, then handles the messages held for it. A
@@ -191,7 +218,11 @@ func (b *Bridge) admit(ctx context.Context, m Message) (chan notice, bool) {
 // operatorMessage queues Joe's message in a session thread. The public
 // limits do not apply; the thread's queue depth does.
 func (b *Bridge) operatorMessage(ctx context.Context, m Message) {
-	if b.Operator == nil || !b.fromOperator(m) || b.stripMention(m.Content) == "" {
+	if b.Operator == nil {
+		b.operatorNotice(ctx, m, ReplyOperatorOff)
+		return
+	}
+	if !b.fromOperator(m) || b.stripMention(m.Content) == "" {
 		return
 	}
 	notices, ok := b.admit(ctx, m)

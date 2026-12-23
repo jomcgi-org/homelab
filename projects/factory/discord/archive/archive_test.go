@@ -221,6 +221,35 @@ func TestEditAndDelete(t *testing.T) {
 	}
 }
 
+// Clear drops the text of a held message and adds no row for another.
+func TestClearAddsNoTombstone(t *testing.T) {
+	ctx := context.Background()
+	s, r, _ := setup(t)
+	seed(t, s)
+	if err := s.Clear(ctx, guild, []string{id(2), id(9), "not an ID"}); err != nil {
+		t.Fatal(err)
+	}
+	// Naming the wrong server changes nothing.
+	if err := s.Clear(ctx, other, []string{id(1)}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.Day(ctx, DayArgs{Server: guild, Channel: general, Date: "2026-11-20"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"Morning! Who is running the migration today?", "[deleted]", "Great, the dashboards look green",
+		"The migration finished at 02:10 UTC.",
+	}
+	if strings.Join(texts(got), "|") != strings.Join(want, "|") {
+		t.Fatalf("got %q, want %q", texts(got), want)
+	}
+	var content string
+	if err := s.DB.QueryRow(`SELECT content FROM discord_message WHERE id = $1::bigint`, id(2)).Scan(&content); err != nil || content != "" {
+		t.Fatalf("cleared content kept: %q %v", content, err)
+	}
+}
+
 func TestReconcileMarksMissingMessagesDeleted(t *testing.T) {
 	ctx := context.Background()
 	s, r, _ := setup(t)

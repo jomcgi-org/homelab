@@ -77,14 +77,19 @@ func wireOperatorUser(log *slog.Logger, b *discord.Bridge) {
 	}
 }
 
-// wireOperator sets up Joe's operator session (HOME-314) when the policy
-// places one. The pool comes from DISCORD_OPERATOR_AGENT (if set) or the
-// policy's directAte.pools.operator entry.
+// wireOperator keeps the policy's operator channels apart from ordinary chat
+// (HOME-2526). When the policy also turns their session on, it sets up Joe's
+// operator session (HOME-314). The pool comes from DISCORD_OPERATOR_AGENT (if
+// set) or the policy's directAte.pools.operator entry.
 func wireOperator(log *slog.Logger, b *discord.Bridge, rest *discord.REST, factory *directATEFactory) error {
 	if b.Config.Operator.Guild == "" {
 		return nil
 	}
 	b.Channels, b.History = rest, rest
+	log.Info("operator channels kept out of memory", "channels", len(b.Config.Operator.Channels))
+	if !b.Config.Operator.Session {
+		return nil
+	}
 	pool := factory.pool("operator", discord.DirectAtePool{
 		Atespace: "factory-discord-operator",
 		Pool:     "bosun-operator",

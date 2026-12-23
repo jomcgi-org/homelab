@@ -60,6 +60,13 @@ bridge:
       window: 24h
     queueDepth: 3
     users: operator
+    # Joe's operator channel. The bridge keeps new messages of this channel
+    # and its threads out of Hindsight and the archive. `session: true` turns
+    # on Joe's operator session in the threads (HOME-314).
+    # invariant: HOME-2526-2
+    operator:
+      guild: "1501965852042330302"
+      channels: ["1575140752776757368"]
 
 render:
   enabled: true

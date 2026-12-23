@@ -67,7 +67,7 @@ type Config struct {
 	GlobalLimit Limit            `json:"-"`
 	// QueueDepth bounds the messages waiting in one channel.
 	QueueDepth int `json:"-"`
-	// Operator places Joe's operator session (HOME-314); zero for none.
+	// Operator places Joe's operator channels; zero for none.
 	Operator Operator `json:"-"`
 	// ServerAgents maps a server to its own persistent agent (HOME-909). A
 	// server without an entry answers from Agent.
@@ -150,11 +150,11 @@ type Bridge struct {
 	// message named, off the gateway's reader; nil reads none.
 	Places *Places
 	Lookup *UserLookup
-	// Operator runs Joe's operator session turns (HOME-314). Channels finds
-	// a thread's parent channel; both are unused while Config.Operator is
-	// zero. History reads a channel's earlier messages: a thread's for the
-	// operator, and the conversation since Bosun's last message for a turn
-	// in a server with `ingest`.
+	// Operator runs Joe's operator session turns (HOME-314); nil runs none.
+	// Channels finds a thread's parent channel; it is unused while
+	// Config.Operator is zero. History reads a channel's earlier messages: a
+	// thread's for the operator, and the conversation since Bosun's last
+	// message for a turn in a server with `ingest`.
 	Operator OperatorAgent
 	Channels ChannelReader
 	History  ThreadHistory

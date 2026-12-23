@@ -18,6 +18,7 @@ type ArchiveStore interface {
 	Upsert(ctx context.Context, rows []archive.Row) error
 	Edit(ctx context.Context, e archive.Edit) error
 	Delete(ctx context.Context, guildID, channelID string, ids []string) error
+	Clear(ctx context.Context, guildID string, ids []string) error
 	Reconcile(ctx context.Context, guildID, channelID, oldest, newest string, present []string) (int64, error)
 }
 
@@ -142,6 +143,8 @@ type archiveOp struct {
 type archiveDelete struct {
 	guildID, channelID string
 	ids                []string
+	// heldOnly clears rows the archive holds and adds no tombstone.
+	heldOnly bool
 }
 
 // SetBot records Bosun's user, from READY.
@@ -192,11 +195,11 @@ func (a *Archiver) Event(t string, data json.RawMessage) {
 		if json.Unmarshal(data, &m) != nil || m.Edited == nil || m.GuildID == "" {
 			return // Not an edit: an embed unfurl or a pin.
 		}
-		if _, ok := a.Config.Guilds[m.GuildID]; !ok || a.skipUnsafe(m, false) {
+		// New text is stored only where a create is.
+		parent, known := a.Places.parentOf(m.GuildID, m.ChannelID)
+		if !a.admit(m.GuildID, m.ChannelID, parent, known) || a.skipUnsafe(m, false) {
 			return
 		}
-		// An edit changes only a row the archive holds, so no admission
-		// check is needed beyond the allowlist.
 		op.edit = &archive.Edit{ID: m.ID, GuildID: m.GuildID, Content: a.text(m.GuildID, m), EditedAt: *m.Edited}
 	case "MESSAGE_DELETE", "MESSAGE_DELETE_BULK":
 		var d struct {
@@ -205,20 +208,22 @@ func (a *Archiver) Event(t string, data json.RawMessage) {
 			ChannelID string   `json:"channel_id"`
 			GuildID   string   `json:"guild_id"`
 		}
-		if json.Unmarshal(data, &d) != nil || d.GuildID == "" {
+		if json.Unmarshal(data, &d) != nil {
 			return
 		}
-		// A delete can leave a tombstone, so it is admitted as a create is:
-		// no row ever names an operator or unlisted channel.
+		if _, ok := a.Config.Guilds[d.GuildID]; !ok {
+			return
+		}
+		// A delete leaves a tombstone only where a create is archived, so no
+		// new row names an operator or unlisted channel. Elsewhere it clears
+		// the text of a row the archive holds.
 		parent, known := a.Places.parentOf(d.GuildID, d.ChannelID)
-		if !a.admit(d.GuildID, d.ChannelID, parent, known) {
-			return
-		}
+		heldOnly := !a.admit(d.GuildID, d.ChannelID, parent, known)
 		ids := d.IDs
 		if d.ID != "" {
 			ids = append(ids, d.ID)
 		}
-		op.del = &archiveDelete{guildID: d.GuildID, channelID: d.ChannelID, ids: ids}
+		op.del = &archiveDelete{guildID: d.GuildID, channelID: d.ChannelID, ids: ids, heldOnly: heldOnly}
 	default:
 		return
 	}
@@ -249,13 +254,12 @@ func (a *Archiver) admit(guildID, channelID, parentID string, known bool) bool {
 	if len(g.Channels) > 0 && !contains(g.Channels, channelID) {
 		return false
 	}
+	// invariant: HOME-2526-1
 	o := a.Config.Operator
-	if o.enabled() && guildID == o.Guild {
-		if !known || contains(o.Channels, channelID) || contains(o.Channels, parentID) {
-			return false
-		}
+	if o.enabled() && guildID == o.Guild && !known {
+		return false
 	}
-	return true
+	return !o.covers(guildID, channelID, parentID)
 }
 
 // row makes the archive row of one message, or reports that it is not
@@ -416,7 +420,12 @@ func (a *Archiver) apply(ctx context.Context, op archiveOp) {
 		write = func() error { return a.Store.Edit(ctx, *op.edit) }
 	case op.del != nil:
 		kind, n = "delete", len(op.del.ids)
-		write = func() error { return a.Store.Delete(ctx, op.del.guildID, op.del.channelID, op.del.ids) }
+		write = func() error {
+			if op.del.heldOnly {
+				return a.Store.Clear(ctx, op.del.guildID, op.del.ids)
+			}
+			return a.Store.Delete(ctx, op.del.guildID, op.del.channelID, op.del.ids)
+		}
 	}
 	wait := archiveRetryWait
 	for attempt := 0; ; attempt++ {
