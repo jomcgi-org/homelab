@@ -9,6 +9,10 @@ spec:
   endpointSelector:
     matchExpressions:
       - { key: app, operator: NotIn, values: [sync-healer] }
+  # Keep this empty list. When Git does not name the field, Argo CD reports
+  # Synced while an ingress rule from another field manager stays live. A
+  # manual kubectl apply left such a rule here from 2026-11-13.
+  ingress: []
   egress:
     - toEndpoints:
         - matchExpressions:
