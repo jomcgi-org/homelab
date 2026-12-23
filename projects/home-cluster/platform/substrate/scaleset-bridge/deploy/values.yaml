@@ -66,6 +66,8 @@ egress:
     - alpine
     - rust
   allowedHosts:
+    - builds.hex.pm
+    - repo.hex.pm
     - download.pytorch.org
     - download-r2.pytorch.org
     - get.helm.sh
@@ -161,7 +163,9 @@ tagRefresh:
       - alpine
       - rust
     allowedHosts:
-      - download.pytorch.org
+      - builds.hex.pm
+    - repo.hex.pm
+    - download.pytorch.org
       - download-r2.pytorch.org
       - get.helm.sh
       - nodejs.org
