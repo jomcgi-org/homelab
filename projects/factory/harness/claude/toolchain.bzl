@@ -63,6 +63,11 @@ def _impl(rctx):
     _run(rctx, ["sh", "-c", 'cd mod && exec "$0" mod download', go], env = env)
     _run(rctx, ["mkdir", "-p", "stage/goproxy/opt"])
     _run(rctx, ["mv", "modcache/cache/download", "stage/goproxy/opt/go-proxy"])
+
+    # Go's copy of the checksum database changes with each download, so it would
+    # give this 480 MB layer a new digest at each fetch. Go never reads it from
+    # a proxy without a "supported" file.
+    rctx.delete("stage/goproxy/opt/go-proxy/sumdb")
     _run(rctx, ["find", "stage/goproxy/opt/go-proxy", "-name", "*.lock", "-delete"])
     _run(rctx, ["find", "stage/goproxy/opt/go-proxy", "-name", "*.partial", "-delete"])
     _run(rctx, ["chmod", "-R", "a+rX,go-w", "stage"])

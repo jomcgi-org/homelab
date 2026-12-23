@@ -12,6 +12,9 @@ import tempfile
 from pathlib import Path
 
 _MANDOLINE = "usr/local/libexec/mandoline-bin"
+# The files that depend only on a module version. The rest of Go's download cache
+# (locks, partial files, the checksum database) depends on the download.
+_MODULE_FILE = re.compile(r"opt/go-proxy/.+/@v/(list|v[^/]+\.(info|mod|zip|ziphash))")
 _RUNNER = "usr/local/bin/factory-mandoline"
 _WRAPPER = "usr/local/bin/mandoline"
 
@@ -64,12 +67,13 @@ def test_image_holds_python_go_and_the_module_proxy() -> None:
         version = tar.extractfile("./usr/local/go/VERSION").read().decode()
     # The release go.mod names: toolchain.bzl fails the build otherwise.
     assert version.startswith("go1.")
-    proxy = _names(Path(os.environ["GOPROXY_LAYER"]))
+    with tarfile.open(Path(os.environ["GOPROXY_LAYER"])) as tar:
+        proxy = [m.name.removeprefix("./") for m in tar.getmembers() if not m.isdir()]
     assert any(
         n.startswith("opt/go-proxy/google.golang.org/grpc/@v/") and n.endswith(".zip")
         for n in proxy
     )
-    assert not any(n.endswith(".lock") for n in proxy)
+    assert [n for n in proxy if not _MODULE_FILE.fullmatch(n)] == []
     # The image carries these layers in this order.
     for i, env in enumerate(["PYTHON_LAYER", "GO_LAYER", "GOPROXY_LAYER"], start=2):
         blob = _added(i).read_bytes()
