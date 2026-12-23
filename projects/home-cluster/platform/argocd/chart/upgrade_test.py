@@ -58,7 +58,13 @@ def test_every_argo_component_uses_fixed_vendor_image(resources):
     # the chart's older appVersion or upgrade major/minor without migration review.
     assert version[:2] == (3, 6) and version[2] >= 7
     assert any(i.startswith("docker.io/library/redis:7.2.11-alpine@") for i in images)
-    assert any(i.startswith("ghcr.io/dexidp/dex:v2.44.0@") for i in images)
+
+
+def test_unused_components_do_not_run(resources):
+    names = {name for _, name in resources}
+    assert not [n for n in names if "dex" in n or "notifications" in n]
+    controller = resources["Deployment", "argocd-applicationset-controller"]
+    assert controller["spec"]["replicas"] == 0
 
 
 def test_large_crds_use_server_side_apply(resources):

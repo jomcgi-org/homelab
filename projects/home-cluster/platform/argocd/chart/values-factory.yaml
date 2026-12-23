@@ -55,7 +55,7 @@ argo-cd:
       limits:
         memory: 1Gi
   # Controller and redis from the 2-day peaks (2026-11-16: 577Mi, 84Mi)
-  # plus about 15%. The last three had no requests (BestEffort).
+  # plus about 15%.
   controller:
     resources:
       requests:
@@ -73,25 +73,6 @@ argo-cd:
         memory: 96Mi
       limits:
         memory: 192Mi
-  # The applicationset controller peaked at 131Mi (14-16 Nov).
-  applicationSet:
-    resources:
-      requests:
-        cpu: 10m
-        memory: 144Mi
-  dex:
-    image:
-      repository: ghcr.io/dexidp/dex
-      tag: "v2.44.0@sha256:5d0656fce7d453c0e3b2706abf40c0d0ce5b371fb0b73b3cf714d05f35fa5f86"
-    resources:
-      requests:
-        cpu: 10m
-        memory: 32Mi
-  notifications:
-    resources:
-      requests:
-        cpu: 10m
-        memory: 64Mi
   configs:
     cm:
       url: https://factory-argocd.jomcgi.dev
