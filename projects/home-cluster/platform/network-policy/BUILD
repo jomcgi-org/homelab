@@ -92,9 +92,11 @@ py_test(
     name = "baseline_policy_test",
     srcs = ["baseline_policy_test.py"],
     data = [
-        "resources/baseline.yaml",
-        "resources/kustomization.yaml",
+        "application.yaml",
+        ":policy_resources",
+        "@multitool//tools/kustomize",
     ],
+    env = {"KUSTOMIZE_BIN": "$(rootpath @multitool//tools/kustomize)"},
     deps = [
         "@pip//pytest",
         "@pip//pyyaml",
