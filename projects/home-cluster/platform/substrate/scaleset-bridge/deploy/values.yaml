@@ -22,7 +22,10 @@ provider:
 runners:
   cpu: "4"
   memory: 8Gi
-  max: 4
+  # Bound concurrent PR runners to 2 across the 2 agent nodes so live 14 GiB
+  # Bazel DurableDir restores do not stack on one node's /var/lib/ate or
+  # saturate the 4-pod NativeLink RBE worker pool.
+  max: 2
   min: 0
   perWorker: 1
   warmWorkers: 2
