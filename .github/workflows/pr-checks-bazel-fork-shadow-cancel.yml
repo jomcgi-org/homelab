@@ -1,29 +1,34 @@
 # Cancels queued or running non-blocking Bazel shadow checks when a PR closes
-# or merges so self-hosted runners do not restore 15 GiB snapshots for stale PRs.
-# Completed green checks are never touched or overwritten.
+# or merges, or when a merge_group is destroyed, so self-hosted runners do not
+# restore snapshots for stale heads. Completed checks are never touched.
 name: Cancel shadow PR checks on close
 
 on:
   pull_request:
     types:
       - closed
+  merge_group:
+    types:
+      - destroyed
 
 permissions: {}
 
 jobs:
   cancel-stale-shadow:
     name: Cancel queued shadow runs
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      github.event_name == 'merge_group' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write
     steps:
-      - name: Cancel queued or in-progress shadow runs for closed PR head
+      - name: Cancel queued or in-progress shadow runs for closed PR or destroyed merge group
         env:
           TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         run: |
           set -euo pipefail
           ids="$(
