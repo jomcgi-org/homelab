@@ -63,9 +63,27 @@ target observation arrives.
 
 The shadow did not pass its gate in the week to 2026-12-23
 ([evidence](https://factory-plan.jomcgi.dev/factory/issue/HOME-1933#comment-36674)).
-The gate needs less wasted headroom than the baseline at an equal or lower
-exceedance rate. Only Hindsight had scores. Timestral exceeded its budget less
-often there, and it wasted more headroom.
+Only Hindsight had scores. Timestral exceeded its budget less often there, and
+it wasted more headroom.
+
+HOME-1933 asks for less wasted headroom than the baseline at an equal or lower
+exceedance rate. The weekly recommender tests that with five rules. The shadow
+passes only if all of them hold:
+
+| Rule | Reason |
+| --- | --- |
+| Timestral scored at least 99% as many slots as the baseline | It must not look better because it skipped the hard slots. |
+| Both policies scored at least 12 of 14 half-days | Less data is no evidence. A half-day counts if both scored half of its slots. |
+| Timestral exceeds its budget in at most 15% of slots | Its target is 10%. A correct forecast passes in about 99 of 100 weeks. |
+| It exceeds at most 2 points more often than the baseline | The rates of two equal forecasts differ by about 2 points in a week. |
+| It wastes less headroom than the baseline, at 95% confidence | This is the gain that HOME-1933 asks for. |
+
+**Why.** Seven-day averages alone show a winner by chance. Errors last for
+hours, so 2,016 slots hold far fewer independent samples. The gate compares only
+slots that both policies scored, and counts each half-day as one sample. In a
+simulation, averages alone passed a forecast that saves nothing in half of the
+weeks. These rules passed it in at most 5% of them, and they passed a correct
+forecast in 69 to 99%.
 
 ## Weekly recommender
 

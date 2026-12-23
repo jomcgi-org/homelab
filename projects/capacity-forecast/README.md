@@ -16,6 +16,8 @@ KUBECONFIG=~/.kube/factory-sessions.yaml kubectl -n capacity-forecast logs \
 
 Each line is one container. Its `action` is `change`, `keep`, `hold` or
 `error`, and `holds` gives the reason for the last two. `gate` says why the
-Timestral shadow keeps a change out of the tracker.
+Timestral shadow keeps a change out of the tracker, and `scores` has the
+numbers. An `extra` score is Timestral minus the baseline, and
+`extra_surplus_mib` is the upper end of its 95% range.
 
 See [Architecture](ARCHITECTURE.md) for the data flow and rollout checks.
