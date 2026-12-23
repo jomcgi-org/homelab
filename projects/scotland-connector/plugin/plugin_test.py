@@ -96,8 +96,8 @@ def test_icons_are_square_pngs_both_directories_accept():
 # The last release and the digest of its skill. An installed copy fetches a new
 # skill only when the version is higher.
 _RELEASED = (
-    "0.1.4",
-    "9161c89f0e710eb96781bbf80a8093283c1438b91547df86b49a71cb00f020e0",
+    "0.1.5",
+    "2dccea0095305c0f0f055693d02521f8a67f2d42e276632cfa967cc3e871ecfe",
 )
 
 

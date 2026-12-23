@@ -70,6 +70,11 @@ get on (`from`, `leave`), and the stops and times at the walk. A walk without
 from the timetable, not live, and trains or a change of bus are not in it, so tell
 the person to check both journeys.
 
+For "which Munros are on", pass `hill_class` (`Munro`, `Munro Top`, `Corbett`,
+`Graham` or `Donald`) or `hill_name` to `plan`, with `limit: 5`. More walks can fit
+than the list shows, so do not call it complete. When `meta.notes` says that
+matches are inferred, say that the list can also miss a walk.
+
 ## Read the answer honestly
 
 - **`unknown`** means the hourly forecast, about two and a half days ahead,

@@ -418,7 +418,7 @@ func (s *Service) Check(p CheckParams) (*Envelope, error) {
 	if err := limits.needsComplete(wk); err != nil {
 		return nil, err
 	}
-	if err := hills.available(wk, s.Hills != nil, walk); err != nil {
+	if hills, err = hills.on(wk, s.Hills != nil, walk); err != nil {
 		return nil, err
 	}
 	roads := s.roadworks()

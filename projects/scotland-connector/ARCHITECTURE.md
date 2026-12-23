@@ -305,9 +305,10 @@ walks once for each generation, before the swap. A walk's `summit_names` decide
 its hills. A walk without them takes the hills that its name holds and that its
 length and ascent can reach (`internal/walks/hills.go`), and an answer that
 uses such a match says so in `meta.notes`. The forecast does not wait for the
-hills: when the index is absent or refused, the walks keep the last good one, and
-the next refresh reads both again. `config.hillsKey` is only for a direct
-`config.walksKey`.
+hills. When the index is absent or refused, the walks keep the last good one until
+the pod restarts, and the log says why. A new pod has no hills then: each question
+without a hill filter gets its answer, and one with a filter gets `unavailable`.
+`config.hillsKey` is only for a direct `config.walksKey`.
 
 **Why.** The name of a walk stands in for a missing summit list. Its position
 cannot: a walk with 800 m of ascent or more has 15 hills in reach on average.

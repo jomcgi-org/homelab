@@ -14,9 +14,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/connector"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/fixture"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/httpapi"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/meter"
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/walks"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -57,8 +59,11 @@ func TestTransportsAgree(t *testing.T) {
 			nil,
 		}}),
 	}
-	for _, loaded := range []bool{true, false} {
-		svc := fixture.Service(loaded)
+	for _, state := range []string{"loaded", "without hills", "empty"} {
+		svc := fixture.Service(state != "empty")
+		if state == "without hills" {
+			svc.Hills = noHills{}
+		}
 		m, log := meter.New(prometheus.NewRegistry()), slog.New(slog.NewTextHandler(io.Discard, nil))
 		api, err := httpapi.New(svc, m, log, "")
 		if err != nil {
@@ -88,12 +93,20 @@ func TestTransportsAgree(t *testing.T) {
 					refusals[restRefusal] = true
 				}
 			}
-			if loaded && (answers < 20 || len(refusals) < 3) {
+			if state != "empty" && (answers < 20 || len(refusals) < 3) {
 				t.Errorf("%s: only %d answers and refusals %v", tool, answers, refusals)
+			}
+			if asks := tool == "plan" || tool == "check"; asks && state == "without hills" && !refusals[connector.ErrHillsUnavailable.Error()] {
+				t.Errorf("%s: no question met the missing hills in %v", tool, refusals)
 			}
 		}
 	}
 }
+
+// noHills allows the hill filters before a hill index has loaded.
+type noHills struct{}
+
+func (noHills) Current() *walks.HillDataset { return nil }
 
 func with(sets ...map[string][]any) map[string][]any {
 	out := map[string][]any{}
@@ -141,7 +154,9 @@ func askREST(t *testing.T, h http.Handler, tool string, args map[string]any) (ma
 	case http.StatusOK:
 		return map[string]any{"data": body.Data, "meta": body.Meta}, ""
 	case http.StatusServiceUnavailable:
-		return nil, "Forecast data is still loading; retry in a minute."
+		if body.Error.Message == "forecast data is loading; retry shortly" {
+			return nil, "Forecast data is still loading; retry in a minute."
+		}
 	}
 	if body.Error.Code == "invalid_parameter" {
 		return nil, "Invalid " + body.Error.Param + ": " + body.Error.Message

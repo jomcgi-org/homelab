@@ -360,13 +360,14 @@ def test_factory_hpa_owns_replicas_with_a_floor_of_two() -> None:
 
 
 def test_forecast_manifest_is_selected_only_by_factory_values() -> None:
-    for values, bucket, manifest, hikes_manifest in (
-        ([_DEPLOY_VALUES], "", "", ""),
+    for values, bucket, manifest, hikes_manifest, hills in (
+        ([_DEPLOY_VALUES], "", "", "", "false"),
         (
             [_DEPLOY_VALUES, _FACTORY_VALUES],
             "factory-public",
             "stars-forecast/latest.json",
             "hikes/latest.json",
+            "true",
         ),
     ):
         deployment = _one(_render(values=values), "Deployment")
@@ -378,6 +379,8 @@ def test_forecast_manifest_is_selected_only_by_factory_values() -> None:
         assert env["STARS_WALKS_KEY"] == "walks.json"
         assert env["HIKES_MANIFEST_BUCKET"] == bucket
         assert env["HIKES_MANIFEST_KEY"] == hikes_manifest
+        # The hikes manifest names the hill index.
+        assert env["HILLS_ENABLED"] == hills
         assert env["STARS_AURORA_KEY"] == "aurora.json"
 
 
