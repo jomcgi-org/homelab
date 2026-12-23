@@ -61,7 +61,7 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert values["provider"]["github"]["scaleSetName"] == "homelab-bazel-fork"
 
     assert values["runners"]["cpu"] == "4"
-    assert values["runners"]["memory"] == "8Gi"
+    assert values["runners"]["memory"] == "10Gi"
     assert values["runners"]["max"] == 7
     assert values["runners"]["perWorker"] == 1
     assert values["runners"]["warmWorkers"] == 2
@@ -83,7 +83,7 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert values["seedRefresh"]["registryPullSecret"] == "ghcr-imagepull-secret"
 
     assert values["tagRefresh"]["enabled"] is True
-    assert values["tagRefresh"]["schedule"] == "10 1-23/2 * * *"
+    assert values["tagRefresh"]["schedule"] == "05 */2 * * *"
     assert values["tagRefresh"]["serviceAccountName"] == "ate-client"
     assert values["tagRefresh"]["tagPrefix"] == "bazel-rbe-t-"
     assert values["tagRefresh"]["keepTags"] == 1

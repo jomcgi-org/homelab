@@ -21,7 +21,7 @@ provider:
 
 runners:
   cpu: "4"
-  memory: 8Gi
+  memory: 10Gi
   # Burst up to 7 concurrent PR runners across dedicated Bazel worker nodes
   # (4 on the 45 GiB worker + 3 on the 29 GiB worker, bounded by 7Gi memory
   # requests to avoid peak OOM alongside NativeLink workers) while keeping 2
@@ -141,7 +141,7 @@ tagRefresh:
   # Refresh every 2h now that garage-snapshots runs on dedicated storage
   # (HOME-2588), keeping trusted AC_MAIN_STORE and Skyframe warm while avoiding
   # overlapping 60m-deadline jobs and limiting per-tag 16 GiB worker unpack churn.
-  schedule: "10 1-23/2 * * *"
+  schedule: "05 */2 * * *"
   serviceAccountName: ate-client
   tagPrefix: bazel-rbe-t-
   maintActorPrefix: bazel-tag-refresh-
@@ -186,11 +186,11 @@ tagRefresh:
   keepTags: 1
   maxChainDepth: 24
   maxBaseAge: "24h"
-  warmTimeout: "35m"
+  warmTimeout: "45m"
   suspendTimeout: "15m"
   tagWait: "5m"
   scheduleTimeout: "15m"
-  activeDeadlineSeconds: 3600
+  activeDeadlineSeconds: 4500
   # Fail closed without starting any maintenance actor unless every node
   # hosting substrate-bazel-rbe has >= 32 GiB free on /var/lib/ate (a refresh
   # + checkpoint uses ~16 GiB median, leaving room even if 1 PR runner starts),

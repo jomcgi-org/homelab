@@ -356,7 +356,7 @@ jobs:
           '
 
           run_parity_gate "check_publishers" \
-            ./bazel/tools/mandoline/check-publishers.sh
+            env PATH="${warm_bazel_bin}:${PATH}" ./bazel/tools/mandoline/check-publishers.sh
 
           run_parity_gate "check_migration_ordering" \
             ./bazel/tools/format/check-migration-ordering.sh
