@@ -35,18 +35,6 @@ stringData:
 apiVersion: v1
 kind: Secret
 metadata:
-  name: factory-db-reviewer-login
-  namespace: factory-db
-  annotations:
-    argocd.argoproj.io/sync-wave: "-2"
-    argocd.argoproj.io/sync-options: Prune=false,Delete=false
-type: kubernetes.io/basic-auth
-stringData:
-  username: factory_reviewer
----
-apiVersion: v1
-kind: Secret
-metadata:
   name: factory-db-hindsight-login
   namespace: factory-db
   annotations:
@@ -95,42 +83,6 @@ stringData:
 apiVersion: v1
 kind: Secret
 metadata:
-  name: factory-db-reaper-login
-  namespace: factory-db
-  annotations:
-    argocd.argoproj.io/sync-wave: "-2"
-    argocd.argoproj.io/sync-options: Prune=false,Delete=false
-type: kubernetes.io/basic-auth
-stringData:
-  username: factory_reaper
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: factory-db-trips-login
-  namespace: factory-db
-  annotations:
-    argocd.argoproj.io/sync-wave: "-2"
-    argocd.argoproj.io/sync-options: Prune=false,Delete=false
-type: kubernetes.io/basic-auth
-stringData:
-  username: factory_trips
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: factory-db-leaderboard-login
-  namespace: factory-db
-  annotations:
-    argocd.argoproj.io/sync-wave: "-2"
-    argocd.argoproj.io/sync-options: Prune=false,Delete=false
-type: kubernetes.io/basic-auth
-stringData:
-  username: factory_leaderboard
----
-apiVersion: v1
-kind: Secret
-metadata:
   name: factory-db-webhook-login
   namespace: factory-db
   annotations:
@@ -175,18 +127,6 @@ metadata:
 type: kubernetes.io/basic-auth
 stringData:
   username: factory_bosun_requests
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: factory-db-connector-archive-login
-  namespace: factory-db
-  annotations:
-    argocd.argoproj.io/sync-wave: "-2"
-    argocd.argoproj.io/sync-options: Prune=false,Delete=false
-type: kubernetes.io/basic-auth
-stringData:
-  username: factory_connector_archive
 ---
 apiVersion: v1
 kind: Secret
@@ -332,18 +272,6 @@ type: kubernetes.io/basic-auth
 stringData:
   username: factory_v2_intsec
 ---
-apiVersion: v1
-kind: Secret
-metadata:
-  name: factory-db-v2-worker-login
-  namespace: factory-db
-  annotations:
-    argocd.argoproj.io/sync-wave: "-2"
-    argocd.argoproj.io/sync-options: Prune=false,Delete=false
-type: kubernetes.io/basic-auth
-stringData:
-  username: factory_v2_worker
----
 # factory-db's Garage key, filled by garage-init
 # (projects/home-cluster/platform/garage). factory-db-init holds the Cluster back
 # until it is filled: an instance that starts without it never picks it up,
@@ -412,19 +340,14 @@ rules:
     resourceNames:
       - factory-db-itsaplan-login
       - factory-db-connector-login
-      - factory-db-reviewer-login
       - factory-db-hindsight-login
       - factory-db-discord-hindsight-login
       - factory-db-broker-accounting-login
       - factory-db-storyboard-login
-      - factory-db-reaper-login
-      - factory-db-trips-login
-      - factory-db-leaderboard-login
       - factory-db-webhook-login
       - factory-db-discord-archive-login
       - factory-db-discord-archive-reader-login
       - factory-db-bosun-requests-login
-      - factory-db-connector-archive-login
       - factory-db-observe-login
       - factory-db-bosun-reader-login
       - factory-db-bosun-gloves-reader-login
@@ -437,7 +360,6 @@ rules:
       - factory-db-v2-owner-login
       - factory-db-v2-artifacts-login
       - factory-db-v2-intsec-login
-      - factory-db-v2-worker-login
     verbs: [get, update]
   - apiGroups: [""]
     resources: [secrets]
@@ -567,3 +489,71 @@ spec:
         - name: scripts
           configMap:
             name: factory-db-setup
+---
+# No role uses these Secrets now (HOME-2515). Argo CD deletes them when a later
+# change removes them here, because they do not carry Prune=false.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: factory-db-reviewer-login
+  namespace: factory-db
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+type: kubernetes.io/basic-auth
+stringData:
+  username: factory_reviewer
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: factory-db-reaper-login
+  namespace: factory-db
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+type: kubernetes.io/basic-auth
+stringData:
+  username: factory_reaper
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: factory-db-leaderboard-login
+  namespace: factory-db
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+type: kubernetes.io/basic-auth
+stringData:
+  username: factory_leaderboard
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: factory-db-trips-login
+  namespace: factory-db
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+type: kubernetes.io/basic-auth
+stringData:
+  username: factory_trips
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: factory-db-connector-archive-login
+  namespace: factory-db
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+type: kubernetes.io/basic-auth
+stringData:
+  username: factory_connector_archive
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: factory-db-v2-worker-login
+  namespace: factory-db
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+type: kubernetes.io/basic-auth
+stringData:
+  username: factory_v2_worker

@@ -26,7 +26,6 @@ LOGINS = [
         "factory",
         "factory-connector-db",
     ),
-    ("factory-db-reviewer-login", "factory_reviewer", "factory", "factory-reviewer-db"),
     ("factory-db-hindsight-login", "factory_hindsight", "hindsight", "hindsight-db"),
     (
         "factory-db-discord-hindsight-login",
@@ -38,20 +37,13 @@ LOGINS = [
         "factory-db-broker-accounting-login",
         "factory_broker_accounting",
         "factory",
-        "factory-broker-accounting-db",
+        "factory-db-v2-broker-accounting",
     ),
     (
         "factory-db-storyboard-login",
         "factory_storyboard",
         "factory",
         "factory-storyboard-db",
-    ),
-    ("factory-db-reaper-login", "factory_reaper", "factory", "factory-reaper-db"),
-    (
-        "factory-db-leaderboard-login",
-        "factory_leaderboard",
-        "factory",
-        "factory-leaderboard-db",
     ),
     (
         "factory-db-webhook-login",
@@ -79,13 +71,6 @@ LOGINS = [
         "factory_bosun_requests",
         "factory-discord",
         "bosun-requests-db",
-    ),
-    # The connector's check of Joe's triage decisions (HOME-386).
-    (
-        "factory-db-connector-archive-login",
-        "factory_connector_archive",
-        "factory",
-        "factory-connector-archive-db",
     ),
     # factory-observe's triage tool (HOME-386).
     (
@@ -165,28 +150,11 @@ LOGINS = [
         "factory",
         "factory-db-v2-intsec",
     ),
-    (
-        "factory-db-v2-worker-login",
-        "factory_v2_worker",
-        "factory",
-        "factory-db-v2-worker",
-    ),
-]
-EXTRA_CONNECTIONS = [
-    (
-        "factory-db-broker-accounting-login",
-        "factory_broker_accounting",
-        "factory_v2",
-        "factory",
-        "factory-db-v2-broker-accounting",
-    ),
 ]
 # These logins share another login's database and own none.
 DATABASES = {
-    "factory_broker_accounting": "factory_connector",
+    "factory_broker_accounting": "factory_v2",
     "factory_storyboard": "factory_connector",
-    "factory_reaper": "factory_connector",
-    "factory_leaderboard": "factory_connector",
     "factory_webhook": "factory_connector",
     "factory_discord_archive_reader": "factory_discord_archive",
     "factory_bosun_requests": "factory_connector",
@@ -194,7 +162,6 @@ DATABASES = {
     "bosun_reader": "factory_connector",
     "bosun_gloves_reader": "factory_connector",
     "factory_reader": "factory_connector",
-    "factory_connector_archive": "factory_discord_archive",
     "factory_discord_sql_185442367703220224": "factory_discord_archive",
     "factory_discord_sql_1290668195249917964": "factory_discord_archive",
     "factory_discord_sql_1501965852042330302": "factory_discord_archive",
@@ -202,12 +169,18 @@ DATABASES = {
     "factory_discord_sql_1579434484175208529": "factory_discord_archive",
     "factory_v2_artifacts": "factory_v2",
     "factory_v2_intsec": "factory_v2",
-    "factory_v2_worker": "factory_v2",
 }
-# A login without a client: only its role and database remain.
-TRIPS = ("factory-db-trips-login", "factory_trips")
-REVIEWER_LOGIN = ("factory-db", "factory-db-reviewer-login")
-REVIEWER_CONNECTION = ("factory", "factory-reviewer-db")
+# No program uses these roles. The first two own a database.
+UNUSED = [
+    "factory_reviewer",
+    "factory_trips",
+    "factory_reaper",
+    "factory_leaderboard",
+    "factory_connector_archive",
+    "factory_v2_worker",
+]
+STORYBOARD_LOGIN = ("factory-db", "factory-db-storyboard-login")
+STORYBOARD_CONNECTION = ("factory", "factory-storyboard-db")
 # Each client's placeholders and the Role that lets factory-db-setup fill them.
 CLIENT_SECRETS = [
     "factory/secrets.yaml",
@@ -398,7 +371,7 @@ def provisioning(monkeypatch):
 
 @pytest.mark.parametrize(
     "existing_count",
-    [0, 2, 4, 5],
+    [0, 2, 3, 4],
     ids=["fresh", "later-logins", "discord", "accounting"],
 )
 def test_provisioning_preserves_passwords_and_reruns_without_writes(
@@ -423,9 +396,9 @@ def test_provisioning_preserves_passwords_and_reruns_without_writes(
     script.main("init")
     assert set(api.writes) == {
         ("factory-db", name) for name, _, _, _ in LOGINS[existing_count:]
-    } | {("factory-db", TRIPS[0])}
+    }
     script.secrets.token_hex.assert_called_with(24)
-    generated = len(LOGINS) - existing_count + 1
+    generated = len(LOGINS) - existing_count
     assert script.secrets.token_hex.call_count == generated
     passwords = {}
     for name, login, _, _ in LOGINS:
@@ -435,19 +408,13 @@ def test_provisioning_preserves_passwords_and_reruns_without_writes(
         assert passwords[name] == old_passwords.get(name, "c" * 48)
     for _, _, namespace, target in LOGINS[existing_count:]:
         assert "DATABASE_URL" not in api.secrets[(namespace, target)]["data"]
-    for _, _, _, namespace, target in EXTRA_CONNECTIONS:
-        assert "DATABASE_URL" not in api.secrets[(namespace, target)]["data"]
 
     api.writes.clear()
     script.main("connections")
     assert set(api.writes) == {
         (namespace, target) for _, _, namespace, target in LOGINS[existing_count:]
-    } | {(namespace, target) for _, _, _, namespace, target in EXTRA_CONNECTIONS}
-    expected_connections = [
-        (name, login, DATABASES.get(login, login), namespace, target)
-        for name, login, namespace, target in LOGINS
-    ] + list(EXTRA_CONNECTIONS)
-    for name, login, database, namespace, target in expected_connections:
+    }
+    for name, login, namespace, target in LOGINS:
         data = api.secrets[(namespace, target)]["data"]
         assert set(data) == {"DATABASE_URL"}
         url = urlsplit(base64.b64decode(data["DATABASE_URL"]).decode())
@@ -456,7 +423,7 @@ def test_provisioning_preserves_passwords_and_reruns_without_writes(
         assert url.password == passwords[name]
         assert url.hostname == "factory-db-rw.factory-db.svc"
         assert url.port == 5432
-        assert url.path == f"/{database}"
+        assert url.path == f"/{DATABASES.get(login, login)}"
         assert parse_qs(url.query) == {"sslmode": ["require"]}
 
     snapshot = copy.deepcopy(api.secrets)
@@ -487,27 +454,27 @@ def test_init_waits_for_the_backup_key(provisioning, monkeypatch, capsys):
 
 def test_connections_wait_for_the_other_application(provisioning, monkeypatch, capsys):
     script, api = provisioning
-    placeholder = api.secrets.pop(REVIEWER_CONNECTION)
+    placeholder = api.secrets.pop(STORYBOARD_CONNECTION)
     sleep = Mock(
-        side_effect=lambda _: api.secrets.update({REVIEWER_CONNECTION: placeholder})
+        side_effect=lambda _: api.secrets.update({STORYBOARD_CONNECTION: placeholder})
     )
     monkeypatch.setattr(script.time, "sleep", sleep)
     script.main("connections")
     sleep.assert_called_once_with(10)
-    assert "Application: factory/factory-reviewer-db\n" in capsys.readouterr().out
-    assert set(api.secrets[REVIEWER_CONNECTION]["data"]) == {"DATABASE_URL"}
+    assert "Application: factory/factory-storyboard-db\n" in capsys.readouterr().out
+    assert set(api.secrets[STORYBOARD_CONNECTION]["data"]) == {"DATABASE_URL"}
 
 
 def test_connections_repair_a_stale_url_without_rotating_login(provisioning):
     script, api = provisioning
     script.main("connections")
-    login = copy.deepcopy(api.secrets[REVIEWER_LOGIN])
-    api.secrets[REVIEWER_CONNECTION]["data"] = {"DATABASE_URL": encode("stale")}
+    login = copy.deepcopy(api.secrets[STORYBOARD_LOGIN])
+    api.secrets[STORYBOARD_CONNECTION]["data"] = {"DATABASE_URL": encode("stale")}
     api.writes.clear()
     script.main("connections")
-    assert api.secrets[REVIEWER_LOGIN] == login
-    assert api.writes == [REVIEWER_CONNECTION]
-    assert script.secrets.token_hex.call_count == len(LOGINS) + 1
+    assert api.secrets[STORYBOARD_LOGIN] == login
+    assert api.writes == [STORYBOARD_CONNECTION]
+    assert script.secrets.token_hex.call_count == len(LOGINS)
 
 
 @pytest.mark.parametrize("missing", ["Role", "update", "Secret"])
@@ -540,11 +507,11 @@ def test_interrupted_runs_lose_nothing(provisioning, capfd):
     """Whatever stops a run, no password in use changes and no URL is wrong."""
     script, api = provisioning
     placeholders = copy.deepcopy(api.secrets)
-    logins = {name: login for name, login, _, _ in LOGINS} | dict([TRIPS])
+    logins = {name: login for name, login, _, _ in LOGINS}
     connections = [
         (name, login, DATABASES.get(login, login), namespace, target)
         for name, login, namespace, target in LOGINS
-    ] + EXTRA_CONNECTIONS
+    ]
     faults = [500, 403, "changed", "lost"]
 
     def passwords():
@@ -569,7 +536,7 @@ def test_interrupted_runs_lose_nothing(provisioning, capfd):
         ]
         for mode, fault in steps + [("init", None), ("connections", None)]:
             in_use = passwords()
-            api.requests, api.fault_at, api.fault = 0, rng.randrange(1, 113), fault
+            api.requests, api.fault_at, api.fault = 0, rng.randrange(1, 89), fault
             finished = True
             try:
                 script.main(mode)
@@ -629,11 +596,11 @@ def test_connect_grants_match_the_connection_strings(provisioning):
         assert set(permissions) == {"connect"}
         connect = permissions["connect"]
         # Stated, so that the entry matches the defaulted live one in Argo CD's diff.
-        assert {entry["type"] for entry in connect} <= {"grant"}
-        names = {entry["name"] for entry in connect}
+        assert {entry["type"] for entry in connect} <= {"grant", "revoke"}
         # CNPG never finishes a Database that names an unknown role.
-        assert names <= set(roles)
-        assert len(names) == len(connect)
+        assert {entry["name"] for entry in connect} <= set(roles)
+        assert len({entry["name"] for entry in connect}) == len(connect)
+        names = {entry["name"] for entry in connect if entry["type"] == "grant"}
         for name, role in roles.items():
             groups = role.get("inRoles", []) if role["inherit"] else []
             if role["login"] and names & {name, *groups}:
@@ -671,7 +638,8 @@ def test_managed_roles_and_databases_use_the_provisioned_logins():
     ):
         assert broker[capability] is False
     assert not broker.get("inRoles")
-    owners = {login for _, login, _, _ in LOGINS[1:]} - set(DATABASES) | {TRIPS[1]}
+    owners = {login for _, login, _, _ in LOGINS[1:]} - set(DATABASES)
+    owners |= set(UNUSED[:2])
     assert set(databases) == owners
     for login, database in databases.items():
         assert database["spec"]["owner"] == login
@@ -690,6 +658,50 @@ def test_managed_roles_and_databases_use_the_provisioned_logins():
             {"name": extension, "ensure": "present", "schema": "public"}
             for extension in ("vector", "pg_trgm")
         ]
+
+
+def test_a_role_that_no_program_uses_cannot_log_in(provisioning):
+    script, api = provisioning
+    script.main("connections")
+    cluster, roles, databases = cluster_manifests()
+    for name in UNUSED:
+        role = roles[name]
+        # Grants, row policies, connect entries or a database depend on it.
+        assert role["ensure"] == "present"
+        assert role["login"] is False and role["disablePassword"] is True
+        # Another key can give a password, a membership or an attribute.
+        assert set(role) <= {
+            "name",
+            "ensure",
+            "login",
+            "inherit",
+            "connectionLimit",
+            "disablePassword",
+        }
+    connect = [
+        (entry["name"], entry["type"])
+        for database in databases
+        for entry in database.get("permissions", {}).get("connect", [])
+    ]
+    revoked = [name for name, kind in connect if kind == "revoke"]
+    # The first two own a database, so they have no connect entry.
+    assert sorted(revoked) == sorted(["factory_broker_accounting", *UNUSED[2:]])
+    assert not {name for name, kind in connect if kind != "revoke"} & set(UNUSED)
+    # The broker uses only factory_v2, and a revoke leaves what PUBLIC may do.
+    reject = "host factory_connector factory_broker_accounting all reject"
+    assert reject in cluster["postgresql"]["pg_hba"]
+    login_secrets = {name for name, _, _, _ in LOGINS}
+    extra = {"factory-db-s3", "factory-db-backups"}
+    readable = {name for space, name, _ in api.permissions if space == "factory-db"}
+    assert readable == login_secrets | extra
+    filled = {"password", "DATABASE_URL", "AWS_SECRET_ACCESS_KEY"}
+    for (namespace, name), secret in api.secrets.items():
+        if namespace in ("factory-db", "factory"):
+            # Argo CD deletes nothing that has Prune=false, and the Application
+            # then stays OutOfSync.
+            keep = "Prune=false,Delete=false" if filled & set(secret["data"]) else None
+            options = secret["metadata"].get("annotations", {})
+            assert options.get("argocd.argoproj.io/sync-options") == keep, name
 
 
 def test_history_sql_logins_cover_the_discord_servers():
@@ -766,7 +778,6 @@ def test_factory_v2_database_and_rls_roles():
         ("factory_v2", 8),
         ("factory_v2_artifacts", 16),
         ("factory_v2_intsec", 8),
-        ("factory_v2_worker", 16),
     ):
         role = roles[login]
         assert role["ensure"] == "present"
@@ -783,7 +794,7 @@ def test_factory_v2_database_and_rls_roles():
         ):
             assert role[capability] is False
 
-    for non_owner in ("factory_v2_artifacts", "factory_v2_intsec", "factory_v2_worker"):
+    for non_owner in ("factory_v2_artifacts", "factory_v2_intsec"):
         assert non_owner not in databases
 
     hba = cluster["spec"]["postgresql"]["pg_hba"]

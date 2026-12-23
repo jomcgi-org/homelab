@@ -47,7 +47,6 @@ LOGINS = [
         "factory",
         "factory-connector-db",
     ),
-    ("factory-db-reviewer-login", "factory_reviewer", "factory", "factory-reviewer-db"),
     ("factory-db-hindsight-login", "factory_hindsight", "hindsight", "hindsight-db"),
     (
         "factory-db-discord-hindsight-login",
@@ -59,20 +58,13 @@ LOGINS = [
         "factory-db-broker-accounting-login",
         "factory_broker_accounting",
         "factory",
-        "factory-broker-accounting-db",
+        "factory-db-v2-broker-accounting",
     ),
     (
         "factory-db-storyboard-login",
         "factory_storyboard",
         "factory",
         "factory-storyboard-db",
-    ),
-    ("factory-db-reaper-login", "factory_reaper", "factory", "factory-reaper-db"),
-    (
-        "factory-db-leaderboard-login",
-        "factory_leaderboard",
-        "factory",
-        "factory-leaderboard-db",
     ),
     (
         "factory-db-webhook-login",
@@ -100,13 +92,6 @@ LOGINS = [
         "factory_bosun_requests",
         "factory-discord",
         "bosun-requests-db",
-    ),
-    # The connector's check of Joe's triage decisions (HOME-386).
-    (
-        "factory-db-connector-archive-login",
-        "factory_connector_archive",
-        "factory",
-        "factory-connector-archive-db",
     ),
     # factory-observe's triage tool (HOME-386).
     (
@@ -186,34 +171,11 @@ LOGINS = [
         "factory",
         "factory-db-v2-intsec",
     ),
-    (
-        "factory-db-v2-worker-login",
-        "factory_v2_worker",
-        "factory",
-        "factory-db-v2-worker",
-    ),
-]
-# Logins without a client. Trips is not deployed (Joe, 2026-11-26), but its
-# role and database stay. CNPG creates no role while its passwordSecret is empty,
-# and Argo CD waits for the database, so that would stop every later step.
-NO_CLIENT = [("factory-db-trips-login", "factory_trips")]
-# Additional connection strings that reuse an existing login Secret against
-# another database: (login Secret, login role, database, client namespace, target Secret).
-EXTRA_CONNECTIONS = [
-    (
-        "factory-db-broker-accounting-login",
-        "factory_broker_accounting",
-        "factory_v2",
-        "factory",
-        "factory-db-v2-broker-accounting",
-    ),
 ]
 # These logins share another login's database and own none.
 DATABASES = {
-    "factory_broker_accounting": "factory_connector",
+    "factory_broker_accounting": "factory_v2",
     "factory_storyboard": "factory_connector",
-    "factory_reaper": "factory_connector",
-    "factory_leaderboard": "factory_connector",
     "factory_webhook": "factory_connector",
     "factory_discord_archive_reader": "factory_discord_archive",
     "factory_bosun_requests": "factory_connector",
@@ -221,7 +183,6 @@ DATABASES = {
     "bosun_reader": "factory_connector",
     "bosun_gloves_reader": "factory_connector",
     "factory_reader": "factory_connector",
-    "factory_connector_archive": "factory_discord_archive",
     "factory_discord_sql_185442367703220224": "factory_discord_archive",
     "factory_discord_sql_1290668195249917964": "factory_discord_archive",
     "factory_discord_sql_1501965852042330302": "factory_discord_archive",
@@ -229,7 +190,6 @@ DATABASES = {
     "factory_discord_sql_1579434484175208529": "factory_discord_archive",
     "factory_v2_artifacts": "factory_v2",
     "factory_v2_intsec": "factory_v2",
-    "factory_v2_worker": "factory_v2",
 }
 
 
@@ -278,7 +238,7 @@ def unb64(value):
 def ensure_logins():
     """Fill each login Secret's password once; return {Secret: password}."""
     passwords = {}
-    for name, login in [entry[:2] for entry in LOGINS] + NO_CLIENT:
+    for name, login, _, _ in LOGINS:
         source = get(name)
         data = dict(source.get("data") or {})
         changed = False
@@ -328,7 +288,7 @@ def write_connections(passwords, timeout=900):
     pending = [
         (name, login, DATABASES.get(login, login), namespace, target)
         for name, login, namespace, target in LOGINS
-    ] + EXTRA_CONNECTIONS
+    ]
     deadline = time.monotonic() + timeout
     while True:
         pending = [
