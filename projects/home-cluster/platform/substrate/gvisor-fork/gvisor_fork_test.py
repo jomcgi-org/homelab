@@ -767,7 +767,7 @@ def test_bazel_rbe_pool_uses_systrap_gvisor_default() -> None:
         }
     }
     assert template["resources"] == {
-        "requests": {"cpu": "2800m", "memory": "1Gi"},
+        "requests": {"cpu": "1500m", "memory": "7Gi"},
         "limits": {"cpu": "6", "memory": "12Gi"},
     }
     account = _one(docs, "ServiceAccount", "systrap-worker", "substrate-bazel-rbe")
@@ -787,7 +787,7 @@ def test_bazel_rbe_pool_uses_systrap_gvisor_default() -> None:
         "name": "bazel-rbe",
     }
     assert spec["minReplicas"] == 2
-    assert spec["maxReplicas"] == 6
+    assert spec["maxReplicas"] == 8
     (metric,) = spec["metrics"]
     assert metric == {
         "type": "External",

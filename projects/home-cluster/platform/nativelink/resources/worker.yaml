@@ -13,7 +13,7 @@ metadata:
   name: nativelink-worker
   namespace: nativelink
 spec:
-  replicas: 4
+  replicas: 6
   strategy:
     type: RollingUpdate
     rollingUpdate:

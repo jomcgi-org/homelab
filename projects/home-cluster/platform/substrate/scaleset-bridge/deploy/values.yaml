@@ -22,10 +22,10 @@ provider:
 runners:
   cpu: "4"
   memory: 8Gi
-  # Burst up to 6 concurrent PR runners across two dedicated Bazel worker nodes
-  # (up to 3 per node, each with 128 GiB /var/lib/ate) while keeping 2 warm
-  # workers idle for instant dispatch.
-  max: 6
+  # Burst up to 8 concurrent PR runners across dedicated Bazel worker nodes
+  # (5 on the 45 GiB worker + 3 on the 29 GiB worker, bounded by 7Gi memory
+  # requests) while keeping 2 warm workers idle for instant dispatch.
+  max: 8
   min: 0
   perWorker: 1
   warmWorkers: 2
