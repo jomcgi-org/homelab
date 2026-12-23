@@ -413,13 +413,14 @@ type rankedNight struct {
 // planNights is the night's best dark-sky sites near the point, kept at least
 // siteSpacingKm apart so the options are different places.
 func planNights(ds *stars.Dataset, q PlanQuery, night int32, now time.Time, screens ...*warningScreen) ([]NightOption, string) {
-	windows := ds.Windows(stars.WindowsQuery{Lat: q.Lat, Lon: q.Lon, RadiusKm: q.RadiusKm, Nights: 1, Night: night, Limit: 50, Now: now})
+	screen := firstScreen(screens)
+	windows := ds.Windows(stars.WindowsQuery{Lat: q.Lat, Lon: q.Lon, RadiusKm: q.RadiusKm, Nights: 1, Night: night, Limit: 50, Now: now, Rank: nightRank(ds, night, screen)})
 	if len(windows) == 0 {
 		return nil, fmt.Sprintf("No dark-sky site within %.0f km.", q.RadiusKm)
 	}
 	ranked := make([]rankedNight, len(windows))
 	for i := range windows {
-		o, score := nightOption(ds, &windows[i], night, now, firstScreen(screens), stars.NightAssessmentOptions{OmitHourlyUntil: true})
+		o, score := nightOption(ds, &windows[i], night, now, screen, stars.NightAssessmentOptions{OmitHourlyUntil: true})
 		ranked[i] = rankedNight{o, score}
 	}
 	sort.SliceStable(ranked, func(i, j int) bool {
@@ -454,18 +455,13 @@ func planNights(ds *stars.Dataset, q PlanQuery, night int32, now time.Time, scre
 	if len(out) > 0 {
 		return out, ""
 	}
-	if ranked[0].o.Verdict == verdict.Unknown {
-		return nil, ranked[0].o.Why
+	best := ranked[0].o
+	if best.Verdict == verdict.Unknown && ranked[len(ranked)-1].o.Verdict == verdict.No {
+		// One uncertain site does not speak for the cloudy ones around it.
+		return nil, fmt.Sprintf("At site %s, %.1f km away: %s", best.SiteID, best.FromPointKm, best.Why)
 	}
-	// The shortlist can omit sites with incomplete entity coverage or capped
-	// clear-hour lists. Neither is evidence that every site is cloudy.
-	if site := ds.UncertainNear(q.Lat, q.Lon, q.RadiusKm, night); site != nil {
-		if o, ok := siteNight(ds, site, q.Lat, q.Lon, night, now, firstScreen(screens), stars.NightAssessmentOptions{OmitHourlyUntil: true}); ok {
-			return nil, fmt.Sprintf("At site %s, %.1f km away: %s", o.SiteID, o.FromPointKm, o.Why)
-		}
-	}
-	if screen := firstScreen(screens); screen != nil {
-		return nil, ranked[0].o.Why
+	if best.Verdict == verdict.Unknown || screen != nil {
+		return nil, best.Why
 	}
 	return nil, fmt.Sprintf("Cloudy at every dark-sky site within %.0f km.", q.RadiusKm) + " At the requested point: " + stars.MoonAdvice(q.Lat, q.Lon, night, now)
 }

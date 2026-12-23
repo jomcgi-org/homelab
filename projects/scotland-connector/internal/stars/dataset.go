@@ -19,6 +19,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/astro"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/camping"
 )
 
@@ -32,6 +33,9 @@ type Hour struct {
 	Night int32
 	Cloud float32
 	Dark  bool
+	// Moonless marks a dark hour with the moon below the horizon or less than
+	// MoonlessMaxLit lit, precomputed because a query ranks every site by it.
+	Moonless bool
 }
 
 // Site is one dark-sky grid point.
@@ -153,6 +157,7 @@ func Parse(sitesJSON, historyJSON []byte, version string) (*Dataset, error) {
 		ds.FetchedAt = t.UTC()
 	}
 	seen := make(map[string]struct{}, len(sd.Sites))
+	moons := map[int64]astro.Moon{} // one position per hour, for every site
 	for _, raw := range sd.Sites {
 		if raw.ID == "" {
 			return nil, fmt.Errorf("stars: site with empty id")
@@ -198,6 +203,18 @@ func Parse(sitesJSON, historyJSON []byte, version string) (*Dataset, error) {
 			site.Hours = append(site.Hours, Hour{Unix: t.Unix(), Night: NightDay(t), Cloud: float32(h.Cloud), Dark: h.Dark})
 		}
 		sort.Slice(site.Hours, func(i, j int) bool { return site.Hours[i].Unix < site.Hours[j].Unix })
+		for i := range site.Hours {
+			h := &site.Hours[i]
+			if !h.Dark {
+				continue
+			}
+			moon, ok := moons[h.Unix]
+			if !ok {
+				moon = astro.MoonAt(time.Unix(h.Unix, 0))
+				moons[h.Unix] = moon
+			}
+			h.Moonless = moon.Lit < MoonlessMaxLit || moon.Altitude(site.Lat, site.Lon) < 0
+		}
 		if i, ok := climate[raw.ID]; ok {
 			copy(site.ClimateClear[:], hd.Sites[i].Clear)
 			copy(site.ClimateDark[:], hd.Sites[i].Dark)
