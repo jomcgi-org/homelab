@@ -278,8 +278,19 @@ def test_discovery_rbac_and_garage_ingress():
     ]
 
 
+NO_LIMIT = {"maxSize": None, "maxObjects": None}
 # What GetBucketInfo of Garage v2.5.0 always sends for an empty bucket.
-EMPTY = {"bytes": 0, "objects": 0, "unfinishedMultipartUploadBytes": 0}
+EMPTY = {
+    "bytes": 0,
+    "objects": 0,
+    "unfinishedMultipartUploadBytes": 0,
+    "quotas": NO_LIMIT,
+}
+
+
+def in_garage(limit):
+    """A limit (bytes, objects) as Garage's API takes and sends it."""
+    return {"maxSize": limit[0], "maxObjects": limit[1]}
 
 
 def record_garage(monkeypatch, info):
@@ -328,7 +339,8 @@ def test_website_in_place_is_not_rewritten(monkeypatch):
 
 
 def test_website_is_turned_off_on_other_buckets(monkeypatch):
-    calls = record_garage(monkeypatch, {"websiteAccess": True})
+    limit = {"quotas": in_garage(INIT.DEFAULT_LIMIT)}
+    calls = record_garage(monkeypatch, {"websiteAccess": True, **limit})
     INIT.ensure_website("id2", "factory-evidence")
     assert calls[-1] == (
         "POST",
@@ -336,9 +348,67 @@ def test_website_is_turned_off_on_other_buckets(monkeypatch):
         {"websiteAccess": {"enabled": False}},
         {"id": "id2"},
     )
-    calls = record_garage(monkeypatch, {"websiteAccess": False})
+    calls = record_garage(monkeypatch, {"websiteAccess": False, **limit})
     INIT.ensure_website("id2", "factory-evidence")
     assert [c[1] for c in calls] == ["GetBucketInfo"]
+
+
+def limit_set(monkeypatch, name, **info):
+    """The limit that a run writes for a bucket in this state, or None."""
+    calls = record_garage(monkeypatch, info)
+    INIT.ensure_website("id3", name)
+    writes = [call for call in calls if call[0] == "POST"]
+    if not writes:
+        return None
+    [(_, endpoint, body, query)] = writes
+    assert (endpoint, set(body), query) == ("UpdateBucket", {"quotas"}, {"id": "id3"})
+    return body["quotas"]
+
+
+def test_a_bucket_gets_its_own_limit_or_the_default(monkeypatch, capsys):
+    assert limit_set(monkeypatch, "hikes") == in_garage(INIT.DEFAULT_LIMIT)
+    own = in_garage(INIT.LIMITS["factory-bundles"])
+    assert own["maxSize"] > INIT.DEFAULT_LIMIT[0]
+    assert limit_set(monkeypatch, "factory-bundles") == own
+    # In place: not written again, also when the bucket fills up.
+    full = {"quotas": own, "bytes": own["maxSize"], "objects": own["maxObjects"]}
+    assert limit_set(monkeypatch, "factory-bundles", **full) is None
+    assert "WARNING" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("used, limit", [("bytes", 0), ("objects", 1)])
+def test_a_first_or_lower_limit_leaves_a_healthy_writer_room(
+    monkeypatch, capsys, used, limit
+):
+    want = in_garage(INIT.DEFAULT_LIMIT)
+    half = INIT.DEFAULT_LIMIT[limit] // 2
+    higher = {key: value * 3 for key, value in want.items()}
+    lower = {key: value // 4 for key, value in want.items()}
+    for quotas in (NO_LIMIT, higher):
+        assert limit_set(monkeypatch, "hikes", quotas=quotas, **{used: half}) == want
+        assert "WARNING" not in capsys.readouterr().out
+        over = {"quotas": quotas, used: half + 1}
+        assert limit_set(monkeypatch, "hikes", **over) is None
+        assert "WARNING: bucket hikes" in capsys.readouterr().out
+    # A higher limit only gives room.
+    assert limit_set(monkeypatch, "hikes", quotas=lower, **{used: half + 1}) == want
+
+
+def test_no_limit_refuses_a_backup_or_a_snapshot(monkeypatch):
+    import json
+
+    owners = json.loads(Path(__file__).with_name("bucket-owners.json").read_text())
+    assert set(INIT.BUCKETS) <= set(owners)
+    free = {name for name in owners if name.endswith("-backups")} | {"ate-snapshots"}
+    assert free == {name for name, limit in INIT.LIMITS.items() if limit is None}
+    for name in free:
+        assert limit_set(monkeypatch, name, bytes=2**50, objects=10**9) is None
+        # A limit that is set by hand goes away.
+        by_hand = in_garage(INIT.DEFAULT_LIMIT)
+        assert limit_set(monkeypatch, name, quotas=by_hand) == NO_LIMIT
+    # The snapshot Garage has one bucket, the same one.
+    snapshots = load_profile(monkeypatch, "snapshots")
+    assert [snapshots.LIMITS[name] for name in snapshots.BUCKETS] == [None]
 
 
 def test_a_run_prints_what_a_bucket_holds(monkeypatch, capsys):
@@ -1399,7 +1469,7 @@ class Store:
 
     def __init__(self):
         self.claims, self.secrets, self.keys = {}, {}, {}
-        self.websites, self.locked = set(), set()
+        self.websites, self.locked, self.limits = set(), set(), {}
         self.last_page_fails = False
 
     def claim(self, name, bucket):
@@ -1435,8 +1505,18 @@ class Store:
     def garage(self, method, endpoint, body=None, query=None, missing_ok=False):
         if endpoint == "GetBucketInfo":
             bucket = query.get("id") or "id-" + query["globalAlias"]
-            return {**EMPTY, "id": bucket, "websiteAccess": bucket in self.websites}
+            return {
+                **EMPTY,
+                "id": bucket,
+                "websiteAccess": bucket in self.websites,
+                "quotas": self.limits.get(bucket, NO_LIMIT),
+            }
         if endpoint == "UpdateBucket":
+            if "quotas" in body:
+                if query["id"] in self.locked:
+                    raise SystemExit(f"{method} {endpoint}: 500")
+                self.limits[query["id"]] = body["quotas"]
+                return {}
             assert body == {"websiteAccess": {"enabled": False}}
             self.websites.discard(query["id"])
             return {}
@@ -1576,6 +1656,26 @@ def test_a_failed_revocation_fails_the_run_after_the_grants(store):
     # The other withdrawn key and the new grant do not wait for it.
     assert rights[STARS] == {}
     assert rights["factory-public/summits-s3"] == {"id-ukv-summits": {"read"}}
+
+
+def test_every_bucket_of_a_run_has_a_limit(store):
+    names = ("static", "factory-public", "stars-forecast")
+    limits = copy.deepcopy(store.limits)
+    assert set(limits) == {"id-" + name for name in names}
+    assert all(limit["maxSize"] and limit["maxObjects"] for limit in limits.values())
+    # A new claim's bucket too, and a changed limit comes back.
+    store.claim("summits-s3", "ukv-summits")
+    store.limits["id-static"] = NO_LIMIT
+    INIT.bootstrap()
+    assert store.limits == {**limits, "id-ukv-summits": limits["id-static"]}
+
+
+def test_a_failed_limit_fails_the_run_after_the_other_buckets(store):
+    store.limits.clear()
+    store.locked.add("id-static")
+    with pytest.raises(SystemExit, match="static"):
+        INIT.bootstrap()
+    assert set(store.limits) == {"id-factory-public", "id-stars-forecast"}
 
 
 def test_a_claimed_bucket_serves_no_website(store):
