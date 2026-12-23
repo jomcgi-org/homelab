@@ -101,6 +101,9 @@ def test_writer_schedules_and_credentials():
     # met.no budget: odd hours at minute 40, clear of the hub's even-hour
     # refresh and both three-hourly Stars refreshes.
     assert crons["hikes-refresh"]["spec"]["schedule"] == "40 1-23/2 * * *"
+    # Stars can start at minute 50 and needs the limit, so the Job ends by then.
+    refresh = crons["hikes-refresh"]["spec"]["jobTemplate"]["spec"]
+    assert (refresh["activeDeadlineSeconds"], refresh["backoffLimit"]) == (600, 1)
     assert crons["hikes-prune"]["spec"]["schedule"] == "10 * * * *"
     assert crons["hikes-catalogue"]["spec"]["schedule"] == "45 5 1 * *"
     # A crawl that WalkHighlands refused must not repeat three times.

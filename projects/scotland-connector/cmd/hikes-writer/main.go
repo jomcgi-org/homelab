@@ -15,8 +15,6 @@ import (
 	"os"
 	"regexp"
 	"sort"
-	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -59,6 +57,10 @@ func fetch(url string, consume func(io.Reader) error) error {
 		return err
 	}
 	defer res.Body.Close()
+	after := res.Header.Get("Retry-After")
+	if res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusServiceUnavailable && after != "" {
+		return throttled{httpStatus(res.StatusCode), retryAfter(after)}
+	}
 	if res.StatusCode != 200 {
 		return httpStatus(res.StatusCode)
 	}
@@ -223,6 +225,7 @@ func run(mode string) error {
 		merge(&data, routes)
 	}
 	now := time.Now().UTC()
+	refreshed := 0
 	switch mode {
 	case "catalogue", "bootstrap":
 		previous := m.Hills
@@ -246,30 +249,7 @@ func run(mode string) error {
 		}
 	case "refresh":
 		restoreLost(&data)
-		var successes atomic.Int64
-		jobs := make(chan *walk)
-		var workers sync.WaitGroup
-		pace := time.NewTicker(60 * time.Millisecond)
-		defer pace.Stop()
-		for range 8 {
-			workers.Go(func() {
-				for w := range jobs {
-					<-pace.C
-					u := fmt.Sprintf("https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=%.4f&lon=%.4f", w.Lat, w.Lon)
-					if err := fetch(u, func(r io.Reader) error { return forecast(r, w, now) }); err != nil {
-						log.Printf("walk %s: %v", w.ID, err)
-					} else {
-						successes.Add(1)
-					}
-				}
-			})
-		}
-		for i := range data.Walks {
-			jobs <- &data.Walks[i]
-		}
-		close(jobs)
-		workers.Wait()
-		if successes.Load() == 0 {
+		if refreshed = refresh(ctx, data.Walks, now); refreshed == 0 {
 			return fmt.Errorf("no successful forecasts")
 		}
 		data.Fetched = &now
@@ -305,7 +285,15 @@ func run(mode string) error {
 	if err != nil {
 		return err
 	}
-	return c.PublishLatest(ctx, bucket, ledger, os.Getenv("STATE_BUCKET"), index)
+	if err := c.PublishLatest(ctx, bucket, ledger, os.Getenv("STATE_BUCKET"), index); err != nil {
+		return err
+	}
+	// The readers have the snapshot. The failed Job tells the operator that most
+	// of it is old.
+	if mode == "refresh" && 2*refreshed < len(data.Walks) {
+		return fmt.Errorf("published, but only %d of %d walks have a new forecast", refreshed, len(data.Walks))
+	}
+	return nil
 }
 
 // publishHills downloads DoBIH, writes the content-named hill index and
