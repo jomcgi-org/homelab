@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -406,7 +407,11 @@ func (m *Manager) startLogin(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	code, err := m.opts.Adapter.StartDeviceFlow(ctx)
 	if err != nil {
-		m.opts.Logger.Error("codex device login start failed", "err", err)
+		// The adapter's error ends with the provider's whole answer. Keep only
+		// its status, or 0 without one.
+		var status int
+		_, _ = fmt.Sscanf(err.Error(), "oauth request returned %d", &status)
+		m.opts.Logger.Error("codex device login start failed", "error_type", metrics.ErrorType(err), "http_status", status)
 		m.setLogin(loginState{state: "failed", detail: "device code request failed"})
 		writeJSON(w, http.StatusBadGateway, map[string]string{"state": "failed", "reason": "device_code_failed"})
 		return
