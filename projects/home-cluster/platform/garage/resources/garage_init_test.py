@@ -1026,6 +1026,27 @@ def test_the_snapshot_garage_keeps_one_copy_and_its_own_rbac():
     assert profiles == ["snapshots"] * 3
 
 
+def test_a_stuck_run_ends():
+    import yaml
+
+    here = Path(__file__).parent
+    deadlines = {
+        (file, doc["kind"], doc["metadata"]["name"]): (
+            doc["spec"].get("jobTemplate", doc)["spec"].get("activeDeadlineSeconds")
+        )
+        for file in ("bootstrap.yaml", "garage-snapshots.yaml")
+        for doc in yaml.safe_load_all((here / file).read_text())
+        if doc and doc["kind"] in ("Job", "CronJob")
+    }
+    assert deadlines == {
+        ("bootstrap.yaml", "Job", "garage-secret-init"): 1800,
+        ("bootstrap.yaml", "CronJob", "garage-bootstrap"): 1800,
+        ("garage-snapshots.yaml", "Job", "garage-secret-init"): 1800,
+        ("garage-snapshots.yaml", "Job", "garage-bootstrap"): 1800,
+        ("garage-snapshots.yaml", "CronJob", "garage-bootstrap"): 1800,
+    }
+
+
 def test_the_snapshot_garage_runs_one_pod_on_each_agent_node(monkeypatch):
     # Agent nodes (Joe, 2026-12-03, projects/home-cluster/README.md).
     import yaml
