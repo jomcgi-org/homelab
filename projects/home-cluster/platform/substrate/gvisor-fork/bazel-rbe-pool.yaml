@@ -90,12 +90,15 @@ spec:
               - key: factory.jomcgi.dev/bazel-rbe
                 operator: In
                 values: ["true"]
+    # Request 6 CPU per pod (> half of an 11-CPU worker node) so the scheduler
+    # strictly places at most one bazel-rbe pod per dedicated worker node
+    # (WorkerPool CRD has no podAntiAffinity field).
     resources:
       limits:
         cpu: "6"
         memory: 12Gi
       requests:
-        cpu: 200m
+        cpu: "6"
         memory: 1Gi
 ---
 # Bounds WorkerPool/bazel-rbe to 1 replica per dedicated Bazel agent node on

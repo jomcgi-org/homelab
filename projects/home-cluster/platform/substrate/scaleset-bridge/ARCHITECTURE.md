@@ -43,18 +43,23 @@ concurrent restores on one node contend for host NVMe I/O and push the node root
 filesystem toward kubelet eviction (HOME-2537).
 
 - **One actor per labeled node.** `WorkerPool/bazel-rbe` HPA sets `maxReplicas: 2`
-  across two dedicated worker nodes and `bazel-scaleset` sets `runners.max: 2`.
+  across two dedicated worker nodes, requests 6 CPU per pod (> half of an
+  11-CPU worker node so the scheduler places at most one pod per node), and
+  `bazel-scaleset` sets `runners.max: 2`.
 - **Single restore per PR.** `.github/workflows/pr-checks-bazel-fork-shadow.yml`
   checks the warm seed and executes tests inside one `homelab-bazel-fork` job,
   then reports the check status from a lightweight `ubuntu-24.04` job.
 - **Fail-closed pre-flight checks.** Before `tagRefresh` creates a maintenance
   actor, it queries `prometheus.prometheus.svc:9090` and skips in under 1 second
-  unless every node hosting `substrate-bazel-rbe` meets all four floors:
+  unless every node hosting `substrate-bazel-rbe` meets all three floors:
   - `/var/lib/ate` free space at least 32 GiB (`ate-free-bytes`).
   - Root filesystem free ratio at least 0.25 (`node-root-free-ratio`, below the
     78% `NodeDiskCritical` threshold, matching both LVM and raw NVMe root disks).
   - Root I/O headroom at least 0.70 (`node-io-headroom`, stalling 30% or less).
-  - At least one free worker pod slot on the pool (`idle-runner-pool`).
+- **Non-starving maintenance scheduling.** When `tagRefresh` creates a
+  maintenance actor, `bazel-scaleset` (`ate-ci-runner` `0.5.13`) yields one
+  runner slot while the maintenance actor is active so `tagRefresh` is never
+  starved behind a PR queue while remaining workers keep serving PRs.
 - **Staleness alert.** `ate-ci-runner` exports
   `ate_ci_runner_warm_tag_timestamp_seconds`, and `RunnerWarmTagStale` alerts if
   the active warm tag is missing or older than 24 hours for 1 hour.
