@@ -199,6 +199,7 @@ The seeds hold static `settings.json` and `config.toml` files. They turn off plu
 - A run continues as new after 2,000 events or 15 MiB. It first finishes its update handlers and reads its signals.
 - An HTTP 409 answer is never retried.
 - Worker versioning is off, so a rollout replays each open run on the new code. Version gates in the workflow code and replay tests over recorded histories (`v2/worker/testdata/`) protect them.
+- Alert `FactoryV2StepFailing` reports a step that keeps failing, and `FactoryV2SchedulesStopped` reports that no pass succeeds ([rules](../home-cluster/platform/prometheus/resources/rules/factory-v2-runs.md)). `SandboxActorsNotStarting` reports an atespace whose actors do not start ([rule](../home-cluster/platform/prometheus/resources/rules/actor-starts.md)).
 
 ### `PRReviewWorkflow` and `candidate_review_v1`
 
@@ -216,7 +217,7 @@ stateDiagram-v2
 ```
 
 - **Signals are only wakeups:** `review-apply` reads the PR from GitHub again before it reviews and before it publishes. If the receiver cannot reach Temporal within 2 seconds, it only logs the error, and `github-reconcile` finds the PR.
-- **Shared admission:** reviews before and after the push take a slot from one table, so coders cannot starve other PRs. A waiting PR goes first after 600 seconds.
+- **Shared admission:** reviews before and after the push take a slot from one table, so coders cannot starve other PRs. A waiting PR goes first after 600 seconds. A review that does not ask for five minutes loses its place, so a dead one blocks nobody.
 - **Fresh at each publish:** required checks, human gates, approval of the exact head (`FACT-11`) and merge-group checks. A model re-run is a part of a new turn, so a reused review has none.
 - **Reuse:** `candidate_review_v1` stores the findings of a review. It reuses findings only, and never a verdict or an approval. One prompt builder serves both reviews, and it leaves out the PR number, the URL and the pull ref. The two reviews do not share a result yet, because only the work item sets the binding name that `basis_hash` covers.
 - **`basis_hash`:** covers each input that can change a review: repository, role, model, effort, image, prompts, title, body, trusted comments, base rules, invariants at the merge base, prior findings and scope (`v2/worker/review/basis.go`). No caller fills in the effort, the image or the prior findings yet. The commit, tree, branch, merge base and author App must match too, and the coverage must be complete. Any difference starts a new review.
@@ -242,7 +243,7 @@ stateDiagram-v2
 - **Publication:** `author-apply` verifies `patch.bundle` in an empty bare repository without hooks and checks its ancestry, commit and tree. It then pushes through `factory-push-guard` with its pod certificate and a GitHub App token. No other identity may push there.
 - **Queue removal (`HOME-1513-1`):** a merge conflict, a removal by hand or a red head starts another coder turn. After each other removal, also after a failed check of the merge group, a green head goes back to the queue twice at most. Then a person decides.
 - **Operator updates:** `work-item-steer` and `work-item-decide` check the operator, the head SHA, the revision and an idempotency key before they write history.
-- **Stop:** a stop first raises the stop generation in PostgreSQL. The push, the write of the PR and the queue entry each reserve an intent under the current generation. The run then takes the PR out of the queue and closes it with a comment (`HOME-138-1`).
+- **Stop:** a stop first raises the stop generation in PostgreSQL. The push, the write of the PR and the queue entry each reserve an intent under the current generation. The run then takes the PR out of the queue and closes it with a comment (`HOME-138-1`). It tries this for 24 hours, and an accepted stop comes before each other end of the run.
 
 ### `ScheduledPassWorkflow`
 
@@ -312,7 +313,7 @@ Delete a row when its work is live.
 | Semgrep evidence | `staged off`: `semgrepAppId` is 0 | HOME-121 |
 | Status pages | `factory.jomcgi.dev` has no data source, and the storyboard shows data of v1 only | HOME-2510, HOME-2498 |
 | Tracker runs | Each delegation leaves a `pending` agent run, and the page Agent runs has no phase data | HOME-2521 |
-| Alerts | 19 alert rules watch parts of v1, so they cannot fire. No alert reports a v2 workflow that fails | HOME-2513 |
+| Alerts | 19 alert rules watch parts of v1, so they cannot fire | HOME-2513 |
 | Lost CI start | Nothing starts `pr-checks` for a PR head that has no run | HOME-2514 |
 | Orphan sweep | The sweep skips the coder, reviewer and INTSEC atespaces, so a lost INTSEC actor keeps its worker | HOME-2516 |
 | Remains of v1 | Unused logins, keys and a namespace, and code that invariants and TLA+ models still name | HOME-2515, HOME-2506 |
