@@ -222,12 +222,14 @@ jobs:
           fi
 
           test_log="$(mktemp)"
+          bazel_profile="/tmp/bazel.profile.gz"
+          rm -f "${bazel_profile}"
           trap 'rm -f "${test_log}" "${warm_bazel}"' EXIT
 
           t0=$(date +%s)
           test_rc=0
           set +e
-          "${warm_bazel}" test "${test_flags[@]}" "${test_targets[@]}" 2>&1 | tee "${test_log}"
+          "${warm_bazel}" test "${test_flags[@]}" "--profile=${bazel_profile}" "${test_targets[@]}" 2>&1 | tee "${test_log}"
           test_rc=${PIPESTATUS[0]}
           set -e
           t_test=$(( $(date +%s) - t0 ))
@@ -251,16 +253,21 @@ jobs:
           t0=$(date +%s)
           parity_rc=0
           parity_failed=()
+          parity_timings=()
           run_parity_gate() {
             local gate_name="$1"
             shift
             echo "::group::Parity gate: ${gate_name}"
+            local g_start
+            g_start=$(date +%s)
             local rc=0
             set +e
             "$@"
             rc=$?
             set -e
+            local g_elapsed=$(( $(date +%s) - g_start ))
             echo "::endgroup::"
+            parity_timings+=("${g_elapsed}|${gate_name}|${rc}")
             if [[ "${rc}" -ne 0 ]]; then
               parity_failed+=("${gate_name}(exit ${rc})")
               parity_rc="${rc}"
@@ -441,6 +448,50 @@ jobs:
             echo "| Peak cgroup RAM / JVM RSS | ${mem_peak} / ${jvm_rss} |"
             echo "| /bazel-out disk | ${out_size} |"
             echo "| Stage timings | git=${t_git}s, sync=${t_sync}s, ratchets=${t_ratchet}s, test=${t_test}s, parity=${t_parity}s, total=**${t_total}s** |"
+            echo
+            if [[ "${#parity_timings[@]}" -gt 0 ]]; then
+              echo "#### Parity gate timings (slowest first)"
+              echo
+              echo "| Gate | Wall time | Exit |"
+              echo "| --- | ---: | ---: |"
+              printf '%s\n' "${parity_timings[@]}" | sort -t'|' -k1,1nr | while IFS='|' read -r g_s g_name g_rc; do
+                echo "| \`${g_name}\` | ${g_s}s | ${g_rc} |"
+              done
+              echo
+            fi
+            if [[ -s "${bazel_profile}" ]]; then
+              echo "#### Top 10 slowest Bazel actions"
+              echo
+              python3 - "${bazel_profile}" <<'PY' || true
+          import gzip, json, sys
+          with gzip.open(sys.argv[1], "rt", encoding="utf-8", errors="replace") as f:
+              data = json.load(f)
+          events = data.get("traceEvents", []) if isinstance(data, dict) else data
+          actions = [
+              e for e in events
+              if e.get("cat") == "action processing" and isinstance(e.get("dur"), (int, float))
+          ]
+          actions.sort(key=lambda e: e["dur"], reverse=True)
+          if actions:
+              print("| Action | Target | Duration |")
+              print("| --- | --- | ---: |")
+              for e in actions[:10]:
+                  name = str(e.get("name", "")).replace("|", "\\|")
+                  target = str((e.get("args") or {}).get("target", "")).replace("|", "\\|")
+                  dur_s = e["dur"] / 1_000_000.0
+                  print(f"| {name} | `{target}` | {dur_s:.2f}s |")
+          else:
+              print("_No slow actions executed (fully cached)._")
+          PY
+              echo
+              echo "<details>"
+              echo "<summary>Bazel analyze-profile (phases & critical path)</summary>"
+              echo
+              echo '```text'
+              "${warm_bazel}" analyze-profile "${bazel_profile}" 2>&1 || true
+              echo '```'
+              echo "</details>"
+            fi
           } >> "${GITHUB_STEP_SUMMARY}"
 
           final_rc=0
@@ -455,3 +506,13 @@ jobs:
             final_rc="${parity_rc}"
           fi
           exit "${final_rc}"
+
+      - name: Upload Bazel JSON trace profile (Perfetto)
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bazel-profile-${{ github.run_id }}-${{ github.run_attempt }}
+          path: /tmp/bazel.profile.gz
+          retention-days: 7
+          if-no-files-found: ignore
