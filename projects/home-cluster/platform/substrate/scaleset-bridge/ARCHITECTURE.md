@@ -18,7 +18,7 @@ flowchart LR
   TR -- "POST /warm + Suspend + CreateTag" --> MA["Maint actor (trusted)"]
   MA -- "gRPC :50052 (writable AC, TRUSTED_SCHEDULER)" --> NL
   NL -- "gRPC :50062 (PR)" --> WPR["nativelink-worker (6 PR replicas)"]
-  NL -- "gRPC :50061 (trusted)" --> WTR["nativelink-worker-trusted (2 trusted replicas)"]
+  NL -- "gRPC :50061 (trusted)" --> WTR["nativelink-worker-trusted (4 trusted replicas)"]
 ```
 
 ## Components and trust boundaries
@@ -31,7 +31,7 @@ flowchart LR
 | `bazel-scaleset-ate-ci-runner-tag-refresh` | `ate-system` | `deploy/values.yaml` (`tagRefresh`) | Tracks `main` on a rolling `bazel-rbe-t-*` tag chain. Runs `../gvisor-fork/bazel-seed-refresh/bazel-warm.sh` against writable NativeLink `:50052`, suspends asynchronously, verifies `/healthz`, and prunes old tags. | None (reads trusted `main` branch only) | `ate-client` API token, router mTLS cert |
 | `nativelink` | `nativelink` | `../../nativelink/resources/` | Runs on `factory.jomcgi.dev/bazel-rbe=true` with a dedicated `local-path` PVC (`nativelink-cache-v2`). Serves SHA-256 hash-verified CAS (`verify_size`, `verify_hash`), read-only AC + `PR_SCHEDULER` on `:50051`, writable AC + `TRUSTED_SCHEDULER` on `:50052`, trusted WorkerApi on `:50061`, and PR WorkerApi on `:50062`. | Remote execution and CAS/AC gRPC requests | None (`automountServiceAccountToken: false`) |
 | `nativelink-worker` | `nativelink` | `../../nativelink/resources/worker.yaml` | Runs 6 untrusted PR `rbe-ubuntu22-04` workers on `factory.jomcgi.dev/bazel-rbe=true` nodes (`PR_SCHEDULER` `:50062` only, `upload_ac_results_strategy: "never"`, Cilium blocks `:50052` and `:50061`, `16Gi` work `emptyDir`). | Hermetic PR Bazel action inputs from `nativelink` | None (`automountServiceAccountToken: false`, egress `:50051` + `:50062` only) |
-| `nativelink-worker-trusted` | `nativelink` | `../../nativelink/resources/worker-trusted.yaml` | Runs 2 trusted `rbe-ubuntu22-04` workers on `factory.jomcgi.dev/bazel-rbe=true` nodes exclusively for `tagRefresh` (`TRUSTED_SCHEDULER` `:50061`, writable AC `:50052`). Never executes unreviewed PR actions. | Trusted `main` Bazel action inputs only | None (`automountServiceAccountToken: false`, egress `:50052` + `:50061` only) |
+| `nativelink-worker-trusted` | `nativelink` | `../../nativelink/resources/worker-trusted.yaml` | Runs 4 trusted `rbe-ubuntu22-04` workers on `factory.jomcgi.dev/bazel-rbe=true` nodes exclusively for `tagRefresh` (`TRUSTED_SCHEDULER` `:50061`, writable AC `:50052`). Never executes unreviewed PR actions. | Trusted `main` Bazel action inputs only | None (`automountServiceAccountToken: false`, egress `:50052` + `:50061` only) |
 
 Untrusted PR runner actors and `nativelink-worker` pods never reach `:50052` or
 `:50061`. Per-actor `EgressPolicy` restricts PR runners to `:50051` (read-only

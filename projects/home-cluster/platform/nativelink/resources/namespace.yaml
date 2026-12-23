@@ -20,8 +20,8 @@ spec:
     pods: "16"
     requests.cpu: "8"
     requests.memory: 16Gi
-    limits.cpu: "40"
-    limits.memory: 48Gi
+    limits.cpu: "48"
+    limits.memory: 58Gi
     persistentvolumeclaims: "4"
 ---
 apiVersion: v1
