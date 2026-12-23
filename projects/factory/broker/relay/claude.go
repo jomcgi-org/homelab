@@ -460,14 +460,7 @@ func (c *Claude) forward(r *http.Request, body []byte, token string) (*http.Resp
 		}
 		req.Header.Set("Anthropic-Beta", betas)
 	}
-	client := http.DefaultClient
-	if c.Client != nil {
-		client = c.Client
-	}
-	// Never redirect the broker's credential, including to a subdomain.
-	copyClient := *client
-	copyClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := copyClient.Do(req)
+	resp, err := WithoutRedirects(c.Client).Do(req)
 	if err != nil {
 		cancel()
 		return nil, err

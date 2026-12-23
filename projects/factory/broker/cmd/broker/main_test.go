@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -24,11 +25,15 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/config"
+	"github.com/jomcgi/homelab/projects/factory/broker/grant"
 	"github.com/jomcgi/homelab/projects/factory/broker/internal/fakes"
 	"github.com/jomcgi/homelab/projects/factory/broker/metrics"
 	"github.com/jomcgi/homelab/projects/factory/taskpin"
 	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/quota"
+	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/store"
 	authenticationv1 "k8s.io/api/authentication/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -367,6 +372,48 @@ claude:
 			t.Fatalf("last event = %q, %v", rest, err)
 		}
 	})
+}
+
+// The refresh request carries the refresh token, and a 307 or 308 repeats the
+// request at the address that it names.
+func TestGrantRefreshFollowsNoRedirect(t *testing.T) {
+	var followed atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { followed.Add(1) }))
+	t.Cleanup(other.Close)
+	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		var asked atomic.Int32
+		issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			asked.Add(1)
+			http.Redirect(w, r, other.URL+r.URL.Path, status)
+		}))
+		t.Cleanup(issuer.Close)
+		cfg := config.Defaults()
+		cfg.Namespace = "factory"
+		cfg.ActorJWT.Issuer = issuer.URL
+		cfg.Codex.AuthIssuer = issuer.URL
+		client := fake.NewSimpleClientset(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: cfg.Codex.SecretPrefix + cfg.Codex.Grant, Namespace: cfg.Namespace}})
+		expiry := time.Now().Add(5 * 24 * time.Hour)
+		access := fakes.AccessToken("acct-1", expiry, "seed")
+		grants := &store.SecretStore{Client: client, Namespace: cfg.Namespace, NamePrefix: cfg.Codex.SecretPrefix}
+		if err := grants.SaveGrant(store.Grant{Name: cfg.Codex.Grant, LastRefresh: time.Now().UTC(), TokenBundle: store.TokenBundle{
+			AccessToken: access, RefreshToken: "refresh-fixture", ExpiresAt: expiry, AccountID: "acct-1",
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		d, err := build(context.Background(), cfg, client, quota.NewStore(), metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.grants.RefreshRejected(context.Background(), access); !errors.Is(err, grant.ErrUnavailable) {
+			t.Errorf("refresh answered with %d returned %v, want %v", status, err, grant.ErrUnavailable)
+		}
+		if asked.Load() == 0 {
+			t.Fatalf("no refresh request reached the issuer that answers with %d", status)
+		}
+	}
+	if got := followed.Load(); got != 0 {
+		t.Errorf("%d refresh requests reached the redirect target", got)
+	}
 }
 
 // With a separate admin listener, the relay port serves no admin, connector

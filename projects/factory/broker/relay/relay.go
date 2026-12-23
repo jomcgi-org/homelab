@@ -41,6 +41,7 @@ const (
 	ErrLoginRequired        = "codex_login_required"
 	ErrGrantUnavailable     = "codex_grant_unavailable"
 	ErrQuotaExhausted       = "codex_quota_exhausted"
+	ErrUpstream             = "codex_upstream_error"
 	ErrUpstreamUnreachable  = "codex_upstream_unreachable"
 	ErrRequestTooLarge      = "request_too_large"
 	ErrRelayBusy            = "relay_busy"
@@ -481,6 +482,9 @@ func (rl *Relay) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 			v2Guard.cleanZero = true
 		}
 	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return writeError(w, http.StatusBadGateway, ErrUpstream, "upstream_error", nil)
+	}
 	return rl.stream(w, resp, observer)
 }
 
@@ -625,11 +629,7 @@ func (rl *Relay) forward(ctx context.Context, r *http.Request, rt route, body []
 	}
 	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
 	req.Header.Set("Chatgpt-Account-Id", tok.AccountID)
-	client := rl.Client
-	if client == nil {
-		client = http.DefaultClient
-	}
-	resp, err := client.Do(req)
+	resp, err := WithoutRedirects(rl.Client).Do(req)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -648,6 +648,18 @@ func (rl *Relay) forward(ctx context.Context, r *http.Request, rt route, body []
 	}
 	resp.Body = readerBody
 	return resp, nil
+}
+
+// WithoutRedirects copies a client so that it returns a redirect instead of
+// following it. A followed redirect can send the account header, the request
+// body and, to a subdomain, the provider credential to another address.
+func WithoutRedirects(client *http.Client) *http.Client {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	c := *client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &c
 }
 
 // responseBody starts its watchdog at response headers, before any read.
