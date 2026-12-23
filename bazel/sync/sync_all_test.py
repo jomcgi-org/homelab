@@ -58,7 +58,9 @@ class Workspace:
             self.write(rel, "#!/usr/bin/env bash\nset -eu\n" + body, 0o755)
         for tool in _TOOLS:
             (root / "bin" / tool).symlink_to(shutil.which(tool))
-        shutil.copy(os.environ["SYNC_ALL"], root / "bazel/sync/sync-all.sh")
+        sync_all = root / "bazel/sync/sync-all.sh"
+        shutil.copyfile(os.environ["SYNC_ALL"], sync_all)
+        sync_all.chmod(0o755)
 
     def write(self, rel: str, text: str, mode: int = 0o644) -> None:
         path = self.root / rel
