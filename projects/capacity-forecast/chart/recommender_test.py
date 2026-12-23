@@ -32,9 +32,10 @@ WORKLOAD = {
 }
 
 
-def usage(p99, request, slots=SLOTS, limits=(), oom_kills=(), pods=1):
+def usage(p99, request, slots=SLOTS, limits=(), oom_kills=(), pods=1, peak=None):
     return {
         "p99": [p99 * MIB],
+        "peak": [(p99 if peak is None else peak) * MIB],
         "slots": [slots],
         "requests": [request * MIB] * pods,
         "limits": [limit * MIB for limit in limits],
@@ -80,6 +81,28 @@ def test_proposal_is_bounded_and_ignores_small_changes(measured, proposed, actio
     assert (row["proposed_mib"], row["action"], row["holds"]) == (proposed, action, [])
 
 
+@pytest.mark.parametrize(
+    ("measured", "proposed", "action"),
+    [
+        # A 90-minute burst is under 1% of the week, so the percentile misses it.
+        (usage(700, 1536, peak=900), 928, "change"),
+        (usage(700, 1536, peak=1400), 1408, "keep"),
+        # A peak above the request stops the shrink and asks for no increase.
+        (usage(700, 1536, peak=3000), 1536, "keep"),
+        (usage(1000, 768, peak=1400), 1120, "change"),
+    ],
+)
+def test_a_smaller_request_still_covers_the_peak(measured, proposed, action):
+    row = recommender.recommend(WORKLOAD, measured, MARGIN)
+    assert (row["proposed_mib"], row["action"], row["holds"]) == (proposed, action, [])
+
+
+def test_a_last_sample_at_the_edge_of_the_week_gives_a_report():
+    # A slot looks back five minutes and still finds it. The raw range does not.
+    row = recommender.recommend(WORKLOAD, {**usage(700, 1536), "peak": []}, MARGIN)
+    assert row["peak_mib"] == 700
+
+
 def test_fifteen_percent_is_a_limit_of_its_own():
     # From 2560Mi the 15 percent limit is 384Mi, far above 128Mi.
     wide = {**WORKLOAD, "max": "8Gi"}
@@ -100,9 +123,11 @@ def test_fifteen_percent_is_a_limit_of_its_own():
         ),
         (
             usage(700, 1536, pods=0),
-            "running pods do not share one memory request",
+            "no memory request found on a running pod",
         ),
         (usage(700, 1536, oom_kills=(1,)), "an OOM kill can hide the real peak"),
+        # A check states what must hold, so an unknown coverage fails it.
+        (usage(700, 1536, slots=float("nan")), "samples cover nan% of seven days"),
     ],
 )
 def test_weak_evidence_holds_the_change(measured, reason):
@@ -181,8 +206,12 @@ def test_queries_select_the_running_container(tmp_path):
         f'kube_pod_container_resource_limits{{{state},resource="memory",pod="old"}}': "1024x2016",
         'kube_pod_status_phase{job="kube-state-metrics",namespace="trial",pod="new",phase="Running"}': "1x2016",
         'kube_pod_status_phase{job="kube-state-metrics",namespace="trial",pod="old",phase="Running"}': "0x2016",
-        # The kill was days ago, on a pod that no longer exists.
+        # The kill was six days ago, on a pod that no longer exists.
         f'kube_pod_container_status_last_terminated_reason{{{state},pod="old",reason="OOMKilled"}}': "_x99 1x9 stale",
+        f'kube_pod_container_status_last_terminated_timestamp{{{state},pod="old"}}': "_x99 29700x9 stale",
+        # A recent exit for another reason is no OOM kill.
+        'kube_pod_container_status_last_terminated_reason{job="kube-state-metrics",namespace="trial",container="gappy",pod="g",reason="Error"}': "1x2016",
+        'kube_pod_container_status_last_terminated_timestamp{job="kube-state-metrics",namespace="trial",container="gappy",pod="g"}': "600000x2016",
     }
     # The metric names that capacity-shadow.yml records.
     recorded = {
@@ -200,10 +229,11 @@ def test_queries_select_the_running_container(tmp_path):
         }
     expected = {
         "p99": [{"labels": "{}", "value": 900}],
+        "peak": [{"labels": "{}", "value": 900}],
         "slots": [{"labels": "{}", "value": SLOTS}],
         "requests": [{"labels": '{pod="new"}', "value": 768}],
         "limits": [{"labels": '{pod="new"}', "value": 3072}],
-        "oom_kills": [{"labels": "{}", "value": 1}],
+        "oom_kills": [{"labels": "{}", "value": 29700}],
     }
     queries = recommender.usage_queries("trial", "api")
     gappy = recommender.usage_queries("trial", "gappy")
@@ -212,6 +242,8 @@ def test_queries_select_the_running_container(tmp_path):
     checks = [(queries[name], samples) for name, samples in expected.items()]
     checks += [
         (gappy["p99"], [{"labels": "{}", "value": 40}]),
+        (gappy["peak"], [{"labels": "{}", "value": 900}]),
+        (gappy["oom_kills"], []),
         (gappy["slots"], [{"labels": "{}", "value": SLOTS - 500}]),
     ]
     checks += [(expression, []) for expression in absent.values()]
@@ -240,7 +272,51 @@ def test_queries_select_the_running_container(tmp_path):
                     {"expr": expression, "eval_time": "7d", "exp_samples": samples}
                     for expression, samples in checks
                 ],
-            }
+            },
+            # One scrape between two five-minute slots sees the peak and the kill,
+            # and the next one sees another exit. promtool stops at 10,000 samples,
+            # so this week has two minutes between scrapes.
+            {
+                "interval": "2m",
+                "input_series": [
+                    {"series": name, "values": values}
+                    for name, values in {
+                        f'{memory},pod="new"}}': "40x1000 900 40x4038",
+                        f'kube_pod_container_status_last_terminated_reason{{{state},pod="new",reason="OOMKilled"}}': "_x1001 1 stale",
+                        f'kube_pod_container_status_last_terminated_reason{{{state},pod="new",reason="Error"}}': "_x1002 1x4037",
+                        f'kube_pod_container_status_last_terminated_timestamp{{{state},pod="new"}}': "_x1001 120060 120200x4037",
+                    }.items()
+                ],
+                "promql_expr_test": [
+                    {
+                        "expr": queries[name],
+                        "eval_time": "7d",
+                        "exp_samples": [{"labels": "{}", "value": value}],
+                    }
+                    for name, value in (("peak", 900), ("oom_kills", 120200))
+                ],
+            },
+            # A living pod still shows a kill that is almost eight days old.
+            {
+                "interval": "1h",
+                "input_series": [
+                    {
+                        "series": f'kube_pod_container_status_last_terminated_reason{{{state},pod="new",reason="OOMKilled"}}',
+                        "values": "1x192",
+                    },
+                    {
+                        "series": f'kube_pod_container_status_last_terminated_timestamp{{{state},pod="new"}}',
+                        "values": "3600x192",
+                    },
+                ],
+                "promql_expr_test": [
+                    {
+                        "expr": queries["oom_kills"],
+                        "eval_time": "8d",
+                        "exp_samples": [],
+                    }
+                ],
+            },
         ],
     }
     path = tmp_path / "queries_test.yml"
@@ -352,7 +428,7 @@ def run(tmp_path, capsys):
 
 
 def test_a_dry_run_reports_a_change_and_never_calls_the_tracker(run):
-    cluster = Cluster(WORKLOAD, usage(700, 1536), scores())
+    cluster = Cluster(WORKLOAD, usage(700, 1536, peak=720), scores())
     assert run(cluster) == [
         {
             "container": "trial/api",
@@ -361,6 +437,7 @@ def test_a_dry_run_reports_a_change_and_never_calls_the_tracker(run):
             "request_mib": 1536,
             "proposed_mib": 896,
             "p99_mib": 700.0,
+            "peak_mib": 720.0,
             "coverage": 1.0,
             "gate": [],
         }

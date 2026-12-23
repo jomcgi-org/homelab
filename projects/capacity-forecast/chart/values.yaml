@@ -32,7 +32,7 @@ recommender:
   schedule: "15 8 * * 3"
   pythonImage: "docker.io/library/python:3.13-alpine3.22@sha256:e81548ac35b07a3bd4805f275107592ef458b1e893c0e04d45aedaa19416cca5"
   # The request is the seven-day 99th percentile plus this share, the rule for
-  # steady services since HOME-142.
+  # steady services since HOME-142. A smaller request also covers the peak.
   margin: 0.1
   # Off is a dry run. The Timestral shadow did not pass its gate (HOME-1933).
   # On, a change that passes the gate becomes a HOME issue. It then needs a
