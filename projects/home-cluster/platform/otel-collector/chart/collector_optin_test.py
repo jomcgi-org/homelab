@@ -899,6 +899,21 @@ def test_factory_sandbox_worker_logs_stay_on_the_node(tmp_path, rule):
     assert set(_export_pod_logs(tmp_path, cases, expected, without)) == expected
 
 
+def test_factory_pod_logs_name_the_workload_by_its_app_label(tmp_path):
+    cases = {
+        "pod with an app label": ("shop", {"app.kubernetes.io/name": "till"}, True),
+        "pod without an app label": ("shop", {"app": "till"}, True),
+    }
+    exported = _export_pod_logs(tmp_path, cases, cases)
+    assert {
+        line: attributes["k8s.workload.name"] for line, attributes in exported.items()
+    } == {
+        "pod with an app label": "till",
+        # Nothing owns these pods, so the container names this one.
+        "pod without an app label": "worker",
+    }
+
+
 def test_factory_node_agent_pipelines():
     docs = _render_overlay("values-factory")
     config = _named_collector_config(docs, LOGS)

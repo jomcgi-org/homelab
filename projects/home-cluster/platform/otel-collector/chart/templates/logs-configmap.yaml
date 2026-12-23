@@ -450,14 +450,16 @@ data:
             - k8s.daemonset.name
             - k8s.job.name
             - k8s.cronjob.name
+          # The processors below and queries read these attributes, so their names
+          # are fixed here: the collector's default name for a label can change
+          # with an upgrade, as it did with 0.167.0.
           labels:
-            - key: app.kubernetes.io/name
+            - tag_name: k8s.pod.label.app.kubernetes.io/name
+              key: app.kubernetes.io/name
               from: pod
-            - key: app.kubernetes.io/component
+            - tag_name: k8s.pod.label.app.kubernetes.io/component
+              key: app.kubernetes.io/component
               from: pod
-            # filter/sandbox-workers reads this one. Its name is fixed here,
-            # because the collector's default name for a label can change with
-            # an upgrade, as it did with 0.167.0.
             - tag_name: ate.worker_pool
               key: ate.dev/worker-pool
               from: pod
@@ -493,7 +495,7 @@ data:
         log_statements:
           - context: resource
             statements:
-              - set(resource.attributes["k8s.workload.name"], resource.attributes["k8s.pod.labels.app.kubernetes.io/name"]) where resource.attributes["k8s.workload.name"] == nil and resource.attributes["k8s.pod.labels.app.kubernetes.io/name"] != nil
+              - set(resource.attributes["k8s.workload.name"], resource.attributes["k8s.pod.label.app.kubernetes.io/name"]) where resource.attributes["k8s.workload.name"] == nil and resource.attributes["k8s.pod.label.app.kubernetes.io/name"] != nil
               - set(resource.attributes["k8s.workload.name"], resource.attributes["k8s.deployment.name"]) where resource.attributes["k8s.workload.name"] == nil and resource.attributes["k8s.deployment.name"] != nil
               - set(resource.attributes["k8s.workload.name"], resource.attributes["k8s.statefulset.name"]) where resource.attributes["k8s.workload.name"] == nil and resource.attributes["k8s.statefulset.name"] != nil
               - set(resource.attributes["k8s.workload.name"], resource.attributes["k8s.daemonset.name"]) where resource.attributes["k8s.workload.name"] == nil and resource.attributes["k8s.daemonset.name"] != nil
