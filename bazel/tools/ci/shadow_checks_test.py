@@ -161,6 +161,7 @@ def test_shadow_workflow_includes_merge_group_and_non_docker_parity_gates(jobs):
     workflow = yaml.safe_load(WORKFLOW.read_text())
     on_block = workflow.get("on", workflow.get(True))
     assert "merge_group" in on_block
+    assert workflow["permissions"] == {"contents": "read", "packages": "read"}
     assert "github.event_name == 'merge_group'" in jobs["shadow-runner"]["if"]
 
     checks_run = step_by_name(
@@ -175,5 +176,20 @@ def test_shadow_workflow_includes_merge_group_and_non_docker_parity_gates(jobs):
         "//bazel/tla:drift",
         "activation.go",
         "collector_optin_test",
+        "//bazel/images:push_all",
+        "mirror-chart.py",
+        "check_bundles.py",
+        "//bazel/tools/format/invariants:check_invariants",
+        "bazel-sync --check",
+        "check-publishers.sh",
+        "check-migration-ordering.sh",
+        "check-commit-msg-ascii.sh",
+        "validate-hooks-executable.sh",
+        "check_readme_structure.py",
+        "//bazel/tools/format/doc_links:check_doc_links",
+        "check_helm_deps.py",
+        "//bazel/helm/gazelle:gazelle_test",
+        "--frozen-lockfile",
+        "release_package_test",
     ):
         assert gate in checks_run, f"missing parity gate {gate!r} in shadow workflow"
