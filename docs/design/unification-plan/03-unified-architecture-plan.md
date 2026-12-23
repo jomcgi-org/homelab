@@ -1,0 +1,684 @@
+# Unified design system: architecture plan
+
+Assessment draft, 2026-12-22, on branch `t3/design-system-unification-plan`.
+It changes no production file. Each rule change in it needs Joe's decision
+(section 12).
+
+Read it with the [audit](01-inventory-and-ux-audit.md), the
+[ten directions](02-aesthetic-directions.md) and [showcase.html](showcase.html).
+The showcase is the working proof of sections 4 to 6.
+
+## 1. What changes
+
+| Part | Today | After |
+| --- | --- | --- |
+| Colour and type values | Three visual families. At least nine hand copies of the values | One `tokens.json`. Each surface loads a generated file |
+| Components | 8 status marks, 6 chart themes, 5 diagram styles, 5 tables, 4 segmented controls | One piece kit with two bindings: plain HTML and React |
+| Interactive artifacts | Local only. A page cannot save, sync, know its reader or call an agent | A typed block. It runs local on a public page and live in Roam behind sign-in |
+| Guidance | 14 files with 19 contradictions | `docs/visuals.md` is the one law. A surface guide adds only its own limits |
+| Checks | The site only. The Bosun lint warns after the page is public | Token gates in CI. A blocking lint and a render gate run before a page is stored |
+| Look | Each surface picks its own shape and font | One direction: a token set and one grammar file, chosen by Joe |
+
+The audit counts are in sections 2, 6 and 8 of the audit.
+
+## 2. Fixed inputs
+
+**Joe's decision, 2026-12-22.** His words: "Zero local Vs shared wood be good,
+unless it's outside of Auth we should default to roam & It should be what we
+use for artifacts". This plan reads it as three rules:
+
+1. Signed-in interactive content and agent-made artifacts run in Pi Roam by
+   default, with shared state.
+2. Content outside sign-in is static and keeps its state local.
+3. Both use the same tokens and the same pieces.
+
+**The guide stays the law.** [docs/visuals.md](../../visuals.md) keeps the
+neutral ladder, "The interface is ink", colour only in data, and the gates. A
+new palette, hue, font or radius needs Joe's decision.
+
+**The site rules stay.** `projects/jomcgi-site/web/DESIGN.md` requirement 1
+keeps Astryx first on React surfaces. Rendered pages are checked at 390 px and
+1360 px in both schemes.
+
+**Roam facts that shape the plan.** The research note
+[_research/roam-chord-rex.md](_research/roam-chord-rex.md) holds the sources.
+
+- Roam is a public alpha. Its first release was 2026-12-21.
+- An agent-made page fits Roam's HTML widget: one file of at most 2 MiB in a
+  sandboxed frame, with shared state, presence and a send call.
+- Roam passes no theme and no tokens into a widget. Our page must carry them.
+- Bosun cannot publish into Roam today. A bridge is needed.
+- Roam has its own sign-in. It has no OIDC client. A sign-in provider plugin
+  can accept a subject, a name and groups.
+- A Viewer can read and change widget state. Read-only readers or hidden data
+  need a reviewed plugin.
+- Chord, the runtime under Roam, had breaking changes in 13 of its last 14
+  documented releases.
+
+## 3. The layers
+
+```mermaid
+flowchart LR
+  canon[docs/visuals.md] -->|sets rules for| tokens[tokens.json]
+  tokens -->|generates| outputs[one file per surface]
+  outputs -->|colours| pieces[piece kit]
+  pieces -->|compose into| blocks[typed blocks]
+  blocks -->|run in| hosts[static, Roam, sites, chat, raster]
+  gates[gates] -->|stop a failing| hosts
+  gates -->|measure| tokens
+```
+
+| Layer | Holds | Changes when |
+| --- | --- | --- |
+| Canon | Rules, gates, the chosen direction, the exceptions list | Joe decides |
+| Tokens | One value for each role, light and dark | A gate fails, or Joe picks a new colourway |
+| Outputs | The same values in each surface's own names | Tokens change. Never by hand |
+| Pieces | Structure and behaviour of each part. No colour literal | A piece gains a state or a fix |
+| Blocks | A manifest: state schema, actions, rights, static render | A new kind of interactive content appears |
+| Hosts | Where a page runs and what it can reach | Infrastructure changes |
+| Gates | Checks that block a failing token, piece or page | A defect class escapes |
+
+A **direction** is two things: the token values and one stylesheet. The
+stylesheet holds about 50 lines of structure tokens and at most 300 lines of
+grammar. Content markup never changes. The showcase proves this: its four
+pages are byte-identical under all ten directions.
+
+## 4. Tokens: one source, generated outputs
+
+### 4.1 One file
+
+The canonical file holds 29 colour roles for light and dark. The prototype is
+[tokens/tokens.json](tokens/tokens.json).
+
+| Group | Roles |
+| --- | --- |
+| Planes | `ground`, `surface`, `band`, `inverse`, `highlight` |
+| Ink | `ink`, `ink2`, `onInverse`, `onInverse2`, `onHighlight` |
+| Lines | `line`, `edge`, `hairline` |
+| State | `good`, `bad`, `warn` |
+| Data | `focal`, `comparison`, `third`, with `onFocal`, `onComparison`, `onThird` and three tints |
+| Interface | `action`, `onAction`, `select`, `focus` |
+
+A role names a job, never a colour. The guide has no focus token today, and the
+audit found four interface blues (C1, C2, C16). `action`, `select` and `focus`
+close that gap. In the house direction all three are ink.
+
+Structure tokens belong to the direction's grammar file: font families, title
+scale, corner radius, rule weights, the spacing unit and the chart switches.
+
+### 4.2 Generated outputs
+
+| Output | Consumer | Replaces |
+| --- | --- | --- |
+| `house-3.css` token block | Bosun artifacts, Roam widgets, notes viewer, Hindsight viewer, runbook pages, the join page | `house-2.css` values, `notes.css`, `app.css`, the runbook `STYLE` string, the join page `_STYLE` string |
+| Astryx palette block | `jomcgi.dev`, the factory landing page | Two hand-kept `palette.css` files |
+| `vega-lite.json`, `mermaid.json`, table constants | Discord inline images | `render/theme/` and the literals in `render/src/table.rs` |
+| Go constants | Alert graphs and alert posts | Literals in `alert-relay/graph.go` and `main.go` |
+| `t3-bridge.css` | Inline HTML in a chat host | Nothing today. Each reply invents its own |
+| `tokens.flat.json` | A host that injects values; block manifests | Nothing today |
+
+[tokens/out/](tokens/out/README.md) holds a prototype of each output except
+the Go constants and the table constants.
+
+### 4.3 Rules
+
+1. **No hand copy.** A surface that cannot load a generated file gets its own
+   generator. Go, Rust and Python surfaces get constants.
+2. **Generated files are checked in.** A CI check generates them again and
+   fails on any byte difference.
+3. **Token gates run on each change.** Section 9 lists them.
+4. **Published house files stay frozen.** Pages pin a version by hash, as
+   today. A token change makes a new version.
+5. **Data hues colour data only.** The adapters map today's blue accents onto
+   `action`, which is ink.
+6. **A host can own the ground.** The chat bridge and a Roam plugin take the
+   neutrals from the host. The data hues are checked again at 3:1 on that
+   ground.
+7. **A raster has one ground.** Discord images use the light values on opaque
+   `#FFFFFF`. All ten directions pass 3:1 there.
+
+### 4.4 What the prototype measured
+
+`tools/gates.mjs` takes 1,368 measurements over ten directions and four
+colourways. Revision 4 of the tokens has 0 hard failures, 0 warnings and 0 hue
+exceptions. The full table is in [tokens/gate-report.md](tokens/gate-report.md).
+
+The toolkit also checked the claims in `docs/visuals.md`. Seven of eight agree.
+One differs: gate 4, hierarchy.
+
+| Colourway, light | Focal contrast | Context line contrast | Gate 4 by contrast | Gate 4 by OKLab distance |
+| --- | --- | --- | --- | --- |
+| Jasper | 3.07:1 | 3.50:1 | fails | passes (0.370 against 0.366) |
+| Peach | 3.09:1 | 3.50:1 | fails | passes (0.371) |
+| Russet | 3.09:1 | 3.50:1 | fails | passes (0.368) |
+| Eosine | 3.07:1 | 3.50:1 | fails | fails by 0.001 (0.365) |
+
+A saturated orange reads stronger than a grey of slightly higher contrast,
+because WCAG contrast ignores chroma. Decision D4 asks Joe how to word the gate.
+
+## 5. Pieces: one kit, two bindings
+
+### 5.1 The bindings
+
+| Binding | Surfaces | Form |
+| --- | --- | --- |
+| Plain | Bosun artifacts, Roam widgets, Go and Python pages, chat frames, static exports | Semantic HTML with class names, `pieces.css`, and an optional `pieces.js` |
+| React | `jomcgi.dev`, the factory landing page, Roam plugins | The Astryx component where one fits, themed by the generated palette. Where none fits, a shared component that renders the plain markup |
+
+Astryx stays first on React surfaces. The kit serves every surface that has no
+React, and it fills the parts that Astryx lacks. A catalog page renders each
+piece in both bindings, and a screenshot comparison keeps them equal.
+
+### 5.2 Rules built into every piece
+
+1. **No colour literal.** A piece reads roles only.
+2. **No inline `style` attribute.** The site CSP is `style-src 'self'`.
+3. **Container queries.** A widget frame can be narrower than the phone.
+4. **A chart is a table.** The script draws an SVG from the table at true pixel
+   size. With no script the reader gets the table.
+5. **A state is a shape and a word.** Colour only repeats good, warning and bad.
+6. **Touch.** A control is at least 44 × 44 px. An input uses 16 px text.
+7. **Every interactive piece shows these states:** loading, stale, pending,
+   sent, done, refused and disconnected.
+8. **Shared items have ids.** Roam loses data when two people change an array
+   by index.
+
+### 5.3 Catalog
+
+R is report, E is explainer, D is decision, C is console, I is inline graphic.
+
+| Piece | Job | Replaces today | Used by |
+| --- | --- | --- | --- |
+| Hero | Claim title with its numbers, lede, 2 to 4 facts | `.hero`, `.factory-head`, `.kicker` + `h1` | R E D C |
+| Stats | 2 to 4 numbers, one marked as the lead | `.stats`, leaderboard stat block, `.row b` | R C |
+| Figure | Claim, chart or flow, one source line | `.figure`, `DashboardChart`, runbook `graph()` | R E D I |
+| Chart | A table drawn as line, bars or paired bars | 6 chart themes | R D C I |
+| Flow | Nodes and verb edges, top to bottom on a phone | 5 diagram styles | E I |
+| Steps, Timeline | Ordered steps with a state; dated events | `ol.steps`, Astryx Stepper, `.event` list | E R |
+| Compare | 2 to 4 options, the pick first and named | `.compare`, `.decision-choices` | D |
+| Spec rows | Label and value rows | Chip rows, `.row` | all |
+| Table | Numbers right-aligned; stacks or scrolls on a phone | 5 tables | R D C |
+| Callout | Note, good, warning or bad, with the word | `.callout`, `.factory-notice`, `.status-msg` | all |
+| State | One mark and word for each state | 8 status marks | C R E |
+| Meter | Used against a limit | Hindsight `.bar-svg`, slot counts | C R |
+| Code | Scrolls inside its own box | 4 code blocks | E |
+| Foot | Source, metric, as-of date, author | `.page-foot`, "Updated" sentences | all |
+| Button, Segmented, Tabs, Toggle, Field, Filter bar | Controls | 4 segmented controls, 6 tab and filter styles | C D |
+| Rows | A list of records that open in place | `/factory` rows, Hindsight cards | C |
+| Action bar | The decision buttons, fixed to the bottom edge on a phone | Nothing shared today | D C |
+| Live frame, Presence, Sync, Ballot, Dispatch, Action log, Payload | Shared state and typed actions (section 6) | Nothing today | D C |
+| Empty, Loading, Stale, Failed | What is missing and what to do | Only `/factory` has "Did not load" | all |
+
+The audit lists these as missing on every surface: a shared decision card, a
+chart footer, the loading and failed marks, a sideways-scroll cue and a phone
+form for a wide diagram. Compare, Foot, the four state pieces, Table and Flow
+supply them.
+
+### 5.4 Archetypes
+
+| Archetype | The reader asks | First phone screen | Main pieces |
+| --- | --- | --- | --- |
+| Report | What happened, and is it good? | Claim title and the lead number | Hero, Stats, Figure, Table, Foot |
+| Explainer | How does it work? | Claim title and the first step of the path | Hero, Flow, Steps, Code, Key |
+| Decision | What do I pick, and why? | The question and the recommended option | Hero, Compare, Figure, Action bar, Dispatch |
+| Console | What needs me now? | The count that needs action and its rows | Hero, Stats, Tabs, Filter bar, Rows, Meter |
+| Inline graphic | One finding, inside a chat reply | The whole figure | Figure with one Chart or one Flow |
+
+The audit found seven content types with no template. Each maps to an archetype.
+
+| Missing type | Archetype | Added piece |
+| --- | --- | --- |
+| Decision card | Decision | none |
+| Plan | Explainer | Steps with owners |
+| Incident review | Report | Timeline |
+| Status update | Report | none |
+| Before-and-after proof | Report | Figure pair |
+| Timeline of a delivery | Explainer | Timeline |
+| Test evidence | Report | Table with State |
+
+**Inline images need a phone layout.** A 760 px image in a phone chat column is
+shown near 340 px wide, so 12 px text reads as 5 px. The inline archetype lays
+out at 380 px and renders at 2x. Its text then keeps its true size.
+
+### 5.5 One state language
+
+Ten surfaces use ten vocabularies today (audit section 7.3). The kit has one.
+
+| State | Word | Shape | Colour role |
+| --- | --- | --- | --- |
+| Waiting | Queued | Open square | `ink` |
+| In progress | Running | Half-filled square | `ink` |
+| With a reviewer | In review | Square with a cut corner | `ink` |
+| Needs a person | Blocked | Triangle | `warn` |
+| Went wrong | Failed | Cross | `bad` |
+| Accepted | Merged | Filled square | `ink` |
+| Live and verified | Shipped | Filled square with a tick | `ink` |
+
+Only Blocked and Failed take a colour, so a hue on a state always means
+"look here". A person has a round mark. An agent has a square mark. The
+grammar file may redraw a shape. It may not change a word or drop one.
+
+## 6. Blocks: typed interactive content
+
+### 6.1 The contract
+
+A block is a piece of interactive content with a manifest. The manifest lets a
+host check the content before it runs, and lets an agent write data instead of
+script.
+
+```json
+{
+  "block": "decision",
+  "version": 1,
+  "archetype": "decision",
+  "state": {
+    "type": "object",
+    "properties": {
+      "votes": { "type": "object", "additionalProperties": { "enum": ["garage", "rustfs"] } }
+    }
+  },
+  "actions": {
+    "decision.pick": {
+      "payload": { "type": "object", "required": ["option"], "properties": { "option": { "enum": ["garage", "rustfs"] } } },
+      "right": "act",
+      "to": "author-agent"
+    }
+  },
+  "static": "The page shows every option and the recommended one with no script."
+}
+```
+
+| Field | Rule |
+| --- | --- |
+| `version` | A state shape change raises it and ships a migration |
+| `state` | JSON Schema. Shared items are keyed by id |
+| `actions` | Each has a payload schema, the right it needs and its receiver |
+| `static` | Each block must read in full with no script and no host |
+
+This takes versioned contracts from Chord and schema-typed method arguments
+from Rex. It imports nothing from either. Rex is a terminal; its block
+documents are not public.
+
+### 6.2 Behaviour without custom script
+
+Markup binds to the manifest with two attributes. `data-bind="votes"` shows
+state. `data-action="decision.pick"` with `data-payload` sends an action.
+`pieces.js` does the rest, so most agent-made blocks carry no script of their
+own. A block that needs its own script runs only in a sandboxed frame.
+
+### 6.3 The seam
+
+Pieces talk to one small interface. They import nothing from Chord or Roam.
+
+```ts
+interface BlockHost<S> {
+  readonly mode: "local" | "live";
+  identity: { me(): { id: string; name: string } | null; can(right: "edit" | "act"): boolean };
+  state: {
+    get(): S;
+    watch(fn: (state: S, meta: { pending: number; online: boolean }) => void): () => void;
+    change(recipe: (draft: S) => void): Promise<void>;
+  };
+  presence: { watch(fn: (people: Person[]) => void): () => void; set(value: Json): void };
+  actions: { send(action: { id: string; type: string; payload: Json }): Promise<"delivered"> };
+}
+```
+
+| Adapter | Runs | State | Actions | Identity |
+| --- | --- | --- | --- | --- |
+| `local` | Public static pages, share links, exports | Memory, with optional `localStorage` | Hidden: the control does not render | None |
+| `widget` | Roam HTML widget | `pi.state` | `pi.send`, through the bridge | The reader's name from presence |
+| `chord` | Reviewed Roam plugin | Contract members | Contract methods | Principal and rights |
+
+The showcase holds the `local` adapter and a simulated live one, so each
+direction shows the live states today.
+
+### 6.4 The life of one action
+
+```mermaid
+stateDiagram-v2
+  [*] --> Idle
+  Idle --> Armed: reader presses
+  Armed --> Idle: reader presses Undo
+  Armed --> Sending: 4 seconds pass
+  Sending --> Sent: host accepts delivery
+  Sending --> Waiting: connection is down
+  Waiting --> Sending: connection returns
+  Sent --> Done: receiver changes state
+  Sent --> Refused: receiver rejects it
+  Done --> [*]
+  Refused --> Idle
+```
+
+Roam settles a send on delivery. The result arrives later as a state change. A
+piece must show "Sent" and "Done" as two states, with a word for each.
+
+### 6.5 Trust rules
+
+1. The receiver validates each action against the manifest. A reader can
+   modify a widget's sender.
+2. State and action payloads are data. An agent never reads them as
+   instructions.
+3. Widget state holds nothing secret.
+4. The Armed state names what is sent and who receives it.
+
+## 7. Roam behind sign-in
+
+### 7.1 The boundary
+
+| Content | Reader | Host | State |
+| --- | --- | --- | --- |
+| `jomcgi.dev`, blog figures, the public factory story, public R2 data, signed share links | Anyone | Static | Local |
+| An agent-made artifact for a Discord server | Signed-in members of that server | Roam widget, with a static copy of each version | Shared |
+| A reviewed app with its own data or finer rights | Named people | Roam plugin | Chord contract |
+| `factory.jomcgi.dev`, the coding console, Home Assistant, Grafana, ArgoCD | Operators | As built today | Their own |
+
+The control pages stay off Roam. A control page must not depend on an alpha.
+
+### 7.2 Target flow
+
+```mermaid
+flowchart LR
+  bosun[Bosun] -->|puts page and manifest| service[artifact service]
+  service -->|stores each version| bucket[static bucket]
+  service -->|publishes live copy| bridge[bridge plugin]
+  bridge -->|makes the widget| roam[Roam host]
+  reader[signed-in reader] -->|opens| edge[edge: Authentik and group check]
+  edge -->|passes verified identity| roam
+  edge -->|serves share links and fallback| bucket
+  roam -->|sends reader action| bridge
+  bridge -->|forwards validated action| bosun
+```
+
+`put` stays the one tool that Bosun knows. The service runs the lint and the
+render gate first. A failing page reaches neither the bucket nor Roam.
+
+### 7.3 Boundary rules
+
+1. **The edge is the only way in.** A network policy lets only the edge and the
+   bridge reach the Roam host.
+2. **Authentik is the identity source.** Our sign-in provider plugin turns the
+   edge's verified claims into a Roam person and groups. Roam's own invite
+   links stay off for these workspaces.
+3. **One workspace for each Discord server.** The server's group holds one role
+   there.
+4. **Removal ends the session.** Groups refresh only at sign-in today, so
+   access can last 24 hours and 10 minutes after a person leaves. The removal
+   job must also end that person's Roam sign-in.
+5. **A widget reaches no network.** Roam's frame allows any `https:` origin.
+   The edge adds a stricter policy on widget frames.
+6. **The host holds no credentials.** It runs in its own namespace with
+   restricted egress and no cluster access. The first trial connects no model
+   provider.
+7. **The bridge validates.** It checks each action against the manifest before
+   the action reaches Bosun.
+8. **Public content never loads from the Roam host.**
+9. **Finer rights need a plugin.** A widget cannot give a read-only reader or
+   hidden data.
+
+Rules 2, 4 and 5 rest on inference from Roam's documents. Stage R0 tests them.
+
+### 7.4 Moving Bosun artifacts
+
+| Stage | Outcome | Exit check |
+| --- | --- | --- |
+| R0 Prove | A pinned Roam host in a test namespace. One hand-made widget carries house tokens and pieces at 390 px | The conformance suite in 7.5 passes. Memory use is measured. A restore works |
+| R1 Bridge | `put` accepts a live target behind a flag. Each version also lands in the bucket | A page made by Bosun opens as a widget and as a static copy |
+| R2 Pilot | One Discord server uses live artifacts with shared state only | Four weeks with no lost state and no failed sign-in |
+| R3 Round trip | A reader's action reaches Bosun through the bridge, and the result returns as state | Each state of 6.4 shows correctly in two browsers |
+| R4 Default | Interactive artifacts are live for signed-in servers | The static copy still serves share links and old browsers |
+
+Data files stay in the bucket. Reports with no shared state stay static pages,
+with the same tokens and pieces. A reviewed plugin pilot comes after R2: one
+shared part of Grimoire, such as initiative, or a shared hike plan.
+
+### 7.5 Guards against churn
+
+| Risk | Control |
+| --- | --- |
+| Breaking changes in minor releases | Pin Roam, Chord, Durable and Elanor by exact version and hash. Take one release train together. Exclude them from automatic updates |
+| A one-way store upgrade | Back up before each upgrade. Restore with the new version and with the old one |
+| Roam's API moves | Pieces use only the seam. One adapter file changes |
+| The look drifts to Roam's kit | A widget carries house tokens. A plugin maps house names onto the host's variables inside our own root class |
+| The host is down | The static copy of each version serves |
+| Few maintainers | Each version's HTML and state snapshot stay in our bucket |
+
+**Conformance suite, on each upgrade:**
+
+1. One contract test suite runs against all three adapters.
+2. Two browsers: a change in one appears in the other, also after a reconnect.
+3. A refused change rolls back on screen.
+4. Rights: a Viewer, a Participant and a removed person.
+5. Screenshots at 390 px in light and dark, with the contrast and target checks.
+6. A widget cannot reach an outside origin.
+7. Each widget exports to static HTML and a state file.
+
+**Exit plan.** If Roam goes away, artifacts fall back to the static copies. The
+block contract and the pieces stay valid, because they depend on the seam only.
+
+### 7.6 What the kit must carry, because Roam does not
+
+| Gap | Kit answer |
+| --- | --- |
+| No tokens reach a widget | The page inlines or links the house token block |
+| Roam's Light or Dark choice does not reach the frame | The page follows `prefers-color-scheme` |
+| Roam's own icon buttons are at most 32 px | Our 44 px rule holds inside our pieces. Decisions never sit in Roam's bar |
+| Minimum browser is Safari 26.2 | The edge serves the static copy to an older browser |
+| No anonymous view | Signed share links keep the static copy |
+
+## 8. UX and accessibility contract
+
+Each rule sits in a piece, so an author cannot forget it. A gate proves it.
+
+| Rule | Built into | Proved by |
+| --- | --- | --- |
+| No sideways page scroll at 360 to 390 px | Page; Table and Code scroll in their own box | Render gate: overflow |
+| Targets of 44 px, 8 px apart | Button, Tabs, Toggle, Rows, Action bar | Render gate: target size |
+| Inputs use 16 px text | Field | Render gate: computed size |
+| Text of 14 px or more; chart ticks 12 px | Type scale; charts draw at true pixel size | Render gate: computed size after scaling |
+| Text 4.5:1, secondary text 5:1, marks 3:1 | Token roles | Token gates; render gate on real pixels |
+| The first phone screen shows the claim and the lead number | Hero, Stats | Lint: a claim title holds a number. Render gate: position |
+| No blank area taller than a quarter screen | Charts fit their data; Empty names the cause | Render gate: dead space |
+| A state is a shape and a word | State | Lint: a mark has a word |
+| Direct labels; source, unit and date once | Chart, Figure, Foot | Lint: a figure has a claim and a source line |
+| Colour is never the only carrier | Deltas carry a sign; picks carry "Recommended" | Lint; greyscale screenshot |
+| Motion of 200 ms at most; reduced motion respected | Motion tokens | Lint: no other duration |
+| Visible 2 px focus ring | `focus` role | Token gates; render gate |
+| Light and dark are equal | `light-dark()` in every role | Render gate runs both |
+| Loading, stale, failed and offline are designed | State pieces; Sync | Render gate with a failing fixture |
+
+## 9. Gates
+
+```mermaid
+flowchart LR
+  author[agent writes page] -->|submits| lint[lint: structure and rules]
+  lint -->|passes to| render[render at 390 and 1360, light and dark]
+  render -->|measures| measure[overflow, sizes, contrast, dead space]
+  measure -->|returns screenshots and failures| author
+  measure -->|passes| store[store and publish]
+```
+
+| Gate | Checks | Runs | Blocks |
+| --- | --- | --- | --- |
+| Token gates | 11 hard gates: text, line and focus contrast, status words, data fills, text on planes, separation under three colour-vision types, hue rule, constancy across themes | CI, on each token change | Merge |
+| Drift | Generated files equal a fresh run | CI | Merge |
+| Lint | House file and version, no colour literal, no inline style, no emoji mark, claim title, source line, state words, manifest valid | Artifact service, before storage. CI for templates | Storage |
+| Render | Overflow, target size, input size, computed text size, rendered contrast, dead space, label overlap and clipping, fonts loaded, console and CSP errors | Artifact service, before storage. Site CI, as today | Storage, merge |
+| Look | The author agent receives the four screenshots and must read them | With the render gate | Nothing by itself. It feeds the retry |
+| Visual change | Catalog screenshots against goldens | CI, on a piece or token change | Merge, with an approved-change path |
+| Conformance | Section 7.5 | On each Roam upgrade | The upgrade |
+
+Three changes matter most.
+
+- **The lint blocks before storage.** Today it warns after the page is public.
+- **The author sees the page.** Today Bosun never sees what it made. The audit
+  found text at 3 px to 10 px that passed every gate.
+- **Tokens are measured in CI.** Today no script checks the guide's gates.
+
+The render gate needs a headless browser beside the artifact service. The site
+tests already use one. Section 13 lists where it runs as an open point.
+
+## 10. Roadmap
+
+Each phase ships by itself. A later phase does not block an earlier one.
+
+| Phase | Outcome | Main work | Exit check |
+| --- | --- | --- | --- |
+| P0 Decide | Joe picks a direction and answers D1 to D6 | Read the showcase on a phone | Decisions recorded in `docs/visuals.md` |
+| P1 Foundation | One token source with gates and generators | Move `tools/` and `tokens/` to the canonical home. Add the drift check. Record the direction, the focus token and the full Drift table in the guide. Fix contradictions C1 to C19. Point `docs/agents/reference.md` at the guide | Token gates and drift check run in CI |
+| P2 Artifacts | Bosun pages use the new kit and pass a blocking gate | `house-3` from the showcase pieces. Brief and templates for five archetypes. Blocking lint. Render gate. New Discord image theme and the 2x phone layout. Chat bridge | A page made by Bosun passes the render gate at 390 px. The author receives its screenshots |
+| P3 Sites | React surfaces and server pages share the tokens and pieces | Generated Astryx palette. Shared components for Compare, Foot, State and the state pieces. Viewers, runbook pages and the join page load `house-3` | One state mark on every surface. Site tests pass |
+| P4 Live | Signed-in artifacts run in Roam | Stages R0 to R4 | Section 7.4 |
+| P5 Retire | Old copies are gone | Remove the five technical-drawing copies. Split the archive out of `.impeccable.md`. Retire `house-1` when no live page loads it | A search finds one source for each value |
+
+P1 and P2 need no Roam decision. P4 starts with R0, which can run beside P2.
+
+## 11. Exceptions
+
+An exception has a scope, a reason and the gates it still passes. A new one
+needs Joe's decision. The list stays in `docs/visuals.md`.
+
+| Exception | Keeps | Still follows |
+| --- | --- | --- |
+| Discord inline images | Opaque `#FFFFFF` ground, light values | Token roles, 3:1 fills on white, the 2x phone layout |
+| Blog figures | The Haynes workshop-manual register | The 12 px floor (11 px today, C7), status colours never as data (C18) |
+| Home page hardware unit | Its `--home-*` tokens and its always-dark glass | Contrast gates. The generated palette does not define the glass |
+| Maps | The map style | Text and target sizes around the map |
+| Host-themed surfaces: GitHub Mermaid, Grafana, Home Assistant, Discord embeds, the itsaplan patch | The host's colours | Structure rules: claim titles, 12 nodes, verbs on edges, state words |
+| Chat frames | The host's ground and neutrals | House data hues, checked at 3:1 on the host ground |
+| Roam's own page controls | Roam's kit | Nothing of ours sits in them |
+| Grimoire | Its product register, if Joe keeps it (D13) | Token gates and the UX contract |
+
+The first four rows are in the guide today. The others are new and need Joe's
+decision with D1.
+
+One more case needs a ruling. The lifecycle dial on `/factory` uses four hues
+that no colourway lists (`palette.css:53-56`). The guide caps a chart at three.
+The dial either gets a row here or moves to a listed colourway.
+
+## 12. Decisions for Joe
+
+The first option is the recommendation.
+
+### Before P1
+
+**D1. Which direction becomes the house grammar?** The
+[brief](02-aesthetic-directions.md#recommendation) gives the reasons.
+1. 04 Manual. Bands, spec rows and keyed figures. It needs the least change
+   of the directions with character, and it joins the technical-drawing
+   family (D13).
+2. 02 Unigrid. The strongest first screen. It needs a new font, three new
+   hues and inverse bands.
+3. 01 Ink. Today's house values with the drift removed.
+4. Another direction, or a shortlist to refine. "Copy my picks" in the
+   showcase gives the list.
+
+**D2. Migrate, or carry forward?** On 2026-12-05 Joe chose carry forward with
+no migration.
+1. Phased migration, P1 to P3. The Drift table names 5 surfaces. The audit
+   found 15 more that the carry-forward rule does not name.
+2. Carry forward only.
+3. Tokens and gates only (P1), then carry forward.
+
+**D3. Does any interface part keep a hue?**
+1. No. `action`, `select` and `focus` are ink. Blue leaves artifacts and the
+   site.
+2. Blue stays for the focus ring only.
+3. The direction decides. Flight Deck and Blotter use a hue for selection.
+
+**D4. How is the hierarchy gate measured?**
+1. By OKLab distance from the ground, and the focal mark is at least 1.5 times
+   the stroke weight of a context line. The light context line moves from
+   `#86868c` to `#88888e` (3.40:1), so that Eosine also passes.
+2. Keep contrast, and lighten the light context line to `#909096`. Its margin
+   over the 3:1 floor is then 0.07.
+3. Keep the wording and record a waiver.
+
+**D5. Which text floor?**
+1. 14 px for text and 12 px for chart ticks.
+2. 12 px everywhere.
+3. 14 px everywhere.
+
+**D6. Where does the canonical source live?**
+1. A new `projects/house/`. It holds tokens, gates, pieces, the block contract
+   and generators, and no framework code.
+2. Stay in `projects/factory/discord/libs/house/`.
+3. Inside `projects/jomcgi-site/`.
+
+### Before P4
+
+**D7. When is Roam the default?**
+1. Pilot with one Discord server. Default after four stable weeks.
+2. Default now.
+3. Wait for a beta.
+
+**D8. How does Bosun publish live artifacts?**
+1. Our bridge plugin behind the current `put` tool.
+2. Wait for Roam's MCP server (pull request 13444).
+3. Move Bosun's agent into Roam.
+
+**D9. Who answers a tap on an artifact?**
+1. Shared state only in the pilot. Then Bosun, through the bridge.
+2. An agent that runs in Roam.
+3. Shared state only.
+
+**D10. Can every member of a server change an artifact's state?**
+1. Yes. That is what a widget gives.
+2. Only named people. This needs a plugin for each such artifact.
+
+**D11. Which factory page stays outside Roam?** `factory.jomcgi.dev` is behind
+Authentik. `jomcgi.dev/factory` is public.
+1. Both.
+2. Only the public one.
+
+**D12. Is Safari 26.2 an acceptable minimum for friends' phones?**
+1. Yes, with the static copy for older browsers.
+2. No. Then Roam cannot be the default.
+
+### Can wait
+
+**D13. What happens to the technical-drawing family?** It has five hand copies:
+the landing page, runbooks, the join page and two Grimoire themes.
+1. The landing page, runbooks and join page take the chosen direction. Grimoire
+   keeps its register and takes the tokens and gates.
+2. All five converge.
+3. It stays as a second family with its own token file.
+
+**D14. Does review get a visual lens?** Joe declined one on 2026-11-28.
+1. No. The gates in section 9 carry the rules.
+2. A short lens in `REVIEW.md` for changes that the gates cannot measure.
+
+**D15. When does `house-1` go?**
+1. Count the live pages that load it. Remove it at zero.
+2. Rewrite the old pages onto `house-3`, then remove it.
+
+## 13. Risks and open points
+
+| Point | State |
+| --- | --- |
+| Roam is one day old | Stages R0 and R2 exist to find what breaks. P1 to P3 do not depend on it |
+| A stricter CSP at the edge wins over Roam's frame policy | Inference. R0 tests it |
+| A widget can load the house files from `/_lib/` | Inference. If it fails, the page inlines them inside the 2 MiB limit |
+| An Authentik sign-in provider plugin is possible | Inference from the registry's shape. R0 builds it |
+| Roam host memory use | No figure found. R0 measures it |
+| Where the render gate's browser runs | Open. It needs a design before P2 |
+| Bosun's live visual prompt is outside the repository | Open (audit Q1). P2 needs its location |
+| Font payload of the chosen direction | [02](02-aesthetic-directions.md) lists it for each direction |
+| Pages behind sign-in were not audited | The landing page, live runbooks, viewers, Grafana and real artifacts |
+| The showcase's live host is a simulation | It shows the states. It proves nothing about Roam |
+
+## 14. What this folder already proves
+
+- **Tokens and gates.** [tools/](tools/README.md) measures and repairs a token
+  file. [tokens/](tokens/gate-report.md) holds ten gated directions.
+- **Adapters.** [tokens/out/](tokens/out/README.md) holds six generated files
+  for each direction, in each surface's own names.
+- **Pieces and directions.** [showcase.html](showcase.html) renders four
+  archetypes under ten directions, in light and dark, at 390 px and at desktop
+  width, from one content source.
+- **The live block.** The decision and console pages run on the seam of
+  section 6.3, with presence, a sync state, an Undo window and the action
+  payload.
+- **The render gate.** `showcase-src/verify.mjs` runs the checks of section 9
+  over every direction, theme and width. The last run passed 178 states with
+  0 failures: 160 page states and 18 explorer states.

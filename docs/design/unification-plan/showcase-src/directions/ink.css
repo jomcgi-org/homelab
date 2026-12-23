@@ -1,0 +1,202 @@
+/* 01 Ink. Art direction: SPEC.md section 7. Hooks: HOOKS.md. */
+
+/* Block 1: structure tokens and chart switches. */
+[data-direction="ink"] {
+  --font-display: "Inter", sans-serif;
+  --font-text: "Inter", sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+  --font-label: "Inter", sans-serif;
+  --font-num: "Inter", sans-serif;
+  --title-size: clamp(30px, 1.4rem + 2vw, 48px);
+  --title-weight: 650;
+  --title-track: -0.022em;
+  --title-leading: 1.12;
+  --title-stretch: 100%;
+  --h2-size: 20px;
+  --h2-weight: 600;
+  --read-size: 16px;
+  --read-leading: 1.6;
+  --fact-size: 14px;
+  --label-case: none;
+  --label-track: 0;
+  --label-weight: 450;
+  --value-size: 28px;
+  --value-lead-size: clamp(52px, 2.6rem + 1.6vw, 64px);
+  --value-weight: 600;
+  --r-control: 6px;
+  --r-box: 10px;
+  --r-agent: 4px;
+  --bw: 1px;
+  --rule: 1px;
+  --rule-strong: 2px;
+  --shadow: none;
+  --u: 4px;
+  --section-gap: 28px;
+  --mark-size: 10px;
+  --chart-bar-radius: 2;
+  --chart-line-width: 2px;
+  --chart-point: circle;
+  --chart-grid: lines;
+  --chart-endpoint: plain;
+  --chart-blend: normal;
+  --chart-ground: none;
+}
+
+/* Block 2: grammar. Hairlines between things, nothing boxed, one glass. */
+[data-direction="ink"] {
+  h2 { letter-spacing: -0.012em; }
+  .source { text-wrap: balance; }
+
+  /* Meta reads as one sentence. Each fact carries its dot in a slot on its
+     left. The row starts one slot to the left and that strip is clipped, so
+     a line never starts or ends with a dot. */
+  .meta { --dot: 0.9em; display: flex; flex-wrap: wrap; gap: 0; margin-left: calc(var(--dot) * -1); clip-path: inset(0 0 0 var(--dot)); line-height: 1.7; color: var(--ink2); }
+  .meta > div { position: relative; display: block; padding-left: var(--dot); white-space: nowrap; }
+  .meta > div::before { content: "·"; position: absolute; left: 0; width: var(--dot); text-align: center; }
+  .meta dt, .meta dd { display: inline; white-space: nowrap; }
+  .meta dt::after { content: " "; }
+  .meta dd { font-weight: 500; color: var(--ink); }
+  .meta [data-k="state"] dt { display: none; }
+  .meta .state { display: inline-flex; vertical-align: baseline; font-weight: 500; }
+
+  .section { padding-top: calc(var(--u) * 6); border-top: var(--rule) solid var(--hairline); }
+  .opening > .section:first-child { padding-top: 0; border-top: 0; }
+  /* The section rule closes a list; its last row adds no line and no gap. */
+  .section-body > :is(.spec, .steps, .timeline):last-child > :last-child { padding-bottom: 0; border-bottom: 0; }
+  .section-body > .table-wrap:last-child tr:last-child, .section-body > .table-wrap:last-child tr:last-child > * { border-bottom: 0; padding-bottom: 0; }
+
+  /* The glass: the one loud moment on a page. */
+  .stat.lead, .floor .meter {
+    padding: calc(var(--u) * 4.5) calc(var(--u) * 5);
+    color: var(--on-inverse);
+    background: var(--inverse);
+    border: var(--bw) solid var(--edge);
+    border-radius: var(--r-box);
+  }
+  .stat.lead .value { font-family: var(--font-mono); font-weight: 500; letter-spacing: -0.05em; line-height: 1; }
+  .stat.lead dt { margin-top: calc(var(--u) * 3); }
+  .stat.lead .delta { color: var(--on-inverse2); }
+  @media (max-width: 759px) {
+    .table.stack tbody > tr:first-child { padding-top: 0; }
+    .stat.lead { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: calc(var(--u) * 6); }
+    .stat.lead .value { grid-row: 1 / span 2; }
+    .stat.lead dt { align-self: end; margin: 0; }
+    .stat.lead .delta { align-self: start; }
+  }
+  .floor .meter { gap: calc(var(--u) * 4); }
+  .floor .meter-label { font-size: var(--fact-size); color: var(--on-inverse2); }
+  .floor .meter-label b { display: block; font: 500 34px / 1.1 var(--font-mono); letter-spacing: -0.05em; color: var(--on-inverse); }
+  .floor .meter-cells i { border-color: var(--on-inverse2); border-radius: 1px; }
+  .floor .meter-cells i[data-on] { background: var(--on-inverse); border-color: var(--on-inverse); }
+
+  .stats { gap: calc(var(--u) * 6) 0; }
+  .stat .value { letter-spacing: -0.03em; }
+  .stat dt { margin-top: calc(var(--u) * 1.5); }
+  .stat:not(.lead) { padding-inline: calc(var(--u) * 3); border-left: var(--rule) solid var(--hairline); }
+  .stat.lead + .stat, .strip .stat:first-child { padding-left: 0; border-left: 0; }
+
+  .statement {
+    max-width: none;
+    padding-block: calc(var(--u) * 6);
+    font-size: clamp(24px, 1.2rem + 1vw, 32px);
+    font-weight: 600;
+    border-block: var(--rule) solid var(--hairline);
+  }
+  .statement + .section { margin-top: 0; border-top: 0; }
+
+  .spec > div:first-child { border-top: var(--rule) solid var(--hairline); }
+
+  .callout { padding: calc(var(--u) * 0.5) 0 calc(var(--u) * 0.5) calc(var(--u) * 4); border-left: 2px solid var(--tone); }
+
+  /* Parts-list numerals. The step in hand has the 2 px bar. */
+  .steps > li {
+    grid-template-columns: calc(var(--u) * 10) minmax(0, 1fr) auto;
+    border-top: var(--rule) solid var(--hairline);
+  }
+  .steps > li::before { content: counter(step, decimal-leading-zero); font: 400 14px / 1.55 var(--font-mono); color: var(--ink2); }
+  .step-state { position: static; width: auto; height: auto; clip-path: none; grid-row: 1; grid-column: 3; font-size: var(--fact-size); color: var(--ink2); }
+  .steps > li > h3 { font-weight: 500; }
+  .steps > li[data-state="now"] { border-top: 2px solid var(--ink); }
+  .steps > li[data-state="now"]::before, .steps > li[data-state="now"] .step-state { font-weight: 600; color: var(--ink); }
+  .steps > li[data-state="now"] > h3 { font-weight: 700; }
+
+  .timeline > li { border-top: var(--rule) solid var(--hairline); }
+  .timeline > li:first-child { padding-top: 0; border-top: 0; }
+  .timeline time { font-family: var(--font-mono); }
+
+  .compare { gap: 0; }
+  .option { padding-block: calc(var(--u) * 5); border-top: var(--rule) solid var(--hairline); }
+  .option.pick { border-top: 2px solid var(--ink); }
+  .option:last-child { border-bottom: var(--rule) solid var(--hairline); }
+  .option h3 { font-size: 18px; letter-spacing: -0.01em; }
+  .option-key { margin-right: calc(var(--u) * 1); font-family: var(--font-mono); font-weight: 500; }
+
+  .node[data-role="focal"] { color: var(--on-highlight); background: var(--highlight); }
+  .node-no, .key tbody th { font-family: var(--font-mono); font-weight: 500; }
+  .node-note { color: var(--ink2); }
+
+  .code { border-radius: var(--r-control); }
+  .tabs { border-bottom: var(--rule) solid var(--hairline); }
+  .tabs [role="tab"] { padding-inline: 0; margin-right: calc(var(--u) * 5); border-bottom: 2px solid transparent; }
+  .tabs [role="tab"][aria-selected="true"] { border-bottom-color: var(--select); }
+  .count { font: 400 14px / 1 var(--font-mono); }
+  .actlog time { font-family: var(--font-mono); }
+
+  /* Provenance in one line. */
+  .prov { display: block; color: var(--ink2); }
+  .prov > div { display: inline; }
+  .prov > div:not(:last-child) dd::after { content: " ·"; }
+  .prov dt, .prov dd { display: inline; }
+  .prov dt::after { content: " "; }
+  .prov dd { color: var(--ink); }
+}
+
+@media (min-width: 760px) {
+  [data-direction="ink"] {
+    --section-gap: 36px;
+    /* The claim on the left; its facts on the right, one to a ruled row. */
+    .hero { display: grid; grid-template: auto 1fr / minmax(0, 2fr) minmax(0, 1fr); column-gap: calc(var(--u) * 10); }
+    .hero h1 { max-width: 23ch; }
+    .hero > .lede { grid-column: 1; }
+    .meta { display: block; margin-left: 0; clip-path: none; grid-column: 2; grid-row: 1 / span 2; align-self: start; margin-top: calc(var(--u) * 2.5); line-height: 1.5; }
+    .meta dd { white-space: normal; }
+    .meta > div { display: grid; grid-template-columns: 5rem minmax(0, 1fr); gap: calc(var(--u) * 4); padding-left: 0; padding-block: calc(var(--u) * 2.5); white-space: normal; border-top: var(--rule) solid var(--hairline); }
+    .meta > div:last-child { border-bottom: var(--rule) solid var(--hairline); }
+    .meta [data-k="state"] dt { display: block; }
+    .meta dt::after, .meta > div::before { content: none; }
+    .wide > .claim { max-width: none; }
+
+    /* The callout about a figure takes the room under the shorter figure. */
+    .section-body:has(> .grid.two > .figure):has(> .callout) { display: grid; grid-template: auto 1fr / repeat(2, minmax(0, 1fr)); gap: calc(var(--u) * 8) calc(var(--u) * 10); }
+    .section-body:has(> .grid.two > .figure):has(> .callout) > .grid { display: contents; }
+    .section-body > .grid.two > .figure:first-child { grid-row: 1 / span 2; }
+    .section-body > .grid.two:has(> .figure) + .callout { grid-column: 2; align-self: start; margin-top: 0; }
+    /* Two callouts about one pair of blocks stand side by side above it. */
+    .section-body:has(> .callout + .grid.two) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: calc(var(--u) * 8) calc(var(--u) * 10); }
+    .section-body:has(> .callout + .grid.two) > * { margin-top: 0; }
+    .section-body:has(> .callout + .grid.two) > .callout { grid-row: 1; }
+    .section-body > .callout + .grid.two { grid-column: 1 / -1; }
+    .stats:not(.strip) { grid-template-columns: 1.35fr 1fr 1fr 1fr; align-items: stretch; }
+    .stat:not(.lead) { justify-content: flex-end; padding-inline: calc(var(--u) * 6); padding-block: calc(var(--u) * 4.5); }
+    .stat.lead + .stat { padding-left: calc(var(--u) * 6); }
+    .strip { align-items: stretch; }
+    .strip .stat:not(.lead) { justify-content: flex-start; padding-block: 0; }
+    .stat .value { font-size: 34px; }
+    .stat.lead .value { font-size: var(--value-lead-size); }
+
+    .steps { gap: 0 calc(var(--u) * 6); }
+    .steps > li { grid-template-columns: minmax(0, 1fr) auto; row-gap: calc(var(--u) * 1); }
+    .steps > li::before { grid-column: 1; }
+    .step-state { grid-column: 2; }
+    .steps > li > h3, .steps > li > p { grid-column: 1 / -1; }
+
+    .option { padding-inline: calc(var(--u) * 6); border-bottom: 0; }
+    .option:last-child { border-bottom: 0; }
+    .option + .option { border-left: var(--rule) solid var(--hairline); }
+    .option:first-child { padding-left: 0; }
+    .option:last-child { padding-right: 0; }
+    /* The pick has one more line, the word; keep the names on one line. */
+    .option:not(.pick) { padding-top: calc(var(--u) * 5 + 1px + var(--fact-size) * var(--read-leading)); }
+    .actionbar { padding-top: calc(var(--u) * 5); border-top: var(--rule) solid var(--hairline); }
+  }
+}

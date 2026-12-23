@@ -1,0 +1,22 @@
+{
+  "families": {
+    "Inter": { "id": "inter", "faces": [{ "file": "inter:vf@latest/latin-wght-normal.woff2", "weight": "100 900" }] },
+    "JetBrains Mono": { "id": "jetbrains-mono", "faces": [{ "file": "jetbrains-mono:vf@latest/latin-wght-normal.woff2", "weight": "100 800" }] },
+    "Archivo": { "id": "archivo", "faces": [{ "file": "archivo:vf@latest/latin-wdth-normal.woff2", "weight": "100 900", "stretch": "62% 125%" }] },
+    "Hanken Grotesk": { "id": "hanken-grotesk", "faces": [{ "file": "hanken-grotesk:vf@latest/latin-wght-normal.woff2", "weight": "100 900" }] },
+    "DM Mono": { "id": "dm-mono", "faces": [{ "file": "dm-mono@latest/latin-400-normal.woff2", "weight": "400" }, { "file": "dm-mono@latest/latin-500-normal.woff2", "weight": "500" }] },
+    "Doto": { "id": "doto", "faces": [{ "file": "doto@latest/latin-800-normal.woff2", "weight": "800" }] },
+    "Schibsted Grotesk": { "id": "schibsted-grotesk", "faces": [{ "file": "schibsted-grotesk:vf@latest/latin-wght-normal.woff2", "weight": "400 900" }] },
+    "Source Sans 3": { "id": "source-sans-3", "faces": [{ "file": "source-sans-3:vf@latest/latin-wght-normal.woff2", "weight": "200 900" }] },
+    "Source Serif 4": { "id": "source-serif-4", "faces": [{ "file": "source-serif-4:vf@latest/latin-opsz-normal.woff2", "weight": "200 900" }, { "file": "source-serif-4@latest/latin-400-italic.woff2", "weight": "400", "style": "italic" }] },
+    "Newsreader": { "id": "newsreader", "faces": [{ "file": "newsreader:vf@latest/latin-opsz-normal.woff2", "weight": "200 800" }, { "file": "newsreader@latest/latin-500-italic.woff2", "weight": "500", "style": "italic" }] },
+    "B612": { "id": "b612", "faces": [{ "file": "b612@latest/latin-400-normal.woff2", "weight": "400" }, { "file": "b612@latest/latin-700-normal.woff2", "weight": "700" }] },
+    "B612 Mono": { "id": "b612-mono", "faces": [{ "file": "b612-mono@latest/latin-400-normal.woff2", "weight": "400" }, { "file": "b612-mono@latest/latin-700-normal.woff2", "weight": "700" }] },
+    "Iosevka Charon Mono": { "id": "iosevka-charon-mono", "faces": [{ "file": "iosevka-charon-mono@latest/latin-400-normal.woff2", "weight": "400" }, { "file": "iosevka-charon-mono@latest/latin-700-normal.woff2", "weight": "700" }] },
+    "Iosevka Charon": { "id": "iosevka-charon", "faces": [{ "file": "iosevka-charon@latest/latin-400-normal.woff2", "weight": "400" }, { "file": "iosevka-charon@latest/latin-700-normal.woff2", "weight": "700" }] },
+    "Bricolage Grotesque": { "id": "bricolage-grotesque", "faces": [{ "file": "bricolage-grotesque:vf@latest/latin-wdth-normal.woff2", "weight": "200 800", "stretch": "75% 100%" }] },
+    "Space Mono": { "id": "space-mono", "faces": [{ "file": "space-mono@latest/latin-400-normal.woff2", "weight": "400" }, { "file": "space-mono@latest/latin-700-normal.woff2", "weight": "700" }] },
+    "Fraunces": { "id": "fraunces", "faces": [{ "file": "fraunces:vf@latest/latin-opsz-normal.woff2", "weight": "100 900" }, { "file": "fraunces:vf@latest/latin-opsz-italic.woff2", "weight": "100 900", "style": "italic" }] },
+    "Karla": { "id": "karla", "faces": [{ "file": "karla:vf@latest/latin-wght-normal.woff2", "weight": "200 800" }] }
+  }
+}

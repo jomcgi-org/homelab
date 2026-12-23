@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ten design directions, one set of pieces</title>
+<style>/*css*/</style>
+</head>
+<body>
+<header class="bar" aria-label="Showcase controls">
+  <div class="bar-dir">
+    <button type="button" id="prev" class="ctl square" aria-label="Previous direction"><span class="arrow left" aria-hidden="true"></span></button>
+    <button type="button" id="pick" class="ctl name" aria-haspopup="dialog"><span id="pick-name"></span><span class="glyph" id="pick-mark"></span><span class="arrow down" aria-hidden="true"></span></button>
+    <button type="button" id="next" class="ctl square" aria-label="Next direction"><span class="arrow right" aria-hidden="true"></span></button>
+  </div>
+  <button type="button" id="theme-quick" class="ctl square phone-only"><span class="half" aria-hidden="true"></span></button>
+  <button type="button" id="more" class="ctl phone-only" aria-expanded="false" aria-controls="tools">View</button>
+  <div class="seg pages" role="group" aria-label="Page" data-key="a"></div>
+  <div class="tools" id="tools">
+    <div class="tool"><span id="l-v">View</span><div class="seg" role="group" aria-labelledby="l-v" data-key="v"></div></div>
+    <div class="tool"><span id="l-t">Theme</span><div class="seg" role="group" aria-labelledby="l-t" data-key="t"></div></div>
+    <div class="tool"><span id="l-f">Frame</span><div class="seg" role="group" aria-labelledby="l-f" data-key="f"></div></div>
+    <div class="tool"><span id="l-c">Connection</span><div class="seg" role="group" aria-labelledby="l-c" data-key="c"></div></div>
+    <p class="phone-only" id="scale-note"></p>
+  </div>
+</header>
+
+<main id="stage">
+  <section class="sheet" aria-labelledby="sheet-name">
+    <h1 id="sheet-name"></h1>
+    <p id="sheet-thesis"></p>
+    <div class="marks" role="group" aria-label="Your shortlist">
+      <button type="button" class="ctl" id="keep" aria-pressed="false">Keep</button>
+      <button type="button" class="ctl" id="drop" aria-pressed="false">Drop</button>
+      <button type="button" class="ctl" data-copy="sheet-said">Copy my picks</button>
+    </div>
+    <p class="count"></p>
+    <div class="said" id="sheet-said" role="status"></div>
+    <div id="sheet-facts"></div>
+    <p class="keys">Keys: <kbd>←</kbd> <kbd>→</kbd> direction, <kbd>1</kbd> to <kbd>4</kbd> page, <kbd>T</kbd> theme, <kbd>F</kbd> frame, <kbd>V</kbd> view, <kbd>K</kbd> keep, <kbd>X</kbd> drop.</p>
+  </section>
+  <div id="frames"></div>
+</main>
+
+<dialog id="list" aria-labelledby="list-title">
+  <div class="list-head"><h2 id="list-title"></h2><button type="button" class="ctl" id="list-close">Close</button></div>
+  <ol id="list-items"></ol>
+  <div id="list-about" hidden></div>
+  <div class="list-foot">
+    <div class="said" id="list-said" role="status"></div>
+    <p class="count" role="status"></p>
+    <button type="button" class="ctl" id="about">About</button>
+    <button type="button" class="ctl" data-copy="list-said">Copy my picks</button>
+  </div>
+</dialog>
+
+<noscript><p>This showcase needs JavaScript to draw the specimens.</p></noscript>
+<script type="application/json" id="data">/*data*/</script>
+<script>/*js*/</script>
+</body>
+</html>

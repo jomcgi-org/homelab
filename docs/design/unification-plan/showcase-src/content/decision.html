@@ -1,0 +1,155 @@
+<main class="page" data-page="decision">
+  <header class="hero">
+    <p class="kicker" data-no="3"><span class="kicker-name">Decision needed</span> <span class="kicker-rev">rev 22 Dec</span></p>
+    <h1>Pick the snapshot store: Garage writes <em>7× faster</em> and costs <em>3× the disk</em></h1>
+    <p class="lede">Sandbox snapshots fill disks fast. This choice sets write speed, disk use and recovery.</p>
+    <dl class="meta">
+      <div data-k="period"><dt>Decide by</dt><dd>Fri 26 Dec</dd></div>
+      <div data-k="owner"><dt>Owner</dt><dd>You</dd></div>
+      <div data-k="state"><dt>State</dt><dd><span class="state" data-state="blocked" data-bind="decision-state">Blocked on you</span></dd></div>
+    </dl>
+    <ul class="roles" aria-label="Colour key">
+      <li data-role="focal">the pick</li>
+    </ul>
+  </header>
+
+  <section class="section live" data-sync="live" data-actions-log="decision" data-clock="08:24">
+    <header class="live-head">
+      <h2>Decision</h2>
+      <div class="presence-box">
+        <ul class="presence" aria-label="Who is here">
+          <li class="who" data-who="you" data-kind="person" data-role="owner"><span class="who-mark" aria-hidden="true">Y</span><span class="who-name">You</span><span class="who-note">owner</span></li>
+          <li class="who" data-who="friend" data-kind="person" data-role="friend" data-activity="viewing"><span class="who-mark" aria-hidden="true">F</span><span class="who-name">Friend</span><span class="who-note">viewing</span></li>
+          <li class="who" data-who="bosun" data-kind="agent" data-role="agent" data-activity="recommends A"><span class="who-mark" aria-hidden="true">B</span><span class="who-name">Bosun</span><span class="who-note">recommends A</span></li>
+        </ul>
+      </div>
+      <p class="sync"><span class="sync-mark" aria-hidden="true"></span><span class="sync-word">Live</span><span class="sync-detail">rev 128</span></p>
+    </header>
+
+    <div class="section-body">
+      <div class="compare">
+        <article class="option pick" data-option="A">
+          <p class="pick-word">Recommended</p>
+          <h3><span class="option-key">A</span> Garage, three copies</h3>
+          <p class="option-sub">Each snapshot is on three machines.</p>
+          <dl class="option-facts">
+            <div><dt>Write</dt><dd>70 MB/s</dd></div>
+            <div><dt>Disk</dt><dd>3.0×</dd></div>
+            <div><dt>Restore</dt><dd>2.4 min</dd></div>
+          </dl>
+          <ul class="pros" aria-label="For A"><li>70 MB/s writes</li><li>survives the loss of one machine</li><li>no egress cost</li></ul>
+          <ul class="cons" aria-label="Against A"><li>3× disk</li><li>needs a 1-hour expiry rule</li></ul>
+          <ul class="votes" aria-label="Chosen by"><li class="who" data-who="bosun" data-kind="agent"><span class="who-mark" aria-hidden="true">B</span><span class="who-name">Bosun</span></li></ul>
+        </article>
+        <article class="option" data-option="B">
+          <h3><span class="option-key">B</span> One-machine object store</h3>
+          <p class="option-sub">One process, one disk.</p>
+          <dl class="option-facts">
+            <div><dt>Write</dt><dd>9 MB/s</dd></div>
+            <div><dt>Disk</dt><dd>1.0×</dd></div>
+            <div><dt>Restore</dt><dd>18.5 min</dd></div>
+          </dl>
+          <ul class="pros" aria-label="For B"><li>1× disk</li><li>simplest to run</li></ul>
+          <ul class="cons" aria-label="Against B"><li>9 MB/s writes</li><li>a machine loss loses the snapshots</li></ul>
+          <ul class="votes" aria-label="Chosen by"><li class="who" data-who="friend" data-kind="person"><span class="who-mark" aria-hidden="true">F</span><span class="who-name">Friend</span></li></ul>
+        </article>
+        <article class="option" data-option="C">
+          <h3><span class="option-key">C</span> Off-site bucket</h3>
+          <p class="option-sub">Snapshots leave the building.</p>
+          <dl class="option-facts">
+            <div><dt>Write</dt><dd>12 MB/s</dd></div>
+            <div><dt>Disk</dt><dd>0×</dd></div>
+            <div><dt>Restore</dt><dd>14.2 min</dd></div>
+          </dl>
+          <ul class="pros" aria-label="For C"><li>no local disk</li><li>survives a site loss</li></ul>
+          <ul class="cons" aria-label="Against C"><li>12 MB/s on the uplink</li><li>restore waits on the network</li></ul>
+          <ul class="votes" aria-label="Chosen by"></ul>
+        </article>
+      </div>
+
+      <div class="actionbar" role="group" aria-label="Your decision">
+        <div class="actions">
+          <button type="button" class="btn primary" data-act="decision.choose" data-option="A" data-say="choose A, Garage three copies">Approve A</button>
+          <button type="button" class="btn" data-act="decision.choose" data-option="B" data-say="choose B, one-machine object store">Choose B</button>
+          <button type="button" class="btn" data-act="decision.choose" data-option="C" data-say="choose C, off-site bucket">Choose C</button>
+          <button type="button" class="btn" data-act="decision.ask" data-say="explain the options">Ask Bosun</button>
+        </div>
+      </div>
+
+      <div class="log">
+        <h3 class="log-title">Actions</h3>
+        <ol class="actlog" aria-live="polite">
+          <li data-status="acked"><span class="who" data-kind="agent"><span class="who-mark" aria-hidden="true">B</span><span class="who-name">Bosun</span></span><code class="act-type">decision.recommend</code><span class="act-words">Recommends A</span><span class="act-status">acknowledged</span><time>08:02</time></li>
+          <li data-status="acked"><span class="who" data-kind="person"><span class="who-mark" aria-hidden="true">F</span><span class="who-name">Friend</span></span><code class="act-type">decision.vote</code><span class="act-words">Prefers B</span><span class="act-status">acknowledged</span><time>08:11</time></li>
+        </ol>
+        <details class="payload">
+          <summary><span>Payload</span><span class="chev" aria-hidden="true"></span></summary>
+          <pre class="code" tabindex="0"><code>{"type":"decision.choose","payload":{"decision":"snapshot-store","option":"A"},"actor":"you"}</code></pre>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>Measured</h2><span class="head-fact">three runs each</span></div>
+    <div class="section-body">
+      <div class="split">
+        <figure class="figure">
+          <figcaption class="claim">Garage writes a 10 GiB snapshot in 2.4 minutes; the others take 14 to 18</figcaption>
+          <table class="table" data-chart="hbars" data-focal="A Garage" data-unit="min">
+            <caption>Minutes to write a 10 GiB snapshot</caption>
+            <thead><tr><th scope="col">Option</th><th scope="col" class="num">Minutes</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">A Garage</th><td class="num">2.4</td></tr>
+              <tr><th scope="row">C Off-site</th><td class="num">14.2</td></tr>
+              <tr><th scope="row">B One machine</th><td class="num">18.5</td></tr>
+            </tbody>
+          </table>
+          <p class="source">Source: write test on the build host · Minutes per 10 GiB snapshot · 17 Dec 2026</p>
+        </figure>
+        <aside class="callout" data-tone="warn">
+          <strong class="callout-title">Risk</strong>
+          <p>Three copies fill a 256 GB disk in 9 days without the expiry rule.</p>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>Side by side</h2><span class="head-fact">five criteria</span></div>
+    <div class="section-body">
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Options side by side">
+        <table class="table stack">
+          <thead><tr><th scope="col">Criterion</th><th scope="col" class="num">A Garage</th><th scope="col" class="num">B One machine</th><th scope="col" class="num">C Off-site</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Write speed, MB/s</th><td class="num" data-label="A Garage">70</td><td class="num" data-label="B One machine">9</td><td class="num" data-label="C Off-site">12</td></tr>
+            <tr><th scope="row">Disk per GiB stored</th><td class="num" data-label="A Garage">3.0</td><td class="num" data-label="B One machine">1.0</td><td class="num" data-label="C Off-site">0</td></tr>
+            <tr><th scope="row">Survives one machine loss</th><td class="num" data-label="A Garage">yes</td><td class="num" data-label="B One machine">no</td><td class="num" data-label="C Off-site">yes</td></tr>
+            <tr><th scope="row">Restore 10 GiB, minutes</th><td class="num" data-label="A Garage">2.4</td><td class="num" data-label="B One machine">18.5</td><td class="num" data-label="C Off-site">14.2</td></tr>
+            <tr><th scope="row">Monthly cost</th><td class="num" data-label="A Garage">£0</td><td class="num" data-label="B One machine">£0</td><td class="num" data-label="C Off-site">£4</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>After you choose</h2><span class="head-fact">about 40 min</span></div>
+    <div class="section-body">
+      <ol class="steps" data-bind="after-choice">
+        <li data-state="next"><h3>Bosun opens the change</h3><p>One PR sets the store and its expiry rule.</p><span class="step-state">next</span></li>
+        <li data-state="next"><h3>Checks run</h3><p>CI writes and restores one test snapshot.</p><span class="step-state">next</span></li>
+        <li data-state="next"><h3>The store goes live</h3><p>New sandboxes use it. Old snapshots expire.</p><span class="step-state">next</span></li>
+      </ol>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <dl class="prov">
+      <div><dt>Source</dt><dd>Write test on the build host</dd></div>
+      <div><dt>Metric</dt><dd>10 GiB snapshot, three runs each</dd></div>
+      <div><dt>As of</dt><dd>Measured 17 Dec 2026</dd></div>
+      <div><dt>Made by</dt><dd>Bosun</dd></div>
+    </dl>
+  </footer>
+</main>

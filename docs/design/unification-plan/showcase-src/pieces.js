@@ -1,0 +1,936 @@
+/* Pieces: behaviour. One classic script, no dependency, no colour value.
+   Part 1 is the host seam, part 2 the parts that JS draws (charts, gauges,
+   meters, code lines), part 3 the controls, part 4 the live blocks.
+   HOOKS.md lists every class this file adds. */
+(() => {
+  'use strict';
+  const root = document.documentElement;
+  const $ = (sel, el = document) => el.querySelector(sel);
+  const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
+  const h = (tag, cls, text) => {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text != null) el.textContent = text;
+    return el;
+  };
+  const params = new URLSearchParams(location.search);
+
+  /* ==== 1. The host seam ==============================================
+     host.identity                      { id, name, kind, role }
+     host.presence.subscribe(fn)        fn(list of participants)
+     host.state.get / set / subscribe   shared state by path
+     host.actions.list / subscribe      actions with their status
+     host.connection.value / subscribe  "live" | "offline"
+     host.dispatch({ type, payload })   -> { id, status }
+     host.undo(id)                      only while the action is pending
+     A page talks to this interface only, so a real shared host can replace
+     the simulated one with no change to the page. */
+
+  const UNDO_MS = 4000;
+
+  const emitter = () => {
+    const fns = new Set();
+    return {
+      emit: (value) => fns.forEach((fn) => fn(value)),
+      on: (fn) => (fns.add(fn), () => fns.delete(fn)),
+    };
+  };
+
+  /** The static tier: state in memory, no peers, an action resolves here. */
+  class LocalHost {
+    tier = 'local';
+    identity = { id: 'you', name: 'You', kind: 'person', role: 'owner' };
+    #values = new Map();
+    #stateBus = emitter();
+    #actionBus = emitter();
+    #presenceBus = emitter();
+    #people = [this.identity];
+    #nextId = 1;
+
+    presence = {
+      subscribe: (fn) => (fn(this.#people), this.#presenceBus.on(fn)),
+    };
+    state = {
+      get: (path) => this.#values.get(path),
+      set: (path, value) => {
+        this.#values.set(path, value);
+        this.#stateBus.emit({ path, value });
+      },
+      subscribe: (path, fn) => this.#stateBus.on((e) => e.path === path && fn(e.value)),
+    };
+    actions = { list: [], subscribe: (fn) => this.#actionBus.on(fn) };
+    connection = { value: 'live', subscribe: () => () => {} };
+
+    setPeople(list) {
+      this.#people = list;
+      this.#presenceBus.emit(list);
+    }
+    update(action, change) {
+      Object.assign(action, change);
+      this.#actionBus.emit(action);
+    }
+    dispatch({ type, payload = {}, words = type }) {
+      const action = { id: this.#nextId++, type, payload, words, status: 'pending', wait: 'undo', actor: this.identity, at: new Date() };
+      this.actions.list.push(action);
+      this.#actionBus.emit(action);
+      action.timer = setTimeout(() => this.send(action), UNDO_MS);
+      return action;
+    }
+    undo(id) {
+      const action = this.actions.list.find((a) => a.id === id);
+      if (!action || action.status !== 'pending') return false;
+      clearTimeout(action.timer);
+      this.update(action, { status: 'undone', wait: null });
+      return true;
+    }
+    send(action) {
+      this.apply(action);
+      this.update(action, { status: 'acked', wait: null });
+    }
+    apply({ type, payload }) {
+      if (type === 'decision.choose') this.state.set('decision.choice', payload.option);
+      if (type === 'work.approve') this.state.set(`work.${payload.item}`, 'approved');
+      if (type === 'work.hold') this.state.set(`work.${payload.item}`, 'held');
+    }
+  }
+
+  /** The live tier, simulated: scripted peers, an ack after about 900 ms and
+      a queue that waits while the connection is down. */
+  class SimLiveHost extends LocalHost {
+    tier = 'live';
+    #connectionBus = emitter();
+    connection = {
+      value: 'live',
+      subscribe: (fn) => (fn(this.connection.value), this.#connectionBus.on(fn)),
+    };
+
+    constructor(peers, script = []) {
+      super();
+      this.setPeople([this.identity, ...peers]);
+      // Peers move a little, so the reader sees that the region is shared.
+      let step = 0;
+      if (script.length) {
+        setInterval(() => {
+          if (this.connection.value !== 'live') return;
+          const { id, activity } = script[step++ % script.length];
+          peers = peers.map((p) => (p.id === id ? { ...p, activity } : p));
+          this.setPeople([this.identity, ...peers]);
+        }, 12000);
+      }
+    }
+    setConnection(value) {
+      if (value === this.connection.value) return;
+      this.connection.value = value;
+      this.#connectionBus.emit(value);
+      if (value === 'live') this.actions.list.filter((a) => a.wait === 'connection').forEach((a) => this.send(a));
+    }
+    send(action) {
+      if (this.connection.value === 'offline') return this.update(action, { wait: 'connection' });
+      this.update(action, { status: 'sent', wait: null });
+      setTimeout(() => {
+        this.apply(action);
+        this.update(action, { status: 'acked', reply: SimLiveHost.reply(action) });
+      }, 900);
+    }
+    static reply({ type, payload }) {
+      return {
+        'decision.choose': 'Opening the change now.',
+        'decision.ask': 'Garage costs disk; the others cost recovery time. I can post the run logs.',
+        'work.approve': `${payload.item} joins the merge queue.`,
+        'work.hold': `${payload.item} stays where it is.`,
+      }[type];
+    }
+  }
+
+  /* ==== 2. Drawn parts ================================================ */
+
+  const NS = 'http://www.w3.org/2000/svg';
+  const S = (parent, tag, attrs = {}, text) => {
+    const el = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, typeof v === 'number' ? +v.toFixed(2) : v);
+    if (text != null) el.textContent = text;
+    parent.append(el);
+    return el;
+  };
+  const cssVar = (el, name, fallback) => getComputedStyle(el).getPropertyValue(name).trim() || fallback;
+
+  function chartSwitches(el) {
+    const num = (n, d) => { const v = parseFloat(cssVar(el, n, '')); return Number.isFinite(v) ? v : d; };
+    return {
+      radius: num('--chart-bar-radius', 0),
+      point: cssVar(el, '--chart-point', 'circle'),
+      pointSize: num('--chart-point-size', 4),
+      grid: cssVar(el, '--chart-grid', 'lines'),
+      endpoint: cssVar(el, '--chart-endpoint', 'plain'),
+      ground: cssVar(el, '--chart-ground', 'none'),
+      step: cssVar(el, '--chart-step', 'none') === 'step',
+      overlap: num('--chart-pair-overlap', 0),
+      barShare: num('--chart-bar-share', 0.72),
+      barSize: num('--chart-bar-size', 20),
+      height: num('--chart-height', el.clientWidth < 480 ? 230 : 290),
+    };
+  }
+
+  function readTable(table) {
+    const heads = $$('thead th', table);
+    return {
+      type: table.dataset.chart,
+      focal: table.dataset.focal,
+      unit: table.dataset.unit,
+      target: table.dataset.target ? { value: +table.dataset.target, label: table.dataset.targetLabel } : null,
+      note: table.dataset.note ? { at: table.dataset.noteAt, text: table.dataset.note } : null,
+      series: heads.slice(1).map((th) => ({ name: th.textContent.trim(), label: th.dataset.label })),
+      rows: $$('tbody tr', table).map((tr) => ({
+        name: tr.cells[0].textContent.trim(),
+        values: [...tr.cells].slice(1).map((td) => parseFloat(td.textContent)),
+        texts: [...tr.cells].slice(1).map((td) => td.textContent.trim()),
+      })),
+    };
+  }
+
+  const niceStep = (span, count) => {
+    const raw = span / count;
+    const mag = 10 ** Math.floor(Math.log10(raw));
+    return [1, 2, 2.5, 5, 10].find((m) => m * mag >= raw) * mag;
+  };
+  const ticksFor = (lo, hi, step) => {
+    const out = [];
+    for (let v = lo; v <= hi + step / 1e6; v += step) out.push(+v.toFixed(6));
+    return out;
+  };
+  /** A bar with its two value-end corners rounded. */
+  const barPath = (x, y, w, hgt, r, end) => {
+    r = Math.max(0, Math.min(r, w / 2, hgt / 2));
+    if (!r) return `M${x} ${y}h${w}v${hgt}h${-w}z`;
+    return end === 'top'
+      ? `M${x} ${y + hgt}V${y + r}q0 ${-r} ${r} ${-r}h${w - 2 * r}q${r} 0 ${r} ${r}V${y + hgt}z`
+      : `M${x} ${y}h${w - r}q${r} 0 ${r} ${r}v${hgt - 2 * r}q0 ${r} ${-r} ${r}h${-(w - r)}z`;
+  };
+
+  class Plot {
+    constructor(box, width, sw) {
+      this.sw = sw;
+      this.W = width;
+      box.replaceChildren();
+      this.svg = S(box, 'svg', { class: 'chart-svg', width, 'aria-hidden': 'true', focusable: 'false' });
+      this.ground = S(this.svg, 'g', { class: 'chart-ground' });
+      this.grid = S(this.svg, 'g', { class: 'chart-grid' });
+      this.marks = S(this.svg, 'g', { class: 'chart-marks' });
+      this.front = S(this.svg, 'g', { class: 'chart-front' });
+      this.text = S(this.svg, 'g', { class: 'chart-text' });
+    }
+    /** Text with a tag rect behind it. The tag shows only if a direction asks. */
+    label(cls, x, y, text, attrs = {}) {
+      const tag = S(this.text, 'rect', { class: 'label-tag', 'data-for': cls });
+      const el = S(this.text, 'text', { class: cls, x, y, ...attrs }, text);
+      const b = el.getBBox();
+      for (const [k, v] of Object.entries({ x: b.x - 4, y: b.y - 1, width: b.width + 8, height: b.height + 2 })) tag.setAttribute(k, v.toFixed(1));
+      return { el, tag, x0: b.x, x1: b.x + b.width, y0: b.y, y1: b.y + b.height, w: b.width };
+    }
+    measure(cls, text, attrs = {}) {
+      const el = S(this.text, 'text', { class: cls, x: 0, y: 0, ...attrs }, text);
+      const w = el.getComputedTextLength();
+      el.remove();
+      return w;
+    }
+    /** The box a label takes around its baseline: width, ascent, descent. */
+    size(cls, text, attrs = {}) {
+      const el = S(this.text, 'text', { class: cls, x: 0, y: 0, ...attrs }, text);
+      const b = el.getBBox();
+      el.remove();
+      return { w: b.width, up: -b.y, down: b.y + b.height };
+    }
+    finish(height) {
+      this.svg.setAttribute('height', Math.ceil(height));
+      this.svg.setAttribute('viewBox', `0 0 ${this.W} ${Math.ceil(height)}`);
+      if (this.sw.ground === 'grid') {
+        for (let x = 0.5; x <= this.W; x += 24) S(this.ground, 'path', { d: `M${x} 0V${Math.ceil(height)}` });
+        for (let y = 0.5; y <= height; y += 24) S(this.ground, 'path', { d: `M0 ${y}H${this.W}` });
+      }
+    }
+    /** Horizontal value axis lines at each tick, in the direction's style. */
+    valueGrid(ticks, y, x0, x1, format) {
+      for (const t of ticks) {
+        const yy = Math.round(y(t)) + 0.5;
+        if (this.sw.grid === 'lines' || this.sw.grid === 'dots') S(this.grid, 'line', { class: 'gridline', 'data-style': this.sw.grid, x1: x0, x2: x1, y1: yy, y2: yy });
+        if (this.sw.grid === 'ticks') S(this.grid, 'line', { class: 'axis-tick', x1: x0, x2: x0 + 6, y1: yy, y2: yy });
+        S(this.text, 'text', { class: 'tick', 'data-axis': 'value', x: x0 - 8, y: yy + 4, 'text-anchor': 'end' }, format(t));
+      }
+      if (this.sw.grid === 'ticks') S(this.grid, 'line', { class: 'axis-tick', x1: x0, x2: x0, y1: y(ticks.at(-1)), y2: y(ticks[0]) });
+    }
+  }
+
+  function drawLine(box, d, W, sw) {
+    const p = new Plot(box, W, sw);
+    const all = d.rows.flatMap((r) => r.values).concat(d.target ? [d.target.value] : []);
+    const min = Math.min(...all), max = Math.max(...all);
+    const step = niceStep((max - min) * 1.35, 4);
+    const lo = Math.floor((min - step * 0.35) / step) * step, hi = Math.ceil(max / step) * step;
+    const ticks = ticksFor(lo, hi, step);
+    const dec = step % 1 ? 1 : 0;
+    const fmt = (t) => t.toFixed(dec);
+    const left = Math.max(...ticks.map((t) => p.measure('tick', fmt(t)))) + 10;
+    const top = 24, H = sw.height, bottom = 30;
+    const focalIdx = Math.max(0, d.series.findIndex((s) => s.name === d.focal));
+    const lastText = d.rows.at(-1).texts[focalIdx];
+    const right = Math.max(16, p.measure('endpoint-label', lastText) + (sw.endpoint === 'boxed' ? 26 : 18));
+    const x0 = left, x1 = W - right;
+    const n = d.rows.length;
+    const x = (i) => x0 + 14 + ((x1 - x0 - 14) * i) / (n - 1);
+    const y = (v) => top + ((hi - v) / (hi - lo)) * (H - top - bottom);
+    p.valueGrid(ticks, y, x0, W, fmt);
+    S(p.grid, 'line', { class: 'baseline', x1: x0, x2: W, y1: Math.round(y(lo)) + 0.5, y2: Math.round(y(lo)) + 0.5 });
+    d.rows.forEach((r, i) => {
+      S(p.text, 'text', { class: 'tick', 'data-axis': 'category', x: x(i), y: H - 9, 'text-anchor': 'middle' }, r.name);
+      if (sw.grid === 'ticks') S(p.grid, 'line', { class: 'axis-tick', x1: x(i), x2: x(i), y1: y(lo), y2: y(lo) - 6 });
+    });
+    const fv = d.rows.map((r) => r.values[focalIdx]);
+    if (d.target) {
+      const ty = Math.round(y(d.target.value)) + 0.5;
+      S(p.grid, 'line', { class: 'target', x1: x0, x2: W, y1: ty, y2: ty });
+      // The label goes to the end where the data is farther from the target.
+      const atLeft = Math.abs(fv[0] - d.target.value) > Math.abs(fv.at(-1) - d.target.value);
+      p.label('target-label', atLeft ? x0 + 14 : W - 2, ty - 7, d.target.label, { 'text-anchor': atLeft ? 'start' : 'end' });
+    }
+    d.series.forEach((s, k) => {
+      const role = k === focalIdx ? 'focal' : d.series.length > 1 ? 'comparison' : 'ink';
+      const pts = d.rows.map((r, i) => [x(i), y(r.values[k])]);
+      const path = pts.map(([a, b], i) => (i === 0 ? `M${a} ${b}` : sw.step ? `H${a}V${b}` : `L${a} ${b}`)).join('');
+      S(p.marks, 'path', { class: 'series-line', 'data-role': role, d: path });
+      if (sw.point !== 'none') {
+        pts.forEach(([a, b], i) => {
+          const z = sw.pointSize * (i === n - 1 ? 1.25 : 1);
+          if (sw.point === 'square') S(p.marks, 'rect', { class: 'point', 'data-role': role, 'data-last': i === n - 1 ? '' : null, x: a - z, y: b - z, width: 2 * z, height: 2 * z });
+          else S(p.marks, 'circle', { class: 'point', 'data-role': role, 'data-last': i === n - 1 ? '' : null, cx: a, cy: b, r: z });
+        });
+      }
+    });
+    // First value above its point; the endpoint beside or under the last one.
+    p.label('value', x(0), y(fv[0]) - 12, d.rows[0].texts[focalIdx], { 'text-anchor': 'middle', 'data-role': 'focal' });
+    const ex = x(n - 1), ey = y(fv.at(-1));
+    const near = d.target && Math.abs(y(d.target.value) - ey) < 22 ? Math.sign(ey - y(d.target.value)) || 1 : 0;
+    if (sw.endpoint === 'disc') S(p.marks, 'circle', { class: 'endpoint-disc point', 'data-role': 'focal', cx: ex, cy: ey, r: sw.pointSize * 1.9 });
+    const boxed = sw.endpoint === 'boxed' && S(p.front, 'rect', { class: 'endpoint-box' });
+    const lab = p.label('endpoint-label', ex + (boxed ? 16 : 12), ey + 5 + near * (boxed ? 16 : 9), lastText, { 'data-role': 'focal' });
+    if (boxed) for (const [k, v] of Object.entries({ x: lab.x0 - 6, y: lab.y0 - 2, width: lab.w + 12, height: lab.y1 - lab.y0 + 4 })) boxed.setAttribute(k, v.toFixed(1));
+    if (d.note) {
+      const i = d.rows.findIndex((r) => r.name === d.note.at);
+      const w = p.measure('note', d.note.text);
+      const nx = Math.min(x(i), W - w - 2);
+      // The note sits above the line it explains, clear of the points right of it.
+      const ny = Math.min(...d.rows.map((r, j) => (x(j) >= nx - 8 && x(j) <= nx + w + 8 ? y(r.values[focalIdx]) : Infinity))) - 40;
+      p.label('note', nx, Math.max(16, ny), d.note.text);
+      S(p.front, 'line', { class: 'leader', x1: x(i), x2: x(i), y1: Math.max(16, ny) + 7, y2: y(fv[i]) - sw.pointSize - 4 });
+    }
+    p.finish(H);
+  }
+
+  function drawBars(box, d, W, sw) {
+    const p = new Plot(box, W, sw);
+    const focalIdx = Math.max(0, d.series.findIndex((s) => s.name === d.focal));
+    const pair = d.series.length > 1;
+    const max = Math.max(...d.rows.flatMap((r) => r.values));
+    const step = niceStep(max, 4);
+    const hi = Math.ceil(max / step) * step;
+    const ticks = ticksFor(0, hi, step);
+    const left = Math.max(...ticks.map((t) => p.measure('tick', String(t)))) + 10;
+    const H = sw.height, bottom = 30;
+    const n = d.rows.length;
+    const band = (W - left) / n;
+    const group = band * sw.barShare;
+    const gap = pair && !sw.overlap ? 2 : 0;
+    const bw = pair ? (group - gap) / (2 - sw.overlap) : group;
+    const bx = (i, k) => left + band * i + (band - group) / 2 + k * (bw * (1 - sw.overlap) + gap);
+    const roleOf = (k) => (k === focalIdx ? 'focal' : pair ? 'comparison' : 'ink');
+    const cIdx = 1 - focalIdx;
+    // Values first: over the bar, clear of a taller bar on either side.
+    const texts = d.rows.map((r) => p.size('value', r.texts[focalIdx], { 'data-role': 'focal' }));
+    const valueSpots = (y) => d.rows.map((r, i) => {
+      const { w, up, down } = texts[i];
+      let cx = bx(i, focalIdx) + bw / 2, base = y(r.values[focalIdx]) - 6;
+      if (pair && y(r.values[cIdx]) < base + down) {
+        const lo = bx(i, cIdx) + bw + 2, hi = i < n - 1 ? bx(i + 1, 0) - 2 : W;
+        if (cIdx < focalIdx && lo + w <= hi) cx = Math.max(cx, lo + w / 2);
+        else base = y(r.values[cIdx]) - 6;
+      }
+      return { cx, base, x0: cx - w / 2, x1: cx + w / 2, y0: base - up, y1: base + down };
+    });
+    /* Series labels: each stands on a leader over one bar of its series. Take
+       the spot with the shortest leader that touches no bar, no value and no
+       other label. If there is none, the bars move down and we look again. */
+    const PAD = 5;
+    const hit = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+    const sizes = d.series.map((s, k) => p.size('series-label', s.label ?? s.name, { 'data-role': roleOf(k) }));
+    const place = (top) => {
+      const y = (v) => top + ((hi - v) / hi) * (H - top - bottom);
+      const values = valueSpots(y);
+      if (!pair) return { y, values, labels: [] };
+      const bars = d.rows.flatMap((r, i) => r.values.map((v, k) => ({ i, k, x0: bx(i, k), x1: bx(i, k) + bw, y0: y(v), y1: y(0) })));
+      const spots = (k) => {
+        const { w, up, down } = sizes[k], out = [];
+        for (let i = 0; i < n; i++) for (const at of [0.5, 0.3, 0.7]) {
+          const tie = bx(i, k) + bw * at;
+          const end = k === focalIdx ? values[i].y0 - 2 : y(d.rows[i].values[k]) - 3;
+          for (const from of [tie - 4, tie - w + 4, tie - w / 2, W - w - 1]) {
+            const x = Math.max(left + PAD, Math.min(from, W - w - 1));
+            if (tie < x + 2 || tie > x + w - 2) continue;
+            for (let base = up + 1; base + down + 11 <= end; base += 3) {
+              const box = { x0: x - 2 * PAD, x1: x + w + 2 * PAD, y0: base - up - 3, y1: base + down + 3 };
+              const line = { x0: tie - PAD, x1: tie + PAD, y0: box.y1, y1: end };
+              if (values.some((v, j) => hit(box, v) || ((j !== i || k !== focalIdx) && hit(line, v)))) continue;
+              if (bars.some((q) => hit(box, q) || ((q.i !== i || q.k !== k) && hit({ ...line, x0: tie - 1, x1: tie + 1 }, q)))) continue;
+              out.push({ k, x, base, tie, box, line, y1: base + down + 1, y2: end, cost: end - box.y1 + (n - 1 - i) * 7 + (at === 0.5 ? 0 : 2) });
+            }
+          }
+        }
+        return out.sort((a, b) => a.cost - b.cost);
+      };
+      const F = spots(focalIdx), C = spots(cIdx);
+      let best = null;
+      for (const f of F) {
+        if (best && f.cost + C[0].cost >= best.cost) break;
+        const c = C.find((q) => !hit(f.box, q.box) && !hit(f.box, q.line) && !hit(f.line, q.box) && !hit(f.line, q.line));
+        if (c && (!best || f.cost + c.cost < best.cost)) best = { cost: f.cost + c.cost, labels: [c, f] };
+      }
+      return { y, values, labels: best?.labels };
+    };
+    let top = 22, l = place(top);
+    while (!l.labels && top < H * 0.45) l = place((top += 6));
+    const { y, values } = l;
+    p.valueGrid(ticks, y, left, W, String);
+    d.rows.forEach((r, i) => {
+      r.values.forEach((v, k) => S(p.marks, 'path', { class: 'bar', 'data-role': roleOf(k), d: barPath(bx(i, k), y(v), bw, y(0) - y(v), sw.radius, 'top') }));
+      p.label('value', values[i].cx, values[i].base, r.texts[focalIdx], { 'text-anchor': 'middle', 'data-role': 'focal' });
+      S(p.text, 'text', { class: 'tick', 'data-axis': 'category', x: left + band * (i + 0.5), y: H - 9, 'text-anchor': 'middle' }, r.name);
+    });
+    S(p.front, 'line', { class: 'baseline', x1: left, x2: W, y1: Math.round(y(0)) + 0.5, y2: Math.round(y(0)) + 0.5 });
+    for (const s of l.labels ?? []) {
+      S(p.front, 'line', { class: 'leader', 'data-role': roleOf(s.k), x1: s.tie, x2: s.tie, y1: s.y1, y2: s.y2 });
+      p.label('series-label', s.x, s.base, d.series[s.k].label ?? d.series[s.k].name, { 'data-role': roleOf(s.k) });
+    }
+    p.finish(H);
+  }
+
+  function drawHBars(box, d, W, sw) {
+    const p = new Plot(box, W, sw);
+    const roleOf = (r) => (r.name === d.focal ? 'focal' : 'ink');
+    const textOf = (r) => (r.name === d.focal && d.unit ? `${r.texts[0]} ${d.unit}` : r.texts[0]);
+    const labelW = Math.max(...d.rows.map((r) => p.measure('bar-label', r.name, { 'data-role': roleOf(r) })));
+    const valueW = Math.max(...d.rows.map((r) => p.measure('value', textOf(r), { 'data-role': roleOf(r) }))) + 10;
+    const stacked = labelW > W * 0.45;
+    const x0 = stacked ? 0 : Math.ceil(labelW) + 12;
+    const max = Math.max(...d.rows.map((r) => r.values[0]));
+    const full = W - x0 - valueW;
+    const barH = sw.barSize;
+    const rowH = stacked ? barH + 36 : Math.max(barH + 16, 38);
+    const H = rowH * d.rows.length + (stacked ? -6 : 4);
+    d.rows.forEach((r, i) => {
+      const role = roleOf(r);
+      const by = stacked ? rowH * i + 22 : rowH * i + (rowH - barH) / 2 + 2;
+      const w = Math.max(1.5, (r.values[0] / max) * full);
+      S(p.marks, 'path', { class: 'bar', 'data-role': role, d: barPath(x0, by, w, barH, sw.radius, 'right') });
+      p.label('bar-label', 0, stacked ? by - 7 : by + barH / 2 + 5, r.name, { 'data-role': role });
+      p.label('value', x0 + w + 8, by + barH / 2 + 5, textOf(r), { 'data-role': role });
+    });
+    // The axis is one line, or a piece at each bar when labels stand on it.
+    for (const [y1, y2] of stacked ? d.rows.map((_, i) => [rowH * i + 19, rowH * i + 25 + barH]) : [[2, H]]) {
+      S(p.front, 'line', { class: 'baseline', x1: x0 + 0.5, x2: x0 + 0.5, y1, y2 });
+    }
+    p.finish(H);
+  }
+
+  const DRAW = { line: drawLine, bars: drawBars, paired: drawBars, hbars: drawHBars };
+
+  const redraws = [];
+  function initChart(table) {
+    const data = readTable(table);
+    const box = h('div', 'chart');
+    box.dataset.type = data.type;
+    table.before(box);
+    const plot = h('div', 'chart-plot');
+    const keep = h('div', 'chart-table vh');
+    box.append(plot, keep);
+    keep.append(table);
+    let last = 0;
+    const draw = () => {
+      const width = Math.floor(box.clientWidth);
+      if (!width) return;
+      last = width;
+      DRAW[data.type](plot, data, width, chartSwitches(box));
+    };
+    new ResizeObserver(() => Math.floor(box.clientWidth) !== last && draw()).observe(box);
+    draw();
+    // A second draw only if the first one measured a stand-in font.
+    if (document.fonts.status !== 'loaded') redraws.push(draw);
+  }
+
+  /** Keeps data-scroll on a sideways scroller, and draws a cue at each edge
+      that has more content. The cues live at the end of the body, so no
+      sibling or last-child rule of a direction sees them. */
+  const scrollers = new Map();
+  const CUE_OF = { tabs: 'tabs', code: 'code', 'table-wrap': 'table' };
+  function initScroll(el) {
+    const cues = ['start', 'end'].map((edge) => {
+      const cue = h('span', 'scroll-cue');
+      Object.assign(cue.dataset, { edge, for: Object.entries(CUE_OF).find(([cls]) => el.classList.contains(cls))[1] });
+      cue.setAttribute('aria-hidden', 'true');
+      cue.hidden = true;
+      document.body.append(cue);
+      return cue;
+    });
+    const sync = () => {
+      // Content in a closed details keeps its size but is not on the page.
+      const max = el.checkVisibility() ? el.scrollWidth - el.clientWidth : 0;
+      const at = Math.abs(el.scrollLeft);
+      const state = max < 2 ? 'none' : at < 2 ? 'start' : at > max - 2 ? 'end' : 'middle';
+      if (el.dataset.scroll !== state) el.dataset.scroll = state;
+      const more = { start: state === 'middle' || state === 'end', end: state === 'middle' || state === 'start' };
+      for (const cue of cues) cue.hidden = !more[cue.dataset.edge];
+    };
+    const place = () => {
+      sync();
+      if (el.dataset.scroll === 'none') return;
+      const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+      // The ground and ink that the content under the cue has.
+      let g = el, ground = 'rgba(0, 0, 0, 0)';
+      for (; g && /^(transparent|rgba\(.*, 0\))$/.test(ground); g = g.parentElement) ground = getComputedStyle(g).backgroundColor;
+      // The padding box, less a scrollbar, in fractions of a pixel.
+      const px = (side) => parseFloat(cs[`border${side}Width`]);
+      const w = r.width - px('Left') - px('Right') - (el.offsetWidth - el.clientWidth - Math.round(px('Left')) - Math.round(px('Right')));
+      const tall = r.height - px('Top') - px('Bottom') - (el.offsetHeight - el.clientHeight - Math.round(px('Top')) - Math.round(px('Bottom')));
+      const x = r.left + scrollX + px('Left'), y = r.top + scrollY + px('Top');
+      for (const cue of cues) {
+        const end = cue.dataset.edge === 'end';
+        const [a, b] = end ? [cs.borderTopRightRadius, cs.borderBottomRightRadius] : [cs.borderTopLeftRadius, cs.borderBottomLeftRadius];
+        for (const [k, v] of Object.entries({
+          '--cue-x': `${x + (end ? w : 0)}px`, '--cue-y': `${y}px`, '--cue-h': `${tall}px`,
+          '--cue-auto-ground': ground, '--cue-auto-ink': cs.color,
+          '--cue-radius': end ? `0 ${a} ${b} 0` : `${a} 0 0 ${b}`,
+        })) cue.style.setProperty(k, v);
+      }
+    };
+    el.addEventListener('scroll', sync, { passive: true });
+    scrollers.set(el, place);
+    const watch = new ResizeObserver(place);
+    watch.observe(el);
+    for (const child of el.children) watch.observe(child);
+    place();
+  }
+  const placeCues = () => scrollers.forEach((place) => place());
+
+  function initGauge(el) {
+    const { value, target, max } = el.dataset;
+    const word = h('span', 'gauge-word', el.textContent);
+    const scale = h('span', 'gauge-scale');
+    const fill = h('i', 'gauge-fill'), mark = h('i', 'gauge-target');
+    fill.style.setProperty('--v', value / max);
+    mark.style.setProperty('--t', target / max);
+    scale.append(fill, mark);
+    scale.setAttribute('aria-hidden', 'true');
+    el.replaceChildren(scale, word);
+  }
+
+  function initSpark(el) {
+    const pts = el.dataset.points.trim().split(/\s+/).map(Number);
+    const draw = () => {
+      const W = el.clientWidth, H = 28;
+      if (!W) return;
+      const lo = Math.min(...pts), hi = Math.max(...pts);
+      const xy = pts.map((v, i) => [3 + ((W - 6) * i) / (pts.length - 1), 3 + ((hi - v) / (hi - lo)) * (H - 6)]);
+      el.replaceChildren();
+      const svg = S(el, 'svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, 'aria-hidden': 'true' });
+      S(svg, 'path', { class: 'spark-line', d: 'M' + xy.map((q) => q.map((n) => n.toFixed(1)).join(' ')).join('L') });
+      S(svg, 'rect', { class: 'spark-end', x: xy.at(-1)[0] - 3, y: xy.at(-1)[1] - 3, width: 6, height: 6 });
+    };
+    new ResizeObserver(draw).observe(el);
+    draw();
+  }
+
+  function initMeter(el) {
+    const value = +el.dataset.value, max = +el.dataset.max;
+    const cells = max <= 40;
+    const box = h('div', cells ? 'meter-cells' : 'meter-bar');
+    box.setAttribute('aria-hidden', 'true');
+    if (cells) {
+      box.style.setProperty('--cells', max);
+      for (let i = 0; i < max; i++) {
+        const cell = h('i');
+        if (i < value) cell.dataset.on = '';
+        box.append(cell);
+      }
+    } else {
+      box.style.setProperty('--v', value / max);
+      box.append(h('i'));
+    }
+    el.append(box);
+  }
+
+  function initCode(pre) {
+    const code = $('code', pre);
+    const box = h('div', 'code-box');
+    pre.before(box);
+    if (pre.dataset.title) box.append(h('p', 'code-title', pre.dataset.title));
+    box.append(pre);
+    if (pre.dataset.title) pre.setAttribute('aria-label', pre.dataset.title);
+    setLines(code, code.textContent);
+  }
+  function setLines(code, text) {
+    code.replaceChildren(...text.split('\n').flatMap((line, i) => (i ? ['\n'] : []).concat(h('span', 'code-line', line))));
+    // The newline between two block spans would add an empty row.
+    code.childNodes.forEach((n) => n.nodeType === 3 && n.remove());
+  }
+
+  /* ==== 3. Controls =================================================== */
+
+  function initTabs(board) {
+    const tabs = $$('[role="tab"]', board);
+    const readout = $('.readout', board);
+    const filter = { project: '', text: '', needs: false };
+    const panelOf = (tab) => document.getElementById(tab.getAttribute('aria-controls'));
+    const current = () => tabs.find((t) => t.getAttribute('aria-selected') === 'true');
+
+    function apply() {
+      const panel = panelOf(current());
+      const rows = $$('.row', panel);
+      const text = filter.text.trim().toLowerCase();
+      let shown = 0;
+      for (const row of rows) {
+        const hay = `${row.dataset.id} ${$('.row-title', row).textContent}`.toLowerCase();
+        const ok = (!filter.project || row.dataset.project === filter.project) && (!text || hay.includes(text)) && (!filter.needs || row.dataset.needs === 'you');
+        row.hidden = !ok;
+        shown += ok;
+      }
+      $('.empty', panel).hidden = shown > 0;
+      const { name, total } = panel.dataset;
+      const filtered = filter.project || text || filter.needs;
+      readout.textContent = filtered ? `${name}: ${shown} of ${rows.length} rows match the filter.` : `${name}: ${rows.length} of ${total} shown.`;
+    }
+    function select(tab, focus) {
+      for (const t of tabs) {
+        const on = t === tab;
+        t.setAttribute('aria-selected', on);
+        t.tabIndex = on ? 0 : -1;
+        panelOf(t).hidden = !on;
+      }
+      if (focus) tab.focus();
+      // Bring the tab into its own row without moving the page.
+      const list = tab.parentElement;
+      list.scrollLeft = tab.offsetLeft - list.offsetLeft - 32;
+      apply();
+    }
+    tabs.forEach((tab, i) => {
+      tab.addEventListener('click', () => select(tab));
+      tab.addEventListener('keydown', (e) => {
+        const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+        if (to == null) return;
+        e.preventDefault();
+        e.stopPropagation();
+        select(tabs.at(to % tabs.length), true);
+      });
+    });
+    // Number keys pick a tab while focus is in the board and not in a field.
+    board.addEventListener('keydown', (e) => {
+      if (e.target.matches('input, select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
+      const tab = /^[1-9]$/.test(e.key) && tabs[e.key - 1];
+      if (tab) { e.stopPropagation(); select(tab, true); }
+    });
+    $$('[data-filter-project]', board).forEach((b) => b.addEventListener('click', () => {
+      $$('[data-filter-project]', board).forEach((o) => o.setAttribute('aria-pressed', o === b));
+      filter.project = b.dataset.filterProject;
+      apply();
+    }));
+    $('[data-filter-text]', board).addEventListener('input', (e) => { filter.text = e.target.value; apply(); });
+    $('[data-filter-needs]', board).addEventListener('change', (e) => { filter.needs = e.target.checked; apply(); });
+    apply();
+  }
+
+  /* ==== 4. Live blocks ================================================ */
+
+  /** The page's own clock: it starts at data-clock, so a new action follows
+      the actions the page was written with. */
+  const clock = (frame) => {
+    const [hours, minutes] = frame.dataset.clock.split(':').map(Number);
+    const offset = Date.UTC(2026, 11, 22, hours, minutes) - Date.now();
+    return (at) => new Date(+at + offset).toISOString().slice(11, 16);
+  };
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+  function who({ id, name, kind, role, activity }) {
+    const el = h('li', 'who');
+    Object.assign(el.dataset, { who: id, kind, role });
+    if (activity) el.dataset.activity = activity;
+    const mark = h('span', 'who-mark', name[0]);
+    mark.setAttribute('aria-hidden', 'true');
+    el.append(mark, h('span', 'who-name', name), h('span', 'who-note', activity || role));
+    return el;
+  }
+
+  function initPresence(frame, host) {
+    const list = $('.presence', frame);
+    const fold = h('button', 'btn presence-fold');
+    fold.type = 'button';
+    fold.setAttribute('aria-expanded', 'false');
+    fold.addEventListener('click', () => {
+      const open = list.toggleAttribute('data-open');
+      fold.setAttribute('aria-expanded', open);
+      label();
+    });
+    const label = () => { fold.textContent = list.hasAttribute('data-open') ? 'Fold' : `${list.children.length} here`; };
+    list.after(fold);
+    host.presence.subscribe((people) => {
+      list.replaceChildren(...people.map(who));
+      label();
+    });
+  }
+
+  function initSync(frame, host) {
+    const word = $('.sync-word', frame), detail = $('.sync-detail', frame);
+    let rev = 128, acked = 0;
+    const render = () => {
+      const open = host.actions.list.filter((a) => a.status === 'sent' || a.wait === 'connection');
+      const done = host.actions.list.filter((a) => a.status === 'acked').length;
+      rev += done - acked;
+      acked = done;
+      const offline = host.connection.value === 'offline';
+      frame.dataset.sync = offline ? 'offline' : open.length ? 'syncing' : 'live';
+      [word.textContent, detail.textContent] = offline
+        ? ['Offline', open.length ? `${plural(open.length, 'change')} wait${open.length === 1 ? 's' : ''}` : 'nothing waits']
+        : host.tier === 'local' ? ['This page only', '']
+        : open.length ? ['Sending', plural(open.length, 'change')] : ['Live', `rev ${rev}`];
+    };
+    host.connection.subscribe(render);
+    host.actions.subscribe(render);
+    render();
+  }
+
+  const STATUS_WORDS = { sent: 'sent', acked: 'acknowledged', failed: 'failed' };
+
+  function initLog(frame, host) {
+    const list = $('.actlog', frame);
+    const payload = $('.payload code', frame);
+    const hhmm = clock(frame);
+    const rows = new Map();
+    const past = { 'decision.choose': 'Chooses', 'decision.ask': 'Asks Bosun to', 'work.approve': 'Approves', 'work.hold': 'Holds' };
+    host.actions.subscribe((a) => {
+      let row = rows.get(a.id);
+      if (a.status === 'undone') {
+        row?.remove();
+        return;
+      }
+      if (!row) {
+        row = h('li');
+        const by = who(a.actor);
+        const span = h('span', 'who');
+        span.dataset.kind = a.actor.kind;
+        span.append(...[...by.children].slice(0, 2));
+        const words = `${past[a.type] ?? a.type} ${a.words.replace(/^\w+ /, '')}`;
+        row.append(span, h('code', 'act-type', a.type), h('span', 'act-words', words[0].toUpperCase() + words.slice(1)), h('span', 'act-status'), h('time', '', hhmm(a.at)));
+        rows.set(a.id, row);
+        list.append(row);
+        while (list.children.length > 5) list.firstElementChild.remove();
+        setLines(payload, JSON.stringify({ type: a.type, payload: a.payload, actor: a.actor.id }));
+      }
+      row.dataset.status = a.status;
+      row.toggleAttribute('data-wait', !!a.wait);
+      if (a.wait) row.dataset.wait = a.wait;
+      $('.act-status', row).textContent = a.wait === 'connection' ? 'waits for connection' : a.wait === 'undo' ? 'pending, you can undo' : STATUS_WORDS[a.status];
+      if (a.reply && !$('.act-reply', row)) row.append(h('p', 'act-reply', `Bosun: ${a.reply}`));
+    });
+  }
+
+  /** The buttons that send give way to one line that says what goes to whom,
+      with Undo, then report what happened. */
+  function initDispatch(frame, host) {
+    const readout = $('.readout', frame);
+    frame.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-act]');
+      if (!btn) return;
+      const { act, option, item, say } = btn.dataset;
+      if (act === 'view.open') {
+        if (readout) readout.textContent = `${say} opens on GitHub in the live tool.`;
+        return;
+      }
+      const slot = btn.closest('.actions');
+      slot.parentElement.querySelector('.dispatch')?.remove();
+      const payload = act === 'decision.choose' ? { decision: 'snapshot-store', option } : act === 'decision.ask' ? { decision: 'snapshot-store' } : { item };
+      showDispatch(slot, host.dispatch({ type: act, payload, words: say }), say, btn);
+    });
+
+    function showDispatch(slot, action, say, from) {
+      const el = h('div', 'dispatch');
+      el.setAttribute('role', 'status');
+      const what = h('p', 'dispatch-what');
+      what.append(h('b', '', 'Send to Bosun:'), ` ${say}`);
+      const undo = h('button', 'btn', 'Undo');
+      undo.type = 'button';
+      const when = h('p', 'dispatch-when');
+      when.setAttribute('aria-hidden', 'true');
+      const bar = h('span', 'dispatch-progress');
+      const fill = h('i');
+      bar.append(fill);
+      const count = h('span', 'dispatch-count');
+      when.append(count, bar);
+      el.append(what, undo, when);
+      slot.before(el);
+      slot.hidden = true;
+      undo.focus({ preventScroll: true });
+
+      let left = UNDO_MS / 1000;
+      const tick = () => {
+        count.textContent = `sends in ${left} s`;
+        fill.style.setProperty('--p', left / (UNDO_MS / 1000));
+        left -= 1;
+      };
+      tick();
+      const timer = setInterval(() => left > 0 && tick(), 1000);
+      const close = () => {
+        el.remove();
+        slot.hidden = false;
+      };
+      undo.addEventListener('click', () => {
+        if (!host.undo(action.id)) return;
+        clearInterval(timer);
+        off();
+        close();
+        from.focus({ preventScroll: true });
+        if (readout) readout.textContent = 'Undone. Nothing was sent.';
+      });
+      const off = host.actions.subscribe((a) => {
+        if (a.id !== action.id || a.wait === 'undo' || a.status === 'undone') return;
+        clearInterval(timer);
+        undo.remove();
+        when.remove();
+        el.dataset.status = a.status;
+        if (a.wait === 'connection') el.dataset.wait = 'connection';
+        else delete el.dataset.wait;
+        const [head, rest] =
+          a.wait === 'connection' ? ['Waits for the connection:', say]
+          : a.status === 'sent' ? ['Sent to Bosun:', say]
+          : a.reply ? ['Bosun:', a.reply] : ['Done:', say];
+        what.replaceChildren(h('b', '', head), ` ${rest}`);
+        if (a.status !== 'acked') return;
+        off();
+        if (readout) readout.textContent = a.reply ?? 'Done.';
+        if (action.type === 'decision.ask' || slot.closest('.row')) {
+          setTimeout(close, action.type === 'decision.ask' ? 6000 : 2500);
+        }
+      });
+    }
+  }
+
+  function initDecision(frame, host) {
+    const bar = $('.actionbar', frame);
+    if (!bar) return;
+    host.state.subscribe('decision.choice', (option) => {
+      const state = $('[data-bind="decision-state"]');
+      state.textContent = `Decided: ${option}`;
+      state.dataset.state = 'shipped';
+      for (const o of $$('.option', frame)) {
+        $('.votes [data-who="you"]', o)?.remove();
+        delete o.dataset.chosen;
+        if (o.dataset.option !== option) continue;
+        o.dataset.chosen = '';
+        const me = who(host.identity);
+        me.lastElementChild.remove();
+        $('.votes', o).prepend(me);
+      }
+      const first = $('[data-bind="after-choice"] > li');
+      first.dataset.state = 'now';
+      $('.step-state', first).textContent = 'now';
+      bar.dataset.done = option;
+    });
+  }
+
+  function initWork(frame, host) {
+    for (const row of $$('.row[data-id]', frame)) {
+      host.state.subscribe(`work.${row.dataset.id}`, (value) => {
+        const state = $('.state', row);
+        state.dataset.state = value === 'approved' ? 'queued' : 'blocked';
+        state.textContent = value === 'approved' ? 'queued to merge' : 'on hold';
+        $('.row-facts', row).textContent = `${value} by you, just now`;
+        delete row.dataset.needs;
+      });
+    }
+  }
+
+  const PEERS = {
+    decision: [
+      [{ id: 'friend', name: 'Friend', kind: 'person', role: 'friend', activity: 'viewing' }, { id: 'bosun', name: 'Bosun', kind: 'agent', role: 'agent', activity: 'recommends A' }],
+      [{ id: 'friend', activity: 'reading the risk' }, { id: 'friend', activity: 'viewing' }],
+    ],
+    floor: [
+      [{ id: 'bosun', name: 'Bosun', kind: 'agent', role: 'agent', activity: 'dispatching' }, { id: 'friend', name: 'Friend', kind: 'person', role: 'friend', activity: 'viewing Review' }],
+      [{ id: 'friend', activity: 'viewing Queue' }, { id: 'friend', activity: 'viewing Review' }],
+    ],
+  };
+
+  function initLive(frame) {
+    const host = params.get('host') === 'local' ? new LocalHost() : new SimLiveHost(...PEERS[frame.dataset.actionsLog]);
+    initPresence(frame, host);
+    initSync(frame, host);
+    initLog(frame, host);
+    initDispatch(frame, host);
+    initDecision(frame, host);
+    initWork(frame, host);
+    return host;
+  }
+
+  /* ==== Start ========================================================= */
+
+  function setTheme(theme) {
+    if (theme === 'light' || theme === 'dark') root.dataset.theme = theme;
+    else delete root.dataset.theme;
+  }
+  if (params.has('theme')) setTheme(params.get('theme'));
+
+  /* The first paint is the final one: the page stays hidden until its fonts
+     are ready (they are embedded, so one or two frames; at most one second).
+     Text measured in a stand-in font would wrap and draw twice. */
+  root.dataset.fonts = 'wait';
+  $$('table[data-chart]').forEach(initChart);
+  // In a source line a dot stays with the words before it, a range in one piece.
+  const [NBSP, DASH, JOIN] = [0xa0, 0x2013, 0x2060].map((c) => String.fromCharCode(c));
+  $$('.source').forEach((el) => { el.textContent = el.textContent.replaceAll(' ·', `${NBSP}·`).replaceAll(DASH, JOIN + DASH + JOIN); });
+  $$('.gauge').forEach(initGauge);
+  $$('.spark').forEach(initSpark);
+  $$('.meter').forEach(initMeter);
+  $$('pre.code').forEach(initCode);
+  $$('[data-tabs]').forEach(initTabs);
+  const hosts = $$('.live').map(initLive);
+  const setConnection = (value) => hosts.forEach((host) => host.setConnection?.(value));
+  if (params.get('connection') === 'offline') setConnection('offline');
+  $$('.tabs, pre.code, .table-wrap').forEach(initScroll);
+  new ResizeObserver(placeCues).observe(document.body);
+  document.addEventListener('toggle', placeCues, true);
+  new MutationObserver(placeCues).observe(root, { attributes: true, attributeFilter: ['data-theme', 'data-colourway', 'data-direction'] });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', placeCues);
+  let shown = false, post = null;
+  const show = () => {
+    delete root.dataset.fonts;
+    placeCues();
+    shown = true;
+    post?.();
+  };
+  document.fonts.ready.then(() => { redraws.forEach((draw) => draw()); show(); });
+  setTimeout(() => shown || show(), 1000);
+
+  /* The explorer drives a specimen by message, and reads its height. */
+  if (root.hasAttribute('data-embedded')) {
+    const id = root.dataset.frame;
+    addEventListener('message', (e) => {
+      if (e.source !== parent || e.data?.type !== 'specimen:set') return;
+      if ('theme' in e.data) setTheme(e.data.theme);
+      if ('connection' in e.data) setConnection(e.data.connection);
+    });
+    // No height before the page shows: the explorer drops the old specimen on it.
+    post = () => shown && parent.postMessage({ type: 'specimen:height', id, height: Math.ceil(document.body.getBoundingClientRect().height) }, '*');
+    new ResizeObserver(post).observe(document.body);
+    addEventListener('keydown', (e) => {
+      if (e.defaultPrevented || e.target.matches('input, select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key.startsWith('Arrow') && e.target.closest('pre, .table-wrap')) return;
+      parent.postMessage({ type: 'specimen:key', id, key: e.key }, '*');
+    });
+  }
+  window.Pieces = { LocalHost, SimLiveHost, hosts, setTheme, setConnection };
+  root.dataset.ready = '';
+})();

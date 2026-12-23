@@ -1,0 +1,100 @@
+{
+  "background": "#FFFFFF",
+  "padding": 16,
+  "font": "Inter",
+  "view": {
+    "stroke": null
+  },
+  "title": {
+    "font": "Inter",
+    "fontSize": 18,
+    "fontWeight": 600,
+    "color": "#0C1116",
+    "anchor": "start",
+    "offset": 12
+  },
+  "axis": {
+    "labelFont": "Inter",
+    "titleFont": "Inter",
+    "labelFontSize": 14,
+    "titleFontSize": 14,
+    "titleFontWeight": 500,
+    "labelColor": "#46525D",
+    "titleColor": "#46525D",
+    "domainColor": "#A9B3BC",
+    "tickColor": "#A9B3BC",
+    "gridColor": "#D5DBE0",
+    "labelPadding": 6,
+    "titlePadding": 10
+  },
+  "axisX": {
+    "grid": false
+  },
+  "legend": {
+    "labelFont": "Inter",
+    "titleFont": "Inter",
+    "labelFontSize": 14,
+    "titleFontSize": 14,
+    "labelColor": "#46525D",
+    "titleColor": "#46525D",
+    "symbolType": "circle"
+  },
+  "header": {
+    "labelFont": "Inter",
+    "titleFont": "Inter",
+    "labelFontSize": 14,
+    "titleFontSize": 14,
+    "labelColor": "#46525D",
+    "titleColor": "#0C1116"
+  },
+  "text": {
+    "font": "Inter",
+    "color": "#0C1116",
+    "fontSize": 14
+  },
+  "mark": {
+    "color": "#C3147E"
+  },
+  "bar": {
+    "color": "#C3147E",
+    "cornerRadiusEnd": 4
+  },
+  "line": {
+    "color": "#C3147E",
+    "strokeWidth": 2
+  },
+  "point": {
+    "color": "#C3147E",
+    "size": 64,
+    "filled": true
+  },
+  "area": {
+    "color": "#C3147E",
+    "opacity": 0.8
+  },
+  "arc": {
+    "stroke": "#FFFFFF",
+    "strokeWidth": 2
+  },
+  "range": {
+    "category": [
+      "#C3147E",
+      "#0A6FA6",
+      "#6A4FD0",
+      "#6B7885"
+    ],
+    "ramp": [
+      "#EFE3EB",
+      "#C3147E"
+    ],
+    "heatmap": [
+      "#EFE3EB",
+      "#C3147E"
+    ],
+    "diverging": [
+      "#C3147E",
+      "#D5DBE0",
+      "#0A6FA6"
+    ]
+  }
+}

@@ -1,0 +1,149 @@
+<main class="page" data-page="explainer">
+  <header class="hero">
+    <p class="kicker" data-no="2"><span class="kicker-name">Explainer</span> <span class="kicker-rev">rev 22 Dec</span></p>
+    <h1>A ticket reaches the cluster in <em>six handoffs</em>, each with <em>one gate</em></h1>
+    <p class="lede">No step trusts the one before it. Each handoff checks one thing and records the proof.</p>
+    <dl class="meta">
+      <div data-k="period"><dt>Example</dt><dd>HOME-1516</dd></div>
+      <div data-k="state"><dt>State</dt><dd><span class="state" data-state="review">In review</span></dd></div>
+      <div data-k="as-of"><dt>As of</dt><dd>22 Dec, 08:00 UTC</dd></div>
+    </dl>
+    <ul class="roles" aria-label="Colour key">
+      <li data-role="focal">the new gate</li>
+      <li data-role="comparison">the sandbox</li>
+    </ul>
+  </header>
+
+  <section class="section">
+    <div class="section-head"><h2>The path</h2><span class="head-fact">ten parts, one new</span></div>
+    <div class="section-body">
+      <figure class="figure wide">
+        <figcaption class="claim">The push guard is the new gate: it scans each diff before it leaves the sandbox</figcaption>
+        <ol class="flow" data-dir="auto">
+          <li class="node" data-role="plain"><span class="node-name">Tracker</span></li>
+          <li class="edge"><span>dispatches</span></li>
+          <li class="node" data-role="plain"><span class="node-no">1</span><span class="node-name">Connector</span></li>
+          <li class="edge"><span>starts</span></li>
+          <li class="group" aria-label="Sandbox">
+            <ol>
+              <li class="node" data-role="plain"><span class="node-name">Coder</span></li>
+              <li class="edge" data-role="focal"><span>pushes through</span></li>
+              <li class="node" data-role="focal"><span class="node-no">2</span><span class="node-name">Push guard</span><span class="node-note">new: scans the diff</span></li>
+            </ol>
+          </li>
+          <li class="edge"><span>opens</span></li>
+          <li class="node" data-role="plain"><span class="node-name">Pull request</span></li>
+          <li class="edge"><span>triggers</span></li>
+          <li class="node" data-role="plain"><span class="node-name">CI checks</span></li>
+          <li class="edge"><span>requests</span></li>
+          <li class="node" data-role="plain"><span class="node-no">3</span><span class="node-name">Reviewer</span></li>
+          <li class="edge"><span>enqueues</span></li>
+          <li class="node" data-role="plain"><span class="node-no">4</span><span class="node-name">Merge queue</span></li>
+          <li class="edge"><span>syncs</span></li>
+          <li class="node" data-role="plain"><span class="node-name">GitOps controller</span></li>
+          <li class="edge"><span>rolls out</span></li>
+          <li class="node" data-role="plain"><span class="node-name">Cluster</span></li>
+        </ol>
+        <table class="key">
+          <thead><tr><th scope="col">Key</th><th scope="col">Part</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">1</th><td><b>Connector.</b> Starts a sandbox only if a work slot is free.</td></tr>
+            <tr><th scope="row">2</th><td><b>Push guard.</b> Blocks a diff that holds a secret.</td></tr>
+            <tr><th scope="row">3</th><td><b>Reviewer.</b> Reads the current head. A new push needs a new review.</td></tr>
+            <tr><th scope="row">4</th><td><b>Merge queue.</b> Tests the change on top of main before it lands.</td></tr>
+          </tbody>
+        </table>
+        <p class="source">Source: factory architecture notes · As of 22 Dec 2026</p>
+      </figure>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>Where HOME-1516 is now</h2><span class="head-fact">stage 4 of 5</span></div>
+    <div class="section-body">
+      <ol class="steps">
+        <li data-state="done"><h3>Claim</h3><p>The connector takes the ticket and holds one work slot.</p><span class="step-state">done</span></li>
+        <li data-state="done"><h3>Build</h3><p>The coder writes the change and its tests in a sandbox.</p><span class="step-state">done</span></li>
+        <li data-state="done"><h3>Check</h3><p>CI runs the affected tests on the pushed head.</p><span class="step-state">done</span></li>
+        <li data-state="now"><h3>Review</h3><p>The reviewer reads the diff and records a verdict.</p><span class="step-state">now</span></li>
+        <li data-state="next"><h3>Land</h3><p>The queue merges it and the cluster rolls it out.</p><span class="step-state">next</span></li>
+      </ol>
+    </div>
+  </section>
+
+  <div class="split">
+    <section class="section">
+      <div class="section-head"><h2>Where the time goes</h2><span class="head-fact">median PR</span></div>
+      <div class="section-body">
+        <figure class="figure">
+          <figcaption class="claim">Review is the longest handoff: 14 of 31 median minutes</figcaption>
+          <table class="table" data-chart="hbars" data-focal="Review" data-unit="min">
+            <caption>Median minutes per stage</caption>
+            <thead><tr><th scope="col">Stage</th><th scope="col" class="num">Minutes</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Claim</th><td class="num">1</td></tr>
+              <tr><th scope="row">Build</th><td class="num">8</td></tr>
+              <tr><th scope="row">Check</th><td class="num">7</td></tr>
+              <tr><th scope="row">Review</th><td class="num">14</td></tr>
+              <tr><th scope="row">Land</th><td class="num">1</td></tr>
+            </tbody>
+          </table>
+          <p class="source">Source: factory delivery database · Median minutes per stage · Week 51, 2026</p>
+        </figure>
+      </div>
+    </section>
+    <section class="section">
+      <div class="section-head"><h2>Limits</h2><span class="head-fact">set in config</span></div>
+      <div class="section-body">
+        <dl class="spec">
+          <div><dt>Work slots</dt><dd>30 at once</dd></div>
+          <div><dt>Review rounds</dt><dd>6, then a human looks</dd></div>
+          <div><dt>Queue batch</dt><dd>5 changes</dd></div>
+          <div><dt>Sandbox start</dt><dd>about 25 ms</dd></div>
+          <div><dt>Check time</dt><dd>7 min, median</dd></div>
+        </dl>
+      </div>
+    </section>
+  </div>
+
+  <section class="section">
+    <div class="section-head"><h2>What a gate reads</h2><span class="head-fact">two inputs</span></div>
+    <div class="section-body">
+      <aside class="callout" data-tone="note">
+        <strong class="callout-title">Note</strong>
+        <p>A gate reads one input and writes one record. It never repairs what it rejects.</p>
+      </aside>
+      <div class="grid two">
+        <pre class="code" tabindex="0" data-title="Commit message"><code>fix(factory): retry a dead session once
+
+The healer now restarts a session that stops without a result.
+It records the first failure on the ticket before it retries, so a second failure goes to a human with both logs attached.
+
+Refs HOME-1516
+Activation: none</code></pre>
+        <pre class="code" tabindex="0" data-title="Gate rule (YAML)"><code>gate: push-guard
+reads: diff
+blocks_on:
+  - secret
+  - private_address
+  - unsigned_commit
+record:
+  to: ticket
+  keep_days: 90</code></pre>
+      </div>
+      <aside class="callout" data-tone="bad">
+        <strong class="callout-title">Warning</strong>
+        <p>A push that skips the guard is rejected at the remote.</p>
+      </aside>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <dl class="prov">
+      <div><dt>Source</dt><dd>Factory architecture notes</dd></div>
+      <div><dt>Metric</dt><dd>Median minutes per stage</dd></div>
+      <div><dt>As of</dt><dd>22 Dec 2026, 08:00 UTC</dd></div>
+      <div><dt>Made by</dt><dd>Bosun</dd></div>
+    </dl>
+  </footer>
+</main>

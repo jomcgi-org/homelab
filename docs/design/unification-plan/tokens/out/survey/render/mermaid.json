@@ -1,0 +1,39 @@
+{
+  "theme": "modern",
+  "themeVariables": {
+    "fontFamily": "Inter, \"DejaVu Sans\", sans-serif, \"Noto Color Emoji\"",
+    "fontSize": 15,
+    "background": "#FFFFFF",
+    "primaryColor": "#FFFFFF",
+    "primaryBorderColor": "#73808F",
+    "primaryTextColor": "#14181F",
+    "secondaryColor": "#EEF3F8",
+    "tertiaryColor": "#FCFCFA",
+    "lineColor": "#4D5663",
+    "textColor": "#14181F",
+    "edgeLabelBackground": "#FFFFFF",
+    "clusterBkg": "#EEF3F8",
+    "clusterBorder": "#A9B8C9",
+    "actorBkg": "#FFFFFF",
+    "actorBorder": "#73808F",
+    "actorLine": "#73808F",
+    "noteBkgColor": "#FDE6E9",
+    "noteBorderColor": "#D92E44",
+    "pie1": "#D92E44",
+    "pie2": "#2A6FD1",
+    "pie3": "#23804E",
+    "pie4": "#73808F",
+    "pieStrokeColor": "#FFFFFF",
+    "pieStrokeWidth": 2,
+    "pieOuterStrokeWidth": 0,
+    "pieOpacity": 1,
+    "pieTitleTextSize": 18,
+    "pieSectionTextColor": "#000000",
+    "pieSectionTextSize": 14,
+    "pieLegendTextSize": 14
+  },
+  "flowchart": {
+    "nodeSpacing": 40,
+    "rankSpacing": 56
+  }
+}

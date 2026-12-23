@@ -1,0 +1,293 @@
+/* 05 Survey. Art direction: SPEC.md section 7. Hooks: HOOKS.md. */
+
+/* Block 1: structure tokens and chart switches. */
+[data-direction="survey"] {
+  --font-display: "Source Serif 4", serif;
+  --font-text: "Source Sans 3", sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+  --font-label: "Source Sans 3", sans-serif;
+  --font-num: "Source Sans 3", sans-serif;
+  /* Italic serif: ledes, chart annotations, notes. */
+  --font-note: "Source Serif 4", serif;
+  --title-size: clamp(30px, 1.4rem + 2.1vw, 50px);
+  --title-weight: 600;
+  --title-track: -0.01em;
+  --title-leading: 1.1;
+  --title-stretch: 100%;
+  --h2-size: 22px;
+  --h2-weight: 600;
+  --read-size: 16.5px;
+  --read-leading: 1.55;
+  --fact-size: 14px;
+  --label-case: none;
+  --label-track: 0;
+  --label-weight: 600;
+  --value-size: 28px;
+  --value-lead-size: 44px;
+  --value-weight: 600;
+  --r-control: 2px;
+  --r-box: 2px;
+  --bw: 1px;
+  --rule: 1px;
+  --rule-strong: 2px;
+  --shadow: none;
+  --u: 4px;
+  /* The neatline stands in the margin, so text inside a frame and text
+     outside it share one left edge. --out is how far a frame reaches. */
+  --gutter: 20px;
+  --out: 16px;
+  --section-gap: 44px;
+  --mark-size: 14px;
+  --who-size: 24px;
+  --cell-gap: 0px;
+  --chart-paper: var(--surface);
+  --chart-bar-radius: 0;
+  --chart-line-width: 2.5px;
+  --chart-point: circle;
+  --chart-grid: lines;
+  --chart-endpoint: plain;
+  --chart-blend: normal;
+  --chart-ground: grid;
+
+  /* State marks as map symbols: ring, half ring, diamond, disc, flag, peak, cross. */
+  --mark-queued: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm0 2.200a4.800 4.800 0 1 1 0 9.600 4.800 4.800 0 0 1 0-9.600z'/%3E%3C/svg%3E");
+  --mark-running: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm0 2.200a4.800 4.800 0 0 1 0 9.600z'/%3E%3C/svg%3E");
+  --mark-review: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 .5 15.500 8 8 15.500.5 8z'/%3E%3C/svg%3E");
+  --mark-merged: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1z'/%3E%3C/svg%3E");
+  --mark-shipped: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M2.500 1h2v.6L15 5.200 4.500 9v6.500h-2z'/%3E%3C/svg%3E");
+  --mark-blocked: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 1 15.700 15H.3z'/%3E%3C/svg%3E");
+  --mark-failed: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M3.200 1.200 8 6l4.800-4.800 2 2L10 8l4.800 4.800-2 2L8 10l-4.800 4.800-2-2L6 8 1.200 3.200z'/%3E%3C/svg%3E");
+  /* Triangulation pillar (the lead number) and spot height (the rest). */
+  --mark-pillar: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 0 16 15H0zM8 4 3.300 13h9.400zm0 4.200a1.700 1.700 0 1 1 0 3.400 1.700 1.700 0 0 1 0-3.400z'/%3E%3C/svg%3E");
+}
+@media (min-width: 640px) {
+  [data-direction="survey"] { --gutter: 24px; }
+}
+@media (min-width: 760px) {
+  [data-direction="survey"] { --gutter: 32px; --out: 24px; --section-gap: 56px; }
+}
+
+
+/* Block 2: grammar. A frame holds data, a red route joins steps, and an
+   italic is always a comment. */
+[data-direction="survey"] {
+  .page { --sheet: "A"; counter-reset: section; }
+  .page[data-page="explainer"] { --sheet: "B"; }
+  .page[data-page="decision"] { --sheet: "C"; }
+  .page[data-page="console"] { --sheet: "D"; }
+  .section { counter-increment: section; }
+
+  /* The neatline: 2 px outside, a 3 px gap, 1 px inside. */
+  .hero::before, .chart-plot, .flow { border: 2px solid var(--ink); outline: 1px solid var(--line); outline-offset: -6px; }
+
+  /* The sheet: name and number in the margin, title inside the frame. */
+  .hero {
+    display: grid;
+    grid-template: auto auto auto auto / minmax(0, 1fr) auto;
+    padding-block: calc(var(--u) * 3) 0;
+  }
+  .hero::before { content: ""; grid-area: 2 / 1 / 5 / 3; margin-inline: calc(var(--out) * -1); }
+  .kicker { display: flex; justify-content: space-between; grid-area: 1 / 1 / 2 / 3; padding-bottom: calc(var(--u) * 1.5); font-size: 14px; line-height: 1.4; }
+  .kicker-name { font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+  .kicker-rev { display: block; font-family: var(--font-mono); letter-spacing: 0; color: var(--ink2); }
+  .kicker-rev::before { content: "Sheet " var(--sheet) " · "; color: var(--ink); }
+  h1 { grid-area: 2 / 1 / 3 / 3; max-width: 24ch; margin-top: calc(var(--u) * 5); }
+  .lede { grid-area: 3 / 1 / 4 / 3; max-width: 46ch; margin-block: calc(var(--u) * 3) calc(var(--u) * 4); font: italic 400 18px / 1.45 var(--font-note); }
+
+  /* A figure inside a comment stays upright: it is a fact. */
+  .lede em { font: 600 0.96em / 1 var(--font-text); }
+
+  /* The legend box: facts left, what each line means right. */
+  .meta, .roles { display: grid; align-content: start; gap: calc(var(--u) * 1); margin: 0; padding-block: calc(var(--u) * 3) calc(var(--u) * 4.5); font-size: 14px; line-height: 1.45; border-top: 1px solid var(--edge); }
+  .meta { grid-area: 4 / 1; }
+  .meta > div { display: grid; grid-template-columns: 4.1rem minmax(0, 1fr); gap: 0; }
+  .meta .state { line-height: inherit; vertical-align: top; }
+  .roles { grid-area: 4 / 2; }
+  .roles li { display: grid; grid-template-columns: 22px auto; align-items: center; column-gap: calc(var(--u) * 2); }
+  .roles li::before { content: ""; border-top: 3px solid var(--focal); }
+  .roles li[data-role="comparison"]::before { border-color: var(--comparison); }
+  .roles li[data-role="third"]::before { border-top: 2px dashed var(--third); }
+
+  /* A head is a grid line: name, line, reference. */
+  .hero + .section, .opening > .section:first-child { margin-top: calc(var(--u) * 8); }
+  .section-head, .live-head { display: flex; align-items: center; gap: calc(var(--u) * 2) calc(var(--u) * 3); margin-bottom: calc(var(--u) * 4); }
+  .section-head.quiet { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  .section-head::before, .live-head::before { content: ""; order: 1; flex: 1; height: 1px; background: var(--line); }
+  .section-head::after, .live-head::after { content: var(--sheet) counter(section); order: 3; font: 400 14px / 1 var(--font-mono); }
+  h2 { letter-spacing: -0.005em; }
+
+  /* Spot heights: a symbol, the value, its name beside it. */
+  .stats { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .stat { display: grid; grid-template-columns: 20px 5.2rem minmax(0, 1fr); align-items: center; column-gap: calc(var(--u) * 2); padding-block: calc(var(--u) * 2); }
+  .stat + .stat { border-top: 1px solid var(--hairline); }
+  .stat::before { content: ""; grid-row: 1 / span 2; justify-self: center; width: 7px; height: 7px; border-radius: 50%; background: var(--ink); }
+  .stat.lead::before { width: 20px; height: 20px; border-radius: 0; -webkit-mask: var(--mark-pillar) center / contain no-repeat; mask: var(--mark-pillar) center / contain no-repeat; }
+  .stat .value { grid-area: 1 / 2 / 3 / 3; letter-spacing: -0.01em; }
+  .stat dt { grid-area: 1 / 3; align-self: end; font-size: 16px; }
+  .stat .delta { grid-area: 2 / 3; align-self: start; }
+  .stat:not(:has(.delta)) dt { grid-row: 1 / 3; align-self: center; }
+
+  .statement { max-width: 30ch; font-size: clamp(28px, 3.2vw, 40px); }
+
+  /* The route: a dashed red line through waypoints. */
+  .steps > li, .timeline > li { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; column-gap: calc(var(--u) * 3); padding-block: 0 calc(var(--u) * 5); }
+  .steps > li:last-child, .timeline > li:last-child { padding-bottom: 0; }
+  .steps > li::before { grid-area: 1 / 1 / 3 / 2; display: grid; place-items: center; width: 28px; height: 28px; font-size: 14px; font-weight: 700; line-height: 1; color: var(--on-focal); background: var(--focal); border: 2px solid var(--focal); border-radius: 50%; }
+  .steps > li[data-state="now"]::before { color: var(--ink); background: var(--ground); border-width: 3px; box-shadow: 0 0 0 3px var(--ground), 0 0 0 5px var(--focal); }
+  .steps > li[data-state="next"]::before { color: var(--ink); background: var(--ground); border-color: var(--line); }
+  .steps > li:not(:last-child)::after, .timeline > li:not(:last-child)::after { content: ""; position: absolute; left: 13px; top: 28px; bottom: 0; border-left: 2px dashed var(--focal); }
+  .steps > li[data-state="now"]:not(:last-child)::after { top: 34px; }
+  .steps > li > h3 { padding-top: 3px; }
+  .steps > li > p, .timeline p { color: var(--ink); font: italic 400 16.5px / 1.5 var(--font-note); }
+  .step-state { position: static; width: auto; height: auto; clip-path: none; grid-area: 1 / 3; padding-top: 5px; font-size: 14px; line-height: 1.35; color: var(--ink2); }
+  .steps > li[data-state="now"] .step-state { font-weight: 700; color: var(--ink); }
+  .timeline > li > * { grid-column: 2; }
+  .timeline > li::before { content: ""; grid-area: 1 / 1; justify-self: center; align-self: center; width: 12px; height: 12px; border-radius: 50%; background: var(--focal); }
+  .timeline > li:not(:last-child)::after { top: 22px; bottom: -4px; }
+  .timeline time { line-height: 1.45; }
+
+  /* A callout is a tinted area. The tint says which kind. */
+  .callout { max-width: none; margin-inline: calc(var(--out) * -1); padding: calc(var(--u) * 3) var(--out) calc(var(--u) * 3.5); background: var(--band); }
+  .callout:is([data-tone="good"], [data-tone="warn"], [data-tone="bad"]) { background: color-mix(in srgb, var(--tone) 11%, var(--ground)); }
+  .callout-title { color: var(--tone); }
+  .callout p { max-width: var(--measure); font: italic 400 17px / 1.5 var(--font-note); }
+
+  /* A figure: claim over the frame, data on the grid, source under it. */
+  .chart-plot, .flow {
+    margin-inline: calc(var(--out) * -1);
+    padding: calc(var(--u) * 4) calc(var(--out) - 2px);
+    background: linear-gradient(var(--hairline) 1px, transparent 1px) 0 0 / 24px 24px content-box padding-box, linear-gradient(90deg, var(--hairline) 1px, transparent 1px) 0 0 / 24px 24px content-box padding-box, var(--surface);
+  }
+  .gridline { stroke: var(--edge); }
+  .baseline { stroke: var(--ink); }
+  .target { stroke: var(--third); stroke-width: 2px; stroke-dasharray: 7 5; }
+  .chart-svg .target-label { fill: var(--third); }
+  .chart-svg .note, .chart-svg .target-label { font-family: var(--font-note); font-style: italic; font-size: 15px; }
+  .chart-svg .endpoint-label { font-size: 15px; }
+  .chart-svg .value[data-role="focal"] { font-weight: 700; }
+
+  .compare { gap: calc(var(--u) * 5); }
+  .option { position: relative; margin-inline: calc(var(--out) * -1); padding: calc(var(--u) * 3) calc(var(--out) - 1px) calc(var(--u) * 4); border: 1px solid var(--line); border-radius: 2px; background: var(--surface); }
+  .option.pick { border-color: var(--ink); border-top: 4px solid var(--focal); }
+  .option h3 { font-size: 18px; }
+  .option-key { display: inline-grid; place-items: center; width: 26px; height: 26px; margin-right: calc(var(--u) * 1.5); font: 700 14px / 1 var(--font-text); border: 2px solid var(--line); border-radius: 50%; }
+  .pick .option-key { color: var(--on-focal); background: var(--focal); border-color: var(--focal); }
+  /* A plate on the red rule, as a road number stands on its road. */
+  .pick-word { position: absolute; top: 0; right: 0; padding: 0 calc(var(--u) * 2) calc(var(--u) * 0.75); line-height: 1.4; color: var(--on-focal); background: var(--focal); }
+  .option-sub { margin-top: calc(var(--u) * 1); font: italic 400 16.5px / 1.45 var(--font-note); color: var(--ink); }
+
+  /* Places joined by lines; the sandbox is a tinted area. */
+  .node { min-height: 44px; }
+  .node:not([data-role="focal"]) { border-color: var(--ink); }
+  .node-no, .key tbody th { display: inline-grid; place-items: center; width: 22px; height: 22px; font-size: 14px; line-height: 1; color: var(--ground); background: var(--ink); border-radius: 50%; }
+  .key, .key tbody { display: grid; }
+  .key thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .key tbody tr { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: calc(var(--u) * 3); padding-block: calc(var(--u) * 2); border-bottom: 1px solid var(--hairline); }
+  .key tbody :is(th, td) { padding: 0; border: 0; }
+  /* Part 2 is the focal place on the map, so its key is red as well. */
+  .key tbody tr:nth-child(2) th { color: var(--on-focal); background: var(--focal); }
+  .node[data-role="focal"] { background: var(--highlight); }
+  .node[data-role="focal"] .node-no { color: var(--on-focal); background: var(--focal); }
+  .node-note { font: italic 400 15px / 1.35 var(--font-note); }
+  .edge { color: var(--ink); }
+  .edge:not([data-role="focal"]) { --edge-ink: var(--ink); }
+  .edge[data-role="focal"] { --edge-width: 3px; font-weight: 600; }
+  .edge span { padding-inline: calc(var(--u) * 1); background: var(--surface); }
+  .group { border: 2px dashed var(--comparison); background: var(--band); }
+  .group .edge span { background: var(--band); }
+  .group::before { font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink); }
+
+  .table thead th { border-bottom-color: var(--ink); }
+  .table tbody th { font-weight: 600; }
+  .code { border: 1px solid var(--edge); }
+  .code-title { font-weight: 600; }
+
+  .btn, .seg button, .toggle input, .field input { border-color: var(--ink); }
+  .btn:disabled { border-color: var(--edge); }
+  .btn.presence-fold { border-color: transparent; }
+
+  /* Sheet tabs. */
+  .tabs { border-bottom: 1px solid var(--ink); }
+  .tabs [role="tab"] { border: solid transparent; border-width: 2px 1px 0; }
+  .tabs [role="tab"][aria-selected="true"] { border-color: var(--ink); background: var(--band); }
+  .count { font-family: var(--font-mono); font-size: 14px; font-weight: 400; }
+
+  /* One grid square is one slot. */
+  .meter-cells { grid-template-columns: repeat(15, minmax(0, 1fr)); border: solid var(--ink); border-width: 1px 0 0 1px; }
+  .meter-cells i { height: auto; aspect-ratio: 1; border: solid var(--ink); border-width: 0 1px 1px 0; background: var(--surface); }
+  .meter-cells i[data-on] { background: var(--focal); border-color: var(--ink); }
+
+  .rows { border-top: 1px solid var(--line); }
+  .rows > .row { border-color: var(--edge); }
+  .row-body { margin-inline: calc(var(--out) * -1); padding: calc(var(--u) * 1) var(--out) calc(var(--u) * 4); background: var(--band); }
+  .row-body .spec > div { border-color: var(--edge); }
+  .live-note, .empty { font: italic 400 16px / 1.5 var(--font-note); }
+
+  /* Presence: pins. A round head is a person, a square head an agent. */
+  .live-head { flex-wrap: wrap; }
+  .sync { order: 2; }
+  .presence-box { order: 4; flex: 1 0 100%; }
+  .who-mark { position: relative; margin-bottom: 5px; }
+  .who-mark::after { content: ""; position: absolute; left: 50%; top: calc(100% - 2px); width: 10px; height: 7px; margin-left: -5px; background: inherit; -webkit-mask: var(--i-triangle) center / 100% 100% no-repeat; mask: var(--i-triangle) center / 100% 100% no-repeat; }
+  .who[data-kind="agent"] .who-mark { border-radius: 2px; }
+
+  .dispatch-progress { height: 5px; background: var(--surface); outline: 1px solid var(--line); }
+
+  .log-title { font-size: 17px; }
+  .actlog .act-status::before { width: 12px; height: 12px; }
+  .actlog { border-top: 1px solid var(--line); }
+  .act-reply { font: italic 400 15px / 1.45 var(--font-note); }
+
+  /* Marginal information. */
+  .foot { padding-block: calc(var(--u) * 3); border-block: 2px solid var(--ink); border-bottom: 1px solid var(--line); }
+  .prov { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: calc(var(--u) * 3) calc(var(--u) * 5); }
+  .prov > div { display: block; }
+  .prov dd { font-weight: 600; }
+}
+
+@media (min-width: 760px) {
+  [data-direction="survey"] {
+    .hero { grid-template: auto auto 1fr auto / minmax(0, 1fr) 19rem; padding-top: calc(var(--u) * 8); }
+    h1 { grid-area: 2 / 1; max-width: none; margin: calc(var(--u) * 9) calc(var(--u) * 8) 0 0; }
+    .lede { grid-area: 3 / 1 / 5 / 2; max-width: 56ch; margin: calc(var(--u) * 4) calc(var(--u) * 8) calc(var(--u) * 10) 0; font-size: 20px; text-wrap: balance; }
+    .meta, .roles { padding-left: calc(var(--u) * 6); border-left: 1px solid var(--edge); }
+    .meta { grid-area: 2 / 2 / 4 / 3; margin-top: 6px; padding-top: calc(var(--u) * 9); gap: calc(var(--u) * 2); border-top: 0; font-size: 16px; }
+    .meta > div { grid-template-columns: 5rem minmax(0, 1fr); }
+    .roles { grid-area: 4 / 2; margin-bottom: 6px; padding-bottom: calc(var(--u) * 5); }
+    .head-fact { display: block; order: 2; font: italic 400 16px / 1.3 var(--font-note); color: var(--ink2); }
+
+    .stats { grid-template-columns: 1.15fr 1fr 1fr 1fr; align-items: stretch; column-gap: calc(var(--u) * 6); }
+    .stat { grid-template-columns: 14px auto minmax(0, 1fr); padding-block: 0; }
+    .stat.lead { grid-template-columns: 24px auto minmax(0, 1fr); }
+    .stat + .stat { padding-left: calc(var(--u) * 6); border-top: 0; border-left: 1px solid var(--edge); }
+    .stats.strip { grid-template-columns: repeat(3, auto); justify-content: space-between; }
+
+    /* The route runs across; the state word stands on the line. */
+    .steps { gap: calc(var(--u) * 7); }
+    .steps > li { grid-template-columns: auto minmax(0, 1fr); column-gap: calc(var(--u) * 2); padding: 0; }
+    .steps > li::before { grid-area: 1 / 1; }
+    .steps > li > h3, .steps > li > p { grid-column: 1 / -1; }
+    .steps > li > h3 { grid-row: 2; padding-top: calc(var(--u) * 3); }
+    .step-state { grid-area: 1 / 2; align-self: center; justify-self: start; z-index: 1; padding: 0 calc(var(--u) * 2) 0 0; background: var(--ground); }
+    .steps > li:not(:last-child)::after, .steps > li[data-state="now"]:not(:last-child)::after { left: 28px; right: calc(var(--u) * -7); top: 13px; bottom: auto; border-left: 0; border-top: 2px dashed var(--focal); }
+
+    .split > .section + .section .head-fact { display: none; }
+    h2 { white-space: nowrap; }
+    .statement { max-width: none; }
+    .callout { display: grid; grid-template-columns: 11rem minmax(0, 1fr); align-items: baseline; gap: calc(var(--u) * 4); }
+    .callout p { max-width: none; }
+    .split > .callout { display: block; margin-inline: 0 calc(var(--out) * -1); }
+
+    .split, .split:has(> .section), .grid.two { column-gap: 80px; }
+    .compare { gap: calc(var(--u) * 5); margin-inline: calc(var(--out) * -1); }
+    .option { margin-inline: 0; }
+    .flow { padding-block: calc(var(--u) * 6); }
+    .key tbody { grid-template-columns: 1fr 1fr; column-gap: 80px; }
+    .live-head { flex-wrap: nowrap; }
+    .presence-box { order: 1; flex: none; }
+    .live-head::before { flex: 1; }
+    .floor { grid-template-columns: minmax(0, 1fr) auto; gap: 64px; }
+    .strip dt { white-space: nowrap; }
+    .prov { grid-template-columns: repeat(4, auto); }
+  }
+}

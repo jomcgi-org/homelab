@@ -1,0 +1,112 @@
+[
+  {
+    "id": "ink",
+    "number": "01",
+    "name": "Ink",
+    "thesis": "The house language with the drift removed: ink interface, hairlines and one hot data hue. Quiet by default, with one loud moment.",
+    "lineage": "The house layer in docs/visuals.md; the jomcgi.dev inner pages; Dieter Rams; Edward Tufte.",
+    "type": "Inter for text and titles. JetBrains Mono for code and tabular facts.",
+    "ruleChanges": ["No new colour, radius or shadow.", "JetBrains Mono replaces the system monospace stack.", "The focus ring becomes ink, so blue leaves the interface.", "Schibsted Grotesk leaves the artifact headings."],
+    "bestFor": "Every kind of page, as the safe default. It needs the least migration work.",
+    "weakestAt": "Character. A reader cannot tell at a glance who made the page."
+  },
+  {
+    "id": "unigrid",
+    "number": "02",
+    "name": "Unigrid",
+    "thesis": "The band is the brand. A black band carries the title on every page; under it a strict grid, bold grotesk and thick rules read at a glance, like a sign.",
+    "lineage": "Massimo Vignelli's Unigrid for the US National Park Service (1977) and his New York subway signage; Josef Müller-Brockmann's grid.",
+    "type": "Archivo, variable in width and weight. JetBrains Mono for code.",
+    "ruleChanges": ["New font: Archivo.", "New hues: Swiss red, cobalt, green.", "Radius 0, and rules of 4 px.", "Inverse bands carry text.", "Titles up to 68 px."],
+    "bestFor": "Reports, status pages, decisions and short explainers.",
+    "weakestAt": "Dense consoles and very long reading: thick rules and large numerals cost rows."
+  },
+  {
+    "id": "ulm",
+    "number": "03",
+    "name": "Ulm",
+    "thesis": "A page is a product: a housing, a display window, printed legends and keys. It extends the home-page hardware unit into a system.",
+    "lineage": "Dieter Rams and the Braun design department (ET 66, T 3, T 1000); the Ulm School; Teenage Engineering.",
+    "type": "Hanken Grotesk for text and titles. DM Mono for lowercase legends. Doto for numerals in the display window.",
+    "ruleChanges": ["New fonts: Hanken Grotesk, DM Mono, Doto.", "A warm grey housing replaces the house ground.", "Radius 8, with a hard 2 px bottom edge on panels and keys.", "One hue on a control: the orange key for the main action."],
+    "bestFor": "Consoles, tools and decision ballots, where controls carry the page.",
+    "weakestAt": "Long reading and dense reports: panels cost height."
+  },
+  {
+    "id": "manual",
+    "number": "04",
+    "name": "Manual",
+    "thesis": "Every artifact is a sheet from a workshop manual: numbered paragraphs, bands, spec rows, keyed figures and a title block.",
+    "lineage": "Haynes workshop manuals; engineering title blocks; the retired hub sheet language in .impeccable.md.",
+    "type": "Schibsted Grotesk for titles and text. JetBrains Mono for all chrome.",
+    "ruleChanges": ["No new hue: Peach is a listed colourway, used as one spot colour.", "Schibsted Grotesk ships today. JetBrains Mono is new.", "The ground becomes true white.", "Radius 0.", "Chrome labels use the mono face."],
+    "bestFor": "Explainers, runbooks, audits and any record that people cite by paragraph.",
+    "weakestAt": "Impact. Titles stay at document scale, so a report opens quietly."
+  },
+  {
+    "id": "survey",
+    "number": "05",
+    "name": "Survey",
+    "thesis": "A page is a map sheet: a neat frame, a fine grid, layered tints and a route drawn in red. Upright sans states facts; italic serif comments on them.",
+    "lineage": "Ordnance Survey Landranger and Explorer sheets; Swiss national maps; hill-walking route cards.",
+    "type": "Source Sans 3 for text. Source Serif 4 for titles and italic notes. JetBrains Mono for grid references and code.",
+    "ruleChanges": ["New fonts: Source Sans 3, Source Serif 4.", "New hues: route red, map blue, woodland green.", "Blue-tinted neutrals.", "Radius 2.", "Tint washes carry meaning.", "Spaced capitals on section kickers, a map convention."],
+    "bestFor": "Explainers, journeys, and trip or hike tools, where a route is the story.",
+    "weakestAt": "Dense consoles: frames and grids add lines to a list."
+  },
+  {
+    "id": "broadsheet",
+    "number": "06",
+    "name": "Broadsheet",
+    "thesis": "Newspaper practice already solved the skimmer: headline, standfirst, by the numbers and a chart with a claim, on warm newsprint.",
+    "lineage": "Financial Times and Economist chart desks; newspaper front pages; Bloomberg Businessweek under Richard Turley, where Tracy Ma worked.",
+    "type": "Newsreader for headlines and reading. Archivo, condensed, for labels and tables. JetBrains Mono for code.",
+    "ruleChanges": ["New fonts: Newsreader, Archivo.", "A salmon ground. Joe vetoed warm grounds twice in other forms.", "New hues: press red, deep teal, violet.", "Radius 0 to 2.", "Capitals on the kicker, a newspaper convention."],
+    "bestFor": "Weekly reports, incident reviews and long explainers.",
+    "weakestAt": "Tool chrome: a console in newsprint looks borrowed."
+  },
+  {
+    "id": "flightdeck",
+    "number": "07",
+    "name": "Flight Deck",
+    "thesis": "Designed like aviation documents and displays: read under stress in three seconds, with one meaning for each hue.",
+    "lineage": "Airbus cockpit displays and the B612 typeface; approach-plate briefing strips; quick-reference checklists; the aviation colour convention.",
+    "type": "B612 for text, titles and numbers. B612 Mono for labels, keys, states and code.",
+    "ruleChanges": ["New fonts: B612, B612 Mono.", "New hues: magenta for the target, cyan for the selected item, violet.", "Cyan on the selection and the focus ring: a hue on the interface.", "Capitals on labels and states, the aviation convention.", "Radius 2 to 4."],
+    "bestFor": "Consoles, live status and decisions under time pressure.",
+    "weakestAt": "Long narrative. Cyan also marks the comparison series."
+  },
+  {
+    "id": "blotter",
+    "number": "08",
+    "name": "Blotter",
+    "thesis": "Maximum honest density for the depth reader: a trading blotter at night, green-bar ledger paper by day.",
+    "lineage": "The Bloomberg Terminal; accountants' green-bar paper; htop.",
+    "type": "Iosevka Charon Mono for data and chrome. Iosevka Charon, its proportional cut, for reading text.",
+    "ruleChanges": ["New fonts: Iosevka Charon Mono, Iosevka Charon.", "A green-tinted light ground with zebra bars.", "New hues: terminal orange, ledger blue, violet.", "Orange on the selection, and on the focus ring in dark.", "Capitals on codes, a terminal convention.", "Radius 0 and tighter spacing."],
+    "bestFor": "Consoles, queues, logs and audits that one reader uses every day.",
+    "weakestAt": "Explainers, and any page that a friend reads."
+  },
+  {
+    "id": "riso",
+    "number": "09",
+    "name": "Riso",
+    "thesis": "Print-shop energy with rules: two inks and black, condensed heads, a highlighter, stamps and hard offset shadows. Overprint is information.",
+    "lineage": "Risograph zines; Tracy Ma's Businessweek pages; the retired neobrutalist public site.",
+    "type": "Bricolage Grotesque for titles and text. Space Mono for labels and stamps.",
+    "ruleChanges": ["New fonts: Bricolage Grotesque, Space Mono.", "New hues: fluorescent pink, riso blue, violet.", "A yellow highlighter behind key numbers.", "Hard offset shadows, three on a screen at most.", "2 px borders, radius 0.", "A pink primary button: a hue on a control.", "A stamp may sit 1.5° off level."],
+    "bestFor": "Announcements, pages for friends and a year in review.",
+    "weakestAt": "Dense records and long reading: the volume is always up."
+  },
+  {
+    "id": "plate",
+    "number": "10",
+    "name": "Plate",
+    "thesis": "Colour is structure. A page takes one Wada colourway and builds with flat planes of it: the claim on the hot plane, the lead number on the cool plane.",
+    "lineage": "Sanzo Wada, A Dictionary of Color Combinations; botanical plates; Penguin's colour-coded covers.",
+    "type": "Fraunces for titles and large numerals. Karla for text and labels. JetBrains Mono for code.",
+    "ruleChanges": ["New fonts: Fraunces, Karla.", "No new hue: the four listed colourways, one for each page.", "Colour leaves the data layer and builds structure.", "Radius 14 on planes.", "No hairlines and no borders."],
+    "bestFor": "Apps for friends, explainers and project home pages.",
+    "weakestAt": "Dense tables. A plane borrows a data hue, so a number can sit on the colour of another series."
+  }
+]

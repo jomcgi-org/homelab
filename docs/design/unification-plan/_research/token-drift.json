@@ -1,0 +1,1291 @@
+{
+  "ground": {
+    "visuals.md house layer": {
+      "token": "Ground",
+      "light": "#fbfbfa",
+      "dark": "#101012",
+      "contrastLight": null,
+      "contrastDark": null
+    },
+    "house-2.css": {
+      "token": "--bg",
+      "light": "#fbfbfa",
+      "dark": "#101012",
+      "contrastLight": null,
+      "contrastDark": null
+    },
+    "house-1.css": {
+      "token": "--bg",
+      "light": "#fbfbfa",
+      "dark": "#101012",
+      "contrastLight": null,
+      "contrastDark": null
+    },
+    "notes.css": {
+      "token": "--bg",
+      "light": "#fbfbfa",
+      "dark": "#17171a",
+      "contrastLight": null,
+      "contrastDark": null
+    },
+    "render theme (Discord PNG)": {
+      "token": "background",
+      "light": "#ffffff",
+      "dark": null,
+      "contrastLight": null,
+      "contrastDark": null
+    },
+    "jomcgi.dev palette.css": {
+      "token": "--color-background-body",
+      "light": "#fbfbfa",
+      "dark": "#101012",
+      "contrastLight": null,
+      "contrastDark": null
+    },
+    "factory-landing palette.css": {
+      "token": "--color-background-body",
+      "light": "#ffffff",
+      "dark": "#181a20",
+      "contrastLight": null,
+      "contrastDark": null
+    },
+    "runbooks server.py": {
+      "token": "--ds-surface",
+      "light": "#ffffff",
+      "dark": "#181a20",
+      "contrastLight": null,
+      "contrastDark": null
+    },
+    "grimoire friends sheetTheme.ts": {
+      "token": "--color-background-body",
+      "light": "#ffffff",
+      "dark": "#181a20",
+      "contrastLight": null,
+      "contrastDark": null
+    },
+    "hindsight viewer app.css": {
+      "token": "--page",
+      "light": "#fbfbfa",
+      "dark": "#101012",
+      "contrastLight": null,
+      "contrastDark": null
+    },
+    "alert-relay graph.go": {
+      "token": "white",
+      "light": "#ffffff",
+      "dark": null,
+      "contrastLight": null,
+      "contrastDark": null
+    }
+  },
+  "raised_surface": {
+    "visuals.md house layer": {
+      "token": "Raised surface",
+      "light": "#ffffff",
+      "dark": "#17171a",
+      "contrastLight": 1.04,
+      "contrastDark": 1.06
+    },
+    "house-2.css": {
+      "token": "--surface",
+      "light": "#ffffff",
+      "dark": "#17171a",
+      "contrastLight": 1.04,
+      "contrastDark": 1.06
+    },
+    "house-1.css": {
+      "token": "--surface",
+      "light": "#ffffff",
+      "dark": "#17171a",
+      "contrastLight": 1.04,
+      "contrastDark": 1.06
+    },
+    "notes.css": {
+      "token": "--panel",
+      "light": "#f2f2f0",
+      "dark": "#1f1f23",
+      "contrastLight": 1.08,
+      "contrastDark": 1.09
+    },
+    "render theme (Discord PNG)": {
+      "token": "primaryColor",
+      "light": "#eef2f7",
+      "dark": null,
+      "contrastLight": 1.12,
+      "contrastDark": null
+    },
+    "jomcgi.dev palette.css": {
+      "token": "--color-background-surface",
+      "light": "#ffffff",
+      "dark": "#17171a",
+      "contrastLight": 1.04,
+      "contrastDark": 1.06
+    },
+    "factory-landing palette.css": {
+      "token": "--color-background-muted",
+      "light": "#f5f6f8",
+      "dark": "#1c1e26",
+      "contrastLight": 1.08,
+      "contrastDark": 1.05
+    },
+    "runbooks server.py": {
+      "token": "--ds-surface-raised",
+      "light": "#f5f6f8",
+      "dark": "#1c1e26",
+      "contrastLight": 1.08,
+      "contrastDark": 1.05
+    },
+    "grimoire friends sheetTheme.ts": {
+      "token": "--color-background-muted",
+      "light": "#f5f6f8",
+      "dark": "#1c1e26",
+      "contrastLight": 1.08,
+      "contrastDark": 1.05
+    },
+    "hindsight viewer app.css": {
+      "token": "--surface",
+      "light": "#ffffff",
+      "dark": "#17171a",
+      "contrastLight": 1.04,
+      "contrastDark": 1.06
+    }
+  },
+  "primary_ink": {
+    "visuals.md house layer": {
+      "token": "Primary ink",
+      "light": "#16161a",
+      "dark": "#ededf0",
+      "contrastLight": 17.43,
+      "contrastDark": 16.27
+    },
+    "house-2.css": {
+      "token": "--text",
+      "light": "#16161a",
+      "dark": "#ededf0",
+      "contrastLight": 17.43,
+      "contrastDark": 16.27
+    },
+    "house-1.css": {
+      "token": "--text",
+      "light": "#16161a",
+      "dark": "#ededf0",
+      "contrastLight": 17.43,
+      "contrastDark": 16.27
+    },
+    "notes.css": {
+      "token": "--ink",
+      "light": "#1d1d1f",
+      "dark": "#e7e7ea",
+      "contrastLight": 16.25,
+      "contrastDark": 14.5
+    },
+    "render theme (Discord PNG)": {
+      "token": "primaryTextColor / title.color",
+      "light": "#0f172a",
+      "dark": null,
+      "contrastLight": 17.85,
+      "contrastDark": null
+    },
+    "jomcgi.dev palette.css": {
+      "token": "--color-text-primary",
+      "light": "#16161a",
+      "dark": "#ededf0",
+      "contrastLight": 17.43,
+      "contrastDark": 16.27
+    },
+    "factory-landing palette.css": {
+      "token": "--color-text-primary",
+      "light": "#26231c",
+      "dark": "#e8e5dc",
+      "contrastLight": 15.68,
+      "contrastDark": 13.81
+    },
+    "runbooks server.py": {
+      "token": "--ds-ink",
+      "light": "#26231c",
+      "dark": "#e8e5dc",
+      "contrastLight": 15.68,
+      "contrastDark": 13.81
+    },
+    "grimoire friends sheetTheme.ts": {
+      "token": "--color-text-primary",
+      "light": "#26231c",
+      "dark": "#e8e5dc",
+      "contrastLight": 15.68,
+      "contrastDark": 13.81
+    },
+    "hindsight viewer app.css": {
+      "token": "--ink",
+      "light": "#16161a",
+      "dark": "#ededf0",
+      "contrastLight": 17.43,
+      "contrastDark": 16.27
+    },
+    "alert-relay graph.go": {
+      "token": "ink",
+      "light": "#2d3037",
+      "dark": null,
+      "contrastLight": 13.21,
+      "contrastDark": null
+    }
+  },
+  "muted_ink": {
+    "visuals.md house layer": {
+      "token": "Muted ink",
+      "light": "#63636b",
+      "dark": "#a3a3ab",
+      "contrastLight": 5.75,
+      "contrastDark": 7.59
+    },
+    "house-2.css": {
+      "token": "--muted",
+      "light": "#63636b",
+      "dark": "#a3a3ab",
+      "contrastLight": 5.75,
+      "contrastDark": 7.59
+    },
+    "house-1.css": {
+      "token": "--muted",
+      "light": "#63636b",
+      "dark": "#a3a3ab",
+      "contrastLight": 5.75,
+      "contrastDark": 7.59
+    },
+    "notes.css": {
+      "token": "--muted",
+      "light": "#6b6b70",
+      "dark": "#9a9aa2",
+      "contrastLight": 5.12,
+      "contrastDark": 6.4
+    },
+    "render theme (Discord PNG)": {
+      "token": "axis.labelColor",
+      "light": "#475569",
+      "dark": null,
+      "contrastLight": 7.58,
+      "contrastDark": null
+    },
+    "jomcgi.dev palette.css": {
+      "token": "--color-text-secondary",
+      "light": "#63636b",
+      "dark": "#a3a3ab",
+      "contrastLight": 5.75,
+      "contrastDark": 7.59
+    },
+    "factory-landing palette.css": {
+      "token": "--color-text-secondary",
+      "light": "#625d50",
+      "dark": "#a5a297",
+      "contrastLight": 6.56,
+      "contrastDark": 6.8
+    },
+    "runbooks server.py": {
+      "token": "--ds-ink-muted",
+      "light": "#625d50",
+      "dark": "#a5a297",
+      "contrastLight": 6.56,
+      "contrastDark": 6.8
+    },
+    "grimoire friends sheetTheme.ts": {
+      "token": "--color-text-secondary",
+      "light": "#625d50",
+      "dark": "#a5a297",
+      "contrastLight": 6.56,
+      "contrastDark": 6.8
+    },
+    "hindsight viewer app.css": {
+      "token": "--ink-muted",
+      "light": "#63636b",
+      "dark": "#9c9ca6",
+      "contrastLight": 5.75,
+      "contrastDark": 6.99
+    }
+  },
+  "context_line": {
+    "visuals.md house layer": {
+      "token": "Target / context line",
+      "light": "#86868c",
+      "dark": "#7c7c84",
+      "contrastLight": 3.5,
+      "contrastDark": 4.59
+    },
+    "house-2.css": {
+      "token": "--border-strong",
+      "light": "#86868c",
+      "dark": "#7c7c84",
+      "contrastLight": 3.5,
+      "contrastDark": 4.59
+    },
+    "house-1.css": {
+      "token": "--border-strong",
+      "light": "#86868c",
+      "dark": "#7c7c84",
+      "contrastLight": 3.5,
+      "contrastDark": 4.59
+    },
+    "render theme (Discord PNG)": {
+      "token": "lineColor",
+      "light": "#64748b",
+      "dark": null,
+      "contrastLight": 4.76,
+      "contrastDark": null
+    },
+    "jomcgi.dev palette.css": {
+      "token": "--color-border-emphasized",
+      "light": "#86868c",
+      "dark": "#7c7c84",
+      "contrastLight": 3.5,
+      "contrastDark": 4.59
+    },
+    "factory-landing palette.css": {
+      "token": "--color-border-emphasized",
+      "light": "#77766f",
+      "dark": "#82847e",
+      "contrastLight": 4.56,
+      "contrastDark": 4.6
+    },
+    "runbooks server.py": {
+      "token": "--ds-line-strong",
+      "light": "#77766f",
+      "dark": "#82847e",
+      "contrastLight": 4.56,
+      "contrastDark": 4.6
+    },
+    "grimoire friends sheetTheme.ts": {
+      "token": "--color-border-emphasized",
+      "light": "#77766f",
+      "dark": "#82847e",
+      "contrastLight": 4.56,
+      "contrastDark": 4.6
+    }
+  },
+  "edge": {
+    "visuals.md house layer": {
+      "token": "Axis / edge",
+      "light": "#c2c1bf",
+      "dark": "#525359",
+      "contrastLight": 1.74,
+      "contrastDark": 2.48
+    },
+    "house-2.css": {
+      "token": "--edge",
+      "light": "#c2c1bf",
+      "dark": "#525359",
+      "contrastLight": 1.74,
+      "contrastDark": 2.48
+    },
+    "house-1.css": {
+      "token": "--edge",
+      "light": "#c2c1bf",
+      "dark": "#525359",
+      "contrastLight": 1.74,
+      "contrastDark": 2.48
+    },
+    "render theme (Discord PNG)": {
+      "token": "primaryBorderColor",
+      "light": "#94a3b8",
+      "dark": null,
+      "contrastLight": 2.56,
+      "contrastDark": null
+    },
+    "jomcgi.dev palette.css": {
+      "token": "--home-edge / --dial-edge",
+      "light": "#c2c1bf",
+      "dark": "#525359",
+      "contrastLight": 1.74,
+      "contrastDark": 2.48
+    }
+  },
+  "hairline": {
+    "visuals.md house layer": {
+      "token": "Hairline / gridline",
+      "light": "#e4e4e0",
+      "dark": "#2a2a2f",
+      "contrastLight": 1.23,
+      "contrastDark": 1.33
+    },
+    "house-2.css": {
+      "token": "--border",
+      "light": "#e4e4e0",
+      "dark": "#2a2a2f",
+      "contrastLight": 1.23,
+      "contrastDark": 1.33
+    },
+    "house-1.css": {
+      "token": "--border",
+      "light": "#e4e4e0",
+      "dark": "#2a2a2f",
+      "contrastLight": 1.23,
+      "contrastDark": 1.33
+    },
+    "notes.css": {
+      "token": "--line",
+      "light": "#dcdcd8",
+      "dark": "#34343a",
+      "contrastLight": 1.33,
+      "contrastDark": 1.45
+    },
+    "render theme (Discord PNG)": {
+      "token": "axis.gridColor",
+      "light": "#e2e8f0",
+      "dark": null,
+      "contrastLight": 1.23,
+      "contrastDark": null
+    },
+    "jomcgi.dev palette.css": {
+      "token": "--color-border",
+      "light": "#e4e4e0",
+      "dark": "#2a2a2f",
+      "contrastLight": 1.23,
+      "contrastDark": 1.33
+    },
+    "factory-landing palette.css": {
+      "token": "--color-border",
+      "light": "#d5d7dc",
+      "dark": "#393b43",
+      "contrastLight": 1.44,
+      "contrastDark": 1.56
+    },
+    "runbooks server.py": {
+      "token": "--ds-line",
+      "light": "#d5d7dc",
+      "dark": "#393b43",
+      "contrastLight": 1.44,
+      "contrastDark": 1.56
+    },
+    "grimoire friends sheetTheme.ts": {
+      "token": "--color-border",
+      "light": "#d5d7dc",
+      "dark": "#393b43",
+      "contrastLight": 1.44,
+      "contrastDark": 1.56
+    },
+    "hindsight viewer app.css": {
+      "token": "--hairline",
+      "light": "#e4e4e0",
+      "dark": "#2c2c33",
+      "contrastLight": 1.23,
+      "contrastDark": 1.37
+    },
+    "alert-relay graph.go": {
+      "token": "grid",
+      "light": "#dee1e5",
+      "dark": null,
+      "contrastLight": 1.31,
+      "contrastDark": null
+    }
+  },
+  "good": {
+    "visuals.md house layer": {
+      "token": "Good",
+      "light": "#24613e",
+      "dark": "#8dd5a6",
+      "contrastLight": 7.11,
+      "contrastDark": 11.04
+    },
+    "house-2.css": {
+      "token": "--good",
+      "light": "#24613e",
+      "dark": "#8dd5a6",
+      "contrastLight": 7.11,
+      "contrastDark": 11.04
+    },
+    "house-1.css": {
+      "token": "--good",
+      "light": "#24613e",
+      "dark": "#8dd5a6",
+      "contrastLight": 7.11,
+      "contrastDark": 11.04
+    },
+    "jomcgi.dev palette.css": {
+      "token": "--color-blog-success",
+      "light": "#24613e",
+      "dark": "#8dd5a6",
+      "contrastLight": 7.11,
+      "contrastDark": 11.04
+    },
+    "runbooks server.py": {
+      "token": "--ds-ok",
+      "light": "#0b7f47",
+      "dark": "#6fbf8d",
+      "contrastLight": 5.07,
+      "contrastDark": 7.88
+    },
+    "grimoire friends sheetTheme.ts": {
+      "token": "--color-success",
+      "light": "#0b7f47",
+      "dark": "#6fbf8d",
+      "contrastLight": 5.07,
+      "contrastDark": 7.88
+    }
+  },
+  "bad": {
+    "visuals.md house layer": {
+      "token": "Bad",
+      "light": "#ad2424",
+      "dark": "#ff9999",
+      "contrastLight": 6.64,
+      "contrastDark": 9.29
+    },
+    "house-2.css": {
+      "token": "--bad",
+      "light": "#ad2424",
+      "dark": "#ff9999",
+      "contrastLight": 6.64,
+      "contrastDark": 9.29
+    },
+    "house-1.css": {
+      "token": "--bad",
+      "light": "#ad2424",
+      "dark": "#ff9999",
+      "contrastLight": 6.64,
+      "contrastDark": 9.29
+    },
+    "jomcgi.dev palette.css": {
+      "token": "--lb-fail",
+      "light": "#ad2424",
+      "dark": "#ff9999",
+      "contrastLight": 6.64,
+      "contrastDark": 9.29
+    },
+    "runbooks server.py": {
+      "token": "--ds-err",
+      "light": "#b42328",
+      "dark": "#ff8377",
+      "contrastLight": 6.54,
+      "contrastDark": 7.26
+    },
+    "grimoire friends sheetTheme.ts": {
+      "token": "--color-error",
+      "light": "#b42328",
+      "dark": "#ff8377",
+      "contrastLight": 6.54,
+      "contrastDark": 7.26
+    },
+    "alert-relay graph.go": {
+      "token": "threshold",
+      "light": "#cd4132",
+      "dark": null,
+      "contrastLight": 4.77,
+      "contrastDark": null
+    }
+  },
+  "warning": {
+    "visuals.md house layer": {
+      "token": "Warning",
+      "light": "#904218",
+      "dark": "#efb68f",
+      "contrastLight": 6.81,
+      "contrastDark": 10.64
+    },
+    "house-2.css": {
+      "token": "--warn",
+      "light": "#904218",
+      "dark": "#efb68f",
+      "contrastLight": 6.81,
+      "contrastDark": 10.64
+    },
+    "house-1.css": {
+      "token": "--warn",
+      "light": "#904218",
+      "dark": "#efb68f",
+      "contrastLight": 6.81,
+      "contrastDark": 10.64
+    },
+    "notes.css": {
+      "token": "--unresolved",
+      "light": "#9a6b00",
+      "dark": "#e0b25a",
+      "contrastLight": 4.53,
+      "contrastDark": 9.1
+    },
+    "jomcgi.dev palette.css": {
+      "token": "--color-blog-warning",
+      "light": "#904218",
+      "dark": "#efb68f",
+      "contrastLight": 6.81,
+      "contrastDark": 10.64
+    },
+    "runbooks server.py": {
+      "token": "--ds-warn",
+      "light": "#8a5700",
+      "dark": "#d0a050",
+      "contrastLight": 6.1,
+      "contrastDark": 7.31
+    },
+    "grimoire friends sheetTheme.ts": {
+      "token": "--color-warning",
+      "light": "#8a5700",
+      "dark": "#d0a050",
+      "contrastLight": 6.1,
+      "contrastDark": 7.31
+    }
+  },
+  "interface_accent": {
+    "visuals.md house layer": {
+      "token": "Primary ink (ink interface)",
+      "light": "#16161a",
+      "dark": "#ededf0",
+      "contrastLight": 17.43,
+      "contrastDark": 16.27
+    },
+    "house-2.css": {
+      "token": "--accent",
+      "light": "#2f6bff",
+      "dark": "#5b8cff",
+      "contrastLight": 4.34,
+      "contrastDark": 6.01
+    },
+    "house-1.css": {
+      "token": "--accent",
+      "light": "#2f6bff",
+      "dark": "#5b8cff",
+      "contrastLight": 4.34,
+      "contrastDark": 6.01
+    },
+    "notes.css": {
+      "token": "--accent",
+      "light": "#2f5fd0",
+      "dark": "#8fb0ff",
+      "contrastLight": 5.53,
+      "contrastDark": 8.37
+    },
+    "jomcgi.dev palette.css": {
+      "token": "--color-accent",
+      "light": "#16161a",
+      "dark": "#ededf0",
+      "contrastLight": 17.43,
+      "contrastDark": 16.27
+    },
+    "factory-landing palette.css": {
+      "token": "--color-accent",
+      "light": "#1f4f9f",
+      "dark": "#d3a45f",
+      "contrastLight": 7.84,
+      "contrastDark": 7.66
+    },
+    "runbooks server.py": {
+      "token": "--ds-accent",
+      "light": "#1f4f9f",
+      "dark": "#d3a45f",
+      "contrastLight": 7.84,
+      "contrastDark": 7.66
+    },
+    "grimoire friends sheetTheme.ts": {
+      "token": "--color-accent",
+      "light": "#1f4f9f",
+      "dark": "#d3a45f",
+      "contrastLight": 7.84,
+      "contrastDark": 7.66
+    },
+    "hindsight viewer app.css": {
+      "token": "--ink",
+      "light": "#16161a",
+      "dark": "#ededf0",
+      "contrastLight": 17.43,
+      "contrastDark": 16.27
+    }
+  },
+  "focus": {
+    "visuals.md house layer": {
+      "token": "not specified",
+      "light": null,
+      "dark": null,
+      "contrastLight": null,
+      "contrastDark": null
+    },
+    "house-2.css": {
+      "token": "--accent",
+      "light": "#2f6bff",
+      "dark": "#5b8cff",
+      "contrastLight": 4.34,
+      "contrastDark": 6.01
+    },
+    "house-1.css": {
+      "token": "--accent",
+      "light": "#2f6bff",
+      "dark": "#5b8cff",
+      "contrastLight": 4.34,
+      "contrastDark": 6.01
+    },
+    "notes.css": {
+      "token": "none (UA default)",
+      "light": null,
+      "dark": null,
+      "contrastLight": null,
+      "contrastDark": null
+    },
+    "jomcgi.dev palette.css": {
+      "token": "--focus-outline-color",
+      "light": "#2f6bff",
+      "dark": "#7da2ff",
+      "contrastLight": 4.34,
+      "contrastDark": 7.68
+    },
+    "factory-landing palette.css": {
+      "token": "--focus-outline-color",
+      "light": "#1f4f9f",
+      "dark": "#d3a45f",
+      "contrastLight": 7.84,
+      "contrastDark": 7.66
+    },
+    "runbooks server.py": {
+      "token": "--ds-accent",
+      "light": "#1f4f9f",
+      "dark": "#d3a45f",
+      "contrastLight": 7.84,
+      "contrastDark": 7.66
+    },
+    "grimoire friends sheetTheme.ts": {
+      "token": "--focus-outline-color",
+      "light": "#1f4f9f",
+      "dark": "#d3a45f",
+      "contrastLight": 7.84,
+      "contrastDark": 7.66
+    }
+  },
+  "focal_data": {
+    "visuals.md house layer": {
+      "token": "Jasper focal",
+      "light": "#f85d2e",
+      "dark": "#f99073",
+      "contrastLight": 3.07,
+      "contrastDark": 8.39
+    },
+    "house-2.css": {
+      "token": "--accent (default mark)",
+      "light": "#2f6bff",
+      "dark": "#5b8cff",
+      "contrastLight": 4.34,
+      "contrastDark": 6.01
+    },
+    "house-1.css": {
+      "token": "--accent (default mark)",
+      "light": "#2f6bff",
+      "dark": "#5b8cff",
+      "contrastLight": 4.34,
+      "contrastDark": 6.01
+    },
+    "render theme (Discord PNG)": {
+      "token": "mark.color",
+      "light": "#2a78d6",
+      "dark": null,
+      "contrastLight": 4.42,
+      "contrastDark": null
+    },
+    "jomcgi.dev palette.css": {
+      "token": "--color-text-primary (charts are ink)",
+      "light": "#16161a",
+      "dark": "#ededf0",
+      "contrastLight": 17.43,
+      "contrastDark": 16.27
+    },
+    "runbooks server.py": {
+      "token": "--ds-series-1",
+      "light": "#0b6bff",
+      "dark": "#63a8ff",
+      "contrastLight": 4.6,
+      "contrastDark": 7.1
+    },
+    "hindsight viewer app.css": {
+      "token": "--focal",
+      "light": "#f85d2e",
+      "dark": "#f99073",
+      "contrastLight": 3.07,
+      "contrastDark": 8.39
+    }
+  },
+  "comparison": {
+    "visuals.md house layer": {
+      "token": "Jasper comparison",
+      "light": "#3767cb",
+      "dark": "#5a89e6",
+      "contrastLight": 5.12,
+      "contrastDark": 5.57
+    },
+    "house-2.css": {
+      "token": "--s2",
+      "light": "#c74d20",
+      "dark": "#df693c",
+      "contrastLight": 4.5,
+      "contrastDark": 5.63
+    },
+    "house-1.css": {
+      "token": "--s2",
+      "light": "#c74d20",
+      "dark": "#df693c",
+      "contrastLight": 4.5,
+      "contrastDark": 5.63
+    },
+    "render theme (Discord PNG)": {
+      "token": "range.category[1]",
+      "light": "#eb6834",
+      "dark": null,
+      "contrastLight": 3.2,
+      "contrastDark": null
+    },
+    "jomcgi.dev palette.css": {
+      "token": "--color-border-emphasized",
+      "light": "#86868c",
+      "dark": "#7c7c84",
+      "contrastLight": 3.5,
+      "contrastDark": 4.59
+    },
+    "hindsight viewer app.css": {
+      "token": "--comparison",
+      "light": "#3767cb",
+      "dark": "#5a89e6",
+      "contrastLight": 5.12,
+      "contrastDark": 5.57
+    }
+  },
+  "third": {
+    "visuals.md house layer": {
+      "token": "Jasper third",
+      "light": "#2f938a",
+      "dark": "#39b7ac",
+      "contrastLight": 3.58,
+      "contrastDark": 7.73
+    },
+    "house-2.css": {
+      "token": "--s3",
+      "light": "#11845b",
+      "dark": "#199e70",
+      "contrastLight": 4.53,
+      "contrastDark": 5.58
+    },
+    "house-1.css": {
+      "token": "--s3",
+      "light": "#11845b",
+      "dark": "#199e70",
+      "contrastLight": 4.53,
+      "contrastDark": 5.58
+    },
+    "render theme (Discord PNG)": {
+      "token": "range.category[2]",
+      "light": "#1baf7a",
+      "dark": null,
+      "contrastLight": 2.82,
+      "contrastDark": null
+    },
+    "hindsight viewer app.css": {
+      "token": "--third",
+      "light": "#2f938a",
+      "dark": "#39b7ac",
+      "contrastLight": 3.58,
+      "contrastDark": 7.73
+    }
+  },
+  "series_1": {
+    "house-2.css": {
+      "token": "--s1",
+      "light": "#2a78d6",
+      "dark": "#3987e5",
+      "contrastLight": 4.26,
+      "contrastDark": 5.22
+    },
+    "house-1.css": {
+      "token": "--s1",
+      "light": "#2a78d6",
+      "dark": "#3987e5",
+      "contrastLight": 4.26,
+      "contrastDark": 5.22
+    },
+    "render theme (Discord PNG)": {
+      "token": "range.category[0]",
+      "light": "#2a78d6",
+      "dark": null,
+      "contrastLight": 4.42,
+      "contrastDark": null
+    },
+    "jomcgi.dev palette.css": {
+      "token": "--lb-provider-1",
+      "light": "#2a78d6",
+      "dark": "#3987e5",
+      "contrastLight": 4.26,
+      "contrastDark": 5.22
+    },
+    "alert-relay graph.go": {
+      "token": "palette[0]",
+      "light": "#1e64b4",
+      "dark": null,
+      "contrastLight": 5.94,
+      "contrastDark": null
+    }
+  },
+  "series_2": {
+    "house-2.css": {
+      "token": "--s2",
+      "light": "#c74d20",
+      "dark": "#df693c",
+      "contrastLight": 4.5,
+      "contrastDark": 5.63
+    },
+    "house-1.css": {
+      "token": "--s2",
+      "light": "#c74d20",
+      "dark": "#df693c",
+      "contrastLight": 4.5,
+      "contrastDark": 5.63
+    },
+    "render theme (Discord PNG)": {
+      "token": "range.category[1]",
+      "light": "#eb6834",
+      "dark": null,
+      "contrastLight": 3.2,
+      "contrastDark": null
+    },
+    "jomcgi.dev palette.css": {
+      "token": "--lb-provider-2",
+      "light": "#c74d20",
+      "dark": "#df693c",
+      "contrastLight": 4.5,
+      "contrastDark": 5.63
+    },
+    "alert-relay graph.go": {
+      "token": "palette[1]",
+      "light": "#198c56",
+      "dark": null,
+      "contrastLight": 4.26,
+      "contrastDark": null
+    }
+  },
+  "series_3": {
+    "house-2.css": {
+      "token": "--s3",
+      "light": "#11845b",
+      "dark": "#199e70",
+      "contrastLight": 4.53,
+      "contrastDark": 5.58
+    },
+    "house-1.css": {
+      "token": "--s3",
+      "light": "#11845b",
+      "dark": "#199e70",
+      "contrastLight": 4.53,
+      "contrastDark": 5.58
+    },
+    "render theme (Discord PNG)": {
+      "token": "range.category[2]",
+      "light": "#1baf7a",
+      "dark": null,
+      "contrastLight": 2.82,
+      "contrastDark": null
+    },
+    "jomcgi.dev palette.css": {
+      "token": "--lb-provider-3",
+      "light": "#11845b",
+      "dark": "#199e70",
+      "contrastLight": 4.53,
+      "contrastDark": 5.58
+    },
+    "alert-relay graph.go": {
+      "token": "palette[2]",
+      "light": "#9141a5",
+      "dark": null,
+      "contrastLight": 5.99,
+      "contrastDark": null
+    }
+  },
+  "series_4": {
+    "house-2.css": {
+      "token": "--s4",
+      "light": "#9c6900",
+      "dark": "#c98500",
+      "contrastLight": 4.57,
+      "contrastDark": 6.19
+    },
+    "house-1.css": {
+      "token": "--s4",
+      "light": "#9c6900",
+      "dark": "#c98500",
+      "contrastLight": 4.57,
+      "contrastDark": 6.19
+    },
+    "render theme (Discord PNG)": {
+      "token": "range.category[3]",
+      "light": "#eda100",
+      "dark": null,
+      "contrastLight": 2.17,
+      "contrastDark": null
+    },
+    "jomcgi.dev palette.css": {
+      "token": "--lb-provider-4",
+      "light": "#9c6900",
+      "dark": "#c98500",
+      "contrastLight": 4.57,
+      "contrastDark": 6.19
+    },
+    "alert-relay graph.go": {
+      "token": "palette[3]",
+      "light": "#be7314",
+      "dark": null,
+      "contrastLight": 3.72,
+      "contrastDark": null
+    }
+  },
+  "series_5": {
+    "house-2.css": {
+      "token": "--s5",
+      "light": "#b94b79",
+      "dark": "#df6594",
+      "contrastLight": 4.67,
+      "contrastDark": 5.82
+    },
+    "house-1.css": {
+      "token": "--s5",
+      "light": "#b94b79",
+      "dark": "#df6594",
+      "contrastLight": 4.67,
+      "contrastDark": 5.82
+    },
+    "render theme (Discord PNG)": {
+      "token": "range.category[4]",
+      "light": "#e87ba4",
+      "dark": null,
+      "contrastLight": 2.69,
+      "contrastDark": null
+    },
+    "jomcgi.dev palette.css": {
+      "token": "--lb-provider-5",
+      "light": "#b94b79",
+      "dark": "#df6594",
+      "contrastLight": 4.67,
+      "contrastDark": 5.82
+    }
+  },
+  "series_6": {
+    "house-2.css": {
+      "token": "--s6",
+      "light": "#008300",
+      "dark": "#21a521",
+      "contrastLight": 4.78,
+      "contrastDark": 5.85
+    },
+    "house-1.css": {
+      "token": "--s6",
+      "light": "#008300",
+      "dark": "#21a521",
+      "contrastLight": 4.78,
+      "contrastDark": 5.85
+    },
+    "render theme (Discord PNG)": {
+      "token": "range.category[5]",
+      "light": "#008300",
+      "dark": null,
+      "contrastLight": 4.95,
+      "contrastDark": null
+    },
+    "jomcgi.dev palette.css": {
+      "token": "--lb-provider-6",
+      "light": "#008300",
+      "dark": "#21a521",
+      "contrastLight": 4.78,
+      "contrastDark": 5.85
+    }
+  },
+  "series_7": {
+    "house-2.css": {
+      "token": "--s7",
+      "light": "#4a3aa7",
+      "dark": "#9085e9",
+      "contrastLight": 8.26,
+      "contrastDark": 6.08
+    },
+    "house-1.css": {
+      "token": "--s7",
+      "light": "#4a3aa7",
+      "dark": "#9085e9",
+      "contrastLight": 8.26,
+      "contrastDark": 6.08
+    },
+    "render theme (Discord PNG)": {
+      "token": "range.category[6]",
+      "light": "#6250d6",
+      "dark": null,
+      "contrastLight": 5.77,
+      "contrastDark": null
+    },
+    "jomcgi.dev palette.css": {
+      "token": "--lb-provider-7",
+      "light": "#4a3aa7",
+      "dark": "#9085e9",
+      "contrastLight": 8.26,
+      "contrastDark": 6.08
+    }
+  },
+  "series_8": {
+    "house-2.css": {
+      "token": "--s8",
+      "light": "#c43939",
+      "dark": "#e66767",
+      "contrastLight": 5.08,
+      "contrastDark": 5.88
+    },
+    "house-1.css": {
+      "token": "--s8",
+      "light": "#c43939",
+      "dark": "#e66767",
+      "contrastLight": 5.08,
+      "contrastDark": 5.88
+    },
+    "render theme (Discord PNG)": {
+      "token": "range.category[7]",
+      "light": "#e34948",
+      "dark": null,
+      "contrastLight": 3.95,
+      "contrastDark": null
+    },
+    "jomcgi.dev palette.css": {
+      "token": "--lb-provider-8",
+      "light": "#c43939",
+      "dark": "#e66767",
+      "contrastLight": 5.08,
+      "contrastDark": 5.88
+    }
+  },
+  "interface_accent_text": {
+    "house-2.css": {
+      "token": "--accent-strong",
+      "light": "#2257d6",
+      "dark": "#5b8cff",
+      "contrastLight": 5.96,
+      "contrastDark": 6.01
+    }
+  },
+  "factory_review": {
+    "jomcgi.dev palette.css": {
+      "token": "--factory-review",
+      "light": "#2f6bff",
+      "dark": "#5b8cff",
+      "contrastLight": 4.34,
+      "contrastDark": 6.01
+    }
+  },
+  "factory_stopped": {
+    "jomcgi.dev palette.css": {
+      "token": "--factory-stopped",
+      "light": "#85858c",
+      "dark": "#77777f",
+      "contrastLight": 3.54,
+      "contrastDark": 4.28
+    }
+  },
+  "home_green": {
+    "jomcgi.dev palette.css": {
+      "token": "--home-green",
+      "light": "#3d8f5f",
+      "dark": "#6fbf8d",
+      "contrastLight": 3.83,
+      "contrastDark": 8.61
+    }
+  },
+  "dial_connector": {
+    "jomcgi.dev palette.css": {
+      "token": "--dial-connector",
+      "light": "#2f62e0",
+      "dark": "#5b8dff",
+      "contrastLight": 5.14,
+      "contrastDark": 6.06
+    }
+  },
+  "dial_reviewer": {
+    "jomcgi.dev palette.css": {
+      "token": "--dial-reviewer",
+      "light": "#c044c0",
+      "dark": "#e673e0",
+      "contrastLight": 4.2,
+      "contrastDark": 7.14
+    }
+  },
+  "dial_substrate": {
+    "jomcgi.dev palette.css": {
+      "token": "--dial-substrate",
+      "light": "#0097c6",
+      "dark": "#22d3ee",
+      "contrastLight": 3.25,
+      "contrastDark": 10.52
+    }
+  },
+  "dial_bug": {
+    "jomcgi.dev palette.css": {
+      "token": "--dial-bug",
+      "light": "#f85d2e",
+      "dark": "#f99073",
+      "contrastLight": 3.07,
+      "contrastDark": 8.39
+    }
+  },
+  "stars_low": {
+    "jomcgi.dev palette.css": {
+      "token": "--color-stars-low",
+      "light": "#155e75",
+      "dark": "#67e8f9",
+      "contrastLight": 7.02,
+      "contrastDark": 13.11
+    }
+  },
+  "stars_mid": {
+    "jomcgi.dev palette.css": {
+      "token": "--color-stars-mid",
+      "light": "#854d0e",
+      "dark": "#fde047",
+      "contrastLight": 6.62,
+      "contrastDark": 14.42
+    }
+  },
+  "stars_high": {
+    "jomcgi.dev palette.css": {
+      "token": "--color-stars-high",
+      "light": "#9f1239",
+      "dark": "#fda4af",
+      "contrastLight": 7.74,
+      "contrastDark": 10.05
+    }
+  },
+  "hikes_effort_0": {
+    "jomcgi.dev palette.css": {
+      "token": "--hikes-effort-0",
+      "light": "#15a34a",
+      "dark": "#15a34a",
+      "contrastLight": 3.18,
+      "contrastDark": 5.76
+    }
+  },
+  "hikes_effort_1": {
+    "jomcgi.dev palette.css": {
+      "token": "--hikes-effort-1",
+      "light": "#84c91e",
+      "dark": "#84c91e",
+      "contrastLight": 1.96,
+      "contrastDark": 9.37
+    }
+  },
+  "hikes_effort_2": {
+    "jomcgi.dev palette.css": {
+      "token": "--hikes-effort-2",
+      "light": "#ffcb1f",
+      "dark": "#ffcb1f",
+      "contrastLight": 1.47,
+      "contrastDark": 12.5
+    }
+  },
+  "hikes_effort_3": {
+    "jomcgi.dev palette.css": {
+      "token": "--hikes-effort-3",
+      "light": "#ff6a00",
+      "dark": "#ff6a00",
+      "contrastLight": 2.77,
+      "contrastDark": 6.62
+    }
+  },
+  "hikes_effort_4": {
+    "jomcgi.dev palette.css": {
+      "token": "--hikes-effort-4",
+      "light": "#ff0019",
+      "dark": "#ff0019",
+      "contrastLight": 3.85,
+      "contrastDark": 4.77
+    }
+  }
+}

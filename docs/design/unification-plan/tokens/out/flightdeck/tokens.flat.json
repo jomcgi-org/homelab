@@ -1,0 +1,118 @@
+{
+  "ground": {
+    "light": "#f3f5f4",
+    "dark": "#0a0d10"
+  },
+  "surface": {
+    "light": "#ffffff",
+    "dark": "#11161b"
+  },
+  "band": {
+    "light": "#e6eaea",
+    "dark": "#171e25"
+  },
+  "ink": {
+    "light": "#0c1116",
+    "dark": "#e9eef2"
+  },
+  "ink2": {
+    "light": "#46525d",
+    "dark": "#a3b2c0"
+  },
+  "line": {
+    "light": "#6b7885",
+    "dark": "#7a8a99"
+  },
+  "edge": {
+    "light": "#a9b3bc",
+    "dark": "#3d4a57"
+  },
+  "hairline": {
+    "light": "#d5dbe0",
+    "dark": "#222b34"
+  },
+  "good": {
+    "light": "#1a7340",
+    "dark": "#45d483"
+  },
+  "bad": {
+    "light": "#c02626",
+    "dark": "#ff6b6b"
+  },
+  "warn": {
+    "light": "#8a5500",
+    "dark": "#ffb224"
+  },
+  "focal": {
+    "light": "#c3147e",
+    "dark": "#ee4fb5"
+  },
+  "comparison": {
+    "light": "#0a6fa6",
+    "dark": "#3fc8f0"
+  },
+  "third": {
+    "light": "#6a4fd0",
+    "dark": "#b29bf7"
+  },
+  "onFocal": {
+    "light": "#ffffff",
+    "dark": "#0a0d10"
+  },
+  "onComparison": {
+    "light": "#ffffff",
+    "dark": "#0a0d10"
+  },
+  "onThird": {
+    "light": "#ffffff",
+    "dark": "#0a0d10"
+  },
+  "action": {
+    "light": "#0c1116",
+    "dark": "#e9eef2"
+  },
+  "onAction": {
+    "light": "#ffffff",
+    "dark": "#0a0d10"
+  },
+  "select": {
+    "light": "#0a6fa6",
+    "dark": "#3fc8f0"
+  },
+  "focus": {
+    "light": "#0a6fa6",
+    "dark": "#3fc8f0"
+  },
+  "inverse": {
+    "light": "#0c1116",
+    "dark": "#e9eef2"
+  },
+  "onInverse": {
+    "light": "#e9eef2",
+    "dark": "#0a0d10"
+  },
+  "onInverse2": {
+    "light": "#9fb0bf",
+    "dark": "#45525e"
+  },
+  "highlight": {
+    "light": "#f6dcee",
+    "dark": "#2a1530"
+  },
+  "onHighlight": {
+    "light": "#0c1116",
+    "dark": "#e9eef2"
+  },
+  "tintFocal": {
+    "light": "#efe3eb",
+    "dark": "#1c121d"
+  },
+  "tintComparison": {
+    "light": "#e0eaee",
+    "dark": "#0e1c22"
+  },
+  "tintThird": {
+    "light": "#e8e8f1",
+    "dark": "#171822"
+  }
+}

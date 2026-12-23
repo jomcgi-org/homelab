@@ -1,0 +1,744 @@
+# Ten aesthetic directions
+
+Ten looks for one set of pieces. Each direction restyles the same four pages
+in [showcase.html](showcase.html): a weekly report, an explainer, a decision
+brief and a live console. The HTML is byte-identical across directions. Only
+the token file and one grammar stylesheet change.
+
+Every direction passes the same UX contract
+([SPEC section 3](showcase-src/SPEC.md)): 390 px first, 44 px targets, 16 px
+inputs, text at 4.5:1 or more, secondary text at 5:1 or more, no dead space,
+state as a shape plus a word, light and dark with equal care. A direction
+that needs a waiver of that contract is not in this list.
+
+Four directions draw on the people in the [design catalog](../README.md): Ink
+and Ulm on Dieter Rams, Broadsheet and Riso on Tracy Ma.
+
+## How to judge them
+
+Open [showcase.html](showcase.html) on the phone. Fifteen minutes is enough.
+
+1. **Start with all ten.** Press View, then Ten directions. The grid shows
+   every first screen. Tap one to open it. The arrows step to the next
+   direction and keep the reading place.
+2. **Decision page.** In each direction, time how long the pick takes to
+   find. The recommended option and its reason must be on the first screen.
+3. **Report page.** The first screen must show the claim and the lead
+   number. Scroll once: the first chart must be readable without a pinch.
+4. **Console page.** Use it with one thumb: switch a tab, filter, open a
+   row, press Approve, press Undo.
+5. **Switch to dark.** A direction that only inverts fails. Look for a
+   dark mode that was drawn.
+6. **Set Connection to Offline** in the View panel. The live block must say
+   what waits and why, in words.
+7. **Mark Keep or Drop.** Tap the direction's name to open the list. "Copy
+   my picks" puts the shortlist on the clipboard. Paste it back to the
+   session.
+
+Two facts lower the stakes. A direction is a token file plus about 300
+lines of grammar, so the choice is cheap to reverse. A single device can
+move between directions: the last line of each brief names what to take
+from a direction that loses.
+
+## The ten at a glance
+
+| # | Direction | In one line |
+| --- | --- | --- |
+| 01 | **Ink** | The house today, with the drift removed. Ink interface, hairlines, one hot data hue. |
+| 02 | **Unigrid** | Swiss signage. A black band carries every title; strip-map steps; lettered state discs. |
+| 03 | **Ulm** | A page is a product. Housing, display window, printed legends, keys. |
+| 04 | **Manual** | A sheet from a workshop manual. Bands, spec rows, keyed figures, a title block. |
+| 05 | **Survey** | A map sheet. Grid under data, a red route for steps, italic notes. |
+| 06 | **Broadsheet** | The data desk. Salmon newsprint, serif headlines, red-tag charts. |
+| 07 | **Flight Deck** | Aviation documents and displays. Briefing strip, target bugs, checklists. |
+| 08 | **Blotter** | Terminal by night, green-bar ledger by day. Monospace density. |
+| 09 | **Riso** | A two-ink zine. Overprint charts, highlighter, stamps, hard offsets. |
+| 10 | **Plate** | Colour is structure. Flat planes of one Wada colourway per page. |
+
+| # | Display type | Text type | Ground | Corners | Colour stance |
+| --- | --- | --- | --- | --- | --- |
+| 01 | Inter | Inter | House neutral | 6 / 10 px | Ink interface, hue in data only |
+| 02 | Archivo, 800, narrow | Archivo | Pure white, pure black | 0 | Ink plus Swiss red |
+| 03 | Hanken Grotesk; Doto digits | Hanken Grotesk | Warm grey housing | 8 px, hard edge | One orange |
+| 04 | Schibsted Grotesk, 700 | Schibsted Grotesk; mono chrome | True white sheet | 0 | One spot colour |
+| 05 | Source Serif 4 | Source Sans 3; italic serif notes | Map white, blue-black ink | 2 px | Tints with fixed meaning |
+| 06 | Newsreader | Newsreader; narrow Archivo labels | Salmon newsprint | 0 to 2 px | Press red on warm paper |
+| 07 | B612 | B612; B612 Mono | Blue-black glass, cool paper | 2 to 4 px | One meaning per hue |
+| 08 | Iosevka Charon Mono, 700 | Iosevka Charon | Warm black, ledger green-white | 0 | Ink plus terminal orange |
+| 09 | Bricolage Grotesque, 800, narrow | Bricolage Grotesque; Space Mono | Paper white | 0, 2 px borders | Two inks and a highlighter |
+| 10 | Fraunces | Karla | House neutral plus planes | 14 px planes | The colourway builds the page |
+
+## Scores
+
+One reviewer gave these scores from the pages in the showcase, at 390 px and
+1360 px, in light and dark. 5 is the best score. Treat them as an opinion to
+test. The showcase is the evidence.
+
+| # | Direction | Skim | Depth | Phone | Dark | Agent-proof | Distinct | Change |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 01 | Ink | 4 | 4 | 5 | 5 | 4 | 2 | Small |
+| 02 | Unigrid | 5 | 4 | 5 | 4 | 5 | 4 | Medium |
+| 03 | Ulm | 4 | 3 | 5 | 5 | 3 | 5 | Medium |
+| 04 | **Manual** | 3 | 5 | 4 | 4 | 5 | 4 | Small to medium |
+| 05 | Survey | 3 | 4 | 4 | 4 | 3 | 5 | Large |
+| 06 | Broadsheet | 5 | 4 | 4 | 4 | 4 | 4 | Large |
+| 07 | Flight Deck | 5 | 4 | 4 | 5 | 4 | 5 | Large |
+| 08 | Blotter | 3 | 5 | 3 | 5 | 4 | 4 | Medium |
+| 09 | Riso | 5 | 2 | 4 | 4 | 2 | 5 | Large |
+| 10 | Plate | 4 | 3 | 4 | 4 | 3 | 5 | Medium |
+
+| Column | Question |
+| --- | --- |
+| Skim | Does a reader get the claim and the lead number in three seconds? |
+| Depth | Does the page serve a reader who goes to the end: long text and dense records? |
+| Phone | How good are one-thumb use and density at 390 px? |
+| Dark | Does the dark theme have its own drawing? |
+| Agent-proof | How hard is it for an agent to make a bad page in this grammar? |
+| Distinct | Does a reader know at a glance who made the page? |
+| Change | How large are the rule changes and the migration? |
+
+The [recommendation](#recommendation) is at the end of this file.
+
+## What each direction asks Joe to change
+
+`docs/visuals.md` says a new palette, hue, font or corner radius needs Joe's
+decision. This table lists what each direction needs. The size in the font
+column is the whole direction's font payload: Latin WOFF2 files, all under
+the SIL Open Font License ([FONTS.md](showcase-src/FONTS.md)). JetBrains Mono
+carries code in six directions, and the size includes it.
+
+| # | New fonts | New hues | Shape | Other rule changes |
+| --- | --- | --- | --- | --- |
+| 01 | JetBrains Mono replaces the system mono. 87 KiB | none | none | Focus ring becomes ink. Schibsted Grotesk leaves the artifact headings. |
+| 02 | Archivo. 128 KiB | Swiss red, cobalt, green | Radius 0; 4 px rules | Inverse bands carry text. |
+| 03 | Hanken Grotesk, DM Mono, Doto. 67 KiB | Jasper retuned for the grey housing | Radius 8; 2 px hard bottom edge | Warm-grey ground replaces the house ground. One orange key: a hue on a control. |
+| 04 | Schibsted Grotesk ships today; JetBrains Mono is new. 85 KiB | none (Peach is listed) | Radius 0 | Ground becomes `#ffffff`. Mono chrome labels. |
+| 05 | Source Sans 3, Source Serif 4. 207 KiB | Route red, map blue, woodland green | Radius 2 | Blue-tinted neutrals. Tint washes carry meaning. Spaced capitals on section kickers. |
+| 06 | Newsreader, Archivo (narrow). 281 KiB | Press red, deep teal, violet | Radius 0 to 2 | Salmon ground: a warm ground was vetoed twice in other forms. Capitals on the kicker. |
+| 07 | B612, B612 Mono. 71 KiB | Magenta, cyan, violet | Radius 2 to 4 | Capitals on labels. Cyan on the selection and the focus ring. The magenta measures 345° to 351°, at the edge of the hot range. |
+| 08 | Iosevka Charon and its mono. 56 KiB | Terminal orange, ledger blue, violet | Radius 0; tighter spacing | Green-tinted light ground. Capitals on codes. Orange on the selection, and on the focus ring in dark. |
+| 09 | Bricolage Grotesque, Space Mono. 109 KiB | Fluorescent pink, riso blue, violet | 2 px borders; hard offset shadow | Yellow highlighter ground. Stamps may sit 1.5° off level. Colour planes carry text. The primary button is pink: a hue on a control. |
+| 10 | Fraunces, Karla. 216 KiB | none (all four listed colourways) | Radius 14 on planes | Colour leaves the data layer and builds structure. |
+
+**The hue rule narrows the palettes.** The guide keeps the focal hue in the
+hot range. Seven of the ten default focal hues sit between 30° and 45°.
+Survey, Flight Deck and Riso move furthest, to red, magenta and pink. The
+directions differ in grammar, type and neutrals more than in hue. Each grammar
+can also run on a listed colourway: Ink, Manual and Plate do so in the
+showcase.
+
+## 01 Ink: the house, finished
+
+**Thesis.** The current house language with the drift removed. Quiet by
+default, one loud moment.
+
+**Lineage.** `docs/visuals.md` house layer, the jomcgi.dev inner pages,
+[Dieter Rams](../designers/dieter_rams.md), Edward Tufte.
+
+**Type.** Inter for all text. JetBrains Mono for code and tabular facts.
+Title 30 to 48 px at weight 650.
+
+<!-- tokens:ink:begin -->
+| Role | Light | Dark | Job |
+| --- | --- | --- | --- |
+| Ground | `#fbfbfa` | `#101012` | The page |
+| Surface | `#ffffff` | `#17171a` | Panels and controls |
+| Band | `#f2f2ef` | `#1d1d21` | Header strips, wells, zebra bars |
+| Ink | `#16161a` 17.4:1 | `#ededf0` 16.3:1 | Text and the interface |
+| Secondary ink | `#63636b` 5.7:1 | `#a3a3ab` 7.6:1 | Labels and notes |
+| Line | `#86868c` 3.5:1 | `#7c7c84` 4.6:1 | Control edges, context series |
+| Hairline | `#e4e4e0` | `#2a2a2f` | Separators, gridlines |
+| Focal | `#f85d2e` 3.1:1 | `#f99073` 8.4:1 | The series the claim is about |
+| Comparison | `#3767cb` 5.1:1 | `#5a89e6` 5.6:1 | What the focal is measured against |
+| Third | `#2f938a` 3.6:1 | `#39b7ac` 7.7:1 | One more named series |
+| Select | `#16161a` 17.4:1 | `#ededf0` 16.3:1 | The current tab, row or step |
+| Focus | `#16161a` 17.4:1 | `#ededf0` 16.3:1 | The focus ring |
+| Inverse plane | `#0e100e` | `#0e100e` | Bands, readout glass |
+| Text on inverse | `#dfe3d2` 14.6:1 | `#dfe3d2` 14.6:1 | Text on that plane |
+
+Measured OKLCH hues, light / dark: focal 37° / 36°, comparison 263° / 263°, third 186° / 187°. A ratio is the contrast against the ground, or against the inverse plane for its text.
+<!-- tokens:ink:end -->
+
+**Surface, border, motion.**
+- Hairlines separate content. Nothing is boxed.
+- Corners 6 px on controls, 10 px on boxes. No shadow.
+- The lead number sits on the dark readout glass: the one loud moment.
+- State fades take 120 ms. Nothing else moves.
+
+**Data and diagrams.**
+- Jasper focal on ink context, hairline grid, round points, direct labels.
+- Flow nodes are 1 px boxes. The changed node gets a 2 px focal edge and a
+  10% wash.
+- State marks are 10 px squares: outline, half, solid, tick, triangle, cross.
+
+**Phone.** Strong. It is the densest quiet layout and nothing competes with
+the claim. **Desktop.** Calm, with a risk: at 1360 px a report can read as
+anonymous.
+
+**Best for.** Everything, as the safe default. **Weakest at.** Character. A
+reader cannot tell at a glance that Joe's factory made the page.
+
+**Take from it.** The readout glass. The `01 02 03` parts-list numerals.
+
+## 02 Unigrid: Swiss signage
+
+**Thesis.** The band is the brand. A black band carries the title on every
+page. Under it sit a strict grid, bold grotesk and thick rules. A page reads
+at a glance, like a sign.
+
+**Lineage.** Massimo Vignelli's Unigrid for the US National Park Service
+(1977) and his New York subway signage. Josef Müller-Brockmann's grid.
+
+**Type.** Archivo, one variable family, and JetBrains Mono for code. Title
+34 to 68 px at weight 800 and 92% width, leading 1.0. Weight carries the
+hierarchy; labels stay sentence case.
+
+<!-- tokens:unigrid:begin -->
+| Role | Light | Dark | Job |
+| --- | --- | --- | --- |
+| Ground | `#ffffff` | `#0c0c0d` | The page |
+| Surface | `#ffffff` | `#151517` | Panels and controls |
+| Band | `#f1f1ee` | `#1c1c1f` | Header strips, wells, zebra bars |
+| Ink | `#0b0b0c` 19.7:1 | `#f4f4f1` 17.7:1 | Text and the interface |
+| Secondary ink | `#54545a` 7.5:1 | `#b0b0ae` 9.0:1 | Labels and notes |
+| Line | `#808086` 3.9:1 | `#86868a` 5.4:1 | Control edges, context series |
+| Hairline | `#dcdcda` | `#2c2c2f` | Separators, gridlines |
+| Focal | `#d92b17` 4.9:1 | `#ff6b57` 7.0:1 | The series the claim is about |
+| Comparison | `#1f5fd0` 5.8:1 | `#6f9ff5` 7.4:1 | What the focal is measured against |
+| Third | `#168f5c` 4.1:1 | `#46c48f` 8.9:1 | One more named series |
+| Select | `#0b0b0c` 19.7:1 | `#f4f4f1` 17.7:1 | The current tab, row or step |
+| Focus | `#0b0b0c` 19.7:1 | `#f4f4f1` 17.7:1 | The focus ring |
+| Inverse plane | `#0b0b0c` | `#f4f4f1` | Bands, readout glass |
+| Text on inverse | `#ffffff` 19.7:1 | `#0c0c0d` 17.7:1 | Text on that plane |
+
+Measured OKLCH hues, light / dark: focal 31° / 30°, comparison 261° / 261°, third 159° / 162°. A ratio is the contrast against the ground, or against the inverse plane for its text.
+<!-- tokens:unigrid:end -->
+
+**Surface, border, motion.**
+- Corners 0. No shadow. Rules are 4 px, 2 px and 1 px ink.
+- Each section opens with a 4 px bar. On desktop the section heads hang in a
+  left rail.
+- The hero and the foot are inverse bands. No motion signature.
+
+**Data and diagrams.**
+- Ink bars with the focal bar red. 3 px lines, a 2 px baseline, no grid.
+- Steps and timelines are a strip map: one 4 px line with station dots.
+- States and people are lettered discs. The letter carries the state, so
+  colour is spare. Blocked and failed use a diamond: a stopped item has its
+  own shape.
+- A flow is a transit line. The changed leg is red.
+
+**Phone.** Very strong. The band puts the claim in the top 200 px. The
+strip map makes progress readable at arm's length. **Desktop.** The hanging
+rail gives a depth reader a fast index. **Tradeoff.** In dark mode the band
+turns paper white. It keeps the identity and costs some glare at night.
+
+**Best for.** Reports, status, decisions, short explainers. **Weakest at.**
+Dense consoles and very long reading: thick rules and large numerals cost
+rows.
+
+**Take from it.** Strip-map steps. Lettered state discs. The inverse foot
+that mirrors the hero.
+
+## 03 Ulm: the instrument
+
+**Thesis.** A page is a product: a housing, a display window, printed
+legends and keys. It extends the home-page hardware unit into a system.
+
+**Lineage.** [Dieter Rams](../designers/dieter_rams.md) and the Braun
+design department (ET 66, T 3, T 1000). The Ulm School. Teenage Engineering
+as the playful heir.
+
+**Type.** Hanken Grotesk for text and titles. DM Mono for lowercase
+legends. Doto, a dot-matrix face, only for numerals in the display window.
+
+<!-- tokens:ulm:begin -->
+| Role | Light | Dark | Job |
+| --- | --- | --- | --- |
+| Ground | `#eceae5` | `#171716` | The page |
+| Surface | `#f8f7f3` | `#212120` | Panels and controls |
+| Band | `#e2e0da` | `#111110` | Header strips, wells, zebra bars |
+| Ink | `#141413` 15.3:1 | `#efeee9` 15.4:1 | Text and the interface |
+| Secondary ink | `#51504b` 6.7:1 | `#aeada6` 8.0:1 | Labels and notes |
+| Line | `#7f7e78` 3.4:1 | `#85847e` 4.8:1 | Control edges, context series |
+| Hairline | `#d6d4cd` | `#2f2f2c` | Separators, gridlines |
+| Focal | `#e25420` 3.2:1 | `#ff8a5c` 7.7:1 | The series the claim is about |
+| Comparison | `#3b5fb5` 5.0:1 | `#7e9ff0` 6.9:1 | What the focal is measured against |
+| Third | `#1c7f73` 4.0:1 | `#4cc2b3` 8.3:1 | One more named series |
+| Select | `#141413` 15.3:1 | `#efeee9` 15.4:1 | The current tab, row or step |
+| Focus | `#141413` 15.3:1 | `#efeee9` 15.4:1 | The focus ring |
+| Inverse plane | `#10120f` | `#0a0b0a` | Bands, readout glass |
+| Text on inverse | `#dfe3d2` 14.4:1 | `#dfe3d2` 15.1:1 | Text on that plane |
+
+Measured OKLCH hues, light / dark: focal 38° / 42°, comparison 265° / 266°, third 183° / 184°. A ratio is the contrast against the ground, or against the inverse plane for its text.
+<!-- tokens:ulm:end -->
+
+**Surface, border, motion.**
+- A panel holds a part that measures or moves: a chart, the stats, a table,
+  a live block. Prose, steps and spec rows print on the housing.
+- A panel has radius 8, a 1 px edge and a 2 px solid bottom edge. Blur is
+  never used.
+- Controls are keys. A press moves the key 1 px (80 ms).
+- The display glass is dark in both themes.
+
+**Data and diagrams.**
+- The lead number shows in the display window in 80 px dot-matrix numerals,
+  with a ruled scale, a needle at the value and a pointer at the target.
+- A capacity meter is a row of dots, lit and unlit: 22 of 30 slots.
+- States are indicator lights with a word. Tabs are latched keys.
+
+**Phone.** The best touch affordance of the ten: a key looks pressable.
+**Desktop.** Panels form a clear modular grid. **Tradeoff.** Panels cost
+vertical space, so density is lower. The panel rule prevents a stack of
+cards only while an agent follows it. A page with no lead number, such as
+the explainer, has no display window.
+
+**Best for.** Consoles, tools, decision ballots. **Weakest at.** Long
+reading and dense reports.
+
+**Take from it.** The display window. The discrete slot meter. The key
+press.
+
+## 04 Manual: the workshop sheet
+
+**Thesis.** Every artifact is a sheet from a workshop manual: numbered
+paragraphs, bands, spec rows, keyed figures and a title block. The blog's
+Haynes register stops being an exception and becomes the rule.
+
+**Lineage.** Haynes workshop manuals. Engineering title blocks. The retired
+hub "sheet" language that Joe chose in 2026 and recorded in
+`.impeccable.md`.
+
+**Type.** Schibsted Grotesk for titles and text, at document scale (title
+26 to 34 px, weight 700). JetBrains Mono for all chrome: band labels, spec
+labels and captions.
+
+<!-- tokens:manual:begin -->
+| Role | Light | Dark | Job |
+| --- | --- | --- | --- |
+| Ground | `#ffffff` | `#121214` | The page |
+| Surface | `#ffffff` | `#18181b` | Panels and controls |
+| Band | `#f1f1f1` | `#1f1f23` | Header strips, wells, zebra bars |
+| Ink | `#131315` 18.6:1 | `#ececee` 15.9:1 | Text and the interface |
+| Secondary ink | `#55555b` 7.4:1 | `#a6a6ad` 7.7:1 | Labels and notes |
+| Line | `#89898f` 3.5:1 | `#808088` 4.8:1 | Control edges, context series |
+| Hairline | `#e2e2e2` | `#2b2b30` | Separators, gridlines |
+| Focal | `#f85c31` 3.2:1 | `#f99175` 8.3:1 | The series the claim is about |
+| Comparison | `#2c82e1` 3.9:1 | `#62a4f4` 7.2:1 | What the focal is measured against |
+| Third | `#9148ac` 5.6:1 | `#af6cc9` 5.2:1 | One more named series |
+| Select | `#131315` 18.6:1 | `#ececee` 15.9:1 | The current tab, row or step |
+| Focus | `#131315` 18.6:1 | `#ececee` 15.9:1 | The focus ring |
+| Inverse plane | `#131315` | `#ececee` | Bands, readout glass |
+| Text on inverse | `#ffffff` 18.6:1 | `#121214` 15.9:1 | Text on that plane |
+
+Measured OKLCH hues, light / dark: focal 36° / 36°, comparison 254° / 254°, third 316° / 316°. A ratio is the contrast against the ground, or against the inverse plane for its text.
+<!-- tokens:manual:end -->
+
+**Surface, border, motion.**
+- Corners 0. No shadow. Strokes run between things and never around them.
+- Each section opens with a tinted band that carries its number.
+- Rules end where the text ends. No motion signature.
+
+**Data and diagrams.**
+- Black marks plus one spot colour on the focal series or the changed part.
+- Figures are captioned "Fig. 2" and carry numbered callouts with a
+  `Key | Part` table.
+- Stats are spec rows: a mono label column and the value beside it.
+- The foot is a title block: source, metric, as-of and maker in ruled cells.
+
+**Phone.** Dense and calm. A spec row holds a fact in one line where a tile
+takes 130 px. **Desktop.** The best depth-reader page of the ten.
+**Tradeoff.** The title stays small by design, so the first screen has less
+punch than Unigrid or Broadsheet.
+
+**Best for.** Explainers, runbooks, audits, any record. It also matches the
+structure that the landing page, runbooks and Grimoire already carry.
+**Weakest at.** A celebratory report; it will not shout.
+
+**Take from it.** Bands. Spec rows. The title-block foot. Hanging section
+numbers.
+
+## 05 Survey: the map sheet
+
+**Thesis.** A page is a map sheet: a neat frame, a fine grid, layered tints
+and a route drawn in red. Type changes voice by meaning: upright sans for
+facts, italic serif for commentary.
+
+**Lineage.** Ordnance Survey Landranger and Explorer sheets. Swiss national
+maps. Hill-walking route cards.
+
+**Type.** Source Sans 3 for text and labels. Source Serif 4 for the title
+and, in italic, for ledes, notes and chart annotations.
+
+<!-- tokens:survey:begin -->
+| Role | Light | Dark | Job |
+| --- | --- | --- | --- |
+| Ground | `#fcfcfa` | `#0d1420` | The page |
+| Surface | `#ffffff` | `#131c2b` | Panels and controls |
+| Band | `#eef3f8` | `#18243a` | Header strips, wells, zebra bars |
+| Ink | `#14181f` 17.3:1 | `#e8eef6` 15.8:1 | Text and the interface |
+| Secondary ink | `#4d5663` 7.2:1 | `#a4b3c6` 8.6:1 | Labels and notes |
+| Line | `#73808f` 3.9:1 | `#7f8fa6` 5.6:1 | Control edges, context series |
+| Hairline | `#dbe4ee` | `#223046` | Separators, gridlines |
+| Focal | `#d92e44` 4.6:1 | `#ff7384` 7.1:1 | The series the claim is about |
+| Comparison | `#2a6fd1` 4.8:1 | `#6aa5f7` 7.3:1 | What the focal is measured against |
+| Third | `#23804e` 4.8:1 | `#4ab47f` 7.1:1 | One more named series |
+| Select | `#14181f` 17.3:1 | `#e8eef6` 15.8:1 | The current tab, row or step |
+| Focus | `#14181f` 17.3:1 | `#e8eef6` 15.8:1 | The focus ring |
+| Inverse plane | `#14233a` | `#e8eef6` | Bands, readout glass |
+| Text on inverse | `#f2f6fb` 14.5:1 | `#0d1420` 15.8:1 | Text on that plane |
+
+Measured OKLCH hues, light / dark: focal 20° / 15°, comparison 258° / 257°, third 155° / 159°. A ratio is the contrast against the ground, or against the inverse plane for its text.
+<!-- tokens:survey:end -->
+
+**Surface, border, motion.**
+- The hero and each figure sit in a neatline (a thin line inside a thick
+  one). Corners 2 px.
+- The grid lives under data and never under reading text.
+- Each section carries a grid reference ("B2") that notes can cite.
+
+**Data and diagrams.**
+- Charts sit on a 24 px grid ground. The focal line is the red route.
+- Steps are a route: a dashed red line through numbered waypoints.
+- States are map symbols, and presence marks are pins. A boundary in a flow
+  is a tinted area with a dashed edge.
+- A capacity meter is a map grid: one square is one slot.
+
+**Phone.** The route reads well as a vertical line. **Desktop.** Figures
+gain from the grid. **Tradeoff.** The italic and tint conventions need
+discipline; an agent that ignores them produces a plain page with odd
+italics.
+
+**Best for.** Explainers, journeys, trip and hike tools. **Weakest at.**
+Dense consoles.
+
+**Take from it.** A grid ground under data only. The italic voice for
+commentary. Section grid references.
+
+## 06 Broadsheet: the data desk
+
+**Thesis.** Newspaper practice already solved the skimmer: headline,
+standfirst, the numbers, a chart with a claim. Warm newsprint, serif
+headlines, narrow labels.
+
+**Lineage.** The Financial Times and Economist chart desks. Front pages.
+Bloomberg Businessweek under Richard Turley, where
+[Tracy Ma](../designers/tracy_ma.md) worked.
+
+**Type.** Newsreader for headlines (34 to 64 px) and reading text
+(17.5 px). Archivo at 75% width for kickers, chart titles and tables.
+
+<!-- tokens:broadsheet:begin -->
+| Role | Light | Dark | Job |
+| --- | --- | --- | --- |
+| Ground | `#fcefe3` | `#1a1714` | The page |
+| Surface | `#fff7ef` | `#231f1b` | Panels and controls |
+| Band | `#f3e2d2` | `#2b2621` | Header strips, wells, zebra bars |
+| Ink | `#1b1713` 15.8:1 | `#f5ebe0` 15.2:1 | Text and the interface |
+| Secondary ink | `#54493f` 7.7:1 | `#b9ab9c` 8.0:1 | Labels and notes |
+| Line | `#7d6f62` 4.3:1 | `#8e8173` 4.7:1 | Control edges, context series |
+| Hairline | `#e6d5c4` | `#352e28` | Separators, gridlines |
+| Focal | `#dd2a1b` 4.2:1 | `#ff6e5a` 6.5:1 | The series the claim is about |
+| Comparison | `#0f6f8f` 5.0:1 | `#58b4d6` 7.6:1 | What the focal is measured against |
+| Third | `#5a4bb0` 6.1:1 | `#a99cf3` 7.4:1 | One more named series |
+| Select | `#1b1713` 15.8:1 | `#f5ebe0` 15.2:1 | The current tab, row or step |
+| Focus | `#1b1713` 15.8:1 | `#f5ebe0` 15.2:1 | The focus ring |
+| Inverse plane | `#1b1713` | `#f5ebe0` | Bands, readout glass |
+| Text on inverse | `#fcefe3` 15.8:1 | `#1a1714` 15.2:1 | Text on that plane |
+
+Measured OKLCH hues, light / dark: focal 30° / 30°, comparison 228° / 225°, third 286° / 290°. A ratio is the contrast against the ground, or against the inverse plane for its text.
+<!-- tokens:broadsheet:end -->
+
+**Surface, border, motion.**
+- Salmon ground, near-black warm ink. Secondary text stays above 7:1.
+- 1 px ink rules and a double rule under the hero and above the foot.
+- Desktop: a story column of eight beside a sidebar of four.
+
+**Data and diagrams.**
+- Charts open with a short red tag, a bold narrow claim and an italic
+  source line.
+- "By the numbers" holds the stats in large serif numerals.
+- Tables are markets tables: narrow type, thin rules, signed deltas.
+
+**Phone.** The best reading text of the ten; a serif at 17.5 px carries
+long explainers. **Desktop.** The sidebar keeps numbers beside the story.
+**Tradeoff.** The warm ground is a stretch: Joe vetoed cream and parchment
+grounds twice. This version keeps every text colour dark and strong. The
+salmon is pale, and it can read as cream at thumbnail size.
+
+**Best for.** Weekly reports, incident reviews, anything with a story.
+**Weakest at.** Tool chrome; a console in newsprint looks borrowed.
+
+**Take from it.** "By the numbers". The red-tag chart header. Serif
+reading text for long pages.
+
+## 07 Flight Deck: the checklist and the glass
+
+**Thesis.** Aviation documents and displays are built to be read under
+stress in three seconds. This direction takes the briefing strip, the
+target bug, the checklist and the rule that each hue has one meaning.
+
+**Lineage.** Airbus cockpit displays and the B612 typeface drawn for them.
+Approach-plate briefing strips. Quick-reference checklists. The aviation
+colour convention: magenta for the commanded target, cyan for the selected
+value, green for normal, amber for caution, red for warning.
+
+**Type.** B612 for text, titles and numbers. B612 Mono for labels, keys,
+states and code. Labels in capitals, the convention for a word that is a
+state.
+
+<!-- tokens:flightdeck:begin -->
+| Role | Light | Dark | Job |
+| --- | --- | --- | --- |
+| Ground | `#f3f5f4` | `#0a0d10` | The page |
+| Surface | `#ffffff` | `#11161b` | Panels and controls |
+| Band | `#e6eaea` | `#171e25` | Header strips, wells, zebra bars |
+| Ink | `#0c1116` 17.3:1 | `#e9eef2` 16.7:1 | Text and the interface |
+| Secondary ink | `#46525d` 7.3:1 | `#a3b2c0` 9.0:1 | Labels and notes |
+| Line | `#6b7885` 4.1:1 | `#7a8a99` 5.5:1 | Control edges, context series |
+| Hairline | `#d5dbe0` | `#222b34` | Separators, gridlines |
+| Focal | `#c3147e` 5.2:1 | `#ee4fb5` 6.0:1 | The series the claim is about |
+| Comparison | `#0a6fa6` 5.0:1 | `#3fc8f0` 10.0:1 | What the focal is measured against |
+| Third | `#6a4fd0` 5.3:1 | `#b29bf7` 8.3:1 | One more named series |
+| Select | `#0a6fa6` 5.0:1 | `#3fc8f0` 10.0:1 | The current tab, row or step |
+| Focus | `#0a6fa6` 5.0:1 | `#3fc8f0` 10.0:1 | The focus ring |
+| Inverse plane | `#0c1116` | `#e9eef2` | Bands, readout glass |
+| Text on inverse | `#e9eef2` 16.2:1 | `#0a0d10` 16.7:1 | Text on that plane |
+
+Measured OKLCH hues, light / dark: focal 351° / 345°, comparison 241° / 222°, third 288° / 294°. A ratio is the contrast against the ground, or against the inverse plane for its text.
+<!-- tokens:flightdeck:end -->
+
+**Surface, border, motion.**
+- Dark first. Panels with 1 px frames, corners 2 to 4 px. No glow.
+- Light mode is the paper checklist: black frames on cool white.
+- No motion signature.
+
+**Data and diagrams.**
+- The hero is a briefing strip: boxed fields in a fixed order.
+- Each stat is a readout with a scale, the present value and a magenta
+  target bug. Every number answers "compared to what?".
+- Steps are a checklist with dot leaders. States are annunciators.
+- Charts use axis ticks and boxed endpoint labels. In a line chart the series
+  is ink and the target is magenta, so magenta always means the target.
+- Tabs are page keys with the count above the name. All four fit a phone.
+
+**Phone.** Glanceable. The briefing strip and the bugs carry a report in
+one screen. **Desktop.** Dense and ordered. **Tradeoff.** It needs the
+largest rule changes: capitals, and two hues on the interface. Cyan marks
+both the selection and the comparison series, which strains the rule of one
+meaning for each hue.
+
+**Best for.** Consoles, live status, decisions under time pressure.
+**Weakest at.** Long narrative.
+
+**Take from it.** The target bug on every stat. The dot-leader checklist.
+The agent shown as AUTO.
+
+## 08 Blotter: the terminal and the ledger
+
+**Thesis.** Maximum honest density for the depth reader. A trading blotter
+at night, green-bar ledger paper by day. Hierarchy comes from inverse bars
+and weight, never from size.
+
+**Lineage.** The Bloomberg Terminal. Accountants' green-bar paper. `htop`.
+
+**Type.** Iosevka Charon for everything: the mono cut for data and chrome,
+the proportional cut for reading text. It is narrow: a 390 px screen holds
+about 50 columns at 14 px.
+
+<!-- tokens:blotter:begin -->
+| Role | Light | Dark | Job |
+| --- | --- | --- | --- |
+| Ground | `#f6f8f3` | `#0d0d0b` | The page |
+| Surface | `#fcfdfb` | `#151512` | Panels and controls |
+| Band | `#e5efe1` | `#1d1c18` | Header strips, wells, zebra bars |
+| Ink | `#0f140e` 17.4:1 | `#ebe6da` 15.6:1 | Text and the interface |
+| Secondary ink | `#455043` 7.9:1 | `#aaa392` 7.7:1 | Labels and notes |
+| Line | `#788775` 3.6:1 | `#857e6e` 4.8:1 | Control edges, context series |
+| Hairline | `#cfdccb` | `#2a2822` | Separators, gridlines |
+| Focal | `#d9601a` 3.5:1 | `#ff9a2e` 9.2:1 | The series the claim is about |
+| Comparison | `#1f55b5` 6.5:1 | `#5aa8ff` 7.9:1 | What the focal is measured against |
+| Third | `#6b2d9e` 7.9:1 | `#c18cee` 7.6:1 | One more named series |
+| Select | `#d9601a` 3.5:1 | `#ff9a2e` 9.2:1 | The current tab, row or step |
+| Focus | `#0f140e` 17.4:1 | `#ff9a2e` 9.2:1 | The focus ring |
+| Inverse plane | `#0f140e` | `#ebe6da` | Bands, readout glass |
+| Text on inverse | `#f6f8f3` 17.4:1 | `#0d0d0b` 15.6:1 | Text on that plane |
+
+Measured OKLCH hues, light / dark: focal 45° / 62°, comparison 261° / 253°, third 305° / 308°. A ratio is the contrast against the ground, or against the inverse plane for its text.
+<!-- tokens:blotter:end -->
+
+**Surface, border, motion.**
+- Corners 0. 1 px rules, dotted for subdivisions.
+- Zebra bars on every list and table.
+- Spacing is tighter than the house spacing. Rows stay 44 px on a phone.
+
+**Data and diagrams.**
+- Stats are a ticker: label, value, signed delta and a sparkline.
+- Tabs are a function-key bar; number keys switch them.
+- States are a glyph, a three-letter code and the word.
+- Charts use block bars, stepped lines and a dotted grid.
+- The options of a decision stand in one matrix, on a phone too, so all
+  three show at once.
+
+**Phone.** The most rows per screen. **Desktop.** A console with no wasted
+pixel. **Tradeoff.** Monospace reading text is slower for prose, and the
+skimmer gets less help.
+
+**Best for.** Consoles, queues, logs, audits. **Weakest at.** Explainers
+and anything a friend reads.
+
+**Take from it.** Ticker cells with sparklines. Function-key tabs. Zebra
+bars for dense tables.
+
+## 09 Riso: the two-ink zine
+
+**Thesis.** Print-shop energy with rules: two inks and black, narrow heavy
+heads, a highlighter, stamps and hard offset shadows. Where two series
+overlap, the inks overprint, and the overlap is information.
+
+**Lineage.** Risograph zines. The Businessweek pages of
+[Tracy Ma](../designers/tracy_ma.md). The retired neobrutalist public site
+and its rule: hard offsets, never blur.
+
+**Type.** Bricolage Grotesque: title 38 to 84 px at weight 800 and 75%
+width. Space Mono for labels and stamps.
+
+<!-- tokens:riso:begin -->
+| Role | Light | Dark | Job |
+| --- | --- | --- | --- |
+| Ground | `#fbfaf6` | `#161514` | The page |
+| Surface | `#ffffff` | `#1f1e1c` | Panels and controls |
+| Band | `#f1efe8` | `#292725` | Header strips, wells, zebra bars |
+| Ink | `#1b1b19` 16.5:1 | `#f6f3ea` 16.4:1 | Text and the interface |
+| Secondary ink | `#55534d` 7.4:1 | `#b5b1a5` 8.5:1 | Labels and notes |
+| Line | `#7d7b73` 4.1:1 | `#8a867b` 5.0:1 | Control edges, context series |
+| Hairline | `#e0ddd3` | `#33312d` | Separators, gridlines |
+| Focal | `#f1349f` 3.5:1 | `#ff5fb7` 6.6:1 | The series the claim is about |
+| Comparison | `#2a83d8` 3.8:1 | `#4da3ff` 6.9:1 | What the focal is measured against |
+| Third | `#6b3fb5` 6.7:1 | `#997bed` 5.6:1 | One more named series |
+| Select | `#1b1b19` 16.5:1 | `#f6f3ea` 16.4:1 | The current tab, row or step |
+| Focus | `#1b1b19` 16.5:1 | `#f6f3ea` 16.4:1 | The focus ring |
+| Inverse plane | `#1b1b19` | `#f6f3ea` | Bands, readout glass |
+| Text on inverse | `#fbfaf6` 16.5:1 | `#161514` 16.4:1 | Text on that plane |
+
+Measured OKLCH hues, light / dark: focal 352° / 350°, comparison 251° / 252°, third 296° / 293°. A ratio is the contrast against the ground, or against the inverse plane for its text.
+<!-- tokens:riso:end -->
+
+**Surface, border, motion.**
+- 2 px ink borders. One hard offset shadow on at most three things per
+  screen.
+- A stamp may sit 1.5° off level. A control never rotates.
+- The primary button is pink, so that its black shadow shows. It moves 3 px
+  into the shadow on press (80 ms).
+
+**Data and diagrams.**
+- Paired bars overlap by a third and overprint to violet.
+- Key numbers in the title sit on the yellow highlighter.
+- States are small stamps with a word.
+
+**Phone.** The loudest first screen; the claim cannot be missed.
+**Desktop.** Reads as a poster. **Tradeoff.** Density is the lowest of the
+ten, and agents can overdo it. The three-shadow cap needs a lint rule: a
+console with four open rows breaks it today.
+
+**Best for.** Announcements, friend-facing pages, a year-in-review.
+**Weakest at.** Dense records and long reading.
+
+**Take from it.** Overprint where series overlap. The highlighter on key
+numbers.
+
+## 10 Plate: the colour plate
+
+**Thesis.** Colour is structure. A page takes one Wada colourway and builds
+with flat planes of it: the claim on the hot plane, the lead number on the
+cool plane. Planes and space separate content; there are no rules.
+
+**Lineage.** Sanzo Wada, *A Dictionary of Color Combinations*. Botanical
+plates. Penguin's colour-coded covers.
+
+**Type.** Fraunces for titles and large numerals. Karla for text.
+
+<!-- tokens:plate:begin -->
+| Role | Light | Dark | Job |
+| --- | --- | --- | --- |
+| Ground | `#fbfbfa` | `#101012` | The page |
+| Surface | `#ffffff` | `#17171a` | Panels and controls |
+| Band | `#f2f2ef` | `#1d1d21` | Header strips, wells, zebra bars |
+| Ink | `#16161a` 17.4:1 | `#ededf0` 16.3:1 | Text and the interface |
+| Secondary ink | `#63636b` 5.7:1 | `#a3a3ab` 7.6:1 | Labels and notes |
+| Line | `#86868c` 3.5:1 | `#7c7c84` 4.6:1 | Control edges, context series |
+| Hairline | `#e4e4e0` | `#2a2a2f` | Separators, gridlines |
+| Select | `#16161a` 17.4:1 | `#ededf0` 16.3:1 | The current tab, row or step |
+| Focus | `#16161a` 17.4:1 | `#ededf0` 16.3:1 | The focus ring |
+| Inverse plane | `#16161a` | `#ededf0` | Bands, readout glass |
+| Text on inverse | `#fbfbfa` 17.4:1 | `#101012` 16.3:1 | Text on that plane |
+
+| Colourway | Focal | Comparison | Third |
+| --- | --- | --- | --- |
+| Jasper | `#f85d2e` 3.1:1 / `#f99073` 8.4:1 | `#3767cb` 5.1:1 / `#5a89e6` 5.6:1 | `#2f938a` 3.6:1 / `#39b7ac` 7.7:1 |
+| Peach | `#f85c31` 3.1:1 / `#f99175` 8.4:1 | `#2c82e1` 3.8:1 / `#62a4f4` 7.4:1 | `#9148ac` 5.4:1 / `#af6cc9` 5.3:1 |
+| Russet | `#f75c43` 3.1:1 / `#f98f7c` 8.4:1 | `#7355c3` 5.3:1 / `#9078de` 5.4:1 | `#2d938d` 3.6:1 / `#3ab7af` 7.8:1 |
+| Eosine | `#f7577d` 3.1:1 / `#f98b9e` 8.3:1 | `#3269cd` 5.0:1 / `#568ae6` 5.6:1 | `#b759b3` 4.0:1 / `#d47dcf` 6.9:1 |
+
+Each colourway cell is light / dark. All four are the listed values. A ratio is the contrast against the ground, or against the inverse plane for its text.
+<!-- tokens:plate:end -->
+
+**Surface, border, motion.**
+- No hairlines and no borders. Planes have 14 px corners; the hero plane
+  is full-bleed. A 3 px ink bar marks the current tab, the secondary buttons
+  and the fields.
+- Sections alternate the ground and an 8% wash of the third hue.
+- Each page keeps one colourway. The showcase uses all four listed ones.
+
+**Data and diagrams.**
+- A chip key under the hero names each colour and its meaning on the page.
+  Every chart follows that key.
+- Flat fills, wide bars, direct labels.
+- Flow nodes are chips. The changed node is the focal plane.
+
+**Phone.** A plane gives the claim a strong first screen. **Desktop.**
+The warmest page of the ten. **Tradeoff.** Text on a plane needs care:
+each plane has its own text colour at 4.5:1 or more. It also reverses the
+rule that colour appears only in data. A plane borrows a data hue for
+structure: the lead number is this week's value, and it sits on the hue that
+the key gives to last week.
+
+**Best for.** Friend-facing apps, explainers, project home pages.
+**Weakest at.** Dense tables with no rules.
+
+**Take from it.** The chip key that defines each colour once per page.
+
+## Recommendation
+
+The creative lead recommends **04 Manual** as the house grammar.
+
+1. **An agent cannot easily get it wrong.** The grammar is bands, spec rows,
+   numbered sections and keyed figures. An agent that fills rows cannot build
+   a stack of cards.
+2. **It joins two families.** The audit found three visual families. The
+   landing page, the runbooks, the join page and Grimoire already use a
+   square-cornered technical-drawing look, and the blog's Haynes figures
+   stop being an exception (decision D13 in the
+   [plan](03-unified-architecture-plan.md)).
+3. **It asks for the least change of the directions with character.**
+   Schibsted Grotesk ships today, Peach is a listed colourway and the
+   interface stays ink.
+4. **It serves the depth reader best, and it stays dense on a phone.**
+
+Its weak point is the first screen. The title stays at document scale, so a
+report opens quietly. Two devices from other directions can repair that
+inside the grammar. The target bug from Flight Deck gives the lead number a
+comparison. The strip map from Unigrid shows progress at arm's length.
+
+| Rank | Direction | Reason |
+| --- | --- | --- |
+| 1 | 04 Manual | The four reasons above |
+| 2 | 02 Unigrid | The strongest first screen, with the same agent-proof score. It needs a new font, three new hues and inverse bands |
+| 3 | 01 Ink | The control: almost no rule change, and no reader can tell who made the page |
+
+The other seven stay useful as sources of one device each. Every brief ends
+with a "Take from it" line.
+
+The architecture can hold a second register later. Plate fits pages for
+friends, and Flight Deck fits a console. This plan asks for one grammar
+first.

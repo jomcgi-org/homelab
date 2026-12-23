@@ -1,0 +1,121 @@
+#!/usr/bin/env node
+// Builds ../showcase.html (one self-contained file) and the standalone
+// specimens in dist/. See HOOKS.md "Build and verify".
+//   node build.mjs            build everything
+//   node build.mjs ink manual write only the dist/ specimens of these directions
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { fontFaceCss, loadFonts } from './fonts.mjs';
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const read = (...p) => readFile(path.join(ROOT, ...p), 'utf8');
+
+const PAGES = ['report', 'explainer', 'decision', 'console'];
+/** Plate keeps one colourway per project, shown here as one per page. */
+const COLOURWAY = { report: 'jasper', explainer: 'peach', decision: 'russet', console: 'eosine' };
+
+const kebab = (s) => s.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+
+/** Token CSS in the tokens/css format, from the seed values. Used only until
+    the verified file exists. */
+function seedTokenCss(id, seed) {
+  const pairs = (light, dark) => Object.keys(light).map((k) => `  --${kebab(k)}: light-dark(${light[k]}, ${dark[k]});`).join('\n');
+  const tint = ['focal', 'comparison', 'third'].map((r) => `  --tint-${r}: color-mix(in oklab, var(--${r}) 8%, var(--ground));`).join('\n');
+  const d = seed.directions[id];
+  const sel = `[data-direction="${id}"]`;
+  return [
+    `${sel} {\n  color-scheme: light dark;\n${pairs(d.light, d.dark)}\n${tint}\n}`,
+    `${sel}[data-theme="light"] { color-scheme: light; }`,
+    `${sel}[data-theme="dark"] { color-scheme: dark; }`,
+    ...Object.entries(d.colourways ?? {}).map(([name, c]) => `${sel}[data-colourway="${name}"] {\n${pairs(c.light, c.dark)}\n}`),
+  ].join('\n');
+}
+
+const seed = JSON.parse(await read('seed-tokens.json'));
+const tokenCss = async (id) => {
+  try {
+    return { css: await readFile(path.join(ROOT, '..', 'tokens', 'css', `${id}.css`), 'utf8'), from: 'tokens' };
+  } catch {
+    return { css: seedTokenCss(id, seed), from: 'seed' };
+  }
+};
+
+const directions = JSON.parse(await read('directions.json'));
+const pages = JSON.parse(await read('content', 'pages.json'));
+const fonts = await loadFonts(ROOT);
+const piecesCss = await read('pieces.css');
+const piecesJs = await read('pieces.js');
+const content = Object.fromEntries(await Promise.all(PAGES.map(async (p) => [p, await read('content', `${p}.html`)])));
+
+for (const d of directions) {
+  const css = await read('directions', `${d.id}.css`);
+  const block1 = css.split('/* Block 2')[0];
+  d.fonts = Object.keys(fonts).filter((f) => css.includes(`"${f}"`));
+  const unknown = [...block1.matchAll(/--font-[\w-]+:\s*"([^"]+)"/g)].map((m) => m[1]).filter((f) => !fonts[f]);
+  if (unknown.length) throw new Error(`${d.id}: no font file for ${unknown.join(', ')}; add it to fonts.json`);
+  const tokens = await tokenCss(d.id);
+  d.tokensFrom = tokens.from;
+  d.css = `@layer tokens, pieces, direction;\n@layer tokens {\n${tokens.css}\n}`;
+  d.grammar = `@layer direction {\n${css}\n}`;
+}
+const pieces = `@layer pieces {\n${piecesCss}\n}`;
+
+/** The same document shape the explorer builds at run time (explorer.js). */
+function specimen(d, page) {
+  return `<!doctype html>
+<html lang="en" data-direction="${d.id}" data-page="${page}" data-colourway="${COLOURWAY[page]}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>${pages[page].title} · ${d.name}</title>
+<style>${fontFaceCss(fonts, d.fonts)}</style>
+<style>${d.css}</style>
+<style>${pieces}</style>
+<style>${d.grammar}</style>
+</head>
+<body>
+<!--content-->${content[page]}<!--/content-->
+<script>${piecesJs}</script>
+</body>
+</html>
+`;
+}
+
+const only = process.argv.slice(2).filter((a) => !a.startsWith('-'));
+await mkdir(path.join(ROOT, 'dist'), { recursive: true });
+for (const d of directions) {
+  if (only.length && !only.includes(d.id)) continue;
+  for (const page of PAGES) await writeFile(path.join(ROOT, 'dist', `${d.id}-${page}.html`), specimen(d, page));
+}
+
+if (only.length) {
+  console.log(`dist/: ${only.join(', ')}`);
+  process.exit(0);
+}
+
+/* The explorer: one file, every part embedded once. The page builds each
+   specimen from this data as an iframe srcdoc document. */
+const strip = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\n\s*\n+/g, '\n').replace(/^\s+/gm, '');
+const data = {
+  pages: PAGES.map((id) => ({ id, ...pages[id], colourway: COLOURWAY[id], html: content[id] })),
+  directions: directions.map(({ css, grammar, ...d }) => ({ ...d, css: strip(css), grammar: strip(grammar) })),
+  pieces: { css: strip(pieces), js: piecesJs },
+  fonts: Object.fromEntries(Object.entries(fonts).filter(([f]) => directions.some((d) => d.fonts.includes(f))).map(([f, v]) => [f, v.faces.map(({ css, data }) => ({ css, data }))])),
+};
+const json = JSON.stringify(data).replace(/</g, '\\u003c');
+const shell = await read('explorer', 'index.html');
+const html = shell
+  .split('/*css*/').join(await read('explorer', 'explorer.css'))
+  .split('/*data*/').join(json)
+  .split('/*js*/').join(await read('explorer', 'explorer.js'));
+const out = path.join(ROOT, '..', 'showcase.html');
+await writeFile(out, html);
+
+const mb = Buffer.byteLength(html) / 1e6;
+console.log(`showcase.html ${mb.toFixed(2)} MB (target 1.8, limit 2.5)`);
+console.log(`tokens: ${directions.map((d) => `${d.id}=${d.tokensFrom}`).join(' ')}`);
+if (mb > 2.5) {
+  console.error('showcase.html is over the 2.5 MB limit');
+  process.exit(1);
+}
