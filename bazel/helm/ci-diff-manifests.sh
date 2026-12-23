@@ -238,8 +238,13 @@ main() {
 	MAIN_REF=$(git merge-base HEAD origin/main 2>/dev/null || echo origin/main)
 	# Kustomizations may refer to bases outside the Application path.
 	git archive "$MAIN_REF" | tar -x -C "$MAIN_TREE_DIR" || exit 1
-	render_tree "$MAIN_TREE_DIR" "$MAIN_RENDER_DIR" "$(git rev-parse "$MAIN_REF")"
+	render_tree "$MAIN_TREE_DIR" "$MAIN_RENDER_DIR" "$(git rev-parse "$MAIN_REF")" >"$TMPDIR_BASE/main.log" 2>&1 &
+	main_render=$!
 	render_tree "$REPO_ROOT" "$PR_RENDER_DIR" "$(git rev-parse HEAD)"
+	main_status=0
+	wait "$main_render" || main_status=$?
+	cat "$TMPDIR_BASE/main.log"
+	if ((main_status)); then exit 1; fi
 	check_duplicate_envs
 	build_manifest_comment
 	post_manifest_comment

@@ -25,6 +25,17 @@ else
 	chart_version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$cilium_dir/chart-mirror.json")
 	"$cilium_dir/check-images.sh" "oci://ghcr.io/jomcgi/homelab/upstream-charts/cilium" "$helm" "$chart_version"
 fi
+
+check_digest() {
+	local found
+	found=$("$crane" digest "$1")
+	if [ "$found" != "$2" ]; then
+		echo "ERROR: $1 has the digest $found, expected $2" >&2
+		return 1
+	fi
+}
+# One lookup takes 0.7 s, so a PR run starts them all and then waits for each.
+lookups=()
 while IFS= read -r source; do
 	[[ "$source" =~ ^quay\.io/cilium/[a-z0-9-]+:[^@]+@sha256:[a-f0-9]{64}$ ]] || exit 1
 	digest=${source##*@}
@@ -36,8 +47,11 @@ while IFS= read -r source; do
 		fi
 		test "$("$crane" digest "$tag")" = "$digest"
 	elif ! git diff --quiet "$base_ref" HEAD -- "$cilium_dir/images.lock"; then
-		test "$("$crane" digest "${source%@*}")" = "$digest"
+		check_digest "${source%@*}" "$digest" &
+		lookups+=("$!")
 	else
-		test "$("$crane" digest "$tag")" = "$digest"
+		check_digest "$tag" "$digest" &
+		lookups+=("$!")
 	fi
 done <"$cilium_dir/images.lock"
+for lookup in "${lookups[@]}"; do wait "$lookup"; done

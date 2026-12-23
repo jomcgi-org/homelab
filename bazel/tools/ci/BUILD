@@ -144,6 +144,13 @@ sh_test(
     ],
 )
 
+# Lives here because every chart release reads bazel/helm/BUILD.
+sh_test(
+    name = "mirror_cilium_images_test",
+    srcs = ["mirror_cilium_images_test.sh"],
+    data = ["//bazel/helm:mirror-cilium-images.sh"],
+)
+
 sh_test(
     name = "local_affected_test_test",
     srcs = ["local_affected_test_test.sh"],
