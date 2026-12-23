@@ -258,8 +258,8 @@ the issue in Todo with its delegate:
 
 | End of the run | What it writes |
 | --- | --- |
-| A turn without a commit, or with a failed manifest | A comment with the result, but only the first time |
-| The cap of review rounds or queue entries | A new issue in Backlog, without an assignee |
+| Before the PR, a turn that runs out of time, makes no commit or has a failed manifest | A comment with the result |
+| A handover to a person ([causes](../../projects/factory/v2-architecture.md#workitemworkflow)) | A new issue in Backlog, without an assignee |
 | A closed PR, or a run that failed | Nothing |
 
 The factory starts the issue again after 168 hours, or at the next pass when

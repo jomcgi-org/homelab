@@ -139,6 +139,7 @@ sequenceDiagram
 5. **Live streams:** in an interactive turn, `turn-agent` sends text, thought, tool and usage events to `POST /v1/events`. `t3-ate-bridge` and `discord-bridge` read them from `GET /v1/turns/{turn_id}/stream`.
 6. **One actor and one commit for each turn:** a grant binds one actor UID, and the first `POST /v1/commit` wins. The same commit again returns the first receipt, and another content gets HTTP 409.
 7. **Orphan sweep:** the `orphan-sweep` pass deletes each actor that no open grant owns. It skips seeds and actors younger than 90 seconds, and reads the grants a second time before it deletes. It covers the Systrap atespaces that `author-runner` can edit. The lifetime limit ends a lost coder or reviewer child. Nothing ends a lost INTSEC actor.
+8. **Outage of `factory-artifacts`:** `turn-agent` tries each input, upload and commit again until `factory-artifacts` takes or refuses it. It stops five minutes after its start if the model did not run yet, or ten minutes after the time of the turn. The workflow waits 30 minutes for the commit of an author turn, and 15 minutes for the commit of a review. A run loses a turn whose commit comes later.
 
 ## Bundles and native session resume
 
@@ -233,15 +234,21 @@ stateDiagram-v2
   PrePush --> Author: blocking finding, 3 rounds at most
   PrePush --> Publish: passed, or no round left
   Publish --> Delivery: open PR
-  Delivery --> Author: changes requested, conflict in the queue
-  Delivery --> [*]: merged, closed, or a human gate
+  Delivery --> Author: conflict, failed check or request, 2 rounds at most
+  Delivery --> Queue: green and approved
+  Queue --> Delivery: removed
+  Queue --> [*]: merged
+  Delivery --> [*]: closed, or a person takes the PR
 ```
 
 - **Start:** `itsaplan-reconcile` starts at most one item in each pass, highest priority first, and at most two run at the same time. An item is a Todo issue that has a coding agent as delegate, no human assignee and no open blocker. The labels `human`, `needs-human`, `hold`, `security` and `deferred` hold an item back.
-- **Author turn:** 30 minutes at most. The prompt holds the title and the description of the issue, and no comment (HOME-2530). The coder commits its work in `/workspace`, because `patch.bundle` holds only commits. A turn without a commit or with a failed manifest ends the run. The first such run leaves a receipt on the issue, and a later run with the same result leaves none.
+- **Author turn:** 30 minutes at most. The prompt holds the title and the description of the issue, and no comment (HOME-2530). The coder commits its work in `/workspace`, because `patch.bundle` holds only commits. A turn that runs out of time, makes no commit or has a failed manifest leaves a receipt on the issue and ends the run.
 - **Review before the push:** the reviewer reads the committed candidate, and its blocking findings go back into the author's session. The review after the push is the gate.
-- **Publication:** `author-apply` verifies `patch.bundle` in an empty bare repository without hooks and checks its ancestry, commit and tree. It then pushes through `factory-push-guard` with its pod certificate and a GitHub App token. No other identity may push there.
-- **Queue removal (`HOME-1513-1`):** a merge conflict, a removal by hand or a red head starts another coder turn. After each other removal, also after a failed check of the merge group, a green head goes back to the queue twice at most. Then a person decides.
+- **Publication:** `author-apply` verifies `patch.bundle` in an empty bare repository without hooks and checks its ancestry, commit and tree. It then pushes through `factory-push-guard` with its pod certificate and a GitHub App token. No other identity may push there. A push to an open PR names the head that the run read last, so it cannot remove a later commit.
+- **Delivery (`HOME-1513-1`):** the run reads the PR every 30 seconds, or every 5 minutes while the PR has no approval or a person holds it. The first fact that fits decides the next step ([table](v2/worker/specs/work_item_delivery/README.md#what-is-modelled)). A green head goes into the merge queue only after an approval of the PR, which can be of an older head. After a fault of the queue it goes back, twice at most for one head.
+- **Later rounds:** a conflict, a failed required check, a request for changes or a removal by hand starts another round, two at most in a run. A round includes the review before the push, so it has up to three author turns. A `factory review` that waits for a person or for `pr-checks` starts none. After a conflict or a failed check of the merge group, the coder makes the change again on the current `main`. The prompt quotes the reviewer App or the person who asked, 8 KiB at most. It has the name of another failed check, but no name for a check of the merge group.
+- **Handover to a person:** the run files a human gate and ends when the PR needs a third round or when a later round leaves no usable patch. A third removal of a green head from the queue and a refusal by the push guard have the same effect. The run also hands over before its push would replace the commit of a person.
+- **Outages:** the run tries each step after a turn again for up to 24 hours. A conflict (HTTP 409) ends it at once, and the receipt of a turn without a patch gets only three attempts. If a turn of a later round fails, the run reads the PR again after 5 minutes.
 - **Operator updates:** `work-item-steer` and `work-item-decide` check the operator, the head SHA, the revision and an idempotency key before they write history.
 - **Stop:** a stop first raises the stop generation in PostgreSQL. The push, the write of the PR and the queue entry each reserve an intent under the current generation. The run then takes the PR out of the queue and closes it with a comment (`HOME-138-1`). It tries this for 24 hours, and an accepted stop comes before each other end of the run.
 
@@ -269,13 +276,13 @@ A pass of the `factory` namespace starts no turn while its provider is above the
 Each turn has one row in `factory_v2.turn_grant` with its atespace, actor name, actor UID, model allowlist and limits.
 The broker finds the row by atespace, UID and name (`FACT-12`).
 It reserves the estimated cost before it calls the provider and settles the real cost after the call.
-A call without a usage report stays reserved.
+A call that the provider refuses frees both. A call without a usage report frees its slot, and its estimate stays reserved.
 
 | Broker answer | Cause |
 | --- | --- |
 | 403 `v2_grant_denied` | No actor UID, or an unknown or revoked grant |
 | 429 with `Retry-After: 5` | The concurrency limit of the grant, or its spend limit, which no caller sets yet |
-| 503 `v2_grant_unavailable` | No answer from the database |
+| 503 `v2_grant_unavailable` | A database error, or no answer within 5 seconds |
 
 An apply worker writes to `itsaplan` with a logical key, so a retry never writes twice.
 Each route takes an advisory lock and compares the digest and revision of the request. The same request returns the first result, and another request with the same key gets HTTP 409.
@@ -292,18 +299,17 @@ Delete a row when its work is live.
 
 | Gap | Effect now | Work |
 | --- | --- | --- |
-| Delivery | A work item waits for an approval and a green rollup that `main` does not require, so it cannot enter the merge queue. A red required check starts no coder turn, and a conflict round starts from the old base commit | HOME-1374 |
 | Review runs | A short outage fails a review run. A review has no verdict if the model does not open each changed file, such as a binary file. Each `github-reconcile` pass then pays for another turn | HOME-1374 |
 | Later heads | A review does not get the findings of the last head, and it can block on a new medium finding in unchanged code. It also starts before the required checks pass | HOME-2529 |
 | Issue comments and blockers | The tracker client reads two fields that the API does not return. So a coder sees no comment, and "Start on merge" (`HOME-1741-1`) never releases a run. A run with an archived blocker waits for ever and keeps one of the two slots | HOME-2530 |
 | Stop and steer | The T3 commands send another operator name than the dispatcher allows, so nobody can stop or steer a run. To take work back, remove the delegate and close the PR | HOME-2519 |
-| Work that waits for Joe | A PR that waits for his approval gets no issue. A run at a cap files its issue in Backlog without an assignee, so the view Needs Joe does not show it. A run that ends without a merge starts again after 7 days, and a failed run starts again at the next pass | HOME-2522 |
+| Work that waits for Joe | Each factory PR waits for an approval, also without a human gate, and it gets no issue. A run that hands over files its issue in Backlog without an assignee, so the view Needs Joe does not show it. A run that ends without a merge starts again after 7 days. A failed run can start again at the next pass with a free slot and quota, without a limit | HOME-1374, HOME-2522, HOME-2548 |
 | Goal check | No review compares a PR with the Done-when list of its issue | HOME-2511 |
 | Scoped review rules | A review reads only the root `AGENTS.md` and `REVIEW.md`, so the 19 scoped `REVIEW.md` files do not apply | HOME-2517 |
 | Model re-run | The prompt does not ask a reviewer to name TLA+ models, so `model-verifier` never runs. `pr-checks` still checks each accepted config | HOME-2504 |
 | Deferred starts | Nothing starts an issue with the label `deferred` on its start date | HOME-2518 |
 | Agent passes | Eleven passes have no effect, so no triage, daily summary or drift finding reaches the tracker or Discord | HOME-2509 |
-| Old seeds | The templates of all Systrap pools except `pilot-systrap` pin the seed of 2026-12-14. Its CLIs keep their own sandbox and permission prompts, so a turn there cannot write files | HOME-2509 |
+| Old seeds | No seed in use has the retries of protocol rule 8. The templates of all Systrap pools except `pilot-systrap` pin the seed of 2026-12-14. Its CLIs keep their own sandbox and permission prompts, so a turn there cannot write files | HOME-2509 |
 | Control-plane passes | Three passes have no effect | HOME-2508 |
 | INTSEC passes | No pass imports security findings, so new ones get no triage. An audit records nothing | HOME-2507 |
 | Tools in a turn | A coder or reviewer turn cannot read the cluster, CI, the tracker or GitHub, and cannot use the code runner | HOME-2512 |

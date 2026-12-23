@@ -50,7 +50,7 @@ These components run in the cluster:
 | itsaplan | Owns the issues, delegations and run receipts. Community 1.13.0 | `chart/templates/itsaplan.yaml`, `chart/files/itsaplan/` | Issues and comments | Database, S3 and OIDC Secrets |
 | itsaplan-web | Serves the tracker's web app with the factory patch | `itsaplan-web/` | Issue and run responses | None. The browser holds the session cookie |
 | broker | `factory-broker` relays model calls and mints author App tokens. `factory-review-broker` mints reviewer App tokens and writes PR comments | `broker/` | Model requests of actors | Codex grant, Claude token, author App key and a ledger login in the first. Reviewer App key in the second |
-| push-guard | Scans the blobs of a factory branch, then forwards the push ([details](push-guard/README.md)) | `push-guard/` | Git objects | Private fingerprint index, and the GitHub token of a push in transit |
+| push-guard | Scans each new Git object of a factory branch, then forwards the push ([details](push-guard/README.md)) | `push-guard/` | Git objects | Private fingerprint index, and the GitHub token of a push in transit |
 | github-receiver | Checks and stores each webhook delivery and wakes the PR's workflow | `github-receiver/` (image), `connector/cmd/github-receiver/` | GitHub webhook bodies | Webhook HMAC secret, `factory-webhook-db` login, pod certificate |
 | observe | Serves read-only cluster and database tools over MCP | `observe/` | Log lines, events, object text and database rows | ServiceAccount token without Secret access, SELECT-only database logins, BuildBuddy key |
 | run | Runs agent scripts in single-use gVisor fork children with the caller's MCP rights (HOME-928) | `run/` | Scripts, tool arguments and tool output | ServiceAccount token for `ateapi`, pod certificate, and the caller's actor JWT in transit |
@@ -705,12 +705,11 @@ other PRs.
 ### Delivery
 
 `author-apply` opens a factory PR as `jomcgi-factory[bot]`, on the branch
-`factory/<issue key>` in the bound repository, and adds it to the merge queue.
-If a person requests changes, or if the queue finds a conflict, another coder
-turn starts ([rules](v2-architecture.md#workitemworkflow)). No factory PR gets
-into the queue now, because `author-apply` waits for an approval and for
-optional checks that `main` does not require (HOME-1374). Other authors queue
-their own PRs.
+`factory/<issue key>` in the bound repository. The run then follows the PR until
+it merges or closes, or until a person takes it
+([rules](v2-architecture.md#workitemworkflow)). It queues a head only after an
+approval. `main` does not require one, so each factory PR waits for a person
+now (HOME-1374). Other authors queue their own PRs.
 
 ## GitHub webhook receiver
 
