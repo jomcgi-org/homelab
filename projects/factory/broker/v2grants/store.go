@@ -96,6 +96,10 @@ func (s *Store) ReserveCall(ctx context.Context, reservationID string, id actorj
 	}
 	ctx, cancel := s.bound(ctx)
 	defer cancel()
+	// The caller has left before anything went to Postgres.
+	if err := ctx.Err(); err != nil {
+		return relay.V2Reservation{}, err
+	}
 	var res relay.V2Reservation
 	res.ID = reservationID
 	s.track(1)

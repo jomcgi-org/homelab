@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
 )
 
 const (
@@ -201,14 +203,41 @@ func TestCutCallKeepsItsEstimate(t *testing.T) {
 	n.expect(t, account{reserved: callEstimate, states: "uncertain"})
 }
 
-// An outage must not leave work without end.
-func TestEndedCallsAreBounded(t *testing.T) {
+// noPostgres returns a store whose statements all fail. The test does the
+// retries.
+func noPostgres(t *testing.T) *Store {
+	t.Helper()
 	db, err := open("host=127.0.0.1 port=1 sslmode=disable", time.Second) // nothing listens there
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	grants := &Store{DB: db, firstRetry: time.Hour}
+	t.Cleanup(func() { db.Close() })
+	return &Store{DB: db, firstRetry: time.Hour}
+}
+
+// A reserve that was never sent has nothing to release.
+func TestReserveForACallerThatLeftIsNotRepeated(t *testing.T) {
+	grants := noPostgres(t)
+	caller, leave := context.WithCancel(t.Context())
+	reserve := func() (open int) {
+		t.Helper()
+		if _, err := grants.ReserveCall(caller, "call", actorjwt.Identity{ActorUID: "uid"}, "codex", "model", callEstimate); err == nil {
+			t.Fatal("reserved without Postgres")
+		}
+		return grants.running + len(grants.ended)
+	}
+	if open := reserve(); open != 1 {
+		t.Fatalf("%d open calls after a reserve without an answer, want 1", open)
+	}
+	leave()
+	if open := reserve(); open != 1 {
+		t.Fatalf("%d open calls after a reserve that was never sent, want still 1", open)
+	}
+}
+
+// An outage must not leave work without end.
+func TestEndedCallsAreBounded(t *testing.T) {
+	grants := noPostgres(t)
 	for range maxEnded + 1 {
 		if err := grants.SettleCall(t.Context(), "call", nil, true); err == nil {
 			t.Fatal("settled without Postgres")
