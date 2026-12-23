@@ -2,6 +2,9 @@ package walks
 
 import "time"
 
+// AccessVersion is the timetable schema_version that this reader supports.
+const AccessVersion = 2
+
 type BusDay struct {
 	Arrival   string   `json:"first_arrival"`
 	Departure string   `json:"last_departure"`
@@ -23,7 +26,7 @@ type (
 
 // The writer summarizes the seven UTC service dates starting on its run date.
 func (s *AccessSnapshot) Covers(date string, now time.Time) bool {
-	if s == nil || s.Version != 2 || s.Generated.After(now) {
+	if s == nil || s.Version != AccessVersion || s.Generated.After(now) {
 		return false
 	}
 	start := s.Generated.UTC()

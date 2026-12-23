@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/astro"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/stars"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/verdict"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/walks"
@@ -279,8 +281,13 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 			earliest, latest := c.startFrom, c.startBy
 			from, by, fits := transitStarts(w, d, ds.HourlyUntil, earliest, latest)
 			if !fits {
+				covered := !w.Horizon(ds.HourlyUntil).Before(lastGoodEnd(w, day, latest))
 				d, from, by, fits = reachableSpell(ds, w, day, now, ask.lim, earliest, latest)
 				if !fits {
+					// Hours past the forecast may still hold a slot between the buses.
+					if !covered {
+						unknown = w
+					}
 					continue
 				}
 			}
@@ -319,6 +326,9 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 			if d.Coverage == walks.CoverageNone {
 				weather.Why = "Walk weather unknown."
 			}
+		} else if weather.Verdict != verdict.Unknown {
+			// Only a car-free walk gets here: its slot so far misses the buses.
+			weather = walks.Assessment{Verdict: verdict.Unknown, Why: "Walk weather uncertain. No slot in the available hours fits the timetable."}
 		}
 		_, why := screen.walk(day, unknown, weather)
 		return nil, why
@@ -590,6 +600,22 @@ type WalkAccess struct {
 	Note     string   `json:"note"`
 }
 
+// nextMorning is 04:00 on the date after the service day. A later departure is
+// the next morning's bus, which is no way home for a day walk.
+const nextMorning = 28 * time.Hour
+
+// busClock reads a GTFS time as the time since its service day started. The
+// hour passes 24 for a bus after midnight: 24:07:00 is 00:07 on the next date.
+func busClock(clock string) (time.Duration, bool) {
+	hour, rest, _ := strings.Cut(clock, ":")
+	h, err := strconv.ParseUint(hour, 10, 8)
+	past, err2 := time.Parse("04:05", rest)
+	if err != nil || err2 != nil {
+		return 0, false
+	}
+	return time.Duration(h)*time.Hour + time.Duration(past.Minute())*time.Minute + time.Duration(past.Second())*time.Second, true
+}
+
 func accessFor(snapshot *walks.AccessSnapshot, w *walks.Walk, serviceDate time.Time) (*WalkAccess, time.Time, time.Time) {
 	stop := snapshot.Walks[w.ID]
 	local := serviceDate.In(lightLondon)
@@ -597,16 +623,23 @@ func accessFor(snapshot *walks.AccessSnapshot, w *walks.Walk, serviceDate time.T
 	if stop.ID == "" || len(day.Routes) == 0 {
 		return nil, time.Time{}, time.Time{}
 	}
-	date := local.Format(time.DateOnly) + " "
-	arrival, err := time.ParseInLocation(time.DateTime, date+day.Arrival, lightLondon)
-	departure, err2 := time.ParseInLocation(time.DateTime, date+day.Departure, lightLondon)
+	arrive, ok := busClock(day.Arrival)
+	depart, ok2 := busClock(day.Departure)
+	// Estimate each stop-to-trailhead transfer at 4 km/h. The bounds refuse a
+	// negative distance and one that a duration cannot hold.
+	hours := stop.Distance / 4000
 	// Morning ends at noon and evening starts at 18:00 UK local time.
-	if err != nil || err2 != nil || arrival.Hour() >= 12 || departure.Hour() < 18 {
+	if !ok || !ok2 || arrive >= 12*time.Hour || depart < 18*time.Hour || depart >= nextMorning || !(hours >= 0 && hours < 24) {
 		return nil, time.Time{}, time.Time{}
 	}
-	// Estimate each stop-to-trailhead transfer at 4 km/h. Round inward to
-	// whole minutes so neither bus coincides with the required transfer.
-	transfer := time.Duration(stop.Distance / 4000 * float64(time.Hour))
+	// A GTFS service day starts twelve hours before noon, which is not
+	// midnight on a clock-change day.
+	y, m, d := local.Date()
+	start := time.Date(y, m, d, 12, 0, 0, 0, lightLondon).Add(-12 * time.Hour)
+	arrival, departure := start.Add(arrive), start.Add(depart)
+	// Round inward to whole minutes so neither bus coincides with the
+	// required transfer.
+	transfer := time.Duration(hours * float64(time.Hour))
 	earliest := arrival.Add(transfer).Truncate(time.Minute).Add(time.Minute)
 	latest := departure.Add(-transfer - time.Duration(w.DurationH*float64(time.Hour)) - time.Nanosecond).Truncate(time.Minute)
 	if earliest.After(latest) {
@@ -626,6 +659,17 @@ func reachableSpell(ds *walks.Dataset, w *walks.Walk, day int32, now time.Time, 
 		}
 	}
 	return
+}
+
+// lastGoodEnd is the end of the last hour that can count on a day: a walk from
+// latestStart overlaps it, and it is a whole hour of daylight.
+func lastGoodEnd(w *walks.Walk, day int32, latestStart time.Time) time.Time {
+	finish := latestStart.Add(time.Duration(w.DurationH * float64(time.Hour)))
+	end := finish.Add(time.Hour - time.Nanosecond).Truncate(time.Hour)
+	if _, sunset, ok := astro.SunTimes(time.Unix(int64(day)*86400, 0), w.Lat, w.Lon); ok && sunset.Before(end) {
+		end = sunset.Truncate(time.Hour)
+	}
+	return end
 }
 
 func transitStarts(w *walks.Walk, d walks.Day, horizon, earliest, latest time.Time) (time.Time, time.Time, bool) {
