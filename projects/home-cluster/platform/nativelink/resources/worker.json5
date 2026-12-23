@@ -3,8 +3,9 @@
 //
 // Isolated from AC_MAIN_STORE and trusted workers: connects only to
 // nativelink:50051 (SHA-256 verified CAS, read-only AC) and
-// nativelink-pr-worker-api:50062 (PR_SCHEDULER), and omits upload_action_result
-// so untrusted PR actions can never populate the shared Action Cache.
+// nativelink-pr-worker-api:50062 (PR_SCHEDULER), and sets
+// upload_ac_results_strategy to "never" (with no ac_store) so untrusted PR
+// actions can never populate the shared Action Cache.
 {
   stores: [
     {
@@ -50,6 +51,9 @@
           uri: "grpc://nativelink-pr-worker-api:50062",
         },
         cas_fast_slow_store: "WORKER_FAST_SLOW_STORE",
+        upload_action_result: {
+          upload_ac_results_strategy: "never",
+        },
         work_directory: "/var/lib/nativelink/work/run",
         platform_properties: {
           cpu_count: {
