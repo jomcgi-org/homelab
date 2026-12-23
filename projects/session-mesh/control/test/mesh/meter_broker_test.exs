@@ -24,10 +24,31 @@ defmodule Mesh.MeterBrokerTest do
     def settle(req, opts) do
       send(opts[:observer], {:settle, req})
 
-      if opts[:reject_usage] && req.usage_events != [] do
-        {:error, :invalid_settlement}
-      else
-        {:ok, Map.put(req, :expires_at_ms, System.system_time(:millisecond) + 30_000)}
+      ack = {:ok, Map.put(req, :expires_at_ms, System.system_time(:millisecond) + 30_000)}
+
+      cond do
+        opts[:reject_usage] && req.usage_events != [] ->
+          {:error, :invalid_settlement}
+
+        opts[:commits] && req.usage_events != [] ->
+          # Commit once, lose the first reply and reject a changed replay.
+          key = {req.reservation_id, req.settle_seq}
+
+          case :ets.lookup(opts[:commits], key) do
+            [] ->
+              :ets.insert(opts[:commits], {key, req})
+              send(opts[:observer], {:debit, req.spent_units})
+              {:error, :timeout}
+
+            [{^key, ^req}] ->
+              ack
+
+            _ ->
+              {:error, :conflict}
+          end
+
+        true ->
+          ack
       end
     end
 
@@ -36,6 +57,11 @@ defmodule Mesh.MeterBrokerTest do
   end
 
   defmodule Stub do
+    def reserve(observer, req, opts) do
+      send(observer, {:reserve_auth, req.holder_id, opts[:metadata]})
+      {:error, %GRPC.RPCError{status: 6, message: "conflict"}}
+    end
+
     def settle({observer, status, message}, _, opts) do
       send(observer, {:metadata, opts[:metadata]})
       {:error, %GRPC.RPCError{status: status, message: message}}
@@ -207,6 +233,37 @@ defmodule Mesh.MeterBrokerTest do
     assert [%{status: :finished, actual_units: 1}] = Outbox.pending_attempts(server: ctx.outbox)
   end
 
+  test "idle recovery replays a committed non-final before closing at the next sequence", ctx do
+    b = broker(ctx, commits: :ets.new(:commits, [:set, :public]))
+    assert {:ok, receipt} = Broker.execute_call(ctx.spec, fn -> {:ok, :answer, 2} end, broker: b)
+    assert_received {:settle, %{settle_seq: 1, usage_events: []}}
+    assert_received {:settle, %{settle_seq: 2, final: false, usage_events: [event]} = original}
+    assert event.usage_event_id == receipt.usage_event_id
+    assert_received {:debit, 2}
+    assert [%{status: :finished}] = Outbox.pending_attempts(server: ctx.outbox)
+
+    assert {:ok, %{recovered: 1, late_debits: 0}} = Broker.recover_outbox(b)
+    assert_received {:settle, ^original}
+    assert_received {:settle, %{settle_seq: 3, final: true, spent_units: 2, usage_events: []}}
+    assert Outbox.recovery_state(server: ctx.outbox) == {%{}, []}
+    assert {:ok, %{recovered: 0}} = Broker.recover_outbox(b)
+    refute_received {:settle, _}
+    refute_received {:debit, _}
+  end
+
+  test "idle recovery preserves a lost final acknowledgement on an exact grant", ctx do
+    b = broker(ctx, exact: true, commits: :ets.new(:commits, [:set, :public]))
+    assert {:ok, _} = Broker.execute_call(ctx.spec, fn -> {:ok, :answer, 1} end, broker: b)
+    assert_received {:settle, %{settle_seq: 1, usage_events: []}}
+    assert_received {:settle, %{settle_seq: 2, final: true} = original}
+    assert_received {:debit, 1}
+    assert {:ok, %{recovered: 1}} = Broker.recover_outbox(b)
+    assert_received {:settle, ^original}
+    assert Outbox.recovery_state(server: ctx.outbox) == {%{}, []}
+    refute_received {:settle, _}
+    refute_received {:debit, _}
+  end
+
   test "sweeps finalize idle partial buckets and retire checkpoints across compaction", ctx do
     b = broker(ctx)
     opts = [server: ctx.outbox]
@@ -307,6 +364,68 @@ defmodule Mesh.MeterBrokerTest do
     assert_received {:settle, %{spent_units: 10, settle_seq: next, unresolved_attempt_ids: []}}
     assert next > seq
     assert Outbox.recovery_state(server: outbox) == {%{}, []}
+  end
+
+  test "each broker sends the bearer for its own holder on the shared meter endpoint", ctx do
+    dir = Path.join(ctx.tmp_dir, "meter-auth")
+    File.mkdir!(dir)
+
+    for i <- 0..2 do
+      File.write!(Path.join(dir, "session-mesh-#{i}"), "credential-#{i}\n")
+    end
+
+    for i <- 0..2 do
+      holder = "session-mesh-#{i}"
+      expected = "Bearer credential-#{i}"
+
+      b =
+        start_supervised!(
+          {Broker,
+           ctx.opts ++
+             [
+               name: nil,
+               holder_id: holder,
+               auth_token_dir: dir,
+               outbox: ctx.outbox,
+               channel: self(),
+               adapter_opts: [stub: Stub]
+             ]}
+        )
+
+      assert {:error, :conflict} =
+               Broker.execute_call(ctx.spec, fn -> flunk("unexpected dispatch") end, broker: b)
+
+      assert_received {:reserve_auth, ^holder, %{"authorization" => ^expected}}
+      :ok = stop_supervised(Broker)
+    end
+  end
+
+  test "holder credentials rotate and fail closed when missing or invalid", ctx do
+    opts = [
+      stub: Stub,
+      channel: {self(), 6, "conflict"},
+      auth_token_dir: ctx.tmp_dir,
+      holder_id: "pod"
+    ]
+
+    for token <- ["first", "second"] do
+      File.write!(Path.join(ctx.tmp_dir, "pod"), token)
+      assert {:error, :conflict} = Mesh.Meter.GRPC.settle(%{}, opts)
+      assert_received {:metadata, %{"authorization" => "Bearer " <> ^token}}
+    end
+
+    remote = [endpoint: "meter.example:443", tls_ca_file: nil] ++ opts
+    assert {:error, :tls_required} = Mesh.Meter.GRPC.settle(%{}, remote)
+    File.write!(Path.join(ctx.tmp_dir, "pod"), "  \n")
+
+    for holder <- ["pod", "missing", "../pod", ".."] do
+      assert {:error, :unavailable} =
+               Mesh.Meter.GRPC.settle(%{}, Keyword.put(opts, :holder_id, holder))
+    end
+
+    refute_received {:metadata, _}
+    assert {:error, :conflict} = Mesh.Meter.GRPC.settle(%{}, [auth_token: "explicit"] ++ opts)
+    assert_received {:metadata, %{"authorization" => "Bearer explicit"}}
   end
 
   test "remote cleartext connections reject service and charge credentials before dispatch" do

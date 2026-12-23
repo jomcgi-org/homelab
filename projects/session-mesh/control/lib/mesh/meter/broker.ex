@@ -41,21 +41,25 @@ defmodule Mesh.Meter.Broker do
   def init(opts) do
     Process.flag(:trap_exit, true)
     adapter = opts[:adapter] || Mesh.Meter.GRPC
+    holder = Keyword.fetch!(opts, :holder_id)
+
     rpc =
       opts
       |> Keyword.take([
         :endpoint,
         :channel,
         :auth_token,
+        :auth_token_dir,
         :tls_ca_file,
         :tls_cert_file,
         :tls_key_file,
         :allow_insecure_local
       ])
       |> Keyword.merge(opts[:adapter_opts] || [])
+      |> Keyword.put(:holder_id, holder)
 
     state = %{
-      holder: Keyword.fetch!(opts, :holder_id),
+      holder: holder,
       adapter: adapter,
       rpc: rpc,
       metrics: Keyword.take(opts, [:metrics_table]),
@@ -295,6 +299,9 @@ defmodule Mesh.Meter.Broker do
       current && (current.cap != cap or current.request_hash != spec[:request_hash]) ->
         {:error, :conflict}
 
+      current && current.retry ->
+        {:error, :ledger_unavailable}
+
       current && current.allocated + spec.estimated_units <= current.granted_units &&
         current.cost_basis == spec.cost_basis && fresh(current, state) == :ok ->
         {:ok, current, state}
@@ -335,6 +342,7 @@ defmodule Mesh.Meter.Broker do
               settle_seq: 0,
               allocated: 0,
               open: %{},
+              retry: nil,
               pending: []
             }
 
@@ -388,7 +396,7 @@ defmodule Mesh.Meter.Broker do
 
       candidate = %{bucket | open: Map.put(bucket.open, id, units)}
 
-      case settle(state, candidate, watermark, false) do
+      case settle(state, candidate, settlement(candidate, watermark, false)) do
         {:ok, updated} ->
           if fresh(updated, state) == :ok,
             do: {:ok, updated},
@@ -490,11 +498,7 @@ defmodule Mesh.Meter.Broker do
               close(state, bucket)
 
             state.step == 1 or bucket.allocated == bucket.authorized_through_units ->
-              case settle(state, bucket, bucket.authorized_through_units, false) do
-                {:ok, updated} -> put_in(state.buckets[bucket.reservation_id], updated)
-                {:error, :fenced} -> forget(state, bucket)
-                {:error, _} -> state
-              end
+              flush_bucket(state, bucket, :partial)
 
             true ->
               state
@@ -515,11 +519,42 @@ defmodule Mesh.Meter.Broker do
     {count - map_size(state.buckets), state}
   end
 
-  defp close(state, bucket) do
-    case settle(state, bucket, bucket.authorized_through_units, true) do
-      {:ok, _} -> forget(state, bucket)
-      {:error, :fenced} -> forget(state, bucket)
-      {:error, _} -> state
+  defp close(state, bucket), do: flush_bucket(state, bucket, :close)
+
+  defp flush_bucket(state, bucket, mode) do
+    {_, state} = flush_bucket(state, bucket, mode, %{recovered: 0, late_debits: 0})
+    state
+  end
+
+  # A sequence identifies the entire request, including final and open attempts.
+  # Keep the original payload even if another call completes before the retry.
+  defp flush_bucket(state, bucket, mode, totals) do
+    idle = map_size(bucket.open) == 0
+    final = mode == :close or (mode == :sweep and idle and bucket.pending == [])
+    request = bucket.retry || settlement(bucket, bucket.authorized_through_units, final)
+    n = length(request.usage_events)
+
+    case settle(state, bucket, request) do
+      {:ok, updated} ->
+        totals = %{totals | recovered: totals.recovered + n}
+
+        cond do
+          request.final ->
+            {totals, forget(state, updated)}
+
+          updated.pending != [] or mode == :close or (mode == :sweep and idle) ->
+            flush_bucket(state, updated, mode, totals)
+
+          true ->
+            {totals, put_in(state.buckets[bucket.reservation_id], updated)}
+        end
+
+      {:error, :fenced} ->
+        {%{recovered: totals.recovered + n, late_debits: totals.late_debits + n},
+         forget(state, bucket)}
+
+      {:error, _} ->
+        {totals, put_in(state.buckets[bucket.reservation_id], %{bucket | retry: request})}
     end
   end
 
@@ -534,8 +569,8 @@ defmodule Mesh.Meter.Broker do
     %{state | current: current, buckets: Map.delete(state.buckets, bucket.reservation_id)}
   end
 
-  defp settle(state, bucket, watermark, final) do
-    request = %{
+  defp settlement(bucket, watermark, final) do
+    %{
       reservation_id: bucket.reservation_id,
       fencing_epoch: bucket.fencing_epoch,
       settle_seq: bucket.settle_seq + 1,
@@ -546,20 +581,24 @@ defmodule Mesh.Meter.Broker do
       unresolved_attempt_ids: Enum.sort(Map.keys(bucket.open)),
       unresolved_worst_case_units: bucket.open
     }
+  end
 
+  defp settle(state, bucket, request) do
     case rpc(state, :settle, request, bucket.charge_token) do
       {:ok, ack}
       when ack.settle_seq == request.settle_seq and
-             ack.authorized_through_units == watermark and ack.final == final ->
+             ack.authorized_through_units == request.authorized_through_units and
+             ack.final == request.final ->
         acknowledge(state, request)
 
         {:ok,
          %{
            bucket
            | settle_seq: ack.settle_seq,
-             authorized_through_units: watermark,
+             authorized_through_units: ack.authorized_through_units,
              expires_at_ms: expiry(ack),
-             pending: []
+             retry: nil,
+             pending: Enum.drop(bucket.pending, -length(request.usage_events))
          }}
 
       {:ok, _} ->
@@ -584,26 +623,11 @@ defmodule Mesh.Meter.Broker do
     totals = recover(state)
 
     Enum.reduce(state.buckets, {totals, state}, fn
-      {_, %{pending: [], open: open}}, acc when map_size(open) > 0 ->
+      {_, %{pending: [], retry: nil, open: open}}, acc when map_size(open) > 0 ->
         acc
 
-      {id, bucket}, {totals, state} ->
-        n = length(bucket.pending)
-
-        final = map_size(bucket.open) == 0
-
-        case settle(state, bucket, bucket.authorized_through_units, final) do
-          {:ok, updated} ->
-            state = if final, do: forget(state, updated), else: put_in(state.buckets[id], updated)
-            {%{totals | recovered: totals.recovered + n}, state}
-
-          {:error, :fenced} ->
-            {%{recovered: totals.recovered + n, late_debits: totals.late_debits + n},
-             forget(state, bucket)}
-
-          {:error, _} ->
-            {totals, state}
-        end
+      {_, bucket}, {totals, state} ->
+        flush_bucket(state, bucket, :sweep, totals)
     end)
   end
 

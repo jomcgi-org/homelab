@@ -68,6 +68,19 @@ defmodule Mesh.RateLeaseTest do
     assert {:error, :rate_limited} = RateLease.consume(:region, third, 1, server: third)
   end
 
+  test "a configured cluster cannot grant leases before discovery" do
+    scope = __MODULE__.ColdStart
+    start_supervised!(%{id: scope, start: {:pg, :start_link, [scope]}})
+    options = [name: nil, pg: scope, expected_cluster_size: 3]
+    first = start_supervised!({RateLease, options}, id: :first)
+    assert {:error, :quorum_lost} = RateLease.acquire_lease(:q, :a, 1, server: first)
+    assert {:error, :lease_expired} = RateLease.consume(:q, :a, 1, server: first)
+
+    second = start_supervised!({RateLease, options}, id: :second)
+    assert :ok = RateLease.configure_quota(:q, 10, server: second)
+    assert {:ok, _} = RateLease.acquire_lease(:q, :a, 1, server: first)
+  end
+
   test "weighted wake grants use the active demand sum", %{opts: opts} do
     :ok =
       RateLease.configure_quota(
@@ -108,5 +121,85 @@ defmodule Mesh.RateLeaseTest do
 
     assert {:error, :finite_spend_forbidden} =
              RateLease.configure_quota(:execution_budget, 10, opts)
+  end
+end
+
+defmodule Mesh.RateLeasePartitionTest do
+  use ExUnit.Case, async: false
+  alias Mesh.RateLease
+
+  test "a 2+1 split fences the old leader and restores membership on reconnect" do
+    {_, 0} = System.cmd("epmd", ["-daemon"], env: [{"ERL_EPMD_ADDRESS", "127.0.0.1"}])
+    cookie = :crypto.strong_rand_bytes(24) |> Base.url_encode64() |> String.to_charlist()
+    key = {"test", :crypto.strong_rand_bytes(32)}
+    [a, b, c] = peers = for label <- ~w(a b c), do: peer(label, cookie, key)
+    for {x, y} <- [{a, b}, {b, c}, {a, c}], do: assert(remote(x, Node, :connect, [y.name]))
+    for peer <- peers, do: wait_members(peer, 3)
+
+    # The lowest node name owns the active lease before losing both links.
+    assert a.name == Enum.min(Enum.map(peers, & &1.name))
+    assert {:ok, %{grant: 90.0}} = remote(a, RateLease, :acquire_lease, [:req_per_sec, :old])
+    for peer <- [b, c], do: assert(remote(a, Node, :disconnect, [peer.name]))
+    wait_members(a, 1)
+    for peer <- [b, c], do: wait_members(peer, 2)
+
+    assert {:error, :lease_expired} = remote(a, RateLease, :consume, [:req_per_sec, :old])
+    for holder <- [:old, :new] do
+      assert {:error, :quorum_lost} = remote(a, RateLease, :acquire_lease, [:req_per_sec, holder])
+    end
+
+    assert {:ok, %{grant: 90.0}} = remote(c, RateLease, :acquire_lease, [:req_per_sec, :live])
+    assert {:error, :rate_limited} = remote(b, RateLease, :consume, [:req_per_sec, :live, 91])
+    assert :ok = remote(c, RateLease, :consume, [:req_per_sec, :live, 90])
+    assert {:error, :lease_expired} = remote(a, RateLease, :consume, [:req_per_sec, :old])
+
+    for peer <- [b, c], do: assert(remote(a, Node, :connect, [peer.name]))
+    for peer <- peers, do: wait_members(peer, 3)
+    assert {:ok, _} = remote(a, RateLease, :acquire_lease, [:wake_per_sec, :recovered])
+    assert :ok = remote(c, RateLease, :consume, [:wake_per_sec, :recovered])
+  end
+
+  # A stdio controller cannot inadvertently reconnect the isolated node.
+  defp peer(label, cookie, key) do
+    args =
+      ~w(+S 2:2 -kernel connect_all false prevent_overlapping_partitions false dist_auto_connect never inet_dist_use_interface {127,0,0,1})c
+
+    {:ok, control, name} =
+      :peer.start(%{
+        name: :peer.random_name(~c"rate_#{label}"),
+        host: ~c"localhost",
+        longnames: false,
+        connection: :standard_io,
+        args: args ++ [~c"-setcookie", cookie]
+      })
+
+    on_exit(fn -> if Process.alive?(control), do: :peer.stop(control) end)
+    peer = %{control: control, name: name}
+    :ok = remote(peer, :code, :add_paths, [:code.get_path()])
+    {:ok, config} =
+      Mesh.Config.validate(%{
+        http: %{enabled: false},
+        extensions: %{rate_lease: %{enabled: true, req_per_sec: 90}}
+      })
+
+    opts = [config: config, allow_insecure_dist: true, reply_key: key]
+    :ok = remote(peer, Application, :put_env, [:session_mesh, :options, opts, [persistent: true]])
+    {:ok, _} = remote(peer, Application, :ensure_all_started, [:session_mesh])
+    peer
+  end
+
+  defp remote(peer, mod, fun, args), do: :peer.call(peer.control, mod, fun, args, 10_000)
+
+  defp wait_members(peer, count, attempts \\ 200) do
+    members = remote(peer, :pg, :get_members, [:mesh_pg, :mesh_rate_lease_coordinators])
+    state = remote(peer, :sys, :get_state, [RateLease])
+
+    if attempts > 0 and (length(members) != count or state.expected_cluster_size != 3) do
+      Process.sleep(10)
+      wait_members(peer, count, attempts - 1)
+    else
+      assert length(members) == count
+      assert state.expected_cluster_size == 3
+    end
   end
 end

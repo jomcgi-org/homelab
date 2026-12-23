@@ -9,6 +9,39 @@ defmodule Mesh.ReviewCoreRegressionTest do
     def verify_caller(_, opts), do: {:ok, opts[:principal]}
   end
 
+  test "VerifyCaller protects the caller credential without a service token" do
+    opts = [auth_token: "", tls_ca_file: nil, endpoint: "runtime.mesh:443"]
+    assert {:error, :tls_required} = Mesh.Adapter.GRPC.verify_caller("secret", opts)
+
+    for channel <- [
+          %{host: "runtime.mesh", cred: nil},
+          %{host: "localhost", cred: nil},
+          %{scheme: "http", cred: %{ssl: [verify: :verify_peer, cacertfile: "ca.pem"]}},
+          %{scheme: "https", cred: %{ssl: [verify: :verify_none, cacertfile: "ca.pem"]}}
+        ] do
+      # A CA for new connections cannot secure an existing channel.
+      reused = [channel: channel, endpoint: "localhost:80", tls_ca_file: "ca.pem", auth_token: ""]
+      assert {:error, :tls_required} = Mesh.Adapter.GRPC.verify_caller_with_epoch("secret", reused)
+    end
+  end
+
+  test "the default HTTP attachment parks and wakes within a 30-second credential" do
+    %{opts: opts, a: a, b: b} = mesh(__MODULE__)
+    actor = %{b | expires_at: DateTime.add(DateTime.utc_now(), 30)}
+    Mesh.Adapter.Stub.put_token(opts[:stub], "short", actor)
+    assert 200 = request(opts, "short", "attach")
+    assert {:ok, pid} = SessionSup.owner(actor, opts)
+    assert {:attached, %{http_lease_ms: 10_000, http_deadline: deadline}} = :sys.get_state(pid)
+    assert deadline < DateTime.to_unix(actor.expires_at, :millisecond)
+
+    Process.sleep(max(0, deadline - System.system_time(:millisecond)))
+    wait_wake(pid, :idle, 0, 100)
+    assert {:ok, %{state: :parked}} = Session.info(pid)
+    refute Mesh.Principal.expired?(actor)
+    assert {:ok, _} = Session.notify(a, "b", "wake", opts)
+    wait_wake(pid, :sent, 0, 100)
+  end
+
   test "rolling credentials refresh metadata but cannot change the live identity" do
     %{opts: opts, a: a, b: b} = mesh(__MODULE__)
     {:ok, owner} = SessionSup.attach(a, opts)
@@ -178,6 +211,32 @@ defmodule Mesh.ReviewCoreRegressionTest do
         {:finish, response} -> response
       end
     end
+  end
+
+  test "an older parked owner's sent wake cannot cancel the winner's pending attempt" do
+    %{opts: opts, a: a, b: b} = mesh(__MODULE__)
+    other =
+      Mesh.Supervisor.names(__MODULE__.Winner) ++
+        [config: opts[:config], initial_policy: policy(), runtime: {WakeRuntime, [test: self()]}]
+
+    start_supervised!({Mesh.Supervisor, other}, id: :winner)
+    {:ok, source} = SessionSup.attach(b, [session_epoch: 1] ++ opts)
+    {:ok, winner} = SessionSup.attach(b, [session_epoch: 2] ++ other)
+    :ok = Session.park(source)
+    :ok = Session.park(winner)
+    assert {:ok, _} = Session.notify(a, "b", "old", opts)
+    wait_wake(source, :sent, 0, 100)
+    assert {:ok, _} = Session.notify(a, "b", "new", other)
+    assert_receive {:wake_attempt, "uid-b", "first", task}, 1_000
+    assert {:parked, %{wake: :pending, wake_ref: ref}} = :sys.get_state(winner)
+    assert is_reference(ref)
+
+    sent = capture_handoff(source)
+    assert %{wake: :sent, session_epoch: 1, wake_target: {"t", "uid-b", "first"}} = sent
+    assert {:ok, ^winner} = Session.adopt(winner, sent)
+    assert {:parked, %{session_epoch: 2, wake: :pending, wake_ref: ^ref}} = :sys.get_state(winner)
+    send(task, {:finish, {:error, :unavailable}})
+    wait_wake(winner, :idle, 1, 100)
   end
 
   test "a pending handoff rejoins the wake and a sent handoff suppresses duplicate wakes" do

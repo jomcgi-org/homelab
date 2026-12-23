@@ -11,7 +11,7 @@ defmodule Mesh.ConfigTest do
     refute config.wedges.ingress.enabled
     assert config.http.ip == {127, 0, 0, 1}
     assert config.limits.max_payload_bytes == 65_536
-    assert config.limits.http_attachment_lease_ms == 30_000
+    assert config.limits.http_attachment_lease_ms == 10_000
     assert config.wedges.ingress.endpoint_ttl_ms == 5_000
     assert config.limits.max_sessions == 1_000
     assert config.audit.fail_closed_actions == [:policy_reload, :explain, :admin]

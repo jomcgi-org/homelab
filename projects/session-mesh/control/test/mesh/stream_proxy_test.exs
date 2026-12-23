@@ -132,6 +132,32 @@ defmodule Mesh.StreamProxyTest do
     end
   end
 
+  test "an HTTP/2 client reaches a cleartext HTTP/1.1-only backend", ctx do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
+    {:ok, port} = :inet.port(listener)
+    route = %{ctx.route | route_epoch: 2, upstream_url: "http://127.0.0.1:#{port}"}
+    {:ok, _} = RouteSync.put_route(route, ctx.opts)
+
+    {:ok, http} =
+      Mint.HTTP.connect(:http, "127.0.0.1", URI.parse(ctx.url).port,
+        hostname: route.hostname, protocols: [:http2], mode: :passive
+      )
+
+    {:ok, http, ref} =
+      Mint.HTTP.request(http, "GET", "/web", [{"x-mesh-authorization", "Bearer a"}], nil)
+
+    {:ok, socket} = :gen_tcp.accept(listener, 2_000)
+    :ok = :inet.setopts(socket, packet: :line)
+    assert {:ok, "GET /web HTTP/1.1\r\n"} = :gen_tcp.recv(socket, 0, 2_000)
+    :ok = :gen_tcp.send(socket, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+    {http, events} = receive_until(http, &(&1 == {:done, ref}))
+    assert {:status, ref, 200} in events
+    assert {:data, ref, "ok"} in events
+    Mint.HTTP.close(http)
+    :gen_tcp.close(socket)
+    :gen_tcp.close(listener)
+  end
+
   test "HTTP/2 gRPC unary relays framed bytes and trailing status", ctx do
     {http, ref} = grpc(ctx)
     frame = <<0, 3::32, 10, 1, 65>>

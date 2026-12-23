@@ -2,9 +2,17 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"math"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +25,9 @@ import (
 	"time"
 
 	"github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -489,6 +499,97 @@ func TestReconcileTenThousandCalls(t *testing.T) {
 		if id != fmt.Sprintf("event-%05d", i) || s.events[id].GetTokens().OutputTokens != 1 {
 			t.Fatalf("mismatched usage at %d: %q", i, id)
 		}
+	}
+}
+
+func TestAuthenticatedTLSReserve(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "test meter"},
+		NotBefore:    time.Now().Add(-time.Minute),
+		NotAfter:     time.Now().Add(time.Hour),
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	certFile, keyFile := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	if err := os.WriteFile(certFile, certPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, files := range [][3]string{{certFile, "", ""}, {"", keyFile, ""}, {"", "", certFile}, {certFile, keyFile, keyFile}} {
+		if _, err := newRPCServer(nil, files[0], files[1], files[2]); err == nil {
+			t.Fatalf("accepted invalid TLS configuration: %v", files)
+		}
+	}
+
+	for _, mutual := range []bool{false, true} {
+		t.Run(fmt.Sprintf("mutual=%t", mutual), func(t *testing.T) {
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			auth, err := callerAuth(listener.Addr(), "test-meter", true, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			config := &tls.Config{RootCAs: x509.NewCertPool(), MinVersion: tls.VersionTLS12}
+			config.RootCAs.AppendCertsFromPEM(certPEM)
+			var caFile string
+			if mutual {
+				caFile = certFile
+				config.Certificates = []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}
+			}
+			rpc, err := newRPCServer(auth, certFile, keyFile, caFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			meshv1.RegisterMeterServiceServer(rpc, testServer(t, funded(1, 1000)))
+			go rpc.Serve(listener)
+			defer rpc.Stop()
+			conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(config)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			client := meshv1.NewMeterServiceClient(conn)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			_, err = client.Reserve(ctx, request("denied"))
+			checkCode(t, err, codes.Unauthenticated)
+			ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer test-meter")
+			grant, err := client.Reserve(ctx, request("accepted"))
+			if err != nil || grant.GetGrantedUnits() != 100 {
+				t.Fatalf("authenticated Reserve: %v, %v", grant, err)
+			}
+			if mutual {
+				withoutCert := config.Clone()
+				withoutCert.Certificates = nil
+				unauthorized, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(withoutCert)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer unauthorized.Close()
+				_, err = meshv1.NewMeterServiceClient(unauthorized).Reserve(ctx, request("no-cert"))
+				checkCode(t, err, codes.Unavailable)
+			}
+		})
 	}
 }
 

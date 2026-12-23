@@ -429,10 +429,9 @@ defmodule Mesh.StreamProxy do
 
     protocols =
       cond do
-        grpc -> [:http2]
         websocket?(conn) -> [:http1]
-        get_http_protocol(conn) == :"HTTP/2" and uri.scheme == "http" -> [:http2]
-        get_http_protocol(conn) == :"HTTP/2" -> [:http2, :http1]
+        grpc or route[:upstream_protocol] == :http2 or route[:http2] == true -> [:http2]
+        uri.scheme == "https" -> [:http2, :http1]
         true -> [:http1]
       end
 

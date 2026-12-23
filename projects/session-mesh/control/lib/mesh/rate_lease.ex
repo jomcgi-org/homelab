@@ -3,6 +3,9 @@ defmodule Mesh.RateLease do
   Coordinator for renewable request and wake quotas. Nodes renew by reporting
   demand. Rebalancing or renewing a lease never resets usage in the current
   one-second window. Finite spend goes through Mesh.Meter.Broker.
+
+  A coordinator needs a strict majority of its observed cluster. Set
+  :expected_cluster_size to enforce a minimum size before discovery.
   """
   use GenServer
 
@@ -58,6 +61,9 @@ defmodule Mesh.RateLease do
 
     state = %{
       pg: if(Process.whereis(scope), do: scope),
+      pg_ref: nil,
+      seen_peers: %{},
+      expected_cluster_size: Keyword.get(opts, :expected_cluster_size, 1),
       ttl: opts[:ttl_ms] || 20_000,
       refresh: opts[:refresh_ms] || 5_000,
       mode: opts[:mode] || :even_share,
@@ -67,12 +73,14 @@ defmodule Mesh.RateLease do
     }
 
     if state.mode in [:even_share, :demand_weighted] and is_integer(state.ttl) and
-         state.ttl > 0 and is_integer(state.refresh) and state.refresh > 0 do
+         state.ttl > 0 and is_integer(state.refresh) and state.refresh > 0 and
+         is_integer(state.expected_cluster_size) and state.expected_cluster_size > 0 do
       state =
         if state.pg do
-          state = merge_peer_quotas(state, fetch_peer_quotas(state.pg))
+          {ref, peers} = :pg.monitor(state.pg, @group)
+          state = merge_peer_quotas(state, fetch_peer_quotas(peers))
           :ok = :pg.join(state.pg, @group, self())
-          state
+          observe(%{state | pg_ref: ref}, [self() | peers])
         else
           state
         end
@@ -96,18 +104,31 @@ defmodule Mesh.RateLease do
   end
 
   def handle_call(msg, _, state) do
-    case leader(state.pg) do
-      pid when pid == self() -> process_request(msg, state)
-      nil -> {:reply, {:error, :unavailable}, state}
-      pid -> {:reply, {:redirect, pid}, state}
+    members = members(state.pg)
+    state = observe(state, members)
+
+    if length(members) * 2 > state.expected_cluster_size do
+      case Enum.min_by(members, &{node(&1), &1}) do
+        pid when pid == self() -> process_request(msg, state)
+        pid -> {:reply, {:redirect, pid}, state}
+      end
+    else
+      reason = if match?({:consume, _, _, _}, msg), do: :lease_expired, else: :quorum_lost
+      emit_decision({:error, reason}, state.metrics_table)
+      {:reply, {:error, reason}, state}
     end
   end
 
-  defp leader(nil), do: self()
+  defp members(nil), do: [self()]
+  defp members(scope), do: :pg.get_members(scope, @group) |> Enum.uniq()
 
-  defp leader(scope) do
-    :pg.get_members(scope, @group)
-    |> Enum.min_by(&{node(&1), &1}, fn -> nil end)
+  # Keep each node's peak simultaneous coordinator count. A replacement
+  # PID after a rolling restart occupies the same slot as its predecessor.
+  defp observe(state, members) do
+    counts = Enum.frequencies_by(members, &node/1)
+    seen = Map.merge(state.seen_peers, counts, fn _, old, new -> max(old, new) end)
+    expected = max(state.expected_cluster_size, Enum.sum(Map.values(seen)))
+    %{state | seen_peers: seen, expected_cluster_size: expected}
   end
 
   defp process_request({:configure, key, rate, mode}, state) do
@@ -138,8 +159,8 @@ defmodule Mesh.RateLease do
     :ok
   end
 
-  defp fetch_peer_quotas(scope) do
-    Enum.reduce(:pg.get_members(scope, @group), %{}, fn
+  defp fetch_peer_quotas(peers) do
+    Enum.reduce(peers, %{}, fn
       pid, acc when pid != self() ->
         try do
           Map.merge(acc, GenServer.call(pid, :snapshot_quotas, 500))
@@ -195,6 +216,13 @@ defmodule Mesh.RateLease do
   end
 
   @impl true
+  def handle_info({ref, :join, @group, peers}, %{pg_ref: ref} = state) do
+    # Record joins even on idle followers, before a partition can isolate them.
+    {:noreply, observe(observe(state, peers), members(state.pg))}
+  end
+
+  def handle_info({ref, :leave, @group, _}, %{pg_ref: ref} = state), do: {:noreply, state}
+
   def handle_info(:expire, state) do
     Process.send_after(self(), :expire, state.refresh)
     {:noreply, sweep(state)}

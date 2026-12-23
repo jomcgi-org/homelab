@@ -359,6 +359,81 @@ defmodule Mesh.ReviewIngressFrontendsTest do
     assert get.(location).status == 401
   end
 
+  test "OIDC callback, handoff and confirmation each resolve a cold runtime route" do
+    pg = __MODULE__.ColdLoginPG
+    start_supervised!(%{id: :pg, start: {:pg, :start_link, [pg]}})
+    key = {"shared", :crypto.strong_rand_bytes(32)}
+    stub = start_supervised!({Mesh.Adapter.Stub, []})
+    config = put_in(Config.default().wedges.ingress.enabled, true)
+    ingress = config.wedges.ingress
+    id = Hostname.mint_route_id()
+    {:ok, host} = Hostname.format_host("b2", id, ingress.sandbox_domain)
+    viewer = TestSupport.principal("reader", "client", "team")
+
+    Mesh.Adapter.Stub.put_route(stub, "team", id, %{
+      tenant_id: "team", actor_uid: "web", endpoint: "http://web.team.svc:80", route_epoch: 1
+    })
+
+    Mesh.Adapter.Stub.put_endpoint(stub, "team", "web", %{
+      runtime_binding: %{actor_uid: "web", activation_id: "one"}, upstream_uri: "", parked: false
+    })
+
+    # Share login owners through :pg, but keep all three route tables independent.
+    [a, b, c] =
+      for table <- [__MODULE__.ColdA, __MODULE__.ColdB, __MODULE__.ColdC] do
+        keys = start_supervised!({Keys, name: nil, mesh_jwt_key: key}, id: {:keys, table})
+        login =
+          start_supervised!(
+            {Login, name: nil, pg: pg, keys_server: keys, auth_host: ingress.auth_host},
+            id: {:login, table}
+          )
+
+        sync =
+          start_supervised!(
+            {RouteSync, name: nil, route_table: table, pg: __MODULE__.NoPG,
+             sandbox_domain: ingress.sandbox_domain},
+            id: table
+          )
+
+        [config: config, ingress_login: login, route_sync: sync, route_table: table,
+         shard: "b2", runtime_fallback: true, stub: stub]
+      end
+
+    get = fn url, opts -> Router.call(Plug.Test.conn(:get, url), opts) end
+    assert %{status: 302} = login = get.("https://#{host}/.mesh/login", a)
+    [authorize] = Plug.Conn.get_resp_header(login, "location")
+    query = URI.decode_query(URI.parse(authorize).query)
+    exchange = fn "provider", verifier, redirect ->
+      assert redirect == query["redirect_uri"]
+      assert Base.url_encode64(:crypto.hash(:sha256, verifier), padding: false) ==
+               query["code_challenge"]
+      {:ok, viewer, query["nonce"]}
+    end
+
+    callback = query["redirect_uri"] <> "?state=#{query["state"]}&code=provider&tenant_id=forged"
+    assert [] = RouteSync.list_routes(b)
+    assert %{status: 303} = handoff = get.(callback, [oidc_exchange: exchange] ++ b)
+    [location] = Plug.Conn.get_resp_header(handoff, "location")
+    assert String.starts_with?(location, "https://#{host}/.mesh/callback?code=")
+    assert [] = RouteSync.list_routes(a)
+    assert %{status: 303} = session = get.(location, a)
+    assert get.(location, b).status == 401
+    [cookie] = Plug.Conn.get_resp_header(session, "set-cookie")
+
+    assert [] = RouteSync.list_routes(c)
+    confirmation =
+      Plug.Test.conn(:post, "https://#{host}/.mesh/interstitial/confirm")
+      |> Plug.Conn.put_req_header("cookie", hd(String.split(cookie, ";")))
+      |> Plug.Conn.put_req_header("origin", "https://#{host}")
+      |> Router.call(c)
+
+    assert confirmation.status == 303
+    assert Login.interstitial_confirmed?(id, viewer.actor_id, b)
+    for opts <- [a, b, c] do
+      assert [%{hostname: ^host, tenant_id: "team"}] = RouteSync.list_routes(opts)
+    end
+  end
+
   @tag :tmp_dir
   test "restore persists a higher epoch before a surviving peer adopts the grant", %{tmp_dir: dir} do
     store = start_supervised!({Mesh.Store.Route, name: nil, backend: :disk, data_dir: dir})
@@ -563,6 +638,79 @@ defmodule Mesh.ReviewIngressFrontendsTest do
     other = %{route() | owner_actor_uid: "other"}
     assert {:respond, 429, _, _} =
              WakeGate.handle_parked("GET", [], other, caller, fn -> :ok end, opts)
+  end
+
+  test "planned retirement fences the writer and keeps the last proxy leased" do
+    %{opts: opts} = TestSupport.mesh(__MODULE__.ScaleDown)
+    opts = Keyword.merge(opts, lease_ttl_ms: 300, auto_renew: true)
+    a = start_supervised!({RouteSync, Keyword.put(opts, :name, opts[:route_sync])})
+    b =
+      start_supervised!(
+        {RouteSync, name: nil, route_table: __MODULE__.Retiring, node_incarnation: "b",
+         pg: opts[:pg], lease_ttl_ms: 300},
+        id: :retiring
+      )
+
+    eventually(fn -> is_integer(:sys.get_state(a).peer_contacts[b]) end)
+    proxy = start_supervised!({StreamProxy, Keyword.put(opts, :name, opts[:stream_proxy])})
+    {:ok, live} = RouteSync.put_route(%{route() | parked: false, endpoint_name: nil}, opts)
+    {:ok, stream} = GenServer.call(proxy, {:open, live, TestSupport.principal("a", "client")})
+    {:ok, _} = RouteSync.revoke_principal("t", "blocked", route_sync: b)
+    assert :ok = RouteSync.retire_peer(b, opts)
+    assert {:error, :retired} = RouteSync.put_route(route(), route_sync: b)
+    eventually(fn -> :sys.get_state(a).peer_contacts == %{} end)
+    stop_supervised!(:retiring)
+    assert RouteSync.revoked?("t", live.route_id, "blocked", opts)
+
+    late = route()
+    :ok = RouteSync.merge_remote_snapshot("b", 99, [late], [], opts)
+    assert {:error, :not_found} = RouteSync.lookup_route(late.route_id, opts)
+    first_deadline = :sys.get_state(proxy).deadline
+    eventually(fn -> System.monotonic_time(:millisecond) > first_deadline end)
+    assert StreamProxy.lease_valid?(proxy)
+    assert StreamProxy.active_stream_count(proxy) == 1
+    assert :ok = GenServer.call(proxy, {:close, stream})
+  end
+
+  test "a restarted replica requires all three configured authorities after a partition" do
+    %{opts: opts} = TestSupport.mesh(__MODULE__.RestartPartition)
+    opts =
+      Keyword.merge(opts,
+        lease_ttl_ms: 300,
+        auto_renew: true,
+        expected_peers: ["a", "b", "c"],
+        node_incarnation: "a"
+      )
+
+    spec = {RouteSync, Keyword.put(opts, :name, opts[:route_sync])}
+    a = start_supervised!(spec)
+
+    [b, c] =
+      for {id, table} <- [{"b", __MODULE__.RestartB}, {"c", __MODULE__.RestartC}] do
+        start_supervised!(
+          {RouteSync, name: nil, route_table: table, node_incarnation: id,
+           pg: opts[:pg], lease_ttl_ms: 300},
+          id: table
+        )
+      end
+
+    eventually(fn ->
+      contacts = :sys.get_state(a).peer_contacts
+      is_integer(contacts["b"]) and is_integer(contacts["c"])
+    end)
+
+    :ok = :pg.leave(opts[:pg], {RouteSync, :owners}, c)
+    stop_supervised!(RouteSync)
+    restarted = start_supervised!(spec)
+    proxy = start_supervised!({StreamProxy, Keyword.put(opts, :name, opts[:stream_proxy])})
+    eventually(fn -> is_integer(:sys.get_state(restarted).peer_contacts["b"]) end)
+    assert :sys.get_state(restarted).peers[b] == "b"
+    assert %{"c" => nil} = :sys.get_state(restarted).peer_contacts
+    refute StreamProxy.lease_valid?(proxy)
+    assert :expired = StreamProxy.renew_lease(proxy)
+
+    :ok = :pg.join(opts[:pg], {RouteSync, :owners}, c)
+    eventually(fn -> StreamProxy.lease_valid?(proxy) end)
   end
 
   test "A and B cannot renew A's stream after isolated C revokes its route" do

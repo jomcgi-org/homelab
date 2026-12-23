@@ -73,6 +73,8 @@ adapters:
   meter:
     transport: "grpc"
     endpoint: ""
+    # One bearer per key. Each key must match the full StatefulSet pod name.
+    holderAuthSecretName: ""
     authSecretName: ""
     authSecretKey: "token"
     tlsSecretName: ""

@@ -242,6 +242,49 @@ defmodule Mesh.RouteSyncTest do
     assert {:error, :not_found} = RouteSync.lookup_route(route.route_id, opts)
   end
 
+  test "the authorized Service port survives a different first Pod port, refresh and wake", ctx do
+    stub = start_supervised!({Stub, []})
+    id = ctx.route.route_id
+    ports = [metrics: 9090, web: 8443]
+    service = "https://web.team.svc:#{ports[:web]}/app"
+    opts =
+      [
+        tenant_id: "t",
+        shard: "a1",
+        runtime_fallback: true,
+        endpoint_ttl_ms: 0,
+        runtime: {Stub, [server: stub]}
+      ] ++ @opts
+
+    Stub.put_route(stub, "t", id, %Mesh.V1.LookupRouteResponse{
+      tenant_id: "t", actor_uid: "uid-app", zone: "sandbox", endpoint: service, route_epoch: 3
+    })
+
+    # Older runtimes defaulted to the first container port (metrics).
+    binding = %{actor_uid: "uid-app", activation_id: "first"}
+    endpoint = %{
+      runtime_binding: binding,
+      parked: false,
+      upstream_uri: "http://192.0.2.1:#{hd(Keyword.values(ports))}"
+    }
+    Stub.put_endpoint(stub, "t", "uid-app", endpoint)
+    assert {:ok, %{upstream_url: ^service, activation_id: "first"} = live} =
+             RouteSync.lookup_route(id, opts)
+
+    Stub.put_endpoint(stub, "t", "uid-app", %{endpoint | upstream_uri: ""})
+    assert {:ok, %{upstream_url: ^service, route_epoch: 3} = fresh} =
+             RouteSync.ensure_endpoint(live, opts)
+
+    Stub.put_endpoint(stub, "t", "uid-app", %{endpoint | parked: true, upstream_uri: ""})
+    assert {:ok, %{parked: true, upstream_url: nil} = parked} =
+             RouteSync.ensure_endpoint(fresh, opts)
+
+    next = %{binding | activation_id: "next"}
+    Stub.put_endpoint(stub, "t", "uid-app", %{endpoint | runtime_binding: next, upstream_uri: ""})
+    assert {:ok, %{upstream_url: ^service, activation_id: "next", parked: false}} =
+             RouteSync.refresh_wake(parked, %{runtime_binding: next}, opts)
+  end
+
   test "runtime endpoint names are resolved with the verified actor binding", %{route: route} do
     stub = start_supervised!({Stub, []})
     opts =
@@ -263,6 +306,61 @@ defmodule Mesh.RouteSyncTest do
     assert {:ok, %{endpoint_name: "web", activation_id: "second",
                    upstream_url: "https://app.example.org/web"}} =
              RouteSync.lookup_route(route.route_id, opts)
+  end
+
+  @tag :tmp_dir
+  test "a join after same-epoch reverification shares a durable grant and rejects conflicts", ctx do
+    store = start_supervised!({Mesh.Store.Route, name: nil, backend: :disk, data_dir: ctx.tmp_dir})
+    stub = start_supervised!({Stub, []})
+    opts = [runtime: {Stub, [server: stub]}, endpoint_ttl_ms: 0] ++ @opts
+    route = Map.merge(ctx.route, %{endpoint_name: "web", endpoint_verified_at_ms: 1})
+    Stub.put_endpoint(stub, "t", route.owner_actor_uid, %{
+      runtime_binding: %{actor_uid: route.owner_actor_uid, activation_id: route.activation_id},
+      parked: false,
+      upstream_uri: route.upstream_url
+    })
+
+    {:ok, first} = RouteSync.put_route(route, opts)
+    # Simulate a remote owner. A local owner's restart would advance the epoch.
+    remote = fn grant -> %{grant | owner_node: "writer@remote"} end
+    disk = [
+      name: nil,
+      route_store: store,
+      pg: __MODULE__.NoPG,
+      clustered: true,
+      sandbox_domain: @domain
+    ]
+
+    replica = start_supervised!({RouteSync, [route_table: __MODULE__.First] ++ disk}, id: :first)
+    :ok =
+      RouteSync.merge_remote_snapshot("one", first.seq, [remote.(first)], [], route_sync: replica)
+
+    assert {:ok, %{routes: [saved]}} = Mesh.Store.Route.load_all(server: store)
+    refute Map.has_key?(saved, :endpoint_verified_at_ms)
+
+    {:ok, fresh} = RouteSync.ensure_endpoint(first, opts)
+    assert fresh.endpoint_verified_at_ms > first.endpoint_verified_at_ms
+    assert fresh.route_epoch == first.route_epoch
+    join = start_supervised!({RouteSync, [route_table: __MODULE__.Joining] ++ disk}, id: :joining)
+    joining = [route_sync: join, route_table: __MODULE__.Joining]
+    :ok = RouteSync.merge_remote_snapshot("one", fresh.seq, [remote.(fresh)], [], joining)
+    assert {:ok, accepted} = RouteSync.lookup_route(route.route_id, joining)
+    assert RouteSync.same_grant?(accepted, remote.(fresh))
+    assert is_nil(accepted.endpoint_verified_at_ms)
+
+    # A different writer wins the next epoch before this replica publishes.
+    :ok = Mesh.Store.Route.put_route(%{saved | route_epoch: 2, seq: 2}, server: store)
+    assert {:error, :stale_route_epoch} =
+             RouteSync.put_route(%{accepted | route_epoch: 2}, joining)
+    assert :ok =
+             RouteSync.merge_remote_snapshot("loser", 2, [%{route | route_epoch: 2}], [], joining)
+    assert Process.alive?(join)
+    assert {:ok, ^accepted} = RouteSync.lookup_route(route.route_id, joining)
+
+    deny = %{kind: :tenant, tenant_id: "t", revocation_version: 5, expires_at_ms: :infinity}
+    :ok = Mesh.Store.Route.put_tombstone({:tenant, "t"}, deny, server: store)
+    assert {:error, :stale_version} = RouteSync.kill_tenant("t", joining)
+    assert Process.alive?(join)
   end
 
   @tag :tmp_dir
