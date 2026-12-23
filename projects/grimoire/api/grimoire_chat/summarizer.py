@@ -65,8 +65,15 @@ async def summarize(
 
     Calls the inference endpoint with a tight ``max_tokens`` cap
     (limits.SUMMARY_MAX_TOKENS) so the compaction cost stays small relative to
-    an unbounded growing context. Returns the new summary text.
+    an unbounded growing context. Returns the new summary text, which is empty
+    when the endpoint gives none. A model that reasons can spend the cap first.
     """
     messages = _build_messages(existing_summary, older_messages)
-    summary = await inference.complete(messages, max_tokens=limits.SUMMARY_MAX_TOKENS)
+    try:
+        summary = await inference.complete(
+            messages, max_tokens=limits.SUMMARY_MAX_TOKENS
+        )
+    except inference.InferenceError:
+        logger.exception("grimoire_chat.summary.failed")
+        return ""
     return summary.strip()

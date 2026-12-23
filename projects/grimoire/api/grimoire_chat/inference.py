@@ -26,6 +26,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
+from codecs import BOM_UTF8
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -51,6 +53,10 @@ _TIMEOUT = httpx.Timeout(
     ),
 )
 
+# The finish reasons of an answer that ended by itself. ``stop`` is the standard
+# one; some open model servers name the end token.
+_COMPLETE = ("stop", "eos", "eos_token")
+
 # Tests replace this with an httpx.MockTransport; production uses the default.
 _TRANSPORT: httpx.AsyncBaseTransport | None = None
 
@@ -72,11 +78,14 @@ class Usage:
 
     ``estimated`` is True when the endpoint did not report usage and the counts are a
     coarse char-based fallback so the per-session budget still advances.
+    ``finished`` is True only when the finish reason is one of ``_COMPLETE``. It is
+    False for a cut, for example at ``max_tokens``, and for an unknown reason.
     """
 
     prompt_tokens: int
     completion_tokens: int
     estimated: bool = False
+    finished: bool = True
 
 
 def _require_url() -> str:
@@ -127,6 +136,64 @@ def _payload(messages: list[dict[str, str]], *, max_tokens: int, stream: bool) -
     return body
 
 
+async def _lines(response: httpx.Response) -> AsyncIterator[bytes]:
+    """The lines of an event stream.
+
+    ``aiter_lines`` also ends a line at U+2028 and U+0085, which JSON text may
+    hold as they are.
+    """
+    line = bytearray()
+    async for part in response.aiter_bytes():
+        first, *others = re.split(rb"\r\n?|\n", part)
+        line += first
+        for other in others:
+            yield bytes(line)
+            line = bytearray(other)
+    yield bytes(line)
+
+
+def _read_frame(data: bytes) -> tuple[str, str | None, Usage | None]:
+    """The text, finish reason and token counts of one stream frame.
+
+    Raises ``InferenceError`` for an error frame and for a frame that it cannot
+    read. To skip one would leave a hole in the answer.
+    """
+    try:
+        frame = json.loads(data)
+        choices = frame.get("choices") or []
+        if (
+            frame.get("error")
+            # Some servers send an error as an object of their own shape.
+            or not {"choices", "usage"} & frame.keys()
+            or any(c.get("error") or c.get("finish_reason") == "error" for c in choices)
+        ):
+            fields = ", ".join(frame)[:100]
+            raise InferenceError(f"the stream has an error frame, fields: {fields}")
+        text, finish_reason, usage = "", None, None
+        for choice in choices:
+            content = (choice.get("delta") or {}).get("content") or ""
+            if isinstance(content, list):
+                # Mistral sends typed parts while a model reasons.
+                content = "".join(part.get("text") or "" for part in content)
+            text += content
+            finish_reason = choice.get("finish_reason") or finish_reason
+        if counts := frame.get("usage"):
+            usage = Usage(
+                prompt_tokens=int(counts.get("prompt_tokens") or 0),
+                completion_tokens=int(counts.get("completion_tokens") or 0),
+            )
+        return text, finish_reason, usage
+    except (
+        ArithmeticError,
+        AttributeError,
+        RecursionError,
+        TypeError,
+        ValueError,
+    ) as exc:
+        # The caller logs the error. Its cause could quote the frame.
+        raise InferenceError(f"unexpected stream frame: {type(exc).__name__}") from None
+
+
 async def stream_chat(
     messages: list[dict[str, str]],
     *,
@@ -136,14 +203,17 @@ async def stream_chat(
 
     Yields a ``TokenDelta`` per text chunk as it arrives, then exactly one
     ``Usage`` at the end. Raises ``InferenceError`` if the endpoint is unset,
-    unreachable, or returns a non-2xx status.
+    unreachable, or returns a non-2xx status, if it sends an error in the stream,
+    and if the stream closes with no sign of its end. A gateway can end a cut
+    stream with its own ``[DONE]``, so ``Usage.finished`` needs a finish reason. A
+    gateway that also makes up the reason hides the cut.
     """
     url = _require_url()
     headers = _headers(url)
     body = _payload(messages, max_tokens=max_tokens, stream=True)
-    prompt_tokens = 0
-    completion_tokens = 0
-    usage_seen = False
+    usage: Usage | None = None
+    finish_reason: str | None = None
+    ended = False
     text_parts: list[str] = []
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT, transport=_TRANSPORT) as client:
@@ -154,43 +224,44 @@ async def stream_chat(
                 json=body,
             ) as response:
                 response.raise_for_status()
-                async for line in response.aiter_lines():
-                    if not line or not line.startswith("data:"):
+                async for line in _lines(response):
+                    field, _, data = line.removeprefix(BOM_UTF8).partition(b":")
+                    data = data.strip()
+                    if field == b"error":
+                        # Old llama.cpp servers have a field of their own for it.
+                        raise InferenceError("the stream has an error line")
+                    if field != b"data" or not data:
                         continue
-                    data = line[len("data:") :].strip()
-                    if data == "[DONE]":
+                    if data == b"[DONE]":
+                        ended = True
                         break
-                    try:
-                        chunk = json.loads(data)
-                    except ValueError:
-                        continue
-                    usage = chunk.get("usage")
-                    if usage:
-                        prompt_tokens = int(usage.get("prompt_tokens") or 0)
-                        completion_tokens = int(usage.get("completion_tokens") or 0)
-                        usage_seen = True
-                    for choice in chunk.get("choices") or []:
-                        text = (choice.get("delta") or {}).get("content")
-                        if text:
-                            text_parts.append(text)
-                            yield TokenDelta(text=text)
+                    text, reason, counts = _read_frame(data)
+                    finish_reason = reason or finish_reason
+                    usage = counts or usage
+                    if text:
+                        text_parts.append(text)
+                        yield TokenDelta(text=text)
     except httpx.HTTPError as exc:
         raise InferenceError(f"inference request failed: {type(exc).__name__}") from exc
 
-    if usage_seen:
-        yield Usage(prompt_tokens=prompt_tokens, completion_tokens=completion_tokens)
-        return
-    # The endpoint did not report usage: fall back to a coarse estimate so
-    # budgets move.
-    prompt_estimate = limits.estimate_tokens(
-        "".join(m.get("content", "") for m in messages)
-    )
-    completion_estimate = limits.estimate_tokens("".join(text_parts))
-    yield Usage(
-        prompt_tokens=prompt_estimate,
-        completion_tokens=completion_estimate,
-        estimated=True,
-    )
+    # A proxy that gives up can close the stream like a server that is done, and
+    # it can send nothing but the end.
+    if finish_reason is None and not (ended and (text_parts or usage)):
+        raise InferenceError("the stream stopped before the end of the answer")
+    if usage is None:
+        # The endpoint did not report usage: fall back to a coarse estimate so
+        # budgets move.
+        usage = Usage(
+            prompt_tokens=limits.estimate_tokens(
+                "".join(m.get("content", "") for m in messages)
+            ),
+            completion_tokens=limits.estimate_tokens("".join(text_parts)),
+            estimated=True,
+        )
+    usage.finished = finish_reason in _COMPLETE
+    if not usage.finished:
+        logger.info("grimoire_chat.inference.unfinished reason=%.40r", finish_reason)
+    yield usage
 
 
 async def complete(messages: list[dict[str, str]], *, max_tokens: int) -> str:

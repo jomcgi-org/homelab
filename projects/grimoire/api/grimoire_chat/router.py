@@ -256,6 +256,23 @@ def _touched_payload(passage: RetrievedPassage) -> dict:
     return payload
 
 
+def _answered(transcript: list[ChatMessage]) -> list[ChatMessage]:
+    """Each question that got an answer, followed by its answer.
+
+    A question stays stored when its turn fails. A provider that refused its
+    text would refuse each later turn that sends it again. Two turns at once can
+    store both questions before both answers, so an answer names its question.
+    An answer that names none is left out.
+    """
+    questions = {row.id: row for row in transcript if row.role == "user"}
+    return [
+        message
+        for answer in transcript
+        if (question := questions.get(answer.touched[0].get("question")))
+        for message in (question, answer)
+    ]
+
+
 def _build_model_messages(
     summary: str | None,
     tail: list[ChatMessage],
@@ -388,11 +405,13 @@ async def post_chat_message(
 
 
 def _turn_error() -> str:
+    # The next turn does not send a failed question to the model, so the person
+    # has to send the question itself again.
     return format_sse(
         "error",
         {
             "code": "error",
-            "message": "Something went wrong generating a reply. Please try again.",
+            "message": "Something went wrong. Please send your question again.",
         },
     )
 
@@ -450,12 +469,14 @@ async def _turn_stream(
     # Only replay a cache entry with real content. An empty stored reply (a
     # transient empty generation that got cached) is treated as a miss so the
     # turn regenerates and re-stores a real answer, rather than replaying nothing
-    # forever. Belt-and-braces with the store-side guard below.
+    # forever. Belt-and-braces: an empty reply ends with an error below.
     if cached is not None and cached.text.strip():
         async for frame in _replay_cached(db, session, message, cached, history_scope):
             yield frame
         return
 
+    # A database error can leave the session row unreadable for the handlers.
+    session_id = session.id
     # The cluster-wide slot is acquired only on a cache MISS (real inference).
     # It is held for the whole stream and released in the finally; a pod crash
     # drops the advisory-lock connection so Postgres frees the slot.
@@ -476,7 +497,7 @@ async def _turn_stream(
         summary, tail = await sessions.compact_if_needed(
             db,
             session,
-            transcript,
+            _answered(transcript),
             history_scope=history_scope,
             summarize=summarizer.summarize,
         )
@@ -484,14 +505,14 @@ async def _turn_stream(
 
         # Persist the user message first (server-authoritative record, kept even
         # if generation later fails, for abuse forensics).
-        sessions.append_message(
+        question_id = sessions.append_message(
             db,
             session,
             history_scope=history_scope,
             role="user",
             content=message,
             tokens=limits.estimate_tokens(message),
-        )
+        ).id
 
         reply_parts: list[str] = []
         usage: inference.Usage | None = None
@@ -505,11 +526,18 @@ async def _turn_stream(
                 usage = event
 
         reply = "".join(reply_parts)
+        finished = usage is not None and usage.finished
         completion_tokens = usage.completion_tokens if usage else 0
         prompt_tokens = usage.prompt_tokens if usage else 0
         # Per-session token ceiling is charged the real cost of the turn
         # (prompt + completion), from the model's reported usage.
         turn_tokens = prompt_tokens + completion_tokens
+        if not reply.strip():
+            # A model can spend all its output tokens on reasoning. Without token
+            # counts it is a turn, so that a session still ends.
+            turns = 0 if turn_tokens else 1
+            sessions.record_turn(db, session, tokens=turn_tokens, turns=turns)
+            raise ValueError("the model sent no text")
 
         sessions.append_message(
             db,
@@ -522,13 +550,14 @@ async def _turn_stream(
             # GROUNDED IN chips (same shape as the node_touched events and the
             # response cache's touched list).
             touched=[_touched_payload(p) for p in retrieved],
+            note={"question": question_id, "finished": finished},
         )
         sessions.record_turn(db, session, tokens=turn_tokens)
 
-        # Store the completed answer for this caller's future identical turns.
-        # Only when the reply is non-empty: caching an empty reply would poison
-        # the entry so every future identical turn replays nothing.
-        if cache_key is not None and reply.strip():
+        # Cache the completed answer for this caller's future identical turns. An
+        # answer that the endpoint cut is not cached, so the next identical turn
+        # gets a new try.
+        if cache_key is not None and finished:
             cache.store(
                 db,
                 cache_key,
@@ -541,32 +570,34 @@ async def _turn_stream(
             {
                 "turn_count": session.turn_count,
                 "total_tokens": session.total_tokens,
+                "finished": finished,
             },
         )
         logger.info(
             "grimoire_chat.message.served turn=%d total_tokens=%d "
-            "prompt_tokens=%d completion_tokens=%d estimated=%s",
+            "prompt_tokens=%d completion_tokens=%d estimated=%s finished=%s",
             session.turn_count,
             session.total_tokens,
             prompt_tokens,
             completion_tokens,
             usage.estimated if usage else True,
+            finished,
         )
     except inference.InferenceError:
         # The endpoint is unset, unreachable or refused (for example a credential
-        # over plain http). The user message stays persisted; no turn is charged.
-        logger.exception("grimoire_chat.message.inference_error session=%s", session.id)
+        # over plain http), or the stream failed before the end of the answer. The
+        # user message stays persisted; no turn is charged.
+        logger.exception("grimoire_chat.message.inference_error session=%s", session_id)
         yield format_sse(
             "error",
             {
                 "code": "inference_unavailable",
-                "message": "Chat inference is unavailable. Please try again later.",
+                "message": "Chat is unavailable. Please send your question again later.",
             },
         )
     except Exception:
-        # Never surface internals; the user message stays persisted but no turn is
-        # recorded (a failed generation is not charged a turn).
-        logger.exception("grimoire_chat.message.error session=%s", session.id)
+        # Never surface internals. A user message that was stored stays stored.
+        logger.exception("grimoire_chat.message.error session=%s", session_id)
         yield _turn_error()
     finally:
         limits.release_slot(slot)
@@ -587,6 +618,7 @@ async def _replay_cached(
     accounting falls back to the char-based estimate (there was no model usage),
     so the per-session token budget still moves on a cache hit.
     """
+    session_id = session.id
     try:
         # Repaint the same grounded nodes the original answer touched, before the
         # text, mirroring the generated-turn ordering. The stored note already
@@ -596,14 +628,14 @@ async def _replay_cached(
         for note in cached.touched:
             yield format_sse("node_touched", dict(note))
 
-        sessions.append_message(
+        question_id = sessions.append_message(
             db,
             session,
             history_scope=history_scope,
             role="user",
             content=message,
             tokens=limits.estimate_tokens(message),
-        )
+        ).id
 
         # The whole cached reply is replayed as a single token frame; the SSE
         # contract is identical to the streamed path from the client's view.
@@ -620,6 +652,7 @@ async def _replay_cached(
             # The cached answer carries its original grounding; persist it so
             # the transcript of a cache-hit turn shows the same chips.
             touched=list(cached.touched),
+            note={"question": question_id},
         )
         turn_tokens = limits.estimate_tokens(message) + reply_tokens
         sessions.record_turn(db, session, tokens=turn_tokens)
@@ -629,6 +662,8 @@ async def _replay_cached(
             {
                 "turn_count": session.turn_count,
                 "total_tokens": session.total_tokens,
+                # Only an answer with a normal finish reason is cached.
+                "finished": True,
             },
         )
         logger.info(
@@ -637,14 +672,8 @@ async def _replay_cached(
             session.total_tokens,
         )
     except Exception:
-        logger.exception("grimoire_chat.message.cache_hit.error session=%s", session.id)
-        yield format_sse(
-            "error",
-            {
-                "code": "error",
-                "message": "Something went wrong generating a reply. Please try again.",
-            },
-        )
+        logger.exception("grimoire_chat.message.cache_hit.error session=%s", session_id)
+        yield _turn_error()
 
 
 @router.get("/transcript")
@@ -657,19 +686,27 @@ def get_chat_transcript(
     """Return the caller's stored transcript so the live app can resume.
 
     The session id is resolved from the X-Chat-Session-Id header, same posture
-    as /message. Returns the user/assistant turns (each assistant turn with its
-    grounding) plus the running counters, so a reload rehydrates the same view
-    the server already holds. 404 (identical to /message) for a missing,
-    expired, foreign or invalid session, and for a caller who is no longer a
-    member; the browser never sends history, so this is the only way to read it
-    back.
+    as /message. Returns the user/assistant turns plus the running counters, so a
+    reload rehydrates the same view the server already holds. An assistant turn
+    has its grounding, its ``question`` (the ``id`` of a user turn, because two
+    turns can overlap) and ``finished``, which is False if the endpoint cut the
+    answer. 404 (identical to /message) for a missing, expired, foreign or invalid
+    session, and for a caller who is no longer a member; the browser never sends
+    history, so this is the only way to read it back.
     """
     session, scope = _load_owned_session(db, read_db, header_session_id, caller)
 
     history_scope = _history_scope(read_db, scope)
     transcript, _ = sessions.get_transcript(db, session, history_scope)
     messages = [
-        {"role": m.role, "content": m.content, "touched": m.touched[1:]}
+        {
+            "id": m.id,
+            "role": m.role,
+            "content": m.content,
+            "touched": m.touched[1:],
+            "question": m.touched[0].get("question"),
+            "finished": m.touched[0].get("finished", True),
+        }
         for m in transcript
         if m.role in ("user", "assistant")
     ]

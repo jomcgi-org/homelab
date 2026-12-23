@@ -38,12 +38,12 @@ PREFIX = "/internal/grimoire-chat"
 _FAKE_REPLY = "A goblin is a small humanoid."
 
 
-def _fake_stream(captured=None, reply=_FAKE_REPLY):
+def _fake_stream(captured=None, reply=_FAKE_REPLY, finished=True):
     async def _gen(messages, *, max_tokens):
         if captured is not None:
             captured.append(messages)
         yield inference.TokenDelta(text=reply)
-        yield inference.Usage(prompt_tokens=10, completion_tokens=5)
+        yield inference.Usage(prompt_tokens=10, completion_tokens=5, finished=finished)
 
     return _gen
 
@@ -259,7 +259,7 @@ def test_transcript_read_failure_returns_retryable_error(world, client, monkeypa
             "type": "error",
             "data": {
                 "code": "error",
-                "message": "Something went wrong generating a reply. Please try again.",
+                "message": "Something went wrong. Please send your question again.",
             },
         }
     ]
@@ -338,6 +338,12 @@ def test_opening_turn_ignores_legacy_cache_entry(world, client, monkeypatch):
     response = _message(client, world, "dm", session_id, message)
     assert _FAKE_REPLY in response.text
     assert "legacy follow-up answer" not in response.text
+
+
+def test_entries_that_can_hold_a_cut_answer_are_ignored():
+    """The reader of version 1 stored a cut answer like a complete one."""
+    version_1 = hashlib.sha256(b"opening-turn-v1\x00").hexdigest()
+    assert cache.context_fingerprint([]) != version_1
 
 
 @pytest.mark.parametrize(
@@ -534,9 +540,13 @@ def test_cached_answer_replays_only_to_its_caller(world, client, monkeypatch):
         ("dm", dm_session, 3),  # Same question with history requires inference.
         ("dm", fresh_dm_session, 3),  # An identical opening turn still hits.
     ):
-        assert _message(client, world, role, session_id, "goblins?").status_code == 200
+        response = _message(client, world, role, session_id, "goblins?")
+        assert _parse_sse(response.text)[-1]["data"]["finished"] is True
         assert len(captured) == expected_calls
 
+    # A replay costs a turn and an estimate of its tokens.
+    fresh = world.session.get(ChatSession, fresh_dm_session)
+    assert (fresh.turn_count, fresh.total_tokens) == (1, 2 + 7)
     replay = _transcript(client, world, "dm", fresh_dm_session).json()["messages"]
     assert [(m["role"], m["content"]) for m in replay] == [
         ("user", "goblins?"),
@@ -687,6 +697,282 @@ def test_unconfigured_inference_streams_an_error_event(world, client, monkeypatc
     assert session.turn_count == 0
 
 
+def _roles(messages) -> list[tuple[str, str]]:
+    return [(m["role"], m["content"]) for m in messages if m["role"] != "system"]
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["replay", "compaction"])
+def test_a_failed_question_is_not_sent_again(world, client, monkeypatch, compact):
+    """A provider that refused the text would refuse each later turn with it.
+
+    An answer that the endpoint cut goes to the model again.
+    """
+    captured, folded = [], []
+
+    def stream(messages, *, max_tokens):
+        if messages[-1]["content"] == "refused":
+            raise inference.InferenceError("inference request failed: HTTPStatusError")
+        return _fake_stream(captured, finished=False)(messages, max_tokens=max_tokens)
+
+    async def summarize(_summary, older):
+        folded.extend((row.role, row.content) for row in older)
+        return "Earlier"
+
+    monkeypatch.setattr(inference, "stream_chat", stream)
+    monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve([]))
+    monkeypatch.setattr(router_module.summarizer, "summarize", summarize)
+    monkeypatch.setattr(router_module.limits, "should_compact", lambda _: compact)
+    monkeypatch.setattr(router_module.limits, "COMPACTION_KEEP_MESSAGES", 0)
+    session_id = _open(client, world, "dm")
+    first = [("user", "first"), ("assistant", _FAKE_REPLY)]
+
+    kinds = {}
+    for message in ("first", "refused", "last"):
+        frames = _parse_sse(_message(client, world, "dm", session_id, message).text)
+        kinds[message] = frames[-1]["type"]
+    assert kinds == {"first": "done", "refused": "error", "last": "done"}
+    if compact:
+        # The refused turn folds the first one too, before its own request.
+        assert set(folded) == set(first)
+        assert _roles(captured[-1]) == [("user", "last")]
+    else:
+        assert _roles(captured[-1]) == [*first, ("user", "last")]
+    # The person still sees the question that got no answer.
+    stored = _transcript(client, world, "dm", session_id).json()
+    assert ("user", "refused") in _roles(stored["messages"])
+    assert stored["turn_count"] == 2
+
+
+def test_an_answer_that_names_no_question_is_left_out():
+    def row(number, role, **note):
+        touched = [{"history_scope": "[]", **note}]
+        return ChatMessage(id=number, role=role, content="text", touched=touched)
+
+    question, answer = row(1, "user"), row(4, "assistant", question=1)
+    transcript = [question, row(2, "user"), row(3, "assistant"), answer]
+    assert router_module._answered(transcript) == [question, answer]
+
+
+@pytest.mark.parametrize(
+    "result", [inference.InferenceError("content is not text"), " \n"]
+)
+def test_older_turns_stay_when_there_is_no_summary(world, client, monkeypatch, result):
+    """A model that reasons can use up the short limit of a summary."""
+    captured = []
+    monkeypatch.setattr(inference, "stream_chat", _fake_stream(captured))
+    monkeypatch.setattr(inference, "complete", AsyncMock(side_effect=[result]))
+    monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve([]))
+    monkeypatch.setattr(router_module.limits, "should_compact", lambda _: True)
+    monkeypatch.setattr(router_module.limits, "COMPACTION_KEEP_MESSAGES", 0)
+    session_id = _open(client, world, "dm")
+    session = world.session.get(ChatSession, session_id)
+    summary = 'grant-snapshot-v2:[3,"dm",{}]\nThe party met the bard.'
+    session.rolling_summary = summary
+    world.session.commit()
+    for message in ("first", "last"):
+        response = _message(client, world, "dm", session_id, message)
+        assert _parse_sse(response.text)[-1]["type"] == "done"
+    assert _roles(captured[-1]) == [
+        ("user", "first"),
+        ("assistant", _FAKE_REPLY),
+        ("user", "last"),
+    ]
+    assert "The party met the bard." in str(captured[-1])
+    assert session.rolling_summary == summary
+
+
+@pytest.fixture(name="turn")
+def turn_fixture(world, monkeypatch):
+    """Start the turns of one session by hand, to hold one open."""
+    monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve([]))
+    campaign = world.rows["campaign_a"].id
+    caller = router_module.Caller(world.emails["dm"], str(world.rows["user_dm"].id))
+    db = world.session
+    scope = router_module.authorize_member(db, campaign, caller)
+    session = router_module.sessions.create_session(
+        db, campaign_id=campaign, app_user_id=caller.app_user_id
+    )
+    return lambda message: router_module._turn_stream(db, db, session, scope, message)
+
+
+@pytest.mark.asyncio
+async def test_turns_at_once_keep_each_answer_with_its_question(
+    world, client, turn, monkeypatch
+):
+    """One tab waits for its answer while another tab asks twice."""
+    captured = []
+
+    async def stream(messages, *, max_tokens):
+        captured.append(_roles(messages))
+        question = messages[-1]["content"]
+        if question == "refused":
+            raise inference.InferenceError("inference request failed: HTTPStatusError")
+        yield inference.TokenDelta(f"answer to {question}")
+        yield inference.Usage(prompt_tokens=10, completion_tokens=5)
+
+    monkeypatch.setattr(inference, "stream_chat", stream)
+    slow = turn("slow")
+    assert "answer to slow" in await anext(slow)
+    for message in ("refused", "quick"):
+        [frame async for frame in turn(message)]
+    # The slow answer is not stored yet, so its question waits too.
+    assert captured[-1] == [("user", "quick")]
+    [frame async for frame in slow]
+    [frame async for frame in turn("last")]
+    assert captured[-1] == [
+        ("user", "quick"),
+        ("assistant", "answer to quick"),
+        ("user", "slow"),
+        ("assistant", "answer to slow"),
+        ("user", "last"),
+    ]
+    # The rows are in the order of storage, so the transcript names the question.
+    (session,) = world.session.exec(select(ChatSession)).all()
+    rows = _transcript(client, world, "dm", session.id).json()["messages"]
+    questions = {row["id"]: row["content"] for row in rows if row["role"] == "user"}
+    assert list(questions.values()) == ["slow", "refused", "quick", "last"]
+    assert [
+        (questions[row["question"]], row["content"])
+        for row in rows
+        if row["role"] == "assistant"
+    ] == [
+        ("quick", "answer to quick"),
+        ("slow", "answer to slow"),
+        ("last", "answer to last"),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cached", [False, True], ids=["generated", "cached"])
+async def test_a_database_error_after_the_answer_ends_the_stream(
+    world, turn, monkeypatch, cached
+):
+    """It leaves the session row unreadable. No turn is charged for the answer."""
+    monkeypatch.setattr(inference, "stream_chat", _fake_stream())
+    if cached:
+        hit = cache.CachedResponse(_FAKE_REPLY)
+        monkeypatch.setattr(cache, "lookup", lambda *_: (None, hit))
+
+    append = router_module.sessions.append_message
+
+    def store(*args, role, content, **more):
+        # SQLite refuses half of an emoji, as PostgreSQL refuses a NUL character.
+        content = "\ud83d" if role == "assistant" else content
+        return append(*args, role=role, content=content, **more)
+
+    monkeypatch.setattr(router_module.sessions, "append_message", store)
+    frames = [_parse_sse(frame)[0]["type"] async for frame in turn("hi")]
+    assert frames == ["token", "error"]
+    world.session.rollback()
+    (session,) = world.session.exec(select(ChatSession)).all()
+    assert (session.turn_count, session.total_tokens) == (0, 0)
+    assert [row.role for row in world.session.exec(select(ChatMessage))] == ["user"]
+    assert world.session.exec(select(ChatResponseCache)).all() == []
+
+
+@pytest.mark.asyncio
+async def test_a_reader_that_leaves_frees_the_slot(turn, world, monkeypatch):
+    monkeypatch.setattr(inference, "stream_chat", _fake_stream())
+    slots = router_module.limits._breaker
+    held = slots.inflight
+    left = turn("hi")
+    assert _parse_sse(await anext(left))[0]["type"] == "token"
+    assert slots.inflight == held + 1
+    await left.aclose()
+    assert slots.inflight == held
+    assert [row.role for row in world.session.exec(select(ChatMessage))] == ["user"]
+
+
+def _one_turn(world, client, monkeypatch, *events):
+    """Ask one question, and return the SSE frames and what the turn left."""
+
+    async def stream(messages, *, max_tokens):
+        for event in events:
+            if isinstance(event, Exception):
+                raise event
+            yield event
+
+    monkeypatch.setattr(inference, "stream_chat", stream)
+    monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve([]))
+    session_id = _open(client, world, "player_a")
+    frames = _parse_sse(_message(client, world, "player_a", session_id).text)
+    left = _transcript(client, world, "player_a", session_id).json()
+    return frames, {
+        "messages": [
+            (m["role"], m["content"], m["finished"]) for m in left["messages"]
+        ],
+        "counters": (left["turn_count"], left["total_tokens"]),
+        "cached": len(world.session.exec(select(ChatResponseCache)).all()),
+    }
+
+
+@pytest.mark.parametrize("reply", ["", " \n"])
+@pytest.mark.parametrize(
+    "usage,counters",
+    [
+        (inference.Usage(10, 5), (0, 15)),
+        (inference.Usage(10, 5, finished=False), (0, 15)),
+        (inference.Usage(10, 5, estimated=True), (0, 15)),
+        # Without counts only the number of turns can end the session.
+        (inference.Usage(0, 0), (1, 0)),
+    ],
+    ids=["complete", "cut", "estimated", "no-counts"],
+)
+def test_a_reply_without_text_costs_its_tokens_or_a_turn(
+    world, client, monkeypatch, reply, usage, counters
+):
+    """A model that reasons until ``max_tokens`` sends counts and no text."""
+    events = [inference.TokenDelta(reply), usage]
+    frames, left = _one_turn(world, client, monkeypatch, *events)
+    assert (frames[-1]["type"], frames[-1]["data"]["code"]) == ("error", "error")
+    assert left == {
+        "messages": [("user", "hi", True)],
+        "counters": counters,
+        "cached": 0,
+    }
+
+
+def test_half_an_answer_leaves_only_the_question(world, client, monkeypatch):
+    events = [inference.TokenDelta("Goblins are"), inference.InferenceError("cut")]
+    frames, left = _one_turn(world, client, monkeypatch, *events)
+    assert [frame["type"] for frame in frames] == ["token", "error"]
+    assert left == {
+        "messages": [("user", "hi", True)],
+        "counters": (0, 0),
+        "cached": 0,
+    }
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        inference.Usage(10, 5),
+        inference.Usage(10, 5, estimated=True),
+        inference.Usage(10, 5, finished=False),
+    ],
+    ids=["complete", "estimated", "cut"],
+)
+def test_a_cut_answer_is_marked_and_not_cached(
+    world, client, monkeypatch, caplog, usage
+):
+    caplog.set_level("INFO", logger=router_module.__name__)
+    events = [inference.TokenDelta("Goblins are"), usage]
+    frames, left = _one_turn(world, client, monkeypatch, *events)
+    assert frames[-1] == {
+        "type": "done",
+        "data": {"turn_count": 1, "total_tokens": 15, "finished": usage.finished},
+    }
+    assert left == {
+        "messages": [
+            ("user", "hi", True),
+            ("assistant", "Goblins are", usage.finished),
+        ],
+        "counters": (1, 15),
+        "cached": int(usage.finished),
+    }
+    assert f"finished={usage.finished}" in caplog.text
+
+
 def test_credential_over_plain_http_streams_a_clear_error(world, client, monkeypatch):
     sent: list = []
     monkeypatch.setattr(retrieval, "retrieve", _fake_retrieve([]))
@@ -707,7 +993,7 @@ def test_credential_over_plain_http_streams_a_clear_error(world, client, monkeyp
         "type": "error",
         "data": {
             "code": "inference_unavailable",
-            "message": "Chat inference is unavailable. Please try again later.",
+            "message": "Chat is unavailable. Please send your question again later.",
         },
     }
     assert sent == []

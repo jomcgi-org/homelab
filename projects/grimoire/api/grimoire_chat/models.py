@@ -126,9 +126,10 @@ class ChatMessage(SQLModel, table=True):
     role: str
     content: str
     tokens: int = Field(default=0, sa_column_kwargs=_default("0"))
-    # Grounding for an assistant turn: the corpus passages/entities it touched, as
-    # a [{id, title}, ...] array (empty for user turns), so a reload renders the
-    # same GROUNDED IN chips the live turn showed.
+    # The first entry holds the reader's grants and the note of an answer (see
+    # sessions.append_message). The rest is the grounding of an assistant turn: the
+    # corpus passages/entities it touched, as [{id, title}, ...], so a reload
+    # renders the same GROUNDED IN chips the live turn showed.
     touched: list = _touched()
     created_at: datetime = _timestamp()
 
