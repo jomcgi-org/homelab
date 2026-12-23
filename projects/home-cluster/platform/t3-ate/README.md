@@ -115,6 +115,8 @@ Inside any T3 thread backed by `t3-ate-acp`, use these slash commands to inspect
 | `/ate-agents` | — | List all allowlisted kagent Agents, harnesses, atespaces, repo patterns, and egress summaries |
 | `/ate-factory` (`/ate-actors`) | `[atespace \| inspect\|suspend\|revert <atespace>/<actor>]` | View live factory and T3 Substrate actors across allowlisted & monitored atespaces, inspect one actor's egress/placement, or suspend/revert it |
 
+A stop names the turn that its own prompt started, and waits up to 8 s until the bridge confirms it. The bridge keeps sessions in memory. After a bridge restart, the first message on an older thread fails with a notice, and the next one starts a new session without the old history.
+
 ## Factory Project & Live Thread Sync (`t3-ate-sync`)
 
 `t3-ate-acp` exposes both bridge-owned kagent sessions and cluster/factory Substrate actors (`actor:<atespace>/<name>`) through ACP `session/list`, `session/load`, and `session/resume`:

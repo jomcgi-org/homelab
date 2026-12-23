@@ -31,6 +31,7 @@ type mockBridge struct {
 	details     map[string]*protocol.ThreadDetail
 	histories   map[string]*protocol.HistoryResponse
 	createCalls []protocol.CreateThreadRequest
+	byRequestID map[string]*protocol.ThreadDetail
 	historyHits int
 	cancelCalls []struct {
 		sessionID string
@@ -87,8 +88,9 @@ func newMockBridge() *mockBridge {
 				},
 			},
 		},
-		details:   make(map[string]*protocol.ThreadDetail),
-		histories: make(map[string]*protocol.HistoryResponse),
+		details:     make(map[string]*protocol.ThreadDetail),
+		histories:   make(map[string]*protocol.HistoryResponse),
+		byRequestID: make(map[string]*protocol.ThreadDetail),
 	}
 }
 
@@ -114,6 +116,9 @@ func (m *mockBridge) CreateThread(ctx context.Context, req protocol.CreateThread
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.createCalls = append(m.createCalls, req)
+	if first := m.byRequestID[req.RequestID]; first != nil {
+		return first, nil // the bridge does the same, also when that thread is deleted
+	}
 	m.nextSeq++
 	id := fmt.Sprintf("ksess-%d", m.nextSeq)
 	summary := protocol.ThreadSummary{
@@ -158,6 +163,7 @@ func (m *mockBridge) CreateThread(ctx context.Context, req protocol.CreateThread
 		},
 	}
 	m.details[id] = detail
+	m.byRequestID[req.RequestID] = detail
 	return detail, nil
 }
 
@@ -474,7 +480,7 @@ func (h *testHarness) readMessage() rawEnvelope {
 			}
 		}
 		return env
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		h.t.Fatalf("timed out waiting for JSON-RPC message on stdout")
 		return rawEnvelope{}
 	}
@@ -684,8 +690,8 @@ func TestModelAndConfigSwitchingBeforeAndAfterMaterialization(t *testing.T) {
 	if cc.AgentID != "ops/sre" {
 		t.Errorf("CreateThread AgentID = %q, want ops/sre", cc.AgentID)
 	}
-	if cc.RequestID != newRes.SessionID {
-		t.Errorf("CreateThread RequestID = %q, want %q", cc.RequestID, newRes.SessionID)
+	if cc.RequestID == "" || cc.RequestID == newRes.SessionID {
+		t.Errorf("CreateThread RequestID = %q, want a new key for the new agent", cc.RequestID)
 	}
 	wantTitle := "[t3:" + newRes.SessionID + "] Check cluster pod health"
 	if cc.Title != wantTitle {

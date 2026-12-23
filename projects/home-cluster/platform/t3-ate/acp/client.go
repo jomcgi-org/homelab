@@ -84,6 +84,15 @@ func (e *BridgeError) Error() string {
 	return fmt.Sprintf("bridge error (%d): %s", e.StatusCode, e.Message)
 }
 
+// bridgeStatus returns the HTTP status of a bridge error, or 0 for any other error.
+func bridgeStatus(err error) int {
+	var bErr *BridgeError
+	if errors.As(err, &bErr) {
+		return bErr.StatusCode
+	}
+	return 0
+}
+
 const (
 	defaultTokenCmdTTL     = 60 * time.Second
 	defaultTokenCmdTimeout = 10 * time.Second

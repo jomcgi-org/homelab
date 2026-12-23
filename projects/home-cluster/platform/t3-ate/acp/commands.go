@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -440,6 +441,9 @@ func (s *Server) cmdDelete(ctx context.Context, acpSessionID, kagentSessionID, a
 	}
 
 	resp, err := s.bridge.DeleteThread(ctx, kagentSessionID, force)
+	if bridgeStatus(err) == http.StatusNotFound {
+		resp, err = &protocol.ActionResponse{SessionID: kagentSessionID, Message: "the bridge did not have this session any more"}, nil
+	}
 	if err != nil {
 		return "", err
 	}
