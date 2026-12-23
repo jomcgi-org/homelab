@@ -59,6 +59,7 @@ configMapGenerator:
       - runbooks/FactoryReviewerGitHubFailing.json
       - runbooks/FactoryReviewStarved.json
       - runbooks/FactorySessionMergeUnclosed.json
+      - runbooks/GarageBootstrapStale.json
       - runbooks/GarageClusterUnhealthy.json
       - runbooks/GarageNodeDown.json
       - runbooks/GaragePodRestarting.json

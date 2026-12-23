@@ -17,6 +17,7 @@ configMapGenerator:
       - direct-delivery.yml
       - egress-scan.yml
       - etcd-snapshots.yml
+      - garage-bootstrap.yml
       - garage.yml
       - nodes.yml
       - otel.yml

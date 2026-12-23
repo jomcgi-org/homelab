@@ -1,0 +1,67 @@
+rule_files: [garage-bootstrap.yml]
+evaluation_interval: 1m
+tests:
+  - name: each Garage alerts for its own runs, and a success clears it
+    interval: 1m
+    input_series:
+      # Runs succeed until minute 10, then fail until minute 105.
+      - series: 'kube_cronjob_status_last_successful_time{job="kube-state-metrics",namespace="garage",cronjob="garage-bootstrap"}'
+        values: "0x9 600x94 6300x15"
+      - series: 'kube_cronjob_created{job="kube-state-metrics",namespace="garage",cronjob="garage-bootstrap"}'
+        values: "0x120"
+      # One failed run in three.
+      - series: 'kube_cronjob_status_last_successful_time{job="kube-state-metrics",namespace="garage-snapshots",cronjob="garage-bootstrap"}'
+        values: "0x29 1800x29 3600x29 5400x30"
+      - series: 'kube_cronjob_status_last_successful_time{job="kube-state-metrics",namespace="other",cronjob="garage-bootstrap"}'
+        values: "0x120"
+      # Another CronJob that succeeds each minute must not hide the failure.
+      - series: 'kube_cronjob_status_last_successful_time{job="kube-state-metrics",namespace="garage",cronjob="other"}'
+        values: "0+60x120"
+    alert_rule_test:
+      - eval_time: 99m
+        alertname: GarageBootstrapStale
+        exp_alerts: []
+      - eval_time: 100m
+        alertname: GarageBootstrapStale
+        exp_alerts:
+          - exp_labels:
+              namespace: garage
+              severity: warning
+            exp_annotations:
+              summary: "No garage-bootstrap run in garage has succeeded for 90 minutes (threshold 60 minutes)"
+              action: "Read the log of the newest garage-bootstrap Job. Until a run succeeds, a new claim can have no key and a withdrawn one can keep its access."
+              graph: '(time() - (max by (namespace) (kube_cronjob_status_last_successful_time{job="kube-state-metrics",namespace="garage",cronjob="garage-bootstrap"}) or max by (namespace) (kube_cronjob_created{job="kube-state-metrics",namespace="garage",cronjob="garage-bootstrap"}))) / 60'
+              threshold: "60"
+              runbook: "https://factory-runbooks.jomcgi.dev/GarageBootstrapStale"
+      - eval_time: 105m
+        alertname: GarageBootstrapStale
+        exp_alerts: []
+  - name: a CronJob that never succeeded counts from its creation
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_created{job="kube-state-metrics",namespace="garage-snapshots",cronjob="garage-bootstrap"}'
+        values: "0x100"
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="GarageBootstrapStale", alertstate="firing"}'
+        eval_time: 89m
+        exp_samples: []
+      - expr: 'ALERTS{alertname="GarageBootstrapStale", alertstate="firing"}'
+        eval_time: 90m
+        exp_samples:
+          - labels: 'ALERTS{alertname="GarageBootstrapStale",alertstate="firing",namespace="garage-snapshots",severity="warning"}'
+            value: 1
+  - name: the first run after a full outage may take 16 minutes
+    interval: 1m
+    input_series:
+      # No sample while the cluster is down, from minute 1 to minute 119.
+      - series: 'kube_cronjob_status_last_successful_time{job="kube-state-metrics",namespace="garage",cronjob="garage-bootstrap"}'
+        values: "0 _x119 0x15 8160x60"
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="GarageBootstrapStale", alertstate="pending"}'
+        eval_time: 135m
+        exp_samples:
+          - labels: 'ALERTS{alertname="GarageBootstrapStale",alertstate="pending",namespace="garage",severity="warning"}'
+            value: 1
+      - expr: 'ALERTS{alertname="GarageBootstrapStale"}'
+        eval_time: 136m
+        exp_samples: []
