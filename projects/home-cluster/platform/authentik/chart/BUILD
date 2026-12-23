@@ -5,6 +5,11 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # whose Django is not a Bazel dependency.
 # gazelle:exclude runtime/social.py
 
+exports_files(
+    ["templates/cnpg-cluster.yaml"],
+    visibility = ["//projects/home-cluster/platform/cloudnative-pg/tests:__pkg__"],
+)
+
 argocd_app(
     name = "authentik-factory",
     chart = "projects/home-cluster/platform/authentik/chart",

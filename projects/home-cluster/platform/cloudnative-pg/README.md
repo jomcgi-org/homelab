@@ -23,6 +23,11 @@ A deleted CRD deletes every object of its kind, including each database `Cluster
 2. Write the two files again from the new render.
 3. Check the CRD diff for removed versions or fields that existing objects use.
 
+Version 1.32 [removes the in-tree backups](https://cloudnative-pg.io/plugin-barman-cloud/docs/migration/)
+(`barmanObjectStore`). `authentik-pg` and `grimoire` still use them, so move both
+to the barman-cloud plugin first. `tests/backup_support_test.py` rejects the
+upgrade while one of them still does.
+
 ## Preview automated pruning
 
 Run `bazel test //projects:vendored_crds_test` from the repository root.

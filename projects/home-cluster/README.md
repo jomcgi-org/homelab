@@ -1003,7 +1003,7 @@ and a completed base backup in Garage. Recovery also needs the existing
 `authentik-secrets`, including `AUTHENTIK_SECRET_KEY` and the OIDC client
 secrets. Their 1Password copies and an isolated restore drill remain on
 [#7952](https://github.com/jomcgi-org/homelab/issues/7952). The same archive
-incarnation rule and migration to the barman-cloud plugin before CNPG 1.31
+incarnation rule and migration to the barman-cloud plugin before CNPG 1.32
 apply to Authentik.
 
 ### factory-db

@@ -1,4 +1,5 @@
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 sh_test(
     name = "render_test",
@@ -23,4 +24,15 @@ sh_test(
         "@cloudnative_pg_chart_0_30_0//file",
         "@multitool//tools/helm",
     ],
+)
+
+py_test(
+    name = "backup_support_test",
+    srcs = ["backup_support_test.py"],
+    data = [
+        "//projects/grimoire/data/resources:database.yaml",
+        "//projects/home-cluster/platform/authentik/chart:templates/cnpg-cluster.yaml",
+        "//projects/home-cluster/platform/cloudnative-pg/resources/upstream:operator.yaml",
+    ],
+    deps = ["@pip//pytest"],
 )
