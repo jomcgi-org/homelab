@@ -1,15 +1,20 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -29,29 +34,71 @@ func TestMain(m *testing.M) {
 }
 
 // bucketPath maps ":s3:<bucket>/<key>" to the local bucket directory.
-func bucketPath(remote string) string {
-	key := strings.TrimPrefix(remote, ":s3:"+os.Getenv("BUCKET"))
-	return filepath.Join(os.Getenv("FAKE_BUCKET_DIR"), key)
+func bucketPath(path string) string {
+	if key, ok := strings.CutPrefix(path, ":s3:"+os.Getenv("BUCKET")); ok {
+		return filepath.Join(os.Getenv("FAKE_BUCKET_DIR"), key)
+	}
+	return path
 }
 
+// count adds one call of a tool and returns the total.
+func count(tool string) int {
+	path := filepath.Join(os.Getenv("FAKE_STATE_DIR"), tool)
+	data, _ := os.ReadFile(path)
+	if err := os.WriteFile(path, append(data, '.'), 0o600); err != nil {
+		panic(err)
+	}
+	return len(data) + 1
+}
+
+// files lists every file under a directory. An absent directory is an empty prefix.
+func files(root string) []string {
+	var names []string
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			name, _ := filepath.Rel(root, path)
+			names = append(names, name)
+		}
+		return nil
+	})
+	return names
+}
+
+// Call number FAKE_FAIL_AT copies at most one file and then fails, as rclone
+// does when a node or the bucket goes away.
 func fakeRclone(args []string) int {
+	failing := strconv.Itoa(count("rclone")) == os.Getenv("FAKE_FAIL_AT")
 	var err error
 	switch args[0] {
-	case "lsjson":
-		_, err = os.Stdout.WriteString("[]")
 	case "copy":
-		src, dest := args[1], bucketPath(args[2])
-		err = filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return err
+		src, dest := bucketPath(args[1]), bucketPath(args[2])
+		names := files(src)
+		if slices.Contains(args, "--files-from-raw") {
+			list, _ := io.ReadAll(os.Stdin)
+			wanted := strings.Split(string(list), "\n")
+			names = slices.DeleteFunc(names, func(name string) bool { return !slices.Contains(wanted, name) })
+		}
+		if failing && len(names) > 1 {
+			names = names[:1]
+		}
+		for _, name := range names {
+			from, to := filepath.Join(src, name), filepath.Join(dest, name)
+			if slices.Contains(args, "--immutable") {
+				data, _ := os.ReadFile(from)
+				if held, readErr := os.ReadFile(to); readErr == nil && !bytes.Equal(held, data) {
+					err = errors.Join(err, fmt.Errorf("immutable file modified: %s", name))
+					continue
+				}
 			}
-			rel, _ := filepath.Rel(src, path)
-			return copyFile(path, filepath.Join(dest, rel))
-		})
+			err = errors.Join(err, copyFile(from, to))
+		}
 	case "copyto":
 		err = copyFile(args[1], bucketPath(args[2]))
 	default:
 		err = fmt.Errorf("unexpected rclone command %q", args[0])
+	}
+	if failing {
+		err = errors.Join(err, errors.New("interrupted"))
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -71,20 +118,39 @@ func copyFile(src, dest string) error {
 	return os.WriteFile(dest, data, 0o600)
 }
 
-// fakeConvert writes the smallest valid WebP container. FAKE_WEBP_EXIF adds an
-// EXIF chunk, which the exporter must refuse to publish.
+// container builds a WebP file from chunks: a four-letter kind, then the data.
+func container(chunks ...string) []byte {
+	body := []byte("RIFF\x00\x00\x00\x00WEBP")
+	for _, chunk := range chunks {
+		body = append(body, chunk[:4]...)
+		body = binary.LittleEndian.AppendUint32(body, uint32(len(chunk)-4))
+		body = append(body, chunk[4:]...)
+		if len(chunk)%2 == 1 {
+			body = append(body, 0)
+		}
+	}
+	binary.LittleEndian.PutUint32(body[4:], uint32(len(body)-8))
+	return body
+}
+
+// fakeConvert writes a WebP container with a frame as long as the original.
+// FAKE_WEBP_CHUNK adds a chunk, which the exporter must refuse to publish. An
+// original that holds "broken" does not render.
 func fakeConvert(args []string) int {
-	if _, err := os.Stat(strings.TrimSuffix(args[0], "[0]")); err != nil {
+	count("convert")
+	original, err := os.ReadFile(strings.TrimSuffix(args[0], "[0]"))
+	if err == nil && bytes.Contains(original, []byte("broken")) {
+		err = errors.New("no decode delegate")
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	chunks := []byte("VP8 \x02\x00\x00\x00ab")
-	if os.Getenv("FAKE_WEBP_EXIF") != "" {
-		chunks = append(chunks, []byte("EXIF\x02\x00\x00\x00gp")...)
+	chunks := []string{"VP8 " + strings.Repeat("a", len(original))}
+	if extra := os.Getenv("FAKE_WEBP_CHUNK"); extra != "" {
+		chunks = append(chunks, extra)
 	}
-	body := append([]byte("RIFF\x00\x00\x00\x00WEBP"), chunks...)
-	binary.LittleEndian.PutUint32(body[4:], uint32(len(body)-8))
-	if err := os.WriteFile(args[len(args)-1], body, 0o600); err != nil {
+	if err := os.WriteFile(args[len(args)-1], container(chunks...), 0o600); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
@@ -121,6 +187,7 @@ func setup(t *testing.T) (*sql.DB, string) {
 	t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("BUCKET", "trips-public")
 	t.Setenv("FAKE_BUCKET_DIR", bucket)
+	t.Setenv("FAKE_STATE_DIR", t.TempDir())
 	t.Setenv("TRIPS_ORIGINALS", originals)
 	t.Setenv("TRIPS_PUBLIC_BASE", "https://trips-data.example")
 	t.Setenv("AWS_ENDPOINT_URL", "http://garage.invalid")
@@ -238,14 +305,16 @@ func TestExportPublishesApprovedOnly(t *testing.T) {
 	}
 }
 
-// A derivative that keeps EXIF stops the export before anything is published.
+// A derivative that keeps metadata stops the export before anything is published.
 func TestExportRefusesRetainedMetadata(t *testing.T) {
 	db, bucket := setup(t)
-	t.Setenv("FAKE_WEBP_EXIF", "1")
-	if err := export(context.Background(), db, t.TempDir()); err == nil || !strings.Contains(err.Error(), "retained metadata") {
-		t.Fatalf("export with EXIF derivative: %v", err)
-	}
-	if entries, _ := os.ReadDir(bucket); len(entries) != 0 {
-		t.Fatalf("export published %d objects after refusing a derivative", len(entries))
+	for _, chunk := range []string{"EXIFgps", "XMP <x:xmpmeta/>", "ICCPcamera", "note home"} {
+		t.Setenv("FAKE_WEBP_CHUNK", chunk)
+		if err := export(context.Background(), db, t.TempDir()); err == nil || !strings.Contains(err.Error(), "retained metadata") {
+			t.Fatalf("export with a derivative that holds %q: %v", chunk, err)
+		}
+		if objects := files(bucket); len(objects) != 0 {
+			t.Fatalf("export published %v after refusing %q", objects, chunk)
+		}
 	}
 }

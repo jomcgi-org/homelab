@@ -13,7 +13,7 @@ flowchart LR
 | Component | Untrusted input | Credentials held |
 | --- | --- | --- |
 | ingest | Authenticated multipart uploads | Private originals volume and Trips database writer |
-| export | Trip metadata and approved photo bytes | Read access to private state and the public Garage claim's writer key |
+| export | Trip metadata and approved photo bytes | Read access to private state and the public Garage claim's read and write key |
 
 ## Direction
 

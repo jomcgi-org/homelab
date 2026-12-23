@@ -15,9 +15,15 @@ and create the suspended daily export after preparing private storage.
 The 03:00 UTC exporter reads approved trip metadata (including highlights and
 default photos) and individually approved points in one PostgreSQL statement.
 New uploads create no approvals. Only stripped WebP variants and public JSON
-enter the Garage claim. The exporter writes latest.json after the payloads.
-Allow scratch disk for all missing derivatives. The exporter reuses objects already
-in its claim and retains payloads referenced by cached manifests.
+enter the Garage claim. The exporter writes latest.json after the payloads. It
+retains payloads referenced by cached manifests.
+
+The exporter handles 100 photos at a time. It reads their public derivatives
+back, checks them again, renders the missing or refused ones and uploads them.
+Thus an interrupted export continues where it stopped, and scratch holds the
+derivatives of 100 photos at most. The log names each derivative that the
+exporter replaces. Purge its URL from the Cloudflare cache, which can keep the
+old bytes for a year.
 
 ## Validation
 
@@ -30,10 +36,12 @@ replay that changes a published field, such as tags, revokes the approval in
 the same transaction. An unreadable camera time falls back to the upload time,
 and a replay of the same bytes keeps the stored time.
 
-The export test runs the exporter against a real PostgreSQL with approved and
-unapproved trips and points. It checks that the bucket holds only WebP
+The export tests run the exporter against a real PostgreSQL with approved and
+unapproved trips and points. They check that the bucket holds only WebP
 variants of approved images and JSON with approved points and published
-fields, and that a derivative with EXIF stops the export.
+fields. A derivative with EXIF, XMP, an ICC profile or an unknown chunk stops
+the export, and one that is public already is replaced. A failure at any rclone
+call leaves a manifest whose payloads are all complete.
 
 ## Cutover
 

@@ -7,15 +7,17 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -49,9 +51,13 @@ func write(root, name string, data any) (string, error) {
 	return key, os.WriteFile(path, body, 0o600)
 }
 
+const immutable = "Cache-Control: public, max-age=31536000, immutable"
+
 func garage(ctx context.Context, args ...string) *exec.Cmd {
-	args = append(args, "--s3-no-check-bucket", "--s3-provider", "Other", "--s3-env-auth", "--s3-endpoint", os.Getenv("AWS_ENDPOINT_URL"))
-	return exec.CommandContext(ctx, "rclone", args...)
+	args = append(args, "--quiet", "--s3-no-check-bucket", "--s3-provider", "Other", "--s3-env-auth", "--s3-endpoint", os.Getenv("AWS_ENDPOINT_URL"))
+	cmd := exec.CommandContext(ctx, "rclone", args...)
+	cmd.Stderr = os.Stderr
+	return cmd
 }
 
 type preset struct{ name, geometry, quality string }
@@ -64,7 +70,8 @@ var presets = []preset{
 	{"full", "", "90"},
 }
 
-// Check the generated RIFF container before allowing any bytes onto the mirror.
+// Check the RIFF container before allowing any bytes onto the mirror. Only the
+// chunks of a still image pass, so no profile, text or unknown chunk does.
 func webpSize(path string) (int64, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -89,11 +96,12 @@ func webpSize(path string) (int64, error) {
 			return 0, err
 		}
 		size := int64(binary.LittleEndian.Uint32(chunk[4:]))
-		switch string(chunk[:4]) {
-		case "EXIF", "XMP ":
-			return 0, fmt.Errorf("photo retained metadata")
-		case "VP8 ", "VP8L":
+		switch kind := string(chunk[:4]); {
+		case kind == "VP8 ", kind == "VP8L":
 			frame = size > 0
+		case kind == "ALPH", kind == "VP8X" && size == 10:
+		default:
+			return 0, fmt.Errorf("photo retained metadata: %q chunk of %d bytes", kind, size)
 		}
 		padded := size + size%2
 		remaining -= 8 + padded
@@ -111,7 +119,7 @@ func webpSize(path string) (int64, error) {
 }
 
 func render(ctx context.Context, root, key string, p preset) (int64, error) {
-	dir := filepath.Join(root, "trips/photos", key)
+	dir := filepath.Join(root, key)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return 0, err
 	}
@@ -121,10 +129,66 @@ func render(ctx context.Context, root, key string, p preset) (int64, error) {
 		args = append(args, "-resize", p.geometry)
 	}
 	args = append(args, "-quality", p.quality, path)
-	if err := exec.CommandContext(ctx, "convert", args...).Run(); err != nil {
-		return 0, fmt.Errorf("render %s: %w", p.name, err)
+	if out, err := exec.CommandContext(ctx, "convert", args...).CombinedOutput(); err != nil {
+		return 0, fmt.Errorf("%w: %s", err, out)
 	}
 	return webpSize(path)
+}
+
+func derivative(key string, p preset) string { return key + "/" + p.name + ".webp" }
+
+// photoBatch bounds the scratch space and the work that an interruption loses.
+var photoBatch = 100
+
+// publishPhotos makes the derivatives of these photos public. It reads back and
+// checks the ones that the bucket holds, because an older check can have let
+// one through. It renders the ones that are missing or refused.
+func publishPhotos(ctx context.Context, scratch, dest string, keys []string) (total, largest int64, err error) {
+	defer os.RemoveAll(scratch)
+	public, fresh := filepath.Join(scratch, "public"), filepath.Join(scratch, "fresh")
+	if err = os.MkdirAll(fresh, 0o700); err != nil {
+		return 0, 0, err
+	}
+	var names []string
+	for _, key := range keys {
+		for _, p := range presets {
+			names = append(names, derivative(key, p))
+		}
+	}
+	read := garage(ctx, "copy", dest, public, "--files-from-raw", "-")
+	read.Stdin = strings.NewReader(strings.Join(names, "\n"))
+	if err = read.Run(); err != nil {
+		return 0, 0, fmt.Errorf("read public derivatives: %w", err)
+	}
+	for _, key := range keys {
+		for _, p := range presets {
+			name := derivative(key, p)
+			size, err := webpSize(filepath.Join(public, name))
+			if err != nil {
+				if !errors.Is(err, fs.ErrNotExist) {
+					log.Printf("replace public derivative %s: %v", name, err)
+				}
+				if size, err = render(ctx, fresh, key, p); err != nil {
+					return 0, 0, fmt.Errorf("render %s: %w", name, err)
+				}
+			}
+			total += size
+			largest = max(largest, size)
+		}
+	}
+	if err = garage(ctx, "copy", fresh, dest, "--checksum", "--header-upload", immutable).Run(); err != nil {
+		return 0, 0, fmt.Errorf("publish derivatives: %w", err)
+	}
+	return total, largest, nil
+}
+
+// photoMode has the limits of validateExport in
+// projects/jomcgi-site/data/trips.mjs, which rejects a manifest that disagrees.
+func photoMode(photos int, total, largest int64) (mode, base string) {
+	if photos*len(presets) > 10000 || total > 1<<30 || largest > 25<<20 {
+		return "public", strings.TrimRight(os.Getenv("TRIPS_PUBLIC_BASE"), "/") + "/trips/photos"
+	}
+	return "snapshot", "/data/trips/photos"
 }
 
 func export(ctx context.Context, db *sql.DB, root string) error {
@@ -179,45 +243,24 @@ func export(ctx context.Context, db *sql.DB, root string) error {
 	}
 	delete(photos, "")
 	images := []string{}
-	dest := ":s3:" + os.Getenv("BUCKET")
-	listing, err := garage(ctx, "lsjson", dest, "--recursive", "--files-only", "--include", "/trips/photos/**").Output()
-	if err != nil {
-		return fmt.Errorf("list existing derivatives: %w", err)
-	}
-	var objects []struct {
-		Path string
-		Size int64
-	}
-	if err = json.Unmarshal(listing, &objects); err != nil {
-		return err
-	}
-	existing := make(map[string]int64, len(objects))
-	for _, o := range objects {
-		existing[o.Path] = o.Size
-	}
-	var total, largest int64
 	for key := range photos {
 		if !imageKey.MatchString(key) {
 			return fmt.Errorf("invalid approved image key")
 		}
 		images = append(images, key)
-		for _, p := range presets {
-			size := existing["trips/photos/"+key+"/"+p.name+".webp"]
-			if size == 0 {
-				size, err = render(ctx, root, key, p)
-				if err != nil {
-					return err
-				}
-			}
-			total += size
-			largest = max(largest, size)
+	}
+	slices.Sort(images)
+	dest := ":s3:" + os.Getenv("BUCKET")
+	var total, largest int64
+	for batch := range slices.Chunk(images, photoBatch) {
+		size, most, err := publishPhotos(ctx, filepath.Join(root, "photos"), dest+"/trips/photos", batch)
+		if err != nil {
+			return err
 		}
+		total += size
+		largest = max(largest, most)
 	}
-	sort.Strings(images)
-	mode, base := "snapshot", "/data/trips/photos"
-	if len(images)*5 > 10000 || total > 1<<30 || largest > 25<<20 {
-		mode, base = "public", strings.TrimRight(os.Getenv("TRIPS_PUBLIC_BASE"), "/")+"/trips/photos"
-	}
+	mode, base := photoMode(len(images), total, largest)
 	manifest := object{
 		"files":  object{"trips": files, "index": indexKey},
 		"images": images, "asOf": time.Now().UTC(), "refreshSeconds": 86400,
@@ -228,7 +271,7 @@ func export(ctx context.Context, db *sql.DB, root string) error {
 	if err != nil {
 		return err
 	}
-	if err = garage(ctx, "copy", filepath.Join(root, "trips"), dest+"/trips", "--immutable", "--checksum", "--header-upload", "Cache-Control: public, max-age=31536000, immutable").Run(); err != nil {
+	if err = garage(ctx, "copy", filepath.Join(root, "trips"), dest+"/trips", "--immutable", "--checksum", "--header-upload", immutable).Run(); err != nil {
 		return err
 	}
 	path := filepath.Join(root, "latest.json")
