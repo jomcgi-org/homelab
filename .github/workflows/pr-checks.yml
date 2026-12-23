@@ -378,8 +378,15 @@ jobs:
             "${warm_bazel}" test "${common_nativelink_flags[@]}" \
               //bazel/helm/gazelle:gazelle_test
 
-          run_parity_gate "check_publishers" \
-            env PATH="${warm_bazel_bin}:${PATH}" ./bazel/tools/mandoline/check-publishers.sh
+          if [[ "${EVENT_NAME}" == "merge_group" || "${EVENT_NAME}" == "workflow_dispatch" ]] || \
+            git diff --name-only "${merge_base}" HEAD -- \
+              MODULE.bazel BUILD BUILD.bazel \
+              ':(glob)**/BUILD' ':(glob)**/BUILD.bazel' ':(glob)**/*.bzl' \
+              ':(glob)**/image.toml' \
+              bazel/tools/mandoline/ bazel/sync/ bazel/images/ | grep -q .; then
+            run_parity_gate "check_publishers" \
+              env PATH="${warm_bazel_bin}:${PATH}" ./bazel/tools/mandoline/check-publishers.sh
+          fi
 
           if git diff --name-only origin/main HEAD -- \
             .npmrc pnpm-lock.yaml pnpm-workspace.yaml package.json bazel/patches/ \
