@@ -24,9 +24,9 @@ sepa:
 # Off since HOME-477. True suspends every CronJob and removes the bootstrap
 # hook.
 suspendWriters: false
-# The bootstrap hook reads the hub's schema-v2 walk snapshot once, only while
-# Garage has no generation. It reads the unchanged public copy that the
-# jomcgi.dev site publishes, and checks the SHA-256 prefix in the file name.
+# The bootstrap hook reads the last generation once, only while Garage has none.
+# It reads the unchanged public copy that the jomcgi.dev site publishes, and
+# checks the SHA-256 prefix in the file name.
 # The hook holds no R2 credential. For the seed, its egress adds only this
 # host, port 443.
 seed:
@@ -34,7 +34,7 @@ seed:
 # UTC. met.no allows 20 requests/s for each application. Each refresh job
 # starts up to about 15/s, so no two may overlap. See "met.no budget" in
 # docs/static-page-writers.md.
-# Both the monthly scrape and first-install bootstrap run the full catalogue.
+# The monthly scrape takes about 20 minutes when the site answers.
 catalogueDeadlineSeconds: 14400
 jobs:
   # Monthly, after the 05:40 refresh. The scrape does not use met.no. If it
@@ -61,9 +61,9 @@ ukv:
 # The DoBIH v18.6 hill index (HOME-1070). Joe accepted its CC BY 4.0 terms
 # with the attribution in the index (HOME-1113). The catalogue and the
 # bootstrap hook download the public CSV archive, check its SHA-256 and
-# publish hills-<sha256>.json beside the walks. They also record each walk's
-# summit names. A new DoBIH release at the same URL fails the check, and the
-# writer keeps the last index until a reviewed change updates the digest.
+# publish hills-<sha256>.json beside the walks. The catalogue also records each
+# walk's summit names. A new DoBIH release at the same URL fails the check, and
+# the writer keeps the last index until a reviewed change updates the digest.
 hills:
   enabled: true
   url: https://www.hill-bagging.co.uk/dobih-downloads/hillcsv.zip

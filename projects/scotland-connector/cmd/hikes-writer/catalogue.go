@@ -322,7 +322,7 @@ type crawl struct {
 }
 
 func catalogue() (crawl, error) {
-	return crawlCatalogue(fetch, 500*time.Millisecond)
+	return crawlCatalogue(fetch, pageDelay)
 }
 
 func crawlCatalogue(fetchPage func(string, func(io.Reader) error) error, delay time.Duration) (crawl, error) {
