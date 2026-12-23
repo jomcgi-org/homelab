@@ -22,6 +22,20 @@ This RFC defines a live session fabric built from two core components plus two p
 - Sandbox isolation or outbound secret injection (owned by the runtime substrate).
 - Storing durable financial ledgers inside BEAM RAM or requiring consensus on the session hot path.
 
+### Modularity and blast-radius rule (core vs opt-in)
+
+Keep the always-on core small (`Mesh.Principal`, `Mesh.Policy`, `:pg`, `Mesh.Session`, and Remote MCP).
+Every additional capability runs as an **opt-in, feature-flagged OTP module** in its own isolated supervision subtree with fail-closed defaults:
+
+| Module | Default | Enabled when you need | Blast radius if changed or disabled |
+| --- | --- | --- | --- |
+| Core (`Policy`, `:pg`, `Session`, `MCP`) | On | Peer discovery and directed agent messaging | Minimal core surface |
+| `Mesh.RouteSync` + `Mesh.XDS` | Opt-in | Dynamic Envoy RDS subdomains (`expose`) | Zero effect on MCP messaging |
+| `Mesh.Frontend.ACP` + `Provisioner` | Opt-in | User threads backed by on-demand sandboxes (T3) | Isolated to user-thread frontend |
+| `Mesh.Frontend.Room` | Opt-in | BEAM-terminated multiplayer SSE/WS rooms (shared pages) | Isolated to room subscribers |
+| `Mesh.ServicePool` | Opt-in | Pooled specialist agents behind MCP (`{:service, name}`) | Isolated to service-pool routing |
+| `Mesh.Meter` | Opt-in | Per-user budget checks, charge tokens, and usage sinks | Isolated to budget/telemetry hooks |
+
 ## 2. End-to-end topology
 
 ```mermaid
@@ -166,16 +180,24 @@ sequenceDiagram
 - Tokens use rotating cluster keys and resolve `origin_id` via a bounded trusted node table (never `:erlang.binary_to_term/1` on untrusted bytes).
 - Guarantee: **at-most-once redemption** with best-effort delivery (`503` if origin is unreachable).
 
-## 5. Pluggable frontends and agent protocol
+## 5. Pluggable frontends, interfaces, and agent protocol
 
-Core `Mesh.Session` primitives support multiple client frontends without duplicating policy or routing:
+Core `Mesh.Session` primitives support four interface patterns through opt-in modules without duplicating policy, routing, or metering:
 
-- **MCP frontend (default for agents):** Standard Remote MCP (Streamable HTTP/SSE) reached outbound through the runtime's egress proxy. Zero harness special-casing across Claude Code, Codex, Hermes, Pi, and T3:
+| Interface pattern | Addressing | Envoy / BEAM path | Sandbox scaling | Spend attribution |
+| --- | --- | --- | --- | --- |
+| **Peer agent mesh** (core) | `actor_id` or `:pg` topic (`path`, `issue`) | Remote MCP over BEAM | Existing live actors or `wake/1` | Per actor or task |
+| **User threads** (opt-in `ACP`) | 1:1 `thread_id` | ACP frontend on BEAM | `Provisioner` + idle suspend | Per user |
+| **Shared pages** (opt-in `Room`) | `<route_id>.<domain>` + `allow_groups` | Envoy RDS direct + BEAM `:pg` room | Wake splash swap + freeze idle pages | Signed `x-mesh-charge-token` per member |
+| **Specialist agent as MCP** (opt-in `ServicePool`) | Pooled `{"service", name}` `:pg` group | MCP tool call on BEAM with progress SSE | Least-loaded warm pool or fork on demand | Sub-budget `x-mesh-charge-token` inherited from caller |
+
+- **MCP frontend (core, default for agents):** Standard Remote MCP (Streamable HTTP/SSE) reached outbound through the runtime's egress proxy. Zero harness special-casing across Claude Code, Codex, Hermes, Pi, and T3:
   1. Push via MCP `notifications/message` where supported.
   2. Pull via `mesh_inbox` plus unread header piggybacking on every `mesh_*` tool response for synchronous harnesses.
   3. Optional turn-boundary drain for scale-to-zero orchestrators.
-- **ACP frontend (optional for interactive user threads):** Maps one IDE/T3 thread to one `Mesh.Session` using optional `Mesh.Runtime.Provisioner` (`ensure_actor/2`, `suspend/1`).
-- **Multiplayer room stream (optional for shared pages):** Browser SSE/WebSockets terminate on BEAM (`:pg` room per page), letting hundreds of members share presence and live model-driven UI diffs while avoiding runtime router stream timeouts and letting idle sandboxes sleep.
+- **ACP frontend (opt-in):** Maps one IDE/T3 thread to one `Mesh.Session` using `Mesh.Runtime.Provisioner` (`ensure_actor/2`, `suspend/1`).
+- **Multiplayer room stream (opt-in):** Browser SSE/WebSockets terminate on BEAM (`:pg` room per page), letting hundreds of members share presence and live model-driven UI diffs while avoiding runtime router stream timeouts and letting idle sandboxes sleep.
+- **Specialist agent as MCP (`Mesh.ServicePool`, opt-in):** Exposes specialist agents (for example, a data-warehouse analyst or cluster observer) as standard MCP tools. Specialist sandboxes join an attested `{"service", name}` `:pg` group; BEAM dispatches tool calls to the least-loaded live session (or invokes `Provisioner.ensure_actor/2` on empty or saturated pools), routes optional `conversation_id` follow-ups back to the same warm session, and streams MCP `notifications/progress` and cancellation across multi-step queries.
 
 All peer deliveries use a **fixed untrusted envelope** (`msg_id`, `from` or alias, `from_zone`, `topic`, `reply_to`, `payload`) granting zero execution authority.
 
@@ -188,7 +210,7 @@ All peer deliveries use a **fixed untrusted envelope** (`msg_id`, `from` or alia
 | `set_topics` | `topics[]` | `ok` | Idempotent claimed-topic replacement; enforces `join` policy |
 | `peers` | `topics[]` | `[{peer_id, zone, matched_topics, routes, state}]` | Filters by `discover`; returns queried topics and `route`-allowed endpoints |
 | `notify` | `target \| topic`, `payload`, `ttl` | `accepted` | Async; never returns hidden peer counts; no wake on broadcast by default |
-| `ask` | `target`, `payload`, `timeout` | `ask_id` or `reply` | Non-blocking so callers can reply to peers while waiting |
+| `ask` | `target \| {:service, name}`, `payload`, `timeout`, `conversation_id` | `ask_id` or `reply` | Non-blocking; optional pooled dispatch and sticky follow-ups when `ServicePool` is enabled |
 | `reply` | `reply_token`, `payload` | `ok`, `404`, or `503` | Verifies `caller.actor_id` before consuming token |
 | `expose` | `port`, `protocol`, `label`, `ttl`, `allow_principals`, `allow_groups` | `route_id`, `url`, `status` | Requires `runtime_binding`; narrows within zone policy; `pending` or `ready` |
 | `unexpose` | `route_id` | `ok` | Owning principal only |
@@ -221,7 +243,7 @@ sequenceDiagram
   B-->>U: stream live cost badge or pause model actions (read-only stays live)
 ```
 
-- **Signed per-user attribution (`x-mesh-charge-token`):** On user-initiated requests to a shared sandbox, BEAM mints a short-lived signed token `{user_id, group_id, route_id, max_microdollars, exp}`. Sandboxes pass it to the LLM gateway and cannot forge another user's budget.
+- **Signed per-user attribution (`x-mesh-charge-token`):** On user-initiated requests to a shared sandbox or pooled specialist agent (`Mesh.ServicePool`), BEAM mints a short-lived signed token `{user_id, group_id, route_id, trace_id, max_microdollars, exp}` (attenuating `max_microdollars` as a capped sub-budget across transitive hops). Sandboxes pass it to the LLM gateway and cannot forge another user's budget or widen permissions.
 - **No durable ledger in BEAM RAM:** The authoritative spend ledger lives externally (for example, Postgres `FACT-12` broker, Stripe, or Redis). BEAM caches short budget leases and never resets budgets on restart.
 - **Zero-lock-in observability:**
   - **Metrics (Prometheus / OTel):** Emit low-cardinality counters and histograms keyed by `{zone, group, route_kind}` (never raw `user_id` labels in Prometheus).
