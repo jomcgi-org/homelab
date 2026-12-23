@@ -116,6 +116,11 @@ def test_no_page_passes_without_samples(tmp_path):
 
 
 KSM = 'job="kube-state-metrics"'
+RESTARTS = "kube_pod_container_status_restarts_total"
+LAST_STATE = "kube_pod_container_status_last_terminated"
+WEB, SIDECAR = (
+    f'namespace="demo",pod="web-1",container="{name}"' for name in ("web", "sidecar")
+)
 ROOT_DISK = 'node:root_filesystem_usage:ratio{node="a"}'
 OTEL = 'job="otel-collector",exporter="otlp/test"'
 OTEL_FAILED = f"otelcol_exporter_send_failed_spans{{{OTEL}}}"
@@ -159,6 +164,41 @@ RESUMES = 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-ser
                 expected,
             )
             for pod, expected in (("ok", PASS), ("bad", FAIL))
+        ),
+        # A kill counts for an hour, and only for its own container.
+        *(
+            (
+                "ContainerOOMKilled",
+                {"namespace": "demo", "container": container},
+                {
+                    f"{RESTARTS}{{{KSM},{WEB}}}": "3x70",
+                    f"{RESTARTS}{{{KSM},{SIDECAR}}}": "3x70",
+                    f'{LAST_STATE}_reason{{{KSM},{WEB},reason="OOMKilled"}}': "1x70",
+                    f"{LAST_STATE}_timestamp{{{KSM},{WEB}}}": killed,
+                    f'{LAST_STATE}_reason{{{KSM},{SIDECAR},reason="Error"}}': "1x70",
+                    f"{LAST_STATE}_timestamp{{{KSM},{SIDECAR}}}": killed,
+                },
+                expected,
+            )
+            for container, killed, expected in (
+                ("web", "-2999x70", FAIL),
+                ("web", "-3000x70", PASS),
+                ("sidecar", "0x70", PASS),
+            )
+        ),
+        # The pod of a Job has a final state.
+        *(
+            (
+                "ContainerOOMKilled",
+                {"namespace": "demo", "container": "web"},
+                {
+                    f"{RESTARTS}{{{KSM},{WEB}}}": "0x70",
+                    f'kube_pod_container_status_terminated_reason{{{KSM},{WEB},reason="{reason}"}}': "1x70",
+                    f'kube_pod_completion_time{{{KSM},namespace="demo",pod="web-1"}}': "0x70",
+                },
+                expected,
+            )
+            for reason, expected in (("OOMKilled", FAIL), ("Completed", PASS))
         ),
         # Healthy series, for pages that cannot take zero from missing data.
         (

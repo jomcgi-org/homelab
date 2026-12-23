@@ -13,15 +13,32 @@ groups:
           graph: 'max by (namespace, pod, container) (container_memory_working_set_bytes{namespace={{ printf "%q" $labels.namespace }},pod={{ printf "%q" $labels.pod }},container={{ printf "%q" $labels.container }},job="kubelet-resource",container!=""}) / (max by (namespace, pod, container) (kube_pod_container_resource_limits{namespace={{ printf "%q" $labels.namespace }},pod={{ printf "%q" $labels.pod }},container={{ printf "%q" $labels.container }},job="kube-state-metrics",resource="memory",unit="byte"}) > 0)'
           threshold: '0.9'
           runbook: "https://factory-runbooks.jomcgi.dev/ContainerMemoryNearLimit"
+      # The kernel kills all processes of a container at once, and cAdvisor
+      # forgets the container. So its counter container_oom_events_total stayed
+      # 0 at each kill in the week before 2026-12-23. The pod status keeps the
+      # reason and the time: in the last state of a container that started
+      # again, or in the final state of a pod that does not, such as a Job's.
+      # The kernel also does this when the node has no memory left.
       - alert: ContainerOOMKilled
-        expr: >-
-          max by (namespace, container) (increase(container_oom_events_total{job="kubelet-cadvisor",container!="",container!="POD"}[5m])) > 0
-        keep_firing_for: 1h
+        expr: |
+          min by (namespace, container) (
+            time() - kube_pod_container_status_last_terminated_timestamp{job="kube-state-metrics"}
+              and on (namespace, pod, container)
+              kube_pod_container_status_last_terminated_reason{job="kube-state-metrics",reason="OOMKilled"}
+            or
+            kube_pod_container_status_terminated_reason{job="kube-state-metrics",reason="OOMKilled"}
+              * on (namespace, pod) group_left
+              max by (namespace, pod) (time() - kube_pod_completion_time{job="kube-state-metrics"})
+          ) < 3600
+        # A new pod has no last state.
+        keep_firing_for: 15m
         labels:
           severity: warning
         annotations:
-          summary: 'Container recorded an OOM event'
-          action: 'Inspect pod termination status, events and previous container logs.'
-          graph: 'max by (namespace, container) (increase(container_oom_events_total{namespace={{ printf "%q" $labels.namespace }},container={{ printf "%q" $labels.container }},job="kubelet-cadvisor",container!="",container!="POD"}[5m]))'
-          threshold: '0'
+          summary: >-
+            {{ $labels.namespace }}/{{ $labels.container }} was killed for lack of memory {{ $value | humanizeDuration }} ago
+            ({{ with printf `max(kube_pod_container_resource_limits{job="kube-state-metrics",resource="memory",namespace=%q,container=%q})` $labels.namespace $labels.container | query }}limit {{ . | first | value | humanize1024 }}B{{ else }}no limit{{ end }})
+          action: 'Compare the memory use before the kill with the limit, and read the log of the killed container.'
+          graph: 'max by (namespace, pod, container) (container_memory_working_set_bytes{job="kubelet-resource",namespace={{ printf "%q" $labels.namespace }},container={{ printf "%q" $labels.container }}}) / (max by (namespace, pod, container) (kube_pod_container_resource_limits{job="kube-state-metrics",resource="memory",unit="byte",namespace={{ printf "%q" $labels.namespace }},container={{ printf "%q" $labels.container }}}) > 0)'
+          threshold: '1'
           runbook: "https://factory-runbooks.jomcgi.dev/ContainerOOMKilled"
