@@ -314,12 +314,76 @@ func siteIDs[T any](options []T, id func(T) string) []string {
 	return out
 }
 
-func TestMidsummerPlanDoesNotBlameCloud(t *testing.T) {
+// The nights of Lerwick do not get dark in June. A plan and a check say so for
+// each day, also after the end of the forecast.
+func TestMidsummerNightsDoNotWaitForTheForecast(t *testing.T) {
+	const why = "The sky does not get dark this night: the sun stays less than 10 degrees below the horizon. Moon illumination"
 	now := time.Date(2026, 6, 21, 12, 0, 0, 0, time.UTC)
 	ds := nightSky(t, []nightSite{{id: "lerwick", lat: 60.15, lon: -1.15, fetched: now}})
-	options, note := planNights(ds, PlanQuery{Lat: 60.15, Lon: -1.2, RadiusKm: 30, Limit: 3}, stars.FirstNight(now), now)
-	if len(options) != 0 || strings.Contains(note, "Cloudy") || !strings.Contains(note, "does not get dark") {
-		t.Fatalf("plan = %+v %q", options, note)
+	for ahead := range int32(13) {
+		night := stars.FirstNight(now) + ahead
+		options, note := planNights(ds, PlanQuery{Lat: 60.15, Lon: -1.2, RadiusKm: 30, Limit: 3}, night, now)
+		if len(options) != 0 || !strings.HasPrefix(note, why) {
+			t.Errorf("%s: plan = %+v %q", dayName(night), options, note)
+		}
+		if r := checkNight(ds, night, 60.15, -1.2, now, nil); r.Verdict != verdict.No || !strings.HasPrefix(r.Why, why) {
+			t.Errorf("%s: check = %s %q", dayName(night), r.Verdict, r.Why)
+		}
+	}
+}
+
+type nightSource struct{ ds *stars.Dataset }
+
+func (s nightSource) Current() *stars.Dataset { return s.ds }
+
+// A plan, a check and the light answer agree on a night that never gets dark,
+// however old the forecast of the site is.
+func TestMidsummerNightsNeedNoForecast(t *testing.T) {
+	const why = "The sky does not get dark this night: the sun stays less than 10 degrees below the horizon."
+	now := time.Date(2026, 6, 21, 12, 0, 0, 0, time.UTC)
+	lat, lon, date := 60.15, -1.2, "2026-06-23"
+	for _, fetched := range []time.Time{now, now.Add(-49 * time.Hour), now.Add(10 * time.Minute), {}} {
+		ds := nightSky(t, []nightSite{{id: "lerwick", lat: 60.15, lon: -1.15, fetched: fetched}, {id: "far", lat: 55, lon: -4, fetched: now}})
+		if fetched.IsZero() {
+			ds.Sites[0].ForecastFetchedAt = time.Time{}
+		}
+		svc := &Service{Data: nightSource{ds}, Now: func() time.Time { return now }}
+		if r := checkNight(ds, stars.FirstNight(now)+2, lat, lon, now, nil); r.Verdict != verdict.No || !strings.HasPrefix(r.Why, why) {
+			t.Errorf("fetched %s: check = %s %q", fetched, r.Verdict, r.Why)
+		}
+		env, err := svc.Light(LightParams{Lat: &lat, Lon: &lon, From: &date, To: &date})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range env.Data.(LightResult).Nights {
+			if n.Verdict != verdict.No || n.Why != why {
+				t.Errorf("fetched %s: light on %s = %s %q", fetched, n.Night, n.Verdict, n.Why)
+			}
+		}
+	}
+}
+
+// A plan without options gives the reason of its best site. Clear sites that a
+// warning rules out are not cloudy, and neither is a night past the forecast.
+func TestEmptyPlanDoesNotBlameCloud(t *testing.T) {
+	october, may := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC), time.Date(2027, 5, 18, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name   string
+		now    time.Time
+		ahead  int32
+		lat    float64
+		site   nightSite
+		screen *warningScreen
+		want   string
+	}{
+		{"an amber warning", october, 0, 57, nightSite{id: "clear", region: "gr", lat: 57.01, lon: -1.63, fetched: october, dark: clockHours(time.Date(2026, 10, 21, 1, 0, 0, 0, time.UTC), 4)}, grampianWarning(october, "Amber"), "Amber warning of wind affecting Grampian"},
+		// The point is just south of the edge of the dark, and the site north of it.
+		{"a light night north of the point", may, 4, 59.45, nightSite{id: "fair-isle", lat: 59.53, lon: -1.63, fetched: may}, nil, "The sky does not get dark this night"},
+	} {
+		options, note := planNights(nightSky(t, []nightSite{tc.site}), PlanQuery{Lat: tc.lat, Lon: -1.63, RadiusKm: 30, Limit: 3}, stars.FirstNight(tc.now)+tc.ahead, tc.now, tc.screen)
+		if len(options) != 0 || strings.Contains(note, "Cloudy") || !strings.Contains(note, tc.want) {
+			t.Errorf("%s: plan = %+v %q, want %q", tc.name, options, note, tc.want)
+		}
 	}
 }
 

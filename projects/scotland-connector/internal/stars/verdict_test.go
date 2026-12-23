@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -277,8 +278,9 @@ func TestMoonlessHours(t *testing.T) {
 }
 
 // The snapshot lists no hour for a night that never gets dark, whatever the
-// cloud. The same places are dark, and so cloudy, in September.
-func TestNightThatNeverGetsDarkIsNotCalledCloudy(t *testing.T) {
+// cloud. The answer is then no, however far the forecast reaches. The same places
+// are dark in September, and an empty list is then cloud.
+func TestNightThatNeverGetsDark(t *testing.T) {
 	for _, tc := range []struct {
 		place    string
 		lat, lon float64
@@ -292,18 +294,46 @@ func TestNightThatNeverGetsDarkIsNotCalledCloudy(t *testing.T) {
 		{"Aviemore", 57.19, -3.83, "2026-06-05", true},
 		{"Aviemore", 57.19, -3.83, "2026-06-06", false},
 		{"Galloway", 55.1, -4.5, "2026-06-21", true}, // 11.4 degrees below at the lowest
+		{"Barra", 56.98, -7.5, "2026-07-05", true},   // at 01:00, but not at midnight
 	} {
 		day, err := time.Parse(time.DateOnly, tc.date)
 		if err != nil {
 			t.Fatal(err)
 		}
 		ds := &Dataset{HourlyUntil: day.Add(48 * time.Hour)}
-		site := &Site{ForecastFetchedAt: day, Lat: tc.lat, Lon: tc.lon}
-		for _, hour := range []int{12, 23} {
-			a := ds.AssessNight(site, &NightWindow{}, NightDay(day.Add(18*time.Hour)), day.Add(time.Duration(hour)*time.Hour), nil)
-			if cloudy := strings.Contains(a.Why, "Cloudy all night") || strings.Contains(a.Why, "No clear hour left"); a.Verdict != verdict.No || cloudy != tc.dark {
-				t.Errorf("%s on %s at %d:00: %s %q", tc.place, tc.date, hour, a.Verdict, a.Why)
+		for forecast, site := range map[string]Site{
+			"whole":                 {ForecastFetchedAt: day},
+			"until midnight":        {ForecastFetchedAt: day.Add(-24 * time.Hour)},
+			"until noon":            {ForecastFetchedAt: day.Add(-36 * time.Hour)},
+			"never fetched":         {},
+			"without the last hour": {ForecastFetchedAt: day, ClearTwilight: 1},
+		} {
+			site.Lat, site.Lon = tc.lat, tc.lon
+			want, words := verdict.No, []string{"The sky does not get dark this night: the sun stays less than 10 degrees below the horizon. Moon illumination"}
+			if tc.dark && forecast == "whole" {
+				words = []string{"Cloudy all night.", "No clear hour left tonight."}
+			} else if tc.dark {
+				want, words = verdict.Unknown, []string{"Beyond the hourly forecast", "The hourly forecast reaches only", "No successful forecast fetch", "The data lists this site's clear hours only up to"}
 			}
+			for _, hour := range []int{12, 23} {
+				a := ds.AssessNight(&site, &NightWindow{}, NightDay(day.Add(18*time.Hour)), day.Add(time.Duration(hour)*time.Hour), nil)
+				if a.Verdict != want || !slices.ContainsFunc(words, func(w string) bool { return strings.HasPrefix(a.Why, w) }) {
+					t.Errorf("%s on %s at %d:00, forecast %s: %s %q, want %s", tc.place, tc.date, hour, forecast, a.Verdict, a.Why, want)
+				}
+			}
+		}
+	}
+	// An hour that the snapshot does list counts, whatever the sun of this package
+	// says: the writer has seen it.
+	listed := NightWindow{ClearTwilight: 1, Hours: []Hour{{Unix: time.Date(2026, 6, 21, 0, 0, 0, 0, time.UTC).Unix()}}}
+	ds := &Dataset{HourlyUntil: time.Date(2026, 6, 22, 0, 0, 0, 0, time.UTC)}
+	for fetched, want := range map[time.Time]verdict.Verdict{
+		ds.HourlyUntil.Add(-48 * time.Hour): verdict.Marginal,
+		ds.HourlyUntil.Add(-71 * time.Hour): verdict.Unknown, // the forecast ends at 01:00
+	} {
+		a := ds.AssessNight(&Site{ForecastFetchedAt: fetched, Lat: 57.19, Lon: -3.83}, &listed, NightDay(ds.HourlyUntil.Add(-30*time.Hour)), ds.HourlyUntil.Add(-36*time.Hour), nil)
+		if a.Verdict != want || strings.Contains(a.Why, "does not get dark") {
+			t.Errorf("listed hour: %+v, want %s", a, want)
 		}
 	}
 }
@@ -376,13 +406,17 @@ func TestCloudyMoonGeometryIndependentOfForecast(t *testing.T) {
 		if date == "2026-01-03" && !strings.Contains(a.Why, "lunar and planetary") {
 			t.Fatal(a.Why)
 		}
+		undecided := verdict.Unknown
+		if date == "2026-06-29" {
+			undecided = verdict.No // the sky does not get dark
+		}
 		ds.HourlyUntil = now.Add(24 * time.Hour)
 		a = ds.AssessNight(site, &NightWindow{}, night, now, nil)
-		if a.Verdict != verdict.Unknown || !strings.Contains(a.Why, "Moon illumination") {
+		if a.Verdict != undecided || !strings.Contains(a.Why, "Moon illumination") {
 			t.Fatalf("partial: %+v", a)
 		}
 		ds.HourlyUntil = now
-		if a = ds.AssessNight(site, &NightWindow{}, night, now, nil); a.Verdict != verdict.Unknown {
+		if a = ds.AssessNight(site, &NightWindow{}, night, now, nil); a.Verdict != undecided {
 			t.Fatal(a)
 		}
 	}

@@ -34,7 +34,7 @@ const (
 	MaxRadiusKm     = 100
 	// A plan covers up to a week, starting no earlier than today and ending
 	// no later than MaxDaysAhead days out; days past the hourly forecast
-	// come back with verdict unknown.
+	// come back with verdict unknown, but a night that never gets dark is a no.
 	DefaultSpanDays = 3
 	MaxSpanDays     = 7
 	MaxDaysAhead    = 13
