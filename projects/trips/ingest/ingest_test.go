@@ -19,14 +19,16 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/connector/internal/pgtest"
 )
 
-// The test binary stands in for exiftool and identify. The service finds them
-// on PATH as symlinks to this binary, so the test needs no host tools.
+// The test binary stands in for exiftool, identify and convert. The service finds
+// them on PATH as symlinks to this binary, so the test needs no host tools.
 func TestMain(m *testing.M) {
 	switch filepath.Base(os.Args[0]) {
 	case "exiftool":
 		os.Exit(fakeExiftool(os.Args[1:]))
 	case "identify":
 		os.Exit(fakeIdentify(os.Args[1:]))
+	case "convert":
+		os.Exit(fakeConvert(os.Args[1:]))
 	}
 	os.Exit(pgtest.Main(m))
 }
@@ -55,6 +57,12 @@ func setup(t *testing.T) (service, *sql.DB) {
 
 func upload(t *testing.T, s service, query string, image []byte) (int, map[string]any) {
 	t.Helper()
+	return uploadUntil(t.Context(), t, s, query, image)
+}
+
+// uploadUntil uploads with a request that ends with ctx.
+func uploadUntil(ctx context.Context, t *testing.T, s service, query string, image []byte) (int, map[string]any) {
+	t.Helper()
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	if image != nil {
@@ -65,11 +73,14 @@ func upload(t *testing.T, s service, query string, image []byte) (int, map[strin
 		part.Write(image)
 	}
 	form.Close()
-	req := httptest.NewRequest(http.MethodPost, "/api/trips/ingest?"+query, &body)
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/trips/ingest?"+query, &body)
 	req.Header.Set("Content-Type", form.FormDataContentType())
 	rec := httptest.NewRecorder()
 	s.ingest(rec, req)
 	var out map[string]any
+	if ctx.Err() != nil {
+		return rec.Code, nil // The client no longer reads the answer.
+	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("response %d is not JSON: %q", rec.Code, rec.Body.String())
 	}

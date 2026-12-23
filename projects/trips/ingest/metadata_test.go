@@ -13,9 +13,11 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -212,23 +214,34 @@ func fakeExiftool(args []string) int {
 	return 0
 }
 
-const cutFrame = "cut frame"
+// The first frame of a WebP file tells the fake tools what is wrong with it.
+const (
+	cutFrame   = "cut frame"
+	manyFrames = "more frames than the disk can hold"
+	slowHeader = "slow header"
+	slowFrame  = "slow frame"
+)
 
-// fakeIdentify prints the canvas size of an extended WebP file with -ping, and
-// decodes its frame without.
-func fakeIdentify(args []string) int {
-	options, first := args[:len(args)-1], args[len(args)-1]
-	path, webp := strings.CutPrefix(first, "webp:")
+// firstFrame reads an extended WebP file for a tool that asks for its first frame.
+func firstFrame(name string) []byte {
+	path, webp := strings.CutPrefix(name, "webp:")
 	path, one := strings.CutSuffix(path, "[0]")
 	data, err := os.ReadFile(path)
 	if err != nil || !webp || !one || !bytes.HasPrefix(data[8:], []byte("WEBPVP8X")) {
 		fmt.Fprintln(os.Stderr, errors.Join(err, errors.New("no WebP canvas")))
-		return 1
+		os.Exit(1)
+	}
+	return data
+}
+
+// fakeIdentify prints the canvas size of an extended WebP file with -ping. Like
+// ImageMagick 7.1.2, it does not decode the frame without -ping either.
+func fakeIdentify(args []string) int {
+	options, data := args[:len(args)-1], firstFrame(args[len(args)-1])
+	if bytes.Contains(data, []byte(slowHeader)) {
+		time.Sleep(10 * time.Second)
 	}
 	if len(options) == 0 {
-		if bytes.Contains(data, []byte(cutFrame)) {
-			return 1
-		}
 		return 0
 	}
 	if !slices.Equal(options, []string{"-ping", "-format", "%w %h"}) {
@@ -240,6 +253,69 @@ func fakeIdentify(args []string) int {
 	return 0
 }
 
+// fakeConvert decodes every frame of a WebP file and writes no image. Like
+// ImageMagick, it takes all the disk that it needs unless it has a limit, and
+// removes its pixel cache on SIGTERM.
+func fakeConvert(args []string) int {
+	limited := len(args) > 3 && slices.Equal(args[:3], []string{"-limit", "disk", "2GB"})
+	if limited {
+		args = args[3:]
+	}
+	if len(args) != 2 || args[1] != "null:" {
+		fmt.Fprintln(os.Stderr, "unknown options", args)
+		return 1
+	}
+	data := firstFrame(args[0])
+	if bytes.Contains(data, []byte(cutFrame)) || limited && bytes.Contains(data, []byte(manyFrames)) {
+		return 1
+	}
+	if bytes.Contains(data, []byte(slowFrame)) {
+		stopped := make(chan os.Signal, 1)
+		signal.Notify(stopped, syscall.SIGTERM)
+		cache, err := os.CreateTemp("", "magick-*")
+		if err != nil {
+			return 1
+		}
+		defer os.Remove(cache.Name())
+		select {
+		case <-stopped:
+			return 1
+		case <-time.After(10 * time.Second):
+		}
+	}
+	return 0
+}
+
+// useFakes puts the fake tools first on PATH.
+func useFakes(t *testing.T) {
+	t.Helper()
+	tools := t.TempDir()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"exiftool", "identify", "convert"} {
+		if err := os.Symlink(self, filepath.Join(tools, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func webpFile(width, height uint32, exif []byte, frame string) []byte {
+	canvas := append([]byte{8, 0, 0, 0}, binary.LittleEndian.AppendUint32(nil, width-1)[:3]...)
+	canvas = append(canvas, binary.LittleEndian.AppendUint32(nil, height-1)[:3]...)
+	body := []byte("WEBP")
+	for _, chunk := range []struct {
+		kind string
+		data []byte
+	}{{"VP8X", canvas}, {"VP8 ", append([]byte(frame), make([]byte, 200)...)}, {"EXIF", exif}} {
+		body = binary.LittleEndian.AppendUint32(append(body, chunk.kind...), uint32(len(chunk.data)))
+		body = append(body, chunk.data...)
+	}
+	return slices.Concat([]byte("RIFF"), binary.LittleEndian.AppendUint32(nil, uint32(len(body))), body)
+}
+
 func pngChunk(kind string, data []byte) []byte {
 	body := slices.Concat([]byte(kind), data)
 	return binary.BigEndian.AppendUint32(slices.Concat(binary.BigEndian.AppendUint32(nil, uint32(len(data))), body), crc32.ChecksumIEEE(body))
@@ -249,17 +325,7 @@ func pngChunk(kind string, data []byte) []byte {
 // location in EXIF, and a raster that the exporter can render.
 func TestPNGAndWebP(t *testing.T) {
 	s, db := setup(t)
-	tools := t.TempDir()
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"exiftool", "identify"} {
-		if err := os.Symlink(self, filepath.Join(tools, name)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
+	useFakes(t)
 	exif := tiff(binary.BigEndian, nil, nil, location(binary.BigEndian, "N", 50.5, "W", 120.25))
 	var raster bytes.Buffer
 	if err := png.Encode(&raster, image.NewRGBA(image.Rect(0, 0, 200, 200))); err != nil {
@@ -271,22 +337,9 @@ func TestPNGAndWebP(t *testing.T) {
 		header := pngChunk("IHDR", append(size, raster.Bytes()[24:29]...))
 		return slices.Concat(raster.Bytes()[:8], header, slices.Concat(chunks...), raster.Bytes()[33:])
 	}
-	webpFile := func(width, height uint32, exif []byte, frame ...byte) []byte {
-		canvas := append([]byte{8, 0, 0, 0}, binary.LittleEndian.AppendUint32(nil, width-1)[:3]...)
-		canvas = append(canvas, binary.LittleEndian.AppendUint32(nil, height-1)[:3]...)
-		body := []byte("WEBP")
-		for _, chunk := range []struct {
-			kind string
-			data []byte
-		}{{"VP8X", canvas}, {"VP8 ", append(frame, make([]byte, 200)...)}, {"EXIF", exif}} {
-			body = binary.LittleEndian.AppendUint32(append(body, chunk.kind...), uint32(len(chunk.data)))
-			body = append(body, chunk.data...)
-		}
-		return slices.Concat([]byte("RIFF"), binary.LittleEndian.AppendUint32(nil, uint32(len(body))), body)
-	}
 	located, bare := pngFile(200, 200, pngChunk("eXIf", exif)), pngFile(200, 200)
 	damaged := bytes.Replace(located, []byte("IDAT"), []byte("IDAt"), 1)
-	webp := webpFile(4000, 3000, exif)
+	webp := webpFile(4000, 3000, exif, "")
 	var large bytes.Buffer
 	if err := png.Encode(&large, image.NewPaletted(image.Rect(0, 0, 10000, 10000), color.Palette{color.Black, color.White})); err != nil {
 		t.Fatal(err)
@@ -306,10 +359,11 @@ func TestPNGAndWebP(t *testing.T) {
 		{"PNG above the pixel bound", pngFile(10000, 10001, pngChunk("eXIf", exif)), 422},
 		{"PNG with an overflow", pngFile(1<<31-1, 1<<31-1, pngChunk("eXIf", exif)), 422},
 		{"WebP", webp, 201},
-		{"WebP without EXIF", webpFile(4000, 3000, nil), 422},
-		{"WebP with a cut frame", webpFile(4000, 3000, exif, []byte(cutFrame)...), 422},
+		{"WebP without EXIF", webpFile(4000, 3000, nil, ""), 422},
+		{"WebP with a cut frame", webpFile(4000, 3000, exif, cutFrame), 422},
+		{"WebP with too many frames for the disk", webpFile(4000, 3000, exif, manyFrames), 422},
 		{"WebP shorter than its header says", webp[:len(webp)-1], 422},
-		{"WebP above the pixel bound", webpFile(10000, 10001, exif), 422},
+		{"WebP above the pixel bound", webpFile(10000, 10001, exif, ""), 422},
 		{"WebP without a canvas", bytes.Replace(webp, []byte("VP8X"), []byte("VP8Y"), 1), 422},
 	} {
 		if _, err := db.Exec(`DELETE FROM trips.points`); err != nil {

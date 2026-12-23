@@ -130,9 +130,13 @@ func (s service) store(w http.ResponseWriter, r *http.Request, q url.Values, p *
 		reject(w, 422, fmt.Sprintf("image too small (%d bytes), likely corrupt or an error body", n))
 		return
 	}
-	format, err := decodeRaster(f)
+	format, err := decodeRaster(r.Context(), f)
 	if errors.Is(err, image.ErrFormat) {
 		format, err = "webp", decodeWebP(r.Context(), f, n)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		reject(w, 503, "image took too long to decode")
+		return
 	}
 	if err != nil {
 		reject(w, 422, "not a valid image")

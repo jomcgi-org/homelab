@@ -36,13 +36,13 @@ func TestJPEGRaster(t *testing.T) {
 	}
 	padded := append(append([]byte{}, photo...), make([]byte, 64)...)
 	for _, ok := range [][]byte{photo, padded} {
-		if format, err := decodeRaster(bytes.NewReader(ok)); err != nil || format != "jpeg" {
+		if format, err := decodeRaster(t.Context(), bytes.NewReader(ok)); err != nil || format != "jpeg" {
 			t.Fatalf("complete JPEG rejected: %q, %v", format, err)
 		}
 	}
 	scan := bytes.Index(photo, []byte{255, 0xda})
 	for _, cut := range []int{len(photo) - 2, (scan + len(photo)) / 2, scan + 16} {
-		if _, err := decodeRaster(bytes.NewReader(photo[:cut])); err == nil {
+		if _, err := decodeRaster(t.Context(), bytes.NewReader(photo[:cut])); err == nil {
 			t.Fatalf("JPEG truncated at %d of %d accepted", cut, len(photo))
 		}
 		if cut == len(photo)-2 {
@@ -50,7 +50,7 @@ func TestJPEGRaster(t *testing.T) {
 		}
 		// A valid end marker after too little entropy-coded data is still rejected.
 		ended := append(append([]byte{}, photo[:cut]...), 255, 0xd9)
-		if _, err := decodeRaster(bytes.NewReader(ended)); err == nil {
+		if _, err := decodeRaster(t.Context(), bytes.NewReader(ended)); err == nil {
 			t.Fatalf("JPEG truncated at %d of %d with an end marker accepted", cut, len(photo))
 		}
 	}
@@ -82,7 +82,7 @@ func TestJPEGPixelBound(t *testing.T) {
 		sized := slices.Clone(photo)
 		binary.BigEndian.PutUint16(sized[sof+5:], c.height)
 		binary.BigEndian.PutUint16(sized[sof+7:], c.width)
-		_, err := decodeRaster(bytes.NewReader(sized))
+		_, err := decodeRaster(t.Context(), bytes.NewReader(sized))
 		if refused := err != nil && strings.Contains(err.Error(), "pixel bound"); refused == c.bounded {
 			t.Errorf("frame of %dx%d: %v", c.width, c.height, err)
 		}
