@@ -258,6 +258,7 @@ func photoMode(photos int, total, largest int64) (mode, base string) {
 }
 
 func export(ctx context.Context, db *sql.DB, root string) error {
+	started := time.Now()
 	rows, err := db.QueryContext(ctx, query)
 	if err != nil {
 		return err
@@ -345,6 +346,16 @@ func export(ctx context.Context, db *sql.DB, root string) error {
 	}
 	path := filepath.Join(root, "latest.json")
 	if err = os.WriteFile(path, body, 0o600); err != nil {
+		return err
+	}
+	// An empty answer means that no manifest is public yet.
+	outgoing, err := garage(ctx, "cat", dest, "--max-depth", "1", "--include", "/latest.json").Output()
+	if err != nil {
+		return fmt.Errorf("read the outgoing manifest: %w", err)
+	}
+	// The deletion comes first. A run that fails here leaves the outgoing
+	// manifest, so the retry of the Job tries the deletion again.
+	if err = withdraw(ctx, dest+"/trips", started, outgoing, body); err != nil {
 		return err
 	}
 	return garage(ctx, "copyto", path, dest+"/latest.json", "--ignore-times", "--header-upload", "Cache-Control: public, max-age=60").Run()
