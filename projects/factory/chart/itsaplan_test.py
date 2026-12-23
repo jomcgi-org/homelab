@@ -1168,6 +1168,22 @@ def test_application_ignores_every_generated_secret() -> None:
     assert declared <= ignored, f"not ignored: {sorted(declared - ignored)}"
 
 
+def test_every_job_is_a_sync_hook() -> None:
+    # Argo CD compares each resource that is no hook with a server-side dry
+    # run. It fails for a Job with a changed pod template, and then the
+    # Application syncs nothing.
+    jobs = {d["metadata"]["name"]: d for d in _render() if d["kind"] == "Job"}
+    assert {"factory-itsaplan-secret-init", "factory-itsaplan-bootstrap"} <= set(jobs)
+    for name, job in jobs.items():
+        annotations = job["metadata"]["annotations"]
+        assert annotations["argocd.argoproj.io/hook"] == "Sync", name
+        assert (
+            annotations["argocd.argoproj.io/hook-delete-policy"] == "BeforeHookCreation"
+        ), name
+    wave = "argocd.argoproj.io/sync-wave"
+    assert jobs["factory-itsaplan-secret-init"]["metadata"]["annotations"][wave] == "-1"
+
+
 def test_secret_init_counts_plans_and_purges_before_it_writes() -> None:
     docs = _render()
     job = _one(docs, "Job", "factory-itsaplan-secret-init")

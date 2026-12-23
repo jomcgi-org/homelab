@@ -114,9 +114,12 @@ metadata:
   labels:
     {{- include "factory.labels" . | nindent 4 }}
   annotations:
+    # Argo CD does not compare a hook. The server-side diff of the Application
+    # fails for a Job with a changed pod template, which is immutable, and then
+    # the Application syncs nothing.
+    argocd.argoproj.io/hook: Sync
     argocd.argoproj.io/sync-wave: "-1"
-    # A Job's pod template is immutable; a changed script replaces the Job.
-    argocd.argoproj.io/sync-options: Replace=true,Force=true
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
 spec:
   backoffLimit: 6
   # Bounds a database or API server that never answers. On a rebuild the
