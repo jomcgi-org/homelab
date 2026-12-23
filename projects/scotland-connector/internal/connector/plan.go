@@ -541,7 +541,8 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 			pd.WalkNote = noteWalksLoading
 		}
 		if sky != nil {
-			pd.Stargazing, pd.StarNote = planNights(sky, q, day, now, screen)
+			// The validator holds the as-of hour, so a reason must not quote a minute.
+			pd.Stargazing, pd.StarNote = planNights(sky, q, day, now.Truncate(time.Hour), screen)
 			results += len(pd.Stargazing)
 		}
 		res.Days = append(res.Days, pd)

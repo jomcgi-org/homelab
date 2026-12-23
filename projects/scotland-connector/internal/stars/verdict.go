@@ -219,6 +219,10 @@ func MoonAdvice(lat, lon float64, night int32, now time.Time) string {
 	if !from.Before(rise) {
 		return prefix + " No sunset-to-sunrise interval remains for this night."
 	}
+	// A plan asks at the top of the hour, so the sun can be up already.
+	if rise.Sub(from) < time.Hour {
+		return prefix + " Less than an hour of this night is left."
+	}
 
 	total, up := rise.Sub(from), time.Duration(0)
 	for at := from; at.Before(rise); at = at.Add(10 * time.Minute) {
