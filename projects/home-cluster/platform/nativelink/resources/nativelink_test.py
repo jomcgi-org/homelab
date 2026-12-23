@@ -293,7 +293,7 @@ def test_worker_scaling_spread_and_disk_quota_bounds(rendered):
     quota = objs["ResourceQuota", "nativelink"]["spec"]["hard"]
 
     assert pr_worker["spec"]["replicas"] == 6
-    assert trusted_worker["spec"]["replicas"] == 2
+    assert trusted_worker["spec"]["replicas"] == 4
     for worker in (pr_worker, trusted_worker):
         rolling = worker["spec"]["strategy"]["rollingUpdate"]
         assert rolling == {"maxSurge": 0, "maxUnavailable": 1}
@@ -338,7 +338,7 @@ def test_worker_scaling_spread_and_disk_quota_bounds(rendered):
         in config_map["data"]["worker-trusted.json5"]
     )
 
-    # Server + 4 PR workers + 2 trusted workers must fit inside ResourceQuota.
+    # Server + 6 PR workers + 4 trusted workers must fit inside ResourceQuota.
     server_res = server["spec"]["template"]["spec"]["containers"][0]["resources"]
     pr_res = pr_worker["spec"]["template"]["spec"]["containers"][0]["resources"]
     tr_res = trusted_worker["spec"]["template"]["spec"]["containers"][0]["resources"]

@@ -52,7 +52,9 @@ jobs:
               --jq '.workflow_runs[] | select(.status == "queued" or .status == "in_progress" or .status == "waiting" or .status == "pending") | "\(.id) \(.head_sha) \(.head_branch)"' |
             while read -r id sha branch; do
               [[ -z "${id}" || "${sha}" == "${HEAD_SHA}" ]] && continue
-              if ! GH_TOKEN="${TOKEN}" gh api "repos/${REPO}/git/ref/heads/${branch}" >/dev/null 2>&1; then
+              if out="$(GH_TOKEN="${TOKEN}" gh api "repos/${REPO}/git/ref/heads/${branch}" 2>&1)"; then
+                :
+              elif grep -q 'HTTP 404' <<<"${out}"; then
                 echo "Cancelling orphaned merge_group shadow run ${id} (${branch})"
                 GH_TOKEN="${TOKEN}" gh api -X POST "repos/${REPO}/actions/runs/${id}/cancel" >/dev/null || true
               fi
