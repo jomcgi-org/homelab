@@ -106,11 +106,11 @@ image ─► run.sh (Sync hook Job, and refresh CronJob every 30 min):
   older refresh never leaves an older release live; it then confirms its
   release is live (only its own label counts; "no deployment" does not),
   or fails the sync so Argo CD retries. Every check runs
-  under a timeout. A failed check fails the refresh Job; only "another
-  release is live" is a skip. Same-origin static assets need no CORS and cost
-  nothing per request. HOME-178 planned a public bucket on `data.jomcgi.dev`;
-  until it exists, this is the data path, and moving to it changes only the
-  base path pages read.
+  under a timeout. A failed check fails the refresh Job. A Worker with another
+  release or with no deployment is a skip. Same-origin static assets need no
+  CORS and cost nothing per request. HOME-178 planned a public bucket on
+  `data.jomcgi.dev`; until it exists, this is the data path, and moving to it
+  changes only the base path pages read.
 - **Grimoire replay.** `/grimoire/chat` plays one recorded chat and calls no
   API (HOME-397). The page reads the transcript file only when the reader
   presses Play. `REPLAY_TRANSCRIPT` in `web/src/grimoire-data.ts` holds the

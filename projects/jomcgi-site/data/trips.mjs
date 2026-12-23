@@ -67,7 +67,7 @@ export function validateExport(manifest) {
   if (manifest.photoMode !== mode || manifest.photoBase !== base)
     throw new Error("Invalid trip photo destination");
 }
-async function parallel(items, run) {
+export async function parallel(items, run) {
   const queue = [...items];
   await Promise.all(
     Array.from({ length: Math.min(16, queue.length) }, async () => {

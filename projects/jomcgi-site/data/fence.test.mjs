@@ -50,6 +50,14 @@ test("an API error fails the check", async () => {
   );
 });
 
+test("a reply with no deployment list fails the check", async () => {
+  for (const body of [{ success: false, result: null }, { result: {} }, {}])
+    await assert.rejects(
+      liveMessage(ARGS, reply(200, body)),
+      /deployments of jomcgi-site-dev: no list/,
+    );
+});
+
 test("only the release's own label is current; no deployment is its own case", () => {
   const release = "chart 0.8.0 image 0123456789ab";
   assert.equal(

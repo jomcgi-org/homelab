@@ -10,7 +10,12 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { validate } from "../../factory-storyboard/schema/validate.ts";
 import { join, posix } from "node:path";
 
-import { dropTripPages, snapshotTrips, renderTrips } from "./trips.mjs";
+import {
+  dropTripPages,
+  parallel,
+  renderTrips,
+  snapshotTrips,
+} from "./trips.mjs";
 import { makeSummary, stampSummary } from "./stars-summary.mjs";
 
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
@@ -189,13 +194,29 @@ export async function snapshot(
     if (source.enabled === false) continue;
     const url = typeof source === "string" ? source : source.url;
     if (new URL(url).protocol !== "https:") throw new Error("HTTPS required");
+    // A dropped connection or a busy host can pass, so ask up to three times.
+    // Any other answer, a missing object or a redirect, fails at once.
     const read = async (location) => {
-      const response = await fetchImpl(location, {
-        redirect: "error",
-        credentials: "omit",
-      });
-      if (!response.ok) throw new Error(`GET ${location}: ${response.status}`);
-      return Buffer.from(await response.arrayBuffer());
+      for (let attempt = 1; ; attempt++) {
+        let transient = true;
+        let failure;
+        try {
+          const response = await fetchImpl(location, {
+            redirect: "manual",
+            credentials: "omit",
+            signal: AbortSignal.timeout(15_000),
+          });
+          if (response.ok) return Buffer.from(await response.arrayBuffer());
+          transient = response.status === 429 || response.status >= 500;
+          failure = response.status;
+        } catch (error) {
+          failure = error.cause ?? error;
+        }
+        const message = `GET ${location}, attempt ${attempt}: ${failure}`;
+        if (!transient || attempt === 3) throw new Error(message);
+        console.error(message);
+        await new Promise((resolve) => setTimeout(resolve, 400 * attempt));
+      }
     };
     const body = await read(url);
     const manifest = JSON.parse(body);
@@ -208,7 +229,8 @@ export async function snapshot(
       for (const path of Object.values(refs)) paths.add(path);
     }
     await mkdir(join(out, section, "objects"), { recursive: true });
-    for (const path of paths) {
+    // One read at a time overran the refresh budget (run.sh REFRESH_BUDGET).
+    await parallel(paths, async (path) => {
       if (
         typeof path !== "string" ||
         !/^objects\/[a-f0-9]{64}\.json$/.test(path)
@@ -218,7 +240,7 @@ export async function snapshot(
       if (path !== `objects/${sha256(object)}.json`)
         throw new Error("Object digest mismatch");
       await writeFile(join(out, section, path), object);
-    }
+    });
     await writeFile(join(out, section, "manifest.json"), body);
     log.push(`${section}: copied ${paths.size} objects`);
   }
