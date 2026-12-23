@@ -198,7 +198,7 @@ v2:
     cli: claude
     model: claude-sonnet-5-5
     modelChecks: true
-    modelVerifierImage: ghcr.io/jomcgi/homelab/projects/factory/harness/model@sha256:78092f432ab5d9bfb426cf05a275ac9127a0b35be5a361ad6b45bafaf083ee77 # ratchet-allow: image-digest (no chart images entry pins model-verifier)
+    modelVerifierImage: ghcr.io/jomcgi/homelab/projects/factory/harness/model@sha256:7ddb9ab7b9df5eea772e92107acd70165864a307436405e3e691e77231a87af8 # ratchet-allow: image-digest (no chart images entry pins model-verifier)
     authorApproved: true
     humanApprovers: [jomcgi]
     humanGateLabels: [human, needs-human, hold]
