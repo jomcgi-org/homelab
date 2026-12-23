@@ -113,17 +113,15 @@ Configure each client under `adapters.runtime`, `adapters.provisioner` or `adapt
 - For a shared bearer, set `authSecretName` to a Secret with the raw token in `authSecretKey` (default `token`).
   Give the adapter server the same token in `MESH_ADAPTER_AUTH_TOKEN`. Mutual TLS still requires this bearer for live backends.
 
-### Use a separate credential for each meter holder
+### Isolate per-pod credentials for meter holders
 
-For a meter that checks holder identity, set `adapters.meter.holderAuthSecretName` to a Secret with one raw bearer per pod.
-Use the full pod names as keys. For the `mesh` release, use `mesh-session-mesh-0`, `mesh-session-mesh-1` and `mesh-session-mesh-2`.
-For the homelab broker meter, add a matching `broker` entry with each `holder_id` and `token` to its `-auth-file`.
+For a meter that binds each reservation to a single broker holder, set `adapters.meter.projectedTokenAudience` (for example, `session-mesh-meter`).
+Kubernetes projects a distinct, short-lived, pod-bound ServiceAccount token into each replica at `/var/run/secrets/mesh-meter/token` and rotates it automatically before expiry.
+No replica can read another replica's credential.
+
+The broker reads `MESH_METER_AUTH_TOKEN_FILE` on each RPC, taking precedence over `adapters.meter.authSecretName`. A missing or empty token file fails closed.
+Configure the homelab `broker-meter` with `--kube-tokenreview-url`, `--kube-ca`, `--kube-bearer-file`, `--token-audience`, `--broker-namespace`, and `--broker-service-account` so it validates each projected token and binds the caller exclusively to its `authentication.kubernetes.io/pod-name` holder identity.
 The standalone `meter-adapter` accepts a single shared bearer.
-
-The chart mounts the whole Secret read-only at `/etc/mesh/adapters/meter-auth` on every replica.
-Each broker reads the file named by `MESH_HOLDER_ID` from `MESH_METER_AUTH_TOKEN_DIR` on each RPC.
-This setting takes precedence over `adapters.meter.authSecretName`. A missing or empty key blocks the call.
-Add the new pod keys before you scale up.
 
 ### Keep meter data across restarts
 

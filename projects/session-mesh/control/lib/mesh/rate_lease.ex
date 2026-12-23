@@ -41,32 +41,52 @@ defmodule Mesh.RateLease do
 
   def expire_leases(opts \\ []), do: call(opts, :expire)
 
-  defp call(opts, msg), do: request(opts[:rate_lease] || opts[:server] || __MODULE__, msg, 2)
+  defp call(opts, msg) do
+    local = opts[:rate_lease] || opts[:server] || __MODULE__
+    request(local, local, msg, 4)
+  end
 
   # Redirect in the caller. Coordinators never block on one another when
   # membership changes while two requests are in flight.
-  defp request(server, msg, hops) do
-    case GenServer.call(server, msg) do
-      {:redirect, pid} when hops > 0 -> request(pid, msg, hops - 1)
+  defp request(local, target, msg, hops) do
+    case GenServer.call(target, msg) do
+      {:redirect, pid} when hops > 0 -> request(local, pid, msg, hops - 1)
       {:redirect, _} -> {:error, :unavailable}
       result -> result
     end
   catch
-    :exit, _ -> {:error, :unavailable}
+    :exit, _ when target != local and hops > 0 ->
+      Process.sleep(10)
+      request(local, local, msg, hops - 1)
+
+    :exit, _ ->
+      {:error, :unavailable}
   end
 
   @impl true
   def init(opts) do
     scope = opts[:pg] || if(Process.whereis(:mesh_pg), do: :mesh_pg, else: :pg)
+    mode = opts[:mode] || :even_share
+
+    expected_size =
+      Keyword.get_lazy(opts, :expected_cluster_size, fn ->
+        case :application.get_env(:kernel, :sync_nodes_optional) do
+          {:ok, peers} when is_list(peers) and peers != [] ->
+            length(Enum.uniq([node() | peers]))
+
+          _ ->
+            1
+        end
+      end)
 
     state = %{
       pg: if(Process.whereis(scope), do: scope),
       pg_ref: nil,
       seen_peers: %{},
-      expected_cluster_size: Keyword.get(opts, :expected_cluster_size, 1),
+      expected_cluster_size: expected_size,
       ttl: opts[:ttl_ms] || 20_000,
       refresh: opts[:refresh_ms] || 5_000,
-      mode: opts[:mode] || :even_share,
+      mode: mode,
       clock: opts[:clock] || fn -> System.monotonic_time(:millisecond) end,
       metrics_table: opts[:metrics_table],
       quotas: %{}
@@ -75,6 +95,11 @@ defmodule Mesh.RateLease do
     if state.mode in [:even_share, :demand_weighted] and is_integer(state.ttl) and
          state.ttl > 0 and is_integer(state.refresh) and state.refresh > 0 and
          is_integer(state.expected_cluster_size) and state.expected_cluster_size > 0 do
+      state =
+        Enum.reduce(opts[:initial_quotas] || [], state, fn {key, rate}, acc ->
+          if is_number(rate) and rate > 0, do: put_quota(acc, key, rate, mode), else: acc
+        end)
+
       state =
         if state.pg do
           {ref, peers} = :pg.monitor(state.pg, @group)

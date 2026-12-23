@@ -122,6 +122,21 @@ defmodule Mesh.RateLeaseTest do
     assert {:error, :finite_spend_forbidden} =
              RateLease.configure_quota(:execution_budget, 10, opts)
   end
+
+  test "restarted isolated OptInSup RateLease boots with configured floor and refuses grants" do
+    config =
+      Mesh.Config.default()
+      |> put_in([Access.key!(:http), :enabled], false)
+      |> put_in([Access.key!(:extensions), :rate_lease, :enabled], true)
+
+    opts =
+      Mesh.Supervisor.names(__MODULE__.IsolatedRestart) ++
+        [config: config, expected_cluster_size: 3]
+
+    start_supervised!({Mesh.Supervisor, opts})
+    assert {:error, :quorum_lost} = RateLease.acquire_lease(:req_per_sec, :solo, 1, opts)
+    assert {:error, :lease_expired} = RateLease.consume(:req_per_sec, :solo, 1, opts)
+  end
 end
 
 defmodule Mesh.RateLeasePartitionTest do

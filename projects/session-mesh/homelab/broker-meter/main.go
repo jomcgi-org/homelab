@@ -21,8 +21,9 @@ import (
 )
 
 type options struct {
-	listen, dsn, keys, atespace, token, holder, authFile, cert, key string
-	local                                                           bool
+	listen, dsn, keys, atespace, token, holder, authFile, cert, key           string
+	tokenReviewURL, kubeCA, kubeBearerFile, tokenAudience, brokerNS, brokerSA string
+	local                                                                     bool
 }
 
 func (o *options) flags(fs *flag.FlagSet) {
@@ -34,6 +35,12 @@ func (o *options) flags(fs *flag.FlagSet) {
 	fs.StringVar(&o.token, "auth-token", "", "single broker bearer token (prefer MESH_ADAPTER_AUTH_TOKEN)")
 	fs.StringVar(&o.holder, "holder-id", "", "holder bound to the single broker token")
 	fs.StringVar(&o.authFile, "auth-file", "", "mounted JSON array of role, holder_id and token credentials")
+	fs.StringVar(&o.tokenReviewURL, "kube-tokenreview-url", "", "Kubernetes TokenReview API URL for pod-bound broker tokens")
+	fs.StringVar(&o.kubeCA, "kube-ca", "", "CA bundle for Kubernetes TokenReview API")
+	fs.StringVar(&o.kubeBearerFile, "kube-bearer-file", "", "mounted bearer file used to call Kubernetes TokenReview")
+	fs.StringVar(&o.tokenAudience, "token-audience", "", "expected audience for projected broker ServiceAccount tokens")
+	fs.StringVar(&o.brokerNS, "broker-namespace", "", "expected namespace for projected broker ServiceAccount tokens")
+	fs.StringVar(&o.brokerSA, "broker-service-account", "", "expected ServiceAccount name for projected broker tokens")
 	fs.StringVar(&o.cert, "tls-cert", "", "server certificate chain")
 	fs.StringVar(&o.key, "tls-key", "", "server private key")
 	fs.BoolVar(&o.local, "allow-insecure-local", false, "allow plaintext loopback development RPCs with caller authentication")
@@ -81,6 +88,20 @@ func serve(ctx context.Context, o options) error {
 		creds = append(creds, credential{Role: "broker", Holder: o.holder, Token: o.token})
 	}
 	var auth callers
+	if o.tokenReviewURL != "" {
+		podVerifier, err := newKubeTokenReviewVerifier(tokenReviewConfig{
+			url:            o.tokenReviewURL,
+			caFile:         o.kubeCA,
+			bearerFile:     o.kubeBearerFile,
+			audience:       o.tokenAudience,
+			namespace:      o.brokerNS,
+			serviceAccount: o.brokerSA,
+		})
+		if err != nil {
+			return err
+		}
+		auth.pod = podVerifier
+	}
 	if err := auth.configure(creds); err != nil {
 		return err
 	}

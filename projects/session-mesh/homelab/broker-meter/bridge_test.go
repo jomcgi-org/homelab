@@ -727,3 +727,87 @@ func TestLoopbackPostgresRequiresCredentials(t *testing.T) {
 		t.Fatalf("expected rejection before opening a database connection, got %v", err)
 	}
 }
+
+func TestProjectedPodTokenIsolation(t *testing.T) {
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Spec struct {
+				Token     string   `json:"token"`
+				Audiences []string `json:"audiences"`
+			} `json:"spec"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad", http.StatusBadRequest)
+			return
+		}
+		if len(req.Spec.Audiences) != 1 || req.Spec.Audiences[0] != "session-mesh-meter" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": map[string]any{"authenticated": false}})
+			return
+		}
+		switch req.Spec.Token {
+		case "pod-0-jwt":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": map[string]any{
+					"authenticated": true,
+					"user": map[string]any{
+						"username": "system:serviceaccount:session-mesh:session-mesh",
+						"extra":    map[string][]string{"authentication.kubernetes.io/pod-name": {"session-mesh-0"}},
+					},
+				},
+			})
+		case "wrong-sa-jwt":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": map[string]any{
+					"authenticated": true,
+					"user": map[string]any{
+						"username": "system:serviceaccount:other:attacker",
+						"extra":    map[string][]string{"authentication.kubernetes.io/pod-name": {"session-mesh-0"}},
+					},
+				},
+			})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": map[string]any{"authenticated": false}})
+		}
+	}))
+	defer ts.Close()
+
+	verifier, err := newKubeTokenReviewVerifier(tokenReviewConfig{
+		url:            ts.URL,
+		audience:       "session-mesh-meter",
+		namespace:      "session-mesh",
+		serviceAccount: "session-mesh",
+		client:         ts.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f := setup(t)
+	f.auth = callers{pod: verifier}
+	if err := f.auth.configure(nil); err != nil {
+		t.Fatal(err)
+	}
+	as := func(token string) context.Context {
+		md, _ := metadata.FromIncomingContext(f.ctx)
+		md.Set("authorization", "Bearer "+token)
+		return metadata.NewIncomingContext(t.Context(), md)
+	}
+
+	// Pod 0's projected token can reserve for session-mesh-0 only.
+	own := request()
+	own.HolderId = "session-mesh-0"
+	if _, err := f.Reserve(as("pod-0-jwt"), own); err != nil {
+		t.Fatalf("expected own holder reserve to succeed: %v", err)
+	}
+	// Pod 0 cannot impersonate session-mesh-1.
+	other := request()
+	other.RequestId = "r-other"
+	other.HolderId = "session-mesh-1"
+	_, err = f.Reserve(as("pod-0-jwt"), other)
+	code(t, err, codes.PermissionDenied)
+	// Wrong ServiceAccount or invalid token fails Unauthenticated.
+	_, err = f.Reserve(as("wrong-sa-jwt"), own)
+	code(t, err, codes.Unauthenticated)
+	_, err = f.Reserve(as("unknown-jwt"), own)
+	code(t, err, codes.Unauthenticated)
+}
