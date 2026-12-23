@@ -48,7 +48,7 @@ procedure for a new one.
 | [pod-host-access](pod-host-access/) | Warns and audits when a pod requests host access or privilege, or names an image without a digest. |
 | [cloudnative-pg](cloudnative-pg/) | PostgreSQL operator. Every PostgreSQL database except that of Agent Substrate is a CNPG `Cluster`. |
 | [garage](garage/) | Single-node RF=1 S3 object store on `storage-1` (`garage` for workload buckets and WAL archives, plus a separate `garage-snapshots` instance for Substrate snapshots; `HOME-2588`). |
-| [backup-mirror](backup-mirror/) | Daily encrypted copy of four Garage backup buckets to a private Cloudflare R2 bucket. `staged off`: Joe creates the bucket and its key, and a reviewed PR then turns the mirror on. |
+| [backup-mirror](backup-mirror/) | Daily encrypted copy of Garage backup buckets to a private Cloudflare R2 bucket. |
 | [nativelink](nativelink/) | NativeLink v1.10.3 Bazel RBE CAS (16 GiB LZ4 LRU cap), Action Cache (1 GiB cap) and Ubuntu 22.04 workers on agent nodes (HOME-2495). |
 
 ## Observability

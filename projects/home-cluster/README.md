@@ -248,10 +248,10 @@ firewall off on a node, run
 deletes only its own table. Add a node IP to the `nodes` set in
 `nodes/factory-firewall.nft` before the node joins.
 
-A lost cluster is rebuilt with steps 2 to 4. If the off-site backup mirror was
-active, first do step 1 of its
-[restore guide](platform/backup-mirror/README.md#after-the-loss-of-the-cluster).
-Without that step, the databases start empty. The rebuild recreates everything in
+A lost cluster is rebuilt with steps 2 to 4. First do step 1 of the
+[restore guide](platform/backup-mirror/README.md#after-the-loss-of-the-cluster) of
+the off-site backup mirror. Without that step, the databases start empty. The
+rebuild recreates everything in
 Git and new Substrate keys, but not Substrate's state: its PostgreSQL (actors,
 templates, atespaces) and its actor snapshots have no backup yet, so they are
 lost with the cluster or with the node holding their volume. The Substrate
@@ -915,9 +915,9 @@ The trade-offs:
 
 - Single-node RF 1 gives strong local consistency and full 1.8 TB NVMe capacity.
 - While `storage-1` is down, S3 reads and writes wait until it returns.
-- Database and Home Assistant backup buckets are targeted for off-cluster
-  mirroring via `backup-mirror`; old multi-node PVCs stay retained on the
-  servers until verified and cleaned up.
+- The [backup mirror](platform/backup-mirror/README.md) sends an encrypted copy of
+  the database and Home Assistant backups out of the cluster each day. The old
+  multi-node PVCs stay retained on the servers until verified and cleaned up.
 
 Before you restart the Garage pod or drain `storage-1` on purpose, check cluster
 health so you know the store is clean before taking it offline:
@@ -2462,7 +2462,7 @@ holds it (`public_test` checks this). A refused R2 key shows through
 | `factory-r2-public-mirror` | `<mirror>-r2` of each mirror CronJob in `factory-public` |
 | `r2-s3-public-read` | `jomcgi-site-r2-read` in `jomcgi-site-prod` and `jomcgi-site-dev` |
 | `grimoire-migration-r2` | `grimoire-migration-r2` in `grimoire` |
-| `factory-r2-offsite-backups` | The same name in `backup-mirror`, when the [mirror](platform/backup-mirror/README.md) is switched on |
+| `factory-r2-offsite-backups` | The same name in `backup-mirror` |
 
 For `FactoryEgressIPChanged`, allow the new address in each credential:
 

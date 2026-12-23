@@ -159,8 +159,8 @@ keeps running during the copy. If `database.db` is incomplete,
 archive leaves out the recorder database (history only), logs, `deps`,
 `.cache`, `tts` and Home Assistant's own `backups`. Home Assistant creates them again.
 
-The [backup mirror](../home-cluster/platform/backup-mirror/README.md) makes the
-off-site copy in R2, when it is switched on.
+Each day, the [backup mirror](../home-cluster/platform/backup-mirror/README.md)
+sends an encrypted copy of these archives to Cloudflare R2.
 
 To restore a volume from its newest archive (Zigbee2MQTT shown; for Home
 Assistant use `home-assistant`), with an operator kubeconfig:

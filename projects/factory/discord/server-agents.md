@@ -1284,13 +1284,19 @@ an answer from another server's archive goes to Joe. Before Bosun answers
 other people, the bridge must bind the server to the turn.
 
 **Retention and deletion.** Rows stay while the server is allowlisted.
-They stay in the cluster: factory-db on local disks, and its 14-day base
-backups and WAL in the in-cluster Garage bucket `factory-db-backups`. No
-tool or job exports them. To delete a server's archive, remove it from
+They are in factory-db on local disks, and in its backups in the Garage
+bucket `factory-db-backups`. The [backup
+mirror](../../home-cluster/platform/backup-mirror/README.md) sends a copy of
+these backups to Cloudflare R2 each day. It encrypts them first, so
+Cloudflare cannot read a row. No other tool or job exports the rows. To
+delete a server's archive, remove it from
 `bridge.policy.guilds`, add its ID to `bridge.archive.purge` and deploy:
 the bridge deletes its rows at start and logs the count. The bridge never
-purges an allowlisted server. Backups keep the rows until they age out (14
-days). Turn the whole archive off with `bridge.archive.enabled: false`;
+purges an allowlisted server. Backups keep the rows until they age out:
+about 4 days in Garage, and about 16 days in R2 while the mirror runs. After
+a change of Garage, or while the mirror is off, the older copies in R2 stay
+until an operator deletes them. Turn the whole archive off with
+`bridge.archive.enabled: false`;
 the rows stay until the database is dropped.
 
 **Wiring.** Deploy values bind it to the homelab agent

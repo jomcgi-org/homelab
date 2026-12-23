@@ -44,44 +44,38 @@ The job does not copy the other buckets in
 [bucket-owners.json](../garage/resources/bucket-owners.json), the etcd snapshots or
 the k3s server token.
 
-## Activation
+## Setup
 
-The Application ships staged off (`suspend: true`, `onepassword.enabled: false`).
-An operator activates it:
+To stop the job, set `suspend: true` in [values.yaml](chart/values.yaml). The copies
+stay in R2. To make the bucket and its key, or a new pair of them:
 
-1. Decide if the Discord archive may leave the cluster in encrypted form.
-   `factory-db-backups` holds it.
-   [server-agents.md](../../../factory/discord/server-agents.md) says that its rows
-   stay in the cluster and that no job exports them. Change that text in the PR of
-   step 6.
-2. In Cloudflare R2, create the private bucket `factory-offsite-backups`, with no
+1. In Cloudflare R2, create the private bucket `factory-offsite-backups`, with no
    public domain and no r2.dev access. Add a bucket lock rule of 13 days for the
    whole bucket. Do not add a lifecycle rule that deletes objects: it would delete
    the last copies while the cluster is down.
-3. Create an Object Read & Write token for this bucket only. Set its client IP
+2. Create an Object Read & Write token for this bucket only. Set its client IP
    filter to the home egress IPv4 address.
-4. In the 1Password vault `k8s-homelab`, create the item
+3. In the 1Password vault `k8s-homelab`, create the item
    `factory-r2-offsite-backups` with these fields:
    - `access-key-id` and `secret-access-key`
    - `s3-api-endpoint`:
      `https://7c56b458cd657d96b095c63d181c051f.r2.cloudflarestorage.com`
    - `crypt-password` and `crypt-salt`: 40 random letters and digits each. To change
      them later, use a new bucket.
-5. Save the values of three Secrets of the namespace `factory` in 1Password:
-   `factory-itsaplan`, `factory-itsaplan-admin` and `factory-itsaplan-joe-sessions`.
-   The restored itsaplan needs them, and only the cluster holds them.
-6. In `chart/values.yaml`, set `onepassword.enabled: true` and `suspend: false`
-   through a reviewed PR.
-7. Wait for the first Job. Kubernetes starts it at once, because the CronJob missed
-   a run while it was suspended. The Job must end as Complete. It then also tested the
-   lock and the token.
-8. On a computer that is not in the cluster, copy one object and open it. This
+4. Set `suspend: false`, and wait for the first Job. Kubernetes starts it at once,
+   because the CronJob missed a run while it was suspended. The Job must end as
+   Complete. It then also tested the lock and the token.
+5. On a computer that is not in the cluster, copy one object and open it. This
    proves that the password in 1Password decrypts the copies:
 
    ```sh
    ./offsite.sh lsf --recursive OFFSITE:
    ./offsite.sh copy "OFFSITE:<object>" .
    ```
+
+6. Save the values of three Secrets of the namespace `factory` in 1Password:
+   `factory-itsaplan`, `factory-itsaplan-admin` and `factory-itsaplan-joe-sessions`.
+   The restored itsaplan needs them, and only the cluster holds them.
 
 ## Restore
 
