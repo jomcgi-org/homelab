@@ -1,12 +1,19 @@
 defmodule Mesh.Router do
   use Plug.Router
-  alias Mesh.{MCP, Runtime}
+  alias Mesh.{MCP, Runtime, RouteSync, StreamProxy, XDS}
+  alias Mesh.Ingress.{Browser, ExtAuthz, Hostname, Login}
 
   plug(:match)
   plug(:dispatch)
 
   @impl Plug
-  def call(conn, opts), do: super(put_private(conn, :mesh, opts), opts)
+  def call(conn, opts) do
+    if opts[:proxy_only] do
+      ingress(put_private(conn, :mesh, opts), :proxy)
+    else
+      super(put_private(conn, :mesh, opts), opts)
+    end
+  end
 
   get "/healthz" do
     json(conn, {200, %{status: "ok"}})
@@ -40,9 +47,221 @@ defmodule Mesh.Router do
     end
   end
 
-  match _ do
-    json(conn, MCP.error(nil, :not_found))
+  get "/.mesh/login" do
+    ingress(conn, :login)
   end
+
+  get "/.mesh/callback" do
+    ingress(conn, :callback)
+  end
+
+  post "/.mesh/interstitial/confirm" do
+    ingress(conn, :interstitial)
+  end
+
+  post "/.mesh/wake/confirm" do
+    ingress(conn, :wake)
+  end
+
+  match "/.mesh/ext_authz" do
+    ingress(conn, :authz)
+  end
+
+  match "/.mesh/ext_authz/*rest" do
+    ingress(conn, :authz)
+  end
+
+  match "/.mesh/*rest" do
+    send_resp(conn, 404, "")
+  end
+
+  post "/v3/:resource" when resource == "discovery:routes" do
+    ingress(conn, :rds)
+  end
+
+  match _ do
+    ingress(conn, :proxy)
+  end
+
+  defp ingress(conn, action) do
+    opts = conn.private.mesh
+    settings = opts[:config].wedges.ingress
+
+    if settings.enabled do
+      opts =
+        Keyword.merge(opts,
+          sandbox_domain: settings.sandbox_domain,
+          mesh_issuer: settings.mesh_issuer,
+          route_sync: opts[:route_sync] || RouteSync,
+          route_table: opts[:route_table] || :mesh_route_sync
+        )
+
+      dispatch_ingress(conn, action, opts)
+    else
+      json(conn, MCP.error(nil, :not_found))
+    end
+  catch
+    :exit, {:noproc, _} -> send_resp(conn, 503, "unavailable")
+    :exit, {:timeout, _} -> send_resp(conn, 503, "unavailable")
+  end
+
+  defp dispatch_ingress(conn, :rds, opts) do
+    # Envoy 1.40 includes its extension catalogue (~77 KiB) in the node metadata.
+    with :rds <- opts[:config].wedges.ingress.mode,
+         {:ok, json, conn} <- read_body(conn, length: 262_144),
+         {:ok, request} when is_map(request) <- Jason.decode(json) do
+      # The next REST poll reports the version the client accepted.
+      :telemetry.execute([:mesh, :rds, :request], %{monotonic_time: System.monotonic_time()}, %{
+        version: request["version_info"] || request["versionInfo"],
+        xds: opts[:xds]
+      })
+
+      case XDS.handle_rds_request(request, opts) do
+        {:ok, response} -> json(conn, {200, response})
+        :not_modified -> send_resp(conn, 304, "")
+      end
+    else
+      :ext_authz -> send_resp(conn, 404, "")
+      _ -> send_resp(conn, 400, "")
+    end
+  end
+
+  defp dispatch_ingress(conn, :authz, opts) do
+    path = String.replace_prefix(conn.request_path, "/.mesh/ext_authz", "")
+    request = request(conn, if(path == "", do: "/", else: path), opts)
+
+    case ExtAuthz.check(request, opts) do
+      {:allow, decision} ->
+        case StreamProxy.grant(request, decision, opts) do
+          :ok ->
+            conn
+            |> merge_resp_headers(decision.set_headers ++ decision.response_headers)
+            |> send_resp(200, "")
+
+          :expired ->
+            send_resp(conn, 503, "lease expired")
+        end
+
+      # HTTP ext_authz treats a 200 challenge as an allow and discards
+      # its body. Forward a single-use response, never an upstream grant.
+      {:deny, %{status: 200} = denial} ->
+        case StreamProxy.challenge(request, denial, opts) do
+          {:ok, handle} -> conn |> put_resp_header("x-mesh-charge-handle", handle) |> deny(denial)
+          :expired -> send_resp(conn, 503, "lease expired")
+        end
+
+      {:deny, denial} ->
+        deny(conn, denial)
+    end
+  end
+
+  defp dispatch_ingress(conn, :proxy, opts) do
+    cond do
+      opts[:config].wedges.ingress.local_dev_only && !opts[:proxy_only] ->
+        case ExtAuthz.check(request(conn, conn.request_path, opts), opts) do
+          {:allow, decision} -> StreamProxy.proxy_conn(conn, decision, opts)
+          {:deny, denial} -> deny(conn, denial)
+        end
+
+      true ->
+        case StreamProxy.take_grant(conn, opts) do
+          {:ok, decision} -> StreamProxy.proxy_conn(conn, decision, opts)
+          {:deny, denial} -> deny(conn, denial)
+          :error -> send_resp(conn, 403, "forbidden")
+        end
+    end
+  end
+
+  defp dispatch_ingress(conn, action, opts) do
+    # Bind the code and all confirmations to the exact route host. Never
+    # accept a principal, redirect host or route selector from query params.
+    with {:ok, host} <- Hostname.parse_host(conn.host, opts[:sandbox_domain]) do
+      browser(fetch_query_params(conn), action, host, opts)
+    else
+      _ -> send_resp(conn, 404, "")
+    end
+  end
+
+  defp browser(conn, :login, route, opts) do
+    {:ok, oauth} = Login.start_oauth(route.route_id, "/", opts)
+    conn |> put_resp_header("location", oauth.redirect_url) |> send_resp(302, "")
+  end
+
+  defp browser(conn, :callback, host, opts) do
+    with code when is_binary(code) <- conn.query_params["code"],
+         {:ok, session} <- Login.exchange_handoff_code(code, host.route_id, opts),
+         {:ok, route} <- RouteSync.lookup_route(host.route_id, opts),
+         true <- route.hostname == host.host,
+         true <- session.principal.tenant_id == route.tenant_id do
+      conn
+      |> put_resp_header("set-cookie", session.set_cookie)
+      |> put_resp_header("cache-control", "no-store")
+      |> put_resp_header("referrer-policy", "no-referrer")
+      |> put_resp_header("location", "/")
+      |> send_resp(303, "")
+    else
+      _ -> send_resp(conn, 401, "")
+    end
+  end
+
+  defp browser(conn, action, host, opts) do
+    request = request(conn, conn.request_path, opts)
+
+    with :ok <-
+           Browser.check_origin(
+             conn.method,
+             conn.req_headers,
+             request.scheme,
+             conn.host,
+             request.port
+           ),
+         {:ok, {"__Host-mesh-session", token}} <- Browser.extract_mesh_cookie(conn.req_headers),
+         {:ok, principal} <- Login.verify_cookie(token, host.route_id, opts),
+         {:ok, route} <- RouteSync.lookup_route(host.route_id, opts),
+         true <- route.hostname == host.host,
+         true <- principal.tenant_id == route.tenant_id,
+         false <-
+           RouteSync.revoked?(
+             route.tenant_id,
+             route.route_id,
+             Mesh.Principal.actor_uid(principal),
+             opts
+           ) do
+      case action do
+        :wake -> Login.confirm_wake_click(route.route_id, principal.actor_id, opts)
+        :interstitial -> Login.confirm_interstitial(route.route_id, principal.actor_id, opts)
+      end
+
+      conn |> put_resp_header("location", "/") |> send_resp(303, "")
+    else
+      _ -> send_resp(conn, 403, "")
+    end
+  end
+
+  defp request(conn, path, opts) do
+    # Only loopback development permits plaintext external origins. Never
+    # trust forwarding headers supplied by callers to select a scheme.
+    scheme = if opts[:config].wedges.ingress.local_dev_only, do: conn.scheme, else: :https
+
+    port =
+      case get_req_header(conn, "host") do
+        [authority] -> URI.parse("#{scheme}://#{authority}").port
+        _ -> conn.port
+      end
+
+    %{
+      method: conn.method,
+      path: path,
+      host: conn.host,
+      port: port,
+      scheme: scheme,
+      headers: conn.req_headers,
+      remote_ip: conn.remote_ip
+    }
+  end
+
+  defp deny(conn, denial),
+    do: conn |> prepend_resp_headers(denial.headers) |> send_resp(denial.status, denial.body)
 
   # No JWT belongs in the application Authorization header on this control endpoint.
   defp credential(conn) do

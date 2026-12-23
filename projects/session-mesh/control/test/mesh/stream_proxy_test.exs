@@ -1,0 +1,254 @@
+defmodule Mesh.StreamProxyTest do
+  use ExUnit.Case, async: true
+  alias Mesh.{Adapter.Stub, Config, DevIngress, RouteSync, StreamProxy, TestSupport}
+  alias Mesh.Ingress.{Hostname, Login}
+
+  setup tags do
+    {:ok, config} =
+      Config.validate(%{
+        wedges: %{
+          ingress: %{
+            enabled: true,
+            local_dev_only: true,
+            lease_ttl_ms: tags[:lease_ttl_ms] || 20_000
+          }
+        }
+      })
+
+    opts =
+      Mesh.Supervisor.names(__MODULE__) ++
+        [config: config, initial_policy: TestSupport.policy(), port: 0, proxy_port: 0]
+
+    sup = start_supervised!({Mesh.Supervisor, opts})
+    start_supervised!({Finch, name: __MODULE__.Client})
+
+    upstream =
+      start_supervised!(
+        {Bandit, plug: DevIngress.Sandbox, ip: {127, 0, 0, 1}, port: 0, startup_log: false}
+      )
+
+    for token <- ~w(a b),
+        do: Stub.put_token(opts[:stub], token, TestSupport.principal(token, "client"))
+
+    {:ok, route} =
+      RouteSync.put_route(
+        %{
+          route_id: Hostname.mint_route_id(),
+          shard: "dev",
+          tenant_id: "t",
+          owner_actor_id: "app",
+          owner_actor_uid: "uid-app",
+          owner_zone: "reviewer",
+          activation_id: "first",
+          upstream_url: url(upstream),
+          interstitial_enabled: false
+        },
+        opts
+      )
+
+    children = Supervisor.which_children(sup)
+    {_, control, _, _} = Enum.find(children, &match?({{Bandit, _}, _, _, _}, &1))
+    {_, proxy, _, _} = List.keyfind(children, :mesh_stream_proxy, 0)
+    %{opts: opts, server: opts[:stream_proxy], route: route, url: url(control), proxy: url(proxy)}
+  end
+
+  defp url(listener) do
+    {:ok, {_, port}} = ThousandIsland.listener_info(listener)
+    "http://127.0.0.1:#{port}"
+  end
+
+  defp headers(ctx, token \\ "a"),
+    do: [{"host", ctx.route.hostname}, {"x-mesh-authorization", "Bearer " <> token}]
+
+  defp events(ctx, token \\ "a") do
+    ref =
+      Finch.build(:get, ctx.url <> "/events", headers(ctx, token))
+      |> Finch.async_request(__MODULE__.Client)
+
+    assert_receive {^ref, {:status, 200}}, 2_000
+    assert_receive {^ref, {:data, "data: alive" <> _}}, 2_000
+    ref
+  end
+
+  test "streams a large upload once and strips reserved cookies in both directions", ctx do
+    body = String.duplicate("abc", 50_000)
+    headers = headers(ctx) ++ [{"cookie", "app=ok"}, {"x-mesh-forged", "caller"}]
+
+    result =
+      Finch.build(:post, ctx.url <> "/echo?q=1", headers, body)
+      |> Finch.request!(__MODULE__.Client)
+
+    assert result.status == 200
+    assert {"x-robots-tag", "noindex"} in result.headers
+
+    assert [{"set-cookie", "app=saved; Path=/"}] ==
+             Enum.filter(result.headers, &(elem(&1, 0) == "set-cookie"))
+
+    assert %{"headers" => upstream, "method" => "POST", "query" => "q=1", "body" => ^body} =
+             Jason.decode!(result.body)
+
+    assert upstream["cookie"] == "app=ok"
+    refute upstream["x-mesh-authorization"]
+    refute upstream["x-mesh-forged"]
+  end
+
+  test "there is no POST replay after the upstream reads the body and disconnects", ctx do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
+    {:ok, port} = :inet.port(listener)
+
+    {:ok, _} =
+      RouteSync.put_route(
+        %{ctx.route | route_epoch: 2, upstream_url: "http://127.0.0.1:#{port}"},
+        ctx.opts
+      )
+
+    client =
+      Task.async(fn ->
+        Finch.build(:post, ctx.url <> "/write", headers(ctx), "write-once")
+        |> Finch.request!(__MODULE__.Client)
+      end)
+
+    {:ok, socket} = :gen_tcp.accept(listener, 2_000)
+    assert read_request(socket, "") =~ "write-once"
+    :gen_tcp.close(socket)
+    assert Task.await(client).status == 502
+    assert {:error, :timeout} = :gen_tcp.accept(listener, 50)
+    :gen_tcp.close(listener)
+  end
+
+  defp read_request(socket, data) do
+    if String.contains?(data, "write-once") do
+      data
+    else
+      {:ok, bytes} = :gen_tcp.recv(socket, 0, 2_000)
+      read_request(socket, data <> bytes)
+    end
+  end
+
+  test "principal denial only cuts its own viewer, tenant denial cuts the rest", ctx do
+    a = events(ctx)
+    b = events(ctx, "b")
+    assert StreamProxy.active_stream_count(ctx.server) == 2
+    {:ok, _} = RouteSync.revoke_principal("t", "uid-a", ctx.opts)
+    assert_receive {^a, {:error, _}}, 1_000
+    assert StreamProxy.active_stream_count(ctx.server) == 1
+    assert_receive {^b, {:data, _}}, 1_000
+    {:ok, _} = RouteSync.kill_tenant("t", ctx.opts)
+    assert_receive {^b, {:error, _}}, 1_000
+    assert StreamProxy.active_stream_count(ctx.server) == 0
+  end
+
+  test "route denial cuts an active SSE socket", ctx do
+    ref = events(ctx)
+    {:ok, _} = RouteSync.revoke_route("t", ctx.route.route_id, ctx.opts)
+    assert_receive {^ref, {:error, _}}, 1_000
+    assert StreamProxy.active_stream_count(ctx.server) == 0
+  end
+
+  test "lease expiry interrupts streams and refuses requests until renewal", ctx do
+    ref = events(ctx)
+    assert :ok = StreamProxy.expire_lease(ctx.server)
+    refute StreamProxy.lease_valid?(ctx.server)
+    assert_receive {^ref, {:error, _}}, 1_000
+    request = Finch.build(:get, ctx.url, headers(ctx))
+    assert Finch.request!(request, __MODULE__.Client).status == 503
+    assert :ok = StreamProxy.renew_lease(ctx.server)
+    assert StreamProxy.lease_valid?(ctx.server)
+    assert Finch.request!(request, __MODULE__.Client).status == 200
+  end
+
+  @tag lease_ttl_ms: 300
+  test "a hung route owner cannot renew the lease or block the expiry timer", ctx do
+    ref = events(ctx)
+    :ok = :sys.suspend(ctx.opts[:route_sync])
+
+    try do
+      assert_receive {^ref, {:error, _}}, 1_500
+      refute StreamProxy.lease_valid?(ctx.server)
+      assert StreamProxy.active_stream_count(ctx.server) == 0
+    after
+      :sys.resume(ctx.opts[:route_sync])
+    end
+  end
+
+  test "the Envoy grant can be consumed only once", ctx do
+    response =
+      Finch.build(:get, ctx.url <> "/.mesh/ext_authz/echo", headers(ctx))
+      |> Finch.request!(__MODULE__.Client)
+
+    assert response.status == 200
+
+    selectors =
+      Enum.filter(response.headers, fn {key, _} -> String.starts_with?(key, "x-mesh-") end)
+
+    req = Finch.build(:get, ctx.proxy <> "/echo", [{"host", ctx.route.hostname} | selectors])
+    assert Finch.request!(req, __MODULE__.Client).status == 200
+    assert Finch.request!(req, __MODULE__.Client).status == 403
+  end
+
+  test "an unverified selector cannot bypass the proxy listener", ctx do
+    forged = [
+      {"x-mesh-route-id", ctx.route.route_id},
+      {"x-mesh-charge-handle", "attacker"} | headers(ctx)
+    ]
+
+    assert Finch.build(:get, ctx.proxy, forged)
+           |> Finch.request!(__MODULE__.Client)
+           |> Map.fetch!(:status) == 403
+  end
+
+  test "route login binds a one-use code and requires exact Origin for confirmation", ctx do
+    host = ctx.route.hostname
+    id = ctx.route.route_id
+
+    get = fn path ->
+      Finch.build(:get, ctx.url <> path, [{"host", host}]) |> Finch.request!(__MODULE__.Client)
+    end
+
+    assert get.("/.mesh/login").status == 302
+    {:ok, code} = Login.issue_handoff_code(TestSupport.principal("a", "client"), id, ctx.opts)
+    path = "/.mesh/callback?code=#{code}"
+    assert %{status: 303, headers: response} = get.(path)
+    assert get.(path).status == 401
+    cookie = List.keyfind(response, "set-cookie", 0) |> elem(1) |> String.split(";") |> hd()
+
+    for action <- ["interstitial", "wake"] do
+      post = fn origin ->
+        Finch.build(
+          :post,
+          ctx.url <> "/.mesh/#{action}/confirm",
+          [{"host", host}, {"cookie", cookie}, {"origin", origin}],
+          ""
+        )
+        |> Finch.request!(__MODULE__.Client)
+      end
+
+      assert post.("http://sibling.mesh.localhost").status == 403
+      assert post.("http://" <> host).status == 303
+    end
+
+    assert Login.interstitial_confirmed?(id, "a", ctx.opts)
+    assert Login.wake_click_confirmed?(id, "a", ctx.opts)
+  end
+
+  test "configuration bounds lease expiry and the local quickstart checks actual traffic" do
+    refute Config.default().wedges.ingress.local_dev_only
+    assert {:error, _} = Config.validate(%{wedges: %{ingress: %{lease_ttl_ms: 30_000}}})
+
+    assert {:error, _} =
+             Config.validate(%{
+               wedges: %{ingress: %{local_dev_only: true, sandbox_domain: "app.example.org"}}
+             })
+
+    assert {:ok,
+            %{
+              authorized: 200,
+              denied: 404,
+              sse: "revoked",
+              explain: %{route: :allow, reason: :direct_rule}
+            }} =
+             Mesh.CLI.run(~w(dev ingress), [])
+
+    refute Process.whereis(Mesh.Supervisor.names(DevIngress)[:name])
+  end
+end

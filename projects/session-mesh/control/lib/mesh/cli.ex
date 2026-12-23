@@ -29,6 +29,7 @@ defmodule Mesh.CLI do
     end
   end
 
+  defp invoke(["dev", "ingress"] = args), do: run(args, [])
   defp invoke(["dev", "coordination"] = args), do: run(args, [])
 
   defp invoke(args) do
@@ -49,6 +50,7 @@ defmodule Mesh.CLI do
     end
   end
 
+  def run(["dev", "ingress"], opts), do: Mesh.DevIngress.run(opts)
   def run(["dev", "coordination"], opts), do: DevCoordination.run(opts)
 
   def run(["explain", "--tenant", tenant, source, target], opts) do
