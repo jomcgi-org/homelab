@@ -380,6 +380,9 @@ func (h *Handler) call(ctx context.Context, id actorjwt.Identity, raw json.RawMe
 	case errors.As(err, &ae):
 		h.Log.Info("api refused", "tool", p.Name, "actor", id.Subject, "status", ae.Status)
 		return toolError(Redact(ae.Error()))
+	case errors.Is(err, errTooLarge):
+		h.Log.Info("answer too large", "tool", p.Name, "actor", id.Subject)
+		return toolError(fmt.Sprintf("The answer is over %d MiB. Ask for less: a narrower query or selector, a shorter range, or a lower limit if the tool has one.", maxAPIBody>>20))
 	case err != nil:
 		h.Log.Error("tool failed", "tool", p.Name, "actor", id.Subject, "err", err)
 		return toolError("Backend error; try again.")
@@ -540,7 +543,7 @@ func (h *Handler) tools(atespace string) []Tool {
 		case t.Name == "ci_log" && (h.Reader == nil || h.Reader.CI == nil):
 		default:
 			if _, scoped := h.NamespaceLimits[atespace]; scoped && t.Name == "metrics" {
-				t.Description = "Query kube_pod_info for the allowed pod namespaces, at one time or over a range."
+				t.Description = fmt.Sprintf("Query kube_pod_info for the allowed pod namespaces, at one time or over a range. The answer has at most %d pods. count is the number of pods, but with range it stops at %d.", MaxSeries, MaxSeries+1)
 			}
 			if h.GuidanceOnly {
 				t.Description = "Read current seven-day Mandoline usage counts by counter name."
@@ -580,9 +583,10 @@ var Tools = []Tool{
 		Name: "metrics",
 		Description: fmt.Sprintf("Run one PromQL query on the factory cluster's Prometheus. Without range it is an instant "+
 			"query at time (default now); with range (such as 1h, at most 168h) it returns points every step, at most %d "+
-			"per series and %d series. Aggregate in PromQL (sum by, topk, rate) to keep answers small. Useful series: "+
+			"per series and %d series. truncated means that there are more. count is the number of series, but with range it "+
+			"stops at %d. Aggregate in PromQL (sum by, topk, rate) to keep answers small. Useful series: "+
 			"up, kube_pod_container_status_restarts_total, kube_deployment_status_replicas_available, "+
-			"container_memory_working_set_bytes, and the factory's own factory_v2_*, factory_worker_pool_*, temporal_*, and factory_discord_* metrics.", MaxPoints, MaxSeries),
+			"container_memory_working_set_bytes, and the factory's own factory_v2_*, factory_worker_pool_*, temporal_*, and factory_discord_* metrics.", MaxPoints, MaxSeries, MaxSeries+1),
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			fmt.Sprintf(`"query":{"type":"string","minLength":1,"maxLength":%d},`, MaxQuery) +
 			`"range":{"type":"string","description":"Go duration, such as 30m, 6h or 24h."},` +

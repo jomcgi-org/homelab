@@ -13,8 +13,20 @@ import (
 	"strings"
 )
 
-// maxAPIBody bounds one Kubernetes API answer the server reads.
-const maxAPIBody = 8 << 20
+// maxAPIBody bounds one answer of Kubernetes or Prometheus. A log read asks for
+// at most 4 MiB.
+const maxAPIBody = 5 << 20
+
+// errTooLarge is an answer over maxAPIBody. A retry cannot help.
+var errTooLarge = errors.New("answer too large")
+
+func readAnswer(body io.Reader) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(body, maxAPIBody+1))
+	if len(b) > maxAPIBody {
+		return nil, errTooLarge
+	}
+	return b, err
+}
 
 // Kind is one resource kind k8s_get may read.
 type Kind struct {
@@ -82,7 +94,7 @@ func (k *Kube) raw(ctx context.Context, path string, q url.Values) ([]byte, erro
 		return nil, err
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIBody))
+	b, err := readAnswer(resp.Body)
 	if err != nil {
 		return nil, err
 	}

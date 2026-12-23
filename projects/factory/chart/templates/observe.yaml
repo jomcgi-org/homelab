@@ -256,6 +256,9 @@ spec:
           env:
             - name: ADDR
               value: ":8080"
+            # Below the memory limit in resources, so Go frees garbage in time.
+            - name: GOMEMLIMIT
+              value: 100MiB
             - name: PROMETHEUS_URL
               value: {{ printf "http://prometheus.%s.svc.%s:9090" $o.prometheusNamespace .Values.clusterDomain | quote }}
             - name: ARGOCD_NAMESPACE
