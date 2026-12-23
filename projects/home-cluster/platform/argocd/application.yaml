@@ -16,7 +16,7 @@ spec:
       valueFiles:
         - values.yaml
         - values-factory.yaml
-      ignoreMissingValueFiles: true
+      ignoreMissingValueFiles: false
   destination:
     server: https://kubernetes.default.svc
     namespace: argocd
