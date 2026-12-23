@@ -24,7 +24,7 @@ bb remote --os=linux --arch=amd64 --container_image="$CI_RUNNER_IMAGE" \
 
 ### Accept new vectors
 
-A failure of `check_golden_vectors` means that new vectors do not match the vectors that Grimoire stored. Embed every passage again before you accept them.
+A failure of `check_golden_vectors` means that the server gives other vectors than before. Grimoire must then embed every passage again under a new model name, before its client uses the new server ([reason](ARCHITECTURE.md#vectors)).
 
 1. Run the check with `-- --print-golden` after the target.
 2. Replace `golden.json` with the output.
@@ -33,4 +33,5 @@ A failure of `check_golden_vectors` means that new vectors do not match the vect
 
 1. Run `kubectl -n inference rollout status deployment/inference-embeddings`.
 2. Read the start of the log: `kubectl -n inference logs deployment/inference-embeddings`. Expect `n_slots = 1` and no error.
-3. For a full test, send a request from a `grimoire-campaign` API pod. Only Grimoire's API and worker pods can reach the server, and this step needs exec access. POST `{"input": ["test"], "model": "voyage-4-nano"}` to `http://inference-embeddings.inference:8080/v1/embeddings`. Expect one vector with 1,024 numbers.
+3. Read the arguments: `kubectl -n inference get deployment inference-embeddings -o jsonpath='{.spec.template.spec.containers[0].args}'`. Expect `qwen3.attention.causal=bool:false`, because no log line shows the attention mode.
+4. For a full test, send a request from a `grimoire-campaign` API pod. Only Grimoire's API and worker pods can reach the server, and this step needs exec access. POST `{"input": ["test"], "model": "voyage-4-nano"}` to `http://inference-embeddings.inference:8080/v1/embeddings`. Expect one vector with 1,024 numbers.

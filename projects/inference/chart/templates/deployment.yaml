@@ -54,6 +54,10 @@ spec:
             - --alias
             - voyage-4-nano
             - --embedding
+            # The model reads the words before and after each token. The GGUF file
+            # does not say so, and llama.cpp then reads only the words before it.
+            - --override-kv
+            - qwen3.attention.causal=bool:false
             - --n-gpu-layers
             - "0"
             # Pooling needs a whole input in one physical batch, so these three
