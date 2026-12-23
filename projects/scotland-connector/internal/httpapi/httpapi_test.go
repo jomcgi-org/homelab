@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -204,6 +206,47 @@ func TestCapsAreEnforced(t *testing.T) {
 	}
 }
 
+// A tool that drops a key answers without the limit that the caller sent.
+func TestQueryKeys(t *testing.T) {
+	h := handler(true)
+	for path, param := range map[string]string{
+		"/v1/plan?max_wind=30":                            "max_wind",
+		"/v1/plan?max_wind_kmh=30&max_wind_kmh=60":        "max_wind_kmh",
+		"/v1/plan?max_wind_kmh=30%zz":                     "query",
+		"/v1/plan?max_wind_kmh=30;max_rain_mm_h=0":        "query",
+		"/v1/plan?hill_name=" + strings.Repeat("a", 1024): "query",
+		"/v1/plan?car_free=yes":                           "car_free",
+		"/v1/light?limit=3":                               "limit",
+		"/v1/light?compact=yes":                           "compact",
+		"/v1/light?kinds=golden&kinds=milky_way":          "kinds",
+		"/v1/outlook?compact=true":                        "compact",
+		"/v1/outlook?kinds=night":                         "kinds",
+		"/v1/aurora?from=2026-10-20":                      "from",
+	} {
+		rec, body := get(t, h, path+"&lat=57.3&lon=-3.7")
+		if errObj, _ := body["error"].(map[string]any); rec.Code != http.StatusBadRequest || errObj["param"] != param {
+			t.Errorf("%.80s: status %d, want an error for %s: %s", path, rec.Code, param, rec.Body)
+		}
+	}
+	// Of two unknown keys, the answer always names the first in the alphabet.
+	for range 20 {
+		if _, body := get(t, h, "/v1/plan?wind=1&rain=1&lat=57.3&lon=-3.7"); body["error"].(map[string]any)["param"] != "rain" {
+			t.Fatalf("two unknown keys: %v", body["error"])
+		}
+	}
+	post := httptest.NewRecorder()
+	h.ServeHTTP(post, httptest.NewRequest(http.MethodPost, "/v1/check?max_wind_kmh=5", strings.NewReader(checkBody)))
+	if post.Code != http.StatusBadRequest || !strings.Contains(post.Body.String(), "max_wind_kmh") {
+		t.Errorf("a limit in the query of check: status %d: %.200s", post.Code, post.Body)
+	}
+	if rec, _ := get(t, h, "/v1/plan?lat=57.3&lon=-3.7&max_gust_kmh=30"); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "not offered") {
+		t.Errorf("a withdrawn limit: status %d: %s", rec.Code, rec.Body)
+	}
+	if rec, _ := get(t, h, "/v1/plan?lat=57.3&lon=-3.7&car_free=false"); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "car_free") {
+		t.Errorf("car_free=false: status %d: %.300s", rec.Code, rec.Body)
+	}
+}
+
 // A browser POSTing JSON preflights first; the answer allows it from any
 // origin, as the GET routes are.
 func TestCheckPreflight(t *testing.T) {
@@ -376,6 +419,9 @@ func TestOpenAPIMatchesCode(t *testing.T) {
 			if path == "/v1/aurora" {
 				query += "&at=2026-10-20T23:00:00Z"
 			}
+			if method == "post" {
+				query = ""
+			}
 			req := httptest.NewRequest(strings.ToUpper(method), path+query, strings.NewReader(checkBody))
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
@@ -461,8 +507,8 @@ func TestOpenAPIMatchesCode(t *testing.T) {
 			t.Errorf("%s required = %v", where, p.Required)
 		}
 	}
-	if len(seen) != 18 {
-		t.Errorf("plan parameters = %v", seen)
+	if got := slices.Sorted(maps.Keys(seen)); !slices.Equal(got, planKeys) {
+		t.Errorf("the document has the plan parameters %v, and the handler reads %v", got, planKeys)
 	}
 
 	schemas := spec.Components.Schemas
