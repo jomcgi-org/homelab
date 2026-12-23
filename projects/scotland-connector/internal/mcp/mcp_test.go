@@ -5,16 +5,19 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/connector"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/fixture"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/httpapi"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/meter"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 func handler() *Handler {
@@ -517,6 +520,35 @@ func TestTransportGuards(t *testing.T) {
 	if code, _, _ := post(t, h, `{"jsonrpc":"2.0","id":1,"method":"x","params":{"pad":"`+strings.Repeat("a", maxBody)+`"}}`, nil); code != http.StatusRequestEntityTooLarge {
 		t.Errorf("oversized: status %d", code)
 	}
+	// A body that stops early is not a large body.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/mcp", iotest.ErrReader(io.ErrUnexpectedEOF)))
+	if rec.Code != http.StatusBadRequest || strings.Contains(rec.Body.String(), "large") {
+		t.Errorf("broken body: status %d %s", rec.Code, rec.Body)
+	}
+}
+
+// An answer that JSON cannot carry is an error, and the meter counts it.
+func TestAnswerThatDoesNotEncodeIsAnError(t *testing.T) {
+	broken := fixture.WalkDataset()
+	for i := range broken.Walks {
+		broken.Walks[i].LengthKm = math.NaN()
+	}
+	svc := fixture.Service(true)
+	svc.Walks = fixture.WalkSource{DS: broken}
+	reg := prometheus.NewRegistry()
+	h := New(svc, meter.New(reg), slog.New(slog.NewTextHandler(io.Discard, nil)), ServerInfo{Name: "test"}, nil, "", "")
+	code, _, r := post(t, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"plan","arguments":{"lat":57.19,"lon":-3.83}}}`, nil)
+	if code != http.StatusInternalServerError || r.Error == nil || r.Error.Code != codeInternal {
+		t.Fatalf("status %d reply %+v", code, r)
+	}
+	want := `# HELP scotland_connector_calls_total Calls by tool, surface (api, mcp), client class and outcome.
+# TYPE scotland_connector_calls_total counter
+scotland_connector_calls_total{client_class="direct",outcome="error",surface="mcp",tool="plan"} 1
+`
+	if err := testutil.GatherAndCompare(reg, strings.NewReader(want), "scotland_connector_calls_total", "scotland_connector_results_total"); err != nil {
+		t.Error(err)
+	}
 }
 
 func TestReferenceDiscovery(t *testing.T) {
@@ -680,6 +712,7 @@ func TestToolErrorContent(t *testing.T) {
 	}{
 		{"nested unknown field", "check", `{"items":[{"walk_nam":"Nevis"}]}`, `bad arguments: unknown field "walk_nam"`},
 		{"non-string instant", "aurora", `{"lat":57,"lon":-4,"at":42}`, "bad arguments: cannot unmarshal number into Go value of type string"},
+		{"instant after the last JSON year", "aurora", `{"lat":57,"lon":-4,"at":"9999-12-31T23:59:59-01:00"}`, "Invalid at: expected a UTC year from 0000 through 9999"},
 		{"below minimum limit", "plan", `{"lat":57,"lon":-4,"limit":0}`, "Invalid limit: between 1 and 5"},
 		{"above maximum limit", "plan", `{"lat":57,"lon":-4,"limit":6}`, "Invalid limit: between 1 and 5"},
 		{"unloaded sky at minimum limit", "plan", `{"lat":57,"lon":-4,"activities":["stargaze"],"limit":1}`, retry},

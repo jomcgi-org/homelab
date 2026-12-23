@@ -183,7 +183,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
-	if err != nil || len(body) > maxBody {
+	if err != nil {
+		h.write(w, http.StatusBadRequest, response{JSONRPC: "2.0", Error: &rpcError{Code: codeInvalidRequest, Message: "request body could not be read"}})
+		return
+	}
+	if len(body) > maxBody {
 		h.write(w, http.StatusRequestEntityTooLarge, response{JSONRPC: "2.0", Error: &rpcError{Code: codeInvalidRequest, Message: "request too large"}})
 		return
 	}
@@ -485,6 +489,8 @@ func (h *Handler) toolsCall(r *http.Request, e era, raw json.RawMessage) (any, i
 	}
 	text, err := json.Marshal(env)
 	if err != nil {
+		h.meter.Record(p.Name, "mcp", class, "error", 0, time.Since(start))
+		h.log.Error("mcp answer did not encode", "tool", p.Name, "err", err)
 		return nil, http.StatusInternalServerError, &rpcError{Code: codeInternal, Message: "encode failed"}
 	}
 	h.meter.Record(p.Name, "mcp", class, "ok", env.Results, time.Since(start))
