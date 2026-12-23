@@ -38,25 +38,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  runner-state:
-    name: Shadow runner state
+  shadow-pr-checks:
+    name: Shadow PR checks (gVisor fork + NativeLink RBE)
     # Never dispatch untrusted external fork PRs onto self-hosted cluster runners.
-    # The checks job needs this job, so it is skipped for them too.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: homelab-bazel-fork
-    timeout-minutes: 5
-    # Without an answer from this job, the checks job is skipped.
+    timeout-minutes: 20
+    # Non-blocking shadow mode: a failure does not fail the workflow run, and no
+    # branch rule requires this check. The check itself still turns red on the PR.
     continue-on-error: true
-    outputs:
-      warm: ${{ steps.state.outputs.warm }}
     steps:
       - name: Look for the warm seed
         id: state
         run: |
           set -euo pipefail
           # A finished tag refresh (bazel-warm.sh) leaves both of these behind.
+          # Checking in-job avoids restoring a second 15 GiB snapshot per PR.
           seed_commit="${BAZEL_SEED_COMMIT:-$(cat "${BAZEL_OUTPUT_USER_ROOT:-/bazel-out}/.seed-commit" 2>/dev/null || true)}"
           if [[ -n "${seed_commit}" && -x "${HOMELAB_GAZELLE_BIN:-/usr/bin/homelab-gazelle}" ]]; then
             echo "warm=true" >> "${GITHUB_OUTPUT}"
@@ -68,17 +67,8 @@ jobs:
             echo "::warning title=Cold Bazel runner::${reason}"
           fi
 
-  shadow-pr-checks:
-    name: Shadow PR checks (gVisor fork + NativeLink RBE)
-    needs: runner-state
-    if: needs.runner-state.outputs.warm == 'true'
-    runs-on: homelab-bazel-fork
-    timeout-minutes: 20
-    # Non-blocking shadow mode: a failure does not fail the workflow run, and no
-    # branch rule requires this check. The check itself still turns red on the PR.
-    continue-on-error: true
-    steps:
       - name: Run shadow PR checks on warm gVisor-fork Bazel runner
+        if: steps.state.outputs.warm == 'true'
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
