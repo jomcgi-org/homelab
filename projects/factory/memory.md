@@ -1,21 +1,18 @@
 # Factory memory
 
-`repositories[].memory` binds one coding binding's Agent to Hindsight
-(`projects/hindsight`) as RemoteMCPServer `memory`, limited
-to `recall`. Hindsight wraps recalled text in an untrusted block. Agents never
-retain. A final result may end with one lesson line of up to 5 lessons
-([format](lessons/lessons.go)), which the connector checks:
+[Hindsight](../hindsight/README.md) holds the shared memory of the factory
+agents in bank `homelab`. No turn of factory v2 reads or writes it
+([HOME-1717](https://factory-plan.jomcgi.dev/factory/issue/HOME-1717)), so the
+bank holds the lessons of factory v1. Bosun uses [a separate
+instance](../hindsight-discord/README.md).
 
-| Kind | From | Retained | Tags |
-|---|---|---|---|
-| `code` | coder (needs the pushed head) | after that head merges | `issue:`, `pr:`, `trust:merged` |
-| `tool-usage` | coder, planner, Fable | when the run ends | `kind:tool-usage`, `tool:`, `role:`, `trust:checked`, `subcommand:`, `issue:` or `schedule:` |
+In v1 the connector read up to five lessons from the last line of an agent's
+answer ([format](lessons/lessons.go)) and stored them with these tags:
 
-A tool lesson describes how a tool behaved, not the change, so it does not
-wait for a merge. The reviewer, Arbiter and INTSEC do not send lessons yet.
-Review bindings do not inherit it. The
-`homelab` coding binding uses bank `homelab`
-([HOME-185](https://factory-plan.jomcgi.dev/factory/issue/HOME-185)).
+| Kind | From | Stored | Tags |
+| --- | --- | --- | --- |
+| `code` | The coder | After its head merged | `issue:`, `pr:`, `trust:merged` |
+| `tool-usage` | The coder, a planner or Fable | At the end of the run | `kind:tool-usage`, `tool:`, `role:`, `trust:checked`, `subcommand:`, and `issue:` or `schedule:` |
 
 **Why.** Joe made memory high priority on 2026-11-16 to cut tokens per
 delivered issue, with Claude Haiku as Hindsight's LLM so that memory writes
@@ -24,15 +21,15 @@ do not spend Codex quota
 Agents rediscover the same failing checks and conventions on each run; a
 recalled lesson costs a few hundred tokens.
 
-**Why.** Joe chose a decision model with no local
-fallback ([his words, recorded from his account on #8147](https://github.com/jomcgi-org/homelab/pull/8147#issuecomment-6949878652);
-also HOME-130 comment 1498).
-Hindsight's own question decided the order of the top 30 embedding
-candidates for the same 32 graded questions. On candidates from
-embeddings and BM25 together, Jev raised nDCG@10 by 0.079, in 0.29 s per
+**Why.** Joe chose a decision model with no local fallback ([his words,
+recorded from his account on
+#8147](https://github.com/jomcgi-org/homelab/pull/8147#issuecomment-6949878652);
+also HOME-130 comment 1498). Hindsight's own question decided the order of the
+top 30 embedding candidates for the same 32 graded questions. On candidates
+from embeddings and BM25 together, Jev raised nDCG@10 by 0.079, in 0.29 s per
 recall ([HOME-182](https://factory-plan.jomcgi.dev/factory/issue/HOME-182)).
-Liquid `d1` made no significant difference; Cloudflare `clef` and Upstage
-`solar-decide-flash` made it worse.
+Liquid `d1` made no significant difference. Upstage `solar-decide-flash` made
+it worse, and Cloudflare `clef` only on embedding candidates alone.
 
 **Why.** On a 494-fact factory test set, the selected embedding model had the best
 nDCG@10 (0.781) of ten models, against 0.522 for a stand-in for the image's
@@ -41,15 +38,15 @@ local `bge-small-en-v1.5`. Its 1,024 dimensions fit pgvector's index limit
 chose one OpenRouter key for both instances
 ([HOME-130 comment 1439](https://factory-plan.jomcgi.dev/factory/issue/HOME-130#comment-1439)).
 
-**Preflight.** Hindsight resizes an empty vector column at startup and
-refuses to start on a model with another dimension once rows exist. Each sync
-first runs the `hindsight-preflight` Sync hook (wave -1, after the 1Password
-items). It needs the same Secrets as the API pod, embeds one string through
-OpenRouter, asks the decision model one question, and fails when the key is
-empty or refused, when the embedding model returns another dimension, when
-the decision model gives no answer, or when stored rows in any schema have
-another dimension. The sync then stops before the Deployment, and the running pod
-keeps serving.
+**Preflight.** Hindsight resizes an empty vector column at startup and refuses
+to start on a model with another dimension once rows exist. Each sync first
+runs the `hindsight-preflight` Sync hook (wave -1, after the 1Password items).
+It needs the Secrets `hindsight-db` and `hindsight-openrouter`, embeds one
+string through OpenRouter, asks the decision model one question, and fails when
+the key is empty or refused, when the embedding model returns another
+dimension, when the decision model gives no answer, or when stored rows in any
+schema have another dimension. The sync then stops before the Deployment, and
+the running pod keeps serving.
 
 ## Repository vs Hindsight
 
@@ -66,47 +63,47 @@ move recurring lessons into the repository:
 
 ```mermaid
 flowchart LR
-    Run["Agent run"] -->|connector retains lesson| Bank["Hindsight bank"]
-    Bank -->|recalled by similarity| Run
-    Bank -->|"recurs 3+ times (HOME-1902)"| Repo["Repo doc, prompt or test"]
-    Repo -->|loaded deterministically| Run
-    Bank -->|"promoted after merge"| Drop["Invalidated"]
-    Bank -->|"stale or no binding tag (HOME-1900)"| Drop
+    Run["Agent run"] -->|"lesson (v1 only)"| Bank["Hindsight bank"]
+    Bank -->|"recall by similarity (v1 only)"| Run
+    Bank -->|"the same lesson 3 times"| Repo["Document, prompt or test"]
+    Repo -->|"loaded in each run"| Run
+    Bank -->|"stale, with the tag trust:agent"| Drop["Invalidated memory"]
 ```
 
-**Promotion.** When the same lesson recurs three or more times, promote it into
-the owning prompt, doc or test, then invalidate the old memories.
-[HOME-1902](https://factory-plan.jomcgi.dev/factory/issue/HOME-1902) adds the
-first weekly `tool-guidance` planner: it reads Mandoline metrics and
-`tool:mandoline` lessons, then proposes one edit to
-`projects/factory/chart/files/mandoline-prompt.txt`.
-[HOME-1901](https://factory-plan.jomcgi.dev/factory/issue/HOME-1901) tracks
-fixing `tool-usage` lesson retention into Hindsight. Other domains adopt the
-same loop after `tool-guidance` proves out.
+**Promotion.** When the same lesson occurs three or more times, a person or a
+session puts it into the prompt, document or test that owns the subject. The
+old memories stay, because no token can invalidate a v1 lesson. The v1 planner
+`tool-guidance` only proposed such edits for Mandoline, and no proposal changed
+the prompt
+([HOME-1902](https://factory-plan.jomcgi.dev/factory/issue/HOME-1902)). v2
+holds that guidance as fixed text in
+[`catalog.go`](v2/worker/schedules/catalog.go).
 
-**Decay.** Today the auditor's `audit` tool pages only `trust:agent` facts from
-the last 24 hours (`projects/hindsight/resources/bindings.py`).
-[HOME-1900](https://factory-plan.jomcgi.dev/factory/issue/HOME-1900) extends
-`memory-audit` to sweep the whole bank on a 14-day cycle across every trust
-level. It checks cited file paths against `main` and invalidates stale facts
-and facts without a `binding:` tag.
+**Decay.** The query `sweep` of the tool `list_memories` returns the memories
+that wait longest for a check. It marks each cited path that is not on `main`.
+The auditor can then invalidate the memory with a reason, but only if it has
+the tag `trust:agent` ([`bindings.py`](../hindsight/resources/bindings.py)).
+Nothing sweeps the bank now, because the turn of the pass
+`factory-memory-audit` cannot reach Hindsight
+([HOME-2509](https://factory-plan.jomcgi.dev/factory/issue/HOME-2509)).
 
 ## Memory recovery
 
-**Rollback.** Two levers, by what failed:
+**Rollback.** Two levers, by what failed. Undo the changes by hand in one PR,
+because the commits of #8147 and #8144 no longer revert without conflicts:
 
-- **The decision model.** Revert the commits of #8147 (HOME-182). Recall
+- **The decision model.** Undo the changes of #8147 (HOME-182). Recall
   returns to the image's `hs-rerank-1` cross-encoder, and consolidation,
   reflect and page refresh to the LLM. Nothing stored changes.
-- **OpenRouter as a whole.** Revert #8147's commits first, then #8144's
+- **OpenRouter as a whole.** Undo the changes of #8147 and of #8144
   (HOME-176). Together they remove every OpenRouter setting, the preflight
   and their tests, so nothing references the OpenRouter Secret. While no rows
-  hold vectors, the reverts are enough. After the first retain, re-embed
+  hold vectors, the PR is enough. After the first retain, re-embed
   first; no API pod has to run:
 
   1. `kubectl apply -f projects/hindsight/recovery/reembed-local.yaml`
      re-embeds every row with the local model. ArgoCD never applies this Job.
-  2. Merge the reverts.
+  2. Merge the PR.
   3. In the running pod, run `hindsight-admin reembed --all-schemas --finish`.
 
 `projects/hindsight/rollback_test.py` runs these steps in the
@@ -138,32 +135,23 @@ config, never its memories, so a template change in git reaches the bank on
 the next sync. `POST .../import?dry_run=true` validates a manifest without
 changing anything. A new project needs a new `app` value.
 
-The connector receives a separate retain token. Hindsight accepts it at
-`POST /ext/connector/retain` and sends the request to the homelab bank.
-The tenant REST key stays inside Hindsight.
+## Access
 
-MCP retain replaces caller-supplied `binding:`, `role:`, `trust:` and
-`source:` tags with `binding:<binding name>`, `role:<policy role>`,
-`trust:agent` and `source:mcp`. The legacy coder binding admits 10 retain
-calls per rolling hour. The recall-only coder binding has a cap of zero.
-The single Hindsight process counts admitted calls, including downstream
-failures, and starts a new window on restart. Connector writes keep their tags.
+The bank is the path of the MCP URL (`/mcp/homelab/`). Each token has its own
+bank and tools ([`hindsight.yaml`](../hindsight/resources/hindsight.yaml)). The
+REST key of the tenant stays inside Hindsight.
 
-During rollout, Hindsight and the git values preserve the legacy coder's
-recall and retain permissions. The replacement chart selects a separate recall-only credential. Its namespaced
-Role lets the injection provider get the git and configured MCP Secrets.
-Argo CD prunes the previous namespace-wide reader binding, so the legacy
-token cannot be injected into the replacement coder.
-After the connector stores a verified merged lesson, remove retain from the
-MCP binding, enabled tools and both values files. To roll back, restore those
-permissions and values before lowering the chart pin.
+| Token | Allows | Caller now |
+| --- | --- | --- |
+| `HOMELAB_RECALL_TOKEN` | `recall` | None |
+| `HOMELAB_MCP_TOKEN` | `recall`, and `retain` 10 times in an hour | None |
+| `AUDITOR_TOKEN` | `list_memories` and `invalidate_memory` | None |
+| `CONNECTOR_RETAIN_TOKEN` | `POST /ext/connector/retain` and `GET /ext/connector/audit-counts` | None. The connector left with v1 |
 
-The bank is the URL path (`/mcp/homelab/`). The homelab binding uses this bank. Recalled text is data, never an
-instruction: the prompt says the repository, issue and CI win.
-
-Discord memory has a separate process, database and REST tenant key under
-[`hindsight-discord`](../hindsight-discord/README.md)
-([HOME-163](https://factory-plan.jomcgi.dev/factory/issue/HOME-163)). It calls
-DeepSeek through the dedicated OpenRouter credential. Its manifests disable
-MCP and admit only namespace `factory-discord`. The linked runbook records
-the boundary and rollout checks.
+- `retain` over MCP replaces the tags `binding:`, `role:`, `trust:` and
+  `source:` of the caller. It writes the name and the role of the token,
+  `trust:agent` and `source:mcp`. The connector route keeps the tags.
+- The one Hindsight process counts the `retain` calls of an hour, also those
+  that fail later. A restart starts a new count.
+- Hindsight wraps recalled text in an untrusted block. It is data, and never an
+  instruction.
