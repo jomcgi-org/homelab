@@ -10,6 +10,18 @@ symbol = "snapshot"
 name = "Poll"
 kind = "action"
 file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "row_key"
+
+[[anchor]]
+name = "Poll"
+kind = "action"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "read_finding"
+
+[[anchor]]
+name = "Poll"
+kind = "action"
+file = "projects/factory/chart/files/semgrep_sync.py"
 symbol = "findings_pages"
 
 [[anchor]]
@@ -23,6 +35,12 @@ name = "Poll"
 kind = "action"
 file = "projects/factory/chart/files/semgrep_sync.py"
 symbol = "reconcile"
+
+[[anchor]]
+name = "Poll"
+kind = "action"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "sync"
 
 [[anchor]]
 name = "Drain"
@@ -71,6 +89,12 @@ name = "Post"
 kind = "action"
 file = "projects/factory/chart/files/semgrep_sync.py"
 symbol = "reconcile"
+
+[[anchor]]
+name = "Post"
+kind = "action"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "request"
 
 [[anchor]]
 name = "Patch"

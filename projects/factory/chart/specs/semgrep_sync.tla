@@ -21,7 +21,7 @@ CONSTANT Bug
 Bugs == {"none", "twins_stop_run", "error_stops_run", "outage_stops_run",
          "damage_stops_run", "record_stops_run", "one_poll_closes",
          "retry_counts", "stale_record", "no_fsync", "drop_unposted",
-         "send_once", "confirm_early", "alert_first"}
+         "fixed_stays_silent", "send_once", "confirm_early", "alert_first"}
 ASSUME Bug \in Bugs
 
 Runs == {1, 2}
@@ -61,7 +61,8 @@ TypeOK ==
     /\ hasty \in BOOLEAN
     /\ run \in [Runs ->
          [at : {"idle", "drain", "save", "post", "alert", "patch", "twins", "done"},
-          view : Views, plan : {"create", "reopen", "close", "wait", "keep"},
+          view : Views,
+          plan : {"create", "owed", "reopen", "close", "wait", "keep"},
           mine : 0 .. 2, twin : BOOLEAN, clean : BOOLEAN, heard : BOOLEAN]]
 
 Open == {s \in Slots : issue[s] = "open"}
@@ -96,8 +97,14 @@ Dirty(q) == IF q.at = "done" THEN Idle
 \* A clean run ends at "done", where the invariants look at its result.
 End(q) == IF q.clean THEN [q EXCEPT !.at = "done"] ELSE Idle
 
+\* A run saw the secret open, but its issue never came. The secret is fixed by
+\* now, and its entry still owes an alert.
+Owes(q) == q.plan = "owed" /\ entry # "none"
+           /\ Bug \notin {"fixed_stays_silent", "drop_unposted"}
+
 \* The step after the first drain, and the step after the run's own write.
-Write(q) == CASE q.plan = "create" -> [q EXCEPT !.at = "save"]
+Write(q) == CASE q.plan = "create" \/ Owes(q) ->
+                     [q EXCEPT !.at = "save", !.plan = "create"]
               [] q.plan \in {"reopen", "close"} -> [q EXCEPT !.at = "patch"]
               [] q.twin -> [q EXCEPT !.at = "twins"]
               [] OTHER -> End(q)
@@ -119,6 +126,7 @@ Poll(r, view, soon, full) ==
         mine == IF Open # {} THEN Oldest(Open)
                 ELSE IF Owned # {} THEN Oldest(Owned) ELSE 0
         plan == CASE view = "open" /\ Owned = {} -> "create"
+                  [] view = "fixed" /\ Owned = {} -> "owed"
                   [] view = "open" /\ Open = {} -> "reopen"
                   [] view = "fixed" /\ Open # {} -> "close"
                   [] missing /\ agreed -> "close"
@@ -160,7 +168,8 @@ Deliver(r, next) ==
                /\ run' = [run EXCEPT ![r] = next]
 
 \* The first drain covers the issues that the board showed, before any write.
-\* An entry without an issue stays, because its POST can still commit.
+\* An entry without an issue stays, because its POST can still commit. The run
+\* creates that issue again when its listing shows the secret, open or fixed.
 Drain(r) ==
     LET q == run[r] IN
     /\ q.at = "drain"
@@ -260,7 +269,8 @@ Damage ==
     /\ disk' = IF disk = "whole" THEN "torn" ELSE disk
     /\ UNCHANGED <<issue, late, am, out, record, missed, hasty, run>>
 
-\* Alertmanager sends the alert to Discord when group_wait ends.
+\* Alertmanager sends the alert to Discord. From then on it is old enough for
+\* the script to take it as sent (README.md, A1).
 GroupWait ==
     /\ am = "waiting"
     /\ am' = "held"
@@ -298,16 +308,20 @@ AlertStaysOwed == Owned # {} /\ ~out => entry # "none" /\ disk # "none"
 CloseNeedsTwoPolls == ~hasty
 
 \* A clean run leaves the board as its listing says, whatever state it
-\* started from and whichever writes for other findings failed.
+\* started from and whichever writes for other findings failed. An issue that
+\* it creates is open, also for a fixed secret. The next run closes that one.
 CleanRunMirrors ==
     \A r \in Runs : run[r].at = "done" =>
-        Cardinality(Open) = IF run[r].view = "open" \/ run[r].plan = "wait"
-                            THEN 1 ELSE 0
+        Cardinality(Open) =
+            IF run[r].view = "open" \/ run[r].plan \in {"wait", "create"}
+            THEN 1 ELSE 0
 
-\* A clean run that Alertmanager answered leaves no alert unsent.
+\* A clean run that Alertmanager answered leaves no alert unsent. An entry
+\* without an issue owes an alert too, once a listing shows its secret.
 CleanRunAlerts ==
     \A r \in Runs :
-        run[r].at = "done" /\ run[r].heard /\ Owned # {} => out \/ am # "none"
+        LET owes == Owned # {} \/ (entry # "none" /\ run[r].view # "missing") IN
+        run[r].at = "done" /\ run[r].heard /\ owes => out \/ am # "none"
 
 \* A run can always start, and a run that started can take its next step.
 NeverStuck == \A r \in Runs : r = 1 \/ run[r].at # "idle" => ENABLED Step(r)

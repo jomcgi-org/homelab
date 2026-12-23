@@ -43,6 +43,7 @@ tla_spec_tests(
             ("damage_stops_run", "CleanRunAlerts"),
             ("drop_unposted", "AlertStaysOwed"),
             ("error_stops_run", "CleanRunMirrors"),
+            ("fixed_stays_silent", "CleanRunAlerts"),
             ("no_fsync", "AlertStaysOwed"),
             ("one_poll_closes", "CloseNeedsTwoPolls"),
             ("outage_stops_run", "CleanRunMirrors"),
