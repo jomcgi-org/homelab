@@ -34,6 +34,7 @@ type WalkStore struct {
 	log          *slog.Logger
 	cur          atomic.Pointer[walks.Dataset]
 	tag          string
+	hills        *walks.HillDataset // the last good index
 }
 
 // NewWalks builds an empty walk store that reads the snapshot at key.
@@ -92,23 +93,32 @@ func (s *WalkStore) Refresh(ctx context.Context) error {
 		return err
 	}
 	if hillKey != "" {
-		index, err := s.get.Get(ctx, s.bucket, path.Join(path.Dir(s.key), hillKey), "", maxSnapshotBytes)
-		if err != nil {
-			return err
+		// The forecast does not wait for the hills: the walks keep the last good
+		// index, and without the tag the next refresh reads both again.
+		var index *walks.HillDataset
+		if index, err = s.hillIndex(ctx, hillKey); err == nil {
+			s.hills = index
 		}
-		if fmt.Sprintf("hills-%x.json", sha256.Sum256(index.Body)) != hillKey {
-			return fmt.Errorf("hill snapshot digest mismatch")
-		}
-		hills, err := walks.ParseHills(index.Body, hillKey)
-		if err != nil {
-			return err
-		}
-		ds = ds.WithHills(hills)
+		ds = ds.WithHills(s.hills)
 	}
-	s.tag = tag
+	if err == nil {
+		s.tag = tag
+	}
 	s.cur.Store(ds)
 	s.log.Info("walk snapshot loaded", "walks", len(ds.Walks), "version", ds.Version, "fetched_at", ds.FetchedAt)
-	return nil
+	return err
+}
+
+// hillIndex reads the hill index that a manifest names beside its walks.
+func (s *WalkStore) hillIndex(ctx context.Context, key string) (*walks.HillDataset, error) {
+	obj, err := s.get.Get(ctx, s.bucket, path.Join(path.Dir(s.key), key), "", maxSnapshotBytes)
+	if err != nil {
+		return nil, fmt.Errorf("hill index: %w", err)
+	}
+	if fmt.Sprintf("hills-%x.json", sha256.Sum256(obj.Body)) != key {
+		return nil, fmt.Errorf("hill index: digest mismatch")
+	}
+	return walks.ParseHills(obj.Body, key)
 }
 
 // Run loads once, then refreshes every interval until ctx ends.
