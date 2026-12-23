@@ -97,6 +97,13 @@ updateStrategy:
 
 # The hubble-generate-certs Job and CronJob, whose pod lives for seconds.
 certgen:
+  annotations:
+    job:
+      # The Job's name holds a hash of its spec, so a new image makes a new Job
+      # and Argo CD never prunes the old one. Without this, the old Job marks
+      # the app OutOfSync and hides real drift. Do not make the Job a sync
+      # hook: a pod without a network would block the sync that reverts Cilium.
+      argocd.argoproj.io/compare-options: IgnoreExtraneous
   image:
     repository: ghcr.io/jomcgi/homelab/upstream-images/cilium/certgen
     tag: v0.4.14
