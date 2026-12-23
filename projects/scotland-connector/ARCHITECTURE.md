@@ -8,10 +8,10 @@ Use the factory cluster with the existing stateless Go binary and R2 reader.
 
 A Worker could serve cached REST responses near the caller, but a cold isolate
 would need to fetch and decode forecast and climatology data before ranking
-sites and walks for a new plan or check. The grid fixture below has a 29 MB
-capped sites object. Replacing it with readers active peaked at 175 MiB RSS in
-Go. A Worker port needs a smaller indexed representation or regional shards
-to avoid repeating this load across isolates. Light computes bounded solar and
+sites and walks for a new plan or check. The
+[full Stars snapshot](#full-clear-hour-snapshot) can have 34 MiB, and the Go
+process needs up to 168 MiB to replace it. A Worker port needs a smaller indexed
+representation or regional shards to avoid repeating this load across isolates. Light computes bounded solar and
 lunar crossings per request and optionally joins nearby forecast samples.
 Aurora combines geometry with a separate snapshot capped at 16 MiB. Neither
 tool can be implemented by returning a single cached R2 object.
@@ -364,142 +364,49 @@ Alternate running each binary five times with
 **Why.** Reading Postgres would put a database credential and an egress path
 to CNPG in the namespace that takes public traffic, and make the database's
 load a function of the replica count. The existing snapshots change every three
-hours and can be refreshed independently of the database. Their full-grid size
-and refresh-memory cost need the capacity checks below. The public snapshot
-caps each site's hour list at 25, so
-later nights can be undercounted. A night past a capped site's last listed
-hour is `unknown` unless it is already a go. The separate connector snapshot
-below removes that display cap when explicitly enabled.
+hours and can be refreshed independently of the database.
 
-### Uncapped snapshot is staged off
+### Full clear-hour snapshot
 
-The materializer accepts `STARS_CONNECTOR_SITES_S3_KEY`, empty or unset by
-default. When enabled, the shared builder loads scalar site metadata and
-upcoming forecast rows once, emits all clear-twilight hours to the separate
-object, then trims the same hour lists to 25 before public serialization.
-Counts, ordering, entity fetch timestamps and zero-hour sites are shared.
-The public `sites.json`, `map.json` and `history-map.json` bytes and cache
-contracts are unchanged. The materializer still returns the public body length.
-Disabled runs build capped lists and write only the original three objects.
-If the connector upload fails, the materializer logs the error, releases the
-connector body and trims the tree, then writes all three public objects before
-raising the upload error. Public freshness survives that failure while the run
-still reports failure; the connector continues serving its last-good snapshot.
-An enabled key matching a public, map, history, grid, climatology or walks key
-is rejected before database or storage I/O.
+The public `sites` object lists at most 25 clear hours for a site, because the
+web card shows no more. In a long clear spell in winter it misses the end of the
+second night or the evening of the third. With `STARS_PUBLISH_CONNECTOR_SITES=true`
+(`projects/stars-forecast/chart/values.yaml`), the Stars writer also publishes
+every clear hour in `stars/connector-sites-<sha256>.json`, and the manifest names
+that object in `files.connectorSites`. The bytes of the public objects do not
+change.
 
-**Why.** One upcoming scalar load avoids a second database scan and historical
-ORM hydration. Serializing the connector body first and releasing it before
-public serialization avoids retaining two site trees or two large bodies.
-The connector retains its 64 MiB object bound, last-good snapshot pair and
-legacy truncation guard. Uncapped hours do not extend the conservative 48-hour
-hourly horizon or a site's own successful-fetch coverage. Sparse later rows
-remain unknown in a seven-day plan/check request. This is the repository-only
-2026-10-24 scope of #7246; production acceptance is outstanding.
-
-Before activation, resolve the object-size and consumer-memory shortfall below
-under #7246. Keep both settings at their defaults until that precondition has
-evidence. After separate authorization, activation needs these two GitOps changes:
-
-- Set `stars.connectorSitesKey: connector-sites.json` in the producer's
-  values. The producer was the hub monolith, retired under HOME-262 (tag
-  `hub-final` keeps its code). The shared S3 block in
-  `chart/templates/cronworkflows.yaml` carries it as
-  `STARS_CONNECTOR_SITES_S3_KEY` into the real `stars-refresh` container.
-  `app/jobs_main.py::stars_refresh` refreshes forecasts and invokes
-  `stars.materialize.materialize_handler` there. A web-pod-only environment
-  change does not enable this job.
-- Once normal scheduled publication is observed, set
-  `config.sitesKey: connector-sites.json` in
-  `projects/scotland-connector/deploy/values.yaml`. Existing deployment
-  plumbing sets `STARS_SITES_KEY`; runtime and store select that object.
-  The connector's chart/runtime default remains `sites.json`.
-
-Operational checks remain on #7246: chart publication/write-back and deployed
-revisions; normal scheduled publication with compatible public objects; real
-plan/check truncation and per-entity coverage; actual object size, materializer
-peak memory and connector pod memory after switching `config.sitesKey`, with
-site/hour counts and the observation method. No manual job trigger is needed.
-
-### Grid-scale capacity is a pre-activation condition
-
-The offline fixture defaults to 14,000 sites, matching the documented grid in
-`hub-final:projects/monolith/stars/jobs.py` at tag `hub-final` (`REFRESH_BATCH_SIZE` and `refresh_handler`).
-Each site has 89 input rows (1,246,000 total), 88 upcoming rows (1,232,000 total),
-and 55 qualifying clear-twilight hours. Public output retains 25 hours/site
-(350,000 total); connector output retains 55 (770,000 total). The profile uses
-72 hourly steps from 2026-10-19 08:00 UTC and a sparse six-hourly tail at offsets
-78 through 168. Three 16-hour winter nights include twilight boundaries and one
-cloudy hour; the tail adds eight qualifying rows. Uniform clear weather across
-the grid stresses the output volume. This is a synthetic winter-clear-spell
-scenario with daylight/cloudy exclusions. Longer nights, additional qualifying
-rows and larger site metadata can increase it; it is not an upper bound.
-
-Measurements on Linux amd64, CPython 3.12.15, from the correction to #7323:
-
-| Run | sites.json B | map.json B | history-map.json B | connector-sites.json B | Python allocation peak B | Process max RSS MiB |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Baseline materialize.py at 925d9cd18, current router.py | 29,162,112 | 1,428,092 | 12 | absent | 362,842,546 | 416.69 |
-| Staged path disabled | 29,162,112 | 1,428,092 | 12 | absent | 362,844,236 | 416.29 |
-| Staged path enabled | 29,162,112 | 1,428,092 | 12 | 60,704,112 | 471,428,706 | 529.55 |
-
-The original three objects have identical SHA-256 digests in all runs. Each
-allocation peak comes from a fresh traced process; RSS comes from a separate
-untraced process via Linux `getrusage().ru_maxrss`. Tracing raises RSS and must
-be disabled for the deployment comparison. The producer's 529.55 MiB max RSS
-is below the 1 GiB `stars-refresh` job limit, but excludes real database/storage
-drivers, populated climatology and the preceding forecast-refresh work.
-
-The consumer benchmark uses the actual `Store.Refresh`, an initial resident
-snapshot, a fresh replacement body and a reader retaining the old dataset.
-Its local-file getter uses the same bounded `io.ReadAll` as `r2.Client.Get`.
-It samples `HeapInuse` and `Sys - HeapReleased` every millisecond; process RSS
-comes from `/usr/bin/time -v` around the compiled test binary. Fresh processes,
-Go 1.26.9, `GOMEMLIMIT=220MiB`, one replacement each:
-
-| Selected object | Peak HeapInuse MiB | Peak Go-managed memory MiB | Process max RSS MiB |
-| --- | ---: | ---: | ---: |
-| Capped sites.json | 166.88 | 173.95 | 175.11 |
-| Uncapped connector-sites.json | 224.20 | 231.22 | 232.45 |
-
-**Activation is blocked on capacity evidence.** The 57.89 MiB connector object
-uses 90.46% of the 64 MiB bound, leaving 6.11 MiB (roughly six more hours/site at
-this encoding). A larger valid snapshot can be rejected, leaving last-good data
-to become stale. The consumer exceeds the 220 MiB Go memory target and has only
-23.55 MiB RSS margin below the 256 MiB container limit even without HTTP/TLS,
-walks, populated history or query-serving load. These synthetic results do not
-establish safe production headroom. Before enabling either setting, demonstrate
-representative worst-case size and replacement-memory headroom, or deliver and
-validate a separately scoped capacity/representation change. Keep the 64 MiB,
-220 MiB and 256 MiB limits unchanged in this staged change. After authorized
-activation, record production object size and both producer and connector pod
-memory separately from these measurements.
-
-For reproducible offline measurements, check out tag `hub-final` (the
-producer was deleted under HOME-262). Run each command in a fresh Linux
-Python process from the repository root, with the monolith dependencies:
-
-```sh
-git rev-parse HEAD
-PYTHONPATH=projects/monolith python -m stars.tests.snapshot_fixture --baseline-revision 925d9cd18
-PYTHONPATH=projects/monolith python -m stars.tests.snapshot_fixture
-PYTHONPATH=projects/monolith python -m stars.tests.snapshot_fixture --enabled
-# Repeat each with --no-tracemalloc for process RSS. Save local consumer input:
-PYTHONPATH=projects/monolith python -m stars.tests.snapshot_fixture --enabled --no-tracemalloc --output-dir /tmp/stars-grid-fixture
-go test -c -o /tmp/stars-store.test ./projects/scotland-connector/internal/store
-GOMEMLIMIT=220MiB STARS_BENCH_SNAPSHOT=/tmp/stars-grid-fixture/sites.json /usr/bin/time -v /tmp/stars-store.test -test.run='^$' -test.bench='^BenchmarkSnapshotRefresh$' -test.benchtime=1x
-GOMEMLIMIT=220MiB STARS_BENCH_SNAPSHOT=/tmp/stars-grid-fixture/connector-sites.json /usr/bin/time -v /tmp/stars-store.test -test.run='^$' -test.bench='^BenchmarkSnapshotRefresh$' -test.benchtime=1x
+```mermaid
+flowchart TD
+  M[New manifest] --> N{Names a full object?}
+  N -- yes --> F{Arrived within 15 s<br/>with the right digest?}
+  F -- yes --> V{Every site has<br/>all its hours?}
+  V -- yes --> U[Use the full object]
+  N -- no --> C[Use the public object]
+  F -- no --> R[Use the public object,<br/>try again at the next poll]
+  V -- no --> C
 ```
 
-The helper exercises materialization and JSON serialization with mocked scalar
-selects and object writes, tracing from before the load until after serialization.
-The sink retains only lengths/digests; `--output-dir` also writes local files.
-Climatology is empty. The baseline loads only the old `materialize.py`, with
-the current `router.py` and its unchanged default hour limit. Record the exact
-tested head in the PR. No weather requests or live storage calls are made.
-The small checked-in consumer fixture is regenerated by
-`python -m stars.tests.snapshot_fixture --fixture` with the same `PYTHONPATH`.
-`stars/router_test.py` checks it against actual producer bytes.
+An object that the connector cannot use stays unusable, because its name holds its
+digest. Each fallback logs `loading capped stars snapshot`. On the public object, a
+night past the last listed hour of a capped site is `unknown` unless it is already
+a go. More hours do not extend a horizon: the coverage of a site still ends 48
+hours after its own fetch.
+
+The writer refuses a full object above 64 MiB, the most that the connector reads.
+As after a failed upload, that run publishes nothing and the last generation stays.
+
+**Capacity.** A forecast in December holds 54 to 65 hours that are dark enough at
+a site. The measurements of 2026-12-23 gave each of the 14,234 sites up to 67
+clear hours, which make an object of 34.5 MiB. The connector had 256 MiB without
+swap and four clients, and every snapshot changed at each poll. With the deployed
+Go limit of 220 MiB it peaked between 218 and 234 MiB, because Go keeps garbage up
+to its limit. With a limit of 80 MiB it peaked at 168 MiB, which shows what the
+work needs. The writer peaked at 274 MiB of its 512 MiB. `BenchmarkSnapshotRefresh`
+in `internal/store` measures one replacement of a snapshot file.
+
+To go back, remove the environment entry. The next refresh publishes a manifest
+without the object, and the connector uses the public one.
 
 ## Walks
 
@@ -940,7 +847,7 @@ this table when the work ships or the issue closes without it.
 | ------------------------------------------------- | ------ | ----------- |
 | Planned SRWR road notes near walk starts | #7529 | on (HOME-1123), live acceptance pending |
 | Meter export to Honeycomb, unit price table       | #7245  | not started |
-| Uncapped connector snapshot from the materializer | #7246  | staged off, live acceptance pending |
+| Full clear-hour snapshot                          | #7246  | on (HOME-1540), live acceptance pending |
 | Egress NetworkPolicy enabled                      | #7248  | staged off  |
 | Per-walk and per-site forecast fetch times        | #7274  | staged, live acceptance pending |
 | Slot rule slides past a second gap                | #7275  | not started |

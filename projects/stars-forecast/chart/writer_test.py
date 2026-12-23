@@ -99,6 +99,12 @@ def cronjob(docs, name):
     )
 
 
+def test_refresh_publishes_every_clear_hour():
+    refresh = cronjob(render(), "refresh")
+    writer = refresh["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]
+    assert {"name": "STARS_PUBLISH_CONNECTOR_SITES", "value": "true"} in writer["env"]
+
+
 def test_places_job_imports_open_names():
     docs = render()
     places = cronjob(docs, "places")

@@ -108,8 +108,8 @@ func GetsDark(night int32, lat, lon float64) bool {
 }
 
 // cappedBefore reports whether the site's hour list is capped before night
-// ends. The snapshot can list a site's first clear hours only (#7246), so a
-// night past the last listed hour reads as fewer than it has.
+// ends. The public snapshot lists a site's first clear hours only, so a night
+// past the last listed hour reads as fewer than it has.
 func (s *Site) cappedBefore(night int32) bool {
 	return s.Truncated() && s.listedUntil().Before(localHour(night+1, nightEndHour))
 }
