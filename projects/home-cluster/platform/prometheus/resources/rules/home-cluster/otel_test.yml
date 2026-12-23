@@ -21,14 +21,23 @@ tests:
       - eval_time: 35m
         alertname: OtelExportFailing
         exp_alerts: []
+  # One exporter's batch leaves the 24 h window at 24h, and the next batch
+  # arrives a minute later. The alert holds through that dip. After the second
+  # batch leaves at 48h, it clears 15 min later.
   - interval: 1m
     input_series:
-      - series: 'otelcol_exporter_sent_log_records{job="otel-collector",exporter="otlp/test"}'
-        values: "0 410000+0x1441"
+      - series: 'otelcol_exporter_sent_log_records{job="otel-collector",exporter="otlp/first"}'
+        values: "0 410000x2895"
+      - series: 'otelcol_exporter_sent_log_records{job="otel-collector",exporter="otlp/second"}'
+        values: "0x1440 410000x1455"
+    promql_expr_test:
+      - expr: sum(increase(otelcol_exporter_sent_log_records{job="otel-collector"}[24h])) > bool 400000
+        eval_time: 24h
+        exp_samples: [{labels: "{}", value: 0}]
     alert_rule_test:
-      - eval_time: 2m
+      - eval_time: 23h59m
         alertname: OtelExportVolumeHigh
-        exp_alerts:
+        exp_alerts: &volume_high
           - exp_labels:
               severity: warning
             exp_annotations:
@@ -37,7 +46,16 @@ tests:
               graph: 'sum(increase(otelcol_exporter_sent_log_records{job="otel-collector"}[24h]))'
               threshold: "400000"
               runbook: "https://factory-runbooks.jomcgi.dev/OtelExportVolumeHigh"
-      - eval_time: 24h2m
+      - eval_time: 24h
+        alertname: OtelExportVolumeHigh
+        exp_alerts: *volume_high
+      - eval_time: 24h1m
+        alertname: OtelExportVolumeHigh
+        exp_alerts: *volume_high
+      - eval_time: 48h14m
+        alertname: OtelExportVolumeHigh
+        exp_alerts: *volume_high
+      - eval_time: 48h15m
         alertname: OtelExportVolumeHigh
         exp_alerts: []
   - interval: 1m
