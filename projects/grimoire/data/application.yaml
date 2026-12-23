@@ -5,6 +5,10 @@ metadata:
   namespace: argocd
   annotations:
     argocd.argoproj.io/sync-wave: "3"
+    # A changed setup script changes the pod template of two kept Jobs, and the
+    # sync replaces them. A server-side diff fails on that immutable field, and
+    # then nothing syncs.
+    argocd.argoproj.io/compare-options: ServerSideDiff=false
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
   finalizers:
     - resources-finalizer.argocd.argoproj.io

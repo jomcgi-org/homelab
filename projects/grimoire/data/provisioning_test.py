@@ -267,6 +267,25 @@ def reads_r2(container):
     assert container["image"].startswith("docker.io/rclone/rclone@sha256:")
 
 
+def test_a_changed_setup_script_reaches_its_jobs(rendered):
+    """Argo CD replaces a Job whose pod template changed. A server-side diff
+    dry-runs that change first, fails on the immutable field, and then the
+    Application syncs nothing."""
+
+    def option(doc, name):
+        annotations = doc["metadata"].get("annotations", {})
+        return annotations.get(f"argocd.argoproj.io/{name}", "").split(",")
+
+    replaced = {
+        name
+        for name, job in by_kind(rendered, "Job").items()
+        if "Replace=true" in option(job, "sync-options")
+    }
+    assert replaced == {"grimoire-db-init", "grimoire-issuer-rewrite"}
+    (application,) = read("projects/grimoire/data/application.yaml")
+    assert "ServerSideDiff=false" in option(application, "compare-options")
+
+
 def test_application_deploys_the_restore_on_demand_only(rendered):
     pod = on_demand_pod(rendered, "grimoire-restore")
     # An unbound claim stays Progressing, and Argo CD would then hold the
