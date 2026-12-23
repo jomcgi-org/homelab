@@ -144,7 +144,9 @@ both journeys too. A day that the timetable does not cover is unknown.
 
 **Hills.** `hill_class` (Munro, Munro Top, Corbett, Graham or Donald) and
 `hill_name` keep the walks that are matched to such a hill, from the Database
-of British and Irish Hills. A walk with a summit list on its page has the hills
+of British and Irish Hills. A name counts without its spaces or a leading The
+(Cairngorm finds Cairn Gorm), Ben finds Beinn, and the name of another hill, such
+as Arthur's Seat, is refused. A walk with a summit list on its page has the hills
 of that list. Any other walk has the hills that its name holds, when they are in
 reach: within half of its length from the start, at most 25 km, and not higher
 than its ascent allows. An h that softens a Gaelic consonant does not count, so

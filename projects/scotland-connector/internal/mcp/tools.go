@@ -93,7 +93,7 @@ var Tools = []Tool{
     "car_free": {"type":"boolean","description":"Require a scheduled bus arrival before noon and a departure at or after 18:00 UK local time, with time for the walk and both transfers."},
     "max_ascent_m": {"type": "integer", "minimum": 1, "maximum": 3000, "description": "Only walks with at most this much ascent, in metres."},
     "hill_class": {"type":"string", "enum":["Munro","Munro Top","Corbett","Graham","Donald"], "description":"Only walks that are matched to a hill of this class. A walk without a summit list is matched by its own name, and meta.notes then says that matches are inferred. Requires the optional hill snapshot; disabled deployments report hill filters are not enabled."},
-    "hill_name": {"type":"string", "minLength":1, "maxLength":100, "description":"Exact normalized name of a summit or its massif, or a bracketed DoBIH alias; with hill_class both must match the same hill. Requires enabled hill filters."},
+    "hill_name": {"type":"string", "minLength":1, "maxLength":100, "description":"The name of a Munro, Munro Top, Corbett, Graham or Donald, or of its massif, or an alias in the Database of British and Irish Hills. Case, accents, spaces and a leading The do not count, and Ben finds Beinn. Another name is refused. With hill_class, both must match the same hill. Requires enabled hill filters."},
     "max_rain_mm_h": {"type": "number", "minimum": 0, "maximum": 10, "description": "Walks: an hour counts as good only with at most this much rain, in mm. 0 means dry; the default 2 allows light rain; higher accepts wetter hours."},
     "max_wind_kmh": {"type": "number", "minimum": 0, "maximum": 120, "description": "Walks: an hour counts as good only with mean wind at most this, in km/h, at the walk's start. Default 80."},
     "min_temp_c": {"type": "number", "minimum": -30, "maximum": 30, "description": "Walks: an hour counts as good only at or above this temperature, in degrees C. Default none."},
@@ -140,7 +140,7 @@ var Tools = []Tool{
     "max_wind_kmh": {"type": "number", "minimum": 0, "maximum": 120, "description": "Walks: an hour counts as good only with mean wind at most this, in km/h, at the walk's start. Default 80."},
     "min_temp_c": {"type": "number", "minimum": -30, "maximum": 30, "description": "Walks: an hour counts as good only at or above this temperature, in degrees C. Default none."},
     "hill_class": {"type":"string", "enum":["Munro","Munro Top","Corbett","Graham","Donald"], "description":"Filter checked walks and alternatives by hill class. A walk without a summit list is matched by its own name, and meta.notes then says that matches are inferred. Requires the optional hill snapshot; disabled deployments report hill filters are not enabled."},
-    "hill_name": {"type":"string", "minLength":1, "maxLength":100, "description":"Exact normalized name of a summit or its massif, or a bracketed DoBIH alias; both filters must match the same hill. Requires enabled hill filters."}
+    "hill_name": {"type":"string", "minLength":1, "maxLength":100, "description":"The name of a Munro, Munro Top, Corbett, Graham or Donald, or of its massif, or an alias in the Database of British and Irish Hills. Case, accents, spaces and a leading The do not count, and Ben finds Beinn. Another name is refused. With hill_class, both must match the same hill. Requires enabled hill filters."}
   },
   "required": ["items"],
   "additionalProperties": false

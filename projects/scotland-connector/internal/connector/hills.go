@@ -12,6 +12,7 @@ import (
 type HillFilter struct {
 	HillClass string `json:"hill_class,omitempty"`
 	HillName  string `json:"hill_name,omitempty"`
+	hill      string // the walks.HillKey that HillName means
 }
 
 // Only the latest version pair is retained. Store snapshots are immutable.
@@ -66,7 +67,7 @@ func (f HillFilter) matches(w *walks.Walk) bool {
 			return true
 		}
 		for _, key := range walks.HillNameKeys(h.Name) {
-			if walks.HillKey(key) == walks.HillKey(f.HillName) {
+			if walks.HillKey(key) == f.hill {
 				return true
 			}
 		}
@@ -74,21 +75,34 @@ func (f HillFilter) matches(w *walks.Walk) bool {
 	return false
 }
 
-func (f HillFilter) available(wk *walks.Dataset, enabled, walkRequested bool) error {
-	if f.active() && !enabled {
-		return ErrHillsDisabled
+// on finds the asked name among the loaded hills, or says why the filter cannot be
+// used.
+func (f HillFilter) on(wk *walks.Dataset, enabled, walkRequested bool) (HillFilter, error) {
+	if !f.active() {
+		return f, nil
 	}
-	if f.active() && !walkRequested {
+	if !enabled {
+		return f, ErrHillsDisabled
+	}
+	if !walkRequested {
 		param := "hill_name"
 		if f.HillClass != "" {
 			param = "hill_class"
 		}
-		return &ParamError{param, "requires a walk activity"}
+		return f, &ParamError{param, "requires a walk activity"}
 	}
-	if f.active() && (wk == nil || wk.HillSource == nil) {
-		return fmt.Errorf("%w: hill snapshot not loaded", ErrUnavailable)
+	if wk == nil {
+		return f, fmt.Errorf("%w: walks", ErrUnavailable)
 	}
-	return nil
+	if wk.HillSource == nil {
+		return f, ErrHillsUnavailable
+	}
+	if f.HillName != "" {
+		if f.hill = wk.HillNamed(f.HillName); f.hill == "" {
+			return f, &ParamError{"hill_name", "the name of a Munro, Munro Top, Corbett, Graham or Donald, as the Database of British and Irish Hills spells it"}
+		}
+	}
+	return f, nil
 }
 
 func (f HillFilter) filter(wk *walks.Dataset) *walks.Dataset {

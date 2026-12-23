@@ -108,6 +108,9 @@ var ErrUnavailable = errors.New("connector: forecast data not loaded yet")
 // ErrHillsDisabled means the deployment has not enabled hill filters.
 var ErrHillsDisabled = errors.New("hill filters are not enabled")
 
+// ErrHillsUnavailable means that the walks have loaded without the hills.
+var ErrHillsUnavailable = errors.New("the hills are not loaded; ask again without hill_class and hill_name")
+
 // ParamError is a caller mistake the caller can fix.
 type ParamError struct {
 	Param   string `json:"param"`

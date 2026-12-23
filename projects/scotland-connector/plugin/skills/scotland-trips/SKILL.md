@@ -66,6 +66,11 @@ the nearest bus stop with its first bus in the morning and its last one. They
 are timetable times of that one stop, and its last bus can go away from home,
 so tell the person to plan both journeys.
 
+For "which Munros are on", pass `hill_class` (`Munro`, `Munro Top`, `Corbett`,
+`Graham` or `Donald`) or `hill_name` to `plan`, with `limit: 5`. More walks can fit
+than the list shows, so do not call it complete. When `meta.notes` says that
+matches are inferred, say that the list can also miss a walk.
+
 ## Read the answer honestly
 
 - **`unknown`** means the hourly forecast, about two and a half days ahead,

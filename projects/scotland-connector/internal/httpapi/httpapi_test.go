@@ -21,6 +21,7 @@ import (
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/fixture"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/meter"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/verdict"
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/walks"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/warnings"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -364,6 +365,36 @@ func TestHillFiltersReachBothRESTTools(t *testing.T) {
 		t.Fatal(r.Code, r.Body)
 	}
 }
+
+// Walks that have loaded without the hills answer every question that has no hill in
+// it. A retry does not help one that has, so its refusal says to leave the filter out.
+func TestMissingHillsAreNotALoadingForecast(t *testing.T) {
+	svc := fixture.Service(true)
+	svc.Hills = noHills{}
+	reg := prometheus.NewRegistry()
+	h, err := New(svc, meter.New(reg), slog.New(slog.DiscardHandler), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _ := get(t, h, "/v1/plan?lat=57&lon=-4&activities=walk&hill_class=Munro")
+	if r.Code != http.StatusServiceUnavailable || r.Header().Get("Cache-Control") != "no-store" || r.Header().Get("Retry-After") != "" || !strings.Contains(r.Body.String(), `"code":"unavailable"`) || !strings.Contains(r.Body.String(), "ask again without hill_class and hill_name") {
+		t.Errorf("with a filter: %d %v %s", r.Code, r.Header(), r.Body)
+	}
+	want := `# HELP scotland_connector_calls_total Calls by tool, surface (api, mcp), client class and outcome.
+# TYPE scotland_connector_calls_total counter
+scotland_connector_calls_total{client_class="direct",outcome="unavailable",surface="api",tool="plan"} 1
+`
+	if err := testutil.GatherAndCompare(reg, strings.NewReader(want), "scotland_connector_calls_total"); err != nil {
+		t.Error(err)
+	}
+	if r, _ := get(t, h, "/v1/plan?lat=57&lon=-4&activities=walk"); r.Code != http.StatusOK {
+		t.Errorf("without a filter: %d %s", r.Code, r.Body)
+	}
+}
+
+type noHills struct{}
+
+func (noHills) Current() *walks.HillDataset { return nil }
 
 func TestUnknownPathIs404(t *testing.T) {
 	for _, p := range []string{"/v1/sites", "/v1/dark-sky-windows", "/v1/walk-windows"} {

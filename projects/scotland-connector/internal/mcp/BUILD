@@ -35,6 +35,7 @@ go_test(
         "//projects/scotland-connector/internal/fixture",
         "//projects/scotland-connector/internal/httpapi",
         "//projects/scotland-connector/internal/meter",
+        "//projects/scotland-connector/internal/walks",
         "@com_github_prometheus_client_golang//prometheus",
         "@com_github_prometheus_client_golang//prometheus/testutil",
     ],
