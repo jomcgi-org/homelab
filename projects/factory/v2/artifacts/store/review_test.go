@@ -352,6 +352,50 @@ func TestReviewAdmissionLeaseExpiryReapsStuckSlot(t *testing.T) {
 	}
 }
 
+func TestReviewAdmissionPassesADeadReview(t *testing.T) {
+	for name, lease := range map[string]string{
+		"its time to ask again ended": "now() - interval '1 second'",
+		"an older version queued it":  "NULL",
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			artifactsDB := pgtest.OpenAsRole(t, openTestDB(t), "factory_v2_artifacts")
+			st := &Store{DB: artifactsDB}
+			ask := func(id string, wantAdmitted bool, wantPosition int) {
+				t.Helper()
+				adm, ok, err := st.AcquireReviewSlot(ctx, AcquireReviewSlotParams{
+					AdmissionID:    id,
+					PoolKey:        "homelab",
+					RepoKey:        "jomcgi-org/homelab",
+					HeadSHA:        "1111111111111111111111111111111111111111",
+					Kind:           ReviewKindPostPush,
+					WorkflowID:     "pr-review/" + id,
+					MaxConcurrency: 1,
+				})
+				if err != nil || ok != wantAdmitted || adm.QueuePosition != wantPosition {
+					t.Fatalf("%s: admitted %v at %d, %v; want %v at %d", id, ok, adm.QueuePosition, err, wantAdmitted, wantPosition)
+				}
+			}
+			ask("holder", true, 0)
+			ask("dead", false, 1)
+			ask("live", false, 2)
+			if _, err := artifactsDB.ExecContext(ctx,
+				`UPDATE factory_v2.review_admission SET lease_expires_at = `+lease+` WHERE admission_id = 'dead'`,
+			); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.ReleaseReviewSlot(ctx, "holder"); err != nil {
+				t.Fatal(err)
+			}
+			ask("live", true, 0)
+			ask("last", false, 1)
+			// A review that was only away gets its old place back.
+			ask("dead", false, 1)
+			ask("last", false, 2)
+		})
+	}
+}
+
 func TestReviewCandidateAndShadowDiffPersistence(t *testing.T) {
 	ctx := context.Background()
 	ownerDB := openTestDB(t)

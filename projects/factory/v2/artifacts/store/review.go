@@ -23,6 +23,7 @@ const (
 	DefaultReviewStarveAfterSeconds = 900
 	DefaultReviewLeaseSeconds       = 600
 	DefaultReviewMaxConcurrency     = 1
+	reviewWaitSeconds               = 300
 	DefaultShadowDiffLimit          = 50
 	MaxShadowDiffLimit              = 500
 )
@@ -183,7 +184,8 @@ func normalizeJSONArrayBytes(raw []byte) json.RawMessage {
 
 // AcquireReviewSlot atomically enqueues or renews admissionID under a
 // pool-scoped Postgres advisory lock, reaps expired leases, and enforces
-// FACT-406 concurrency caps and HOME-1728-1 starvation preemption.
+// FACT-406 concurrency caps and HOME-1728-1 starvation preemption. A caller
+// that stops asking for reviewWaitSeconds loses its place until it asks again.
 func (s *Store) AcquireReviewSlot(ctx context.Context, p AcquireReviewSlotParams) (ReviewAdmission, bool, error) {
 	if strings.TrimSpace(p.AdmissionID) == "" ||
 		strings.TrimSpace(p.PoolKey) == "" ||
@@ -288,6 +290,19 @@ func (s *Store) AcquireReviewSlot(ctx context.Context, p AcquireReviewSlotParams
 		return ReviewAdmission{}, false, err
 	}
 
+	// A place in the queue counts only while its caller asks for it. Otherwise a
+	// review that died would stand before each later one. The caller asks every
+	// two seconds, so only some of the requests write the row.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE factory_v2.review_admission
+		SET lease_expires_at = now() + make_interval(secs => $2)
+		WHERE admission_id = $1
+		  AND COALESCE(lease_expires_at, '-infinity') < now() + make_interval(secs => $2) / 2`,
+		p.AdmissionID, reviewWaitSeconds,
+	); err != nil {
+		return ReviewAdmission{}, false, fmt.Errorf("keep place in review queue: %w", err)
+	}
+
 	var admittedCount int
 	if err := tx.QueryRowContext(ctx, `
 		SELECT count(*)
@@ -316,7 +331,7 @@ func (s *Store) AcquireReviewSlot(ctx context.Context, p AcquireReviewSlotParams
 						admission_id ASC
 				) AS pos
 			FROM factory_v2.review_admission
-			WHERE pool_key = $1 AND state = 'queued'
+			WHERE pool_key = $1 AND state = 'queued' AND lease_expires_at > now()
 		)
 		SELECT pos FROM ranked WHERE admission_id = $2`,
 		p.PoolKey, p.AdmissionID,
