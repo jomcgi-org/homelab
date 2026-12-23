@@ -7,13 +7,18 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
 STRIDE = 16384
 WINDOW = 192
 PREFIX = 8
-MAX_BLOB = 1024 * 1024
+MAX_OBJECT = 1024 * 1024
+# Git checks a ref name only after this hook. A name can hold a newline, which
+# adds a line here, and that line can hold a revision in place of an ID. Such
+# a revision can name one commit to the scan and another to the push.
+UPDATE = re.compile(rb"([0-9a-f]{40}) ([0-9a-f]{40}) (refs/heads/factory/\w[\w./-]*)\n")
 
 
 def fingerprint(files):
@@ -70,12 +75,15 @@ def inspect():
         )
     if not index:
         raise ValueError("empty reference index")
-    updates = [line.split() for line in sys.stdin.buffer]
+    updates = []
     tips = []
     refspecs = []
-    for _, new, ref in updates:
-        if not ref.startswith(b"refs/heads/factory/"):
+    for line in sys.stdin.buffer:
+        update = UPDATE.fullmatch(line)
+        if not update:
             raise ValueError("expected a factory work branch")
+        updates.append(update.groups())
+        _, new, ref = update.groups()
         target = new if new.strip(b"0") else b""
         if target:
             tips.append(target)
@@ -89,36 +97,28 @@ def inspect():
         "--all",
         input=b"".join(tip + b"\n" for tip in tips),
     )
-    # Optional receiver-owned list of exact SHA-256 content digests.
-    allowlist_path = os.environ.get("PUSH_SIZE_ALLOWLIST")
-    allowed = set(Path(allowlist_path).read_text().split()) if allowlist_path else set()
-    for row in git("cat-file", "--batch-check", input=objects).splitlines():
-        oid, kind, size = row.split()
-        if kind != b"blob":
-            continue
-        oversized = int(size) > MAX_BLOB
-        if oversized and not allowed:
-            raise ValueError("blob exceeds 1 MiB")
-        digest = hashlib.sha256()
-        raw_tail = compact_tail = b""
-        # Carry both representations across reads, including wrapped base64.
-        overlap = 2 * WINDOW - 1
-        with subprocess.Popen(
-            ["git", "--no-replace-objects", "cat-file", "blob", oid],
-            stdout=subprocess.PIPE,
-        ) as reader:
-            while block := reader.stdout.read(65536):
-                digest.update(block)
-                raw = raw_tail + block
-                compact = compact_tail + b"".join(block.split())
-                if matches(raw, index) or matches(compact, index):
-                    reader.stdout.close()
-                    raise ValueError("protected content")
-                raw_tail, compact_tail = raw[-overlap:], compact[-overlap:]
-            if reader.wait():
-                raise ValueError("cannot read blob")
-        if oversized and digest.hexdigest() not in allowed:
-            raise ValueError("blob exceeds 1 MiB")
+    # A commit message, a file name and a tag are as public as a file.
+    with subprocess.Popen(
+        ["git", "--no-replace-objects", "cat-file", "--batch"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as reader:
+        for oid in objects.splitlines(keepends=True):
+            reader.stdin.write(oid)
+            reader.stdin.flush()
+            _, kind, size = reader.stdout.readline().decode().split()
+            if int(size) > MAX_OBJECT:
+                raise ValueError(f"{kind} exceeds 1 MiB")
+            # Git ends the content with a line feed.
+            data = reader.stdout.read(int(size) + 1)
+            if len(data) <= int(size):
+                raise ValueError(f"cannot read {kind}")
+            # Compact text joins wrapped lines. Unfolded text removes the space
+            # that Git puts at the start of each line in a signature header.
+            compact = b"".join(data.split())
+            unfolded = data.replace(b"\n ", b"\n") if kind in ("commit", "tag") else b""
+            if any(matches(text, index) for text in (data, compact, unfolded)):
+                raise ValueError("protected content")
 
     upstream = os.environ["PUSH_UPSTREAM"]
     advertised = {
