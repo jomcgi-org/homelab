@@ -106,6 +106,7 @@ configMapGenerator:
       - runbooks/ReviewerGitHubQuotaLow.json
       - runbooks/NodeDiskFilling.json
       - runbooks/NodeDiskCritical.json
+      - runbooks/NodeDiskMetricsMissing.json
       - runbooks/NodeDiskPressure.json
       - runbooks/PodsUnschedulable.json
       - runbooks/CPURequestAboveUse.json

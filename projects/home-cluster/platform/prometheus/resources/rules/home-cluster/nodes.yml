@@ -48,15 +48,39 @@ groups:
           graph: 'sum by (pod) (rate(api_s3_error_counter{job="garage", status_code=~"5..", pod={{ printf "%q" $labels.pod }}}[5m]))'
           threshold: "0.05"
           runbook: "https://factory-runbooks.jomcgi.dev/GarageS3ServerErrors"
-      # cAdvisor reports each container's writable layer (device overlay_*)
-      # with the usage of the filesystem under it: the one that holds
-      # containerd's images and layers. k3s keeps containerd, the kubelet
-      # directory and the local-path volumes on the root filesystem, because
-      # projects/home-cluster/nodes/k3s-config.yaml sets no other data
-      # directory. cAdvisor divides used bytes by all blocks. `df` divides
-      # them by the blocks that ext4 does not reserve for root (5%), so `df`
-      # reads about 4 points higher. Dividing by 0.95 gives the `df` value
-      # that a person sees on the node.
+      # The root filesystem of every node is an LVM volume. k3s keeps
+      # containerd, the kubelet directory and the local-path volumes there,
+      # because projects/home-cluster/nodes/k3s-config.yaml sets no other data
+      # directory. cAdvisor also reports it as overlay_* devices, but only for
+      # the container mounts that exist when the kubelet starts. Those series
+      # end with their containers, and a node that has just booted has none.
+      # On 2026-12-19 two nodes lost them all, and so these two alerts.
+      # cAdvisor divides used bytes by all blocks. `df` divides them by the
+      # blocks that ext4 does not reserve for root (5%), so `df` reads about 4
+      # points higher. Dividing by 0.95 gives the `df` value that a person
+      # sees on the node.
+      - record: node:root_filesystem_usage:ratio
+        expr: |
+          max by (node) (
+            container_fs_usage_bytes{job="kubelet-cadvisor", id="/", device=~"/dev/mapper/.+"}
+              / container_fs_limit_bytes{job="kubelet-cadvisor", id="/", device=~"/dev/mapper/.+"}
+          ) / 0.95
+      # Without that series, NodeDiskFilling and NodeDiskCritical match
+      # nothing and stay silent. NodeNotReady covers a node that is down, so
+      # this alert needs a scrape that works.
+      - alert: NodeDiskMetricsMissing
+        expr: |
+          max by (node) (up{job="kubelet-cadvisor"} == 1)
+          unless on (node) node:root_filesystem_usage:ratio
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          action: "Compare the node's root device with the device in the node:root_filesystem_usage:ratio rule."
+          graph: "count(node:root_filesystem_usage:ratio{node={{ printf \"%q\" $labels.node }}}) or vector(0)"
+          threshold: "1"
+          runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskMetricsMissing"
+          summary: "Prometheus has no root filesystem usage for {{ $labels.node }}, so NodeDiskFilling and NodeDiskCritical cannot fire"
       # On 2026-11-23 the kubelet tainted node-1 for disk pressure at 86% and
       # again at 80% by `df`, and the factory had no alert for it.
       # The warning fires 8 points before the second taint and the critical
@@ -66,18 +90,14 @@ groups:
       # Both rules stay on for 15 min after usage drops, so a short dip
       # keeps the same alert.
       - alert: NodeDiskFilling
-        expr: |
-          max by (node) (
-            container_fs_usage_bytes{job="kubelet-cadvisor", id="/", device=~"overlay_.+"}
-              / container_fs_limit_bytes{job="kubelet-cadvisor", id="/", device=~"overlay_.+"}
-          ) / 0.95 > 0.72
+        expr: node:root_filesystem_usage:ratio > 0.72
         for: 10m
         keep_firing_for: 15m
         labels:
           severity: warning
         annotations:
           action: "Remove build and test leftovers from the node; the runbook lists them."
-          graph: "max(container_fs_usage_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node={{ printf \"%q\" $labels.node }}} / container_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node={{ printf \"%q\" $labels.node }}}) / 0.95"
+          graph: 'node:root_filesystem_usage:ratio{node={{ printf "%q" $labels.node }}}'
           threshold: "0.72"
           runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskFilling"
           summary: "{{ $labels.node }}'s root filesystem is {{ $value | humanizePercentage }} full by df (threshold 72%)"
@@ -87,18 +107,14 @@ groups:
             starts at 85% and the kubelet evicts pods at 90% (the same file).
             Runbook: projects/home-cluster/README.md, "Alerts".
       - alert: NodeDiskCritical
-        expr: |
-          max by (node) (
-            container_fs_usage_bytes{job="kubelet-cadvisor", id="/", device=~"overlay_.+"}
-              / container_fs_limit_bytes{job="kubelet-cadvisor", id="/", device=~"overlay_.+"}
-          ) / 0.95 > 0.78
+        expr: node:root_filesystem_usage:ratio > 0.78
         for: 5m
         keep_firing_for: 15m
         labels:
           severity: critical
         annotations:
           action: "Free space on the node now, before the kubelet taints it."
-          graph: "max(container_fs_usage_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node={{ printf \"%q\" $labels.node }}} / container_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node={{ printf \"%q\" $labels.node }}}) / 0.95"
+          graph: 'node:root_filesystem_usage:ratio{node={{ printf "%q" $labels.node }}}'
           threshold: "0.78"
           runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskCritical"
           summary: "{{ $labels.node }}'s root filesystem is {{ $value | humanizePercentage }} full by df (threshold 78%)"

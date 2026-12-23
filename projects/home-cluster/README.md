@@ -2093,6 +2093,7 @@ emptyDir: a restart forgets them.
 | [GarageS3ServerErrors](https://factory-runbooks.jomcgi.dev/GarageS3ServerErrors) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [NodeDiskCritical](https://factory-runbooks.jomcgi.dev/NodeDiskCritical) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [NodeDiskFilling](https://factory-runbooks.jomcgi.dev/NodeDiskFilling) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [NodeDiskMetricsMissing](https://factory-runbooks.jomcgi.dev/NodeDiskMetricsMissing) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [NodeDiskPressure](https://factory-runbooks.jomcgi.dev/NodeDiskPressure) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [PodsUnschedulable](https://factory-runbooks.jomcgi.dev/PodsUnschedulable) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [PrometheusMemoryNearLimit](https://factory-runbooks.jomcgi.dev/PrometheusMemoryNearLimit) | [prometheus](platform/prometheus/resources/rules/prometheus.md) |
@@ -2438,9 +2439,11 @@ and `NodePIDPressure` notifications for that node.
 On 2026-11-23 the kubelet tainted node-1 for disk pressure twice (at 86% and
 at about 80% by `df`). The taint stops all scheduling on the node, and 22 pods
 stayed Pending for hours. Run the commands below as the node operator on the
-node in the alert. `NodeDiskFilling` and `NodeDiskCritical` read cAdvisor
-divided by 0.95, so their value matches `df`. The cluster has no
-node-exporter, so no alert reads inodes or other mounts.
+node in the alert. `NodeDiskFilling` and `NodeDiskCritical` read the root
+device from cAdvisor and divide by 0.95, so their value matches `df`. They
+cannot fire while cAdvisor reports no root device, and
+`NodeDiskMetricsMissing` fires then. The cluster has no node-exporter, so no
+alert reads inodes or other mounts.
 
 Find the largest directories: `du -xh --max-depth=3 / 2>/dev/null | sort -h | tail -20`.
 Reading `/var/lib/rancher` needs the operator's elevated access. The usual
