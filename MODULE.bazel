@@ -722,6 +722,36 @@ multiarch_http_file(
 
 bazel_dep(name = "rules_pkg", version = "1.1.0")
 
+erlang = use_extension("//bazel/erlang:repositories.bzl", "erlang")
+use_repo(
+    erlang,
+    "elixir_1_18_4",
+    "hex_archive",
+    "hex_bandit",
+    "hex_finch",
+    "hex_googleapis",
+    "hex_grpc",
+    "hex_grpc_core",
+    "hex_hpax",
+    "hex_jason",
+    "hex_jose",
+    "hex_mime",
+    "hex_mint",
+    "hex_nimble_options",
+    "hex_nimble_pool",
+    "hex_plug",
+    "hex_plug_crypto",
+    "hex_protobuf",
+    "hex_telemetry",
+    "hex_thousand_island",
+    "hex_websock",
+    "hex_yamerl",
+    "hex_yaml_elixir",
+    "otp_ubuntu2204_amd64",
+    "protoc_linux_x86_64",
+    "rebar3",
+)
+
 # CPU-only forecasting dependencies stay out of the shared Python hub.
 pip.parse(
     # requirements.txt names two package indexes. Without this line rules_python

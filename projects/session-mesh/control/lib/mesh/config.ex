@@ -1,0 +1,180 @@
+defmodule Mesh.Config do
+  @moduledoc """
+  Validates deployment settings before the supervision tree starts.
+
+  The defaults define the allowed keys. YAML strings resolve only against
+  those keys and the explicit enum values below.
+  """
+
+  defstruct cluster: %{data_region: "local", net_ticktime_ms: 10_000, revocation_bound_ms: 30_000},
+            wedges: %{
+              coordination: %{enabled: true},
+              ingress: %{
+                enabled: false,
+                mode: :ext_authz,
+                sandbox_domain: "mesh.localhost",
+                interstitial_enabled: true
+              }
+            },
+            extensions: %{
+              rate_lease: %{enabled: false, refresh_ms: 5_000, ttl_ms: 20_000},
+              acp: %{enabled: false},
+              room: %{enabled: false},
+              service_pool: %{enabled: false},
+              meter: %{enabled: false, bucket_pct: 10, outage_fallback_units: 0}
+            },
+            adapters: %{
+              runtime: %{transport: :stub, endpoint: nil},
+              provisioner: %{transport: :grpc, endpoint: nil},
+              meter: %{transport: :grpc, endpoint: nil},
+              mailbox_store: %{backend: :memory},
+              route_store: %{backend: :runtime_derived}
+            },
+            limits: %{
+              max_payload_bytes: 65_536,
+              mailbox_max_msgs: 256,
+              mailbox_max_bytes: 1_048_576,
+              wake_timeout_ms: 15_000,
+              wake_bulkhead_max: 64,
+              max_sessions: 1_000
+            },
+            audit: %{fail_closed_actions: [:policy_reload, :explain, :admin]},
+            http: %{enabled: true, port: 4000, ip: {127, 0, 0, 1}}
+
+  @type t :: %__MODULE__{}
+
+  @spec default() :: t()
+  def default, do: %__MODULE__{}
+
+  @spec load_yaml(Path.t()) :: {:ok, t()} | {:error, term()}
+  def load_yaml(path) do
+    with {:ok, settings} <- YamlElixir.read_from_file(path), do: validate(settings)
+  end
+
+  @spec from_yaml(String.t()) :: {:ok, t()} | {:error, term()}
+  def from_yaml(yaml) do
+    with {:ok, settings} <- YamlElixir.read_from_string(yaml), do: validate(settings)
+  end
+
+  @spec validate(map()) :: {:ok, t()} | {:error, [String.t()]}
+  def validate(%__MODULE__{} = settings), do: validate(Map.from_struct(settings))
+
+  def validate(settings) when is_map(settings) do
+    {values, errors} = section(settings, Map.from_struct(default()), "")
+    lease = values.extensions.rate_lease
+    cluster = values.cluster
+
+    errors =
+      for {valid, message} <- [
+            {lease.refresh_ms < lease.ttl_ms, "rate_lease.refresh_ms must be below ttl_ms"},
+            {cluster.net_ticktime_ms < lease.ttl_ms, "net_ticktime_ms must be below ttl_ms"},
+            {lease.ttl_ms < cluster.revocation_bound_ms,
+             "ttl_ms must be below revocation_bound_ms"}
+          ],
+          not valid,
+          reduce: errors do
+        errors -> [message | errors]
+      end
+
+    if errors == [], do: {:ok, struct!(__MODULE__, values)}, else: {:error, Enum.sort(errors)}
+  end
+
+  def validate(_), do: {:error, ["expected a configuration map"]}
+
+  defp section(input, defaults, prefix) do
+    keys = Map.keys(defaults)
+    allowed = keys ++ Enum.map(keys, &Atom.to_string/1)
+
+    errors =
+      for key <- Map.keys(input), key not in allowed, do: "unknown key #{prefix}#{inspect(key)}"
+
+    Enum.reduce(defaults, {defaults, errors}, fn {key, fallback}, {result, errors} ->
+      name = Atom.to_string(key)
+      path = prefix <> name
+      value = Map.get(input, key, Map.get(input, name, fallback))
+
+      cond do
+        Map.has_key?(input, key) and Map.has_key?(input, name) ->
+          {result, ["duplicate key #{path}" | errors]}
+
+        is_map(fallback) and is_map(value) ->
+          {nested, more} = section(value, fallback, path <> ".")
+          {Map.put(result, key, nested), more ++ errors}
+
+        true ->
+          case field(path, value, fallback) do
+            {:ok, validated} -> {Map.put(result, key, validated), errors}
+            :error -> {result, ["invalid value for #{path}" | errors]}
+          end
+      end
+    end)
+  end
+
+  defp field("wedges.ingress.mode", value, _), do: enum(value, [:ext_authz, :rds])
+
+  defp field("wedges.ingress.sandbox_domain", value, _) when is_binary(value) do
+    labels = String.split(value, ".")
+
+    valid =
+      byte_size(value) <= 253 and
+        Enum.all?(labels, fn label ->
+          byte_size(label) in 1..63 and
+            Regex.match?(~r/\A[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\z/, label)
+        end)
+
+    check(value, valid)
+  end
+
+  defp field("adapters.mailbox_store.backend", value, _),
+    do: enum(value, [:memory, :postgres, :jetstream])
+
+  defp field("adapters.route_store.backend", value, _),
+    do: enum(value, [:runtime_derived, :postgres])
+
+  defp field("extensions.meter.bucket_pct", value, _), do: check(value, value in 1..25)
+
+  defp field("extensions.meter.outage_fallback_units", value, _),
+    do: check(value, is_integer(value) and value >= 0)
+
+  defp field("http.port", value, _), do: check(value, value in 1..65_535)
+
+  defp field("http.ip", value, _) when is_binary(value) do
+    case :inet.parse_strict_address(:binary.bin_to_list(value)) do
+      {:ok, ip} -> {:ok, ip}
+      _ -> :error
+    end
+  end
+
+  defp field("http.ip", value, _), do: check(value, :inet.is_ip_address(value))
+
+  defp field("audit.fail_closed_actions", values, actions) when is_list(values) do
+    normalized = Enum.map(values, &enum(&1, actions))
+    required = Enum.map(actions, &{:ok, &1})
+    check(actions, Enum.sort(normalized) == Enum.sort(required))
+  end
+
+  defp field(_, value, transport) when transport in [:grpc, :stub],
+    do: enum(value, [:grpc, :stub])
+
+  defp field(_, nil, nil), do: {:ok, nil}
+
+  defp field(_, value, default) when is_nil(default) or is_binary(default),
+    do: check(value, is_binary(value) and String.valid?(value) and String.trim(value) != "")
+
+  defp field(_, value, default) when is_boolean(default), do: check(value, is_boolean(value))
+
+  defp field(_, value, default) when is_integer(default),
+    do: check(value, is_integer(value) and value > 0)
+
+  defp field(_, _, _), do: :error
+
+  defp enum(value, choices) do
+    case Enum.find(choices, &(value == &1 or value == Atom.to_string(&1))) do
+      nil -> :error
+      choice -> {:ok, choice}
+    end
+  end
+
+  defp check(value, true), do: {:ok, value}
+  defp check(_, false), do: :error
+end

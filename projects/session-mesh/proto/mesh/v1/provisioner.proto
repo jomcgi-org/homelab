@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package mesh.v1;
+
+import "mesh/v1/common.proto";
+
+service ProvisionerService {
+  rpc EnsureActor(EnsureActorRequest) returns (EnsureActorResponse);
+  rpc Suspend(SuspendRequest) returns (SuspendResponse);
+}
+
+message EnsureActorRequest {
+  string tenant_id = 1;
+  string actor_id = 2;
+  string request_id = 3;
+}
+
+message EnsureActorResponse {
+  RuntimeBinding runtime_binding = 1;
+}
+
+// Reject stale requests after a restore or a new activation.
+message SuspendRequest {
+  string tenant_id = 1;
+  string actor_uid = 2;
+  string activation_id = 3;
+}
+
+message SuspendResponse {}
