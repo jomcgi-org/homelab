@@ -247,6 +247,47 @@ func TestHillIndexCountries(t *testing.T) {
 	}
 }
 
+// A row that the parser cannot read stops the index, and the last one stays. The
+// connector reads each index that the parser gives.
+func TestHillIndexRows(t *testing.T) {
+	const header, hill = "Number,Name,Country,Classification,Metres,Latitude,Longitude\n", "278,Ben Nevis,S,\"Ma,M\",1344.5,56.79685,-5.00351\n"
+	for _, tc := range []struct {
+		name, csv, want string // the number, name, classes and height of each hill, or a part of the error
+	}{
+		{"in the order of the numbers", header + "9,B,S,MT,900,57,-4\n" + hill + "3,C,S,\"C, G,D\",700,58,-5\n", "3 C [Corbett Graham Donald] 700; 9 B [Munro Top] 900; 278 Ben Nevis [Munro] 1344.5"},
+		{"other columns", "Region,Longitude,Latitude,Metres,Classification,Country,Name,Number\n04A,-5.00351,56.79685,1344.5,M,S, Ben Nevis ,278\n", "278 Ben Nevis [Munro] 1344.5"},
+		{"a hill that is not in the index", header + hill + "x,Snowdon,W,M,x,x,x\nx,Law,S,Hu,x,x,x\n", "278 Ben Nevis [Munro] 1344.5"},
+		{"no number", header + strings.Replace(hill, "278", "", 1), "invalid syntax"},
+		{"no height", header + strings.Replace(hill, "1344.5", "", 1), "invalid syntax"},
+		{"no latitude", header + strings.Replace(hill, "56.79685", "", 1), "invalid syntax"},
+		{"no longitude", header + strings.Replace(hill, "-5.00351", "", 1), "invalid syntax"},
+		{"a number twice", header + hill + hill, "invalid or duplicate hill"},
+		{"a short row", header + "278,Ben Nevis,S\n", "wrong number of fields"},
+		{"no hill", header, "invalid schema"},
+		{"no header", "", "EOF"},
+		{"no country", strings.Replace(header, "Country", "Region", 1) + hill, "missing DoBIH column Country"},
+	} {
+		body, err := hillIndex(strings.NewReader(tc.csv), "18.6")
+		if err != nil {
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+			}
+			continue
+		}
+		index, err := walks.ParseHills(body, "fixture")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, h := range index.Hills {
+			got = append(got, fmt.Sprintf("%d %s %s %v", h.Number, h.Name, h.Classes, h.HeightM))
+		}
+		if strings.Join(got, "; ") != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestDoBIHDownload(t *testing.T) {
 	const csv = "Number,Name,Country,Classification,Metres,Latitude,Longitude\n1347,Ben Nevis,S,M,1345,56.79685,-5.00351\n"
 	var archive bytes.Buffer
@@ -294,13 +335,13 @@ func TestMissingRouteFields(t *testing.T) {
 			t.Errorf("missing %s: got %v", field, err)
 		}
 	}
-	for _, start := range []string{"0,0", "55,3", "55,-9.1", "53.9,-3", "61.1,-1", "-55,-3"} {
+	for _, start := range []string{"0,0", "55,3", "55,-9.1", "55,0.1", "53.9,-3", "61.1,-1", "-55,-3", "55", "55,-3,15"} {
 		_, _, err := page(strings.NewReader(strings.Replace(routeFixture, "55,-3", start, 1)), nil, 3)
 		if err == nil || err.Error() != "incomplete walk: missing coordinates" {
 			t.Errorf("a start at %s: got %v", start, err)
 		}
 	}
-	for _, start := range []string{"54.6354,-4.9", "60.8127,-0.7508", "57.8,-8.5661"} {
+	for _, start := range []string{"54.6354,-4.9", "60.8127,-0.7508", "57.8,-8.5661", "54,-9", "61,0"} {
 		if _, _, err := page(strings.NewReader(strings.Replace(routeFixture, "55,-3", start, 1)), nil, 3); err != nil {
 			t.Errorf("a start at %s: %v", start, err)
 		}

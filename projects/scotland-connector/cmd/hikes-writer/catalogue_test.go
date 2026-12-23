@@ -11,11 +11,14 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -46,6 +49,10 @@ func TestPublishedID(t *testing.T) {
 	w := walk{URL: "https://www.walkhighlands.co.uk/lochlomond/ben-lomond.shtml", Lat: 56.1525, Lon: -4.6431}
 	if got := startID(w); got != "9b63e239-91f0-5695-8320-58cf5eda64d6" {
 		t.Fatalf("Ben Lomond has ID %s", got)
+	}
+	// The hub wrote a whole number of degrees as 55.0.
+	if got := startID(walk{Lat: 55, Lon: -3}); got != "19f62c13-f4c4-524f-ba00-f08f339c919e" {
+		t.Fatalf("the start at 55, -3 has ID %s", got)
 	}
 	moved := w
 	moved.Lat = 56.1526
@@ -387,18 +394,20 @@ func TestCrawlKnowsAnIncompleteList(t *testing.T) {
 func TestCrawlListsTheCanonicalURLOfAnIncompletePage(t *testing.T) {
 	body := siteFixture(3)
 	const canonical = "https://www.walkhighlands.co.uk/route-one"
-	got, err := crawlCatalogue(func(address string, consume func(io.Reader) error) error {
-		page := body(address)
-		if strings.HasSuffix(address, "/route1") {
-			page = `<link rel="canonical" href="` + canonical + `"><h1 class="wtitle">No facts</h1>`
+	for link, listed := range map[string]string{`<link rel="canonical" href="` + canonical + `">`: canonical, "": "https://www.walkhighlands.co.uk/route1"} {
+		got, err := crawlCatalogue(func(address string, consume func(io.Reader) error) error {
+			page := body(address)
+			if strings.HasSuffix(address, "/route1") {
+				page = link + `<h1 class="wtitle">No facts</h1>`
+			}
+			return consume(strings.NewReader(page))
+		}, 0)
+		if err != nil {
+			t.Fatal(err)
 		}
-		return consume(strings.NewReader(page))
-	}, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.routes) != 2 || !got.listed[canonical] {
-		t.Fatalf("got %d routes, listed %v", len(got.routes), got.listed)
+		if len(got.routes) != 2 || !got.listed[listed] {
+			t.Fatalf("got %d routes, listed %v, want %s", len(got.routes), got.listed, listed)
+		}
 	}
 }
 
@@ -499,8 +508,219 @@ func TestScatteredRefusalsDoNotStopTheCrawl(t *testing.T) {
 	}
 }
 
+// Each level of the crawl follows only the links of its own list, on the same site
+// and over HTTPS. The other links lead to search pages, shops and maps.
+func TestIndexPageLinks(t *testing.T) {
+	base, err := url.Parse("https://www.walkhighlands.co.uk/skye/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const areas, lists, routes = `<div id="choosearea"><p class="cell"><a href="%s">`, `<div id="arealist"><p class="cell"><a href="%s">`, `<table class="walktable table1"><tr> <td> <a href="%s">`
+	for _, tc := range []struct {
+		level      int
+		html, href string
+		followed   bool
+	}{
+		{0, areas, "/arran/", true},
+		{0, areas, "/arran/goatfell.shtml", false},
+		{0, areas, "/search.php", false},
+		{0, areas, "", false},
+		{0, `<div id="choosearea"><p><a href="%s">`, "/arran/", false},
+		{0, `<div id="news"><p class="cell"><a href="%s">`, "/arran/", false},
+		{0, lists, "/arran/", false},
+		{1, lists, "/skye/north.shtml", true},
+		{1, lists, "/skye/map.php", false},
+		{1, `<div id="arealist"><p><a href="%s">`, "/skye/north.shtml", false},
+		{1, `<div id="news"><p class="cell"><a href="%s">`, "/skye/north.shtml", false},
+		{1, areas, "/skye/north.shtml", false},
+		{2, routes, "/skye/quiraing.shtml", true},
+		{2, `<table class="walktable table1"><tr><td>Quiraing</td><td><a href="%s">`, "/skye/quiraing.shtml", false},
+		{2, `<table class="walktable"><tr><td><a href="%s">`, "/skye/quiraing.shtml", false},
+		{2, `<table class="table1"><tr><td><a href="%s">`, "/skye/quiraing.shtml", false},
+		{2, routes, "https://www.walkhighlands.co.uk/skye/quiraing.shtml", true},
+		{2, routes, "http://www.walkhighlands.co.uk/skye/quiraing.shtml", false},
+		{2, routes, "https://shop.walkhighlands.co.uk/skye/quiraing.shtml", false},
+		{2, routes, "https://www.walkhighlands.co.uk:port/", false},
+	} {
+		want := []string{}
+		if tc.followed {
+			want = append(want, "https://www.walkhighlands.co.uk"+strings.TrimPrefix(tc.href, "https://www.walkhighlands.co.uk"))
+		}
+		document := fmt.Sprintf(tc.html, tc.href)
+		if got, _, err := page(strings.NewReader(document), base, tc.level); err != nil || !slices.Equal(got, want) {
+			t.Errorf("level %d follows %q in %s, error %v, want %q", tc.level, got, document, err, want)
+		}
+	}
+	// A list can name the pages relative to its own address.
+	if got, _, err := page(strings.NewReader(fmt.Sprintf(routes, "quiraing.shtml")), base, 2); err != nil || !slices.Equal(got, []string{"https://www.walkhighlands.co.uk/skye/quiraing.shtml"}) {
+		t.Errorf("a relative link leads to %q, error %v", got, err)
+	}
+}
+
+// Pages of both layouts with their parts in random order, some of them missing and
+// some of them for another purpose. The route has the values that the page was made
+// from, or the error names exactly the parts that are not there.
+func TestRoutePageParts(t *testing.T) {
+	t.Setenv("HIKES_HILLS_ENABLED", "true")
+	for seed := range uint64(400) {
+		rng := rand.New(rand.NewPCG(seed, 0))
+		pick := func(values ...string) string { return values[rng.IntN(len(values))] }
+		want := walk{
+			Name: "Càrn Mairg & Creag Mhòr", URL: "https://www.walkhighlands.co.uk/perthshire/carn-mairg.shtml",
+			Lat: 54 + float64(rng.IntN(700001))/1e5, Lon: -float64(rng.IntN(900001)) / 1e5,
+			Distance: float64(1+rng.IntN(160)) / 4, Ascent: rng.IntN(2500), Duration: float64(1+rng.IntN(24)) / 2,
+		}
+		want.ID = startID(want)
+		mixed := strings.TrimPrefix(fmt.Sprint(int(want.Distance))+[]string{"", "¼", "½", "¾"}[int(want.Distance*4)%4], "0")
+		distance := pick(fmt.Sprintf("%gkm&nbsp;<wbr>(%.2f miles)", want.Distance, want.Distance/1.609), fmt.Sprintf("%g km", want.Distance), mixed+"km", mixed+" km")
+		clock := fmt.Sprintf("%g", want.Duration)
+		if half := strings.TrimSuffix(clock, ".5"); half != clock {
+			clock = pick(clock, half+"½")
+		}
+		duration := pick("", "0.25 - ", "15 minutes - ", "¼ to ") + clock + pick(" hours", " hrs", "hours", " Hours", " hours / 3 days", " hours or 3 days")
+		ascent := fmt.Sprintf("%d", want.Ascent) + pick("m", " m", " metres (300 feet)")
+
+		// Each part is the field that it gives and its markup. A part without a field is noise.
+		current := rng.IntN(2) == 0
+		parts := [][2]string{
+			{"distance", "<dt>Distance</dt><dd>" + distance + "</dd>"},
+			{"time", "<dt>Time</dt><dd>" + duration + "</dd>"},
+			{"ascent", "<dt>Ascent</dt><dd>" + ascent + "</dd>"},
+			{"", "<dt>Terrain</dt><dd>Bog for 3 km after 2 hours, then a 90 m descent</dd>"},
+			{"", "<dt>Distance"},
+		}
+		title := `<h1 class="wtitle">`
+		if current {
+			parts = [][2]string{
+				{"distance", `<div class="distance"><h2>Distance</h2><div><b>` + distance + "</b></div></div>"},
+				{"time", `<div class="time"><h2>Time</h2> <div><b>` + duration + "</b></div></div>"},
+				{"ascent", `<div class="ascent"><h2>Ascent</h2><div><b>` + ascent + `</b> (<a href="#profile">Profile</a>)</div></div>`},
+				{"", "<h2>Time</h2><div>9 hours to the pub</div>"},
+				{"", "<h2>Distance to the bus</h2><div>3 km</div>"},
+				{"", `<div class="ascent"><h2>Ascent</h2><p>800 m by the other path</p></div>`},
+			}
+			title = `<h1 class="hero-title">`
+		}
+		have := map[string]bool{}
+		choose := func(parts [][2]string) string {
+			rng.Shuffle(len(parts), func(i, j int) { parts[i], parts[j] = parts[j], parts[i] })
+			var out strings.Builder
+			for _, part := range parts {
+				if rng.IntN(8) > 0 {
+					have[part[0]] = true
+					out.WriteString(part[1])
+				}
+			}
+			return out.String()
+		}
+		facts := choose(parts)
+		if current {
+			facts = `<div class="route-main-col">` + facts + "</div>"
+		} else {
+			facts = `<dl id="col">` + facts + "</dl>"
+		}
+		document := choose([][2]string{
+			{"name", title + "Càrn Mairg &amp; Creag Mhòr</h1>"},
+			{"URL", `<link rel="canonical" href="` + want.URL + `">`},
+			{"coordinates", `<a href="https://www.google.com/maps/search/` + strconv.FormatFloat(want.Lat, 'f', -1, 64) + "," + strconv.FormatFloat(want.Lon, 'f', -1, 64) + `/">Open in Google Maps</a>`},
+			{"facts", facts},
+			{"", `<link rel="alternate" href="https://www.walkhighlands.co.uk/feed">`},
+			{"", `<a href="https://www.google.com/maps/dir/55,-3/">Directions</a>`},
+			{"", "<h1>Advertisement</h1>"},
+			{"", "<dl><dt>Distance</dt><dd>99 km</dd><dt>Time</dt><dd>99 hours</dd><dt>Ascent</dt><dd>99 m</dd></dl>"},
+			{"", `<div class="distance"><h2>Distance</h2><div>98 km</div></div><div class="time"><h2>Time</h2><div>98 hours</div></div><div class="ascent"><h2>Ascent</h2><div>98 m</div></div>`},
+		})
+		var absent missingFields
+		for _, field := range []string{"name", "URL", "coordinates", "distance", "ascent", "time"} {
+			inFacts := field == "distance" || field == "ascent" || field == "time"
+			if !have[field] || inFacts && !have["facts"] {
+				absent = append(absent, field)
+			}
+		}
+		_, got, err := page(strings.NewReader(document), nil, 3)
+		if len(absent) > 0 {
+			if err == nil || err.Error() != absent.Error() {
+				t.Fatalf("seed %d: error %v, want %v for\n%s", seed, err, absent, document)
+			}
+			continue
+		}
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("seed %d: error %v\ngot  %+v\nwant %+v\npage %s", seed, err, got, want, document)
+		}
+	}
+	// A connection that ends early can take away a part that no other check misses.
+	cut := io.MultiReader(strings.NewReader(routeFixture), iotest.ErrReader(io.ErrUnexpectedEOF))
+	if _, got, err := page(cut, nil, 3); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("a page that ends early gives %+v, error %v", got, err)
+	}
+}
+
+// A walk has the summits that its page lists. A page without a list says nothing, so the
+// walk keeps the names that it has. The other hills of a page are not on the route.
+func TestSummitLists(t *testing.T) {
+	t.Setenv("HIKES_HILLS_ENABLED", "true")
+	const a, b = `<a href="/a">A</a>`, `<a href="/b">B</a>`
+	none := []string{}
+	for block, want := range map[string][]string{
+		"<h2>Summits Climbed</h2><div>" + a + ", " + b + "</div>":                                {"A", "B"},
+		"<h2>SUMMITS CLIMBED</h2> \n <dl><dt>Munros</dt><dd>" + a + "</dd></dl>":                 {"A"},
+		"<h2>Summits Climbed</h2><div>" + a + "<h3>Nearby</h3>" + b + "</div>":                   {"A"},
+		`<h2>Summits Climbed</h2><div><a id="x">X</a><a href="/x"><img></a>` + a + "</div>":      {"A"},
+		"<dl><dt>Munros</dt><dd>" + b + "</dd></dl><h2>Summits Climbed</h2><div>" + a + "</div>": {"A"},
+		"<h2>Summits Climbed</h2><div> None </div>":                                              none,
+		"<h2>Summits Climbed</h2><div>See the map.</div>":                                        nil,
+		"<h2>Summits Climbed</h2><p>" + a + "</p>":                                               nil,
+		"<h2>Summits Climbed</h2>":                                                               nil,
+		"<h2>Nearby summits</h2><div>" + a + "</div>":                                            nil,
+		"<dl><dt>Munros:</dt><dd>" + a + "</dd><dt>Munro Top</dt><dd>" + b + "</dd></dl>":        {"A", "B"},
+		"<dl><dt>Corbett</dt><dd>" + a + "</dd><dt>Grahams</dt><dd>" + b + "</dd></dl>":          {"A", "B"},
+		"<dl><dt>Donalds</dt><dd>" + a + "</dd><dt>Summits</dt><dd>" + b + "</dd></dl>":          {"A", "B"},
+		"<dl><dt>Munros</dt><dd>None</dd></dl>":                                                  none,
+		"<dl><dt>Munros</dt><dd>See the map.</dd></dl>":                                          nil,
+		"<dl><dt>Start of the next walk</dt><dd>" + a + "</dd></dl>":                             nil,
+		"</div><h2>Summits Climbed</h2><div>" + a + "</div>":                                     nil,
+		"</div><dl><dt>Munros</dt><dd>" + a + "</dd></dl>":                                       nil,
+	} {
+		document := strings.Replace(routeFixture, `<dl id="col">`, `<div id="col"><dl>`, 1) + block
+		_, w, err := page(strings.NewReader(document), nil, 3)
+		if err != nil || (w.SummitNames == nil) != (want == nil) || want != nil && !slices.Equal(*w.SummitNames, want) {
+			t.Errorf("%s: summits %v, error %v, want %v", block, w.SummitNames, err, want)
+		}
+	}
+}
+
+// Two lists can name one route, and the site must not get a second request for it.
+func TestCrawlReadsEachPageOnce(t *testing.T) {
+	body, asked := siteFixture(3), map[string]int{}
+	got, err := crawlCatalogue(func(address string, consume func(io.Reader) error) error {
+		asked[address]++
+		page := body(address)
+		switch strings.TrimPrefix(address, "https://www.walkhighlands.co.uk") {
+		case "/area":
+			page = `<div id="arealist" class="cell"><a href="/list">List</a><a href="/list2">List 2</a><a href="/list">List</a></div>`
+		case "/list2":
+			page = body("https://www.walkhighlands.co.uk/list")
+		}
+		return consume(strings.NewReader(page))
+	}, 0)
+	if err != nil || len(got.routes) != 3 {
+		t.Fatalf("%d routes, error %v", len(got.routes), err)
+	}
+	for address, n := range asked {
+		if n != 1 {
+			t.Errorf("the crawl asked %d times for %s", n, address)
+		}
+	}
+}
+
 func TestRouteHours(t *testing.T) {
 	for text, want := range map[string]float64{
+		"1 hr 15 mins":        1.25,
+		"30 min":              0.5,
+		"45 minutes - 1 hour": 1,
+		"¾ hour":              0.75,
+		"1 - 2 days":          48,
+		"½ day":               4,
 		"3 - 3½ hours":        3.5,
 		"3 to 3.5 hours":      3.5,
 		"45 minutes":          0.75,

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -164,6 +165,9 @@ func TestRefreshOutage(t *testing.T) {
 			}
 			var err error
 			line := warned(func() { err = run("refresh") })
+			if n := len(w.asked) - first; n != 2*walks-working {
+				t.Errorf("%d working: %d requests, want a second one for each walk that failed", working, n)
+			}
 			want := ""
 			if working < walks {
 				want = fmt.Sprintf("level=WARN msg=\"fetched forecasts for %d/%d walks\" err=\"HTTP 500\"\n", working, walks)
@@ -327,6 +331,8 @@ func TestThrottledProviderGetsAPause(t *testing.T) {
 		{"date", 503, func(now time.Time) string { return now.Add(5 * time.Minute).UTC().Format(http.TimeFormat) }, 5 * time.Minute},
 		{"no header", 429, func(time.Time) string { return "" }, 30 * time.Second},
 		{"unreadable", 503, func(time.Time) string { return "soon" }, 30 * time.Second},
+		{"no pause", 429, func(time.Time) string { return "0" }, 0},
+		{"a date that is over", 503, func(now time.Time) string { return now.Add(-time.Hour).UTC().Format(http.TimeFormat) }, 0},
 		{"one server error", 503, func(time.Time) string { return "" }, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -361,6 +367,35 @@ func TestThrottledProviderGetsAPause(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Some requests are open when met.no asks for a pause, and their answers can ask for
+// others. The longest pause holds.
+func TestLongestPauseHolds(t *testing.T) {
+	simulate(t, 300, func(t *testing.T, w *world) {
+		var throttled time.Time
+		w.met = func(r *http.Request, asked int) (*http.Response, error) {
+			time.Sleep(200 * time.Millisecond)
+			header := map[int]string{100: "1", 101: "240", 102: "2"}[asked]
+			if header == "" {
+				return good(r, asked)
+			}
+			if asked == 101 {
+				throttled = time.Now()
+			}
+			res := reply(429, "")
+			res.Header.Set("Retry-After", header)
+			return res, nil
+		}
+		if err := run("refresh"); err != nil {
+			t.Fatal(err)
+		}
+		for i, start := range w.asked {
+			if wait := start.Sub(throttled); wait > 0 && wait < 4*time.Minute {
+				t.Fatalf("request %d started %s after the throttle", i, wait)
+			}
+		}
+	})
 }
 
 // A fault of some minutes must not cost the Job: the next one comes two hours
@@ -416,13 +451,45 @@ func TestPauseLongerThanTheRun(t *testing.T) {
 	}
 }
 
-// A prune asks met.no for nothing, so it has no fresh walk and must not fail.
+// A prune drops the hours that are over and keeps the rest of the generation. It asks
+// met.no for nothing, so it has no fresh walk and must not fail.
 func TestPrune(t *testing.T) {
 	simulate(t, 3, func(t *testing.T, w *world) {
-		for _, mode := range []string{"refresh", "prune"} {
-			if err := run(mode); err != nil {
-				t.Fatalf("%s: %v", mode, err)
+		var m manifest
+		if err := json.Unmarshal(w.objects["/hikes/latest.json"], &m); err != nil {
+			t.Fatal(err)
+		}
+		w.objects["/hikes/latest.json"] = fmt.Appendf(nil, `{"walks":%q,"hills":"hills-1.json"}`, m.Walks)
+		if err := run("refresh"); err != nil {
+			t.Fatal(err)
+		}
+		want := w.published(t)
+		dropped := 0
+		for range 40 {
+			time.Sleep(30 * time.Minute)
+			if err := run("prune"); err != nil {
+				t.Fatal(err)
 			}
+			for i, walk := range want.Walks {
+				left := [][7]*float64{}
+				for _, h := range walk.Hours {
+					if end := time.Unix(int64(*h[0]), 0).Add(time.Hour); end.After(time.Now()) {
+						left = append(left, h)
+					}
+				}
+				dropped += len(walk.Hours) - len(left)
+				want.Walks[i].Hours = left
+			}
+			got := w.published(t)
+			if want.Generated = got.Generated; !reflect.DeepEqual(got, want) {
+				t.Fatalf("at %s the prune published %+v, want %+v", time.Now(), got, want)
+			}
+		}
+		if dropped == 0 || len(want.Walks[0].Hours) == 0 {
+			t.Fatalf("dropped %d hours, and %d are left", dropped, len(want.Walks[0].Hours))
+		}
+		if latest := string(w.objects["/hikes/latest.json"]); !strings.Contains(latest, `"hills":"hills-1.json"`) {
+			t.Errorf("the manifest lost the hill index: %s", latest)
 		}
 		if len(w.asked) != 3 {
 			t.Fatalf("%d requests", len(w.asked))
