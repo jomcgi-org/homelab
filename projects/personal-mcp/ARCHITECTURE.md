@@ -39,8 +39,7 @@ Decided and not yet live.
 
 | Direction | Tracks | State |
 | --- | --- | --- |
-| Activate `personal-mcp` after creating 1Password item `personal-mcp-home-assistant` | [HOME-1935](https://factory-plan.jomcgi.dev/factory/issue/HOME-1935) | `staged off` behind `replicas: 0` and `homeAssistant.onepassword.enabled: false` |
-| Allowlist Bosun homelab atespace to call `personal-mcp` | [HOME-1936](https://factory-plan.jomcgi.dev/factory/issue/HOME-1936) | `staged off`: no turn runs in the homelab atespace until `serverAgents` routes the homelab server there |
+| Activate `personal-mcp` for Bosun's homelab server: the Home Assistant token, one replica and the `serverAgents` route | [HOME-2502](https://factory-plan.jomcgi.dev/factory/issue/HOME-2502) | `staged off` behind `replicas: 0` and `homeAssistant.onepassword.enabled: false`. No turn runs in the homelab atespace yet |
 | Give Bosun's v2 turns an MCP client | [HOME-2501](https://factory-plan.jomcgi.dev/factory/issue/HOME-2501) | `designed` |
 | Give the Grimoire reader its view, `SELECT`-only login, connection string and network route | [HOME-1937](https://factory-plan.jomcgi.dev/factory/issue/HOME-1937) | `staged off`: the reader exists and the chart gives it no database |
 | Add a `SELECT`-only Trips reader after the Trips database returns ([HOME-554](https://factory-plan.jomcgi.dev/factory/issue/HOME-554)) | [HOME-1937](https://factory-plan.jomcgi.dev/factory/issue/HOME-1937) | `designed` |

@@ -26,13 +26,14 @@ The chart stages off by default (`replicas: 0`, `homeAssistant.onepassword.enabl
 
 ### Activate after review
 
+[HOME-2502](https://factory-plan.jomcgi.dev/factory/issue/HOME-2502) tracks these steps. Start when Bosun's v2 turn agent has an MCP client ([HOME-2501](https://factory-plan.jomcgi.dev/factory/issue/HOME-2501)).
+
 1. In Home Assistant, create a long-lived access token for a read-only or dedicated account.
 2. In 1Password vault `k8s-homelab`, create item `personal-mcp-home-assistant` with field `token` set to that token.
 3. In [deploy/application.yaml](deploy/application.yaml), add `homeAssistant.onepassword.enabled: true` and `replicas: 1` to `spec.source.helm.valuesObject`. Keep `actorJwt.atespaces`: it admits only Bosun's homelab atespace (`HOME-1936-1`).
-4. Merge the PR and wait for Argo CD to sync `personal-mcp` and `home-assistant`.
-5. Confirm `personal-mcp` pods pass `/readyz` on port 9090.
-
-Bosun calls the tools after two more changes. `bridge.policy.serverAgents` in `projects/bosun/deploy/values.yaml` must route the homelab server to `discord-1501965852042330302/homelab`, and the v2 turn agent must get an MCP client ([HOME-2501](https://factory-plan.jomcgi.dev/factory/issue/HOME-2501)).
+4. In `projects/bosun/deploy/values.yaml`, set `bridge.policy.serverAgents` to route the homelab server to `discord-1501965852042330302/homelab`.
+5. Merge the PR and wait for Argo CD to sync `personal-mcp`, `home-assistant` and `bosun`.
+6. Confirm `personal-mcp` pods pass `/readyz` on port 9090. Then ask Bosun about the heating in the homelab server.
 
 ### Roll back
 
