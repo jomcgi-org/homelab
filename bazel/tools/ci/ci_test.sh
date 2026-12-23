@@ -468,6 +468,13 @@ run_regen_case helm_root_yaml Chart.yaml available 0 0 1
 run_regen_case helm_root_lock Chart.lock available 0 0 1
 run_regen_case helm_root_tarball charts/library-1.0.0.tgz available 0 0 1
 run_regen_case helm_shallow_lock example/Chart.lock available 0 0 1
+run_regen_case helm_library_template projects/shared/helm/example/chart/templates/_a.tpl available 0 0 1
+run_regen_case helm_library_values projects/shared/helm/example/chart/values.yaml available 0 0 1
+run_regen_case helm_library_deleted "" available 0 0 1 projects/shared/helm/example/chart/templates/_a.tpl
+run_regen_case helm_library_golden projects/shared/helm/example/goldens/a.yaml missing 0 0 0
+run_regen_case helm_library_testdata projects/shared/helm/example/testdata/chart/values.yaml missing 0 0 0
+run_regen_case helm_library_testdata_lock projects/shared/helm/example/testdata/chart/Chart.lock available 0 0 1
+run_regen_case helm_chart_template projects/example/chart/templates/a.yaml missing 0 0 0
 run_regen_case helm_deleted_lock "" available 0 0 1 projects/example/chart/Chart.lock
 run_regen_case helm_deleted_tarball "" available 0 0 1 projects/example/chart/charts/library-1.0.0.tgz
 run_regen_case helm_deleted_unrelated "" missing 0 0 0 tools/example.txt
@@ -480,6 +487,21 @@ if grep -qF './bootstrap.sh' "$TMP/helm_missing.out" &&
 else
 	fail "helm_missing_bootstrap_hint" "missing helm/bootstrap diagnostic"
 fi
+
+# The real Git, because its rename detection hides the old path of a move.
+MOVED_ROOT="$TMP/moved"
+mkdir -p "$MOVED_ROOT/projects/shared/helm/example/chart/templates" "$MOVED_ROOT/bazel/tools/format"
+cp "$FAKE_ROOT/bazel/tools/format/sync-helm-deps.sh" "$MOVED_ROOT/bazel/tools/format/"
+echo 'a library template' >"$MOVED_ROOT/projects/shared/helm/example/chart/templates/_a.tpl"
+(
+	cd "$MOVED_ROOT"
+	git init -q -b main
+	git add .
+	git -c user.name=ci -c user.email=ci@example.test commit -qm base
+	git mv projects/shared/helm/example/chart/templates/_a.tpl projects/a.tpl
+)
+ln -sf "$(command -v git)" "$REGEN_BIN/git"
+FAKE_ROOT="$MOVED_ROOT" CI_BASE_REF=main run_regen_case helm_library_moved "" available 0 0 1
 
 cat >"$TMP/green_run" <<'EOF'
 INFO: Analyzed 361 targets
