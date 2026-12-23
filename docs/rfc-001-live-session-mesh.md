@@ -121,15 +121,15 @@ flowchart LR
 
 ```mermaid
 sequenceDiagram
-  participant A as "Requester A"
-  participant M as "Mesh Control Plane"
-  participant B as "Responder B"
+  participant A as Requester A
+  participant M as Mesh Control Plane
+  participant B as Responder B
 
   A->>M: ask(B, payload, timeout)
   M->>M: verify allow(A.zone, B.zone, ask), mint AEAD reply_token
   M->>B: deliver envelope(from=alias_or_id, reply_to=reply_token, payload)
   B->>M: reply(reply_token, answer)
-  M->>M: verify tenant, caller == B.actor_uid, expiry; record consumption
+  M->>M: verify tenant, caller == B.actor_uid, expiry, then record consumption
   M->>A: deliver answer (same ask_id + payload hash retry returns 200)
 ```
 

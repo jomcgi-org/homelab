@@ -604,7 +604,10 @@ row security shows only Joe's own messages: the message must be in the same
 server and channel, at most 30 minutes before the row and not deleted, and
 the confirmed proposal must be exactly this decision's text. Then it writes
 as `joesessions` with a fixed decision line and Joe's quoted words; the
-summary and note stay in the row.
+summary and note stay in the row. It refuses an issue that is In Progress or
+closed when it writes
+([triage](../connector/triage.md) "Joe's decisions"). `decision_status`
+shows each decision's state, old value and refusal.
 
 ```mermaid
 sequenceDiagram
@@ -621,9 +624,7 @@ sequenceDiagram
   B->>B: record confirmation in archive
   C->>C: check message + confirmation in archive
   C->>C: write as joesessions
-``` It refuses an issue that is In Progress or closed when it writes
-([triage](../connector/triage.md) "Joe's decisions"). `decision_status`
-shows each decision's state, old value and refusal.
+```
 
 | Control | Where |
 | --- | --- |
@@ -779,7 +780,7 @@ write credential: only the bridge writes, and only for Joe
 flowchart LR
     M[Tagged message] --> O{From Joe?<br/>fromOperator}
     O -- no --> T[Normal turn]
-    O -- yes --> P{"remember X" /<br/>"remember that X"}
+    O -- yes --> P{remember X or<br/>remember that X}
     P -- no --> T
     P -- yes --> A[Run normal turn]
     A -- success --> R[RetainFact]
@@ -864,7 +865,7 @@ sequenceDiagram
     participant O as Channel B actor
     R->>N: memory_read (before the turn)
     N-->>R: content, version v1
-    R->>R: memories/ for Hermes; the turn edits MEMORY.md
+    R->>R: memories/ for Hermes, the turn edits MEMORY.md
     O->>N: memory_write from v1 (B wrote first)
     N-->>O: version v2
     R->>N: memory_write from v1 (after the turn)
