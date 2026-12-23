@@ -24,8 +24,14 @@ py_test(
     data = [
         "Chart.yaml",
         "values.yaml",
+        "//projects/bosun/deploy:deploy_values",
+        "//projects/personal-mcp/deploy:application.yaml",
         "@multitool//tools/helm",
     ] + glob(["templates/**"]),
-    env = {"HELM_BIN": "$(rootpath @multitool//tools/helm)"},
+    env = {
+        "APPLICATION_YAML": "$(rootpath //projects/personal-mcp/deploy:application.yaml)",
+        "BOSUN_VALUES": "$(rootpath //projects/bosun/deploy:deploy_values)",
+        "HELM_BIN": "$(rootpath @multitool//tools/helm)",
+    },
     deps = ["@pip//pyyaml"],
 )

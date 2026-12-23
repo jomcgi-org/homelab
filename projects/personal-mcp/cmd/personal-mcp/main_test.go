@@ -25,6 +25,9 @@ import (
 	personalmcp "github.com/jomcgi/homelab/projects/personal-mcp"
 )
 
+// homelabAtespace is the one caller that deploy/application.yaml admits.
+const homelabAtespace = "discord-1501965852042330302"
+
 func setValidConfig(t *testing.T) {
 	t.Helper()
 	t.Setenv("ADDR", "")
@@ -34,7 +37,7 @@ func setValidConfig(t *testing.T) {
 	t.Setenv("HOME_ASSISTANT_TOKEN", "test-token")
 	t.Setenv("ACTOR_JWT_ISSUER", "https://idp.example")
 	t.Setenv("ACTOR_JWT_AUDIENCE", "personal-mcp")
-	t.Setenv("ACTOR_JWT_ATESPACES", "factory-discord-agent")
+	t.Setenv("ACTOR_JWT_ATESPACES", homelabAtespace)
 }
 
 func TestLoadConfigValidation(t *testing.T) {
@@ -102,8 +105,13 @@ func TestAdminEndpointsAndSeparation(t *testing.T) {
 	}
 }
 
+// invariant: HOME-1936-1
 func TestActorJWTIntegration(t *testing.T) {
-	const allowedAtespace = "factory-discord-agent"
+	setValidConfig(t)
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
 	const audience = "personal-mcp"
 
 	key, err := rsa.GenerateKey(rand.Reader, 3072)
@@ -138,7 +146,7 @@ func TestActorJWTIntegration(t *testing.T) {
 		Issuer:           issuer,
 		Audience:         audience,
 		CAFile:           caFile,
-		AllowedAtespaces: []string{allowedAtespace},
+		AllowedAtespaces: cfg.Atespaces,
 		Logger:           log,
 	})
 	if err != nil {
@@ -177,9 +185,20 @@ func TestActorJWTIntegration(t *testing.T) {
 		aud      string
 		wantCode int
 	}{
-		{"allowed caller", allowedAtespace, audience, http.StatusOK},
-		{"wrong audience", allowedAtespace, "factory-observe", http.StatusUnauthorized},
-		{"disallowed atespace", "other-atespace", audience, http.StatusUnauthorized},
+		{"homelab server", homelabAtespace, audience, http.StatusOK},
+		{"wrong audience", homelabAtespace, "factory-observe", http.StatusUnauthorized},
+		// Every other Bosun pool, with a valid token for this audience.
+		{"shared agent pool", "factory-discord-agent", audience, http.StatusUnauthorized},
+		{"operator pool", "factory-discord-operator", audience, http.StatusUnauthorized},
+		{"explorer pool", "discord-explorer", audience, http.StatusUnauthorized},
+		{"unsafe pool", "discord-unsafe", audience, http.StatusUnauthorized},
+		// The atespace that each other Discord server would get.
+		{"server 185442367703220224", "discord-185442367703220224", audience, http.StatusUnauthorized},
+		{"server 1290668195249917964", "discord-1290668195249917964", audience, http.StatusUnauthorized},
+		{"server 1512814732392927463", "discord-1512814732392927463", audience, http.StatusUnauthorized},
+		{"server 1579434484175208529", "discord-1579434484175208529", audience, http.StatusUnauthorized},
+		{"longer server ID", homelabAtespace + "0", audience, http.StatusUnauthorized},
+		{"factory coder", "factory-r-homelab", audience, http.StatusUnauthorized},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))

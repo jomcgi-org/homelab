@@ -175,6 +175,9 @@ pools:
     name: homelab
     class: interactive
     hermesCheckpoint: true
+    # Cluster MCP servers for turns of the Discord server that `namespace` is
+    # named for (projects/factory/discord/mcp_servers.go).
+    mcpServers: []
     minReplicas: 0
     maxReplicas: 3
     scaleDown:

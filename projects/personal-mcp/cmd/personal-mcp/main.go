@@ -77,6 +77,7 @@ func loadConfig() (config, error) {
 	if cfg.HomeAssistantTok == "" {
 		return config{}, errors.New("HOME_ASSISTANT_TOKEN is required")
 	}
+	// invariant: HOME-1936-1
 	if len(cfg.Atespaces) == 0 {
 		// Refuse an empty list so every atespace is never admitted by accident.
 		return config{}, errors.New("ACTOR_JWT_ATESPACES is required")

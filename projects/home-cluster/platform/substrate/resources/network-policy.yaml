@@ -405,6 +405,17 @@ spec:
         - ports:
             - port: "8080"
               protocol: TCP
+    # personal-mcp's read-only home tools, with the actor JWT the gateway
+    # injects. The service admits Bosun's homelab atespace only (HOME-1936;
+    # projects/personal-mcp).
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: personal-mcp
+            app.kubernetes.io/name: personal-mcp
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
     # hindsight-discord's MCP recall for the homelab Discord Hermes agent,
     # with the recall token the gateway injects (HOME-909;
     # projects/hindsight-discord).

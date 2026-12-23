@@ -1,5 +1,10 @@
 load("//bazel/helm:defs.bzl", "argocd_app")
 
+exports_files(
+    ["application.yaml"],
+    visibility = ["//projects/personal-mcp/chart:__pkg__"],
+)
+
 argocd_app(
     name = "personal-mcp",
     chart = "projects/personal-mcp/chart",

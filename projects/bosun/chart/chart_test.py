@@ -328,6 +328,24 @@ def test_bridge_consumes_factory_artifacts_sse_and_has_scoped_netpol() -> None:
     assert "ingress" not in no_notify_cnp
 
 
+def _policy_pools(docs: list[dict[str, Any]]) -> dict[str, Any]:
+    cm = _one(docs, "ConfigMap", "discord-bridge-policy", namespace="factory-discord")
+    return json.loads(cm["data"]["policy.json"])["directAte"]["pools"]
+
+
+def test_only_the_homelab_pool_may_call_personal_mcp() -> None:
+    pools = _policy_pools(_render(use_deploy_values=True))
+    assert {
+        pool["atespace"]: pool["mcpServers"]
+        for pool in pools.values()
+        if "mcpServers" in pool
+    } == {"discord-1501965852042330302": ["personal-mcp"]}
+    assert len(pools) == len(_EXPECTED_POOLS)
+
+    # The chart itself grants nothing: a deployment names each server.
+    assert not any("mcpServers" in pool for pool in _policy_pools(_render()).values())
+
+
 def test_render_network_policy_enforces_home_585_1() -> None:
     docs = _render(use_deploy_values=True)
     cnp = _one(

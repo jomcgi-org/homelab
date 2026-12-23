@@ -1660,6 +1660,31 @@ def test_atenet_egress_allows_factory_artifacts_endpoints() -> None:
         ], app_name
 
 
+def test_atenet_egress_reaches_only_the_mcp_port_of_personal_mcp() -> None:
+    # personal-mcp admits no other caller (HOME-1936-1), and its admin port 9090
+    # stays closed to the gateway.
+    egress = _one(_docs(), "CiliumNetworkPolicy", "atenet-egress")["spec"]["egress"]
+    namespace = "k8s:io.kubernetes.pod.namespace"
+    assert [
+        rule
+        for rule in egress
+        for peer in rule.get("toEndpoints", [])
+        if peer.get("matchLabels", {}).get(namespace) == "personal-mcp"
+    ] == [
+        {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        namespace: "personal-mcp",
+                        "app.kubernetes.io/name": "personal-mcp",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
+        }
+    ]
+
+
 def test_workerpool_crd_has_the_fork_platform_field() -> None:
     crd = _one(
         _docs(),
