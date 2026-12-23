@@ -132,8 +132,10 @@ class DismissRequest(BaseModel):
 
 class FeedbackIssueRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    title: str = Field(min_length=1, max_length=120)
-    body: str = Field(min_length=1, max_length=4000)
+    # NUL is refused before the issue exists. Afterwards, a second try would file
+    # it twice.
+    title: str = Field(min_length=1, max_length=120, pattern=r"^[^\x00]*$")
+    body: str = Field(min_length=1, max_length=4000, pattern=r"^[^\x00]*$")
 
 
 class FeedbackIssue(BaseModel):
