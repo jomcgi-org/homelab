@@ -48,7 +48,7 @@ _CLI_IMAGE = (
     "ghcr.io/jomcgi-org/homelab/substrate-fork/kubectl-ate:fork-005fcb5ff18b"
     "@sha256:7e31e0932db1420dfb1edc35e094fdc427ebdeea88ba6f7f7d108c4770bbd028"
 )
-_PROVISION_JOB = "factory-v2-fork-provision-13"
+_PROVISION_JOB = "factory-v2-fork-provision-14"
 _TEMPLATE_NAMES = (
     "coder-v2",
     "coder-v2-claude",
@@ -330,6 +330,25 @@ def test_pilot_systrap_v2_template_is_non_fork_direct_mode() -> None:
         "cpuMillicores": 2000,
         "memoryBytes": 2 * (1 << 30),
     }
+
+
+def test_t3_operator_template_uses_the_seed_with_working_tools() -> None:
+    t = yaml.safe_load((_HERE / "t3-operator.yaml").read_text())
+    assert t == json.loads((_HERE / "t3-operator.json").read_text())
+    assert t["metadata"] == {"atespace": "t3-operator", "name": "t3-operator-r2"}
+    assert t["workerSelector"] == {
+        "matchLabels": {
+            "ate.dev/worker-pool-name": "t3-operator",
+            "ate.dev/worker-pool-namespace": "t3-operator",
+        }
+    }
+    assert "forkConfig" not in t
+    (c,) = t["containers"]
+    # No person answers a permission question in the sandbox. The turn agent of
+    # the older seed starts Claude without `--dangerously-skip-permissions`, so
+    # Claude refuses each Bash and Write call.
+    assert c["image"] == _CLAUDE_SEED_IMAGE_R9
+    assert c["command"] == ["/usr/local/bin/turn-agent", "--mode=direct"]
 
 
 # --- fork validation rules --------------------------------------------------
