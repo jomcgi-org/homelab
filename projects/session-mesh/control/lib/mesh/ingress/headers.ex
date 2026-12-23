@@ -6,15 +6,20 @@ defmodule Mesh.Ingress.Headers do
   @reserved ~w(__host-mesh- __secure-mesh- mesh-)
 
   # A deployment can supply a shared :pseudonym_key across gateway replicas.
-  # The standalone default lives for the VM lifetime, independent of requests.
-  @on_load :init_key
+  # The standalone default is initialized after :crypto starts (never in @on_load,
+  # which runs before NIF applications load in embedded OTP releases).
   def init_key do
     key = {__MODULE__, :pseudonym_key}
 
-    if :persistent_term.get(key, nil) == nil,
-      do: :persistent_term.put(key, :crypto.strong_rand_bytes(32))
+    case :persistent_term.get(key, nil) do
+      nil ->
+        value = :crypto.strong_rand_bytes(32)
+        :persistent_term.put(key, value)
+        value
 
-    :ok
+      value ->
+        value
+    end
   end
 
   def values(headers, name) do
@@ -63,7 +68,7 @@ defmodule Mesh.Ingress.Headers do
   end
 
   def pseudonymous_user(route_id, tenant_id, actor_id, opts \\ []) do
-    key = opts[:pseudonym_key] || :persistent_term.get({__MODULE__, :pseudonym_key})
+    key = opts[:pseudonym_key] || :persistent_term.get({__MODULE__, :pseudonym_key}, nil) || init_key()
     data = :erlang.term_to_binary({route_id, tenant_id, actor_id})
     mac = :crypto.mac(:hmac, :sha256, key, data)
     "u_" <> binary_part(Base.url_encode64(mac, padding: false), 0, 22)

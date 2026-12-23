@@ -1,0 +1,50 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "session-mesh.fullname" . }}
+  labels:
+    {{- include "session-mesh.labels" . | nindent 4 }}
+data:
+  mesh.yaml: |
+    http:
+      ip: "0.0.0.0"
+      port: {{ .Values.service.port }}
+    cluster:
+      data_region: {{ .Values.cluster.dataRegion | quote }}
+      net_ticktime_ms: {{ .Values.cluster.netTicktimeMs }}
+      revocation_bound_ms: {{ .Values.cluster.revocationBoundMs }}
+    wedges:
+      coordination:
+        enabled: {{ .Values.wedges.coordination.enabled }}
+      ingress:
+        enabled: {{ .Values.wedges.ingress.enabled }}
+        mode: {{ .Values.wedges.ingress.mode | quote }}
+        sandbox_domain: {{ .Values.wedges.ingress.sandboxDomain | quote }}
+        interstitial_enabled: {{ .Values.wedges.ingress.interstitialEnabled }}
+    extensions:
+      rate_lease:
+        enabled: {{ .Values.extensions.rateLease.enabled }}
+        refresh_ms: {{ .Values.extensions.rateLease.refreshMs }}
+        ttl_ms: {{ .Values.extensions.rateLease.ttlMs }}
+      acp:
+        enabled: {{ .Values.extensions.acp.enabled }}
+      room:
+        enabled: {{ .Values.extensions.room.enabled }}
+      service_pool:
+        enabled: {{ .Values.extensions.servicePool.enabled }}
+      meter:
+        enabled: {{ .Values.extensions.meter.enabled }}
+        bucket_pct: {{ .Values.extensions.meter.bucketPct }}
+        outage_fallback_units: {{ .Values.extensions.meter.outageFallbackUnits }}
+    adapters:
+      {{- range $name, $adapter := .Values.adapters }}
+      {{ $name }}:
+        transport: {{ $adapter.transport | quote }}
+        endpoint: {{ if $adapter.endpoint }}{{ $adapter.endpoint | quote }}{{ else }}null{{ end }}
+      {{- end }}
+    limits:
+      {{- range $key, $value := .Values.limits }}
+      {{ $key | snakecase }}: {{ $value | int }}
+      {{- end }}
+  policy.yaml: |
+    {{- toYaml .Values.policy | nindent 4 }}

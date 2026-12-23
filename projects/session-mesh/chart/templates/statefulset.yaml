@@ -1,0 +1,159 @@
+{{- $tls := .Values.cluster.distributionTls }}
+{{- $meter := .Values.extensions.meter }}
+{{- if ne (mod .Values.cluster.netTicktimeMs 1000) 0 }}
+{{- fail "cluster.netTicktimeMs must be a whole number of seconds" }}
+{{- end }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "session-mesh.fullname" . }}
+  labels:
+    {{- include "session-mesh.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ include "session-mesh.fullname" . }}-peers
+  replicas: {{ .Values.replicaCount }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- include "session-mesh.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "session-mesh.labels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "session-mesh.fullname" . }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- if $tls.enabled }}
+      initContainers:
+        - name: distribution
+          image: {{ printf "%s:%s" .Values.image.repository .Values.image.tag | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          command: ["/opt/session_mesh/bin/session_mesh", "eval"]
+          args:
+            - |
+              alias Mesh.Cluster.DistTls
+              {:ok, opts} = DistTls.ssl_dist_opts(
+                trust_domain: System.fetch_env!("MESH_TRUST_DOMAIN"),
+                data_region: System.fetch_env!("MESH_DATA_REGION"),
+                certfile: "/etc/mesh/tls/tls.crt",
+                keyfile: "/etc/mesh/tls/tls.key",
+                cacertfile: "/etc/mesh/tls/ca.crt")
+              :ok = DistTls.write_optfile("/tmp/ssl_dist.conf", opts)
+              peers = for i <- 0..({{ .Values.replicaCount | int }} - 1) do
+                :"session_mesh@{{ include "session-mesh.fullname" . }}-#{i}.{{ include "session-mesh.fullname" . }}-peers.{{ .Release.Namespace }}.svc"
+              end
+              config = [kernel: [sync_nodes_optional: peers, sync_nodes_timeout: 5000]]
+              File.write!("/tmp/peers.config", :io_lib.format(~c"~p.~n", [config]))
+          env:
+            - name: MESH_TRUST_DOMAIN
+              value: {{ $tls.trustDomain | quote }}
+            - name: MESH_DATA_REGION
+              value: {{ .Values.cluster.dataRegion | quote }}
+            - name: ERL_CRASH_DUMP_BYTES
+              value: "0"
+            - name: RELEASE_TMP
+              value: /tmp/reltmp
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: tls, mountPath: /etc/mesh/tls, readOnly: true }
+      {{- end }}
+      containers:
+        - name: session-mesh
+          image: {{ printf "%s:%s" .Values.image.repository .Values.image.tag | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - { name: http, containerPort: {{ .Values.service.port }} }
+            - { name: epmd, containerPort: {{ .Values.service.epmdPort }} }
+            - { name: distribution, containerPort: {{ .Values.service.distPort }} }
+          env:
+            - name: ERL_CRASH_DUMP_BYTES
+              value: "0"
+            - name: MESH_CONFIG
+              value: /etc/mesh/mesh.yaml
+            - name: MESH_POLICY
+              value: /etc/mesh/policy.yaml
+            - name: RELEASE_TMP
+              value: /tmp/reltmp
+            - name: ELIXIR_ERL_OPTIONS
+              value: "+fnu"
+            {{- if $tls.enabled }}
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: RELEASE_DISTRIBUTION
+              value: name
+            - name: RELEASE_NODE
+              value: "session_mesh@$(POD_NAME).{{ include "session-mesh.fullname" . }}-peers.{{ .Release.Namespace }}.svc"
+            - name: RELEASE_COOKIE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $tls.secretName }}
+                  key: cookie
+            - name: ERL_EPMD_ADDRESS
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: ERL_EPMD_PORT
+              value: {{ .Values.service.epmdPort | quote }}
+            - name: ERL_FLAGS
+              value: >-
+                -proto_dist inet_tls -ssl_dist_optfile /tmp/ssl_dist.conf
+                -epmd_port {{ .Values.service.epmdPort }} -config /tmp/peers
+                -kernel net_ticktime {{ div .Values.cluster.netTicktimeMs 1000 }}
+                inet_dist_listen_min {{ .Values.service.distPort }}
+                inet_dist_listen_max {{ .Values.service.distPort }}
+            {{- else }}
+            - name: RELEASE_DISTRIBUTION
+              value: none
+            {{- end }}
+            {{- if $meter.enabled }}
+            - name: MESH_METER_DATA_DIR
+              value: /var/lib/mesh/outbox
+            {{- end }}
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+          volumeMounts:
+            - { name: config, mountPath: /etc/mesh, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+            {{- if $tls.enabled }}
+            - { name: tls, mountPath: /etc/mesh/tls, readOnly: true }
+            {{- end }}
+            {{- if $meter.enabled }}
+            - { name: outbox, mountPath: /var/lib/mesh/outbox }
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "session-mesh.fullname" . }}
+        - name: tmp
+          emptyDir: {}
+        {{- if $tls.enabled }}
+        - name: tls
+          secret:
+            secretName: {{ $tls.secretName }}
+            defaultMode: 0440
+        {{- end }}
+        {{- if and $meter.enabled (not $meter.outbox.persistent) }}
+        - name: outbox
+          emptyDir: {}
+        {{- end }}
+  {{- if and $meter.enabled $meter.outbox.persistent }}
+  volumeClaimTemplates:
+    - metadata:
+        name: outbox
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ $meter.outbox.size | quote }}
+  {{- end }}
