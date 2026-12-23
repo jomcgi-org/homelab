@@ -311,6 +311,15 @@
     "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1520"
   },
   {
+    "name": "T3 thread sync: actor state, user choices and one thread per conversation",
+    "owner_paths": [
+      "projects/home-cluster/platform/t3-ate/syncer/state.go",
+      "projects/home-cluster/platform/t3-ate/syncer/syncer.go"
+    ],
+    "spec": "projects/home-cluster/platform/t3-ate/syncer/specs/thread_sync.tla",
+    "simulation": "projects/home-cluster/platform/t3-ate/syncer/thread_sync_replay_test.go"
+  },
+  {
     "name": "T3-to-ATE thread, session and turn lifecycle",
     "owner_paths": [
       "projects/home-cluster/platform/t3-ate/acp/server.go",

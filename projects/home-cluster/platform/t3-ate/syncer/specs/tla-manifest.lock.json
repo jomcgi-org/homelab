@@ -1,0 +1,286 @@
+{
+  "version": 1,
+  "hasher": "source-v1",
+  "spec": "thread_sync.tla",
+  "anchors": [
+    {
+      "name": "ListSessions",
+      "kind": "action",
+      "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
+      "symbol": "Syncer.readBridge",
+      "body": "sha256:18fded20a7845d47802a92108e0aea00d04d50335d54050329a9029a5202e198",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "ListActors",
+      "kind": "action",
+      "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
+      "symbol": "Syncer.readBridge",
+      "body": "sha256:18fded20a7845d47802a92108e0aea00d04d50335d54050329a9029a5202e198",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "ListThreads",
+      "kind": "action",
+      "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
+      "symbol": "Syncer.reconcileExistingThreads",
+      "body": "sha256:877d08bb05b97d4d7ca2133c82b263ea7f83e560eb16fdb90e87c633f37a0606",
+      "callee_slice": "sha256:6537300f8b741222d717d7ebccb3907242d8980bb5ddb961c597c16a08201724",
+      "callees": {
+        "FormatCompactActorTitle": "sha256:45f10f7e3eddea55fb54b5dfc3843bad5c434c591b2cb903699ab7050af5dbf1",
+        "ParseManagedCompactTitle": "sha256:fa33a5e39f1b46a388ddcce9bcd38816554c75f9225e6bb31f7cae557fdf4009",
+        "ResolveGroup": "sha256:8925d97a8c231bef9ce655ab9932c7d1df4bc1d60178b44c8ee6538b5aefdcc2",
+        "Syncer.applyState": "sha256:c2ad9fb0dc69cbd7f1f8604ed7be5e1170eb7b6086ab666dcbcc15371f62ddff",
+        "Syncer.enrichThread": "sha256:b699271f86d6f783271bbb21459363341848cbc0fc03611cb821583482744e56",
+        "Syncer.findActor": "sha256:bad814eddd807bef33867f1c3e9d332ac521438ed72f865496465e7a2ed9b464",
+        "Syncer.listManagedThreads": "sha256:fba58350b8230407c5222350063139ca74140dfb5f40f5f9616b4f5cb95b7304",
+        "Syncer.markEnriched": "sha256:0185e8cef56c69325d7b149adef3f2e621129da72f17161337309b5a0d3cca71",
+        "Syncer.refreshLiveThreadHistory": "sha256:dcb7f3cfe663269ad24b70569c70683abdd92ef3b8fccd1c5ef666a53a26ba53",
+        "Syncer.resolveSessionMetadata": "sha256:0db9c00cb6c050e6d0797b845c58651a5b75682cc37570ea4f96cf91cab21e89",
+        "Syncer.wasEnriched": "sha256:0d367a9c218cb11f558c2bb305950108609bb97d10fb8fd6e05c5baa9163256f",
+        "importedSessionID": "sha256:58e23f4dcc92108d51a4fb501a98e3d268bbb640e756d39ccff835931b0ad8d6",
+        "section": "sha256:a63cd5981344167abbea4b2b351f7ac9e27455cbbe0629f32597cc562e00e1c3",
+        "shortenActorLabel": "sha256:9ca05d13558712b5803f7fbeb7d873f9afe4c26d51d99bb19fd577361db59e00"
+      }
+    },
+    {
+      "name": "FindActor",
+      "kind": "action",
+      "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
+      "symbol": "Syncer.findActor",
+      "body": "sha256:bad814eddd807bef33867f1c3e9d332ac521438ed72f865496465e7a2ed9b464",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Section",
+      "kind": "action",
+      "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
+      "symbol": "section",
+      "body": "sha256:a63cd5981344167abbea4b2b351f7ac9e27455cbbe0629f32597cc562e00e1c3",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Apply",
+      "kind": "action",
+      "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
+      "symbol": "Syncer.applyState",
+      "body": "sha256:c2ad9fb0dc69cbd7f1f8604ed7be5e1170eb7b6086ab666dcbcc15371f62ddff",
+      "callee_slice": "sha256:230a0f52e5668e5da42ed703c1656c15e916c89accc9556e1dd6ebe5e4ac169d",
+      "callees": {
+        "Syncer.remember": "sha256:53aca4ed6daf24bd4c1fda717a68d1a14ba1f4ee035a8616637687b14c9f5da4",
+        "section": "sha256:a63cd5981344167abbea4b2b351f7ac9e27455cbbe0629f32597cc562e00e1c3"
+      }
+    },
+    {
+      "name": "T3Moves",
+      "kind": "action",
+      "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
+      "symbol": "Syncer.applyState",
+      "body": "sha256:c2ad9fb0dc69cbd7f1f8604ed7be5e1170eb7b6086ab666dcbcc15371f62ddff",
+      "callee_slice": "sha256:230a0f52e5668e5da42ed703c1656c15e916c89accc9556e1dd6ebe5e4ac169d",
+      "callees": {
+        "Syncer.remember": "sha256:53aca4ed6daf24bd4c1fda717a68d1a14ba1f4ee035a8616637687b14c9f5da4",
+        "section": "sha256:a63cd5981344167abbea4b2b351f7ac9e27455cbbe0629f32597cc562e00e1c3"
+      }
+    },
+    {
+      "name": "T3Fails",
+      "kind": "action",
+      "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
+      "symbol": "Syncer.applyState",
+      "body": "sha256:c2ad9fb0dc69cbd7f1f8604ed7be5e1170eb7b6086ab666dcbcc15371f62ddff",
+      "callee_slice": "sha256:230a0f52e5668e5da42ed703c1656c15e916c89accc9556e1dd6ebe5e4ac169d",
+      "callees": {
+        "Syncer.remember": "sha256:53aca4ed6daf24bd4c1fda717a68d1a14ba1f4ee035a8616637687b14c9f5da4",
+        "section": "sha256:a63cd5981344167abbea4b2b351f7ac9e27455cbbe0629f32597cc562e00e1c3"
+      }
+    },
+    {
+      "name": "RenameThread",
+      "kind": "action",
+      "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
+      "symbol": "Syncer.reconcileExistingThreads",
+      "body": "sha256:877d08bb05b97d4d7ca2133c82b263ea7f83e560eb16fdb90e87c633f37a0606",
+      "callee_slice": "sha256:6537300f8b741222d717d7ebccb3907242d8980bb5ddb961c597c16a08201724",
+      "callees": {
+        "FormatCompactActorTitle": "sha256:45f10f7e3eddea55fb54b5dfc3843bad5c434c591b2cb903699ab7050af5dbf1",
+        "ParseManagedCompactTitle": "sha256:fa33a5e39f1b46a388ddcce9bcd38816554c75f9225e6bb31f7cae557fdf4009",
+        "ResolveGroup": "sha256:8925d97a8c231bef9ce655ab9932c7d1df4bc1d60178b44c8ee6538b5aefdcc2",
+        "Syncer.applyState": "sha256:c2ad9fb0dc69cbd7f1f8604ed7be5e1170eb7b6086ab666dcbcc15371f62ddff",
+        "Syncer.enrichThread": "sha256:b699271f86d6f783271bbb21459363341848cbc0fc03611cb821583482744e56",
+        "Syncer.findActor": "sha256:bad814eddd807bef33867f1c3e9d332ac521438ed72f865496465e7a2ed9b464",
+        "Syncer.listManagedThreads": "sha256:fba58350b8230407c5222350063139ca74140dfb5f40f5f9616b4f5cb95b7304",
+        "Syncer.markEnriched": "sha256:0185e8cef56c69325d7b149adef3f2e621129da72f17161337309b5a0d3cca71",
+        "Syncer.refreshLiveThreadHistory": "sha256:dcb7f3cfe663269ad24b70569c70683abdd92ef3b8fccd1c5ef666a53a26ba53",
+        "Syncer.resolveSessionMetadata": "sha256:0db9c00cb6c050e6d0797b845c58651a5b75682cc37570ea4f96cf91cab21e89",
+        "Syncer.wasEnriched": "sha256:0d367a9c218cb11f558c2bb305950108609bb97d10fb8fd6e05c5baa9163256f",
+        "importedSessionID": "sha256:58e23f4dcc92108d51a4fb501a98e3d268bbb640e756d39ccff835931b0ad8d6",
+        "section": "sha256:a63cd5981344167abbea4b2b351f7ac9e27455cbbe0629f32597cc562e00e1c3",
+        "shortenActorLabel": "sha256:9ca05d13558712b5803f7fbeb7d873f9afe4c26d51d99bb19fd577361db59e00"
+      }
+    },
+    {
+      "name": "WantsActor",
+      "kind": "action",
+      "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
+      "symbol": "Syncer.collectCandidates",
+      "body": "sha256:0b17a0751facdbeb2eb1cc03188d8fa296c2ad23bdd16fee15254607be690fc0",
+      "callee_slice": "sha256:dad8006da1f512d3d85b905f78edb698c6de2a12dfb45e5e1859c5b9f5a10be7",
+      "callees": {
+        "ResolveGroup": "sha256:8925d97a8c231bef9ce655ab9932c7d1df4bc1d60178b44c8ee6538b5aefdcc2",
+        "ResolveProjectID": "sha256:6b4beef0e4b691e49bb5ab12042dff1c55ed665ad7db68535047a36ab0796040"
+      }
+    },
+    {
+      "name": "ImportSession",
+      "kind": "action",
+      "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
+      "symbol": "Syncer.SyncOnce",
+      "body": "sha256:8123f434741ccdac4c68ccabf5c96afb8821df66dc5af759701200383f769fde",
+      "callee_slice": "sha256:3091adb5fc41e68c7c3084b3d584b5b8b7f88274b6404a82ab03c9e9e3c98fe2",
+      "callees": {
+        "FormatCompactActorTitle": "sha256:45f10f7e3eddea55fb54b5dfc3843bad5c434c591b2cb903699ab7050af5dbf1",
+        "Syncer.applyState": "sha256:c2ad9fb0dc69cbd7f1f8604ed7be5e1170eb7b6086ab666dcbcc15371f62ddff",
+        "Syncer.collectCandidates": "sha256:0b17a0751facdbeb2eb1cc03188d8fa296c2ad23bdd16fee15254607be690fc0",
+        "Syncer.enrichThread": "sha256:b699271f86d6f783271bbb21459363341848cbc0fc03611cb821583482744e56",
+        "Syncer.readBridge": "sha256:18fded20a7845d47802a92108e0aea00d04d50335d54050329a9029a5202e198",
+        "Syncer.reconcileExistingThreads": "sha256:877d08bb05b97d4d7ca2133c82b263ea7f83e560eb16fdb90e87c633f37a0606",
+        "Syncer.remember": "sha256:53aca4ed6daf24bd4c1fda717a68d1a14ba1f4ee035a8616637687b14c9f5da4",
+        "Syncer.resolveSessionMetadata": "sha256:0db9c00cb6c050e6d0797b845c58651a5b75682cc37570ea4f96cf91cab21e89",
+        "Syncer.saveState": "sha256:9dc8bef21e16c36fbc080b125145122562d2e1b655dc9ac789e6270c7baa6a4d"
+      }
+    },
+    {
+      "name": "ImportActor",
+      "kind": "action",
+      "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
+      "symbol": "Syncer.SyncOnce",
+      "body": "sha256:8123f434741ccdac4c68ccabf5c96afb8821df66dc5af759701200383f769fde",
+      "callee_slice": "sha256:3091adb5fc41e68c7c3084b3d584b5b8b7f88274b6404a82ab03c9e9e3c98fe2",
+      "callees": {
+        "FormatCompactActorTitle": "sha256:45f10f7e3eddea55fb54b5dfc3843bad5c434c591b2cb903699ab7050af5dbf1",
+        "Syncer.applyState": "sha256:c2ad9fb0dc69cbd7f1f8604ed7be5e1170eb7b6086ab666dcbcc15371f62ddff",
+        "Syncer.collectCandidates": "sha256:0b17a0751facdbeb2eb1cc03188d8fa296c2ad23bdd16fee15254607be690fc0",
+        "Syncer.enrichThread": "sha256:b699271f86d6f783271bbb21459363341848cbc0fc03611cb821583482744e56",
+        "Syncer.readBridge": "sha256:18fded20a7845d47802a92108e0aea00d04d50335d54050329a9029a5202e198",
+        "Syncer.reconcileExistingThreads": "sha256:877d08bb05b97d4d7ca2133c82b263ea7f83e560eb16fdb90e87c633f37a0606",
+        "Syncer.remember": "sha256:53aca4ed6daf24bd4c1fda717a68d1a14ba1f4ee035a8616637687b14c9f5da4",
+        "Syncer.resolveSessionMetadata": "sha256:0db9c00cb6c050e6d0797b845c58651a5b75682cc37570ea4f96cf91cab21e89",
+        "Syncer.saveState": "sha256:9dc8bef21e16c36fbc080b125145122562d2e1b655dc9ac789e6270c7baa6a4d"
+      }
+    },
+    {
+      "name": "FinishPass",
+      "kind": "action",
+      "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
+      "symbol": "Syncer.SyncOnce",
+      "body": "sha256:8123f434741ccdac4c68ccabf5c96afb8821df66dc5af759701200383f769fde",
+      "callee_slice": "sha256:3091adb5fc41e68c7c3084b3d584b5b8b7f88274b6404a82ab03c9e9e3c98fe2",
+      "callees": {
+        "FormatCompactActorTitle": "sha256:45f10f7e3eddea55fb54b5dfc3843bad5c434c591b2cb903699ab7050af5dbf1",
+        "Syncer.applyState": "sha256:c2ad9fb0dc69cbd7f1f8604ed7be5e1170eb7b6086ab666dcbcc15371f62ddff",
+        "Syncer.collectCandidates": "sha256:0b17a0751facdbeb2eb1cc03188d8fa296c2ad23bdd16fee15254607be690fc0",
+        "Syncer.enrichThread": "sha256:b699271f86d6f783271bbb21459363341848cbc0fc03611cb821583482744e56",
+        "Syncer.readBridge": "sha256:18fded20a7845d47802a92108e0aea00d04d50335d54050329a9029a5202e198",
+        "Syncer.reconcileExistingThreads": "sha256:877d08bb05b97d4d7ca2133c82b263ea7f83e560eb16fdb90e87c633f37a0606",
+        "Syncer.remember": "sha256:53aca4ed6daf24bd4c1fda717a68d1a14ba1f4ee035a8616637687b14c9f5da4",
+        "Syncer.resolveSessionMetadata": "sha256:0db9c00cb6c050e6d0797b845c58651a5b75682cc37570ea4f96cf91cab21e89",
+        "Syncer.saveState": "sha256:9dc8bef21e16c36fbc080b125145122562d2e1b655dc9ac789e6270c7baa6a4d"
+      }
+    },
+    {
+      "name": "Save",
+      "kind": "action",
+      "file": "projects/home-cluster/platform/t3-ate/syncer/state.go",
+      "symbol": "stateFile.save",
+      "body": "sha256:d72b505f1bb390246d36081bf7ab0436176ab134661f2399547a0aff4150e857",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Restart",
+      "kind": "action",
+      "file": "projects/home-cluster/platform/t3-ate/syncer/state.go",
+      "symbol": "openState",
+      "body": "sha256:a8244353c0e3e20951b8f99fbf4953b6ebb09ae5b20d05a70fbd05afd9a3e228",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A1",
+      "kind": "assumption",
+      "file": "projects/home-cluster/platform/t3-ate/cmd/t3-ate-sync/main.go",
+      "symbol": "lockState",
+      "body": "sha256:09989a0767c3c9a26fbbdab13991dcc4675f89c8b35f54bfe6c08ee1f3c99b25",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A2",
+      "kind": "assumption",
+      "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
+      "symbol": "Syncer.reconcileExistingThreads",
+      "body": "sha256:877d08bb05b97d4d7ca2133c82b263ea7f83e560eb16fdb90e87c633f37a0606",
+      "callee_slice": "sha256:6537300f8b741222d717d7ebccb3907242d8980bb5ddb961c597c16a08201724",
+      "callees": {
+        "FormatCompactActorTitle": "sha256:45f10f7e3eddea55fb54b5dfc3843bad5c434c591b2cb903699ab7050af5dbf1",
+        "ParseManagedCompactTitle": "sha256:fa33a5e39f1b46a388ddcce9bcd38816554c75f9225e6bb31f7cae557fdf4009",
+        "ResolveGroup": "sha256:8925d97a8c231bef9ce655ab9932c7d1df4bc1d60178b44c8ee6538b5aefdcc2",
+        "Syncer.applyState": "sha256:c2ad9fb0dc69cbd7f1f8604ed7be5e1170eb7b6086ab666dcbcc15371f62ddff",
+        "Syncer.enrichThread": "sha256:b699271f86d6f783271bbb21459363341848cbc0fc03611cb821583482744e56",
+        "Syncer.findActor": "sha256:bad814eddd807bef33867f1c3e9d332ac521438ed72f865496465e7a2ed9b464",
+        "Syncer.listManagedThreads": "sha256:fba58350b8230407c5222350063139ca74140dfb5f40f5f9616b4f5cb95b7304",
+        "Syncer.markEnriched": "sha256:0185e8cef56c69325d7b149adef3f2e621129da72f17161337309b5a0d3cca71",
+        "Syncer.refreshLiveThreadHistory": "sha256:dcb7f3cfe663269ad24b70569c70683abdd92ef3b8fccd1c5ef666a53a26ba53",
+        "Syncer.resolveSessionMetadata": "sha256:0db9c00cb6c050e6d0797b845c58651a5b75682cc37570ea4f96cf91cab21e89",
+        "Syncer.wasEnriched": "sha256:0d367a9c218cb11f558c2bb305950108609bb97d10fb8fd6e05c5baa9163256f",
+        "importedSessionID": "sha256:58e23f4dcc92108d51a4fb501a98e3d268bbb640e756d39ccff835931b0ad8d6",
+        "section": "sha256:a63cd5981344167abbea4b2b351f7ac9e27455cbbe0629f32597cc562e00e1c3",
+        "shortenActorLabel": "sha256:9ca05d13558712b5803f7fbeb7d873f9afe4c26d51d99bb19fd577361db59e00"
+      }
+    },
+    {
+      "name": "A3",
+      "kind": "assumption",
+      "file": "projects/home-cluster/platform/t3-ate/syncer/t3client.go",
+      "symbol": "importedSessionID",
+      "body": "sha256:58e23f4dcc92108d51a4fb501a98e3d268bbb640e756d39ccff835931b0ad8d6",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A4",
+      "kind": "assumption",
+      "file": "projects/home-cluster/platform/t3-ate/syncer/state.go",
+      "symbol": "stateFile.save",
+      "body": "sha256:d72b505f1bb390246d36081bf7ab0436176ab134661f2399547a0aff4150e857",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A5",
+      "kind": "assumption",
+      "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
+      "symbol": "Syncer.findActor",
+      "body": "sha256:bad814eddd807bef33867f1c3e9d332ac521438ed72f865496465e7a2ed9b464",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A6",
+      "kind": "assumption",
+      "file": "projects/home-cluster/platform/t3-ate/syncer/syncer.go",
+      "symbol": "Syncer.collectCandidates",
+      "body": "sha256:0b17a0751facdbeb2eb1cc03188d8fa296c2ad23bdd16fee15254607be690fc0",
+      "callee_slice": "sha256:dad8006da1f512d3d85b905f78edb698c6de2a12dfb45e5e1859c5b9f5a10be7",
+      "callees": {
+        "ResolveGroup": "sha256:8925d97a8c231bef9ce655ab9932c7d1df4bc1d60178b44c8ee6538b5aefdcc2",
+        "ResolveProjectID": "sha256:6b4beef0e4b691e49bb5ab12042dff1c55ed665ad7db68535047a36ab0796040"
+      }
+    }
+  ]
+}

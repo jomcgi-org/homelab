@@ -2,6 +2,7 @@ package syncer
 
 import (
 	"context"
+	"net/url"
 	"testing"
 
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
@@ -146,12 +147,25 @@ func TestProjectRoutingAndResolveActorRef(t *testing.T) {
 	}
 
 	providerThreadID := "provider-thread:provider:acpRegistry:provider-instance:acpRegistry_ate:native-thread:actor%3Afactory-r-homelab%2Fsession-01a25864-ca55"
-	a, n, ok := ResolveImportedActorRef(ThreadShell{
-		ID:                     "thread:project:proj-coder:17704f8d-3e74-4636-976a-5a83f5bb655e",
-		ActiveProviderThreadID: &providerThreadID,
-	}, "acpRegistry_ate")
-	if !ok || a != "factory-r-homelab" || n != "session-01a25864-ca55" {
-		t.Fatalf("ResolveImportedActorRef v0.1.15 UUID = (%q, %q, %v), want (factory-r-homelab, session-01a25864-ca55, true)", a, n, ok)
+	for id, want := range map[string]string{
+		providerThreadID: "actor:factory-r-homelab/session-01a25864-ca55",
+		// T3 0.1.15 imports the session of a deleted thread again.
+		"provider-thread:reimport:thread%3Aproject%3A1:" + url.QueryEscape(providerThreadID): "actor:factory-r-homelab/session-01a25864-ca55",
+		"provider-thread:reimport:thread%3Aproject%3A1":                                      "",
+		"provider-thread:reimport:thread%3Aproject%3A1:%zz":                                  "",
+	} {
+		session, ok := importedSessionID(ThreadShell{
+			ID:                     "thread:project:proj-coder:17704f8d-3e74-4636-976a-5a83f5bb655e",
+			ActiveProviderThreadID: &id,
+		}, "acpRegistry_ate")
+		if session != want || ok != (want != "") {
+			t.Errorf("importedSessionID of %s = (%q, %v), want %q", id, session, ok, want)
+		}
+	}
+	for _, id := range []string{"thread:project:proj-coder:17704f8d", fakeImportedThreadID("other", "actor:a/b"), fakeImportedThreadID("acpRegistry_ate", "")} {
+		if session, ok := importedSessionID(ThreadShell{ID: id}, "acpRegistry_ate"); ok {
+			t.Errorf("%s: got the session %q of a thread that is not ours", id, session)
+		}
 	}
 }
 
@@ -300,6 +314,7 @@ func TestSyncOnceSmartTitlesRoutingAndEnrichment(t *testing.T) {
 				ProjectID:              "proj-review",
 				Title:                  "🟢 factory-r-homelab-review · session-old (RUNNING)",
 				ActiveProviderThreadID: &existingProviderID,
+				HistoryOrigin:          "v1_import",
 			},
 		},
 	}
@@ -321,8 +336,6 @@ func TestSyncOnceSmartTitlesRoutingAndEnrichment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	// Mark "old" as already imported so it goes through reconciliation.
-	s.imported["actor:factory-r-homelab-review/session-old"] = struct{}{}
 
 	stats, err := s.SyncOnce(context.Background())
 	if err != nil {
@@ -421,6 +434,7 @@ func TestGroupRoutingAndLiveHistorySync(t *testing.T) {
 				ProjectID:              "proj-factory",
 				Title:                  "🟢 HOME-2001 - Stream messages",
 				ActiveProviderThreadID: &liveProviderID,
+				HistoryOrigin:          "v1_import",
 			},
 			{
 				ID:                     "thread:project:proj-factory:uuid-with-run",
@@ -448,8 +462,6 @@ func TestGroupRoutingAndLiveHistorySync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	s.imported["actor:factory-r-homelab/session-live"] = struct{}{}
-	s.imported["actor:factory-r-homelab/session-with-run"] = struct{}{}
 
 	// Pass 1: rev1 imported into factory-reviewer group, live gets group + initial refresh, with-run never refreshed.
 	stats1, err := s.SyncOnce(context.Background())

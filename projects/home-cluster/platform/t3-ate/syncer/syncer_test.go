@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -20,14 +21,32 @@ type stubBridge struct {
 	acp.BridgeClient
 	threads []protocol.ThreadSummary
 	actors  []protocol.ActorSummary
+	readErr map[string]error // by atespace
+	reads   []string
+
+	threadErr, actorErr error // of the lists
 }
 
 func (b *stubBridge) ListThreads(context.Context, string) (*protocol.ThreadsResponse, error) {
+	if b.threadErr != nil {
+		return nil, b.threadErr
+	}
 	return &protocol.ThreadsResponse{Threads: b.threads}, nil
 }
 
 func (b *stubBridge) ListActors(context.Context, string) (*protocol.ActorsResponse, error) {
+	if b.actorErr != nil {
+		return nil, b.actorErr
+	}
 	return &protocol.ActorsResponse{Actors: b.actors}, nil
+}
+
+func (b *stubBridge) GetActor(_ context.Context, atespace, name string) (*protocol.ActorDetailResponse, error) {
+	b.reads = append(b.reads, atespace+"/"+name)
+	if err := b.readErr[atespace]; err != nil {
+		return nil, err
+	}
+	return nil, &acp.BridgeError{StatusCode: http.StatusNotFound, Code: "not_found"}
 }
 
 type recordingImporter struct {
@@ -65,6 +84,9 @@ func TestSyncOnceSelectionAndDedup(t *testing.T) {
 			},
 			{
 				ActorInfo: protocol.ActorInfo{Atespace: "factory-r-homelab", Name: "session-01a25002-1111-7000-8000-000000000004", State: "SUSPENDED"},
+			},
+			{
+				ActorInfo: protocol.ActorInfo{Atespace: "factory-r-homelab", Name: "session-01a25003-1111-7000-8000-000000000005", State: "DELETING"},
 			},
 		},
 	}
@@ -191,6 +213,7 @@ func TestT3RPCClientImportSessionRoundTrip(t *testing.T) {
 
 type fakeThreadManager struct {
 	threads     map[string]*ThreadShell
+	listErr     error
 	importCalls []ImportSessionInput
 	renames     map[string]string
 	settleCalls []settleCall
@@ -243,10 +266,14 @@ func (f *fakeThreadManager) ImportSession(_ context.Context, input ImportSession
 }
 
 func (f *fakeThreadManager) ListProjectThreads(_ context.Context, projectID string) ([]ThreadShell, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	var out []ThreadShell
 	for _, th := range f.threads {
 		if th.ProjectID == projectID && th.ArchivedAt == nil {
 			cp := *th
+			cp.HistoryOrigin = "v1_import"
 			out = append(out, cp)
 		}
 	}
@@ -563,11 +590,14 @@ func TestSyncerSessionNameUpgradeAndPreservationOnDelete(t *testing.T) {
 }
 
 type conflictingThreadManager struct {
+	mu sync.Mutex
 	*fakeThreadManager
 	attempts int
 }
 
 func (m *conflictingThreadManager) SetThreadSettled(ctx context.Context, id string, settled bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.attempts++
 	if m.attempts == 1 {
 		return errors.New("thread was updated concurrently")
@@ -596,22 +626,24 @@ func TestRunRetriesConflictingSettlement(t *testing.T) {
 				}
 				// The previously running actor disappeared. Its manual title cannot
 				// tell reconciliation whether the state transition was applied.
-				s.lastState[id] = "RUNNING"
+				s.state.set("actor:space/session", record{State: "RUNNING"})
+				check := func(when string, attempts int, override string) {
+					synctest.Wait()
+					mgr.mu.Lock()
+					defer mgr.mu.Unlock()
+					if mgr.attempts != attempts || *thread.SettledOverride != override || thread.Title != "My title" {
+						t.Fatalf("%s: attempts=%d override=%s title=%q", when, mgr.attempts, *thread.SettledOverride, thread.Title)
+					}
+				}
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				done := make(chan error, 1)
 				go func() { done <- s.Run(ctx, tc.interval) }()
 				synctest.Wait()
 				time.Sleep(tc.delay - time.Nanosecond)
-				synctest.Wait()
-				if mgr.attempts != 1 || *thread.SettledOverride != "active" {
-					t.Fatalf("before retry: attempts=%d override=%s", mgr.attempts, *thread.SettledOverride)
-				}
+				check("before retry", 1, "active")
 				time.Sleep(time.Nanosecond)
-				synctest.Wait()
-				if mgr.attempts != 2 || *thread.SettledOverride != "settled" || thread.Title != "My title" {
-					t.Fatalf("after retry: attempts=%d thread=%+v", mgr.attempts, thread)
-				}
+				check("after retry", 2, "settled")
 				cancel()
 				if err := <-done; err != context.Canceled {
 					t.Fatalf("Run returned %v, want context.Canceled", err)
