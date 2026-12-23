@@ -292,7 +292,7 @@ def test_worker_scaling_spread_and_disk_quota_bounds(rendered):
     server = objs["Deployment", "nativelink"]
     quota = objs["ResourceQuota", "nativelink"]["spec"]["hard"]
 
-    assert pr_worker["spec"]["replicas"] == 4
+    assert pr_worker["spec"]["replicas"] == 6
     assert trusted_worker["spec"]["replicas"] == 2
     for worker in (pr_worker, trusted_worker):
         rolling = worker["spec"]["strategy"]["rollingUpdate"]
