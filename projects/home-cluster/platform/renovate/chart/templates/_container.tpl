@@ -1,6 +1,10 @@
+{{- define "renovate.image" -}}
+{{ .Values.image.repository }}:{{ .Values.image.tag }}{{ with .Values.image.digest }}@{{ . }}{{ end }}
+{{- end }}
+
 {{- define "renovate.container" -}}
 {{- $githubApp := .Values.githubApp | default dict -}}
-image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}{{ with .Values.image.digest }}@{{ . }}{{ end }}"
+image: {{ include "renovate.image" . | quote }}
 imagePullPolicy: {{ .Values.image.pullPolicy }}
 {{- if $githubApp.enabled }}
 # Preserve the image entrypoint; its command loads the per-run credentials.
