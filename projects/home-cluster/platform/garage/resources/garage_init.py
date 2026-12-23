@@ -121,6 +121,35 @@ WEBSITES = {
     # fails on the quota.
     "bosun-libs": (64 * 2**20, 200),
 }
+# What every other bucket may hold (bytes, objects), because Garage shares
+# its disks with the nodes. Garage counts an object once and uncompressed,
+# and refuses a write above the limit with a 403 (GarageWritesRefused). Stored
+# objects stay, and deletes work. With two copies on three nodes, 10 GiB take
+# about 7 GiB of each node, and the records of a million objects up to 2 GiB
+# more.
+DEFAULT_LIMIT = (10 * 2**30, 1_000_000)
+# Buckets with another limit; None is no limit. stars-state needs its own one
+# before the stars archive starts, because that adds about a million objects in
+# three days (HOME-1490).
+LIMITS = {
+    # Each factory turn adds objects, up to 1 GiB on the busiest day before
+    # 2026-12-23. So this is a month of such days. HOME-2520 is to delete old
+    # files.
+    "factory-bundles": (30 * 2**30, 1_000_000),
+    # A limit saves no disk here: PostgreSQL keeps each refused WAL segment,
+    # uncompressed, on a volume of the same nodes. And recovery ends at the
+    # last archived segment. These archives keep 3 days.
+    "authentik-pg-backups": None,
+    "factory-db-backups": None,
+    "grimoire-backups": None,
+    "temporal-db-backups": None,
+    # A refused archive is a night without a backup. Its Jobs keep 30 days.
+    "home-assistant-backups": None,
+    # Sandbox snapshots, in both Garages. They come and go by tens of GiB
+    # within hours, and a session whose snapshot is refused starts again. Choose
+    # a limit from the sizes that each run prints.
+    "ate-snapshots": None,
+}
 # Read authorizations from claim ConfigMaps (discover_grants).
 CLAIMS = True
 # Run the expiry sweep after the lifecycle rules (sweep).
@@ -751,8 +780,29 @@ def ensure_bucket(name):
     return info["id"]
 
 
+def ensure_limit(bucket_id, name, info):
+    """Set the limit of LIMITS. A first or a lower limit waits while the bucket
+    uses more than half of it, so that it never stops a healthy writer."""
+    size, objects = LIMITS.get(name, DEFAULT_LIMIT) or (None, None)
+    want = {"maxSize": size, "maxObjects": objects}
+    current = info["quotas"]
+    if current == want:
+        return
+    for key, used in (("maxSize", info["bytes"]), ("maxObjects", info["objects"])):
+        lowers = want[key] and (current[key] is None or want[key] < current[key])
+        if lowers and used * 2 > want[key]:
+            print(
+                f"WARNING: bucket {name}: limit not set, {used} is more than "
+                f"half of {key} {want[key]}"
+            )
+            return
+    garage("POST", "UpdateBucket", {"quotas": want}, query={"id": bucket_id})
+    print(f"bucket {name}: limit {size} bytes, {objects} objects")
+
+
 def ensure_website(bucket_id, name, info=None):
-    """Website access and quotas for WEBSITES; website off for the rest."""
+    """Website access and quotas for WEBSITES; website off and LIMITS for the
+    rest."""
     info = info or garage("GET", "GetBucketInfo", query={"id": bucket_id})
     # Garage has no metric for the size of a bucket.
     print(
@@ -788,6 +838,8 @@ def ensure_website(bucket_id, name, info=None):
             query={"id": bucket_id},
         )
         print(f"bucket {name}: website off")
+    if name not in WEBSITES:
+        ensure_limit(bucket_id, name, info)
 
 
 def ensure_grant(bucket_id, bucket, namespace, name, access="readwrite"):
