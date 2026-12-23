@@ -52,11 +52,12 @@ def main():
         == "http://garage.garage.svc:3900"
     )
     print("Synthetic probe bank:", bank, flush=True)
-    result = request(
-        "/memories",
-        {"items": [{"document_id": "sign", "content": content}], "async": False},
-    )
     try:
+        # Inside, because a retain can fail after it created the bank.
+        result = request(
+            "/memories",
+            {"items": [{"document_id": "sign", "content": content}], "async": False},
+        )
         assert result["success"], "retain failed"
         key = attachment_storage_key(bank, "sign", hashlib.sha256(raw).hexdigest())
         assert asyncio.run(create_file_storage("s3").retrieve(key)) == raw, (

@@ -1,8 +1,7 @@
-# The homelab coding binding's share of Hindsight (agents/secrets.yaml): the
-# MCP token Secret the factory chart's RemoteMCPServer names, and the Role
-# that lets hindsight/hindsight-keys fill it. Separate from hindsight, as
-# factory-db-secrets is from factory-db, so neither Application fails while
-# the other's namespace is missing.
+# The consumers' share of Hindsight (agents/secrets.yaml): the placeholder of
+# each copied token, and the Role that lets hindsight/hindsight-keys fill it.
+# Separate from hindsight, as factory-db-secrets is from factory-db, so neither
+# Application fails while the other's namespace is missing.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:

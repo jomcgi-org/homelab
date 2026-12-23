@@ -1,5 +1,6 @@
-# Only the bridge (projects/factory/chart, discord.bridge) gets memory egress
-# under the cluster default-deny. An acceptance pod needs the same label.
+# The bridge's memory egress under the cluster default-deny. The viewer's is in
+# its own chart (projects/bosun/chart). An acceptance pod needs the bridge's
+# label.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:

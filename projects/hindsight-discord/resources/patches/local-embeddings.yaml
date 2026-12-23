@@ -1,0 +1,31 @@
+# Break-glass, with local-ranking.yaml: the image's embedding model in place of
+# OpenRouter's. The server starts only after recovery/reembed-local.yaml gave
+# the stored memories this model's vectors. Until then the preflight stops the
+# sync, and the running pod stays.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hindsight
+  namespace: hindsight-discord
+spec:
+  template:
+    spec:
+      containers:
+        - name: api
+          env:
+            - name: HINDSIGHT_API_EMBEDDINGS_PROVIDER
+              value: local
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: hindsight-preflight
+  namespace: hindsight-discord
+spec:
+  template:
+    spec:
+      containers:
+        - name: preflight
+          env:
+            - name: EMBEDDINGS_DIMENSIONS
+              value: "384"

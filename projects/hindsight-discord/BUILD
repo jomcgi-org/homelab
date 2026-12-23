@@ -15,6 +15,8 @@ py_test(
         "discord/secrets.yaml",
         "kustomization.yaml",
         "recovery/reembed-local.yaml",
+        "validation/image_probe.py",
+        "//projects/hindsight:recovery/reembed-local.yaml",
         "//projects/hindsight-discord/resources:keys_resources",
         "//projects/hindsight/resources:preflight.py",
         "@multitool//tools/kustomize",

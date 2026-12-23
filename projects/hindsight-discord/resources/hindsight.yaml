@@ -144,9 +144,9 @@ spec:
                 secretKeyRef:
                   name: hindsight-keys
                   key: tenant-api-key
-            # MCP takes only the Hermes agent's recall token (HOME-909), and
-            # registers only recall: no retain, reflect or delete. The token
-            # reads only the homelab server's bank.
+            # MCP takes only the recall token (HOME-909), and registers only
+            # recall: no retain, reflect or delete. The token reads only the
+            # homelab server's bank.
             - name: HINDSIGHT_API_MCP_EXTENSION
               value: bindings:MemoryTools
             # Each request stands alone: its own token sets the tools and the

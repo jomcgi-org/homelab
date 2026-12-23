@@ -19,19 +19,26 @@ alone, when:
 - stored rows have another dimension than EMBEDDINGS_DIMENSIONS. Hindsight
   resizes an empty vector column at startup but refuses one with rows.
 
+With the argument `stored` it checks only the stored rows, because the other
+checks ask OpenRouter. The break-glass patches (resources/patches) use this.
+
 Uses the image's Python, its asyncpg and the standard library.
 """
 
 import asyncio
 import json
 import os
+import sys
 import urllib.error
 import urllib.request
 
 TABLES = ("memory_units", "mental_models")
 EMBEDDINGS_URL = "https://openrouter.ai/api/v1/embeddings"
-# Every schema: a tenant extension can keep each tenant's tables in its own,
-# and `hindsight-admin reembed --all-schemas` covers them all.
+# Bounds the whole database check, so that a stalled server gives a reason
+# before the hook's deadline.
+DATABASE_SECONDS = 60
+# Every schema: a tenant extension can keep each tenant's tables in its own.
+# BindingTenant uses only `public`, and the recovery Job converts no other.
 EMBEDDING_COLUMNS = (
     "select n.nspname, c.relname, format_type(a.atttypid, a.atttypmod) "
     "from pg_attribute a "
@@ -112,14 +119,15 @@ def via(provider):
 
 
 async def stored(conn):
-    """{schema.table: (column type, rows with a vector)} in every schema."""
+    """{schema.table: (column type, whether a row has a vector)} in every schema."""
     out = {}
     for schema, table, column in await conn.fetch(EMBEDDING_COLUMNS, list(TABLES)):
-        rows = await conn.fetchval(
-            f"select count(*) from {quoted(schema)}.{quoted(table)} "
-            "where embedding is not null"
+        # Stops at the first such row. A count reads the whole table.
+        filled = await conn.fetchval(
+            f"select exists (select 1 from {quoted(schema)}.{quoted(table)} "
+            "where embedding is not null)"
         )
-        out[f"{schema}.{table}"] = (column, rows)
+        out[f"{schema}.{table}"] = (column, filled)
     return out
 
 
@@ -127,28 +135,29 @@ def refused(columns, dimension):
     """The tables Hindsight would refuse to start on with ``dimension``."""
     want = f"vector({dimension})"
     return [
-        f"{table} holds {rows} rows as {column}"
-        for table, (column, rows) in columns.items()
-        if column != want and rows
+        f"{table} stores {column}"
+        for table, (column, filled) in columns.items()
+        if column != want and filled
     ]
 
 
 async def database(url):
-    import asyncpg  # The image's; the unit tests replace database().
+    import asyncpg  # The image's; the unit tests replace it.
 
-    conn = await asyncpg.connect(url)
-    try:
-        return await stored(conn)
-    finally:
+    async with asyncio.timeout(DATABASE_SECONDS):
+        conn = await asyncpg.connect(url)
+        columns = await stored(conn)
+        # Not in a `finally`: after a timeout, close() waits for the server again.
         await conn.close()
+    return columns
 
 
-def main():
+def openrouter(dimension):
+    """Stop unless OpenRouter serves both models as Hindsight will use them."""
     key = os.environ.get("OPENROUTER_API_KEY", "")
     if not key:
         raise SystemExit("Secret hindsight-openrouter has an empty api-key")
     model = os.environ["EMBEDDINGS_MODEL"]
-    dimension = int(os.environ["EMBEDDINGS_DIMENSIONS"])
     extra = json.loads(os.environ.get("EMBEDDINGS_EXTRA_BODY") or "{}")
     returned = model_dimension(key, model, extra)
     if returned != dimension:
@@ -165,18 +174,27 @@ def main():
         )
     base_url = os.environ["DECISION_MODEL_BASE_URL"]
     decision_answers(key, base_url, decision, ZERO_RETENTION)
-    columns = asyncio.run(database(os.environ["DATABASE_URL"]))
-    for table, (column, rows) in columns.items():
-        print(f"{table}: {column}, {rows} rows with a vector")
+
+
+def main(checks="all"):
+    dimension = int(os.environ["EMBEDDINGS_DIMENSIONS"])
+    if checks != "stored":
+        openrouter(dimension)
+    try:
+        columns = asyncio.run(database(os.environ["DATABASE_URL"]))
+    except TimeoutError:
+        raise SystemExit(f"The database did not answer in {DATABASE_SECONDS} seconds")
+    for table, (column, filled) in columns.items():
+        print(f"{table}: {column}, {'with' if filled else 'without'} vectors")
     problems = refused(columns, dimension)
     if problems:
         raise SystemExit(
-            f"{model} returns {dimension} dimensions, but "
+            f"The new pod's model has {dimension} dimensions, but "
             + "; ".join(problems)
-            + ". Re-embed first: projects/factory/ARCHITECTURE.md, Memory."
+            + ". Re-embed first: README.md, Models and rollback."
         )
-    print(f"preflight passed: {model}, {dimension} dimensions")
+    print(f"preflight passed: {dimension} dimensions")
 
 
 if __name__ == "__main__":
-    main()
+    main(*sys.argv[1:])
