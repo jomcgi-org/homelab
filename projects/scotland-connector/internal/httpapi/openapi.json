@@ -561,7 +561,7 @@
   "components": {
     "responses": {
       "BadRequest": {
-        "description": "Invalid parameter.",
+        "description": "Invalid parameter. A query parameter that the endpoint does not list is an error, and so is a second value for one that is not a list.",
         "content": {
           "application/json": {
             "schema": { "$ref": "#/components/schemas/ErrorResponse" }

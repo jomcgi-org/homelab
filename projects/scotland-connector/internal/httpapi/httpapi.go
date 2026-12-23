@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -95,7 +97,7 @@ func New(svc *connector.Service, m *meter.Meter, log *slog.Logger, publicBaseURL
 	h.mux.HandleFunc("GET /v1/plan", h.plan)
 	h.mux.HandleFunc("GET /v1/outlook", h.skyQuery("outlook", h.svc.Outlook))
 	h.mux.HandleFunc("/v1/outlook", h.methodNotAllowed("GET"))
-	h.mux.HandleFunc("GET /v1/light", h.skyQuery("light", h.svc.Light))
+	h.mux.HandleFunc("GET /v1/light", h.skyQuery("light", h.svc.Light, "kinds", "compact"))
 	h.mux.HandleFunc("/v1/light", h.methodNotAllowed("GET"))
 	h.mux.HandleFunc("POST /v1/check", h.check)
 	h.mux.HandleFunc("GET /v1/aurora", h.aurora)
@@ -142,9 +144,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) plan(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
-	q := r.URL.Query()
 	var p connector.PlanParams
-	var err error
+	q, err := query(r, slices.Concat(planKeys, withdrawnKeys)...)
 	p.Lat, err = floatParam(q.Get("lat"), "lat", err)
 	p.Lon, err = floatParam(q.Get("lon"), "lon", err)
 	p.RadiusKm, err = floatParam(q.Get("radius_km"), "radius_km", err)
@@ -153,15 +154,7 @@ func (h *Handler) plan(w http.ResponseWriter, r *http.Request) {
 	p.MinLengthKm, err = floatParam(q.Get("min_length_km"), "min_length_km", err)
 	p.MaxLengthKm, err = floatParam(q.Get("max_length_km"), "max_length_km", err)
 	p.MaxAscentM, err = intParam(q.Get("max_ascent_m"), "max_ascent_m", err)
-	if q.Has("car_free") && err == nil {
-		switch q.Get("car_free") {
-		case "true":
-			p.CarFree = true
-		case "false":
-		default:
-			err = &connector.ParamError{Param: "car_free", Message: "expected true or false"}
-		}
-	}
+	p.CarFree, err = boolParam(q, "car_free", err)
 	p.HillClass, p.HillName = q.Get("hill_class"), q.Get("hill_name")
 	p.MaxRainMMH, err = floatParam(q.Get("max_rain_mm_h"), "max_rain_mm_h", err)
 	p.MaxWindKmh, err = floatParam(q.Get("max_wind_kmh"), "max_wind_kmh", err)
@@ -176,9 +169,7 @@ func (h *Handler) plan(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	// Plan ignores unknown query keys, so the withdrawn limits are refused by
-	// name: a caller sending one would otherwise get an answer it never applied.
-	for _, name := range []string{"max_gust_kmh", "max_rain_chance_pct"} {
+	for _, name := range withdrawnKeys {
 		if err == nil && q.Has(name) {
 			err = &connector.ParamError{Param: name, Message: "not offered: MET Norway forecasts gusts and the chance of rain only within its Nordic model, which in Scotland covers Shetland alone"}
 		}
@@ -190,37 +181,17 @@ func (h *Handler) plan(w http.ResponseWriter, r *http.Request) {
 	h.respond(w, r, "plan", start, env, err)
 }
 
-func (h *Handler) skyQuery(name string, run func(connector.LightParams) (*connector.Envelope, error)) http.HandlerFunc {
+func (h *Handler) skyQuery(name string, run func(connector.LightParams) (*connector.Envelope, error), extra ...string) http.HandlerFunc {
+	keys := append([]string{"lat", "lon", "radius_km", "from", "to"}, extra...)
 	return func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 
 		var p connector.LightParams
-		var err error
-		if len(r.URL.RawQuery) > 1024 {
-			h.respond(w, r, name, start, nil, &connector.ParamError{Param: "query", Message: "query too large"})
-			return
-		}
-		q, parseErr := url.ParseQuery(r.URL.RawQuery)
-		if parseErr != nil {
-			h.respond(w, r, name, start, nil, &connector.ParamError{Param: "query", Message: "malformed query"})
-			return
-		}
-		if name == "light" && q.Has("compact") {
-			switch q.Get("compact") {
-			case "true":
-				p.Compact = true
-			case "false":
-			default:
-				err = &connector.ParamError{Param: "compact", Message: "expected true or false"}
-			}
-		}
-		if name == "light" && q.Has("kinds") {
+		q, err := query(r, keys...)
+		compact, err := boolParam(q, "compact", err)
+		p.Compact = connector.LightCompact(compact)
+		if q.Has("kinds") {
 			p.Kinds = strings.Split(q.Get("kinds"), ",")
-		}
-		for k, v := range q {
-			if (k != "lat" && k != "lon" && k != "radius_km" && k != "from" && k != "to" && (name != "light" || (k != "kinds" && k != "compact"))) || len(v) != 1 {
-				err = &connector.ParamError{Param: k, Message: "unknown or repeated parameter"}
-			}
 		}
 		p.Lat, err = floatParam(q.Get("lat"), "lat", err)
 		p.Lon, err = floatParam(q.Get("lon"), "lon", err)
@@ -242,9 +213,9 @@ func (h *Handler) check(w http.ResponseWriter, r *http.Request) {
 	var p connector.CheckParams
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxCheckBody))
 	dec.DisallowUnknownFields()
-	var err error
+	_, err := query(r) // A check has all its parameters in the body.
 	// One object and nothing after it: a second Decode must hit EOF.
-	if derr := dec.Decode(&p); derr != nil || dec.Decode(&json.RawMessage{}) != io.EOF {
+	if derr := dec.Decode(&p); err == nil && (derr != nil || dec.Decode(&json.RawMessage{}) != io.EOF) {
 		err = &connector.ParamError{Param: "body", Message: `a JSON object {"items": [...]} with known fields only, at most 16 KiB`}
 	}
 	var env *connector.Envelope
@@ -261,6 +232,48 @@ func (h *Handler) preflight(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Max-Age", "86400")
 	cacheControlStatic.set(w.Header())
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// planKeys are the parameters of a plan. withdrawnKeys were parameters once, and
+// their error says why they went.
+var (
+	planKeys = []string{
+		"activities", "car_free", "from", "hill_class", "hill_name", "lat", "limit", "lon", "max_ascent_m", "max_duration_h",
+		"max_length_km", "max_rain_mm_h", "max_wind_kmh", "min_duration_h", "min_length_km", "min_temp_c", "radius_km", "to",
+	}
+	withdrawnKeys = []string{"max_gust_kmh", "max_rain_chance_pct"}
+)
+
+// query reads the query string of r. A key that is not in keys, a second value
+// and a malformed pair are errors: a caller whose limit is dropped would get an
+// answer that never applied it. Only activities can repeat.
+func query(r *http.Request, keys ...string) (url.Values, error) {
+	if len(r.URL.RawQuery) > 1024 {
+		return nil, &connector.ParamError{Param: "query", Message: "query too large"}
+	}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return nil, &connector.ParamError{Param: "query", Message: "malformed query"}
+	}
+	for _, k := range slices.Sorted(maps.Keys(q)) {
+		if !slices.Contains(keys, k) || len(q[k]) > 1 && k != "activities" {
+			return nil, &connector.ParamError{Param: k, Message: "unknown or repeated parameter"}
+		}
+	}
+	return q, nil
+}
+
+func boolParam(q url.Values, name string, prev error) (bool, error) {
+	if prev != nil || !q.Has(name) {
+		return false, prev
+	}
+	switch q.Get(name) {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	}
+	return false, &connector.ParamError{Param: name, Message: "expected true or false"}
 }
 
 // strParam is nil for an absent parameter, so the service applies its default.
