@@ -120,6 +120,38 @@ tests:
         alertname: ArgoCDAppMetricsMissing
         exp_alerts: []
 
+  # Argo CD cannot compare the app with Git for longer than 1 h, although its
+  # last sync succeeded. A chart registry that is away for 30 min does not fire.
+  - interval: 1m
+    input_series:
+      - series: 'argocd_application_sync_status{job="kube-state-metrics",namespace="argocd",name="software-factory",status="Unknown"}'
+        values: "1x100"
+      - series: 'argocd_application_health_status{job="kube-state-metrics",namespace="argocd",name="software-factory",status="Healthy"}'
+        values: "1x100"
+      - series: 'argocd_application_operation_phase{job="kube-state-metrics",namespace="argocd",name="software-factory",phase="Succeeded"}'
+        values: "1x100"
+      - series: 'argocd_application_sync_status{job="kube-state-metrics",namespace="argocd",name="garage",status="Unknown"}'
+        values: "1x30 0x69"
+      - series: 'argocd_application_health_status{job="kube-state-metrics",namespace="argocd",name="garage",status="Healthy"}'
+        values: "1x100"
+    alert_rule_test:
+      - eval_time: 59m
+        alertname: ArgoCDAppStuck
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: ArgoCDAppStuck
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              name: software-factory
+            exp_annotations:
+              action: "Open the app in Argo CD and read the failing resource in the sync result. Land the fix on main (the retries pick it up), or fix it in place, press Terminate, then Sync."
+              graph: 'max by (phase) (argocd_application_operation_phase{job="kube-state-metrics",name="software-factory"})'
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
+              summary: "Argo CD app software-factory has been stuck for over 1 h (threshold 1 h): sync Unknown, health Healthy, last operation Succeeded"
+              description: 'Argo CD retries failed automated syncs indefinitely against the latest revision. Land the fix on main. After a fix outside Git, check the app. If it still needs a sync, terminate any running operation and wait for it to finish. Sync only if the app still needs it. Runbook: projects/home-cluster/README.md, "Alerts".'
+
   # ArgoCDAppMetricsMissing: no Application series at all.
   - interval: 1m
     input_series:
