@@ -15,7 +15,7 @@ The [factory refresh](chart/values.yaml) runs every three hours at minute 50. Du
 
 ## Activation (HOME-478)
 
-`refreshEnabled: true` is the chart default that enables the refresh and the `inputs` hook. `deploy/application.yaml` currently overrides this with `refreshEnabled: false`, pausing the `refresh` CronJob and `inputs` hook so only `grid` and `places` stay active. When `refreshEnabled: true`, the wave 0 hook imports both inputs with the read-only token `r2-s3-public-read`. If an import fails, the sync fails and the refresh CronJob does not sync. In wave 1, Argo CD syncs the refresh CronJob, so its first run finds both inputs.
+`refreshEnabled: true` is the chart default that enables the refresh and the `inputs` hook. The wave 0 hook imports both inputs with the read-only token `r2-s3-public-read`. If an import fails, the sync fails and the refresh CronJob does not sync. In wave 1, Argo CD syncs the refresh CronJob, so its first run finds both inputs.
 
 The `factory-public` release mirrors the Garage bucket `stars-forecast` to prefix `stars-forecast/` of R2 bucket `factory-public` (HOME-492). Its `stars-forecast` source runs since HOME-478. This chart holds no R2 write credential.
 
@@ -119,7 +119,7 @@ The writer resets its timers if an older writer published a manifest.
 1. To stop the refresh, set `refreshEnabled: false`. Argo CD removes the refresh CronJob and the `inputs` hook.
 2. To stop the mirror, remove `stars-forecast` from `activeRetainedSources` in `projects/factory-public/deploy/application.yaml`. R2 keeps what it has.
 
-Before stopping the factory writer or mirror, restore the site's legacy Stars source and verify the site snapshot reads it.
+The site and the Scotland connector then keep the last generation in R2, and show it as stale. There is no other source to switch to: the hub that wrote the legacy one is retired (HOME-262).
 
 ## Same-input scoring measurement
 
