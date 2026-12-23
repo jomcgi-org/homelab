@@ -25,9 +25,12 @@ export function StarsCard({
   headingRef?: Ref<HTMLHeadingElement>;
   onClose: () => void;
 }) {
-  const hours = selectedWindows(site, darkness, nights, now)
-    .slice(0, 8)
-    .sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+  const hours = selectedWindows(site, darkness, nights, now).sort(
+    (a, b) => Date.parse(a.time) - Date.parse(b.time),
+  );
+  // The forecast lists a limited number of hours for a site, and counts all.
+  const listed = site.best_hours?.length ?? 0;
+  const cut = (site.clear_twilight_hours ?? 0) > listed;
   const bars = monthBars(site.clear);
   const title =
     mode === "historical"
@@ -171,6 +174,12 @@ export function StarsCard({
         </table>
       ) : (
         <p>No upcoming clear windows for this site.</p>
+      )}
+      {mode === "live" && cut && (
+        <p>
+          The forecast holds only the first {listed} clear hours of a site, and
+          this site has more.
+        </p>
       )}
       <p>
         <a
