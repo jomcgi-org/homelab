@@ -3,19 +3,48 @@
 apiVersion: generators.external-secrets.io/v1alpha1
 kind: GithubAccessToken
 metadata:
-  name: factory-homelab-git
+  name: home-70-allowed-contents
   namespace: factory-credentials
 spec:
-  appIDRef: {name: factory-homelab-git, key: app-id}
-  installIDRef: {name: factory-homelab-git, key: installation-id}
+  appIDRef: {name: home-70-nonexistent-key, key: app-id}
+  installIDRef: {name: home-70-nonexistent-key, key: installation-id}
   repositories: [homelab]
   permissions:
     contents: write
   auth:
     privateKey:
       secretRef:
-        name: factory-homelab-git
+        name: home-70-nonexistent-key
         key: private-key
+---
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: GithubAccessToken
+metadata:
+  name: home-70-allowed-alerts
+  namespace: factory-credentials
+spec:
+  appID: "1"
+  installID: "1"
+  repositories: [homelab]
+  permissions:
+    vulnerability_alerts: write
+  auth:
+    privateKey:
+      secretRef:
+        name: home-70-nonexistent-key
+        key: private-key
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: home-70-allowed-store
+  namespace: factory-credentials
+spec:
+  provider:
+    fake:
+      data:
+        - key: home-70-fixture
+          value: synthetic
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

@@ -56,12 +56,18 @@ ServiceAccount token creation is disabled in this installation. Use the local
 `kube-root-ca.crt` ConfigMap for the Kubernetes provider's CA, and retain the
 ServiceAccount's access to `SelfSubjectRulesReview` for store validation.
 
-The API server rejects Pods in `factory-credentials`, GitHub and Webhook
-generators outside it, and GitHub generators with absent or empty repositories
-or permissions. Roles there can grant secret access only by name and only
-with `get`; wildcard API groups and resources also count as secret access.
-ClusterGenerator, ClusterSecretStore, ClusterExternalSecret, PushSecret and
-ClusterPushSecret are rejected everywhere, and their reconcilers are disabled.
+The API server rejects Pods in `factory-credentials`, and GitHub and Webhook
+generators outside it. A GitHub generator must name only the `homelab`
+repository. It may ask only to read or write `contents` or
+`vulnerability_alerts`, and it must not set `spec.url`. ESO sends the signed
+App JWT to that address. For the same reason, no SecretStore may use the GitHub
+provider. The generator's App and installation IDs must be numbers or come from
+the keys `app-id` and `installation-id`, because ESO can write them to its log.
+
+Roles there can grant secret access only by name and only with `get`; wildcard
+API groups and resources also count as secret access. ClusterGenerator,
+ClusterSecretStore, ClusterExternalSecret, PushSecret and ClusterPushSecret are
+rejected everywhere, and their reconcilers are disabled.
 Every guard fails closed and retains its policy and binding on Application
 deletion. The namespace is also protected from pruning and deletion.
 
@@ -87,10 +93,11 @@ Slice 3 follows the same pattern for GitHub App private keys and
 GithubAccessToken generators, each with explicit repositories and permissions.
 It adds `api.github.com:443` egress to the controller and switches each
 consumer from the broker after its copied Secret refreshes successfully.
-Its first consumer is the factory INTSEC sync's Dependabot read
+Its first consumer is the factory INTSEC sync's Dependabot access
 ([`dependabot-token.yaml`](../../../factory/chart/templates/dependabot-token.yaml),
-HOME-1161), off until `semgrepSync.dependabot` sets the App's ids. Slice 2
-is not built yet.
+HOME-1161). Slice 2 is not built yet.
+A consumer that needs another repository or permission first adds it to the
+`factory-credentials-github-scope` guard, with a fixture in `checks/`.
 Set refresh intervals below credential expiry and preserve any target Secret
 names, keys and labels required by the consumer. Those slices own the broker
 cutover and removal of its old root-secret mounts.
@@ -126,13 +133,15 @@ and installs its real CRD schemas, with the deployment's values. It never starts
 ESO controllers or uses a kubeconfig or real credentials.
 
 The test first verifies every fixture is schema-valid without the guards,
-then installs all five policies and their bindings. It checks both CREATE and
+then installs all six policies and their bindings. It checks both CREATE and
 UPDATE admission for every allowed and denied fixture, including widening
-existing Roles and GitHub scopes. Additional cases cover empty repository and
-permission collections and entries, wildcard Role rules, and forbidden
-verbs. A denial must name the expected policy and its validation message;
-schema, RBAC and CEL evaluation errors cannot count as success. Missing tools
-or an API server startup failure fail the test instead of skipping it.
+existing Roles and GitHub scopes. The generators and Roles that the factory
+chart renders with its deployed values must also pass. Additional cases cover
+empty and added repositories and permissions, GitHub URLs, App IDs, wildcard
+Role rules, and forbidden verbs. A denial must name the expected policy and its
+validation message; schema, RBAC and CEL evaluation errors cannot count as
+success. Missing tools or an API server startup failure fail the test instead of
+skipping it.
 
 BUILD generation and these tests run in PR CI. With the repository's normal
 Bazel test environment, the scoped admission command is:
@@ -158,8 +167,8 @@ kubectl -n external-secrets rollout status deployment/external-secrets-webhook -
 kubectl -n external-secrets rollout status deployment/external-secrets-cert-controller --timeout=180s
 kubectl get validatingadmissionpolicies \
   factory-credentials-no-pods factory-credentials-generators \
-  factory-credentials-github-scope factory-credentials-no-cluster-or-push \
-  factory-credentials-secret-readers \
+  factory-credentials-github-scope factory-credentials-no-github-store \
+  factory-credentials-no-cluster-or-push factory-credentials-secret-readers \
   -o jsonpath='{range .items[*]}{.metadata.name}{": "}{.status.typeChecking.expressionWarnings}{"\n"}{end}'
 kubectl apply --dry-run=server \
   -f projects/home-cluster/platform/external-secrets/checks/allowed.yaml
@@ -167,19 +176,24 @@ kubectl apply --dry-run=server \
   -f projects/home-cluster/platform/external-secrets/checks/denied.yaml
 ```
 
-All five resources in `checks/allowed.yaml` must succeed: a scoped GitHub
-generator, a named get-only Role, a Webhook in `factory-credentials`, and a
-Pod and broader Role outside it. All twelve resources in `checks/denied.yaml`
-must be refused by the following admission policies. A missing CRD, schema error,
-webhook timeout or RBAC denial does not pass this check. The last command is
-expected to exit nonzero. The fixture commands use dry-run; they create no resources
-and need no real App key.
+All seven resources in `checks/allowed.yaml` must succeed: two scoped GitHub
+generators, a SecretStore with another provider, a named get-only Role, a
+Webhook in `factory-credentials`, and a Pod and broader Role outside it. All
+seventeen resources in `checks/denied.yaml` must be refused by the following
+admission policies. A missing CRD, schema error, webhook timeout or RBAC denial
+does not pass this check. The last command is expected to exit nonzero. The
+fixture commands use dry-run; they create no resources and need no real App key.
 
 | Manifest name | Expected policy (prefix `factory-credentials-`) |
 | --- | --- |
 | `home-70-denied-pod` | `no-pods` |
 | `home-70-denied-no-repositories` | `github-scope` |
 | `home-70-denied-no-permissions` | `github-scope` |
+| `home-70-denied-other-repository` | `github-scope` |
+| `home-70-denied-other-permission` | `github-scope` |
+| `home-70-denied-github-url` | `github-scope` |
+| `home-70-denied-key-as-id` | `github-scope` |
+| `home-70-denied-github-store` | `no-github-store` |
 | `home-70-denied-outside-namespace` | `generators` |
 | `home-70-denied-webhook` | `generators` |
 | `home-70-denied-cluster-generator` | `no-cluster-or-push` |

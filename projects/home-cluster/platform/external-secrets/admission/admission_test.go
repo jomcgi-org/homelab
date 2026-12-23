@@ -23,7 +23,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
 
-const prefix = "factory-credentials-"
+const (
+	prefix            = "factory-credentials-"
+	repositoryMessage = "GithubAccessToken must name only the homelab repository."
+	permissionMessage = "GithubAccessToken may ask only to read or write contents or vulnerability_alerts."
+	urlMessage        = "GithubAccessToken must not set a GitHub URL."
+	identityMessage   = "GithubAccessToken IDs must be numbers or come from the keys app-id and installation-id."
+)
 
 type admissionCase struct {
 	object  *unstructured.Unstructured
@@ -35,8 +41,13 @@ type admissionCase struct {
 // A schema, RBAC, webhook or CEL evaluation error must not pass a denial test.
 var deniedBy = map[string][2]string{
 	"home-70-denied-pod":               {"no-pods", "Pods may not run in factory-credentials."},
-	"home-70-denied-no-repositories":   {"github-scope", "GithubAccessToken requires non-empty repositories."},
-	"home-70-denied-no-permissions":    {"github-scope", "GithubAccessToken requires non-empty permissions."},
+	"home-70-denied-no-repositories":   {"github-scope", repositoryMessage},
+	"home-70-denied-no-permissions":    {"github-scope", permissionMessage},
+	"home-70-denied-other-repository":  {"github-scope", repositoryMessage},
+	"home-70-denied-other-permission":  {"github-scope", permissionMessage},
+	"home-70-denied-github-url":        {"github-scope", urlMessage},
+	"home-70-denied-key-as-id":         {"github-scope", identityMessage},
+	"home-70-denied-github-store":      {"no-github-store", "The GitHub provider of a SecretStore is disabled."},
 	"home-70-denied-outside-namespace": {"generators", "Credential generators belong in factory-credentials."},
 	"home-70-denied-webhook":           {"generators", "Credential generators belong in factory-credentials."},
 	"home-70-denied-cluster-generator": {"no-cluster-or-push", "Cluster generators, cluster stores, cluster external secrets and push secrets are disabled."},
@@ -106,7 +117,7 @@ func render(t *testing.T, chartKey string, extra ...string) []*unstructured.Unst
 func resource(client dynamic.Interface, object *unstructured.Unstructured) dynamic.ResourceInterface {
 	plural := map[string]string{
 		"Namespace": "namespaces", "Pod": "pods", "Role": "roles",
-		"GithubAccessToken": "githubaccesstokens", "Webhook": "webhooks",
+		"GithubAccessToken": "githubaccesstokens", "Webhook": "webhooks", "SecretStore": "secretstores",
 		"ClusterGenerator": "clustergenerators", "ClusterSecretStore": "clustersecretstores",
 		"ClusterExternalSecret": "clusterexternalsecrets", "PushSecret": "pushsecrets",
 		"ClusterPushSecret": "clusterpushsecrets", "ValidatingAdmissionPolicy": "validatingadmissionpolicies",
@@ -145,11 +156,11 @@ func TestCredentialAdmission(t *testing.T) {
 		}
 	}
 
-	// Install only the seven CRDs exercised here, with their released schemas.
+	// Install only the eight CRDs exercised here, with their released schemas.
 	// There is no ESO controller, kubelet or credential material in this server.
 	wanted := map[string]bool{
 		"GithubAccessToken": true, "Webhook": true, "ClusterGenerator": true,
-		"ClusterSecretStore": true, "ClusterExternalSecret": true,
+		"SecretStore": true, "ClusterSecretStore": true, "ClusterExternalSecret": true,
 		"PushSecret": true, "ClusterPushSecret": true,
 	}
 	crdDir := t.TempDir()
@@ -243,6 +254,11 @@ func TestCredentialAdmission(t *testing.T) {
 			spec := baseline.Object["spec"].(map[string]interface{})
 			spec["repositories"] = []interface{}{"homelab"}
 			spec["permissions"] = map[string]interface{}{"contents": "read"}
+			delete(spec, "url")
+			for field, value := range map[string]interface{}{"appID": "1", "installID": "1"} {
+				delete(spec, field+"Ref")
+				spec[field] = value
+			}
 		}
 		stored, err := resource(client, baseline).Create(ctx, baseline, metav1.CreateOptions{})
 		if err != nil {
@@ -277,8 +293,8 @@ func TestCredentialAdmission(t *testing.T) {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
-	if len(ready) != 5 {
-		t.Fatalf("expected behavior from all five policies, got %v", ready)
+	if len(ready) != 6 {
+		t.Fatalf("expected behavior from all six policies, got %v", ready)
 	}
 	for _, tc := range cases {
 		t.Run(tc.object.GetName(), func(t *testing.T) {
@@ -317,11 +333,17 @@ func fixtureCases(t *testing.T) []admissionCase {
 	t.Helper()
 	var cases []admissionCase
 	allowed := readDocuments(t, "ESO_ALLOWED")
-	if len(allowed) != 5 {
-		t.Fatal("expected all five positive controls")
+	if len(allowed) != 7 {
+		t.Fatal("expected all seven positive controls")
 	}
 	for _, object := range allowed {
 		cases = append(cases, admissionCase{object: object})
+	}
+	// A guard that refuses a deployed generator stops the factory's sync.
+	for _, object := range readDocuments(t, "FACTORY_RENDER") {
+		if kind := object.GetKind(); object.GetNamespace() == "factory-credentials" && (kind == "GithubAccessToken" || kind == "Role") {
+			cases = append(cases, admissionCase{object: object})
+		}
 	}
 	denied := readDocuments(t, "ESO_DENIED")
 	if len(denied) != len(deniedBy) {
@@ -336,19 +358,40 @@ func fixtureCases(t *testing.T) []admissionCase {
 	}
 	for _, object := range allowed {
 		if object.GetKind() == "GithubAccessToken" {
-			for _, field := range []string{"repositories", "permissions"} {
-				var values []interface{}
-				if field == "repositories" {
-					values = []interface{}{[]interface{}{}, []interface{}{""}}
-				} else {
-					values = []interface{}{map[string]interface{}{}, map[string]interface{}{"contents": ""}, map[string]interface{}{"": "read"}}
-				}
-				for i, value := range values {
-					variant := object.DeepCopy()
-					variant.SetName(fmt.Sprintf("empty-%s-%d", field, i))
-					variant.Object["spec"].(map[string]interface{})[field] = value
-					cases = append(cases, admissionCase{variant, "github-scope", "GithubAccessToken requires non-empty " + field + "."})
-				}
+			for i, scope := range []struct {
+				field   string
+				value   interface{}
+				message string
+			}{
+				{"repositories", []interface{}{}, repositoryMessage},
+				{"repositories", []interface{}{""}, repositoryMessage},
+				{"repositories", []interface{}{"homelab", "docs"}, repositoryMessage},
+				{"repositories", []interface{}{"homelab-gitops"}, repositoryMessage},
+				{"repositories", []interface{}{"jomcgi-org/homelab"}, repositoryMessage},
+				{"permissions", map[string]interface{}{}, permissionMessage},
+				{"permissions", map[string]interface{}{"contents": ""}, permissionMessage},
+				{"permissions", map[string]interface{}{"": "read"}, permissionMessage},
+				{"permissions", map[string]interface{}{"contents": "admin"}, permissionMessage},
+				{"permissions", map[string]interface{}{"contents": "write", "actions": "write"}, permissionMessage},
+				{"permissions", map[string]interface{}{"workflows": "write"}, permissionMessage},
+				{"permissions", map[string]interface{}{"vulnerability_alerts": "admin"}, permissionMessage},
+				{"url", "", urlMessage},
+				{"url", "https://api.github.com.example.invalid", urlMessage},
+				{"appID", "", identityMessage},
+				{"appID", "1/../2", identityMessage},
+				{"appIDRef", map[string]interface{}{"name": "home-70-nonexistent-key", "key": "private-key"}, identityMessage},
+				{"appIDRef", map[string]interface{}{"name": "home-70-nonexistent-key"}, identityMessage},
+				{"installID", "1/access_tokens?repository_ids[]=2&x=", identityMessage},
+				{"installIDRef", map[string]interface{}{"name": "home-70-nonexistent-key", "key": "app-id"}, identityMessage},
+			} {
+				variant := object.DeepCopy()
+				variant.SetName(fmt.Sprintf("%s-scope-%d", object.GetName(), i))
+				spec := variant.Object["spec"].(map[string]interface{})
+				// The schema takes a literal ID or a reference, never both.
+				delete(spec, scope.field+"Ref")
+				delete(spec, strings.TrimSuffix(scope.field, "Ref"))
+				spec[scope.field] = scope.value
+				cases = append(cases, admissionCase{variant, "github-scope", scope.message})
 			}
 		}
 		if object.GetKind() == "Role" && object.GetNamespace() == "factory-credentials" {
@@ -413,13 +456,15 @@ func TestGithubScopeBoundaries(t *testing.T) {
 		allowed      bool
 	}{
 		{"minimum scope", []string{"homelab"}, valid, true},
-		{"multiple valid grants", []string{"homelab", "docs"}, map[string]string{"contents": "read", "issues": "read"}, true},
+		{"both known permissions", []string{"homelab"}, map[string]string{"contents": "write", "vulnerability_alerts": "read"}, true},
+		{"second repository", []string{"homelab", "docs"}, valid, false},
 		{"empty second repository", []string{"homelab", ""}, valid, false},
-		{"empty permission among valid entries", []string{"homelab"}, map[string]string{"contents": "read", "issues": ""}, false},
+		{"unknown permission among valid entries", []string{"homelab"}, map[string]string{"contents": "read", "issues": "read"}, false},
+		{"empty permission among valid entries", []string{"homelab"}, map[string]string{"contents": "read", "vulnerability_alerts": ""}, false},
 		{"unnamed permission among valid entries", []string{"homelab"}, map[string]string{"contents": "read", "": "read"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			spec := map[string]any{"repositories": tc.repositories, "permissions": tc.permissions}
+			spec := map[string]any{"repositories": tc.repositories, "permissions": tc.permissions, "appID": "1", "installID": "1"}
 			input := map[string]any{"object": map[string]any{"spec": spec}}
 			allowed := true
 			for _, check := range checks {

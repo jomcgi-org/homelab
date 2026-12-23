@@ -76,17 +76,34 @@ spec:
         operations: [CREATE, UPDATE]
         resources: [githubaccesstokens]
   validations:
+    # GitHub reads an absent list as every repository or permission that the
+    # App has. A consumer that needs another one adds it here.
     - expression: >-
         has(object.spec) && has(object.spec.repositories) &&
         size(object.spec.repositories) > 0 &&
-        object.spec.repositories.all(r, size(r) > 0)
-      message: GithubAccessToken requires non-empty repositories.
+        object.spec.repositories.all(r, r in ['homelab'])
+      message: GithubAccessToken must name only the homelab repository.
     - expression: >-
         has(object.spec) && has(object.spec.permissions) &&
         size(object.spec.permissions) > 0 &&
         object.spec.permissions.all(p,
-          size(p) > 0 && size(object.spec.permissions[p]) > 0)
-      message: GithubAccessToken requires non-empty permissions.
+          p in ['contents', 'vulnerability_alerts'] &&
+          object.spec.permissions[p] in ['read', 'write'])
+      message: GithubAccessToken may ask only to read or write contents or vulnerability_alerts.
+    # ESO sends the signed App JWT to this address.
+    - expression: "!has(object.spec) || !has(object.spec.url)"
+      message: GithubAccessToken must not set a GitHub URL.
+    # ESO puts these IDs in a request URL, and its log can quote that URL. A
+    # reference to the private key would put the key there.
+    - expression: >-
+        has(object.spec) &&
+        (has(object.spec.appID) ? object.spec.appID.matches('^[0-9]+$') :
+         has(object.spec.appIDRef) && has(object.spec.appIDRef.key) &&
+         object.spec.appIDRef.key == 'app-id') &&
+        (has(object.spec.installID) ? object.spec.installID.matches('^[0-9]+$') :
+         has(object.spec.installIDRef) && has(object.spec.installIDRef.key) &&
+         object.spec.installIDRef.key == 'installation-id')
+      message: GithubAccessToken IDs must be numbers or come from the keys app-id and installation-id.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -97,6 +114,40 @@ metadata:
     argocd.argoproj.io/sync-options: Delete=false
 spec:
   policyName: factory-credentials-github-scope
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: factory-credentials-no-github-store
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+    argocd.argoproj.io/sync-options: Delete=false
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [external-secrets.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [secretstores]
+  validations:
+    # This provider can only push, and push secrets are disabled. ESO still
+    # sends a signed App JWT to the address that the store names.
+    - expression: >-
+        !has(object.spec) || !has(object.spec.provider) ||
+        !has(object.spec.provider.github)
+      message: The GitHub provider of a SecretStore is disabled.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: factory-credentials-no-github-store
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+    argocd.argoproj.io/sync-options: Delete=false
+spec:
+  policyName: factory-credentials-no-github-store
   validationActions: [Deny]
 ---
 apiVersion: admissionregistration.k8s.io/v1

@@ -40,6 +40,9 @@ def test_admission_policies_fail_closed_and_are_kept(docs):
         "factory-credentials-github-scope": {
             ("generators.external-secrets.io", "githubaccesstokens"),
         },
+        "factory-credentials-no-github-store": {
+            ("external-secrets.io", "secretstores"),
+        },
         "factory-credentials-no-cluster-or-push": {
             ("generators.external-secrets.io", "clustergenerators"),
             ("external-secrets.io", "clustersecretstores"),
@@ -123,12 +126,26 @@ def test_tokens_require_explicit_scope_and_roles_only_named_get(docs):
     assert expressions == [
         "has(object.spec) && has(object.spec.repositories) && "
         "size(object.spec.repositories) > 0 && "
-        "object.spec.repositories.all(r, size(r) > 0)",
+        "object.spec.repositories.all(r, r in ['homelab'])",
         "has(object.spec) && has(object.spec.permissions) && "
         "size(object.spec.permissions) > 0 && "
         "object.spec.permissions.all(p, "
-        "size(p) > 0 && size(object.spec.permissions[p]) > 0)",
+        "p in ['contents', 'vulnerability_alerts'] && "
+        "object.spec.permissions[p] in ['read', 'write'])",
+        "!has(object.spec) || !has(object.spec.url)",
+        "has(object.spec) && "
+        "(has(object.spec.appID) ? object.spec.appID.matches('^[0-9]+$') : "
+        "has(object.spec.appIDRef) && has(object.spec.appIDRef.key) && "
+        "object.spec.appIDRef.key == 'app-id') && "
+        "(has(object.spec.installID) ? object.spec.installID.matches('^[0-9]+$') : "
+        "has(object.spec.installIDRef) && has(object.spec.installIDRef.key) && "
+        "object.spec.installIDRef.key == 'installation-id')",
     ]
+    store = docs["ValidatingAdmissionPolicy", "factory-credentials-no-github-store"]
+    assert " ".join(store["spec"]["validations"][0]["expression"].split()) == (
+        "!has(object.spec) || !has(object.spec.provider) || "
+        "!has(object.spec.provider.github)"
+    )
     reader = docs["ValidatingAdmissionPolicy", "factory-credentials-secret-readers"]
     expression = " ".join(reader["spec"]["validations"][0]["expression"].split())
     assert expression == (
