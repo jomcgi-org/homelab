@@ -21,6 +21,12 @@ file = "projects/factory/v2/worker/author/activities.go"
 symbol = "AuthorApplyActivities.InspectAuthorTurn"
 
 [[anchor]]
+name = "ReviewDone"
+kind = "action"
+file = "projects/factory/v2/worker/author/activities.go"
+symbol = "AuthorApplyActivities.EvaluatePrePushReview"
+
+[[anchor]]
 name = "PublishDone"
 kind = "action"
 file = "projects/factory/v2/worker/author/activities.go"

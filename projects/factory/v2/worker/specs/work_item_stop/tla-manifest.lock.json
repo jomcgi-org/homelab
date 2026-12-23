@@ -9,9 +9,9 @@
       "file": "projects/factory/v2/worker/workflows/work_item.go",
       "symbol": "runWorkItemV2",
       "body": "sha256:411578162025ab88c679f965e9dff357aff9a1ee1802426e4760aabd93946383",
-      "callee_slice": "sha256:d440283ccfa3c5dff32741870283cbe8aff4c9d081219842b07f1a96c5154c44",
+      "callee_slice": "sha256:c47e72984fa55afd0888bde634292d38da3357fe09fd2c53917778c48ae41ea9",
       "callees": {
-        "deliverWorkItem": "sha256:06dff54433923ccbbe738fce0cae36868c999962ecbfb90e484f204d8bf48575"
+        "deliverWorkItem": "sha256:64d89b62766278ce5f8552bafd37a2875f58192d6bcb8aaad9ced799288fe5b6"
       }
     },
     {
@@ -19,7 +19,7 @@
       "kind": "action",
       "file": "projects/factory/v2/worker/workflows/work_item.go",
       "symbol": "deliverWorkItem",
-      "body": "sha256:06dff54433923ccbbe738fce0cae36868c999962ecbfb90e484f204d8bf48575",
+      "body": "sha256:64d89b62766278ce5f8552bafd37a2875f58192d6bcb8aaad9ced799288fe5b6",
       "callee_slice": "sha256:e4f678f45c297131c0f4c3634440bc571504f94bf9224aca49d4ede32a83322a",
       "callees": {
         "DrainHandlersAndSignals": "sha256:789c117f204cd97b649ea7f5e230b51ebaa63a6632bdd0b0ef930a1bad3c6c8d",

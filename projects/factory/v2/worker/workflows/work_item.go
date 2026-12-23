@@ -942,7 +942,16 @@ rounds:
 		// 3b. Bounded implementation + hot pre-push review loop (max 3 rounds).
 		var blockingNotes []string
 		var lastInspected author.InspectAuthorTurnResult
+		lastPatchTurnID := ""
 		prePushReviewedHeadSHA := ""
+
+		// publishes reports whether the run publishes the patch that it has, and
+		// starts no other turn. The review after the push is the gate, so a patch
+		// does not wait for a turn that failed. An older run failed here, or it
+		// started an author round without a finding.
+		publishes := func() bool {
+			return lastPatchTurnID != "" && workflow.GetVersion(ctx, "work-item-publishes-patch", workflow.DefaultVersion, 1) >= 1
+		}
 
 		for prePushRound := 0; prePushRound < author.MaxPrePushReviewRounds; prePushRound++ {
 			for drainStops() {
@@ -998,6 +1007,9 @@ rounds:
 				return handleStop()
 			}
 			if outcome.err != nil {
+				if publishes() {
+					break
+				}
 				if backToPR() {
 					continue rounds
 				}
@@ -1036,6 +1048,10 @@ rounds:
 
 			// Explicit empty-patch / failed-manifest handling (replaces HOME-1524-1 blind idle retry).
 			if insp.ArtifactOutcome != author.TurnOutcomeChanges {
+				if publishes() {
+					state.LastAuthorTurnID = lastPatchTurnID
+					break
+				}
 				if state.IssueID > 0 {
 					_ = workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, applyAO), authorActs.RecordTrackerReceipt, author.RecordTrackerReceiptInput{
 						Kind:       "run_receipt",
@@ -1060,6 +1076,7 @@ rounds:
 			state.CurrentHeadSHA = insp.HeadSHA
 			state.CurrentTreeSHA = insp.TreeSHA
 			lastInspected = insp
+			lastPatchTurnID = authorTurnID
 
 			if state.SkipPrePushReview {
 				break
@@ -1112,6 +1129,9 @@ rounds:
 				return handleStop()
 			}
 			if revOutcome.err != nil {
+				if publishes() {
+					break
+				}
 				if backToPR() {
 					continue rounds
 				}
@@ -1142,6 +1162,9 @@ rounds:
 				break
 			}
 			blockingNotes = evalRes.BlockingFindingNotes
+			if len(blockingNotes) == 0 && publishes() {
+				break
+			}
 			if len(blockingNotes) == 0 && !evalRes.CoverageComplete {
 				blockingNotes = []string{"Pre-push review coverage was incomplete; confirm all files and retry."}
 			}

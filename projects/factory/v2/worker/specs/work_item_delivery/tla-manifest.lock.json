@@ -8,7 +8,7 @@
       "kind": "action",
       "file": "projects/factory/v2/worker/workflows/work_item.go",
       "symbol": "deliverWorkItem",
-      "body": "sha256:06dff54433923ccbbe738fce0cae36868c999962ecbfb90e484f204d8bf48575",
+      "body": "sha256:64d89b62766278ce5f8552bafd37a2875f58192d6bcb8aaad9ced799288fe5b6",
       "callee_slice": "sha256:e4f678f45c297131c0f4c3634440bc571504f94bf9224aca49d4ede32a83322a",
       "callees": {
         "DrainHandlersAndSignals": "sha256:789c117f204cd97b649ea7f5e230b51ebaa63a6632bdd0b0ef930a1bad3c6c8d",
@@ -34,6 +34,19 @@
         "AuthorApplyActivities.verifyPatch": "sha256:5ab6f4413838521f8e53e2f05dd6d34f03fa231c15087d10a48b6288a277cb57",
         "ClassifyTurnArtifactOutcome": "sha256:c924fbf0601f3fdd8ffe079c3fde3ebb4a084cbc6c78c85597912de4922bbcb4",
         "normalizeLineEndings": "sha256:90fdb88c015cb343cd4d6f43826b755fd6ee75a46189e775d09ef42fe90eb412"
+      }
+    },
+    {
+      "name": "ReviewDone",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/author/activities.go",
+      "symbol": "AuthorApplyActivities.EvaluatePrePushReview",
+      "body": "sha256:26924f2f4a71b02845dffa3ca887044e0757a872e2ceb09baece6ea44983c5d3",
+      "callee_slice": "sha256:5132a382f09effed3a7b874e3756b3cc629e91086905b9026fa614b69470bcf9",
+      "callees": {
+        "AuthorApplyActivities.blob": "sha256:2df9695551b33dae8808969690b59dd8a939d104130db60d462677649f6581eb",
+        "AuthorApplyActivities.now": "sha256:04d5125d72c8768d602020477088422cdf5d36e405cb4a375c9a8a7b429403a4",
+        "parsePrePushReviewResult": "sha256:e59e41b1fab3c4f4797e3a499cade1453b42dfd9dc5427243e2b9091c16294b5"
       }
     },
     {
