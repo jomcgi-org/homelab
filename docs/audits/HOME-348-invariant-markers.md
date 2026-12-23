@@ -2,6 +2,8 @@
 
 _The file links of this audit point to the code of its date. To follow them, open the audit [at commit `4ee233b031`](https://github.com/jomcgi-org/homelab/blob/4ee233b031b75cc842ef1a23ddd631b2e18eee26/docs/audits/HOME-348-invariant-markers.md)._
 
+_The current invariants are in the `INVARIANTS.yaml` of [the repository root](../../INVARIANTS.yaml), [the factory](../../projects/factory/INVARIANTS.yaml), [the cluster](../../projects/home-cluster/INVARIANTS.yaml), [the platform](../../projects/home-cluster/platform/INVARIANTS.yaml) and [the chart library](../../projects/shared/helm/factory-library/INVARIANTS.yaml)._
+
 This inventory records the live and unproven rows at commit `e5b9a9973`. Each row links its catalog entry to the marker in each mechanism file. For live rows, the test links show the Bazel target declaration and the marked source in its srcs. PLAT-2 names the edge chart directory. Its authentication policy lives in the SecurityPolicy template.
 
 The Format-stage check enforces the mechanism markers. This table covers the test markers. Joe accepted the two together as the coverage evidence for HOME-348 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-348#comment-4590)).
