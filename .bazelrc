@@ -22,6 +22,13 @@ common --experimental_repository_cache_hardlinks
 # to prune stale download blobs periodically.
 common --repo_contents_cache_gc_max_age=14d
 
+# CI: no repository cache. A cold CI runner downloads its disk as a snapshot,
+# and the output base on that disk already keeps each unpacked repository. On
+# 2026-12-23 this cache was 27 GB of 50 GB, and the runner used 9.7 GB of it
+# (bazel/ARCHITECTURE.md "CI runner history").
+common:ci --repository_cache=
+common:ci --repo_contents_cache=
+
 # =============================================================================
 # Disk Cache - Share build artifacts across all workspaces (local only)
 # =============================================================================
