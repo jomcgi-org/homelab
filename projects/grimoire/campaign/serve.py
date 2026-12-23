@@ -32,6 +32,11 @@ def main(argv):
 
     import uvicorn
 
+    from grimoire.db import corpus_engine, engine
+
+    # A missing database URL stops the process here, not the first request.
+    engine()
+    corpus_engine()
     uvicorn.run(app, host="0.0.0.0", port=PORT, server_header=False)
 
 

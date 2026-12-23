@@ -14,13 +14,13 @@ def engine():
 
 @cache
 def corpus_engine():
-    """The engine of the read-only corpus login, or the main one without it.
+    """The engine of ``grimoire_corpus``, which reads the shared corpus only
+    (``projects/grimoire/data/resources/grants.sql``).
 
-    ``CORPUS_DATABASE_URL`` names the ``grimoire_corpus`` login, which has
-    SELECT only (``projects/grimoire/data/resources/grants.sql``).
+    ``CORPUS_DATABASE_URL`` has no default, because the login of
+    ``DATABASE_URL`` also reads campaign data.
     """
-    url = os.environ.get("CORPUS_DATABASE_URL")
-    return create_engine(url) if url else engine()
+    return create_engine(os.environ["CORPUS_DATABASE_URL"])
 
 
 def get_session() -> Iterator[Session]:

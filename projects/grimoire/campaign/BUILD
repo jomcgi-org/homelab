@@ -5,6 +5,7 @@
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//bazel/tools/oci:py3_image.bzl", "py3_image")
 load("//bazel/tools/py_binary:defs.bzl", "py_venv_binary")
+load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 py_venv_binary(
     name = "serve",
@@ -17,6 +18,21 @@ py_venv_binary(
         # app_campaign imports it only when GRIMOIRE_CHAT_ENABLED is true, so
         # nothing else pulls it in (see its BUILD).
         "//projects/grimoire/api/grimoire_chat",
+        "@pip//uvicorn",
+    ],
+)
+
+py_test(
+    name = "serve_test",
+    srcs = [
+        "serve.py",
+        "serve_test.py",
+    ],
+    imports = ["."],
+    deps = [
+        "//projects/grimoire/api/grimoire",
+        "@pip//httpx",
+        "@pip//pytest",
         "@pip//uvicorn",
     ],
 )
