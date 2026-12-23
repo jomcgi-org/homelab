@@ -201,18 +201,6 @@ def test_edge_guards(docs):
     )
     route = docs["HTTPRoute", "authentik"]["spec"]
     assert route["hostnames"] == ["factory-auth.jomcgi.dev"]
-    blocked = {m["path"]["value"] for m in route["rules"][0]["matches"]}
-    assert {
-        "/if/admin",
-        "/if/user",
-        "/api/v3",
-        "/if/flow/initial-setup",
-        "/api/v3/flows/executor/initial-setup",
-        # A user's email is their Grimoire subject (HOME-1841): the settings
-        # flow, which can write it, is not public.
-        "/if/flow/default-user-settings-flow",
-        "/api/v3/flows/executor/default-user-settings-flow",
-    } <= blocked
     assert (
         route["rules"][0]["filters"][0]["extensionRef"]["name"] == "authentik-forbidden"
     )
@@ -222,6 +210,46 @@ def test_edge_guards(docs):
         ]
         == 403
     )
+
+
+def test_authentik_publishes_only_the_sign_in_api(docs):
+    def prefixes(*paths):
+        return [{"path": {"type": "PathPrefix", "value": path}} for path in paths]
+
+    # The third rule is the page in test_bosun_completion_page.
+    blocked, public, _ = docs["HTTPRoute", "authentik"]["spec"]["rules"]
+    # The public rule ends with "/", so only this rule closes the rest of the
+    # API. A method or a header in one of its matches would open that path.
+    assert blocked["matches"] == prefixes(
+        "/if/admin",
+        "/if/user",
+        "/api/v3",
+        "/if/flow/initial-setup",
+        "/api/v3/flows/executor/initial-setup",
+        # A user's email is their Grimoire subject (HOME-1841): the settings
+        # flow, which can write it, is not public.
+        "/if/flow/default-user-settings-flow",
+        "/api/v3/flows/executor/default-user-settings-flow",
+    )
+    assert public["matches"] == prefixes(
+        "/api/v3/flows/executor",
+        "/api/v3/root/config",
+        "/api/v3/core/brands/current",
+        "/",
+    )
+    # Authentik trusts X-Forwarded-For. Cloudflare sets CF-Connecting-IP, and
+    # its value replaces what a client on the internet sent.
+    assert public["filters"] == [
+        {
+            "type": "RequestHeaderModifier",
+            "requestHeaderModifier": {
+                "set": [
+                    {"name": "X-Forwarded-Proto", "value": "https"},
+                    {"name": "X-Forwarded-For", "value": "%REQ(CF-Connecting-IP)%"},
+                ]
+            },
+        }
+    ]
 
 
 def test_bosun_completion_page(docs):
@@ -966,15 +994,19 @@ def test_auth_internal_listener_and_client_ip_scope(docs):
             "namespaces": {"from": "Same"},
         },
     }
-    client_ip = docs["ClientTrafficPolicy", "edge-client-ip"]["spec"]
-    assert client_ip["targetRefs"] == [
-        {
-            "group": "gateway.networking.k8s.io",
-            "kind": "Gateway",
-            "name": "edge",
-            "sectionName": "http",
-        }
-    ]
+    # The address rule of the GitHub hook route reads this address. A client can
+    # send X-Forwarded-For, and an early header change could copy it.
+    assert docs["ClientTrafficPolicy", "edge-client-ip"]["spec"] == {
+        "targetRefs": [
+            {
+                "group": "gateway.networking.k8s.io",
+                "kind": "Gateway",
+                "name": "edge",
+                "sectionName": "http",
+            }
+        ],
+        "clientIPDetection": {"customHeader": {"name": "CF-Connecting-IP"}},
+    }
 
 
 def test_factory_auth_internal_pki_and_backend_tls(docs):
