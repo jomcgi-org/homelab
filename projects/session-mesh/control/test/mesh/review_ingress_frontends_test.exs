@@ -805,8 +805,7 @@ defmodule Mesh.ReviewIngressFrontendsTest do
       Keyword.merge(opts,
         config: ingress_config,
         sandbox_domain: "apps.example.net",
-        runtime_fallback: true,
-        shard: "a"
+        runtime_fallback: true
       )
 
     start_supervised!({RouteSync, Keyword.put(opts, :name, opts[:route_sync])})
@@ -829,7 +828,8 @@ defmodule Mesh.ReviewIngressFrontendsTest do
     viewer = TestSupport.principal("viewer", "client")
     {:ok, forged_code} = Login.issue_handoff_code(viewer, route_id, opts)
 
-    # Forged shard "evil" does not match the configured shard "a".
+    # With no explicit :shard option, browser_route must use the trusted default
+    # "a" rather than adopting the request host's forged shard "evil".
     {:ok, forged_host} = Hostname.format_host("evil", route_id, "apps.example.net")
     forged =
       Plug.Test.conn(:get, "/.mesh/callback?code=#{forged_code}")

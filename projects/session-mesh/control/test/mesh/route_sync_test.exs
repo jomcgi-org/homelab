@@ -399,16 +399,52 @@ defmodule Mesh.RouteSyncTest do
 
     def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
     def set_fail(pid, fail?), do: GenServer.call(pid, {:set_fail, fail?})
+    def set_fail_deny(pid, fail?), do: GenServer.call(pid, {:set_fail_deny, fail?})
+    def set_fail_route(pid, id), do: GenServer.call(pid, {:set_fail_route, id})
 
     @impl true
-    def init(opts), do: {:ok, %{store: Keyword.fetch!(opts, :store), fail?: false}}
+    def init(opts) do
+      {:ok,
+       %{
+         store: Keyword.get(opts, :store),
+         fail?: false,
+         fail_deny?: false,
+         fail_route: nil,
+         routes: %{},
+         tombstones: %{}
+       }}
+    end
 
     @impl true
     def handle_call({:set_fail, fail?}, _from, state),
       do: {:reply, :ok, %{state | fail?: fail?}}
 
+    def handle_call({:set_fail_deny, fail?}, _from, state),
+      do: {:reply, :ok, %{state | fail_deny?: fail?}}
+
+    def handle_call({:set_fail_route, id}, _from, state),
+      do: {:reply, :ok, %{state | fail_route: id}}
+
     def handle_call({:put, _}, _from, %{fail?: true} = state),
       do: {:reply, {:error, :eio}, state}
+
+    def handle_call({:put, %{route_id: id}}, _from, %{fail_route: id} = state) when is_binary(id),
+      do: {:reply, {:error, :eio}, state}
+
+    def handle_call({:deny, _, _}, _from, %{fail_deny?: true} = state),
+      do: {:reply, {:error, :eio}, state}
+
+    def handle_call(:load, _from, %{store: nil} = state) do
+      {:reply,
+       {:ok, %{routes: Map.values(state.routes), retired: [], tombstones: Map.to_list(state.tombstones)}},
+       state}
+    end
+
+    def handle_call({:put, route}, _from, %{store: nil} = state),
+      do: {:reply, :ok, put_in(state.routes[route.route_id], route)}
+
+    def handle_call({:deny, key, deny}, _from, %{store: nil} = state),
+      do: {:reply, :ok, put_in(state.tombstones[key], deny)}
 
     def handle_call(op, _from, state),
       do: {:reply, GenServer.call(state.store, op, :infinity), state}
@@ -470,6 +506,135 @@ defmodule Mesh.RouteSyncTest do
     refute MapSet.member?(recovered.incomplete, "peer-owner")
     assert Map.get(recovered.vector.owners, "peer-owner") >= 1
     assert is_integer(recovered.peer_contacts[peer])
+  end
+
+  @tag :tmp_dir
+  test "failed deny persistence cuts streams immediately and blocks freshness until retried", ctx do
+    start_supervised!(%{id: :deny_pg, start: {:pg, :start_link, [__MODULE__.DenyPG]}})
+    real_store = start_supervised!({Mesh.Store.Route, name: nil, backend: :disk, data_dir: ctx.tmp_dir})
+    flaky = start_supervised!({FlakyStore, store: real_store})
+
+    peer_opts = [
+      route_table: __MODULE__.DenyPeerTable,
+      route_sync: __MODULE__.DenyPeer,
+      node_incarnation: "deny-owner",
+      clustered: true,
+      pg: __MODULE__.DenyPG,
+      lease_ttl_ms: 5_000,
+      sandbox_domain: @domain
+    ]
+
+    peer = start_supervised!({RouteSync, Keyword.put(peer_opts, :name, peer_opts[:route_sync])}, id: :deny_peer)
+    {:ok, _} = RouteSync.revoke_principal("t", "revoked-actor", peer_opts)
+    :ok = FlakyStore.set_fail_deny(flaky, true)
+
+    opts = [
+      route_table: __MODULE__.DenyTable,
+      route_sync: __MODULE__.DenySync,
+      route_store: flaky,
+      clustered: true,
+      pg: __MODULE__.DenyPG,
+      lease_ttl_ms: 5_000,
+      sandbox_domain: @domain
+    ]
+
+    sync = start_supervised!({RouteSync, Keyword.put(opts, :name, opts[:route_sync])}, id: :deny_sync)
+
+    assert_eventually(fn ->
+      state = :sys.get_state(sync)
+      RouteSync.revoked?("t", nil, "revoked-actor", opts) and state.pulls == %{}
+    end)
+
+    state = :sys.get_state(sync)
+    assert MapSet.member?(state.incomplete, "deny-owner")
+    assert map_size(state.pending_denies) == 1
+    assert is_nil(state.peer_contacts[peer])
+    assert {:ok, %{tombstones: []}} = Mesh.Store.Route.load_all(server: real_store)
+
+    # A second pull while the store is still failing must NOT clear freshness.
+    send(sync, :sync_authority)
+    assert_eventually(fn -> :sys.get_state(sync).pulls == %{} end)
+    still_failing = :sys.get_state(sync)
+    assert MapSet.member?(still_failing.incomplete, "deny-owner")
+    assert map_size(still_failing.pending_denies) == 1
+    assert is_nil(still_failing.peer_contacts[peer])
+
+    # Once the store recovers, the pending deny persists durably and freshness restores.
+    :ok = FlakyStore.set_fail_deny(flaky, false)
+    send(sync, :sync_authority)
+
+    assert_eventually(fn ->
+      s = :sys.get_state(sync)
+      s.pending_denies == %{} and not MapSet.member?(s.incomplete, "deny-owner")
+    end, 400)
+
+    recovered = :sys.get_state(sync)
+    assert is_integer(recovered.peer_contacts[peer])
+    assert {:ok, %{tombstones: [{{:principal, "t", "revoked-actor"}, _}]}} =
+             Mesh.Store.Route.load_all(server: real_store)
+  end
+
+  test "partial multi-chunk snapshot failure defers owner seq until all 257 routes persist" do
+    start_supervised!(%{id: :chunk_pg, start: {:pg, :start_link, [__MODULE__.ChunkPG]}})
+    flaky = start_supervised!({FlakyStore, store: nil})
+
+    peer_opts = [
+      route_table: __MODULE__.ChunkPeerTable,
+      route_sync: __MODULE__.ChunkPeer,
+      node_incarnation: "chunk-owner",
+      clustered: true,
+      pg: __MODULE__.ChunkPG,
+      lease_ttl_ms: 5_000,
+      sandbox_domain: @domain
+    ]
+
+    peer = start_supervised!({RouteSync, Keyword.put(peer_opts, :name, peer_opts[:route_sync])}, id: :chunk_peer)
+
+    routes =
+      for _ <- 1..257 do
+        {:ok, saved} = RouteSync.put_route(route(), peer_opts)
+        saved
+      end
+
+    # Fail the last route in sorted order (which lands in the second 256-route chunk).
+    last_id = routes |> Enum.map(& &1.route_id) |> Enum.max()
+    :ok = FlakyStore.set_fail_route(flaky, last_id)
+
+    opts = [
+      route_table: __MODULE__.ChunkTable,
+      route_sync: __MODULE__.ChunkSync,
+      route_store: flaky,
+      clustered: true,
+      pg: __MODULE__.ChunkPG,
+      lease_ttl_ms: 5_000,
+      sandbox_domain: @domain
+    ]
+
+    sync = start_supervised!({RouteSync, Keyword.put(opts, :name, opts[:route_sync])}, id: :chunk_sync)
+
+    assert_eventually(fn ->
+      state = :sys.get_state(sync)
+      length(RouteSync.list_routes(opts)) == 256 and state.pulls == %{}
+    end, 400)
+
+    partial = :sys.get_state(sync)
+    assert MapSet.member?(partial.incomplete, "chunk-owner")
+    assert Map.get(partial.vector.owners, "chunk-owner", 0) == 0
+    assert is_nil(partial.peer_contacts[peer])
+    assert {:error, :not_found} = RouteSync.lookup_route(last_id, opts)
+
+    :ok = FlakyStore.set_fail_route(flaky, nil)
+    send(sync, :sync_authority)
+
+    assert_eventually(fn ->
+      match?({:ok, _}, RouteSync.lookup_route(last_id, opts)) and
+        not MapSet.member?(:sys.get_state(sync).incomplete, "chunk-owner")
+    end, 400)
+
+    complete = :sys.get_state(sync)
+    assert length(RouteSync.list_routes(opts)) == 257
+    assert Map.get(complete.vector.owners, "chunk-owner") == 257
+    assert is_integer(complete.peer_contacts[peer])
   end
 
   @tag :cluster

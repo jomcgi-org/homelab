@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -134,7 +135,9 @@ func (v *kubeTokenReviewVerifier) verifyPodToken(ctx context.Context, raw string
 	}
 	var review struct {
 		Status struct {
-			Authenticated bool `json:"authenticated"`
+			Authenticated bool     `json:"authenticated"`
+			Error         string   `json:"error"`
+			Audiences     []string `json:"audiences"`
 			User          struct {
 				Username string              `json:"username"`
 				Extra    map[string][]string `json:"extra"`
@@ -144,7 +147,10 @@ func (v *kubeTokenReviewVerifier) verifyPodToken(ctx context.Context, raw string
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&review); err != nil {
 		return principal{}, status.Error(codes.Unavailable, "token review decode failed")
 	}
-	if !review.Status.Authenticated || review.Status.User.Username != v.wantUser {
+	// Require the configured audience explicitly and reject status errors.
+	if !review.Status.Authenticated || review.Status.Error != "" ||
+		review.Status.User.Username != v.wantUser ||
+		!slices.Contains(review.Status.Audiences, v.audience) {
 		return principal{}, status.Error(codes.Unauthenticated, "meter service credential required")
 	}
 	pods := review.Status.User.Extra["authentication.kubernetes.io/pod-name"]

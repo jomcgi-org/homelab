@@ -401,6 +401,7 @@ defmodule Mesh.RouteSync do
       down: %{},
       incomplete: MapSet.new(),
       failed_owners: MapSet.new(),
+      pending_denies: %{},
       pg_ref: nil,
       pg: opts[:pg] || :mesh_pg
     }
@@ -840,27 +841,53 @@ defmodule Mesh.RouteSync do
 
   # Never gate denies on a route vector. A partition can deliver an older
   # owner's tombstone after a more recent snapshot from that owner.
-  defp merge(state, owner, seq, routes, tombstones) do
-    {changed, version, deny_failed} =
-      Enum.reduce(tombstones, {false, state.vector.tombstone_version, false}, fn tombstone,
-                                                                                 {changed, version,
-                                                                                  err} ->
-        deny =
-          tombstone
-          |> Map.put_new_lazy(:expires_at_ms, fn -> deadline(tombstone.kind, state) end)
-          |> Map.put_new_lazy(:revocation_version, fn -> Map.fetch!(tombstone, :version) end)
+  defp merge(state, owner, seq, routes, tombstones, opts \\ []) do
+    defer_seq? = Keyword.get(opts, :defer_seq?, false)
 
-        # A peer's committed denial still cuts local streams if our copy fails,
-        # while marking the owner incomplete so the durable write retries.
-        {installed, err} =
-          case install_deny(state, deny) do
-            {:error, _} -> {install_deny(%{state | store: nil}, deny), true}
-            result -> {result, err}
-          end
+    {changed, version, deny_failed, pending_denies} =
+      Enum.reduce(
+        tombstones,
+        {false, state.vector.tombstone_version, false, state.pending_denies},
+        fn tombstone, {changed, version, err, pending} ->
+          deny =
+            tombstone
+            |> Map.put_new_lazy(:expires_at_ms, fn -> deadline(tombstone.kind, state) end)
+            |> Map.put_new_lazy(:revocation_version, fn -> Map.fetch!(tombstone, :version) end)
 
-        {installed or changed, max(version, deny.revocation_version), err}
-      end)
+          key = deny_key(deny)
 
+          # A peer's committed denial still cuts local streams if our copy fails,
+          # while recording it in pending_denies so durable persistence retries.
+          {installed, err, pending} =
+            case install_deny(state, deny) do
+              {:error, _} ->
+                {install_deny(%{state | store: nil}, deny), true,
+                 Map.update(pending, key, deny, &newer_deny(&1, deny))}
+
+              true ->
+                {true, err, Map.delete(pending, key)}
+
+              false ->
+                case Map.fetch(pending, key) do
+                  {:ok, queued} ->
+                    candidate = newer_deny(queued, deny)
+
+                    case persist_deny(state.store, key, candidate) do
+                      :ok -> {false, err, Map.delete(pending, key)}
+                      {:error, :stale_version} -> {false, err, Map.delete(pending, key)}
+                      {:error, _} -> {false, true, Map.put(pending, key, candidate)}
+                    end
+
+                  :error ->
+                    {false, err, pending}
+                end
+            end
+
+          {installed or changed, max(version, deny.revocation_version), err, pending}
+        end
+      )
+
+    state = %{state | pending_denies: pending_denies}
     known = Map.get(state.vector.owners, owner, -1)
 
     {changed, version, route_failed} =
@@ -901,7 +928,7 @@ defmodule Mesh.RouteSync do
         else: state
 
     cond do
-      failed ->
+      failed or defer_seq? ->
         if version > state.vector.tombstone_version,
           do: publish_tombstone_version(state, version),
           else: state
@@ -917,6 +944,36 @@ defmodule Mesh.RouteSync do
       true ->
         state
     end
+  end
+
+  defp newer_deny(existing, incoming) do
+    chosen =
+      if {incoming.revocation_version, incoming.expires_at_ms} >=
+           {existing.revocation_version, existing.expires_at_ms},
+         do: incoming,
+         else: existing
+
+    if existing.kind == :principal and incoming.kind == :principal do
+      %{chosen | expires_at_ms: max(existing.expires_at_ms, incoming.expires_at_ms)}
+    else
+      chosen
+    end
+  end
+
+  defp flush_pending_denies(%{store: nil} = state), do: state
+  defp flush_pending_denies(%{pending_denies: pending} = state) when map_size(pending) == 0, do: state
+
+  defp flush_pending_denies(state) do
+    remaining =
+      Enum.reduce(state.pending_denies, %{}, fn {key, deny}, acc ->
+        case persist_deny(state.store, key, deny) do
+          :ok -> acc
+          {:error, :stale_version} -> acc
+          {:error, _} -> Map.put(acc, key, deny)
+        end
+      end)
+
+    %{state | pending_denies: remaining}
   end
 
   defp publish_tombstone_version(state, version) do
@@ -1077,7 +1134,7 @@ defmodule Mesh.RouteSync do
 
   def handle_info(:sync_authority, state) do
     if state.sync_timer, do: Process.cancel_timer(state.sync_timer)
-    state = sync_store(state)
+    state = state |> flush_pending_denies() |> sync_store()
     state = Enum.reduce(Map.keys(state.peers), state, &pull(&2, &1))
     timer = Process.send_after(self(), :sync_authority, max(div(state.ttl, 4), 1))
     {:noreply, %{state | sync_timer: timer}}
@@ -1156,12 +1213,14 @@ defmodule Mesh.RouteSync do
 
     # Do not advance the owner's seq until {:complete, ...} confirms every chunk persisted.
     known = Map.get(state.vector.owners, owner, -1)
-    {:noreply, merge(state, owner, known, [], denies)}
+    {:noreply, merge(state, owner, known, [], denies, defer_seq?: true)}
   end
 
   def handle_info({:owner, _, _, _, _}, state), do: {:noreply, state}
 
   def handle_info({:complete, peer, owner, ref}, state) do
+    state = flush_pending_denies(state)
+
     pull_match =
       case state.pulls[peer] do
         {^ref, started, pull_seq} -> {started, pull_seq}
@@ -1171,7 +1230,7 @@ defmodule Mesh.RouteSync do
 
     case pull_match do
       {started, pull_seq} when :erlang.map_get(peer, state.peers) == owner ->
-        if MapSet.member?(state.failed_owners, owner) do
+        if MapSet.member?(state.failed_owners, owner) or map_size(state.pending_denies) > 0 do
           {:noreply,
            %{
              state
@@ -1221,7 +1280,11 @@ defmodule Mesh.RouteSync do
   end
 
   def handle_info({:delta, owner, seq, routes, denies}, state),
-    do: {:noreply, merge(state, owner, seq, routes, denies)}
+    do:
+      {:noreply,
+       merge(state, owner, seq, routes, denies,
+         defer_seq?: MapSet.member?(state.incomplete, owner)
+       )}
 
   def handle_info({:expire, owner, ref, deadline}, state) do
     if state.down[owner] == ref do
