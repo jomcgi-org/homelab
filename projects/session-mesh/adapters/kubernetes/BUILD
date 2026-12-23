@@ -5,6 +5,7 @@ load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 go_library(
     name = "kubernetes_lib",
     srcs = [
+        "kube_backend.go",
         "main.go",
         "server.go",
     ],
@@ -16,6 +17,7 @@ go_library(
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
         "@org_golang_google_protobuf//types/known/timestamppb",
+        "@org_golang_x_sync//singleflight",
     ],
 )
 
@@ -27,7 +29,10 @@ go_binary(
 
 go_test(
     name = "kubernetes_test",
-    srcs = ["server_test.go"],
+    srcs = [
+        "kube_backend_test.go",
+        "server_test.go",
+    ],
     embed = [":kubernetes_lib"],
     deps = [
         "//projects/session-mesh/proto/mesh/v1:meshv1",

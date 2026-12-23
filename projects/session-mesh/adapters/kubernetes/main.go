@@ -83,8 +83,20 @@ func loadServer(path string) (*server, error) {
 func main() {
 	listen := flag.String("listen", "127.0.0.1:0", "TCP address for the gRPC server")
 	path := flag.String("fixture", "", "JSON fixture file (defaults to local example)")
+	api := flag.String("kube-api-url", "", "Kubernetes API base URL")
+	ns := flag.String("kube-namespace", "", "namespace served by this adapter")
+	tokenEnv := flag.String("kube-token-env", "", "environment variable with the ServiceAccount bearer token")
+	tenant := flag.String("tenant-id", "", "tenant served by this adapter")
 	flag.Parse()
-	adapter, err := loadServer(*path)
+	var adapter adapterServer
+	var err error
+	if *api == "" && *ns == "" && *tokenEnv == "" && *tenant == "" {
+		adapter, err = loadServer(*path)
+	} else if *path != "" {
+		log.Fatal("cannot combine a fixture with live API settings")
+	} else {
+		adapter, err = newKubeBackend(*api, *ns, *tenant, *tokenEnv)
+	}
 	if err != nil {
 		log.Fatal(err)
 	}

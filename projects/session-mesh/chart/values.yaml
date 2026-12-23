@@ -1,0 +1,62 @@
+replicaCount: 3
+image:
+  repository: ghcr.io/jomcgi-org/ate-mesh
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+service:
+  port: 4000
+  epmdPort: 4369
+  distPort: 9100
+cluster:
+  dataRegion: "eu-west-1"
+  netTicktimeMs: 10000
+  revocationBoundMs: 30000
+  distributionTls:
+    enabled: true
+    trustDomain: "mesh.local"
+    # Supply tls.crt, tls.key, ca.crt and a shared cookie for this region.
+    secretName: "mesh-dist-tls"
+wedges:
+  coordination: { enabled: true }
+  ingress:
+    enabled: false
+    mode: "ext_authz"
+    sandboxDomain: "apps.example.net"
+    interstitialEnabled: true
+extensions:
+  rateLease: { enabled: false, refreshMs: 5000, ttlMs: 20000 }
+  acp: { enabled: false }
+  room: { enabled: false }
+  servicePool: { enabled: false }
+  meter:
+    enabled: false
+    bucketPct: 10
+    outageFallbackUnits: 0
+    # One claim per broker. Set persistent to false only for disposable tests.
+    outbox: { persistent: true, size: 1Gi }
+adapters:
+  runtime: { transport: "grpc", endpoint: "" }
+  provisioner: { transport: "grpc", endpoint: "" }
+  meter: { transport: "grpc", endpoint: "" }
+limits:
+  maxPayloadBytes: 65536
+  mailboxMaxMsgs: 256
+  mailboxMaxBytes: 1048576
+  wakeTimeoutMs: 15000
+  wakeBulkheadMax: 64
+  maxSessions: 1000
+policy:
+  version: 1
+  tenants: {}
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile: { type: RuntimeDefault }
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: { drop: ["ALL"] }
+podDisruptionBudget: { enabled: true, minAvailable: 2 }
+networkPolicy: { enabled: true }

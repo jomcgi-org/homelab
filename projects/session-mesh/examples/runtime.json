@@ -1,0 +1,23 @@
+{
+  "tokens": {
+    "dev-coder": {
+      "tenant_id": "t1",
+      "actor_id": "alice",
+      "zone": "coder",
+      "actor_uid": "uid-alice",
+      "activation_id": "activation-alice",
+      "runtime_ref": "alice",
+      "expires_in_seconds": 172800
+    },
+    "dev-reviewer": {
+      "tenant_id": "t1",
+      "actor_id": "bob",
+      "zone": "reviewer",
+      "actor_uid": "uid-bob",
+      "activation_id": "activation-bob",
+      "runtime_ref": "bob",
+      "attested_topics": [{ "kind": "role", "key": "reviewer" }],
+      "expires_in_seconds": 172800
+    }
+  }
+}

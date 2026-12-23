@@ -1,0 +1,30 @@
+# Example only. Each rule grants access in one direction within tenant t1.
+version: 1
+tenants:
+  t1:
+    admin_zones: [human_operator]
+    reserved_topic_kinds: [role, service]
+    rules:
+      - from_zone: coder
+        to_zone: reviewer
+        capabilities: [discover, ask, notify, route]
+      # The local benchmark sends a nonce back to the coder after a notification.
+      - from_zone: reviewer
+        to_zone: coder
+        capabilities: [discover, notify]
+      - from_zone: agent_operator
+        to_zone: coder
+        capabilities: [discover, notify]
+      - from_zone: human_operator
+        to_zone: agent_operator
+        capabilities: [discover, ask]
+      - from_zone: human_operator
+        to_zone: guild_room
+        capabilities: [discover, notify, route]
+      # Inspectors can discover actors. No other zone can discover inspectors.
+      - from_zone: audit_inspector
+        to_zone: coder
+        capabilities: [discover]
+      - from_zone: audit_inspector
+        to_zone: reviewer
+        capabilities: [discover]

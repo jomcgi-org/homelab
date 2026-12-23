@@ -1,0 +1,30 @@
+# Local development only. Compose publishes these listeners on loopback.
+http: { ip: "0.0.0.0", port: 4000 }
+cluster:
+  data_region: local
+  net_ticktime_ms: 10000
+  revocation_bound_ms: 30000
+wedges:
+  coordination: { enabled: true }
+  ingress:
+    enabled: true
+    mode: "ext_authz"
+    sandbox_domain: apps.localhost
+    auth_host: auth.localhost
+    local_dev_only: true
+    interstitial_enabled: true
+extensions:
+  meter: { enabled: true, bucket_pct: 10, outage_fallback_units: 0 }
+adapters:
+  runtime: { transport: grpc, endpoint: "substrate-adapter:50051" }
+  provisioner: { transport: grpc, endpoint: "substrate-adapter:50051" }
+  meter: { transport: grpc, endpoint: "meter-adapter:50052" }
+  mailbox_store: { backend: memory }
+  route_store: { backend: runtime_derived }
+limits:
+  max_payload_bytes: 65536
+  mailbox_max_msgs: 256
+  mailbox_max_bytes: 1048576
+  wake_timeout_ms: 15000
+  wake_bulkhead_max: 64
+  max_sessions: 1000
