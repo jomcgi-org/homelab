@@ -4,11 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -350,6 +353,74 @@ func TestAppServesFromR2Snapshots(t *testing.T) {
 	a.admin.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "scotland_connector_calls_total") {
 		t.Fatalf("admin /metrics: %d", rec.Code)
+	}
+}
+
+// The alert ScotlandForecastStale reads both ages, and it reads -1 as an old
+// snapshot.
+func TestForecastAgeGauges(t *testing.T) {
+	const fetched = `"forecast_fetched_at":"2026-10-19T14:20:00Z"`
+	objects := map[string]string{}
+	r2srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := objects[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256([]byte(body))))
+		_, _ = io.WriteString(w, body)
+	}))
+	defer r2srv.Close()
+	t.Setenv("R2_ENDPOINT", r2srv.URL)
+	t.Setenv("S3_ACCESS_KEY_ID", "key")
+	t.Setenv("S3_SECRET_ACCESS_KEY", "secret")
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := newApp(cfg, slog.New(slog.DiscardHandler), r2srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	age := func(gauge string) float64 {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		a.admin.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		_, rest, _ := strings.Cut(rec.Body.String(), "\n"+gauge+" ")
+		value, _, _ := strings.Cut(rest, "\n")
+		seconds, err := strconv.ParseFloat(value, 64)
+		if err != nil {
+			t.Fatalf("%s: %v in %s", gauge, err, rec.Body)
+		}
+		return seconds
+	}
+	for _, tc := range []struct{ name, sites, walks, sitesSince, walksSince string }{
+		{"no snapshot", "", "", "", ""},
+		{"half of the walks are newer", fixture.Sites, strings.Replace(fixture.Walks, fetched, strings.Replace(fetched, "14:20", "18:20", 1), 1), "2026-10-19T14:05:00Z", "2026-10-19T18:20:00Z"},
+		{"no walk has a forecast", fixture.Sites, strings.ReplaceAll(fixture.Walks, fetched, `"forecast_fetched_at":null`), "2026-10-19T14:05:00Z", ""},
+	} {
+		if tc.sites != "" {
+			objects["/stars/sites.json"], objects["/stars/history-map.json"], objects["/stars/walks.json"] = tc.sites, fixture.History, tc.walks
+			if err := errors.Join(a.store.Refresh(t.Context()), a.walks.Refresh(t.Context())); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for gauge, since := range map[string]string{
+			"scotland_connector_forecast_age_seconds":       tc.sitesSince,
+			"scotland_connector_walks_forecast_age_seconds": tc.walksSince,
+		} {
+			want := -1.0
+			if since != "" {
+				at, err := time.Parse(time.RFC3339, since)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want = time.Since(at).Seconds()
+			}
+			if got := age(gauge); math.Abs(got-want) > 60 {
+				t.Errorf("%s: %s is %.0f, want %.0f", tc.name, gauge, got, want)
+			}
+		}
 	}
 }
 

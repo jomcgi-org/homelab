@@ -318,7 +318,9 @@ Readiness means a dataset has loaded. Failing readiness on staleness would
 take every pod out at once during an R2 outage and turn stale answers into
 no answers. Freshness is reported instead, in `meta.forecast_fetched_at` and
 in the gauges `scotland_connector_forecast_age_seconds` and
-`scotland_connector_walks_forecast_age_seconds`. Prometheus reads both, and
+`scotland_connector_walks_forecast_age_seconds`. Each uses the newest fetch
+time that at least half of the sites or walks reach, so one fresh forecast does
+not hide an outage. Prometheus reads both, and
 [`ScotlandForecastStale`](../home-cluster/platform/prometheus/resources/rules/scotland-forecasts.md)
 warns when one stays at 12 hours or more.
 
