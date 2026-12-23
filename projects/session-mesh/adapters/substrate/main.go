@@ -17,7 +17,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
@@ -141,6 +140,25 @@ func newRPCServer(auth grpc.UnaryServerInterceptor, certFile, keyFile, caFile st
 	return grpc.NewServer(interceptor, grpc.Creds(creds)), nil
 }
 
+func dialMeter(endpoint, caFile, serverName string) (*grpc.ClientConn, error) {
+	tlsConfig := &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		ServerName: serverName,
+	}
+	if caFile != "" {
+		pem, err := os.ReadFile(caFile)
+		if err != nil {
+			return nil, fmt.Errorf("read -meter-tls-ca: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("no CA certificates in -meter-tls-ca")
+		}
+		tlsConfig.RootCAs = pool
+	}
+	return grpc.NewClient(endpoint, grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)))
+}
+
 func main() {
 	cert := flag.String("tls-cert", "", "gRPC server certificate chain (PEM)")
 	key := flag.String("tls-key", "", "gRPC server private key (PEM)")
@@ -153,7 +171,9 @@ func main() {
 	router := flag.String("router-base-url", "", "runtime router base URL")
 	tenant := flag.String("tenant-id", "", "tenant served by this adapter")
 	tokenEnv := flag.String("api-token-env", "", "optional environment variable with the API bearer token")
-	meter := flag.String("meter-endpoint", "", "local gRPC meter target (host:port or unix:///path) for trusted JSON samples on stdin")
+	meter := flag.String("meter-endpoint", "", "TLS gRPC meter target (host:port) for trusted JSON samples on stdin")
+	meterCA := flag.String("meter-tls-ca", "", "CA bundle (PEM) for -meter-endpoint (default system roots)")
+	meterServerName := flag.String("meter-tls-server-name", "", "TLS server name override for -meter-endpoint")
 	flag.Parse()
 	if *authToken == "" {
 		*authToken = os.Getenv("MESH_ADAPTER_AUTH_TOKEN")
@@ -181,16 +201,17 @@ func main() {
 		live, err = newHTTPBackend(*api, *router, *tenant, *tokenEnv)
 		adapter = live
 		if err == nil && *meter != "" {
-			conn, dialErr := grpc.NewClient(*meter, grpc.WithTransportCredentials(insecure.NewCredentials()))
+			meterToken := os.Getenv("MESH_METER_AUTH_TOKEN")
+			if meterToken == "" || strings.ContainsAny(meterToken, " \t\r\n") {
+				log.Fatal("--meter-endpoint requires a valid MESH_METER_AUTH_TOKEN")
+			}
+			conn, dialErr := dialMeter(*meter, *meterCA, *meterServerName)
 			if dialErr != nil {
-				log.Fatal("invalid meter endpoint")
+				log.Fatalf("invalid meter endpoint: %v", dialErr)
 			}
 			defer conn.Close()
 			go func() {
-				ctx := context.Background()
-				if token := os.Getenv("MESH_METER_AUTH_TOKEN"); token != "" {
-					ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
-				}
+				ctx := metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer "+meterToken)
 				if err := live.streamComputeSamples(ctx, os.Stdin, meshv1.NewMeterServiceClient(conn)); err != nil {
 					log.Printf("compute sample stream stopped (%s)", status.Code(err))
 				}

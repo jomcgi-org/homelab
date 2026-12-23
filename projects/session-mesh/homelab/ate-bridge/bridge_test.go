@@ -2,9 +2,19 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
+	"math/big"
 	"net"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -14,7 +24,9 @@ import (
 	"github.com/jomcgi/homelab/projects/factory/run/ateapi"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
@@ -446,5 +458,85 @@ func TestSuspendFencesActivationAndKeepsRoute(t *testing.T) {
 	after, err := b.LookupRoute(ctx, route)
 	if err != nil || !proto.Equal(before, after) {
 		t.Fatalf("route changed: %v -> %v, %v", before, after, err)
+	}
+}
+
+func TestNewRPCServerRequiresTLSAndAuth(t *testing.T) {
+	if _, err := newRPCServer("", "", "", "secret"); err == nil {
+		t.Fatal("accepted plaintext server without TLS")
+	}
+
+	dir := t.TempDir()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "localhost"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+		DNSNames:     []string{"localhost"},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certFile := filepath.Join(dir, "server.crt")
+	keyFile := filepath.Join(dir, "server.key")
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	if err := os.WriteFile(certFile, certPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyFile, keyPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := newRPCServer(certFile, keyFile, "", ""); err == nil {
+		t.Fatal("accepted TLS server without bearer token or client CA")
+	}
+
+	srv, err := newRPCServer(certFile, keyFile, "", "bridge-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
+	meshv1.RegisterRuntimeServiceServer(srv, b)
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(certPEM)
+	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
+		MinVersion: tls.VersionTLS13,
+		RootCAs:    pool,
+		ServerName: "localhost",
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	client := meshv1.NewRuntimeServiceClient(conn)
+
+	// Missing bearer token is rejected.
+	_, err = client.LookupRoute(t.Context(), &meshv1.LookupRouteRequest{TenantId: "homelab", RouteId: "u1"})
+	requireCode(t, err, codes.Unauthenticated)
+
+	// Valid bearer token over TLS succeeds.
+	ctx := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer bridge-secret")
+	if _, err := client.LookupRoute(ctx, &meshv1.LookupRouteRequest{TenantId: "homelab", RouteId: "u1"}); err != nil {
+		t.Fatalf("expected authenticated TLS call to succeed: %v", err)
 	}
 }
