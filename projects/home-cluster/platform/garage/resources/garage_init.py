@@ -30,6 +30,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shlex
 import ssl
 import sys
 import time
@@ -43,15 +44,18 @@ NAMESPACE = "garage"
 SECRETS = "garage-secrets"
 ADMIN = os.environ.get("GARAGE_ADMIN_URL", "http://garage-admin.garage.svc:3903")
 S3_ENDPOINT = "http://garage.garage.svc:3900"
+S3_DATA_ENDPOINT = ""
 REGION = "garage"
 
 # Garage pods and the initial layout. Each pod runs on its own node
 # (required anti-affinity), so the pod's hostname is its zone. The first
 # layout waits for all of them; later runs need two, which together hold a
 # copy of every object (replication factor 2, garage.toml).
+POD_PREFIX = "garage"
 NODES = 3
 QUORUM = 2
 CAPACITY = 50 * 10**9  # bytes per node; used for balancing, not enforced
+READ_ONLY_SECRETS = False
 
 BUCKETS = [
     "factory-itsaplan",
@@ -220,8 +224,10 @@ def ensure_secrets():
         print(f"{NAMESPACE}/{SECRETS} complete")
 
 
-def garage(method, endpoint, body=None, query=None, missing_ok=False):
-    url = f"{ADMIN}/v2/{endpoint}"
+def _garage_call(
+    admin_url, token, method, endpoint, body=None, query=None, missing_ok=False
+):
+    url = f"{admin_url}/v2/{endpoint}"
     if query:
         url += "?" + urllib.parse.urlencode(query)
     req = urllib.request.Request(
@@ -229,7 +235,7 @@ def garage(method, endpoint, body=None, query=None, missing_ok=False):
         method=method,
         data=None if body is None else json.dumps(body).encode(),
         headers={
-            "Authorization": f"Bearer {os.environ['GARAGE_ADMIN_TOKEN']}",
+            "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
         },
     )
@@ -240,6 +246,18 @@ def garage(method, endpoint, body=None, query=None, missing_ok=False):
         if e.code == 404 and missing_ok:
             return None
         raise SystemExit(f"{method} {endpoint}: {e.code}")
+
+
+def garage(method, endpoint, body=None, query=None, missing_ok=False):
+    return _garage_call(
+        ADMIN,
+        os.environ["GARAGE_ADMIN_TOKEN"],
+        method,
+        endpoint,
+        body=body,
+        query=query,
+        missing_ok=missing_ok,
+    )
 
 
 # Buckets whose objects expire outside their consumer, so expiry holds when
@@ -293,6 +311,49 @@ PROFILES = {
         # These are the live snapshots: nothing here is retired.
         "RETIRED": {},
     },
+    # Single-node RF=1 staging profile on the dedicated storage node for the
+    # main Garage namespace (garage-storage.yaml). Imports every existing
+    # consumer key without altering any consumer Secret.
+    "storage": {
+        "NAMESPACE": "garage",
+        "SECRETS": "garage-storage-secrets",
+        "ADMIN": "http://garage-storage-admin.garage.svc:3903",
+        "S3_ENDPOINT": "http://garage.garage.svc:3900",
+        "S3_DATA_ENDPOINT": "http://garage-storage.garage.svc:3900",
+        "POD_PREFIX": "garage-storage",
+        "NODES": 1,
+        "QUORUM": 1,
+        "CAPACITY": 1500 * 10**9,
+        "READ_ONLY_SECRETS": True,
+        "SWEEP": False,
+        "RETIRED": {},
+    },
+    # Single-node RF=1 staging profile on the dedicated storage node for the
+    # snapshot Garage namespace (garage-storage.yaml).
+    "snapshots-storage": {
+        "NAMESPACE": "garage-snapshots",
+        "SECRETS": "garage-storage-secrets",
+        "ADMIN": "http://garage-storage-admin.garage-snapshots.svc:3903",
+        "S3_ENDPOINT": "http://garage.garage-snapshots.svc:3900",
+        "S3_DATA_ENDPOINT": "http://garage-storage.garage-snapshots.svc:3900",
+        "POD_PREFIX": "garage-storage",
+        "NODES": 1,
+        "QUORUM": 1,
+        "CAPACITY": 500 * 10**9,
+        "BUCKETS": ["ate-snapshots"],
+        "GRANTS": [("ate-snapshots", "ate-system", "ate-snapshots-rf1-s3")],
+        "WEBSITES": {},
+        "LIFECYCLE": {
+            "ate-snapshots": (
+                1,
+                [f"{ns}/atespaces/{ns}/actors/" for ns in SNAPSHOT_BINDINGS],
+            )
+        },
+        "CLAIMS": False,
+        "SWEEP": False,
+        "RETIRED": {},
+        "READ_ONLY_SECRETS": True,
+    },
 }
 
 
@@ -340,7 +401,7 @@ def s3_signed(method, path, query, headers, body, key_id, secret, now=None):
     now = now or datetime.datetime.now(datetime.timezone.utc)
     amz_date = now.strftime("%Y%m%dT%H%M%SZ")
     digest = hashlib.sha256(body).hexdigest()
-    host = urllib.parse.urlsplit(S3_ENDPOINT).netloc
+    host = urllib.parse.urlsplit(S3_DATA_ENDPOINT or S3_ENDPOINT).netloc
     headers = {k.lower(): v for k, v in headers.items()}
     headers.update({"x-amz-content-sha256": digest, "x-amz-date": amz_date})
     signed = sorted([*headers, "host"])
@@ -391,7 +452,11 @@ def s3(method, path, query, body, key_id, secret, headers=None):
     headers, canonical_query = s3_signed(
         method, path, query, headers or {}, body, key_id, secret
     )
-    url = S3_ENDPOINT + path + ("?" + canonical_query if canonical_query else "")
+    url = (
+        (S3_DATA_ENDPOINT or S3_ENDPOINT)
+        + path
+        + ("?" + canonical_query if canonical_query else "")
+    )
     req = urllib.request.Request(url, method=method, data=body or None, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
@@ -648,7 +713,7 @@ def restart_broken_node(nodes):
             f"{len(healthy)} healthy; no restart unless two other nodes answer"
         )
         return None
-    if not pod or not re.fullmatch(r"garage-\d+", pod):
+    if not pod or not re.fullmatch(rf"{re.escape(POD_PREFIX)}-\d+", pod):
         print(f"ERROR: node {node_id[:16]} has a database error and no pod name")
         return None
     print(f"node {node_id[:16]} ({pod}) database error: {stats['error'][node_id]}")
@@ -747,7 +812,7 @@ def ensure_layout(nodes):
     # nodes must not assign the first layout: a node left out of it never
     # gets a role (garage-init never changes an existing layout). An extra
     # peer, or a second ID of one pod, must not get a role for the same reason.
-    expected = sorted(f"garage-{i}" for i in range(NODES))
+    expected = sorted(f"{POD_PREFIX}-{i}" for i in range(NODES))
     up = sorted(n["hostname"] for n in nodes)
     if up != expected:
         raise SystemExit(
@@ -872,6 +937,9 @@ def ensure_grant(bucket_id, bucket, namespace, name, access="readwrite"):
     if "AWS_ACCESS_KEY_ID" in data and "AWS_SECRET_ACCESS_KEY" in data:
         key_id = unb64(data["AWS_ACCESS_KEY_ID"])
         key_secret = unb64(data["AWS_SECRET_ACCESS_KEY"])
+    elif READ_ONLY_SECRETS:
+        print(f"{namespace}/{name} has no credentials yet; skipping {bucket}")
+        return
     else:
         key_id = "GK" + secrets.token_hex(12)
         key_secret = secrets.token_hex(32)
@@ -882,7 +950,7 @@ def ensure_grant(bucket_id, bucket, namespace, name, access="readwrite"):
         "AWS_REGION": b64(REGION),
         "BUCKET": b64(bucket),
     }
-    if any(data.get(k) != v for k, v in want.items()):
+    if not READ_ONLY_SECRETS and any(data.get(k) != v for k, v in want.items()):
         data.update(want)
         secret["data"] = data
         # Written before the key exists in Garage, so a failure in between
@@ -1164,5 +1232,106 @@ def bootstrap():
         raise SystemExit(f"grants failed: {', '.join(failed)}")
 
 
+def _create_migrate_key(admin_url, token, name, expires_iso):
+    for key in _garage_call(admin_url, token, "GET", "ListKeys") or []:
+        if key.get("name") == name:
+            _garage_call(
+                admin_url,
+                token,
+                "POST",
+                "DeleteKey",
+                query={"id": key["id"]},
+                missing_ok=True,
+            )
+    return _garage_call(
+        admin_url,
+        token,
+        "POST",
+        "CreateKey",
+        {"name": name, "expiration": expires_iso},
+    )
+
+
+def migrate_keys():
+    """Mint short-lived migration keys on source (read-only) and target
+    (readwrite) Garages, ensure every source bucket exists on target, and write
+    an rclone env file."""
+    src_url = os.environ["SOURCE_ADMIN_URL"]
+    src_token = os.environ["SOURCE_ADMIN_TOKEN"]
+    dst_url = os.environ["TARGET_ADMIN_URL"]
+    dst_token = os.environ["TARGET_ADMIN_TOKEN"]
+    env_path = Path(os.environ.get("MIGRATE_ENV_PATH", "/work/keys.env"))
+
+    src_buckets = []
+    for entry in _garage_call(src_url, src_token, "GET", "ListBuckets") or []:
+        aliases = entry.get("globalAliases") or []
+        if aliases:
+            src_buckets.append((aliases[0], entry["id"]))
+    src_buckets.sort()
+    if not src_buckets:
+        raise SystemExit("no source buckets found to migrate")
+
+    expires = (
+        datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=2)
+    ).strftime("%Y-%m-%dT%H:%M:%SZ")
+    src_key = _create_migrate_key(src_url, src_token, "garage-migrate-src", expires)
+    dst_key = _create_migrate_key(dst_url, dst_token, "garage-migrate-dst", expires)
+
+    for alias, src_id in src_buckets:
+        dst_info = _garage_call(
+            dst_url,
+            dst_token,
+            "GET",
+            "GetBucketInfo",
+            query={"globalAlias": alias},
+            missing_ok=True,
+        )
+        if dst_info is None:
+            dst_info = _garage_call(
+                dst_url, dst_token, "POST", "CreateBucket", {"globalAlias": alias}
+            )
+            print(f"created target bucket {alias}")
+        _garage_call(
+            src_url,
+            src_token,
+            "POST",
+            "AllowBucketKey",
+            {
+                "bucketId": src_id,
+                "accessKeyId": src_key["accessKeyId"],
+                "permissions": {"read": True, "write": False, "owner": False},
+            },
+        )
+        _garage_call(
+            dst_url,
+            dst_token,
+            "POST",
+            "AllowBucketKey",
+            {
+                "bucketId": dst_info["id"],
+                "accessKeyId": dst_key["accessKeyId"],
+                "permissions": {"read": True, "write": True, "owner": False},
+            },
+        )
+
+    names = " ".join(alias for alias, _ in src_buckets)
+    lines = [
+        f"export RCLONE_CONFIG_SRC_ACCESS_KEY_ID={shlex.quote(src_key['accessKeyId'])}",
+        f"export RCLONE_CONFIG_SRC_SECRET_ACCESS_KEY={shlex.quote(src_key['secretAccessKey'])}",
+        f"export RCLONE_CONFIG_DST_ACCESS_KEY_ID={shlex.quote(dst_key['accessKeyId'])}",
+        f"export RCLONE_CONFIG_DST_SECRET_ACCESS_KEY={shlex.quote(dst_key['secretAccessKey'])}",
+        f"BUCKETS={shlex.quote(names)}",
+    ]
+    env_path.write_text("\n".join(lines) + "\n")
+    propagate = float(os.environ.get("GARAGE_KEY_PROPAGATE_SECONDS", "3"))
+    if propagate > 0:
+        time.sleep(propagate)
+    print(f"prepared migration keys for {len(src_buckets)} bucket(s): {names}")
+
+
 if __name__ == "__main__":
-    {"secrets": ensure_secrets, "bootstrap": bootstrap}[sys.argv[1]]()
+    {
+        "secrets": ensure_secrets,
+        "bootstrap": bootstrap,
+        "migrate-keys": migrate_keys,
+    }[sys.argv[1]]()

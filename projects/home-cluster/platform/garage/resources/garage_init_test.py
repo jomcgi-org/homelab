@@ -1817,3 +1817,185 @@ def test_factory_v2_buckets_are_static_private_grants():
         "k8s:io.kubernetes.pod.namespace": "factory",
         "app.kubernetes.io/name": "factory-artifacts-intsec",
     } in endpoints
+
+
+def test_storage_staging_profiles_and_manifests(monkeypatch):
+    import tomllib
+
+    import yaml
+
+    here = Path(__file__).parent
+    for toml_name in (
+        "garage-storage.toml",
+        "garage-snapshots-storage.toml",
+    ):
+        cfg = tomllib.loads((here / toml_name).read_text())
+        assert cfg["replication_factor"] == 1
+        assert cfg["consistency_mode"] == "consistent"
+        assert cfg["metadata_fsync"] is True
+        assert cfg["rpc_bind_addr"] == "127.0.0.1:3901"
+        assert cfg["rpc_public_addr"] == "127.0.0.1:3901"
+        assert "kubernetes_discovery" not in cfg
+        assert "s3_web" not in cfg
+
+    docs = [
+        d for d in yaml.safe_load_all((here / "garage-storage.yaml").read_text()) if d
+    ]
+    assert not any(d["kind"] in ("ClusterRole", "ClusterRoleBinding") for d in docs)
+    statefulsets = [d for d in docs if d["kind"] == "StatefulSet"]
+    assert {d["metadata"]["namespace"] for d in statefulsets} == {
+        "garage",
+        "garage-snapshots",
+    }
+    for sts in statefulsets:
+        assert sts["metadata"]["name"] == "garage-storage"
+        assert sts["spec"]["replicas"] == 1
+        pod_spec = sts["spec"]["template"]["spec"]
+        assert pod_spec["priorityClassName"] == "factory-platform"
+        assert pod_spec["automountServiceAccountToken"] is False
+        assert pod_spec["affinity"]["nodeAffinity"] == {
+            "requiredDuringSchedulingIgnoredDuringExecution": {
+                "nodeSelectorTerms": [
+                    {
+                        "matchExpressions": [
+                            {
+                                "key": "factory.jomcgi.dev/storage",
+                                "operator": "In",
+                                "values": ["true"],
+                            }
+                        ]
+                    }
+                ]
+            }
+        }
+    for job in (d for d in docs if d["kind"] == "Job"):
+        assert job["spec"]["activeDeadlineSeconds"] >= 1800
+        if job["metadata"]["name"] == "garage-migrate-copy":
+            pod = job["spec"]["template"]["spec"]
+            assert pod["restartPolicy"] == "Never"
+            script = pod["containers"][0]["command"][-1]
+            assert "--metadata" in script
+            assert "--bwlimit" in script
+
+    storage = load_profile(monkeypatch, "storage")
+    assert (storage.NODES, storage.QUORUM, storage.POD_PREFIX) == (
+        1,
+        1,
+        "garage-storage",
+    )
+    assert storage.READ_ONLY_SECRETS is True
+    assert storage.S3_ENDPOINT == "http://garage.garage.svc:3900"
+    assert storage.S3_DATA_ENDPOINT == "http://garage-storage.garage.svc:3900"
+
+    snap_storage = load_profile(monkeypatch, "snapshots-storage")
+    assert (snap_storage.NODES, snap_storage.QUORUM, snap_storage.POD_PREFIX) == (
+        1,
+        1,
+        "garage-storage",
+    )
+    assert snap_storage.READ_ONLY_SECRETS is True
+    assert snap_storage.S3_ENDPOINT == "http://garage.garage-snapshots.svc:3900"
+    assert (
+        snap_storage.S3_DATA_ENDPOINT
+        == "http://garage-storage.garage-snapshots.svc:3900"
+    )
+
+
+def test_storage_profile_never_mutates_consumer_secrets(monkeypatch):
+    storage = load_profile(monkeypatch, "storage")
+    imported = []
+
+    def k8s(method, path, body=None, metadata_only=False):
+        assert method == "GET", f"staging profile must never mutate {path}"
+        if path.endswith("/empty-s3"):
+            return {"data": {}}
+        return {
+            "data": {
+                "AWS_ACCESS_KEY_ID": storage.b64("GKexisting0000000000000000"),
+                "AWS_SECRET_ACCESS_KEY": storage.b64("a" * 64),
+            }
+        }
+
+    def garage(method, endpoint, body=None, query=None, missing_ok=False):
+        if endpoint == "GetKeyInfo":
+            return None
+        if endpoint == "ImportKey":
+            imported.append(body["name"])
+        return {}
+
+    monkeypatch.setattr(storage, "k8s", k8s)
+    monkeypatch.setattr(storage, "garage", garage)
+    storage.ensure_grant("b1", "factory-bundles", "factory", "empty-s3")
+    storage.ensure_grant("b1", "factory-bundles", "factory", "factory-bundles-s3")
+    assert imported == ["factory/factory-bundles-s3"]
+
+
+def test_migrate_keys_mints_scoped_expiring_keys_and_writes_env(monkeypatch, tmp_path):
+    env_file = tmp_path / "keys.env"
+    monkeypatch.setenv("SOURCE_ADMIN_URL", "http://src:3903")
+    monkeypatch.setenv("SOURCE_ADMIN_TOKEN", "src-tok")
+    monkeypatch.setenv("TARGET_ADMIN_URL", "http://dst:3903")
+    monkeypatch.setenv("TARGET_ADMIN_TOKEN", "dst-tok")
+    monkeypatch.setenv("MIGRATE_ENV_PATH", str(env_file))
+    monkeypatch.setenv("GARAGE_KEY_PROPAGATE_SECONDS", "0")
+
+    calls = []
+
+    def fake_call(
+        admin_url, token, method, endpoint, body=None, query=None, missing_ok=False
+    ):
+        calls.append((admin_url, method, endpoint, body, query))
+        if endpoint == "ListBuckets":
+            return [
+                {"id": "src-b1", "globalAliases": ["alpha"]},
+                {"id": "src-b2", "globalAliases": ["beta"]},
+                {"id": "src-orphan", "globalAliases": []},
+            ]
+        if endpoint == "ListKeys":
+            if admin_url == "http://src:3903":
+                return [{"id": "GKold", "name": "garage-migrate-src"}]
+            return []
+        if endpoint == "CreateKey":
+            prefix = "SRC" if admin_url == "http://src:3903" else "DST"
+            return {
+                "accessKeyId": f"GK{prefix}123",
+                "secretAccessKey": f"{prefix}-secret",
+            }
+        if endpoint == "GetBucketInfo":
+            return {"id": "dst-b1"} if query["globalAlias"] == "alpha" else None
+        if endpoint == "CreateBucket":
+            return {"id": "dst-b2"}
+        return {}
+
+    monkeypatch.setattr(INIT, "_garage_call", fake_call)
+    INIT.migrate_keys()
+
+    # Leftover key deleted on source.
+    assert ("http://src:3903", "POST", "DeleteKey", None, {"id": "GKold"}) in calls
+    # Missing target bucket created.
+    assert (
+        "http://dst:3903",
+        "POST",
+        "CreateBucket",
+        {"globalAlias": "beta"},
+        None,
+    ) in calls
+    # Source key is strictly read-only; target key is readwrite without owner.
+    src_allows = [
+        c[3] for c in calls if c[0] == "http://src:3903" and c[2] == "AllowBucketKey"
+    ]
+    dst_allows = [
+        c[3] for c in calls if c[0] == "http://dst:3903" and c[2] == "AllowBucketKey"
+    ]
+    assert all(
+        a["permissions"] == {"read": True, "write": False, "owner": False}
+        for a in src_allows
+    )
+    assert all(
+        a["permissions"] == {"read": True, "write": True, "owner": False}
+        for a in dst_allows
+    )
+    text = env_file.read_text()
+    assert "export RCLONE_CONFIG_SRC_ACCESS_KEY_ID=GKSRC123" in text
+    assert "export RCLONE_CONFIG_DST_ACCESS_KEY_ID=GKDST123" in text
+    assert "BUCKETS='alpha beta'" in text

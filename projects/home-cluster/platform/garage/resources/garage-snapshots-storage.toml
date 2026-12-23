@@ -1,0 +1,24 @@
+# Single-node RF=1 snapshot Garage configuration for the dedicated storage node
+# (garage-storage.yaml). Runs standalone with no Kubernetes peer discovery so
+# it can stage beside the two-node snapshot cluster before cutover.
+metadata_dir = "/var/lib/garage/meta"
+data_dir = "/var/lib/garage/data"
+db_engine = "lmdb"
+metadata_fsync = true
+metadata_auto_snapshot_interval = "24h"
+
+replication_factor = 1
+consistency_mode = "consistent"
+# The objectstore plugin already compresses snapshots with zstd.
+compression_level = "none"
+
+rpc_bind_addr = "127.0.0.1:3901"
+rpc_public_addr = "127.0.0.1:3901"
+bootstrap_peers = []
+
+[s3_api]
+api_bind_addr = "0.0.0.0:3900"
+s3_region = "garage"
+
+[admin]
+api_bind_addr = "0.0.0.0:3903"

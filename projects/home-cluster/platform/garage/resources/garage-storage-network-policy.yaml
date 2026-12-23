@@ -1,0 +1,97 @@
+# Network policies for the staged single-node RF=1 Garage pods on storage-1
+# and the temporary rclone migration copy Jobs.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+  name: garage-storage
+  namespace: garage
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: garage-storage
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: garage-init
+        - matchLabels:
+            app.kubernetes.io/name: garage-migrate-copy
+      toPorts:
+        - ports:
+            - port: "3903"
+              protocol: TCP
+            - port: "3900"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+  name: garage-migrate-copy
+  namespace: garage
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: garage-migrate-copy
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: garage
+        - matchLabels:
+            app.kubernetes.io/name: garage-storage
+      toPorts:
+        - ports:
+            - port: "3903"
+              protocol: TCP
+            - port: "3900"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+  name: garage-storage
+  namespace: garage-snapshots
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: garage-storage
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: garage-init
+        - matchLabels:
+            app.kubernetes.io/name: garage-migrate-copy
+      toPorts:
+        - ports:
+            - port: "3903"
+              protocol: TCP
+            - port: "3900"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+  name: garage-migrate-copy
+  namespace: garage-snapshots
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: garage-migrate-copy
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: garage
+        - matchLabels:
+            app.kubernetes.io/name: garage-storage
+      toPorts:
+        - ports:
+            - port: "3903"
+              protocol: TCP
+            - port: "3900"
+              protocol: TCP

@@ -32,6 +32,16 @@ spec:
               protocol: TCP
             - port: "3900"
               protocol: TCP
+    # Temporary storage-1 migration copy Job (garage-storage.yaml).
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: garage-migrate-copy
+      toPorts:
+        - ports:
+            - port: "3903"
+              protocol: TCP
+            - port: "3900"
+              protocol: TCP
     # Substrate's actor snapshots and staged assets (ate-snapshots): the
     # snapshot sidecars of the API server and the atelets, and the Jobs
     # that stage assets.
@@ -93,5 +103,14 @@ spec:
             - port: "3903"
               protocol: TCP
             # S3, for the bucket's lifecycle rule only (garage_init.py LIFECYCLE).
+            - port: "3900"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: garage-storage
+      toPorts:
+        - ports:
+            - port: "3903"
+              protocol: TCP
             - port: "3900"
               protocol: TCP
