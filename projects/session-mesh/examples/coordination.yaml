@@ -1,0 +1,27 @@
+# Wedge 2. Use the local runtime fixture or set a gRPC endpoint.
+cluster:
+  data_region: eu-west-1
+  net_ticktime_ms: 10000
+  revocation_bound_ms: 30000
+wedges:
+  coordination: { enabled: true }
+  ingress: { enabled: false }
+extensions:
+  rate_lease: { enabled: false, refresh_ms: 5000, ttl_ms: 20000 }
+  acp: { enabled: false }
+  room: { enabled: false }
+  service_pool: { enabled: false }
+  meter: { enabled: false, bucket_pct: 10, outage_fallback_units: 0 }
+adapters:
+  runtime: { transport: grpc, endpoint: "127.0.0.1:50051" }
+  provisioner: { transport: grpc, endpoint: null }
+  meter: { transport: grpc, endpoint: null }
+  mailbox_store: { backend: memory }
+  route_store: { backend: runtime_derived }
+limits:
+  max_payload_bytes: 65536
+  mailbox_max_msgs: 256
+  mailbox_max_bytes: 1048576
+  wake_timeout_ms: 15000
+  wake_bulkhead_max: 64
+  max_sessions: 1000

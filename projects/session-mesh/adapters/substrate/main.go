@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/jomcgi/homelab/projects/session-mesh/proto/mesh/v1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 )
 
 // Tenant names and addresses are fixture data, including in the local example.
@@ -83,8 +86,35 @@ func loadServer(path string) (*server, error) {
 func main() {
 	listen := flag.String("listen", "127.0.0.1:0", "TCP address for the gRPC server")
 	path := flag.String("fixture", "", "JSON fixture file (defaults to local example)")
+	api := flag.String("api-url", "", "Substrate API base URL")
+	router := flag.String("router-base-url", "", "runtime router base URL")
+	tenant := flag.String("tenant-id", "", "tenant served by this adapter")
+	tokenEnv := flag.String("api-token-env", "", "optional environment variable with the API bearer token")
+	meter := flag.String("meter-endpoint", "", "local gRPC meter target (host:port or unix:///path) for trusted JSON samples on stdin")
 	flag.Parse()
-	adapter, err := loadServer(*path)
+	var adapter adapterServer
+	var err error
+	if *api == "" && *router == "" && *tenant == "" && *tokenEnv == "" && *meter == "" {
+		adapter, err = loadServer(*path)
+	} else if *path != "" {
+		log.Fatal("cannot combine a fixture with live API settings")
+	} else {
+		var live *httpBackend
+		live, err = newHTTPBackend(*api, *router, *tenant, *tokenEnv)
+		adapter = live
+		if err == nil && *meter != "" {
+			conn, dialErr := grpc.NewClient(*meter, grpc.WithTransportCredentials(insecure.NewCredentials()))
+			if dialErr != nil {
+				log.Fatal("invalid meter endpoint")
+			}
+			defer conn.Close()
+			go func() {
+				if err := live.streamComputeSamples(context.Background(), os.Stdin, meshv1.NewMeterServiceClient(conn)); err != nil {
+					log.Printf("compute sample stream stopped (%s)", status.Code(err))
+				}
+			}()
+		}
+	}
 	if err != nil {
 		log.Fatal(err)
 	}

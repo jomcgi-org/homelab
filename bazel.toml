@@ -223,6 +223,7 @@ allow_manual_build_files = [
     "projects/session-mesh/adapters/kubernetes/BUILD",
     "projects/session-mesh/adapters/meter/BUILD",
     "projects/session-mesh/adapters/substrate/BUILD",
+    "projects/session-mesh/chart/BUILD",
     "projects/session-mesh/control/BUILD",
     "projects/session-mesh/proto/mesh/v1/BUILD",
     "projects/shared/helm/factory-library/BUILD",

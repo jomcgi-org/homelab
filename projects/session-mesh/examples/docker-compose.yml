@@ -1,0 +1,67 @@
+# Local development only. The credentials below are public test fixtures.
+name: session-mesh
+services:
+  session-mesh:
+    build: { context: .., dockerfile: examples/Dockerfile, target: control }
+    depends_on: [substrate-adapter, meter-adapter]
+    environment:
+      MESH_CONFIG: /etc/mesh/ingress.yaml
+      MESH_POLICY: /etc/mesh/multi-zone-policy.yaml
+      MESH_METER_DATA_DIR: /var/lib/mesh/outbox
+      ERL_CRASH_DUMP_BYTES: "0"
+      MESH_INGRESS_MODE: ${MESH_INGRESS_MODE:-ext_authz}
+      ROUTES: ${ROUTES:-100}
+    ports:
+      - "127.0.0.1:4000:4000"
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./ingress.yaml:/etc/mesh/ingress.yaml:ro
+      - ./multi-zone-policy.yaml:/etc/mesh/multi-zone-policy.yaml:ro
+      - bootstrap:/run/mesh
+      - outbox:/var/lib/mesh/outbox
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "test -s /run/mesh/envoy.yaml && curl -fsS http://127.0.0.1:4000/healthz",
+        ]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  envoy:
+    image: envoyproxy/envoy:v1.40.2
+    network_mode: service:session-mesh
+    depends_on:
+      session-mesh: { condition: service_healthy }
+    command: ["envoy", "-c", "/run/mesh/envoy.yaml", "--concurrency", "2"]
+    volumes:
+      - bootstrap:/run/mesh:ro
+  substrate-adapter:
+    build: { context: .., dockerfile: examples/Dockerfile, target: substrate }
+    command: ["-listen=:50051", "-fixture=/runtime.json"]
+    volumes:
+      - ./runtime.json:/runtime.json:ro
+  meter-adapter:
+    build: { context: .., dockerfile: examples/Dockerfile, target: meter }
+    depends_on:
+      postgres: { condition: service_healthy }
+    command:
+      - -listen=:50052
+      - -postgres-dsn=postgres://mesh:local@postgres/mesh?sslmode=disable
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: mesh
+      POSTGRES_PASSWORD: local
+      POSTGRES_DB: mesh
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "mesh"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    volumes:
+      - ledger:/var/lib/postgresql/data
+volumes:
+  bootstrap: {}
+  ledger: {}
+  outbox: {}

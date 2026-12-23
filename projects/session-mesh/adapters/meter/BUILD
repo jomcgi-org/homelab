@@ -7,12 +7,15 @@ go_library(
     srcs = [
         "ledger.go",
         "main.go",
+        "postgres.go",
         "server.go",
     ],
+    embedsrcs = ["schema.sql"],
     importpath = "github.com/jomcgi/homelab/projects/session-mesh/adapters/meter",
     visibility = ["//visibility:private"],
     deps = [
         "//projects/session-mesh/proto/mesh/v1:meshv1",
+        "@com_github_lib_pq//:pq",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
@@ -29,7 +32,12 @@ go_binary(
 
 go_test(
     name = "meter_test",
-    srcs = ["server_test.go"],
+    size = "medium",
+    srcs = [
+        "postgres_test.go",
+        "server_test.go",
+    ],
+    data = ["@postgres_test//:postgres"],
     embed = [":meter_lib"],
     deps = [
         "//projects/session-mesh/proto/mesh/v1:meshv1",

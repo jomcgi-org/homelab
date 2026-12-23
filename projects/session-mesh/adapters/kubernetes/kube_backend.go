@@ -1,0 +1,517 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jomcgi/homelab/projects/session-mesh/proto/mesh/v1"
+	"golang.org/x/sync/singleflight"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+const (
+	routeLabel = "mesh.io/route-id"
+	roleLabel  = "mesh.io/attested-role"
+)
+
+// Reject selector operators and path separators before constructing API URLs.
+var (
+	resourceName  = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$`)
+	namespaceName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
+	labelValue    = regexp.MustCompile(`^[a-zA-Z0-9]([-a-zA-Z0-9_.]{0,61}[a-zA-Z0-9])?$`)
+)
+
+type kubeBackend struct {
+	meshv1.UnimplementedRuntimeServiceServer
+	meshv1.UnimplementedProvisionerServiceServer
+	api, ns, tenant, token string
+	client                 http.Client
+	flights                singleflight.Group
+	parked                 sync.Map // actor UID -> suspendedPod
+}
+
+func newKubeBackend(api, ns, tenant, tokenEnv string) (*kubeBackend, error) {
+	u, err := url.Parse(api)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return nil, fmt.Errorf("expected an HTTP(S) Kubernetes API base URL")
+	}
+	if !namespaceName.MatchString(ns) || !labelValue.MatchString(tenant) {
+		return nil, fmt.Errorf("live API requires a valid --kube-namespace and --tenant-id")
+	}
+	token := strings.TrimSpace(os.Getenv(tokenEnv))
+	if token == "" {
+		return nil, fmt.Errorf("missing Kubernetes token environment variable")
+	}
+	b := &kubeBackend{api: strings.TrimRight(api, "/"), ns: ns, tenant: tenant, token: token}
+	b.client.Timeout = 15 * time.Second
+	b.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return b, nil
+}
+
+var unauthenticated = status.Error(codes.Unauthenticated, "invalid credential")
+
+func (b *kubeBackend) call(ctx context.Context, method, path string, body, result any) error {
+	var buf bytes.Buffer
+	if body != nil {
+		if err := json.NewEncoder(&buf).Encode(body); err != nil {
+			return status.Error(codes.Internal, "invalid API request")
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, method, b.api+path, &buf)
+	if err != nil {
+		return status.Error(codes.Internal, "invalid API URL")
+	}
+	req.Header.Set("Authorization", "Bearer "+b.token)
+	if method == http.MethodPatch {
+		req.Header.Set("Content-Type", "application/merge-patch+json")
+	} else if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := b.client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return status.FromContextError(ctx.Err()).Err()
+		}
+		return status.Error(codes.Unavailable, "Kubernetes API unavailable")
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusNotFound, http.StatusConflict:
+		return missing
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return unauthenticated
+	}
+	if resp.StatusCode/100 != 2 {
+		return status.Errorf(codes.Unavailable, "Kubernetes API returned %d", resp.StatusCode)
+	}
+	if result != nil && json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(result) != nil {
+		return status.Error(codes.Unavailable, "invalid Kubernetes API response")
+	}
+	return nil
+}
+
+func (b *kubeBackend) core(resource string) string {
+	return "/api/v1/namespaces/" + b.ns + "/" + resource
+}
+
+type objectMeta struct {
+	Name, Namespace, UID, ResourceVersion, DeletionTimestamp string
+	Generation                                               int64
+	Labels                                                   map[string]string
+}
+
+func (b *kubeBackend) owns(m objectMeta) bool {
+	return m.Namespace == b.ns && m.Labels[tenantLabel] == b.tenant && m.DeletionTimestamp == ""
+}
+
+type kubePod struct {
+	Metadata objectMeta
+	Spec     struct {
+		ServiceAccountName string
+		Containers         []struct {
+			Name  string
+			Ports []struct {
+				Name, Protocol string
+				ContainerPort  int
+			}
+		}
+	}
+	Status struct {
+		PodIP, Phase      string
+		Conditions        []struct{ Type, Status string }
+		ContainerStatuses []struct {
+			Name, ContainerID string
+		}
+	}
+}
+
+// Use the primary container's runtime ID so a restart in the same Pod
+// fences the old activation. A Pod UID is the fallback for runtimes without it.
+func (p *kubePod) binding() *meshv1.RuntimeBinding {
+	id := p.Metadata.UID
+	for _, c := range p.Status.ContainerStatuses {
+		if len(p.Spec.Containers) == 0 || c.Name == p.Spec.Containers[0].Name {
+			if c.ContainerID != "" {
+				id = c.ContainerID
+			}
+			break
+		}
+	}
+	return &meshv1.RuntimeBinding{ActorUid: p.Metadata.Labels[actorLabel], ActivationId: id, RuntimeRef: p.Metadata.UID}
+}
+
+func (p *kubePod) ready() bool {
+	if p.Metadata.UID == "" || net.ParseIP(p.Status.PodIP) == nil || p.Status.Phase != "Running" {
+		return false
+	}
+	for _, c := range p.Status.Conditions {
+		if c.Type == "Ready" {
+			return c.Status == "True"
+		}
+	}
+	return false
+}
+
+// TokenReview does not return the expiry. Limit the verification lifetime
+// and use the reviewed token's exp only to shorten it.
+func reviewedExpiry(token string) time.Time {
+	expiry := time.Now().Add(30 * time.Second)
+	if parts := strings.Split(token, "."); len(parts) == 3 {
+		raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+		var claims struct{ Exp *int64 }
+		if err == nil && json.Unmarshal(raw, &claims) == nil && claims.Exp != nil {
+			if t := time.Unix(*claims.Exp, 0); t.Before(expiry) {
+				return t
+			}
+		}
+	}
+	return expiry
+}
+
+func (b *kubeBackend) VerifyCaller(ctx context.Context, r *meshv1.VerifyCallerRequest) (*meshv1.VerifyCallerResponse, error) {
+	if r.GetCredential() == "" {
+		return nil, unauthenticated
+	}
+	body := map[string]any{"apiVersion": "authentication.k8s.io/v1", "kind": "TokenReview", "spec": map[string]string{"token": r.Credential}}
+	var review struct {
+		Status struct {
+			Authenticated bool
+			User          struct {
+				Username, UID string
+				Groups        []string
+				Extra         map[string][]string
+			}
+		}
+	}
+	if err := b.call(ctx, http.MethodPost, "/apis/authentication.k8s.io/v1/tokenreviews", body, &review); err != nil {
+		return nil, err
+	}
+	user := review.Status.User
+	name, ok := strings.CutPrefix(user.Username, "system:serviceaccount:"+b.ns+":")
+	if !review.Status.Authenticated || !ok || !resourceName.MatchString(name) {
+		return nil, unauthenticated
+	}
+	p := &meshv1.Principal{ActorId: name, TenantId: b.tenant, Groups: user.Groups, ExpiresAt: timestamppb.New(reviewedExpiry(r.Credential))}
+	names, ids := user.Extra["authentication.kubernetes.io/pod-name"], user.Extra["authentication.kubernetes.io/pod-uid"]
+	var meta objectMeta
+	if len(names) != 0 || len(ids) != 0 {
+		if len(names) != 1 || len(ids) != 1 || !resourceName.MatchString(names[0]) || ids[0] == "" {
+			return nil, unauthenticated
+		}
+		var pod kubePod
+		if err := b.call(ctx, http.MethodGet, b.core("pods/"+names[0]), nil, &pod); err != nil {
+			if status.Code(err) == codes.NotFound {
+				return nil, unauthenticated
+			}
+			return nil, err
+		}
+		meta = pod.Metadata
+		if meta.Name != names[0] || meta.UID != ids[0] || pod.Spec.ServiceAccountName != name || !labelValue.MatchString(meta.Labels[actorLabel]) {
+			return nil, unauthenticated
+		}
+		p.RuntimeBinding = pod.binding()
+	} else {
+		var account struct{ Metadata objectMeta }
+		if err := b.call(ctx, http.MethodGet, b.core("serviceaccounts/"+name), nil, &account); err != nil {
+			if status.Code(err) == codes.NotFound {
+				return nil, unauthenticated
+			}
+			return nil, err
+		}
+		meta = account.Metadata
+		if meta.Name != name || user.UID == "" || meta.UID != user.UID {
+			return nil, unauthenticated
+		}
+	}
+	if !b.owns(meta) || meta.Labels[zoneLabel] == "" || !p.ExpiresAt.AsTime().After(time.Now()) {
+		return nil, unauthenticated
+	}
+	p.Zone = meta.Labels[zoneLabel]
+	if role := meta.Labels[roleLabel]; role != "" {
+		p.AttestedTopics = []*meshv1.Topic{{Kind: "role", Key: role, Source: meshv1.Topic_ATTESTED}}
+	}
+	return &meshv1.VerifyCallerResponse{Principal: p}, nil
+}
+
+func selector(label, id string) string { return "?labelSelector=" + url.QueryEscape(label+"="+id) }
+
+// A durable actor has at most one live Pod. Do not pick an arbitrary
+// activation during rollout or use a selector as proof of ownership.
+func (b *kubeBackend) pod(ctx context.Context, uid string) (*kubePod, error) {
+	var list struct{ Items []kubePod }
+	if err := b.call(ctx, http.MethodGet, b.core("pods")+selector(actorLabel, uid), nil, &list); err != nil {
+		return nil, err
+	}
+	var found *kubePod
+	for i := range list.Items {
+		p := &list.Items[i]
+		if p.Metadata.DeletionTimestamp != "" {
+			continue
+		}
+		if !b.owns(p.Metadata) || p.Metadata.Labels[actorLabel] != uid || p.Metadata.UID == "" {
+			return nil, missing
+		}
+		if found != nil {
+			return nil, status.Error(codes.Unavailable, "multiple actor pods")
+		}
+		found = p
+	}
+	return found, nil
+}
+
+func (b *kubeBackend) ResolveEndpoint(ctx context.Context, r *meshv1.ResolveEndpointRequest) (*meshv1.ResolveEndpointResponse, error) {
+	if r.TenantId != b.tenant || !labelValue.MatchString(r.ActorUid) {
+		return nil, missing
+	}
+	p, err := b.pod(ctx, r.ActorUid)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil {
+		d, err := b.deployment(ctx, r.ActorUid)
+		if err != nil {
+			return nil, err
+		}
+		parked := b.parkedBinding(d)
+		if parked == nil || (r.ActivationId != "" && parked.ActivationId != r.ActivationId) {
+			return nil, missing
+		}
+		return &meshv1.ResolveEndpointResponse{RuntimeBinding: parked, Parked: true}, nil
+	}
+	binding := p.binding()
+	if r.ActivationId != "" && binding.ActivationId != r.ActivationId {
+		return nil, missing
+	}
+	if !p.ready() {
+		return nil, status.Error(codes.Unavailable, "pod is not ready")
+	}
+	for _, container := range p.Spec.Containers {
+		for _, port := range container.Ports {
+			if (r.Endpoint == "" || r.Endpoint == port.Name) && (port.Protocol == "" || port.Protocol == "TCP") && port.ContainerPort > 0 && port.ContainerPort <= 65535 {
+				uri := "http://" + net.JoinHostPort(p.Status.PodIP, strconv.Itoa(port.ContainerPort))
+				return &meshv1.ResolveEndpointResponse{RuntimeBinding: binding, UpstreamUri: uri}, nil
+			}
+		}
+	}
+	return nil, missing
+}
+
+func (b *kubeBackend) LookupRoute(ctx context.Context, r *meshv1.LookupRouteRequest) (*meshv1.LookupRouteResponse, error) {
+	if r.TenantId != b.tenant || !labelValue.MatchString(r.RouteId) {
+		return nil, missing
+	}
+	var list struct {
+		Items []struct {
+			Metadata objectMeta
+			Spec     struct {
+				Selector map[string]string
+				Ports    []struct {
+					Name, Protocol string
+					Port           int
+				}
+			}
+		}
+	}
+	if err := b.call(ctx, http.MethodGet, b.core("services")+selector(routeLabel, r.RouteId), nil, &list); err != nil {
+		return nil, err
+	}
+	if len(list.Items) != 1 {
+		return nil, missing
+	}
+	s := list.Items[0]
+	m := s.Metadata
+	if !b.owns(m) || m.Labels[routeLabel] != r.RouteId || m.Labels[zoneLabel] == "" || !resourceName.MatchString(m.Name) || len(s.Spec.Ports) == 0 {
+		return nil, missing
+	}
+	actor := s.Spec.Selector[actorLabel]
+	if actor == "" {
+		actor = m.Labels[actorLabel]
+	}
+	if !labelValue.MatchString(actor) || (m.Labels[actorLabel] != "" && actor != m.Labels[actorLabel]) || (s.Spec.Selector[tenantLabel] != "" && s.Spec.Selector[tenantLabel] != b.tenant) {
+		return nil, missing
+	}
+	port := s.Spec.Ports[0]
+	if port.Port < 1 || port.Port > 65535 || (port.Protocol != "" && port.Protocol != "TCP") {
+		return nil, missing
+	}
+	return &meshv1.LookupRouteResponse{
+		TenantId: b.tenant, ActorUid: actor, Zone: m.Labels[zoneLabel],
+		Endpoint:   fmt.Sprintf("http://%s.%s.svc:%d", m.Name, b.ns, port.Port),
+		RouteEpoch: uint64(max(1, m.Generation)),
+	}, nil
+}
+
+type deployment struct {
+	Metadata objectMeta
+	Spec     struct{ Replicas int }
+}
+
+func (b *kubeBackend) deployments() string {
+	return "/apis/apps/v1/namespaces/" + b.ns + "/deployments"
+}
+
+func (b *kubeBackend) deployment(ctx context.Context, uid string) (*deployment, error) {
+	var list struct{ Items []deployment }
+	if err := b.call(ctx, http.MethodGet, b.deployments()+selector(actorLabel, uid), nil, &list); err != nil {
+		return nil, err
+	}
+	if len(list.Items) != 1 {
+		return nil, missing
+	}
+	d := &list.Items[0]
+	m := d.Metadata
+	if !b.owns(m) || m.Labels[actorLabel] != uid || !resourceName.MatchString(m.Name) || m.UID == "" || m.ResourceVersion == "" {
+		return nil, missing
+	}
+	return d, nil
+}
+
+func (b *kubeBackend) scale(ctx context.Context, d *deployment, n int) error {
+	// Fence a concurrent Deployment replacement or change of ownership.
+	body := map[string]any{"metadata": map[string]string{"resourceVersion": d.Metadata.ResourceVersion}, "spec": map[string]int{"replicas": n}}
+	return b.call(ctx, http.MethodPatch, b.deployments()+"/"+d.Metadata.Name+"/scale", body, nil)
+}
+
+type suspendedPod struct {
+	deploymentUID      string
+	generation         int64
+	podUID, activation string
+}
+
+// Keep the last activation at zero replicas. A replacement Deployment, or
+// another scale cycle, must never inherit a previous activation fence.
+func (b *kubeBackend) parkedBinding(d *deployment) *meshv1.RuntimeBinding {
+	uid := d.Metadata.Labels[actorLabel]
+	v, ok := b.parked.Load(uid)
+	if !ok || d.Spec.Replicas != 0 {
+		return nil
+	}
+	s := v.(suspendedPod)
+	if s.deploymentUID != d.Metadata.UID || s.generation != d.Metadata.Generation {
+		return nil
+	}
+	return &meshv1.RuntimeBinding{ActorUid: uid, ActivationId: s.activation, RuntimeRef: s.podUID}
+}
+
+func (b *kubeBackend) scaleUp(ctx context.Context, uid, activation string) (*meshv1.RuntimeBinding, error) {
+	d, err := b.deployment(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	parked := b.parkedBinding(d)
+	if activation != "" {
+		current := parked
+		if current == nil {
+			p, err := b.pod(ctx, uid)
+			if err != nil {
+				return nil, err
+			}
+			if p == nil {
+				return nil, missing
+			}
+			current = p.binding()
+		}
+		if current.ActivationId != activation {
+			return nil, missing
+		}
+	}
+	if err := b.scale(ctx, d, 1); err != nil {
+		return nil, err
+	}
+	// Scale completes before the scheduler creates the Pod.
+	wait, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	for {
+		p, err := b.pod(wait, uid)
+		if err != nil {
+			return nil, err
+		}
+		if p != nil && p.ready() && (parked == nil || p.Metadata.UID != parked.RuntimeRef) {
+			b.parked.Delete(uid)
+			return p.binding(), nil
+		}
+		select {
+		case <-wait.Done():
+			return nil, status.FromContextError(wait.Err()).Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func (b *kubeBackend) activate(ctx context.Context, tenant, uid, activation string) (*meshv1.RuntimeBinding, error) {
+	if tenant != b.tenant || !labelValue.MatchString(uid) {
+		return nil, missing
+	}
+	// The tenant is fixed and an actor label cannot contain a colon.
+	result := b.flights.DoChan(uid+":"+activation, func() (any, error) { return b.scaleUp(ctx, uid, activation) })
+	select {
+	case <-ctx.Done():
+		return nil, status.FromContextError(ctx.Err()).Err()
+	case res := <-result:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		current := res.Val.(*meshv1.RuntimeBinding)
+		return &meshv1.RuntimeBinding{ActorUid: uid, ActivationId: current.ActivationId, RuntimeRef: current.RuntimeRef}, nil
+	}
+}
+
+func (b *kubeBackend) Wake(ctx context.Context, r *meshv1.WakeRequest) (*meshv1.WakeResponse, error) {
+	if r.ActivationId == "" {
+		return nil, missing
+	}
+	binding, err := b.activate(ctx, r.TenantId, r.ActorUid, r.ActivationId)
+	if err != nil {
+		return nil, err
+	}
+	return &meshv1.WakeResponse{RuntimeBinding: binding}, nil
+}
+
+func (b *kubeBackend) EnsureActor(ctx context.Context, r *meshv1.EnsureActorRequest) (*meshv1.EnsureActorResponse, error) {
+	binding, err := b.activate(ctx, r.TenantId, r.ActorId, "")
+	if err != nil {
+		return nil, err
+	}
+	return &meshv1.EnsureActorResponse{RuntimeBinding: binding}, nil
+}
+
+func (b *kubeBackend) Suspend(ctx context.Context, r *meshv1.SuspendRequest) (*meshv1.SuspendResponse, error) {
+	if r.TenantId != b.tenant || !labelValue.MatchString(r.ActorUid) || r.ActivationId == "" {
+		return nil, missing
+	}
+	d, err := b.deployment(ctx, r.ActorUid)
+	if err != nil {
+		return nil, err
+	}
+	p, err := b.pod(ctx, r.ActorUid)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil || p.binding().ActivationId != r.ActivationId {
+		return nil, missing
+	}
+	if err := b.scale(ctx, d, 0); err != nil {
+		return nil, err
+	}
+	generation := d.Metadata.Generation
+	if d.Spec.Replicas != 0 {
+		generation++
+	}
+	b.parked.Store(r.ActorUid, suspendedPod{d.Metadata.UID, generation, p.Metadata.UID, r.ActivationId})
+	return &meshv1.SuspendResponse{}, nil
+}

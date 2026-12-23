@@ -1,0 +1,33 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "session-mesh.fullname" . }}
+  labels:
+    {{- include "session-mesh.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "session-mesh.selector" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "session-mesh.fullname" . }}-peers
+  labels:
+    {{- include "session-mesh.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "session-mesh.selector" . | nindent 4 }}
+  ports:
+    - name: epmd
+      port: {{ .Values.service.epmdPort }}
+      targetPort: epmd
+    - name: distribution
+      port: {{ .Values.service.distPort }}
+      targetPort: distribution

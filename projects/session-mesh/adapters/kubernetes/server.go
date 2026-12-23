@@ -21,6 +21,12 @@ const (
 	topicsLabel = "mesh.io/attested-topics"
 )
 
+// Fixture and live backends expose the same two gRPC services.
+type adapterServer interface {
+	meshv1.RuntimeServiceServer
+	meshv1.ProvisionerServiceServer
+}
+
 type server struct {
 	meshv1.UnimplementedRuntimeServiceServer
 	meshv1.UnimplementedProvisionerServiceServer
