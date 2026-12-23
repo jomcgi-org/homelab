@@ -51,6 +51,15 @@ spec:
             httpGet:
               path: /metrics
               port: metrics
+          # /healthz fails when no batch ended in the last 15 minutes. The server
+          # answers after the model loads, and this probe allows four minutes.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 60
+            timeoutSeconds: 5
+            failureThreshold: 5
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
