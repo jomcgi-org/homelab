@@ -9,9 +9,6 @@
 # so ephemeral PR runners fork in ~500ms with a hot Skyframe JVM.
 set -euo pipefail
 
-export HOME="${HOME:-/tmp}"
-export USER="${USER:-root}"
-
 ws="${BAZEL_WARM_WORKSPACE:-/ws}"
 install_base="${BAZEL_INSTALL_BASE:-/bazel-install}"
 out_root="${BAZEL_OUTPUT_USER_ROOT:-/bazel-out}"
@@ -19,7 +16,17 @@ repo_url="${BAZEL_WARM_REPO_URL:-https://github.com/jomcgi-org/homelab.git}"
 target_rev="${TARGET_REVISION:?TARGET_REVISION must be set by ate-ci-runner agent}"
 endpoint="${NATIVELINK_ENDPOINT:?NATIVELINK_ENDPOINT must be set by tagRefresh}"
 
-mkdir -p "${ws}" "${out_root}"
+# Keep HOME, TMPDIR, and Go caches on the host-backed /bazel-out DurableDir
+# instead of gVisor's RAM-backed root/tmpfs overlay (which otherwise fills the
+# 10 GiB actor cgroup with ~7 GiB of downloaded/unpacked external repo files).
+warm_tmp="${out_root}/.warm-tmp"
+warm_home="${out_root}/.warm-home"
+mkdir -p "${ws}" "${out_root}" "${warm_tmp}" "${warm_home}"
+export HOME="${warm_home}"
+export TMPDIR="${warm_tmp}"
+export GOPATH="${warm_home}/go"
+export GOCACHE="${warm_home}/go-build"
+export USER="${USER:-root}"
 
 # ---- 1. Incremental git sync into /ws ------------------------------------
 if [[ ! -d "${ws}/.git" ]]; then
@@ -36,7 +43,7 @@ fi
 # ---- 2. Build pure-Go /usr/bin/homelab-gazelle once per lineage ----------
 gazelle_out="${out_root}/.gazelle-build"
 tmp_gazelle="${out_root}/.gazelle-extract"
-trap 'rm -rf "${gazelle_out}" "${tmp_gazelle}"' EXIT
+trap 'rm -rf "${gazelle_out}" "${tmp_gazelle}" "${warm_tmp}" "${warm_home}"' EXIT
 rm -rf "${gazelle_out}" "${tmp_gazelle}"
 
 gazelle_hash="$(
@@ -197,7 +204,7 @@ fi
 	//bazel/helm/gazelle:gazelle_test
 
 # ---- 5. Record warm Skyframe JVM metadata for PR runner verification -----
-rm -rf "${out_root}"/*/sandbox
+rm -rf "${warm_tmp}" "${warm_home}" "${out_root}"/*/sandbox
 server_pid="$("${bazel_cmd[@]}" info server_pid | tail -n 1 | tr -d '[:space:]')"
 printf '%s\n' "${server_pid}" >"${out_root}/.seed-server-pid"
 printf '%s\n' "${target_rev}" >"${out_root}/.seed-commit"

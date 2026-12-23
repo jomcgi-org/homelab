@@ -105,6 +105,7 @@ spec:
                 - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"
             initialDelaySeconds: 2
             periodSeconds: 10
+            timeoutSeconds: 5
           livenessProbe:
             exec:
               command:
@@ -113,12 +114,13 @@ spec:
                 - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"
             initialDelaySeconds: 5
             periodSeconds: 20
+            timeoutSeconds: 5
           resources:
             requests:
               cpu: 10m
               memory: 32Mi
             limits:
-              cpu: 100m
+              cpu: 200m
               memory: 64Mi
           securityContext:
             allowPrivilegeEscalation: false
