@@ -282,6 +282,32 @@ RESUMES = 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-ser
             )
             for count, expected in (("100x10", PASS), ("101x10", FAIL))
         ),
+        # A policy without a refusal has no series, so its pass needs a scrape.
+        *(
+            (
+                "EdgeSignInRefused",
+                {"policy": "a"},
+                {
+                    'up{job="edge-proxy",pod="edge-a"}': up,
+                    f'policy:edge_sign_in_refused_since_seconds{{policy="{policy}"}}': since,
+                },
+                expected,
+            )
+            for up, policy, since, expected in (
+                ("1x10", "b", "300x10", PASS),
+                ("0x10", "b", "300x10", UNKNOWN),
+                ("1x10", "a", "301x10", PASS),
+                ("1x10", "a", "300x10", FAIL),
+            )
+        ),
+        (
+            "EdgeKeyReadsFailing",
+            {},
+            {
+                'envoy_http_jwt_authn_jwks_fetch_failed{job="edge-proxy",pod="edge-a"}': "7x10"
+            },
+            PASS,
+        ),
         ("PodsUnschedulable", {}, {POD_INFO: "1x10"}, PASS),
         ("CPURequestsBlockScheduling", {}, {POD_INFO: "1x10"}, PASS),
         ("ArgoCDHealFailed", {"name": "app"}, {HEALER_POLL: "0+60x10"}, PASS),

@@ -2082,6 +2082,8 @@ emptyDir: a restart forgets them.
 | [CertificateNotRenewed](https://factory-runbooks.jomcgi.dev/CertificateNotRenewed) | [certificates](platform/prometheus/resources/rules/certificates.md) |
 | [CloudflareCredentialRefused](https://factory-runbooks.jomcgi.dev/CloudflareCredentialRefused) | [cloudflare](platform/prometheus/resources/rules/cloudflare.md) |
 | [CloudflarePublishFailing](https://factory-runbooks.jomcgi.dev/CloudflarePublishFailing) | [cfgate](platform/prometheus/resources/rules/cfgate.md) |
+| [EdgeKeyReadsFailing](https://factory-runbooks.jomcgi.dev/EdgeKeyReadsFailing) | [edge-sign-in](platform/prometheus/resources/rules/edge-sign-in.md) |
+| [EdgeSignInRefused](https://factory-runbooks.jomcgi.dev/EdgeSignInRefused) | [edge-sign-in](platform/prometheus/resources/rules/edge-sign-in.md) |
 | [EgressScanBlockSpike](https://factory-runbooks.jomcgi.dev/EgressScanBlockSpike) | [egress-scan](platform/prometheus/resources/rules/egress-scan.md) |
 | [EgressScanCapacityLimited](https://factory-runbooks.jomcgi.dev/EgressScanCapacityLimited) | [egress-scan](platform/prometheus/resources/rules/egress-scan.md) |
 | [EgressScanDetectorFailing](https://factory-runbooks.jomcgi.dev/EgressScanDetectorFailing) | [egress-scan](platform/prometheus/resources/rules/egress-scan.md) |

@@ -63,6 +63,26 @@ spec:
             - port: "9090"
               protocol: TCP
 ---
+# Envoy's metrics listener answers only GET /stats/prometheus.
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: prometheus-scrape-edge-proxy
+spec:
+  endpointSelector:
+    matchLabels:
+      k8s:io.kubernetes.pod.namespace: edge
+      gateway.envoyproxy.io/owning-gateway-name: edge
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: prometheus
+            app.kubernetes.io/name: prometheus
+      toPorts:
+        - ports:
+            - port: "19001"
+              protocol: TCP
+---
 # Factory v2 artifact proxy metrics listener (HPA pending demand and grants).
 apiVersion: cilium.io/v2
 kind: CiliumClusterwideNetworkPolicy

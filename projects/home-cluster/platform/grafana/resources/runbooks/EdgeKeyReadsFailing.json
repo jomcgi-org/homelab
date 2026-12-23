@@ -1,0 +1,13 @@
+{
+  "graph": "sum by (pod) (increase(envoy_http_jwt_authn_jwks_fetch_failed{job=\"edge-proxy\"}[2m]))",
+  "check": "sum by (pod) (increase(envoy_http_jwt_authn_jwks_fetch_failed{job=\"edge-proxy\"}[2m]))",
+  "condition": "le",
+  "limit": 0,
+  "steps": "The edge proxies cannot read Authentik's signing keys. A new sign-in uses the same connection, so it fails too. This page needs the sign-in: your session ends within ten minutes. The operator reference has the same steps without a sign-in.\n\n1. Look for a server or Postgres pod that is not Ready, and repair it first.\nkubectl -n authentik get pods\nkubectl -n authentik logs deploy/authentik-server --since=15m --tail=100\n\n2. If all pods are Ready, check the certificate of the internal listener. Both must be Ready.\nkubectl -n edge get certificate\n\n3. Check the route from that listener to Authentik. Its conditions Accepted and ResolvedRefs must be True.\nkubectl -n edge describe httproute authentik\n\n4. The log of the proxies names the address that they read.\nkubectl -n edge logs -l gateway.envoyproxy.io/owning-gateway-name=edge -c envoy --since=15m --tail=-1 | grep 'Jwks async' | tail -n 5\n\n5. A proxy tries again once a second. Do not restart it: a proxy that starts now has no keys and refuses every signed-in request.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/edge-sign-in.md"
+    }
+  ]
+}

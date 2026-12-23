@@ -1,0 +1,219 @@
+rule_files: [edge-sign-in.yml]
+evaluation_interval: 1m
+tests:
+  - name: a refused sign-in alerts after five minutes, until a sign-in of the same policy succeeds
+    interval: 1m
+    input_series:
+      - series: 'up{job="edge-proxy",pod="edge-a"}'
+        values: "1x90"
+      - series: 'up{job="edge-proxy",pod="edge-b"}'
+        values: "1x90"
+      # The counter appears with the first refusal.
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-a",envoy_cluster_name="securitypolicy/edge/demo/oidc/0",envoy_response_code_class="4"}'
+        values: "_x10 1x80"
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-b",envoy_cluster_name="securitypolicy/edge/demo/oidc/0",envoy_response_code_class="2"}'
+        values: "5x60 6x30"
+      # A good sign-in of another policy does not end the alert.
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-a",envoy_cluster_name="securitypolicy/edge/other/oidc/0",envoy_response_code_class="2"}'
+        values: "1x20 2x70"
+      # Prometheus starts with an old refusal in the counter.
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-a",envoy_cluster_name="securitypolicy/edge/old/oidc/0",envoy_response_code_class="4"}'
+        values: "3x90"
+    promql_expr_test:
+      - expr: policy_class:edge_token_requests:increase2m > 0
+        eval_time: 10m
+        exp_samples:
+          - labels: 'policy_class:edge_token_requests:increase2m{policy="demo",envoy_response_code_class="4"}'
+            value: 1
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: EdgeSignInRefused
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: EdgeSignInRefused
+        exp_alerts:
+          - exp_labels: { severity: warning, policy: demo }
+            exp_annotations: &refused
+              summary: "No sign-in of edge policy demo has succeeded for 5m 0s, since Authentik refused one (threshold 5m)"
+              action: &refused_action >-
+                Read the reason: `kubectl -n edge logs -l gateway.envoyproxy.io/owning-gateway-name=edge -c envoy --since=1h --tail=-1 | grep 'access token'`.
+                For invalid_client, sync Authentik. Its Job copies the client secret to the edge again:
+                `KUBECONFIG=~/.kube/factory.yaml kubectl -n argocd patch app authentik --type merge -p '{"operation":{"sync":{"syncOptions":["CreateNamespace=true","ServerSideApply=true","RespectIgnoreDifferences=true"]}}}'`
+              description: &steps "The runbook page needs a sign-in too. Its steps are also at https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/edge-sign-in.md"
+              graph: &refused_graph 'policy_class:edge_token_requests:increase2m{policy="demo",envoy_response_code_class="4"}'
+              threshold: "0"
+              runbook: &refused_page "https://factory-runbooks.jomcgi.dev/EdgeSignInRefused"
+      - eval_time: 60m
+        alertname: EdgeSignInRefused
+        exp_alerts:
+          - exp_labels: { severity: warning, policy: demo }
+            exp_annotations:
+              summary: "No sign-in of edge policy demo has succeeded for 50m 0s, since Authentik refused one (threshold 5m)"
+              action: *refused_action
+              description: *steps
+              graph: *refused_graph
+              threshold: "0"
+              runbook: *refused_page
+      - eval_time: 61m
+        alertname: EdgeSignInRefused
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: EdgeSignInRefused
+        exp_alerts: []
+
+  - name: a second try that succeeds within five minutes does not alert
+    interval: 1m
+    input_series:
+      - series: 'up{job="edge-proxy",pod="edge-a"}'
+        values: "1x60"
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-a",envoy_cluster_name="securitypolicy/edge/demo/oidc/0",envoy_response_code_class="4"}'
+        values: "_x10 1x50"
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-a",envoy_cluster_name="securitypolicy/edge/demo/oidc/0",envoy_response_code_class="2"}'
+        values: "_x14 1x46"
+    promql_expr_test:
+      - expr: &fired 'count_over_time(ALERTS{alertstate="firing"}[1h])'
+        eval_time: 60m
+        exp_samples: []
+
+  - name: a good sign-in also ends a refusal that Prometheus reads one scrape later
+    interval: 1m
+    input_series:
+      - series: 'up{job="edge-proxy",pod="edge-a"}'
+        values: "1x60"
+      - series: 'up{job="edge-proxy",pod="edge-b"}'
+        values: "1x60"
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-a",envoy_cluster_name="securitypolicy/edge/demo/oidc/0",envoy_response_code_class="4"}'
+        values: "_x11 1x49"
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-b",envoy_cluster_name="securitypolicy/edge/demo/oidc/0",envoy_response_code_class="2"}'
+        values: "_x10 1x50"
+    promql_expr_test:
+      - expr: *fired
+        eval_time: 60m
+        exp_samples: []
+
+  - name: a refusal three minutes after a good sign-in alerts
+    interval: 1m
+    input_series:
+      - series: 'up{job="edge-proxy",pod="edge-a"}'
+        values: "1x30"
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-a",envoy_cluster_name="securitypolicy/edge/demo/oidc/0",envoy_response_code_class="2"}'
+        values: "_x10 1x20"
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-a",envoy_cluster_name="securitypolicy/edge/demo/oidc/0",envoy_response_code_class="4"}'
+        values: "3x12 4x17"
+    alert_rule_test:
+      - eval_time: 17m
+        alertname: EdgeSignInRefused
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: EdgeSignInRefused
+        exp_alerts:
+          - exp_labels: { severity: warning, policy: demo }
+            exp_annotations: *refused
+
+  - name: the alert ends a day after the last refusal
+    interval: 1m
+    input_series:
+      - series: 'up{job="edge-proxy",pod="edge-a"}'
+        values: "1x2100"
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-a",envoy_cluster_name="securitypolicy/edge/demo/oidc/0",envoy_response_code_class="4"}'
+        values: "_x10 1x589 2x1500"
+    alert_rule_test:
+      - eval_time: 2039m
+        alertname: EdgeSignInRefused
+        exp_alerts:
+          - exp_labels: { severity: warning, policy: demo }
+            exp_annotations:
+              summary: "No sign-in of edge policy demo has succeeded for 1d 9h 49m 0s, since Authentik refused one (threshold 5m)"
+              action: *refused_action
+              description: *steps
+              graph: *refused_graph
+              threshold: "0"
+              runbook: *refused_page
+      - eval_time: 2040m
+        alertname: EdgeSignInRefused
+        exp_alerts: []
+
+  - name: an old counter that returns after a gap in the scrapes is no refusal
+    interval: 1m
+    input_series:
+      - series: 'up{job="edge-proxy",pod="edge-c"}'
+        values: "1x60"
+      # The proxy did not answer.
+      - series: 'up{job="edge-proxy",pod="edge-a"}'
+        values: "1x10 0x4 1x44"
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-a",envoy_cluster_name="securitypolicy/edge/demo/oidc/0",envoy_response_code_class="4"}'
+        values: "3x10 stale _x4 3x44"
+      # Prometheus was down.
+      - series: 'up{job="edge-proxy",pod="edge-b"}'
+        values: "1x10 _x5 1x44"
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-b",envoy_cluster_name="securitypolicy/edge/demo/oidc/0",envoy_response_code_class="4"}'
+        values: "3x10 _x5 3x44"
+    promql_expr_test:
+      - expr: *fired
+        eval_time: 60m
+        exp_samples: []
+
+  - name: an outage of Authentik is no refusal, also on a day with a refusal
+    interval: 1m
+    input_series:
+      - series: 'up{job="edge-proxy",pod="edge-a"}'
+        values: "1x60"
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-a",envoy_cluster_name="securitypolicy/edge/demo/oidc/0",envoy_response_code_class="4"}'
+        values: "_x10 1x50"
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-a",envoy_cluster_name="securitypolicy/edge/demo/oidc/0",envoy_response_code_class="2"}'
+        values: "_x12 1x48"
+      # A token request that gets no answer.
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-a",envoy_cluster_name="securitypolicy/edge/demo/oidc/0",envoy_response_code_class="5"}'
+        values: "_x30 1x30"
+      # A read of the signing keys.
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-a",envoy_cluster_name="securitypolicy/edge/demo/jwt/0",envoy_response_code_class="4"}'
+        values: "_x10 1x50"
+    promql_expr_test:
+      - expr: *fired
+        eval_time: 60m
+        exp_samples: []
+
+  - name: failed key reads alert with the number of proxies, until a read succeeds
+    interval: 1m
+    input_series:
+      # Reads that hang fail only a few times a minute.
+      - series: 'envoy_http_jwt_authn_jwks_fetch_failed{job="edge-proxy",pod="edge-a",envoy_http_conn_manager_prefix="a"}'
+        values: "0x10 1+1x29 30x30"
+      # One pod has a counter for each listener.
+      - series: 'envoy_http_jwt_authn_jwks_fetch_failed{job="edge-proxy",pod="edge-a",envoy_http_conn_manager_prefix="b"}'
+        values: "0x10 1+1x29 30x30"
+      - series: 'envoy_http_jwt_authn_jwks_fetch_failed{job="edge-proxy",pod="edge-b",envoy_http_conn_manager_prefix="a"}'
+        values: "7x20 67+60x19 1207x30"
+      - series: 'envoy_http_jwt_authn_jwks_fetch_failed{job="edge-proxy",pod="edge-c",envoy_http_conn_manager_prefix="a"}'
+        values: "7x70"
+    alert_rule_test:
+      - eval_time: 17m
+        alertname: EdgeKeyReadsFailing
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: EdgeKeyReadsFailing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "1 edge proxy pod(s) cannot read Authentik's signing keys (threshold 0). A sign-in uses the same connection"
+              action: &keys_action >-
+                Run `kubectl -n authentik get pods` and repair a server or Postgres pod that is not Ready.
+                If all are Ready, run `kubectl -n edge get certificate` and `kubectl -n edge describe httproute authentik`.
+              description: *steps
+              graph: &keys_graph 'sum by (pod) (increase(envoy_http_jwt_authn_jwks_fetch_failed{job="edge-proxy"}[2m]))'
+              threshold: "0"
+              runbook: &keys_page "https://factory-runbooks.jomcgi.dev/EdgeKeyReadsFailing"
+      - eval_time: 30m
+        alertname: EdgeKeyReadsFailing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "2 edge proxy pod(s) cannot read Authentik's signing keys (threshold 0). A sign-in uses the same connection"
+              action: *keys_action
+              description: *steps
+              graph: *keys_graph
+              threshold: "0"
+              runbook: *keys_page
+      - eval_time: 42m
+        alertname: EdgeKeyReadsFailing
+        exp_alerts: []

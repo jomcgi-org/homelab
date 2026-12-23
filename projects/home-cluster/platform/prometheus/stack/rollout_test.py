@@ -601,6 +601,62 @@ def test_collector_scrape_path():
     ]
 
 
+def test_edge_proxy_scrape():
+    base = Path(__file__).resolve().parent.parent / "resources"
+    jobs = yaml.safe_load((base / "prometheus.yml").read_text())["scrape_configs"]
+    job = next(job for job in jobs if job["job_name"] == "edge-proxy")
+    gateway = "gateway.envoyproxy.io/owning-gateway-name"
+    (discovery,) = job["kubernetes_sd_configs"]
+    assert discovery["namespaces"]["names"] == ["edge"]
+    assert discovery["selectors"] == [{"role": "pod", "label": f"{gateway}=edge"}]
+    assert job["metrics_path"] == "/stats/prometheus"
+    port_filter, phase_filter, *labels = job["relabel_configs"]
+    assert port_filter["source_labels"] == [
+        "__meta_kubernetes_pod_container_port_number"
+    ]
+    assert (port_filter["regex"], port_filter["action"]) == ("19001", "keep")
+    assert phase_filter["source_labels"] == ["__meta_kubernetes_pod_phase"]
+    assert (phase_filter["regex"], phase_filter["action"]) == ("Running", "keep")
+    assert {
+        "source_labels": ["__meta_kubernetes_pod_name"],
+        "target_label": "pod",
+    } in labels
+
+    # A proxy exports about 10,000 series. The rules read only two kinds.
+    answers = "envoy_cluster_upstream_rq_xx"
+    policy = "securitypolicy/edge/edge-authentik-oidc"
+    for metric, cluster, kept in (
+        ("envoy_http_jwt_authn_jwks_fetch_failed", "", True),
+        (answers, f"{policy}/oidc/0", True),
+        (answers, f"{policy}/jwt/0", False),
+        (answers, "httproute/edge/tunnel/rule/0", False),
+        ("envoy_http_downstream_rq_xx", "", False),
+    ):
+        labels = {"__name__": metric, "envoy_cluster_name": cluster}
+        assert scraped(job, labels) is kept, labels
+
+    policies = {
+        policy["metadata"]["name"]: policy["spec"]
+        for file in ("network-policy.yaml", "scrape-ingress.yaml")
+        for policy in yaml.safe_load_all((base / file).read_text())
+    }
+    namespace = "k8s:io.kubernetes.pod.namespace"
+    proxies = {"matchLabels": {namespace: "edge", gateway: "edge"}}
+    prometheus = {
+        "matchLabels": {
+            namespace: "prometheus",
+            "app.kubernetes.io/name": "prometheus",
+        }
+    }
+    port = [{"ports": [{"port": "19001", "protocol": "TCP"}]}]
+    assert {"toEndpoints": [proxies], "toPorts": port} in policies["prometheus"][
+        "egress"
+    ]
+    target = policies["prometheus-scrape-edge-proxy"]
+    assert target["endpointSelector"] == proxies
+    assert target["ingress"] == [{"fromEndpoints": [prometheus], "toPorts": port}]
+
+
 def test_prometheus_healer_poll_and_scrape_paths():
     path = Path(__file__).resolve().parent.parent / "resources" / "network-policy.yaml"
     policy = next(

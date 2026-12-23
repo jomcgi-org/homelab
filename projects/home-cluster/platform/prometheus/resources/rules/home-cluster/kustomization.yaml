@@ -17,6 +17,7 @@ configMapGenerator:
       - cpu-scheduling.yml
       - cpu-throttle.yml
       - direct-delivery.yml
+      - edge-sign-in.yml
       - egress-scan.yml
       - etcd-snapshots.yml
       - failed-pods.yml

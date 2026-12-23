@@ -38,6 +38,7 @@ groups:
           or absent(up{job="ate-filesystem"})
           or absent(up{job="atelet"})
           or absent(up{job="cnpg"})
+          or absent(up{job="edge-proxy"})
           or absent(up{job="factory-broker"})
           or absent(up{job="factory-review-broker"})
           or absent(up{job="factory-run"})

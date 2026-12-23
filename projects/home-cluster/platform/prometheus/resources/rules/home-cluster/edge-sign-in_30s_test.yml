@@ -1,0 +1,50 @@
+# The scrapes and the rules run every 30 seconds, as in prometheus.yml.
+rule_files: [edge-sign-in.yml]
+evaluation_interval: 30s
+tests:
+  # A restart of Authentik takes a few minutes.
+  - name: failed key reads for five minutes do not alert
+    interval: 30s
+    input_series:
+      - series: 'envoy_http_jwt_authn_jwks_fetch_failed{job="edge-proxy",pod="edge-a"}'
+        values: "0x20 30+30x9 300x60"
+    promql_expr_test:
+      - expr: 'count_over_time(ALERTS{alertstate="firing"}[1h])'
+        eval_time: 45m
+        exp_samples: []
+  - name: failed key reads for seven minutes alert
+    interval: 30s
+    input_series:
+      - series: 'envoy_http_jwt_authn_jwks_fetch_failed{job="edge-proxy",pod="edge-a"}'
+        values: "0x20 30+30x13 420x60"
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 17m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 17m30s
+        exp_samples:
+          - labels: 'ALERTS{alertname="EdgeKeyReadsFailing",alertstate="firing",severity="warning"}'
+            value: 1
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 18m30s
+        exp_samples: []
+  - name: a good sign-in hides the refusals of the next two minutes only
+    interval: 30s
+    input_series:
+      - series: 'up{job="edge-proxy",pod="edge-a"}'
+        values: "1x60"
+      - series: 'up{job="edge-proxy",pod="edge-b"}'
+        values: "1x60"
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-b",envoy_cluster_name="securitypolicy/edge/early/oidc/0",envoy_response_code_class="2"}'
+        values: "_x20 1x40"
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-a",envoy_cluster_name="securitypolicy/edge/early/oidc/0",envoy_response_code_class="4"}'
+        values: "_x21 1x39"
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-b",envoy_cluster_name="securitypolicy/edge/late/oidc/0",envoy_response_code_class="2"}'
+        values: "_x20 1x40"
+      - series: 'envoy_cluster_upstream_rq_xx{job="edge-proxy",pod="edge-a",envoy_cluster_name="securitypolicy/edge/late/oidc/0",envoy_response_code_class="4"}'
+        values: "_x26 1x34"
+    promql_expr_test:
+      - expr: 'time() - policy:edge_sign_in_refused_since_seconds'
+        eval_time: 30m
+        exp_samples: [{ labels: '{policy="late"}', value: 990 }]

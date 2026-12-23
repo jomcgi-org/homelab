@@ -193,6 +193,39 @@ scrape_configs:
       - source_labels: [__meta_kubernetes_pod_node_name]
         target_label: node
 
+  # Envoy in the edge proxies: failed reads of Authentik's signing keys, and
+  # Authentik's answers to token requests. A proxy exports about 10,000 series.
+  - job_name: edge-proxy
+    metrics_path: /stats/prometheus
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [edge]
+        selectors:
+          - role: pod
+            label: gateway.envoyproxy.io/owning-gateway-name=edge
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_container_port_number]
+        regex: "19001"
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_phase]
+        regex: Running
+        action: keep
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - source_labels: [__meta_kubernetes_pod_node_name]
+        target_label: node
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: envoy_http_jwt_authn_jwks_fetch_failed|envoy_cluster_upstream_rq_xx
+        action: keep
+      # The second metric exists for each backend. Keep the token requests.
+      - source_labels: [envoy_cluster_name]
+        regex: (securitypolicy/.+/oidc/.+)?
+        action: keep
+
   # Scanner pods expose metrics on a separate listener from gRPC requests.
   - job_name: egress-scan
     kubernetes_sd_configs:
