@@ -200,6 +200,17 @@ def test_server_mounts_factory_auth_internal_ca(resources):
     } in pod_spec["volumes"]
 
 
+def test_redis_drops_old_entries_before_the_kernel_kills_it(resources):
+    pod = resources["Deployment", "argocd-redis"]["spec"]["template"]["spec"]
+    (redis,) = pod["containers"]
+    options = dict(zip(redis["args"], redis["args"][1:]))
+    assert options["--maxmemory-policy"] == "allkeys-lru"
+    maximum = int(options["--maxmemory"].removesuffix("mb"))
+    limit = int(redis["resources"]["limits"]["memory"].removesuffix("Mi"))
+    # Fragmentation comes on top of the maximum.
+    assert 0 < 1.5 * maximum <= limit
+
+
 def test_factory_admin_groups():
     values = yaml.safe_load(Path(__file__).with_name("values-factory.yaml").read_text())
     policy = values["argo-cd"]["configs"]["rbac"]["policy.csv"]

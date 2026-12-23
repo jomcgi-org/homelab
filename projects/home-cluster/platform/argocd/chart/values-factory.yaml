@@ -67,6 +67,14 @@ argo-cd:
     image:
       repository: docker.io/library/redis
       tag: "7.2.11-alpine@sha256:1a34bdba051ecd8a58ec8a3cc460acef697a1605e918149cc53d920673c1a0a7"
+    # Each commit adds a copy of every render, and Argo CD keeps it for 24 h.
+    # At this limit Redis drops what it used least recently. Without it a busy
+    # day reached the container limit, and the kernel killed Redis.
+    extraArgs:
+      - --maxmemory
+      - 96mb
+      - --maxmemory-policy
+      - allkeys-lru
     resources:
       requests:
         cpu: 15m
