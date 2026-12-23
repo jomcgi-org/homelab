@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -77,6 +79,16 @@ func coordinate(v float64) string {
 		s += ".0"
 	}
 	return s
+}
+
+// startID names a start point. The hub used the same ID for its walks.
+func startID(w walk) string {
+	return uuid.NewSHA1(uuid.NameSpaceURL, []byte(coordinate(w.Lat)+","+coordinate(w.Lon))).String()
+}
+
+// sharedStartID names a route when its start point already names another one.
+func sharedStartID(w walk) string {
+	return uuid.NewSHA1(uuid.NameSpaceURL, []byte(coordinate(w.Lat)+","+coordinate(w.Lon)+","+w.URL)).String()
 }
 
 type missingFields []string
@@ -185,7 +197,8 @@ func page(r io.Reader, base *url.URL, level int) ([]string, walk, error) {
 				if len(m) == 2 {
 					w.Lat, _ = strconv.ParseFloat(m[0], 64)
 					w.Lon, _ = strconv.ParseFloat(m[1], 64)
-					haveCoords = true
+					// A start outside Scotland is a fault of the page.
+					haveCoords = w.Lat >= 54 && w.Lat <= 61 && w.Lon >= -9 && w.Lon <= 0
 				}
 			}
 		case "dt", "h2":
@@ -268,17 +281,29 @@ func page(r io.Reader, base *url.URL, level int) ([]string, walk, error) {
 		if len(missing) > 0 {
 			return nil, w, missing
 		}
-		w.ID = uuid.NewSHA1(uuid.NameSpaceURL, []byte(coordinate(w.Lat)+","+coordinate(w.Lon))).String()
+		w.ID = startID(w)
 	}
 	return links, w, nil
 }
 
-func catalogue() ([]walk, error) {
+// crawl is the result of one pass over the site.
+type crawl struct {
+	// routes has one entry for each canonical URL.
+	routes []walk
+	// listed has the canonical URL of each route that the site lists, or the
+	// address in the list when the page gave no canonical URL. It is nil when
+	// an index page failed: a route that is not in the lists then means nothing.
+	listed map[string]bool
+}
+
+func catalogue() (crawl, error) {
 	return crawlCatalogue(fetch, 500*time.Millisecond)
 }
 
-func crawlCatalogue(fetchPage func(string, func(io.Reader) error) error, delay time.Duration) ([]walk, error) {
-	byID := map[string]walk{}
+func crawlCatalogue(fetchPage func(string, func(io.Reader) error) error, delay time.Duration) (crawl, error) {
+	byURL := map[string]walk{}
+	listed := map[string]bool{}
+	complete := true
 	urls := []string{"https://www.walkhighlands.co.uk/"}
 	count, skipped := 0, 0
 	missing := map[string]int{}
@@ -292,20 +317,30 @@ func crawlCatalogue(fetchPage func(string, func(io.Reader) error) error, delay t
 			seen[address] = true
 			base, err := url.Parse(address)
 			if err != nil {
-				return nil, err
+				return crawl{}, err
 			}
+			canonical := address
 			err = fetchPage(address, func(r io.Reader) error {
 				links, w, err := page(r, base, level)
+				if w.URL != "" {
+					canonical = w.URL
+				}
 				if err != nil {
 					return err
 				}
+				if level < 3 && len(links) == 0 {
+					return fmt.Errorf("no links")
+				}
 				next = append(next, links...)
 				if level == 3 {
-					byID[w.ID] = w
+					byURL[w.URL] = w
 					count++
 				}
 				return nil
 			})
+			if level == 3 {
+				listed[canonical] = true
+			}
 			if err != nil {
 				if level == 3 {
 					skipped++
@@ -314,6 +349,8 @@ func crawlCatalogue(fetchPage func(string, func(io.Reader) error) error, delay t
 							missing[field]++
 						}
 					}
+				} else {
+					complete = false
 				}
 				log.Printf("catalogue %s: %v", address, err)
 			}
@@ -323,14 +360,107 @@ func crawlCatalogue(fetchPage func(string, func(io.Reader) error) error, delay t
 	}
 	log.Printf("catalogue summary: pages=%d skipped=%d name=%d URL=%d coordinates=%d distance=%d ascent=%d time=%d", count+skipped, skipped, missing["name"], missing["URL"], missing["coordinates"], missing["distance"], missing["ascent"], missing["time"])
 	if skipped > count {
-		return nil, fmt.Errorf("skipped more than half of route pages (%d of %d)", skipped, count+skipped)
+		return crawl{}, fmt.Errorf("skipped more than half of route pages (%d of %d)", skipped, count+skipped)
 	}
 	if count == 0 {
-		return nil, fmt.Errorf("no publishable routes fetched")
+		return crawl{}, fmt.Errorf("no publishable routes fetched")
 	}
-	result := make([]walk, 0, len(byID))
-	for _, w := range byID {
-		result = append(result, w)
+	if !complete {
+		listed = nil
 	}
-	return result, nil
+	return crawl{routes: slices.Collect(maps.Values(byURL)), listed: listed}, nil
+}
+
+type startPoint struct{ lat, lon float64 }
+
+func start(w walk) startPoint { return startPoint{w.Lat, w.Lon} }
+
+// merge applies a crawl to the snapshot. A route's URL identifies it, and its
+// ID names its start point. Thus a route that moved gets a new ID, and its old
+// position goes away. When two routes start at one car park, one keeps the ID
+// of the point and the other gets an ID that also names its URL.
+//
+// A forecast belongs to a start point, so a known point keeps its forecast. A
+// walk that the crawl did not read stays unchanged, with one exception: when the
+// site no longer lists it and a crawled route has its start point, the page
+// probably has a new address, and the old one goes away.
+func merge(data *snapshot, c crawl) {
+	updates := slices.SortedFunc(slices.Values(c.routes), func(a, b walk) int { return strings.Compare(a.URL, b.URL) })
+	crawled, starts := map[string]bool{}, map[startPoint]bool{}
+	for _, w := range updates {
+		crawled[w.URL], starts[start(w)] = true, true
+	}
+
+	known := map[string][]walk{}
+	forecasts := map[startPoint]walk{}
+	taken := map[string]bool{}
+	var kept []walk
+	duplicates, unlisted, renamed := 0, 0, 0
+	for _, w := range data.Walks {
+		last, seen := forecasts[start(w)]
+		if !seen || w.Fetched != nil && (last.Fetched == nil || w.Fetched.After(*last.Fetched)) {
+			forecasts[start(w)] = w
+		}
+		if crawled[w.URL] {
+			if len(known[w.URL]) > 0 {
+				duplicates++
+			}
+			known[w.URL] = append(known[w.URL], w)
+			continue
+		}
+		if c.listed != nil && !c.listed[w.URL] {
+			unlisted++
+			if starts[start(w)] {
+				renamed++
+				continue
+			}
+		}
+		kept, taken[w.ID] = append(kept, w), true
+	}
+
+	// The routes that did not move keep their IDs. The other routes then take
+	// what is free.
+	added, moved := 0, 0
+	var unnamed []*walk
+	for i := range updates {
+		w := &updates[i]
+		old := known[w.URL]
+		same := slices.IndexFunc(old, func(o walk) bool { return start(o) == start(*w) })
+		switch {
+		case same >= 0:
+			w.ID = old[same].ID
+			taken[w.ID] = true
+		case len(old) > 0:
+			moved++
+			unnamed = append(unnamed, w)
+		default:
+			added++
+			unnamed = append(unnamed, w)
+		}
+		for _, o := range old {
+			if w.SummitNames == nil {
+				w.SummitNames = o.SummitNames
+			}
+		}
+		last := forecasts[start(*w)]
+		w.Fetched, w.Hours = last.Fetched, slices.Clone(last.Hours)
+	}
+	for _, w := range unnamed {
+		if taken[w.ID] {
+			w.ID = sharedStartID(*w)
+		}
+		taken[w.ID] = true
+	}
+
+	data.Walks = append(kept, updates...)
+	withSummits := 0
+	for _, w := range data.Walks {
+		if w.SummitNames != nil && len(*w.SummitNames) > 0 {
+			withSummits++
+		}
+	}
+	log.Printf("catalogue: %d routes, %d updated, %d added, %d moved, %d old positions removed, %d walks, %d with summit names", len(updates), len(updates)-added, added, moved, moved+duplicates, len(data.Walks), withSummits)
+	if c.listed != nil {
+		log.Printf("catalogue: the site no longer lists %d walks; removed %d whose start point a listed route has", unlisted, renamed)
+	}
 }

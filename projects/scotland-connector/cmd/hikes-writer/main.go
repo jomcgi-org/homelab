@@ -134,37 +134,6 @@ func seed(hc *http.Client, manifestURL string) (snapshot, error) {
 	return data, nil
 }
 
-// merge applies catalogue metadata by walk ID. A known walk keeps its
-// forecast, and a walk absent from the updates stays unchanged.
-func merge(data *snapshot, updates []walk) {
-	index := map[string]int{}
-	for i, w := range data.Walks {
-		index[w.ID] = i
-	}
-	added := 0
-	for _, w := range updates {
-		if i, ok := index[w.ID]; ok {
-			if w.SummitNames == nil {
-				w.SummitNames = data.Walks[i].SummitNames
-			}
-			w.Fetched = data.Walks[i].Fetched
-			w.Hours = data.Walks[i].Hours
-			data.Walks[i] = w
-		} else {
-			index[w.ID] = len(data.Walks)
-			data.Walks = append(data.Walks, w)
-			added++
-		}
-	}
-	withSummits := 0
-	for _, w := range data.Walks {
-		if w.SummitNames != nil && len(*w.SummitNames) > 0 {
-			withSummits++
-		}
-	}
-	log.Printf("catalogue: %d routes, %d updated, %d added, %d walks, %d with summit names", len(updates), len(updates)-added, added, len(data.Walks), withSummits)
-}
-
 func run(mode string) error {
 	ctx := context.Background()
 	c, err := r2.New(os.Getenv("AWS_ENDPOINT_URL"), os.Getenv("AWS_REGION"), r2.Credentials{AccessKeyID: os.Getenv("AWS_ACCESS_KEY_ID"), SecretAccessKey: os.Getenv("AWS_SECRET_ACCESS_KEY")}, nil)
@@ -239,16 +208,16 @@ func run(mode string) error {
 	}
 	// The scrape is the longest step, so it starts only after the state and
 	// seed reads succeed.
-	var updates []walk
+	var routes crawl
 	if mode == "catalogue" || mode == "bootstrap" {
-		if updates, err = catalogue(); err != nil {
+		if routes, err = catalogue(); err != nil {
 			return err
 		}
 	}
 	now := time.Now().UTC()
 	switch mode {
 	case "catalogue", "bootstrap":
-		merge(&data, updates)
+		merge(&data, routes)
 		previous := m.Hills
 		m.Hills = ""
 		if os.Getenv("HIKES_HILLS_ENABLED") == "true" {

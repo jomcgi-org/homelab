@@ -1,6 +1,6 @@
 # Walk snapshot publication
 
-The factory chart deploys a bootstrap hook and six active CronJobs (`hikes-catalogue`, `hikes-refresh`, `hikes-prune`, `hikes-roadworks`, `hikes-ukv` and `hikes-transport`, plus optional `hikes-sepa` off) with the Go entry point in `projects/scotland-connector/cmd/hikes-writer`. While Garage has no generation, the bootstrap seeds from the hub's schema-v2 `stars/walks.json` and runs the first catalogue. It reads the unchanged public copy at `https://jomcgi.dev/data/hikes/latest.json` over HTTPS, with no credential. The monthly catalogue job follows WalkHighlands area, sub-area and route links, then merges metadata by the hub's coordinate UUID. The refresh fetches locationforecast/2.0/complete on a shared rate limiter. Each successful response replaces one walk's daylight hours. The hourly prune filters elapsed hours.
+The factory chart deploys a bootstrap hook and six active CronJobs (`hikes-catalogue`, `hikes-refresh`, `hikes-prune`, `hikes-roadworks`, `hikes-ukv` and `hikes-transport`, plus optional `hikes-sepa` off) with the Go entry point in `projects/scotland-connector/cmd/hikes-writer`. While Garage has no generation, the bootstrap seeds from the hub's schema-v2 `stars/walks.json` and runs the first catalogue. It reads the unchanged public copy at `https://jomcgi.dev/data/hikes/latest.json` over HTTPS, with no credential. The monthly catalogue job follows WalkHighlands area, sub-area and route links, then merges metadata by [route URL](#route-identity). The refresh fetches locationforecast/2.0/complete on a shared rate limiter. Each successful response replaces one walk's daylight hours. The hourly prune filters elapsed hours.
 
 The last complete Garage snapshot supplies the next job's state. Jobs hash and spool schema-v2 JSON one walk at a time, upload the immutable object, then replace the manifest. Each job takes an exclusive Linux flock on the same local-path volume before it reads the generation, and holds it through publication. The bootstrap first checks for `latest.json` without the lock and stops if it exists. The claim pins concurrent pods to the same node, and process exit releases the lock. A source mirror in the `factory-public` release copies payloads, then the manifest, to prefix `hikes/` of R2 bucket `factory-public`. This namespace holds no R2 credential (HOME-492). Readers validate the referenced digest.
 
@@ -20,6 +20,20 @@ flowchart LR
 | Writer | Route HTML and meteorological forecasts | Read and write access to the hikes Garage bucket |
 | Bootstrap hook | The jomcgi.dev copy of the hub walk snapshot, and route HTML | The writer's Garage key |
 | Source mirror, in namespace `factory-public` | Public Garage objects | Garage read key and the `factory-public` R2 token |
+
+## Route identity
+
+A route's canonical WalkHighlands URL identifies it. Its walk ID is a UUID of its start coordinates, as on the hub. The catalogue applies these rules:
+
+| Case | Result |
+| --- | --- |
+| The site moved a route's start point | The route gets the ID of the new point. Its old position goes away. |
+| Two routes start at one point | One route has the ID of the point. The ID of each other route also contains its URL. |
+| A page failed | The route keeps its ID and metadata. |
+| The site no longer lists a URL, and a crawled route has its start point | The route goes away, because its page probably has a new address. The ID of the point is free for the crawled route. |
+| The site no longer lists a URL, and no crawled route has its start point | The route stays. The Job log gives the count. |
+
+A forecast belongs to a start point. Thus a route that arrives at a known point has a forecast at once.
 
 ## Direction
 
