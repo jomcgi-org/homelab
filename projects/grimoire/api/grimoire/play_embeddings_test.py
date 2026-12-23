@@ -414,6 +414,20 @@ def test_partial_empty_projection_never_falls_back_to_full_details(harness):
     assert event_text(row) is None
 
 
+@pytest.mark.parametrize(
+    "body",
+    (
+        {"text": 1},
+        {"entity": "x"},
+        {"projection": [1]},
+        {"entity": {"revealed_details": "x"}},
+    ),
+)
+def test_a_malformed_stored_narration_does_not_stop_the_index(harness, body):
+    """One such row used to stop the job for each campaign."""
+    assert event_text(event(harness, "narration", body)).startswith("## Session update")
+
+
 @pytest.mark.parametrize("change", ["retract", "ooc", "action", "delete", "kind"])
 def test_job_removes_existing_event_vectors_when_source_changes(
     harness, monkeypatch, change

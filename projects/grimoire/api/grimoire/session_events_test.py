@@ -951,6 +951,95 @@ def test_allowed_actions_have_authenticated_author(
     assert row.body == {"text": "Move"}
 
 
+# Every feed shows ``text`` as text, and PostgreSQL JSON cannot store a NUL.
+BAD_TEXT = (
+    {"text": {}},
+    {"text": 1},
+    {"text": None},
+    {"text": "x" * 8001},
+    {"text": "a\x00b"},
+)
+
+
+@pytest.mark.parametrize(
+    "body",
+    (
+        *BAD_TEXT,
+        {},
+        {"text": "Move", "name": "The DM"},
+        {"text": "Move", "reveals": [{"entity_id": "x"}], "retracted_entity_ids": 1},
+    ),
+)
+def test_player_action_stores_text_and_nothing_else(http_harness, body):
+    h, client = http_harness
+    before = h.snapshot()
+    response = _post(h, client, "player_a", body=body)
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"] == "a message is text of at most 8000 characters"
+    assert h.snapshot() == before
+
+
+@pytest.mark.parametrize(
+    "kind,body",
+    (
+        *((kind, {"text": 1}) for kind in ("action", "reveal", "turn", "system")),
+        *(("narration", body) for body in BAD_TEXT),
+        ("narration", {"text": "Look", "reveals": [{"entity_id": "x", "text": 1}]}),
+        ("narration", {"text": "Look", "retracted_entity_ids": 1}),
+        ("narration", {"entity": "x"}),
+        ("narration", {"text": "Look", "reply_to": 1}),
+        ("narration", {"text": "Look", "resolved": "later"}),
+        ("narration", {"text": "Look", "entity_ids": ["x"]}),
+    ),
+)
+def test_dm_event_fields_are_checked(http_harness, kind, body):
+    h, client = http_harness
+    before = h.snapshot()
+    assert _post(h, client, kind=kind, body=body).status_code == 422
+    assert h.snapshot() == before
+
+
+def test_dm_narration_stores_each_field_of_a_message(http_harness):
+    h, client = http_harness
+    body = {
+        "text": "The gate opens.",
+        "reply_to": str(uuid4()),
+        "resolved": True,
+        "speaker_key": "narrator",
+        "entity_ids": [str(uuid4())],
+    }
+    response = _post(h, client, kind="narration", body=body)
+    assert response.status_code == 200, response.text
+    assert response.json()["body"] == body
+
+
+@pytest.mark.parametrize("viewer", ("dm", "player_a"))
+def test_the_longest_message_is_stored_unchanged(http_harness, viewer):
+    h, client = http_harness
+    body = {"text": "é" * 7999 + "\n"}
+    response = _post(h, client, viewer, body=body)
+    assert response.status_code == 200, response.text
+    assert response.json()["body"] == body
+
+
+@pytest.mark.parametrize("removed", (1, "other", {"other": 1}))
+def test_an_unreadable_retraction_hides_the_reveal(http_harness, removed):
+    """A row stored before the route checked bodies must not break the feed."""
+    h, client = http_harness
+    assert _post(h, client, "player_a").status_code == 200
+    row = h.session.exec(select(SessionEvent).order_by(SessionEvent.seq.desc())).first()
+    row.body = {
+        "reveals": [{"entity_id": "x", "name": "The lich"}],
+        "retracted_entity_ids": removed,
+    }
+    h.session.commit()
+    for viewer in ("player_a", "player_b", "dm"):
+        response = client.get(_url(h, "/events"), headers=h.headers(viewer))
+        assert response.status_code == 200
+        assert row.id in {event["id"] for event in response.json()}
+        assert ("The lich" in response.text) == (viewer == "dm")
+
+
 @pytest.mark.parametrize(
     "kind", ("narration", "action", "reveal", "handout", "turn", "system")
 )
@@ -1071,7 +1160,7 @@ def test_dm_narration_for_pc_a_only_canary(http_harness):
         kind="narration",
         audience="pcs",
         audience_pc_ids=[h.rows["character_a"].id],
-        body={"secret": token},
+        body={"text": token},
     )
     assert response.status_code == 200
     event_id = response.json()["id"]

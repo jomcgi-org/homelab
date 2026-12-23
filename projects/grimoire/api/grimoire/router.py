@@ -21,7 +21,7 @@ import logging
 import os
 from collections.abc import Collection
 from datetime import datetime, timedelta, timezone
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from auth.api import Authority, Principal, PrincipalKind, get_principal
@@ -43,6 +43,9 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
+    StringConstraints,
+    ValidationError,
     field_validator,
     model_validator,
 )
@@ -2939,6 +2942,34 @@ class SessionEventRequest(BaseModel):
         return values
 
 
+# The composer stops at 8,000 characters. PostgreSQL JSON cannot store a NUL.
+MessageText = Annotated[str, StringConstraints(max_length=8000, pattern=r"^[^\x00]*$")]
+
+
+class DmEventBody(BaseModel):
+    """All that a DM may post, except a handout (see ``validate_handout_body``).
+
+    The server writes reveals, rolls and turns itself. One of their fields in a
+    wrong form would break the feed and the search of the whole table.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: MessageText = ""
+    reply_to: MessageText | None = None
+    resolved: StrictBool | None = None
+    speaker_key: MessageText | None = None
+    entity_ids: list[UUID] = Field(default_factory=list, max_length=50)
+
+
+class PlayerEventBody(BaseModel):
+    """All that a player may store. The table reads other fields as DM data."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: MessageText
+
+
 class SessionEventView(BaseModel):
     id: str
     campaign_id: str
@@ -3879,6 +3910,14 @@ def create_session_event(
         body.kind != "action" or body.audience not in ("dm", "table")
     ):
         raise HTTPException(status_code=403, detail="player action required")
+    if body.kind != "handout":
+        shape = DmEventBody if member.role == "dm" else PlayerEventBody
+        try:
+            shape.model_validate(body.body)
+        except ValidationError as exc:
+            raise HTTPException(
+                status_code=422, detail="a message is text of at most 8000 characters"
+            ) from exc
     if body.kind == "narration" and "speaker_key" in body.body:
         body.body = {
             **body.body,
@@ -3963,7 +4002,10 @@ def _require_handout_dm(
     email: str = Depends(get_authenticated_email),
     session: Session = Depends(get_session),
 ) -> CampaignMember:
-    """404 non-members and 403 players before the multipart body is inspected."""
+    """404 non-members and 403 players before the image bytes are inspected.
+
+    FastAPI reads the whole form before this check, so the route limits it.
+    """
     return _require_dm(session, campaign_id, email)
 
 
@@ -3978,6 +4020,8 @@ class HandoutUploadView(BaseModel):
     response_model=HandoutUploadView,
     status_code=201,
     dependencies=[Depends(_require_handout_dm)],
+    # The image and its multipart frame, in place of the limit for JSON bodies.
+    max_body_size=MAX_UPLOAD_BYTES + 64 * 1024,
 )
 def upload_handout_image(
     campaign_id: str, file: UploadFile = File(...)
