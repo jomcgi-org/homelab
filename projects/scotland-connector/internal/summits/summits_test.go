@@ -2,6 +2,7 @@ package summits
 
 import (
 	_ "embed"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -76,6 +77,26 @@ func TestInvalidReplacements(t *testing.T) {
 	}
 }
 
+// The second hour of the fixture has no value. One value makes it a sample.
+func TestAnHourNeedsAValue(t *testing.T) {
+	for k := range Fields {
+		d := parsed(t)
+		d.Points[0].Hours = d.Points[0].Hours[1:]
+		h := &d.Points[0].Hours[0]
+		assess := func() string {
+			out, _ := d.Assess("wh-meall-a-bhuachaille", 57.17, -3.67, h.ValidAt, h.ValidAt.Add(time.Hour), h.ValidAt)
+			return out.Status
+		}
+		if got := assess(); got != "unavailable" {
+			t.Fatalf("an hour without a value is %s", got)
+		}
+		*[len(Fields)]**float64{&h.Wind, &h.Gust, &h.Cloud, &h.Freezing}[k] = val(20)
+		if got := assess(); got != "sampled" {
+			t.Errorf("an hour with %s is %s", Fields[k], got)
+		}
+	}
+}
+
 func TestHeightIdentityFreshnessAndSlot(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
@@ -100,7 +121,9 @@ func TestHeightIdentityFreshnessAndSlot(t *testing.T) {
 		}, "sampled", ""},
 		{"wrong walk start", func(d *Snapshot) { d.Points[0].Kind = "walk_start" }, "unavailable", ""},
 		{"no hours", func(d *Snapshot) { d.Points[0].Hours = nil }, "unavailable", ""},
-		{"outside slot", func(d *Snapshot) { d.Points[0].Hours[0].ValidAt = d.RunAt }, "sampled", ""},
+		// The other hour of the fixture has no value at all.
+		{"outside slot", func(d *Snapshot) { d.Points[0].Hours[0].ValidAt = d.RunAt }, "unavailable", ""},
+		{"the hour without a value first", func(d *Snapshot) { slices.Reverse(d.Points[0].Hours) }, "sampled", "summit in cloud"},
 		{"stale", func(d *Snapshot) { d.RunAt = d.RunAt.Add(-24 * time.Hour) }, "stale", ""},
 		{"future", func(d *Snapshot) { d.RunAt = d.RunAt.Add(24 * time.Hour) }, "stale", ""},
 	} {

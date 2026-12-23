@@ -3,6 +3,7 @@ package connector
 import (
 	"math"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/astro"
@@ -37,10 +38,10 @@ type (
 )
 
 func outlookDate(key string, value *string, fallback time.Time) (time.Time, error) {
-	if value == nil {
+	if value == nil || strings.TrimSpace(*value) == "" {
 		return fallback, nil
 	}
-	d, err := time.ParseInLocation(time.DateOnly, *value, lightLondon)
+	d, err := time.ParseInLocation(time.DateOnly, strings.TrimSpace(*value), lightLondon)
 	if err != nil {
 		return d, &ParamError{key, "expected YYYY-MM-DD"}
 	}
