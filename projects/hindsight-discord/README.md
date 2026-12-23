@@ -6,18 +6,25 @@ separate Hindsight 1.2.1 process and database for Discord memory.
 ```mermaid
 flowchart LR
     D[factory-discord bridge] -->|REST :8888, tenant key| H[hindsight-discord]
-    A[homelab Hermes agent] -->|MCP recall, placeholder| G[Substrate egress gateway]
-    G -->|MCP :8888, recall token| H
+    V[bosun-hindsight-view] -->|REST :8888, tenant key| H
+    G[Substrate egress gateway] -->|MCP :8888, recall token| H
     H -->|Postgres :5432| DB[factory-db: factory_discord_hindsight]
+    H -->|S3 :3900| M[Garage: discord-media]
     H -->|HTTPS :443, dedicated key| O[openrouter.ai]
     K[hindsight-discord key Job] -->|copies tenant-api-key| S[factory-discord/hindsight-discord-key]
-    S -->|mounted by live Discord bridge| D
+    S -->|mounted| D
+    S -->|mounted| V
 ```
 
-The bridge is HOME-162. The only consumer copy of the tenant key is Secret
-`factory-discord/hindsight-discord-key`, field `tenant-api-key`. The key grants
-REST access to every bank in this process. The bridge must enforce server
-access: it chooses the bank from the gateway event, never from message text.
+The bridge is HOME-162. The viewer, `bosun-hindsight-view`, shows each server's
+memory on a read-only page. [`projects/bosun/chart`](../bosun/chart) deploys
+both. The only consumer copy of the tenant key is Secret
+`factory-discord/hindsight-discord-key`, field `tenant-api-key`, which both
+mount. The key grants REST access to every bank in this process, so both must
+enforce server access. The bridge chooses the bank from the gateway event, never
+from message text. The viewer chooses it from the first part of the URL path,
+and serves only the servers on its allowlist. The edge controls who opens that
+path.
 A recall reads the server's whole bank, every channel
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-162#comment-12817)).
 Tags alone do not authorize a caller.
@@ -79,37 +86,42 @@ stops the sync and keeps the running pod.
 
 ### Models and rollback
 
-While no bank holds vectors, reverting #8170 (HOME-204) is enough: Hindsight
-resizes an empty vector column at startup. After the first retain, the local
-model cannot start on 1,024-dimensional rows, so re-embed first. No API pod
-has to run:
-
-1. `KUBECONFIG=~/.kube/factory.yaml kubectl apply -f
-   projects/hindsight-discord/recovery/reembed-local.yaml`
-   re-embeds every row in `factory_discord_hindsight` with the image's local
-   model. ArgoCD never applies this Job.
-2. Merge the revert of #8170.
-3. In the running `hindsight-discord` pod, run
-   `hindsight-admin reembed --all-schemas --finish`.
+To use the image's local models, do the
+[steps of the factory Hindsight](../hindsight/README.md#models-and-rollback) in
+namespace `hindsight-discord`, with `recovery/reembed-local.yaml` and
+`resources/kustomization.yaml` of this project. They bring recall back. The LLM
+also comes from OpenRouter, so retain and consolidation still wait for it.
 
 The factory Hindsight's `rollback_test` proves these steps in this image, and
-`keys_test` pins the Job to the same command and settings.
+its `recovery_test` checks this project's patches. `keys_test` keeps this
+project's Job equal to the factory's.
 
-The API permits ingress only from pods in `factory-discord` labelled
-`app.kubernetes.io/name: factory-discord-bridge`, the bridge's label, and
-from the Substrate egress gateway (`ate-system`, `app: atenet-egress`), and
-egress only to
-`factory-db:5432`, `garage.garage.svc:3900` and `openrouter.ai:443`. The cluster baseline also permits
-DNS through CoreDNS. Key Jobs have separate labels and API-server egress.
-The consumer Application creates the namespace, Secret placeholder, writer
-Role and client egress rule before the bridge exists.
+### Rotate a key
+
+Do the [steps of the factory Hindsight](../hindsight/README.md#rotate-a-key)
+with namespace and Application `hindsight-discord`. The `hindsight-discord-key`
+Job copies the value. The bridge and the viewer read the key file at each
+request, so they need no restart. Their requests get 401 until the kubelet
+updates the file, and the bridge sends its lines again.
+
+### Network
+
+The API permits ingress only from the bridge, the viewer and the Substrate egress
+gateway. The bridge and the viewer are the pods in `factory-discord` whose label
+`app.kubernetes.io/name` is `factory-discord-bridge` or `bosun-hindsight-view`.
+The gateway is `app: atenet-egress` in `ate-system`. The API permits egress only
+to `factory-db:5432`, `garage.garage.svc:3900` and `openrouter.ai:443`. The
+cluster baseline also permits DNS through CoreDNS. Key Jobs have separate labels
+and API-server egress. The consumer Application (`application-discord.yaml`)
+creates the namespace, the Secret placeholders, their writer Roles and the
+bridge's egress rule.
 
 ## Validate after rollout
 
 These checks need cluster access and the populated 1Password item. Local
-tests do not prove deployment readiness or the provider's startup check.
-Credential and startup verification remain pending. The repository declares
-the item reference; it does not prove that the item is populated or usable.
+tests do not prove deployment readiness or the provider's startup check. The
+repository declares the item reference; it does not prove that the item is
+populated or usable.
 
 1. Confirm the OnePasswordItem fetched successfully. Check that Secret
    `hindsight-discord/hindsight-openrouter` has nonempty `api-key` and
@@ -123,10 +135,10 @@ the item reference; it does not prove that the item is populated or usable.
    Keep verification enabled. If the provider rejects the completion limit, lower
    `HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS` through a PR, then repeat.
 4. Use a temporary debug pod in `factory-discord`, labelled
-   `app.kubernetes.io/name: factory-discord-bridge`: the API admits only that
-   label (the bridge's, HOME-162). Mount only
-   `hindsight-discord-key`, and read `tenant-api-key` from its file. Keep the
-   key out of command arguments and logs. Send it as a Bearer token to
+   `app.kubernetes.io/name: factory-discord-bridge`, the bridge's label, which
+   the API admits. Mount only `hindsight-discord-key`, and read `tenant-api-key`
+   from its file. Keep the key out of command arguments and logs. Send it as a
+   Bearer token to
    `http://hindsight-api.hindsight-discord.svc:8888`.
 5. POST the following body to `/v1/default/banks/discord-test/memories`.
    Synchronous retain must finish successfully.
@@ -181,8 +193,8 @@ kubectl -n hindsight-discord exec -i deploy/hindsight -c api -- /app/api/.venv/b
 
 The probe writes a synthetic sign in a fresh bank. It compares the Garage object
 with the submitted PNG and checks recalled facts for the random code shown only
-in the pixels. It prints the bank ID for cleanup if interrupted and deletes the
-probe bank after the checks.
+in the pixels. It prints the bank ID for cleanup if interrupted, and deletes the
+probe bank at the end, also after a failure.
 
 The single API replica uses the fixed worker ID `hindsight-discord` so its replacement
 can recover tasks left in `processing` after a restart. The Deployment uses

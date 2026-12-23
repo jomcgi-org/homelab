@@ -89,26 +89,9 @@ Nothing sweeps the bank now, because the turn of the pass
 
 ## Memory recovery
 
-**Rollback.** Two levers, by what failed. Undo the changes by hand in one PR,
-because the commits of #8147 and #8144 no longer revert without conflicts:
-
-- **The decision model.** Undo the changes of #8147 (HOME-182). Recall
-  returns to the image's `hs-rerank-1` cross-encoder, and consolidation,
-  reflect and page refresh to the LLM. Nothing stored changes.
-- **OpenRouter as a whole.** Undo the changes of #8147 and of #8144
-  (HOME-176). Together they remove every OpenRouter setting, the preflight
-  and their tests, so nothing references the OpenRouter Secret. While no rows
-  hold vectors, the PR is enough. After the first retain, re-embed
-  first; no API pod has to run:
-
-  1. `kubectl apply -f projects/hindsight/recovery/reembed-local.yaml`
-     re-embeds every row with the local model. ArgoCD never applies this Job.
-  2. Merge the PR.
-  3. In the running pod, run `hindsight-admin reembed --all-schemas --finish`.
-
-`projects/hindsight/rollback_test.py` runs these steps in the
-deployed image without network, from 1,024-dimensional vectors, and
-`keys_test` pins the recovery Job to its settings.
+If OpenRouter or one of its models fails, the image's local models can take its
+place. The [Hindsight README](../hindsight/README.md#models-and-rollback) has
+the steps.
 
 ## Bank configuration
 

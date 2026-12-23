@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import urllib.error
 from pathlib import Path
-from unittest.mock import Mock, mock_open, patch
+from unittest.mock import AsyncMock, Mock, mock_open, patch
 
 import pytest
 import yaml
@@ -500,10 +500,10 @@ V384, V1024 = "vector(384)", "vector(1024)"
     "columns,dimension,ok",
     [
         ({}, 1024, True),  # A new database: Hindsight creates the tables.
-        ({"memory_units": (V384, 0), "mental_models": (V384, 0)}, 1024, True),
-        ({"memory_units": (V1024, 9), "mental_models": (V1024, 0)}, 1024, True),
-        ({"memory_units": (V384, 9), "mental_models": (V384, 0)}, 1024, False),
-        ({"memory_units": (V1024, 0), "mental_models": (V1024, 2)}, 384, False),
+        ({"memory_units": (V384, False), "mental_models": (V384, False)}, 1024, True),
+        ({"memory_units": (V1024, True), "mental_models": (V1024, False)}, 1024, True),
+        ({"memory_units": (V384, True), "mental_models": (V384, False)}, 1024, False),
+        ({"memory_units": (V1024, False), "mental_models": (V1024, True)}, 384, False),
     ],
 )
 def test_preflight_refuses_only_rows_of_another_dimension(columns, dimension, ok):
@@ -531,14 +531,21 @@ def test_preflight_stops_the_sync_on_a_bad_key_model_or_stored_rows(monkeypatch)
     monkeypatch.setattr(script, "model_dimension", lambda key, model, extra: 1024)
 
     async def rows_at_384(url):
-        return {"memory_units": (V384, 3)}
+        return {"memory_units": (V384, True)}
 
     monkeypatch.setattr(script, "database", rows_at_384)
-    with pytest.raises(SystemExit, match=r"holds 3 rows as vector\(384\)"):
+    with pytest.raises(SystemExit, match=r"memory_units stores vector\(384\)"):
+        script.main()
+
+    async def stalled(url):
+        raise TimeoutError
+
+    monkeypatch.setattr(script, "database", stalled)
+    with pytest.raises(SystemExit, match="did not answer in 60 seconds"):
         script.main()
 
     async def empty(url):
-        return {"memory_units": (V384, 0)}
+        return {"memory_units": (V384, False)}
 
     monkeypatch.setattr(script, "database", empty)
     script.main()
@@ -576,8 +583,21 @@ def test_preflight_stops_the_sync_on_a_bad_key_model_or_stored_rows(monkeypatch)
         script.main()
 
 
-def test_preflight_reads_every_schema(monkeypatch):
-    # reembed --all-schemas covers tenant schemas; so must the preflight.
+def test_preflight_of_a_break_glass_patch_checks_only_the_stored_rows(monkeypatch):
+    # rollback_test runs it in the image with the patches' settings.
+    script = load_preflight()
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgres://unused")
+    rows_at_1024 = AsyncMock(return_value={"memory_units": (V1024, True)})
+    monkeypatch.setattr(script, "database", rows_at_1024)
+    monkeypatch.setenv("EMBEDDINGS_DIMENSIONS", "1024")
+    script.main("stored")
+    monkeypatch.setenv("EMBEDDINGS_DIMENSIONS", "384")
+    with pytest.raises(SystemExit, match=r"memory_units stores vector\(1024\)"):
+        script.main("stored")
+
+
+def test_preflight_reads_every_schema_and_counts_no_rows():
     script = load_preflight()
 
     class Conn:
@@ -590,32 +610,55 @@ def test_preflight_reads_every_schema(monkeypatch):
             ]
 
         async def fetchval(self, query):
-            return 5 if '"tenant_a"."memory_units"' in query else 0
+            assert "exists" in query and "count(" not in query
+            assert "where embedding is not null" in query
+            return '"tenant_a"."memory_units"' in query
 
     columns = asyncio.run(script.stored(Conn()))
     assert columns == {
-        "public.memory_units": (V384, 0),
-        "public.mental_models": (V384, 0),
-        "tenant_a.memory_units": (V384, 5),
+        "public.memory_units": (V384, False),
+        "public.mental_models": (V384, False),
+        "tenant_a.memory_units": (V384, True),
     }
-    assert script.refused(columns, 1024) == [
-        "tenant_a.memory_units holds 5 rows as vector(384)"
-    ]
+    assert script.refused(columns, 1024) == ["tenant_a.memory_units stores vector(384)"]
+
+
+@pytest.mark.parametrize("stalled", ["login", "query"])
+def test_preflight_stops_when_the_database_stalls(stalled, monkeypatch):
+    script = load_preflight()
+    monkeypatch.setattr(script, "DATABASE_SECONDS", 0.01)
+
+    async def stall(*args):
+        await asyncio.Event().wait()
+
+    # A stalled server does not answer the goodbye either.
+    conn = Mock(fetch=stall, close=stall)
+    connect = stall if stalled == "login" else AsyncMock(return_value=conn)
+
+    async def check():
+        # Outside, so that a missing inner limit fails the test.
+        async with asyncio.timeout(5):
+            with pytest.raises(TimeoutError):
+                await script.database("postgres://unused")
+
+    with patch.dict("sys.modules", {"asyncpg": Mock(connect=connect)}):
+        asyncio.run(check())
 
 
 def test_recovery_job_runs_what_rollback_test_proves():
     job = manifest("recovery/reembed-local.yaml", "Job")
+    # README.md, "Models and rollback", names both.
+    assert job["metadata"] == {
+        "name": "hindsight-reembed-local",
+        "namespace": "hindsight",
+    }
     container, env = container_env(job["spec"]["template"]["spec"])
     deployment = manifest("resources/hindsight.yaml", "Deployment")
     api, api_env = container_env(deployment["spec"]["template"]["spec"])
     assert container["image"] == api["image"]
-    assert container["command"] == [
-        "/app/api/.venv/bin/hindsight-admin",
-        "reembed",
-        "--all-schemas",
-    ]
     assert env["HINDSIGHT_API_DATABASE_URL"] == api_env["HINDSIGHT_API_DATABASE_URL"]
-    # rollback_test's local_env: the image's model, no LLM, no Hugging Face egress.
+    # rollback_test runs the command with these settings: the image's model, no
+    # LLM, no Hugging Face egress.
     assert env["HINDSIGHT_API_EMBEDDINGS_PROVIDER"] == "local"
     assert env["HINDSIGHT_API_LLM_PROVIDER"] == "none"
     assert env["HF_HUB_OFFLINE"] == env["TRANSFORMERS_OFFLINE"] == "1"
@@ -848,3 +891,20 @@ def test_argo_cd_compares_no_job(rendered):
     # The Deployment reads hindsight-keys, so it stays in wave 0.
     (deployment,) = [doc for doc in rendered if doc["kind"] == "Deployment"]
     assert "annotations" not in deployment["metadata"]
+
+
+def test_a_removed_field_gets_a_new_key_and_no_other_changes(keys, monkeypatch):
+    # README.md, "Rotate a key".
+    script, api = keys
+    script.main("agents")
+    want = copy.deepcopy(api.secrets)
+    api.writes.clear()
+    del api.secrets[KEYS]["data"]["retain-token"]
+    monkeypatch.setattr(script.secrets, "token_hex", lambda _: "f" * 64)
+    script.main("init")
+    script.main("agents")
+    consumer = ("factory", "hindsight-connector")
+    assert api.writes == [KEYS, consumer]
+    want[KEYS]["data"]["retain-token"] = script.b64("f" * 64)
+    want[consumer]["data"] = {"token": script.b64("f" * 64)}
+    assert api.secrets == want

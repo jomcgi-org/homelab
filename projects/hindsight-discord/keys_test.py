@@ -2,6 +2,7 @@
 
 import copy
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -456,7 +457,7 @@ def test_boundary_test_runs_the_deployed_image():
 
 def test_discord_manifests_have_no_factory_llm_references():
     for directory in ("resources", "discord"):
-        for path in (ROOT / directory).glob("*.yaml"):
+        for path in (ROOT / directory).rglob("*.yaml"):
             text = path.read_text()
             assert all(
                 name not in text
@@ -589,28 +590,21 @@ def test_service_selects_only_the_api_pod():
         )
 
 
-def test_recovery_job_reembeds_discord_memory_with_the_tested_settings():
-    # The factory Hindsight's rollback_test proves this command and these
-    # settings in the image; this Job targets the Discord database.
-    (job,) = read("recovery/reembed-local.yaml")
-    assert job["kind"] == "Job"
-    assert job["metadata"]["namespace"] == "hindsight-discord"
+def test_recovery_job_is_the_factory_job_on_the_discord_database():
+    # The factory Hindsight's rollback_test runs that Job's command and settings
+    # in the image.
+    (expected,) = read("../hindsight/recovery/reembed-local.yaml")
+    expected["metadata"]["namespace"] = "hindsight-discord"
     deployment = next(
         d for d in read("resources/hindsight.yaml") if d["kind"] == "Deployment"
     )
-    (container,) = job["spec"]["template"]["spec"]["containers"]
+    (container,) = expected["spec"]["template"]["spec"]["containers"]
     (api,) = deployment["spec"]["template"]["spec"]["containers"]
-    assert container["image"] == api["image"]
-    assert container["command"] == [
-        "/app/api/.venv/bin/hindsight-admin",
-        "reembed",
-        "--all-schemas",
-    ]
+    container["image"] = api["image"]
+    (job,) = read("recovery/reembed-local.yaml")
+    assert job == expected
     env, deployed = api_env(job), api_env(deployment)
     assert env["HINDSIGHT_API_DATABASE_URL"] == deployed["HINDSIGHT_API_DATABASE_URL"]
-    assert env["HINDSIGHT_API_EMBEDDINGS_PROVIDER"] == "local"
-    assert env["HINDSIGHT_API_LLM_PROVIDER"] == "none"
-    assert env["HF_HUB_OFFLINE"] == env["TRANSFORMERS_OFFLINE"] == "1"
     labels = job["spec"]["template"]["metadata"]["labels"]
     selector = read("resources/network-policy.yaml")[0]["spec"]["endpointSelector"]
     assert selector["matchLabels"].items() <= labels.items()
@@ -653,3 +647,54 @@ def test_argo_cd_compares_no_job(rendered):
     # The Deployment reads hindsight-keys, so it stays in wave 0.
     (deployment,) = [doc for doc in rendered if doc["kind"] == "Deployment"]
     assert "annotations" not in deployment["metadata"]
+
+
+def test_image_probe_deletes_its_bank_when_the_retain_fails(monkeypatch):
+    spec = importlib.util.spec_from_file_location(
+        "image_probe", ROOT / "validation/image_probe.py"
+    )
+    probe = importlib.util.module_from_spec(spec)
+    # The image's modules.
+    image = (
+        "PIL",
+        "hindsight_api.engine.retain.attachment_store",
+        "hindsight_api.engine.storage",
+    )
+    with patch.dict("sys.modules", {name: Mock() for name in image}):
+        spec.loader.exec_module(probe)
+    for name, value in (
+        ("TENANT_API_KEY", "key"),
+        ("FILE_STORAGE_S3_BUCKET", "discord-media"),
+        ("FILE_STORAGE_S3_ENDPOINT", "http://garage.garage.svc:3900"),
+    ):
+        monkeypatch.setenv(f"HINDSIGHT_API_{name}", value)
+    calls = []
+
+    def urlopen(request, timeout):
+        calls.append((request.get_method(), request.full_url))
+        if request.get_method() == "POST":
+            raise TimeoutError
+        return io.BytesIO()
+
+    monkeypatch.setattr(probe, "urlopen", urlopen)
+    with pytest.raises(TimeoutError):
+        probe.main()
+    (retain, retain_url), (delete, bank_url) = calls
+    assert (retain, delete) == ("POST", "DELETE")
+    assert retain_url == bank_url + "/memories"
+
+
+def test_a_removed_field_gets_a_new_key_and_no_other_changes(keys, monkeypatch):
+    # README.md, "Rotate a key".
+    script, api = keys
+    script.main("discord")
+    want = copy.deepcopy(api.secrets)
+    api.writes.clear()
+    del api.secrets[KEYS]["data"]["tenant-api-key"]
+    monkeypatch.setattr(script.secrets, "token_hex", lambda _: "f" * 64)
+    script.main("init")
+    script.main("discord")
+    assert api.writes == [KEYS, BRIDGE_KEY]
+    for name in (KEYS, BRIDGE_KEY):
+        want[name]["data"]["tenant-api-key"] = script.b64("f" * 64)
+    assert api.secrets == want

@@ -1,12 +1,8 @@
 # Break-glass: re-embed every stored memory with the image's local model when
 # the API pod cannot start, for example while OpenRouter is down. It needs no
 # running API pod. Not in kustomization.yaml, so ArgoCD never applies it.
-#
-#   kubectl apply -f projects/hindsight/recovery/reembed-local.yaml
-#
-# Then revert #8147's commits, then #8144's, and finish in the running pod
-# (projects/factory/ARCHITECTURE.md, Memory). rollback_test runs the same
-# command and settings in this image. keys_test pins them to it.
+# README.md, "Models and rollback", has all the steps. rollback_test runs this
+# command and these settings in the image.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -37,8 +33,19 @@ spec:
       containers:
         - name: reembed
           image: ghcr.io/vectorize-io/hindsight-api:1.2.1@sha256:662109ece429871a81e036427fb93fbb09ba9dc4b01d320d356f114c0e1aedd8
-          command: [/app/api/.venv/bin/hindsight-admin, reembed, --all-schemas]
+          command:
+            - /bin/sh
+            - -c
+            # The first command removes a write guard that an earlier move left,
+            # because reembed changes nothing while it finds one. It fails, and
+            # changes nothing, when this Job continues a stopped re-embed.
+            - |
+              /app/api/.venv/bin/hindsight-admin reembed --all-schemas --finish
+              exec /app/api/.venv/bin/hindsight-admin reembed --all-schemas
           env:
+            # A failed command prints a plain traceback, without variables.
+            - name: _TYPER_STANDARD_TRACEBACK
+              value: "1"
             - name: HINDSIGHT_API_DATABASE_URL
               valueFrom:
                 secretKeyRef:

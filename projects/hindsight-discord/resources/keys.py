@@ -1,8 +1,8 @@
 """Generate the Discord keys once and copy each only to its consumer.
 
 init fills hindsight-discord/hindsight-keys before the Deployment starts.
-discord copies tenant-api-key to the bridge's factory-discord/hindsight-discord-key
-and recall-token to the Hermes agent's discord-<guild>/hindsight-discord-recall
+discord copies tenant-api-key to factory-discord/hindsight-discord-key, for the
+bridge and the viewer, and recall-token to discord-<guild>/hindsight-discord-recall
 after sync. Reruns preserve the source keys and repair a stale consumer copy.
 Uses only the standard library and the pod's service account token.
 """
@@ -31,8 +31,8 @@ FIELDS = ("tenant-api-key", "recall-token")
 # Source field -> (namespace, Secret, field) of its only copy.
 CONSUMERS = {
     "tenant-api-key": ("factory-discord", "hindsight-discord-key", "tenant-api-key"),
-    # The Hermes agent's RemoteMCPServer sends it as the Authorization header;
-    # the Substrate egress gateway injects it, so the actor holds a placeholder.
+    # For an agent's Authorization header. The Substrate egress gateway injects
+    # it, so the actor holds a placeholder. No agent uses it now.
     "recall-token": (
         "discord-1501965852042330302",
         "hindsight-discord-recall",

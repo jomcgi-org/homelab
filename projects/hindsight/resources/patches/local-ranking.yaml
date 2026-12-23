@@ -1,0 +1,41 @@
+# Break-glass: the image's cross-encoder ranks recall in place of OpenRouter's
+# decision model (README.md, "Models and rollback"). Argo CD uses a patch of
+# this directory only while resources/kustomization.yaml lists it under
+# `patches`. rollback_test runs it in this image, and recovery_test checks what
+# it changes.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hindsight
+  namespace: hindsight
+spec:
+  template:
+    spec:
+      containers:
+        - name: api
+          env:
+            - name: HINDSIGHT_API_DECISION_MODEL_PROVIDER
+              value: none
+            - name: HINDSIGHT_API_RERANKER_PROVIDER
+              value: local
+          resources:
+            # Both Hindsight pods had these values when they last ran the local
+            # models. The Discord pod used 1,534 MiB (HOME-204).
+            requests:
+              cpu: 250m
+              memory: 1536Mi
+            limits:
+              memory: 3Gi
+---
+# Only the check of the stored vectors. The other checks ask OpenRouter.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: hindsight-preflight
+  namespace: hindsight
+spec:
+  template:
+    spec:
+      containers:
+        - name: preflight
+          args: [stored]

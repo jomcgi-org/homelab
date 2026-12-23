@@ -28,6 +28,8 @@ filegroup(
         "keys.py",
         "kustomization.yaml",
         "network-policy.yaml",
+        "patches/local-embeddings.yaml",
+        "patches/local-ranking.yaml",
         "preflight.py",
         "secrets.yaml",
     ],
