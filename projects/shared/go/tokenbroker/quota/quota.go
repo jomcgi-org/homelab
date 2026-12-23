@@ -17,6 +17,14 @@ import (
 
 const persistenceVersion = 1
 
+// maxClockSkew is how far ahead of the clock a received time can be. A later
+// one comes from a clock that ran ahead and was then set right.
+const maxClockSkew = 5 * time.Minute
+
+func fromFuture(receivedAt, now time.Time) bool {
+	return receivedAt.After(now.Add(maxClockSkew))
+}
+
 // ErrPersistenceConflict asks Store to reload durable state and retry its
 // compare-and-swap. Persistence implementations return it when their revision
 // has changed since Load.
@@ -85,7 +93,7 @@ type View struct {
 	ReachedType   string
 	OverageStatus string
 	Windows       []ViewWindow
-	ReceivedAt    time.Time
+	ReceivedAt    time.Time // zero if it lies in the future
 	AgeSeconds    float64
 	Exhausted     bool
 	Pacing        *Pacing
@@ -244,6 +252,11 @@ func (s *Store) GrantPlan(grant, account string) string {
 func (s *Store) put(grant, provider, account string, obs Observation, receivedAt time.Time) error {
 	obs.Provider = provider
 	obs.Windows = append([]Window(nil), obs.Windows...)
+	for i, window := range obs.Windows {
+		if _, err := time.Parse(time.RFC3339, window.ResetsAt); err != nil {
+			obs.Windows[i].ResetsAt = "" // unknown, but the limit still counts
+		}
+	}
 	plan := obs.PlanType
 	obs.PlanType = ""
 	planOnly := obs.Status == "" && plan != "" && account != "" && grant != ""
@@ -268,7 +281,8 @@ func (s *Store) put(grant, provider, account string, obs Observation, receivedAt
 				next.Plans[grant] = make(map[string]observedPlan)
 			}
 			old := next.Plans[grant][account]
-			if !receivedAt.Before(old.ReceivedAt) && (old.PlanType != plan || !old.ReceivedAt.Equal(receivedAt)) {
+			inOrder := !receivedAt.Before(old.ReceivedAt) || hidesCurrent(old.ReceivedAt, receivedAt)
+			if inOrder && (old.PlanType != plan || !old.ReceivedAt.Equal(receivedAt)) {
 				next.Plans[grant][account] = observedPlan{PlanType: plan, ReceivedAt: receivedAt}
 				changed = true
 			}
@@ -341,11 +355,19 @@ func (s *Store) writeFailed() {
 
 func replaceIfNewer(records map[string]storedObservation, key string, candidate storedObservation) bool {
 	current, exists := records[key]
-	if exists && compareRecords(candidate, current) <= 0 {
+	if exists && compareRecords(candidate, current) <= 0 && !hidesCurrent(current.ReceivedAt, candidate.ReceivedAt) {
 		return false
 	}
 	records[key] = candidate
 	return true
+}
+
+// hidesCurrent reports that a stored record is from the future and the
+// candidate is not. Until the clock gets there, the record would win against
+// every true reading.
+func hidesCurrent(stored, candidate time.Time) bool {
+	now := time.Now()
+	return fromFuture(stored, now) && !fromFuture(candidate, now)
 }
 
 func compareRecords(left, right storedObservation) int {
@@ -500,6 +522,9 @@ func makeView(stored storedObservation, now time.Time) View {
 	}
 	if observedAt, err := time.Parse(time.RFC3339, obs.ObservedAt); err == nil {
 		view.AgeSeconds = now.Sub(observedAt).Seconds()
+	}
+	if fromFuture(stored.ReceivedAt, now) {
+		view.ReceivedAt = time.Time{} // unknown, so the next poll or probe is due
 	}
 	for _, window := range obs.Windows {
 		expired := false
@@ -675,7 +700,7 @@ func ValidObservation(obs Observation, receivedAt time.Time) bool {
 		return false
 	}
 	for _, window := range obs.Windows {
-		if window.Name == "" || math.IsNaN(window.UsedPercent) || math.IsInf(window.UsedPercent, 0) || window.WindowMinutes < 0 {
+		if window.Name == "" || math.IsNaN(window.UsedPercent) || math.IsInf(window.UsedPercent, 0) || window.UsedPercent < 0 || window.WindowMinutes < 0 {
 			return false
 		}
 		if window.ResetsAt != "" {

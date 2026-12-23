@@ -586,34 +586,50 @@ func TestKeepCommittedOnWriteFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		fail func(*memoryPersistence)
+		kept bool
 	}{
-		{name: "write error", fail: func(p *memoryPersistence) { p.writeErr = errors.New("api unavailable") }},
-		{name: "reload error after conflict", fail: func(p *memoryPersistence) {
+		{name: "write error", kept: true, fail: func(p *memoryPersistence) { p.writeErr = errors.New("api unavailable") }},
+		{name: "reload error after conflict", kept: true, fail: func(p *memoryPersistence) {
 			p.conflicts = 1 // The next compare-and-swap conflicts.
 			p.loadErr = errors.New("api unavailable")
 		}},
+		{name: "too many conflicts", kept: true, fail: func(p *memoryPersistence) { p.conflicts = 5 }},
+		// The durable state replaced the committed one, so nobody knows it.
+		{name: "unreadable state after conflict", kept: false, fail: func(p *memoryPersistence) {
+			p.conflicts, p.data = 1, []byte("{")
+		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			persistence := &memoryPersistence{}
-			store, err := NewPersistentStore(persistence, KeepCommittedOnWriteFailure())
-			if err != nil {
-				t.Fatal(err)
-			}
-			now := time.Now().UTC()
-			committed := Observation{ObservedAt: now.Add(-time.Minute).Format(time.RFC3339), Status: "rejected", Windows: []Window{{Name: "5h", UsedPercent: 100}}}
-			if err := store.Put("codex", committed, now.Add(-time.Minute)); err != nil {
-				t.Fatal(err)
-			}
-			persistence.mu.Lock()
-			tc.fail(persistence)
-			persistence.mu.Unlock()
-			if err := store.Put("codex", Observation{ObservedAt: now.Format(time.RFC3339), Status: "allowed", Windows: []Window{{Name: "5h", UsedPercent: 1}}}, now); err == nil {
-				t.Fatal("failed write was accepted")
-			}
-			if view := store.Get("codex"); !view.Observed || view.Status != "rejected" || view.Windows[0].UsedPercent != 100 {
-				t.Fatalf("committed reading not kept, or failed candidate published: %#v", view)
-			}
-		})
+		for _, option := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, option %t", tc.name, option), func(t *testing.T) {
+				var opts []StoreOption
+				if option {
+					opts = append(opts, KeepCommittedOnWriteFailure())
+				}
+				persistence := &memoryPersistence{}
+				store, err := NewPersistentStore(persistence, opts...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				now := time.Now().UTC()
+				committed := Observation{ObservedAt: now.Add(-time.Minute).Format(time.RFC3339), Status: "rejected", Windows: []Window{{Name: "5h", UsedPercent: 100}}}
+				if err := store.Put("codex", committed, now.Add(-time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+				persistence.mu.Lock()
+				tc.fail(persistence)
+				persistence.mu.Unlock()
+				if err := store.Put("codex", Observation{ObservedAt: now.Format(time.RFC3339), Status: "allowed", Windows: []Window{{Name: "5h", UsedPercent: 1}}}, now); err == nil {
+					t.Fatal("failed write was accepted")
+				}
+				view := store.Get("codex")
+				if view.Observed != (option && tc.kept) {
+					t.Fatalf("reading shown: %t", view.Observed)
+				}
+				if view.Observed && (view.Status != "rejected" || view.Windows[0].UsedPercent != 100) {
+					t.Fatalf("failed candidate published: %#v", view)
+				}
+			})
+		}
 	}
 }
 
@@ -773,5 +789,84 @@ func TestWritesWaitForEachOther(t *testing.T) {
 	}
 	if got := len(store.Grants()); got != writers {
 		t.Fatalf("%d grants after %d writes", got, writers)
+	}
+}
+
+// The clock ran six hours ahead, wrote a reading, and is right again.
+func TestAReadingFromTheFutureIsReplaced(t *testing.T) {
+	now := time.Now().UTC()
+	ahead := now.Add(6 * time.Hour)
+	persistence := &memoryPersistence{}
+	store, err := NewPersistentStore(persistence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(at time.Time, status string) {
+		t.Helper()
+		obs := reading(at, status)
+		obs.PlanType = status + " plan"
+		if err := store.PutAccountGrant("g", "codex", "account", obs, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(status string) {
+		t.Helper()
+		if got := [3]string{store.GetGrant("g").Status, store.Get("codex").Status, store.GrantPlan("g", "account")}; got != [3]string{status, status, status + " plan"} {
+			t.Fatalf("read %q, want the reading %q", got, status)
+		}
+	}
+	put(ahead, "allowed")
+	put(ahead.Add(-time.Minute), "warning")
+	expect("allowed") // the order of one clock still holds
+	if store, err = NewPersistentStore(persistence); err != nil {
+		t.Fatal(err)
+	}
+	if view := store.GetGrantAt("g", now); !view.ReceivedAt.IsZero() {
+		t.Fatalf("the reading claims that it arrived at %s, which is not yet", view.ReceivedAt)
+	}
+	put(now, "rejected")
+	expect("rejected")
+
+	// A late write of an older reading is not a clock fault.
+	put(now.Add(-time.Hour), "allowed")
+	expect("rejected")
+	// Neither is the small difference between two clocks.
+	put(now.Add(maxClockSkew-time.Minute), "warning")
+	put(now, "allowed")
+	expect("warning")
+	if view := store.GetGrantAt("g", now); view.ReceivedAt.IsZero() {
+		t.Fatal("a small difference between two clocks hides when the reading arrived")
+	}
+}
+
+// A limit still holds when the provider gives a time that no clock can show.
+func TestAnUnusableResetKeepsTheLimit(t *testing.T) {
+	now := time.Now().UTC()
+	reset := time.Unix(now.UnixMilli(), 0).UTC().Format(time.RFC3339) // milliseconds as seconds
+	valid := now.Add(time.Hour).Format(time.RFC3339)
+	obs := reading(now, "rejected")
+	obs.Windows = []Window{{Name: "primary", UsedPercent: 100, ResetsAt: reset}, {Name: "secondary", UsedPercent: 40, ResetsAt: valid}}
+	store, err := NewPersistentStore(&memoryPersistence{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutGrant("g", "codex", obs, now); err != nil {
+		t.Fatalf("lost the rejection: %v", err)
+	}
+	view := store.GetGrantAt("g", now)
+	if !view.Exhausted || len(view.Windows) != 2 || view.Windows[0].ResetsAt != "" || view.Windows[0].UsedPercent != 100 || view.Windows[1].ResetsAt != valid {
+		t.Fatalf("view = %+v", view)
+	}
+	if obs.Windows[0].ResetsAt != reset {
+		t.Fatal("the store changed the caller's reading")
+	}
+}
+
+func TestNegativeUsageIsNoReading(t *testing.T) {
+	now := time.Now().UTC()
+	obs := reading(now, "allowed")
+	obs.Windows = []Window{{Name: "primary", UsedPercent: -40}}
+	if err := NewStore().PutGrant("g", "codex", obs, now); err == nil {
+		t.Fatal("stored a window with less than nothing used")
 	}
 }
