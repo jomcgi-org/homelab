@@ -117,6 +117,12 @@ exports_files(
     ],
 )
 
+# The test of py_venv_binary reads the download options of CI.
+exports_files(
+    ["bazel/remote.bazelrc"],
+    visibility = ["//bazel/tools/py_binary:__pkg__"],
+)
+
 # The guard tests of the Pro engine image workflow read this file (they used to
 # skip under Bazel, which had no .github in the runfiles).
 exports_files(
