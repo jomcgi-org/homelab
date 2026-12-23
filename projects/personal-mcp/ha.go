@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -134,7 +135,7 @@ type HomeStateArgs struct {
 	Domain   string `json:"domain"`
 	EntityID string `json:"entity_id"`
 	Prefix   string `json:"prefix"`
-	Limit    int    `json:"limit"`
+	Limit    *int   `json:"limit"`
 }
 
 // EntitySummary is one Home Assistant entity returned by home_state.
@@ -154,6 +155,13 @@ type HomeStateResult struct {
 	Truncated    bool            `json:"truncated"`
 }
 
+func (r HomeStateResult) keep(n int) any {
+	r.Entities = firstRows(r.Entities, n)
+	r.Returned = len(r.Entities)
+	r.Truncated = r.TotalMatched > r.Returned
+	return r
+}
+
 // HomeState filters Home Assistant states by optional domain, entity_id, or prefix.
 func (r *Reader) HomeState(ctx context.Context, args HomeStateArgs) (HomeStateResult, error) {
 	domain := strings.ToLower(strings.TrimSpace(args.Domain))
@@ -162,9 +170,9 @@ func (r *Reader) HomeState(ctx context.Context, args HomeStateArgs) (HomeStateRe
 	if domain != "" && strings.Contains(domain, ".") {
 		return HomeStateResult{}, &ParamError{"domain", "must not contain a dot"}
 	}
-	limit := args.Limit
-	if limit == 0 {
-		limit = DefaultStateLimit
+	limit := DefaultStateLimit
+	if args.Limit != nil {
+		limit = *args.Limit
 	}
 	if limit < 1 || limit > MaxStateLimit {
 		return HomeStateResult{}, &ParamError{"limit", fmt.Sprintf("must be between 1 and %d", MaxStateLimit)}
@@ -199,12 +207,7 @@ func (r *Reader) HomeState(ctx context.Context, args HomeStateArgs) (HomeStateRe
 			})
 		}
 	}
-	return HomeStateResult{
-		Entities:     out,
-		TotalMatched: matched,
-		Returned:     len(out),
-		Truncated:    matched > len(out),
-	}, nil
+	return HomeStateResult{Entities: out, TotalMatched: matched}, nil
 }
 
 // HeatingStatusArgs optionally narrows heating_status to one climate entity.
@@ -235,8 +238,16 @@ type HeatingHelper struct {
 
 // HeatingStatusResult is the response of heating_status.
 type HeatingStatusResult struct {
-	Climate []ClimateSummary `json:"climate"`
-	Helpers []HeatingHelper  `json:"helpers"`
+	Climate   []ClimateSummary `json:"climate"`
+	Helpers   []HeatingHelper  `json:"helpers"`
+	Truncated bool             `json:"truncated"`
+}
+
+func (r HeatingStatusResult) keep(n int) any {
+	r.Truncated = len(r.Climate) > n || len(r.Helpers) > n
+	r.Climate = firstRows(r.Climate, n)
+	r.Helpers = firstRows(r.Helpers, n)
+	return r
 }
 
 // HeatingStatus summarizes climate.* entities and related heating sensors.
@@ -283,6 +294,9 @@ func (r *Reader) HeatingStatus(ctx context.Context, args HeatingStatusArgs) (Hea
 			summary.FaultStatus = flt.State
 		}
 		climate = append(climate, summary)
+	}
+	if filterID != "" && len(climate) == 0 {
+		return HeatingStatusResult{}, &ParamError{"entity_id", "no shared climate entity has this ID"}
 	}
 
 	helpers := make([]HeatingHelper, 0)
@@ -335,12 +349,12 @@ func isHeatingHelper(st HAState, valvePrefixes map[string]bool, narrowed bool) b
 
 // HomeFaultsArgs configures home_faults filtering.
 type HomeFaultsArgs struct {
-	BatteryThreshold float64 `json:"battery_threshold"`
-	Domain           string  `json:"domain"`
-	Limit            int     `json:"limit"`
+	BatteryThreshold *float64 `json:"battery_threshold"`
+	Domain           string   `json:"domain"`
+	Limit            *int     `json:"limit"`
 }
 
-// FaultEntity is an entity in unavailable or unknown state.
+// FaultEntity is an entity without a reading: unavailable or unknown.
 type FaultEntity struct {
 	EntityID     string `json:"entity_id"`
 	FriendlyName string `json:"friendly_name,omitempty"`
@@ -370,26 +384,40 @@ type ValveFault struct {
 // HomeFaultSummary holds total counts before truncation.
 type HomeFaultSummary struct {
 	UnavailableCount int  `json:"unavailable_count"`
+	UnknownCount     int  `json:"unknown_count"`
 	LowBatteryCount  int  `json:"low_battery_count"`
 	ValveFaultCount  int  `json:"valve_fault_count"`
 	Truncated        bool `json:"truncated"`
 }
 
-// HomeFaultsResult is the response of home_faults.
+// HomeFaultsResult is the response of home_faults. An unknown entity has no
+// value, which is not a fault.
 type HomeFaultsResult struct {
 	Unavailable      []FaultEntity    `json:"unavailable"`
+	Unknown          []FaultEntity    `json:"unknown"`
 	LowBattery       []BatteryFault   `json:"low_battery"`
 	ValveFaults      []ValveFault     `json:"valve_faults"`
 	BatteryThreshold float64          `json:"battery_threshold"`
 	Summary          HomeFaultSummary `json:"summary"`
 }
 
-// HomeFaults reports unavailable/unknown entities, low-battery sensors, and
-// radiator valve faults matching projects/home-assistant/resources/heating-dashboard.yaml.
+func (r HomeFaultsResult) keep(n int) any {
+	r.Unavailable = firstRows(r.Unavailable, n)
+	r.Unknown = firstRows(r.Unknown, n)
+	r.LowBattery = firstRows(r.LowBattery, n)
+	r.ValveFaults = firstRows(r.ValveFaults, n)
+	r.Summary.Truncated = r.Summary.UnavailableCount > len(r.Unavailable) || r.Summary.UnknownCount > len(r.Unknown) ||
+		r.Summary.LowBatteryCount > len(r.LowBattery) || r.Summary.ValveFaultCount > len(r.ValveFaults)
+	return r
+}
+
+// HomeFaults reports unavailable entities, low-battery sensors, and radiator
+// valve faults matching projects/home-assistant/resources/heating-dashboard.yaml.
+// It lists unknown entities apart from the faults.
 func (r *Reader) HomeFaults(ctx context.Context, args HomeFaultsArgs) (HomeFaultsResult, error) {
-	threshold := args.BatteryThreshold
-	if threshold == 0 {
-		threshold = DefaultBatteryThreshold
+	threshold := DefaultBatteryThreshold
+	if args.BatteryThreshold != nil {
+		threshold = *args.BatteryThreshold
 	}
 	if threshold < 1 || threshold > 100 {
 		return HomeFaultsResult{}, &ParamError{"battery_threshold", "must be between 1 and 100"}
@@ -398,9 +426,9 @@ func (r *Reader) HomeFaults(ctx context.Context, args HomeFaultsArgs) (HomeFault
 	if domain != "" && strings.Contains(domain, ".") {
 		return HomeFaultsResult{}, &ParamError{"domain", "must not contain a dot"}
 	}
-	limit := args.Limit
-	if limit == 0 {
-		limit = DefaultFaultLimit
+	limit := DefaultFaultLimit
+	if args.Limit != nil {
+		limit = *args.Limit
 	}
 	if limit < 1 || limit > MaxFaultLimit {
 		return HomeFaultsResult{}, &ParamError{"limit", fmt.Sprintf("must be between 1 and %d", MaxFaultLimit)}
@@ -412,9 +440,10 @@ func (r *Reader) HomeFaults(ctx context.Context, args HomeFaultsArgs) (HomeFault
 	}
 
 	unavailable := make([]FaultEntity, 0)
+	unknown := make([]FaultEntity, 0)
 	lowBattery := make([]BatteryFault, 0)
 	valveFaults := make([]ValveFault, 0)
-	var unavailTotal, batTotal, valveTotal int
+	var unavailTotal, unknownTotal, batTotal, valveTotal int
 
 	for _, st := range states {
 		idLower := strings.ToLower(st.EntityID)
@@ -424,17 +453,20 @@ func (r *Reader) HomeFaults(ctx context.Context, args HomeFaultsArgs) (HomeFault
 		stateLower := strings.ToLower(strings.TrimSpace(st.State))
 		friendly := stringAttr(st.Attributes, "friendly_name")
 
-		if stateLower == "unavailable" || stateLower == "unknown" {
+		silent := FaultEntity{EntityID: st.EntityID, FriendlyName: friendly, State: st.State, LastChanged: st.LastChanged}
+		switch stateLower {
+		case "unavailable":
 			unavailTotal++
 			if len(unavailable) < limit {
-				unavailable = append(unavailable, FaultEntity{
-					EntityID:     st.EntityID,
-					FriendlyName: friendly,
-					State:        st.State,
-					LastChanged:  st.LastChanged,
-				})
+				unavailable = append(unavailable, silent)
 			}
 			continue
+		case "unknown":
+			// Its attributes can still report a fault.
+			unknownTotal++
+			if len(unknown) < limit {
+				unknown = append(unknown, silent)
+			}
 		}
 
 		if bf, ok := checkLowBattery(st, idLower, stateLower, friendly, threshold); ok {
@@ -454,14 +486,15 @@ func (r *Reader) HomeFaults(ctx context.Context, args HomeFaultsArgs) (HomeFault
 
 	return HomeFaultsResult{
 		Unavailable:      unavailable,
+		Unknown:          unknown,
 		LowBattery:       lowBattery,
 		ValveFaults:      valveFaults,
 		BatteryThreshold: threshold,
 		Summary: HomeFaultSummary{
 			UnavailableCount: unavailTotal,
+			UnknownCount:     unknownTotal,
 			LowBatteryCount:  batTotal,
 			ValveFaultCount:  valveTotal,
-			Truncated:        unavailTotal > len(unavailable) || batTotal > len(lowBattery) || valveTotal > len(valveFaults),
 		},
 	}, nil
 }
@@ -483,7 +516,7 @@ func checkLowBattery(st HAState, idLower, stateLower, friendly string, threshold
 	}
 	// Dedicated battery percentage sensor (matches sensor.*_battery in heating-dashboard.yaml).
 	if strings.HasPrefix(idLower, "sensor.") && (dc == "battery" || strings.HasSuffix(idLower, "_battery")) {
-		if pct, err := strconv.ParseFloat(strings.TrimSpace(st.State), 64); err == nil && pct <= threshold {
+		if pct, ok := parseFinite(st.State); ok && pct <= threshold {
 			return BatteryFault{
 				EntityID:     st.EntityID,
 				FriendlyName: friendly,
@@ -579,6 +612,13 @@ func stringAttr(attrs map[string]any, key string) string {
 	return ""
 }
 
+// parseFinite parses a decimal number. JSON cannot encode NaN or an infinity,
+// so a sensor that reports one has no reading.
+func parseFinite(s string) (float64, bool) {
+	f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
+}
+
 func floatAttr(attrs map[string]any, key string) *float64 {
 	if attrs == nil {
 		return nil
@@ -599,7 +639,7 @@ func floatAttr(attrs map[string]any, key string) *float64 {
 			return &f
 		}
 	case string:
-		if f, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
+		if f, ok := parseFinite(v); ok {
 			return &f
 		}
 	}

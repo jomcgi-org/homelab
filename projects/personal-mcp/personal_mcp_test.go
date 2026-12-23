@@ -13,7 +13,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
 )
@@ -574,8 +573,11 @@ func TestHomeFaultsTool(t *testing.T) {
 	if err := json.Unmarshal([]byte(text), &res); err != nil {
 		t.Fatalf("unmarshal HomeFaultsResult: %v", err)
 	}
-	if res.Summary.UnavailableCount != 2 || len(res.Unavailable) != 2 {
-		t.Errorf("unavailable = %+v (summary=%d), want 2", res.Unavailable, res.Summary.UnavailableCount)
+	if res.Summary.UnavailableCount != 1 || len(res.Unavailable) != 1 {
+		t.Errorf("unavailable = %+v (summary=%d), want 1", res.Unavailable, res.Summary.UnavailableCount)
+	}
+	if res.Summary.UnknownCount != 1 || len(res.Unknown) != 1 {
+		t.Errorf("unknown = %+v (summary=%d), want 1", res.Unknown, res.Summary.UnknownCount)
 	}
 	if res.Summary.LowBatteryCount != 2 || len(res.LowBattery) != 2 {
 		t.Errorf("low_battery = %+v (summary=%d), want 2", res.LowBattery, res.Summary.LowBatteryCount)
@@ -585,44 +587,188 @@ func TestHomeFaultsTool(t *testing.T) {
 	}
 }
 
+// TestOutputCappedAt48KiB gives each tool more than 48 KiB, and fewer rows than
+// its limit.
 func TestOutputCappedAt48KiB(t *testing.T) {
-	// Build a Home Assistant state list whose serialized JSON exceeds 48 KiB,
-	// including multi-byte UTF-8 characters near the truncation boundary.
-	states := make([]HAState, 0, 80)
-	padding := strings.Repeat("°C-radiator-telemetry-", 45)
-	for i := range 80 {
-		states = append(states, HAState{
-			EntityID: fmt.Sprintf("sensor.0x%016x_battery", i),
-			State:    "82",
-			Attributes: map[string]any{
-				"friendly_name": padding,
-				"device_class":  "battery",
-			},
+	name := strings.Repeat("°C-radiator-telemetry-", 45)
+	var states []HAState
+	for i := range 90 {
+		states = append(states,
+			HAState{EntityID: fmt.Sprintf("climate.0x%016x", i), State: "heat", Attributes: map[string]any{"friendly_name": name}},
+			HAState{EntityID: fmt.Sprintf("sensor.0x%016x_battery", i), State: "3", Attributes: map[string]any{"friendly_name": name, "device_class": "battery"}},
+		)
+	}
+	h := homeAssistantTools(t, states)
+	for params, want := range map[string]string{
+		`"home_state","arguments":{"limit":200}`:  `"total_matched":180,"truncated":true}`,
+		`"heating_status"`:                        `"truncated":true}`,
+		`"home_faults","arguments":{"limit":200}`: `"summary":{"low_battery_count":90,"truncated":true,`,
+	} {
+		t.Run(params, func(t *testing.T) {
+			rec := callMCP(t, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":`+params+`}}`, nil)
+			text, isErr := decodeToolCall(t, rec)
+			if isErr || !strings.Contains(text, want) {
+				t.Errorf("isError %v, and the answer has no %s", isErr, want)
+			}
+			// One more row of each list does not fit.
+			if spare := DefaultMaxResponse - len(text); spare < 0 || spare > 3*len(name) {
+				t.Errorf("text has %d bytes, want just below %d", len(text), DefaultMaxResponse)
+			}
+			var env struct {
+				Result struct {
+					StructuredContent json.RawMessage `json:"structuredContent"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || string(env.Result.StructuredContent) != text {
+				t.Errorf("structuredContent differs from the text (error %v)", err)
+			}
 		})
 	}
+}
 
-	ha := mockHomeAssistant(t, "ha-test-token", states)
-	h := &Handler{
-		Reader:   &Reader{BaseURL: ha.URL, Token: "ha-test-token"},
-		Verifier: stubVerifier{id: actorjwt.Identity{Subject: "actor/test/s1", Atespace: "test"}},
-		Log:      testLogger(),
+// TestRenderKeepsEveryRowThatFits tries each byte limit for one answer.
+func TestRenderKeepsEveryRowThatFits(t *testing.T) {
+	out := HeatingStatusResult{Climate: make([]ClimateSummary, 3), Helpers: make([]HeatingHelper, 5)}
+	texts := make([]string, 6)
+	for n := range texts {
+		text, _, err := encode(out.keep(n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		texts[n] = text
 	}
+	n := 0
+	for limit := len(texts[0]); limit <= len(texts[5])+1; limit++ {
+		if n < 5 && len(texts[n+1]) == limit {
+			n++
+		}
+		h := &Handler{Reader: &Reader{MaxResponse: limit}}
+		if text, _, err := h.render(out); err != nil || text != texts[n] {
+			t.Fatalf("limit %d: %s (error %v), want %s", limit, text, err, texts[n])
+		}
+	}
+	if n != 5 {
+		t.Errorf("the last limit keeps %d rows, want 5", n)
+	}
+}
 
-	rec := callMCP(t, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"home_state","arguments":{"limit":200}}}`, nil)
+// TestKeepShowsMissingRows cuts each list on its own.
+func TestKeepShowsMissingRows(t *testing.T) {
+	for name, out := range map[string]answer{
+		"entities":     HomeStateResult{Entities: make([]EntitySummary, 2), TotalMatched: 2},
+		"climate":      HeatingStatusResult{Climate: make([]ClimateSummary, 2)},
+		"helpers":      HeatingStatusResult{Helpers: make([]HeatingHelper, 2)},
+		"unavailable":  HomeFaultsResult{Unavailable: make([]FaultEntity, 2), Summary: HomeFaultSummary{UnavailableCount: 2}},
+		"unknown":      HomeFaultsResult{Unknown: make([]FaultEntity, 2), Summary: HomeFaultSummary{UnknownCount: 2}},
+		"low_battery":  HomeFaultsResult{LowBattery: make([]BatteryFault, 2), Summary: HomeFaultSummary{LowBatteryCount: 2}},
+		"valve_faults": HomeFaultsResult{ValveFaults: make([]ValveFault, 2), Summary: HomeFaultSummary{ValveFaultCount: 2}},
+		"sessions":     CampaignSessionsResult{Sessions: make([]CampaignSession, 2)},
+	} {
+		for _, n := range []int{1, 2} {
+			text, _, err := encode(out.keep(n))
+			rows := strings.Count(text, `"entity_id"`) + strings.Count(text, `"started_at"`)
+			if err != nil || rows != n || !strings.Contains(text, fmt.Sprintf(`"truncated":%v`, n == 1)) {
+				t.Errorf("%s: keep(%d) = %s (error %v)", name, n, text, err)
+			}
+		}
+	}
+}
+
+func TestHomeFaultsKeepsUnknownApart(t *testing.T) {
+	battery := map[string]any{"device_class": "battery", "friendly_name": "Radiator battery"}
+	states := []HAState{
+		// The attributes of an unavailable entity are old. Those of an unknown one
+		// still report a fault.
+		{EntityID: "climate.0xa4c13805e32c55b5", State: "unavailable", Attributes: map[string]any{"fault_status": "motor_error"}},
+		{EntityID: "climate.0xa4c13816a86fa6ae", State: "unknown", Attributes: map[string]any{"fault_status": "motor_error"}},
+		{EntityID: "sensor.0xa4c13805e32c55b5_battery", State: "unavailable", Attributes: battery},
+		{EntityID: "sensor.0xa4c13805e32c55b5_humidity", State: "unavailable", Attributes: map[string]any{"device_class": "humidity"}},
+	}
+	for i := range 11 {
+		states = append(states, HAState{
+			EntityID: fmt.Sprintf("sensor.0x%016x_battery", i), State: "unknown", LastChanged: "2026-12-01T19:00:00Z", Attributes: battery,
+		})
+	}
+	rec := callMCP(t, homeAssistantTools(t, states), `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"home_faults","arguments":{"limit":2}}}`, nil)
 	text, isErr := decodeToolCall(t, rec)
-	if isErr {
-		t.Fatalf("unexpected tool error: %s", text)
+	var res HomeFaultsResult
+	if err := json.Unmarshal([]byte(text), &res); err != nil || isErr {
+		t.Fatalf("answer = %s, error = %v", text, err)
 	}
-	const marker = "\n[truncated at 49152 bytes: narrow the filter or limit]"
-	if !strings.HasSuffix(text, marker) {
-		t.Fatalf("expected 48 KiB truncation marker, got len=%d tail=%q", len(text), text[max(0, len(text)-80):])
+	if want := (HomeFaultSummary{UnavailableCount: 3, UnknownCount: 12, ValveFaultCount: 1, Truncated: true}); res.Summary != want {
+		t.Errorf("summary = %+v, want %+v", res.Summary, want)
 	}
-	prefix := strings.TrimSuffix(text, marker)
-	if len(prefix) > DefaultMaxResponse {
-		t.Errorf("truncated prefix len = %d > %d", len(prefix), DefaultMaxResponse)
+	wantUnknown := []FaultEntity{
+		{EntityID: "climate.0xa4c13816a86fa6ae", State: "unknown"},
+		{EntityID: "sensor.0x0000000000000000_battery", FriendlyName: "Radiator battery", State: "unknown", LastChanged: "2026-12-01T19:00:00Z"},
 	}
-	if !utf8.ValidString(text) {
-		t.Errorf("truncated output is not valid UTF-8")
+	if !reflect.DeepEqual(res.Unknown, wantUnknown) || len(res.Unavailable) != 2 || len(res.ValveFaults) != 1 {
+		t.Errorf("rows = %s", text)
+	}
+}
+
+func TestReadingsThatJSONCannotEncode(t *testing.T) {
+	h := homeAssistantTools(t, []HAState{
+		{EntityID: "climate.0xa4c13805e32c55b5", State: "heat", Attributes: map[string]any{"current_temperature": " 19.5 "}},
+		{EntityID: "climate.0xa4c13816a86fa6ae", State: "heat", Attributes: map[string]any{
+			"current_temperature": "NaN", "battery": "-inf", "battery_level": "-Infinity",
+		}},
+		{EntityID: "climate.0xa4c138f97ab41c03", State: "heat", Attributes: map[string]any{"current_temperature": "Infinity"}},
+		{EntityID: "sensor.0xa4c13805e32c55b5_battery", State: "-inf", Attributes: map[string]any{"device_class": "battery"}},
+		{EntityID: "sensor.0xa4c13816a86fa6ae_battery", State: "unavailable", Attributes: map[string]any{"device_class": "battery"}},
+	})
+	for _, tc := range []struct{ name, want string }{
+		{"heating_status", `{"climate":[{"battery":"-inf","current_temperature":19.5,"entity_id":"climate.0xa4c13805e32c55b5","hvac_mode":"heat"},` +
+			`{"battery":"unavailable","entity_id":"climate.0xa4c13816a86fa6ae","hvac_mode":"heat"},` +
+			`{"entity_id":"climate.0xa4c138f97ab41c03","hvac_mode":"heat"}],`},
+		{"home_faults", `{"battery_threshold":20,"low_battery":[],"summary":{"low_battery_count":0,"truncated":false,"unavailable_count":1,`},
+	} {
+		text, isErr := decodeToolCall(t, callMCP(t, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+tc.name+`"}}`, nil))
+		if isErr || !strings.HasPrefix(text, tc.want) {
+			t.Errorf("%s = %s (isError %v), want it to start with %s", tc.name, text, isErr, tc.want)
+		}
+	}
+}
+
+func TestDefaultsReplaceOnlyOmittedArguments(t *testing.T) {
+	var states []HAState
+	for i := range 201 {
+		states = append(states, HAState{
+			EntityID: fmt.Sprintf("sensor.0x%016x_battery", i), State: "20",
+			Attributes: map[string]any{"device_class": "battery", "friendly_name": "Radiator battery"},
+		})
+	}
+	h := homeAssistantTools(t, states)
+	call := func(params string) (string, bool) {
+		return decodeToolCall(t, callMCP(t, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+params+`}`, nil))
+	}
+	for _, tc := range []struct {
+		params string
+		rows   int
+		want   string
+	}{
+		{`{"name":"home_state"}`, 50, `"returned":50,"total_matched":201,"truncated":true}`},
+		{`{"name":"home_state","arguments":{"limit":200}}`, 200, `"returned":200,"total_matched":201,"truncated":true}`},
+		{`{"name":"home_faults"}`, 100, `"summary":{"low_battery_count":201,"truncated":true,`},
+		{`{"name":"home_faults","arguments":{"limit":200}}`, 200, `"summary":{"low_battery_count":201,"truncated":true,`},
+		{`{"name":"home_faults","arguments":{"battery_threshold":19.5}}`, 0, `"summary":{"low_battery_count":0,"truncated":false,`},
+		// This tool has no limit, and a home without a climate entity is no error.
+		{`{"name":"heating_status"}`, 201, `"truncated":false}`},
+	} {
+		text, isErr := call(tc.params)
+		if rows := strings.Count(text, `"entity_id"`); isErr || rows != tc.rows || !strings.Contains(text, tc.want) {
+			t.Errorf("%s = %d rows, %.300s (isError %v), want %d rows and %s", tc.params, rows, text, isErr, tc.rows, tc.want)
+		}
+	}
+	for params, want := range map[string]string{
+		`{"name":"home_state","arguments":{"limit":0}}`:                    "Invalid limit: must be between 1 and 200",
+		`{"name":"home_faults","arguments":{"limit":0}}`:                   "Invalid limit: must be between 1 and 200",
+		`{"name":"home_faults","arguments":{"battery_threshold":0}}`:       "Invalid battery_threshold: must be between 1 and 100",
+		`{"name":"heating_status","arguments":{"entity_id":"climate.no"}}`: "Invalid entity_id: no shared climate entity has this ID",
+	} {
+		if text, isErr := call(params); !isErr || text != want {
+			t.Errorf("%s = %s (isError %v), want %s", params, text, isErr, want)
+		}
 	}
 }
 
