@@ -15,6 +15,8 @@ flowchart LR
   Public --> Snapshot[Site snapshot]
 ```
 
+The site publishes the sites dataset as one static asset, and Cloudflare refuses an asset above 25 MiB. If a long clear spell would make the file too large, the writer lowers the cap of 25 windows for every site.
+
 | Component | Untrusted input | Credentials held |
 | --- | --- | --- |
 | Grid and climatology loader | R2 objects | Read-only R2 source and private Garage key |
