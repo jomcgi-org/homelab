@@ -274,6 +274,8 @@ spec:
               - matchName: static.crates.io
               - matchName: index.crates.io
               - matchName: packages.wolfi.dev
+              - matchName: builds.hex.pm
+              - matchName: repo.hex.pm
               - matchName: ftpmirror.gnu.org
               - matchName: release.ariga.io
               - matchName: registry.build
@@ -556,6 +558,8 @@ spec:
         - matchName: static.crates.io
         - matchName: index.crates.io
         - matchName: packages.wolfi.dev
+        - matchName: builds.hex.pm
+        - matchName: repo.hex.pm
         - matchName: ftpmirror.gnu.org
         - matchName: release.ariga.io
         - matchName: registry.build
