@@ -49,7 +49,12 @@ def usage(p99, request, slots=SLOTS, limits=(), oom_kills=(), pods=1, peak=None)
 
 
 def scores(
-    scored=1, half_days=13, exceeded=0.05, extra_exceeded=-0.2, extra_surplus_mib=-10
+    scored=1,
+    half_days=13,
+    exceeded=0.05,
+    extra_exceeded=-0.2,
+    extra_surplus_mib=-10,
+    extra_loss_mib=-1,
 ):
     return dict(locals())
 
@@ -89,6 +94,8 @@ def test_proposal_is_bounded_and_ignores_small_changes(measured, proposed, actio
         (usage(700, 1536, peak=1400), 1408, "keep"),
         # A peak above the request stops the shrink and asks for no increase.
         (usage(700, 1536, peak=3000), 1536, "keep"),
+        # The request is above max, and max still covers the peak.
+        (usage(700, 3072, peak=2048), 2048, "change"),
         (usage(1000, 768, peak=1400), 1120, "change"),
     ],
 )
@@ -126,6 +133,7 @@ def test_fifteen_percent_is_a_limit_of_its_own():
             "no memory request found on a running pod",
         ),
         (usage(700, 1536, oom_kills=(1,)), "an OOM kill can hide the real peak"),
+        (usage(700, 3072, peak=2049), "max is below the peak"),
         # A check states what must hold, so an unknown coverage fails it.
         (usage(700, 1536, slots=float("nan")), "samples cover nan% of seven days"),
     ],
@@ -145,7 +153,7 @@ def test_an_oom_kill_does_not_hold_an_increase():
     ("card", "reasons"),
     [
         (scores(), []),
-        (scores(0.99, 12, 0.15, 0.02, -0.001), []),
+        (scores(0.99, 12, 0.15, 0.02, -0.001, -0.001), []),
         # A policy that skipped hard slots must not look better for it.
         (scores(scored=0.98), ["Timestral scored 98.0% of the baseline's slots"]),
         (scores(half_days=11), ["the policies share 11 of 14 half-days"]),
@@ -167,14 +175,26 @@ def test_an_oom_kill_does_not_hold_an_increase():
             scores(extra_surplus_mib=math.nan),
             ["Timestral can waste as much headroom as the baseline"],
         ),
+        (
+            scores(extra_loss_mib=0),
+            ["Timestral has as much pinball loss as the baseline"],
+        ),
+        (
+            scores(extra_loss_mib=math.nan),
+            ["Timestral has as much pinball loss as the baseline"],
+        ),
         # Timestral has scores, and the baseline has none.
         ({"exceeded": 0.05}, ["too few slots that both policies scored"]),
+        (
+            {name: value for name, value in scores().items() if name != "scored"},
+            ["too few slots that both policies scored"],
+        ),
         ({}, ["too few slots that both policies scored"]),
         # Hindsight in the week to 2026-12-23.
         (
-            scores(1.003, 9, 0.054, -0.286, 0.663),
+            scores(0.997, 8, 0.055, -0.322, 0.741, -1.587),
             [
-                "the policies share 9 of 14 half-days",
+                "the policies share 8 of 14 half-days",
                 "Timestral can waste as much headroom as the baseline",
             ],
         ),
@@ -321,64 +341,84 @@ def extra(model, baseline):
     return len(means), mean, mean + 1.796 * stdev(means) / math.sqrt(len(means))
 
 
+def week_scores(memory, budgets):
+    """Compute the gate's scores from their definitions. The maps hold bytes for
+    each (pod, slot), and a slot without a forecast has no budget."""
+
+    def score(rule):
+        return [
+            {slot: rule(b - memory[slot]) for slot, b in budgets[policy].items()}
+            for policy in ("timestral", "baseline")
+        ]
+
+    exceeded = score(lambda spare: spare < 0)
+    surplus = score(lambda spare: max(spare, 0))
+    # A missing byte weighs as much as nine unused ones.
+    model, baseline = score(lambda spare: max(0.1 * spare, -0.9 * spare))
+    shared = model.keys() & baseline.keys()
+    return {
+        "scored": len(shared) / len(baseline),
+        "half_days": extra(*surplus)[0],
+        "exceeded": fmean(exceeded[0].values()),
+        "extra_exceeded": extra(*exceeded)[1],
+        "extra_surplus_mib": extra(*surplus)[2] / MIB,
+        "extra_loss_mib": fmean(model[k] - baseline[k] for k in shared) / MIB,
+    }
+
+
 @pytest.mark.parametrize("seed", range(3))
 def test_scores_pair_the_policies_and_count_half_days(tmp_path, seed):
     draw = random.Random(seed)
-    score = "capacity:workload_pod_memory_budget"
+    score = "capacity:workload_pod_memory"
     card = 'namespace="trial",workload="trial-api"'
     # Eight days, and only the last seven count. Two pods overlap in a rollout.
     day, last = 288, 288 + SLOTS
     change = draw.randrange(day + 500, day + 1500)
     slots = [("old", i) for i in range(1, change + 6)]
     slots += [("new", i) for i in range(change, last + 1)]
-    # Each policy misses slots of its own, and an outage takes most of a half-day
-    # from the baseline.
-    outage = day + draw.randrange(14) * 144 + 1
-    gaps = {"timestral": (), "baseline": range(outage, outage + 90)}
-    maps = {}
-    for metric in ("exceeded", "surplus_bytes"):
-        for policy, gap in gaps.items():
-            level = [draw.uniform(0, 1000) for _ in range(16)]
-            maps[metric, policy] = {
-                (pod, i): round(level[(i - 1) // 144] + draw.uniform(0, 100))
-                for pod, i in slots
-                if draw.random() > 0.05 and i not in gap
-            }
+    memory = {slot: draw.randrange(5000, 6000) for slot in slots}
+    # Each policy misses slots of its own, and most of one half-day.
+    budgets = {}
+    for policy, half_day in zip(("timestral", "baseline"), draw.sample(range(14), 2)):
+        gap = range(day + half_day * 144 + 1, day + half_day * 144 + 91)
+        level = [draw.randrange(1000) for _ in range(16)]
+        budgets[policy] = {
+            (pod, i): memory[pod, i] + level[(i - 1) // 144] - draw.randrange(900)
+            for pod, i in slots
+            if draw.random() > 0.05 and i not in gap
+        }
+    expected = week_scores(
+        memory,
+        {
+            policy: {slot: b for slot, b in values.items() if slot[1] > day}
+            for policy, values in budgets.items()
+        },
+    )
+    assert expected["half_days"] == 12
+    recorded = {
+        "budget_exceeded": lambda budget, used: int(budget < used),
+        "budget_surplus_bytes": lambda budget, used: max(budget - used, 0),
+        "due_budget_bytes": lambda budget, used: budget,
+    }
     series = {
         f'{score}_{metric}{{{card},policy="{policy}",pod="{pod}"}}': " ".join(
-            str(values.get((pod, i), "_")) for i in range(last + 1)
+            str(rule(values[pod, i], memory[pod, i])) if (pod, i) in values else "_"
+            for i in range(last + 1)
         )
-        for (metric, policy), values in maps.items()
+        for metric, rule in recorded.items()
+        for policy, values in budgets.items()
         for pod in ("old", "new")
     }
-    rollups = {"exceeded:ratio_7d": (0.05, 0.3), "scored_samples:count_7d": (990, 1000)}
+    ratio = f"{score}_budget_exceeded:ratio_7d"
     series |= {
-        f'{score}_{metric}{{{card},policy="{policy}"}}': f"{value}x{last}"
-        for metric, values in rollups.items()
-        for policy, value in zip(gaps, values)
+        f'{ratio}{{{card},policy="timestral"}}': f"{expected['exceeded']}x{last}",
+        f'{ratio}{{{card},policy="baseline"}}': f"0.9x{last}",
     }
     # Neither another policy nor another workload counts.
     series |= {
-        f'{score}_surplus_bytes{{{card},policy="forecast",pod="new"}}': f"9e9x{last}",
-        f'{score}_surplus_bytes{{namespace="trial",workload="other",policy="baseline",pod="new"}}': f"9e9x{last}",
+        f'{score}_budget_surplus_bytes{{{card},policy="forecast",pod="new"}}': f"9e9x{last}",
+        f'{score}_budget_surplus_bytes{{namespace="trial",workload="other",policy="baseline",pod="new"}}': f"9e9x{last}",
     }
-    results = {
-        metric: extra(
-            *(
-                {(pod, i): v for (pod, i), v in maps[metric, policy].items() if i > day}
-                for policy in gaps
-            )
-        )
-        for metric in ("exceeded", "surplus_bytes")
-    }
-    expected = {
-        "scored": 0.99,
-        "half_days": 13,
-        "exceeded": 0.05,
-        "extra_exceeded": results["exceeded"][1],
-        "extra_surplus_mib": results["surplus_bytes"][2] / MIB,
-    }
-    assert results["surplus_bytes"][0] == 13
     queries = recommender.score_queries(WORKLOAD)
     assert list(queries) == list(expected) == list(scores())
     test = {
@@ -396,6 +436,55 @@ def test_scores_pair_the_policies_and_count_half_days(tmp_path, seed):
         ],
     }
     promtool(tmp_path, {"evaluation_interval": "5m", "tests": [test]})
+
+
+def verdict(memory, timestral, baseline):
+    """Return the gate's reasons for one pod. The arguments are functions of the
+    slot in MiB, and a budget of None is a slot without a forecast."""
+    slots = range(1, SLOTS + 1)
+    budgets = {
+        policy: {("pod", i): b(i) * MIB for i in slots if b(i) is not None}
+        for policy, b in (("timestral", timestral), ("baseline", baseline))
+    }
+    used = {("pod", i): memory(i) * MIB for i in slots}
+    return recommender.gate(week_scores(used, budgets))
+
+
+DEEP = ["Timestral has as much pinball loss as the baseline"]
+
+
+@pytest.mark.parametrize(("miss", "reasons"), [(395, []), (0, DEEP)])
+def test_a_few_deep_misses_close_the_gate(miss, reasons):
+    # Both budgets are too small in each tenth slot, and Timestral wastes half as
+    # much in the others. Only the size of its misses differs.
+    def budget(low, high):
+        return lambda i: low if i % 10 == 0 else high
+
+    assert verdict(lambda i: 400, budget(miss, 410), budget(390, 420)) == reasons
+
+
+def test_deep_misses_in_a_short_half_day_close_the_gate():
+    # Two rollouts leave 70 shared slots in each of two half-days, and Timestral
+    # drops to zero in them. It wins every rule that skips these half-days.
+    def late(i):
+        return (i - 1) // 144 in (3, 9)
+
+    def timestral(i):
+        return 0 if late(i) and i % 144 > 74 else 410 + i % 2
+
+    def baseline(i):
+        return None if late(i) and 0 < i % 144 <= 74 else 420
+
+    assert verdict(lambda i: 400, timestral, baseline) == DEEP
+
+
+def test_a_forecast_that_wins_one_half_day_by_far_can_pass():
+    # The memory steps up once. Timestral follows after 30 minutes and the
+    # baseline after three hours. That gain makes a 95% range very wide.
+    def follow(delay, spare):
+        return lambda i: (600 if i > 1000 + delay else 400) + spare
+
+    assert verdict(follow(0, 0), follow(6, 10), follow(36, 20)) == []
 
 
 def test_two_equal_forecasts_seldom_pass():
@@ -596,6 +685,7 @@ def test_filing_creates_an_issue(run, monkeypatch, known):
     assert "99th percentile plus 25%, between 512Mi and 2Gi" in text
     assert "- While the issue is in Backlog, the recommender replaces this" in text
     assert "- Stop if the manifest on `main` no longer requests 1536Mi, or" in text
+    assert "that set 1536Mi. Stop if its reason still holds and rules out 896Mi" in text
 
 
 @pytest.mark.parametrize("verb", ["Lower", "Raise"])
@@ -730,6 +820,17 @@ def test_the_default_job_is_a_dry_run_without_credentials():
     assert container["command"][-1] == f"{mounts['scripts']}/recommender.py"
     script = docs["ConfigMap", "capacity-recommender"]["data"]["recommender.py"]
     assert script.strip() == SCRIPT.read_text().strip()
+
+
+def test_the_job_runs_just_after_a_half_day_ends():
+    # Prometheus keeps seven days. A run in the middle of a half-day would find
+    # only a part of the first one.
+    minute, hour, *_ = objects()["CronJob", "capacity-recommender"]["spec"][
+        "schedule"
+    ].split()
+    assert int(hour) % 12 == 0
+    # The last slot's scores take a few minutes.
+    assert 10 <= int(minute) <= 30
 
 
 def test_the_job_reads_the_same_prometheus_as_the_worker():
