@@ -1038,7 +1038,7 @@ store, revert this migration and sync both database and drill Applications.
 The generated ObjectStores remain unused. Garage keeps the backup objects and credentials. Check WAL and the next
 daily backup again.
 
-Every Sunday at 05:15 UTC, `factory-db-restore` in `factory-db-drill` restores the newest base backup from `factory-db-v1` and replays available WAL. A Complete Job means the restored `itsaplan.public."user"` table contained a row, the last replayed WAL transaction (`pg_last_xact_replay_timestamp()`) was within 30 hours, and cleanup succeeded. For a Failed Job, inspect `kubectl -n factory-db-drill logs job/<job-name>` for recovery, SQL, freshness or cleanup errors. The next run removes any interrupted scratch cluster first.
+Every Sunday at 05:15 UTC, `factory-db-restore` in `factory-db-drill` recovers `factory-db-v1` to 24 hours before the run. It starts from the newest base backup that ended before that time. PostgreSQL fails the recovery if the archive holds no later transaction. The Job tries a failed recovery again with an empty volume, up to six times. A Complete Job means replay reached that time, the restored `itsaplan.public."user"` table contained a row, and cleanup succeeded. For a Failed Job, inspect `kubectl -n factory-db-drill logs job/<job-name>` for recovery, SQL or cleanup errors. The next run removes any interrupted scratch cluster first.
 
 The drill needs CloudNativePG, local-path storage, a recoverable Garage archive and the read-only Secret filled by garage-init. After reverting, garage-init revokes the drill key. Check the namespace for an interrupted scratch cluster and PVC.
 

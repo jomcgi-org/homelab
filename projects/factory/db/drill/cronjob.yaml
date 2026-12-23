@@ -8,8 +8,9 @@ spec:
   concurrencyPolicy: Forbid
   jobTemplate:
     spec:
-      # Retry transient failures (e.g. a catch-up run started while Garage or CNPG boots).
-      backoffLimit: 2
+      # The backoff between seven attempts adds up to 10 minutes. A catch-up run
+      # can then outlast a restart of Garage or CNPG.
+      backoffLimit: 6
       activeDeadlineSeconds: 3600
       template:
         metadata:

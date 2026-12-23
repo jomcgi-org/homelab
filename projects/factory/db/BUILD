@@ -41,6 +41,18 @@ py_test(
 )
 
 py_test(
+    name = "drill_recovery_test",
+    size = "medium",
+    srcs = ["drill_recovery_test.py"],
+    data = glob(["drill/*"]) + ["@postgres_test//:postgres"],
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+    deps = ["@pip//pytest"],
+)
+
+py_test(
     name = "plugin_access_test",
     srcs = ["plugin_access_test.py"],
     data = glob(["drill/*"]) + [
