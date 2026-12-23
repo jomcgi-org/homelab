@@ -1,8 +1,14 @@
 """Exercise factory-db's initializer using its Secret and RBAC manifests."""
 
 import base64
+import contextlib
 import copy
 import importlib.util
+import io
+import json
+import random
+import urllib.error
+import urllib.request
 from pathlib import Path
 from unittest.mock import Mock, mock_open, patch
 from urllib.parse import parse_qs, urlsplit
@@ -198,6 +204,8 @@ DATABASES = {
     "factory_v2_intsec": "factory_v2",
     "factory_v2_worker": "factory_v2",
 }
+# A login without a client: only its role and database remain.
+TRIPS = ("factory-db-trips-login", "factory_trips")
 REVIEWER_LOGIN = ("factory-db", "factory-db-reviewer-login")
 REVIEWER_CONNECTION = ("factory", "factory-reviewer-db")
 # Each client's placeholders and the Role that lets factory-db-setup fill them.
@@ -217,6 +225,32 @@ def encode(value):
     return base64.b64encode(value.encode()).decode()
 
 
+def decode(value):
+    return base64.b64decode(value).decode()
+
+
+def cluster_manifests():
+    """Return the Cluster's spec, its roles by name, and each Database's spec."""
+    documents = read("resources/cluster.yaml")
+    cluster = next(doc["spec"] for doc in documents if doc["kind"] == "Cluster")
+    roles = {role["name"]: role for role in cluster["managed"]["roles"]}
+    databases = [doc["spec"] for doc in documents if doc["kind"] == "Database"]
+    return cluster, roles, databases
+
+
+class Clock:
+    """The script's time module, without the waiting."""
+
+    def __init__(self):
+        self.now = 0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
 class SecretAPI:
     """Serve manifest placeholders, enforcing the setup account's bound Roles."""
 
@@ -227,6 +261,8 @@ class SecretAPI:
         self.secrets = {}
         self.permissions = set()
         self.writes = []
+        self.requests = 0
+        self.fault_at, self.fault = None, None
         subject = {
             "kind": "ServiceAccount",
             "name": "factory-db-setup",
@@ -243,6 +279,7 @@ class SecretAPI:
             key = (doc["metadata"]["namespace"], doc["metadata"]["name"])
             if doc["kind"] == "Secret":
                 secret = copy.deepcopy(doc)
+                secret["metadata"]["resourceVersion"] = "1"
                 secret["data"] = {
                     name: encode(value)
                     for name, value in secret.pop("stringData", {}).items()
@@ -265,7 +302,42 @@ class SecretAPI:
             "BUCKET": encode("factory-db-backups"),
         }
 
-    def call(self, method, path, body=None):
+    def urlopen(self, request, context, timeout):
+        """Answer one request of the script. The request `fault_at` goes wrong."""
+        assert 0 < timeout <= 60, "a request without a limit can hang the Job"
+        assert context is self.tls
+        method = request.get_method()
+        assert request.get_header("Authorization") == "Bearer fake-token"
+        assert request.get_header("Content-type") == (
+            "application/apply-patch+yaml" if method == "PATCH" else "application/json"
+        )
+        path = request.full_url.removeprefix("https://kubernetes:443")
+        self.requests += 1
+        fault = self.fault if self.requests == self.fault_at else None
+        if isinstance(fault, int):
+            raise self.error(request, fault)
+        if fault == "changed" and method == "PUT":
+            self.touch((path.split("/")[4], path.rsplit("/", 1)[1]))
+        code, answer = self.answer(
+            method, path, json.loads(request.data) if request.data else None
+        )
+        if fault == "lost":
+            raise urllib.error.URLError("the reply was lost")
+        if code != 200:
+            raise self.error(request, code)
+        return contextlib.closing(io.BytesIO(json.dumps(answer).encode()))
+
+    @staticmethod
+    def error(request, code):
+        return urllib.error.HTTPError(
+            request.full_url, code, "refused", {}, io.BytesIO(b"{}")
+        )
+
+    def touch(self, key):
+        metadata = self.secrets[key]["metadata"]
+        metadata["resourceVersion"] = str(int(metadata["resourceVersion"]) + 1)
+
+    def answer(self, method, path, body=None):
         if "/objectstores" in path:
             name = urlsplit(path).path.rsplit("/", 1)[1]
             assert method == "PATCH"
@@ -278,17 +350,26 @@ class SecretAPI:
                 )
             assert body["metadata"]["name"] == name
             self.store = copy.deepcopy(body)
-            return self.store
-        key = (path.split("/")[4], path.rsplit("/", 1)[1])
+            return 200, self.store
+        key = tuple(path.removeprefix("/api/v1/namespaces/").split("/secrets/"))
         verb = {"GET": "get", "PUT": "update"}[method]
-        assert (*key, verb) in self.permissions, f"RBAC denies {verb} {key}"
-        if method == "GET":
-            return copy.deepcopy(self.secrets.get(key))
-        assert key in self.secrets, "ArgoCD must create the placeholder first"
-        assert (body["metadata"]["namespace"], body["metadata"]["name"]) == key
-        self.secrets[key] = copy.deepcopy(body)
-        self.writes.append(key)
-        return copy.deepcopy(body)
+        if (*key, verb) not in self.permissions:
+            return 403, None
+        if key not in self.secrets:
+            return 404, None
+        if method == "PUT":
+            assert (body["metadata"]["namespace"], body["metadata"]["name"]) == key
+            stored = self.secrets[key]["metadata"]["resourceVersion"]
+            # Without a version the API server would overwrite another change.
+            assert "resourceVersion" in body["metadata"]
+            if body["metadata"]["resourceVersion"] != stored:
+                return 409, None
+            self.secrets[key] = copy.deepcopy(body)
+            self.touch(key)
+            self.writes.append(key)
+        # The API server leaves out empty data.
+        secret = copy.deepcopy(self.secrets[key])
+        return 200, {name: value for name, value in secret.items() if value}
 
 
 @pytest.fixture
@@ -300,12 +381,17 @@ def provisioning(monkeypatch):
     )
     script = importlib.util.module_from_spec(spec)
     with (
-        patch("builtins.open", mock_open(read_data="fake-service-account-token")),
-        patch("ssl.create_default_context"),
+        patch("builtins.open", mock_open(read_data="fake-token")),
+        patch("ssl.create_default_context") as tls,
     ):
         spec.loader.exec_module(script)
+    tls.assert_called_once_with(
+        cafile="/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+    )
     api = SecretAPI()
-    monkeypatch.setattr(script, "call", api.call)
+    api.tls = tls.return_value
+    monkeypatch.setattr(urllib.request, "urlopen", api.urlopen)
+    monkeypatch.setattr(script, "time", Clock())
     monkeypatch.setattr(script.secrets, "token_hex", Mock(return_value="c" * 48))
     return script, api
 
@@ -337,9 +423,10 @@ def test_provisioning_preserves_passwords_and_reruns_without_writes(
     script.main("init")
     assert set(api.writes) == {
         ("factory-db", name) for name, _, _, _ in LOGINS[existing_count:]
-    }
+    } | {("factory-db", TRIPS[0])}
     script.secrets.token_hex.assert_called_with(24)
-    assert script.secrets.token_hex.call_count == len(LOGINS) - existing_count
+    generated = len(LOGINS) - existing_count + 1
+    assert script.secrets.token_hex.call_count == generated
     passwords = {}
     for name, login, _, _ in LOGINS:
         data = api.secrets[("factory-db", name)]["data"]
@@ -378,12 +465,27 @@ def test_provisioning_preserves_passwords_and_reruns_without_writes(
     script.main("connections")
     assert api.secrets == snapshot
     assert api.writes == []
-    assert script.secrets.token_hex.call_count == len(LOGINS) - existing_count
+    assert script.secrets.token_hex.call_count == generated
     output = capsys.readouterr().out
     assert all(password not in output for password in passwords.values())
 
 
-def test_connections_wait_for_the_other_application(provisioning, monkeypatch):
+def test_init_waits_for_the_backup_key(provisioning, monkeypatch, capsys):
+    """On a first install, garage-init fills the key after the Job starts."""
+    script, api = provisioning
+    data = api.secrets["factory-db", "factory-db-s3"]["data"]
+    late = dict(data)
+    data.clear()
+    sleep = Mock(side_effect=lambda _: data.update([late.popitem()]))
+    monkeypatch.setattr(script.time, "sleep", sleep)
+    script.main("init")
+    assert sleep.call_count == 2
+    assert "waiting for garage-init" in capsys.readouterr().out
+    destination = api.store["spec"]["configuration"]["destinationPath"]
+    assert urlsplit(destination).netloc == "factory-db-backups"
+
+
+def test_connections_wait_for_the_other_application(provisioning, monkeypatch, capsys):
     script, api = provisioning
     placeholder = api.secrets.pop(REVIEWER_CONNECTION)
     sleep = Mock(
@@ -392,6 +494,7 @@ def test_connections_wait_for_the_other_application(provisioning, monkeypatch):
     monkeypatch.setattr(script.time, "sleep", sleep)
     script.main("connections")
     sleep.assert_called_once_with(10)
+    assert "Application: factory/factory-reviewer-db\n" in capsys.readouterr().out
     assert set(api.secrets[REVIEWER_CONNECTION]["data"]) == {"DATABASE_URL"}
 
 
@@ -404,7 +507,145 @@ def test_connections_repair_a_stale_url_without_rotating_login(provisioning):
     script.main("connections")
     assert api.secrets[REVIEWER_LOGIN] == login
     assert api.writes == [REVIEWER_CONNECTION]
-    assert script.secrets.token_hex.call_count == len(LOGINS)
+    assert script.secrets.token_hex.call_count == len(LOGINS) + 1
+
+
+@pytest.mark.parametrize("missing", ["Role", "update", "Secret"])
+@pytest.mark.parametrize(
+    "late", ["factory", "factory-discord", "hindsight", "hindsight-discord"]
+)
+def test_a_late_client_holds_back_no_other_client(provisioning, late, missing):
+    script, api = provisioning
+    clients = {key[:2] for key in api.permissions if key[0] != "factory-db"}
+    if missing == "Secret":
+        api.secrets = {key: s for key, s in api.secrets.items() if key[0] != late}
+    else:
+        api.permissions = {
+            (namespace, name, verb)
+            for namespace, name, verb in api.permissions
+            if namespace != late or missing not in ("Role", verb)
+        }
+    with pytest.raises(SystemExit) as stopped:
+        script.main("connections")
+    assert 900 <= script.time.now < 1000
+    filled = {
+        key for key, secret in api.secrets.items() if "DATABASE_URL" in secret["data"]
+    }
+    assert filled == {key for key in clients if key[0] != late}
+    for key in clients:
+        assert ("/".join(key) in str(stopped.value)) == (key not in filled), key
+
+
+def test_interrupted_runs_lose_nothing(provisioning, capfd):
+    """Whatever stops a run, no password in use changes and no URL is wrong."""
+    script, api = provisioning
+    placeholders = copy.deepcopy(api.secrets)
+    logins = {name: login for name, login, _, _ in LOGINS} | dict([TRIPS])
+    connections = [
+        (name, login, DATABASES.get(login, login), namespace, target)
+        for name, login, namespace, target in LOGINS
+    ] + EXTRA_CONNECTIONS
+    faults = [500, 403, "changed", "lost"]
+
+    def passwords():
+        stored = {name: api.secrets["factory-db", name]["data"] for name in logins}
+        return {
+            name: data["password"]
+            for name, data in stored.items()
+            if data.get("password")
+        }
+
+    for seed in range(100):
+        rng = random.Random(seed)
+        script.secrets.token_hex.side_effect = lambda size: rng.randbytes(size).hex()
+        api.secrets = copy.deepcopy(placeholders)
+        for name in rng.sample(sorted(logins), rng.randrange(len(logins))):
+            data = api.secrets["factory-db", name]["data"]
+            data["password"] = encode(rng.choice(["", rng.randbytes(24).hex()]))
+            data["username"] = rng.choice([data["username"], encode("edited")])
+        steps = [
+            (rng.choice(["init", "connections"]), rng.choice(faults))
+            for _ in range(rng.randrange(1, 6))
+        ]
+        for mode, fault in steps + [("init", None), ("connections", None)]:
+            in_use = passwords()
+            api.requests, api.fault_at, api.fault = 0, rng.randrange(1, 113), fault
+            finished = True
+            try:
+                script.main(mode)
+            except (SystemExit, urllib.error.URLError) as error:
+                assert fault, "a run without a fault failed"
+                finished = False
+                print(error)
+            stored = passwords()
+            assert in_use.items() <= stored.items(), "a password in use changed"
+            for name, login, database, *client in connections:
+                url = api.secrets[tuple(client)]["data"].get("DATABASE_URL")
+                if url is None:
+                    assert not (finished and mode == "connections"), client
+                    continue
+                parts = urlsplit(decode(url))
+                assert (parts.username, encode(parts.password), parts.path) == (
+                    login,
+                    stored[name],
+                    f"/{database}",
+                )
+        for name, login in logins.items():
+            assert api.secrets["factory-db", name]["data"]["username"] == encode(login)
+        api.writes.clear()
+        script.main("init")
+        script.main("connections")
+        assert not api.writes, "a finished setup was written again"
+        output = "".join(capfd.readouterr())
+        for password in stored.values():
+            assert password not in output and decode(password) not in output
+
+
+def test_first_install_creates_every_role(provisioning):
+    """CNPG creates no role while its passwordSecret is empty."""
+    script, api = provisioning
+    script.main("init")
+    cluster, roles, databases = cluster_manifests()
+    for name, role in roles.items():
+        if role["login"]:
+            data = api.secrets["factory-db", role["passwordSecret"]["name"]]["data"]
+            assert decode(data["username"]) == name
+            assert data.get("password"), name
+    initdb = cluster["bootstrap"]["initdb"]
+    assert roles[initdb["owner"]]["passwordSecret"] == initdb["secret"]
+    assert {database["owner"] for database in databases} <= set(roles)
+
+
+def test_connect_grants_match_the_connection_strings(provisioning):
+    """CNPG 1.31 gives PUBLIC no CONNECT on a database that it creates."""
+    script, api = provisioning
+    script.main("connections")
+    cluster, roles, databases = cluster_manifests()
+    initdb = cluster["bootstrap"]["initdb"]
+    owners, granted, used = {(initdb["owner"], initdb["database"])}, set(), set()
+    for database in databases:
+        owners.add((database["owner"], database["name"]))
+        permissions = database.get("permissions", {"connect": []})
+        assert set(permissions) == {"connect"}
+        connect = permissions["connect"]
+        # Stated, so that the entry matches the defaulted live one in Argo CD's diff.
+        assert {entry["type"] for entry in connect} <= {"grant"}
+        names = {entry["name"] for entry in connect}
+        # CNPG never finishes a Database that names an unknown role.
+        assert names <= set(roles)
+        assert len(names) == len(connect)
+        for name, role in roles.items():
+            groups = role.get("inRoles", []) if role["inherit"] else []
+            if role["login"] and names & {name, *groups}:
+                granted.add((name, database["name"]))
+    for secret in api.secrets.values():
+        if "DATABASE_URL" in secret["data"]:
+            url = urlsplit(decode(secret["data"]["DATABASE_URL"]))
+            used.add((url.username, url.path.removeprefix("/")))
+    assert used - owners == granted
+    hba = cluster["postgresql"]["pg_hba"]
+    for login, database in used:
+        assert f"host {database} {login} all reject" not in hba
 
 
 def test_managed_roles_and_databases_use_the_provisioned_logins():
@@ -430,10 +671,9 @@ def test_managed_roles_and_databases_use_the_provisioned_logins():
     ):
         assert broker[capability] is False
     assert not broker.get("inRoles")
-    for _, login, _, _ in LOGINS[1:]:
-        if login in DATABASES:
-            continue
-        database = databases[login]
+    owners = {login for _, login, _, _ in LOGINS[1:]} - set(DATABASES) | {TRIPS[1]}
+    assert set(databases) == owners
+    for login, database in databases.items():
         assert database["spec"]["owner"] == login
         assert database["spec"]["cluster"]["name"] == cluster["metadata"]["name"]
         assert database["spec"]["ensure"] == "present"
@@ -644,7 +884,7 @@ def test_setup_cannot_apply_another_store(provisioning):
     _, api = provisioning
     assert ("factory-db", "*", "create") not in api.permissions
     with pytest.raises(AssertionError, match="RBAC denies ObjectStore"):
-        api.call(
+        api.answer(
             "PATCH",
             "/apis/barmancloud.cnpg.io/v1/namespaces/factory-db/objectstores/other?fieldManager=factory-db-init",
             {"metadata": {"name": "other"}},

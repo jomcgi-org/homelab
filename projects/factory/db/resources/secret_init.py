@@ -68,8 +68,6 @@ LOGINS = [
         "factory-storyboard-db",
     ),
     ("factory-db-reaper-login", "factory_reaper", "factory", "factory-reaper-db"),
-    # Trips is not deployed (Joe, 2026-11-26): its login Secret, role and
-    # database stay in factory-db, but no trips Role admits this Job.
     (
         "factory-db-leaderboard-login",
         "factory_leaderboard",
@@ -195,6 +193,10 @@ LOGINS = [
         "factory-db-v2-worker",
     ),
 ]
+# Logins without a client. Trips is not deployed (Joe, 2026-11-26), but its
+# role and database stay. CNPG creates no role while its passwordSecret is empty,
+# and Argo CD waits for the database, so that would stop every later step.
+NO_CLIENT = [("factory-db-trips-login", "factory_trips")]
 # Additional connection strings that reuse an existing login Secret against
 # another database: (login Secret, login role, database, client namespace, target Secret).
 EXTRA_CONNECTIONS = [
@@ -265,22 +267,6 @@ def get(name, namespace=NAMESPACE):
     return secret
 
 
-def get_eventually(name, namespace, timeout=900):
-    """Wait for a Secret another Application creates, for up to timeout s."""
-    deadline = time.monotonic() + timeout
-    while True:
-        secret = call("GET", secret_path(name, namespace))
-        if secret is not None:
-            return secret
-        if time.monotonic() > deadline:
-            raise SystemExit(
-                f"{namespace}/{name} or its Role is still missing; "
-                "the client's Application creates them"
-            )
-        print(f"waiting for {namespace}/{name} (the client's Application)")
-        time.sleep(10)
-
-
 def b64(value):
     return base64.b64encode(value.encode()).decode()
 
@@ -292,7 +278,7 @@ def unb64(value):
 def ensure_logins():
     """Fill each login Secret's password once; return {Secret: password}."""
     passwords = {}
-    for name, login, _, _ in LOGINS:
+    for name, login in [entry[:2] for entry in LOGINS] + NO_CLIENT:
         source = get(name)
         data = dict(source.get("data") or {})
         changed = False
@@ -337,22 +323,50 @@ def ensure_store(bucket):
     call("PATCH", path + "?fieldManager=factory-db-init", store)
 
 
-def write_connections(passwords):
-    targets = [
+def write_connections(passwords, timeout=900):
+    """Fill each client's Secret that exists, then wait for the others."""
+    pending = [
         (name, login, DATABASES.get(login, login), namespace, target)
         for name, login, namespace, target in LOGINS
-    ] + list(EXTRA_CONNECTIONS)
-    for name, login, database, namespace, target in targets:
-        password = passwords[name]
-        url = f"postgres://{login}:{password}@{HOST}:5432/{database}?sslmode=require"
-        want = {"DATABASE_URL": b64(url)}
-        current = get_eventually(target, namespace)
-        if current.get("data") != want:
-            current["data"] = want
+    ] + EXTRA_CONNECTIONS
+    deadline = time.monotonic() + timeout
+    while True:
+        pending = [
+            entry for entry in pending if not write_connection(passwords, *entry)
+        ]
+        if not pending:
+            return
+        missing = ", ".join(
+            f"{namespace}/{target}" for *_, namespace, target in pending
+        )
+        if time.monotonic() > deadline:
+            raise SystemExit(
+                f"no connection string in {missing}; "
+                "the client's Application creates the Secret and its Role"
+            )
+        print(f"waiting for the client's Application: {missing}")
+        time.sleep(10)
+
+
+def write_connection(passwords, name, login, database, namespace, target):
+    """Return False while the client's Secret does not accept the string."""
+    current = call("GET", secret_path(target, namespace))
+    if current is None:
+        return False
+    password = passwords[name]
+    url = f"postgres://{login}:{password}@{HOST}:5432/{database}?sslmode=require"
+    want = {"DATABASE_URL": b64(url)}
+    if current.get("data") != want:
+        current["data"] = want
+        try:
             call("PUT", secret_path(target, namespace), current)
-            print(f"updated {namespace}/{target}")
-        else:
-            print(f"{namespace}/{target} current")
+        except SystemExit as refused:
+            print(refused)
+            return False
+        print(f"updated {namespace}/{target}")
+    else:
+        print(f"{namespace}/{target} current")
+    return True
 
 
 def main(mode):

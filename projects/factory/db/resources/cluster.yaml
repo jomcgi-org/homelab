@@ -469,6 +469,31 @@ spec:
   name: factory_connector
   owner: factory_connector
   ensure: present
+  # CNPG 1.31 gives PUBLIC no CONNECT on a database that it creates. Each
+  # login that does not own its database needs a grant. To take one back, set
+  # its type to revoke: CNPG ignores a removed entry.
+  permissions:
+    connect:
+      - name: factory_broker_accounting
+        type: grant
+      - name: factory_storyboard
+        type: grant
+      - name: factory_reaper
+        type: grant
+      - name: factory_leaderboard
+        type: grant
+      - name: factory_webhook
+        type: grant
+      - name: factory_bosun_requests
+        type: grant
+      - name: factory_observe
+        type: grant
+      - name: bosun_reader
+        type: grant
+      - name: bosun_gloves_reader
+        type: grant
+      - name: factory_reader
+        type: grant
   # Deleting this object never drops the database.
   databaseReclaimPolicy: retain
 ---
@@ -594,6 +619,14 @@ spec:
   name: factory_discord_archive
   owner: factory_discord_archive
   ensure: present
+  permissions:
+    connect:
+      - name: factory_discord_archive_reader
+        type: grant
+      - name: factory_connector_archive
+        type: grant
+      - name: factory_discord_sql
+        type: grant
   databaseReclaimPolicy: retain
 ---
 # Factory v2 database (v2-architecture.md): durable grants, shared review
@@ -614,4 +647,14 @@ spec:
   name: factory_v2
   owner: factory_v2
   ensure: present
+  permissions:
+    connect:
+      - name: factory_v2_artifacts
+        type: grant
+      - name: factory_v2_intsec
+        type: grant
+      - name: factory_v2_worker
+        type: grant
+      - name: factory_broker_accounting
+        type: grant
   databaseReclaimPolicy: retain
