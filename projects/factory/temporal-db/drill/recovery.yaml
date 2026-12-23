@@ -1,0 +1,36 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: scratch
+  namespace: temporal-db-drill
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:16.16-system-trixie@sha256:9fad9f69b1ddcefe53ad6f300159891b1c90e8d7b1cf56c5ad338c7cb9d98294
+  primaryUpdateStrategy: unsupervised
+  smartShutdownTimeout: 15
+  enableSuperuserAccess: false
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: kubernetes.io/hostname
+  storage:
+    size: 5Gi
+    storageClass: local-path
+  resources:
+    requests:
+      cpu: 50m
+      memory: 320Mi
+    limits:
+      memory: 1Gi
+  bootstrap:
+    recovery:
+      source: temporal-db-v1
+      recoveryTarget:
+        targetTime: "@TARGET@"
+  externalClusters:
+  - name: temporal-db-v1
+    plugin:
+      name: barman-cloud.cloudnative-pg.io
+      parameters:
+        barmanObjectName: temporal-db-backups
+        serverName: temporal-db-v1

@@ -40,8 +40,7 @@ done
 query() {
 	kubectl exec scratch-1 -c postgres -- psql -XAt -v ON_ERROR_STOP=1 -U postgres -d "$1" -c "$2"
 }
-# These tables always hold rows, so an empty one means lost data.
-for table in itsaplan:user factory_hindsight:memory_units factory_discord_hindsight:memory_units; do
+for table in $TABLES; do
 	result=$(query "${table%:*}" "SELECT EXISTS (SELECT 1 FROM public.\"${table#*:}\")")
 	if [ "$result" != t ]; then
 		echo "Restored table ${table#*:} in ${table%:*} is empty" >&2

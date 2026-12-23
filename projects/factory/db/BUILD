@@ -30,6 +30,13 @@ filegroup(
     visibility = ["//projects:__pkg__"],
 )
 
+# The drill of temporal-db is an overlay of this one.
+filegroup(
+    name = "drill_manifests",
+    srcs = glob(["drill/*"]),
+    visibility = ["//projects/factory/temporal-db:__pkg__"],
+)
+
 py_test(
     name = "drill_test",
     srcs = ["drill_test.py"],

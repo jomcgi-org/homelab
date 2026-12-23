@@ -33,6 +33,13 @@ spec:
               env:
                 - name: ARCHIVE_SCHEME
                   value: s3
+                # DATABASE:TABLE. Each table always holds rows, so an empty one
+                # means lost data.
+                - name: TABLES
+                  value: >-
+                    itsaplan:user
+                    factory_hindsight:memory_units
+                    factory_discord_hindsight:memory_units
                 # Wait for Garage to provision the read-only recovery key.
                 - name: BUCKET
                   valueFrom:

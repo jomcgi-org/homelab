@@ -1,0 +1,23 @@
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: temporal-db-backups
+  namespace: temporal-db-drill
+spec:
+  configuration:
+    destinationPath: "@DESTINATION@"
+    endpointURL: http://garage.garage.svc:3900
+    s3Credentials:
+      accessKeyId:
+        name: temporal-db-recovery-s3
+        key: AWS_ACCESS_KEY_ID
+      secretAccessKey:
+        name: temporal-db-recovery-s3
+        key: AWS_SECRET_ACCESS_KEY
+      region:
+        name: temporal-db-recovery-s3
+        key: AWS_REGION
+    wal:
+      compression: gzip
+    data:
+      compression: gzip

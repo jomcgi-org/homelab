@@ -55,6 +55,9 @@ spec:
             k8s:io.kubernetes.pod.namespace: temporal-db
             cnpg.io/cluster: temporal-db
         - matchLabels:
+            k8s:io.kubernetes.pod.namespace: temporal-db-drill
+            cnpg.io/cluster: scratch
+        - matchLabels:
             k8s:io.kubernetes.pod.namespace: authentik
             cnpg.io/cluster: authentik-pg
         # itsaplan's attachments: its api and worker (factory chart).

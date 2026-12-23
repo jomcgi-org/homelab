@@ -1051,7 +1051,9 @@ daily backup again.
 
 Every Sunday at 05:15 UTC, `factory-db-restore` in `factory-db-drill` recovers `factory-db-v1` to 24 hours before the run. It starts from the newest base backup that ended before that time. PostgreSQL fails the recovery if the archive holds no later transaction. The Job tries a failed recovery again with an empty volume, up to six times. A Complete Job means that replay reached that time and cleanup succeeded. The `user` table of `itsaplan` and the `memory_units` table of each Hindsight database held a row, and `pg_dump` read every table. For a Failed Job, inspect `kubectl -n factory-db-drill logs job/<job-name>` for recovery, SQL, dump or cleanup errors. The next run removes any interrupted scratch cluster first.
 
-The drill needs CloudNativePG, local-path storage, a recoverable Garage archive and the read-only Secret filled by garage-init. After reverting, garage-init revokes the drill key. Check the namespace for an interrupted scratch cluster and PVC.
+`temporal-db` has the same drill. `temporal-db-restore` in `temporal-db-drill` recovers `temporal-db-v1` every Sunday at 06:30 UTC. Its manifests in `projects/factory/temporal-db/drill/` are an overlay of the `factory-db` drill. The `history_node` table of `temporal` and the `executions_visibility` table of `temporal_visibility` must hold a row.
+
+Each drill needs CloudNativePG, local-path storage, a recoverable Garage archive and the read-only Secret filled by garage-init. After a revert, garage-init revokes the drill key, but the CronJob stays and fails every week. Delete the drill Application as in [Removing a child Application](#removing-a-child-application). Check the namespace for an interrupted scratch cluster and PVC.
 
 Run `python3 -m pytest -q projects/factory/db/provisioning_test.py`
 to check provisioning. The test runs the initializer against the declared Secret
