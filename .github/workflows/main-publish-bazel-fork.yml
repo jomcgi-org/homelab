@@ -103,22 +103,24 @@ jobs:
           t_sync=$(( $(date +%s) - t0 ))
 
           # ---- 4. Wrap warm Skyframe Bazel JVM on PATH ---------------------
-          warm_bazel_bin="/tmp/warm-bazel-bin"
-          mkdir -p "${warm_bazel_bin}"
-          warm_bazelrc="/tmp/warm-nativelink.bazelrc"
-          cat > "${warm_bazelrc}" <<EOF
+          # Keep startup options identical to bazel-warm.sh (no --bazelrc) so
+          # Bazel reuses the warm Skyframe JVM instead of restarting it.
+          # .bazelrc imports gitignored user.bazelrc automatically.
+          cat > "${ws}/user.bazelrc" <<EOF
           build:nativelink --remote_executor=${endpoint}
           build:nativelink --remote_cache=${endpoint}
           build:nativelink --lockfile_mode=update
           build:nativelink --repository_cache=
           build:nativelink --repo_contents_cache=
           EOF
+          trap 'rm -f "${ws}/user.bazelrc"' EXIT
+          warm_bazel_bin="/tmp/warm-bazel-bin"
+          mkdir -p "${warm_bazel_bin}"
           warm_bazel="${warm_bazel_bin}/bazel"
           cat > "${warm_bazel}" <<EOF
           #!/usr/bin/env bash
           exec /usr/local/bin/bazel \
             --nohome_rc \
-            --bazelrc="${warm_bazelrc}" \
             --max_idle_secs=0 \
             --host_jvm_args=-Xmx3g \
             --install_base="${install_base}" \
