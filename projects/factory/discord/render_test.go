@@ -153,7 +153,7 @@ func TestATurnRepliesWithImagesAndStoresTheirNames(t *testing.T) {
 	if len(rep.sent) != 1 || len(rep.sent[0].Files) != 1 || rep.sent[0].Components[0].Content != "A pelican:" {
 		t.Fatalf("sent = %+v", rep.sent)
 	}
-	if len(mem.retained) != 1 || !strings.Contains(mem.retained[0], "A pelican:\n[image 1: svg]") || strings.Contains(mem.retained[0], "<svg") {
+	if len(mem.retained) != 1 || !strings.Contains(mem.retained[0], "A pelican:\n  [image 1: svg]") || strings.Contains(mem.retained[0], "<svg") {
 		t.Errorf("retained = %v", mem.retained)
 	}
 }

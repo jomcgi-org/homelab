@@ -67,8 +67,9 @@ endpoints that do not train on the text. Such an endpoint can still keep a
 prompt for abuse checks. If no endpoint satisfies the policy, the API still
 starts. Each retain then fails with HTTP 500 after four attempts and stores
 nothing. The bridge keeps at most 500 unsent lines for each channel in memory
-and sends them again. A bridge restart loses them. A recall does not use the
-LLM. Hindsight cannot send the policy with a decision-model call, so
+and sends them again. A bridge restart loses them. The next history backfill
+adds the lost messages of people again. A recall does not use the LLM.
+Hindsight cannot send the policy with a decision-model call, so
 `resources/preflight.py` checks the endpoints of that model.
 
 Hindsight stores no trace of its model calls

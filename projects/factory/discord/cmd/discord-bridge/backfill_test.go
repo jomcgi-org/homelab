@@ -29,7 +29,7 @@ func TestNewBackfillReadsTheEnvironment(t *testing.T) {
 	t.Setenv("BACKFILL_ENABLED", "true")
 	b, err := build()
 	if err != nil || b.Interval != discord.DefaultBackfillInterval || b.Importer.Workers != 1 ||
-		b.Importer.Pace == nil || !b.Importer.SkipIngested || b.Importer.IncludeBots || b.Importer.MaxDocuments != 0 {
+		b.Importer.Pace == nil || b.Importer.IncludeBots || b.Importer.MaxDocuments != 0 {
 		t.Fatalf("defaults = %+v, %v", b, err)
 	}
 	t.Setenv("BACKFILL_INTERVAL", "90m")

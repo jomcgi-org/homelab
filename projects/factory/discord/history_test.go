@@ -1,13 +1,16 @@
 package discord
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -23,6 +26,7 @@ type fakeHistory struct {
 	messages  map[string][]HistoryMessage // newest first
 	forbidden map[string]bool
 	broken    map[string]bool // channels whose history read fails
+	status    int             // of a broken channel's answer; 0 is HTTP 502
 }
 
 func (f *fakeHistory) GuildChannels(_ context.Context, g string) ([]Channel, error) {
@@ -38,7 +42,7 @@ func (f *fakeHistory) MessagesBefore(_ context.Context, c, before string) ([]His
 		return nil, &HTTPError{Status: http.StatusForbidden}
 	}
 	if f.broken[c] {
-		return nil, &HTTPError{Status: http.StatusBadGateway}
+		return nil, &HTTPError{Status: cmp.Or(f.status, http.StatusBadGateway)}
 	}
 	all := f.messages[c]
 	start := 0
@@ -64,20 +68,57 @@ func (f *fakeHistory) ReadsHistory(_ context.Context, c string) (bool, error) {
 }
 
 type fakeDocs struct {
-	mu   sync.Mutex
-	docs map[string]RetainItem // guild/document ID
+	mu                   sync.Mutex
+	docs                 map[string]RetainItem // guild/document ID
+	lists, reads, writes int
 }
 
-func (f *fakeDocs) DocumentExists(_ context.Context, g, id string) (bool, error) {
+// put stores a document as an earlier bridge left it.
+func (f *fakeDocs) put(g, id, channel, text string) {
+	item := NewRetain(channel, day(1, 0), text)
+	item.DocumentID = id
+	_ = f.RetainDocument(context.Background(), g, item)
+}
+
+func (f *fakeDocs) ChannelDocuments(_ context.Context, g, channel string, offset int) ([]StoredDocument, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	_, ok := f.docs[g+"/"+id]
-	return ok, nil
+	f.lists++
+	var out []StoredDocument
+	for k, item := range f.docs {
+		if id, ok := strings.CutPrefix(k, g+"/"); ok && slices.Contains(item.Tags, "channel:"+channel) {
+			out = append(out, StoredDocument{ID: id, Hash: fmt.Sprintf("%x", sha256.Sum256([]byte(item.Content)))})
+		}
+	}
+	slices.SortFunc(out, func(a, b StoredDocument) int { return strings.Compare(a.ID, b.ID) })
+	return out[min(offset, len(out)):min(offset+500, len(out))], nil
 }
+
+func (f *fakeDocs) DocumentText(_ context.Context, g, id string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reads++
+	return f.docs[g+"/"+id].Content, nil
+}
+
+func (f *fakeDocs) DeleteDocument(_ context.Context, g, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.writes++
+	delete(f.docs, g+"/"+id)
+	return nil
+}
+
+// hindsightDeletes is what Hindsight 1.2.1 deletes from a text: control
+// characters, and each attachment mark that the document does not own, also one
+// over some lines.
+var hindsightDeletes = regexp.MustCompile("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]|⟦hs-att:[^⟧]*⟧")
 
 func (f *fakeDocs) RetainDocument(_ context.Context, g string, item RetainItem) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.writes++
+	item.Content = hindsightDeletes.ReplaceAllString(item.Content, "")
 	if f.docs == nil {
 		f.docs = map[string]RetainItem{}
 	}
@@ -115,8 +156,9 @@ func history() *fakeHistory {
 	bot.Author.Bot = true
 	hook := msg("m7", "hook", day(16, 9), "deployed")
 	hook.WebhookID = "w"
-	join := msg("m8", "cy", day(16, 9), "")
-	join.Type = 7
+	// Discord's own message about a new thread has the thread's name.
+	system := msg("m8", "cy", day(16, 9), "plans")
+	system.Type = 18
 	// Bosun's replies are Components V2: empty content, a text display.
 	bosun := msg("m4", "bosun", day(16, 11), "")
 	bosun.Author.Bot = true
@@ -133,7 +175,7 @@ func history() *fakeHistory {
 			// Newest first, as Discord returns them.
 			"c1": {
 				msg("m9", "ann", day(17, 8), "today's message is the bridge's"),
-				bosun, bot, hook, join,
+				bosun, bot, hook, system,
 				msg("m5", "ann", day(16, 10), "what is the code word?"),
 				pic,
 				msg("m2", "ann", day(15, 21), "first"),
@@ -161,7 +203,7 @@ func TestImportStoresOneChronologicalDocumentPerChannelDay(t *testing.T) {
 	}
 	d16 := docs.docs["g1/discord:c1:2026-11-16:history"]
 	if d16.Content != "ann (2026-11-16T10:00:00Z): what is the code word?\nbosun (2026-11-16T11:00:00Z): the code word is heron" {
-		t.Errorf("content = %q: oldest first; other bots, webhooks and joins left out; Bosun kept", d16.Content)
+		t.Errorf("content = %q: oldest first; other bots, webhooks and system messages left out; Bosun kept", d16.Content)
 	}
 	if d16.UpdateMode != "replace" || d16.Context != "Discord #general" || d16.Timestamp != "2026-11-16T10:00:00Z" ||
 		fmt.Sprint(d16.Tags) != "[channel:c1]" || fmt.Sprint(d16.ObservationScopes) != "[[channel:c1]]" {
@@ -173,10 +215,11 @@ func TestImportStoresOneChronologicalDocumentPerChannelDay(t *testing.T) {
 	if stats.Retained != 3 || stats.Channels != 2 {
 		t.Errorf("stats = %+v", stats)
 	}
-	// A second run stores nothing new.
+	// A second run stores nothing new and reads no text.
+	docs.reads = 0
 	stats, err = newImporter(history(), docs, map[string]Guild{"g1": {History: true}}).Run(context.Background())
-	if err != nil || stats.Retained != 0 || stats.Skipped != 3 || len(docs.ids()) != 3 {
-		t.Fatalf("second run = %+v, %v, %d documents", stats, err, len(docs.ids()))
+	if err != nil || stats.Retained != 0 || stats.Skipped != 3 || len(docs.ids()) != 3 || docs.reads != 0 {
+		t.Fatalf("second run = %+v, %v, %d documents, %d reads", stats, err, len(docs.ids()), docs.reads)
 	}
 }
 
@@ -243,8 +286,8 @@ func TestImportFiltersChannelsCapsAndSkipsUnreadableChannels(t *testing.T) {
 	src = history()
 	src.forbidden = map[string]bool{"c1": true}
 	docs = &fakeDocs{}
-	if _, err := newImporter(src, docs, map[string]Guild{"g1": {History: true}}).Run(context.Background()); err != nil || fmt.Sprint(docs.ids()) != "[g1/discord:t1:2026-11-14:history]" {
-		t.Fatalf("forbidden channel run = %v, %v", err, docs.ids())
+	if stats, err := newImporter(src, docs, map[string]Guild{"g1": {History: true}}).Run(context.Background()); err != nil || stats.Partial != 1 || fmt.Sprint(docs.ids()) != "[g1/discord:t1:2026-11-14:history]" {
+		t.Fatalf("forbidden channel run = %+v, %v, %v", stats, err, docs.ids())
 	}
 	// IncludeBots keeps other bots and webhooks.
 	docs = &fakeDocs{}
@@ -280,11 +323,27 @@ func TestImportGoesOnAfterAFailedChannel(t *testing.T) {
 	counted := &countingHistory{fakeHistory: src}
 	im = newImporter(src, docs, map[string]Guild{"g1": {History: true}})
 	im.Source, im.Workers = counted, 1
-	if _, err := im.Run(context.Background()); err == nil || strings.Count(err.Error(), "HTTP 502") != 3 || errors.Is(err, context.Canceled) {
-		t.Fatalf("run without Discord = %v, want 3 failures", err)
+	if _, err := im.Run(context.Background()); err == nil || strings.Count(err.Error(), "HTTP 502") != 3 ||
+		!strings.Contains(err.Error(), "9 of 12 channels are left") || errors.Is(err, context.Canceled) {
+		t.Fatalf("run without Discord = %v, want 3 failures and 9 channels left", err)
 	}
 	if counted.calls != 5 { // Channels, threads and 3 channels.
 		t.Errorf("Discord calls = %d, want 5", counted.calls)
+	}
+
+	// An answer that Discord refuses for one channel is no outage.
+	src.status = http.StatusNotFound
+	if _, err := im.Run(context.Background()); err == nil || strings.Count(err.Error(), "HTTP 404") != 12 || strings.Contains(err.Error(), "left") {
+		t.Fatalf("run with refused channels = %v, want 12 failures and no channel left", err)
+	}
+	src.status = 0
+
+	// Failures between good channels are no outage.
+	for _, id := range []string{"b2", "b5", "b8", "b11"} {
+		delete(src.broken, id)
+	}
+	if _, err := im.Run(context.Background()); err == nil || strings.Count(err.Error(), "HTTP 502") != 8 || strings.Contains(err.Error(), "left") {
+		t.Fatalf("run with some failures = %v, want 8 failures and no channel left", err)
 	}
 }
 
@@ -305,39 +364,6 @@ func TestImportLeavesOutTheOperatorChannels(t *testing.T) {
 	want := []string{"g1/discord:c1:2026-11-15:history", "g1/discord:c1:2026-11-16:history", "g1/discord:t1:2026-11-14:history"}
 	if got := docs.ids(); !slices.Equal(got, want) {
 		t.Fatalf("documents = %v, want %v", got, want)
-	}
-}
-
-// The Hindsight client checks a document with a GET and retains it
-// synchronously.
-func TestHindsightDocumentCalls(t *testing.T) {
-	var calls []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		calls = append(calls, r.Method+" "+r.URL.EscapedPath()+" "+string(body))
-		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, ":2026-11-15") {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		_, _ = w.Write([]byte(`{}`))
-	}))
-	defer srv.Close()
-	h := &Hindsight{BaseURL: srv.URL, Key: key}
-	ctx := context.Background()
-	if ok, err := h.DocumentExists(ctx, "g1", "discord:c1:2026-11-15"); ok || err != nil {
-		t.Fatalf("missing document = %v, %v", ok, err)
-	}
-	if ok, err := h.DocumentExists(ctx, "g1", "discord:c1:2026-11-16"); !ok || err != nil {
-		t.Fatalf("stored document = %v, %v", ok, err)
-	}
-	if err := h.RetainDocument(ctx, "g1", NewRetain("c1", day(15, 1), "x")); err != nil {
-		t.Fatal(err)
-	}
-	if calls[1] != "GET /v1/default/banks/discord-g1/documents/discord:c1:2026-11-15 " {
-		t.Errorf("exists call = %q: a GET carries no body", calls[1])
-	}
-	if !strings.Contains(calls[len(calls)-1], `"async":false`) {
-		t.Errorf("retain call = %q", calls[len(calls)-1])
 	}
 }
 
@@ -432,8 +458,10 @@ func TestImportRetriesTransientRetainFailures(t *testing.T) {
 	}{
 		{"timeout then success", &flakyDocs{failures: 2, err: timeout}, 4, false, 3},
 		{"server finished the timed-out retain", &flakyDocs{failures: 1, err: timeout, storeAnyway: true}, 4, false, 1},
-		{"5xx then success", &flakyDocs{failures: 1, err: &StatusError{Status: 503}}, 4, false, 2},
+		{"5xx then success", &flakyDocs{failures: 2, err: &StatusError{Status: 503}}, 4, false, 3},
 		{"retries run out", &flakyDocs{failures: 9, err: timeout}, 2, true, 3},
+		{"HTTP 500 then success", &flakyDocs{failures: 1, err: &StatusError{Status: 500}}, 4, false, 2},
+		{"HTTP 500 gets one more try", &flakyDocs{failures: 9, err: &StatusError{Status: 500}}, 4, true, 2},
 		{"4xx is not retried", &flakyDocs{failures: 1, err: &StatusError{Status: 400}}, 4, true, 1},
 	}
 	for _, tc := range cases {

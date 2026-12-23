@@ -91,7 +91,6 @@ func newBackfillRig(t *testing.T, guilds map[string]Guild) *backfillRig {
 	im := newImporter(src, r.docs, guilds)
 	im.Source = r.src
 	im.Workers = 1
-	im.SkipIngested = true
 	r.b = &Backfill{
 		Importer: im, Interval: 3 * time.Hour, Metrics: r.metrics,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), After: r.clock.After,
@@ -167,7 +166,7 @@ func TestBackfillRunsAfterReadyThenEachInterval(t *testing.T) {
 }
 
 // GUILD_CREATE comes after READY: a pass waits for it, so stored text names
-// channels. A server that never comes does not stop the pass.
+// channels. A server that never comes fails and stores nothing.
 func TestBackfillWaitsForTheServersNames(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -176,7 +175,7 @@ func TestBackfillWaitsForTheServersNames(t *testing.T) {
 		want  string
 	}{
 		{"server arrives", 3, 3, "ann (2026-11-15T09:00:00Z): see #plans"},
-		{"server never arrives", 0, 30, "ann (2026-11-15T09:00:00Z): see #unknown-channel"},
+		{"server never arrives", 0, 30, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := &fakeHistory{
@@ -194,10 +193,14 @@ func TestBackfillWaitsForTheServersNames(t *testing.T) {
 				}
 				return nil
 			}
-			b := &Backfill{Importer: im, Log: im.Log}
+			var log strings.Builder
+			b := &Backfill{Importer: im, Log: slog.New(slog.NewTextHandler(&log, nil))}
 			b.pass(context.Background())
 			if got := docs.docs["g1/discord:c1:2026-11-15:history"].Content; got != tc.want || waits != tc.waits {
 				t.Errorf("stored %q after %d waits, want %q after %d", got, waits, tc.want, tc.waits)
+			}
+			if failed := strings.Contains(log.String(), "failed=true"); failed != (tc.want == "") {
+				t.Errorf("log = %s", log.String())
 			}
 		})
 	}
@@ -283,6 +286,8 @@ func TestBackfillPacesEveryCall(t *testing.T) {
 	src := history()
 	src.channels["g1"] = append(src.channels["g1"], Channel{ID: "c3", Name: "emptied", LastMessageID: "gone"})
 	docs := &countingDocs{}
+	docs.put("g1", "discord:c1:2026-11-16", "c1", "ann (2026-11-16T10:00:01Z): deleted\nann (2026-11-16T10:00:00Z): kept")
+	docs.put("g1", "discord:c3:2026-11-16", "c3", "ann (2026-11-16T10:00:00Z): deleted")
 	im := newImporter(src, nil, map[string]Guild{"g1": {History: true}})
 	im.Store = docs
 	im.Workers = 1
@@ -299,6 +304,10 @@ func TestBackfillPacesEveryCall(t *testing.T) {
 	calls := counted.calls + docs.calls
 	if calls == 0 || paces != calls {
 		t.Errorf("paces = %d, calls = %d: each call needs one pace", paces, calls)
+	}
+	// Two older texts, and the text of each of four writes.
+	if docs.lists != 3 || docs.reads != 6 || docs.writes != 7 {
+		t.Errorf("%d lists, %d reads and %d writes: not each kind of call was counted", docs.lists, docs.reads, docs.writes)
 	}
 	// A pace that fails (the pass is cancelled) stops the run.
 	im.Pace = func(context.Context) error { return context.Canceled }
@@ -345,9 +354,19 @@ type countingDocs struct {
 	calls int
 }
 
-func (c *countingDocs) DocumentExists(ctx context.Context, g, id string) (bool, error) {
+func (c *countingDocs) ChannelDocuments(ctx context.Context, g, ch string, offset int) ([]StoredDocument, error) {
 	c.calls++
-	return c.fakeDocs.DocumentExists(ctx, g, id)
+	return c.fakeDocs.ChannelDocuments(ctx, g, ch, offset)
+}
+
+func (c *countingDocs) DocumentText(ctx context.Context, g, id string) (string, error) {
+	c.calls++
+	return c.fakeDocs.DocumentText(ctx, g, id)
+}
+
+func (c *countingDocs) DeleteDocument(ctx context.Context, g, id string) error {
+	c.calls++
+	return c.fakeDocs.DeleteDocument(ctx, g, id)
 }
 
 func (c *countingDocs) RetainDocument(ctx context.Context, g string, item RetainItem) error {

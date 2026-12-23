@@ -117,7 +117,7 @@ func TestATurnPostsTheTextThenThePollAndStoresItsName(t *testing.T) {
 	if p := rep.sent[1]; p.Poll == nil || p.Poll.Question.Text != "Saturday?" || p.Flags != 0 || len(p.Components) != 0 {
 		t.Errorf("second message = %+v", p)
 	}
-	if len(mem.retained) != 1 || !strings.HasSuffix(mem.retained[0], "Here you go:\n[poll: Saturday?]") || strings.Contains(mem.retained[0], "answers") {
+	if len(mem.retained) != 1 || !strings.HasSuffix(mem.retained[0], "Here you go:\n  [poll: Saturday?]") || strings.Contains(mem.retained[0], "answers") {
 		t.Errorf("retained = %v", mem.retained)
 	}
 

@@ -66,6 +66,36 @@ func TestActionsTargetMessagesInTheTurn(t *testing.T) {
 	}
 }
 
+// History readers forget the message that a refusal or a gloves-off answer
+// replies to. A model that writes such a mark cannot choose that message.
+func TestAnAnswerWithAMarkRepliesToTheTaggedMessage(t *testing.T) {
+	for _, tc := range []struct{ text, want string }{
+		{ReplyBlocked, "60"},
+		{"ok\n" + unsafeMarker, "60"},
+		{"ok", "50"},
+	} {
+		rep, _ := targetBridge(t, tc.text+"\n```reply\n{\"target\":\"m1\"}\n```\n```poll\n{\"question\":\"Pub?\",\"answers\":[\"yes\",\"no\"]}\n```")
+		if len(rep.sent) != 2 || rep.sent[0].MessageReference.MessageID != tc.want || rep.sent[1].MessageReference.MessageID != tc.want {
+			t.Errorf("%q: sent %+v, want both parts to reply to %s", tc.text, rep.sent, tc.want)
+		}
+	}
+	// In a new thread the answer replies to nothing.
+	rep, _ := targetBridge(t, ReplyBlocked+"\n```thread\n{\"name\":\"plans\",\"target\":\"m1\"}\n```")
+	if len(rep.sent) != 1 || rep.sent[0].MessageReference != nil {
+		t.Errorf("sent in the thread: %+v", rep.sent)
+	}
+	// Discord refuses the thread's message, so the answer goes to the channel.
+	b, _, _ := newBridge(&fakeAgent{answer: ReplyBlocked + "\n```thread\n{\"name\":\"plans\"}\n```\n```reply\n{\"target\":\"replied\"}\n```"})
+	rep = &actingReplies{fail: map[string]bool{"post:thread-1": true}}
+	b.Replies = rep
+	m := tagged("60", "what do you think?")
+	m.Type, m.Referenced = 19, &Referenced{ID: "40", Author: User{ID: "9", Username: "dave"}}
+	b.Turn(context.Background(), m)
+	if len(rep.sent) != 1 || rep.sent[0].MessageReference == nil || rep.sent[0].MessageReference.MessageID != "60" {
+		t.Errorf("sent after the thread's refusal: %+v", rep.sent)
+	}
+}
+
 func TestAnActionCanTargetBosunsOwnMessage(t *testing.T) {
 	b, _, _ := ingestBridge(&fakeAgent{answer: "Done.\n```pin\n{\"target\":\"m1\"}\n```"})
 	b.History = &channelHistory{msgs: []HistoryMessage{bosunSaid("50", 1)}}
