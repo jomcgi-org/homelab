@@ -75,9 +75,11 @@ type (
 			Submitted time.Time `json:"submitted_at"`
 			User      struct{ Login string }
 		}
-		Run                 check                    `json:"check_run"`
-		Suite               check                    `json:"check_suite"`
-		PullRequests        []struct{ Number int64 } `json:"pull_requests"`
+		Run   check `json:"check_run"`
+		Suite check `json:"check_suite"`
+		// StatusPRs are the open PRs of a status event. The event names a
+		// commit and no PR, so notify fills them in.
+		StatusPRs           []prRef `json:"-"`
 		ID                  int64
 		SHA, Context, State string
 		// A status event has no creator field; its sender is the status creator.
@@ -338,6 +340,31 @@ func store(db *sql.DB) saveFunc {
 	}
 }
 
+// openPRs finds the open PRs whose newest stored event has a commit as head. A
+// PR whose event was lost is not found, and waits for the reconcile pass.
+func openPRs(db *sql.DB) findPRs {
+	return func(ctx context.Context, repo int64, head string) ([]prRef, error) {
+		rows, err := db.QueryContext(ctx, `
+            SELECT (object_key->>0)::bigint FROM github_fact
+            WHERE repository = $1 AND kind = 'pull_request'
+              AND fact->>'head' = $2 AND fact->>'state' = 'open'
+            ORDER BY 1`, repo, head)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var prs []prRef
+		for rows.Next() {
+			var found prRef
+			if err := rows.Scan(&found.Number); err != nil {
+				return nil, err
+			}
+			prs = append(prs, found)
+		}
+		return prs, rows.Err()
+	}
+}
+
 func positive(s string) int64 {
 	v, e := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
 	if e != nil || v <= 0 {
@@ -371,7 +398,7 @@ func main() {
 	// Saves serialize on one advisory lock, so a few connections serve a
 	// burst. The factory_webhook role allows 18: 3 for each of up to 6 pods.
 	db.SetMaxOpenConns(3)
-	bridge, err := newTemporalBridgeFromEnv()
+	bridge, err := newTemporalBridgeFromEnv(openPRs(db))
 	if err != nil {
 		log.Fatalf("temporal bridge configuration failed: %v", err)
 	}

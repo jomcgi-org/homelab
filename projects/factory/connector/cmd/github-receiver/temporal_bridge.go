@@ -94,9 +94,16 @@ type reviewSignalTarget struct {
 	Signal     PRReviewSignal
 }
 
+type (
+	prRef = struct{ Number int64 }
+	// findPRs returns the open PRs of a repository whose head is a commit.
+	findPRs func(ctx context.Context, repo int64, head string) ([]prRef, error)
+)
+
 type temporalBridge struct {
 	client    signalStarter
 	taskQueue string
+	prs       findPRs
 }
 
 func loadTemporalConfigFromEnv() temporalConfig {
@@ -120,15 +127,15 @@ func envOrDefault(key, fallback string) string {
 
 // newTemporalBridgeFromEnv returns nil when TEMPORAL_ADDRESS is empty so
 // existing deployments without Temporal configuration remain no-ops.
-func newTemporalBridgeFromEnv() (*temporalBridge, error) {
+func newTemporalBridgeFromEnv(prs findPRs) (*temporalBridge, error) {
 	cfg := loadTemporalConfigFromEnv()
 	if cfg.Address == "" {
 		return nil, nil
 	}
-	return newTemporalBridge(cfg)
+	return newTemporalBridge(cfg, prs)
 }
 
-func newTemporalBridge(cfg temporalConfig) (*temporalBridge, error) {
+func newTemporalBridge(cfg temporalConfig, prs findPRs) (*temporalBridge, error) {
 	if cfg.Address == "" {
 		return nil, nil
 	}
@@ -163,6 +170,7 @@ func newTemporalBridge(cfg temporalConfig) (*temporalBridge, error) {
 	return &temporalBridge{
 		client:    c,
 		taskQueue: cfg.ReviewTaskQueue,
+		prs:       prs,
 	}, nil
 }
 
@@ -214,6 +222,14 @@ func (b *temporalBridge) Close() {
 func (b *temporalBridge) notify(ctx context.Context, kind, deliveryID string, p payload) error {
 	if b == nil || b.client == nil {
 		return nil
+	}
+	// A pending status cannot end a wait for CI, so only a final one is a wakeup.
+	if kind == "status" && p.State != "pending" {
+		prs, err := b.prs(ctx, p.Repository.ID, p.SHA)
+		if err != nil {
+			return fmt.Errorf("find the PRs of %s: %w", p.SHA, err)
+		}
+		p.StatusPRs = prs
 	}
 	targets := buildReviewSignals(kind, deliveryID, p)
 	if len(targets) == 0 {
@@ -354,7 +370,14 @@ func buildReviewSignals(kind, deliveryID string, p payload) []reviewSignalTarget
 		}
 		return buildCheckTargets(makeTarget, p.Suite.PullRequests, p.Suite.Head, deliveryID, "check_suite", p.Suite.Status)
 	case "status":
-		return buildCheckTargets(makeTarget, p.PullRequests, p.SHA, deliveryID, "status", p.State)
+		// The signal of the reconcile pass: it wakes only a review that waits for
+		// CI, so a review with another verdict starts no second paid turn. It
+		// carries no head, because the stored head can be older than the workflow's.
+		targets := buildCheckTargets(makeTarget, p.StatusPRs, p.SHA, deliveryID, "pull_request", "reconcile")
+		for i := range targets {
+			targets[i].Signal.HeadSHA = ""
+		}
+		return targets
 	default:
 		return nil
 	}

@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -278,5 +281,99 @@ func TestGatingFields(t *testing.T) {
 	gone := read("issue_comment", `{"action":"deleted","issue":{"number":3,"pull_request":{}},"comment":{"id":4,"user":{"login":"jomcgi"},"updated_at":"2026-11-01T12:30:00Z"}}`)
 	if gone["deleted"] != true || gone["author"] != "jomcgi" {
 		t.Fatalf("issue_comment fact = %v", gone)
+	}
+}
+
+// CI ends with a commit status, which names no PR. The review must not wait
+// for the next reconcile pass, so the receiver finds the PR of the commit.
+func TestFinishedStatusSignalsItsPR(t *testing.T) {
+	const (
+		first  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		second = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	)
+	owner, err := sql.Open("postgres", pgtest.NewDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	db := pgtest.AsRole(t, owner, "factory_webhook")
+	secret := []byte("test")
+	fake := &fakeSignalStarter{}
+	h := receiverWithBridge(secret, map[int64]bool{8: true, 9: true}, store(db), &temporalBridge{client: fake, prs: openPRs(db)})
+	delivery := 0
+	// send returns the workflows that one delivery signals.
+	send := func(kind, body string) string {
+		t.Helper()
+		delivery++
+		req := httptest.NewRequest("POST", "/webhooks/github", strings.NewReader(body))
+		req.Header.Set("X-Hub-Signature-256", signWebhook(secret, body))
+		req.Header.Set("X-GitHub-Delivery", fmt.Sprintf("00000000-0000-0000-0000-%012d", delivery))
+		req.Header.Set("X-GitHub-Event", kind)
+		w := httptest.NewRecorder()
+		fake.calls = nil
+		h(w, req)
+		if w.Code != 204 {
+			t.Fatalf("%s: status %d", kind, w.Code)
+		}
+		var ids []string
+		for _, call := range fake.calls {
+			ids = append(ids, strings.TrimPrefix(call.WorkflowID, "pr-review/jomcgi-org/"))
+		}
+		return strings.Join(ids, " ")
+	}
+	pull := func(repo, number int, state, head string) {
+		t.Helper()
+		name := map[int]string{8: "other", 9: "homelab"}[repo]
+		send("pull_request", fmt.Sprintf(`{"action":"synchronize","repository":{"id":%d,"full_name":"jomcgi-org/%s"},
+			"pull_request":{"number":%d,"state":%q,"head":{"sha":%q},"base":{"ref":"main"},"updated_at":"2026-12-23T02:00:%02dZ"}}`,
+			repo, name, number, state, head, delivery))
+	}
+	expect := func(head, state, want string) {
+		t.Helper()
+		if got := send("status", statusBody(head, state)); got != want {
+			t.Fatalf("status %s of %.4s signals %q, want %q", state, head, got, want)
+		}
+	}
+	expect(first, "success", "")
+	pull(9, 12, "open", first)
+	expect(first, "pending", "")
+	expect(first, "success", "homelab/12")
+	expect(first, "failure", "homelab/12")
+	expect(first, "error", "homelab/12")
+	// Two PRs can share a head. A closed PR and another repository do not count.
+	pull(9, 7, "open", first)
+	pull(9, 13, "closed", first)
+	pull(8, 14, "open", first)
+	expect(first, "success", "homelab/7 homelab/12")
+	pull(9, 12, "open", second)
+	expect(first, "success", "homelab/7")
+	expect(second, "success", "homelab/12")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := openPRs(db)(ctx, 9, first); err == nil {
+		t.Fatal("a failed lookup looks like a commit without a PR")
+	}
+}
+
+func TestStatusLookupFailureIsLogged(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	fake := &fakeSignalStarter{}
+	secret, body := []byte("test"), statusBody("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "success")
+	h := receiverWithBridge(secret, map[int64]bool{9: true}, func(context.Context, int64, string, int64, string, fact) error { return nil },
+		&temporalBridge{client: fake, prs: func(context.Context, int64, string) ([]prRef, error) { return nil, errors.New("connection refused") }})
+	req := httptest.NewRequest("POST", "/webhooks/github", strings.NewReader(body))
+	req.Header.Set("X-Hub-Signature-256", signWebhook(secret, body))
+	req.Header.Set("X-GitHub-Delivery", "00000000-0000-0000-0000-000000000003")
+	req.Header.Set("X-GitHub-Event", "status")
+	w := httptest.NewRecorder()
+	h(w, req)
+	if w.Code != 204 || len(fake.calls) != 0 {
+		t.Fatalf("status %d, %d signals", w.Code, len(fake.calls))
+	}
+	if !strings.Contains(logged.String(), "connection refused") || !strings.Contains(logged.String(), "00000000-0000-0000-0000-000000000003") {
+		t.Fatalf("log does not name the delivery and the error: %q", logged.String())
 	}
 }

@@ -109,6 +109,15 @@ func assertCompactAndCleanPayload(t *testing.T, v any) {
 	}
 }
 
+// statusBody has the keys of a live pr-checks delivery. GitHub names no PR in it.
+func statusBody(head, state string) string {
+	return fmt.Sprintf(`{"id":44556677,"sha":%[1]q,"name":"jomcgi-org/homelab","target_url":"https://example.org","avatar_url":"",
+		"context":"pr-checks","description":"","state":%[2]q,"commit":{"sha":%[1]q},
+		"branches":[{"name":"renovate/x","commit":{"sha":%[1]q},"protected":false}],
+		"created_at":"2026-12-23T02:00:00+00:00","updated_at":"2026-12-23T02:00:00+00:00",
+		"repository":{"id":9,"full_name":"jomcgi-org/homelab"},"organization":{"login":"jomcgi-org"},"sender":{"login":"checks"}}`, head, state)
+}
+
 func TestTemporalBridgeEventRouting(t *testing.T) {
 	const (
 		headSHA    = "abcdefabcdefabcdefabcdefabcdefabcdefabcd"
@@ -430,24 +439,16 @@ func TestTemporalBridgeEventRouting(t *testing.T) {
 			}},
 		},
 		{
-			name:  "status_with_pull_requests",
-			event: "status",
-			body: `{
-				"repository":{"id":9,"full_name":"jomcgi-org/homelab"},
-				"sha":"HEAD",
-				"id":555,
-				"context":"ci/build",
-				"sender":{"login":"builder"},
-				"state":"success",
-				"pull_requests":[{"number":303}]
-			}`,
+			// With kind "status" the workflow would start a pass whatever its verdict is.
+			name:            "status_sends_the_reconcile_signal_to_the_pr_of_its_commit",
+			event:           "status",
+			body:            statusBody(headSHA, "success"),
 			wantSave:        true,
 			wantWorkflowIDs: []string{"pr-review/jomcgi-org/homelab/303"},
 			wantSignals: []PRReviewSignal{{
-				HeadSHA:    headSHA,
 				DeliveryID: deliveryID,
-				EventKind:  "status",
-				Action:     "success",
+				EventKind:  "pull_request",
+				Action:     "reconcile",
 			}},
 			wantInputs: []PRReviewInput{{
 				Owner:    "jomcgi-org",
@@ -457,19 +458,10 @@ func TestTemporalBridgeEventRouting(t *testing.T) {
 			}},
 		},
 		{
-			name:  "status_without_pull_requests_noop",
-			event: "status",
-			body: `{
-				"repository":{"id":9,"full_name":"jomcgi-org/homelab"},
-				"sha":"HEAD",
-				"id":556,
-				"context":"ci/build",
-				"sender":{"login":"builder"},
-				"state":"pending"
-			}`,
-			wantSave:        true,
-			wantWorkflowIDs: nil,
-			wantSignals:     nil,
+			name:     "status_of_a_commit_without_an_open_pr_noop",
+			event:    "status",
+			body:     statusBody(strings.Repeat("0", 40), "success"),
+			wantSave: true,
 		},
 		{
 			name:  "push_event_does_not_signal_pr_review",
@@ -493,6 +485,15 @@ func TestTemporalBridgeEventRouting(t *testing.T) {
 			bridge := &temporalBridge{
 				client:    fake,
 				taskQueue: defaultTemporalReviewTaskQueue,
+				prs: func(ctx context.Context, repo int64, head string) ([]prRef, error) {
+					if _, ok := ctx.Deadline(); !ok {
+						t.Error("the lookup has no time limit")
+					}
+					if repo != 9 || head != headSHA {
+						return nil, nil
+					}
+					return []prRef{{Number: 303}}, nil
+				},
 			}
 			saved := false
 			h := receiverWithBridge(secret, repos, func(context.Context, int64, string, int64, string, fact) error {
@@ -633,7 +634,7 @@ func TestTemporalBridgeSkippedWhenPostgresSaveFails(t *testing.T) {
 
 func TestTemporalBridgeDisabledWhenAddressEmpty(t *testing.T) {
 	t.Setenv("TEMPORAL_ADDRESS", "")
-	bridge, err := newTemporalBridgeFromEnv()
+	bridge, err := newTemporalBridgeFromEnv(nil)
 	if err != nil {
 		t.Fatalf("newTemporalBridgeFromEnv() err = %v", err)
 	}
@@ -645,6 +646,26 @@ func TestTemporalBridgeDisabledWhenAddressEmpty(t *testing.T) {
 		t.Fatalf("nil bridge notify err = %v", err)
 	}
 	bridge.Close()
+}
+
+func TestTemporalBridgeFromEnvKeepsTheLookup(t *testing.T) {
+	t.Setenv("TEMPORAL_ADDRESS", "temporal:7233")
+	bridge, err := newTemporalBridgeFromEnv(func(context.Context, int64, string) ([]prRef, error) {
+		return []prRef{{Number: 303}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bridge.Close()
+	fake := &fakeSignalStarter{}
+	bridge.client = fake
+	var p payload
+	if err := json.Unmarshal([]byte(statusBody("abcdefabcdefabcdefabcdefabcdefabcdefabcd", "success")), &p); err != nil {
+		t.Fatal(err)
+	}
+	if err := bridge.notify(t.Context(), "status", "11111111-2222-3333-4444-555555555559", p); err != nil || len(fake.calls) != 1 {
+		t.Fatalf("notify: %v, %d signals", err, len(fake.calls))
+	}
 }
 
 func TestTemporalConfigDefaultsAndOverrides(t *testing.T) {
@@ -787,7 +808,7 @@ func TestNewTemporalBridgeLazyClientWithMTLS(t *testing.T) {
 		ServerName: "temporal-server.factory.svc",
 		TLSCert:    bundlePath,
 		TLSCA:      caPath,
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("newTemporalBridge: %v", err)
 	}
