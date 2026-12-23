@@ -1,0 +1,13 @@
+{
+  "graph": "(cronjob:due_run:timestamp_seconds{namespace=~@namespace,cronjob=~@cronjob} - cronjob:last_success:timestamp_seconds) / 3600",
+  "check": "(cronjob:due_run:timestamp_seconds{namespace=~@namespace,cronjob=~@cronjob} - cronjob:last_success:timestamp_seconds) / 3600",
+  "condition": "le",
+  "limit": 0,
+  "steps": "1. The check gives the hours from the last success to the newest run that was due 2 hours ago. Above 0, no run has succeeded since that run was due.\n\n2. Read the log of the newest Job.\nkubectl -n {namespace} get jobs --sort-by=.metadata.creationTimestamp\nkubectl -n {namespace} logs job/<newest {cronjob} Job>\n\n3. If no Job exists for the due time, read why the CronJob did not start it.\nkubectl -n {namespace} describe cronjob {cronjob}\n\n4. The next success clears the alert. To start a run before the next due time:\nkubectl -n {namespace} create job --from=cronjob/{cronjob} {cronjob}-manual",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/jobs.md"
+    }
+  ]
+}

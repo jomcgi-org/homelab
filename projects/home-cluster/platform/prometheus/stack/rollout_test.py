@@ -490,6 +490,17 @@ def test_alert_without_action_fails():
         assert_alert_annotations(rule)
 
 
+def test_cron_jobs_left_out_have_their_own_alert():
+    exprs = {rule["alert"]: rule["expr"] for rule in alert_rules()}
+    (names,) = re.findall(r'cronjob!~"([^"]+)"', exprs["CronJobNotSucceeding"])
+    covered = re.findall(
+        r'kube_cronjob_status_last_successful_time\{[^}]*cronjob=~?"([^"]+)"',
+        "\n".join(exprs.values()),
+    )
+    for name in names.split("|"):
+        assert any(re.fullmatch(pattern, name) for pattern in covered), name
+
+
 def test_collector_scrape_path():
     base = Path(__file__).resolve().parent.parent / "resources"
     jobs = yaml.safe_load((base / "prometheus.yml").read_text())["scrape_configs"]

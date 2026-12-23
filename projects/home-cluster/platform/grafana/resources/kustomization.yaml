@@ -55,6 +55,7 @@ configMapGenerator:
       - runbooks/CNPGWALArchiveStuck.json
       - runbooks/ContainerMemoryNearLimit.json
       - runbooks/ContainerOOMKilled.json
+      - runbooks/CronJobNotSucceeding.json
       - runbooks/EtcdSnapshotMetricsMissing.json
       - runbooks/EtcdSnapshotStale.json
       - runbooks/FactoryRecoveryHoldUnattested.json

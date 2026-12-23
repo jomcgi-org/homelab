@@ -19,6 +19,7 @@ configMapGenerator:
       - etcd-snapshots.yml
       - garage-bootstrap.yml
       - garage.yml
+      - jobs.yml
       - nodes.yml
       - otel.yml
       - prometheus.yml
