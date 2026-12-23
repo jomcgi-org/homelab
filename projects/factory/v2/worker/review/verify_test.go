@@ -301,3 +301,33 @@ func TestComputeVerdictAndShadowDiff(t *testing.T) {
 		t.Fatalf("expected parity mismatch, got %+v", diffMismatch)
 	}
 }
+
+// A delivery reads the verdict back from the published check run
+// (CheckVerdict in shadow.go).
+func TestCheckVerdictReadsThePublishedCheck(t *testing.T) {
+	defect := []review.Finding{{ID: "a", Severity: review.SeverityHigh, Kind: review.KindDefect, Title: "b"}}
+	gate := review.GateEvalResult{Needed: true, HoldReasons: []string{"touches AGENTS.md"}}
+	for want, in := range map[string]review.VerdictInput{
+		review.VerdictApproved:         {RequiredChecksGreen: true},
+		review.VerdictAuthorApproved:   {AuthorApproved: true},
+		review.VerdictWaitingCI:        {PendingRequiredChecks: []string{"pr-checks"}},
+		review.VerdictWaitingHumanGate: {Gate: gate, RequiredChecksGreen: true},
+		review.VerdictChangesRequested: {Gate: gate, Findings: defect, RequiredChecksGreen: true},
+	} {
+		v := review.ComputeVerdict(in)
+		if got := review.CheckVerdict(&review.CheckRun{Conclusion: v.Conclusion, Title: v.Title, Summary: v.Summary}); v.Verdict != want || got != want {
+			t.Errorf("computed %s and read %s, want %s", v.Verdict, got, want)
+		}
+	}
+	// The markers of the v1 reviewer (projects/factory/reviewer/review/report.go).
+	for marker, want := range map[string]string{
+		"<!-- factory-review:human-gate-only -->": review.VerdictWaitingHumanGate,
+		"<!-- factory-review:review-retry -->":    review.VerdictWaitingCI,
+		"":                                        review.VerdictChangesRequested,
+	} {
+		run := review.CheckRun{Conclusion: review.ConclusionFailure, Title: "1 blocking finding", Summary: "text\n" + marker}
+		if got := review.CheckVerdict(&run); got != want {
+			t.Errorf("read %s from %q, want %s", got, marker, want)
+		}
+	}
+}

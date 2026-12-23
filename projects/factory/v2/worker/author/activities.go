@@ -1,6 +1,7 @@
 package author
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,9 +12,15 @@ import (
 	"strings"
 	"time"
 
+	"go.temporal.io/sdk/activity"
+
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 )
+
+// heldPollSeconds is the time between two reads of a PR that a person holds.
+const heldPollSeconds = 300
 
 // AuthorApplyActivities implements the privileged Temporal activities polled on
 // the dedicated "author-apply" task queue.
@@ -45,6 +52,20 @@ func (a *AuthorApplyActivities) now() time.Time {
 		return a.Now()
 	}
 	return time.Now().UTC()
+}
+
+// blob reads a blob of a turn, or nothing when the turn has no such blob. An
+// outage of factory-artifacts is an error, and does not look like a turn
+// without a result.
+func (a *AuthorApplyActivities) blob(ctx context.Context, turnID, name string) ([]byte, string, error) {
+	data, sum, err := a.Artifacts.GetBlob(ctx, turnID, name)
+	switch {
+	case errors.Is(err, conflict.ErrNotFound):
+		return nil, "", nil
+	case err != nil:
+		return nil, "", fmt.Errorf("fetch %s of turn %s: %w", name, turnID, err)
+	}
+	return data, sum, nil
 }
 
 // CheckBlockerAdmission evaluates HOME-1741-1 admission without mutating blockers.
@@ -152,7 +173,7 @@ func (a *AuthorApplyActivities) StageAuthorInputs(ctx context.Context, in StageA
 		}
 	}
 	if in.RebaseRequired {
-		b.WriteString("## Rebase Requirement\n\nRebuild as linear commit(s) on base with zero merge commits.\n\n")
+		b.WriteString("## Rebase Requirement\n\nThe workspace has the current base without your earlier commits. Make the change again on it, as linear commit(s) with zero merge commits.\n\n")
 	}
 	if strings.TrimSpace(in.SteerInstructions) != "" {
 		b.WriteString("## Operator Steering\n\n")
@@ -166,10 +187,7 @@ func (a *AuthorApplyActivities) StageAuthorInputs(ctx context.Context, in StageA
 	}
 	if len(in.BlockingFindingNotes) > 0 {
 		b.WriteString("## Pre-Push Blocking Findings To Fix\n\n")
-		for _, note := range in.BlockingFindingNotes {
-			fmt.Fprintf(&b, "- %s\n", strings.TrimSpace(note))
-		}
-		b.WriteString("\n")
+		b.WriteString(quoted("- "+strings.Join(in.BlockingFindingNotes, "\n- ")) + "\n\n")
 	}
 
 	ref, err := a.Artifacts.PutInput(ctx, in.TurnID, "prompt.md", []byte(b.String()), "text/markdown")
@@ -179,8 +197,9 @@ func (a *AuthorApplyActivities) StageAuthorInputs(ctx context.Context, in StageA
 	res.StagedInputs = append(res.StagedInputs, ref)
 
 	// On Turn 2+, stage prior turn workspace artifacts so turn-agent continues
-	// from the previous turn's commits and uncommitted working tree.
-	if priorTurn := strings.TrimSpace(in.PriorAuthorTurnID); priorTurn != "" {
+	// from the previous turn's commits and uncommitted working tree. They apply
+	// only on the base of that turn: base.bundle has no older commit.
+	if priorTurn := strings.TrimSpace(in.PriorAuthorTurnID); priorTurn != "" && !in.RebaseRequired {
 		for _, item := range []struct {
 			name        string
 			contentType string
@@ -189,8 +208,11 @@ func (a *AuthorApplyActivities) StageAuthorInputs(ctx context.Context, in StageA
 			{"wip.patch", "text/x-diff"},
 			{"untracked.tar.gz", "application/gzip"},
 		} {
-			data, _, err := a.Artifacts.GetBlob(ctx, priorTurn, item.name)
-			if err == nil && len(data) > 0 {
+			data, _, err := a.blob(ctx, priorTurn, item.name)
+			if err != nil {
+				return StageAuthorInputsResult{}, err
+			}
+			if len(data) > 0 {
 				pRef, putErr := a.Artifacts.PutInput(ctx, in.TurnID, item.name, data, item.contentType)
 				if putErr != nil {
 					return StageAuthorInputsResult{}, fmt.Errorf("stage prior %s: %w", item.name, putErr)
@@ -205,8 +227,11 @@ func (a *AuthorApplyActivities) StageAuthorInputs(ctx context.Context, in StageA
 		if blobName == "" {
 			blobName = "session/cli_state.jsonl.gz"
 		}
-		sessionData, _, err := a.Artifacts.GetBlob(ctx, in.PriorSessionTurnID, blobName)
-		if err == nil && len(sessionData) > 0 {
+		sessionData, _, err := a.blob(ctx, in.PriorSessionTurnID, blobName)
+		if err != nil {
+			return StageAuthorInputsResult{}, err
+		}
+		if len(sessionData) > 0 {
 			sRef, putErr := a.Artifacts.PutInput(ctx, in.TurnID, "session/cli_state.jsonl.gz", sessionData, "application/gzip")
 			if putErr != nil {
 				return StageAuthorInputsResult{}, fmt.Errorf("stage resumed cli_state.jsonl.gz: %w", putErr)
@@ -227,11 +252,14 @@ func (a *AuthorApplyActivities) InspectAuthorTurn(ctx context.Context, in Inspec
 	if a.Artifacts == nil {
 		return InspectAuthorTurnResult{}, errors.New("author-apply: artifacts store not configured")
 	}
-	manifestBytes, _, err := a.Artifacts.GetBlob(ctx, in.TurnID, "manifest.json")
+	manifestBytes, _, err := a.blob(ctx, in.TurnID, "manifest.json")
 	if err != nil {
+		return InspectAuthorTurnResult{}, err
+	}
+	if len(manifestBytes) == 0 {
 		return InspectAuthorTurnResult{
 			ArtifactOutcome: TurnOutcomeFailedManifest,
-			FailureReason:   fmt.Sprintf("fetch manifest.json: %v", err),
+			FailureReason:   "the turn has no manifest.json",
 			BaseSHA:         in.BaseSHA,
 			Branch:          in.Branch,
 		}, nil
@@ -246,9 +274,11 @@ func (a *AuthorApplyActivities) InspectAuthorTurn(ctx context.Context, in Inspec
 		}, nil
 	}
 
-	patchBytes, _, patchErr := a.Artifacts.GetBlob(ctx, in.TurnID, "patch.bundle")
-	hasPatch := patchErr == nil && len(patchBytes) > 0
-	outcome, reason := ClassifyTurnArtifactOutcome(manifest, hasPatch)
+	patchBytes, _, err := a.blob(ctx, in.TurnID, "patch.bundle")
+	if err != nil {
+		return InspectAuthorTurnResult{}, err
+	}
+	outcome, reason := ClassifyTurnArtifactOutcome(manifest, len(patchBytes) > 0)
 	res := InspectAuthorTurnResult{
 		ArtifactOutcome: outcome,
 		FailureReason:   reason,
@@ -266,9 +296,9 @@ func (a *AuthorApplyActivities) InspectAuthorTurn(ctx context.Context, in Inspec
 		return res, nil
 	}
 
-	var baseBundle []byte
-	if b, _, err := a.Artifacts.GetBlob(ctx, in.TurnID, "base.bundle"); err == nil && len(b) > 0 {
-		baseBundle = b
+	baseBundle, _, err := a.blob(ctx, in.TurnID, "base.bundle")
+	if err != nil {
+		return InspectAuthorTurnResult{}, err
 	}
 	verified, err := a.verifyPatch(ctx, BundleVerifyRequest{
 		BaseBundle:        baseBundle,
@@ -431,7 +461,11 @@ func (a *AuthorApplyActivities) StagePrePushReviewInputs(ctx context.Context, in
 		return StagePrePushReviewInputsResult{}, fmt.Errorf("stage pre-push review prompt: %w", err)
 	}
 	staged := []activities.InputRef{pRef}
-	if baseBytes, _, err := a.Artifacts.GetBlob(ctx, in.AuthorTurnID, "base.bundle"); err == nil && len(baseBytes) > 0 {
+	baseBytes, _, err := a.blob(ctx, in.AuthorTurnID, "base.bundle")
+	if err != nil {
+		return StagePrePushReviewInputsResult{}, err
+	}
+	if len(baseBytes) > 0 {
 		baseRef, putErr := a.Artifacts.PutInput(ctx, in.ReviewTurnID, "base.bundle", baseBytes, "application/octet-stream")
 		if putErr != nil {
 			return StagePrePushReviewInputsResult{}, fmt.Errorf("stage pre-push base.bundle: %w", putErr)
@@ -459,12 +493,15 @@ func (a *AuthorApplyActivities) EvaluatePrePushReview(ctx context.Context, in Ev
 		return EvaluatePrePushReviewResult{}, errors.New("author-apply: artifacts store not configured")
 	}
 
-	covBytes, _, err := a.Artifacts.GetBlob(ctx, in.ReviewTurnID, "coverage.json")
+	covBytes, _, err := a.blob(ctx, in.ReviewTurnID, "coverage.json")
 	if err != nil {
+		return EvaluatePrePushReviewResult{}, err
+	}
+	if len(covBytes) == 0 {
 		return EvaluatePrePushReviewResult{
 			Passed:           false,
 			CoverageComplete: false,
-			Summary:          fmt.Sprintf("pre-push review missing coverage.json: %v", err),
+			Summary:          "pre-push review missing coverage.json",
 		}, nil
 	}
 	var cov review.CoverageReport
@@ -494,12 +531,15 @@ func (a *AuthorApplyActivities) EvaluatePrePushReview(ctx context.Context, in Ev
 		}
 	}
 
-	resBytes, findingsSHA, err := a.Artifacts.GetBlob(ctx, in.ReviewTurnID, "result.json")
+	resBytes, findingsSHA, err := a.blob(ctx, in.ReviewTurnID, "result.json")
 	if err != nil {
+		return EvaluatePrePushReviewResult{}, err
+	}
+	if len(resBytes) == 0 {
 		return EvaluatePrePushReviewResult{
 			Passed:           false,
 			CoverageComplete: coverageComplete,
-			Summary:          fmt.Sprintf("pre-push review missing result.json: %v", err),
+			Summary:          "pre-push review missing result.json",
 		}, nil
 	}
 	report, parseErr := parsePrePushReviewResult(resBytes)
@@ -589,7 +629,9 @@ func parsePrePushReviewResult(raw []byte) (review.ReviewReport, error) {
 // stop_generation, re-verifies patch.bundle inside a fresh bare repo with hooks
 // disabled, forbids rebasing between pre-push review and push, pushes strictly
 // through factory-push-guard, and creates/updates the PR with verbatim frozen
-// title and body.
+// title and body. It ends without an error when the branch has another commit
+// (Recheck), when a person must decide (Held), and when the guard refuses the
+// patch (Refused).
 func (a *AuthorApplyActivities) PublishVerifiedBundle(ctx context.Context, in PublishVerifiedBundleInput) (PublishVerifiedBundleResult, error) {
 	if a.Artifacts == nil || a.PushGuard == nil || a.GitHub == nil {
 		return PublishVerifiedBundleResult{}, errors.New("author-apply: artifacts, push-guard, and github clients are required")
@@ -621,10 +663,33 @@ func (a *AuthorApplyActivities) PublishVerifiedBundle(ctx context.Context, in Pu
 		return PublishVerifiedBundleResult{}, fmt.Errorf("publish fetch frozen PR body: %w", err)
 	}
 
+	// The answer of an earlier create can be lost, so the branch can have an open
+	// PR that the run does not know. The lease keeps the commits of others in it.
+	prNumber, lease, force := in.ExistingPRNumber, in.ExpectedRemoteTipSHA, in.AllowForceWithLease
+	if lease == "" {
+		found, err := a.GitHub.FindOpenPullRequestByBranch(ctx, owner, repo, in.Branch)
+		if err != nil {
+			return PublishVerifiedBundleResult{}, fmt.Errorf("find PR of %s: %w", in.Branch, err)
+		}
+		if found != nil {
+			pr, err := a.GitHub.GetPullRequest(ctx, owner, repo, found.Number)
+			if err != nil {
+				return PublishVerifiedBundleResult{}, fmt.Errorf("read PR #%d: %w", found.Number, err)
+			}
+			if pr.OtherCommits {
+				return PublishVerifiedBundleResult{
+					Held: true, HeadSHA: pr.HeadSHA, Branch: in.Branch,
+					PRNumber: pr.Number, PRNodeID: pr.NodeID, PRURL: pr.URL,
+				}, nil
+			}
+			prNumber, lease, force = pr.Number, pr.HeadSHA, true
+		}
+	}
+
 	targetRef := "refs/heads/" + strings.TrimPrefix(strings.TrimSpace(in.Branch), "refs/heads/")
-	var baseBundle []byte
-	if b, _, err := a.Artifacts.GetBlob(ctx, in.AuthorTurnID, "base.bundle"); err == nil && len(b) > 0 {
-		baseBundle = b
+	baseBundle, _, err := a.blob(ctx, in.AuthorTurnID, "base.bundle")
+	if err != nil {
+		return PublishVerifiedBundleResult{}, err
 	}
 	verified, err := a.verifyPatch(ctx, BundleVerifyRequest{
 		BaseBundle:             baseBundle,
@@ -633,9 +698,9 @@ func (a *AuthorApplyActivities) PublishVerifiedBundle(ctx context.Context, in Pu
 		Manifest:               manifest,
 		ExpectedBaseSHA:        in.BaseSHA,
 		ExpectedRef:            targetRef,
-		ExpectedParentSHA:      in.ExpectedRemoteTipSHA,
+		ExpectedParentSHA:      lease,
 		PrePushReviewedHeadSHA: in.PrePushReviewedHeadSHA,
-		AllowForce:             in.AllowForceWithLease,
+		AllowForce:             force,
 		KeepBareRepo:           true,
 	})
 	if err != nil {
@@ -669,10 +734,15 @@ func (a *AuthorApplyActivities) PublishVerifiedBundle(ctx context.Context, in Pu
 		BareRepoDir:    verified.BareRepoDir,
 		TargetRef:      targetRef,
 		HeadSHA:        verified.HeadSHA,
-		ExpectedOldSHA: in.ExpectedRemoteTipSHA,
+		ExpectedOldSHA: lease,
 	}); err != nil {
-		if a.Fencing != nil {
-			_, _ = a.Fencing.SettleWriteIntent(ctx, in.WorkItemKey, pushIntentID, SettleIntentRequest{Status: IntentStatusAborted})
+		// The intent stays reserved. The push can have landed without an answer,
+		// and a later attempt cannot settle an aborted intent.
+		switch {
+		case errors.Is(err, ErrBranchMoved):
+			return PublishVerifiedBundleResult{Recheck: true, PRNumber: prNumber}, nil
+		case errors.Is(err, ErrPushRefused) && !firstAttempt(ctx):
+			return PublishVerifiedBundleResult{Refused: true, PRNumber: prNumber}, nil
 		}
 		return PublishVerifiedBundleResult{}, fmt.Errorf("guarded push failed: %w", err)
 	}
@@ -686,7 +756,8 @@ func (a *AuthorApplyActivities) PublishVerifiedBundle(ctx context.Context, in Pu
 		}
 	}
 
-	// 2. Reserve create_pr / update_pr intent under current stop_generation.
+	// 2. Reserve create_pr / update_pr intent under current stop_generation. The
+	// intent keeps its kind when a later attempt finds the PR.
 	prAction := IntentActionCreatePR
 	if in.ExistingPRNumber > 0 {
 		prAction = IntentActionUpdatePR
@@ -714,13 +785,21 @@ func (a *AuthorApplyActivities) PublishVerifiedBundle(ctx context.Context, in Pu
 	}
 
 	var pr *PullRequestRecord
-	if in.ExistingPRNumber > 0 {
-		pr, err = a.GitHub.UpdatePullRequest(ctx, owner, repo, in.ExistingPRNumber, in.FrozenTitle, string(bodyBytes))
+	if prNumber > 0 {
+		pr, err = a.GitHub.UpdatePullRequest(ctx, owner, repo, prNumber, in.FrozenTitle, string(bodyBytes))
 	} else {
 		pr, err = a.GitHub.CreatePullRequest(ctx, owner, repo, in.FrozenTitle, string(bodyBytes), strings.TrimPrefix(in.Branch, "refs/heads/"), in.BaseRef)
 	}
 	if err != nil {
 		return PublishVerifiedBundleResult{}, fmt.Errorf("github %s: %w", prAction, err)
+	}
+	switch {
+	case strings.EqualFold(pr.State, "closed"):
+		return PublishVerifiedBundleResult{Recheck: true, PRNumber: pr.Number}, nil
+	case pr.HeadSHA != "" && !strings.EqualFold(pr.HeadSHA, verified.HeadSHA):
+		// GitHub shows a push some seconds later. The run must not read the
+		// checks of the older head as those of this one.
+		return PublishVerifiedBundleResult{}, fmt.Errorf("PR #%d is at %s, not at %s yet", pr.Number, pr.HeadSHA, verified.HeadSHA)
 	}
 
 	if a.Fencing != nil {
@@ -745,8 +824,17 @@ func (a *AuthorApplyActivities) PublishVerifiedBundle(ctx context.Context, in Pu
 	}, nil
 }
 
-// EnqueuePullRequest fences a merge-queue enqueue with expectedHeadOid and
-// stop_generation verification.
+// firstAttempt reports whether Temporal starts another attempt some seconds
+// after this one fails. The push guard has one answer for a short fault of
+// GitHub and for content that it refuses, so a refusal counts from the second
+// attempt on.
+func firstAttempt(ctx context.Context) bool {
+	return activity.IsActivity(ctx) && activity.GetInfo(ctx).Attempt == 1
+}
+
+// EnqueuePullRequest puts a PR in the merge queue, fenced by expectedHeadOid and
+// stop_generation. It reads the PR first (FACT-11), and asks for a new check when
+// the head is not ready any more.
 func (a *AuthorApplyActivities) EnqueuePullRequest(ctx context.Context, in EnqueuePullRequestInput) (EnqueuePullRequestResult, error) {
 	if a.GitHub == nil {
 		return EnqueuePullRequestResult{}, errors.New("author-apply: github client not configured")
@@ -754,6 +842,15 @@ func (a *AuthorApplyActivities) EnqueuePullRequest(ctx context.Context, in Enque
 	owner, repo, err := splitRepository(in.Repository)
 	if err != nil {
 		return EnqueuePullRequestResult{}, err
+	}
+	pr, err := a.GitHub.GetPullRequest(ctx, owner, repo, in.PRNumber)
+	if err != nil {
+		return EnqueuePullRequestResult{}, fmt.Errorf("read PR before enqueue: %w", err)
+	}
+	ready := pr.RequiredChecksGreen && !pr.Held && pr.FailedChecks == "" && pr.FeedbackSummary == "" &&
+		!newRemoval(pr, in.HandledRemovalAt)
+	if !strings.EqualFold(pr.HeadSHA, in.ExpectedHeadSHA) || otherBase(pr, in.BaseBranch) || (!ready && !pr.InMergeQueue) {
+		return EnqueuePullRequestResult{Recheck: true}, nil
 	}
 
 	intentID := fmt.Sprintf("enqueue:%s:pr%d:%s:a%d", in.WorkItemKey, in.PRNumber, in.ExpectedHeadSHA, in.RequeueAttempt)
@@ -771,31 +868,12 @@ func (a *AuthorApplyActivities) EnqueuePullRequest(ctx context.Context, in Enque
 		}
 	}
 
-	// Re-check current PR head and base branch before enqueueing (FACT-11).
-	pr, err := a.GitHub.GetPullRequest(ctx, owner, repo, in.PRNumber)
-	if err != nil {
-		return EnqueuePullRequestResult{}, fmt.Errorf("read PR before enqueue: %w", err)
-	}
-	if !strings.EqualFold(pr.HeadSHA, in.ExpectedHeadSHA) {
-		if a.Fencing != nil {
-			_, _ = a.Fencing.SettleWriteIntent(ctx, in.WorkItemKey, intentID, SettleIntentRequest{Status: IntentStatusAborted})
+	nodeID := cmp.Or(in.PRNodeID, pr.NodeID)
+	qState := "QUEUED"
+	if !pr.InMergeQueue { // else an earlier attempt queued it, and its answer was lost
+		if qState, err = a.GitHub.EnqueuePullRequest(ctx, owner, repo, nodeID, in.ExpectedHeadSHA, in.BaseBranch); err != nil {
+			return EnqueuePullRequestResult{}, fmt.Errorf("enqueue PR #%d: %w", in.PRNumber, err)
 		}
-		return EnqueuePullRequestResult{}, fmt.Errorf("PR #%d head moved from %s to %s before enqueue", in.PRNumber, in.ExpectedHeadSHA, pr.HeadSHA)
-	}
-	if in.BaseBranch != "" && pr.BaseRef != "" && pr.BaseRef != in.BaseBranch {
-		if a.Fencing != nil {
-			_, _ = a.Fencing.SettleWriteIntent(ctx, in.WorkItemKey, intentID, SettleIntentRequest{Status: IntentStatusAborted})
-		}
-		return EnqueuePullRequestResult{}, fmt.Errorf("PR #%d base branch %q does not match expected %q", in.PRNumber, pr.BaseRef, in.BaseBranch)
-	}
-	nodeID := in.PRNodeID
-	if nodeID == "" {
-		nodeID = pr.NodeID
-	}
-
-	qState, err := a.GitHub.EnqueuePullRequest(ctx, owner, repo, nodeID, in.ExpectedHeadSHA, in.BaseBranch)
-	if err != nil {
-		return EnqueuePullRequestResult{}, fmt.Errorf("enqueue PR #%d: %w", in.PRNumber, err)
 	}
 	if a.Fencing != nil {
 		if _, err := a.Fencing.SettleWriteIntent(ctx, in.WorkItemKey, intentID, SettleIntentRequest{
@@ -812,8 +890,20 @@ func (a *AuthorApplyActivities) EnqueuePullRequest(ctx context.Context, in Enque
 	}, nil
 }
 
-// CheckDeliveryStatus reads authoritative PR state and applies HOME-1513-1
-// merge-queue removal classification.
+// newRemoval reports whether the merge queue removed the PR after handled.
+// GitHub shows the last removal for ever, and the run answers it once.
+func newRemoval(pr *PullRequestRecord, handled time.Time) bool {
+	return pr.RemovalReason != "" && (pr.RemovalAt.IsZero() || pr.RemovalAt.After(handled))
+}
+
+// otherBase reports whether a person gave the PR another base branch.
+func otherBase(pr *PullRequestRecord, base string) bool {
+	return base != "" && pr.BaseRef != "" && pr.BaseRef != base
+}
+
+// CheckDeliveryStatus reads authoritative PR state and names the next step of
+// the delivery. The cases have the order of CheckDone in
+// ../specs/work_item_delivery. HOME-1513-1 classifies a merge-queue removal.
 func (a *AuthorApplyActivities) CheckDeliveryStatus(ctx context.Context, in CheckDeliveryStatusInput) (CheckDeliveryStatusResult, error) {
 	if a.GitHub == nil {
 		return CheckDeliveryStatusResult{}, errors.New("author-apply: github client not configured")
@@ -832,21 +922,16 @@ func (a *AuthorApplyActivities) CheckDeliveryStatus(ctx context.Context, in Chec
 		Closed:              strings.EqualFold(pr.State, "closed") && !pr.Merged,
 		InMergeQueue:        pr.InMergeQueue,
 		RequiredChecksGreen: pr.RequiredChecksGreen,
+		OtherCommits:        pr.OtherCommits,
+		RemovalAt:           pr.RemovalAt,
 		PRNodeID:            pr.NodeID,
 		ObservedAt:          a.now(),
 	}
-	switch {
-	case pr.Merged:
-		out.State = "merged"
-		return out, nil
-	case out.Closed:
-		out.State = "closed"
-		return out, nil
-	case pr.InMergeQueue:
-		out.State = "merging"
-		return out, nil
-	case pr.RemovalReason != "":
-		dec := EvaluateMergeQueueRemoval(MergeQueueRemovalInput{
+
+	// The removal of an older head needs no answer.
+	var removal MergeQueueRecoveryDecision
+	if newRemoval(pr, in.HandledRemovalAt) && (in.ExpectedHeadSHA == "" || strings.EqualFold(pr.HeadSHA, in.ExpectedHeadSHA)) {
+		removal = EvaluateMergeQueueRemoval(MergeQueueRemovalInput{
 			Reason:              pr.RemovalReason,
 			CIFailedInGroup:     pr.RemovalCIFailure,
 			RequiredChecksGreen: pr.RequiredChecksGreen,
@@ -859,29 +944,64 @@ func (a *AuthorApplyActivities) CheckDeliveryStatus(ctx context.Context, in Chec
 			Branch:              pr.HeadRef,
 			HeadSHA:             pr.HeadSHA,
 		})
-		out.State = "removed_from_merge_queue"
-		out.RemovalReason = pr.RemovalReason
-		out.RemovalClass = dec.Class
-		out.QueueAction = dec.Action
-		out.BackoffSeconds = int(dec.WaitBackoff.Seconds())
-		out.WaitDuration = dec.WaitBackoff
-		out.NeedsRebase = dec.NeedsRebase
-		out.FeedbackSummary = dec.FeedbackSummary
-		out.AlertMessage = dec.AlertMessage
-		return out, nil
-	case pr.ReviewApproved && pr.RequiredChecksGreen:
-		out.State = "ready_to_enqueue"
-		out.ReadyToEnqueue = true
-		return out, nil
-	case strings.TrimSpace(pr.FeedbackSummary) != "":
-		out.State = "changes_requested"
-		out.FeedbackSummary = pr.FeedbackSummary
-		return out, nil
-	default:
+	}
+
+	switch {
+	case pr.Merged:
+		out.State = "merged"
+	case out.Closed:
+		out.State = "closed"
+	case pr.InMergeQueue || pr.RemovalReason == "merged": // the entry goes before the merge shows
+		out.State = "merging"
+	case otherBase(pr, in.BaseBranch):
+		out.State = "waiting"
+		out.NextPollSeconds = heldPollSeconds
+	case pr.MergeUnknown:
 		out.State = "waiting"
 		out.NextPollSeconds = 30
-		return out, nil
+	case removal.Class == RemovalClassConflict || removal.Class == RemovalClassInvalid:
+		out.answerRemoval(pr.RemovalReason, removal)
+	case pr.Conflict:
+		out.State = "changes_requested"
+		out.NeedsRebase = true
+		out.FeedbackSummary = fmt.Sprintf("Head %s conflicts with %s.", shortSHA(pr.HeadSHA), pr.BaseRef)
+	case pr.FailedChecks != "":
+		out.State = "changes_requested"
+		out.FeedbackSummary = pr.FailedChecks
+	case pr.FeedbackSummary != "":
+		out.State = "changes_requested"
+		out.FeedbackSummary = pr.FeedbackSummary
+	case pr.Held:
+		out.State = "waiting"
+		out.NextPollSeconds = heldPollSeconds
+	case !pr.RequiredChecksGreen:
+		out.State = "waiting"
+		out.NextPollSeconds = 30
+	case removal.Action != "":
+		out.answerRemoval(pr.RemovalReason, removal)
+	default:
+		out.State = "ready_to_enqueue"
+		out.ReadyToEnqueue = true
 	}
+
+	if out.NeedsRebase {
+		if out.BaseSHA, err = a.GitHub.GetRefSHA(ctx, owner, repo, "refs/heads/"+cmp.Or(in.BaseBranch, pr.BaseRef)); err != nil {
+			return CheckDeliveryStatusResult{}, fmt.Errorf("read the base of PR #%d: %w", in.PRNumber, err)
+		}
+	}
+	return out, nil
+}
+
+func (out *CheckDeliveryStatusResult) answerRemoval(reason string, dec MergeQueueRecoveryDecision) {
+	out.State = "removed_from_merge_queue"
+	out.RemovalReason = reason
+	out.RemovalClass = dec.Class
+	out.QueueAction = dec.Action
+	out.BackoffSeconds = int(dec.WaitBackoff.Seconds())
+	out.WaitDuration = dec.WaitBackoff
+	out.NeedsRebase = dec.NeedsRebase
+	out.FeedbackSummary = dec.FeedbackSummary
+	out.AlertMessage = dec.AlertMessage
 }
 
 // RecordStopGeneration atomically increments stop_generation in Postgres before

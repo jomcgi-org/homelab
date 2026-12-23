@@ -33,7 +33,7 @@ func loseThePR(w *itemWorld, stop func(*itemWorld), read string) {
 			switch {
 			case activity == "PublishVerifiedBundle" && call == "github.create":
 				return callLost
-			case activity == "PublishVerifiedBundle" && call == "github.find",
+			case activity == "PublishVerifiedBundle" && call == "github.find" && w.calls["github.create"] > 0,
 				activity == "CompensateStop" && attempt == 1 && call == read:
 				return callRefused
 			}
@@ -61,7 +61,7 @@ func TestWorkItemStopReplay(t *testing.T) {
 				case activity == "CheckDeliveryStatus" && nth == 1:
 					w.finishChecks("green")
 				case activity == "CheckDeliveryStatus" && nth == 2:
-					w.queueRemoves("failed_checks")
+					w.queueRemoves("failed_checks", false)
 					w.after(time.Minute, func() { stop(w) })
 				}
 			}
@@ -80,7 +80,7 @@ func TestWorkItemStopReplay(t *testing.T) {
 					stop(w)
 				}
 			}
-			w.down("PublishVerifiedBundle", 3)
+			w.down("PublishVerifiedBundle", 1, 3)
 		}},
 		{name: "dropped_stop/stop while a person closes the PR", play: func(w *itemWorld, stop func(*itemWorld)) {
 			w.onStart = func(activity string, nth, _ int) {
@@ -115,7 +115,7 @@ func TestWorkItemStopReplay(t *testing.T) {
 					stop(w)
 				}
 			}
-			w.down("RecordStopGeneration", 9)
+			w.down("RecordStopGeneration", 1, 9)
 		}},
 		{name: "gives_up/GitHub is down for nine attempts of the compensation", play: func(w *itemWorld, stop func(*itemWorld)) {
 			w.onStart = func(activity string, nth, _ int) {
@@ -123,7 +123,7 @@ func TestWorkItemStopReplay(t *testing.T) {
 					w.after(time.Second, func() { stop(w) })
 				}
 			}
-			w.down("CompensateStop", 9)
+			w.down("CompensateStop", 1, 9)
 		}},
 		{name: "blind_settle/the run never got the PR number and one lookup fails", play: func(w *itemWorld, stop func(*itemWorld)) {
 			loseThePR(w, stop, "github.find")
@@ -149,7 +149,7 @@ func TestWorkItemStopReplay(t *testing.T) {
 					stop(w)
 				}
 			}
-			w.down("RecordTrackerReceipt", 1)
+			w.down("RecordTrackerReceipt", 1, 1)
 		}},
 		{name: "no_fence/a stopped item runs again", runs: 2, play: func(w *itemWorld, stop func(*itemWorld)) {
 			w.onStart = func(activity string, nth, _ int) {
@@ -165,8 +165,8 @@ func TestWorkItemStopReplay(t *testing.T) {
 				w := newItemWorld(t)
 				tr.play(w, stop)
 				var last itemRun
-				for run := 1; run <= max(tr.runs, 1); run++ {
-					last = w.run(w.input(run))
+				for range max(tr.runs, 1) {
+					last = w.run(w.input())
 				}
 				if !w.accepted {
 					t.Fatalf("the trace stopped nothing:\n%s", strings.Join(w.trace, "\n"))
@@ -247,7 +247,8 @@ func playStopSeed(t *testing.T, seed int64) *itemWorld {
 		case 3:
 			w.queueMerges()
 		case 4:
-			w.queueRemoves([]string{"failed_checks", "timed_out", "merge_conflict", "manual"}[rng.Intn(4)])
+			reason := []string{"failed_checks", "timed_out", "merge_conflict", "manual"}[rng.Intn(4)]
+			w.queueRemoves(reason, reason == "failed_checks" && rng.Intn(2) == 0)
 		case 5:
 			if rng.Intn(6) == 0 {
 				w.personCloses()
@@ -269,8 +270,8 @@ func playStopSeed(t *testing.T, seed int64) *itemWorld {
 			}
 		}
 	}
-	for run := 1; run <= 3; run++ {
-		last := w.run(w.input(run))
+	for range 3 {
+		last := w.run(w.input())
 		if last.err == nil && last.result.Status != "stopped" {
 			break
 		}

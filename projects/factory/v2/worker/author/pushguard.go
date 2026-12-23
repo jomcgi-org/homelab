@@ -2,6 +2,7 @@ package author
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -200,20 +201,25 @@ func (c *PushGuardClient) PushBareRepo(ctx context.Context, req GuardedPushReque
 		return errors.New("push-guard: bare_repo_dir is required")
 	}
 
-	advertised, err := c.DiscoverRefs(ctx, req.Repository)
-	if err != nil {
-		return err
-	}
-
-	oldSHA := strings.ToLower(strings.TrimSpace(req.ExpectedOldSHA))
-	if oldSHA == "" {
-		if cur, ok := advertised[req.TargetRef]; ok {
-			oldSHA = cur
-		} else {
-			oldSHA = zeroGitSHA
-		}
-	} else if !isFullGitSHA(oldSHA) {
+	lease := strings.ToLower(strings.TrimSpace(req.ExpectedOldSHA))
+	if lease != "" && !isFullGitSHA(lease) {
 		return fmt.Errorf("push-guard: invalid expected_old_sha %q", req.ExpectedOldSHA)
+	}
+	// readTip reads the branch. An earlier attempt whose answer was lost can
+	// have moved it to headSHA already.
+	readTip := func() (advertised map[string]string, tip string, err error) {
+		if advertised, err = c.DiscoverRefs(ctx, req.Repository); err != nil {
+			return nil, "", err
+		}
+		tip = cmp.Or(advertised[req.TargetRef], zeroGitSHA)
+		if lease != "" && tip != lease && tip != headSHA {
+			return nil, "", fmt.Errorf("push-guard: %w: %s is at %s, not %s", ErrBranchMoved, req.TargetRef, tip, lease)
+		}
+		return advertised, tip, nil
+	}
+	advertised, oldSHA, err := readTip()
+	if err != nil || oldSHA == headSHA {
+		return err
 	}
 
 	// Build minimal packfile containing objects reachable from headSHA not already
@@ -228,7 +234,15 @@ func (c *PushGuardClient) PushBareRepo(ctx context.Context, req GuardedPushReque
 	fmt.Fprintf(&payload, "%04x%s0000", len(cmdLine)+4, cmdLine)
 	payload.Write(packData)
 
-	return c.postReceivePack(ctx, req.Repository, req.TargetRef, payload.Bytes())
+	err = c.postReceivePack(ctx, req.Repository, req.TargetRef, payload.Bytes())
+	if errors.Is(err, ErrPushRefused) {
+		// The answer has no reason. The branch can have moved, and GitHub can be
+		// down. This read shows both, and else the guard refused the content.
+		if _, tip, readErr := readTip(); readErr != nil || tip == headSHA {
+			return readErr
+		}
+	}
+	return err
 }
 
 // DeleteRef sends a force-with-lease ref deletion (ExpectedOldSHA -> zeroGitSHA)
@@ -420,7 +434,7 @@ func parseReceivePackStatus(data []byte, targetRef string) error {
 			sawOK = true
 		}
 		if strings.HasPrefix(line, "ng "+targetRef+" ") {
-			return fmt.Errorf("push-guard rejected ref %s: %s", targetRef, strings.TrimPrefix(line, "ng "+targetRef+" "))
+			return fmt.Errorf("%w: %s", ErrPushRefused, strings.TrimPrefix(line, "ng "))
 		}
 	}
 	if !sawOK {

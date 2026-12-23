@@ -45,6 +45,9 @@ func TestHTTPGitHubClientOperations(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/graphql":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"data": map[string]any{
+					"repository": map[string]any{
+						"pullRequest": map[string]any{"headRefOid": strings.Repeat("a", 40), "mergeStateStatus": "CLEAN"},
+					},
 					"enqueuePullRequest": map[string]any{
 						"mergeQueueEntry": map[string]any{"state": "QUEUED"},
 					},
@@ -69,7 +72,7 @@ func TestHTTPGitHubClientOperations(t *testing.T) {
 	ctx := context.Background()
 
 	pr, err := gh.GetPullRequest(ctx, "jomcgi-org", "homelab", 42)
-	if err != nil || pr.Number != 42 || pr.NodeID != "PR_node_42" {
+	if err != nil || pr.Number != 42 || pr.NodeID != "PR_node_42" || !pr.RequiredChecksGreen {
 		t.Fatalf("GetPullRequest = (%+v, %v)", pr, err)
 	}
 	if seenAuth != "Bearer tok-123" {

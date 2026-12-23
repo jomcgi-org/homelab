@@ -68,6 +68,7 @@ const (
 	ModelFindingPrefix = "model:"
 	AuthorApprovedNote = "Review skipped: author approves"
 	DefaultCheckName   = "factory review"
+	DefaultCheckApp    = "jomcgi-factory-review" // the slug of the reviewer App
 )
 
 // Round classes (HOME-1519-1..3).

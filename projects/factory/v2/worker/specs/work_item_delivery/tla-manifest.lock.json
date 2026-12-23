@@ -1,0 +1,154 @@
+{
+  "version": 1,
+  "hasher": "source-v1",
+  "spec": "work_item_delivery.tla",
+  "anchors": [
+    {
+      "name": "PollDone",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/workflows/work_item.go",
+      "symbol": "deliverWorkItem",
+      "body": "sha256:06dff54433923ccbbe738fce0cae36868c999962ecbfb90e484f204d8bf48575",
+      "callee_slice": "sha256:e4f678f45c297131c0f4c3634440bc571504f94bf9224aca49d4ede32a83322a",
+      "callees": {
+        "DrainHandlersAndSignals": "sha256:789c117f204cd97b649ea7f5e230b51ebaa63a6632bdd0b0ef930a1bad3c6c8d",
+        "ShouldContinueAsNew": "sha256:1505473f85e44d74601746269fe0ec300e5eb602da399559f1c8a89a1b313916",
+        "WorkItemAuthorTurnID": "sha256:d04b22c30dc524bbceb1e9ca9f2ddaddd04fc8add1593fc601e055218d7569f5",
+        "WorkItemPrePushTurnID": "sha256:0d093664b708cb61fbca8c3604ed616c3f453357b7bd2549517c586485104f0c",
+        "WorkItemWorkflowID": "sha256:08cde3fb03b03831539801e636f3209dadf8811c0a29e1884f93ab90557aebe7",
+        "executeAuthorTurn": "sha256:77655b7f6293ebbd3edeb5e9a6f69298b038633586a99bcb77e9792629abd64b",
+        "executePrePushReviewTurn": "sha256:eff71c3999e7889a16fd539227ab48b48c518de36865f52249d59aef1d61d0a6",
+        "firstNonEmpty": "sha256:9046c85f900b33541eb38ca4434970cf1e62ca3841dd02e2dca649454c917808",
+        "shortHash": "sha256:1a086f9486e0ddba0f6a453b81347eefbd19468c1e4b42384d85a678ccf5151a"
+      }
+    },
+    {
+      "name": "AuthorDone",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/author/activities.go",
+      "symbol": "AuthorApplyActivities.InspectAuthorTurn",
+      "body": "sha256:c3fc16b3c049d857050a8d90782750758604aa0a960261124392b10de527c34a",
+      "callee_slice": "sha256:6bc6ad53afccfbaebbe3d238990f7adaa65db2058ebaa61a4d1e439b569fb310",
+      "callees": {
+        "AuthorApplyActivities.blob": "sha256:2df9695551b33dae8808969690b59dd8a939d104130db60d462677649f6581eb",
+        "AuthorApplyActivities.verifyPatch": "sha256:5ab6f4413838521f8e53e2f05dd6d34f03fa231c15087d10a48b6288a277cb57",
+        "ClassifyTurnArtifactOutcome": "sha256:c924fbf0601f3fdd8ffe079c3fde3ebb4a084cbc6c78c85597912de4922bbcb4",
+        "normalizeLineEndings": "sha256:90fdb88c015cb343cd4d6f43826b755fd6ee75a46189e775d09ef42fe90eb412"
+      }
+    },
+    {
+      "name": "PublishDone",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/author/activities.go",
+      "symbol": "AuthorApplyActivities.PublishVerifiedBundle",
+      "body": "sha256:60a72797e23df7eeb0a792731dea95ab57bd99b8390401cb4efc068d7854b3a3",
+      "callee_slice": "sha256:ec0326fc40527f66e52118da41b5ce23cbac661475d355dff8dbb3145b1eec38",
+      "callees": {
+        "AuthorApplyActivities.blob": "sha256:2df9695551b33dae8808969690b59dd8a939d104130db60d462677649f6581eb",
+        "AuthorApplyActivities.verifyPatch": "sha256:5ab6f4413838521f8e53e2f05dd6d34f03fa231c15087d10a48b6288a277cb57",
+        "IsStaleGeneration": "sha256:4e0cad65db10c246847f2b895e3bfa0c1f094a32c36826dc08a1677ca4019042",
+        "digestStrings": "sha256:cfa6a0ae938164d869ebd413131f23f86f1cebdf53f5e2787932ca5fd2f86ba0",
+        "firstAttempt": "sha256:cdc58e0beca8f42a14adf5cc8fe6dca8d62b7bbd691db648b9e00cc4a99bdef2",
+        "formatExternalPRRef": "sha256:c26ace6d56ad9e691a4a23f8fe885d3dc6d1ffdf4bece63c2ff2ca5e2e3d75bc",
+        "splitRepository": "sha256:e7c531b56be80980fff99853cd98cffe935a08d6b4da18e31b21438739faed62"
+      }
+    },
+    {
+      "name": "PublishRefused",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/author/pushguard.go",
+      "symbol": "PushGuardClient.PushBareRepo",
+      "body": "sha256:1b9aa4b2681b6be5f64f1f57a718075cbe4b410387f2c03887ceb227839dec43",
+      "callee_slice": "sha256:e34cba146f811f6c2c51903e839f6bb8b6c9bb838ece94d7446743b49f9985ff",
+      "callees": {
+        "PushGuardClient.DiscoverRefs": "sha256:057b57c8c25db527dd4136353d25c3cf419b89daea0124d8f1876feef8faf4af",
+        "PushGuardClient.postReceivePack": "sha256:1484d127ae90cfc15ddedcff2f30b8ce9871f0c7fd45dea3391444ae9f4f25d6",
+        "buildPackfile": "sha256:d99d1ed1aafc441e9c744f47b87865969102d6d5a4d10b66944c4686fde366b0",
+        "isAllowedBundleTargetRef": "sha256:c5fb24f6b40bef6d1279473f898c6c33d16411b49d1f624b5a9380e7da8d96f1",
+        "isFullGitSHA": "sha256:44f40e3cba305db257389751de95688093097182fc06001941a3a59c43083e63"
+      }
+    },
+    {
+      "name": "CheckDone",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/author/activities.go",
+      "symbol": "AuthorApplyActivities.CheckDeliveryStatus",
+      "body": "sha256:6b44982ae99709e886826329b94c451b0d4a776ee4d08b10aeb5e609cc23bad0",
+      "callee_slice": "sha256:9aa394766c67b941164423f5322b1f5431ef972581655c6c1d394ee7209a5725",
+      "callees": {
+        "AuthorApplyActivities.now": "sha256:04d5125d72c8768d602020477088422cdf5d36e405cb4a375c9a8a7b429403a4",
+        "EvaluateMergeQueueRemoval": "sha256:61d919d9a42850d225a1770c7be172f4f3840f163e8552ad10ce6f67e306b68d",
+        "newRemoval": "sha256:6ee0b9442dc7da8b407314587cce8fbd54d9a545cf0e5fd0dbf36d4b21413811",
+        "otherBase": "sha256:12f556d3c6949d1157264bc79e2f7ed6f205aa115c911a99da66beac91470c11",
+        "shortSHA": "sha256:baa01e3a9f2adf3b7871973202ca63366fcf589bd9ebad516cf682358589403e",
+        "splitRepository": "sha256:e7c531b56be80980fff99853cd98cffe935a08d6b4da18e31b21438739faed62"
+      }
+    },
+    {
+      "name": "CheckFault",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/author/delivery.go",
+      "symbol": "HTTPGitHubClient.readDelivery",
+      "body": "sha256:2cb947b8a105aeef8d9288c9f3cd46823a3cc6edc862832f72a6b9df33f02547",
+      "callee_slice": "sha256:f71bc82cec5289cecfe296a6b9b5966625ec748d9376f79c278c25452e95117f",
+      "callees": {
+        "HTTPGitHubClient.doJSON": "sha256:d10b8ca2d314ea5be69c8cb8e73ed686467d65beb6ec1b6521d60d87925edac2"
+      }
+    },
+    {
+      "name": "QueueRemoves",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/author/policy.go",
+      "symbol": "EvaluateMergeQueueRemoval",
+      "body": "sha256:61d919d9a42850d225a1770c7be172f4f3840f163e8552ad10ce6f67e306b68d",
+      "callee_slice": "sha256:f07bf1b4598cabd73e47efa0c8fa4f0d521056f2f71756a198e8241fba754da6",
+      "callees": {
+        "ClassifyMergeQueueRemoval": "sha256:cabfe5007e129fefe9e8e7ebcf65cd1b24dde11c94dc64c1145a3bd0fb2731ac",
+        "shortSHA": "sha256:baa01e3a9f2adf3b7871973202ca63366fcf589bd9ebad516cf682358589403e"
+      }
+    },
+    {
+      "name": "Round",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/author/policy.go",
+      "symbol": "ReviewCapState.RecordReviewRound",
+      "body": "sha256:23573e785bf09d237d6745e848dc9851f45d58c8d3aaae146689af4527232445",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "EnqueueDone",
+      "kind": "action",
+      "file": "projects/factory/v2/worker/author/activities.go",
+      "symbol": "AuthorApplyActivities.EnqueuePullRequest",
+      "body": "sha256:61a0b7f631b8c5ccb63387cb45be0c98993f2ed5882a7b9e2a0515ba68a184bd",
+      "callee_slice": "sha256:9f718d8a3157ef8db25f85bc4d58c4ca2fb4f8d6e9183e2a139d204c6c7aab81",
+      "callees": {
+        "IsStaleGeneration": "sha256:4e0cad65db10c246847f2b895e3bfa0c1f094a32c36826dc08a1677ca4019042",
+        "digestStrings": "sha256:cfa6a0ae938164d869ebd413131f23f86f1cebdf53f5e2787932ca5fd2f86ba0",
+        "formatExternalPRRef": "sha256:c26ace6d56ad9e691a4a23f8fe885d3dc6d1ffdf4bece63c2ff2ca5e2e3d75bc",
+        "newRemoval": "sha256:6ee0b9442dc7da8b407314587cce8fbd54d9a545cf0e5fd0dbf36d4b21413811",
+        "otherBase": "sha256:12f556d3c6949d1157264bc79e2f7ed6f205aa115c911a99da66beac91470c11",
+        "splitRepository": "sha256:e7c531b56be80980fff99853cd98cffe935a08d6b4da18e31b21438739faed62"
+      }
+    },
+    {
+      "name": "A1",
+      "kind": "assumption",
+      "file": "projects/factory/v2/worker/workflows/work_item.go",
+      "symbol": "workItemOutageWindow",
+      "body": "sha256:586f24fad5914cd7ad13b613e9d97c5950a7fbbc7c305a4da5ccb29f4d52b32d",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A2",
+      "kind": "assumption",
+      "file": "projects/factory/v2/worker/author/delivery.go",
+      "symbol": "factoryCommitters",
+      "body": "sha256:06928238885bf02821be96b56cb7c6146bc7d47736a684b4a0ec948450826aa8",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    }
+  ]
+}

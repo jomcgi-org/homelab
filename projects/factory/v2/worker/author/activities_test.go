@@ -7,18 +7,18 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 )
 
 type memArtifacts struct {
+	err        error // an outage of GetBlob
 	blobs      map[string][]byte
 	inputs     map[string][]byte
 	candidates map[string]review.CandidateReview
@@ -48,8 +48,11 @@ func (m *memArtifacts) PutBlob(_ context.Context, turnID, name string, data []by
 
 func (m *memArtifacts) GetBlob(_ context.Context, turnID, name string) ([]byte, string, error) {
 	b, ok := m.blobs[turnID+"/"+name]
-	if !ok {
-		return nil, "", errors.New("blob not found: " + turnID + "/" + name)
+	switch {
+	case m.err != nil:
+		return nil, "", m.err
+	case !ok:
+		return nil, "", conflict.WrapHTTPStatus(http.StatusNotFound, "factory-artifacts", "blob_not_found")
 	}
 	sum := sha256.Sum256(b)
 	return b, hex.EncodeToString(sum[:]), nil
@@ -64,6 +67,8 @@ type fakeAuthorGH struct {
 	createdPRs []*PullRequestRecord
 	enqueued   []string
 	prByNum    map[int]*PullRequestRecord
+	branchPR   *PullRequestRecord
+	main       string
 }
 
 func (g *fakeAuthorGH) GetPullRequest(_ context.Context, _, _ string, number int) (*PullRequestRecord, error) {
@@ -71,7 +76,7 @@ func (g *fakeAuthorGH) GetPullRequest(_ context.Context, _, _ string, number int
 }
 
 func (g *fakeAuthorGH) FindOpenPullRequestByBranch(context.Context, string, string, string) (*PullRequestRecord, error) {
-	return nil, nil
+	return g.branchPR, nil
 }
 
 func (g *fakeAuthorGH) CreatePullRequest(_ context.Context, _, _, title, body, headBranch, baseBranch string) (*PullRequestRecord, error) {
@@ -112,16 +117,21 @@ func (g *fakeAuthorGH) EnqueuePullRequest(_ context.Context, _, _, prNodeID, exp
 func (g *fakeAuthorGH) DequeuePullRequest(context.Context, string, string, string) error { return nil }
 
 func (g *fakeAuthorGH) GetRefSHA(context.Context, string, string, string) (string, error) {
-	return "", nil
+	return g.main, nil
 }
 
 type recordingPusher struct {
 	pushes []GuardedPushRequest
+	err    error
+	after  func()
 }
 
 func (p *recordingPusher) PushBareRepo(_ context.Context, req GuardedPushRequest) error {
 	p.pushes = append(p.pushes, req)
-	return nil
+	if p.err == nil && p.after != nil {
+		p.after()
+	}
+	return p.err
 }
 func (p *recordingPusher) DeleteRef(context.Context, GuardedDeleteRefRequest) error { return nil }
 
@@ -375,7 +385,7 @@ func (f *fakeIssueTracker) GetIssueDetail(context.Context, int64) (*IssueDetail,
 	return f.detail, nil
 }
 
-func TestAuthorApplyStageInputsBaseBundlePriorWorkspaceAndGraphQLDelivery(t *testing.T) {
+func TestAuthorApplyStageInputsBaseBundlePriorWorkspace(t *testing.T) {
 	ctx := context.Background()
 	fx := newBundleFixture(t)
 	art := newMemArtifacts()
@@ -440,56 +450,6 @@ func TestAuthorApplyStageInputsBaseBundlePriorWorkspaceAndGraphQLDelivery(t *tes
 	}
 	if !strings.Contains(prompt, "## Execution Environment") || !strings.Contains(prompt, "Refs HOME-42") || !strings.Contains(prompt, "patch.bundle") {
 		t.Fatalf("prompt.md missing Factory v2 sandbox commit instructions: %s", prompt)
-	}
-
-	// HTTPGitHubClient.GetPullRequest enriches delivery fields from GraphQL.
-	removedAt := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/repos/jomcgi-org/homelab/pulls/99":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"number":  99,
-				"node_id": "PR_99",
-				"state":   "open",
-				"merged":  false,
-				"head":    map[string]any{"ref": "factory/home-42", "sha": fx.baseSHA},
-				"base":    map[string]any{"ref": "main", "sha": fx.baseSHA},
-			})
-		case r.Method == http.MethodPost && r.URL.Path == "/graphql":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"data": map[string]any{
-					"repository": map[string]any{
-						"pullRequest": map[string]any{
-							"reviewDecision":  "APPROVED",
-							"mergeQueueEntry": nil,
-							"commits": map[string]any{
-								"nodes": []map[string]any{
-									{"commit": map[string]any{"statusCheckRollup": map[string]any{"state": "SUCCESS"}}},
-								},
-							},
-							"reviews": map[string]any{"nodes": []any{}},
-							"timelineItems": map[string]any{
-								"nodes": []map[string]any{
-									{"reason": "MERGE_CHECKS_FAILED", "createdAt": removedAt.Format(time.RFC3339)},
-								},
-							},
-						},
-					},
-				},
-			})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	gh := &HTTPGitHubClient{BaseURL: srv.URL}
-	pr, err := gh.GetPullRequest(ctx, "jomcgi-org", "homelab", 99)
-	if err != nil {
-		t.Fatalf("GetPullRequest: %v", err)
-	}
-	if !pr.ReviewApproved || !pr.RequiredChecksGreen || pr.InMergeQueue || pr.RemovalReason != "MERGE_CHECKS_FAILED" || !pr.RemovalCIFailure || !pr.RemovalAt.Equal(removedAt) {
-		t.Fatalf("unexpected enriched PR: %+v", pr)
 	}
 }
 

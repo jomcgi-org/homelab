@@ -76,6 +76,13 @@ var ErrStaleGeneration = errors.New("stale work-item stop_generation")
 // than the commit frozen and reviewed during candidate_review_v1 pre-push review.
 var ErrRebaseAfterPrePushReview = errors.New("rebase forbidden between pre-push review and push")
 
+// ErrBranchMoved indicates that the remote branch is not at the commit that the
+// push names in its lease.
+var ErrBranchMoved = errors.New("the branch moved")
+
+// ErrPushRefused indicates that factory-push-guard refused the content of a push.
+var ErrPushRefused = errors.New("push-guard refused the push")
+
 // --- Compact Activity Payloads (<= 16 KiB, payloadguard-safe) ---------------
 // None of these structs may use forbidden JSON keys (prompt, raw_prompt, diff,
 // raw_diff, transcript, raw_transcript).
@@ -308,19 +315,23 @@ type PublishVerifiedBundleResult struct {
 	PushIntentID    string `json:"push_intent_id,omitempty"`
 	PRIntentID      string `json:"pr_intent_id,omitempty"`
 	StaleGeneration bool   `json:"stale_generation,omitempty"`
+	Recheck         bool   `json:"recheck,omitempty"` // the branch has another commit
+	Held            bool   `json:"held,omitempty"`    // the branch has a commit of a person
+	Refused         bool   `json:"refused,omitempty"` // the push guard refused the patch
 }
 
 // EnqueuePullRequestInput enqueues a reviewed PR at an exact head SHA under
 // stop_generation fencing.
 type EnqueuePullRequestInput struct {
-	WorkItemKey            string `json:"work_item_key"`
-	ExpectedStopGeneration int64  `json:"expected_stop_generation"`
-	Repository             string `json:"repository"`
-	BaseBranch             string `json:"base_branch"`
-	PRNumber               int    `json:"pr_number"`
-	PRNodeID               string `json:"pr_node_id"`
-	ExpectedHeadSHA        string `json:"expected_head_sha"`
-	RequeueAttempt         int    `json:"requeue_attempt,omitempty"`
+	WorkItemKey            string    `json:"work_item_key"`
+	ExpectedStopGeneration int64     `json:"expected_stop_generation"`
+	Repository             string    `json:"repository"`
+	BaseBranch             string    `json:"base_branch"`
+	PRNumber               int       `json:"pr_number"`
+	PRNodeID               string    `json:"pr_node_id"`
+	ExpectedHeadSHA        string    `json:"expected_head_sha"`
+	HandledRemovalAt       time.Time `json:"handled_removal_at,omitzero"` // older removals have their answer
+	RequeueAttempt         int       `json:"requeue_attempt,omitempty"`
 }
 
 // EnqueuePullRequestResult is the compact merge-queue enqueue receipt.
@@ -329,17 +340,19 @@ type EnqueuePullRequestResult struct {
 	IntentID        string `json:"intent_id,omitempty"`
 	QueueState      string `json:"queue_state,omitempty"`
 	StaleGeneration bool   `json:"stale_generation,omitempty"`
+	Recheck         bool   `json:"recheck,omitempty"` // the PR is not ready any more
 }
 
 // CheckDeliveryStatusInput asks author-apply to inspect current PR/merge-queue status.
 type CheckDeliveryStatusInput struct {
-	WorkItemKey     string `json:"work_item_key"`
-	Repository      string `json:"repository"`
-	BaseBranch      string `json:"base_branch"`
-	PRNumber        int    `json:"pr_number"`
-	ExpectedHeadSHA string `json:"expected_head_sha"`
-	RequeueCount    int    `json:"requeue_count"`
-	Stopped         bool   `json:"stopped,omitempty"`
+	WorkItemKey      string    `json:"work_item_key"`
+	Repository       string    `json:"repository"`
+	BaseBranch       string    `json:"base_branch"`
+	PRNumber         int       `json:"pr_number"`
+	ExpectedHeadSHA  string    `json:"expected_head_sha"`
+	RequeueCount     int       `json:"requeue_count"`
+	HandledRemovalAt time.Time `json:"handled_removal_at,omitzero"` // older removals have their answer
+	Stopped          bool      `json:"stopped,omitempty"`
 }
 
 // CheckDeliveryStatusResult summarizes authoritative GitHub delivery state.
@@ -351,12 +364,15 @@ type CheckDeliveryStatusResult struct {
 	InMergeQueue        bool          `json:"in_merge_queue,omitempty"`
 	ReadyToEnqueue      bool          `json:"ready_to_enqueue,omitempty"`
 	RequiredChecksGreen bool          `json:"required_checks_green,omitempty"`
+	OtherCommits        bool          `json:"other_commits,omitempty"` // the branch has a commit of a person
+	RemovalAt           time.Time     `json:"removal_at,omitzero"`
 	RemovalReason       string        `json:"removal_reason,omitempty"`
 	RemovalClass        string        `json:"removal_class,omitempty"`
 	QueueAction         string        `json:"queue_action,omitempty"`
 	BackoffSeconds      int           `json:"backoff_seconds,omitempty"`
 	FeedbackSummary     string        `json:"feedback_summary,omitempty"`
 	NeedsRebase         bool          `json:"needs_rebase,omitempty"`
+	BaseSHA             string        `json:"base_sha,omitempty"` // the tip of the base branch, with NeedsRebase
 	AlertMessage        string        `json:"alert_message,omitempty"`
 	NextPollSeconds     int           `json:"next_poll_seconds,omitempty"`
 	ObservedAt          time.Time     `json:"observed_at,omitempty"`
@@ -522,9 +538,13 @@ type PullRequestRecord struct {
 	BaseRef             string
 	BaseSHA             string
 	InMergeQueue        bool
-	RequiredChecksGreen bool
-	ReviewApproved      bool
-	FeedbackSummary     string
+	RequiredChecksGreen bool   // GitHub accepts the head for the merge queue
+	MergeUnknown        bool   // GitHub did not compute yet whether the head merges
+	Conflict            bool   // the head does not merge with its base branch
+	Held                bool   // only a person can move the PR: nobody approved it, or somebody holds it
+	OtherCommits        bool   // the branch has a commit that is not of the factory
+	FailedChecks        string // each required check that failed on the head
+	FeedbackSummary     string // the changes that a writer asked for on the head
 	RemovalReason       string
 	RemovalCIFailure    bool
 	RemovalAt           time.Time

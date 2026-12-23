@@ -100,15 +100,27 @@ func ComputeShadowDiff(in ShadowComparisonInput) ShadowDiffRecord {
 	return rec
 }
 
+// Markers in the summary of a failed v1 check
+// (projects/factory/reviewer/review/report.go).
+const (
+	v1GateOnlyMarker = "<!-- factory-review:human-gate-only -->"
+	v1RetryMarker    = "<!-- factory-review:review-retry -->"
+)
+
+// CheckVerdict is the verdict of a completed factory review check, from this
+// reviewer or from v1. A failed check can also mean that the review waits.
+func CheckVerdict(run *CheckRun) string {
+	return classifyV1Verdict(run, isV1HumanGateRun(run))
+}
+
 func isV1HumanGateRun(run *CheckRun) bool {
 	if run == nil {
 		return false
 	}
 	lowerTitle := strings.ToLower(run.Title)
-	lowerSummary := strings.ToLower(run.Summary)
 	return strings.Contains(lowerTitle, "waiting for a human review") ||
 		strings.Contains(lowerTitle, "human approval") ||
-		strings.Contains(lowerSummary, "factory-review-gate-only")
+		strings.Contains(run.Summary, v1GateOnlyMarker)
 }
 
 func classifyV1Verdict(run *CheckRun, humanGate bool) string {
@@ -124,7 +136,8 @@ func classifyV1Verdict(run *CheckRun, humanGate bool) string {
 	if humanGate {
 		return VerdictWaitingHumanGate
 	}
-	if strings.Contains(strings.ToLower(run.Title), "waiting for") && strings.Contains(strings.ToLower(run.Title), "check") {
+	if strings.Contains(strings.ToLower(run.Title), "waiting for") && strings.Contains(strings.ToLower(run.Title), "check") ||
+		strings.Contains(run.Summary, v1RetryMarker) {
 		return VerdictWaitingCI
 	}
 	return VerdictChangesRequested

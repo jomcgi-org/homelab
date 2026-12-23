@@ -317,6 +317,18 @@
     "simulation": "projects/home-cluster/platform/t3-ate/thread_lifecycle_replay_test.go"
   },
   {
+    "name": "v2 work item delivery and merge queue recovery",
+    "owner_paths": [
+      "projects/factory/v2/worker/workflows/work_item.go",
+      "projects/factory/v2/worker/author/activities.go",
+      "projects/factory/v2/worker/author/delivery.go",
+      "projects/factory/v2/worker/author/policy.go",
+      "projects/factory/v2/worker/author/pushguard.go"
+    ],
+    "spec": "projects/factory/v2/worker/specs/work_item_delivery/work_item_delivery.tla",
+    "simulation": "projects/factory/v2/worker/workflows/work_item_delivery_replay_test.go"
+  },
+  {
     "name": "v2 work item stop and compensation",
     "owner_paths": [
       "projects/factory/v2/worker/workflows/work_item.go",
