@@ -59,6 +59,10 @@ rules:
     resources: [pods/exec]
     resourceNames: [scratch-1]
     verbs: [get, create]
+  - apiGroups: [""]
+    resources: [pods/log]
+    resourceNames: [scratch-1]
+    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

@@ -25,6 +25,8 @@ spec:
   bootstrap:
     recovery:
       source: factory-db-v1
+      recoveryTarget:
+        targetTime: "@TARGET@"
   externalClusters:
   - name: factory-db-v1
     plugin:
