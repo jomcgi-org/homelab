@@ -107,8 +107,8 @@ groups:
           summary: "{{ $labels.node }}'s root filesystem is {{ $value | humanizePercentage }} full by df (threshold 72%)"
           description: >-
             The disk-pressure taint was observed at about 80% by df, and
-            then no new pod starts on the node. Image garbage collection
-            starts at 85% and the kubelet evicts pods at 90% (the same file).
+            then no new pod starts on the node. The kubelet removes unused
+            images from 70% on and evicts pods at 90%.
             Runbook: projects/home-cluster/README.md, "Alerts".
       - alert: NodeDiskCritical
         expr: node:root_filesystem_usage:ratio > 0.78
