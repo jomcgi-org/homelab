@@ -373,6 +373,39 @@ def test_prometheus_loads_every_rule_file(tmp_path):
     assert mounted(directory) == {file.name: file.read_text() for file in rule_files()}
 
 
+def test_alertmanager_waits_for_the_alerts_that_hold_others_back():
+    def args(name):
+        docs = yaml.safe_load_all((RULES.parent / f"{name}.yaml").read_text())
+        (workload,) = [d for d in docs if d["kind"] in ("Deployment", "StatefulSet")]
+        return workload["spec"]["template"]["spec"]["containers"][0]["args"]
+
+    def seconds(duration):
+        number, unit = re.fullmatch(r"(\d+)([smh])", duration).groups()
+        return int(number) * {"s": 1, "m": 60, "h": 3600}[unit]
+
+    flag = "--dispatch.start-delay="
+    (delay,) = [a for a in args("alertmanager") if a.startswith(flag)]
+    # Prometheus sends a firing alert again at the first evaluation after its
+    # resend delay, which is 1 minute by default.
+    assert not [a for a in args("prometheus") if "resend-delay" in a]
+    longest = seconds(delay.removeprefix(flag)) - 60
+
+    stack = Path(__file__).absolute().parent
+    config = yaml.safe_load((stack / "alertmanager.yml").read_text())
+    sources = {
+        re.fullmatch(r'alertname="(\w+)"', rule["source_matchers"][0])[1]
+        for rule in config["inhibit_rules"]
+    }
+    prometheus = yaml.safe_load((RULES.parent / "prometheus.yml").read_text())
+    interval = prometheus["global"]["evaluation_interval"]
+    for file in rule_files():
+        (group,) = yaml.safe_load(file.read_text())["groups"]
+        if here := sources & {rule.get("alert") for rule in group["rules"]}:
+            assert seconds(group.get("interval", interval)) <= longest, here
+            sources -= here
+    assert not sources
+
+
 def test_one_group_in_each_rule_file():
     # Two PRs that change different groups then change different files.
     for file in rule_files():

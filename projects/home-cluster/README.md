@@ -2074,7 +2074,8 @@ to inspect the same query in Grafana Explore. AlertRelayDown and
 AlertNotificationsFailing go directly from Alertmanager to Discord. If a
 direct post fails, AlertDirectDeliveryFailing reports it through the relay.
 The path uses nothing in the hub, so an alert arrives while the hub is down. Alertmanager keeps silences in an
-emptyDir: a restart forgets them.
+emptyDir: a restart forgets them. After a restart it sends nothing for two
+minutes, until Prometheus has sent every firing alert again.
 
 | Alert | Rule group |
 | --- | --- |

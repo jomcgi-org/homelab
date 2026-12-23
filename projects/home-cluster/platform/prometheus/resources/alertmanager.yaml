@@ -78,6 +78,11 @@ spec:
             - --web.listen-address=:9093
             # One replica: no gossip listener.
             - --cluster.listen-address=
+            # After a restart, Prometheus sends each firing alert again within
+            # 90 s. Without this wait, an alert that arrives before the alert
+            # that holds it back goes out at once. Its resolved message is
+            # then held back, and its next incident stays silent for 12 h.
+            - --dispatch.start-delay=2m
           ports:
             - name: http
               containerPort: 9093

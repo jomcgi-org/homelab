@@ -61,8 +61,9 @@ inhibit_rules:
     target_matchers: ['alertname="AteFilesystemFilling"']
     equal: [node, mount]
   # The Argo CD healer acts first on a stuck app. While it polls and has
-  # attempts left for that app, the app's stuck alert pages no one. When the
-  # healer gives up, its failure alert pages. A stopped healer leaves the fallback page.
+  # attempts left for that app, it holds back the app's stuck alert for at
+  # most 1 h. When the healer gives up, its failure alert pages. A stopped
+  # healer leaves the fallback page.
   - source_matchers: ['alertname="ArgoCDHealerCovering"']
     target_matchers: ['alertname="ArgoCDAppStuck"']
     equal: [name]
