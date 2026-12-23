@@ -7,11 +7,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log"
+	"math/bits"
 	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -83,6 +86,10 @@ func message(a alert, graph bool) embed {
 		suffix := fmt.Sprintf(" · resolved after %s", a.EndsAt.Sub(a.StartsAt).Round(time.Second))
 		return embed{Title: clip("🟢 "+summary, 256-len([]rune(suffix))) + suffix, Color: 0x57f287}
 	}
+	if a.Status == unknown {
+		const suffix = " · state unknown: no answer from Prometheus"
+		return embed{Title: clip("⚪ "+summary, 256-len([]rune(suffix))) + suffix, Color: 0x95a5a6}
+	}
 	e := embed{Title: "🟠 " + summary, URL: exploreURL(a.Annotations["graph"]), Color: 0xf39c12}
 	if a.Labels["severity"] == "critical" {
 		e.Title = "🔴 " + summary
@@ -130,18 +137,32 @@ type relay struct {
 	mu                       sync.Mutex
 	inFlight                 map[deliveryKey]*delivery
 	delivered                map[deliveryKey]time.Time
+	outage                   outage
 	success, failed, skipped atomic.Uint64
 	client                   *http.Client
 	prometheus, webhookFile  string
+	outageFile               string
+}
+
+// newRelay continues the outage of the earlier process of this pod.
+func newRelay(prometheus, webhookFile, outageFile string) *relay {
+	o, err := loadOutage(outageFile)
+	if err != nil {
+		log.Print("Prometheus outage of the earlier process: ", err)
+	}
+	return &relay{
+		client: &http.Client{Timeout: 15 * time.Second}, prometheus: prometheus,
+		webhookFile: webhookFile, outageFile: outageFile, outage: o,
+	}
 }
 
 func (r *relay) deliver(ctx context.Context, a alert) error {
 	var png []byte
-	if a.Status != "resolved" && a.Annotations["graph"] != "" {
+	if a.Status != "resolved" && a.Status != unknown && a.Annotations["graph"] != "" {
 		var err error
 		png, err = r.graph(ctx, a, time.Now())
 		if err != nil {
-			log.Print("graph unavailable: ", err)
+			log.Printf("%s: graph unavailable: %v", a.Labels["alertname"], err)
 			png = nil
 		}
 	}
@@ -178,7 +199,13 @@ func (r *relay) deliver(ctx context.Context, a alert) error {
 		req.Header.Set("Content-Type", w.FormDataContentType())
 		resp, err := r.client.Do(req)
 		if err != nil {
-			return errors.New("Discord request failed")
+			// A url.Error prints the webhook URL. Its last part is a secret, and
+			// the cause can repeat it, such as for a broken redirect.
+			var failure *url.Error
+			if errors.As(err, &failure) {
+				err = failure.Err
+			}
+			return errors.New("Discord request failed: " + strings.ReplaceAll(err.Error(), path.Base(req.URL.Path), "…"))
 		}
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusTooManyRequests && attempt < 3 {
@@ -211,7 +238,78 @@ type deliveryKey struct {
 	start, observed     time.Time
 }
 
-const scrapeFingerprint = "prometheus/AlertmanagerScrapeDown"
+const (
+	scrapeFingerprint = "prometheus/AlertmanagerScrapeDown"
+	// unknown replaces resolved when an alert ended because Prometheus stopped
+	// sending it.
+	unknown = "unknown"
+	// alertValidity is how long Alertmanager keeps an alert that Prometheus
+	// stops sending: four times the resend delay of one minute. An alert whose
+	// rules run less often than that delay is kept longer.
+	alertValidity = 4 * time.Minute
+	// An outage opens when outageOpens of the latest outageWindow polls failed.
+	// It closes when at most outageCloses of them did. A reboot is too short to
+	// open it, and the space between the limits keeps most crash loops in one outage.
+	outageWindow = 20
+	outageOpens  = 10
+	outageCloses = 5
+	pollInterval = time.Minute
+	reminder     = 12 * time.Hour
+)
+
+// outage is the latest period in which the relay got no answer from Prometheus.
+type outage struct {
+	First, Last time.Time // failed polls
+	// Older says that the relay started in the outage, so First is too late.
+	Older bool
+	// Polled is the time of the latest poll.
+	Polled time.Time
+	// Recent has one bit for each of the latest polls: 1 for a failed one.
+	Recent uint32
+	// Open says that the end of the outage is still to be posted.
+	Open   bool
+	Posted time.Time // latest notice
+}
+
+func loadOutage(file string) (outage, error) {
+	raw, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return outage{}, nil
+	}
+	var o outage
+	if err == nil {
+		err = json.Unmarshal(raw, &o)
+	}
+	if err != nil {
+		return outage{}, err
+	}
+	return o, nil
+}
+
+func (o outage) save(file string) error {
+	raw, err := json.Marshal(o)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(file+".new", raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(file+".new", file)
+}
+
+// record adds the result of one poll.
+func (o *outage) record(at time.Time, answered bool) {
+	o.Recent = o.Recent << 1 & (1<<outageWindow - 1)
+	if !answered {
+		if !o.Open && at.Sub(o.Last) > alertValidity {
+			o.First, o.Older = at, o.Polled.IsZero()
+		}
+		o.Last = at
+		o.Recent |= 1
+		o.Open = o.Open || bits.OnesCount32(o.Recent) >= outageOpens
+	}
+	o.Polled = at
+}
 
 func (r *relay) now() time.Time {
 	if r.clock != nil {
@@ -246,6 +344,10 @@ func (r *relay) deliverOnce(ctx context.Context, a alert) error {
 	if a.Labels["alertname"] == "AlertmanagerScrapeDown" && a.Status == "firing" {
 		key.fingerprint = scrapeFingerprint
 	}
+	// The key keeps the status of the webhook, so a repeat of it is no second post.
+	if a.Status == "resolved" && r.lostPrometheus(a.StartsAt, a.EndsAt) {
+		a.Status = unknown
+	}
 	return r.deliverWithKey(ctx, a, key)
 }
 
@@ -257,7 +359,7 @@ func (r *relay) deliverWithKey(ctx context.Context, a alert, key deliveryKey) er
 		for k, sentAt := range r.delivered {
 			ttl := 15 * time.Minute
 			if k.fingerprint == scrapeFingerprint {
-				ttl = 12 * time.Hour
+				ttl = reminder
 			}
 			if now.Sub(sentAt) >= ttl {
 				delete(r.delivered, k)
@@ -338,7 +440,7 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	failed := false
 	for _, a := range batch.Alerts {
 		if err := r.deliverOnce(req.Context(), a); err != nil {
-			log.Print(err)
+			log.Printf("%s (%s): %v", a.Labels["alertname"], a.Status, err)
 			failed = true
 		}
 	}
@@ -349,41 +451,116 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// pollScrapeDown reads rule state directly so notification survives loss of Alertmanager.
-func (r *relay) pollScrapeDown(ctx context.Context) error {
+// lostPrometheus reports whether an alert can have ended because Prometheus was
+// gone. One failed poll is not enough: Alertmanager ends an alert at the earliest
+// 2.5 minutes after Prometheus stops, which is two polls. The first poll of a new
+// pod is enough, because its outage can be older. Two failed polls are one outage
+// if they are at most alertValidity apart. An alert that started after the outage
+// has a true end.
+func (r *relay) lostPrometheus(start, end time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	o := r.outage
+	inside := o.Older || o.Last.After(o.First) && end.After(o.First)
+	return inside && start.Before(o.Last) && end.Before(o.Last.Add(alertValidity))
+}
+
+type activeAlert struct {
+	State               string
+	ActiveAt            time.Time
+	Labels, Annotations map[string]string
+}
+
+// activeAlerts reads rule state from Prometheus. It also returns the Date header
+// of the answer.
+func (r *relay) activeAlerts(ctx context.Context) ([]activeAlert, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(r.prometheus, "/")+"/api/v1/alerts", nil)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 	resp, err := r.client.Do(req)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("Prometheus alerts returned %s", resp.Status)
+		return nil, "", fmt.Errorf("Prometheus alerts returned %s", resp.Status)
 	}
 	var result struct {
 		Status string
-		Data   struct {
-			Alerts []struct {
-				State               string
-				ActiveAt            time.Time
-				Labels, Annotations map[string]string
-			}
-		}
+		Data   struct{ Alerts []activeAlert }
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return err
+		return nil, "", err
 	}
 	if result.Status != "success" {
-		return errors.New("Prometheus alerts query failed")
+		return nil, "", errors.New("Prometheus alerts query failed")
 	}
-	for _, rule := range result.Data.Alerts {
+	return result.Data.Alerts, resp.Header.Get("Date"), nil
+}
+
+// poll reads rule state directly so notification survives loss of Alertmanager.
+// It also reports the loss of Prometheus, which no rule can.
+func (r *relay) poll(ctx context.Context) error {
+	alerts, date, err := r.activeAlerts(ctx)
+	if err != nil {
+		return errors.Join(err, r.reportOutage(ctx, false))
+	}
+	return errors.Join(r.reportOutage(ctx, true), r.reportScrapeDown(ctx, alerts, date))
+}
+
+// reportOutage records one poll and posts the start, a reminder or the end of an
+// outage. A post that fails is due again at the next poll.
+func (r *relay) reportOutage(ctx context.Context, answered bool) error {
+	now := r.now()
+	o := r.outage // only the poll loop writes it
+	// The relay was off in a minute without a poll, and Prometheus possibly was too.
+	for !o.Polled.IsZero() && now.Sub(o.Polled) >= 2*pollInterval {
+		o.record(o.Polled.Add(pollInterval), false)
+	}
+	o.record(now, answered)
+	r.setOutage(o)
+
+	notice := alert{
+		Status:   "firing",
+		StartsAt: o.First,
+		Labels:   map[string]string{"alertname": "PrometheusUnreachable", "severity": "critical"},
+		Annotations: map[string]string{
+			"summary":     "No answer from Prometheus",
+			"action":      "Check the Prometheus pod and its node.",
+			"description": "No alert fires while Prometheus is down. An alert that ends now is posted as state unknown.",
+		},
+	}
+	posted := o
+	switch {
+	case o.Open && !answered && now.Sub(o.Posted) >= reminder:
+		posted.Posted = now
+	case o.Open && answered && bits.OnesCount32(o.Recent) <= outageCloses:
+		notice.Status, notice.EndsAt = "resolved", o.Last
+		posted.Open, posted.Posted = false, time.Time{}
+	}
+	var err error
+	if posted != o {
+		if err = r.deliverWithKey(ctx, notice, deliveryKey{}); err == nil {
+			o = posted
+			r.setOutage(o)
+		}
+	}
+	return errors.Join(err, o.save(r.outageFile))
+}
+
+func (r *relay) setOutage(o outage) {
+	r.mu.Lock()
+	r.outage = o
+	r.mu.Unlock()
+}
+
+func (r *relay) reportScrapeDown(ctx context.Context, alerts []activeAlert, responseDate string) error {
+	for _, rule := range alerts {
 		if rule.Labels["alertname"] == "AlertmanagerScrapeDown" && rule.State == "firing" {
 			// The direct Prometheus response dates the observation in the same
 			// clock domain as activeAt and the webhook firing timestamp.
-			date, err := http.ParseTime(resp.Header.Get("Date"))
+			date, err := http.ParseTime(responseDate)
 			if err != nil {
 				return fmt.Errorf("invalid Prometheus response date: %w", err)
 			}
@@ -405,18 +582,21 @@ func main() {
 	addr := flag.String("listen", ":8080", "listen address")
 	prom := flag.String("prometheus-url", "http://prometheus:9090", "Prometheus base URL")
 	file := flag.String("discord-webhook-file", "/etc/alertmanager/discord/webhook-url", "Discord webhook URL file")
+	outageFile := flag.String("outage-file", "/var/lib/alert-relay/outage.json", "file that keeps a Prometheus outage over a restart")
 	flag.Parse()
-	r := relay{client: &http.Client{Timeout: 15 * time.Second}, prometheus: *prom, webhookFile: *file}
+	r := newRelay(*prom, *file, *outageFile)
+	poll := func() {
+		if err := r.poll(context.Background()); err != nil {
+			log.Print("Prometheus poll: ", err)
+		}
+	}
+	// The first webhook can be the end of an alert in an outage.
+	poll()
 	go func() {
-		ticker := time.NewTicker(time.Minute)
-		defer ticker.Stop()
-		for {
-			if err := r.pollScrapeDown(context.Background()); err != nil {
-				log.Print("AlertmanagerScrapeDown poll: ", err)
-			}
-			<-ticker.C
+		for range time.Tick(pollInterval) {
+			poll()
 		}
 	}()
-	server := http.Server{Addr: *addr, Handler: &r, ReadHeaderTimeout: 5 * time.Second}
+	server := http.Server{Addr: *addr, Handler: r, ReadHeaderTimeout: 5 * time.Second}
 	log.Fatal(server.ListenAndServe())
 }
