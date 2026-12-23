@@ -20,7 +20,9 @@ const (
 	DefaultCILines = 100
 	MaxCILines     = 1000
 	ciMaxLine      = 2000
-	ciAfterLines   = 3
+	// ciScanLine is how much of one line is searched.
+	ciScanLine   = 64 << 10
+	ciAfterLines = 3
 )
 
 // CI reads BuildBuddy invocation logs with a read-only API key. The key
@@ -49,8 +51,8 @@ type CILogResult struct {
 	LinesRead  int      `json:"lines_read"`
 	Matched    int      `json:"matched"`
 	Lines      []string `json:"lines"`
-	// Truncated is set when the log was longer than one read covers; the
-	// lines then miss the end of the log.
+	// Truncated is set when the log was longer than one read covers, or one
+	// of its lines longer than ciScanLine; the lines then miss that end.
 	Truncated bool `json:"truncated,omitempty"`
 }
 
@@ -112,6 +114,7 @@ func (r *Reader) CILog(ctx context.Context, a CILogArgs) (CILogResult, error) {
 		token = next
 	}
 	f.flush()
+	res.Truncated = res.Truncated || f.cut
 	res.LinesRead, res.Matched, res.Lines = f.read, f.matched, f.out
 	if res.Lines == nil {
 		res.Lines = []string{}
@@ -165,6 +168,7 @@ type ciFilter struct {
 	tail    int
 	partial string
 	after   int
+	cut     bool // a line was longer than ciScanLine
 	read    int
 	matched int
 	out     []string
@@ -173,9 +177,8 @@ type ciFilter struct {
 func (f *ciFilter) write(chunk string) {
 	lines := strings.Split(f.partial+chunk, "\n")
 	f.partial = lines[len(lines)-1]
-	if len(f.partial) > 64<<10 {
-		f.partial = f.partial[:64<<10]
-	}
+	// One byte over the limit, so that line knows it was cut.
+	f.partial = f.partial[:min(len(f.partial), ciScanLine+1)]
 	for _, l := range lines[:len(lines)-1] {
 		f.line(l)
 	}
@@ -190,27 +193,38 @@ func (f *ciFilter) flush() {
 
 func (f *ciFilter) line(l string) {
 	f.read++
+	cut := len(l) > ciScanLine
+	if cut {
+		// End between two words: half a secret does not look like one.
+		l = l[:max(0, strings.LastIndexAny(l[:ciScanLine], " \t\"',;&"))]
+		f.cut = true
+	}
 	l = strings.TrimRight(ciANSI.ReplaceAllString(l, ""), "\r ")
-	if l == "" {
+	if l == "" && !cut {
 		return
 	}
+	if !f.all && f.grep == "" {
+		switch {
+		// Before Redact, which hides the error word of "token: timeout after 30s".
+		case ciError.MatchString(l):
+			f.after = ciAfterLines
+		case f.after > 0:
+			f.after--
+		default:
+			return
+		}
+	}
+	// Before the search and before the cut to ciMaxLine. The answer then
+	// depends only on text that the caller may read.
+	l = Redact(l)
 	if f.grep != "" && !strings.Contains(strings.ToLower(l), f.grep) {
 		return
 	}
-	keep := f.all || f.grep != ""
-	if !keep {
-		if ciError.MatchString(l) {
-			keep, f.after = true, ciAfterLines
-		} else if f.after > 0 {
-			keep = true
-			f.after--
-		}
-	}
-	if !keep {
-		return
-	}
 	if len(l) > ciMaxLine {
-		l = l[:ciMaxLine] + " [line cut]"
+		l, cut = l[:ciMaxLine], true
+	}
+	if cut {
+		l += " [line cut]"
 	}
 	f.matched++
 	f.out = append(f.out, l)

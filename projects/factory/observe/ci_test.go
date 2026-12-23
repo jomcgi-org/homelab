@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -111,6 +112,80 @@ func TestCILogGrepAllAndTail(t *testing.T) {
 	}
 	if got.Matched != 14 || got.Lines[0] != "Streaming workflow logs" {
 		t.Fatalf("all = %+v", got)
+	}
+}
+
+func TestCILogRedactsBeforeTheSearchAndTheCut(t *testing.T) {
+	dots := strings.Repeat(".", ciMaxLine-6)
+	const cut = " [line cut]"
+	for _, tc := range []struct {
+		name  string
+		pages []string
+		grep  string
+		want  []string
+	}{
+		{"empty lines", []string{"a\n\n\x1b[0m\r\nb"}, "", []string{"a", "b"}},
+		{"hidden value", []string{"retry password=synthetic-marker"}, "marker", nil},
+		{"text beside it", []string{"retry password=synthetic-marker"}, "RETRY", []string{"retry password=" + Redacted}},
+		{"token at the cut", []string{dots + "ghp_" + strings.Repeat("x", 24)}, "", []string{dots + Redacted[:6] + cut}},
+		{
+			"token at the scan limit",
+			[]string{"github_pat_" + strings.Repeat("a", ciScanLine-27) + ";github_pat_" + strings.Repeat("b", 30)},
+			"",
+			[]string{Redacted + cut},
+		},
+		{"text past the scan limit", []string{strings.Repeat("a ", ciScanLine/2) + "marker"}, "marker", nil},
+		{"line at the scan limit", []string{strings.Repeat("x", ciScanLine)}, "", []string{strings.Repeat("x", ciMaxLine) + cut}},
+		{"one long word", []string{strings.Repeat("x", ciScanLine+1)}, "", []string{cut}},
+		{"long line that ends with its page", []string{"head " + strings.Repeat("y", ciScanLine), "\nlast"}, "", []string{"head" + cut, "last"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ci, _ := fakeBuildBuddy(t, tc.pages)
+			got, err := (&Reader{CI: ci}).CILog(t.Context(), CILogArgs{Invocation: testInvocation, Grep: tc.grep, All: tc.grep == ""})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got.Lines, tc.want) || got.Matched != len(tc.want) {
+				t.Errorf("matched %d, lines = %q, want %q", got.Matched, got.Lines, tc.want)
+			}
+			unread := slices.ContainsFunc(strings.Split(strings.Join(tc.pages, ""), "\n"), func(l string) bool { return len(l) > ciScanLine })
+			if got.Truncated != unread {
+				t.Errorf("truncated = %v, want %v", got.Truncated, unread)
+			}
+		})
+	}
+}
+
+func TestCILogSaysThatTheLogIsLonger(t *testing.T) {
+	pages := slices.Repeat([]string{"error: x\n"}, ciMaxPages+1)
+	for _, n := range []int{ciMaxPages, ciMaxPages + 1} {
+		ci, _ := fakeBuildBuddy(t, pages[:n])
+		got, err := (&Reader{CI: ci}).CILog(t.Context(), CILogArgs{Invocation: testInvocation})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if longer := n > ciMaxPages; got.Pages != ciMaxPages || got.Truncated != longer {
+			t.Errorf("log of %d pages: read %d, truncated = %v, want %v", n, got.Pages, got.Truncated, longer)
+		}
+	}
+}
+
+func TestCILogKeepsAnErrorThatTheRedactionHides(t *testing.T) {
+	ci, _ := fakeBuildBuddy(t, []string{"ok\nrefresh token: timeout after 30s\n"})
+	got, err := (&Reader{CI: ci}).CILog(t.Context(), CILogArgs{Invocation: testInvocation})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"refresh token: " + Redacted + " after 30s"}; !slices.Equal(got.Lines, want) {
+		t.Errorf("lines = %q, want %q", got.Lines, want)
+	}
+}
+
+func TestCILogKeepsOnlyTheStartOfALongLineBetweenPages(t *testing.T) {
+	f := &ciFilter{tail: 1}
+	f.write(strings.Repeat("x", 4*ciScanLine))
+	if len(f.partial) > ciScanLine+1 {
+		t.Errorf("the filter holds %d bytes of an unfinished line", len(f.partial))
 	}
 }
 
