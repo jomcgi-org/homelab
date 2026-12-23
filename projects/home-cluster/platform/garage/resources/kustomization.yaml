@@ -14,6 +14,8 @@ resources:
   - reference-grant.yaml
   - garage-snapshots.yaml
   - garage-snapshots-network-policy.yaml
+  - garage-storage.yaml
+  - garage-storage-network-policy.yaml
 
 configMapGenerator:
   - name: garage-config
@@ -32,6 +34,14 @@ configMapGenerator:
     namespace: garage-snapshots
     files:
       - garage.toml=garage-snapshots.toml
+  - name: garage-storage-config
+    namespace: garage
+    files:
+      - garage.toml=garage-storage.toml
+  - name: garage-storage-config
+    namespace: garage-snapshots
+    files:
+      - garage.toml=garage-snapshots-storage.toml
   - name: garage-init
     namespace: garage-snapshots
     files:

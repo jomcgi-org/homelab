@@ -1,0 +1,26 @@
+# Single-node RF=1 Garage configuration for the dedicated storage node
+# (garage-storage.yaml). Runs standalone with no Kubernetes peer discovery so
+# it can stage beside the three-node cluster before cutover.
+metadata_dir = "/var/lib/garage/meta"
+data_dir = "/var/lib/garage/data"
+db_engine = "lmdb"
+# Fsync LMDB metadata commits so an unclean node reboot or power loss does not
+# corrupt db.lmdb.
+metadata_fsync = true
+metadata_auto_snapshot_interval = "24h"
+
+replication_factor = 1
+consistency_mode = "consistent"
+compression_level = 1
+
+# Single-node RPC stays on loopback: no peer discovery or inter-node traffic.
+rpc_bind_addr = "127.0.0.1:3901"
+rpc_public_addr = "127.0.0.1:3901"
+bootstrap_peers = []
+
+[s3_api]
+api_bind_addr = "0.0.0.0:3900"
+s3_region = "garage"
+
+[admin]
+api_bind_addr = "0.0.0.0:3903"
