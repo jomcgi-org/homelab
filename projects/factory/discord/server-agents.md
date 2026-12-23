@@ -1,5 +1,13 @@
 # Per-server Discord agents
 
+[Bosun](../../bosun/ARCHITECTURE.md) replaced the runtime of this design. Its
+turns run in direct ATE actors on the v2 Claude and Codex seed images, and
+have no MCP tools until HOME-2501 ships. The kagent Agents, the Hermes image
+and the `discord-*.yaml` chart templates below are not on `main`
+([archive](../../../docs/archive.md)). The bridge stays live, so its rules
+for messages, actions and memory still apply. No chart deploys the artifact,
+notes, request and history servers.
+
 Design for [HOME-905](https://factory-plan.jomcgi.dev/factory/issue/HOME-905).
 Each allowlisted Discord server gets its own persistent Hermes agent on ATE.
 The agent wakes when the bridge sends it a turn and suspends when idle. It
@@ -67,7 +75,7 @@ flowchart LR
 | Component | Role | Code | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- |
 | bridge | The one Discord gateway and policy point | `discord/` | Every Discord message | Bot token, Hindsight tenant key, kagent invocation token |
-| Hermes actor | Answers one server's turns with a persistent session | `../harness/hermes/`, `../chart/templates/discord-server-agents.yaml` | Tagged messages, recalled memories, tool output | Placeholders only |
+| Hermes actor | Answers one server's turns with a persistent session | Not on `main` ([archive](../../../docs/archive.md)) | Tagged messages, recalled memories, tool output | Placeholders only |
 | egress gateway | Injects the model key, tool tokens and actor JWT | `../../home-cluster/platform/substrate/` | Actor requests | Per-atespace injectable Secrets |
 | hindsight-discord | Stores and recalls each server's memory | `../../hindsight-discord/` | Retained text | Database login, OpenRouter key |
 
@@ -239,10 +247,9 @@ Harness, in its own namespace and WorkerPool. The kagent fork's
 `kagent-hermes` runner speaks kagent's private A2A contract and sends each
 turn to the Hermes API server on loopback (section 1). It starts
 `hermes gateway` on the first turn, with the API on loopback and no
-messaging platform. The harness image
-(`../harness/hermes/`) holds the runner and the pinned Hermes Agent without
-its browser, media, Node.js and compiler parts. The chart renders the
-agent from `discord.serverAgents` (`chart/templates/discord-server-agents.yaml`).
+messaging platform. The harness image holds the runner and the pinned
+Hermes Agent without its browser, media, Node.js and compiler parts. The
+chart renders the agent from `discord.serverAgents`.
 
 The bridge keeps one persistent kagent session per server, the same way the operator session keeps one per thread
 (`operator.go`). The session request ID derives from the guild ID, so a

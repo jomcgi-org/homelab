@@ -3,7 +3,8 @@
 These projects are no longer on `main`. Their full source stays at a git tag.
 Read a project at its tag, not on `main`. The PR that deletes a project adds
 its row here. A ruleset blocks deletion and moves of `hub-final` and other
-`*-final` tags.
+`*-final` tags. A deleted part of a live project links the last `main` commit
+that holds it.
 
 `hub-final` is the last `main` commit with the GKE hub code (HOME-262). The
 hub restore drill uses it.
@@ -41,3 +42,6 @@ hub restore drill uses it.
 | docs/runbooks/daily-digest.md | Daily digest through the monolith notify tool | [#8854](https://github.com/jomcgi-org/homelab/pull/8854) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/docs/runbooks/daily-digest.md) | None |
 | platform/cloudflare-gateway | Hub Envoy Gateway, Cloudflare Tunnel and rate-limit patches | [#8854](https://github.com/jomcgi-org/homelab/pull/8854) | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/projects/platform/cloudflare-gateway) | `projects/home-cluster/platform/edge` |
 | bazel/tools/hf2oci | Streamed model weights into OCI layers for the model cache operator | HOME-1292 | [hub-final](https://github.com/jomcgi-org/homelab/tree/hub-final/bazel/tools/hf2oci) | None |
+| factory/harness/hermes | Hermes Agent image for the Discord agents on kagent | HOME-2505 | [3164e4df78](https://github.com/jomcgi-org/homelab/tree/3164e4df789c0eaa9fe1c4e373f3826b157b6660/projects/factory/harness/hermes) | `projects/bosun` on the images in `projects/factory/v2/seeds` |
+| factory/codex-code-mode | Codex image for the tool-mode trial | HOME-2505 | [3164e4df78](https://github.com/jomcgi-org/homelab/tree/3164e4df789c0eaa9fe1c4e373f3826b157b6660/projects/factory/codex-code-mode) | None |
+| factory/reviewer/image | Service image of the factory v1 reviewer | HOME-2505 | [3164e4df78](https://github.com/jomcgi-org/homelab/tree/3164e4df789c0eaa9fe1c4e373f3826b157b6660/projects/factory/reviewer/image) | Review workers in `projects/factory/v2/worker` |
