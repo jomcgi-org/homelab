@@ -1,4 +1,8 @@
-"""Write a python-build-standalone archive as an image layer at /opt/python.
+"""Write the Bazel toolchain's CPython as an image layer at /opt/python.
+
+Standard input names the toolchain's files. The layer takes the library from
+that list and never from a directory. Outside a sandbox, the directory also
+holds what the toolchain leaves out, such as two copies of libpython.
 
 The layer also adds /usr/local/bin/python3, the interpreter that the
 `#!/usr/bin/env python3` shebangs of model-server and factory-model find.
@@ -6,23 +10,22 @@ The layer also adds /usr/local/bin/python3, the interpreter that the
 
 import sys
 import tarfile
+from pathlib import Path
 
 
-def build(output, archive):
-    with tarfile.open(archive) as source, tarfile.open(output, "w") as layer:
-        for member in source:
-            if not member.name.startswith("python/"):
-                raise SystemExit(f"unexpected archive path: {member.name}")
-            # Byte code is not written at run time (read-only root), so the
-            # shipped .pyc files are the only cache. Keep them.
-            data = source.extractfile(member) if member.isfile() else None
-            member.name = "opt/" + member.name
-            if member.islnk():
-                member.linkname = "opt/" + member.linkname
-            member.uid = member.gid = 0
-            member.uname = member.gname = ""
-            member.mtime = 0
-            layer.addfile(member, data)
+def build(output, interpreter, files):
+    interpreter = Path(interpreter)  # <runtime>/bin/python3
+    runtime = interpreter.parent.parent
+    library = sorted(path for path in files if runtime / "lib" in path.parents)
+    with tarfile.open(output, "w") as layer:
+        for path in [interpreter, *library]:
+            # A remote build host gets copies in place of links, and its own
+            # file modes. Set both here, so every host writes the same layer.
+            member = tarfile.TarInfo(f"opt/python/{path.relative_to(runtime)}")
+            member.size = path.stat().st_size
+            member.mode = 0o755 if path == interpreter else 0o644
+            with path.open("rb") as data:
+                layer.addfile(member, data)
         link = tarfile.TarInfo("usr/local/bin/python3")
         link.type = tarfile.SYMTYPE
         link.linkname = "/opt/python/bin/python3"
@@ -31,4 +34,4 @@ def build(output, archive):
 
 
 if __name__ == "__main__":
-    build(*sys.argv[1:])
+    build(*sys.argv[1:], map(Path, sys.stdin.read().split()))
