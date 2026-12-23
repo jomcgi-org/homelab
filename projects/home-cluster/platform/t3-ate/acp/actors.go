@@ -181,15 +181,7 @@ func actorStateIcon(state string) string {
 }
 
 func shortenActorName(name string) string {
-	trimmed := strings.TrimSpace(name)
-	// Compact UUID-suffixed session actor names like
-	// "session-01a238bc-42ec-7cbe-9624-2bc7e50f8c5b" -> "session-01a238bc".
-	if strings.HasPrefix(trimmed, "session-") && len(trimmed) > len("session-")+8 {
-		rest := trimmed[len("session-"):]
-		if idx := strings.IndexByte(rest, '-'); idx >= 8 {
-			return "session-" + rest[:idx]
-		}
-	}
+	trimmed := protocol.ShortActorName(name)
 	if len(trimmed) > 32 {
 		return trimmed[:32]
 	}

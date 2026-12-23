@@ -42,20 +42,23 @@ agents:
     displayName: T3 Operator (Systrap)
     description: Interactive scale-to-zero Systrap direct-ATE operator sandbox streaming live SSE from factory-artifacts.
     harness: claude
+    model: claude-sonnet-5-5
     egressSummary: factory-artifacts SSE + broker Claude relay
 
   - id: factory-r-homelab/coder-v2
     namespace: factory-r-homelab
     name: coder-v2
     atespace: factory-r-homelab
+    poolNamespace: substrate-coder-v2
     pool: coder-v2
-    actorTemplate: coder-v2-r6
+    actorTemplate: coder-v2-r9
     poolClass: kvm
     temporalNamespace: factory
     taskQueue: author-runner
     displayName: Homelab Coder v2 (KVM)
     description: Hot KVM seed-and-fork coding sandbox running Codex via Factory v2 WorkItemWorkflow.
     harness: codex
+    model: gpt-6.3-astra
     egressSummary: factory-artifacts + broker Codex relay
     repoPatterns:
       - github.com/jomcgi-org/homelab
@@ -65,20 +68,23 @@ agents:
     namespace: factory-r-homelab-review
     name: reviewer-v2
     atespace: factory-r-homelab-review
+    poolNamespace: substrate-reviewer-v2
     pool: reviewer-v2
-    actorTemplate: reviewer-v2-claude-r6
+    actorTemplate: reviewer-v2-claude-r9
     poolClass: kvm
     temporalNamespace: factory
     taskQueue: reviewer-runner
     displayName: Homelab Reviewer v2 (KVM)
     description: Hot KVM seed-and-fork PR reviewer running Claude Code via PRReviewWorkflow.
     harness: claude
+    model: claude-sonnet-5-5
     egressSummary: factory-artifacts + broker Claude relay
 
   - id: factory-r-homelab-planner/homelab-planner
     namespace: factory-r-homelab-planner
     name: homelab-planner
     atespace: factory-r-homelab-planner
+    poolNamespace: substrate-planner-v2
     pool: planner-v2
     actorTemplate: planner-v2
     poolClass: systrap
@@ -86,8 +92,9 @@ agents:
     taskQueue: author-runner
     displayName: Homelab Planner (Systrap)
     description: Read-only planning analyst for jomcgi-org/homelab on scale-to-zero Systrap.
-    harness: claude
-    egressSummary: factory-artifacts + broker Claude relay
+    harness: codex
+    model: gpt-6.3-astra
+    egressSummary: factory-artifacts + broker Codex relay
 
   - id: discord-explorer/explorer
     namespace: discord-explorer
@@ -101,6 +108,7 @@ agents:
     displayName: Research Explorer (Systrap)
     description: Read-only public GitHub research sandbox running Claude Code on scale-to-zero Systrap.
     harness: claude
+    model: claude-sonnet-5-5
     egressSummary: Public GitHub read-only + factory-artifacts + broker Claude relay
 
   - id: factory-discord-operator/bosun-operator
@@ -115,4 +123,5 @@ agents:
     displayName: Bosun Operator (Systrap)
     description: Operator conversation session running on scale-to-zero Systrap through the factory broker.
     harness: codex
+    model: gpt-6.3-astra
     egressSummary: factory-artifacts + broker Codex relay

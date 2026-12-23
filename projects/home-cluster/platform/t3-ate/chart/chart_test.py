@@ -8,12 +8,14 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 _CHART_DIR = Path(__file__).resolve().parent
 _DEPLOY_VALUES = Path(
     os.environ.get("DEPLOY_VALUES", _CHART_DIR.parent / "deploy" / "values.yaml")
 )
+_GVISOR_FORK = _CHART_DIR.parents[1] / "substrate" / "gvisor-fork"
 
 
 def _render(*sets: str, use_deploy_values: bool = False) -> list[dict[str, Any]]:
@@ -295,6 +297,45 @@ def test_configmap_and_operator_pool_default_to_systrap_t3_operator() -> None:
         "factory_worker_pool_workers_wanted"
     )
     assert hpa["spec"]["behavior"]["scaleDown"]["stabilizationWindowSeconds"] == 600
+
+
+@pytest.mark.parametrize("use_deploy_values", [False, True])
+def test_each_agent_agrees_with_its_actor_template(use_deploy_values: bool) -> None:
+    """The provision Job deletes the old template when it renames one."""
+    provision = _GVISOR_FORK / "factory-v2-provision"
+    templates = {
+        (template["metadata"]["atespace"], template["metadata"]["name"]): template
+        for template in map(json.loads, map(Path.read_text, provision.glob("*.json")))
+    }
+    pools = {}
+    for path in _GVISOR_FORK.glob("*-v2-pool.yaml"):
+        for doc in yaml.safe_load_all(path.read_text()):
+            if doc and doc["kind"] == "WorkerPool":
+                meta = doc["metadata"]
+                pools[meta["labels"]["workload"]] = (meta["namespace"], meta["name"])
+
+    docs = _render(use_deploy_values=use_deploy_values)
+    config = _one(docs, "ConfigMap", "t3-ate-bridge", namespace="t3-ate")
+    for agent in json.loads(config["data"]["config.json"])["agents"]:
+        template = templates[agent["atespace"], agent["actorTemplate"]]
+        (container,) = template["containers"]
+        env = {item["name"]: item.get("value") for item in container["env"]}
+        assert agent["harness"] == env["TURN_AGENT_CLI"], agent["id"]
+        model_family = {"claude": "claude-", "codex": "gpt-"}[agent["harness"]]
+        assert agent["model"].startswith(model_family), agent["id"]
+
+        selector = template["workerSelector"]["matchLabels"]
+        if "workload" in selector:
+            pool = pools[selector["workload"]]
+        else:
+            pool = (
+                selector["ate.dev/worker-pool-namespace"],
+                selector["ate.dev/worker-pool-name"],
+            )
+        assert pool == (
+            agent.get("poolNamespace", agent["atespace"]),
+            agent["pool"],
+        ), agent["id"]
 
 
 def test_ghcr_pull_secret_and_admission_allowlist() -> None:

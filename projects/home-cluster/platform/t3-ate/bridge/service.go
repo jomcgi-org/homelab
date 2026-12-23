@@ -63,6 +63,12 @@ func (t *ThreadRecord) Gone() bool {
 	return t == nil || strings.EqualFold(t.State, RuntimeDeleted)
 }
 
+// ownsActor reports whether a turn of the thread made the actor. The actor of
+// the last turn can still exist while the next turn runs.
+func (t *ThreadRecord) ownsActor(actor protocol.ActorInfo) bool {
+	return !t.Gone() && t.Atespace == actor.Atespace && strings.HasPrefix(actor.Name, protocol.ActorName(t.ID)+"-")
+}
+
 // Crashed reports whether the thread is in a crashed state requiring revert.
 func (t *ThreadRecord) Crashed() bool {
 	return t != nil && strings.EqualFold(t.State, RuntimeCrashed)
@@ -197,6 +203,8 @@ func (m *MemoryThreadStore) SetActiveTurn(_ context.Context, id, turnID, state s
 	rec.ActiveTurnState = state
 	if turnID != "" {
 		rec.TurnGeneration++
+		// factory-artifacts gives one grant to an actor name, so each turn needs a new name.
+		rec.ActorName = protocol.ActorName(fmt.Sprintf("%s-%d", rec.ID, rec.TurnGeneration))
 		if !rec.Gone() {
 			rec.State = RuntimeRunning
 		}
@@ -486,23 +494,24 @@ func (r *DirectATETurnRunner) RunTurn(
 		Type:   protocol.EventPhase,
 		TaskID: turnID,
 		Phase:  "reserving_grant",
-		Detail: fmt.Sprintf("pool %s/%s (%s)", agent.Atespace, agent.Pool, agent.PoolClass),
+		Detail: fmt.Sprintf("pool %s/%s (%s)", agent.PoolNamespace, agent.Pool, agent.PoolClass),
 	}); err != nil {
 		return turnID, "", err
 	}
 
-	gen := thread.TurnGeneration + 1
 	_, err := r.Artifacts.ReserveGrant(ctx, ReserveGrantRequest{
-		TurnID:        turnID,
-		WorkflowID:    thread.ID,
-		Atespace:      agent.Atespace,
-		PoolNamespace: agent.Atespace,
-		PoolName:      agent.Pool,
-		ActorName:     thread.ActorName,
-		Generation:    gen,
-		Role:          agent.Name,
+		TurnID:         turnID,
+		WorkflowID:     thread.ID,
+		Atespace:       agent.Atespace,
+		PoolNamespace:  agent.PoolNamespace,
+		PoolName:       agent.Pool,
+		ActorName:      thread.ActorName,
+		Generation:     thread.TurnGeneration,
+		Role:           agent.Name,
+		ModelAllowlist: []string{agent.Model},
 		Assignment: &TurnAssignmentSpec{
 			CLI:         agent.Harness,
+			Model:       agent.Model,
 			Prompt:      req.Text,
 			SessionID:   thread.ID,
 			Interactive: true,
@@ -872,13 +881,16 @@ func (s *Service) executeTurn(ctx context.Context, p *preparedTurn, emit func(pr
 		turnID = "turn-" + uuid.NewString()
 	}
 	s.setActiveTask(rec.ID, turnID, cancel)
-	_, _ = s.threads.SetActiveTurn(ctx, rec.ID, turnID, "WORKING")
-
 	defer func() {
 		cancel()
 		s.clearActiveTask(rec.ID, turnID)
 		_, _ = s.threads.SetActiveTurn(context.Background(), rec.ID, "", "")
 	}()
+	started, err := s.threads.SetActiveTurn(ctx, rec.ID, turnID, "WORKING")
+	if err != nil {
+		return fmt.Errorf("bridge: start turn %s: %w", turnID, err)
+	}
+	rec = started
 
 	nowTS := time.Now().UTC().Format(time.RFC3339)
 	if p.req.Text != "" {
@@ -1062,15 +1074,7 @@ func (s *Service) ListActors(ctx context.Context, atespaceFilter string) (protoc
 		targets = s.cfg.AllowedAtespaces()
 	}
 
-	threadByActor := make(map[string]*ThreadRecord)
-	if allThreads, err := s.threads.ListThreads(ctx, ""); err == nil {
-		for _, rec := range allThreads {
-			if rec != nil && !rec.Gone() {
-				threadByActor[rec.Atespace+"/"+rec.ActorName] = rec
-			}
-		}
-	}
-
+	threads, _ := s.threads.ListThreads(ctx, "")
 	actors := make([]protocol.ActorSummary, 0)
 	atespaceErrors := make(map[string]string)
 	for _, ns := range targets {
@@ -1080,16 +1084,7 @@ func (s *Service) ListActors(ctx context.Context, atespaceFilter string) (protoc
 			continue
 		}
 		for _, a := range listed {
-			sum := protocol.ActorSummary{ActorInfo: a}
-			if rec, ok := threadByActor[a.Atespace+"/"+a.Name]; ok {
-				sum.AgentID = rec.AgentID
-				sum.SessionID = rec.ID
-				sum.SessionName = rec.Name
-				sum.Owner = bridgeOwnerName
-				sum.OwnedByBridge = true
-				sum.Interactive = true
-			}
-			actors = append(actors, sum)
+			actors = append(actors, summarizeActor(a, threads))
 		}
 	}
 
@@ -1098,6 +1093,19 @@ func (s *Service) ListActors(ctx context.Context, atespaceFilter string) (protoc
 		resp.AtespaceErrors = atespaceErrors
 	}
 	return resp, nil
+}
+
+// summarizeActor names the thread that the actor belongs to.
+func summarizeActor(actor protocol.ActorInfo, threads []*ThreadRecord) protocol.ActorSummary {
+	sum := protocol.ActorSummary{ActorInfo: actor}
+	for _, rec := range threads {
+		if rec.ownsActor(actor) {
+			sum.AgentID, sum.SessionID, sum.SessionName = rec.AgentID, rec.ID, rec.Name
+			sum.Owner, sum.OwnedByBridge, sum.Interactive = bridgeOwnerName, true, true
+			break
+		}
+	}
+	return sum
 }
 
 // GetActorDetail fetches full actor metadata and egress policy for one actor.
@@ -1115,20 +1123,7 @@ func (s *Service) GetActorDetail(ctx context.Context, atespace, name string) (pr
 	if err != nil {
 		return protocol.ActorDetailResponse{}, err
 	}
-	summary := protocol.ActorSummary{ActorInfo: *info}
-	if allThreads, err := s.threads.ListThreads(ctx, ""); err == nil {
-		for _, rec := range allThreads {
-			if rec != nil && !rec.Gone() && rec.Atespace == atespace && rec.ActorName == name {
-				summary.AgentID = rec.AgentID
-				summary.SessionID = rec.ID
-				summary.SessionName = rec.Name
-				summary.Owner = bridgeOwnerName
-				summary.OwnedByBridge = true
-				summary.Interactive = true
-				break
-			}
-		}
-	}
+	threads, _ := s.threads.ListThreads(ctx, "")
 	ep, epErr := s.ate.GetActorEgressPolicy(ctx, atespace, name)
 	if epErr != nil {
 		ep = &protocol.EgressPolicyInfo{
@@ -1138,7 +1133,7 @@ func (s *Service) GetActorDetail(ctx context.Context, atespace, name string) (pr
 		}
 	}
 	return protocol.ActorDetailResponse{
-		ActorSummary: summary,
+		ActorSummary: summarizeActor(*info, threads),
 		EgressPolicy: ep,
 	}, nil
 }

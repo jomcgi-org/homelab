@@ -292,7 +292,7 @@ func ExtractSessionMetadata(actor protocol.ActorSummary, msgs []protocol.History
 		} else if name := cleanSessionName(actor.SessionName); name != "" {
 			meta.Label = name
 		} else {
-			meta.Label = shortenActorLabel(actor.Name)
+			meta.Label = protocol.ShortActorName(actor.Name)
 		}
 	}
 
@@ -385,17 +385,6 @@ func cleanSessionName(sessionName string) string {
 		return ""
 	}
 	return cleanTitleText(s)
-}
-
-func shortenActorLabel(name string) string {
-	const prefix = "session-"
-	if strings.HasPrefix(name, prefix) {
-		rest := strings.TrimPrefix(name, prefix)
-		if idx := strings.IndexByte(rest, '-'); idx > 0 {
-			return prefix + rest[:idx]
-		}
-	}
-	return name
 }
 
 func cleanTitleText(s string) string {

@@ -96,6 +96,7 @@ agents:
     displayName: T3 Operator (Systrap)
     description: Interactive scale-to-zero Systrap direct-ATE operator sandbox.
     harness: claude
+    model: claude-sonnet-5-5
     egressSummary: factory-artifacts SSE + broker Claude relay
 # Extra Substrate atespaces (beyond authorized agents) visible in /ate-factory.
 monitorAtespaces: []

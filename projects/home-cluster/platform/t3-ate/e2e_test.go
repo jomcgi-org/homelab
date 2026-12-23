@@ -240,6 +240,7 @@ func TestE2EDirectATESSESocketAndTemporalCommands(t *testing.T) {
 				PoolClass:     protocol.PoolClassSystrap,
 				DisplayName:   "T3 Operator (Systrap)",
 				Harness:       "claude",
+				Model:         "test-model",
 			},
 		},
 	}

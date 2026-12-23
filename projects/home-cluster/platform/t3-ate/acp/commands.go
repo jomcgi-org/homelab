@@ -665,6 +665,9 @@ func formatAgentsMarkdown(resp *protocol.AgentsResponse, currentAgentID string) 
 		if a.Harness != "" {
 			meta = append(meta, fmt.Sprintf("harness: `%s`", a.Harness))
 		}
+		if a.Model != "" {
+			meta = append(meta, fmt.Sprintf("model: `%s`", a.Model))
+		}
 		b.WriteString("  - " + strings.Join(meta, " · ") + "\n")
 		if a.EgressSummary != "" {
 			b.WriteString(fmt.Sprintf("  - egress: %s\n", a.EgressSummary))
