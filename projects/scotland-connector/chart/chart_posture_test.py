@@ -528,6 +528,39 @@ def test_warning_producer_publishes_to_its_garage_claim(docs) -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("docs", "schedule"),
+    [
+        pytest.param(
+            lambda: _render(["warningsProducer.enabled=true"]),
+            "*/2 * * * *",
+            id="chart",
+        ),
+        pytest.param(
+            lambda: _render(values=[_DEPLOY_VALUES, _FACTORY_VALUES]),
+            "* * * * *",
+            id="factory",
+        ),
+    ],
+)
+def test_warnings_job_stays_inside_the_five_minute_limit(docs, schedule) -> None:
+    """The reader calls a region unknown when its check is five minutes old."""
+    cron = _warnings_job(docs())["spec"]
+    job = cron["jobTemplate"]["spec"]
+    assert cron["schedule"] == schedule
+    # A second run could publish an older check over a newer one.
+    assert cron["concurrencyPolicy"] == "Forbid"
+    assert cron["startingDeadlineSeconds"] == 30
+    # The next scheduled run is fresher than a retry of this one.
+    assert job["backoffLimit"] == 0
+    assert job["template"]["spec"]["restartPolicy"] == "Never"
+    # The producer stops itself after 75 seconds and then logs why. A shorter
+    # deadline here would remove the pod before it can.
+    assert job["activeDeadlineSeconds"] == 90
+    # An operator reads that log from the last failed Job.
+    assert cron["failedJobsHistoryLimit"] == 1
+
+
 def test_warnings_bucket_override() -> None:
     def env(overrides: list[str]) -> dict[str, Any]:
         deployment = _one(_render(overrides), "Deployment")
