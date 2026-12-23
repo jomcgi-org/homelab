@@ -130,6 +130,11 @@ func replayRoadworks(src io.Reader, modified, collected time.Time) ([]byte, erro
 			return nil, errors.New("SRWR snapshot exceeds limit")
 		}
 	}
+	// Each export has hundreds of planned closures, so none is a fault of the export. The
+	// connector would drop every road note for a snapshot without one.
+	if len(records) == 0 {
+		return nil, errors.New("SRWR export has no planned closure, so the last snapshot stays")
+	}
 	ids := make([]string, 0, len(records))
 	for id := range records {
 		ids = append(ids, id)

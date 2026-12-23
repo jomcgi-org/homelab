@@ -91,4 +91,23 @@ func TestRoadworksCollect(t *testing.T) {
 	if _, err := collectRoadworks(srv.Client(), srv.URL+"/empty/", collected); err == nil || !strings.Contains(err.Error(), "no CurrentActivities.csv") {
 		t.Fatalf("accepted an export without activities: %v", err)
 	}
+	// An export with only its header, or without a planned closure, is a fault of SRWR.
+	for name, body := range map[string]string{
+		"header": strings.SplitAfter(string(csv), "\n")[0],
+		"done":   strings.NewReplacer(",In Progress,", ",Completed,", ",Proposed,", ",Completed,", ",Advance Planning,", ",Completed,").Replace(string(csv)),
+	} {
+		mux.HandleFunc("/"+name+"/", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Last-Modified", modified)
+			archive := zip.NewWriter(w)
+			f, err := archive.Create("CurrentActivities.csv")
+			if err != nil {
+				t.Error(err)
+			}
+			f.Write([]byte(body))
+			archive.Close()
+		})
+		if body, err := collectRoadworks(srv.Client(), srv.URL+"/"+name+"/", collected); err == nil || !strings.Contains(err.Error(), "no planned closure") {
+			t.Errorf("%s: %s, error %v", name, body, err)
+		}
+	}
 }
