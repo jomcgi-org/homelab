@@ -16,17 +16,69 @@ spec:
     helm:
       releaseName: session-mesh
       valuesObject:
-        # To activate, create the mesh-dist-tls Secret and enable distribution TLS.
-        # Set adapters.runtime.endpoint and policy.tenants. Enable the PDB and set replicaCount to 3.
+        # Keep resources/tls.yaml and resources/network-policy.yaml out of the parent sync.
+        # After approval, enroll both via GitOps and verify mesh-dist-tls, including cookie.
+        # Set adapters.runtime.endpoint and enable distribution TLS and the PDB before scaling.
         replicaCount: 0
         podDisruptionBudget:
           enabled: false
         cluster:
+          dataRegion: "homelab-node1"
           distributionTls:
             enabled: false
+            trustDomain: "mesh.local"
         wedges:
           ingress:
             enabled: false
+        policy:
+          version: 1
+          tenants:
+            homelab:
+              # Admins can explain policy for intsec without a reverse discovery grant.
+              admin_zones: ["human_operator"]
+              reserved_topic_kinds: ["role", "service", "atespace"]
+              rules:
+                - from_zone: coder
+                  to_zone: reviewer
+                  capabilities: [discover, ask, notify]
+                - from_zone: reviewer
+                  to_zone: coder
+                  capabilities: [discover, ask, notify]
+                - from_zone: agent_operator
+                  to_zone: coder
+                  capabilities: [discover, ask, notify]
+                - from_zone: agent_operator
+                  to_zone: reviewer
+                  capabilities: [discover, ask, notify]
+                - from_zone: human_operator
+                  to_zone: coder
+                  capabilities: [discover, ask, notify]
+                - from_zone: human_operator
+                  to_zone: reviewer
+                  capabilities: [discover, ask, notify]
+                - from_zone: human_operator
+                  to_zone: agent_operator
+                  capabilities: [discover, ask, notify]
+                - from_zone: human_operator
+                  to_zone: discord_guild
+                  capabilities: [discover, ask, notify]
+                # RFC 1.1 §6 accepts these audited, one-way write-downs.
+                - from_zone: intsec
+                  to_zone: coder
+                  capabilities: [discover, ask, notify]
+                  hidden_sender_alias: "security-audit"
+                - from_zone: intsec
+                  to_zone: reviewer
+                  capabilities: [discover, ask, notify]
+                  hidden_sender_alias: "security-audit"
+                - from_zone: intsec
+                  to_zone: agent_operator
+                  capabilities: [discover, ask, notify]
+                  hidden_sender_alias: "security-audit"
+                - from_zone: intsec
+                  to_zone: discord_guild
+                  capabilities: [discover, ask, notify]
+                  hidden_sender_alias: "security-audit"
   destination:
     server: https://kubernetes.default.svc
     namespace: session-mesh

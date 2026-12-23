@@ -1,0 +1,8 @@
+base = "busybox"
+repository = "ghcr.io/jomcgi/homelab/projects/session-mesh/homelab/broker-meter"
+entrypoint = ["/usr/local/bin/broker-meter"]
+build_test = true
+
+[[binaries]]
+target = "//projects/session-mesh/homelab/broker-meter:broker-meter"
+dest = "/usr/local/bin/broker-meter"

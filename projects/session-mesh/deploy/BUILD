@@ -1,6 +1,7 @@
 # gazelle:ignore
 
 load("//bazel/helm:defs.bzl", "argocd_app")
+load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 exports_files(
     ["application.yaml"],
@@ -32,4 +33,16 @@ filegroup(
         "kustomization.yaml",
     ],
     visibility = ["//projects:__pkg__"],
+)
+
+py_test(
+    name = "deploy_test",
+    srcs = ["deploy_test.py"],
+    data = [
+        "application.yaml",
+        "kustomization.yaml",
+        "resources/network-policy.yaml",
+        "resources/tls.yaml",
+    ],
+    deps = ["@pip//pyyaml"],
 )

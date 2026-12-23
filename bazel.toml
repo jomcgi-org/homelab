@@ -226,6 +226,8 @@ allow_manual_build_files = [
     "projects/session-mesh/chart/BUILD",
     "projects/session-mesh/control/BUILD",
     "projects/session-mesh/deploy/BUILD",
+    "projects/session-mesh/homelab/ate-bridge/BUILD",
+    "projects/session-mesh/homelab/broker-meter/BUILD",
     "projects/session-mesh/image/BUILD",
     "projects/session-mesh/proto/mesh/v1/BUILD",
     "projects/session-mesh/specs/session_lifecycle/BUILD",
