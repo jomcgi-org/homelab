@@ -141,7 +141,7 @@ tagRefresh:
   # Refresh every 2h now that garage-snapshots runs on dedicated storage
   # (HOME-2588), keeping trusted AC_MAIN_STORE and Skyframe warm while avoiding
   # overlapping 60m-deadline jobs and limiting per-tag 16 GiB worker unpack churn.
-  schedule: "05 */2 * * *"
+  schedule: "58 */2 * * *"
   serviceAccountName: ate-client
   tagPrefix: bazel-rbe-t-
   maintActorPrefix: bazel-tag-refresh-
