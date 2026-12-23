@@ -14,13 +14,7 @@ import subprocess
 import pytest
 
 DRILL = Path(__file__).parent / "drill"
-DATABASES = [
-    "factory_discord_hindsight",
-    "factory_hindsight",
-    "factory_v2",
-    "itsaplan",
-    "postgres",
-]
+DATABASES = ["factory_v2", "itsaplan", "postgres"]
 # PostgreSQL refuses to run as root, and CI runs tests as root.
 UNPRIVILEGED = {"user": "nobody"} if os.getuid() == 0 else {}
 
@@ -42,7 +36,7 @@ archive_mode = on
 archive_command = 'cp %p $WORK/archive/%f'
 CONF
 pg primary start
-for table in itsaplan:user factory_hindsight:memory_units factory_discord_hindsight:memory_units factory_v2:other; do
+for table in $TABLES factory_v2:other; do
 	sql -d postgres -c "CREATE DATABASE ${table%:*}"
 	sql -d "${table%:*}" -c "CREATE TABLE public.\"${table#*:}\" AS SELECT 1 AS id"
 done
@@ -141,6 +135,7 @@ def cluster(tmp_path, request):
         PG_BIN=str(postgres / "usr/lib/postgresql/16/bin"),
         BUCKET="example-bucket",
         ARCHIVE_SCHEME="scheme",
+        TABLES="itsaplan:user",
     )
 
     def sh(*command, **extra):

@@ -19,10 +19,27 @@ filegroup(
     name = "factory_render_inputs",
     srcs = [
         "application.yaml",
+        "application-drill.yaml",
         "application-factory.yaml",
         "kustomization.yaml",
     ],
     visibility = ["//projects:__pkg__"],
+)
+
+py_test(
+    name = "drill_test",
+    srcs = ["drill_test.py"],
+    data = glob(["drill/*"]) + [
+        "application-drill.yaml",
+        "//projects/factory/db:drill_manifests",
+        "//projects/factory/temporal-db/resources:audit_manifests",
+        "@multitool//tools/kustomize",
+    ],
+    env = {"KUSTOMIZE_BIN": "$(rootpath @multitool//tools/kustomize)"},
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
 )
 
 py_test(

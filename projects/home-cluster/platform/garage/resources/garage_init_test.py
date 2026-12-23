@@ -1244,10 +1244,25 @@ def test_a_key_that_stays_unknown_fails_the_run_after_bounded_tries(monkeypatch)
     assert calls[-1] == "DeleteKey"
 
 
-def test_factory_drill_has_only_read_access():
-    assert [grant for grant in INIT.GRANTS if grant[1] == "factory-db-drill"] == [
-        ("factory-db-backups", "factory-db-drill", "factory-db-recovery-s3", "read")
+@pytest.mark.parametrize("database", ["factory-db", "temporal-db"])
+def test_a_restore_drill_has_only_read_access(database):
+    import yaml
+
+    drill = f"{database}-drill"
+    assert [grant for grant in INIT.GRANTS if grant[1] == drill] == [
+        (f"{database}-backups", drill, f"{database}-recovery-s3", "read")
     ]
+    policies = (Path(__file__).parent / "network-policy.yaml").read_text()
+    garage, *_ = yaml.safe_load_all(policies)
+    sources = [
+        endpoint.get("matchLabels")
+        for rule in garage["spec"]["ingress"]
+        for endpoint in rule.get("fromEndpoints", [])
+    ]
+    assert {
+        "k8s:io.kubernetes.pod.namespace": drill,
+        "cnpg.io/cluster": "scratch",
+    } in sources
 
 
 def test_retired_snapshot_prefixes_expire_after_six_hours():

@@ -75,4 +75,3 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: restore
-    namespace: factory-db-drill

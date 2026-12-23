@@ -12,6 +12,7 @@ import yaml
 DRILL = Path(__file__).parent / "drill"
 CRONJOB = yaml.safe_load((DRILL / "cronjob.yaml").read_text())
 JOB = CRONJOB["spec"]["jobTemplate"]["spec"]
+(CONTAINER,) = JOB["template"]["spec"]["containers"]
 DELETE = (
     "delete cluster.postgresql.cnpg.io/scratch"
     " --ignore-not-found --cascade=foreground --timeout=5m"
@@ -108,9 +109,7 @@ def test_restore_role_scope():
         ("pods/log", "scratch-1", "get"),
     }
     assert binding["roleRef"]["name"] == role["metadata"]["name"]
-    assert binding["subjects"] == [
-        {"kind": "ServiceAccount", "name": "restore", "namespace": namespace}
-    ]
+    assert binding["subjects"] == [{"kind": "ServiceAccount", "name": "restore"}]
 
 
 def drill_env(tmp_path, phases, empty="", cleanup=0, broken="nothing", dump=0):
@@ -118,12 +117,14 @@ def drill_env(tmp_path, phases, empty="", cleanup=0, broken="nothing", dump=0):
     cli.write_text(KUBECTL)
     cli.chmod(0o755)
     (tmp_path / "phases").write_text("\n".join(phases) + "\n")
+    (tables,) = [e["value"] for e in CONTAINER["env"] if e["name"] == "TABLES"]
     return dict(
         os.environ,
         PATH=f"{tmp_path}:{os.environ['PATH']}",
         LOG=str(tmp_path / "calls"),
         BUCKET="example-bucket",
         ARCHIVE_SCHEME="scheme",
+        TABLES=tables,
         STORE=str(tmp_path / "store"),
         CLUSTER=str(tmp_path / "cluster"),
         PHASES=str(tmp_path / "phases"),
@@ -228,8 +229,7 @@ def test_retries_outlast_a_restart():
 def test_deadline_cleans_up(tmp_path, phase, step):
     """The Job deadline sends TERM and allows 30 seconds before KILL."""
     # Only PID 1 gets TERM, so the drill must replace the container's shell.
-    (container,) = JOB["template"]["spec"]["containers"]
-    assert container["command"][-1].endswith("\nexec sh /config/drill.sh\n")
+    assert CONTAINER["command"][-1].endswith("\nexec sh /config/drill.sh\n")
     env = drill_env(tmp_path, [phase], dump=60)
     proc = subprocess.Popen(["sh", DRILL / "drill.sh"], env=env, start_new_session=True)
     calls = tmp_path / "calls"
