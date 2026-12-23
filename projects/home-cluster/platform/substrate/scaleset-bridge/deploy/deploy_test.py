@@ -81,17 +81,26 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert values["seedRefresh"]["goldenTemplatePrefix"] == "bazel-rbe-gs-"
     assert values["seedRefresh"]["registryPullSecret"] == "ghcr-imagepull-secret"
 
-    assert values["tagRefresh"]["enabled"] is False
+    assert values["tagRefresh"]["enabled"] is True
     assert values["tagRefresh"]["schedule"] == "0 */2 * * *"
     assert values["tagRefresh"]["serviceAccountName"] == "ate-client"
     assert values["tagRefresh"]["tagPrefix"] == "bazel-rbe-t-"
     assert values["tagRefresh"]["rbe"]["endpoint"] == (
         "grpc://nativelink-trusted.nativelink.svc:50052"
     )
+    preflight = values["tagRefresh"]["preflight"]
+    assert preflight["prometheusUrl"] == "http://prometheus.prometheus.svc:9090"
+    checks = {c["name"]: c for c in preflight["checks"]}
+    assert set(checks) == {"ate-free-bytes", "node-root-free-ratio"}
+    assert checks["ate-free-bytes"]["minValue"] >= 20 * 1024**3
+    assert checks["node-root-free-ratio"]["minValue"] >= 0.20
     assert values["rbe"]["endpoint"] == "grpc://nativelink.nativelink.svc:50051"
 
     assert values["networkPolicy"]["mode"] == "cilium"
     assert values["networkPolicy"]["allowSubstrateApiIngress"] is True
+    assert "prometheus.prometheus.svc*" in (
+        values["networkPolicy"]["cilium"]["tagRefreshDnsPatterns"]
+    )
 
 
 def test_onepassword_item_is_admitted_for_ate_system() -> None:

@@ -38,6 +38,12 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory-discord
             app.kubernetes.io/name: factory-observe
+        # Bazel incremental tag refresh pre-flight disk-headroom guard (HOME-2537).
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app.kubernetes.io/name: ate-ci-runner
+            app.kubernetes.io/instance: bazel-scaleset
+            app.kubernetes.io/component: tag-refresh
       toPorts:
         - ports:
             - port: "9090"
