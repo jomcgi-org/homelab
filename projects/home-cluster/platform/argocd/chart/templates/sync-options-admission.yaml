@@ -1,0 +1,47 @@
+# Argo CD v3.6.7 reads the sync options from the operation, not from the
+# Application (controller/sync.go:310-412). A raw {"operation":{"sync":{}}}
+# patch loses them all, and so does a request that names one other option. Such
+# a sync fails on a large CRD, and it puts the placeholder in Git back into a
+# live Secret, such as the edge client secret.
+#
+# Auto-sync, Kargo, and a sync without options copy the list of the Application,
+# so they pass. A change of the operation is checked one time: later writes of
+# the status during the sync leave it as it is.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: argocd-sync-options
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["argoproj.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["applications"]
+  matchConditions:
+    - name: new-sync-operation
+      expression: >-
+        has(object.operation) && has(object.operation.sync) &&
+        (oldObject == null || !has(oldObject.operation) || oldObject.operation != object.operation)
+  validations:
+    - expression: >-
+        !has(object.spec.syncPolicy) || !has(object.spec.syncPolicy.syncOptions) ||
+        ['ServerSideApply=true', 'RespectIgnoreDifferences=true'].all(o,
+        !(o in object.spec.syncPolicy.syncOptions) ||
+        (has(object.operation.sync.syncOptions) && o in object.operation.sync.syncOptions))
+      message: >-
+        This sync loses ServerSideApply=true or RespectIgnoreDifferences=true of the Application.
+        Use Sync in the Argo CD UI, or argocd app sync without an option flag.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: argocd-sync-options
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  policyName: argocd-sync-options
+  validationActions: [Deny]

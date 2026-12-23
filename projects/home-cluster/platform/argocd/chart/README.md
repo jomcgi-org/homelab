@@ -22,6 +22,10 @@ Renovate proposes the next versions.
   `ServerSideApply=true` through a server-side dry run. A kept Job with a
   changed template then stops the Application
   ([runbook](../../../../../docs/runbooks/argocd-outofsync.md)).
+- **Sync options.** Argo CD reads them from the operation, not from the
+  Application. The admission policy `argocd-sync-options` refuses an operation
+  that loses `ServerSideApply=true` or `RespectIgnoreDifferences=true` of its
+  Application ([runbook](../../../../../docs/runbooks/argocd-outofsync.md#start-a-sync-by-hand)).
 - **Network policies.** Chart 10 adds its own by default. `values.yaml` turns
   them off, because the Cilium policies in `platform/network-policy` cover
   these pods.
