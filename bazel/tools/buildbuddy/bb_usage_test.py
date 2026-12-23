@@ -6,7 +6,6 @@ import bb_usage
 import pytest
 
 from bb_usage import (
-    _discover_repo,
     aggregate,
     concentration,
     compare,
@@ -329,39 +328,6 @@ def test_render_concentration_and_outlier():
     assert "https://app.buildbuddy.io/invocation/abc" in report
 
 
-def test_discover_repo_normalises_and_falls_back(monkeypatch):
-    import subprocess
-
-    def fake(_cmd, **_kwargs):
-        return fake.value
-
-    monkeypatch.setattr(bb_usage.subprocess, "check_output", fake)
-
-    fake.value = "https://github.com/jomcgi-org/homelab.git\n"
-    assert _discover_repo() == "https://github.com/jomcgi-org/homelab"
-
-    fake.value = "git@github.com:jomcgi-org/homelab.git\n"
-    assert _discover_repo() == "https://github.com/jomcgi-org/homelab"
-
-    fake.value = "ssh://git@github.com/jomcgi-org/homelab.git\n"
-    assert _discover_repo() == "https://github.com/jomcgi-org/homelab"
-
-    fake.value = "\n"
-    assert _discover_repo() == bb_usage._FALLBACK_REPO
-
-    def boom(_cmd, **_kwargs):
-        raise subprocess.CalledProcessError(128, "git")
-
-    monkeypatch.setattr(bb_usage.subprocess, "check_output", boom)
-    assert _discover_repo() == bb_usage._FALLBACK_REPO
-
-    def missing(_cmd, **_kwargs):
-        raise FileNotFoundError("git")
-
-    monkeypatch.setattr(bb_usage.subprocess, "check_output", missing)
-    assert _discover_repo() == bb_usage._FALLBACK_REPO
-
-
 @pytest.fixture
 def fixed_now(monkeypatch):
     now = datetime.datetime(2026, 12, 23, 4, 30, 15, tzinfo=datetime.timezone.utc)
@@ -389,10 +355,13 @@ def test_until_refuses_a_bad_or_future_date(fixed_now, value):
 
 def test_snapshot_path_does_not_overwrite(tmp_path):
     end = datetime.datetime(2026, 12, 13, tzinfo=datetime.timezone.utc)
-    for name in ("2026-12-13.json", "2026-12-13-2.json", "2026-12-13-3.json"):
+    names = ["2026-12-13.json", "2026-12-13_2.json", "2026-12-13_3.json"]
+    for name in names:
         path = bb_usage._snapshot_path(tmp_path, end)
         assert path == tmp_path / name
         path.touch()
+    # `report` takes the last file as the newest one.
+    assert [path.name for path in bb_usage._snapshot_files(tmp_path)] == names
 
 
 @pytest.fixture
@@ -414,7 +383,7 @@ def api(monkeypatch, fixed_now):
             ],
             "nextPageToken": "2",
         },
-        {"invocation": [{"id": {"invocationId": "b"}, "acl": {"groupId": "GR1"}}]},
+        {"invocation": [{"invocationId": "b", "acl": {"groupId": "GR1"}}]},
     ]
     queries = []
 
@@ -434,17 +403,25 @@ def test_search_keeps_only_the_read_fields(api):
     assert truncated is False
     assert [sorted(inv) for inv in invocations] == [
         ["branchName", "cacheStats", "command", "id", "pattern", "role", "success"],
-        ["id"],
+        ["invocationId"],
     ]
     assert bb_usage._search("key", "GR1", {}, 1)[1] is True
 
 
+def test_outliers_say_when_the_search_is_incomplete(api, capsys):
+    argv = ["outliers", "--group-id", "GR1"]
+    assert bb_usage.main(argv) == 0
+    assert "floor, not a total" not in capsys.readouterr().out
+    assert bb_usage.main([*argv, "--max-invocations", "1"]) == 0
+    assert "floor, not a total" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("command", ["snapshot", "trend", "outliers"])
-def test_every_measurement_ends_at_until(api, tmp_path, command):
+def test_every_measurement_ends_at_until_and_counts_all_repos(api, tmp_path, command):
     argv = [command, "--days", "7", "--until", "2026-12-13", "--group-id", "GR1"]
     if command == "snapshot":
         argv += ["--out-dir", str(tmp_path)]
-    assert bb_usage.main([*argv, "--repo", ""]) == 0
+    assert bb_usage.main(argv) == 0
     window = {
         "updated_after": "2026-12-06T00:00:00Z",
         "updated_before": "2026-12-13T00:00:00Z",
