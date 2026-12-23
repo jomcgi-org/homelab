@@ -132,9 +132,13 @@ seedRefresh:
 # Resumes a trusted maintenance actor from the newest ready tag, invokes
 # POST /warm against NativeLink's writable trusted AC (:50052), synchronously
 # suspends, creates a verified Tag, and retains the previous tag for rollback.
+# Paused until bazel-rbe checkpointing is isolated from busy control/storage
+# agent nodes (root disk approached the 10% kubelet eviction threshold during
+# 15 GiB checkpoints). Schedule also widened from */5 to every 2h to avoid
+# continuous NVMe churn when re-enabled.
 tagRefresh:
-  enabled: true
-  schedule: "*/5 * * * *"
+  enabled: false
+  schedule: "0 */2 * * *"
   serviceAccountName: ate-client
   tagPrefix: bazel-rbe-t-
   maintActorPrefix: bazel-tag-refresh-
