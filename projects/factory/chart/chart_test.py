@@ -256,6 +256,26 @@ def test_github_receiver_has_time_to_send_its_signals() -> None:
     assert deploy["spec"]["template"]["spec"]["terminationGracePeriodSeconds"] == 300
 
 
+def test_github_receiver_runs_on_two_nodes() -> None:
+    docs = _render()
+    spec = _one(docs, "Deployment", "factory-github-receiver", "factory")["spec"]
+    (spread,) = spec["template"]["spec"]["topologySpreadConstraints"]
+    assert spread == {
+        "maxSkew": 1,
+        "minDomains": 2,
+        "topologyKey": "kubernetes.io/hostname",
+        "whenUnsatisfiable": "DoNotSchedule",
+        "matchLabelKeys": ["pod-template-hash"],
+        "nodeTaintsPolicy": "Honor",
+        "labelSelector": spec["selector"],
+    }
+    assert spec["template"]["spec"]["priorityClassName"] == "factory-control"
+    hpa = _one(docs, "HorizontalPodAutoscaler", "factory-github-receiver", "factory")
+    assert hpa["spec"]["minReplicas"] == 2
+    one_at_a_time = [{"type": "Pods", "value": 1, "periodSeconds": 60}]
+    assert hpa["spec"]["behavior"]["scaleDown"]["policies"] == one_at_a_time
+
+
 @pytest.mark.parametrize("enabled", [False, True])
 @pytest.mark.parametrize("injectable", [False, True])
 def test_homelab_git_token(enabled: bool, injectable: bool) -> None:
