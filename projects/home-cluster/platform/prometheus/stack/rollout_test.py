@@ -152,13 +152,21 @@ def test_receiver_cutover(tmp_path):
         ),
         "alert-relay",
     )
-    for workload, key in (
-        (relay, "webhook-url"),
-        (deployment(desired, "alertmanager"), "direct-webhook-url"),
+    # The kubelet writes the keys in this order, so the last key that exists
+    # gives the file. The direct path has a webhook of its own to survive the
+    # loss of the relay's, and must also work before it has one.
+    for workload, keys, optional in (
+        (relay, ["webhook-url"], None),
+        (
+            deployment(desired, "alertmanager"),
+            ["webhook-url", "direct-webhook-url"],
+            True,
+        ),
     ):
         volumes = workload["spec"]["template"]["spec"]["volumes"]
         webhook = next(v["secret"] for v in volumes if v["name"] == "discord")
-        assert webhook["items"] == [{"key": key, "path": "webhook-url"}]
+        assert webhook["items"] == [{"key": k, "path": "webhook-url"} for k in keys]
+        assert webhook.get("optional") is optional
     assert relay["spec"]["template"]["spec"]["containers"][0]["readinessProbe"]
     assert sync_wave(relay) < sync_wave(deployment(desired, "alertmanager"))
 
