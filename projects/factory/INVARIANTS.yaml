@@ -138,7 +138,7 @@ invariants:
   test: //projects/factory/broker/v2grants:v2grants_test
   state: live
 - id: HOME-2253-1
-  statement: A running broker gives back the call slot of each v2 model call and counts its spend once, also after an outage of Postgres of up to one hour.
+  statement: A running broker gives back the call slot of each v2 model call and counts its spend once, also after an outage of Postgres of up to one hour. It gives up a call only when 1,000 ended calls already wait for Postgres, or when Postgres makes the reservation more than two minutes after the broker stopped waiting for it.
   mechanism:
   - projects/factory/broker/v2grants/settle.go
   test: //projects/factory/broker/v2grants:v2grants_test

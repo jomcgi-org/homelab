@@ -20,14 +20,18 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
 	"github.com/jomcgi/homelab/projects/factory/broker/config"
 	"github.com/jomcgi/homelab/projects/factory/broker/grant"
 	"github.com/jomcgi/homelab/projects/factory/broker/internal/fakes"
 	"github.com/jomcgi/homelab/projects/factory/broker/metrics"
+	"github.com/jomcgi/homelab/projects/factory/broker/relay"
+	"github.com/jomcgi/homelab/projects/factory/broker/v2grants"
 	"github.com/jomcgi/homelab/projects/factory/taskpin"
 	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/quota"
 	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/store"
@@ -875,6 +879,35 @@ func TestWaitForServersCutsCallsAfterTheDrain(t *testing.T) {
 			}
 		})
 	}
+}
+
+// invariant: HOME-2253-2
+func TestShutdownWaitsForOpenReservations(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		db, err := v2grants.Open("host=127.0.0.1 port=1 sslmode=disable") // nothing listens there
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		d := &deps{relay: &relay.Relay{}, claude: &relay.Claude{}}
+		settle := d.useV2Grants(&v2grants.Store{DB: db, Logger: slog.New(slog.DiscardHandler)})
+		if err := settle(); err != nil {
+			t.Fatalf("no call is open: %v", err)
+		}
+		for name, grants := range map[string]relay.V2GrantEnforcer{"codex": d.relay.V2Grants, "claude": d.claude.V2Grants} {
+			if _, err := grants.ReserveCall(t.Context(), name, actorjwt.Identity{ActorUID: "uid"}, name, "model", 1); err == nil {
+				t.Fatalf("%s: reserved without Postgres", name)
+			}
+		}
+		begin := time.Now()
+		if err := settle(); err == nil || !strings.Contains(err.Error(), "2 v2 reservations") || time.Since(begin) != settleTime {
+			t.Errorf("stopped after %s with two open reservations: %v", time.Since(begin), err)
+		}
+		time.Sleep(2 * time.Hour) // until the store has given up
+		if err := settle(); err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 func TestBuildTaskPinOwnerOverlap(t *testing.T) {

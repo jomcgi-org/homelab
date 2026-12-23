@@ -147,21 +147,11 @@ func run(logger *slog.Logger) error {
 				return err
 			}
 			defer v2DB.Close()
-			v2Store := &v2grants.Store{
+			settle = d.useV2Grants(&v2grants.Store{
 				DB:                    v2DB,
 				DefaultEstimateMicros: cfg.V2Grants.DefaultEstimateMicros,
 				Logger:                logger,
-			}
-			settle = func() error {
-				ctx, cancel := context.WithTimeout(context.Background(), settleTime)
-				defer cancel()
-				return v2Store.Drain(ctx)
-			}
-			d.relay.V2Grants = v2Store
-			if d.claude != nil {
-				d.claude.V2Grants = v2Store
-			}
-			d.taskPin = v2grants.TaskPinHandler(d.verifier, v2Store, d.taskPin)
+			})
 		}
 		go d.adminVerifier.Run(ctx)
 		go d.verifier.Run(ctx)
@@ -201,6 +191,22 @@ func run(logger *slog.Logger) error {
 		}()
 	}
 	return waitForServers(ctx, servers, errc, drainTime, settle)
+}
+
+// useV2Grants makes the relays and the task pin route read the grants in
+// v2Store. At shutdown, settle gives the calls that have ended settleTime to
+// settle.
+func (d *deps) useV2Grants(v2Store *v2grants.Store) (settle func() error) {
+	d.relay.V2Grants = v2Store
+	if d.claude != nil {
+		d.claude.V2Grants = v2Store
+	}
+	d.taskPin = v2grants.TaskPinHandler(d.verifier, v2Store, d.taskPin)
+	return func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), settleTime)
+		defer cancel()
+		return v2Store.Drain(ctx)
+	}
 }
 
 // invariant: HOME-2253-2
