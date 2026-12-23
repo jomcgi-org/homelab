@@ -19,7 +19,7 @@ from auth.api import Principal
 from grimoire.clock import aware, utc_now
 from grimoire.db import get_session
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import delete, func, or_, text, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlmodel import Session, select
@@ -272,6 +272,14 @@ def _visible(email: str):
     )
 
 
+def _fault(exc: Exception) -> str:
+    """What to log: never a value that itsaplan sent."""
+    if isinstance(exc, ValidationError):
+        first = exc.errors(include_input=False)[0]
+        return f"{first['type']}: {'.'.join(map(str, first['loc']))}"
+    return type(exc).__name__
+
+
 def _refresh_issue_states(session: Session) -> None:
     """Read issue states back from itsaplan, at most once per interval.
 
@@ -308,7 +316,7 @@ def _refresh_issue_states(session: Session) -> None:
         states = list_issue_states(list(stale))
     except (httpx.HTTPError, ValueError) as exc:
         logger.warning(
-            "grimoire feedback: issue states not refreshed (%s)", type(exc).__name__
+            "grimoire feedback: issue states not refreshed (%s)", _fault(exc)
         )
         states = {}
     session.execute(
@@ -461,7 +469,7 @@ def file_feedback(
         )
     except (httpx.HTTPError, ValueError) as exc:
         session.rollback()
-        logger.warning("grimoire feedback: issue not filed (%s)", type(exc).__name__)
+        logger.warning("grimoire feedback: issue not filed (%s)", _fault(exc))
         raise HTTPException(
             status_code=502,
             detail="itsaplan did not confirm the issue. "

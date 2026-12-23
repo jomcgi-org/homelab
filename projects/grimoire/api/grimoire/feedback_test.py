@@ -11,6 +11,7 @@ from auth.api import Authority, Principal, PrincipalKind
 from grimoire.db import get_session
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
+from pydantic import BaseModel, ValidationError
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from grimoire import feedback
@@ -882,6 +883,36 @@ def test_tracker_failure_serves_the_stored_states(
     issues.states = {TRACKER_ID: "open"}
     now += timedelta(minutes=11)
     assert roadmap(client, "owner")[feedback_id]["state"] == "accepted"
+
+
+def test_the_log_names_the_field_that_itsaplan_changed(
+    setup, tracker, issues, monkeypatch, caplog
+):
+    class Answer(BaseModel):
+        columns: list[int]
+
+    with pytest.raises(ValidationError) as caught:
+        Answer.model_validate({"columns": ["SECRET-VALUE"]})
+
+    def refuse(*_args, **_kwargs):
+        raise caught.value
+
+    client, _engine, _cid = setup
+    file(client, send(client, "player").json()["id"])
+    not_filed = send(client, "player").json()["id"]
+    issues.error = caught.value
+    monkeypatch.setattr(feedback, "create_issue", refuse)
+    with caplog.at_level("WARNING", logger="monolith.grimoire.feedback"):
+        roadmap(client, "owner")
+        client.post(
+            f"{API}/{not_filed}/file",
+            headers=h("admin"),
+            json={"title": "T", "body": "B"},
+        )
+    assert [record.getMessage() for record in caplog.records] == [
+        "grimoire feedback: issue states not refreshed (int_parsing: columns.0)",
+        "grimoire feedback: issue not filed (int_parsing: columns.0)",
+    ]
 
 
 def test_a_database_failure_while_saving_states_still_serves_the_roadmap(
