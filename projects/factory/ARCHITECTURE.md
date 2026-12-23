@@ -337,17 +337,18 @@ decision](https://github.com/jomcgi-org/homelab/pull/8188#issuecomment-696066951
   bank of the server, with no channel filter
   ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-162#comment-12817)).
   A retain keeps the tag and the observation scope of the channel.
-- **Backfill (`staged off`).** The Bosun chart has no value for this switch
-  yet. With `BACKFILL_ENABLED=true`, the bridge imports the history of each
-  server with `history: true` (`discord/backfill.go`, HOME-836). It runs one
-  pass after the gateway is ready, and the next one 6 hours after a pass ends.
-  A pass stores one document for each channel and UTC day, and it skips the
-  days that are stored. A failed server waits for the next pass.
+- **Backfill.** With `bridge.backfill.enabled` in the Bosun chart, the bridge
+  imports the history of each server with `history: true`
+  (`discord/backfill.go`, HOME-836). It runs one pass after the gateway is
+  ready, and the next one 6 hours after a pass ends. A pass stores one document
+  for each channel and UTC day, and it skips the days that are stored. It also
+  repairs the message archive. A failed server waits for the next pass.
 - **Why no import Job.** The one-shot Job stopped the factory sync three
   times on 2026-11-26, so Joe replaced it with this loop.
 - **Operator sessions.** The bridge can open a session with operator tools in
-  a thread (HOME-314). They are `staged off`: the live policy names no
-  operator channel.
+  a thread (HOME-314). They are `staged off`: the live policy names the
+  operator channel only to keep its messages out of the memory and the archive
+  (HOME-2526).
 - **Server agents.** [Server agents](discord/server-agents.md) has the
   design of the agents for each server (HOME-905).
 

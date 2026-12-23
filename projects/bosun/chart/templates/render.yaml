@@ -79,6 +79,14 @@ spec:
         - name: render
           image: {{ include "bosun.imageRef" .Values.render.image | quote }}
           imagePullPolicy: {{ .Values.render.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+          # The renderer answers POST only, so the probe opens a connection.
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
           resources:
             {{- toYaml .Values.render.resources | nindent 12 }}
           securityContext:

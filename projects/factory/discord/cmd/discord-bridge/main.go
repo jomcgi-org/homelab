@@ -352,14 +352,9 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 			log.Info("decision proposals on")
 		}
 	}
-	backfillDone := make(chan struct{})
 	if backfill != nil {
-		go func() {
-			defer close(backfillDone)
-			backfill.Run(ctx, ready)
-		}()
-	} else {
-		close(backfillDone)
+		// Nothing waits for its end: the next pass finds what this one left.
+		go backfill.Run(ctx, ready)
 	}
 
 	gateway := &discord.Gateway{
@@ -445,7 +440,6 @@ func runContext(ctx context.Context, log *slog.Logger, opts runOptions) error {
 	bridge.Drain(drain)
 	stopWork()
 	bridge.Wait()
-	<-backfillDone
 	stopIngest()
 	<-ingestDone
 	stopArchive()

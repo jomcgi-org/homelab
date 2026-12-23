@@ -68,6 +68,15 @@ bridge:
     dbCluster: factory-db
     dbPort: 5432
     secretName: discord-archive-db
+    # Quoted server IDs whose archive rows the bridge deletes at start. It
+    # skips a server that policy.guilds still names.
+    purge: []
+  # The history backfill (HOME-836). The bridge reads the Discord history of
+  # each server with `history: true`, once after it connects and then every 6
+  # hours. It brings the archive in line with Discord, and it retains each
+  # finished day that the server's bank does not hold.
+  backfill:
+    enabled: false
   drainSeconds: 300
   catchUpWindow: 15m
   operatorUserIdKey: operator-user-id

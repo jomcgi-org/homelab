@@ -28,6 +28,9 @@ bridge:
     dbCluster: factory-db
     dbPort: 5432
     secretName: discord-archive-db
+  # Joe chose this loop over an import Job on 2026-11-26 (HOME-836).
+  backfill:
+    enabled: true
   policy:
     guilds:
       "185442367703220224":

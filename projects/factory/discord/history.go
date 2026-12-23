@@ -246,10 +246,7 @@ func (r *REST) ActiveThreads(ctx context.Context, guildID string) ([]Channel, er
 // MessagesAfter reads up to 100 messages newer than after, in the order
 // Discord returns them.
 func (r *REST) MessagesAfter(ctx context.Context, channelID, after string) ([]HistoryMessage, error) {
-	q := url.Values{"limit": {"100"}, "after": {after}}
-	var out []HistoryMessage
-	err := r.do(ctx, http.MethodGet, "/channels/"+channelID+"/messages?"+q.Encode(), nil, &out)
-	return out, err
+	return r.messages(ctx, channelID, url.Values{"limit": {"100"}, "after": {after}})
 }
 
 // MessagesBefore reads up to 100 messages older than before, newest first;
@@ -259,8 +256,17 @@ func (r *REST) MessagesBefore(ctx context.Context, channelID, before string) ([]
 	if before != "" {
 		q.Set("before", before)
 	}
+	return r.messages(ctx, channelID, q)
+}
+
+// messages reads one page. An answer without a list is an error, because an
+// empty page can show that a channel holds no message (Importer.whole).
+func (r *REST) messages(ctx context.Context, channelID string, q url.Values) ([]HistoryMessage, error) {
 	var out []HistoryMessage
 	err := r.do(ctx, http.MethodGet, "/channels/"+channelID+"/messages?"+q.Encode(), nil, &out)
+	if err == nil && out == nil {
+		err = errors.New("discord: an answer without a list of messages")
+	}
 	return out, err
 }
 
@@ -587,7 +593,15 @@ func (im *Importer) whole(ctx context.Context, c Channel, oldest string) (bool, 
 		if threadTypes[c.Type] {
 			id = c.ParentID // A thread has the permissions of its channel.
 		}
-		return im.Source.ReadsHistory(ctx, id)
+		if ok, err := im.Source.ReadsHistory(ctx, id); err != nil || !ok {
+			return false, err
+		}
+		// The permission can come back between the empty page and the check.
+		if err := im.pace(ctx); err != nil {
+			return false, err
+		}
+		again, err := im.Source.MessagesBefore(ctx, c.ID, "")
+		return len(again) == 0, err
 	}
 	first, err := im.Source.MessagesAfter(ctx, c.ID, "0")
 	var he *HTTPError
