@@ -78,6 +78,8 @@ check_duplicate_envs() {
 		release_name=$(basename "$pr_file" .yaml)
 
 		main_file="$MAIN_RENDER_DIR/${release_name}.yaml"
+		# An unchanged render has no new duplicate.
+		if cmp -s "$main_file" "$pr_file"; then continue; fi
 
 		pr_dupes=$(find_duplicate_envs "$pr_file") || true
 		[ -z "$pr_dupes" ] && continue
@@ -147,7 +149,8 @@ main() {
 	# build must be reported AS a build failure, never fall through to the
 	# missing-tool error below.
 	TOOL_BUILD_LOG="$TMPDIR_BASE/tool-build.log"
-	if ! bazel build @multitool//tools/kustomize @multitool//tools/helm @multitool//tools/dyff @multitool//tools/gh @multitool//tools/yq --config=ci >"$TOOL_BUILD_LOG" 2>&1; then
+	TOOL_LABELS=(@multitool//tools/{kustomize,helm,dyff,gh,yq})
+	if ! bazel build "${TOOL_LABELS[@]}" --config=ci >"$TOOL_BUILD_LOG" 2>&1; then
 		echo "ERROR: tool build FAILED (bazel exited non-zero), full output:"
 		cat "$TOOL_BUILD_LOG"
 		exit 1
@@ -169,9 +172,11 @@ main() {
 		# so the exec root sits two directory levels up the link target.
 		EXEC_ROOT="$(dirname "$(dirname "$(readlink "$BAZEL_BIN")")")"
 	fi
+	# One query for all tools: each Bazel command takes up to two seconds here.
+	TOOL_FILES=$(bazel cquery --config=ci --output=files "set(${TOOL_LABELS[*]})" 2>/dev/null || true)
 
 	resolve_tool() {
-		local label="$1" rel
+		local rel
 		while IFS= read -r rel; do
 			[ -n "$rel" ] || continue
 			case "$rel" in
@@ -192,7 +197,7 @@ main() {
 				fi
 				;;
 			esac
-		done < <(bazel cquery --config=ci --output=files "$label" 2>/dev/null || true)
+		done < <(grep "/tools/$1/$1\$" <<<"$TOOL_FILES" || true)
 		return 1
 	}
 
@@ -202,15 +207,11 @@ main() {
 		find -L "$BAZEL_BIN/external" -name "$1" -type f -perm /111 2>/dev/null | head -1
 	}
 
-	KUSTOMIZE=$(resolve_tool "@multitool//tools/kustomize" || fallback_find_tool kustomize)
-	HELM=$(resolve_tool "@multitool//tools/helm" || true)
-	DYFF=$(resolve_tool "@multitool//tools/dyff" || true)
-	GH=$(resolve_tool "@multitool//tools/gh" || true)
-	YQ=$(resolve_tool "@multitool//tools/yq" || true)
-	if [ -z "$HELM" ]; then HELM=$(fallback_find_tool "helm"); fi
-	if [ -z "$DYFF" ]; then DYFF=$(fallback_find_tool "dyff"); fi
-	if [ -z "$GH" ]; then GH=$(fallback_find_tool "gh"); fi
-	if [ -z "$YQ" ]; then YQ=$(fallback_find_tool "yq"); fi
+	KUSTOMIZE=$(resolve_tool kustomize || fallback_find_tool kustomize)
+	HELM=$(resolve_tool helm || fallback_find_tool helm)
+	DYFF=$(resolve_tool dyff || fallback_find_tool dyff)
+	GH=$(resolve_tool gh || fallback_find_tool gh)
+	YQ=$(resolve_tool yq || fallback_find_tool yq)
 
 	for tool_name in HELM KUSTOMIZE DYFF GH YQ; do
 		tool_path="${!tool_name}"
@@ -323,11 +324,13 @@ build_manifest_comment() {
 			continue
 		fi
 
+		TOTAL_COUNT=$((TOTAL_COUNT + 1))
+		# An unchanged render has no diff and no excerpt.
+		if cmp -s "$main_file" "$pr_file"; then continue; fi
+
 		# Normalize volatile fields before any diff or excerpt.
 		redact_volatile "$main_file"
 		redact_volatile "$pr_file"
-
-		TOTAL_COUNT=$((TOTAL_COUNT + 1))
 
 		if [ ! -f "$main_file" ]; then
 			echo "  ADDED: $release_name"

@@ -1,10 +1,17 @@
 """Render Argo CD Application sources available in one repository revision."""
 
+from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 import json
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile
+
+# The CI runner has 8 CPUs.
+WORKERS = 8
+# Packaging stamps the image digest, so a chart may require one.
+PREVIEW = json.dumps({"image": {"digest": "sha256:" + "0" * 64}}).encode()
 
 
 def local_path(root, path):
@@ -38,6 +45,16 @@ def local_refs(root, spec, checkout):
     }
 
 
+@cache
+def charts(root):
+    """Return the directory and the metadata lines of each chart in the checkout."""
+    return [
+        (path.parent, path.read_text().splitlines())
+        for path in (root / "projects").rglob("Chart.yaml")
+        if not {"charts", "testdata"}.intersection(path.relative_to(root).parts)
+    ]
+
+
 def commands(root, src, refs, spec, name, helm, kustomize, yq):
     options = src.get("helm", {})
     values = options.get("valueFiles", [])
@@ -47,10 +64,9 @@ def commands(root, src, refs, spec, name, helm, kustomize, yq):
         if any(k in options for k in ("fileParameters", "parameters")):
             raise ValueError("inline Helm overrides")
         matches = [
-            path.parent
-            for path in (root / "projects").rglob("Chart.yaml")
-            if not {"charts", "testdata"}.intersection(path.relative_to(root).parts)
-            and f"name: {src['chart']}" in path.read_text().splitlines()
+            directory
+            for directory, metadata in charts(root)
+            if f"name: {src['chart']}" in metadata
         ]
         if len(matches) != 1:
             raise ValueError("published chart source missing or ambiguous")
@@ -120,15 +136,99 @@ def commands(root, src, refs, spec, name, helm, kustomize, yq):
         yield cmd
 
 
-def applications(root, yq):
-    for app in sorted((root / "projects").rglob("*application*.yaml")):
-        if "charts" in app.relative_to(root).parts:
-            continue
-        documents = subprocess.check_output([yq, "-o=json", "-I=0", ".", app])
+def applications(root, yq, pool):
+    paths = [
+        path
+        for path in sorted((root / "projects").rglob("*application*.yaml"))
+        if "charts" not in path.relative_to(root).parts
+    ]
+    for documents in pool.map(
+        lambda path: subprocess.check_output([yq, "-o=json", "-I=0", ".", path]), paths
+    ):
         for line in documents.splitlines():
             document = json.loads(line)
             if isinstance(document, dict) and document.get("kind") == "Application":
                 yield document
+
+
+def run(step, log):
+    """Return a tool's output, and keep its messages with its Application."""
+    done = subprocess.run(step, input=PREVIEW, capture_output=True)
+    log.extend(done.stderr.decode(errors="replace").splitlines())
+    done.check_returncode()
+    return done.stdout
+
+
+def render(document, root, checkout, helm, kustomize, yq):
+    """Return the name, the files by file name and the log of one Application."""
+    name = document["metadata"]["name"]
+    if Path(name).name != name:
+        raise ValueError("invalid application name")
+    files = {}
+    log = []
+    spec = document["spec"]
+    refs = local_refs(root, spec, checkout)
+    gaps = []
+    project_name = f"{name} (project deploy values)"
+    project_gaps = []
+    project_previews = []
+    parts = []
+    pins = []
+    for src in spec.get("sources", [spec.get("source", {})]):
+        if "chart" in src and "targetRevision" in src:
+            pins.append(f"{src['repoURL']}/{src['chart']}@{src['targetRevision']}")
+        elif "path" in src or "ref" in src:
+            location = src["path"] if "path" in src else "$" + src["ref"]
+            pins.append(
+                f"{src.get('repoURL')}/{location}@{src.get('targetRevision', 'HEAD')}"
+            )
+        try:
+            if "chart" not in src and not revision_available(src, checkout):
+                raise ValueError(
+                    f"Git revision {src.get('targetRevision')} unavailable"
+                )
+            for step in commands(root, src, refs, spec, name, helm, kustomize, yq):
+                parts.append(run(step, log))
+                if "chart" in src and not src.get("helm", {}).get("valueFiles"):
+                    deploy = step[3].parent / "deploy" / "values.yaml"
+                    if deploy.is_file():
+                        try:
+                            args = [
+                                *step[:4],
+                                "--values",
+                                local_path(root, deploy),
+                                *step[4:],
+                            ]
+                            project_previews.append(run(args, log))
+                        except (ValueError, subprocess.CalledProcessError) as error:
+                            reason = (
+                                str(error)
+                                if isinstance(error, ValueError)
+                                else "render failed"
+                            )
+                            project_gaps.append(f"{src['chart']}: {reason}")
+                            log.append(f"  SKIP {project_name} source ({error})")
+        except (ValueError, subprocess.CalledProcessError) as error:
+            gaps.append(
+                str(error) if isinstance(error, ValueError) else "render failed"
+            )
+            log.append(f"  SKIP {name} source ({error})")
+    for label, manifests, missing in (
+        (name, parts, gaps),
+        (project_name, project_previews, project_gaps),
+    ):
+        if missing or (label == name and not manifests):
+            status = "partially rendered" if manifests else "skipped"
+            files[f"{label}.coverage"] = (
+                f"{label} {status} ({', '.join(missing) or 'no rendered source'})"
+            ).encode()
+        if manifests:
+            files[f"{label}.yaml"] = b"\n---\n".join(manifests)
+    if pins:
+        files[f"{name}.pins"] = ("\n".join(pins) + "\n").encode()
+    if not parts:
+        log.append(f"  SKIP {name} (no rendered source)")
+    return name, files, log
 
 
 def main():
@@ -136,85 +236,21 @@ def main():
     helm, kustomize, yq = sys.argv[3:6]
     checkout = sys.argv[6] if len(sys.argv) > 6 else ""
     rendered = skipped = 0
-    for document in applications(root, yq):
-        name = document["metadata"]["name"]
-        if Path(name).name != name:
-            raise ValueError("invalid application name")
-        dest = output / f"{name}.yaml"
-        spec = document["spec"]
-        refs = local_refs(root, spec, checkout)
-        gaps = []
-        project_name = f"{name} (project deploy values)"
-        project_gaps = []
-        project_previews = []
-        parts = []
-        pins = []
-        for src in spec.get("sources", [spec.get("source", {})]):
-            if "chart" in src and "targetRevision" in src:
-                pins.append(f"{src['repoURL']}/{src['chart']}@{src['targetRevision']}")
-            elif "path" in src or "ref" in src:
-                location = src["path"] if "path" in src else "$" + src["ref"]
-                pins.append(
-                    f"{src.get('repoURL')}/{location}@{src.get('targetRevision', 'HEAD')}"
-                )
-            try:
-                if "chart" not in src and not revision_available(src, checkout):
-                    raise ValueError(
-                        f"Git revision {src.get('targetRevision')} unavailable"
-                    )
-                steps = commands(root, src, refs, spec, name, helm, kustomize, yq)
-                preview = json.dumps(
-                    {"image": {"digest": "sha256:" + "0" * 64}}
-                ).encode()
-                for step in steps:
-                    parts.append(subprocess.check_output(step, input=preview))
-                    if "chart" in src and not src.get("helm", {}).get("valueFiles"):
-                        deploy = step[3].parent / "deploy" / "values.yaml"
-                        if deploy.is_file():
-                            try:
-                                args = [
-                                    *step[:4],
-                                    "--values",
-                                    local_path(root, deploy),
-                                    *step[4:],
-                                ]
-                                project_previews.append(
-                                    subprocess.check_output(args, input=preview)
-                                )
-                            except (ValueError, subprocess.CalledProcessError) as error:
-                                reason = (
-                                    str(error)
-                                    if isinstance(error, ValueError)
-                                    else "render failed"
-                                )
-                                project_gaps.append(f"{src['chart']}: {reason}")
-                                print(f"  SKIP {project_name} source ({error})")
-            except (ValueError, subprocess.CalledProcessError) as error:
-                gaps.append(
-                    str(error) if isinstance(error, ValueError) else "render failed"
-                )
-                print(f"  SKIP {name} source ({error})")
-        for label, manifests, missing in (
-            (name, parts, gaps),
-            (project_name, project_previews, project_gaps),
+    charts(root)  # Walk the tree once, before the threads share the result.
+    with ThreadPoolExecutor(WORKERS) as pool:
+        # The results arrive in the order of the documents.
+        for name, files, log in pool.map(
+            lambda document: render(document, root, checkout, helm, kustomize, yq),
+            applications(root, yq, pool),
         ):
-            if missing or (label == name and not manifests):
-                status = "partially rendered" if manifests else "skipped"
-                (output / f"{label}.coverage").write_text(
-                    f"{label} {status} ({', '.join(missing) or 'no rendered source'})"
-                )
-        if project_previews:
-            (output / f"{project_name}.yaml").write_bytes(
-                b"\n---\n".join(project_previews)
-            )
-        if pins:
-            (output / f"{name}.pins").write_text("\n".join(pins) + "\n")
-        if parts:
-            dest.write_bytes(b"\n---\n".join(parts))
-            rendered += 1
-        else:
-            print(f"  SKIP {name} (no rendered source)")
-            skipped += 1
+            for line in log:
+                print(line)
+            for file_name, content in files.items():
+                (output / file_name).write_bytes(content)
+            if f"{name}.yaml" in files:
+                rendered += 1
+            else:
+                skipped += 1
     print(f"  {rendered} rendered, {skipped} skipped")
 
 
