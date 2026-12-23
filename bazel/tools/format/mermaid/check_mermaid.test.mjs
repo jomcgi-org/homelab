@@ -39,6 +39,11 @@ test("finds indented, quoted and unclosed mermaid fences", () => {
   ]);
 });
 
+test("is not misled by backticks that open no fence", () => {
+  const markdown = "```code``` is inline.\n\n- ```mermaid\n  graph LR\n  ```";
+  assert.deepEqual(mermaidBlocks(markdown), [{ line: 3, source: "graph LR" }]);
+});
+
 test("ignores a mermaid example inside a longer fence", () => {
   const markdown = "````markdown\n```mermaid\nbroken;\n```\n````";
   assert.deepEqual(mermaidBlocks(markdown), []);
