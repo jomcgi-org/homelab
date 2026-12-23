@@ -51,22 +51,28 @@ def usage_queries(namespace, container):
     """Return the queries for one container. A Deployment shares one request, so
     the largest pod in each slot sets it."""
     place = f'namespace="{namespace}",container="{container}"'
-    usage = f'max(container_memory_working_set_bytes{{job="kubelet-resource",{place}}})[7d:5m]'
+    memory = f'container_memory_working_set_bytes{{job="kubelet-resource",{place}}}'
+    usage = f"max({memory})[7d:5m]"
     state = f'job="kube-state-metrics",{place}'
+    ended = "kube_pod_container_status_last_terminated"
     running = (
         "and on (pod) (kube_pod_status_phase{"
         f'job="kube-state-metrics",namespace="{namespace}",phase="Running"}} == 1)'
     )
     return {
         "p99": f"quantile_over_time(0.99, {usage})",
+        # Every scrape: a five-minute grid misses short peaks.
+        "peak": f"max(max_over_time({memory}[7d]))",
         "slots": f"count_over_time({usage})",
         "requests": "max by (pod) (kube_pod_container_resource_requests{"
         f'{state},resource="memory"}}) {running}',
         "limits": "max by (pod) (kube_pod_container_resource_limits{"
         f'{state},resource="memory"}}) {running}',
-        "oom_kills": "max(max_over_time("
-        "kube_pod_container_status_last_terminated_reason{"
-        f'{state},reason="OOMKilled"}}[7d])) > 0',
+        # A living pod shows an old kill until its next exit, so the time of its
+        # last exit must be in the window too.
+        "oom_kills": f"max(max_over_time({ended}_timestamp{{{state}}}[7d]) "
+        f'and on (pod, uid) max_over_time({ended}_reason{{{state},reason="OOMKilled"}}[7d]))'
+        " > time() - 604800",
     }
 
 
@@ -125,15 +131,23 @@ def recommend(workload, usage, margin):
     if not usage["p99"]:
         return {**row, "action": "error", "holds": ["no memory sample in seven days"]}
     (p99,), (slots,) = usage["p99"], usage["slots"]
+    # The slots look back five minutes further than the raw samples.
+    peak = max(usage["peak"], default=p99)
     current = max(usage["requests"], default=0)
     target = math.ceil(p99 * (1 + margin) / STEP) * STEP
+    if target < current:
+        # The 99th percentile ignores 100 minutes of a week. A smaller request
+        # must still cover the peak, and a peak alone never raises a request.
+        target = min(current, max(target, math.ceil(peak / STEP) * STEP))
     ceiling = min([parse_bytes(workload["max"]), *usage["limits"]])
     proposed = min(max(target, parse_bytes(workload["min"])), ceiling)
     change = proposed - current
     holds = []
-    if slots < MIN_COVERAGE * SLOTS:
+    if not slots >= MIN_COVERAGE * SLOTS:
         holds.append(f"samples cover {slots / SLOTS:.0%} of seven days")
-    if len(set(usage["requests"])) != 1:
+    if not usage["requests"]:
+        holds.append("no memory request found on a running pod")
+    elif len(set(usage["requests"])) != 1:
         holds.append("running pods do not share one memory request")
     if change < 0 and usage["oom_kills"]:
         holds.append("an OOM kill can hide the real peak")
@@ -146,6 +160,7 @@ def recommend(workload, usage, margin):
         # Rounding up could pass a limit that is not a whole number of MiB.
         "proposed_mib": int(proposed // MIB),
         "p99_mib": round(p99 / MIB, 1),
+        "peak_mib": round(peak / MIB, 1),
         "coverage": round(slots / SLOTS, 3),
     }
 
@@ -161,7 +176,7 @@ def issue_text(workload, row, margin):
 Set the memory request to {row["proposed_mib"]}Mi in `{workload["source"]}`.
 
 ## Decisions
-- The weekly recommender sets the 99th percentile plus {margin:.0%}, between {workload["min"]} and {workload["max"]} (HOME-1934).
+- The weekly recommender sets the 99th percentile plus {margin:.0%}, between {workload["min"]} and {workload["max"]}. A smaller request also covers the peak of {row["peak_mib"]}Mi (HOME-1934).
 - Samples cover {row["coverage"]:.0%} of the week, and the Timestral shadow passed its gate (HOME-1933).
 
 ## Out of scope

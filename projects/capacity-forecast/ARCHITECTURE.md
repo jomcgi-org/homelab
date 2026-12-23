@@ -5,7 +5,7 @@ flowchart LR
     history[Prometheus history] --> worker[Timestral worker]
     worker --> scrape[Prometheus scrape]
     scrape --> grafana[Grafana]
-    history -- "7-day p99" --> recommender[Weekly recommender]
+    history -- "7-day p99 and peak" --> recommender[Weekly recommender]
     scrape -- "7-day scores" --> recommender
     recommender -- "one line per container" --> log[Job log]
     recommender -. "staged off" .-> issue[HOME issue]
@@ -20,8 +20,9 @@ workload when they have no pod label. Each query accepts up to 32 series.
 The reviewer profile tracks the largest pod. The Codex profile forecasts
 each pod using that pod's preceding CPU usage as an optional signal. Both
 match no pod since commit `03a9ee777b` removed the two pools on 2026-12-15.
-The Hindsight profile forecasts the API pod from memory alone. It idles near
-200 MiB and bursts to about 3 GiB, so its request is far below its limit.
+The Hindsight profile forecasts the API pod from memory alone. In the week to
+2026-12-23 that pod used 335 MiB at the median and 402 MiB at the peak, with
+samples for 67% of the week. Its 3 GiB limit leaves room for bursts.
 Each batch publishes six five-minute p90 predictions and a rolling p90
 baseline. Missing observations stay missing. A missing or sparse optional
 signal leaves the memory-only prediction available. A profile can set the
@@ -63,7 +64,9 @@ often there, and it wasted more headroom.
 The CronJob `capacity-recommender` runs every Wednesday at 08:15 UTC. It
 proposes a memory request for each container in `recommender.workloads`: the
 seven-day 99th percentile of the largest pod plus `margin`, rounded up to
-32 MiB. The workload's `min` and `max` and the live memory limit bound it.
+32 MiB. The percentile ignores the highest 100 minutes of the week, so a
+smaller request must also cover the peak. A peak alone never raises a request.
+The workload's `min` and `max` and the live memory limit bound it.
 
 ```mermaid
 flowchart TD
@@ -79,9 +82,13 @@ flowchart TD
     gate -- yes --> issue[HOME issue in Backlog]
 ```
 
-Evidence is weak in three cases: samples cover less than 90% of the week, the
-running pods have different requests, or a container that would shrink had an
-OOM kill.
+Evidence is weak in four cases:
+
+- Samples cover less than 90% of the week.
+- No running pod shows a memory request.
+- The running pods have different requests.
+- A container that would shrink had an OOM kill in the seven days. If another
+  exit followed an older kill, the hold can last up to seven days longer.
 
 **Why.** The forecasts do not set the request. They reach 30 minutes ahead, and
 a request in Git stays for weeks. The 99th percentile plus 10% is the rule for
