@@ -396,6 +396,15 @@ go_sdk.nogo(nogo = "//bazel/tools/lint:nogo")
 go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
 go_deps.from_file(go_mod = "//:go.mod")
 
+# grpc-gateway's BUILD file loads //buildifier:def.bzl from buildtools.
+# The v1 Go compatibility module omits that rule. Generate BUILD files
+# from grpc-gateway's Go sources until upstream removes the load.
+go_deps.gazelle_override(
+    build_file_generation = "clean",
+    directives = ["gazelle:proto disable"],
+    path = "github.com/grpc-ecosystem/grpc-gateway/v2",
+)
+
 # Fix for konnectivity-client proto generation issue
 # Use the upstream BUILD files instead of gazelle-generated ones
 go_deps.gazelle_override(
