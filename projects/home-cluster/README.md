@@ -2254,12 +2254,12 @@ the first recoverability point advances in Prometheus and the alert clears.
 
 #### ArgoCDAppStuck
 
-For an app the [healer](../../docs/runbooks/argocd-outofsync.md#healer) covers, the healer acts first and ArgoCDAppStuck pages no one. When the healer gives up, ArgoCDHealFailed pages. When the healer is down, ArgoCDAppStuck pages as before.
+For an app the [healer](../../docs/runbooks/argocd-outofsync.md#healer) covers, the healer acts first and holds back ArgoCDAppStuck for at most one hour. When the healer gives up, ArgoCDHealFailed and ArgoCDAppStuck page. When the healer is down, ArgoCDAppStuck pages as before.
 
 Every Application retries a failed automated sync without limit
 (`retry.limit: -1`) with backoff. `retry.refresh: true` makes each retry
 read the latest commit, so a fix on main ends the loop. That does not work for
-an Application that pins a chart version: after the fix,
+a new chart version or inline Helm value of the Application: after the fix,
 [terminate the old operation](../../docs/runbooks/argocd-outofsync.md#stuck-sync-operation).
 The alert fires when the retries do not succeed within 1 h (HOME-950). kube-state-metrics
 reads each Application's sync status, health and operation phase

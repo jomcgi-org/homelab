@@ -77,22 +77,22 @@ tests:
               severity: warning
               name: software-factory
             exp_annotations:
-              action: "Open the app in Argo CD and read the failing resource in the sync result. Land the fix on main (the retries pick it up), or fix it in place, press Terminate, then Sync."
+              action: "Open the app in Argo CD and read the failing resource in the sync result. Land the fix on main. The retries pick it up, unless it is a new chart version or inline Helm value: then press Terminate. For a fix in place, press Terminate, then Sync."
               graph: 'max by (phase) (argocd_application_operation_phase{job="kube-state-metrics",name="software-factory"})'
               threshold: "1"
               runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
               summary: "Argo CD app software-factory has been stuck for over 1 h (threshold 1 h): sync OutOfSync, health Healthy, last operation Running"
-              description: 'Argo CD retries failed automated syncs indefinitely against the latest revision. Land the fix on main. After a fix outside Git, check the app. If it still needs a sync, terminate any running operation and wait for it to finish. Sync only if the app still needs it. Runbook: projects/home-cluster/README.md, "Alerts".'
+              description: 'Argo CD retries failed automated syncs indefinitely. Each retry reads the latest commit, but keeps the chart version and the inline Helm values of the first try. Land the fix on main. After a fix outside Git, check the app. If it still needs a sync, terminate any running operation and wait for it to finish. Sync only if the app still needs it. Runbook: projects/home-cluster/README.md, "Alerts".'
           - exp_labels:
               severity: warning
               name: substrate
             exp_annotations:
-              action: "Open the app in Argo CD and read the failing resource in the sync result. Land the fix on main (the retries pick it up), or fix it in place, press Terminate, then Sync."
+              action: "Open the app in Argo CD and read the failing resource in the sync result. Land the fix on main. The retries pick it up, unless it is a new chart version or inline Helm value: then press Terminate. For a fix in place, press Terminate, then Sync."
               graph: 'max by (phase) (argocd_application_operation_phase{job="kube-state-metrics",name="substrate"})'
               threshold: "1"
               runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
               summary: "Argo CD app substrate has been stuck for over 1 h (threshold 1 h): sync Synced, health Degraded, last operation Succeeded"
-              description: 'Argo CD retries failed automated syncs indefinitely against the latest revision. Land the fix on main. After a fix outside Git, check the app. If it still needs a sync, terminate any running operation and wait for it to finish. Sync only if the app still needs it. Runbook: projects/home-cluster/README.md, "Alerts".'
+              description: 'Argo CD retries failed automated syncs indefinitely. Each retry reads the latest commit, but keeps the chart version and the inline Helm values of the first try. Land the fix on main. After a fix outside Git, check the app. If it still needs a sync, terminate any running operation and wait for it to finish. Sync only if the app still needs it. Runbook: projects/home-cluster/README.md, "Alerts".'
       - eval_time: 99m
         alertname: ArgoCDAppStuck
         exp_alerts:
@@ -100,22 +100,22 @@ tests:
               severity: warning
               name: software-factory
             exp_annotations:
-              action: "Open the app in Argo CD and read the failing resource in the sync result. Land the fix on main (the retries pick it up), or fix it in place, press Terminate, then Sync."
+              action: "Open the app in Argo CD and read the failing resource in the sync result. Land the fix on main. The retries pick it up, unless it is a new chart version or inline Helm value: then press Terminate. For a fix in place, press Terminate, then Sync."
               graph: 'max by (phase) (argocd_application_operation_phase{job="kube-state-metrics",name="software-factory"})'
               threshold: "1"
               runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
               summary: "Argo CD app software-factory has been stuck for over 1 h (threshold 1 h): sync OutOfSync, health Healthy, last operation Failed"
-              description: 'Argo CD retries failed automated syncs indefinitely against the latest revision. Land the fix on main. After a fix outside Git, check the app. If it still needs a sync, terminate any running operation and wait for it to finish. Sync only if the app still needs it. Runbook: projects/home-cluster/README.md, "Alerts".'
+              description: 'Argo CD retries failed automated syncs indefinitely. Each retry reads the latest commit, but keeps the chart version and the inline Helm values of the first try. Land the fix on main. After a fix outside Git, check the app. If it still needs a sync, terminate any running operation and wait for it to finish. Sync only if the app still needs it. Runbook: projects/home-cluster/README.md, "Alerts".'
           - exp_labels:
               severity: warning
               name: substrate
             exp_annotations:
-              action: "Open the app in Argo CD and read the failing resource in the sync result. Land the fix on main (the retries pick it up), or fix it in place, press Terminate, then Sync."
+              action: "Open the app in Argo CD and read the failing resource in the sync result. Land the fix on main. The retries pick it up, unless it is a new chart version or inline Helm value: then press Terminate. For a fix in place, press Terminate, then Sync."
               graph: 'max by (phase) (argocd_application_operation_phase{job="kube-state-metrics",name="substrate"})'
               threshold: "1"
               runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
               summary: "Argo CD app substrate has been stuck for over 1 h (threshold 1 h): sync Synced, health Degraded, last operation Succeeded"
-              description: 'Argo CD retries failed automated syncs indefinitely against the latest revision. Land the fix on main. After a fix outside Git, check the app. If it still needs a sync, terminate any running operation and wait for it to finish. Sync only if the app still needs it. Runbook: projects/home-cluster/README.md, "Alerts".'
+              description: 'Argo CD retries failed automated syncs indefinitely. Each retry reads the latest commit, but keeps the chart version and the inline Helm values of the first try. Land the fix on main. After a fix outside Git, check the app. If it still needs a sync, terminate any running operation and wait for it to finish. Sync only if the app still needs it. Runbook: projects/home-cluster/README.md, "Alerts".'
       - eval_time: 99m
         alertname: ArgoCDAppMetricsMissing
         exp_alerts: []
@@ -145,12 +145,51 @@ tests:
               severity: warning
               name: software-factory
             exp_annotations:
-              action: "Open the app in Argo CD and read the failing resource in the sync result. Land the fix on main (the retries pick it up), or fix it in place, press Terminate, then Sync."
+              action: "Open the app in Argo CD and read the failing resource in the sync result. Land the fix on main. The retries pick it up, unless it is a new chart version or inline Helm value: then press Terminate. For a fix in place, press Terminate, then Sync."
               graph: 'max by (phase) (argocd_application_operation_phase{job="kube-state-metrics",name="software-factory"})'
               threshold: "1"
               runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
               summary: "Argo CD app software-factory has been stuck for over 1 h (threshold 1 h): sync Unknown, health Healthy, last operation Succeeded"
-              description: 'Argo CD retries failed automated syncs indefinitely against the latest revision. Land the fix on main. After a fix outside Git, check the app. If it still needs a sync, terminate any running operation and wait for it to finish. Sync only if the app still needs it. Runbook: projects/home-cluster/README.md, "Alerts".'
+              description: 'Argo CD retries failed automated syncs indefinitely. Each retry reads the latest commit, but keeps the chart version and the inline Helm values of the first try. Land the fix on main. After a fix outside Git, check the app. If it still needs a sync, terminate any running operation and wait for it to finish. Sync only if the app still needs it. Runbook: projects/home-cluster/README.md, "Alerts".'
+
+  # The scrapes of kube-state-metrics fail from 30 to 38 min. The alert of each
+  # app still fires at 60 min. The app gone is deleted at 70 min and counts for 9
+  # more minutes. For the other apps, one state ends at 70 min, and the alert
+  # ends at once.
+  - interval: 1m
+    input_series:
+      - series: 'argocd_application_operation_phase{job="kube-state-metrics",name="failed",phase="Failed"}'
+        values: "1x29 stale _x8 1x30 0x30"
+      - series: 'argocd_application_sync_status{job="kube-state-metrics",name="failed",status="OutOfSync"}'
+        values: "1x29 stale _x8 1x61"
+      - series: 'argocd_application_operation_phase{job="kube-state-metrics",name="outofsync",phase="Error"}'
+        values: "1x29 stale _x8 1x61"
+      - series: 'argocd_application_sync_status{job="kube-state-metrics",name="outofsync",status="OutOfSync"}'
+        values: "1x29 stale _x8 1x30 0x30"
+      - series: 'argocd_application_operation_phase{job="kube-state-metrics",name="terminating",phase="Terminating"}'
+        values: "1x29 stale _x8 1x30 0x30"
+      - series: 'argocd_application_health_status{job="kube-state-metrics",name="missing",status="Missing"}'
+        values: "1x29 stale _x8 1x30 0x30"
+      - series: 'argocd_application_sync_status{job="kube-state-metrics",name="unknown",status="Unknown"}'
+        values: "1x29 stale _x8 1x30 0x30"
+      - series: 'argocd_application_operation_phase{job="kube-state-metrics",name="gone",phase="Failed"}'
+        values: "1x69 stale"
+      - series: 'argocd_application_operation_phase{job="kube-state-metrics",name="gone",phase="Running"}'
+        values: "1x69 stale"
+      - series: 'argocd_application_health_status{job="kube-state-metrics",name="gone",status="Degraded"}'
+        values: "1x69 stale"
+      - series: 'argocd_application_sync_status{job="kube-state-metrics",name="gone",status="Unknown"}'
+        values: "1x69 stale"
+    promql_expr_test:
+      - expr: 'sum by (name) (count_over_time(ALERTS{alertname="ArgoCDAppStuck",alertstate="firing"}[100m:1m]))'
+        eval_time: 99m
+        exp_samples:
+          - { labels: '{name="failed"}', value: 10 }
+          - { labels: '{name="outofsync"}', value: 10 }
+          - { labels: '{name="terminating"}', value: 10 }
+          - { labels: '{name="missing"}', value: 10 }
+          - { labels: '{name="unknown"}', value: 10 }
+          - { labels: '{name="gone"}', value: 19 }
 
   # ArgoCDAppMetricsMissing: no Application series at all.
   - interval: 1m
@@ -174,7 +213,7 @@ tests:
               summary: "Prometheus has 0 Argo CD Application status series (minimum 1), so ArgoCDAppStuck cannot fire"
 
   # Before activation, while the healer polls, and after it stops: the
-  # healer covers the app only while it is up and polled recently.
+  # healer covers the app only while its last poll is recent.
   - interval: 1m
     input_series:
       - series: 'argocd_healer_covering{job="sync-healer",name="grafana"}'
@@ -213,8 +252,112 @@ tests:
         eval_time: 6m
         exp_samples: [{ labels: "{}", value: 0 }]
 
+  # Each case below counts the covered minutes of a whole period.
+  #
+  # The app is Degraded from 10 to 160 min and from 301 min, so ArgoCDAppStuck
+  # fires from 70 to 160 min and from 361 min. The cover ends 1 h after each
+  # start and returns 2 h after the end of the first incident.
   - interval: 1m
     input_series:
+      - series: 'argocd_healer_covering{job="sync-healer",name="grafana"}'
+        values: "1x500"
+      - series: 'argocd_healer_last_poll_seconds{job="sync-healer"}'
+        values: "0+60x500"
+      - series: 'argocd_application_health_status{job="kube-state-metrics",name="grafana",status="Degraded"}'
+        values: "0x9 1x150 0x139 1x200"
+    promql_expr_test:
+      - expr: 'sum(count_over_time(ALERTS{alertname="ArgoCDHealerCovering"}[130m:1m]))'
+        eval_time: 129m
+        exp_samples: [{ labels: "{}", value: 130 }]
+      - expr: 'sum(count_over_time(ALERTS{alertname="ArgoCDHealerCovering"}[151m:1m]))'
+        eval_time: 280m
+        exp_samples: []
+      - expr: 'sum(count_over_time(ALERTS{alertname="ArgoCDHealerCovering"}[140m:1m]))'
+        eval_time: 420m
+        exp_samples: [{ labels: "{}", value: 140 }]
+      - expr: 'sum(count_over_time(ALERTS{alertname="ArgoCDHealerCovering"}[80m:1m]))'
+        eval_time: 500m
+        exp_samples: []
+
+  # The healer makes no poll from 77 to 81 min. The cover lapses for one
+  # evaluation, at 81 min, and ArgoCDAppStuck can page then. So the cover stays
+  # away until 2 h after the incident, which lasts from 0 to 100 min.
+  - interval: 1m
+    input_series:
+      - series: 'argocd_healer_covering{job="sync-healer",name="grafana"}'
+        values: "1x230"
+      - series: 'argocd_healer_last_poll_seconds{job="sync-healer"}'
+        values: "0+60x76 4560x4 4920+60x148"
+      - series: 'argocd_application_health_status{job="kube-state-metrics",name="grafana",status="Degraded"}'
+        values: "1x100 0x130"
+    promql_expr_test:
+      - expr: 'sum(count_over_time(ALERTS{alertname="ArgoCDHealerCovering"}[81m:1m]))'
+        eval_time: 80m
+        exp_samples: [{ labels: "{}", value: 81 }]
+      - expr: 'sum(count_over_time(ALERTS{alertname="ArgoCDHealerCovering"}[140m:1m]))'
+        eval_time: 220m
+        exp_samples: []
+      - expr: 'sum(count_over_time(ALERTS{alertname="ArgoCDHealerCovering"}[10m:1m]))'
+        eval_time: 230m
+        exp_samples: [{ labels: "{}", value: 10 }]
+
+  # Two short incidents, with the alert firing from 60 to 69 min and from 170 to
+  # 179 min. Within 2 h they count as one, so the second one has no cover.
+  - interval: 1m
+    input_series:
+      - series: 'argocd_healer_covering{job="sync-healer",name="grafana"}'
+        values: "1x310"
+      - series: 'argocd_healer_last_poll_seconds{job="sync-healer"}'
+        values: "0+60x310"
+      - series: 'argocd_application_health_status{job="kube-state-metrics",name="grafana",status="Degraded"}'
+        values: "1x69 0x39 1x69 0x130"
+    promql_expr_test:
+      - expr: 'sum(count_over_time(ALERTS{alertname="ArgoCDHealerCovering"}[120m:1m]))'
+        eval_time: 119m
+        exp_samples: [{ labels: "{}", value: 120 }]
+      - expr: 'sum(count_over_time(ALERTS{alertname="ArgoCDHealerCovering"}[180m:1m]))'
+        eval_time: 299m
+        exp_samples: []
+      - expr: 'sum(count_over_time(ALERTS{alertname="ArgoCDHealerCovering"}[10m:1m]))'
+        eval_time: 309m
+        exp_samples: [{ labels: "{}", value: 10 }]
+
+  # grafana and relay are stuck from the start, hikes from 20 min, so their
+  # alerts fire at 60 and 80 min. A new healer pod gives no samples from 75 to
+  # 78 min, which ends no cover. hikes is enrolled at 30 min and is covered after
+  # the cover of grafana ends. relay is enrolled at 70 min, when its alert is
+  # already out, and has no cover. trips leaves the enrollment at 100 min.
+  - interval: 1m
+    input_series:
+      - series: 'argocd_healer_covering{job="sync-healer",name="grafana"}'
+        values: "1x74 stale _x3 1x60"
+      - series: 'argocd_healer_covering{job="sync-healer",name="hikes"}'
+        values: "_x30 1x44 stale _x3 1x60"
+      - series: 'argocd_healer_covering{job="sync-healer",name="relay"}'
+        values: "_x70 1x4 stale _x3 1x60"
+      - series: 'argocd_healer_covering{job="sync-healer",name="trips"}'
+        values: "1x74 stale _x3 1x20 stale"
+      - series: 'argocd_healer_last_poll_seconds{job="sync-healer"}'
+        values: "0+60x74 stale _x3 4740+60x60"
+      - series: 'argocd_application_health_status{job="kube-state-metrics",name="grafana",status="Degraded"}'
+        values: "1x139"
+      - series: 'argocd_application_health_status{job="kube-state-metrics",name="hikes",status="Degraded"}'
+        values: "0x19 1x119"
+      - series: 'argocd_application_health_status{job="kube-state-metrics",name="relay",status="Degraded"}'
+        values: "1x139"
+    promql_expr_test:
+      - expr: 'sum by (name) (count_over_time(ALERTS{alertname="ArgoCDHealerCovering"}[140m:1m]))'
+        eval_time: 139m
+        exp_samples:
+          - { labels: '{name="grafana"}', value: 120 }
+          - { labels: '{name="hikes"}', value: 110 }
+          - { labels: '{name="trips"}', value: 104 }
+
+  # The healer gives up at 1 min. That ends the cover at once.
+  - interval: 1m
+    input_series:
+      - series: 'argocd_healer_covering{name="grafana",job="sync-healer"}'
+        values: "1 0x10"
       - series: 'argocd_healer_gave_up{name="grafana",job="sync-healer"}'
         values: "0 1x10"
       - series: 'up{job="sync-healer"}'
@@ -222,6 +365,9 @@ tests:
       - series: 'argocd_healer_last_poll_seconds{job="sync-healer"}'
         values: "0x12"
     promql_expr_test:
+      - expr: 'sum(count_over_time(ALERTS{alertname="ArgoCDHealerCovering"}[5m:1m]))'
+        eval_time: 4m
+        exp_samples: [{ labels: "{}", value: 1 }]
       - expr: 'ALERTS{alertname="ArgoCDHealFailed",alertstate="firing"}'
         eval_time: 1m
         exp_samples:
