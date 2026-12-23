@@ -48,3 +48,9 @@ filegroup(
     ],
     visibility = ["//projects:__pkg__"],
 )
+
+filegroup(
+    name = "policy_resources",
+    srcs = glob(["resources/*.yaml"]),
+    visibility = ["//projects/home-cluster/platform/network-policy/tests:__pkg__"],
+)
