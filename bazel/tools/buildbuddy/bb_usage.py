@@ -382,15 +382,32 @@ def _post_json(path, api_key, body):
         ) from error
 
 
-def _rfc3339(days_ago=0):
-    instant = _datetime.datetime.now(_datetime.timezone.utc) - _datetime.timedelta(
-        days=days_ago
-    )
+def _now():
+    return _datetime.datetime.now(_datetime.timezone.utc)
+
+
+def _rfc3339(instant):
     return instant.replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def _query(repo, days):
-    result = {"updated_after": _rfc3339(days), "updated_before": _rfc3339()}
+def _until_date(value):
+    """Read a UTC date. The window ends when that day starts."""
+    try:
+        day = _datetime.date.fromisoformat(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"{value} is not YYYY-MM-DD") from error
+    end = _datetime.datetime.combine(day, _datetime.time(), _datetime.timezone.utc)
+    if end > _now():
+        raise argparse.ArgumentTypeError(f"{value} is in the future")
+    return end
+
+
+def _query(repo, days, until=None):
+    end = until or _now()
+    result = {
+        "updated_after": _rfc3339(end - _datetime.timedelta(days=days)),
+        "updated_before": _rfc3339(end),
+    }
     if repo:
         result["repo_url"] = repo
     return result
@@ -442,6 +459,23 @@ def _get_group_id(api_key, explicit):
     )
 
 
+# A busy week has more than 50,000 invocations, so keep only the read fields.
+_INVOCATION_KEYS = (
+    "id",
+    "invocationId",
+    "role",
+    "command",
+    "pattern",
+    "branchName",
+    "success",
+    "cacheStats",
+)
+
+
+def _slim(inv):
+    return {key: inv[key] for key in _INVOCATION_KEYS if key in inv}
+
+
 def _search(api_key, group_id, query, maximum):
     body = {
         "request_context": {"group_id": group_id},
@@ -454,7 +488,7 @@ def _search(api_key, group_id, query, maximum):
         page = _post_json("/rpc/BuildBuddyService/SearchInvocation", api_key, body)
         entries = page.get("invocation", [])
         remaining = maximum - len(result)
-        result.extend(entries[:remaining])
+        result.extend(_slim(entry) for entry in entries[:remaining])
         token = page.get("nextPageToken")
         if not token:
             break
@@ -518,13 +552,23 @@ def _snapshot_files(out_dir):
     return sorted(Path(out_dir).glob("*.json"))
 
 
+def _snapshot_path(out_dir, end):
+    """Name a snapshot after the end of its window, so that names sort by time."""
+    path = Path(out_dir) / f"{end.date()}.json"
+    suffix = 2
+    while path.exists():
+        path = Path(out_dir) / f"{end.date()}-{suffix}.json"
+        suffix += 1
+    return path
+
+
 def _load(path):
     with open(path, encoding="utf-8") as stream:
         return json.load(stream)
 
 
 def _build_snapshot(api_key, group_id, args):
-    query = _query(args.repo, args.days)
+    query = _query(args.repo, args.days, args.until)
     invocations, truncated = _search(api_key, group_id, query, args.max_invocations)
     result = aggregate(invocations, args.days)
     result["top_invocations"] = top_invocations(invocations, 20)
@@ -532,7 +576,7 @@ def _build_snapshot(api_key, group_id, args):
     result.update(
         {
             "schema": SCHEMA_VERSION,
-            "captured_at": _rfc3339(),
+            "captured_at": _rfc3339(_now()),
             "repo": args.repo,
             "window": {
                 "days": args.days,
@@ -553,13 +597,19 @@ def _default_out_dir():
 
 def _parser():
     default_repo = _discover_repo()
+    until = {
+        "type": _until_date,
+        "metavar": "YYYY-MM-DD",
+        "help": "end the window at 00:00 UTC on this date (default: now)",
+    }
     parser = argparse.ArgumentParser(description="Measure BuildBuddy cache traffic")
     sub = parser.add_subparsers(dest="command", required=True)
     snap = sub.add_parser("snapshot")
     snap.add_argument("--days", type=float, default=7)
+    snap.add_argument("--until", **until)
     snap.add_argument("--repo", default=default_repo)
     snap.add_argument("--group-id")
-    snap.add_argument("--max-invocations", type=int, default=20000)
+    snap.add_argument("--max-invocations", type=int, default=100000)
     snap.add_argument("--out-dir", type=Path, default=_default_out_dir())
     snap.add_argument("--no-write", action="store_true")
     snap.add_argument("--baseline", type=Path)
@@ -571,13 +621,15 @@ def _parser():
     report.add_argument("--target-reduction", type=float, default=0.5)
     trend = sub.add_parser("trend")
     trend.add_argument("--days", type=float, default=30)
+    trend.add_argument("--until", **until)
     trend.add_argument("--repo", default=default_repo)
     trend.add_argument("--group-id")
     outliers = sub.add_parser("outliers")
     outliers.add_argument("--days", type=float, default=7)
+    outliers.add_argument("--until", **until)
     outliers.add_argument("--repo", default=default_repo)
     outliers.add_argument("--group-id")
-    outliers.add_argument("--max-invocations", type=int, default=20000)
+    outliers.add_argument("--max-invocations", type=int, default=100000)
     outliers.add_argument("--limit", type=int, default=25)
     outliers.add_argument("--min-gb", type=float, default=0.0)
     return parser
@@ -634,7 +686,8 @@ def main(argv=None):
             return 2
         group_id = _get_group_id(api_key, args.group_id)
         if args.command == "trend":
-            buckets, interval = _trend(api_key, group_id, _query(args.repo, args.days))
+            query = _query(args.repo, args.days, args.until)
+            buckets, interval = _trend(api_key, group_id, query)
             print("date builds download upload AC hit rate")
             if interval is not None:
                 print(f"bucket interval: {interval} (rolled up to days)")
@@ -647,7 +700,7 @@ def main(argv=None):
                 )
             return 0
         if args.command == "outliers":
-            query = _query(args.repo, args.days)
+            query = _query(args.repo, args.days, args.until)
             invocations, _ = _search(api_key, group_id, query, args.max_invocations)
             minimum = args.min_gb * 1_000_000_000
             invocations = [
@@ -672,14 +725,7 @@ def main(argv=None):
         )
         if not args.no_write:
             args.out_dir.mkdir(parents=True, exist_ok=True)
-            date_stem = (
-                _datetime.datetime.now(_datetime.timezone.utc).date().isoformat()
-            )
-            path = args.out_dir / f"{date_stem}.json"
-            suffix = 2
-            while path.exists():
-                path = args.out_dir / f"{date_stem}-{suffix}.json"
-                suffix += 1
+            path = _snapshot_path(args.out_dir, args.until or _now())
             path.write_text(
                 json.dumps(snapshot, indent=2, sort_keys=True) + "\n", encoding="utf-8"
             )

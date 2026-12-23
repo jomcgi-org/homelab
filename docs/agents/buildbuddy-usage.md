@@ -3,8 +3,8 @@
 BuildBuddy hosts this repo's remote cache, remote execution and Workflows on
 their free tier, and asked us to reduce what the Workflows runners download.
 This doc covers measuring that traffic, aiming a change at the largest source,
-and tracking the result. The measurement history is in the knowledge graph
-(search "buildbuddy").
+and tracking the result. The measurement history is in the committed snapshots
+and on HOME-1780.
 
 **Target: halve per-day download bytes** against the 2026-07-28 baseline in
 `bazel/tools/buildbuddy/snapshots/`. Run `trend` for the current figure before
@@ -19,6 +19,7 @@ and intuition is usually wrong. Requires `BUILDBUDDY_API_KEY`.
 python3 bazel/tools/buildbuddy/bb_usage.py trend --days 14     # per-day totals, fast
 python3 bazel/tools/buildbuddy/bb_usage.py outliers --days 7   # the tail, with URLs
 python3 bazel/tools/buildbuddy/bb_usage.py snapshot --days 7   # full measure, writes a snapshot
+python3 bazel/tools/buildbuddy/bb_usage.py snapshot --days 7 --until 2026-12-13  # 12-06 to 12-12, whole UTC days
 python3 bazel/tools/buildbuddy/bb_usage.py report              # newest vs baseline, offline
 ```
 
@@ -47,10 +48,11 @@ to the git origin; pass `--repo ""` for a window that spans an org move.
   tree.** Correlate against `casCacheHits`, not action count or cache misses.
   Commit size predicts nothing: look at what a commit invalidates. A multi-day
   gap in `trend` (cache eviction) can re-execute every test on its own.
-- **A cold runner restores its workspace snapshot**, so the restore size is
-  workspace content. `$HOME` on a runner is inside the workspace, and `disk:`
-  in `buildbuddy.yaml` is a reservation, not content. An early-exit step
-  cannot save a cold start, which is paid at spin-up.
+- **A cold runner restores its whole disk**, not only the workspace. That
+  includes `/home/buildbuddy/.cache` and Docker's images. A deleted file stays
+  in the snapshot until the snapshot key changes, for example through a new
+  `disk:` value in `buildbuddy.yaml`. That value is a reservation, not content.
+  An early-exit step cannot save a cold start, which is paid at spin-up.
 - **Full-suite fallbacks are logged.** Read the runner's `affected-targets:
   fallback to //... because` line for the reason. Exit 2 with no diff to
   explain it means a label the query lexer cannot parse (`+` in a SvelteKit
@@ -88,11 +90,12 @@ whole `sandbox` tree, which holds live per-action sandboxes.
 
 Each is a hypothesis to confirm against a real invocation first.
 
-1. **Shrink the runner snapshot**, the largest source. What is left is
-   `output-base/external` and `output-base/execroot`, both real. Before
-   deleting anything, ask whether it is rebuilt every run or reused: reused
-   content dropped here is re-fetched next run, which is download bytes again.
-   Read the `WORKSPACE ...:` lines in a recent pr-checks log first.
+1. **Shrink the runner snapshot**, the largest source. On 2026-12-23 the disk
+   held 50 GB, and about half was Bazel's repository cache or old Docker images
+   that no run used (#10515). #10523 proposes to remove both. Before deleting
+   anything, ask whether it is rebuilt every run or reused: reused content
+   dropped here is re-fetched next run, which is download bytes again. Read the
+   `WORKSPACE ...:` lines in a recent pr-checks log first.
 2. **Narrow the deleted-file fallback.** A deleted file can be mapped to a
    label from the base ref's tree, which still has the BUILD files. Deleting a
    BUILD file must still fall back, and that rule already fires first.
@@ -102,7 +105,10 @@ Each is a hypothesis to confirm against a real invocation first.
    a BUILD change falls back too. The queue runs `//...` before every merge,
    so a miss ejects one PR and cannot land untested code. Before the change,
    29% of merged PRs ran `//...` only because of a BUILD file, which was 25%
-   of download bytes.
+   of download bytes. In the 7 days after it, `//...` tests on PR branches fell
+   from 4.6 GB to 2.0 GB per merged PR. The total did not fall (15.7 GB before,
+   16.6 GB after), because runner restores grew from 4.3 GB to 8.6 GB. The week
+   had half as many runs, and 5.7% of them started cold instead of 2.4%.
 
 Removing or renaming a CI action has a trap: required status checks match by
 exact name, so a PR that deletes one blocks every PR, including itself. Flip
@@ -121,7 +127,8 @@ counts distort it) or by runner spin-ups.
 1. `snapshot --days 7`, then `outliers --days 7`. If a change landed inside
    the window, it is half old behaviour: measure the post-change window with
    `snapshot --days <N> --no-write`, and commit a snapshot only after 7 clean
-   days. `report` reads committed snapshots only.
+   days. `--until` can take that snapshot later: the window ends when that UTC
+   day starts. `report` reads committed snapshots only.
 2. Pick **one** lever. Open the invocations that motivate it and confirm the
    mechanism before writing code.
 3. Land it as a normal PR.

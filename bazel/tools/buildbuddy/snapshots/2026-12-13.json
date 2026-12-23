@@ -1,0 +1,4310 @@
+{
+  "bucket_interval": {
+    "count": "4",
+    "type": "INTERVAL_TYPE_HOUR"
+  },
+  "buckets": [
+    {
+      "action_cache_hits": 1217,
+      "action_cache_misses": 85,
+      "bucket_start": "2026-12-06T04:00:00+00:00",
+      "builds": 26,
+      "download_bytes": 160920673,
+      "upload_bytes": 9377408
+    },
+    {
+      "action_cache_hits": 20540,
+      "action_cache_misses": 4256,
+      "bucket_start": "2026-12-06T08:00:00+00:00",
+      "builds": 1161,
+      "download_bytes": 150875624177,
+      "upload_bytes": 273296788
+    },
+    {
+      "action_cache_hits": 8148,
+      "action_cache_misses": 1692,
+      "bucket_start": "2026-12-06T12:00:00+00:00",
+      "builds": 473,
+      "download_bytes": 48840433421,
+      "upload_bytes": 381383102
+    },
+    {
+      "action_cache_hits": 238,
+      "action_cache_misses": 40,
+      "bucket_start": "2026-12-06T16:00:00+00:00",
+      "builds": 32,
+      "download_bytes": 725070303,
+      "upload_bytes": 925001
+    },
+    {
+      "action_cache_hits": 25425,
+      "action_cache_misses": 5722,
+      "bucket_start": "2026-12-06T20:00:00+00:00",
+      "builds": 1241,
+      "download_bytes": 144230128553,
+      "upload_bytes": 2928025200
+    },
+    {
+      "action_cache_hits": 311388,
+      "action_cache_misses": 4986,
+      "bucket_start": "2026-12-07T00:00:00+00:00",
+      "builds": 1650,
+      "download_bytes": 651254498583,
+      "upload_bytes": 25374187692
+    },
+    {
+      "action_cache_hits": 130872,
+      "action_cache_misses": 2443,
+      "bucket_start": "2026-12-07T04:00:00+00:00",
+      "builds": 626,
+      "download_bytes": 43180431586,
+      "upload_bytes": 12025737708
+    },
+    {
+      "action_cache_hits": 230762,
+      "action_cache_misses": 7402,
+      "bucket_start": "2026-12-07T08:00:00+00:00",
+      "builds": 1793,
+      "download_bytes": 178246760840,
+      "upload_bytes": 22776595777
+    },
+    {
+      "action_cache_hits": 271623,
+      "action_cache_misses": 13283,
+      "bucket_start": "2026-12-07T12:00:00+00:00",
+      "builds": 2999,
+      "download_bytes": 193844804559,
+      "upload_bytes": 35010208055
+    },
+    {
+      "action_cache_hits": 47703,
+      "action_cache_misses": 5524,
+      "bucket_start": "2026-12-07T16:00:00+00:00",
+      "builds": 1155,
+      "download_bytes": 104986577494,
+      "upload_bytes": 5079829235
+    },
+    {
+      "action_cache_hits": 11618,
+      "action_cache_misses": 1917,
+      "bucket_start": "2026-12-08T00:00:00+00:00",
+      "builds": 408,
+      "download_bytes": 330227890650,
+      "upload_bytes": 1097499078
+    },
+    {
+      "action_cache_hits": 212,
+      "action_cache_misses": 115,
+      "bucket_start": "2026-12-08T04:00:00+00:00",
+      "builds": 10,
+      "download_bytes": 2657785676,
+      "upload_bytes": 18485561
+    },
+    {
+      "action_cache_hits": 3978,
+      "action_cache_misses": 956,
+      "bucket_start": "2026-12-08T08:00:00+00:00",
+      "builds": 385,
+      "download_bytes": 69333587761,
+      "upload_bytes": 1307071104
+    },
+    {
+      "action_cache_hits": 19476,
+      "action_cache_misses": 10725,
+      "bucket_start": "2026-12-08T16:00:00+00:00",
+      "builds": 263,
+      "download_bytes": 407783846802,
+      "upload_bytes": 10906322013
+    },
+    {
+      "action_cache_hits": 60264,
+      "action_cache_misses": 2857,
+      "bucket_start": "2026-12-08T20:00:00+00:00",
+      "builds": 312,
+      "download_bytes": 344822740658,
+      "upload_bytes": 4536057568
+    },
+    {
+      "action_cache_hits": 236302,
+      "action_cache_misses": 10651,
+      "bucket_start": "2026-12-09T00:00:00+00:00",
+      "builds": 2906,
+      "download_bytes": 521276959454,
+      "upload_bytes": 8112477790
+    },
+    {
+      "action_cache_hits": 63918,
+      "action_cache_misses": 7611,
+      "bucket_start": "2026-12-09T04:00:00+00:00",
+      "builds": 2181,
+      "download_bytes": 76683855509,
+      "upload_bytes": 4772981944
+    },
+    {
+      "action_cache_hits": 30157,
+      "action_cache_misses": 7669,
+      "bucket_start": "2026-12-09T08:00:00+00:00",
+      "builds": 1809,
+      "download_bytes": 51373048546,
+      "upload_bytes": 4253342951
+    },
+    {
+      "action_cache_hits": 14070,
+      "action_cache_misses": 5716,
+      "bucket_start": "2026-12-09T12:00:00+00:00",
+      "builds": 1390,
+      "download_bytes": 40890850534,
+      "upload_bytes": 4147075732
+    },
+    {
+      "action_cache_hits": 1077,
+      "action_cache_misses": 578,
+      "bucket_start": "2026-12-09T16:00:00+00:00",
+      "builds": 161,
+      "download_bytes": 2169446552,
+      "upload_bytes": 69168970
+    },
+    {
+      "action_cache_hits": 539,
+      "action_cache_misses": 280,
+      "bucket_start": "2026-12-09T20:00:00+00:00",
+      "builds": 93,
+      "download_bytes": 73263919939,
+      "upload_bytes": 2619521
+    },
+    {
+      "action_cache_hits": 47670,
+      "action_cache_misses": 5850,
+      "bucket_start": "2026-12-10T00:00:00+00:00",
+      "builds": 1097,
+      "download_bytes": 568516196235,
+      "upload_bytes": 5912555107
+    },
+    {
+      "action_cache_hits": 13450,
+      "action_cache_misses": 4336,
+      "bucket_start": "2026-12-10T04:00:00+00:00",
+      "builds": 572,
+      "download_bytes": 162607983667,
+      "upload_bytes": 3217342881
+    },
+    {
+      "action_cache_hits": 16149,
+      "action_cache_misses": 6835,
+      "bucket_start": "2026-12-10T08:00:00+00:00",
+      "builds": 352,
+      "download_bytes": 192288164124,
+      "upload_bytes": 2624913422
+    },
+    {
+      "action_cache_hits": 241,
+      "action_cache_misses": 108,
+      "bucket_start": "2026-12-10T12:00:00+00:00",
+      "builds": 25,
+      "download_bytes": 3014916263,
+      "upload_bytes": 122914131
+    },
+    {
+      "action_cache_hits": 8544,
+      "action_cache_misses": 2210,
+      "bucket_start": "2026-12-10T20:00:00+00:00",
+      "builds": 306,
+      "download_bytes": 242821696240,
+      "upload_bytes": 1169329755
+    },
+    {
+      "action_cache_hits": 20980,
+      "action_cache_misses": 1823,
+      "bucket_start": "2026-12-11T00:00:00+00:00",
+      "builds": 358,
+      "download_bytes": 148795432070,
+      "upload_bytes": 1100783254
+    },
+    {
+      "action_cache_hits": 14926,
+      "action_cache_misses": 2750,
+      "bucket_start": "2026-12-11T04:00:00+00:00",
+      "builds": 452,
+      "download_bytes": 132388923683,
+      "upload_bytes": 1372782282
+    },
+    {
+      "action_cache_hits": 46900,
+      "action_cache_misses": 9793,
+      "bucket_start": "2026-12-11T08:00:00+00:00",
+      "builds": 410,
+      "download_bytes": 433688130871,
+      "upload_bytes": 5169475887
+    },
+    {
+      "action_cache_hits": 37110,
+      "action_cache_misses": 1579,
+      "bucket_start": "2026-12-11T12:00:00+00:00",
+      "builds": 445,
+      "download_bytes": 54101682115,
+      "upload_bytes": 611410214
+    },
+    {
+      "action_cache_hits": 306,
+      "action_cache_misses": 78,
+      "bucket_start": "2026-12-11T16:00:00+00:00",
+      "builds": 78,
+      "download_bytes": 1805382836,
+      "upload_bytes": 16537636
+    },
+    {
+      "action_cache_hits": 42350,
+      "action_cache_misses": 13971,
+      "bucket_start": "2026-12-11T20:00:00+00:00",
+      "builds": 3119,
+      "download_bytes": 856017822190,
+      "upload_bytes": 14109585332
+    },
+    {
+      "action_cache_hits": 23055,
+      "action_cache_misses": 4046,
+      "bucket_start": "2026-12-12T00:00:00+00:00",
+      "builds": 830,
+      "download_bytes": 50947246086,
+      "upload_bytes": 2472751744
+    },
+    {
+      "action_cache_hits": 15813,
+      "action_cache_misses": 3143,
+      "bucket_start": "2026-12-12T04:00:00+00:00",
+      "builds": 1068,
+      "download_bytes": 44075947184,
+      "upload_bytes": 1981976414
+    },
+    {
+      "action_cache_hits": 9140,
+      "action_cache_misses": 1456,
+      "bucket_start": "2026-12-12T08:00:00+00:00",
+      "builds": 850,
+      "download_bytes": 25656641145,
+      "upload_bytes": 1576862029
+    },
+    {
+      "action_cache_hits": 54653,
+      "action_cache_misses": 17958,
+      "bucket_start": "2026-12-12T12:00:00+00:00",
+      "builds": 9375,
+      "download_bytes": 128943498731,
+      "upload_bytes": 4096155828
+    },
+    {
+      "action_cache_hits": 53254,
+      "action_cache_misses": 12191,
+      "bucket_start": "2026-12-12T16:00:00+00:00",
+      "builds": 7776,
+      "download_bytes": 89183632984,
+      "upload_bytes": 2501580480
+    },
+    {
+      "action_cache_hits": 62077,
+      "action_cache_misses": 6478,
+      "bucket_start": "2026-12-12T20:00:00+00:00",
+      "builds": 6342,
+      "download_bytes": 51424009709,
+      "upload_bytes": 1169498086
+    }
+  ],
+  "by_role": {
+    "CI": {
+      "download_bytes": 3157686364969,
+      "download_transferred_bytes": 1318441771848,
+      "invocations": 52002,
+      "upload_bytes": 192342995346,
+      "upload_transferred_bytes": 122876768814
+    },
+    "CI_RUNNER": {
+      "download_bytes": 2903835211627,
+      "download_transferred_bytes": 1022668393139,
+      "invocations": 2406,
+      "upload_bytes": 190860960,
+      "upload_transferred_bytes": 33672855
+    },
+    "HOSTED_BAZEL": {
+      "download_bytes": 548409328165,
+      "download_transferred_bytes": 154637074045,
+      "invocations": 127,
+      "upload_bytes": 4746636,
+      "upload_transferred_bytes": 584999
+    },
+    "LOCAL": {
+      "download_bytes": 14591788106,
+      "download_transferred_bytes": 14576950556,
+      "invocations": 18,
+      "upload_bytes": 567320,
+      "upload_transferred_bytes": 567320
+    }
+  },
+  "by_source": [
+    {
+      "command": "workflow run",
+      "download_bytes": 2903835211627,
+      "download_share": 0.43834633018220687,
+      "invocations": 2406,
+      "pattern": "pr-checks",
+      "role": "CI_RUNNER",
+      "upload_bytes": 190860960
+    },
+    {
+      "command": "test",
+      "download_bytes": 1366261507181,
+      "download_share": 0.20624301108548265,
+      "invocations": 1316,
+      "pattern": "//...",
+      "role": "CI",
+      "upload_bytes": 85562206853
+    },
+    {
+      "command": "build",
+      "download_bytes": 163510561533,
+      "download_share": 0.024682617769437355,
+      "invocations": 1948,
+      "pattern": "//bazel/images:push_all",
+      "role": "CI",
+      "upload_bytes": 8298967973
+    },
+    {
+      "command": "remote test //projects/factory/chart/...",
+      "download_bytes": 116077250288,
+      "download_share": 0.01752235680511548,
+      "invocations": 17,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 93170
+    },
+    {
+      "command": "query",
+      "download_bytes": 102681378962,
+      "download_share": 0.015500192802201867,
+      "invocations": 20325,
+      "pattern": "",
+      "role": "CI",
+      "upload_bytes": 0
+    },
+    {
+      "command": "remote run",
+      "download_bytes": 92744675428,
+      "download_share": 0.01400020495482089,
+      "invocations": 26,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 679067
+    },
+    {
+      "command": "test",
+      "download_bytes": 77920831157,
+      "download_share": 0.011762482335655938,
+      "invocations": 8,
+      "pattern": "//projects/factory/chart:package_test and 3 more",
+      "role": "CI",
+      "upload_bytes": 1005687717
+    },
+    {
+      "command": "test",
+      "download_bytes": 71977358883,
+      "download_share": 0.01086528980578512,
+      "invocations": 192,
+      "pattern": "//projects/factory/connector/dispatch:dispatch_test",
+      "role": "CI",
+      "upload_bytes": 12197816484
+    },
+    {
+      "command": "run",
+      "download_bytes": 61020721560,
+      "download_share": 0.009211338595866609,
+      "invocations": 2373,
+      "pattern": "//projects/factory/reviewer/cmd/check-invariants",
+      "role": "CI",
+      "upload_bytes": 3830075962
+    },
+    {
+      "command": "test",
+      "download_bytes": 53384791867,
+      "download_share": 0.008058662388534412,
+      "invocations": 3,
+      "pattern": "//projects/factory/broker/cmd/broker:broker_test and 49 more",
+      "role": "CI",
+      "upload_bytes": 906989414
+    },
+    {
+      "command": "test",
+      "download_bytes": 45802753798,
+      "download_share": 0.00691412135206638,
+      "invocations": 4,
+      "pattern": "//projects/factory/broker/cmd/broker:broker_test and 15 more",
+      "role": "CI",
+      "upload_bytes": 1303517652
+    },
+    {
+      "command": "remote test //projects/factory/chart:chart_test",
+      "download_bytes": 44039265819,
+      "download_share": 0.006647915308135268,
+      "invocations": 5,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 13446
+    },
+    {
+      "command": "remote test //projects/factory/connector/kagent/...",
+      "download_bytes": 39868171980,
+      "download_share": 0.0060182708745081855,
+      "invocations": 4,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "test",
+      "download_bytes": 39032830181,
+      "download_share": 0.005892172461425616,
+      "invocations": 20,
+      "pattern": "//projects/factory/chart:package_test and 22 more",
+      "role": "CI",
+      "upload_bytes": 2238700863
+    },
+    {
+      "command": "test",
+      "download_bytes": 38550190810,
+      "download_share": 0.005819315986570501,
+      "invocations": 16,
+      "pattern": "//projects/jomcgi-site/chart:lint_test and 21 more",
+      "role": "CI",
+      "upload_bytes": 453555079
+    },
+    {
+      "command": "test",
+      "download_bytes": 36603730878,
+      "download_share": 0.005525489544690264,
+      "invocations": 6,
+      "pattern": "//projects/factory/chart/admission:admission_test and 30 mor",
+      "role": "CI",
+      "upload_bytes": 913944459
+    },
+    {
+      "command": "test",
+      "download_bytes": 31538976532,
+      "download_share": 0.004760943239874445,
+      "invocations": 3,
+      "pattern": "//projects/factory/connector/... and 1 more",
+      "role": "CI",
+      "upload_bytes": 1425862983
+    },
+    {
+      "command": "build",
+      "download_bytes": 30386406457,
+      "download_share": 0.004586957863351992,
+      "invocations": 11,
+      "pattern": "//bazel/tools/image:node_tar_darwin_arm64 and 10 more",
+      "role": "CI",
+      "upload_bytes": 349136
+    },
+    {
+      "command": "run",
+      "download_bytes": 30369141055,
+      "download_share": 0.004584351577163466,
+      "invocations": 22,
+      "pattern": "//bazel/tools/image:image.push",
+      "role": "CI",
+      "upload_bytes": 455705
+    },
+    {
+      "command": "test",
+      "download_bytes": 29926087974,
+      "download_share": 0.004517470821893798,
+      "invocations": 8,
+      "pattern": "//projects/factory/chart:package_test and 25 more",
+      "role": "CI",
+      "upload_bytes": 1069559848
+    },
+    {
+      "command": "test",
+      "download_bytes": 28766025338,
+      "download_share": 0.004342354411280682,
+      "invocations": 4,
+      "pattern": "//projects/hikes/deploy:template_test and 12 more",
+      "role": "CI",
+      "upload_bytes": 349224529
+    },
+    {
+      "command": "test",
+      "download_bytes": 27531613852,
+      "download_share": 0.004156014724146821,
+      "invocations": 4,
+      "pattern": "//projects/factory/run/... and 1 more",
+      "role": "CI",
+      "upload_bytes": 1152146839
+    },
+    {
+      "command": "test",
+      "download_bytes": 27070400626,
+      "download_share": 0.004086392617410495,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/itsaplan/... and 8 more",
+      "role": "CI",
+      "upload_bytes": 256932570
+    },
+    {
+      "command": "test",
+      "download_bytes": 25794112649,
+      "download_share": 0.003893731495066654,
+      "invocations": 2,
+      "pattern": "//projects/personal-mcp/... and 5 more",
+      "role": "CI",
+      "upload_bytes": 676387996
+    },
+    {
+      "command": "test",
+      "download_bytes": 25430902600,
+      "download_share": 0.0038389033865614043,
+      "invocations": 14,
+      "pattern": "//projects/home-cluster/platform/external-secrets/admission:",
+      "role": "CI",
+      "upload_bytes": 111996798
+    },
+    {
+      "command": "remote test //projects/factory/run/...",
+      "download_bytes": 25070213462,
+      "download_share": 0.0037844558203407657,
+      "invocations": 6,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 2177656
+    },
+    {
+      "command": "remote test //projects/home-cluster/platform/substrate/...",
+      "download_bytes": 23978949744,
+      "download_share": 0.003619724900304062,
+      "invocations": 4,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "test",
+      "download_bytes": 21989884035,
+      "download_share": 0.0033194669343766846,
+      "invocations": 12,
+      "pattern": "//projects/factory/chart:package_test and 7 more",
+      "role": "CI",
+      "upload_bytes": 1274676741
+    },
+    {
+      "command": "test",
+      "download_bytes": 21957868118,
+      "download_share": 0.003314633994935708,
+      "invocations": 4,
+      "pattern": "//projects/home-cluster/platform/substrate/... and 4 more",
+      "role": "CI",
+      "upload_bytes": 1503826573
+    },
+    {
+      "command": "test",
+      "download_bytes": 21118675731,
+      "download_share": 0.0031879543191450877,
+      "invocations": 4,
+      "pattern": "//projects/grimoire/...",
+      "role": "CI",
+      "upload_bytes": 52830063
+    },
+    {
+      "command": "test",
+      "download_bytes": 20854925868,
+      "download_share": 0.003148140150603708,
+      "invocations": 12,
+      "pattern": "//projects/factory/chart/...",
+      "role": "CI",
+      "upload_bytes": 2991740718
+    },
+    {
+      "command": "test",
+      "download_bytes": 18649658293,
+      "download_share": 0.00281524558940392,
+      "invocations": 3,
+      "pattern": "//projects/factory/chart/admission:admission_test and 6 more",
+      "role": "CI",
+      "upload_bytes": 33995095
+    },
+    {
+      "command": "test",
+      "download_bytes": 18598315051,
+      "download_share": 0.0028074951076891715,
+      "invocations": 2,
+      "pattern": "//bazel/tools/ci:shellcheck_test and 93 more",
+      "role": "CI",
+      "upload_bytes": 216904500
+    },
+    {
+      "command": "test",
+      "download_bytes": 18474924423,
+      "download_share": 0.002788868765276176,
+      "invocations": 9,
+      "pattern": "//projects/factory/chart:package_test and 28 more",
+      "role": "CI",
+      "upload_bytes": 1419653552
+    },
+    {
+      "command": "test",
+      "download_bytes": 18019874407,
+      "download_share": 0.0027201770214181653,
+      "invocations": 7,
+      "pattern": "//projects/factory/chart:package_test and 8 more",
+      "role": "CI",
+      "upload_bytes": 1367675345
+    },
+    {
+      "command": "test",
+      "download_bytes": 17596399102,
+      "download_share": 0.0026562516150706286,
+      "invocations": 11,
+      "pattern": "//projects/factory/chart:package_test and 15 more",
+      "role": "CI",
+      "upload_bytes": 1670432723
+    },
+    {
+      "command": "remote test //projects/factory/connector/itsaplan/...",
+      "download_bytes": 17514482530,
+      "download_share": 0.002643885958585188,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "test",
+      "download_bytes": 16909613725,
+      "download_share": 0.00255257842851192,
+      "invocations": 14,
+      "pattern": "//projects/factory/chart:package_test and 9 more",
+      "role": "CI",
+      "upload_bytes": 1431689732
+    },
+    {
+      "command": "test",
+      "download_bytes": 16374028022,
+      "download_share": 0.0024717294786582656,
+      "invocations": 5,
+      "pattern": "//projects/factory/chart/admission:admission_test and 28 mor",
+      "role": "CI",
+      "upload_bytes": 1052550396
+    },
+    {
+      "command": "remote test //projects/factory/connector/migrations:migrations_test",
+      "download_bytes": 15457837155,
+      "download_share": 0.00233342655337936,
+      "invocations": 2,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 44093
+    },
+    {
+      "command": "test",
+      "download_bytes": 15381398638,
+      "download_share": 0.002321887832698049,
+      "invocations": 1,
+      "pattern": "//projects/grimoire/api/grimoire/...",
+      "role": "CI",
+      "upload_bytes": 25954317
+    },
+    {
+      "command": "remote test //projects/home-cluster/platform/substrate/resources:resources_test",
+      "download_bytes": 15134253338,
+      "download_share": 0.002284580193875086,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "query",
+      "download_bytes": 14591788106,
+      "download_share": 0.0022026927497300003,
+      "invocations": 16,
+      "pattern": "",
+      "role": "LOCAL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "test",
+      "download_bytes": 13902402302,
+      "download_share": 0.002098627017606794,
+      "invocations": 3,
+      "pattern": "//projects/factory/broker/cmd/broker:broker_test and 44 more",
+      "role": "CI",
+      "upload_bytes": 1008754278
+    },
+    {
+      "command": "remote test //projects/grimoire/api/grimoire/...",
+      "download_bytes": 13635008838,
+      "download_share": 0.002058262831929248,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "remote test //projects/personal-mcp/...",
+      "download_bytes": 13613662236,
+      "download_share": 0.002055040471166112,
+      "invocations": 4,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "remote test //projects/grimoire/...",
+      "download_bytes": 13536740351,
+      "download_share": 0.0020434287840202852,
+      "invocations": 3,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "remote test //projects/factory/connector/dispatch:dispatch_test",
+      "download_bytes": 13413788040,
+      "download_share": 0.0020248686074309003,
+      "invocations": 3,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 92987
+    },
+    {
+      "command": "test",
+      "download_bytes": 13379091545,
+      "download_share": 0.0020196310232895765,
+      "invocations": 8,
+      "pattern": "//bazel/tla:lint_spec_test and 82 more",
+      "role": "CI",
+      "upload_bytes": 424903303
+    },
+    {
+      "command": "remote test //projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision:provision_test",
+      "download_bytes": 13061665587,
+      "download_share": 0.001971714218907309,
+      "invocations": 4,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 81120
+    },
+    {
+      "command": "test",
+      "download_bytes": 12851621025,
+      "download_share": 0.0019400070949772835,
+      "invocations": 13,
+      "pattern": "//projects/grimoire/api/auth/platform:browser_identity_test ",
+      "role": "CI",
+      "upload_bytes": 61733954
+    },
+    {
+      "command": "test",
+      "download_bytes": 12673161845,
+      "download_share": 0.001913067919390768,
+      "invocations": 1,
+      "pattern": "//projects/home-cluster/platform/t3-ate/... and 13 more",
+      "role": "CI",
+      "upload_bytes": 107874273
+    },
+    {
+      "command": "remote test //projects/home-cluster/platform/t3-ate/...",
+      "download_bytes": 12188931994,
+      "download_share": 0.0018399713547852308,
+      "invocations": 2,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "remote test //projects/grimoire/data/...",
+      "download_bytes": 11545406590,
+      "download_share": 0.0017428284459545433,
+      "invocations": 2,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "remote test //projects/factory/connector/...",
+      "download_bytes": 11536990237,
+      "download_share": 0.001741557961515104,
+      "invocations": 5,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "remote test //projects/factory/connector/cmd/connector:connector_test",
+      "download_bytes": 11230620037,
+      "download_share": 0.001695310071032385,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "remote test //projects/factory/harness/claude:all",
+      "download_bytes": 11009472838,
+      "download_share": 0.0016619269566174972,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "run",
+      "download_bytes": 10963853146,
+      "download_share": 0.0016550404692258665,
+      "invocations": 1897,
+      "pattern": "//bazel/tools/format:format",
+      "role": "CI",
+      "upload_bytes": 101884791
+    },
+    {
+      "command": "test",
+      "download_bytes": 10563169941,
+      "download_share": 0.0015945556277396356,
+      "invocations": 9,
+      "pattern": "//projects/factory/chart:package_test and 12 more",
+      "role": "CI",
+      "upload_bytes": 3921546034
+    },
+    {
+      "command": "test",
+      "download_bytes": 10386676467,
+      "download_share": 0.0015679131838711828,
+      "invocations": 3,
+      "pattern": "//bazel/tla:lint_spec_test and 37 more",
+      "role": "CI",
+      "upload_bytes": 430173918
+    },
+    {
+      "command": "test",
+      "download_bytes": 10313991876,
+      "download_share": 0.001556941134356089,
+      "invocations": 2,
+      "pattern": "//projects/factory/chart/admission:admission_test and 49 mor",
+      "role": "CI",
+      "upload_bytes": 141903312
+    },
+    {
+      "command": "test",
+      "download_bytes": 10306815880,
+      "download_share": 0.0015558578871045206,
+      "invocations": 5,
+      "pattern": "//projects/factory/chart/admission:admission_test and 33 mor",
+      "role": "CI",
+      "upload_bytes": 2415359666
+    },
+    {
+      "command": "test",
+      "download_bytes": 10132291239,
+      "download_share": 0.001529512646988139,
+      "invocations": 4,
+      "pattern": "//projects/factory/chart:package_test and 31 more",
+      "role": "CI",
+      "upload_bytes": 2267091220
+    },
+    {
+      "command": "test",
+      "download_bytes": 10092483714,
+      "download_share": 0.0015235035310343416,
+      "invocations": 2,
+      "pattern": "//projects/factory/chart/admission:admission_test and 27 mor",
+      "role": "CI",
+      "upload_bytes": 183677231
+    },
+    {
+      "command": "remote test //projects/factory/chart:reviewer_test",
+      "download_bytes": 9727388037,
+      "download_share": 0.0014683907789272172,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "remote test //projects/home-cluster/platform/substrate/gvisor-fork/...",
+      "download_bytes": 9471377330,
+      "download_share": 0.0014297448690451873,
+      "invocations": 2,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "test",
+      "download_bytes": 9199145807,
+      "download_share": 0.0013886503576937314,
+      "invocations": 2,
+      "pattern": "//projects/factory-storyboard:runtime_test and 28 more",
+      "role": "CI",
+      "upload_bytes": 146834881
+    },
+    {
+      "command": "remote test //bazel/tools/ci:pr_content_scan_test",
+      "download_bytes": 8981717228,
+      "download_share": 0.001355828584853536,
+      "invocations": 2,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 41108
+    },
+    {
+      "command": "test",
+      "download_bytes": 8849340912,
+      "download_share": 0.0013358458144506907,
+      "invocations": 5,
+      "pattern": "//projects/home-cluster/platform/substrate/egress-scan/detec",
+      "role": "CI",
+      "upload_bytes": 54872665
+    },
+    {
+      "command": "test",
+      "download_bytes": 8660208600,
+      "download_share": 0.001307295483993879,
+      "invocations": 1,
+      "pattern": "//bazel/tools/ci:shellcheck_test and 20 more",
+      "role": "CI",
+      "upload_bytes": 296174009
+    },
+    {
+      "command": "test",
+      "download_bytes": 8632443211,
+      "download_share": 0.0013031041799124701,
+      "invocations": 4,
+      "pattern": "//projects/factory/connector/kagent/... and 4 more",
+      "role": "CI",
+      "upload_bytes": 1480071587
+    },
+    {
+      "command": "test",
+      "download_bytes": 8506290187,
+      "download_share": 0.0012840608420225063,
+      "invocations": 6,
+      "pattern": "//projects/factory/chart:package_test and 2 more",
+      "role": "CI",
+      "upload_bytes": 261970570
+    },
+    {
+      "command": "test",
+      "download_bytes": 8264444268,
+      "download_share": 0.00124755316740009,
+      "invocations": 7,
+      "pattern": "//projects/factory/chart/admission:admission_test and 24 mor",
+      "role": "CI",
+      "upload_bytes": 661344302
+    },
+    {
+      "command": "test",
+      "download_bytes": 8188490371,
+      "download_share": 0.0012360876021780425,
+      "invocations": 8,
+      "pattern": "//projects/factory/chart:package_test and 20 more",
+      "role": "CI",
+      "upload_bytes": 353904931
+    },
+    {
+      "command": "test",
+      "download_bytes": 7787517944,
+      "download_share": 0.001175559101395375,
+      "invocations": 14,
+      "pattern": "//projects/factory/chart/admission:admission_test and 41 mor",
+      "role": "CI",
+      "upload_bytes": 1957572369
+    },
+    {
+      "command": "test",
+      "download_bytes": 7714053310,
+      "download_share": 0.0011644693010571402,
+      "invocations": 2,
+      "pattern": "//projects/home-cluster/platform/substrate/gvisor-fork/... a",
+      "role": "CI",
+      "upload_bytes": 520936897
+    },
+    {
+      "command": "test",
+      "download_bytes": 7570517684,
+      "download_share": 0.0011428019851379794,
+      "invocations": 1,
+      "pattern": "//projects/factory/chart/admission:admission_test and 39 mor",
+      "role": "CI",
+      "upload_bytes": 311259471
+    },
+    {
+      "command": "test",
+      "download_bytes": 7526113473,
+      "download_share": 0.001136098979795751,
+      "invocations": 9,
+      "pattern": "//projects/factory/chart/admission:admission_test and 32 mor",
+      "role": "CI",
+      "upload_bytes": 340237418
+    },
+    {
+      "command": "test",
+      "download_bytes": 7516999224,
+      "download_share": 0.0011347231449737474,
+      "invocations": 12,
+      "pattern": "//projects/factory/chart/admission:admission_test and 23 mor",
+      "role": "CI",
+      "upload_bytes": 1887631125
+    },
+    {
+      "command": "test",
+      "download_bytes": 7322615619,
+      "download_share": 0.001105380109405418,
+      "invocations": 2,
+      "pattern": "//projects/personal-mcp/... and 4 more",
+      "role": "CI",
+      "upload_bytes": 42636458
+    },
+    {
+      "command": "test",
+      "download_bytes": 7292468549,
+      "download_share": 0.0011008292804026794,
+      "invocations": 12,
+      "pattern": "//projects/factory/chart/admission:admission_test and 45 mor",
+      "role": "CI",
+      "upload_bytes": 543092868
+    },
+    {
+      "command": "test",
+      "download_bytes": 7244300036,
+      "download_share": 0.0010935580375927084,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/migrations:all and 2 more",
+      "role": "CI",
+      "upload_bytes": 53378309
+    },
+    {
+      "command": "test",
+      "download_bytes": 7150139266,
+      "download_share": 0.001079344067112784,
+      "invocations": 7,
+      "pattern": "//projects/factory/chart/admission:admission_test and 25 mor",
+      "role": "CI",
+      "upload_bytes": 663691047
+    },
+    {
+      "command": "test",
+      "download_bytes": 7085340776,
+      "download_share": 0.0010695624582325288,
+      "invocations": 3,
+      "pattern": "//projects/factory/connector/dispatch:dispatch_test and 3 mo",
+      "role": "CI",
+      "upload_bytes": 519592503
+    },
+    {
+      "command": "test",
+      "download_bytes": 6912062241,
+      "download_share": 0.0010434053231401276,
+      "invocations": 8,
+      "pattern": "//bazel/tools/format/readme_structure:check_readme_structure",
+      "role": "CI",
+      "upload_bytes": 100401035
+    },
+    {
+      "command": "test",
+      "download_bytes": 6860209702,
+      "download_share": 0.0010355779608675472,
+      "invocations": 2,
+      "pattern": "//bazel/tools/ci:shellcheck_test and 22 more",
+      "role": "CI",
+      "upload_bytes": 52918483
+    },
+    {
+      "command": "build",
+      "download_bytes": 6816911451,
+      "download_share": 0.001029041904911905,
+      "invocations": 53,
+      "pattern": "//projects/factory/connector/image:connector_tar_amd64",
+      "role": "CI",
+      "upload_bytes": 2279644
+    },
+    {
+      "command": "test",
+      "download_bytes": 6781740059,
+      "download_share": 0.0010237326330397034,
+      "invocations": 7,
+      "pattern": "//projects/factory/chart:package_test and 23 more",
+      "role": "CI",
+      "upload_bytes": 986713840
+    },
+    {
+      "command": "test",
+      "download_bytes": 6691533557,
+      "download_share": 0.0010101155762067438,
+      "invocations": 3,
+      "pattern": "//projects/factory/chart:broker_ingress_test and 29 more",
+      "role": "CI",
+      "upload_bytes": 540733479
+    },
+    {
+      "command": "test",
+      "download_bytes": 6401189334,
+      "download_share": 0.0009662868754140618,
+      "invocations": 14,
+      "pattern": "//projects/factory/connector/cmd/connector:connector_test",
+      "role": "CI",
+      "upload_bytes": 754728973
+    },
+    {
+      "command": "test",
+      "download_bytes": 6256259296,
+      "download_share": 0.0009444090670466674,
+      "invocations": 8,
+      "pattern": "//projects/factory/chart:package_test and 19 more",
+      "role": "CI",
+      "upload_bytes": 2580480760
+    },
+    {
+      "command": "test",
+      "download_bytes": 6255888956,
+      "download_share": 0.0009443531626415999,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/planner:planner_test and 1 more",
+      "role": "CI",
+      "upload_bytes": 158060482
+    },
+    {
+      "command": "test",
+      "download_bytes": 5937636707,
+      "download_share": 0.0008963116261030234,
+      "invocations": 5,
+      "pattern": "//projects/grimoire/api/...",
+      "role": "CI",
+      "upload_bytes": 4311288
+    },
+    {
+      "command": "test",
+      "download_bytes": 5645092070,
+      "download_share": 0.000852150763417022,
+      "invocations": 4,
+      "pattern": "//projects/factory/chart:package_test and 10 more",
+      "role": "CI",
+      "upload_bytes": 556527705
+    },
+    {
+      "command": "test",
+      "download_bytes": 5639843021,
+      "download_share": 0.0008513583970468906,
+      "invocations": 2,
+      "pattern": "//projects/grimoire/api/grimoire:web_test and 7 more",
+      "role": "CI",
+      "upload_bytes": 37840117
+    },
+    {
+      "command": "test",
+      "download_bytes": 5274661740,
+      "download_share": 0.0007962327226502716,
+      "invocations": 1,
+      "pattern": "//projects/factory/broker/cmd/broker:broker_test and 7 more",
+      "role": "CI",
+      "upload_bytes": 38998618
+    },
+    {
+      "command": "test",
+      "download_bytes": 5071858643,
+      "download_share": 0.0007656187287970435,
+      "invocations": 6,
+      "pattern": "//bazel/tools/ci:shellcheck_test and 62 more",
+      "role": "CI",
+      "upload_bytes": 1638599138
+    },
+    {
+      "command": "test",
+      "download_bytes": 4963677278,
+      "download_share": 0.0007492882896068382,
+      "invocations": 1,
+      "pattern": "//projects/grimoire/campaign/... and 3 more",
+      "role": "CI",
+      "upload_bytes": 41021354
+    },
+    {
+      "command": "test",
+      "download_bytes": 4725767811,
+      "download_share": 0.000713374839230078,
+      "invocations": 7,
+      "pattern": "//projects/factory/chart:package_test and 21 more",
+      "role": "CI",
+      "upload_bytes": 1232793017
+    },
+    {
+      "command": "test",
+      "download_bytes": 4610242299,
+      "download_share": 0.0006959357696765247,
+      "invocations": 3,
+      "pattern": "//projects/factory/chart/admission:admission_test and 42 mor",
+      "role": "CI",
+      "upload_bytes": 269304771
+    },
+    {
+      "command": "test",
+      "download_bytes": 4460133701,
+      "download_share": 0.0006732762355546732,
+      "invocations": 2,
+      "pattern": "//projects/factory/connector/... and 3 more",
+      "role": "CI",
+      "upload_bytes": 387732902
+    },
+    {
+      "command": "build",
+      "download_bytes": 4229555300,
+      "download_share": 0.0006384694409084299,
+      "invocations": 68,
+      "pattern": "@goose//:amd64",
+      "role": "CI",
+      "upload_bytes": 2409353344
+    },
+    {
+      "command": "test",
+      "download_bytes": 4120421094,
+      "download_share": 0.0006219951662988024,
+      "invocations": 2,
+      "pattern": "//projects/factory-storyboard/chart:lint_test and 54 more",
+      "role": "CI",
+      "upload_bytes": 297122954
+    },
+    {
+      "command": "test",
+      "download_bytes": 4116986455,
+      "download_share": 0.0006214766928692075,
+      "invocations": 4,
+      "pattern": "//projects/factory/chart/admission:admission_test and 36 mor",
+      "role": "CI",
+      "upload_bytes": 977115060
+    },
+    {
+      "command": "test",
+      "download_bytes": 4075311500,
+      "download_share": 0.0006151856803793757,
+      "invocations": 1,
+      "pattern": "//projects/factory/broker/cmd/broker:broker_test and 14 more",
+      "role": "CI",
+      "upload_bytes": 112223372
+    },
+    {
+      "command": "test",
+      "download_bytes": 4063458372,
+      "download_share": 0.0006133964000720167,
+      "invocations": 8,
+      "pattern": "//projects/factory/chart:package_test and 4 more",
+      "role": "CI",
+      "upload_bytes": 992799751
+    },
+    {
+      "command": "test",
+      "download_bytes": 4055195939,
+      "download_share": 0.0006121491505141132,
+      "invocations": 4,
+      "pattern": "//bazel/helm:admissibility_consumers_test and 43 more",
+      "role": "CI",
+      "upload_bytes": 993415172
+    },
+    {
+      "command": "test",
+      "download_bytes": 4020137752,
+      "download_share": 0.0006068569674202658,
+      "invocations": 5,
+      "pattern": "//projects/factory/chart/admission:admission_test and 46 mor",
+      "role": "CI",
+      "upload_bytes": 1009862385
+    },
+    {
+      "command": "test",
+      "download_bytes": 4013651063,
+      "download_share": 0.0006058777740050202,
+      "invocations": 16,
+      "pattern": "//projects/grimoire/api/grimoire_chat:inference_test and 6 m",
+      "role": "CI",
+      "upload_bytes": 24190298
+    },
+    {
+      "command": "test",
+      "download_bytes": 3871426600,
+      "download_share": 0.0005844083837419087,
+      "invocations": 10,
+      "pattern": "//projects/factory/chart:package_test and 6 more",
+      "role": "CI",
+      "upload_bytes": 1519355505
+    },
+    {
+      "command": "test",
+      "download_bytes": 3866256152,
+      "download_share": 0.0005836278825285054,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/planner/... and 10 more",
+      "role": "CI",
+      "upload_bytes": 591003246
+    },
+    {
+      "command": "test",
+      "download_bytes": 3848195663,
+      "download_share": 0.0005809015745607711,
+      "invocations": 1,
+      "pattern": "//projects/factory/broker/cmd/broker:broker_test and 11 more",
+      "role": "CI",
+      "upload_bytes": 813617004
+    },
+    {
+      "command": "test",
+      "download_bytes": 3799927947,
+      "download_share": 0.0005736153566341615,
+      "invocations": 4,
+      "pattern": "//projects/factory/chart:package_test and 11 more",
+      "role": "CI",
+      "upload_bytes": 536258208
+    },
+    {
+      "command": "test",
+      "download_bytes": 3596639199,
+      "download_share": 0.0005429280516878153,
+      "invocations": 1,
+      "pattern": "//projects/factory/broker/cmd/broker:broker_test and 47 more",
+      "role": "CI",
+      "upload_bytes": 501099190
+    },
+    {
+      "command": "test",
+      "download_bytes": 3560700513,
+      "download_share": 0.0005375029535084857,
+      "invocations": 2,
+      "pattern": "//projects/factory/chart:package_test and 24 more",
+      "role": "CI",
+      "upload_bytes": 397374267
+    },
+    {
+      "command": "test",
+      "download_bytes": 3518108991,
+      "download_share": 0.000531073581314492,
+      "invocations": 1,
+      "pattern": "//projects/factory/broker/cmd/broker:broker_test and 35 more",
+      "role": "CI",
+      "upload_bytes": 238750773
+    },
+    {
+      "command": "test",
+      "download_bytes": 3467313943,
+      "download_share": 0.0005234058518258914,
+      "invocations": 5,
+      "pattern": "//projects/factory/chart:package_test and 27 more",
+      "role": "CI",
+      "upload_bytes": 508608500
+    },
+    {
+      "command": "test",
+      "download_bytes": 3462432543,
+      "download_share": 0.0005226689836428816,
+      "invocations": 2,
+      "pattern": "//projects/grimoire/api/auth/platform:routes_test and 18 mor",
+      "role": "CI",
+      "upload_bytes": 771520
+    },
+    {
+      "command": "test",
+      "download_bytes": 3385341191,
+      "download_share": 0.0005110317147294535,
+      "invocations": 2,
+      "pattern": "//projects/factory/chart/admission:admission_test and 29 mor",
+      "role": "CI",
+      "upload_bytes": 244726757
+    },
+    {
+      "command": "test",
+      "download_bytes": 3384011490,
+      "download_share": 0.000510830990683111,
+      "invocations": 1,
+      "pattern": "//projects/scotland-connector/internal/aurora:aurora_test an",
+      "role": "CI",
+      "upload_bytes": 33147221
+    },
+    {
+      "command": "test",
+      "download_bytes": 3350759004,
+      "download_share": 0.0005058113858690457,
+      "invocations": 8,
+      "pattern": "//bazel/tla:lint_spec_test and 63 more",
+      "role": "CI",
+      "upload_bytes": 1930778
+    },
+    {
+      "command": "test",
+      "download_bytes": 3304283085,
+      "download_share": 0.0004987956473540213,
+      "invocations": 2,
+      "pattern": "//projects/factory/broker/cmd/broker:broker_test and 5 more",
+      "role": "CI",
+      "upload_bytes": 414647172
+    },
+    {
+      "command": "test",
+      "download_bytes": 3275550885,
+      "download_share": 0.0004944583990220113,
+      "invocations": 3,
+      "pattern": "//bazel/tools/ci:shellcheck_test and 33 more",
+      "role": "CI",
+      "upload_bytes": 433062188
+    },
+    {
+      "command": "test",
+      "download_bytes": 3192537706,
+      "download_share": 0.00048192720502528987,
+      "invocations": 1,
+      "pattern": "//projects/factory/reviewer/review/... and 7 more",
+      "role": "CI",
+      "upload_bytes": 159381718
+    },
+    {
+      "command": "test",
+      "download_bytes": 3182999996,
+      "download_share": 0.0004804874469563395,
+      "invocations": 2,
+      "pattern": "//projects/factory/chart/admission:admission_test and 31 mor",
+      "role": "CI",
+      "upload_bytes": 1469070916
+    },
+    {
+      "command": "test",
+      "download_bytes": 2962785312,
+      "download_share": 0.0004472450996643425,
+      "invocations": 24,
+      "pattern": "//projects/factory/connector/dispatch:admission_deadline_tes",
+      "role": "CI",
+      "upload_bytes": 646137811
+    },
+    {
+      "command": "test",
+      "download_bytes": 2908553271,
+      "download_share": 0.0004390585413997909,
+      "invocations": 2,
+      "pattern": "//projects/factory/chart/admission:admission_test and 37 mor",
+      "role": "CI",
+      "upload_bytes": 1503008333
+    },
+    {
+      "command": "test",
+      "download_bytes": 2899387631,
+      "download_share": 0.00043767494888679833,
+      "invocations": 2,
+      "pattern": "//projects/factory/connector/dispatch:dispatch_test and 2 mo",
+      "role": "CI",
+      "upload_bytes": 130801856
+    },
+    {
+      "command": "test",
+      "download_bytes": 2899214140,
+      "download_share": 0.00043764875967920654,
+      "invocations": 2,
+      "pattern": "//projects/factory/chart/admission:admission_test and 55 mor",
+      "role": "CI",
+      "upload_bytes": 290330691
+    },
+    {
+      "command": "test",
+      "download_bytes": 2867396652,
+      "download_share": 0.0004328457739434554,
+      "invocations": 2,
+      "pattern": "//projects/factory/broker/cmd/broker:broker_test and 36 more",
+      "role": "CI",
+      "upload_bytes": 1463547575
+    },
+    {
+      "command": "test",
+      "download_bytes": 2833639755,
+      "download_share": 0.0004277500261341305,
+      "invocations": 1,
+      "pattern": "//projects/factory/chart:package_test and 13 more",
+      "role": "CI",
+      "upload_bytes": 434390143
+    },
+    {
+      "command": "test",
+      "download_bytes": 2774889785,
+      "download_share": 0.0004188814671867426,
+      "invocations": 2,
+      "pattern": "//projects/factory/chart:arbiter_test and 10 more",
+      "role": "CI",
+      "upload_bytes": 297335947
+    },
+    {
+      "command": "test",
+      "download_bytes": 2756011781,
+      "download_share": 0.0004160317518373897,
+      "invocations": 3,
+      "pattern": "//projects/factory/chart/admission:admission_test and 60 mor",
+      "role": "CI",
+      "upload_bytes": 411699076
+    },
+    {
+      "command": "test",
+      "download_bytes": 2731509049,
+      "download_share": 0.0004123329597679801,
+      "invocations": 1,
+      "pattern": "//projects/grimoire/api/grimoire_chat/... and 21 more",
+      "role": "CI",
+      "upload_bytes": 40041871
+    },
+    {
+      "command": "test",
+      "download_bytes": 2672806627,
+      "download_share": 0.000403471578394314,
+      "invocations": 2,
+      "pattern": "//bazel/tools/ci:shellcheck_test and 138 more",
+      "role": "CI",
+      "upload_bytes": 44437229
+    },
+    {
+      "command": "test",
+      "download_bytes": 2580811629,
+      "download_share": 0.00038958454044982086,
+      "invocations": 3,
+      "pattern": "//projects/factory/chart/admission:admission_test and 22 mor",
+      "role": "CI",
+      "upload_bytes": 185134982
+    },
+    {
+      "command": "test",
+      "download_bytes": 2553178853,
+      "download_share": 0.0003854132548672756,
+      "invocations": 7,
+      "pattern": "//bazel/tools/ci:shellcheck_test and 61 more",
+      "role": "CI",
+      "upload_bytes": 767661806
+    },
+    {
+      "command": "test",
+      "download_bytes": 2472179919,
+      "download_share": 0.0003731861197580222,
+      "invocations": 3,
+      "pattern": "//projects/factory/chart/... and 1 more",
+      "role": "CI",
+      "upload_bytes": 6698771
+    },
+    {
+      "command": "test",
+      "download_bytes": 2469891397,
+      "download_share": 0.0003728406575857114,
+      "invocations": 2,
+      "pattern": "//bazel/tla:lint_spec_test and 38 more",
+      "role": "CI",
+      "upload_bytes": 428168971
+    },
+    {
+      "command": "test",
+      "download_bytes": 2376652374,
+      "download_share": 0.0003587658287530778,
+      "invocations": 2,
+      "pattern": "//projects/factory/chart/admission:admission_test and 127 mo",
+      "role": "CI",
+      "upload_bytes": 44839678
+    },
+    {
+      "command": "test",
+      "download_bytes": 2345775705,
+      "download_share": 0.00035410486366449165,
+      "invocations": 2,
+      "pattern": "//projects/factory/chart/admission:admission_test and 62 mor",
+      "role": "CI",
+      "upload_bytes": 345916813
+    },
+    {
+      "command": "test",
+      "download_bytes": 2342975600,
+      "download_share": 0.00035368217585288295,
+      "invocations": 1,
+      "pattern": "//projects/home-cluster/platform/t3-ate/acp:acp_test and 11 ",
+      "role": "CI",
+      "upload_bytes": 83755556
+    },
+    {
+      "command": "test",
+      "download_bytes": 2341619039,
+      "download_share": 0.00035347739717479635,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/github/... and 6 more",
+      "role": "CI",
+      "upload_bytes": 426148386
+    },
+    {
+      "command": "test",
+      "download_bytes": 2111338855,
+      "download_share": 0.0003187156196586659,
+      "invocations": 2,
+      "pattern": "//projects/factory/broker/cmd/broker:broker_test and 34 more",
+      "role": "CI",
+      "upload_bytes": 904067022
+    },
+    {
+      "command": "test",
+      "download_bytes": 2085077637,
+      "download_share": 0.0003147513766154234,
+      "invocations": 1,
+      "pattern": "//projects/jomcgi-site/chart:lint_test and 22 more",
+      "role": "CI",
+      "upload_bytes": 11481769
+    },
+    {
+      "command": "test",
+      "download_bytes": 2020107836,
+      "download_share": 0.00030494390760788925,
+      "invocations": 1,
+      "pattern": "//projects/factory/broker/cmd/broker:broker_test and 2 more",
+      "role": "CI",
+      "upload_bytes": 109239057
+    },
+    {
+      "command": "test",
+      "download_bytes": 2015239381,
+      "download_share": 0.0003042089935279296,
+      "invocations": 2047,
+      "pattern": "//bazel/tools/python:gazelle_python_manifest.test",
+      "role": "CI",
+      "upload_bytes": 13639825
+    },
+    {
+      "command": "test",
+      "download_bytes": 1971321494,
+      "download_share": 0.0002975794008710445,
+      "invocations": 1,
+      "pattern": "//bazel/tla:lint_spec_test and 80 more",
+      "role": "CI",
+      "upload_bytes": 12948846
+    },
+    {
+      "command": "test",
+      "download_bytes": 1967144523,
+      "download_share": 0.0002969488692548576,
+      "invocations": 1,
+      "pattern": "//projects/factory/chart:package_test and 45 more",
+      "role": "CI",
+      "upload_bytes": 66565229
+    },
+    {
+      "command": "test",
+      "download_bytes": 1856478725,
+      "download_share": 0.00028024339428997297,
+      "invocations": 1,
+      "pattern": "//projects/factory/broker/... and 1 more",
+      "role": "CI",
+      "upload_bytes": 272510019
+    },
+    {
+      "command": "test",
+      "download_bytes": 1842629972,
+      "download_share": 0.0002781528658636892,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/specs/planner/... and 5 more",
+      "role": "CI",
+      "upload_bytes": 577021
+    },
+    {
+      "command": "build",
+      "download_bytes": 1781190832,
+      "download_share": 0.0002688783652168494,
+      "invocations": 42,
+      "pattern": "//projects/factory/reviewer/image:reviewer_tar_amd64",
+      "role": "CI",
+      "upload_bytes": 1772507
+    },
+    {
+      "command": "test",
+      "download_bytes": 1752393556,
+      "download_share": 0.0002645312933846391,
+      "invocations": 3,
+      "pattern": "//projects/factory/chart/admission:admission_test and 34 mor",
+      "role": "CI",
+      "upload_bytes": 3500766
+    },
+    {
+      "command": "test",
+      "download_bytes": 1744001133,
+      "download_share": 0.00026326442128092717,
+      "invocations": 1,
+      "pattern": "//bazel/helm:admissibility_consumers_test and 21 more",
+      "role": "CI",
+      "upload_bytes": 270092
+    },
+    {
+      "command": "test",
+      "download_bytes": 1742403040,
+      "download_share": 0.00026302318231563224,
+      "invocations": 1,
+      "pattern": "//bazel/tla:lint_spec_test and 111 more",
+      "role": "CI",
+      "upload_bytes": 207712843
+    },
+    {
+      "command": "test",
+      "download_bytes": 1727139444,
+      "download_share": 0.00026071907729438516,
+      "invocations": 2,
+      "pattern": "//bazel/tla:lint_spec_test and 64 more",
+      "role": "CI",
+      "upload_bytes": 19611558
+    },
+    {
+      "command": "test",
+      "download_bytes": 1723446653,
+      "download_share": 0.00026016163471758244,
+      "invocations": 1,
+      "pattern": "//projects/factory/chart/admission:admission_test and 48 mor",
+      "role": "CI",
+      "upload_bytes": 721489051
+    },
+    {
+      "command": "test",
+      "download_bytes": 1717053458,
+      "download_share": 0.0002591965546210369,
+      "invocations": 1,
+      "pattern": "//projects/factory/broker/relay:relay_test",
+      "role": "CI",
+      "upload_bytes": 33946883
+    },
+    {
+      "command": "run",
+      "download_bytes": 1697955480,
+      "download_share": 0.00025631363325666996,
+      "invocations": 2377,
+      "pattern": "//projects/home-cluster/platform/network-policy:consumer_dns",
+      "role": "CI",
+      "upload_bytes": 71322693
+    },
+    {
+      "command": "test",
+      "download_bytes": 1673623380,
+      "download_share": 0.00025264059881658876,
+      "invocations": 2,
+      "pattern": "//projects/factory/connector/migrations:migrations_test and ",
+      "role": "CI",
+      "upload_bytes": 271080746
+    },
+    {
+      "command": "test",
+      "download_bytes": 1654068999,
+      "download_share": 0.00024968878146964916,
+      "invocations": 4,
+      "pattern": "//bazel/tools/ci:shellcheck_test and 26 more",
+      "role": "CI",
+      "upload_bytes": 18263096
+    },
+    {
+      "command": "test",
+      "download_bytes": 1646833869,
+      "download_share": 0.0002485966076881644,
+      "invocations": 1,
+      "pattern": "//projects/home-cluster/platform/argocd/healer/chart:lint_te",
+      "role": "CI",
+      "upload_bytes": 16953437
+    },
+    {
+      "command": "test",
+      "download_bytes": 1622008173,
+      "download_share": 0.0002448490628232746,
+      "invocations": 1,
+      "pattern": "//projects/factory/broker/github:github_test",
+      "role": "CI",
+      "upload_bytes": 32563232
+    },
+    {
+      "command": "test",
+      "download_bytes": 1588574087,
+      "download_share": 0.00023980204471342638,
+      "invocations": 2,
+      "pattern": "//bazel/helm:admissibility_consumers_test and 11 more",
+      "role": "CI",
+      "upload_bytes": 2182780
+    },
+    {
+      "command": "test",
+      "download_bytes": 1567740494,
+      "download_share": 0.00023665712485037983,
+      "invocations": 2,
+      "pattern": "//bazel/helm:admissibility_consumers_test and 107 more",
+      "role": "CI",
+      "upload_bytes": 39352698
+    },
+    {
+      "command": "build",
+      "download_bytes": 1559659126,
+      "download_share": 0.00023543720782772374,
+      "invocations": 10,
+      "pattern": "//projects/jomcgi-site:site_tar and 5 more",
+      "role": "CI",
+      "upload_bytes": 538294
+    },
+    {
+      "command": "run",
+      "download_bytes": 1471711943,
+      "download_share": 0.00022216120484947177,
+      "invocations": 256,
+      "pattern": "//bazel/images:push_charts",
+      "role": "CI",
+      "upload_bytes": 13653758
+    },
+    {
+      "command": "test",
+      "download_bytes": 1434881930,
+      "download_share": 0.00021660155705180374,
+      "invocations": 1,
+      "pattern": "//projects/factory/broker/toolmetrics:toolmetrics_test",
+      "role": "CI",
+      "upload_bytes": 23889360
+    },
+    {
+      "command": "test",
+      "download_bytes": 1429353384,
+      "download_share": 0.00021576699941553012,
+      "invocations": 3,
+      "pattern": "//bazel/helm:admissibility_consumers_test and 109 more",
+      "role": "CI",
+      "upload_bytes": 24134105
+    },
+    {
+      "command": "build",
+      "download_bytes": 1426834278,
+      "download_share": 0.0002153867296033801,
+      "invocations": 5,
+      "pattern": "//projects/home-cluster/platform/substrate/gvisor-fork/code-",
+      "role": "CI",
+      "upload_bytes": 168588
+    },
+    {
+      "command": "test",
+      "download_bytes": 1352556157,
+      "download_share": 0.00020417412992733408,
+      "invocations": 1,
+      "pattern": "//projects/factory/broker/auth:auth_test",
+      "role": "CI",
+      "upload_bytes": 28831790
+    },
+    {
+      "command": "test",
+      "download_bytes": 1326637671,
+      "download_share": 0.00020026162374361947,
+      "invocations": 2,
+      "pattern": "//projects/home-cluster/platform/authentik/chart:blueprint_t",
+      "role": "CI",
+      "upload_bytes": 502453
+    },
+    {
+      "command": "test",
+      "download_bytes": 1316365331,
+      "download_share": 0.00019871097013787956,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/kagent:kagent_test",
+      "role": "CI",
+      "upload_bytes": 17103100
+    },
+    {
+      "command": "test",
+      "download_bytes": 1312945516,
+      "download_share": 0.0001981947344544118,
+      "invocations": 1,
+      "pattern": "//projects/home-cluster/platform/t3-ate/bridge:bridge_test",
+      "role": "CI",
+      "upload_bytes": 17965823
+    },
+    {
+      "command": "test",
+      "download_bytes": 1281501480,
+      "download_share": 0.00019344812289342225,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/metrics:metrics_test",
+      "role": "CI",
+      "upload_bytes": 8666292
+    },
+    {
+      "command": "test",
+      "download_bytes": 1280551005,
+      "download_share": 0.0001933046446318075,
+      "invocations": 2,
+      "pattern": "//projects/home-cluster/platform/t3-ate/acp:acp_test",
+      "role": "CI",
+      "upload_bytes": 23122352
+    },
+    {
+      "command": "test",
+      "download_bytes": 1197943656,
+      "download_share": 0.0001808347124072643,
+      "invocations": 2,
+      "pattern": "//projects/factory/broker/cmd/broker:broker_test and 37 more",
+      "role": "CI",
+      "upload_bytes": 99066506
+    },
+    {
+      "command": "remote test //projects/home-cluster/platform/garage/resources:garage_init_test",
+      "download_bytes": 1155072001,
+      "download_share": 0.00017436305294021132,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "build",
+      "download_bytes": 1153013584,
+      "download_share": 0.00017405232610064348,
+      "invocations": 256,
+      "pattern": "//bazel/images/digests:manifest",
+      "role": "CI",
+      "upload_bytes": 14538615
+    },
+    {
+      "command": "test",
+      "download_bytes": 1137936582,
+      "download_share": 0.00017177638824081334,
+      "invocations": 8,
+      "pattern": "//projects/factory/chart/admission:admission_test and 19 mor",
+      "role": "CI",
+      "upload_bytes": 4906665
+    },
+    {
+      "command": "test",
+      "download_bytes": 1112368093,
+      "download_share": 0.00016791671559941216,
+      "invocations": 2,
+      "pattern": "//projects/home-cluster/platform/prometheus/resources:rules_",
+      "role": "CI",
+      "upload_bytes": 344794
+    },
+    {
+      "command": "test",
+      "download_bytes": 1085247304,
+      "download_share": 0.00016382271664169064,
+      "invocations": 1,
+      "pattern": "//bazel/tools/ci:shellcheck_test and 7 more",
+      "role": "CI",
+      "upload_bytes": 37820088
+    },
+    {
+      "command": "run",
+      "download_bytes": 1083959907,
+      "download_share": 0.00016362837856486796,
+      "invocations": 20,
+      "pattern": "//projects/grimoire/campaign:image.push",
+      "role": "CI",
+      "upload_bytes": 252759
+    },
+    {
+      "command": "test",
+      "download_bytes": 1077758384,
+      "download_share": 0.00016269223217553222,
+      "invocations": 7,
+      "pattern": "//projects/home-cluster/platform/substrate/gvisor-fork/code-",
+      "role": "CI",
+      "upload_bytes": 64421815
+    },
+    {
+      "command": "test",
+      "download_bytes": 1067053409,
+      "download_share": 0.00016107627046835495,
+      "invocations": 2,
+      "pattern": "//projects/factory/chart:chart_test and 9 more",
+      "role": "CI",
+      "upload_bytes": 3881042
+    },
+    {
+      "command": "test",
+      "download_bytes": 1054392423,
+      "download_share": 0.00015916504054478133,
+      "invocations": 1,
+      "pattern": "//projects/home-cluster/platform/t3-ate/... and 12 more",
+      "role": "CI",
+      "upload_bytes": 175138
+    },
+    {
+      "command": "test",
+      "download_bytes": 1051591721,
+      "download_share": 0.0001587422626134723,
+      "invocations": 1,
+      "pattern": "//projects/scotland-connector/internal/mcp:mcp_test",
+      "role": "CI",
+      "upload_bytes": 11308378
+    },
+    {
+      "command": "test",
+      "download_bytes": 1047202770,
+      "download_share": 0.00015807973171072124,
+      "invocations": 1,
+      "pattern": "//projects/factory/discord/artifacts:artifacts_test",
+      "role": "CI",
+      "upload_bytes": 9748392
+    },
+    {
+      "command": "build",
+      "download_bytes": 1045766698,
+      "download_share": 0.00015786295050751903,
+      "invocations": 2,
+      "pattern": "//projects/factory/codex-code-mode:runtime",
+      "role": "CI",
+      "upload_bytes": 33410
+    },
+    {
+      "command": "test",
+      "download_bytes": 1016384525,
+      "download_share": 0.00015342758597451843,
+      "invocations": 1,
+      "pattern": "//projects/factory/alert-relay:alert-relay_test",
+      "role": "CI",
+      "upload_bytes": 9156330
+    },
+    {
+      "command": "test",
+      "download_bytes": 1010153081,
+      "download_share": 0.00015248692288241222,
+      "invocations": 1,
+      "pattern": "//projects/factory/discord/notes:notes_test",
+      "role": "CI",
+      "upload_bytes": 9689487
+    },
+    {
+      "command": "test",
+      "download_bytes": 1008924580,
+      "download_share": 0.00015230147540838925,
+      "invocations": 1,
+      "pattern": "//projects/factory/broker/actorjwt:actorjwt_test",
+      "role": "CI",
+      "upload_bytes": 9629230
+    },
+    {
+      "command": "test",
+      "download_bytes": 1006621970,
+      "download_share": 0.00015195388659229548,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/notify:notify_test",
+      "role": "CI",
+      "upload_bytes": 9254873
+    },
+    {
+      "command": "test",
+      "download_bytes": 1004573095,
+      "download_share": 0.00015164460015839042,
+      "invocations": 1,
+      "pattern": "//projects/home-cluster/platform/substrate/credential-provid",
+      "role": "CI",
+      "upload_bytes": 4356757
+    },
+    {
+      "command": "test",
+      "download_bytes": 996823082,
+      "download_share": 0.00015047470258851042,
+      "invocations": 1,
+      "pattern": "//projects/factory-storyboard/publishrule:publishrule_test",
+      "role": "CI",
+      "upload_bytes": 4035113
+    },
+    {
+      "command": "test",
+      "download_bytes": 990043773,
+      "download_share": 0.0001494513369342121,
+      "invocations": 5,
+      "pattern": "//projects/factory/chart/admission:admission_test and 26 mor",
+      "role": "CI",
+      "upload_bytes": 3882952
+    },
+    {
+      "command": "test",
+      "download_bytes": 955518400,
+      "download_share": 0.00014423958438980984,
+      "invocations": 1,
+      "pattern": "//projects/factory/reviewer/specs:review_rounds_bug_flake_an",
+      "role": "CI",
+      "upload_bytes": 206845
+    },
+    {
+      "command": "run",
+      "download_bytes": 890084634,
+      "download_share": 0.00013436207788349865,
+      "invocations": 20,
+      "pattern": "//projects/grimoire/corpus:image.push",
+      "role": "CI",
+      "upload_bytes": 167919
+    },
+    {
+      "command": "test",
+      "download_bytes": 854692734,
+      "download_share": 0.00012901951938670183,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/specs/planner:planner_bug_conca",
+      "role": "CI",
+      "upload_bytes": 216126
+    },
+    {
+      "command": "test",
+      "download_bytes": 843178741,
+      "download_share": 0.0001272814329563545,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/specs:session_slots_lint_test a",
+      "role": "CI",
+      "upload_bytes": 449839
+    },
+    {
+      "command": "test",
+      "download_bytes": 826042155,
+      "download_share": 0.00012469459209332116,
+      "invocations": 2,
+      "pattern": "//projects/factory/observe/cmd/factory-observe:factory-obser",
+      "role": "CI",
+      "upload_bytes": 15494532
+    },
+    {
+      "command": "test",
+      "download_bytes": 824249655,
+      "download_share": 0.0001244240065608827,
+      "invocations": 1,
+      "pattern": "//projects/hikes/deploy:template_test and 19 more",
+      "role": "CI",
+      "upload_bytes": 11067395
+    },
+    {
+      "command": "test",
+      "download_bytes": 818281375,
+      "download_share": 0.00012352306919879527,
+      "invocations": 1,
+      "pattern": "//projects/factory/mandoline:mandoline_test",
+      "role": "CI",
+      "upload_bytes": 9079755
+    },
+    {
+      "command": "test",
+      "download_bytes": 814414257,
+      "download_share": 0.0001229393112166294,
+      "invocations": 2047,
+      "pattern": "//bazel/helm/gazelle:gazelle_test",
+      "role": "CI",
+      "upload_bytes": 38464420
+    },
+    {
+      "command": "remote test //projects/factory/connector/provenance:provenance_test",
+      "download_bytes": 806967461,
+      "download_share": 0.00012181518554822187,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 388550
+    },
+    {
+      "command": "test",
+      "download_bytes": 794911886,
+      "download_share": 0.00011999534500137298,
+      "invocations": 1,
+      "pattern": "//projects/personal-mcp:personal-mcp_test",
+      "role": "CI",
+      "upload_bytes": 9394116
+    },
+    {
+      "command": "test",
+      "download_bytes": 792512245,
+      "download_share": 0.00011963310894131934,
+      "invocations": 29,
+      "pattern": "//projects/factory/connector/dispatch/internal/admissionread",
+      "role": "CI",
+      "upload_bytes": 10278627
+    },
+    {
+      "command": "build",
+      "download_bytes": 783822802,
+      "download_share": 0.00011832140039975809,
+      "invocations": 10,
+      "pattern": "//projects/grimoire/campaign:image_layers_default and 3 more",
+      "role": "CI",
+      "upload_bytes": 513461
+    },
+    {
+      "command": "test",
+      "download_bytes": 770741824,
+      "download_share": 0.00011634677088960711,
+      "invocations": 1,
+      "pattern": "//projects/home-cluster/platform/argocd/healer:healer_test",
+      "role": "CI",
+      "upload_bytes": 8420669
+    },
+    {
+      "command": "remote test //projects/home-assistant/...",
+      "download_bytes": 770500150,
+      "download_share": 0.00011631028916689218,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 46013
+    },
+    {
+      "command": "test",
+      "download_bytes": 744960628,
+      "download_share": 0.00011245498921788606,
+      "invocations": 2,
+      "pattern": "//projects/factory/tests/itsaplan:integration_test and 2 mor",
+      "role": "CI",
+      "upload_bytes": 2188750
+    },
+    {
+      "command": "test",
+      "download_bytes": 743078554,
+      "download_share": 0.00011217088210749355,
+      "invocations": 1,
+      "pattern": "//projects/factory/broker/cmd/broker:broker_test and 27 more",
+      "role": "CI",
+      "upload_bytes": 119753629
+    },
+    {
+      "command": "remote test //projects/factory/chart:connector_test",
+      "download_bytes": 721287439,
+      "download_share": 0.00010888142020807796,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 921221
+    },
+    {
+      "command": "test",
+      "download_bytes": 717114522,
+      "download_share": 0.00010825150056050951,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/planner:planner_test",
+      "role": "CI",
+      "upload_bytes": 5396889
+    },
+    {
+      "command": "test",
+      "download_bytes": 715734493,
+      "download_share": 0.0001080431792875692,
+      "invocations": 2,
+      "pattern": "//projects/factory-public/chart:public_test and 17 more",
+      "role": "CI",
+      "upload_bytes": 125184813
+    },
+    {
+      "command": "test",
+      "download_bytes": 704517419,
+      "download_share": 0.00010634991404868972,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/migrations/... and 2 more",
+      "role": "CI",
+      "upload_bytes": 37960085
+    },
+    {
+      "command": "test",
+      "download_bytes": 701728619,
+      "download_share": 0.00010592893277512523,
+      "invocations": 1,
+      "pattern": "//projects/factory/taskpin:taskpin_test",
+      "role": "CI",
+      "upload_bytes": 24349157
+    },
+    {
+      "command": "test",
+      "download_bytes": 689645470,
+      "download_share": 0.00010410492981518208,
+      "invocations": 1,
+      "pattern": "//bazel/helm:schema_version_test and 14 more",
+      "role": "CI",
+      "upload_bytes": 92695
+    },
+    {
+      "command": "test",
+      "download_bytes": 679646140,
+      "download_share": 0.00010259548823522238,
+      "invocations": 1,
+      "pattern": "//bazel/helm:schema_version_test and 16 more",
+      "role": "CI",
+      "upload_bytes": 113660
+    },
+    {
+      "command": "build",
+      "download_bytes": 675381048,
+      "download_share": 0.00010195165437763858,
+      "invocations": 10,
+      "pattern": "//projects/grimoire/corpus:image_layers_default and 3 more",
+      "role": "CI",
+      "upload_bytes": 360405
+    },
+    {
+      "command": "test",
+      "download_bytes": 667960514,
+      "download_share": 0.00010083149307032053,
+      "invocations": 3,
+      "pattern": "//projects/factory/chart/admission:admission_test and 2 more",
+      "role": "CI",
+      "upload_bytes": 1780100
+    },
+    {
+      "command": "remote test //projects/grimoire/campaign/...",
+      "download_bytes": 663552001,
+      "download_share": 0.00010016600920010195,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "test",
+      "download_bytes": 634729521,
+      "download_share": 9.581513271642187e-5,
+      "invocations": 1,
+      "pattern": "//bazel/tools/ci:shellcheck_test and 27 more",
+      "role": "CI",
+      "upload_bytes": 8573320
+    },
+    {
+      "command": "test",
+      "download_bytes": 620922596,
+      "download_share": 9.373091840542453e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/broker/grant:grant_test",
+      "role": "CI",
+      "upload_bytes": 29026844
+    },
+    {
+      "command": "test",
+      "download_bytes": 619745785,
+      "download_share": 9.355327375771775e-5,
+      "invocations": 1,
+      "pattern": "//bazel/helm:schema_version_test and 13 more",
+      "role": "CI",
+      "upload_bytes": 101461
+    },
+    {
+      "command": "test",
+      "download_bytes": 615929000,
+      "download_share": 9.297711375692105e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/intsecaudit:intsecaudit_test",
+      "role": "CI",
+      "upload_bytes": 14701726
+    },
+    {
+      "command": "build",
+      "download_bytes": 615279868,
+      "download_share": 9.287912450847316e-5,
+      "invocations": 12,
+      "pattern": "//projects/factory/broker/image:broker_tar_amd64",
+      "role": "CI",
+      "upload_bytes": 500481
+    },
+    {
+      "command": "test",
+      "download_bytes": 601047542,
+      "download_share": 9.07306940992416e-5,
+      "invocations": 2,
+      "pattern": "//projects/grimoire/data/... and 3 more",
+      "role": "CI",
+      "upload_bytes": 219429
+    },
+    {
+      "command": "test",
+      "download_bytes": 584983264,
+      "download_share": 8.830572270963533e-5,
+      "invocations": 1,
+      "pattern": "//projects/home-cluster/platform/substrate/egress-scan/gate:",
+      "role": "CI",
+      "upload_bytes": 18564895
+    },
+    {
+      "command": "test",
+      "download_bytes": 564749129,
+      "download_share": 8.52512935925327e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/discord/requests:requests_test",
+      "role": "CI",
+      "upload_bytes": 10694998
+    },
+    {
+      "command": "test",
+      "download_bytes": 552639219,
+      "download_share": 8.342325094531838e-5,
+      "invocations": 2,
+      "pattern": "//bazel/helm/content_rules:coverage_test and 3 more",
+      "role": "CI",
+      "upload_bytes": 125472
+    },
+    {
+      "command": "test",
+      "download_bytes": 543595382,
+      "download_share": 8.205804511551e-5,
+      "invocations": 1,
+      "pattern": "//projects/home-assistant/... and 1 more",
+      "role": "CI",
+      "upload_bytes": 126456
+    },
+    {
+      "command": "test",
+      "download_bytes": 543192447,
+      "download_share": 8.199722035594899e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/push-guard/receiver:receiver_test",
+      "role": "CI",
+      "upload_bytes": 8898322
+    },
+    {
+      "command": "test",
+      "download_bytes": 542815489,
+      "download_share": 8.194031693550997e-5,
+      "invocations": 2,
+      "pattern": "//projects/factory-public/chart:health_test and 4 more",
+      "role": "CI",
+      "upload_bytes": 263406
+    },
+    {
+      "command": "test",
+      "download_bytes": 520054480,
+      "download_share": 7.850444539347298e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/itsaplan/criteria:criteria_test",
+      "role": "CI",
+      "upload_bytes": 15677966
+    },
+    {
+      "command": "test",
+      "download_bytes": 516701644,
+      "download_share": 7.799832047618494e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/chart:package_test and 14 more",
+      "role": "CI",
+      "upload_bytes": 42280558
+    },
+    {
+      "command": "test",
+      "download_bytes": 516662352,
+      "download_share": 7.799238918093219e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/semgreptriage:semgreptriage_tes",
+      "role": "CI",
+      "upload_bytes": 8120304
+    },
+    {
+      "command": "test",
+      "download_bytes": 513276127,
+      "download_share": 7.748122405145862e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/broker/config:config_test",
+      "role": "CI",
+      "upload_bytes": 5102984
+    },
+    {
+      "command": "test",
+      "download_bytes": 509643405,
+      "download_share": 7.693284914681657e-5,
+      "invocations": 1,
+      "pattern": "//projects/scotland-connector/internal/stars:stars_test",
+      "role": "CI",
+      "upload_bytes": 6164579
+    },
+    {
+      "command": "test",
+      "download_bytes": 507659217,
+      "download_share": 7.663332749189998e-5,
+      "invocations": 3,
+      "pattern": "//projects/grimoire/campaign/chart:campaign_chart_test and 1",
+      "role": "CI",
+      "upload_bytes": 590038
+    },
+    {
+      "command": "test",
+      "download_bytes": 505889386,
+      "download_share": 7.636616394185196e-5,
+      "invocations": 1,
+      "pattern": "//projects/home-assistant/resources:backup_test and 3 more",
+      "role": "CI",
+      "upload_bytes": 98020
+    },
+    {
+      "command": "test",
+      "download_bytes": 489451364,
+      "download_share": 7.388477429883666e-5,
+      "invocations": 3,
+      "pattern": "//projects/factory/db:plugin_access_test and 8 more",
+      "role": "CI",
+      "upload_bytes": 605290
+    },
+    {
+      "command": "remote test //projects/factory/harness/codex:harness_image_test",
+      "download_bytes": 471040001,
+      "download_share": 7.110550040189243e-5,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "test",
+      "download_bytes": 468373095,
+      "download_share": 7.070291954835085e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/chart:chart_test and 3 more",
+      "role": "CI",
+      "upload_bytes": 1021085
+    },
+    {
+      "command": "test",
+      "download_bytes": 467984851,
+      "download_share": 7.06443124579988e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/chart:chart_test and 4 more",
+      "role": "CI",
+      "upload_bytes": 769496
+    },
+    {
+      "command": "test",
+      "download_bytes": 464279595,
+      "download_share": 7.008498823619644e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/run:run_test",
+      "role": "CI",
+      "upload_bytes": 17964134
+    },
+    {
+      "command": "test",
+      "download_bytes": 433114126,
+      "download_share": 6.538042755387623e-5,
+      "invocations": 6,
+      "pattern": "//projects/factory/reviewer/review:review_test",
+      "role": "CI",
+      "upload_bytes": 133533593
+    },
+    {
+      "command": "build",
+      "download_bytes": 421664490,
+      "download_share": 6.365205608760766e-5,
+      "invocations": 1675,
+      "pattern": "@multitool//tools/kustomize and 4 more",
+      "role": "CI",
+      "upload_bytes": 18509065
+    },
+    {
+      "command": "test",
+      "download_bytes": 406404846,
+      "download_share": 6.134854763764326e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/discord/archive:archive_test",
+      "role": "CI",
+      "upload_bytes": 11103204
+    },
+    {
+      "command": "test",
+      "download_bytes": 404441261,
+      "download_share": 6.10521360935913e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/alerts:alerts_test",
+      "role": "CI",
+      "upload_bytes": 17328031
+    },
+    {
+      "command": "test",
+      "download_bytes": 398131341,
+      "download_share": 6.009962671404094e-5,
+      "invocations": 1,
+      "pattern": "//bazel/helm:admissibility_consumers_test and 29 more",
+      "role": "CI",
+      "upload_bytes": 5119014
+    },
+    {
+      "command": "test",
+      "download_bytes": 393839017,
+      "download_share": 5.9451682069723886e-5,
+      "invocations": 1,
+      "pattern": "//projects/home-cluster/platform/prometheus/resources:all an",
+      "role": "CI",
+      "upload_bytes": 100431
+    },
+    {
+      "command": "test",
+      "download_bytes": 372546173,
+      "download_share": 5.623743630633821e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/intsectriage:intsectriage_test",
+      "role": "CI",
+      "upload_bytes": 17049798
+    },
+    {
+      "command": "test",
+      "download_bytes": 368303415,
+      "download_share": 5.559697386146374e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/mandoline/wrapper:wrapper_test",
+      "role": "CI",
+      "upload_bytes": 9218427
+    },
+    {
+      "command": "test",
+      "download_bytes": 364783287,
+      "download_share": 5.506559550211563e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/status:status_test",
+      "role": "CI",
+      "upload_bytes": 18795378
+    },
+    {
+      "command": "test",
+      "download_bytes": 355362365,
+      "download_share": 5.364346708067569e-5,
+      "invocations": 1,
+      "pattern": "//projects/home-cluster/platform/garage/resources:garage_ini",
+      "role": "CI",
+      "upload_bytes": 159494
+    },
+    {
+      "command": "test",
+      "download_bytes": 354299852,
+      "download_share": 5.34830762043422e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/run/... and 3 more",
+      "role": "CI",
+      "upload_bytes": 495936
+    },
+    {
+      "command": "test",
+      "download_bytes": 352939169,
+      "download_share": 5.32776752927467e-5,
+      "invocations": 1,
+      "pattern": "//bazel/tools/ci:shellcheck_test and 139 more",
+      "role": "CI",
+      "upload_bytes": 23841856
+    },
+    {
+      "command": "test",
+      "download_bytes": 351297124,
+      "download_share": 5.302980158529181e-5,
+      "invocations": 3,
+      "pattern": "//projects/home-cluster/platform/image-audit:platform_images",
+      "role": "CI",
+      "upload_bytes": 278823
+    },
+    {
+      "command": "test",
+      "download_bytes": 350470275,
+      "download_share": 5.290498519649895e-5,
+      "invocations": 1,
+      "pattern": "//bazel/helm/content_rules:apps_scope_test and 23 more",
+      "role": "CI",
+      "upload_bytes": 173008
+    },
+    {
+      "command": "test",
+      "download_bytes": 339623784,
+      "download_share": 5.1267661044574916e-5,
+      "invocations": 1,
+      "pattern": "//bazel/requirements:runtime_test and 93 more",
+      "role": "CI",
+      "upload_bytes": 532587
+    },
+    {
+      "command": "test",
+      "download_bytes": 332289486,
+      "download_share": 5.0160517429851204e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory-storyboard:delivery_stats_test and 3 more",
+      "role": "CI",
+      "upload_bytes": 2116607
+    },
+    {
+      "command": "build",
+      "download_bytes": 328254193,
+      "download_share": 4.955137271300315e-5,
+      "invocations": 2,
+      "pattern": "//bazel/tools/mandoline:libexec_layer and 5 more",
+      "role": "CI",
+      "upload_bytes": 43375
+    },
+    {
+      "command": "test",
+      "download_bytes": 322664102,
+      "download_share": 4.870752459606347e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/config:config_test",
+      "role": "CI",
+      "upload_bytes": 14030200
+    },
+    {
+      "command": "test",
+      "download_bytes": 321178253,
+      "download_share": 4.84832293420673e-5,
+      "invocations": 1,
+      "pattern": "//projects/scotland-connector/chart:chart_posture_test and 1",
+      "role": "CI",
+      "upload_bytes": 51702
+    },
+    {
+      "command": "test",
+      "download_bytes": 307339126,
+      "download_share": 4.63941540016052e-5,
+      "invocations": 1,
+      "pattern": "//bazel/helm:admissibility_consumers_test and 4 more",
+      "role": "CI",
+      "upload_bytes": 95635
+    },
+    {
+      "command": "test",
+      "download_bytes": 304593846,
+      "download_share": 4.59797422579552e-5,
+      "invocations": 2,
+      "pattern": "//projects/personal-mcp/cmd/personal-mcp:personal-mcp_test",
+      "role": "CI",
+      "upload_bytes": 9374339
+    },
+    {
+      "command": "test",
+      "download_bytes": 298894539,
+      "download_share": 4.5119407519252175e-5,
+      "invocations": 14,
+      "pattern": "//bazel/tla:lint_spec_test and 67 more",
+      "role": "CI",
+      "upload_bytes": 1408518
+    },
+    {
+      "command": "test",
+      "download_bytes": 296373953,
+      "download_share": 4.473891429477971e-5,
+      "invocations": 1,
+      "pattern": "//bazel/helm/content_rules:apps_scope_test and 36 more",
+      "role": "CI",
+      "upload_bytes": 434871
+    },
+    {
+      "command": "run",
+      "download_bytes": 294324512,
+      "download_share": 4.442954242075673e-5,
+      "invocations": 1857,
+      "pattern": "//:gazelle",
+      "role": "CI",
+      "upload_bytes": 56847734
+    },
+    {
+      "command": "test",
+      "download_bytes": 290641250,
+      "download_share": 4.387353828721124e-5,
+      "invocations": 1,
+      "pattern": "//bazel/helm:admissibility_consumers_test and 22 more",
+      "role": "CI",
+      "upload_bytes": 4149782
+    },
+    {
+      "command": "test",
+      "download_bytes": 288963913,
+      "download_share": 4.362033710159132e-5,
+      "invocations": 3,
+      "pattern": "//projects/home-cluster/platform/t3-ate/syncer:syncer_test",
+      "role": "CI",
+      "upload_bytes": 21230483
+    },
+    {
+      "command": "run",
+      "download_bytes": 284224178,
+      "download_share": 4.2904853855514804e-5,
+      "invocations": 14,
+      "pattern": "@pnpm//:pnpm",
+      "role": "CI",
+      "upload_bytes": 1527685
+    },
+    {
+      "command": "test",
+      "download_bytes": 283311948,
+      "download_share": 4.27671488400301e-5,
+      "invocations": 1,
+      "pattern": "//bazel/tools/ci:shellcheck_test and 12 more",
+      "role": "CI",
+      "upload_bytes": 237424
+    },
+    {
+      "command": "test",
+      "download_bytes": 283027773,
+      "download_share": 4.272425140980377e-5,
+      "invocations": 2,
+      "pattern": "//projects/home-cluster/platform/t3-ate:t3-ate_test",
+      "role": "CI",
+      "upload_bytes": 18234507
+    },
+    {
+      "command": "test",
+      "download_bytes": 271869150,
+      "download_share": 4.1039809599072994e-5,
+      "invocations": 1,
+      "pattern": "//projects/scotland-connector/internal/camping:camping_test",
+      "role": "CI",
+      "upload_bytes": 6846694
+    },
+    {
+      "command": "test",
+      "download_bytes": 260130099,
+      "download_share": 3.9267749702193164e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/cmd/connector:connector_test an",
+      "role": "CI",
+      "upload_bytes": 56019788
+    },
+    {
+      "command": "test",
+      "download_bytes": 258525748,
+      "download_share": 3.9025566065064485e-5,
+      "invocations": 1,
+      "pattern": "//projects/scotland-connector/internal/verdict:verdict_test",
+      "role": "CI",
+      "upload_bytes": 3986206
+    },
+    {
+      "command": "test",
+      "download_bytes": 258299940,
+      "download_share": 3.899147938282802e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/chart/admission:admission_test and 21 mor",
+      "role": "CI",
+      "upload_bytes": 1261800
+    },
+    {
+      "command": "test",
+      "download_bytes": 252462357,
+      "download_share": 3.81102712912193e-5,
+      "invocations": 1,
+      "pattern": "//projects/home-cluster/platform/t3-ate/protocol:protocol_te",
+      "role": "CI",
+      "upload_bytes": 4187968
+    },
+    {
+      "command": "test",
+      "download_bytes": 251850568,
+      "download_share": 3.8017919128148176e-5,
+      "invocations": 1,
+      "pattern": "//bazel/helm:admissibility_consumers_test and 7 more",
+      "role": "CI",
+      "upload_bytes": 12979434
+    },
+    {
+      "command": "run",
+      "download_bytes": 246592242,
+      "download_share": 3.722415235523608e-5,
+      "invocations": 2,
+      "pattern": "//projects/factory/harness/codex:image.push",
+      "role": "CI",
+      "upload_bytes": 17451
+    },
+    {
+      "command": "test",
+      "download_bytes": 234711072,
+      "download_share": 3.543063898818352e-5,
+      "invocations": 3,
+      "pattern": "//projects/factory/chart:chart_test and 1 more",
+      "role": "CI",
+      "upload_bytes": 2084383
+    },
+    {
+      "command": "build",
+      "download_bytes": 226903468,
+      "download_share": 3.425204781082868e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/itsaplan-web:standalone_tar",
+      "role": "CI",
+      "upload_bytes": 6950
+    },
+    {
+      "command": "run",
+      "download_bytes": 216064715,
+      "download_share": 3.261589174306085e-5,
+      "invocations": 2,
+      "pattern": "//projects/factory-storyboard/harness:image.push",
+      "role": "CI",
+      "upload_bytes": 15301
+    },
+    {
+      "command": "remote test //projects/home-cluster/platform/substrate/gvisor-fork/code-runner:runner_test",
+      "download_bytes": 212992001,
+      "download_share": 3.2152052438335005e-5,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "test",
+      "download_bytes": 212541624,
+      "download_share": 3.2084066106205e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/dispatch:dispatch_test and 7 mo",
+      "role": "CI",
+      "upload_bytes": 157242
+    },
+    {
+      "command": "test",
+      "download_bytes": 208145907,
+      "download_share": 3.142051384685006e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/push-guard:guard_test and 1 more",
+      "role": "CI",
+      "upload_bytes": 70817
+    },
+    {
+      "command": "test",
+      "download_bytes": 202403920,
+      "download_share": 3.055373637982096e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/chart:reviewer_test and 3 more",
+      "role": "CI",
+      "upload_bytes": 204305
+    },
+    {
+      "command": "test",
+      "download_bytes": 191834619,
+      "download_share": 2.895825524253381e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/dispatch:dispatch_test and 10 m",
+      "role": "CI",
+      "upload_bytes": 199731
+    },
+    {
+      "command": "test",
+      "download_bytes": 189549757,
+      "download_share": 2.8613345562858285e-5,
+      "invocations": 1,
+      "pattern": "//bazel/tools/ci:shellcheck_test and 31 more",
+      "role": "CI",
+      "upload_bytes": 367139
+    },
+    {
+      "command": "test",
+      "download_bytes": 186923104,
+      "download_share": 2.8216841071624787e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/reviewer/... and 1 more",
+      "role": "CI",
+      "upload_bytes": 41675
+    },
+    {
+      "command": "test",
+      "download_bytes": 186000538,
+      "download_share": 2.8077575792785395e-5,
+      "invocations": 1,
+      "pattern": "//projects/home-cluster/platform/substrate/resources:resourc",
+      "role": "CI",
+      "upload_bytes": 190545
+    },
+    {
+      "command": "test",
+      "download_bytes": 166685135,
+      "download_share": 2.5161833195843583e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/chart:package_test",
+      "role": "CI",
+      "upload_bytes": 638757
+    },
+    {
+      "command": "test",
+      "download_bytes": 166249360,
+      "download_share": 2.509605109799233e-5,
+      "invocations": 1,
+      "pattern": "//bazel/helm:admissibility_consumers_test and 30 more",
+      "role": "CI",
+      "upload_bytes": 115635
+    },
+    {
+      "command": "test",
+      "download_bytes": 164279190,
+      "download_share": 2.4798645520059693e-5,
+      "invocations": 1,
+      "pattern": "//bazel/helm:admissibility_consumers_test and 13 more",
+      "role": "CI",
+      "upload_bytes": 104111
+    },
+    {
+      "command": "test",
+      "download_bytes": 164219389,
+      "download_share": 2.4789618303643876e-5,
+      "invocations": 1,
+      "pattern": "//bazel/helm/content_rules:coverage_test and 6 more",
+      "role": "CI",
+      "upload_bytes": 93549
+    },
+    {
+      "command": "remote test //projects/factory/connector/github/...",
+      "download_bytes": 163840001,
+      "download_share": 2.4732348064324067e-5,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "remote test //projects/factory/reviewer/review/...",
+      "download_bytes": 159744001,
+      "download_share": 2.411403936648982e-5,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "test",
+      "download_bytes": 150267239,
+      "download_share": 2.268348165850519e-5,
+      "invocations": 1,
+      "pattern": "//bazel/helm:chart_admissibility_completeness_test and 1 mor",
+      "role": "CI",
+      "upload_bytes": 88258
+    },
+    {
+      "command": "test",
+      "download_bytes": 144908236,
+      "download_share": 2.1874517262357775e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/run/...",
+      "role": "CI",
+      "upload_bytes": 58015382
+    },
+    {
+      "command": "test",
+      "download_bytes": 141121369,
+      "download_share": 2.130287351146874e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/store:store_test",
+      "role": "CI",
+      "upload_bytes": 39554423
+    },
+    {
+      "command": "test",
+      "download_bytes": 127048201,
+      "download_share": 1.9178468682249367e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/chart:reviewer_test and 1 more",
+      "role": "CI",
+      "upload_bytes": 67093
+    },
+    {
+      "command": "remote test //projects/factory/connector/migrations:all",
+      "download_bytes": 126976001,
+      "download_share": 1.9167569783815864e-5,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "test",
+      "download_bytes": 117482412,
+      "download_share": 1.7734471968297428e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/run/cmd/factory-run:factory-run_test",
+      "role": "CI",
+      "upload_bytes": 18385178
+    },
+    {
+      "command": "run",
+      "download_bytes": 112636482,
+      "download_share": 1.7002958133313077e-5,
+      "invocations": 2,
+      "pattern": "//projects/factory-storyboard:image.push",
+      "role": "CI",
+      "upload_bytes": 21432
+    },
+    {
+      "command": "run",
+      "download_bytes": 112128571,
+      "download_share": 1.6926286798101727e-5,
+      "invocations": 4,
+      "pattern": "//projects/factory-landing:image.push",
+      "role": "CI",
+      "upload_bytes": 38307
+    },
+    {
+      "command": "test",
+      "download_bytes": 111055541,
+      "download_share": 1.676430833569033e-5,
+      "invocations": 2,
+      "pattern": "//projects/factory/chart/... and 2 more",
+      "role": "CI",
+      "upload_bytes": 722688
+    },
+    {
+      "command": "remote test //projects/home-cluster/platform/substrate/gvisor-fork/code-runner/...",
+      "download_bytes": 110592001,
+      "download_share": 1.6694334992478882e-5,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "test",
+      "download_bytes": 108583761,
+      "download_share": 1.6391182585413785e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/migrations:migrations_test",
+      "role": "CI",
+      "upload_bytes": 8659740
+    },
+    {
+      "command": "test",
+      "download_bytes": 107435804,
+      "download_share": 1.6217893572269324e-5,
+      "invocations": 2,
+      "pattern": "//bazel/helm:admissibility_consumers_test and 41 more",
+      "role": "CI",
+      "upload_bytes": 439257
+    },
+    {
+      "command": "test",
+      "download_bytes": 107131663,
+      "download_share": 1.6171982189049596e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/push-guard:discovery_test and 2 more",
+      "role": "CI",
+      "upload_bytes": 192841
+    },
+    {
+      "command": "build",
+      "download_bytes": 105520129,
+      "download_share": 1.592871424738563e-5,
+      "invocations": 7,
+      "pattern": "//projects/factory/run/image:factory_run_tar_amd64",
+      "role": "CI",
+      "upload_bytes": 204153
+    },
+    {
+      "command": "test",
+      "download_bytes": 104101132,
+      "download_share": 1.571451058837667e-5,
+      "invocations": 2,
+      "pattern": "//projects/factory/connector:fable_prompt_test",
+      "role": "CI",
+      "upload_bytes": 89943
+    },
+    {
+      "command": "test",
+      "download_bytes": 104079188,
+      "download_share": 1.571119804783339e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/reviewer/eval:score_test",
+      "role": "CI",
+      "upload_bytes": 47534
+    },
+    {
+      "command": "test",
+      "download_bytes": 104057018,
+      "download_share": 1.570785139162465e-5,
+      "invocations": 1,
+      "pattern": "//projects/personal-mcp/cmd/personal-mcp:personal-mcp_test a",
+      "role": "CI",
+      "upload_bytes": 46924
+    },
+    {
+      "command": "test",
+      "download_bytes": 98211500,
+      "download_share": 1.4825445477868149e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory/observe:observe_test",
+      "role": "CI",
+      "upload_bytes": 12817455
+    },
+    {
+      "command": "test",
+      "download_bytes": 93044546,
+      "download_share": 1.404547169869104e-5,
+      "invocations": 1,
+      "pattern": "//projects/home-cluster/platform/t3-ate/bridge:bridge_test a",
+      "role": "CI",
+      "upload_bytes": 52282887
+    },
+    {
+      "command": "remote test //projects/factory/broker/...",
+      "download_bytes": 86016001,
+      "download_share": 1.2984482805473414e-5,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "test",
+      "download_bytes": 76909558,
+      "download_share": 1.1609826332516437e-5,
+      "invocations": 1,
+      "pattern": "//projects/home-cluster/platform/t3-ate/ate:ate_test",
+      "role": "CI",
+      "upload_bytes": 15163321
+    },
+    {
+      "command": "test",
+      "download_bytes": 76164243,
+      "download_share": 1.1497317849331299e-5,
+      "invocations": 2,
+      "pattern": "//bazel/helm:admissibility_consumers_test and 12 more",
+      "role": "CI",
+      "upload_bytes": 404139
+    },
+    {
+      "command": "test",
+      "download_bytes": 76004345,
+      "download_share": 1.1473180563157886e-5,
+      "invocations": 2,
+      "pattern": "//bazel/helm:admissibility_consumers_test and 15 more",
+      "role": "CI",
+      "upload_bytes": 381085
+    },
+    {
+      "command": "test",
+      "download_bytes": 75828565,
+      "download_share": 1.1446645821237646e-5,
+      "invocations": 3,
+      "pattern": "//bazel/helm:admissibility_consumers_test and 10 more",
+      "role": "CI",
+      "upload_bytes": 19991379
+    },
+    {
+      "command": "test",
+      "download_bytes": 73059002,
+      "download_share": 1.1028568455002317e-5,
+      "invocations": 1,
+      "pattern": "//projects/grimoire/api/grimoire:sheets_test and 1 more",
+      "role": "CI",
+      "upload_bytes": 90213
+    },
+    {
+      "command": "test",
+      "download_bytes": 72944607,
+      "download_share": 1.1011300041064634e-5,
+      "invocations": 1,
+      "pattern": "//projects/scotland-connector/cmd/connector:connector_test",
+      "role": "CI",
+      "upload_bytes": 13998354
+    },
+    {
+      "command": "run",
+      "download_bytes": 69397686,
+      "download_share": 1.0475877163908644e-5,
+      "invocations": 106,
+      "pattern": "//projects/factory/connector/image:image.push",
+      "role": "CI",
+      "upload_bytes": 1524334
+    },
+    {
+      "command": "build",
+      "download_bytes": 68362582,
+      "download_share": 1.0319623793214547e-5,
+      "invocations": 1,
+      "pattern": "//projects/factory-storyboard:image_bash_symlink and 5 more",
+      "role": "CI",
+      "upload_bytes": 19782
+    },
+    {
+      "command": "test",
+      "download_bytes": 64596406,
+      "download_share": 9.751103437166064e-6,
+      "invocations": 1,
+      "pattern": "//projects/scotland-connector/internal/store:store_test",
+      "role": "CI",
+      "upload_bytes": 8936034
+    },
+    {
+      "command": "run",
+      "download_bytes": 62708940,
+      "download_share": 9.466182381339305e-6,
+      "invocations": 84,
+      "pattern": "//projects/factory/reviewer/image:image.push",
+      "role": "CI",
+      "upload_bytes": 1026867
+    },
+    {
+      "command": "run",
+      "download_bytes": 58879224,
+      "download_share": 8.88807039085225e-6,
+      "invocations": 2,
+      "pattern": "//projects/trips/image:image.push",
+      "role": "CI",
+      "upload_bytes": 19595
+    },
+    {
+      "command": "run",
+      "download_bytes": 56064235,
+      "download_share": 8.46313577586013e-6,
+      "invocations": 2,
+      "pattern": "//projects/factory/itsaplan-web:image.push",
+      "role": "CI",
+      "upload_bytes": 26181
+    },
+    {
+      "command": "build",
+      "download_bytes": 52745300,
+      "download_share": 7.962128359344872e-6,
+      "invocations": 4,
+      "pattern": "//projects/home-cluster/platform/t3-ate/image:bridge_tar_amd",
+      "role": "CI",
+      "upload_bytes": 101566
+    },
+    {
+      "command": "test",
+      "download_bytes": 49442458,
+      "download_share": 7.463550249927818e-6,
+      "invocations": 4,
+      "pattern": "//projects/factory/chart/admission:admission_test and 40 mor",
+      "role": "CI",
+      "upload_bytes": 2259760
+    },
+    {
+      "command": "remote test //projects/grimoire/api/grimoire_chat/...",
+      "download_bytes": 49152002,
+      "download_share": 7.419704675919483e-6,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "run",
+      "download_bytes": 45062777,
+      "download_share": 6.802418693277578e-6,
+      "invocations": 20,
+      "pattern": "//projects/jomcgi-site:image.push",
+      "role": "CI",
+      "upload_bytes": 223380
+    },
+    {
+      "command": "run",
+      "download_bytes": 44505158,
+      "download_share": 6.7182437231170225e-6,
+      "invocations": 4,
+      "pattern": "//projects/hikes:image.push",
+      "role": "CI",
+      "upload_bytes": 40179
+    },
+    {
+      "command": "run",
+      "download_bytes": 42493034,
+      "download_share": 6.41450500965974e-6,
+      "invocations": 24,
+      "pattern": "//projects/factory/broker/image:image.push",
+      "role": "CI",
+      "upload_bytes": 335300
+    },
+    {
+      "command": "test",
+      "download_bytes": 40871769,
+      "download_share": 6.169768131975599e-6,
+      "invocations": 1,
+      "pattern": "//projects/factory/discord/notesview:notesview_test",
+      "role": "CI",
+      "upload_bytes": 10990478
+    },
+    {
+      "command": "build",
+      "download_bytes": 36938836,
+      "download_share": 5.576075094402521e-6,
+      "invocations": 2,
+      "pattern": "//projects/scotland-connector/image:connector_tar_amd64 and ",
+      "role": "CI",
+      "upload_bytes": 48049
+    },
+    {
+      "command": "remote test //projects/home-cluster/platform/kube-access/resources:kube_access_test",
+      "download_bytes": 32768002,
+      "download_share": 4.9464698845825025e-6,
+      "invocations": 2,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 21859
+    },
+    {
+      "command": "run",
+      "download_bytes": 32143794,
+      "download_share": 4.852243020408255e-6,
+      "invocations": 4,
+      "pattern": "//projects/home-cluster/platform/argocd/healer:image.push",
+      "role": "CI",
+      "upload_bytes": 35326
+    },
+    {
+      "command": "build",
+      "download_bytes": 31216170,
+      "download_share": 4.7122142148614305e-6,
+      "invocations": 1,
+      "pattern": "//bazel/tools/mandoline:libexec_layer and 7 more",
+      "role": "CI",
+      "upload_bytes": 21813
+    },
+    {
+      "command": "run",
+      "download_bytes": 27505680,
+      "download_share": 4.152099898399764e-6,
+      "invocations": 10,
+      "pattern": "//projects/home-cluster/platform/substrate/gvisor-fork/code-",
+      "role": "CI",
+      "upload_bytes": 101723
+    },
+    {
+      "command": "build",
+      "download_bytes": 25711146,
+      "download_share": 3.881207324972205e-6,
+      "invocations": 2,
+      "pattern": "//projects/hikes:image_app_layer",
+      "role": "CI",
+      "upload_bytes": 47814
+    },
+    {
+      "command": "run",
+      "download_bytes": 25234884,
+      "download_share": 3.8093135415132376e-6,
+      "invocations": 4,
+      "pattern": "//projects/factory/codex-code-mode:image.push",
+      "role": "CI",
+      "upload_bytes": 42610
+    },
+    {
+      "command": "test",
+      "download_bytes": 24959054,
+      "download_share": 3.7676758246861817e-6,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/github:github_test",
+      "role": "CI",
+      "upload_bytes": 14040274
+    },
+    {
+      "command": "remote test //bazel/helm:chart_admissibility_completeness_test",
+      "download_bytes": 24576001,
+      "download_share": 3.7098523379597413e-6,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "test",
+      "download_bytes": 24529973,
+      "download_share": 3.7029042147312465e-6,
+      "invocations": 1,
+      "pattern": "//projects/scotland-connector/cmd/stars-aurora:stars-aurora_",
+      "role": "CI",
+      "upload_bytes": 9158534
+    },
+    {
+      "command": "test",
+      "download_bytes": 21083170,
+      "download_share": 3.1825945773725627e-6,
+      "invocations": 2,
+      "pattern": "//projects/factory/arbiter-notices:reconcile_test",
+      "role": "CI",
+      "upload_bytes": 134206
+    },
+    {
+      "command": "run",
+      "download_bytes": 20147116,
+      "download_share": 3.0412932273133498e-6,
+      "invocations": 14,
+      "pattern": "//projects/factory/run/image:image.push",
+      "role": "CI",
+      "upload_bytes": 190714
+    },
+    {
+      "command": "build",
+      "download_bytes": 13815061,
+      "download_share": 2.0854424749537744e-6,
+      "invocations": 1,
+      "pattern": "//projects/trips/image:commands",
+      "role": "CI",
+      "upload_bytes": 21245
+    },
+    {
+      "command": "build",
+      "download_bytes": 13662485,
+      "download_share": 2.062410475959449e-6,
+      "invocations": 1,
+      "pattern": "//projects/home-cluster/platform/substrate/egress-scan/gate/",
+      "role": "CI",
+      "upload_bytes": 26153
+    },
+    {
+      "command": "build",
+      "download_bytes": 13242922,
+      "download_share": 1.9990756487647643e-6,
+      "invocations": 2,
+      "pattern": "//projects/home-cluster/platform/argocd/healer:image_app_lay",
+      "role": "CI",
+      "upload_bytes": 41022
+    },
+    {
+      "command": "test",
+      "download_bytes": 12863176,
+      "download_share": 1.941751367815603e-6,
+      "invocations": 2,
+      "pattern": "//projects/factory/reviewer/config:config_test",
+      "role": "CI",
+      "upload_bytes": 12331627
+    },
+    {
+      "command": "test",
+      "download_bytes": 12025659,
+      "download_share": 1.8153245988497723e-6,
+      "invocations": 2,
+      "pattern": "//bazel/tools/ci:pr_content_scan_test and 3 more",
+      "role": "CI",
+      "upload_bytes": 77018
+    },
+    {
+      "command": "test",
+      "download_bytes": 10620177,
+      "download_share": 1.603161086825976e-6,
+      "invocations": 1,
+      "pattern": "//projects/home-cluster/platform/t3-ate/syncer:syncer_test a",
+      "role": "CI",
+      "upload_bytes": 10800535
+    },
+    {
+      "command": "test",
+      "download_bytes": 9904786,
+      "download_share": 1.4951697592741354e-6,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/buildbuddy:buildbuddy_test",
+      "role": "CI",
+      "upload_bytes": 9528692
+    },
+    {
+      "command": "remote test //projects/factory/connector/planner:planner_test",
+      "download_bytes": 8192001,
+      "download_share": 1.2366175466227616e-6,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "run",
+      "download_bytes": 8054530,
+      "download_share": 1.2158657119059717e-6,
+      "invocations": 4,
+      "pattern": "//projects/scotland-connector/image:image.push",
+      "role": "CI",
+      "upload_bytes": 37250
+    },
+    {
+      "command": "build",
+      "download_bytes": 7129365,
+      "download_share": 1.0762081029138284e-6,
+      "invocations": 1,
+      "pattern": "//projects/personal-mcp/image:personal_mcp_tar_amd64",
+      "role": "CI",
+      "upload_bytes": 20598
+    },
+    {
+      "command": "test",
+      "download_bytes": 6010305,
+      "download_share": 9.072812153653933e-7,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/provenance:provenance_test",
+      "role": "CI",
+      "upload_bytes": 5858384
+    },
+    {
+      "command": "test",
+      "download_bytes": 5863173,
+      "download_share": 8.850710114274666e-7,
+      "invocations": 2,
+      "pattern": "//projects/factory/db:plugin_access_test and 3 more",
+      "role": "CI",
+      "upload_bytes": 143382
+    },
+    {
+      "command": "test",
+      "download_bytes": 5737827,
+      "download_share": 8.661494972578544e-7,
+      "invocations": 1,
+      "pattern": "//projects/factory/broker/cmd/broker:broker_test and 60 more",
+      "role": "CI",
+      "upload_bytes": 27990
+    },
+    {
+      "command": "test",
+      "download_bytes": 4697653,
+      "download_share": 7.09130788405062e-7,
+      "invocations": 2,
+      "pattern": "//projects/home-cluster/platform/kube-access/resources:kube_",
+      "role": "CI",
+      "upload_bytes": 245588
+    },
+    {
+      "command": "remote test //projects/grimoire/api/...",
+      "download_bytes": 4096003,
+      "download_share": 6.183091506970607e-7,
+      "invocations": 3,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "remote test //projects/factory/connector/specs:session_slots_lint_test",
+      "download_bytes": 4096001,
+      "download_share": 6.183088487885168e-7,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 12816
+    },
+    {
+      "command": "run",
+      "download_bytes": 4037448,
+      "download_share": 6.094700233040713e-7,
+      "invocations": 8,
+      "pattern": "//projects/home-cluster/platform/t3-ate/image:image.push",
+      "role": "CI",
+      "upload_bytes": 69920
+    },
+    {
+      "command": "run",
+      "download_bytes": 4026833,
+      "download_share": 6.078676437075111e-7,
+      "invocations": 2,
+      "pattern": "//projects/home-cluster/platform/substrate/egress-scan/gate/",
+      "role": "CI",
+      "upload_bytes": 23584
+    },
+    {
+      "command": "test",
+      "download_bytes": 3467796,
+      "download_share": 5.234786203893562e-7,
+      "invocations": 3,
+      "pattern": "//bazel/helm:admissibility_consumers_test and 18 more",
+      "role": "CI",
+      "upload_bytes": 644030
+    },
+    {
+      "command": "test",
+      "download_bytes": 3041266,
+      "download_share": 4.5909209478211977e-7,
+      "invocations": 1,
+      "pattern": "//projects/factory/harness/codex:harness_image_test and 2 mo",
+      "role": "CI",
+      "upload_bytes": 33844
+    },
+    {
+      "command": "run",
+      "download_bytes": 2440828,
+      "download_share": 3.6845341365170025e-7,
+      "invocations": 2,
+      "pattern": "//bazel/tla:drift",
+      "role": "CI",
+      "upload_bytes": 110214
+    },
+    {
+      "command": "test",
+      "download_bytes": 2302758,
+      "download_share": 3.4761115732602297e-7,
+      "invocations": 1,
+      "pattern": "//projects/factory/harness/claude:all and 1 more",
+      "role": "CI",
+      "upload_bytes": 36483
+    },
+    {
+      "command": "build",
+      "download_bytes": 2302669,
+      "download_share": 3.47597722395821e-7,
+      "invocations": 2,
+      "pattern": "//projects/grimoire/api/grimoire:browser_lane_test",
+      "role": "CI",
+      "upload_bytes": 54207
+    },
+    {
+      "command": "build",
+      "download_bytes": 1557034,
+      "download_share": 2.350409338436635e-7,
+      "invocations": 2,
+      "pattern": "//projects/factory-landing:static_tar",
+      "role": "CI",
+      "upload_bytes": 85600
+    },
+    {
+      "command": "test",
+      "download_bytes": 1189968,
+      "download_share": 1.796307530626027e-7,
+      "invocations": 1,
+      "pattern": "//bazel/tools/ci:shellcheck_test and 10 more",
+      "role": "CI",
+      "upload_bytes": 685519
+    },
+    {
+      "command": "test",
+      "download_bytes": 269594,
+      "download_share": 4.069636598728648e-8,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/dispatch:dispatch_test and 6 mo",
+      "role": "CI",
+      "upload_bytes": 135272
+    },
+    {
+      "command": "test",
+      "download_bytes": 247795,
+      "download_share": 3.74057138134367e-8,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/dispatch:dispatch_test and 4 mo",
+      "role": "CI",
+      "upload_bytes": 133491
+    },
+    {
+      "command": "test",
+      "download_bytes": 198507,
+      "download_share": 2.996547965844298e-8,
+      "invocations": 1,
+      "pattern": "//bazel/helm:schema_version_test and 11 more",
+      "role": "CI",
+      "upload_bytes": 211561
+    },
+    {
+      "command": "test",
+      "download_bytes": 74727,
+      "download_share": 1.1280359878676665e-8,
+      "invocations": 1,
+      "pattern": "//bazel/helm:admissibility_consumers_test and 9 more",
+      "role": "CI",
+      "upload_bytes": 101457
+    },
+    {
+      "command": "test",
+      "download_bytes": 69323,
+      "download_share": 1.0464602993155116e-8,
+      "invocations": 1,
+      "pattern": "//bazel/helm:schema_version_test and 17 more",
+      "role": "CI",
+      "upload_bytes": 92619
+    },
+    {
+      "command": "test",
+      "download_bytes": 60448,
+      "download_share": 9.124883829756942e-9,
+      "invocations": 1,
+      "pattern": "//projects/factory/codex-code-mode:image_lock_test and 1 mor",
+      "role": "CI",
+      "upload_bytes": 64798
+    },
+    {
+      "command": "test",
+      "download_bytes": 46893,
+      "download_share": 7.078698673716124e-9,
+      "invocations": 2,
+      "pattern": "//projects/home-cluster/platform/grafana/resources:runbook_a",
+      "role": "CI",
+      "upload_bytes": 116426
+    },
+    {
+      "command": "test",
+      "download_bytes": 40992,
+      "download_share": 6.187917515044279e-9,
+      "invocations": 3,
+      "pattern": "//projects/factory/connector/specs/escaped_defects:escaped_d",
+      "role": "CI",
+      "upload_bytes": 122098
+    },
+    {
+      "command": "test",
+      "download_bytes": 24372,
+      "download_share": 3.6790575155313028e-9,
+      "invocations": 1,
+      "pattern": "//bazel/helm/content_rules:apps_scope_test and 10 more",
+      "role": "CI",
+      "upload_bytes": 53992
+    },
+    {
+      "command": "run",
+      "download_bytes": 12951,
+      "download_share": 1.9550087757937756e-9,
+      "invocations": 2,
+      "pattern": "//projects/factory/reviewer/harness:image.push",
+      "role": "CI",
+      "upload_bytes": 13951
+    },
+    {
+      "command": "run",
+      "download_bytes": 12131,
+      "download_share": 1.831226272809381e-9,
+      "invocations": 2,
+      "pattern": "//projects/factory/harness/claude:image.push",
+      "role": "CI",
+      "upload_bytes": 16454
+    },
+    {
+      "command": "test",
+      "download_bytes": 10707,
+      "download_share": 1.6162673895779443e-9,
+      "invocations": 1,
+      "pattern": "//bazel/tools/ci:shellcheck_test and 1 more",
+      "role": "CI",
+      "upload_bytes": 41619
+    },
+    {
+      "command": "build",
+      "download_bytes": 10517,
+      "download_share": 1.5875860779108284e-9,
+      "invocations": 1,
+      "pattern": "//projects/factory-storyboard/harness:launcher",
+      "role": "CI",
+      "upload_bytes": 15351
+    },
+    {
+      "command": "test",
+      "download_bytes": 6120,
+      "download_share": 9.238401442249947e-10,
+      "invocations": 68,
+      "pattern": "//bazel/tools/http/test:archive_mode_test",
+      "role": "CI",
+      "upload_bytes": 996047
+    },
+    {
+      "command": "run",
+      "download_bytes": 3527,
+      "download_share": 5.324157171048295e-10,
+      "invocations": 2,
+      "pattern": "//projects/personal-mcp/image:image.push",
+      "role": "CI",
+      "upload_bytes": 15962
+    },
+    {
+      "command": "remote test //projects/home-cluster/platform/prometheus/resources:rules_test",
+      "download_bytes": 2,
+      "download_share": 3.019085438643774e-13,
+      "invocations": 2,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 39894
+    },
+    {
+      "command": "remote test //projects/factory/deploy/...",
+      "download_bytes": 1,
+      "download_share": 1.509542719321887e-13,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "remote test //projects/grimoire/api/grimoire:sheets_test",
+      "download_bytes": 1,
+      "download_share": 1.509542719321887e-13,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "remote test //projects/factory/connector/planner/...",
+      "download_bytes": 1,
+      "download_share": 1.509542719321887e-13,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 93636
+    },
+    {
+      "command": "remote test //projects/factory/connector/migrations/...",
+      "download_bytes": 1,
+      "download_share": 1.509542719321887e-13,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "remote test //projects/factory/reviewer/...",
+      "download_bytes": 1,
+      "download_share": 1.509542719321887e-13,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "remote test //projects/factory/connector/specs/planner/...",
+      "download_bytes": 1,
+      "download_share": 1.509542719321887e-13,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "remote test //projects/home-cluster/platform/prometheus/resources:all",
+      "download_bytes": 1,
+      "download_share": 1.509542719321887e-13,
+      "invocations": 1,
+      "pattern": "",
+      "role": "HOSTED_BAZEL",
+      "upload_bytes": 0
+    },
+    {
+      "command": "run",
+      "download_bytes": 0,
+      "download_share": 0.0,
+      "invocations": 1927,
+      "pattern": "//bazel/tools/format/invariants:check_invariants",
+      "role": "CI",
+      "upload_bytes": 14696575
+    },
+    {
+      "command": "cquery",
+      "download_bytes": 0,
+      "download_share": 0.0,
+      "invocations": 1675,
+      "pattern": "@multitool//tools/yq",
+      "role": "CI",
+      "upload_bytes": 6503841
+    },
+    {
+      "command": "cquery",
+      "download_bytes": 0,
+      "download_share": 0.0,
+      "invocations": 1675,
+      "pattern": "@multitool//tools/gh",
+      "role": "CI",
+      "upload_bytes": 6499480
+    },
+    {
+      "command": "cquery",
+      "download_bytes": 0,
+      "download_share": 0.0,
+      "invocations": 1675,
+      "pattern": "@multitool//tools/dyff",
+      "role": "CI",
+      "upload_bytes": 6504030
+    },
+    {
+      "command": "cquery",
+      "download_bytes": 0,
+      "download_share": 0.0,
+      "invocations": 1675,
+      "pattern": "@multitool//tools/helm",
+      "role": "CI",
+      "upload_bytes": 6506595
+    },
+    {
+      "command": "cquery",
+      "download_bytes": 0,
+      "download_share": 0.0,
+      "invocations": 1675,
+      "pattern": "@multitool//tools/kustomize",
+      "role": "CI",
+      "upload_bytes": 6844407
+    },
+    {
+      "command": "build",
+      "download_bytes": 0,
+      "download_share": 0.0,
+      "invocations": 1223,
+      "pattern": "@multitool//tools/crane",
+      "role": "CI",
+      "upload_bytes": 16923753
+    },
+    {
+      "command": "build",
+      "download_bytes": 0,
+      "download_share": 0.0,
+      "invocations": 256,
+      "pattern": "@multitool//tools/helm",
+      "role": "CI",
+      "upload_bytes": 1224813
+    },
+    {
+      "command": "test",
+      "download_bytes": 0,
+      "download_share": 0.0,
+      "invocations": 1,
+      "pattern": "//projects/factory/chart:connector_test and 3 more",
+      "role": "LOCAL",
+      "upload_bytes": 348665
+    },
+    {
+      "command": "test",
+      "download_bytes": 0,
+      "download_share": 0.0,
+      "invocations": 1,
+      "pattern": "//projects/factory/connector/provenance:provenance_test and ",
+      "role": "LOCAL",
+      "upload_bytes": 218655
+    },
+    {
+      "command": "run",
+      "download_bytes": 0,
+      "download_share": 0.0,
+      "invocations": 110,
+      "pattern": "@multitool//tools/yq",
+      "role": "CI",
+      "upload_bytes": 1514061
+    },
+    {
+      "command": "test",
+      "download_bytes": 0,
+      "download_share": 0.0,
+      "invocations": 1,
+      "pattern": "//projects/factory/deploy/...",
+      "role": "CI",
+      "upload_bytes": 23971
+    },
+    {
+      "command": "run",
+      "download_bytes": 0,
+      "download_share": 0.0,
+      "invocations": 2,
+      "pattern": "//bazel/tools/format/doc_links:check_doc_links",
+      "role": "CI",
+      "upload_bytes": 27359
+    }
+  ],
+  "captured_at": "2026-12-23T04:39:46Z",
+  "concentration": {
+    "invocations": 54553,
+    "max_bytes": 310951687272,
+    "p50_bytes": 0.0,
+    "p90_bytes": 9313699.0,
+    "p99_bytes": 1638851674.0,
+    "top_shares": {
+      "1%": {
+        "bytes": 5660163343216,
+        "invocations": 546,
+        "share": 0.8544258364924343
+      },
+      "10%": {
+        "bytes": 6612876123289,
+        "invocations": 5455,
+        "share": 0.9982419005688454
+      },
+      "5%": {
+        "bytes": 6571829835090,
+        "invocations": 2728,
+        "share": 0.9920457880182466
+      }
+    },
+    "total_bytes": 6624522692867
+  },
+  "per_day": {
+    "download_bytes": 946360384695.2858,
+    "upload_bytes": 27505595751.714287
+  },
+  "repo": "",
+  "schema": 2,
+  "top_invocations": [
+    {
+      "branch": "factory/HOME-1929",
+      "command": "test",
+      "download_bytes": 310951687272,
+      "invocation_id": "54f20097-e109-485a-b7c2-a15bdb44ec97",
+      "pattern": "//...",
+      "role": "CI",
+      "success": true,
+      "upload_bytes": 10093626004,
+      "url": "https://app.buildbuddy.io/invocation/54f20097-e109-485a-b7c2-a15bdb44ec97"
+    },
+    {
+      "branch": "main",
+      "command": "test",
+      "download_bytes": 291745955504,
+      "invocation_id": "f37f4302-e1d7-476f-8aa3-e2c574b74d25",
+      "pattern": "//...",
+      "role": "CI",
+      "success": true,
+      "upload_bytes": 4961530666,
+      "url": "https://app.buildbuddy.io/invocation/f37f4302-e1d7-476f-8aa3-e2c574b74d25"
+    },
+    {
+      "branch": "factory/HOME-1994",
+      "command": "test",
+      "download_bytes": 148301825814,
+      "invocation_id": "6ebe5a2e-941c-47e3-afca-07deaaf3fa36",
+      "pattern": "//...",
+      "role": "CI",
+      "success": true,
+      "upload_bytes": 2539801890,
+      "url": "https://app.buildbuddy.io/invocation/6ebe5a2e-941c-47e3-afca-07deaaf3fa36"
+    },
+    {
+      "branch": "factory/HOME-1555",
+      "command": "test",
+      "download_bytes": 81851072670,
+      "invocation_id": "da6318db-8d12-4dde-bfbc-9dd596584e57",
+      "pattern": "//...",
+      "role": "CI",
+      "success": true,
+      "upload_bytes": 1826948684,
+      "url": "https://app.buildbuddy.io/invocation/da6318db-8d12-4dde-bfbc-9dd596584e57"
+    },
+    {
+      "branch": "factory/HOME-2002",
+      "command": "test",
+      "download_bytes": 67426672635,
+      "invocation_id": "c216ea3a-986f-4a31-82a4-429b6178b018",
+      "pattern": "//projects/factory/chart:package_test and 3 more",
+      "role": "CI",
+      "success": true,
+      "upload_bytes": 727256761,
+      "url": "https://app.buildbuddy.io/invocation/c216ea3a-986f-4a31-82a4-429b6178b018"
+    },
+    {
+      "branch": "leaderboard/69c766b5b9d124c9",
+      "command": "build",
+      "download_bytes": 45738999693,
+      "invocation_id": "1ccc6e7f-42b4-41a8-81ee-6ca9925fe878",
+      "pattern": "//bazel/images:push_all",
+      "role": "CI",
+      "success": true,
+      "upload_bytes": 2144101655,
+      "url": "https://app.buildbuddy.io/invocation/1ccc6e7f-42b4-41a8-81ee-6ca9925fe878"
+    },
+    {
+      "branch": "feat/personal-mcp-home-assistant",
+      "command": "test",
+      "download_bytes": 39614935105,
+      "invocation_id": "7d0b06cf-e25a-4a29-9cda-04ab19e0af4f",
+      "pattern": "//...",
+      "role": "CI",
+      "success": false,
+      "upload_bytes": 469210381,
+      "url": "https://app.buildbuddy.io/invocation/7d0b06cf-e25a-4a29-9cda-04ab19e0af4f"
+    },
+    {
+      "branch": "factory/HOME-1446",
+      "command": "test",
+      "download_bytes": 38712205163,
+      "invocation_id": "d782d003-501e-4538-bb0c-f856dbf53178",
+      "pattern": "//projects/factory/broker/cmd/broker:broker_test and 49 more",
+      "role": "CI",
+      "success": true,
+      "upload_bytes": 636746411,
+      "url": "https://app.buildbuddy.io/invocation/d782d003-501e-4538-bb0c-f856dbf53178"
+    },
+    {
+      "branch": "t3/remove-dead-code",
+      "command": "test",
+      "download_bytes": 37113456381,
+      "invocation_id": "14be89f5-ab03-4e77-958a-eb4ef94f728a",
+      "pattern": "//...",
+      "role": "CI",
+      "success": false,
+      "upload_bytes": 542901856,
+      "url": "https://app.buildbuddy.io/invocation/14be89f5-ab03-4e77-958a-eb4ef94f728a"
+    },
+    {
+      "branch": "main",
+      "command": "workflow run",
+      "download_bytes": 32242504542,
+      "invocation_id": "9c157ed8-cdd1-4c60-bf8b-8750fd5a0da6",
+      "pattern": "pr-checks",
+      "role": "CI_RUNNER",
+      "success": true,
+      "upload_bytes": 0,
+      "url": "https://app.buildbuddy.io/invocation/9c157ed8-cdd1-4c60-bf8b-8750fd5a0da6"
+    },
+    {
+      "branch": "gh-readonly-queue/main/pr-9691-df43e1f8d817aa5b26e769989e77989e94108db5",
+      "command": "workflow run",
+      "download_bytes": 32230216542,
+      "invocation_id": "3498c27f-6510-4b28-8f90-7589c51c5afb",
+      "pattern": "pr-checks",
+      "role": "CI_RUNNER",
+      "success": true,
+      "upload_bytes": 0,
+      "url": "https://app.buildbuddy.io/invocation/3498c27f-6510-4b28-8f90-7589c51c5afb"
+    },
+    {
+      "branch": "factory/HOME-2152",
+      "command": "build",
+      "download_bytes": 30421540232,
+      "invocation_id": "748182a5-c6de-4989-b98a-b9318b017ca0",
+      "pattern": "//bazel/images:push_all",
+      "role": "CI",
+      "success": true,
+      "upload_bytes": 924303529,
+      "url": "https://app.buildbuddy.io/invocation/748182a5-c6de-4989-b98a-b9318b017ca0"
+    },
+    {
+      "branch": "factory/HOME-1929",
+      "command": "workflow run",
+      "download_bytes": 30194897922,
+      "invocation_id": "eeeb6f8f-55ce-4d9f-8446-8712f808e715",
+      "pattern": "pr-checks",
+      "role": "CI_RUNNER",
+      "success": false,
+      "upload_bytes": 0,
+      "url": "https://app.buildbuddy.io/invocation/eeeb6f8f-55ce-4d9f-8446-8712f808e715"
+    },
+    {
+      "branch": "factory/HOME-2002",
+      "command": "workflow run",
+      "download_bytes": 29764949731,
+      "invocation_id": "ca0ef64d-6fab-447c-ad97-e0747981f0db",
+      "pattern": "pr-checks",
+      "role": "CI_RUNNER",
+      "success": true,
+      "upload_bytes": 0,
+      "url": "https://app.buildbuddy.io/invocation/ca0ef64d-6fab-447c-ad97-e0747981f0db"
+    },
+    {
+      "branch": "factory/HOME-2002",
+      "command": "build",
+      "download_bytes": 28241253414,
+      "invocation_id": "bed12186-d8af-4cdd-9b73-6438365fe841",
+      "pattern": "//bazel/images:push_all",
+      "role": "CI",
+      "success": true,
+      "upload_bytes": 247834526,
+      "url": "https://app.buildbuddy.io/invocation/bed12186-d8af-4cdd-9b73-6438365fe841"
+    },
+    {
+      "branch": "main",
+      "command": "test",
+      "download_bytes": 27070400626,
+      "invocation_id": "8f2a4112-d294-4c76-858b-141c0edd0d8c",
+      "pattern": "//projects/factory/connector/itsaplan/... and 8 more",
+      "role": "CI",
+      "success": true,
+      "upload_bytes": 256932570,
+      "url": "https://app.buildbuddy.io/invocation/8f2a4112-d294-4c76-858b-141c0edd0d8c"
+    },
+    {
+      "branch": "gh-readonly-queue/main/pr-9809-799384d8e2ffcb271e1935717a01240b7a8b6c01",
+      "command": "workflow run",
+      "download_bytes": 26455320050,
+      "invocation_id": "c6126633-e2bf-4ecd-b3ed-35de5f9f1426",
+      "pattern": "pr-checks",
+      "role": "CI_RUNNER",
+      "success": true,
+      "upload_bytes": 0,
+      "url": "https://app.buildbuddy.io/invocation/c6126633-e2bf-4ecd-b3ed-35de5f9f1426"
+    },
+    {
+      "branch": "factory/HOME-1803",
+      "command": "workflow run",
+      "download_bytes": 26344940115,
+      "invocation_id": "f3e7d006-d4b8-4b98-9090-a971e0a3cae9",
+      "pattern": "pr-checks",
+      "role": "CI_RUNNER",
+      "success": false,
+      "upload_bytes": 928758,
+      "url": "https://app.buildbuddy.io/invocation/f3e7d006-d4b8-4b98-9090-a971e0a3cae9"
+    },
+    {
+      "branch": "feat/factory-run-mcp",
+      "command": "workflow run",
+      "download_bytes": 26238257448,
+      "invocation_id": "4fa46d32-d978-4ce6-8257-52d515b178b3",
+      "pattern": "pr-checks",
+      "role": "CI_RUNNER",
+      "success": true,
+      "upload_bytes": 0,
+      "url": "https://app.buildbuddy.io/invocation/4fa46d32-d978-4ce6-8257-52d515b178b3"
+    },
+    {
+      "branch": "factory/HOME-2034",
+      "command": "test",
+      "download_bytes": 26128053613,
+      "invocation_id": "62299882-7a24-4b90-8d2a-8c90bcc8c638",
+      "pattern": "//projects/factory/broker/cmd/broker:broker_test and 15 more",
+      "role": "CI",
+      "success": true,
+      "upload_bytes": 338395843,
+      "url": "https://app.buildbuddy.io/invocation/62299882-7a24-4b90-8d2a-8c90bcc8c638"
+    }
+  ],
+  "totals": {
+    "download_bytes": 6624522692867,
+    "download_transferred_bytes": 2510324189588,
+    "invocations": 54553,
+    "upload_bytes": 192539170262,
+    "upload_transferred_bytes": 122911593988
+  },
+  "truncated": false,
+  "window": {
+    "after": "2026-12-06T00:00:00Z",
+    "before": "2026-12-13T00:00:00Z",
+    "days": 7.0
+  }
+}
