@@ -59,6 +59,7 @@ go_test(
     data = [
         "templates/ghcr-repo-creds.yaml",
         "templates/healer-admission.yaml",
+        "templates/sync-options-admission.yaml",
     ],
     deps = [
         "@com_github_google_cel_go//cel:go_default_library",

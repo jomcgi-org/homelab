@@ -128,6 +128,8 @@ Never patch a raw `{"operation":{"sync":{}}}` onto an Application. Argo CD reads
 - A large CRD fails with `metadata.annotations: Too long`.
 - Each value that `ignoreDifferences` protects goes back to the value in Git. On `edge`, the placeholder in Git replaces the sign-in client secret, and sign-in fails.
 
+The admission policy [`argocd-sync-options`](../../projects/home-cluster/platform/argocd/chart/templates/sync-options-admission.yaml) refuses a sync that loses one of these two options. Do not work around it: start the sync as above.
+
 One option in the request also replaces the whole list. Do not use the CLI flags `--server-side`, `--replace` or `--apply-out-of-sync-only`. In the **Sync Apps** panel for several Applications, do not tick a sync option.
 
 ## Fleet-wide freeze via the root app
