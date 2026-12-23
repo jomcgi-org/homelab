@@ -477,10 +477,13 @@ tests:
   - name: sustained root IO pressure fires only on the contended node
     interval: 30s
     input_series:
-      - series: 'container_pressure_io_stalled_seconds_total{job="kubelet-cadvisor",id="/",node="busy"}'
+      - series: 'container_pressure_io_stalled_seconds_total{job="kubelet-cadvisor",id="/",node="storage-1"}'
         values: "0+9x20"
       - series: 'container_pressure_io_stalled_seconds_total{job="kubelet-cadvisor",id="/",node="quiet"}'
         values: "0+3x20"
+      # A CI worker is busy by design.
+      - series: 'container_pressure_io_stalled_seconds_total{job="kubelet-cadvisor",id="/",node="worker-1"}'
+        values: "0+9x20"
     promql_expr_test:
       - expr: 'ALERTS{alertname="NodeIOStalled",alertstate="firing"}'
         eval_time: 5m
@@ -488,5 +491,5 @@ tests:
       - expr: 'ALERTS{alertname="NodeIOStalled",alertstate="firing"}'
         eval_time: 7m
         exp_samples:
-          - labels: 'ALERTS{alertname="NodeIOStalled",alertstate="firing",node="busy",severity="warning"}'
+          - labels: 'ALERTS{alertname="NodeIOStalled",alertstate="firing",node="storage-1",severity="warning"}'
             value: 1

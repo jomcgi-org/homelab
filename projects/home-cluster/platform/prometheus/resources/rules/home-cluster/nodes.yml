@@ -220,8 +220,11 @@ groups:
           graph: "claude_scratch_cleanup_failed"
           threshold: "1"
           runbook: "https://factory-runbooks.jomcgi.dev/ClaudeScratchCleanupFailed"
+      # The worker nodes are left out. They have no etcd that a stall slows
+      # down, and CI keeps their disks busy: worker-1 stalled 38% of the time
+      # (median, 2026-12-23).
       - alert: NodeIOStalled
-        expr: max by (node) (rate(container_pressure_io_stalled_seconds_total{job="kubelet-cadvisor",id="/"}[2m])) > 0.2
+        expr: max by (node) (rate(container_pressure_io_stalled_seconds_total{job="kubelet-cadvisor",id="/",node!~"worker-.+"}[2m])) > 0.2
         for: 5m
         labels:
           severity: warning
