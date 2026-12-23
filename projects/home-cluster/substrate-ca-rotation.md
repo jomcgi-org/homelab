@@ -1,6 +1,6 @@
 # Rehearse a Substrate CA rotation
 
-Factory roots expire on 2027-11-13. HOME-714 covers the local exercise. HOME-81 owns any separately reviewed factory change. Keep its existing permissions and approval requirements.
+The current roots come from the rotation of 2026-12-03 (HOME-1426) and expire on 2027-12-03. HOME-714 covers the local exercise. HOME-81 owns any separately reviewed factory change. Keep its existing permissions and approval requirements.
 
 ## Inventory and ownership
 
@@ -14,11 +14,11 @@ The factory cluster operator owns the generated Secrets. The component owners be
 | ate-system | actor-id-ca-pool | ate-api-server | Egress gateway reads the separate actor-id-ca-certs bundle |
 | ate-system | egress-mitm-ca-pool | Egress gateway reads tls.crt and tls.key | ate-controller publishes the egress-mitm.ate.dev trust bundle to actors |
 
-New pools use ECDSA P-384 (HOME-1426). Pools made before 2026-12-03 used Ed25519 (the first three) and P-256 (the last two); the 2026-12-03 rotation added a P-384 CA to each, as in [README.md](README.md#p-384-ca-pools-and-leaf-keys-home-1426). The actor JWT pool has a separate lifecycle. See [bootstrap-substrate.sh](bootstrap-substrate.sh).
+Each pool holds one ECDSA P-384 CA. The [rotation of 2026-12-03](README.md#p-384-ca-pools-and-leaf-keys-home-1426) added it and then removed the older Ed25519 or P-256 CA. The actor JWT pool has a separate lifecycle. See [bootstrap-substrate.sh](bootstrap-substrate.sh).
 
-## Upstream support checked 2026-11-21
+## Support in the deployed programs, checked 2026-12-23
 
-Both the [deployed v1.0.1 admin commands](https://github.com/kagent-dev/substrate/blob/7ce6f439239c568285f6d897aaa4afd47752c775/cmd/kubectl-ate/internal/cmd/admin.go) and the [fork head inspected](https://github.com/kagent-dev/substrate/blob/fd66419e10fddc6209ee2c4c4135fafbb17fe845/cmd/kubectl-ate/internal/cmd/admin.go) create a CA pool and expose add/activate/remove for JWT keys only. Recheck before a live change. The [deployed pool implementation](https://github.com/kagent-dev/substrate/blob/7ce6f439239c568285f6d897aaa4afd47752c775/internal/localca/localca.go) selects ActiveForSigning by ID and defaults to the first CA when empty.
+The podcertificate controller signs the first three pools with [release v1.0.1](https://github.com/kagent-dev/substrate/blob/7ce6f439239c568285f6d897aaa4afd47752c775/internal/localca/localca.go). `ate-api-server` signs the actor pool with [fork `78f4530f5f4b`](https://github.com/jomcgi-org/substrate/blob/78f4530f5f4bbfd27ec0fe747c2490d10a2e7b69/internal/localca/localca.go). Both sign with the CA that `ActiveForSigning` names, or with the first CA when that field is empty. The [admin commands](https://github.com/jomcgi-org/substrate/blob/78f4530f5f4bbfd27ec0fe747c2490d10a2e7b69/cmd/kubectl-ate/internal/cmd/admin.go) of the fork create a CA pool, but they add, activate and remove JWT keys only. Check this again before a live change.
 
 ## Procedure for one pool
 <!-- invariant: CLUS-6 -->

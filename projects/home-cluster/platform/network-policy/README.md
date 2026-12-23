@@ -1,11 +1,11 @@
-Run the DNS preflight locally from the repository root with PyYAML installed.
+Run the DNS preflight locally from the repository root with Helm and PyYAML installed.
 Supply the baseline and rendered workload policies together, for example
 
 ```bash
 set -o pipefail
 ( cat projects/home-cluster/platform/network-policy/resources/baseline.yaml &&
-  helm template factory projects/factory/chart -n kagent -f projects/factory/deploy/values.yaml
-) | python3 projects/home-cluster/platform/network-policy/dns_preflight.py --namespace kagent
+  helm template factory projects/factory/chart -n factory -f projects/factory/deploy/values.yaml
+) | python3 projects/home-cluster/platform/network-policy/dns_preflight.py --namespace factory
 ```
 
 Each stdout row lists the declaring namespace, policy, external name and coverage.
@@ -15,9 +15,12 @@ or matching subsets of workload labels. It does not simulate runtime reachabilit
 
 ### Factory-library consumers
 
-Run the following from the repository root to check each consumer using its
-Argo CD release name, destination namespace and Helm overrides. The fixture
-digest stands in for the digest supplied during packaging.
+Run the following from the repository root to check each consumer that has its
+chart at `projects/<name>/chart`. The check uses the Argo CD release name,
+destination namespace and Helm overrides of the consumer. The fixture digest
+stands in for the digest supplied during packaging. The two Grimoire charts,
+`projects/grimoire/campaign/chart` and `projects/grimoire/corpus/chart`, are
+one level deeper, so the check does not read them.
 
 Install Helm, pytest and PyYAML, then run:
 
