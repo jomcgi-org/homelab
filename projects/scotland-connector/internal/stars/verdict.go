@@ -216,7 +216,7 @@ func hours(n int, unit string) string {
 // Ten-minute samples describe the remaining sunset-to-sunrise interval, even
 // on twilight-only nights. Civil dates and zone labels disambiguate DST.
 func MoonAdvice(lat, lon float64, night int32, now time.Time) string {
-	day := time.Unix(int64(night)*86400, 0)
+	day := time.Unix(int64(night)*86400, 0).UTC()
 	_, set, ok := astro.SunTimes(day, lat, lon)
 	rise, _, nextOK := astro.SunTimes(day.AddDate(0, 0, 1), lat, lon)
 	lit := NightMoonLit(night)
