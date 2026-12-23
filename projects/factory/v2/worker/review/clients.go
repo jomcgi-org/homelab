@@ -201,8 +201,8 @@ func (c *HTTPGitHubClient) doWithHeaders(ctx context.Context, owner, repo, metho
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("github %s %s: HTTP %d: %s", method, target, resp.StatusCode, strings.TrimSpace(string(raw)))
+	if err := conflict.WrapHTTPStatus(resp.StatusCode, "github "+method+" "+target, strings.TrimSpace(string(raw))); err != nil {
+		return nil, err
 	}
 	if respOut != nil && len(bytes.TrimSpace(raw)) > 0 {
 		if err := json.Unmarshal(raw, respOut); err != nil {
@@ -269,6 +269,7 @@ func (c *HTTPGitHubClient) GetPullRequest(ctx context.Context, owner, repo strin
 		Labels []struct {
 			Name string `json:"name"`
 		} `json:"labels"`
+		UpdatedAt time.Time `json:"updated_at"`
 	}
 	p := fmt.Sprintf("/repos/%s/%s/pulls/%d", url.PathEscape(owner), url.PathEscape(repo), prNumber)
 	if err := c.do(ctx, owner, repo, http.MethodGet, p, nil, &wire); err != nil {
@@ -300,6 +301,7 @@ func (c *HTTPGitHubClient) GetPullRequest(ctx context.Context, owner, repo strin
 		HeadSHA:   wire.Head.SHA,
 		HeadRepo:  wire.Head.Repo.FullName,
 		Labels:    labels,
+		UpdatedAt: wire.UpdatedAt,
 	}, nil
 }
 
@@ -1095,6 +1097,7 @@ func unpackCandidateDigests(packed string) (string, string) {
 
 // FetchCandidate queries GET /internal/v1/review/candidates/{basis_hash} and
 // verifies + hydrates the findings from the referenced committed turn blob.
+// A review without a readable report is no review.
 func (s *HTTPArtifactsStore) FetchCandidate(ctx context.Context, basisHash string) (*CandidateReview, bool, error) {
 	base := strings.TrimRight(strings.TrimSpace(s.BaseURL), "/")
 	if base == "" {
@@ -1149,31 +1152,22 @@ func (s *HTTPArtifactsStore) FetchCandidate(ctx context.Context, basisHash strin
 	if wire.CoverageComplete {
 		cand.CoverageStatus = "complete"
 	}
-	if strings.TrimSpace(wire.TurnID) != "" && strings.TrimSpace(wire.FindingsBlobKey) != "" {
-		rawBlob, err := s.GetBlob(ctx, wire.TurnID, wire.FindingsBlobKey)
-		if err != nil {
-			return nil, false, fmt.Errorf("fetch candidate findings blob %s/%s: %w", wire.TurnID, wire.FindingsBlobKey, err)
-		}
-		if want := strings.TrimSpace(wire.FindingsSHA256); want != "" {
-			if got := sha256Hex(rawBlob); !strings.EqualFold(got, want) {
-				return nil, false, fmt.Errorf("candidate findings blob sha256 mismatch: got %s, want %s", got, want)
-			}
-		}
-		var turnRes TurnResult
-		if err := json.Unmarshal(rawBlob, &turnRes); err == nil && strings.TrimSpace(turnRes.FinalText) != "" {
-			report, parseErr := ParseReviewReport(turnRes.FinalText)
-			if parseErr != nil {
-				return nil, false, fmt.Errorf("parse candidate findings report: %w", parseErr)
-			}
-			cand.Findings = report.Findings
-		} else {
-			report, parseErr := ParseReviewReport(string(rawBlob))
-			if parseErr != nil {
-				return nil, false, fmt.Errorf("parse candidate findings blob: %w", parseErr)
-			}
-			cand.Findings = report.Findings
-		}
+	rawBlob, err := s.GetBlob(ctx, wire.TurnID, wire.FindingsBlobKey)
+	if errors.Is(err, conflict.ErrRefused) {
+		return nil, false, nil
+	} else if err != nil {
+		return nil, false, fmt.Errorf("fetch candidate findings blob %s/%s: %w", wire.TurnID, wire.FindingsBlobKey, err)
 	}
+	text := string(rawBlob)
+	var turnRes TurnResult
+	if err := json.Unmarshal(rawBlob, &turnRes); err == nil && strings.TrimSpace(turnRes.FinalText) != "" {
+		text = turnRes.FinalText
+	}
+	report, err := ParseReviewReport(text)
+	if err != nil || !strings.EqualFold(sha256Hex(rawBlob), strings.TrimSpace(wire.FindingsSHA256)) {
+		return nil, false, nil
+	}
+	cand.Findings, cand.ModelRuns = report.Findings, report.ModelRuns
 	return cand, true, nil
 }
 

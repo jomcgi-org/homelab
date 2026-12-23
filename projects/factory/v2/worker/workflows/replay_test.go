@@ -20,6 +20,10 @@ func TestGoldenHistoryReplayDeterminism(t *testing.T) {
 
 	goldenFiles := []string{
 		"pr_review_workflow.json",
+		// An open run of an older worker. It reviews one input twice, and a late
+		// webhook cancels its turn. It does not pause after two stale rounds, and
+		// reads no updated_at. The current code does each of these another way.
+		"pr_review_open_run.json",
 		"work_item_workflow.json",
 		// An open run of an older worker, with answers of the current author-apply.
 		// The run goes on after a publish that a person must look at. It starts a

@@ -1,0 +1,69 @@
+# Code that pr_review.tla models (bazel/tla/manifest.py has the schema). `name`
+# is a TLA+ action, or an assumption ID from README.md.
+#
+# drift.py follows a call into the same package only. An activity that the
+# workflow starts has its own anchor.
+#
+# After a change here, write the lock again:
+#   bazel run //bazel/tla:drift -- lock
+spec = "pr_review.tla"
+
+[[anchor]]
+name = "Loop"
+kind = "action"
+file = "projects/factory/v2/worker/workflows/pr_review.go"
+symbol = "runPRReviewV2"
+
+[[anchor]]
+name = "Tick"
+kind = "action"
+file = "projects/factory/v2/worker/live_wiring.go"
+symbol = "liveGitHubReconciler.ReconcileGitHub"
+
+[[anchor]]
+name = "PrepareDone"
+kind = "action"
+file = "projects/factory/v2/worker/review/activities.go"
+symbol = "ReviewApplyActivities.PrepareReview"
+
+[[anchor]]
+name = "PrepareFault"
+kind = "action"
+file = "projects/factory/v2/worker/review/clients.go"
+symbol = "HTTPArtifactsStore.FetchCandidate"
+
+[[anchor]]
+name = "StageDone"
+kind = "action"
+file = "projects/factory/v2/worker/review/activities.go"
+symbol = "ReviewApplyActivities.StageReviewInputs"
+
+[[anchor]]
+name = "TurnDone"
+kind = "action"
+file = "projects/factory/v2/worker/review/verify.go"
+symbol = "VerifyTurnBundle"
+
+[[anchor]]
+name = "PublishDone"
+kind = "action"
+file = "projects/factory/v2/worker/review/activities.go"
+symbol = "ReviewApplyActivities.VerifyAndPublishReview"
+
+[[anchor]]
+name = "PublishFault"
+kind = "action"
+file = "projects/factory/v2/worker/review/verify.go"
+symbol = "HTTPModelVerifier.Verify"
+
+[[anchor]]
+name = "A1"
+kind = "assumption"
+file = "projects/factory/v2/worker/workflows/pr_review.go"
+symbol = "reviewLeaseMargin"
+
+[[anchor]]
+name = "A5"
+kind = "assumption"
+file = "projects/factory/v2/worker/review/activities.go"
+symbol = "groupIsGone"

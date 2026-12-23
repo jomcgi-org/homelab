@@ -107,6 +107,9 @@ const (
 	v1RetryMarker    = "<!-- factory-review:review-retry -->"
 )
 
+// noReportTitle is the title of the check when no turn gave a complete report.
+const noReportTitle = "No review report"
+
 // CheckVerdict is the verdict of a completed factory review check, from this
 // reviewer or from v1. A failed check can also mean that the review waits.
 func CheckVerdict(run *CheckRun) string {
@@ -135,6 +138,9 @@ func classifyV1Verdict(run *CheckRun, humanGate bool) string {
 	}
 	if humanGate {
 		return VerdictWaitingHumanGate
+	}
+	if run.Title == noReportTitle {
+		return VerdictNoReport
 	}
 	if strings.Contains(strings.ToLower(run.Title), "waiting for") && strings.Contains(strings.ToLower(run.Title), "check") ||
 		strings.Contains(run.Summary, v1RetryMarker) {

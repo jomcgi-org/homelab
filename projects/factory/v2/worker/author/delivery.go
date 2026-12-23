@@ -225,7 +225,7 @@ func (w *deliveryWire) apply(rec *PullRequestRecord) {
 				}) {
 				case review.VerdictWaitingCI:
 					continue
-				case review.VerdictWaitingHumanGate:
+				case review.VerdictWaitingHumanGate, review.VerdictNoReport:
 					rec.Held = true
 					continue
 				}

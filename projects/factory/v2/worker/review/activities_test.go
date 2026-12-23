@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/payloadguard"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 )
@@ -254,7 +256,7 @@ func TestShadowModeZeroWritesProof(t *testing.T) {
 		RulesDigest:         prep.RulesDigest,
 		InvariantBaseDigest: prep.InvariantBaseDigest,
 		ManifestSHA256:      manSHA,
-		TargetFiles:         prep.TargetFiles,
+		ReviewerModel:       "gpt-5.4",
 	})
 	if err != nil {
 		t.Fatalf("VerifyAndPublishReview(shadow): %v", err)
@@ -305,7 +307,6 @@ func TestFACT11HeadMoveRaceAbortsPublish(t *testing.T) {
 		TurnID:          "turn-race-1",
 		ShadowMode:      false,
 		ManifestSHA256:  manSHA,
-		TargetFiles:     []string{"pkg/a.go"},
 	})
 	if err != nil {
 		t.Fatalf("VerifyAndPublishReview head-move race: %v", err)
@@ -377,7 +378,7 @@ func TestActiveModePublishAndCandidateReuse(t *testing.T) {
 		RulesDigest:         prep1.RulesDigest,
 		InvariantBaseDigest: prep1.InvariantBaseDigest,
 		ManifestSHA256:      manSHA,
-		TargetFiles:         prep1.TargetFiles,
+		ReviewerModel:       "gpt-5.4",
 	})
 	if err != nil {
 		t.Fatalf("pub1: %v", err)
@@ -433,7 +434,13 @@ func TestBrokerTokenSourceAndHTTPClients(t *testing.T) {
 				"user":   map[string]any{"login": "jomcgi", "type": "User"},
 				"base":   map[string]any{"ref": "main", "sha": "b1"},
 				"head":   map[string]any{"ref": "feat/x", "sha": "h1", "repo": map[string]any{"full_name": "jomcgi-org/homelab"}},
+
+				"updated_at": "2026-12-23T01:02:03Z",
 			})
+			return
+		}
+		if r.URL.Path == "/repos/jomcgi-org/homelab/contents/down.md" {
+			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
 		http.NotFound(w, r)
@@ -444,8 +451,14 @@ func TestBrokerTokenSourceAndHTTPClients(t *testing.T) {
 	ghClient := &review.HTTPGitHubClient{BaseURL: ghSrv.URL, Tokens: tokSrc, HTTPClient: ghSrv.Client()}
 
 	pr, err := ghClient.GetPullRequest(context.Background(), "jomcgi-org", "homelab", 55)
-	if err != nil || pr.HeadSHA != "h1" || pr.Author != "jomcgi" {
+	if err != nil || pr.HeadSHA != "h1" || pr.Author != "jomcgi" || !pr.UpdatedAt.Equal(time.Date(2026, 12, 23, 1, 2, 3, 0, time.UTC)) {
 		t.Fatalf("GetPullRequest = (%+v, %v)", pr, err)
+	}
+	// A file that is not there is an answer. An outage is none.
+	for name, gone := range map[string]bool{"gone.md": true, "down.md": false} {
+		if _, err := ghClient.GetFileContent(context.Background(), "jomcgi-org", "homelab", name, "main"); err == nil || errors.Is(err, conflict.ErrNotFound) != gone {
+			t.Errorf("%s: got %v, want not found = %t", name, err, gone)
+		}
 	}
 }
 
@@ -833,7 +846,7 @@ func TestVerifyAndPublishReviewActiveIdempotentSkipsDuplicateWrites(t *testing.T
 }
 
 func TestHTTPArtifactsStoreReviewWireContract(t *testing.T) {
-	resultBlob := `{"turn_id":"turn-cand-1","role":"reviewer","cli":"claude","status":"succeeded","exit_code":0,"final_text":"{\"findings\":[{\"id\":\"a.go:bug\",\"severity\":\"high\",\"path\":\"a.go\",\"line\":10,\"title\":\"nil deref\"}]}"}`
+	resultBlob := `{"turn_id":"turn-cand-1","role":"reviewer","cli":"claude","status":"succeeded","exit_code":0,"final_text":"{\"summary\":\"one bug\",\"findings\":[{\"id\":\"a.go:bug\",\"severity\":\"high\",\"path\":\"a.go\",\"line\":10,\"title\":\"nil deref\"}]}"}`
 	var storedCand map[string]any
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1143,7 +1156,6 @@ func TestVerifyAndPublishReviewMergeGroupCheckRun(t *testing.T) {
 			ShadowMode:      false,
 			ManifestSHA256:  manSHA,
 			MergeGroupHead:  mgHeadSHA,
-			TargetFiles:     []string{"pkg/a.go"},
 		})
 		if err != nil {
 			t.Fatalf("VerifyAndPublishReview(merge_group): %v", err)
@@ -1282,7 +1294,6 @@ func TestVerifyAndPublishReviewMergeGroupCheckRun(t *testing.T) {
 			ShadowMode:      false,
 			ManifestSHA256:  manSHA,
 			MergeGroupHead:  mgHeadSHA,
-			TargetFiles:     []string{"pkg/a.go"},
 		})
 		if err != nil {
 			t.Fatalf("VerifyAndPublishReview(failure): %v", err)
@@ -1350,7 +1361,6 @@ func TestVerifyAndPublishReviewMergeGroupCheckRun(t *testing.T) {
 			ShadowMode:      false,
 			ManifestSHA256:  manSHA,
 			MergeGroupHead:  mgHeadSHA,
-			TargetFiles:     []string{"pkg/a.go"},
 		})
 		if err != nil {
 			t.Fatalf("VerifyAndPublishReview(regression): %v", err)
@@ -1411,7 +1421,6 @@ func TestVerifyAndPublishReviewMergeGroupCheckRun(t *testing.T) {
 			ShadowMode:      true,
 			ManifestSHA256:  manSHA,
 			MergeGroupHead:  mgHeadSHA,
-			TargetFiles:     []string{"pkg/a.go"},
 		})
 		if err != nil {
 			t.Fatalf("VerifyAndPublishReview(shadow merge_group): %v", err)
@@ -1489,7 +1498,6 @@ func TestVerifyAndPublishReviewPopulatesModelVerifierBlobs(t *testing.T) {
 		ExpectedHeadSHA: headSHA,
 		TurnID:          "turn-model-1",
 		ManifestSHA256:  manSHA,
-		TargetFiles:     []string{"projects/factory/connector/specs/work_item_writer.tla"},
 	})
 	if err != nil {
 		t.Fatalf("VerifyAndPublishReview: %v", err)

@@ -570,3 +570,17 @@ func TestWorkItemTurnIDScopedByRunID(t *testing.T) {
 		t.Fatalf("unexpected fallback author turn ID: %q", workflows.WorkItemAuthorTurnID("HOME", "HOME-2493", "", 1))
 	}
 }
+
+// The reviews before a push and those of a PR share the slots. A slot that a
+// dead review keeps is missing for each of them.
+func TestPrePushReviewFreesItsSlot(t *testing.T) {
+	w := newItemWorld(t)
+	refuse("slot.release", 5)(w)
+	deliverySteps{}.play(w)
+	in := w.input()
+	in.SkipPrePushReview = false
+	if run := w.run(in); run.err != nil || run.result.Status != "completed" || len(w.slots) != 1 {
+		w.broken("the run ended as %q with slots %v: %v", run.result.Status, w.slots, run.err)
+	}
+	w.check(t)
+}

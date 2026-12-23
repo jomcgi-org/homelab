@@ -1,6 +1,7 @@
 package workflows_test
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
@@ -61,18 +62,29 @@ type world struct {
 	// options gets the options of each activity that a run schedules.
 	options func(activity string, o workflow.ActivityOptions)
 
+	// schedules runs on the run's side before it starts an activity, or a
+	// coroutine (""). It can wait there.
+	schedules func(ctx workflow.Context, name string)
+
 	// The runner activities. The default is worldRunner: each grant and actor by
 	// its name, with its state, and the functions that start and end a turn. A
-	// turn ends once.
-	runner any
-	grants map[string]string
-	actors map[string]string
-	begin  func(activities.ReserveGrantInput)
-	commit func(turnID string) error
-	ends   map[string]error
+	// turn ends once. commit can return activity.ErrResultPending, and call
+	// turnEnds later. outcome has the outcome of each turn that did not succeed.
+	runner  any
+	grants  map[string]string
+	actors  map[string]string
+	begin   func(activities.ReserveGrantInput)
+	commit  func(turnID string) error
+	ends    map[string]error
+	outcome map[string]string
+	awaits  map[string][]byte // the task token of the activity that waits
 
-	// slots has the state of each review admission by its ID.
-	slots map[string]string
+	// The review admission: each row by its ID, with its state and its lease,
+	// and the functions that start and end one.
+	slots  map[string]string
+	leases map[string]time.Duration
+	admit  func(activities.AcquireReviewSlotInput)
+	freed  func(admissionID, reason string)
 
 	// clock is the end of the last run. The next run starts then. The test
 	// environment has one run ID, and runID is another one for each run.
@@ -89,6 +101,10 @@ type world struct {
 }
 
 var errDown = errors.New("dependency is down")
+
+// worldTurnOverhead is the longest time that the activities around the work of
+// a reviewer's model can take, with each of their retries.
+const worldTurnOverhead = 20 * time.Minute
 
 // callFault is what goes wrong with one call to a dependency.
 type callFault int
@@ -122,9 +138,14 @@ func newWorld(t testing.TB) *world {
 		grants:  map[string]string{},
 		actors:  map[string]string{},
 		ends:    map[string]error{},
-		slots:   map[string]string{},
+		outcome: map[string]string{},
+		awaits:  map[string][]byte{},
 		begin:   func(activities.ReserveGrantInput) {},
 		options: func(string, workflow.ActivityOptions) {},
+		slots:   map[string]string{},
+		leases:  map[string]time.Duration{},
+		admit:   func(activities.AcquireReviewSlotInput) {},
+		freed:   func(string, string) {},
 		clock:   time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
 		around: func(ctx context.Context, _ *activity.Info, body func(context.Context) (any, error)) (any, error) {
 			return body(ctx)
@@ -176,7 +197,7 @@ func (w *world) call(name string, effect func() error) error {
 		w.note("  %s: answer lost", name)
 		return errDown
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, activity.ErrResultPending) {
 		w.note("  %s: %v", name, err)
 	}
 	return err
@@ -325,9 +346,19 @@ func (o *inOrderSchedule) GetInfo(ctx workflow.Context) *workflow.Info {
 	return &info
 }
 
-func (o *inOrderSchedule) ExecuteActivity(ctx workflow.Context, activity string, args ...any) workflow.Future {
-	o.w.locked(func() { o.w.options(activity, workflow.GetActivityOptions(ctx)) })
-	return o.Next.ExecuteActivity(ctx, activity, args...)
+func (o *inOrderSchedule) ExecuteActivity(ctx workflow.Context, name string, args ...any) workflow.Future {
+	o.w.locked(func() { o.w.options(name, workflow.GetActivityOptions(ctx)) })
+	if o.w.schedules != nil {
+		o.w.schedules(ctx, name)
+	}
+	return o.Next.ExecuteActivity(ctx, name, args...)
+}
+
+func (o *inOrderSchedule) Go(ctx workflow.Context, name string, f func(workflow.Context)) workflow.Context {
+	if o.w.schedules != nil && name != "root" { // the main coroutine
+		o.w.schedules(ctx, "")
+	}
+	return o.Next.Go(ctx, name, f)
 }
 
 func (o *inOrder) InterceptActivity(_ context.Context, next interceptor.ActivityInboundInterceptor) interceptor.ActivityInboundInterceptor {
@@ -371,6 +402,10 @@ func (h *inOrderHeartbeat) RecordHeartbeat(ctx context.Context, details ...any) 
 type worldRunner struct{ *world }
 
 func (w worldRunner) ReserveGrant(_ context.Context, in activities.ReserveGrantInput) (activities.ReserveGrantResult, error) {
+	turn := time.Duration(in.Assignment.MaxLifetimeSeconds)*time.Second + worldTurnOverhead
+	if lease := w.leases["adm-"+in.TurnID]; in.Role == "reviewer" && lease < turn {
+		w.broken("SlotFreed: the slot of %s is free after %s, and the turn can take %s", in.TurnID, lease, turn)
+	}
 	return activities.ReserveGrantResult{GrantID: in.TurnID, ActorName: in.ActorName}, w.call("grant.reserve", func() error {
 		if w.grants[in.TurnID] == "" {
 			w.grants[in.TurnID] = "reserved"
@@ -422,15 +457,34 @@ func (w worldRunner) DeleteActor(_ context.Context, in activities.DeleteActorInp
 	})
 }
 
-func (w worldRunner) AwaitTurnCommit(_ context.Context, in activities.AwaitTurnCommitInput) (activities.AwaitTurnCommitResult, error) {
-	return activities.AwaitTurnCommitResult{TurnID: in.TurnID, Committed: true, Outcome: "succeeded"}, w.call("turn.await", func() error {
-		err, ended := w.ends[in.TurnID]
-		if !ended {
+func (w worldRunner) AwaitTurnCommit(ctx context.Context, in activities.AwaitTurnCommitInput) (activities.AwaitTurnCommitResult, error) {
+	delete(w.awaits, in.TurnID)
+	err := w.call("turn.await", func() error {
+		err, known := w.ends[in.TurnID]
+		if !known {
 			err = w.commit(in.TurnID)
 			w.ends[in.TurnID] = err
 		}
 		return err
 	})
+	if errors.Is(err, activity.ErrResultPending) {
+		w.awaits[in.TurnID] = activity.GetInfo(ctx).TaskToken
+	}
+	return w.committed(in.TurnID), err
+}
+
+func (w *world) committed(turnID string) activities.AwaitTurnCommitResult {
+	return activities.AwaitTurnCommitResult{TurnID: turnID, Committed: true, Outcome: cmp.Or(w.outcome[turnID], "succeeded")}
+}
+
+// turnEnds is the end of a turn whose commit was pending.
+func (w *world) turnEnds(turnID string, err error) {
+	w.ends[turnID] = err
+	if token := w.awaits[turnID]; token != nil {
+		if failed := w.env.CompleteActivity(token, w.committed(turnID), err); failed != nil {
+			w.t.Fatal(failed)
+		}
+	}
 }
 
 // The admission follows factory_v2.review_admission
@@ -444,7 +498,8 @@ func (w worldRunner) AcquireReviewSlot(_ context.Context, in activities.AcquireR
 	return activities.AcquireReviewSlotResult{Admitted: true, AdmissionID: in.AdmissionID, State: "admitted"}, w.call("slot.acquire", func() error {
 		switch w.slots[in.AdmissionID] {
 		case "":
-			w.slots[in.AdmissionID] = "admitted"
+			w.slots[in.AdmissionID], w.leases[in.AdmissionID] = "admitted", time.Duration(in.LeaseSeconds)*time.Second
+			w.admit(in)
 		case "ended":
 			return temporal.NewNonRetryableApplicationError("the admission ended", "AdmissionTerminated", nil)
 		}
@@ -453,16 +508,17 @@ func (w worldRunner) AcquireReviewSlot(_ context.Context, in activities.AcquireR
 }
 
 func (w worldRunner) ReleaseReviewSlot(_ context.Context, in activities.ReleaseReviewSlotInput) error {
-	return w.call("slot.release", func() error { return w.endSlot(in.AdmissionID) })
+	return w.call("slot.release", func() error { return w.endSlot(in.AdmissionID, in.Reason) })
 }
 
 func (w worldRunner) CancelReviewSlot(_ context.Context, in activities.CancelReviewSlotInput) error {
-	return w.call("slot.cancel", func() error { return w.endSlot(in.AdmissionID) })
+	return w.call("slot.cancel", func() error { return w.endSlot(in.AdmissionID, in.Reason) })
 }
 
-func (w worldRunner) endSlot(id string) error {
+func (w worldRunner) endSlot(id, reason string) error {
 	if w.slots[id] == "admitted" {
 		w.slots[id] = "ended"
+		w.freed(id, reason)
 	}
 	return nil
 }

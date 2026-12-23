@@ -1464,7 +1464,7 @@ func executePrePushReviewTurn(
 	defer func() {
 		cleanupCtx, cancel := workflow.NewDisconnectedContext(ctx)
 		defer cancel()
-		cleanActCtx := workflow.WithActivityOptions(cleanupCtx, shortAO)
+		cleanActCtx := workflow.WithActivityOptions(cleanupCtx, slotCleanupOptions(shortAO))
 		reason := "completed"
 		if ctx.Err() != nil {
 			reason = "stopped"
@@ -1509,7 +1509,7 @@ func executePrePushReviewTurn(
 		PriorityTier:       state.PrePushPriorityTier,
 		StarveAfterSeconds: starveSec,
 		MaxConcurrency:     maxConc,
-		LeaseSeconds:       defaultReviewLeaseSeconds,
+		LeaseSeconds:       int((defaultWorkItemPrePushDuration + reviewLeaseMargin) / time.Second),
 		WorkflowID:         workItemKey,
 	}).Get(ctx, &slot); err != nil {
 		return activities.AwaitTurnCommitResult{}, err

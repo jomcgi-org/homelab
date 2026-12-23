@@ -340,6 +340,19 @@
     "simulation": "projects/home-cluster/platform/t3-ate/acp/transport_replay_test.go"
   },
   {
+    "name": "v2 PR review",
+    "owner_paths": [
+      "projects/factory/v2/worker/workflows/pr_review.go",
+      "projects/factory/v2/worker/live_wiring.go",
+      "projects/factory/v2/worker/review/activities.go",
+      "projects/factory/v2/worker/review/clients.go",
+      "projects/factory/v2/worker/review/policy.go",
+      "projects/factory/v2/worker/review/verify.go"
+    ],
+    "spec": "projects/factory/v2/worker/specs/pr_review/pr_review.tla",
+    "simulation": "projects/factory/v2/worker/workflows/pr_review_replay_test.go"
+  },
+  {
     "name": "v2 scheduled pass",
     "owner_paths": [
       "projects/factory/v2/worker/workflows/scheduled_pass.go",

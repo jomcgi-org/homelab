@@ -20,7 +20,7 @@
       "file": "projects/factory/v2/worker/workflows/work_item.go",
       "symbol": "deliverWorkItem",
       "body": "sha256:64d89b62766278ce5f8552bafd37a2875f58192d6bcb8aaad9ced799288fe5b6",
-      "callee_slice": "sha256:e4f678f45c297131c0f4c3634440bc571504f94bf9224aca49d4ede32a83322a",
+      "callee_slice": "sha256:ef92681b8cfefebda0f1dc24b8e20204375ca64af8ace1a13e46bf7f3696aa4f",
       "callees": {
         "DrainHandlersAndSignals": "sha256:789c117f204cd97b649ea7f5e230b51ebaa63a6632bdd0b0ef930a1bad3c6c8d",
         "ShouldContinueAsNew": "sha256:1505473f85e44d74601746269fe0ec300e5eb602da399559f1c8a89a1b313916",
@@ -28,7 +28,7 @@
         "WorkItemPrePushTurnID": "sha256:0d093664b708cb61fbca8c3604ed616c3f453357b7bd2549517c586485104f0c",
         "WorkItemWorkflowID": "sha256:08cde3fb03b03831539801e636f3209dadf8811c0a29e1884f93ab90557aebe7",
         "executeAuthorTurn": "sha256:77655b7f6293ebbd3edeb5e9a6f69298b038633586a99bcb77e9792629abd64b",
-        "executePrePushReviewTurn": "sha256:eff71c3999e7889a16fd539227ab48b48c518de36865f52249d59aef1d61d0a6",
+        "executePrePushReviewTurn": "sha256:6cefc9c0ec768ab763979598c24ac0068df8617d2b34f7b835a904c815c3e4a3",
         "firstNonEmpty": "sha256:9046c85f900b33541eb38ca4434970cf1e62ca3841dd02e2dca649454c917808",
         "shortHash": "sha256:1a086f9486e0ddba0f6a453b81347eefbd19468c1e4b42384d85a678ccf5151a"
       }

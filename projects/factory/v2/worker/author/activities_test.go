@@ -155,6 +155,30 @@ func (p *recordingPusher) PushBareRepo(_ context.Context, req GuardedPushRequest
 }
 func (p *recordingPusher) DeleteRef(context.Context, GuardedDeleteRefRequest) error { return nil }
 
+// A turn without a complete report is no review, and no later run uses it.
+func TestPrePushReviewNeedsAReport(t *testing.T) {
+	for name, tc := range map[string]struct {
+		text string
+		want bool
+	}{
+		"a report":         {`{"summary":"ok","findings":[]}`, true},
+		"no text":          {"", false},
+		"no JSON":          {"All good.", false},
+		"no findings list": {`{"summary":"ok"}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			art := newMemArtifacts()
+			art.blobs["r/coverage.json"] = []byte(`{"status":"complete"}`)
+			art.blobs["r/result.json"], _ = json.Marshal(review.TurnResult{TurnID: "r", FinalText: tc.text})
+			acts := &AuthorApplyActivities{Artifacts: art}
+			got, err := acts.EvaluatePrePushReview(context.Background(), EvaluatePrePushReviewInput{ReviewTurnID: "r", BasisHash: "basis"})
+			if err != nil || got.Passed != tc.want || got.CoverageComplete != tc.want || (len(art.candidates) == 1) != tc.want {
+				t.Errorf("got %+v, %v and %d stored reviews, want a review = %t", got, err, len(art.candidates), tc.want)
+			}
+		})
+	}
+}
+
 func TestAuthorApplyInspectPrePushNonReuseAndPublish(t *testing.T) {
 	ctx := context.Background()
 	fx := newBundleFixture(t)
