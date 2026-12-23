@@ -192,6 +192,7 @@ allow_manual_build_files = [
     "projects/home-cluster/platform/substrate/gvisor-fork/code-runner/BUILD",
     "projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate/BUILD",
     "projects/home-cluster/platform/substrate/resources/BUILD",
+    "projects/home-cluster/platform/t3-ate/acp/specs/BUILD",
     "projects/home-cluster/platform/t3-ate/chart/BUILD",
     "projects/home-cluster/platform/t3-ate/deploy/BUILD",
     "projects/home-cluster/platform/t3-ate/specs/BUILD",
@@ -645,8 +646,8 @@ lib_testonly = true
 test_data = ["//projects/home-cluster/platform/t3-ate/specs:model_inputs"]
 
 [go.packages."projects/home-cluster/platform/t3-ate/acp"]
-exports_files = ["commands.go", "server.go"]
-exports_files_visibility = ["//projects/home-cluster/platform/t3-ate/specs:__pkg__"]
+exports_files = ["client.go", "commands.go", "server.go", "transport.go", "turn.go"]
+exports_files_visibility = ["//projects/home-cluster/platform/t3-ate/acp/specs:__pkg__", "//projects/home-cluster/platform/t3-ate/specs:__pkg__"]
 
 [go.packages."projects/home-cluster/platform/t3-ate/bridge"]
 exports_files = ["service.go"]

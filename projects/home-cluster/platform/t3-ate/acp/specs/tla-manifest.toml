@@ -1,0 +1,151 @@
+spec = "stdio_transport.tla"
+
+[[anchor]]
+name = "ReadLocal"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/transport.go"
+symbol = "Server.handleLine"
+
+[[anchor]]
+name = "ReadNotification"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/transport.go"
+symbol = "Server.handleLine"
+
+[[anchor]]
+name = "ReadCall"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/transport.go"
+symbol = "Server.queueCall"
+
+[[anchor]]
+name = "ReadCancel"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/server.go"
+symbol = "Server.handleSessionCancel"
+
+[[anchor]]
+name = "ReadCancel"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/transport.go"
+symbol = "Server.stopPrompts"
+
+[[anchor]]
+name = "ReadEOF"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/transport.go"
+symbol = "Server.readFrames"
+
+[[anchor]]
+name = "ReadEOF"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/transport.go"
+symbol = "Server.Serve"
+
+[[anchor]]
+name = "StartCall"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/transport.go"
+symbol = "Server.runCalls"
+
+[[anchor]]
+name = "StartCall"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/server.go"
+symbol = "Server.handleSessionPrompt"
+
+[[anchor]]
+name = "StreamUpdate"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/transport.go"
+symbol = "outbox.waitRoom"
+
+[[anchor]]
+name = "StreamUpdate"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/server.go"
+symbol = "Server.streamTurnEvents"
+
+[[anchor]]
+name = "BridgeAnswers"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/server.go"
+symbol = "Server.runPrompt"
+
+[[anchor]]
+name = "BridgeAnswers"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/server.go"
+symbol = "Server.handleSessionLoad"
+
+[[anchor]]
+name = "EndStoppedPrompt"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/turn.go"
+symbol = "Server.cancelTurn"
+
+[[anchor]]
+name = "AbortCall"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/transport.go"
+symbol = "Server.Serve"
+
+[[anchor]]
+name = "WriteFrame"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/transport.go"
+symbol = "outbox.writeTo"
+
+[[anchor]]
+name = "EndGrace"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/transport.go"
+symbol = "Server.Serve"
+
+[[anchor]]
+name = "SeeTerm"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/transport.go"
+symbol = "Server.readFrames"
+
+[[anchor]]
+name = "Exit"
+kind = "action"
+file = "projects/home-cluster/platform/t3-ate/acp/transport.go"
+symbol = "Server.Serve"
+
+[[anchor]]
+name = "A1"
+kind = "assumption"
+file = "projects/home-cluster/platform/t3-ate/acp/client.go"
+symbol = "HTTPClient.stream"
+
+[[anchor]]
+name = "A1"
+kind = "assumption"
+file = "projects/home-cluster/platform/t3-ate/acp/client.go"
+symbol = "HTTPClient.doJSONWith"
+
+[[anchor]]
+name = "A2"
+kind = "assumption"
+file = "projects/home-cluster/platform/t3-ate/acp/turn.go"
+symbol = "activeTurnState.end"
+
+[[anchor]]
+name = "A3"
+kind = "assumption"
+file = "projects/home-cluster/platform/t3-ate/acp/transport.go"
+symbol = "outbox.put"
+
+[[anchor]]
+name = "A4"
+kind = "assumption"
+file = "projects/home-cluster/platform/t3-ate/acp/transport.go"
+symbol = "readFrame"
+
+[[anchor]]
+name = "A5"
+kind = "assumption"
+file = "projects/home-cluster/platform/t3-ate/acp/transport.go"
+symbol = "Server.Serve"

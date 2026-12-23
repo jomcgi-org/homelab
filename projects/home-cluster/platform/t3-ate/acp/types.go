@@ -13,7 +13,9 @@ const (
 	ErrCodeMethodNotFound = -32601
 	ErrCodeInvalidParams  = -32602
 	ErrCodeInternalError  = -32603
-	ErrCodeServerError    = -32000
+
+	// ErrCodeResourceNotFound is from ACP. ACP reserves -32000 for "authentication required".
+	ErrCodeResourceNotFound = -32002
 )
 
 // ACP protocol constants.

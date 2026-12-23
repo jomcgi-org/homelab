@@ -321,6 +321,16 @@
     "simulation": "projects/home-cluster/platform/t3-ate/thread_lifecycle_replay_test.go"
   },
   {
+    "name": "t3-ate-acp stdio transport and exit",
+    "owner_paths": [
+      "projects/home-cluster/platform/t3-ate/acp/transport.go",
+      "projects/home-cluster/platform/t3-ate/acp/server.go",
+      "projects/home-cluster/platform/t3-ate/acp/turn.go"
+    ],
+    "spec": "projects/home-cluster/platform/t3-ate/acp/specs/stdio_transport.tla",
+    "simulation": "projects/home-cluster/platform/t3-ate/acp/transport_replay_test.go"
+  },
+  {
     "name": "v2 work item delivery and merge queue recovery",
     "owner_paths": [
       "projects/factory/v2/worker/workflows/work_item.go",

@@ -1,7 +1,6 @@
 package acp
 
 import (
-	"bufio"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -59,10 +58,12 @@ type Server struct {
 	disableGitContext bool
 	gitDetector       GitDetector
 
-	writeMu sync.Mutex
+	outbox *outbox
+	end    context.CancelCauseFunc // ends Serve
 
 	mu       sync.Mutex
 	sessions map[string]*sessionState
+	calls    map[string]*callQueue
 	toolIDs  map[string]map[string]bool // session/new session ID to its tool call IDs
 
 	wg sync.WaitGroup
@@ -97,116 +98,11 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		defaultAgent:      strings.TrimSpace(cfg.DefaultAgent),
 		disableGitContext: cfg.DisableGitContext,
 		gitDetector:       detector,
+		outbox:            newOutbox(),
 		sessions:          make(map[string]*sessionState),
+		calls:             make(map[string]*callQueue),
 		toolIDs:           make(map[string]map[string]bool),
 	}, nil
-}
-
-// Serve reads newline-delimited JSON-RPC 2.0 messages until EOF or ctx cancellation.
-// Active prompt turns run in background goroutines so session/cancel notifications
-// on stdin are processed immediately.
-func (s *Server) Serve(ctx context.Context) error {
-	type readResult struct {
-		line []byte
-		err  error
-	}
-
-	lineCh := make(chan readResult, 1)
-	go func() {
-		defer close(lineCh)
-		reader := bufio.NewReaderSize(s.in, 64*1024)
-		for {
-			line, err := reader.ReadBytes('\n')
-			select {
-			case lineCh <- readResult{line: line, err: err}:
-			case <-ctx.Done():
-				return
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
-
-	defer s.wg.Wait()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case res, ok := <-lineCh:
-			if !ok {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				return nil
-			}
-			if len(res.line) > 0 {
-				trimmed := strings.TrimSpace(string(res.line))
-				if trimmed != "" {
-					s.handleLine(ctx, []byte(trimmed))
-				}
-			}
-			if res.err != nil {
-				if errors.Is(res.err, io.EOF) {
-					return nil
-				}
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				return fmt.Errorf("read stdin: %w", res.err)
-			}
-		}
-	}
-}
-
-func (s *Server) handleLine(ctx context.Context, raw []byte) {
-	var req Request
-	if err := json.Unmarshal(raw, &req); err != nil {
-		s.writeError(json.RawMessage("null"), ErrCodeParseError, "parse error: "+err.Error())
-		return
-	}
-	if req.JSONRPC != "" && req.JSONRPC != JSONRPCVersion {
-		if !req.IsNotification() {
-			s.writeError(req.ID, ErrCodeInvalidRequest, "unsupported jsonrpc version")
-		}
-		return
-	}
-	if req.Method == "" {
-		if !req.IsNotification() {
-			s.writeError(req.ID, ErrCodeInvalidRequest, "missing method")
-		}
-		return
-	}
-
-	switch req.Method {
-	case MethodInitialize:
-		s.handleInitialize(&req)
-	case MethodAuthenticate:
-		s.handleAuthenticate(&req)
-	case MethodSessionNew:
-		s.handleSessionNew(ctx, &req)
-	case MethodSessionList:
-		s.handleSessionList(ctx, &req)
-	case MethodSessionLoad:
-		s.handleSessionLoad(ctx, &req)
-	case MethodSessionResume:
-		s.handleSessionResume(ctx, &req)
-	case MethodSessionSetModel:
-		s.handleSessionSetModel(ctx, &req)
-	case MethodSessionSetMode:
-		s.handleSessionSetMode(&req)
-	case MethodSessionSetConfigOption:
-		s.handleSessionSetConfigOption(ctx, &req)
-	case MethodSessionPrompt:
-		s.handleSessionPrompt(ctx, &req)
-	case MethodSessionCancel:
-		s.handleSessionCancel(ctx, &req)
-	default:
-		if !req.IsNotification() {
-			s.writeError(req.ID, ErrCodeMethodNotFound, fmt.Sprintf("method not found: %s", req.Method))
-		}
-	}
 }
 
 func (s *Server) handleInitialize(req *Request) {
@@ -265,7 +161,7 @@ func (s *Server) handleSessionNew(ctx context.Context, req *Request) {
 
 	agentsResp, err := s.bridge.Agents(ctx)
 	if err != nil {
-		s.writeError(req.ID, ErrCodeServerError, fmt.Sprintf("list kagent agents: %v", err))
+		s.writeFailure(req.ID, fmt.Errorf("list kagent agents: %w", err))
 		return
 	}
 
@@ -321,7 +217,7 @@ func (s *Server) handleSessionList(ctx context.Context, req *Request) {
 
 	threadsResp, err := s.bridge.ListThreads(ctx, "")
 	if err != nil {
-		s.writeError(req.ID, ErrCodeServerError, fmt.Sprintf("list threads: %v", err))
+		s.writeFailure(req.ID, fmt.Errorf("list threads: %w", err))
 		return
 	}
 
@@ -398,27 +294,23 @@ func (s *Server) handleSessionLoad(ctx context.Context, req *Request) {
 		s.writeError(req.ID, ErrCodeInvalidParams, "invalid session/load params: "+err.Error())
 		return
 	}
-	if strings.TrimSpace(params.SessionID) == "" {
-		s.writeError(req.ID, ErrCodeInvalidParams, "sessionId is required")
-		return
-	}
 
 	kagentID, agentID, err := s.resolveSession(ctx, params.SessionID, params.Cwd)
 	if err != nil {
-		s.writeError(req.ID, ErrCodeServerError, err.Error())
+		s.writeFailure(req.ID, err)
 		return
 	}
 
 	agentsResp, err := s.bridge.Agents(ctx)
 	if err != nil {
-		s.writeError(req.ID, ErrCodeServerError, fmt.Sprintf("list kagent agents: %v", err))
+		s.writeFailure(req.ID, fmt.Errorf("list kagent agents: %w", err))
 		return
 	}
 
 	if atespace, actorName, isActor := s.sessionActorRef(params.SessionID); isActor {
 		detail, detailErr := s.bridge.GetActor(ctx, atespace, actorName)
 		if detailErr != nil {
-			s.writeError(req.ID, ErrCodeServerError, fmt.Sprintf("load actor %s/%s: %v", atespace, actorName, detailErr))
+			s.writeFailure(req.ID, fmt.Errorf("load actor %s/%s: %w", atespace, actorName, detailErr))
 			return
 		}
 		s.emitSessionUpdate(params.SessionID, MessageChunkUpdate{
@@ -428,16 +320,9 @@ func (s *Server) handleSessionLoad(ctx context.Context, req *Request) {
 		})
 		if detail != nil && detail.Interactive && detail.SessionID != "" {
 			if history, histErr := s.bridge.GetHistory(ctx, detail.SessionID); histErr == nil && history != nil {
-				for _, msg := range history.Messages {
-					chunkType := UpdateAgentMessageChunk
-					if strings.EqualFold(msg.Role, "user") {
-						chunkType = UpdateUserMessageChunk
-					}
-					s.emitSessionUpdate(params.SessionID, MessageChunkUpdate{
-						SessionUpdate: chunkType,
-						Content:       TextContent{Type: "text", Text: msg.Text},
-						Meta:          map[string]any{"isReplay": true},
-					})
+				if err := s.replayHistory(ctx, params.SessionID, history); err != nil {
+					s.writeFailure(req.ID, err)
+					return
 				}
 			} else if histErr != nil {
 				fmt.Fprintf(s.errOut, "t3-ate-acp: load history for actor %s/%s (session %s): %v\n", atespace, actorName, detail.SessionID, histErr)
@@ -446,19 +331,12 @@ func (s *Server) handleSessionLoad(ctx context.Context, req *Request) {
 	} else if kagentID != "" {
 		history, err := s.bridge.GetHistory(ctx, kagentID)
 		if err != nil {
-			s.writeError(req.ID, ErrCodeServerError, fmt.Sprintf("load thread history: %v", err))
+			s.writeFailure(req.ID, fmt.Errorf("load thread history: %w", err))
 			return
 		}
-		for _, msg := range history.Messages {
-			chunkType := UpdateAgentMessageChunk
-			if strings.EqualFold(msg.Role, "user") {
-				chunkType = UpdateUserMessageChunk
-			}
-			s.emitSessionUpdate(params.SessionID, MessageChunkUpdate{
-				SessionUpdate: chunkType,
-				Content:       TextContent{Type: "text", Text: msg.Text},
-				Meta:          map[string]any{"isReplay": true},
-			})
+		if err := s.replayHistory(ctx, params.SessionID, history); err != nil {
+			s.writeFailure(req.ID, err)
+			return
 		}
 	}
 
@@ -474,26 +352,41 @@ func (s *Server) handleSessionLoad(ctx context.Context, req *Request) {
 	s.emitAvailableCommands(params.SessionID)
 }
 
+// replayHistory shows the messages of a loaded thread.
+func (s *Server) replayHistory(ctx context.Context, sessionID string, history *protocol.HistoryResponse) error {
+	for _, msg := range history.Messages {
+		if err := s.outbox.waitRoom(ctx); err != nil {
+			return err
+		}
+		chunkType := UpdateAgentMessageChunk
+		if strings.EqualFold(msg.Role, "user") {
+			chunkType = UpdateUserMessageChunk
+		}
+		s.emitSessionUpdate(sessionID, MessageChunkUpdate{
+			SessionUpdate: chunkType,
+			Content:       TextContent{Type: "text", Text: msg.Text},
+			Meta:          map[string]any{"isReplay": true},
+		})
+	}
+	return nil
+}
+
 func (s *Server) handleSessionResume(ctx context.Context, req *Request) {
 	var params SessionResumeParams
 	if err := json.Unmarshal(req.Params, &params); err != nil {
 		s.writeError(req.ID, ErrCodeInvalidParams, "invalid session/resume params: "+err.Error())
 		return
 	}
-	if strings.TrimSpace(params.SessionID) == "" {
-		s.writeError(req.ID, ErrCodeInvalidParams, "sessionId is required")
-		return
-	}
 
 	_, agentID, err := s.resolveSession(ctx, params.SessionID, params.Cwd)
 	if err != nil {
-		s.writeError(req.ID, ErrCodeServerError, err.Error())
+		s.writeFailure(req.ID, err)
 		return
 	}
 
 	agentsResp, err := s.bridge.Agents(ctx)
 	if err != nil {
-		s.writeError(req.ID, ErrCodeServerError, fmt.Sprintf("list kagent agents: %v", err))
+		s.writeFailure(req.ID, fmt.Errorf("list kagent agents: %w", err))
 		return
 	}
 
@@ -516,14 +409,14 @@ func (s *Server) handleSessionSetModel(ctx context.Context, req *Request) {
 		s.writeError(req.ID, ErrCodeInvalidParams, "invalid session/set_model params: "+err.Error())
 		return
 	}
-	if strings.TrimSpace(params.SessionID) == "" || strings.TrimSpace(params.ModelID) == "" {
-		s.writeError(req.ID, ErrCodeInvalidParams, "sessionId and modelId are required")
+	if strings.TrimSpace(params.ModelID) == "" {
+		s.writeError(req.ID, ErrCodeInvalidParams, "modelId is required")
 		return
 	}
 
-	configOptions, rpcErr := s.setSessionAgent(ctx, params.SessionID, params.ModelID)
-	if rpcErr != nil {
-		s.writeError(req.ID, rpcErr.Code, rpcErr.Message)
+	configOptions, err := s.setSessionAgent(ctx, params.SessionID, params.ModelID)
+	if err != nil {
+		s.writeFailure(req.ID, err)
 		return
 	}
 
@@ -540,10 +433,6 @@ func (s *Server) handleSessionSetConfigOption(ctx context.Context, req *Request)
 		s.writeError(req.ID, ErrCodeInvalidParams, "invalid session/set_config_option params: "+err.Error())
 		return
 	}
-	if strings.TrimSpace(params.SessionID) == "" || strings.TrimSpace(params.ConfigID) == "" {
-		s.writeError(req.ID, ErrCodeInvalidParams, "sessionId and configId are required")
-		return
-	}
 	if params.ConfigID != ConfigIDModel {
 		s.writeError(req.ID, ErrCodeInvalidParams, fmt.Sprintf("unsupported config option %q", params.ConfigID))
 		return
@@ -553,9 +442,9 @@ func (s *Server) handleSessionSetConfigOption(ctx context.Context, req *Request)
 		return
 	}
 
-	configOptions, rpcErr := s.setSessionAgent(ctx, params.SessionID, params.Value)
-	if rpcErr != nil {
-		s.writeError(req.ID, rpcErr.Code, rpcErr.Message)
+	configOptions, err := s.setSessionAgent(ctx, params.SessionID, params.Value)
+	if err != nil {
+		s.writeFailure(req.ID, err)
 		return
 	}
 
@@ -576,7 +465,7 @@ func (s *Server) handleSessionSetMode(req *Request) {
 	_, ok := s.sessions[params.SessionID]
 	s.mu.Unlock()
 	if !ok {
-		s.writeError(req.ID, ErrCodeServerError, fmt.Sprintf("session %q not found", params.SessionID))
+		s.writeFailure(req.ID, sessionNotFound(params.SessionID))
 		return
 	}
 	if params.ModeID != ModeAteSandbox {
@@ -586,10 +475,10 @@ func (s *Server) handleSessionSetMode(req *Request) {
 	s.writeResult(req.ID, EmptyObject{})
 }
 
-func (s *Server) setSessionAgent(ctx context.Context, sessionID, newAgentID string) ([]ConfigOption, *RPCError) {
+func (s *Server) setSessionAgent(ctx context.Context, sessionID, newAgentID string) ([]ConfigOption, error) {
 	agentsResp, err := s.bridge.Agents(ctx)
 	if err != nil {
-		return nil, &RPCError{Code: ErrCodeServerError, Message: fmt.Sprintf("list kagent agents: %v", err)}
+		return nil, fmt.Errorf("list kagent agents: %w", err)
 	}
 	if !hasAgent(agentsResp.Agents, newAgentID) {
 		return nil, &RPCError{Code: ErrCodeInvalidParams, Message: fmt.Sprintf("unknown kagent agent %q", newAgentID)}
@@ -599,12 +488,12 @@ func (s *Server) setSessionAgent(ctx context.Context, sessionID, newAgentID stri
 	sess, ok := s.sessions[sessionID]
 	if !ok {
 		s.mu.Unlock()
-		return nil, &RPCError{Code: ErrCodeServerError, Message: fmt.Sprintf("session %q not found", sessionID)}
+		return nil, sessionNotFound(sessionID)
 	}
 	if sess.activeTurn != nil {
 		s.mu.Unlock()
 		return nil, &RPCError{
-			Code:    ErrCodeServerError,
+			Code:    ErrCodeInvalidRequest,
 			Message: fmt.Sprintf("cannot switch kagent agent while session %q has an active turn in progress", sessionID),
 		}
 	}
@@ -625,7 +514,7 @@ func (s *Server) setSessionAgent(ctx context.Context, sessionID, newAgentID stri
 		current := sess.agentID
 		s.mu.Unlock()
 		return nil, &RPCError{
-			Code:    ErrCodeServerError,
+			Code:    ErrCodeInvalidParams, // T3 Code then says that the session refused the model
 			Message: fmt.Sprintf("cannot switch kagent agent from %q to %q: this thread is already bound to its kagent agent and atespace; start a new thread or run /ate-delete", current, newAgentID),
 		}
 	}
@@ -640,79 +529,61 @@ func (s *Server) setSessionAgent(ctx context.Context, sessionID, newAgentID stri
 	return configOptions, nil
 }
 
-func (s *Server) handleSessionPrompt(ctx context.Context, req *Request) {
-	var params SessionPromptParams
-	if err := json.Unmarshal(req.Params, &params); err != nil {
-		s.writeError(req.ID, ErrCodeInvalidParams, "invalid session/prompt params: "+err.Error())
-		return
-	}
-	if strings.TrimSpace(params.SessionID) == "" {
-		s.writeError(req.ID, ErrCodeInvalidParams, "sessionId is required")
-		return
-	}
-
-	turnCtx, cancel := context.WithCancel(ctx)
-	turnState := &activeTurnState{cancel: cancel}
-
-	s.mu.Lock()
-	sess, ok := s.sessions[params.SessionID]
+// handleSessionPrompt makes a prompt the active turn of its session. The caller holds s.mu.
+func (s *Server) handleSessionPrompt(ctx context.Context, sessionID string, req *Request) {
+	sess, ok := s.sessions[sessionID]
 	if !ok {
-		s.mu.Unlock()
-		cancel()
-		s.writeError(req.ID, ErrCodeServerError, fmt.Sprintf("session %q not found", params.SessionID))
+		s.writeFailure(req.ID, sessionNotFound(sessionID))
 		return
 	}
 	if sess.activeTurn != nil {
-		s.mu.Unlock()
-		cancel()
-		s.writeError(req.ID, ErrCodeServerError, fmt.Sprintf("session %q already has an active turn in progress", params.SessionID))
+		s.writeError(req.ID, ErrCodeInvalidRequest, fmt.Sprintf("session %q already has an active turn in progress", sessionID))
 		return
 	}
-	sess.activeTurn = turnState
-	s.mu.Unlock()
-
-	// Copy req.ID so the goroutine owns its slice cleanly.
-	reqID := append(json.RawMessage(nil), req.ID...)
-	s.wg.Add(1)
-	go s.runPrompt(turnCtx, reqID, params, turnState)
+	turnCtx, cancel := context.WithCancel(ctx)
+	turn := &activeTurnState{cancel: cancel}
+	sess.activeTurn = turn
+	s.wg.Go(func() { s.runPrompt(turnCtx, sessionID, req, turn) })
 }
 
-func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, params SessionPromptParams, turnState *activeTurnState) {
+func (s *Server) runPrompt(turnCtx context.Context, sessionID string, req *Request, turnState *activeTurnState) {
 	var clearOnce sync.Once
 	clearActiveTurn := func() {
 		clearOnce.Do(func() {
 			turnState.cancel()
 			turnState.end()
 			s.mu.Lock()
-			if sess, ok := s.sessions[params.SessionID]; ok && sess.activeTurn == turnState {
+			if sess, ok := s.sessions[sessionID]; ok && sess.activeTurn == turnState {
 				sess.activeTurn = nil
 			}
 			s.mu.Unlock()
 		})
 	}
-	defer func() {
-		clearActiveTurn()
-		s.wg.Done()
-	}()
+	defer clearActiveTurn()
 
 	respondResult := func(res SessionPromptResult) {
 		clearActiveTurn()
-		s.writeResult(reqID, res)
+		s.writeResult(req.ID, res)
 	}
-	respondError := func(code int, msg string) {
+	respondFailure := func(err error) {
 		clearActiveTurn()
-		s.writeError(reqID, code, msg)
+		s.writeFailure(req.ID, err)
 	}
 
+	var params SessionPromptParams
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		respondFailure(&RPCError{Code: ErrCodeInvalidParams, Message: "invalid session/prompt params: " + err.Error()})
+		return
+	}
 	turnReq, err := buildTurnRequest(params.Prompt)
 	if err != nil {
-		respondError(ErrCodeInvalidParams, err.Error())
+		respondFailure(&RPCError{Code: ErrCodeInvalidParams, Message: err.Error()})
 		return
 	}
 
 	sendTurn := func(kagentSessionID string, turnReq protocol.TurnRequest) {
 		turnState.begin(kagentSessionID, turnReq.MessageID)
-		s.streamTurnEvents(turnCtx, params.SessionID, kagentSessionID, turnState, false, respondResult, respondError, func(onEvent func(protocol.TurnEvent) error) error {
+		s.streamTurnEvents(turnCtx, sessionID, kagentSessionID, turnState, false, respondResult, respondFailure, func(onEvent func(protocol.TurnEvent) error) error {
 			return s.bridge.RunTurn(turnCtx, kagentSessionID, turnReq, onEvent)
 		})
 	}
@@ -720,13 +591,13 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 	executeAction := func(action actorPromptAction) {
 		switch action.kind {
 		case actorActionReply:
-			s.emitSessionUpdate(params.SessionID, MessageChunkUpdate{
+			s.emitSessionUpdate(sessionID, MessageChunkUpdate{
 				SessionUpdate: UpdateAgentMessageChunk,
 				Content:       TextContent{Type: "text", Text: action.reply},
 			})
 			respondResult(SessionPromptResult{StopReason: protocol.StopEndTurn})
 		case actorActionWatch:
-			s.streamTurnEvents(turnCtx, params.SessionID, action.kagentSessionID, turnState, true, respondResult, respondError, func(onEvent func(protocol.TurnEvent) error) error {
+			s.streamTurnEvents(turnCtx, sessionID, action.kagentSessionID, turnState, true, respondResult, respondFailure, func(onEvent func(protocol.TurnEvent) error) error {
 				return s.bridge.WatchThread(turnCtx, action.kagentSessionID, onEvent)
 			})
 		case actorActionSendTurn:
@@ -737,13 +608,13 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 	// Built-in /ate-* slash commands run directly without materializing a session.
 	if len(turnReq.Images) == 0 {
 		if cmd, args, ok := parseSlashCommand(turnReq.Text); ok {
-			action, cmdErr := s.planSlashCommand(turnCtx, params.SessionID, turnReq.MessageID, cmd, args)
+			action, cmdErr := s.planSlashCommand(turnCtx, sessionID, turnReq.MessageID, cmd, args)
 			if cmdErr != nil {
 				if turnState.isCancelled() || errors.Is(cmdErr, context.Canceled) {
 					respondResult(SessionPromptResult{StopReason: protocol.StopCancelled})
 					return
 				}
-				respondError(ErrCodeServerError, s.explainLostThread(turnCtx, params.SessionID, cmdErr).Error())
+				respondFailure(s.explainLostThread(turnCtx, sessionID, cmdErr))
 				return
 			}
 			executeAction(action)
@@ -754,23 +625,23 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 	// Imported factory Substrate actor sessions support interactive kagent
 	// steering, live watch, history, and restart when backed by a delegated
 	// identity, with automatic monitor/control fallback otherwise.
-	if atespace, actorName, isActor := s.sessionActorRef(params.SessionID); isActor {
-		action, actorErr := s.planActorPrompt(turnCtx, params.SessionID, atespace, actorName, turnReq)
+	if atespace, actorName, isActor := s.sessionActorRef(sessionID); isActor {
+		action, actorErr := s.planActorPrompt(turnCtx, sessionID, atespace, actorName, turnReq)
 		if actorErr != nil {
 			if turnState.isCancelled() || errors.Is(actorErr, context.Canceled) {
 				respondResult(SessionPromptResult{StopReason: protocol.StopCancelled})
 				return
 			}
-			respondError(ErrCodeServerError, s.explainLostThread(turnCtx, params.SessionID, actorErr).Error())
+			respondFailure(s.explainLostThread(turnCtx, sessionID, actorErr))
 			return
 		}
 		executeAction(action)
 		return
 	}
 
-	kagentID, agentID, createReqID := s.sessionCreateSnapshot(params.SessionID)
+	kagentID, agentID, createReqID := s.sessionCreateSnapshot(sessionID)
 	if kagentID == "" {
-		title := buildThreadTitle(params.SessionID, turnReq.Text)
+		title := buildThreadTitle(sessionID, turnReq.Text)
 		detail, err := s.bridge.CreateThread(turnCtx, protocol.CreateThreadRequest{
 			AgentID:   agentID,
 			RequestID: createReqID,
@@ -781,12 +652,12 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 				respondResult(SessionPromptResult{StopReason: protocol.StopCancelled})
 				return
 			}
-			respondError(ErrCodeServerError, fmt.Sprintf("create thread: %v", err))
+			respondFailure(fmt.Errorf("create thread: %w", err))
 			return
 		}
 		kagentID = detail.SessionID
 		s.mu.Lock()
-		if sess, ok := s.sessions[params.SessionID]; ok {
+		if sess, ok := s.sessions[sessionID]; ok {
 			sess.kagentSessionID = kagentID
 			if detail.AgentID != "" {
 				sess.agentID = detail.AgentID
@@ -802,7 +673,7 @@ func (s *Server) runPrompt(turnCtx context.Context, reqID json.RawMessage, param
 		}
 	}
 
-	if preamble := s.consumeFirstTurnGitPreamble(turnCtx, params.SessionID); preamble != "" {
+	if preamble := s.consumeFirstTurnGitPreamble(turnCtx, sessionID); preamble != "" {
 		if strings.TrimSpace(turnReq.Text) != "" {
 			turnReq.Text = preamble + "\n\n" + turnReq.Text
 		} else {
@@ -820,7 +691,7 @@ func (s *Server) streamTurnEvents(
 	turnState *activeTurnState,
 	isWatch bool,
 	respondResult func(SessionPromptResult),
-	respondError func(int, string),
+	respondFailure func(error),
 	streamFn func(onEvent func(protocol.TurnEvent) error) error,
 ) {
 	tools := toolCalls{
@@ -834,6 +705,9 @@ func (s *Server) streamTurnEvents(
 	)
 
 	runErr := streamFn(func(ev protocol.TurnEvent) error {
+		if err := s.outbox.waitRoom(ctx); err != nil {
+			return err
+		}
 		switch ev.Type {
 		case protocol.EventStarted:
 			// Other events can carry the ID of an older turn that this one interrupts.
@@ -971,15 +845,19 @@ func (s *Server) streamTurnEvents(
 				}
 			}
 		}
-		respondError(ErrCodeServerError, fmt.Sprintf("turn failed: %v", s.explainLostThread(ctx, acpSessionID, runErr)))
+		if errors.Is(runErr, errStreamSilent) {
+			// The bridge may not see that the connection is gone, and then the agent works on unseen.
+			s.cancelTurn(context.WithoutCancel(ctx), turnState)
+		}
+		respondFailure(fmt.Errorf("turn failed: %w", s.explainLostThread(ctx, acpSessionID, runErr)))
 		return
 	}
 	if doneErr != "" {
-		respondError(ErrCodeServerError, doneErr)
+		respondFailure(errors.New(doneErr))
 		return
 	}
 	if truncated {
-		respondError(ErrCodeServerError, "turn stream ended unexpectedly before completion")
+		respondFailure(errors.New("turn stream ended unexpectedly before completion"))
 		return
 	}
 	respondResult(SessionPromptResult{StopReason: acpStopReason(stopReason)})
@@ -994,16 +872,7 @@ func (s *Server) handleSessionCancel(ctx context.Context, req *Request) {
 		return
 	}
 
-	var activeTurn *activeTurnState
-	s.mu.Lock()
-	if sess, ok := s.sessions[params.SessionID]; ok {
-		activeTurn = sess.activeTurn
-	}
-	s.mu.Unlock()
-
-	if activeTurn != nil {
-		s.cancelTurn(ctx, activeTurn)
-	}
+	s.stopPrompts(ctx, func(sessionID string) bool { return sessionID == params.SessionID })
 
 	if !req.IsNotification() {
 		s.writeResult(req.ID, EmptyObject{})
@@ -1038,7 +907,7 @@ func (s *Server) resolveSession(ctx context.Context, requestedID, cwd string) (k
 	if atespace, actorName, ok := ParseActorSessionID(requestedID); ok {
 		detail, getErr := s.bridge.GetActor(ctx, atespace, actorName)
 		if getErr != nil {
-			return "", "", fmt.Errorf("actor session %q not found (%v)", requestedID, getErr)
+			return "", "", fmt.Errorf("look up actor session %q: %w", requestedID, getErr)
 		}
 		resolvedKagentID := ""
 		if detail != nil && detail.Interactive && detail.SessionID != "" {
@@ -1089,15 +958,12 @@ func (s *Server) resolveSession(ctx context.Context, requestedID, cwd string) (k
 			kagentID = detail.SessionID
 			agentID = detail.AgentID
 		} else {
-			var bErr *BridgeError
-			if !errors.As(getErr, &bErr) || bErr.StatusCode != http.StatusNotFound {
-				return "", "", fmt.Errorf("session %q not found (%v)", requestedID, getErr)
-			}
+			return "", "", fmt.Errorf("look up session %q: %w", requestedID, getErr)
 		}
 	}
 
 	if kagentID == "" {
-		return "", "", fmt.Errorf("session %q not found", requestedID)
+		return "", "", sessionNotFound(requestedID)
 	}
 
 	var detectedGit *GitContext
@@ -1297,19 +1163,31 @@ func (s *Server) writeError(id json.RawMessage, code int, message string) {
 	})
 }
 
+// writeFailure answers with the code of an RPCError. Any other error comes from the bridge.
+func (s *Server) writeFailure(id json.RawMessage, err error) {
+	code := ErrCodeInternalError
+	var rpcErr *RPCError
+	switch {
+	case errors.As(err, &rpcErr):
+		code = rpcErr.Code
+	case bridgeStatus(err) == http.StatusNotFound:
+		code = ErrCodeResourceNotFound
+	}
+	s.writeError(id, code, err.Error())
+}
+
+func sessionNotFound(id string) error {
+	return &RPCError{Code: ErrCodeResourceNotFound, Message: fmt.Sprintf("session %q not found", id)}
+}
+
 func (s *Server) writeJSON(msg any) {
 	raw, err := json.Marshal(msg)
 	if err != nil {
 		fmt.Fprintf(s.errOut, "t3-ate-acp: marshal message: %v\n", err)
 		return
 	}
-	raw = append(raw, '\n')
-
-	s.writeMu.Lock()
-	_, werr := s.out.Write(raw)
-	s.writeMu.Unlock()
-	if werr != nil {
-		fmt.Fprintf(s.errOut, "t3-ate-acp: write stdout: %v\n", werr)
+	if !s.outbox.put(append(raw, '\n')) {
+		s.end(fmt.Errorf("the client did not read %d messages", maxOutbox))
 	}
 }
 

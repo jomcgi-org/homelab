@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
@@ -96,7 +95,18 @@ func bridgeStatus(err error) int {
 const (
 	defaultTokenCmdTTL     = 60 * time.Second
 	defaultTokenCmdTimeout = 10 * time.Second
+
+	// tokenCmdPipeWait bounds the wait for a process that the token command left behind with its stdout.
+	tokenCmdPipeWait = 500 * time.Millisecond
+
+	// syncSuspendLimit covers the 150 s that the bridge gives a snapshot.
+	syncSuspendLimit = 3 * time.Minute
+
+	// streamSilence is more than two of the bridge's 20 s keepalives.
+	streamSilence = 45 * time.Second
 )
+
+var errStreamSilent = fmt.Errorf("the bridge sent nothing for %s", streamSilence)
 
 // HTTPClient is a BridgeClient backed by HTTP/SSE over Unix domain sockets or HTTP(S).
 type HTTPClient struct {
@@ -108,7 +118,7 @@ type HTTPClient struct {
 	controlHTTP *http.Client
 	streamHTTP  *http.Client
 
-	tokenMu        sync.Mutex
+	tokenSlot      chan struct{} // held by the one call that reads the cache or runs tokenCmd
 	cachedCmdToken string
 	cachedCmdUntil time.Time
 }
@@ -153,6 +163,11 @@ func NewHTTPClient(cfg ClientConfig) (*HTTPClient, error) {
 		}
 		baseURL = trimmed
 		transport = http.DefaultTransport.(*http.Transport).Clone()
+		// With HTTP/1.1 only, a request that fails closes its connection. A dead HTTP/2 connection
+		// would also get the next requests.
+		transport.Protocols = new(http.Protocols)
+		transport.Protocols.SetHTTP1(true)
+		transport.TLSClientConfig = nil // the clone offers HTTP/2
 	default:
 		return nil, errors.New("either socket path or bridge URL must be configured")
 	}
@@ -163,6 +178,7 @@ func NewHTTPClient(cfg ClientConfig) (*HTTPClient, error) {
 		tokenFile:   strings.TrimSpace(cfg.TokenFile),
 		tokenCmd:    strings.TrimSpace(cfg.TokenCmd),
 		tokenCmdTTL: tokenCmdTTL,
+		tokenSlot:   make(chan struct{}, 1),
 		controlHTTP: &http.Client{
 			Transport: transport,
 			Timeout:   timeout,
@@ -189,23 +205,27 @@ func (c *HTTPClient) bearerToken(ctx context.Context) (string, error) {
 	return c.token, nil
 }
 
+// execTokenCmd gives a call defaultTokenCmdTimeout for the wait and the command together.
 func (c *HTTPClient) execTokenCmd(ctx context.Context) (string, error) {
-	c.tokenMu.Lock()
-	defer c.tokenMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, defaultTokenCmdTimeout)
+	defer cancel()
+	select {
+	case c.tokenSlot <- struct{}{}:
+		defer func() { <-c.tokenSlot }()
+	case <-ctx.Done():
+		return "", fmt.Errorf("wait for the token command: %w", ctx.Err())
+	}
 
-	now := time.Now()
-	if c.cachedCmdToken != "" && now.Before(c.cachedCmdUntil) {
+	if c.cachedCmdToken != "" && time.Now().Before(c.cachedCmdUntil) {
 		return c.cachedCmdToken, nil
 	}
 
-	cmdCtx, cancel := context.WithTimeout(ctx, defaultTokenCmdTimeout)
-	defer cancel()
-
-	cmd := exec.CommandContext(cmdCtx, "sh", "-c", c.tokenCmd)
+	cmd := exec.CommandContext(ctx, "sh", "-c", c.tokenCmd)
+	cmd.WaitDelay = tokenCmdPipeWait
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		errMsg := strings.TrimSpace(stderr.String())
 		if errMsg != "" {
 			return "", fmt.Errorf("run token command: %w (%s)", err, errMsg)
@@ -251,12 +271,16 @@ func (c *HTTPClient) newRequest(ctx context.Context, method, path string, body a
 }
 
 func (c *HTTPClient) doJSON(ctx context.Context, method, path string, reqBody, respOut any) error {
+	return c.doJSONWith(ctx, c.controlHTTP, method, path, reqBody, respOut)
+}
+
+func (c *HTTPClient) doJSONWith(ctx context.Context, client *http.Client, method, path string, reqBody, respOut any) error {
 	req, err := c.newRequest(ctx, method, path, reqBody)
 	if err != nil {
 		return err
 	}
 
-	resp, err := c.controlHTTP.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -349,44 +373,36 @@ func (c *HTTPClient) GetHistory(ctx context.Context, sessionID string) (*protoco
 
 // RunTurn streams SSE TurnEvent frames from POST /v1/threads/{sessionId}/turns.
 func (c *HTTPClient) RunTurn(ctx context.Context, sessionID string, req protocol.TurnRequest, onEvent func(protocol.TurnEvent) error) error {
-	path := "/v1/threads/" + url.PathEscape(sessionID) + "/turns"
-	httpReq, err := c.newRequest(ctx, http.MethodPost, path, req)
-	if err != nil {
-		return err
-	}
-	httpReq.Header.Set("Accept", "text/event-stream")
-	httpReq.Header.Set("Cache-Control", "no-cache")
-
-	resp, err := c.streamHTTP.Do(httpReq)
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return decodeBridgeError(resp)
-	}
-
-	return readSSEStream(ctx, resp.Body, onEvent)
+	return c.stream(ctx, http.MethodPost, "/v1/threads/"+url.PathEscape(sessionID)+"/turns", req, onEvent)
 }
 
 // WatchThread streams SSE TurnEvent frames from GET /v1/threads/{sessionId}/watch.
 func (c *HTTPClient) WatchThread(ctx context.Context, sessionID string, onEvent func(protocol.TurnEvent) error) error {
-	path := "/v1/threads/" + url.PathEscape(sessionID) + "/watch"
-	httpReq, err := c.newRequest(ctx, http.MethodGet, path, nil)
+	return c.stream(ctx, http.MethodGet, "/v1/threads/"+url.PathEscape(sessionID)+"/watch", nil, onEvent)
+}
+
+// stream reads SSE frames until the bridge closes the stream, onEvent fails, ctx ends or the
+// connection is silent for streamSilence.
+func (c *HTTPClient) stream(ctx context.Context, method, path string, body any, onEvent func(protocol.TurnEvent) error) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+
+	req, err := c.newRequest(ctx, method, path, body)
 	if err != nil {
 		return err
 	}
-	httpReq.Header.Set("Accept", "text/event-stream")
-	httpReq.Header.Set("Cache-Control", "no-cache")
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Cache-Control", "no-cache")
 
-	resp, err := c.streamHTTP.Do(httpReq)
+	// The bridge answers after it has the whole request. The images get 1 s for 64 KiB.
+	upload := time.Duration(req.ContentLength>>16) * time.Second
+	silence := time.AfterFunc(streamSilence+upload, func() { cancel(errStreamSilent) })
+	defer silence.Stop()
+
+	resp, err := c.streamHTTP.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return context.Cause(ctx)
 		}
 		return err
 	}
@@ -396,7 +412,19 @@ func (c *HTTPClient) WatchThread(ctx context.Context, sessionID string, onEvent 
 		return decodeBridgeError(resp)
 	}
 
-	return readSSEStream(ctx, resp.Body, onEvent)
+	return readSSEStream(ctx, silenceReader{resp.Body, silence}, onEvent)
+}
+
+// silenceReader runs the timer only during a read, because onEvent can wait long for the client.
+type silenceReader struct {
+	io.Reader
+	timer *time.Timer
+}
+
+func (r silenceReader) Read(p []byte) (int, error) {
+	r.timer.Reset(streamSilence)
+	defer r.timer.Stop()
+	return r.Reader.Read(p)
 }
 
 func readSSEStream(ctx context.Context, r io.Reader, onEvent func(protocol.TurnEvent) error) error {
@@ -450,7 +478,7 @@ func readSSEStream(ctx context.Context, r io.Reader, onEvent func(protocol.TurnE
 				return nil
 			}
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return context.Cause(ctx)
 			}
 			return fmt.Errorf("read SSE stream: %w", err)
 		}
@@ -469,9 +497,16 @@ func (c *HTTPClient) CancelTurn(ctx context.Context, sessionID, taskID string) (
 
 // SuspendThread suspends the backing Substrate actor via POST /v1/threads/{sessionId}/suspend.
 func (c *HTTPClient) SuspendThread(ctx context.Context, sessionID, mode string) (*protocol.ActionResponse, error) {
+	return c.suspend(ctx, "/v1/threads/"+url.PathEscape(sessionID)+"/suspend", mode)
+}
+
+func (c *HTTPClient) suspend(ctx context.Context, path, mode string) (*protocol.ActionResponse, error) {
+	client := *c.controlHTTP
+	if mode == protocol.SuspendSync {
+		client.Timeout = max(client.Timeout, syncSuspendLimit)
+	}
 	var out protocol.ActionResponse
-	path := "/v1/threads/" + url.PathEscape(sessionID) + "/suspend"
-	if err := c.doJSON(ctx, http.MethodPost, path, protocol.SuspendRequest{Mode: mode}, &out); err != nil {
+	if err := c.doJSONWith(ctx, &client, http.MethodPost, path, protocol.SuspendRequest{Mode: mode}, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -525,12 +560,7 @@ func (c *HTTPClient) GetActor(ctx context.Context, atespace, name string) (*prot
 
 // SuspendActor suspends an actor via POST /v1/actors/{atespace}/{name}/suspend.
 func (c *HTTPClient) SuspendActor(ctx context.Context, atespace, name, mode string) (*protocol.ActionResponse, error) {
-	var out protocol.ActionResponse
-	path := "/v1/actors/" + url.PathEscape(atespace) + "/" + url.PathEscape(name) + "/suspend"
-	if err := c.doJSON(ctx, http.MethodPost, path, protocol.SuspendRequest{Mode: mode}, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
+	return c.suspend(ctx, "/v1/actors/"+url.PathEscape(atespace)+"/"+url.PathEscape(name)+"/suspend", mode)
 }
 
 // RevertActor reverts a crashed actor via POST /v1/actors/{atespace}/{name}/revert.
