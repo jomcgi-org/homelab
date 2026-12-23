@@ -141,10 +141,16 @@ Spend is metered from raw measured units attributed to an ordered `{kind, id}` h
 
 ### Mandatory conservation and payer-binding invariants
 
-1. **Separate throughput from money:** Co-operative capacity leases apply strictly to **renewable rate and wake quotas** (`req/s`, `wakes/min`). **Financial spend uses globally conserved reservations** at the durable external ledger with `$0` default fallback during ledger outages (or explicitly pre-reserved outage headroom for a fixed pod cap).
-2. **Pessimistic reservation and single `jti` owner:** Before dialing an upstream LLM provider, the broker reserves worst-case call cost atomically against the ledger (holding it until settlement or hard call deadline). Each `jti` charge token has **one owner** (or claims its slice atomically at the ledger on first use) so parallel calls across multiple broker pods can never multiply `max_microdollars`. Unreported expired reservations count as **spent** until reconciled.
-3. **Honest payer attribution boundary:** `x-mesh-charge-token` (`typ=mesh-charge+jwt`, `aud=llm-broker`, separate signing key) binds `{jti, tenant_id, subjects, session_id, workload_incarnation, request_id, trace_id, max_microdollars, exp}` (with `cnf` mTLS binding where supported; reserve `tenant`, `customer`, `user`, `group` kinds so callers cannot append spoofed parent tags). Strict billing isolation requires **one principal per incarnation**; on shared multi-user sandboxes, mark usage `workload_asserted` and invalidate each token when its originating request ends.
-4. **Three authoritative raw-unit emitters (zero sandbox self-reporting):**
+1. **Separate throughput from money:** Co-operative capacity leases apply strictly to **renewable rate and wake quotas** (`req/s`, `wakes/min`). **Finite non-renewable resources** (`microdollars`, `credits`, `tokens`, or `cpu_ms`) use pessimistically conserved reservations via one unit-agnostic `Reserve` and `Settle` contract on `MeterService`:
+   - `Reserve(subjects, jti, holder_id, unit_kind, requested_units, ttl)` durably deducts and returns `{reservation_id, granted_units, expires_at}`.
+   - `Settle(reservation_id, spent_units, usage_events[], final)` checkpoints usage (`final: false`) or closes the reservation and returns unused units (`final: true`).
+2. **Pre-reserved pod buckets from day one (unified Tiers A, B, and C):** With one 2-RPC contract, the external ledger chooses the conservation strategy per account with zero mesh changes:
+   - **Pre-reserved pod buckets (default for active/shared accounts):** Ledger deducts a pod-local bucket upfront using **balance-aware sizing** (for example, `min(target_bucket, 10% of remaining_balance)`), falling back automatically to exact 1-call reserves on low balances. Brokers serve calls in RAM with zero per-call DB locks, checkpoint via `Settle(final: false)`, and rely on **sticky routing** by `session_id`/`jti` to avoid low-balance fragmentation across pods.
+   - **Exact 1-call reserve:** Special case where `granted_units` covers one call (`final: true` on settle).
+   - **Postpaid / soft cap (internal or trusted accounts):** Ledger grants a soft cap and settles asynchronously.
+3. **Pessimistic crash and outage bounds:** Default financial outage fallback is `$0` (or explicitly pre-reserved headroom for a fixed pod cap). Each `jti` charge token has **one owner** (enforced by sticky routing or atomic first-use ledger claim) so parallel calls across pods cannot multiply `max_microdollars`. Unreported expired reservations remain **held as spent** until log reconciliation proves provider calls did not run.
+4. **Honest payer attribution boundary:** `x-mesh-charge-token` (`typ=mesh-charge+jwt`, `aud=llm-broker`, separate signing key) binds `{jti, tenant_id, subjects, session_id, workload_incarnation, request_id, trace_id, max_microdollars, exp}` (with `cnf` mTLS binding where supported; reserve `tenant`, `customer`, `user`, `group` kinds so callers cannot append spoofed parent tags). Strict billing isolation requires **one principal per incarnation**; on shared multi-user sandboxes, mark usage `workload_asserted` and invalidate each token when its originating request ends.
+5. **Three authoritative raw-unit emitters (zero sandbox self-reporting):**
 
 | `kind` | Authoritative emitter | Raw units | Join key |
 | --- | --- | --- | --- |
@@ -162,7 +168,7 @@ All three boundaries are defined as **versioned protobuf gRPC services** (with H
 
 - **`RuntimeService`:** `VerifyCaller`, `ResolveEndpoint`, optional `Wake`, and lifecycle/incarnation errors. Portability requires at least **two independently implemented out-of-process adapters** (for example, Agent Substrate and Docker or Kubernetes) passing the same suite.
 - **`ProvisionerService` (optional):** `EnsureActor`, `Suspend`, cancellation, and idempotency semantics.
-- **`MeterService` (optional):** `ReserveBudget`, `SettleUsage`, `EmitUsage`, and replay-safe acknowledgements.
+- **`MeterService` (optional):** `Reserve` (unit-agnostic pessimistic bucket or single-call reservation), `Settle` (`final: false` checkpoint or `final: true` close), and `EmitUsage` with replay-safe acknowledgements.
 
 ### Five-minute local quickstart
 
