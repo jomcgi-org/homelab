@@ -5,6 +5,8 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # The test needs installer and unit files as runfiles.
 # gazelle:exclude agent_pool_test.py
 # gazelle:exclude anonymous_auth_test.py
+# gazelle:exclude bootstrap_nodes_test.py
+# gazelle:exclude fake_servers.py
 # gazelle:exclude install_t3_ate_socket_test.py
 # gazelle:exclude install_t3_socket_test.py
 # gazelle:exclude node_agent_test.py
@@ -56,6 +58,16 @@ py_test(
         "@pip//pytest",
         "@pip//pyyaml",
     ],
+)
+
+py_test(
+    name = "bootstrap_nodes_test",
+    srcs = ["bootstrap_nodes_test.py"],
+    data = [
+        "bootstrap-nodes.sh",
+        "fake_servers.py",
+    ],
+    deps = ["@pip//pytest"],
 )
 
 py_test(
