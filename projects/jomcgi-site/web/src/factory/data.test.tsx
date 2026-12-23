@@ -205,7 +205,7 @@ it("keeps the key and project of an issue whose record did not load", async () =
   ).toMatchObject({ title: "Keep a reader's place", state: "Working" });
 });
 
-it("tries a read again when the host is busy, and not when the object is missing", async () => {
+it("tries a read again when the host is busy, and once past the cache when the object is missing", async () => {
   retry.delays = [1, 1];
   const fetch = mockFiles();
   const respond = fetch.getMockImplementation()!;
@@ -232,7 +232,8 @@ it("tries a read again when the host is busy, and not when the object is missing
   expect(snapshot.issues["DEMO-102"]?.state).toBe("In review");
   expect(seen.get(dropped)).toBe(3);
   expect(snapshot.issues["DEMO-103"]).toBeNull();
-  expect(seen.get(gone)).toBe(1);
+  // Once with the browser cache, once past it.
+  expect(seen.get(gone)).toBe(2);
 });
 
 it("gives up after the last wait and reports the record as not loaded", async () => {
@@ -248,7 +249,11 @@ it("gives up after the last wait and reports the record as not loaded", async ()
     "/factory",
   );
   expect(snapshot.issues["DEMO-104"]).toBeNull();
-  expect(fetch.mock.calls.filter(([url]) => url === busy)).toHaveLength(2);
+  // Both reads can use the browser cache: only a 404 is read past it.
+  const calls = fetch.mock.calls as unknown as [string, RequestInit][];
+  expect(
+    calls.filter(([url]) => url === busy).map(([, init]) => init.cache),
+  ).toEqual(["force-cache", "force-cache"]);
 });
 
 it("never has more object reads in flight than the limit", async () => {
@@ -281,4 +286,119 @@ it("never has more object reads in flight than the limit", async () => {
   expect(Object.keys(snapshot.issues)).toHaveLength(40);
   expect(most).toBe(concurrency);
   vi.unstubAllGlobals();
+});
+
+it("reads past a stored 404 from an edge server that a deploy had not reached", async () => {
+  // A browser cache per the Fetch standard: "no-store" skips it, "force-cache"
+  // takes any stored answer, fresh or not, and "reload" always asks the edge.
+  // The edge's 404 is storable: `public, max-age=0, must-revalidate` and an ETag.
+  const fetch = mockFiles();
+  const respond = fetch.getMockImplementation()!;
+  const story = `/data/factory/${fixtureManifest().story}`;
+  const stored = new Map<string, Response>();
+  let behind = true;
+  let asked = 0;
+  const read = async (url: string, init?: RequestInit) => {
+    if (init?.cache === "force-cache" && stored.has(url))
+      return stored.get(url)!.clone();
+    if (url === story) asked++;
+    const response =
+      behind && url === story
+        ? new Response("Not found", { status: 404 })
+        : await respond(url);
+    if (init?.cache !== "no-store") stored.set(url, response.clone());
+    return response;
+  };
+  fetch.mockImplementation(read as typeof respond);
+  const signal = new AbortController().signal;
+  const during = await createLoader()(signal, "/factory");
+  expect(during.story).toBeNull();
+  behind = false;
+  asked = 0;
+  // The good answer replaces the 404, so a later visit needs no request.
+  for (const _visit of ["next", "later"]) {
+    const { story } = await createLoader()(signal, "/factory");
+    expect(story).not.toBeNull();
+    expect(asked).toBe(1);
+  }
+});
+
+it.each([
+  [
+    [503, 404],
+    [15, 30, 30],
+  ],
+  [
+    [404, 429],
+    [15, 15, 30],
+  ],
+  [
+    [503, 503, 404],
+    [15, 30, 60, 60],
+  ],
+])(
+  "loads an object after the answers %j, with limits of %j seconds",
+  async (answers, limits) => {
+    retry.delays = [1, 1];
+    const fetch = mockFiles();
+    const respond = fetch.getMockImplementation()!;
+    const story = `/data/factory/${fixtureManifest().story}`;
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    const given: number[] = [];
+    fetch.mockImplementation(async (url) => {
+      if (url !== story) return respond(url);
+      const status = answers[given.push(timeout.mock.lastCall![0] / 1000) - 1];
+      return status ? new Response("", { status }) : respond(url);
+    });
+    const snapshot = await createLoader()(
+      new AbortController().signal,
+      "/factory",
+    );
+    expect(snapshot.story).not.toBeNull();
+    expect(given).toEqual(limits);
+  },
+);
+
+it("reads again when a read hangs or breaks off, with twice the time", async () => {
+  retry.delays = [1, 1];
+  const fetch = mockFiles();
+  const respond = fetch.getMockImplementation()!;
+  const hung = AbortSignal.abort(new DOMException("hung", "TimeoutError"));
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(hung);
+  let broken = 0;
+  const read = async (url: string, init: RequestInit) => {
+    init.signal!.throwIfAborted();
+    if (url.includes("objects/") || broken++) return respond(url);
+    const body = new ReadableStream({
+      pull: (rest) => rest.error(new TypeError("network")),
+    });
+    return new Response(body);
+  };
+  fetch.mockImplementation(read as typeof respond);
+  const { story } = await createLoader()(
+    new AbortController().signal,
+    "/factory",
+  );
+  expect(story).not.toBeNull();
+  const limits = timeout.mock.calls.map(([ms]) => ms);
+  expect(limits.slice(0, 4)).toEqual([15_000, 30_000, 60_000, 15_000]);
+});
+
+it("stops when the page goes", async () => {
+  retry.delays = [1, 1];
+  const page = new AbortController();
+  const fetch = vi.fn(
+    (_url: string, init: RequestInit) =>
+      new Promise((_resolve, reject) =>
+        init.signal!.addEventListener("abort", () =>
+          reject(init.signal!.reason),
+        ),
+      ),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const read = createLoader()(page.signal, "/factory");
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  page.abort(new Error("the page went"));
+  await expect(read).rejects.toThrow("the page went");
+  expect(fetch).toHaveBeenCalledOnce();
 });

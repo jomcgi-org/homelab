@@ -1,5 +1,6 @@
 import { timestamp } from "../../../data/hikes-freshness.mjs";
 export { REFRESH_MS, isStale } from "../../../data/hikes-freshness.mjs";
+import { fetchDataFile, FILE_LIMIT_MS, withLimit } from "../data-file";
 import type { Hour } from "./viability";
 
 export interface Walk {
@@ -67,9 +68,9 @@ export function parseWalks(value: unknown): Walk[] {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export async function loadWalks(signal: AbortSignal): Promise<Snapshot> {
+export async function loadWalks(stop: AbortSignal): Promise<Snapshot> {
   const latest = await fetch("/data/hikes/latest.json", {
-    signal,
+    signal: withLimit(FILE_LIMIT_MS, stop),
     cache: "no-cache",
   });
   if (!latest.ok) throw new Error("Could not load walks index");
@@ -85,7 +86,7 @@ export async function loadWalks(signal: AbortSignal): Promise<Snapshot> {
     (typeof index.asOf !== "string" || !Number.isFinite(Date.parse(index.asOf)))
   )
     throw new Error("Invalid walks timestamp");
-  const response = await fetch(path, { signal });
+  const response = await fetchDataFile(path, stop);
   if (!response.ok) throw new Error("Could not load walks");
   const payload = await response.json();
   return {

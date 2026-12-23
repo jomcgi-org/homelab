@@ -74,6 +74,25 @@ function sectionOf(path: string) {
   return kind === "work" || inList(path) ? "work" : "overview";
 }
 
+/** Quiet blocks hold the page's shape while the first snapshot loads. That
+ * can take more than a minute on a weak connection, so after some seconds the
+ * first block says that the page still loads. */
+function Pending() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), 5_000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return (
+    <div className="pending">
+      {/* It is there from the start: a screen reader speaks its changes. */}
+      <div role="status">{slow && "Still loading the latest snapshot."}</div>
+      <div />
+      <div />
+    </div>
+  );
+}
+
 /** All deep links hydrate the same pre-rendered shell before reading the URL. */
 export function FactoryPage() {
   const [place, setPlace] = useState<Place>({
@@ -369,7 +388,7 @@ export function FactoryPage() {
               Latest snapshot not available.
               {snapshot
                 ? ` Showing the snapshot from ${formatInstant(snapshot.manifest.generatedAt)}.`
-                : " Trying again every minute."}
+                : " Trying again."}
             </p>
           )}
           {snapshot ? (
@@ -391,15 +410,7 @@ export function FactoryPage() {
                   brief, through review, to a merged pull request.
                 </p>
               </header>
-              {/* Quiet blocks hold the page's shape while the first
-               * snapshot loads. */}
-              {!error && (
-                <div className="pending" aria-hidden="true">
-                  <div />
-                  <div />
-                  <div />
-                </div>
-              )}
+              {!error && <Pending />}
             </>
           )}
         </div>

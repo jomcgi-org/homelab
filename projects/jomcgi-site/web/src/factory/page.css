@@ -1395,6 +1395,8 @@
 }
 .factory .pending div {
   height: 6rem;
+  padding: 0.6rem 0.9rem;
+  font-size: 0.875rem;
   border-radius: var(--radius-container);
   background: var(--color-background-muted);
 }
