@@ -1,316 +1,331 @@
 # Factory v2 architecture: Temporal and direct Agent Substrate
 
-This document specifies a designed replacement for the `kagent` execution layer and custom reconcilers in `projects/factory/`.
-The design uses self-hosted Temporal, direct Agent Substrate (`ate.dev`) actors, native CLI session resume, and keyed `itsaplan` upserts.
-Hot coding and review workloads run on KVM seed-and-fork pools; rare, scheduled, and chat workloads run on scale-to-zero Systrap pools using the same outbound turn protocol.
-All new v2 components and controls below are `designed`; existing controls keep their recorded states in [INVARIANTS.yaml](INVARIANTS.yaml) until promoted by tests.
+Factory v2 runs the agent work of the factory: pull request reviews, tracker work items and scheduled passes.
+Temporal keeps each workflow durable, and a runner starts each Agent Substrate (`ate.dev`) actor directly.
+It replaced `kagent`, `factory-connector`, `factory-reviewer` and `factory-reaper` on 2026-12-15 ([commit](https://github.com/jomcgi-org/homelab/commit/03a9ee777b)).
+This page describes what is on `main` and deployed, and [Known gaps](#known-gaps) lists what does not work yet.
+[ARCHITECTURE.md](ARCHITECTURE.md) describes the services around it, such as the tracker, the credential broker and merge authority.
 
 ## Topology and trust boundaries
 
 ```mermaid
 flowchart LR
-  GH["GitHub (untrusted)"] -- "HMAC webhook" --> RCV["github-receiver"]
-  RCV -- "mTLS SignalWithStart" --> TS["Temporal<br/>(mTLS + Authorizer)"]
-  ITSA["itsaplan (trusted)"] -- "keyed upserts" --> APP["Apply workers<br/>(author | review | intsec)"]
-  TS -- "workflow & run tasks" --> RUN["Runner workers<br/>(author | review | intsec)"]
-  TS -- "apply tasks" --> APP
-  RUN -- "gRPC CreateActor / Egress / Resume" --> ATE["ate-api-server"]
-  RUN -- "grant lifecycle" --> ART["factory-artifacts<br/>(+ artifacts-intsec)"]
-  ATE -- "KVM fork or Systrap" --> POOL["ATE worker pools<br/>(untrusted, 0 creds)"]
-  POOL -- "outbound Actor JWT" --> ART
-  POOL -- "outbound Actor JWT" --> BRK["factory-broker"]
-  APP -- "mTLS + Basic (.svc)" --> PG["factory-push-guard"]
-  PG -- "force-with-lease" --> GH
+  GH["GitHub (untrusted)"] -- "HMAC webhook" --> RCV[factory-github-receiver]
+  RCV -- "SignalWithStart, mTLS" --> TS[temporal-server]
+  TS -- "workflow tasks" --> RUN["runners<br/>(author, reviewer, intsec)"]
+  TS -- "apply tasks" --> APP["apply workers<br/>(author, review, intsec)"]
+  RUN -- "CreateActor, ResumeActor" --> ATE[ate-api-server]
+  RUN -- "reserve, activate, revoke grant" --> ART["factory-artifacts<br/>(and -intsec)"]
+  ATE -- "forks or starts" --> ACT["actor: turn-agent<br/>(untrusted, no credential)"]
+  ACT -- "actor JWT: inputs, blobs, commit" --> ART
+  ACT -- "actor JWT: model calls" --> BRK[factory-broker]
+  APP -- "verified bundle, mTLS" --> PG[factory-push-guard]
+  PG -- "git push" --> GH
+  APP -- "PRs, checks, comments" --> GH
+  APP -- "keyed upserts" --> ITSA[itsaplan]
+  APP -- "requests author App tokens" --> BRK
+  APP -- "requests reviewer tokens, sends comments" --> RBRK[factory-review-broker]
 ```
 
-| Component | Role | Code | Pin | Untrusted input | Credentials held |
-| --- | --- | --- | --- | --- | --- |
-| `temporal-server` | Compiled Bazel Go wrapper around `temporal.NewServer` with SPIFFE mTLS `ClaimMapper` and namespace `Authorizer` (`factory` and `factory-intsec`, `designed`) | `v2/temporal-server/` (planned under `projects/factory/`) | Built from repo | Compact workflow IDs and receipts (`<= 16 KiB`) | Dedicated `temporal-db` CNPG logins |
-| `factory-github-receiver` | Validates GitHub webhooks, stores receipts, wakes Temporal (`live` receiver, `designed` Temporal bridge) | `projects/factory/connector/cmd/github-receiver/` | Built from repo | GitHub webhook bodies | Webhook HMAC secret, `factory_v2` DB login, Temporal mTLS cert |
-| `itsaplan` | Initiatives, boards, human decisions, and keyed upserts (`live` base, `designed` new routes) | `projects/factory/chart/files/itsaplan/factory.ts` | `1.13.0` | Issue and comment text | DB, S3, and OIDC secrets |
-| `factory-artifacts` | Durable grants (RLS non-INTSEC), task pins, Garage `factory-bundles` proxy, live SSE event fan-out, HPA pending-demand exporter, and allowlisted OTLP relay (`designed`) | `v2/artifacts/` (planned under `projects/factory/`) | Built from repo | Non-INTSEC sandbox uploads | Garage `factory-bundles` key, `factory_v2_artifacts` RLS DB login |
-| `factory-artifacts-intsec` | Dedicated INTSEC instance of `factory-artifacts` (RLS `factory-intsec` only), HPA pending-demand exporter, zero OTLP relay, zero `HOME` bucket access (`designed`) | `v2/artifacts/` (planned under `projects/factory/`) | Built from repo | `factory-intsec` sandbox uploads only | Garage `factory-intsec-bundles` key, `factory_v2_intsec` RLS DB login |
-| `author-runner` | Polls `factory` workflows, exports HPA actor/spare census, and drives `coder`, `planner`, `fable`, `arbiter`, `memory-audit`, `tool-guidance`, and `storyboard-agent` (`designed`) | `v2/worker/` (planned under `projects/factory/`) | Built from repo | Compact turn status rows | Projected SA JWT (`api.ate-system.svc`), Temporal mTLS cert, `factory-artifacts` mTLS/SA auth |
-| `reviewer-runner` | Polls review workflows, exports review HPA actor/spare census, and drives `factory-r-homelab-review` only (`designed`) | `v2/worker/` (planned under `projects/factory/`) | Built from repo | Compact turn status rows | Projected SA JWT (`api.ate-system.svc`), Temporal mTLS cert, `factory-artifacts` auth |
-| `intsec-runner` | Runs in Temporal namespace `factory-intsec`, exports INTSEC HPA actor/spare census, and drives `factory-intsec` only (`designed`) | `v2/worker/` (planned under `projects/factory/`) | Built from repo | Compact turn status rows | Projected SA JWT (`api.ate-system.svc`), INTSEC Temporal mTLS cert, `factory-artifacts-intsec` auth |
-| `author-apply` | Verifies and pushes `patch.bundle` via `factory-push-guard`, manages PRs, enqueues heads, writes `itsaplan` (`designed`) | `v2/worker/` (planned under `projects/factory/`) | Built from repo | Frozen bundles in `factory-bundles` | Projected SA JWT (`factory-broker`), `podidentity.podcert.ate.dev` cert for `push-guard`, `itsaplan` keys, Argo CD read token, Bosun `/notify` secret |
-| `review-apply` | Verifies reviewer bundles, runs `model-verifier` sidecar and Semgrep checks, publishes checks (`designed`) | `v2/worker/` (planned under `projects/factory/`) | Built from repo | Frozen bundles and GitHub PR metadata | Projected SA JWT (`factory-review-broker`), Semgrep API key (`HOME-121-1`), `itsaplan` read-only key |
-| `intsec-apply` | Publishes INTSEC findings and neutral `security`-labeled `HOME` issues (`designed`) | `v2/worker/` (planned under `projects/factory/`) | Built from repo | Frozen bundles in `factory-intsec-bundles` | `itsaplan` INTSEC keys, Semgrep and Dependabot triage tokens |
-| `factory-broker` | Relays Codex and Claude calls, mints Author App tokens, enforces `FACT-12` limits (`live`, `designed` UID grants) | `projects/factory/broker/` | Built from repo | Actor model requests | Codex grant, Claude credential, Author GitHub App key |
-| `factory-review-broker` | Mints Reviewer App tokens and hosts `CommentProxy` in namespace `factory-review-broker` (`live`, `HOME-294-1`) | `projects/factory/broker/` | Built from repo | Calls from `review-apply` | Reviewer GitHub App key |
-| `factory-push-guard` | Scans newly reachable blobs against the private Mandoline index before forwarding pushes (`live`, `FACT-15`) | `projects/factory/push-guard/` | Built from repo | Git packfiles from `author-apply` | Private Mandoline index PVC, mTLS CA |
-| ATE `WorkerPool`s | Hot KVM fork pools (`coder`, `reviewer`) plus scale-to-zero Systrap pools for all other roles (`designed`) | `projects/home-cluster/platform/substrate/gvisor-fork/` | Pinned digest | Untrusted repo, tool, and model execution | None (`FACT-1`, `FACT-2`) |
+Code paths are relative to `projects/factory/`.
+"Pod certificate" is a client certificate of `podidentity.podcert.ate.dev`, and "token" is a projected ServiceAccount token for the named audience.
 
-### Authority, Temporal auth, and `INTSEC` isolation
+| Component | Role | Code | Untrusted input | Credentials held |
+| --- | --- | --- | --- | --- |
+| `temporal-server` | Runs Temporal and admits each caller to one namespace | `v2/temporal-server/` | Workflow payloads of 16 KiB or less | `temporal-db` login, server certificate |
+| `factory-github-receiver` | Checks and stores each webhook delivery, then signals `PRReviewWorkflow` | `connector/cmd/github-receiver/` | GitHub webhook bodies | Webhook HMAC secret, `factory-webhook-db` login, pod certificate |
+| `factory-artifacts` | Stores grants, turn files and review admission, and relays actor traces | `v2/artifacts/` | Uploads of each actor outside `factory-intsec` | Keys of bucket `factory-bundles`, login `factory_v2_artifacts`, Kubernetes API token for `TokenReview`; the owner login only in the migration init container |
+| `factory-artifacts-intsec` | The same program for `factory-intsec`, without migrations or a trace relay | `v2/artifacts/` | Uploads of `factory-intsec` actors | Keys of bucket `factory-intsec-bundles`, login `factory_v2_intsec`, Kubernetes API token for `TokenReview` |
+| `author-runner` | Runs work items, scheduled passes and the orphan sweep | `v2/worker/` | Turn status | Pod certificate, tokens for `api.ate-system.svc` and `factory-artifacts` |
+| `reviewer-runner` | Runs `PRReviewWorkflow` | `v2/worker/` | Turn status | The same as `author-runner` |
+| `intsec-runner` | Runs the INTSEC passes | `v2/worker/` | Turn status | Pod certificate, tokens for `api.ate-system.svc` and `factory-artifacts-intsec` |
+| `author-apply` | Checks and pushes patches, opens and queues PRs, writes the tracker | `v2/worker/` | Committed bundles, issue and PR text | Pod certificate, tokens for `factory-artifacts`, `factory-broker` and `bosun-notify` (no code uses the last one), tracker key of `factory-coordinator` |
+| `review-apply` | Checks review bundles and publishes `factory review`. Its `model-verifier` sidecar re-runs the TLA+ models that a report names | `v2/worker/` | Committed bundles, PR text and comments | Pod certificate, tokens for `factory-artifacts`, `factory-broker` and `factory-review-broker` |
+| `intsec-apply` | Writes INTSEC results to the tracker | `v2/worker/` | Committed bundles of `factory-intsec` | Pod certificate, token for `factory-artifacts-intsec`, tracker keys of `homelab-intsec` and `homelab-intsec-fix` |
+| `turn-agent` | Runs one turn in an actor: reads inputs, runs the CLI, commits the result | `v2/turn-agent/`, `v2/seeds/` | Repository content, tool output, model output | None (`FACT-1`, `FACT-2`) |
 
-One compiled Go worker binary serves all six worker roles through role-scoped configuration (`designed`).
-Workflow polling and actor-control activities stay co-located inside each trust domain; privileged `Apply` workers run as separate Deployments with distinct ServiceAccounts.
+ARCHITECTURE.md has the rows of `factory-broker`, `factory-review-broker`, `factory-push-guard` and `itsaplan`.
 
-- **Compiled Temporal server with SPIFFE mTLS `ClaimMapper` and `Authorizer` (`designed`, Slice 1):** Stock `temporalio/server` images do not load custom Go `ClaimMapper` or `Authorizer` plugins from config and ship with a no-op authorizer. Build a small Bazel Go entrypoint (~80 lines under `v2/temporal-server/` in `projects/factory/`) wrapping `go.temporal.io/server/temporal.NewServer` with a SPIFFE-URI `ClaimMapper` and namespace `Authorizer` over `podidentity.podcert.ate.dev` client certificates. Bind exact SPIFFE IDs to each namespace: `factory` admits only `factory-github-receiver`, `author-runner`, `reviewer-runner`, `author-apply`, `review-apply`, and `t3-ate-bridge`; `factory-intsec` admits only `intsec-runner` and `intsec-apply`. Reject unauthenticated or cross-namespace RPCs before execution.
-- **Dedicated `factory-artifacts-intsec` and Postgres RLS (`designed`):** Deploy a second instance of `factory-artifacts` with its own Deployment, ServiceAccount, CiliumNetworkPolicy, and `factory-intsec-bundles` Garage key only. Disable OTLP trace/span relay on `factory-artifacts-intsec` (emit aggregate Prometheus counters only) so `INTSEC` sandboxes cannot leak finding text into shared Tempo or Grafana. Enforce Postgres Row-Level Security (RLS) on `factory_v2.turn_grant` (mirroring `bosun_reader` in `projects/factory/db/resources/cluster.yaml`) so `factory_v2_artifacts` sees only `atespace != 'factory-intsec'` rows and `factory_v2_intsec` sees only `atespace = 'factory-intsec'` rows.
-- **Internal auth (`PLAT-9`):** Runners and `factory-broker` authenticate to `factory-artifacts` and `factory-artifacts-intsec` using projected Kubernetes ServiceAccount JWTs verified via `TokenReview` (or `podidentity.podcert.ate.dev` mTLS), with explicit CiliumNetworkPolicy source selectors.
-- **Network and broker plumbing:**
-  - Add Cilium egress from `atenet-egress` to `factory-artifacts` and `factory-artifacts-intsec` (plain HTTP on port `8080`, matching `factory-broker`, or HTTPS with an explicit `servicedns.podcert.ate.dev` trust route in `atenet-egress-config.yaml`).
-  - Update `FACT-6` (`broker-network-policy.yaml`) and `factory-broker` `TokenReview` allowlists to admit `author-apply` and `review-apply`. Give `factory-broker` zero direct `UPDATE` rights on `factory_v2.turn_grant`; expose `FACT-12` lookup, atomic reservation, and settlement exclusively via narrow `SECURITY DEFINER` Postgres functions (mirroring `factory_broker_accounting`) covering both non-INTSEC and `factory-intsec` actors without exposing `input_keys` or `output_prefix` to mutation.
-  - Keep `factory-run` (`code-runner` MCP) in `atenetRouter.ingressAllowedSPIFFEIDs` as the sole non-owner router ingress caller; v2 actors call `factory-run` over `atenet-egress` with `aud: factory-run` unchanged.
-- **Retiring `PLAT-5`:** No runtime factory pod holds Substrate global owner rights (`designed`). Only the Argo CD PostSync provisioner (`ate-system/ate-client`) remains in `bootstrapOwners`. When `kagent` exits in Slice 5, remove `kagent/kagent-controller` from `bootstrapOwners` and `ingressAllowedSPIFFEIDs`, delete `kagent-identity-guard.yaml`, and retire `PLAT-5`.
+### Authority and isolation
 
-### Dedicated Temporal CNPG database
+One Go binary serves the six worker roles, and the role name is also the Temporal task queue.
 
-`projects/factory/db/resources/cluster.yaml` runs PostgreSQL `18.4` with `enableSuperuserAccess: false`, `5 GiB` `local-path` storage, `1 GiB`/`2 GiB` RAM, and Barman WAL archiving for `itsaplan`, Hindsight, and Bosun (`live`).
-Deploy a separate small CNPG cluster (`temporal-db`, pinned to a Temporal-supported PostgreSQL major version, `designed`) rather than sharing `factory-db`.
-This prevents Temporal schema-migration incompatibilities on PG 18.4, isolates Temporal history and visibility WAL churn from `itsaplan`, and lets Slice 1 budget `temporal-server`, `temporal-db`, and optional `temporal-ui` explicitly against the 3-node cluster.
+- **Runner and apply split:** a runner starts and deletes actors, and it holds no GitHub, tracker or push credential. An apply worker holds those credentials and cannot start an actor. It checks a committed result before each external write.
+- **The actor is the sandbox:** `turn-agent` starts Claude Code and Codex without their own sandbox and permission prompts. The actor, its egress policy and its grant are the limits of a turn.
+- **Temporal access:** the stock Temporal image loads no custom claim mapper, so `v2/temporal-server/` wraps `temporal.NewServer`. The claim mapper reads the SPIFFE ID of the client certificate, and the authorizer rejects each ID that the namespace does not list.
+- **INTSEC isolation:** INTSEC turns read private security findings. They have their own Temporal namespace, runner, apply worker, atespace, artifacts instance, bucket and database login. An INTSEC worker does not start with a broker or push guard URL in its configuration. Its artifacts instance relays no traces, so finding text stays out of the shared trace store.
+- **Row-level security:** `factory_v2_artifacts` reads only rows outside `factory-intsec`, and `factory_v2_intsec` reads only rows inside it. The broker has no table rights: it calls three `SECURITY DEFINER` functions.
+- **Substrate access:** the provisioner `ate-system/ate-client` is the only bootstrap owner. An `AccessPolicy` gives the `editor` role in an atespace to the program that starts its turns: a runner, `factory-discord-bridge` for Bosun, or `t3-ate-bridge` for `t3-operator`. `author-runner` is also an editor of `t3-operator`, where `orphan-sweep` deletes lost actors. It can only read the Bosun atespaces.
+
+| Temporal namespace | Admitted identities |
+| --- | --- |
+| `factory` | `factory-github-receiver`, `author-runner`, `reviewer-runner`, `author-apply`, `review-apply`, `t3-ate-bridge` |
+| `factory-intsec` | `intsec-runner`, `intsec-apply` |
+
+### Databases
+
+| Database | CNPG cluster | Holds |
+| --- | --- | --- |
+| `factory_v2` | `factory-db` | Grants, turn blobs and commits, review admission and candidates, stop generations, write intents |
+| `factory_connector` | `factory-db` | GitHub facts of the webhook receiver, and the history of v1 |
+| Temporal stores | `temporal-db` | Workflow histories, kept for 168 hours, and visibility records |
+
+An init container of `factory-artifacts` applies the migrations of `factory_v2` with the owner login.
+No program applies the migrations of `factory_connector` since v1 is gone (HOME-2533).
+
+`temporal-db` is a cluster of its own, because Temporal supports older PostgreSQL versions than `factory-db` runs.
+The split also keeps the write volume of Temporal away from the tracker.
 
 ## Worker pool split: KVM forks vs scale-to-zero Systrap
 
-Each KVM fork worker pins one atespace for life and stays at `replicas >= 1` to hold its seed ([docs/forks.md](../../docs/forks.md)).
-Keeping 13 or more always-on KVM pools would erase the ~12 GiB idle memory reclaimed by Systrap `HPAScaleToZero`.
-Because the outbound `turn-agent` pull protocol is identical with or without CoW fork, v2 splits the 14 cluster agent namespaces into two pool classes (`designed`):
+Each agent role has its own atespace and worker pool, in one of two classes.
+Both classes use the same turn protocol.
 
-| Pool class | Agent namespaces | Scaling | Why |
+| Pool class | Pools | Workers | Used for |
 | --- | --- | --- | --- |
-| **KVM seed-and-fork** (`replicas >= 1`, ~25 to 50 ms fork) | `factory-r-homelab` (`coder`), `factory-r-homelab-review` (`reviewer`), optional `t3-operator` (Slice 5), plus existing `code-runner` | Fixed `>= 1` warm seed per trust class | High-frequency turns and hot pre-push implementer and reviewer loops benefit from sub-50 ms startup. Each pool keeps its own namespace and seed because fork siblings share ASLR, stack canaries, `AT_RANDOM`, and user/cgroup namespaces. |
-| **Direct-ATE Systrap** (`HPAScaleToZero`, ~2 s warm start; 30 to 60 s from zero) | Factory rare/scheduled (7): `factory-r-homelab-planner`, `factory-fable`, `factory-arbiter`, `factory-intsec`, `factory-memory-audit`, `tool-guidance` (or retire if folded into static skills), `storyboard-agent`. Standalone Bosun (5, Slice 5): `factory-discord-agent`, `factory-discord-operator`, `discord-1501965852042330302`, `discord-explorer`, `discord-unsafe`. | Scale to zero when idle; set `behavior.scaleDown.stabilizationWindowSeconds: 600` to `900` on interactive Bosun pools | Scheduled, weekly, and chat workloads save ~12 GiB idle RAM and avoid `CAP_SYS_ADMIN` / `/dev/kvm` on rare pools. Stabilization keeps back-to-back Discord replies warm without 30 to 60 s scale-up delays. |
+| KVM seed and fork | `coder-v2` (atespace `factory-r-homelab`), `reviewer-v2` (atespace `factory-r-homelab-review`) | One, always on, with two warm seeds (Codex and Claude Code) and one active child | Frequent turns: a child forks from the seed |
+| Systrap | `planner-v2`, `fable-v2`, `arbiter-v2`, `memory-audit-v2`, `storyboard-agent-v2`, `intsec-v2`, `pilot-systrap`, `t3-operator` and five Bosun pools | 0 to 3, set by an HPA | Scheduled and chat turns |
 
-Keep the existing atespace names (`factory-r-homelab` and `factory-r-homelab-review`) in place during Slices 2 and 3 by provisioning distinct v2 `ActorTemplate` versions (`coder-v2`, `reviewer-v2`) inside those namespaces.
-Pin distinct `workerSelector` labels (`workload: coder-v2`, `workload: reviewer-v2`) on those v2 `ActorTemplate`s matching the new KVM `WorkerPool`s so Substrate never schedules v2 seeds or children onto coexisting v1 Systrap pools.
-This keeps `credentialProvider.namespacePolicies`, `factory-broker` allowlists, and `actorjwt.Verifier` aligned without namespace drift.
+- A KVM worker keeps one atespace for its life and must run to hold its seed ([docs/forks.md](../../docs/forks.md)).
+- Fork siblings share the address layout, stack canaries, `AT_RANDOM`, and the user and cgroup namespaces. Each trust class therefore has its own atespace, pool and seeds.
+- An always-on worker for each of the 13 Systrap roles would hold idle memory. An HPA removes a Systrap worker after 10 minutes without demand, or after 15 minutes for `explorer` and `unsafe`.
+- A coder child has 2 CPU, 4 GiB and at most 30 minutes. A reviewer child has 2 CPU, 3 GiB and at most 20 minutes. A Systrap actor has 2 CPU and 2 GiB.
+- The pools and templates of the factory are in `projects/home-cluster/platform/substrate/gvisor-fork/`.
 
-### HPA scale-to-zero demand and census metrics
+### Demand metrics
 
-In `projects/home-cluster/platform/prometheus-adapter/values.yaml`, `factory_worker_pool_workers_wanted` requires both `factory_worker_pool_demand{source="pending"}` (emitted by `factory-connector` in v1) and `factory_worker_pool_demand{source="actors"}` plus `factory_worker_pool_spare` (emitted by `factory-reaper` in v1).
-If either source disappears, the query returns empty and the HPA freezes at `ScalingActive=False`.
+`prometheus-adapter` computes `factory_worker_pool_workers_wanted` from two sources.
+If one source disappears, the query is empty and the HPA stops at `ScalingActive=False`.
 
-In v2 (`designed`), pending demand and live-actor census stay split by existing credentials so `factory-artifacts` never needs Substrate API access:
-- `factory-artifacts` and `factory-artifacts-intsec` export `factory_worker_pool_demand{source="pending"}` per pool from reserved and pending `factory_v2.turn_grant` rows.
-- `author-runner`, `reviewer-runner`, and `intsec-runner` (which already hold per-atespace `api.ate-system.svc` JWTs) run a 15-second `ateapi.ListActors` census loop (zero Substrate Postgres access) exporting `factory_worker_pool_demand{source="actors"}` and `factory_worker_pool_spare` for their owned pools.
-- Update `projects/home-cluster/platform/prometheus-adapter/values.yaml` in Slice 1 and Slice 4 so v2 pools scale from zero immediately and deleting `factory-connector` and `factory-reaper` never wedges any Systrap `WorkerPool`.
-- Give Systrap runner Activities a bounded 90-second placement wait/retry window around `ResumeActor` to absorb the 30 to 60 second Prometheus scrape, HPA loop, and worker pod startup delay.
+| Series | Exporter | Read from |
+| --- | --- | --- |
+| `factory_worker_pool_demand{source="pending"}` | `factory-artifacts`, `factory-artifacts-intsec` | Grants without a first progress report; no series after a database error |
+| `factory_worker_pool_demand{source="actors"}`, `factory_worker_pool_spare` | `author-runner`, `intsec-runner` | `ListActors` every 15 seconds; no series after 45 seconds without a full read |
 
-## Direct-ATE outbound turn protocol
+A start from zero needs a metric scrape, an HPA pass and a new pod.
+`ResumeActor` therefore tries for 90 seconds. [Worker pool autoscaling](worker-pool-autoscaling.md) has the formula, the failures and the recovery steps.
 
-In homelab's Substrate setup, `atenet-router` checks `ingressAllowedSPIFFEIDs` cluster-wide and sets a 60-second HTTP timeout.
-All v2 actors (KVM fork children and Systrap actors) run `turn-agent`, which pulls its assignment and uploads artifacts outbound through `atenet-egress` (`designed`).
+## Outbound turn protocol
+
+`turn-agent` pulls its assignment and sends its result through `atenet-egress`.
+No factory service opens a connection to an actor.
 
 ```mermaid
 sequenceDiagram
-  participant R as Runner Activity
-  participant A as factory-artifacts (PG + S3)
+  participant R as runner
+  participant P as apply worker
+  participant A as factory-artifacts
   participant S as ate-api-server
-  participant C as ATE Actor (turn-agent)
+  participant C as actor (turn-agent)
 
-  R->>A: Reserve grant with deterministic actor_name
-  R->>S: CreateActor (ate-preview-allowed: true)
-  S-->>R: actor_uid
-  R->>S: CreateEgressPolicy (gRPC, no kubectl-ate exec)
-  R->>A: Activate grant for (atespace, actor_uid, actor_name)
-  R->>S: ResumeActor (or start Systrap actor)
-  C->>A: GET /v1/assignment (Actor JWT via atenet-egress)
-  C->>C: Hydrate /workspace + native .jsonl, run CLI
-  C->>A: POST /v1/progress + PUT /v1/blobs/* (SHA-256)
-  C->>A: POST /v1/commit (single-winner manifest.json)
-  R->>A: Observe commit, revoke grant
-  R->>S: DeleteActor (DeleteOptions.uid = actor_uid)
+  R->>A: reserve grant (turn ID, actor name)
+  P->>A: stage prompt and bundles
+  R->>S: CreateActor
+  S-->>R: actor UID
+  R->>A: activate grant (UID, name)
+  R->>S: CreateActorEgressPolicy
+  R->>S: ResumeActor
+  C->>A: GET /v1/assignment, /v1/inputs/*
+  C->>A: POST /v1/progress, PUT /v1/blobs/*
+  C->>A: POST /v1/commit
+  R->>A: read commit, revoke grant
+  R->>S: DeleteActor (UID)
 ```
 
-### Protocol rules
+1. **Name before create:** the runner derives `actor_name` from the turn ID and the generation, and reserves it before `CreateActor`. After a crash, the retry finds the actor by its name.
+2. **Egress policy over gRPC:** `CreateActorEgressPolicy` opens two hosts, `factory-artifacts` on port 8080 and `factory-broker` on ports 80 and 8080. The gateway adds an actor JWT with a lifetime of 900 seconds for each audience. The runner needs no Kubernetes API access.
+3. **Actor UID required (`FACT-5`):** `factory-artifacts` and the broker reject an actor JWT without an actor UID. `factory-artifacts` compares the atespace, UID and name with the active grant.
+4. **Seed boot rules (KVM pools):** a seed boots offline and holds no credential. Before the checkpoint it checks its open files: descriptors 0 to 3 and those of the Go runtime, and no TCP or UDP socket. It then waits on `/proc/gvisor/checkpoint`. The child serves `/healthz` on port 80 after the restore.
+5. **Live streams:** in an interactive turn, `turn-agent` sends text, thought, tool and usage events to `POST /v1/events`. `t3-ate-bridge` and `discord-bridge` read them from `GET /v1/turns/{turn_id}/stream`.
+6. **One actor and one commit for each turn:** a grant binds one actor UID, and the first `POST /v1/commit` wins. The same commit again returns the first receipt, and another content gets HTTP 409.
+7. **Orphan sweep:** the `orphan-sweep` pass deletes each actor that no open grant owns. It skips seeds and actors younger than 90 seconds, and reads the grants a second time before it deletes. It covers the Systrap atespaces that `author-runner` can edit. The lifetime limit ends a lost coder or reviewer child. Nothing ends a lost INTSEC actor.
 
-1. **Deterministic `actor_name` before `CreateActor`:** `GetActorRequest` takes `ObjectRef{atespace, name}`, not `actor_uid`. Persist a deterministic `actor_name` (derived from `turn_id` and `generation`) in `factory_v2.turn_grant` before calling `CreateActor`. If the runner crashes before recording `actor_uid`, reconciliation looks up `(atespace, actor_name)` via `GetActor`, reads its UID, and deletes it with `DeleteOptions.uid`.
-2. **gRPC `CreateEgressPolicy` (zero Kubernetes API access on runners):** Add `CreateEgressPolicy` to `ateapi.proto` over the existing gRPC channel instead of exec'ing `/cli/ko-app/kubectl-ate` (which requires mounting an OCI image volume and reading `ClusterTrustBundle`s from the Kubernetes API). Do not reuse `factory-run`'s nested `parent_actor_jwt` inheritance for top-level turns.
-3. **Strict non-empty `ActorUID` (`FACT-5`):** Update `projects/factory/broker/actorjwt/verifier.go` in Slice 1 to reject `ActorUID == ""` for v2 callers, and verify Substrate populates `actorUID` on `FORK_MODE_SEED_AND_FORK` children. `factory-artifacts` verifies `(atespace, actor_uid, actor_name)` against the active Postgres grant row. No second run JWT is minted.
-4. **Seed boot rules (KVM pools):** Seeds boot offline with zero credentials, stage static CLI configs, warm binaries, verify `/proc/self/fd` holds only FDs `0..3` and zero TCP/UDP sockets (`AF_UNIX`-only per [docs/forks.md](../../docs/forks.md)), and block on `/proc/gvisor/checkpoint`. Port 80 serves `/healthz` for `wakeupProbe`.
-5. **Interactive streaming (`t3-ate` and Bosun):** `turn-agent` posts incremental stream events (`text`, `thought`, `tool_call`, `tool_result`, `usage`, `done`) to `POST /v1/events` on `factory-artifacts` during interactive turns; `factory-artifacts` fans them out over `GET /v1/turns/{turn_id}/stream` (SSE) to authenticated `t3-ate-bridge` and `bosun-bridge` callers while still committing the full `transcript.jsonl.gz` on exit.
-6. **No concurrent actors per logical turn:** Reconcile the persisted grant row and `GetActor(atespace, actor_name)` before retrying after a runner crash or Activity timeout.
-7. **Orphan sweep (`HOME-1457-1`):** `ScheduledPassWorkflow` runs every 2 minutes, checks active grant ownership, lease generation, and a 90-second grace window against stale `ListActors` pagination, excludes `FORK_ROLE_SEED` actors, and deletes unowned children via `ateapi.DeleteActor`. It never reads Substrate Postgres.
+## Bundles and native session resume
 
-### Slice 1 release-blocking fork spike
+`factory-artifacts` keeps the files of a turn in its bucket under two prefixes: `inputs/{turn_id}/` and `turns/{turn_id}/`.
+A file is written once: the same content returns the first receipt, and other content gets HTTP 409.
 
-Before Slice 2 starts, Slice 1 must prove three runtime facts on the cluster:
+| Direction | Files |
+| --- | --- |
+| Inputs | `prompt.md`, `base.bundle`, `patch.bundle`, `wip.patch`, `untracked.tar.gz`, `cli_state.jsonl.gz` |
+| Outputs | `patch.bundle`, `wip.patch`, `untracked.tar.gz` (8 MiB or less), `transcript.jsonl.gz`, `usage.json`, `coverage.json`, `result.json`, `session/cli_state.jsonl.gz` or `handoff_brief.md`, and last `manifest.json` |
 
-1. **Writable `/workspace` isolation:** Prove disk-backed, quota-controlled writable `/workspace` and `/work` inside a `FORK_MODE_SEED_AND_FORK` child covering git checkout, executable files, rename and unlink, Go, Python, Bazel, and Playwright workloads, cgroup kills, and zero disk or RAM leaks on exit.
-2. **Bounded child lifetime vs workflow duration:** `gvisor_fork_test.py` mirrors `maxLifetimeSeconds` in `1..3600`, `pidsLimit` in `32..4096`, and `logBytesLimit` in `1 KiB..1 GiB`. Separate workflow duration (such as 8-hour `INTSEC` audits and 2-hour triage) from single-child lifetime (`<= 3600 s`). Long jobs run as multiple bounded turns handing off `.jsonl` and `patch.bundle`.
-3. **Measured 3-node capacity:** Start with 1 worker replica and 1 active child per pilot KVM role (`coder` and `reviewer`). Measure seed and child RSS, CPU, and disk alongside v1 and during a node drain before raising admission caps.
+The commit stores `manifest.json` in one database transaction.
+No raw prompt, diff or transcript goes into a Temporal history.
 
-## Frozen bundles and native CLI session resume
+### Coverage and verification
 
-Two isolated private Garage buckets store artifacts (`designed`): `factory-bundles` (accessed only by `factory-artifacts`) and `factory-intsec-bundles` (accessed only by `factory-artifacts-intsec`).
-Writes are write-once per `turn_id` (`409 Conflict` on mismatch; identical retries return the original receipt) and `manifest.json` commits last in one database transaction.
+A review or scan turn writes `coverage.json`: a status, the target, inspected and skipped files, the tools that ran, and each reason for a degraded result.
+`review-apply` and `intsec-apply` check the turn before they use a finding or publish a pass (`FACT-10`):
 
-```text
-v2/base/{binding}/{base_sha}.bundle
-v2/runs/{workflow_hash}/{turn_seq:04d}-{turn_id}/
-  prompt.md | manifest.json | result.json | findings.jsonl
-  patch.bundle | wip.patch | untracked.tar.gz (<= 8 MiB, path-validated)
-  usage.json | coverage.json | transcript.jsonl.gz
-  session/cli_state.jsonl.gz
-v2/verdicts/{owner}/{repo}/pr-{n}/{head_sha}/{verdict_id}/verdict.json
-```
+- The manifest digest, the turn ID, the exit code, and the SHA-256 and size of each file match.
+- The coverage is `complete`, with no skipped file and no degraded reason over every target file.
+- A claim of the child itself, such as `closure_eligible: true`, has no effect.
 
-### Coverage-aware closure
+`author-apply` checks only the coverage of the review before the push. The gate is the review after the push, and it does not use a result of the first one yet.
 
-Every review and scanner turn writes `coverage.json` with `status` (`complete`, `partial`, or `blind`), `target_files`, `inspected_files`, `skipped_files`, `tools_executed`, `degraded_reasons`, and Semgrep and model-check evidence (`designed`).
-A child-reported `closure_eligible: true` carries no authority.
-Only `review-apply` or `intsec-apply` verifies manifest integrity, scope completeness, and tool evidence before registering reusable findings, posting a passing check, or closing an item (`FACT-10`).
+### Session resume
 
-### Native CLI `.jsonl` archive rules
+The next turn of a work item resumes the native CLI session in a new actor.
+The prompt prefix stays the same, so the provider cache serves most of it.
 
-Archive each CLI's native session file for resume, and keep a separate read-only `transcript.jsonl.gz` (from `--output-format stream-json` or `--json`) for UI, storyboard, `t3-ate`, and evals.
+| CLI | Seed pin | Archived file | Left out | Cache hit of turn 2 (2026-12-12) |
+| --- | --- | --- | --- | --- |
+| Claude Code | 2.1.329 | `projects/-workspace/<session-id>.jsonl` | `.credentials.json`, `plugins/`, `debug/`, `cache/` | 91.0% with version 2.1.346 |
+| Codex | 0.169.1 | `sessions/YYYY/MM/DD/rollout-...-<id>.jsonl` | `state_5.sqlite` (holds an absolute path), `auth.json`, `logs_*.sqlite` | 97.5% to 99.1% with version 0.177.3 |
 
-| CLI | Archived state (`session/`) | Excluded | Local verification (2026-12-12) |
+`turn-agent` archives a session only when it passes five checks:
+
+1. Each line is valid JSON.
+2. No tool call is open at the end. A CLI that dies inside a tool call leaves one, and Anthropic answers its resume with HTTP 400.
+3. The file has 16 MiB or less, and 2 MiB or less after gzip.
+4. The session has 20 turns or fewer.
+5. The context is less than 80% full.
+
+If a check fails, `turn-agent` writes `handoff_brief.md` (32 KiB or less) instead and keeps `patch.bundle` and `wip.patch`.
+No code reads the brief yet. The next turn resumes the last archived session, which can be older than the last turn.
+The seeds hold static `settings.json` and `config.toml` files. They turn off plugin and skill sync, which changed the cached prefix between turns.
+
+## Workflows
+
+| Workflow | Workflow ID | Started by | Result |
 | --- | --- | --- | --- |
-| Claude Code | `projects/-workspace/<session-id>.jsonl` as `cli_state.jsonl.gz` | `.credentials.json`, `plugins/`, `debug/`, `cache/` | `2.1.346`: 83 KB gz archive gave **91.0%** Turn 2 cache hit (99.995% of Turn 1 prefix) in a fresh `CLAUDE_CONFIG_DIR` |
-| Codex | `sessions/YYYY/MM/DD/rollout-...-<id>.jsonl` as `cli_state.jsonl.gz` | `state_5.sqlite` (hardcodes absolute `rollout_path`), `auth.json`, `logs_*.sqlite` | `0.177.3`: 41 KB gz archive gave **97.5% to 99.1%** Turn 2 cache hit (98.9% of Turn 1 prefix) in a fresh `CODEX_HOME` |
-| Pi *(optional)* | Single session `.jsonl` under `sessions/` | Auth and cache files | Same single-file contract |
-| Hermes *(Bosun only)* | `VACUUM INTO` snapshot of `state.db` plus `MEMORY.md` and `USER.md` | WAL/SHM files, credentials | Qualified separately in Slice 5 |
+| `PRReviewWorkflow` | `pr-review/{owner}/{repo}/{pr}` | The webhook receiver, and `github-reconcile` | The `factory review` check on each head of a PR |
+| `WorkItemWorkflow` | `wi/{binding}/{project}/{issue_key}` | `itsaplan-reconcile` | A reviewed PR for a delegated `HOME` issue |
+| `ScheduledPassWorkflow` | `pass/{name}-{start time}` | One Temporal schedule for each pass | One control-plane or agent pass |
+| `PilotTurnWorkflow` | `pilot-turn/{atespace}/{turn_id}` | A manual test | One turn |
 
-- **Static seed config:** Bake static `settings.json` (disabling cloud plugin and remote skill sync) and `config.toml` into seeds to eliminate the 4.4k-token Turn 2 `cache_create` drift seen on fresh Claude Code runs.
-- **Pinned image qualification:** Homelab pins Codex `0.169.1` and Claude `2.1.329` in `deploy/values.yaml`. Every bumped CLI image must pass a fresh-actor native resume test (zero credentials, zero SQLite) before rollout.
-- **Mid-tool-call checkpoint safety:** Killing Claude Code or Codex mid-tool-call can leave an unmatched `tool_use` without a `tool_result`, causing HTTP `400` on Anthropic resume. Use a graceful turn/step limit before `maxLifetimeSeconds - 90 s` and run a pre-archive `.jsonl` tail validator. If the tail ends on an open `tool_use`, corrupt JSON, size cap (`> 16 MiB` raw / `> 2 MiB` gz), turn cap (`> 20`), context cap (`>= 80%`), or CLI version mismatch, drop `cli_state.jsonl.gz` and fall back once to a deterministic Handoff Brief (`<= 32 KiB`) while keeping `patch.bundle` and `wip.patch`.
+- A payload guard rejects a payload above 16 KiB, and each payload with a prompt, diff or transcript field.
+- A run continues as new after 2,000 events or 15 MiB. It first finishes its update handlers and reads its signals.
+- An HTTP 409 answer is never retried.
+- Worker versioning is off, so a rollout replays each open run on the new code. Version gates in the workflow code and replay tests over recorded histories (`v2/worker/testdata/`) protect them.
 
-## Temporal workflows
+### `PRReviewWorkflow` and `candidate_review_v1`
 
-Three workflow types replace the custom connector, reviewer daemon, reaper, and CronJobs (`designed`).
-Every Temporal client and worker installs a payload interceptor rejecting payloads above 16 KiB or raw prompt, diff, and transcript fields.
-Every workflow calls `ContinueAsNew` at 2,000 history events or 15 MiB after draining Update handlers and signals; clients never bind decisions to a transient Run ID.
-Bazel CI runs `WorkflowReplayer` against scrubbed golden histories from Slice 1 onward.
+```mermaid
+stateDiagram-v2
+  [*] --> Prepare: webhook or reconcile signal
+  Prepare --> Publish: author approves, or a stored review fits
+  Prepare --> Admission: review needed
+  Admission --> Turn: one of two slots
+  Turn --> Prepare: newer head
+  Turn --> Publish: committed bundle
+  Publish --> Idle
+  Idle --> Prepare: new head, comment, label, check or merge group
+  Idle --> [*]: PR closed, or 24 hours without a signal
+```
 
-| Workflow | Workflow ID | Purpose |
-| --- | --- | --- |
-| `PRReviewWorkflow` | `pr-review/{owner}/{repo}/{pr_number}` | Head tracking, shared review admission, review, reconciliation, and check publication |
-| `WorkItemWorkflow` | `wi/{binding}/{project}/{issue_key}` | Implementation turns, bounded hot pre-push review, guarded publication, delivery, and stop compensation |
-| `ScheduledPassWorkflow` | `pass/{name}/{bucket}` | 10-minute GitHub reconcile, `itsaplan` reconcile, 2-minute orphan sweep, 9 planners, Fable, Arbiter, 14-day escaped-defect scan, fix verdicts, storyboard narrative, and isolated `INTSEC` passes |
+- **Signals are only wakeups:** `review-apply` reads the PR from GitHub again before it reviews and before it publishes. If the receiver cannot reach Temporal within 2 seconds, it only logs the error, and `github-reconcile` finds the PR.
+- **Shared admission:** reviews before and after the push take a slot from one table, so coders cannot starve other PRs. A waiting PR goes first after 600 seconds.
+- **Fresh at each publish:** required checks, human gates, approval of the exact head (`FACT-11`) and merge-group checks. A model re-run is a part of a new turn, so a reused review has none.
+- **Reuse:** `candidate_review_v1` stores the findings of a review. It reuses findings only, and never a verdict or an approval. One prompt builder serves both reviews, and it leaves out the PR number, the URL and the pull ref. The two reviews do not share a result yet, because only the work item sets the binding name that `basis_hash` covers.
+- **`basis_hash`:** covers each input that can change a review: repository, role, model, effort, image, prompts, title, body, trusted comments, base rules, invariants at the merge base, prior findings and scope (`v2/worker/review/basis.go`). No caller fills in the effort, the image or the prior findings yet. The commit, tree, branch, merge base and author App must match too, and the coverage must be complete. Any difference starts a new review.
 
-### `PRReviewWorkflow`, shared admission, and `candidate_review_v1`
+### `WorkItemWorkflow`
 
-`factory-github-receiver` keeps durable delivery receipts, object-version ordering, transactional wakeups, and consumer checkpoints (`live`).
-Signals wake `PRReviewWorkflow`; `review-apply` rereads authoritative GitHub state.
-**Both post-push reviews and pre-push reviews** reserve slots through the same transactional Postgres admission table (`designed`) so active coders cannot starve human or external PRs. Pre-push reviews may take an explicit priority tier, and `HOME-1728-1` aging always preempts them once a waiting PR exceeds `StarveAfter`.
-A newer `head_sha` immediately cancels any active review Activity.
+```mermaid
+stateDiagram-v2
+  [*] --> Blocked: open blocker
+  [*] --> Author: no blocker
+  Blocked --> Author: checked every 60 seconds
+  Author --> PrePush: committed patch
+  PrePush --> Author: blocking finding, 3 rounds at most
+  PrePush --> Publish: passed, or no round left
+  Publish --> Delivery: open PR
+  Delivery --> Author: changes requested, conflict in the queue
+  Delivery --> [*]: merged, closed, or a human gate
+```
 
-`candidate_review_v1` (`designed`) **reuses code-review findings, never verdicts or approvals**:
-
-1. Author freezes a committed candidate (`base..head`, zero WIP or untracked files), the proposed PR title, and the exact rendered PR body verbatim (including any markers and normalized line endings) before pre-push review.
-2. Forbid rebasing between pre-push review and `author-apply` push.
-3. Both pre-push and post-push code review use one PR-independent prompt builder omitting PR number, URL, and pull ref.
-4. Canonical `basis_hash` hashes binding, repository, reviewer role, model, effort, image digest, system prompt, prompt revision and fingerprint, model-check config, exact title, exact body, ordered trusted comments `(ID, author, body)` (empty for a new PR; fetched for an existing PR), base-branch rules and context digest (`FACT-9`), merge-base invariant policy digest (`FACT-9`), prior findings, review scope, and applicable regression evidence.
-5. `review-apply` reuses `candidate_review_v1` findings on the pushed head only if independent GitHub reread confirms matching repository, Author App, branch, commit SHA, tree SHA, merge base, effective rules, complete `coverage.json`, and valid `basis_hash`. Any mismatch or unresolved non-defect hold runs a full review.
-6. `review-apply` always evaluates fresh on the pushed `head_sha`: required CI checks, `GoalCheck` (may run its own fresh session), human gates, Joe's exact-head approval (`FACT-11`), Semgrep evidence (`HOME-121-1`), sidecar `model-verifier`, and merge-group checks.
-
-### `WorkItemWorkflow`, `push-guard`, and stop compensation
-
-- **Tracker intake:** Keep `itsaplan` agent `x-api-key` claim, attempt-bound heartbeat, and result reporting plus bounded reconciliation for delegation, stops, and decisions.
-- **Hot pre-push loop (max 3 rounds):** Author freezes a candidate and acquires a review slot through the shared admission table on `reviewer-runner`. If blocking findings exist, Author resumes its `.jsonl` session with those findings while both 5-minute provider caches stay hot.
-- **Verified `patch.bundle` publication (`author-apply`):**
-  1. Unbundle `patch.bundle` inside a fresh bare repo with hooks disabled (`git bundle verify`), confirm ancestry from pinned `base_sha`, confirm commit and tree SHAs match `manifest.json`, and reject non-fast-forward or unexpected refs.
-  2. Push strictly to `https://factory-push-guard.factory-r-homelab.svc/jomcgi-org/homelab.git` (using the short `.svc` DNS name, not the full cluster-domain suffix, to match the `servicedns.podcert.ate.dev` cert SAN per `HOME-804`).
-  3. Authenticate with **both** TLS 1.3 client mTLS (`podidentity.podcert.ate.dev` volume on `author-apply`, updating `projects/factory/push-guard/receiver/main.go` from a single `gatewayID` constant to an allowed-identities list admitting `atenet-egress` and `author-apply` during coexistence, and adding `author-apply` ingress on port `8443` in `projects/factory/chart/templates/push-guard.yaml`) **and** HTTP Basic (`x-access-token:<installation token>`). Once v1 coders drain in Slice 3, remove `ate-system/atenet-egress` from both `push-guard`'s Cilium ingress policy and its SPIFFE allowlist.
-  4. Use separate scoped credentials for PR creation, comments, and merge-queue enqueue (`expectedHeadOid` + current-base check).
-- **Guarded-push rollout verification:** Migrate `push-guard` canary probes (`FactoryGuardedPushProbeFailed`, `guard_probe_cleanup`) and `projects/factory/chart/files/discovery_candidate.py` off staged `kagent` coder sessions onto a synthetic `author-apply` probe in Slice 3 before retiring `kagent`.
-- **Operator `UpdateWorkflow` (`/decide`, `/steer`):** Validates authenticated operator identity (`joe`, `joesessions`, caller rules), `expected_head_sha`, `expected_revision`, and `idempotency_key` before writing history.
-- **Monotonic Stop and compensation:** Stop increments `stop_generation` in Postgres first. Each external write reserves an intent under the current generation and revalidates before dispatch. Late external outcomes reconcile explicitly: dequeue late enqueues, comment on and close late-created PRs (`HOME-138-1`), and record already-merged PRs without moving stopped issues to Done.
+- **Start:** `itsaplan-reconcile` starts at most one item in each pass, highest priority first, and at most two run at the same time. An item is a Todo issue that has a coding agent as delegate, no human assignee and no open blocker. The labels `human`, `needs-human`, `hold`, `security` and `deferred` hold an item back.
+- **Author turn:** 30 minutes at most. The prompt holds the title and the description of the issue, and no comment (HOME-2530). The coder commits its work in `/workspace`, because `patch.bundle` holds only commits. A turn without a commit or with a failed manifest ends the run. The first such run leaves a receipt on the issue, and a later run with the same result leaves none.
+- **Review before the push:** the reviewer reads the committed candidate, and its blocking findings go back into the author's session. The review after the push is the gate.
+- **Publication:** `author-apply` verifies `patch.bundle` in an empty bare repository without hooks and checks its ancestry, commit and tree. It then pushes through `factory-push-guard` with its pod certificate and a GitHub App token. No other identity may push there.
+- **Queue removal (`HOME-1513-1`):** a merge conflict, a removal by hand or a red head starts another coder turn. After each other removal, also after a failed check of the merge group, a green head goes back to the queue twice at most. Then a person decides.
+- **Operator updates:** `work-item-steer` and `work-item-decide` check the operator, the head SHA, the revision and an idempotency key before they write history.
+- **Stop:** a stop first raises the stop generation in PostgreSQL. The push, the write of the PR and the queue entry each reserve an intent under the current generation. The run then takes the PR out of the queue and closes it with a comment (`HOME-138-1`).
 
 ### `ScheduledPassWorkflow`
 
-Runs periodic reconciliation, `SweepOrphanActors`, all 9 `plannerSchedules`, Fable, Arbiter, `tla-checks`, `semgrep-sync`, `storyboard-narrative`, the 14-day escaped-defect scan (`HOME-1520-1..4`), session-merged `Closes` issue reconciliation (`HOME-1572-1`), and `fix_verdicts` ([connector/fix-verdicts.md](connector/fix-verdicts.md): 10-minute Argo CD rollout checks, 72-hour baseline, 24-hour extensions up to 168 hours, 1-hour settlement, revert and peer-fix checks, `HOME-1522-1..4`).
-`INTSEC` passes run inside Temporal namespace `factory-intsec` on `intsec-runner` and `intsec-apply` (`HOME-392-1`, `security` label withholding).
+`v2/worker/schedules/catalog.go` holds the 21 passes. Schedules are in UTC.
 
-## Durable grants, `FACT-12`, and `itsaplan` upserts
+| Pass | Schedule | Effect now |
+| --- | --- | --- |
+| `github-reconcile` | Every 10 minutes | Starts or signals `PRReviewWorkflow` for each open PR |
+| `itsaplan-reconcile` | Every 10 minutes | Starts work items |
+| `session-merge-closes` | Every 10 minutes | Moves the open issues in the `Closes` lines of a merged session PR to Done. It does not keep every rule of `HOME-1572-1` (HOME-2523) |
+| `orphan-sweep` | Every 2 minutes | Protocol rule 7 |
+| `fix-verdicts`, `escaped-defect-scan`, `tla-checks` | Every 10 to 60 minutes | None. Each one reports `completed` (HOME-2508) |
+| `semgrep-sync` | Every 15 minutes | None, and it reports `completed` (HOME-2507) |
+| `triage`, `delivery-health`, `delivery-metrics`, `delivery-retrospective`, `trust-drift`, `documentation-drift`, `state-machines` | Every 4 hours to weekly | A Codex turn on `planner-v2` that gets no input data. Nothing reads its answer (HOME-2509) |
+| `arbiter`, `factory-memory-audit`, `storyboard-narrative`, `fable` | Every 6 hours to weekly | The same, each on its own pool (HOME-2509) |
+| `intsec-triage` | Every 30 minutes | Finds no new finding, because no pass imports them (HOME-2507) |
+| `intsec-audit` | Sunday 02:00 | Runs its turns and records no finding (HOME-2507) |
 
-`factory-artifacts` (and `factory-artifacts-intsec`) persist every turn grant in Postgres (`factory_v2.turn_grant`) keyed by `(atespace, actor_uid, actor_name)` with non-empty `actor_uid` (`designed`).
-`factory-broker` resolves task pins, Claude model allowlists, and `factory_broker_accounting` from durable grants (keeping legacy `session-*` lookup during migration) and atomically reserves concurrency and estimated spend on the grant row before dialing an upstream provider (`FACT-12`).
-Uncertain calls stay conservatively reserved until reconciled; missing or revoked grants fail closed with HTTP `429` or `403`.
+A pass of the `factory` namespace starts no turn while its provider is above the quota limit in `deploy/values.yaml`.
 
-Extend `projects/factory/chart/files/itsaplan/factory.ts` with one shared `factoryTransaction` + `pg_advisory_xact_lock` idempotency helper keyed by `(project_id, resource_kind, logical_key)` storing `(authenticated_actor, normalized_request_digest, result_id, revision)` (`designed`):
+## Grants and keyed upserts
 
-- `PUT /projects/:projectKey/factory-human-gates/:gateKey` (supports `adoptIssueId` once during Slice 3 coexistence).
-- `PUT /issues/:issueId/factory-run-receipts/:receiptKey`.
-- `PUT /projects/:projectKey/factory-proposals/:proposalKey` and `POST .../decide`.
-- `PUT /issues/:issueId/factory-comments/:idempotencyKey`.
+Each turn has one row in `factory_v2.turn_grant` with its atespace, actor name, actor UID, model allowlist and limits.
+The broker finds the row by atespace, UID and name (`FACT-12`).
+It reserves the estimated cost before it calls the provider and settles the real cost after the call.
+A call without a usage report stays reserved.
 
-Identical retries with matching `(logical_key, normalized_request_digest)` return `200`/`201` with the original `result_id`.
-Configure Temporal Activities to treat HTTP `409 Conflict` (revision or payload digest mismatch) as **non-retryable**.
+| Broker answer | Cause |
+| --- | --- |
+| 403 `v2_grant_denied` | No actor UID, or an unknown or revoked grant |
+| 429 with `Retry-After: 5` | The concurrency limit of the grant, or its spend limit, which no caller sets yet |
+| 503 `v2_grant_unavailable` | No answer from the database |
 
-## Lab-wide migration off `kagent`
+An apply worker writes to `itsaplan` with a logical key, so a retry never writes twice.
+Each route takes an advisory lock and compares the digest and revision of the request. The same request returns the first result, and another request with the same key gets HTTP 409.
+`chart/files/itsaplan/factory.ts` holds the routes:
 
-- **Standalone Bosun (planned `bosun/` project):** Extract `projects/factory/chart/templates/discord*.yaml` and `projects/factory/discord/` into a standalone chart and Argo CD Application using scale-to-zero Systrap direct-ATE actors (`factory-discord-agent`, `factory-discord-operator`, `discord-1501965852042330302`, `discord-explorer`, `discord-unsafe`) with `behavior.scaleDown.stabilizationWindowSeconds: 600` to `900` on interactive pools and live SSE consumption from `factory-artifacts`. Qualify Hermes `state.db` checkpoint recovery in Slice 5.
-- **`t3-ate` (`projects/home-cluster/platform/t3-ate/`):** Keep the host `AF_UNIX` socket proxy and admission VAPs. Replace `kagent` discovery and `TokenRequest` delegation with an authorized agent registry, direct-ATE turns (`t3-operator`) streaming live SSE from `factory-artifacts`, and Temporal attach, `/steer`, and `/decide`. Mount a `podidentity.podcert.ate.dev` projected volume on `t3-ate-bridge` and add Cilium egress rules to `temporal-server:7233` and `factory-artifacts:8080`.
-- **`factory-storyboard` (`projects/factory-storyboard/`):** Keep the five SQL views in `connector_source.py` backed by ownership-aware `factory_v2` projections, drop its `kagent` session-history reader, and move `storyboard-agent` onto `ScheduledPassWorkflow` + Systrap direct ATE.
-- **Auxiliary consumers to migrate before Slice 5 deletion:**
-  - `factory-observe` (`projects/factory/observe/kube.go`), `factory_sql`, `bosun-requests`, and triage index: migrate reads off `api.kagent.dev` CRs and `factory_connector` tables onto `factory_v2` views and Temporal/ATE status.
-  - `PLAT-19` (`projects/home-cluster/platform/prometheus/resources/rules/home-cluster/cnpg-backups.yml`): remove `kagent-pg` backup age alert and add `temporal-db`.
-  - `projects/home-cluster/platform/kube-access/resources/sessions.yaml`: remove `api.kagent.dev` from read-only RBAC once CRDs are deleted.
+- `PUT /projects/:projectKey/factory-human-gates/:gateKey`
+- `PUT /issues/:issueId/factory-run-receipts/:receiptKey`
+- `PUT /projects/:projectKey/factory-proposals/:proposalKey`, and `POST .../decide`
+- `PUT /issues/:issueId/factory-comments/:idempotencyKey`
 
-## Complete invariant disposition (all 85 entries in `INVARIANTS.yaml`)
+## Known gaps
 
-| Disposition | Count | Invariant IDs | Rationale |
-| --- | ---: | --- | --- |
-| **Carry over: Security & broker** | 19 | `FACT-1`, `FACT-2`, `FACT-3`, `FACT-4`, `FACT-5`, `FACT-6`, `FACT-7`, `FACT-8`, `FACT-13`, `FACT-15`, `HOME-294-1`, `HOME-952-1`, `HOME-424-1`, `HOME-649-1`, `HOME-405-1`, `HOME-121-1`, `HOME-392-1`, `HOME-82-1`, `HOME-82-2` | Core credential, isolation, and push-guard boundaries. Update `FACT-6` for `author-apply`/`review-apply` and tighten `FACT-7` once sandboxes drop `github-git`. |
-| **Carry over: Review & human gates** | 12 | `FACT-9`, `FACT-406`, `HOME-1728-1`, `HOME-72-1`, `HOME-193-1`, `HOME-175-1`, `HOME-237-1`, `FACT-302`, `FACT-633`, `HOME-278-1`, `HOME-650-1`, `HOME-171-1` | Authoritative review policy, starvation fairness, goal reasons API, and trace continuity. |
-| **Carry over: Delivery & admission** | 13 | `FACT-16`, `FACT-19`, `FACT-21`, `FACT-BROWSER-1`, `HOME-109-1`, `HOME-138-1`, `HOME-404-1`, `HOME-489-1`, `HOME-571-1`, `HOME-640-1`, `HOME-1513-1`, `HOME-1572-1`, `HOME-1741-1` | Merge-queue recovery (max 2 re-queues), blocker admission/Activate, session-merged `Closes` scan, Hindsight lessons, stall alerting, and late-PR stop reconciliation. |
-| **Carry over: Metrics & verdicts** | 15 | `FACT-713`, `HOME-119-1`, `HOME-1519-1..5`, `HOME-1520-1..4`, `HOME-1522-1..4` | Round classification, CI flake detection, 14-day escaped-defect scan, and 72 h to 168 h Argo CD fix verdicts. |
-| **Promote to `live` in v2** | 3 | `FACT-10` (`unproven`), `FACT-11` (`unproven`), `FACT-12` (`designed`) | Promote only after fault-matrix, head-race, and restart-survival integration tests pass. |
-| **Move to standalone `bosun/`** | 4 | `HOME-585-1`, `HOME-585-2`, `FACT-228`, `HOME-228-1` | Move with Bosun in Slice 5; keep `FACT-228` and `HOME-228-1` at the factory `/notify` boundary. |
-| **Decide or simplify before Slice 3** | 6 | `HOME-756-1`, `HOME-756-2`, `HOME-756-3` (all `unproven`), `HOME-644-1`, `HOME-538-1`, `HOME-1524-1` | Recommend replacing PR-body cap-marker parsing (`HOME-756-1..3`) with structured workflow state, retiring Markdown choice/changelog scraping (`HOME-644-1`, `HOME-538-1`) once decisions use keyed `POST .../decide`, and evaluating whether `HOME-1524-1` idle retry stays needed. |
-| **Retire in v2** | 13 | `FACT-14` *(after Slice 3 legacy drain)*, `FACT-17`, `FACT-18`, `FACT-20`, `FACT-575`, `HOME-40-1`, `HOME-132-1`, `HOME-296-1`, `HOME-423-1`, `HOME-430-1`, `HOME-574-1`, `HOME-1392-1`, `HOME-1457-2` *(plus platform `PLAT-5`)* | Workarounds specific to `kagent` sessions, `ReserveSessionDispatch`, `factory-reaper` advisory locks/protobufs, in-memory reviewer restarts, GitHub check-body state storage, and unkeyed human-gate creates. |
+Delete a row when its work is live.
 
-## External execution plan (5 reversible slices)
+| Gap | Effect now | Work |
+| --- | --- | --- |
+| Delivery | A work item waits for an approval and a green rollup that `main` does not require, so it cannot enter the merge queue. A red required check starts no coder turn, and a conflict round starts from the old base commit | HOME-1374 |
+| Review runs | A short outage fails a review run. A review has no verdict if the model does not open each changed file, such as a binary file. Each `github-reconcile` pass then pays for another turn | HOME-1374 |
+| Later heads | A review does not get the findings of the last head, and it can block on a new medium finding in unchanged code. It also starts before the required checks pass | HOME-2529 |
+| Issue comments and blockers | The tracker client reads two fields that the API does not return. So a coder sees no comment, and "Start on merge" (`HOME-1741-1`) never releases a run. A run with an archived blocker waits for ever and keeps one of the two slots | HOME-2530 |
+| Stop and steer | The T3 commands send another operator name than the dispatcher allows, so nobody can stop or steer a run. To take work back, remove the delegate and close the PR | HOME-2519 |
+| Work that waits for Joe | A PR that waits for his approval gets no issue. A run at a cap files its issue in Backlog without an assignee, so the view Needs Joe does not show it. A run that ends without a merge starts again after 7 days, and a failed run starts again at the next pass | HOME-2522 |
+| Goal check | No review compares a PR with the Done-when list of its issue | HOME-2511 |
+| Scoped review rules | A review reads only the root `AGENTS.md` and `REVIEW.md`, so the 19 scoped `REVIEW.md` files do not apply | HOME-2517 |
+| Model re-run | The prompt does not ask a reviewer to name TLA+ models, so `model-verifier` never runs. `pr-checks` still checks each accepted config | HOME-2504 |
+| Deferred starts | Nothing starts an issue with the label `deferred` on its start date | HOME-2518 |
+| Agent passes | Eleven passes have no effect, so no triage, daily summary or drift finding reaches the tracker or Discord | HOME-2509 |
+| Old seeds | The templates of all Systrap pools except `pilot-systrap` pin the seed of 2026-12-14. Its CLIs keep their own sandbox and permission prompts, so a turn there cannot write files | HOME-2509 |
+| Control-plane passes | Three passes have no effect | HOME-2508 |
+| INTSEC passes | No pass imports security findings, so new ones get no triage. An audit records nothing | HOME-2507 |
+| Tools in a turn | A coder or reviewer turn cannot read the cluster, CI, the tracker or GitHub, and cannot use the code runner | HOME-2512 |
+| Shared memory | No turn reads or writes Hindsight | HOME-1717 |
+| Migrations of `factory_connector` | Only the retired connector applied them. A new SQL file has no effect, a new database stays empty, and a new `factory_sql` login gets no read access | HOME-2533 |
+| Old turn files | No rule deletes the files of `factory-bundles` and `factory-intsec-bundles` | HOME-2520 |
+| Semgrep evidence | `staged off`: `semgrepAppId` is 0 | HOME-121 |
+| Status pages | `factory.jomcgi.dev` has no data source, and the storyboard shows data of v1 only | HOME-2510, HOME-2498 |
+| Tracker runs | Each delegation leaves a `pending` agent run, and the page Agent runs has no phase data | HOME-2521 |
+| Alerts | 19 alert rules watch parts of v1, so they cannot fire. No alert reports a v2 workflow that fails | HOME-2513 |
+| Lost CI start | Nothing starts `pr-checks` for a PR head that has no run | HOME-2514 |
+| Orphan sweep | The sweep skips the coder, reviewer and INTSEC atespaces, so a lost INTSEC actor keeps its worker | HOME-2516 |
+| Remains of v1 | Unused logins, keys and a namespace, and code that invariants and TLA+ models still name | HOME-2515, HOME-2506 |
 
-Execute each slice from an external session on its own PR stack. Do not start the next slice until every exit gate passes.
+## Slices
 
-### Slice 1: Foundations and fork spike (zero v1 deletions)
+Comments in code and charts cite these slices.
+The [original plan](https://github.com/jomcgi-org/homelab/blob/03a9ee777b/projects/factory/v2-architecture.md) holds their exit gates and what happened to each v1 invariant.
 
-- **Build:**
-  1. Deploy dedicated `temporal-db` CNPG cluster (Temporal-supported PG version) and the compiled Bazel Go `temporal-server` wrapper (`v2/temporal-server/` under `projects/factory/`) with SPIFFE mTLS `ClaimMapper` and `Authorizer` isolating `factory` and `factory-intsec`. Budget CPU and RAM explicitly against the 3-node cluster.
-  2. Claim Garage buckets `factory-bundles` and `factory-intsec-bundles` (`PLAT-8`, `bucket-owners.json`).
-  3. Add gRPC `CreateEgressPolicy` to `ateapi.proto`, enforce non-empty `ActorUID` in `actorjwt.Verifier`, and add `atenet-egress` Cilium rules for `factory-artifacts` and `factory-artifacts-intsec`.
-  4. Implement `factory-artifacts` and `factory-artifacts-intsec` with Postgres RLS on `factory_v2.turn_grant`, `TokenReview`/mTLS internal auth, deterministic `actor_name` grants, live SSE event fan-out, and HPA `source="pending"` demand metrics. Add 15-second `ateapi.ListActors` HPA `source="actors"` and `spare` census metrics to the runners, update `projects/home-cluster/platform/prometheus-adapter/values.yaml` for v2 pools, and add `SECURITY DEFINER` Postgres functions for `factory-broker` `FACT-12` reservations (updating `FACT-6` policies).
-  5. Implement `turn-agent` (with mid-tool-call `.jsonl` tail validator), static-config seeds, `factory-fork-provisioner` (with distinct `workerSelector` labels `workload: coder-v2` and `workload: reviewer-v2` on shared-atespace templates), and 1-replica/1-child pilot KVM pools (`coder`, `reviewer`) plus one pilot Systrap direct-ATE pool.
-  6. Add the shared keyed upsert helper and 4 routes to `projects/factory/chart/files/itsaplan/factory.ts` (marking `409 Conflict` non-retryable in Temporal Activities).
-  7. Scaffold `v2/worker/` (under `projects/factory/`) with 16 KiB payload interceptor, Worker Versioning BuildIDs, and `WorkflowReplayer` CI test.
-- **Exit gates:**
-  - Writable disk-backed `/workspace`, Bazel/Playwright RSS/CPU/disk, OOM `137`, timeout cleanup, mid-tool-call interruption fallback, restart recovery, and `>= 90%` Turn 2 cache hit pass on pinned Claude and Codex images with zero SQLite files.
-  - Temporal authorizer test proves `factory` SPIFFE IDs receive `PermissionDenied` on `factory-intsec`, and RLS tests prove `factory_v2_artifacts` cannot read or mutate `factory-intsec` grant rows and `factory-broker` cannot update `input_keys` or `output_prefix`.
-  - Pilot Systrap pool scales from `0` to `1` via `factory_worker_pool_workers_wanted` and completes a turn within the 90-second placement window.
-  - `bazel test //projects/factory/tests/itsaplan:integration_test` and `FACT-12` restart-survival tests pass.
-- **Rollback:** Disable v2 values flag; v1 remains untouched.
-
-### Slice 2: `PRReviewWorkflow` shadow and cutover
-
-- **Build:**
-  1. Implement `PRReviewWorkflow`, shared transactional review admission (`FACT-406`, `HOME-1728-1`), `reviewer-runner`, and `review-apply` (+ `model-verifier` sidecar).
-  2. Add matched zero-defect control PRs to `projects/factory/reviewer/eval/score.py`.
-  3. Run v2 in shadow mode on live webhooks (zero GitHub or tracker writes) and diff verdicts, findings, gates, round classes (`HOME-1519-1..3`), starvation order, shared heads, and merge groups against v1.
-  4. Cut over exclusive review publisher to `review-apply`.
-- **Exit gates:** Shadow parity across all review paths, zero-defect false-block rate verified, `FACT-10` and `FACT-11` review suites green.
-- **Delete in Slice 2:** `factory-reviewer`, `factory-reviewer-runbook`, and reviewer `kagent` CRs. Keep `factory-reaper`, `runbook-kagent-revert`, and `runbook-deadline` for v1 delivery.
-- **Rollback:** Flip publisher flag back to v1 `factory-reviewer`.
-
-### Slice 3: `WorkItemWorkflow` and pre-push loop
-
-- **Build:**
-  1. Update `projects/factory/push-guard/receiver/main.go` to accept an allowed-identities list (`atenet-egress` + `author-apply`), add `author-apply` ingress on port `8443` in `projects/factory/chart/templates/push-guard.yaml`, mount `podidentity.podcert.ate.dev` on `author-apply`, and dial `https://factory-push-guard.factory-r-homelab.svc/jomcgi-org/homelab.git` with mTLS + Basic auth.
-  2. Implement `WorkItemWorkflow`, `author-runner`, `author-apply` (bare-repo `git bundle verify` + ancestry/SHA checks), monotonic `stop_generation` + compensation (`HOME-138-1`), `HOME-1513-1` merge-queue recovery, `HOME-1741-1` blocker admission, keyed `itsaplan` writes, and the hot pre-push loop (`candidate_review_v1` routed through the shared admission table).
-  3. Migrate `push-guard` canary probes and `discovery_candidate.py` onto an `author-apply` probe.
-  4. Canary opt-in `HOME` issues (1 issue, then 20%, then 100%) with single-system ownership per work item.
-- **Exit gates:** Stop races, lost-response reconciliation, exact-head proofs, non-reuse controls (moved merge base, edited rules, new comments, PR body mutation), guarded push DLP, and merge-queue recovery pass. Promote `FACT-10`, `FACT-11`, and `FACT-12` to `live`.
-- **Delete in Slice 3:** Coder `kagent` CRs, v1 coder Systrap pool, and `ate-system/atenet-egress` from `push-guard`'s Cilium ingress policy and SPIFFE allowlist once active v1 work items drain.
-- **Rollback:** Route new delegations back to v1 `factory-connector`; drain active v2 items.
-
-### Slice 4: `ScheduledPassWorkflow` and `INTSEC` isolation
-
-- **Build:**
-  1. Implement `ScheduledPassWorkflow` on scale-to-zero Systrap direct-ATE pools for reconciliation, `SweepOrphanActors`, 9 planners, Fable, Arbiter, `factory-memory-audit`, `tla-checks`, `semgrep-sync`, `HOME-1572-1` merged-PR `Closes` scan, `HOME-1520-1..4` 14-day escaped-defect scan, and full `fix_verdicts` (`HOME-1522-1..4`).
-  2. Deploy `intsec-runner` and `intsec-apply` in Temporal namespace `factory-intsec` bound to `factory-artifacts-intsec` and `factory-intsec-bundles`.
-- **Exit gates:** Weekly schedule soak, one verified `fix_verdict` rollout cycle, all Systrap pools scaling from zero via v2 pending-demand (`factory-artifacts` / `factory-artifacts-intsec`) and runner census metrics, and `INTSEC` bucket, OTLP, Temporal-auth, and storyboard embargo tests pass.
-- **Delete in Slice 4:** `factory-connector`, `factory-reaper`, `runbook-kagent-revert`, `runbook-deadline` (plus cert-manager webhook CA), legacy `factory-connector`/`factory-reaper` entries in `prometheus-adapter`, legacy CronJobs, and planner, Fable, Arbiter, `memory-audit`, `tool-guidance`, and `INTSEC` `kagent` CRs.
-
-### Slice 5: Lab-wide `kagent` exit
-
-- **Build:**
-  1. Ship the standalone `bosun` chart and Argo CD Application on scale-to-zero Systrap direct-ATE pools; qualify Hermes `state.db` checkpoint recovery and `/notify` dedupe.
-  2. Ship `t3-ate` v2 (authorized agent registry, `podidentity.podcert.ate.dev` volume, Cilium egress to `temporal-server:7233` and `factory-artifacts:8080`, direct-ATE SSE streaming, and Temporal attach, `/steer`, `/decide`).
-  3. Switch `factory-storyboard` to ownership-aware `factory_v2` projections, drop its `kagent` session-history reader, and migrate `storyboard-agent` onto `ScheduledPassWorkflow` + Systrap direct ATE.
-  4. Migrate `factory-observe`, `factory_sql`, `bosun-requests`, and triage index off `api.kagent.dev` and `factory_connector`; update `PLAT-19` (`cnpg-backups.yml`) and `kube-access/resources/sessions.yaml`.
-  5. Take CNPG and snapshot rollback checkpoints before cleanup.
-- **Exit gates:** Zero `kagent` pods, CRs, routes, or grants; live Bosun, `t3-ate`, `factory-observe`, and `factory-storyboard` smoke tests pass; full `bazel test //...` green.
-- **Delete in Slice 5:** `Namespace/kagent`, `kagent-controller`, `kagent-ui`, `kagent-pg`, `api.kagent.dev` CRDs, `kagent-identity-guard.yaml` (`PLAT-5`), `HOME-296-1`, `factory-kagent-acp` Authentik blueprint, `projects/factory/chart/templates/discord*.yaml`, and legacy suspended session snapshots.
+| Slice | Scope |
+| --- | --- |
+| 1 | Temporal, grants, artifacts, `turn-agent`, the pools and the fork test |
+| 2 | `PRReviewWorkflow` |
+| 3 | `WorkItemWorkflow`, the review before the push, and the push guard identity |
+| 4 | `ScheduledPassWorkflow` and INTSEC isolation |
+| 5 | Bosun, `t3-ate` and the storyboard without `kagent`. Step 3, the `factory_v2` projections of the storyboard, is open (HOME-2498) |
