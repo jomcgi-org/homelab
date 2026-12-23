@@ -145,10 +145,6 @@ def test_deployed_broker_admission():
         r"request\.namespace in (\[[^\]]*\])", validation["expression"]
     )
     enrolled = ast.literal_eval(namespaces)
-    assert set(enrolled) == {
-        "factory-r-homelab-review",
-        "factory-r-homelab-planner",
-        "factory-memory-audit",
-    }
+    assert enrolled == ["factory-r-homelab-review"]
     _check_secret(docs, enrolled)
     _check_operator(_policy("factory-broker-operator-pods", "-f", deploy))

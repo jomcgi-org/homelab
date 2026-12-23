@@ -65,9 +65,8 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 
 {{/*
 The bindings the review broker mints the reviewer App's read-only agent token
-(github-git, contents: read) for, as JSON: each repository's review namespace,
-plus any extra read-only namespaces listed in reviewBroker.extraBindings. Only
-the review broker holds the reviewer App key (HOME-294-1).
+(github-git, contents: read) for, as JSON: each repository's review namespace.
+Only the review broker holds the reviewer App key (HOME-294-1).
 broker-admission.yaml derives its allowed namespaces from this helper. When changing
 them, check the independent exact list in broker_admission_test.py against the intended
 namespaces and run //projects/factory/chart:broker_admission_test before the first push.
@@ -78,9 +77,6 @@ Locally: python3 -m pytest projects/factory/chart/broker_admission_test.py
 {{- if .Values.v2.enabled -}}
 {{- range .Values.repositories -}}
 {{- $out = append $out (dict "name" .name "repository" (printf "%s/%s" .owner .repo) "namespace" (include "factory.reviewerNamespace" (dict "root" $ "binding" .))) -}}
-{{- end -}}
-{{- range (.Values.reviewBroker.extraBindings | default list) -}}
-{{- $out = append $out (dict "name" .name "repository" .repository "namespace" .namespace) -}}
 {{- end -}}
 {{- end -}}
 {{- toJson $out -}}
