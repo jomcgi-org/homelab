@@ -48,6 +48,7 @@ configMapGenerator:
       - runbooks/BosunArchiveWritesLost.json
       - runbooks/BosunDiscordBridgeMissing.json
       - runbooks/BosunDiscordGatewayDisconnected.json
+      - runbooks/BosunHistoryPassMissing.json
       - runbooks/BosunTurnsFailing.json
       - runbooks/CNPGBackupFailed.json
       - runbooks/CNPGBackupStale.json

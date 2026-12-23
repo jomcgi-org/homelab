@@ -1,0 +1,35 @@
+groups:
+  - name: discord-backfill
+    rules:
+      # The backfill passes that succeeded in the last day. The counter has no
+      # series before its first success, so a new series counts in full. The
+      # gauge gives the 0: every bridge that runs the backfill has it.
+      - record: job:discord_backfill_successes:increase1d
+        expr: |
+          round(sum(
+            (
+              max_over_time(factory_discord_backfill_passes_total{job="factory-discord-bridge",result="success"}[1d])
+              unless
+              last_over_time(factory_discord_backfill_passes_total{job="factory-discord-bridge",result="success"}[1d] offset 1d)
+            )
+            or
+            increase(factory_discord_backfill_passes_total{job="factory-discord-bridge",result="success"}[1d])
+          ))
+          or
+          0 * max(factory_discord_backfill_last_pass_finished_timestamp_seconds{job="factory-discord-bridge"})
+      # A pass starts with the bridge, and 6 h after the last pass ended. The
+      # second condition is a backfill that was on for 23 of the last 24 hours,
+      # so a new backfill or a gap in Prometheus does not alert.
+      - alert: BosunHistoryPassMissing
+        expr: |
+          job:discord_backfill_successes:increase1d == 0
+          and on ()
+          count_over_time(max(factory_discord_backfill_last_pass_finished_timestamp_seconds{job="factory-discord-bridge"})[1d:10m]) >= 138
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} passes of the Discord history backfill succeeded in the last day (minimum 1), so nothing repairs the message archive and the memory"
+          action: 'Read the "history backfill" lines in the log of the bridge. They show whether a server fails, or no pass ends.'
+          graph: job:discord_backfill_successes:increase1d
+          threshold: "1"
+          runbook: "https://factory-runbooks.jomcgi.dev/BosunHistoryPassMissing"
