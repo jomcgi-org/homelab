@@ -60,7 +60,7 @@ for attempt in range(5):
 {{- $op := $secret.onePassword -}}
 {{- include "factory-library.keys" (dict "path" "onePassword" "value" $op "allowed" (list "itemPath" "type")) -}}
 {{- $path := required "factory-library: onePassword.itemPath is required" $op.itemPath -}}
-{{- if not (regexMatch "^vaults/[^/]+/items/[^/]+$" $path) -}}{{- fail "factory-library: onePassword.itemPath must be vaults/<vault>/items/<item>" -}}{{- end }}
+{{- if not (regexMatch "^vaults/[^/]+/items/[^/]*[^/\\s]$" $path) -}}{{- fail "factory-library: onePassword.itemPath must be vaults/<vault>/items/<item>, without a space at the end" -}}{{- end }}
 ---
 apiVersion: onepassword.com/v1
 kind: OnePasswordItem
@@ -74,7 +74,7 @@ metadata:
     {{- toYaml . | nindent 4 }}
     {{- end }}
 spec:
-  itemPath: {{ $path }}
+  itemPath: {{ $path | quote }}
 {{- else -}}
 {{- $generated := $secret.generated -}}
 {{- include "factory-library.keys" (dict "path" "generated secret" "value" $generated "allowed" (list "keys" "image" "resources")) -}}

@@ -39,6 +39,9 @@ app.kubernetes.io/name: {{ .name | quote }}
 {{- if or (gt (len .) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" .)) -}}
 {{- fail (printf "factory-library: invalid resource name %q (use a DNS label of at most 63 characters)" .) -}}
 {{- end -}}
+{{- if not (kindIs "string" (printf "name: %s" . | fromYaml).name) -}}
+{{- fail (printf "factory-library: invalid resource name %q (YAML does not read it as text)" .) -}}
+{{- end -}}
 {{- end -}}
 
 {{- define "factory-library.image" -}}
@@ -69,8 +72,9 @@ app.kubernetes.io/name: {{ .name | quote }}
 {{- fail (printf "factory-library: unsupported exception default %s" $default) -}}
 {{- end -}}
 {{- if has $default (list "runAsUser" "runAsGroup") -}}
-{{- if or (not (hasKey . "value")) (not (regexMatch "^[1-9][0-9]*$" (toString .value))) -}}
-{{- fail (printf "factory-library: exception %s requires a positive numeric value" $default) -}}
+{{- $id := toJson .value -}}
+{{- if or (not (regexMatch "^[1-9][0-9]{0,9}$" $id)) (gt (int64 $id) 2147483647) -}}
+{{- fail (printf "factory-library: exception %s requires a number from 1 to 2147483647" $default) -}}
 {{- end -}}
 {{- else if hasKey . "value" -}}
 {{- fail (printf "factory-library: exception %s does not accept a value" $default) -}}
@@ -112,6 +116,7 @@ annotations:
 {{/* invariant: LIB-9 */}}
 {{- define "factory-library.namespacePolicy" -}}
 {{- $policy := (index .Values "factory-library").namespacePolicy }}
+{{- if not (kindIs "bool" $policy.enabled) }}{{ fail "factory-library: namespacePolicy.enabled must be a boolean" }}{{ end }}
 {{- if $policy.enabled }}
 ---
 apiVersion: v1

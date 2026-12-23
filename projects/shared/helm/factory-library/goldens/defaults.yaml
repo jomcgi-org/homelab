@@ -49,6 +49,8 @@ CiliumNetworkPolicy/app:
     enableDefaultDeny:
       ingress: true
       egress: true
+    ingress: [{}]
+    egress: [{}]
 Job/batch:
   apiVersion: "batch/v1"
   kind: "Job"
@@ -99,6 +101,8 @@ CiliumNetworkPolicy/batch:
     enableDefaultDeny:
       ingress: true
       egress: true
+    ingress: [{}]
+    egress: [{}]
 CronJob/tick:
   apiVersion: "batch/v1"
   kind: "CronJob"
@@ -151,6 +155,8 @@ CiliumNetworkPolicy/tick:
     enableDefaultDeny:
       ingress: true
       egress: true
+    ingress: [{}]
+    egress: [{}]
 ResourceQuota/consumer:
   apiVersion: v1
   kind: ResourceQuota
