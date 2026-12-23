@@ -15,6 +15,7 @@ import math
 import os
 from pathlib import Path
 import random
+import re
 import struct
 import subprocess
 import sys
@@ -26,7 +27,6 @@ import urllib.request
 import yaml
 
 HERE = Path(__file__).parent
-GOLDEN = HERE / "golden.json"
 NETWORK = "serving-check"
 DIMENSIONS = 1024
 # The longest input that the server accepts.
@@ -45,9 +45,13 @@ def run(*command: str) -> str:
 
 
 def pod_spec(chart: Path) -> dict:
-    # The template holds no Helm action, so the file is the manifest.
-    deployment = yaml.safe_load((chart / "templates/deployment.yaml").read_text())
-    return deployment["spec"]["template"]["spec"]
+    # Each Helm action of the template inserts a file of the chart.
+    manifest = re.sub(
+        r'{{ .*\.Files\.Get "(.+?)".* }}',
+        lambda action: json.dumps((chart / action[1]).read_text(), ensure_ascii=False),
+        (chart / "templates/deployment.yaml").read_text(),
+    )
+    return yaml.safe_load(manifest)["spec"]["template"]["spec"]
 
 
 def limit_bytes(quantity: str) -> int:
@@ -64,10 +68,6 @@ def encode(vector: list[float]) -> str:
     return base64.b64encode(struct.pack(f"<{len(vector)}e", *vector)).decode()
 
 
-def decode(text: str) -> tuple[float, ...]:
-    return struct.unpack(f"<{DIMENSIONS}e", base64.b64decode(text))
-
-
 def token_ids(count: int, seed: int) -> list[int]:
     """Return an input with an exact length in tokens."""
     return [random.Random(f"{seed}/{i}").randrange(1000, 100000) for i in range(count)]
@@ -80,6 +80,7 @@ class Server:
         (container,) = pod["containers"]
         user = pod["securityContext"]
         self.limit = limit_bytes(container["resources"]["limits"]["memory"])
+        self.startup_probe = container["startupProbe"]["exec"]["command"]
         entrypoint, *command = container["command"]
         self.id = run(
             *("docker", "run", "--detach", "--network", NETWORK),
@@ -130,15 +131,8 @@ class Server:
 
 def check_golden_vectors(server: Server) -> str:
     """The stored vectors in Grimoire came from the same model and attention mode."""
-    golden = json.loads(GOLDEN.read_text())
-    vectors = server.embed(list(golden))
-    assert {len(vector) for vector in vectors} == {DIMENSIONS}
-    worst = min(
-        cosine(vector, decode(expected))
-        for vector, expected in zip(vectors, golden.values(), strict=True)
-    )
-    assert worst >= MIN_COSINE, f"cosine {worst:.5f} to the stored vectors"
-    return f"cosine {worst:.5f} or better on {len(golden)} texts"
+    result = run("docker", "exec", server.id, *server.startup_probe)
+    return result.replace("\n", ", ")
 
 
 def check_longest_input(server: Server) -> str:
@@ -240,7 +234,7 @@ def main() -> int:
             fetch_model(pod, directory)
             server = Server(pod, directory)
             if options.print_golden:
-                texts = list(json.loads(GOLDEN.read_text()))
+                texts = list(json.loads((options.chart / "golden.json").read_text()))
                 vectors = map(encode, server.embed(texts))
                 print(json.dumps(dict(zip(texts, vectors)), indent=2))
                 return 0

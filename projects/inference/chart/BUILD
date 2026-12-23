@@ -10,7 +10,10 @@ helm_chart(
 
 py_test(
     name = "chart_render_test",
-    srcs = ["chart_render_test.py"],
+    srcs = [
+        "chart_render_test.py",
+        "golden_check_test.py",
+    ],
     data = [
         ":chart",
         "@multitool//tools/helm",

@@ -74,6 +74,22 @@ def test_model_server(pod):
     assert args[args.index("--model") + 1] == "/model-image/voyage-4-nano-q8_0.gguf"
 
 
+def test_only_a_pod_with_the_golden_vectors_gets_requests(resources, pod):
+    chart = Path(__file__).parent
+    # golden_check_test.py tests the script, and serving_check.py runs this command
+    # in the container.
+    assert pod["containers"][0]["startupProbe"]["exec"]["command"] == [
+        "python3",
+        "-I",
+        "-c",
+        (chart / "golden_check.py").read_text(),
+        "http://127.0.0.1:8080",
+        (chart / "golden.json").read_text(),
+    ]
+    (service,) = [doc for doc in resources if doc["kind"] == "Service"]
+    assert "publishNotReadyAddresses" not in service["spec"]
+
+
 def test_one_slot_holds_the_longest_input(pod):
     """serving_check.py proved the vectors and the memory limit for these sizes."""
     args = pod["containers"][0]["args"]
@@ -118,21 +134,23 @@ def test_the_quota_admits_a_replacement_during_an_upgrade(resources, pod):
 
 def test_probes(pod):
     server = pod["containers"][0]
-    probes = {
-        name: server[name]
-        for name in ("startupProbe", "readinessProbe", "livenessProbe")
-    }
-    for probe in probes.values():
+    startup, readiness, liveness = (
+        server[f"{name}Probe"] for name in ("startup", "readiness", "liveness")
+    )
+    for probe in (readiness, liveness):
         assert probe["httpGet"] == {"path": "/health", "port": "http"}
         # The default of one second is too short for a busy node.
         assert probe["timeoutSeconds"] >= 2
+    # On a full node, the golden texts took up to seven seconds.
+    assert startup["timeoutSeconds"] >= 20
+    assert startup["periodSeconds"] <= 10
 
     def patience(probe):
         return probe["periodSeconds"] * probe["failureThreshold"]
 
-    assert patience(probes["startupProbe"]) >= 300
+    assert patience(startup) >= 300
     # The Service drops a slow pod before the kubelet restarts it.
-    assert patience(probes["livenessProbe"]) >= 2 * patience(probes["readinessProbe"])
+    assert patience(liveness) >= 2 * patience(readiness)
 
 
 def test_internal_access(resources):

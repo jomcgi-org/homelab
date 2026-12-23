@@ -24,13 +24,15 @@ bb remote --os=linux --arch=amd64 --container_image="$CI_RUNNER_IMAGE" \
 
 ### Accept new vectors
 
-A failure of `check_golden_vectors` means that new vectors do not match the vectors that Grimoire stored. Embed every passage again before you accept them.
+A failure of `check_golden_vectors` means that the server's vectors do not match the vectors that Grimoire stored. Such a server gets no requests until you accept its vectors.
 
 1. Run the check with `-- --print-golden` after the target.
-2. Replace `golden.json` with the output.
+2. Replace `chart/golden.json` with the output, and roll the change out.
+3. Embed every stored passage again. Until then, a search compares a new vector with old ones.
 
 ### Check a rollout
 
-1. Run `kubectl -n inference rollout status deployment/inference-embeddings`.
-2. Read the start of the log: `kubectl -n inference logs deployment/inference-embeddings`. Expect `n_slots = 1` and no error.
-3. For a full test, send a request from a `grimoire-campaign` API pod. Only Grimoire's API and worker pods can reach the server, and this step needs exec access. POST `{"input": ["test"], "model": "voyage-4-nano"}` to `http://inference-embeddings.inference:8080/v1/embeddings`. Expect one vector with 1,024 numbers.
+1. Run `kubectl -n inference rollout status deployment/inference-embeddings`. The rollout finishes only when the new pod passes the [startup check](ARCHITECTURE.md#startup-check).
+2. If it does not finish, run `kubectl -n inference get events --field-selector reason=Unhealthy`. The event gives the reason, for example `cosine 0.83916 to the golden vector of 'Which spell lets a wizard see through wa'`. The old pod still answers. Lower the chart pin to go back.
+3. Read the start of the log: `kubectl -n inference logs deployment/inference-embeddings`. Expect `n_slots = 1` and no error.
+4. To test the network path too, send a request from a `grimoire-campaign` API pod. Only Grimoire's API and worker pods can reach the server, and this step needs exec access. POST `{"input": ["test"], "model": "voyage-4-nano"}` to `http://inference-embeddings.inference:8080/v1/embeddings`. Expect one vector with 1,024 numbers.
