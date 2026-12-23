@@ -416,7 +416,7 @@ test("an unknown live cache rule blocks only the cache-rules write, then the run
   assert.deepEqual(zone.state.rules, [MONOLITH, DASHBOARD_RULE]);
 });
 
-test("rollback with routes off still deletes the routes when a dashboard cache rule exists", async () => {
+test("a run with routes off still deletes the routes when a dashboard cache rule exists", async () => {
   const zone = fakeZone({
     routes: ROUTES.patterns.map((pattern) => ({ pattern, script: SCRIPT })),
     rules: [MONOLITH, DASHBOARD_RULE],

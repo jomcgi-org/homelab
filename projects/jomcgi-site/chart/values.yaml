@@ -115,10 +115,10 @@ refresh:
 # other stage. Prod must turn it on: only this Job deletes the Worker's routes.
 edge:
   enabled: false
-  # false: the edge Job deletes every route of Worker jomcgi-site, so all
-  # jomcgi.dev paths go back to the hub; cache rules still apply. The prod
-  # Application turns it on in its own PR, so reverting that PR is the
-  # rollback. The routes themselves are edge/routes.json, in the image.
+  # false: the edge Job deletes every route of Worker jomcgi-site, and every
+  # jomcgi.dev path fails, because its old origin, the hub, is retired. Cache
+  # rules still apply. Prod sets it to true, and a rollback leaves it on. The
+  # routes themselves are edge/routes.json, in the image.
   serveRoutes: false
   workload:
     kind: Job

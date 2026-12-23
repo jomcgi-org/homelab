@@ -1,10 +1,10 @@
 // Makes zone jomcgi.dev match the files beside this script (HOME-192):
 //   routes.json       every Workers route of one Worker on the zone
 //   cache-rules.json  the rules of the zone's cache-settings entrypoint
-// A route of that Worker that is not in the file is deleted, so removing a
-// line rolls a section back to the hub. A live cache rule that is not in the
-// file stops the run before any write, so a rule made in the dashboard is
-// imported by a PR, never lost. Routes of other Workers are not touched.
+// A route of that Worker that is not in the file is deleted. A live cache rule
+// that is not in the file blocks the cache-rules write, so a rule made in the
+// dashboard is imported by a PR, never lost. Routes of other Workers are not
+// touched.
 //
 // main.mjs runs it; this module only exports, so tests import it safely.
 
@@ -151,12 +151,12 @@ async function liveRules(call, zone) {
 /**
  * Plans, checks, writes and reads back. Returns the log lines. With
  * `serveRoutes` false the wanted route list is empty, so every route of the
- * Worker is deleted and its paths go back to the hub; cache rules still apply.
+ * Worker is deleted; cache rules still apply.
  *
  * Routes and cache rules are independent halves. A route conflict blocks only
  * the route writes, and a live cache rule missing from the file blocks only
- * the cache-rules write, so a rollback that deletes routes is never stopped by
- * a rule made in the dashboard. The other half still applies, then the run
+ * the cache-rules write, so a rule made in the dashboard never stops a run
+ * that deletes routes. The other half still applies, then the run
  * fails and names what it skipped, so the sync shows the problem.
  */
 export async function apply(
