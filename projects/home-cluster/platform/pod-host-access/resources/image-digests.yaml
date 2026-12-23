@@ -1,0 +1,49 @@
+# invariant: HOME-2136-1
+# Reports a pod that names an image without a digest. The image audit
+# (../../image-audit) checks what this repository renders. This policy checks
+# each pod, so it also sees the images that a controller or a person adds.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: pod-image-digest
+spec:
+  failurePolicy: Ignore
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+  variables:
+    - name: images
+      expression: >-
+        object.spec.containers.map(c, c.image) +
+        object.spec.?initContainers.orValue([]).map(c, c.image) +
+        object.spec.?ephemeralContainers.orValue([]).map(c, c.image) +
+        object.spec.?volumes.orValue([]).filter(v, has(v.image)).map(v, v.image.reference)
+    # k3s deploys its own add-ons by tag. klipper-helm is the Job that installs
+    # an add-on from a chart.
+    - name: exempt
+      expression: |-
+        request.namespace != 'kube-system' ? [] : [
+          'rancher/klipper-helm',
+          'rancher/local-path-provisioner',
+          'rancher/mirrored-coredns-coredns',
+          'rancher/mirrored-library-busybox',
+          'rancher/mirrored-metrics-server'
+        ]
+    - name: withoutDigest
+      expression: >-
+        variables.images.filter(i, !i.matches('@sha256:[0-9a-f]{64}$') && !(i.split(':')[0] in variables.exempt))
+  validations:
+    - expression: size(variables.withoutDigest) == 0
+      message: Pod names an image without a digest.
+      messageExpression: "'Pod names images without a digest: ' + variables.withoutDigest.join(', ')"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: pod-image-digest
+spec:
+  policyName: pod-image-digest
+  validationActions: [Audit, Warn]

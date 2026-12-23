@@ -692,12 +692,23 @@ again.
 The API server reads `nodes/pod-security.yaml` from
 `/etc/rancher/k3s/pod-security.yaml` at start. A namespace with no
 `pod-security.kubernetes.io` label enforces `baseline`. The file exempts
-`kube-system`, `ate-system`, `otel-collector` and `t3`; substrate worker
-namespaces carry `pod-security.kubernetes.io/enforce: privileged` where git
-declares them. The level applies when a pod is created, so a running pod is
+`kube-system`, `ate-system`, `otel-collector`, `t3` and `t3-ate`; substrate
+worker namespaces carry `pod-security.kubernetes.io/enforce: privileged` where
+git declares them. The level applies when a pod is created, so a running pod is
 not stopped. A change to the file needs a k3s restart: rerun step 2 of
 "Bootstrap and rebuild". To allow one more namespace without a restart, set
 its enforce label to `privileged` in git.
+
+Two admission policies in `platform/pod-host-access/resources` also cover the
+exempt namespaces. They refuse nothing. They warn the client and write a report
+in the audit event of the request:
+
+- `application-pod-host-access` reports host networking, host PID, host IPC,
+  hostPath volumes and privileged containers. It skips only `kube-system`. A
+  platform workload that needs a host path has it on the policy's list for its
+  namespace. Add a new path there in the PR that adds the volume.
+- `pod-image-digest` reports an image without a digest. It skips only the
+  add-ons that k3s deploys by tag.
 
 ### kubectl from node-1
 

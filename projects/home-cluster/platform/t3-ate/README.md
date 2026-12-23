@@ -46,7 +46,7 @@ Argo CD deploys `t3-ate` from `projects/home-cluster/platform/t3-ate/deploy/appl
 The cluster policies that must be in sync alongside `t3-ate`:
 - `projects/factory/deploy/values.yaml` (`networkPolicy.t3AteBridge.enabled: true`) — admits `t3-ate/t3-ate-bridge` to `kagent-controller:8083`.
 - `projects/home-cluster/platform/edge-admission/resources/policies.yaml` — reserves `/run/t3-ate-bridge` for `t3-ate/t3-ate-bridge` and blocks routes in `t3-ate`.
-- `projects/home-cluster/platform/pod-host-access/resources/policies.yaml` — exempts `t3-ate` from hostPath audit warnings.
+- `projects/home-cluster/platform/pod-host-access/resources/policies.yaml`: lists the hostPath `/run/t3-ate-bridge` for `t3-ate`, so the bridge gives no audit warning.
 - `projects/home-cluster/platform/onepassword/admission.yaml` — allows `t3-ate` to mirror `ghcr-imagepull-secret`.
 
 ### 3. Grant Agent Substrate Atespace Access

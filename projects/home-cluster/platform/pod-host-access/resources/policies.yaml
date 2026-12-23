@@ -1,4 +1,8 @@
 # invariant: PLAT-17
+# invariant: HOME-2126-1
+# Reports pods that reach the host. Pod Security denies these requests, except
+# in the namespaces that nodes/pod-security.yaml exempts or that have a
+# privileged label. There, this policy reports what the lists below do not name.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -11,18 +15,69 @@ spec:
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE"]
         resources: ["pods", "pods/ephemeralcontainers"]
+  variables:
+    # The host paths of each platform namespace. Add a path here with the
+    # workload that needs it.
+    - name: namespacePaths
+      expression: |-
+        {
+          // atelet and ate-exporter
+          'ate-system': [
+            '/dev',
+            '/sys/fs/cgroup',
+            '/var/lib/ate',
+            '/var/lib/claude-scratch-gc',
+            '/var/lib/kubelet/device-plugins',
+            '/var/lib/kubelet/plugins'
+          ],
+          // zigbee2mqtt: the Zigbee dongle
+          'home-assistant': [
+            '/dev/serial/by-id/usb-SONOFF_SONOFF_Dongle_Max_MG24_f41dd446367cf111baf8047b9507fdd7-if00-port0'
+          ],
+          // the log agent
+          'otel-collector': [
+            '/var/lib/otel-collector-logs',
+            '/var/log/k3s-audit',
+            '/var/log/pods'
+          ],
+          // t3-relay: a socket of the operator node
+          't3': ['/run/t3-cluster'],
+          // t3-ate-bridge: a socket of the operator node
+          't3-ate': ['/run/t3-ate-bridge']
+        }
+    # A sandbox worker: a pod of a WorkerPool, in a namespace for them.
+    - name: worker
+      expression: >-
+        namespaceObject.metadata.?labels[?'factory.jomcgi.dev/substrate-workers'].orValue('') == 'true' &&
+        'ate.dev/worker-pool' in object.metadata.?labels.orValue({})
+    - name: allowedPaths
+      expression: >-
+        variables.worker ? ['/dev/net/tun', '/var/lib/ate'] : variables.namespacePaths[?request.namespace].orValue([])
+    - name: otherPaths
+      expression: >-
+        object.spec.?volumes.orValue([])
+          .filter(v, has(v.hostPath) && !(v.hostPath.path in variables.allowedPaths))
+          .map(v, v.hostPath.path)
+    # zigbee2mqtt opens the dongle, and only a privileged container can.
+    - name: privileged
+      expression: >-
+        (object.spec.containers.filter(c, c.?securityContext.?privileged.orValue(false)).map(c, c.name) +
+        object.spec.?initContainers.orValue([]).filter(c, c.?securityContext.?privileged.orValue(false)).map(c, c.name) +
+        object.spec.?ephemeralContainers.orValue([]).filter(c, c.?securityContext.?privileged.orValue(false)).map(c, c.name))
+          .filter(name, request.namespace != 'home-assistant' || name != 'zigbee2mqtt')
   validations:
     - expression: "!has(object.spec.hostNetwork) || !object.spec.hostNetwork"
-      message: Application pod requests host networking.
+      message: Pod requests host networking.
     - expression: "!has(object.spec.hostPID) || !object.spec.hostPID"
-      message: Application pod requests the host PID namespace.
-    - expression: "!has(object.spec.volumes) || !object.spec.volumes.exists(v, has(v.hostPath))"
-      message: Application pod requests a hostPath volume.
-    - expression: >-
-        object.spec.containers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged) &&
-        (!has(object.spec.initContainers) || object.spec.initContainers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged)) &&
-        (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged))
-      message: Application pod requests a privileged container.
+      message: Pod requests the host PID namespace.
+    - expression: "!has(object.spec.hostIPC) || !object.spec.hostIPC"
+      message: Pod requests the host IPC namespace.
+    - expression: size(variables.otherPaths) == 0
+      message: Pod requests a hostPath volume that its namespace does not allow.
+      messageExpression: "'Pod requests hostPath volumes that its namespace does not allow: ' + variables.otherPaths.join(', ')"
+    - expression: size(variables.privileged) == 0
+      message: Pod requests a privileged container.
+      messageExpression: "'Pod requests privileged containers: ' + variables.privileged.join(', ')"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -34,16 +89,7 @@ spec:
   matchResources:
     namespaceSelector:
       matchExpressions:
+        # Cilium and k3s run the node itself from here.
         - key: kubernetes.io/metadata.name
           operator: NotIn
-          values:
-            - ate-system
-            - factory-discord-agent
-            - factory-r-homelab
-            - factory-r-homelab-review
-            - home-assistant
-            - kube-system
-            - otel-collector
-            - t3
-            # home-cluster/platform/t3-ate mounts the operator /run/t3-ate-bridge socket directory.
-            - t3-ate
+          values: [kube-system]

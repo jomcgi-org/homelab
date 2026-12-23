@@ -1,16 +1,15 @@
 # invariant: PLAT-17
+import re
 from pathlib import Path
 
 import pytest
 import yaml
 
-EXPECTED_EXCLUDED_NAMESPACES = {
+EXPECTED_EXCLUDED_NAMESPACES = {"kube-system"}
+# Every other namespace, except the ones for sandbox workers, gets no host path.
+EXPECTED_NAMESPACES_WITH_PATHS = {
     "ate-system",
-    "factory-discord-agent",
-    "factory-r-homelab",
-    "factory-r-homelab-review",
     "home-assistant",
-    "kube-system",
     "otel-collector",
     "t3",
     "t3-ate",
@@ -34,20 +33,48 @@ def assert_host_access_admission(docs):
         }
     ]
 
-    privileged = (
-        "!has(c.securityContext) || !has(c.securityContext.privileged) "
-        "|| !c.securityContext.privileged"
+    privileged = " + ".join(
+        f"{group}.filter(c, c.?securityContext.?privileged.orValue(false)).map(c, c.name)"
+        for group in (
+            "object.spec.containers",
+            "object.spec.?initContainers.orValue([])",
+            "object.spec.?ephemeralContainers.orValue([])",
+        )
     )
-    containers = [f"object.spec.containers.all(c, {privileged})"]
-    for field in ("initContainers", "ephemeralContainers"):
-        group = f"object.spec.{field}"
-        containers.append(f"(!has({group}) || {group}.all(c, {privileged}))")
+    variables = {
+        v["name"]: " ".join(v["expression"].split()) for v in spec["variables"]
+    }
+    assert (
+        set(re.findall(r"'([^']+)': \[", variables.pop("namespacePaths")))
+        == EXPECTED_NAMESPACES_WITH_PATHS
+    )
+    assert variables == {
+        "worker": (
+            "namespaceObject.metadata.?labels[?'factory.jomcgi.dev/substrate-workers']"
+            ".orValue('') == 'true' && "
+            "'ate.dev/worker-pool' in object.metadata.?labels.orValue({})"
+        ),
+        "allowedPaths": (
+            "variables.worker ? ['/dev/net/tun', '/var/lib/ate'] "
+            ": variables.namespacePaths[?request.namespace].orValue([])"
+        ),
+        "otherPaths": (
+            "object.spec.?volumes.orValue([]) "
+            ".filter(v, has(v.hostPath) && !(v.hostPath.path in variables.allowedPaths)) "
+            ".map(v, v.hostPath.path)"
+        ),
+        "privileged": (
+            f"({privileged}) "
+            ".filter(name, request.namespace != 'home-assistant' || name != 'zigbee2mqtt')"
+        ),
+    }
 
     expected = {
         "!has(object.spec.hostNetwork) || !object.spec.hostNetwork",
         "!has(object.spec.hostPID) || !object.spec.hostPID",
-        "!has(object.spec.volumes) || !object.spec.volumes.exists(v, has(v.hostPath))",
-        " && ".join(containers),
+        "!has(object.spec.hostIPC) || !object.spec.hostIPC",
+        "size(variables.otherPaths) == 0",
+        "size(variables.privileged) == 0",
     }
     actual = {" ".join(v["expression"].split()) for v in spec["validations"]}
     assert expected <= actual
@@ -79,6 +106,16 @@ def test_weakened_host_pid_validation_fails(admission_docs):
         if "object.spec.hostPID" in v["expression"]
     )
     validation["expression"] += " || true"
+    with pytest.raises(AssertionError):
+        assert_host_access_admission(admission_docs)
+
+
+def test_host_path_for_an_application_namespace_fails(admission_docs):
+    policy = next(d for d in admission_docs if d["kind"] == "ValidatingAdmissionPolicy")
+    paths = next(
+        v for v in policy["spec"]["variables"] if v["name"] == "namespacePaths"
+    )
+    paths["expression"] = paths["expression"].replace("{", "{'grimoire': ['/etc'],", 1)
     with pytest.raises(AssertionError):
         assert_host_access_admission(admission_docs)
 
