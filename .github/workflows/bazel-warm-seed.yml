@@ -2,7 +2,10 @@
 # Agent Substrate's `bazel-rbe` Systrap gVisor pool (HOME-2496).
 #
 # Only runs when the Bazel version, runner binary, ate-ci-runner agent, or
-# bazel-warm.sh changes (no per-commit rebuilds and no 15-minute cron).
+# base image workflow changes (no per-commit rebuilds and no 15-minute cron).
+# `bazel-warm.sh` is loaded from the checked-out repository at TARGET_REVISION
+# via a tiny immutable bootstrap shim, so editing `bazel-warm.sh` never
+# invalidates the golden template or forces a cold /bazel-out rebase.
 # Per-commit warm Bazel Skyframe snapshots are maintained incrementally
 # in-cluster via Substrate Tags by `ate-ci-runner refresh-tag`.
 name: Bazel warm seed
@@ -14,7 +17,6 @@ on:
     paths:
       - .bazelversion
       - .github/workflows/bazel-warm-seed.yml
-      - projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh/bazel-warm.sh
   workflow_dispatch:
     inputs:
       force_rebuild:
@@ -35,7 +37,7 @@ env:
   ATE_CI_RUNNER_IMAGE: ghcr.io/jomcgi-org/ate-ci-runner@sha256:08a722ac0c36b6c83c55b0c1b657e6a726c6b5a5225f64c4ad98770350900309
   ACTIONS_RUNNER_VERSION: 2.339.1
   ACTIONS_RUNNER_SHA256: 54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
-  RUNTIME_SCHEMA_VERSION: v3-agent
+  RUNTIME_SCHEMA_VERSION: v4-repo-warm
 
 jobs:
   build:
@@ -64,7 +66,6 @@ jobs:
 
           bazel_version="$(tail -n 1 .bazelversion | tr -d '[:space:]')"
           head_sha="$(git rev-parse HEAD)"
-          warm_script="projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh/bazel-warm.sh"
 
           ctx="$(mktemp -d)"
           trap 'rm -rf "${ctx}"' EXIT
@@ -80,7 +81,29 @@ jobs:
           curl -fsSL -o "${ctx}/actions-runner.tar.gz" "${runner_url}"
           echo "${ACTIONS_RUNNER_SHA256}  ${ctx}/actions-runner.tar.gz" | sha256sum -c --quiet
 
-          install -m 0755 "${warm_script}" "${ctx}/bazel-warm.sh"
+          # Immutable bootstrap shim: syncs /ws to TARGET_REVISION and execs the
+          # repository's bazel-warm.sh so warm-script edits never rebuild this image.
+          cat > "${ctx}/bazel-warm.sh" <<'SHIM'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          ws="${BAZEL_WARM_WORKSPACE:-/ws}"
+          out_root="${BAZEL_OUTPUT_USER_ROOT:-/bazel-out}"
+          repo_url="${BAZEL_WARM_REPO_URL:-https://github.com/jomcgi-org/homelab.git}"
+          target_rev="${TARGET_REVISION:?TARGET_REVISION must be set by ate-ci-runner agent}"
+          mkdir -p "${ws}" "${out_root}"
+          if [[ ! -d "${ws}/.git" ]]; then
+            git init -q "${ws}"
+            git -C "${ws}" remote add origin "${repo_url}"
+          fi
+          cd "${ws}"
+          git fetch --no-tags --depth=50 origin "${target_rev}"
+          current_head="$(git rev-parse HEAD 2>/dev/null || true)"
+          if [[ "${current_head}" != "${target_rev}" ]]; then
+            git checkout -q -f "${target_rev}"
+          fi
+          exec "${ws}/projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh/bazel-warm.sh"
+          SHIM
+          chmod 0755 "${ctx}/bazel-warm.sh"
 
           cat > "${ctx}/Dockerfile" <<EOF
           FROM ${ATE_CI_RUNNER_IMAGE} AS agent

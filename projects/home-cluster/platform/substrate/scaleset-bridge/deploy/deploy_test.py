@@ -40,7 +40,8 @@ def test_application_pins_public_ate_ci_runner_oci_chart() -> None:
 
     paths = [s["path"] for s in app["spec"]["sources"] if "path" in s]
     assert paths == [
-        "projects/home-cluster/platform/substrate/scaleset-bridge/deploy/onepassword"
+        "projects/home-cluster/platform/substrate/scaleset-bridge/deploy/onepassword",
+        "projects/home-cluster/platform/substrate/scaleset-bridge/deploy/trigger",
     ]
 
 
@@ -142,3 +143,125 @@ def test_onepassword_item_is_admitted_for_ate_system() -> None:
         if line.strip()
     ]
     assert item["spec"]["itemPath"] in allowed
+
+
+def test_refresh_trigger_renders_restricted_loopback_manifests() -> None:
+    out = subprocess.check_output(
+        [
+            os.environ.get("KUSTOMIZE_BIN", "kustomize"),
+            "build",
+            str(_HERE / "trigger"),
+        ],
+        text=True,
+    )
+    docs = [d for d in yaml.safe_load_all(out) if d]
+    sts = _one(docs, "StatefulSet", "bazel-refresh-trigger")
+    assert sts["metadata"]["namespace"] == "ate-system"
+    assert sts["spec"]["replicas"] == 1
+    pod_spec = sts["spec"]["template"]["spec"]
+    assert pod_spec["automountServiceAccountToken"] is False
+    assert pod_spec["securityContext"]["runAsNonRoot"] is True
+    assert pod_spec["securityContext"]["seccompProfile"]["type"] == "RuntimeDefault"
+    (container,) = pod_spec["containers"]
+    assert "@sha256:" in container["image"]
+    assert container["securityContext"]["allowPrivilegeEscalation"] is False
+    assert container["securityContext"]["readOnlyRootFilesystem"] is True
+    assert container["securityContext"]["capabilities"]["drop"] == ["ALL"]
+
+    role = _one(docs, "Role", "bazel-refresh-trigger")
+    assert role["rules"] == [
+        {
+            "apiGroups": ["batch"],
+            "resources": ["cronjobs"],
+            "resourceNames": [
+                "bazel-scaleset-ate-ci-runner-tag-refresh",
+                "bazel-scaleset-ate-ci-runner-refresh",
+            ],
+            "verbs": ["get"],
+        },
+        {
+            "apiGroups": ["batch"],
+            "resources": ["jobs"],
+            "verbs": ["list", "create"],
+        },
+    ]
+
+    np = _one(docs, "CiliumNetworkPolicy", "bazel-refresh-trigger")
+    assert np["spec"]["ingress"] == []
+    assert np["spec"]["egress"] == [
+        {
+            "toEntities": ["kube-apiserver"],
+            "toPorts": [{"ports": [{"port": "6443", "protocol": "TCP"}]}],
+        }
+    ]
+
+
+def test_refresh_trigger_logic_enforces_allowlist_and_single_flight() -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "bazel_refresh_trigger", _HERE / "trigger/trigger.py"
+    )
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    class FakeKube:
+        def __init__(self, active: int = 0) -> None:
+            self.active = active
+            self.created: list[dict] = []
+
+        def list_jobs(self, component: str) -> dict:
+            if self.active:
+                return {
+                    "items": [
+                        {
+                            "metadata": {"name": f"{component}-existing"},
+                            "status": {"active": self.active},
+                        }
+                    ]
+                }
+            return {"items": []}
+
+        def get_cronjob(self, name: str) -> dict:
+            return {
+                "metadata": {"name": name, "uid": "cj-uid-123"},
+                "spec": {
+                    "jobTemplate": {
+                        "metadata": {
+                            "labels": {"app.kubernetes.io/component": "tag-refresh"}
+                        },
+                        "spec": {
+                            "backoffLimit": 0,
+                            "template": {"spec": {"containers": []}},
+                        },
+                    }
+                },
+            }
+
+        def create_job(self, job: dict) -> dict:
+            self.created.append(job)
+            return {"metadata": {"name": job["metadata"]["generateName"] + "abc"}}
+
+    # Unknown path is rejected.
+    code, body = mod.trigger_cronjob(FakeKube(), "/trigger/other")
+    assert code == 404
+    assert "unknown" in body["error"]
+
+    # Active job returns 409 Conflict without creating a duplicate.
+    busy = FakeKube(active=1)
+    code, body = mod.trigger_cronjob(busy, "/trigger/tag-refresh")
+    assert code == 409
+    assert body["active_job"] == "tag-refresh-existing"
+    assert busy.created == []
+
+    # Idle CronJob creates a manual Job copying jobTemplate verbatim.
+    idle = FakeKube(active=0)
+    code, body = mod.trigger_cronjob(idle, "/trigger/tag-refresh")
+    assert code == 201
+    assert body["cronjob"] == "bazel-scaleset-ate-ci-runner-tag-refresh"
+    assert body["job"] == "bazel-scaleset-ate-ci-runner-tag-refresh-manual-abc"
+    assert len(idle.created) == 1
+    meta = idle.created[0]["metadata"]
+    assert meta["annotations"]["cronjob.kubernetes.io/instantiate"] == "manual"
+    assert meta["ownerReferences"][0]["uid"] == "cj-uid-123"

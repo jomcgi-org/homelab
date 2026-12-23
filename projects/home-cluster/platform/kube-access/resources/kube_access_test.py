@@ -492,6 +492,67 @@ def test_site_preview_port_forward(subject, verb, resource, name, namespace, all
     assert _allows(subject, verb, resource, name, namespace) == allowed
 
 
+# The Bazel refresh manual trigger's named port-forward is the node session's
+# alone, keeping factory-sessions free of batch/jobs create RBAC.
+@pytest.mark.parametrize(
+    "subject,verb,resource,name,namespace,allowed",
+    [
+        (
+            NODE_SESSION["name"],
+            "create",
+            "pods/portforward",
+            "bazel-refresh-trigger-0",
+            "ate-system",
+            True,
+        ),
+        (
+            NODE_SESSION["name"],
+            "get",
+            "pods/portforward",
+            "bazel-refresh-trigger-0",
+            "ate-system",
+            True,
+        ),
+        (
+            NODE_SESSION["name"],
+            "create",
+            "pods/portforward",
+            "bazel-scaleset-ate-ci-runner-x",
+            "ate-system",
+            False,
+        ),
+        (
+            NODE_SESSION["name"],
+            "create",
+            "pods/exec",
+            "bazel-refresh-trigger-0",
+            "ate-system",
+            False,
+        ),
+        (
+            NODE_SESSION["name"],
+            "create",
+            "jobs",
+            "bazel-scaleset-ate-ci-runner-tag-refresh",
+            "ate-system",
+            False,
+        ),
+        (
+            SESSIONS,
+            "create",
+            "pods/portforward",
+            "bazel-refresh-trigger-0",
+            "ate-system",
+            False,
+        ),
+    ],
+)
+def test_bazel_refresh_trigger_port_forward(
+    subject, verb, resource, name, namespace, allowed
+):
+    assert _allows(subject, verb, resource, name, namespace) == allowed
+
+
 # Read-only alert state through the API server's Prometheus service proxy,
 # for the node session alone. A proxied POST authorizes as create, so it
 # stays denied. Alertmanager accepts writes and gets no proxy.

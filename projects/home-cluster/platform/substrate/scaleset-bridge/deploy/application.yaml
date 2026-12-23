@@ -29,6 +29,9 @@ spec:
       path: projects/home-cluster/platform/substrate/scaleset-bridge/deploy/onepassword
       helm:
         releaseName: bazel-scaleset-onepassword
+    - repoURL: https://github.com/jomcgi-org/homelab.git
+      targetRevision: HEAD
+      path: projects/home-cluster/platform/substrate/scaleset-bridge/deploy/trigger
   destination:
     server: https://kubernetes.default.svc
     namespace: ate-system
