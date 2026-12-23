@@ -9,6 +9,7 @@ that variable every run is a dry run.
 import json
 import math
 import os
+from types import SimpleNamespace
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -21,11 +22,17 @@ MIN_COVERAGE = 0.9
 # A change must exceed both limits.
 MIN_CHANGE_RATIO = 0.15
 MIN_CHANGE_BYTES = 128 * MIB
-SCORES = {
-    "exceeded": "capacity:workload_pod_memory_budget_exceeded:ratio_7d",
-    "surplus": "capacity:workload_pod_memory_budget_surplus_bytes:avg_7d",
-    "slots": "capacity:workload_pod_memory_budget_scored_samples:count_7d",
-}
+# The shadow gate (HOME-1933). Student's t gives a one-sided 95% bound from this
+# number of half-days.
+MIN_HALF_DAYS = 12
+T_95 = 1.796
+# A forecast must not look better because it skipped the hard slots.
+MIN_SCORED = 0.99
+# A correct 90th percentile is exceeded in 10% of slots. By chance it is above
+# 15% in about one week of 100.
+MAX_EXCEEDED = 0.15
+# The rates of two equal forecasts differ by about two points in a week.
+MAX_EXTRA_EXCEEDED = 0.02
 
 
 def parse_bytes(quantity):
@@ -77,14 +84,41 @@ def usage_queries(namespace, container):
 
 
 def score_queries(workload):
-    """Return the queries for the seven-day scorecard of one workload."""
+    """Return the queries that compare Timestral with the baseline.
+
+    The subtraction pairs the policies, so a slot that only one of them scored
+    counts for neither. Neighbouring slots repeat each other, so the sample is
+    the mean of half a day. `extra_surplus_mib` is the upper 95% bound of the
+    mean difference.
+    """
     if "scorecard" not in workload:
         return {}
-    card = (
-        f'namespace="{workload["namespace"]}",workload="{workload["scorecard"]}",'
-        'policy=~"timestral|baseline"'
-    )
-    return {name: f"{metric}{{{card}}}" for name, metric in SCORES.items()}
+    card = f'namespace="{workload["namespace"]}",workload="{workload["scorecard"]}"'
+    score = "capacity:workload_pod_memory_budget"
+
+    def policies(metric):
+        return [
+            f'{score}_{metric}{{{card},policy="{policy}"}}'
+            for policy in ("timestral", "baseline")
+        ]
+
+    def half_days(metric):
+        extra = f"({' - on (pod) '.join(policies(metric))})[12h:5m]"
+        # A half-day needs half of its 144 slots.
+        return (
+            f"(sum(sum_over_time({extra})) / "
+            f"(sum(count_over_time({extra})) >= 72))[7d:12h]"
+        )
+
+    surplus = half_days("surplus_bytes")
+    return {
+        "scored": " / on () ".join(policies("scored_samples:count_7d")),
+        "half_days": f"count_over_time({surplus})",
+        "exceeded": policies("exceeded:ratio_7d")[0],
+        "extra_exceeded": f"avg_over_time({half_days('exceeded')})",
+        "extra_surplus_mib": f"(avg_over_time({surplus}) + {T_95} * "
+        f"stddev_over_time({surplus}) / sqrt(count_over_time({surplus}) - 1)) / {MIB}",
+    }
 
 
 def read_usage(url, workload):
@@ -96,12 +130,11 @@ def read_usage(url, workload):
 
 
 def read_scores(url, workload):
-    """Return the scores of each policy."""
-    scores = {}
-    for name, expression in score_queries(workload).items():
-        for labels, value in query(url, expression):
-            scores.setdefault(labels["policy"], {})[name] = value
-    return scores
+    return {
+        name: value
+        for name, expression in score_queries(workload).items()
+        for _, value in query(url, expression)
+    }
 
 
 def gate(scores):
@@ -109,18 +142,20 @@ def gate(scores):
 
     Every check states what must hold, so a NaN score fails it.
     """
-    model, baseline = scores.get("timestral", {}), scores.get("baseline", {})
-    if set(model) != set(SCORES) or set(baseline) != set(SCORES):
-        return ["no Timestral and baseline scores for this workload"]
-    fewest, most = sorted((model["slots"], baseline["slots"]))
+    if len(scores) < 5:
+        return ["too few slots that both policies scored"]
+    week = SimpleNamespace(**scores)
     checks = {
-        f"scored slots are below {MIN_COVERAGE:.0%} of seven days": fewest
-        >= MIN_COVERAGE * SLOTS,
-        "the policies scored different slots": fewest >= 0.99 * most,
-        "Timestral exceeds its budget more often than the baseline": model["exceeded"]
-        <= baseline["exceeded"],
-        "Timestral wastes no less headroom than the baseline": model["surplus"]
-        < baseline["surplus"],
+        f"Timestral scored {week.scored:.1%} of the baseline's slots": week.scored
+        >= MIN_SCORED,
+        f"the policies share {week.half_days:.0f} of 14 half-days": week.half_days
+        >= MIN_HALF_DAYS,
+        f"Timestral exceeds its budget in {week.exceeded:.1%} of slots": week.exceeded
+        <= MAX_EXCEEDED,
+        "Timestral exceeds its budget more often than the baseline": week.extra_exceeded
+        <= MAX_EXTRA_EXCEEDED,
+        "Timestral can waste as much headroom as the baseline": week.extra_surplus_mib
+        < 0,
     }
     return [reason for reason, holds in checks.items() if not holds]
 
@@ -226,7 +261,9 @@ def main(env):
     rows = []
     for workload in config["workloads"]:
         row = recommend(workload, read_usage(url, workload), margin)
-        row["gate"] = gate(read_scores(url, workload))
+        scores = read_scores(url, workload)
+        row["gate"] = gate(scores)
+        row["scores"] = {name: round(value, 3) for name, value in scores.items()}
         rows.append((workload, row))
         print(json.dumps(row), flush=True)
     if "ITSAPLAN_URL" in env:
