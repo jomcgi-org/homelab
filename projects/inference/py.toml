@@ -1,4 +1,4 @@
 [[binaries]]
 name = "serving_check"
 main = "serving_check.py"
-data = ["golden.json", "//projects/inference/chart"]
+data = ["//projects/inference/chart"]

@@ -86,13 +86,21 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
+          # A pod with wrong vectors gets no requests, and an upgrade then keeps the
+          # old pod. The command holds the golden vectors, so an old pod that starts
+          # again during the upgrade still has its own.
           startupProbe:
-            httpGet:
-              path: /health
-              port: http
-            periodSeconds: 2
-            timeoutSeconds: 2
-            failureThreshold: 150
+            exec:
+              command:
+                - python3
+                - -I
+                - -c
+                - {{ required "golden_check.py is missing" (.Files.Get "golden_check.py") | toJson }}
+                - http://127.0.0.1:8080
+                - {{ required "golden.json is missing" (.Files.Get "golden.json") | toJson }}
+            periodSeconds: 5
+            timeoutSeconds: 30
+            failureThreshold: 60
           readinessProbe:
             httpGet:
               path: /health
