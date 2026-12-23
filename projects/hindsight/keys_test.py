@@ -252,6 +252,12 @@ def test_network_policies_allow_only_the_known_peers(rendered):
     ]
     database = {NAMESPACE: "factory-db", "cnpg.io/cluster": "factory-db"}
     api = {NAME: "hindsight", "app.kubernetes.io/component": "api"}
+    dns = {NAMESPACE: "kube-system", "k8s:k8s-app": "kube-dns"}
+    outside = [
+        {"matchName": "api.github.com"},
+        {"matchName": "api.anthropic.com"},
+        {"matchName": "openrouter.ai"},
+    ]
     assert policies == {
         ("hindsight", "hindsight"): {
             "endpointSelector": {"matchLabels": {NAME: "hindsight"}},
@@ -262,13 +268,15 @@ def test_network_policies_allow_only_the_known_peers(rendered):
             "egress": [
                 {"toEndpoints": [{"matchLabels": database}], "toPorts": tcp("5432")},
                 {
-                    "toFQDNs": [
-                        {"matchName": "api.github.com"},
-                        {"matchName": "api.anthropic.com"},
-                        {"matchName": "openrouter.ai"},
+                    "toEndpoints": [{"matchLabels": dns}],
+                    "toPorts": [
+                        {
+                            "ports": [{"port": "53", "protocol": "ANY"}],
+                            "rules": {"dns": outside},
+                        }
                     ],
-                    "toPorts": tcp("443"),
                 },
+                {"toFQDNs": outside, "toPorts": tcp("443")},
             ],
         },
         ("hindsight", "hindsight-keys"): {

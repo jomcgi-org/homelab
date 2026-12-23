@@ -7,6 +7,7 @@ filegroup(
         "//projects/bosun/chart:__pkg__",
         "//projects/factory/db:__pkg__",
         "//projects/home-cluster/platform/authentik/chart:__pkg__",
+        "//projects/home-cluster/platform/network-policy/tests:__pkg__",
         "//projects/personal-mcp/chart:__pkg__",
     ],
 )

@@ -65,6 +65,7 @@ py_test(
         "kustomization.yaml",
         "mosquitto.conf",
         "mosquitto.yaml",
+        "zigbee2mqtt.yaml",
     ],
     deps = [
         "@pip//pytest",

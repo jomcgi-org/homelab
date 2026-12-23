@@ -47,6 +47,27 @@ helm.sh/resource-policy: keep
 {{- if or .Values.broker.enabled .Values.v2.enabled -}}true{{- end -}}
 {{- end }}
 
+{{/*
+Egress to outside names on 443, for the list of names in the context. The DNS
+rule has the same names, so the pod does not depend on the wildcard in the
+cluster baseline (HOME-1058).
+*/}}
+{{- define "factory.outsideEgress" -}}
+{{- $names := list -}}
+{{- range . }}{{ $names = append $names (dict "matchName" .) }}{{ end -}}
+- toEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: kube-system
+        k8s:k8s-app: kube-dns
+  toPorts:
+    - ports: [{port: "53", protocol: ANY}]
+      rules:
+        dns: {{ toJson $names }}
+- toFQDNs: {{ toJson $names }}
+  toPorts:
+    - ports: [{port: "443", protocol: TCP}]
+{{- end }}
+
 {{/* The pod's imagePullSecrets for private first-party images. */}}
 {{- define "factory.imagePullSecrets" -}}
 {{- if .Values.imagePullSecret.enabled }}

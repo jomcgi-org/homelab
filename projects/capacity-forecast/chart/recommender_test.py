@@ -568,17 +568,16 @@ def test_the_default_job_is_a_dry_run_without_credentials():
     assert script.strip() == SCRIPT.read_text().strip()
 
 
-def allow(namespace, labels, port, protocol="TCP"):
+def allow(namespace, labels, port):
     peer = {"matchLabels": {"k8s:io.kubernetes.pod.namespace": namespace, **labels}}
     return {
         "toEndpoints": [peer],
-        "toPorts": [{"ports": [{"port": port, "protocol": protocol}]}],
+        "toPorts": [{"ports": [{"port": port, "protocol": "TCP"}]}],
     }
 
 
 READS = [
     allow("prometheus", {"app.kubernetes.io/name": "prometheus"}, "9090"),
-    allow("kube-system", {"k8s-app": "kube-dns"}, "53", "ANY"),
 ]
 
 
@@ -590,7 +589,7 @@ def egress(docs):
     return policy["spec"]["egress"]
 
 
-def test_the_default_job_reaches_prometheus_and_dns_only():
+def test_the_default_job_reaches_prometheus_only():
     docs = objects()
     assert egress(docs) == READS
     pod, _, env, _ = job(docs)

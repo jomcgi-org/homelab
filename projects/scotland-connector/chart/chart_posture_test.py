@@ -515,6 +515,22 @@ def test_warning_producer_publishes_to_its_garage_claim(docs) -> None:
     }
     assert policy["spec"]["egress"] == [
         {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "kube-system",
+                        "k8s:k8s-app": "kube-dns",
+                    }
+                }
+            ],
+            "toPorts": [
+                {
+                    "ports": [{"port": "53", "protocol": "ANY"}],
+                    "rules": {"dns": [{"matchName": "www.metoffice.gov.uk"}]},
+                }
+            ],
+        },
+        {
             "toFQDNs": [{"matchName": "www.metoffice.gov.uk"}],
             "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
         },

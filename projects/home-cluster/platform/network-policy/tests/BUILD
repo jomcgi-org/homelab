@@ -6,6 +6,9 @@ py_test(
     # The chart targets carry their own Python tests; collect only this file.
     args = ["$(rootpath policies_test.py)"],
     data = [
+        "//projects/bosun/chart",
+        "//projects/bosun/deploy:deploy_values",
+        "//projects/capacity-forecast/chart",
         "//projects/factory/chart",
         "//projects/factory/db/resources:network-policy.yaml",
         "//projects/factory/deploy:deploy_values",

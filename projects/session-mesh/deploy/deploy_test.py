@@ -489,7 +489,6 @@ def test_cilium_allows_only_internal_peers():
         "edge",
     )
     factory = ("factory", name, "factory-broker")
-    dns = ("kube-system", "k8s:k8s-app", "kube-dns")
     cluster = {("4000", "TCP"), ("4369", "TCP"), ("9100", "TCP")}
     ingress, egress, jobs = {}, {}, {}
     for policy in policies:
@@ -514,7 +513,6 @@ def test_cilium_allows_only_internal_peers():
         assert role not in ingress
         ingress[role] = _peers(spec["ingress"], "fromEndpoints")
         egress[role] = _peers(spec["egress"], "toEndpoints")
-        assert egress[role].pop(dns) == {("53", "TCP"), ("53", "UDP")}
 
     assert jobs == {
         job: {

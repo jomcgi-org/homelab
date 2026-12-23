@@ -96,6 +96,22 @@ def test_default_chart_is_staged_off_and_isolated():
     ]
     assert netpol["egress"] == [
         {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "kube-system",
+                        "k8s:k8s-app": "kube-dns",
+                    }
+                }
+            ],
+            "toPorts": [
+                {
+                    "ports": [{"port": "53", "protocol": "ANY"}],
+                    "rules": {"dns": [{"matchName": "openrouter.ai"}]},
+                }
+            ],
+        },
+        {
             "toFQDNs": [{"matchName": "openrouter.ai"}],
             "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}],
         },
