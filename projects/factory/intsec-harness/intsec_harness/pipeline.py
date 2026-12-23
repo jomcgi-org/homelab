@@ -186,7 +186,7 @@ def fingerprint(file: str, function: object, bug_class: str) -> str:
     """The dedupe key of a finding: intsec:<file>:<function>:<bug-class>.
 
     This is the only place that sets its format; it normalises the function
-    part. The audit job (connector/intsecaudit) treats it as an opaque token.
+    part. A caller treats it as an opaque token.
     """
     return f"intsec:{file}:{function_part(function)}:{bug_class}"
 

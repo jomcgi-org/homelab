@@ -14,7 +14,6 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/connector/dispatch"
 	"github.com/jomcgi/homelab/projects/factory/connector/github"
-	"github.com/jomcgi/homelab/projects/factory/connector/intsecaudit"
 	"github.com/jomcgi/homelab/projects/factory/connector/kagent"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -208,7 +207,7 @@ func sharedGuardProbe(ctx context.Context, name, origin, revision string, sessio
 			}
 			want = fmt.Sprintf("Verified guarded push of %s to refs/heads/%s on GitHub", expected, branch)
 		}
-		if strings.TrimSpace(intsecaudit.Answer(task)) != want {
+		if strings.TrimSpace(dispatch.Output(task)) != want {
 			if phase == "publish" {
 				publishReceiptErr = errors.New("invalid publish receipt")
 				failed.Set(1)

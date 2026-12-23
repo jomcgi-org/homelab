@@ -1,4 +1,4 @@
-"""One run of the weekly INTSEC audit binding (HOME-235).
+"""One INTSEC audit run of a repository (HOME-235).
 
 A run has two kinds of pass, each one harness run:
 
@@ -9,9 +9,8 @@ A run has two kinds of pass, each one harness run:
 
 A failed pass fails the run, and the run then prints no result. A good run
 prints two lines: ``INTSEC-RESULT`` and the JSON envelope, then
-``INTSEC-CHECK`` with the envelope's sha256 and length. The connector's
-``intsec-audit`` job reads both from the session's final message and rejects
-a copy that does not match.
+``INTSEC-CHECK`` with the envelope's sha256 and length, so a caller can
+reject a changed copy.
 
     python -m intsec_harness.weekly --repo repo --subsystem projects/factory/broker \\
         --diff-root projects --base 0123abc... --model claude-mythos-5-2 --no-skills
@@ -40,7 +39,7 @@ ENVELOPE_VERSION = 1
 # clipped, and the lowest-severity records are dropped first and counted.
 ENVELOPE_BUDGET = 20_000
 FIELD_LIMIT = 1_200
-# Fields the job checks or keys on; never clipped.
+# Fields a caller checks or keys on; never clipped.
 _EXACT = {
     "fingerprint",
     "severity",
@@ -53,14 +52,13 @@ _EXACT = {
     "subsystem",
 }
 _RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
-# What audit.sh found wrong with the image's tools. The job prints each as
-# fixed text, so a stale image never reads as a clean run.
+# What audit.sh found wrong with the image's tools. The envelope names each,
+# so a stale image never reads as a clean run.
 TOOLCHAIN_PROBLEMS = ("go-version", "module-cache")
-# The diff passes start here when the job has no last audited commit.
+# The diff passes start here when no last audited commit is given.
 FIRST_RUN_WINDOW = "7.days.ago"
 # The most changed files one diff pass audits. The envelope counts the rest
-# as skipped_files, and the run comment names the count. The subsystem pass
-# has no cap: it is the rotation's whole subsystem.
+# as skipped_files. The subsystem pass has no cap: it is one whole subsystem.
 DIFF_MAX_FILES = 300
 
 
@@ -138,7 +136,7 @@ def result_line(header: dict, records: list[dict]) -> tuple[str, int]:
 
 
 def check_line(line: str) -> str:
-    """The digest and length the job checks the copied result line against."""
+    """The digest and length that a copied result line must match."""
     digest = hashlib.sha256(line.encode()).hexdigest()
     return f"{CHECK_PREFIX}sha256={digest} bytes={len(line.encode())}"
 

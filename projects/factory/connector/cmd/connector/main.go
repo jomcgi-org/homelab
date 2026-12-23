@@ -9,8 +9,6 @@
 //	                           running connector cancels its running turn and
 //	                           dequeues its PR; --by defaults to $USER
 //	connector recovery ...    inspect holds or attest operator fencing
-//	connector intsec-audit    run the weekly INTSEC audit once (HOME-235)
-//	connector intsec-triage   run the daily INTSEC triage once (HOME-86)
 package main
 
 import (
@@ -68,12 +66,6 @@ func main() {
 		err = runRevert(log)
 	case len(os.Args) == 2 && os.Args[1] == "reaper":
 		err = runReaper(log)
-	case len(os.Args) == 3 && os.Args[1] == "intsec-writer":
-		err = serveReminderWriter(os.Args[2])
-	case len(os.Args) == 2 && os.Args[1] == "intsec-audit":
-		err = runIntsecAudit(log)
-	case len(os.Args) == 2 && os.Args[1] == "intsec-triage":
-		err = runIntsecTriage(log)
 	case len(os.Args) > 1 && os.Args[1] == "recovery":
 		err = recoveryCLI(os.Args[2:])
 	case len(os.Args) == 3 && os.Args[1] == "drain-routes":

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One weekly INTSEC audit run in the audit binding's sandbox (HOME-235).
+# One INTSEC audit run in the harness sandbox (HOME-235).
 #
 #   audit.sh REPO MODEL SUBSYSTEM BASE KNOWN_FILE [DIFF_ROOT...]
 #
@@ -9,8 +9,7 @@
 # directory. The script fills the Go module cache from that directory, then
 # runs intsec_harness.weekly, which prints two lines: INTSEC-RESULT with the
 # envelope, and INTSEC-CHECK with its sha256 and length. On any error it
-# exits non-zero and prints one INTSEC-REASON line instead. The audit job
-# quotes that line in its failure comment (connector/intsecaudit).
+# exits non-zero and prints one INTSEC-REASON line instead.
 set -euo pipefail
 
 # oneline makes text one line of printable characters.
@@ -55,7 +54,7 @@ export CGO_ENABLED=0
 export GOFLAGS=-mod=readonly
 
 # A stale image must not read as a clean run: each problem goes into the
-# envelope, and the job names it in the run comment.
+# envelope.
 problems=()
 want="$(awk '$1 == "go" { print $2; exit }' "$repo/go.mod")"
 if [[ "$(go env GOVERSION)" != "go$want" ]]; then

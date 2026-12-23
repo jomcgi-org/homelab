@@ -1,7 +1,6 @@
-// Package semgreptriage is the Semgrep API write-back that services share:
-// the reviewer's PR-time triage (HOME-121) and the INTSEC triage
-// (HOME-86). The caller holds the key and chooses the finding ID itself;
-// model text never reaches the ID or the triage state.
+// Package semgreptriage is the Semgrep API write-back of the reviewer's
+// PR-time triage (HOME-121). The caller holds the key and chooses the
+// finding ID itself; model text never reaches the ID or the triage state.
 package semgreptriage
 
 import (
