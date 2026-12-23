@@ -164,7 +164,8 @@ type Meta struct {
 	// are dropped from it, and responses for the same inputs within the hour
 	// are identical.
 	AsOf string `json:"as_of"`
-	// ForecastFetchedAt is the newest MET Norway fetch in the snapshot.
+	// ForecastFetchedAt is the MET Norway fetch time that the writer gives the
+	// snapshot.
 	ForecastFetchedAt *string  `json:"forecast_fetched_at"`
 	DataVersion       string   `json:"data_version"`
 	MethodURL         string   `json:"method_url"`

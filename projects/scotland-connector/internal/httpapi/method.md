@@ -292,8 +292,10 @@ refused. Distances are great-circle approximations, accurate to well under
 
 ## Freshness
 
-`meta.forecast_fetched_at` is the older of the newest MET Norway fetches
-behind the answer; `meta.as_of` is the hour it is computed for. With warning
+`meta.forecast_fetched_at` is the MET Norway fetch time of the snapshot behind
+the answer, the older one when it uses two. At least half of the dark-sky sites
+have a forecast from then or later. Coverage follows the fetch time of each site
+and walk. `meta.as_of` is the hour the answer is computed for. With warning
 screening on, plan and light send `no-store` to browsers and Cloudflare, even
 when no active warning applies. A plan that includes walks also uses `no-store`
 when roadworks screening is on. Other successful plan and light answers allow

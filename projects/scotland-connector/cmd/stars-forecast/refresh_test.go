@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"io"
 	"net/http"
 	"slices"
 	"strconv"
@@ -45,8 +44,7 @@ func (p *provider) RoundTrip(*http.Request) (*http.Response, error) {
 	p.mu.Lock()
 	p.inFlight--
 	p.mu.Unlock()
-	body := io.NopCloser(strings.NewReader(`{"properties":{"timeseries":[]}}`))
-	return &http.Response{StatusCode: 200, Body: body, Header: http.Header{}}, nil
+	return clear(nil, 0)
 }
 
 func (p *provider) inFlightNow() int {
@@ -71,9 +69,9 @@ func TestRefreshRequestRate(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := &provider{hold: 100 * time.Millisecond}
 		client := &http.Client{Transport: p}
-		wait := pace()
+		limit := &pacer{gap: requestGap}
 		for range 2 {
-			if n := refresh(gridSites(40), map[string]forecast{}, wait, client); n != 40 {
+			if n := refresh(t.Context(), gridSites(40), map[string]forecast{}, limit, client); n != 40 {
 				t.Fatalf("refresh fetched %d of 40 sites", n)
 			}
 			time.Sleep(300 * time.Millisecond)
@@ -107,7 +105,7 @@ func TestRefreshInFlightCap(t *testing.T) {
 		done := make(chan int)
 		go func() {
 			// No pacing, so only the in-flight cap holds refresh back.
-			done <- refresh(gridSites(sites), map[string]forecast{}, func() {}, &http.Client{Transport: p})
+			done <- refresh(t.Context(), gridSites(sites), map[string]forecast{}, &pacer{}, &http.Client{Transport: p})
 		}()
 		for finished := range sites {
 			synctest.Wait()
