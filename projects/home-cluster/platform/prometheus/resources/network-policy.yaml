@@ -112,6 +112,9 @@ spec:
             k8s:io.kubernetes.pod.namespace: ate-system
             app.kubernetes.io/name: ate-exporter
         - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app.kubernetes.io/name: drive-exporter
+        - matchLabels:
             app.kubernetes.io/name: health-exporter
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: capacity-forecast
@@ -469,6 +472,27 @@ spec:
   endpointSelector:
     matchLabels:
       app.kubernetes.io/name: ate-exporter
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: prometheus
+            app.kubernetes.io/name: prometheus
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: drive-exporter
+  namespace: ate-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: drive-exporter
   ingress:
     - fromEndpoints:
         - matchLabels:

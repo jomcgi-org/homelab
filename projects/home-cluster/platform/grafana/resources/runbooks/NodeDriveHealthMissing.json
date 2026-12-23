@@ -1,0 +1,13 @@
+{
+  "graph": "count by (node) (drive_wear_ratio{node=~@node}) or 0 * max by (node) (up{job=\"kubelet-cadvisor\",node=~@node} == 1)",
+  "check": "count by (node) (drive_wear_ratio{node=~@node}) or 0 * max by (node) (up{job=\"kubelet-cadvisor\",node=~@node} == 1)",
+  "condition": "ge",
+  "limit": 1,
+  "steps": "The kubelet on {node} answers, but Prometheus gets no drive health from the node. NodeDriveWorn and NodeDriveFailing cannot fire for it.\n\n1. Find the exporter's pod on the node and read its log. The log gives the reason of each failed scrape:\nkubectl -n ate-system get pods -l app.kubernetes.io/name=drive-exporter -o wide\nkubectl -n ate-system logs <pod> --tail 20\n\n2. On the node, check that udisks2 runs and restart it if it does not:\nsystemctl status udisks2\n\n3. On the node, read the drive from udisks2. SmartUpdated must be less than an hour old. If no drive has the interface NVMe.Controller, the node has no NVMe drive, and the exporter does not read other drives:\nudisksctl dump | grep -E 'NVMe.Controller|Smart(Updated|CriticalWarning)'",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/drives.md"
+    }
+  ]
+}

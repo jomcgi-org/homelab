@@ -1,0 +1,21 @@
+{
+  "graph": "max by (warning) ({__name__=~\"drive_warning|drive_media_errors_total\",node=~@node,device=~@device})",
+  "check": "max by (warning) ({__name__=~\"drive_warning|drive_media_errors_total\",warning!=\"temperature\",node=~@node,device=~@device})",
+  "condition": "le",
+  "limit": 0,
+  "steps": "The drive {device} of {node} reports a fault, or it lost data that it could not correct. Its warnings mean:\n- degraded: the drive is no longer reliable. A drive can also report this at the end of its rated life, before it has an error.\n- spare: too few spare blocks are left.\n- readonly: the drive accepts no more writes.\n- volatile_mem: the backup of its write cache failed.\n\n1. In Grafana Explore, read the other values of the drive. It is urgent when drive_spare_ratio falls or drive_media_errors_total grows:\n{__name__=~\"drive_.+\",node=\"{node}\"}\n\n2. On the node, look for read and write errors:\njournalctl -k --since '7 days ago' | grep -iE 'nvme|i/o error|ext4-fs error'\n\n3. List the volumes on the node. They go away with the drive, so each one needs a copy on another node or a recent backup:\nkubectl get pv -o custom-columns='NAMESPACE:.spec.claimRef.namespace,CLAIM:.spec.claimRef.name,NODE:.spec.nodeAffinity.required.nodeSelectorTerms[*].matchExpressions[*].values[*]' | grep -w {node}\nA Postgres volume has a copy if its cluster has another ready instance (kubectl get clusters.postgresql.cnpg.io -A). The README section \"Replication and consistency\" says where Garage has its copies.\n\n4. If the node is a k3s server, check that the other servers are Ready (kubectl get nodes) and that EtcdSnapshotStale does not fire.\n\n5. Replace the drive and rebuild the node. Do one node at a time.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/drives.md"
+    },
+    {
+      "label": "Rebuild a node",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#bootstrap-and-rebuild"
+    },
+    {
+      "label": "Garage copies",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#replication-and-consistency"
+    }
+  ]
+}

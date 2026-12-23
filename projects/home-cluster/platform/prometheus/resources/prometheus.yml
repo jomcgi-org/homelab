@@ -609,6 +609,18 @@ scrape_configs:
       - source_labels: [__meta_kubernetes_pod_node_name]
         target_label: node
 
+  - job_name: drive-health
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [ate-system]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_name]
+        regex: drive-exporter;http
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_node_name]
+        target_label: node
+
   - job_name: otel-collector
     metric_name_escaping_scheme: underscores
     kubernetes_sd_configs:

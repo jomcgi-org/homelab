@@ -122,6 +122,11 @@ WEB, SIDECAR = (
     f'namespace="demo",pod="web-1",container="{name}"' for name in ("web", "sidecar")
 )
 ROOT_DISK = 'node:root_filesystem_usage:ratio{node="a"}'
+DRIVE = {"node": "a", "device": "nvme0n1"}
+DRIVE_LABELS = 'job="drive-health",node="a",device="nvme0n1"'
+DRIVE_WEAR = f"drive_wear_ratio{{{DRIVE_LABELS}}}"
+DRIVE_ERRORS = f"drive_media_errors_total{{{DRIVE_LABELS}}}"
+DRIVE_HOT = f'drive_warning{{{DRIVE_LABELS},warning="temperature"}}'
 OTEL = 'job="otel-collector",exporter="otlp/test"'
 OTEL_FAILED = f"otelcol_exporter_send_failed_spans{{{OTEL}}}"
 OTEL_SENT = f"otelcol_exporter_sent_spans{{{OTEL}}}"
@@ -152,6 +157,10 @@ RESUMES = 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-ser
         ("NodeDiskFilling", {"node": "a"}, {ROOT_DISK: "0.72x10"}, PASS),
         ("NodeDiskFilling", {"node": "a"}, {ROOT_DISK: "0.721x10"}, FAIL),
         ("NodeDiskMetricsMissing", {"node": "a"}, {ROOT_DISK: "0.5x10"}, PASS),
+        ("NodeDriveWorn", DRIVE, {DRIVE_WEAR: "0.79x10"}, PASS),
+        ("NodeDriveHealthMissing", {"node": "a"}, {DRIVE_WEAR: "0.79x10"}, PASS),
+        # A hot drive is not a failing one.
+        ("NodeDriveFailing", DRIVE, {DRIVE_ERRORS: "0x10", DRIVE_HOT: "1x10"}, PASS),
         # Another pod's crash loop is not this pod's.
         *(
             (

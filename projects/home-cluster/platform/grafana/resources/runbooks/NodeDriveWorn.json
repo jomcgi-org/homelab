@@ -1,0 +1,21 @@
+{
+  "graph": "drive_wear_ratio{node=~@node,device=~@device}",
+  "check": "drive_wear_ratio{node=~@node,device=~@device}",
+  "condition": "lt",
+  "limit": 0.8,
+  "steps": "The drive {device} of {node} has used most of the writes that its maker rates it for. It can work for longer, also above 100%, but a failure becomes more likely.\n\n1. In Grafana Explore, read how many days are left until 100% at the write rate of the last day:\n(1 - drive_wear_ratio) * drive_written_bytes_total / (drive_wear_ratio * rate(drive_written_bytes_total[1d]) * 86400)\n\n2. On the node, find the processes that write most. Move them to another node, or make them write less:\npidstat -d 30 4\n\n3. Get a drive of the same size or a larger one. The alert names the present model.\n\n4. List the volumes on the node. They go away with the drive, so each one needs a copy on another node or a recent backup:\nkubectl get pv -o custom-columns='NAMESPACE:.spec.claimRef.namespace,CLAIM:.spec.claimRef.name,NODE:.spec.nodeAffinity.required.nodeSelectorTerms[*].matchExpressions[*].values[*]' | grep -w {node}\nA Postgres volume has a copy if its cluster has another ready instance (kubectl get clusters.postgresql.cnpg.io -A). The README section \"Replication and consistency\" says where Garage has its copies.\n\n5. If the node is a k3s server, check that the other servers are Ready (kubectl get nodes) and that EtcdSnapshotStale does not fire.\n\n6. Replace the drive and rebuild the node. Do one node at a time.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/drives.md"
+    },
+    {
+      "label": "Rebuild a node",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#bootstrap-and-rebuild"
+    },
+    {
+      "label": "Garage copies",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#replication-and-consistency"
+    }
+  ]
+}

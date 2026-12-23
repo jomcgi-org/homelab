@@ -1,0 +1,104 @@
+rule_files: [drives.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: a drive is worn from 80% of its rated life on
+    interval: 1m
+    input_series:
+      # The exporter's pod is replaced after 30 minutes.
+      - series: 'drive_wear_ratio{job="drive-health",node="a",instance="192.0.2.1:8080",device="nvme0n1",model="M 1"}'
+        values: "0.79x4 0.8x24 stale"
+      - series: 'drive_wear_ratio{job="drive-health",node="a",instance="192.0.2.2:8080",device="nvme0n1",model="M 1"}'
+        values: "_x35 0.8x4"
+      - series: 'drive_wear_ratio{job="drive-health",node="b",instance="192.0.2.3:8080",device="nvme0n1",model="M 1"}'
+        values: "0.79x140"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: NodeDriveWorn
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: NodeDriveWorn
+        exp_alerts: &worn
+          - exp_labels: { node: a, device: nvme0n1, model: "M 1", severity: warning }
+            exp_annotations:
+              summary: "a's drive nvme0n1 (M 1) has used 80% of its rated life (threshold 80%)"
+              action: "Plan a replacement of the drive, and move heavy writers off the node until then."
+              graph: 'drive_wear_ratio{node="a",device="nvme0n1"}'
+              threshold: "0.8"
+              runbook: "https://factory-runbooks.jomcgi.dev/NodeDriveWorn"
+      # The same alert goes on while no pod answers.
+      - eval_time: 33m
+        alertname: NodeDriveWorn
+        exp_alerts: *worn
+      - eval_time: 38m
+        alertname: NodeDriveWorn
+        exp_alerts: *worn
+
+  - name: a drive that reports a fault or lost data is failing
+    interval: 1m
+    input_series:
+      - series: 'drive_warning{job="drive-health",node="a",instance="192.0.2.1:8080",device="nvme0n1",model="M 1",warning="degraded"}'
+        values: "0x4 1x20"
+      - series: 'drive_warning{job="drive-health",node="a",instance="192.0.2.1:8080",device="nvme0n1",model="M 1",warning="spare"}'
+        values: "0x25"
+      - series: 'drive_media_errors_total{job="drive-health",node="a",instance="192.0.2.1:8080",device="nvme0n1",model="M 1"}'
+        values: "0x25"
+      - series: 'drive_media_errors_total{job="drive-health",node="b",instance="192.0.2.2:8080",device="nvme0n1",model="M 2"}'
+        values: "0x4 3x20"
+      # A hot drive is not a failing one.
+      - series: 'drive_warning{job="drive-health",node="b",instance="192.0.2.2:8080",device="nvme0n1",model="M 2",warning="temperature"}'
+        values: "1x25"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: NodeDriveFailing
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: NodeDriveFailing
+        exp_alerts: &failing
+          - exp_labels: { node: a, device: nvme0n1, model: "M 1", warning: degraded, severity: critical }
+            exp_annotations:
+              summary: "a's drive nvme0n1 (M 1) reports the warning \"degraded\""
+              action: "Check the other copies of the node's data, then replace the drive."
+              graph: 'max by (warning) ({__name__=~"drive_warning|drive_media_errors_total",node="a",device="nvme0n1"})'
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/NodeDriveFailing"
+          - exp_labels: { node: b, device: nvme0n1, model: "M 2", severity: critical }
+            exp_annotations:
+              summary: "b's drive nvme0n1 (M 2) reports 3 data errors that it could not correct (threshold 0)"
+              action: "Check the other copies of the node's data, then replace the drive."
+              graph: 'max by (warning) ({__name__=~"drive_warning|drive_media_errors_total",node="b",device="nvme0n1"})'
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/NodeDriveFailing"
+      # The same alerts go on for an hour without values.
+      - eval_time: 60m
+        alertname: NodeDriveFailing
+        exp_alerts: *failing
+
+  - name: a node without drive health alerts while its kubelet answers
+    interval: 1m
+    input_series:
+      - series: 'up{job="kubelet-cadvisor",node="a"}'
+        values: "1x70"
+      - series: 'drive_wear_ratio{job="drive-health",node="a",instance="192.0.2.1:8080",device="nvme0n1",model="M 1"}'
+        values: "0.1x5 stale"
+      # b answers, and c is down.
+      - series: 'up{job="kubelet-cadvisor",node="b"}'
+        values: "1x70"
+      - series: 'drive_wear_ratio{job="drive-health",node="b",instance="192.0.2.2:8080",device="nvme0n1",model="M 1"}'
+        values: "0.1x70"
+      - series: 'up{job="kubelet-cadvisor",node="c"}'
+        values: "0x70"
+    alert_rule_test:
+      - eval_time: 65m
+        alertname: NodeDriveHealthMissing
+        exp_alerts: []
+      - eval_time: 66m
+        alertname: NodeDriveHealthMissing
+        exp_alerts:
+          - exp_labels: { node: a, severity: warning }
+            exp_annotations:
+              summary: "Prometheus has no drive health for a, so NodeDriveWorn and NodeDriveFailing cannot fire"
+              action: "Read the log of the node's drive-exporter pod in ate-system, and check udisks2 on the node."
+              graph: 'count(drive_wear_ratio{node="a"}) or vector(0)'
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/NodeDriveHealthMissing"
