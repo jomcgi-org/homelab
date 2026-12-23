@@ -32,11 +32,77 @@ const query = `SELECT t.slug,
  jsonb_build_object('slug',slug,'title',title,'short_title',short_title,'subtitle',subtitle,'default_image',default_image),
  jsonb_build_object('slug',slug,'title',title,'short_title',short_title,'subtitle',subtitle,'tz',timezone,'default_image',default_image,'default_zoom',default_zoom,'days',days,'highlights',highlights,'stats',stats),
  coalesce((SELECT jsonb_agg(jsonb_build_object('id',p.id,'lat',p.lat,'lng',p.lng,'taken_at',p.taken_at,
- 'image',p.image,'source',p.source,'tags',p.tags,'elevation',p.elevation,
- 'light_value',p.light_value,'iso',p.iso,'shutter_speed',p.shutter_speed,
+ 'image',p.image,'tags',p.tags,'elevation',p.elevation,
+ 'iso',p.iso,'shutter_speed',p.shutter_speed,
  'aperture',p.aperture,'focal_length_35mm',p.focal_length_35mm) ORDER BY p.taken_at,p.id)
  FROM trips.points p INNER JOIN trips.public_points a USING(trip_slug,id) WHERE p.trip_slug=t.slug),'[]')
  FROM trips.trips t INNER JOIN trips.public_trips a USING(slug) ORDER BY t.slug DESC`
+
+var dayNumber = regexp.MustCompile(`^[1-9][0-9]{0,3}$`)
+
+// keep copies the named fields of a JSON object that hold a T. A value of
+// another type is an error, because it can carry text that nobody approved.
+func keep[T string | float64](out object, in any, names ...string) error {
+	fields, ok := in.(object)
+	if !ok && in != nil {
+		return fmt.Errorf("found %T, want an object", in)
+	}
+	for _, name := range names {
+		switch value := fields[name].(type) {
+		case nil:
+		case T:
+			out[name] = value
+		default:
+			return fmt.Errorf("%s holds %T, want %T", name, value, *new(T))
+		}
+	}
+	return nil
+}
+
+// publicTrip reduces the days, highlights and stats columns to the fields that
+// the site reads (Trip in projects/jomcgi-site/web/src/trips-types.ts). The
+// columns accept any JSON, and trips keep notes and comments there.
+func publicTrip(raw json.RawMessage) (json.RawMessage, error) {
+	var trip object
+	if err := json.Unmarshal(raw, &trip); err != nil {
+		return nil, err
+	}
+	var open struct {
+		Days       map[string]any
+		Highlights []any
+		Stats      any
+	}
+	if err := json.Unmarshal(raw, &open); err != nil {
+		return nil, err
+	}
+	days, highlights, stats := object{}, []object{}, object{}
+	for number, value := range open.Days {
+		if !dayNumber.MatchString(number) {
+			continue
+		}
+		day := object{}
+		if err := keep[string](day, value, "label"); err != nil {
+			return nil, fmt.Errorf("day %s: %w", number, err)
+		}
+		days[number] = day
+	}
+	for i, value := range open.Highlights {
+		highlight := object{}
+		err := keep[string](highlight, value, "id", "title", "image")
+		if err == nil {
+			err = keep[float64](highlight, value, "day")
+		}
+		if err != nil {
+			return nil, fmt.Errorf("highlight %d: %w", i, err)
+		}
+		highlights = append(highlights, highlight)
+	}
+	if err := keep[float64](stats, open.Stats, "coldest_temp"); err != nil {
+		return nil, fmt.Errorf("stats: %w", err)
+	}
+	trip["days"], trip["highlights"], trip["stats"] = days, highlights, stats
+	return json.Marshal(trip)
+}
 
 func write(root, name string, data any) (string, error) {
 	body, err := json.Marshal(data)
@@ -205,6 +271,9 @@ func export(ctx context.Context, db *sql.DB, root string) error {
 		var entry, trip, points json.RawMessage
 		if err := rows.Scan(&slug, &entry, &trip, &points); err != nil {
 			return err
+		}
+		if trip, err = publicTrip(trip); err != nil {
+			return fmt.Errorf("trip %s: %w", slug, err)
 		}
 		var meta struct {
 			DefaultImage string `json:"default_image"`
