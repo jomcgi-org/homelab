@@ -472,84 +472,6 @@
     },
     {
       "type": "timeseries",
-      "title": "Organic adoption per turn ($window rolling)",
-      "description": "Calls and distinct Mandoline-using sessions normalized by accepted coding turns and completed reviews. Note: `factory_connector_sends_total` covers all coding bindings.",
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum(increase(factory_mandoline_calls_total{role=\"coder\"}[$window])) / clamp_min(sum(increase(factory_connector_sends_total{outcome=\"accepted\"}[$window])), 1)",
-          "refId": "A",
-          "legendFormat": "coder calls / turn"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum(increase(factory_mandoline_calls_total{role=\"reviewer\"}[$window])) / clamp_min(sum(increase(factory_reviewer_reviews_completed_total[$window])), 1)",
-          "refId": "B",
-          "legendFormat": "reviewer calls / review"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum(increase(factory_mandoline_active_actors_total{role=\"coder\"}[$window])) / clamp_min(sum(increase(factory_connector_sends_total{outcome=\"accepted\"}[$window])), 1)",
-          "refId": "C",
-          "legendFormat": "coder sessions / turn"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum(increase(factory_mandoline_active_actors_total{role=\"reviewer\"}[$window])) / clamp_min(sum(increase(factory_reviewer_reviews_completed_total[$window])), 1)",
-          "refId": "D",
-          "legendFormat": "reviewer sessions / review"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "decimals": 2,
-          "min": 0,
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 10,
-            "showPoints": "never"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": ["mean", "lastNotNull"]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "id": 7,
-      "gridPos": {
-        "x": 0,
-        "y": 4,
-        "w": 12,
-        "h": 8
-      },
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      }
-    },
-    {
-      "type": "timeseries",
       "title": "Functional yield over time by role ($window rolling)",
       "description": "Rolling share of calls that returned non-empty results, split by role.",
       "targets": [
@@ -589,9 +511,9 @@
       },
       "id": 8,
       "gridPos": {
-        "x": 12,
+        "x": 0,
         "y": 4,
-        "w": 12,
+        "w": 24,
         "h": 8
       },
       "datasource": {

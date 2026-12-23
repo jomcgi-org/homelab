@@ -2882,14 +2882,6 @@ place. On the session host, read reviewer logs with the sessions kubeconfig:
 KUBECONFIG=~/.kube/factory-sessions.yaml kubectl -n factory logs deploy/factory-reviewer --tail=100
 ```
 
-With Grafana viewer access, open the [Factory agents dashboard](platform/grafana/resources/dashboards/factory-agents.json)
-and check **Reviews in flight**. The **Reviewer** section shows completed reviews,
-findings and errors. [Prometheus](platform/prometheus/resources/prometheus.yml)
-scrapes the reviewer on port 9090. Viewing those metrics needs no kubectl
-port-forward; the [sessions role](platform/kube-access/resources/sessions.yaml)
-grants `pods/portforward` only to the tracker relay and
-`jomcgi-site-dev/site-preview-0` (HOME-877).
-
 Disable through a deploy-values PR setting `reviewer.enabled: false`.
 ArgoCD removes the service and its network grants; the ServiceAccount and
 review namespaces remain kept to preserve identity and state. Existing
