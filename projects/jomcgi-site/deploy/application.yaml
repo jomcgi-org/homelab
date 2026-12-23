@@ -17,7 +17,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: jomcgi-site
-    targetRevision: 0.266.0
+    targetRevision: 0.267.55
     helm:
       releaseName: jomcgi-site-dev
   destination:
