@@ -938,12 +938,103 @@ def test_host_observer_requires_readable_descriptors(node):
     session = node["tmp"] / "scratch"
     (fd / "4").symlink_to(session / "held-file")
     assert busy(os.fsencode(session), proc)
-    fd.chmod(0)
-    try:
-        with pytest.raises(PermissionError):
-            busy(os.fsencode(session), proc)
-    finally:
-        fd.chmod(0o700)
+    # With mode 0400 the scan can list the descriptors, but not read them.
+    for path, mode in ((fd, 0), (fd, 0o400), (proc / "123/maps", 0)):
+        path.chmod(mode)
+        try:
+            with pytest.raises(PermissionError):
+                busy(os.fsencode(session), proc)
+        finally:
+            path.chmod(0o700)
+
+
+@pytest.mark.parametrize(
+    "listings,used",
+    [
+        ([["1", "456", "123"]], True),
+        ([["1", "123"], ["1", "124"], ["1", "456"]], True),
+        ([["1", "123"], ["1", "124"], ["1"]], False),
+    ],
+    ids=["in-the-first-listing", "started-by-one-that-ended", "idle"],
+)
+def test_host_observer_reads_every_process(tmp_path, monkeypatch, listings, used):
+    """Process 456 uses path, 1 works next to it, and 123 and 124 ended unread."""
+    busy = runpy.run_path(str(SCRIPT.with_name("scratch-observer.py")))["busy"]
+    proc, session = tmp_path / "proc", tmp_path / "scratch"
+    for pid, cwd in (("1", tmp_path / "scratch-2"), ("456", session)):
+        (proc / pid / "task" / pid / "fd").mkdir(parents=True)
+        (proc / pid / "task" / pid / "cwd").symlink_to(cwd)
+        (proc / pid / "maps").touch()
+    listdir = os.listdir
+    monkeypatch.setattr(
+        os, "listdir", lambda path: listings.pop(0) if path == proc else listdir(path)
+    )
+    assert busy(os.fsencode(session), proc) is used
+    assert not listings
+
+
+def test_host_observer_gives_up_on_endless_new_processes(tmp_path, monkeypatch):
+    busy = runpy.run_path(str(SCRIPT.with_name("scratch-observer.py")))["busy"]
+    pids = map(str, range(1, 10_000))
+    monkeypatch.setattr(os, "listdir", lambda path: [next(pids)])
+    with pytest.raises(OSError, match="faster than the scan"):
+        busy(b"/nowhere", tmp_path)
+
+
+@pytest.mark.parametrize("step", ["maps", "task", "fd", "cwd"])
+def test_host_observer_ignores_a_process_that_ends(tmp_path, monkeypatch, step):
+    """Linux can answer ESRCH at each step when the process ends in it."""
+    busy = runpy.run_path(str(SCRIPT.with_name("scratch-observer.py")))["busy"]
+    proc = tmp_path / "proc"
+    proc.mkdir()
+    with subprocess.Popen(["sleep", "60"]) as process:
+        (proc / str(process.pid)).symlink_to(f"/proc/{process.pid}")
+
+        def ending(call):
+            def ended(path, *mode):
+                result = call(path, *mode)
+                if os.path.basename(path) == os.fsencode(step):
+                    process.kill()
+                    process.wait()
+                    if step != "maps":  # Its next read gives a real ESRCH.
+                        raise ProcessLookupError(path)
+                return result
+
+            return ended
+
+        monkeypatch.setitem(busy.__globals__, "open", ending(open))
+        monkeypatch.setattr(os, "listdir", ending(os.listdir))
+        monkeypatch.setattr(os, "readlink", ending(os.readlink))
+        try:
+            assert busy(os.fsencode(tmp_path), proc) is False
+            assert process.returncode is not None, "the scan never reached the step"
+        finally:
+            process.kill()
+
+
+@pytest.mark.parametrize("step", ["fd", "cwd"])
+def test_host_observer_reads_the_other_threads(tmp_path, monkeypatch, step):
+    busy = runpy.run_path(str(SCRIPT.with_name("scratch-observer.py")))["busy"]
+    proc, session = tmp_path / "proc", tmp_path / "scratch"
+    for thread in ("123", "456"):
+        (proc / "123/task" / thread / "fd").mkdir(parents=True)
+        (proc / "123/task" / thread / "cwd").symlink_to(session)
+    (proc / "123/maps").touch()
+    ended = []
+
+    def ending(call):
+        def first_thread_ends(path):
+            if not ended and os.path.basename(path) == os.fsencode(step):
+                ended.append(path)
+                raise ProcessLookupError(path)
+            return call(path)
+
+        return first_thread_ends
+
+    monkeypatch.setattr(os, "listdir", ending(os.listdir))
+    monkeypatch.setattr(os, "readlink", ending(os.readlink))
+    assert busy(os.fsencode(session), proc)
+    assert ended
 
 
 def test_host_observer_keeps_closed_descriptor_mapping(tmp_path):

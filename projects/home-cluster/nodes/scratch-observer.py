@@ -6,41 +6,57 @@ import socket
 import subprocess
 
 
-def busy(path, proc="/proc"):
+# What Linux answers for a process, thread or descriptor that is gone.
+GONE = (FileNotFoundError, ProcessLookupError)
+
+
+def uses(process, path):
+    """Return whether a process maps, opens or works in path."""
     prefix = path + b"/"
-    for pid in os.listdir(proc):
-        if not pid.isdecimal():
-            continue
-        tasks = os.fsencode(f"{proc}/{pid}/task")
-        try:
-            with open(os.fsencode(f"{proc}/{pid}/maps"), "rb") as mappings:
-                for mapping in mappings:
-                    fields = mapping.rstrip(b"\n").split(None, 5)
-                    if len(fields) == 6 and (
-                        fields[5] == path or fields[5].startswith(prefix)
-                    ):
-                        return True
-            threads = os.listdir(tasks)
-        except FileNotFoundError:
-            if os.path.exists(f"{proc}/{pid}"):
-                raise
-            continue
-        for thread in threads:
-            base = tasks + b"/" + thread
-            try:
-                descriptors = os.listdir(base + b"/fd")
-            except FileNotFoundError:
-                continue
-            links = [base + b"/cwd"]
-            links.extend(base + b"/fd/" + fd for fd in descriptors)
-            for link in links:
-                try:
-                    target = os.readlink(link)
-                except FileNotFoundError:
-                    continue
-                if target == path or target.startswith(prefix):
+    try:
+        with open(process + b"/maps", "rb") as mappings:
+            for mapping in mappings:
+                fields = mapping.rstrip(b"\n").split(None, 5)
+                if len(fields) == 6 and (
+                    fields[5] == path or fields[5].startswith(prefix)
+                ):
                     return True
+        threads = os.listdir(process + b"/task")
+    except GONE:
+        if os.path.exists(process):
+            raise
+        return False
+    for thread in threads:
+        base = process + b"/task/" + thread
+        try:
+            descriptors = os.listdir(base + b"/fd")
+        except GONE:
+            continue
+        links = [base + b"/cwd"]
+        links.extend(base + b"/fd/" + fd for fd in descriptors)
+        for link in links:
+            try:
+                target = os.readlink(link)
+            except GONE:
+                continue
+            if target == path or target.startswith(prefix):
+                return True
     return False
+
+
+def busy(path, proc="/proc"):
+    """Return whether any process maps, opens or works in path."""
+    seen = set()
+    # A process can start a child in path and end before its turn. Read the new
+    # processes too, until a listing has none.
+    for _ in range(100):
+        new = [pid for pid in os.listdir(proc) if pid.isdecimal() and pid not in seen]
+        if not new:
+            return False
+        if any(uses(os.fsencode(f"{proc}/{pid}"), path) for pid in new):
+            return True
+        seen.update(new)
+    raise OSError("processes start faster than the scan reads them")
 
 
 def main():
