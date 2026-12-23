@@ -8,30 +8,31 @@ tests:
   # A root filesystem over 72% by df for 10 min is a warning, and over 78%
   # for 5 min is also critical. df reads cAdvisor's ratio divided by 0.95.
   # "critical" (84.2%) fires both. "filling" (75.8%) fires the warning only.
-  # "healthy" (68.4%) and the other devices (/boot, a loop device, and another
-  # mount that is over the threshold) fire neither.
+  # It is a worker, whose root filesystem is a partition of the disk.
+  # "healthy" (68.4%) and the other devices (a full /boot and a full loop
+  # device) fire neither.
   - interval: 1m
     input_series:
       - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="critical", device="/dev/mapper/ubuntu--vg-ubuntu--lv"}'
-        values: "80x30"
+        values: "80e9x30"
       - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="critical", device="/dev/mapper/ubuntu--vg-ubuntu--lv"}'
-        values: "100x30"
+        values: "100e9x30"
       - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="healthy", device="/dev/mapper/ubuntu--vg-ubuntu--lv"}'
-        values: "65x30"
+        values: "65e9x30"
       - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="healthy", device="/dev/mapper/ubuntu--vg-ubuntu--lv"}'
-        values: "100x30"
+        values: "100e9x30"
       - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="healthy", device="/dev/nvme0n1p2"}'
-        values: "90x30"
+        values: "2e9x30"
       - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="healthy", device="/dev/nvme0n1p2"}'
-        values: "100x30"
-      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="filling", device="/dev/mapper/ubuntu--vg-ubuntu--lv"}'
-        values: "72x30"
-      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="filling", device="/dev/mapper/ubuntu--vg-ubuntu--lv"}'
-        values: "100x30"
+        values: "2e9x30"
+      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="filling", device="/dev/nvme0n1p2"}'
+        values: "72e9x30"
+      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="filling", device="/dev/nvme0n1p2"}'
+        values: "100e9x30"
       - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="critical", device="/dev/loop0"}'
-        values: "100x30"
+        values: "100e9x30"
       - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="critical", device="/dev/loop0"}'
-        values: "100x30"
+        values: "100e9x30"
     alert_rule_test:
       - eval_time: 4m
         alertname: NodeDiskCritical
@@ -89,23 +90,27 @@ tests:
               summary: "critical's root filesystem is 84.21% full by df (threshold 78%)"
               description: 'The disk-pressure taint was observed at about 80% by df. Runbook: projects/home-cluster/README.md, "Alerts".'
 
-  # The kubelet of "blind" answers the scrape and reports overlay devices
-  # only, so its disk alerts cannot fire. "seen" has the root device. The
-  # scrape of "down" fails.
+  # The kubelet of "blind" answers the scrape and reports overlay devices and
+  # /boot only, so its disk alerts cannot fire. "seen" has the root device.
+  # The scrape of "down" fails.
   - interval: 1m
     input_series:
       - series: 'up{job="kubelet-cadvisor", instance="blind", node="blind"}'
         values: "1x20"
       - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="blind", device="overlay_0-72"}'
-        values: "90x20"
+        values: "90e9x20"
       - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="blind", device="overlay_0-72"}'
-        values: "100x20"
+        values: "100e9x20"
+      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="blind", device="/dev/nvme0n1p2"}'
+        values: "1e9x20"
+      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="blind", device="/dev/nvme0n1p2"}'
+        values: "2e9x20"
       - series: 'up{job="kubelet-cadvisor", instance="seen", node="seen"}'
         values: "1x20"
-      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="seen", device="/dev/mapper/ubuntu--vg-ubuntu--lv"}'
-        values: "50x20"
-      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="seen", device="/dev/mapper/ubuntu--vg-ubuntu--lv"}'
-        values: "100x20"
+      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="seen", device="/dev/sda2"}'
+        values: "50e9x20"
+      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="seen", device="/dev/sda2"}'
+        values: "100e9x20"
       - series: 'up{job="kubelet-cadvisor", instance="down", node="down"}'
         values: "0x20"
     alert_rule_test:
@@ -130,9 +135,9 @@ tests:
   - interval: 1m
     input_series:
       - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="fixture-a", device="/dev/mapper/ubuntu--vg-ubuntu--lv"}'
-        values: "80x20 60x10 80x20 60x30"
+        values: "80e9x20 60e9x10 80e9x20 60e9x30"
       - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="fixture-a", device="/dev/mapper/ubuntu--vg-ubuntu--lv"}'
-        values: "100x80"
+        values: "100e9x80"
     alert_rule_test:
       - eval_time: 25m
         alertname: NodeDiskCritical
