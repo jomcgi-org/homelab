@@ -82,7 +82,13 @@ func TestRefreshGeneration(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := r.URL.Path
 		if r.URL.Query().Get("list-type") == "2" {
-			fmt.Fprint(w, "<ListBucketResult/>")
+			fmt.Fprint(w, "<ListBucketResult>")
+			for object := range objects {
+				if name, ok := strings.CutPrefix(object, key); ok {
+					fmt.Fprintf(w, "<Contents><Key>%s</Key></Contents>", name)
+				}
+			}
+			fmt.Fprint(w, "</ListBucketResult>")
 			return
 		}
 		if r.Method == "PUT" {
@@ -329,8 +335,21 @@ func TestRefreshGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	objects[shard] = fixture
+	superseded := string(objects[latest])
 	if err := run(ctx, "refresh"); err != nil || string(objects[shard]) != string(retained) {
 		t.Fatal("default-off shard bytes changed", err)
+	}
+	// Retention knows the payload families by name, so a family that it does not
+	// know would stay in the public bucket forever.
+	var retiring map[string]time.Time
+	if err := json.Unmarshal(objects["/state/retention.json"], &retiring); err != nil {
+		t.Fatal(err)
+	}
+	for key := range objects {
+		name, public := strings.CutPrefix(key, "/public/stars/")
+		if public && !strings.Contains(superseded+string(objects[latest]), name) && retiring["stars/"+name].IsZero() {
+			t.Errorf("%s never retires", key)
+		}
 	}
 	for key := range objects {
 		if strings.Contains(key, "/archive/") {

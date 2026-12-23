@@ -74,14 +74,20 @@ type Object struct {
 	retentionWriter bool
 }
 
+// objectURL addresses bucket/key with the path in the form that the signature
+// covers. A store may check the signature against the path as it arrived.
+func (c *Client) objectURL(bucket, key string) *url.URL {
+	u := *c.endpoint
+	u.Path = "/" + bucket + "/" + strings.TrimPrefix(key, "/")
+	u.RawPath = canonicalURI(u.Path)
+	return &u
+}
+
 // Get fetches bucket/key. A non-empty ifNoneMatch makes the request
 // conditional, and a matching object returns NotModified. Bodies larger than
 // maxBytes are refused rather than truncated.
 func (c *Client) Get(ctx context.Context, bucket, key, ifNoneMatch string, maxBytes int64) (Object, error) {
-	u := *c.endpoint
-	u.Path = "/" + bucket + "/" + strings.TrimPrefix(key, "/")
-	u.RawPath = canonicalURI(u.Path)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.objectURL(bucket, key).String(), nil)
 	if err != nil {
 		return Object{}, fmt.Errorf("r2: build request: %w", err)
 	}
@@ -136,9 +142,7 @@ func (c *Client) PutParquet(ctx context.Context, bucket, key string, body []byte
 }
 
 func (c *Client) putReader(ctx context.Context, bucket, key string, body io.Reader, size int64, digest, cache, contentType string, createOnly, retentionWriter bool) error {
-	u := *c.endpoint
-	u.Path = "/" + bucket + "/" + key
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, u.String(), body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.objectURL(bucket, key).String(), body)
 	if err != nil {
 		return err
 	}

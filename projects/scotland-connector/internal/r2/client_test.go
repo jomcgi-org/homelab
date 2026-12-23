@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -84,6 +85,37 @@ func TestGetConditionalAndErrors(t *testing.T) {
 	}
 	if _, err := c.Get(ctx, "stars", "big.json", "", 10); err == nil {
 		t.Fatal("oversized object was accepted")
+	}
+}
+
+// The signature covers the path with every reserved byte encoded. Garage v2.5.0
+// accepts another form of the same path, and a stricter store does not.
+func TestWirePathIsTheSignedPath(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, _, _ := strings.Cut(r.RequestURI, "?")
+		got = append(got, r.Method+" "+path)
+		w.Header().Set("ETag", `"v1"`)
+	}))
+	defer srv.Close()
+	c, err := New(srv.URL, "auto", Credentials{AccessKeyID: "key", SecretAccessKey: "secret"}, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	var want []string
+	for _, key := range []string{"v1/date=2026-12-22/station=15018/levels.parquet", "/v1/date=2026-12-22/station=15018/levels.parquet"} {
+		_, getErr := c.Get(ctx, "sepa", key, "", 1)
+		_, deleteErr := c.retentionRequest(ctx, http.MethodDelete, "sepa", key, nil)
+		if err := errors.Join(getErr, c.PutParquet(ctx, "sepa", key, nil), deleteErr); err != nil {
+			t.Fatal(err)
+		}
+		for _, method := range []string{"GET", "DELETE", "PUT"} {
+			want = append(want, method+" /sepa/v1/date%3D2026-12-22/station%3D15018/levels.parquet")
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("wire paths\n got: %q\nwant: %q", got, want)
 	}
 }
 

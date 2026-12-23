@@ -17,7 +17,7 @@ import (
 
 const retentionHeader = "x-amz-meta-retention-writer"
 
-var payloadName = regexp.MustCompile(`^(walks|hills|stars/(sites|map|history-map))-[0-9a-f]{64}\.json$`)
+var payloadName = regexp.MustCompile(`^(walks|hills|stars/(sites|connector-sites|map|history-map))-[0-9a-f]{64}\.json$`)
 
 // PublishLatest runs under the bucket's single writer. Record when a payload
 // is first observed absent, so even pre-upgrade objects get a full window.
@@ -129,8 +129,7 @@ func (c *Client) PublishLatest(ctx context.Context, bucket string, ledger *Clien
 }
 
 func (c *Client) retentionRequest(ctx context.Context, method, bucket, key string, query url.Values) (*http.Response, error) {
-	u := *c.endpoint
-	u.Path = "/" + bucket + "/" + key
+	u := c.objectURL(bucket, key)
 	u.RawQuery = query.Encode()
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), nil)
 	if err != nil {
