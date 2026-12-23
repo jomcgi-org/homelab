@@ -239,6 +239,23 @@ RESUMES = 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-ser
             },
             PASS,
         ),
+        # A replica that never streamed has no series of a stream.
+        *(
+            (
+                "CNPGStaleReplicaPromoted",
+                {"namespace": "db", "pod": "demo-1"},
+                {
+                    'pod:cnpg_replica_started:timestamp_seconds{namespace="db",cluster="demo",pod="demo-1"}': "100x10",
+                    f'pod:cnpg_streaming_replica_started:timestamp_seconds{{namespace="{namespace}",cluster="demo",pod="demo-1"}}': streamed,
+                },
+                expected,
+            )
+            for namespace, streamed, expected in (
+                ("db", "100x10", PASS),
+                ("db", "99x10", FAIL),
+                ("other", "100x10", FAIL),
+            )
+        ),
         (
             "SandboxActorsNotStarting",
             {"ate_template_atespace": "demo"},

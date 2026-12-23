@@ -54,6 +54,7 @@ configMapGenerator:
       - runbooks/CNPGPrimaryMissing.json
       - runbooks/CNPGRecoveryWindowShort.json
       - runbooks/CNPGReplicaMissing.json
+      - runbooks/CNPGStaleReplicaPromoted.json
       - runbooks/CNPGWALArchiveStuck.json
       - runbooks/CertificateNotReady.json
       - runbooks/CertificateNotRenewed.json

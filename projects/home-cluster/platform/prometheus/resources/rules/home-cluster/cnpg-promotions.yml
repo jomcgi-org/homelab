@@ -1,0 +1,44 @@
+groups:
+  - name: cnpg-promotions
+    rules:
+      # The start of Postgres on each replica. The `and` compares all labels:
+      # after a restart of Prometheus, the series of the old pod address stays
+      # for five minutes beside the new one.
+      - record: pod:cnpg_replica_started:timestamp_seconds
+        expr: |
+          max by (namespace, cluster, pod) (
+            cnpg_pg_postmaster_start_time{job="cnpg"}
+            and cnpg_pg_replication_in_recovery{job="cnpg"} == 1
+          )
+      - record: pod:cnpg_streaming_replica_started:timestamp_seconds
+        expr: |
+          max by (namespace, cluster, pod) (
+            cnpg_pg_postmaster_start_time{job="cnpg"}
+            and cnpg_pg_replication_is_wal_receiver_up{job="cnpg"} == 1
+          )
+      # The rule compares starts and not sample times, because the exporter can
+      # repeat old values for a short time after Postgres stops. A stream ends
+      # before the promotion, so its range is longer. It cannot show the stream
+      # of a replica that started before that range.
+      - alert: CNPGStaleReplicaPromoted
+        expr: |
+          (
+            max_over_time(pod:cnpg_replica_started:timestamp_seconds[1d]) > time() - 172800
+            unless
+            max_over_time(pod:cnpg_streaming_replica_started:timestamp_seconds[2d])
+              >= max_over_time(pod:cnpg_replica_started:timestamp_seconds[1d])
+          )
+          and
+          max by (namespace, cluster, pod) (cnpg_pg_replication_in_recovery{job="cnpg"}) == 0
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            {{ $labels.pod }} became the primary of {{ $labels.cluster }} and had not streamed from the old primary
+            since it started at {{ (toTime $value).Format "15:04 UTC on 2 January" }}. The newest writes can be lost
+          action: >-
+            Read how much is missing:
+            `kubectl -n {{ $labels.namespace }} logs {{ $labels.pod }} -c postgres | grep 'proceeding with the promotion'`.
+          graph: 'max(cnpg_pg_replication_is_wal_receiver_up{job="cnpg",namespace={{ printf "%q" $labels.namespace }},pod={{ printf "%q" $labels.pod }}})'
+          threshold: "1"
+          runbook: "https://factory-runbooks.jomcgi.dev/CNPGStaleReplicaPromoted"
