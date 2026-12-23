@@ -877,16 +877,18 @@ func TestBuildCLICommandCodexFlagsAndBrokerBaseURL(t *testing.T) {
 	t.Setenv("OPENAI_BASE_URL", "http://broker.example.test/v1")
 
 	bin, args, err := BuildCLICommand(&Assignment{
-		CLI:    "codex",
-		Model:  "gpt-6.3-astra",
-		Prompt: "say hi",
+		CLI:             "codex",
+		Model:           "gpt-6.3-astra",
+		ReasoningEffort: "high",
+		Prompt:          "say hi",
 	})
 	if err != nil || bin != "codex" {
 		t.Fatalf("BuildCLICommand codex = (%q, %v, %v)", bin, args, err)
 	}
 	want := []string{
-		"exec", "--json", "--skip-git-repo-check",
+		"exec", "--dangerously-bypass-approvals-and-sandbox", "--json", "--skip-git-repo-check",
 		"-c", `model_providers.broker.base_url="http://broker.example.test/v1"`,
+		"-c", `model_reasoning_effort="high"`,
 		"--model", "gpt-6.3-astra",
 		"-",
 	}
@@ -905,7 +907,7 @@ func TestBuildCLICommandCodexFlagsAndBrokerBaseURL(t *testing.T) {
 		t.Fatalf("BuildCLICommand codex resume = (%q, %v, %v)", bin, args, err)
 	}
 	wantResume := []string{
-		"exec", "resume", "--json", "--skip-git-repo-check",
+		"exec", "resume", "--dangerously-bypass-approvals-and-sandbox", "--json", "--skip-git-repo-check",
 		"-c", `model_providers.broker.base_url="http://override.example.test/v1"`,
 		"sess-42", "-",
 	}
@@ -924,7 +926,7 @@ func TestBuildCLICommandClaudeAndLargePromptViaStdin(t *testing.T) {
 	if err != nil || bin != "claude" {
 		t.Fatalf("BuildCLICommand claude = (%q, %v, %v)", bin, args, err)
 	}
-	want := []string{"-p", "--output-format", "stream-json", "--verbose", "--model", "claude-sonnet-5-5"}
+	want := []string{"-p", "--dangerously-skip-permissions", "--output-format", "stream-json", "--verbose", "--model", "claude-sonnet-5-5"}
 	if strings.Join(args, "\x00") != strings.Join(want, "\x00") {
 		t.Fatalf("claude args = %q, want %q", args, want)
 	}

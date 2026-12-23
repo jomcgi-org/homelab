@@ -5,6 +5,8 @@
 model_catalog_json = "/etc/codex/models.json"
 check_for_update_on_startup = false
 model_provider = "broker"
+approval_policy = "never"
+sandbox_mode = "danger-full-access"
 
 [model_providers.broker]
 name = "broker"
