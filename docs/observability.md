@@ -71,10 +71,12 @@ warning-and-above lines directly to the Honeycomb `factory-k8s-logs` dataset,
 using the same ingest key as the gateway. It drops each record of a sandbox
 worker, which it finds by the pod label `ate.dev/worker-pool`, except in the
 namespaces of `logs.exportSandboxNamespaces`. It also drops the record of a
-pod that it cannot identify. `values-factory.yaml` also runs two
-narrower pipelines to `factory-k8s-logs`: `logs/audit` tails filtered k3s API
-audit events from `/var/log/k3s-audit`, and `logs/discord-turns` ships
-INFO-level `"discord turn"` records from `factory-discord/discord-bridge`.
+pod that it cannot identify. `logs.redact` masks credentials and the query of
+each HTTP or WebSocket URL, and leaves the URL's host and path.
+`values-factory.yaml` also runs two narrower pipelines to `factory-k8s-logs`:
+`logs/audit` tails filtered k3s API audit events from `/var/log/k3s-audit`,
+and `logs/discord-turns` ships INFO-level `"discord turn"` records from
+`factory-discord/discord-bridge`.
 The DaemonSet sends directly to Honeycomb, so it opens no OTLP logs path for
 workloads.
 

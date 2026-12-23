@@ -163,7 +163,8 @@ logs:
   # PASSWORD literals, Cookie/Set-Cookie and Authorization values, bearer
   # tokens, prefix-recognisable tokens (GitHub, AWS key ids, sk- keys,
   # Honeycomb keys, JWTs), and credential-named keys in key=value, JSON and
-  # escaped-JSON form. Attributes whose key names a credential are dropped.
+  # escaped-JSON form. The query of an HTTP or WebSocket URL is masked whole.
+  # Attributes whose key names a credential are dropped.
   # Turning it on flattens nested attributes (record.message, not a record
   # map). The rules and their test cases: templates/logs-configmap.yaml and
   # collector_optin_test.py.

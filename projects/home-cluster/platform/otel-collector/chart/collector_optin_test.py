@@ -923,6 +923,17 @@ def test_factory_pod_logs_name_the_workload_by_its_app_label(tmp_path):
     }
 
 
+# invariant: HOME-975-1
+@pytest.mark.parametrize("rule", ["rendered", "removed"])
+def test_factory_pod_logs_leave_without_the_query_of_a_url(tmp_path, rule):
+    pod = ("cfgate-system", {"app.kubernetes.io/name": "cloudflared"}, True)
+    expected, without = TUNNEL_LINE, ["transform/redact"]
+    if rule == "rendered":
+        expected, without = CONTEXT_EXPECTED[TUNNEL_LINE], []
+    exported = _export_pod_logs(tmp_path, {TUNNEL_LINE: pod}, ["type=http"], without)
+    assert set(exported) == {expected}
+
+
 def test_factory_node_agent_pipelines():
     docs = _render_overlay("values-factory")
     config = _named_collector_config(docs, LOGS)
@@ -1122,6 +1133,12 @@ PEM = (
 # (HOME-1173).
 USERPASS_B64 = "dXNlcjpwYXNz"  # base64 of "user:pass"
 
+# A request that ended early, as the tunnel connector logs it.
+TUNNEL_LINE = (
+    'Request failed error="Incoming request ended abruptly: context canceled" '
+    "connIndex=0 dest=https://app.example/find?q=loch&page=2 event=0 type=http"
+)
+
 MASKED_LINES = [
     ("connecting to postgres://app:" + "s3cr3tpw@db:5432/app", "s3cr3tpw"),
     ("redis://:r3dispw@cache:6379/0", "r3dispw"),
@@ -1188,6 +1205,13 @@ ORDINARY_LINES = [
     "task-runner-controller-manager restarted",
     "user=joe action=login result=ok",
     "--password-stdin given; reading from stdin",
+    # No query: the mark ends a question.
+    "is https://app.example/find up? yes",
+    "did you mean https://app.example/find?",
+    '"https://app.example/find" is down, why? see above',
+    # Not a URL of a web request.
+    "PUT /bucket/key?partNumber=2&uploadId=abc",
+    "postgres://db:5432/app?sslmode=require",
 ]
 CONTEXT_EXPECTED = {
     'payload {\\"user\\":\\"joe\\",\\"password\\":\\"x-y\\"}': 'payload {\\"user\\":\\"joe\\",\\"password\\":\\"[REDACTED]\\"}',
@@ -1196,6 +1220,37 @@ CONTEXT_EXPECTED = {
     + USERPASS_B64
     + '"],"Accept":["*/*"]}': 'headers={"Authorization":["Basic [REDACTED]"],"Accept":["*/*"]}',
     "Cookie: a=1; b=2": "Cookie: [REDACTED]",
+    # The query of a URL, in each form that a logger gives the URL. zerolog
+    # and logfmt write the value bare, or quoted when it needs that.
+    TUNNEL_LINE: TUNNEL_LINE.replace("q=loch&page=2", "[REDACTED]"),
+    r'dest="https://app.example/a \"b\"?q=\"loch ness\"&page=2" event=0': (
+        r'dest="https://app.example/a \"b\"?[REDACTED]" event=0'
+    ),
+    # Go's url.Error, and the same text inside a quoted value.
+    'Get "https://api.example/pods?limit=500": i/o timeout': (
+        'Get "https://api.example/pods?[REDACTED]": i/o timeout'
+    ),
+    r'err="Get \"https://api.example/pods?limit=500\": i/o timeout" try=2': (
+        r'err="Get \"https://api.example/pods?[REDACTED]\": i/o timeout" try=2'
+    ),
+    # JSON inside a string, with a quote in the query.
+    r"{\"url\":\"https://app.example/find?q=\\\"loch\\\"&page=2\",\"status\":502}": (
+        r"{\"url\":\"https://app.example/find?[REDACTED]\",\"status\":502}"
+    ),
+    # httpx puts the URL in apostrophes, and does not escape one in the query.
+    "error for url 'https://api.example/find?q=o'clock&page=2' after 3 tries": (
+        "error for url 'https://api.example/find?[REDACTED] after 3 tries"
+    ),
+    # A signed link, a WebSocket, and a line that ends inside the quotes.
+    "GET HTTPS://files.example/s/a.html?X-Amz-Date=1&X-Amz-Signature=0a1b 403": (
+        "GET HTTPS://files.example/s/a.html?[REDACTED] 403"
+    ),
+    "closed wss://app.example/socket?ticket=0a1b (1006)": (
+        "closed wss://app.example/socket?[REDACTED] (1006)"
+    ),
+    'open "https://app.example/find?q=loch\nnext "line"': (
+        'open "https://app.example/find?[REDACTED]\nnext "line"'
+    ),
 }
 
 
@@ -1919,6 +1974,7 @@ def _replay_otlp(tmp_path, signal, batch, processors):
 
 
 # invariant: OTEL-1
+# invariant: HOME-975-1
 @pytest.mark.parametrize("mutation", [None, "body_guard", "delete_attribute"])
 def test_rendered_redaction_in_collector(tmp_path, mutation):
     docs = _render_default(
@@ -1960,6 +2016,7 @@ def test_rendered_redaction_in_collector(tmp_path, mutation):
         "detail": "retry with password: pw456",
         "secretName": "db-credentials",
         "max_tokens": 4096,
+        "request": {"url": "https://app.example/find?q=loch&page=2"},
     }
     records[0]["attributes"] = _otlp_attributes(attributes)
     records.append({"body": _otlp_value(17)})
@@ -1985,6 +2042,7 @@ def test_rendered_redaction_in_collector(tmp_path, mutation):
         "detail": "retry with password: [REDACTED]",
         "secretName": "db-credentials",
         "max_tokens": 4096,
+        "request.url": "https://app.example/find?[REDACTED]",
     }
     if mutation == "delete_attribute":
         expected.update(

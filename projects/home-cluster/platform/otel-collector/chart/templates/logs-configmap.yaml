@@ -335,6 +335,7 @@ data:
       {{- end }}
       {{- if .Values.logs.redact }}
       {{- /* invariant: OTEL-1 */}}
+      {{- /* invariant: HOME-975-1 */}}
       {{- /*
       Each rule is a raw RE2 pattern and its replacement; the template escapes
       them for OTTL, YAML and the collector's ${...} expansion. Order matters
@@ -347,12 +348,19 @@ data:
       "secret" and "token" a colon is usually prose ("Secret: ns/name not
       found", "failed to refresh token: context canceled"), so those keys are
       masked only when written key=value or as a quoted JSON key.
+
+      Two rules mask the query of a URL. When an unescaped quote opens the
+      URL, the query ends at the quote that closes it. In any other text it
+      ends at white space or at the next quote. An apostrophe is legal in a
+      query, so it ends neither.
       */}}
       {{- $keys := `(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?)` }}
       {{- $headers := `(?:(?:proxy-)?authorization|x-api-key|x-auth-token|private-token|x-honeycomb-team)` }}
       {{- $rules := list
         (list `-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----|[\s\S]*)` `[REDACTED PRIVATE KEY]`)
         (list `([a-zA-Z][a-zA-Z0-9+.-]*://[^:/\s@"']*:)[^@/\s"']+@` `${1}[REDACTED]@`)
+        (list `(?i)((?:^|[^\\])"(?:https?|wss?)://(?:\\.|[^"\\?\r\n])*\?)(?:\\.|[^"\\\r\n])+` `${1}[REDACTED]`)
+        (list `(?i)((?:https?|wss?)://(?:\\[^"]|[^\s"\\?])*\?)(?:\\\\\\"|\\[^"]|[^\s"\\])+` `${1}[REDACTED]`)
         (list `(?i)(\bpassword\s+)'(?:[^']|'')*'` `${1}'[REDACTED]'`)
         (list `(?i)(--(?:[a-z0-9]+-)*(?:password|passwd|token|secret|api-key|access-key)(?:=|\s+))(?:"[^"]*"|'[^']*'|[^\s"']+)` `${1}[REDACTED]`)
         (list `(?i)(\b(?:set-)?cookie["']?\s*[:=]\s*\[?["']?)[A-Za-z0-9!#$%&*+.^_|~-]+=[^"'\r\n\]]*` `${1}[REDACTED]`)
@@ -379,6 +387,10 @@ data:
       # (GitHub, GitLab, AWS key ids, sk- API keys, Honeycomb keys, JWTs), and
       # values of credential-named keys in key=value, JSON, escaped-JSON and
       # single-token YAML form.
+      #
+      # The query of an HTTP or WebSocket URL is masked whole, whatever its
+      # keys are: it can hold the signature of a signed link, or what a
+      # person typed. The scheme, host and path stay.
       #
       # Attributes are flattened first so nested values are covered: a nested
       # map becomes record.message, the column Honeycomb would show anyway,
