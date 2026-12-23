@@ -92,7 +92,13 @@ func run(args []string, getenv func(string) string, logger *slog.Logger) error {
 		return fmt.Errorf("open database: %w", err)
 	}
 	defer db.Close()
-	db.SetMaxOpenConns(16)
+	// A rollout runs two pods, and both together must stay within the connection
+	// limit of the database role: 16, or 8 for intsec.
+	maxConns := 8
+	if *mode == server.ModeIntsec {
+		maxConns = 4
+	}
+	db.SetMaxOpenConns(maxConns)
 	db.SetMaxIdleConns(4)
 
 	if err := db.PingContext(ctx); err != nil {

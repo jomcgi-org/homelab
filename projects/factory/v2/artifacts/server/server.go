@@ -844,6 +844,12 @@ func (s *Server) authenticateActor(w http.ResponseWriter, r *http.Request, allow
 			reason = jwtErr.Reason
 		}
 		s.metrics.ActorRejections.WithLabelValues(s.mode, reason).Inc()
+		// Without a key set no token can be checked, so this is no refusal.
+		if reason == actorjwt.ReasonKeysUnavailable {
+			w.Header().Set("Retry-After", "30")
+			writeJSONError(w, http.StatusServiceUnavailable, "actor_keys_unavailable")
+			return actorjwt.Identity{}, store.Grant{}, false
+		}
 		writeJSONError(w, http.StatusUnauthorized, "actor_unauthenticated")
 		return actorjwt.Identity{}, store.Grant{}, false
 	}
