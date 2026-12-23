@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,6 +36,12 @@ const (
 	t3Relay       = "rules: [{backendRefs: [{name: t3-relay, namespace: t3, port: 8080}]}]"
 	envoyClass    = "controllerName: gateway.envoyproxy.io/gatewayclass-controller"
 	tunnelClass   = "controllerName: cfgate.io/cloudflare-tunnel-controller"
+	issuer        = "https://factory-auth.jomcgi.dev/application/o/any/"
+	viaProxy      = "backendRefs: [{name: edge-proxy, port: 443}]"
+	signIn        = "oidc: {provider: {issuer: " + issuer + ", " + viaProxy + "}, clientID: any, clientSecret: {name: any}}"
+	keys          = "remoteJWKS: {uri: " + issuer + "jwks/, " + viaProxy + "}"
+	token         = "jwt: {providers: [{name: any, issuer: " + issuer + ", " + keys + "}]}"
+	allowAll      = "authorization: {defaultAction: Allow}"
 	scotland      = "scotland-connector-rate-limit-capacity"
 	scotlandPatch = `{type: type.googleapis.com/envoy.config.route.v3.RouteConfiguration, name: edge/edge/http, operation: {op: add, jsonPath: '..routes[?(@.name=~"^httproute/edge/scotland-connector/")]', path: typed_per_filter_config/envoy.filters.http.local_ratelimit/max_dynamic_descriptors, value: 10000}},
 		{type: type.googleapis.com/envoy.config.route.v3.RouteConfiguration, name: edge/edge/http, operation: {op: add, jsonPath: '..routes[?(@.name=~"^httproute/edge/scotland-connector/")].typed_per_filter_config[''envoy.filters.http.local_ratelimit''].rate_limits[*]', path: actions/-, value: {extension: {name: envoy.rate_limit_descriptors.expr, typed_config: {"@type": type.googleapis.com/envoy.extensions.rate_limit_descriptors.expr.v3.Descriptor, descriptor_key: single_cf_identity, text: '("cf-connecting-ip" in request.headers && !request.headers["cf-connecting-ip"].contains(",")) ? "true" : "false"', skip_if_error: false}}}}},
@@ -45,6 +52,8 @@ const (
 	edgeGateway   = "Gateways of class edge belong in the edge namespace (edge/edge only)."
 	tunnelGateway = "Gateways of class cfgate belong in cfgate-system (cloudflare-tunnel only)."
 	envoyRule     = "EnvoyProxy, SecurityPolicy, EnvoyPatchPolicy, EnvoyExtensionPolicy, ClientTrafficPolicy and Backend objects belong in the edge namespace."
+	publicRule    = "A SecurityPolicy must ask Authentik for a sign-in. Only the routes named in factory-edge-public-routes are public."
+	groupRule     = "A sign-in admits every user of its Authentik application. Add an authorization that denies by default and names who may enter."
 	patchRule     = "The only EnvoyPatchPolicy is scotland-connector-rate-limit-capacity, and each patch must be one of the Scotland route's rate-limit patches (projects/scotland-connector/factory/resources/rate-limit-patch.yaml), exactly."
 	cfgateRule    = "CloudflareDNS and CloudflareTunnel objects belong in cfgate-system."
 	t3Host        = "Only edge/t3 and the edge tunnel may route t3.jomcgi.dev."
@@ -84,12 +93,12 @@ var refused = slices.Concat([]row{
 	{"ListenerSets may not attach to Gateways on this cluster.", gateway("edge", "edge", "edge, allowedListeners: {namespaces: {from: All}}")},
 
 	{envoyRule, `{kind: EnvoyProxy, spec: {}}`},
-	{envoyRule, `{kind: SecurityPolicy, spec: {targetRefs: [{group: gateway.networking.k8s.io, kind: HTTPRoute, name: any}]}}`},
+	{envoyRule, security("elsewhere", httpRoutes("authentik"), allowAll)},
 	{envoyRule, `{kind: EnvoyExtensionPolicy, spec: {targetRefs: [{group: gateway.networking.k8s.io, kind: HTTPRoute, name: any}]}}`},
 	{envoyRule, `{kind: ClientTrafficPolicy, spec: {targetRefs: [{group: gateway.networking.k8s.io, kind: Gateway, name: edge}]}}`},
 	{envoyRule, `{kind: Backend, spec: {endpoints: [{fqdn: {hostname: example.org, port: 443}}]}}`},
 	{envoyRule, patches("elsewhere", scotland, scotlandPatch)},
-	{envoyRule, `{kind: SecurityPolicy, metadata: {namespace: kube-system}, spec: {targetRefs: [{group: gateway.networking.k8s.io, kind: HTTPRoute, name: any}]}}`},
+	{envoyRule, security("kube-system", httpRoutes("authentik"), allowAll)},
 	{patchRule, patches("edge", "second", scotlandPatch)},
 
 	{tunnelRule, route("elsewhere", "", onTunnel+", "+toEdgeProxy)},
@@ -138,6 +147,7 @@ var refused = slices.Concat([]row{
 	{ateSocket, pod("elsewhere", "default", "any-1", "/run/t3-ate-client/any.sock", "", "admin")},
 },
 	hostnames(),
+	publicRoutes(),
 	otherPatches(),
 	perNamespace("t3", "t3-relay", "/run/t3-cluster", t3Backend, t3Socket, t3Owners),
 	perNamespace("t3-ate", "t3-ate-bridge", "/run/t3-ate-bridge", ateBackend, ateSocket, ateOwners))
@@ -162,6 +172,53 @@ func hostnames() (rows []row) {
 			row{rule.message, route(rule.namespace, "", "hostnames: []")})
 	}
 	return append(rows, row{"Only edge and factory-landing may route factory.jomcgi.dev.", route("elsewhere", "example.org, factory.jomcgi.dev", "")})
+}
+
+// publicRoutes breaks the rules that give every other route a sign-in: with a
+// policy that asks for none, or a weak one, on other targets, or for everyone.
+func publicRoutes() (rows []row) {
+	for _, spec := range []string{
+		"cors: {allowOrigins: ['*']}",
+		"authorization: {defaultAction: Deny, rules: [{action: Allow, principal: {clientCIDRs: [192.0.2.0/24]}}]}",
+		"basicAuth: {users: {name: any}}",
+		"apiKeyAuth: {credentialRefs: [{name: any}], extractFrom: [{headers: [any]}]}",
+		"extAuth: {http: {backendRefs: [{name: any, port: 80}]}}",
+		"mergeType: JSONMerge, " + allowAll,
+		strings.Replace(signIn, "factory-auth.jomcgi.dev", "factory-auth.jomcgi.dev.example.org", 1),
+		strings.Replace(signIn, "provider: {", "provider: {tokenEndpoint: https://example.org/, ", 1),
+		strings.Replace(signIn, "edge-proxy", "any", 1),
+		strings.Replace(signIn, "edge-proxy", "edge-proxy, namespace: any", 1),
+		strings.Replace(signIn, "oidc: {", "oidc: {passThroughAuthHeader: true, ", 1),
+		strings.Replace(token, "jwt: {", "jwt: {optional: true, ", 1),
+		strings.Replace(token, "jwt: {", "jwt: {failOpen: true, ", 1),
+		strings.Replace(token, "issuer: "+issuer+", ", "", 1),
+		strings.Replace(token, "issuer: "+issuer, "issuer: https://example.org/", 1),
+		strings.Replace(token, "uri: "+issuer, "uri: https://example.org/", 1),
+		strings.Replace(token, "edge-proxy", "any", 1),
+		strings.Replace(token, "edge-proxy", "edge-proxy, namespace: any", 1),
+		strings.Replace(token, keys, "localJWKS: {type: Inline, inline: any}", 1),
+		strings.Replace(token, "providers: [", "providers: [{name: other, issuer: https://example.org/, remoteJWKS: {uri: https://example.org/}}, ", 1),
+	} {
+		rows = append(rows, row{publicRule, security("edge", httpRoutes("any"), spec)})
+	}
+	for _, targets := range []string{
+		httpRoutes("authentik", "any"),
+		strings.Replace(httpRoutes("authentik"), "HTTPRoute", "GRPCRoute", 1),
+		"targetRef: {group: gateway.networking.k8s.io, kind: HTTPRoute, name: authentik}",
+		httpRoutes("authentik") + ", targetSelectors: [{kind: HTTPRoute, matchLabels: {any: any}}]",
+	} {
+		rows = append(rows, row{publicRule, security("edge", targets, allowAll)})
+	}
+	for _, name := range []string{"any", "artifact", "codex-admin", "grimoire-campaign", "hindsight", "home-assistant", "kube-api", "oidc-sentinel", "t3"} {
+		rows = append(rows, row{publicRule, security("edge", httpRoutes(name), allowAll)})
+	}
+	for _, metadata := range []string{byArgoCD, "labels: {any: any}"} {
+		rows = append(rows, row{publicRule, security("edge, "+metadata, httpRoutes("any"), allowAll)})
+	}
+	for _, spec := range []string{signIn, token, signIn + ", " + allowAll} {
+		rows = append(rows, row{groupRule, security("edge", httpRoutes("any"), spec)})
+	}
+	return rows
 }
 
 // otherPatches changes one part of the Scotland patch policy at a time.
@@ -245,6 +302,8 @@ var admitted = []string{
 	`{kind: Namespace, metadata: {name: edge, labels: {factory.jomcgi.dev/edge: "true"}}}`,
 	`{kind: Namespace, metadata: {name: ordinary}}`,
 	patches("edge", scotland, scotlandPatch),
+	security("edge", httpRoutes("scotland-connector"), allowAll),
+	security("edge", httpRoutes("codex-admin"), signIn+", authorization: {defaultAction: Deny}"),
 	route("argocd", "factory-argocd.jomcgi.dev", ""),
 	route("factory", "factory-plan.jomcgi.dev", ""),
 	route("factory-landing", "factory.jomcgi.dev", ""),
@@ -284,6 +343,14 @@ func route(namespace, hostnames, spec string) string {
 		hostnames = "hostnames: [" + hostnames + "], "
 	}
 	return fmt.Sprintf("{kind: HTTPRoute, metadata: {namespace: %s}, spec: {%s%s}}", namespace, hostnames, spec)
+}
+
+func httpRoutes(names ...string) string {
+	return "targetRefs: [{group: gateway.networking.k8s.io, kind: HTTPRoute, name: " + strings.Join(names, "}, {group: gateway.networking.k8s.io, kind: HTTPRoute, name: ") + "}]"
+}
+
+func security(namespace, targets, spec string) string {
+	return fmt.Sprintf("{kind: SecurityPolicy, metadata: {namespace: %s}, spec: {%s, %s}}", namespace, targets, spec)
 }
 
 func patches(namespace, name, list string) string {
@@ -546,6 +613,7 @@ func TestEdgeAdmission(t *testing.T) {
 	}
 	terminating := []*unstructured.Unstructured{
 		inline(t, "{kind: HTTPRoute, metadata: {name: ending, namespace: argocd, finalizers: [test/hold]}, spec: {hostnames: [retired.jomcgi.dev]}}", 0),
+		inline(t, "{kind: SecurityPolicy, metadata: {name: ending, namespace: edge, finalizers: [test/hold]}, spec: {"+httpRoutes("retired")+"}}", 0),
 		inline(t, "{kind: ConfigMap, metadata: {name: t3-relay-ending, namespace: t3, finalizers: [test/hold]}}", 0),
 		inline(t, "{kind: ConfigMap, metadata: {name: t3-ate-bridge-ending, namespace: t3-ate, finalizers: [test/hold]}}", 0),
 	}
@@ -629,7 +697,11 @@ func TestEdgeAdmission(t *testing.T) {
 
 	// The garbage collector may finish the deletion of an object that breaks a
 	// rule, but an administrator may not. The collector may not change a route
-	// while it does.
+	// or its sign-in while it does.
+	changes := map[string]map[string]any{
+		"HTTPRoute":      {"hostnames": []any{"other.jomcgi.dev"}},
+		"SecurityPolicy": {"authorization": map[string]any{"defaultAction": "Allow"}},
+	}
 	for _, object := range terminating {
 		ending := s.stored(object)
 		ending.SetFinalizers(nil)
@@ -639,8 +711,8 @@ func TestEdgeAdmission(t *testing.T) {
 		if err := s.as("").Update(t.Context(), ending.DeepCopy(), client.DryRunAll); !denied(err, "") {
 			t.Errorf("deletion of %s by another user: %v", object.GetName(), err)
 		}
-		if spec, ok := ending.Object["spec"].(map[string]any); ok {
-			spec["hostnames"] = []any{"other.jomcgi.dev"}
+		if change := changes[ending.GetKind()]; change != nil {
+			maps.Copy(ending.Object["spec"].(map[string]any), change)
 			if err := s.as(garbage).Update(t.Context(), ending, client.DryRunAll); !denied(err, "") {
 				t.Errorf("changed spec of %s: %v", object.GetName(), err)
 			}

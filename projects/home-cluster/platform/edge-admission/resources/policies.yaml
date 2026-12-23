@@ -168,6 +168,88 @@ spec:
   policyName: factory-edge-envoy-resources
   validationActions: [Deny]
 ---
+# invariant: PLAT-2
+# A SecurityPolicy on a route replaces the gateway-wide sign-in. One that holds
+# only CORS or an address rule makes the route public, so each policy must ask
+# Authentik for a sign-in. The routes named here are the only public ones, and
+# each is Joe's decision (projects/home-cluster/platform/REVIEW.md).
+#
+# `passThroughAuthHeader`, `optional` and `failOpen` let a request through
+# without a sign-in. Keys or tokens from another place would accept the users of
+# another issuer, so a backend must be the edge itself.
+#
+# A sign-in alone admits every user of its Authentik application. For the
+# edge's own application, that includes household and members of Discord
+# servers. So each policy also denies by default and names who may enter. The
+# Grimoire login needs no such rule: its API checks the campaign roles.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: factory-edge-public-routes
+  annotations:
+    # Argo CD must not remove a guard while the edge runs.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [gateway.envoyproxy.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [securitypolicies]
+  # As for the routes below: a policy that Argo CD is pruning after its route
+  # left this list must still go away.
+  matchConditions:
+    - name: allow-gc-finalizer-removal
+      expression: >-
+        !(request.operation == 'UPDATE' &&
+        has(oldObject.metadata.deletionTimestamp) &&
+        object.spec == oldObject.spec &&
+        request.userInfo.username == 'system:serviceaccount:kube-system:generic-garbage-collector')
+  variables:
+    - name: issuers
+      expression: "'https://factory-auth.jomcgi.dev/application/o/'"
+  validations:
+    - expression: >-
+        (has(object.spec.oidc) &&
+         object.spec.oidc.provider.issuer.startsWith(variables.issuers) &&
+         object.spec.oidc.provider.?tokenEndpoint.orValue(variables.issuers).startsWith(variables.issuers) &&
+         object.spec.oidc.provider.?backendRefs.orValue([]).all(b, b.name == 'edge-proxy' && !has(b.namespace)) &&
+         !object.spec.oidc.?passThroughAuthHeader.orValue(false)) ||
+        (has(object.spec.jwt) &&
+         !object.spec.jwt.?optional.orValue(false) &&
+         !object.spec.jwt.?failOpen.orValue(false) &&
+         object.spec.jwt.providers.all(p,
+           p.?issuer.orValue('').startsWith(variables.issuers) &&
+           p.?remoteJWKS.uri.orValue('').startsWith(variables.issuers) &&
+           p.?remoteJWKS.backendRefs.orValue([]).all(b, b.name == 'edge-proxy' && !has(b.namespace)))) ||
+        (!has(object.spec.targetRef) && !has(object.spec.targetSelectors) &&
+         object.spec.?targetRefs.orValue([]).all(t,
+           t.kind == 'HTTPRoute' &&
+           t.name in ['artifact-lib', 'artifact-share', 'authentik', 'github-hooks',
+             'grimoire-campaign-invitation', 'scotland-connector']))
+      message: >-
+        A SecurityPolicy must ask Authentik for a sign-in. Only the routes named
+        in factory-edge-public-routes are public.
+    - expression: >-
+        (!has(object.spec.oidc) && !has(object.spec.jwt)) ||
+        object.spec.?authorization.defaultAction.orValue('') == 'Deny' ||
+        object.metadata.name == 'grimoire-campaign'
+      message: >-
+        A sign-in admits every user of its Authentik application. Add an
+        authorization that denies by default and names who may enter.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: factory-edge-public-routes
+  annotations:
+    # Argo CD must not remove a guard while the edge runs.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  policyName: factory-edge-public-routes
+  validationActions: [Deny]
+---
 # EnvoyPatchPolicy is on only to tune local rate limits (the Scotland route's
 # bucket capacity and single-identity descriptor). Only the one named policy
 # may exist, and each of its patches must equal one of the Scotland patches
