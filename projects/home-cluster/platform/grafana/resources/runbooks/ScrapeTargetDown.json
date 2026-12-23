@@ -1,0 +1,14 @@
+{
+  "graph": "up{job=~@job}",
+  "check": "instance:scrape_down_15m{job=~@job} or count(up{job=~@job}) * 0",
+  "condition": "lt",
+  "limit": 900,
+  "empty_label": "job",
+  "steps": "1. The check names each target that is down, with the seconds since its first failed scrape.\n\n2. Read its last scrape error at http://localhost:9090/targets.\nkubectl -n prometheus port-forward svc/prometheus 9090\n\n3. After a timeout, check network-policy.yaml and scrape-ingress.yaml. For a pod on the host network, also check nodes/factory-firewall.nft. After a refused connection, check the metrics port and the log of the container.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/scrape.md"
+    }
+  ]
+}

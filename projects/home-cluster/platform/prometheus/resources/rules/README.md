@@ -49,9 +49,6 @@ list, the mount, the group name, the annotations and the labels.
 `//projects/home-cluster/platform/grafana/resources:runbook_checks_test`
 replays every test file against the pages of its alerts.
 
-The scrape group is staged in `../staged-rules/`. Move its rule and test to
-`rules/home-cluster/` and register it in that component after all three Cilium scrape jobs are healthy.
-
 | Scrape alert | Fires when |
 | --- | --- |
 | [`ScrapeTargetDown`](scrape.md) | A job has failing scrapes for 15 minutes. |

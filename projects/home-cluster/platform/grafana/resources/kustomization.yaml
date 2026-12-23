@@ -104,6 +104,8 @@ configMapGenerator:
       - runbooks/GarageS3ServerErrors.json
       - runbooks/PrometheusMemoryNearLimit.json
       - runbooks/PrometheusRuleEvaluationFailures.json
+      - runbooks/ScrapeJobMissing.json
+      - runbooks/ScrapeTargetDown.json
       - runbooks/ReviewerGitHubQuotaLow.json
       - runbooks/NodeDiskFilling.json
       - runbooks/NodeDiskCritical.json

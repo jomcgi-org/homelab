@@ -37,18 +37,6 @@ sh_test(
     ],
 )
 
-sh_test(
-    name = "staged_rules_test",
-    srcs = ["rules_test.sh"],
-    args = [
-        "$(rootpath @promtool_3_15_1_linux_amd64//:binary)",
-        package_name() + "/staged-rules",
-    ],
-    data = glob(["staged-rules/*.yml"]) + [
-        "@promtool_3_15_1_linux_amd64//:binary",
-    ],
-)
-
 py_test(
     name = "health_exporter_test",
     srcs = ["health_exporter_test.py"],
@@ -124,12 +112,8 @@ filegroup(
             "*.yml",
             "rules/**/*.yml",
             "rules/*/kustomization.yaml",
-            "staged-rules/*.yml",
         ],
-        exclude = [
-            "rules/**/*_test.yml",
-            "staged-rules/*_test.yml",
-        ],
+        exclude = ["rules/**/*_test.yml"],
     ) + [
         "ate_exporter.py",
         "cloudflare_exporter.py",
