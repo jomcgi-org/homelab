@@ -40,9 +40,12 @@ py_test(
     data = [
         "sync-all.sh",
         ":gazelle_sources",
+        "//:buildbuddy.yaml",
     ],
     env = {
         "GAZELLE_SOURCES": "$(rootpath :gazelle_sources)",
         "SYNC_ALL": "$(rootpath sync-all.sh)",
+        "WORKFLOW": "$(rootpath //:buildbuddy.yaml)",
     },
+    deps = ["@pip//pyyaml"],
 )
