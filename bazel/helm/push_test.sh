@@ -1,399 +1,398 @@
 #!/usr/bin/env bash
-# Unit tests for push.sh.tpl's "already published" branch.
+# Tests for a chart release on main: push.sh.tpl and then write-back-versions.sh.
 #
-# push.sh.tpl decides, per chart, whether to publish and whether to record a
-# version for the batched write-back. That record is the ONLY input to
-# write-back-versions.sh, so a path that exits without writing one is a path on
-# which main silently never learns the published version. This file drives the
-# rendered template directly, because every failure of this feature so far has
-# been in a branch that no test executed.
-#
-# The template is rendered rather than mocked: the six {{...}} substitutions
-# are plain string replacements, so the code under test is byte for byte what
-# `bazel run` executes. `rlocation` is stubbed to the identity function and the
-# substitutions are absolute paths, which is what makes that possible without a
-# bazel runfiles tree.
+# They run the real scripts against a real git remote. Only two parts are
+# stand-ins: Helm keeps its registry in a directory, and `publish` below makes
+# the package that Bazel makes. The template substitutions are plain strings, so
+# the code under test is what `bazel run` executes.
 set -o errexit -o nounset -o pipefail
 
-TPL_REL="bazel/helm/push.sh.tpl"
-TPL=""
-for candidate in \
-	"${RUNFILES_DIR:-}/_main/${TPL_REL}" \
-	"${TEST_SRCDIR:-}/_main/${TPL_REL}" \
-	"${BASH_SOURCE[0]%/*}/push.sh.tpl"; do
-	if [[ -f "$candidate" ]]; then
-		TPL="$candidate"
+HERE=""
+for candidate in "${RUNFILES_DIR:-}/_main/bazel/helm" "${TEST_SRCDIR:-}/_main/bazel/helm" "${BASH_SOURCE[0]%/*}"; do
+	if [[ -f "$candidate/push.sh.tpl" ]]; then
+		HERE="$(cd "$candidate" && pwd)"
 		break
 	fi
 done
-if [[ -z "$TPL" ]]; then
+if [[ -z "$HERE" ]]; then
 	echo "ERROR: cannot locate push.sh.tpl in runfiles" >&2
 	exit 1
 fi
-TPL="$(cd "$(dirname "$TPL")" && pwd)/$(basename "$TPL")"
 
 TMP="${TEST_TMPDIR:-$(mktemp -d)}"
 FAILURES=0
 
 expect() {
-	local what="$1" want="$2" got="$3" why="$4"
+	local what="$1" want="$2" got="$3"
 	if [[ "$want" == "$got" ]]; then
-		echo "ok: ${what} (${why})"
+		echo "ok: ${what}"
 	else
-		echo "FAIL: ${what}: want '${want}', got '${got}' (${why})" >&2
+		echo "FAIL: ${what}: want '${want}', got '${got}'" >&2
+		sed 's/^/    /' "$TMP/log" >&2
 		FAILURES=$((FAILURES + 1))
 	fi
 }
 
-# Build a workspace plus the stubs the template resolves, and render it.
-# `published` decides whether `helm show chart` succeeds, and `digests_match`
-# whether the missed-bump guard passes, which together select the branch.
-setup() {
-	local name="$1" current="$2" computed="$3" published="$4" digests_match="$5"
-	local version_status="${6:-0}" escalated="${7-0.4.0}" escalation_status="${8:-0}" escalated_published="${9:-no}"
-	local ws="$TMP/$name" stubs="$TMP/$name-stubs"
-	local chart_dir="projects/demo/chart"
-	mkdir -p "$ws/$chart_dir" "$stubs/bazel_tools/tools/bash/runfiles"
-
-	# The template sources this and calls rlocation on each substitution. The
-	# identity function is correct here precisely because we substitute absolute
-	# paths below.
-	cat >"$stubs/bazel_tools/tools/bash/runfiles/runfiles.bash" <<-'RUNFILES'
-		rlocation() { echo "$1"; }
-	RUNFILES
-
-	printf 'apiVersion: v2\nname: demo\nversion: %s\n' "$current" >"$ws/$chart_dir/Chart.yaml"
-	git -C "$ws" init --quiet --initial-branch=main
-	git -C "$ws" config user.email "t@e.com"
-	git -C "$ws" config user.name "t"
-	git -C "$ws" add -A
-	git -C "$ws" commit --quiet -m "chore: seed"
-
-	# Keep source values distinct from the build-time digest-pinned package.
-	mkdir -p "$stubs/archive/demo"
-	cp "$ws/$chart_dir/Chart.yaml" "$stubs/archive/demo/Chart.yaml"
-	printf 'annotations:\n  example.org/existing: keep\n  homelab.jomcgi.dev/source-commit: stale\n' >>"$stubs/archive/demo/Chart.yaml"
-	cat >"$stubs/archive/demo/values.yaml" <<-'VALUES'
-		replicas: 2
-		image:
-		  repository: ghcr.io/example/demo
-		  digest: DIGEST
-		sidecar:
-		  image: ghcr.io/example/helper@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-	VALUES
-	sed -i "s|DIGEST|sha256:$(printf 'a%.0s' {1..64})|" "$stubs/archive/demo/values.yaml"
-	tar -czf "$stubs/chart.tgz" -C "$stubs/archive" demo
-	# Write fixture configuration as shell-quoted assignments, including empty
-	# escalation output. Each stub loads this independently of the caller env.
-	printf '%s=%q\n' current "$current" computed "$computed" published "$published" \
-		digests_match "$digests_match" version_status "$version_status" \
-		escalated "$escalated" escalation_status "$escalation_status" \
-		escalated_published "$escalated_published" chart_dir "$chart_dir" >"$stubs/config"
-	cat >"$stubs/common.sh" <<-'COMMON'
-		set -euo pipefail
-		stubs=$(cd "$(dirname "$0")" && pwd)
-		source "$stubs/config"
-		repository=oci://example.test/charts
-		unexpected() {
-			echo "unexpected stub operation: $*" >>"$stubs/unexpected"
-			echo "unexpected stub operation: $*" >&2
-			exit 97
-		}
-	COMMON
-	cat >"$stubs/chart-version.sh" <<-'VERSION'
-		#!/usr/bin/env bash
-		source "$(dirname "$0")/common.sh"
-		[[ $# == 2 && $1 == "$chart_dir" && $2 == "//$chart_dir:chart.package" ]] || unexpected "version args: $*"
-		[[ $PWD == "$BUILD_WORKSPACE_DIRECTORY" ]] || unexpected "version cwd: $PWD"
-		printf '%s %s %s\n' "${CHART_VERSION_ALL_PATHS-unset}" "$1" "$2" >>"$stubs/version.calls"
-		calls=$(wc -l <"$stubs/version.calls")
-		if [[ $calls == 1 && ${CHART_VERSION_ALL_PATHS-unset} == unset ]]; then
-			printf '%s\n' "$computed"
-			exit "$version_status"
-		elif [[ $calls == 2 && ${CHART_VERSION_ALL_PATHS-unset} == 1 ]]; then
-			printf '%s\n' "$escalated"
-			exit "$escalation_status"
-		fi
-		unexpected "version call $calls, all paths: ${CHART_VERSION_ALL_PATHS-unset}"
-	VERSION
-	cat >"$stubs/helm" <<-'HELM'
-		#!/usr/bin/env bash
-		source "$(dirname "$0")/common.sh"
-		printf '%s\n' "$*" >>"$stubs/helm.calls"
-		case "${1-}" in
-			show)
-				[[ $# == 5 && $2 == chart && $3 == "$repository/demo" && $4 == --version ]] || unexpected "show: $*"
-				printf '%s\n' "$5" >>"$stubs/show.calls"
-				if [[ -f $stubs/show.error ]]; then
-					cat "$stubs/show.error" >&2
-					[[ ! -f $stubs/once ]] || rm "$stubs/show.error"
-					exit 1
-				fi
-				if [[ $5 == "$computed" ]]; then
-					exists=$published
-				elif [[ $5 == "$escalated" ]]; then
-					exists=$escalated_published
-				else
-					unexpected "show version: $5"
-				fi
-				if [[ $exists == yes ]]; then
-					printf 'name: demo\nversion: %s\n' "$5"
-				else
-					echo 'manifest unknown' >&2
-					exit 1
-				fi
-				;;
-			package)
-				[[ $# == 4 && $3 == --destination && $2 == "$4/demo" && -d $2 ]] || unexpected "package: $*"
-				version=$(awk '/^version:/ {print $2}' "$2/Chart.yaml")
-				[[ $version == "$escalated" ]] || unexpected "package version: $version"
-				cmp "$stubs/archive/demo/values.yaml" "$2/values.yaml" || unexpected 'package values changed'
-				tar -czf "$4/demo-$version.tgz" -C "$4" demo
-				printf '%s\n' "$4/demo-$version.tgz" >>"$stubs/package.calls"
-				;;
-			push)
-				[[ $# == 3 && $3 == "$repository" && -f $2 && $2 == */demo-"$escalated".tgz ]] || unexpected "push: $*"
-				[[ $(cat "$stubs/package.calls") == "$2" ]] || unexpected 'push did not use packaged artifact'
-				mkdir -p "$stubs/pushed"
-				tar -xzf "$2" -C "$stubs/pushed"
-				cmp "$stubs/archive/demo/values.yaml" "$stubs/pushed/demo/values.yaml" || unexpected 'pushed values changed'
-				[[ $(awk '/^version:/ {print $2}' "$stubs/pushed/demo/Chart.yaml") == "$escalated" ]] || unexpected 'pushed Chart.yaml version'
-				printf '%s\n' "$2" >>"$stubs/push.calls"
-				;;
-			*) unexpected "helm: $*" ;;
-		esac
-	HELM
-	cat >"$stubs/check-missed-bump.sh" <<-'GUARD'
-		#!/usr/bin/env bash
-		source "$(dirname "$0")/common.sh"
-		[[ $# == 3 && $1 == demo && $2 == "$computed" && $3 == "$stubs/chart.tgz" ]] || unexpected "guard: $*"
-		[[ $HELM == "$stubs/helm" && $REPOSITORY == "$repository" ]] || unexpected 'guard environment'
-		mkdir -p "$stubs/guarded"
-		tar -xzf "$3" -C "$stubs/guarded"
-		cmp "$stubs/archive/demo/Chart.yaml" "$stubs/guarded/demo/Chart.yaml" || unexpected 'guard did not get fresh chart'
-		cmp "$stubs/archive/demo/values.yaml" "$stubs/guarded/demo/values.yaml" || unexpected 'guard values changed'
-		printf '%s %s %s\n' "$1" "$2" "$3" >>"$stubs/guard.calls"
-		[[ $digests_match == yes ]]
-	GUARD
-	chmod +x "$stubs"/*.sh "$stubs/helm"
-
-	sed \
-		-e "s|{{HELM}}|$stubs/helm|" \
-		-e "s|{{CHART_TGZ}}|$stubs/chart.tgz|" \
-		-e "s|{{REPOSITORY}}|oci://example.test/charts|" \
-		-e "s|{{CHART_VERSION_SH}}|$stubs/chart-version.sh|" \
-		-e "s|{{CHART_DIR}}|$chart_dir|" \
-		-e "s|{{CHECK_MISSED_BUMP}}|$stubs/check-missed-bump.sh|" \
-		"$TPL" >"$stubs/push.sh"
-	chmod +x "$stubs/push.sh"
-	echo "$ws"
-}
-
-run_push() {
-	local ws="$1" name="$2"
-	(
-		cd "$ws" &&
-			RUNFILES_DIR="$TMP/$name-stubs" \
-				BUILD_WORKSPACE_DIRECTORY="$ws" \
-				bash "$TMP/$name-stubs/push.sh" 2>&1
-	)
-}
-
-record_version() {
-	local ws="$1"
-	if [[ -f "$ws/.chart-version-records/demo" ]]; then
-		awk '{print $2}' "$ws/.chart-version-records/demo"
-	else
-		echo "(no record)"
+STUBS="$TMP/stubs"
+mkdir -p "$STUBS/bazel_tools/tools/bash/runfiles"
+# The substitutions below are absolute paths, so every location is its own.
+cat >"$STUBS/bazel_tools/tools/bash/runfiles/runfiles.bash" <<'RUNFILES'
+rlocation() { echo "$1"; }
+RUNFILES
+cat >"$STUBS/helm" <<'HELM'
+#!/usr/bin/env bash
+set -euo pipefail
+echo "$*" >>"$REGISTRY/calls"
+case "$1" in
+show)
+	[[ "$2" == chart && "$4" == --version ]]
+	if [[ -f "$REGISTRY/error" ]]; then
+		cat "$REGISTRY/error" >&2
+		[[ ! -f "$REGISTRY/once" ]] || rm "$REGISTRY/error"
+		exit 1
 	fi
+	if [[ ! -f "$REGISTRY/${3##*/}-$5.tgz" ]]; then
+		echo "Error: ${3#oci://}:$5: not found" >&2
+		exit 1
+	fi
+	;;
+pull)
+	[[ "$3" == --version && "$5" == --destination ]]
+	cp "$REGISTRY/${2##*/}-$4.tgz" "$6/"
+	;;
+package)
+	[[ "$3" == --destination ]]
+	version=$(awk '/^version:/ { print $2 }' "$2/Chart.yaml")
+	tar -czf "$4/${2##*/}-$version.tgz" -C "${2%/*}" "${2##*/}"
+	;;
+push)
+	if [[ -e "$REGISTRY/${2##*/}" ]]; then
+		echo "${2##*/} changed in place" >"$REGISTRY/reused"
+		exit 97
+	fi
+	cp "$2" "$REGISTRY/"
+	;;
+*) exit 98 ;;
+esac
+HELM
+# Registry errors are tried again after a wait. The test does not wait.
+echo '#!/bin/sh' >"$STUBS/sleep"
+
+# What push-changed.sh does for the chart. It runs in the checkout of the run.
+cat >"$STUBS/publish" <<'PUBLISH'
+#!/usr/bin/env bash
+set -euo pipefail
+rm -rf .chart-version-records "$PWD.work"
+git fetch --quiet origin main
+
+# Two builds of one image have the same digest and different timestamp tags.
+echo build >>"$STUBS/builds"
+seconds=$((1798000000 + $(wc -l <"$STUBS/builds")))
+mkdir "$PWD.work"
+cp -R projects/demo/chart "$PWD.work/demo"
+cat >>"$PWD.work/demo/values.yaml" <<YAML
+image:
+  repository: ghcr.io/example/demo
+  tag: $(TZ=UTC0 printf '%(%Y.%m.%d.%H.%M.%S)T' "$seconds")-$(git rev-parse --short=9 HEAD)
+  digest: "sha256:$(sha256sum <projects/demo/image.txt | cut -c1-64)"
+YAML
+case "${PACKAGE:-}" in
+missing) ;;
+broken) echo "no archive" >"$PWD.tgz" ;;
+*) tar -czf "$PWD.tgz" -C "$PWD.work" demo ;;
+esac
+
+sed \
+	-e "s|{{HELM}}|$STUBS/helm|" \
+	-e "s|{{CHART_TGZ}}|$PWD.tgz|" \
+	-e "s|{{REPOSITORY}}|oci://example.invalid/charts|" \
+	-e "s|{{CHART_VERSION_SH}}|$HERE/chart-version.sh|" \
+	-e "s|{{PUBLISHED_VERSION_SH}}|$HERE/published-version.sh|" \
+	-e "s|{{RELEASE_DIGEST}}|$HERE/release-digest.py|" \
+	-e "s|{{CHART_DIR}}|projects/demo/chart|" \
+	"$HERE/push.sh.tpl" >"$PWD.push.sh"
+RUNFILES_DIR="$STUBS" BUILD_WORKSPACE_DIRECTORY="$PWD" bash "$PWD.push.sh"
+PUBLISH
+chmod +x "$STUBS/helm" "$STUBS/sleep" "$STUBS/publish"
+export HERE STUBS PATH="$STUBS:$PATH"
+# The write-back can publish its checkout again.
+export WRITE_BACK_PUBLISH="$STUBS/publish"
+
+# The commit of a person. The write-back sets its own name in the checkout.
+person_commits() {
+	git -C "$1" add -A
+	git -C "$1" -c user.name=person -c user.email=person@example.invalid commit --quiet --allow-empty -m "$2"
 }
 
-# 1. THE ORPHAN. The computed version is already published and its digests
-# match, but main's Chart.yaml still names an older one. That is the state left
-# behind when a publish succeeds and its write-back is then refused, which is
-# exactly what happened on 2026-08-10. Recording is the only way main ever
-# catches up: with no record the write-back has nothing to do, every later run
-# recomputes this same version and lands here again, and a chart whose content
-# never changes stays stranded forever.
-ws=$(setup orphan 0.2.0 0.3.3 yes yes)
-out=$(run_push "$ws" orphan)
-expect "records the published version" "0.3.3" "$(record_version "$ws")" \
-	"main was behind at 0.2.0"
-if grep -q "main still says 0.2.0" <<<"$out"; then
-	echo "ok: says why it recorded"
-else
-	echo "FAIL: did not report that main was behind" >&2
-	FAILURES=$((FAILURES + 1))
-fi
+# One chart at 0.1.0 with content A, and an empty registry.
+mkdir -p "$TMP/seed-registry" "$TMP/seed.git/projects/demo/chart/templates" "$TMP/seed.git/projects/demo/deploy"
+(
+	cd "$TMP/seed.git"
+	git init --quiet --initial-branch=main
+	cd projects/demo
+	cat >chart/Chart.yaml <<-'YAML'
+		apiVersion: v2
+		name: demo
+		version: 0.1.0
+		annotations:
+		  example.org/existing: keep
+		  homelab.jomcgi.dev/source-commit: stale
+	YAML
+	echo 'replicas: 2' >chart/values.yaml
+	echo 'A' >chart/templates/app.yaml
+	echo 'first build' >image.txt
+	echo 'size: 1' >deploy/values.yaml
+	cat >deploy/application.yaml <<-'YAML'
+		spec:
+		  sources:
+		    - chart: demo
+		      targetRevision: 0.1.0
+		    - targetRevision: HEAD
+		      ref: values
+	YAML
+)
+person_commits "$TMP/seed.git" "feat(demo): add the chart"
 
-# 2. An aligned version still belongs in the complete publication receipt.
-# Recording it does not republish the chart or artificially bump its version.
-ws=$(setup aligned 0.3.3 0.3.3 yes yes)
-out=$(run_push "$ws" aligned)
-expect "aligned version recorded" "0.3.3" "$(record_version "$ws")" \
-	"receipt includes content-verified reused charts"
-if grep -q "nothing to publish" <<<"$out"; then
-	echo "ok: reports nothing to publish"
-else
-	echo "FAIL: expected the quiet 'nothing to publish' branch" >&2
-	FAILURES=$((FAILURES + 1))
-fi
-
-# 3. A failed version computation must stop publication. Falling back to the
-# Chart.yaml version can either mutate an existing artifact or silently skip a
-# real content change, so the caller propagates the failure instead.
-ws=$(setup versionfail 0.3.3 ignored no yes 9)
-set +e
-out=$(run_push "$ws" versionfail)
-push_rc=$?
-set -e
-expect "version failure propagates" "1" "$([[ $push_rc -ne 0 ]] && echo 1 || echo 0)" \
-	"chart-version.sh exited non-zero"
-expect "version failure records nothing" "(no record)" "$(record_version "$ws")" \
-	"publication stopped before write-back"
-if grep -q "refusing to reuse Chart.yaml's 0.3.3" <<<"$out"; then
-	echo "ok: reports the fail-safe refusal"
-else
-	echo "FAIL: missing fail-safe version error: ${out}" >&2
-	FAILURES=$((FAILURES + 1))
-fi
-
-# 4. A packaged chart missing from the runfiles must stop before the registry.
-# Under --remote_download_minimal a remote-only .package output leaves rlocation
-# printing "", and the factory chart's first publish then died in tar AFTER
-# announcing the release. The guard has to fire first and name the cause.
-ws=$(setup missingtgz 0.1.0 0.1.4 no yes)
-rm "$TMP/missingtgz-stubs/chart.tgz"
-set +e
-out=$(run_push "$ws" missingtgz)
-push_rc=$?
-set -e
-expect "missing chart tgz fails" "1" "$([[ $push_rc -ne 0 ]] && echo 1 || echo 0)" \
-	"CHART_TGZ does not exist on disk"
-expect "missing chart tgz records nothing" "(no record)" "$(record_version "$ws")" \
-	"publication stopped before write-back"
-if grep -q "is not in the runfiles on disk" <<<"$out" && ! grep -q "Publishing" <<<"$out"; then
-	echo "ok: reports the missing package before publishing"
-else
-	echo "FAIL: missing package not reported before publishing: ${out}" >&2
-	FAILURES=$((FAILURES + 1))
-fi
-
-# A missing flag or wrong helper argument must never look like a deliberate
-# refusal. Check fixture errors separately from the production diagnostics.
-no_push() {
-	local name="$1"
-	expect "$name pushes nothing" no "$([[ -e "$TMP/$name-stubs/push.calls" ]] && echo yes || echo no)" "registry writes remain local stubs"
+# new_main <name> [<other name>]: a remote and a registry like the other ones.
+new_main() {
+	CASE="$1" ORIGIN="$TMP/$1.git" AUTHOR="$TMP/$1-author"
+	export REGISTRY="$TMP/$1-registry"
+	cp -R "$TMP/${2:-seed}-registry" "$REGISTRY"
+	git clone --quiet --bare "$TMP/${2:-seed}.git" "$ORIGIN"
+	git clone --quiet "$ORIGIN" "$AUTHOR"
+	: >"$TMP/log"
 }
 
-collision_calls() {
-	local name="$1" shows="$2" stubs="$TMP/$1-stubs"
-	expect "$name checks exact versions in order" "$shows" "$(cat "$stubs/show.calls")" "registry version lookups"
-	expect "$name computes repo-wide with chart arguments" \
-		$'unset projects/demo/chart //projects/demo/chart:chart.package\n1 projects/demo/chart //projects/demo/chart:chart.package' \
-		"$(cat "$stubs/version.calls")" "initial computation then escalation"
-	expect "$name guards fresh archive at initial version" \
-		"demo 0.3.3 $stubs/chart.tgz" "$(cat "$stubs/guard.calls")" "digest mismatch selects escalation"
+# land <file> <text> [subject]: merge one commit that writes projects/demo/<file>.
+land() {
+	git -C "$AUTHOR" pull --quiet
+	echo "$2" >"$AUTHOR/projects/demo/$1"
+	person_commits "$AUTHOR" "${3:-fix(demo): change $1}"
+	git -C "$AUTHOR" push --quiet
 }
 
-# 5. Changed digests under a published version recover at an absent version.
-ws=$(setup recovery 0.2.0 0.3.3 yes no)
-set +e
-out=$(run_push "$ws" recovery)
-push_rc=$?
-set -e
-expect "recovery succeeds" 0 "$push_rc" "$out"
-collision_calls recovery $'0.3.3\n0.4.0'
-expect "recovery records escalated version" 0.4.0 "$(record_version "$ws")" "write-back receipt"
-stubs="$TMP/recovery-stubs"
-expect "recovery packages exactly once" 1 "$(wc -l <"$stubs/package.calls" | tr -d ' ')" "real local archive"
-expect "recovery pushes exactly once" 1 "$(wc -l <"$stubs/push.calls" | tr -d ' ')" "push inspects package values and Chart.yaml"
-expect "recovery pushes escalated package" "$(cat "$stubs/package.calls")" "$(cat "$stubs/push.calls")" "same artifact"
-expect "recovery preserves values and pinned digests" yes \
-	"$(cmp -s "$stubs/archive/demo/values.yaml" "$stubs/pushed/demo/values.yaml" && echo yes || echo no)" "all original values survive"
-expect "recovery updates packaged Chart.yaml version" 0.4.0 \
-	"$(awk '/^version:/ {print $2}' "$stubs/pushed/demo/Chart.yaml")" "published chart metadata"
+# start <run>: the checkout of a publish run for the newest commit of main.
+start() {
+	git clone --quiet "$ORIGIN" "$TMP/$CASE-$1"
+}
 
-expect "published chart identifies the exact source commit" "$(git -C "$ws" rev-parse HEAD)" \
-	"$(awk '/^  homelab\.jomcgi\.dev\/source-commit:/ {gsub(/"/, "", $2); print $2}' "$stubs/pushed/demo/Chart.yaml")" "rollout provenance"
+# publish <run> and write_back <run>: the two steps of a run. Each one prints its
+# exit status.
+step() {
+	local checkout="$TMP/$CASE-$1" rc=0
+	shift
+	(cd "$checkout" && "$@") >"$TMP/log" 2>&1 || rc=$?
+	echo "$rc"
+}
+publish() { step "$1" "$STUBS/publish"; }
+write_back() { step "$1" bash "$HERE/write-back-versions.sh" .chart-version-records --record-publication; }
+release() {
+	start "$1"
+	expect "$CASE: run $1 publishes" 0 "$(publish "$1")"
+	expect "$CASE: run $1 writes back" 0 "$(write_back "$1")"
+}
 
-expect "published chart keeps existing annotations" keep \
-	"$(awk '/^  example\.org\/existing:/ {print $2}' "$stubs/pushed/demo/Chart.yaml")" "packaging preserves chart metadata"
+# The version that main names, for the chart and for its Application.
+on_main() {
+	git -C "$ORIGIN" show main:projects/demo/chart/Chart.yaml | awk '/^version:/ { print $2 }'
+	git -C "$ORIGIN" show main:projects/demo/deploy/application.yaml | awk '/targetRevision: [0-9]/ { print $2 }'
+}
+versions() { on_main | paste -sd ' '; }
+# A file of the package that main names.
+deployed() { tar -xzOf "$REGISTRY/demo-$(on_main | head -1).tgz" "demo/${1:-templates/app.yaml}"; }
+uploads() { find "$REGISTRY" -name '*.tgz' | wc -l; }
+recorded() { awk '{ print $2 }' "$TMP/$CASE-$1/.chart-version-records/demo" 2>/dev/null || echo none; }
+# Whether each receipt on main has the digest of the package that it names.
+true_receipts() (
+	cd "$AUTHOR"
+	git pull --quiet
+	git log --grep='^Chart-Published:' --format='%(trailers:key=Chart-Published,valueonly,separator=) %(trailers:key=Chart-Content,valueonly,separator=)' |
+		while read -r chart version _ digest; do
+			[[ "$digest" == "$(python3 "$HERE/release-digest.py" "$REGISTRY/demo-$version.tgz" "$chart")" ]] && echo yes || echo no
+		done | sort -u
+)
+said() { grep -Fq "$1" "$TMP/log" && echo yes || echo no; }
 
-# 6-9. Each refusal must reach its own diagnostic, never an incidental tar or
-# fixture error. Empty and unchanged output share a production diagnostic, but
-# use different helper outputs and still require a successful helper call.
-for name in escalationfail empty unchanged collision; do
-	escalated=0.4.0 escalation_status=0 escalated_published=no
-	shows=0.3.3
-	case "$name" in
-	escalationfail)
-		escalation_status=9
-		diagnostic='ERROR: repo-wide version escalation failed for demo.'
-		;;
-	empty | unchanged)
-		if [[ $name == empty ]]; then escalated=""; else escalated=0.3.3; fi
-		diagnostic='ERROR: demo 0.3.3 is published with DIFFERENT image digests, and no higher version could be computed.'
-		;;
-	collision)
-		escalated_published=yes
-		shows=$'0.3.3\n0.4.0'
-		diagnostic='ERROR: escalated version demo 0.4.0 is ALSO already published.'
-		;;
-	esac
-	ws=$(setup "$name" 0.2.0 0.3.3 yes no 0 "$escalated" "$escalation_status" "$escalated_published")
-	set +e
-	out=$(run_push "$ws" "$name")
-	push_rc=$?
-	set -e
-	expect "$name refuses publication" 1 "$push_rc" "$out"
-	expect "$name reaches specific diagnostic" yes \
-		"$(grep -Fq "$diagnostic" <<<"$out" && echo yes || echo no)" "$diagnostic"
-	collision_calls "$name" "$shows"
-	no_push "$name"
-	expect "$name records nothing" '(no record)' "$(record_version "$ws")" "refusal before receipt"
-	expect "$name does not repackage" no "$([[ -e "$TMP/$name-stubs/package.calls" ]] && echo yes || echo no)" "refusal before artifact changes"
-done
+# 1. The first release keeps the version that its author wrote. The next merges
+# show what is a release and what is not.
+new_main content
+release first
+expect "the first release has the first version" "0.1.0 0.1.0" "$(versions)"
+expect "the package names its version and the commit it was built from" "\
+apiVersion: v2
+name: demo
+version: 0.1.0
+annotations:
+  homelab.jomcgi.dev/source-commit: \"$(git -C "$ORIGIN" rev-parse main~1)\"
+  example.org/existing: keep" "$(deployed Chart.yaml)"
 
-for name in orphan aligned versionfail missingtgz; do no_push "$name"; done
-expect "initial helper failure stops before registry" no \
-	"$([[ -e "$TMP/versionfail-stubs/helm.calls" ]] && echo yes || echo no)" "no registry access"
-expect "missing package stops before registry" no \
-	"$([[ -e "$TMP/missingtgz-stubs/helm.calls" ]] && echo yes || echo no)" "runfile guard"
-for name in orphan aligned; do
-	expect "$name reaches digest guard" 1 "$(wc -l <"$TMP/$name-stubs/guard.calls" | tr -d ' ')" "content-verified reuse"
-done
-for name in orphan aligned versionfail missingtgz recovery escalationfail empty unchanged collision; do
-	expect "$name uses only expected stub operations" no \
-		"$([[ -e "$TMP/$name-stubs/unexpected" ]] && echo yes || echo no)" "fixture contract"
-done
+land chart/templates/app.yaml B
+release template
+expect "a changed template is a release" "0.1.1 0.1.1" "$(versions)"
+expect "main deploys the new template" B "$(deployed)"
+start bot
+expect "a run for the write-back passes" 0 "$(publish bot)"
+expect "a run for the write-back releases nothing" none "$(recorded bot)"
 
-for name in transient persistent forbidden; do
-	ws=$(setup "$name" 0.2.0 0.3.3 no yes 0 0.3.3)
-	stubs="$TMP/$name-stubs"
-	error='503 Service Unavailable'
-	attempts=4
-	case $name in
-	transient)
-		touch "$stubs/once"
-		attempts=2
-		;;
-	forbidden)
-		error='403 Forbidden'
-		attempts=1
-		;;
-	esac
-	echo "$error" >"$stubs/show.error"
-	rc=0
-	out=$(run_push "$ws" "$name") || rc=$?
-	expect "$name lookup count" "$attempts" "$(wc -l <"$stubs/show.calls" | tr -d ' ')" "$out"
-	if [[ $name == transient ]]; then
-		expect "retry publishes" 0 "$rc" "$out"
-		expect "retry pushes once" 1 "$(wc -l <"$stubs/push.calls" | tr -d ' ')" "$out"
+land notes.md "The chart does not use this file."
+: >"$REGISTRY/calls"
+release notes
+expect "an unchanged chart keeps its version" "0.1.1 0.1.1" "$(versions)"
+expect "an unchanged chart asks the registry nothing" "" "$(cat "$REGISTRY/calls")"
+expect "the receipt names the version that has the content" "projects/demo/chart 0.1.1" \
+	"$(git -C "$ORIGIN" log -1 --format='%(trailers:key=Chart-Published,valueonly,separator=)' main)"
+
+land image.txt "second build"
+release image
+expect "a changed image is a release" "0.1.3 0.1.3" "$(versions)"
+expect "main deploys the new image" "$(echo "second build" | sha256sum | cut -c1-64)" \
+	"$(deployed values.yaml | sed -n 's/^  digest: "sha256:\(.*\)"$/\1/p')"
+land deploy/values.yaml "size: 2"
+release values
+expect "a changed deploy value is a release" "0.1.4 0.1.4" "$(versions)"
+land deploy/BUILD "# A target of this package"
+release build
+expect "a changed BUILD file is no release" "0.1.4 0.1.4" "$(versions)"
+
+# 2. A person lowers the pin of the Application to go back to an older release.
+# That is no new content, so main keeps the lower pin until the next release.
+git -C "$AUTHOR" pull --quiet
+sed -i 's/targetRevision: 0.1.4/targetRevision: 0.1.1/' "$AUTHOR/projects/demo/deploy/application.yaml"
+land notes.md "Version 0.1.4 is bad." "revert(demo): go back to 0.1.1"
+release lowered
+expect "a lowered pin stays" "0.1.4 0.1.1" "$(versions)"
+land chart/templates/app.yaml C "feat(demo): fix it"
+release forward
+expect "the next release moves the pin again" "0.2.0 0.2.0" "$(versions)"
+land chart/Chart.yaml $'apiVersion: v2\nname: demo\nversion: 0.2.0'
+release bare
+expect "a chart without annotations gets the one of the commit" "\
+apiVersion: v2
+name: demo
+version: 0.2.1
+annotations:
+  homelab.jomcgi.dev/source-commit: \"$(git -C "$ORIGIN" rev-parse main~1)\"" "$(deployed Chart.yaml)"
+
+# 3. Two publish runs overlap, in every order (p: publish, w: write back). Main
+# names 0.1.1 with content A. Commit 1 changes the content to B and has the
+# number 0.1.2. Commit 2 has the number 0.1.3. It changes something else, or it
+# reverts commit 1. Each line below has the version that main must name when both
+# runs are done, and the number of packages in the registry then. The version
+# always has the content of commit 2.
+new_main base
+release first
+land notes.md "A person wrote version 0.1.0, so no receipt has its digest."
+release second
+expect "the second merge gives the content a digest" "0.1.1 0.1.1" "$(versions)"
+number=0
+while read -r second version packages order; do
+	number=$((number + 1))
+	new_main "order$number" base
+	land chart/templates/app.yaml B
+	start 1
+	if [[ "$second" == other ]]; then
+		content=B
+		land notes.md "Commit 2 changes this file."
 	else
-		expect "$name fails" 1 "$rc" "$out"
-		expect "$name reports registry error" yes "$(grep -Fq "ERROR: helm show failed: $error" <<<"$out" && echo yes || echo no)" "$out"
-		no_push "$name"
+		content=A
+		land chart/templates/app.yaml A "revert(demo): change the template"
+	fi
+	start 2
+	status=""
+	for step in $order; do
+		case "$step" in
+		p*) status+=$(publish "${step#p}") ;;
+		w*) status+=$(write_back "${step#w}") ;;
+		esac
+	done
+	expect "$second, $order: both runs pass" 0000 "$status"
+	expect "$second, $order: main names the right version" "$version $version" "$(versions)"
+	expect "$second, $order: main deploys the content of commit 2" "$content" "$(deployed)"
+	expect "$second, $order: packages" "$packages" "$(uploads)"
+	expect "$second, $order: the receipts name packages with their content" yes "$(true_receipts)"
+	expect "$second, $order: no version changed in place" no "$([[ -e "$REGISTRY/reused" ]] && echo yes || echo no)"
+done <<'ORDERS'
+other 0.1.2 3 p1 w1 p2 w2
+other 0.1.2 4 p1 p2 w1 w2
+other 0.1.3 4 p1 p2 w2 w1
+other 0.1.2 4 p2 p1 w1 w2
+other 0.1.3 4 p2 p1 w2 w1
+other 0.1.3 3 p2 w2 p1 w1
+revert 0.1.3 4 p1 w1 p2 w2
+revert 0.1.3 4 p1 p2 w1 w2
+revert 0.1.1 3 p1 p2 w2 w1
+revert 0.1.3 4 p2 p1 w1 w2
+revert 0.1.1 3 p2 p1 w2 w1
+revert 0.1.1 3 p2 w2 p1 w1
+ORDERS
+
+# 4. A refused write-back leaves a published version that main does not name.
+# The run can start again: it finds its own release and does not push it twice.
+new_main again
+release zero
+land chart/templates/app.yaml B
+start one
+expect "the release is published" 0 "$(publish one)"
+expect "main does not name it yet" "0.1.0 0.1.0" "$(versions)"
+expect "the second run passes" 0 "$(publish one)"
+expect "the second run finds the release" yes "$(said "0.1.1 is already published with this content")"
+expect "nothing is pushed twice" 2 "$(uploads)"
+expect "the write-back names it" 0 "$(write_back one)"
+expect "main is aligned" "0.1.1 0.1.1" "$(versions)"
+
+# 5. A version with other content never changes in place.
+new_main taken
+release zero
+land chart/templates/app.yaml B
+start one
+cp "$REGISTRY/demo-0.1.0.tgz" "$REGISTRY/demo-0.1.1.tgz"
+expect "a taken number stops the run" 1 "$(publish one)"
+expect "it names the cause" yes "$(said "demo 0.1.1 is published with other content")"
+expect "it records nothing" none "$(recorded one)"
+land notes.md "The next merge heals it."
+release two
+expect "the next merge publishes the content" "0.1.2 0.1.2 B" "$(versions) $(deployed)"
+
+# 6. Failures before the registry. Under --remote_download_minimal a package can
+# be missing on disk, and a shallow clone has no history to count.
+new_main broken
+start one
+expect "a missing package stops the run" 1 "$(PACKAGE=missing publish one)"
+expect "a missing package is named" yes "$(said "is not in the runfiles on disk")"
+expect "a broken package stops the run" 1 "$(PACKAGE=broken publish one)"
+expect "a broken package is named" yes "$(said "could not read the content of demo")"
+land chart/templates/app.yaml B
+git clone --quiet --depth=1 "file://$ORIGIN" "$TMP/broken-shallow"
+expect "a shallow clone stops the run" 1 "$(publish shallow)"
+expect "a shallow clone is named" yes "$(said "shallow repository")"
+land chart/Chart.yaml $'name: demo\nversion: 0.2.0-rc1'
+expect "a version on main that is no number stops the run" 1 "$(publish one)"
+expect "a version on main that is no number is named" yes "$(said "could not read the version of demo on main")"
+start prerelease
+land chart/Chart.yaml $'name: demo\nversion: 0.2.0'
+expect "a commit without a number stops the run" 1 "$(publish prerelease)"
+expect "a commit without a number is named" yes "$(said "could not compute a version for demo")"
+expect "they ask the registry nothing" no "$([[ -e "$REGISTRY/calls" ]] && echo yes || echo no)"
+expect "they record nothing" "none none none" "$(recorded one) $(recorded shallow) $(recorded prerelease)"
+
+# 7. Registry errors. Only a clear "not found" allows a push.
+for name in transient persistent forbidden; do
+	new_main "$name"
+	start one
+	error='503 Service Unavailable' attempts=4 want=1
+	case "$name" in
+	transient)
+		touch "$REGISTRY/once"
+		attempts=2 want=0
+		;;
+	forbidden) error='403 Forbidden' attempts=1 ;;
+	esac
+	echo "$error" >"$REGISTRY/error"
+	expect "$name error: exit status" "$want" "$(publish one)"
+	expect "$name error: lookups" "$attempts" "$(grep -c '^show' "$REGISTRY/calls")"
+	expect "$name error: uploads" "$((1 - want))" "$(uploads || true)"
+	if ((want)); then
+		expect "$name error: is named" yes "$(said "ERROR: helm show failed: $error")"
 	fi
 done
 

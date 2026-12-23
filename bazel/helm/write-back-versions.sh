@@ -2,11 +2,11 @@
 # write-back-versions.sh: commit the versions main just published back to main.
 #
 # ADR platform/009 decision 1 makes the chart version an output of merging. The
-# publish step (bazel/helm/push.sh.tpl) computes the version, publishes that
-# chart, and records "<chart_dir> <version>" to one file per chart in
-# CHART_VERSION_RECORD_DIR. This reads those records and writes Chart.yaml
-# `version:` and deploy/application.yaml `targetRevision:` back to main in ONE
-# commit.
+# publish step (bazel/helm/push.sh.tpl) publishes each chart whose content
+# changed, and records "<chart_dir> <version> <content digest>" to one file per
+# chart in CHART_VERSION_RECORD_DIR. This reads those records and writes
+# Chart.yaml `version:` and deploy/application.yaml `targetRevision:` back to
+# main in ONE commit.
 #
 # Why this is a separate step and not part of the publish: push_all is a
 # multirun with `jobs = 0`, so ~24 chart pushes run concurrently in a single
@@ -15,17 +15,21 @@
 # per-chart files has no shared state at all, and the serial resource (main's
 # ref) is then touched exactly once.
 #
-# TWO PROPERTIES MAKE THIS SAFE UNDER CONCURRENT MAIN RUNS. BuildBuddy exempts
-# the default branch from superseded-run cancellation, so two merges in quick
-# succession run two of these.
+# MAIN MUST NAME THE CONTENT OF THE NEWEST PUBLISHED COMMIT, in whatever order
+# the runs finish. BuildBuddy exempts the default branch from superseded-run
+# cancellation, so two merges in quick succession run two of these. Each
+# attempt starts from the newest main and follows these rules for a chart:
 #
-#   1. Versions are commit-derived (chart-version.sh), so concurrent runs
-#      compute DIFFERENT versions rather than colliding on one.
-#   2. The write-back is monotonic: it refuses to lower a version, and retries
-#      on top of whatever landed first. Concurrent runs therefore converge on
-#      the highest version, which is the newest commit, instead of the last job
-#      to finish winning. Without this a slow publish for an older commit could
-#      walk targetRevision BACKWARDS and silently roll production back.
+#   1. Main has the receipt of a newer commit: leave the version. That run
+#      compared its content with main, so older content must not replace the
+#      result.
+#   2. Main names a version with the same content: leave it. A second version
+#      restarts workloads for no change.
+#   3. The recorded version is higher: write it. The number of a commit is
+#      higher than the number of each earlier commit (chart-version.sh).
+#   4. The recorded version is lower: publish again. This run kept a version,
+#      because its content was the same. After that, a slower run for an older
+#      commit released other content, which this commit reverts.
 #
 # Usage: write-back-versions.sh <record_dir> [--record-publication]
 # With --record-publication, the caller asserts that all chart pushes succeeded.
@@ -34,11 +38,13 @@
 # Env:
 #   WRITE_BACK_TRIES  push attempts before giving up (default 5)
 #   WRITE_BACK_DRY_RUN  if non-empty, print what would change and do not push
+#   WRITE_BACK_PUBLISH  publishes the checkout again (default push-changed.sh)
 set -o errexit -o nounset -o pipefail
 
 RECORD_DIR="${1:?Usage: write-back-versions.sh <record_dir>}"
 TRIES="${WRITE_BACK_TRIES:-5}"
 DRY_RUN="${WRITE_BACK_DRY_RUN:-}"
+PUBLISH="${WRITE_BACK_PUBLISH:-./bazel/images/push/push-changed.sh}"
 RECORD_PUBLICATION=false
 case "${2:-}" in
 "") ;;
@@ -54,24 +60,49 @@ if [[ ! -d "$RECORD_DIR" && "$RECORD_PUBLICATION" == false ]]; then
 	exit 0
 fi
 
-shopt -s nullglob
-RECORDS=("$RECORD_DIR"/*)
-shopt -u nullglob
-if [[ "${#RECORDS[@]}" -eq 0 && "$RECORD_PUBLICATION" == false ]]; then
-	echo "No published charts recorded; nothing to write back."
-	exit 0
-fi
-
 # Capture the publishing checkout before the retry loop moves it to newer main.
 # The write-back parent can contain unrelated merges and is not build provenance.
 # Rollout verification must pair this source commit with the chart versions in
 # the commit body, then independently check publication and live deployment.
 PUBLISHED_SOURCE_COMMIT=$(git rev-parse --verify 'HEAD^{commit}')
 
+# Read what the publish step recorded. Run this in the publishing checkout.
+read_records() {
+	shopt -s nullglob
+	RECORDS=("$RECORD_DIR"/*)
+	shopt -u nullglob
+	PUBLICATION_TRAILERS="Chart-Source-Commit: ${PUBLISHED_SOURCE_COMMIT}"
+	if [[ "$RECORD_PUBLICATION" == true ]]; then
+		PUBLICATION_TRAILERS=$(bash "${BASH_SOURCE[0]%/*}/publication-receipt.sh" "$RECORD_DIR" "$PUBLISHED_SOURCE_COMMIT")
+	fi
+}
+read_records
+if [[ "${#RECORDS[@]}" -eq 0 && "$RECORD_PUBLICATION" == false ]]; then
+	echo "No published charts recorded; nothing to write back."
+	exit 0
+fi
+
 # A targetRevision line pinning an OCI chart version, as opposed to a git ref.
 # Anchored end to end so `targetRevision: HEAD` and `targetRevision: main` can
 # never match.
 SEMVER_TR_RE='^[[:space:]]*targetRevision:[[:space:]]*"?[0-9]+\.[0-9]+\.[0-9]+"?[[:space:]]*$'
+
+# published_version, loaded now because the loop below replaces the checkout.
+# shellcheck source=bazel/helm/published-version.sh
+source "${BASH_SOURCE[0]%/*}/published-version.sh"
+
+# True if main has the receipt of a commit that is newer than this source.
+newer_commit_published() {
+	local sources source
+	sources=$(git log --format='%(trailers:key=Chart-Source-Commit,valueonly,separator=)' \
+		"${PUBLISHED_SOURCE_COMMIT}..origin/main") || exit 1
+	for source in $sources; do
+		if git merge-base --is-ancestor "$PUBLISHED_SOURCE_COMMIT" "$source"; then
+			return 0
+		fi
+	done
+	return 1
+}
 
 # Numeric semver comparison. `sort -V` is not enough on its own: it happily
 # reports equality-ish orderings for strings that are not versions at all, so
@@ -79,12 +110,6 @@ SEMVER_TR_RE='^[[:space:]]*targetRevision:[[:space:]]*"?[0-9]+\.[0-9]+\.[0-9]+"?
 _is_semver() {
 	[[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 }
-
-# Capture the completed publication before retries change the checkout.
-PUBLICATION_TRAILERS="Chart-Source-Commit: ${PUBLISHED_SOURCE_COMMIT}"
-if [[ "$RECORD_PUBLICATION" == true ]]; then
-	PUBLICATION_TRAILERS=$(bash "${BASH_SOURCE[0]%/*}/publication-receipt.sh" "$RECORD_DIR" "$PUBLISHED_SOURCE_COMMIT")
-fi
 
 # Print the greater of two semvers.
 _max_version() {
@@ -128,9 +153,15 @@ while [[ "$attempt" -le "$TRIES" ]]; do
 	fi
 
 	CHANGED=0
+	REPLACED=""
 	SUMMARY=()
-	for record in ${RECORDS[@]+"${RECORDS[@]}"}; do
-		read -r CHART_DIR VERSION <"$record"
+	TO_WRITE=(${RECORDS[@]+"${RECORDS[@]}"})
+	if newer_commit_published; then
+		echo "Main has the receipt of a newer commit; not changing any version."
+		TO_WRITE=()
+	fi
+	for record in ${TO_WRITE[@]+"${TO_WRITE[@]}"}; do
+		read -r CHART_DIR VERSION CONTENT <"$record"
 		[[ -z "${CHART_DIR:-}" || -z "${VERSION:-}" ]] && continue
 
 		CHART_YAML="${CHART_DIR}/Chart.yaml"
@@ -142,11 +173,20 @@ while [[ "$attempt" -le "$TRIES" ]]; do
 			continue
 		fi
 
+		MAIN_RELEASE=$(published_version origin/main "$CHART_DIR")
+		MAIN_CONTENT="${MAIN_RELEASE##* }"
+		if [[ "$MAIN_CONTENT" == "$CONTENT" ]]; then
+			echo "main is at ${ON_MAIN} for ${CHART_DIR}, which has the same content; not writing ${VERSION}."
+			continue
+		fi
+
 		# Monotonic: never lower a version. A concurrent run that published a
 		# HIGHER version has already written it, and overwriting it here would
-		# roll the deployed chart backwards.
+		# roll the deployed chart backwards. A version with a digest is from an
+		# older commit then (rule 4). A person wrote the other versions.
 		if [[ "$(_max_version "$ON_MAIN" "$VERSION")" != "$VERSION" ]] || [[ "$ON_MAIN" == "$VERSION" ]]; then
 			echo "main is at ${ON_MAIN} for ${CHART_DIR}; not writing ${VERSION}."
+			[[ "$MAIN_CONTENT" == - ]] || REPLACED="$CHART_DIR"
 			continue
 		fi
 
@@ -183,6 +223,15 @@ while [[ "$attempt" -le "$TRIES" ]]; do
 		SUMMARY+=("${CHART_DIR}: ${ON_MAIN} -> ${VERSION}")
 		CHANGED=$((CHANGED + 1))
 	done
+
+	if [[ -n "$REPLACED" && -z "$DRY_RUN" ]]; then
+		echo "An older commit released other content of ${REPLACED} after this run kept its version. Publishing again (${attempt}/${TRIES})."
+		git checkout --quiet --force -B main "$PUBLISHED_SOURCE_COMMIT"
+		"$PUBLISH"
+		read_records
+		attempt=$((attempt + 1))
+		continue
+	fi
 
 	if [[ "$CHANGED" -eq 0 && "$RECORD_PUBLICATION" == false ]]; then
 		echo "Nothing to write back; main already carries every published version."
