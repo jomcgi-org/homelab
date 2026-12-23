@@ -83,11 +83,12 @@ func moonPhrase(n *NightWindow) string {
 func (d *Dataset) NightVerdict(site *Site, n *NightWindow, night int32) verdict.Verdict {
 	coverage := nightCoverageUntil(night, site.Horizon(d.HourlyUntil))
 	switch {
-	case coverage == CoverageNone:
-		return verdict.Unknown
-	case DarkScore(n) >= goodScore:
+	case coverage != CoverageNone && DarkScore(n) >= goodScore:
 		return verdict.Go
-	case coverage == CoveragePartial, site.cappedBefore(night):
+	case coverage != CoverageFull, site.cappedBefore(night):
+		if neverDark(site, n, night) {
+			return verdict.No // whatever the rest of the forecast says
+		}
 		return verdict.Unknown
 	case n.ClearTwilight == 0:
 		return verdict.No
@@ -95,16 +96,19 @@ func (d *Dataset) NightVerdict(site *Site, n *NightWindow, night int32) verdict.
 	return verdict.Marginal
 }
 
-// GetsDark reports whether the snapshot can list an hour of a night. The north
-// has no such hour around midsummer, and an empty list then says nothing about
-// cloud.
+// neverDark reports whether a night has no hour that the snapshot could list for
+// the site.
+func neverDark(site *Site, n *NightWindow, night int32) bool {
+	return n.ClearTwilight == 0 && !GetsDark(night, site.Lat, site.Lon)
+}
+
+// GetsDark reports whether the snapshot can list an hour of a night: whether the
+// sun is below TwilightFloor at a whole hour. The north has no such hour around
+// midsummer, and an empty list then says nothing about cloud. The sun is lowest
+// between 23:45 and 00:50 UTC over Scotland, so one of two hours is the darkest.
 func GetsDark(night int32, lat, lon float64) bool {
-	for t := localHour(night, nightStartHour); t.Before(localHour(night+1, nightEndHour)); t = t.Add(time.Hour) {
-		if SunElevation(t, lat, lon) < TwilightFloor {
-			return true
-		}
-	}
-	return false
+	midnight := time.Unix(int64(night+1)*86400, 0)
+	return SunElevation(midnight, lat, lon) < TwilightFloor || SunElevation(midnight.Add(time.Hour), lat, lon) < TwilightFloor
 }
 
 // cappedBefore reports whether the site's hour list is capped before night
@@ -129,6 +133,10 @@ func (d *Dataset) AssessNight(site *Site, n *NightWindow, night int32, now time.
 			a.Why += " Bright moonlight limits faint objects; lunar and planetary viewing can still be worthwhile if skies clear."
 		}
 	}()
+	if neverDark(site, n, night) {
+		a.Why = "The sky does not get dark this night: the sun stays less than 10 degrees below the horizon."
+		return a
+	}
 	if a.Coverage == CoverageNone {
 		a.Why = "Beyond the hourly forecast, which reaches " + localDay(until) + "."
 		if len(options) > 0 && options[0].OmitHourlyUntil {
@@ -157,8 +165,6 @@ func (d *Dataset) AssessNight(site *Site, n *NightWindow, night int32, now time.
 		}
 	case site.cappedBefore(night):
 		a.Why = "The data lists this site's clear hours only up to " + localDay(site.listedUntil()) + "; the rest of the night is not counted yet."
-	case n.ClearTwilight == 0 && !GetsDark(night, site.Lat, site.Lon):
-		a.Why = "The sky does not get dark this night: the sun stays less than 10 degrees below the horizon."
 	case n.ClearTwilight == 0 && now.After(localHour(night, nightStartHour)):
 		// Earlier hours have been dropped, so "all night" would overstate.
 		a.Why = "No clear hour left tonight."

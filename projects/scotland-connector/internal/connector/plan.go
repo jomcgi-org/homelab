@@ -466,7 +466,7 @@ func planNights(ds *stars.Dataset, q PlanQuery, night int32, now time.Time, scre
 	if best.Verdict == verdict.Unknown {
 		return nil, undecidedNote(ds, q, night, screen, best, assess(&windows[len(windows)-1]).Verdict == verdict.No)
 	}
-	if screen != nil || !stars.GetsDark(night, q.Lat, q.Lon) {
+	if near := windows[0].Site; screen != nil || !stars.GetsDark(night, near.Lat, near.Lon) {
 		return nil, best.Why
 	}
 	return nil, fmt.Sprintf("Cloudy at every dark-sky site within %.0f km.", q.RadiusKm) + " At the requested point: " + stars.MoonAdvice(q.Lat, q.Lon, night, now)
@@ -577,7 +577,7 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 		options = append(options, day.Walks...)
 	}
 	hillMeta(&meta, wk, q.HillFilter, options)
-	parts := []string{"plan-v7", meta.DataVersion, meta.AsOf, canonical(q)}
+	parts := []string{"plan-v8", meta.DataVersion, meta.AsOf, canonical(q)}
 	if wk != nil && s.RoadworksData != nil {
 		parts = append(parts, roads.Validator(now))
 	}
