@@ -94,6 +94,8 @@ spec:
             - name: discord
               mountPath: /etc/alertmanager/discord
               readOnly: true
+            - name: outage
+              mountPath: /var/lib/alert-relay
       volumes:
         - name: discord
           secret:
@@ -101,3 +103,7 @@ spec:
             items:
               - key: webhook-url
                 path: webhook-url
+        # The relay keeps its outage file here, for the next start of the container.
+        - name: outage
+          emptyDir:
+            sizeLimit: 1Mi

@@ -30,4 +30,35 @@ process and starts empty after a restart. A lost Discord acknowledgement can
 therefore still result in a duplicate.
 
 GET /metrics exposes alert_relay_deliveries_total by outcome (delivered,
-failed or skipped), counted once per alert in each incoming batch.
+failed or skipped), counted once per alert in each incoming batch and once per
+notice of a Prometheus outage.
+
+## Prometheus outages
+
+No rule can fire while Prometheus is down, so the relay watches it. The relay
+polls Prometheus once a minute:
+
+| Polls | Discord |
+| --- | --- |
+| 10 of the last 20 failed | 🔴 `No answer from Prometheus`, again every 12 hours |
+| At most 5 of the last 20 failed after that | 🟢 the same title with the length of the outage |
+
+A short restart of Prometheus is therefore not reported. A crash loop that is
+down for half of the time or more is one outage, as long as it is never up for 15
+minutes.
+
+A minute in which the relay was off counts as a failed poll. If Prometheus
+answers when the relay is back, only the 🟢 is posted. That 🟢 can also mean that
+only the relay was off. For this the relay writes each poll to the file
+`-outage-file`. The chart puts the file on an `emptyDir`, so it survives a restart
+of the container. A new pod starts without it.
+
+Alertmanager resolves an alert when Prometheus stops sending it, usually after 4
+minutes. An end in an outage, or up to 4 minutes after it, therefore does not
+show a recovery. The relay posts it in grey as `state unknown`. Here an outage
+starts at two failed polls that are at most 4 minutes apart, or at a failed first
+poll of a new pod. If the condition is still true, the alert fires again, at the
+latest after its `for` time.
+
+The end of `CPURequestAboveUse` can still show 🟢 after an outage. Its rule runs
+once an hour, and such an alert stays for four intervals.
