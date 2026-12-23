@@ -244,6 +244,11 @@ def test_manifest_drift_from_the_drift_json():
         ),
     ]
     assert findings({}, drift={**DRIFT, "specs": []}) == []
+    # The report anchors a file that no lock names, so its change is in scope.
+    changed = fidelity_audit.SnapshotDiff({}, {"src/release.go": "package src\n"})
+    assert fidelity_audit.audit(changed, offline(), DRIFT)["scope"] == [
+        "src/release.go"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -798,3 +803,179 @@ def test_negative_control_the_readable_macro_form_has_its_targets():
         "model_test",
     ]
     assert fidelity_audit.tlc_targets(MACRO_BUILD)["model_test"]["spec"] == "model.tla"
+
+
+@pytest.mark.parametrize("missing", ["base", "head"])
+def test_a_missing_tree_is_a_tool_error(tmp_path, capsys, missing):
+    for side in {"base", "head"} - {missing}:
+        write_tree(tmp_path / side, BASE)
+    sides = ["--base-dir", str(tmp_path / "base"), "--head-dir", str(tmp_path / "head")]
+    assert fidelity_audit.main([*sides, "--offline", "--enforce"]) == 2
+    assert capsys.readouterr().out == ""
+
+
+def test_an_unreadable_file_is_a_tool_error(tmp_path, capsys):
+    for side in ("base", "head"):
+        write_tree(tmp_path / side, BASE)
+    (tmp_path / "head/gone").symlink_to(tmp_path / "absent")
+    sides = ["--base-dir", str(tmp_path / "base"), "--head-dir", str(tmp_path / "head")]
+    # Exit 1 means a finding, so an unreadable tree needs another code.
+    assert fidelity_audit.main([*sides, "--offline", "--enforce"]) == 2
+    assert capsys.readouterr().out == ""
+
+
+def test_a_null_drift_report_is_a_finding(tmp_path, capsys):
+    write_tree(tmp_path / "base", BASE)
+    (tmp_path / "drift.json").write_text("null")
+    code = fidelity_audit.main(
+        ["--base-dir", str(tmp_path / "base"), "--head-dir", str(tmp_path / "base")]
+        + ["--drift-json", str(tmp_path / "drift.json"), "--offline", "--enforce"]
+    )
+    (found,) = json.loads(capsys.readouterr().out)["deterministic"]
+    assert code == 1 and found["kind"] == "drift_input_invalid"
+
+
+def test_each_change_of_the_drift_tool_is_a_manifest_drift():
+    (spec,) = DRIFT["specs"]
+    gone = dict.fromkeys(("name", "file", "symbol", "callee"), "")
+    changes = ("body", "callee", "missing", "anchor-removed")
+    anchors = [spec["anchors"][0] | {"change": change} for change in changes]
+    found = findings(
+        {},
+        drift=DRIFT
+        | {
+            "specs": [
+                spec | {"anchors": anchors},
+                spec | {"anchors": [gone | {"change": "manifest-removed"}]},
+            ]
+        },
+    )
+    assert [f["kind"] for f in found] == ["manifest_drift"] * 5
+    # The report is in path order.
+    assert [f["file"] for f in found] == [spec["manifest"]] + ["src/engine.go"] * 4
+    assert found[0]["detail"] == f"{spec['spec']}: manifest-removed"
+
+
+@pytest.fixture
+def checkout(tmp_path):
+    """A git checkout of BASE on `main`, its git command, and a branch maker."""
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+
+    def git(*args):
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+        command = ["git", "-C", str(tmp_path), *identity, *args]
+        subprocess.run(command, check=True, capture_output=True)
+
+    def commit(branch, changes):
+        """Commit `changes` on `main`, or on a new branch of it. None deletes."""
+        git("checkout", "-q", "main")
+        if branch != "main":
+            git("checkout", "-q", "-b", branch)
+        for path in [path for path, text in changes.items() if text is None]:
+            (tmp_path / path).unlink()
+        write_tree(tmp_path, {p: t for p, t in changes.items() if t is not None})
+        git("add", "-A")
+        git("commit", "-q", "-m", branch)
+
+    git("init", "-q", "-b", "main")
+    git("commit", "-q", "--allow-empty", "-m", "root")
+    commit("main", BASE)
+    return tmp_path, git, commit
+
+
+def run_git(root, base, head, capsys, *flags):
+    revisions = ["--base", base, "--head", head, "--offline", "--enforce"]
+    code = fidelity_audit.main(["--repo-root", str(root), *revisions, *flags])
+    out, err = capsys.readouterr()
+    return code, kinds(json.loads(out)["deterministic"]) if out else err
+
+
+REMOVED = (
+    "invariant_removed",
+    "specs/model.cfg",
+    "OneWriter is no longer checked",
+)
+NO_ONE_WRITER = {"specs/model.cfg": CFG.replace("    OneWriter\n", "")}
+
+
+def test_only_the_change_of_the_branch_counts(checkout, capsys):
+    root, _, commit = checkout
+    late = TLA.replace("Next ==", "Late == epoch < 9\n\nNext ==")
+    commit("main", {"specs/model.tla": late})
+    commit("docs", {"docs/x.md": "x\n"})
+    commit("weak", {"specs/model.tla": late.replace("epoch < 9", "TRUE")})
+    # `main` gets a check of `Late` after both branches started.
+    commit("main", {"specs/model.cfg": CFG + "    Late\n"})
+    assert run_git(root, "main", "docs", capsys) == (0, [])
+    assert run_git(root, "main", "weak", capsys) == (
+        1,
+        [("invariant_changed", "specs/model.tla", "Late: invariant, changed")],
+    )
+
+
+def test_a_directory_of_the_checkout_gives_the_same_findings(checkout, capsys):
+    root, git, commit = checkout
+    commit("weak", NO_ONE_WRITER)
+    git("config", "diff.relative", "true")
+    for directory in (root, root / "src"):
+        assert run_git(directory, "main", "weak", capsys) == (1, [REMOVED])
+
+
+def test_a_renamed_config_is_a_finding(checkout, capsys):
+    root, _, commit = checkout
+    commit("moved", {"specs/model.cfg": None, "specs/other.cfg": CFG})
+    removed = ("config_removed", "specs/model.cfg", "TLC config deleted")
+    assert run_git(root, "main", "moved", capsys) == (1, [removed])
+
+
+def test_a_git_error_has_exit_2_and_names_its_cause(checkout, capsys):
+    root, _, commit = checkout
+    commit("weak", NO_ONE_WRITER)
+    commit("main", {"specs/model.cfg": CFG.replace("OneWriter", "TwoWriters")})
+    code, error = run_git(root, "main", "weak", capsys)
+    assert code == 2 and "Merge conflict in specs/model.cfg" in error
+    code, error = run_git(root, "main", "absent", capsys)
+    assert code == 2 and "absent - not something we can merge" in error
+    code, error = run_git(root, "main", "main", capsys, "--timeout", "0")
+    assert code == 2 and "timeout" in error
+
+
+def test_a_weaker_invariant_of_a_shared_module_is_a_finding():
+    # The config of a spec in another directory checks `OneHolder`.
+    lock = "---- MODULE Lock ----\nOneHolder == holders < 2\nUnused == 1\n====\n"
+    lease = "---- MODULE lease ----\nEXTENDS Lock\nFenced == epoch = 1\n====\n"
+    config = "SPECIFICATION Spec\nINVARIANTS OneHolder Fenced\n"
+    base = {"packs/Lock.tla": lock, "svc/lease.tla": lease, "svc/lease.cfg": config}
+    head = {
+        "packs/Lock.tla": lock.replace("holders < 2", "TRUE").replace("== 1", "== 2"),
+        "svc/lease.tla": lease.replace("epoch = 1", "TRUE"),
+        "svc/lease.cfg": "SPECIFICATION Spec\n",
+    }
+    report = fidelity_audit.audit(fidelity_audit.SnapshotDiff(base, head), offline())
+    assert kinds(report["deterministic"]) == [
+        ("invariant_changed", "packs/Lock.tla", "OneHolder: invariant, changed"),
+        ("invariant_removed", "svc/lease.cfg", "Fenced is no longer checked"),
+        ("invariant_removed", "svc/lease.cfg", "OneHolder is no longer checked"),
+        ("invariant_changed", "svc/lease.tla", "Fenced: invariant, changed"),
+    ]
+
+
+def test_a_property_and_an_invariant_of_a_target_are_checked_names():
+    module = (
+        "---- MODULE m ----\nLive == <>done\nBug == epoch = 1\nOther == n = 1\n====\n"
+    )
+    target = (
+        'tlc_test(name = "bug", cfg = "m.cfg", invariant = "Bug", spec = "m.tla")\n'
+    )
+    base = {
+        "svc/m.tla": module,
+        "svc/m.cfg": "SPECIFICATION Spec\nPROPERTIES Live\n",
+        "svc/BUILD": target,
+    }
+    head = base | {"svc/m.tla": module.replace("<>done", "TRUE").replace("= 1", "= 2")}
+    report = fidelity_audit.audit(fidelity_audit.SnapshotDiff(base, head), offline())
+    assert kinds(report["deterministic"]) == [
+        ("invariant_changed", "svc/m.tla", "Bug: invariant, changed"),
+        ("invariant_changed", "svc/m.tla", "Live: invariant, changed"),
+    ]
