@@ -13,6 +13,7 @@ RESOURCES = Path(__file__).parent / "resources"
 # One row for each grant. A policy change must also change its row here.
 GRANTS = """\
 argocd/argocd, app NotIn sync-healer
+  from nothing
   to app NotIn sync-healer on every port
   to kube-apiserver on 6443/TCP
 argocd/argocd-internal, app NotIn sync-healer & app.kubernetes.io/name NotIn argocd-redis,argocd-repo-server
