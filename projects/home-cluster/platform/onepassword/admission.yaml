@@ -24,15 +24,20 @@ data:
   code-runner: |-
     vaults/k8s-homelab/items/factory-workers-ai
   discord-1501965852042330302: |-
-    vaults/k8s-homelab/items/factory-discord-llm
+    vaults/k8s-homelab/items/factory-discord-anthropic
+  discord-unsafe: |-
+    vaults/k8s-homelab/items/factory-discord-abliteration
   factory: |-
+    vaults/k8s-homelab/items/factory-claude-cvp
     vaults/k8s-homelab/items/factory-gh-app
-    vaults/k8s-homelab/items/factory-semgrep-sync
+    vaults/k8s-homelab/items/factory-github-webhook
     vaults/k8s-homelab/items/factory-storyboard-readers
     vaults/k8s-homelab/items/ghcr-read-permissions
   factory-credentials: |-
+    vaults/k8s-homelab/items/factory-dependabot-sync
     vaults/k8s-homelab/items/factory-gh-app
   factory-discord: |-
+    vaults/k8s-homelab/items/buildbuddy
     vaults/k8s-homelab/items/factory-honeycomb-mcp
     vaults/k8s-homelab/items/factory-discord
     vaults/k8s-homelab/items/ghcr-read-permissions
@@ -43,6 +48,8 @@ data:
   factory-public: |-
     vaults/k8s-homelab/items/factory-health-cloudflare
     vaults/k8s-homelab/items/factory-r2-public-mirror
+  factory-r-homelab: |-
+    vaults/k8s-homelab/items/ghcr-read-permissions
   factory-review-broker: |-
     vaults/k8s-homelab/items/factory-review-gh-app
     vaults/k8s-homelab/items/ghcr-read-permissions
