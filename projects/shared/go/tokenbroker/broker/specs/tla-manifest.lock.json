@@ -1,0 +1,302 @@
+{
+  "version": 1,
+  "hasher": "source-v1",
+  "spec": "grant_lifecycle.tla",
+  "anchors": [
+    {
+      "name": "Start",
+      "kind": "action",
+      "file": "projects/shared/go/tokenbroker/broker/broker.go",
+      "symbol": "Broker.GetAccessToken",
+      "body": "sha256:cf2d780ba8ec2cec78d0c661a87acf798e5104ba8004544639a276a9ca38601d",
+      "callee_slice": "sha256:02cbb71b0477ce836091fa1aecbee545be5012fa81dc2481c7cd23ff3e6e1a41",
+      "callees": {
+        "Broker.awaitRefresh": "sha256:f351f8fc5c6a4ce6eee636ae71ec7f52acbb695f6274714cd82cdfed2c30e290",
+        "Broker.canServeCachedGrant": "sha256:a6b6b3ff05294bacc0a94e3d64544fd6314704c357e47024aadc61bb99e9a322",
+        "Broker.loadGrant": "sha256:ec9450bbae7c2175de75b821e35f180c9ea8e60a85171e240ec0b2b2a7a5234f",
+        "Broker.state": "sha256:9903559c2cda877ea2606eb3756ae6656c7db31e458ba1a81ed2ce9f306e2d90",
+        "usable": "sha256:b190911af995b970ae5a4a56b9543ab5b7de2db42c4cfe547f12d23b1073c19c"
+      }
+    },
+    {
+      "name": "Start",
+      "kind": "action",
+      "file": "projects/shared/go/tokenbroker/broker/broker.go",
+      "symbol": "Broker.awaitRefresh",
+      "body": "sha256:f351f8fc5c6a4ce6eee636ae71ec7f52acbb695f6274714cd82cdfed2c30e290",
+      "callee_slice": "sha256:97755a199fe8c22c41466739cd83d571d370e45611e4458a2384de5cacaba9c3",
+      "callees": {
+        "Broker.fly": "sha256:4282a2a7f01b1cd1831f8870b49ef6f65a213118278cd15e2f0512532f290674",
+        "Broker.refresh": "sha256:646a837309ef39a997e3e9c450045a1e6a7b6ab7d5e5e39211f6e530609d9a00",
+        "Broker.state": "sha256:9903559c2cda877ea2606eb3756ae6656c7db31e458ba1a81ed2ce9f306e2d90"
+      }
+    },
+    {
+      "name": "Load",
+      "kind": "action",
+      "file": "projects/shared/go/tokenbroker/broker/broker.go",
+      "symbol": "Broker.refresh",
+      "body": "sha256:646a837309ef39a997e3e9c450045a1e6a7b6ab7d5e5e39211f6e530609d9a00",
+      "callee_slice": "sha256:cdf465d32d236badf53bb4f4becfa21e26d6c099e6abdb39606b4b9194f03649",
+      "callees": {
+        "Broker.canServeCachedGrant": "sha256:a6b6b3ff05294bacc0a94e3d64544fd6314704c357e47024aadc61bb99e9a322",
+        "Broker.exchange": "sha256:7d40775c96ccfa35906c4431fd86f3121ff3f17a48c1330c44dabd67fcd7fee2",
+        "Broker.loadGrant": "sha256:ec9450bbae7c2175de75b821e35f180c9ea8e60a85171e240ec0b2b2a7a5234f",
+        "Broker.saveOrLoadNewer": "sha256:4967916a9f70d11ec0b5516eb61fdfcfd8ac23e721d862f5acc6aa4e7d1f5e83",
+        "Broker.saveRotation": "sha256:b314e21da29fd8da987658df90650c6ed3718cb419dc51a2857054b2d502fe3d",
+        "usable": "sha256:b190911af995b970ae5a4a56b9543ab5b7de2db42c4cfe547f12d23b1073c19c"
+      }
+    },
+    {
+      "name": "Load",
+      "kind": "action",
+      "file": "projects/shared/go/tokenbroker/broker/broker.go",
+      "symbol": "grantState.observe",
+      "body": "sha256:a101ab05aecd836988ba7bb7383c7e9fa0123ab62c4cd3bb022fc36dc54a4626",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "ReadFails",
+      "kind": "action",
+      "file": "projects/shared/go/tokenbroker/broker/broker.go",
+      "symbol": "Broker.refresh",
+      "body": "sha256:646a837309ef39a997e3e9c450045a1e6a7b6ab7d5e5e39211f6e530609d9a00",
+      "callee_slice": "sha256:cdf465d32d236badf53bb4f4becfa21e26d6c099e6abdb39606b4b9194f03649",
+      "callees": {
+        "Broker.canServeCachedGrant": "sha256:a6b6b3ff05294bacc0a94e3d64544fd6314704c357e47024aadc61bb99e9a322",
+        "Broker.exchange": "sha256:7d40775c96ccfa35906c4431fd86f3121ff3f17a48c1330c44dabd67fcd7fee2",
+        "Broker.loadGrant": "sha256:ec9450bbae7c2175de75b821e35f180c9ea8e60a85171e240ec0b2b2a7a5234f",
+        "Broker.saveOrLoadNewer": "sha256:4967916a9f70d11ec0b5516eb61fdfcfd8ac23e721d862f5acc6aa4e7d1f5e83",
+        "Broker.saveRotation": "sha256:b314e21da29fd8da987658df90650c6ed3718cb419dc51a2857054b2d502fe3d",
+        "usable": "sha256:b190911af995b970ae5a4a56b9543ab5b7de2db42c4cfe547f12d23b1073c19c"
+      }
+    },
+    {
+      "name": "Rotate",
+      "kind": "action",
+      "file": "projects/shared/go/tokenbroker/broker/broker.go",
+      "symbol": "Broker.exchange",
+      "body": "sha256:7d40775c96ccfa35906c4431fd86f3121ff3f17a48c1330c44dabd67fcd7fee2",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Refuse",
+      "kind": "action",
+      "file": "projects/shared/go/tokenbroker/broker/broker.go",
+      "symbol": "Broker.refresh",
+      "body": "sha256:646a837309ef39a997e3e9c450045a1e6a7b6ab7d5e5e39211f6e530609d9a00",
+      "callee_slice": "sha256:cdf465d32d236badf53bb4f4becfa21e26d6c099e6abdb39606b4b9194f03649",
+      "callees": {
+        "Broker.canServeCachedGrant": "sha256:a6b6b3ff05294bacc0a94e3d64544fd6314704c357e47024aadc61bb99e9a322",
+        "Broker.exchange": "sha256:7d40775c96ccfa35906c4431fd86f3121ff3f17a48c1330c44dabd67fcd7fee2",
+        "Broker.loadGrant": "sha256:ec9450bbae7c2175de75b821e35f180c9ea8e60a85171e240ec0b2b2a7a5234f",
+        "Broker.saveOrLoadNewer": "sha256:4967916a9f70d11ec0b5516eb61fdfcfd8ac23e721d862f5acc6aa4e7d1f5e83",
+        "Broker.saveRotation": "sha256:b314e21da29fd8da987658df90650c6ed3718cb419dc51a2857054b2d502fe3d",
+        "usable": "sha256:b190911af995b970ae5a4a56b9543ab5b7de2db42c4cfe547f12d23b1073c19c"
+      }
+    },
+    {
+      "name": "CallFails",
+      "kind": "action",
+      "file": "projects/shared/go/tokenbroker/broker/broker.go",
+      "symbol": "Broker.fly",
+      "body": "sha256:4282a2a7f01b1cd1831f8870b49ef6f65a213118278cd15e2f0512532f290674",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "Reread",
+      "kind": "action",
+      "file": "projects/shared/go/tokenbroker/broker/broker.go",
+      "symbol": "Broker.refresh",
+      "body": "sha256:646a837309ef39a997e3e9c450045a1e6a7b6ab7d5e5e39211f6e530609d9a00",
+      "callee_slice": "sha256:cdf465d32d236badf53bb4f4becfa21e26d6c099e6abdb39606b4b9194f03649",
+      "callees": {
+        "Broker.canServeCachedGrant": "sha256:a6b6b3ff05294bacc0a94e3d64544fd6314704c357e47024aadc61bb99e9a322",
+        "Broker.exchange": "sha256:7d40775c96ccfa35906c4431fd86f3121ff3f17a48c1330c44dabd67fcd7fee2",
+        "Broker.loadGrant": "sha256:ec9450bbae7c2175de75b821e35f180c9ea8e60a85171e240ec0b2b2a7a5234f",
+        "Broker.saveOrLoadNewer": "sha256:4967916a9f70d11ec0b5516eb61fdfcfd8ac23e721d862f5acc6aa4e7d1f5e83",
+        "Broker.saveRotation": "sha256:b314e21da29fd8da987658df90650c6ed3718cb419dc51a2857054b2d502fe3d",
+        "usable": "sha256:b190911af995b970ae5a4a56b9543ab5b7de2db42c4cfe547f12d23b1073c19c"
+      }
+    },
+    {
+      "name": "Judge",
+      "kind": "action",
+      "file": "projects/shared/go/tokenbroker/broker/broker.go",
+      "symbol": "Broker.refresh",
+      "body": "sha256:646a837309ef39a997e3e9c450045a1e6a7b6ab7d5e5e39211f6e530609d9a00",
+      "callee_slice": "sha256:cdf465d32d236badf53bb4f4becfa21e26d6c099e6abdb39606b4b9194f03649",
+      "callees": {
+        "Broker.canServeCachedGrant": "sha256:a6b6b3ff05294bacc0a94e3d64544fd6314704c357e47024aadc61bb99e9a322",
+        "Broker.exchange": "sha256:7d40775c96ccfa35906c4431fd86f3121ff3f17a48c1330c44dabd67fcd7fee2",
+        "Broker.loadGrant": "sha256:ec9450bbae7c2175de75b821e35f180c9ea8e60a85171e240ec0b2b2a7a5234f",
+        "Broker.saveOrLoadNewer": "sha256:4967916a9f70d11ec0b5516eb61fdfcfd8ac23e721d862f5acc6aa4e7d1f5e83",
+        "Broker.saveRotation": "sha256:b314e21da29fd8da987658df90650c6ed3718cb419dc51a2857054b2d502fe3d",
+        "usable": "sha256:b190911af995b970ae5a4a56b9543ab5b7de2db42c4cfe547f12d23b1073c19c"
+      }
+    },
+    {
+      "name": "Recheck",
+      "kind": "action",
+      "file": "projects/shared/go/tokenbroker/broker/broker.go",
+      "symbol": "Broker.recheckRefusal",
+      "body": "sha256:74a03beb4fbafdd65fe404696d0ae5e003ebdbf5b5f5c4363bc2ff4831c508cc",
+      "callee_slice": "sha256:d1e227f596452e6338a60ea6ac3f3afc790ad80393a4f2b6871af826e4eb86fb",
+      "callees": {
+        "Broker.loadGrant": "sha256:ec9450bbae7c2175de75b821e35f180c9ea8e60a85171e240ec0b2b2a7a5234f"
+      }
+    },
+    {
+      "name": "Saved",
+      "kind": "action",
+      "file": "projects/shared/go/tokenbroker/broker/broker.go",
+      "symbol": "grantState.adopt",
+      "body": "sha256:6d332803b3de8fe3faac2b52b4180daf7ccfff31a03ab744d7c29c8998ded483",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "SaveFails",
+      "kind": "action",
+      "file": "projects/shared/go/tokenbroker/broker/broker.go",
+      "symbol": "Broker.saveRotation",
+      "body": "sha256:b314e21da29fd8da987658df90650c6ed3718cb419dc51a2857054b2d502fe3d",
+      "callee_slice": "sha256:385b1115fb43f88ac1de1aa65cf264d48ab74ead2d381c3925352c7066aba037",
+      "callees": {
+        "Broker.saveOrLoadNewer": "sha256:4967916a9f70d11ec0b5516eb61fdfcfd8ac23e721d862f5acc6aa4e7d1f5e83",
+        "Broker.writeRotation": "sha256:311ade50cc89be8e5a7283c07132bfb9f79a37f09a4d381ead2b145a86733f34"
+      }
+    },
+    {
+      "name": "RetryWrite",
+      "kind": "action",
+      "file": "projects/shared/go/tokenbroker/broker/broker.go",
+      "symbol": "Broker.writeRotation",
+      "body": "sha256:311ade50cc89be8e5a7283c07132bfb9f79a37f09a4d381ead2b145a86733f34",
+      "callee_slice": "sha256:c6c546b6af2188f17fba91b17483505cb1aa277d241dde5e8171c9e66e3c3a7c",
+      "callees": {
+        "Broker.saveGrant": "sha256:f07a2ba77ce91fccd1a7a55cc6dbbe95552759781cd258365ef3d318ac636924"
+      }
+    },
+    {
+      "name": "Approve",
+      "kind": "action",
+      "file": "projects/shared/go/tokenbroker/broker/broker.go",
+      "symbol": "Broker.SaveGrant",
+      "body": "sha256:86cc62971146ce8a0deea600e51ebe4ecb03a59881e1375fa323af6672d1f377",
+      "callee_slice": "sha256:2c70778307909e1f7bdfb58766e0d1d438a14ba255c4f3cf910515e0dbb0ba0e",
+      "callees": {
+        "Broker.RetryPendingGrant": "sha256:b3548f8305d1b6391ec224bd056b09cc9175631fddbc18837b6e452568583f28",
+        "Broker.retryLogin": "sha256:5daa32daf05e591b981126d7c75d758e5212ae5453a1f4e81d76a9f95e3d140d",
+        "Broker.state": "sha256:9903559c2cda877ea2606eb3756ae6656c7db31e458ba1a81ed2ce9f306e2d90"
+      }
+    },
+    {
+      "name": "LoginSave",
+      "kind": "action",
+      "file": "projects/shared/go/tokenbroker/broker/broker.go",
+      "symbol": "Broker.RetryPendingGrant",
+      "body": "sha256:b3548f8305d1b6391ec224bd056b09cc9175631fddbc18837b6e452568583f28",
+      "callee_slice": "sha256:646211e076bb6468ae5b5b2b885e7d305f402c1606c9d6d66a626bd107f4e013",
+      "callees": {
+        "Broker.fly": "sha256:4282a2a7f01b1cd1831f8870b49ef6f65a213118278cd15e2f0512532f290674",
+        "Broker.installLogin": "sha256:20d4901f77f31a3da6aaae48bf0af1c3e361266afa6ecffed6893c6666077724",
+        "Broker.state": "sha256:9903559c2cda877ea2606eb3756ae6656c7db31e458ba1a81ed2ce9f306e2d90"
+      }
+    },
+    {
+      "name": "LoginSave",
+      "kind": "action",
+      "file": "projects/shared/go/tokenbroker/broker/broker.go",
+      "symbol": "Broker.saveLogin",
+      "body": "sha256:ef93ea1356a9dbb7b028a24855cd4ac249027d628b436294f3a603a036796edc",
+      "callee_slice": "sha256:0f0e30365d0a0b58e761b38786ad12972cfe58dec08ce168981a612bc764b49a",
+      "callees": {
+        "Broker.loadGrant": "sha256:ec9450bbae7c2175de75b821e35f180c9ea8e60a85171e240ec0b2b2a7a5234f",
+        "Broker.saveOrLoadNewer": "sha256:4967916a9f70d11ec0b5516eb61fdfcfd8ac23e721d862f5acc6aa4e7d1f5e83"
+      }
+    },
+    {
+      "name": "LoginSave",
+      "kind": "action",
+      "file": "projects/shared/go/tokenbroker/broker/broker.go",
+      "symbol": "Broker.retryLogin",
+      "body": "sha256:5daa32daf05e591b981126d7c75d758e5212ae5453a1f4e81d76a9f95e3d140d",
+      "callee_slice": "sha256:3554cd37969305a55fac39f9679992aa329169aaaa4b2016c9cb79a12d0000f1",
+      "callees": {
+        "Broker.RetryPendingGrant": "sha256:b3548f8305d1b6391ec224bd056b09cc9175631fddbc18837b6e452568583f28"
+      }
+    },
+    {
+      "name": "A1",
+      "kind": "assumption",
+      "file": "projects/shared/go/tokenbroker/provider/codexchatgpt/adapter.go",
+      "symbol": "Adapter.RefreshToken",
+      "body": "sha256:9cdc192bf6c689f37d5206b347d9fafb5af819e01d189ba51850f0420906acd4",
+      "callee_slice": "sha256:342caa77a2be9c168072333ae55c57dd7d1cf36a4e477e64fd5d5456f4f0f801",
+      "callees": {
+        "Adapter.tokenRequest": "sha256:a8eff63b63fa02047d317c13f9c48590bd6401a46af4af0bf6a83c67aec584f3"
+      }
+    },
+    {
+      "name": "A1",
+      "kind": "assumption",
+      "file": "projects/shared/go/tokenbroker/provider/codexchatgpt/adapter.go",
+      "symbol": "tokenError",
+      "body": "sha256:84c0e0d18400cb5668c54ac03fd6d097a8f6877ab562d2dc0cc61cd9c46bfe13",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A2",
+      "kind": "assumption",
+      "file": "projects/shared/go/tokenbroker/store/secret.go",
+      "symbol": "CompareGrantVersion",
+      "body": "sha256:7a43f3a6e8f2392475590a6a068639fbec63fdc62744c3f81b8e7da002423de2",
+      "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "callees": {}
+    },
+    {
+      "name": "A2",
+      "kind": "assumption",
+      "file": "projects/shared/go/tokenbroker/store/secret.go",
+      "symbol": "SecretStore.LoadGrantContext",
+      "body": "sha256:ec93dea3652272588888c50588ee765a5a7430b55a97f18b1385803970d7b30f",
+      "callee_slice": "sha256:162d9b77209d158f47dd7915ec62143cc0c7e7eca757d7ce631f1d09490cdc9e",
+      "callees": {
+        "SecretStore.get": "sha256:e72b4d273d5e96e0145ef24aff2d97761329332041801fe10869e8b3d0ce818e",
+        "grantVersion": "sha256:4e79a7fde834ce254d326907dc451e20c784669ad70676315dfc390fea9e9dad"
+      }
+    },
+    {
+      "name": "A2",
+      "kind": "assumption",
+      "file": "projects/shared/go/tokenbroker/store/secret.go",
+      "symbol": "SecretStore.SaveGrantIfNewerContext",
+      "body": "sha256:ae55173ab6fde55ba0d1cb5d8fd9379852ce214de6e625ce7606fa0c39b4347c",
+      "callee_slice": "sha256:d5c2321fd0e873c69366225ffa087a2fcafba647d3fd7095c6f2dc3b98294df7",
+      "callees": {
+        "CompareGrantVersion": "sha256:7a43f3a6e8f2392475590a6a068639fbec63fdc62744c3f81b8e7da002423de2",
+        "SecretStore.get": "sha256:e72b4d273d5e96e0145ef24aff2d97761329332041801fe10869e8b3d0ce818e",
+        "SecretStore.put": "sha256:7bfed07cb61daf6235a075a70de3718075012550643fc9d868c9b1fcb9f1e98c",
+        "grantVersion": "sha256:4e79a7fde834ce254d326907dc451e20c784669ad70676315dfc390fea9e9dad"
+      }
+    },
+    {
+      "name": "A3",
+      "kind": "assumption",
+      "file": "projects/shared/go/tokenbroker/broker/broker.go",
+      "symbol": "Broker.SaveGrant",
+      "body": "sha256:86cc62971146ce8a0deea600e51ebe4ecb03a59881e1375fa323af6672d1f377",
+      "callee_slice": "sha256:2c70778307909e1f7bdfb58766e0d1d438a14ba255c4f3cf910515e0dbb0ba0e",
+      "callees": {
+        "Broker.RetryPendingGrant": "sha256:b3548f8305d1b6391ec224bd056b09cc9175631fddbc18837b6e452568583f28",
+        "Broker.retryLogin": "sha256:5daa32daf05e591b981126d7c75d758e5212ae5453a1f4e81d76a9f95e3d140d",
+        "Broker.state": "sha256:9903559c2cda877ea2606eb3756ae6656c7db31e458ba1a81ed2ce9f306e2d90"
+      }
+    }
+  ]
+}
