@@ -26,6 +26,7 @@ py_test(
         "chart-mirror.json",
         "check-images.sh",
         "images.lock",
+        "values.yaml",
         "//bazel/helm:mirror-cilium-images.sh",
         "//projects/home-cluster:bootstrap-gitops.sh",
     ],

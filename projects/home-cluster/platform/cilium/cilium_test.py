@@ -57,6 +57,14 @@ def test_cni_safety_settings_stay():
     ]
 
 
+def test_old_certificate_job_does_not_mark_the_app_out_of_sync():
+    # Argo CD reads the annotation from the live Job after its name has changed.
+    values = yaml.safe_load((HERE / "values.yaml").read_text())
+    assert values["certgen"]["annotations"]["job"] == {
+        "argocd.argoproj.io/compare-options": "IgnoreExtraneous"
+    }
+
+
 def test_ci_rejects_wrong_published_digest(tmp_path, monkeypatch):
     """Exercise the main publication path with a registry that returns a stale tag."""
     project = tmp_path / "projects/home-cluster/platform/cilium"
