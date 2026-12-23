@@ -358,7 +358,9 @@ def test_mirror_publishes_only_health_json_from_the_health_bucket():
     # the saved manifest and health.json, then the deletes.
     assert (
         script.index('cat "GARAGE:$GARAGE_BUCKET/manifest.json"')
-        < script.index('\npayloads copy "GARAGE:$GARAGE_BUCKET" "R2:$R2_BUCKET"')
+        < script.index(
+            '\npayloads copy --checksum "GARAGE:$GARAGE_BUCKET" "R2:$R2_BUCKET"'
+        )
         < script.index(
             'run copyto "$scratch/manifest.json" "R2:$R2_BUCKET/manifest.json"'
         )
@@ -388,9 +390,12 @@ def test_sources_mirror_writer_buckets_under_their_prefixes():
         script = container["command"][2]
         # Payloads without deletes, then the saved manifest, then the deletes.
         dest = f'"R2:$R2_BUCKET/{prefix}"'
+        # The Stars page dates its history by the R2 time, so the mirrors of
+        # the two retained sources copy each new time too.
+        check = "" if prefix in ("stars-forecast", "hikes") else "--checksum "
         assert (
             script.index('cat "GARAGE:$GARAGE_BUCKET/latest.json"')
-            < script.index(f'\npayloads copy "GARAGE:$GARAGE_BUCKET" {dest}')
+            < script.index(f'\npayloads copy {check}"GARAGE:$GARAGE_BUCKET" {dest}')
             < script.index(
                 f'copyto "$scratch/latest.json" "R2:$R2_BUCKET/{prefix}/latest.json"'
             )
