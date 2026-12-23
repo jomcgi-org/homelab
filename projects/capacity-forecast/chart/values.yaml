@@ -24,3 +24,35 @@ profiles:
     workload: hindsight
     target: >-
       max by (pod) (pod_memory_working_set_bytes{job="kubelet-resource",namespace="hindsight",pod=~"hindsight-[0-9a-f]+-[a-z0-9]+"})
+
+# Weekly memory-request recommendations (HOME-1934). The Job reads Prometheus
+# and prints one JSON line for each container in workloads.
+recommender:
+  enabled: true
+  schedule: "15 8 * * 3"
+  pythonImage: "docker.io/library/python:3.13-alpine3.22@sha256:e81548ac35b07a3bd4805f275107592ef458b1e893c0e04d45aedaa19416cca5"
+  # The request is the seven-day 99th percentile plus this share, the rule for
+  # steady services since HOME-142.
+  margin: 0.1
+  # Off is a dry run. The Timestral shadow did not pass its gate (HOME-1933).
+  # On, a change that passes the gate becomes a HOME issue. It then needs a
+  # Secret with an itsaplan agent key, and tracker ingress for this Job.
+  filing:
+    enabled: false
+    url: http://factory-itsaplan-api.factory.svc:3000
+    project: HOME
+    secretName: ""
+  # List steady services only. The working set counts file cache, so an idle
+  # factory worker can show 5 GiB that it does not need. Commit 2fa7bbef6d sizes
+  # those pools from anonymous and shared memory, which Prometheus does not have.
+  #
+  # min and max bound the proposal, and the live memory limit also caps it.
+  # scorecard is the workload label of the shadow scores. source is the file
+  # that sets the request; recommender_test finds the container in it.
+  workloads:
+    - namespace: hindsight
+      container: api
+      scorecard: hindsight
+      min: 512Mi
+      max: 1536Mi
+      source: projects/hindsight/resources/hindsight.yaml

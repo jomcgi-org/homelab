@@ -1,0 +1,118 @@
+{{- with .Values.recommender }}
+{{- if .enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: capacity-recommender
+data:
+  recommender.py: |
+    {{- required "files/recommender.py is missing" ($.Files.Get "files/recommender.py") | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: capacity-recommender
+spec:
+  schedule: {{ .schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  # A month of weekly reports stays readable in the Job logs.
+  successfulJobsHistoryLimit: 4
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      # Seven attempts over ten minutes outlast a Prometheus restart. After a
+      # failed run, Argo CD shows this app as Degraded until the next Wednesday.
+      backoffLimit: 6
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            # Prometheus admits only this name from this namespace. The metrics
+            # Service skips this pod, because the pod has no port named metrics.
+            app.kubernetes.io/name: capacity-forecast
+            app.kubernetes.io/component: recommender
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: recommender
+              image: {{ .pythonImage | quote }}
+              command: [python3, -I, -u, /scripts/recommender.py]
+              env:
+                - name: PROMETHEUS_URL
+                  value: http://prometheus.prometheus.svc:9090
+                - name: RECOMMENDER_CONFIG
+                  value: {{ pick . "margin" "workloads" | toJson | quote }}
+                {{- if .filing.enabled }}
+                - name: ITSAPLAN_URL
+                  value: {{ required "recommender.filing.url is required" .filing.url | quote }}
+                - name: ITSAPLAN_PROJECT
+                  value: {{ required "recommender.filing.project is required" .filing.project | quote }}
+                - name: ITSAPLAN_KEY_FILE
+                  value: /var/run/secrets/itsaplan/apiKey
+                {{- end }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: {cpu: 10m, memory: 32Mi}
+                limits: {memory: 128Mi}
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                {{- if .filing.enabled }}
+                - name: itsaplan
+                  mountPath: /var/run/secrets/itsaplan
+                  readOnly: true
+                {{- end }}
+          volumes:
+            - name: scripts
+              configMap:
+                name: capacity-recommender
+            {{- if .filing.enabled }}
+            - name: itsaplan
+              secret:
+                secretName: {{ required "recommender.filing.secretName is required" .filing.secretName }}
+                defaultMode: 0440
+                items:
+                  - key: apiKey
+                    path: apiKey
+            {{- end }}
+{{- if .filing.enabled }}
+---
+# The worker's policy already covers Prometheus and DNS. This one adds the
+# itsaplan API for the recommender only.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: capacity-recommender
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: capacity-forecast
+      app.kubernetes.io/component: recommender
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: factory
+            app.kubernetes.io/name: factory-itsaplan
+            app.kubernetes.io/instance: factory
+            app.kubernetes.io/component: api
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP
+{{- end }}
+{{- end }}
+{{- end }}
