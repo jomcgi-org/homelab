@@ -1043,8 +1043,8 @@ def test_chunk_entities_need_a_member_of_the_named_campaign(harness):
     assert response.status_code == 404, response.text
 
 
-def test_journal_does_not_name_a_foreign_entity(harness):
-    """An event body is free-form, so the journal must filter what it names."""
+def test_no_view_names_a_hidden_entity_of_a_narration(harness):
+    """The DM can link any entity, so each view must filter what it names."""
     h = harness
     h.prepare("play")
     session = "/api/grimoire/campaigns/{}/sessions/{}".format(
@@ -1061,8 +1061,43 @@ def test_journal_does_not_name_a_foreign_entity(harness):
         posted = client.post(f"{session}/events", headers=headers, json=event)
         assert posted.status_code == 200, posted.text
         journal = client.get(f"{session}/journal", headers=headers)
+        feed = client.get(f"{session}/events", headers=headers)
+        for viewer in ("player_a", "player_b", "no_character"):
+            for view in ("journal", "events"):
+                answer = client.get(f"{session}/{view}", headers=h.headers(viewer))
+                assert answer.status_code == 200, answer.text
+                h.assert_no_leak(answer, viewer)
+            assert answer.json()[-1]["body"]["text"] == "They meet."
     assert h.rows["private"].name in journal.text
     assert h.rows["foreign"].name not in journal.text
+    assert feed.json()[-1]["body"]["entity_ids"] == entities
+
+
+@pytest.mark.parametrize("kind", ("narration", "action", "system", "turn", "reveal"))
+def test_the_feed_gives_a_player_all_but_the_linked_entities(harness, kind):
+    h = harness
+    h.prepare("play")
+    events = "/api/grimoire/campaigns/{}/sessions/{}/events".format(
+        h.rows["campaign"].id, h.rows["campaign_session"].id
+    )
+    body = {
+        "text": "You alone see it.",
+        "reply_to": "an-event",
+        "resolved": True,
+        "speaker_key": "narrator",
+    }
+    event = {
+        "kind": kind,
+        "audience": "pcs",
+        "audience_pc_ids": [h.rows["character_a"].id],
+        "body": {**body, "entity_ids": [h.rows["private"].id]},
+    }
+    with TestClient(h.app()) as client:
+        posted = client.post(events, headers=h.headers("dm"), json=event)
+        assert posted.status_code == 200, posted.text
+        feed = client.get(events, headers=h.headers("player_a"))
+    h.assert_no_leak(feed, "player_a")
+    assert set(feed.json()[-1]["body"]) == set(body)
 
 
 @pytest.mark.parametrize("shape", ("plain", "lowercase", "nested"))

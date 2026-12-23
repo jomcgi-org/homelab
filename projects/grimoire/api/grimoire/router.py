@@ -3344,6 +3344,8 @@ def _event_view(
 
     A handout's ``entity_id`` reaches a non-DM only when it is in
     ``handout_entities`` (see ``_visible_handout_entities``); the default drops it.
+    The ``entity_ids`` that the DM links to an event reach the DM only. The journal
+    names the ones that the viewer may see.
     """
     dm = member.role == "dm"
     body = row.body if dm or row.retracted_at is None else None
@@ -3368,6 +3370,8 @@ def _event_view(
         }
     if not dm and body and row.kind == "handout":
         body = project_handout_body(body, handout_entities)
+    if not dm and body:
+        body = {key: value for key, value in body.items() if key != "entity_ids"}
     visible_pcs = (
         row.audience_pc_ids
         if dm

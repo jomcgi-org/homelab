@@ -81,6 +81,7 @@ def event_note_markdown(body: dict, kind: str | None = None) -> str:
     hidden = {
         "id",
         "entity_id",
+        "entity_ids",
         "name",
         "entity_type",
         "grant_scope",
