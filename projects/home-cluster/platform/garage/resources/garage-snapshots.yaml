@@ -29,7 +29,18 @@ metadata:
   namespace: garage-snapshots
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
-    # The RPC secret and admin token of this Garage, apart from garage's.
+    # Legacy RPC secret and admin token retained for rollback.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+type: Opaque
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: garage-storage-secrets
+  namespace: garage-snapshots
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    # Active RPC secret and admin token for garage-s3 on storage-1.
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 type: Opaque
 ---
@@ -248,45 +259,12 @@ spec:
               configMap:
                 name: garage-init
 ---
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: garage
-  namespace: garage-snapshots
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: garage-discovery
-  namespace: garage-snapshots
-rules:
-  - apiGroups: [deuxfleurs.fr]
-    resources: [garagenodes]
-    verbs: [get, list, watch, create, update, patch, delete]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: garage-discovery
-  namespace: garage-snapshots
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: garage-discovery
-subjects:
-  - kind: ServiceAccount
-    name: garage
-    namespace: garage-snapshots
----
 # The S3 API. Path-style requests only: no root_domain, so no wildcard DNS.
 apiVersion: v1
 kind: Service
 metadata:
   name: garage
   namespace: garage-snapshots
-  annotations:
-    # Stop client writes to the old snapshot cluster before the wave -2 delta copy.
-    argocd.argoproj.io/sync-wave: "-3"
   labels:
     app.kubernetes.io/name: garage
 spec:
@@ -304,8 +282,6 @@ kind: Service
 metadata:
   name: garage-admin
   namespace: garage-snapshots
-  annotations:
-    argocd.argoproj.io/sync-wave: "-3"
   labels:
     app.kubernetes.io/name: garage
 spec:
@@ -317,181 +293,11 @@ spec:
       port: 3903
       targetPort: admin
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: garage-headless
-  namespace: garage-snapshots
-  annotations:
-    argocd.argoproj.io/sync-wave: "-3"
-  labels:
-    app.kubernetes.io/name: garage
-spec:
-  clusterIP: None
-  publishNotReadyAddresses: true
-  selector:
-    app.kubernetes.io/name: garage
-  ports:
-    - name: s3
-      port: 3900
-      targetPort: s3
-    - name: rpc
-      port: 3901
-      targetPort: rpc
-    - name: admin
-      port: 3903
-      targetPort: admin
----
-apiVersion: apps/v1
-kind: StatefulSet
-metadata:
-  name: garage
-  namespace: garage-snapshots
-  annotations:
-    # Stop old 2-node pods before wave 0 starts garage-s3 on storage-1.
-    argocd.argoproj.io/sync-wave: "-1"
-spec:
-  serviceName: garage-headless
-  replicas: 0
-  # All nodes start together: none is ready for S3 until the layout exists.
-  podManagementPolicy: Parallel
-  # PVCs outlive scale-down and StatefulSet deletion.
-  persistentVolumeClaimRetentionPolicy:
-    whenDeleted: Retain
-    whenScaled: Retain
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: garage
-  template:
-    metadata:
-      labels:
-        app.kubernetes.io/name: garage
-    spec:
-      priorityClassName: factory-platform
-      serviceAccountName: garage
-      affinity:
-        nodeAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            nodeSelectorTerms:
-              - matchExpressions:
-                  - key: factory.jomcgi.dev/agents
-                    operator: In
-                    values: ["true"]
-        podAntiAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            - topologyKey: kubernetes.io/hostname
-              labelSelector:
-                matchLabels:
-                  app.kubernetes.io/name: garage
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 1000
-        runAsGroup: 1000
-        fsGroup: 1000
-        fsGroupChangePolicy: OnRootMismatch
-        seccompProfile:
-          type: RuntimeDefault
-      terminationGracePeriodSeconds: 30
-      containers:
-        - name: garage
-          image: docker.io/dxflrs/garage:v2.5.0@sha256:677e5b758e4425a325b811c425c026bf35a4bf42f7ddbaa773de3f4fd779a5a5
-          command: [/garage, -c, /etc/garage/garage.toml, server]
-          env:
-            - name: GARAGE_RPC_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: garage-secrets
-                  key: rpc-secret
-            - name: GARAGE_ADMIN_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: garage-storage-secrets
-                  key: admin-token
-          ports:
-            - name: s3
-              containerPort: 3900
-            - name: rpc
-              containerPort: 3901
-            - name: admin
-              containerPort: 3903
-          # /health answers 503 until a layout exists, which garage-init
-          # applies only once all pods run, so readiness is the port.
-          readinessProbe:
-            tcpSocket:
-              port: s3
-            periodSeconds: 10
-          # Not the RPC port: a bare TCP probe there logs a handshake error.
-          livenessProbe:
-            tcpSocket:
-              port: admin
-            initialDelaySeconds: 30
-            periodSeconds: 20
-          resources:
-            requests:
-              cpu: 50m
-              memory: 128Mi
-            limits:
-              memory: 1Gi
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: [ALL]
-          volumeMounts:
-            - name: config
-              mountPath: /etc/garage
-              readOnly: true
-            - name: meta
-              mountPath: /var/lib/garage/meta
-            - name: data
-              mountPath: /var/lib/garage/data
-      volumes:
-        # Generated with a content hash in its name (kustomization.yaml), so
-        # a config change rolls the pods.
-        - name: config
-          configMap:
-            name: garage-config
-  # apiVersion, kind and volumeMode as the API server stores them, so ArgoCD's
-  # diff matches.
-  volumeClaimTemplates:
-    - apiVersion: v1
-      kind: PersistentVolumeClaim
-      metadata:
-        name: meta
-        annotations:
-          # Also on the StatefulSet's PVCs, which ArgoCD does not track today.
-          argocd.argoproj.io/sync-options: Prune=false,Delete=false
-      spec:
-        accessModes: [ReadWriteOnce]
-        storageClassName: local-path
-        volumeMode: Filesystem
-        resources:
-          requests:
-            storage: 1Gi
-    - apiVersion: v1
-      kind: PersistentVolumeClaim
-      metadata:
-        name: data
-        annotations:
-          argocd.argoproj.io/sync-options: Prune=false,Delete=false
-      spec:
-        accessModes: [ReadWriteOnce]
-        storageClassName: local-path
-        volumeMode: Filesystem
-        resources:
-          # local-path does not enforce sizes; Garage's layout capacity
-          # (garage_init.py) is what balances data.
-          requests:
-            storage: 50Gi
----
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: garage-s3
   namespace: garage-snapshots
-  annotations:
-    # Starts only after wave 0 confirms garage-storage-0 is gone (404).
-    argocd.argoproj.io/sync-wave: "1"
 spec:
   serviceName: garage
   replicas: 1

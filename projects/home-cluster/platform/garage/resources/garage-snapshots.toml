@@ -6,8 +6,10 @@
 metadata_dir = "/var/lib/garage/meta"
 data_dir = "/var/lib/garage/data"
 db_engine = "lmdb"
-# Fsync LMDB metadata commits so an unclean node reboot does not corrupt db.lmdb.
+# Fsync LMDB metadata and data blocks so an unclean node reboot does not
+# corrupt db.lmdb or leave dangling metadata entries for unwritten RF=1 blocks.
 metadata_fsync = true
+data_fsync = true
 metadata_auto_snapshot_interval = "24h"
 
 # One copy of each object on the dedicated storage node (storage-1, HOME-2588).

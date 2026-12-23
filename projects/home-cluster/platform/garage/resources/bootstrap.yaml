@@ -14,9 +14,18 @@ metadata:
   namespace: garage
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
-    # The RPC secret and admin token. A new RPC secret means restarting every
-    # node together, so neither a prune nor deleting the Application removes
-    # them.
+    # Legacy RPC secret and admin token retained for rollback.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+type: Opaque
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: garage-storage-secrets
+  namespace: garage
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    # Active RPC secret and admin token for garage-s3 on storage-1.
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 type: Opaque
 ---
