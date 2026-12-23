@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -85,8 +86,8 @@ type Relay struct {
 	Logger          *slog.Logger
 	MaxRequestBytes int64
 	// StreamIdleTimeout cancels an upstream response that sends nothing
-	// for this long. It also caps the total time spent reading each 401
-	// or 429 body, even if bytes keep arriving.
+	// for this long. It also caps each write to the actor, and the total
+	// time spent reading each 401 or 429 body, even if bytes keep arriving.
 	StreamIdleTimeout time.Duration
 	// MaxConcurrent caps requests in flight to the backend.
 	MaxConcurrent         int
@@ -717,8 +718,9 @@ func streamResponse(w http.ResponseWriter, resp *http.Response, logger *slog.Log
 		}
 	}
 	w.WriteHeader(resp.StatusCode)
-	rc := http.NewResponseController(w)
-	_ = rc.Flush()
+	if werr := writeWithin(w, nil, idle); werr != nil {
+		return writeFailure(werr, resp.StatusCode)
+	}
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := resp.Body.Read(buf)
@@ -726,10 +728,9 @@ func streamResponse(w http.ResponseWriter, resp *http.Response, logger *slog.Log
 			if observer != nil {
 				observer.write(buf[:n])
 			}
-			if _, werr := w.Write(buf[:n]); werr != nil {
-				return outcome{"client_canceled", resp.StatusCode}
+			if werr := writeWithin(w, buf[:n], idle); werr != nil {
+				return writeFailure(werr, resp.StatusCode)
 			}
-			_ = rc.Flush()
 		}
 		if err == io.EOF {
 			if observer != nil {
@@ -755,6 +756,31 @@ func streamResponse(w http.ResponseWriter, resp *http.Response, logger *slog.Log
 		name = "upstream_error"
 	}
 	return outcome{name, resp.StatusCode}
+}
+
+// writeWithin sends p to the actor and flushes it within the idle budget. An
+// actor that stops reading keeps its connection open, so without a deadline
+// the write blocks and the request holds its slot. The connection can carry
+// another request, so the deadline ends with the write.
+func writeWithin(w http.ResponseWriter, p []byte, idle time.Duration) error {
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Now().Add(idle))
+	defer func() { _ = rc.SetWriteDeadline(time.Time{}) }()
+	if _, err := w.Write(p); err != nil {
+		return err
+	}
+	if err := rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return err
+	}
+	return nil
+}
+
+// writeFailure tells an actor that stopped reading from one that left.
+func writeFailure(err error, status int) outcome {
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return outcome{"client_stalled", status}
+	}
+	return outcome{"client_canceled", status}
 }
 
 // quotaBlock reports whether the backend's latest answer refused the grant
