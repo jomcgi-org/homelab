@@ -119,9 +119,13 @@ The `grimoire-db-grants` PostSync Job runs
 [grants.sql](../data/resources/grants.sql) as
 `grimoire_restore` after every sync. The runtime logins read and write rows
 and call `nextval`. They cannot call `setval`, own nothing and cannot create
-objects. `grimoire_corpus`, the corpus read service's login, has SELECT on
-tables and nothing else. The Job replaces a grant made by hand, so change a grant in
+objects. The Job replaces a grant made by hand, so change a grant in
 `grants.sql`.
+
+`grimoire_corpus`, the login of the corpus routes, has SELECT on the tables
+that `grants.sql` lists and nothing else. Row security hides the rows of a
+campaign's own entities from it. Add a table to that list before a corpus route
+reads it, or the route answers 500.
 
 ### Restore a dump
 
@@ -159,7 +163,10 @@ flowchart LR
 3. Read the log lines `restored with N valid foreign keys and M valid
    pgvector indexes` and `the restored database matches the source
    inventory`.
-4. Delete the run: `kubectl -n grimoire delete job "$job"`. This deletes the
+4. Sync the `grimoire` Application. `grimoire-db-grants` then opens the
+   restored tables to `grimoire_corpus`. Until then the corpus routes answer
+   500.
+5. Delete the run: `kubectl -n grimoire delete job "$job"`. This deletes the
    dump with the run's volume. Otherwise the Job and its volume go 1 day after
    the run ends.
 

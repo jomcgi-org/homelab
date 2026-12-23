@@ -7,7 +7,10 @@ exports_files(
         "grants.sql",
         "schema.sql",
     ],
-    visibility = ["//projects/grimoire/deploy:__pkg__"],
+    visibility = [
+        "//projects/grimoire/api/grimoire:__pkg__",
+        "//projects/grimoire/deploy:__pkg__",
+    ],
 )
 
 filegroup(

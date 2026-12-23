@@ -372,23 +372,21 @@ def test_runtime_logins_get_rows_but_no_ddl(restored):
         assert "permission denied for schema grimoire" in ddl.stderr
 
 
-def test_the_corpus_login_reads_rows_and_writes_nothing(restored):
+def test_the_corpus_login_reads_only_listed_tables_and_writes_nothing(restored):
     env = restored[0]
-    rows = psql(
-        env,
-        "grimoire",
-        "-c",
-        "SELECT count(*) FROM grimoire.knowledge_chunk",
-        user="grimoire_corpus",
-    )
-    assert int(rows.stdout) > 0
-    # The pgvector operators live in public, which the login can use.
-    nearest = psql(env, "grimoire", "-c", NEAREST, user="grimoire_corpus")
-    assert len(nearest.stdout.split()) == 3
+    read = "SELECT count(*) FROM grimoire.knowledge_chunk"
+    # A restore makes new tables, and those are closed to this login until the
+    # next grants run.
+    closed = psql(env, "grimoire", "-c", read, user="grimoire_corpus", check=False)
+    assert "permission denied for schema grimoire" in closed.stderr
+    grants(env, "grimoire")
+    assert int(psql(env, "grimoire", "-c", read, user="grimoire_corpus").stdout) > 0
     for statement, refused_on in (
+        ("SELECT FROM grimoire.account", "table account"),
+        (NEAREST, "table embedding"),
         ("INSERT INTO grimoire.account (subject) VALUES ('corpus')", "table account"),
-        ("UPDATE grimoire.account SET subject = 'corpus'", "table account"),
-        ("DELETE FROM grimoire.account", "table account"),
+        ("UPDATE grimoire.knowledge_chunk SET content = ''", "table knowledge_chunk"),
+        ("DELETE FROM grimoire.knowledge_chunk", "table knowledge_chunk"),
         ("TRUNCATE grimoire.campaign_member", "table campaign_member"),
         ("SELECT nextval('grimoire.campaign_id_seq')", "sequence campaign_id_seq"),
         ("CREATE TABLE grimoire.extra (id int)", "schema grimoire"),
@@ -399,11 +397,10 @@ def test_the_corpus_login_reads_rows_and_writes_nothing(restored):
         )
         assert result.returncode != 0, statement
         assert f"permission denied for {refused_on}" in result.stderr, statement
-    # SELECT is the login's only privilege on each restored table, and it has
-    # no privilege on a sequence.
+    # The dump has one listed table. SELECT is the login's only privilege on
+    # it, and it has no privilege on a sequence.
     query = (
-        "SELECT count(*) FILTER (WHERE c.relkind = 'r'),"
-        " count(*) FILTER (WHERE c.relkind = 'r'"
+        "SELECT string_agg(c.relname, ',') FILTER (WHERE c.relkind = 'r'"
         " AND has_table_privilege('grimoire_corpus', c.oid, 'SELECT')),"
         " count(*) FILTER (WHERE c.relkind = 'r' AND has_table_privilege("
         "'grimoire_corpus', c.oid,"
@@ -413,12 +410,8 @@ def test_the_corpus_login_reads_rows_and_writes_nothing(restored):
         " FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
         " WHERE n.nspname = 'grimoire' AND c.relkind IN ('r', 'S')"
     )
-    tables, readable, writable, sequences = psql(
-        env, "grimoire", "-F", " ", "-c", query
-    ).stdout.split()
-    assert int(tables) > 0
-    assert readable == tables
-    assert (writable, sequences) == ("0", "0")
+    held = psql(env, "grimoire", "-F", " ", "-c", query).stdout.split()
+    assert held == ["knowledge_chunk", "0", "0"]
 
 
 def test_grants_replace_a_hand_grant_to_the_corpus_login(restored):
@@ -629,7 +622,8 @@ def test_grimoire_chat_stays_isolated_to_grimoire_api(restored):
             user="grimoire_api",
         ).stdout.strip()
         assert int(count) == 2
-        # Schema grimoire itself still grants new tables to worker and corpus.
+        # Schema grimoire itself still grants a new table to the worker. The
+        # corpus login gets it only when grants.sql lists it.
         psql(
             env,
             "grimoire",
@@ -645,16 +639,15 @@ def test_grimoire_chat_stays_isolated_to_grimoire_api(restored):
                 "INSERT INTO grimoire.after_chat_sync DEFAULT VALUES",
                 user="grimoire_worker",
             )
-            assert (
-                psql(
-                    env,
-                    "grimoire",
-                    "-c",
-                    "SELECT count(*) FROM grimoire.after_chat_sync",
-                    user="grimoire_corpus",
-                ).stdout.strip()
-                == "1"
+            denied = psql(
+                env,
+                "grimoire",
+                "-c",
+                "SELECT count(*) FROM grimoire.after_chat_sync",
+                user="grimoire_corpus",
+                check=False,
             )
+            assert "permission denied for table after_chat_sync" in denied.stderr
         finally:
             psql(
                 env,
