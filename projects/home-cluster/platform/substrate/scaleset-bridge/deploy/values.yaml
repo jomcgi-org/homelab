@@ -71,6 +71,8 @@ egress:
     - get.helm.sh
     - nodejs.org
     - packages.wolfi.dev
+    - builds.hex.pm
+    - repo.hex.pm
     - ftpmirror.gnu.org
     - release.ariga.io
     - registry.build
@@ -164,6 +166,8 @@ tagRefresh:
       - get.helm.sh
       - nodejs.org
       - packages.wolfi.dev
+      - builds.hex.pm
+      - repo.hex.pm
       - ftpmirror.gnu.org
       - release.ariga.io
       - registry.build
