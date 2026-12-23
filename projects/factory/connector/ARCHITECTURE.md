@@ -1,8 +1,9 @@
 # Connector architecture
 
-The connector runs in the factory cluster. It claims delegated itsaplan runs,
-dispatches them to kagent and follows the work branch through GitHub review
-and merge. Its Postgres database ties the issue, session, branch and PR together.
+The connector was the dispatcher of factory v1, and no deployment runs it now
+([Retired factory v1](../ARCHITECTURE.md#retired-factory-v1)). This page and the pages beside it describe its last version.
+The prompts of two v2 passes still name [`fable.md`](fable.md) and [`specs/README.md`](specs/README.md).
+It claimed delegated itsaplan runs, sent them to kagent and followed each work branch through review and merge.
 
 ```mermaid
 flowchart LR
