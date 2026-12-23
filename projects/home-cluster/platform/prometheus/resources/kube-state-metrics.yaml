@@ -1,8 +1,8 @@
 # kube-state-metrics: object state (node conditions, pod phases, restarts,
 # rollouts, PVCs) for Prometheus. It lists only the kinds named in
 # --resources, plus CNPG Clusters, Argo CD Applications, k3s etcd snapshots,
-# the DNS and tunnel resources of cfgate, and the Certificates of cert-manager.
-# Secrets and ConfigMaps are not among them.
+# the DNS and tunnel resources of cfgate, the Certificates of cert-manager, and
+# OnePasswordItems. Secrets and ConfigMaps are not among them.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -47,6 +47,9 @@ rules:
     verbs: [list, watch]
   - apiGroups: [cert-manager.io]
     resources: [certificates]
+    verbs: [list, watch]
+  - apiGroups: [onepassword.com]
+    resources: [onepassworditems]
     verbs: [list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

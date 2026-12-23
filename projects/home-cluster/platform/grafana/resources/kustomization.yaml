@@ -122,6 +122,7 @@ configMapGenerator:
       - runbooks/NodeDiskCritical.json
       - runbooks/NodeDiskMetricsMissing.json
       - runbooks/NodeDiskPressure.json
+      - runbooks/OnePasswordSyncFailing.json
       - runbooks/PodsUnschedulable.json
       - runbooks/CPURequestAboveUse.json
       - runbooks/CPURequestsBlockScheduling.json

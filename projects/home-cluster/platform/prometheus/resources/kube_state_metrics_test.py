@@ -15,11 +15,13 @@ PLURALS = {
     "CloudflareTunnel": "cloudflaretunnels",
     "Cluster": "clusters",
     "ETCDSnapshotFile": "etcdsnapshotfiles",
+    "OnePasswordItem": "onepassworditems",
 }
 # The rule group that reads each prefix.
 READERS = {
     "cert_manager": "certificates",
     "cfgate": "cfgate",
+    "onepassword": "onepassword",
 }
 
 

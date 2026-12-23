@@ -126,6 +126,7 @@ HEALER_POLL = 'argocd_healer_last_poll_seconds{job="sync-healer"}'
 CERT_READY = "cert_manager_certificate_ready"
 CERT_RENEWAL = "cert_manager_certificate_renewal_timestamp_seconds"
 TLS, CA = (f'{{{KSM},namespace="edge",name="{name}"}}' for name in ("tls", "ca"))
+ITEM_READY = f'onepassword_item_ready{{{KSM},namespace="demo",name="a"}}'
 CONNECTOR = 'job="factory-connector"'
 RESUMES = 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server",ate_actor_operation_name="resume",ate_template_atespace="demo"'
 
@@ -219,6 +220,7 @@ RESUMES = 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-ser
             {f"{CERT_RENEWAL}{TLS}": "7200x10", f"{CERT_RENEWAL}{CA}": "-90000x10"},
             PASS,
         ),
+        ("OnePasswordSyncFailing", {}, {ITEM_READY: "1x10"}, PASS),
         ("PodsUnschedulable", {}, {POD_INFO: "1x10"}, PASS),
         ("CPURequestsBlockScheduling", {}, {POD_INFO: "1x10"}, PASS),
         ("ArgoCDHealFailed", {"name": "app"}, {HEALER_POLL: "0+60x10"}, PASS),

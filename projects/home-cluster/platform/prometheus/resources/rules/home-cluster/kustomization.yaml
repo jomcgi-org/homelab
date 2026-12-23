@@ -23,6 +23,7 @@ configMapGenerator:
       - garage.yml
       - jobs.yml
       - nodes.yml
+      - onepassword.yml
       - otel.yml
       - prometheus.yml
       - recovery-jobs.yml
