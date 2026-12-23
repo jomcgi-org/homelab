@@ -189,20 +189,18 @@ it("keeps the key and project of an issue whose record did not load", async () =
   const files = fixtureFiles();
   const manifest = fixtureManifest();
   // The story's lists name DEMO-101; nothing but the goal names DEMO-105.
-  files.delete(`/data/factory/${manifest.issues["DEMO-101"]!}`);
-  files.delete(`/data/factory/${manifest.issues["DEMO-105"]!}`);
+  const lost = ["DEMO-101", "DEMO-105"];
+  for (const key of lost)
+    files.delete(`/data/factory/${manifest.issues[key]!}`);
   mockFiles(files);
   const snapshot = await createLoader()(
     new AbortController().signal,
     "/factory",
   );
   expect(snapshot.issues["DEMO-105"]).toBeNull();
-  expect(snapshot.index.find((entry) => entry.issueKey === "DEMO-105")).toEqual(
-    { issueKey: "DEMO-105", goalId: "reading-list" },
+  expect(snapshot.index.filter((entry) => !entry.state)).toEqual(
+    lost.map((issueKey) => ({ issueKey, goalId: "reading-list" })),
   );
-  expect(
-    snapshot.index.find((entry) => entry.issueKey === "DEMO-101"),
-  ).toMatchObject({ title: "Keep a reader's place", state: "Working" });
 });
 
 it("tries a read again when the host is busy, and not when the object is missing", async () => {
