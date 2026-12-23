@@ -1,12 +1,14 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"path"
 	"strings"
 	"testing"
 	"time"
@@ -155,6 +157,11 @@ func TestRefusedHillIndexKeepsTheForecast(t *testing.T) {
 		{"14", "missing source provenance", func(string) {}},
 		{"16", "not found", func(index string) { delete(f.objects, index) }},
 		{"18", "digest mismatch", func(index string) { f.objects[index] = r2.Object{Body: []byte(hillsV1)} }},
+		{"19", "invalid manifest key", func(index string) {
+			m := f.objects["hikes/latest.json"]
+			m.Body = bytes.ReplaceAll(m.Body, []byte(path.Base(index)), []byte("hills-v2.json"))
+			f.objects["hikes/latest.json"] = m
+		}},
 	} {
 		tc.spoil(publish(tc.hour, nextRelease))
 		for name, s := range map[string]*WalkStore{"running": running, "new": store()} {
@@ -177,6 +184,40 @@ func TestRefusedHillIndexKeepsTheForecast(t *testing.T) {
 	}
 	if tag := f.tags["hikes/latest.json"]; tag != "20" {
 		t.Errorf("a refresh after the good index has the tag %q", tag)
+	}
+}
+
+// A manifest that names no hill index does not stop the forecast. A running pod
+// keeps its last index and a new one has none, so a warning must say why.
+func TestManifestWithoutHillIndex(t *testing.T) {
+	walkKey, hillKey := fmt.Sprintf("walks-%x.json", sha256.Sum256([]byte(walksV1))), fmt.Sprintf("hills-%x.json", sha256.Sum256([]byte(hillsV1)))
+	f := &fakeR2{calls: map[string]int{}, objects: map[string]r2.Object{
+		"hikes/latest.json": {Body: fmt.Appendf(nil, `{"walks":%q,"hills":%q}`, walkKey, hillKey), ETag: "both"},
+		"hikes/" + walkKey:  {Body: []byte(walksV1)},
+		"hikes/" + hillKey:  {Body: []byte(hillsV1)},
+	}}
+	var log bytes.Buffer
+	store := func(hills bool) *WalkStore {
+		return NewWalksManifest("factory-public", "hikes/latest.json", hills, time.Minute, f, slog.New(slog.NewTextHandler(&log, nil)))
+	}
+	running := store(true)
+	if err := running.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.objects["hikes/latest.json"] = r2.Object{Body: fmt.Appendf(nil, `{"walks":%q}`, walkKey), ETag: "walks"}
+	for name, tc := range map[string]struct {
+		s        *WalkStore
+		hills    bool
+		warnings int
+	}{"a running pod": {running, true, 1}, "a new pod": {store(true), false, 1}, "the filters are off": {store(false), false, 0}} {
+		log.Reset()
+		if err := tc.s.Refresh(t.Context()); err != nil || tc.s.Current() == nil {
+			t.Errorf("%s: %v, walks %+v", name, err, tc.s.Current())
+			continue
+		}
+		if got := tc.s.Current().HillSource != nil; got != tc.hills || strings.Count(log.String(), "level=WARN") != tc.warnings {
+			t.Errorf("%s: hills %v, want %v and %d warnings in %s", name, got, tc.hills, tc.warnings, &log)
+		}
 	}
 }
 

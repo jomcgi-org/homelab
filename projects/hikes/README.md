@@ -103,8 +103,10 @@ CC BY 4.0 terms with attribution
 If the generation has no index, the bootstrap hook adds it on the next sync.
 A new DoBIH release changes the archive digest, so the check fails until a
 reviewed change updates `hills.url`, `hills.sha256` and `hills.version`. The
-connector accepts only version 18.6 today: with another one it keeps the last
-index that it accepted.
+writer and the connector accept only version 18.6 today. With another index, each
+pod keeps the last one that it accepted until it restarts, and then its hill filters
+answer `unavailable`. So release a connector that accepts the new version first, and
+then the writer.
 
 Live check after the rollout:
 
@@ -118,8 +120,11 @@ curl -sS "$base/$(jq -r .walks <<<"$m")" | jq '[.walks[] | select(.summit_names 
 Expect schema version 1 and 1020 hills. An index from before 2026-12-23 has
 1019, and it stays until a `hikes-catalogue` succeeds. That catalogue also
 gives a nonzero count of walks with summit names. Run the second command again
-after the next refresh: the `hills` key stays and the count does not drop. Then
-the connector's `config.hillsEnabled` can turn on.
+after the next refresh: the `hills` key stays and the count does not drop.
+
+The connector reads the index with `config.hillsEnabled`. It matches a walk
+without `summit_names` by the hills in the walk's name, and its answer says that
+such a match is inferred.
 
 ## Readers
 

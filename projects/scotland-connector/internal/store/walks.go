@@ -72,9 +72,6 @@ func (s *WalkStore) Refresh(ctx context.Context) error {
 		if s.includeHills {
 			hillKey = manifest.Hills
 		}
-		if hillKey != "" && !hillPayloadKey.MatchString(hillKey) {
-			return fmt.Errorf("invalid hill manifest key")
-		}
 		if !walkPayloadKey.MatchString(manifest.Walks) {
 			return fmt.Errorf("invalid walk manifest key")
 		}
@@ -90,12 +87,16 @@ func (s *WalkStore) Refresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if hillKey != "" {
+	if s.includeHills {
 		// The forecast does not wait for the hills: the walks keep the last good
 		// index, and without the tag the next refresh reads both again.
-		var index *walks.HillDataset
-		if index, err = s.hillIndex(ctx, hillKey); err == nil {
-			s.hills = index
+		if hillKey == "" {
+			s.log.Warn("the walk manifest names no hill index")
+		} else {
+			var index *walks.HillDataset
+			if index, err = s.hillIndex(ctx, hillKey); err == nil {
+				s.hills = index
+			}
 		}
 		ds = ds.WithHills(s.hills)
 	}
@@ -109,6 +110,9 @@ func (s *WalkStore) Refresh(ctx context.Context) error {
 
 // hillIndex reads the hill index that a manifest names beside its walks.
 func (s *WalkStore) hillIndex(ctx context.Context, key string) (*walks.HillDataset, error) {
+	if !hillPayloadKey.MatchString(key) {
+		return nil, fmt.Errorf("hill index: invalid manifest key")
+	}
 	obj, err := s.get.Get(ctx, s.bucket, path.Join(path.Dir(s.key), key), "", maxSnapshotBytes)
 	if err != nil {
 		return nil, fmt.Errorf("hill index: %w", err)

@@ -41,7 +41,10 @@ func hillService(t *testing.T, explicit bool) *connector.Service {
 	svc := fixture.Service(true)
 	svc.Now = func() time.Time { return now }
 	svc.Walks = fixture.WalkSource{DS: wd}
-	svc.Hills = hillSource{&walks.HillDataset{Version: "h1", Source: walks.HillSource{Name: "DoBIH", Version: "18.6", Attribution: "The Database of British and Irish Hills v18.6", License: walks.HillLicense, URL: walks.HillSourceURL, Modifications: "Filtered to Scotland; joined to walks."}, Hills: []walks.Hill{{Number: 1, Name: "Ben Nevis", Classes: []string{"Munro"}, Lat: 56.79685, Lon: -5.00351, HeightM: 1345}}}}
+	svc.Hills = hillSource{&walks.HillDataset{Version: "h1", Source: walks.HillSource{Name: "DoBIH", Version: "18.6", Attribution: "The Database of British and Irish Hills v18.6", License: walks.HillLicense, URL: walks.HillSourceURL, Modifications: "Filtered to Scotland; joined to walks."}, Hills: []walks.Hill{
+		{Number: 1, Name: "Ben Nevis", Classes: []string{"Munro"}, Lat: 56.79685, Lon: -5.00351, HeightM: 1345},
+		{Number: 9, Name: "Slioch", Classes: []string{"Munro"}, Lat: 57.66592, Lon: -5.34786, HeightM: 981}, // far from the walk
+	}}}
 	return svc
 }
 
@@ -123,10 +126,10 @@ func TestHillPlanAndCheck(t *testing.T) {
 			t.Fatal(err)
 		}
 		svc.Hills = hillSource{}
-		if _, err := svc.Plan(pp); !errors.Is(err, connector.ErrUnavailable) {
+		if _, err := svc.Plan(pp); !errors.Is(err, connector.ErrHillsUnavailable) {
 			t.Fatal(err)
 		}
-		if _, err := svc.Check(cp); !errors.Is(err, connector.ErrUnavailable) {
+		if _, err := svc.Check(cp); !errors.Is(err, connector.ErrHillsUnavailable) {
 			t.Fatal(err)
 		}
 		cp.HillFilter = connector.HillFilter{}
@@ -147,7 +150,7 @@ func TestHillFiltersAndUnmatchedOmission(t *testing.T) {
 		ds := svc.Hills.Current()
 		ds.Version = class
 		ds.Hills[0].Classes = []string{class}
-		for _, name := range []string{"", "BEN NEVIS", "unmatched"} {
+		for _, name := range []string{"", "BEN NEVIS", "Slioch"} {
 			filter := connector.HillFilter{HillClass: class, HillName: name}
 			cp := connector.CheckParams{Items: []connector.CheckItem{{Activity: "walk", Date: "2026-06-20", WalkName: "Ben Nevis"}}, HillFilter: filter}
 			env, err := svc.Check(cp)
@@ -155,14 +158,14 @@ func TestHillFiltersAndUnmatchedOmission(t *testing.T) {
 				t.Fatal(err)
 			}
 			hit := env.Data.(connector.CheckResult).Items[0]
-			if (hit.Walk == nil) != (name == "unmatched") {
+			if (hit.Walk == nil) != (name == "Slioch") {
 				t.Fatalf("%s %s %+v", class, name, hit)
 			}
 			p, err := svc.Plan(connector.PlanParams{Lat: f(56.82), Lon: f(-5.1), From: s("2026-06-20"), To: s("2026-06-20"), Activities: []string{"walk"}, WalkFilter: connector.WalkFilter{HillFilter: filter}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if (len(p.Data.(connector.PlanResult).Days[0].Walks) == 0) != (name == "unmatched") {
+			if (len(p.Data.(connector.PlanResult).Days[0].Walks) == 0) != (name == "Slioch") {
 				t.Fatal(p.Data)
 			}
 		}
@@ -211,16 +214,33 @@ func TestHillClassAndNameAreOfOneHill(t *testing.T) {
 	}
 }
 
+// A name needs no class, and it does not mean a hill with a longer name.
+func TestHillNameAlone(t *testing.T) {
+	for climbed, want := range map[string]int{"Ben Nevis": 1, "Ben Nevis North": 0} {
+		svc := hillService(t, true)
+		ds := svc.Hills.Current()
+		ds.Hills = append(ds.Hills, walks.Hill{Number: 2, Name: "Ben Nevis North", Classes: []string{"Munro"}, Lat: 56.80, Lon: -5.00, HeightM: 1200})
+		svc.Walks.Current().Walks[0].SummitNames = []string{climbed}
+		env, err := svc.Plan(connector.PlanParams{Lat: f(56.82), Lon: f(-5.1), From: s("2026-06-20"), To: s("2026-06-20"), Activities: []string{"walk"}, WalkFilter: connector.WalkFilter{HillFilter: connector.HillFilter{HillName: "Ben Nevis"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := len(env.Data.(connector.PlanResult).Days[0].Walks); got != want {
+			t.Errorf("a walk to %s: %d walks to Ben Nevis, want %d", climbed, got, want)
+		}
+	}
+}
+
 func TestHillNameAliasesInPlanAndCheck(t *testing.T) {
 	for _, explicit := range []bool{false, true} {
-		for _, name := range []string{"Ben Nevis", "Beinn Nibheis", "Ben Nevis [Beinn Nibheis]", "BEINN NIBHEIS", "Beinn Nibeis", "Nevis", "unmatched"} {
+		for _, name := range []string{"Ben Nevis", "Beinn Nibheis", "Ben Nevis [Beinn Nibheis]", "BEINN NIBHEIS", "Beinn Nibeis", "Bennevis", "The Ben Nevis", "Slioch"} {
 			t.Run(fmt.Sprintf("%t/%s", explicit, name), func(t *testing.T) {
 				svc := hillService(t, explicit)
 				svc.Hills.Current().Hills[0].Name = "Ben Nevis [Beinn Nibheis]"
 				filter := connector.HillFilter{HillClass: "Munro", HillName: name}
 				pp := connector.PlanParams{Lat: f(56.82), Lon: f(-5.1), From: s("2026-06-20"), To: s("2026-06-20"), Activities: []string{"walk"}, WalkFilter: connector.WalkFilter{HillFilter: filter}}
 				cp := connector.CheckParams{Items: []connector.CheckItem{{Activity: "walk", Date: "2026-06-20", WalkID: "ben"}}, HillFilter: filter}
-				want := name != "Nevis" && name != "unmatched"
+				want := name != "Slioch"
 				p, err := svc.Plan(pp)
 				if err != nil {
 					t.Fatal(err)
@@ -245,6 +265,22 @@ func TestHillNameAliasesInPlanAndCheck(t *testing.T) {
 	}
 }
 
+// An empty answer to a misspelled name would say that no walk goes there.
+func TestUnknownHillNameIsRefused(t *testing.T) {
+	svc := hillService(t, true)
+	for _, name := range []string{"Nevis", "Blaven", "Ben Nevis North"} {
+		filter := connector.HillFilter{HillClass: "Munro", HillName: name}
+		_, plan := svc.Plan(connector.PlanParams{Lat: f(56.82), Lon: f(-5.1), Activities: []string{"walk"}, WalkFilter: connector.WalkFilter{HillFilter: filter}})
+		_, check := svc.Check(connector.CheckParams{Items: []connector.CheckItem{{Activity: "walk", Date: "2026-06-20", WalkID: "ben"}}, HillFilter: filter})
+		for tool, err := range map[string]error{"plan": plan, "check": check} {
+			var param *connector.ParamError
+			if !errors.As(err, &param) || param.Param != "hill_name" || !strings.Contains(param.Message, "Database of British and Irish Hills") {
+				t.Errorf("%s with %q: %v", tool, name, err)
+			}
+		}
+	}
+}
+
 // Walks without a summit list are matched by their names. A filter that finds
 // nothing must say so, because a walk can climb a hill without naming it. An
 // answer without a filter and without a hill has nothing to qualify.
@@ -257,7 +293,7 @@ func TestInferredHillsAreQualified(t *testing.T) {
 		{connector.HillFilter{}, "Ben Nevis", true, true},
 		{connector.HillFilter{HillClass: "Munro"}, "Ben Nevis", true, true},
 		{connector.HillFilter{HillClass: "Corbett"}, "Ben Nevis", true, false},
-		{connector.HillFilter{HillName: "Carn Mor Dearg"}, "Ben Nevis", true, false},
+		{connector.HillFilter{HillName: "Slioch"}, "Ben Nevis", true, false},
 		{connector.HillFilter{}, "Carn Mor Dearg", false, false},
 	} {
 		svc := hillService(t, false)

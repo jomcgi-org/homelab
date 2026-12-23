@@ -63,6 +63,37 @@ func TestHillKeySpellings(t *testing.T) {
 	}
 }
 
+// Two hills can have names that differ only in a space, so the same spaces come first.
+func TestHillNamed(t *testing.T) {
+	d := &HillDataset{Version: "h"}
+	for i, name := range []string{"Ben Vane", "Benvane", "Cairn Gorm", "The Storr", "Merrick", "Meall Buidhe", "Ben Nevis [Beinn Nibheis]", "An Teallach - Sgurr Fiona", "Croft Head", "Mam Hael", "Ben More", "Beinn Mhor", "Beinn Alligin", "Mount Keen"} {
+		d.Hills = append(d.Hills, Hill{Number: i + 1, Name: name})
+	}
+	walks := (&Dataset{Version: "w"}).WithHills(d)
+	for typed, want := range map[string]string{
+		"Ben Vane": "Ben Vane", "BENVANE": "Benvane", "The Ben Vane": "Ben Vane", "the benvane": "Benvane",
+		"Cairngorm": "Cairn Gorm", "The Cairngorm": "Cairn Gorm", "Storr": "The Storr", "The Merrick": "Merrick", "Meall Bhuidhe": "Meall Buidhe",
+		"beinn nibheis": "Beinn Nibheis", "Beinn-Nibeis": "Beinn Nibheis", "An Teallach": "An Teallach", "Sgùrr Fiona": "Sgurr Fiona",
+		"Benv ane": "Ben Vane", // near both, so the first by the alphabet
+		// Without the space, HillKey takes the h of "Head" for a softened t.
+		"Crofthead": "Croft Head", "The Mamhael": "Mam Hael",
+		"Ben Alligin": "Beinn Alligin", "Bein Alligin": "Beinn Alligin", "Mt. Keen": "Mount Keen", "Mountkeen": "Mount Keen",
+		"Ben More": "Ben More", "Beinn More": "Ben More", "Beinn Mhor": "Beinn Mhor", "Ben Mhor": "Beinn Mhor",
+		"Nevis": "", "Ben": "", "Blaven": "", "The": "",
+	} {
+		key := ""
+		if want != "" {
+			key = HillKey(want)
+		}
+		if got := walks.HillNamed(typed); got != key {
+			t.Errorf("%q means %q, want %q", typed, got, key)
+		}
+	}
+	if got := (&Dataset{}).HillNamed("Ben Vane"); got != "" {
+		t.Errorf("walks without hills know %q", got)
+	}
+}
+
 func TestHillJoins(t *testing.T) {
 	d := hillFixture()
 	base := Walk{Name: "Ben Nevis via the mountain track", Lat: 56.8108, Lon: -5.076, LengthKm: 17, AscentM: 1350, DurationH: 9, cosLat: 0.5474}

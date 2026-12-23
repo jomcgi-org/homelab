@@ -254,6 +254,36 @@ func matchHills(w *Walk, index hillIndex) ([]HillMatch, bool) {
 	return out, w.SummitNames == nil && len(out) > 0
 }
 
+// spoken has the words that people also type for the first word of a hill name.
+var spoken = strings.NewReplacer(" beinn ", " ben ", " bein ", " ben ", " mt ", " mount ")
+
+// HillNamed returns the HillKey of the hill name that a person means, or nothing.
+// A leading "the" does not count. Spaces do not count either, unless a name has the
+// same ones: "Cairngorm" is Cairn Gorm, and "Ben Vane" and "Benvane" are two hills.
+// Last, "Ben" can mean "Beinn".
+func (d *Dataset) HillNamed(typed string) string {
+	typed = HillKey(typed)
+	article := HillKey("the") + " "
+	bare := func(key string) string { return strings.TrimPrefix(key, article) }
+	// Without its space, the h of "Croft Head" is after a t, so it goes too.
+	joined := func(key string) string {
+		return lenited.ReplaceAllString(strings.ReplaceAll(bare(key), " ", ""), "$1")
+	}
+	english := func(key string) string { return joined(spoken.Replace(" " + bare(key) + " ")) }
+	for _, form := range []func(key string) string{bare, joined, english} {
+		found, want := "", form(typed)
+		for key := range d.hillNames {
+			if form(key) == want && (found == "" || key < found) {
+				found = key
+			}
+		}
+		if found != "" {
+			return found
+		}
+	}
+	return ""
+}
+
 // WithHills leaves the shared snapshot immutable. No hill source means the
 // old dataset, including its version and answer shape, is used unchanged.
 func (d *Dataset) WithHills(h *HillDataset) *Dataset {
@@ -264,10 +294,10 @@ func (d *Dataset) WithHills(h *HillDataset) *Dataset {
 	out.Walks = append([]Walk(nil), d.Walks...)
 	out.HillSource = &h.Source
 	out.Version = d.Version + "|hills:" + h.Version
-	index := h.nameIndex()
+	out.hillNames = h.nameIndex()
 	for i := range out.Walks {
 		w := &out.Walks[i]
-		w.Hills, w.HillsInferred = matchHills(w, index)
+		w.Hills, w.HillsInferred = matchHills(w, out.hillNames)
 		out.HillsInferred = out.HillsInferred || w.SummitNames == nil
 	}
 	return &out
