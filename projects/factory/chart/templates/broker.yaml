@@ -91,7 +91,9 @@ and metrics. This pod holds the provider and author App credentials.
 {{- end }}
 {{- $configYAML := toYaml $config }}
 # The broker's namespace, shared with itsaplan and the v2 control plane. Kept:
-# it holds the Codex grant, the only copy of a rotating refresh token.
+# it holds the Codex grant, the only copy of a rotating refresh token. No
+# Application may also manage its metadata, because each sync would remove
+# these labels.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -103,6 +105,8 @@ metadata:
     # actors; upstream ate-system NetworkPolicy requires this label.
     ate.dev/api-access: "true"
     {{- end }}
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
     {{- include "factory.keep" . | nindent 4 }}

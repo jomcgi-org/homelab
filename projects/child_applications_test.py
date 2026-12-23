@@ -49,6 +49,18 @@ def test_rendered_priority_class_survives_parent_prune_and_delete(rendered):
     )
 
 
+def test_only_the_factory_chart_writes_the_factory_namespace(rendered):
+    # The factory chart renders this Namespace with the label that admits its
+    # pods to the ATE API. A sync of a second writer removes the label.
+    assert [
+        doc["metadata"]["name"]
+        for doc in rendered
+        if doc["kind"] == "Application"
+        and doc["spec"]["destination"].get("namespace") == "factory"
+        and "managedNamespaceMetadata" in doc["spec"].get("syncPolicy", {})
+    ] == []
+
+
 def test_healer_application_is_unenrolled_before_activation():
     argocd = Path(__file__).parent / "home-cluster/platform/argocd"
     resources = yaml.safe_load((argocd / "kustomization.yaml").read_text())["resources"]
