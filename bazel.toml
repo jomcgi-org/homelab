@@ -345,6 +345,8 @@ test_data = [
     "backup-key-wait.yaml",
     "kustomization.yaml",
     "network-policy.yaml",
+    "secret-init.yaml",
+    "secret_init.py",
     "//projects/factory/buckets/resources:backup_resources",
     "//projects/home-cluster/platform/garage/resources:backup_resources",
 ]
