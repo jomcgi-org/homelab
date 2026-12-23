@@ -1508,6 +1508,7 @@ class Store:
         self.claims, self.secrets, self.keys = {}, {}, {}
         self.websites, self.locked, self.limits = set(), set(), {}
         self.uploads = {}  # Hours since the start of each unfinished upload.
+        self.cut_off = []  # Each key that lost its last right on a bucket.
         self.last_page_fails = False
 
     def claim(self, name, bucket):
@@ -1591,6 +1592,9 @@ class Store:
             named = {right for right, on in body["permissions"].items() if on}
             if endpoint == "AllowBucketKey":
                 rights |= named
+            elif rights and rights <= named:
+                self.cut_off.append(key["name"])
+                rights.clear()
             else:
                 rights -= named
             return {}
@@ -1647,6 +1651,8 @@ def test_a_withdrawn_claim_loses_its_access(store):
     for _ in range(2):
         INIT.bootstrap()
         assert store.rights() == {**before, MIRROR: {}}
+    # The other keys keep their access during a run too.
+    assert store.cut_off == [MIRROR]
     # The key and the Secret stay, so a claim that returns gets the same
     # credentials.
     store.claims["mirror-s3"] = claim
