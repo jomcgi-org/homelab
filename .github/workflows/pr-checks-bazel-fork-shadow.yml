@@ -4,6 +4,11 @@
 # Runs configured `bazel test --build_tests_only` directly on Skyframe +
 # NativeLink RBE (no unconfigured `rdeps(deps(tests(//...)), ...)` query) and
 # reports honest execution counts, cache hits, peak memory, and disk usage.
+#
+# A runner forks from the newest warm snapshot tag. While no tag is ready it
+# starts cold: no generated BUILD files, no BUILD generator, no Skyframe state.
+# The runner state job finds that out first, and then the checks show as skipped.
+# A cold run cannot load the packages, and a pass without a test would be false.
 name: PR checks (Bazel fork shadow)
 
 on:
@@ -33,16 +38,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  shadow-pr-checks:
-    name: Shadow PR checks (gVisor fork + NativeLink RBE)
+  runner-state:
+    name: Shadow runner state
     # Never dispatch untrusted external fork PRs onto self-hosted cluster runners.
+    # The checks job needs this job, so it is skipped for them too.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: homelab-bazel-fork
+    timeout-minutes: 5
+    outputs:
+      warm: ${{ steps.state.outputs.warm }}
+    steps:
+      - name: Look for the warm seed
+        id: state
+        run: |
+          set -euo pipefail
+          # A finished tag refresh (bazel-warm.sh) leaves both of these behind.
+          seed_commit="${BAZEL_SEED_COMMIT:-$(cat "${BAZEL_OUTPUT_USER_ROOT:-/bazel-out}/.seed-commit" 2>/dev/null || true)}"
+          if [[ -n "${seed_commit}" && -x "${HOMELAB_GAZELLE_BIN:-/usr/bin/homelab-gazelle}" ]]; then
+            echo "warm=true" >> "${GITHUB_OUTPUT}"
+            echo "Warm runner, seeded at \`${seed_commit:0:12}\`." >> "${GITHUB_STEP_SUMMARY}"
+          else
+            reason="No warm snapshot tag is ready, so this runner is cold and the shadow checks are skipped."
+            echo "warm=false" >> "${GITHUB_OUTPUT}"
+            echo "${reason}" >> "${GITHUB_STEP_SUMMARY}"
+            echo "::warning title=Cold Bazel runner::${reason}"
+          fi
+
+  shadow-pr-checks:
+    name: Shadow PR checks (gVisor fork + NativeLink RBE)
+    needs: runner-state
+    if: needs.runner-state.outputs.warm == 'true'
+    runs-on: homelab-bazel-fork
     timeout-minutes: 20
-    # Non-blocking shadow mode: surface failures in the job summary without
-    # turning PR status red while benchmarking against BuildBuddy pr-checks.
+    # Non-blocking shadow mode: a failure does not fail the workflow run, and no
+    # branch rule requires this check. The check itself still turns red on the PR.
     continue-on-error: true
     steps:
       - name: Run shadow PR checks on warm gVisor-fork Bazel runner
@@ -61,8 +92,16 @@ jobs:
           install_base="${BAZEL_INSTALL_BASE:-/bazel-install}"
           out_root="${BAZEL_OUTPUT_USER_ROOT:-/bazel-out}"
           seed_pid="${BAZEL_SEED_SERVER_PID:-$(cat "${out_root}/.seed-server-pid" 2>/dev/null || true)}"
-          seed_commit="${BAZEL_SEED_COMMIT:-$(cat "${out_root}/.seed-commit" 2>/dev/null || echo unknown)}"
+          seed_commit="${BAZEL_SEED_COMMIT:-$(cat "${out_root}/.seed-commit" 2>/dev/null || true)}"
+          gazelle="${HOMELAB_GAZELLE_BIN:-/usr/bin/homelab-gazelle}"
           endpoint="${NATIVELINK_ENDPOINT:?NATIVELINK_ENDPOINT must be set by runner entrypoint}"
+
+          # The state job ran on another runner, and the last tag can go away in
+          # between. Without the seed most packages have no BUILD file.
+          if [[ -z "${seed_commit}" || ! -x "${gazelle}" ]]; then
+            echo "::error title=Cold Bazel runner::This runner has no warm seed. Run the job again when a tag is ready."
+            exit 1
+          fi
 
           mkdir -p "${ws}" "${out_root}"
           if [[ ! -d "${ws}/.git" ]]; then
@@ -102,11 +141,7 @@ jobs:
 
           # ---- 2. Sync generated BUILD files -------------------------------
           t0=$(date +%s)
-          if [[ -x /usr/bin/homelab-gazelle ]]; then
-            HOMELAB_GAZELLE_BIN=/usr/bin/homelab-gazelle ./bazel/sync/sync-all.sh
-          else
-            ./bazel/sync/bazel-sync --seed-go
-          fi
+          HOMELAB_GAZELLE_BIN="${gazelle}" ./bazel/sync/sync-all.sh
           t_sync=$(( $(date +%s) - t0 ))
 
           # ---- 3. Verify warm Bazel Skyframe JVM reuse ---------------------
@@ -142,7 +177,8 @@ jobs:
           # ---- 5. Configured test execution via Skyframe + NativeLink RBE --
           # Let Skyframe compute exact invalidation over the configured test
           # graph (`--build_tests_only`) and let NativeLink RBE + AC serve
-          # unchanged test/action results.
+          # unchanged test/action results. Keep this command equal to the one in
+          # bazel-warm.sh, or the seed warms a different build.
           test_flags=(
             --config=nativelink
             "--remote_executor=${endpoint}"
@@ -153,7 +189,7 @@ jobs:
             --repo_contents_cache=
             --test_output=errors
             --test_summary=short
-            --test_tag_filters=-no-remote-exec,-manual
+            --test_tag_filters=-no-remote-exec,-manual,-no-nativelink
           )
 
           if [[ -n "${INPUT_TARGET}" ]]; then

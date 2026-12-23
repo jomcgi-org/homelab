@@ -124,6 +124,12 @@ exports_files(
     visibility = ["//projects/home-cluster/platform/substrate/gvisor-fork/engine-pro:__pkg__"],
 )
 
+# The test of the shadow PR checks reads this workflow.
+exports_files(
+    [".github/workflows/pr-checks-bazel-fork-shadow.yml"],
+    visibility = ["//bazel/tools/ci:__pkg__"],
+)
+
 # The preflight parser test reads the real catalogues and their template.
 exports_files(
     [
