@@ -800,6 +800,23 @@ def ensure_limit(bucket_id, name, info):
     print(f"bucket {name}: limit {size} bytes, {objects} objects")
 
 
+# An upload that started this long ago has no client any more: the longest one,
+# the base backup of a database, takes ten minutes.
+UPLOAD_MAX_AGE = 6 * 3600  # seconds
+
+
+def abort_old_uploads(bucket_id, name, info):
+    """Delete the parts of uploads that their client neither finished nor
+    aborted, as when it is killed. Garage keeps them forever, and no limit
+    counts them."""
+    if not info["unfinishedUploads"]:
+        return  # The call below reads every object of the bucket.
+    body = {"bucketId": bucket_id, "olderThanSecs": UPLOAD_MAX_AGE}
+    aborted = garage("POST", "CleanupIncompleteUploads", body)["uploadsDeleted"]
+    if aborted:
+        print(f"bucket {name}: aborted the old uploads of {aborted} objects")
+
+
 def ensure_website(bucket_id, name, info=None):
     """Website access and quotas for WEBSITES; website off and LIMITS for the
     rest."""
@@ -1107,10 +1124,12 @@ def bootstrap():
     # Every bucket of this run, so the claimed ones too.
     for name, bucket_id in ids.items():
         try:
-            ensure_website(bucket_id, name)
+            info = garage("GET", "GetBucketInfo", query={"id": bucket_id})
+            ensure_website(bucket_id, name, info)
+            abort_old_uploads(bucket_id, name, info)
         except (Exception, SystemExit) as e:
-            print(f"ERROR: website {name}: {e}")
-            failed.append(f"website {name}")
+            print(f"ERROR: bucket {name}: {e}")
+            failed.append(f"bucket {name}")
     # Sweeps last, within one time budget, so a slow Garage never delays a
     # grant or a key import.
     deadline = time.monotonic() + SWEEP_BUDGET

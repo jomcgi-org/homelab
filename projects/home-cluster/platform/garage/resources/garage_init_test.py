@@ -283,6 +283,7 @@ NO_LIMIT = {"maxSize": None, "maxObjects": None}
 EMPTY = {
     "bytes": 0,
     "objects": 0,
+    "unfinishedUploads": 0,
     "unfinishedMultipartUploadBytes": 0,
     "quotas": NO_LIMIT,
 }
@@ -432,17 +433,7 @@ def test_the_artifact_share_key_is_read_only(monkeypatch):
     monkeypatch.setattr(INIT, "ensure_website", lambda *args: None)
     monkeypatch.setattr(INIT, "discover_grants", lambda: [])
     monkeypatch.setattr(INIT, "ensure_grant", lambda *args: granted.append(args))
-    monkeypatch.setattr(
-        INIT,
-        "garage",
-        lambda *args: {
-            "status": "healthy",
-            "storageNodesUp": 3,
-            "storageNodes": 3,
-            "partitionsAllOk": 1,
-            "partitions": 1,
-        },
-    )
+    monkeypatch.setattr(INIT, "garage", lambda *args, **kwargs: {**EMPTY, **HEALTH})
     INIT.bootstrap()
     access = {(ns, name): a for _, _, ns, name, a in granted}
     assert access["factory-discord", "bosun-artifacts-share-s3"] == "read"
@@ -618,6 +609,8 @@ def lifecycle_bootstrap(monkeypatch, claims, buckets, lifecycle_ok, sweep=None):
 
     def garage(method, endpoint, body=None, query=None, missing_ok=False):
         if endpoint == "GetBucketInfo":
+            if "id" in query:
+                return EMPTY
             name = query["globalAlias"]
             return {"id": "id-" + name} if name in buckets else None
         return [] if endpoint == "ListKeys" else HEALTH
@@ -951,9 +944,14 @@ def test_the_snapshot_garage_never_discovers_claims_or_sweeps(monkeypatch):
     monkeypatch.setattr(snap, "ensure_rule", lambda *args: rules.append(args))
     monkeypatch.setattr(snap, "sweep", lambda *args: pytest.fail("no sweep"))
     monkeypatch.setattr(snap, "ensure_grant", lambda *args: granted.append(args))
-    denied = []
+    denied, aborted = [], []
 
     def garage(method, endpoint, body=None, query=None, missing_ok=False):
+        if endpoint == "GetBucketInfo":
+            return {**EMPTY, "unfinishedUploads": 3}
+        if endpoint == "CleanupIncompleteUploads":
+            aborted.append(body["bucketId"])
+            return {"uploadsDeleted": 3}
         if endpoint == "ListKeys":
             return [
                 {"id": "GKnow", "name": "ate-system/ate-snapshots-rf1-s3"},
@@ -969,6 +967,7 @@ def test_the_snapshot_garage_never_discovers_claims_or_sweeps(monkeypatch):
     snap.bootstrap()
     # Without claims, the static grants are every declaration.
     assert denied == ["GKold"]
+    assert aborted == ["id-ate-snapshots"]
     assert [rule[1] for rule in rules] == ["ate-snapshots"]
     assert granted == [
         (
@@ -1218,13 +1217,15 @@ def test_bootstrap_continues_when_the_block_repair_fails(monkeypatch):
     monkeypatch.setattr(
         INIT,
         "garage",
-        lambda method, endpoint, *a, **k: called.append(endpoint) or health,
+        lambda method, endpoint, *a, **k: (
+            called.append(endpoint) or {**EMPTY, **health}
+        ),
     )
     monkeypatch.setattr(INIT, "wait_for_nodes", lambda: NODES)
     monkeypatch.setattr(INIT, "restart_broken_node", lambda nodes: None)
     monkeypatch.setattr(INIT, "ensure_layout", lambda nodes: None)
     monkeypatch.setattr(INIT, "ensure_bucket", lambda name: "id-" + name)
-    monkeypatch.setattr(INIT, "ensure_website", lambda bucket_id, name: None)
+    monkeypatch.setattr(INIT, "ensure_website", lambda *args: None)
     monkeypatch.setattr(INIT, "discover_grants", lambda: [])
     monkeypatch.setattr(INIT, "ensure_rule", lambda *a: None)
     monkeypatch.setattr(INIT, "ensure_grant", lambda *a: None)
@@ -1398,12 +1399,12 @@ def test_bootstrap_sweeps_retired_prefixes_with_their_age(monkeypatch):
     }
     swept = []
     monkeypatch.setattr(INIT, "LIFECYCLE", {})
-    monkeypatch.setattr(INIT, "garage", lambda method, endpoint, *a, **k: health)
+    monkeypatch.setattr(INIT, "garage", lambda *a, **k: {**EMPTY, **health})
     monkeypatch.setattr(INIT, "wait_for_nodes", lambda: NODES)
     monkeypatch.setattr(INIT, "restart_broken_node", lambda nodes: None)
     monkeypatch.setattr(INIT, "ensure_layout", lambda nodes: None)
     monkeypatch.setattr(INIT, "ensure_bucket", lambda name: "id-" + name)
-    monkeypatch.setattr(INIT, "ensure_website", lambda bucket_id, name: None)
+    monkeypatch.setattr(INIT, "ensure_website", lambda *args: None)
     monkeypatch.setattr(INIT, "discover_grants", lambda: [])
     monkeypatch.setattr(INIT, "ensure_grant", lambda *a: None)
     monkeypatch.setattr(INIT, "heal_orphan_block_refs", lambda now=None: [])
@@ -1506,6 +1507,7 @@ class Store:
     def __init__(self):
         self.claims, self.secrets, self.keys = {}, {}, {}
         self.websites, self.locked, self.limits = set(), set(), {}
+        self.uploads = {}  # Hours since the start of each unfinished upload.
         self.last_page_fails = False
 
     def claim(self, name, bucket):
@@ -1546,7 +1548,16 @@ class Store:
                 "id": bucket,
                 "websiteAccess": bucket in self.websites,
                 "quotas": self.limits.get(bucket, NO_LIMIT),
+                "unfinishedUploads": len(self.uploads.get(bucket, [])),
             }
+        if endpoint == "CleanupIncompleteUploads":
+            bucket, seconds = body["bucketId"], body["olderThanSecs"]
+            if bucket in self.locked:
+                raise SystemExit(f"{method} {endpoint}: 500")
+            # This call reads every object, so it must have something to do.
+            assert (old := self.uploads[bucket])
+            self.uploads[bucket] = [age for age in old if age * 3600 <= seconds]
+            return {"uploadsDeleted": len(old) - len(self.uploads[bucket])}
         if endpoint == "UpdateBucket":
             if "quotas" in body:
                 if query["id"] in self.locked:
@@ -1712,6 +1723,26 @@ def test_a_failed_limit_fails_the_run_after_the_other_buckets(store):
     with pytest.raises(SystemExit, match="static"):
         INIT.bootstrap()
     assert set(store.limits) == {"id-factory-public", "id-stars-forecast"}
+
+
+def test_a_run_aborts_only_the_uploads_that_their_clients_left(store, capsys):
+    store.uploads = {"id-static": [1, 7, 500], "id-stars-forecast": [7]}
+    INIT.bootstrap()
+    # A client can still finish an upload of the last hour.
+    assert store.uploads == {"id-static": [1], "id-stars-forecast": []}
+    out = capsys.readouterr().out
+    assert "bucket static: aborted the old uploads of 2 objects" in out
+    INIT.bootstrap()
+    assert store.uploads == {"id-static": [1], "id-stars-forecast": []}
+    assert "aborted" not in capsys.readouterr().out
+
+
+def test_a_failed_abort_fails_the_run_after_the_other_buckets(store):
+    store.uploads = {"id-static": [7], "id-stars-forecast": [7]}
+    store.locked.add("id-static")
+    with pytest.raises(SystemExit, match="bucket static"):
+        INIT.bootstrap()
+    assert store.uploads == {"id-static": [7], "id-stars-forecast": []}
 
 
 def test_a_claimed_bucket_serves_no_website(store):
