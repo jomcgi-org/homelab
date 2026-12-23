@@ -215,18 +215,32 @@ flowchart LR
   To enroll an app, add both lines and the name in the policy.
 - **Budget:** three attempts per app per revision, with backoff of 5 and
   10 minutes. The budget is on the StatefulSet's volume, so a restart
-  keeps it. A new revision gets a new budget.
+  keeps it. A new revision gets a new budget. While the sync status is Unknown,
+  the revision is the text of the target, such as `HEAD`. So all these incidents
+  of an app share one budget.
 - **Termination scope:** in stock Argo CD, `sync` also lets the account
   terminate any active operation on `grafana` or `sync-healer-test`. The
   worker checks age, revision and hooks. The token itself has that broader
   termination capability on those two Applications. See the
   [scope decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1595#comment-29387).
-  Immediately before termination the worker rereads the Application and checks
-  the same Running operation pinned to a different revision, the resolved
-  target, default project and absence of unfinished hooks. After the refresh, a stale operation waits until it is one hour old
-  before it can consume a replacement attempt. The stock endpoint accepts
-  no resource-version precondition. After termination the worker waits for
+  Before termination the worker refreshes the Application, so that Argo CD
+  resolves the target again, and then reads it one more time. It must find the
+  same Running operation in the default project, with no unfinished hook. The
+  operation must be unable to reach the target: its running attempt applies
+  another revision, or its next retry does. A retry reaches the target only with
+  `retry.refresh`, and only if the operation started with the same
+  `targetRevision`. The two revisions must also render different manifests,
+  because most commits do not change the app. With sync status Unknown, Argo CD
+  did not resolve the target, so the worker terminates nothing. The stock endpoint
+  accepts no resource-version precondition. After termination the worker waits for
   the operation to clear and preflights the replacement sync.
+- **Not terminated:** an operation with another path or other inline Helm values
+  than the Application, or with a chart version that does not render. The healer
+  gives up on it, and both alerts page.
+- **Waiting:** after the first attempt, such an operation uses no attempt while it
+  is less than one hour old or runs a hook.
+- **Hooks:** the worker syncs with the `apply` strategy, which runs no hooks. It
+  refuses an app whose manifests contain one, so do not enroll such an app.
 - **Paging:** while the healer polls and has attempts left for an app,
   `ArgoCDHealerCovering` fires for it with no message, and Alertmanager holds
   back that app's `ArgoCDAppStuck`. This ends after one hour, because each
@@ -240,7 +254,8 @@ flowchart LR
 - **Metrics:** `argocd_healer_attempts_total`,
   `argocd_healer_outcomes_total{outcome}` (accepted, failed, recovered),
   `argocd_healer_gave_up`, `argocd_healer_covering` and
-  `argocd_healer_last_poll_seconds`, scraped as job `sync-healer`.
+  `argocd_healer_last_poll_seconds`, scraped as job `sync-healer`. A termination
+  counts as failed when automated sync starts the new sync before the healer.
 
 ### Activation and rollback
 
@@ -259,13 +274,21 @@ activation. The delivery owner performs these steps:
 4. Add `healer/deploy/application.yaml` to `argocd/kustomization.yaml` in a
    PR.
 5. Check `up{job="sync-healer"}` and `argocd_healer_last_poll_seconds`.
-6. Plant a Running sync pinned to an older revision with no unfinished hooks in the disposable
-   single-source Application `sync-healer-test` in namespace `argocd`,
-   project `default`. Once it is an hour old and `ArgoCDAppStuck` fires,
-   verify unattended recovery in the operation history, clearance of the
-   alert, and an increase in the app's recovered outcome counter.
+6. Prove the recovery with the disposable single-source Application
+   `sync-healer-test` in namespace `argocd`, project `default`:
+   - Give it no automated sync policy. With one, Argo CD can start the new sync
+     before the healer, and the recovered counter stays the same.
+   - Let it follow a branch that holds the fix and does not move. On main, each
+     commit is a new revision with a new budget.
+   - Start a sync of an older commit that stays Running without a hook. For
+     example, its first sync wave holds a Deployment whose Pod never becomes ready,
+     with `progressDeadlineSeconds: 14400`, and its second wave holds a ConfigMap.
+   - When the sync is one hour old and `ArgoCDAppStuck` fires, wait 25 minutes.
+     Verify the healer's sync in the operation history, the clearance of the alert,
+     and an increase in the app's recovered outcome counter.
 
 To roll back, remove `healer/deploy/application.yaml` from the
-kustomization and disable the account. `ArgoCDAppStuck` then pages for every
-stuck app. Revoke the token and delete the Secret when the healer retires.
-The budget PVC stays until you delete it.
+kustomization and disable the account. Argo CD keeps the Application, so
+[delete `argocd-healer`](../../projects/home-cluster/README.md#removing-a-child-application)
+too. `ArgoCDAppStuck` then pages for every stuck app. Revoke the token and delete
+the Secret when the healer retires. The budget PVC stays until you delete it.
