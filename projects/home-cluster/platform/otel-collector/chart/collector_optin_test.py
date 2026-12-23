@@ -31,6 +31,7 @@ import http.server
 import json
 import os
 import re
+import shutil
 import subprocess
 import tarfile
 import threading
@@ -81,7 +82,9 @@ def _render(extra: list[str] | None = None) -> list[dict]:
 
 
 def _run_render(
-    values_names: list[str], extra: list[str] | None = None
+    values_names: list[str],
+    extra: list[str] | None = None,
+    chart: Path | None = None,
 ) -> subprocess.CompletedProcess:
     """Run helm template without asserting success, so failure cases can
     inspect the return code and stderr."""
@@ -89,7 +92,7 @@ def _run_render(
         os.environ.get("HELM_BIN", "helm"),
         "template",
         RELEASE,
-        str(_chart_dir()),
+        str(chart or _chart_dir()),
         "--namespace",
         RELEASE,
     ]
@@ -285,6 +288,30 @@ def test_every_pipeline_references_only_defined_components(extra):
 
 def _deployment_container(docs):
     return _of_kind(docs, "Deployment")["spec"]["template"]["spec"]["containers"][0]
+
+
+def test_only_a_new_configuration_restarts_the_pods(tmp_path):
+    chart = tmp_path / "chart"
+    shutil.copytree(_chart_dir(), chart, copy_function=shutil.copyfile)
+
+    def pods(extra: list[str] | None = None) -> dict[str, dict]:
+        result = _run_render(["values", "values-factory"], extra, chart)
+        assert result.returncode == 0, result.stderr
+        return {
+            doc["metadata"]["name"]: doc["spec"]["template"]
+            for doc in yaml.safe_load_all(result.stdout)
+            if doc and doc["kind"] in ("Deployment", "DaemonSet")
+        }
+
+    before = pods()
+    assert set(before) == {RELEASE, LOGS, CLUSTER}
+    changed = pods(["--set", "honeycomb.httpEndpoint=https://other.example"])
+    kept = [name for name in before if changed[name] == before[name]]
+    assert not kept, "pods that keep their old configuration"
+
+    meta = chart / "Chart.yaml"
+    meta.write_text(re.sub(r"(?m)^version: .*", "version: 99.0.0", meta.read_text()))
+    assert pods() == before
 
 
 def test_tail_storage_gate_extension_and_volume_move_together():
@@ -1212,6 +1239,8 @@ ORDINARY_LINES = [
     # Not a URL of a web request.
     "PUT /bucket/key?partNumber=2&uploadId=abc",
     "postgres://db:5432/app?sslmode=require",
+    # The path of this call holds no credential.
+    'Post "https://discord.com/api/v10/channels/12/messages": EOF',
 ]
 CONTEXT_EXPECTED = {
     'payload {\\"user\\":\\"joe\\",\\"password\\":\\"x-y\\"}': 'payload {\\"user\\":\\"joe\\",\\"password\\":\\"[REDACTED]\\"}',
@@ -1239,8 +1268,6 @@ CONTEXT_EXPECTED = {
     ),
     # httpx puts the URL in apostrophes, and does not escape one in the query.
     "error for url 'https://api.example/find?q=o'clock&page=2' after 3 tries": (
-    # The path of this call holds no credential.
-    'Post "https://discord.com/api/v10/channels/12/messages": EOF',
         "error for url 'https://api.example/find?[REDACTED] after 3 tries"
     ),
     # A signed link, a WebSocket, and a line that ends inside the quotes.
@@ -1257,6 +1284,12 @@ CONTEXT_EXPECTED = {
     # is the path of a Discord interaction, for as long as its token lives.
     r'err="Post \"https://discord.com/api/webhooks/12/t0k\": i/o timeout" try=2': (
         r'err="Post \"https://discord.com/api/webhooks/[REDACTED]\": i/o timeout" try=2'
+    ),
+    'Patch "https://discord.com/api/v10/webhooks/12/t0k/messages/@original": EOF': (
+        'Patch "https://discord.com/api/v10/webhooks/[REDACTED]": EOF'
+    ),
+    'Post "https://discord.com/api/v10/interactions/34/t0k/callback": EOF': (
+        'Post "https://discord.com/api/v10/interactions/[REDACTED]": EOF'
     ),
     "dest=https://home.example/api/webhook/0a1b?wait=true event=0": (
         "dest=https://home.example/api/webhook/[REDACTED]?[REDACTED] event=0"
@@ -1285,12 +1318,6 @@ def _collect(conf, output, expected, **env):
         else:
             pytest.fail(f"timed out waiting for {expected}")
     finally:
-    'Patch "https://discord.com/api/v10/webhooks/12/t0k/messages/@original": EOF': (
-        'Patch "https://discord.com/api/v10/webhooks/[REDACTED]": EOF'
-    ),
-    'Post "https://discord.com/api/v10/interactions/34/t0k/callback": EOF': (
-        'Post "https://discord.com/api/v10/interactions/[REDACTED]": EOF'
-    ),
         proc.terminate()
         proc.wait(timeout=10)
 
