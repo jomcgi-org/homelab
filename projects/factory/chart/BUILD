@@ -12,6 +12,11 @@ exports_files(
     visibility = ["//projects/home-cluster/platform/substrate/resources:__pkg__"],
 )
 
+exports_files(
+    ["files/semgrep_sync.py"],
+    visibility = ["//projects/factory/chart/specs:__pkg__"],
+)
+
 # files/ holds scripts the chart mounts from ConfigMaps; they are not Bazel
 # targets, and a BUILD file there would take them out of :chart.
 # gazelle:exclude files
@@ -227,6 +232,40 @@ py_test(
         "BOOTSTRAP": "$(rootpath files/itsaplan/bootstrap.py)",
     },
     deps = ["@pip//pytest"],
+)
+
+# No template mounts semgrep_sync.py. The script, its tests and
+# //projects/factory/chart/specs are the contract for the v2 port (HOME-2507).
+py_library(
+    name = "semgrep_sync_world",
+    testonly = True,
+    srcs = ["semgrep_sync_world.py"],
+    data = ["files/semgrep_sync.py"],
+)
+
+py_test(
+    name = "semgrep_sync_test",
+    srcs = ["semgrep_sync_test.py"],
+    data = ["files/semgrep_sync.py"],
+    env = {"SYNC_SCRIPT": "$(rootpath files/semgrep_sync.py)"},
+    deps = [
+        ":semgrep_sync_world",
+        "@pip//pytest",
+    ],
+)
+
+py_test(
+    name = "semgrep_sync_replay_test",
+    srcs = ["semgrep_sync_replay_test.py"],
+    data = [
+        "files/semgrep_sync.py",
+        "//projects/factory/chart/specs:model_inputs",
+    ],
+    env = {"SYNC_SCRIPT": "$(rootpath files/semgrep_sync.py)"},
+    deps = [
+        ":semgrep_sync_world",
+        "@pip//pytest",
+    ],
 )
 
 py_test(

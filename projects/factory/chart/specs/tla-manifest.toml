@@ -1,0 +1,145 @@
+spec = "semgrep_sync.tla"
+
+[[anchor]]
+name = "Poll"
+kind = "action"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "snapshot"
+
+[[anchor]]
+name = "Poll"
+kind = "action"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "findings_pages"
+
+[[anchor]]
+name = "Poll"
+kind = "action"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "secrets_pages"
+
+[[anchor]]
+name = "Poll"
+kind = "action"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "reconcile"
+
+[[anchor]]
+name = "Drain"
+kind = "action"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "drain"
+
+[[anchor]]
+name = "Drain"
+kind = "action"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "send_alert"
+
+[[anchor]]
+name = "AlertNew"
+kind = "action"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "reconcile"
+
+[[anchor]]
+name = "AlertNew"
+kind = "action"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "drain"
+
+[[anchor]]
+name = "OtherFails"
+kind = "action"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "isolate"
+
+[[anchor]]
+name = "SaveEntry"
+kind = "action"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "reconcile"
+
+[[anchor]]
+name = "SaveEntry"
+kind = "action"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "save"
+
+[[anchor]]
+name = "Post"
+kind = "action"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "reconcile"
+
+[[anchor]]
+name = "Patch"
+kind = "action"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "reconcile"
+
+[[anchor]]
+name = "CloseTwin"
+kind = "action"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "reconcile"
+
+[[anchor]]
+name = "Leave"
+kind = "action"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "sync"
+
+[[anchor]]
+name = "PowerLoss"
+kind = "action"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "save"
+
+[[anchor]]
+name = "Damage"
+kind = "action"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "drain"
+
+[[anchor]]
+name = "GroupWait"
+kind = "action"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "send_alert"
+
+[[anchor]]
+name = "A1"
+kind = "assumption"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "send_alert"
+
+[[anchor]]
+name = "A2"
+kind = "assumption"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "send_alert"
+
+[[anchor]]
+name = "A3"
+kind = "assumption"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "save"
+
+[[anchor]]
+name = "A4"
+kind = "assumption"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "reconcile"
+
+[[anchor]]
+name = "A5"
+kind = "assumption"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "reconcile"
+
+[[anchor]]
+name = "A5"
+kind = "assumption"
+file = "projects/factory/chart/files/semgrep_sync.py"
+symbol = "send_alert"

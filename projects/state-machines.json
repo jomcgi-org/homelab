@@ -291,9 +291,8 @@
   {
     "name": "INTSEC finding sync and secret alert outbox",
     "owner_paths": ["projects/factory/chart/files/semgrep_sync.py"],
-    "spec": null,
-    "simulation": null,
-    "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"
+    "spec": "projects/factory/chart/specs/semgrep_sync.tla",
+    "simulation": "projects/factory/chart/semgrep_sync_replay_test.py"
   },
   {
     "name": "Escaped-defect scan and judgment",
