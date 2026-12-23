@@ -95,3 +95,22 @@ py_test(
     srcs = ["substrate_dashboard_test.py"],
     data = ["dashboards/factory-agents.json"],
 )
+
+py_test(
+    name = "dashboards_test",
+    srcs = ["dashboards_test.py"],
+    data = glob(["dashboards/*.json"]) + [
+        "datasources.yaml",
+        "kustomization.yaml",
+        "@promtool_3_15_1_linux_amd64//:binary",
+    ],
+    env = {"PROMTOOL": "$(rootpath @promtool_3_15_1_linux_amd64//:binary)"},
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)

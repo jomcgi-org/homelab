@@ -56,7 +56,16 @@
                 }
               }
             }
-          ]
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -95,7 +104,6 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "0",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -104,7 +112,19 @@
                 "value": null
               }
             ]
-          }
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -142,7 +162,28 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -182,7 +223,28 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -222,7 +284,6 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "0",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -231,7 +292,19 @@
                 "value": null
               }
             ]
-          }
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -260,7 +333,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(factory_egress_scan_detector_findings_total{job=\"egress-scan\",class=\"block\"}[$__range]))",
+          "expr": "sum(increase(factory_egress_scan_detector_findings_total{job=\"egress-scan\",class=\"block\"}[$__range])) or 0 * (min(up{job=\"egress-scan\"}) == 1)",
           "refId": "A",
           "instant": true,
           "range": false
@@ -269,7 +342,6 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "0",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -278,7 +350,19 @@
                 "value": null
               }
             ]
-          }
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },

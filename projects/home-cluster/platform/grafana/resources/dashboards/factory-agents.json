@@ -65,7 +65,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (namespace) (kube_pod_status_phase{namespace=~\"$pool\",phase=\"Running\"})",
+          "expr": "sum by (namespace) (kube_pod_status_phase{namespace=~\"$pool\",phase=\"Running\"}) or on () 0 * count(up{job=\"kube-state-metrics\"} == 1)",
           "refId": "A",
           "instant": true,
           "range": false,
@@ -74,7 +74,28 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },

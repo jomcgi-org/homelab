@@ -167,7 +167,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "round(sum(increase(factory_broker_refresh_failures_total[$__range]))) or vector(0)",
+          "expr": "round(sum(increase(factory_broker_refresh_failures_total[$__range])))",
           "refId": "A",
           "legendFormat": "__auto",
           "instant": true,
@@ -190,8 +190,18 @@
               }
             ]
           },
-          "mappings": [],
-          "noValue": "0"
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -229,7 +239,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "round(sum(increase(factory_broker_actor_jwt_rejections_total[$__range]))) or vector(0)",
+          "expr": "round(sum(increase(factory_broker_actor_jwt_rejections_total[$__range]))) or 0 * (min(up{job=~\"factory-broker|factory-review-broker\"}) == 1)",
           "refId": "A",
           "legendFormat": "__auto",
           "instant": true,
@@ -252,8 +262,18 @@
               }
             ]
           },
-          "mappings": [],
-          "noValue": "0"
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
