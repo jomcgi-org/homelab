@@ -1,0 +1,662 @@
+defmodule Mesh.IngressSecurityTest do
+  use ExUnit.Case, async: true
+
+  alias Mesh.{
+    Adapter.Stub,
+    Audit,
+    Config,
+    Keys,
+    Policy,
+    PolicyStore,
+    Principal,
+    RouteSync,
+    TestSupport
+  }
+
+  alias Mesh.Ingress.{Browser, ExtAuthz, Headers, Hostname, Login, WakeGate}
+
+  @domain "apps.example.net"
+  @id "0123456789abcdef0123456789abcdef"
+  @other "1123456789abcdef0123456789abcdef"
+  @host "a-#{@id}.#{@domain}"
+  @bearer {"x-mesh-authorization", "Bearer viewer"}
+  @nav [{"accept", "application/json, text/html; charset=utf-8"}]
+  @ws [{"Upgrade", "WebSocket"}]
+
+  setup context do
+    keys = start_supervised!({Keys, name: nil})
+
+    login =
+      start_supervised!(
+        {Login,
+         name: nil,
+         keys_server: keys,
+         auth_host: "auth.example.org",
+         code_ttl_ms: context[:ttl] || 60_000,
+         cookie_ttl_s: context[:cookie_ttl] || 300}
+      )
+
+    gate = start_supervised!({WakeGate, [name: nil] ++ (context[:caps] || [])})
+
+    sync =
+      start_supervised!(
+        {RouteSync,
+         name: nil, route_table: __MODULE__.Routes, sandbox_domain: @domain, pg: __MODULE__.PG}
+      )
+
+    audit = start_supervised!({Audit, name: nil})
+    store = start_supervised!({PolicyStore, name: nil, table: __MODULE__.PolicyTable})
+
+    policy =
+      start_supervised!(
+        {Policy,
+         name: nil,
+         table: __MODULE__.PolicyTable,
+         store: store,
+         audit_server: audit,
+         initial_policy: TestSupport.policy()}
+      )
+
+    principal = %{TestSupport.principal("viewer", "client") | groups: ["private", "ops"]}
+    stub = start_supervised!({Stub, tokens: %{"viewer" => principal}})
+
+    opts = [
+      keys_server: keys,
+      ingress_login: login,
+      wake_gate: gate,
+      route_sync: sync,
+      route_table: __MODULE__.Routes,
+      policy: policy,
+      sandbox_domain: @domain,
+      config: Config.default(),
+      stub: stub
+    ]
+
+    {:ok, route} =
+      RouteSync.put_route(
+        %{
+          route_id: @id,
+          tenant_id: "t",
+          shard: "a",
+          owner_zone: "reviewer",
+          owner_actor_id: "target",
+          owner_actor_uid: "uid-target",
+          activation_id: "one",
+          allow_groups: ["ops", "other"]
+        },
+        opts
+      )
+
+    %{opts: opts, principal: principal, route: route}
+  end
+
+  defp request(headers, fields \\ %{}) do
+    Map.merge(%{host: @host, method: "GET", scheme: "https", headers: headers}, fields)
+  end
+
+  defp session(%{principal: principal, opts: opts}, extra \\ []) do
+    {:ok, code} = Login.issue_handoff_code(principal, @id, opts)
+    {:ok, result} = Login.exchange_handoff_code(code, @id, extra ++ opts)
+    result
+  end
+
+  defp cookie(session), do: {"cookie", "#{session.cookie_name}=#{session.cookie_value}"}
+
+  test "MESH-4 binds a single permanent DNS label and the assigned shard", %{opts: opts} do
+    assert {:ok, %{host: @host, port: 8443}} = Hostname.parse_host(@host <> ":8443", @domain)
+    assert {:allow, _} = ExtAuthz.check(request([@bearer]), opts)
+
+    for host <- [
+          "extra." <> @host,
+          @host <> ".invalid",
+          "a-#{@id}.sub.#{@domain}",
+          "b-#{@id}.#{@domain}"
+        ] do
+      assert {:deny, %{status: 404}} = ExtAuthz.check(request([@bearer], %{host: host}), opts)
+    end
+  end
+
+  test "MESH-5 compares the full Origin tuple on every unsafe request and upgrade" do
+    for method <- ~w(GET HEAD OPTIONS) do
+      assert :ok = Browser.check_origin(method, [], :https, @host, nil)
+    end
+
+    for {method, headers} <-
+          [{"GET", @ws}, {"CONNECT", []}] ++ for(m <- ~w(POST PUT PATCH DELETE), do: {m, []}) do
+      for origin <- ["https://#{@host}", "https://#{@host}:443"] do
+        assert :ok =
+                 Browser.check_origin(method, [{"Origin", origin} | headers], :https, @host, nil)
+      end
+
+      assert :ok =
+               Browser.check_origin(
+                 method,
+                 [{"origin", "http://#{@host}"} | headers],
+                 "http",
+                 @host,
+                 80
+               )
+
+      assert :ok =
+               Browser.check_origin(
+                 method,
+                 [{"origin", "https://#{@host}:8443"} | headers],
+                 "https",
+                 @host,
+                 8443
+               )
+
+      assert {:error, :invalid_origin} =
+               Browser.check_origin(method, headers, "https", @host, 443)
+
+      for bad <- [
+            "null",
+            "http://#{@host}",
+            "https://a-#{@other}.#{@domain}",
+            "https://#{@host}:8443",
+            "https://user@#{@host}",
+            "https://#{@host}/",
+            "https://#{@host}#x"
+          ] do
+        assert {:error, :invalid_origin} =
+                 Browser.check_origin(method, [{"origin", bad} | headers], "https", @host, 443)
+      end
+
+      origin = {"origin", "https://#{@host}"}
+
+      assert {:error, :invalid_origin} =
+               Browser.check_origin(method, [origin, origin | headers], "https", @host, 443)
+    end
+  end
+
+  test "MESH-5 rejects duplicate and mixed cookies even across header fields",
+       %{opts: opts} = ctx do
+    first = cookie(session(ctx))
+
+    for other <- [
+          first,
+          {"Cookie", "__Host-mesh-embed-session=abc"},
+          {"cookie", "__HOST-MESH-other=value"}
+        ] do
+      for pairs <- [[first, other], [{"cookie", elem(first, 1) <> "; " <> elem(other, 1)}]] do
+        assert {:error, :duplicate_mesh_cookie} = Browser.extract_mesh_cookie(pairs)
+        assert {:deny, %{status: 401}} = ExtAuthz.check(request([@bearer | pairs]), opts)
+      end
+    end
+  end
+
+  test "MESH-5 removes reserved Set-Cookie fields and overrides conflicting robots tags" do
+    app = [{"set-cookie", "app=one; Secure"}, {"set-cookie", "app2=two; Path=/"}]
+
+    reserved =
+      for prefix <- ["__Host-mesh-", "__SECURE-mesh-", "mesh-"],
+          do: {"Set-Cookie", prefix <> "session=bad"}
+
+    assert [{"x-robots-tag", "noindex"} | ^app] =
+             Headers.sanitize_response([{"X-Robots-Tag", "index"} | app ++ reserved])
+  end
+
+  test "MESH-6 rejects mesh JWTs in application auth, even with another valid credential", ctx do
+    token = session(ctx).cookie_value
+    forged = {"Authorization", "bEaReR " <> token}
+    assert Headers.reject_mesh_issuer_auth?([forged])
+
+    assert {:error, :mesh_issuer_in_authorization} =
+             Headers.sanitize_request([forged], ctx.route, ctx.principal)
+
+    assert {:deny, %{status: 401}} = ExtAuthz.check(request([@bearer, forged]), ctx.opts)
+    payload = Base.url_encode64(~s({"iss":"app"}), padding: false)
+    app = {"authorization", "Bearer a.#{payload}.c"}
+    assert Headers.reject_mesh_issuer_auth?([app], mesh_issuer: "app")
+
+    for header <- [app, {"authorization", "Basic dXNlcg=="}, {"authorization", "Bearer api-key"}] do
+      assert {:allow, result} = ExtAuthz.check(request([@bearer, header]), ctx.opts)
+      assert header in result.forwarded_headers
+    end
+  end
+
+  test "MESH-6 replaces untrusted selectors, narrows group claims and preserves application cookies",
+       ctx do
+    names =
+      ~w(x-mesh-user X-Mesh-route-id x-mesh-forged x-actor-uid x-runtime-ref forwarded
+              x-forwarded-for x-forwarded-host x-forwarded-port x-forwarded-proto x-real-ip via traceparent)
+
+    injected = for key <- names, do: {key, "spoofed"}
+    app = "token=a=b==; a=2"
+    assert is_nil(Headers.strip_mesh_cookies("__HOST-MESH-any=bad"))
+    assert app == Headers.strip_mesh_cookies(app)
+
+    headers = [
+      @bearer,
+      {"Cookie", "token=a=b==; __Host-mesh-session=secret"},
+      {"cookie", "a=2"} | injected
+    ]
+
+    assert {:allow, decision} = ExtAuthz.check(request(headers), ctx.opts)
+    forwarded = Map.new(decision.forwarded_headers)
+    refute "spoofed" in Map.values(forwarded)
+    for name <- names, do: assert(String.downcase(name) in decision.remove_headers)
+    refute Map.has_key?(forwarded, "x-mesh-authorization")
+    assert forwarded["cookie"] == app
+    assert forwarded["x-mesh-route-id"] == @id
+    assert forwarded["x-mesh-target-actor-uid"] == "uid-target"
+    assert forwarded["x-mesh-target-activation-id"] == "one"
+    assert forwarded["x-mesh-groups"] == "ops"
+    assert forwarded["traceparent"] =~ ~r/\A00-[0-9a-f]{32}-[0-9a-f]{16}-01\z/
+    user = forwarded["x-mesh-user"]
+    assert user =~ ~r/\Au_[a-zA-Z0-9_-]{22}\z/
+    assert user == Headers.pseudonymous_user(@id, "t", "viewer")
+    refute user == Headers.pseudonymous_user(@other, "t", "viewer")
+    refute user == Headers.pseudonymous_user(@id, "t2", "viewer")
+    assert {:allow, again} = ExtAuthz.check(request(headers), ctx.opts)
+
+    for key <- ["traceparent", "x-mesh-charge-handle"] do
+      refute forwarded[key] == Map.new(again.set_headers)[key]
+    end
+  end
+
+  test "OAuth has one fixed callback, one-time PKCE state and a 30 second upper bound", %{
+    opts: opts
+  } do
+    assert {:ok, oauth} = Login.start_oauth(@id, "/original", opts)
+    query = URI.decode_query(URI.parse(oauth.redirect_url).query)
+    assert query["redirect_uri"] == "https://auth.example.org/.mesh/oauth/callback"
+    assert query["code_challenge_method"] == "S256"
+
+    assert query["code_challenge"] ==
+             Base.url_encode64(:crypto.hash(:sha256, oauth.code_verifier), padding: false)
+
+    assert query["state"] == oauth.state
+    assert query["nonce"] == oauth.nonce
+    refute String.contains?(oauth.redirect_url, oauth.code_verifier)
+
+    assert {:ok, %{route_id: @id, return_to: "/original"} = stored} =
+             Login.consume_oauth_state(oauth.state, opts)
+
+    assert stored.nonce == oauth.nonce and stored.code_verifier == oauth.code_verifier
+    assert {:error, :invalid_code} = Login.consume_oauth_state(oauth.state, opts)
+    assert :sys.get_state(opts[:ingress_login]).ttl == 30_000
+  end
+
+  test "only one concurrent handoff succeeds, and route and signature bind the cookie", ctx do
+    %{opts: opts, principal: principal} = ctx
+    {:ok, wrong} = Login.issue_handoff_code(principal, @id, opts)
+    assert {:error, :route_mismatch} = Login.exchange_handoff_code(wrong, @other, opts)
+    assert {:error, :invalid_code} = Login.exchange_handoff_code(wrong, @id, opts)
+    {:ok, code} = Login.issue_handoff_code(principal, @id, opts)
+
+    results =
+      1..8
+      |> Task.async_stream(fn _ -> Login.exchange_handoff_code(code, @id, opts) end)
+      |> Enum.to_list()
+
+    assert 7 == Enum.count(results, &(&1 == {:ok, {:error, :invalid_code}}))
+    assert [result] = for({:ok, {:ok, result}} <- results, do: result)
+    token = result.cookie_value
+
+    assert result.set_cookie ==
+             "__Host-mesh-session=#{token}; Path=/; Secure; HttpOnly; SameSite=Lax"
+
+    assert {:ok, verified} = Login.verify_cookie(token, @id, opts)
+    assert Principal.actor_uid(verified) == Principal.actor_uid(principal)
+    assert verified.groups == principal.groups
+    assert {:error, :route_mismatch} = Login.verify_cookie(token, @other, opts)
+    assert {:error, :invalid_cookie} = Login.verify_cookie(token <> "broken", @id, opts)
+    assert {:ok, _} = Keys.rotate(:mesh_jwt, opts[:keys_server])
+    assert {:ok, _} = Login.verify_cookie(token, @id, opts)
+    assert {:ok, _} = Keys.rotate(:mesh_jwt, opts[:keys_server])
+    assert {:error, :invalid_cookie} = Login.verify_cookie(token, @id, opts)
+  end
+
+  @tag ttl: 0
+  test "expired state and handoff cannot be consumed", %{opts: opts, principal: principal} do
+    {:ok, code} = Login.issue_handoff_code(principal, @id, opts)
+    assert {:error, :expired} = Login.exchange_handoff_code(code, @id, opts)
+    {:ok, oauth} = Login.start_oauth(@id, "/", opts)
+    assert {:error, :expired} = Login.consume_oauth_state(oauth.state, opts)
+  end
+
+  @tag cookie_ttl: 0
+  test "expired signed sessions fail before route discovery", ctx do
+    result = session(ctx)
+    assert {:error, :expired} = Login.verify_cookie(result.cookie_value, @id, ctx.opts)
+    assert {:deny, %{status: 401}} = ExtAuthz.check(request([cookie(result)]), ctx.opts)
+  end
+
+  test "MESH-5 requires exact Origin only with cookie auth and binds iframe opt-in to the route",
+       ctx do
+    regular = cookie(session(ctx))
+    post = %{method: "POST", port: 8443}
+    assert {:allow, _} = ExtAuthz.check(request([@bearer], post), ctx.opts)
+    assert {:deny, %{status: 403}} = ExtAuthz.check(request([regular], post), ctx.opts)
+    assert {:deny, %{status: 403}} = ExtAuthz.check(request([regular | @ws]), ctx.opts)
+
+    assert {:allow, ok} =
+             ExtAuthz.check(
+               request([regular, {"origin", "https://#{@host}:8443"}], post),
+               ctx.opts
+             )
+
+    assert {"content-security-policy", "frame-ancestors 'none'"} in ok.response_headers
+
+    assert {:deny, %{status: 401}} =
+             ExtAuthz.check(request([regular], %{host: "a-#{@other}.#{@domain}"}), ctx.opts)
+
+    embed = session(ctx, embed: true)
+
+    assert embed.set_cookie ==
+             "__Host-mesh-embed-session=#{embed.cookie_value}; Path=/; Secure; HttpOnly; SameSite=None; Partitioned"
+
+    assert {:deny, %{status: 401}} = ExtAuthz.check(request([cookie(embed)]), ctx.opts)
+    route = %{ctx.route | allow_iframe_embed: true, route_epoch: 2}
+    assert Browser.iframe_csp(route) == "frame-ancestors 'none'"
+
+    {:ok, _} =
+      RouteSync.put_route(
+        %{route | frame_ancestors: ["https://app.example.org", "'self'"]},
+        ctx.opts
+      )
+
+    assert {:allow, decision} = ExtAuthz.check(request([cookie(embed)]), ctx.opts)
+
+    assert {"content-security-policy", "frame-ancestors https://app.example.org 'self'"} in decision.response_headers
+
+    renamed = {"cookie", "__Host-mesh-session=" <> embed.cookie_value}
+    assert {:deny, %{status: 401}} = ExtAuthz.check(request([renamed]), ctx.opts)
+  end
+
+  test "MESH-7 returns identical pre-auth failures, including malformed credentials and hosts",
+       ctx do
+    {:ok, _} = RouteSync.put_route(%{ctx.route | parked: true, route_epoch: 2}, ctx.opts)
+    owner = self()
+    opts = [wake_fn: fn -> send(owner, :woke) end] ++ ctx.opts
+
+    expected =
+      {:deny, %{status: 401, headers: [{"x-robots-tag", "noindex"}], body: "unauthorized"}}
+
+    for host <- [@host, "a-#{@other}.#{@domain}", "bad.host"],
+        headers <- [
+          [],
+          [{"x-mesh-authorization", "Bearer unknown"}],
+          [@bearer, @bearer],
+          [{"cookie", "__Host-mesh-session=malformed"}],
+          [{"cookie", "__Host-mesh-session=a.b.c"}]
+        ] do
+      assert ^expected = ExtAuthz.check(request(headers, %{host: host}), opts)
+    end
+
+    refute_received :woke
+  end
+
+  test "MESH-7 rate limit is per peer and runs before authentication", ctx do
+    opts = [rate_limit: 1, rate_window_ms: 60_000] ++ ctx.opts
+    assert {:deny, %{status: 401}} = ExtAuthz.check(request([]), opts)
+    assert {:deny, %{status: 429}} = ExtAuthz.check(request([@bearer]), opts)
+    assert {:allow, _} = ExtAuthz.check(request([@bearer], %{remote_ip: {127, 0, 0, 1}}), opts)
+
+    assert {:deny, %{status: 503}} =
+             ExtAuthz.check(request([@bearer]), [wake_gate: :missing_gate] ++ opts)
+  end
+
+  test "MESH-1 and MESH-3 audience grants can only narrow a directed edge", ctx do
+    for {token, viewer} <- [
+          {"foreign", %{ctx.principal | tenant_id: "foreign"}},
+          {"reverse", %{ctx.principal | zone: "reviewer"}}
+        ] do
+      Stub.put_token(ctx.opts[:stub], token, viewer)
+
+      assert {:deny, %{status: 404}} =
+               ExtAuthz.check(request([{"x-mesh-authorization", "Bearer " <> token}]), ctx.opts)
+    end
+
+    {:ok, route} =
+      RouteSync.put_route(%{ctx.route | route_epoch: 2, allow_groups: ["missing"]}, ctx.opts)
+
+    assert {:deny, %{status: 403}} = ExtAuthz.check(request([@bearer]), ctx.opts)
+
+    {:ok, _} =
+      RouteSync.put_route(%{route | route_epoch: 3, allow_principals: ["viewer"]}, ctx.opts)
+
+    assert {:allow, _} = ExtAuthz.check(request([@bearer]), ctx.opts)
+
+    policy = %{
+      version: 2,
+      tenants: %{
+        "t" => %{rules: [%{from_zone: "client", to_zone: "reviewer", capabilities: [:discover]}]}
+      }
+    }
+
+    assert {:ok, _} = Policy.reload(policy, ctx.opts)
+    assert {:deny, %{status: 403}} = ExtAuthz.check(request([@bearer]), ctx.opts)
+  end
+
+  test "first visit interstitial precedes wake and scopes confirmation by route and actor", ctx do
+    {:ok, _} = RouteSync.put_route(%{ctx.route | parked: true, route_epoch: 2}, ctx.opts)
+    owner = self()
+
+    opts =
+      [
+        wake_fn: fn ->
+          send(owner, :wake)
+          :ok
+        end
+      ] ++ ctx.opts
+
+    req = request([cookie(session(ctx)) | @nav])
+    assert {:deny, %{status: 200, body: html}} = ExtAuthz.check(req, opts)
+    assert html =~ "/.mesh/interstitial/confirm"
+    refute_received :wake
+    assert :ok = Login.confirm_interstitial(@id, "viewer", opts)
+    refute Login.interstitial_confirmed?(@other, "viewer", opts)
+    refute Login.interstitial_confirmed?(@id, "someone-else", opts)
+    assert {:deny, %{status: 202, headers: headers}} = ExtAuthz.check(req, opts)
+    assert {"refresh", "2"} in headers
+    assert_receive :wake
+  end
+
+  test "an iframe allowlist does not let an embedder frame the gateway wake prompt", ctx do
+    route = %{
+      ctx.route
+      | route_epoch: 2,
+        parked: true,
+        allow_iframe_embed: true,
+        frame_ancestors: ["https://app.example.org"]
+    }
+
+    {:ok, _} = RouteSync.put_route(route, ctx.opts)
+    req = request([cookie(session(ctx, embed: true)), {"sec-fetch-site", "cross-site"}])
+    assert {:deny, %{status: 200, headers: headers, body: body}} = ExtAuthz.check(req, ctx.opts)
+    assert body =~ "Click to wake"
+    assert {"content-security-policy", "frame-ancestors 'none'"} in headers
+    assert Stub.wakes(ctx.opts[:stub]) == []
+  end
+
+  test "MESH-7 blocks sibling, cross-site and unknown initiators until an explicit click", ctx do
+    owner = self()
+
+    wake = fn ->
+      send(owner, :wake)
+      :ok
+    end
+
+    for value <- ["same-site", "cross-site", "unknown", ""] do
+      headers = [{"Sec-Fetch-Site", value}]
+      assert Browser.wake_click_required?(headers)
+
+      assert {:respond, 200, _, html} =
+               WakeGate.handle_parked("GET", headers, ctx.route, ctx.principal, wake, ctx.opts)
+
+      assert html =~ "/.mesh/wake/confirm"
+      refute_received :wake
+    end
+
+    assert Browser.wake_click_required?([
+             {"sec-fetch-site", "none"},
+             {"sec-fetch-site", "same-site"}
+           ])
+
+    for headers <- [[], [{"sec-fetch-site", "none"}], [{"sec-fetch-site", "same-origin"}]] do
+      refute Browser.wake_click_required?(headers)
+    end
+
+    :ok = Login.confirm_wake_click(@id, "viewer", ctx.opts)
+    refute Login.wake_click_confirmed?(@other, "viewer", ctx.opts)
+
+    assert {:ok, :awake} =
+             WakeGate.handle_parked(
+               "GET",
+               [{"sec-fetch-site", "same-site"}],
+               ctx.route,
+               ctx.principal,
+               wake,
+               ctx.opts
+             )
+
+    assert_received :wake
+    refute Login.wake_click_confirmed?(@id, "viewer", ctx.opts)
+  end
+
+  test "MESH-7 bounds API, gRPC and upgrade waits with protocol-specific failures", ctx do
+    opts = [wake_timeout_ms: 10] ++ ctx.opts
+    stalled = fn -> Process.sleep(:infinity) end
+
+    park = fn method, headers ->
+      WakeGate.handle_parked(method, headers, ctx.route, ctx.principal, stalled, opts)
+    end
+
+    assert {:respond, 503, [{"retry-after", "2"}, {"x-robots-tag", "noindex"}], _} =
+             park.("POST", [])
+
+    assert {:respond, 200, grpc, ""} = park.("POST", [{"content-type", "application/grpc+proto"}])
+
+    assert grpc == [
+             {"content-type", "application/grpc"},
+             {"grpc-status", "14"},
+             {"grpc-message", "wake timeout"},
+             {"retry-after", "2"}
+           ]
+
+    for {method, headers} <- [{"GET", @ws ++ @nav}, {"CONNECT", []}] do
+      assert {:respond, 503, [{"x-robots-tag", "noindex"}], "wake timeout"} =
+               park.(method, headers)
+    end
+
+    assert {:respond, 202, _, _} = park.("GET", @nav)
+
+    assert_eventually(fn ->
+      match?({:respond, 503, _, "<p>Wake timeout</p>"}, park.("GET", @nav))
+    end)
+  end
+
+  defp assert_eventually(check, attempts \\ 100)
+  defp assert_eventually(check, 0), do: assert(check.())
+
+  defp assert_eventually(check, attempts) do
+    unless check.() do
+      Process.sleep(2)
+      assert_eventually(check, attempts - 1)
+    end
+  end
+
+  @tag caps: [
+         max_parked_per_principal: 1,
+         max_parked_per_route: 1,
+         max_parked_bytes_per_principal: 20,
+         max_parked_bytes_per_route: 10
+       ]
+  test "MESH-7 accounts by principal and route and releases capacity on completion", ctx do
+    owner = self()
+
+    wake = fn ->
+      send(owner, {:started, self()})
+
+      receive do
+        :finish -> :ok
+      end
+    end
+
+    run = fn headers, route, p, fun ->
+      WakeGate.handle_parked("POST", headers, route, p, fun, ctx.opts)
+    end
+
+    assert {:respond, 429, _, "overloaded"} =
+             run.([{"content-length", "11"}], ctx.route, ctx.principal, wake)
+
+    task = Task.async(fn -> run.([{"content-length", "10"}], ctx.route, ctx.principal, wake) end)
+    assert_receive {:started, worker}
+    other = %{ctx.principal | actor_id: "other"}
+    assert {:respond, 429, _, "overloaded"} = run.([], ctx.route, other, wake)
+
+    assert {:respond, 429, _, "overloaded"} =
+             run.([], %{ctx.route | route_id: @other}, ctx.principal, wake)
+
+    send(worker, :finish)
+    assert {:ok, :awake} = Task.await(task)
+    assert {:ok, :awake} = run.([], ctx.route, ctx.principal, fn -> :ok end)
+
+    assert {:respond, 503, _, "already handed off"} =
+             WakeGate.handle_parked(
+               "POST",
+               [],
+               ctx.route,
+               ctx.principal,
+               wake,
+               WakeGate.mark_handed_off(ctx.opts)
+             )
+
+    refute_received {:started, _}
+  end
+
+  test "an upstream handoff prevents POST replay even after the route becomes warm", ctx do
+    req = request([@bearer], %{method: "POST"}) |> WakeGate.mark_handed_off()
+    assert {:deny, %{status: 503, body: "already handed off"}} = ExtAuthz.check(req, ctx.opts)
+  end
+
+  @tag caps: [max_parked_bytes_per_principal: 5]
+  test "MESH-7 uses actual body bytes even when Content-Length is smaller", ctx do
+    opts = [body_bytes: 6] ++ ctx.opts
+
+    assert {:respond, 429, _, "overloaded"} =
+             WakeGate.handle_parked(
+               "POST",
+               [{"content-length", "1"}],
+               ctx.route,
+               ctx.principal,
+               fn -> :ok end,
+               opts
+             )
+  end
+
+  for kind <- [:route, :tenant, :principal] do
+    @tag revoke: kind
+    test "MESH-8 denies #{kind} tombstones before wake for bearer and cookie", ctx do
+      {:ok, _} = RouteSync.put_route(%{ctx.route | parked: true, route_epoch: 2}, ctx.opts)
+
+      {:ok, _} =
+        case ctx.revoke do
+          :route ->
+            RouteSync.revoke_route("t", @id, ctx.opts)
+
+          :tenant ->
+            RouteSync.kill_tenant("t", ctx.opts)
+
+          :principal ->
+            RouteSync.revoke_principal("t", Principal.actor_uid(ctx.principal), ctx.opts)
+        end
+
+      for auth <- [@bearer, cookie(session(ctx))] do
+        assert {:deny, %{status: 404}} = ExtAuthz.check(request([auth]), ctx.opts)
+      end
+
+      assert Stub.wakes(ctx.opts[:stub]) == []
+    end
+  end
+
+  test "MESH-8 rechecks a principal tombstone received during wake", ctx do
+    {:ok, _} = RouteSync.put_route(%{ctx.route | parked: true, route_epoch: 2}, ctx.opts)
+    wake = fn -> RouteSync.revoke_principal("t", Principal.actor_uid(ctx.principal), ctx.opts) end
+
+    assert {:deny, %{status: 404}} =
+             ExtAuthz.check(request([@bearer]), [wake_fn: wake] ++ ctx.opts)
+  end
+end
