@@ -1,0 +1,53 @@
+rule_files: [runner-warm-tag.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: missing or stale warm tag fires after 1h while fresh tag stays quiet
+    interval: 1m
+    input_series:
+      # Pool with no ready warm tag (timestamp 0) fires after 1h.
+      - series: 'ate_ci_runner_warm_tag_timestamp_seconds{job="ate-ci-runner",pool_namespace="substrate-bazel-rbe",pool="missing"}'
+        values: "0x1650"
+      # Pool whose tag was created at t=1h (3600s): crosses 24h age at 25h01m, fires at 26h01m.
+      - series: 'ate_ci_runner_warm_tag_timestamp_seconds{job="ate-ci-runner",pool_namespace="substrate-bazel-rbe",pool="stale"}'
+        values: "3600x1650"
+      # Pool refreshed every minute stays fresh.
+      - series: 'ate_ci_runner_warm_tag_timestamp_seconds{job="ate-ci-runner",pool_namespace="substrate-bazel-rbe",pool="fresh"}'
+        values: "1+60x1650"
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: RunnerWarmTagStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              pool_namespace: substrate-bazel-rbe
+              pool: missing
+            exp_annotations:
+              summary: "substrate-bazel-rbe/missing: warm snapshot tag is missing or older than 24 h (threshold 86400 s)"
+              action: "Inspect recent tag-refresh Job logs in namespace ate-system to see which pre-flight guard or warm step blocked tag promotion."
+              graph: 'max by (pool_namespace, pool) (time() - (ate_ci_runner_warm_tag_timestamp_seconds{job="ate-ci-runner",pool_namespace="substrate-bazel-rbe",pool="missing"} > 0))'
+              threshold: "86400"
+              runbook: "https://factory-runbooks.jomcgi.dev/RunnerWarmTagStale"
+      - eval_time: 27h
+        alertname: RunnerWarmTagStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              pool_namespace: substrate-bazel-rbe
+              pool: missing
+            exp_annotations:
+              summary: "substrate-bazel-rbe/missing: warm snapshot tag is missing or older than 24 h (threshold 86400 s)"
+              action: "Inspect recent tag-refresh Job logs in namespace ate-system to see which pre-flight guard or warm step blocked tag promotion."
+              graph: 'max by (pool_namespace, pool) (time() - (ate_ci_runner_warm_tag_timestamp_seconds{job="ate-ci-runner",pool_namespace="substrate-bazel-rbe",pool="missing"} > 0))'
+              threshold: "86400"
+              runbook: "https://factory-runbooks.jomcgi.dev/RunnerWarmTagStale"
+          - exp_labels:
+              severity: warning
+              pool_namespace: substrate-bazel-rbe
+              pool: stale
+            exp_annotations:
+              summary: "substrate-bazel-rbe/stale: warm snapshot tag is missing or older than 24 h (threshold 86400 s)"
+              action: "Inspect recent tag-refresh Job logs in namespace ate-system to see which pre-flight guard or warm step blocked tag promotion."
+              graph: 'max by (pool_namespace, pool) (time() - (ate_ci_runner_warm_tag_timestamp_seconds{job="ate-ci-runner",pool_namespace="substrate-bazel-rbe",pool="stale"} > 0))'
+              threshold: "86400"
+              runbook: "https://factory-runbooks.jomcgi.dev/RunnerWarmTagStale"

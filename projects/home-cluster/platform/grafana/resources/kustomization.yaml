@@ -127,6 +127,7 @@ configMapGenerator:
       - runbooks/WorkerPoolCPUThrottled.json
       - runbooks/SandboxActorsNotStarting.json
       - runbooks/SandboxCPUThrottled.json
+      - runbooks/RunnerWarmTagStale.json
       - runbooks/FactoryCodexQuotaLow.json
       - runbooks/FactoryCodexQuotaExhausted.json
       - runbooks/FactoryCodexGrantNotReady.json
