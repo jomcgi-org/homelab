@@ -1,0 +1,13 @@
+{
+  "graph": "job:discord_archive_lost_writes:increase1h",
+  "check": "job:discord_archive_lost_writes:increase1h",
+  "condition": "lt",
+  "limit": 1,
+  "steps": "1. The check counts the live writes that the message archive lost in the last hour. A write is a batch of new messages, an edit or a delete.\n\n2. The archive is a database in factory-db. Check that it has a primary.\nkubectl -n factory-db get cluster factory-db\n\n3. Read what the archive lost and why.\nkubectl -n factory-discord logs deploy/discord-bridge --since=3h | grep '\"archive '\n\n4. Nothing repeats a lost write. After a lost delete, the archive keeps the text of a message that is gone in Discord. For \"refused message not cleared\", the line has the ID of that message.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/discord-bridge.md"
+    }
+  ]
+}
