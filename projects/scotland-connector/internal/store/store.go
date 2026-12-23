@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path"
@@ -27,6 +28,10 @@ const (
 	maxSnapshotBytes = 64 << 20
 	maxManifestBytes = 64 << 10
 )
+
+// errUnusable marks an object that arrived whole, but that this connector
+// cannot use. Its key holds its digest, so a second read cannot help.
+var errUnusable = errors.New("unusable snapshot")
 
 // Getter is the subset of the R2 client the store uses.
 type Getter interface {
@@ -137,6 +142,7 @@ func (s *Store) refreshManifest(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	done := manifest.ETag
 	var key string
 	if json.Unmarshal(index.Files.ConnectorSites, &key) == nil && key != "" {
 		// A read repeats until its context ends. Leave half of the first load for
@@ -144,11 +150,13 @@ func (s *Store) refreshManifest(ctx context.Context) error {
 		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		err := s.publishConnector(cctx, key, history, manifest.ETag)
 		cancel()
-		if err != nil {
-			s.log.Warn("loading capped stars snapshot", "err", err)
-		} else {
-			s.manifestTag = manifest.ETag
+		if err == nil {
+			s.manifestTag = done
 			return nil
+		}
+		s.log.Warn("loading capped stars snapshot", "err", err)
+		if !errors.Is(err, errUnusable) {
+			done = "" // the next poll tries the full snapshot again
 		}
 	}
 	sites, err := s.manifestObject(ctx, "sites", index.Files.Sites)
@@ -158,11 +166,7 @@ func (s *Store) refreshManifest(ctx context.Context) error {
 	if err := s.publish(sites, history, manifest.ETag); err != nil {
 		return err
 	}
-	if key == "" {
-		s.manifestTag = manifest.ETag
-	} else {
-		s.manifestTag = ""
-	}
+	s.manifestTag = done
 	return nil
 }
 
@@ -173,14 +177,14 @@ func (s *Store) publishConnector(ctx context.Context, key string, history []byte
 	}
 	ds, err := stars.Parse(body, history, tag+"|"+key)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errUnusable, err)
 	}
 	if len(ds.Sites) == 0 {
-		return fmt.Errorf("empty connector snapshot")
+		return fmt.Errorf("%w: no sites", errUnusable)
 	}
 	for _, site := range ds.Sites {
 		if site.ClearTwilight != len(site.Hours) {
-			return fmt.Errorf("incomplete connector hours for %s", site.ID)
+			return fmt.Errorf("%w: incomplete hours for %s", errUnusable, site.ID)
 		}
 	}
 	s.install(ds)
