@@ -8,7 +8,7 @@ For the request path, storage layout and planned changes, see the [cluster archi
 projects/home-cluster/      this directory: bootstrap scripts, nodes/, the root kustomization,
                             and the hand-applied root (factory-root-application.yaml, root/)
   platform/<component>/     Application, resources/ and, for a first-party chart, chart/
-projects/factory/           the software factory, with its databases (db/, kagent-postgres/) and buckets/
+projects/factory/           the software factory, with its databases (db/, temporal-db/) and buckets/
 projects/<service>/         services: grimoire (data/), home-assistant, hindsight, hindsight-discord, ...
 ```
 
@@ -995,47 +995,29 @@ the endpoints and key Secrets of its `source` and `target` remotes swapped.
 
 ## Postgres
 
-If `kagent-postgres-owner` or `kagent-postgres-readwrite` in the `kagent`
-namespace is recreated, it stays empty until you sync the `kagent-postgres`
-Application in ArgoCD: its PostSync Job `kagent-pg-setup` writes both
-connection strings again. After either connection string changes, use ArgoCD
-to restart the kagent controller Deployment. The controller reads both
-Secrets at startup. Admission policy denies a direct `kubectl rollout restart`.
-
 A CloudNativePG instance that starts before its Garage key exists caches
-the missing credentials and archives nothing until it restarts, so
-`kagent-pg-wait-for-key` (wave -1) holds the Cluster back until garage-init
-has filled `kagent-pg-s3`, at most one 10-minute run on a fresh install.
-If it gives up after 30 minutes (garage-init failing, say), the sync fails
-and Argo CD retries with backoff. Use the [object storage procedure](#object-storage) to read the latest scheduled
-bootstrap Job log. Once the log shows the key, check kagent-postgres. If it is Synced and Healthy, skip
-the manual sync. If a new sync is needed, terminate any running operation
-and wait until no operation is active. Recheck the app and run the following
-command only if it still needs a sync:
+the missing credentials and archives nothing until it restarts. So the Job
+`authentik-pg-wait-for-key` (wave -1) holds back the Cluster `authentik-pg` until
+garage-init fills `authentik/authentik-pg-s3`. On a fresh install, that takes one
+10-minute run at most. If the Job exceeds its 30-minute deadline, read the log
+of garage-init with the [object storage procedure](#object-storage). Check that
+all three fields have a value. Argo CD replaces the Job on its next try, within
+3 minutes.
 
-```bash
-KUBECONFIG=~/.kube/factory.yaml kubectl -n argocd patch app kagent-postgres --type merge \
-  -p '{"operation":{"initiatedBy":{"username":"operator"},"sync":{"syncOptions":["CreateNamespace=true","ServerSideApply=true","RespectIgnoreDifferences=true"]}}}'
-```
-
-Each incarnation of the Cluster archives under its own `serverName`
-(`kagent-pg-v1`) in the bucket. A Cluster created with `initdb` refuses to
-archive into a prefix that already holds WALs ("expected empty archive"),
-so if the Cluster is deleted and recreated while Garage survives, either
-restore it from the old prefix (`bootstrap.recovery` with an
-`externalClusters` entry pointing at `kagent-pg-v1`) or, to start empty,
-bump `serverName` to the next version in `resources/cluster.yaml`. The old
+Each incarnation of a Cluster archives under its own `serverName`, such as
+`authentik-pg-v1`. A Cluster created with `initdb` refuses to archive into a
+prefix that already holds WALs ("expected empty archive"). If a Cluster is
+deleted and created again while Garage survives, restore it from the old prefix.
+Use `bootstrap.recovery` with an `externalClusters` entry that names that prefix.
+To start empty instead, bump `serverName` to the next version. The old
 prefix ages out only by hand.
-
-Retry the Authentik sync if `authentik-pg-wait-for-key` exceeds its 30-minute deadline. Check that garage-init filled all three fields in `authentik/authentik-pg-s3`.
 
 After rollout, confirm two healthy instances, `ContinuousArchiving=True`
 and a completed base backup in Garage. Recovery also needs the existing
 `authentik-secrets`, including `AUTHENTIK_SECRET_KEY` and the OIDC client
 secrets. Their 1Password copies and an isolated restore drill remain on
-[#7952](https://github.com/jomcgi-org/homelab/issues/7952). The same archive
-incarnation rule and migration to the barman-cloud plugin before CNPG 1.32
-apply to Authentik.
+[#7952](https://github.com/jomcgi-org/homelab/issues/7952). Move the backup to
+the barman-cloud plugin before CNPG 1.32.
 
 ### factory-db
 
@@ -2245,13 +2227,15 @@ For an app the [healer](../../docs/runbooks/argocd-outofsync.md#healer) covers, 
 
 Every Application retries a failed automated sync without limit
 (`retry.limit: -1`) with backoff. `retry.refresh: true` makes each retry
-read the latest revision, so a fix on main ends the loop. The alert fires
-when the retries do not succeed within 1 h (HOME-950). kube-state-metrics
+read the latest commit, so a fix on main ends the loop. That does not work for
+an Application that pins a chart version: after the fix,
+[terminate the old operation](../../docs/runbooks/argocd-outofsync.md#stuck-sync-operation).
+The alert fires when the retries do not succeed within 1 h (HOME-950). kube-state-metrics
 reads each Application's sync status, health and operation phase
 (`prometheus/resources/kube-state-metrics-argocd.yaml`). Open
 `https://factory-argocd.jomcgi.dev/applications/argocd/<name>` and read the
 last sync result. Find the failing or Degraded resource and fix its cause.
-Land the fix on main, and the next retry applies it. After a fix outside Git, check whether the app still
+Land the fix on main. After a fix outside Git, check whether the app still
 needs a sync. If so, terminate any running operation and wait until no
 operation is active. Sync only if the app still needs it. OutOfSync after a Succeeded sync is
 drift and does not fire the alert; fix the manifest. Sync status Unknown for

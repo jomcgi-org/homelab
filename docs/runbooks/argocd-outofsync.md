@@ -109,11 +109,26 @@ default TCP during the server-side dry run when the upstream chart omits it.
 
 [ArgoCDAppStuck](https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck) fires after one hour with a Running or Terminating operation, a Failed or Error operation on an unsynced app, or Degraded or Missing health. OutOfSync alone after a successful sync is drift.
 
-Factory Applications retry failed automated syncs indefinitely with backoff (`retry.limit: -1`). With `retry.refresh: true`, the next retry picks up a fix merged to main.
+Factory Applications retry failed automated syncs indefinitely with backoff (`retry.limit: -1`). With `retry.refresh: true`, each retry reads the latest commit. So an Application that follows `HEAD` picks up a fix merged to main.
+
+An Application that pins a chart version does not. The operation keeps the `targetRevision` and the sync options that it started with ([argo-cd#28794](https://github.com/argoproj/argo-cd/issues/28794)), so each retry applies the broken version again. On 2026-12-04, `jomcgi-site-dev` retried 0.202.16 for 12 hours, although main had newer versions. Ask an authorized Argo CD operator to terminate the operation. Auto-sync then starts with the new version.
 
 After the fix lands on main, open the last sync result. If the old revision is still Running, check which resource it is waiting for. For example, inspect the PreSync hook Job, its Pod events and logs to confirm the hook has stopped making progress. If the operation is wedged, ask an authorized Argo CD operator to terminate it. Wait until no operation is active, then recheck the app. Select Sync for the fixed revision only if the app still needs it.
 
 If the cause was fixed outside Git while retries are running, an authorized Argo CD operator can select **Terminate**, then **Sync**. The factory grants admin access to the `factory-operators` and `authentik Admins` groups. [Factory RBAC](../../projects/home-cluster/platform/argocd/chart/values-factory.yaml)
+
+### Start a sync by hand
+
+If an operation is active, terminate it first, because Argo CD refuses a second one.
+
+Open the Application in the UI and select **Sync**, or run `argocd app sync <app>`. If the Argo CD API server is down, use [break-glass access](../../projects/home-cluster/README.md#break-glass): run `argocd app sync <app> --core` in a context whose namespace is `argocd`. Each of these copies the sync options of the Application into the operation.
+
+Never patch a raw `{"operation":{"sync":{}}}` onto an Application. Argo CD reads the sync options [only from the operation](https://github.com/argoproj/argo-cd/blob/v3.6.7/controller/sync.go#L310-L412), so this sync runs without `ServerSideApply=true` and `RespectIgnoreDifferences=true`:
+
+- A large CRD fails with `metadata.annotations: Too long`.
+- Each value that `ignoreDifferences` protects goes back to the value in Git. On `edge`, the placeholder in Git replaces the sign-in client secret, and sign-in fails.
+
+One option in the request also replaces the whole list. Do not use the CLI flags `--server-side`, `--replace` or `--apply-out-of-sync-only`. In the **Sync Apps** panel for several Applications, do not tick a sync option.
 
 ## Fleet-wide freeze via the root app
 
@@ -126,6 +141,9 @@ Known wedge modes:
 - **Kept Job with a changed template**: since Argo CD 3.6, an Application with `ServerSideApply=true` dry-runs each object that is already in the cluster. A Job's pod template is immutable, so a new image or a new script hash fails the dry run with `field is immutable`. The Application goes to `ComparisonError` with `sync=Unknown`, and auto-sync skips it. `Replace=true,Force=true` on the Job does not help, because Argo CD compares before it syncs. `ignoreDifferences` does not stop the dry run. `software-factory` stopped this way on 2026-11-25 on `discord-import-1`, and `factory-db` on 2026-12-23 on `factory-db-init`.
   - **Recover:** an authorized operator deletes the old Job. Argo CD then creates the new one.
   - **Prevent:** make the Job a hook (`argocd.argoproj.io/hook: Sync` with `argocd.argoproj.io/hook-delete-policy: BeforeHookCreation`), because Argo CD does not compare hooks. Or give each run a new Job name, or stop rendering a finished Job. The Application annotation `argocd.argoproj.io/compare-options: ServerSideDiff=false` stops the dry run of all its objects, as in [garage](../../projects/home-cluster/platform/garage/application.yaml).
+  - **Convert a live Job to a hook:** give the hook a new name. With the old name, the first sync deletes the old Job and does not run the hook. Argo CD takes the deletion for the result of the hook. It still ends as Succeeded, as on `hindsight` on 2026-12-23. A second full sync runs the hook. So check the Job, not only the sync status.
+  - **Limit each hook Job:** set `activeDeadlineSeconds`. A Job whose pod cannot pull its image never fails. The sync then waits for it without end and ignores new commits.
+  - **Run a hook again:** start a full sync. A deleted hook does not make the Application OutOfSync, and a sync of selected resources runs no hooks.
 
 **Diagnose:**
 
