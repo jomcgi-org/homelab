@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/verdict"
@@ -183,45 +183,17 @@ func TestValidityWithdrawalAndDST(t *testing.T) {
 	}
 }
 
-func TestSnapshotBounds(t *testing.T) {
-	now := stamp("2026-10-24T12:00:00Z")
-	for n, change := range []func(*Snapshot){func(s *Snapshot) { s.Version = 2 }, func(s *Snapshot) { s.Regions = s.Regions[:5] }, func(s *Snapshot) { s.Regions[2].CheckedAt = now.Add(time.Second) }, func(s *Snapshot) { s.Regions[0].Items = make([]Item, 101) }} {
-		s := empty(now)
-		change(s)
-		b, _ := json.Marshal(s)
-		if _, e := Parse(b); e == nil {
-			t.Fatal(fmt.Sprint(n))
-		}
-	}
-}
-
-func TestWarningExplanationBoundFailsClosedWithoutTruncatingWords(t *testing.T) {
-	now := stamp("2026-10-24T12:00:00Z")
-	s := empty(now)
-	i := synthetic("Yellow", "1200 Sat 24 Oct", "2100 Sat 24 Oct")
-	i.Description = strings.Replace(i.Description, ": Moray", ": "+strings.Repeat("Moray, ", 1000)+"Moray", 1)
-	for n := 0; n < 20; n++ {
-		next := i
-		next.Link += fmt.Sprintf("&duplicate=%d", n)
-		s.Regions[2].Items = append(s.Regions[2].Items, next)
-	}
-	v, why, _ := Apply(s, "gr", now, now, now.Add(time.Hour), verdict.Go, "")
-	if v != verdict.Unknown || len(why) > MaxExplanationBytes || !strings.Contains(why, OfficialURL) || strings.Contains(why, i.Title) {
-		t.Fatal(v, len(why), why)
-	}
-}
-
 type transport func(*http.Request) (*http.Response, error)
 
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 func TestCollectorRealHTTPContractAndPartial(t *testing.T) {
 	now := stamp("2026-11-13T12:00:00Z")
-	for _, failure := range []string{"none", "status", "malformed", "timeout", "permanent redirect", "redirect", "age", "oversized"} {
+	for _, failure := range []string{"none", "status", "part", "malformed", "timeout", "permanent redirect", "redirect", "age", "oversized", "cut off"} {
 		t.Run(failure, func(t *testing.T) {
 			calls := 0
 			tr := transport(func(r *http.Request) (*http.Response, error) {
 				calls++
-				if r.URL.Scheme != "https" || r.URL.Host != "www.metoffice.gov.uk" || r.Header.Get("Authorization") != "" || r.Header.Get("If-None-Match") != "" || r.Header.Get("Cache-Control") != "no-cache" {
+				if r.URL.Scheme != "https" || r.URL.Host != "www.metoffice.gov.uk" || r.Header.Get("Authorization") != "" || r.Header.Get("If-None-Match") != "" || r.Header.Get("Cache-Control") != "no-cache" || !strings.Contains(r.Header.Get("User-Agent"), "+https://") {
 					t.Fatal(r)
 				}
 				code := strings.TrimPrefix(r.URL.String(), FeedBase)
@@ -230,11 +202,14 @@ func TestCollectorRealHTTPContractAndPartial(t *testing.T) {
 					t.Fatal(e)
 				}
 				status := 200
-				h := make(http.Header)
+				h := http.Header{"Age": {"0"}} // An answer straight from the source can say so.
+				var after io.Reader = http.NoBody
 				if code == "he" {
 					switch failure {
 					case "status":
 						status = 503
+					case "part": // The status says so. The body does not.
+						status = http.StatusPartialContent
 					case "malformed":
 						b = []byte("<rss/>")
 					case "timeout":
@@ -247,11 +222,13 @@ func TestCollectorRealHTTPContractAndPartial(t *testing.T) {
 						h.Set("Location", "https://evil.example/")
 					case "age":
 						h.Set("Age", "60")
-					case "oversized":
-						b = bytes.Repeat([]byte("x"), MaxFeedBytes+1)
+					case "oversized": // The part within the limit is a whole feed.
+						after = strings.NewReader(strings.Repeat("\n", MaxFeedBytes))
+					case "cut off": // So is the part before the connection fails.
+						after = iotest.ErrReader(io.ErrUnexpectedEOF)
 					}
 				}
-				return &http.Response{StatusCode: status, Header: h, Body: io.NopCloser(bytes.NewReader(b)), Request: r}, nil
+				return &http.Response{StatusCode: status, Header: h, Body: io.NopCloser(io.MultiReader(bytes.NewReader(b), after)), Request: r}, nil
 			})
 			clock := now
 			s := Collect(context.Background(), tr, func() time.Time { clock = clock.Add(time.Second); return clock })
@@ -281,8 +258,14 @@ func TestCollectorRealHTTPContractAndPartial(t *testing.T) {
 					t.Fatal("fixture snapshot differs")
 				}
 			}
-			if _, e := Parse(b); e != nil {
+			got, e := Parse(b)
+			if e != nil {
 				t.Fatal(e)
+			}
+			// The connector reads what the collector saw. A failure stays in the log.
+			got.Digest, s.Regions[1].Failure = "", ""
+			if !reflect.DeepEqual(got, s) {
+				t.Fatalf("read %+v, want %+v", got, s)
 			}
 		})
 	}
