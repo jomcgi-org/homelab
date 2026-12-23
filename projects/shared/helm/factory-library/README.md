@@ -257,8 +257,10 @@ trusted to approve access through reviewed Git changes.
 Reconciliation runs after Garage syncs and every ten minutes. No credentials
 are generated during Helm rendering. Existing keys survive retries and Garage
 rebuilds. Narrower access revokes unwanted rights without rotating the key.
-Retiring a kept claim requires explicit Garage key revocation; deleting the
-chart does not revoke the key.
+Removing a bucket entry or its chart revokes the key's access in the next run.
+The key, its Secret and the objects stay, so an entry that returns gets the same
+credentials. To rename an entry without a gap, add the new one, move its
+consumers, then remove the old one in a later change.
 
 Adding public creates a separate read-only Garage key and a mirror CronJob.
 A configured public.itemPath creates a OnePasswordItem. The path may be absent

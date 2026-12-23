@@ -493,6 +493,15 @@ def test_the_goal_audit_bucket_expires_in_garage_and_init_reaches_s3():
     assert {"port": "3900", "protocol": "TCP"} in out["toPorts"][0]["ports"]
 
 
+HEALTH = {
+    "status": "healthy",
+    "storageNodesUp": 3,
+    "storageNodes": 3,
+    "partitionsAllOk": 256,
+    "partitions": 256,
+}
+
+
 def lifecycle_bootstrap(monkeypatch, claims, buckets, lifecycle_ok, sweep=None):
     granted, rules = [], []
     order = []
@@ -526,15 +535,10 @@ def lifecycle_bootstrap(monkeypatch, claims, buckets, lifecycle_ok, sweep=None):
         if endpoint == "GetBucketInfo":
             name = query["globalAlias"]
             return {"id": "id-" + name} if name in buckets else None
-        return {
-            "status": "healthy",
-            "storageNodesUp": 3,
-            "storageNodes": 3,
-            "partitionsAllOk": 1,
-            "partitions": 1,
-        }
+        return [] if endpoint == "ListKeys" else HEALTH
 
     monkeypatch.setattr(INIT, "garage", garage)
+    monkeypatch.setattr(INIT, "ensure_website", lambda *args: None)
     return granted, rules
 
 
@@ -699,7 +703,16 @@ def test_the_sweep_stops_at_its_time_budget(monkeypatch):
     assert not complete and len(calls) <= INIT.SWEEP_BUDGET // 10 + 1
 
 
-def test_first_layout_needs_every_node(monkeypatch):
+@pytest.mark.parametrize(
+    "hostnames",
+    [
+        ["garage-0", "garage-1"],
+        # An extra peer, and two IDs that name one pod.
+        ["garage-0", "garage-1", "garage-2", "garage-3"],
+        ["garage-0", "garage-1", "garage-1"],
+    ],
+)
+def test_first_layout_takes_exactly_the_expected_nodes(monkeypatch, hostnames):
     calls = []
 
     def garage(method, endpoint, body=None, query=None, missing_ok=False):
@@ -709,14 +722,13 @@ def test_first_layout_needs_every_node(monkeypatch):
         return {}
 
     monkeypatch.setattr(INIT, "garage", garage)
-    two = [{"id": f"n{i}", "hostname": f"h{i}"} for i in range(2)]
-    with pytest.raises(SystemExit):
-        INIT.ensure_layout(two)
+    nodes = [{"id": f"n{i}", "hostname": name} for i, name in enumerate(hostnames)]
+    with pytest.raises(SystemExit, match="no layout yet"):
+        INIT.ensure_layout(nodes)
     assert calls == ["GetClusterLayout"]
 
     calls.clear()
-    three = two + [{"id": "n2", "hostname": "h2"}]
-    INIT.ensure_layout(three)
+    INIT.ensure_layout(NODES)
     assert calls == ["GetClusterLayout", "UpdateClusterLayout", "ApplyClusterLayout"]
 
 
@@ -854,18 +866,24 @@ def test_the_snapshot_garage_never_discovers_claims_or_sweeps(monkeypatch):
     monkeypatch.setattr(snap, "ensure_rule", lambda *args: rules.append(args))
     monkeypatch.setattr(snap, "sweep", lambda *args: pytest.fail("no sweep"))
     monkeypatch.setattr(snap, "ensure_grant", lambda *args: granted.append(args))
-    monkeypatch.setattr(
-        snap,
-        "garage",
-        lambda *args, **kwargs: {
-            "status": "healthy",
-            "storageNodesUp": 3,
-            "storageNodes": 3,
-            "partitionsAllOk": 256,
-            "partitions": 256,
-        },
-    )
+    denied = []
+
+    def garage(method, endpoint, body=None, query=None, missing_ok=False):
+        if endpoint == "ListKeys":
+            return [
+                {"id": "GKnow", "name": "ate-system/ate-snapshots-rf1-s3"},
+                {"id": "GKold", "name": "ate-system/old-s3"},
+            ]
+        if endpoint == "GetKeyInfo":
+            return {"buckets": [{"id": "id-ate-snapshots"}]}
+        if endpoint == "DenyBucketKey":
+            denied.append(body["accessKeyId"])
+        return HEALTH
+
+    monkeypatch.setattr(snap, "garage", garage)
     snap.bootstrap()
+    # Without claims, the static grants are every declaration.
+    assert denied == ["GKold"]
     assert [rule[1] for rule in rules] == ["ate-snapshots"]
     assert granted == [
         (
@@ -1143,6 +1161,8 @@ def test_a_new_key_unknown_to_another_node_is_tried_again(monkeypatch):
             return {"accessKeyId": "GKlife", "secretAccessKey": "s"}
         if unknown.get(endpoint):
             unknown[endpoint] -= 1
+            if missing_ok:
+                return None  # the real call answers a 404 so
             raise SystemExit(f"POST {endpoint}: 404")
         return {}
 
@@ -1161,6 +1181,46 @@ def test_a_new_key_unknown_to_another_node_is_tried_again(monkeypatch):
     assert calls.count("AllowBucketKey") == 3
     assert probes == ["GET", "GET", "GET", "PUT", "PUT"]
     assert calls.count("DeleteKey") == 2
+
+
+def test_a_sweep_lists_again_when_a_node_does_not_know_its_key(monkeypatch):
+    lists = []
+
+    def s3(method, path, query, body, key_id, secret, headers=None):
+        lists.append(method)
+        if len(lists) < 3:
+            raise SystemExit(f"S3 GET {path}: 403")
+        return 200, {}, b"<ListBucketResult></ListBucketResult>"
+
+    monkeypatch.setattr(INIT, "s3", s3)
+    monkeypatch.setattr(INIT.time, "sleep", lambda s: None)
+    assert INIT.expire_by_receipt("b", 14, ["records/"], "GK", "s") == (0, 0, True)
+    assert lists == ["GET"] * 3
+
+
+def test_a_leftover_key_that_is_already_gone_needs_no_wait(monkeypatch, capsys):
+    # A node can list a key for a moment after another node deleted it. Every
+    # node then answers DeleteKey with 404.
+    deletes = []
+
+    def garage(method, endpoint, body=None, query=None, missing_ok=False):
+        if endpoint == "ListKeys":
+            return [{"id": "GKgone", "name": INIT.LIFECYCLE_KEY}]
+        if endpoint == "CreateKey":
+            return {"accessKeyId": "GKlife", "secretAccessKey": "s"}
+        if endpoint == "DeleteKey":
+            deletes.append(query["id"])
+            if not missing_ok:
+                raise SystemExit("POST DeleteKey: 404")
+            return None
+        return {}
+
+    monkeypatch.setattr(INIT, "garage", garage)
+    monkeypatch.setattr(INIT, "s3", lambda *args, **kwargs: (200, {}, b""))
+    monkeypatch.setattr(INIT.time, "sleep", lambda s: pytest.fail("no wait"))
+    assert INIT.temp_key("bid", "b")["accessKeyId"] == "GKlife"
+    assert deletes == ["GKgone"]
+    assert "WARNING" not in capsys.readouterr().out
 
 
 def test_a_key_that_stays_unknown_fails_the_run_after_bounded_tries(monkeypatch):
@@ -1314,6 +1374,199 @@ def test_owner_policy_denies_claim(monkeypatch, bucket, access):
     with pytest.raises(ValueError, match="owner policy denies"):
         next(grants)
     assert not any(permissions.values())
+
+
+class Store:
+    """Garage's keys and buckets, and the cluster's claims and Secrets.
+
+    The answers follow Garage v2.5.0: GetKeyInfo leaves out a bucket on which
+    the key has no right, and an unknown key is a 404."""
+
+    def __init__(self):
+        self.claims, self.secrets, self.keys = {}, {}, {}
+        self.websites, self.locked = set(), set()
+        self.last_page_fails = False
+
+    def claim(self, name, bucket):
+        self.claims[name] = {
+            "metadata": {
+                "namespace": "garage",
+                "name": INIT.claim_name("factory-public", name),
+            },
+            "data": {
+                "namespace": "factory-public",
+                "secretName": name,
+                "bucket": bucket,
+                "access": "read",
+            },
+        }
+
+    def k8s(self, method, path, body=None):
+        url = urllib.parse.urlsplit(path)
+        name = url.path.rsplit("/", 1)[1]
+        if name != "configmaps":
+            if method == "PUT":
+                self.secrets[name] = copy.deepcopy(body)
+            return copy.deepcopy(self.secrets.get(name, {}))
+        # One claim on each page, then an empty last page.
+        page = int(urllib.parse.parse_qs(url.query).get("continue", ["0"])[0])
+        claims = list(self.claims.values())
+        if page < len(claims):
+            return {"items": [claims[page]], "metadata": {"continue": str(page + 1)}}
+        if self.last_page_fails:
+            raise SystemExit(f"GET {url.path}: 410")
+        return {"items": []}
+
+    def garage(self, method, endpoint, body=None, query=None, missing_ok=False):
+        if endpoint == "GetBucketInfo":
+            bucket = query.get("id") or "id-" + query["globalAlias"]
+            return {"id": bucket, "websiteAccess": bucket in self.websites}
+        if endpoint == "UpdateBucket":
+            assert body == {"websiteAccess": {"enabled": False}}
+            self.websites.discard(query["id"])
+            return {}
+        if endpoint == "ListKeys":
+            return [{"id": i, "name": key["name"]} for i, key in self.keys.items()]
+        if endpoint == "GetKeyInfo":
+            key = self.keys.get(query["id"])
+            if key is None:
+                assert missing_ok
+                return None
+            held = [{"id": b} for b, rights in key["rights"].items() if rights]
+            return {"secretAccessKey": key["secret"], "buckets": held}
+        if endpoint == "ImportKey":
+            self.keys[body["accessKeyId"]] = {
+                "name": body["name"],
+                "secret": body["secretAccessKey"],
+                "rights": {},
+            }
+            return {}
+        if endpoint in ("AllowBucketKey", "DenyBucketKey"):
+            key = self.keys[body["accessKeyId"]]
+            if key["name"] in self.locked:
+                raise SystemExit(f"{method} {endpoint}: 500")
+            rights = key["rights"].setdefault(body["bucketId"], set())
+            named = {right for right, on in body["permissions"].items() if on}
+            if endpoint == "AllowBucketKey":
+                rights |= named
+            else:
+                rights -= named
+            return {}
+        return {"success": {}} if endpoint == "ListBlockErrors" else HEALTH
+
+    def rights(self):
+        return {
+            key["name"]: {
+                b: set(rights) for b, rights in key["rights"].items() if rights
+            }
+            for key in self.keys.values()
+        }
+
+
+MIRROR, STARS, STATIC = (
+    "factory-public/mirror-s3",
+    "factory-public/stars-s3",
+    "platform/static-s3",
+)
+
+
+@pytest.fixture
+def store(monkeypatch):
+    """One static grant and two claims, after a first run."""
+    store = Store()
+    settings = {
+        "k8s": store.k8s,
+        "garage": store.garage,
+        "BUCKETS": ["static"],
+        "GRANTS": [("static", "platform", "static-s3")],
+        "LIFECYCLE": {},
+        "RETIRED": {},
+        "wait_for_nodes": lambda: NODES,
+        "restart_broken_node": lambda nodes: None,
+        "ensure_layout": lambda nodes: None,
+    }
+    for name, value in settings.items():
+        monkeypatch.setattr(INIT, name, value)
+    store.claim("mirror-s3", "factory-public")
+    store.claim("stars-s3", "stars-forecast")
+    INIT.bootstrap()
+    assert store.rights() == {
+        STATIC: {"id-static": {"read", "write"}},
+        MIRROR: {"id-factory-public": {"read"}},
+        STARS: {"id-stars-forecast": {"read"}},
+    }
+    return store
+
+
+# invariant: HOME-2064-1
+def test_a_withdrawn_claim_loses_its_access(store):
+    before, credentials = store.rights(), copy.deepcopy(store.secrets)
+    claim = store.claims.pop("mirror-s3")
+    for _ in range(2):
+        INIT.bootstrap()
+        assert store.rights() == {**before, MIRROR: {}}
+    # The key and the Secret stay, so a claim that returns gets the same
+    # credentials.
+    store.claims["mirror-s3"] = claim
+    INIT.bootstrap()
+    assert store.rights() == before
+    assert store.secrets == credentials
+
+
+# invariant: HOME-2064-1
+def test_a_removed_static_grant_loses_its_access(store, monkeypatch):
+    before = store.rights()
+    monkeypatch.setattr(INIT, "GRANTS", [])
+    INIT.bootstrap()
+    assert store.rights() == {**before, STATIC: {}}
+
+
+def test_an_unreadable_claim_list_revokes_nothing(store):
+    before = store.rights()
+    del store.claims["mirror-s3"]
+    store.last_page_fails = True
+    with pytest.raises(SystemExit, match="claim discovery"):
+        INIT.bootstrap()
+    assert store.rights() == before
+
+
+def test_an_empty_claim_list_revokes_nothing(store, capsys):
+    # A wrong label or a failed sync can hide every claim at once.
+    before = store.rights()
+    store.claims.clear()
+    INIT.bootstrap()
+    assert store.rights() == before
+    assert "WARNING: no bucket claim" in capsys.readouterr().out
+
+
+def test_a_key_that_garage_init_did_not_name_keeps_its_access(store):
+    store.keys["GKmanual"] = {
+        "name": "operator",
+        "secret": "s",
+        "rights": {"id-static": {"read"}},
+    }
+    INIT.bootstrap()
+    assert store.rights()["operator"] == {"id-static": {"read"}}
+
+
+def test_a_failed_revocation_fails_the_run_after_the_grants(store):
+    for name in ("mirror-s3", "stars-s3"):
+        del store.claims[name]
+    store.claim("summits-s3", "ukv-summits")
+    store.locked.add(MIRROR)
+    with pytest.raises(SystemExit, match=f"revocation of {MIRROR}"):
+        INIT.bootstrap()
+    rights = store.rights()
+    assert rights[MIRROR] == {"id-factory-public": {"read"}}
+    # The other withdrawn key and the new grant do not wait for it.
+    assert rights[STARS] == {}
+    assert rights["factory-public/summits-s3"] == {"id-ukv-summits": {"read"}}
+
+
+def test_a_claimed_bucket_serves_no_website(store):
+    store.websites.add("id-stars-forecast")
+    INIT.bootstrap()
+    assert store.websites == set()
 
 
 @pytest.mark.parametrize(
