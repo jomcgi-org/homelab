@@ -277,7 +277,7 @@ func (s *Service) meta(sky *stars.Dataset, wk *walks.Dataset, now time.Time, sou
 func astronomySource(use string) Source {
 	return Source{
 		Name:        "Local astronomical calculation",
-		Attribution: "Truncated Meeus lunar/solar series; NOAA sunrise equation",
+		Attribution: "Truncated Meeus lunar/solar series",
 		License:     "MPL 2.0",
 		URL:         "https://github.com/jomcgi-org/homelab/tree/main/projects/scotland-connector/internal/astro",
 		Use:         use,

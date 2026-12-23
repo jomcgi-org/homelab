@@ -222,6 +222,9 @@ func Parse(body []byte, version string) (*Dataset, error) {
 			out.shoulderHr = darkShoulderHours
 		}
 		out.Hours = out.Hours[:0]
+		var rise, set time.Time
+		var sun bool
+		utcDay := int64(-1)
 		for _, h := range w.Hours {
 			// A row of the wrong width is the wrong schema, which would
 			// misread every walk, so it rejects the snapshot. An hour without
@@ -235,11 +238,14 @@ func Parse(body []byte, version string) (*Dataset, error) {
 			}
 			at := time.Unix(int64(*h[0]), 0)
 			// Older snapshots include the partial sunset hour. Keep only
-			// complete daylight hours, matching hikes.forecast.is_daylight.
+			// complete daylight hours.
 			// Preserve the observed forecast horizon before filtering.
 			latest = max(latest, at.Unix())
-			rise, set, ok := astro.SunTimes(at, w.Lat, w.Lon)
-			if !ok || at.Before(rise) || at.Add(time.Hour).After(set) {
+			if d := at.Unix() / 86400; d != utcDay {
+				utcDay = d
+				rise, set, sun = astro.SunTimes(at, w.Lat, w.Lon)
+			}
+			if !sun || at.Before(rise) || at.Add(time.Hour).After(set) {
 				continue
 			}
 			v := func(i int, missing float32) float32 {

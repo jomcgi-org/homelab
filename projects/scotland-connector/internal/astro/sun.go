@@ -9,40 +9,45 @@ import (
 // plus the disc's radius (about 16').
 const sunAltitude = -0.833
 
-// SunElevation uses the same solar coordinates as the stars moon calculation.
+// SunElevation is the altitude of the sun's centre in degrees seen from lat,
+// lon, without atmospheric refraction.
 func SunElevation(t time.Time, lat, lon float64) float64 {
-	c := sunCoords(days(t))
-	h := rad*(280.16+360.9856235*days(t)+lon) - c.ra
-	phi := rad * lat
-	return math.Asin(math.Sin(phi)*math.Sin(c.dec)+math.Cos(phi)*math.Cos(c.dec)*math.Cos(h)) / rad
+	d := days(t)
+	return sunCoords(d).altitude(d, lat, lon) / rad
 }
 
-// SunTimes is sunrise and sunset on the UTC calendar day of day at lat, lon,
-// by the NOAA sunrise equation, the same one the retired monolith's hikes job
-// gated daylight hours with (projects/monolith/hikes/forecast.py sun_times at
-// tag hub-final), so the two agree to the second. ok is false in polar night or day, which Scotland
-// never reaches.
+// SunTimes is the sunrise before and the sunset after solar noon on the UTC
+// calendar day of day at lat, lon: the times at which SunElevation is
+// sunAltitude. ok is false in polar night or day, which Scotland never reaches.
 func SunTimes(day time.Time, lat, lon float64) (rise, set time.Time, ok bool) {
 	y, m, d := day.UTC().Date()
-	noon := time.Date(y, m, d, 12, 0, 0, 0, time.UTC)
-	julianDay := float64(noon.Unix())/86400 + 2440587.5
-	n := julianDay - 2451545.0 + 0.0008
-
-	meanNoon := n - lon/360
-	anomaly := rad * math.Mod(357.5291+0.98560028*meanNoon, 360)
-	centre := 1.9148*math.Sin(anomaly) + 0.0200*math.Sin(2*anomaly) + 0.0003*math.Sin(3*anomaly)
-	eclipticLon := rad * math.Mod(anomaly/rad+centre+180+102.9372, 360)
-	transit := 2451545.0 + meanNoon + 0.0053*math.Sin(anomaly) - 0.0069*math.Sin(2*eclipticLon)
-	dec := math.Asin(math.Sin(eclipticLon) * math.Sin(obliquity))
-
+	noon := days(time.Date(y, m, d, 12, 0, 0, 0, time.UTC)) - lon/360
 	phi := rad * lat
-	cosH := (math.Sin(rad*sunAltitude) - math.Sin(phi)*math.Sin(dec)) / (math.Cos(phi) * math.Cos(dec))
-	if cosH >= 1 || cosH <= -1 {
+	// event starts at mean noon and moves to the time at which the sun has the
+	// hour angle of its rise (side -1) or its set (side 1). The second step
+	// allows for the sun's own motion since noon, up to a minute in Scotland. A
+	// third one would change a tenth of a second.
+	event := func(side float64) (at float64, ok bool) {
+		at = noon
+		for range 2 {
+			sun := sunCoords(at)
+			cosH := (math.Sin(rad*sunAltitude) - math.Sin(phi)*math.Sin(sun.dec)) / (math.Cos(phi) * math.Cos(sun.dec))
+			if !(math.Abs(cosH) < 1) {
+				return 0, false
+			}
+			at += math.Remainder(side*math.Acos(cosH)-sun.hourAngle(at, lon), 2*math.Pi) / (2 * math.Pi)
+		}
+		return at, true
+	}
+	up, okUp := event(-1)
+	down, okDown := event(1)
+	if !okUp || !okDown {
 		return time.Time{}, time.Time{}, false
 	}
-	h := math.Acos(cosH) / rad / 360
-	at := func(jd float64) time.Time {
-		return time.Unix(0, int64((jd-2440587.5)*86400*1e9)).UTC()
-	}
-	return at(transit - h), at(transit + h), true
+	return instant(up), instant(down), true
+}
+
+// instant is the inverse of days.
+func instant(d float64) time.Time {
+	return time.Unix(0, int64((d*secondsPerDy+j2000)*1e9)).UTC()
 }

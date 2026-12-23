@@ -111,7 +111,7 @@ func TestPlanOfANightUnderWay(t *testing.T) {
 				t.Fatalf("at %s: offered a night that is clear until %s", now, *o.ClearUntil)
 			}
 		}
-		// The sun rises in the first minute after 08:00 BST.
+		// The sun rises in the last minute before 08:00 BST.
 		if over := !now.Before(time.Date(2026, 10, 20, 7, 0, 0, 0, time.UTC)); over && strings.Contains(day.StarNote, "remaining night") {
 			t.Fatalf("at %s: %q", now, day.StarNote)
 		}

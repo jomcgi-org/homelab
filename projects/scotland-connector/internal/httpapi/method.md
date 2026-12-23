@@ -205,7 +205,8 @@ these are geometry windows with no guarantee of a useful view.
 Astronomical darkness below -18 degrees is returned separately. Computation
 uses the existing truncated solar/lunar series and linear sidereal time,
 without terrain or core refraction. Numerical events resolve to about a
-second; the simplified astronomical model has lower physical accuracy.
+second. The sun's altitude is good to 0.02 degrees and the moon's to about a
+third of a degree, which can be a few minutes at moonrise.
 
 The optional `kinds` filter selects golden, blue, civil, nautical, astronomical,
 darkness or milky_way windows. Pass a comma-separated query value to REST or
@@ -295,8 +296,10 @@ calendar month over the Copernicus CERRA reanalysis record.
 
 ## Sun
 
-Sunrise and sunset use the NOAA solar equations at the point, with the
-standard 50 arcminutes for refraction and the sun's radius.
+Sunrise and sunset are the times at which the centre of the sun is 50
+arcminutes below the horizon at the point, the standard allowance for
+refraction and the sun's radius. They agree with the times that the US Naval
+Observatory publishes.
 
 ## Places
 

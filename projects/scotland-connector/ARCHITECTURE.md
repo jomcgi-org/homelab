@@ -177,7 +177,7 @@ No Cloudflare account configuration is changed here.
 one-day tables fetched on 2026-10-28, at WGS84 55.9533,-3.1868, `tz=0`,
 `isdst=false`. For 2026-03-20, 2026-06-21 and 2026-12-21 the UTC rise/set
 clocks are 06:15/18:26, 03:26/21:03 and 08:42/15:40. Each assertion allows
-two minutes. The independently published full moon is 2026-07-29 14:36 UTC.
+35 seconds, because these clocks are rounded to the minute. The independently published full moon is 2026-07-29 14:36 UTC.
 Sources are the USNO [one-day API](https://aa.usno.navy.mil/api/rstt/oneday?date=2026-03-20&coords=55.9533,-3.1868&tz=0)
 and [phase API](https://aa.usno.navy.mil/api/moon/phases/date?date=2026-07-01&nump=4).
 The USNO table at 55.95,-3.19 with `tz=1` records no moonrise on
@@ -578,9 +578,10 @@ restart at a second gap (#7275).
 ## Moon
 
 `internal/astro` computes the moon's altitude and lit fraction from
-truncated lunar and solar series after Meeus; its tests hold it to PyEphem
-within 0.4 degrees and 0.01 (over 300 random Scottish samples the worst
-case was 0.28 degrees). The moon's sky position is computed once per hour
+truncated lunar and solar series after Meeus, counted from the equinox of the
+date. Its tests compare sixty random instants with JPL Horizons: the largest
+error is 0.31 degrees in the moon's altitude, 0.02 in the sun's and 0.0015 in
+the lit fraction. The moon's sky position is computed once per hour
 and shared across sites. Each night reports the lit fraction and
 moonless clear-dark hours. A night's dark score weighs each clear-dark hour
 by the moon: a moonless hour counts 1 and a moonlit one 1 minus the lit
@@ -588,8 +589,9 @@ fraction, so a long night under a thin crescent still beats one moonless
 hour. A score of 3 is a go. The parser marks the moonless hours, and a search
 ranks each site in range by its verdict, warnings included, then by its dark
 score, before it keeps the best 50. `internal/astro` also gives sunrise and
-sunset (NOAA equations, matching the hikes app to two seconds) for every plan
-day and check item.
+sunset, the times at which that sun is 0.833 degrees below the horizon, for
+every plan day and check item. A test holds them to the published times of the
+US Naval Observatory.
 
 **Why.** Moonlight decides a stargazing night as much as cloud, and a
 computed moon needs no data source or licence.

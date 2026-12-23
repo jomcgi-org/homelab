@@ -33,6 +33,20 @@ func declination(l, b float64) float64 {
 
 type equatorial struct{ ra, dec, dist float64 }
 
+// hourAngle is the angle in radians that the body has moved past the meridian
+// of lon, d days after j2000: Greenwich mean sidereal time (Meeus 12.4, linear
+// term) plus the longitude, less the right ascension.
+func (e equatorial) hourAngle(d, lon float64) float64 {
+	return rad*(280.46061837+360.98564736629*d+lon) - e.ra
+}
+
+// altitude is the body's altitude in radians from the centre of the earth,
+// without atmospheric refraction.
+func (e equatorial) altitude(d, lat, lon float64) float64 {
+	phi := rad * lat
+	return math.Asin(math.Sin(phi)*math.Sin(e.dec) + math.Cos(phi)*math.Cos(e.dec)*math.Cos(e.hourAngle(d, lon)))
+}
+
 // moonCoords keeps the largest periodic terms of the lunar theory: the
 // equation of the centre, evection, variation and the annual equation in
 // longitude, four terms in latitude and three in distance. With only the
@@ -50,10 +64,12 @@ func moonCoords(d float64) equatorial {
 	return equatorial{ra: rightAscension(l, b), dec: declination(l, b), dist: dist}
 }
 
+// sunCoords counts the sun's longitude from the equinox of the date, like the
+// moon's longitude and the sidereal time.
 func sunCoords(d float64) equatorial {
-	m := rad * (357.5291 + 0.98560028*d)
-	c := rad * (1.9148*math.Sin(m) + 0.02*math.Sin(2*m) + 0.0003*math.Sin(3*m))
-	l := m + c + rad*102.9372 + math.Pi
+	l0 := rad * (280.4665 + 0.98564736*d) // mean longitude
+	m := rad * (357.5291 + 0.98560028*d)  // mean anomaly
+	l := l0 + rad*(1.9148*math.Sin(m)+0.02*math.Sin(2*m)+0.0003*math.Sin(3*m))
 	return equatorial{ra: rightAscension(l, 0), dec: declination(l, 0), dist: sunDistance}
 }
 
@@ -87,19 +103,13 @@ func (m Moon) Phase() float64 {
 // with fixed J2000 RA 17h45m and declination -29 degrees. It is geometric,
 // with no terrain, refraction, precession or extinction model.
 func GalacticCentreAltitude(t time.Time, lat, lon float64) float64 {
-	h := rad * (280.46061837 + 360.98564736629*days(t) + lon - 266.25)
-	phi, dec := rad*lat, rad*(-29)
-	return math.Asin(math.Sin(phi)*math.Sin(dec)+math.Cos(phi)*math.Cos(dec)*math.Cos(h)) / rad
+	return equatorial{ra: rad * 266.25, dec: rad * -29}.altitude(days(t), lat, lon) / rad
 }
 
 // Altitude is the moon's topocentric altitude in degrees seen from lat, lon
 // (degrees, east positive), without atmospheric refraction.
 func (m Moon) Altitude(lat, lon float64) float64 {
-	phi := rad * lat
-	// Greenwich mean sidereal time (Meeus 12.4, linear term), plus the
-	// longitude, less the right ascension.
-	h := rad*(280.46061837+360.98564736629*m.d) + rad*lon - m.eq.ra
-	alt := math.Asin(math.Sin(phi)*math.Sin(m.eq.dec) + math.Cos(phi)*math.Cos(m.eq.dec)*math.Cos(h))
+	alt := m.eq.altitude(m.d, lat, lon)
 	// Parallax: from the surface the moon sits lower than from the centre.
 	alt -= math.Asin(earthRadius / m.eq.dist * math.Cos(alt))
 	return alt / rad
