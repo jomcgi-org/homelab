@@ -119,6 +119,7 @@ kubectl -n factory-landing expose deployment fixture --name factory-landing --po
 kubectl -n argocd expose deployment fixture --name argocd-server --port 80 --target-port 8080
 kubectl -n factory expose deployment fixture --name factory-itsaplan-web --port 3001 --target-port 8080
 kubectl -n factory expose deployment fixture --name factory-itsaplan-api --port 3000 --target-port 8080
+kubectl -n factory expose deployment fixture --name factory-broker --port 8081 --target-port 8080
 kubectl -n grafana expose deployment fixture --name grafana --port 3000 --target-port 8080
 kubectl -n grafana expose deployment fixture --name runbooks --port 8080
 kubectl -n factory-discord expose deployment fixture --name bosun-hindsight-view --port 8080
@@ -142,6 +143,13 @@ YAML
 helm template factory-landing "$projects/factory-landing/chart" -n factory-landing --set-string "image.digest=sha256:$(printf '%064d' 0)" -s templates/httproute.yaml | kubectl -n factory-landing apply -f -
 helm template argocd "$projects/home-cluster/platform/argocd/chart" -n argocd -f "$projects/home-cluster/platform/argocd/chart/values-factory.yaml" -s charts/argo-cd/templates/argocd-server/httproute.yaml | kubectl apply -f -
 helm template factory "$projects/factory/chart" -n factory -f "$projects/factory/deploy/values.yaml" -s templates/itsaplan-route.yaml | kubectl apply -f -
+# The factory chart names the production issuer, and issuer.py names the fixture
+# issuer. kind has no Cilium CRDs.
+issuer=$(sed -n 's|^ISSUER = "https://\([^/]*\)/.*|\1|p' issuer.py)
+helm template factory "$projects/factory/chart" -n factory -f "$projects/factory/deploy/values.yaml" -s templates/codex-admin-route.yaml |
+	sed "s/factory-auth\.jomcgi\.dev/$issuer/" |
+	python3 -c 'import sys, yaml; print(yaml.safe_dump_all(d for d in yaml.safe_load_all(sys.stdin) if d["kind"] != "CiliumNetworkPolicy"))' |
+	kubectl apply -f -
 kubectl apply -f "$projects/home-cluster/platform/grafana/resources/route.yaml"
 kubectl apply -f "$projects/home-cluster/platform/grafana/resources/runbooks-route.yaml"
 

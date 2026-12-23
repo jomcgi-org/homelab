@@ -192,6 +192,42 @@ def test_codex_admin_route_follows_broker_chart(flag: str) -> None:
     assert _one(docs, "ReferenceGrant", "edge-factory-broker", "factory")
 
 
+def test_codex_admin_route_admits_only_admins() -> None:
+    policy = _one(_render(), "SecurityPolicy", "codex-admin-authentik-oidc", "edge")
+    spec = policy["spec"]
+    assert spec["authorization"] == {
+        "defaultAction": "Deny",
+        "rules": [
+            {
+                "name": "allow-admins",
+                "action": "Allow",
+                "principal": {
+                    "jwt": {
+                        "provider": "authentik",
+                        "claims": [
+                            {
+                                "name": "groups",
+                                "valueType": "StringArray",
+                                "values": ["authentik Admins"],
+                            }
+                        ],
+                    }
+                },
+            }
+        ],
+    }
+    (provider,) = spec["jwt"]["providers"]
+    assert provider["name"] == "authentik"
+    assert provider["issuer"] == spec["oidc"]["provider"]["issuer"]
+    assert provider["audiences"] == [spec["oidc"]["clientID"]]
+    assert provider["remoteJWKS"]["uri"] == provider["issuer"] + "jwks/"
+    cookie = spec["oidc"]["cookieNames"]["idToken"]
+    assert provider["extractFrom"] == {"cookies": [cookie]}
+    # The Gateway policy signs its own ID token cookie on factory.jomcgi.dev.
+    # With one name for both, each sign-in would end the other session.
+    assert cookie != "factory-edge-id-token"
+
+
 def test_github_receiver_projects_only_webhook_secret_and_admits_edge() -> None:
     docs = _render()
     deploy = _one(docs, "Deployment", "factory-github-receiver", "factory")
