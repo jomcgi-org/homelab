@@ -1,7 +1,9 @@
 package workflows
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -22,13 +24,27 @@ const (
 	DefaultPRReviewIdleTimeout = 24 * time.Hour
 
 	defaultReviewMaxTurnDuration = 15 * time.Minute
-	defaultReviewLeaseSeconds    = 900
 	defaultReviewStarveSeconds   = 600
 
 	// defaultReviewMaxConcurrency is the room of the pool reviewer-v2: one
 	// worker with one active child. A review above it finds no worker and fails
 	// after SystrapPlacementWindow, and a review in the queue waits.
 	defaultReviewMaxConcurrency = 1
+
+	// reviewLeaseMargin is the time that a turn holds its slot besides the time
+	// of the model.
+	reviewLeaseMargin = 30 * time.Minute
+
+	// maxReviewTries is the number of turns in a row that may give no report for
+	// one input. Then the check says so, and a turn follows only from time to
+	// time (reviewRetryWait).
+	maxReviewTries = 3
+
+	maxKnownHeads = 8
+
+	// maxEarlierGroups is the number of merge groups that get the check besides
+	// the last one. Each of them costs a read of GitHub at each publish.
+	maxEarlierGroups = 4
 )
 
 // PRHeadSignal carries a compact head SHA or PR lifecycle update from
@@ -41,6 +57,8 @@ type PRHeadSignal struct {
 	MergeGroupHead string `json:"merge_group_head,omitempty"`
 	Closed         bool   `json:"closed,omitempty"`
 	Draft          bool   `json:"draft,omitempty"`
+	// UpdatedAt is the updated_at of the PR. Only the reconcile pass has it.
+	UpdatedAt time.Time `json:"updated_at,omitzero"`
 }
 
 // PRReviewInput is the compact state carried across PRReviewWorkflow runs.
@@ -71,7 +89,44 @@ type PRReviewInput struct {
 	Dirty                bool     `json:"dirty,omitempty"`
 	PriorBlockingIDs     []string `json:"prior_blocking_ids,omitempty"`
 	ClearedFindingIDs    []string `json:"cleared_finding_ids,omitempty"`
+
+	// Heads are the last heads that the run read or heard of.
+	Heads []string `json:"heads,omitempty"`
+	// EarlierGroups asked for their check before MergeGroupHead. A request can
+	// come late, so one of them can be the present group.
+	EarlierGroups []string `json:"earlier_groups,omitempty"`
+	// ReadAt is the updated_at of the PR that the last complete round read.
+	ReadAt time.Time `json:"read_at,omitzero"`
+	// Turn is the last turn with a report. Each round can use it for its input.
+	Turn *ReviewTurn `json:"turn,omitempty"`
+	// RejectedReviewID is a stored review that VerifyAndPublishReview rejected.
+	RejectedReviewID string `json:"rejected_review_id,omitempty"`
+	// NoReport counts the turns without a report.
+	NoReport NoReport `json:"no_report,omitzero"`
 }
+
+// ReviewTurn is a committed turn of the reviewer's model.
+type ReviewTurn struct {
+	TurnID              string `json:"turn_id"`
+	HeadSHA             string `json:"head_sha"`
+	BasisHash           string `json:"basis_hash,omitempty"`
+	RulesDigest         string `json:"rules_digest,omitempty"`
+	InvariantBaseDigest string `json:"invariant_base_digest,omitempty"`
+	ManifestKey         string `json:"manifest_key,omitempty"`
+	ManifestSHA256      string `json:"manifest_sha256,omitempty"`
+	Outcome             string `json:"outcome,omitempty"`
+}
+
+// NoReport is about the turns in a row that gave no report for Input.
+type NoReport struct {
+	Input   string    `json:"input"`
+	Turns   int       `json:"turns"`
+	Reason  string    `json:"reason"`
+	RetryAt time.Time `json:"retry_at,omitzero"` // zero when the next turn may start
+}
+
+// reviewInput names what the model reviews.
+func reviewInput(headSHA, basisHash string) string { return headSHA + ":" + basisHash }
 
 // PRReviewResult is the compact terminal receipt of PRReviewWorkflow.
 type PRReviewResult struct {
@@ -137,9 +192,10 @@ func runPRReviewLegacy(ctx workflow.Context, in PRReviewInput) (PRReviewResult, 
 }
 
 type reviewTurnOutcome struct {
-	commit         activities.AwaitTurnCommitResult
+	turn           ReviewTurn
 	superseded     bool
 	currentHeadSHA string
+	noReport       bool // the model started, and no bundle came
 	err            error
 }
 
@@ -162,6 +218,53 @@ func PRReviewTurnID(owner, repo string, prNumber int, runID string, round int) s
 	return fmt.Sprintf("pr-review-%s-%s-%d-r%d", owner, repo, prNumber, round)
 }
 
+// roundEnd says what follows a round.
+type roundEnd int
+
+const (
+	roundDone     roundEnd = iota // the next signal, or the next try of a turn
+	roundClosed                   // the end of the run
+	roundStale                    // a new round, because the PR changed
+	roundRejected                 // a new round, because the review is no good
+)
+
+// roundPause is the wait after a number of unfinished rounds in a row.
+func roundPause(unfinished int) time.Duration {
+	if unfinished == 0 {
+		return 0
+	}
+	return min(time.Minute<<min(unfinished-1, 4), 10*time.Minute)
+}
+
+// reviewRetryWait is the wait after a number of turns in a row without a report.
+// It stays short when the last turn failed, because then the provider can be
+// down.
+func reviewRetryWait(turns int, failed bool) time.Duration {
+	limit := 24 * time.Hour
+	if failed {
+		limit = time.Hour
+	}
+	wait := 5 * time.Minute
+	for ; turns > 1 && wait < limit; turns-- {
+		wait *= 3
+	}
+	return min(wait, limit)
+}
+
+// noReportReason says in one line why a turn gave no report.
+func noReportReason(err error) string {
+	reason := "the turn failed"
+	var appErr *temporal.ApplicationError
+	var timeout *temporal.TimeoutError
+	if errors.As(err, &appErr) {
+		reason = appErr.Message()
+	} else if errors.As(err, &timeout) {
+		reason = "the turn took too long"
+	}
+	reason = strings.Join(strings.Fields(reason), " ")
+	return strings.ToValidUTF8(reason[:min(len(reason), 300)], "")
+}
+
 func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, error) {
 	state := in
 	headCh := workflow.GetSignalChannel(ctx, SignalPRHeadUpdated)
@@ -172,23 +275,46 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 		runID = info.WorkflowExecution.RunID
 	}
 	runScopedV1 := workflow.GetVersion(ctx, "pr-review-run-scoped-turn-id", workflow.DefaultVersion, 1) >= 1
+	// The history of an older run follows each webhook to its head and reads no
+	// updated_at. It has a turn in each round without a stored review, and no
+	// pause after a stale round.
+	recoveryV1 := workflow.GetVersion(ctx, "pr-review-recovery", workflow.DefaultVersion, 1) >= 1
 
-	dirty := state.Dirty || (state.HeadSHA != "" && state.HeadSHA != state.LastReviewedHeadSHA)
-	mergeGroupHead := state.MergeGroupHead
-
-	applySignal := func(sig PRHeadSignal) {
-		if sig.Closed || strings.EqualFold(sig.Action, "closed") {
-			state.Closed = true
+	// toHead makes headSHA the head of the PR. newHead says that the run did not
+	// know it.
+	newHead := false
+	toHead := func(headSHA string) {
+		if headSHA == "" {
+			return
 		}
+		state.HeadSHA = headSHA
+		if !slices.Contains(state.Heads, headSHA) {
+			newHead = true
+			state.Heads = append(state.Heads, headSHA)
+			state.Heads = state.Heads[max(0, len(state.Heads)-maxKnownHeads):]
+		}
+	}
+
+	// A webhook can be late, so only PrepareReview says if the PR is closed.
+	state.Dirty = state.Dirty || state.Closed || (state.HeadSHA != "" && state.HeadSHA != state.LastReviewedHeadSHA)
+	state.Closed = false
+	toHead(state.HeadSHA)
+
+	// applySignal notes what a webhook says. It returns true when a running turn
+	// must stop: the PR has a new head, or it was closed.
+	applySignal := func(sig PRHeadSignal) bool {
 		eventKind := strings.ToLower(strings.TrimSpace(sig.EventKind))
 		action := strings.ToLower(strings.TrimSpace(sig.Action))
-		if eventKind == "merge_group" && action == "destroyed" {
-			mergeGroupHead = ""
-			state.MergeGroupHead = ""
-		} else if sig.MergeGroupHead != "" {
-			mergeGroupHead = sig.MergeGroupHead
-			state.MergeGroupHead = sig.MergeGroupHead
-			dirty = true
+		head, closed := state.HeadSHA, sig.Closed || action == "closed"
+		if closed {
+			state.Dirty = true
+		}
+		if group := sig.MergeGroupHead; group != "" {
+			earlier := slices.DeleteFunc(append(state.EarlierGroups, state.MergeGroupHead), func(sha string) bool {
+				return sha == "" || sha == group
+			})
+			state.EarlierGroups = earlier[max(0, len(earlier)-maxEarlierGroups):]
+			state.MergeGroupHead = group
 			state.Dirty = true
 		}
 
@@ -200,33 +326,31 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 		switch eventKind {
 		case "pull_request_review", "check_suite", "check_run", "status":
 			if sig.HeadSHA != "" && state.HeadSHA != "" && sig.HeadSHA != state.HeadSHA {
-				return
+				return closed
 			}
-			if sig.HeadSHA != "" && state.HeadSHA == "" {
-				state.HeadSHA = sig.HeadSHA
-			}
-			dirty = true
+			toHead(sig.HeadSHA)
 			state.Dirty = true
 		case "issue_comment", "merge_group":
-			dirty = true
 			state.Dirty = true
 		default:
 			if sig.HeadSHA != "" && sig.HeadSHA != state.HeadSHA {
-				state.HeadSHA = sig.HeadSHA
-				dirty = true
 				state.Dirty = true
+				// A webhook with a head that the run knows can be a late one.
+				if !recoveryV1 || !slices.Contains(state.Heads, sig.HeadSHA) {
+					toHead(sig.HeadSHA)
+				}
 			}
 		}
 		switch action {
 		case "opened", "reopened", "synchronize", "ready_for_review", "labeled", "unlabeled", "edited":
-			dirty = true
 			state.Dirty = true
 		case "reconcile":
-			if runScopedV1 && state.LastVerdict == review.VerdictWaitingCI {
-				dirty = true
+			// The end of the required checks does not move updated_at.
+			if runScopedV1 && state.LastVerdict == review.VerdictWaitingCI || recoveryV1 && sig.UpdatedAt.After(state.ReadAt) {
 				state.Dirty = true
 			}
 		}
+		return closed || state.HeadSHA != head
 	}
 
 	drainSignals := func() bool {
@@ -236,6 +360,49 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 		}
 		applySignal(sig)
 		return true
+	}
+
+	// waitForSignal waits for the next signal, for at most d. It returns false when
+	// none came.
+	waitForSignal := func(d time.Duration) bool {
+		timerCtx, cancelTimer := workflow.WithCancel(ctx)
+		defer cancelTimer()
+		heard := false
+		sel := workflow.NewSelector(ctx)
+		sel.AddReceive(headCh, func(c workflow.ReceiveChannel, _ bool) {
+			var sig PRHeadSignal
+			c.Receive(ctx, &sig)
+			applySignal(sig)
+			heard = true
+		})
+		sel.AddFuture(workflow.NewTimer(timerCtx, d), func(workflow.Future) {})
+		sel.Select(ctx)
+		return heard
+	}
+
+	result := func(status string) PRReviewResult {
+		return PRReviewResult{
+			Owner:        state.Owner,
+			Repo:         state.Repo,
+			PRNumber:     state.PRNumber,
+			HeadSHA:      state.HeadSHA,
+			ReviewRounds: state.ReviewRounds,
+			Status:       status,
+			Verdict:      state.LastVerdict,
+			ShadowMode:   state.ShadowMode,
+		}
+	}
+
+	// noReport notes that a turn gave no report for its input.
+	noReport := func(turn ReviewTurn, err error) {
+		if input := reviewInput(turn.HeadSHA, turn.BasisHash); input != state.NoReport.Input {
+			state.NoReport = NoReport{Input: input}
+		}
+		state.NoReport.Turns++
+		state.NoReport.Reason = noReportReason(err)
+		failed := turn.Outcome == "failed" || turn.Outcome == "" && !temporal.IsTimeoutError(err)
+		state.NoReport.RetryAt = workflow.Now(ctx).Add(reviewRetryWait(state.NoReport.Turns, failed))
+		state.Turn = nil
 	}
 
 	var reviewActs *review.ReviewApplyActivities
@@ -248,25 +415,266 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 			InitialInterval:    2 * time.Second,
 			BackoffCoefficient: 2.0,
 			MaximumInterval:    30 * time.Second,
-			MaximumAttempts:    3,
+			MaximumAttempts:    review.PublishAttempts,
 		},
 	}
+	applyCtx := workflow.WithActivityOptions(ctx, reviewApplyAO)
 
+	// closeGate makes a check that passes fail when the PR needs a person now. A
+	// turn can take hours, and the merge queue does not wait for its end. The
+	// result has no verdict when the check still passes.
+	closeGate := func() (review.VerifyAndPublishResult, error) {
+		var pub review.VerifyAndPublishResult
+		err := workflow.ExecuteActivity(applyCtx, reviewActs.VerifyAndPublishReview, review.VerifyAndPublishInput{
+			Owner:           state.Owner,
+			Repo:            state.Repo,
+			PRNumber:        state.PRNumber,
+			ExpectedHeadSHA: state.HeadSHA,
+			ShadowMode:      state.ShadowMode,
+			MergeGroupHead:  state.MergeGroupHead,
+			EarlierGroups:   state.EarlierGroups,
+			GateOnly:        true,
+		}).Get(ctx, &pub)
+		return pub, err
+	}
+
+	// runTurn runs the KVM fork review turn on reviewer-runner, racing against
+	// newer heads. It leaves the turn in state.Turn. passes says that the PR has
+	// a passing check meanwhile.
+	runTurn := func(turnID string, roundNum int, prep review.PrepareReviewResult, passes bool) (roundEnd, error) {
+		turnCtx, cancelTurn := workflow.WithCancel(ctx)
+		defer cancelTurn()
+		doneCh := workflow.NewBufferedChannel(ctx, 1)
+		turnState := state
+		workflow.Go(turnCtx, func(gCtx workflow.Context) {
+			doneCh.Send(ctx, executeReviewTurn(gCtx, runnerActs, reviewActs, reviewApplyAO, turnState, workflowID, turnID, roundNum, prep))
+		})
+
+		var outcome reviewTurnOutcome
+		turnFinished := false
+		superseded := false
+		for !turnFinished {
+			sel := workflow.NewSelector(ctx)
+			sel.AddReceive(doneCh, func(c workflow.ReceiveChannel, _ bool) {
+				c.Receive(ctx, &outcome)
+				turnFinished = true
+			})
+			sel.AddReceive(headCh, func(c workflow.ReceiveChannel, _ bool) {
+				var sig PRHeadSignal
+				c.Receive(ctx, &sig)
+				// FACT-11 head-race cancellation: immediately cancel active admission/actor
+				// when a newer HeadSHA arrives or the PR closes!
+				if applySignal(sig) {
+					superseded = true
+					cancelTurn()
+				}
+			})
+			sel.Select(ctx)
+			// The signal can be about a hold. After an error the next signal, which
+			// can be the one of the reconcile pass, tries again.
+			if passes && !turnFinished && !superseded {
+				if pub, err := closeGate(); err == nil {
+					passes = pub.Verdict == ""
+				}
+			}
+		}
+
+		if outcome.err == nil && !outcome.superseded {
+			state.Turn = &outcome.turn
+		}
+		switch {
+		case superseded || outcome.superseded:
+			toHead(outcome.currentHeadSHA)
+			return roundStale, nil
+		case outcome.noReport:
+			noReport(outcome.turn, outcome.err)
+			return roundRejected, nil
+		}
+		return roundDone, outcome.err
+	}
+
+	// round reads the PR, gets a review of it, and publishes the check. An error
+	// is an outage: the PR needs the same round again.
+	round := func() (roundEnd, error) {
+		state.ReviewRounds++
+		roundNum := state.ReviewRounds
+		turnID := fmt.Sprintf("pr-review-%s-%s-%d-r%d", state.Owner, state.Repo, state.PRNumber, roundNum)
+		if runScopedV1 {
+			turnID = PRReviewTurnID(state.Owner, state.Repo, state.PRNumber, runID, roundNum)
+		}
+
+		// 1. Authoritative GitHub reread + policy/gate check + candidate lookup.
+		var prep review.PrepareReviewResult
+		if err := workflow.ExecuteActivity(applyCtx, reviewActs.PrepareReview, review.PrepareReviewInput{
+			Owner:                state.Owner,
+			Repo:                 state.Repo,
+			PRNumber:             state.PRNumber,
+			ExpectedHeadSHA:      state.HeadSHA,
+			TurnID:               turnID,
+			ReviewRound:          roundNum,
+			ShadowMode:           state.ShadowMode,
+			PoolKey:              state.PoolKey,
+			Binding:              state.Binding,
+			ReviewerRole:         "reviewer",
+			ReviewerAtespace:     state.Atespace,
+			ReviewerTemplate:     state.ActorTemplate,
+			ReviewerModel:        state.ReviewerModel,
+			ReviewerCLI:          state.ReviewerCLI,
+			LastReviewedHeadSHA:  state.LastReviewedHeadSHA,
+			FirstReviewedHeadSHA: state.FirstReviewedHeadSHA,
+			MergeGroupHead:       state.MergeGroupHead,
+			EarlierGroups:        state.EarlierGroups,
+			RejectedReviewID:     state.RejectedReviewID,
+		}).Get(ctx, &prep); err != nil {
+			return roundDone, err
+		}
+		toHead(prep.HeadSHA)
+
+		switch prep.Action {
+		case review.ActionSkipClosed:
+			return roundClosed, nil
+		case review.ActionSkipDraft:
+			state.ReadAt = prep.UpdatedAt
+			if recoveryV1 {
+				state.LastVerdict = "" // the PR waits for no checks now
+			}
+			return roundDone, nil
+		case review.ActionSuperseded:
+			return roundStale, nil
+		}
+
+		verify := review.VerifyAndPublishInput{
+			Owner:                state.Owner,
+			Repo:                 state.Repo,
+			PRNumber:             state.PRNumber,
+			ExpectedHeadSHA:      state.HeadSHA,
+			TurnID:               turnID,
+			ReviewRound:          roundNum,
+			ShadowMode:           state.ShadowMode,
+			Binding:              state.Binding,
+			PoolKey:              firstNonEmpty(state.PoolKey, prep.ReviewerPool),
+			BasisHash:            prep.BasisHash,
+			RulesDigest:          prep.RulesDigest,
+			InvariantBaseDigest:  prep.InvariantBaseDigest,
+			CandidateReused:      prep.Action == review.ActionReuse,
+			ReusedCandidateID:    prep.ReusedCandidateID,
+			AuthorApproved:       prep.Action == review.ActionAuthorApproved,
+			AuthorApprovedReason: prep.AuthorApprovedReason,
+			ReviewerModel:        firstNonEmpty(state.ReviewerModel, prep.ReviewerModel),
+			ReviewerRole:         "reviewer",
+			LastReviewedHeadSHA:  state.LastReviewedHeadSHA,
+			FirstReviewedHeadSHA: state.FirstReviewedHeadSHA,
+			PriorBlockingIDs:     state.PriorBlockingIDs,
+			ClearedFindingIDs:    state.ClearedFindingIDs,
+		}
+
+		// 2. Get a review: the turn that the run has, or a new one.
+		if prep.Action == review.ActionReview {
+			input := reviewInput(prep.HeadSHA, prep.BasisHash)
+			if input != state.NoReport.Input {
+				state.NoReport = NoReport{}
+			}
+			hasTurn := recoveryV1 && prep.BasisHash != "" && state.Turn != nil && input == reviewInput(state.Turn.HeadSHA, state.Turn.BasisHash)
+			passes := recoveryV1 && prep.Passes
+			if passes && !hasTurn {
+				pub, err := closeGate()
+				switch {
+				case err != nil:
+					return roundDone, err
+				case pub.Superseded:
+					toHead(pub.CurrentHeadSHA)
+					return roundStale, nil
+				}
+				passes = pub.Verdict == ""
+			}
+			switch waits := !state.NoReport.RetryAt.IsZero(); {
+			case hasTurn:
+			case waits && state.NoReport.Turns < maxReviewTries:
+				state.ReadAt = prep.UpdatedAt
+				return roundDone, nil
+			case waits:
+				verify.NoReport, verify.NextTurnAt = state.NoReport.Reason, state.NoReport.RetryAt
+			default:
+				if end, err := runTurn(turnID, roundNum, prep, passes); err != nil || end != roundDone {
+					return end, err
+				}
+			}
+			if verify.NoReport == "" {
+				verify.TurnID = state.Turn.TurnID
+				verify.BasisHash = state.Turn.BasisHash
+				verify.RulesDigest = state.Turn.RulesDigest
+				verify.InvariantBaseDigest = state.Turn.InvariantBaseDigest
+				verify.ManifestKey = state.Turn.ManifestKey
+				verify.ManifestSHA256 = state.Turn.ManifestSHA256
+				verify.TurnOutcome = state.Turn.Outcome
+			}
+		}
+
+		// 3. Verify bundle/coverage (FACT-10), run model-verifier, exact-head proof (FACT-11),
+		// and publish (or record shadow diff with zero GitHub writes).
+		verify.MergeGroupHead, verify.EarlierGroups = state.MergeGroupHead, state.EarlierGroups
+		var pub review.VerifyAndPublishResult
+		err := workflow.ExecuteActivity(applyCtx, reviewActs.VerifyAndPublishReview, verify).Get(ctx, &pub)
+		var appErr *temporal.ApplicationError
+		switch {
+		case errors.As(err, &appErr) && appErr.Type() == review.ErrorTypeTurnRejected:
+			if verify.CandidateReused {
+				state.RejectedReviewID = verify.ReusedCandidateID
+			} else {
+				noReport(*state.Turn, err)
+			}
+			return roundRejected, nil
+		case err != nil:
+			return roundDone, err
+		case pub.Superseded:
+			toHead(pub.CurrentHeadSHA)
+			return roundStale, nil
+		}
+
+		state.LastVerdict = pub.Verdict
+		state.ReadAt = pub.UpdatedAt
+		if verify.NoReport != "" {
+			return roundDone, nil
+		}
+		state.NoReport = NoReport{}
+		if state.LastReviewedHeadSHA != "" && state.LastReviewedHeadSHA != pub.HeadSHA {
+			curSet := make(map[string]bool, len(pub.BlockingIDs))
+			for _, id := range pub.BlockingIDs {
+				curSet[id] = true
+			}
+			clearedSet := make(map[string]bool, len(state.ClearedFindingIDs))
+			for _, id := range state.ClearedFindingIDs {
+				clearedSet[id] = true
+			}
+			for _, id := range state.PriorBlockingIDs {
+				if !curSet[id] {
+					clearedSet[id] = true
+				}
+			}
+			if len(clearedSet) > 0 {
+				cleared := make([]string, 0, len(clearedSet))
+				for id := range clearedSet {
+					cleared = append(cleared, id)
+				}
+				sort.Strings(cleared)
+				state.ClearedFindingIDs = review.BoundIDs(cleared)
+			}
+		}
+		state.PriorBlockingIDs = pub.BlockingIDs
+		state.LastReviewedHeadSHA = pub.HeadSHA
+		if state.FirstReviewedHeadSHA == "" {
+			state.FirstReviewedHeadSHA = pub.HeadSHA
+		}
+		return roundDone, nil
+	}
+
+	unfinished := 0
 	for {
 		// 1. Drain any buffered signals before starting or continuing.
 		for drainSignals() {
 		}
-		if state.Closed {
-			return PRReviewResult{
-				Owner:        state.Owner,
-				Repo:         state.Repo,
-				PRNumber:     state.PRNumber,
-				HeadSHA:      state.HeadSHA,
-				ReviewRounds: state.ReviewRounds,
-				Status:       "closed",
-				Verdict:      state.LastVerdict,
-				ShadowMode:   state.ShadowMode,
-			}, nil
+		if ctx.Err() != nil {
+			return PRReviewResult{}, ctx.Err()
 		}
 
 		// Check ContinueAsNew threshold after draining signals.
@@ -274,310 +682,51 @@ func runPRReviewV2(ctx workflow.Context, in PRReviewInput) (PRReviewResult, erro
 			if err := DrainHandlersAndSignals(ctx, nil, drainSignals); err != nil {
 				return PRReviewResult{}, err
 			}
-			if state.Closed {
-				return PRReviewResult{
-					Owner:        state.Owner,
-					Repo:         state.Repo,
-					PRNumber:     state.PRNumber,
-					HeadSHA:      state.HeadSHA,
-					ReviewRounds: state.ReviewRounds,
-					Status:       "closed",
-					Verdict:      state.LastVerdict,
-					ShadowMode:   state.ShadowMode,
-				}, nil
-			}
 			return PRReviewResult{}, workflow.NewContinueAsNewError(ctx, PRReviewWorkflow, state)
 		}
 
-		if dirty {
-			state.ReviewRounds++
-			roundNum := state.ReviewRounds
-			turnID := fmt.Sprintf("pr-review-%s-%s-%d-r%d", state.Owner, state.Repo, state.PRNumber, roundNum)
-			if runScopedV1 {
-				turnID = PRReviewTurnID(state.Owner, state.Repo, state.PRNumber, runID, roundNum)
-			}
-
-			// 2. Authoritative GitHub reread + policy/gate check + candidate lookup.
-			applyCtx := workflow.WithActivityOptions(ctx, reviewApplyAO)
-			var prep review.PrepareReviewResult
-			if err := workflow.ExecuteActivity(applyCtx, reviewActs.PrepareReview, review.PrepareReviewInput{
-				Owner:                state.Owner,
-				Repo:                 state.Repo,
-				PRNumber:             state.PRNumber,
-				ExpectedHeadSHA:      state.HeadSHA,
-				TurnID:               turnID,
-				ReviewRound:          roundNum,
-				ShadowMode:           state.ShadowMode,
-				PoolKey:              state.PoolKey,
-				Binding:              state.Binding,
-				ReviewerRole:         "reviewer",
-				ReviewerAtespace:     state.Atespace,
-				ReviewerTemplate:     state.ActorTemplate,
-				ReviewerModel:        state.ReviewerModel,
-				ReviewerCLI:          state.ReviewerCLI,
-				LastReviewedHeadSHA:  state.LastReviewedHeadSHA,
-				FirstReviewedHeadSHA: state.FirstReviewedHeadSHA,
-				MergeGroupHead:       mergeGroupHead,
-			}).Get(ctx, &prep); err != nil {
-				return PRReviewResult{}, err
-			}
-
-			if prep.HeadSHA != "" {
-				state.HeadSHA = prep.HeadSHA
-			}
-
-			switch prep.Action {
-			case review.ActionSkipClosed:
-				state.Closed = true
-				return PRReviewResult{
-					Owner:        state.Owner,
-					Repo:         state.Repo,
-					PRNumber:     state.PRNumber,
-					HeadSHA:      state.HeadSHA,
-					ReviewRounds: state.ReviewRounds,
-					Status:       "closed",
-					Verdict:      state.LastVerdict,
-					ShadowMode:   state.ShadowMode,
-				}, nil
-
-			case review.ActionSkipDraft:
-				dirty = false
-				continue
-
-			case review.ActionSuperseded:
-				dirty = true
-				continue
-			}
-
-			activeHeadSHA := state.HeadSHA
-			var commitRes activities.AwaitTurnCommitResult
-
-			// 3. Execute KVM fork review turn on reviewer-runner if needed, racing against newer heads.
-			if prep.Action == review.ActionReview {
-				turnCtx, cancelTurn := workflow.WithCancel(ctx)
-				doneCh := workflow.NewBufferedChannel(ctx, 1)
-
-				workflow.Go(turnCtx, func(gCtx workflow.Context) {
-					res, turnSup, curHead, err := executeReviewTurn(gCtx, runnerActs, reviewActs, reviewApplyAO, state, workflowID, turnID, roundNum, prep)
-					doneCh.Send(ctx, reviewTurnOutcome{commit: res, superseded: turnSup, currentHeadSHA: curHead, err: err})
-				})
-
-				var outcome reviewTurnOutcome
-				turnFinished := false
-				superseded := false
-
-				for !turnFinished {
-					sel := workflow.NewSelector(ctx)
-					sel.AddReceive(doneCh, func(c workflow.ReceiveChannel, _ bool) {
-						c.Receive(ctx, &outcome)
-						turnFinished = true
-					})
-					sel.AddReceive(headCh, func(c workflow.ReceiveChannel, _ bool) {
-						var sig PRHeadSignal
-						c.Receive(ctx, &sig)
-						applySignal(sig)
-						// FACT-11 head-race cancellation: immediately cancel active admission/actor
-						// when a newer HeadSHA arrives or the PR closes!
-						if state.Closed || (state.HeadSHA != "" && state.HeadSHA != activeHeadSHA) {
-							superseded = true
-							cancelTurn()
-						}
-					})
-					sel.Select(ctx)
-				}
-				cancelTurn()
-
-				if superseded || outcome.superseded {
-					if outcome.currentHeadSHA != "" && outcome.currentHeadSHA != state.HeadSHA {
-						state.HeadSHA = outcome.currentHeadSHA
-					}
-					if state.Closed {
-						return PRReviewResult{
-							Owner:        state.Owner,
-							Repo:         state.Repo,
-							PRNumber:     state.PRNumber,
-							HeadSHA:      state.HeadSHA,
-							ReviewRounds: state.ReviewRounds,
-							Status:       "closed",
-							Verdict:      state.LastVerdict,
-							ShadowMode:   state.ShadowMode,
-						}, nil
-					}
-					dirty = true
-					state.Dirty = true
-					continue
-				}
-				if outcome.err != nil {
-					return PRReviewResult{}, outcome.err
-				}
-				commitRes = outcome.commit
-			}
-
-			// 4. Verify bundle/coverage (FACT-10), run model-verifier, exact-head proof (FACT-11),
-			// and publish (or record shadow diff with zero GitHub writes).
-			var pub review.VerifyAndPublishResult
-			if err := workflow.ExecuteActivity(applyCtx, reviewActs.VerifyAndPublishReview, review.VerifyAndPublishInput{
-				Owner:                state.Owner,
-				Repo:                 state.Repo,
-				PRNumber:             state.PRNumber,
-				ExpectedHeadSHA:      activeHeadSHA,
-				TurnID:               turnID,
-				ReviewRound:          roundNum,
-				ShadowMode:           state.ShadowMode,
-				Binding:              state.Binding,
-				PoolKey:              firstNonEmpty(state.PoolKey, prep.ReviewerPool),
-				BasisHash:            prep.BasisHash,
-				RulesDigest:          prep.RulesDigest,
-				InvariantBaseDigest:  prep.InvariantBaseDigest,
-				CandidateReused:      prep.Action == review.ActionReuse,
-				ReusedCandidateID:    prep.ReusedCandidateID,
-				AuthorApproved:       prep.Action == review.ActionAuthorApproved,
-				AuthorApprovedReason: prep.AuthorApprovedReason,
-				ManifestKey:          commitRes.ManifestKey,
-				ManifestSHA256:       commitRes.ManifestSHA256,
-				TurnOutcome:          commitRes.Outcome,
-				ReviewerModel:        firstNonEmpty(state.ReviewerModel, prep.ReviewerModel),
-				ReviewerRole:         "reviewer",
-				LastReviewedHeadSHA:  state.LastReviewedHeadSHA,
-				FirstReviewedHeadSHA: state.FirstReviewedHeadSHA,
-				MergeGroupHead:       mergeGroupHead,
-				TargetFiles:          prep.TargetFiles,
-				PriorBlockingIDs:     state.PriorBlockingIDs,
-				ClearedFindingIDs:    state.ClearedFindingIDs,
-			}).Get(ctx, &pub); err != nil {
-				return PRReviewResult{}, err
-			}
-
-			if pub.Superseded {
-				if pub.CurrentHeadSHA != "" && pub.CurrentHeadSHA != state.HeadSHA {
-					state.HeadSHA = pub.CurrentHeadSHA
-				}
-				dirty = true
-				state.Dirty = true
-				continue
-			}
-
-			if state.LastReviewedHeadSHA != "" && state.LastReviewedHeadSHA != pub.HeadSHA {
-				curSet := make(map[string]bool, len(pub.BlockingIDs))
-				for _, id := range pub.BlockingIDs {
-					curSet[id] = true
-				}
-				clearedSet := make(map[string]bool, len(state.ClearedFindingIDs))
-				for _, id := range state.ClearedFindingIDs {
-					clearedSet[id] = true
-				}
-				for _, id := range state.PriorBlockingIDs {
-					if !curSet[id] {
-						clearedSet[id] = true
-					}
-				}
-				if len(clearedSet) > 0 {
-					cleared := make([]string, 0, len(clearedSet))
-					for id := range clearedSet {
-						cleared = append(cleared, id)
-					}
-					sort.Strings(cleared)
-					state.ClearedFindingIDs = cleared
-				}
-			}
-			state.PriorBlockingIDs = pub.BlockingIDs
-			state.LastReviewedHeadSHA = pub.HeadSHA
-			if state.FirstReviewedHeadSHA == "" {
-				state.FirstReviewedHeadSHA = pub.HeadSHA
-			}
-			state.LastVerdict = pub.Verdict
-			dirty = false
-			state.Dirty = false
+		if retryAt := state.NoReport.RetryAt; !retryAt.IsZero() && !workflow.Now(ctx).Before(retryAt) {
+			state.NoReport.RetryAt = time.Time{}
+			state.Dirty = true
 		}
 
-		// Drain any signals that arrived while VerifyAndPublishReview ran.
-		for drainSignals() {
-		}
-		if state.Closed {
-			return PRReviewResult{
-				Owner:        state.Owner,
-				Repo:         state.Repo,
-				PRNumber:     state.PRNumber,
-				HeadSHA:      state.HeadSHA,
-				ReviewRounds: state.ReviewRounds,
-				Status:       "closed",
-				Verdict:      state.LastVerdict,
-				ShadowMode:   state.ShadowMode,
-			}, nil
-		}
-		if dirty {
+		if state.Dirty {
+			newHead = false
+			end, err := round()
+			// The round read the PR after each signal that it took. The others wait
+			// in the channel.
+			state.Dirty = err != nil || end == roundStale || end == roundRejected
+			if newHead || !state.Dirty {
+				unfinished = 0
+			}
+			if err != nil || end == roundStale && recoveryV1 {
+				waitForSignal(roundPause(unfinished)) // the signal can be about a hold
+				unfinished++
+			}
+			if end == roundClosed {
+				for drainSignals() {
+				}
+				if !state.Dirty {
+					return result("closed"), nil
+				}
+			}
 			continue
 		}
 
-		// Check ContinueAsNew before sleeping idle.
-		if ShouldContinueAsNew(ctx) {
-			if err := DrainHandlersAndSignals(ctx, nil, drainSignals); err != nil {
-				return PRReviewResult{}, err
-			}
-			if state.Closed {
-				return PRReviewResult{
-					Owner:        state.Owner,
-					Repo:         state.Repo,
-					PRNumber:     state.PRNumber,
-					HeadSHA:      state.HeadSHA,
-					ReviewRounds: state.ReviewRounds,
-					Status:       "closed",
-					Verdict:      state.LastVerdict,
-					ShadowMode:   state.ShadowMode,
-				}, nil
-			}
-			return PRReviewResult{}, workflow.NewContinueAsNewError(ctx, PRReviewWorkflow, state)
-		}
-
-		// 5. Wait for next PR signal or idle timeout.
-		idleWait := DefaultPRReviewIdleTimeout
+		// 2. Wait for the next PR signal, the next try of a turn or the idle timeout.
+		wait := DefaultPRReviewIdleTimeout
 		if state.IdleTimeoutSeconds > 0 {
-			idleWait = time.Duration(state.IdleTimeoutSeconds) * time.Second
+			wait = time.Duration(state.IdleTimeoutSeconds) * time.Second
 		}
-		timerCtx, cancelTimer := workflow.WithCancel(ctx)
-		idleTimer := workflow.NewTimer(timerCtx, idleWait)
-
-		timedOut := false
-		sel := workflow.NewSelector(ctx)
-		sel.AddReceive(headCh, func(c workflow.ReceiveChannel, _ bool) {
-			var sig PRHeadSignal
-			c.Receive(ctx, &sig)
-			applySignal(sig)
-		})
-		sel.AddFuture(idleTimer, func(workflow.Future) {
-			timedOut = true
-		})
-		sel.Select(ctx)
-		cancelTimer()
-
-		if timedOut {
+		if retryAt := state.NoReport.RetryAt; !retryAt.IsZero() {
+			wait = min(wait, retryAt.Sub(workflow.Now(ctx)))
+		}
+		if !waitForSignal(wait) {
 			for drainSignals() {
 			}
-			if state.Closed {
-				return PRReviewResult{
-					Owner:        state.Owner,
-					Repo:         state.Repo,
-					PRNumber:     state.PRNumber,
-					HeadSHA:      state.HeadSHA,
-					ReviewRounds: state.ReviewRounds,
-					Status:       "closed",
-					Verdict:      state.LastVerdict,
-					ShadowMode:   state.ShadowMode,
-				}, nil
+			if !state.Dirty && state.NoReport.RetryAt.IsZero() {
+				return result("idle"), nil
 			}
-			if dirty {
-				continue
-			}
-			return PRReviewResult{
-				Owner:        state.Owner,
-				Repo:         state.Repo,
-				PRNumber:     state.PRNumber,
-				HeadSHA:      state.HeadSHA,
-				ReviewRounds: state.ReviewRounds,
-				Status:       "idle",
-				Verdict:      state.LastVerdict,
-				ShadowMode:   state.ShadowMode,
-			}, nil
 		}
 	}
 }
@@ -597,7 +746,7 @@ func executeReviewTurn(
 	turnID string,
 	roundNum int,
 	prep review.PrepareReviewResult,
-) (res activities.AwaitTurnCommitResult, turnSuperseded bool, currentHeadSHA string, retErr error) {
+) (res reviewTurnOutcome) {
 	shortAO := workflow.ActivityOptions{
 		StartToCloseTimeout: 30 * time.Second,
 		RetryPolicy: &temporal.RetryPolicy{
@@ -621,18 +770,22 @@ func executeReviewTurn(
 	if starveSec <= 0 {
 		starveSec = defaultReviewStarveSeconds
 	}
+	maxTurn := defaultReviewMaxTurnDuration
+	if state.MaxTurnSeconds > 0 {
+		maxTurn = min(time.Duration(state.MaxTurnSeconds)*time.Second, time.Hour)
+	}
 
 	admissionID := fmt.Sprintf("adm-%s", turnID)
 	admitted := false
 	defer func() {
 		cleanupCtx, cancel := workflow.NewDisconnectedContext(ctx)
 		defer cancel()
-		cleanActCtx := workflow.WithActivityOptions(cleanupCtx, shortAO)
+		cleanActCtx := workflow.WithActivityOptions(cleanupCtx, slotCleanupOptions(shortAO))
 
 		reason := "completed"
-		if ctx.Err() != nil || turnSuperseded {
+		if ctx.Err() != nil || res.superseded {
 			reason = "superseded"
-		} else if retErr != nil {
+		} else if res.err != nil {
 			reason = "failed"
 		}
 		if admitted {
@@ -670,10 +823,10 @@ func executeReviewTurn(
 		PriorityTier:       1,
 		StarveAfterSeconds: starveSec,
 		MaxConcurrency:     maxConc,
-		LeaseSeconds:       defaultReviewLeaseSeconds,
+		LeaseSeconds:       int((maxTurn + reviewLeaseMargin) / time.Second),
 		WorkflowID:         workflowID,
 	}).Get(ctx, &slot); err != nil {
-		return activities.AwaitTurnCommitResult{}, false, "", err
+		return reviewTurnOutcome{err: err}
 	}
 	admitted = true
 
@@ -683,10 +836,6 @@ func executeReviewTurn(
 	var modelAllowlist []string
 	if reviewerModel != "" {
 		modelAllowlist = []string{reviewerModel}
-	}
-	maxTurnSec := state.MaxTurnSeconds
-	if maxTurnSec <= 0 {
-		maxTurnSec = int(defaultReviewMaxTurnDuration / time.Second)
 	}
 	var reserved activities.ReserveGrantResult
 	if err := workflow.ExecuteActivity(shortCtx, acts.ReserveGrant, activities.ReserveGrantInput{
@@ -705,11 +854,11 @@ func executeReviewTurn(
 		Assignment: &activities.TurnAssignment{
 			CLI:                cli,
 			Model:              reviewerModel,
-			MaxLifetimeSeconds: maxTurnSec,
+			MaxLifetimeSeconds: int(maxTurn / time.Second),
 			TargetFiles:        prep.TargetFiles,
 		},
 	}).Get(ctx, &reserved); err != nil {
-		return activities.AwaitTurnCommitResult{}, false, "", err
+		return reviewTurnOutcome{err: err}
 	}
 
 	var actorUID string
@@ -720,9 +869,9 @@ func executeReviewTurn(
 		cleanActCtx := workflow.WithActivityOptions(cleanupCtx, shortAO)
 
 		reason := "completed"
-		if ctx.Err() != nil || turnSuperseded {
+		if ctx.Err() != nil || res.superseded {
 			reason = "superseded"
-		} else if retErr != nil {
+		} else if res.err != nil {
 			reason = "failed"
 		}
 		_ = workflow.ExecuteActivity(cleanActCtx, acts.RevokeGrant, activities.RevokeGrantInput{
@@ -749,11 +898,23 @@ func executeReviewTurn(
 		PRNumber:        state.PRNumber,
 		ExpectedHeadSHA: prep.HeadSHA,
 		TurnID:          turnID,
+
+		Binding:             state.Binding,
+		ReviewerRole:        "reviewer",
+		ReviewerModel:       reviewerModel,
+		InvariantBaseDigest: prep.InvariantBaseDigest,
 	}).Get(ctx, &staged); err != nil {
-		return activities.AwaitTurnCommitResult{}, false, "", err
+		return reviewTurnOutcome{err: err}
 	}
 	if staged.Superseded {
-		return activities.AwaitTurnCommitResult{}, true, staged.HeadSHA, nil
+		return reviewTurnOutcome{superseded: true, currentHeadSHA: staged.HeadSHA}
+	}
+	turn := ReviewTurn{
+		TurnID:              turnID,
+		HeadSHA:             prep.HeadSHA,
+		BasisHash:           firstNonEmpty(staged.BasisHash, prep.BasisHash),
+		RulesDigest:         firstNonEmpty(staged.RulesDigest, prep.RulesDigest),
+		InvariantBaseDigest: prep.InvariantBaseDigest,
 	}
 
 	actorCreateAttempted = true
@@ -763,7 +924,7 @@ func executeReviewTurn(
 		ActorTemplate: actorTemplate,
 		ActorName:     reserved.ActorName,
 	}).Get(ctx, &created); err != nil {
-		return activities.AwaitTurnCommitResult{}, false, "", err
+		return reviewTurnOutcome{err: err}
 	}
 	actorUID = created.ActorUID
 
@@ -774,14 +935,14 @@ func executeReviewTurn(
 		ActorName: reserved.ActorName,
 		ActorUID:  actorUID,
 	}).Get(ctx, nil); err != nil {
-		return activities.AwaitTurnCommitResult{}, false, "", err
+		return reviewTurnOutcome{err: err}
 	}
 
 	if err := workflow.ExecuteActivity(shortCtx, acts.CreateActorEgressPolicy, activities.CreateActorEgressPolicyInput{
 		Atespace:  atespace,
 		ActorName: reserved.ActorName,
 	}).Get(ctx, nil); err != nil {
-		return activities.AwaitTurnCommitResult{}, false, "", err
+		return reviewTurnOutcome{err: err}
 	}
 
 	resumeCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
@@ -797,19 +958,12 @@ func executeReviewTurn(
 		Atespace:  atespace,
 		ActorName: reserved.ActorName,
 	}).Get(ctx, nil); err != nil {
-		return activities.AwaitTurnCommitResult{}, false, "", err
+		return reviewTurnOutcome{err: err}
 	}
 
-	maxWait := defaultReviewMaxTurnDuration
-	if state.MaxTurnSeconds > 0 {
-		maxWait = time.Duration(state.MaxTurnSeconds) * time.Second
-	}
-	if maxWait > time.Hour {
-		maxWait = time.Hour
-	}
 	commitCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
-		ScheduleToCloseTimeout: maxWait,
-		StartToCloseTimeout:    maxWait,
+		ScheduleToCloseTimeout: maxTurn,
+		StartToCloseTimeout:    maxTurn,
 		HeartbeatTimeout:       30 * time.Second,
 		WaitForCancellation:    true,
 		RetryPolicy: &temporal.RetryPolicy{
@@ -824,9 +978,22 @@ func executeReviewTurn(
 		Atespace:  atespace,
 		ActorName: reserved.ActorName,
 	}).Get(ctx, &committed); err != nil {
-		return activities.AwaitTurnCommitResult{}, false, "", err
+		return reviewTurnOutcome{turn: turn, noReport: true, err: err}
 	}
-	return committed, false, "", nil
+	turn.ManifestKey, turn.ManifestSHA256, turn.Outcome = committed.ManifestKey, committed.ManifestSHA256, committed.Outcome
+	return reviewTurnOutcome{turn: turn}
+}
+
+// slotCleanupOptions makes ao last through an outage of factory-artifacts. A
+// lost request leaves the slot, or the place in the queue, to a dead turn.
+func slotCleanupOptions(ao workflow.ActivityOptions) workflow.ActivityOptions {
+	ao.ScheduleToCloseTimeout = workItemOutageWindow
+	ao.RetryPolicy = &temporal.RetryPolicy{
+		InitialInterval:    time.Second,
+		BackoffCoefficient: 2.0,
+		MaximumInterval:    time.Minute,
+	}
+	return ao
 }
 
 func firstNonEmpty(vals ...string) string {

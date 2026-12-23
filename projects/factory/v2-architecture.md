@@ -208,19 +208,22 @@ The seeds hold static `settings.json` and `config.toml` files. They turn off plu
 ```mermaid
 stateDiagram-v2
   [*] --> Prepare: webhook or reconcile signal
-  Prepare --> Publish: author approves, or a stored review fits
+  Prepare --> Publish: author approves, a stored review fits, or 3 turns gave no report
   Prepare --> Admission: review needed
   Admission --> Turn: the one slot
-  Turn --> Prepare: newer head
+  Turn --> Prepare: newer head, or no report
   Turn --> Publish: committed bundle
+  Publish --> Prepare: the PR changed
   Publish --> Idle
-  Idle --> Prepare: new head, comment, label, check or merge group
+  Idle --> Prepare: a change of the PR, a check, a merge group or the next try
   Idle --> [*]: PR closed, or 24 hours without a signal
 ```
 
-- **Signals are only wakeups:** `review-apply` reads the PR from GitHub again before it reviews and before it publishes. If Temporal refuses a signal, the receiver sends it again for up to one hour ([repair of a lost signal](ARCHITECTURE.md#state-and-wakeups)).
+- **Signals are only wakeups:** `review-apply` reads the PR from GitHub again before it reviews and before it publishes. If Temporal refuses a signal, the receiver sends it again for up to one hour, and `github-reconcile` finds a PR that changed by its `updated_at` ([repair of a lost signal](ARCHITECTURE.md#state-and-wakeups)).
 - **Shared admission:** reviews before and after the push take the one slot of `reviewer-v2` from one table, so coders cannot starve other PRs. A waiting PR goes first after 600 seconds. A review that does not ask for five minutes loses its place, so a dead one blocks nobody.
-- **Fresh at each publish:** required checks, human gates, approval of the exact head (`FACT-11`) and merge-group checks. A model re-run is a part of a new turn, so a reused review has none.
+- **Fresh at each publish:** required checks, human gates, approval of the exact head (`FACT-11`), merge-group checks and the model runs that the review names. A PR that changed after the review read it gets no check, and the run reads it again.
+- **Hold:** the merge queue does not wait for a turn. So a check that passes fails before the next turn, or during it, when the PR needs a person.
+- **Failures:** after an outage the same round starts again in 1 to 10 minutes, or at the next signal. After 3 turns in a row without a complete report, the check says "No review report", and the next turn comes after a longer wait.
 - **Reuse:** `candidate_review_v1` stores the findings of a review. It reuses findings only, and never a verdict or an approval. One prompt builder serves both reviews, and it leaves out the PR number, the URL and the pull ref. The two reviews do not share a result yet, because only the work item sets the binding name that `basis_hash` covers.
 - **`basis_hash`:** covers each input that can change a review: repository, role, model, effort, image, prompts, title, body, trusted comments, base rules, invariants at the merge base, prior findings and scope (`v2/worker/review/basis.go`). No caller fills in the effort, the image or the prior findings yet. The commit, tree, branch, merge base and author App must match too, and the coverage must be complete. Any difference starts a new review.
 
@@ -304,7 +307,6 @@ Delete a row when its work is live.
 
 | Gap | Effect now | Work |
 | --- | --- | --- |
-| Review runs | A short outage fails a review run. A review has no verdict if the model does not open each changed file, such as a binary file. Each `github-reconcile` pass then pays for another turn | HOME-1374 |
 | Later heads | A review does not get the findings of the last head, and it can block on a new medium finding in unchanged code. It also starts before the required checks pass | HOME-2529 |
 | Issue comments and blockers | The tracker client reads two fields that the API does not return. So a coder sees no comment, and "Start on merge" (`HOME-1741-1`) never releases a run. A run with an archived blocker waits for ever and keeps one of the two slots | HOME-2530 |
 | Stop and steer | The T3 commands send another operator name than the dispatcher allows, so nobody can stop or steer a run. To take work back, remove the delegate and close the PR | HOME-2519 |

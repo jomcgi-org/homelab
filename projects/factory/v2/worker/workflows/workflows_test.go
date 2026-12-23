@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/mock"
 	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/interceptor"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
@@ -46,7 +47,22 @@ func newGuardedPRReviewEnv(t *testing.T) (*testsuite.TestWorkflowEnvironment, *a
 	env.RegisterWorkflow(workflows.PRReviewWorkflow)
 	env.RegisterActivity(runnerActs)
 	env.RegisterActivity(reviewActs)
+	// The run takes the error of a mock for an outage, and tries again for ever.
+	started := 0
+	env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
+		if started++; started == 200 {
+			t.Errorf("the run started %d activities, and the last one is %s", started, info.ActivityType.Name)
+			env.CancelWorkflow()
+		}
+	})
 	return env, runnerActs, reviewActs
+}
+
+// expectClosedRead answers the round that follows the webhook of a close.
+func expectClosedRead(env *testsuite.TestWorkflowEnvironment, acts *review.ReviewApplyActivities) {
+	env.OnActivity(acts.PrepareReview, mock.Anything, mock.Anything).Return(
+		review.PrepareReviewResult{Action: review.ActionSkipClosed, Closed: true}, nil,
+	).Once()
 }
 
 func TestPRReviewWorkflowShadowModeLifecycle(t *testing.T) {
@@ -75,6 +91,7 @@ func TestPRReviewWorkflowShadowModeLifecycle(t *testing.T) {
 			TargetFiles:         []string{"pkg/a.go"},
 		}, nil,
 	).Once()
+	expectClosedRead(env, reviewActs)
 
 	env.OnActivity(runnerActs.AcquireReviewSlot, mock.Anything, mock.Anything).Run(func(_ mock.Arguments) {
 		order = append(order, "AcquireReviewSlot")
@@ -168,7 +185,7 @@ func TestPRReviewWorkflowShadowModeLifecycle(t *testing.T) {
 	if err := env.GetWorkflowResult(&out); err != nil {
 		t.Fatalf("GetWorkflowResult: %v", err)
 	}
-	if out.Status != "closed" || out.Verdict != review.VerdictApproved || !out.ShadowMode || out.ReviewRounds != 1 {
+	if out.Status != "closed" || out.Verdict != review.VerdictApproved || !out.ShadowMode || out.ReviewRounds != 2 {
 		t.Fatalf("unexpected PRReviewResult: %+v", out)
 	}
 	wantOrder := []string{"PrepareReview", "AcquireReviewSlot", "ReserveGrant", "StageReviewInputs", "CreateActor", "ActivateGrant"}
@@ -289,6 +306,7 @@ func TestPRReviewWorkflowFACT11HeadRaceCancelsRunningActor(t *testing.T) {
 			ReusedCandidateID: "cand-new",
 		}, nil,
 	).Once()
+	expectClosedRead(env, reviewActs)
 
 	turn1 := workflows.PRReviewTurnID("jomcgi-org", "homelab", 9003, "default-test-run-id", 1)
 	actor1 := activities.DeterministicActorName(turn1, 1)
@@ -390,7 +408,7 @@ func TestPRReviewWorkflowFACT11HeadRaceCancelsRunningActor(t *testing.T) {
 	if err := env.GetWorkflowResult(&out); err != nil {
 		t.Fatalf("GetWorkflowResult: %v", err)
 	}
-	if out.HeadSHA != "head-new" || out.Verdict != review.VerdictApproved || out.ReviewRounds != 2 {
+	if out.HeadSHA != "head-new" || out.Verdict != review.VerdictApproved || out.ReviewRounds != 3 {
 		t.Fatalf("unexpected head-race result: %+v", out)
 	}
 	env.AssertExpectations(t)
@@ -404,6 +422,7 @@ func TestPRReviewWorkflowFACT11HeadRaceCancelsQueuedAdmission(t *testing.T) {
 	})).Return(
 		review.PrepareReviewResult{Action: review.ActionReview, Owner: "jomcgi-org", Repo: "homelab", PRNumber: 9004, HeadSHA: "head-q1"}, nil,
 	).Once()
+	expectClosedRead(env, reviewActs)
 
 	var admitCancelled atomic.Bool
 	env.SetOnActivityCanceledListener(func(info *activity.Info) {

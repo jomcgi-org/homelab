@@ -66,10 +66,14 @@ func BuildReviewPrompt(in PromptInput) string {
 		sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 		b.WriteString("\n## Changed Files\n\n")
 		for _, f := range files {
+			lines := fmt.Sprintf("+%d/-%d", f.Additions, f.Deletions)
+			if strings.TrimSpace(f.Patch) == "" {
+				lines += ", no diff"
+			}
 			if f.PreviousPath != "" && f.PreviousPath != f.Path {
-				fmt.Fprintf(&b, "- %s (%s from %s, +%d/-%d)\n", f.Path, f.Status, f.PreviousPath, f.Additions, f.Deletions)
+				fmt.Fprintf(&b, "- %s (%s from %s, %s)\n", f.Path, f.Status, f.PreviousPath, lines)
 			} else {
-				fmt.Fprintf(&b, "- %s (%s, +%d/-%d)\n", f.Path, f.Status, f.Additions, f.Deletions)
+				fmt.Fprintf(&b, "- %s (%s, %s)\n", f.Path, f.Status, lines)
 			}
 		}
 		const maxPromptPatchBytes = 256 * 1024
@@ -130,6 +134,8 @@ func BuildReviewPrompt(in PromptInput) string {
 	b.WriteString("An automated verification harness computes `coverage.json` strictly from your `Read` tool calls.\n")
 	b.WriteString("You MUST call the `Read` tool on EVERY SINGLE non-removed file listed under `## Changed Files` (`/workspace/<path>`) — including small, config, and test files whose diff appears above.\n")
 	b.WriteString("Any non-removed changed file that you do not open with the `Read` tool is recorded in `skipped_files` and automatically fails the review turn.\n")
+	b.WriteString("This includes each file marked `no diff`, such as a binary file, a renamed file or a file with too many changes. Its line counts can be wrong. For a binary file that `Read` cannot show, one call is enough.\n")
+	b.WriteString("Report each other part of the change that you did not read as `unreviewed` at high, and name the paths.\n")
 
 	b.WriteString("\n## Output Contract\n\n")
 	b.WriteString("After calling `Read` on every non-removed changed file under `/workspace/<path>`, output a single JSON findings report matching:\n")
@@ -152,6 +158,7 @@ var PromptFingerprint = sync.OnceValue(func() string {
 			RulesDigest: "rules-digest",
 			ChangedFiles: []PullRequestFile{
 				{Path: "a.go", Status: "modified", Additions: 10, Deletions: 2},
+				{Path: "b.tgz", Status: "added"},
 			},
 		},
 		{

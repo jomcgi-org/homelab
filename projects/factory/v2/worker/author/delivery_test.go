@@ -117,6 +117,7 @@ func TestGetPullRequestReadsTheDelivery(t *testing.T) {
 		"later review passed":      {onHead(reviewCheck("COMPLETED", "SUCCESS", "No blocking findings", "", "09:10:00"), redReview), PullRequestRecord{}},
 		"review waits for CI":      {onHead(reviewCheck("COMPLETED", "FAILURE", "Waiting for required checks", "Pending required checks: pr-checks", "09:00:00")), PullRequestRecord{}},
 		"review waits for a human": {onHead(reviewCheck("COMPLETED", "FAILURE", "Waiting for human approval on this exact head", "", "09:00:00")), PullRequestRecord{Held: true}},
+		"review has no report":     {onHead(reviewCheck("COMPLETED", "FAILURE", "No review report", "", "09:00:00")), PullRequestRecord{Held: true}},
 		"cancelled check":          {onHead(reviewCheck("COMPLETED", "CANCELLED", "", "", "09:00:00")), PullRequestRecord{}},
 		"queued": {
 			`{"mergeQueueEntry": {"state": "AWAITING_CHECKS"}, ` + removal("failed_checks", rollup())[1:],

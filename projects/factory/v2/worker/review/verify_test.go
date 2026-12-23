@@ -184,7 +184,7 @@ func TestModelVerifierSidecarIntegration(t *testing.T) {
 				Head:   req.Head,
 				Mode:   req.Mode,
 				Config: req.Config,
-				Status: "ok",
+				Status: "complete",
 			})
 		case "viol.cfg":
 			_ = json.NewEncoder(w).Encode(review.ModelVerifyReceipt{
@@ -200,7 +200,7 @@ func TestModelVerifierSidecarIntegration(t *testing.T) {
 				Head:   "different-head",
 				Mode:   req.Mode,
 				Config: req.Config,
-				Status: "ok",
+				Status: "complete",
 			})
 		case "bad_viol.cfg":
 			_ = json.NewEncoder(w).Encode(review.ModelVerifyReceipt{
@@ -220,7 +220,7 @@ func TestModelVerifierSidecarIntegration(t *testing.T) {
 
 	// Busy 503 retries and succeeds.
 	rec, err := verifier.Verify(ctx, review.ModelVerifyRequest{Head: "h1", Mode: "check", Config: "busy.cfg"})
-	if err != nil || rec.Status != "ok" {
+	if err != nil || rec.Status != "complete" {
 		t.Fatalf("busy retry Verify = (%+v, %v)", rec, err)
 	}
 
@@ -313,6 +313,7 @@ func TestCheckVerdictReadsThePublishedCheck(t *testing.T) {
 		review.VerdictWaitingCI:        {PendingRequiredChecks: []string{"pr-checks"}},
 		review.VerdictWaitingHumanGate: {Gate: gate, RequiredChecksGreen: true},
 		review.VerdictChangesRequested: {Gate: gate, Findings: defect, RequiredChecksGreen: true},
+		review.VerdictNoReport:         {NoReport: "coverage status is \"partial\"", Findings: defect, Gate: gate},
 	} {
 		v := review.ComputeVerdict(in)
 		if got := review.CheckVerdict(&review.CheckRun{Conclusion: v.Conclusion, Title: v.Title, Summary: v.Summary}); v.Verdict != want || got != want {

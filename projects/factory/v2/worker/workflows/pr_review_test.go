@@ -3,6 +3,7 @@ package workflows_test
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -85,7 +86,7 @@ func TestPRReviewWorkflowMergeGroupChecksRequestedAndDestroyed(t *testing.T) {
 		}, nil,
 	).Once()
 
-	// Signal 2: merge_group destroyed clears mergeGroupHead even if a stale MergeGroupHead is carried.
+	// Signal 2: merge_group destroyed names no group, so the run keeps the last one.
 	env.RegisterDelayedCallback(func() {
 		env.SignalWorkflow(workflows.SignalPRHeadUpdated, workflows.PRHeadSignal{
 			HeadSHA:        "",
@@ -96,9 +97,9 @@ func TestPRReviewWorkflowMergeGroupChecksRequestedAndDestroyed(t *testing.T) {
 		})
 	}, 2*time.Second)
 
-	// Round 3: PrepareReview and VerifyAndPublishReview receive cleared MergeGroupHead == "".
+	// Round 3: PrepareReview and VerifyAndPublishReview get the same group again.
 	env.OnActivity(reviewActs.PrepareReview, mock.Anything, mock.MatchedBy(func(in review.PrepareReviewInput) bool {
-		return in.ReviewRound == 3 && in.ExpectedHeadSHA == prHeadSHA && in.MergeGroupHead == ""
+		return in.ReviewRound == 3 && in.ExpectedHeadSHA == prHeadSHA && in.MergeGroupHead == mgHeadSHA
 	})).Return(
 		review.PrepareReviewResult{
 			Action:               review.ActionAuthorApproved,
@@ -111,7 +112,7 @@ func TestPRReviewWorkflowMergeGroupChecksRequestedAndDestroyed(t *testing.T) {
 		}, nil,
 	).Once()
 	env.OnActivity(reviewActs.VerifyAndPublishReview, mock.Anything, mock.MatchedBy(func(in review.VerifyAndPublishInput) bool {
-		return in.ReviewRound == 3 && in.ExpectedHeadSHA == prHeadSHA && in.MergeGroupHead == ""
+		return in.ReviewRound == 3 && in.ExpectedHeadSHA == prHeadSHA && in.MergeGroupHead == mgHeadSHA
 	})).Return(
 		review.VerifyAndPublishResult{
 			HeadSHA:             prHeadSHA,
@@ -235,26 +236,34 @@ func TestPRReviewTurnIDScopedByRunIDAndReconcileRechecksWaitingCI(t *testing.T) 
 	env.AssertExpectations(t)
 }
 
-// The reconcile pass names a merge group whose own webhook got lost.
-func TestPRReviewWorkflowTakesAMergeGroupFromTheReconcilePass(t *testing.T) {
+// The request of a merge group can come late, so the last one can be about an
+// old group. The run publishes on the last five.
+func TestPRReviewPublishesOnTheLastMergeGroups(t *testing.T) {
 	env, _, reviewActs := newGuardedPRReviewEnv(t)
+	groups := func(last string, earlier []string) string {
+		return strings.Join(append([]string{last}, earlier...), " ")
+	}
+	var read, published []string
 	env.OnActivity(reviewActs.PrepareReview, mock.Anything, mock.Anything).Return(
-		review.PrepareReviewResult{Action: review.ActionAuthorApproved, HeadSHA: "head", AuthorApproved: true}, nil)
-	var groups []string
+		func(_ context.Context, in review.PrepareReviewInput) (review.PrepareReviewResult, error) {
+			read = append(read, groups(in.MergeGroupHead, in.EarlierGroups))
+			return review.PrepareReviewResult{Action: review.ActionAuthorApproved, HeadSHA: "head", AuthorApproved: true}, nil
+		})
 	env.OnActivity(reviewActs.VerifyAndPublishReview, mock.Anything, mock.Anything).Return(
 		func(_ context.Context, in review.VerifyAndPublishInput) (review.VerifyAndPublishResult, error) {
-			groups = append(groups, in.MergeGroupHead)
+			published = append(published, groups(in.MergeGroupHead, in.EarlierGroups))
 			return review.VerifyAndPublishResult{HeadSHA: "head", Verdict: review.VerdictAuthorApproved, Conclusion: review.ConclusionSuccess}, nil
 		})
-	env.RegisterDelayedCallback(func() {
-		env.SignalWorkflow(workflows.SignalPRHeadUpdated, workflows.PRHeadSignal{
-			HeadSHA: "head", EventKind: "pull_request", Action: "reconcile", MergeGroupHead: "group",
-		})
-	}, time.Second)
+	for n, group := range []string{"g1", "g2", "g3", "g2", "g4", "g5", "g6"} {
+		env.RegisterDelayedCallback(func() {
+			env.SignalWorkflow(workflows.SignalPRHeadUpdated, workflows.PRHeadSignal{EventKind: "merge_group", Action: "checks_requested", MergeGroupHead: group})
+		}, time.Duration(n+1)*time.Second)
+	}
 	env.ExecuteWorkflow(workflows.PRReviewWorkflow, workflows.PRReviewInput{
 		Owner: "jomcgi-org", Repo: "homelab", PRNumber: 10293, HeadSHA: "head", IdleTimeoutSeconds: 10,
 	})
-	if err, want := env.GetWorkflowError(), []string{"", "group"}; err != nil || !slices.Equal(groups, want) {
-		t.Errorf("published for the merge groups %q, %v, want %q", groups, err, want)
+	want := []string{"", "g1", "g2 g1", "g3 g1 g2", "g2 g1 g3", "g4 g1 g3 g2", "g5 g1 g3 g2 g4", "g6 g3 g2 g4 g5"}
+	if err := env.GetWorkflowError(); err != nil || !slices.Equal(read, want) || !slices.Equal(published, want) {
+		t.Errorf("read the merge groups %q and published on %q, %v, want %q", read, published, err, want)
 	}
 }

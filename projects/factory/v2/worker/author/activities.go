@@ -566,7 +566,7 @@ func (a *AuthorApplyActivities) EvaluatePrePushReview(ctx context.Context, in Ev
 	if parseErr != nil {
 		return EvaluatePrePushReviewResult{
 			Passed:           false,
-			CoverageComplete: coverageComplete,
+			CoverageComplete: false,
 			Summary:          fmt.Sprintf("invalid pre-push result.json: %v", parseErr),
 		}, nil
 	}
@@ -633,16 +633,7 @@ func parsePrePushReviewResult(raw []byte) (review.ReviewReport, error) {
 	if err := json.Unmarshal(raw, &envelope); err == nil && strings.TrimSpace(envelope.FinalText) != "" {
 		return review.ParseReviewReport(envelope.FinalText)
 	}
-	var direct review.ReviewReport
-	if err := json.Unmarshal(raw, &direct); err != nil {
-		return review.ReviewReport{}, err
-	}
-	for i := range direct.Findings {
-		if direct.Findings[i].Kind == "" {
-			direct.Findings[i].Kind = review.KindDefect
-		}
-	}
-	return direct, nil
+	return review.ParseReviewReport(string(raw))
 }
 
 // PublishVerifiedBundle fences the push and PR creation under monotonic
