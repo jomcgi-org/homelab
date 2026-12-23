@@ -2,8 +2,10 @@
 
 | Alert | Fires when |
 | --- | --- |
-| `FactoryWorkerWaitNotHolding` | The connector's send wait recorded a `timeout` or `unknown` in the last 15 min: a send went with no free worker, or with no fresh capacity row. A pool at zero can then fail the send with "no worker has room". Check the reaper and the pool's HPA ([verify steps](../../../../../factory/ARCHITECTURE.md#worker-pool-autoscaling)). It stays on for 15 min more, so bursts with short gaps are one alert |
-| `FactoryStuckTurnDeleteRefused` | kagent refused 3 or more force deletes of stuck turns in 30 min, for 15 min. Each such run keeps its coder slot. On 2026-12-04 the cause was Substrate `DeleteActor` failing with `no atelet pod found on node` (HOME-1516): check that an atelet runs on the actor's node |
-| `FactorySessionDeletesRefused` | A kagent session delete has been refused for over an hour, for 15 min. The session keeps its actor and snapshot. Read the ate-api-server `DeleteActor` error for one session |
-| `FactoryRecoveryHoldUnattested` | A recovery hold has waited over an hour for a fencing attestation, for 5 min. The connector attests a hold itself once kagent reports every session it covers deleted, and deletes a lifecycle hold's idle sessions first (HOME-1557). It gave up after 5 checks, so no session was deleted. Run `connector recovery inspect <issue>`, fence the session, then attest by hand with `connector recovery confirm-fenced` |
-| `FactoryNoRunnableWork` | For 2 h, the connector had no runnable run and fewer than 8 busy coder runs. Every delegated item already has a run, so claims come back empty and capacity sits idle (HOME-1634, 2026-12-04). Check the delegated Todo items, the admission holds (`factory_connector_held_runs`) and the planner breakers (`FactoryPlannerBreakerOpen`), then delegate ready Backlog items: a countable Done-when list from a trusted editor, no open blockers, no human assignee, no `deferred` label |
+| `FactoryConnectorStalled` | Runnable runs of the v1 connector waited 30 min without an accepted send (critical) |
+
+Factory v2 replaced the connector, and nothing exports its metrics now. So this
+alert cannot fire. It stays until its invariant `HOME-571-1` is retired
+([HOME-2513](https://factory-plan.jomcgi.dev/factory/issue/HOME-2513)). The
+alerts for v2 are in [factory-v2](factory-v2.md),
+[factory-v2-runs](factory-v2-runs.md) and [actor-starts](actor-starts.md).

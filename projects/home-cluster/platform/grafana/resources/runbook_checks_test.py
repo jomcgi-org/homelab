@@ -213,21 +213,7 @@ RESUMES = 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-ser
             {f"factory_connector_runnable_runs{{{CONNECTOR}}}": "0x10"},
             PASS,
         ),
-        (
-            "FactoryUnresolvedPRCreate",
-            {},
-            {
-                f"factory_connector_oldest_pr_create_timestamp_seconds{{{CONNECTOR}}}": "0x10"
-            },
-            PASS,
-        ),
         ("FactoryItsaplanOutage", {}, {f"up{{{CONNECTOR}}}": "1x10"}, PASS),
-        (
-            "FactoryMergeQueueNeedsPerson",
-            {},
-            {f"factory_connector_merge_queue_parks_total{{{CONNECTOR}}}": "0x10"},
-            PASS,
-        ),
     ],
 )
 def test_page_state(alert, labels, series, expected, tmp_path):
