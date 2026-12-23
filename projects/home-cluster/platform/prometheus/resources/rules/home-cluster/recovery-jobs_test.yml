@@ -8,6 +8,8 @@ tests:
         values: "1x17"
       - series: 'kube_cronjob_created{namespace="factory-db-drill",cronjob="factory-db-restore"}'
         values: "1 stale _x15 1"
+      - series: 'kube_cronjob_created{namespace="temporal-db-drill",cronjob="temporal-db-restore"}'
+        values: "1 stale _x15 1"
       - series: 'kube_cronjob_created{namespace="home-assistant",cronjob="backup-home-assistant"}'
         values: "1x17"
       - series: 'kube_cronjob_created{namespace="home-assistant",cronjob="backup-zigbee2mqtt"}'
@@ -30,6 +32,16 @@ tests:
               summary: 'CronJob factory-db-restore does not exist in namespace factory-db-drill'
               action: 'Find the commit or the Argo CD sync that removed it, and restore it.'
               graph: 'count(kube_cronjob_created{namespace="factory-db-drill",cronjob="factory-db-restore"}) or vector(0)'
+              threshold: '1'
+              runbook: "https://factory-runbooks.jomcgi.dev/RecoveryCronJobMissing"
+          - exp_labels:
+              namespace: temporal-db-drill
+              cronjob: temporal-db-restore
+              severity: warning
+            exp_annotations:
+              summary: 'CronJob temporal-db-restore does not exist in namespace temporal-db-drill'
+              action: 'Find the commit or the Argo CD sync that removed it, and restore it.'
+              graph: 'count(kube_cronjob_created{namespace="temporal-db-drill",cronjob="temporal-db-restore"}) or vector(0)'
               threshold: '1'
               runbook: "https://factory-runbooks.jomcgi.dev/RecoveryCronJobMissing"
           - exp_labels:

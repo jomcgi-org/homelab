@@ -7,6 +7,7 @@ groups:
         expr: |
           (
             absent(kube_cronjob_created{namespace="factory-db-drill",cronjob="factory-db-restore"})
+            or absent(kube_cronjob_created{namespace="temporal-db-drill",cronjob="temporal-db-restore"})
             or absent(kube_cronjob_created{namespace="home-assistant",cronjob="backup-home-assistant"})
             or absent(kube_cronjob_created{namespace="home-assistant",cronjob="backup-zigbee2mqtt"})
           )
