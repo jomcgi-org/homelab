@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -21,6 +22,7 @@ import (
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/fixture"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/meter"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/verdict"
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/walks"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/warnings"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -535,6 +537,59 @@ func TestOpenAPIMatchesCode(t *testing.T) {
 	}
 	if got := strings.Join(schemas["Verdict"].Enum, ","); got != strings.Join(want, ",") {
 		t.Errorf("Verdict = %s, code %v", got, want)
+	}
+}
+
+// The contract requires each field of a car-free answer's access, and its note.
+func TestCarFreeAnswerMatchesTheContract(t *testing.T) {
+	svc := fixture.Service(true)
+	svc.AccessData = func() *walks.AccessSnapshot {
+		return &walks.AccessSnapshot{
+			Version: walks.AccessVersion, Dates: []string{"2026-10-20"}, Stops: []walks.BusStop{{Name: "Road End", Lat: 57.17, Lon: -3.67}},
+			Walks: map[string][]walks.BusLink{"wh-meall-a-bhuachaille": {
+				{Days: []int{0}, From: []walks.Boarding{{Leave: "06:30:00"}}, Services: []string{"12"}, Arrive: "07:00:00", Depart: "19:00:00"},
+			}},
+		}
+	}
+	h, err := New(svc, meter.New(prometheus.NewRegistry()), slog.New(slog.DiscardHandler), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := get(t, h, "/v1/plan?lat=57.19&lon=-3.83&from=2026-10-20&to=2026-10-20&activities=walk&car_free=true")
+	var answer struct {
+		Data struct {
+			Days []struct {
+				Walks []struct{ Access map[string]any }
+			}
+		}
+	}
+	var spec struct {
+		Components struct {
+			Schemas struct {
+				Walk struct {
+					Properties struct {
+						Access struct {
+							Required   []string
+							Properties map[string]struct{ Const string }
+						}
+					}
+				}
+			}
+		}
+	}
+	if err := errors.Join(json.Unmarshal(rec.Body.Bytes(), &answer), json.Unmarshal(openAPI, &spec)); err != nil {
+		t.Fatal(err)
+	}
+	if len(answer.Data.Days) != 1 || len(answer.Data.Days[0].Walks) != 1 {
+		t.Fatalf("no car-free walk in %s", rec.Body)
+	}
+	access, want := answer.Data.Days[0].Walks[0].Access, spec.Components.Schemas.Walk.Properties.Access
+	fields := slices.Sorted(maps.Keys(access))
+	if slices.Sort(want.Required); !slices.Equal(fields, want.Required) || !slices.Equal(fields, slices.Sorted(maps.Keys(want.Properties))) {
+		t.Errorf("access has %v, and the contract has %v and requires %v", fields, slices.Sorted(maps.Keys(want.Properties)), want.Required)
+	}
+	if note := want.Properties["note"].Const; note == "" || access["note"] != note {
+		t.Errorf("note = %v, contract %q", access["note"], note)
 	}
 }
 

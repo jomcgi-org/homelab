@@ -96,6 +96,26 @@ job leaves the bucket and its historical Parquet objects in Garage.
 The optional `transport.enabled` CronJob reads the current Garage walk
 snapshot and the anonymous [BODS Scotland GTFS timetable](https://data.bus-data.dft.gov.uk/timetable/download/gtfs-file/scotland/).
 It writes `public-transport.json` in the hikes bucket with credit **BODS Scotland (OGL)**.
-Each walk ID maps to its nearest served bus stop within 1 km. Schema version 2 keys each stop’s timetable by ISO service date. It covers
-the seven dates beginning on the run date and includes calendar exceptions. It takes the calls from 04:00 to 03:59 the next morning, which GTFS
-writes as 27:59. A feed without a bus at any walk fails the job. Such a failure, or disabling the job, retains its last object.
+
+For each walk and each of the seven dates from the run date, the job looks for
+places with a direct bus or coach to the walk and one back. A place is a square of
+0.01 degrees of latitude by 1/60 degree of longitude, which is about 1 km. Schema
+version 3 has, for each place, the first bus there and the last one back, and the
+stop where that first bus leaves. That stop, and the one where the last bus sets the
+person down, are at least 2 km from the start of the walk. The two stops at the walk
+are at most 1 km from it. Dates and places with the same two buses share a link, which
+names its dates and stops by index.
+
+The first bus arrives from 04:00 to 11:59. The last one leaves from 18:00 to 03:59 the
+next morning, which GTFS writes as 27:59. The stop for the way back can be across the
+road and over the border of a square, so a bus back also counts when it stops at most
+a quarter of a square outside the place. The job includes calendar exceptions. A feed
+without a bus to any walk and back fails the job. Such a failure, or disabling the
+job, retains its last object.
+
+**Why.** Schema version 2 had the first and the last call at the nearest stop of a
+walk. A stop is one side of a road, so its last bus can go away from home, and
+nothing said where a person gets on. In the timetable for the week from 2027-01-11,
+it gave 3,250 walk-days. On 75 of them there is no way there and back. On 364 more
+the start window held for no place at all, and on 132 of those it was over an hour
+too wide. It also missed 973 walk-days that have a way there and back.

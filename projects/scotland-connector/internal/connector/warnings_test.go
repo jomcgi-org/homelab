@@ -2,6 +2,7 @@ package connector_test
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -303,22 +304,37 @@ func TestEmptyPlanSpeaksForEveryWalk(t *testing.T) {
 	}
 }
 
-// The nearest undecided walk can be in a region without the warning.
+// The nearest undecided walk can be in a region without the warning. In a car-free plan
+// the walk that the warning covers can start at the point or have a bus.
 func TestEmptyPlanKeepsTheWarningOfAnotherRegion(t *testing.T) {
+	const date = "2026-10-20"
 	for first := range 2 {
-		svc := fixture.Service(true)
-		ds := fixture.WalkDataset()
-		ds.HourlyUntil = time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC)
-		ds.Walks[first].WarningRegion = "he"
-		svc.Walks = fixture.WalkSource{DS: ds}
-		snap := warningSnapshot("Amber")
-		svc.WarningsData = warningSource{snap}
-		e, err := svc.Plan(connector.PlanParams{Lat: f(57.19), Lon: f(-3.83), From: s("2026-10-20"), To: s("2026-10-20"), Activities: []string{"walk"}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if day := e.Data.(connector.PlanResult).Days[0]; len(day.Walks) != 0 || !strings.Contains(day.WalkNote, snap.Regions[2].Items[0].Description) {
-			t.Errorf("walk %d outside the warning: %d walks, note %q", first, len(day.Walks), day.WalkNote)
+		for _, byBus := range [][]int{nil, {}, {0}, {1}, {0, 1}} {
+			svc := fixture.Service(true)
+			ds := fixture.WalkDataset()
+			ds.HourlyUntil = time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC)
+			ds.Walks[first].WarningRegion = "he"
+			access := buses("", 57.4, -3.83, date, "08:00:00", "21:30:00", 0)
+			for i := range ds.Walks {
+				w := &ds.Walks[i]
+				if slices.Contains(byBus, i) {
+					w.Lat, w.Lon = 57.4, -3.83
+					access.Walks[w.ID] = access.Walks[""]
+				} else if byBus != nil {
+					w.Lat, w.Lon = 57.19, -3.83
+				}
+			}
+			svc.Walks = fixture.WalkSource{DS: ds}
+			svc.AccessData = func() *walks.AccessSnapshot { return access }
+			snap := warningSnapshot("Amber")
+			svc.WarningsData = warningSource{snap}
+			e, err := svc.Plan(connector.PlanParams{Lat: f(57.19), Lon: f(-3.83), From: s(date), To: s(date), Activities: []string{"walk"}, CarFree: byBus != nil})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if day := e.Data.(connector.PlanResult).Days[0]; len(day.Walks) != 0 || !strings.Contains(day.WalkNote, snap.Regions[2].Items[0].Description) {
+				t.Errorf("walk %d outside the warning, by bus %v: %d walks, note %q", first, byBus, len(day.Walks), day.WalkNote)
+			}
 		}
 	}
 }

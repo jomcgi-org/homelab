@@ -65,10 +65,16 @@ def test_plan_car_free_access():
     schema = defs["Walk"]["properties"]["access"]
     Draft202012Validator(schema).validate(
         {
-            "stop": "Trailhead",
+            "from": "Bus Station",
+            "from_lat": 57.48,
+            "from_lon": -4.22,
+            "from_point_km": 0.4,
+            "leave": "07:00:00",
             "services": ["12"],
-            "arrive": "07:00:00",
+            "stop": "Road End",
+            "arrive": "07:50:00",
+            "depart_stop": "Road End",
             "depart": "19:00:00",
-            "note": "timetable, not live",
+            "note": "first bus there and last bus back; timetable, not live",
         }
     )

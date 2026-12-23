@@ -1,11 +1,11 @@
 package connector
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -213,7 +213,8 @@ func has(list []string, v string) bool {
 	return false
 }
 
-// walkCandidate is a walk with its offer on the day, ranked by its verdict.
+// walkCandidate is a walk with its offer on the day. The rank is that of its verdict,
+// and a walk whose bus does not leave near the point comes after all others.
 type walkCandidate struct {
 	offer  offer
 	access *WalkAccess
@@ -260,34 +261,38 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 	}
 	var top []walkCandidate // the best q.Limit that fit, best first
 	var unknown *walks.Walk
-	var warned, started bool // a warning covers unknown; some good hours are over
+	var warned bool        // a warning covers unknown
+	var started, gone bool // some good hours are over, and some first buses have left
 	var warningExclusion string
 	screen := firstScreen(screens)
 	ask := walkAsk{lim: q.WeatherLimits.walks(), warnings: screen}
+	// An Amber or Red warning makes an undecided day a no. The note says both, so it
+	// speaks for a walk that the warning covers.
+	undecided := func(w *walks.Walk, v verdict.Verdict) {
+		if unknown == nil || v == verdict.No && !warned {
+			unknown, warned = w, v == verdict.No
+		}
+	}
 	for _, c := range inRange {
 		w := c.w
 		d := ds.DayWithin(w, day, now, ask.lim)
 		started = started || d.Started
-		if q.CarFree {
-			if d.Best == nil {
-				if _, ok := access.Walks[w.ID]; ok && w.Verdict(d) == verdict.Unknown {
-					unknown = w
-				}
-				continue
-			}
-			stop, earliest, latest := accessFor(access, w, d.Best.Start)
-			if stop == nil {
-				continue
-			}
-			o, fits := reachableSpell(ds, w, d, now, ask, earliest, latest)
+		far := false
+		// A person at the point goes to a walk near it on foot.
+		if q.CarFree && c.dist > nearStopKm {
+			ways, left := busWays(access, w, day, now, q.Lat, q.Lon)
+			gone = gone || left
+			o, way, fits := byBus(ds, w, d, now, ask, ways)
 			if !fits {
 				// Hours past the forecast may still hold a slot between the buses.
-				if w.Horizon(ds.HourlyUntil).Before(lastGoodEnd(w, day, latest)) {
-					unknown = w
+				until := w.Horizon(ds.HourlyUntil)
+				if slices.ContainsFunc(ways, func(b busWay) bool { return until.Before(lastGoodEnd(w, day, b.latest)) }) {
+					v, _ := screen.walk(day, w, walks.Assessment{Verdict: verdict.Unknown})
+					undecided(w, v)
 				}
 				continue
 			}
-			c.access, c.offer = stop, o
+			c.offer, c.access, far = o, way.access(access), !way.near()
 		} else {
 			c.offer = ask.open(ds, w, d)
 		}
@@ -295,15 +300,16 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 		if warningExclusion == "" && (weather == verdict.Go || weather == verdict.Marginal) && (v == verdict.No || v == verdict.Unknown) {
 			warningExclusion = c.offer.Why
 		}
-		// An Amber or Red warning makes an undecided day a no. The note says
-		// both, so it speaks for a walk that the warning covers.
-		if weather == verdict.Unknown && (unknown == nil || v == verdict.No && !warned) {
-			unknown, warned = w, v == verdict.No
+		if weather == verdict.Unknown {
+			undecided(w, v)
 		}
 		if v != verdict.Go && v != verdict.Marginal {
 			continue
 		}
 		c.rank, c.good = v.Rank(), c.offer.day.Best.GoodHours
+		if far {
+			c.rank += 2
+		}
 		top = append(top, c)
 	}
 	switch {
@@ -327,7 +333,11 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 		_, why := screen.walk(day, unknown, weather)
 		return nil, why
 	case len(top) == 0 && q.CarFree:
-		return nil, "No walk fits both the timetable and walking conditions."
+		why := "No walk fits both the timetable and walking conditions."
+		if gone {
+			why += " Some first buses have left, and later ones are not in the data."
+		}
+		return nil, why
 	case len(top) == 0:
 		why := fmt.Sprintf("None of the %d walks starting within %.0f km", len(inRange), q.RadiusKm)
 		if q.WalkFilter != (WalkFilter{}) {
@@ -601,67 +611,131 @@ func (s *Service) Plan(p PlanParams) (*Envelope, error) {
 	return &Envelope{NoStore: q.CarFree || screen != nil || (s.RoadworksData != nil && has(q.Activities, ActivityWalk)), Data: res, Meta: meta, ETag: etag(parts...), Results: results}, nil
 }
 
+// WalkAccess is the first bus to a walk and the last one back, without a change.
 type WalkAccess struct {
-	Stop     string   `json:"stop"`
-	Services []string `json:"services"`
-	Arrive   string   `json:"arrive"`
-	Depart   string   `json:"depart"`
-	Note     string   `json:"note"`
+	From        string   `json:"from"`
+	FromLat     float64  `json:"from_lat"`
+	FromLon     float64  `json:"from_lon"`
+	FromPointKm float64  `json:"from_point_km"`
+	Leave       string   `json:"leave"`
+	Services    []string `json:"services"`
+	Stop        string   `json:"stop"`
+	Arrive      string   `json:"arrive"`
+	DepartStop  string   `json:"depart_stop"`
+	Depart      string   `json:"depart"`
+	Note        string   `json:"note"`
 }
 
-// nextMorning is 04:00 on the date after the service day. A later departure is
-// the next morning's bus, which is no way home for a day walk.
-const nextMorning = 28 * time.Hour
+// nearStopKm is how far a person goes on foot to a bus from the point of a plan.
+const nearStopKm = 2.0
 
-// busClock reads a GTFS time as the time since its service day started. The
-// hour passes 24 for a bus after midnight: 24:07:00 is 00:07 on the next date.
-func busClock(clock string) (time.Duration, bool) {
-	hour, rest, _ := strings.Cut(clock, ":")
-	h, err := strconv.ParseUint(hour, 10, 8)
-	past, err2 := time.Parse("04:05", rest)
-	if err != nil || err2 != nil {
-		return 0, false
-	}
-	return time.Duration(h)*time.Hour + time.Duration(past.Minute())*time.Minute + time.Duration(past.Second())*time.Second, true
+// A busWay is a way to a walk and back by bus from the point of a plan.
+type busWay struct {
+	link             *walks.BusLink
+	from             walks.Boarding // the nearest to the point of its places
+	km               float64        // from the point to that stop
+	earliest, latest time.Time      // the first and the last minute at which the walk can start
 }
 
-func accessFor(snapshot *walks.AccessSnapshot, w *walks.Walk, serviceDate time.Time) (*WalkAccess, time.Time, time.Time) {
-	stop := snapshot.Walks[w.ID]
-	local := serviceDate.In(lightLondon)
-	day := stop.Days[local.Format(time.DateOnly)]
-	if stop.ID == "" || len(day.Routes) == 0 {
-		return nil, time.Time{}, time.Time{}
+func (b busWay) near() bool { return b.km <= nearStopKm }
+
+// spare is the time that the buses leave, in hours, less the way on foot from the point
+// to the first stop and back.
+func (b busWay) spare() float64 { return b.latest.Sub(b.earliest).Hours() - b.km/2 }
+
+func (b busWay) access(s *walks.AccessSnapshot) *WalkAccess {
+	from := s.Stops[b.from.Stop]
+	return &WalkAccess{
+		From: from.Name, FromLat: from.Lat, FromLon: from.Lon, FromPointKm: b.km, Leave: b.from.Leave,
+		Services: b.link.Services, Stop: s.Stops[b.link.Stop].Name, Arrive: b.link.Arrive, DepartStop: s.Stops[b.link.DepartStop].Name, Depart: b.link.Depart,
+		Note: "first bus there and last bus back; timetable, not live",
 	}
-	arrive, ok := busClock(day.Arrival)
-	depart, ok2 := busClock(day.Departure)
-	// Estimate each stop-to-trailhead transfer at 4 km/h. The bounds refuse a
-	// negative distance and one that a duration cannot hold.
-	hours := stop.Distance / 4000
-	// Morning ends at noon and evening starts at 18:00 UK local time.
-	if !ok || !ok2 || arrive >= 12*time.Hour || depart < 18*time.Hour || depart >= nextMorning || !(hours >= 0 && hours < 24) {
-		return nil, time.Time{}, time.Time{}
-	}
+}
+
+// busWays has the ways to a walk and back on a day. Those from near the point come
+// first, with the most spare time before the rest. The others follow by distance. A
+// stop whose first bus has left at now does not count, and gone reports one.
+func busWays(s *walks.AccessSnapshot, w *walks.Walk, day int32, now time.Time, lat, lon float64) (ways []busWay, gone bool) {
 	// A GTFS service day starts twelve hours before noon, which is not
 	// midnight on a clock-change day.
-	y, m, d := local.Date()
+	y, m, d := time.Unix(int64(day)*86400, 0).UTC().Date()
 	start := time.Date(y, m, d, 12, 0, 0, 0, lightLondon).Add(-12 * time.Hour)
-	arrival, departure := start.Add(arrive), start.Add(depart)
-	// Round inward to whole minutes so neither bus coincides with the
-	// required transfer.
-	transfer := time.Duration(hours * float64(time.Hour))
-	earliest := arrival.Add(transfer).Truncate(time.Minute).Add(time.Minute)
-	latest := departure.Add(-transfer - time.Duration(w.DurationH*float64(time.Hour)) - time.Nanosecond).Truncate(time.Minute)
-	if earliest.After(latest) {
-		return nil, time.Time{}, time.Time{}
+	// A person walks between a stop and the start at 4 km/h.
+	transfer := func(stop int) time.Duration {
+		return time.Duration(w.DistanceKm(s.Stops[stop].Lat, s.Stops[stop].Lon) / 4 * float64(time.Hour))
 	}
-	return &WalkAccess{Stop: stop.Name, Services: day.Routes, Arrive: day.Arrival, Depart: day.Departure, Note: "timetable, not live"}, earliest, latest
+	date, links := slices.Index(s.Dates, dayName(day)), s.Walks[w.ID]
+	for i := range links {
+		l := &links[i]
+		arrive, _ := walks.BusClock(l.Arrive)
+		depart, _ := walks.BusClock(l.Depart)
+		if !slices.Contains(l.Days, date) || !walks.Morning(arrive) || !walks.Evening(depart) {
+			continue
+		}
+		// Round inward to whole minutes so neither bus coincides with the
+		// required transfer.
+		way := busWay{
+			link: l, km: math.Inf(1),
+			earliest: start.Add(arrive + transfer(l.Stop)).Truncate(time.Minute).Add(time.Minute),
+			latest:   start.Add(depart - transfer(l.DepartStop) - time.Duration(w.DurationH*float64(time.Hour)) - time.Nanosecond).Truncate(time.Minute),
+		}
+		if way.earliest.After(way.latest) {
+			continue
+		}
+		for _, b := range l.From {
+			km := stars.DistanceKm(lat, lon, s.Stops[b.Stop].Lat, s.Stops[b.Stop].Lon)
+			if km >= way.km {
+				continue
+			}
+			if leave, _ := walks.BusClock(b.Leave); start.Add(leave).Before(now) {
+				gone = true
+				continue
+			}
+			way.from, way.km = b, km
+		}
+		if math.IsInf(way.km, 1) {
+			continue
+		}
+		way.km = round(way.km, 1)
+		ways = append(ways, way)
+	}
+	slices.SortStableFunc(ways, func(a, b busWay) int {
+		if a.near() && b.near() {
+			return cmp.Compare(b.spare(), a.spare())
+		}
+		return cmp.Compare(a.km, b.km)
+	})
+	return ways, gone
+}
+
+// byBus is the walk between the buses of the first way with the best verdict. A walk
+// that a person can reach from near the point is not compared with the other ways.
+func byBus(ds *walks.Dataset, w *walks.Walk, d walks.Day, now time.Time, ask walkAsk, ways []busWay) (best offer, by busWay, ok bool) {
+	for _, way := range ways {
+		if ok && (best.Verdict == verdict.Go || best.Verdict == verdict.Marginal && !way.near()) {
+			break
+		}
+		if o, fits := reachableSpell(ds, w, d, now, ask, way.earliest, way.latest); fits && (!ok || o.Verdict.Rank() < best.Verdict.Rank()) {
+			best, by, ok = o, way, true
+		}
+	}
+	return best, by, ok
 }
 
 // reachableSpell is the walk in the best slot that leaves a start window between
 // the buses: a run of the day, or of the hours between the buses.
 func reachableSpell(ds *walks.Dataset, w *walks.Walk, d walks.Day, now time.Time, ask walkAsk, earliest, latest time.Time) (offer, bool) {
 	starts := func(d walks.Day) (from, by time.Time, ok bool) {
-		return transitStarts(w, d, ds.HourlyUntil, earliest, latest)
+		if from, by = w.Starts(d); from.IsZero() {
+			return from, by, false
+		}
+		if from.Before(earliest) {
+			from = earliest
+		}
+		if by.After(latest) {
+			by = latest
+		}
+		return from, by, !from.After(by)
 	}
 	return ask.offer(ds, w, d, starts, func() []walks.Day {
 		between := ds.DayBetween(w, d.Day, now, ask.lim, earliest, latest.Add(time.Duration(w.DurationH*float64(time.Hour))))
@@ -678,18 +752,4 @@ func lastGoodEnd(w *walks.Walk, day int32, latestStart time.Time) time.Time {
 		end = sunset.Truncate(time.Hour)
 	}
 	return end
-}
-
-func transitStarts(w *walks.Walk, d walks.Day, horizon, earliest, latest time.Time) (time.Time, time.Time, bool) {
-	a := w.Assess(d, horizon)
-	if a.StartFrom.IsZero() {
-		return time.Time{}, time.Time{}, false
-	}
-	if earliest.Before(a.StartFrom) {
-		earliest = a.StartFrom
-	}
-	if latest.After(a.StartBy) {
-		latest = a.StartBy
-	}
-	return earliest, latest, !earliest.After(latest)
 }

@@ -61,10 +61,14 @@ limits on both tools:
 Size and effort go on `plan` as `max_duration_h`, `min_duration_h`,
 `max_length_km`, `min_length_km` and `max_ascent_m`.
 
-For a person without a car, pass `car_free: true` to `plan`. `access` then gives
-the nearest bus stop with its first bus in the morning and its last one. They
-are timetable times of that one stop, and its last bus can go away from home,
-so tell the person to plan both journeys.
+For a person without a car, pass `car_free: true` to `plan`. The point is then the
+place where they set out, and a wider `radius_km`, such as 60, finds more walks.
+`access` gives the first direct bus there and the last one back: where and when to
+get on (`from`, `leave`), and the stops and times at the walk. A walk without
+`access` starts within 2 km of the point, so they can go there on foot. When
+`access.from_point_km` is above 2, say how far away the first stop is. The times are
+from the timetable, not live, and trains or a change of bus are not in it, so tell
+the person to check both journeys.
 
 ## Read the answer honestly
 

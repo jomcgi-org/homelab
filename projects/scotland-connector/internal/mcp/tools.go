@@ -90,7 +90,7 @@ var Tools = []Tool{
     "max_duration_h": {"type": "number", "minimum": 0.5, "maximum": 24, "description": "Only walks whose estimated time is at most this many hours."},
     "min_length_km": {"type": "number", "minimum": 0.5, "maximum": 100, "description": "Only walks at least this long, in km."},
     "max_length_km": {"type": "number", "minimum": 0.5, "maximum": 100, "description": "Only walks at most this long, in km."},
-    "car_free": {"type":"boolean","description":"Require a scheduled bus arrival before noon and a departure at or after 18:00 UK local time, with time for the walk and both transfers."},
+    "car_free": {"type":"boolean","description":"Take the point as the place where the person sets out. Keep only walks that start within 2 km of it, or that have a direct bus there that arrives before noon and one back that leaves at or after 18:00 UK local time, with time for the walk and for the way between stop and start. Walks whose first bus leaves more than 2 km from the point come last."},
     "max_ascent_m": {"type": "integer", "minimum": 1, "maximum": 3000, "description": "Only walks with at most this much ascent, in metres."},
     "hill_class": {"type":"string", "enum":["Munro","Munro Top","Corbett","Graham","Donald"], "description":"Only walks that are matched to a hill of this class. A walk without a summit list is matched by its own name, and meta.notes then says that matches are inferred. Requires the optional hill snapshot; disabled deployments report hill filters are not enabled."},
     "hill_name": {"type":"string", "minLength":1, "maxLength":100, "description":"Exact normalized name of a summit or its massif, or a bracketed DoBIH alias; with hill_class both must match the same hill. Requires enabled hill filters."},
