@@ -291,17 +291,20 @@ type HistorySource interface {
 	ReadsHistory(ctx context.Context, channelID string) (bool, error)
 }
 
-// Documents stores the import's channel-day documents.
+// Documents holds the channel-day documents of a server's bank.
 type Documents interface {
-	DocumentExists(ctx context.Context, guildID, documentID string) (bool, error)
+	// ChannelDocuments lists up to documentsPage documents, from offset.
+	ChannelDocuments(ctx context.Context, guildID, channelID string, offset int) ([]StoredDocument, error)
+	DocumentText(ctx context.Context, guildID, documentID string) (string, error)
 	RetainDocument(ctx context.Context, guildID string, item RetainItem) error
+	DeleteDocument(ctx context.Context, guildID, documentID string) error
 }
 
 // Importer replays allowlisted servers' Discord history into their banks
 // (HOME-164): one document per channel and UTC day (HistoryDocumentID), with
 // the live bridge's tag and observation scope, so history and live memory
-// recall together. Days already imported are skipped, so a re-run adds no
-// documents, and today is left to the live bridge.
+// recall together. It makes each stored day match Discord (channelDays) and
+// writes only a day that differs. Today is left to the live bridge.
 type Importer struct {
 	Source HistorySource
 	Store  Documents
@@ -320,7 +323,9 @@ type Importer struct {
 	Workers int
 	// RetainRetries is how many more times a failed retain is tried when
 	// the failure is transient: a timeout, a network error, HTTP 408, 429
-	// or 5xx. Backoff is the first wait; each later wait doubles it.
+	// or 5xx. HTTP 500 gets one more try, because it is also the answer for
+	// a text that the model's provider refuses. Backoff is the first wait;
+	// each later wait doubles it.
 	RetainRetries int
 	Backoff       time.Duration
 	Log           *slog.Logger
@@ -331,37 +336,53 @@ type Importer struct {
 	// Hindsight call, so a rate limit keeps the import from starving live
 	// turns that share them.
 	Pace func(ctx context.Context) error
-	// SkipIngested skips a channel-day of a server with `ingest` when the day
-	// is on or after its IngestSince and the live document for that day
-	// exists: the ingestor stored its messages. An earlier day's live
-	// document holds only tagged turns, so that day is imported.
-	SkipIngested bool
-	// Observe, when set, sees each channel-day as it is retained or skipped.
-	Observe func(guildID string, retained bool)
+	// Observe, when set, sees the outcome of each channel-day document.
+	Observe func(guildID, outcome string)
 	// Archive, when set, gets every page read, for the verbatim archive
 	// (HOME-909). It never fails the import.
 	Archive *Archiver
 
-	mu       sync.Mutex
-	retained int
+	mu     sync.Mutex
+	writes int
+	// right holds the documents that need no change: ID to the hashes of the
+	// stored text and of the day in Discord. It saves a read of each live day
+	// in each run. After a write that the store did not take, it holds the hash
+	// of the text that was sent, with a mark.
+	right map[string]string
 }
 
 // ImportStats counts what one run did.
 type ImportStats struct {
-	Channels, Retained, Skipped int
-	Capped                      bool
+	// Partial are the channels that the run could not read to their start.
+	Channels, Partial                    int
+	Retained, Repaired, Removed, Skipped int
+	Capped                               bool
+}
+
+func (s *ImportStats) add(o ImportStats) {
+	s.Channels += o.Channels
+	s.Partial += o.Partial
+	s.Retained += o.Retained
+	s.Repaired += o.Repaired
+	s.Removed += o.Removed
+	s.Skipped += o.Skipped
 }
 
 // ErrCapped is a run that reached MaxDocuments; the next run continues.
 var ErrCapped = errors.New("discord: import reached its document cap")
 
+// errAlone marks a failure of one document or channel. It says nothing about
+// the others.
+var errAlone = errors.New("discord: one item failed")
+
 // dayGrace is how long after its end a UTC day is still the live bridge's: it
-// stores a day's last messages later, at most maxHold and a window.
+// stores a day's last messages later, at most maxHold and a window. After an
+// outage of Hindsight it can take longer, and the day can get both documents.
 const dayGrace = 90 * time.Minute
 
 // maxFailedChannels stops a run. One channel's failure leaves the others to
 // the run, so a bad message or document does not hide the channels behind it.
-// After this many, Discord or the store is likely down.
+// After this many transient ones in a row, Discord or the store is likely down.
 const maxFailedChannels = 3
 
 // HistoryGuilds lists the allowlisted servers marked for history, in order.
@@ -393,7 +414,7 @@ func (im *Importer) RunGuild(ctx context.Context, guildID string) (ImportStats, 
 func (im *Importer) run(ctx context.Context, guilds []string) (ImportStats, error) {
 	var stats ImportStats
 	im.mu.Lock()
-	im.retained = 0
+	im.writes = 0
 	im.mu.Unlock()
 	today := im.now().UTC().Add(-dayGrace).Truncate(24 * time.Hour)
 	type job struct {
@@ -441,6 +462,7 @@ func (im *Importer) run(ctx context.Context, guilds []string) (ImportStats, erro
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var failed []error
+	walked, outages := 0, 0
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	for range max(im.Workers, 1) {
@@ -451,14 +473,19 @@ func (im *Importer) run(ctx context.Context, guilds []string) (ImportStats, erro
 				if runCtx.Err() != nil {
 					continue
 				}
-				retained, skipped, err := im.safeChannel(runCtx, j.guildID, j.channel, today)
+				got, err := im.safeChannel(runCtx, j.guildID, j.channel, today)
 				mu.Lock()
-				stats.Retained += retained
-				stats.Skipped += skipped
+				stats.add(got)
+				walked++
 				if err != nil {
 					failed = append(failed, err)
 				}
-				if errors.Is(err, ErrCapped) || len(failed) >= maxFailedChannels {
+				if transient(runCtx, err) {
+					outages++
+				} else {
+					outages = 0
+				}
+				if errors.Is(err, ErrCapped) || outages >= maxFailedChannels {
 					cancel()
 				}
 				mu.Unlock()
@@ -476,6 +503,9 @@ func (im *Importer) run(ctx context.Context, guilds []string) (ImportStats, erro
 	if err := ctx.Err(); err != nil {
 		return stats, err
 	}
+	if left := len(jobs) - walked; left > 0 {
+		failed = append(failed, fmt.Errorf("%d of %d channels are left to the next run", left, len(jobs)))
+	}
 	err := errors.Join(failed...)
 	stats.Capped = errors.Is(err, ErrCapped)
 	return stats, err
@@ -483,57 +513,47 @@ func (im *Importer) run(ctx context.Context, guilds []string) (ImportStats, erro
 
 // safeChannel runs channel and turns a panic into an error, so a bad
 // message or store fails the run instead of the process.
-func (im *Importer) safeChannel(ctx context.Context, guildID string, c Channel, today time.Time) (retained, skipped int, err error) {
+func (im *Importer) safeChannel(ctx context.Context, guildID string, c Channel, today time.Time) (stats ImportStats, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			if im.Log != nil {
 				im.Log.Error("history import panicked", "guild", guildID, "channel", c.ID,
 					"panic", fmt.Sprint(r), "stack", string(debug.Stack()))
 			}
-			err = fmt.Errorf("channel %s: panic: %v", c.ID, r)
+			err = fmt.Errorf("channel %s: %w: panic: %v", c.ID, errAlone, r)
 		}
 	}()
 	return im.channel(ctx, guildID, c, today)
 }
 
-// channel walks one channel's history newest first and stores each
-// finished UTC day before today.
-func (im *Importer) channel(ctx context.Context, guildID string, c Channel, today time.Time) (retained, skipped int, err error) {
+// channel walks one channel's history newest first and makes the memory of
+// each finished UTC day before today match it.
+func (im *Importer) channel(ctx context.Context, guildID string, c Channel, today time.Time) (ImportStats, error) {
+	days := channelDays{im: im, guildID: guildID, channel: c, today: today, read: map[string]bool{}, answered: map[string]bool{}}
 	var day time.Time
 	var lines []HistoryMessage
 	flush := func() error {
-		if len(lines) == 0 || !day.Before(today) {
-			lines = nil
+		found := lines
+		lines = nil
+		if len(found) == 0 || !day.Before(today) {
 			return nil
 		}
-		ok, err := im.store(ctx, guildID, c, day, lines)
-		lines = nil
-		if err != nil {
-			return err
-		}
-		if ok {
-			retained++
-		} else {
-			skipped++
-		}
-		if im.Observe != nil {
-			im.Observe(guildID, ok)
-		}
-		return nil
+		return days.store(ctx, day, found)
 	}
 	before := ""
 	unsafe := map[string]bool{}
 	for {
 		if err := im.pace(ctx); err != nil {
-			return retained, skipped, err
+			return days.stats, err
 		}
 		page, err := im.Source.MessagesBefore(ctx, c.ID, before)
 		var he *HTTPError
 		if errors.As(err, &he) && he.Status == http.StatusForbidden {
-			return retained, skipped, nil // A channel the bot cannot read.
+			days.stats.Partial++
+			return days.stats, errors.Join(days.refused...) // A channel the bot cannot read.
 		}
 		if err != nil {
-			return retained, skipped, fmt.Errorf("channel %s: %w", c.ID, err)
+			return days.stats, fmt.Errorf("channel %s: %w", c.ID, err)
 		}
 		if len(page) == 0 {
 			break
@@ -541,6 +561,9 @@ func (im *Importer) channel(ctx context.Context, guildID string, c Channel, toda
 		im.Archive.Page(ctx, guildID, c, before, page)
 		for _, m := range page {
 			before = m.ID
+			if m.Author.ID == im.BotID && m.Reference != nil && !IsLiveReply(m.Text()) {
+				days.answered[m.Reference.MessageID] = true
+			}
 			// Unsafe mode turns (HOME-938) are never remembered: the reply
 			// and, on this or a later (older) page, the message it answers.
 			if ref, ok := unsafeReplyRef(m, im.BotID); ok {
@@ -558,24 +581,31 @@ func (im *Importer) channel(ctx context.Context, guildID string, c Channel, toda
 			d := SentAt(m.Message).UTC().Truncate(24 * time.Hour)
 			if !d.Equal(day) {
 				if err := flush(); err != nil {
-					return retained, skipped, err
+					return days.stats, err
 				}
 				day = d
 			}
 			lines = append(lines, m)
 		}
 	}
-	if err := flush(); err != nil {
-		return retained, skipped, err
-	}
 	whole, err := im.whole(ctx, c, before)
 	if err != nil {
-		return retained, skipped, fmt.Errorf("channel %s: %w", c.ID, err)
+		return days.stats, fmt.Errorf("channel %s: %w", c.ID, err)
 	}
-	if whole {
-		im.Archive.Start(ctx, guildID, c, before)
+	if !whole {
+		if before != "" || c.LastMessageID != "" {
+			days.stats.Partial++
+		}
+		return days.stats, errors.Join(days.refused...) // The oldest day can miss messages.
 	}
-	return retained, skipped, nil
+	im.Archive.Start(ctx, guildID, c, before)
+	if err := flush(); err != nil {
+		return days.stats, err
+	}
+	if err := days.finish(ctx); err != nil {
+		return days.stats, err
+	}
+	return days.stats, errors.Join(days.refused...)
 }
 
 // whole reports whether a walk that read down to oldest read the whole
@@ -619,62 +649,41 @@ func (im *Importer) whole(ctx context.Context, c Channel, oldest string) (bool, 
 	return found, err
 }
 
-// keep reports whether a message is conversation worth remembering.
+// keep reports whether a message belongs to the conversation.
 func (im *Importer) keep(m HistoryMessage) bool {
-	if !conversationTypes[m.Type] {
-		return false
-	}
-	if (m.Author.Bot || m.WebhookID != "") && m.Author.ID != im.BotID && !im.IncludeBots {
-		return false
-	}
-	return m.Text() != "" || len(m.Attachments) > 0
+	return conversationTypes[m.Type] &&
+		(im.IncludeBots || m.Author.ID == im.BotID || !m.Author.Bot && m.WebhookID == "")
 }
 
-// store retains one channel-day unless it is already stored. lines are
-// newest first, as Discord returns them.
-func (im *Importer) store(ctx context.Context, guildID string, c Channel, day time.Time, lines []HistoryMessage) (bool, error) {
-	id := HistoryDocumentID(c.ID, day)
-	exists, err := im.exists(ctx, guildID, id)
-	if err != nil || exists {
-		return false, err
-	}
-	if im.SkipIngested && im.Config.Guilds[guildID].ingestedLive(day) {
-		exists, err := im.exists(ctx, guildID, DocumentID(c.ID, day))
-		if err != nil || exists {
-			return false, err
-		}
-	}
+// reserve counts one write of the run.
+func (im *Importer) reserve() error {
 	im.mu.Lock()
-	if im.MaxDocuments > 0 && im.retained >= im.MaxDocuments {
-		im.mu.Unlock()
-		return false, ErrCapped
+	defer im.mu.Unlock()
+	if im.MaxDocuments > 0 && im.writes >= im.MaxDocuments {
+		return ErrCapped
 	}
-	im.retained++
-	im.mu.Unlock()
-	var b strings.Builder
-	for i := len(lines) - 1; i >= 0; i-- {
-		m := lines[i]
-		im.Places.Learn(guildID, m.Message.Users()...)
-		text := im.Places.Resolve(guildID, m.Text(), m.Mentions)
-		fmt.Fprintf(&b, "%s (%s): %s", m.Author.Username, SentAt(m.Message).UTC().Format(time.RFC3339), text)
-		for _, a := range m.Attachments {
-			fmt.Fprintf(&b, " [attachment: %s]", a.Filename)
-		}
-		b.WriteString("\n")
+	im.writes++
+	return nil
+}
+
+func (im *Importer) isRight(id, state string) bool {
+	im.mu.Lock()
+	defer im.mu.Unlock()
+	return im.right[id] == state
+}
+
+func (im *Importer) setRight(id, state string) {
+	im.mu.Lock()
+	defer im.mu.Unlock()
+	if im.right == nil {
+		im.right = map[string]string{}
 	}
-	item := NewRetain(c.ID, SentAt(lines[len(lines)-1].Message), strings.TrimRight(b.String(), "\n"))
-	item.DocumentID = id
-	item.UpdateMode = "replace"
-	item.Context = "Discord #" + c.Name
-	if err := im.retain(ctx, guildID, item); err != nil {
-		return false, err
-	}
-	return true, nil
+	im.right[id] = state
 }
 
 // retain stores one document and tries again after a transient failure. A
 // synchronous retain that timed out on the client can still finish on the
-// server, so each retry first checks whether the document is there. The
+// server, so each retry first checks whether the document has the text. The
 // retain replaces the document by ID, so a second write adds no duplicate.
 func (im *Importer) retain(ctx context.Context, guildID string, item RetainItem) error {
 	if err := im.pace(ctx); err != nil {
@@ -682,7 +691,11 @@ func (im *Importer) retain(ctx context.Context, guildID string, item RetainItem)
 	}
 	err := im.Store.RetainDocument(ctx, guildID, item)
 	wait := im.Backoff
-	for attempt := 1; attempt <= im.RetainRetries && err != nil && transient(ctx, err); attempt++ {
+	for attempt := 1; attempt <= im.RetainRetries && transient(ctx, err); attempt++ {
+		var se *StatusError
+		if attempt > 1 && errors.As(err, &se) && se.Status == http.StatusInternalServerError {
+			break
+		}
 		if im.Log != nil {
 			im.Log.Warn("retain failed, trying again", "document", item.DocumentID,
 				"attempt", attempt, "wait", wait.String(), "error", err)
@@ -691,8 +704,8 @@ func (im *Importer) retain(ctx context.Context, guildID string, item RetainItem)
 			return err
 		}
 		wait *= 2
-		exists, xerr := im.exists(ctx, guildID, item.DocumentID)
-		if xerr == nil && exists {
+		stored, terr := im.text(ctx, guildID, item.DocumentID)
+		if terr == nil && stored == item.Content {
 			return nil
 		}
 		if perr := im.pace(ctx); perr != nil {
@@ -703,11 +716,11 @@ func (im *Importer) retain(ctx context.Context, guildID string, item RetainItem)
 	return err
 }
 
-func (im *Importer) exists(ctx context.Context, guildID, documentID string) (bool, error) {
+func (im *Importer) text(ctx context.Context, guildID, documentID string) (string, error) {
 	if err := im.pace(ctx); err != nil {
-		return false, err
+		return "", err
 	}
-	return im.Store.DocumentExists(ctx, guildID, documentID)
+	return im.Store.DocumentText(ctx, guildID, documentID)
 }
 
 func (im *Importer) pace(ctx context.Context) error {
@@ -717,18 +730,21 @@ func (im *Importer) pace(ctx context.Context) error {
 	return im.Pace(ctx)
 }
 
-// transient reports whether a retain failure may pass on its own. A
-// cancelled run is not transient.
+// transient reports whether a failure of Hindsight or Discord may pass on its
+// own. A cancelled run is not transient.
 func transient(ctx context.Context, err error) bool {
-	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+	if err == nil || ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, errAlone) {
 		return false
 	}
+	status := 0 // A client timeout or a network error.
 	var se *StatusError
+	var he *HTTPError
 	if errors.As(err, &se) {
-		return se.Status == http.StatusRequestTimeout || se.Status == http.StatusTooManyRequests || se.Status >= 500
+		status = se.Status
+	} else if errors.As(err, &he) {
+		status = he.Status
 	}
-	// Client timeouts and network errors.
-	return true
+	return status == 0 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500
 }
 
 func (im *Importer) sleep(ctx context.Context, d time.Duration) error {
@@ -750,22 +766,6 @@ func (im *Importer) now() time.Time {
 		return im.Now()
 	}
 	return time.Now()
-}
-
-// DocumentExists reports whether a server's bank holds a document.
-func (h *Hindsight) DocumentExists(ctx context.Context, guildID, documentID string) (bool, error) {
-	if err := h.ensureBank(ctx, guildID); err != nil {
-		return false, err
-	}
-	err := h.call(ctx, http.MethodGet, "/v1/default/banks/"+BankID(guildID)+"/documents/"+url.PathEscape(documentID), nil, nil)
-	var se *StatusError
-	switch {
-	case err == nil:
-		return true, nil
-	case errors.As(err, &se) && se.Status == http.StatusNotFound:
-		return false, nil
-	}
-	return false, err
 }
 
 // RetainDocument stores one document and waits for it.

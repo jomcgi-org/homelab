@@ -340,9 +340,12 @@ decision](https://github.com/jomcgi-org/homelab/pull/8188#issuecomment-696066951
 - **Backfill.** With `bridge.backfill.enabled` in the Bosun chart, the bridge
   imports the history of each server with `history: true`
   (`discord/backfill.go`, HOME-836). It runs one pass after the gateway is
-  ready, and the next one 6 hours after a pass ends. A pass stores one document
-  for each channel and UTC day, and it skips the days that are stored. It also
-  repairs the message archive. A failed server waits for the next pass.
+  ready, and the next one 6 hours after a pass ends. In Hindsight, a UTC day of
+  a channel is a document of the live bridge or of a pass, and some days have
+  both. A pass writes a finished day again only when it differs from Discord:
+  a message that was missed is added, and a deleted message and the old text of
+  an edited one go. It also repairs the message archive. A failed server waits
+  for the next pass.
 - **Why no import Job.** The one-shot Job stopped the factory sync three
   times on 2026-11-26, so Joe replaced it with this loop.
 - **Operator sessions.** The bridge can open a session with operator tools in

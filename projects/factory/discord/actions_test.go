@@ -172,7 +172,7 @@ func TestATurnRepliesInTheThreadThenReactsAndPins(t *testing.T) {
 	if got := strings.Join(rep.actions, ","); got != want {
 		t.Errorf("actions = %s\nwant      %s", got, want)
 	}
-	if len(mem.retained) != 1 || !strings.HasSuffix(mem.retained[0], "Sure, a thread for it.\n[thread: Saturday plans] [reacted: 👍 🎉] [pinned]") {
+	if len(mem.retained) != 1 || !strings.HasSuffix(mem.retained[0], "Sure, a thread for it.\n  [thread: Saturday plans] [reacted: 👍 🎉] [pinned]") {
 		t.Errorf("retained = %v", mem.retained)
 	}
 }
@@ -186,7 +186,7 @@ func TestRefusedActionsFailSoftly(t *testing.T) {
 	if len(rep.sent) != 1 || rep.channels[0] != channel || rep.sent[0].MessageReference.MessageID != "1" {
 		t.Fatalf("sent %+v in %v", rep.sent, rep.channels)
 	}
-	if len(mem.retained) != 1 || !strings.HasSuffix(mem.retained[0], "Sure, a thread for it.\n[reacted: 👍]") {
+	if len(mem.retained) != 1 || !strings.HasSuffix(mem.retained[0], "Sure, a thread for it.\n  [reacted: 👍]") {
 		t.Errorf("retained = %v", mem.retained)
 	}
 

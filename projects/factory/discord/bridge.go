@@ -452,7 +452,7 @@ func (b *Bridge) ingest(m Message) (held bool) {
 	if at.IsZero() {
 		at = b.now()
 	}
-	line := m.Author.Username + " (" + at.UTC().Format(time.RFC3339) + "): " + text
+	line := memoryEntry(m.Author.Username, at, text)
 	if b.Accept(m) {
 		// A repeated delivery holds nothing, so it cannot release the
 		// first delivery's hold.
@@ -859,7 +859,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	if at.IsZero() {
 		at = b.now()
 	}
-	reply := "Bosun (" + b.now().UTC().Format(time.RFC3339) + "): " + answer
+	reply := memoryEntry(bosunName, b.now(), answer)
 	start = time.Now()
 	defer func() { record.retain = time.Since(start) }()
 	if ingesting {
@@ -867,7 +867,7 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 		b.Ingest.Add(m.GuildID, m.ChannelID, "", b.now(), reply)
 		return
 	}
-	exchange := m.Author.Username + " (" + at.UTC().Format(time.RFC3339) + "): " + text + "\n" + reply
+	exchange := memoryEntry(m.Author.Username, at, text) + "\n" + reply
 	if err := b.Memory.Retain(ctx, m.GuildID, m.ChannelID, at, exchange); err != nil {
 		l.WarnContext(ctx, "retain failed", "error", err)
 	}
@@ -934,6 +934,15 @@ func (b *Bridge) deliver(ctx context.Context, l *slog.Logger, actor Actor, m Mes
 			text = strings.TrimSpace(line + "\n\n" + text)
 		} else {
 			text = strings.TrimSpace(text + "\n\n" + line)
+		}
+	}
+	if strings.Contains(text, unsafeMarker) || strings.Contains(text, ReplyBlocked) {
+		// The model wrote the mark of a gloves-off answer or of a refusal.
+		// History readers forget the message that such an answer replies to,
+		// so it cannot be another person's.
+		answerTo = m.ID
+		if replyTo != "" {
+			replyTo = m.ID
 		}
 	}
 	replyID := ""
@@ -1141,6 +1150,11 @@ func (b *Bridge) stripMention(text string) string {
 	b.mu.Lock()
 	bot := b.botID
 	b.mu.Unlock()
+	return stripMention(text, bot)
+}
+
+// stripMention removes the mentions of the bot.
+func stripMention(text, bot string) string {
 	if bot != "" {
 		text = strings.NewReplacer("<@"+bot+">", "", "<@!"+bot+">", "").Replace(text)
 	}

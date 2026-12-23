@@ -73,8 +73,8 @@ bridge:
     purge: []
   # The history backfill (HOME-836). The bridge reads the Discord history of
   # each server with `history: true`, once after it connects and then every 6
-  # hours. It brings the archive in line with Discord, and it retains each
-  # finished day that the server's bank does not hold.
+  # hours. It brings the archive, and each finished day in the server's bank,
+  # in line with Discord.
   backfill:
     enabled: false
   drainSeconds: 300

@@ -59,7 +59,6 @@ func newBackfill(log *slog.Logger, policy discord.Config, rest *discord.REST, pl
 			RetainRetries: 4,
 			Backoff:       30 * time.Second,
 			Pace:          limiter.Wait,
-			SkipIngested:  true,
 			Log:           log,
 		},
 		Interval: interval,
