@@ -9,7 +9,9 @@
 | The bucket is at its limit: `LIMITS` and `DEFAULT_LIMIT` in `garage_init.py` | Delete objects, or raise the limit. The next `garage-bootstrap` run sets it |
 | Garage does not know the key, or the key has no write access | Read the last `garage-bootstrap` run. It makes each key, its access and its Secret |
 
-A full bucket keeps its objects, and reads and deletes work.
+A full bucket keeps its objects, and reads and deletes work. The limit does not
+count the parts of an unfinished upload. Each `garage-bootstrap` run deletes
+those that are older than 6 hours.
 
 The metric does not name the bucket, but Garage's log does. The log goes back
 only about 20 minutes:
