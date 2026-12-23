@@ -77,41 +77,41 @@
       },
       {
         "name": "busybox",
-        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-1.37.0-r23.apk",
-        "version": "1.37.0-r23",
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-1.37.0-r24.apk",
+        "version": "1.37.0-r24",
         "architecture": "x86_64",
         "signature": {
-          "range": "bytes=0-723",
-          "checksum": "sha1-0EO0zNqasXpLquN2gUaBPdSyVbs="
+          "range": "bytes=0-719",
+          "checksum": "sha1-p7nTMQlZKPg0sqmflMDJ4k5h+OE="
         },
         "control": {
-          "range": "bytes=724-2438",
-          "checksum": "sha1-HFg/IyN1rc7yLhHhPRObqLgrFEc="
+          "range": "bytes=720-2435",
+          "checksum": "sha1-opmFGKMiyKbyT3kkWynjk9+C9x8="
         },
         "data": {
-          "range": "bytes=2439-506344",
-          "checksum": "sha256-I13lYpUesPQRoqGnhnVN3ZsPFtTpr8hGY4IemohPips="
+          "range": "bytes=2436-506481",
+          "checksum": "sha256-CGDvNgtEEJl+8aNtrKd/+h6kQmaR29t732W476VeNls="
         },
-        "checksum": "Q1HFg/IyN1rc7yLhHhPRObqLgrFEc="
+        "checksum": "Q1opmFGKMiyKbyT3kkWynjk9+C9x8="
       },
       {
         "name": "busybox-binsh",
-        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-binsh-1.37.0-r23.apk",
-        "version": "1.37.0-r23",
+        "url": "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-binsh-1.37.0-r24.apk",
+        "version": "1.37.0-r24",
         "architecture": "x86_64",
         "signature": {
           "range": "bytes=0-724",
-          "checksum": "sha1-ub9FqMU6In1mA07dhFMMS5AsrBo="
+          "checksum": "sha1-TMAllPUgxRrnWdtL8hWKeUwdAqU="
         },
         "control": {
           "range": "bytes=725-1285",
-          "checksum": "sha1-m8zRjSIlHR7F1mTUDHLd/xiNBOM="
+          "checksum": "sha1-pkaSoNpguYoBbSA+zW3ZrqJ57fw="
         },
         "data": {
-          "range": "bytes=1286-1569",
-          "checksum": "sha256-dX4ZwKPzH7oBdCsfYTLGaA5e2CfbNpja+d6t6dbou2c="
+          "range": "bytes=1286-1568",
+          "checksum": "sha256-i8EDfN1Av0CsRRCMn6vIn9lurP/vf4xYhcE8Z9LX2Zg="
         },
-        "checksum": "Q1m8zRjSIlHR7F1mTUDHLd/xiNBOM="
+        "checksum": "Q1pkaSoNpguYoBbSA+zW3ZrqJ57fw="
       },
       {
         "name": "alpine-baselayout",
