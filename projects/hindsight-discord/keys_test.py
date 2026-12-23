@@ -604,3 +604,28 @@ def test_fixed_worker_id():
     assert env.get("HINDSIGHT_API_WORKER_ID") == "hindsight-discord"
     assert deployment["spec"]["replicas"] == 1
     assert deployment["spec"]["strategy"]["type"] == "Recreate"
+
+
+def test_argo_cd_compares_no_job(rendered):
+    """A Job with a new pod template would stop its comparison, and every sync."""
+    jobs = {
+        doc["metadata"]["name"]: doc["metadata"]["annotations"]
+        for doc in rendered
+        if doc["kind"] == "Job"
+    }
+    sync = {
+        "argocd.argoproj.io/hook": "Sync",
+        "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation",
+        "argocd.argoproj.io/sync-wave": "-1",
+    }
+    assert jobs == {
+        "hindsight-keys-init": sync,
+        "hindsight-preflight": sync,
+        "hindsight-discord-key": {
+            "argocd.argoproj.io/hook": "PostSync",
+            "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation",
+        },
+    }
+    # The Deployment reads hindsight-keys, so it stays in wave 0.
+    (deployment,) = [doc for doc in rendered if doc["kind"] == "Deployment"]
+    assert "annotations" not in deployment["metadata"]
