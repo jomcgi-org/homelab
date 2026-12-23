@@ -1,6 +1,6 @@
 # The factory-db namespace's allowlist under the cluster-wide default-deny
 # (projects/home-cluster/platform/network-policy/). Each client's egress rule is in
-# the factory chart.
+# its own chart or manifests.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -29,11 +29,7 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
             app.kubernetes.io/name: factory-itsaplan-secret-init
-        # Bootstrap reconciles the verified coordinator key's limits.
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: factory
-            app.kubernetes.io/name: factory-itsaplan-bootstrap
-        # The broker appends Codex call observations in the connector database.
+        # The broker's turn grants and call costs (factory_v2 database).
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
             app.kubernetes.io/name: factory-broker
@@ -43,30 +39,14 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
             app.kubernetes.io/name: factory-github-receiver
-        # The connector (delivery plan step 9).
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: factory
-            app.kubernetes.io/name: factory-connector
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: factory
-            app.kubernetes.io/name: factory-reaper
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: factory
-            app.kubernetes.io/name: factory-leaderboard
-        # The reviewer's durable state.
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: factory
-            app.kubernetes.io/name: factory-reviewer
-        # Factory v2 artifacts services and workers (factory_v2 database).
+        # Factory v2 artifacts services (factory_v2 database). The workers call
+        # these services and have no connection of their own.
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
             app.kubernetes.io/name: factory-artifacts
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
             app.kubernetes.io/name: factory-artifacts-intsec
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: factory
-            app.kubernetes.io/name: factory-v2-worker
         # Hindsight's memory store (projects/hindsight).
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: hindsight
@@ -78,18 +58,10 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: trips
             app.kubernetes.io/name: trips
-        # Bosun's message archive (HOME-909): the bridge writes it and
-        # bosun-history reads it.
+        # Bosun's message archive (HOME-909): the bridge writes it.
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory-discord
             app.kubernetes.io/name: factory-discord-bridge
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: factory-discord
-            app.kubernetes.io/name: bosun-history
-        # Bosun's factory requests (HOME-941) in the connector database.
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: factory-discord
-            app.kubernetes.io/name: bosun-requests
         # factory-observe's triage tool (HOME-386) in the connector database.
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory-discord

@@ -795,19 +795,19 @@ def test_factory_v2_database_and_rls_roles():
 @pytest.mark.parametrize(
     "namespace,name,port,allowed",
     [
-        ("factory", "factory-reviewer", "5432", True),
-        ("factory", "factory-connector", "5432", True),
+        ("factory", "factory-itsaplan/api", "5432", True),
+        ("factory", "factory-itsaplan/worker", "5432", True),
+        ("factory", "factory-itsaplan/web", "5432", False),
+        ("factory", "factory-itsaplan-secret-init", "5432", True),
         ("factory", "factory-broker", "5432", True),
+        ("factory", "factory-storyboard", "5432", True),
         ("factory", "factory-github-receiver", "5432", True),
         ("factory", "factory-artifacts", "5432", True),
         ("factory", "factory-artifacts-intsec", "5432", True),
-        ("factory", "factory-v2-worker", "5432", True),
         ("other", "factory-artifacts", "5432", False),
         ("other", "factory-artifacts-intsec", "5432", False),
-        ("other", "factory-v2-worker", "5432", False),
         ("factory", "factory-artifacts", "8000", False),
         ("factory", "factory-artifacts-intsec", "8000", False),
-        ("factory", "factory-v2-worker", "8000", False),
         ("other", "factory-broker", "5432", False),
         ("factory", "factory-broker", "8000", False),
         ("hindsight", "hindsight", "5432", True),
@@ -815,20 +815,34 @@ def test_factory_v2_database_and_rls_roles():
         ("hindsight-discord", "hindsight", "5432", True),
         ("hindsight-discord", "hindsight-keys", "5432", False),
         ("factory-discord", "hindsight", "5432", False),
+        ("trips", "trips", "5432", True),
         ("factory-discord", "factory-discord-bridge", "5432", True),
-        ("factory-discord", "bosun-history", "5432", True),
+        ("factory", "factory-discord-bridge", "5432", False),
+        ("factory-discord", "factory-observe", "5432", True),
         ("factory-discord", "bosun-artifacts", "5432", False),
-        ("factory", "bosun-history", "5432", False),
-        ("other", "factory-reviewer", "5432", False),
+        ("cnpg-system", "cloudnative-pg", "5432", False),
+        ("cnpg-system", "cloudnative-pg", "8000", True),
         ("factory", "unrelated", "5432", False),
-        ("factory", "factory-reviewer", "8000", False),
+        # The v2 workers call the artifacts services instead.
+        ("factory", "factory-v2-worker", "5432", False),
+        # This Job calls only itsaplan's API and the Kubernetes API.
+        ("factory", "factory-itsaplan-bootstrap", "5432", False),
+        # Factory v1 and Bosun's old tool servers have no pods.
+        ("factory", "factory-connector", "5432", False),
+        ("factory", "factory-leaderboard", "5432", False),
+        ("factory", "factory-reaper", "5432", False),
+        ("factory", "factory-reviewer", "5432", False),
+        ("factory-discord", "bosun-history", "5432", False),
+        ("factory-discord", "bosun-requests", "5432", False),
     ],
 )
 def test_database_ingress_is_scoped(namespace, name, port, allowed):
     policy = read("resources/network-policy.yaml")[0]
+    name, _, component = name.partition("/")
     labels = {
         "k8s:io.kubernetes.pod.namespace": namespace,
         "app.kubernetes.io/name": name,
+        "app.kubernetes.io/component": component,
     }
     assert policy["metadata"]["namespace"] == "factory-db"
     assert policy["spec"]["endpointSelector"]["matchLabels"] == {
@@ -847,6 +861,12 @@ def test_database_ingress_is_scoped(namespace, name, port, allowed):
         for rule in policy["spec"]["ingress"]
     )
     assert permitted is allowed
+
+
+def test_the_instances_reach_each_other():
+    instances = {"matchLabels": {"cnpg.io/cluster": "factory-db"}}
+    for rule in read("resources/network-policy.yaml")[0]["spec"]["ingress"]:
+        assert instances in rule["fromEndpoints"], rule["toPorts"]
 
 
 def test_backup_plugin(provisioning):
