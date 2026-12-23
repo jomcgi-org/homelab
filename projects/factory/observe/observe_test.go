@@ -18,8 +18,10 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
@@ -413,6 +415,50 @@ func TestMetricsRangeBoundsPoints(t *testing.T) {
 	var pe *ParamError
 	if _, err := r.Metrics(context.Background(), MetricsArgs{Query: "up", Range: "30d"}, now); !errors.As(err, &pe) {
 		t.Errorf("30d range: %v", err)
+	}
+}
+
+func TestMetricsBoundsSeries(t *testing.T) {
+	labels := map[string]string{"pod": "a"}
+	for _, tc := range []struct {
+		rng, path, resultType, series string
+		want                          Series
+		hidden                        string
+	}{
+		// Without range the answer counts every series, and decodes only those it shows.
+		{"", "/api/v1/query", "vector", `{"metric":{"pod":"a"},"value":[1,"2"]}`, Series{Labels: labels, Value: "2"}, `,7,7`},
+		{"1h", "/api/v1/query_range", "matrix", `{"metric":{"pod":"a"},"values":[[1,"2"]]}`, Series{Labels: labels, Points: [][2]any{{1.0, "2"}}}, `,{}`},
+	} {
+		shown := strings.Repeat(","+tc.series, MaxSeries)[1:]
+		for _, hidden := range []string{"", tc.hidden} {
+			r, api := newReader(t, map[string]string{
+				tc.path: `{"status":"success","data":{"resultType":"` + tc.resultType + `","result":[` + shown + hidden + `]}}`,
+			})
+			out, err := r.Metrics(t.Context(), MetricsArgs{Query: "up", Range: tc.rng}, time.Now())
+			if err != nil {
+				t.Errorf("%s: %v", tc.path, err)
+				continue
+			}
+			if len(out.Series) != 50 || !reflect.DeepEqual(out.Series[49], tc.want) {
+				t.Errorf("%s: %d series: %+v", tc.path, len(out.Series), out.Series)
+			}
+			if more := strings.Count(hidden, ","); out.Count != 50+more || out.Truncated != (more > 0) {
+				t.Errorf("%s with %d more: count %d, truncated %v", tc.path, more, out.Count, out.Truncated)
+			}
+			if limited := strings.Contains(api.paths[0], "limit=51&"); limited != (tc.rng != "") {
+				t.Errorf("query %s", api.paths[0])
+			}
+		}
+	}
+}
+
+func TestMetricsRefusesARangeSelector(t *testing.T) {
+	r, _ := newReader(t, map[string]string{
+		"/api/v1/query": `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{},"values":[[1,"1"]]}]}}`,
+	})
+	var pe *ParamError
+	if out, err := r.Metrics(t.Context(), MetricsArgs{Query: "up[5m]"}, time.Now()); !errors.As(err, &pe) || pe.Param != "query" {
+		t.Errorf("%+v, %v", out, err)
 	}
 }
 
@@ -925,5 +971,51 @@ func TestHandlerChecksSignedActorAudienceList(t *testing.T) {
 		if status != tc.status {
 			t.Errorf("aud %q: status %d, want %d", tc.aud, status, tc.status)
 		}
+	}
+}
+
+// callTool calls one tool and returns the text of its answer.
+func callTool(t *testing.T, h *Handler, params string) (text string, isError bool) {
+	t.Helper()
+	_, out := call(t, h, "Bearer x", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+params+`}`)
+	res := out["result"].(map[string]any)
+	return res["content"].([]any)[0].(map[string]any)["text"].(string), res["isError"].(bool)
+}
+
+func TestAnswerOverTheLimitSaysSo(t *testing.T) {
+	for _, tc := range []struct{ params, path, body string }{
+		{`{"name":"k8s_get","arguments":{"kind":"pods","namespace":"factory"}}`, "/api/v1/namespaces/factory/pods", `{"metadata":{},"items":[]}`},
+		{`{"name":"metrics","arguments":{"query":"up"}}`, "/api/v1/query", `{"status":"success","data":{"resultType":"vector","result":[]}}`},
+	} {
+		fill := strings.Repeat(" ", maxAPIBody-len(tc.body))
+		r, api := newReader(t, map[string]string{tc.path: tc.body + fill})
+		h := &Handler{Reader: r, Verifier: fakeVerifier{}, Log: slog.New(slog.DiscardHandler)}
+		if text, isError := callTool(t, h, tc.params); isError {
+			t.Errorf("%s: an answer of exactly the limit: %s", tc.path, text)
+		}
+		api.routes[tc.path] += " "
+		if text, isError := callTool(t, h, tc.params); !isError || !strings.Contains(text, "over 5 MiB") {
+			t.Errorf("%s: an answer over the limit: %s", tc.path, text)
+		}
+	}
+	r, api := newReader(t, map[string]string{"/api/v1/namespaces/factory/pods/p/log": "line\n"})
+	if _, err := r.Logs(t.Context(), LogsArgs{Namespace: "factory", Pod: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	_, query, _ := strings.Cut(api.paths[0], "?")
+	asked, _ := url.ParseQuery(query)
+	if n, err := strconv.Atoi(asked.Get("limitBytes")); err != nil || n >= maxAPIBody {
+		t.Errorf("a log read asks for %d bytes, and the limit is %d", n, maxAPIBody)
+	}
+}
+
+func TestReadAnswer(t *testing.T) {
+	long := strings.NewReader(strings.Repeat(" ", 2*maxAPIBody))
+	if _, err := readAnswer(long); !errors.Is(err, errTooLarge) || long.Len() != maxAPIBody-1 {
+		t.Errorf("an answer over the limit: %v, and %d bytes not read", err, long.Len())
+	}
+	broken := io.MultiReader(strings.NewReader(`{"items":[]}`), iotest.ErrReader(io.ErrUnexpectedEOF))
+	if _, err := readAnswer(broken); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("an answer that breaks off: %v", err)
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -42,7 +41,7 @@ func (p *Prom) get(ctx context.Context, path string, q url.Values, out any) erro
 		return err
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIBody))
+	b, err := readAnswer(resp.Body)
 	if err != nil {
 		return err
 	}
@@ -92,8 +91,9 @@ type MetricsResult struct {
 	Step       string   `json:"step,omitempty"`
 	Series     []Series `json:"series"`
 	Scalar     string   `json:"scalar,omitempty"`
-	Count      int      `json:"count"`
-	Truncated  bool     `json:"truncated,omitempty"`
+	// Count is the number of series. A range query stops at MaxSeries+1.
+	Count     int  `json:"count"`
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // weeklyUsageQuery projects enum-labelled counters into a fixed seven-day aggregate.
@@ -154,18 +154,20 @@ func (r *Reader) Metrics(ctx context.Context, a MetricsArgs, now time.Time) (Met
 		out := MetricsResult{ResultType: data.ResultType, Time: end.UTC().Format(time.RFC3339)}
 		switch data.ResultType {
 		case "vector":
-			var vec []struct {
-				Metric map[string]string `json:"metric"`
-				Value  [2]any            `json:"value"`
-			}
+			// A broad query has megabytes of series, and decoded they need several times
+			// their size. So decode only the series that the answer shows.
+			var vec []json.RawMessage
 			if err := json.Unmarshal(data.Result, &vec); err != nil {
 				return MetricsResult{}, err
 			}
-			out.Count = len(vec)
-			for i, s := range vec {
-				if i == MaxSeries {
-					out.Truncated = true
-					break
+			out.Count, out.Truncated = len(vec), len(vec) > MaxSeries
+			for _, raw := range vec[:min(len(vec), MaxSeries)] {
+				var s struct {
+					Metric map[string]string `json:"metric"`
+					Value  [2]any            `json:"value"`
+				}
+				if err := json.Unmarshal(raw, &s); err != nil {
+					return MetricsResult{}, err
 				}
 				out.Series = append(out.Series, Series{Labels: s.Metric, Value: fmt.Sprint(s.Value[1])})
 			}
@@ -175,6 +177,8 @@ func (r *Reader) Metrics(ctx context.Context, a MetricsArgs, now time.Time) (Met
 				return MetricsResult{}, err
 			}
 			out.Scalar = fmt.Sprint(v[1])
+		case "matrix":
+			return MetricsResult{}, &ParamError{"query", "a range selector such as up[5m] needs a function such as rate"}
 		}
 		if out.Series == nil {
 			out.Series = []Series{}
@@ -203,6 +207,9 @@ func (r *Reader) Metrics(ctx context.Context, a MetricsArgs, now time.Time) (Met
 	values.Set("start", strconv.FormatInt(start.Unix(), 10))
 	values.Set("end", strconv.FormatInt(end.Unix(), 10))
 	values.Set("step", strconv.Itoa(int(step.Seconds())))
+	// A broad range query has megabytes of series. One over the limit shows that
+	// there are more.
+	values.Set("limit", strconv.Itoa(MaxSeries+1))
 	var data struct {
 		ResultType string `json:"resultType"`
 		Result     []struct {

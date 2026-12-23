@@ -306,11 +306,11 @@ def test_observe_has_no_kagent_rbac_and_enforces_gloves_off_isolation() -> None:
     assert "ate.dev" in api_groups
 
     deploy = _one(docs, "Deployment", "factory-observe", "factory-discord")
-    env = {
-        e["name"]: e.get("value")
-        for e in deploy["spec"]["template"]["spec"]["containers"][0]["env"]
-    }
+    (container,) = deploy["spec"]["template"]["spec"]["containers"]
+    env = {e["name"]: e.get("value") for e in container["env"]}
     assert env["ACTOR_JWT_ISSUER"] == "https://idp.ate-system.svc"
+    assert env["GOMEMLIMIT"] == "100MiB"
+    assert container["resources"]["limits"]["memory"] == "128Mi"
     obs_ns = set(env["OBSERVE_NAMESPACES"].split(","))
     assert "kagent" not in obs_ns
     assert "discord-unsafe" not in obs_ns
