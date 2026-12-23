@@ -27,8 +27,10 @@ python3 bazel/tools/buildbuddy/bb_usage.py report              # newest vs basel
 files: free-tier invocation retention is finite, so an uncommitted baseline is
 lost once it ages out. The tool reads `SearchInvocation` (per-invocation
 `cacheStats`) and `GetTrend`, which are not in the public API docs, and
-discovers the group ID at runtime because the repo is public. `--repo` defaults
-to the git origin; pass `--repo ""` for a window that spans an org move.
+discovers the group ID at runtime because the repo is public. It counts every
+repository URL that a client reports: the runners report `jomcgi-org/homelab`,
+and a checkout with the old remote reports `jomcgi/homelab`. `--repo <url>`
+selects one of them.
 
 ## What the numbers mean
 
@@ -48,10 +50,12 @@ to the git origin; pass `--repo ""` for a window that spans an org move.
   tree.** Correlate against `casCacheHits`, not action count or cache misses.
   Commit size predicts nothing: look at what a commit invalidates. A multi-day
   gap in `trend` (cache eviction) can re-execute every test on its own.
-- **A cold runner restores its whole disk**, not only the workspace. That
-  includes `/home/buildbuddy/.cache` and Docker's images. A deleted file stays
-  in the snapshot until the snapshot key changes, for example through a new
-  `disk:` value in `buildbuddy.yaml`. That value is a reservation, not content.
+- **A cold runner restores its disk in parts, when the run reads them**, not
+  only the workspace. That includes `/home/buildbuddy/.cache` and Docker's
+  images. On 2026-12-21 and 12-22 a disk with about 50 GB in use cost up to
+  34 GB. A deleted file stays in the snapshot until the snapshot key changes,
+  for example through a new `disk:` value in `buildbuddy.yaml`. That value is a
+  reservation, not content.
   An early-exit step cannot save a cold start, which is paid at spin-up.
 - **Full-suite fallbacks are logged.** Read the runner's `affected-targets:
   fallback to //... because` line for the reason. Exit 2 with no diff to
@@ -107,8 +111,9 @@ Each is a hypothesis to confirm against a real invocation first.
    29% of merged PRs ran `//...` only because of a BUILD file, which was 25%
    of download bytes. In the 7 days after it, `//...` tests on PR branches fell
    from 4.6 GB to 2.0 GB per merged PR. The total did not fall (15.7 GB before,
-   16.6 GB after), because runner restores grew from 4.3 GB to 8.6 GB. The week
-   had half as many runs, and 5.7% of them started cold instead of 2.4%.
+   16.6 GB after), because runner restores grew from 4.3 GB to 8.7 GB. The week
+   had half as many runs, and 5.7% of them started cold (a restore of 5 GB or
+   more) instead of 2.4%.
 
 Removing or renaming a CI action has a trap: required status checks match by
 exact name, so a PR that deletes one blocks every PR, including itself. Flip

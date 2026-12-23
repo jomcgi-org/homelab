@@ -19,29 +19,7 @@ from pathlib import Path
 # so schema 1 snapshots still compare and render.
 SCHEMA_VERSION = 2
 _HOST = "https://app.buildbuddy.io"
-# Fallback only. BuildBuddy keys invocations by the repo URL it was told at
-# push time, so a hardcoded one goes stale the moment the repo moves: the
-# 2026-08-22 move to the jomcgi-org org made every default-argument query
-# return nothing after that date, silently, while still printing a report.
-# Ask git instead, and pass --repo "" to measure the whole group across a
-# window that spans a move.
-_FALLBACK_REPO = "https://github.com/jomcgi-org/homelab"
-
-
-def _discover_repo():
-    try:
-        url = subprocess.check_output(
-            ["git", "remote", "get-url", "origin"], text=True, stderr=subprocess.DEVNULL
-        ).strip()
-    except (OSError, subprocess.CalledProcessError):
-        return _FALLBACK_REPO
-    if url.startswith("ssh://git@"):
-        url = "https://" + url[len("ssh://git@") :]
-    elif url.startswith("git@"):
-        url = "https://" + url[len("git@") :].replace(":", "/", 1)
-    if url.endswith(".git"):
-        url = url[: -len(".git")]
-    return url or _FALLBACK_REPO
+_TRUNCATED = "WARNING: invocation cap reached, these numbers are a floor, not a total."
 
 
 def _int(data, key):
@@ -300,9 +278,7 @@ def render_report(snapshot: dict, comparison: dict | None) -> str:
         f"invocations: {totals.get('invocations', 0)}",
     ]
     if snapshot.get("truncated"):
-        lines.append(
-            "WARNING: invocation cap reached, these numbers are a floor, not a total."
-        )
+        lines.append(_TRUNCATED)
     lines += ["", "Top sources", "download  share  upload  invocations  source"]
     for row in snapshot.get("by_source", [])[:15]:
         label = ":".join(
@@ -557,7 +533,7 @@ def _snapshot_path(out_dir, end):
     path = Path(out_dir) / f"{end.date()}.json"
     suffix = 2
     while path.exists():
-        path = Path(out_dir) / f"{end.date()}-{suffix}.json"
+        path = Path(out_dir) / f"{end.date()}_{suffix}.json"
         suffix += 1
     return path
 
@@ -596,7 +572,12 @@ def _default_out_dir():
 
 
 def _parser():
-    default_repo = _discover_repo()
+    repo = {
+        "default": "",
+        "metavar": "URL",
+        "help": "count only this repository URL, as the clients report it (default: all)",
+    }
+    limit = {"type": int, "default": 200000}
     until = {
         "type": _until_date,
         "metavar": "YYYY-MM-DD",
@@ -607,9 +588,9 @@ def _parser():
     snap = sub.add_parser("snapshot")
     snap.add_argument("--days", type=float, default=7)
     snap.add_argument("--until", **until)
-    snap.add_argument("--repo", default=default_repo)
+    snap.add_argument("--repo", **repo)
     snap.add_argument("--group-id")
-    snap.add_argument("--max-invocations", type=int, default=100000)
+    snap.add_argument("--max-invocations", **limit)
     snap.add_argument("--out-dir", type=Path, default=_default_out_dir())
     snap.add_argument("--no-write", action="store_true")
     snap.add_argument("--baseline", type=Path)
@@ -622,14 +603,14 @@ def _parser():
     trend = sub.add_parser("trend")
     trend.add_argument("--days", type=float, default=30)
     trend.add_argument("--until", **until)
-    trend.add_argument("--repo", default=default_repo)
+    trend.add_argument("--repo", **repo)
     trend.add_argument("--group-id")
     outliers = sub.add_parser("outliers")
     outliers.add_argument("--days", type=float, default=7)
     outliers.add_argument("--until", **until)
-    outliers.add_argument("--repo", default=default_repo)
+    outliers.add_argument("--repo", **repo)
     outliers.add_argument("--group-id")
-    outliers.add_argument("--max-invocations", type=int, default=100000)
+    outliers.add_argument("--max-invocations", **limit)
     outliers.add_argument("--limit", type=int, default=25)
     outliers.add_argument("--min-gb", type=float, default=0.0)
     return parser
@@ -701,7 +682,11 @@ def main(argv=None):
             return 0
         if args.command == "outliers":
             query = _query(args.repo, args.days, args.until)
-            invocations, _ = _search(api_key, group_id, query, args.max_invocations)
+            invocations, truncated = _search(
+                api_key, group_id, query, args.max_invocations
+            )
+            if truncated:
+                print(_TRUNCATED)
             minimum = args.min_gb * 1_000_000_000
             invocations = [
                 inv
