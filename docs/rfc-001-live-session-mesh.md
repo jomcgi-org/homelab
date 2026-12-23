@@ -97,7 +97,7 @@ flowchart LR
 
 ### 4.1 Domains, browser login, and headers
 
-- **Domains:** Isolate external tenants or trust tiers on dedicated registrable domains separate from control, auth, and email domains. Add `X-Robots-Tag: noindex`, an optional first-visit untrusted-content interstitial, and instant per-route or per-tenant kill switches (permitting domain rotation on abuse takedowns).
+- **Domains:** Isolate external tenants or trust tiers on dedicated registrable domains separate from control, auth, and email domains. Register `<sandbox-domain>` on the Public Suffix List whenever mutually untrusted routes share one domain so `SameSite=Lax` cookies never cross sibling subdomains on top-level `GET` requests. Add `X-Robots-Tag: noindex`, an optional first-visit untrusted-content interstitial, and instant per-route or per-tenant kill switches (permitting domain rotation on abuse takedowns).
 - **OAuth handoff:** Use one exact redirect URI on the control-domain auth host (PKCE, `state`, `nonce`). Redirect to a gateway-only `/.mesh/` path with a `<= 30 s` one-time code to set a route-scoped `__Host-mesh-session` cookie (`Path=/`, `Secure`, `HttpOnly`, `SameSite=Lax`, no `Domain`). Reject duplicate mesh cookies.
 - **Cross-site embeds:** Opt-in only, using `SameSite=None; Partitioned`, a distinct cookie name, popup login handoff, and gateway-owned `CSP frame-ancestors`.
 - **Header handling (`MESH-6`):** Reject any `Authorization` JWT carrying the mesh issuer. Inject only verified target selectors, a per-route pseudonymous `x-mesh-user`, matched `x-mesh-groups`, an opaque charge handle, and a gateway-generated linked trace span.
@@ -173,7 +173,7 @@ Sticky routing by `session_id` is an optimization; single-owner `jti` conservati
 
 ### 6.3 Charge tokens and raw-unit emitters
 
-- **`x-mesh-charge-token`:** Signed (`typ=mesh-charge+jwt`, `aud=llm-broker`, dedicated key) binding `{jti, tenant_id, subjects, session_id, actor_uid, activation_id, request_id, trace_id, max_microdollars, exp}` (reserve `tenant`, `customer`, `user`, `group` kinds).
+- **`x-mesh-charge-token`:** Signed (`typ=mesh-charge+jwt`, `aud=llm-broker`, dedicated key) binding `{jti, tenant_id, subjects, session_id, actor_uid, activation_id, request_id, trace_id, limits: [{unit_kind, max_units}], exp}` (reserve `tenant`, `customer`, `user`, `group` kinds).
 - **Payer guarantee:** Strict billing requires **one principal per `actor_uid`**. Shared multi-user sandboxes mark usage `workload_asserted` and invalidate tokens when their request ends.
 - **Authoritative emitters (zero sandbox self-reporting):**
 
