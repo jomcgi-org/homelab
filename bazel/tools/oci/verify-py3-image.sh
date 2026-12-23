@@ -5,8 +5,9 @@
 # entrypoint are set. This catches packaging regressions where py_venv_binary
 # images ship without the environment needed to locate Python modules.
 #
-# Also checks, with the file lists that rules_py makes for two layers, that the
-# image has each package once and that the names in it depend on the commit alone.
+# Also checks that the interpreter layer has no package, and that the names of the
+# packages depend on the commit alone. It reads the file lists that rules_py makes
+# for the layers, and does not open the layers.
 #
 # Usage: verify-py3-image.sh <image_dir> <interpreter_list> <packages_list>
 set -euo pipefail
@@ -35,10 +36,12 @@ if ! NAMES=$(packages "$PACKAGES_LIST"); then
 	exit 1
 fi
 # rules_python names a repository after the file that it found in a package index,
-# with 8 digits of its hash. A name without them is a package that pip had to
-# find. What rules_python finds can depend on the cache of the runner.
-if grep -vE '_[0-9a-f]{8}/site-packages$' <<<"$NAMES" >&2; then
-	echo "FAIL: rules_python did not find these packages in their index (see experimental_index_url_overrides in MODULE.bazel)" >&2
+# with 8 digits of its hash, and with the platform if a package has two versions.
+# A name without the digits is a package that pip had to find. What rules_python
+# finds can depend on the cache of the runner.
+if grep -vE '_[0-9a-f]{8}(_[a-z0-9_]+)?/site-packages$' <<<"$NAMES" >&2; then
+	echo "FAIL: rules_python did not find these packages in their index" >&2
+	echo "Did PyPI yank the release? Then update the lock. If not, see experimental_index_url_overrides in MODULE.bazel." >&2
 	exit 1
 fi
 
