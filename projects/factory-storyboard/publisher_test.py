@@ -1,8 +1,11 @@
 from datetime import UTC, datetime, timedelta
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
+import random
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -87,6 +90,7 @@ def test_commit_and_retention():
     s3 = Mock()
     now = datetime.now(UTC)
     before_outage = now - timedelta(hours=24)
+    s3.get_object.side_effect = lambda **kwargs: {"Body": BytesIO(b"")}
     s3.get_paginator.return_value.paginate.return_value = []
     publish(
         s3,
@@ -130,7 +134,7 @@ def test_commit_and_retention():
     assert mark["MetadataDirective"] == "REPLACE"
 
     # The post-outage copy starts a new LastModified interval.
-    s3.head_object.return_value = {"Metadata": mark["Metadata"]}
+    s3.head_object.return_value = {"Metadata": mark["Metadata"], "LastModified": now}
     s3.get_paginator.return_value.paginate.return_value = [
         {"Contents": [{"Key": old, "LastModified": now}]}
     ]
@@ -138,6 +142,238 @@ def test_commit_and_retention():
     s3.delete_object.assert_not_called()
     publish(s3, "factory-public", now + timedelta(hours=24), {}, {}, {}, {}, scan)
     s3.delete_object.assert_called_once_with(Bucket="factory-public", Key=old)
+
+
+class Crash(Exception):
+    """The cycle ends here, as on a lost node or a store error."""
+
+
+class Bucket:
+    """The S3 calls of the publisher on an in-memory bucket with its own clock.
+
+    Each write takes a second. `crash_after` ends a cycle after that many.
+    """
+
+    exceptions = SimpleNamespace(NoSuchKey=KeyError)
+
+    def __init__(self):
+        self.now = datetime(2026, 11, 18, 9, tzinfo=UTC)
+        self.objects = {}
+        self.writes = []
+        self.crash_after = None
+        self.dropped = {}
+
+    def _write(self, name, key, value):
+        if self.crash_after is not None:
+            if not self.crash_after:
+                self.crash_after = None
+                raise Crash
+            self.crash_after -= 1
+        self.now += timedelta(seconds=1)
+        self.writes.append((name, key))
+        if key == "manifest.json":
+            before = self.referenced()
+            self.objects[key] = value
+            for gone in before - self.referenced():
+                self.dropped[gone] = self.now
+        elif value is None:
+            # A crashed cycle can leave an object that no manifest ever dropped.
+            assert key not in self.referenced()
+            if key in self.dropped:
+                assert self.now - self.dropped[key] >= timedelta(seconds=990)
+            del self.objects[key]
+        else:
+            self.objects[key] = value
+        # Every committed manifest is complete.
+        for live in self.referenced():
+            body, _, _ = self.objects[live]
+            assert live == f"objects/{hashlib.sha256(body).hexdigest()}.json"
+
+    def referenced(self):
+        if "manifest.json" not in self.objects:
+            return set()
+        manifest = json.loads(self.objects["manifest.json"][0])
+        records = [manifest[name] for name in ("goals", "issues", "sessions")]
+        return {manifest["story"], *(key for r in records for key in r.values())}
+
+    def marked(self):
+        return {key for key, (_, meta, _) in self.objects.items() if meta}
+
+    def get_object(self, Bucket, Key):
+        return {"Body": BytesIO(self.objects[Key][0])}
+
+    def head_object(self, Bucket, Key):
+        _, metadata, written = self.objects[Key]
+        return {"Metadata": metadata, "LastModified": written}
+
+    def get_paginator(self, name):
+        def paginate(Bucket, Prefix):
+            keys = sorted(key for key in self.objects if key.startswith(Prefix))
+            for key in keys:
+                yield {"Contents": [{"Key": key, "LastModified": self.objects[key][2]}]}
+            yield {}
+
+        return SimpleNamespace(paginate=paginate)
+
+    def put_object(self, Bucket, Key, Body, ContentType):
+        assert ContentType == "application/json"
+        self._write("put", Key, (Body, {}, self.now))
+
+    def copy_object(
+        self, Bucket, Key, CopySource, Metadata, MetadataDirective, ContentType
+    ):
+        assert (MetadataDirective, ContentType) == ("REPLACE", "application/json")
+        body, _, _ = self.objects[CopySource["Key"]]
+        self._write("mark", Key, (body, Metadata, self.now))
+
+    def delete_object(self, Bucket, Key):
+        self._write("delete", Key, None)
+
+    def cycle(self, texts, crash_after=None):
+        """Publish a story and these texts, and return the writes of the cycle.
+
+        The first letter of a name decides between goals, issues and sessions.
+        """
+        self.writes, self.crash_after = [], crash_after
+        records = {"g": {}, "i": {}, "s": {}}
+        for name, text in texts.items():
+            records[name[0]][name] = {"text": text}
+        story = {"records": sorted(texts)}
+        publish(self, "b", self.now, story, *records.values(), lambda _: set())
+        return self.writes
+
+
+def key_of(text):
+    return f"objects/{hashlib.sha256(encode({'text': text})).hexdigest()}.json"
+
+
+def test_a_cycle_writes_only_the_objects_that_changed():
+    bucket = Bucket()
+    texts = {"g1": "goal", "i1": "issue", "s1": "first", "s2": "second"}
+    assert len(bucket.cycle(texts)) == 6
+    bucket.now += timedelta(minutes=5)
+    assert bucket.cycle(texts) == [("put", "manifest.json")]
+    bucket.now += timedelta(minutes=5)
+    assert bucket.cycle({**texts, "s1": "changed"}) == [
+        ("put", key_of("changed")),
+        ("put", "manifest.json"),
+        ("mark", key_of("first")),
+    ]
+
+
+def test_an_object_that_the_bucket_lost_is_written_again():
+    bucket = Bucket()
+    bucket.cycle({"s1": "text"})
+    del bucket.objects[key_of("text")]
+    assert bucket.cycle({"s1": "text"}) == [
+        ("put", key_of("text")),
+        ("put", "manifest.json"),
+    ]
+
+
+def test_a_payload_that_returns_loses_its_mark():
+    bucket = Bucket()
+    bucket.cycle({"s1": "text"})
+    bucket.cycle({"s1": "changed"})
+    assert bucket.marked() == {key_of("text")}
+    bucket.cycle({"s1": "text"})
+    assert bucket.marked() == {key_of("changed")}
+
+
+def test_a_failed_manifest_read_stops_the_cycle(monkeypatch):
+    bucket = Bucket()
+    bucket.cycle({"s1": "text"})
+
+    def unavailable(**kwargs):
+        raise OSError("the store is not available")
+
+    monkeypatch.setattr(bucket, "get_object", unavailable)
+    with pytest.raises(OSError):
+        bucket.cycle({"s1": "changed"})
+    assert bucket.writes == []
+
+
+def test_a_damaged_manifest_is_replaced():
+    bucket = Bucket()
+    bucket.cycle({"s1": "text"})
+    _, metadata, written = bucket.objects["manifest.json"]
+    bucket.objects["manifest.json"] = (b"\xff", metadata, written)
+    bucket.referenced = set
+    assert len(bucket.cycle({"s1": "text"})) == 3
+    del bucket.referenced
+    assert key_of("text") in bucket.referenced()
+
+
+# invariant: STORYBOARD-1
+@pytest.mark.parametrize("hours", [23, 48])
+def test_an_old_mark_on_a_live_payload_does_not_shorten_its_retention(hours):
+    # A second publisher, or a manifest put back by hand, can leave a mark on
+    # a payload that the manifest references.
+    bucket = Bucket()
+    bucket.cycle({"s1": "text"})
+    body, _, written = bucket.objects[key_of("text")]
+    bucket.objects[key_of("text")] = (body, {"dropped": "1"}, written)
+    bucket.now += timedelta(hours=hours, minutes=59)
+    assert ("mark", key_of("text")) in bucket.cycle({"s1": "changed"})
+    bucket.now += timedelta(hours=23)
+    assert bucket.cycle({"s1": "changed"}) == [("put", "manifest.json")]
+    bucket.now += timedelta(hours=1)
+    assert ("delete", key_of("text")) in bucket.cycle({"s1": "changed"})
+
+
+# invariant: STORYBOARD-1
+def test_a_payload_that_another_publisher_marks_meanwhile_is_kept(monkeypatch):
+    # Two cycles overlap when a person starts a Job by hand. The first one
+    # commits. The second one lists the bucket before the first one marks.
+    bucket = Bucket()
+    bucket.cycle({"s1": "text"})
+    bucket.now += timedelta(days=2)
+    with pytest.raises(Crash):
+        bucket.cycle({"s1": "changed"}, crash_after=2)
+    assert not bucket.marked()
+    head = bucket.head_object
+
+    def head_after_the_mark(Bucket, Key):
+        source = {"Bucket": Bucket, "Key": Key}
+        kind = "application/json"
+        bucket.copy_object(Bucket, Key, source, {"dropped": "1"}, "REPLACE", kind)
+        return head(Bucket, Key)
+
+    monkeypatch.setattr(bucket, "head_object", head_after_the_mark)
+    bucket.cycle({"s1": "changed"})
+    assert key_of("text") in bucket.objects
+
+
+# invariant: STORYBOARD-1
+@pytest.mark.parametrize("seed", range(40))
+def test_random_cycles_keep_every_manifest_complete(seed):
+    """The bucket checks each write of cycles that can crash at any point."""
+    choice = random.Random(seed)
+    bucket = Bucket()
+    # The publisher expires only the objects that it can have written.
+    other = {"objects/notes.json": (b"{}", {}, bucket.now)}
+    bucket.objects.update(other)
+    for _ in range(60):
+        texts = {
+            name: f"{name} {choice.randrange(3)}"
+            for name in ("g1", "i1", "s1", "s2")
+            if choice.random() < 0.8
+        }
+        crash_after = choice.choice([None, None, choice.randrange(8)])
+        try:
+            bucket.cycle(texts, crash_after)
+        except Crash:
+            pass
+        assert not bucket.marked() & bucket.referenced()
+        bucket.now += choice.choice(
+            [timedelta(minutes=5), timedelta(hours=1), timedelta(hours=13)]
+        )
+    # A day after its mark, everything that no manifest references is gone.
+    for _ in range(3):
+        bucket.now += timedelta(days=1)
+        bucket.cycle({"s1": "s1 0"})
+    live = bucket.referenced() | {"manifest.json"}
+    assert bucket.objects == {key: bucket.objects[key] for key in live} | other
 
 
 def test_secret_in_any_object_writes_nothing():
@@ -205,10 +441,9 @@ def test_real_gitleaks_joins_neither_two_strings_nor_two_forms(real_gitleaks):
     # A complete private key is a match. A text that names its header is not.
     text = f"The scan must find a line such as `{KEY_HEADER}` in the text of a file."
     assert public_texts([text], []) == [text]
-    s3 = Mock()
-    s3.get_paginator.return_value.paginate.return_value = []
-    publish(s3, "b", datetime.now(UTC), {"text": text}, {}, {}, {})
-    assert s3.put_object.call_count == 2
+    bucket = Bucket()
+    publish(bucket, "b", bucket.now, {"text": text}, {}, {}, {})
+    assert [name for name, _ in bucket.writes] == ["put", "put"]
 
 
 def test_a_body_that_gitleaks_skips_counts_as_a_match(real_gitleaks):

@@ -178,6 +178,9 @@ def public_turns(turns, user_ids, scan=gitleaks):
     return public
 
 
+_OBJECT_KEY = re.compile(r"objects/[a-f0-9]{64}\.json")
+
+
 def publish(s3, bucket, now, story, goals, issues, sessions, scan=gitleaks):
     """Commit pre-sanitized documents, then expire unreachable objects."""
     objects = {}
@@ -199,32 +202,47 @@ def publish(s3, bucket, now, story, goals, issues, sessions, scan=gitleaks):
     # One scan covers every body before the first write.
     if scan([body for _, body in writes]):
         raise ValueError("secret detected in public object")
-    for key, body in writes:
-        s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType="application/json")
-    live = set(objects)
+    try:
+        last = s3.get_object(Bucket=bucket, Key="manifest.json")["Body"].read()
+    except s3.exceptions.NoSuchKey:
+        last = b""
+    committed = set(_OBJECT_KEY.findall(last.decode(errors="replace")))
     pages = s3.get_paginator("list_objects_v2").paginate(
         Bucket=bucket, Prefix="objects/"
     )
-    for page in pages:
-        for entry in page.get("Contents", []):
-            key = entry["Key"]
-            if (
-                key not in live
-                and re.fullmatch(r"objects/[a-f0-9]{64}\.json", key)
-                and now - entry["LastModified"] >= timedelta(hours=24)
-            ):
-                # invariant: STORYBOARD-1
-                # Live puts clear this metadata when a digest returns.
-                # The post-commit copy starts a fresh LastModified interval.
-                head = s3.head_object(Bucket=bucket, Key=key)
-                if head["Metadata"].get("dropped") == "1":
+    stored = {
+        entry["Key"]: entry["LastModified"]
+        for page in pages
+        for entry in page.get("Contents", [])
+    }
+    for key, body in writes:
+        # The name of an object is its content, so an object that the last
+        # manifest references and the bucket lists needs no write.
+        if key in committed and key in stored:
+            continue
+        s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType="application/json")
+    # invariant: STORYBOARD-1
+    # The cycle that drops an object marks it after the commit. The copy starts
+    # a new LastModified interval, and a later cycle deletes the object at its
+    # end. The put of an object that returns clears the mark.
+    day = timedelta(hours=24)
+    for key, written in stored.items():
+        if key in objects or not _OBJECT_KEY.fullmatch(key):
+            continue
+        if key not in committed:
+            if now - written < day:
+                continue
+            # Another publisher can mark the object after this cycle listed it.
+            head = s3.head_object(Bucket=bucket, Key=key)
+            if head["Metadata"].get("dropped") == "1":
+                if now - head["LastModified"] >= day:
                     s3.delete_object(Bucket=bucket, Key=key)
-                else:
-                    s3.copy_object(
-                        Bucket=bucket,
-                        Key=key,
-                        CopySource={"Bucket": bucket, "Key": key},
-                        MetadataDirective="REPLACE",
-                        Metadata={"dropped": "1"},
-                        ContentType="application/json",
-                    )
+                continue
+        s3.copy_object(
+            Bucket=bucket,
+            Key=key,
+            CopySource={"Bucket": bucket, "Key": key},
+            MetadataDirective="REPLACE",
+            Metadata={"dropped": "1"},
+            ContentType="application/json",
+        )

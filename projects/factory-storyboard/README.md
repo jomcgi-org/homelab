@@ -98,9 +98,11 @@ fixtures at those paths in development and tests; production builds contain none
 
 The factory-storyboard CronJob runs in the factory namespace every five
 minutes. Its ServiceAccount uses the read-only connector database login and
-a Garage read-write claim for `factory-public`. The publisher lists objects
-to enforce retention. Its root filesystem is read-only, and the secret scan
-writes its input files to a 256 MiB `/tmp` emptyDir.
+a Garage read-write claim for `factory-public`. The publisher reads the last
+manifest and lists the objects, so it writes only the objects that this
+manifest or the bucket lacks. The same list shows it which objects can
+expire. Its root filesystem is read-only, and the secret scan writes its
+input files to a 256 MiB `/tmp` emptyDir.
 Its egress allows only factory-db, the itsaplan API and Garage. No
 storyboard pod can reach the kagent controller, because its trusted-proxy
 listener accepts unverified bearer tokens
@@ -190,19 +192,13 @@ flowchart LR
    it. The last manifest stays. The next cycle after the bootstrap
    publishes.
 
-To roll back the publisher, set `targetRevision` in `deploy/application.yaml`
-to `0.4.51`, the last chart pinned before HOME-543. This publisher reads
-`storyboard_messages` and `storyboard_delivery`. It loads `ITSAPLAN_KEY`
-from Secret `factory-storyboard-readers`. Its
-OnePasswordItem syncs that Secret from 1Password item
-`k8s-homelab/factory-storyboard-readers`. If that item does not exist, the
-Job's pod cannot start and nothing publishes. The last manifest stays.
-
-To publish with chart 0.4.51, create that item with field `ITSAPLAN_KEY`.
-Copy the value from key `apiKey` of Secret
-`factory/factory-itsaplan-agent-factory-storyboard`, which the factory chart
-keeps. If the bootstrap rotates that key, copy it again.
-Rollbacks require a publisher compatible with the current connector views.
+To roll back the publisher, lower `targetRevision` in
+`deploy/application.yaml` to an earlier pin whose publisher works with the
+current connector views. Do not go below chart 0.19.34. An older publisher
+deletes an object in the cycle that drops it when that object was written at
+least 24 hours ago. The current publisher writes an unchanged object once,
+so most live objects are that old. After a rollback, the first cycle writes
+every object again. Start no Job by hand until that cycle ends.
 
 After publisher rollout, run the [rollout verifier](./verify-rollout.mjs) with
 Node 22.18 or later:
@@ -249,9 +245,9 @@ The publisher withdraws whole issues, with all their sessions.
    least the mirror timestamp recorded in step 3. Run
    `node projects/factory-storyboard/verify-rollout.mjs` to check the objects.
 5. Check the old keys separately. The publisher normally expires unreachable
-   Garage objects in two passes. After committing the manifest, it marks each
-   unreferenced payload whose last write was at least 24 hours ago. It keeps
-   the marked payload for another 24 hours, covering the [library writer
+   Garage objects in two passes. The cycle that drops a payload marks it after
+   it commits the manifest. A later cycle deletes the payload when the mark is
+   24 hours old. This covers the [library writer
    retention of 990 seconds](../shared/helm/factory-library/README.md#buckets-and-public-mirrors)
    after the first manifest that drops it, even after an outage. The next
    mirror sync removes them from R2. For an urgent takedown, have the bucket

@@ -3,7 +3,8 @@ image:
   digest: ""
 buckets:
   - name: factory-public
-    # Retention lists content-addressed objects after writing the manifest.
+    # The publisher reads the last manifest and lists the objects to write
+    # only what changed and to expire what no manifest references.
     access: readwrite
 workloads:
   factory-storyboard:
