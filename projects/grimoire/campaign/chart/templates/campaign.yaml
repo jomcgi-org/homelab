@@ -116,6 +116,16 @@ API never treats the cookie as a credential. */}}
 {{- if eq $object.kind "CiliumNetworkPolicy" }}
 {{- $database := dict "toEndpoints" (list (dict "matchLabels" (dict "k8s:io.kubernetes.pod.namespace" $.Release.Namespace "cnpg.io/cluster" $.Values.database.cluster))) "toPorts" (list (dict "ports" (list (dict "port" "5432" "protocol" "TCP")))) }}
 {{- $_ := set $object.spec "egress" (append $object.spec.egress $database) }}
+{{- if eq $object.metadata.name "grimoire-campaign" }}
+{{- /* The API asks for the signing keys at the public name of the issuer. CoreDNS
+answers it with the edge Service. The other peers have cluster names, which the
+cluster-wide baseline allows. */}}
+{{- $coredns := dict "k8s:io.kubernetes.pod.namespace" "kube-system" "k8s:k8s-app" "kube-dns" }}
+{{- $issuer := required "auth.jwksUri needs a host" (get (urlParse $auth.jwksUri) "hostname") }}
+{{- $names := list (dict "matchName" $issuer) }}
+{{- $lookup := dict "toEndpoints" (list (dict "matchLabels" $coredns)) "toPorts" (list (dict "ports" (list (dict "port" "53" "protocol" "ANY")) "rules" (dict "dns" $names))) }}
+{{- $_ := set $object.spec "egress" (append $object.spec.egress $lookup) }}
+{{- end }}
 {{- end }}
 ---
 {{ toYaml $object }}

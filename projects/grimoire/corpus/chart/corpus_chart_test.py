@@ -19,7 +19,9 @@ ITEMS = {
     "grimoire-corpus-turnstile": "grimoire-corpus-turnstile",
     "grimoire-corpus-admission": "grimoire-corpus-admission",
 }
-DNS = {
+# The one host outside the cluster. The baseline allows the lookup of cluster names.
+TURNSTILE_HOST = "challenges.cloudflare.com"
+LOOKUP = {
     "toEndpoints": [
         {
             "matchLabels": {
@@ -31,7 +33,7 @@ DNS = {
     "toPorts": [
         {
             "ports": [{"port": "53", "protocol": "ANY"}],
-            "rules": {"dns": [{"matchPattern": "*"}]},
+            "rules": {"dns": [{"matchName": TURNSTILE_HOST}]},
         }
     ],
 }
@@ -57,7 +59,7 @@ GARAGE = peer(
     {"k8s:io.kubernetes.pod.namespace": "garage", "app.kubernetes.io/name": "garage"},
     "3900",
 )
-TURNSTILE = ("fqdn:challenges.cloudflare.com", "443")
+TURNSTILE = (f"fqdn:{TURNSTILE_HOST}", "443")
 
 
 def helm(*values):
@@ -105,14 +107,8 @@ def peers(rule, selectors):
     }
 
 
-def egress_peers(policy):
-    egress = policy["spec"]["egress"]
-    assert egress.count(DNS) == 1
-    reached = set()
-    for rule in egress:
-        if rule != DNS:
-            reached |= peers(rule, "toEndpoints")
-    return reached
+def egress_peers(rules):
+    return set().union(*(peers(rule, "toEndpoints") for rule in rules))
 
 
 def test_the_default_render_is_empty():
@@ -302,7 +298,9 @@ def test_the_policy_admits_the_edge_and_reaches_only_the_listed_peers():
     assert spec["enableDefaultDeny"] == {"ingress": True, "egress": True}
     (ingress,) = spec["ingress"]
     assert peers(ingress, "fromEndpoints") == {EDGE}
-    assert egress_peers(policy) == {DATABASE, GARAGE, TURNSTILE}
+    assert spec["egress"].count(LOOKUP) == 1
+    others = [rule for rule in spec["egress"] if rule != LOOKUP]
+    assert egress_peers(others) == {DATABASE, GARAGE, TURNSTILE}
     # No exception widens the policy.
     assert "annotations" not in policy["metadata"]
     text = yaml.safe_dump(spec)
@@ -329,7 +327,7 @@ def test_the_service_account_policy_adds_no_peer():
     assert "ingress" not in shared["spec"]
     # The shared policy leaves the namespace off its same-namespace selector.
     database = peer({"cnpg.io/cluster": "grimoire"}, "5432")
-    assert egress_peers(shared) == {database, GARAGE}
+    assert egress_peers(shared["spec"]["egress"]) == {database, GARAGE}
 
 
 @pytest.mark.parametrize("digest", ["", "latest", "sha256:abc"])

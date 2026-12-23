@@ -5,8 +5,8 @@
 # SHA256SUMS. The CronJob stays suspended and its schedule never occurs, so a
 # sync starts nothing. An operator starts one run with `kubectl create job
 # --from` (README.md). The pod has no database login: the grimoire-object-copy
-# policy allows DNS, the R2 endpoint on 443 and Garage on 3900, and nothing
-# else.
+# policy allows Garage on 3900, the R2 endpoint on 443 and the lookup of its
+# name, and nothing else.
 apiVersion: batch/v1
 kind: CronJob
 metadata:

@@ -25,18 +25,8 @@ template names the existing ServiceAccount and completes the policy.
 {{- $_ := set $api "envFrom" (list $source $derivatives) }}
 {{- end }}
 {{- if eq $object.kind "CiliumNetworkPolicy" }}
-{{- /* The pod resolves the database and Garage Services too, so the DNS
-rule allows every name, as the namespace's other policies do. */}}
-{{- $egress := list }}
-{{- range $rule := $object.spec.egress }}
-{{- $port := (first (first $rule.toPorts).ports).port }}
-{{- if eq $port "53" }}
-{{- $_ := set (first $rule.toPorts) "rules" (dict "dns" (list (dict "matchPattern" "*"))) }}
-{{- end }}
-{{- $egress = append $egress $rule }}
-{{- end }}
 {{- $database := dict "toEndpoints" (list (dict "matchLabels" (dict "k8s:io.kubernetes.pod.namespace" $.Release.Namespace "cnpg.io/cluster" $.Values.database.cluster))) "toPorts" (list (dict "ports" (list (dict "port" "5432" "protocol" "TCP")))) }}
-{{- $_ := set $object.spec "egress" (append $egress $database) }}
+{{- $_ := set $object.spec "egress" (append $object.spec.egress $database) }}
 {{- end }}
 ---
 {{ toYaml $object }}

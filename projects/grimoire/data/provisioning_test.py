@@ -14,22 +14,6 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[2]
-DNS = {
-    "toEndpoints": [
-        {
-            "matchLabels": {
-                "k8s:io.kubernetes.pod.namespace": "kube-system",
-                "k8s:k8s-app": "kube-dns",
-            }
-        }
-    ],
-    "toPorts": [
-        {
-            "ports": [{"port": "53", "protocol": "ANY"}],
-            "rules": {"dns": [{"matchPattern": "*"}]},
-        }
-    ],
-}
 
 
 def peer(labels, port):
@@ -53,8 +37,25 @@ EMBEDDINGS = peer(
 # This account's R2 endpoint, where the hub writes the migration runs.
 R2_HOST = "7c56b458cd657d96b095c63d181c051f.r2.cloudflarestorage.com"
 R2 = (f"fqdn:{R2_HOST}", "443")
+# The only name that a policy adds. The baseline allows the lookup of cluster names.
+R2_LOOKUP = {
+    "toEndpoints": [
+        {
+            "matchLabels": {
+                "k8s:io.kubernetes.pod.namespace": "kube-system",
+                "k8s:k8s-app": "kube-dns",
+            }
+        }
+    ],
+    "toPorts": [
+        {
+            "ports": [{"port": "53", "protocol": "ANY"}],
+            "rules": {"dns": [{"matchName": R2_HOST}]},
+        }
+    ],
+}
 R2_SECRET = "grimoire-migration-r2"
-# Every egress peer of each Job and runtime identity, besides DNS.
+# Every egress peer of each Job and runtime identity.
 PEERS = {
     "grimoire-api": {DATABASE, GARAGE},
     "grimoire-worker": {DATABASE, GARAGE, EMBEDDINGS},
@@ -156,14 +157,14 @@ def peers(rule):
 
 
 @pytest.mark.parametrize("name", sorted(PEERS))
-def test_each_identity_reaches_dns_and_only_its_peers(name):
+def test_each_identity_reaches_only_its_peers(name):
     policy = by_kind(resources("policy.yaml"), "CiliumNetworkPolicy")[name]
     assert "ingress" not in policy["spec"]
     egress = policy["spec"]["egress"]
-    assert egress.count(DNS) == 1
+    assert egress.count(R2_LOOKUP) == (R2 in PEERS[name])
     reached = set()
     for rule in egress:
-        if rule != DNS:
+        if rule != R2_LOOKUP:
             reached |= peers(rule)
     assert reached == PEERS[name]
 
@@ -192,24 +193,25 @@ def test_embedding_egress_is_limited_to_runtime_accounts():
 
 
 def test_no_policy_reaches_the_world():
-    specs = yaml.safe_dump([doc["spec"] for doc in resources("policy.yaml")])
-    for word in ("world", "toCIDR", "0.0.0.0"):
+    policies = resources("policy.yaml")
+    specs = yaml.safe_dump([policy["spec"] for policy in policies])
+    for word in ("world", "toCIDR", "0.0.0.0", "matchPattern"):
         assert word not in specs
-    # The R2 endpoint is the only host outside the cluster, for three identities.
+    # A rule for port 53 without names allows the lookup of every name.
     outside = {
-        name: {
-            reached
-            for reached in PEERS[name]
-            if isinstance(reached[0], str) and reached[0].startswith("fqdn:")
-        }
-        for name in PEERS
+        policy["metadata"]["name"]
+        for policy in policies
+        for rule in policy["spec"].get("egress", [])
+        if "toFQDNs" in rule
+        or any(port["port"] == "53" for to in rule["toPorts"] for port in to["ports"])
     }
-    assert {name for name, hosts in outside.items() if hosts} == {
+    # PEERS says which host these three reach and look up: the R2 endpoint.
+    assert outside == {name for name in PEERS if R2 in PEERS[name]}
+    assert outside == {
         "grimoire-restore",
         "grimoire-migration-check",
         "grimoire-object-copy",
     }
-    assert set().union(*outside.values()) == {R2}
 
 
 def test_runtime_and_restore_pods_select_their_policies(rendered):

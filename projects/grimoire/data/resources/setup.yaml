@@ -133,7 +133,7 @@ spec:
             name: grimoire-db-setup
 ---
 # After every sync, once the Cluster is healthy. It runs as the owner
-# identity, so the grimoire-restore policy applies: DNS and the database only.
+# identity, so the grimoire-restore policy applies.
 apiVersion: batch/v1
 kind: Job
 metadata:

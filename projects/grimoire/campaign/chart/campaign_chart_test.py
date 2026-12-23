@@ -66,6 +66,23 @@ ITSAPLAN = peer(
 # through the edge Gateway's internal HTTPS listener and has no direct path to
 # the Authentik pods or the internet.
 ISSUER_HOST = "factory-auth.jomcgi.dev"
+# The names of the other peers are cluster names, which the baseline allows.
+ISSUER_LOOKUP = {
+    "toEndpoints": [
+        {
+            "matchLabels": {
+                "k8s:io.kubernetes.pod.namespace": "kube-system",
+                "k8s:k8s-app": "kube-dns",
+            }
+        }
+    ],
+    "toPorts": [
+        {
+            "ports": [{"port": "53", "protocol": "ANY"}],
+            "rules": {"dns": [{"matchName": ISSUER_HOST}]},
+        }
+    ],
+}
 # The switches the Application sets (HOME-1841). Each worker that calls the
 # embedder or a model stays suspended, and so does fact extraction.
 RESUMED = {"grimoire-redact-transcripts"}
@@ -505,6 +522,14 @@ def test_the_api_trusts_the_internal_auth_ca_bundle():
         assert "SSL_CERT_FILE" not in yaml.safe_dump(cronjob)
 
 
+def api_peers(docs):
+    """The egress peers of the API. Its lookup rule holds the issuer's host only."""
+    egress = by_kind(docs, "CiliumNetworkPolicy")[API]["spec"]["egress"]
+    assert egress.count(ISSUER_LOOKUP) == 1
+    others = [rule for rule in egress if rule != ISSUER_LOOKUP]
+    return peers(others, "toEndpoints")
+
+
 def test_the_api_policy_admits_the_edge_and_reaches_only_its_peers():
     docs = render()
     policy = by_kind(docs, "CiliumNetworkPolicy")[API]["spec"]
@@ -513,7 +538,27 @@ def test_the_api_policy_admits_the_edge_and_reaches_only_its_peers():
     }
     assert policy["enableDefaultDeny"] == {"ingress": True, "egress": True}
     assert peers(policy["ingress"], "fromEndpoints") == {EDGE}
-    assert peers(policy["egress"], "toEndpoints") == {DATABASE, GARAGE, EDGE_HTTPS}
+    assert api_peers(docs) == {DATABASE, GARAGE, EDGE_HTTPS}
+
+
+def test_the_deployed_api_reaches_only_its_peers():
+    assert api_peers(deployed()) == {DATABASE, GARAGE, EDGE_HTTPS, ITSAPLAN}
+
+
+@pytest.mark.parametrize("url", ["", "factory-auth.jomcgi.dev/jwks/"])
+def test_the_url_of_the_signing_keys_needs_a_host(url):
+    # An empty name is not valid in a policy, so the sync would fail.
+    result = helm(f"auth.jwksUri={url}")
+    assert result.returncode != 0
+    assert "auth.jwksUri needs a host" in result.stderr
+
+
+def test_the_api_looks_up_the_host_of_the_signing_keys():
+    docs = render("auth.jwksUri=https://keys.example.test:8443/jwks/")
+    policy = by_kind(docs, "CiliumNetworkPolicy")[API]["spec"]
+    (rule,) = [rule for rule in policy["egress"] if "rules" in rule["toPorts"][0]]
+    names = rule["toPorts"][0]["rules"]["dns"]
+    assert names == [{"matchName": "keys.example.test"}]
 
 
 def test_feedback_filing_adds_the_itsaplan_api_and_its_key_only():
@@ -543,13 +588,7 @@ def test_feedback_filing_adds_the_itsaplan_api_and_its_key_only():
         "mountPath": "/var/run/secrets/itsaplan",
         "readOnly": True,
     }
-    policy = by_kind(docs, "CiliumNetworkPolicy")[API]["spec"]
-    assert peers(policy["egress"], "toEndpoints") == {
-        DATABASE,
-        GARAGE,
-        EDGE_HTTPS,
-        ITSAPLAN,
-    }
+    assert api_peers(docs) == {DATABASE, GARAGE, EDGE_HTTPS, ITSAPLAN}
     # The workers never reach itsaplan.
     for name in WORKERS:
         worker = by_kind(docs, "CiliumNetworkPolicy")[name]["spec"]
@@ -571,7 +610,7 @@ def test_no_policy_widens_to_the_world():
     for name, policy in by_kind(render(), "CiliumNetworkPolicy").items():
         assert "annotations" not in policy["metadata"], name
         text = yaml.safe_dump(policy["spec"])
-        for word in ("world", "toCIDR", "toEntities", "toFQDNs", "0.0.0.0"):
+        for word in ("world", "toCIDR", "toEntities", "toFQDNs", "0.0.0.0", "Pattern"):
             assert word not in text, name
 
 
