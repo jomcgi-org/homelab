@@ -1,12 +1,12 @@
-# The only route on the cfgate tunnel Gateway: every published hostname goes
+# The only routes on the cfgate tunnel Gateway: every published hostname goes
 # to the Envoy proxy in edge, which authenticates it. The publish annotation
 # makes cfgate create the proxied DNS record
 # (projects/home-cluster/platform/factory-edge/).
 #
 # It is its own Application so that publishing is the last step of a rollout
-# and unpublishing the first step of a teardown. edge-admission rejects any
-# other route on the tunnel, and any backend or filter here other than the
-# edge-proxy Service.
+# and unpublishing the first step of a teardown. edge-admission accepts only
+# routes of the edge namespace on the tunnel, with the edge-proxy Service as
+# their one backend and without filters.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:

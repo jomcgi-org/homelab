@@ -9,9 +9,10 @@
 # Social source credentials come from 1Password. The authentik-secret-init Job generates
 # AUTHENTIK_SECRET_KEY and the OIDC client secrets into authentik-secrets once,
 # and CloudNativePG generates the database credentials. Two database instances
-# run on separate nodes, with WAL and daily base backups in Garage. Recovery
-# still needs the existing authentik-secrets; its 1Password copy and restore
-# drills remain on #7952. Never regenerate it or the OIDC client secrets.
+# run on separate nodes, with WAL and daily base backups in Garage. These
+# backups do not hold authentik-secrets. If it is lost, the Job generates new
+# values, each browser session ends and each client needs its new secret. HOME-87
+# tracks a copy in 1Password and a restore drill.
 
 authentik:
   global:
@@ -156,8 +157,8 @@ cnpg:
     limits:
       memory: 1Gi
   # Continuous WAL and daily base backups to replicated Garage, retained for
-  # 3 days. Garage shares the cluster's failure domain; off-site copies and
-  # restore drills remain on #7952 (projects/home-cluster/README.md).
+  # 3 days. Garage shares the cluster's failure domain: HOME-129 tracks off-site
+  # copies, and HOME-87 a restore drill.
   backup:
     enabled: true
     destinationPath: s3://authentik-pg-backups/

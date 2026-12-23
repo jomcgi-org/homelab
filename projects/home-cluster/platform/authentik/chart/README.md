@@ -1,49 +1,35 @@
 # authentik
 
-This deploys the official authentik Helm chart with a separately managed
-CloudNativePG database, as decided by ADR 032.
+Authentik signs people in to the factory pages. It is also the OIDC issuer for
+Argo CD, Grafana, itsaplan, Grimoire, Home Assistant and kubectl.
+This chart wraps the official Helm chart and adds a CloudNativePG database and
+the blueprints. Argo CD applies `values.yaml` first and `values-factory.yaml`
+second. The second file pins the upstream image and wins over the first.
 
-The server and worker run a private overlay of `ghcr.io/goauthentik/server`
-from `ghcr.io/jomcgi/authentik-fork`, which swaps the enterprise license CA
-for a lab-local one. The pull secret is the existing
-`vaults/k8s-homelab/items/ghcr-read-permissions` item, mirrored as
-`ghcr-imagepull-secret` in this namespace. After the overlay is live, paste
-the license JWT (local file
-`~/repos/authentik-fork/secrets/authentik.license`) in the admin UI under
-Enterprise, Licenses, Install.
+| Secret in `authentik` | Made by | Holds |
+| --- | --- | --- |
+| `authentik-secrets` | the Job `authentik-secret-init` | `AUTHENTIK_SECRET_KEY` and the secret of each OIDC client that has one |
+| `authentik-pg-app` | CloudNativePG | the password of the database |
+| `authentik-pg-s3` | the Job `garage-init` | the Garage key for the database backups |
+| `factory-authentik-github`, `factory-authentik-google`, `factory-authentik-discord` | the 1Password Operator | the social sign-in keys |
 
-Before ArgoCD can make the server ready, create the 1Password item at
-`vaults/k8s-homelab/items/authentik`. It must contain a field named
-`AUTHENTIK_SECRET_KEY` with a generated, durable value, plus
-`AUTHENTIK_BOOTSTRAP_PASSWORD` and `AUTHENTIK_BOOTSTRAP_EMAIL`. The item is
-mirrored by the 1Password Operator as `authentik-secrets` in the `authentik`
-namespace.
+The Job `authentik-secret-init` makes a value only when it is absent, so a sync
+changes no value. The server and the worker read `authentik-secrets` only when
+they start. To change a value and replace the pods, follow
+[scenario 3 of the containment runbook](../../../../../docs/runbooks/security-containment.md#scenario-3-authentik-or-edge-compromise).
 
-Create the item **before** the Application first syncs. The bootstrap
-credentials are read only by the one-shot `0003_default_user` migration, at
-akadmin creation. Add them later and they are inert for that database: akadmin
-keeps an unusable password, and the out-of-box setup flow stays open, offering
-an admin-password form to any anonymous visitor. Recovering an
-already-migrated instance means setting the password by hand:
+The worker looks for changed blueprints when it starts and once an hour. It
+applies a blueprint when its file or one of its secret values changed, and it
+tries a failed one again.
+
+A new installation has no admin password. Set it in
+[Authentik first run](../../../README.md#authentik-first-run). To replace a lost
+one, use the
+[command from the Authentik docs](https://github.com/goauthentik/authentik/blob/version/2026.11.1/website/docs/troubleshooting/login.mdx?plain=1#L43-L47):
 
 ```bash
-kubectl exec -n authentik deploy/authentik-server -- ak shell -c "
-import os
-from authentik.core.models import User
-u = User.objects.get(username='akadmin')
-u.set_password(os.environ['AUTHENTIK_BOOTSTRAP_PASSWORD'])
-u.save()"
+kubectl -n authentik exec -it deploy/authentik-server -- ak changepassword akadmin
 ```
-
-The `operator.1password.io/auto-restart` annotation on the `OnePasswordItem`
-matters here: the operator runs `AUTO_RESTART=false` by default, and both pods
-read the secret through `envFrom`, which is evaluated only at container start.
-Without the annotation, rotating any of these fields updates the Secret and
-changes nothing in the running process, silently.
-
-The database password is generated and managed by CloudNativePG through the
-`authentik-pg-app` Secret. The authentik chart reads that password by reference,
-so it is never committed to this repository.
 
 The edge Gateway publishes the Authentik login interface at
 `https://factory-auth.jomcgi.dev` and blocks the admin interface and the
@@ -87,10 +73,8 @@ the worker, which is the GitOps path for adding providers and applications.
 The factory worker reads the social client keys from optional Secret volumes
 when it applies the social blueprint. The server and worker can start while
 1Password reconciles the items. If a field is missing or blank, Authentik
-rejects the social blueprint transaction. Hourly blueprint discovery retries
-an initial failed import after Kubernetes projects the keys. After rotating
-credentials on an already applied blueprint, reapply **Factory social sign-in**
-in Authentik to load the new values.
+rejects the social blueprint transaction. The next hourly discovery applies it
+again. A key that changes in 1Password reaches Authentik in the same way.
 
 ### Roll back Bosun applications
 
@@ -143,21 +127,23 @@ One exception: a Discord user ID listed in the `discord_ids` attribute of the
 account is a `discord-<server-id>` group. Any other grant, or an error in the
 policy, brings MFA back. Joe added one friend on 2026-11-29.
 [Joe's MFA decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-312#comment-3910).
-[Source flow routing](https://github.com/goauthentik/authentik/blob/version/2026.5.6/authentik/core/sources/flow_manager.py#L151-L170)
-and [MFA stage behavior](https://github.com/goauthentik/authentik/blob/version/2026.5.6/authentik/stages/authenticator_validate/stage.py#L259-L291).
+[Source flow routing](https://github.com/goauthentik/authentik/blob/version/2026.11.1/authentik/core/sources/flow_manager.py#L211-L235)
+and [MFA stage behavior](https://github.com/goauthentik/authentik/blob/version/2026.11.1/authentik/stages/authenticator_validate/stage.py#L263-L295).
 
 The factory_resources_test target checks the rendered stage order, executes
 the GitHub mapping and duplicate-email gate, and checks the application grants.
-A new external user receives no group. The edge application requires
-`authentik Admins`. The kubectl application requires that group or the viewers
-group before the client can obtain a token.
+A new GitHub or Google user receives no group. A new Discord user receives the
+group of each allowlisted server, and `factory-edge` admits these groups: the
+policy of each edge route decides who can open that page. The other applications
+admit only the groups that their blueprints bind. Grimoire is the exception: its
+policy also admits an account that a Grimoire invitation created.
 
 The server contacts GitHub, Google and Discord for tokens and profiles.
 The worker needs accounts.google.com and token.actions.githubusercontent.com
 for discovery, plus www.googleapis.com and token.actions.githubusercontent.com
 for signing keys. The namespace policy scopes both lists to TCP 443.
 [Joe accepted the GitHub Actions host](https://factory-plan.jomcgi.dev/factory/issue/HOME-312#comment-4038).
-[Source serializer](https://github.com/goauthentik/authentik/blob/version/2026.5.6/authentik/sources/oauth/api/source.py#L60-L127).
+[Source serializer](https://github.com/goauthentik/authentik/blob/version/2026.11.1/authentik/sources/oauth/api/source.py#L70-L148).
 
 Required PR checks run the flow executor check when the factory Authentik
 blueprints, values or runtime fixture change. To run it locally with Docker

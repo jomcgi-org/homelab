@@ -210,19 +210,30 @@ kubectl -n authentik port-forward svc/authentik-server 9000:80
    kubectl -n authentik patch secret authentik-secrets --type=json \
      -p '[{"op":"remove","path":"/data/<KEY>"}]'
    argocd app sync authentik --core
-   kubectl -n authentik rollout restart deploy/authentik-server deploy/authentik-worker
+   kubectl -n authentik rollout restart deploy/authentik-server
+   kubectl -n authentik delete pod -l app.kubernetes.io/component=worker
    ```
 
-   A new `AUTHENTIK_SECRET_KEY` ends every session. A new client secret needs
-   two more steps:
-   - Open **Customization → Blueprints** in the admin UI and apply the blueprint
-     of that client again. Authentik does this by itself only when the file
-     changes.
-   - Restart Grafana, or sync `software-factory` for itsaplan. Envoy and Argo CD
-     read the new Secret by themselves.
+   The new worker loads a new client secret into Authentik. Do not use a rolling
+   restart for the worker: the old one then still runs, and it can take the
+   search for changed blueprints with the old value. To check, read **Last
+   applied** in **Customization → Blueprints**. If that time is old, apply the
+   blueprint of the client there. Then restart Grafana, or sync
+   `software-factory` for itsaplan. Envoy and Argo CD read the new Secret by
+   themselves.
+
+   A new `AUTHENTIK_SECRET_KEY` ends every browser session, but no refresh token.
+   A refresh token for kubectl lives 7 days and one for Grimoire 30 days, and
+   each use renews it. Delete them on the page of each user, in
+   **Credentials / Tokens → OAuth Refresh Tokens**.
 4. If a GitHub, Google or Discord sign-in key may be exposed, replace it at the
-   provider and in its 1Password item. Then apply the social sign-in blueprint
-   again.
+   provider and in its 1Password item. Authentik loads the new key at its next
+   hourly blueprint discovery. To load it at once, wait until the Secret in
+   `authentik` has the new key, then replace the worker pod:
+
+   ```bash
+   kubectl -n authentik delete pod -l app.kubernetes.io/component=worker
+   ```
 
 **Verify:**
 
