@@ -71,30 +71,45 @@ func newTurn(t *testing.T) *turn {
 	return n
 }
 
-// call makes one model call of the turn.
-func (n *turn) call(provider string) *httptest.ResponseRecorder {
-	relay, path, model := n.claude, "/anthropic/v1/messages", "claude-sonnet-4-5"
+// request is one model call of the turn.
+func (n *turn) request(provider string) *http.Request {
+	path, model := "/anthropic/v1/messages", "claude-sonnet-4-5"
 	if provider == "codex" {
-		relay, path, model = n.codex, "/v1/responses", "gpt-5-codex"
+		path, model = "/v1/responses", "gpt-5-codex"
 	}
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"model":"`+model+`"}`))
 	req.Header.Set("Authorization", "Bearer "+n.token)
 	req.Header.Set("User-Agent", "claude-cli/2.1.329")
 	req.Header.Set("X-App", "cli")
+	return req
+}
+
+func (n *turn) call(provider string) *httptest.ResponseRecorder {
+	relay := n.claude
+	if provider == "codex" {
+		relay = n.codex
+	}
 	rec := httptest.NewRecorder()
-	relay.ServeHTTP(rec, req)
+	relay.ServeHTTP(rec, n.request(provider))
 	return rec
 }
 
-// lockReservations lets every statement that needs the reservations wait.
-func (n *turn) lockReservations(t *testing.T) (unlock func()) {
+const (
+	// reservations makes every statement wait that reads a reservation.
+	reservations = `LOCK TABLE factory_v2.turn_reservation IN ACCESS EXCLUSIVE MODE`
+	// grantRow makes every statement wait that changes the grant.
+	grantRow = `SELECT FROM factory_v2.turn_grant FOR UPDATE`
+)
+
+// lock holds a lock of Postgres until unlock.
+func (n *turn) lock(t *testing.T, statement string) (unlock func()) {
 	t.Helper()
 	tx, err := n.owner.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tx.Rollback() })
-	if _, err := tx.Exec(`LOCK TABLE factory_v2.turn_reservation IN ACCESS EXCLUSIVE MODE`); err != nil {
+	if _, err := tx.Exec(statement); err != nil {
 		t.Fatal(err)
 	}
 	return func() { _ = tx.Rollback() }

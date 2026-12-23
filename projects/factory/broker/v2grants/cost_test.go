@@ -30,13 +30,13 @@ func TestActualMicrosFollowsTheRates(t *testing.T) {
 func TestEstimateMicrosCoversTheRequest(t *testing.T) {
 	const million = 1_000_000
 	for name, tc := range map[string]struct {
-		store        Store
+		store        *Store
 		requestBytes int64
 		want         int64
 	}{
-		"no body":                           {Store{}, 0, DefaultCallEstimateMicros},
-		"4 MB are about a million tokens":   {Store{}, 4 * million, DefaultCallEstimateMicros + 3*dollar},
-		"a configured estimate stays as is": {Store{DefaultEstimateMicros: 7}, 4 * million, 7},
+		"no body":                           {&Store{}, 0, DefaultCallEstimateMicros},
+		"4 MB are about a million tokens":   {&Store{}, 4 * million, DefaultCallEstimateMicros + 3*dollar},
+		"a configured estimate stays as is": {&Store{DefaultEstimateMicros: 7}, 4 * million, 7},
 	} {
 		if got := tc.store.EstimateMicros("codex", "gpt-5-codex", tc.requestBytes); got != tc.want {
 			t.Errorf("%s: %d microdollars, want %d", name, got, tc.want)

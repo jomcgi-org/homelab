@@ -44,3 +44,10 @@ credential. For a task pin, the author broker instead forwards the actor token
 to the dispatcher selected by namespace. The dispatcher verifies the token
 again and looks up the main commit recorded for the actor's active task.
 [Actor verification and owner lookup](../taskpin/http.go)
+
+A v2 call reserves a call slot and its estimated cost in `factory_v2` before it
+goes to the provider, and settles both when it ends. If Postgres does not answer
+within a few seconds, the call ends with a 503. The broker settles in the
+background what Postgres did not confirm, for up to one hour. After SIGTERM,
+open calls get 18 seconds to finish. The broker then cuts them, so that they
+settle before it stops. [Settlement](v2grants/settle.go)

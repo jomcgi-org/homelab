@@ -762,8 +762,10 @@ func TestRunConfigErrors(t *testing.T) {
 func TestWaitForServersReportsListenerFailure(t *testing.T) {
 	failures := make(chan error, 1)
 	failures <- io.ErrUnexpectedEOF
-	if err := waitForServers(t.Context(), nil, failures); err != io.ErrUnexpectedEOF {
-		t.Fatalf("lost listener error: %v", err)
+	open := errors.New("a call is not settled")
+	err := waitForServers(t.Context(), nil, failures, time.Minute, func() error { return open })
+	if !errors.Is(err, io.ErrUnexpectedEOF) || !errors.Is(err, open) {
+		t.Fatalf("lost an error: %v", err)
 	}
 }
 
@@ -781,8 +783,11 @@ func TestWaitForServersDrainsAfterCancellation(t *testing.T) {
 	defer finish()
 	idle := httptest.NewServer(http.NotFoundHandler())
 	defer idle.Close()
-	draining := make(chan struct{})
-	active.Config.RegisterOnShutdown(func() { close(draining) })
+	var draining sync.WaitGroup
+	for _, server := range []*httptest.Server{active, idle} {
+		draining.Add(1)
+		server.Config.RegisterOnShutdown(draining.Done)
+	}
 
 	response := make(chan error, 1)
 	go func() {
@@ -806,12 +811,14 @@ func TestWaitForServersDrainsAfterCancellation(t *testing.T) {
 	cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- waitForServers(ctx, []*http.Server{idle.Config, active.Config}, nil)
+		done <- waitForServers(ctx, []*http.Server{active.Config, idle.Config}, nil, time.Minute, func() error { return nil })
 	}()
+	stopped := make(chan struct{})
+	go func() { draining.Wait(); close(stopped) }()
 	select {
-	case <-draining:
+	case <-stopped:
 	case <-deadline.Done():
-		t.Fatal("active listener did not start shutdown")
+		t.Fatal("a listener still accepts calls while an open one drains")
 	}
 	finish()
 	select {
@@ -828,6 +835,45 @@ func TestWaitForServersDrainsAfterCancellation(t *testing.T) {
 	if resp, err := idle.Client().Get(idle.URL); err == nil {
 		resp.Body.Close()
 		t.Fatal("idle listener still accepts requests")
+	}
+}
+
+// invariant: HOME-2253-2
+func TestWaitForServersCutsCallsAfterTheDrain(t *testing.T) {
+	for name, call := range map[string]http.HandlerFunc{
+		"waits for the provider": func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
+		"waits for the actor": func(w http.ResponseWriter, _ *http.Request) {
+			for err := error(nil); err == nil; {
+				_, err = w.Write(make([]byte, 1<<20))
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ended := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer close(ended)
+				w.(http.Flusher).Flush()
+				call(w, r)
+			}))
+			defer server.Close()
+			resp, err := server.Client().Get(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			sigterm, cancel := context.WithCancel(t.Context())
+			cancel()
+			if err := waitForServers(sigterm, []*http.Server{server.Config}, nil, 10*time.Millisecond, func() error {
+				select {
+				case <-ended:
+					return nil
+				case <-time.After(10 * time.Second):
+					return errors.New("the call is still open")
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

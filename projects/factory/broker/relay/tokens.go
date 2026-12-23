@@ -266,6 +266,15 @@ func (o *tokenObserver) ended() bool {
 	return o.recorded || o.providerFailed
 }
 
+// reported returns the usage that the provider has reported so far. Claude
+// reports its input at the first event, Codex nothing before the last one.
+func (o *tokenObserver) reported() (TokenUsage, bool) {
+	if o == nil || !o.claudeHasInput {
+		return TokenUsage{}, false
+	}
+	return TokenUsage{Input: o.claudeInput, CachedInput: o.claudeCached, Output: o.claudeOutput}, true
+}
+
 func (o *tokenObserver) emitClaudeUsage() {
 	if o.recorded || o.onUsage == nil || o.claudeID == "" || !o.claudeHasInput || !o.claudeHasOutput {
 		return

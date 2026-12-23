@@ -15,15 +15,15 @@ func TestCallWithoutAnAnswerFromPostgresIsRefused(t *testing.T) {
 			n.wire.loses.Store(everything)
 			return func() { n.wire.loses.Store(nothing) }
 		},
-		"the statement waits for a lock": func(t *testing.T, n *turn) func() { return n.lockReservations(t) },
+		"the statement waits for a lock": func(t *testing.T, n *turn) func() { return n.lock(t, reservations) },
 	} {
 		for _, provider := range []string{"claude", "codex"} {
 			t.Run(provider+", "+fault, func(t *testing.T) {
 				n := newTurn(t)
+				n.grants.limit = time.Second
 				if rec := n.call(provider); rec.Code != http.StatusOK {
 					t.Fatalf("call before the fault: %d %s", rec.Code, rec.Body)
 				}
-				n.grants.limit = 500 * time.Millisecond
 				heal := inject(t, n)
 				answer := make(chan *httptest.ResponseRecorder, 1)
 				go func() { answer <- n.call(provider) }()
@@ -39,7 +39,6 @@ func TestCallWithoutAnAnswerFromPostgresIsRefused(t *testing.T) {
 					t.Fatalf("%d calls reached the provider, want only the one before the fault", calls)
 				}
 				heal()
-				n.grants.limit = 0
 				if rec := n.call(provider); rec.Code != http.StatusOK {
 					t.Fatalf("call after the fault: %d %s", rec.Code, rec.Body)
 				}
