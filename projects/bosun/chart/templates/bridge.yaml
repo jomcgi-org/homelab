@@ -18,8 +18,10 @@ streams from factory-artifacts (/v1/turns/{turn_id}/stream).
   "class" $p.class
   "hermesCheckpoint" ($p.hermesCheckpoint | default false)
 }}
-{{- with $p.mcpServers }}
-{{- $_ := set $pool "mcpServers" . }}
+{{- range $field := list "model" "effort" "systemPrompt" "mcpServers" }}
+{{- with index $p $field }}
+{{- $_ := set $pool $field . }}
+{{- end }}
 {{- end }}
 {{- $_ := set $pools $key $pool }}
 {{- end }}

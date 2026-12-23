@@ -39,6 +39,8 @@ func TestClassifyFailure(t *testing.T) {
 		{failed("Hermes turn failed"), FailUnknown, "task failed: Hermes turn failed"},
 		{&TurnFailure{State: kagent.StateFailed}, FailUnknown, "task failed"},
 		{fmt.Errorf("poll: %w", context.DeadlineExceeded), FailTimeout, "no answer before the turn deadline"},
+		// An agent that did not start in time never had the task.
+		{&AgentUnavailable{Step: "actor not started", Err: context.DeadlineExceeded}, FailAgentUnavailable, "actor not started"},
 		{fmt.Errorf("%w: busy", kagent.ErrRejected), FailAgentUnavailable, "kagent: send rejected"},
 		{errors.New(`kagent: HTTP 500: {"error":"the prompt said hello"}`), FailAgentUnavailable, "kagent HTTP 500"},
 		{errors.New("something else"), FailUnknown, ""},

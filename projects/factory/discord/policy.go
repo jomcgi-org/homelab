@@ -211,6 +211,9 @@ func ParsePolicy(data []byte) (Config, error) {
 			if strings.TrimSpace(pool.Atespace) == "" || strings.TrimSpace(pool.Pool) == "" {
 				return Config{}, fmt.Errorf("directAte: pool %q requires atespace and pool", name)
 			}
+			if (pool.Model == "") != (pool.Effort == "") || (pool.Model == "") != (strings.TrimSpace(pool.SystemPrompt) == "") {
+				return Config{}, fmt.Errorf("directAte: pool %q needs a model, an effort and a system prompt together", name)
+			}
 			for _, server := range pool.MCPServers {
 				if _, ok := mcpServers[server]; !ok {
 					return Config{}, fmt.Errorf("directAte: pool %q names unknown MCP server %q", name, server)

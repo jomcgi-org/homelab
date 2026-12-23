@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -100,6 +101,25 @@ func TestANewChannelSessionIsSeededWithTheRecentThread(t *testing.T) {
 	got, seeded = seedLines(t, server.lastPrompt())
 	if seeded || len(got) != 1 || got[0] != OwnAuthor+": answer 140" {
 		t.Errorf("later turn: seeded=%v, lines %q; want only Bosun's last answer", seeded, got)
+	}
+}
+
+// The default agent keeps no session (HOME-2535), so each of its turns gets the
+// recent thread, with Bosun's own answers in full.
+func TestEachDefaultTurnIsSeededWithTheRecentThread(t *testing.T) {
+	agent := &fakeAgent{answer: "ok"}
+	b, _, _ := ingestBridge(agent)
+	b.Config.UserLimit.Count = 10
+	answer := bosunSaid("12", 2)
+	answer.Components[0].Content = strings.Repeat("a", maxLineChars)
+	b.History = &channelHistory{msgs: []HistoryMessage{said("13", "ann", "and the second one?", 3), answer, said("11", "ann", "name two walks", 1)}}
+	for _, id := range []string{"20", "21"} {
+		b.Turn(context.Background(), tagged(id, "well?"))
+		got, seeded := seedLines(t, lastPrompt(agent))
+		want := []string{"ann: name two walks", OwnAuthor + ": " + answer.Components[0].Content, "ann: and the second one?"}
+		if !seeded || !slices.Equal(got, want) {
+			t.Errorf("turn %s: seeded=%v, lines %q", id, seeded, got)
+		}
 	}
 }
 
