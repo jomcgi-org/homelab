@@ -4,6 +4,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.dialects import postgresql
@@ -561,6 +562,49 @@ def test_lexical_search_reads_past_the_newest_events(harness):
         for viewer in ("dm", "player_a", "player_b")
     }
     assert found == {"dm": [old.id], "player_a": [old.id], "player_b": []}
+
+
+def refuse(text):
+    request = httpx.Request("POST", "http://embed.example.test")
+    raise httpx.HTTPStatusError(text, request=request, response=httpx.Response(503))
+
+
+@pytest.mark.parametrize(
+    "fault,name",
+    [
+        (refuse, "HTTPStatusError"),
+        (httpx.ConnectError, "ConnectError"),
+        (httpx.UnsupportedProtocol, "UnsupportedProtocol"),
+        # The client stops the wait, and it does not take an unusable vector.
+        (TimeoutError, "TimeoutError"),
+        (ValueError, "ValueError"),
+    ],
+)
+def test_search_finds_the_written_word_without_the_embedder(
+    harness, caplog, fault, name
+):
+    h = harness
+    h.rows["note_private"].markdown = "Clockwork clues from player A"
+    h.session.commit()
+
+    class Client:
+        base_url = "http://embed.example.test"
+
+        async def embed(self, text):
+            raise fault(text)
+
+    app = h.app()
+    app.dependency_overrides[get_embedding_client] = Client
+    with TestClient(app) as client:
+        hits = {
+            viewer: request(client, h, viewer, q="clockwork").json()
+            for viewer in ("player_a", "player_b")
+        }
+    assert [hit["id"] for hit in hits["player_a"]] == [h.rows["note_private"].id]
+    assert hits["player_b"] == []
+    # The query is private, so the log names only the error.
+    logged = [r.getMessage() for r in caplog.records if r.name == search.__name__]
+    assert logged == [f"Search without the embedder: {name}"] * 2
 
 
 def test_vector_search_passes_client_model_to_knn(harness, monkeypatch):

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from uuid import uuid4
 
-from sqlalchemy import and_, case, null, or_
+from sqlalchemy import and_, case, delete, null, or_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, select
@@ -329,9 +329,14 @@ def persist_play_vectors(
     session: Session,
     model: str,
     inputs: list[PlayEmbeddingInput],
-    vectors: list[list[float]],
+    vectors: list[list[float] | None],
 ) -> int:
-    """Lock and re-check sources after network I/O, then upsert in this transaction."""
+    """Lock and re-check sources after network I/O, then upsert in this transaction.
+
+    An input without a vector is one that the embedder refused. Its former vector
+    goes, because it stands for a former text or a former audience. Each later run
+    asks again, so refused rows use up places in the limit of collect_play_inputs.
+    """
     if len(inputs) != len(vectors):
         raise ValueError("embedding batch returned the wrong number of vectors")
     values = []
@@ -350,6 +355,15 @@ def persist_play_vectors(
                 isinstance(row, SessionEvent) and event_embedding_kind(row) != item.kind
             )
         ):
+            continue
+        if vector is None:
+            session.execute(
+                delete(Embedding).where(
+                    Embedding.embeddable_kind == item.kind,
+                    Embedding.embeddable_id == item.source_id,
+                    Embedding.model == model,
+                )
+            )
             continue
         values.append(
             {

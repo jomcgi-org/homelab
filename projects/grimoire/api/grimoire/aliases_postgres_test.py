@@ -31,7 +31,7 @@ WAIT_SECONDS = 5
 class FakeEmbedClient:
     model = "test-embedding"
 
-    async def embed_batch(self, texts):
+    async def embed_batch(self, texts, *, final=None):
         return [[0.75] * 1024 for _ in texts]
 
 

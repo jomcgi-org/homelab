@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import json
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -78,16 +79,16 @@ class FakeOpenRouterClient:
 
 
 class FakeEmbedClient:
-    """Returns a fixed 1024-dim vector per text, tracking call count."""
+    """Returns the length of each text as a 1024-dim vector, with a call count."""
 
     model = "voyage-4-nano"
 
     def __init__(self):
         self.calls = 0
 
-    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+    async def embed_batch(self, texts: list[str], *, final=None) -> list[list[float]]:
         self.calls += 1
-        return [[0.2] * 1024 for _ in texts]
+        return [[float(len(text))] * 1024 for text in texts]
 
 
 def _make_chunk(
@@ -277,6 +278,73 @@ def test_extract_chunks_happy_path(session: Session):
     assert len(embeddings) == 2
     assert {e.embeddable_kind for e in embeddings} == {"entity"}
     assert {e.model for e in embeddings} == {"voyage-4-nano"}
+    # Each entity has the vector of its own name and summary.
+    assert {
+        session.get(Entity, e.embeddable_id).name: e.vector[0] for e in embeddings
+    } == {
+        "Owlbear": len("Owlbear: A fearsome bear-owl hybrid."),
+        "Zhentarim": len("Zhentarim: A mercenary trading company."),
+    }
+
+
+@pytest.fixture(name="seventy")
+def seventy_fixture(session: Session, monkeypatch):
+    """A chunk with 70 new entities, which need two embedding requests.
+
+    ``committed`` gets the number of entities and the number of vectors after each
+    commit. The tables do not show it, because SQLite keeps a savepoint after a
+    rollback.
+    """
+    entities = [
+        {"entity_type": "npc", "name": f"{first} {last}", "summary": "Small."}
+        for first in ("Ann", "Bob", "Cai", "Dee", "Eli", "Fay", "Gus")
+        for last in "Ash Birch Cedar Elm Fir Hazel Larch Oak Pine Yew".split()
+    ]
+    chunk = _make_chunk(session, "mm", "mm-001", "A long roll of names.")
+    or_client = FakeOpenRouterClient(
+        {chunk.content: {"entities": entities, "mentions": [], "relationships": []}}
+    )
+    commit, committed = session.commit, []
+
+    def commit_and_look():
+        commit()
+        rows = [len(session.exec(select(table)).all()) for table in (Entity, Embedding)]
+        committed.append(tuple(rows))
+
+    monkeypatch.setattr(session, "commit", commit_and_look)
+    return SimpleNamespace(
+        run=lambda client: _run(extract_chunks(session, or_client, client)),
+        committed=committed,
+    )
+
+
+def test_extract_chunks_commits_all_vectors_with_their_entities(seventy):
+    embedder = FakeEmbedClient()
+    assert seventy.run(embedder)["entities_embedded"] == 70
+    assert embedder.calls == 2
+    assert set(seventy.committed) == {(0, 0), (70, 70)}
+
+
+@pytest.mark.parametrize(
+    "fault", ["a refused text", "a missing vector", "a lost server"]
+)
+def test_extract_chunks_commits_no_entity_without_a_vector(seventy, fault):
+    class Client(FakeEmbedClient):
+        async def embed_batch(self, texts, *, final=None):
+            vectors = await super().embed_batch(texts)
+            # The first request gets its answer.
+            if not any(text.startswith("Gus Yew:") for text in texts):
+                return vectors
+            if fault == "a missing vector":
+                return vectors[:-1]
+            if fault == "a lost server":
+                raise httpx.ConnectError("down")
+            request = httpx.Request("POST", "http://embed.example.test")
+            return httpx.Response(500, request=request).raise_for_status()
+
+    with pytest.raises((ValueError, httpx.ConnectError)):
+        seventy.run(Client())
+    assert set(seventy.committed) == {(0, 0)}
 
 
 def test_extract_chunks_rerun_skips_already_marked_chunks(session: Session):

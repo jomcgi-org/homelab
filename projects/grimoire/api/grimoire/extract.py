@@ -53,6 +53,7 @@ import json
 import logging
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Protocol
@@ -151,15 +152,13 @@ ENTITY_TYPES = set(LORE_TYPES | GAMEPLAY_TYPES | MECHANICS_TYPES)
 TEMPORAL_TYPES: frozenset[str] = GAMEPLAY_TYPES
 TEMPORALITY_VALUES: frozenset[str] = frozenset({"historical", "present", "future"})
 
-# Mirrors ingest._Embedder: a per-module Protocol so extract.py does not
-# depend on ingest.py's private name across the package boundary.
-EMBED_BATCH_SIZE = 64
-
 
 class _Embedder(Protocol):
     model: str
 
-    async def embed_batch(self, texts: list[str]) -> list[list[float]]: ...
+    async def embed_batch(
+        self, texts: list[str], *, final: Callable[[Exception], bool] = ...
+    ) -> list[list[float]]: ...
 
 
 # Closed relationship vocabulary (spec #3 / proposal §3). 31 canonical types
@@ -2031,23 +2030,23 @@ async def _embed_new_entities(
     embed_client: _Embedder,
     newly_created: list[tuple[Entity, str]],
 ) -> int:
-    """Embed (name + summary) the entities created in one group, in batches.
+    """Embed (name + summary) the entities created in one group.
 
-    ``upsert_embedding_batch`` commits internally, so calling this while the
-    group's entities/mentions/markers are still pending in the session
+    ``upsert_embedding_batch`` commits, so it runs once, with every vector. The
+    group's entities/mentions/markers are still pending in the session, and it
     persists them together with their embeddings in one transaction -- an
-    entity and its vector are never split across a crash.
+    entity and its vector are never split across a crash. No later run embeds an
+    entity, so a refused text fails the group, and its chunks are tried again.
     """
-    embedded = 0
-    for start in range(0, len(newly_created), EMBED_BATCH_SIZE):
-        batch = newly_created[start : start + EMBED_BATCH_SIZE]
-        texts = [f"{entity.name}: {summary_text}" for entity, summary_text in batch]
-        vectors = await embed_client.embed_batch(texts)
-        entities_only = [entity for entity, _ in batch]
-        embedded += upsert_embedding_batch(
-            session, embed_client.model, "entity", entities_only, vectors
-        )
-    return embedded
+    texts = {
+        entity.id: f"{entity.name}: {summary}" for entity, summary in newly_created
+    }
+    vectors = {}
+    async for part in inference.embed_texts(embed_client, texts):
+        vectors |= part
+    if None in vectors.values():
+        raise ValueError("the embedder refused the text of a new entity")
+    return upsert_embedding_batch(session, embed_client.model, "entity", vectors)
 
 
 def _section_context(chunk: KnowledgeChunk, kind: str | None) -> str | None:

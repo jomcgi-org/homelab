@@ -32,7 +32,7 @@ The vectors are not in the Voyage 4 space. The model card asks for bidirectional
 
 | Setting | Reason |
 | --- | --- |
-| Longest input: 8,192 tokens | Pooling needs the whole input in one physical batch. A longer input gets HTTP 500. |
+| Longest input: 8,192 tokens | Pooling needs the whole input in one physical batch. A longer input gets HTTP 500. Grimoire's chunk loader then embeds the beginning of the text. |
 | One slot | On b8643, four slots shared the context. Four requests at once overflowed it, and the server returned wrong vectors with HTTP 200 (cosine 0.66). On v1.2.0, each of four slots holds only 2,048 tokens, and a context for four long inputs does not fit in 2 GiB. Requests wait in a queue instead. |
 | Flash attention | Without it, one input of 8,192 tokens needs about 5 GiB. |
 | Memory: 2 GiB | The peak was 1,474 MiB, with the longest input and then 12 requests at once. The request equals the limit, because idle use is far below the peak. A request that Grimoire's client never sends, such as 40,000 inputs at once, still exceeds the limit. The server then restarts. |
@@ -42,7 +42,7 @@ The vectors are not in the Voyage 4 space. The model card asks for bidirectional
 
 ## Speed
 
-Grimoire's client puts up to 64 passages and 60,000 characters in one batch, and waits 60 seconds for the reply. A hosted AMD runner needed these times. AVX-512 was off, because the cluster's processors do not have it.
+Grimoire's bulk jobs put up to 64 passages and 12,000 characters in one batch, and wait 180 seconds for the reply. A hosted AMD runner needed these times for five times as much text. AVX-512 was off, because the cluster's processors do not have it.
 
 | Batch of 60,000 characters | Tokens | 4 CPUs | 2 CPUs |
 | --- | --- | --- | --- |
@@ -50,11 +50,11 @@ Grimoire's client puts up to 64 passages and 60,000 characters in one batch, and
 | 5 passages of prose | 18,387 | 59 s | 111 s |
 | 5 tables | 39,854 | 208 s | 375 s |
 
-A bulk load therefore needs smaller batches or a longer `EMBED_BATCH_READ_TIMEOUT`. After a timeout the client sends the same batch again. The cluster's own times are not measured.
+With two CPUs, 12,000 characters of tables therefore take about 75 seconds. After a timeout the jobs split the batch. Search and chat wait 4 seconds for the vector of a question. The cluster's own times are not measured.
 
 ## Replacement
 
-An upgrade starts the new pod, waits until it answers, and then stops the old one. Both versions answer for some seconds, so an upgrade that changes the vectors can mix two kinds in one load. A request that the old pod still works on fails, and Grimoire's client sends it again.
+An upgrade starts the new pod, waits until it answers, and then stops the old one. Both versions answer for some seconds, so an upgrade that changes the vectors can mix two kinds in one load. A request that the old pod still works on fails. Grimoire's bulk jobs send it again, and a search answers without the vector.
 
 The namespace quota holds three pods: the two of an upgrade, and the replacement for a pod on a lost node, which still counts. On 2026-12-21 the quota held one pod when a node failed. It refused the replacement 12 times in 23 seconds, and the replacement started 46 minutes later.
 

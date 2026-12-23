@@ -405,6 +405,7 @@ py_test(
         "aliases_postgres_test",
         "character_facts_postgres_test",
         "fact_extraction_postgres_test",
+        "ingest_postgres_test",
         "join_links_postgres_test",
         "play_embeddings_postgres_test",
         "postgres_fixture_test",

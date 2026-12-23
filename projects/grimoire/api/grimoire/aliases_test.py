@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
+import httpx
 import pytest
 from auth.api import Authority, Principal, PrincipalKind, get_principal
 from grimoire.db import get_session
@@ -14,7 +15,7 @@ from sqlalchemy import event
 from sqlalchemy.exc import DBAPIError
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from grimoire import aliases
+from grimoire import aliases, inference
 from grimoire.models import (
     AliasCandidate,
     ChunkEntityMention,
@@ -60,7 +61,7 @@ class FakeEmbedClient:
     def __init__(self):
         self.calls: list[list[str]] = []
 
-    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+    async def embed_batch(self, texts: list[str], *, final=None) -> list[list[float]]:
         self.calls.append(texts)
         return [[0.75] * 1024 for _ in texts]
 
@@ -371,7 +372,7 @@ def test_embedding_failure_happens_before_database_mutation(session: Session):
     class FailingEmbedClient:
         model = "test-embedding"
 
-        async def embed_batch(self, _texts):
+        async def embed_batch(self, _texts, *, final=None):
             raise RuntimeError("embedding unavailable")
 
     with pytest.raises(RuntimeError, match="embedding unavailable"):
@@ -383,6 +384,65 @@ def test_embedding_failure_happens_before_database_mutation(session: Session):
 
     assert session.get(Entity, short.id) is not None
     assert session.get(Entity, full.id) is not None
+    assert session.get(AliasCandidate, candidate.id).status == "approved"
+
+
+def _approved_pair(session: Session, summary: str = "full summary") -> AliasCandidate:
+    short = _entity(session, "npc", "Gundren")
+    full = _entity(session, "npc", "Gundren Rockseeker")
+    chunk = _chunk(session, "c1", "Gundren Rockseeker was called Gundren.")
+    _mention(session, chunk, short, "short summary")
+    _mention(session, chunk, full, summary)
+    session.commit()
+    candidate = _candidate(session)
+    _approve(session, candidate)
+    return candidate
+
+
+def test_merge_embeds_at_most_one_request_of_text(session: Session, caplog):
+    candidate = _approved_pair(session, "full summary " * 3000)
+    embedder = FakeEmbedClient()
+    merge = aliases.execute_approved_candidate(session, candidate.id, embedder)
+    assert asyncio.run(merge)["embedding_refreshed"] is True
+    ((text,),) = embedder.calls
+    assert text.startswith("Gundren Rockseeker: full summary full summary")
+    assert len(text) == inference.EMBED_MAX_CHARS
+    # The vector stands for the beginning only, and the log says so.
+    (cut,) = [message for message in caplog.messages if "characters of" in message]
+    assert cut.startswith(f"Embedding {len(text)} of 39")
+    assert cut.endswith(candidate.id)
+
+
+def test_merge_holds_no_transaction_during_the_request(session: Session):
+    candidate = _approved_pair(session)
+
+    class Client(FakeEmbedClient):
+        async def embed_batch(self, texts, *, final=None):
+            assert not session.in_transaction()
+            return await super().embed_batch(texts)
+
+    merge = aliases.execute_approved_candidate(session, candidate.id, Client())
+    assert asyncio.run(merge)["embedding_refreshed"] is True
+
+
+@pytest.mark.parametrize("answer", ["a refusal", "no vector", "an empty vector"])
+def test_merge_changes_nothing_without_a_vector(session: Session, answer):
+    candidate = _approved_pair(session)
+
+    class Client(FakeEmbedClient):
+        async def embed_batch(self, texts, *, final=None):
+            if answer == "no vector":
+                return []
+            if answer == "an empty vector":
+                return [[] for _ in texts]
+            if texts != ["Grimoire"]:
+                request = httpx.Request("POST", "http://embed.example.test")
+                httpx.Response(500, request=request).raise_for_status()
+            return await super().embed_batch(texts)
+
+    with pytest.raises(aliases.AliasError, match="no replacement vector"):
+        asyncio.run(aliases.execute_approved_candidate(session, candidate.id, Client()))
+    assert len(session.exec(select(Entity)).all()) == 2
     assert session.get(AliasCandidate, candidate.id).status == "approved"
 
 
@@ -700,7 +760,7 @@ def test_missing_current_embedding_provider_failure_is_retryable(session: Sessio
     class FailingEmbedClient:
         model = "test-embedding"
 
-        async def embed_batch(self, _texts):
+        async def embed_batch(self, _texts, *, final=None):
             raise RuntimeError("embedding unavailable")
 
     with pytest.raises(RuntimeError, match="embedding unavailable"):

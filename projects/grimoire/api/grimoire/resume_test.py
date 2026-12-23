@@ -53,7 +53,7 @@ class FakeEmbedClient:
     def __init__(self):
         self.texts: list[str] = []
 
-    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+    async def embed_batch(self, texts: list[str], *, final=None) -> list[list[float]]:
         self.texts.extend(texts)
         return [[0.1] * 1024 for _ in texts]
 
