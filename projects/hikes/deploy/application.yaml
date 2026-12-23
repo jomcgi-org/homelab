@@ -16,6 +16,7 @@ spec:
     helm:
       releaseName: hikes
       valuesObject:
+        campingMembership: {enabled: true}
         transport: {enabled: true}
   destination:
     server: https://kubernetes.default.svc

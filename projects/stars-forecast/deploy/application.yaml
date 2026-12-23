@@ -15,6 +15,8 @@ spec:
     targetRevision: 0.120.17
     helm:
       releaseName: stars-forecast
+      valuesObject:
+        campingMembership: {enabled: true}
   destination:
     server: https://kubernetes.default.svc
     namespace: stars-forecast
