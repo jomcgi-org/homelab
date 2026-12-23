@@ -713,6 +713,14 @@ def test_factory_worker_log_boundary():
 # The WorkerPool controller puts this label on each worker pod.
 POOL_LABEL = "ate.dev/worker-pool"
 
+# A collector run here waits for its own timers and for nothing else, so the
+# tests shorten them. The exporter writes its buffer once a second by default.
+COLLECTOR_TIMER = "100ms"
+
+
+def _file_exporter(output, **options):
+    return {"file": {"path": str(output), "flush_interval": COLLECTOR_TIMER, **options}}
+
 
 @contextlib.contextmanager
 def _kubernetes_api(pods):
@@ -800,7 +808,8 @@ def _export_pod_logs(tmp_path, cases, expected, without=()):
     pipeline["exporters"] = ["file"]
     processors = {name: config["processors"][name] for name in pipeline["processors"]}
     processors["k8s_attributes"]["auth_type"] = "kubeConfig"
-    processors["log_dedup"]["interval"] = processors["batch"]["timeout"] = "1s"
+    processors["log_dedup"]["interval"] = COLLECTOR_TIMER
+    processors["batch"]["timeout"] = COLLECTOR_TIMER
     output = tmp_path / "export.json"
     conf = tmp_path / "config.yaml"
     conf.write_text(
@@ -814,7 +823,7 @@ def _export_pod_logs(tmp_path, cases, expected, without=()):
                 },
                 "receivers": {"file_log": receiver},
                 "processors": processors,
-                "exporters": {"file": {"path": str(output)}},
+                "exporters": _file_exporter(output),
                 "service": {
                     "extensions": ["file_storage/logs"],
                     "telemetry": {"metrics": {"level": "none"}},
@@ -1243,6 +1252,7 @@ def _factory_audit_pipeline(tmp_path):
     ]
     pipeline["processors"].remove("memory_limiter")
     pipeline["exporters"] = ["file"]
+    config["processors"]["batch"]["timeout"] = COLLECTOR_TIMER
     state = tmp_path / "state"
     output = tmp_path / "export.json"
     config = {
@@ -1253,7 +1263,7 @@ def _factory_audit_pipeline(tmp_path):
         "processors": {
             name: config["processors"][name] for name in pipeline["processors"]
         },
-        "exporters": {"file": {"path": str(output), "append": True}},
+        "exporters": _file_exporter(output, append=True),
         "service": {
             "extensions": ["file_storage/logs"],
             "telemetry": {"metrics": {"level": "none"}},
@@ -1876,7 +1886,7 @@ def _replay_otlp(tmp_path, signal, batch, processors):
                     }
                 },
                 "processors": processors,
-                "exporters": {"file": {"path": str(output)}},
+                "exporters": _file_exporter(output),
                 "service": {
                     "telemetry": {"metrics": {"level": "none"}},
                     "pipelines": {
