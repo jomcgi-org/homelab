@@ -129,7 +129,7 @@ class Server:
 
 
 def check_golden_vectors(server: Server) -> str:
-    """The stored vectors in Grimoire came from the same model and attention mode."""
+    """Another model file, attention mode or pooling gives other vectors."""
     golden = json.loads(GOLDEN.read_text())
     vectors = server.embed(list(golden))
     assert {len(vector) for vector in vectors} == {DIMENSIONS}
@@ -137,7 +137,7 @@ def check_golden_vectors(server: Server) -> str:
         cosine(vector, decode(expected))
         for vector, expected in zip(vectors, golden.values(), strict=True)
     )
-    assert worst >= MIN_COSINE, f"cosine {worst:.5f} to the stored vectors"
+    assert worst >= MIN_COSINE, f"cosine {worst:.5f} to golden.json"
     return f"cosine {worst:.5f} or better on {len(golden)} texts"
 
 
@@ -242,7 +242,8 @@ def main() -> int:
             if options.print_golden:
                 texts = list(json.loads(GOLDEN.read_text()))
                 vectors = map(encode, server.embed(texts))
-                print(json.dumps(dict(zip(texts, vectors)), indent=2))
+                golden = dict(zip(texts, vectors))
+                print(json.dumps(golden, indent=2, ensure_ascii=False))
                 return 0
             print(f"PASS start: healthy after {server.startup_seconds:.1f} s")
             for check in CHECKS:
