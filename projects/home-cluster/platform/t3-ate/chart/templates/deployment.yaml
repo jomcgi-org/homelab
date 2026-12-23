@@ -20,7 +20,9 @@ spec:
       labels:
         {{- include "t3-ate.selectorLabels" . | nindent 8 }}
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        # Only the data: the ConfigMap's labels hold the chart version, and each
+        # publish would restart the bridge.
+        checksum/config: {{ include "t3-ate.config" . | sha256sum }}
     spec:
       serviceAccountName: {{ include "t3-ate.serviceAccountName" . }}
       automountServiceAccountToken: false

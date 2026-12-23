@@ -63,12 +63,10 @@ nodeSelector: {}
 # deploy/values.yaml pins the pod to the node that has unixSocket.hostDir.
 affinity: {}
 
-# Pinned to the operator node; let the bridge reschedule even while that node
-# carries a disk-pressure taint, matching projects/home-cluster/platform/t3.
-tolerations:
-  - key: node.kubernetes.io/disk-pressure
-    operator: Exists
-    effect: NoSchedule
+# Do not tolerate the disk-pressure taint. The kubelet refuses every pod below
+# system-critical priority while the pressure lasts, so the Deployment would
+# replace an evicted bridge pod again and again.
+tolerations: []
 
 priorityClassName: factory-platform
 
