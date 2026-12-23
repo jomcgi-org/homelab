@@ -26,8 +26,6 @@ const (
 	DefaultBatteryThreshold = 20.0
 	// maxHABody bounds one Home Assistant /api/states response body (16 MiB).
 	maxHABody = 16 << 20
-	// maxAttributesPerEntity bounds how many attributes home_state retains per entity.
-	maxAttributesPerEntity = 20
 )
 
 // ParamError is a rejected tool argument.
@@ -38,17 +36,14 @@ type ParamError struct {
 
 func (e *ParamError) Error() string { return e.Param + ": " + e.Msg }
 
-// APIError is a non-200 HTTP response from Home Assistant.
+// APIError is a non-200 HTTP response from Home Assistant. It drops the body:
+// callers see this error, and the sharing policy covers entities only.
 type APIError struct {
 	Status int
-	Msg    string
 }
 
 func (e *APIError) Error() string {
-	if e.Msg == "" {
-		return fmt.Sprintf("Home Assistant HTTP %d", e.Status)
-	}
-	return fmt.Sprintf("Home Assistant HTTP %d: %s", e.Status, e.Msg)
+	return fmt.Sprintf("Home Assistant HTTP %d", e.Status)
 }
 
 // HAState is one entry returned by GET /api/states.
@@ -88,7 +83,9 @@ func (r *Reader) httpClient() *http.Client {
 	}
 }
 
-// FetchStates performs GET $HOME_ASSISTANT_URL/api/states with the configured Bearer token.
+// FetchStates performs GET $HOME_ASSISTANT_URL/api/states with the configured
+// Bearer token. It returns only the entities and attributes that the sharing
+// policy lists, sorted by entity ID.
 func (r *Reader) FetchStates(ctx context.Context) ([]HAState, error) {
 	if r == nil || strings.TrimSpace(r.BaseURL) == "" {
 		return nil, errors.New("HOME_ASSISTANT_URL is not configured")
@@ -109,6 +106,9 @@ func (r *Reader) FetchStates(ctx context.Context) ([]HAState, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, &APIError{Status: resp.StatusCode}
+	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxHABody+1))
 	if err != nil {
@@ -117,18 +117,12 @@ func (r *Reader) FetchStates(ctx context.Context) ([]HAState, error) {
 	if len(body) > maxHABody {
 		return nil, errors.New("Home Assistant response exceeded 16 MiB limit")
 	}
-	if resp.StatusCode != http.StatusOK {
-		msg := strings.TrimSpace(string(body))
-		if len(msg) > 200 {
-			msg = msg[:200]
-		}
-		return nil, &APIError{Status: resp.StatusCode, Msg: msg}
-	}
 
-	var states []HAState
-	if err := json.Unmarshal(body, &states); err != nil {
+	var all []HAState
+	if err := json.Unmarshal(body, &all); err != nil {
 		return nil, fmt.Errorf("decode Home Assistant states: %w", err)
 	}
+	states := shareStates(all)
 	sort.Slice(states, func(i, j int) bool {
 		return states[i].EntityID < states[j].EntityID
 	})
@@ -143,7 +137,7 @@ type HomeStateArgs struct {
 	Limit    int    `json:"limit"`
 }
 
-// EntitySummary is one sanitized Home Assistant entity returned by home_state.
+// EntitySummary is one Home Assistant entity returned by home_state.
 type EntitySummary struct {
 	EntityID    string         `json:"entity_id"`
 	State       string         `json:"state"`
@@ -158,26 +152,6 @@ type HomeStateResult struct {
 	TotalMatched int             `json:"total_matched"`
 	Returned     int             `json:"returned"`
 	Truncated    bool            `json:"truncated"`
-}
-
-// noisyAttributes are bulky or purely presentational Home Assistant attributes
-// omitted from home_state summaries to stay within the response budget.
-var noisyAttributes = map[string]bool{
-	"attribution":             true,
-	"effect_list":             true,
-	"entity_picture":          true,
-	"icon":                    true,
-	"max_color_temp_kelvin":   true,
-	"max_mireds":              true,
-	"min_color_temp_kelvin":   true,
-	"min_mireds":              true,
-	"options":                 true,
-	"supported_color_modes":   true,
-	"supported_features":      true,
-	"hs_color":                true,
-	"rgb_color":               true,
-	"xy_color":                true,
-	"friendly_name_formatted": true,
 }
 
 // HomeState filters Home Assistant states by optional domain, entity_id, or prefix.
@@ -219,7 +193,7 @@ func (r *Reader) HomeState(ctx context.Context, args HomeStateArgs) (HomeStateRe
 			out = append(out, EntitySummary{
 				EntityID:    st.EntityID,
 				State:       st.State,
-				Attributes:  sanitizeAttributes(st.Attributes),
+				Attributes:  st.Attributes,
 				LastChanged: st.LastChanged,
 				LastUpdated: st.LastUpdated,
 			})
@@ -233,35 +207,6 @@ func (r *Reader) HomeState(ctx context.Context, args HomeStateArgs) (HomeStateRe
 	}, nil
 }
 
-func sanitizeAttributes(attrs map[string]any) map[string]any {
-	if len(attrs) == 0 {
-		return nil
-	}
-	keys := make([]string, 0, len(attrs))
-	for k := range attrs {
-		if noisyAttributes[strings.ToLower(k)] {
-			continue
-		}
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	out := make(map[string]any, min(len(keys), maxAttributesPerEntity))
-	for _, k := range keys {
-		if len(out) >= maxAttributesPerEntity {
-			break
-		}
-		v := attrs[k]
-		if v == nil {
-			continue
-		}
-		out[k] = v
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
 // HeatingStatusArgs optionally narrows heating_status to one climate entity.
 type HeatingStatusArgs struct {
 	EntityID string `json:"entity_id"`
@@ -272,18 +217,13 @@ type ClimateSummary struct {
 	EntityID           string   `json:"entity_id"`
 	FriendlyName       string   `json:"friendly_name,omitempty"`
 	CurrentTemperature *float64 `json:"current_temperature,omitempty"`
-	Temperature        *float64 `json:"temperature,omitempty"`
-	TargetTempLow      *float64 `json:"target_temp_low,omitempty"`
-	TargetTempHigh     *float64 `json:"target_temp_high,omitempty"`
 	HVACMode           string   `json:"hvac_mode"`
 	HVACAction         string   `json:"hvac_action,omitempty"`
-	PresetMode         string   `json:"preset_mode,omitempty"`
 	Battery            string   `json:"battery,omitempty"`
 	FaultStatus        string   `json:"fault_status,omitempty"`
-	LastUpdated        string   `json:"last_updated,omitempty"`
 }
 
-// HeatingHelper describes a helper or related sensor associated with heating.
+// HeatingHelper describes a sensor associated with heating.
 type HeatingHelper struct {
 	EntityID     string `json:"entity_id"`
 	FriendlyName string `json:"friendly_name,omitempty"`
@@ -299,7 +239,7 @@ type HeatingStatusResult struct {
 	Helpers []HeatingHelper  `json:"helpers"`
 }
 
-// HeatingStatus summarizes climate.* entities and related heating helpers.
+// HeatingStatus summarizes climate.* entities and related heating sensors.
 func (r *Reader) HeatingStatus(ctx context.Context, args HeatingStatusArgs) (HeatingStatusResult, error) {
 	filterID := strings.ToLower(strings.TrimSpace(args.EntityID))
 	states, err := r.FetchStates(ctx)
@@ -333,13 +273,8 @@ func (r *Reader) HeatingStatus(ctx context.Context, args HeatingStatusArgs) (Hea
 			EntityID:           st.EntityID,
 			FriendlyName:       stringAttr(st.Attributes, "friendly_name"),
 			CurrentTemperature: floatAttr(st.Attributes, "current_temperature"),
-			Temperature:        floatAttr(st.Attributes, "temperature"),
-			TargetTempLow:      floatAttr(st.Attributes, "target_temp_low"),
-			TargetTempHigh:     floatAttr(st.Attributes, "target_temp_high"),
 			HVACMode:           mode,
 			HVACAction:         stringAttr(st.Attributes, "hvac_action"),
-			PresetMode:         stringAttr(st.Attributes, "preset_mode"),
-			LastUpdated:        st.LastUpdated,
 		}
 		if bat, ok := byID["sensor."+suffix+"_battery"]; ok {
 			summary.Battery = bat.State
@@ -376,7 +311,7 @@ func (r *Reader) HeatingStatus(ctx context.Context, args HeatingStatusArgs) (Hea
 }
 
 func isHeatingHelper(st HAState, valvePrefixes map[string]bool, narrowed bool) bool {
-	domain, objectID, ok := strings.Cut(strings.ToLower(st.EntityID), ".")
+	_, objectID, ok := strings.Cut(strings.ToLower(st.EntityID), ".")
 	if !ok {
 		return false
 	}
@@ -387,11 +322,6 @@ func isHeatingHelper(st HAState, valvePrefixes map[string]bool, narrowed bool) b
 		}
 	}
 	if narrowed {
-		return false
-	}
-	switch domain {
-	case "input_boolean", "input_number", "input_select", "input_datetime", "schedule", "switch", "binary_sensor", "sensor":
-	default:
 		return false
 	}
 	haystack := objectID + " " + strings.ToLower(stringAttr(st.Attributes, "friendly_name"))
