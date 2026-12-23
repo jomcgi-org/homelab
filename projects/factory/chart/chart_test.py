@@ -18,7 +18,23 @@ _DEPLOY = Path(os.environ.get("DEPLOY_VALUES", _CHART.parent / "deploy/values.ya
 _HELM = os.environ.get("HELM_BIN", "helm")
 _KEEP = {
     "argocd.argoproj.io/sync-options": "Prune=false,Delete=false",
+    "argocd.argoproj.io/compare-options": "IgnoreExtraneous",
     "helm.sh/resource-policy": "keep",
+}
+_NAMESPACES_OF_OTHER_APPS = {
+    "argocd",
+    "ate-system",
+    "discord-1501965852042330302",
+    "discord-explorer",
+    "edge",
+    "external-secrets",
+    "factory-credentials",
+    "factory-discord",
+    "factory-discord-agent",
+    "factory-discord-operator",
+    "factory-memory-audit",
+    "grimoire",
+    "kargo",
 }
 
 
@@ -56,6 +72,14 @@ def _one(
 
 def test_defaults_render_zero_resources() -> None:
     assert _render(use_deploy=False) == []
+
+
+def test_every_namespace_with_chart_objects_has_an_owner() -> None:
+    """One object in a namespace that does not exist fails each sync."""
+    docs = _render()
+    rendered = {d["metadata"]["name"] for d in docs if d["kind"] == "Namespace"}
+    used = {d["metadata"].get("namespace") for d in docs} - {None}
+    assert used - rendered == _NAMESPACES_OF_OTHER_APPS
 
 
 def test_deploy_renders_zero_kagent_or_v1_runtime_resources() -> None:

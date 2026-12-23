@@ -40,6 +40,7 @@ _ENABLE = [
 ]
 _KEEP = {
     "argocd.argoproj.io/sync-options": "Prune=false,Delete=false",
+    "argocd.argoproj.io/compare-options": "IgnoreExtraneous",
     "helm.sh/resource-policy": "keep",
 }
 

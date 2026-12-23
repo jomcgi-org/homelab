@@ -81,7 +81,7 @@ metadata:
     {{- include "factory.labels" . | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
-    {{- include "factory.itsaplanKeep" . | nindent 4 }}
+    {{- include "factory.keep" . | nindent 4 }}
 type: Opaque
 ---
 # The break-glass admin's email and generated password (itsaplan-secret-init).
@@ -94,7 +94,7 @@ metadata:
     {{- include "factory.labels" . | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
-    {{- include "factory.itsaplanKeep" . | nindent 4 }}
+    {{- include "factory.keep" . | nindent 4 }}
 type: Opaque
 ---
 # Joe's sessions email and password, generated once by the bootstrap Job.
@@ -109,7 +109,7 @@ metadata:
     {{- include "factory.labels" . | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
-    {{- include "factory.itsaplanKeep" . | nindent 4 }}
+    {{- include "factory.keep" . | nindent 4 }}
 type: Opaque
 ---
 # What the bootstrap Job last wrote that itsaplan cannot return: a digest of
@@ -123,7 +123,7 @@ metadata:
     {{- include "factory.labels" . | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
-    {{- include "factory.itsaplanKeep" . | nindent 4 }}
+    {{- include "factory.keep" . | nindent 4 }}
 type: Opaque
 {{- $keyOwners := include "factory.itsaplanAgents" . | fromJsonArray }}
 {{- if not (include "factory.trackerReader" .) }}
@@ -142,7 +142,7 @@ metadata:
     {{- include "factory.labels" $ | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
-    {{- include "factory.itsaplanKeep" $ | nindent 4 }}
+    {{- include "factory.keep" $ | nindent 4 }}
 type: Opaque
 {{- end }}
 {{- if not (and .Values.v2.enabled .Values.v2.intsec.enabled) }}
@@ -159,7 +159,7 @@ metadata:
     {{- include "factory.labels" . | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-wave: "-2"
-    {{- include "factory.itsaplanKeep" . | nindent 4 }}
+    {{- include "factory.keep" . | nindent 4 }}
 type: Opaque
 {{- end }}
 ---

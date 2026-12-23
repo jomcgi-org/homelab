@@ -76,6 +76,19 @@ First seen on 1e63fee7 (invocation 06feb469): #4862 refreshed 14 apko locks, all
 
 Ignore only when the manifest comes from an upstream chart you cannot edit.
 
+## Kept object that left the chart
+
+**Symptom:** an app is `OutOfSync` but `Healthy`, and self-heal syncs it every five minutes with success. In `status.resources`, one object has `requiresPruning: true` and `status: OutOfSync`.
+
+**Cause:** the object has `Prune=false`, and the chart does not render it any more. Argo CD may not prune it, so the app never becomes `Synced`. Each commit on main then also starts a full sync, which runs the hook Jobs. `software-factory` did this from 2026-12-15 to 2026-12-23 for the Namespace of the v1 planner.
+
+**Fix:** use two chart versions, because Argo CD reads both options from the live object.
+
+1. Render the object again. To keep it in the cluster, add `argocd.argoproj.io/compare-options: IgnoreExtraneous`. To delete it, leave out the `Prune=false` option.
+2. After that sync, remove the object from the chart.
+
+Do not delete a Namespace by hand while the chart renders objects into it. A missing namespace fails each sync.
+
 ## ignoreDifferences at the Application level
 
 An earlier note here said `spec.ignoreDifferences` on the Application is inert, observed on v3.1.6. That is NOT true on v3.1.8: an app-level block on the `argocd` Application demonstrably suppressed the HTTPRoute default drift while `kargo`, which lacked one, drifted on the identical fields. Verify against the running version before relying on either behaviour.
