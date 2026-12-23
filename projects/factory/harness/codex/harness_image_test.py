@@ -186,6 +186,7 @@ test -z "$(grep -Ev '^(FACTORY_EXPLORER_URL|HOME|PATH|PWD|SHLVL|_)$' /tmp/vars)"
 test "$FACTORY_EXPLORER_URL" = http://127.0.0.1:RELAY_PORT/v1
 test -z "${LD_LIBRARY_PATH+x}"
 test "$HOME" = /home/pi
+test "$(echo /proc/[0-9]*)" = '/proc/[0-9]*'
 if /bin/bash -c "echo probe >/dev/tcp/127.0.0.1/CODER_PORT"; then exit 1; fi
 if touch /checkout/probe; then exit 1; fi
 touch /work/probe

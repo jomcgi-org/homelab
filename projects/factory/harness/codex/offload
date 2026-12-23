@@ -38,10 +38,14 @@ proc=(--proc /proc)
 # A container with masked proc entries can deny a fresh procfs mount. Probe
 # before starting Pi so a failed model request is never replayed.
 if ! "${bwrap[@]}" --unshare-user --unshare-pid --clearenv --ro-bind / / --proc /proc /bin/true 2>/dev/null; then
-	# Bun reads its executable and memory maps at startup. With --as-pid-1
-	# the process setting up these mounts execs Pi. Expose only the files it
-	# needs, keeping the caller's processes and file descriptors inaccessible.
+	# Bun reads its executable and memory maps at startup, and it resolves
+	# every real path through its own descriptors. With --as-pid-1 the process
+	# setting up these mounts execs Pi, so /proc/self here is always Pi. A tool
+	# that Pi starts sees Pi's descriptors there, as it can through /proc on
+	# the normal path. Bind only what Pi needs, so that the caller's processes
+	# stay invisible.
 	proc=(--as-pid-1 --symlink /opt/pi/pi /proc/self/exe
+		--ro-bind /proc/self/fd /proc/self/fd
 		--ro-bind /proc/self/maps /proc/self/maps --ro-bind /proc/self/stat /proc/self/stat
 		--ro-bind /proc/stat /proc/stat --ro-bind /proc/meminfo /proc/meminfo)
 fi
