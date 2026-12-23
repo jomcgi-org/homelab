@@ -4,21 +4,17 @@ load("@aspect_bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
 load("//bazel/tools/oci:wolfi_image.bzl", "wolfi_image")
 load("//projects/factory/discord/libs:libs.bzl", "LIBS")
 
-platform_transition_filegroup(
-    name = "connector_amd64_bin",
-    srcs = ["//projects/factory/connector/cmd/connector"],
-    target_platform = "@rules_go//go/toolchain:linux_amd64",
-)
+# One image holds the programs below. Each workload names its program in
+# `command`, so the image has no entrypoint.
 
-# The Discord bridge (projects/factory/discord) ships in this image too and
-# runs with its own command, so it needs no image of its own.
+# The Discord bridge (projects/factory/discord).
 platform_transition_filegroup(
     name = "discord_bridge_amd64_bin",
     srcs = ["//projects/factory/discord/cmd/discord-bridge"],
     target_platform = "@rules_go//go/toolchain:linux_amd64",
 )
 
-# So does Bosun's artifact MCP server (projects/factory/discord/artifacts).
+# Bosun's artifact MCP server (projects/factory/discord/artifacts).
 platform_transition_filegroup(
     name = "bosun_artifacts_amd64_bin",
     srcs = ["//projects/factory/discord/cmd/bosun-artifacts"],
@@ -77,12 +73,10 @@ tar(
         ":bosun_libs_amd64_bin",
         ":bosun_notes_view_amd64_bin",
         ":bosun_requests_amd64_bin",
-        ":connector_amd64_bin",
         ":discord_bridge_amd64_bin",
         ":factory_observe_amd64_bin",
     ] + LIBS.values(),
     mtree = [
-        "./usr/local/bin/connector type=file content=$(execpath :connector_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000",
         "./usr/local/bin/discord-bridge type=file content=$(execpath :discord_bridge_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000",
         "./usr/local/bin/bosun-artifacts type=file content=$(execpath :bosun_artifacts_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000",
         "./usr/local/bin/bosun-history type=file content=$(execpath :bosun_history_amd64_bin) mode=0755 uid=0 gid=0 time=1672560000",
@@ -100,7 +94,6 @@ tar(
 wolfi_image(
     name = "image",
     base = "//bazel/images/bases:busybox",
-    entrypoint = ["/usr/local/bin/connector"],
     repository = "ghcr.io/jomcgi/homelab/projects/factory/connector",
     tars = [
         ":connector_tar_amd64",
