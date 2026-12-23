@@ -30,7 +30,7 @@ fail() {
 setup() {
 	local manifest="$1" published="$2" broken="${3:-}"
 	WORK=$(mktemp -d)
-	mkdir -p "$WORK/bazel/images" "$WORK/bazel-bin/bazel/images/digests" "$WORK/bin"
+	mkdir -p "$WORK/bazel/images" "$WORK/bazel-bin/bazel/images/digests" "$WORK/bin" "$WORK/lookups"
 
 	# The chart pair is not decoration. Subtracting push_charts from push_all
 	# with `comm` reported a chart that is in BOTH lists as an
@@ -85,6 +85,15 @@ if [ "${1:-}" = "build" ] && [[ "$*" == *"--remote_download_toplevel"* ]]; then
 	[ -z "${STUB_LAYER_BUILD_FAIL:-}" ] || exit 1
 	exit 0
 fi
+if [ "${1:-}" = "build" ]; then
+	for target in "$@"; do
+		tool="${target#@multitool//tools/}"
+		if [ "$tool" != "$target" ] && [ "$tool" != "${STUB_MISSING_TOOL:-}" ]; then
+			mkdir -p "bazel-bin/external/multitool/tools/$tool"
+			cp bin/crane "bazel-bin/external/multitool/tools/$tool/$tool"
+		fi
+	done
+fi
 if [ "${1:-}" = "run" ]; then
 	if [[ "$*" == *"--run_under="* ]]; then
 		echo "$2" >>"$STUB_PREFLIGHT_LOG"
@@ -119,6 +128,15 @@ if [ "\$2" = "ghcr.io/jomcgi/homelab/alpha:main" ]; then
 	echo "\$STUB_TOOLS_TAG_DIGEST"
 	exit 0
 fi
+if [ -n "\${STUB_LOOKUPS_AT_ONCE:-}" ] && [[ "\$2" == *@* ]]; then
+	# Answer only while the other lookups run too.
+	: >"$WORK/lookups/\${2##*:}"
+	for _ in {1..50}; do
+		[ "\$(ls "$WORK/lookups" | wc -l)" -lt "\$STUB_LOOKUPS_AT_ONCE" ] || break
+		sleep 0.1
+	done
+	[ "\$(ls "$WORK/lookups" | wc -l)" -ge "\$STUB_LOOKUPS_AT_ONCE" ] || exit 1
+fi
 if printf '%s\n' "$published" | grep -qxF "\$2"; then
 	printf '%s\n' "\${2##*@}"
 	exit 0
@@ -135,6 +153,7 @@ STUB
 	cat >"$WORK/bin/verifier" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >"$STUB_VERIFY_ARGV"
+printf '%s\n' "$HELM" "$YQ" >"$STUB_VERIFY_TOOLS"
 cp "$2" "$STUB_VERIFY_RESULTS" || exit 1
 exit "${STUB_VERIFY_STATUS:-0}"
 STUB
@@ -145,6 +164,7 @@ STUB
 	export STUB_PREFLIGHT_LOG="$WORK/preflight.log"
 	export STUB_ORDER_LOG="$WORK/order.log"
 	export STUB_VERIFY_ARGV="$WORK/verifier-argv.log"
+	export STUB_VERIFY_TOOLS="$WORK/verifier-tools.log"
 	export STUB_VERIFY_RESULTS="$WORK/verifier-results.log"
 	export STUB_TAG_LOG="$WORK/tag.log"
 	: >"$STUB_TAG_LOG"
@@ -159,9 +179,10 @@ STUB
 teardown() { rm -rf "$WORK"; }
 
 run_script() {
-	BUILD_WORKSPACE_DIRECTORY="$WORK" BAZEL="$WORK/bin/bazel" CRANE="$WORK/bin/crane" \
-		HELM="$WORK/bin/crane" PUBLISH_RUN_ID=test-run \
-		VERIFY_PUBLISHED_IMAGES="$WORK/bin/verifier" \
+	local tools=(CRANE="$WORK/bin/crane" HELM="$WORK/bin/helm" YQ="$WORK/bin/yq")
+	[ -z "${TOOLS_FROM_BUILD:-}" ] || tools=(-u CRANE -u HELM -u YQ)
+	env "${tools[@]}" BUILD_WORKSPACE_DIRECTORY="$WORK" BAZEL="$WORK/bin/bazel" \
+		PUBLISH_RUN_ID=test-run VERIFY_PUBLISHED_IMAGES="$WORK/bin/verifier" \
 		TOOLS_VERSION_FILE="${TOOLS_VERSION_FILE:-$WORK/.tools-version}" \
 		bash "$SCRIPT" 2>&1
 }
@@ -222,6 +243,22 @@ if [ "$LOG" = "//bazel/images:push_charts" ]; then
 	pass "pushes no images when every digest is already published"
 else
 	fail "pushes no images when every digest is already published" "$LOG"
+fi
+teardown
+
+# The lookups run at the same time, and each answer goes to its own image: the
+# results keep the manifest's order, and only the unpublished image is pushed.
+setup "$MANIFEST_3" "ghcr.io/jomcgi/homelab/alpha@sha256:aaa
+ghcr.io/jomcgi/homelab/gamma@sha256:ccc"
+OUT=$(STUB_LOOKUPS_AT_ONCE=3 run_script)
+EXPECTED=$(printf 'test-run\t%s\t//projects/%s:image.push\tghcr.io/jomcgi/homelab/%s\t%s\n' \
+	skipped alpha alpha sha256:aaa \
+	skipped gamma gamma sha256:ccc \
+	pushed beta beta sha256:bbb)
+if [ "$(cat "$STUB_VERIFY_RESULTS")" = "$EXPECTED" ]; then
+	pass "looks up every image at the same time"
+else
+	fail "looks up every image at the same time" "$(cat "$STUB_VERIFY_RESULTS")"
 fi
 teardown
 
@@ -302,6 +339,35 @@ else
 	pass "fails loudly on an empty manifest"
 fi
 teardown
+
+# The tools come from the build output. Another repository's file of the same
+# name is not the tool, and a missing tool stops the run before any push.
+tools_from_build() {
+	mkdir -p "$WORK/bazel-bin/external/other_toolchain"
+	printf '#!/bin/sh\nexit 1\n' | tee "$WORK"/bazel-bin/external/other_toolchain/{crane,helm,yq} >/dev/null
+	chmod +x "$WORK"/bazel-bin/external/other_toolchain/*
+	TOOLS_FROM_BUILD=1 run_script
+}
+setup "$MANIFEST_3" "$ALL_PUBLISHED"
+OUT=$(tools_from_build)
+EXPECTED=$(printf '%s\n' "$WORK"/bazel-bin/external/multitool/tools/{helm/helm,yq/yq})
+if [ "$(cat "$STUB_VERIFY_TOOLS")" = "$EXPECTED" ] && [ "$(cat "$STUB_RUN_LOG")" = "//bazel/images:push_charts" ]; then
+	pass "takes crane, helm and yq from the build output"
+else
+	fail "takes crane, helm and yq from the build output" "$OUT"
+fi
+teardown
+for tool in crane helm yq; do
+	setup "$MANIFEST_3" ""
+	if OUT=$(STUB_MISSING_TOOL=$tool tools_from_build); then
+		fail "a missing $tool stops the run before any push" "$OUT"
+	elif grep -q "ERROR: $tool not found" <<<"$OUT" && [ ! -s "$STUB_RUN_LOG" ]; then
+		pass "a missing $tool stops the run before any push"
+	else
+		fail "a missing $tool stops the run before any push" "$OUT"
+	fi
+	teardown
+done
 
 # 9. An image push must build its runfiles tree. preset.bazelrc sets
 #    `common --nobuild_runfile_links` repo-wide, and apko_push.sh.tpl resolves

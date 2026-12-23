@@ -115,27 +115,27 @@ fi
 # stamped ones cost TWO re-analyses per deploy: observed 2026-08-11 at 05:26:02
 # and again at 05:26:16, the second re-configuring 19,282 targets in 21s. Keep
 # every bazel command in this script on the same value.
-echo "==> Building crane"
-"$BAZEL" build @multitool//tools/crane "${BAZEL_ARGS[@]}"
-# `|| true` because pipefail turns a find that cannot read the tree into an
-# abort with no explanation, instead of the message below.
-CRANE="${CRANE:-$(find -L "$BAZEL_BIN/external" -name "crane" -type f -perm /111 2>/dev/null | head -1 || true)}"
-if [ -z "$CRANE" ]; then
-	echo "ERROR: crane not found under $BAZEL_BIN/external" >&2
-	exit 1
-fi
-
+#
 # The chart multirun carries Helm in each target's runfiles, but the final
-# artifact assertion executes after that multirun and therefore resolves the
-# tool explicitly. This also makes missing runtime tooling fail before any
+# artifact assertion executes after that multirun and therefore resolves helm
+# and yq explicitly. This also makes missing runtime tooling fail before any
 # publication begins.
-echo "==> Building helm"
-"$BAZEL" build @multitool//tools/helm "${BAZEL_ARGS[@]}"
-HELM="${HELM:-$(find -L "$BAZEL_BIN/external" -name "helm" -type f -perm /111 2>/dev/null | head -1 || true)}"
-if [ -z "$HELM" ]; then
-	echo "ERROR: helm not found under $BAZEL_BIN/external" >&2
-	exit 1
-fi
+echo "==> Building crane, helm and yq"
+"$BAZEL" build @multitool//tools/crane @multitool//tools/helm @multitool//tools/yq "${BAZEL_ARGS[@]}"
+_tool() {
+	local path
+	# `|| true` because a find that cannot read the tree would otherwise abort
+	# with no explanation, instead of the message below.
+	path=$(find -L "$BAZEL_BIN/external" -path "*/tools/$1/$1" -type f -perm /111 -print -quit 2>/dev/null || true)
+	if [ -z "$path" ]; then
+		echo "ERROR: $1 not found under $BAZEL_BIN/external" >&2
+		return 1
+	fi
+	printf '%s\n' "$path"
+}
+CRANE="${CRANE:-$(_tool crane)}"
+HELM="${HELM:-$(_tool helm)}"
+YQ="${YQ:-$(_tool yq)}"
 if [ ! -f "$VERIFY_PUBLISHED_IMAGES" ]; then
 	echo "ERROR: published image verifier not found at $VERIFY_PUBLISHED_IMAGES" >&2
 	exit 1
@@ -148,7 +148,8 @@ COVERED=$(mktemp)
 TO_PUSH=$(mktemp)
 IMAGE_RESULTS=$(mktemp)
 CHART_TARGETS=$(mktemp)
-trap 'rm -f "$COVERED" "$TO_PUSH" "$IMAGE_RESULTS" "$CHART_TARGETS"' EXIT
+REGISTRY_DIGESTS=$(mktemp)
+trap 'rm -f "$COVERED" "$TO_PUSH" "$IMAGE_RESULTS" "$CHART_TARGETS" "$REGISTRY_DIGESTS"' EXIT
 
 _multirun_labels push_charts >"$CHART_TARGETS"
 
@@ -162,6 +163,16 @@ _verify_published_reviewer() {
 	python3 "$WORKSPACE/bazel/images/push/private_harness_package.py" "$repository" "$CRANE" --existing-only
 	echo "Verified private reviewer harness $repository@$observed"
 }
+
+# Ask the registry about all images first, eight at a time. One lookup takes
+# about 0.7 s, so 41 of them in the loop below took 27 s of every publish. A
+# lookup without an answer writes no row, and the loop then pushes the image.
+awk -F'\t' '$2 != "" && $3 != "" { print $2 "@" $3 }' "$MANIFEST" |
+	xargs -r -n 1 -P 8 bash -c '
+		if digest=$("$1" digest "$2" 2>/dev/null); then
+			printf "%s\t%s\n" "$2" "$digest"
+		fi
+	' _ "$CRANE" >"$REGISTRY_DIGESTS" || true
 
 SKIPPED=0
 # `|| [ -n "$label" ]` so a manifest whose last line has no trailing newline
@@ -180,7 +191,7 @@ while IFS= read -r image_row || [ -n "${image_row:-}" ]; do
 	# images instead of copying the desired manifest row into the result.
 	observed=""
 	if [ -n "${repository:-}" ] && [ -n "${digest:-}" ]; then
-		observed=$("$CRANE" digest "${repository}@${digest}" 2>/dev/null || true)
+		observed=$(awk -F'\t' -v ref="${repository}@${digest}" '$1 == ref { print $2; exit }' "$REGISTRY_DIGESTS")
 	fi
 	if [ -n "$digest" ] && [ "$observed" = "$digest" ]; then
 		_verify_published_reviewer
@@ -353,7 +364,7 @@ echo "==> Publishing charts"
 # and live cluster state remain outside this workflow.
 echo ""
 echo "==> Verifying published chart image manifests"
-HELM="$HELM" bash "$VERIFY_PUBLISHED_IMAGES" \
+HELM="$HELM" YQ="$YQ" bash "$VERIFY_PUBLISHED_IMAGES" \
 	"$RUN_ID" "$IMAGE_RESULTS" "$WORKSPACE/.chart-version-records" \
 	"$CHART_TARGETS" "$BAZEL_BIN"
 
