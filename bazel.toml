@@ -248,6 +248,7 @@ wolfi_static_base_lock = "//bazel/images/bases:static/apko.lock.json"
 exclude_dirs = [
     "bazel/tla/testdata/anchors",
     "docs/posts/figures",
+    "projects/capacity-forecast/chart/files",
     "projects/factory-public/chart/files",
     "projects/factory/chart/files",
     "projects/factory/intsec-harness/intsec_harness",

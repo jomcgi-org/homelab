@@ -5,6 +5,10 @@ flowchart LR
     history[Prometheus history] --> worker[Timestral worker]
     worker --> scrape[Prometheus scrape]
     scrape --> grafana[Grafana]
+    history -- "7-day p99" --> recommender[Weekly recommender]
+    scrape -- "7-day scores" --> recommender
+    recommender -- "one line per container" --> log[Job log]
+    recommender -. "staged off" .-> issue[HOME issue]
 ```
 
 The worker requests up to seven days of memory at five-minute intervals.
@@ -14,7 +18,8 @@ one series per pod. Signals join on pod name or apply to the whole
 workload when they have no pod label. Each query accepts up to 32 series.
 
 The reviewer profile tracks the largest pod. The Codex profile forecasts
-each pod using that pod's preceding CPU usage as an optional signal.
+each pod using that pod's preceding CPU usage as an optional signal. Both
+match no pod since commit `03a9ee777b` removed the two pools on 2026-12-15.
 The Hindsight profile forecasts the API pod from memory alone. It idles near
 200 MiB and bursts to about 3 GiB, so its request is far below its limit.
 Each batch publishes six five-minute p90 predictions and a rolling p90
@@ -45,13 +50,76 @@ After rollout, verify that Prometheus scrapes the worker and receives all
 six Timestral horizons. Check the 30-minute comparison after its first
 target observation arrives.
 
+## Shadow verdict
+
+The shadow did not pass its gate in the week to 2026-12-23
+([evidence](https://factory-plan.jomcgi.dev/factory/issue/HOME-1933#comment-36674)).
+The gate needs less wasted headroom than the baseline at an equal or lower
+exceedance rate. Only Hindsight had scores. Timestral exceeded its budget less
+often there, and it wasted more headroom.
+
+## Weekly recommender
+
+The CronJob `capacity-recommender` runs every Wednesday at 08:15 UTC. It
+proposes a memory request for each container in `recommender.workloads`: the
+seven-day 99th percentile of the largest pod plus `margin`, rounded up to
+32 MiB. The workload's `min` and `max` and the live memory limit bound it.
+
+```mermaid
+flowchart TD
+    samples[Seven days of samples] --> any{Any sample?}
+    any -- no --> error[error: stale entry]
+    any -- yes --> weak{Weak evidence?}
+    weak -- yes --> hold[hold]
+    weak -- no --> large{"Change above 15% and 128 MiB?"}
+    large -- no --> keep[keep]
+    large -- yes --> change[change]
+    change --> gate{"Filing on and gate passed?"}
+    gate -- no --> log[Job log only]
+    gate -- yes --> issue[HOME issue in Backlog]
+```
+
+Evidence is weak in three cases: samples cover less than 90% of the week, the
+running pods have different requests, or a container that would shrink had an
+OOM kill.
+
+**Why.** The forecasts do not set the request. They reach 30 minutes ahead, and
+a request in Git stays for weeks. The 99th percentile plus 10% is the rule for
+steady services since
+[HOME-142](https://factory-plan.jomcgi.dev/factory/issue/HOME-142).
+
+**Which workloads.** The list holds steady services only. The working set counts
+file cache, which the kernel drops when a pod needs the memory. An idle coder
+worker showed 5 GiB on 2026-12-18. Commit `2fa7bbef6d` sizes the worker pools
+from anonymous and shared memory, which Prometheus does not collect.
+
+**Failures.** The Job fails when it cannot read Prometheus in seven attempts.
+Argo CD then shows the app as `Degraded` until the next weekly success, and
+`ArgoCDAppStuck` fires. A failure before the first success shows only in the
+Job. A stale entry is a row in the report and does not fail the Job.
+
+**Filing.** It is staged off behind `recommender.filing.enabled`. It needs a
+Secret with an itsaplan agent key, and tracker ingress for this Job. The newest
+HOME issue for a container decides what the Job writes:
+
+| State of the newest issue | The Job |
+| --- | --- |
+| None, or completed | Creates an issue in Backlog |
+| Backlog or unstarted | Updates the text |
+| Started or canceled | Writes nothing |
+
+The Job has no Kubernetes credentials. A pull request changes the request in the
+file that `source` names.
+
 ## Trust boundaries
 
 | Component | Untrusted input | Credentials held |
 | --- | --- | --- |
 | Forecast worker | Prometheus memory samples | None |
+| Weekly recommender | Prometheus samples | None. With filing on, an itsaplan agent key |
 
 ## Direction
 
 | Direction | Tracks | State |
 | --- | --- | --- |
+| File a HOME issue for each recommended change | [HOME-1934](https://factory-plan.jomcgi.dev/factory/issue/HOME-1934) | `staged off` behind `recommender.filing.enabled` |

@@ -34,6 +34,12 @@ filegroup(
     visibility = ["//projects/hindsight:__pkg__"],
 )
 
+# recommender_test finds the container whose request the weekly report covers.
+exports_files(
+    ["hindsight.yaml"],
+    visibility = ["//projects/capacity-forecast/chart:__pkg__"],
+)
+
 exports_files(
     ["network-policy.yaml"],
     visibility = ["//projects/home-cluster/platform/network-policy/tests:__pkg__"],

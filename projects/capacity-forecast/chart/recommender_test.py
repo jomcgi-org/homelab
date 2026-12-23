@@ -1,0 +1,577 @@
+"""The weekly recommender stays inside its bounds and files nothing by default."""
+
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+from threading import Thread
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+import yaml
+
+CHART = Path(__file__).resolve().parent
+SCRIPT = CHART / "files" / "recommender.py"
+SPEC = importlib.util.spec_from_file_location("recommender", SCRIPT)
+recommender = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(recommender)
+
+MIB = recommender.MIB
+SLOTS = recommender.SLOTS
+MARGIN = 0.1
+WORKLOAD = {
+    "namespace": "trial",
+    "container": "api",
+    "scorecard": "trial-api",
+    "min": "512Mi",
+    "max": "2Gi",
+    "source": "projects/trial/resources/api.yaml",
+}
+
+
+def usage(p99, request, slots=SLOTS, limits=(), oom_kills=(), pods=1):
+    return {
+        "p99": [p99 * MIB],
+        "slots": [slots],
+        "requests": [request * MIB] * pods,
+        "limits": [limit * MIB for limit in limits],
+        "oom_kills": list(oom_kills),
+    }
+
+
+def scores(exceeded=(0.05, 0.3), surplus=(10, 20), slots=(2000, 2000)):
+    return {
+        policy: {
+            "exceeded": exceeded[i],
+            "surplus": surplus[i] * MIB,
+            "slots": slots[i],
+        }
+        for i, policy in enumerate(("timestral", "baseline"))
+    }
+
+
+@pytest.mark.parametrize(
+    ("measured", "proposed", "action"),
+    [
+        # 1000Mi plus 10% rounds up to the next 32Mi step.
+        (usage(1000, 768), 1120, "change"),
+        (usage(700, 1536), 800, "change"),
+        # The bounds win over the measured use.
+        (usage(100, 1024), 512, "change"),
+        (usage(4000, 1024), 2048, "change"),
+        # So does a live limit that is lower than either bound.
+        (usage(4000, 1024, limits=(1536, 1792)), 1536, "change"),
+        (usage(100, 384, limits=(448,)), 448, "keep"),
+        # 128Mi and 15 percent are limits, not targets: equal is no change.
+        (usage(550, 480), 608, "keep"),
+        (usage(550, 479), 608, "change"),
+        # A large byte change below 15 percent, then a large share below 128Mi.
+        (usage(1650, 2016), 1824, "keep"),
+        (usage(550, 512), 608, "keep"),
+        # A limit of 1G is 953.67Mi. The proposal stays below it.
+        (usage(4000, 512, limits=(1e9 / MIB,)), 953, "change"),
+    ],
+)
+def test_proposal_is_bounded_and_ignores_small_changes(measured, proposed, action):
+    row = recommender.recommend(WORKLOAD, measured, MARGIN)
+    assert (row["proposed_mib"], row["action"], row["holds"]) == (proposed, action, [])
+
+
+def test_fifteen_percent_is_a_limit_of_its_own():
+    # From 2560Mi the 15 percent limit is 384Mi, far above 128Mi.
+    wide = {**WORKLOAD, "max": "8Gi"}
+    kept = recommender.recommend(wide, usage(2676, 2560), MARGIN)
+    changed = recommender.recommend(wide, usage(2705, 2560), MARGIN)
+    assert (kept["proposed_mib"], kept["action"]) == (2944, "keep")
+    assert (changed["proposed_mib"], changed["action"]) == (2976, "change")
+
+
+@pytest.mark.parametrize(
+    ("measured", "reason"),
+    [
+        (usage(700, 1536, slots=0.89 * SLOTS), "samples cover 89% of seven days"),
+        # A rollout in progress, then no running pod.
+        (
+            {**usage(700, 1536), "requests": [1536 * MIB, 1024 * MIB]},
+            "running pods do not share one memory request",
+        ),
+        (
+            usage(700, 1536, pods=0),
+            "running pods do not share one memory request",
+        ),
+        (usage(700, 1536, oom_kills=(1,)), "an OOM kill can hide the real peak"),
+    ],
+)
+def test_weak_evidence_holds_the_change(measured, reason):
+    row = recommender.recommend(WORKLOAD, measured, MARGIN)
+    assert (row["action"], row["holds"]) == ("hold", [reason])
+
+
+def test_an_oom_kill_does_not_hold_an_increase():
+    measured = usage(1000, 768, oom_kills=(1,), pods=3)
+    row = recommender.recommend(WORKLOAD, measured, MARGIN)
+    assert (row["action"], row["holds"]) == ("change", [])
+
+
+@pytest.mark.parametrize(
+    ("card", "reasons"),
+    [
+        (scores(), []),
+        (scores(exceeded=(0.3, 0.3)), []),
+        (
+            scores(exceeded=(0.31, 0.3)),
+            ["Timestral exceeds its budget more often than the baseline"],
+        ),
+        (
+            scores(surplus=(20, 20)),
+            ["Timestral wastes no less headroom than the baseline"],
+        ),
+        (
+            scores(surplus=(float("nan"), 20)),
+            ["Timestral wastes no less headroom than the baseline"],
+        ),
+        # A policy that skipped hard slots must not look better for it.
+        (scores(slots=(1900, 2000)), ["the policies scored different slots"]),
+        (
+            scores(slots=(1800, 1800)),
+            ["scored slots are below 90% of seven days"],
+        ),
+        (
+            {"timestral": scores()["timestral"]},
+            ["no Timestral and baseline scores for this workload"],
+        ),
+        ({}, ["no Timestral and baseline scores for this workload"]),
+        # Hindsight in the week to 2026-12-23, the HOME-1933 verdict.
+        (
+            scores((0.0524, 0.3344), (0.6114, 0.3083), (1221, 1220)),
+            [
+                "scored slots are below 90% of seven days",
+                "Timestral wastes no less headroom than the baseline",
+            ],
+        ),
+    ],
+)
+def test_gate_needs_less_waste_at_no_more_risk(card, reasons):
+    assert recommender.gate(card) == reasons
+
+
+def test_queries_select_the_running_container(tmp_path):
+    api = 'namespace="trial",container="api"'
+    memory = f'container_memory_working_set_bytes{{job="kubelet-resource",{api}'
+    state = f'job="kube-state-metrics",{api}'
+    series = {
+        # The new pod's burst lasts 31 slots, longer than 1% of the week.
+        f'{memory},pod="old"}}': "100x1499 stale",
+        f'{memory},pod="new"}}': "_x1399 40x586 900x30",
+        # An idle replica must not hide the busy one.
+        f'{memory},pod="idle"}}': "10x2016",
+        # A 50-minute burst does not set a request. A scrape gap costs slots.
+        'container_memory_working_set_bytes{job="kubelet-resource",namespace="trial",container="gappy",pod="g"}': "40x1000 _x500 40x505 900x9",
+        # The same container name in another namespace, and a sidecar.
+        'container_memory_working_set_bytes{job="kubelet-resource",namespace="other",container="api",pod="x"}': "5000x2016",
+        'container_memory_working_set_bytes{job="kubelet-resource",namespace="trial",container="sidecar",pod="new"}': "5000x2016",
+        f'kube_pod_container_resource_requests{{{state},resource="memory",pod="new"}}': "768x2016",
+        f'kube_pod_container_resource_requests{{{state},resource="cpu",pod="new"}}': "2x2016",
+        # A finished pod reserves nothing.
+        f'kube_pod_container_resource_requests{{{state},resource="memory",pod="old"}}': "512x2016",
+        f'kube_pod_container_resource_limits{{{state},resource="memory",pod="new"}}': "3072x2016",
+        f'kube_pod_container_resource_limits{{{state},resource="memory",pod="old"}}': "1024x2016",
+        'kube_pod_status_phase{job="kube-state-metrics",namespace="trial",pod="new",phase="Running"}': "1x2016",
+        'kube_pod_status_phase{job="kube-state-metrics",namespace="trial",pod="old",phase="Running"}': "0x2016",
+        # The kill was days ago, on a pod that no longer exists.
+        f'kube_pod_container_status_last_terminated_reason{{{state},pod="old",reason="OOMKilled"}}': "_x99 1x9 stale",
+    }
+    # The metric names that capacity-shadow.yml records.
+    recorded = {
+        "exceeded": "capacity:workload_pod_memory_budget_exceeded:ratio_7d",
+        "surplus": "capacity:workload_pod_memory_budget_surplus_bytes:avg_7d",
+        "slots": "capacity:workload_pod_memory_budget_scored_samples:count_7d",
+    }
+    card = 'namespace="trial",workload="trial-api"'
+    for metric in recorded.values():
+        series |= {
+            f'{metric}{{{card},policy="timestral"}}': "1x2016",
+            f'{metric}{{{card},policy="baseline"}}': "2x2016",
+            f'{metric}{{{card},policy="forecast"}}': "3x2016",
+            f'{metric}{{namespace="trial",workload="other",policy="baseline"}}': "4x2016",
+        }
+    expected = {
+        "p99": [{"labels": "{}", "value": 900}],
+        "slots": [{"labels": "{}", "value": SLOTS}],
+        "requests": [{"labels": '{pod="new"}', "value": 768}],
+        "limits": [{"labels": '{pod="new"}', "value": 3072}],
+        "oom_kills": [{"labels": "{}", "value": 1}],
+    }
+    queries = recommender.usage_queries("trial", "api")
+    gappy = recommender.usage_queries("trial", "gappy")
+    absent = recommender.usage_queries("trial", "gone")
+    assert set(queries) == set(expected)
+    checks = [(queries[name], samples) for name, samples in expected.items()]
+    checks += [
+        (gappy["p99"], [{"labels": "{}", "value": 40}]),
+        (gappy["slots"], [{"labels": "{}", "value": SLOTS - 500}]),
+    ]
+    checks += [(expression, []) for expression in absent.values()]
+    scored = recommender.score_queries(WORKLOAD)
+    assert set(scored) == set(recorded)
+    checks += [
+        (
+            scored[name],
+            [
+                {"labels": f'{metric}{{{card},policy="{policy}"}}', "value": value}
+                for policy, value in (("timestral", 1), ("baseline", 2))
+            ],
+        )
+        for name, metric in recorded.items()
+    ]
+    rules = {
+        "evaluation_interval": "5m",
+        "tests": [
+            {
+                "interval": "5m",
+                "input_series": [
+                    {"series": name, "values": values}
+                    for name, values in series.items()
+                ],
+                "promql_expr_test": [
+                    {"expr": expression, "eval_time": "7d", "exp_samples": samples}
+                    for expression, samples in checks
+                ],
+            }
+        ],
+    }
+    path = tmp_path / "queries_test.yml"
+    path.write_text(json.dumps(rules))
+    result = subprocess.run(
+        [os.environ["PROMTOOL"], "test", "rules", str(path)],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+COLUMNS = {"backlog": 1, "unstarted": 2, "started": 3, "completed": 4, "canceled": 5}
+
+
+class Cluster:
+    """Answers for the queries of one workload, and an itsaplan project."""
+
+    def __init__(self, workload, measured, card, issues=()):
+        self.answers = {
+            query: [({"pod": str(i)}, value) for i, value in enumerate(measured[name])]
+            for name, query in recommender.usage_queries(
+                workload["namespace"], workload["container"]
+            ).items()
+        }
+        for name, query in recommender.score_queries(workload).items():
+            self.answers[query] = [
+                ({"policy": policy}, values[name]) for policy, values in card.items()
+            ]
+        self.project = {
+            "columns": [{"id": i, "stateType": kind} for kind, i in COLUMNS.items()]
+        }
+        self.issues = list(issues)
+        self.keys = set()
+        self.tracker = []
+
+    def reply(self, method, path, body, key):
+        url = urlsplit(path)
+        if url.path == "/api/v1/query":
+            (query,) = parse_qs(url.query)["query"]
+            rows = [
+                {"metric": labels, "value": [0, str(value)]}
+                for labels, value in self.answers[query]
+            ]
+            return {
+                "status": "success",
+                "data": {"resultType": "vector", "result": rows},
+            }
+        self.keys.add(key)
+        self.tracker.append((method, url.path, body))
+        return {
+            "/projects/HOME": self.project,
+            "/projects/HOME/issues/board": {"issues": self.issues},
+            "/projects/HOME/issues": {"id": 9, "identifier": "HOME-9"},
+        }.get(url.path)
+
+
+@pytest.fixture
+def run(tmp_path, capsys):
+    servers = []
+
+    def start(cluster, filing=False, workloads=(WORKLOAD,)):
+        class Handler(BaseHTTPRequestHandler):
+            def respond(self):
+                size = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(size)) if size else None
+                try:
+                    reply = cluster.reply(
+                        self.command, self.path, body, self.headers.get("x-api-key")
+                    )
+                except KeyError:
+                    self.send_error(503)
+                    return
+                self.send_response(200)
+                self.end_headers()
+                if reply is not None:
+                    self.wfile.write(json.dumps(reply).encode())
+
+            do_GET = do_POST = do_PATCH = respond
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        servers.append(server)
+        Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}"
+        env = {
+            "PROMETHEUS_URL": url,
+            "RECOMMENDER_CONFIG": json.dumps(
+                {"margin": 0.25, "workloads": list(workloads)}
+            ),
+        }
+        if filing:
+            key = tmp_path / "apiKey"
+            key.write_text("agent-key\n")
+            env |= {
+                "ITSAPLAN_URL": url,
+                "ITSAPLAN_PROJECT": "HOME",
+                "ITSAPLAN_KEY_FILE": str(key),
+            }
+        recommender.main(env)
+        return [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+
+    yield start
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_dry_run_reports_a_change_and_never_calls_the_tracker(run):
+    cluster = Cluster(WORKLOAD, usage(700, 1536), scores())
+    assert run(cluster) == [
+        {
+            "container": "trial/api",
+            "action": "change",
+            "holds": [],
+            "request_mib": 1536,
+            "proposed_mib": 896,
+            "p99_mib": 700.0,
+            "coverage": 1.0,
+            "gate": [],
+        }
+    ]
+    assert cluster.tracker == []
+
+
+@pytest.mark.parametrize(
+    ("newest", "identifier", "writes"),
+    [
+        (None, "HOME-9", ["POST /projects/HOME/issues", "PATCH /issues/9"]),
+        ("completed", "HOME-9", ["POST /projects/HOME/issues", "PATCH /issues/9"]),
+        # An issue that waits for work gets the new number.
+        ("backlog", "HOME-7", ["PATCH /issues/7"]),
+        ("unstarted", "HOME-7", ["PATCH /issues/7"]),
+        # A started issue keeps its text, and a canceled one is a decision.
+        ("started", "HOME-7", []),
+        ("canceled", "HOME-7", []),
+    ],
+)
+def test_the_newest_issue_decides_what_filing_writes(run, newest, identifier, writes):
+    title = "Set the memory request of trial/api"
+    issues = [(8, f"{title}-2", "backlog")]
+    if newest:
+        # Older issues are history, wherever the board lists them.
+        issues += [(3, title, "canceled"), (7, title, newest), (4, title, "backlog")]
+    issues = [
+        {"id": i, "title": name, "columnId": COLUMNS[state], "identifier": f"HOME-{i}"}
+        for i, name, state in issues
+    ]
+    cluster = Cluster(WORKLOAD, usage(700, 1536), scores(), issues)
+    rows = run(cluster, filing=True)
+    assert rows[1:] == [{"container": "trial/api", "issue": identifier}]
+    assert cluster.keys == {"agent-key"}
+    sent = {
+        f"{method} {path}": body
+        for method, path, body in cluster.tracker
+        if method != "GET"
+    }
+    assert list(sent) == writes
+    if "POST /projects/HOME/issues" in sent:
+        created = sent["POST /projects/HOME/issues"]
+        assert (created["title"], created["columnId"]) == (title, COLUMNS["backlog"])
+    if writes:
+        text = sent[writes[-1]]["description"]
+        assert text.startswith(
+            f"Put `Refs {identifier}` in the commit message.\n\n## Problem\n"
+        )
+        assert "Set the memory request to 896Mi in `projects/trial/" in text
+        assert "99th percentile plus 25%, between 512Mi and 2Gi" in text
+
+
+@pytest.mark.parametrize(
+    ("measured", "card", "action"),
+    [
+        # HOME-1933 closes the gate even when the change itself is sound.
+        (usage(700, 1536), scores(surplus=(20, 20)), "change"),
+        (usage(700, 1536), {}, "change"),
+        (usage(700, 1536, slots=1000), scores(), "hold"),
+        (usage(700, 800), scores(), "keep"),
+    ],
+)
+def test_filing_needs_a_change_and_an_open_gate(run, measured, card, action):
+    cluster = Cluster(WORKLOAD, measured, card)
+    assert [row["action"] for row in run(cluster, filing=True)] == [action]
+    assert cluster.tracker == []
+
+
+def test_a_container_without_samples_does_not_stop_the_report(run):
+    # A failed Job keeps the Argo CD app Degraded for a week, so a stale entry
+    # is a row and not an exit code.
+    retired = {**WORKLOAD, "container": "retired"}
+    del retired["scorecard"]
+    cluster = Cluster(WORKLOAD, usage(700, 800), scores())
+    cluster.answers |= Cluster(retired, {name: [] for name in usage(1, 1)}, {}).answers
+    rows = run(cluster, workloads=(retired, WORKLOAD))
+    assert [row["action"] for row in rows] == ["error", "keep"]
+    assert rows[0]["holds"] == ["no memory sample in seven days"]
+
+
+def test_a_prometheus_error_fails_the_run(run):
+    cluster = Cluster(WORKLOAD, usage(700, 800), scores())
+    cluster.answers.clear()
+    with pytest.raises(HTTPError):
+        run(cluster)
+
+
+def render(*values):
+    command = [os.environ.get("HELM_BIN", "helm"), "template", "capacity-forecast"]
+    command += [str(CHART), "--namespace", "capacity-forecast"]
+    for value in (f"image.digest=sha256:{'0' * 64}", *values):
+        command += ["--set", value]
+    return subprocess.run(command, capture_output=True, text=True)
+
+
+def objects(*values):
+    result = render(*values)
+    assert result.returncode == 0, result.stderr
+    return {
+        (doc["kind"], doc["metadata"]["name"]): doc
+        for doc in yaml.safe_load_all(result.stdout)
+        if doc
+    }
+
+
+def job(docs):
+    """Return the Job's pod template with its environment and mounts by name."""
+    spec = docs["CronJob", "capacity-recommender"]["spec"]["jobTemplate"]["spec"]
+    (container,) = spec["template"]["spec"]["containers"]
+    env = {entry["name"]: entry["value"] for entry in container["env"]}
+    mounts = {mount["name"]: mount["mountPath"] for mount in container["volumeMounts"]}
+    return spec["template"], container, env, mounts
+
+
+def test_the_default_job_is_a_dry_run_without_credentials():
+    docs = objects()
+    # No ServiceAccount, Role or binding: the chart grants no cluster access.
+    assert set(docs) == {
+        ("CiliumNetworkPolicy", "capacity-forecast"),
+        ("ConfigMap", "capacity-recommender"),
+        ("CronJob", "capacity-recommender"),
+        ("Deployment", "capacity-forecast"),
+        ("OnePasswordItem", "ghcr-imagepull-secret"),
+        ("Service", "capacity-forecast"),
+    }
+    pod, container, env, mounts = job(docs)
+    assert set(env) == {"PROMETHEUS_URL", "RECOMMENDER_CONFIG"}
+    assert pod["spec"]["automountServiceAccountToken"] is False
+    (volume,) = pod["spec"]["volumes"]
+    assert volume == {
+        "name": "scripts",
+        "configMap": {"name": "capacity-recommender"},
+    }
+    assert container["command"][-1] == f"{mounts['scripts']}/recommender.py"
+    script = docs["ConfigMap", "capacity-recommender"]["data"]["recommender.py"]
+    assert script.strip() == SCRIPT.read_text().strip()
+
+
+def test_the_job_reads_the_same_prometheus_as_the_worker():
+    docs = objects()
+    worker = docs["Deployment", "capacity-forecast"]["spec"]["template"]["spec"]
+    served = {e["name"]: e["value"] for e in worker["containers"][0]["env"]}
+    pod, _, env, _ = job(docs)
+    assert env["PROMETHEUS_URL"] == served["PROMETHEUS_URL"]
+    # The worker's policy is the Job's route to Prometheus and DNS.
+    policy = docs["CiliumNetworkPolicy", "capacity-forecast"]["spec"]
+    selector = policy["endpointSelector"]["matchLabels"]
+    assert selector.items() <= pod["metadata"]["labels"].items()
+
+
+def test_each_workload_names_a_container_that_its_source_sets():
+    _, _, env, _ = job(objects())
+    config = json.loads(env["RECOMMENDER_CONFIG"])
+    assert config["margin"] == 0.1
+    assert config["workloads"]
+    for workload in config["workloads"]:
+        low, high = (recommender.parse_bytes(workload[k]) for k in ("min", "max"))
+        assert low < high, workload
+        # The test runs from the repository root.
+        requests = {
+            container["name"]: container["resources"]["requests"]
+            for doc in yaml.safe_load_all(Path(workload["source"]).read_text())
+            if doc["kind"] in ("Deployment", "StatefulSet")
+            for container in doc["spec"]["template"]["spec"]["containers"]
+        }
+        assert "memory" in requests[workload["container"]], workload
+
+
+def test_filing_adds_the_tracker_key_and_route_only():
+    refused = render("recommender.filing.enabled=true")
+    assert refused.returncode != 0
+    assert "recommender.filing.secretName is required" in refused.stderr
+
+    docs = objects(
+        "recommender.filing.enabled=true", "recommender.filing.secretName=agent"
+    )
+    pod, _, env, mounts = job(docs)
+    assert set(env) == {
+        "PROMETHEUS_URL",
+        "RECOMMENDER_CONFIG",
+        "ITSAPLAN_URL",
+        "ITSAPLAN_PROJECT",
+        "ITSAPLAN_KEY_FILE",
+    }
+    (secret,) = [v["secret"] for v in pod["spec"]["volumes"] if "secret" in v]
+    assert secret["secretName"] == "agent"
+    assert secret["items"] == [{"key": "apiKey", "path": "apiKey"}]
+    assert env["ITSAPLAN_KEY_FILE"] == f"{mounts['itsaplan']}/apiKey"
+    assert env["ITSAPLAN_URL"].endswith(":3000")
+    policy = docs["CiliumNetworkPolicy", "capacity-recommender"]["spec"]
+    selector = policy["endpointSelector"]["matchLabels"]
+    assert selector.items() <= pod["metadata"]["labels"].items()
+    # The worker shares the name label and must not get this route.
+    assert selector["app.kubernetes.io/component"] == "recommender"
+    assert policy["egress"] == [
+        {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "factory",
+                        "app.kubernetes.io/name": "factory-itsaplan",
+                        "app.kubernetes.io/instance": "factory",
+                        "app.kubernetes.io/component": "api",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "3000", "protocol": "TCP"}]}],
+        }
+    ]
+
+
+def test_disabled_renders_the_worker_only():
+    kinds = {name for _, name in objects("recommender.enabled=false")}
+    assert "capacity-recommender" not in kinds
