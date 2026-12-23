@@ -1,7 +1,7 @@
 // Test the artifact after the same data finalization that run.sh deploys.
 // Usage (after pnpm build): node hikes-built.test.mjs dist
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
@@ -9,6 +9,7 @@ import { Window } from "happy-dom";
 import { snapshot } from "../data/snapshot.mjs";
 import { publishHikesSummary } from "../data/hikes-page.mjs";
 import { BUDGET_BYTES, initialScripts, measure } from "./budget.mjs";
+import { writableCopy } from "./writable-copy.mjs";
 
 const dist = resolve(process.argv[2] ?? "dist");
 test("built hikes page has its metadata and defers the map and forecast", async () => {
@@ -59,7 +60,7 @@ test("built hikes page has its metadata and defers the map and forecast", async 
 
 test("deployed HTML shows the snapshot timestamp and walk facts without JavaScript", async () => {
   const dir = await mkdtemp(join(tmpdir(), "hikes-built-"));
-  await cp(dist, dir, { recursive: true });
+  await writableCopy(dist, dir);
   const out = join(dir, "data");
   await snapshot(
     {

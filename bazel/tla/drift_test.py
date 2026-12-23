@@ -32,7 +32,8 @@ def tree(tmp_path):
     for path in FILES:
         target = tmp_path / path
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(ROOT / path, target)
+        # Not the mode: remote inputs can be read-only, and tests edit this copy.
+        shutil.copyfile(ROOT / path, target)
     return FsTree(tmp_path)
 
 

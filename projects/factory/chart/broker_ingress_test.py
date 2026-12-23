@@ -130,6 +130,11 @@ def test_platform_network_policy_broker_ingress():
     assert_no_platform_broker_ingress("network-policy/resources")
 
 
+def writable_copy(source, target):
+    # Not the file modes: remote inputs can be read-only, and tests edit this copy.
+    shutil.copytree(source, target, copy_function=shutil.copyfile)
+
+
 def append_broker_grant(path):
     with path.open("a") as manifest:
         manifest.write(
@@ -151,7 +156,7 @@ spec:
 
 def test_rejects_broker_grant_in_baseline(tmp_path):
     resources = tmp_path / "resources"
-    shutil.copytree(PLATFORM / "network-policy/resources", resources)
+    writable_copy(PLATFORM / "network-policy/resources", resources)
     append_broker_grant(resources / "baseline.yaml")
     with pytest.raises(
         AssertionError, match="Unexpected broker ingress.*unexpected-broker-grant"
@@ -179,8 +184,8 @@ def test_prometheus_scrape_ingress():
 def test_rejects_second_broker_grant_in_prometheus_stack(tmp_path):
     stack = tmp_path / "stack"
     resources = tmp_path / "resources"
-    shutil.copytree(PLATFORM / "prometheus/stack", stack)
-    shutil.copytree(PLATFORM / "prometheus/resources", resources)
+    writable_copy(PLATFORM / "prometheus/stack", stack)
+    writable_copy(PLATFORM / "prometheus/resources", resources)
     append_broker_grant(resources / "network-policy.yaml")
     with pytest.raises(AssertionError, match="unexpected-broker-grant"):
         assert_prometheus_scrape_ingress(stack)

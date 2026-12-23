@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { BUDGET_BYTES } from "./budget.mjs";
 import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
@@ -11,10 +11,11 @@ import chrome, { inflate } from "@sparticuz/chromium";
 import { chromium } from "playwright";
 import { expect } from "playwright/test";
 import { snapshot } from "../data/snapshot.mjs";
+import { writableCopy } from "./writable-copy.mjs";
 // Keep emitted metadata, redirects, script budget and structural checks too.
 await import("./stars-built.mjs");
 const root = await mkdtemp(join(tmpdir(), "stars-browser-"));
-await cp(resolve(process.argv[2]), root, { recursive: true });
+await writableCopy(resolve(process.argv[2]), root);
 const now = Date.parse("2026-11-17T20:00:00Z");
 const hour = (offset) => new Date(now + offset * 3_600_000).toISOString();
 // Upstream total-hour order (8 before 7) differs from selected-night order.

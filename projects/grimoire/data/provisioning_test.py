@@ -98,7 +98,11 @@ def materialize(tmp_path_factory):
     # resource directory in a Bazel sandbox.
     root = tmp_path_factory.mktemp("kustomize")
     for directory in (APPLICATION_ROOT, DEPLOY):
-        shutil.copytree(REPO / directory, root / directory)
+        # Not the file modes: remote inputs can be read-only, and tests edit this
+        # copy.
+        shutil.copytree(
+            REPO / directory, root / directory, copy_function=shutil.copyfile
+        )
     return root
 
 
