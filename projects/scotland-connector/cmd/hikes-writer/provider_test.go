@@ -245,9 +245,22 @@ func TestUnusableSeriesKeepsLastForecast(t *testing.T) {
 		{"elapsed", func(now time.Time) string { return steps(now.Add(-9*time.Hour), 9, nextHour) }, false},
 		{"far future", func(now time.Time) string { return steps(now.AddDate(0, 0, 8), 60, nextHour) }, false},
 		{"no hourly steps", func(now time.Time) string { return steps(now, 60, `"next_6_hours":{}`) }, false},
+		{"no rain amount", func(now time.Time) string { return steps(now, 60, `"next_1_hours":{"details":{}}`) }, false},
+		{"no wind", func(now time.Time) string {
+			return strings.ReplaceAll(steps(now, 60, nextHour), `,"wind_speed":4`, "")
+		}, false},
+		{"one daylight hour without temperature", func(now time.Time) string {
+			return strings.Replace(steps(now, 60, nextHour), `T12:00:00Z","data":{"instant":{"details":{"air_temperature":3,`, `T12:00:00Z","data":{"instant":{"details":{`, 1)
+		}, false},
+		{"only dark, no wind", func(time.Time) string {
+			return strings.ReplaceAll(steps(midnight, 3, nextHour), `,"wind_speed":4`, "")
+		}, false},
 		{"truncated", func(now time.Time) string { return steps(now, 60, nextHour)[:3000] }, false},
 		{"only dark", func(time.Time) string { return steps(midnight, 3, nextHour) }, true},
 		{"only daylight", func(time.Time) string { return steps(midnight.Add(12*time.Hour), 1, nextHour) }, true},
+		{"0 degrees and calm", func(time.Time) string {
+			return strings.NewReplacer(`"air_temperature":3`, `"air_temperature":0`, `"wind_speed":4`, `"wind_speed":0`).Replace(steps(midnight.Add(12*time.Hour), 1, nextHour))
+		}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			simulate(t, 2, func(t *testing.T, w *world) {

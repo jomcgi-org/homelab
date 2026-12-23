@@ -137,7 +137,8 @@ type Dataset struct {
 	// hours after it were never forecast.
 	HourlyUntil time.Time
 	// Skipped counts snapshot rows left out for missing fields, and
-	// SkippedHours hour rows left out for a missing time.
+	// SkippedHours hour rows left out for a missing time, temperature, rain or
+	// wind.
 	Skipped      int
 	SkippedHours int
 	// Complete reports a version 2 snapshot: every daylight hour is present,
@@ -232,11 +233,12 @@ func Parse(body []byte, version string) (*Dataset, error) {
 		for _, h := range w.Hours {
 			// A row of the wrong width is the wrong schema, which would
 			// misread every walk, so it rejects the snapshot. An hour without
-			// a time is one bad row: it is skipped and counted.
+			// a time, a temperature, rain or wind is one bad row: it is skipped
+			// and counted, because a missing value is not a zero.
 			if len(h) != width {
 				return nil, fmt.Errorf("walks: walk %s: an hour has %d fields, want %d", w.ID, len(h), width)
 			}
-			if h[0] == nil {
+			if slices.Contains(h[:4], nil) {
 				ds.SkippedHours++
 				continue
 			}
@@ -258,12 +260,10 @@ func Parse(body []byte, version string) (*Dataset, error) {
 				}
 				return float32(*h[i])
 			}
-			// The hikes job never stores a null core value (it reads a missing
-			// temperature, rain or wind as 0 and cloud as 50); a null here
-			// gets the same reading.
+			// The hikes job stores a missing cloud cover as 50.
 			out.Hours = append(out.Hours, Hour{
 				Unix: at.Unix(), Day: LocalDay(at),
-				TempC: v(1, 0), PrecipMM: v(2, 0), WindKmh: v(3, 0), CloudPct: v(4, 50),
+				TempC: float32(*h[1]), PrecipMM: float32(*h[2]), WindKmh: float32(*h[3]), CloudPct: v(4, 50),
 				FogPct: v(5, nan), LowCloudPct: v(6, nan),
 			})
 		}

@@ -469,7 +469,10 @@ tell an assistant the weather is bad when there is no forecast. The dataset
 horizon is the later of the newest fetch plus 48 hours and the last hour in
 the snapshot. Each walk's coverage stops at the earlier of that horizon and
 its own `forecast_fetched_at` plus 48 hours. Missing entity metadata means
-unknown. Late observed hours cannot extend an entity's coverage.
+unknown. Late observed hours cannot extend an entity's coverage. The hikes job
+refuses a forecast in which a daylight hour lacks a temperature, a rain amount or a
+wind speed, and keeps the last one. A zero would read as calm and dry, and an
+absent hour as wet or windy.
 
 **Why.** Successful forecasts can contain zero retained hours. Walks and sites
 store their nullable last-success time independently of hour rows, in the same

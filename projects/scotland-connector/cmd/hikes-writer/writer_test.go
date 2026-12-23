@@ -25,11 +25,25 @@ func TestForecastReplacement(t *testing.T) {
 	now := time.Date(2026, 6, 20, 0, 0, 0, 0, time.UTC)
 	summits := []string{"Ben Nevis"}
 	w := walk{SummitNames: &summits, Lat: 57, Lon: -4, ID: "retained", Name: "Route", URL: "https://www.walkhighlands.co.uk/route.shtml", Duration: 2, Distance: 5, Ascent: 150}
-	response := `{"properties":{"timeseries":[{"time":"2026-06-20T12:00:00Z","data":{"instant":{"details":{"wind_speed":4.1}},"next_1_hours":{"details":{}}}},{"time":"2026-06-20T00:00:00Z","data":{"next_1_hours":{"details":{}}}}]}}`
-	if err := forecast(strings.NewReader(response), &w, now); err != nil {
+	const complete = `"instant":{"details":{"air_temperature":-0.4,"wind_speed":4.1}},"next_1_hours":{"details":{"precipitation_amount":0}}`
+	step := func(hour int, data string) string {
+		return fmt.Sprintf(`{"time":"2026-06-20T%02d:00:00Z","data":{%s}}`, hour, data)
+	}
+	body := func(steps ...string) *strings.Reader {
+		return strings.NewReader(`{"properties":{"timeseries":[` + strings.Join(steps, ",") + "]}}")
+	}
+	// The other two are dark, so a gap in one of them is no fault.
+	if err := forecast(body(step(0, strings.Replace(complete, "4.1", "null", 1)), step(12, complete), step(1, complete)), &w, now); err != nil {
 		t.Fatal(err)
 	}
-	if len(w.Hours) != 1 || *w.Hours[0][3] != 14.76 || w.Hours[0][5] != nil {
+	// A value that is not there is not a zero, and an absent hour is a bad one to
+	// the readers.
+	for _, value := range []string{`"air_temperature":-0.4,`, `,"wind_speed":4.1`, `"precipitation_amount":0`} {
+		if err := forecast(body(step(12, complete), step(13, strings.Replace(complete, value, "", 1))), &w, now.Add(time.Hour)); err == nil || !w.Fetched.Equal(now) {
+			t.Fatalf("a forecast without %s replaced the last one: %v", value, err)
+		}
+	}
+	if len(w.Hours) != 1 || *w.Hours[0][1] != -0.4 || *w.Hours[0][2] != 0 || *w.Hours[0][3] != 14.76 || w.Hours[0][5] != nil {
 		t.Fatalf("unexpected hours: %v", w.Hours)
 	}
 	if err := forecast(strings.NewReader("{}"), &w, now.Add(time.Hour)); err == nil || !w.Fetched.Equal(now) || len(w.Hours) != 1 || w.ID != "retained" {
