@@ -44,6 +44,9 @@ inhibit_rules:
   - source_matchers: ['alertname="NodeNotReady"']
     target_matchers: ['alertname=~"Node(Memory|PID)Pressure"']
     equal: [node]
+  # A node that is down takes a target of most scrape jobs with it.
+  - source_matchers: ['alertname="NodeNotReady"']
+    target_matchers: ['alertname="ScrapeTargetDown"']
   # Each node disk alert names a later stage of the same problem. While a
   # later stage fires, the earlier stages on that node send no repeat and
   # no resolved message.

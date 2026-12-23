@@ -1,6 +1,7 @@
 from datetime import datetime
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -189,6 +190,10 @@ def assert_inhibitions_and_quota_route(config):
             "equal": ["node"],
         },
         {
+            "source_matchers": ['alertname="NodeNotReady"'],
+            "target_matchers": ['alertname="ScrapeTargetDown"'],
+        },
+        {
             "source_matchers": ['alertname="NodeDiskPressure"'],
             "target_matchers": ['alertname=~"NodeDisk(Critical|Filling)"'],
             "equal": ["node"],
@@ -340,19 +345,47 @@ def test_one_group_in_each_rule_file():
         )
 
 
-def test_scrape_alerts():
-    # Exercise the rollout contract before and after the group is activated.
-    (file,) = RULES.parent.glob("*rules/**/scrape.yml")
-    (group,) = yaml.safe_load(file.read_text())["groups"]
-    assert group["name"] == "scrape"
-    alerts = [rule for rule in group["rules"] if "alert" in rule]
-    assert sorted(rule["alert"] for rule in alerts) == [
-        "ScrapeJobMissing",
-        "ScrapeTargetDown",
-    ]
-    for rule in alerts:
-        assert_alert_annotations(rule)
-        assert_identity_labels(rule)
+# The scrape alerts leave out these jobs. The alert named here covers a target
+# that fails or is gone, so one failure sends one message.
+OWN_SCRAPE_ALERT = {
+    "alertmanager": "AlertmanagerScrapeDown",
+    "egress-scan": "EgressScanScrapeDown",
+    "factory-artifacts": "FactoryV2ArtifactsDown",
+    "factory-artifacts-intsec": "FactoryV2ArtifactsIntsecDown",
+    "factory-discord-bridge": "BosunDiscordBridgeMissing",
+    "factory-health": "FactoryHealthStale",
+    "factory-v2-worker": "FactoryV2WorkerDown",
+    "garage": "GarageNodeDown",
+    # A stopped healer no longer holds this alert back.
+    "sync-healer": "ArgoCDAppStuck",
+    "temporal-server": "FactoryV2TemporalDown",
+}
+
+
+def test_every_scrape_job_has_an_alert():
+    config = yaml.safe_load((RULES.parent / "prometheus.yml").read_text())
+    jobs = {job["job_name"] for job in config["scrape_configs"]}
+    # A static target always has an up series. Discovery can find no target.
+    discovered = {
+        job["job_name"]
+        for job in config["scrape_configs"]
+        if "static_configs" not in job
+    }
+    rules = yaml.safe_load((RULES / "home-cluster/scrape.yml").read_text())
+    exprs = {
+        rule.get("alert", rule.get("record")): rule["expr"]
+        for rule in rules["groups"][0]["rules"]
+    }
+    (pattern,) = re.findall(
+        r'up\{job!~"([^"]+)"\}', exprs["instance:scrape_down_since_seconds"]
+    )
+    left_out = set(pattern.split("|"))
+    required = set(re.findall(r'up\{job="([^"]+)"\}', exprs["ScrapeJobMissing"]))
+    assert left_out == set(OWN_SCRAPE_ALERT)
+    assert set(OWN_SCRAPE_ALERT.values()) <= {rule["alert"] for rule in alert_rules()}
+    # A name that is no longer a job would hide nothing, or alert forever.
+    assert left_out <= jobs
+    assert discovered - left_out <= required <= jobs - left_out
 
 
 def test_alert_runbook_coverage():

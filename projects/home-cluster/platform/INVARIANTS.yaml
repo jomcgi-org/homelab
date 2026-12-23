@@ -133,6 +133,12 @@ invariants:
   - projects/home-cluster/platform/prometheus/resources/rules/home-cluster/cnpg-backups.yml
   test: //projects/home-cluster/platform/prometheus/resources:rules_test
   state: live
+- id: HOME-1259-1
+  statement: Each Prometheus scrape job except sync-healer has an alert for failing targets, and for discovery that finds no target.
+  mechanism:
+  - projects/home-cluster/platform/prometheus/resources/rules/home-cluster/scrape.yml
+  test: //projects/home-cluster/platform/prometheus/stack:rollout_test
+  state: live
 - id: HOME-295-1
   statement: While factory Kargo has no Stage, it installs no workloads, admission webhooks or cluster-wide RBAC.
   mechanism:

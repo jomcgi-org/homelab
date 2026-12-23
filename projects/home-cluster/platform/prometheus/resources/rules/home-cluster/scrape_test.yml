@@ -1,0 +1,133 @@
+rule_files: [scrape.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: one alert for each job with a target that is down for 15 minutes
+    interval: 1m
+    input_series:
+      - series: 'up{job="example",pod="one",instance="192.0.2.1:9000"}'
+        values: "0x15"
+      - series: 'up{job="example",pod="two",node="node-a",instance="192.0.2.2:9000"}'
+        values: "0x15"
+      - series: 'up{job="example",pod="three",instance="192.0.2.3:9000"}'
+        values: "1x15"
+      - series: 'up{job="kubelet",node="node-b"}'
+        values: "0x15"
+      - series: 'up{job="kubelet",node="node-a"}'
+        values: "0x15"
+      - series: 'up{job="static",instance="service:8080"}'
+        values: "0x15"
+      # These have an alert of their own.
+      - series: 'up{job="egress-scan"}'
+        values: "0x15"
+      - series: 'up{job="sync-healer"}'
+        values: "0x15"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: ScrapeTargetDown
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: ScrapeTargetDown
+        exp_alerts:
+          - exp_labels: { job: example, severity: warning }
+            exp_annotations:
+              summary: "example has 2 down scrape target(s). Pods: one two"
+              action: "Check the last scrape error for the job on the Prometheus Targets page."
+              graph: 'count(up{job="example"} == 0) or vector(0)'
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/ScrapeTargetDown"
+          - exp_labels: { job: kubelet, severity: warning }
+            exp_annotations:
+              summary: "kubelet has 2 down scrape target(s). Nodes: node-a node-b"
+              action: "Check the last scrape error for the job on the Prometheus Targets page."
+              graph: 'count(up{job="kubelet"} == 0) or vector(0)'
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/ScrapeTargetDown"
+          - exp_labels: { job: static, severity: warning }
+            exp_annotations:
+              summary: "static has 1 down scrape target(s)"
+              action: "Check the last scrape error for the job on the Prometheus Targets page."
+              graph: 'count(up{job="static"} == 0) or vector(0)'
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/ScrapeTargetDown"
+
+  - name: a required job that loses its last target alerts until discovery finds one
+    interval: 1m
+    input_series:
+      - series: 'up{job="kube-state-metrics"}'
+        values: "1x40"
+      - series: 'up{job="kubelet"}'
+        values: "1x40"
+      - series: 'up{job="kubelet-resource"}'
+        values: "1x40"
+      - series: 'up{job="kubelet-cadvisor"}'
+        values: "1x40"
+      - series: 'up{job="cilium-agent"}'
+        values: "1x40"
+      - series: 'up{job="cilium-operator"}'
+        values: "1x40"
+      - series: 'up{job="hubble"}'
+        values: "1x40"
+      - series: 'up{job="ate-api-server"}'
+        values: "1x40"
+      - series: 'up{job="ate-ci-runner"}'
+        values: "1x40"
+      - series: 'up{job="ate-filesystem"}'
+        values: "1x40"
+      - series: 'up{job="atelet"}'
+        values: "1x40"
+      - series: 'up{job="factory-broker"}'
+        values: "1x40"
+      - series: 'up{job="factory-review-broker"}'
+        values: "1x40"
+      - series: 'up{job="hindsight"}'
+        values: "1x40"
+      - series: 'up{job="otel-collector"}'
+        values: "1x40"
+      - series: 'up{job="scotland-connector"}'
+        values: "1x40"
+      - series: 'up{job="cnpg",pod="one"}'
+        values: "1x9 stale"
+      - series: 'up{job="cnpg",pod="two"}'
+        values: "1x9 stale _x17 1x10"
+    alert_rule_test:
+      - eval_time: 24m
+        alertname: ScrapeJobMissing
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: ScrapeJobMissing
+        exp_alerts:
+          - exp_labels: { job: cnpg, severity: warning }
+            exp_annotations:
+              summary: "cnpg has no discovered scrape targets"
+              action: "Check the scrape configuration and target discovery for the missing job."
+              graph: 'count(up{job="cnpg"}) or vector(0)'
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/ScrapeJobMissing"
+      - eval_time: 28m
+        alertname: ScrapeJobMissing
+        exp_alerts: []
+
+  - name: a gap of ten minutes does not alert
+    interval: 1m
+    input_series:
+      - series: 'up{job="cnpg"}'
+        values: "1 stale _x8 1x10"
+      - series: 'up{job="example",pod="brief"}'
+        values: "1 0x9 1x10"
+    promql_expr_test:
+      - expr: 'ALERTS{job=~"cnpg|example",alertname=~"ScrapeTargetDown|ScrapeJobMissing",alertstate="firing"}'
+        eval_time: 16m
+        exp_samples: []
+
+  - name: two targets that fail one after the other do not add up
+    interval: 1m
+    input_series:
+      - series: 'up{job="rotating",pod="first"}'
+        values: "0x9 1x15"
+      - series: 'up{job="rotating",pod="second"}'
+        values: "1x9 0x9 1x5"
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: ScrapeTargetDown
+        exp_alerts: []

@@ -20,4 +20,5 @@ configMapGenerator:
       - otel.yml
       - prometheus.yml
       - relay.yml
+      - scrape.yml
       - workloads.yml

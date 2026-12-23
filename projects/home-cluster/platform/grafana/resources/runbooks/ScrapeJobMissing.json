@@ -1,0 +1,13 @@
+{
+  "graph": "count(up{job=~@job}) or vector(0)",
+  "check": "count(up{job=~@job}) or vector(0)",
+  "condition": "ge",
+  "limit": 1,
+  "steps": "1. Read the job in prometheus.yml. Compare its namespace, selector, port name and port number with the running pods.\nkubectl -n NAMESPACE get pods --show-labels\n\n2. If no pod runs, restore the workload first.\n\n3. If the workload is gone on purpose, remove the job from prometheus.yml and from this alert in one PR.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/scrape.md"
+    }
+  ]
+}
