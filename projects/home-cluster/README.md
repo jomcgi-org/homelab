@@ -2117,6 +2117,7 @@ emptyDir: a restart forgets them.
 | [FactoryV2ArtifactsIntsecDown](https://factory-runbooks.jomcgi.dev/FactoryV2ArtifactsIntsecDown) | [factory-v2](platform/prometheus/resources/rules/factory-v2.md) |
 | [FactoryV2SchedulesStopped](https://factory-runbooks.jomcgi.dev/FactoryV2SchedulesStopped) | [factory-v2-runs](platform/prometheus/resources/rules/factory-v2-runs.md) |
 | [FactoryV2StepFailing](https://factory-runbooks.jomcgi.dev/FactoryV2StepFailing) | [factory-v2-runs](platform/prometheus/resources/rules/factory-v2-runs.md) |
+| [FactoryV2StepRetrying](https://factory-runbooks.jomcgi.dev/FactoryV2StepRetrying) | [factory-v2-runs](platform/prometheus/resources/rules/factory-v2-runs.md) |
 | [FactoryV2TemporalDown](https://factory-runbooks.jomcgi.dev/FactoryV2TemporalDown) | [factory-v2](platform/prometheus/resources/rules/factory-v2.md) |
 | [FactoryV2WorkerDown](https://factory-runbooks.jomcgi.dev/FactoryV2WorkerDown) | [factory-v2](platform/prometheus/resources/rules/factory-v2.md) |
 | [FailedPodsPilingUp](https://factory-runbooks.jomcgi.dev/FailedPodsPilingUp) | [failed-pods](platform/prometheus/resources/rules/failed-pods.md) |

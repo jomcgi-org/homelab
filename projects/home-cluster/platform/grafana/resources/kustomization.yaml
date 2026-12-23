@@ -104,6 +104,7 @@ configMapGenerator:
       - runbooks/FactoryV2ArtifactsIntsecDown.json
       - runbooks/FactoryV2SchedulesStopped.json
       - runbooks/FactoryV2StepFailing.json
+      - runbooks/FactoryV2StepRetrying.json
       - runbooks/FactoryV2TemporalDown.json
       - runbooks/FactoryV2WorkerDown.json
       - runbooks/GarageS3ServerErrors.json

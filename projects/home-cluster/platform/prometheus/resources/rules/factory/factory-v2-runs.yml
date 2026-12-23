@@ -28,6 +28,37 @@ groups:
           graph: 'step:temporal_activity_failures:increase8h{workflowType={{ printf "%q" $labels.workflowType }},activityType={{ printf "%q" $labels.activityType }}}'
           threshold: "5"
           runbook: "https://factory-runbooks.jomcgi.dev/FactoryV2StepFailing"
+      # Each failed attempt of a step counts here, also one that Temporal
+      # repeats.
+      - record: step:temporal_activity_failed_attempts:increase15m
+        expr: |
+          sum by (workflowType, activityType, worker) (
+            label_replace(
+                increase(activity_task_fail{job="temporal-server",exported_namespace!="temporal_system"}[15m])
+              or
+                increase(activity_task_timeout{job="temporal-server",exported_namespace!="temporal_system"}[15m]),
+              "worker", "$1-$2", "taskqueue", "(.+)_(.+)"
+            )
+          )
+      # A pass repeats a step on an apply worker every minute for up to 24 hours,
+      # and the stop of a work item every 5 minutes. Only the last attempt counts
+      # in FactoryV2StepFailing. The other steps give up earlier. In the 7 days
+      # to 2026-12-23 no such step had 2 failed attempts in 15 minutes for longer
+      # than 23 minutes.
+      - alert: FactoryV2StepRetrying
+        expr: |
+          step:temporal_activity_failed_attempts:increase15m{workflowType=~"ScheduledPassWorkflow|WorkItemWorkflow",activityType!="ExecuteControlPlanePass",worker=~".+-apply"} >= 2
+          unless
+          step:temporal_activity_failures:increase8h >= 5
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.activityType }} of {{ $labels.workflowType }} keeps failing: {{ printf "%.0f" $value }} attempts in 15 minutes, for 30 minutes or longer (threshold 2)'
+          action: "Read the errors of this step in the log of the {{ $labels.worker }} Deployment in namespace factory, then correct the service that the error names. The run goes on by itself."
+          graph: 'step:temporal_activity_failed_attempts:increase15m{workflowType={{ printf "%q" $labels.workflowType }},activityType={{ printf "%q" $labels.activityType }}}'
+          threshold: "2"
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryV2StepRetrying"
       # The most frequent schedule runs every 2 minutes. FactoryV2TemporalDown
       # reports a server that is down, so this alert needs one that is up.
       - alert: FactoryV2SchedulesStopped

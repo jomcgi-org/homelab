@@ -71,6 +71,62 @@ tests:
           - labels: 'ALERTS{alertname="FactoryV2StepFailing",alertstate="firing",severity="warning",workflowType="ScheduledPassWorkflow",activityType="ReserveGrant",worker="author-runner"}'
             value: 1
 
+  # A pass repeats its step every minute, from minute 10 to 70. The stop of a
+  # work item repeats its step every 5 minutes. Its attempts fail, and later
+  # they run out of time.
+  - name: a step that a run repeats for an hour
+    interval: 1m
+    input_series:
+      - series: 'activity_task_fail{job="temporal-server",exported_namespace="factory",workflowType="ScheduledPassWorkflow",activityType="ApplyAgentPassOutcome",taskqueue="author_apply",operation="RespondActivityTaskFailed",pod="temporal-a"}'
+        values: "0x9 1+1x60 61x60"
+      - series: 'activity_task_fail{job="temporal-server",exported_namespace="factory",workflowType="WorkItemWorkflow",activityType="CompensateStop",taskqueue="author_apply",operation="RespondActivityTaskFailed",pod="temporal-a"}'
+        values: "0x9 1x4 2x4 3x4 3x99"
+      - series: 'activity_task_timeout{job="temporal-server",exported_namespace="factory",workflowType="WorkItemWorkflow",activityType="CompensateStop",taskqueue="author_apply",operation="TimerActiveTaskActivityTimeout",pod="temporal-a"}'
+        values: "0x24 1x4 2x4 3x4 4x4 5x85"
+      # An outage of 14 minutes.
+      - series: 'activity_task_fail{job="temporal-server",exported_namespace="factory",workflowType="ScheduledPassWorkflow",activityType="PrepareAgentPass",taskqueue="author_apply",operation="RespondActivityTaskFailed",pod="temporal-a"}'
+        values: "0x9 1+1x13 14x99"
+      # FactoryV2StepFailing reports these two. Such a step fails for good after
+      # three attempts.
+      - series: 'activity_task_fail{job="temporal-server",exported_namespace="factory",workflowType="ScheduledPassWorkflow",activityType="ExecuteControlPlanePass",taskqueue="author_apply",operation="RespondActivityTaskFailed",pod="temporal-a"}'
+        values: "0x9 1+1x99"
+      - series: 'activity_task_fail{job="temporal-server",exported_namespace="factory",workflowType="WorkItemWorkflow",activityType="PublishVerifiedBundle",taskqueue="author_apply",operation="RespondActivityTaskFailed",pod="temporal-a"}'
+        values: "0x9 1+1x99"
+      - series: 'activity_fail{job="temporal-server",exported_namespace="factory",workflowType="WorkItemWorkflow",activityType="PublishVerifiedBundle",taskqueue="author_apply",operation="RespondActivityTaskFailed",pod="temporal-a"}'
+        values: "0x12 1x4 2x4 3x4 4x4 5x99"
+      # A turn waits for a place on a full pool in the same way.
+      - series: 'activity_task_fail{job="temporal-server",exported_namespace="factory",workflowType="ScheduledPassWorkflow",activityType="ResumeActor",taskqueue="author_runner",operation="RespondActivityTaskFailed",pod="temporal-a"}'
+        values: "0x9 1+6x99"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: FactoryV2StepRetrying
+        exp_alerts: []
+      - eval_time: 41m
+        alertname: FactoryV2StepRetrying
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              workflowType: ScheduledPassWorkflow
+              activityType: ApplyAgentPassOutcome
+              worker: author-apply
+            exp_annotations:
+              summary: "ApplyAgentPassOutcome of ScheduledPassWorkflow keeps failing: 15 attempts in 15 minutes, for 30 minutes or longer (threshold 2)"
+              action: "Read the errors of this step in the log of the author-apply Deployment in namespace factory, then correct the service that the error names. The run goes on by itself."
+              graph: 'step:temporal_activity_failed_attempts:increase15m{workflowType="ScheduledPassWorkflow",activityType="ApplyAgentPassOutcome"}'
+              threshold: "2"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryV2StepRetrying"
+      - eval_time: 90m
+        alertname: FactoryV2StepRetrying
+        exp_alerts: []
+    promql_expr_test:
+      - expr: count by (activityType) (count_over_time(ALERTS{alertname="FactoryV2StepRetrying",alertstate="firing"}[110m]))
+        eval_time: 110m
+        exp_samples:
+          - labels: '{activityType="ApplyAgentPassOutcome"}'
+            value: 1
+          - labels: '{activityType="CompensateStop"}'
+            value: 1
+
   # The last pass succeeds at minute 10. It leaves the 15-minute window at
   # minute 25, and the hold time ends at minute 35.
   - name: the schedules stop while Temporal is up

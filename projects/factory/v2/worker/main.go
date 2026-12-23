@@ -366,6 +366,9 @@ func reconcileWorkerSchedules(ctx context.Context, sc schedules.ScheduleClient, 
 			"created", res.Created,
 			"updated", res.Updated,
 		)
+		if len(res.PausedByPerson) > 0 {
+			logger.Warn("a person paused these passes, and they stay paused", "passes", res.PausedByPerson)
+		}
 	}
 	return nil
 }

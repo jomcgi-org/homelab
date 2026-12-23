@@ -200,7 +200,7 @@ The seeds hold static `settings.json` and `config.toml` files. They turn off plu
 - A run continues as new after 2,000 events or 15 MiB. It first finishes its update handlers and reads its signals.
 - An HTTP 409 answer is never retried.
 - Worker versioning is off, so a rollout replays each open run on the new code. Version gates in the workflow code and replay tests over recorded histories (`v2/worker/testdata/`) protect them.
-- Alert `FactoryV2StepFailing` reports a step that keeps failing, and `FactoryV2SchedulesStopped` reports that no pass succeeds ([rules](../home-cluster/platform/prometheus/resources/rules/factory-v2-runs.md)). `SandboxActorsNotStarting` reports an atespace whose actors do not start ([rule](../home-cluster/platform/prometheus/resources/rules/actor-starts.md)).
+- Alert `FactoryV2StepFailing` reports a step that keeps failing, `FactoryV2StepRetrying` a step that a run repeats through a long outage, and `FactoryV2SchedulesStopped` reports that no pass succeeds ([rules](../home-cluster/platform/prometheus/resources/rules/factory-v2-runs.md)). `SandboxActorsNotStarting` reports an atespace whose actors do not start ([rule](../home-cluster/platform/prometheus/resources/rules/actor-starts.md)).
 
 ### `PRReviewWorkflow` and `candidate_review_v1`
 

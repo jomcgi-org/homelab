@@ -1,0 +1,13 @@
+{
+  "graph": "step:temporal_activity_failed_attempts:increase15m{workflowType=~@workflowType,activityType=~@activityType}",
+  "check": "step:temporal_activity_failed_attempts:increase15m{workflowType=~@workflowType,activityType=~@activityType}",
+  "condition": "lt",
+  "limit": 2,
+  "steps": "1. The check gives the attempts of this step that failed in the last 15 minutes.\n\n2. Read the errors. After a restart of the worker, the older lines are in Honeycomb, dataset factory-k8s-logs.\nkubectl -n factory logs deploy/{worker} --since=1h | grep 'ActivityType {activityType} '\n\n3. Correct the service that the error names. HTTP 401 or 403 means that it refuses the credential of the worker.\n\n4. The run repeats the step for up to 24 hours and goes on by itself. Its schedule starts no other run in that time.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-v2-runs.md"
+    }
+  ]
+}

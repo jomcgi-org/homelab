@@ -2,6 +2,7 @@ package schedules_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -87,13 +88,17 @@ func TestReconcileSchedulesKeepsPauseOfPerson(t *testing.T) {
 	ctx := context.Background()
 	sc := newFakeScheduleClient()
 	pass, _ := schedules.LookupPass(schedules.PassTriage)
-	reconcile := func(paused bool) client.ScheduleOptions {
+	reconcile := func(paused bool, kept ...string) client.ScheduleOptions {
 		t.Helper()
-		if _, err := schedules.ReconcileSchedules(ctx, sc, schedules.ReconcileSchedulesOptions{
+		res, err := schedules.ReconcileSchedules(ctx, sc, schedules.ReconcileSchedulesOptions{
 			Namespace: roles.NamespaceFactory,
 			Paused:    paused,
-		}); err != nil {
+		})
+		if err != nil {
 			t.Fatal(err)
+		}
+		if !slices.Equal(res.PausedByPerson, kept) {
+			t.Errorf("the rollout reports the pauses %v of a person, want %v", res.PausedByPerson, kept)
 		}
 		return sc.store[pass.ScheduleID()]
 	}
@@ -105,7 +110,7 @@ func TestReconcileSchedulesKeepsPauseOfPerson(t *testing.T) {
 
 	reconcile(false)
 	toggle(true, "too many tickets")
-	if got := reconcile(false); !got.Paused || got.Note != "too many tickets" {
+	if got := reconcile(false, pass.Name); !got.Paused || got.Note != "too many tickets" {
 		t.Errorf("after a rollout paused=%v note=%q, want the pause of the person", got.Paused, got.Note)
 	}
 	toggle(false, "resumed")
