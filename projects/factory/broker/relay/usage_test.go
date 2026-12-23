@@ -545,7 +545,7 @@ func testFailedStoreWriteKeepsRejection(t *testing.T, fail func(*flakyPersistenc
 		t.Fatalf("a failed write lost the committed rejection: %+v", view)
 	}
 	rl := &Relay{Quota: st, Tokens: &grantOnly{"codex-primary"}, Now: f.clock.Now, QuotaProbeInterval: time.Hour}
-	if until, blocked := rl.quotaBlock(f.clock.Now()); !blocked || !until.Equal(reset) {
+	if until, blocked := rl.quotaBlock(f.clock.Now(), true); !blocked || !until.Equal(reset) {
 		t.Fatalf("relay block after a failed write = %v until %v, want blocked until %v", blocked, until, reset)
 	}
 	persistence.mu.Lock()

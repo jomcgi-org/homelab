@@ -271,7 +271,7 @@ func (rl *Relay) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 	}
 	*id = identity
 
-	if until, blocked := rl.quotaBlock(rl.now()); blocked {
+	if until, blocked := rl.quotaBlock(rl.now(), false); blocked {
 		return writeQuota(w, until)
 	}
 	trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("quota.state", "available"))
@@ -376,6 +376,10 @@ func (rl *Relay) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 	tok, failure, ok := rl.token(w, r.Context())
 	if !ok {
 		return failure
+	}
+	// Nothing after this refuses the call, so a claimed probe goes upstream.
+	if until, blocked := rl.quotaBlock(rl.now(), true); blocked {
+		return writeQuota(w, until)
 	}
 	var observer *tokenObserver
 	if rt.suffix == "responses" || rt.suffix == "responses/compact" {
@@ -805,13 +809,14 @@ func writeFailure(err error, status int) outcome {
 // block: the backend decides, and a redeemed reset can lift the limit before
 // the window resets. A rejection without a reset is left to the backend so a
 // stale reading cannot block forever. While blocked, one request per
-// QuotaProbeInterval goes upstream, and its answer replaces the reading. An
+// QuotaProbeInterval goes upstream, and its answer replaces the reading. A
+// request passes a due probe without claim, and takes it with claim. An
 // unreadable store, as after a failed restore, blocks nothing: a refused call
 // costs nothing.
-func (rl *Relay) quotaBlock(now time.Time) (time.Time, bool) {
+func (rl *Relay) quotaBlock(now time.Time, claim bool) (time.Time, bool) {
 	view := rl.quotaView(now)
 	until := quotaReset(view)
-	if until.IsZero() || rl.claimProbe(now, view.ReceivedAt) {
+	if until.IsZero() || rl.probe(now, view.ReceivedAt, claim) {
 		return time.Time{}, false
 	}
 	return until, true
@@ -916,9 +921,9 @@ func quotaHandler(read func() quota.View) http.Handler {
 	})
 }
 
-// claimProbe reports whether this request is the one probe allowed through a
-// block whose reading, or last probe, is at least QuotaProbeInterval old.
-func (rl *Relay) claimProbe(now, observed time.Time) bool {
+// probe reports whether a request may pass a block whose reading, or last
+// probe, is at least QuotaProbeInterval old. Only one request can claim it.
+func (rl *Relay) probe(now, observed time.Time, claim bool) bool {
 	interval := rl.QuotaProbeInterval
 	if interval <= 0 {
 		interval = DefaultQuotaProbeInterval
@@ -931,7 +936,7 @@ func (rl *Relay) claimProbe(now, observed time.Time) bool {
 	if now.Sub(since) < interval {
 		return false
 	}
-	return rl.lastProbe.CompareAndSwap(last, now.UnixNano())
+	return !claim || rl.lastProbe.CompareAndSwap(last, now.UnixNano())
 }
 
 func isUsageLimit(obs quota.Observation, body []byte) bool {

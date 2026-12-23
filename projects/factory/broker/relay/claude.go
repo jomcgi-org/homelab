@@ -166,13 +166,8 @@ func (c *Claude) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 	if len(allowed) == 0 {
 		return writeError(w, http.StatusForbidden, ErrClaudeModelDenied, "model_denied", nil)
 	}
-	if until, shed := c.warningShed(c.now(), id.Atespace); shed {
-		trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("quota.state", "warning"))
-		extra := map[string]string{}
-		if !until.IsZero() {
-			extra["resets_at"] = until.UTC().Format(time.RFC3339)
-		}
-		return writeError(w, http.StatusTooManyRequests, ErrClaudeQuotaWarning, "quota_shed", extra)
+	if refusal, shed := c.shed(w, r, id.Atespace, false); shed {
+		return refusal
 	}
 	select {
 	case c.slots <- struct{}{}:
@@ -249,6 +244,10 @@ func (c *Claude) serve(w http.ResponseWriter, r *http.Request, id *actorjwt.Iden
 	credential := strings.TrimSpace(string(token))
 	if err != nil || credential == "" || strings.ContainsAny(credential, " \t\r\n") {
 		return writeError(w, http.StatusServiceUnavailable, ErrClaudeTokenUnavailable, "token_unavailable", nil)
+	}
+	// Nothing after this refuses the call, so a claimed probe goes upstream.
+	if refusal, shed := c.shed(w, r, id.Atespace, true); shed {
+		return refusal
 	}
 	var observer *tokenObserver
 	if r.URL.Path == "/anthropic/v1/messages" {
@@ -465,7 +464,23 @@ func (c *Claude) forward(r *http.Request, body []byte, token string) (*http.Resp
 	return resp, nil
 }
 
-func (c *Claude) warningShed(now time.Time, atespace string) (time.Time, bool) {
+// shed refuses a call that a quota warning keeps from the provider.
+func (c *Claude) shed(w http.ResponseWriter, r *http.Request, atespace string, claim bool) (outcome, bool) {
+	until, shed := c.warningShed(c.now(), atespace, claim)
+	if !shed {
+		return outcome{}, false
+	}
+	trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("quota.state", "warning"))
+	extra := map[string]string{}
+	if !until.IsZero() {
+		extra["resets_at"] = until.UTC().Format(time.RFC3339)
+	}
+	return writeError(w, http.StatusTooManyRequests, ErrClaudeQuotaWarning, "quota_shed", extra), true
+}
+
+// warningShed lets one request per QuotaProbeInterval pass a warning. A
+// request passes a due probe without claim, and takes it with claim.
+func (c *Claude) warningShed(now time.Time, atespace string, claim bool) (time.Time, bool) {
 	if c.Quota == nil || len(c.ShedOnWarningAtespaces) == 0 || !slices.Contains(c.ShedOnWarningAtespaces, atespace) {
 		return time.Time{}, false
 	}
@@ -480,13 +495,13 @@ func (c *Claude) warningShed(now time.Time, atespace string) (time.Time, bool) {
 			return time.Time{}, false
 		}
 	}
-	if c.claimProbe(now, view.ReceivedAt) {
+	if c.probe(now, view.ReceivedAt, claim) {
 		return time.Time{}, false
 	}
 	return reset, true
 }
 
-func (c *Claude) claimProbe(now, observed time.Time) bool {
+func (c *Claude) probe(now, observed time.Time, claim bool) bool {
 	interval := c.QuotaProbeInterval
 	if interval <= 0 {
 		interval = DefaultQuotaProbeInterval
@@ -499,7 +514,7 @@ func (c *Claude) claimProbe(now, observed time.Time) bool {
 	if now.Sub(since) < interval {
 		return false
 	}
-	return c.lastProbe.CompareAndSwap(last, now.UnixNano())
+	return !claim || c.lastProbe.CompareAndSwap(last, now.UnixNano())
 }
 
 func (c *Claude) recordQuota(ctx context.Context, resp *http.Response, now time.Time) {
