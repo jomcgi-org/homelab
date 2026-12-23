@@ -1,0 +1,13 @@
+{
+  "graph": "round(sum(increase(factory_discord_turn_failures_total{job=\"factory-discord-bridge\",reason!=\"policy_block\"}[1h])))",
+  "check": "round(sum(increase(factory_discord_turn_failures_total{job=\"factory-discord-bridge\",reason!=\"policy_block\"}[1h])))",
+  "condition": "lt",
+  "limit": 2,
+  "steps": "1. The check counts the Bosun turns that failed in the last hour. A message that the model's filter refused does not count.\n\n2. Read the error of each failed turn.\nkubectl -n factory-discord logs deploy/discord-bridge --since=3h | grep 'turn failed'\n\n3. An error with \"resume actor\" means that the sandbox did not start. The error names the atespace, which is also the namespace of the worker pool.\nkubectl -n <atespace> get workerpools,pods\nkubectl -n <atespace> get events --sort-by=.lastTimestamp\n\n4. An error with \"factory-artifacts\" means that the turn got no grant.\nkubectl -n factory logs deploy/factory-artifacts --since=3h\n\n5. After a repair, send Bosun a message and wait for its answer. The alert clears one hour after the failures.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/discord-bridge.md"
+    }
+  ]
+}

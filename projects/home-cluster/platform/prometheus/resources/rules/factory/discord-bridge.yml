@@ -1,0 +1,44 @@
+groups:
+  - name: discord-bridge
+    rules:
+      # policy_block is the model's refusal of one message, not a fault. The
+      # hold time lets increase settle: right after the start of a bridge it
+      # can count one failure as two.
+      - alert: BosunTurnsFailing
+        expr: round(sum(increase(factory_discord_turn_failures_total{job="factory-discord-bridge",reason!="policy_block"}[1h]))) >= 2
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            {{ $value }} Bosun turns failed in the last hour (threshold 2).{{ with query "sum by (reason) (increase(factory_discord_turn_failures_total{job=\"factory-discord-bridge\",reason!=\"policy_block\"}[1h])) > 0" | sortByLabel "reason" }} Reasons:{{ range . }} {{ .Labels.reason }}{{ end }}{{ end }}
+          action: 'Read the "turn failed" lines in the log of the bridge. The error names the component to look at.'
+          graph: 'round(sum(increase(factory_discord_turn_failures_total{job="factory-discord-bridge",reason!="policy_block"}[1h])))'
+          threshold: "2"
+          runbook: "https://factory-runbooks.jomcgi.dev/BosunTurnsFailing"
+      # The live writes that the archive lost in the last hour: the queue was
+      # full, or a write failed 4 times. The failure counter has no series
+      # before its first failure, so a new series counts in full.
+      - record: job:discord_archive_lost_writes:increase1h
+        expr: |
+          round(sum(
+            increase(factory_discord_archive_dropped_total{job="factory-discord-bridge"}[1h])
+            or
+            (
+              max_over_time(factory_discord_archive_failures_total{job="factory-discord-bridge",source="live"}[1h])
+              unless
+              last_over_time(factory_discord_archive_failures_total{job="factory-discord-bridge",source="live"}[1h] offset 1h)
+            )
+            or
+            increase(factory_discord_archive_failures_total{job="factory-discord-bridge",source="live"}[1h])
+          ))
+      - alert: BosunArchiveWritesLost
+        expr: job:discord_archive_lost_writes:increase1h > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "The Discord archive lost {{ $value }} live writes in the last hour (threshold 0): new messages, edits or deletes"
+          action: 'Check that factory-db has a primary, then read the "archive" lines in the log of the bridge.'
+          graph: job:discord_archive_lost_writes:increase1h
+          threshold: "0"
+          runbook: "https://factory-runbooks.jomcgi.dev/BosunArchiveWritesLost"

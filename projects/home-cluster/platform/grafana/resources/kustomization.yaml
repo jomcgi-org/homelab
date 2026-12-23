@@ -45,8 +45,10 @@ configMapGenerator:
     namespace: grafana
     files:
       - runbooks/server.py
+      - runbooks/BosunArchiveWritesLost.json
       - runbooks/BosunDiscordBridgeMissing.json
       - runbooks/BosunDiscordGatewayDisconnected.json
+      - runbooks/BosunTurnsFailing.json
       - runbooks/CNPGBackupFailed.json
       - runbooks/CNPGBackupStale.json
       - runbooks/CNPGPrimaryMissing.json

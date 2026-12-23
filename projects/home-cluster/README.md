@@ -2085,8 +2085,10 @@ emptyDir: a restart forgets them.
 | [FactoryV2StepFailing](https://factory-runbooks.jomcgi.dev/FactoryV2StepFailing) | [factory-v2-runs](platform/prometheus/resources/rules/factory-v2-runs.md) |
 | [FactoryV2TemporalDown](https://factory-runbooks.jomcgi.dev/FactoryV2TemporalDown) | [factory-v2](platform/prometheus/resources/rules/factory-v2.md) |
 | [FactoryV2WorkerDown](https://factory-runbooks.jomcgi.dev/FactoryV2WorkerDown) | [factory-v2](platform/prometheus/resources/rules/factory-v2.md) |
+| [BosunArchiveWritesLost](https://factory-runbooks.jomcgi.dev/BosunArchiveWritesLost) | [discord-bridge](platform/prometheus/resources/rules/discord-bridge.md) |
 | [BosunDiscordBridgeMissing](https://factory-runbooks.jomcgi.dev/BosunDiscordBridgeMissing) | [discord-gateway](platform/prometheus/resources/rules/discord-gateway.md) |
 | [BosunDiscordGatewayDisconnected](https://factory-runbooks.jomcgi.dev/BosunDiscordGatewayDisconnected) | [discord-gateway](platform/prometheus/resources/rules/discord-gateway.md) |
+| [BosunTurnsFailing](https://factory-runbooks.jomcgi.dev/BosunTurnsFailing) | [discord-bridge](platform/prometheus/resources/rules/discord-bridge.md) |
 | [CNPGBackupFailed](https://factory-runbooks.jomcgi.dev/CNPGBackupFailed) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
 | [CNPGBackupStale](https://factory-runbooks.jomcgi.dev/CNPGBackupStale) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
 | [CNPGPrimaryMissing](https://factory-runbooks.jomcgi.dev/CNPGPrimaryMissing) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |

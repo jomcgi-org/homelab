@@ -1,0 +1,120 @@
+rule_files: [discord-bridge.yml]
+evaluation_interval: 30s
+
+tests:
+  # A timeout at minute 10 and another failure at minute 40. The model also
+  # refuses five messages at minute 10.
+  - name: a second turn fails within the hour
+    interval: 1m
+    input_series:
+      - series: 'factory_discord_turn_failures_total{job="factory-discord-bridge",pod="a",agent="normal",reason="timeout"}'
+        values: "0x9 1x110"
+      - series: 'factory_discord_turn_failures_total{job="factory-discord-bridge",pod="a",agent="operator",reason="unknown"}'
+        values: "0x39 1x80"
+      - series: 'factory_discord_turn_failures_total{job="factory-discord-bridge",pod="a",agent="normal",reason="policy_block"}'
+        values: "0x9 5x110"
+      - series: 'factory_discord_turn_failures_total{job="factory-discord-bridge",pod="a",agent="normal",reason="credits"}'
+        values: "0x120"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: BosunTurnsFailing
+        exp_alerts: []
+      - eval_time: 41m
+        alertname: BosunTurnsFailing
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "2 Bosun turns failed in the last hour (threshold 2). Reasons: timeout unknown"
+              action: 'Read the "turn failed" lines in the log of the bridge. The error names the component to look at.'
+              graph: 'round(sum(increase(factory_discord_turn_failures_total{job="factory-discord-bridge",reason!="policy_block"}[1h])))'
+              threshold: "2"
+              runbook: "https://factory-runbooks.jomcgi.dev/BosunTurnsFailing"
+      # The first failure leaves the window.
+      - eval_time: 70m
+        alertname: BosunTurnsFailing
+        exp_alerts: []
+
+  # Prometheus scrapes 20 seconds before the evaluation here. One minute after
+  # the start of the bridge, increase gives 1.5 for one failure.
+  - name: one failure right after the start of the bridge
+    interval: 40s
+    input_series:
+      - series: 'factory_discord_turn_failures_total{job="factory-discord-bridge",pod="a",agent="normal",reason="unknown"}'
+        values: "0 1x20"
+    promql_expr_test:
+      - expr: ALERTS{alertname="BosunTurnsFailing"}
+        eval_time: 1m
+        exp_samples:
+          - labels: 'ALERTS{alertname="BosunTurnsFailing",alertstate="pending",severity="warning"}'
+            value: 1
+      - expr: count_over_time(ALERTS{alertname="BosunTurnsFailing",alertstate="firing"}[10m])
+        eval_time: 10m
+        exp_samples: []
+
+  # The queue is full at minute 21. Failed pages of a backfill at minute 90 are
+  # not live writes. A live write fails at minute 150, which makes the series,
+  # and another one at minute 160.
+  - name: the archive loses live writes
+    interval: 1m
+    input_series:
+      - series: 'factory_discord_archive_dropped_total{job="factory-discord-bridge",pod="a"}'
+        values: "0x20 2x220"
+      - series: 'factory_discord_archive_failures_total{job="factory-discord-bridge",pod="a",source="live",op="upsert"}'
+        values: "_x150 1x9 2x81"
+      - series: 'factory_discord_archive_failures_total{job="factory-discord-bridge",pod="a",source="backfill",op="upsert"}'
+        values: "0x89 3x151"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BosunArchiveWritesLost
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: BosunArchiveWritesLost
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "The Discord archive lost 2 live writes in the last hour (threshold 0): new messages, edits or deletes"
+              action: 'Check that factory-db has a primary, then read the "archive" lines in the log of the bridge.'
+              graph: job:discord_archive_lost_writes:increase1h
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/BosunArchiveWritesLost"
+      - eval_time: 100m
+        alertname: BosunArchiveWritesLost
+        exp_alerts: []
+    promql_expr_test:
+      - expr: ALERTS{alertname="BosunArchiveWritesLost",alertstate="firing"} * on () job:discord_archive_lost_writes:increase1h
+        eval_time: 150m
+        exp_samples:
+          - labels: "{}"
+            value: 1
+      - expr: job:discord_archive_lost_writes:increase1h
+        eval_time: 200m
+        exp_samples:
+          - labels: job:discord_archive_lost_writes:increase1h
+            value: 2
+      # The first failure is now an hour old, and the second one is not.
+      - expr: job:discord_archive_lost_writes:increase1h
+        eval_time: 215m
+        exp_samples:
+          - labels: job:discord_archive_lost_writes:increase1h
+            value: 1
+      - expr: job:discord_archive_lost_writes:increase1h
+        eval_time: 235m
+        exp_samples:
+          - labels: job:discord_archive_lost_writes:increase1h
+            value: 0
+
+  # Old failures, and no data from minute 60 to 74. One hour later the series
+  # must not count as new.
+  - name: a gap in the data
+    interval: 1m
+    input_series:
+      - series: 'factory_discord_archive_dropped_total{job="factory-discord-bridge",pod="a"}'
+        values: "0x59 _x15 0x90"
+      - series: 'factory_discord_archive_failures_total{job="factory-discord-bridge",pod="a",source="live",op="edit"}'
+        values: "3x59 _x15 3x90"
+    promql_expr_test:
+      - expr: max_over_time(job:discord_archive_lost_writes:increase1h[50m])
+        eval_time: 160m
+        exp_samples:
+          - labels: "{}"
+            value: 0
