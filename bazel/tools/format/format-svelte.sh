@@ -23,15 +23,15 @@ fi
 PRETTIER=""
 if [[ -n "$RUNFILES" ]]; then
 	for candidate in \
-		"$RUNFILES/_main/bazel/tools/format/prettier_/prettier" \
-		"$RUNFILES/homelab/bazel/tools/format/prettier_/prettier"; do
+		"$RUNFILES/_main/bazel/tools/format/prettier_parallel" \
+		"$RUNFILES/homelab/bazel/tools/format/prettier_parallel"; do
 		if [[ -x "$candidate" ]]; then
 			PRETTIER="$candidate"
 			break
 		fi
 	done
 	if [[ -z "$PRETTIER" ]]; then
-		PRETTIER=$(find "$RUNFILES" -path '*/prettier_/prettier' \( -type f -o -type l \) 2>/dev/null | head -1 || true)
+		PRETTIER=$(find "$RUNFILES" -path '*/format/prettier_parallel' \( -type f -o -type l \) 2>/dev/null | head -1 || true)
 	fi
 fi
 
