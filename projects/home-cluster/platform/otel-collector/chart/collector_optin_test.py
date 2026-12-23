@@ -25,13 +25,17 @@ Chart.yaml, which holds in the repo and in the runfiles tree alike.
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
+import http.server
 import json
 import os
 import re
 import subprocess
 import tarfile
+import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -611,8 +615,8 @@ def test_factory_renders_gateway():
 
 
 # WorkerPools that the platform declares outside the factory chart
-# (projects/home-cluster/platform/substrate). The factory render cannot find
-# them, so the test names them.
+# (projects/home-cluster/platform/substrate), and whose log files the agent
+# never opens. filter/sandbox-workers covers the workers of every other pool.
 PLATFORM_WORKER_NAMESPACES = {
     "substrate-gvisor-fork",
     "substrate-code-runner",
@@ -704,6 +708,195 @@ def test_factory_worker_log_boundary():
     assert config["processors"]["filter/severity"]["logs"]["log_record"] == [
         "log.severity_number < 13"
     ]
+
+
+# The WorkerPool controller puts this label on each worker pod.
+POOL_LABEL = "ate.dev/worker-pool"
+
+
+@contextlib.contextmanager
+def _kubernetes_api(pods):
+    """A stand-in for the API server, for the lists and watches of
+    k8s_attributes. It has the given pods and no other object. Yields its
+    URL."""
+    kinds = {
+        "pods": ("v1", "Pod", pods),
+        "replicasets": ("apps/v1", "ReplicaSet", []),
+        "jobs": ("batch/v1", "Job", []),
+    }
+    stopped = threading.Event()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            url = urllib.parse.urlsplit(self.path)
+            query = urllib.parse.parse_qs(url.query)
+            resource = url.path.rsplit("/", 1)[-1]
+            # The client then lists and watches in two requests.
+            if resource not in kinds or "sendInitialEvents" in query:
+                self.send_error(400)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            if "watch" in query:
+                self.wfile.flush()
+                stopped.wait()
+                return
+            version, kind, items = kinds[resource]
+            body = {
+                "apiVersion": version,
+                "kind": f"{kind}List",
+                "metadata": {"resourceVersion": "1"},
+                "items": items,
+            }
+            self.wfile.write(json.dumps(body).encode())
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}"
+    finally:
+        stopped.set()
+        server.shutdown()
+        server.server_close()
+
+
+def _export_pod_logs(tmp_path, cases, expected, without=()):
+    """Runs the factory's pod log pipeline on one line from each pod, until it
+    has exported the expected lines. A case is what the line says, then the
+    pod: namespace, labels, and whether the Kubernetes API has it. Returns the
+    resource attributes of each exported line."""
+    pods = []
+    for number, (text, (namespace, labels, known)) in enumerate(cases.items()):
+        name, uid = f"pod-{number}", f"00000000-0000-0000-0000-{number:012}"
+        log = tmp_path / f"pods/{namespace}_{name}_{uid}/worker/0.log"
+        log.parent.mkdir(parents=True)
+        log.write_text(f"2026-12-23T06:00:00.000000000Z stderr F ERROR {text}\n")
+        if known:
+            metadata = {"name": name, "namespace": namespace, "uid": uid}
+            pods.append(
+                {
+                    "metadata": metadata | {"labels": labels},
+                    "spec": {"nodeName": "fixture", "containers": [{"name": "worker"}]},
+                    "status": {"phase": "Running"},
+                }
+            )
+
+    config = _named_collector_config(_render_overlay("values-factory"), LOGS)
+    receiver = config["receivers"]["file_log"]
+    # excludeNamespaces must not help the pipeline's own rules.
+    del receiver["exclude"]
+    receiver["include"] = [
+        path.replace("/var/log/pods/", f"{tmp_path}/pods/")
+        for path in receiver["include"]
+    ]
+    receiver["start_at"] = "beginning"
+    pipeline = config["service"]["pipelines"]["logs"]
+    for name in ("memory_limiter", *without):
+        pipeline["processors"].remove(name)
+    pipeline["exporters"] = ["file"]
+    processors = {name: config["processors"][name] for name in pipeline["processors"]}
+    processors["k8s_attributes"]["auth_type"] = "kubeConfig"
+    processors["log_dedup"]["interval"] = processors["batch"]["timeout"] = "1s"
+    output = tmp_path / "export.json"
+    conf = tmp_path / "config.yaml"
+    conf.write_text(
+        yaml.safe_dump(
+            {
+                "extensions": {
+                    "file_storage/logs": {
+                        "directory": str(tmp_path / "state"),
+                        "create_directory": True,
+                    }
+                },
+                "receivers": {"file_log": receiver},
+                "processors": processors,
+                "exporters": {"file": {"path": str(output)}},
+                "service": {
+                    "extensions": ["file_storage/logs"],
+                    "telemetry": {"metrics": {"level": "none"}},
+                    "pipelines": {"logs": pipeline},
+                },
+            }
+        )
+    )
+
+    with _kubernetes_api(pods) as server:
+        kubeconfig = tmp_path / "kubeconfig"
+        kubeconfig.write_text(
+            yaml.safe_dump(
+                {
+                    "clusters": [{"name": "fixture", "cluster": {"server": server}}],
+                    "contexts": [
+                        {"name": "fixture", "context": {"cluster": "fixture"}}
+                    ],
+                    "current-context": "fixture",
+                }
+            )
+        )
+        _collect(
+            conf,
+            output,
+            expected,
+            KUBECONFIG=str(kubeconfig),
+            K8S_NODE_NAME="fixture",
+        )
+    return {
+        record["body"]["stringValue"].removeprefix("ERROR "): {
+            attribute["key"]: attribute["value"].get("stringValue")
+            for attribute in resource["resource"]["attributes"]
+        }
+        for line in output.read_text().splitlines()
+        for resource in json.loads(line)["resourceLogs"]
+        for scope in resource["scopeLogs"]
+        for record in scope["logRecords"]
+    }
+
+
+# invariant: HOME-281-1
+@pytest.mark.parametrize("rule", ["rendered", "removed"])
+def test_factory_sandbox_worker_logs_stay_on_the_node(tmp_path, rule):
+    """Runs the factory's pod log pipeline on one warning from each pod below.
+    Without the rule it exports them all, so the agent reads and parses every
+    one of them."""
+    manifest = "substrate/gvisor-fork/bazel-rbe-pool.yaml"
+    docs = list(yaml.safe_load_all((_chart_dir().parents[1] / manifest).read_text()))
+    (build_pool,) = [d["metadata"] for d in docs if d["kind"] == "WorkerPool"]
+    # The build pool runs no agent, and values-factory.yaml says why it is
+    # exported. No other pool is.
+    values = yaml.safe_load(_values("values-factory").read_text())["logs"]
+    assert values["exportSandboxNamespaces"] == [build_pool["namespace"]]
+    # The workers' only way out of the pod depends on the same label. When the
+    # controller renames it, this manifest changes, and the rule must follow.
+    (policy,) = [d["spec"] for d in docs if d["kind"] == "CiliumNetworkPolicy"]
+    assert policy["endpointSelector"]["matchExpressions"] == [
+        {"key": POOL_LABEL, "operator": "Exists"}
+    ]
+
+    cases = {
+        "worker of the build pool": (
+            build_pool["namespace"],
+            {POOL_LABEL: build_pool["name"]},
+            True,
+        ),
+        "worker of an agent pool": ("substrate-new", {POOL_LABEL: "new"}, True),
+        "worker in a namespace of another kind": ("shop", {POOL_LABEL: "new"}, True),
+        "worker in a namespace that starts like the build pool's": (
+            build_pool["namespace"] + "-2",
+            {POOL_LABEL: build_pool["name"]},
+            True,
+        ),
+        "pod of no pool": ("shop", {"app.kubernetes.io/name": "shop"}, True),
+        "pod that the API does not know": ("shop", {}, False),
+    }
+    expected = {"worker of the build pool", "pod of no pool"}
+    without = []
+    if rule == "removed":
+        expected, without = set(cases), ["filter/sandbox-workers"]
+    assert set(_export_pod_logs(tmp_path, cases, expected, without)) == expected
 
 
 def test_factory_node_agent_pipelines():
@@ -988,6 +1181,25 @@ def test_redaction_is_off_by_default():
             assert "transform/redact" not in doc["data"]["collector.yaml"]
 
 
+def _collect(conf, output, expected, **env):
+    """Run the collector until its output holds each expected string, then
+    stop it. A stop exports what the pipeline still holds."""
+    proc = subprocess.Popen(
+        [os.environ["OTELCOL_BIN"], "--config", str(conf)], env={**os.environ, **env}
+    )
+    try:
+        for _ in range(300):
+            assert proc.poll() is None
+            if output.exists() and all(s in output.read_text() for s in expected):
+                break
+            time.sleep(0.1)
+        else:
+            pytest.fail(f"timed out waiting for {expected}")
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
 def _factory_audit_pipeline(tmp_path):
     """The factory's logs/audit pipeline as a config the collector can run in
     a test: the rendered receiver and processors, reading tmp_path/audit*.log
@@ -1035,24 +1247,7 @@ def _factory_audit_pipeline(tmp_path):
     }
     conf = tmp_path / "config.yaml"
     conf.write_text(yaml.safe_dump(config))
-
-    def collect(*expected):
-        proc = subprocess.Popen([collector, "--config", str(conf)])
-        try:
-            for _ in range(300):
-                assert proc.poll() is None
-                if output.exists() and all(
-                    event in output.read_text() for event in expected
-                ):
-                    break
-                time.sleep(0.1)
-            else:
-                pytest.fail(f"timed out waiting for audit events {expected}")
-        finally:
-            proc.terminate()
-            proc.wait(timeout=10)
-
-    return output, collect
+    return output, lambda *expected: _collect(conf, output, expected)
 
 
 def test_factory_audit_export_after_offline_rotation(tmp_path):

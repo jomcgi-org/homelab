@@ -146,6 +146,13 @@ logs:
   # them. The agents' own namespace belongs here when namespaces is "*", so an
   # export failure the agent logs as a warning is not itself exported.
   excludeNamespaces: []
+  # The worker pods of an Agent Substrate pool run sandboxes, and a sandbox's
+  # output can hold task and conversation text. The agent drops their records
+  # in every namespace: it knows a worker by the label ate.dev/worker-pool,
+  # which the WorkerPool controller sets. Name a pool's namespace here to
+  # export its logs all the same, and only when its sandboxes run no agent.
+  # Each entry is one exact name, not a glob.
+  exportSandboxNamespaces: []
   # Before level parsing: strip ANSI colour codes and a leading timestamp
   # from the body, and spell out zerolog's console levels (WRN, ERR, FTL), so
   # coloured console output parses like any other line and identical lines
