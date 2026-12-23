@@ -4,8 +4,13 @@ import asyncio
 import base64
 import copy
 import importlib.util
+import io
 import json
+import os
 import re
+import shutil
+import subprocess
+import urllib.error
 from pathlib import Path
 from unittest.mock import Mock, mock_open, patch
 
@@ -15,10 +20,37 @@ import yaml
 ROOT = Path(__file__).resolve().parent
 KEYS = ("hindsight", "hindsight-keys")
 AGENT_TOKEN = ("factory-r-homelab", "hindsight-mcp")
+# In the order in which the agents Job writes them.
+CONSUMERS = [
+    AGENT_TOKEN,
+    ("factory-r-homelab", "hindsight-recall"),
+    ("factory", "hindsight-connector"),
+    ("factory-memory-audit", "hindsight-auditor"),
+    ("factory-r-homelab-review", "hindsight-recall"),
+]
 
 
 def read(path):
     return [doc for doc in yaml.safe_load_all((ROOT / path).read_text()) if doc]
+
+
+@pytest.fixture(scope="module")
+def rendered(tmp_path_factory):
+    # Materialize runfiles: Kustomize's load restriction rejects symlinks that
+    # resolve outside a resource directory in a Bazel sandbox.
+    root = tmp_path_factory.mktemp("kustomize")
+    documents = []
+    for directory in ("resources", "agents"):
+        target = root / directory
+        shutil.copytree(ROOT / directory, target)
+        result = subprocess.run(
+            [os.environ.get("KUSTOMIZE_BIN", "kustomize"), "build", str(target)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        documents.extend(doc for doc in yaml.safe_load_all(result.stdout) if doc)
+    return documents
 
 
 def decode(value):
@@ -28,8 +60,7 @@ def decode(value):
 class SecretAPI:
     """Serve manifest placeholders, enforcing the Jobs' bound Roles."""
 
-    def __init__(self):
-        documents = read("resources/secrets.yaml") + read("agents/secrets.yaml")
+    def __init__(self, documents):
         subject = {
             "kind": "ServiceAccount",
             "name": "hindsight-keys",
@@ -54,10 +85,9 @@ class SecretAPI:
     def call(self, method, path, body=None):
         key = (path.split("/")[4], path.rsplit("/", 1)[1])
         verb = {"GET": "get", "PUT": "update"}[method]
-        if (*key, verb) not in self.permissions:
-            # The real API answers 403, which keys.py reads as missing.
-            assert method == "GET", f"RBAC denies {verb} {key}"
-            return None
+        # Fail at once: keys.py reads the real API's 403 as a missing Secret and
+        # asks again for 15 minutes.
+        assert (*key, verb) in self.permissions, f"RBAC denies {verb} {key}"
         if method == "GET":
             return copy.deepcopy(self.secrets.get(key))
         assert key in self.secrets, "ArgoCD must create the placeholder first"
@@ -67,7 +97,7 @@ class SecretAPI:
 
 
 @pytest.fixture
-def keys(monkeypatch):
+def script(monkeypatch):
     monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "kubernetes")
     monkeypatch.setenv("KUBERNETES_SERVICE_PORT", "443")
     spec = importlib.util.spec_from_file_location(
@@ -79,7 +109,12 @@ def keys(monkeypatch):
         patch("ssl.create_default_context"),
     ):
         spec.loader.exec_module(script)
-    api = SecretAPI()
+    return script
+
+
+@pytest.fixture
+def keys(script, rendered, monkeypatch):
+    api = SecretAPI(rendered)
     monkeypatch.setattr(script, "call", api.call)
     values = iter(["a" * 64, "b" * 64, "c" * 64, "d" * 64, "e" * 64])
     monkeypatch.setattr(
@@ -101,19 +136,16 @@ def test_init_fills_both_keys_once_and_never_rotates(keys, capsys):
     api.writes.clear()
     script.main("init")
     script.main("agents")
-    assert api.writes == [
-        AGENT_TOKEN,
-        ("factory-r-homelab", "hindsight-recall"),
-        ("factory", "hindsight-connector"),
-        ("factory-memory-audit", "hindsight-auditor"),
-        ("factory-r-homelab-review", "hindsight-recall"),
-    ]
+    assert api.writes == CONSUMERS
     api.writes.clear()
     script.main("agents")
     assert api.writes == []
     assert script.secrets.token_hex.call_count == 5
     output = capsys.readouterr().out
     assert "a" * 64 not in output and "b" * 64 not in output
+    assert api.permissions == {
+        (*key, verb) for key in [KEYS, *CONSUMERS] for verb in ("get", "update")
+    }
 
 
 def test_agents_get_only_the_mcp_token(keys):
@@ -135,6 +167,30 @@ def test_agents_wait_for_the_other_application(keys, monkeypatch):
     script.main("agents")
     sleep.assert_called_once_with(10)
     assert set(api.secrets[AGENT_TOKEN]["data"]) == {"token"}
+
+
+def test_agents_repair_a_stale_copy(keys):
+    script, api = keys
+    script.main("agents")
+    api.secrets[AGENT_TOKEN]["data"] = {"token": script.b64("stale")}
+    api.writes.clear()
+    script.main("agents")
+    assert api.writes == [AGENT_TOKEN]
+    assert api.secrets[AGENT_TOKEN]["data"] == {
+        "token": api.secrets[KEYS]["data"]["mcp-token"]
+    }
+    assert script.secrets.token_hex.call_count == 5
+
+
+def test_a_failed_request_prints_no_response_body(script, monkeypatch):
+    error = urllib.error.HTTPError(
+        "https://kubernetes", 422, "", {}, io.BytesIO(b"private value")
+    )
+    monkeypatch.setattr(script.urllib.request, "urlopen", Mock(side_effect=error))
+    path = script.secret_path("hindsight-connector", "factory")
+    with pytest.raises(SystemExit) as stopped:
+        script.call("PUT", path, {})
+    assert str(stopped.value) == f"PUT {path}: 422"
 
 
 def test_agent_token_is_injectable_and_never_in_the_pod_as_the_tenant_key():
@@ -173,39 +229,88 @@ def test_agent_token_is_injectable_and_never_in_the_pod_as_the_tenant_key():
     assert deployment["spec"]["template"]["spec"]["enableServiceLinks"] is False
 
 
-def test_only_the_egress_gateway_reaches_hindsight():
-    # From outside the namespace, only the egress gateway; inside it, only the
-    # bank-template Job (HOME-183), both on the API port.
-    policy = next(
-        d
-        for d in read("resources/network-policy.yaml")
-        if d["metadata"]["name"] == "hindsight"
-    )
-    gateway, connector, template = policy["spec"]["ingress"]
-    assert gateway["fromEndpoints"] == [
-        {
-            "matchLabels": {
-                "k8s:io.kubernetes.pod.namespace": "ate-system",
-                "app": "atenet-egress",
-            }
-        }
+NAMESPACE, NAME = "k8s:io.kubernetes.pod.namespace", "app.kubernetes.io/name"
+
+
+def tcp(port):
+    return [{"ports": [{"port": port, "protocol": "TCP"}]}]
+
+
+def test_network_policies_allow_only_the_known_peers(rendered):
+    # Cilium allows what any policy allows, so the set of policies is exact too.
+    policies = {
+        (d["metadata"]["namespace"], d["metadata"]["name"]): d["spec"]
+        for d in rendered
+        if d["kind"].endswith("NetworkPolicy")
+    }
+    clients = [
+        # Agents' MCP calls come through the egress gateway.
+        {NAMESPACE: "ate-system", "app": "atenet-egress"},
+        {NAMESPACE: "factory", NAME: "factory-connector"},
+        # HOME-183: the bank-template Job.
+        {NAMESPACE: "hindsight", NAME: "hindsight-bank-template"},
     ]
-    assert template["fromEndpoints"] == [
-        {
-            "matchLabels": {
-                "k8s:io.kubernetes.pod.namespace": "hindsight",
-                "app.kubernetes.io/name": "hindsight-bank-template",
-            }
-        }
-    ]
-    for rule in (gateway, connector, template):
-        assert rule["toPorts"] == [{"ports": [{"port": "8888", "protocol": "TCP"}]}]
-    fqdns = [f for r in policy["spec"]["egress"] for f in r.get("toFQDNs", [])]
-    assert fqdns == [
-        {"matchName": "api.github.com"},
-        {"matchName": "api.anthropic.com"},
-        {"matchName": "openrouter.ai"},
-    ]
+    database = {NAMESPACE: "factory-db", "cnpg.io/cluster": "factory-db"}
+    api = {NAME: "hindsight", "app.kubernetes.io/component": "api"}
+    assert policies == {
+        ("hindsight", "hindsight"): {
+            "endpointSelector": {"matchLabels": {NAME: "hindsight"}},
+            "ingress": [
+                {"fromEndpoints": [{"matchLabels": client}], "toPorts": tcp("8888")}
+                for client in clients
+            ],
+            "egress": [
+                {"toEndpoints": [{"matchLabels": database}], "toPorts": tcp("5432")},
+                {
+                    "toFQDNs": [
+                        {"matchName": "api.github.com"},
+                        {"matchName": "api.anthropic.com"},
+                        {"matchName": "openrouter.ai"},
+                    ],
+                    "toPorts": tcp("443"),
+                },
+            ],
+        },
+        ("hindsight", "hindsight-keys"): {
+            "endpointSelector": {"matchLabels": {NAME: "hindsight-keys"}},
+            "egress": [{"toEntities": ["kube-apiserver"], "toPorts": tcp("6443")}],
+        },
+        ("hindsight", "hindsight-bank-template"): {
+            "endpointSelector": {"matchLabels": {NAME: "hindsight-bank-template"}},
+            "egress": [{"toEndpoints": [{"matchLabels": api}], "toPorts": tcp("8888")}],
+        },
+    }
+
+
+KEY_JOBS = {"hindsight-keys-init", "hindsight-agents"}
+
+
+def test_pods_are_unprivileged_and_only_key_jobs_get_an_api_token(rendered):
+    pods = {
+        d["metadata"]["name"]: d["spec"]["template"]["spec"]
+        for d in rendered
+        if d["kind"] in ("Deployment", "Job")
+    }
+    assert KEY_JOBS | {"hindsight"} < set(pods)
+    for name, pod in pods.items():
+        if name not in KEY_JOBS:
+            assert pod["automountServiceAccountToken"] is False, name
+        assert pod["securityContext"]["runAsNonRoot"] is True, name
+        (container,) = pod["containers"]
+        # Exact, because a container's own user would replace the pod's.
+        assert container["securityContext"] == {
+            "allowPrivilegeEscalation": False,
+            "readOnlyRootFilesystem": name != "hindsight",
+            "capabilities": {"drop": ["ALL"]},
+        }, name
+
+
+def test_every_job_has_a_deadline(rendered):
+    # An Argo CD sync runs until its hooks end, and blocks the next sync.
+    jobs = [d for d in rendered if d["kind"] == "Job"]
+    assert KEY_JOBS < {job["metadata"]["name"] for job in jobs}
+    for job in jobs:
+        assert 0 < job["spec"]["activeDeadlineSeconds"] <= 900, job["metadata"]["name"]
 
 
 def test_embeddings_use_voyage_through_openrouter_with_a_data_policy():
@@ -718,16 +823,11 @@ def test_fixed_worker_id():
     assert deployment["spec"]["strategy"]["type"] == "Recreate"
 
 
-def test_argo_cd_compares_no_job():
+def test_argo_cd_compares_no_job(rendered):
     """A Job with a new pod template would stop its comparison, and every sync."""
     jobs = {
         doc["metadata"]["name"]: doc["metadata"]["annotations"]
-        for path in (
-            "resources/hindsight.yaml",
-            "resources/secrets.yaml",
-            "agents/secrets.yaml",
-        )
-        for doc in read(path)
+        for doc in rendered
         if doc["kind"] == "Job"
     }
     sync = {
@@ -746,5 +846,5 @@ def test_argo_cd_compares_no_job():
         "hindsight-bank-template": post_sync,
     }
     # The Deployment reads hindsight-keys, so it stays in wave 0.
-    deployment = manifest("resources/hindsight.yaml", "Deployment")
+    (deployment,) = [doc for doc in rendered if doc["kind"] == "Deployment"]
     assert "annotations" not in deployment["metadata"]

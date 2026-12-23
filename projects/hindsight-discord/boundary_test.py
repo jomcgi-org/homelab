@@ -139,6 +139,16 @@ def test_rest_requires_the_tenant_key(server, token, status):
     assert request(server, "GET", "/v1/default/banks", token)[0] == status
 
 
+def test_the_pool_leaves_connections_for_the_other_databases(server):
+    # factory-db admits 100 connections for all its databases together.
+    status, _, text = request(server, "GET", "/metrics")
+    assert status == 200, text
+    (gauge,) = [
+        line for line in text.splitlines() if line.startswith("hindsight_db_pool_max{")
+    ]
+    assert float(gauge.split()[-1]) == 20
+
+
 class MCP:
     """A minimal streamable-HTTP MCP client: initialize, then JSON-RPC calls."""
 
@@ -209,6 +219,13 @@ def bank(server):
 @pytest.mark.parametrize("token", [None, "wrong-key", TENANT_KEY])
 def test_mcp_takes_only_the_recall_token(server, token):
     assert MCP(server, "/mcp/", token).status == 401
+
+
+def test_mcp_keeps_no_session(server):
+    # So each request gets the tools and the banks of its own token.
+    client = MCP(server, "/mcp/", RECALL_TOKEN)
+    assert client.status == 200
+    assert "mcp-session-id" not in client.headers
 
 
 def test_recall_token_cannot_use_rest(server):
@@ -284,10 +301,10 @@ def test_recall_without_bank_id_is_refused(server, bank):
     [("/mcp/", {"X-Bank-Id": BANK}), (f"/mcp/{BANK}/", {})],
     ids=["bank-header", "bank-path"],
 )
-def test_a_session_fixed_to_a_bank_gets_no_tools(
+def test_a_request_fixed_to_a_bank_gets_no_tools(
     server, bank, other_bank, path, headers
 ):
-    # Its recall would ignore the call's bank_id and read the session bank.
+    # Its recall would ignore the call's bank_id and read the fixed bank.
     client = MCP(server, path, RECALL_TOKEN, headers)
     assert client.call("tools/list")["result"]["tools"] == []
     for arguments in ({"query": "plans"}, {"query": "plans", "bank_id": other_bank}):

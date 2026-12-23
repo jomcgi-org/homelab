@@ -5,11 +5,14 @@ py_test(
     srcs = ["keys_test.py"],
     data = [
         "BUILD",
+        "agents/kustomization.yaml",
         "agents/secrets.yaml",
         "kustomization.yaml",
         "recovery/reembed-local.yaml",
         "//projects/hindsight/resources:keys_resources",
+        "@multitool//tools/kustomize",
     ],
+    env = {"KUSTOMIZE_BIN": "$(rootpath @multitool//tools/kustomize)"},
     deps = [
         "@pip//pytest",
         "@pip//pyyaml",
@@ -17,8 +20,8 @@ py_test(
 )
 
 # Starts the deployed Hindsight image's server with resources/hindsight.yaml's
-# settings and checks that the agents' MCP token reaches neither REST nor any
-# tool but recall, and that no model call is traced. It also creates a bank under
+# settings and checks that each MCP token reaches only its own tools and never
+# REST, and that no model call is traced. It also creates a bank under
 # resources/bank-template.json and runs Hindsight's scope code on it (HOME-183). BuildBuddy runs it inside that image, as its
 # non-root user (Postgres refuses root), with no network.
 py_test(
