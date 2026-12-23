@@ -58,3 +58,4 @@ components:
   - rules/factory
   - rules/home-assistant
   - rules/home-cluster
+  - rules/scotland

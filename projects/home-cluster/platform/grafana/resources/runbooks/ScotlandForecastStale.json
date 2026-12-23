@@ -1,0 +1,13 @@
+{
+  "graph": "dataset:scotland_forecast_age_hours:max{dataset=~@dataset}",
+  "check": "dataset:scotland_forecast_age_hours:max{dataset=~@dataset}",
+  "condition": "lt",
+  "limit": 12,
+  "steps": "1. The check gives the age of the forecast in hours. A pod of the connector without a forecast counts as 48 hours old. Answers end 48 hours after the fetch.\n\n2. Look at the writer and at the mirror that copies its output. The CronJob must not be suspended, and its last success must be recent.\nkubectl -n hikes get cronjob hikes-refresh\nkubectl -n stars-forecast get cronjob refresh\nkubectl -n factory-public get cronjobs\n\n3. If the last Job failed, read its log.\nkubectl -n <namespace> get jobs\nkubectl -n <namespace> logs job/<job>\n\n4. If the CronJob is suspended or missing, a switch in its deploy/application.yaml holds it: suspendWriters for the walks, refreshEnabled for the stars.\n\n5. If the writer and the mirror succeed, read why the connector does not load the forecast.\nkubectl -n scotland-connector logs -l app.kubernetes.io/name=scotland-connector --prefix --since=3h --tail=-1 | grep -E '(walk|stars) snapshot'",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/scotland-forecasts.md"
+    }
+  ]
+}
