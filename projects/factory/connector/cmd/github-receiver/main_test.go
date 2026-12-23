@@ -7,11 +7,11 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -298,8 +298,6 @@ func TestFinishedStatusSignalsItsPR(t *testing.T) {
 	defer owner.Close()
 	db := pgtest.AsRole(t, owner, "factory_webhook")
 	secret := []byte("test")
-	fake := &fakeSignalStarter{}
-	h := receiverWithBridge(secret, map[int64]bool{8: true, 9: true}, store(db), &temporalBridge{client: fake, prs: openPRs(db)})
 	delivery := 0
 	// send returns the workflows that one delivery signals.
 	send := func(kind, body string) string {
@@ -310,8 +308,10 @@ func TestFinishedStatusSignalsItsPR(t *testing.T) {
 		req.Header.Set("X-GitHub-Delivery", fmt.Sprintf("00000000-0000-0000-0000-%012d", delivery))
 		req.Header.Set("X-GitHub-Event", kind)
 		w := httptest.NewRecorder()
-		fake.calls = nil
-		h(w, req)
+		fake := &fakeSignalStarter{}
+		bridge := newBridge(fake, "", openPRs(db))
+		receiverWithBridge(secret, map[int64]bool{8: true, 9: true}, store(db), bridge)(w, req)
+		bridge.Close()
 		if w.Code != 204 {
 			t.Fatalf("%s: status %d", kind, w.Code)
 		}
@@ -319,6 +319,7 @@ func TestFinishedStatusSignalsItsPR(t *testing.T) {
 		for _, call := range fake.calls {
 			ids = append(ids, strings.TrimPrefix(call.WorkflowID, "pr-review/jomcgi-org/"))
 		}
+		slices.Sort(ids)
 		return strings.Join(ids, " ")
 	}
 	pull := func(repo, number int, state, head string) {
@@ -344,7 +345,7 @@ func TestFinishedStatusSignalsItsPR(t *testing.T) {
 	pull(9, 7, "open", first)
 	pull(9, 13, "closed", first)
 	pull(8, 14, "open", first)
-	expect(first, "success", "homelab/7 homelab/12")
+	expect(first, "success", "homelab/12 homelab/7")
 	pull(9, 12, "open", second)
 	expect(first, "success", "homelab/7")
 	expect(second, "success", "homelab/12")
@@ -362,14 +363,15 @@ func TestStatusLookupFailureIsLogged(t *testing.T) {
 	defer log.SetOutput(os.Stderr)
 	fake := &fakeSignalStarter{}
 	secret, body := []byte("test"), statusBody("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "success")
-	h := receiverWithBridge(secret, map[int64]bool{9: true}, func(context.Context, int64, string, int64, string, fact) error { return nil },
-		&temporalBridge{client: fake, prs: func(context.Context, int64, string) ([]prRef, error) { return nil, errors.New("connection refused") }})
+	bridge := newBridge(fake, "", func(context.Context, int64, string) ([]prRef, error) { return nil, errRefused })
+	h := receiverWithBridge(secret, map[int64]bool{9: true}, func(context.Context, int64, string, int64, string, fact) error { return nil }, bridge)
 	req := httptest.NewRequest("POST", "/webhooks/github", strings.NewReader(body))
 	req.Header.Set("X-Hub-Signature-256", signWebhook(secret, body))
 	req.Header.Set("X-GitHub-Delivery", "00000000-0000-0000-0000-000000000003")
 	req.Header.Set("X-GitHub-Event", "status")
 	w := httptest.NewRecorder()
 	h(w, req)
+	bridge.Close()
 	if w.Code != 204 || len(fake.calls) != 0 {
 		t.Fatalf("status %d, %d signals", w.Code, len(fake.calls))
 	}

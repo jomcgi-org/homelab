@@ -8,10 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"strconv"
 	"strings"
-	"time"
 
 	commonpb "go.temporal.io/api/common/v1"
 	"go.temporal.io/sdk/client"
@@ -23,7 +23,6 @@ import (
 const (
 	defaultTemporalNamespace       = "factory"
 	defaultTemporalReviewTaskQueue = "reviewer-runner"
-	temporalSignalTimeout          = 2 * time.Second
 
 	prReviewWorkflowName  = "PRReviewWorkflow"
 	signalPRHeadUpdated   = "pr-head-updated"
@@ -104,6 +103,13 @@ type temporalBridge struct {
 	client    signalStarter
 	taskQueue string
 	prs       findPRs
+	queue     *signalQueue
+}
+
+func newBridge(c signalStarter, taskQueue string, prs findPRs) *temporalBridge {
+	b := &temporalBridge{client: c, taskQueue: taskQueue, prs: prs}
+	b.queue = newSignalQueue(b.signal)
+	return b
 }
 
 func loadTemporalConfigFromEnv() temporalConfig {
@@ -167,11 +173,7 @@ func newTemporalBridge(cfg temporalConfig, prs findPRs) (*temporalBridge, error)
 	if err != nil {
 		return nil, fmt.Errorf("create Temporal client: %w", err)
 	}
-	return &temporalBridge{
-		client:    c,
-		taskQueue: cfg.ReviewTaskQueue,
-		prs:       prs,
-	}, nil
+	return newBridge(c, cfg.ReviewTaskQueue, prs), nil
 }
 
 func buildTemporalTLS(cfg temporalConfig) (*tls.Config, error) {
@@ -214,46 +216,35 @@ func buildTemporalTLS(cfg temporalConfig) (*tls.Config, error) {
 }
 
 func (b *temporalBridge) Close() {
-	if b != nil && b.client != nil {
+	if b != nil {
+		b.queue.close()
 		b.client.Close()
 	}
 }
 
-func (b *temporalBridge) notify(ctx context.Context, kind, deliveryID string, p payload) error {
-	if b == nil || b.client == nil {
-		return nil
+// notify queues a signal for each review that a delivery can change. A nil
+// bridge does nothing.
+func (b *temporalBridge) notify(ctx context.Context, kind, deliveryID string, p payload) {
+	if b == nil {
+		return
 	}
 	// A pending status cannot end a wait for CI, so only a final one is a wakeup.
 	if kind == "status" && p.State != "pending" {
 		prs, err := b.prs(ctx, p.Repository.ID, p.SHA)
 		if err != nil {
-			return fmt.Errorf("find the PRs of %s: %w", p.SHA, err)
+			log.Printf("temporal bridge signal lost: event=%s delivery=%s: find the PRs of its commit: %v", kind, deliveryID, err)
 		}
 		p.StatusPRs = prs
 	}
-	targets := buildReviewSignals(kind, deliveryID, p)
-	if len(targets) == 0 {
-		return nil
+	for _, target := range buildReviewSignals(kind, deliveryID, p) {
+		b.queue.add(target)
 	}
-	var errs []error
-	for _, target := range targets {
-		opts := client.StartWorkflowOptions{
-			ID:        target.WorkflowID,
-			TaskQueue: b.taskQueue,
-		}
-		if _, err := b.client.SignalWithStartWorkflow(
-			ctx,
-			target.WorkflowID,
-			signalPRHeadUpdated,
-			target.Signal,
-			opts,
-			prReviewWorkflowName,
-			target.Input,
-		); err != nil {
-			errs = append(errs, fmt.Errorf("signal %s: %w", target.WorkflowID, err))
-		}
-	}
-	return errors.Join(errs...)
+}
+
+func (b *temporalBridge) signal(ctx context.Context, t reviewSignalTarget) error {
+	opts := client.StartWorkflowOptions{ID: t.WorkflowID, TaskQueue: b.taskQueue}
+	_, err := b.client.SignalWithStartWorkflow(ctx, t.WorkflowID, signalPRHeadUpdated, t.Signal, opts, prReviewWorkflowName, t.Input)
+	return err
 }
 
 func prReviewWorkflowID(owner, repo string, prNumber int64) string {
@@ -340,24 +331,22 @@ func buildReviewSignals(kind, deliveryID string, p payload) []reviewSignalTarget
 			Action:     p.Action,
 		})}
 	case "merge_group":
+		// The end of a group needs no review. Its event can also follow the request
+		// for the next group of the PR, which would then get no check.
 		m := queueRef.FindStringSubmatch(p.Group.HeadRef)
-		if m == nil {
+		if m == nil || p.Action != "checks_requested" {
 			return nil
 		}
 		prNumber, err := strconv.ParseInt(m[1], 10, 64)
 		if err != nil || prNumber <= 0 {
 			return nil
 		}
-		mergeGroupHead := ""
-		if p.Action == "checks_requested" {
-			mergeGroupHead = p.Group.Head
-		}
 		return []reviewSignalTarget{makeTarget(prNumber, PRReviewSignal{
 			HeadSHA:        "",
 			DeliveryID:     deliveryID,
 			EventKind:      "merge_group",
 			Action:         p.Action,
-			MergeGroupHead: mergeGroupHead,
+			MergeGroupHead: p.Group.Head,
 		})}
 	case "check_run":
 		if isSelfReviewCheck(p.Run.Name, p.Run.App.ID) {

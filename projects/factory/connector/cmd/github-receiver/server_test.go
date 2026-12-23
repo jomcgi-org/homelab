@@ -6,9 +6,12 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -102,5 +105,87 @@ func TestSaveSurvivesRequestCancellation(t *testing.T) {
 	}
 	if !errors.Is(saving.Err(), context.Canceled) {
 		t.Fatalf("save context after return: %v", saving.Err())
+	}
+}
+
+// A rollout sends SIGTERM while deliveries arrive. GitHub does not resend one
+// that fails, so the pod must answer them all and send their signals.
+func TestStopFinishesDeliveries(t *testing.T) {
+	// The chart gives the pod 300 s between SIGTERM and SIGKILL.
+	if stop := stopLinger + stopFinish + signalDrain; stop > 290*time.Second {
+		t.Errorf("the pod can need %s to stop", stop)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const body = `{"action":"opened","repository":{"id":9,"full_name":"jomcgi-org/homelab"},"pull_request":{"number":15,"state":"open","head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"base":{"ref":"main"},"updated_at":"2026-12-14T00:00:00Z"}}`
+	secret := []byte("test")
+	saving, release := make(chan bool), make(chan bool)
+	fake := &fakeSignalStarter{refuses: true}
+	bridge := newBridge(fake, "", nil)
+	server := newServer(receiverWithBridge(secret, map[int64]bool{9: true}, func(context.Context, int64, string, int64, string, fact) error {
+		saving <- true
+		<-release
+		return nil
+	}, bridge))
+	stopped := make(chan error, 1)
+	go func() { stopped <- serve(server, l, bridge) }()
+	answers := make(chan string, 2)
+	deliver := func() {
+		req, _ := http.NewRequest("POST", "http://"+l.Addr().String()+"/webhooks/github", strings.NewReader(body))
+		req.Header.Set("X-Hub-Signature-256", signWebhook(secret, body))
+		req.Header.Set("X-GitHub-Delivery", "00000000-0000-0000-0000-000000000001")
+		req.Header.Set("X-GitHub-Event", "pull_request")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			answers <- err.Error()
+			return
+		}
+		resp.Body.Close()
+		answers <- resp.Status
+	}
+	go deliver()
+	<-saving
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	go deliver()
+	select {
+	case <-saving:
+	case answer := <-answers:
+		t.Fatalf("a delivery just after SIGTERM: %s", answer)
+	}
+	select {
+	case err := <-stopped:
+		t.Fatalf("stopped with deliveries in flight: %v", err)
+	case <-time.After(stopLinger + 500*time.Millisecond):
+	}
+	close(release)
+	for range 2 {
+		if answer := <-answers; answer != "204 No Content" {
+			t.Fatalf("delivery in flight: %s", answer)
+		}
+	}
+	// The queue is closed while Temporal refuses both signals. The kubelet can send
+	// SIGTERM again now. Without a handler that ends this process.
+	for closed := false; !closed; time.Sleep(10 * time.Millisecond) {
+		bridge.queue.mu.Lock()
+		closed = bridge.queue.closed
+		bridge.queue.mu.Unlock()
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	fake.mu.Lock()
+	refused := len(fake.calls)
+	fake.refuses = false
+	fake.mu.Unlock()
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+	if accepted := len(fake.calls) - refused; accepted != 2 || !fake.closed || fake.calledClosed {
+		t.Fatalf("%d signals, client closed %t, called after that %t", accepted, fake.closed, fake.calledClosed)
 	}
 }

@@ -41,6 +41,8 @@ spec:
       serviceAccountName: factory-github-receiver
       {{- end }}
       automountServiceAccountToken: false
+      {{- /* A stopping pod waits up to 4 minutes for a Temporal that restarts. */}}
+      terminationGracePeriodSeconds: 300
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
