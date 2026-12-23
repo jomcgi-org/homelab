@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 IMAGE_MACRO_NAMES = frozenset({"go_image", "py3_image", "apko_image", "wolfi_image"})
 RAW_PUSH_RULE_NAMES = frozenset({"oci_push"})
 HELM_CHART_RULE_NAME = "helm_chart"
+_PUSH_RULE_NAMES = (*IMAGE_MACRO_NAMES, *RAW_PUSH_RULE_NAMES, HELM_CHART_RULE_NAME)
 PURE_GO_LOAD_SOURCES = frozenset({"@rules_go//go:def.bzl"})
 PURE_GO_RULE_NAMES = frozenset({"go_library", "go_test", "go_binary"})
 
@@ -79,6 +80,10 @@ def parse_build_file(
     pkg = _package_prefix(rel_build_path)
     images: list[ImageTarget] = []
     charts: list[str] = []
+
+    # Most BUILD files name none of the rules, so there is no call to find.
+    if not any(name in source for name in _PUSH_RULE_NAMES):
+        return images, charts
 
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):

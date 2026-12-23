@@ -7,7 +7,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -429,6 +429,21 @@ def load_uv_lock_packages(workspace: Path) -> frozenset[str]:
     return parse_uv_lock_packages(raw_text, source=UV_LOCK_FILENAME)
 
 
+# Where a node holds statements. Exception handlers and match cases are not
+# statements, but they hold some.
+_BLOCK_FIELDS = ("body", "orelse", "finalbody", "handlers", "cases")
+
+
+def _statements(tree: ast.Module) -> Iterator[ast.AST]:
+    """Yield each statement of a module. ast.walk also visits each expression."""
+    pending: list[ast.AST] = [tree]
+    while pending:
+        node = pending.pop()
+        yield node
+        for field in _BLOCK_FIELDS:
+            pending.extend(getattr(node, field, ()))
+
+
 def extract_imported_modules(
     source_text: str, *, filename: str = "<string>"
 ) -> frozenset[str]:
@@ -441,7 +456,7 @@ def extract_imported_modules(
         ) from exc
 
     modules: set[str] = set()
-    for node in ast.walk(tree):
+    for node in _statements(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 top = alias.name.split(".", 1)[0]
