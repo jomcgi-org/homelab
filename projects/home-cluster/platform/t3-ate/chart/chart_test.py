@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -18,12 +20,14 @@ _DEPLOY_VALUES = Path(
 _GVISOR_FORK = _CHART_DIR.parents[1] / "substrate" / "gvisor-fork"
 
 
-def _render(*sets: str, use_deploy_values: bool = False) -> list[dict[str, Any]]:
+def _render(
+    *sets: str, use_deploy_values: bool = False, chart: Path = _CHART_DIR
+) -> list[dict[str, Any]]:
     argv = [
         os.environ.get("HELM_BIN", "helm"),
         "template",
         "t3-ate",
-        str(_CHART_DIR),
+        str(chart),
         "--namespace",
         "t3-ate",
     ]
@@ -211,6 +215,41 @@ def test_the_bridge_runs_only_on_the_node_with_its_socket_directory() -> None:
         for name, labels in nodes.items()
         if all((key in labels) == (operator == "Exists") for key, operator in rules)
     ] == ["workstation"]
+
+
+def test_a_publish_rolls_the_bridge_only_for_a_new_image(tmp_path: Path) -> None:
+    def pod_template(version: str, digest: str) -> dict[str, Any]:
+        """The pod template of a chart that a publish stamped."""
+        chart = tmp_path / version
+        shutil.copytree(_CHART_DIR, chart)
+        meta = yaml.safe_load((chart / "Chart.yaml").read_text())
+        meta |= {"version": version, "appVersion": version}
+        (chart / "Chart.yaml").unlink()
+        (chart / "Chart.yaml").write_text(yaml.safe_dump(meta))
+        docs = _render(f"image.tag={version}", f"image.digest={digest}", chart=chart)
+        deploy = _one(docs, "Deployment", "t3-ate-bridge", namespace="t3-ate")
+        return deploy["spec"]["template"]
+
+    before = pod_template("1.0.0", "sha256:" + "a" * 64)
+    assert pod_template("1.0.1", "sha256:" + "a" * 64) == before
+    assert pod_template("1.0.2", "sha256:" + "b" * 64) != before
+
+
+def test_the_checksum_covers_the_whole_config() -> None:
+    docs = _render(use_deploy_values=True)
+    data = _one(docs, "ConfigMap", "t3-ate-bridge", namespace="t3-ate")["data"]
+    assert list(data) == ["config.json"]
+    deploy = _one(docs, "Deployment", "t3-ate-bridge", namespace="t3-ate")
+    config = data["config.json"].removesuffix("\n")
+    assert deploy["spec"]["template"]["metadata"]["annotations"] == {
+        "checksum/config": hashlib.sha256(config.encode()).hexdigest()
+    }
+
+
+def test_bridge_waits_for_disk_pressure_to_end() -> None:
+    docs = _render(use_deploy_values=True)
+    deploy = _one(docs, "Deployment", "t3-ate-bridge", namespace="t3-ate")
+    assert "tolerations" not in deploy["spec"]["template"]["spec"]
 
 
 def test_network_policy_denies_all_ingress_and_allows_temporal_artifacts_ate() -> None:

@@ -26,3 +26,13 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 {{ .Values.image.repository }}:{{ .Values.image.tag }}
 {{- end -}}
 {{- end -}}
+
+{{/* The bridge's config.json. */}}
+{{- define "t3-ate.config" -}}
+{{- dict
+  "defaultAgentId" (.Values.defaultAgentId | default "")
+  "temporalNamespace" (.Values.temporalNamespace | default .Values.temporal.temporalNamespace | default "factory")
+  "agents" (.Values.agents | default list)
+  "monitorAtespaces" (.Values.monitorAtespaces | default list)
+| toPrettyJson -}}
+{{- end -}}
