@@ -28,13 +28,13 @@ Joe chose **05 Survey** on 2026-12-23, after he used the showcase on a phone.
 | The Pudding is the model for a narrative, and it may suit a page that shares information more than a page that a person operates | Plotted and a story piece are the register for a page that shares information. Round three builds the story piece |
 | The ideas of Riso and Plate were interesting and their execution was weak. Could Survey take some of them? | Yes, three: the marker, overprint and a colourway for each project. Round three shows them behind a switch (D17) |
 
-After rounds two and three, on the same day, Joe made three more choices.
+After the rounds, on the same day, Joe made three more choices.
 
 | Decision | Joe chose |
 | --- | --- |
 | D16, the default motion level | Plotted for a page that shares information. Quiet for a console |
 | D17, the ideas of Riso and Plate | All three: the marker, overprint and a colourway for each project |
-| D18, a work row that grows into its own sheet | A mock in round four, beside the fold of today |
+| D18, a work row that grows into its own sheet | First a mock, which is round four. Then the sheet |
 
 With the choice he gave one note on the first overprint: "the dull red <> blue
 on charts doesn't really pop. Although the visual style is great!" The first
@@ -42,6 +42,7 @@ try mixed two tints. Now the bars are at full strength, and the part that two
 series share has a colour of its own: the hue between the two inks, darker
 than both ([first try and now](evidence/survey-overprint-before-after.webp)).
 A token rule makes the colour for each colourway, and gate 12 measures it.
+Joe saw the new overprint in round three and kept it.
 
 The [recommendation](#recommendation) at the end of this file was 04 Manual.
 It stays as a record of the advice.
@@ -172,6 +173,9 @@ is open at a time. The checks ran in headless Chromium only.
 5. **Step to A Fold** with the arrow, and open the same row.
 6. **Choose**: the sheet, the fold, or both (D18).
 
+Joe chose **the sheet** (D18). The fold stays as the form without script, in
+print and in an inline host.
+
 ## What to look at next
 
 Joe asked what else to look at. The list is in the order that the creative
@@ -181,12 +185,12 @@ sample or real content, phone first.
 | Order | Look | Why | What Joe gets |
 | --- | --- | --- | --- |
 | 1 | Motion | His favourite sites feel clean because of how they move. Round one had almost no motion | Round two, ready now. Round three adds the story page |
-| 2 | Charts at phone width | The one complaint about Survey came from a chart. Charts carry the colour, and from round two they carry the motion | One page with each chart form of the house at 390 px: line, bars, paired bars, small multiples, meter and a table with bars. Touch works on each |
+| 2 | Charts at phone width | The one complaint about Survey came from a chart. Charts carry the colour, and from round two they carry the motion | Round five, which Joe chose as the next round. One page with each chart form of the house at 390 px: line, bars, paired bars, small multiples, meter and a table with bars. Touch works on each |
 | 3 | Real pages | Sample pages are kind to a design. A long real report and a real runbook are harder | Three live pages rebuilt in Survey at the chosen level, each beside the page of today |
 | 4 | A mark of our own | Survey is clean. Riso and Plate hold ideas that can make it ours (D17) | Round three, ready now: the marker, overprint and the project colourways, each behind a switch |
 | 5 | The states between | A site shows its quality when data loads, is empty, is late or fails | Each piece in its loading, empty, late and failed state, with the move between the states |
 | 6 | Outside the page | Most people meet a page first as a link card or an image in Discord | The link card, the Discord image and the printed sheet in Survey |
-| 7 | Between pages | A list row that opens into its own page gives a site its sense of place | Round four, ready now, shows the move inside one page: a row grows into its own sheet (D18). A page for each item needs a shell with more than one page, so it comes with P3 |
+| 7 | Between pages | A list row that opens into its own page gives a site its sense of place | Round four showed the move inside one page, and Joe took the sheet (D18). A page for each item needs a shell with more than one page, so it comes with P3 |
 
 ## How to judge them
 

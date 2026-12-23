@@ -511,7 +511,7 @@ colour rule: the interface is ink, and colour belongs to data.
 | Level | Adds | A control | A data draw |
 | --- | --- | --- | --- |
 | Still | Nothing moves. It is the reduced-motion form of every level | 0 ms | 0 ms |
-| Quiet | Press, Slide, Unfold, Swap, Wash, Turn | 200 ms | none |
+| Quiet | Press, Slide, Unfold, Swap, Wash, Turn, Sheet | 200 ms | none |
 | Plotted | Arrive, Count, Plot, Route, Fill, Pin | 220 ms | 700 ms |
 | Lively | Springs that go past the mark, Reveal on scroll, a reading route | 300 ms | 1.1 s |
 
@@ -531,7 +531,7 @@ colour rule: the interface is ink, and colour belongs to data.
 | Pin | Presence, Ballot | A new person or choice drops in |
 | Scrub | Chart | A touch shows the value under the finger. Every level has it |
 | Step | Story | The scroll selects one step. The figure goes to the state of that step, forward or back |
-| Sheet | Rows | A row grows into a sheet of its own, and the sheet closes back into the row. It takes 240 ms to open and 200 ms to close. A mock in round four: D18 decides if the kit takes it |
+| Sheet | Rows | A row grows into a sheet of its own, and the sheet closes back into the row. It takes 240 ms to open and 200 ms to close, at Quiet and at Plotted (D18) |
 
 Rules:
 
@@ -719,7 +719,8 @@ the Survey grammar, without a switch.
 The first overprint mixed two tints, and Joe found the result dull: "the dull
 red <> blue on charts doesn't really pop". The bars are now at full strength
 and the part that they share has a colour of its own
-([first try and now](evidence/survey-overprint-before-after.webp)).
+([first try and now](evidence/survey-overprint-before-after.webp)). Joe kept
+the new overprint.
 
 | Idea | From | On a map sheet | Cost |
 | --- | --- | --- | --- |
@@ -732,6 +733,24 @@ planes without borders of Plate. They work against a clean page.
 
 The other options were the marker and the colourways without overprint, and
 none of the three.
+
+**D18. Does a work row grow into its own sheet?** Decided on 2026-12-23:
+**the sheet**, after [round four](survey-round-4.html) showed it on the
+console page beside the fold
+([how to judge it](02-aesthetic-directions.md#how-to-judge-round-four)). It
+is the move of a photo that grows from its thumbnail on a phone. A row
+becomes the sheet of that record, and the sheet goes back to the place of the
+row in the list. The fold stays as the form without script, in print and in
+an inline host.
+
+The choice brings three things. The motion rule of section 8.1 gets one more
+move, Sheet, with a time of its own. A sheet needs an address, so that a link
+opens the item and the Back button closes it: the mock has none. In a block
+that a host embeds, the sheet is a surface of the host, so the manifest of
+section 6.1 needs a field that asks for it.
+
+The other options were the fold alone, and both: a row that opens in place,
+with a control in the open row that opens the sheet.
 
 ### Before P4
 
@@ -779,25 +798,6 @@ the landing page, runbooks, the join page and two Grimoire themes.
 **D15. When does `house-1` go?**
 1. Count the live pages that load it. Remove it at zero.
 2. Rewrite the old pages onto `house-3`, then remove it.
-
-**D18. Does a work row grow into its own sheet?** It is the move of a photo
-that grows from its thumbnail on a phone. A row keeps its title while it
-becomes the page of that record, and it goes back to its place in the list.
-The console opens a row in place today. On 2026-12-23 Joe chose a mock.
-[Round four](survey-round-4.html) is that mock: it shows the move on the
-console page, beside the fold of today
-([how to judge it](02-aesthetic-directions.md#how-to-judge-round-four)). The
-decision is open.
-1. A row grows into its own sheet. The fold stays as the form without script,
-   in print and in an inline host.
-2. A row opens in place, as today.
-3. Both: a row opens in place, and a control in the open row opens the sheet.
-
-Options 1 and 3 bring three things. The motion rule of section 8.1 gets one
-more move, Sheet, with a time of its own. A sheet needs an address, so that a
-link opens the item and the Back button closes it: the mock has none. In a
-block that a host embeds, the sheet is a surface of the host, so the manifest
-of section 6.1 needs a field that asks for it.
 
 ## 13. Risks and open points
 
