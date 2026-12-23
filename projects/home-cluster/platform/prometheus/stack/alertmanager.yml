@@ -21,8 +21,8 @@ route:
     - matchers: ['alertname="FactoryConnectorStalled"']
       receiver: relay-no-resolved
       group_wait: 0s
-    # A restart is one event, so a resolved message says nothing.
-    - matchers: ['alertname="NodeRestarted"']
+    # These alerts report one event, so a resolved message says nothing.
+    - matchers: ['alertname=~"CNPGStaleReplicaPromoted|NodeRestarted"']
       receiver: relay-no-resolved
     - matchers: ['alertname="AlertNotificationsFailing"']
       receiver: discord

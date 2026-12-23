@@ -1,0 +1,128 @@
+rule_files: [cnpg-promotions.yml]
+evaluation_interval: 1m
+tests:
+  # As on 21 December 2026: the node of the replica restarts, and the node of
+  # the primary stops before the replica streams again. Prometheus restarts
+  # with the first node, so the old series stay visible until minute 15.
+  - name: a replica that has not streamed since its start becomes the primary
+    interval: 1m
+    input_series:
+      - series: 'cnpg_pg_postmaster_start_time{job="cnpg",namespace="db",cluster="demo",pod="demo-1",instance="old"}'
+        values: "60x10"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="db",cluster="demo",pod="demo-1",instance="old"}'
+        values: "1x10"
+      - series: 'cnpg_pg_replication_is_wal_receiver_up{job="cnpg",namespace="db",cluster="demo",pod="demo-1",instance="old"}'
+        values: "1x10"
+      - series: 'cnpg_pg_postmaster_start_time{job="cnpg",namespace="db",cluster="demo",pod="demo-1",instance="new"}'
+        values: "_x13 780x1600"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="db",cluster="demo",pod="demo-1",instance="new"}'
+        values: "_x13 1x1 0x1598"
+      - series: 'cnpg_pg_replication_is_wal_receiver_up{job="cnpg",namespace="db",cluster="demo",pod="demo-1",instance="new"}'
+        values: "_x13 0x1600"
+      - series: 'cnpg_pg_postmaster_start_time{job="cnpg",namespace="db",cluster="demo",pod="demo-2",instance="b"}'
+        values: "0x12"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="db",cluster="demo",pod="demo-2",instance="b"}'
+        values: "0x12"
+      - series: 'cnpg_pg_replication_is_wal_receiver_up{job="cnpg",namespace="db",cluster="demo",pod="demo-2",instance="b"}'
+        values: "0x12"
+      # A pod with the same name in another cluster streams.
+      - series: 'cnpg_pg_postmaster_start_time{job="cnpg",namespace="other",cluster="demo",pod="demo-1",instance="c"}'
+        values: "780x1613"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="other",cluster="demo",pod="demo-1",instance="c"}'
+        values: "1x1613"
+      - series: 'cnpg_pg_replication_is_wal_receiver_up{job="cnpg",namespace="other",cluster="demo",pod="demo-1",instance="c"}'
+        values: "1x1613"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: CNPGStaleReplicaPromoted
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: CNPGStaleReplicaPromoted
+        exp_alerts: &promoted
+          - exp_labels: { severity: warning, namespace: db, cluster: demo, pod: demo-1 }
+            exp_annotations:
+              summary: demo-1 became the primary of demo and had not streamed from the old primary since it started at 00:13 UTC on 1 January. The newest writes can be lost
+              action: "Read how much is missing: `kubectl -n db logs demo-1 -c postgres | grep 'proceeding with the promotion'`."
+              graph: 'max(cnpg_pg_replication_is_wal_receiver_up{job="cnpg",namespace="db",pod="demo-1"})'
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/CNPGStaleReplicaPromoted"
+      # The alert stays for a day.
+      - eval_time: 24h13m
+        alertname: CNPGStaleReplicaPromoted
+        exp_alerts: *promoted
+      - eval_time: 24h14m
+        alertname: CNPGStaleReplicaPromoted
+        exp_alerts: []
+
+  # As on 19 December 2026. The new primary restarts Postgres later.
+  - name: a replica that lost its stream 12 minutes before the promotion does not alert
+    interval: 1m
+    input_series:
+      - series: 'cnpg_pg_postmaster_start_time{job="cnpg",namespace="db",cluster="demo",pod="demo-1"}'
+        values: "60x99 6000x2800"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="db",cluster="demo",pod="demo-1"}'
+        values: "1x32 0x2867"
+      - series: 'cnpg_pg_replication_is_wal_receiver_up{job="cnpg",namespace="db",cluster="demo",pod="demo-1"}'
+        values: "1x20 0x2879"
+    promql_expr_test:
+      - expr: &fired 'count_over_time(ALERTS{alertstate="firing"}[2d])'
+        eval_time: 2d
+        exp_samples: []
+
+  # A drain waits for the stream, and then moves the primary at once.
+  - name: a replica that streamed for one sample after its restart does not alert
+    interval: 1m
+    input_series:
+      - series: 'cnpg_pg_postmaster_start_time{job="cnpg",namespace="db",cluster="demo",pod="demo-1"}'
+        values: "60x9 600x100"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="db",cluster="demo",pod="demo-1"}'
+        values: "1x13 0x96"
+      - series: 'cnpg_pg_replication_is_wal_receiver_up{job="cnpg",namespace="db",cluster="demo",pod="demo-1"}'
+        values: "1x9 0x1 1 0x97"
+    promql_expr_test:
+      - expr: *fired
+        eval_time: 110m
+        exp_samples: []
+
+  # Prometheus restarts with the node, so the old address still says primary.
+  - name: an old primary that comes back as a replica does not alert
+    interval: 1m
+    input_series:
+      - series: 'cnpg_pg_postmaster_start_time{job="cnpg",namespace="db",cluster="demo",pod="demo-2",instance="old"}'
+        values: "60x10"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="db",cluster="demo",pod="demo-2",instance="old"}'
+        values: "0x10"
+      - series: 'cnpg_pg_postmaster_start_time{job="cnpg",namespace="db",cluster="demo",pod="demo-2",instance="new"}'
+        values: "_x12 720x60"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="db",cluster="demo",pod="demo-2",instance="new"}'
+        values: "_x12 1x60"
+      - series: 'cnpg_pg_replication_is_wal_receiver_up{job="cnpg",namespace="db",cluster="demo",pod="demo-2",instance="new"}'
+        values: "_x12 0x3 1x56"
+    promql_expr_test:
+      - expr: *fired
+        eval_time: 60m
+        exp_samples: []
+
+  - name: the rule judges only a replica that started in the last two days
+    interval: 1m
+    input_series:
+      # This one never streamed. It is the primary from 47 hours on.
+      - series: 'cnpg_pg_postmaster_start_time{job="cnpg",namespace="db",cluster="never",pod="never-1"}'
+        values: "60x3100"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="db",cluster="never",pod="never-1"}'
+        values: "1x2819 0x280"
+      # This one lost its stream after an hour. It is the primary from 50
+      # hours on, when the range of the stream no longer holds that hour.
+      - series: 'cnpg_pg_postmaster_start_time{job="cnpg",namespace="db",cluster="lost",pod="lost-1"}'
+        values: "60x3100"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="db",cluster="lost",pod="lost-1"}'
+        values: "1x2999 0x100"
+      - series: 'cnpg_pg_replication_is_wal_receiver_up{job="cnpg",namespace="db",cluster="lost",pod="lost-1"}'
+        values: "1x60 0x3039"
+    promql_expr_test:
+      - expr: 'count by (pod) (ALERTS{alertstate="firing"})'
+        eval_time: 47h
+        exp_samples: [{ labels: '{pod="never-1"}', value: 1 }]
+      - expr: 'count by (pod) (ALERTS{alertstate="firing"})'
+        eval_time: 50h30m
+        exp_samples: []

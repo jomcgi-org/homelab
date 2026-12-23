@@ -1,0 +1,13 @@
+{
+  "graph": "max(cnpg_pg_replication_is_wal_receiver_up{job=\"cnpg\",namespace=~@namespace,pod=~@pod})",
+  "check": "(max_over_time(pod:cnpg_streaming_replica_started:timestamp_seconds{namespace=~@namespace,pod=~@pod}[2d]) >= bool max_over_time(pod:cnpg_replica_started:timestamp_seconds{namespace=~@namespace,pod=~@pod}[1d])) or 0 * max_over_time(pod:cnpg_replica_started:timestamp_seconds{namespace=~@namespace,pod=~@pod}[1d])",
+  "condition": "ge",
+  "limit": 1,
+  "steps": "The check is 0 if the new primary had not streamed from the old one since its Postgres started. It stays so for up to a day, and nothing repairs it. In the graph, 1 is a stream.\n\n1. Read the promotion line in the log of the new primary.\nkubectl -n {namespace} logs {pod} -c postgres | grep 'proceeding with the promotion'\n\n2. If it says that this replica has all the data of the previous primary, nothing is lost. Stop here.\n\n3. If it says that bytes of WAL may not be on this replica, writes are lost. They are from the time between the last stream in the graph and the stop of the old primary.\n\n4. Look for what is missing from that time. authentik-pg: new users, sessions and settings. factory-db: issues and comments of the tracker, memories of the agents. temporal-db: progress of workflows, which the periodic passes repeat.\n\n5. The WAL archive keeps the lost writes for three days. The operator reference says how to read them.\n\n6. If a planned reboot was the cause, use the reboot steps in the README the next time. They drain the node first.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/cnpg-promotions.md"
+    }
+  ]
+}

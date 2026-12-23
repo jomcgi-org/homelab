@@ -101,8 +101,9 @@ def test_receiver_cutover(tmp_path):
         ("AlertDirectDeliveryFailing", "relay"),
     ):
         assert receivers(config, alertname) == [receiver], alertname
-    # A restart is one event, so a resolved message says nothing.
-    assert receivers(config, "NodeRestarted") == ["relay-no-resolved"]
+    # These alerts report one event, so a resolved message says nothing.
+    for alertname in ("CNPGStaleReplicaPromoted", "NodeRestarted"):
+        assert receivers(config, alertname) == ["relay-no-resolved"], alertname
     assert {
         "matchers": ['alertname=~"FactoryGuardedPush(ProbeFailed|CleanupOverdue)"'],
         "receiver": "delivery-owner",

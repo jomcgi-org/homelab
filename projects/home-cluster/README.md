@@ -141,19 +141,32 @@ ASPM (`can't disable ASPM; OS doesn't have ASPM control`) and causes TX
 watchdog hangs and host lockups under heavy traffic. `aspm-off.sh` installs
 `/etc/default/grub.d/99-factory-aspm.cfg` with
 `pcie_aspm=force pcie_aspm.policy=performance` and runs `update-grub` when the
-drop-in changes. Reboot one server at a time for the kernel flags to take
-effect, then check that `sudo lspci -vv -d 10ec:8168` reports `ASPM Disabled`.
-To apply only the ASPM fix on a running node, copy `aspm-off.sh` and
-`factory-aspm.cfg` to it, run `sudo ./aspm-off.sh`, and reboot that node once
-the other two servers are Ready. To undo, delete
+drop-in changes. Reboot one server at a time by the steps below for the kernel
+flags to take effect, then check that `sudo lspci -vv -d 10ec:8168` reports
+`ASPM Disabled`. To apply only the ASPM fix on a running node, copy
+`aspm-off.sh` and `factory-aspm.cfg` to it, run `sudo ./aspm-off.sh`, and reboot
+that node by the same steps. To undo, delete
 `/etc/default/grub.d/99-factory-aspm.cfg`, run `sudo update-grub`, and reboot.
 
 Every server installs the Ubuntu 24.04 HWE kernel (`nodes/hwe-kernel.sh`,
 `linux-generic-hwe-24.04`) to move past the GA `6.8.0-155` kernel series, which
 suffered silent hard lockups and `r8169` TX timeouts on joining servers even
-with ASPM disabled. Reboot one server at a time once the other two servers
-are Ready so etcd keeps quorum. To undo, select the previous `6.8.0-*` entry in
-GRUB and remove `linux-generic-hwe-24.04`.
+with ASPM disabled. Reboot one server at a time by the steps below. To undo,
+select the previous `6.8.0-*` entry in GRUB and remove
+`linux-generic-hwe-24.04`.
+
+Reboot one node at a time by these steps. Two reboots without them on
+21 December 2026 lost the newest writes of `temporal-db` (HOME-2556).
+
+1. Wait until every server is Ready, so etcd keeps quorum without this node, and
+   until Garage has [both copies](#replication-and-consistency) of each partition.
+2. Wait until this query is 1 for `authentik-pg`, `factory-db` and
+   `temporal-db`: `max by (cluster) (cnpg_pg_wal_senders_streaming)`. After a
+   restart of its node, a replica is stale until it streams again.
+3. Drain the node: `kubectl drain <node> --ignore-daemonsets --delete-emptydir-data`.
+   The drain first moves each Postgres primary to its replica, and waits while
+   the replica does not stream.
+4. Reboot the node. When it is Ready again, run `kubectl uncordon <node>`.
 
 Joining servers stream kernel messages (`KERN_INFO` and above, loglevel 6) to
 the first server over UDP port 6666 (`nodes/netconsole-setup.sh`,
@@ -2117,6 +2130,7 @@ emptyDir: a restart forgets them.
 | [CNPGPrimaryMissing](https://factory-runbooks.jomcgi.dev/CNPGPrimaryMissing) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
 | [CNPGRecoveryWindowShort](https://factory-runbooks.jomcgi.dev/CNPGRecoveryWindowShort) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
 | [CNPGReplicaMissing](https://factory-runbooks.jomcgi.dev/CNPGReplicaMissing) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
+| [CNPGStaleReplicaPromoted](https://factory-runbooks.jomcgi.dev/CNPGStaleReplicaPromoted) | [cnpg-promotions](platform/prometheus/resources/rules/cnpg-promotions.md) |
 | [CNPGWALArchiveStuck](https://factory-runbooks.jomcgi.dev/CNPGWALArchiveStuck) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
 | [FactoryDBRestoreDrillFailed](https://factory-runbooks.jomcgi.dev/FactoryDBRestoreDrillFailed) | [factory-db-drill](platform/prometheus/resources/rules/factory-db-drill.md) |
 | [FactoryDBRestoreDrillStale](https://factory-runbooks.jomcgi.dev/FactoryDBRestoreDrillStale) | [factory-db-drill](platform/prometheus/resources/rules/factory-db-drill.md) |
