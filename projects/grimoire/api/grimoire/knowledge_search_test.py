@@ -1,19 +1,32 @@
 """Knowledge retrieval blocks leaks even when kNN ignores every SQL filter."""
 
 import asyncio
+import socket
+import threading
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event as sqlalchemy_event
 from sqlalchemy.dialects import postgresql
 from sqlmodel import select
 
-from grimoire import search
+from grimoire import inference, search
 from grimoire.embedding import get_embedding_client
 from grimoire.inference import EmbeddingClient
-from grimoire.models import CharacterFact, Embedding, Entity, SessionEvent
+from grimoire.models import (
+    Book,
+    CharacterFact,
+    Embedding,
+    Entity,
+    KnowledgeChunk,
+    KnowledgeGrant,
+    Note,
+    PlayerCharacter,
+    SessionEvent,
+)
 from grimoire.play_embeddings import audience_columns
 from grimoire.testing.leak_harness import (
     ROLES,
@@ -433,16 +446,14 @@ def test_grouped_reveal_drops_retracted_and_name_only_items(harness):
     }
     h.session.commit()
     member = h.rows["member_player_a"]
-    result = asyncio.run(
-        search.search_knowledge(
-            h.session,
-            FakeEmbedClient(),
-            h.rows["campaign"].id,
-            member.player_character_id,
-            member,
-            "knowledge",
-            50,
-        )
+    result = search.search_knowledge(
+        h.session,
+        FakeEmbedClient(),
+        h.rows["campaign"].id,
+        member.player_character_id,
+        member,
+        "knowledge",
+        50,
     )
     hit = next(hit for hit in result if hit["id"] == row.id)
     assert h.rows["grant_partial"].revealed_details["secret"] in hit["preview"]
@@ -450,14 +461,28 @@ def test_grouped_reveal_drops_retracted_and_name_only_items(harness):
     assert h.rows["reveal_b"].body["reveals"][0]["text"] not in hit["preview"]
 
 
-def test_lexical_fallback_when_embedding_url_unset_preserves_audience(
-    harness, monkeypatch
-):
-    """Unset EMBEDDING_URL falls back to lexical search instead of crashing 500."""
-    from grimoire.models import Note
+def book_page(h, content):
+    book = Book(id="clockwork-book", display_name="Tales")
+    page = KnowledgeChunk(book_id=book.id, chunk_ref="p1", seq=0, content=content)
+    h.session.add_all([book, page])
+    return page
 
-    h = harness
+
+@pytest.mark.parametrize(
+    "embedder",
+    [
+        lambda: EmbeddingClient(base_url=""),
+        lambda: EmbeddingClient(base_url=" "),
+        FakeEmbedClient,
+    ],
+)
+def test_search_for_a_written_word_preserves_audience(
+    harness, caplog, monkeypatch, embedder
+):
+    """Without the embedder, a search used to answer 500."""
     monkeypatch.delenv("EMBEDDING_URL", raising=False)
+    h = harness
+    page = book_page(h, "The clockwork bird sings at the inn.")
     # Seed a DM-only private note and a player_a-only note with shared search word.
     dm_note = Note(
         campaign_id=h.rows["campaign"].id,
@@ -474,9 +499,7 @@ def test_lexical_fallback_when_embedding_url_unset_preserves_audience(
     h.session.commit()
 
     app = h.app()
-    app.dependency_overrides[get_embedding_client] = lambda: EmbeddingClient(
-        base_url=""
-    )
+    app.dependency_overrides[get_embedding_client] = embedder
     with TestClient(app) as client:
         dm_resp = request(client, h, "dm", q="clockwork")
         a_resp = request(client, h, "player_a", q="clockwork")
@@ -499,6 +522,9 @@ def test_lexical_fallback_when_embedding_url_unset_preserves_audience(
     )
     assert h.rows["note_party"].id in a_ids and h.rows["note_party"].id in b_ids
     assert h.rows["a_only"].id in a_ids and h.rows["a_only"].id not in b_ids
+    assert page.id in dm_ids & a_ids & b_ids
+    # An unset address is the live setting, so it is no fault to log.
+    assert not [r for r in caplog.records if r.name == search.__name__]
 
 
 def lexical_search(h, viewer, q):
@@ -517,7 +543,8 @@ def test_lexical_search_leads_with_the_exact_name(harness, viewer):
     h = harness
     for i in range(20):
         h.session.add(Entity(entity_type="creature", name=f"Arctic Wolf {i:02d}"))
-    h.session.add(Entity(entity_type="creature", name="Wolf"))
+    last_id = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+    h.session.add(Entity(id=last_id, entity_type="creature", name="Wolf"))
     h.session.commit()
 
     hits = lexical_search(h, viewer, "wolf")
@@ -584,6 +611,7 @@ def test_search_finds_the_written_word_without_the_embedder(
     harness, caplog, fault, name
 ):
     h = harness
+    page = book_page(h, "The clockwork bird sings at the inn.")
     h.rows["note_private"].markdown = "Clockwork clues from player A"
     h.session.commit()
 
@@ -596,18 +624,282 @@ def test_search_finds_the_written_word_without_the_embedder(
     app = h.app()
     app.dependency_overrides[get_embedding_client] = Client
     with TestClient(app) as client:
-        hits = {
-            viewer: request(client, h, viewer, q="clockwork").json()
+        found = {
+            viewer: [
+                hit["id"] for hit in request(client, h, viewer, q="clockwork").json()
+            ]
             for viewer in ("player_a", "player_b")
         }
-    assert [hit["id"] for hit in hits["player_a"]] == [h.rows["note_private"].id]
-    assert hits["player_b"] == []
+    assert found == {
+        "player_a": [h.rows["note_private"].id, page.id],
+        "player_b": [page.id],
+    }
     # The query is private, so the log names only the error.
     logged = [r.getMessage() for r in caplog.records if r.name == search.__name__]
     assert logged == [f"Search without the embedder: {name}"] * 2
 
 
-def test_vector_search_passes_client_model_to_knn(harness, monkeypatch):
+def test_a_dns_lookup_that_hangs_does_not_hold_the_search(harness, monkeypatch):
+    """No time limit can stop the thread of a lookup, so nothing may wait for it."""
+    lookup, release, ended = socket.getaddrinfo, threading.Event(), []
+
+    def hang(host, *args, **kwargs):
+        if host not in ("embed.example.test", b"embed.example.test"):
+            return lookup(host, *args, **kwargs)
+        release.wait(10)
+        ended.append(host)
+        raise socket.gaierror("no answer")
+
+    monkeypatch.setattr(socket, "getaddrinfo", hang)
+    monkeypatch.setattr(inference, "EMBED_QUESTION_SECONDS", 0.1)
+    app = harness.app()
+    app.dependency_overrides[get_embedding_client] = lambda: EmbeddingClient(
+        base_url="http://embed.example.test"
+    )
+    with TestClient(app) as client:
+        response = request(client, harness, "player_a")
+    assert (response.status_code, ended) == (200, [])
+    release.set()
+
+
+def test_what_the_members_wrote_leads_the_near_hits(harness):
+    """The nearest vectors used to push the exact name off the page."""
+    h = harness
+    mention = book_page(h, "The clockwork bird sings at the inn.")
+    spell = Entity(entity_type="spell", name="Clockwork")
+    h.session.add(spell)
+    h.rows["note_private"].markdown = "Clockwork clues from player A"
+    h.rows["fact_a"].statement = "Keeps a clockwork mouse"
+    h.rows["event_character_a"].body = {"text": "The clockwork vault opens"}
+    h.rows["chunk_private"].content += " Clockwork."
+    h.session.commit()
+    own = [h.rows[key].id for key in ("note_private", "fact_a", "event_character_a")]
+    near_chunk = h.rows["chunk_private"].id
+
+    with TestClient(h.app()) as client:
+        near = request(client, h, "player_a", q="nobody wrote this").json()
+        hits = request(client, h, "player_a", q="clockwork").json()
+        page = request(client, h, "player_a", q="clockwork", k=3).json()
+
+    ids = [hit["id"] for hit in near]
+    assert {*own, near_chunk} <= set(ids) and ids[0] not in own
+    assert not {spell.id, mention.id} & set(ids)
+    # A row that is written and near comes once. A mention in a book comes last,
+    # unless it is near.
+    assert [hit["id"] for hit in hits[:4]] == [spell.id, *own]
+    assert hits[4:-1] == [hit for hit in near if hit["id"] not in own]
+    assert hits[-1]["id"] == mention.id
+    assert page == hits[:3]
+
+
+def wolves(h, names, notes):
+    """This many names and party notes that hold the word "wolf"."""
+    h.session.add_all(
+        Entity(entity_type="creature", name=f"Wolf {i:02d}") for i in range(names)
+    )
+    h.session.add_all(
+        Note(
+            campaign_id=h.rows["campaign"].id,
+            author_member_id=h.rows["member_dm"].id,
+            kind="party",
+            title=f"Watch {i}",
+            markdown="A wolf waits at the gate.",
+        )
+        for i in range(notes)
+    )
+    h.session.commit()
+
+
+@pytest.fixture
+def questions(monkeypatch):
+    """What the embedder is asked."""
+    asked = []
+    embed = FakeEmbedClient.embed
+
+    async def record(self, text):
+        asked.append(text)
+        return await embed(self, text)
+
+    monkeypatch.setattr(FakeEmbedClient, "embed", record)
+    return asked
+
+
+@pytest.mark.parametrize(
+    "names,notes,asked",
+    [
+        (2, 0, ["wolf"]),
+        (3, 0, []),
+        (4, 0, []),
+        (1, 1, ["wolf"]),
+        (1, 2, []),
+        (0, 3, []),
+    ],
+)
+def test_a_full_page_of_written_hits_asks_no_embedder(
+    harness, questions, names, notes, asked
+):
+    h = harness
+    wolves(h, names, notes)
+    with TestClient(h.app()) as client:
+        hits = request(client, h, "player_a", q=" wolf ", k=3).json()
+    assert questions == asked
+    assert len(hits) == 3
+    assert [hit.get("name", hit["type"]) for hit in hits[: names + notes]] == [
+        *(f"Wolf {i:02d}" for i in range(min(names, 3))),
+        *["note"] * notes,
+    ]
+
+
+@pytest.mark.parametrize(
+    "notes,k,names",
+    [(0, 10, 10), (1, 10, 9), (4, 10, 7), (4, 4, 2), (4, 3, 2), (4, 1, 1)],
+)
+def test_many_names_leave_places_to_what_the_members_wrote(harness, notes, k, names):
+    h = harness
+    wolves(h, 30, notes)
+    with TestClient(h.app()) as client:
+        hits = request(client, h, "player_a", q="wolf", k=k).json()
+    assert [hit["type"] for hit in hits] == ["entity"] * names + ["note"] * (k - names)
+
+
+def test_a_common_word_reads_a_limited_number_of_names(harness, monkeypatch):
+    h = harness
+    wolves(h, 30, 0)
+    read, project = [], search.project_entity
+
+    def record(entity, *args, **kwargs):
+        read.append(entity.name)
+        return project(entity, *args, **kwargs)
+
+    monkeypatch.setattr(search, "project_entity", record)
+    assert len(lexical_search(h, "player_a", "wolf")) == 10
+    assert read == [f"Wolf {i:02d}" for i in range(20)]
+
+
+def test_the_word_in_a_title_leads_the_word_in_a_text(harness):
+    h = harness
+    wolves(h, 0, 2)
+    old = h.session.exec(select(Note).where(Note.title == "Watch 0")).one()
+    old.title, old.updated_at = "The wolf", datetime.now(UTC) - timedelta(days=9)
+    h.session.commit()
+    titles = [hit["title"] for hit in lexical_search(h, "player_a", "wolf")]
+    assert titles == ["The wolf", "Watch 1"]
+
+
+def test_a_page_of_mentions_in_books_still_asks_the_embedder(harness, questions):
+    """A page can hold a common word and not be about it."""
+    h = harness
+    book = Book(id="bestiary", display_name="Bestiary")
+    h.session.add(book)
+    h.session.add_all(
+        KnowledgeChunk(
+            book_id=book.id, chunk_ref=f"p{i}", seq=i, content="A wolf howls."
+        )
+        for i in range(3)
+    )
+    h.session.commit()
+    with TestClient(h.app()) as client:
+        hits = request(client, h, "player_a", q="wolf", k=3).json()
+    assert questions == ["wolf"]
+    assert len(hits) == 3
+    assert book.id not in [hit.get("book_id") for hit in hits]
+
+
+def test_the_dm_gets_each_name_with_each_grant(harness):
+    """One row for each grant used to fill the page, so names and grants were cut."""
+    h = harness
+    wolves(h, 8, 0)
+    heroes = [
+        PlayerCharacter(campaign_id=h.rows["campaign"].id, character_name=f"Hero {i}")
+        for i in range(6)
+    ]
+    h.session.add_all(heroes)
+    h.session.flush()
+    granted = h.session.exec(select(Entity).where(Entity.name.like("Wolf %"))).all()
+    h.session.add_all(
+        KnowledgeGrant(
+            campaign_id=h.rows["campaign"].id,
+            entity_id=wolf.id,
+            player_character_id=hero.id,
+            grant_scope="full",
+        )
+        for wolf in granted
+        for hero in heroes
+    )
+    h.session.commit()
+
+    hits = lexical_search(h, "dm", "wolf")
+
+    assert [(hit["name"], len(hit["grants"])) for hit in hits] == [
+        (f"Wolf {i:02d}", 6) for i in range(8)
+    ]
+
+
+def test_a_blank_question_finds_nothing(harness, questions):
+    with TestClient(harness.app()) as client:
+        assert request(client, harness, "player_a", q="  ").json() == []
+    assert questions == []
+
+
+def test_a_disputed_fact_is_no_context(harness):
+    h = harness
+    h.rows["fact_disputed"].statement = "Keeps a clockwork mouse"
+    h.session.commit()
+    member = h.rows["member_player_a"]
+
+    class NoEmbedder:
+        base_url = ""
+
+    found = {
+        for_context: search.search_knowledge(
+            h.session,
+            NoEmbedder(),
+            h.rows["campaign"].id,
+            member.player_character_id,
+            member,
+            "clockwork",
+            for_context=for_context,
+        )
+        for for_context in (False, True)
+    }
+    assert [hit["id"] for hit in found[False]] == [h.rows["fact_disputed"].id]
+    assert found[True] == []
+
+
+def test_a_search_holds_no_connection_while_the_embedder_works(harness, monkeypatch):
+    h = harness
+    held = []
+
+    async def embed(self, text):
+        held.append(h.session.in_transaction())
+        return [0.0] * 1024
+
+    monkeypatch.setattr(FakeEmbedClient, "embed", embed)
+    with TestClient(h.app()) as client:
+        assert request(client, h, "player_a").json()
+    assert held == [False]
+
+
+def test_a_search_leaves_the_event_loop_to_the_other_requests(harness):
+    """The one API pod has one event loop. SQL on it stops each other request."""
+    h = harness
+    where = set()
+
+    def record(*_):
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            where.add("thread")
+        else:
+            where.add("event loop")
+
+    sqlalchemy_event.listen(h.session.get_bind(), "before_cursor_execute", record)
+    with TestClient(h.app()) as client:
+        assert request(client, h, "player_a").json()
+    assert where == {"thread"}
+
+
+def test_vector_search_passes_the_vector_and_its_model_to_knn(harness, monkeypatch):
     h = harness
     captured = {}
 
@@ -616,23 +908,21 @@ def test_vector_search_passes_client_model_to_knn(harness, monkeypatch):
         base_url = "http://embed.local"
 
         async def embed(self, text: str) -> list[float]:
-            return [0.0] * 1024
+            return [0.5] * 1024
 
     def spy_knn(session, query_vector, kinds, limit, model=None, where=None):
-        captured["model"] = model
+        captured.update(model=model, vector=query_vector)
         return []
 
     monkeypatch.setattr(search, "knn_embeddings", spy_knn)
     member = h.rows["member_dm"]
-    asyncio.run(
-        search.search_knowledge(
-            h.session,
-            ModelEmbedClient(),
-            h.rows["campaign"].id,
-            "dm",
-            member,
-            "dragon",
-            10,
-        )
+    search.search_knowledge(
+        h.session,
+        ModelEmbedClient(),
+        h.rows["campaign"].id,
+        "dm",
+        member,
+        "dragon",
+        10,
     )
-    assert captured["model"] == "voyage-4-nano"
+    assert captured == {"model": "voyage-4-nano", "vector": [0.5] * 1024}

@@ -2748,20 +2748,13 @@ def get_chunk_image(
     )
 
 
-# --- Vector search ---------------------------------------------------
-
-# The embedding client is injected through knowledge.api.get_embedding_client
-# (the sanctioned cross-domain import boundary, see knowledge/api.py's
-# docstring), rather than grimoire duplicating its own copy: knowledge
-# already owns this DI seam and grimoire has no reason to diverge from it.
-# Tests override it the same way knowledge's own tests do, via
-# ``app.dependency_overrides[get_embedding_client]``.
+# --- Knowledge search ------------------------------------------------
 
 
 @router.get(
     "/campaigns/{campaign_id}/knowledge/search",
 )
-async def search_knowledge_route(
+def search_knowledge_route(
     campaign_id: str,
     q: str = Query(min_length=1, max_length=200),
     k: int = Query(default=10, ge=1, le=50),
@@ -2772,9 +2765,7 @@ async def search_knowledge_route(
     """Visible entities, notes, journal events and corpus chunks for a member."""
     member = _get_member_or_404(session, campaign_id, email)
     viewer = _viewer_for_member(session, campaign_id, member)
-    return await search_knowledge(
-        session, embed_client, campaign_id, viewer, member, q, k
-    )
+    return search_knowledge(session, embed_client, campaign_id, viewer, member, q, k)
 
 
 # --- Game sessions ---------------------------------------------------

@@ -410,6 +410,7 @@ py_test(
         "join_links_postgres_test",
         "play_embeddings_postgres_test",
         "postgres_fixture_test",
+        "search_postgres_test",
         "session_lifecycle_postgres_test",
     ]
 ]
