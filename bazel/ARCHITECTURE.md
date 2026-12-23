@@ -144,7 +144,7 @@ The repository remains rebase-only, the merge queue remains the authoritative pr
 
 ## 5. The local loop: `ci`
 
-`ci` (`bazel/tools/ci/ci`) runs lint, regen, ratchet, then test. `CI_BASE_REF` selects the base ref (default `origin/main`). Lint and regen select changed files against that base plus working-tree changes. `ci lint` formats only changed files with the PATH tools (buildifier is skipped if absent; CI covers BUILD files). `ci regen` runs `run-generators.sh` only when a generator input changed, syncs Helm dependencies when Chart.yaml, Chart.lock or charts/*.tgz changes, and runs the migration-ordering check only when a migration changed. Helm sync requires the bootstrapped `helm` on PATH and fails with a `./bootstrap.sh` hint if it is missing. `ci test` ships the local diff (committed, staged, unstaged and untracked) to one hosted Linux runner with `bb remote`, whose image and exec properties mirror the `pr-checks` `container_image` and `resource_requests` (`ci_test.sh` asserts the parity), and runs `local-affected-test.sh` there with the PR test flags. `ci test -- //...` is the explicit full-suite escape hatch.
+`ci` (`bazel/tools/ci/ci`) runs lint, regen, ratchet, then test. `CI_BASE_REF` selects the base ref (default `origin/main`). Lint and regen select changed files against that base plus working-tree changes. `ci lint` formats only changed files with the PATH tools (buildifier is skipped if absent; CI covers BUILD files). `ci regen` runs `run-generators.sh` only when a generator input changed, syncs Helm dependencies when Chart.yaml, Chart.lock or charts/*.tgz changes, and runs the migration-ordering check only when a migration changed. Helm sync requires the bootstrapped `helm` on PATH and fails with a `./bootstrap.sh` hint if it is missing. `ci test` ships the local diff (committed, staged, unstaged and untracked) to one hosted Linux runner with `bb remote`. The image, exec properties and registry logins of that run mirror the `container_image`, `resource_requests` and logins of `pr-checks` (`ci_test.sh` asserts the parity). It runs `local-affected-test.sh` there with the PR test flags. `ci test -- //...` is the explicit full-suite escape hatch.
 
 [`ci ratchet`](tools/ci/ci) resolves the merge base of `CI_BASE_REF` and `HEAD` and fails if it cannot find one. [`ratchets.sh`](tools/ci/ratchets.sh) runs `chart_version_guard.py` then `source_ratchet.py` against that base and committed `HEAD`. If `projects/home-cluster/nodes` exists, it also runs `factory-node-controls.sh`. `ci ratchet` then runs the two PR guards that pr-checks runs outside `ratchets.sh`: the invariant marker check (`check_invariants.py --records-only --base --target`) and `pr_content_scan.py`, both against the same base. They read commits, so commit before you run it. Bare `ci` runs this step before remote tests, including with `SKIP_REMOTE=1`. A guard failure stops the run. Standalone `ci test` skips this step.
 
@@ -254,7 +254,9 @@ They explain earlier decisions; they are not measurements of today's runner.
   Gazelle binary that `sync-all.sh` builds needs glibc 2.34, and `bb remote`
   uses Ubuntu 20.04 when it gets no `--container_image`. `pr-checks` ran on
   Ubuntu 24.04 and passed. BuildBuddy resolves the `ubuntu-24.04` alias for
-  workflows only, so `runner-resources.env` holds the image (HOME-2500).
+  workflows only, so `runner-resources.env` holds the image. `ci test` also
+  had no registry login, so its `//...` run stopped with HTTP 401 on an image
+  of a private GHCR package. It now runs the logins of `pr-checks` (HOME-2500).
 
 The current shared interfaces preserve caller base resolution. Workflow stage 1
 fetches once and freezes a merge-base SHA, then passes it to `ratchets.sh base
