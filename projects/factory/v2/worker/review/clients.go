@@ -27,6 +27,11 @@ const (
 	defaultReviewerTokenPath = "/github/reviewer-token"
 	tokenRefreshMargin       = 15 * time.Minute
 	maxHTTPBodyBytes         = 4 << 20
+
+	// maxBlobBytes is the largest blob that factory-artifacts takes
+	// (DefaultMaxBlobBytes in ../../artifacts/server). The base.bundle of a turn
+	// is the whole tree of the repository, about 16 MB for homelab.
+	maxBlobBytes = 64 << 20
 )
 
 // BrokerTokenSource fetches short-lived repository-scoped Reviewer App tokens
@@ -1005,9 +1010,12 @@ func (s *HTTPArtifactsStore) GetBlob(ctx context.Context, turnID, name string) (
 		return nil, err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBodyBytes))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBlobBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(data) > maxBlobBytes {
+		return nil, fmt.Errorf("factory-artifacts: blob %s of turn %s is larger than %d bytes", name, turnID, maxBlobBytes)
 	}
 	if statusErr := conflict.WrapHTTPStatus(resp.StatusCode, "factory-artifacts", strings.TrimSpace(string(data))); statusErr != nil {
 		return nil, statusErr
