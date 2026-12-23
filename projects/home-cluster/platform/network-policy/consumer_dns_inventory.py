@@ -41,9 +41,14 @@ def check_static_policies(projects):
 
 
 def releases(projects):
-    for chart in sorted(projects.glob("*/chart/Chart.yaml")):
+    """Yield the Applications of each chart that uses the factory library."""
+    library = projects / "shared/helm/factory-library"
+    for chart in sorted(projects.rglob("Chart.yaml")):
+        if chart.is_relative_to(library):
+            continue  # The library and its test chart have no Application.
         deps = yaml.safe_load(chart.read_text()).get("dependencies", [])
         if any(dep["name"] == "factory-library" for dep in deps):
+            assert chart.parent.name == "chart", chart  # check_inputs uses it.
             apps = sorted((chart.parent.parent / "deploy").glob("application*.yaml"))
             assert apps, chart
             yield from apps
@@ -57,7 +62,7 @@ def check_inputs(projects):
     declared = set(ast.literal_eval(inventory.body[-1].value))
     expected = set()
     for app in releases(projects):
-        project = app.parent.parent.name
+        project = app.parent.parent.relative_to(projects)
         expected.update(
             {f"//projects/{project}/chart", f"//projects/{project}/deploy:{app.name}"}
         )

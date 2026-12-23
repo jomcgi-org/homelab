@@ -15,12 +15,11 @@ or matching subsets of workload labels. It does not simulate runtime reachabilit
 
 ### Factory-library consumers
 
-Run the following from the repository root to check each consumer that has its
-chart at `projects/<name>/chart`. The check uses the Argo CD release name,
-destination namespace and Helm overrides of the consumer. The fixture digest
-stands in for the digest supplied during packaging. The two Grimoire charts,
-`projects/grimoire/campaign/chart` and `projects/grimoire/corpus/chart`, are
-one level deeper, so the check does not read them.
+Run the following from the repository root to check each chart that uses the
+factory library. The check uses the Argo CD release name, destination namespace
+and Helm overrides of the consumer. The fixture digest stands in for the digest
+supplied during packaging. The check does not see a policy behind a value that
+is off, such as `enabled` in the corpus chart.
 
 Install Helm, pytest and PyYAML, then run:
 
