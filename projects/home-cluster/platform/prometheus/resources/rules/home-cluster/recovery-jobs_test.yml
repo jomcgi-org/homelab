@@ -1,0 +1,57 @@
+rule_files: [recovery-jobs.yml]
+evaluation_interval: 1m
+tests:
+  - name: RecoveryCronJobMissing names each CronJob that is gone
+    interval: 1m
+    input_series:
+      - series: 'up{job="kube-state-metrics"}'
+        values: "1x17"
+      - series: 'kube_cronjob_created{namespace="factory-db-drill",cronjob="factory-db-restore"}'
+        values: "1 stale _x15 1"
+      - series: 'kube_cronjob_created{namespace="home-assistant",cronjob="backup-home-assistant"}'
+        values: "1x17"
+      - series: 'kube_cronjob_created{namespace="home-assistant",cronjob="backup-zigbee2mqtt"}'
+        values: "1 stale _x15 1"
+      # The same name in another namespace is another CronJob.
+      - series: 'kube_cronjob_created{namespace="other",cronjob="backup-zigbee2mqtt"}'
+        values: "1x17"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: RecoveryCronJobMissing
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: RecoveryCronJobMissing
+        exp_alerts:
+          - exp_labels:
+              namespace: factory-db-drill
+              cronjob: factory-db-restore
+              severity: warning
+            exp_annotations:
+              summary: 'CronJob factory-db-restore does not exist in namespace factory-db-drill'
+              action: 'Find the commit or the Argo CD sync that removed it, and restore it.'
+              graph: 'count(kube_cronjob_created{namespace="factory-db-drill",cronjob="factory-db-restore"}) or vector(0)'
+              threshold: '1'
+              runbook: "https://factory-runbooks.jomcgi.dev/RecoveryCronJobMissing"
+          - exp_labels:
+              namespace: home-assistant
+              cronjob: backup-zigbee2mqtt
+              severity: warning
+            exp_annotations:
+              summary: 'CronJob backup-zigbee2mqtt does not exist in namespace home-assistant'
+              action: 'Find the commit or the Argo CD sync that removed it, and restore it.'
+              graph: 'count(kube_cronjob_created{namespace="home-assistant",cronjob="backup-zigbee2mqtt"}) or vector(0)'
+              threshold: '1'
+              runbook: "https://factory-runbooks.jomcgi.dev/RecoveryCronJobMissing"
+      - eval_time: 17m
+        alertname: RecoveryCronJobMissing
+        exp_alerts: []
+
+  - name: RecoveryCronJobMissing is silent while kube-state-metrics is down
+    interval: 1m
+    input_series:
+      - series: 'up{job="kube-state-metrics"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: RecoveryCronJobMissing
+        exp_alerts: []

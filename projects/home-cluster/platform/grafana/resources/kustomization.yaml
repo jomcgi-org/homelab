@@ -66,6 +66,7 @@ configMapGenerator:
       - runbooks/GaragePodRestarting.json
       - runbooks/GarageResyncErrors.json
       - runbooks/HomeAssistantBackupStale.json
+      - runbooks/RecoveryCronJobMissing.json
       - runbooks/ClaudeScratchCleanupFailed.json
       - runbooks/NodeIOStalled.json
       - runbooks/NodeMemoryHigh.json

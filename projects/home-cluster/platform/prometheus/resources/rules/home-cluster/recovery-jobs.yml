@@ -1,0 +1,22 @@
+groups:
+  - name: recovery-jobs
+    rules:
+      # The age alerts of these CronJobs read the CronJob itself, so they are
+      # silent when it is gone.
+      - alert: RecoveryCronJobMissing
+        expr: |
+          (
+            absent(kube_cronjob_created{namespace="factory-db-drill",cronjob="factory-db-restore"})
+            or absent(kube_cronjob_created{namespace="home-assistant",cronjob="backup-home-assistant"})
+            or absent(kube_cronjob_created{namespace="home-assistant",cronjob="backup-zigbee2mqtt"})
+          )
+          and on () (up{job="kube-state-metrics"} == 1)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'CronJob {{ $labels.cronjob }} does not exist in namespace {{ $labels.namespace }}'
+          action: 'Find the commit or the Argo CD sync that removed it, and restore it.'
+          graph: 'count(kube_cronjob_created{namespace={{ printf "%q" $labels.namespace }},cronjob={{ printf "%q" $labels.cronjob }}}) or vector(0)'
+          threshold: '1'
+          runbook: "https://factory-runbooks.jomcgi.dev/RecoveryCronJobMissing"

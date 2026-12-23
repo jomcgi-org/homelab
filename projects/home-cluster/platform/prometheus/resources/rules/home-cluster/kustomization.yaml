@@ -19,5 +19,6 @@ configMapGenerator:
       - nodes.yml
       - otel.yml
       - prometheus.yml
+      - recovery-jobs.yml
       - relay.yml
       - workloads.yml
