@@ -206,12 +206,13 @@ func factoryError(t *testing.T, resp *http.Response) map[string]string {
 	return body
 }
 
-// waitQuota waits for the asynchronous quota recorder to commit.
+// waitQuota waits for the asynchronous quota recorder to commit. It reads with
+// the relay's clock, which a test may move.
 func (h *harness) waitQuota(ok func(quota.View) bool) quota.View {
 	h.t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		view := h.quota.GetGrant("codex-primary")
+		view := h.quota.GetGrantAt("codex-primary", h.handler.now().UTC())
 		if ok(view) {
 			return view
 		}
