@@ -92,12 +92,9 @@ func dataset[T any](ctx context.Context, b bucket, name string, meta map[string]
 	if name == "connector-sites" && size > 64<<20 {
 		return "", fmt.Errorf("connector snapshot exceeds 64 MiB: %d bytes", size)
 	}
-	if _, err = file.Seek(0, io.SeekStart); err != nil {
-		return "", err
-	}
 	digest := fmt.Sprintf("%x", hash.Sum(nil))
 	key := "stars/" + name + "-" + digest + ".json"
-	return key, b.PutReader(ctx, b.name, key, io.LimitReader(file, size), size, digest, "public, max-age=31536000, immutable")
+	return key, b.PutReader(ctx, b.name, key, file, size, digest, "public, max-age=31536000, immutable")
 }
 
 // loadPlaces returns the WGS84 Open Names extract: the local file

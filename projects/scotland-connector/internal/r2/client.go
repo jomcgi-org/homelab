@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"sort"
@@ -83,10 +84,52 @@ func (c *Client) objectURL(bucket, key string) *url.URL {
 	return &u
 }
 
+// retryFor bounds how long one call keeps trying. The store refuses writes while
+// one of its nodes restarts, and a writer that gives up loses its whole run.
+const retryFor = 2 * time.Minute
+
+// temporary marks a failure that the same request can survive later.
+type temporary struct{ error }
+
+func (t temporary) Unwrap() error { return t.error }
+
+// status marks a refusal as temporary when the fault is in the store.
+func status(code int, err error) error {
+	if code >= 500 || code == http.StatusTooManyRequests {
+		return temporary{err}
+	}
+	return err
+}
+
+// retry repeats a call that is safe to repeat until it succeeds, fails for good,
+// or runs out of time.
+func retry(ctx context.Context, call func() error) error {
+	start := time.Now()
+	for wait := time.Second; ; wait = min(2*wait, 15*time.Second) {
+		err := call()
+		if t := (temporary{}); !errors.As(err, &t) || time.Since(start) > retryFor {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(wait/2 + rand.N(wait)):
+		}
+	}
+}
+
 // Get fetches bucket/key. A non-empty ifNoneMatch makes the request
 // conditional, and a matching object returns NotModified. Bodies larger than
 // maxBytes are refused rather than truncated.
-func (c *Client) Get(ctx context.Context, bucket, key, ifNoneMatch string, maxBytes int64) (Object, error) {
+func (c *Client) Get(ctx context.Context, bucket, key, ifNoneMatch string, maxBytes int64) (obj Object, err error) {
+	err = retry(ctx, func() error {
+		obj, err = c.get(ctx, bucket, key, ifNoneMatch, maxBytes)
+		return err
+	})
+	return obj, err
+}
+
+func (c *Client) get(ctx context.Context, bucket, key, ifNoneMatch string, maxBytes int64) (Object, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.objectURL(bucket, key).String(), nil)
 	if err != nil {
 		return Object{}, fmt.Errorf("r2: build request: %w", err)
@@ -98,7 +141,7 @@ func (c *Client) Get(ctx context.Context, bucket, key, ifNoneMatch string, maxBy
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return Object{}, fmt.Errorf("r2: get %s/%s: %w", bucket, key, err)
+		return Object{}, temporary{fmt.Errorf("r2: get %s/%s: %w", bucket, key, err)}
 	}
 	defer resp.Body.Close()
 
@@ -109,12 +152,12 @@ func (c *Client) Get(ctx context.Context, bucket, key, ifNoneMatch string, maxBy
 		return Object{}, fmt.Errorf("%w: %s/%s", ErrNotFound, bucket, key)
 	case resp.StatusCode != http.StatusOK:
 		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return Object{}, fmt.Errorf("r2: get %s/%s: status %d: %s", bucket, key, resp.StatusCode, strings.TrimSpace(string(snippet)))
+		return Object{}, status(resp.StatusCode, fmt.Errorf("r2: get %s/%s: status %d: %s", bucket, key, resp.StatusCode, strings.TrimSpace(string(snippet))))
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
-		return Object{}, fmt.Errorf("r2: read %s/%s: %w", bucket, key, err)
+		return Object{}, temporary{fmt.Errorf("r2: read %s/%s: %w", bucket, key, err)}
 	}
 	if int64(len(body)) > maxBytes {
 		return Object{}, fmt.Errorf("r2: %s/%s exceeds %d bytes", bucket, key, maxBytes)
@@ -131,8 +174,10 @@ func (c *Client) Put(ctx context.Context, bucket, key string, body []byte, cache
 	return c.PutReader(ctx, bucket, key, bytes.NewReader(body), int64(len(body)), fmt.Sprintf("%x", sha256.Sum256(body)), cache)
 }
 
-// PutReader uploads an object with an already computed length and SHA-256.
-func (c *Client) PutReader(ctx context.Context, bucket, key string, body io.Reader, size int64, digest, cache string) error {
+// PutReader uploads an object with an already computed length and SHA-256. Each
+// attempt reads body from its start, and a late read of a failed attempt cannot
+// move the next one.
+func (c *Client) PutReader(ctx context.Context, bucket, key string, body io.ReaderAt, size int64, digest, cache string) error {
 	return c.putReader(ctx, bucket, key, body, size, digest, cache, "application/json", false, false)
 }
 
@@ -141,7 +186,13 @@ func (c *Client) PutParquet(ctx context.Context, bucket, key string, body []byte
 	return c.putReader(ctx, bucket, key, bytes.NewReader(body), int64(len(body)), fmt.Sprintf("%x", sha256.Sum256(body)), "private, immutable", "application/vnd.apache.parquet", true, false)
 }
 
-func (c *Client) putReader(ctx context.Context, bucket, key string, body io.Reader, size int64, digest, cache, contentType string, createOnly, retentionWriter bool) error {
+func (c *Client) putReader(ctx context.Context, bucket, key string, body io.ReaderAt, size int64, digest, cache, contentType string, createOnly, retentionWriter bool) error {
+	return retry(ctx, func() error {
+		return c.put(ctx, bucket, key, io.NewSectionReader(body, 0, size), size, digest, cache, contentType, createOnly, retentionWriter)
+	})
+}
+
+func (c *Client) put(ctx context.Context, bucket, key string, body io.Reader, size int64, digest, cache, contentType string, createOnly, retentionWriter bool) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.objectURL(bucket, key).String(), body)
 	if err != nil {
 		return err
@@ -163,14 +214,14 @@ func (c *Client) putReader(ctx context.Context, bucket, key string, body io.Read
 	req.Header.Set("Authorization", authorization(req, signed, date, c.region, c.creds))
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return temporary{err}
 	}
 	defer resp.Body.Close()
 	if createOnly && resp.StatusCode == http.StatusPreconditionFailed {
 		return nil
 	}
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("put %s/%s: %s", bucket, key, resp.Status)
+		return status(resp.StatusCode, fmt.Errorf("put %s/%s: %s", bucket, key, resp.Status))
 	}
 	return nil
 }

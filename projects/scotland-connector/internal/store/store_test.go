@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/connector"
@@ -113,6 +115,44 @@ func TestManifestRefreshKeepsLastVerifiedGeneration(t *testing.T) {
 		f.calls[prefix+sitesKey]+f.calls[prefix+historyKey] != reads {
 		t.Fatal("unchanged manifest read the immutable objects again", err)
 	}
+}
+
+// stalled holds each read of one snapshot family until the caller gives up.
+type stalled struct {
+	*fakeR2
+	family string
+}
+
+func (f stalled) Get(ctx context.Context, bucket, key, ifNoneMatch string, limit int64) (r2.Object, error) {
+	if strings.Contains(key, f.family) {
+		<-ctx.Done()
+		return r2.Object{}, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return r2.Object{}, err
+	}
+	return f.fakeR2.Get(ctx, bucket, key, ifNoneMatch, limit)
+}
+
+// The full snapshot is optional. A store that cannot serve it must leave time
+// for the capped one, or a new pod never becomes ready.
+func TestStalledConnectorSnapshotLeavesTimeForTheCappedOne(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const prefix = "stars-forecast/"
+		sites := fmt.Sprintf("stars/sites-%x.json", sha256.Sum256(producerSnapshot))
+		historyMap := fmt.Sprintf("stars/history-map-%x.json", sha256.Sum256([]byte(history)))
+		f := &fakeR2{calls: map[string]int{}, objects: map[string]r2.Object{
+			prefix + "latest.json": {Body: fmt.Appendf(nil, `{"files":{"connectorSites":"stars/connector-sites-%064x.json","sites":%q,"historyMap":%q}}`, 1, sites, historyMap), ETag: "first"},
+			prefix + sites:         {Body: producerSnapshot, ETag: "sites"},
+			prefix + historyMap:    {Body: []byte(history), ETag: "history"},
+		}}
+		s := New(Config{Bucket: "factory-public", ManifestKey: prefix + "latest.json"}, stalled{f, "connector-sites"}, slog.New(slog.DiscardHandler))
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second) // the first load of the connector
+		defer cancel()
+		if err := s.Refresh(ctx); err != nil || s.Current() == nil || len(s.Current().Sites) != 4 {
+			t.Fatal("the capped snapshot did not load", err)
+		}
+	})
 }
 
 // Regenerated and byte-checked by stars/router_test.py using the real producer.
