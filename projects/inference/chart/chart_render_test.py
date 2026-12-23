@@ -54,6 +54,7 @@ def test_model_server(pod):
         ("--n-gpu-layers", "0"),
         ("--flash-attn", "on"),
         ("--cache-ram", "0"),
+        ("--override-kv", "qwen3.attention.causal=bool:false"),
     ]:
         assert args[args.index(flag) + 1] == value
     assert "--embedding" in args
