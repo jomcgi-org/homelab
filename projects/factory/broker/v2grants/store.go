@@ -6,6 +6,7 @@
 package v2grants
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -32,10 +33,18 @@ const (
 var commitID = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // Store calls factory_v2.broker_* SECURITY DEFINER functions as
-// factory_broker_accounting. It implements relay.V2GrantEnforcer.
+// factory_broker_accounting. It implements relay.V2GrantEnforcer. Open its DB
+// with Open, which bounds the wait for Postgres.
 type Store struct {
 	DB                    *sql.DB
 	DefaultEstimateMicros int64
+
+	limit time.Duration // callLimit when zero
+}
+
+// bound gives one statement its time limit.
+func (s *Store) bound(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, cmp.Or(s.limit, callLimit))
 }
 
 // LookupGrant resolves an active, unexpired v2 turn grant by
@@ -47,6 +56,8 @@ func (s *Store) LookupGrant(ctx context.Context, id actorjwt.Identity) (relay.V2
 	if strings.TrimSpace(id.ActorUID) == "" || id.Atespace == "" || id.ActorName == "" {
 		return relay.V2Grant{}, false, nil
 	}
+	ctx, cancel := s.bound(ctx)
+	defer cancel()
 	var g relay.V2Grant
 	err := s.DB.QueryRowContext(ctx, `
 		SELECT turn_id, role, model_allowlist, task_pin, state, max_concurrency, max_spend_micros
@@ -74,6 +85,8 @@ func (s *Store) ReserveCall(ctx context.Context, reservationID string, id actorj
 	if strings.TrimSpace(id.ActorUID) == "" {
 		return relay.V2Reservation{ID: reservationID, Allowed: false, Reason: "missing_actor_uid"}, nil
 	}
+	ctx, cancel := s.bound(ctx)
+	defer cancel()
 	var res relay.V2Reservation
 	res.ID = reservationID
 	err := s.DB.QueryRowContext(ctx, `
@@ -98,6 +111,8 @@ func (s *Store) SettleCall(ctx context.Context, reservationID string, actualMicr
 	if actualMicros != nil {
 		actual = sql.NullInt64{Int64: *actualMicros, Valid: true}
 	}
+	ctx, cancel := s.bound(ctx)
+	defer cancel()
 	var transitioned bool
 	return s.DB.QueryRowContext(ctx,
 		`SELECT factory_v2.broker_settle_call($1, $2, $3)`,
