@@ -193,7 +193,7 @@ def test_worker_scaling_spread_and_disk_quota_bounds(rendered):
 
     assert worker["spec"]["replicas"] == 4
     rolling = worker["spec"]["strategy"]["rollingUpdate"]
-    assert rolling == {"maxSurge": 1, "maxUnavailable": 1}
+    assert rolling == {"maxSurge": 0, "maxUnavailable": 1}
 
     pod_spec = worker["spec"]["template"]["spec"]
     spread = pod_spec["topologySpreadConstraints"]

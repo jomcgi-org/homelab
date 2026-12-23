@@ -737,7 +737,7 @@ def test_bazel_rbe_pool_uses_systrap_gvisor_default() -> None:
     }
     pool = _one(docs, "WorkerPool", "bazel-rbe", "substrate-bazel-rbe")
     assert pool["metadata"]["labels"] == {"workload": "bazel-rbe"}
-    assert pool["spec"]["replicas"] == 2
+    assert pool["spec"]["replicas"] == 1
     assert pool["spec"]["workerImage"].startswith(
         "ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1@sha256:"
     )
@@ -746,6 +746,26 @@ def test_bazel_rbe_pool_uses_systrap_gvisor_default() -> None:
     ]
     template = pool["spec"]["template"]
     assert template["serviceAccountName"] == "systrap-worker"
+    assert template["nodeAffinity"] == {
+        "requiredDuringSchedulingIgnoredDuringExecution": {
+            "nodeSelectorTerms": [
+                {
+                    "matchExpressions": [
+                        {
+                            "key": "factory.jomcgi.dev/agents",
+                            "operator": "In",
+                            "values": ["true"],
+                        },
+                        {
+                            "key": "factory.jomcgi.dev/bazel-rbe",
+                            "operator": "In",
+                            "values": ["true"],
+                        },
+                    ]
+                }
+            ]
+        }
+    }
     assert template["resources"] == {
         "requests": {"cpu": "200m", "memory": "1Gi"},
         "limits": {"cpu": "6", "memory": "12Gi"},
@@ -766,8 +786,8 @@ def test_bazel_rbe_pool_uses_systrap_gvisor_default() -> None:
         "kind": "WorkerPool",
         "name": "bazel-rbe",
     }
-    assert spec["minReplicas"] == 2
-    assert spec["maxReplicas"] == 3
+    assert spec["minReplicas"] == 1
+    assert spec["maxReplicas"] == 2
     (metric,) = spec["metrics"]
     assert metric == {
         "type": "External",
