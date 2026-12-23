@@ -61,7 +61,7 @@
     "thesis": "Newspaper practice already solved the skimmer: headline, standfirst, by the numbers and a chart with a claim, on warm newsprint.",
     "lineage": "Financial Times and Economist chart desks; newspaper front pages; Bloomberg Businessweek under Richard Turley, where Tracy Ma worked.",
     "type": "Newsreader for headlines and reading. Archivo, condensed, for labels and tables. JetBrains Mono for code.",
-    "ruleChanges": ["New fonts: Newsreader, Archivo.", "A salmon ground. Joe vetoed warm grounds twice in other forms.", "New hues: press red, deep teal, violet.", "Radius 0 to 2.", "Capitals on the kicker, a newspaper convention."],
+    "ruleChanges": ["New fonts: Newsreader, Archivo.", "A salmon ground. A warm ground was vetoed twice in other forms.", "New hues: press red, deep teal, violet.", "Radius 0 to 2.", "Capitals on the kicker, a newspaper convention."],
     "bestFor": "Weekly reports, incident reviews and long explainers.",
     "weakestAt": "Tool chrome: a console in newsprint looks borrowed."
   },

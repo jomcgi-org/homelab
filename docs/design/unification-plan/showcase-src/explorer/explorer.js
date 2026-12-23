@@ -396,7 +396,7 @@
   }
 
   function facts(d) {
-    const list = [['Best for', d.bestFor], ['Weakest at', d.weakestAt], ['Rule changes it needs', d.ruleChanges], ['Type', d.type], ['Lineage', d.lineage]];
+    const list = [['Best for', d.bestFor], ['Weakest at', d.weakestAt], ['Rule changes it needs', d.ruleChanges], ['Type', d.type], ['Lineage', d.lineage], ['Content', 'Sample pages. Do not read the numbers as real results.']];
     return el('dl', { className: 'facts' }, ...list.map(([name, value]) => {
       const dd = Array.isArray(value) ? el('dd', {}, el('ul', {}, ...value.map((v) => el('li', { textContent: v })))) : el('dd', { textContent: value });
       return el('div', {}, el('dt', { textContent: name }), dd);
@@ -408,7 +408,7 @@
     const grid = state.v === 'ten' || (state.v === 'four' && phoneForm.matches);
     $('pick-name').textContent = name;
     $('sheet-name').textContent = state.v === 'ten' ? `Ten directions: ${page.tab}` : state.v === 'four' ? `${name}: four pages` : name;
-    $('sheet-thesis').textContent = grid ? 'First screens. Choose one to open it.' : d.thesis;
+    $('sheet-thesis').textContent = grid ? 'First screens of sample pages. Choose one to open it.' : d.thesis;
     $('sheet-facts').replaceChildren(facts(d));
     for (const li of $('list-items').children) li.ariaCurrent = li.dataset.d === state.d ? 'true' : null;
   }
