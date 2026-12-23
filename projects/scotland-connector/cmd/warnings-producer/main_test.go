@@ -4,10 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/warnings"
@@ -168,20 +175,195 @@ func TestRunReportsPutFailure(t *testing.T) {
 	}
 }
 
-func TestPublicationFromEnv(t *testing.T) {
-	env := map[string]string{
+// storeEnv is the environment that the job gets for a store at the given URL.
+func storeEnv(url string) map[string]string {
+	return map[string]string{
 		"BUCKET":                "weather-warnings",
-		"AWS_ENDPOINT_URL":      "http://garage.example.invalid:3900",
+		"AWS_ENDPOINT_URL":      url,
 		"AWS_REGION":            "garage",
 		"AWS_ACCESS_KEY_ID":     "id",
 		"AWS_SECRET_ACCESS_KEY": "secret",
 	}
-	pub, err := publicationFromEnv(func(k string) string { return env[k] })
-	if err != nil || pub.bucket != "weather-warnings" || pub.key != "warnings.json" {
-		t.Fatalf("got %+v, %v", pub, err)
+}
+
+func TestPublicationFromEnv(t *testing.T) {
+	for _, tc := range []struct{ name, value, key, err string }{
+		{"WARNINGS_KEY", "", "warnings.json", ""},
+		{"WARNINGS_KEY", "other.json", "other.json", ""},
+		{"BUCKET", " weather-warnings\n", "warnings.json", ""},
+		{"BUCKET", "", "", "needs BUCKET"},
+		{"AWS_ENDPOINT_URL", "", "", "AWS_ENDPOINT_URL"},
+		{"AWS_ACCESS_KEY_ID", "", "", "access key id"},
+		{"AWS_SECRET_ACCESS_KEY", "", "", "secret"},
+	} {
+		env := storeEnv("http://garage.example.invalid:3900")
+		env[tc.name] = tc.value
+		pub, err := publicationFromEnv(func(k string) string { return env[k] })
+		if tc.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.err) {
+				t.Errorf("%s=%q: error %v, want %q", tc.name, tc.value, err, tc.err)
+			}
+		} else if err != nil || pub.bucket != "weather-warnings" || pub.key != tc.key {
+			t.Errorf("%s=%q: got %+v, %v", tc.name, tc.value, pub, err)
+		}
 	}
-	delete(env, "BUCKET")
-	if _, err := publicationFromEnv(func(k string) string { return env[k] }); err == nil {
-		t.Fatal("want an error without BUCKET")
+}
+
+// Six feeds that hang leave 15 of the 75 seconds of a run. One write that hangs
+// after them must not cost the run its snapshot.
+func TestHungWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		previous := http.DefaultTransport
+		defer func() { http.DefaultTransport = previous }()
+		writes := 0
+		http.DefaultTransport = roundTrip(func(r *http.Request) (*http.Response, error) {
+			if writes++; writes == 1 {
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+		})
+		env := storeEnv("http://garage.example.invalid:3900")
+		pub, err := publicationFromEnv(func(k string) string { return env[k] })
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		if err := run(ctx, snapshot(), pub, true); err != nil || writes != 2 {
+			t.Fatalf("%d writes, %v", writes, err)
+		}
+	})
+}
+
+// TestMain is the command itself in a process that the function command starts.
+func TestMain(m *testing.M) {
+	if os.Getenv("RUN_COMMAND") != "" {
+		main()
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+type result struct {
+	exit     int
+	out, log string
+	asked    []string // The requests that left the process.
+	stored   string
+}
+
+// command runs main with the arguments. The process can reach one gateway only:
+// it is a store, and a proxy that refuses each other host.
+func command(t *testing.T, store bool, args ...string) (r result) {
+	t.Helper()
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == http.MethodConnect {
+			r.asked = append(r.asked, "CONNECT "+req.Host)
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		body, _ := io.ReadAll(req.Body)
+		r.asked, r.stored = append(r.asked, req.Method+" "+req.URL.Path), string(body)
+	}))
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(self, args...)
+	// Without GOCOVERDIR, a binary of go test -cover writes a warning to its log.
+	cmd.Env = []string{"RUN_COMMAND=1", "HTTPS_PROXY=" + gateway.URL, "GOCOVERDIR=" + t.TempDir()}
+	if store {
+		for name, value := range storeEnv(gateway.URL) {
+			cmd.Env = append(cmd.Env, name+"="+value)
+		}
+	}
+	var out, log strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &log
+	if err := cmd.Run(); cmd.ProcessState == nil {
+		t.Fatal(err)
+	}
+	gateway.Close()
+	r.exit, r.out, r.log = cmd.ProcessState.ExitCode(), out.String(), log.String()
+	return r
+}
+
+// complete returns the time of a printed document and its complete regions.
+func complete(t *testing.T, out string) (created, regions string) {
+	t.Helper()
+	s, err := warnings.Parse([]byte(out))
+	if err != nil {
+		t.Fatalf("%v in %q", err, out)
+	}
+	for _, r := range s.Regions {
+		if r.Complete {
+			regions += r.Code + " "
+		}
+	}
+	return s.CreatedAt.Format(time.RFC3339Nano), regions
+}
+
+// feeds writes the feeds of the six regions to a directory, without one of them.
+func feeds(t *testing.T, without string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for code, name := range map[string]string{
+		"os": "Orkney &amp; Shetland", "he": "Highlands &amp; Eilean Siar", "gr": "Grampian",
+		"st": "Strathclyde", "ta": "Central, Tayside &amp; Fife", "dg": "Dumfries, Galloway, Lothian &amp; Borders",
+	} {
+		feed := fmt.Sprintf(`<rss version="2.0"><channel><title>Met Office warnings for %s</title><link>%s</link><description>Weather warnings of severe and extreme weather from the Met Office</description><pubDate>Tue, 10 Nov 2026 10:00:51 GMT</pubDate></channel></rss>`, name, warnings.OfficialURL)
+		if code == without {
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(dir, code+".xml"), []byte(feed), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestRefusedArguments(t *testing.T) {
+	dir := feeds(t, "")
+	for _, tc := range []struct {
+		args  []string
+		store bool
+		log   string
+	}{
+		{nil, true, "choose --fixtures DIR or --collect"},
+		{[]string{"--collect", "--fixtures", dir}, true, "choose --fixtures DIR or --collect"},
+		{[]string{"--publish", "--fixtures", dir}, true, "--publish needs --collect"},
+		{[]string{"--collect", "--publish"}, false, "--publish needs BUCKET and AWS_ENDPOINT_URL"},
+	} {
+		r := command(t, tc.store, tc.args...)
+		if r.exit != 2 || r.log != tc.log+"\n" || r.out != "" || r.asked != nil {
+			t.Errorf("%q: %+v, want exit 2 and %q", tc.args, r, tc.log)
+		}
+	}
+}
+
+// A run with fixtures needs no store. Its clock is fixed, so it always prints the
+// same document.
+func TestFixtureRun(t *testing.T) {
+	r := command(t, false, "--fixtures", feeds(t, ""))
+	if created, regions := complete(t, r.out); r.exit != 0 || r.log != "" || r.asked != nil || created != "2026-11-13T12:00:07Z" || regions != "os he gr st ta dg " {
+		t.Errorf("six feeds: %+v", r)
+	}
+	r = command(t, false, "--fixtures", feeds(t, "he"))
+	if _, regions := complete(t, r.out); r.exit != 1 || !strings.HasPrefix(r.log, `level=warn msg="incomplete regions he: `) || !strings.Contains(r.log, "/he.xml: no such file") || r.asked != nil || regions != "os gr st ta dg " {
+		t.Errorf("five feeds: %+v", r)
+	}
+}
+
+// The job runs with these arguments. Without one answer it still replaces the
+// snapshot, so that no person gets an old all-clear, and it fails.
+func TestJobRun(t *testing.T) {
+	r := command(t, true, "--collect", "--publish")
+	asked := append(slices.Repeat([]string{"CONNECT www.metoffice.gov.uk:443"}, 6), "PUT /weather-warnings/warnings.json")
+	if _, regions := complete(t, r.out); r.exit != 1 || !slices.Equal(r.asked, asked) || r.stored+"\n" != r.out || regions != "" {
+		t.Errorf("%+v, want the requests %q", r, asked)
+	}
+	for _, want := range []string{"published weather-warnings/warnings.json", `level=warn msg="incomplete regions os: `} {
+		if !strings.Contains(r.log, want) {
+			t.Errorf("log %q has no %q", r.log, want)
+		}
 	}
 }
