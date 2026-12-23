@@ -5,7 +5,7 @@ charts and ArgoCD applications.
 
 These rules back the repo's GitOps pipeline (see the root `AGENTS.md`): charts
 are packaged as OCI artifacts in CI, image tags are pinned at build time, and
-chart versions are auto-bumped from the commits that change chart inputs.
+main releases a chart under a new version when its content changes.
 Nothing here installs to a cluster; ArgoCD pulls the published chart and syncs.
 
 ## Public API
@@ -83,8 +83,9 @@ At build time the resolved `repository` + `tag` are deep-merged into the chart's
 `@sha256:` digests in values files: the pinning is automatic and rebuild-fresh.
 
 `publish` also injects `org.opencontainers.image.url` into `Chart.yaml` so GHCR
-deep-links to the chart's source directory rather than the monorepo root, and
-auto-bumps the chart version via `chart-version.sh` at push time.
+deep-links to the chart's source directory rather than the monorepo root. On
+main, the push releases the chart under a new version when its content changed
+([architecture](../ARCHITECTURE.md), section 4).
 
 ## `argocd_app`
 
@@ -198,7 +199,7 @@ lint tests run Helm's strict validation.
 
 | Script                                            | Role                                                                          |
 | ------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `chart-version.sh`                                | Next semver from commits in the chart's Bazel dep closure; types pick bumps   |
+| `chart-version.sh`                                | Version number of a release, from the commits after the current version       |
 | `push.sh.tpl`                                     | Template for the `helm_push` runner (`{{HELM}}`, `{{CHART_TGZ}}`, ...)        |
 | `helm-template-test.sh`                           | `helm template` under the full values hierarchy; fails on render errors       |
 | `render.sh`                                       | Standalone single-service render using the extracted Helm tool                |
@@ -209,15 +210,16 @@ lint tests run Helm's strict validation.
 | `chart-admissibility-completeness_test.sh` | Regression tests for chart admissibility completeness |
 | `chart-admissibility-test.sh` | Validate rendered resources against Kubernetes and CRD schemas |
 | `chart-version_test.sh` | Regression tests for chart version |
-| `check-missed-bump.sh` | Compare image pins when a chart version already exists |
-| `check-missed-bump_test.sh` | Regression tests for check missed bump |
 | `crd-schemas.py` | Extract kubeconform schemas from CRDs |
 | `lint-inputs_test.sh` | Regression tests for lint inputs |
 | `lint_test.sh` | Regression tests for lint |
 | `mirror-chart.py` | Mirror a pinned upstream chart to `ghcr.io/jomcgi/homelab/upstream-charts` (see below) |
 | `mirror_chart_test.py` | Regression tests for the mirror, against a fake registry |
 | `publication-receipt.sh` | Summarize verified chart publication records |
-| `push_test.sh` | Regression tests for push |
+| `published-version.sh` | Version, source commit and content digest that main records for a chart |
+| `push_test.sh` | Regression tests for a release: push and write-back, in each order of two runs |
+| `release-digest.py` | Digest of what a release deploys; main releases a chart when it changes |
+| `release_digest_test.py` | Regression tests for the release digest |
 | `render_test.sh` | Regression tests for render |
 | `testlib.sh` | Shared shell test helpers |
 | `verify-published-images.sh` | Verify image pins in published charts |

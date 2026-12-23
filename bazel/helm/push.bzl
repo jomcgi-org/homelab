@@ -149,12 +149,13 @@ def _helm_push_impl(ctx):
             "{{CHART_TGZ}}": _rlocationpath(ctx.file.chart, workspace_name),
             "{{REPOSITORY}}": ctx.attr.repository,
             "{{CHART_VERSION_SH}}": chart_version_sh_path,
+            "{{PUBLISHED_VERSION_SH}}": _rlocationpath(ctx.file._published_version_sh, workspace_name),
+            "{{RELEASE_DIGEST}}": _rlocationpath(ctx.file._release_digest, workspace_name),
             "{{CHART_DIR}}": ctx.attr.chart_dir,
-            "{{CHECK_MISSED_BUMP}}": _rlocationpath(ctx.file._check_missed_bump, workspace_name),
         },
     )
 
-    runfiles_files = [ctx.file.chart, ctx.file._check_missed_bump]
+    runfiles_files = [ctx.file.chart, ctx.file._published_version_sh, ctx.file._release_digest]
     if ctx.file._chart_version_sh:
         runfiles_files.append(ctx.file._chart_version_sh)
 
@@ -187,8 +188,12 @@ helm_push = rule(
             default = "//bazel/helm:chart-version.sh",
             allow_single_file = True,
         ),
-        "_check_missed_bump": attr.label(
-            default = "//bazel/helm:check-missed-bump.sh",
+        "_published_version_sh": attr.label(
+            default = "//bazel/helm:published-version.sh",
+            allow_single_file = True,
+        ),
+        "_release_digest": attr.label(
+            default = "//bazel/helm:release-digest.py",
             allow_single_file = True,
         ),
         "_push_template": attr.label(

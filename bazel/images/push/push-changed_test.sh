@@ -104,6 +104,7 @@ if [ "${1:-}" = "run" ]; then
 	echo "$2" >>"$STUB_RUN_LOG"
 	echo "$*" >>"$STUB_ARGV_LOG"
 	echo "push $2" >>"$STUB_ORDER_LOG"
+	git rev-parse --verify --quiet origin/main >"$STUB_MAIN_LOG" 2>/dev/null
 fi
 exit 0
 STUB
@@ -163,6 +164,7 @@ STUB
 	export STUB_ARGV_LOG="$WORK/argv.log"
 	export STUB_PREFLIGHT_LOG="$WORK/preflight.log"
 	export STUB_ORDER_LOG="$WORK/order.log"
+	export STUB_MAIN_LOG="$WORK/main.log"
 	export STUB_VERIFY_ARGV="$WORK/verifier-argv.log"
 	export STUB_VERIFY_TOOLS="$WORK/verifier-tools.log"
 	export STUB_VERIFY_RESULTS="$WORK/verifier-results.log"
@@ -583,6 +585,35 @@ if grep -E -- "^run //bazel/images:push_charts .*--experimental_check_output_fil
 	pass "chart push re-checks remote outputs"
 else
 	fail "chart push re-checks remote outputs" "$(cat "$STUB_ARGV_LOG")"
+fi
+teardown
+
+# 21. Another run writes a chart version to main while this one pushes images.
+#     push.sh.tpl compares with origin/main, so the charts must see that commit.
+setup "$MANIFEST_3" "$ALL_PUBLISHED"
+person=(git -C "$WORK" -c user.name=person -c user.email=person@example.invalid)
+git init --quiet --bare --initial-branch=main "$WORK/origin.git"
+"${person[@]}" init --quiet --initial-branch=main
+"${person[@]}" remote add origin "$WORK/origin.git"
+"${person[@]}" commit --quiet --allow-empty -m "this run"
+"${person[@]}" push --quiet origin main
+"${person[@]}" commit --quiet --allow-empty -m "another run"
+EXPECTED=$("${person[@]}" rev-parse HEAD)
+"${person[@]}" push --quiet "$WORK/origin.git" main
+"${person[@]}" reset --quiet --hard HEAD~1
+OUT=$(run_script)
+if [ "$(cat "$STUB_MAIN_LOG")" = "$EXPECTED" ]; then
+	pass "reads main again before the charts"
+else
+	fail "reads main again before the charts" "$OUT"
+fi
+# Without the remote, the charts compare with the main that the run knows.
+rm -r "$WORK/origin.git"
+if OUT=$(run_script) && [ "$(cat "$STUB_MAIN_LOG")" = "$EXPECTED" ] &&
+	grep -q "WARNING: could not fetch main" <<<"$OUT"; then
+	pass "a failed fetch does not stop the charts"
+else
+	fail "a failed fetch does not stop the charts" "$OUT"
 fi
 teardown
 

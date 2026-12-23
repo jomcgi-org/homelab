@@ -48,8 +48,9 @@ def _emit_yaml_tree(tree, out_path, cmd_lines):
             # :{name}.digest target. Charts reference the image as
             # `repository@digest` so an unchanged image renders an identical
             # Deployment (no spurious rollout on a chart republish); only a real
-            # content change moves the digest. `tag` above is retained for the
-            # missed-bump guard and any label use, but is not the deployed ref.
+            # content change moves the digest. `tag` above is for people and any
+            # label use. It is not the deployed ref, and release-digest.py leaves
+            # it out.
             cmd_lines.append(
                 "echo '{leaf_indent}digest: '\"$(head -1 {digest})\" >> {out}".format(
                     leaf_indent = leaf_indent,

@@ -30,6 +30,8 @@ REPO="ghcr.io/jomcgi/homelab/projects/demo/image"
 EXTRA_REPO="ghcr.io/jomcgi/homelab/projects/extra/image"
 INDEX_DIGEST="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 STALE_DIGEST="sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+# The last field of a chart record. The receipt on main uses it.
+CONTENT="sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 
 pass() { echo "  PASS: $1"; }
 fail() {
@@ -45,7 +47,7 @@ setup() {
 		"$CASE_DIR/bazel-bin/projects/demo/chart" "$CASE_DIR/records"
 	printf 'name: demo\nversion: 1.2.3\n' >"$CASE_DIR/projects/demo/chart/Chart.yaml"
 	printf '%s\n' '//projects/demo/chart:chart.push' >"$CASE_DIR/chart-targets"
-	printf '%s\n' 'projects/demo/chart 1.2.3' >"$CASE_DIR/records/demo"
+	printf '%s\n' "projects/demo/chart 1.2.3 $CONTENT" >"$CASE_DIR/records/demo"
 	: >"$CASE_DIR/results"
 	: >"$CASE_DIR/final.values"
 	: >"$CASE_DIR/bazel-bin/projects/demo/chart/chart.package.tgz"
@@ -131,7 +133,7 @@ cd "$CASE_DIR"
 mkdir -p projects/factory/chart bazel-bin/projects/factory/chart
 printf 'name: factory\n' >projects/factory/chart/Chart.yaml
 echo '//projects/factory/chart:chart.push' >chart-targets
-echo 'projects/factory/chart 1.2.3' >records/factory
+echo "projects/factory/chart 1.2.3 $CONTENT" >records/factory
 factory_archive=bazel-bin/projects/factory/chart/chart.package.tgz
 python3 - "$factory_archive" results "$RUN" "$INDEX_DIGEST" <<'PY'
 import sys
@@ -351,7 +353,7 @@ charts() {
 		mkdir -p "$CASE_DIR/projects/$chart/chart" "$CASE_DIR/bazel-bin/projects/$chart/chart"
 		printf 'name: %s\n' "$chart" >"$CASE_DIR/projects/$chart/chart/Chart.yaml"
 		echo "//projects/$chart/chart:chart.push" >>"$CASE_DIR/chart-targets"
-		echo "projects/$chart/chart 1.0.${#chart}" >"$CASE_DIR/records/$chart"
+		echo "projects/$chart/chart 1.0.${#chart} $CONTENT" >"$CASE_DIR/records/$chart"
 		digest="sha256:$(printf '%s' "$chart" | sha256sum | cut -c1-64)"
 		printf 'image:\n  repository: ghcr.io/jomcgi/homelab/%s\n  digest: %s\n' "$chart" "$digest" |
 			tee "$CASE_DIR/published/$chart-1.0.${#chart}" \
