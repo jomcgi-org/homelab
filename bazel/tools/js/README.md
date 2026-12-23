@@ -10,10 +10,9 @@ its load path.
 
 ## Public API
 
-| Symbol             | Load path                               | Kind  | Purpose                                                   |
-| ------------------ | --------------------------------------- | ----- | --------------------------------------------------------- |
-| `node_modules_tar` | `//bazel/tools/js:node_modules_tar.bzl` | macro | Pack `js_library` node_modules into a tar for apko images |
-| `exec_filegroup`   | `//bazel/tools/js:exec_filegroup.bzl`   | rule  | Pin a dependency to the exec (host) configuration         |
+| Symbol           | Load path                             | Kind | Purpose                                           |
+| ---------------- | ------------------------------------- | ---- | ------------------------------------------------- |
+| `exec_filegroup` | `//bazel/tools/js:exec_filegroup.bzl` | rule | Pin a dependency to the exec (host) configuration |
 
 ## `exec_filegroup`
 
@@ -39,40 +38,13 @@ exec_filegroup(
 The resulting label is then an input of the image's layer, for example a
 `genrule` that packs the built pages into a tar.
 
-## `node_modules_tar`
-
-Packs `js_library` node_modules into a `.tar` file suitable for inclusion in
-apko images. Handles scoped packages and generates `.bin` symlinks from each
-package's `bin` entries.
-
-```python
-load("//bazel/tools/js:node_modules_tar.bzl", "node_modules_tar")
-
-node_modules_tar(
-    name = "node_modules_tar",
-    deps = ["//:claude_code"],
-)
-
-apko_image(
-    name = "my_image",
-    tars = [":node_modules_tar"],
-    ...
-)
-```
-
-| Arg           | Default                       | Purpose                       |
-| ------------- | ----------------------------- | ----------------------------- |
-| `deps`        | required                      | `js_library` targets to pack  |
-| `package_dir` | `/usr/local/lib/node_modules` | Install path inside the image |
-
 ## How it fits the toolchain
 
 ```
 pnpm workspace (pnpm-lock.yaml)
   └── rules_js translates lockfile to Bazel targets
         ├── npm_link_all_packages()  →  :node_modules/* per package
-        ├── exec_filegroup()         →  pins dist to exec config for multi-arch images
-        └── node_modules_tar()       →  packs deps for apko images
+        └── exec_filegroup()         →  pins dist to exec config for multi-arch images
 ```
 
 Each frontend lives in its own pnpm workspace package (a `package.json` at

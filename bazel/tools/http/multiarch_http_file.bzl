@@ -65,7 +65,7 @@ genrule(
         cp $(location :amd64_binary) tmp/{package_dir}/{binary_name}
         chmod 0755 tmp/{package_dir}/{binary_name}
 {extra_cmds}
-        tar -C tmp -czf $@ .
+        tar -C tmp --sort=name --mtime=@0 --mode=u=rwX,go=rX --owner=0 --group=0 --numeric-owner -czf $@ .
     ''',
     visibility = ["//visibility:public"],
 )
@@ -84,7 +84,7 @@ genrule(
         cp $(location :arm64_binary) tmp/{package_dir}/{binary_name}
         chmod 0755 tmp/{package_dir}/{binary_name}
 {extra_cmds}
-        tar -C tmp -czf $@ .
+        tar -C tmp --sort=name --mtime=@0 --mode=u=rwX,go=rX --owner=0 --group=0 --numeric-owner -czf $@ .
     ''',
     visibility = ["//visibility:public"],
 )

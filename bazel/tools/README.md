@@ -12,7 +12,7 @@ Shared Bazel build tooling: rules, wrappers, and helper binaries used across the
 | [hooks](hooks/) | Minimal Claude PreToolUse hooks (prefer `ci`/`bb remote`, CI pipe mask, read-only kubectl, em-dash, constant-change test grep, plans-retired, architecture-doc reminder) | Shell scripts + `sh_test` |
 | [http](http/) | `multiarch_http_file` downloads dual-arch binaries directly or extracts them from archives with `extract_path` and packages them as platform-specific tars for apko images | `//bazel/tools/http:multiarch_http_file.bzl` |
 | [image](image/README.md) | Builds the developer tools OCI image (vendored CLI tools, Node.js, Python, pnpm, prettier) and exposes `multitool_tar`, `node_tar`, and `python_tar` macros | See linked README |
-| [js](js/README.md) | Bazel helpers for frontend builds: `exec_filegroup` and `node_modules_tar` | See linked README |
+| [js](js/README.md) | Bazel helper for frontend builds: `exec_filegroup` | See linked README |
 | [lint](lint/) | Go analyzers registered by `MODULE.bazel` | `//bazel/tools/lint:nogo` |
 | [mandoline](mandoline/) | Private OCI layer rule and its tests | `//bazel/tools/mandoline:private_layer.bzl` |
 | [oci](oci/README.md) | Bazel rules and macros for building and pushing container images: `apko_image`, `go_image`, `py3_image`, and the `OciImageInfo` provider | See linked README |
