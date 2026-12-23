@@ -1,0 +1,49 @@
+# promtool unit tests for direct-delivery.yml (BUILD: rules_test). One sample
+# a minute. relay.yml is loaded to show that only one of the two failure
+# alerts fires.
+rule_files:
+  - direct-delivery.yml
+  - relay.yml
+
+evaluation_interval: 1m
+
+tests:
+  # The relay's webhook works, and one direct post fails at minute 1.
+  - interval: 1m
+    input_series:
+      - series: 'alertmanager_notifications_failed_total{job="alertmanager",integration="discord",reason="other"}'
+        values: "0 1x16"
+      - series: 'alertmanager_notifications_failed_total{job="alertmanager",integration="webhook",reason="other"}'
+        values: "0x17"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: AlertDirectDeliveryFailing
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: AlertDirectDeliveryFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              action: "Read the Alertmanager log for the receiver and the error, then check its Discord webhook."
+              graph: 'sum(increase(alertmanager_notifications_failed_total{job="alertmanager",integration="discord"}[15m]))'
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/AlertDirectDeliveryFailing"
+              summary: "Alertmanager failed to post directly to Discord in the last 15 minutes"
+      - eval_time: 1m
+        alertname: AlertNotificationsFailing
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: AlertDirectDeliveryFailing
+        exp_alerts: []
+  # A failed relay webhook is AlertNotificationsFailing's.
+  - interval: 1m
+    input_series:
+      - series: 'alertmanager_notifications_failed_total{job="alertmanager",integration="discord",reason="other"}'
+        values: "0x5"
+      - series: 'alertmanager_notifications_failed_total{job="alertmanager",integration="webhook",reason="other"}'
+        values: "0+1x5"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AlertDirectDeliveryFailing
+        exp_alerts: []

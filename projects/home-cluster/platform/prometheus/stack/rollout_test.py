@@ -1,6 +1,7 @@
 from datetime import datetime
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -37,6 +38,20 @@ def alertmanager_config(docs):
         if doc["kind"] == "ConfigMap" and doc["metadata"]["name"] == config
     )
     return yaml.safe_load(cm["data"]["alertmanager.yml"])
+
+
+def receivers(config, alertname):
+    # Alertmanager takes the first route that matches, and looks further only
+    # after a route with continue. No match gives the default receiver.
+    found = []
+    for route in config["route"]["routes"]:
+        (matcher,) = route["matchers"]
+        regex, value = re.fullmatch(r'alertname=(~?)"(.+)"', matcher).groups()
+        if re.fullmatch(value if regex else re.escape(value), alertname):
+            found.append(route.get("receiver", config["route"]["receiver"]))
+            if not route.get("continue"):
+                break
+    return found or [config["route"]["receiver"]]
 
 
 def test_receiver_cutover(tmp_path):
@@ -79,6 +94,13 @@ def test_receiver_cutover(tmp_path):
         "matchers": ['alertname="AlertNotificationsFailing"'],
         "receiver": "discord",
     } in config["route"]["routes"]
+    # Each path carries the alert for a failure of the other one.
+    for alertname, receiver in (
+        ("AlertRelayDown", "discord"),
+        ("AlertNotificationsFailing", "discord"),
+        ("AlertDirectDeliveryFailing", "relay"),
+    ):
+        assert receivers(config, alertname) == [receiver], alertname
     assert {
         "matchers": ['alertname=~"FactoryGuardedPush(ProbeFailed|CleanupOverdue)"'],
         "receiver": "delivery-owner",

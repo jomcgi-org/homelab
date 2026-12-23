@@ -2008,13 +2008,15 @@ Prometheus evaluates the rule files in `platform/prometheus/resources/rules/`
 and sends firing alerts to one
 Alertmanager (`resources/alertmanager.yaml`), which forwards them to alert-relay. The relay queries Prometheus for a graph
 and posts it to the homelab Discord channel. Select a firing alert’s title
-to inspect the same query in Grafana Explore. AlertRelayDown goes directly
-from Alertmanager to Discord. The path uses nothing in the hub, so an
-alert arrives while the hub is down. Alertmanager keeps silences in an
+to inspect the same query in Grafana Explore. AlertRelayDown and
+AlertNotificationsFailing go directly from Alertmanager to Discord. If a
+direct post fails, AlertDirectDeliveryFailing reports it through the relay.
+The path uses nothing in the hub, so an alert arrives while the hub is down. Alertmanager keeps silences in an
 emptyDir: a restart forgets them.
 
 | Alert | Rule group |
 | --- | --- |
+| [AlertDirectDeliveryFailing](https://factory-runbooks.jomcgi.dev/AlertDirectDeliveryFailing) | [direct-delivery](platform/prometheus/resources/rules/direct-delivery.md) |
 | [AlertRelayDown](https://factory-runbooks.jomcgi.dev/AlertRelayDown) | [relay](platform/prometheus/resources/rules/relay.md) |
 | [AlertmanagerScrapeDown](https://factory-runbooks.jomcgi.dev/AlertmanagerScrapeDown) | [relay](platform/prometheus/resources/rules/relay.md) |
 | [AlertNotificationsFailing](https://factory-runbooks.jomcgi.dev/AlertNotificationsFailing) | [relay](platform/prometheus/resources/rules/relay.md) |
@@ -2157,6 +2159,9 @@ KUBECONFIG=~/.kube/factory.yaml kubectl -n prometheus port-forward svc/alertmana
 curl -s -X POST -H 'Content-Type: application/json' http://localhost:9093/api/v2/alerts \
   -d '[{"labels":{"alertname":"AlertPathTest"},"annotations":{"summary":"Test relay availability (minimum 1 replica)","graph":"up{job=\"prometheus\"}","threshold":"1","action":"Verify the attached graph.","runbook":"https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/README.md#alertrelaydown"}}]'
 ```
+
+That alert goes through the relay. To test the direct path, set `alertname` to
+`AlertRelayDown`.
 
 Each rule group has its own files in
 [`platform/prometheus/resources/rules/`](platform/prometheus/resources/rules/README.md).
