@@ -35,6 +35,8 @@ py_test(
     srcs = ["campaign_chart_test.py"],
     data = _CHART_DATA + [
         "//projects/grimoire/campaign/deploy:application.yaml",
+        "//projects/grimoire/data/resources:database.yaml",
+        "//projects/grimoire/data/resources:namespace-policy.yaml",
         "//projects/grimoire/data/resources:policy.yaml",
         "//projects/grimoire/data/resources:runtime.yaml",
         "//projects/grimoire/data/resources:storage.yaml",

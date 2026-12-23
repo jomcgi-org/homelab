@@ -47,6 +47,7 @@ exports_files(
 exports_files(
     ["database.yaml"],
     visibility = [
+        "//projects/grimoire/campaign/chart:__pkg__",
         "//projects/home-cluster/platform/cloudnative-pg/tests:__pkg__",
         "//projects/home-cluster/platform/image-audit:__pkg__",
     ],
@@ -61,8 +62,12 @@ exports_files(
     ],
 )
 
-# The campaign chart test checks the ServiceAccounts its pods run as.
+# The campaign chart test checks the ServiceAccounts its pods run as and the
+# memory quota that its pods share with the database.
 exports_files(
-    ["runtime.yaml"],
+    [
+        "namespace-policy.yaml",
+        "runtime.yaml",
+    ],
     visibility = ["//projects/grimoire/campaign/chart:__pkg__"],
 )

@@ -1,8 +1,11 @@
 """Pin the campaign chart: every workload off, one identity for each role."""
 
+import math
 import os
-from pathlib import Path
+import re
 import subprocess
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import yaml
@@ -11,19 +14,24 @@ from grimoire.jobs_main import COMMANDS
 
 CHART = Path(__file__).resolve().parent
 REPO = CHART.parents[3]
+APPLICATION = REPO / "projects/grimoire/campaign/deploy/application.yaml"
 DIGEST = "sha256:" + "0" * 64
 API = "grimoire-campaign"
 PULL_ITEM = "ghcr-imagepull-secret"
 VAULT = "k8s-homelab"
-WORKERS = {
-    "grimoire-embed-play",
-    "grimoire-redact-transcripts",
-    "grimoire-load-chunks",
-    "grimoire-extract-facts",
-    "grimoire-extract-entities",
-    "grimoire-verify-entities",
-    "grimoire-backfill-hierarchy",
+# An operator starts these workers. A CronJob needs a schedule all the same.
+BY_HAND = "0 0 1 1 *"
+# The schedule of each worker and the seconds after which its run is stopped.
+SCHEDULES = {
+    "grimoire-embed-play": ("*/5 * * * *", 240),
+    "grimoire-extract-facts": ("*/10 * * * *", 540),
+    "grimoire-load-chunks": ("0 2 * * *", 600),
+    "grimoire-redact-transcripts": ("32 3 * * *", 600),
+    "grimoire-extract-entities": (BY_HAND, 1500),
+    "grimoire-verify-entities": (BY_HAND, 1500),
+    "grimoire-backfill-hierarchy": (BY_HAND, 1800),
 }
+WORKERS = set(SCHEDULES)
 
 
 def peer(labels, port):
@@ -63,7 +71,7 @@ ISSUER_HOST = "factory-auth.jomcgi.dev"
 RESUMED = {"grimoire-redact-transcripts"}
 
 
-def helm(*values):
+def helm(*values, application=None):
     command = [
         os.environ.get("HELM_BIN", "helm"),
         "template",
@@ -71,18 +79,32 @@ def helm(*values):
         str(CHART),
         "--namespace",
         "grimoire",
+        "--values",
+        "-",
         "--set",
         f"image.digest={DIGEST}",
     ]
     for value in values:
         command += ["--set", value]
-    return subprocess.run(command, capture_output=True, text=True, timeout=120)
+    return subprocess.run(
+        command,
+        input=yaml.safe_dump(application or {}),
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
 
 
-def render(*values):
-    result = helm(*values)
+def render(*values, application=None):
+    result = helm(*values, application=application)
     assert result.returncode == 0, result.stderr
     return [doc for doc in yaml.safe_load_all(result.stdout) if doc]
+
+
+def deployed():
+    """The chart with the values that the Application sets."""
+    source = yaml.safe_load(APPLICATION.read_text())["spec"]["source"]
+    return render(application=source["helm"]["valuesObject"])
 
 
 def by_kind(docs, kind):
@@ -91,6 +113,17 @@ def by_kind(docs, kind):
 
 def kinds(docs):
     return sorted((doc["kind"], doc["metadata"]["name"]) for doc in docs)
+
+
+def pods(docs):
+    """The pod spec of each workload, by name."""
+    found = {API: by_kind(docs, "Deployment")[API]["spec"]["template"]["spec"]}
+    for name, job in by_kind(docs, "CronJob").items():
+        found[name] = job["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    for name, pod in found.items():
+        # The tests look at one container.
+        assert "initContainers" not in pod and len(pod["containers"]) == 1, name
+    return found
 
 
 def peers(rules, selectors):
@@ -123,9 +156,7 @@ def test_the_default_render_starts_no_pod_and_routes_nothing():
 
 
 def test_the_deployed_application_turns_on_the_api_the_lane_and_retention():
-    application = yaml.safe_load(
-        (REPO / "projects/grimoire/campaign/deploy/application.yaml").read_text()
-    )
+    application = yaml.safe_load(APPLICATION.read_text())
     source = application["spec"]["source"]
     assert source["chart"] == "grimoire-campaign"
     assert source["helm"] == {
@@ -150,11 +181,7 @@ def test_the_deployed_application_turns_on_the_api_the_lane_and_retention():
     assert values["workers"]["suspend"] is True
     assert values["workers"]["resume"] == []
     assert values["browser"]["origin"] == ""
-    docs = render(
-        "api.replicas=1",
-        "browser.origin=https://grimoire.jomcgi.dev",
-        *(f"workers.resume[{i}]={name}" for i, name in enumerate(sorted(RESUMED))),
-    )
+    docs = deployed()
     assert by_kind(docs, "Deployment")[API]["spec"]["replicas"] == 1
     assert {
         name
@@ -217,6 +244,15 @@ def test_the_feature_switches_are_off():
         f"https://{ISSUER_HOST}/application/o/grimoire/jwks/"
     )
     assert env["GRIMOIRE_AUTH_ORIGIN"] == f"https://{ISSUER_HOST}"
+    assert env["GRIMOIRE_AUTH_AUDIENCE"] == "grimoire-friends"
+
+
+def test_account_logins_need_the_audience_of_the_friends_client():
+    (container,) = pods(render("platformAuth.enforcementEnabled=true"))[API][
+        "containers"
+    ]
+    env = {item["name"]: item.get("value") for item in container["env"]}
+    assert env["PLATFORM_AUTH_LOGIN_AUDIENCE"] == "grimoire-friends"
 
 
 def test_the_api_runs_as_grimoire_api_with_its_login():
@@ -255,14 +291,88 @@ def test_the_api_runs_as_grimoire_api_with_its_login():
         assert name not in rendered
 
 
-def storage():
-    return [
-        doc
-        for doc in yaml.safe_load_all(
-            (REPO / "projects/grimoire/data/resources/storage.yaml").read_text()
-        )
-        if doc
+def data_resources(name):
+    path = REPO / "projects/grimoire/data/resources" / name
+    return [doc for doc in yaml.safe_load_all(path.read_text()) if doc]
+
+
+def test_every_database_connection_uses_tls():
+    for name, pod in pods(deployed()).items():
+        (container,) = pod["containers"]
+        values = [str(item.get("value")) for item in container["env"]]
+        urls = [value for value in values if value.startswith("postgres")]
+        assert urls, name
+        for url in urls:
+            mode = parse_qs(urlsplit(url).query).get("sslmode")
+            assert mode in (["require"], ["verify-ca"], ["verify-full"]), (name, url)
+
+
+def test_every_scratch_folder_has_a_limit():
+    for name, pod in pods(deployed()).items():
+        limits = [
+            volume["emptyDir"].get("sizeLimit")
+            for volume in pod["volumes"]
+            if "emptyDir" in volume
+        ]
+        # The kubelet applies no limit for an empty value or for 0.
+        assert limits and not {None, "", 0, "0"} & set(limits), (name, limits)
+
+
+def test_a_rollout_waits_for_the_new_api():
+    # Without a strategy, the old pod stops when the new one is ready.
+    assert "strategy" not in by_kind(deployed(), "Deployment")[API]["spec"]
+    (container,) = pods(deployed())[API]["containers"]
+    assert container["ports"] == [{"name": "http", "containerPort": 8080}]
+    for probe in ("readinessProbe", "livenessProbe"):
+        check = container[probe].get("tcpSocket") or container[probe].get("httpGet")
+        assert check and check["port"] == "http", probe
+
+
+def amount(quantity):
+    number, unit = re.fullmatch(r"([\d.]+)([A-Za-z]*)", str(quantity)).groups()
+    return float(number) * {"": 1, "m": 0.001, "Mi": 2**20, "Gi": 2**30}[unit]
+
+
+@pytest.mark.parametrize(
+    "resource", ["limits.memory", "requests.memory", "requests.cpu"]
+)
+def test_a_rollout_fits_the_quota(resource):
+    """The new API pod starts beside the old one, and waits without room for it.
+
+    So the quota has room for both, the database and the scheduled workers. The
+    setup jobs and the corpus API are not in the sum.
+    """
+    docs = deployed()
+    replicas = by_kind(docs, "Deployment")[API]["spec"]["replicas"]
+    (database,) = [
+        doc["spec"]
+        for doc in data_resources("database.yaml")
+        if doc["kind"] == "Cluster"
     ]
+    (quota,) = [
+        doc["spec"]["hard"]
+        for doc in data_resources("namespace-policy.yaml")
+        if doc["kind"] == "ResourceQuota"
+    ]
+    kind, name = resource.split(".")
+    used = {
+        "database": database["instances"] * amount(database["resources"][kind][name])
+    }
+    for workload, pod in pods(docs).items():
+        # Kubernetes starts a quarter of the replicas more, rounded up.
+        count = replicas + math.ceil(replicas / 4) if workload == API else 1
+        if SCHEDULES.get(workload, [""])[0] != BY_HAND:
+            (container,) = pod["containers"]
+            used[workload] = count * amount(container["resources"][kind][name])
+    assert sum(used.values()) <= amount(quota[resource]), used
+
+
+def test_a_worker_run_ends_before_the_next_one_starts():
+    for name, job in by_kind(deployed(), "CronJob").items():
+        limit = job["spec"]["jobTemplate"]["spec"]["activeDeadlineSeconds"]
+        assert (job["spec"]["schedule"], limit) == SCHEDULES[name], name
+        # A run that an operator starts can still be busy.
+        assert job["spec"]["concurrencyPolicy"] == "Forbid", name
 
 
 def test_the_api_key_writes_the_handout_bucket():
@@ -275,7 +385,7 @@ def test_the_api_key_writes_the_handout_bucket():
     (source, _) = container["envFrom"]
     name = source["secretRef"]["name"]
     assert "prefix" not in source
-    docs = storage()
+    docs = data_resources("storage.yaml")
     claims = [
         doc["data"]
         for doc in docs
@@ -301,12 +411,8 @@ def test_the_api_key_writes_the_handout_bucket():
 
 def test_the_chart_owns_the_pull_secret_its_pods_name():
     docs = render()
-    pods = [by_kind(docs, "Deployment")[API]["spec"]["template"]["spec"]] + [
-        cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"]
-        for cronjob in by_kind(docs, "CronJob").values()
-    ]
-    for pod in pods:
-        assert pod["imagePullSecrets"] == [{"name": PULL_ITEM}]
+    for name, pod in pods(docs).items():
+        assert pod["imagePullSecrets"] == [{"name": PULL_ITEM}], name
     item = by_kind(docs, "OnePasswordItem")[PULL_ITEM]
     path = f"vaults/{VAULT}/items/ghcr-read-permissions"
     assert item["metadata"]["namespace"] == "grimoire"
@@ -335,8 +441,10 @@ def test_each_worker_runs_one_job_as_grimoire_worker(name):
     assert container["image"] == (
         f"ghcr.io/jomcgi/homelab/projects/grimoire/campaign@{DIGEST}"
     )
-    # serve.py hands "jobs <command>" to grimoire.jobs_main.
-    assert container["args"][:2] == ["jobs", name]
+    # serve.py hands "jobs <command>" to grimoire.jobs_main. Only the verifier knows
+    # --dry-run, and it does not start without it.
+    dry_run = ["--dry-run"] if name == "grimoire-verify-entities" else []
+    assert container["args"] == ["jobs", name, *dry_run]
     assert name in COMMANDS
     env = {item["name"]: item for item in container["env"]}
     assert env["DATABASE_PASSWORD"]["valueFrom"]["secretKeyRef"] == {
@@ -362,14 +470,6 @@ def test_fact_extraction_claims_nothing():
     ]
     env = {item["name"]: item.get("value") for item in container["env"]}
     assert env["GRIMOIRE_FACT_LIMIT"] == "0"
-
-
-def test_the_verifier_only_reports():
-    cronjob = by_kind(render(), "CronJob")["grimoire-verify-entities"]
-    (container,) = cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"][
-        "containers"
-    ]
-    assert container["args"] == ["jobs", "grimoire-verify-entities", "--dry-run"]
 
 
 def test_the_api_trusts_the_internal_auth_ca_bundle():
@@ -476,16 +576,7 @@ def test_no_policy_widens_to_the_world():
 
 
 def test_the_service_account_policies_exist_and_separate_the_roles():
-    shared = by_kind(
-        [
-            doc
-            for doc in yaml.safe_load_all(
-                (REPO / "projects/grimoire/data/resources/policy.yaml").read_text()
-            )
-            if doc
-        ],
-        "CiliumNetworkPolicy",
-    )
+    shared = by_kind(data_resources("policy.yaml"), "CiliumNetworkPolicy")
     for account in ("grimoire-api", "grimoire-worker"):
         assert shared[account]["spec"]["endpointSelector"] == {
             "matchLabels": {"io.cilium.k8s.policy.serviceaccount": account}
@@ -499,13 +590,7 @@ def test_the_service_account_policies_exist_and_separate_the_roles():
             ],
         }
     }
-    accounts = [
-        doc["metadata"]["name"]
-        for doc in yaml.safe_load_all(
-            (REPO / "projects/grimoire/data/resources/runtime.yaml").read_text()
-        )
-        if doc and doc["kind"] == "ServiceAccount"
-    ]
+    accounts = by_kind(data_resources("runtime.yaml"), "ServiceAccount")
     assert {"grimoire-api", "grimoire-worker"} <= set(accounts)
 
 
