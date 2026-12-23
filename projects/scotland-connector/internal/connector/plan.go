@@ -433,6 +433,21 @@ type rankedNight struct {
 	score float64
 }
 
+// undecidedNote is the note of a night whose best site is unknown. It names that
+// site when others are ruled out. It also gives the warnings at the nearest
+// site, because the best one can be in another warning region.
+func undecidedNote(ds *stars.Dataset, q PlanQuery, night int32, screen *warningScreen, best NightOption, othersRuledOut bool) string {
+	note := best.Why
+	if othersRuledOut {
+		note = fmt.Sprintf("At site %s, %.1f km away: %s", best.SiteID, best.FromPointKm, best.Why)
+	}
+	near, km := ds.Nearest(q.Lat, q.Lon, q.RadiusKm)
+	if _, warning := screen.apply(near.WarningRegion, night, true, verdict.Unknown, ""); !strings.Contains(note, warning) {
+		note += fmt.Sprintf(" At site %s, %.1f km away:%s", near.ID, km, warning)
+	}
+	return note
+}
+
 // planNights is the night's best dark-sky sites near the point, kept at least
 // siteSpacingKm apart so the options are different places.
 func planNights(ds *stars.Dataset, q PlanQuery, night int32, now time.Time, screens ...*warningScreen) ([]NightOption, string) {
@@ -479,11 +494,10 @@ func planNights(ds *stars.Dataset, q PlanQuery, night int32, now time.Time, scre
 		return out, ""
 	}
 	best := ranked[0].o
-	if best.Verdict == verdict.Unknown && ranked[len(ranked)-1].o.Verdict == verdict.No {
-		// One uncertain site does not speak for the cloudy ones around it.
-		return nil, fmt.Sprintf("At site %s, %.1f km away: %s", best.SiteID, best.FromPointKm, best.Why)
+	if best.Verdict == verdict.Unknown {
+		return nil, undecidedNote(ds, q, night, screen, best, ranked[len(ranked)-1].o.Verdict == verdict.No)
 	}
-	if best.Verdict == verdict.Unknown || screen != nil || !stars.GetsDark(night, q.Lat, q.Lon) {
+	if screen != nil || !stars.GetsDark(night, q.Lat, q.Lon) {
 		return nil, best.Why
 	}
 	return nil, fmt.Sprintf("Cloudy at every dark-sky site within %.0f km.", q.RadiusKm) + " At the requested point: " + stars.MoonAdvice(q.Lat, q.Lon, night, now)

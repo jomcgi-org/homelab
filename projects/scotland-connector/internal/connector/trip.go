@@ -410,8 +410,12 @@ func nightOption(ds *stars.Dataset, w *stars.Window, night int32, now time.Time,
 // nightRank is the rank of nightOption's verdict, for the search to apply to
 // every site before it keeps the best few.
 func nightRank(ds *stars.Dataset, night int32, screen *warningScreen) func(*stars.Site, *stars.NightWindow) int {
+	from, until := warningBounds(night, true)
 	return func(site *stars.Site, n *stars.NightWindow) int {
-		v, _ := screen.apply(site.WarningRegion, night, true, ds.NightVerdict(site, n, night), "")
+		v := ds.NightVerdict(site, n, night)
+		if screen != nil {
+			v, _ = screen.assess(site.WarningRegion, from, until, v, "")
+		}
 		return v.Rank()
 	}
 }

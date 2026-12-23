@@ -1,6 +1,7 @@
 package stars
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -98,6 +99,41 @@ func TestNightWording(t *testing.T) {
 	late := time.Date(2026, 10, 20, 23, 30, 0, 0, time.UTC)
 	if a := ds.AssessNight(&Site{ForecastFetchedAt: ds.HourlyUntil.Add(-48 * time.Hour)}, &NightWindow{}, night, late, nil); a.Verdict != verdict.No || !strings.HasPrefix(a.Why, "No clear hour left tonight.") {
 		t.Errorf("night in progress: %s %q", a.Verdict, a.Why)
+	}
+}
+
+// At Aviemore the moon is 72% lit and sets soon after midnight UTC on 21
+// October. In March it is in the evening sky, 4% lit on the 20th and 10.4% on
+// the 21st.
+func TestMoonlessHours(t *testing.T) {
+	aviemore, lerwick := [2]float64{57.19, -3.83}, [2]float64{60.15, -1.15}
+	for _, tc := range []struct {
+		name string
+		at   string
+		site [2]float64
+		dark bool
+		want bool
+	}{
+		{"moon is up", "2026-10-21T00:00:00Z", aviemore, true, false},
+		{"moon has set an hour later", "2026-10-21T01:00:00Z", aviemore, true, true},
+		{"moon has set further north", "2026-10-21T00:00:00Z", lerwick, true, true},
+		{"moon has set in twilight", "2026-10-21T01:00:00Z", aviemore, false, false},
+		{"thin crescent is up", "2026-03-20T20:00:00Z", aviemore, true, true},
+		{"crescent of more than 10% is up", "2026-03-21T20:00:00Z", aviemore, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The other site has its own moon, and one more hour after this one.
+			body := fmt.Sprintf(`{"sites":[
+			  {"id":"other","lat":54.6,"lon":-8,"best_hours":[{"time":%q,"dark":true},{"time":"2026-12-25T00:00:00Z","dark":true}]},
+			  {"id":"site","lat":%f,"lon":%f,"best_hours":[{"time":%q,"dark":%t}]}]}`, tc.at, tc.site[0], tc.site[1], tc.at, tc.dark)
+			ds, err := Parse([]byte(body), []byte(`{"sites":[]}`), "v")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := ds.Sites[1].Hours[0].Moonless; got != tc.want {
+				t.Errorf("moonless = %t, want %t", got, tc.want)
+			}
+		})
 	}
 }
 
