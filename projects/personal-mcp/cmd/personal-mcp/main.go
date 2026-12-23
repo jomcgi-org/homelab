@@ -1,12 +1,14 @@
 // Command personal-mcp serves cluster-internal, read-only Home Assistant MCP
 // tools on port 8080 (POST /mcp) and internal health probes on port 9090
-// (/healthz, /readyz). Callers are authenticated by Substrate actor JWTs
-// injected by Substrate's egress gateway.
+// (/healthz, /readyz). GRIMOIRE_DATABASE_URL adds the campaign_sessions tool.
+// Callers are authenticated by Substrate actor JWTs injected by Substrate's
+// egress gateway.
 package main
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -38,6 +40,8 @@ type config struct {
 	Audience         string
 	CAFile           string
 	Atespaces        []string
+	// GrimoireDatabaseURL is optional and holds a password: never log it.
+	GrimoireDatabaseURL string
 }
 
 func envList(name string) []string {
@@ -60,6 +64,8 @@ func loadConfig() (config, error) {
 		Audience:         strings.TrimSpace(os.Getenv("ACTOR_JWT_AUDIENCE")),
 		CAFile:           strings.TrimSpace(os.Getenv("ACTOR_JWT_CA_FILE")),
 		Atespaces:        envList("ACTOR_JWT_ATESPACES"),
+
+		GrimoireDatabaseURL: strings.TrimSpace(os.Getenv("GRIMOIRE_DATABASE_URL")),
 	}
 	if cfg.Addr == "" {
 		cfg.Addr = ":8080"
@@ -103,14 +109,25 @@ func newAdminMux(ready *atomic.Bool) *http.ServeMux {
 	return mux
 }
 
-func newMCPMux(reader *personalmcp.Reader, verifier personalmcp.Verifier, log *slog.Logger) *http.ServeMux {
-	mux := http.NewServeMux()
-	mux.Handle("/mcp", &personalmcp.Handler{
-		Reader:   reader,
+func newMCPMux(cfg config, verifier personalmcp.Verifier, log *slog.Logger) (*http.ServeMux, error) {
+	handler := &personalmcp.Handler{
+		Reader: &personalmcp.Reader{
+			BaseURL: cfg.HomeAssistantURL,
+			Token:   cfg.HomeAssistantTok,
+		},
 		Verifier: verifier,
 		Log:      log,
-	})
-	return mux
+	}
+	if cfg.GrimoireDatabaseURL != "" {
+		campaigns, err := personalmcp.OpenCampaigns(cfg.GrimoireDatabaseURL)
+		if err != nil {
+			return nil, fmt.Errorf("GRIMOIRE_DATABASE_URL: %w", err)
+		}
+		handler.Campaigns = campaigns
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", handler)
+	return mux, nil
 }
 
 func run(log *slog.Logger) error {
@@ -132,19 +149,18 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	go verifier.Run(ctx)
-
-	reader := &personalmcp.Reader{
-		BaseURL: cfg.HomeAssistantURL,
-		Token:   cfg.HomeAssistantTok,
+	mcpMux, err := newMCPMux(cfg, verifier, log)
+	if err != nil {
+		return err
 	}
+	go verifier.Run(ctx)
 
 	var ready atomic.Bool
 	ready.Store(true)
 
 	mcpSrv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           newMCPMux(reader, verifier, log),
+		Handler:           mcpMux,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       time.Minute,
 		WriteTimeout:      time.Minute,
@@ -174,6 +190,7 @@ func run(log *slog.Logger) error {
 		"admin_addr", cfg.AdminAddr,
 		"atespaces", cfg.Atespaces,
 		"audience", cfg.Audience,
+		"campaign_sessions", cfg.GrimoireDatabaseURL != "",
 	)
 
 	var serveErr error

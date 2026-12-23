@@ -16,7 +16,7 @@ flowchart LR
 
 | Component | Role | Code | Pin | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- | --- |
-| `personal-mcp` | Stateless MCP JSON-RPC handler, redaction, 48 KiB response cap, Home Assistant REST reader | `projects/personal-mcp/` | chart `0.1.0` | Home Assistant entity states and attributes; verified caller tool arguments | `HOME_ASSISTANT_TOKEN` (from Secret `personal-mcp-home-assistant`) |
+| `personal-mcp` | Stateless MCP JSON-RPC handler, redaction, 48 KiB response cap, Home Assistant REST reader, Grimoire session reader | `projects/personal-mcp/` | chart `0.1.0` | Home Assistant entity states and attributes; verified caller tool arguments | `HOME_ASSISTANT_TOKEN` (from Secret `personal-mcp-home-assistant`) |
 | `cmd` | Entrypoint (`cmd/personal-mcp`) wiring env config, `actorjwt` verifier, MCP listener on `:8080`, and admin probe listener on `:9090` | `projects/personal-mcp/cmd/personal-mcp/` | image built by `//projects/personal-mcp/image:image` | Environment configuration; HTTP requests on `:8080` and `:9090` | `HOME_ASSISTANT_TOKEN` (in memory from env) |
 
 ## Trust boundaries and controls
@@ -27,6 +27,7 @@ Every control below is `staged off` with `replicas: 0` until activation.
 - **Network isolation (`staged off`).** `CiliumNetworkPolicy` admits ingress to port 8080 only from pods labeled `app: atenet-egress` in namespace `ate-system`. Egress reaches only Home Assistant (`home-assistant/home-assistant:8123`) and Substrate's actor JWT issuer (`ate-system/ate-idp-server:8443`). CoreDNS egress comes from the cluster baseline policy. The gateway's own policy (`projects/home-cluster/platform/substrate/resources/network-policy.yaml`) reaches port 8080 and no other port of this service.
 - **Caller authentication (`staged off`).** `/mcp` rejects any request with an `Origin` header (`403`) and verifies the Substrate actor JWT against `ACTOR_JWT_ISSUER`, `ACTOR_JWT_AUDIENCE` (`personal-mcp`), and the non-empty `ACTOR_JWT_ATESPACES` allowlist. The deployment allows Bosun's homelab atespace only (`HOME-1936-1`). The Discord bridge gives the egress rule only to turns of the homelab server (`projects/factory/discord/mcp_servers.go`), so a turn of another server has no route and no valid token.
 - **Read-only Home Assistant access (`staged off`).** The client calls only `GET $HOME_ASSISTANT_URL/api/states` with redirects disabled. It exposes three read-only tools: `home_state`, `heating_status`, and `home_faults`.
+- **Read-only Grimoire access (`staged off`).** The service lists `campaign_sessions` only when `GRIMOIRE_DATABASE_URL` is set, and the chart does not set it. The reader (`projects/personal-mcp/campaigns.go`) names three columns of the view `reporting.campaign_sessions`: `campaign`, `started_at` and `ended_at`. It binds each filter as a value and runs in a read-only transaction with a 10-second statement timeout, at most 200 rows and two connections.
 - **Output sanitization (`staged off`).** Every tool answer passes `RedactValue` to strip secret-shaped strings and secret-named attribute keys, then truncates at 48 KiB on a UTF-8 boundary.
 - **Admin port separation (`staged off`).** `/healthz` and `/readyz` listen only on port 9090, which the ClusterIP Service omits.
 
@@ -41,7 +42,8 @@ Decided and not yet live.
 | Activate `personal-mcp` after creating 1Password item `personal-mcp-home-assistant` | [HOME-1935](https://factory-plan.jomcgi.dev/factory/issue/HOME-1935) | `staged off` behind `replicas: 0` and `homeAssistant.onepassword.enabled: false` |
 | Allowlist Bosun homelab atespace to call `personal-mcp` | [HOME-1936](https://factory-plan.jomcgi.dev/factory/issue/HOME-1936) | `staged off`: no turn runs in the homelab atespace until `serverAgents` routes the homelab server there |
 | Give Bosun's v2 turns an MCP client | [HOME-2501](https://factory-plan.jomcgi.dev/factory/issue/HOME-2501) | `designed` |
-| Add `SELECT`-only Trips and Grimoire readers | [HOME-1937](https://factory-plan.jomcgi.dev/factory/issue/HOME-1937) | `designed` |
+| Give the Grimoire reader its view, `SELECT`-only login, connection string and network route | [HOME-1937](https://factory-plan.jomcgi.dev/factory/issue/HOME-1937) | `staged off`: the reader exists and the chart gives it no database |
+| Add a `SELECT`-only Trips reader after the Trips database returns ([HOME-554](https://factory-plan.jomcgi.dev/factory/issue/HOME-554)) | [HOME-1937](https://factory-plan.jomcgi.dev/factory/issue/HOME-1937) | `designed` |
 | Review any future external ingress proposal separately | [HOME-1938](https://factory-plan.jomcgi.dev/factory/issue/HOME-1938) | `designed` |
 
 ## Decision history

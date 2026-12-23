@@ -18,6 +18,7 @@ ci test -- //projects/personal-mcp/...  # run Go unit tests, image build, and He
 | `personal-mcp-home-assistant` | 1Password vault `k8s-homelab`, item `personal-mcp-home-assistant` (field `token`) | Authenticates `GET /api/states` calls to Home Assistant |
 | `actorJwt.atespaces` | [deploy/application.yaml](deploy/application.yaml) (Bosun's homelab atespace); the [chart default](chart/values.yaml#L50-L56) is an empty list | Allowlists Substrate atespaces that may call `POST /mcp` |
 | `homeAssistant.url` | `projects/personal-mcp/chart/values.yaml` | In-cluster Home Assistant API base URL |
+| `GRIMOIRE_DATABASE_URL` | Not set by the chart yet ([HOME-1937](https://factory-plan.jomcgi.dev/factory/issue/HOME-1937)) | Turns on `campaign_sessions`. Its login can select from the view `reporting.campaign_sessions` and nothing else |
 
 ## Operate
 
