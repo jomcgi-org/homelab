@@ -185,6 +185,20 @@ def test_callee_in_another_package_file_is_read(tree):
     )
 
 
+def test_a_method_and_a_function_of_one_name_are_two_callees(tree):
+    (tree.root / "p").mkdir()
+    (tree.root / "p/p.go").write_text(
+        "package p\n\n"
+        "func (s *S) run() { s.load(); load() }\n\n"
+        "func (s *S) load() { first() }\n\n"
+        "func load() { second() }\n"
+    )
+    anchor = manifest_lib.Anchor("Run", "action", "p/p.go", "S.run")
+    callees = drift.Hasher(tree).state(anchor).callees
+    assert sorted(callees) == ["S.load", "load"]
+    assert callees["S.load"] != callees["load"]
+
+
 @pytest.mark.parametrize("replacement", ["return false", ""])
 def test_full_tree_observe_reports_unanchored_helper_drift(tree, replacement, capsys):
     helper = tree.root / DATA / "anchors/helper.go"
@@ -593,6 +607,8 @@ CODE, STRING, COMMENT = "code", "string", "comment"
         ("py", [(CODE, "a // b "), (COMMENT, "# 'c"), (CODE, "\n")]),
         ("py", [(STRING, '"""a"\n\\""""'), (CODE, "b")]),
         ("py", [(STRING, "'''a\n\"'''"), (STRING, "''"), (CODE, "b")]),
+        ("py", [(STRING, '""""""'), (CODE, "b")]),
+        ("py", [(STRING, "'a"), (CODE, "\nb")]),
         ("py", [(STRING, '"""a\n"" # b')]),
     ],
 )
