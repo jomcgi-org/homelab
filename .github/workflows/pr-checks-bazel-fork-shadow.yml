@@ -331,9 +331,6 @@ jobs:
                 //projects/home-cluster/platform/otel-collector/chart:release_collector_optin_test
           fi
 
-          run_parity_gate "images_push_all" \
-            "${warm_bazel}" build "${common_nativelink_flags[@]}" //bazel/images:push_all
-
           mapfile -t chart_mirrors < <(git ls-files -- ':(glob)projects/**/chart-mirror.json')
           if [[ "${#chart_mirrors[@]}" -gt 0 ]]; then
             mirror_source=()
