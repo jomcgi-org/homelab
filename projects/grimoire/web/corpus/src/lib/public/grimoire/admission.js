@@ -58,6 +58,8 @@ export async function admit(turnstileToken, fetchImpl = fetch) {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ token: turnstileToken }),
+    // A stalled service must not leave the gate at "Verifying…".
+    signal: AbortSignal.timeout(15_000),
   });
   return { ok: resp.ok, status: resp.status };
 }

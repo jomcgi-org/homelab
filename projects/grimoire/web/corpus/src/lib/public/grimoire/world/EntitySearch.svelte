@@ -43,6 +43,7 @@
   let items = $state([]);
   let open = $state(false);
   let loading = $state(false);
+  let failed = $state(false);
   // Active option index into the FLAT results list for keyboard nav; -1 = none.
   let activeIdx = $state(-1);
 
@@ -77,15 +78,17 @@
   }
 
   async function runSearch() {
+    // First of all: a late answer must not open the list of a cleared search.
+    inFlight?.abort();
+    inFlight = null;
+    loading = false;
+    failed = false;
     // An empty query with no type chip is not a useful dropdown (it would list
     // the whole degree-ordered corpus); require either some text or a type.
     if (!q.trim() && !type) {
-      items = [];
-      open = false;
-      activeIdx = -1;
+      clear();
       return;
     }
-    inFlight?.abort();
     const ctrl = new AbortController();
     inFlight = ctrl;
     loading = true;
@@ -101,14 +104,24 @@
       open = true;
       activeIdx = items.length ? 0 : -1;
     } catch {
-      // Aborted or failed: leave the last results in place rather than
-      // flickering the dropdown empty on every superseded keystroke.
+      // Aborted: leave the last results in place rather than flickering the
+      // dropdown empty on every superseded keystroke. Failed: they belong to
+      // another text, and Enter would choose one of them.
+      if (ctrl.signal.aborted) return;
+      clear();
+      failed = true;
     } finally {
       if (inFlight === ctrl) {
         inFlight = null;
         loading = false;
       }
     }
+  }
+
+  function clear() {
+    items = [];
+    open = false;
+    activeIdx = -1;
   }
 
   function onInput() {
@@ -246,6 +259,9 @@
       </ul>
     {/if}
   </div>
+  {#if failed}
+    <p class="search-failed" role="alert">Search failed. Try again.</p>
+  {/if}
 
   <div
     class="chips"
@@ -306,6 +322,11 @@
 
   .search-input:focus-visible {
     border-color: var(--accent-ink);
+  }
+
+  .search-failed {
+    font-size: 14px;
+    color: var(--ink-2);
   }
 
   .spin {

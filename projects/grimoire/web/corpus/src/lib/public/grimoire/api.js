@@ -12,22 +12,21 @@ import { corpusFetch } from "./admission.js";
 export const API = "/api/grimoire";
 
 export async function apiFetch(path, options = {}) {
+  // Bound every corpus read so a stalled request never hangs the reader, also
+  // when the caller can stop it.
+  const limit = AbortSignal.timeout(15_000);
   const res = await corpusFetch(`${API}${path}`, {
     ...options,
     headers: options.body ? { "Content-Type": "application/json" } : undefined,
-    // Bound every corpus read so a stalled request never hangs the reader.
-    signal: options.signal ?? AbortSignal.timeout(15_000),
+    signal: options.signal ? AbortSignal.any([options.signal, limit]) : limit,
   });
-  let body = null;
-  try {
-    body = await res.json();
-  } catch {
-    body = null;
-  }
   if (!res.ok) {
-    throw new Error(body?.detail ?? `request failed (${res.status})`);
+    const problem = await res.json().catch(() => null);
+    throw new Error(problem?.detail ?? `request failed (${res.status})`);
   }
-  return body;
+  // An answer that is cut off or is no JSON throws here. A caller must not
+  // take it for an empty one.
+  return await res.json();
 }
 
 // Attribution the open licenses (CC BY 4.0 / ORC) require whenever a book's

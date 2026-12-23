@@ -164,13 +164,20 @@ export function installChallenge(target = window) {
     document.head.append(slot);
   }
   slot.content = "fixture-site";
+  const button = document.createElement("button");
+  button.textContent = "Solve fixture challenge";
   target.turnstile = {
     render(element, options) {
-      const button = document.createElement("button");
-      button.textContent = "Solve fixture challenge";
-      button.onclick = () => options.callback("fixture-token");
+      // Like the vendor's widget, it solves again only after a reset.
+      button.onclick = () => {
+        button.disabled = true;
+        options.callback("fixture-token");
+      };
       element.append(button);
       return "fixture-widget";
+    },
+    reset(id) {
+      if (id === "fixture-widget") button.disabled = false;
     },
     remove() {},
   };

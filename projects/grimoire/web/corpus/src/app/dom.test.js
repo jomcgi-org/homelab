@@ -31,6 +31,7 @@ const expected = {
   explore: "Mira of the Lantern",
 };
 const ADMISSION = { path: "/api/grimoire/admission", method: "POST" };
+const CHALLENGE = "https://challenges.cloudflare.com/turnstile/v0/api.js";
 
 async function settle() {
   for (let turn = 0; turn < 3; turn += 1) {
@@ -45,13 +46,26 @@ async function show(path, state = "normal") {
   component = mount(App, { target });
   await settle();
 }
-async function admit() {
-  const button = [...target.querySelectorAll("button")].find(
-    (el) => el.textContent === "Solve fixture challenge",
+const button = (text) =>
+  [...target.querySelectorAll("button")].find(
+    (el) => el.textContent.trim() === text,
   );
-  expect(button).toBeTruthy();
-  button.click();
+const challengeScripts = () => [
+  ...document.querySelectorAll(`script[src="${CHALLENGE}"]`),
+];
+async function press(text) {
+  expect(button(text), text).toBeTruthy();
+  button(text).click();
   await settle();
+}
+const admit = () => press("Solve fixture challenge");
+/** A page without the challenge, whose script element the test controls. */
+function challengeScript() {
+  delete window.turnstile;
+  const script = document.createElement("script");
+  script.src = CHALLENGE;
+  document.head.append(script);
+  return script;
 }
 beforeEach(() => {
   target = document.createElement("div");
@@ -90,6 +104,7 @@ afterEach(async () => {
   if (component) await unmount(component);
   component = null;
   target.remove();
+  for (const script of challengeScripts()) script.remove();
   expireAdmission();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -146,6 +161,8 @@ describe("corpus view DOM", () => {
 
   it("stays admitted across views and navigates without a reload", async () => {
     await show(paths.library);
+    // The page has the challenge already.
+    expect(challengeScripts()).toEqual([]);
     await admit();
     const link = target.querySelector('a[href="/world"]');
     expect(link).toBeTruthy();
@@ -163,6 +180,79 @@ describe("corpus view DOM", () => {
     await admit();
     expect(target.textContent).toContain("Verification failed");
     expect(requests).toEqual([ADMISSION]);
+  });
+
+  it("says so when the admission request is lost", async () => {
+    await show(paths.library);
+    globalThis.fetch = async () => {
+      throw new TypeError("connection lost");
+    };
+    await admit();
+    expect(target.textContent).toContain("Verification failed");
+    requests = installNetwork();
+    await press("Try again");
+    await admit();
+    expect(target.textContent).toContain("The Lantern Atlas");
+  });
+
+  it("solves a new challenge after a rejected admission", async () => {
+    await show(paths.library, "rejected");
+    await admit();
+    // The widget keeps still: no request goes out until the user asks.
+    expect(button("Solve fixture challenge").disabled).toBe(true);
+    await press("Try again");
+    expect(target.textContent).not.toContain("Verification failed");
+    expect(requests).toEqual([ADMISSION]);
+    requests = installNetwork();
+    await admit();
+    expect(target.textContent).toContain("The Lantern Atlas");
+  });
+
+  it.each(["error", "load"])(
+    "loads the challenge again when its script ends with %s and no challenge",
+    async (ending) => {
+      const dead = challengeScript();
+      await show(paths.library);
+      expect(target.textContent).not.toContain("Verification failed");
+      dead.dispatchEvent(new Event(ending));
+      await settle();
+      expect(target.textContent).toContain("Verification failed");
+      expect(dead.isConnected).toBe(false);
+
+      // The next element brings the challenge.
+      const loaded = [];
+      const onLoad = (event) => {
+        loaded.push(event.target.src);
+        installChallenge();
+      };
+      document.addEventListener("load", onLoad, { capture: true, once: true });
+      await press("Try again");
+      expect(loaded).toEqual([CHALLENGE]);
+      expect(target.textContent).not.toContain("Verification failed");
+      await admit();
+      expect(target.textContent).toContain("The Lantern Atlas");
+    },
+  );
+
+  it("uses the script that another page already asked for", async () => {
+    const script = challengeScript();
+    await show(paths.library);
+    expect(challengeScripts()).toHaveLength(1);
+    installChallenge();
+    script.dispatchEvent(new Event("load"));
+    await settle();
+    expect(script.isConnected).toBe(true);
+    await admit();
+    expect(target.textContent).toContain("The Lantern Atlas");
+  });
+
+  it("stops waiting for the script when the user leaves", async () => {
+    const script = challengeScript();
+    await show(paths.library);
+    await unmount(component);
+    component = null;
+    script.dispatchEvent(new Event("error"));
+    expect(script.isConnected).toBe(true);
   });
 
   it("returns to the gate when the service refuses the cookie", async () => {

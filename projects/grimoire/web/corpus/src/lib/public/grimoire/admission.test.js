@@ -11,6 +11,7 @@ import {
 afterEach(() => {
   expireAdmission();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("admit", () => {
@@ -24,6 +25,21 @@ describe("admit", () => {
     expect(url).toBe("/api/grimoire/admission");
     expect(init.method).toBe("POST");
     expect(JSON.parse(init.body)).toEqual({ token: "tok-abc" });
+  });
+
+  it("gives up on a service that does not answer", async () => {
+    const limit = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
+    const fetchImpl = (_url, { signal }) =>
+      new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason));
+      });
+
+    const waiting = admit("tok-abc", fetchImpl);
+    limit.abort(new Error("15 seconds"));
+
+    await expect(waiting).rejects.toThrow("15 seconds");
+    expect(AbortSignal.timeout).toHaveBeenCalledWith(15_000);
   });
 
   it("relays a failed admission as ok:false with the upstream status", async () => {

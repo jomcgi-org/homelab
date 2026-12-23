@@ -36,7 +36,9 @@
   const SCRIPT_SRC = "https://challenges.cloudflare.com/turnstile/v0/api.js";
 
   // null = waiting for a solve; "verifying" = exchanging the token; "ready" =
-  // admitted (session cookie set); "error" = admission rejected.
+  // admitted (session cookie set); "error" = the check did not load, or it or
+  // the admission failed. A failed admission waits for "Try again": a widget
+  // that solves itself would otherwise ask a failing service without end.
   let status = $state(null);
   let widgetEl;
   // The id Turnstile returns from render(). Tracked so we render exactly once
@@ -87,39 +89,68 @@
     widgetId = null;
   }
 
+  // The script element that this gate waits for.
+  let script = null;
+
+  function stopWaiting() {
+    script?.removeEventListener("load", onScript);
+    script?.removeEventListener("error", onScript);
+    script = null;
+  }
+
+  // A blocker can answer with an empty script, so "load" alone proves nothing.
+  function onScript() {
+    // An element loads only once: without the challenge the next try needs a
+    // new one.
+    if (!window.turnstile) script.remove();
+    stopWaiting();
+    if (window.turnstile) renderWidget();
+    else status = "error";
+  }
+
+  /** Render the widget. Load the challenge script first if the page has none. */
+  function start() {
+    if (window.turnstile) return renderWidget();
+    const present = document.querySelector(`script[src="${SCRIPT_SRC}"]`);
+    script = present ?? document.createElement("script");
+    script.addEventListener("load", onScript);
+    script.addEventListener("error", onScript);
+    if (present) return;
+    script.src = SCRIPT_SRC;
+    script.async = true;
+    document.head.appendChild(script);
+  }
+
+  function retry() {
+    status = null;
+    // A token is good for one exchange: reset() makes the widget solve again.
+    if (widgetId !== null) window.turnstile.reset(widgetId);
+    else start();
+  }
+
   onMount(() => {
     if (!siteKey) return undefined;
-    if (window.turnstile) {
-      renderWidget();
-      // Still remove the widget on unmount so the registry stays clean.
-      return removeWidget;
-    }
-    // Load the challenge script once, then render when it is ready.
-    let script = document.querySelector(`script[src="${SCRIPT_SRC}"]`);
-    if (!script) {
-      script = document.createElement("script");
-      script.src = SCRIPT_SRC;
-      script.async = true;
-      script.defer = true;
-      document.head.appendChild(script);
-    }
-    script.addEventListener("load", renderWidget);
+    start();
+    // Remove the widget on unmount so the registry stays clean.
     return () => {
-      script.removeEventListener("load", renderWidget);
+      stopWaiting();
       removeWidget();
     };
   });
 </script>
 
 {#if !siteKey}
-  <p class="turnstile-gate__note">Chat is unavailable right now.</p>
+  <p class="turnstile-gate__note">The books are unavailable right now.</p>
 {:else}
   <div class="turnstile-gate">
     <div bind:this={widgetEl} class="turnstile-gate__widget"></div>
     {#if status === "verifying"}
       <p class="turnstile-gate__note">Verifying…</p>
     {:else if status === "error"}
-      <p class="turnstile-gate__note">Verification failed. Please try again.</p>
+      <p class="turnstile-gate__note" role="alert">Verification failed.</p>
+      <button type="button" class="turnstile-gate__retry" onclick={retry}>
+        Try again
+      </button>
     {/if}
   </div>
 {/if}
@@ -134,5 +165,23 @@
     font-family: var(--mono);
     font-size: 13px;
     color: var(--ink);
+  }
+  .turnstile-gate__retry {
+    align-self: flex-start;
+    min-height: 40px;
+    padding: 8px 18px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    background: var(--sheet);
+    color: var(--ink);
+    border: 1px solid var(--stroke);
+    border-radius: 0;
+    cursor: pointer;
+  }
+  .turnstile-gate__retry:hover {
+    color: var(--accent-ink);
+    border-color: var(--accent-ink);
   }
 </style>
