@@ -462,9 +462,8 @@ subjects:
 ---
 # Generates the login passwords and waits (up to 30 minutes) for garage-init
 # to fill factory-db-s3 before the Cluster (wave 0) is created. garage-init
-# runs every 10 minutes. If the deadline passes, the sync fails and ArgoCD
-# does not retry the same revision: sync factory-db again once the key is
-# there (README).
+# runs every 10 minutes. If the deadline passes, the sync fails and Argo CD
+# tries it again.
 apiVersion: batch/v1
 kind: Job
 metadata:
