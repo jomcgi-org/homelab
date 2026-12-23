@@ -348,16 +348,32 @@ cmd_test() {
 		exit 1
 	fi
 
+	# pr-checks logs in before its first Bazel command: //... reads images of
+	# private packages. ci_test.sh keeps this block equal to buildbuddy.yaml. It
+	# has no colon in the empty defaults: pr_content_scan.py reads a token name
+	# with a colon as a pasted value.
+	local login_script
+	login_script=$(
+		cat <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$GHCR_TOKEN" | ./bazel/tools/ci/registry-login.sh ghcr.io jomcgi
+if [ -n "${DOCKERHUB_TOKEN-}" ]; then
+  printf '%s\n' "$DOCKERHUB_TOKEN" | ./bazel/tools/ci/registry-login.sh docker.io "${DOCKERHUB_USERNAME-}"
+fi
+EOF
+	)
+
 	local -a remote_args=()
 	if [[ ${#targets[@]} -eq 0 ]]; then
 		local affected_script
 		affected_script="$(cat "$ROOT/bazel/tools/ci/local-affected-test.sh")"
 		remote_args+=(
 			--env="CI_BASE_REF=$BASE_REF"
-			--script="$affected_script"
+			--script="$login_script"$'\n'"$affected_script"
 		)
 		log "test: bb remote affected targets (linux/amd64)"
-		dim "  bb remote --os=linux --arch=amd64 --env=CI_BASE_REF=$BASE_REF --script=<affected-test>"
+		dim "  bb remote --os=linux --arch=amd64 --env=CI_BASE_REF=$BASE_REF --script=<registry logins + affected-test>"
 	else
 		local target_args=""
 		local t
@@ -367,15 +383,13 @@ cmd_test() {
 		local explicit_script
 		explicit_script=$(
 			cat <<EOF
-#!/usr/bin/env bash
-set -euo pipefail
 ./bazel/sync/sync-all.sh
 bazel test${target_args} --config=ci
 EOF
 		)
-		remote_args+=(--script="$explicit_script")
+		remote_args+=(--script="$login_script"$'\n'"$explicit_script")
 		log "test: bb remote explicit targets (linux/amd64)"
-		dim "  bb remote --os=linux --arch=amd64 --script=<sync + bazel test${target_args} --config=ci>"
+		dim "  bb remote --os=linux --arch=amd64 --script=<registry logins + sync + bazel test${target_args} --config=ci>"
 	fi
 	dim "  (include-secrets=true: runner may receive org secrets; treat as CI)"
 
@@ -412,7 +426,7 @@ EOF
 	# return defaultValue on a parse error), so changing these means re-reading the
 	# runner's actual size rather than trusting the flag went through.
 	#
-	# The image was the last omission (HOME-2500). Without it the runner is Ubuntu
+	# The image was another omission (HOME-2500). Without it the runner is Ubuntu
 	# 20.04, and the Gazelle binary that sync-all.sh builds needs a newer glibc, so
 	# every run stopped before its first test while pr-checks stayed green.
 	dim "  runner: $CI_RUNNER_IMAGE, $CI_RUNNER_CPU CPU, $CI_RUNNER_MEMORY memory, $CI_RUNNER_DISK disk"

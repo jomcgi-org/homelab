@@ -194,6 +194,35 @@ check_image_parity() {
 	fi
 }
 
+# The registry logins of pr-checks: from the ghcr.io login to the end of the
+# optional docker.io login, without comments and blank lines. An empty default
+# loses its colon, as in ci: pr_content_scan.py rejects the other form there.
+pr_checks_logins="$(awk '
+	/registry-login\.sh ghcr\.io/ { found = 1 }
+	!found { next }
+	{ sub(/^          /, ""); gsub(/:-[}]/, "-}") }
+	/^[[:space:]]*(#|$)/ { next }
+	{ print }
+	/^fi$/ { exit }
+' <<<"$pr_checks_shape")"
+
+# Compare the script in a bb argument log with the logins of pr-checks and the
+# Bazel commands in $2. The script is the last argument.
+check_script_parity() {
+	local want got
+	if [[ -z "$pr_checks_logins" ]]; then
+		echo "buildbuddy.yaml pr-checks logs in to no registry (parse failure, or the logins were removed)" >&2
+		return 1
+	fi
+	want="--script=#!/usr/bin/env bash"$'\n'"set -euo pipefail"$'\n'"$pr_checks_logins"$'\n'"$2"
+	got="$(sed -n '/^--script=/,$p' "$1")"
+	if [[ "$got" != "$want" ]]; then
+		echo "ci cmd_test sends a script that is not the pr-checks logins and the expected Bazel commands:" >&2
+		diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") >&2 || true
+		return 1
+	fi
+}
+
 if grep -Fq '[ -n "${GIT_BRANCH:-}" ]' <<<"$pr_checks_shape" &&
 	grep -Fq '[ "${GIT_BRANCH:-}" = "${GIT_REPO_DEFAULT_BRANCH:-}" ]' <<<"$pr_checks_shape" &&
 	grep -Fq '[ "${GIT_PR_NUMBER:-0}" = "0" ]' <<<"$pr_checks_shape"; then
@@ -731,21 +760,40 @@ if grep -qxF -- "--env=CI_BASE_REF=origin/main" "$TMP/green_run_passes.bb.log" &
 else
 	fail "default_uses_affected_runner" "args=$(tr '\n' ' ' <"$TMP/green_run_passes.bb.log")"
 fi
-if [[ "$(sed -n '/^--script=/,$p' "$TMP/green_run_passes.bb.log")" == "--script=$(cat "$LOCAL_AFFECTED_TEST")" ]] &&
+affected_commands="$(cat "$LOCAL_AFFECTED_TEST")"
+if check_script_parity "$TMP/green_run_passes.bb.log" "$affected_commands" &&
 	grep -qxF -- '--runner_exec_properties=include-secrets=true' "$TMP/green_run_passes.bb.log"; then
 	pass "exact_shared_script_and_secret_scope"
 else
 	fail "exact_shared_script_and_secret_scope" "embedded script or secret access changed"
 fi
+# //... reads images of private packages, so a run without the logins of
+# pr-checks fails in analysis. Each control breaks one side.
+run_login_control() {
+	local name="$1" log="$2" want="$3"
+	local pr_checks_logins="$4"
+	if check_script_parity "$log" "$affected_commands" >"$TMP/$name.out" 2>&1; then
+		fail "$name" "drift passed"
+	elif grep -qF -- "$want" "$TMP/$name.out"; then
+		pass "$name"
+	else
+		fail "$name" "missing specific diagnostic: $(<"$TMP/$name.out")"
+	fi
+}
+sed '/registry-login\.sh ghcr\.io/d' "$TMP/green_run_passes.bb.log" >"$TMP/no-login"
+run_login_control "login_missing_control" "$TMP/no-login" \
+	"< printf '%s\n' \"\$GHCR_TOKEN\" | ./bazel/tools/ci/registry-login.sh ghcr.io jomcgi" "$pr_checks_logins"
+run_login_control "login_yaml_change_control" "$TMP/green_run_passes.bb.log" \
+	"registry-login.sh ghcr.io someone-else" "${pr_checks_logins/ghcr.io jomcgi/ghcr.io someone-else}"
+run_login_control "login_yaml_removed_control" "$TMP/green_run_passes.bb.log" "logs in to no registry" ""
 
 explicit_output="$TMP/explicit_target.out"
 if (cd "$FAKE_ROOT" && HOME="$TMP/explicit-home" XDG_CACHE_HOME="$TMP/explicit-cache" \
 	PATH="$STUB_BIN:$PATH" CI_FAKE_ROOT="$FAKE_ROOT" \
 	BB_FIXTURE="$TMP/singular_green_run" BB_STATUS=0 BB_LOG="$TMP/explicit.bb.log" \
 	"$CI" test -- //projects/example:test >"$explicit_output" 2>&1) &&
-	grep -qF -- "--script=" "$TMP/explicit.bb.log" &&
-	grep -qF "./bazel/sync/sync-all.sh" "$TMP/explicit.bb.log" &&
-	grep -qF "bazel test //projects/example:test --config=ci" "$TMP/explicit.bb.log" &&
+	check_script_parity "$TMP/explicit.bb.log" \
+		"./bazel/sync/sync-all.sh"$'\n'"bazel test //projects/example:test --config=ci" &&
 	check_image_parity "$TMP/explicit.bb.log"; then
 	pass "explicit_target_override"
 else
