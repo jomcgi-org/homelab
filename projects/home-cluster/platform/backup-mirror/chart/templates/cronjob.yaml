@@ -101,6 +101,10 @@ spec:
                     *) echo "cannot read when Garage made $SRC0_BUCKET" >&2; exit 1 ;;
                   esac
                   failed=0
+                  # For the test of the bucket lock at the end of this script.
+                  probes=OFFSITE:$garage/lock-test
+                  now=$(date -u +%Y%m%dT%H%M%S)
+                  echo "$now" | run rcat "$probes/$now" || failed=1
                   {{- range $i, $src := .Values.sources }}
                   echo "mirroring {{ $src.name }}"
                   if ! mirror "SRC{{ $i }}:$SRC{{ $i }}_BUCKET" \
@@ -109,6 +113,26 @@ spec:
                     failed=1
                   fi
                   {{- end }}
+                  # The bucket lock and the limits of the token are settings in Cloudflare.
+                  # Only a request that R2 must refuse shows that they work. The lock must
+                  # hold an object for 13 days, so try the oldest one of the last 12 days.
+                  refused() {
+                    code=$1
+                    shift
+                    if answer=$(run "$@" 2>&1); then
+                      echo "R2 did not refuse: $*" >&2
+                      return 1
+                    fi
+                    case "$answer" in
+                      *"$code"*) ;;
+                      *) echo "R2 did not answer $code to $*: $answer" >&2; return 1 ;;
+                    esac
+                  }
+                  echo "testing the bucket lock and the token"
+                  oldest=$(run lsf --use-server-modtime --max-age 12d "$probes" | sort | head -n 1)
+                  refused ObjectLockedByBucketPolicy deletefile "$probes/$oldest" || failed=1
+                  refused AccessDenied lsf R2:factory-public || failed=1
+                  run delete --use-server-modtime --min-age "$KEEP" "$probes" || failed=1
                   exit "$failed"
               env:
                 - name: TMPDIR
