@@ -697,11 +697,11 @@ def test_a_role_that_no_program_uses_cannot_log_in(provisioning):
     filled = {"password", "DATABASE_URL", "AWS_SECRET_ACCESS_KEY"}
     for (namespace, name), secret in api.secrets.items():
         if namespace in ("factory-db", "factory"):
-            # Argo CD deletes nothing that has Prune=false, and the Application
-            # then stays OutOfSync.
-            keep = "Prune=false,Delete=false" if filled & set(secret["data"]) else None
+            assert filled & set(secret["data"]), f"unused Secret left behind: {name}"
             options = secret["metadata"].get("annotations", {})
-            assert options.get("argocd.argoproj.io/sync-options") == keep, name
+            assert options.get("argocd.argoproj.io/sync-options") == (
+                "Prune=false,Delete=false"
+            ), name
 
 
 def test_history_sql_logins_cover_the_discord_servers():
