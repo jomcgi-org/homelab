@@ -139,7 +139,7 @@ while IFS= read -r chart_target || [[ -n "$chart_target" ]]; do
 		_fail "$chart_name" "-" "same-run chart record" "missing" "chart publication was not recorded"
 		continue
 	fi
-	if ! read -r recorded_dir version extra <"$record" || [[ -n "${extra:-}" ]] ||
+	if ! read -r recorded_dir version _ extra <"$record" || [[ -n "${extra:-}" ]] ||
 		[[ "$recorded_dir" != "$chart_dir" ]] ||
 		[[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 		_fail "$chart_name" "-" "${chart_dir} semver" "invalid" "malformed chart publication record"

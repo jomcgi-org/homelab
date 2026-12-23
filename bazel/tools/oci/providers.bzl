@@ -15,12 +15,10 @@ def _oci_image_info_impl(ctx):
     ctx.actions.write(repo_file, ctx.attr.repository)
 
     # ctx.attr.image is intentionally not read here: it exists only so the image
-    # (and its bundled tars) sits in this target's dependency graph. That widens
-    # the dependency-query closure the chart-version bot walks
-    # (`deps(chart.package)`), so a change to content layered into the image, e.g.
-    # fc-agent-init bundled into the harness image, correctly bumps the dependent
-    # chart. It is deliberately NOT added to DefaultInfo, so the image is never
-    # packaged into the chart itself.
+    # (and its bundled tars) sits in this target's dependency graph. A query of
+    # the dependencies of a chart (`deps(chart.package)`) then reaches content
+    # layered into the image. It is deliberately NOT added to DefaultInfo, so the
+    # image is never packaged into the chart itself.
     return [
         DefaultInfo(files = depset([repo_file])),
         OciImageInfo(
@@ -49,8 +47,8 @@ oci_image_info = rule(
                   "Pinned into Helm values as the content-stable deployed reference.",
         ),
         "image": attr.label(
-            doc = "The image target this info describes. Only widens the dependency " +
-                  "closure for the chart-version bot; not built into outputs.",
+            doc = "The image target this info describes. Only adds the image to the " +
+                  "dependency graph; not built into outputs.",
         ),
     },
     doc = "Exposes OCI image repository, tag, and digest information via OciImageInfo provider.",

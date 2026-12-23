@@ -91,18 +91,17 @@ share the remote cache.
   - **write-back (`write-back-versions.sh`)**: the charts published but main
     does not reference them yet, so nothing deploys until it is resolved.
     Re-running the action is safe and idempotent.
-  - **"published but the image digests DIFFER ... no higher version could be
-    computed"**: the content changed under a published version and the
-    escalation could not produce a new one. Do not re-run and hope; this means
-    `chart-version.sh` returned the same version twice, so read it against that
-    chart's directory.
+  - **"is published with other content"**: the number of this commit is in use.
+    Do not re-run. The next merge gets a higher number and releases the chart.
   - anything else: a normal build failure.
-- **Merged but never deployed, everything green.** Check whether the chart
+- **Merged but never deployed, everything green.** Check whether the publish of
+  the merge is complete: `git fetch origin refs/published/charts`, then
+  `git merge-base --is-ancestor <merge> FETCH_HEAD`. Then check whether the chart
   version actually moved: `git log --author=chart-version-bot -3 origin/main`.
-  A merge whose images changed must produce a write-back. If it did not, compare
-  the digests pinned in the published chart against what the run built, because
-  "nothing to publish" and "failed to notice a change" print almost the same
-  thing.
+  A merge that changes the content of a chart must produce a write-back. If it
+  did not, read the publish log. "already has this content" means that the
+  package and the deploy files match the version on main. The `Chart-Content`
+  line of a write-back commit holds that digest (`bazel/helm/release-digest.py`).
 - **Generated files drifting.** `ci regen` runs the committed generators
   (push-all image list, guest environment docs, posts manifest). If CI auto-commits a regen you did not run, that is the format
   bot, not a failure.
