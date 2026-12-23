@@ -92,10 +92,15 @@
   {
     "name": "Grant login and token refresh",
     "owner_paths": [
-      "projects/factory/broker/grant",
       "projects/shared/go/tokenbroker/broker/broker.go",
       "projects/shared/go/tokenbroker/store/secret.go"
     ],
+    "spec": "projects/shared/go/tokenbroker/broker/specs/grant_lifecycle.tla",
+    "simulation": "projects/shared/go/tokenbroker/broker/grant_lifecycle_replay_test.go"
+  },
+  {
+    "name": "Device login of a broker grant",
+    "owner_paths": ["projects/factory/broker/grant"],
     "spec": null,
     "simulation": null,
     "ticket": "https://factory-plan.jomcgi.dev/factory/issue/HOME-1374"

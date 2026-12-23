@@ -1,0 +1,145 @@
+spec = "grant_lifecycle.tla"
+
+[[anchor]]
+name = "Start"
+kind = "action"
+file = "projects/shared/go/tokenbroker/broker/broker.go"
+symbol = "Broker.GetAccessToken"
+
+[[anchor]]
+name = "Start"
+kind = "action"
+file = "projects/shared/go/tokenbroker/broker/broker.go"
+symbol = "Broker.awaitRefresh"
+
+[[anchor]]
+name = "Load"
+kind = "action"
+file = "projects/shared/go/tokenbroker/broker/broker.go"
+symbol = "Broker.refresh"
+
+[[anchor]]
+name = "Load"
+kind = "action"
+file = "projects/shared/go/tokenbroker/broker/broker.go"
+symbol = "grantState.observe"
+
+[[anchor]]
+name = "ReadFails"
+kind = "action"
+file = "projects/shared/go/tokenbroker/broker/broker.go"
+symbol = "Broker.refresh"
+
+[[anchor]]
+name = "Rotate"
+kind = "action"
+file = "projects/shared/go/tokenbroker/broker/broker.go"
+symbol = "Broker.exchange"
+
+[[anchor]]
+name = "Refuse"
+kind = "action"
+file = "projects/shared/go/tokenbroker/broker/broker.go"
+symbol = "Broker.refresh"
+
+[[anchor]]
+name = "CallFails"
+kind = "action"
+file = "projects/shared/go/tokenbroker/broker/broker.go"
+symbol = "Broker.fly"
+
+[[anchor]]
+name = "Reread"
+kind = "action"
+file = "projects/shared/go/tokenbroker/broker/broker.go"
+symbol = "Broker.refresh"
+
+[[anchor]]
+name = "Judge"
+kind = "action"
+file = "projects/shared/go/tokenbroker/broker/broker.go"
+symbol = "Broker.refresh"
+
+[[anchor]]
+name = "Recheck"
+kind = "action"
+file = "projects/shared/go/tokenbroker/broker/broker.go"
+symbol = "Broker.recheckRefusal"
+
+[[anchor]]
+name = "Saved"
+kind = "action"
+file = "projects/shared/go/tokenbroker/broker/broker.go"
+symbol = "grantState.adopt"
+
+[[anchor]]
+name = "SaveFails"
+kind = "action"
+file = "projects/shared/go/tokenbroker/broker/broker.go"
+symbol = "Broker.saveRotation"
+
+[[anchor]]
+name = "RetryWrite"
+kind = "action"
+file = "projects/shared/go/tokenbroker/broker/broker.go"
+symbol = "Broker.writeRotation"
+
+[[anchor]]
+name = "Approve"
+kind = "action"
+file = "projects/shared/go/tokenbroker/broker/broker.go"
+symbol = "Broker.SaveGrant"
+
+[[anchor]]
+name = "LoginSave"
+kind = "action"
+file = "projects/shared/go/tokenbroker/broker/broker.go"
+symbol = "Broker.RetryPendingGrant"
+
+[[anchor]]
+name = "LoginSave"
+kind = "action"
+file = "projects/shared/go/tokenbroker/broker/broker.go"
+symbol = "Broker.saveLogin"
+
+[[anchor]]
+name = "LoginSave"
+kind = "action"
+file = "projects/shared/go/tokenbroker/broker/broker.go"
+symbol = "Broker.retryLogin"
+
+[[anchor]]
+name = "A1"
+kind = "assumption"
+file = "projects/shared/go/tokenbroker/provider/codexchatgpt/adapter.go"
+symbol = "Adapter.RefreshToken"
+
+[[anchor]]
+name = "A1"
+kind = "assumption"
+file = "projects/shared/go/tokenbroker/provider/codexchatgpt/adapter.go"
+symbol = "tokenError"
+
+[[anchor]]
+name = "A2"
+kind = "assumption"
+file = "projects/shared/go/tokenbroker/store/secret.go"
+symbol = "CompareGrantVersion"
+
+[[anchor]]
+name = "A2"
+kind = "assumption"
+file = "projects/shared/go/tokenbroker/store/secret.go"
+symbol = "SecretStore.LoadGrantContext"
+
+[[anchor]]
+name = "A2"
+kind = "assumption"
+file = "projects/shared/go/tokenbroker/store/secret.go"
+symbol = "SecretStore.SaveGrantIfNewerContext"
+
+[[anchor]]
+name = "A3"
+kind = "assumption"
+file = "projects/shared/go/tokenbroker/broker/broker.go"
+symbol = "Broker.SaveGrant"

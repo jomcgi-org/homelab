@@ -219,6 +219,7 @@ allow_manual_build_files = [
     "projects/scotland-connector/internal/mcp/BUILD",
     "projects/scotland-connector/internal/warnregion/BUILD",
     "projects/scotland-connector/plugin/BUILD",
+    "projects/shared/go/tokenbroker/broker/specs/BUILD",
     "projects/shared/helm/factory-library/BUILD",
     "projects/shared/helm/factory-library/admission/testdata/chart/BUILD",
     "projects/shared/helm/factory-library/chart/BUILD",
@@ -681,6 +682,18 @@ filegroups = [
 
 [go.packages."projects/scotland-connector/internal/warnings"]
 test_data_glob = ["testdata/**"]
+
+[go.packages."projects/shared/go/tokenbroker/broker"]
+exports_files = ["broker.go"]
+exports_files_visibility = ["//projects/shared/go/tokenbroker/broker/specs:__pkg__"]
+
+[go.packages."projects/shared/go/tokenbroker/provider/codexchatgpt"]
+exports_files = ["adapter.go"]
+exports_files_visibility = ["//projects/shared/go/tokenbroker/broker/specs:__pkg__"]
+
+[go.packages."projects/shared/go/tokenbroker/store"]
+exports_files = ["secret.go"]
+exports_files_visibility = ["//projects/shared/go/tokenbroker/broker/specs:__pkg__"]
 
 [go.packages."projects/shared/helm/factory-library/admission"]
 test_size = "large"

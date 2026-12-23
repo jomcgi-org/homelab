@@ -9,12 +9,15 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/metrics"
 	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/provider"
 	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/store"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 type testStore struct {
@@ -110,10 +113,10 @@ func (a *testAdapter) refreshToken(refreshToken string) (provider.TokenResponse,
 		}
 		return provider.TokenResponse{}, provider.ErrRefreshTokenReused
 	}
+	time.Sleep(a.delay)
 	if refreshErr != nil {
 		return provider.TokenResponse{}, refreshErr
 	}
-	time.Sleep(a.delay)
 	return provider.TokenResponse{AccessToken: jwt(time.Now().Add(time.Hour)), RefreshToken: "new", ExpiresAt: time.Now().Add(time.Hour)}, nil
 }
 
@@ -177,6 +180,308 @@ func TestGetAccessTokenSingleFlightPerGrant(t *testing.T) {
 	}
 }
 
+// The request that starts a refresh and a forced one stay until it ends, also
+// when their client left. Only an ordinary request that shares it can leave.
+func TestOnlySharersLeaveARefresh(t *testing.T) {
+	const slow = 40 * time.Second
+	ask := func(b *Broker, force bool, patience time.Duration) (string, time.Duration, error) {
+		start := time.Now()
+		ctx, cancel := context.WithTimeout(context.Background(), patience)
+		defer cancel()
+		get := b.GetAccessToken
+		if force {
+			get = b.RefreshAccessToken
+		}
+		token, _, err := get("one", ctx)
+		return token, time.Since(start), err
+	}
+	for _, tc := range []struct {
+		name           string
+		life, patience time.Duration // of the stored token, and of both clients
+		force          bool          // the request that shares the refresh
+		token          string
+		held           time.Duration
+		err            error
+	}{
+		{"its client leaves", 30 * time.Second, 2 * time.Second, false, "", 2 * time.Second, context.DeadlineExceeded},
+		{"the stored token works", 3 * time.Minute, time.Hour, false, "stored", refreshWait, nil},
+		{"the stored token does not work", 30 * time.Second, time.Hour, false, "fresh", slow, nil},
+		{"it is forced", 3 * time.Minute, 2 * time.Second, true, "fresh", slow, nil},
+	} {
+		for _, force := range []bool{false, true} { // the request that starts the refresh
+			t.Run(fmt.Sprintf("%s, forced start %t", tc.name, force), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					now := time.Now().UTC()
+					tokens := map[string]string{"stored": "stored", "fresh": jwt(now.Add(slow + time.Hour))}
+					st := &testStore{grants: map[string]store.Grant{"one": {Name: "one", ProviderName: "test", LastRefresh: now, TokenBundle: store.TokenBundle{AccessToken: "stored", RefreshToken: "old", ExpiresAt: now.Add(tc.life)}}}}
+					b := New(st, map[string]provider.Adapter{"test": &testAdapter{delay: slow}}, nil, []GrantConfig{{Name: "one", ProviderName: "test"}}, nil, nil)
+					var wg sync.WaitGroup
+					wg.Go(func() {
+						token, held, err := ask(b, force, tc.patience)
+						if g, _ := st.LoadGrant("one"); token != tokens["fresh"] || held != slow || err != nil || g.TokenBundle.RefreshToken != "new" {
+							t.Errorf("the first request got %q, %v after %s with %q in storage", token, err, held, g.TokenBundle.RefreshToken)
+						}
+					})
+					synctest.Wait()
+					if token, held, err := ask(b, tc.force, tc.patience); token != tokens[tc.token] || held != tc.held || !errors.Is(err, tc.err) {
+						t.Errorf("the second request got %q, %v after %s, want %q, %v after %s", token, err, held, tokens[tc.token], tc.err, tc.held)
+					}
+					wg.Wait()
+				})
+			})
+		}
+	}
+}
+
+// A refresh that fails after its client left still counts as failed, because
+// the caller of the broker holds later requests back after a failure.
+func TestFailedRefreshReachesTheRequestThatStartedIt(t *testing.T) {
+	down := errors.New("provider")
+	for force, want := range map[bool]error{false: ErrRefreshFailed, true: down} {
+		synctest.Test(t, func(t *testing.T) {
+			now := time.Now().UTC()
+			st := &testStore{grants: map[string]store.Grant{"one": {Name: "one", ProviderName: "test", LastRefresh: now, TokenBundle: store.TokenBundle{AccessToken: "stored", RefreshToken: "old", ExpiresAt: now.Add(3 * time.Minute)}}}}
+			b := New(st, map[string]provider.Adapter{"test": &testAdapter{delay: 40 * time.Second, refreshErr: down}}, nil, []GrantConfig{{Name: "one", ProviderName: "test"}}, slog.New(slog.DiscardHandler), nil)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			get := b.GetAccessToken
+			if force {
+				get = b.RefreshAccessToken
+			}
+			if _, _, err := get("one", ctx); !errors.Is(err, want) || time.Since(now) != 40*time.Second {
+				t.Errorf("forced %t: %v after %s, want %v", force, err, time.Since(now), want)
+			}
+		})
+	}
+}
+
+func TestShortLivedTokensDoNotRotatePerRequest(t *testing.T) {
+	for life, wantErr := range map[time.Duration]error{
+		4 * time.Minute:  nil,
+		30 * time.Second: ErrRefreshFailed,
+		-time.Hour:       ErrRefreshFailed,
+	} {
+		t.Run(life.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				now := time.Now().UTC()
+				st := &testStore{grants: map[string]store.Grant{"one": {Name: "one", ProviderName: "test", LastRefresh: now, TokenBundle: store.TokenBundle{RefreshToken: "old", ExpiresAt: now}}}}
+				adapter := &shortLivedAdapter{life: life}
+				b := New(st, map[string]provider.Adapter{"test": adapter}, nil, []GrantConfig{{Name: "one", ProviderName: "test"}}, nil, nil)
+				if _, _, err := b.GetAccessToken("one", t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				for range 59 {
+					time.Sleep(time.Second)
+					if _, _, err := b.GetAccessToken("one", t.Context()); !errors.Is(err, wantErr) {
+						t.Fatalf("after %s: %v, want %v", time.Since(now), err, wantErr)
+					}
+				}
+				if adapter.calls != 1 {
+					t.Fatalf("60 requests in one minute rotated the grant %d times", adapter.calls)
+				}
+				time.Sleep(2 * time.Minute)
+				if _, _, err := b.GetAccessToken("one", t.Context()); err != nil || adapter.calls != 2 {
+					t.Fatalf("later: %v after %d rotations, want a second one", err, adapter.calls)
+				}
+			})
+		})
+	}
+}
+
+// shortLivedAdapter returns access tokens that live for life.
+type shortLivedAdapter struct {
+	testAdapter
+	life time.Duration
+}
+
+func (a *shortLivedAdapter) RefreshToken(context.Context, string) (provider.TokenResponse, error) {
+	a.calls++
+	return provider.TokenResponse{AccessToken: "short", RefreshToken: "next", ExpiresAt: time.Now().Add(a.life)}, nil
+}
+
+func TestStatusLeavesSlowStorage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now().UTC()
+		st := &slowStore{testStore: testStore{grants: map[string]store.Grant{"one": {Name: "one", ProviderName: "test", LastRefresh: now, TokenBundle: store.TokenBundle{RefreshToken: "old"}}}}}
+		adapter := &testAdapter{refreshErr: provider.ErrInvalidGrant}
+		b := New(st, map[string]provider.Adapter{"test": adapter}, nil, []GrantConfig{{Name: "one", ProviderName: "test"}}, slog.New(slog.DiscardHandler), nil)
+		_, _, _ = b.RefreshAccessToken("one", t.Context())
+		start := time.Now()
+		if !b.NeedsLogin("one") || time.Since(start) != 0 {
+			t.Errorf("a status on fast storage took %s", time.Since(start))
+		}
+		login, _ := st.testStore.LoadGrant("one")
+		login.LoginGeneration, login.TokenBundle.RefreshToken = 1, "login"
+		_ = st.SaveGrant(login)
+		st.delay = 5 * time.Second
+		st.loads.Store(0)
+
+		start = time.Now()
+		if !b.NeedsLogin("one") || b.RefreshBlocked("one") {
+			t.Error("the status changed before storage answered")
+		}
+		if held, loads := time.Since(start), st.loads.Load(); held != 2*statusWait || loads != 1 {
+			t.Errorf("two statuses took %s and read storage %d times, want %s and one shared read", held, loads, 2*statusWait)
+		}
+		time.Sleep(st.delay)
+		if needsLogin, blocked := b.grantStatus("one"); needsLogin || blocked || st.loads.Load() != 1 {
+			t.Errorf("after the read: needsLogin=%t blocked=%t with %d reads", needsLogin, blocked, st.loads.Load())
+		}
+	})
+}
+
+// slowStore answers a read after delay.
+type slowStore struct {
+	testStore
+	delay time.Duration
+	loads atomic.Int32
+}
+
+func (s *slowStore) LoadGrant(name string) (store.Grant, error) {
+	s.loads.Add(1)
+	time.Sleep(s.delay)
+	return s.testStore.LoadGrant(name)
+}
+
+func TestEveryFailedRefreshIsCounted(t *testing.T) {
+	now := time.Now().UTC()
+	for name, tc := range map[string]struct {
+		loadErr error
+		adapter provider.Adapter
+		reused  float64
+	}{
+		"storage":                   {errors.New("storage"), &testAdapter{}, 0},
+		"provider":                  {nil, &testAdapter{refreshErr: errors.New("provider")}, 0},
+		"spent token":               {nil, &testAdapter{refreshErr: provider.ErrRefreshTokenReused}, 1},
+		"panic":                     {nil, &panicAdapter{}, 0},
+		"panic after a spent token": {nil, &panicAdapter{spent: 1}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := &testStore{loadErr: tc.loadErr, grants: map[string]store.Grant{"one": {Name: "one", ProviderName: "test", LastRefresh: now, TokenBundle: store.TokenBundle{RefreshToken: "old"}}}}
+			m := metrics.New()
+			b := New(st, map[string]provider.Adapter{"test": tc.adapter}, nil, []GrantConfig{{Name: "one", ProviderName: "test"}}, slog.New(slog.DiscardHandler), m)
+			if _, _, err := b.RefreshAccessToken("one", t.Context()); err == nil {
+				t.Fatal("no error")
+			}
+			total, failed, reused := testutil.ToFloat64(m.Refreshes), testutil.ToFloat64(m.RefreshFailures), testutil.ToFloat64(m.ReusedRetries)
+			if total != 1 || failed != 1 || reused != tc.reused {
+				t.Fatalf("counted %v refreshes, %v failures and %v spent tokens, want 1, 1 and %v", total, failed, reused, tc.reused)
+			}
+		})
+	}
+}
+
+// panicAdapter calls the token spent for its first calls and panics after them.
+type panicAdapter struct {
+	testAdapter
+	spent int
+}
+
+func (a *panicAdapter) RefreshToken(context.Context, string) (provider.TokenResponse, error) {
+	if a.spent--; a.spent >= 0 {
+		return provider.TokenResponse{}, provider.ErrRefreshTokenReused
+	}
+	panic("provider client bug")
+}
+
+func TestFailedWritesAreRetried(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		write         func(*Broker)
+		failures      int
+		panics        bool
+		writes, saved string
+	}{
+		{
+			"rotation", func(b *Broker) { _, _, _ = b.RefreshAccessToken("one", context.Background()) },
+			6, false, "[0s 2s 6s 14s 30s 1m0s 1m30s]", "old-next",
+		},
+		{
+			"login", func(b *Broker) { _ = b.SaveGrant(loginGrant()) },
+			6, false, "[0s 250ms 750ms 1.75s 3.75s 33.75s 34s]", "login-refresh",
+		},
+		{
+			"login with an operator who tries again", func(b *Broker) { _ = b.SaveGrant(loginGrant()); _ = b.RetryPendingGrant("one") },
+			11, false, "[0s 250ms 750ms 1.75s 3.75s 3.75s 4s 4.5s 5.5s 7.5s 33.75s 34s]", "login-refresh",
+		},
+		{
+			"login whose write panics", func(b *Broker) { _ = b.SaveGrant(loginGrant()) },
+			1, true, "[0s 30s]", "login-refresh",
+		},
+		{
+			"rotation whose write panics, at the next request",
+			func(b *Broker) {
+				for range 2 {
+					_, _, _ = b.RefreshAccessToken("one", context.Background())
+				}
+			},
+			1, true, "[0s 0s]", "old-next",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now().UTC()
+				st := &timedStore{testStore: testStore{grants: map[string]store.Grant{"one": {Name: "one", ProviderName: "test", LastRefresh: start, TokenBundle: store.TokenBundle{RefreshToken: "old"}}}}, start: start, failures: tc.failures, panics: tc.panics}
+				b := New(st, map[string]provider.Adapter{"test": &rotatingAdapter{current: "old"}}, nil, []GrantConfig{{Name: "one", ProviderName: "test"}}, slog.New(slog.DiscardHandler), nil)
+				tc.write(b)
+				time.Sleep(10 * time.Minute)
+				g, _ := st.LoadGrant("one")
+				if got := fmt.Sprint(st.writes); got != tc.writes || g.TokenBundle.RefreshToken != tc.saved {
+					t.Fatalf("writes at %s save %q, want %s and %q", got, g.TokenBundle.RefreshToken, tc.writes, tc.saved)
+				}
+			})
+		})
+	}
+}
+
+// timedStore fails its first writes, or panics in them, and records the time
+// of each write.
+type timedStore struct {
+	testStore
+	start    time.Time
+	failures int
+	panics   bool
+	writes   []time.Duration
+}
+
+func (s *timedStore) SaveGrantIfNewer(g store.Grant) error {
+	s.mu.Lock()
+	s.writes = append(s.writes, time.Since(s.start))
+	failed := len(s.writes) <= s.failures
+	s.mu.Unlock()
+	if failed && s.panics {
+		panic("storage client bug")
+	}
+	if failed {
+		return errors.New("storage unavailable")
+	}
+	return s.testStore.SaveGrantIfNewer(g)
+}
+
+func TestErrorsReachTheCaller(t *testing.T) {
+	storage := errors.New("storage unavailable")
+	b := New(&testStore{loadErr: storage}, nil, nil, []GrantConfig{{Name: "one"}}, slog.New(slog.DiscardHandler), nil)
+	for grant, want := range map[string]error{"one": storage, "unknown": ErrNoGrant} {
+		_, _, get := b.GetAccessToken(grant, t.Context())
+		_, _, refresh := b.RefreshAccessToken(grant, t.Context())
+		_, _, cached := b.CachedAccessToken(grant, t.Context())
+		if !errors.Is(get, want) || !errors.Is(refresh, want) || !errors.Is(cached, want) {
+			t.Errorf("%s: get %v, refresh %v, cached %v, want %v", grant, get, refresh, cached, want)
+		}
+		if b.NeedsLogin(grant) || b.RefreshBlocked(grant) || b.CanServeCachedAccessToken(grant) {
+			t.Errorf("%s: a grant that was not read has a status", grant)
+		}
+	}
+	if save, retry := b.SaveGrant(store.Grant{Name: "unknown"}), b.RetryPendingGrant("unknown"); save != ErrNoGrant || retry != ErrNoGrant {
+		t.Errorf("unknown: save %v, retry %v, want %v", save, retry, ErrNoGrant)
+	}
+	for range 2 {
+		if err := b.RetryPendingGrant("one"); err != nil {
+			t.Errorf("a retry without a pending login: %v", err)
+		}
+	}
+}
+
 // partialAdapter answers a refresh with exactly the given fields.
 type partialAdapter struct {
 	testAdapter
@@ -213,13 +518,16 @@ func TestRefreshKeepsFieldsThatTheResponseOmits(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st := &testStore{grants: map[string]store.Grant{"one": {Name: "one", ProviderName: "test", LastRefresh: now, TokenBundle: held}}}
+			st := &testStore{grants: map[string]store.Grant{"one": {Name: "one", ProviderName: "test", LastRefresh: now.Add(-time.Hour), TokenBundle: held}}}
 			b := New(st, map[string]provider.Adapter{"test": &partialAdapter{response: tc.response}}, nil, []GrantConfig{{Name: "one", ProviderName: "test"}}, nil, nil)
 			access, expiry, err := b.RefreshAccessToken("one", t.Context())
 			if access != tc.response.AccessToken || !expiry.Equal(tc.response.ExpiresAt) || (err == nil) != (access != "") {
 				t.Fatalf("refresh = %q, %s, %v", access, expiry, err)
 			}
 			got := st.grants["one"].TokenBundle
+			if got.LastRefresh.Before(now) || !got.LastRefresh.Equal(st.grants["one"].LastRefresh) {
+				t.Fatalf("stored a refresh at %s, want now", got.LastRefresh)
+			}
 			got.LastRefresh = time.Time{}
 			if got != tc.want {
 				t.Fatalf("stored %+v, want %+v", got, tc.want)
@@ -396,7 +704,7 @@ func TestReuseRecoveryDoesNotRetryOlderDurableGrant(t *testing.T) {
 	adapter := &testAdapter{refreshErr: provider.ErrRefreshTokenReused}
 	b := New(st, map[string]provider.Adapter{"test": adapter}, nil, []GrantConfig{{Name: "one", ProviderName: "test"}}, nil, nil)
 	s, _ := b.state("one")
-	s.authoritative = &store.Grant{Name: "one", ProviderName: "test", LoginGeneration: 2, LastRefresh: now, TokenBundle: store.TokenBundle{RefreshToken: "rotated"}}
+	s.unsaved = &store.Grant{Name: "one", ProviderName: "test", LoginGeneration: 2, LastRefresh: now, TokenBundle: store.TokenBundle{RefreshToken: "rotated"}}
 	for i := 0; i < 3; i++ {
 		if _, _, err := b.RefreshAccessToken("one", context.Background()); !errors.Is(err, provider.ErrRefreshTokenReused) {
 			t.Fatalf("refresh error = %v", err)
@@ -537,7 +845,7 @@ func TestOverlappingRotationDelayedWriteNeverRequiresLogin(t *testing.T) {
 func TestRefreshAccessTokenUsesRefreshTokenWhenAvailable(t *testing.T) {
 	st := &testStore{grants: map[string]store.Grant{"one": {Name: "one", ProviderName: "test", TokenBundle: store.TokenBundle{RefreshToken: "old"}}}}
 	adapter := &testDualAdapter{testAdapter: &testAdapter{}}
-	b := New(st, map[string]provider.Adapter{"test": adapter}, nil, []GrantConfig{{Name: "one", ProviderName: "test"}}, nil, nil)
+	b := New(st, map[string]provider.Adapter{"test": adapter}, map[string]provider.Minter{"test": adapter}, []GrantConfig{{Name: "one", ProviderName: "test"}}, nil, nil)
 
 	if _, _, err := b.RefreshAccessToken("one", context.Background()); err != nil {
 		t.Fatal(err)
@@ -576,10 +884,12 @@ func TestGetAccessTokenReplacesAnUnknownExpiry(t *testing.T) {
 }
 
 func TestGetAccessTokenEmptyStore(t *testing.T) {
-	st := &testStore{grants: map[string]store.Grant{"one": {Name: "one"}}}
-	b := New(st, map[string]provider.Adapter{}, nil, []GrantConfig{{Name: "one", ProviderName: "test"}}, nil, nil)
-	if _, _, err := b.GetAccessToken("one", context.Background()); !errors.Is(err, ErrNoGrant) {
-		t.Fatalf("error = %v, want ErrNoGrant", err)
+	for _, expiry := range []time.Time{{}, time.Now().Add(time.Hour)} {
+		st := &testStore{grants: map[string]store.Grant{"one": {Name: "one", TokenBundle: store.TokenBundle{ExpiresAt: expiry}}}}
+		b := New(st, map[string]provider.Adapter{}, nil, []GrantConfig{{Name: "one", ProviderName: "test"}}, nil, nil)
+		if _, _, err := b.GetAccessToken("one", t.Context()); !errors.Is(err, ErrNoGrant) {
+			t.Errorf("with expiry %v: error = %v, want ErrNoGrant", expiry, err)
+		}
 	}
 }
 
@@ -608,7 +918,7 @@ func TestRefreshAccessTokenMintsWithoutRefreshToken(t *testing.T) {
 
 func TestGetAccessTokenCachesMintedToken(t *testing.T) {
 	now := time.Now().UTC()
-	st := &testStore{grants: map[string]store.Grant{"one": {Name: "one", ProviderName: "minter"}}}
+	st := &slowStore{testStore: testStore{grants: map[string]store.Grant{}}} // an empty Secret names no provider
 	minter := &testMinter{token: provider.TokenResponse{AccessToken: "minted", ExpiresAt: now.Add(time.Hour)}}
 	b := New(st, nil, map[string]provider.Minter{"minter": minter}, []GrantConfig{{Name: "one", ProviderName: "minter"}}, nil, nil)
 
@@ -626,8 +936,8 @@ func TestGetAccessTokenCachesMintedToken(t *testing.T) {
 	}
 	minter.mu.Lock()
 	defer minter.mu.Unlock()
-	if minter.calls != 1 {
-		t.Fatalf("Mint calls = %d, want 1", minter.calls)
+	if loads := st.loads.Load(); minter.calls != 1 || loads != 3 {
+		t.Fatalf("%d mints and %d reads, want 1 mint, 2 reads for it and 1 read for the cached token", minter.calls, loads)
 	}
 }
 
@@ -769,6 +1079,7 @@ func TestLoginWaitsForRefreshAndReplacesItsResult(t *testing.T) {
 					}()
 					<-a.started
 					login := loginGrant()
+					login.LoginGeneration = 9 // the broker assigns the generation
 					saved := make(chan error, 1)
 					go func() { saved <- b.SaveGrant(login) }()
 					synctest.Wait()
@@ -786,7 +1097,7 @@ func TestLoginWaitsForRefreshAndReplacesItsResult(t *testing.T) {
 						t.Fatal(err)
 					}
 					g, _ := st.LoadGrant("one")
-					if g.TokenBundle.AccessToken != login.TokenBundle.AccessToken || g.TokenBundle.RefreshToken != login.TokenBundle.RefreshToken || !g.LastRefresh.After(login.LastRefresh) || b.NeedsLogin("one") {
+					if g.TokenBundle.AccessToken != login.TokenBundle.AccessToken || g.TokenBundle.RefreshToken != login.TokenBundle.RefreshToken || !g.LastRefresh.After(login.LastRefresh) || g.TokenBundle.LastRefresh != g.LastRefresh || g.LoginGeneration != 1 || b.NeedsLogin("one") {
 						t.Fatal("refresh result or login-required state survived the login")
 					}
 					if access, _, err := b.GetAccessToken("one", context.Background()); err != nil || access != login.TokenBundle.AccessToken {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -18,60 +19,98 @@ type (
 	GrantConfig struct{ Name, ProviderName string }
 	Store       interface {
 		LoadGrant(string) (store.Grant, error)
-		SaveGrant(store.Grant) error
 		SaveGrantIfNewer(store.Grant) error
 	}
 )
 
+// flight is the one operation that owns a grant: a refresh or the save of a
+// login. Its result is set before done closes.
+type flight struct {
+	done  chan struct{}
+	grant store.Grant
+	// fresh reports a grant newer than the one that the flight found.
+	fresh bool
+	err   error
+}
+
 type grantState struct {
-	loginMu       sync.Mutex
-	mu            sync.Mutex
-	cond          *sync.Cond
-	refreshing    bool
-	lastErr       error
-	lastAccess    string
-	lastExpiry    time.Time
-	needsLogin    bool
-	reusedGrant   *store.Grant
-	authoritative *store.Grant
-	pendingLogin  *store.Grant
+	mu     sync.Mutex
+	flight *flight
+	// unsaved is a rotation that storage did not confirm. Only its refresh
+	// token still works, so nothing spends it before it is durable.
+	unsaved *store.Grant
+	// refused is the grant whose refresh token the provider refused with
+	// refusal. The refusal ends when storage holds a newer grant.
+	refused *store.Grant
+	refusal error
+	recheck chan struct{} // closes when the running read of storage ends
+	// notBefore is the time of the next ordinary rotation at the earliest, for
+	// a provider whose tokens live shorter than the refresh margin.
+	notBefore    time.Time
+	pendingLogin *store.Grant
 }
 
-// acceptReplacement clears a consumed-token block only for a newer grant with
-// a different refresh token. The caller holds s.mu.
-func (s *grantState) acceptReplacement(grant store.Grant) {
-	if s.reusedGrant != nil && store.CompareGrantVersion(grant, *s.reusedGrant) > 0 &&
-		grant.TokenBundle.RefreshToken != "" && grant.TokenBundle.RefreshToken != s.reusedGrant.TokenBundle.RefreshToken {
-		s.reusedGrant = nil
-		s.needsLogin = false
+// observe compares a read of storage with this process's memory and returns
+// the newer grant. The caller holds s.mu.
+func (s *grantState) observe(stored store.Grant) (grant store.Grant, unsaved bool) {
+	if s.refused != nil && store.CompareGrantVersion(stored, *s.refused) > 0 &&
+		stored.TokenBundle.RefreshToken != "" && stored.TokenBundle.RefreshToken != s.refused.TokenBundle.RefreshToken {
+		s.refused, s.refusal = nil, nil
 	}
+	if s.unsaved != nil && store.CompareGrantVersion(*s.unsaved, stored) > 0 {
+		return *s.unsaved, true
+	}
+	s.unsaved = nil
+	return stored, false
 }
 
-// grantStatus observes durable replacements before reporting either failure
-// state. A reused token blocks refresh, but cannot prove a login is required:
-// another broker may still be persisting its successful rotation.
+// adopt forgets every failure, because storage holds this working grant.
+func (s *grantState) adopt(grant store.Grant) (store.Grant, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unsaved, s.refused, s.refusal = nil, nil, nil
+	return grant, true, nil
+}
+
+// grantStatus reads storage again before it reports a refusal, because another
+// broker or a login can replace the refused grant at any time. A spent token
+// blocks refresh, but cannot prove a login is required: another broker may
+// still be saving its rotation.
 func (b *Broker) grantStatus(grantName string) (needsLogin, refreshBlocked bool) {
 	s, err := b.state(grantName)
 	if err != nil {
 		return false, false
 	}
 	s.mu.Lock()
-	blocked := s.reusedGrant != nil
-	s.mu.Unlock()
-	// Another refresher may finish persisting its rotation after we block. Keep
-	// observing storage so that replacement can recover without a device login.
-	if blocked {
-		if grant, err := b.loadGrant(context.Background(), grantName); err == nil {
-			s.mu.Lock()
-			s.acceptReplacement(grant)
-			s.mu.Unlock()
-		}
-	}
-	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.needsLogin, s.reusedGrant != nil
+	if s.refused != nil {
+		if s.recheck == nil {
+			s.recheck = make(chan struct{})
+			go b.recheckRefusal(s, grantName, s.recheck)
+		}
+		done := s.recheck
+		s.mu.Unlock()
+		select {
+		case <-done:
+		case <-time.After(statusWait):
+		}
+		s.mu.Lock()
+	}
+	return errors.Is(s.refusal, provider.ErrInvalidGrant), errors.Is(s.refusal, provider.ErrRefreshTokenReused)
 }
 
+func (b *Broker) recheckRefusal(s *grantState, grantName string, done chan struct{}) {
+	stored, err := b.loadGrant(context.Background(), grantName)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err == nil {
+		s.observe(stored)
+	}
+	s.recheck = nil
+	close(done)
+}
+
+// NeedsLogin reports a refresh token that the provider called invalid.
 func (b *Broker) NeedsLogin(grantName string) bool {
 	needsLogin, _ := b.grantStatus(grantName)
 	return needsLogin
@@ -85,17 +124,6 @@ func (b *Broker) RefreshBlocked(grantName string) bool {
 	return blocked
 }
 
-func (b *Broker) ClearNeedsLogin(grantName string) {
-	s, err := b.state(grantName)
-	if err != nil {
-		return
-	}
-	s.mu.Lock()
-	s.needsLogin = false
-	s.reusedGrant = nil
-	s.mu.Unlock()
-}
-
 type Broker struct {
 	// Two typed registries rather than one map of any: a provider advertises
 	// the capability it has, and registering the wrong kind is a compile
@@ -107,7 +135,6 @@ type Broker struct {
 	store          Store
 	grants         map[string]*grantState
 	grantProviders map[string]string
-	mu             sync.RWMutex
 	logger         *slog.Logger
 	metrics        *metrics.Metrics
 	refreshBefore  time.Duration
@@ -120,6 +147,16 @@ type Broker struct {
 const (
 	DefaultRefreshBeforeExpiry = 5 * time.Minute
 	DefaultMaxGrantAge         = 7 * 24 * time.Hour
+)
+
+const (
+	refreshTimeout = time.Minute
+	// refreshWait bounds how long a request shares the refresh of another while
+	// the stored token still works.
+	refreshWait = 10 * time.Second
+	// statusWait bounds how long a status waits for its read of storage.
+	statusWait    = time.Second
+	writeInterval = 30 * time.Second
 )
 
 // SetRefreshPolicy makes GetAccessToken refresh a grant once it is within
@@ -149,18 +186,14 @@ func New(s Store, adapters map[string]provider.Adapter, minters map[string]provi
 	}
 	b := &Broker{adapters: adapters, minters: minters, store: s, grants: make(map[string]*grantState), grantProviders: make(map[string]string), logger: logger, metrics: m, refreshBefore: DefaultRefreshBeforeExpiry, maxGrantAge: DefaultMaxGrantAge}
 	for _, config := range configs {
-		s := &grantState{}
-		s.cond = sync.NewCond(&s.mu)
-		b.grants[config.Name] = s
+		b.grants[config.Name] = &grantState{}
 		b.grantProviders[config.Name] = config.ProviderName
 	}
 	return b
 }
 
 func (b *Broker) state(name string) (*grantState, error) {
-	b.mu.RLock()
 	s, ok := b.grants[name]
-	b.mu.RUnlock()
 	if !ok {
 		return nil, ErrNoGrant
 	}
@@ -175,151 +208,174 @@ type (
 	}
 )
 
-// WithRefreshDiagnostics routes synchronous refresh logs and token reuse notifications to the caller.
+// WithRefreshDiagnostics routes the logs and token reuse notifications of a refresh to the caller that started it.
 func WithRefreshDiagnostics(ctx context.Context, logger *slog.Logger, onReuse func()) context.Context {
 	return context.WithValue(ctx, refreshDiagnosticsKey{}, refreshDiagnostics{logger, onReuse})
 }
 
+// fly makes op the grant's flight. The caller holds s.mu and saw no flight.
+func (b *Broker) fly(s *grantState, grantName string, op func() (store.Grant, bool, error)) *flight {
+	f := &flight{done: make(chan struct{})}
+	s.flight = f
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				f.err = errors.New("grant operation panicked")
+				b.metrics.RefreshFailures.Inc()
+				b.logger.Error("tokenbroker grant operation panicked", "grant", grantName, "type", fmt.Sprintf("%T", r), "stack", string(debug.Stack()))
+			}
+			s.mu.Lock()
+			s.flight = nil
+			s.mu.Unlock()
+			close(f.done)
+		}()
+		f.grant, f.fresh, f.err = op()
+	}()
+	return f
+}
+
+// RefreshAccessToken returns a token newer than the stored one. It rotates the
+// grant, or shares a rotation that already runs. It stays until that ends, also
+// when ctx ends, so that its caller can hold others back until then.
 func (b *Broker) RefreshAccessToken(grantName string, ctx context.Context) (string, time.Time, error) {
+	return b.awaitRefresh(ctx, grantName, true)
+}
+
+// awaitRefresh shares the grant's flight or starts one. An ordinary request
+// leaves the flight of another when ctx ends. The request that starts a flight
+// stays: it reports the result, and a shutdown that waits for requests then
+// loses no rotation.
+func (b *Broker) awaitRefresh(ctx context.Context, grantName string, force bool) (string, time.Time, error) {
 	s, err := b.state(grantName)
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	s.mu.Lock()
-	waited := false
-	for s.refreshing {
-		waited = true
-		s.cond.Wait()
+	leave := ctx.Done()
+	if force {
+		leave = nil
 	}
-	// Never rotate the previous grant while an exchanged login awaits storage.
-	if s.pendingLogin != nil {
+	for {
+		s.mu.Lock()
+		f := s.flight
+		if f == nil {
+			// Never rotate the previous grant while an exchanged login awaits storage.
+			if s.pendingLogin != nil {
+				s.mu.Unlock()
+				return "", time.Time{}, ErrGrantPersistencePending
+			}
+			f = b.fly(s, grantName, func() (store.Grant, bool, error) { return b.refresh(ctx, s, grantName, force) })
+			leave = nil
+		}
 		s.mu.Unlock()
-		return "", time.Time{}, ErrGrantPersistencePending
+		select {
+		case <-f.done:
+		case <-leave:
+			return "", time.Time{}, errLeft
+		}
+		switch {
+		case f.err != nil:
+			return "", time.Time{}, f.err
+		case force && !f.fresh:
+			// The flight of an ordinary request found nothing to refresh.
+		case f.grant.TokenBundle.AccessToken == "":
+			return "", time.Time{}, ErrNoGrant
+		default:
+			return f.grant.TokenBundle.AccessToken, f.grant.TokenBundle.ExpiresAt, nil
+		}
 	}
-	if waited {
-		access, expiry, err := s.lastAccess, s.lastExpiry, s.lastErr
-		s.mu.Unlock()
-		return access, expiry, err
-	}
-	s.refreshing = true
-	s.lastErr = nil
-	s.mu.Unlock()
-	// The refresh must survive an HTTP caller disappearing after the provider has
-	// rotated the refresh token. Callers still wait for this shared round-trip.
-	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-	access, expiry, err := b.refresh(grantName, refreshCtx)
-	cancel()
-	s.mu.Lock()
-	s.refreshing = false
-	s.lastErr = err
-	s.lastAccess, s.lastExpiry = access, expiry
-	s.cond.Broadcast()
-	s.mu.Unlock()
-	return access, expiry, err
 }
 
-func (b *Broker) refresh(grantName string, ctx context.Context) (string, time.Time, error) {
+// refresh runs in the grant's flight. An ordinary refresh rotates only a grant
+// that is due now, because its caller can hold a copy from before the last
+// flight.
+func (b *Broker) refresh(ctx context.Context, s *grantState, grantName string, force bool) (_ store.Grant, _ bool, err error) {
 	d, _ := ctx.Value(refreshDiagnosticsKey{}).(refreshDiagnostics)
 	logger := d.logger
 	if logger == nil {
 		logger = b.logger
 	}
+	// The provider rotates the refresh token once, so the refresh does not end
+	// with its caller.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshTimeout)
+	defer cancel()
 
 	b.metrics.Refreshes.Inc()
-	grant, err := b.loadGrant(ctx, grantName)
+	defer func() {
+		if err != nil {
+			b.metrics.RefreshFailures.Inc()
+			logger.Error("tokenbroker refresh failed", "grant", grantName, "err", err)
+		}
+	}()
+	stored, err := b.loadGrant(ctx, grantName)
 	if err != nil {
-		return "", time.Time{}, err
+		return store.Grant{}, false, err
 	}
-	s, _ := b.state(grantName)
 	s.mu.Lock()
-	// The in-memory stash is authoritative ONLY while it is ahead of the
-	// durable store (a rotation whose save is still retrying). Once the store
-	// has caught up, clear it: preferring a stale stash would replay an
-	// already-consumed refresh token forever and pin the reuse alarm high.
-	if s.authoritative != nil {
-		if store.CompareGrantVersion(*s.authoritative, grant) > 0 {
-			grant = *s.authoritative
-		} else {
-			s.authoritative = nil
+	grant, unsaved := s.observe(stored)
+	refusal, notBefore := s.refusal, s.notBefore
+	s.mu.Unlock()
+	if unsaved {
+		if grant, err = b.saveOrLoadNewer(ctx, grant); err != nil {
+			return store.Grant{}, false, err
+		}
+		if b.canServeCachedGrant(grant, time.Now()) {
+			return s.adopt(grant)
 		}
 	}
-	s.acceptReplacement(grant)
-	if s.reusedGrant != nil {
+	if !force {
+		now := time.Now()
+		if b.canServeCachedGrant(grant, now) || (now.Before(notBefore) && usable(grant, now)) {
+			return grant, false, nil
+		}
+		if now.Before(notBefore) {
+			return store.Grant{}, false, errors.New("the last refresh returned a token that is not usable")
+		}
+	}
+	if errors.Is(refusal, provider.ErrRefreshTokenReused) {
 		// A successful rotation can await persistence indefinitely. Keep the
 		// provider call blocked and let callers expose operator recovery state
 		// without converting this uncertainty into a permanent login failure.
-		s.mu.Unlock()
-		return "", time.Time{}, provider.ErrRefreshTokenReused
+		return store.Grant{}, false, provider.ErrRefreshTokenReused
 	}
-	s.mu.Unlock()
-	if grant.ProviderName == "" {
-		b.mu.RLock()
-		grant.ProviderName = b.grantProviders[grantName]
-		b.mu.RUnlock()
-	}
-	b.mu.RLock()
-	refresher, hasRefresher := b.adapters[grant.ProviderName]
-	minter, hasMinter := b.minters[grant.ProviderName]
-	b.mu.RUnlock()
-	if !hasRefresher && !hasMinter {
-		return "", time.Time{}, fmt.Errorf("provider %q is not configured", grant.ProviderName)
-	}
-	var result provider.TokenResponse
-	if grant.TokenBundle.RefreshToken == "" {
-		// A client_credentials grant never has a refresh token: it re-mints.
-		if !hasMinter {
-			return "", time.Time{}, errors.New("no refresh token")
+
+	result, err := b.exchange(ctx, grant)
+	if errors.Is(err, provider.ErrRefreshTokenReused) {
+		b.metrics.ReusedRetries.Inc()
+		if d.onReuse != nil {
+			d.onReuse()
+		} else {
+			logger.Warn("tokenbroker refresh_token_reused, rereading durable grant and retrying once")
 		}
-		result, err = minter.Mint(ctx)
-	} else {
-		if !hasRefresher {
-			return "", time.Time{}, fmt.Errorf("provider %q does not support token refresh", grant.ProviderName)
+		// Another broker spent the token. Its rotation wins when it is fresh, and
+		// a rotation of that one would only waste it. An unchanged grant gets one
+		// more call to confirm the refusal.
+		stored, loadErr := b.loadGrant(ctx, grantName)
+		if loadErr != nil {
+			return store.Grant{}, false, loadErr
 		}
-		result, err = refresher.RefreshToken(ctx, grant.TokenBundle.RefreshToken)
-		if err != nil && errors.Is(err, provider.ErrRefreshTokenReused) {
-			b.metrics.ReusedRetries.Inc()
-			if d.onReuse != nil {
-				d.onReuse()
-			} else {
-				logger.Warn("tokenbroker refresh_token_reused, rereading durable grant and retrying once")
-			}
-			var stored store.Grant
-			stored, err = b.loadGrant(ctx, grantName)
-			if err == nil {
-				// Never fall back behind an in-memory rotation whose save is
-				// still retrying. An unchanged grant gets one confirmation;
-				// repeated reuse below starts storage-only reconciliation.
-				if store.CompareGrantVersion(stored, grant) > 0 {
-					grant = stored
-				}
-				result, err = refresher.RefreshToken(ctx, grant.TokenBundle.RefreshToken)
-			}
+		if store.CompareGrantVersion(stored, grant) > 0 && b.canServeCachedGrant(stored, time.Now()) {
+			return s.adopt(stored)
+		}
+		// err is clear before the call, so a panic there counts one failure.
+		grant, err = stored, nil
+		result, err = b.exchange(ctx, grant)
+	}
+	if errors.Is(err, provider.ErrInvalidGrant) {
+		// A login that replaced this one also ends it, so the answer says nothing
+		// about the newer grant.
+		stored, loadErr := b.loadGrant(ctx, grantName)
+		if loadErr == nil && store.CompareGrantVersion(stored, grant) > 0 && stored.TokenBundle.AccessToken != "" {
+			return s.adopt(stored)
 		}
 	}
 	if err != nil {
-		if errors.Is(err, provider.ErrInvalidGrant) {
-			// Another replica may have replaced this authorization while its
-			// refresh was in flight. A refusal of the old token says nothing
-			// about the newer durable grant.
-			if saved, loadErr := b.loadGrant(ctx, grantName); loadErr == nil && store.CompareGrantVersion(saved, grant) > 0 && saved.TokenBundle.AccessToken != "" {
-				b.ClearNeedsLogin(grantName)
-				return saved.TokenBundle.AccessToken, saved.TokenBundle.ExpiresAt, nil
-			}
-		}
 		if errors.Is(err, provider.ErrInvalidGrant) || errors.Is(err, provider.ErrRefreshTokenReused) {
 			s.mu.Lock()
-			s.needsLogin = errors.Is(err, provider.ErrInvalidGrant)
-			if errors.Is(err, provider.ErrRefreshTokenReused) {
-				copy := grant
-				s.reusedGrant = &copy
-			}
+			s.refused, s.refusal = &grant, err
 			s.mu.Unlock()
 		}
-		b.metrics.RefreshFailures.Inc()
-		logger.Error("tokenbroker refresh failed", "grant", grantName, "err", err)
-		return "", time.Time{}, err
+		return store.Grant{}, false, err
 	}
-	grant.Name = grantName
 	if result.IDToken != "" {
 		grant.TokenBundle.IDToken = result.IDToken
 	}
@@ -330,73 +386,84 @@ func (b *Broker) refresh(grantName string, ctx context.Context) (string, time.Ti
 		grant.TokenBundle.RefreshToken = result.RefreshToken
 	}
 	stamp := time.Now().UTC()
+	s.mu.Lock()
+	s.notBefore = stamp.Add(min(max(grant.TokenBundle.ExpiresAt.Sub(stamp)/2, time.Minute), time.Hour))
+	s.mu.Unlock()
 	if !stamp.After(grant.LastRefresh) {
 		stamp = grant.LastRefresh.Add(time.Nanosecond)
 	}
-	grant.LastRefresh = stamp
-	grant.TokenBundle.LastRefresh = grant.LastRefresh
-	if err = b.saveRotatedGrant(ctx, grantName, grant); err != nil {
-		if errors.Is(err, store.ErrGrantNotNewer) {
-			stored, loadErr := b.loadGrant(ctx, grantName)
-			if loadErr != nil {
-				return "", time.Time{}, loadErr
-			}
-			if stored.TokenBundle.AccessToken == "" {
-				return "", time.Time{}, ErrNoGrant
-			}
-			b.ClearNeedsLogin(grantName)
-			return stored.TokenBundle.AccessToken, stored.TokenBundle.ExpiresAt, nil
-		}
-		b.metrics.RefreshFailures.Inc()
-		logger.Error("tokenbroker rotated grant persistence failed", "grant", grantName, "err", err)
-		return "", time.Time{}, err
+	grant.LastRefresh, grant.TokenBundle.LastRefresh = stamp, stamp
+	if grant, err = b.saveRotation(ctx, s, grant); err != nil {
+		return store.Grant{}, false, err
 	}
-	b.ClearNeedsLogin(grantName)
 	if result.AccessToken == "" {
 		// The stored access token is the one that this refresh had to replace.
-		b.metrics.RefreshFailures.Inc()
-		return "", time.Time{}, errors.New("refresh response holds no access token")
+		return store.Grant{}, false, errors.New("refresh response holds no access token")
 	}
-	return grant.TokenBundle.AccessToken, grant.TokenBundle.ExpiresAt, nil
+	return s.adopt(grant)
 }
 
-func (b *Broker) saveRotatedGrant(ctx context.Context, name string, grant store.Grant) error {
+// exchange spends the grant's refresh token at its provider. A
+// client_credentials grant never has a refresh token: it re-mints.
+func (b *Broker) exchange(ctx context.Context, grant store.Grant) (provider.TokenResponse, error) {
+	refresher, hasRefresher := b.adapters[grant.ProviderName]
+	minter, hasMinter := b.minters[grant.ProviderName]
+	switch {
+	case !hasRefresher && !hasMinter:
+		return provider.TokenResponse{}, fmt.Errorf("provider %q is not configured", grant.ProviderName)
+	case grant.TokenBundle.RefreshToken == "" && hasMinter:
+		return minter.Mint(ctx)
+	case grant.TokenBundle.RefreshToken == "":
+		return provider.TokenResponse{}, errors.New("no refresh token")
+	case !hasRefresher:
+		return provider.TokenResponse{}, fmt.Errorf("provider %q does not support token refresh", grant.ProviderName)
+	}
+	return refresher.RefreshToken(ctx, grant.TokenBundle.RefreshToken)
+}
+
+// saveOrLoadNewer returns the grant that storage holds afterwards: this one,
+// or the login or rotation that replaced it.
+func (b *Broker) saveOrLoadNewer(ctx context.Context, grant store.Grant) (store.Grant, error) {
+	err := b.saveGrant(ctx, grant)
+	if errors.Is(err, store.ErrGrantNotNewer) {
+		return b.loadGrant(ctx, grant.Name)
+	}
+	return grant, err
+}
+
+func (b *Broker) saveRotation(ctx context.Context, s *grantState, grant store.Grant) (store.Grant, error) {
+	// Before the first write, so that a panic there cannot lose the rotation.
+	s.mu.Lock()
+	s.unsaved = &grant
+	s.mu.Unlock()
 	var err error
-	for attempt := 0; attempt < 5; attempt++ {
-		err = b.saveGrant(ctx, grant)
-		if err == nil || errors.Is(err, store.ErrGrantNotNewer) {
-			return err
-		}
-		if attempt < 4 {
-			timer := time.NewTimer(time.Duration(1<<attempt) * 2 * time.Second)
+	for attempt := range 5 {
+		if attempt > 0 {
 			select {
-			case <-timer.C:
+			case <-time.After(time.Second << attempt):
 			case <-ctx.Done():
 			}
-			timer.Stop()
 		}
-		if ctx.Err() != nil {
-			break
+		var saved store.Grant
+		if saved, err = b.saveOrLoadNewer(ctx, grant); err == nil {
+			return saved, nil
 		}
 	}
-	s, _ := b.state(name)
-	s.mu.Lock()
-	copy := grant
-	s.authoritative = &copy
-	s.mu.Unlock()
-	go b.retryGrantPersistence(name, grant)
-	return err
+	b.writeRotation(grant)
+	return store.Grant{}, err
 }
 
-func (b *Broker) retryGrantPersistence(name string, grant store.Grant) {
-	for {
-		time.Sleep(30 * time.Second)
-		if err := b.saveGrant(context.Background(), grant); err == nil || errors.Is(err, store.ErrGrantNotNewer) {
+// writeRotation saves a rotation in the background until storage holds it or a
+// newer grant.
+func (b *Broker) writeRotation(grant store.Grant) {
+	time.AfterFunc(writeInterval, func() {
+		err := b.saveGrant(context.Background(), grant)
+		if err == nil || errors.Is(err, store.ErrGrantNotNewer) {
 			return
-		} else {
-			b.logger.Error("tokenbroker rotated grant persistence retry failed", "grant", name, "err", err)
 		}
-	}
+		b.logger.Error("tokenbroker rotated grant persistence retry failed", "grant", grant.Name, "err", err)
+		b.writeRotation(grant)
+	})
 }
 
 // CachedAccessToken is the read-only token path for usage observation. It never
@@ -412,10 +479,14 @@ func (b *Broker) CachedAccessToken(grantName string, ctx context.Context) (strin
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	if grant.TokenBundle.AccessToken == "" || time.Until(grant.TokenBundle.ExpiresAt) <= time.Minute {
+	if !usable(grant, time.Now()) {
 		return "", time.Time{}, ErrNoGrant
 	}
 	return grant.TokenBundle.AccessToken, grant.TokenBundle.ExpiresAt, nil
+}
+
+func usable(grant store.Grant, now time.Time) bool {
+	return grant.TokenBundle.AccessToken != "" && grant.TokenBundle.ExpiresAt.Sub(now) > time.Minute
 }
 
 // CanServeCachedAccessToken reports whether ordinary token serving can use the
@@ -435,6 +506,10 @@ func (b *Broker) canServeCachedGrant(grant store.Grant, now time.Time) bool {
 		grant.TokenBundle.ExpiresAt.Sub(now) > b.refreshBefore && now.Sub(grant.LastRefresh) <= b.maxGrantAge
 }
 
+// GetAccessToken returns the stored token, or a refreshed one when the stored
+// grant is due. It returns ErrRefreshFailed when the refresh fails. A request
+// that shares the refresh of another for refreshWait gets the stored token, if
+// that still works.
 func (b *Broker) GetAccessToken(grantName string, ctx context.Context) (string, time.Time, error) {
 	if _, err := b.state(grantName); err != nil {
 		return "", time.Time{}, err
@@ -443,156 +518,150 @@ func (b *Broker) GetAccessToken(grantName string, ctx context.Context) (string, 
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	if grant.TokenBundle.AccessToken == "" || (grant.TokenBundle.ExpiresAt.IsZero() && grant.TokenBundle.RefreshToken == "") {
-		providerName := grant.ProviderName
-		if providerName == "" {
-			b.mu.RLock()
-			providerName = b.grantProviders[grantName]
-			b.mu.RUnlock()
-		}
-		b.mu.RLock()
-		_, supportsMint := b.minters[providerName]
-		b.mu.RUnlock()
-		if !supportsMint {
-			return "", time.Time{}, ErrNoGrant
-		}
-		if _, _, err = b.RefreshAccessToken(grantName, ctx); err != nil {
-			return "", time.Time{}, ErrRefreshFailed
-		}
-		grant, err = b.loadGrant(ctx, grantName)
-		if err != nil {
-			return "", time.Time{}, err
-		}
-		if grant.TokenBundle.AccessToken == "" || grant.TokenBundle.ExpiresAt.IsZero() {
-			return "", time.Time{}, ErrNoGrant
-		}
+	if b.canServeCachedGrant(grant, time.Now()) {
+		return grant.TokenBundle.AccessToken, grant.TokenBundle.ExpiresAt, nil
 	}
-	expires := grant.TokenBundle.ExpiresAt
-	if !b.canServeCachedGrant(grant, time.Now()) {
-		state, stateErr := b.state(grantName)
-		if stateErr != nil {
-			return "", time.Time{}, stateErr
-		}
-		state.mu.Lock()
-		if state.lastAccess != "" && time.Until(state.lastExpiry) > b.refreshBefore && time.Since(grant.LastRefresh) <= b.maxGrantAge {
-			access, expiry := state.lastAccess, state.lastExpiry
-			state.mu.Unlock()
-			return access, expiry, nil
-		}
-		state.mu.Unlock()
-		if _, _, err = b.RefreshAccessToken(grantName, ctx); err != nil {
-			return "", time.Time{}, ErrRefreshFailed
-		}
-		grant, err = b.loadGrant(ctx, grantName)
-		if err != nil {
-			return "", time.Time{}, err
-		}
-		if grant.TokenBundle.ExpiresAt.IsZero() {
-			return "", time.Time{}, ErrNoGrant
-		}
-		expires = grant.TokenBundle.ExpiresAt
+	_, canMint := b.minters[grant.ProviderName]
+	if grant.TokenBundle.RefreshToken == "" && !canMint && (grant.TokenBundle.AccessToken == "" || grant.TokenBundle.ExpiresAt.IsZero()) {
+		return "", time.Time{}, ErrNoGrant
 	}
-	return grant.TokenBundle.AccessToken, expires, nil
+	wait := ctx
+	if usable(grant, time.Now()) {
+		var cancel context.CancelFunc
+		wait, cancel = context.WithTimeout(ctx, refreshWait)
+		defer cancel()
+	}
+	access, expiry, err := b.awaitRefresh(wait, grantName, false)
+	switch {
+	case err == nil:
+		return access, expiry, nil
+	case !errors.Is(err, errLeft):
+		return "", time.Time{}, ErrRefreshFailed
+	case ctx.Err() != nil:
+		return "", time.Time{}, ctx.Err()
+	}
+	return grant.TokenBundle.AccessToken, grant.TokenBundle.ExpiresAt, nil
 }
 
 // SaveGrant installs an exchanged login after any active refresh. Once called,
 // persistence is independent of the device flow's context: its code is one-use.
-// Failed writes retain the bundle for RetryPendingGrant without another exchange.
+// A failed write keeps the bundle, and a background retry saves it without
+// another exchange. The caller must serialize device flows, because SaveGrant
+// refuses to replace a pending bundle.
 func (b *Broker) SaveGrant(grant store.Grant) error {
 	s, err := b.state(grant.Name)
 	if err != nil {
 		return err
 	}
-	s.loginMu.Lock()
-	defer s.loginMu.Unlock()
+	// Refresh preserves this identity, including across broker replicas. The
+	// flight that saves the login assigns the generation; LoginAt never orders
+	// credentials.
+	grant.LoginID, grant.LoginAt = rand.Text(), time.Now().UTC()
+	grant.LoginGeneration = 0
 	s.mu.Lock()
 	if s.pendingLogin != nil {
 		s.mu.Unlock()
 		return ErrGrantPersistencePending
 	}
-	// Assign the persistence order only once the preceding refresh has finished.
-	grant.LastRefresh = time.Time{}
-	// Refresh preserves this identity, including across broker replicas. The
-	// durable generation is assigned below; LoginAt never orders credentials.
-	grant.LoginID, grant.LoginAt = rand.Text(), time.Now().UTC()
-	grant.LoginGeneration = 0
-	// Secret timestamps round-trip through RFC3339 without monotonic data or
-	// local timezone pointers. Normalize for ambiguous-write confirmation.
-	grant.TokenBundle.ExpiresAt = grant.TokenBundle.ExpiresAt.UTC()
 	s.pendingLogin = &grant
-	for s.refreshing {
-		s.cond.Wait()
-	}
-	s.refreshing = true
 	s.mu.Unlock()
-	return b.persistLogin(s, grant)
+	if err = b.RetryPendingGrant(grant.Name); err != nil {
+		b.retryLogin(grant.Name)
+	}
+	return err
 }
 
-// RetryPendingGrant retries only persistence of the retained login. The caller
-// must serialize device flows; SaveGrant refuses to replace a pending bundle.
+// retryLogin saves a pending login in the background until storage holds it or
+// the login that replaced it.
+func (b *Broker) retryLogin(name string) {
+	time.AfterFunc(writeInterval, func() {
+		if err := b.RetryPendingGrant(name); err != nil {
+			b.logger.Error("tokenbroker login persistence retry failed", "grant", name, "err", err)
+			b.retryLogin(name)
+		}
+	})
+}
+
+// RetryPendingGrant saves the pending login now, after the flight that runs.
+// It returns nil when no login is pending.
 func (b *Broker) RetryPendingGrant(name string) error {
 	s, err := b.state(name)
 	if err != nil {
 		return err
 	}
-	s.loginMu.Lock()
-	defer s.loginMu.Unlock()
-	s.mu.Lock()
-	if s.pendingLogin == nil {
+	for {
+		s.mu.Lock()
+		if s.pendingLogin == nil {
+			s.mu.Unlock()
+			return nil
+		}
+		f := s.flight
+		own := f == nil
+		if own {
+			f = b.fly(s, name, func() (store.Grant, bool, error) { return b.installLogin(s) })
+		}
 		s.mu.Unlock()
-		return nil
+		<-f.done
+		if own {
+			return f.err
+		}
 	}
-	grant := *s.pendingLogin
-	s.refreshing = true
-	s.mu.Unlock()
-	return b.persistLogin(s, grant)
 }
 
-func (b *Broker) persistLogin(s *grantState, grant store.Grant) error {
+// installLogin runs in the grant's flight, which alone changes or clears a
+// pending login.
+func (b *Broker) installLogin(s *grantState) (store.Grant, bool, error) {
+	var grant store.Grant
 	var err error
-	for attempt := 0; attempt < 5; attempt++ {
-		// Secret writes have their own deadline, independent of login cancellation.
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		err = b.persistLoginAttempt(ctx, s, &grant)
-		if errors.Is(err, store.ErrGrantNotNewer) {
-			// A lost write response may have been followed by another replica
-			// rotating this login, or another device login winning this or a
-			// later generation. Adopt that durable version without replaying a
-			// consumed refresh token. A prior login's refresh keeps its generation
-			// and cannot satisfy this check, regardless of either replica's clock.
-			saved, loadErr := b.loadGrant(ctx, grant.Name)
-			if loadErr == nil && saved.TokenBundle.AccessToken != "" && saved.TokenBundle.RefreshToken != "" &&
-				(store.CompareGrantVersion(saved, grant) > 0 ||
-					(saved.LoginGeneration == grant.LoginGeneration && saved.LoginID != grant.LoginID) ||
-					(store.CompareGrantVersion(saved, grant) == 0 && saved.TokenBundle == grant.TokenBundle)) {
-				grant = saved
-				err = nil
-			}
+	for attempt := range 5 {
+		if attempt > 0 {
+			time.Sleep(250 * time.Millisecond << (attempt - 1))
 		}
-		cancel()
-		if err == nil {
+		if grant, err = b.saveLogin(s); err == nil {
 			break
 		}
-		if attempt < 4 {
-			time.Sleep(time.Duration(1<<attempt) * 250 * time.Millisecond)
-		}
+	}
+	if err != nil {
+		// The login stays pending, whatever storage said.
+		return store.Grant{}, false, ErrGrantPersistencePending
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.refreshing = false
-	if err != nil {
-		// Storage errors may contain Secret contents. Expose only a fixed code.
-		s.lastErr = ErrGrantPersistencePending
-	} else {
-		s.pendingLogin = nil
-		s.acceptReplacement(grant)
-		s.authoritative = nil
-		s.needsLogin = false
-		s.lastErr = nil
-		s.lastAccess, s.lastExpiry = grant.TokenBundle.AccessToken, grant.TokenBundle.ExpiresAt
+	s.pendingLogin, s.notBefore = nil, time.Time{}
+	s.mu.Unlock()
+	return s.adopt(grant)
+}
+
+func (b *Broker) saveLogin(s *grantState) (store.Grant, error) {
+	// Secret writes have their own deadline, independent of login cancellation.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s.mu.Lock()
+	login := *s.pendingLogin
+	s.mu.Unlock()
+	if login.LoginGeneration == 0 {
+		stored, err := b.loadGrant(ctx, login.Name)
+		if err != nil {
+			return store.Grant{}, err
+		}
+		// Propose the next durable authorization generation once. Secret
+		// resourceVersion CAS serializes competing installs. Retaining this
+		// proposal across ambiguous writes prevents a retry from superseding
+		// a login installed after it or replaying an already-rotated bundle.
+		if stored.LoginGeneration == ^uint64(0) {
+			return store.Grant{}, errors.New("login generation exhausted")
+		}
+		login.LoginGeneration = stored.LoginGeneration + 1
+		login.LastRefresh = time.Now().UTC()
+		login.TokenBundle.LastRefresh = login.LastRefresh
+		s.mu.Lock()
+		s.pendingLogin = &login
+		s.mu.Unlock()
 	}
-	s.cond.Broadcast()
-	return s.lastErr
+	// A newer stored grant is this login after a lost write response, a
+	// rotation of it by another replica, or another device login that won this
+	// or a later generation. A prior login's refresh keeps its generation and
+	// cannot win, regardless of either replica's clock.
+	return b.saveOrLoadNewer(ctx, login)
 }
 
 func (b *Broker) loadGrant(ctx context.Context, name string) (store.Grant, error) {
@@ -601,12 +670,20 @@ func (b *Broker) loadGrant(ctx context.Context, name string) (store.Grant, error
 	if err := ctx.Err(); err != nil {
 		return store.Grant{}, err
 	}
+	var grant store.Grant
+	var err error
 	if st, ok := b.store.(interface {
 		LoadGrantContext(context.Context, string) (store.Grant, error)
 	}); ok {
-		return st.LoadGrantContext(ctx, name)
+		grant, err = st.LoadGrantContext(ctx, name)
+	} else {
+		grant, err = b.store.LoadGrant(name)
 	}
-	return b.store.LoadGrant(name)
+	grant.Name = name
+	if grant.ProviderName == "" {
+		grant.ProviderName = b.grantProviders[name]
+	}
+	return grant, err
 }
 
 func (b *Broker) saveGrant(ctx context.Context, grant store.Grant) error {
@@ -623,40 +700,9 @@ func (b *Broker) saveGrant(ctx context.Context, grant store.Grant) error {
 	return b.store.SaveGrantIfNewer(grant)
 }
 
-func (b *Broker) persistLoginAttempt(ctx context.Context, s *grantState, grant *store.Grant) error {
-	if grant.LastRefresh.IsZero() {
-		saved, err := b.loadGrant(ctx, grant.Name)
-		if err != nil {
-			return err
-		}
-		// Propose the next durable authorization generation once. Secret
-		// resourceVersion CAS serializes competing installs. Retaining this
-		// proposal across ambiguous writes prevents a retry from superseding
-		// a login installed after it or replaying an already-rotated bundle.
-		if saved.LoginGeneration == ^uint64(0) {
-			return errors.New("login generation exhausted")
-		}
-		grant.LoginGeneration = saved.LoginGeneration + 1
-		// Include both the durable refresh and any rotation awaiting its own
-		// persistence retries. Keep this timestamp fixed across login retries.
-		stamp := time.Now().UTC()
-		if !stamp.After(saved.LastRefresh) {
-			stamp = saved.LastRefresh.Add(time.Nanosecond)
-		}
-		s.mu.Lock()
-		if s.authoritative != nil && !stamp.After(s.authoritative.LastRefresh) {
-			stamp = s.authoritative.LastRefresh.Add(time.Nanosecond)
-		}
-		grant.LastRefresh, grant.TokenBundle.LastRefresh = stamp, stamp
-		copy := *grant
-		s.pendingLogin = &copy
-		s.mu.Unlock()
-	}
-	return b.saveGrant(ctx, *grant)
-}
-
 var (
 	ErrNoGrant                 = errors.New("no_grant")
 	ErrRefreshFailed           = errors.New("refresh_failed")
 	ErrGrantPersistencePending = errors.New("grant_persistence_pending")
+	errLeft                    = errors.New("left the refresh of another request")
 )
