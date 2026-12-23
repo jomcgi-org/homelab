@@ -445,6 +445,46 @@ func TestLimitedAtespaceUsesOnlyItsTools(t *testing.T) {
 	}
 }
 
+func TestSQLToolsNameTheConfiguredDatabases(t *testing.T) {
+	for _, databases := range [][]string{{"factory_connector"}, {"factory_connector", FactoryV2Database}} {
+		h := &Handler{Reader: &Reader{SQL: &FactorySQL{Normal: &FactoryDB{}, Databases: databases}}}
+		found := 0
+		for _, tool := range h.tools("discord-x") {
+			if !sqlTool(tool.Name) {
+				continue
+			}
+			found++
+			var schema struct {
+				Properties struct {
+					Database struct {
+						Enum []string `json:"enum"`
+					} `json:"database"`
+				} `json:"properties"`
+			}
+			if err := json.Unmarshal(tool.InputSchema, &schema); err != nil {
+				t.Fatal(err)
+			}
+			if got := schema.Properties.Database.Enum; !slices.Equal(got, databases) {
+				t.Errorf("%s accepts databases %v, want %v", tool.Name, got, databases)
+			}
+			v2 := contains(databases, FactoryV2Database)
+			if !strings.Contains(tool.Description, "Databases: "+strings.Join(databases, ", ")+".") ||
+				strings.Contains(tool.Description, FactoryV2Database) != v2 ||
+				strings.Contains(tool.Description, "turn_grant") != v2 ||
+				strings.Contains(tool.Description, "in its schema factory_v2") != v2 ||
+				!strings.Contains(tool.Description, "factory_schema") && tool.Name == "factory_sql" {
+				t.Errorf("%s with %v: %s", tool.Name, databases, tool.Description)
+			}
+		}
+		if found != 2 {
+			t.Errorf("%d SQL tools with %v, want 2", found, databases)
+		}
+	}
+	if strings.Contains(instructions, FactoryV2Database) {
+		t.Error("the instructions name a database that a server can lack")
+	}
+}
+
 func TestRenderCapsText(t *testing.T) {
 	h := &Handler{Reader: &Reader{MaxResponse: 100}}
 	text, structured := h.render(map[string]any{"lines": strings.Repeat("é", 200)})

@@ -209,6 +209,8 @@ SELECT hour, round(100.0 * cached / input, 1) AS cache_hit_pct FROM h ORDER BY h
 		for _, q := range []string{
 			`WITH d AS (DELETE FROM bosun_request RETURNING id) SELECT * FROM d`,
 			`SELECT set_config('transaction_read_only', 'off', true)`,
+			// Complete only inside the wrapper, where it would skip the cell cut.
+			"SELECT '1'::text\n" + `) AS factory_sql(c1) UNION ALL SELECT string_agg('x', '') FROM generate_series(1, 3000) UNION ALL SELECT '2'::text FROM (SELECT 1`,
 		} {
 			if _, err := f.SQL(ctx, space, SQLArgs{Database: db, Query: q}); !errors.As(err, &se) {
 				t.Errorf("%s %s: %v", space, q, err)
