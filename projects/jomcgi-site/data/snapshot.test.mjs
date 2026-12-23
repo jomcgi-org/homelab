@@ -416,3 +416,129 @@ test("a staged HTTPS manifest makes no requests or data directory", async () => 
     await rm(out, { recursive: true, force: true });
   }
 });
+
+const STORYBOARD = "https://factory-data.jomcgi.dev/manifest.json";
+const COPY_ONLY = { sections: {}, httpsManifests: { factory: STORYBOARD } };
+function storyboard(count) {
+  const bodies = new Map();
+  const put = (value) => {
+    const body = JSON.stringify(value);
+    const path = `objects/${createHash("sha256").update(body).digest("hex")}.json`;
+    bodies.set(new URL(path, STORYBOARD).href, body);
+    return path;
+  };
+  const manifest = {
+    generatedAt: "2026-11-18T09:00:00Z",
+    version: 1,
+    story: put({ kind: "story" }),
+    goals: {},
+    issues: {},
+    sessions: Object.fromEntries(
+      Array.from({ length: count - 1 }, (_, i) => [`s${i}`, put({ i })]),
+    ),
+  };
+  return { bodies, manifest: JSON.stringify(manifest) };
+}
+
+test("reads storyboard objects several at a time, never more than sixteen", async () => {
+  const { bodies, manifest } = storyboard(40);
+  let active = 0;
+  let most = 0;
+  const out = await mkdtemp(join(tmpdir(), "snapshot-"));
+  await snapshot(COPY_ONLY, null, out, undefined, async (location) => {
+    if (location === STORYBOARD) return new Response(manifest);
+    most = Math.max(most, ++active);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    active--;
+    return new Response(bodies.get(location));
+  });
+  assert.equal((await readdir(join(out, "factory/objects"))).length, 40);
+  assert.equal(most, 16);
+});
+
+/** Copies a storyboard whose `targets` answer the first `times` asks with a
+ * failure. Returns the times of the asks for each file, and the error. */
+async function copyWith(failure, times, pick) {
+  const { bodies, manifest } = storyboard(3);
+  bodies.set(STORYBOARD, manifest);
+  const targets = pick([...bodies.keys()]);
+  const asks = new Map([...bodies.keys()].map((location) => [location, []]));
+  const host = async (location, { redirect, signal }) => {
+    assert.equal(redirect, "manual");
+    signal.throwIfAborted();
+    asks.get(location).push(performance.now());
+    return targets.includes(location) && asks.get(location).length <= times
+      ? failure(signal)
+      : new Response(bodies.get(location));
+  };
+  const out = await mkdtemp(join(tmpdir(), "snapshot-"));
+  const error = await snapshot(COPY_ONLY, null, out, undefined, host).then(
+    () => null,
+    (reason) => reason,
+  );
+  await rm(out, { recursive: true });
+  return { asks: targets.map((location) => asks.get(location)), error };
+}
+const status = (code) => () => new Response("", { status: code });
+const objects = (locations) => locations.filter((l) => l !== STORYBOARD);
+const oneObject = (locations) => locations.slice(0, 1);
+const theManifest = () => [STORYBOARD];
+
+test("asks three times in all when a failure can pass", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const limit = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    assert.equal(ms, 15_000);
+    return limit(50);
+  });
+  const failures = {
+    "a dropped connection": async () => {
+      throw new TypeError("fetch failed", { cause: new Error("reset") });
+    },
+    "a reply that breaks off": () =>
+      new Response(
+        new ReadableStream({ pull: (body) => body.error(new Error("cut")) }),
+      ),
+    "a reply that never comes": (signal) =>
+      new Promise((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason));
+      }),
+    429: status(429),
+    500: status(500),
+    522: status(522),
+  };
+  await Promise.all(
+    Object.entries(failures).map(async ([name, failure]) => {
+      const [passes, ...stays] = await Promise.all([
+        copyWith(failure, 2, objects),
+        copyWith(failure, Infinity, oneObject),
+        copyWith(failure, Infinity, theManifest),
+      ]);
+      assert.equal(passes.error, null, name);
+      for (const { error } of stays)
+        assert.match(error?.message, /^GET https.*, attempt 3: ./, name);
+      // Every file has its own three asks, with a pause before each repeat.
+      for (const [first, second, third, ...more] of [
+        ...passes.asks,
+        ...stays.flatMap(({ asks }) => asks),
+      ]) {
+        assert.ok(second - first > 390 && third - second > 790, name);
+        assert.equal(more.length, 0, name);
+      }
+    }),
+  );
+  const lines = log.mock.calls.map(({ arguments: [line] }) => line);
+  for (const cause of ["Error: reset", "Error: cut", "429"])
+    assert.ok(lines.includes(`GET ${STORYBOARD}, attempt 2: ${cause}`), cause);
+});
+
+test("asks once when a failure cannot pass", async () => {
+  for (const code of [302, 403, 404]) {
+    const { asks, error } = await copyWith(status(code), Infinity, oneObject);
+    assert.match(error.message, new RegExp(`: ${code}$`));
+    assert.equal(asks[0].length, 1);
+  }
+  const wrong = await copyWith(() => new Response("{}"), Infinity, oneObject);
+  assert.match(wrong.error.message, /digest mismatch/);
+  assert.equal(wrong.asks[0].length, 1);
+});

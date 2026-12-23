@@ -26,7 +26,10 @@ export async function liveMessage(
     throw new Error(`deployments of ${worker}: ${response.status}`);
   }
   const { result } = await response.json();
-  const latest = result?.deployments?.[0];
+  if (!Array.isArray(result?.deployments)) {
+    throw new Error(`deployments of ${worker}: no list in the reply`);
+  }
+  const latest = result.deployments[0];
   if (!latest) return null;
   return latest.annotations?.["workers/message"] ?? "";
 }
