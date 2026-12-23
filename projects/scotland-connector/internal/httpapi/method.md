@@ -132,15 +132,26 @@ neither of the first two is a substantial climb (at least 500 m of ascent, and
 equal. Walks that do not fit are left out, and the day's `walk_note` says why
 when none fit.
 
-**Without a car**, `car_free=true` looks at the nearest bus stop with a service,
-at most 1 km from the start. It keeps the walks where the first bus of that stop
-comes before 12:00 and the last one leaves at 18:00 or later, up to 04:00 the
-next morning. The start window then leaves time for the walk and for the way
-between the stop and the start, at 4 km/h. `access` gives the stop, its services
-and both times. They are timetable times of that one stop. The two buses can be
-of different services, and both can go the same way: nothing checks that a bus
-from another place reaches the stop, or that the last one goes back there. Plan
-both journeys too. A day that the timetable does not cover is unknown.
+**Without a car**, `car_free=true` takes the point as the place where the person
+sets out. It keeps the walks that start within 2 km of the point, which a person
+reaches on foot, and the walks that have a direct bus or coach there and one back.
+The first bus arrives before 12:00. The last one leaves at 18:00 or later, up to
+04:00 the next morning, and goes back to the place where the first one started. A
+place is a square of about 1 km, and for the way back also the 400 m around it. The
+start window leaves time for the walk and for the way between its stop and its
+start, which is at most 1 km, at 4 km/h.
+
+`access` gives the first bus (`from`, `leave`, `stop`, `arrive`) and the last one
+(`depart_stop`, `depart`). A walk that starts within 2 km of the point has none.
+The data has one stop for each place: the one of its first bus. Of the stops within
+2 km of the point, `access` takes the one with the best verdict, and then the one
+whose buses leave the most time, less the way to it on foot. When none of them has a
+slot, it takes the nearest other stop that has one, and `from_point_km` says how far
+away that is. Those walks come after all others, whatever their verdicts.
+
+The times are those of the timetable, not live. A first bus that has left is not
+offered, and later ones are not in the data. Neither are trains, ferries and
+journeys with a change. A day that the timetable does not cover is unknown.
 
 **Hills.** `hill_class` (Munro, Munro Top, Corbett, Graham or Donald) and
 `hill_name` keep the walks that are matched to such a hill, from the Database

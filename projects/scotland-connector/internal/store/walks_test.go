@@ -180,10 +180,13 @@ func TestRefusedHillIndexKeepsTheForecast(t *testing.T) {
 	}
 }
 
-func TestAccessStoreCoverageBoundaries(t *testing.T) {
-	const body = `{"schema_version":2,"generated_at":"2020-01-31T23:30:00-02:00","walks":{}}`
+func TestAccessStoreCoversItsDates(t *testing.T) {
+	const body = `{"schema_version":3,"generated_at":"2020-01-31T23:30:00-02:00","dates":["2020-02-01","2020-02-02"],"walks":{}}`
 	get := &fakeR2{calls: map[string]int{}, objects: map[string]r2.Object{"access": {Body: []byte(body), ETag: "empty"}}}
 	s := NewAccess("stars", "access", time.Minute, get, slog.Default())
+	if s.Current().Covers("2020-02-01", time.Now()) {
+		t.Fatal("a store without a snapshot covers a date")
+	}
 	if err := s.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -192,18 +195,16 @@ func TestAccessStoreCoverageBoundaries(t *testing.T) {
 		t.Fatalf("expected loaded empty walk map, got %+v", current)
 	}
 	generated := time.Date(2020, 2, 1, 1, 30, 0, 0, time.UTC)
-	expiry := time.Date(2020, 2, 8, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name, date string
 		now        time.Time
 		want       bool
 	}{
 		{"before generation", "2020-02-01", generated.Add(-time.Nanosecond), false},
-		{"previous UTC date", "2020-01-31", generated, false},
-		{"first UTC date", "2020-02-01", generated, true},
-		{"last instant", "2020-02-07", expiry.Add(-time.Nanosecond), true},
-		{"outside service window", "2020-02-08", generated, false},
-		{"expired snapshot", "2020-02-07", expiry, false},
+		{"date before the timetable", "2020-01-31", generated, false},
+		{"first date", "2020-02-01", generated, true},
+		{"last date", "2020-02-02", generated.AddDate(0, 0, 1), true},
+		{"date after the timetable", "2020-02-03", generated, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := current.Covers(tc.date, tc.now); got != tc.want {
@@ -214,17 +215,30 @@ func TestAccessStoreCoverageBoundaries(t *testing.T) {
 }
 
 func TestAccessStoreReplacement(t *testing.T) {
-	const body = `{"schema_version":2,"generated_at":"2020-02-01T00:00:00Z","walks":{"a":{"stop_id":"first"}}}`
+	const body = `{"schema_version":3,"generated_at":"2020-02-01T00:00:00Z","dates":["2020-02-01"],"stops":[{"name":"first"},{"name":"home"}],
+		"walks":{"a":[{"days":[0],"from":[{"stop":1,"leave":"07:00:00"}],"services":["1"],"arrive":"08:00:00","stop":0,"depart":"18:00:00","depart_stop":0}]}}`
 	for _, tc := range []struct {
 		name, body string
 	}{
 		{"older by one nanosecond", strings.Replace(body, "2020-02-01T00:00:00Z", "2020-01-31T23:59:59.999999999Z", 1)},
-		{"null map", `{"schema_version":2,"generated_at":"2020-02-01T00:00:00Z","walks":null}`},
-		{"missing clock", `{"schema_version":2,"walks":{}}`},
+		{"null map", `{"schema_version":3,"generated_at":"2020-02-01T00:00:00Z","walks":null}`},
+		{"missing clock", `{"schema_version":3,"walks":{}}`},
 		{"invalid JSON", "{"},
 		// walks.AccessSnapshot.Covers would answer unknown for either of these.
-		{"unsupported version", strings.Replace(body, `"schema_version":2`, `"schema_version":3`, 1)},
-		{"missing version", strings.Replace(body, `"schema_version":2,`, "", 1)},
+		{"unsupported version", strings.Replace(body, `"schema_version":3`, `"schema_version":2`, 1)},
+		{"missing version", strings.Replace(body, `"schema_version":3,`, "", 1)},
+		// A plan would read a date or a stop that is not there.
+		{"no origin", strings.Replace(body, `{"stop":1,"leave":"07:00:00"}`, "", 1)},
+		{"unknown origin", strings.Replace(body, `{"stop":1`, `{"stop":2`, 1)},
+		{"negative origin", strings.Replace(body, `{"stop":1`, `{"stop":-1`, 1)},
+		{"unknown stop at the walk", strings.Replace(body, `"stop":0,"depart"`, `"stop":2,"depart"`, 1)},
+		{"unknown stop for the way back", strings.Replace(body, `"depart_stop":0`, `"depart_stop":2`, 1)},
+		{"no time at the origin", strings.Replace(body, `"leave":"07:00:00"`, `"leave":""`, 1)},
+		{"no first bus", strings.Replace(body, `"arrive":"08:00:00"`, `"arrive":""`, 1)},
+		{"no last bus", strings.Replace(body, `"depart":"18:00:00"`, `"depart":""`, 1)},
+		{"no service", strings.Replace(body, `"services":["1"]`, `"services":[]`, 1)},
+		{"unknown date", strings.Replace(body, `"days":[0]`, `"days":[0,1]`, 1)},
+		{"negative date", strings.Replace(body, `"days":[0]`, `"days":[-1]`, 1)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			get := &fakeR2{calls: map[string]int{}, tags: map[string]string{}, objects: map[string]r2.Object{"access": {Body: []byte(body), ETag: "v1"}}}
@@ -244,7 +258,7 @@ func TestAccessStoreReplacement(t *testing.T) {
 				t.Fatal(err)
 			}
 			current := s.Current()
-			if get.tags["access"] != "v1" || current == nil || len(current.Walks) != 1 || current.Walks["a"].ID != "second" {
+			if get.tags["access"] != "v1" || current == nil || len(current.Walks["a"]) != 1 || current.Stops[0].Name != "second" {
 				t.Fatalf("retry tag=%q, current=%+v", get.tags["access"], current)
 			}
 			if err := s.Refresh(ctx); err != nil || get.tags["access"] != "v2" || s.Current() != current {

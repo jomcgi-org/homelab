@@ -14,7 +14,7 @@ The schedules (UTC) follow the [met.no budget](../../docs/static-page-writers.md
 | `hikes-prune` | `10 * * * *`, wave 1 | Removes elapsed hours. |
 | `hikes-roadworks` | `15 3,15 * * *`, wave 1 | Publishes the nightly SRWR export to Garage `roadworks` (HOME-1123). |
 | `hikes-ukv` | `50 * * * *`, wave 1 | Publishes UKV samples at each walk start to Garage `ukv-summits` (HOME-1118). |
-| `hikes-transport` | `15 4 * * *`, wave 1 | Publishes nearest BODS Scotland bus stop timetables to `public-transport.json` in Garage `hikes`. |
+| `hikes-transport` | `15 4 * * *`, wave 1 | Publishes the direct buses to each walk and back, from BODS Scotland, to `public-transport.json` in Garage `hikes`. |
 | `hikes-sepa` | `17 3 * * *` (optional, off by default) | Collects daily SEPA river stage readings into Garage `sepa`. |
 
 ## Activation (HOME-477)

@@ -501,6 +501,25 @@ before the warnings and the buses could also rule out a day that had another
 one. The 80% rule makes a walk `go` when its slot leaves out a fifth of it, and
 35 of 109 such answers that day said nothing of a wet hour, up to 4.7 mm.
 
+### Car-free walks
+
+`car_free` takes the point of a plan as the place where the person sets out. It
+keeps the walks within 2 km of the point, and those with a morning arrival and an
+evening departure
+([HOME-1331](https://factory-plan.jomcgi.dev/factory/issue/HOME-1331)), from the
+first bus there and the last one back that
+[`public-transport.json`](../hikes/ARCHITECTURE.md#public-transport) has for each
+place of about 1 km. `busWays` lists the ways to a walk and back. First come those
+from a stop within 2 km of the point, by the time that their buses leave, less the
+way on foot. The others follow by distance. `byBus` takes the first of the near ways
+with the best verdict. When none of them has a slot, it takes the first of the others
+that has one, and that walk ranks after all walks that the person can reach from the
+point.
+**Why.** For twelve town centres and a radius of 60 km, 4,585 of the 7,483
+walk-days with buses there and back in the week from 2027-01-11 had none from within
+2 km. The nearest stop was a poor choice in 11% of the others: another one within
+2 km left over an hour more.
+
 ## Moon
 
 `internal/astro` computes the moon's altitude and lit fraction from

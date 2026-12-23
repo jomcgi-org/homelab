@@ -41,7 +41,7 @@ func (s *AccessStore) Refresh(ctx context.Context) error {
 	if ds.Version != walks.AccessVersion {
 		return fmt.Errorf("access schema_version %d, want %d", ds.Version, walks.AccessVersion)
 	}
-	if ds.Generated.IsZero() || ds.Generated.After(time.Now()) || ds.Walks == nil {
+	if ds.Generated.IsZero() || ds.Generated.After(time.Now()) || ds.Walks == nil || !ds.Valid() {
 		return fmt.Errorf("invalid access snapshot")
 	}
 	if prev := s.Current(); prev != nil && ds.Generated.Before(prev.Generated) {

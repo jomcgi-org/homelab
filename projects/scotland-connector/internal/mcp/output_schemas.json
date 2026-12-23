@@ -1217,26 +1217,61 @@
           },
           "access": {
             "type": "object",
-            "required": ["stop", "services", "arrive", "depart", "note"],
+            "description": "With car_free: the first direct bus to the walk and the last one back. Absent for a walk that starts within 2 km of the point, which a person reaches on foot. A time is HH:MM:SS on the timetable's service day. An hour of 24 or more is after midnight: 24:07:00 is 00:07 on the next date.",
+            "required": [
+              "from",
+              "from_lat",
+              "from_lon",
+              "from_point_km",
+              "leave",
+              "services",
+              "stop",
+              "arrive",
+              "depart_stop",
+              "depart",
+              "note"
+            ],
             "properties": {
-              "stop": {
+              "from": {
+                "type": "string",
+                "description": "The stop where the first bus leaves. The last one goes back to a stop in the same square of about 1 km, or at most 400 m outside it."
+              },
+              "from_lat": {
+                "type": "number"
+              },
+              "from_lon": {
+                "type": "number"
+              },
+              "from_point_km": {
+                "type": "number",
+                "description": "From the asked point to that stop. Above 2, no known stop near the point has buses that fit the walk and its slot."
+              },
+              "leave": {
                 "type": "string"
               },
               "services": {
                 "type": "array",
                 "items": {
                   "type": "string"
-                }
+                },
+                "description": "The service of the first bus, and that of the last one if it is another."
+              },
+              "stop": {
+                "type": "string",
+                "description": "The stop where the first bus arrives, at most 1 km from the start."
               },
               "arrive": {
                 "type": "string"
               },
-              "depart": {
+              "depart_stop": {
                 "type": "string",
-                "description": "Last bus, HH:MM:SS on the timetable's service day. An hour of 24 or more is after midnight: 24:07:00 is 00:07 on the next date."
+                "description": "The stop where the last bus leaves, at most 1 km from the start."
+              },
+              "depart": {
+                "type": "string"
               },
               "note": {
-                "const": "timetable, not live"
+                "const": "first bus there and last bus back; timetable, not live"
               }
             }
           },
@@ -1886,26 +1921,61 @@
           },
           "access": {
             "type": "object",
-            "required": ["stop", "services", "arrive", "depart", "note"],
+            "description": "With car_free: the first direct bus to the walk and the last one back. Absent for a walk that starts within 2 km of the point, which a person reaches on foot. A time is HH:MM:SS on the timetable's service day. An hour of 24 or more is after midnight: 24:07:00 is 00:07 on the next date.",
+            "required": [
+              "from",
+              "from_lat",
+              "from_lon",
+              "from_point_km",
+              "leave",
+              "services",
+              "stop",
+              "arrive",
+              "depart_stop",
+              "depart",
+              "note"
+            ],
             "properties": {
-              "stop": {
+              "from": {
+                "type": "string",
+                "description": "The stop where the first bus leaves. The last one goes back to a stop in the same square of about 1 km, or at most 400 m outside it."
+              },
+              "from_lat": {
+                "type": "number"
+              },
+              "from_lon": {
+                "type": "number"
+              },
+              "from_point_km": {
+                "type": "number",
+                "description": "From the asked point to that stop. Above 2, no known stop near the point has buses that fit the walk and its slot."
+              },
+              "leave": {
                 "type": "string"
               },
               "services": {
                 "type": "array",
                 "items": {
                   "type": "string"
-                }
+                },
+                "description": "The service of the first bus, and that of the last one if it is another."
+              },
+              "stop": {
+                "type": "string",
+                "description": "The stop where the first bus arrives, at most 1 km from the start."
               },
               "arrive": {
                 "type": "string"
               },
-              "depart": {
+              "depart_stop": {
                 "type": "string",
-                "description": "Last bus, HH:MM:SS on the timetable's service day. An hour of 24 or more is after midnight: 24:07:00 is 00:07 on the next date."
+                "description": "The stop where the last bus leaves, at most 1 km from the start."
+              },
+              "depart": {
+                "type": "string"
               },
               "note": {
-                "const": "timetable, not live"
+                "const": "first bus there and last bus back; timetable, not live"
               }
             }
           },

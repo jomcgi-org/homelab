@@ -22,6 +22,8 @@ func offerWalk(day time.Time, fetched, id, region, weather string, duration floa
 		switch c {
 		case 'r':
 			rain = 4.7
+		case 'w':
+			wind = 60
 		case 'b':
 			wind = 90
 		}
@@ -164,9 +166,7 @@ func TestOfferedSlot(t *testing.T) {
 			svc.Walks = fixture.WalkSource{DS: ds}
 			svc.WarningsData = warningSource{snap}
 			svc.AccessData = func() *walks.AccessSnapshot {
-				return &walks.AccessSnapshot{Version: 2, Generated: now, Walks: map[string]walks.BusStop{
-					"w": {ID: "stop", Distance: tc.metres, Days: map[string]walks.BusDay{date: {Arrival: tc.arrive, Departure: tc.depart, Routes: []string{"1"}}}},
-				}}
+				return buses("w", 57.19, -3.83, date, tc.arrive, tc.depart, tc.metres/1000)
 			}
 			// The first line of a reason is the weather of one slot, and a warning
 			// takes three.
@@ -200,7 +200,8 @@ func TestOfferedSlot(t *testing.T) {
 			}
 			for carFree, want := range map[bool]string{false: tc.answer, true: tc.byBuses} {
 				date := date
-				e, err := svc.Plan(connector.PlanParams{Lat: f(57.19), Lon: f(-3.83), From: &date, To: &date, Activities: []string{"walk"}, CarFree: carFree})
+				// The walk is 3 km from the point, so a person without a car takes the bus.
+				e, err := svc.Plan(connector.PlanParams{Lat: f(57.22), Lon: f(-3.83), From: &date, To: &date, Activities: []string{"walk"}, CarFree: carFree})
 				if err != nil {
 					t.Fatal(err)
 				}

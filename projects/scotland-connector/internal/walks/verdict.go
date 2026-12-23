@@ -85,6 +85,44 @@ func (w *Walk) outcome(d Day) outcome {
 // ranking over many walks needs.
 func (w *Walk) Verdict(d Day) verdict.Verdict { return w.outcome(d).verdict() }
 
+// Starts is the first and the last minute at which a person can start the walk in the
+// day's slot, or zero when the slot does not hold it.
+func (w *Walk) Starts(d Day) (from, by time.Time) {
+	o := w.outcome(d)
+	if v := o.verdict(); v != verdict.Go && v != verdict.Marginal {
+		return from, by
+	}
+	b := d.Best
+	from = b.Start
+	by = b.End.Add(-time.Duration(w.DurationH * float64(time.Hour))).Truncate(time.Minute)
+	if by.Before(from) {
+		// It needs more than the slot: start early, unless its dark credit
+		// can only be spent after the slot (see limitedEdges).
+		from = by
+		if o == darkShoulder && d.DarkLateOnly {
+			from, by = b.Start, b.Start
+		}
+		// A walk that fits in daylight starts at sunrise rather than in the
+		// dark, and spends its tolerance after the slot instead.
+		if o != darkShoulder && !d.Rise.IsZero() && from.Before(d.Rise) {
+			rise := d.Rise.Truncate(time.Minute)
+			if rise.Before(d.Rise) {
+				rise = rise.Add(time.Minute)
+			}
+			from, by = rise, rise
+		}
+	}
+	// A walk that needs more than the slot starts before it, but never
+	// before the first hour that counts.
+	if from.Before(d.From) {
+		from = d.From
+	}
+	if by.Before(from) {
+		by = from
+	}
+	return from, by
+}
+
 // Assess turns one assessed day into a verdict. hourlyUntil is the dataset's
 // forecast horizon, quoted when the day cannot be decided.
 func (w *Walk) Assess(d Day, hourlyUntil time.Time) Assessment {
@@ -140,33 +178,7 @@ func (w *Walk) AssessWithin(d Day, hourlyUntil, from, by time.Time) (a Assessmen
 		return a
 	}
 	b := d.Best
-	a.StartFrom = b.Start
-	a.StartBy = b.End.Add(-time.Duration(w.DurationH * float64(time.Hour))).Truncate(time.Minute)
-	if a.StartBy.Before(a.StartFrom) {
-		// It needs more than the slot: start early, unless its dark credit
-		// can only be spent after the slot (see limitedEdges).
-		a.StartFrom = a.StartBy
-		if o == darkShoulder && d.DarkLateOnly {
-			a.StartFrom, a.StartBy = b.Start, b.Start
-		}
-		// A walk that fits in daylight starts at sunrise rather than in the
-		// dark, and spends its tolerance after the slot instead.
-		if o != darkShoulder && !d.Rise.IsZero() && a.StartFrom.Before(d.Rise) {
-			rise := d.Rise.Truncate(time.Minute)
-			if rise.Before(d.Rise) {
-				rise = rise.Add(time.Minute)
-			}
-			a.StartFrom, a.StartBy = rise, rise
-		}
-	}
-	// A walk that needs more than the slot starts before it, but never
-	// before the first hour that counts.
-	if a.StartFrom.Before(d.From) {
-		a.StartFrom = d.From
-	}
-	if a.StartBy.Before(a.StartFrom) {
-		a.StartBy = a.StartFrom
-	}
+	a.StartFrom, a.StartBy = w.Starts(d)
 	weather := fmt.Sprintf("wind up to %.0f km/h", b.MaxWindKmh)
 	if b.TotalPrecipMM >= WetMM {
 		weather += fmt.Sprintf(", %.1f mm of rain", b.TotalPrecipMM)
