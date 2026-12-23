@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/url"
@@ -332,6 +333,7 @@ func crawlCatalogue(fetchPage func(string, func(io.Reader) error) error, delay t
 	urls := []string{"https://www.walkhighlands.co.uk/"}
 	count, skipped, refusals := 0, 0, 0
 	missing := map[string]int{}
+	var fault error
 	for level := 0; level <= 3; level++ {
 		seen := map[string]bool{}
 		var next []string
@@ -367,6 +369,9 @@ func crawlCatalogue(fetchPage func(string, func(io.Reader) error) error, delay t
 				listed[canonical] = true
 			}
 			if err != nil {
+				if fault == nil {
+					fault = fmt.Errorf("%s: %w", address, err)
+				}
 				if level == 3 {
 					skipped++
 					if fields, ok := err.(missingFields); ok {
@@ -388,7 +393,13 @@ func crawlCatalogue(fetchPage func(string, func(io.Reader) error) error, delay t
 		}
 		urls = next
 	}
-	log.Printf("catalogue summary: pages=%d skipped=%d name=%d URL=%d coordinates=%d distance=%d ascent=%d time=%d", count+skipped, skipped, missing["name"], missing["URL"], missing["coordinates"], missing["distance"], missing["ascent"], missing["time"])
+	summary := fmt.Sprintf("catalogue summary: pages=%d skipped=%d name=%d URL=%d coordinates=%d distance=%d ascent=%d time=%d", count+skipped, skipped, missing["name"], missing["URL"], missing["coordinates"], missing["distance"], missing["ascent"], missing["time"])
+	// A failed index page hides its routes, and they do not count as skipped.
+	if fault == nil {
+		slog.Info(summary)
+	} else {
+		slog.Warn(summary, "err", fault)
+	}
 	if skipped > count {
 		return crawl{}, fmt.Errorf("skipped more than half of route pages (%d of %d)", skipped, count+skipped)
 	}

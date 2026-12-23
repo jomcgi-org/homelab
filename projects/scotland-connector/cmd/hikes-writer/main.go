@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/camping"
 
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/joblog"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/r2"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/warnregion"
 )
@@ -238,10 +240,9 @@ func run(mode string) error {
 			case previous != "" || mode == "bootstrap":
 				// A failed download keeps the last index, so a new DoBIH
 				// release cannot stop the walks. A bootstrap has no last
-				// index, and the next sync tries again. The log agent keeps
-				// the line for its level, because a hook that succeeds takes
-				// its own log away.
-				log.Printf("level=warn msg=%q", fmt.Sprintf("hills: %v; keeping %q", err, previous))
+				// index, and the next sync tries again. The line is a warning,
+				// because a hook that succeeds takes its own log away.
+				slog.Warn("no new hill index", "err", err, "keeping", previous)
 				m.Hills = previous
 			default:
 				return err
@@ -352,29 +353,18 @@ func encode(out io.Writer, data snapshot, now time.Time) error {
 	return buf.Flush()
 }
 
-func main() {
-	if len(os.Args) >= 2 && os.Args[1] == "sepa" {
-		if err := sepa(os.Args[2:]); err != nil {
-			log.Fatal(err)
-		}
-		return
+func command(args []string) error {
+	switch {
+	case len(args) > 0 && args[0] == "sepa":
+		return sepa(args[1:])
+	case len(args) != 1:
+		return errors.New("expected bootstrap, catalogue, refresh, prune, roadworks, sepa, transport or ukv")
+	case args[0] == "roadworks":
+		return roadworks()
+	case args[0] == "ukv":
+		return ukv()
 	}
-	if len(os.Args) == 2 && os.Args[1] == "roadworks" {
-		if err := roadworks(); err != nil {
-			log.Fatal(err)
-		}
-		return
-	}
-	if len(os.Args) == 2 && os.Args[1] == "ukv" {
-		if err := ukv(); err != nil {
-			log.Fatal(err)
-		}
-		return
-	}
-	if len(os.Args) != 2 {
-		log.Fatal("expected bootstrap, catalogue, refresh, prune, roadworks, sepa, transport or ukv")
-	}
-	if err := run(os.Args[1]); err != nil {
-		log.Fatal(err)
-	}
+	return run(args[0])
 }
+
+func main() { joblog.Main("hikes-writer", command) }

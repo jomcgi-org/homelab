@@ -1,12 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
+	"log/slog"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -131,13 +135,47 @@ func at(t *testing.T, stamp string) time.Time {
 	return out
 }
 
+// warned returns the lines of a run that the log agent exports.
+func warned(run func()) string {
+	var out bytes.Buffer
+	previous := slog.Default()
+	defer func() {
+		slog.SetDefault(previous)
+		log.SetOutput(os.Stderr)
+		log.SetFlags(log.LstdFlags)
+	}()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	run()
+	return out.String()
+}
+
+func TestCommandNeedsOneMode(t *testing.T) {
+	for _, args := range [][]string{nil, {"refresh", "places"}} {
+		if err := command(args); err == nil || !strings.HasPrefix(err.Error(), "expected grid, ") {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
+}
+
+// The sites lose their labels until the places Job has run.
+func TestRefreshWithoutPlacesWarns(t *testing.T) {
+	t.Setenv("OS_OPEN_NAMES_STATE", "true")
+	simulate(t, 1, func(t *testing.T, w *world) {
+		var err error
+		if lines := warned(func() { err = run(t.Context(), "refresh") }); err != nil || strings.Count(lines, "level=WARN") != 1 || !strings.Contains(lines, "no "+placesKey+" yet") {
+			t.Fatalf("%v, and the log agent exports %q", err, lines)
+		}
+	})
+}
+
 // After an outage of most requests, the readers must see old data as old, and
 // the Job must fail so that an operator sees the outage.
 func TestOutageDoesNotLookFresh(t *testing.T) {
 	const sites = 200
 	simulate(t, sites, func(t *testing.T, w *world) {
-		if err := run(t.Context(), "refresh"); err != nil {
-			t.Fatal(err)
+		var err error
+		if lines := warned(func() { err = run(t.Context(), "refresh") }); err != nil || lines != "" {
+			t.Fatalf("a complete run: %v, and the log agent exports %q", err, lines)
 		}
 		good := w.published(t)
 		for _, working := range []int{sites / 10, sites/2 - 1, sites / 2, sites - 1} {
@@ -150,7 +188,13 @@ func TestOutageDoesNotLookFresh(t *testing.T) {
 				}
 				return clear(r, asked)
 			}
-			err := run(t.Context(), "refresh")
+			var err error
+			lines := warned(func() { err = run(t.Context(), "refresh") })
+			for _, want := range []string{fmt.Sprintf("fetched forecasts for %d/%d sites", working, sites), "met.no: 500"} {
+				if !strings.Contains(lines, want) {
+					t.Errorf("%d working: the log agent does not export %q:\n%s", working, want, lines)
+				}
+			}
 			p := w.published(t)
 			fresh := 0
 			for _, s := range p.Sites {

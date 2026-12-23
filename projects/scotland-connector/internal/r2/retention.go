@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -95,7 +95,7 @@ func (c *Client) PublishLatest(ctx context.Context, bucket string, ledger *Clien
 	}
 	err = errors.Join(unread, c.retire(ctx, bucket, protected, timers), save())
 	if t := (temporary{}); errors.As(err, &t) {
-		log.Printf("retention: cleanup continues in the next run: %v", err)
+		slog.Warn("retention: cleanup continues in the next run", "err", err)
 		return nil
 	}
 	return err

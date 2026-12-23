@@ -184,7 +184,12 @@ func TestGenerations(t *testing.T) {
 			}
 			useWriter(t, store, archive.Bytes(), answers)
 
-			err := run(tc.mode)
+			var err error
+			lines := warned(func() { err = run(tc.mode) })
+			kept := tc.ids != "" && tc.dobih != nil && tc.hills != fresh
+			if strings.Contains(lines, `msg="no new hill index"`) != kept {
+				t.Errorf("the log agent exports %q", lines)
+			}
 			if tc.ids == "" {
 				if err == nil || string(store.objects["hikes/latest.json"]) != before {
 					t.Fatalf("error %v, manifest %s; want an error and the last manifest", err, store.objects["hikes/latest.json"])

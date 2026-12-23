@@ -31,7 +31,7 @@ flowchart LR
 
 1. In wave 0, the bootstrap hook runs with its network policy and the lock claim `hikes-writer-lock`.
 2. If Garage has no `latest.json`, the hook reads the last public generation from the jomcgi.dev site. The site copies that object without change to `/data/hikes/v/walks-<sha12>.json`, and `https://jomcgi.dev/data/hikes/latest.json` names the file. The hook needs the first 12 hex digits of the file's SHA-256 to match its name. It also needs schema version 2 and one or more walks.
-3. The hook publishes the seed as one generation, with its walk IDs and last forecasts. It does not read WalkHighlands: the monthly catalogue does. If the hill archive fails, the generation has no hill index, the log has a `level=warn` line, and the next sync tries again. A failure of the seed or of Garage stops the sync.
+3. The hook publishes the seed as one generation, with its walk IDs and last forecasts. It does not read WalkHighlands: the monthly catalogue does. If the hill archive fails, the generation has no hill index, the log has the warning `no new hill index`, and the next sync tries again. A failure of the seed or of Garage stops the sync.
 4. In wave 1, Argo CD syncs the six active CronJobs. The first refresh reads the bootstrap generation.
 
 After the first generation, the hook finds `latest.json` and stops before it takes the lock. The `factory-public` release mirrors the Garage bucket `hikes` to prefix `hikes/` of R2 bucket `factory-public` (HOME-492). Its `hikes` source runs since HOME-477. This chart holds no R2 credential.
@@ -53,8 +53,8 @@ After the rollout:
    ```
 
    Only the factory writer writes Garage `hikes`, and the hub writes no `walks-<sha256>.json` key. A key under `hikes/` is thus a factory generation. After the first refresh, `fetched_at` is later than the rollout.
-3. Check the refresh logs for fetch failures.
-4. Check the monthly `hikes-catalogue` Job log for `catalogue summary: pages=N skipped=N name=N URL=N coordinates=N distance=N ascent=N time=N`. A route can lack several fields. A failed route fetch counts as one skip. The Job exits non-zero before publication when more than half the unique route pages are skipped. Exactly half is allowed. It also stops when WalkHighlands refuses five pages in a row with HTTP 403 or 429, with waits of five minutes in all between them. The last generation then stays, and the Job tries once more.
+3. Look for faults in the Honeycomb dataset `factory-k8s-logs`, namespace `hikes`. A failed Job exports one ERROR line with the cause in `err`. A run that left something out exports a warning. The lines about one walk or one page stay in the log of the pod.
+4. Check the monthly `hikes-catalogue` Job log for `catalogue summary: pages=N skipped=N name=N URL=N coordinates=N distance=N ascent=N time=N`. A route can lack several fields. A failed route fetch counts as one skip, and a failed index page as none. After either, the line is a warning, and `err` names the first failed page. The Job exits non-zero before publication when more than half the unique route pages are skipped. Exactly half is allowed. It also stops when WalkHighlands refuses five pages in a row with HTTP 403 or 429, with waits of five minutes in all between them. The last generation then stays, and the Job tries once more.
 5. After a catalogue, count the routes that the snapshot has twice. Only a route that the crawl did not read can still be there twice:
 
    ```bash

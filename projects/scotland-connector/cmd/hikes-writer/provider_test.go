@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -128,6 +131,20 @@ func good(*http.Request, int) (*http.Response, error) {
 	return reply(200, steps(time.Now().UTC().Truncate(time.Hour), 60, nextHour)), nil
 }
 
+// warned returns the lines of a run that the log agent exports.
+func warned(run func()) string {
+	var out bytes.Buffer
+	previous := slog.Default()
+	defer func() {
+		slog.SetDefault(previous)
+		log.SetOutput(os.Stderr)
+		log.SetFlags(log.LstdFlags)
+	}()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	run()
+	return out.String()
+}
+
 // A walk without an answer keeps its last forecast and the date of that
 // forecast. A run that leaves most walks behind must fail, so that an operator
 // sees the outage. The page measures each walk against fetched_at, so that is
@@ -147,7 +164,15 @@ func TestRefreshOutage(t *testing.T) {
 				}
 				return good(r, asked)
 			}
-			err := run("refresh")
+			var err error
+			line := warned(func() { err = run("refresh") })
+			want := ""
+			if working < walks {
+				want = fmt.Sprintf("level=WARN msg=\"fetched forecasts for %d/%d walks\" err=\"HTTP 500\"\n", working, walks)
+			}
+			if _, got, _ := strings.Cut(line, " "); got != want {
+				t.Errorf("%d working: the log agent exports %q, want %q", working, got, want)
+			}
 			data := w.published(t)
 			fresh, newest := 0, time.Time{}
 			for _, walk := range data.Walks {
@@ -172,6 +197,40 @@ func TestRefreshOutage(t *testing.T) {
 			}
 		}
 	})
+}
+
+// The warning names a fault of a walk that is still missing, not one that the
+// second pass repaired. When the budget ends the second pass, the first has the
+// cause.
+func TestRefreshWarningNamesTheCause(t *testing.T) {
+	broken := func(r *http.Request) bool { return r.URL.Query().Get("lat") == "56.0700" }
+	for want, met := range map[string]func(r *http.Request, asked int) (*http.Response, error){
+		"no usable hour": func(r *http.Request, asked int) (*http.Response, error) {
+			if broken(r) {
+				return reply(200, steps(time.Now().UTC(), 1, `"next_6_hours":{}`)), nil
+			}
+			if asked <= 30 {
+				return reply(500, ""), nil
+			}
+			return good(r, asked)
+		},
+		"HTTP 429": func(r *http.Request, asked int) (*http.Response, error) {
+			if asked <= 60 {
+				return good(r, asked)
+			}
+			res := reply(429, "")
+			res.Header.Set("Retry-After", "3600")
+			return res, nil
+		},
+	} {
+		simulate(t, 100, func(t *testing.T, w *world) {
+			w.met = met
+			var err error
+			if line := warned(func() { err = run("refresh") }); err != nil || !strings.Contains(line, want) {
+				t.Errorf("%v, and the log agent exports %q, want %q", err, line, want)
+			}
+		})
+	}
 }
 
 // A response without a usable hour says nothing about the weather, so the walk

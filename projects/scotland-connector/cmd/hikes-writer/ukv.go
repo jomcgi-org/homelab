@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"math"
 	"net/http"
 	"os"
@@ -341,7 +342,7 @@ func buildSummits(src ukvSource, walks []walk, run, now time.Time) ([]byte, erro
 	drop := func(k int, valid time.Time, why string) {
 		if dropped[k] == "" {
 			dropped[k] = fmt.Sprintf("%s at %s", why, valid.Format(time.RFC3339))
-			log.Printf("ukv: run %s omits %s: %s", run.Format(time.RFC3339), summits.Fields[k], dropped[k])
+			slog.Warn(fmt.Sprintf("ukv: run %s omits %s: %s", run.Format(time.RFC3339), summits.Fields[k], dropped[k]))
 		}
 	}
 	for step := first; step <= ukvHorizon; step++ {
