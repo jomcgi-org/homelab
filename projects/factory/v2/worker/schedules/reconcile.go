@@ -433,10 +433,12 @@ type ReconcileSchedulesOptions struct {
 	Passes       []PassSpec
 }
 
-// ReconcileSchedulesResult reports how many Temporal Schedules were created or updated.
+// ReconcileSchedulesResult reports how many Temporal Schedules were created or
+// updated, and which passes stay paused because a person paused them.
 type ReconcileSchedulesResult struct {
-	Created int
-	Updated int
+	Created        int
+	Updated        int
+	PausedByPerson []string
 }
 
 // managedNote starts the note of each schedule that ReconcileSchedules wrote. A
@@ -495,6 +497,7 @@ func ReconcileSchedules(ctx context.Context, sc ScheduleClient, opts ReconcileSc
 		_, descErr := handle.Describe(ctx)
 		switch {
 		case descErr == nil:
+			keepsPause := false
 			if err := handle.Update(ctx, client.ScheduleUpdateOptions{
 				DoUpdate: func(input client.ScheduleUpdateInput) (*client.ScheduleUpdate, error) {
 					sched := input.Description.Schedule
@@ -503,7 +506,7 @@ func ReconcileSchedules(ctx context.Context, sc ScheduleClient, opts ReconcileSc
 					sched.Policy = &client.SchedulePolicies{
 						Overlap: schedOpts.Overlap,
 					}
-					if !pausedByPerson(sched.State) {
+					if keepsPause = pausedByPerson(sched.State); !keepsPause {
 						if sched.State == nil {
 							sched.State = &client.ScheduleState{}
 						}
@@ -516,6 +519,9 @@ func ReconcileSchedules(ctx context.Context, sc ScheduleClient, opts ReconcileSc
 				return res, fmt.Errorf("update schedule %q: %w", schedOpts.ID, err)
 			}
 			res.Updated++
+			if keepsPause {
+				res.PausedByPerson = append(res.PausedByPerson, spec.Name)
+			}
 
 		case isNotFoundErr(descErr):
 			if _, err := sc.Create(ctx, schedOpts); err != nil {
