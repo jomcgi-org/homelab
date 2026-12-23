@@ -9,7 +9,7 @@ metadata:
   name: hindsight-reembed-local
   namespace: hindsight
 spec:
-  # reembed resumes where it stopped.
+  # Until the swap, reembed resumes where it stopped.
   backoffLimit: 3
   activeDeadlineSeconds: 7200
   template:
@@ -38,7 +38,9 @@ spec:
             - -c
             # The first command removes a write guard that an earlier move left,
             # because reembed changes nothing while it finds one. It fails, and
-            # changes nothing, when this Job continues a stopped re-embed.
+            # changes nothing, when this Job continues a re-embed that stopped
+            # before the swap. After the swap it removes the new guard, and the
+            # second command embeds every memory again.
             - |
               /app/api/.venv/bin/hindsight-admin reembed --all-schemas --finish
               exec /app/api/.venv/bin/hindsight-admin reembed --all-schemas

@@ -66,8 +66,9 @@ again. Then go back. Steps 2 and 3 need an operator's
    ```
 
    Run the last command again until the pod has started. The log must say
-   `public: swapped`. If the Job fails, run all the commands again: it continues
-   where it stopped.
+   `public: swapped`. If the Job fails before that, run all the commands again:
+   it continues where it stopped. After `public: swapped`, do not run them again,
+   because the Job then embeds every memory again.
 
    The next sync then starts the new pod. Until it is Ready, recall and retain
    fail. An old pod that restarts in this time stops, and its log says to delete
@@ -91,7 +92,8 @@ kubectl -n hindsight exec deploy/hindsight -- \
   /app/api/.venv/bin/hindsight-admin reembed --all-schemas
 ```
 
-It must say `public: swapped`. If the connection breaks, run it again. If it says
+It must say `public: swapped`. If the connection breaks, run it again. If it then
+says `already swapped`, the first run did the work. If the first run says
 `already swapped`, a write guard is still there: do step 3, then run it again.
 When the new pod is Ready, do step 3.
 
