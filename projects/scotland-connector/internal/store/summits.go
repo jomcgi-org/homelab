@@ -69,22 +69,5 @@ func (s *SummitStore) Run(ctx context.Context) {
 	if !s.enabled {
 		return
 	}
-	refresh := func() {
-		c, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		if err := s.Refresh(c); err != nil {
-			s.log.Warn("UKV refresh failed; preserving source clocks", "err", err)
-		}
-	}
-	refresh()
-	t := time.NewTicker(s.interval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			refresh()
-		}
-	}
+	poll(ctx, s.log, "UKV", s.interval, s.Refresh)
 }

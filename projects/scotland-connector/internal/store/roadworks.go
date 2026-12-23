@@ -54,22 +54,5 @@ func (s *RoadworksStore) Refresh(ctx context.Context) error {
 }
 
 func (s *RoadworksStore) Run(ctx context.Context) {
-	refresh := func() {
-		c, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		if err := s.Refresh(c); err != nil {
-			s.log.Warn("roadworks refresh failed; preserving source clocks", "err", err)
-		}
-	}
-	refresh()
-	t := time.NewTicker(s.interval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			refresh()
-		}
-	}
+	poll(ctx, s.log, "roadworks", s.interval, s.Refresh)
 }
