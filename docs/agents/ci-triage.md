@@ -93,7 +93,6 @@ share the remote cache.
     Re-running the action is safe and idempotent.
   - **"is published with other content"**: the number of this commit is in use.
     Do not re-run. The next merge gets a higher number and releases the chart.
-    A person who lowered `version:` in `Chart.yaml` causes this too.
   - anything else: a normal build failure.
 - **Merged but never deployed, everything green.** Check whether the chart
   version actually moved: `git log --author=chart-version-bot -3 origin/main`.

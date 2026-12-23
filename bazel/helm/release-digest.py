@@ -5,14 +5,14 @@ Usage: release-digest.py <chart package .tgz> <chart dir>
 
 Run it in the repository. The digest covers each file of the package. It also
 covers each tracked file of the deploy directories beside the chart, because
-the Argo CD Application reads its values there.
+the Argo CD Application reads its values there. It leaves out:
 
-Two builds of the same content must give the same digest. These parts differ
-between such builds, so the digest leaves them out:
-
-- the chart version and the source commit annotation of the package
+- the chart version and the source commit annotation of the package, because
+  two builds of the same content must give the same digest
 - the timestamp tag of an image that has a digest (images deploy by digest)
-- the chart version that the Application names
+- the chart version that an Application names. The promotion of a release to
+  production moves only this line
+- Markdown files in the deploy directories, because no deployment reads them
 - BUILD and .bzl files. push.sh.tpl packages the built chart again, and that
   drops the ones that came with a library chart (.helmignore, helm_package)
 
@@ -94,11 +94,11 @@ def deploy_files(chart_dir: str) -> dict[str, bytes]:
     ).stdout
     files = {}
     for name in filter(None, tracked.split("\0")):
-        if is_build_file(name):
+        if is_build_file(name) or name.endswith(".md"):
             continue
         path = pathlib.PurePosixPath(name)
         data = pathlib.Path(name).read_bytes()
-        if path.name == "application.yaml":
+        if path.match("application*.yaml"):
             data = TARGET_REVISION.sub(b"", data)
         files[str(path.relative_to(project))] = data
     return files

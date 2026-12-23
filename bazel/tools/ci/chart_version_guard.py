@@ -158,7 +158,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     print(
         "Published chart versions are written by chart-version-bot after merge "
-        "(ADR platform/009). Revert these lines; the publish on main moves them:",
+        "(ADR platform/009). Revert these lines; the publish on main moves them. "
+        "To go forward from a lowered pin, change a file of the chart or of its "
+        "deploy directory. A comment is enough. The publish then moves the pin:",
         file=sys.stderr,
     )
     for problem in problems:
