@@ -2,6 +2,7 @@
 generated_module = "bazel/generated.MODULE.bazel"
 allow_manual_build_files = [
     "BUILD",
+    "bazel/erlang/BUILD",
     "bazel/helm/BUILD",
     "bazel/helm/content_rules/BUILD",
     "bazel/helm/gazelle/BUILD",
@@ -219,6 +220,8 @@ allow_manual_build_files = [
     "projects/scotland-connector/internal/mcp/BUILD",
     "projects/scotland-connector/internal/warnregion/BUILD",
     "projects/scotland-connector/plugin/BUILD",
+    "projects/session-mesh/control/BUILD",
+    "projects/session-mesh/proto/mesh/v1/BUILD",
     "projects/shared/helm/factory-library/BUILD",
     "projects/shared/helm/factory-library/admission/testdata/chart/BUILD",
     "projects/shared/helm/factory-library/chart/BUILD",
