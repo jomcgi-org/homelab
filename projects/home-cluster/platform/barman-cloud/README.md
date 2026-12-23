@@ -6,6 +6,13 @@ and Cilium. The release includes a self-signed Issuer and client and server Cert
 Installing the plugin registers its Service with the operator. Backup configuration
 belongs to each database Cluster. [Upstream installation guide](https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.16.0/web/versioned_docs/version-0.16.0/installation.mdx)
 
+CloudNativePG calls the plugin before each reconcile of a Cluster that uses it, and
+a failover is part of a reconcile. A failover therefore waits until a plugin pod
+answers. The overlay runs two replicas on different nodes, because
+[each replica serves the operator](https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.16.0/internal/cnpgi/operator/start.go).
+They protect against the loss of a node. An upgrade still stops both for a short time,
+because upstream keeps the `Recreate` strategy, so that two versions never run together.
+
 The overlay removes the upstream cluster-wide Secret grant. The kubelet supplies
 the plugin configuration and TLS mounts. Add any Secret permissions needed for
 backups in the participating database namespace when integrating that Cluster.

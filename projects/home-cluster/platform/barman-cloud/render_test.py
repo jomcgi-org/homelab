@@ -15,14 +15,35 @@ def test_release_manifest():
     ).read_bytes()
 
 
-def test_render():
+def render():
     rendered = subprocess.check_output(
         [os.environ.get("KUSTOMIZE_BIN", "kustomize"), "build", RESOURCES]
     )
-    objects = {
+    return {
         (doc["kind"], doc["metadata"]["name"]): doc
         for doc in yaml.safe_load_all(rendered)
     }
+
+
+def test_plugin_survives_the_loss_of_a_node():
+    spec = render()["Deployment", "barman-cloud"]["spec"]
+    pod = spec["template"]["spec"]
+    assert spec["replicas"] == 2
+    (term,) = pod["affinity"]["podAntiAffinity"][
+        "requiredDuringSchedulingIgnoredDuringExecution"
+    ]
+    assert term == {
+        "labelSelector": {"matchLabels": spec["selector"]["matchLabels"]},
+        "topologyKey": "kubernetes.io/hostname",
+    }
+    assert pod["priorityClassName"] == "factory-platform"
+    for container in pod["containers"]:
+        assert {"cpu", "memory"} <= set(container["resources"]["requests"])
+        assert "memory" in container["resources"]["limits"]
+
+
+def test_render():
+    objects = render()
     pod = objects["Deployment", "barman-cloud"]["spec"]["template"]["spec"]
     containers = pod.get("initContainers", []) + pod["containers"]
     images = [c["image"] for c in containers]
