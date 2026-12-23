@@ -180,6 +180,23 @@ func TestMoonDurationWording(t *testing.T) {
 	}
 }
 
+func TestMoonAdviceAtTheEndOfTheNight(t *testing.T) {
+	const night = 20745 // 19 October 2026, with sunrise at 08:00 BST the next day
+	sunrise := time.Date(2026, 10, 20, 7, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		now  time.Time
+		want string
+	}{
+		{sunrise.Add(-90 * time.Minute), " for the remaining night ("},
+		{sunrise.Add(-30 * time.Minute), "Less than an hour of this night is left."},
+		{sunrise.Add(30 * time.Minute), "No sunset-to-sunrise interval remains for this night."},
+	} {
+		if got := MoonAdvice(57.19, -3.83, night, c.now); !strings.Contains(got, c.want) {
+			t.Errorf("at %s: %q, want %q", c.now, got, c.want)
+		}
+	}
+}
+
 func TestMoonWeightedScoreBoundary(t *testing.T) {
 	now := time.Date(2026, 1, 10, 18, 0, 0, 0, time.UTC)
 	site := &Site{ForecastFetchedAt: now}
