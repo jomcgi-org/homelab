@@ -14,6 +14,13 @@ import subprocess
 import pytest
 
 DRILL = Path(__file__).parent / "drill"
+DATABASES = [
+    "factory_discord_hindsight",
+    "factory_hindsight",
+    "factory_v2",
+    "itsaplan",
+    "postgres",
+]
 # PostgreSQL refuses to run as root, and CI runs tests as root.
 UNPRIVILEGED = {"user": "nobody"} if os.getuid() == 0 else {}
 
@@ -24,7 +31,7 @@ sql() { "$PG_BIN/psql" -XAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$PORT" -U postgr
 """
 
 ARCHIVE = r"""
-"$PG_BIN/initdb" -D "$WORK/primary" -U postgres --no-locale -E UTF8 -L "$SHARE" > "$WORK/initdb.log"
+"$PG_BIN/initdb" -D "$WORK/primary" -U postgres --no-locale -E UTF8 -L "$SHARE" -k > "$WORK/initdb.log"
 cat >> "$WORK/primary/postgresql.auto.conf" <<CONF
 listen_addresses = '127.0.0.1'
 unix_socket_directories = ''
@@ -35,10 +42,16 @@ archive_mode = on
 archive_command = 'cp %p $WORK/archive/%f'
 CONF
 pg primary start
-sql -d postgres -c 'CREATE DATABASE itsaplan'
-sql -d itsaplan -c 'CREATE TABLE public."user" (id int)' -c 'INSERT INTO public."user" VALUES (1)'
+for table in itsaplan:user factory_hindsight:memory_units factory_discord_hindsight:memory_units factory_v2:other; do
+	sql -d postgres -c "CREATE DATABASE ${table%:*}"
+	sql -d "${table%:*}" -c "CREATE TABLE public.\"${table#*:}\" AS SELECT 1 AS id"
+done
+page=$(sql -d factory_v2 -c "SELECT pg_relation_filepath('other')")
 pg primary stop
 cp -R "$WORK/primary" "$WORK/base"
+if [ -n "$DAMAGE" ]; then
+	printf damaged | dd of="$WORK/base/$page" bs=1 seek=4096 conv=notrunc 2> /dev/null
+fi
 pg primary start
 sql -d itsaplan -c 'CREATE TABLE after_base ()'
 pg primary stop
@@ -84,15 +97,16 @@ logs)
 	case "$*" in *' --previous '*) cat "$WORK/scratch.log" ;; esac
 	;;
 exec)
+	tool=$6
 	shift 6
-	"$PG_BIN/psql" -h 127.0.0.1 -p "$PORT" "$@"
+	"$PG_BIN/$tool" -h 127.0.0.1 -p "$PORT" "$@"
 	;;
 esac
 """
 
 
 @pytest.fixture
-def cluster(tmp_path):
+def cluster(tmp_path, request):
     postgres = next(Path(os.environ["TEST_SRCDIR"]).glob("*postgres_test"))
     work = tmp_path / "work"
     for path in (work, work / "archive", work / "bin"):
@@ -140,7 +154,8 @@ def cluster(tmp_path):
             **UNPRIVILEGED,
         )
 
-    archive = sh("-c", LIB + ARCHIVE)
+    damage = getattr(request, "param", "")
+    archive = sh("-c", LIB + ARCHIVE, DAMAGE=damage)
     assert archive.returncode == 0, archive.stdout + archive.stderr
     yield work, sh
     sh("-c", LIB + "for d in primary scratch; do pg $d stop || true; done")
@@ -155,3 +170,14 @@ def test_drill_accepts_only_a_fresh_archive(cluster, archive_age, success):
     assert (
         "recovery ended before configured recovery target was reached" in output
     ) != success, output
+    calls = (work / "calls").read_text().splitlines()
+    dumped = [call.split(" -d ")[1].split()[0] for call in calls if "pg_dump" in call]
+    assert sorted(dumped) == (DATABASES if success else [])
+
+
+@pytest.mark.parametrize("cluster", ["damaged"], indirect=True)
+def test_drill_reads_every_page(cluster):
+    _, sh = cluster
+    drill = sh(DRILL / "drill.sh", ARCHIVE_AGE="1")
+    assert drill.returncode != 0
+    assert "invalid page in block 0 of relation" in drill.stderr

@@ -1,6 +1,8 @@
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
+import signal
 import subprocess
 import time
 
@@ -14,6 +16,12 @@ DELETE = (
     "delete cluster.postgresql.cnpg.io/scratch"
     " --ignore-not-found --cascade=foreground --timeout=5m"
 )
+# The table that must hold a row in each database.
+ROWS = {
+    "itsaplan": "user",
+    "factory_hindsight": "memory_units",
+    "factory_discord_hindsight": "memory_units",
+}
 # CNPG 1.31 phases, from api/v1/cluster_types.go.
 STARTING = "Setting up primary"
 HEALTHY = "Cluster in healthy state"
@@ -21,7 +29,7 @@ UNRECOVERABLE = "Cluster is unrecoverable and needs manual intervention"
 
 KUBECTL = r"""#!/bin/sh
 echo "$*" >> "$LOG"
-[ "$1" != "$BROKEN" ] || exit 1
+case "$*" in *"$BROKEN"*) exit 1 ;; esac
 case "$1" in
 delete) [ ! -e "$CLUSTER" ] || exit "$CLEANUP" ;;
 apply) cat > "$STORE" ;;
@@ -33,7 +41,14 @@ get)
 	[ "$phase" != error ] || exit 1
 	echo "$phase"
 	;;
-exec) echo "$RESULT" ;;
+exec)
+	case "$*" in
+	*pg_database*) printf 'itsaplan\nfactory_v2\n' ;;
+	*" -d $EMPTY "*) echo f ;;
+	*pg_dump*) exec sleep "$DUMP" ;;
+	*) echo t ;;
+	esac
+	;;
 logs) exit 1 ;;
 esac
 """
@@ -98,7 +113,7 @@ def test_restore_role_scope():
     ]
 
 
-def drill_env(tmp_path, phases, result="t", cleanup=0, broken=""):
+def drill_env(tmp_path, phases, empty="", cleanup=0, broken="nothing", dump=0):
     cli = tmp_path / "kubectl"
     cli.write_text(KUBECTL)
     cli.chmod(0o755)
@@ -112,26 +127,27 @@ def drill_env(tmp_path, phases, result="t", cleanup=0, broken=""):
         STORE=str(tmp_path / "store"),
         CLUSTER=str(tmp_path / "cluster"),
         PHASES=str(tmp_path / "phases"),
-        RESULT=result,
+        EMPTY=empty,
         CLEANUP=str(cleanup),
         BROKEN=broken,
+        DUMP=str(dump),
     )
 
 
 @pytest.mark.parametrize(
-    "phases,result,cleanup,success",
+    "phases,empty,cleanup,success",
     [
-        ([STARTING, "error", HEALTHY], "t", 0, True),
-        ([HEALTHY], "f", 0, False),
-        ([HEALTHY], "t", 1, False),
-        ([STARTING, UNRECOVERABLE], "t", 0, False),
-        ([STARTING], "t", 0, False),
+        ([STARTING, "error", HEALTHY], "", 0, True),
+        *(([HEALTHY], database, 0, False) for database in ROWS),
+        ([HEALTHY], "", 1, False),
+        ([STARTING, UNRECOVERABLE], "", 0, False),
+        ([STARTING], "", 0, False),
     ],
-    ids=["restored", "empty", "cleanup-failed", "restore-failed", "stuck"],
+    ids=["restored", *ROWS, "cleanup-failed", "restore-failed", "stuck"],
 )
-def test_drill(tmp_path, phases, result, cleanup, success):
+def test_drill(tmp_path, phases, empty, cleanup, success):
     started = datetime.now(timezone.utc).replace(microsecond=0)
-    env = drill_env(tmp_path, phases, result, cleanup)
+    env = drill_env(tmp_path, phases, empty, cleanup)
     sleep = tmp_path / "sleep"
     sleep.write_text('#!/bin/sh\necho "$1" >> "$LOG.sleep"\n')
     sleep.chmod(0o755)
@@ -165,26 +181,40 @@ def test_drill(tmp_path, phases, result, cleanup, success):
         assert 1500 <= waited <= JOB["activeDeadlineSeconds"] - 1500
     else:
         assert polls == len(phases)
-    outcome = ["exec"] if phases[-1] == HEALTHY else ["logs", "logs"]
-    assert verbs == ["delete", "apply", "create", *["get"] * polls, *outcome, "delete"]
+    assert verbs[: 3 + polls] == ["delete", "apply", "create", *["get"] * polls]
     assert calls[0] == calls[-1] == DELETE
-    if outcome == ["exec"]:
-        assert calls[-2].startswith("exec scratch-1 -c postgres -- psql ")
-        assert 'FROM public."user"' in calls[-2]
+    checks = calls[3 + polls : -1]
+    if empty:
+        assert f" {empty} is empty" in proc.stderr
+        assert len(checks) == 1 + list(ROWS).index(empty)
+    elif phases[-1] == HEALTHY:
+        exec_ = "exec scratch-1 -c postgres -- "
+        for call, (database, table) in zip(checks, ROWS.items()):
+            assert call.startswith(exec_ + "psql ")
+            assert f" -d {database} " in call and f'FROM public."{table}"' in call
+        assert checks[len(ROWS) + 1 :] == [
+            f"{exec_}pg_dump -U postgres -d {database} -f /dev/null"
+            for database in ("itsaplan", "factory_v2")
+        ]
     else:
         assert f"phase '{phases[-1]}'" in proc.stderr
-        assert calls[-3:-1] == [
+        assert checks == [
             "logs scratch-1 -c bootstrap-instance --previous --tail=50",
             "logs scratch-1 -c plugin-barman-cloud --tail=50",
         ]
 
 
-@pytest.mark.parametrize("step", ["delete", "apply", "create"])
+@pytest.mark.parametrize(
+    "step",
+    ["delete", "apply", "create", " -d factory_hindsight ", "pg_database", "pg_dump"],
+)
 def test_drill_stops_at_a_failed_step(tmp_path, step):
     env = drill_env(tmp_path, [HEALTHY], broken=step)
     proc = subprocess.run(["sh", DRILL / "drill.sh"], env=env, timeout=60)
     assert proc.returncode
-    assert "exec " not in (tmp_path / "calls").read_text()
+    # Only the cleanup may follow the failed step.
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert step in calls[-2:][0]
 
 
 def test_retries_outlast_a_restart():
@@ -194,21 +224,23 @@ def test_retries_outlast_a_restart():
     assert 600 <= backoff <= JOB["activeDeadlineSeconds"] / 2
 
 
-def test_deadline_cleans_up(tmp_path):
+@pytest.mark.parametrize("phase,step", [(STARTING, "get"), (HEALTHY, "pg_dump")])
+def test_deadline_cleans_up(tmp_path, phase, step):
     """The Job deadline sends TERM and allows 30 seconds before KILL."""
     # Only PID 1 gets TERM, so the drill must replace the container's shell.
     (container,) = JOB["template"]["spec"]["containers"]
     assert container["command"][-1].endswith("\nexec sh /config/drill.sh\n")
-    env = drill_env(tmp_path, [STARTING])
-    proc = subprocess.Popen(["sh", DRILL / "drill.sh"], env=env)
+    env = drill_env(tmp_path, [phase], dump=60)
+    proc = subprocess.Popen(["sh", DRILL / "drill.sh"], env=env, start_new_session=True)
     calls = tmp_path / "calls"
     try:
         deadline = time.monotonic() + 20
-        while not (calls.exists() and "\nget " in calls.read_text()):
-            assert time.monotonic() < deadline, "the drill never polled the Cluster"
+        while not (calls.exists() and f"{step} " in calls.read_text()):
+            assert time.monotonic() < deadline, f"the drill never reached {step}"
             time.sleep(0.05)
         proc.terminate()
         assert proc.wait(timeout=15) == 1
     finally:
-        proc.kill()
+        with suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
     assert calls.read_text().splitlines()[-1] == DELETE
