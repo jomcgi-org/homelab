@@ -589,8 +589,8 @@ http_file(
 
 http_file(
     name = "factory_explorer_busybox",
-    sha256 = "e2a8dd5f0d83411b35cb0d6940e160d43060e8687379757ef9f7ad610955f99b",
-    urls = ["https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-static-1.37.0-r21.apk"],
+    sha256 = "df999906665ef6e59baf870715fc8a19bd350788ba016747f726f29ed3040f22",
+    urls = ["https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/busybox-static-1.37.0-r24.apk"],
 )
 
 http_file(
@@ -622,8 +622,8 @@ http_file(
 
 http_file(
     name = "factory_review_libffi",
-    sha256 = "182529c1b7bac25527fcc1ac2f74209ededa60c37b508328426a9f746faebcfe",
-    urls = ["https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/libffi-3.8.2-r0.apk"],
+    sha256 = "07432867f650c9b5b39120175f1713be372d5cd3887cf0e3f007d61068068b63",
+    urls = ["https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/libffi-3.8.3-r0.apk"],
 )
 
 # Base of the Codex seed image (projects/factory/v2/seeds/codex) and of the
