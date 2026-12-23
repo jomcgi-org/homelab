@@ -46,10 +46,9 @@ while IFS= read -r source; do
 			"$crane" copy "$source" "$tag"
 		fi
 		test "$("$crane" digest "$tag")" = "$digest"
-	elif ! git diff --quiet "$base_ref" HEAD -- "$cilium_dir/images.lock"; then
-		check_digest "${source%@*}" "$digest" &
-		lookups+=("$!")
 	else
+		# The mirror does not have a new image yet, so ask its source registry.
+		git diff --quiet "$base_ref" HEAD -- "$cilium_dir/images.lock" || tag=${source%@*}
 		check_digest "$tag" "$digest" &
 		lookups+=("$!")
 	fi

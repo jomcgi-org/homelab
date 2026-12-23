@@ -261,15 +261,13 @@ main_is_head broken
 cp "$root/valid.yaml" "$application"
 stops
 
-# The two trees render at the same time: the render of main waits for the PR.
+# The two trees render at the same time: each render waits for the other one.
 main_is_head repaired
 cat >"$root/pair-helm" <<EOF
 #!/usr/bin/env bash
-if [[ \$3 == "$preview"/* ]]; then
-	touch "$root/pr-started"
-else
-	timeout 20 bash -c 'until [[ -e "$root/pr-started" ]]; do sleep 0.05; done' || exit 1
-fi
+if [[ \$3 == "$preview"/* ]]; then side=pr other=main; else side=main other=pr; fi
+touch "$root/\$side-started"
+timeout 20 bash -c 'until [[ -e \$1 ]]; do sleep 0.05; done' _ "$root/\$other-started" || exit 1
 exec "$HELM" "\$@"
 EOF
 chmod +x "$root/pair-helm"
