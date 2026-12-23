@@ -1,6 +1,6 @@
 # invariant: PLAT-1
 # invariant: PLAT-11
-# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.5.
+# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.7.
 # The published chart pins the signed multi-arch image by digest.
 
 serviceAccount:
@@ -28,7 +28,7 @@ runners:
   max: 2
   min: 0
   perWorker: 1
-  warmWorkers: 2
+  warmWorkers: 1
   workDir: /tmp/runner-work
   # Allow cold-node first download of a newly promoted tag (~60-90s); warm
   # node-cached restores still complete in ~3-6s.
@@ -129,15 +129,13 @@ seedRefresh:
     workspace: /ws
 
 # Incremental same-template Substrate Tag chain tracking `main`.
-# Resumes a trusted maintenance actor from the newest ready tag, invokes
-# POST /warm against NativeLink's writable trusted AC (:50052), synchronously
-# suspends, creates a verified Tag, and retains the previous tag for rollback.
-# Paused until bazel-rbe checkpointing is isolated from busy control/storage
-# agent nodes (root disk approached the 10% kubelet eviction threshold during
-# 15 GiB checkpoints). Schedule also widened from */5 to every 2h to avoid
-# continuous NVMe churn when re-enabled.
+# Evaluates Prometheus disk-headroom pre-flight guards before creating any
+# actor (HOME-2537), then resumes a trusted maintenance actor from the newest
+# ready tag, invokes POST /warm against NativeLink's writable trusted AC
+# (:50052), asynchronously suspends + creates a verified Tag (splitting
+# checkpoint and upload RPCs), and retains the previous tag for rollback.
 tagRefresh:
-  enabled: false
+  enabled: true
   schedule: "0 */2 * * *"
   serviceAccountName: ate-client
   tagPrefix: bazel-rbe-t-
@@ -186,6 +184,19 @@ tagRefresh:
   tagWait: "5m"
   scheduleTimeout: "5m"
   activeDeadlineSeconds: 3000
+  # Fail closed without starting any maintenance actor unless every node
+  # hosting substrate-bazel-rbe has >= 20 GiB free on /var/lib/ate and
+  # >= 20% free on root LVM (safely above kubelet's 10% DiskPressure floor).
+  preflight:
+    prometheusUrl: http://prometheus.prometheus.svc:9090
+    timeout: "10s"
+    checks:
+      - name: ate-free-bytes
+        minValue: 21474836480
+        query: 'min(ate_filesystem_available_bytes and on(node) count by (node) (kube_pod_info{namespace="substrate-bazel-rbe"}))'
+      - name: node-root-free-ratio
+        minValue: 0.20
+        query: 'min(((container_fs_limit_bytes{id="/",device="/dev/mapper/ubuntu--vg-ubuntu--lv"} - container_fs_usage_bytes{id="/",device="/dev/mapper/ubuntu--vg-ubuntu--lv"}) / container_fs_limit_bytes{id="/",device="/dev/mapper/ubuntu--vg-ubuntu--lv"}) and on(node) count by (node) (kube_pod_info{namespace="substrate-bazel-rbe"}))'
 
 networkPolicy:
   mode: cilium
@@ -198,3 +209,15 @@ networkPolicy:
     podSelector:
       matchLabels:
         app.kubernetes.io/name: prometheus
+  cilium:
+    tagRefreshDnsPatterns:
+      - "prometheus.prometheus.svc*"
+    tagRefreshExtraEgress:
+      - toEndpoints:
+          - matchLabels:
+              k8s:io.kubernetes.pod.namespace: prometheus
+              app.kubernetes.io/name: prometheus
+        toPorts:
+          - ports:
+              - port: "9090"
+                protocol: TCP
