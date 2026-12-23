@@ -1,7 +1,6 @@
-package store_test
+package migrations_test
 
 import (
-	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -11,10 +10,86 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/connector/internal/pgtest"
-	"github.com/jomcgi/homelab/projects/factory/connector/store"
 )
 
-// storyboardJournal encodes a journal as the connector stores it.
+// ownerDB opens a new migrated database as its owner.
+func ownerDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("postgres", pgtest.NewDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+// TestStoryboardDeliveryPrivileges checks what the publisher login reads of a
+// delivery: a revert only for a HOME issue that is not withheld, and no table
+// behind the view.
+func TestStoryboardDeliveryPrivileges(t *testing.T) {
+	db := ownerDB(t)
+	_, err := db.Exec(`
+		INSERT INTO repo_binding (name, owner, repo, base_branch, itsaplan_project,
+			kagent_namespace, kagent_agent, branch_prefix, max_engineering_retries)
+		VALUES ('homelab', 'org', 'homelab', 'main', 'HOME', 'factory', 'coder', 'factory/', 2);
+		INSERT INTO work_item (binding_name, issue_id, issue_key, branch, agent_key,
+			kagent_namespace, kagent_agent)
+		VALUES ('homelab', 213, 'HOME-213', 'factory/HOME-213', 'coder', 'factory', 'coder')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`
+        INSERT INTO work_item (binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent)
+        VALUES ('homelab', 214, 'HOME-214', 'factory/HOME-214', 'coder', 'factory', 'coder');
+        INSERT INTO pull_request (work_item_id, number, node_id, head_sha, state, merged_at)
+        SELECT id, issue_id, issue_key, 'head', 'merged', now() FROM work_item WHERE issue_id IN (213,214);
+        INSERT INTO work_item (binding_name, issue_id, issue_key, branch, agent_key, kagent_namespace, kagent_agent)
+        SELECT 'homelab', n, k, k, 'coder', 'factory', 'coder'
+        FROM (VALUES (215,'HUB-215'), (216,'INTSEC-216'), (217,'HOME-217')) AS hidden(n,k);
+        INSERT INTO pull_request (work_item_id, number, node_id, head_sha, state, merged_at)
+        SELECT id, issue_id, issue_key, 'head', 'merged', now() FROM work_item WHERE issue_id BETWEEN 215 AND 217;
+        INSERT INTO factory_private.issue_withheld (issue_key, issue_id, withheld)
+        SELECT issue_key, issue_id, issue_id=217 FROM work_item WHERE issue_id BETWEEN 213 AND 217;
+        UPDATE delivery_outcome SET reverted_at = merged_at + interval '1 hour' WHERE number BETWEEN 215 AND 217;
+        UPDATE delivery_outcome SET reverted_at = merged_at + interval '3 hours' WHERE number = 213`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := pgtest.AsRole(t, db, "factory_storyboard")
+	var matched int
+	if err := reader.QueryRow(`SELECT count(*) FROM public.storyboard_delivery
+		WHERE issue_id BETWEEN 215 AND 217 AND reverted_at IS NULL`).Scan(&matched); err != nil || matched != 3 {
+		t.Fatalf("withheld outcomes masked = %d, error = %v", matched, err)
+	}
+	if err := reader.QueryRow(`SELECT count(*) FROM public.storyboard_delivery
+        WHERE (issue_id = 213 AND reverted_at = merged_at + interval '3 hours')
+           OR (issue_id = 214 AND reverted_at IS NULL AND merged_at IS NOT NULL)`).Scan(&matched); err != nil || matched != 2 {
+		t.Fatalf("matching delivery outcomes = %d, error = %v", matched, err)
+	}
+	var project, issue string
+	if err := reader.QueryRow(`SELECT itsaplan_project, issue_key FROM public.storyboard_delivery
+		WHERE issue_id = 213`).Scan(&project, &issue); err != nil {
+		t.Fatal(err)
+	}
+	if project != "HOME" || issue != "HOME-213" {
+		t.Fatalf("unexpected projection: %q %q", project, issue)
+	}
+	for _, query := range []string{
+		"SELECT prompt FROM public.run",
+		"SELECT state FROM public.task_transcript",
+		"SELECT * FROM public.work_item",
+		"UPDATE public.work_item SET review_rounds = 1 WHERE issue_id = 213",
+		"DELETE FROM public.run",
+	} {
+		_, err := reader.Exec(query)
+		var state interface{ SQLState() string }
+		if !errors.As(err, &state) || state.SQLState() != "42501" {
+			t.Errorf("%s: got %v, want insufficient_privilege (42501)", query, err)
+		}
+	}
+}
+
+// storyboardJournal encodes a journal as factory v1 stored it.
 func storyboardJournal(t *testing.T, events ...map[string]string) []byte {
 	t.Helper()
 	b, err := json.Marshal(map[string]any{"events": events, "historyEvents": len(events)})
@@ -66,8 +141,8 @@ func storyboardMessages(t *testing.T, reader *sql.DB) []string {
 // read: assistant messages of completed tasks that the HOME binding's own
 // agent ran, and nothing from another project or the security agent.
 func TestStoryboardMessages(t *testing.T) {
-	st := open(t)
-	if _, err := st.DB.Exec(`
+	db := ownerDB(t)
+	if _, err := db.Exec(`
 		INSERT INTO repo_binding (name, owner, repo, base_branch, itsaplan_project,
 			kagent_namespace, kagent_agent, branch_prefix, max_engineering_retries)
 		VALUES ('homelab', 'org', 'homelab', 'main', 'HOME', 'factory-r-homelab', 'homelab-codex', 'factory/', 2),
@@ -100,7 +175,7 @@ func TestStoryboardMessages(t *testing.T) {
 		) AS cases(run, n, namespace, agent, session, task, state, outcome, finished)`); err != nil {
 		t.Fatal(err)
 	}
-	reader := pgtest.AsRole(t, st.DB, "factory_storyboard")
+	reader := pgtest.AsRole(t, db, "factory_storyboard")
 	if got := storyboardMessages(t, reader); len(got) != 0 {
 		t.Fatalf("messages without journals: %v", got)
 	}
@@ -149,7 +224,7 @@ func TestStoryboardMessages(t *testing.T) {
 		{414, 1, "other", storyboardJournal(t, storyboardContent("o", "Other agent reply"))},
 		{415, 1, "finished", storyboardJournal(t, storyboardContent("p", "Private project reply"))},
 	} {
-		if _, err := st.DB.Exec(`INSERT INTO task_transcript (run_id, attempt, task_id, base_offset, state)
+		if _, err := db.Exec(`INSERT INTO task_transcript (run_id, attempt, task_id, base_offset, state)
 			VALUES ($1, $2, $3, 0, $4)`, j.run, j.attempt, j.task, j.state); err != nil {
 			t.Fatal(err)
 		}
@@ -173,14 +248,14 @@ func TestStoryboardMessages(t *testing.T) {
 
 	for _, name := range []string{"storyboard_approved_message", "storyboard_tasks", "storyboard_task_messages"} {
 		var exists bool
-		if err := st.DB.QueryRow(`SELECT to_regclass('public.' || $1) IS NOT NULL`, name).Scan(&exists); err != nil || exists {
+		if err := db.QueryRow(`SELECT to_regclass('public.' || $1) IS NOT NULL`, name).Scan(&exists); err != nil || exists {
 			t.Fatalf("%s exists: %t (%v)", name, exists, err)
 		}
 	}
 	// Another login cannot read the view, and the publisher login reads
 	// neither the journal nor the tables behind the view.
 	var refusal interface{ SQLState() string }
-	unrelated := pgtest.AsRole(t, st.DB, "factory_reaper")
+	unrelated := pgtest.AsRole(t, db, "factory_reaper")
 	if _, err := unrelated.Exec("SELECT * FROM public.storyboard_prose_messages"); !errors.As(err, &refusal) || refusal.SQLState() != "42501" {
 		t.Fatalf("unrelated role read of storyboard_prose_messages: %v", err)
 	}
@@ -197,13 +272,12 @@ func TestStoryboardMessages(t *testing.T) {
 	}
 }
 
-// TestStoryboardMessagesSurviveSessionRelease releases a done work item's
-// session as the connector does before it deletes the session. The view
+// TestStoryboardMessagesSurviveSessionRelease removes the session of a done
+// work item, as factory v1 did before it deleted the session. The view
 // matches the attempt's session, so the text stays published.
 func TestStoryboardMessagesSurviveSessionRelease(t *testing.T) {
-	st := open(t)
-	ctx := context.Background()
-	if _, err := st.DB.Exec(`
+	db := ownerDB(t)
+	if _, err := db.Exec(`
 		INSERT INTO repo_binding (name, owner, repo, base_branch, itsaplan_project,
 			kagent_namespace, kagent_agent, branch_prefix, max_engineering_retries)
 		VALUES ('homelab', 'org', 'homelab', 'main', 'HOME', 'factory', 'coder', 'factory/', 2);
@@ -219,26 +293,17 @@ func TestStoryboardMessagesSurviveSessionRelease(t *testing.T) {
 			'completed', 1, 'TASK_STATE_COMPLETED', '2026-11-02T12:00:00Z')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO task_transcript (run_id, attempt, task_id, base_offset, state)
+	if _, err := db.Exec(`INSERT INTO task_transcript (run_id, attempt, task_id, base_offset, state)
 		VALUES (4, 1, 't', 0, $1)`, storyboardJournal(t, storyboardContent("m1", "Ca"), storyboardContent("m1", "fé"))); err != nil {
 		t.Fatal(err)
 	}
-	var workID int64
-	if err := st.DB.QueryRow(`SELECT id FROM work_item WHERE issue_id = 4`).Scan(&workID); err != nil {
-		t.Fatal(err)
-	}
-	reader := pgtest.AsRole(t, st.DB, "factory_storyboard")
+	reader := pgtest.AsRole(t, db, "factory_storyboard")
 	want := fmt.Sprint([]string{storyboardRow("HOME", 4, "s'1", "t", "2026-11-02T12:00:00Z", 1, 1, "Café")})
 	if got := storyboardMessages(t, reader); fmt.Sprint(got) != want {
 		t.Fatalf("messages before release = %v, want %v", got, want)
 	}
-	released, err := st.ReleaseSession(ctx, st.DB, workID, "s'1")
-	if err != nil || !released {
-		t.Fatalf("release session: %t (%v)", released, err)
-	}
-	var cleared bool
-	if err := st.DB.QueryRow(`SELECT session_id IS NULL FROM work_item WHERE id = $1`, workID).Scan(&cleared); err != nil || !cleared {
-		t.Fatalf("work item still records its session: %t (%v)", cleared, err)
+	if _, err := db.Exec(`UPDATE work_item SET session_id = NULL WHERE issue_id = 4`); err != nil {
+		t.Fatal(err)
 	}
 	if got := storyboardMessages(t, reader); fmt.Sprint(got) != want {
 		t.Fatalf("messages after release = %v, want %v", got, want)
@@ -248,9 +313,8 @@ func TestStoryboardMessagesSurviveSessionRelease(t *testing.T) {
 // TestStoryboardReviews checks what the publisher login reads of PR titles
 // and reviewer verdicts (HOME-965): HOME rows only, through the views.
 func TestStoryboardReviews(t *testing.T) {
-	st := open(t)
-	ctx := context.Background()
-	if _, err := st.DB.Exec(`
+	db := ownerDB(t)
+	if _, err := db.Exec(`
 		INSERT INTO repo_binding (name, owner, repo, base_branch, itsaplan_project,
 			kagent_namespace, kagent_agent, branch_prefix, max_engineering_retries)
 		VALUES ('homelab', 'org', 'homelab', 'main', 'HOME', 'factory-r-homelab', 'homelab-codex', 'factory/', 2),
@@ -260,71 +324,27 @@ func TestStoryboardReviews(t *testing.T) {
 		VALUES ('homelab', 213, 'HOME-213', 'factory/HOME-213', 'homelab-codex', 'factory-r-homelab', 'homelab-codex', 0),
 			('homelab', 214, 'HOME-214', 'factory/HOME-214', 'homelab-codex', 'factory-r-homelab', 'homelab-codex', 1),
 			('private', 300, 'PRIV-300', 'factory/PRIV-300', 'homelab-codex', 'factory-r-homelab', 'homelab-codex', 0);
-		INSERT INTO pull_request (work_item_id, number, node_id, head_sha, state, created_at)
-		SELECT id, issue_id + 8000, 'node-' || issue_id, 'head-' || issue_id, 'open', '2026-11-02T12:00:00Z'
-		FROM work_item`); err != nil {
+		INSERT INTO pull_request (work_item_id, number, node_id, head_sha, state, title, created_at)
+		SELECT id, issue_id + 8000, 'node-' || issue_id, 'head-' || issue_id, 'open', 'Title ' || issue_id, '2026-11-02T12:00:00Z'
+		FROM work_item;
+		INSERT INTO review_verdict (pull_request_id, head_sha, number, conclusion, title, summary, completed_at)
+		SELECT pr.id, v.head, pr.number, v.conclusion, v.title, v.summary, v.at::timestamptz
+		FROM (VALUES (213, 'head-213-0', 'success', 'Rerun', 'Fixed', '2026-11-02T13:30:00Z'),
+				(213, 'head-213-1', 'success', 'Verdict success', 'Findings of 213', '2026-11-02T14:00:00Z'),
+				(213, 'head-213-2', 'success', 'Verdict success', 'Rebased', '2026-11-02T15:00:00Z'),
+				(214, 'head-214-0', 'failure', 'Verdict failure', 'Findings of 214', '2026-11-02T13:00:00Z'),
+				(214, 'head-214-1', 'success', 'Verdict success', 'Findings of 214', '2026-11-02T14:00:00Z'),
+				(300, 'head-300-0', 'failure', 'Verdict failure', 'Findings of 300', '2026-11-02T13:00:00Z')
+			) AS v (issue, head, conclusion, title, summary, at)
+		JOIN work_item AS item ON item.issue_id = v.issue
+		JOIN pull_request AS pr ON pr.work_item_id = item.id`); err != nil {
 		t.Fatal(err)
 	}
-	prs := map[int64]int64{}
-	rows, err := st.DB.Query(`SELECT item.issue_id, pr.id FROM pull_request AS pr
-		JOIN work_item AS item ON item.id = pr.work_item_id`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for rows.Next() {
-		var issue, id int64
-		if err := rows.Scan(&issue, &id); err != nil {
-			t.Fatal(err)
-		}
-		prs[issue] = id
-	}
-	rows.Close()
-	at := time.Date(2026, 11, 2, 13, 0, 0, 0, time.UTC)
-	for issue, id := range prs {
-		head := fmt.Sprintf("head-%d", issue)
-		if err := st.SetPolled(ctx, id, head, "open", "", "", "", fmt.Sprintf("Title %d", issue), false, at, nil); err != nil {
-			t.Fatal(err)
-		}
-		// A poll without a title keeps the recorded one.
-		if err := st.SetPolled(ctx, id, head, "open", "", "", "", "", false, at, nil); err != nil {
-			t.Fatal(err)
-		}
-		for i, conclusion := range []string{"failure", "success"} {
-			if err := st.RecordVerdict(ctx, store.ReviewVerdict{
-				PullRequestID: id, HeadSHA: fmt.Sprintf("%s-%d", head, i), Number: int(issue) + 8000,
-				Conclusion: conclusion, Title: "Verdict " + conclusion, Summary: fmt.Sprintf("Findings of %d", issue),
-				CompletedAt: at.Add(time.Duration(i) * time.Hour),
-			}); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	// A later run on the same head replaces its verdict.
-	if err := st.RecordVerdict(ctx, store.ReviewVerdict{
-		PullRequestID: prs[213], HeadSHA: "head-213-0", Number: 8213, Conclusion: "success",
-		Title: "Rerun", Summary: "Fixed", CompletedAt: at.Add(30 * time.Minute),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	// A new text of the same run replaces the recorded one (HOME-1038).
-	if err := st.RecordVerdict(ctx, store.ReviewVerdict{
-		PullRequestID: prs[213], HeadSHA: "head-213-1", Number: 8213, Conclusion: "success",
-		Title: "Verdict success", Summary: "Findings of 213, edited", CompletedAt: at.Add(time.Hour),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	// A head after a rebase round, with no review round since.
-	if err := st.RecordVerdict(ctx, store.ReviewVerdict{
-		PullRequestID: prs[213], HeadSHA: "head-213-2", Number: 8213, Conclusion: "success",
-		Title: "Verdict success", Summary: "Rebased", CompletedAt: at.Add(2 * time.Hour),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	// The connector's rounds (HOME-1074). HOME-213: a review round on
-	// head-213-0 at 13:10, then a rebase round at 14:30. HOME-214: a review
-	// round before verdicts were recorded, then a re-cut at 13:30. PRIV-300:
-	// a review round that its view rows never show.
-	if _, err := st.DB.Exec(`
+	// The rounds (HOME-1074). HOME-213: a review round on head-213-0 at
+	// 13:10, then a rebase round at 14:30. HOME-214: a review round before
+	// the first verdict, then a re-cut at 13:30. PRIV-300: a review round
+	// that its view rows never show.
+	if _, err := db.Exec(`
 		INSERT INTO run (id, origin, work_item_id, agent_key, trigger, prompt, system_prompt, attempt, state,
 			round_head_sha, created_at)
 		SELECT 9000 + row_number() OVER (), 'connector', item.id, 'homelab-codex', r.trigger, '', '', 1, 'closed',
@@ -338,9 +358,9 @@ func TestStoryboardReviews(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reader := pgtest.AsRole(t, st.DB, "factory_storyboard")
+	reader := pgtest.AsRole(t, db, "factory_storyboard")
 	var got []string
-	rows, err = reader.Query(`SELECT itsaplan_project, issue_id, pr_number, coalesce(title, ''), opened_at
+	rows, err := reader.Query(`SELECT itsaplan_project, issue_id, pr_number, coalesce(title, ''), opened_at
 		FROM public.storyboard_pull_requests ORDER BY issue_id`)
 	if err != nil {
 		t.Fatal(err)
@@ -378,12 +398,12 @@ func TestStoryboardReviews(t *testing.T) {
 			title, summary, completed.UTC().Format(time.RFC3339), round))
 	}
 	rows.Close()
-	// A re-run on head-213-0 after its round started keeps round 1, and the
+	// A verdict on head-213-0 after its round started keeps round 1, and the
 	// rebase head keeps the round of the head before it. HOME-214 counts the
-	// round before recording began, and the re-cut starts again at round 1.
+	// round before its first verdict, and the re-cut starts again at round 1.
 	want = []string{
 		`HOME 213 8213 head-213-0 success "Rerun" "Fixed" 2026-11-02T13:30:00Z round 1`,
-		`HOME 213 8213 head-213-1 success "Verdict success" "Findings of 213, edited" 2026-11-02T14:00:00Z round 2`,
+		`HOME 213 8213 head-213-1 success "Verdict success" "Findings of 213" 2026-11-02T14:00:00Z round 2`,
 		`HOME 213 8213 head-213-2 success "Verdict success" "Rebased" 2026-11-02T15:00:00Z round 2`,
 		`HOME 214 8214 head-214-0 failure "Verdict failure" "Findings of 214" 2026-11-02T13:00:00Z round 2`,
 		`HOME 214 8214 head-214-1 success "Verdict success" "Findings of 214" 2026-11-02T14:00:00Z round 1`,
@@ -403,7 +423,7 @@ func TestStoryboardReviews(t *testing.T) {
 			t.Errorf("%s: got %v, want insufficient_privilege (42501)", query, err)
 		}
 	}
-	unrelated := pgtest.AsRole(t, st.DB, "factory_reaper")
+	unrelated := pgtest.AsRole(t, db, "factory_reaper")
 	for _, view := range []string{"storyboard_pull_requests", "storyboard_reviews"} {
 		if _, err := unrelated.Exec("SELECT * FROM public." + view); !errors.As(err, &refusal) || refusal.SQLState() != "42501" {
 			t.Errorf("unrelated role read of %s: %v", view, err)
@@ -417,8 +437,8 @@ func TestStoryboardReviews(t *testing.T) {
 // unrecorded, non-HOME, cross-issue or security-namespace runs, and never
 // holds direct privileges on the underlying tables.
 func TestStoryboardRunUsage(t *testing.T) {
-	st := open(t)
-	if _, err := st.DB.Exec(`
+	db := ownerDB(t)
+	if _, err := db.Exec(`
 		INSERT INTO repo_binding (name, owner, repo, base_branch, itsaplan_project,
 			kagent_namespace, kagent_agent, branch_prefix, max_engineering_retries)
 		VALUES ('homelab', 'org', 'homelab', 'main', 'HOME', 'factory-r-homelab', 'homelab-codex', 'factory/', 2),
@@ -478,12 +498,12 @@ func TestStoryboardRunUsage(t *testing.T) {
 	}
 
 	var hasBarrier bool
-	if err := st.DB.QueryRow(`SELECT 'security_barrier=true' = ANY (coalesce(reloptions, '{}'))
+	if err := db.QueryRow(`SELECT 'security_barrier=true' = ANY (coalesce(reloptions, '{}'))
 		FROM pg_class WHERE oid = 'public.storyboard_run_usage'::regclass`).Scan(&hasBarrier); err != nil || !hasBarrier {
 		t.Fatalf("storyboard_run_usage security_barrier = %t, %v", hasBarrier, err)
 	}
 
-	reader := pgtest.AsRole(t, st.DB, "factory_storyboard")
+	reader := pgtest.AsRole(t, db, "factory_storyboard")
 	readAll := func() []string {
 		t.Helper()
 		rows, err := reader.Query(`SELECT itsaplan_project, issue_id, run_id, origin, model, arm,
@@ -544,7 +564,7 @@ func TestStoryboardRunUsage(t *testing.T) {
 	}
 
 	// Withholding HOME-213 immediately removes its runs from the view.
-	if _, err := st.DB.Exec(`UPDATE factory_private.issue_withheld SET withheld = true, reason = 'label:private' WHERE issue_key = 'HOME-213'`); err != nil {
+	if _, err := db.Exec(`UPDATE factory_private.issue_withheld SET withheld = true, reason = 'label:private' WHERE issue_key = 'HOME-213'`); err != nil {
 		t.Fatal(err)
 	}
 	if got := readAll(); len(got) != 0 {
@@ -566,7 +586,7 @@ func TestStoryboardRunUsage(t *testing.T) {
 		}
 	}
 	var canWrite bool
-	if err := st.DB.QueryRow(`SELECT has_table_privilege('factory_storyboard', 'public.storyboard_run_usage', 'INSERT, UPDATE, DELETE, TRUNCATE')`).Scan(&canWrite); err != nil || canWrite {
+	if err := db.QueryRow(`SELECT has_table_privilege('factory_storyboard', 'public.storyboard_run_usage', 'INSERT, UPDATE, DELETE, TRUNCATE')`).Scan(&canWrite); err != nil || canWrite {
 		t.Errorf("factory_storyboard write privilege on storyboard_run_usage = %t, %v", canWrite, err)
 	}
 	if _, err := reader.Exec("DELETE FROM public.storyboard_run_usage"); err == nil {
@@ -575,7 +595,7 @@ func TestStoryboardRunUsage(t *testing.T) {
 
 	// Other restricted logins cannot read the view.
 	for _, role := range []string{"factory_reaper", "factory_reader"} {
-		other := pgtest.AsRole(t, st.DB, role)
+		other := pgtest.AsRole(t, db, role)
 		if _, err := other.Exec("SELECT * FROM public.storyboard_run_usage"); !errors.As(err, &refusal) || refusal.SQLState() != "42501" {
 			t.Errorf("%s read of storyboard_run_usage: got %v, want insufficient_privilege (42501)", role, err)
 		}

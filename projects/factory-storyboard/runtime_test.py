@@ -47,8 +47,9 @@ def validate(docs):
 class Store:
     """The connector views: delivery facts and the text of eligible messages.
 
-    The store test checks that storyboard_prose_messages holds completed HOME
-    tasks that the binding's own agent ran, never the security agent's.
+    TestStoryboardMessages (projects/factory/connector/migrations) checks that
+    storyboard_prose_messages holds completed HOME tasks that the binding's own
+    agent ran, never the security agent's.
     """
 
     def __init__(self, monkeypatch, messages, merged_at=None, prs=(), verdicts=()):

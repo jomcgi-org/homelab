@@ -28,8 +28,10 @@ go_test(
         "embed_test.go",
         "factory_reader_test.go",
         "grants_test.go",
+        "outbox_links_test.go",
         "retry_internal_test.go",
         "run_test.go",
+        "storyboard_views_test.go",
     ],
     data = [
         ":sql",
