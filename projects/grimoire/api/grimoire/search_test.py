@@ -6,7 +6,6 @@ and trimming. HTTP authorization and bounds remain in knowledge_search_test.
 
 from __future__ import annotations
 
-import asyncio
 
 import pytest
 from sqlmodel import Session, SQLModel, create_engine, select
@@ -242,16 +241,14 @@ class TestSearchKnowledgeCorpus:
         seed = seed_scenario(session)
         _patch_knn(monkeypatch, _candidates(seed))
 
-        r = asyncio.run(
-            search_module.search_knowledge(
-                session,
-                FakeEmbedClient(),
-                seed.campaign.id,
-                seed.alice.id,
-                campaign_member(session, seed, seed.alice.id),
-                "strahd",
-                3,
-            )
+        r = search_module.search_knowledge(
+            session,
+            FakeEmbedClient(),
+            seed.campaign.id,
+            seed.alice.id,
+            campaign_member(session, seed, seed.alice.id),
+            "strahd",
+            3,
         )
         body = r
         assert len(body) == 3
@@ -272,16 +269,14 @@ class TestSearchKnowledgeCorpus:
         seed = seed_scenario(session)
         _patch_knn(monkeypatch, _candidates(seed))
 
-        r = asyncio.run(
-            search_module.search_knowledge(
-                session,
-                FakeEmbedClient(),
-                seed.campaign.id,
-                seed.alice.id,
-                campaign_member(session, seed, seed.alice.id),
-                "strahd",
-                1,
-            )
+        r = search_module.search_knowledge(
+            session,
+            FakeEmbedClient(),
+            seed.campaign.id,
+            seed.alice.id,
+            campaign_member(session, seed, seed.alice.id),
+            "strahd",
+            1,
         )
         body = r
         hit = body[0]
@@ -297,48 +292,42 @@ class TestSearchKnowledgeCorpus:
     def test_name_only_entity_dropped_for_player(self, session, monkeypatch):
         seed = seed_scenario(session)
         _patch_knn(monkeypatch, [(_embedding("entity", seed.spell.id), 0.1)])
-        r = asyncio.run(
-            search_module.search_knowledge(
-                session,
-                FakeEmbedClient(),
-                seed.campaign.id,
-                seed.alice.id,
-                campaign_member(session, seed, seed.alice.id),
-                "touch",
-                10,
-            )
+        r = search_module.search_knowledge(
+            session,
+            FakeEmbedClient(),
+            seed.campaign.id,
+            seed.alice.id,
+            campaign_member(session, seed, seed.alice.id),
+            "touch",
+            10,
         )
         assert r == []
 
     def test_ungranted_entity_dropped_for_player(self, session, monkeypatch):
         seed = seed_scenario(session)
         _patch_knn(monkeypatch, [(_embedding("entity", seed.faction.id), 0.1)])
-        r = asyncio.run(
-            search_module.search_knowledge(
-                session,
-                FakeEmbedClient(),
-                seed.campaign.id,
-                seed.alice.id,
-                campaign_member(session, seed, seed.alice.id),
-                "keepers",
-                10,
-            )
+        r = search_module.search_knowledge(
+            session,
+            FakeEmbedClient(),
+            seed.campaign.id,
+            seed.alice.id,
+            campaign_member(session, seed, seed.alice.id),
+            "keepers",
+            10,
         )
         assert r == []
 
     def test_partial_grant_returns_revealed_details_only(self, session, monkeypatch):
         seed = seed_scenario(session)
         _patch_knn(monkeypatch, [(_embedding("entity", seed.location.id), 0.1)])
-        r = asyncio.run(
-            search_module.search_knowledge(
-                session,
-                FakeEmbedClient(),
-                seed.campaign.id,
-                seed.alice.id,
-                campaign_member(session, seed, seed.alice.id),
-                "castle",
-                10,
-            )
+        r = search_module.search_knowledge(
+            session,
+            FakeEmbedClient(),
+            seed.campaign.id,
+            seed.alice.id,
+            campaign_member(session, seed, seed.alice.id),
+            "castle",
+            10,
         )
         body = r
         assert len(body) == 1
@@ -349,16 +338,14 @@ class TestSearchKnowledgeCorpus:
     def test_global_entity_returns_full_fields(self, session, monkeypatch):
         seed = seed_scenario(session)
         _patch_knn(monkeypatch, [(_embedding("entity", seed.creature.id), 0.1)])
-        r = asyncio.run(
-            search_module.search_knowledge(
-                session,
-                FakeEmbedClient(),
-                seed.campaign.id,
-                seed.alice.id,
-                campaign_member(session, seed, seed.alice.id),
-                "dragon",
-                10,
-            )
+        r = search_module.search_knowledge(
+            session,
+            FakeEmbedClient(),
+            seed.campaign.id,
+            seed.alice.id,
+            campaign_member(session, seed, seed.alice.id),
+            "dragon",
+            10,
         )
         body = r
         assert len(body) == 1
@@ -369,16 +356,14 @@ class TestSearchKnowledgeCorpus:
         seed = seed_scenario(session)
         _patch_knn(monkeypatch, _candidates(seed))
 
-        r = asyncio.run(
-            search_module.search_knowledge(
-                session,
-                FakeEmbedClient(),
-                seed.campaign.id,
-                "dm",
-                campaign_member(session, seed, "dm"),
-                "strahd",
-                10,
-            )
+        r = search_module.search_knowledge(
+            session,
+            FakeEmbedClient(),
+            seed.campaign.id,
+            "dm",
+            campaign_member(session, seed, "dm"),
+            "strahd",
+            10,
         )
         body = r
         names_or_ids = {item.get("name") or item["id"] for item in body}

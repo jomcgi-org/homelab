@@ -138,7 +138,6 @@ def test_dispute_denies_other_pc_party_and_campaign_without_mutation(
 
 
 def test_dispute_idempotent_stale_search_and_context_exclusion(harness, monkeypatch):
-    import asyncio
 
     from grimoire import search
     from grimoire.testing.leak_harness import fake_knn
@@ -172,17 +171,15 @@ def test_dispute_idempotent_stale_search_and_context_exclusion(harness, monkeypa
         # The fake kNN ignores WHERE and returns stale disputed vectors too.
         from grimoire.testing.leak_harness import FakeEmbedClient
 
-        results = asyncio.run(
-            search.search_knowledge(
-                h.session,
-                FakeEmbedClient(),
-                h.rows["campaign"].id,
-                viewer,
-                h.rows["member_player_a"],
-                "clue",
-                50,
-                for_context=True,
-            )
+        results = search.search_knowledge(
+            h.session,
+            FakeEmbedClient(),
+            h.rows["campaign"].id,
+            viewer,
+            h.rows["member_player_a"],
+            "clue",
+            50,
+            for_context=True,
         )
         assert {row["id"] for row in results if row["type"] == "fact"} == {
             h.rows["fact_party"].id

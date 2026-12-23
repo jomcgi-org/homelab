@@ -1,19 +1,20 @@
-"""Grant-filtered vector search over entities and chunks.
+"""Grant-filtered search over entities, chunks and what the members wrote.
 
-Knowledge search embeds the query, over-fetches nearest neighbors from the
-generic ``embedding`` table, then applies live visibility predicates before
-shaping and trimming to ``k`` results.
+Knowledge search first looks for the query as it is written. Unless names and the
+members' own texts fill the page, it embeds the query, over-fetches nearest
+neighbors from the generic ``embedding`` table, and applies live visibility
+predicates before shaping and trimming to ``k`` results.
 
 ``knn_embeddings`` is the only pgvector-specific code in this module, kept
 deliberately tiny so tests can stub it directly (SQLite test fixtures have no
-cosine_distance operator). All other Session I/O lives in plain sync helper
-functions called from ``search_knowledge`` (which is ``async def``), mirroring
-the split in ``extract.py``/``ingest.py``: no Session I/O is written inline in
-an async function body.
+cosine_distance operator). Each function here is sync, because it uses a Session.
+The search route runs in a thread: a search can read the whole history of a
+campaign, and the one API pod has one event loop.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Protocol
 
@@ -53,6 +54,9 @@ logger = logging.getLogger(__name__)
 # How many extra candidates to pull past ``k`` before visibility filtering and
 # trimming, so grant-invisible hits do not starve the final result set.
 OVERFETCH_FACTOR = 4
+
+# Of ``k`` hits, the places that names leave to the texts of the members.
+_OWN_PLACES = 3
 
 # Characters of chunk content shown in a search hit preview.
 _CHUNK_PREVIEW_LEN = 200
@@ -308,22 +312,29 @@ def _lexical_search_knowledge(
     *,
     for_context: bool = False,
 ) -> list[dict[str, Any]]:
-    """Audience-scoped lexical SQL fallback for a search without an embedder."""
+    """What the caller may see and holds ``q`` as it is written, names first."""
     from grimoire.character_facts import project_fact, visible_facts_predicate
 
-    needle = q.strip().casefold()
-    if not needle:
-        return []
-    pattern = _like_pattern(q.strip())
+    needle = q.casefold()
+    pattern = _like_pattern(q)
     results: list[dict[str, Any]] = []
     per_kind_limit = max(k * 2, 20)
 
-    # 1. Visible entities (matching name)
-    entity_rows = session.exec(
-        visible_entities_query(campaign_id, viewer)
-        .where(func.lower(Entity.name).like(pattern, escape="\\"))
-        .order_by(*closest_name_first(q.strip()))
+    # 1. Visible entities (matching name). The DM gets one row for each grant, so
+    # the limit counts entities.
+    named = visible_entities_query(campaign_id, viewer).where(
+        func.lower(Entity.name).like(pattern, escape="\\")
+    )
+    closest_first = closest_name_first(q)
+    closest = (
+        named.with_only_columns(Entity.id)
+        .group_by(Entity.id)
+        .order_by(*closest_first)
         .limit(per_kind_limit)
+        .correlate(None)
+    )
+    entity_rows = session.exec(
+        named.where(Entity.id.in_(closest)).order_by(*closest_first)
     ).all()
     if viewer == "dm":
         grouped: dict[str, list[tuple[Entity, Any]]] = {}
@@ -505,10 +516,28 @@ def _lexical_search_knowledge(
         )
 
     results.sort(key=lambda item: item["score"], reverse=True)
-    return results[:k]
+    names = [hit for hit in results if hit["type"] == "entity"]
+    own = [hit for hit in results if hit["type"] not in ("entity", "chunk")]
+    pages = [hit for hit in results if hit["type"] == "chunk"]
+    # A common word can be in more names than the page holds.
+    names = names[: max(k - min(len(own), _OWN_PLACES), (k + 1) // 2)]
+    return [*names, *own, *pages][:k]
 
 
-async def search_knowledge(
+def _embed(embed_client: _Embedder, q: str) -> list[float]:
+    """The vector of ``q``, or an error within the time limit of the client.
+
+    A DNS lookup runs in a thread, and nothing can stop it. ``asyncio.run`` waits
+    for that thread too, so a lookup that hangs would hold the search.
+    """
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(embed_client.embed(q))
+    finally:
+        loop.close()
+
+
+def search_knowledge(
     session: Session,
     embed_client: _Embedder,
     campaign_id: str,
@@ -521,23 +550,32 @@ async def search_knowledge(
 ) -> list[dict[str, Any]]:
     """Search visible corpus and play knowledge, with a live-source re-check.
 
-    Falls back to an audience-scoped lexical SQL search when EMBEDDING_URL is unset
-    (empty ``base_url``), or when the embedder gives no vector in time.
+    A name comes first, then what the members wrote, if it holds ``q`` as it is
+    written. The rows near ``q`` in meaning follow, and then the other pages of the
+    books that hold it: a page can hold a common word and not be about it.
+
+    The near rows need the embedder. When EMBEDDING_URL is unset (empty
+    ``base_url``), or the embedder gives no vector, the written ones are the answer.
     """
+    q = q.strip()
+    if not q:
+        return []
+    written = _lexical_search_knowledge(
+        session, campaign_id, viewer, member, q, k, for_context=for_context
+    )
+    first = [hit for hit in written if hit["type"] != "chunk"]
     base_url = getattr(embed_client, "base_url", None)
-    if isinstance(base_url, str) and not base_url.strip():
-        return _lexical_search_knowledge(
-            session, campaign_id, viewer, member, q, k, for_context=for_context
-        )
+    if len(first) >= k or (isinstance(base_url, str) and not base_url.strip()):
+        return written
+    # The embedder can take seconds. Another request can use the connection then.
+    session.rollback()
     try:
-        query_vector = await embed_client.embed(q)
+        query_vector = _embed(embed_client, q)
     except (httpx.HTTPError, TimeoutError, ValueError) as exc:
         # The query is private, and an error can quote it.
         logger.warning("Search without the embedder: %s", type(exc).__name__)
-        return _lexical_search_knowledge(
-            session, campaign_id, viewer, member, q, k, for_context=for_context
-        )
-    hits = knn_embeddings(
+        return written
+    candidates = knn_embeddings(
         session,
         query_vector,
         ("entity", "chunk", "note", "event", "transcript", "fact"),
@@ -545,8 +583,11 @@ async def search_knowledge(
         model=getattr(embed_client, "model", None),
         where=play_embedding_predicate(campaign_id, viewer, member),
     )
-    results = _resolve_knowledge_hits(
-        session, campaign_id, viewer, member, hits, for_context=for_context
+    near = _resolve_knowledge_hits(
+        session, campaign_id, viewer, member, candidates, for_context=for_context
     )
-    results.sort(key=lambda item: item["score"], reverse=True)
-    return results[:k]
+    near.sort(key=lambda item: item["score"], reverse=True)
+    hits: dict[str, dict[str, Any]] = {}
+    for hit in (*first, *near, *written):
+        hits.setdefault(hit["id"], hit)
+    return list(hits.values())[:k]
