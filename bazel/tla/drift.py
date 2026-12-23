@@ -87,6 +87,7 @@ whose hasher it does not know.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -237,66 +238,65 @@ def _is_test_file(name: str) -> bool:
     )
 
 
+# What opens a comment or a string.
+_PY_OPENS = re.compile(r"[#\"']")
+_OPENS = re.compile(r"//|/\*|[`\"']")
+
+
 def segments(text: str, lang: str) -> list[tuple[str, str]]:
     """Split source into ("code" | "string" | "comment", text) pieces."""
     out: list[tuple[str, str]] = []
-    start = index = 0
-    size = len(text)
-
-    def cut(kind: str, end: int) -> None:
-        nonlocal start, index
-        if index > start:
-            out.append(("code", text[start:index]))
-        out.append((kind, text[index:end]))
-        start = index = end
-
-    while index < size:
-        char = text[index]
-        if lang == "py":
-            if char == "#":
-                end = text.find("\n", index)
-                cut("comment", size if end < 0 else end)
-                continue
-            if char in "\"'":
-                quote = text[index : index + 3]
-                quote = quote if quote in ('"""', "'''") else char
-                cut("string", _string_end(text, index, quote, len(quote) == 3))
-                continue
+    opens = _PY_OPENS if lang == "py" else _OPENS
+    done = 0
+    while found := opens.search(text, done):
+        begin, mark = found.start(), found.group()
+        kind = "string"
+        if mark in ("#", "//"):
+            kind, end = "comment", _line_end(text, begin)
+        elif mark == "/*":
+            close = text.find("*/", begin + 2)
+            kind, end = "comment", len(text) if close < 0 else close + 2
+        elif lang == "py":
+            quote = text[begin : begin + 3]
+            quote = quote if quote in ('"""', "'''") else mark
+            end = _string_end(text, begin, quote, len(quote) == 3)
+        elif mark == "`":
+            # A Go raw string has no escapes. A template literal has.
+            end = _string_end(text, begin, mark, True, lang != "go")
         else:
-            if text.startswith("//", index):
-                end = text.find("\n", index)
-                cut("comment", size if end < 0 else end)
-                continue
-            if text.startswith("/*", index):
-                end = text.find("*/", index + 2)
-                cut("comment", size if end < 0 else end + 2)
-                continue
-            if char == "`":
-                # A Go raw string has no escapes. A template literal has.
-                cut("string", _string_end(text, index, "`", True, lang != "go"))
-                continue
-            if char in "\"'":
-                cut("string", _string_end(text, index, char, False))
-                continue
-        index += 1
-    if index > start:
-        out.append(("code", text[start:index]))
+            end = _string_end(text, begin, mark, False)
+        if begin > done:
+            out.append(("code", text[done:begin]))
+        out.append((kind, text[begin:end]))
+        done = end
+    if len(text) > done:
+        out.append(("code", text[done:]))
     return out
+
+
+@functools.cache
+def _string_stop(quote: str, multiline: bool, escapes: bool) -> re.Pattern:
+    """The closing quote, and what else needs a look inside a string."""
+    stops = [re.escape(quote)]
+    if escapes:
+        stops.append(r"\\")
+    if not multiline:
+        stops.append(r"\n")
+    return re.compile("|".join(stops))
 
 
 def _string_end(
     text: str, begin: int, quote: str, multiline: bool, escapes: bool = True
 ) -> int:
+    stop = _string_stop(quote, multiline, escapes)
     index = begin + len(quote)
-    while index < len(text):
-        if escapes and text[index] == "\\":
-            index += 2
-            continue
-        if text.startswith(quote, index):
-            return index + len(quote)
-        if text[index] == "\n" and not multiline:
-            return index
-        index += 1
+    while found := stop.search(text, index):
+        if found.group() == "\\":
+            index = found.end() + 1  # the escaped character closes nothing
+        elif found.group() == "\n":
+            return found.start()
+        else:
+            return found.end()
     return len(text)
 
 
@@ -554,9 +554,10 @@ class Source:
         self.masked = mask(text, self.lang) if self.lang else text
 
     def body(self, symbol: str) -> Body | None:
-        if not self.lang:
-            return None
         owner, _, name = symbol.rpartition(".")
+        # The substring test is cheap, and most sources do not have the name.
+        if not self.lang or name not in self.masked:
+            return None
         return _FINDERS[self.lang](self.masked, re.escape(owner), re.escape(name))
 
     def body_hash(self, body: Body) -> str:
@@ -581,13 +582,16 @@ class Source:
 
 
 class Package:
-    """The source files of one directory, read once."""
+    """The source files of one directory. Files and symbols are read once."""
 
-    def __init__(self, tree, directory: str, lang: str):
+    def __init__(self, tree, directory: str, lang: str, source):
+        """source: the function that returns the Source of a path, or None."""
         self.tree = tree
         self.directory = directory
         self.lang = lang
+        self._source = source
         self._sources: list[Source] | None = None
+        self._hashes: dict[str, str | None] = {}
 
     def sources(self) -> list[Source]:
         if self._sources is None:
@@ -596,13 +600,18 @@ class Package:
                 path = f"{self.directory}/{name}" if self.directory else name
                 if language(path) != self.lang or _is_test_file(name):
                     continue
-                text = self.tree.read(path)
-                if text is not None:
-                    self._sources.append(Source(path, text))
+                source = self._source(path)
+                if source is not None:
+                    self._sources.append(source)
         return self._sources
 
     def symbol_hash(self, symbol: str) -> str | None:
         """Hash of each definition of symbol in the package, or None."""
+        if symbol not in self._hashes:
+            self._hashes[symbol] = self._symbol_hash(symbol)
+        return self._hashes[symbol]
+
+    def _symbol_hash(self, symbol: str) -> str | None:
         hashes = []
         for source in self.sources():
             body = source.body(symbol)
@@ -633,7 +642,11 @@ def slice_hash(callees: dict[str, str]) -> str:
 
 
 class Hasher:
-    """Compute anchor states over one tree. Files are read once."""
+    """Compute anchor states over one tree. Files are read once.
+
+    Use one Hasher for all manifests of a tree: most of them anchor the same
+    packages, and the reading of a package is most of the work.
+    """
 
     def __init__(self, tree, need_files: bool = False):
         """need_files: an anchored file that the tree lacks is an error."""
@@ -666,7 +679,9 @@ class Hasher:
         directory = "" if directory == "." else directory
         key = (directory, source.lang)
         if key not in self._packages:
-            self._packages[key] = Package(self.tree, directory, source.lang)
+            self._packages[key] = Package(
+                self.tree, directory, source.lang, self._source
+            )
         callees = {}
         for name in source.calls(anchor.symbol, body):
             found = self._packages[key].symbol_hash(name)
@@ -727,10 +742,10 @@ def lock_path(manifest_path: str) -> str:
     return (pathlib.PurePosixPath(manifest_path).parent / LOCK_FILENAME).as_posix()
 
 
-def build_lock(tree, manifest_path: str) -> dict:
+def build_lock(tree, manifest_path: str, hasher: Hasher | None = None) -> dict:
     """The lock document of one manifest. A missing symbol is an error."""
     manifest = _load_manifest(tree, manifest_path)
-    hasher = Hasher(tree, need_files=True)
+    hasher = hasher or Hasher(tree, need_files=True)
     anchors = []
     for anchor in manifest.anchors:
         state = hasher.state(anchor)
@@ -790,6 +805,7 @@ def check_manifest(
     manifest_path: str,
     lock_file: str | None = None,
     anchored_files: list[str] | None = None,
+    hasher: Hasher | None = None,
 ) -> list[Change]:
     """Changes between the lock of one manifest and the tree."""
     manifest = _load_manifest(tree, manifest_path)
@@ -809,7 +825,7 @@ def check_manifest(
         locked = _locked_states(json.loads(text), lock_file)
     except json.JSONDecodeError as error:
         raise DriftError(f"{lock_file}: invalid JSON: {error}") from error
-    hasher = Hasher(tree, need_files=True)
+    hasher = hasher or Hasher(tree, need_files=True)
     changes = []
     for anchor in manifest.anchors:
         if anchor not in locked:
@@ -889,9 +905,10 @@ def _manifests(tree: FsTree, named: list[str]) -> list[str]:
 
 def _lock(args: argparse.Namespace) -> int:
     tree = FsTree(args.root)
+    hasher = Hasher(tree, need_files=True)
     for path in _manifests(tree, args.manifest):
         target = tree.root / lock_path(path)
-        text = render_lock(build_lock(tree, path))
+        text = render_lock(build_lock(tree, path, hasher))
         if tree.read(lock_path(path)) == text:
             print(f"{lock_path(path)}: no change")
             continue
@@ -906,8 +923,9 @@ def _check(args: argparse.Namespace) -> int:
     if args.lock and len(paths) != 1:
         raise DriftError("--lock needs one manifest")
     drifted = 0
+    hasher = Hasher(tree, need_files=True)
     for path in paths:
-        changes = check_manifest(tree, path, args.lock, args.anchored_files)
+        changes = check_manifest(tree, path, args.lock, args.anchored_files, hasher)
         if not changes:
             scope = (
                 "supplied anchor files" if args.anchored_files is not None else "tree"

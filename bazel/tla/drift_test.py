@@ -4,6 +4,7 @@ Each negative control edits one thing in a copy of the fixture, so the test
 fails when its comparison is removed.
 """
 
+import collections
 import json
 import pathlib
 import shutil
@@ -69,6 +70,24 @@ def test_lock_is_stable(tree):
     assert run(tree, "lock", MANIFEST) == 0
     assert tree.read(LOCK) == before
     assert json.loads(before)["hasher"] == "source-v1"
+
+
+def test_a_run_reads_each_file_once(tree, monkeypatch, capsys):
+    """Many manifests anchor one package, and each CI run does this check."""
+    (tree.root / "other").mkdir()
+    for path in (MANIFEST, LOCK):
+        shutil.copy(tree.root / path, tree.root / "other")
+    reads = collections.Counter()
+    read = FsTree.read
+
+    def counted(self, path):
+        reads[path] += 1
+        return read(self, path)
+
+    monkeypatch.setattr(FsTree, "read", counted)
+    assert run(tree, "check") == 0
+    assert capsys.readouterr().out.count("the lock matches the tree") == 2
+    assert {GO, PY, TS} < set(reads) and set(reads.values()) == {1}
 
 
 def test_each_fixture_symbol_has_a_body(tree):
@@ -550,6 +569,35 @@ def test_pr_drift_cli_reads_two_commits(tree, capsys):
 
 
 # --- Source text --------------------------------------------------------------
+
+CODE, STRING, COMMENT = "code", "string", "comment"
+
+
+@pytest.mark.parametrize(
+    "lang, pieces",
+    [
+        ("go", []),
+        ("go", [(CODE, "a / b * c")]),
+        ("go", [(CODE, "a "), (COMMENT, "// 'b' /* c"), (CODE, "\nd")]),
+        ("go", [(COMMENT, '/* " // \n */'), (CODE, "a"), (COMMENT, "/*/ b")]),
+        ("go", [(STRING, r'"a\"b"'), (STRING, "'c'"), (CODE, ";")]),
+        ("go", [(STRING, r'"a\\"'), (CODE, "b"), (STRING, '"c')]),
+        # A string without its quote ends with the line, unless the line end
+        # is escaped. A backslash can be the last character.
+        ("go", [(STRING, "'a"), (CODE, "\nb")]),
+        ("go", [(STRING, '"a\\\nb"'), (CODE, "c")]),
+        ("go", [(CODE, "a"), (STRING, '"b\\')]),
+        # Only a template literal has escapes. Both span lines.
+        ("go", [(STRING, "`a\n\\`"), (CODE, "b"), (STRING, "`c")]),
+        ("script", [(STRING, "`a\n\\`b`"), (CODE, "c")]),
+        ("py", [(CODE, "a // b "), (COMMENT, "# 'c"), (CODE, "\n")]),
+        ("py", [(STRING, '"""a"\n\\""""'), (CODE, "b")]),
+        ("py", [(STRING, "'''a\n\"'''"), (STRING, "''"), (CODE, "b")]),
+        ("py", [(STRING, '"""a\n"" # b')]),
+    ],
+)
+def test_segments(lang, pieces):
+    assert drift.segments("".join(text for _, text in pieces), lang) == pieces
 
 
 def test_go_body_ends_at_its_closing_brace():
