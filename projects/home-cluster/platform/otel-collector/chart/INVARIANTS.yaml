@@ -5,6 +5,12 @@ invariants:
       - projects/home-cluster/platform/otel-collector/chart/templates/logs-configmap.yaml
     test: //projects/home-cluster/platform/otel-collector/chart:collector_optin_test
     state: live
+  - id: HOME-281-1
+    statement: The pod log export drops each record of an Agent Substrate worker pod, in every namespace that logs.exportSandboxNamespaces does not name, and each record of a pod that the agent cannot identify.
+    mechanism:
+      - projects/home-cluster/platform/otel-collector/chart/templates/logs-configmap.yaml
+    test: //projects/home-cluster/platform/otel-collector/chart:collector_optin_test
+    state: live
   - id: HOME-2370-1
     statement: With the audit export enabled, each change that admission reports without denying it leaves the node with the report, also when the change is routine.
     mechanism:

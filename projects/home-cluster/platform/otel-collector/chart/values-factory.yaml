@@ -126,8 +126,11 @@ logs:
   #   otel-collector: the agents' own export errors would be exported;
   #   authentik: the identity provider logs sign-in details and its database
   #     logs failed authentications;
-  #   ate-system: Agent Substrate carries agent session traffic and tokens.
-  #   Agent workers and memory services can log task and conversation text.
+  #   ate-system: Agent Substrate carries agent session traffic and tokens;
+  #   memory services and the Discord bridge can log conversation text;
+  #   sandbox workers can log task and conversation text. The chart drops the
+  #     workers of every pool by their label, also of a pool that this list
+  #     does not name.
   # Lines from the rest pass through transform/redact before export.
   namespaces:
     - "*"
@@ -153,6 +156,10 @@ logs:
     - factory-discord-agent
     - factory-discord
     - discord-1501965852042330302
+  # The build pool runs this repository's CI builds and no agent. Its warnings
+  # are the record of a failed build after the worker is gone.
+  exportSandboxNamespaces:
+    - substrate-bazel-rbe
   # Kyverno logs coloured zerolog console lines; sanitize makes them parse.
   sanitize: true
   redact: true

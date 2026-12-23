@@ -455,10 +455,32 @@ data:
               from: pod
             - key: app.kubernetes.io/component
               from: pod
+            # filter/sandbox-workers reads this one. Its name is fixed here,
+            # because the collector's default name for a label can change with
+            # an upgrade, as it did with 0.167.0.
+            - tag_name: ate.worker_pool
+              key: ate.dev/worker-pool
+              from: pod
         pod_association:
           - sources:
               - from: resource_attribute
                 name: k8s.pod.uid
+
+      # invariant: HOME-281-1
+      # The worker pods of an Agent Substrate pool run sandboxes, and a
+      # sandbox's output can hold task and conversation text. The WorkerPool
+      # controller labels each worker pod, in whatever namespace the pool
+      # lives, so this rule needs no list of pools. The namespaces in
+      # logs.exportSandboxNamespaces are exported all the same.
+      #
+      # A record without a node name comes from a pod that k8s_attributes does
+      # not know. Its labels are unknown too, so it is dropped.
+      filter/sandbox-workers:
+        error_mode: propagate
+        logs:
+          log_record:
+            - 'resource.attributes["k8s.node.name"] == nil'
+            - 'resource.attributes["ate.worker_pool"] != nil{{ range .Values.logs.exportSandboxNamespaces }} and resource.attributes["k8s.namespace.name"] != {{ . | quote }}{{ end }}'
 
       # The Honeycomb environment makes one dataset per service.name, and
       # caps an environment at 100 datasets. A per-pod service.name made a
@@ -589,7 +611,7 @@ data:
         {{- end }}
         logs:
           receivers: [file_log]
-          processors: [memory_limiter{{ if .Values.logs.sanitize }}, transform/sanitize{{ end }}, filter/known-noise, transform/parse, filter/severity{{ if .Values.logs.redact }}, transform/redact{{ end }}{{ if .Values.logs.dedup.enabled }}, log_dedup{{ end }}, k8s_attributes, transform/service{{ if .Values.environment }}, resource/environment{{ end }}{{ if .Values.clusterName }}, resource/cluster{{ end }}, batch]
+          processors: [memory_limiter{{ if .Values.logs.sanitize }}, transform/sanitize{{ end }}, filter/known-noise, transform/parse, filter/severity{{ if .Values.logs.redact }}, transform/redact{{ end }}{{ if .Values.logs.dedup.enabled }}, log_dedup{{ end }}, k8s_attributes, filter/sandbox-workers, transform/service{{ if .Values.environment }}, resource/environment{{ end }}{{ if .Values.clusterName }}, resource/cluster{{ end }}, batch]
           exporters: [{{ $hcExporter }}]
         {{- if $cm.enabled }}
         metrics:
