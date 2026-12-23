@@ -75,6 +75,61 @@ STREAM_SUBRESOURCES = {
     "pods/proxy",
     "services/proxy",
 }
+# Kinds outside the core group that a session may read, by group.
+SESSION_KINDS = {
+    "admissionregistration.k8s.io": "mutatingadmissionpolicies mutatingadmissionpolicybindings mutatingwebhookconfigurations validatingadmissionpolicies validatingadmissionpolicybindings validatingwebhookconfigurations",
+    "apiextensions.k8s.io": "customresourcedefinitions",
+    "apiregistration.k8s.io": "apiservices",
+    "apps": "controllerrevisions daemonsets deployments replicasets statefulsets",
+    "argoproj.io": "applications appprojects",
+    "ate.dev": "csidriverconfigs sandboxconfigs workerpools",
+    "autoscaling": "horizontalpodautoscalers",
+    "barmancloud.cnpg.io": "objectstores",
+    "batch": "cronjobs jobs",
+    "cert-manager.io": "certificaterequests certificates clusterissuers issuers",
+    "certificates.k8s.io": "certificatesigningrequests clustertrustbundles podcertificaterequests",
+    "cfgate.io": "cloudflarednses cloudflaretunnels",
+    "cilium.io": "ciliumcidrgroups ciliumclusterwidenetworkpolicies ciliumendpoints ciliumidentities ciliuml2announcementpolicies ciliumloadbalancerippools ciliumnetworkpolicies ciliumnodeconfigs ciliumnodes ciliumpodippools",
+    "coordination.k8s.io": "leases",
+    "deuxfleurs.fr": "garagenodes",
+    "discovery.k8s.io": "endpointslices",
+    "events.k8s.io": "events",
+    "external-secrets.io": "externalsecrets secretstores",
+    "flowcontrol.apiserver.k8s.io": "flowschemas prioritylevelconfigurations",
+    "gateway.envoyproxy.io": "backends backendtrafficpolicies clienttrafficpolicies envoypatchpolicies envoyproxies httproutefilters securitypolicies",
+    "gateway.networking.k8s.io": "backendtlspolicies gatewayclasses gateways grpcroutes httproutes listenersets referencegrants tcproutes tlsroutes udproutes",
+    "generators.external-secrets.io": "githubaccesstokens",
+    "k3s.cattle.io": "addons etcdsnapshotfiles",
+    "kargo.akuity.io": "freights projects promotions stages warehouses",
+    "metrics.k8s.io": "nodes pods",
+    "networking.k8s.io": "ingressclasses ingresses ipaddresses networkpolicies servicecidrs",
+    "node.k8s.io": "runtimeclasses",
+    "onepassword.com": "onepassworditems",
+    "policy": "poddisruptionbudgets",
+    "postgresql.cnpg.io": "backups clusters databases scheduledbackups",
+    "rbac.authorization.k8s.io": "clusterrolebindings clusterroles rolebindings roles",
+    "resource.k8s.io": "deviceclasses devicetaintrules resourceclaims resourceclaimtemplates resourceslices",
+    "scheduling.k8s.io": "priorityclasses",
+    "storage.k8s.io": "csidrivers csinodes csistoragecapacities storageclasses volumeattachments volumeattributesclasses",
+    "storagemigration.k8s.io": "storageversionmigrations",
+}
+# A literal credential can sit in these objects: generator input, output and
+# state, Helm values, ACME proofs and webhook URLs.
+CREDENTIAL_KINDS = {
+    "challenges.acme.cert-manager.io",
+    "clusterconfigs.kargo.akuity.io",
+    "clustergenerators.generators.external-secrets.io",
+    "clustersecretstores.external-secrets.io",
+    "fakes.generators.external-secrets.io",
+    "generatorstates.generators.external-secrets.io",
+    "helmchartconfigs.helm.cattle.io",
+    "helmcharts.helm.cattle.io",
+    "orders.acme.cert-manager.io",
+    "projectconfigs.kargo.akuity.io",
+    "stssessiontokens.generators.external-secrets.io",
+    "vaultdynamicsecrets.generators.external-secrets.io",
+    "webhooks.generators.external-secrets.io",
+}
 FORBIDDEN = {
     "secrets",
     "configmaps",
@@ -93,63 +148,110 @@ def by_kind(kind):
     return [d for d in DOCS if d["kind"] == kind]
 
 
-@pytest.mark.parametrize("undeclared_allowed", [False, True])
-def test_session_verifier_checks_undeclared_group(tmp_path, undeclared_allowed):
-    kubectl = tmp_path / "kubectl"
-    kubectl.write_text(
-        """#!/bin/bash
+# The stub cluster serves five kinds and allows only the requests listed here.
+# The kind job (.github/workflows/factory-edge-runtime.yml) runs the same
+# script, with its template, against a real API server.
+# The last name is not served. It contains laterkinds.apps, which is served and
+# not granted.
+STUB_GRANTS = ["pods", "deployments.apps", "laterkinds.apps.example.com"]
+STUB_ALLOWED = [
+    *(
+        f"{verb} {kind} --all-namespaces"
+        for verb in ("get", "list", "watch")
+        for kind in STUB_GRANTS
+    ),
+    *(
+        "get {} --subresource={} --all-namespaces".format(*name.split("/"))
+        for name in CORE_GET_SUBRESOURCES - STREAM_SUBRESOURCES
+    ),
+    "-n factory get secrets/factory-itsaplan-joe-sessions",
+    "-n factory get pods/factory-itsaplan-session-forward-0 --subresource=portforward",
+    "-n factory create pods/factory-itsaplan-session-forward-0 --subresource=portforward",
+]
+STUB = """#!/bin/bash
 case "$1" in
-    get)
-        [[ "$2 $3" == "clusterrole factory-sessions" ]] || exit 2
-        printf '%s\\n' apps
+    create)
+        [[ "$*" == *" --dry-run=client "*"/resources/sessions.yaml "* ]] || exit 2
+        printf '%s\n' "$GRANTED"
         ;;
     api-resources)
-        printf '%s\\n' pods secrets deployments.apps policyreports.wgpolicyk8s.io
+        printf '%s\n' pods secrets deployments.apps laterkinds.apps policyreports.wgpolicyk8s.io
         ;;
+    get) echo default kube-system ;;
     auth)
-        if [[ "$2" == "whoami" ]]; then
-            echo oidc-test-session
-            exit 0
+        [[ "$2" == whoami ]] && { echo oidc-test-session; exit; }
+        request="${*:3}"
+        request="${request% --quiet}"
+        answer=no
+        grep -Fxq -- "$request" <<<"$ALLOWED" && answer=yes
+        if [[ "$request" == "$FLIPPED" ]]; then
+            [[ $answer == yes ]] && answer=no || answer=yes
         fi
-        [[ "$2" == "can-i" ]] || exit 2
-        case " $* " in
-            *" policyreports.wgpolicyk8s.io "*)
-                if [[ "$ALLOW_POLICY_REPORTS" == 1 ]]; then
-                    echo yes
-                    exit 0
-                fi
-                ;;
-            *" --quiet "*) exit 0 ;;
-        esac
-        echo no
-        exit 1
+        if [[ $answer == no ]]; then answer="$DENIAL"; fi
+        [[ "$*" == *" --quiet" ]] || echo "$answer"
+        [[ $answer == yes ]]
         ;;
     *) exit 2 ;;
 esac
 """
-    )
+
+
+@pytest.mark.parametrize(
+    "flipped,error",
+    [
+        ("nothing", None),
+        (
+            "get deployments.apps --all-namespaces",
+            "Missing cluster-wide get on deployments.apps",
+        ),
+        ("watch pods --all-namespaces", "Missing cluster-wide watch on pods"),
+        ("list secrets --all-namespaces", "Unexpected cluster-wide list on secrets"),
+        (
+            "watch laterkinds.apps --all-namespaces",
+            "Unexpected cluster-wide watch on laterkinds.apps",
+        ),
+        (
+            "get pods --subresource=log --all-namespaces",
+            "Missing cluster-wide get on pods/log",
+        ),
+        ("list secrets -n kube-system", "Unexpected list on secrets in kube-system"),
+        ("-n factory get secrets/factory-itsaplan-joe-sessions", ""),
+        ("-n factory create pods/other --subresource=exec", ""),
+        ("get nodes --subresource=proxy", ""),
+    ],
+)
+@pytest.mark.parametrize("denial", ["no", "no - RBAC: clusterrole not found"])
+def test_session_verifier(tmp_path, flipped, error, denial):
+    kubectl = tmp_path / "kubectl"
+    kubectl.write_text(STUB)
     kubectl.chmod(0o700)
     result = subprocess.run(
         ["bash", str(HERE.parent / "check-session-access.sh")],
         env={
             **os.environ,
             "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
-            "ALLOW_POLICY_REPORTS": str(int(undeclared_allowed)),
+            "GRANTED": "\n".join(
+                [*STUB_GRANTS, *sorted(CORE_GET_SUBRESOURCES - STREAM_SUBRESOURCES)]
+            ),
+            "ALLOWED": "\n".join(STUB_ALLOWED),
+            "FLIPPED": flipped,
+            "DENIAL": denial,
         },
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=30,
     )
 
-    if undeclared_allowed:
-        assert result.returncode != 0
-        assert (
-            "Unexpected cluster-wide get on policyreports.wgpolicyk8s.io"
-            in result.stderr
+    if error is None:
+        assert result.returncode == 0, result.stderr
+        assert result.stderr == (
+            "Not checked, because the cluster does not serve it: "
+            "laterkinds.apps.example.com\n"
         )
     else:
-        assert result.returncode == 0, result.stderr
+        assert result.returncode != 0
+        assert error in result.stderr
 
 
 def test_only_admins_hold_cluster_admin():
@@ -296,7 +398,7 @@ def test_session_permissions():
             ]
         else:
             assert "aggregationRule" not in role
-            core, extensions = role["rules"]
+            core, *extensions = role["rules"]
             assert core["apiGroups"] == [""]
             assert set(core["resources"]) == set(
                 "componentstatuses configmaps endpoints events limitranges namespaces namespaces/status nodes nodes/status persistentvolumeclaims persistentvolumeclaims/status persistentvolumes persistentvolumes/status pods pods/ephemeralcontainers pods/log pods/resize pods/status podtemplates replicationcontrollers replicationcontrollers/scale replicationcontrollers/status resourcequotas resourcequotas/status serviceaccounts services services/status".split()
@@ -305,56 +407,55 @@ def test_session_permissions():
             # ones, which act as writes.
             subresources = {r for r in core["resources"] if "/" in r}
             assert subresources == CORE_GET_SUBRESOURCES - STREAM_SUBRESOURCES
-            assert {"", "*"}.isdisjoint(extensions["apiGroups"])
-            assert set(extensions["apiGroups"]) == {
-                "acme.cert-manager.io",
-                "admissionregistration.k8s.io",
-                "apiextensions.k8s.io",
-                "apiregistration.k8s.io",
-                "apps",
-                "argoproj.io",
-                "ate.dev",
-                "authentication.k8s.io",
-                "authorization.k8s.io",
-                "autoscaling",
-                "barmancloud.cnpg.io",
-                "batch",
-                "cert-manager.io",
-                "certificates.k8s.io",
-                "cfgate.io",
-                "cilium.io",
-                "coordination.k8s.io",
-                "deuxfleurs.fr",
-                "discovery.k8s.io",
-                "events.k8s.io",
-                "external-secrets.io",
-                "flowcontrol.apiserver.k8s.io",
-                "gateway.envoyproxy.io",
-                "gateway.networking.k8s.io",
-                "gateway.networking.x-k8s.io",
-                "generators.external-secrets.io",
-                "helm.cattle.io",
-                "internal.apiserver.k8s.io",
-                "k3s.cattle.io",
-                "kargo.akuity.io",
-                "metrics.k8s.io",
-                "monitoring.coreos.com",
-                "networking.k8s.io",
-                "node.k8s.io",
-                "oci-model-cache.jomcgi.dev",
-                "onepassword.com",
-                "policy",
-                "postgresql.cnpg.io",
-                "rbac.authorization.k8s.io",
-                "resource.k8s.io",
-                "scheduling.k8s.io",
-                "storage.k8s.io",
-                "storagemigration.k8s.io",
-            }
-            assert extensions["resources"] == ["*"]
+            # A rule grants every kind in every group it names, so each group
+            # has its own rule.
+            kinds = {}
+            for rule in extensions:
+                (group,) = rule["apiGroups"]
+                assert group not in kinds, group
+                kinds[group] = " ".join(rule["resources"])
+            assert kinds == SESSION_KINDS
+            assert CREDENTIAL_KINDS.isdisjoint(
+                f"{kind}.{group}"
+                for group, names in kinds.items()
+                for kind in names.split()
+            )
             for rule in role["rules"]:
                 assert set(rule) == {"apiGroups", "resources", "verbs"}
                 assert set(rule["verbs"]) == READ_VERBS
+
+
+def test_session_grants_in_one_namespace():
+    subjects = {SESSIONS, NODE_SESSION["name"]}
+    bindings = [
+        d
+        for d in by_kind("RoleBinding")
+        if subjects.intersection(s["name"] for s in d["subjects"])
+    ]
+    assert [(d["metadata"]["namespace"], d["roleRef"]) for d in bindings] == [
+        (
+            namespace,
+            {
+                "apiGroup": "rbac.authorization.k8s.io",
+                "kind": "Role",
+                "name": "factory-sessions",
+            },
+        )
+        for namespace in ("factory", "jomcgi-site-dev", "prometheus")
+    ]
+    (site,) = [
+        d
+        for d in by_kind("Role")
+        if d["metadata"].get("namespace") == "jomcgi-site-dev"
+    ]
+    assert site["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["pods/portforward"],
+            "resourceNames": ["site-preview-0"],
+            "verbs": ["get", "create"],
+        }
+    ]
 
 
 @pytest.mark.parametrize(
