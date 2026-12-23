@@ -1,0 +1,28 @@
+groups:
+  - name: cfgate
+    rules:
+      # 1 while cfgate can publish a change, 0 while it cannot. For the tunnel,
+      # Ready also falls while one connector is missing, so this reads the
+      # conditions behind it. cfgate records a DNS pass every 6 minutes and a
+      # tunnel pass every 35 minutes, so an hour without one means that it
+      # stopped.
+      - record: cfgate:can_publish:min
+        expr: |
+          min by (customresource_kind) (
+            cfgate_dns_condition{job="kube-state-metrics",type="Ready"}
+            or cfgate_tunnel_condition{job="kube-state-metrics",type=~"CredentialsValid|TunnelReady|ConfigurationSynced"}
+            or (time() - cfgate_dns_last_sync_timestamp_seconds{job="kube-state-metrics"} < bool 3600)
+            or (time() - cfgate_tunnel_last_sync_timestamp_seconds{job="kube-state-metrics"} < bool 3600)
+          )
+      - alert: CloudflarePublishFailing
+        expr: |
+          cfgate:can_publish:min < 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'cfgate cannot publish {{ $labels.customresource_kind }} changes to Cloudflare (can publish {{ $value }}, minimum 1)'
+          action: "Read the resource's status conditions, then the log of cfgate-controller-manager. Hostnames that work keep working, but a new or changed one does not take effect."
+          graph: 'cfgate:can_publish:min{customresource_kind={{ printf "%q" $labels.customresource_kind }}}'
+          threshold: "1"
+          runbook: "https://factory-runbooks.jomcgi.dev/CloudflarePublishFailing"

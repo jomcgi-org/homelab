@@ -1,4 +1,5 @@
-# Custom resource metrics for CNPG Clusters, Argo CD Applications and k3s etcd snapshots.
+# Custom resource metrics for CNPG Clusters, Argo CD Applications, k3s etcd
+# snapshots, and the CloudflareDNS and CloudflareTunnel resources of cfgate.
 kind: CustomResourceStateMetrics
 spec:
   resources:
@@ -71,3 +72,53 @@ spec:
             type: Gauge
             gauge:
               path: [status, size]
+    - groupVersionKind:
+        group: cfgate.io
+        version: v1alpha1
+        kind: CloudflareDNS
+      metricNamePrefix: cfgate_dns
+      labelsFromPath:
+        name: [metadata, name]
+        namespace: [metadata, namespace]
+      metrics:
+        - name: last_sync_timestamp_seconds
+          help: Unix time of the last recorded pass over the DNS records. 0 means never.
+          each:
+            type: Gauge
+            gauge:
+              path: [status, lastSyncTime]
+              nilIsZero: true
+        - name: condition
+          help: 1 while the status condition is True, else 0.
+          each:
+            type: Gauge
+            gauge:
+              path: [status, conditions]
+              labelsFromPath:
+                type: [type]
+              valueFrom: [status]
+    - groupVersionKind:
+        group: cfgate.io
+        version: v1alpha1
+        kind: CloudflareTunnel
+      metricNamePrefix: cfgate_tunnel
+      labelsFromPath:
+        name: [metadata, name]
+        namespace: [metadata, namespace]
+      metrics:
+        - name: last_sync_timestamp_seconds
+          help: Unix time of the last recorded pass over the tunnel configuration. 0 means never.
+          each:
+            type: Gauge
+            gauge:
+              path: [status, lastSyncTime]
+              nilIsZero: true
+        - name: condition
+          help: 1 while the status condition is True, else 0.
+          each:
+            type: Gauge
+            gauge:
+              path: [status, conditions]
+              labelsFromPath:
+                type: [type]
+              valueFrom: [status]
