@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -104,14 +105,39 @@ def test_aurora_source_and_older_chart_compatibility() -> None:
     assert env["STARS_BUCKET"] == "stars"
 
 
+def test_only_a_new_image_restarts_the_pods(tmp_path: Path) -> None:
+    # CI publishes a new version of each chart after a shared change.
+    published = tmp_path / "chart"
+    shutil.copytree(_CHART_DIR, published, copy_function=shutil.copyfile)
+    chart = yaml.safe_load((published / "Chart.yaml").read_text())
+    (published / "Chart.yaml").write_text(yaml.safe_dump(chart | {"version": "9.9.9"}))
+
+    def pod(digit: str, chart: Path = _CHART_DIR) -> dict[str, Any]:
+        # A publish stamps a new tag too, and keeps the digest of the same image.
+        image = [f"image.digest=sha256:{digit * 64}", f"image.tag={chart.parent.name}"]
+        deployment = _one(_render(image, chart=chart), "Deployment")
+        is_new = deployment["metadata"]["labels"]["helm.sh/chart"].endswith("9.9.9")
+        assert is_new == (chart == published)
+        return deployment["spec"]["template"]
+
+    assert pod("a") == pod("a", published)
+    env = {e["name"]: e.get("value") for e in pod("b")["spec"]["containers"][0]["env"]}
+    assert env["SERVICE_VERSION"] == "b" * 12
+    # Only this annotation restarts the pods after a rotation of the R2 key.
+    item = _one(_render(), "OnePasswordItem")["metadata"]
+    assert item["annotations"]["operator.1password.io/auto-restart"] == "true"
+
+
 def _template(
-    overrides: list[str] | None = None, values: list[Path] | None = None
+    overrides: list[str] | None = None,
+    values: list[Path] | None = None,
+    chart: Path = _CHART_DIR,
 ) -> str:
     argv = [
         os.environ.get("HELM_BIN", "helm"),
         "template",
         "scotland-connector",
-        str(_CHART_DIR),
+        str(chart),
         "--namespace",
         "scotland-connector",
     ]
@@ -126,9 +152,11 @@ def _template(
 
 
 def _render(
-    overrides: list[str] | None = None, values: list[Path] | None = None
+    overrides: list[str] | None = None,
+    values: list[Path] | None = None,
+    chart: Path = _CHART_DIR,
 ) -> list[dict[str, Any]]:
-    return [d for d in yaml.safe_load_all(_template(overrides, values)) if d]
+    return [d for d in yaml.safe_load_all(_template(overrides, values, chart)) if d]
 
 
 def _one(docs: list[dict[str, Any]], kind: str) -> dict[str, Any]:
