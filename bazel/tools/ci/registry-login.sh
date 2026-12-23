@@ -9,31 +9,45 @@
 # After the last attempt the script fails, so the run still stops.
 set -euo pipefail
 
-# Temporary measurement, not for main: report what fills the runner disk, then
-# stop the run. Prints only paths, sizes and dates.
+# Temporary measurement, not for main: report which cached repositories are in
+# use, then stop the run. Prints only paths, sizes and dates.
 as_root() {
 	if [ "$(id -u)" = 0 ]; then "$@"; else sudo -n "$@"; fi
 }
 measure() {
 	set +e
-	echo "MEASURE user: $(id -un), sudo: $(sudo -n true 2>/dev/null && echo yes || echo no), up $(cut -d. -f1 /proc/uptime)s"
-	echo "MEASURE filesystems:"
-	df -hT | cut -c1-150
-	df -i / | tail -1
-	echo "MEASURE memory:"
-	free -m
-	echo "MEASURE directories, two levels:"
-	as_root du -xh -d 2 / 2>/dev/null | sort -h | tail -45
-	echo "MEASURE outside the workspace, six levels:"
-	as_root du -xh -d 6 --exclude=/home/buildbuddy/workspace / 2>/dev/null | sort -h | tail -70
-	echo "MEASURE large files outside the workspace:"
-	as_root find / -xdev -path /home/buildbuddy/workspace -prune -o -type f -size +20M -printf '%TY-%Tm-%Td %s %p\n' 2>/dev/null | sort -k2,2nr | head -80
-	echo "MEASURE large files in the workspace:"
-	as_root find /home/buildbuddy/workspace -xdev -type f -size +100M -printf '%TY-%Tm-%Td %s %p\n' 2>/dev/null | sort -k2,2nr | head -80
-	echo "MEASURE deleted files that a process still holds open:"
-	as_root bash -c 'for f in /proc/[0-9]*/fd/*; do l=$(readlink "$f" 2>/dev/null) || continue; case "$l" in *"(deleted)") echo "$(stat -L -c %s "$f" 2>/dev/null) $l" ;; esac; done' | sort -rn | uniq | head -30
-	echo "MEASURE processes by memory:"
-	ps -eo rss,etimes,comm --sort=-rss | head -15
+	local ob=/home/buildbuddy/workspace/output-base rc=/home/buildbuddy/.cache/bazel/repository_cache
+	echo "MEASURE up $(cut -d. -f1 /proc/uptime)s, $(df -h / | tail -1)"
+	echo "MEASURE cache totals:"
+	du -sm "$rc" "$rc"/* 2>/dev/null
+	find "$ob/external" -maxdepth 1 -type l -printf '%f %l\n' 2>/dev/null >/tmp/links.txt
+	echo "MEASURE external entries: $(find "$ob/external" -maxdepth 1 -mindepth 1 -type d | wc -l) directories, $(wc -l </tmp/links.txt) links, $(grep -c repository_cache/contents /tmp/links.txt) links into the cache"
+	head -3 /tmp/links.txt
+	awk '/repository_cache\/contents/ {print $2}' /tmp/links.txt | sort -u >/tmp/used.txt
+	find "$rc/contents" -maxdepth 2 -mindepth 2 -type d 2>/dev/null | sort >/tmp/all.txt
+	echo "MEASURE cached repositories: $(wc -l </tmp/all.txt), used by a link: $(comm -12 /tmp/used.txt /tmp/all.txt | wc -l)"
+	xargs -a /tmp/all.txt -d '\n' du -sm 2>/dev/null >/tmp/sizes.txt
+	awk 'NR==FNR {used[$1]=1; next} {k = ($2 in used) ? "used" : "unused"; n[k]++; mb[k]+=$1} END {for (k in n) print "MEASURE", k, n[k], "repositories,", mb[k], "MB"}' /tmp/used.txt /tmp/sizes.txt
+	echo "MEASURE largest cached repositories (MB, used, last use, name or content):"
+	sort -rn /tmp/sizes.txt | head -70 | while read -r mb dir; do
+		if grep -qxF "$dir" /tmp/used.txt; then
+			echo "$mb used $(grep -F " $dir" /tmp/links.txt | head -2 | awk '{print $1}' | tr '\n' ' ')"
+		else
+			echo "$mb unused $(stat -c %y "$dir".recorded_inputs 2>/dev/null | cut -c1-16) $(find "$dir" -maxdepth 1 -mindepth 1 -printf '%f\n' | sort | head -6 | tr '\n' ' ')"
+		fi
+	done
+	echo "MEASURE last use of cached repositories, by day:"
+	find "$rc/contents" -maxdepth 2 -name '*.recorded_inputs' -printf '%TY-%Tm-%Td\n' 2>/dev/null | sort | uniq -c
+	echo "MEASURE downloads by day (MB):"
+	find "$rc/content_addressable" -type f -name file -printf '%TY-%Tm-%Td %s\n' | awk '{n[$1]++; b[$1]+=$2} END {for (d in n) print d, n[d], int(b[d]/1e6)}' | sort
+	echo "MEASURE docker:"
+	as_root docker system df 2>/dev/null
+	as_root docker images --all --format '{{.Repository}}:{{.Tag}} {{.ID}} {{.Size}} {{.CreatedSince}}' 2>/dev/null | head -60
+	as_root docker ps --all --format '{{.Image}} {{.Status}}' 2>/dev/null | head
+	echo "MEASURE external directories over 40 MB:"
+	du -xm -d 1 "$ob/external" 2>/dev/null | sort -rn | awk '$1 >= 40' | head -90
+	echo "MEASURE runner home:"
+	du -xm -d 4 /home/buildbuddy/workspace/.home 2>/dev/null | sort -rn | head -30
 	echo "MEASURE end"
 }
 if [ "${1:-}" = ghcr.io ]; then
