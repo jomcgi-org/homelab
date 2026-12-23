@@ -39,7 +39,7 @@ jobs:
           echo "Seed JVM pid:   ${seed_pid:-unknown}"
           echo "NativeLink RBE: ${endpoint}"
 
-          mkdir -p "${ws}" "${out_root}/repo-cache" "${out_root}/repo-contents-cache"
+          mkdir -p "${ws}" "${out_root}"
           if [[ ! -d "${ws}/.git" ]]; then
             git init -q "${ws}"
             git -C "${ws}" remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
@@ -74,7 +74,6 @@ jobs:
             "--remote_executor=${endpoint}" \
             "--remote_cache=${endpoint}" \
             --lockfile_mode=update \
-            --noexperimental_repository_cache_hardlinks \
-            "--repository_cache=${out_root}/repo-cache" \
-            "--repo_contents_cache=${out_root}/repo-contents-cache" \
+            --repository_cache= \
+            --repo_contents_cache= \
             -- "${target_args[@]}"
