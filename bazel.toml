@@ -221,6 +221,7 @@ allow_manual_build_files = [
     "projects/scotland-connector/internal/warnregion/BUILD",
     "projects/scotland-connector/plugin/BUILD",
     "projects/session-mesh/adapters/kubernetes/BUILD",
+    "projects/session-mesh/adapters/meter/BUILD",
     "projects/session-mesh/adapters/substrate/BUILD",
     "projects/session-mesh/control/BUILD",
     "projects/session-mesh/proto/mesh/v1/BUILD",

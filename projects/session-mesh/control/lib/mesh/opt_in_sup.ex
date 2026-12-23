@@ -3,7 +3,8 @@ defmodule Mesh.OptInSup do
   use Supervisor
   alias Mesh.Adapter.{ProvisionerGRPC, ProvisionerStub}
   alias Mesh.Frontend.{ACP, Room}
-  alias Mesh.{Provisioner, RouteSync, ServicePool}
+  alias Mesh.Meter.{Broker, Outbox}
+  alias Mesh.{Provisioner, RateLease, RouteSync, ServicePool}
 
   def start_link(opts \\ [])
   def start_link(%Mesh.Config{} = config), do: start_link(config: config)
@@ -49,7 +50,37 @@ defmodule Mesh.OptInSup do
     [{ServicePool, Keyword.put(pool, :name, opts[:service_pool] || ServicePool)}]
   end
 
-  defp workers(feature, _, _) when feature in [:rate_lease, :meter], do: []
+  defp workers(:rate_lease, opts, _) do
+    lease = opts[:config].extensions.rate_lease
+
+    [
+      {RateLease,
+       name: opts[:rate_lease] || RateLease, refresh_ms: lease.refresh_ms, ttl_ms: lease.ttl_ms}
+    ]
+  end
+
+  defp workers(:meter, opts, _) do
+    config = opts[:config]
+    outbox = opts[:meter_outbox] || Outbox
+    broker = opts[:meter_broker] || Broker
+    holder = opts[:holder_id] || "#{:net_adm.localhost()}/#{node()}/#{broker}"
+    # Pick the temporary journal once, so worker restarts reopen the same file.
+    dir =
+      opts[:meter_data_dir] ||
+        Path.join(System.tmp_dir!(), "mesh-meter-#{System.pid()}-#{outbox}")
+
+    [
+      {Outbox, name: outbox, data_dir: dir},
+      {Broker,
+       name: broker,
+       holder_id: holder,
+       outbox: outbox,
+       keys_server: opts[:keys_server] || Mesh.Keys,
+       adapter: Mesh.Meter.GRPC,
+       adapter_opts: [endpoint: config.adapters.meter.endpoint],
+       outage_fallback_units: config.extensions.meter.outage_fallback_units}
+    ]
+  end
 
   defp frontend_opts(opts) do
     [
@@ -141,14 +172,15 @@ defmodule Mesh.OptInSup do
   defp isolated(module, opts), do: feature(module, [{module, opts}])
 
   defp feature(id, children) do
-    %{id: id, type: :supervisor, start: {__MODULE__, :start_feature, [children]}}
+    strategy = if id == :meter, do: :rest_for_one, else: :one_for_one
+    %{id: id, type: :supervisor, start: {__MODULE__, :start_feature, [children, strategy]}}
   end
 
   # Bound feature supervisor restarts below the parent intensity limit, even
   # when a worker repeatedly exits as soon as it starts.
   @doc false
-  def start_feature(children) do
+  def start_feature(children, strategy) do
     Process.sleep(25)
-    Supervisor.start_link(children, strategy: :one_for_one)
+    Supervisor.start_link(children, strategy: strategy)
   end
 end
