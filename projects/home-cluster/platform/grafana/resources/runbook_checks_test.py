@@ -334,6 +334,12 @@ RESUMES = 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-ser
             },
             PASS,
         ),
+        (
+            "BosunHistoryPassMissing",
+            {},
+            {"job:discord_backfill_successes:increase1d": "1x10"},
+            PASS,
+        ),
         ("PodsUnschedulable", {}, {POD_INFO: "1x10"}, PASS),
         ("CPURequestsBlockScheduling", {}, {POD_INFO: "1x10"}, PASS),
         ("ArgoCDHealFailed", {"name": "app"}, {HEALER_POLL: "0+60x10"}, PASS),
