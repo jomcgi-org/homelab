@@ -12,7 +12,7 @@ spec:
   source:
     repoURL: ghcr.io/jomcgi/homelab/charts
     chart: factory-public
-    targetRevision: 0.128.23
+    targetRevision: 0.129.41
     helm:
       releaseName: factory-public
       # Keep legacy mirrors suspended across chart-pin rollbacks.
