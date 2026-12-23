@@ -1232,7 +1232,8 @@
                 "type": "string"
               },
               "depart": {
-                "type": "string"
+                "type": "string",
+                "description": "Last bus, HH:MM:SS on the timetable's service day. An hour of 24 or more is after midnight: 24:07:00 is 00:07 on the next date."
               },
               "note": {
                 "const": "timetable, not live"
@@ -1900,7 +1901,8 @@
                 "type": "string"
               },
               "depart": {
-                "type": "string"
+                "type": "string",
+                "description": "Last bus, HH:MM:SS on the timetable's service day. An hour of 24 or more is after midnight: 24:07:00 is 00:07 on the next date."
               },
               "note": {
                 "const": "timetable, not live"

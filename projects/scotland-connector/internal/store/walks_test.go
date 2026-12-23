@@ -161,14 +161,17 @@ func TestAccessStoreCoverageBoundaries(t *testing.T) {
 }
 
 func TestAccessStoreReplacement(t *testing.T) {
-	const body = `{"generated_at":"2020-02-01T00:00:00Z","walks":{"a":{"stop_id":"first"}}}`
+	const body = `{"schema_version":2,"generated_at":"2020-02-01T00:00:00Z","walks":{"a":{"stop_id":"first"}}}`
 	for _, tc := range []struct {
 		name, body string
 	}{
 		{"older by one nanosecond", strings.Replace(body, "2020-02-01T00:00:00Z", "2020-01-31T23:59:59.999999999Z", 1)},
-		{"null map", `{"generated_at":"2020-02-01T00:00:00Z","walks":null}`},
-		{"missing clock", `{"walks":{}}`},
+		{"null map", `{"schema_version":2,"generated_at":"2020-02-01T00:00:00Z","walks":null}`},
+		{"missing clock", `{"schema_version":2,"walks":{}}`},
 		{"invalid JSON", "{"},
+		// walks.AccessSnapshot.Covers would answer unknown for either of these.
+		{"unsupported version", strings.Replace(body, `"schema_version":2`, `"schema_version":3`, 1)},
+		{"missing version", strings.Replace(body, `"schema_version":2,`, "", 1)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			get := &fakeR2{calls: map[string]int{}, tags: map[string]string{}, objects: map[string]r2.Object{"access": {Body: []byte(body), ETag: "v1"}}}

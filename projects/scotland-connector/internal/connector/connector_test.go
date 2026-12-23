@@ -1098,6 +1098,11 @@ func TestCarFreePlan(t *testing.T) {
 	if len(d.Walks) != 1 || d.Walks[0].Access == nil || d.Walks[0].Access.Stop != "Trailhead" {
 		t.Fatal(d)
 	}
+	// GTFS writes a last bus at 00:07 as 24:07:00 of the day before.
+	snapshot.Walks["wh-meall-a-bhuachaille"].Days[date] = walks.BusDay{Arrival: "07:00:00", Departure: "24:07:00", Routes: []string{"12"}}
+	if d := run(); len(d.Walks) != 1 || d.Walks[0].Access == nil || d.Walks[0].Access.Depart != "24:07:00" {
+		t.Fatal(d)
+	}
 	snapshot.Version = 0
 	if d := run(); len(d.Walks) != 0 || !strings.Contains(d.WalkNote, "unknown") {
 		t.Fatal(d)
@@ -1164,6 +1169,67 @@ func TestCarFreePlanSelectsReachableSpell(t *testing.T) {
 			o := options[0]
 			if o.Access == nil || o.Slot == nil || o.Slot.Start != date+"T"+tc.want+":00Z" || o.Slot.GoodHours != tc.good || o.StartFrom == nil || o.StartBy == nil || *o.StartFrom != date+"T"+tc.from+":00Z" || *o.StartBy != date+"T"+tc.by+":00Z" {
 				t.Fatalf("selected option = %+v", o)
+			}
+		})
+	}
+}
+
+// A car-free day is not ruled out while an hour past the forecast can still
+// make a slot: before sunset, and before the walk must be over for the last bus.
+func TestCarFreePlanPastTheForecast(t *testing.T) {
+	const (
+		none      = "No walk fits both the timetable and walking conditions."
+		short     = "Walk weather uncertain. No long enough slot in the available hours."
+		unreached = "Walk weather uncertain. No slot in the available hours fits the timetable."
+	)
+	early, late := []int{8, 9}, []int{8, 9, 10}
+	// The forecast reaches 48 hours. The sun sets just before 17:00 UTC on
+	// 21 October, so the last good hour of that day ends at 16:00.
+	for _, tc := range []struct {
+		name, date, fetched, walkFetched, arrival, departure string
+		distance                                             float64
+		hours                                                []int
+		want                                                 string
+	}{
+		{"slot too short so far", "2026-10-21", "14:20:00", "14:20:00", "07:00:00", "19:00:00", 0, early, short},
+		{"slot before the first bus", "2026-10-21", "14:20:00", "14:20:00", "11:30:00", "19:00:00", 0, late, unreached},
+		{"no service on the date", "2026-10-21", "14:20:00", "14:20:00", "", "", 0, early, none},
+		{"forecast covers the day", "2026-10-20", "14:20:00", "14:20:00", "11:30:00", "19:00:00", 0, late, none},
+		{"forecast ends before the last daylight hour", "2026-10-21", "15:59:59", "15:59:59", "11:30:00", "19:00:00", 0, late, unreached},
+		{"forecast ends with the last daylight hour", "2026-10-21", "16:00:00", "16:00:00", "11:30:00", "19:00:00", 0, late, none},
+		{"bus after midnight adds no daylight", "2026-10-21", "16:00:00", "16:00:00", "11:30:00", "24:07:00", 0, late, none},
+		{"walk forecast older than the snapshot", "2026-10-21", "22:30:00", "15:59:59", "11:30:00", "19:00:00", 0, late, unreached},
+		// Two hours to the stop: the walk ends by 15:00 UTC for the 18:01 bus.
+		{"forecast ends before the last finish", "2026-10-21", "14:59:59", "14:59:59", "07:00:00", "18:01:00", 8000, early[:1], short},
+		{"forecast ends with the last finish", "2026-10-21", "15:00:00", "15:00:00", "07:00:00", "18:01:00", 8000, early[:1], none},
+		{"forecast ends in the hour of the last finish", "2026-10-21", "15:00:00", "15:00:00", "07:00:00", "18:31:00", 8000, early[:1], short},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			day, _ := time.Parse(time.DateOnly, tc.date)
+			var hours []string
+			for _, h := range tc.hours {
+				hours = append(hours, fmt.Sprintf("[%d,8,0,15,30]", day.Add(time.Duration(h)*time.Hour).Unix()))
+			}
+			ds, err := walks.Parse([]byte(fmt.Sprintf(`{"schema_version":1,"fetched_at":"2026-10-19T%sZ","walks":[{"forecast_fetched_at":"2026-10-19T%sZ","id":"walk","name":"Walk","url":"https://example.test/walk","lat":57.19,"lon":-3.83,"distance_km":7,"ascent_m":100,"duration_h":3,"hours":[%s]}]}`, tc.fetched, tc.walkFetched, strings.Join(hours, ","))), "weather")
+			if err != nil {
+				t.Fatal(err)
+			}
+			days := map[string]walks.BusDay{}
+			if tc.arrival != "" {
+				days[tc.date] = walks.BusDay{Arrival: tc.arrival, Departure: tc.departure, Routes: []string{"12"}}
+			}
+			svc := fixture.Service(true)
+			svc.Now = func() time.Time { return time.Date(2026, 10, 19, 23, 30, 0, 0, time.UTC) }
+			svc.Walks = fixture.WalkSource{DS: ds}
+			svc.AccessData = func() *walks.AccessSnapshot {
+				return &walks.AccessSnapshot{Version: 2, Generated: fixture.Now, Walks: map[string]walks.BusStop{"walk": {ID: "stop", Distance: tc.distance, Days: days}}}
+			}
+			env, err := svc.Plan(connector.PlanParams{Lat: f(57.19), Lon: f(-3.83), From: &tc.date, To: &tc.date, Activities: []string{"walk"}, CarFree: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := env.Data.(connector.PlanResult).Days[0]; len(got.Walks) != 0 || got.WalkNote != tc.want {
+				t.Fatalf("walks = %+v, note = %q, want %q", got.Walks, got.WalkNote, tc.want)
 			}
 		})
 	}
