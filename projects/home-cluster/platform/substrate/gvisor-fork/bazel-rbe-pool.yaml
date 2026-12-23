@@ -5,10 +5,11 @@
 # warm Bazel golden snapshot from Garage without KVM or per-pod warm-up.
 #
 # Sized for 1 x 4 CPU / 8Gi Bazel runner actor (+ 2Gi worker headroom) per pod.
-# HorizontalPodAutoscaler scales between 2 and 4 replicas on
+# HorizontalPodAutoscaler scales between 2 and 5 replicas on
 # factory_worker_pool_workers_wanted (emitted by bazel-scaleset-bridge);
 # minReplicas=2 keeps two warm ~12Mi host pods ready for ~500ms tag restores
-# without starving tagRefresh behind an active PR job.
+# without starving tagRefresh behind an active PR job, and maxReplicas=5 leaves
+# headroom for 4 concurrent PR runners plus 1 tagRefresh maintenance actor.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -92,7 +93,7 @@ spec:
         cpu: 200m
         memory: 1Gi
 ---
-# Scales WorkerPool/bazel-rbe between 2 and 4 replicas on
+# Scales WorkerPool/bazel-rbe between 2 and 5 replicas on
 # factory_worker_pool_workers_wanted served by Prometheus Adapter.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
@@ -107,7 +108,7 @@ spec:
     kind: WorkerPool
     name: bazel-rbe
   minReplicas: 2
-  maxReplicas: 4
+  maxReplicas: 5
   metrics:
     - type: External
       external:

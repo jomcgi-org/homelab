@@ -1,6 +1,6 @@
 # invariant: PLAT-1
 # invariant: PLAT-11
-# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.2.
+# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.3.
 # The published chart pins the signed multi-arch image by digest.
 
 serviceAccount:
@@ -29,7 +29,7 @@ runners:
   workDir: /tmp/runner-work
   spawnTimeout: 60s
   wakeupTimeoutSeconds: 300
-  reapInterval: 30s
+  reapInterval: 15s
 
 substrate:
   ateApiEndpoint: api.ate-system.svc:443
