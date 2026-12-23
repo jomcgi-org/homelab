@@ -1,4 +1,4 @@
-import { act, fireEvent, within } from "@testing-library/react";
+import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { html } from "./leaderboard-static";
 import { leaderboard } from "./leaderboard-data";
@@ -112,4 +112,36 @@ it("does not delay native links behind the interactive chunk", () => {
     fireEvent.click(view.getByRole("link", { name: "projects/model-bench" })),
   ).toBe(true);
   expect(load).not.toHaveBeenCalled();
+});
+
+it("counts each press of the same control during the download", async () => {
+  const { view, finish } = deferredReport();
+  const header = view.getByRole("button", { name: "hard" });
+  fireEvent.click(header);
+  fireEvent.click(header);
+  await finish();
+  expect(header.closest("th")!.getAttribute("aria-sort")).toBe("ascending");
+});
+
+it("reports a press whose controls did not load, until a retry works", async () => {
+  const host = document.createElement("div");
+  host.innerHTML = html;
+  document.body.append(host);
+  const load = vi
+    .fn(() => import("./leaderboard-interactive"))
+    .mockRejectedValueOnce(new Error("offline"));
+  const onFailed = vi.fn();
+  hosts.push({ host, dispose: onLeaderboardIntent(host, load, onFailed) });
+  const press = () =>
+    fireEvent.click(within(host).getByRole("button", { name: "Clear all" }));
+  press();
+  await waitFor(() => expect(onFailed).toHaveBeenLastCalledWith(true));
+  await act(async () => {
+    press();
+    await load.mock.results[1]!.value;
+  });
+  expect(onFailed).toHaveBeenLastCalledWith(false);
+  expect(
+    within(host).queryByRole("table", { name: "Ranked models" }),
+  ).toBeNull();
 });

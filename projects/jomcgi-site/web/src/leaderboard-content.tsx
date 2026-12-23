@@ -38,6 +38,11 @@ const COLS = [
   ["tools", "tool calls ok"],
 ] as const;
 type SortKey = (typeof COLS)[number][0];
+// Claude ran in another harness, so its tokens and steps do not compare.
+const tokens = (m: Model) => (m.role === "anchor" ? null : m.mean_tokens);
+const turns = (m: Model) => (m.role === "anchor" ? null : m.mean_turns);
+// These columns list the highest value first. The others list the lowest.
+const HIGH_FIRST = new Set<SortKey>(["hard", "floor", "tools"]);
 const INDEX_Y = {
   get: (m: IndexedModel) => m.index_value,
   title: "Agent index",
@@ -78,21 +83,28 @@ export function LeaderboardContent({ data: lb }: { data: Leaderboard }) {
   const chart = { models: shown, hot, onHover: setHot };
   const [sortKey, setSortKey] = useState<SortKey>("rank");
   const [sortDir, setSortDir] = useState(1);
-  const SORT_GET: Record<SortKey, (m: Model) => string | number> = {
+  // Each value is the one its column shows, so aria-sort names the order a
+  // reader sees.
+  const SORT_GET: Record<
+    SortKey,
+    (m: Model) => string | number | null | undefined
+  > = {
     rank: (m) => ranked.indexOf(m),
     name: shortName,
-    hard: (m) => -hardRate(m),
-    floor: (m) => -(m.floor_n ? m.floor_pass / m.floor_n : 0),
-    cost: (m) => m.cost_usd ?? 0,
-    solve: (m) => m.cost_per_solve_usd ?? Infinity,
+    hard: hardRate,
+    floor: (m) => (m.floor_n ? m.floor_pass / m.floor_n : 0),
+    cost: (m) => m.cost_usd,
+    solve: (m) => m.cost_per_solve_usd,
     wall: (m) => m.mean_latency_ms ?? 0,
-    tokens: (m) => m.mean_tokens ?? 0,
-    turns: (m) => m.mean_turns ?? 0,
-    tools: (m) => -(m.tool_use_ok ?? 0),
+    tokens,
+    turns,
+    tools: (m) => m.tool_use_ok ?? 0,
   };
   const rows = [...shown].sort((a, b) => {
     const x = SORT_GET[sortKey](a),
       y = SORT_GET[sortKey](b);
+    // A value that shows as "n/a" is last in both orders.
+    if (x == null || y == null) return Number(x == null) - Number(y == null);
     return (
       sortDir *
       (typeof x === "string" ? x.localeCompare(String(y)) : x - Number(y))
@@ -102,7 +114,7 @@ export function LeaderboardContent({ data: lb }: { data: Leaderboard }) {
     if (sortKey === key) setSortDir(-sortDir);
     else {
       setSortKey(key);
-      setSortDir(1);
+      setSortDir(HIGH_FIRST.has(key) ? -1 : 1);
     }
   }
   const index = lb.index;
@@ -337,7 +349,7 @@ export function LeaderboardContent({ data: lb }: { data: Leaderboard }) {
                             onClick={() => sortBy(key)}
                           >
                             {label}
-                            {sortKey === key ? (sortDir > 0 ? " ↓" : " ↑") : ""}
+                            {sortKey === key ? (sortDir > 0 ? " ↑" : " ↓") : ""}
                           </button>
                         </th>
                       ))}
@@ -384,14 +396,8 @@ export function LeaderboardContent({ data: lb }: { data: Leaderboard }) {
                         <td className="num">
                           {secs((m.mean_latency_ms ?? 0) / 1000)}
                         </td>
-                        <td className="num">
-                          {m.role === "anchor" ? "n/a" : kfmt(m.mean_tokens)}
-                        </td>
-                        <td className="num">
-                          {m.role === "anchor"
-                            ? "n/a"
-                            : METRICS.turns.fmt(m.mean_turns)}
-                        </td>
+                        <td className="num">{kfmt(tokens(m))}</td>
+                        <td className="num">{METRICS.turns.fmt(turns(m))}</td>
                         <td className="num">
                           {Math.round((m.tool_use_ok ?? 0) * 100)}%
                         </td>

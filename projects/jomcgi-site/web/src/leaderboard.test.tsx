@@ -11,7 +11,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { LlmLeaderboardPage } from "./llm-leaderboard-page";
 import { LeaderboardContent } from "./leaderboard-content";
 import { leaderboard } from "./leaderboard-data";
@@ -212,6 +212,91 @@ it("hydrates linked selections without a mismatch and keeps unrelated query para
   host.remove();
 });
 
+async function openPage(
+  load: () => Promise<typeof import("./leaderboard-interactive")>,
+  query = "",
+) {
+  window.history.replaceState(null, "", `/llm-leaderboard${query}`);
+  const host = document.createElement("div");
+  host.innerHTML = prerender("llm-leaderboard.html");
+  document.body.append(host);
+  let root: ReturnType<typeof hydrateRoot>;
+  onTestFinished(async () => {
+    await act(async () => root!.unmount());
+    host.remove();
+  });
+  await act(async () => {
+    root = hydrateRoot(
+      host,
+      <Root>
+        <LlmLeaderboardPage load={load} />
+      </Root>,
+    );
+  });
+}
+const notice = () => screen.queryByText(/^The controls could not load/);
+const offlineFirst = () =>
+  vi
+    .fn(() => import("./leaderboard-interactive"))
+    .mockRejectedValueOnce(new Error("offline"));
+
+it("says when a press found no controls, until a press loads them", async () => {
+  const load = offlineFirst();
+  await openPage(load);
+  expect(notice()).toBeNull();
+  clickButton("Clear all");
+  await waitFor(() =>
+    expect(notice()?.closest('[role="status"]')).toBeTruthy(),
+  );
+  expect(rankedTable()).toBeTruthy();
+  await act(async () => {
+    clickButton("Clear all");
+    await load.mock.results[1]!.value;
+  });
+  expect(notice()).toBeNull();
+  // The report is there and the press counted.
+  expect(
+    screen.getByText("No models selected. Pick a preset or search above."),
+  ).toBeTruthy();
+});
+
+it("drops the message when a hover loads the controls, and shows none for a hover that fails", async () => {
+  const load = offlineFirst().mockRejectedValueOnce(new Error("offline"));
+  await openPage(load);
+  const button = () => screen.getByRole("button", { name: "Clear all" });
+  await act(async () => {
+    fireEvent.pointerOver(button());
+    await load.mock.results[0]!.value.catch(() => {});
+  });
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(notice()).toBeNull();
+  clickButton("Clear all");
+  await waitFor(() => expect(notice()).toBeTruthy());
+  await act(async () => {
+    fireEvent.pointerOver(button());
+    await load.mock.results[2]!.value;
+  });
+  expect(notice()).toBeNull();
+  expect(rankedTable()).toBeTruthy();
+});
+
+it("says when the controls of a shared selection did not load", async () => {
+  const { id } = leaderboard.models[0]!;
+  await openPage(offlineFirst(), `?m=${encodeURIComponent(id)}`);
+  await waitFor(() => expect(notice()).toBeTruthy());
+});
+
+it("counts a press on a button's icon that lands before the controls load", async () => {
+  const load = vi.fn(() => import("./leaderboard-interactive"));
+  await openPage(load);
+  const button = screen.getByRole("button", { name: "Choose models" });
+  await act(async () => {
+    fireEvent.click(button.querySelector("svg")!);
+    await load.mock.results[0]!.value;
+  });
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+});
+
 it("searches, selects, clears and changes chart axes and table order", () => {
   renderPage();
   clickButton("Clear all");
@@ -264,6 +349,50 @@ it("searches, selects, clears and changes chart axes and table order", () => {
   expect(modelIds(rankedTable())).toEqual(ascending);
   fireEvent.click(sort);
   expect(modelIds(rankedTable())).toEqual(ascending.reverse());
+});
+
+// The header names the order of the values under it. A rate column lists the
+// best first, and a missing value is last in both orders.
+it.each([
+  ["hard", 2, "descending"],
+  ["floor", 3, "descending"],
+  ["$ / task", 4, "ascending"],
+  ["$ / solve", 5, "ascending"],
+  ["wall / task", 6, "ascending"],
+  ["tokens / task", 7, "ascending"],
+  ["steps", 8, "ascending"],
+  ["tool calls ok", 9, "descending"],
+] as const)("names the order the %s column shows", (name, column, first) => {
+  renderPage();
+  clickButton("All");
+  const read = (text: string) => {
+    const [pass, ran] = text.split("/");
+    if (ran) return Number(pass) / Number(ran);
+    const scale = { k: 1_000, M: 1_000_000 }[text.match(/[kM]$/)?.[0] ?? ""];
+    return Number.parseFloat(text.replace("$", "")) * (scale ?? 1);
+  };
+  const header = within(rankedTable()).getByRole("button", { name });
+  // The last column sorted the other way, so its direction must not carry over.
+  clickButton(first === "ascending" ? "hard" : "model");
+  for (const order of [
+    first,
+    first === "ascending" ? "descending" : "ascending",
+  ]) {
+    fireEvent.click(header);
+    const shown = [...rankedTable().querySelectorAll("tbody tr")].map((row) =>
+      row.children[column]!.textContent!.trim(),
+    );
+    const known = shown.filter((text) => text !== "n/a");
+    expect(shown.slice(0, known.length)).toEqual(known);
+    const values = known.map(read);
+    expect(values).toEqual(
+      [...values].sort((a, b) => (order === "ascending" ? a - b : b - a)),
+    );
+    expect(header.closest("th")!.getAttribute("aria-sort")).toBe(order);
+    expect(header.textContent).toBe(
+      `${name} ${order === "ascending" ? "↑" : "↓"}`,
+    );
+  }
 });
 
 it("keeps future per-role agent index data interactive", () => {

@@ -1,9 +1,14 @@
+import { flushSync } from "react-dom";
+
 // Keep the pre-rendered report readable while its code/data chunk is absent.
 // Pointer/focus starts hydration early; a click or key during the download is
-// replayed once handlers exist, so the first interaction is never discarded.
+// replayed once handlers exist. When the chunk does not load, the page is told.
 export function onLeaderboardIntent(
   host: HTMLElement,
   load = () => import("./leaderboard-interactive"),
+  /** Told when a press or a shared link found no controls, and when the
+   * controls arrive. A hover that fails needs no message. */
+  onFailed: (failed: boolean) => void = () => {},
 ) {
   let pending: Promise<void> | undefined;
   let hydrated = false;
@@ -15,6 +20,7 @@ export function onLeaderboardIntent(
         if (disposed) return;
         unmount = hydrate(host);
         hydrated = true;
+        onFailed(false);
       })
       .catch(() => {
         // Keep the report intact and allow the next intent to retry.
@@ -25,12 +31,16 @@ export function onLeaderboardIntent(
   const warm = () => {
     void activate();
   };
+  const activateOrTell = () =>
+    activate().then(() => {
+      if (!hydrated && !disposed) onFailed(true);
+    });
   const action = (event: Event) => {
-    if (hydrated || !(event.target instanceof HTMLElement)) return;
-    const target = event.target;
+    if (hydrated || !(event.target instanceof Element)) return;
+    // Replay on the control: hydration replaces the icon that was pressed.
     // Links and document text keep their native behaviour even if loading fails.
-    if (event.type === "click" && !target.closest("button, input, summary"))
-      return;
+    const target = event.target.closest("button, input, summary");
+    if (!target) return;
     // Preserve native typing, tab navigation and button keyboard activation.
     // Only the search input has a key handler that needs replaying.
     if (
@@ -52,7 +62,7 @@ export function onLeaderboardIntent(
         : event instanceof MouseEvent
           ? new MouseEvent(event.type, event)
           : new Event(event.type, { bubbles: true, cancelable: true });
-    void activate().then(() => {
+    void activateOrTell().then(() => {
       if (!hydrated || disposed || !host.contains(target)) return;
       if (value !== undefined && target instanceof HTMLInputElement) {
         // Hydration attaches React's value tracker to an already edited input.
@@ -63,11 +73,13 @@ export function onLeaderboardIntent(
           "value",
         )!.set!.call(target, value);
       }
-      target.dispatchEvent(replay);
+      // Render each press before the next one, as on a loaded page.
+      flushSync(() => target.dispatchEvent(replay));
     });
   };
   const linked = () => {
-    if (new URL(window.location.href).searchParams.has("m")) warm();
+    if (new URL(window.location.href).searchParams.has("m"))
+      void activateOrTell();
   };
   const warmEvents = ["pointerover", "focusin", "touchstart"];
   const actionEvents = ["click", "keydown", "input", "change"];
