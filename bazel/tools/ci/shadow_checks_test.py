@@ -2,8 +2,6 @@
 command that warmed the snapshot."""
 
 import os
-import re
-import shlex
 import subprocess
 from pathlib import Path
 
@@ -101,17 +99,45 @@ def test_checks_job_fails_on_a_cold_runner(jobs, tmp_path, seed, gazelle):
     assert not (tmp_path / "ws").exists(), "it stops before it touches the workspace"
 
 
-def words(pattern, text):
-    (block,) = re.findall(pattern, text, re.S)
-    return shlex.split(block.replace("\\\n", " "), comments=True)
+def test_a_tag_refresh_leaves_what_the_jobs_look_for(jobs):
+    warm = WARM.read_text()
+    assert 'out_root="${BAZEL_OUTPUT_USER_ROOT:-/bazel-out}"' in warm
+    assert '"${target_rev}" >"${out_root}/.seed-commit"' in warm
+    assert 'homelab-gazelle" /usr/bin/homelab-gazelle\n' in warm
+    for job in jobs.values():
+        assert "${BAZEL_OUTPUT_USER_ROOT:-/bazel-out}" in script(job)
+        assert "${HOMELAB_GAZELLE_BIN:-/usr/bin/homelab-gazelle}" in script(job)
 
 
-def test_checks_run_the_command_that_warmed_the_snapshot(jobs):
-    run, warm = script(jobs["shadow-pr-checks"]), WARM.read_text()
-    # A different startup option restarts the server and loses its state.
-    assert words(r'exec (/usr/local/bin/bazel .*?)"\\\$@"', run) == words(
-        r"bazel_cmd=\((.*?)\n\)", warm
+def bazel_command(tmp_path, text, start, end):
+    """Run a part of a script with a stand-in for Bazel, and return its last call."""
+    call, bazel = tmp_path / "call", tmp_path / "bazel"
+    bazel.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" >'{call}'\n")
+    bazel.chmod(0o755)
+    part = text[text.index(start) : text.index(end)]
+    part = part.replace("/usr/local/bin/bazel", str(bazel))
+    part = part.replace("/tmp/warm-bazel", str(tmp_path / "warm-bazel"))
+    subprocess.run(
+        ["bash", "-euc", part],
+        cwd=tmp_path,
+        env={
+            "PATH": os.environ["PATH"],
+            "endpoint": "grpc://localhost:1",
+            "install_base": "/bazel-install",
+            "out_root": "/bazel-out",
+            "merge_base": "main",
+            "seed_pid": "",
+            "INPUT_TARGET": "",
+        },
+        check=True,
+        timeout=60,
     )
-    assert words(r"test_flags=\((.*?)\n\)", run) + words(
-        r"test_targets=\(\n(.*?)\n  \)", run
-    ) == words(r'"\$\{bazel_cmd\[@\]\}" test (.*?)\|\| warm_rc=', warm)
+    return call.read_text().splitlines()
+
+
+def test_checks_run_the_command_that_warmed_the_snapshot(jobs, tmp_path):
+    # A different startup option restarts the server and loses its state.
+    run, warm = script(jobs["shadow-pr-checks"]), WARM.read_text()
+    checks = bazel_command(tmp_path, run, 'warm_bazel="', "t_test=")
+    assert "test" in checks and "//projects/..." in checks
+    assert checks == bazel_command(tmp_path, warm, "bazel_cmd=(", "|| warm_rc=")
