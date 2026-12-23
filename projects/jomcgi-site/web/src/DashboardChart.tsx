@@ -1,5 +1,6 @@
 import { lazy, Suspense, useId } from "react";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
+import { LazyBoundary } from "./LazyBoundary";
 import "./dashboard-chart.css";
 
 /** Null is a gap: the period has its place, and no column. */
@@ -67,17 +68,23 @@ export function DashboardChart({
               role="img"
               aria-label={`${title}. Values are in the table that follows.`}
             >
-              <Suspense>
-                <DashboardPlot
-                  points={points}
-                  unit={unit}
-                  maximum={top}
-                  slots={slots}
-                  slotLabels={slotLabels}
-                  formatValue={formatValue}
-                  formatLabel={formatLabel}
-                />
-              </Suspense>
+              <LazyBoundary
+                fallback={
+                  <p>The chart could not load. Reload the page to retry.</p>
+                }
+              >
+                <Suspense>
+                  <DashboardPlot
+                    points={points}
+                    unit={unit}
+                    maximum={top}
+                    slots={slots}
+                    slotLabels={slotLabels}
+                    formatValue={formatValue}
+                    formatLabel={formatLabel}
+                  />
+                </Suspense>
+              </LazyBoundary>
             </div>
           )}
           <div className={rows ? "dashboard-chart-rows" : "chart-values"}>

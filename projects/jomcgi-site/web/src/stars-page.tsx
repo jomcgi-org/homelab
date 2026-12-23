@@ -1,14 +1,13 @@
 import {
-  Component,
   lazy,
   Suspense,
-  type ReactNode,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { LazyBoundary } from "./LazyBoundary";
 import { Shell } from "./Shell";
 import {
   EMPTY_SUMMARY,
@@ -40,25 +39,6 @@ import { StarsCard } from "./stars-card";
 import "./stars.css";
 
 const StarsMap = lazy(() => import("./stars-map"));
-class MapBoundary extends Component<
-  { children: ReactNode },
-  { failed: boolean }
-> {
-  state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  render() {
-    return this.state.failed ? (
-      <p role="status">
-        The map could not load. The site list and details remain available.
-        Reload the page to retry.
-      </p>
-    ) : (
-      this.props.children
-    );
-  }
-}
 function initialSummary(): Summary {
   if (typeof document === "undefined") return EMPTY_SUMMARY;
   const data = document.getElementById("stars-summary-data")?.textContent;
@@ -299,7 +279,14 @@ export function StarsPage() {
       </header>
       <section aria-label="Dark-sky map" className="stars-map-section">
         {mapWanted ? (
-          <MapBoundary>
+          <LazyBoundary
+            fallback={
+              <p role="status">
+                The map could not load. The site list and details remain
+                available. Reload the page to retry.
+              </p>
+            }
+          >
             <Suspense
               fallback={<div className="stars-map" aria-hidden="true" />}
             >
@@ -312,7 +299,7 @@ export function StarsPage() {
                 onSelect={selectSite}
               />
             </Suspense>
-          </MapBoundary>
+          </LazyBoundary>
         ) : (
           // The map loads on arrival. This holds its place until then.
           <div className="stars-map" aria-hidden="true" />
