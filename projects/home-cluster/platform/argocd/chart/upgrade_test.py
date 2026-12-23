@@ -79,6 +79,43 @@ def test_large_crds_use_server_side_apply(resources):
         )
 
 
+CONTROLLER = "argocd-application-controller"
+# Argo CD deletes each of these objects when it leaves this render. Argo CD then
+# cannot restart, or cannot apply the commit that brings the object back.
+NEEDED = {
+    ("ClusterRole", CONTROLLER),
+    ("ClusterRoleBinding", CONTROLLER),
+    ("ConfigMap", "argocd-cm"),
+    ("ConfigMap", "argocd-gpg-keys-cm"),
+    ("ConfigMap", "argocd-redis-health-configmap"),
+    ("ConfigMap", "argocd-ssh-known-hosts-cm"),
+    ("Deployment", "argocd-redis"),
+    ("Deployment", "argocd-repo-server"),
+    ("Secret", "argocd-secret"),
+    ("Service", "argocd-redis"),
+    ("Service", "argocd-repo-server"),
+    ("ServiceAccount", CONTROLLER),
+    ("ServiceAccount", "argocd-repo-server"),
+    ("StatefulSet", CONTROLLER),
+}
+
+
+def test_render_keeps_what_argo_cd_needs_to_apply_a_fix(resources):
+    assert not NEEDED - resources.keys()
+    for kind, name in NEEDED:
+        if kind in ("Deployment", "StatefulSet"):
+            assert resources[kind, name]["spec"]["replicas"] >= 1, name
+    pod = resources["StatefulSet", CONTROLLER]["spec"]["template"]["spec"]
+    assert pod["serviceAccountName"] == CONTROLLER
+    assert pod["automountServiceAccountToken"] is True
+    binding = resources["ClusterRoleBinding", CONTROLLER]
+    assert binding["roleRef"]["name"] == CONTROLLER
+    account = {"kind": "ServiceAccount", "name": CONTROLLER, "namespace": "argocd"}
+    assert account in binding["subjects"]
+    everything = {"apiGroups": ["*"], "resources": ["*"], "verbs": ["*"]}
+    assert everything in resources["ClusterRole", CONTROLLER]["rules"]
+
+
 def test_application_set_lease_permissions_do_not_expand(resources):
     rules = resources["Role", "argocd-applicationset-controller"]["rules"]
     leases = [rule for rule in rules if rule["apiGroups"] == ["coordination.k8s.io"]]
