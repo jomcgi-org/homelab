@@ -169,23 +169,30 @@
       barSize: num('--chart-bar-size', 20),
       rowSize: num('--chart-row-size', 0),
       height: num('--chart-height', el.clientWidth < 480 ? 230 : 290),
+      panel: num('--chart-panel-height', el.clientWidth < 480 ? 72 : 96),
+      values: cssVar(el, '--chart-values', ''),
+      few: cssVar(el, '--chart-ticks', '') === 'few',
     };
   }
 
   function readTable(table) {
-    const heads = $$('thead th', table);
+    const heads = $$('thead th', table).slice(1).map((th) => ({ name: th.textContent.trim(), label: th.dataset.label }));
+    // The two columns of a range are a band, not series.
+    const ends = (table.dataset.range ?? '').split(' ').map((name) => heads.findIndex((s) => s.name === name));
+    const own = (list) => list.filter((_, k) => !ends.includes(k));
     return {
       type: table.dataset.chart,
       focal: table.dataset.focal,
+      focalAt: table.dataset.focalAt,
+      range: ends.length === 2 && ends.every((k) => k >= 0),
       unit: table.dataset.unit,
       target: table.dataset.target ? { value: +table.dataset.target, label: table.dataset.targetLabel } : null,
       note: table.dataset.note ? { at: table.dataset.noteAt, text: table.dataset.note } : null,
-      series: heads.slice(1).map((th) => ({ name: th.textContent.trim(), label: th.dataset.label })),
-      rows: $$('tbody tr', table).map((tr) => ({
-        name: tr.cells[0].textContent.trim(),
-        values: [...tr.cells].slice(1).map((td) => parseFloat(td.textContent)),
-        texts: [...tr.cells].slice(1).map((td) => td.textContent.trim()),
-      })),
+      series: own(heads),
+      rows: $$('tbody tr', table).map((tr) => {
+        const [name, ...texts] = [...tr.cells].map((c) => c.textContent.trim()), values = texts.map(parseFloat);
+        return { name, values: own(values), texts: own(texts), ends: ends.map((k) => values[k]) };
+      }),
     };
   }
 
@@ -199,6 +206,49 @@
     for (let v = lo; v <= hi + step / 1e6; v += step) out.push(+v.toFixed(6));
     return out;
   };
+  const known = Number.isFinite;
+  const touch = (a, b, room = 0) => a.x0 < b.x1 + room && b.x0 < a.x1 + room && a.y0 < b.y1 && b.y0 < a.y1;
+  /** "few" keeps every second value line, where that ends on the last one. */
+  const linesFor = (lo, hi, step, few) => ticksFor(lo, hi, few && Math.round((hi - lo) / step) % 2 === 0 ? step * 2 : step);
+
+  /** A line has gaps: each run of numbers is one path. */
+  const runsOf = (pts) => pts.reduce((runs, p) => {
+    if (known(p[1])) runs.at(-1).push(p);
+    else runs.push([]);
+    return runs;
+  }, [[]]).filter((run) => run.length);
+  const pathOf = (pts, step) => runsOf(pts).map((run) => trace(run, step)).join('');
+  const most = (rows) => Math.max(...rows.flatMap((r) => r.values).filter(known));
+  const trace = (run, step) => run.map(([a, b], i) => (i === 0 ? `M${a} ${b}` : step ? `H${a}V${b}` : `L${a} ${b}`)).join('');
+
+  /** The rows whose value a chart prints at "key", the most important first:
+      focal, highest, last, first, lowest. A tie takes a row that is in. */
+  function keyRows(values, focal = -1) {
+    const rows = values.flatMap((v, i) => (known(v) ? [i] : [])), out = new Set(focal < 0 ? [] : [focal]);
+    const add = (goal, own) => { if (![...out, ...own].some((i) => values[i] === goal)) out.add(values.indexOf(goal)); };
+    const all = rows.map((i) => values[i]);
+    add(Math.max(...all), [rows[0], rows.at(-1)]);
+    out.add(rows.at(-1)).add(rows[0]);
+    add(Math.min(...all), []);
+    return [...out];
+  }
+  const drop = (...labels) => labels.forEach(({ el, tag }) => { el.remove(); tag.remove(); });
+  const thin = ({ el, tag }) => { el.dataset.thin = tag.dataset.thin = ''; };
+
+  /** Category names. If they would touch, they thin out to an even step. The
+      first and the last always print. */
+  function categories(p, rows, x, y) {
+    const n = rows.length, all = rows.map((r, i) => S(p.text, 'text', { class: 'tick', 'data-axis': 'category', x: x(i), y, 'text-anchor': 'middle' }, r.name));
+    const wide = Math.max(...all.map((el) => el.getComputedTextLength())) + 6;
+    const least = Math.ceil(wide / Math.abs(x(1) - x(0)));
+    if (n < 3 || least < 2) return;
+    // A step that ends on the last name is even. Take one if it is near.
+    let step = least;
+    while (step <= 2 * least && (n - 1) % step) step += 1;
+    if (step > 2 * least) step = least;
+    all.forEach((el, i) => { if (i < n - 1 && (i % step || (i && n - 1 - i < least))) el.dataset.thin = ''; });
+  }
+
   /** A bar with its two value-end corners rounded. */
   const barPath = (x, y, w, hgt, r, end) => {
     r = Math.max(0, Math.min(r, w / 2, hgt / 2));
@@ -263,52 +313,75 @@
 
   function drawLine(box, d, W, sw) {
     const p = new Plot(box, W, sw);
-    const all = d.rows.flatMap((r) => r.values).concat(d.target ? [d.target.value] : []);
+    const all = d.rows.flatMap((r) => r.values.concat(d.range ? r.ends : [])).concat(d.target ? [d.target.value] : []).filter(known);
     const min = Math.min(...all), max = Math.max(...all);
     const step = niceStep((max - min) * 1.35, 4);
-    const lo = Math.floor((min - step * 0.35) / step) * step, hi = Math.ceil(max / step) * step;
-    const ticks = ticksFor(lo, hi, step);
+    const under = Math.floor((min - step * 0.35) / step) * step;
+    // No line under zero for a number that is never under zero.
+    const lo = min >= 0 ? Math.max(0, under) : under, hi = Math.ceil(max / step) * step;
+    const ticks = linesFor(lo, hi, step, sw.few);
     const dec = step % 1 ? 1 : 0;
     const fmt = (t) => t.toFixed(dec);
     const left = Math.max(...ticks.map((t) => p.measure('tick', fmt(t)))) + 10;
     const top = 24, H = sw.height, bottom = 30;
     const focalIdx = Math.max(0, d.series.findIndex((s) => s.name === d.focal));
-    const lastText = d.rows.at(-1).texts[focalIdx];
+    const n = d.rows.length;
+    const fv = d.rows.map((r) => r.values[focalIdx]);
+    // The first and the last row that hold a number.
+    const start = fv.findIndex(known), end = fv.findLastIndex(known);
+    const lastText = d.rows[end].texts[focalIdx];
     const right = Math.max(16, p.measure('endpoint-label', lastText) + (sw.endpoint === 'boxed' ? 26 : 18));
     const x0 = left, x1 = W - right;
-    const n = d.rows.length;
     const x = (i) => x0 + 14 + ((x1 - x0 - 14) * i) / (n - 1);
     const y = (v) => top + ((hi - v) / (hi - lo)) * (H - top - bottom);
     p.valueGrid(ticks, y, x0, W, fmt);
+    // The band: along the high end, and back along the low end.
+    if (d.range) for (let run of runsOf(d.rows.map((r, i) => [x(i), known(r.ends[0]) ? y(r.ends[1]) : NaN, y(r.ends[0])]))) {
+      // One row between two gaps still has a width.
+      if (run.length === 1) run = [-3, 3].map((dx) => run[0].map((v, i) => (i ? v : v + dx)));
+      const back = run.toReversed().map(([a, , c], i) => (i && sw.step ? `V${c}H${a}` : `L${a} ${c}`)).join('');
+      S(p.grid, 'path', { class: 'range', 'data-role': 'focal', d: `${trace(run, sw.step)}${back}z` });
+    }
     S(p.grid, 'line', { class: 'baseline', x1: x0, x2: W, y1: Math.round(y(lo)) + 0.5, y2: Math.round(y(lo)) + 0.5 });
+    categories(p, d.rows, x, H - 9);
     d.rows.forEach((r, i) => {
-      S(p.text, 'text', { class: 'tick', 'data-axis': 'category', x: x(i), y: H - 9, 'text-anchor': 'middle' }, r.name);
       if (sw.grid === 'ticks') S(p.grid, 'line', { class: 'axis-tick', x1: x(i), x2: x(i), y1: y(lo), y2: y(lo) - 6 });
     });
-    const fv = d.rows.map((r) => r.values[focalIdx]);
+    let goal, note, tie;
     if (d.target) {
       const ty = Math.round(y(d.target.value)) + 0.5;
       S(p.grid, 'line', { class: 'target', x1: x0, x2: W, y1: ty, y2: ty });
       // The label goes to the end where the data is farther from the target.
-      const atLeft = Math.abs(fv[0] - d.target.value) > Math.abs(fv.at(-1) - d.target.value);
-      p.label('target-label', atLeft ? x0 + 14 : W - 2, ty - 7, d.target.label, { 'text-anchor': atLeft ? 'start' : 'end' });
+      const atLeft = Math.abs(fv[start] - d.target.value) > Math.abs(fv[end] - d.target.value);
+      goal = p.label('target-label', atLeft ? x0 + 14 : W - 2, ty - 7, d.target.label, { 'text-anchor': atLeft ? 'start' : 'end' });
     }
     d.series.forEach((s, k) => {
       const role = k === focalIdx ? 'focal' : d.series.length > 1 ? 'comparison' : 'ink';
       const pts = d.rows.map((r, i) => [x(i), y(r.values[k])]);
-      const path = pts.map(([a, b], i) => (i === 0 ? `M${a} ${b}` : sw.step ? `H${a}V${b}` : `L${a} ${b}`)).join('');
-      S(p.marks, 'path', { class: 'series-line', 'data-role': role, d: path });
+      S(p.marks, 'path', { class: 'series-line', 'data-role': role, d: pathOf(pts, sw.step) });
       if (sw.point !== 'none') {
+        const stop = pts.findLastIndex((q) => known(q[1]));
         pts.forEach(([a, b], i) => {
-          const z = sw.pointSize * (i === n - 1 ? 1.25 : 1);
-          if (sw.point === 'square') S(p.marks, 'rect', { class: 'point', 'data-role': role, 'data-last': i === n - 1 ? '' : null, x: a - z, y: b - z, width: 2 * z, height: 2 * z });
-          else S(p.marks, 'circle', { class: 'point', 'data-role': role, 'data-last': i === n - 1 ? '' : null, cx: a, cy: b, r: z });
+          if (!known(b)) return;
+          const z = sw.pointSize * (i === stop ? 1.25 : 1);
+          if (sw.point === 'square') S(p.marks, 'rect', { class: 'point', 'data-role': role, 'data-last': i === stop ? '' : null, x: a - z, y: b - z, width: 2 * z, height: 2 * z });
+          else S(p.marks, 'circle', { class: 'point', 'data-role': role, 'data-last': i === stop ? '' : null, cx: a, cy: b, r: z });
         });
       }
     });
+    // The words of a gap stand in it, on the way of the line, if they fit.
+    const gaps = [];
+    for (let i = start + 1; i < end; i++) {
+      if (known(fv[i]) || !known(fv[i - 1])) continue;
+      const j = fv.findIndex((v, k) => k > i && known(v));
+      const l = p.label('gap', (x(i) + x(j - 1)) / 2, (y(fv[i - 1]) + y(fv[j])) / 2 + 4, d.rows[i].texts[focalIdx], { 'text-anchor': 'middle' });
+      if (l.w > x(j) - x(i - 1) - 2 * sw.pointSize - 12) drop(l);
+      else gaps.push(l);
+    }
     // First value above its point; the endpoint beside or under the last one.
-    p.label('value', x(0), y(fv[0]) - 12, d.rows[0].texts[focalIdx], { 'text-anchor': 'middle', 'data-role': 'focal' });
-    const ex = x(n - 1), ey = y(fv.at(-1));
+    const value = (i, base) => p.label('value', x(i), base, d.rows[i].texts[focalIdx], { 'text-anchor': 'middle', 'data-role': 'focal' });
+    const first = value(start, y(fv[start]) - 12);
+    const ex = x(end), ey = y(fv[end]);
     const near = d.target && Math.abs(y(d.target.value) - ey) < 22 ? Math.sign(ey - y(d.target.value)) || 1 : 0;
     if (sw.endpoint === 'disc') S(p.marks, 'circle', { class: 'endpoint-disc point', 'data-role': 'focal', cx: ex, cy: ey, r: sw.pointSize * 1.9 });
     const boxed = sw.endpoint === 'boxed' && S(p.front, 'rect', { class: 'endpoint-box' });
@@ -320,8 +393,32 @@
       const nx = Math.min(x(i), W - w - 2);
       // The note sits above the line it explains, clear of the points right of it.
       const ny = Math.min(...d.rows.map((r, j) => (x(j) >= nx - 8 && x(j) <= nx + w + 8 ? y(r.values[focalIdx]) : Infinity))) - 40;
-      p.label('note', nx, Math.max(16, ny), d.note.text);
-      S(p.front, 'line', { class: 'leader', x1: x(i), x2: x(i), y1: Math.max(16, ny) + 7, y2: y(fv[i]) - sw.pointSize - 4 });
+      note = p.label('note', nx, Math.max(16, ny), d.note.text);
+      tie = S(p.front, 'line', { class: 'leader', x1: x(i), x2: x(i), y1: Math.max(16, ny) + 7, y2: y(fv[i]) - sw.pointSize - 4 });
+    }
+    // The other values. Unset, a line prints its two ends only.
+    if (sw.values) {
+      const others = d.series.flatMap((_, k) => (k === focalIdx ? [] : [d.rows.map((r, i) => [x(i), y(r.values[k])])]));
+      const crossed = (b) => others.some((pts) => pts.some(([a, v], i) => i && [0, 0.25, 0.5, 0.75, 1].some((s) => { const at = b.x0 + b.w * s, t = (at - pts[i - 1][0]) / (a - pts[i - 1][0]); return t >= 0 && t <= 1 && Math.abs(pts[i - 1][1] * (1 - t) + v * t - (b.y0 + b.y1) / 2) < 10; })));
+      const print = (rows) => {
+        const done = [first, lab, goal, note, ...gaps].filter(Boolean), extra = [];
+        for (const i of rows) {
+          if (i === start || i === end || !known(fv[i])) continue;
+          // Over the point, or under it where the line comes down from both sides.
+          const dip = fv[i - 1] > fv[i] && fv[i + 1] > fv[i], at = [y(fv[i]) - 12, y(fv[i]) + 21];
+          let got;
+          for (const base of dip ? at.reverse() : at) {
+            const l = value(i, base);
+            if (l.y1 < y(lo) && !crossed(l) && !done.some((b) => touch(l, b, 3))) { got = l; break; }
+            drop(l);
+          }
+          if (got) { done.push(got); extra.push(got); }
+          else if (sw.values === 'all') return drop(...extra);
+          if (got && d.note?.at === d.rows[i].name && got.y1 < y(fv[i])) tie.setAttribute('y2', got.y0 - 1);
+        }
+        return true;
+      };
+      if (sw.values !== 'all' || !print(fv.keys())) { sw.values = 'key'; print(keyRows(fv)); }
     }
     p.finish(H);
   }
@@ -330,10 +427,10 @@
     const p = new Plot(box, W, sw);
     const focalIdx = Math.max(0, d.series.findIndex((s) => s.name === d.focal));
     const pair = d.series.length > 1;
-    const max = Math.max(...d.rows.flatMap((r) => r.values));
+    const max = most(d.rows);
     const step = niceStep(max, 4);
     const hi = Math.ceil(max / step) * step;
-    const ticks = ticksFor(0, hi, step);
+    const ticks = linesFor(0, hi, step, sw.few);
     const left = Math.max(...ticks.map((t) => p.measure('tick', String(t)))) + 10;
     const H = sw.height, bottom = 30;
     const n = d.rows.length;
@@ -342,10 +439,11 @@
     const gap = pair && !sw.overlap ? 2 : 0;
     const bw = pair ? (group - gap) / (2 - sw.overlap) : group;
     const bx = (i, k) => left + band * i + (band - group) / 2 + k * (bw * (1 - sw.overlap) + gap);
-    const roleOf = (k) => (k === focalIdx ? 'focal' : pair ? 'comparison' : 'ink');
+    const focalRow = pair ? -1 : d.rows.findIndex((r) => r.name === d.focalAt);
+    const roleOf = (k, i) => (k !== focalIdx ? 'comparison' : focalRow >= 0 && i !== focalRow ? 'ink' : 'focal');
     const cIdx = 1 - focalIdx;
     // Values first: over the bar, clear of a taller bar on either side.
-    const texts = d.rows.map((r) => p.size('value', r.texts[focalIdx], { 'data-role': 'focal' }));
+    const texts = d.rows.map((r, i) => p.size('value', r.texts[focalIdx], { 'data-role': roleOf(focalIdx, i) }));
     const valueSpots = (y) => d.rows.map((r, i) => {
       const { w, up, down } = texts[i];
       let cx = bx(i, focalIdx) + bw / 2, base = y(r.values[focalIdx]) - 6;
@@ -356,11 +454,20 @@
       }
       return { cx, base, x0: cx - w / 2, x1: cx + w / 2, y0: base - up, y1: base + down };
     });
+    // Every value, or the key values if two of them would touch. Under the
+    // values rule a pair keeps its room for the two names.
+    const spread = valueSpots((v) => (1 - v / hi) * (H - 22 - bottom));
+    const clash = spread.some((a, i) => spread.some((b, j) => j > i && touch(a, b)));
+    const shown = new Set(d.rows.keys());
+    if (sw.values === 'key' || clash || (pair && sw.values)) {
+      shown.clear();
+      for (const i of keyRows(d.rows.map((r) => r.values[focalIdx]), focalRow)) if (![...shown].some((j) => touch(spread[i], spread[j]))) shown.add(i);
+    }
     /* Series labels: each stands on a leader over one bar of its series. Take
        the spot with the shortest leader that touches no bar, no value and no
        other label. If there is none, the bars move down and we look again. */
     const PAD = 5;
-    const hit = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+    const hit = touch;
     const sizes = d.series.map((s, k) => p.size('series-label', s.label ?? s.name, { 'data-role': roleOf(k) }));
     const place = (top) => {
       const y = (v) => top + ((hi - v) / hi) * (H - top - bottom);
@@ -371,16 +478,16 @@
         const { w, up, down } = sizes[k], out = [];
         for (let i = 0; i < n; i++) for (const at of [0.5, 0.3, 0.7]) {
           const tie = bx(i, k) + bw * at;
-          const end = k === focalIdx ? values[i].y0 - 2 : y(d.rows[i].values[k]) - 3;
+          const end = k === focalIdx && shown.has(i) ? values[i].y0 - 2 : y(d.rows[i].values[k]) - 3;
           for (const from of [tie - 4, tie - w + 4, tie - w / 2, W - w - 1]) {
             const x = Math.max(left + PAD, Math.min(from, W - w - 1));
             if (tie < x + 2 || tie > x + w - 2) continue;
             for (let base = up + 1; base + down + 11 <= end; base += 3) {
               const box = { x0: x - 2 * PAD, x1: x + w + 2 * PAD, y0: base - up - 3, y1: base + down + 3 };
               const line = { x0: tie - PAD, x1: tie + PAD, y0: box.y1, y1: end };
-              if (values.some((v, j) => hit(box, v) || ((j !== i || k !== focalIdx) && hit(line, v)))) continue;
+              if (values.some((v, j) => shown.has(j) && (hit(box, v) || ((j !== i || k !== focalIdx) && hit(line, v))))) continue;
               if (bars.some((q) => hit(box, q) || ((q.i !== i || q.k !== k) && hit({ ...line, x0: tie - 1, x1: tie + 1 }, q)))) continue;
-              out.push({ k, x, base, tie, box, line, y1: base + down + 1, y2: end, cost: end - box.y1 + (n - 1 - i) * 7 + (at === 0.5 ? 0 : 2) });
+              out.push({ k, x, base, tie, box, line, y1: base + down + 1, y2: end, cost: end - box.y1 + (n - 1 - i) * 7 + (at === 0.5 ? 0 : 2) + (sw.values && k === focalIdx && shown.has(i) ? 40 : 0) });
             }
           }
         }
@@ -400,12 +507,13 @@
     const { y, values } = l;
     p.valueGrid(ticks, y, left, W, String);
     d.rows.forEach((r, i) => {
-      r.values.forEach((v, k) => S(p.marks, 'path', { class: 'bar', 'data-role': roleOf(k), d: barPath(bx(i, k), y(v), bw, y(0) - y(v), sw.radius, 'top') }));
+      r.values.forEach((v, k) => S(p.marks, 'path', { class: 'bar', 'data-role': roleOf(k, i), d: barPath(bx(i, k), y(v || 0), bw, y(0) - y(v || 0), sw.radius, 'top') }));
       // The part of the column that the two bars share. A direction gives it a fill.
       if (pair && sw.overlap) S(p.marks, 'path', { class: 'bar', 'data-role': 'both', d: barPath(bx(i, 1), y(Math.min(...r.values)), bw * sw.overlap, y(0) - y(Math.min(...r.values)), 0, 'top') });
-      p.label('value', values[i].cx, values[i].base, r.texts[focalIdx], { 'text-anchor': 'middle', 'data-role': 'focal' });
-      S(p.text, 'text', { class: 'tick', 'data-axis': 'category', x: left + band * (i + 0.5), y: H - 9, 'text-anchor': 'middle' }, r.name);
+      const label = p.label('value', values[i].cx, values[i].base, r.texts[focalIdx], { 'text-anchor': 'middle', 'data-role': roleOf(focalIdx, i) });
+      if (!shown.has(i)) thin(label);
     });
+    categories(p, d.rows, (i) => left + band * (i + 0.5), H - 9);
     S(p.front, 'line', { class: 'baseline', x1: left, x2: W, y1: Math.round(y(0)) + 0.5, y2: Math.round(y(0)) + 0.5 });
     for (const s of l.labels ?? []) {
       S(p.front, 'line', { class: 'leader', 'data-role': roleOf(s.k), x1: s.tie, x2: s.tie, y1: s.y1, y2: s.y2 });
@@ -422,7 +530,7 @@
     const valueW = Math.max(...d.rows.map((r) => p.measure('value', textOf(r), { 'data-role': roleOf(r) }))) + 10;
     const stacked = labelW > W * 0.45;
     const x0 = stacked ? 0 : Math.ceil(labelW) + 12;
-    const max = Math.max(...d.rows.map((r) => r.values[0]));
+    const max = most(d.rows);
     const full = W - x0 - valueW;
     const barH = sw.barSize;
     const rowH = stacked ? barH + 36 : sw.rowSize || Math.max(barH + 16, 38);
@@ -442,7 +550,44 @@
     p.finish(H);
   }
 
-  const DRAW = { line: drawLine, bars: drawBars, paired: drawBars, hbars: drawHBars };
+  /** Small multiples: one panel for each series, all on one scale from zero. */
+  function drawPanels(box, d, W, sw) {
+    const n = d.series.length, m = d.rows.length, gap = 20, unit = d.unit ? ` ${d.unit}` : '';
+    const max = most(d.rows);
+    const step = niceStep(max, 4), hi = Math.ceil(max / step) * step;
+    const cols = Math.min(n, Math.max(2, Math.floor((W + gap) / (150 + gap))));
+    const w = Math.floor((W - gap * (cols - 1)) / cols), H = sw.panel, z = sw.pointSize * 1.25;
+    const panels = h('div', 'panels'), scale = h('p', 'chart-scale', `Each panel: ${d.rows[0].name} to ${d.rows.at(-1).name}, `);
+    // The value scale stays in one piece.
+    scale.append(h('span', '', `0 to ${hi}${unit}`));
+    panels.style.setProperty('--panels', cols);
+    box.replaceChildren(panels, scale);
+    // Assistive technology reads the table.
+    for (const el of box.children) el.setAttribute('aria-hidden', 'true');
+    d.series.forEach((s, k) => {
+      const role = s.name === d.focal ? 'focal' : 'ink', last = d.rows.findLastIndex((r) => known(r.values[k]));
+      const panel = h('div', 'panel'), head = h('p', 'panel-head'), plot = h('div');
+      panel.dataset.role = role;
+      head.append(h('span', 'panel-name', s.name), h('b', 'panel-value', d.rows[last].texts[k] + (role === 'focal' ? unit : '')));
+      panel.append(head, plot);
+      panels.append(panel);
+      const p = new Plot(plot, w, { ...sw, ground: 'none' });
+      const x = (i) => 1 + ((w - z - 2) * i) / (m - 1), y = (v) => z + 1 + (1 - v / hi) * (H - z - 2);
+      const pts = d.rows.map((r, i) => [x(i), y(r.values[k])]);
+      S(p.grid, 'line', { class: 'baseline', x1: 0, x2: w, y1: H - 0.5, y2: H - 0.5 });
+      // The tint of a range, from the line down to zero.
+      for (const run of runsOf(pts)) S(p.grid, 'path', { class: 'range', 'data-role': role, d: `${trace(run, sw.step)}V${y(0)}H${run[0][0]}z` });
+      S(p.marks, 'path', { class: 'series-line', 'data-role': role, d: pathOf(pts, sw.step) });
+      if (sw.point !== 'none') S(p.marks, 'circle', { class: 'point', 'data-role': role, 'data-last': '', cx: x(last), cy: pts[last][1], r: z });
+      // The places of the categories, for Scrub.
+      d.rows.forEach((r, i) => { S(p.text, 'text', { class: 'tick', 'data-axis': 'category', 'data-thin': '', x: x(i), y: H }, r.name); });
+      p.finish(H);
+    });
+    // A free place in the last row takes the scale line.
+    if (n % cols) panels.append(scale);
+  }
+
+  const DRAW = { line: drawLine, bars: drawBars, paired: drawBars, hbars: drawHBars, multiples: drawPanels };
 
   const redraws = [];
   function initChart(table) {
@@ -469,6 +614,49 @@
     draw();
     // A second draw only if the first one measured a stand-in font.
     if (document.fonts.status !== 'loaded') redraws.push(draw);
+  }
+
+  /** A table with bars: each number of a data-bar column gets a bar beside it,
+      in proportion to the largest number of the column. The number stays text. */
+  function initBars(table) {
+    const heads = $$('thead th', table), body = table.tBodies[0], rows = [...body.rows];
+    const text = (tr, k) => tr.cells[k].textContent.trim(), number = (tr, k) => parseFloat(text(tr, k));
+    heads.forEach((th, k) => {
+      if (!('bar' in th.dataset)) return;
+      const max = Math.max(...rows.map((tr) => number(tr, k)).filter(known)), wide = Math.max(...rows.map((tr) => text(tr, k).length));
+      for (const tr of rows) {
+        const cell = h('span', 'cell'), track = h('span', 'cell-track'), bar = h('i', 'cell-bar');
+        cell.style.setProperty('--n', wide);
+        bar.style.setProperty('--v', (number(tr, k) || 0) / max);
+        track.append(bar);
+        cell.append(h('span', 'cell-num', text(tr, k)), track);
+        tr.cells[k].replaceChildren(cell);
+      }
+    });
+    if (!('sort' in table.dataset)) return;
+    const voice = h('p', 'vh');
+    voice.setAttribute('aria-live', 'polite');
+    table.after(voice);
+    heads.forEach((th, k) => {
+      const name = th.textContent.trim(), numeric = rows.some((tr) => known(number(tr, k)));
+      const button = h('button', 'sort');
+      button.type = 'button';
+      button.append(h('span', '', name));
+      th.replaceChildren(button);
+      button.addEventListener('click', () => {
+        // The first press: the largest number first, or A to Z.
+        const was = th.getAttribute('aria-sort'), up = was ? was !== 'ascending' : !numeric, turn = up ? 1 : -1;
+        const by = numeric
+          ? (a, b) => (known(number(b, k)) - known(number(a, k))) || turn * (number(a, k) - number(b, k)) || 0
+          : (a, b) => turn * text(a, k).localeCompare(text(b, k));
+        // The motion layer reads where the rows are, then slides them.
+        table.dispatchEvent(new CustomEvent('pieces:sort', { bubbles: true }));
+        body.append(...rows.toSorted(by));
+        for (const el of heads) el.removeAttribute('aria-sort');
+        th.setAttribute('aria-sort', up ? 'ascending' : 'descending');
+        voice.textContent = `Sorted by ${name}, ${numeric ? `${up ? 'small' : 'larg'}est first` : up ? 'A to Z' : 'Z to A'}.`;
+      });
+    });
   }
 
   /** Keeps data-scroll on a sideways scroller, and draws a cue at each edge
@@ -919,6 +1107,7 @@
      Text measured in a stand-in font would wrap and draw twice. */
   root.dataset.fonts = 'wait';
   $$('table[data-chart]').forEach(initChart);
+  $$('table[data-bars]').forEach(initBars);
   // In a source line a dot stays with the words before it, a range in one piece.
   const [NBSP, DASH, JOIN] = [0xa0, 0x2013, 0x2060].map((c) => String.fromCharCode(c));
   $$('.source').forEach((el) => { el.textContent = el.textContent.replaceAll(' ·', `${NBSP}·`).replaceAll(DASH, JOIN + DASH + JOIN); });

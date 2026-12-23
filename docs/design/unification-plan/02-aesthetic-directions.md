@@ -176,6 +176,65 @@ is open at a time. The checks ran in headless Chromium only.
 Joe chose **the sheet** (D18). The fold stays as the form without script, in
 print and in an inline host.
 
+## Round five: charts on a phone
+
+[survey-round-5.html](survey-round-5.html) shows one page, the **Chart
+sheet**, with each chart form of the house at phone width. Each chart answers
+a touch. A page author writes a table and attributes, with no script
+([contract](showcase-src/HOOKS.md#charts-on-a-phone)).
+
+| Figure | Form | It compares | A touch gives |
+| --- | --- | --- | --- |
+| 1 | Line with a target and a note | A number against time | The value of that week |
+| 2 | Columns, one in the focal colour | A number against time | The value of that day |
+| 3 | Line with a range and a gap | A number against time, with its doubt | The median and the range, or "no data" |
+| 4 | Paired columns | This week against last week | Both values of that day |
+| 5 | Ranked bars | One cause against its peers | The name and the value |
+| 6 | Small multiples | Five series on one scale | One line in every panel, and each value in its head |
+| 7 | Meter | A part against the whole | The two counts in words |
+| 8 | Table with bars | Exact numbers | A tap on a column head sorts by it |
+
+A tap or a sideways drag reads a chart. A drag up or down scrolls the page.
+The film strips show four moves:
+[the panels draw](evidence/motion-charts-plotted-chart-6.webp),
+[a drag over the gap](evidence/motion-charts-plotted-scrub-3.webp),
+[a drag in the panels](evidence/motion-charts-plotted-scrub-6.webp) and
+[the table sorts](evidence/motion-charts-plotted-table.webp).
+
+**The two states** are two densities
+([phone](evidence/survey-charts.webp),
+[desktop](evidence/survey-charts-desktop.webp)). They follow the split of D16:
+a page that shares information, and a page that a person operates.
+
+| State | For | On a phone |
+| --- | --- | --- |
+| A **Report** | A page that shares information | A chart is 230 px high. A line and a set of columns print every value that fits. Each chart draws once |
+| B Console | A page that a person opens many times a day | A chart is 150 px high. A line and a set of columns print only their key values: the first, the last, the highest, the lowest and the focal one. Nothing draws. The page is one fifth shorter |
+
+Four rules hold in both states. A ranked bar prints each value. A pair of
+columns prints only its key values, so that the names of its two series have
+room. Each panel has a tint from its line down to zero, and all panels share
+one scale. The words of a table cell without a number, here "no data", stand
+in the gap of the line.
+
+The round has three limits. The checks ran in headless Chromium only: no run
+used a real phone or Safari. The full chart checks cover Survey only. A pair
+of columns prints no value of its second series, and a touch gives it.
+
+### How to judge round five
+
+1. **Open the file on the phone.** It starts at A Report. On a wide screen it
+   opens with the first screens of both states side by side, at phone size.
+2. **Touch each chart.** A tap shows the values at that place. A sideways drag
+   reads along the chart.
+3. **Small multiples.** Drag in one panel: every panel shows the same week.
+4. **The table.** Tap a column head to sort by it, and tap it again for the
+   other order.
+5. **Step to B Console** with the arrow. Look how much fits on one screen, and
+   if each chart still reads.
+6. **Switch to dark.**
+7. **Choose** the density rule (D19).
+
 ## What to look at next
 
 Joe asked what else to look at. The list is in the order that the creative
@@ -185,7 +244,7 @@ sample or real content, phone first.
 | Order | Look | Why | What Joe gets |
 | --- | --- | --- | --- |
 | 1 | Motion | His favourite sites feel clean because of how they move. Round one had almost no motion | Round two, ready now. Round three adds the story page |
-| 2 | Charts at phone width | The one complaint about Survey came from a chart. Charts carry the colour, and from round two they carry the motion | Round five, which Joe chose as the next round. One page with each chart form of the house at 390 px: line, bars, paired bars, small multiples, meter and a table with bars. Touch works on each |
+| 2 | Charts at phone width | The one complaint about Survey came from a chart. Charts carry the colour, and from round two they carry the motion | Round five, ready now. One page with each chart form of the house at 390 px, at two densities: line, columns, paired columns, ranked bars, small multiples, meter and a table with bars. Touch works on each |
 | 3 | Real pages | Sample pages are kind to a design. A long real report and a real runbook are harder | Three live pages rebuilt in Survey at the chosen level, each beside the page of today |
 | 4 | A mark of our own | Survey is clean. Riso and Plate hold ideas that can make it ours (D17) | Round three, ready now: the marker, overprint and the project colourways, each behind a switch |
 | 5 | The states between | A site shows its quality when data loads, is empty, is late or fails | Each piece in its loading, empty, late and failed state, with the move between the states |

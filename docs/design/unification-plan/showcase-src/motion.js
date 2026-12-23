@@ -118,20 +118,35 @@
   const wipe = (el, duration, delay, easing) => anim(el, { clipPath: ['inset(-12px 100% -12px -12px)', 'inset(-12px -12px -12px -12px)'] }, duration, delay, easing);
   const withTag = (el) => (el.previousElementSibling?.matches('.label-tag') ? [el, el.previousElementSibling] : [el]);
 
+  /** Text of a chart on the first screen of a phone is in by this time. */
+  let latest = Infinity;
+  const write = (el, duration, delay) => fade(el, duration, Math.min(delay, latest - duration), 'ease-out');
+
+  const placeOf = (el) => +el.getAttribute('x');
+  const placesOf = (svg) => $$('.tick[data-axis="category"]', svg).map(placeOf);
+
   function drawLine(svg, t0) {
     const out = [];
-    const text = (sel, duration, delay) => $$(sel, svg).flatMap(withTag).forEach((el) => out.push(fade(el, duration, delay, 'ease-out')));
+    const text = (sel, duration, delay) => $$(sel, svg).flatMap(withTag).forEach((el) => out.push(write(el, duration, delay)));
     $$('.target', svg).forEach((el) => out.push(wipe(el, 250, t0)));
     text('.target-label', 250, t0);
-    text('.value', T.fast, t0);
+    // A value comes in as the pen gets to its row.
+    const ticks = placesOf(svg);
+    for (const el of $$('.value', svg)) {
+      const at = Math.max(0, placeOf(el) - ticks[0]) / (ticks.at(-1) - ticks[0]);
+      for (const part of withTag(el)) out.push(write(part, T.fast, t0 + T.draw * (at && penAt(at))));
+    }
+    $$('.range', svg).forEach((el) => out.push(wipe(el, T.draw, t0, PEN)));
     for (const line of $$('.series-line', svg)) {
       const length = line.getTotalLength();
-      if (getComputedStyle(line).strokeDasharray !== 'none') out.push(wipe(line, T.draw, t0, PEN));
+      // A dash starts again after a gap, so clip that line.
+      const gaps = /M.*M/.test(line.getAttribute('d')), reach = line.getBBox();
+      if (gaps || getComputedStyle(line).strokeDasharray !== 'none') out.push(wipe(line, T.draw, t0, PEN));
       // 8 px more than the length, so the round cap does not show at the start.
       else out.push(anim(line, { strokeDasharray: [`${length}px ${length + 20}px`, `${length}px ${length + 20}px`], strokeDashoffset: [`${length + 8}px`, '0px'] }, T.draw, t0, PEN));
       const points = $$(`.point[data-role="${line.dataset.role}"]:not(.endpoint-disc)`, svg), boxes = points.map((p) => p.getBBox());
       points.forEach((p, i) => {
-        const at = bisect((l) => line.getPointAtLength(l).x, boxes[i].x + boxes[i].width / 2, 0, length) / length;
+        const at = gaps ? (boxes[i].x + boxes[i].width / 2 - reach.x) / reach.width : bisect((l) => line.getPointAtLength(l).x, boxes[i].x + boxes[i].width / 2, 0, length) / length;
         out.push(anim(p, { transform: ['scale(0)', 'none'] }, 160, t0 + T.draw * penAt(at), T.spring));
       });
     }
@@ -151,29 +166,34 @@
       const delay = t0 + k * (row * 30 + (series > 1 && focal ? 50 : 0));
       out.push(anim(bar, { transform: ['scaleY(0)', 'scaleY(1)'], transformOrigin: ['50% 100%', '50% 100%'] }, 420 * k, delay, easing));
       last = Math.max(last, delay + 420 * k);
-      if (focal && values[row]) for (const el of withTag(values[row])) out.push(fade(el, 160, delay + 420 * k * 0.8, 'ease-out'));
+      if (focal && values[row]) for (const el of withTag(values[row])) out.push(write(el, 160, delay + 420 * k * 0.8));
     });
-    for (const el of $$('.series-label, .leader', svg).flatMap(withTag)) out.push(fade(el, 160, last, 'ease-out'));
+    for (const el of $$('.series-label, .leader', svg).flatMap(withTag)) out.push(write(el, 160, last));
     return out;
   }
+
+  const growX = (bar, ms, delay) => anim(bar, { transform: ['scaleX(0)', 'scaleX(1)'], transformOrigin: ['0% 50%', '0% 50%'] }, ms, delay, lively() ? T.spring : T.out);
 
   function drawHBars(svg, t0) {
     const k = lively() ? 1.5 : 1, values = $$('.value', svg);
     return $$('.bar', svg).flatMap((bar, i) => {
       const delay = t0 + i * 55 * k;
       return [
-        anim(bar, { transform: ['scaleX(0)', 'scaleX(1)'], transformOrigin: ['0% 50%', '0% 50%'] }, 480 * k, delay, lively() ? T.spring : T.out),
-        ...withTag(values[i]).map((el) => fade(el, 160, delay + 480 * k * 0.8, 'ease-out')),
+        growX(bar, 480 * k, delay),
+        ...withTag(values[i]).map((el) => write(el, 160, delay + 480 * k * 0.8)),
       ];
     });
   }
 
-  function plot(chart, t0) {
-    const svg = $('.chart-svg', chart);
-    if (!svg) return null;
-    const draw = { line: drawLine, bars: drawBars, paired: drawBars, hbars: drawHBars }[chart.dataset.type];
-    return Object.assign(new Move(draw(svg, t0)), { chart });
+  function plot(chart, t0, now) {
+    const svgs = $$('.chart-svg', chart);
+    if (!svgs.length) return null;
+    latest = now ? budget(0) - 20 : Infinity;
+    const draw = { line: drawLine, bars: drawBars, paired: drawBars, hbars: drawHBars, multiples: drawLine }[chart.dataset.type];
+    return Object.assign(new Move(svgs.flatMap((svg) => draw(svg, t0))), { chart });
   }
+  /** The bars of a table grow. The numbers are there. */
+  const grow = (table, t0) => new Move([...table.tBodies[0].rows].flatMap((tr, i) => $$('.cell-bar', tr).map((bar) => growX(bar, 420, t0 + i * 45))));
 
   /** The number becomes columns of digits for the time of the roll. The
       final text stays in the page for assistive technology. */
@@ -250,6 +270,7 @@
   const PARTS = [
     // A story owns the state of its charts: they do not draw on arrival.
     ['.chart:not(.story *)', plot],
+    ['.table[data-bars]', grow],
     ['.stat .value, .meter-label', count],
     ['ol.steps, ol.timeline', drawn],
     ['.meter-cells, .meter-bar i, .gauge-fill', fill],
@@ -318,7 +339,7 @@
       if (frame) opening.push(frame);
     }
     for (const { el, build, share, now, t0 } of found) {
-      const move = build(el, t0)?.wait();
+      const move = build(el, t0, now)?.wait();
       if (move && now) { seen.add(el); opening.push(move); }
       else if (move) waiting.set(el, { move, share });
     }
@@ -525,95 +546,44 @@
     return el;
   };
   const lower = (s) => (/^.[A-Z]/.test(s) ? s : s[0].toLowerCase() + s.slice(1));
+  const rect = (el) => el.getBoundingClientRect();
+  const unsnap = (el) => $$('[data-snap]', el).forEach((e) => delete e.dataset.snap);
 
-  function bindScrub(chart) {
-    const plotBox = $('.chart-plot', chart), table = $('.chart-table table', chart);
-    if (!['line', 'bars', 'paired'].includes(chart.dataset.type) || !table) return;
-    const names = $$('thead th', table).slice(1).map((th) => th.textContent.trim());
-    const focal = Math.max(0, names.indexOf(table.dataset.focal));
-    const order = names.map((_, k) => k).sort((a, b) => (b === focal) - (a === focal));
-    const rows = $$('tbody tr', table).map((tr) => [...tr.cells].map((c) => c.textContent.trim()));
-    const role = (k) => (k === focal ? 'focal' : 'comparison');
-    const name = (k) => (names.length > 1 ? `${lower(names[k])} ` : '');
-    const ticksOf = () => $$('.tick[data-axis="category"]', chart);
-    let at = null, hair, box, rings = [], timer = 0, touch = null;
-    const unsnap = () => {
-      rings.forEach((r) => r.remove());
-      rings = [];
-      $$('[data-snap]', chart).forEach((el) => delete el.dataset.snap);
-    };
-
-    function show(i) {
+  /** One figure and its finger, mouse and keys. where() gives the row under the
+      pointer. show() returns the spoken words. */
+  function follow(owner, area, { last, down, where, show, hide }) {
+    let at = null, box, timer = 0, touch = null;
+    const go = (i) => {
       clearTimeout(timer);
       if (i === at) return;
-      const svg = $('.chart-svg', chart), ticks = ticksOf();
-      if (!ticks[i]) return;
-      endDraw(chart);
-      const x = Math.round(+ticks[i].getAttribute('x') - 0.5) + 0.5;
       const fresh = at === null;
+      if (fresh) owner.append(box = hidden(h('div', 'm-readout')));
       at = i;
-      if (fresh) {
-        hair = S('line', { class: 'm-hair', x1: 0, x2: 0, y1: 4, y2: $('.baseline', svg).getAttribute('y1') });
-        box = hidden(h('div', 'm-readout'));
-        // Under the marks, so the line covers no data.
-        $('.chart-grid', svg).append(hair);
-        chart.append(box);
-      }
-      hair.style.transform = `translateX(${x}px)`;
-      box.replaceChildren(h('b', '', rows[i][0]), ...order.map((k) => {
-        const part = h('span'), dot = h('i');
-        dot.dataset.role = role(k);
-        part.append(dot, name(k), h('b', '', rows[i][k + 1]));
-        return part;
-      }));
-      const s = svg.getBoundingClientRect(), c = chart.getBoundingClientRect(), w = box.offsetWidth;
-      const side = x + 10 + w <= s.width ? x + 10 : x - 10 - w;
-      box.style.transform = `translate(${s.left - c.left + Math.max(0, Math.min(side, s.width - w))}px, ${s.top - c.top - 6}px)`;
+      voice.textContent = show(i, box, fresh);
+      owner.dataset.scrub = '';
       // Its first place is not a move.
       if (fresh) for (const a of box.getAnimations()) a.finish();
-      voice.textContent = [rows[i][0], ...order.map((k) => name(k) + rows[i][k + 1])].join(' · ');
-
-      chart.dataset.scrub = '';
-      unsnap();
-      const bars = $$('.bar', svg), each = bars.length / ticks.length;
-      const marks = bars.slice(i * each, (i + 1) * each);
-      for (const k of order) {
-        const point = $$(`.point[data-role="${role(k)}"]:not(.endpoint-disc)`, svg)[i];
-        if (!point) continue;
-        const b = point.getBBox();
-        const ring = S('circle', { class: 'm-ring', 'data-role': role(k), cx: b.x + b.width / 2, cy: b.y + b.height / 2, r: b.width / 2 + 4 });
-        point.before(ring);
-        rings.push(ring);
-        marks.push(point);
-      }
-      if (i === ticks.length - 1) marks.push(...$$('.endpoint-disc', svg));
-      marks.forEach((el) => { el.dataset.snap = ''; });
-    }
-    function leave() {
+    };
+    const leave = () => {
       clearTimeout(timer);
       touch = null;
       if (at === null) return;
       at = null;
-      unsnap();
-      hair.remove();
+      hide();
       box.remove();
-      delete chart.dataset.scrub;
+      delete owner.dataset.scrub;
       voice.textContent = '';
-    }
-    const nearest = (e) => {
-      const x = e.clientX - $('.chart-svg', chart).getBoundingClientRect().left;
-      const far = ticksOf().map((t) => Math.abs(+t.getAttribute('x') - x));
-      show(far.indexOf(Math.min(...far)));
     };
+    const nearest = (e) => go(where(e, touch ?? e));
     const letGo = () => { touch = null; clearTimeout(timer); timer = setTimeout(leave, 2500); };
 
-    const on = (type, fn) => plotBox.addEventListener(type, fn, { signal: bus.signal });
-    on('pointerdown', (e) => { if (finger(e)) touch = { x: e.clientX, y: e.clientY, drag: false }; });
+    const on = (type, fn) => area.addEventListener(type, fn, { signal: bus.signal });
+    on('pointerdown', (e) => { if (finger(e)) touch = { clientX: e.clientX, clientY: e.clientY, drag: false }; });
     on('pointermove', (e) => {
       if (!finger(e)) return nearest(e);
       if (!touch) return;
-      const dx = Math.abs(e.clientX - touch.x);
-      if (dx > 6 && dx > Math.abs(e.clientY - touch.y)) touch.drag = true;
+      const dx = Math.abs(e.clientX - touch.clientX);
+      if (dx > 6 && dx > Math.abs(e.clientY - touch.clientY)) touch.drag = true;
       if (touch.drag) nearest(e);
     });
     on('pointerup', (e) => { if (finger(e) && touch) { nearest(e); letGo(); } });
@@ -623,22 +593,141 @@
     on('blur', leave);
     on('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const last = rows.length - 1;
-      const to = { ArrowRight: at === null ? 0 : Math.min(last, at + 1), ArrowLeft: at === null ? last : Math.max(0, at - 1), Home: 0, End: last }[e.key];
-      if (e.key === 'Escape' && at !== null) { e.preventDefault(); leave(); }
+      const key = (down && { ArrowDown: 'ArrowRight', ArrowUp: 'ArrowLeft' }[e.key]) || e.key;
+      const to = { ArrowRight: at === null ? 0 : Math.min(last, at + 1), ArrowLeft: at === null ? last : Math.max(0, at - 1), Home: 0, End: last }[key];
+      if (key === 'Escape' && at !== null) { e.preventDefault(); leave(); }
       if (to === undefined) return;
       e.preventDefault();
-      show(to);
+      go(to);
     });
-    plotBox.tabIndex = 0;
-    plotBox.setAttribute('role', 'group');
-    const claim = $('.claim', chart.closest('.figure') ?? chart);
-    if (claim) plotBox.setAttribute('aria-label', claim.textContent);
-    scrubs.set(chart, () => {
+    area.tabIndex = 0;
+    area.setAttribute('role', 'group');
+    const claim = $('.claim', owner.closest('.figure') ?? owner);
+    if (claim) area.setAttribute('aria-label', claim.textContent);
+    scrubs.set(owner, () => {
       leave();
-      for (const name of ['tabindex', 'role', 'aria-label']) plotBox.removeAttribute(name);
+      for (const name of ['tabindex', 'role', 'aria-label']) area.removeAttribute(name);
     });
-    chart.leaveScrub = leave;
+    owner.leaveScrub = leave;
+  }
+  /** In its owner, and in the window. */
+  const put = (box, owner, x, y) => {
+    const top = rect(owner).top;
+    box.style.transform = `translate(${x}px, ${Math.max(4 - top, Math.min(y, innerHeight - 4 - top - box.offsetHeight))}px)`;
+  };
+
+  function bindScrub(chart) {
+    const table = $('.chart-table table', chart), { type } = chart.dataset;
+    if (!table) return;
+    const flat = type === 'hbars', many = type === 'multiples', { unit, range } = table.dataset;
+    const names = $$('thead th', table).slice(1).map((th) => th.textContent.trim());
+    const [low, high] = range ? range.split(' ').map((name) => names.indexOf(name)) : [];
+    const focal = Math.max(0, names.indexOf(table.dataset.focal));
+    const order = names.map((_, k) => k).filter((k) => k !== low && k !== high).sort((a, b) => (b === focal) - (a === focal));
+    const rows = $$('tbody tr', table).map((tr) => [...tr.cells].map((c) => c.textContent.trim()));
+    const role = (k) => (k === focal ? 'focal' : many ? 'ink' : 'comparison');
+    const name = (k) => (order.length > 1 || range ? `${lower(names[k])} ` : '');
+    const known = (text) => isFinite(parseFloat(text));
+    const svgs = () => $$('.chart-svg', chart);
+    const spots = () => (flat ? $$('.bar', svg).map((el) => { const b = el.getBBox(); return b.y + b.height / 2; }) : placesOf(svg));
+    let svg, heads = [];
+    const clear = () => {
+      $$('.m-ring', chart).forEach((el) => el.remove());
+      unsnap(chart);
+    };
+    follow(chart, $('.chart-plot', chart), {
+      last: rows.length - 1,
+      down: flat,
+      where(e, from) {
+        // A drag stays in the panel in which it started.
+        svg = svgs().find((s) => { const r = rect(s); return from.clientX < r.right + 10 && from.clientY < r.bottom + 6; }) ?? svgs().at(-1);
+        const p = flat ? e.clientY - rect(svg).top : e.clientX - rect(svg).left, far = spots().map((v) => Math.abs(v - p));
+        return far.indexOf(Math.min(...far));
+      },
+      show(i, box, fresh) {
+        if (!svg?.isConnected) svg = svgs()[0];
+        endDraw(chart);
+        const spot = spots()[i], x = Math.round(spot - 0.5) + 0.5, [head, ...cells] = rows[i];
+        const amount = (k) => cells[k] + (unit && known(cells[k]) ? ` ${unit}` : '');
+        if (fresh) {
+          // Under the marks, so the line covers no data.
+          if (!flat) for (const s of svgs()) $('.chart-grid', s).append(S('line', { class: 'm-hair', x1: 0, x2: 0, y1: many ? 0 : 4, y2: $('.baseline', s).getAttribute('y1') }));
+          heads = $$('.panel-value', chart).map((el) => [el, el.textContent]);
+        }
+        $$('.m-hair', chart).forEach((el) => { el.style.transform = `translateX(${x}px)`; });
+        heads.forEach(([el], k) => { el.textContent = k === focal ? amount(k) : cells[k]; });
+
+        clear();
+        const bars = $$('.bar', svg), each = bars.length / rows.length, marks = bars.slice(i * each, (i + 1) * each);
+        const gap = order.length < 2 && !known(cells[focal]), spread = range && known(cells[low]) ? ` · range ${cells[low]} to ${cells[high]}` : '';
+        const words = flat || gap ? [amount(focal)] : order.map((k) => name(k) + cells[k] + spread);
+        box.replaceChildren(h('b', '', head));
+        if (flat || gap) box.append(h(gap ? 'span' : 'b', '', words[0]));
+        else if (!many) box.append(...order.map((k) => {
+          const part = h('span'), dot = h('i'), text = h('span', '', name(k));
+          dot.dataset.role = (order.length < 2 && marks[0]?.dataset.role) || role(k);
+          text.append(h('b', '', cells[k]), spread);
+          part.append(dot, text);
+          return part;
+        }));
+
+        // Over the top edge, if the plot has no free line there.
+        // Clear of the numbers of the value axis, where the box has the room.
+        const s = rect(svg), c = rect(chart), w = box.offsetWidth, room = s.width - w, edge = Math.max(0, Math.min(room, flat || many ? 0 : $('.baseline', svg).getAttribute('x1')));
+        const side = flat ? room : many ? x - w / 2 : x + 10 <= room ? x + 10 : x - 10 - w;
+        put(box, chart, s.left - c.left + Math.max(edge, Math.min(side, room)), rect(many ? svg.closest('.panels') : svg).top - c.top - (flat || many ? box.offsetHeight - (flat ? 6 : -1) : 6));
+
+        for (const line of $$('.series-line', chart)) {
+          // The path holds x and y of each row that has a value.
+          const at = line.getAttribute('d').match(/-?[\d.]+/g).map(Number), j = at.findIndex((v, n) => n % 2 === 0 && Math.abs(v - spot) < 1), tone = line.dataset.role;
+          if (j < 0) continue;
+          // From the end: a panel has only its last point.
+          const point = $$(`.point[data-role="${tone}"]:not(.endpoint-disc)`, line.parentNode).at((j - at.length) / 2);
+          const ring = S('circle', { class: 'm-ring', 'data-role': tone, cx: at[j], cy: at[j + 1], r: (point?.getBBox().width ?? 0) / 2 + 4 });
+          if (point) { point.before(ring); marks.push(point); } else line.after(ring);
+        }
+        // The line stops at the printed value.
+        marks.push(...$$('.value[text-anchor="middle"]', svg).filter((el) => Math.abs(placeOf(el) - spot) < 16));
+        if (i === rows.length - 1) marks.push(...$$('.endpoint-disc', svg));
+        marks.forEach((el) => { el.dataset.snap = ''; });
+        return [head, ...(many ? order.map((k) => name(k) + cells[k]) : words)].join(' · ');
+      },
+      hide() {
+        clear();
+        $$('.m-hair', chart).forEach((el) => el.remove());
+        for (const [el, was] of heads) el.textContent = was;
+      },
+    });
+  }
+
+  /** A meter answers with its two counts in words. */
+  function bindMeter(meter) {
+    const parts = $$('i', meter), { value, max, words = 'in use, free' } = meter.dataset, [used, free] = words.split(', ');
+    follow(meter, meter, {
+      last: 1,
+      where: (e) => {
+        const at = parts.findIndex((el) => { const r = rect(el); return e.clientX < r.right && e.clientY < r.bottom; });
+        return +(parts.length > 1 ? at >= value : at < 0);
+      },
+      show(i, box) {
+        parts.forEach((el, k) => el.toggleAttribute('data-snap', k >= value === !!i));
+        box.replaceChildren(h('b', '', value), `${used} ·`, h('b', '', max - value), free);
+        // On the line of the label, at its free end.
+        const r = rect($('.meter-label', meter)), o = rect(meter);
+        put(box, meter, o.width - box.offsetWidth, r.top - o.top + (r.height - box.offsetHeight) / 2);
+        return `${value} ${used} · ${max - value} ${free}`;
+      },
+      hide: () => unsnap(meter),
+    });
+  }
+
+  /** Sort: the rows go to their new places from where they are. */
+  const sorts = new WeakMap();
+  function sorted({ target: table }) {
+    const rows = [...table.tBodies[0].rows], was = rows.map((el) => rect(el).top);
+    sorts.get(table)?.end();
+    // pieces.js moves the rows in the task of this event.
+    queueMicrotask(() => sorts.set(table, act(rows.map((el, i) => anim(el, { transform: [`translateY(${was[i] - rect(el).top}px)`, 'none'] }, 200)))));
   }
 
   /** The draw is over: the reader took the chart, or it drew again. */
@@ -689,12 +778,14 @@
     voice.style.top = 0;
     document.body.append(voice);
     $$('.chart').forEach(bindScrub);
+    $$('.meter').forEach(bindMeter);
     on(document, 'pieces:draw', redrawn);
     // A tap outside a chart ends its scrub.
     on(document, 'pointerdown', (e) => { for (const chart of scrubs.keys()) if (!chart.contains(e.target)) chart.leaveScrub(); }, { passive: true });
     on(window, 'beforeprint', finish);
     if (rank < 2) return;
 
+    on(document, 'pieces:sort', sorted);
     // iOS applies :active only when the page listens for touches.
     on(document, 'touchstart', () => {}, { passive: true });
     on(document, 'click', (e) => {

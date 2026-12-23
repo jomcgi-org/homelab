@@ -367,7 +367,9 @@
     grid.style.setProperty('--cols', cols);
     const gap = phoneForm.matches ? 12 : 24;
     const width = WIDTH[state.f], height = SCREEN[state.f];
-    const plan = () => ({ width, height, scale: (frames.clientWidth - gap * (cols - 1)) / cols / width });
+    // A screen is never larger than life: its size is part of what the reader judges.
+    grid.style.setProperty('--cell', `${width}px`);
+    const plan = () => ({ width, height, scale: Math.min(1, (frames.clientWidth - gap * (cols - 1)) / cols / width) });
     for (const { d, page, name, key, value } of cells) {
       const open = el('button', { type: 'button', className: 'open', ariaLabel: `Open ${name}` });
       open.addEventListener('click', () => { place = 0; set({ [key]: value, v: 'one' }); });

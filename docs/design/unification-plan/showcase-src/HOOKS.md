@@ -71,13 +71,14 @@ text on a sibling's plane, give the text its own `background` too.
 | Attribute | Values |
 | --- | --- |
 | `data-direction` | your id |
-| `data-page` | `report`, `explainer`, `decision`, `console`, and `story` in round three |
+| `data-page` | `report`, `explainer`, `decision`, `console`, `story` in round three, and `charts` in round five |
 | `data-theme` | `light`, `dark`, or absent (follows the system) |
 | `data-colourway` | `jasper`, `peach`, `russet`, `eosine`. Plate has token values for it. Survey has them too, and uses them only with `data-colours="project"` |
 | `data-colours` | `project`, or absent. Survey only: the page takes the colourway of `data-colourway` |
 | `data-marks` | A list of `marker` and `overprint`, or absent. Survey only, block 4 of its file |
 | `data-motion` | The motion level. See "Motion" |
 | `data-rows` | `sheet`, or absent. A work row of the console opens as a sheet of its own. See "Sheet" |
+| `data-density` | `dense`, or absent. Lower charts, smaller gaps and key values only, for a page that a person opens many times a day. See "Charts on a phone" |
 | `data-embedded` | present on a tall specimen in the explorer grids, where the frame is as tall as its content. A viewport specimen (the One view) does not have it |
 
 Breakpoints: `max-width: 759px` is the phone form, `min-width: 760px` the
@@ -126,8 +127,11 @@ unitless or px.
 | `--chart-bar-share` | share of the slot that bars fill; default 0.72 |
 | `--chart-bar-size` | thickness of a horizontal bar; default 20 |
 | `--chart-height` | default 230 below 480 px of width, else 290 |
+| `--chart-panel-height` | the plot of one small multiple; default 72 below 480 px of width, else 96 |
+| `--chart-values` | `all` prints every value that fits. `key` prints the first, the last, the highest, the lowest and the focal value. If two values would touch, `all` falls back to `key`. With the switch a pair of columns prints its key values at both settings, so that its two names have room. A ranked bar prints each value at both. Without the switch columns and bars print as at `all`, and a line prints its two ends |
+| `--chart-ticks` | `few` keeps every second value line, where that ends on the last one |
 
-The last six are additions to the SPEC list.
+The last nine are additions to the SPEC list.
 
 ## Chart DOM
 
@@ -138,10 +142,12 @@ measures the text.
 ```text
 figure.figure
   figcaption.claim
-  div.chart[data-type="line|bars|paired|hbars"]
+  div.chart[data-type="line|bars|paired|hbars|multiples"]
     div.chart-plot > svg.chart-svg
       g.chart-ground > path
       g.chart-grid   > line.gridline[data-style] line.axis-tick line.baseline line.target
+                       path.range[data-role="focal"]
+                       text.gap, in a gap of the line
       g.chart-marks  > path.bar[data-role]
                        path.series-line[data-role]
                        circle|rect.point[data-role][data-last]  .endpoint-disc
@@ -153,7 +159,20 @@ figure.figure
                        rect.label-tag[data-for="<class of its text>"]
     div.chart-table.vh > table
   p.source
+
+small multiples, in div.chart-plot:
+  div.panels > div.panel[data-role] > p.panel-head > span.panel-name  b.panel-value
+                                      div > svg.chart-svg > path.range[data-role]
+  p.chart-scale, or in div.panels if the last row has a free place
+
+table with bars:
+  table.table[data-bars] > th[data-bar] > button.sort
+                           td > span.cell > span.cell-num  span.cell-track > i.cell-bar
 ```
+
+`[data-thin]` marks a category or a value that is in the drawing for the
+scripts and not printed. A category thins out if two would touch: the first and
+the last always print, and the rest stand at an even step.
 
 `data-role` is `focal`, `comparison` or `ink`. A bar can also be `both`: the
 part of a column that a pair shares. It is not a series. Each `.label-tag` is a rect
@@ -415,7 +434,7 @@ them, except the first two.
 | `[data-slide]`, `[data-slide-from]`, `.m-ghost` | The selected look goes from one tab or segment to another |
 | `[data-fold="open"]`, `[data-fold="close"]` | A row or a payload opens or closes |
 | `.m-count`, `.m-digit`, `.m-strip`, `.m-before` | A number rolls. The final text stays for assistive technology |
-| `.chart[data-scrub]`, `[data-snap]` on a mark | The reader scrubs a chart. The other marks go to 35%. The tag of a note shows in the paper colour, so the note masks the crosshair under it |
+| `.chart[data-scrub]`, `.meter[data-scrub]`, `[data-snap]` on a mark | The reader scrubs a chart or a meter. The other marks go to 35%. The tag of a note, of a series name and of the words of a gap shows in the paper colour, and a printed value gets a wider halo, so each masks the crosshair under it |
 | `.m-hair`, `.m-ring`, `.m-readout` | The crosshair, the ring on a point and the value box |
 | `.m-route` | The reading route, `lively` only, not in an embedded page |
 
@@ -440,6 +459,7 @@ them, except the first two.
 | Hook | Meaning |
 | --- | --- |
 | `pieces:draw` event on `.chart`, bubbles | The chart has new marks |
+| `pieces:sort` event on a `table[data-sort]`, bubbles | The rows go to a new order in this task. The layer reads their places, then slides them |
 | `pieces:show` event on `document` | The fonts are ready and the page shows |
 | `Pieces.placeCues()` | Puts the scroll cues in place again |
 | `Pieces.cuesIn(el)` | The scroll cues that belong to an element |
@@ -462,7 +482,7 @@ run the report again with those marks, and the story checks run the story
 again with them. Survey names `marker overprint`. Both runs fail on a
 page whose shared part of a pair has no fill, or does not follow its two bars.
 
-`film.mjs <page> <level>` takes `--at arrive|chart|route|tabs|unfold|dispatch|scrub`,
+`film.mjs <page> <level>` takes `--at arrive|chart|route|tabs|unfold|dispatch|scrub|table`,
 `--theme`, `--width`, `--n` (which chart or route) and `--direction`. It writes
 `../evidence/motion-<page>-<level>-<at>.webp`.
 
@@ -691,4 +711,94 @@ node film.mjs --sheet open --width 1360
 - The row and the head of the sheet have different fonts. Their words change
   over in about 60 ms, when the copy of the row is at the head. For that time
   a reader sees both.
+- The checks ran in headless Chromium only.
+
+## Charts on a phone
+
+The page `content/charts.html` shows each chart form of the house at 390 px. A
+page author writes a table and attributes, with no script and no style. The
+text above the table is `figcaption.claim`, and the text under it is
+`p.source`.
+
+### Author contract
+
+| Form | Markup | What it draws |
+| --- | --- | --- |
+| Line | `data-chart="line"` | One line. `data-target`, `data-target-label`, `data-note-at` and `data-note` add a target and a note |
+| Line with a range | and `data-range="Low High"`, the names of two columns | One band in the tint of the focal hue, under the line. The two columns are not series: they have no label and no point |
+| Columns | `data-chart="bars"`, with `data-focal-at="Wed"` for one focal column | The other columns are ink |
+| Pairs | `data-chart="paired"` with `data-focal` | Two series. `data-label` on a head gives the label, which stands on a leader over one bar of its series |
+| Ranked bars | `data-chart="hbars"` with `data-focal` | The author puts the rows in order |
+| Small multiples | `data-chart="multiples"` with `data-focal` | One panel for each column, all on one scale from zero. Each head has the name and the last value. A tint fills the place from the line down to zero. Two panels a row on a phone, and more from 150 px each. One line gives the scale, and it takes a free place in the last row if there is one |
+| Meter | `div.meter[data-value][data-max]` | `data-words="in use, free"` gives the two words of its answer |
+| Table with bars | `table.table[data-bars]`, `th[data-bar]`, `tr[data-focal]` | A number and its bar in one cell |
+| Sort | `data-sort` on that table | Each head is a button. The first press puts the largest number first, or A to Z. The second press reverses |
+
+`data-unit` gives the unit. A cell that is not a number, such as `no data`, is a
+gap: the line and its range stop there and start again after it. The words of
+the cell stand in the gap, if they fit between the two points. Write the rows of
+a table in the order in which the first reader wants them.
+
+### Touch
+
+Touch needs a motion level: `still` or higher. The sort needs none.
+
+| Form | Finger | Keys | Answer |
+| --- | --- | --- | --- |
+| Line, columns, pairs | A tap or a sideways drag | Left, Right, Home, End | Each series at that place, clear of the numbers of the value axis |
+| Line with a range | The same | The same | "median 5 · range 2 to 8", or the text of the cell at a gap |
+| Ranked bars | A tap on a row | Up, Down, Home, End | The name and the value, over the top edge of the frame |
+| Small multiples | A tap or a sideways drag in a panel | Left, Right, Home, End | One line in every panel. The category is over the top edge, and each head has its value there |
+| Meter | A tap | Left, Right | "22 in use · 8 free" |
+| Table with bars | A tap on a head | Enter, Space | The rows slide in 200 ms, and cut at `still`. `aria-sort` and a live region give the order |
+
+A vertical drag scrolls the page. Escape or a tap outside ends an answer. A live
+region says each one. An answer stays 4 px or more inside the window, also if
+an edge of the window cuts its plot. Tab puts a plot 36 px or more from each
+edge of the window.
+
+### Density
+
+`data-density="dense"` on the root sets the switches of `pieces.css`. A
+direction can add its own gaps, as Survey does.
+
+| At 390 px | Report | Dense |
+| --- | --- | --- |
+| Line, columns, pairs | 230 px | 150 px |
+| Ranked bar | 38 px a row | 28 px a row |
+| Panel of small multiples | 72 px | 44 px |
+| Values of a line and of columns | Every value that fits | Key values |
+| Values of a pair | Key values | Key values |
+| Values of a ranked bar | Each value | Each value |
+
+No text goes under its floor: 12 px for a tick and 14 px for the rest.
+
+### Survey
+
+Block 7 of `directions/survey.css` holds the rules of the page. The contrast
+goes down from the focal data to the target, the context and the value lines.
+The block sets `--context` for the ink marks, `--range-tint` for the band and
+`--range-ink` for the tint of an ink panel. It applies to `data-page="charts"`
+only.
+
+### Verify and film
+
+```sh
+node verify.mjs survey --charts         # the chart sheet, and 2 contact sheets
+node verify.mjs survey --prove-charts   # plant 43 faults: each check must see its own
+node film.mjs charts plotted --at chart --n 6                         # the panels draw
+node film.mjs charts plotted --at table                               # the bars grow, a sort runs
+node film.mjs charts plotted --at scrub --n 3 --rows "3 4 5 6 7 10"   # over the gap
+node film.mjs charts plotted --at scrub --n 6 --rows "1 2 3 4 5"      # in the panels
+```
+
+### Known limits
+
+- The value axis of a line can start above zero. Columns, bars, panels and
+  table bars start at zero.
+- A panel shares its scale with the others, so a small series is almost flat.
+- A pair of columns prints no value of its comparison series. A touch gives it.
+- The words of a gap do not print if they are wider than the gap.
+- A chart that answers a touch takes a sideways drag. A sideways scroll of the
+  page cannot start on it.
 - The checks ran in headless Chromium only.

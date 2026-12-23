@@ -11,6 +11,9 @@
 //        and on the story page: step | scene | steps
 //        scene: the scroll from one scene to the next, --n 2 for the second.
 //        steps: each step at rest, in one strip
+//        and on the chart sheet: table, the bars grow and then a sort runs
+//   --rows "4 5 6"                with --at scrub: these rows, in this order
+//   --density dense               the dense form of the chart sheet
 //   --marks "marker overprint"    sets data-marks on the root
 //   --n 2         the second chart or route of the page
 //   --direction   another direction; the default is survey
@@ -58,6 +61,10 @@ try {
       window[name] = (fn, ms, ...more) => real((...a) => window.filmed || fn(...a), ms, ...more);
     }
   });
+  // The chart sheet has the marks and the colours of its round.
+  if (page === 'charts') await tab.evaluateOnNewDocument((all) => {
+    new MutationObserver((_, eye) => { if (document.documentElement) { eye.disconnect(); for (const [k, v] of Object.entries(all)) document.documentElement.setAttribute(k, v); } }).observe(document, { childList: true });
+  }, { 'data-marks': 'marker overprint', 'data-colours': 'project', ...(options.density && { 'data-density': options.density }) });
   if (options.marks) await tab.evaluateOnNewDocument((marks) => {
     new MutationObserver((_, eye) => { if (document.documentElement) { eye.disconnect(); document.documentElement.dataset.marks = marks; } }).observe(document, { childList: true });
   }, options.marks);
@@ -72,7 +79,7 @@ try {
   await tab.goto(`${pathToFileURL(path.join(ROOT, 'dist', `${direction}-${page}.html`))}${query}`, { waitUntil: 'load' });
   await tab.evaluate(() => document.fonts.ready);
 
-  const target = { chart: '.chart', route: 'ol.steps, ol.timeline', tabs: '.tabs', unfold: '[role=tabpanel]:not([hidden]) .row, .payload', dispatch: '.actionbar', scrub: '.chart' }[at];
+  const target = { chart: '.chart', route: 'ol.steps, ol.timeline', tabs: '.tabs', unfold: '[role=tabpanel]:not([hidden]) .row, .payload', dispatch: '.actionbar', scrub: '.chart', table: '.table[data-bars]' }[at];
   if (target) {
     await tab.evaluate(async (sel, i) => {
       Motion.finish();
@@ -137,6 +144,18 @@ try {
       }
       await shoot('the list');
     }
+  } else if (at === 'scrub' && options.rows) {
+    await tab.evaluate((i) => document.querySelectorAll('.chart-plot')[i].focus(), nth);
+    for (const row of options.rows.split(' ').map(Number)) {
+      await tab.keyboard.press('Home');
+      for (let i = 1; i < row; i++) await tab.keyboard.press('ArrowRight');
+      await new Promise((r) => setTimeout(r, 300));
+      await shoot(await tab.evaluate(() => [...document.querySelectorAll('body > [aria-live]')].map((e) => e.textContent).join('').slice(0, 34)));
+    }
+  } else if (at === 'table') {
+    for (const ms of [0, 120, 240, 640]) { await tab.evaluate((t) => Motion.seek(t), ms); await shoot(`${ms} ms`); }
+    await tab.evaluate(async () => { Motion.finish(); document.querySelectorAll('.table[data-bars] .sort')[1].click(); await null; await null; Motion.seek(0); });
+    for (const ms of [0, 60, 120, 200]) { await tab.evaluate((t) => Motion.seek(t), ms); await shoot(`sort, ${ms} ms`); }
   } else if (at === 'scrub') {
     await tab.evaluate((i) => document.querySelectorAll('.chart-plot')[i].focus(), nth);
     for (const key of ['Home', 'ArrowRight', 'ArrowRight', 'End']) {
@@ -210,7 +229,7 @@ try {
     data = await sheet.screenshot({ type: 'webp', quality });
     if (data.length <= LIMIT) break;
   }
-  const more = [direction !== 'survey' && direction, theme !== 'light' && theme, width !== 390 && width, options.marks && 'marks', nth && options.n].filter(Boolean).map((x) => `-${x}`).join('');
+  const more = [direction !== 'survey' && direction, theme !== 'light' && theme, width !== 390 && width, options.marks && 'marks', options.density, nth && options.n].filter(Boolean).map((x) => `-${x}`).join('');
   const file = path.join(EVIDENCE, options.sheet ? `motion-sheet-${options.sheet}${more}.webp` : `motion-${page}-${level}-${at}${more}.webp`);
   await mkdir(EVIDENCE, { recursive: true });
   await writeFile(file, data);

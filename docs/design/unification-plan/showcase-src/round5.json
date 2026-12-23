@@ -1,0 +1,69 @@
+{
+  "base": "survey",
+  "file": "survey-round-5",
+  "title": "Survey, round five: charts on a phone",
+  "search": "An explorer of one page design, called Survey, that shows eight chart forms on a phone: a line, columns, a line with a range, paired columns, ranked bars, small multiples, a meter and a sortable table with bars. Each chart answers a touch. Choose a density (report or console), light or dark, and phone or desktop. All content is sample data.",
+  "pages": [
+    "charts"
+  ],
+  "round": {
+    "noun": "density",
+    "plural": "densities",
+    "count": "two",
+    "start": "report",
+    "startWide": "ten",
+    "store": "showcase-round5-shortlist",
+    "motion": true,
+    "labels": {
+      "ruleChanges": "Rule change it needs",
+      "type": "Numbers",
+      "lineage": "Taken from"
+    },
+    "gridNote": "First screens of the chart sheet at each density. Choose one to open it, then touch a chart."
+  },
+  "variants": [
+    {
+      "id": "report",
+      "number": "A",
+      "name": "Report",
+      "attrs": {
+        "data-motion": "plotted",
+        "data-marks": "marker overprint",
+        "data-colours": "project"
+      },
+      "thesis": "Charts with room. Each chart prints every value that fits, so a reader needs no touch to read a number.",
+      "moves": [
+        "A line, a set of columns and a pair of columns are 230 px high on a phone. A ranked bar takes 38 px.",
+        "Each value stands at its mark. If two values would touch, the chart prints only its key values. A pair of columns always does, so that the names of its two series have room.",
+        "A chart draws once, in 700 ms, when it comes into view. The text on the first screen is there within 350 ms."
+      ],
+      "bestFor": "A page that shares information with a person who sees it once or twice.",
+      "weakestAt": "Length. The eight figures take 3,891 px at 390 px, and a phone screen shows between one and two of them.",
+      "ruleChanges": "A chart prints its values by one rule. The contrast goes down from the focal data to the target, the context and the value lines.",
+      "type": "Figures are 344 to 461 px high on a phone, and 173 px for the meter.",
+      "lineage": "The report of round three, with its marks and its colours. The panels on one scale come from Tufte."
+    },
+    {
+      "id": "console",
+      "number": "B",
+      "name": "Console",
+      "attrs": {
+        "data-motion": "quiet",
+        "data-marks": "marker overprint",
+        "data-colours": "project",
+        "data-density": "dense"
+      },
+      "thesis": "The same charts for a page that a person opens many times a day. More figures on a screen, fewer numbers, and nothing draws.",
+      "moves": [
+        "A line, a set of columns and a pair of columns are 150 px high on a phone. A ranked bar takes 28 px.",
+        "A line and a set of columns print only their key values: the first, the last, the highest, the lowest and the focal one. A ranked bar keeps each value. Every second value line goes.",
+        "A touch gives each value that is not printed, in the same frame. Nothing moves until the reader does."
+      ],
+      "bestFor": "A console page, where the reader knows the charts and looks for a change.",
+      "weakestAt": "A first visit. The reader must touch a line or a set of columns for most of its numbers, and a small change is harder to see at 150 px.",
+      "ruleChanges": "One root attribute sets the density. No text is under its floor: 12 px for a tick, 14 px for the rest.",
+      "type": "Figures are 250 to 341 px high on a phone, and 161 px for the meter. The page is 3,114 px, one fifth less than the report.",
+      "lineage": "The console of round four, at the Quiet level."
+    }
+  ]
+}

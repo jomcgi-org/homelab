@@ -138,8 +138,9 @@ what they know. Each piece has one job.
 | Timeline | `ol.timeline` > `li` > `time`, `h3`, `p` | Dated events. |
 | Compare | `div.compare` > `article.option[.pick]` > `h3`, `p.option-sub`, `ul.pros` / `ul.cons` > `li` | 2 to 4 options, the pick first. The pick carries the visible word "Recommended". Pros and cons carry a + or − mark as text. |
 | Table | `div.table-wrap[tabindex=0]` > `table.table` | `thead` with `th scope=col`; `td.num` for numbers (tabular, right-aligned). At 390 px a table of more than 3 columns either scrolls in its box or, with `table.table.stack`, turns each row into a labelled record. |
+| Table with bars | `table.table[data-bars][data-sort]` > `th[data-bar]`, `tr[data-focal]` | A visible table. A `data-bar` column shows each number with a bar from zero, in proportion to the largest number of the column. `data-sort` makes each head a button that sorts. Without script it is a plain table. |
 | Figure | `figure.figure` > `figcaption.claim`, the chart or flow, `p.source` | `claim` is the finding with numbers. `source` holds source, metric, units, as-of. |
-| Chart | `table.table[data-chart="line|bars|hbars|paired"][data-focal][data-target][data-target-label][data-note-at][data-note]` | **A chart is a table.** `pieces.js` reads the table, draws an SVG at true pixel size beside it and keeps the table for assistive technology. Without script the reader gets the table. Roles: `data-focal` names the focal row or series; a second series is Comparison; everything else is ink. |
+| Chart | `table.table[data-chart="line|bars|hbars|paired|multiples"][data-focal][data-focal-at][data-range][data-unit][data-target][data-target-label][data-note-at][data-note]` | **A chart is a table.** `pieces.js` reads the table, draws an SVG at true pixel size beside it and keeps the table for assistive technology. Without script the reader gets the table. Roles: `data-focal` names the focal row or series; a second series is Comparison; everything else is ink. |
 | Flow | `ol.flow[data-dir="auto"]` > `li.node[data-role="focal|plain|future"]` (`span.node-name`, optional `span.node-note`), and `li.edge` (`span` verb) between nodes; a boundary is `li.group[aria-label]` > `ol` | CSS only. Top to bottom on a phone, left to right with wrap on desktop. Every edge has a verb. At most 12 nodes. |
 | Key | `table.key` | `Key | Part` rows for numbered callouts in a flow or chart. |
 | Code | `pre.code[tabindex=0]` > `code`, optional `data-title` | Scrolls inside its box. 14 px. |
@@ -332,6 +333,26 @@ A callout and the foot close the page.
 | 3 | Horizontal bars: median minutes per stage | Two: Review in focus, then the whole figure |
 
 HOOKS.md "Story" has the author contract.
+
+### 6.6 Charts: "Chart sheet"
+
+Round five only. Title: **Review rounds fell to 1.4. Eight charts show the
+week.** Lede: "Each chart answers one question. Touch a chart to read its
+values." The numbers agree with the report and the story. Each figure has a
+claim of 8 to 14 words, one chart and one source line.
+
+| Section | Figure | Data |
+| --- | --- | --- |
+| Against time | Line with a target and one note | Review rounds per merged PR, weeks 47 to 51 |
+| | Columns, one focal | Merged PRs per day, 15 to 21 Dec |
+| | Line with a range and one gap | Median, low and high wait in minutes, 12 to 21 Dec. 16 Dec has no data |
+| Against a peer | Pairs | Merged PRs per day, this week and last week |
+| | Ranked bars | Queue hours lost, by cause |
+| | Small multiples | Median minutes per stage, weeks 47 to 51. The last week adds up to 31, as in the explainer |
+| Against a whole | Meter | 22 of 30 slots |
+| Exact numbers | Table with bars | Six work types: merged PRs (148 in all), review rounds, median wait |
+
+HOOKS.md "Charts on a phone" has the author contract.
 
 ## 7. The ten directions
 
@@ -808,7 +829,9 @@ built.
   Connection (Live, Offline).
 - **Grids.** Four pages and Ten directions show first screens: two columns on
   a phone, four across from 560 px. A tap opens One and browser Back returns
-  to the grid. Two specimens load at a time, near the screen.
+  to the grid. Two specimens load at a time, near the screen. A first screen
+  is never larger than life: a wide window with few specimens shows each at
+  its own size, in the middle.
 - **Desktop.** From 1180 px the default theme is Both: a light and a dark
   390 by 844 device beside the facts sheet, with linked scroll.
 - **Reading place.** A change of direction keeps the reader at the same
@@ -854,6 +877,13 @@ built.
   900 px high at most, shown at a scale. A sheet needs a window of its own,
   and a tall specimen has none. `build.mjs` writes `../survey-round-4.html`
   and `dist/survey-round-4-artifact.html`.
+- **Round five.** `round5.json` shows one page, the chart sheet, at two
+  densities. A Report runs at `plotted` and prints every value that fits.
+  B Console has `data-density="dense"` on the root, runs at `quiet` and prints
+  key values on a line and on columns. On a phone the round starts in the One
+  view at A, and on a wide window with the first screens of both at 390 px,
+  so that the two heights of a chart compare at their own size. `build.mjs`
+  writes `../survey-round-5.html` and `dist/survey-round-5-artifact.html`.
 - The explorer itself passes section 3 at 360 px.
 
 ## 9. Rule changes a direction needs (state them in the explorer)
@@ -913,6 +943,11 @@ screen holds, and reduced motion gives `still`. `verify.mjs <direction>
 state of the figure at each step, the share of the window that the pinned
 figure takes, one move for each property on a fast scroll, and the plain
 document in print, in a tall frame, in a low window and without script.
+`verify.mjs <direction> --charts` checks the chart sheet at both densities:
+the fit of each text, the length of each mark against its number, the order of
+the contrasts, the values rule, touch, sort, keys, motion, print, the page
+without script and the round file. `--prove-charts` plants one fault at a time
+and asks that the right check sees it.
 
 Write `verify-report.json` and a contact sheet per direction
 (`../evidence/showcase-<id>.webp`: the four pages at 390 px, light and dark)

@@ -64,13 +64,18 @@
 /* Scrub: every level */
 
 [data-motion] {
-  .chart:is([data-type="line"], [data-type="bars"], [data-type="paired"]) .chart-plot { touch-action: pan-y; -webkit-tap-highlight-color: transparent; }
-  .chart[data-scrub] :is(.bar, .point):not([data-snap]) { opacity: 0.35; }
-  .chart[data-scrub] [data-for="note"] { display: block; fill: var(--chart-paper, var(--ground)); }
+  /* Tab leaves room for the readout at an edge of the window. */
+  .chart-plot, .meter { touch-action: pan-y; -webkit-tap-highlight-color: transparent; scroll-margin-block: calc(var(--u) * 9); }
+  .meter { position: relative; }
+  .chart[data-scrub] :is(.bar, .point):not([data-snap]), .meter[data-scrub] i:not([data-snap]) { opacity: 0.35; }
+  .chart[data-scrub] :is([data-for="note"], [data-for="gap"], [data-for="series-label"]) { display: block; fill: var(--chart-paper, var(--ground)); }
+  .value[data-snap] { stroke-width: 9px; }
+  .chart-svg:has(.range) .value[data-snap] { stroke: var(--range-tint); }
 }
 .m-hair { stroke: var(--ink); stroke-width: 1px; }
 .m-ring { fill: var(--chart-paper, var(--ground)); stroke: var(--focal); stroke-width: 2px; }
 .m-ring[data-role="comparison"] { stroke: var(--comparison); }
+.m-ring[data-role="ink"] { stroke: var(--line); }
 .m-readout {
   position: absolute;
   left: 0;
@@ -92,9 +97,11 @@
   pointer-events: none;
 }
 .m-readout > span { display: inline-flex; align-items: center; gap: calc(var(--u) * 1.5); }
+.meter > .m-readout { gap: 0.5ch; }
 .m-readout b { font-weight: 600; }
 .m-readout i { width: 8px; height: 8px; background: var(--focal); }
 .m-readout i[data-role="comparison"] { background: var(--comparison); }
+.m-readout i[data-role="ink"] { background: var(--line); }
 
 /* Moves that need no script */
 
@@ -107,8 +114,8 @@
     .btn { transition: opacity var(--t-fast), transform var(--t-base) var(--e-spring); }
     .seg button { transition: transform var(--t-base) var(--e-spring); }
     :is(.btn, .seg button):active:not(:disabled) { transform: scale(var(--m-press-scale)); transition-duration: var(--t-press); transition-timing-function: var(--e-out); }
-    :is(summary, [role="tab"]) { transition: background-color var(--t-fast) var(--e-out); }
-    :is(summary, [role="tab"]):active { background-color: var(--band); transition-duration: 0s; }
+    :is(summary, [role="tab"], .sort) { transition: background-color var(--t-fast) var(--e-out); }
+    :is(summary, [role="tab"], .sort):active { background-color: var(--band); transition-duration: 0s; }
     .toggle input:checked::before { animation: m-check calc(180ms * var(--m-scale, 1)) var(--e-spring); }
 
     .chev { transition: transform var(--t-base) var(--e-out); }
@@ -117,7 +124,7 @@
 
     [data-sync="syncing"] .sync-mark { animation: m-pulse calc(900ms * var(--m-scale, 1)) ease-in-out infinite; }
 
-    .chart-svg :is(.bar, .point) { transition: opacity var(--t-fast); }
+    :is(.chart-svg :is(.bar, .point), .meter-cells i) { transition: opacity var(--t-fast); }
     :is(.m-hair, .m-readout) { transition: transform calc(90ms * var(--m-scale, 1)) var(--e-out); }
   }
 }

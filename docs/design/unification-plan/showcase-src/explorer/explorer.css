@@ -124,7 +124,7 @@ kbd { font: inherit; padding: 0 4px; border: 1px solid var(--rule); border-radiu
 .cap .cap-mark { font-weight: 600; color: var(--fg); }
 
 /* The grid of scaled first screens: pages or directions. */
-.grid { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 20px 12px; }
+.grid { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, var(--cell, 1fr))); justify-content: center; gap: 20px 12px; }
 .grid .cap { justify-content: space-between; }
 .grid .frame, .strip .frame { outline: 1px solid var(--rule); }
 

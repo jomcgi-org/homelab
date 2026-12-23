@@ -1,0 +1,168 @@
+<main class="page" data-page="charts">
+  <header class="hero">
+    <p class="kicker" data-no="6"><span class="kicker-name">Chart sheet</span> <span class="kicker-rev">rev 22 Dec</span></p>
+    <h1>Review rounds fell to <em>1.4</em>. Eight charts show the week.</h1>
+    <p class="lede">Each chart answers one question. Touch a chart to read its values.</p>
+    <dl class="meta">
+      <div data-k="period"><dt>Period</dt><dd>15–21 Dec 2026</dd></div>
+      <div data-k="as-of"><dt>As of</dt><dd>22 Dec, 08:00 UTC</dd></div>
+    </dl>
+  </header>
+
+  <section class="section">
+    <div class="section-head"><h2>Against time</h2><span class="head-fact">what changed</span></div>
+    <div class="section-body">
+      <div class="grid two">
+        <figure class="figure">
+          <figcaption class="claim">Review rounds per PR fell under the 1.5 target in week 51</figcaption>
+          <table class="table" data-chart="line" data-focal="Rounds" data-target="1.5" data-target-label="target 1.5" data-note-at="W49" data-note="severity rule narrowed">
+            <caption>Median review rounds per merged PR, by week</caption>
+            <thead><tr><th scope="col">Week</th><th scope="col" class="num">Rounds</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">W47</th><td class="num">2.6</td></tr>
+              <tr><th scope="row">W48</th><td class="num">2.1</td></tr>
+              <tr><th scope="row">W49</th><td class="num">1.9</td></tr>
+              <tr><th scope="row">W50</th><td class="num">1.7</td></tr>
+              <tr><th scope="row">W51</th><td class="num">1.4</td></tr>
+            </tbody>
+          </table>
+          <p class="source">Source: factory delivery database · Median review rounds per merged PR · Weeks 47–51, 2026</p>
+        </figure>
+        <figure class="figure">
+          <figcaption class="claim">Wednesday was the best day: 31 PRs merged</figcaption>
+          <table class="table" data-chart="bars" data-focal-at="Wed">
+            <caption>Merged PRs per day</caption>
+            <thead><tr><th scope="col">Day</th><th scope="col" class="num">Merged PRs</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Mon</th><td class="num">24</td></tr>
+              <tr><th scope="row">Tue</th><td class="num">27</td></tr>
+              <tr><th scope="row">Wed</th><td class="num">31</td></tr>
+              <tr><th scope="row">Thu</th><td class="num">27</td></tr>
+              <tr><th scope="row">Fri</th><td class="num">18</td></tr>
+              <tr><th scope="row">Sat</th><td class="num">12</td></tr>
+              <tr><th scope="row">Sun</th><td class="num">9</td></tr>
+            </tbody>
+          </table>
+          <p class="source">Source: factory delivery database · Merged PRs per day · 15–21 Dec 2026</p>
+        </figure>
+      </div>
+      <figure class="figure">
+        <figcaption class="claim">Median wait fell to 4 min, and its spread narrowed to 2 to 6</figcaption>
+        <table class="table" data-chart="line" data-focal="Median" data-range="Low High" data-unit="min">
+          <caption>Wait before work starts, in minutes, by day</caption>
+          <thead><tr><th scope="col">Day</th><th scope="col" class="num">Median</th><th scope="col" class="num">Low</th><th scope="col" class="num">High</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">12 Dec</th><td class="num">9</td><td class="num">4</td><td class="num">14</td></tr>
+            <tr><th scope="row">13 Dec</th><td class="num">8</td><td class="num">4</td><td class="num">13</td></tr>
+            <tr><th scope="row">14 Dec</th><td class="num">8</td><td class="num">3</td><td class="num">12</td></tr>
+            <tr><th scope="row">15 Dec</th><td class="num">7</td><td class="num">3</td><td class="num">11</td></tr>
+            <tr><th scope="row">16 Dec</th><td class="num">no data</td><td class="num">no data</td><td class="num">no data</td></tr>
+            <tr><th scope="row">17 Dec</th><td class="num">6</td><td class="num">3</td><td class="num">9</td></tr>
+            <tr><th scope="row">18 Dec</th><td class="num">5</td><td class="num">2</td><td class="num">8</td></tr>
+            <tr><th scope="row">19 Dec</th><td class="num">5</td><td class="num">2</td><td class="num">7</td></tr>
+            <tr><th scope="row">20 Dec</th><td class="num">4</td><td class="num">2</td><td class="num">6</td></tr>
+            <tr><th scope="row">21 Dec</th><td class="num">4</td><td class="num">2</td><td class="num">6</td></tr>
+          </tbody>
+        </table>
+        <p class="source">Source: factory delivery database · Wait in minutes, median and range · 12–21 Dec 2026</p>
+      </figure>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>Against a peer</h2><span class="head-fact">what differs</span></div>
+    <div class="section-body">
+      <div class="grid two">
+        <figure class="figure">
+          <figcaption class="claim">Midweek carried the gain: 31 merged on Wednesday against 20 a week before</figcaption>
+          <table class="table" data-chart="paired" data-focal="This week">
+            <caption>Merged PRs per day, this week and last week</caption>
+            <thead><tr><th scope="col">Day</th><th scope="col" class="num" data-label="last week 125">Last week</th><th scope="col" class="num" data-label="this week 148">This week</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Mon</th><td class="num">19</td><td class="num">24</td></tr>
+              <tr><th scope="row">Tue</th><td class="num">22</td><td class="num">27</td></tr>
+              <tr><th scope="row">Wed</th><td class="num">20</td><td class="num">31</td></tr>
+              <tr><th scope="row">Thu</th><td class="num">21</td><td class="num">27</td></tr>
+              <tr><th scope="row">Fri</th><td class="num">20</td><td class="num">18</td></tr>
+              <tr><th scope="row">Sat</th><td class="num">13</td><td class="num">12</td></tr>
+              <tr><th scope="row">Sun</th><td class="num">10</td><td class="num">9</td></tr>
+            </tbody>
+          </table>
+          <p class="source">Source: factory delivery database · Merged PRs per day · 8–21 Dec 2026</p>
+        </figure>
+        <figure class="figure">
+          <figcaption class="claim">Lock-file conflicts cost 6.2 of 11.4 queue hours lost</figcaption>
+          <table class="table" data-chart="hbars" data-focal="Lock-file conflicts" data-unit="h">
+            <caption>Queue hours lost, by cause</caption>
+            <thead><tr><th scope="col">Cause</th><th scope="col" class="num">Hours lost</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Lock-file conflicts</th><td class="num">6.2</td></tr>
+              <tr><th scope="row">Flaky test retries</th><td class="num">2.1</td></tr>
+              <tr><th scope="row">Reviewer rate limit</th><td class="num">1.7</td></tr>
+              <tr><th scope="row">Base drift rebases</th><td class="num">0.9</td></tr>
+              <tr><th scope="row">Other</th><td class="num">0.5</td></tr>
+            </tbody>
+          </table>
+          <p class="source">Source: factory delivery database · Queue hours lost by cause · 15–21 Dec 2026</p>
+        </figure>
+      </div>
+      <figure class="figure">
+        <figcaption class="claim">Review time fell by half in five weeks. The other stages held</figcaption>
+        <table class="table" data-chart="multiples" data-focal="Review" data-unit="min">
+          <caption>Median minutes per stage, by week</caption>
+          <thead><tr><th scope="col">Week</th><th scope="col" class="num">Claim</th><th scope="col" class="num">Build</th><th scope="col" class="num">Check</th><th scope="col" class="num">Review</th><th scope="col" class="num">Land</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">W47</th><td class="num">1</td><td class="num">9</td><td class="num">8</td><td class="num">29</td><td class="num">2</td></tr>
+            <tr><th scope="row">W48</th><td class="num">1</td><td class="num">8</td><td class="num">7</td><td class="num">24</td><td class="num">2</td></tr>
+            <tr><th scope="row">W49</th><td class="num">1</td><td class="num">9</td><td class="num">8</td><td class="num">20</td><td class="num">1</td></tr>
+            <tr><th scope="row">W50</th><td class="num">1</td><td class="num">8</td><td class="num">7</td><td class="num">17</td><td class="num">1</td></tr>
+            <tr><th scope="row">W51</th><td class="num">1</td><td class="num">8</td><td class="num">7</td><td class="num">14</td><td class="num">1</td></tr>
+          </tbody>
+        </table>
+        <p class="source">Source: factory delivery database · Median minutes per stage · Weeks 47–51, 2026</p>
+      </figure>
+    </div>
+  </section>
+
+  <div class="split">
+    <section class="section">
+      <div class="section-head"><h2>Against a whole</h2><span class="head-fact">how full</span></div>
+      <div class="section-body">
+        <figure class="figure">
+          <figcaption class="claim">The floor ran at 73% of its slots: 22 of 30 in use</figcaption>
+          <div class="meter" data-value="22" data-max="30" data-unit="slots"><p class="meter-label"><b>22 of 30</b> slots in use, 8 free</p></div>
+          <p class="source">Source: factory delivery database · Work slots in use · 22 Dec 2026, 08:00 UTC</p>
+        </figure>
+      </div>
+    </section>
+    <section class="section">
+      <div class="section-head"><h2>Exact numbers</h2><span class="head-fact">sort a column</span></div>
+      <div class="section-body">
+        <figure class="figure">
+          <figcaption class="claim">Dependency bumps merged the most PRs, with the fewest review rounds</figcaption>
+          <table class="table" data-bars data-sort>
+            <thead><tr><th scope="col">Work</th><th scope="col" class="num" data-bar>PRs merged</th><th scope="col" class="num">Review rounds</th><th scope="col" class="num" data-bar>Median wait</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Feature</th><td class="num">31</td><td class="num">1.9</td><td class="num">6</td></tr>
+              <tr><th scope="row">Fix</th><td class="num">38</td><td class="num">1.5</td><td class="num">4</td></tr>
+              <tr><th scope="row">Docs</th><td class="num">17</td><td class="num">1.1</td><td class="num">3</td></tr>
+              <tr data-focal><th scope="row">Deps</th><td class="num">41</td><td class="num">1.0</td><td class="num">2</td></tr>
+              <tr><th scope="row">Infra</th><td class="num">12</td><td class="num">1.8</td><td class="num">7</td></tr>
+              <tr><th scope="row">Test</th><td class="num">9</td><td class="num">1.3</td><td class="num">4</td></tr>
+            </tbody>
+          </table>
+          <p class="source">Source: factory delivery database · Work types, wait in minutes · 15–21 Dec 2026</p>
+        </figure>
+      </div>
+    </section>
+  </div>
+
+  <footer class="foot">
+    <dl class="prov">
+      <div><dt>Source</dt><dd>Factory delivery database</dd></div>
+      <div><dt>Metric</dt><dd>Merged PRs, review rounds, minutes of wait and of each stage</dd></div>
+      <div><dt>As of</dt><dd>22 Dec 2026, 08:00 UTC</dd></div>
+      <div><dt>Made by</dt><dd>Bosun</dd></div>
+    </dl>
+  </footer>
+</main>

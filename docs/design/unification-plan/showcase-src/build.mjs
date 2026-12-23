@@ -2,7 +2,7 @@
 // Builds ../showcase.html (one self-contained file), the standalone
 // specimens in dist/ and dist/showcase-artifact.html, the same explorer for a
 // host that frames it at a fixed size. Then one page for each later round
-// (round2.json, round3.json, round4.json). See HOOKS.md "Build and verify".
+// (round2.json to round5.json). See HOOKS.md "Build and verify".
 //   node build.mjs            build everything
 //   node build.mjs ink manual write only the dist/ specimens of these directions
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -15,9 +15,9 @@ const read = (...p) => readFile(path.join(ROOT, ...p), 'utf8');
 
 const PAGES = ['report', 'explainer', 'decision', 'console'];
 /** Pages that only a later round shows. Each is built when its file exists. */
-const MORE_PAGES = ['story'];
+const MORE_PAGES = ['story', 'charts'];
 /** Plate keeps one colourway per project, shown here as one per page. */
-const COLOURWAY = { report: 'jasper', explainer: 'peach', decision: 'russet', console: 'eosine', story: 'jasper' };
+const COLOURWAY = { report: 'jasper', explainer: 'peach', decision: 'russet', console: 'eosine', story: 'jasper', charts: 'jasper' };
 
 const kebab = (s) => s.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
 
@@ -153,7 +153,7 @@ await writeFile(path.join(ROOT, 'dist', 'showcase-artifact.html'), framed);
    direction with more attributes on its root, such as a level of motion. A
    round can name its own pages, and attributes that one page adds. */
 const pageData = (id, attrs) => ({ id, ...pages[id], colourway: COLOURWAY[id], html: content[id], ...(attrs ? { attrs } : {}) });
-for (const file of ['round2.json', 'round3.json', 'round4.json']) {
+for (const file of ['round2.json', 'round3.json', 'round4.json', 'round5.json']) {
   const text = await optional(file);
   if (!text) continue;
   const round = JSON.parse(text);

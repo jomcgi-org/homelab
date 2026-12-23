@@ -201,13 +201,13 @@ R is report, E is explainer, D is decision, C is console, I is inline graphic.
 | Hero | Claim title with its numbers, lede, 2 to 4 facts | `.hero`, `.factory-head`, `.kicker` + `h1` | R E D C |
 | Stats | 2 to 4 numbers, one marked as the lead | `.stats`, leaderboard stat block, `.row b` | R C |
 | Figure | Claim, chart or flow, one source line | `.figure`, `DashboardChart`, runbook `graph()` | R E D I |
-| Chart | A table drawn as line, bars or paired bars | 6 chart themes | R D C I |
+| Chart | A table drawn as a line, columns, paired columns, ranked bars or small multiples. A line can show a range and a gap | 6 chart themes | R D C I |
 | Flow | Nodes and verb edges, top to bottom on a phone | 5 diagram styles | E I |
 | Steps, Timeline | Ordered steps with a state; dated events | `ol.steps`, Astryx Stepper, `.event` list | E R |
 | Story | A result told step by step: a figure holds in place while short paragraphs pass, and each one changes it | Nothing today | R E |
 | Compare | 2 to 4 options, the pick first and named | `.compare`, `.decision-choices` | D |
 | Spec rows | Label and value rows | Chip rows, `.row` | all |
-| Table | Numbers right-aligned; stacks or scrolls on a phone | 5 tables | R D C |
+| Table | Numbers right-aligned; stacks or scrolls on a phone. A column can show a bar beside each number, and a head can sort | 5 tables | R D C |
 | Callout | Note, good, warning or bad, with the word | `.callout`, `.factory-notice`, `.status-msg` | all |
 | State | One mark and word for each state | 8 status marks | C R E |
 | Meter | Used against a limit | Hindsight `.bar-svg`, slot counts | C R |
@@ -511,7 +511,7 @@ colour rule: the interface is ink, and colour belongs to data.
 | Level | Adds | A control | A data draw |
 | --- | --- | --- | --- |
 | Still | Nothing moves. It is the reduced-motion form of every level | 0 ms | 0 ms |
-| Quiet | Press, Slide, Unfold, Swap, Wash, Turn, Sheet | 200 ms | none |
+| Quiet | Press, Slide, Unfold, Swap, Wash, Turn, Sheet, Sort | 200 ms | none |
 | Plotted | Arrive, Count, Plot, Route, Fill, Pin | 220 ms | 700 ms |
 | Lively | Springs that go past the mark, Reveal on scroll, a reading route | 300 ms | 1.1 s |
 
@@ -529,7 +529,8 @@ colour rule: the interface is ink, and colour belongs to data.
 | Route | Steps, Timeline | The route runs from waypoint to waypoint. Survey's grammar |
 | Fill | Meter | The cells fill in order |
 | Pin | Presence, Ballot | A new person or choice drops in |
-| Scrub | Chart | A touch shows the value under the finger. Every level has it |
+| Scrub | Chart, Meter | A touch shows the value under the finger, on every chart form. Small multiples answer together. Every level has it |
+| Sort | Table | The rows slide to their new order in 200 ms |
 | Step | Story | The scroll selects one step. The figure goes to the state of that step, forward or back |
 | Sheet | Rows | A row grows into a sheet of its own, and the sheet closes back into the row. It takes 240 ms to open and 200 ms to close, at Quiet and at Plotted (D18) |
 
@@ -565,8 +566,9 @@ and [story.js](showcase-src/story.js) for the story piece, and
 [sheet.css](showcase-src/sheet.css) and [sheet.js](showcase-src/sheet.js) for
 the sheet. [HOOKS.md](showcase-src/HOOKS.md) lists the hooks.
 [survey-round-2.html](survey-round-2.html) shows the four levels on the Survey
-pages, [survey-round-3.html](survey-round-3.html) shows the story page and
-[survey-round-4.html](survey-round-4.html) shows the sheet.
+pages, [survey-round-3.html](survey-round-3.html) shows the story page,
+[survey-round-4.html](survey-round-4.html) shows the sheet and
+[survey-round-5.html](survey-round-5.html) shows the touch on each chart form.
 Joe chose the default on 2026-12-23 (D16): Plotted for a page that shares
 information, Quiet for a console.
 
@@ -608,7 +610,7 @@ Each phase ships by itself. A later phase does not block an earlier one.
 
 | Phase | Outcome | Main work | Exit check |
 | --- | --- | --- | --- |
-| P0 Decide | Joe picks a direction and answers D1 to D6, D16 and D17 | Read the showcase and rounds two and three on a phone. D1, D16 and D17 are done | Decisions recorded in `docs/visuals.md` |
+| P0 Decide | Joe picks a direction and answers D1 to D6 and D16 to D19 | Read the showcase and the rounds on a phone. D1 and D16 to D18 are done | Decisions recorded in `docs/visuals.md` |
 | P1 Foundation | One token source with gates and generators | Move `tools/` and `tokens/` to the canonical home. Add the drift check. Record the direction, the focus token and the full Drift table in the guide. Fix contradictions C1 to C19. Point `docs/agents/reference.md` at the guide | Token gates and drift check run in CI |
 | P2 Artifacts | Bosun pages use the new kit and pass a blocking gate | `house-3` from the showcase pieces and their motion layer. Brief and templates for five archetypes. Blocking lint. Render gate. New Discord image theme and the 2x phone layout. Chat bridge | A page made by Bosun passes the render gate at 390 px. The author receives its screenshots |
 | P3 Sites | React surfaces and server pages share the tokens and pieces | Generated Astryx palette. Shared components for Compare, Foot, State and the state pieces. Viewers, runbook pages and the join page load `house-3` | One state mark on every surface. Site tests pass |
@@ -752,6 +754,18 @@ section 6.1 needs a field that asks for it.
 The other options were the fold alone, and both: a row that opens in place,
 with a control in the open row that opens the sheet.
 
+**D19. How dense is a chart?** [Round five](survey-round-5.html) shows the
+eight chart forms on a phone at two densities
+([how to judge it](02-aesthetic-directions.md#how-to-judge-round-five)). The
+choice brings the chart rules of that round to `docs/visuals.md`, to record
+in P1: the height of a chart on a phone, the rule for the values that a chart
+prints, and the root attribute `data-density`.
+1. Roomy for a page that shares information, dense for a console. It is the
+   split of D16. The reader of a report sees a chart once and needs each
+   number. The reader of a console knows the chart and looks for a change.
+2. Roomy on every page.
+3. Dense on every page.
+
 ### Before P4
 
 **D7. When is Roam the default?**
@@ -831,7 +845,7 @@ the landing page, runbooks, the join page and two Grimoire themes.
   over every direction, theme and width. The last run passed 178 states with
   0 failures: 160 page states and 18 explorer states.
 - **The motion layer.** [survey-round-2.html](survey-round-2.html) runs the
-  moves of section 8.1 at four levels, in 41 kB of script and stylesheet. The
+  moves of section 8.1 at four levels, in 47 kB of script and stylesheet. The
   motion checks passed 52 states with 0 failures. Each level ends in the Still
   page to the pixel, and the first phone screen keeps its reading budget.
 - **The story piece.** [survey-round-3.html](survey-round-3.html) tells one
@@ -843,4 +857,11 @@ the landing page, runbooks, the join page and two Grimoire themes.
   checks passed 55 states with 0 failures. The first frame of an open is the
   row, and a close ends in the page before, to the pixel. Each of 35 planted
   faults was seen by its check.
+- **The chart forms.** [survey-round-5.html](survey-round-5.html) draws eight
+  chart forms from plain tables at 390 px, at two densities. The forms added
+  15 kB to the pieces, and their touch added 6 kB to the motion layer. The
+  chart checks passed 79 states with 0 failures. The length of each mark
+  agrees with its number: the lie factor is 0.999 to 1.036. A touch, a key and
+  a sort give the numbers of the table. Each of 43 planted faults was seen by
+  its check.
 - **The choice.** Joe chose Survey from the showcase, on a phone (D1).

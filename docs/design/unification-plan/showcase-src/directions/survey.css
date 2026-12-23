@@ -434,3 +434,46 @@
 
   .sheet .row-body { margin: 0; padding: 0; background: none; }
 }
+
+/* Block 7: chart sheet grammar. One frame for each plot, one tint for a
+   range. On this sheet the contrast steps down from the focal data: target,
+   context, value line. In Jasper the full green and the full line colour
+   stand over the focal hue, so each has a little paper in it. */
+[data-direction="survey"][data-page="charts"]:not([data-density]) { --chart-values: all; }
+[data-direction="survey"] .page[data-page="charts"] {
+  --sheet: "F";
+  --context: color-mix(in oklab, var(--line) 78%, var(--surface));
+  .target { stroke: color-mix(in oklab, var(--third) 88%, var(--surface)); }
+  .chart-svg .target-label { fill: var(--ink2); }
+  .baseline { stroke: var(--context); }
+  .bar[data-role="ink"], .cell-bar { fill: var(--context); background: var(--context); }
+  tr[data-focal] .cell-bar { background: var(--focal); }
+  .series-line[data-role="ink"] { stroke: var(--context); stroke-width: 2px; }
+  .point[data-role="ink"] { fill: var(--context); }
+  /* A night sheet needs more ink for the same tint. */
+  .chart-svg {
+    --range-tint: light-dark(color-mix(in oklab, var(--focal) 10%, var(--surface)), color-mix(in oklab, var(--focal) 18%, var(--surface)));
+    --range-ink: light-dark(color-mix(in oklab, var(--context) 22%, var(--surface)), color-mix(in oklab, var(--context) 30%, var(--surface)));
+  }
+  .section-body > .grid + .figure { margin-top: calc(var(--u) * 8); }
+  /* The bold row is the focal one. */
+  [data-bars] tbody tr:not([data-focal]) th { font-weight: 400; }
+}
+/* The dense sheet: the frame stands closer to its plot. */
+[data-direction="survey"][data-density="dense"] {
+  --section-gap: 32px;
+  .chart-plot { padding-block: calc(var(--u) * 2.5) calc(var(--u) * 1.5); }
+  .grid, .split { row-gap: calc(var(--u) * 6); }
+  .section-body > .grid + .figure { margin-top: calc(var(--u) * 6); }
+}
+@media (min-width: 760px) {
+  [data-direction="survey"] .page[data-page="charts"] :is(.split, .split:has(> .section)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  [data-direction="survey"][data-density="dense"] { --section-gap: 40px; }
+  /* Two figures side by side: the frames start on one line. */
+  [data-direction="survey"] .page[data-page="charts"] .grid.two {
+    row-gap: 0;
+    > .figure { display: grid; grid-row: span 3; grid-template-rows: subgrid; align-items: start; }
+    .claim { align-self: end; }
+  }
+}
+@media print { [data-direction="survey"] .page[data-page="charts"] .figure { break-inside: avoid; } }

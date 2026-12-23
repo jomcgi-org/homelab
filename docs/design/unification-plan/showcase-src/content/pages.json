@@ -3,5 +3,6 @@
   "explainer": { "tab": "Explainer", "title": "How a ticket becomes a deployed change" },
   "decision": { "tab": "Decision", "title": "Pick the snapshot store" },
   "console": { "tab": "Console", "title": "Factory floor" },
-  "story": { "tab": "Story", "title": "Why review got faster" }
+  "story": { "tab": "Story", "title": "Why review got faster" },
+  "charts": { "tab": "Charts", "title": "Chart sheet" }
 }

@@ -35,6 +35,7 @@
   --mark-failed: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.8.5 8 5.7 13.2.5l2.3 2.3L10.300 8l5.2 5.2-2.300 2.300L8 10.300l-5.200 5.200L.5 13.200 5.700 8 .5 2.800z'/%3E%3C/svg%3E");
   --i-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M13.400 2.700 6.100 10.500 2.700 7.200 1.200 8.800l5 4.800 8.700-9.300z'/%3E%3C/svg%3E");
   --i-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.500 4.500 8 10l5.500-5.500 1.300 1.300L8 12.600 1.200 5.800z'/%3E%3C/svg%3E");
+  --i-sort: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 15'%3E%3Cpath d='M5 0l4.500 6H.5zM5 15 .5 9h9z'/%3E%3C/svg%3E");
   --i-triangle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1 3h14L8 14z'/%3E%3C/svg%3E");
 }
 
@@ -240,6 +241,26 @@ h3 { font-family: var(--font-text); font-size: var(--read-size); font-weight: 60
 .table tbody th { font-weight: 500; }
 .table .num { text-align: right; font-variant-numeric: tabular-nums; }
 
+/* Table with bars (pieces.js): td > .cell > .cell-num, .cell-track > i.cell-bar; th > button.sort */
+.table[data-bars] :is(th, td) { padding-block: calc(var(--row-pad, 2) * var(--u)); padding-inline: 0; vertical-align: middle; }
+.table[data-bars] :is(th[data-bar], td:has(.cell)) { padding-left: calc(var(--u) * 4); text-align: left; }
+.table[data-bars] th[data-bar] { width: 33%; }
+.table[data-bars] tr[data-focal] > * { font-weight: 600; }
+/* One weight for the width of the number: each bar starts at one zero line. */
+.cell { display: grid; grid-template-columns: calc(var(--n) * 1ch) minmax(0, 1fr); align-items: center; gap: calc(var(--u) * 2); font-weight: 400; text-align: right; }
+.cell-num { justify-self: end; white-space: nowrap; }
+tr[data-focal] .cell-num { font-weight: 600; }
+.cell-track { height: var(--cell-bar, 12px); }
+.cell-bar { display: block; height: 100%; width: calc(var(--v) * 100%); background: var(--line); }
+tr[data-focal] .cell-bar { background: var(--focal); }
+.table[data-sort] thead th { padding-block: 0; }
+.sort { display: flex; align-items: center; gap: calc(var(--u) * 1); width: 100%; min-width: 44px; min-height: 44px; padding: 0; font-weight: inherit; line-height: 1.25; text-align: inherit; text-transform: inherit; color: inherit; background: none; border: 0; cursor: pointer; touch-action: manipulation; }
+.num:not([data-bar]) > .sort { justify-content: flex-end; }
+/* Two ways: the column can sort. One way: it does. */
+.sort::after { content: ""; flex: none; width: 8px; height: 12px; background: currentColor; mask: var(--i-sort) center / contain no-repeat; }
+[aria-sort] > .sort { --i-sort: var(--i-triangle); font-weight: 600; color: var(--ink); }
+[aria-sort="ascending"] > .sort::after { transform: scaleY(-1); }
+
 .figure { min-width: 0; }
 .claim { max-width: 56ch; font-size: 17px; font-weight: 600; line-height: 1.35; text-wrap: balance; }
 .source { margin-top: calc(var(--u) * 3); font-size: var(--fact-size); line-height: 1.45; color: var(--ink2); }
@@ -273,6 +294,23 @@ h3 { font-family: var(--font-text); font-size: var(--read-size); font-weight: 60
 .leader { stroke: var(--ink2); stroke-width: 1px; fill: none; }
 .label-tag { display: none; fill: var(--ground); }
 .chart-svg .value, .chart-svg .bar-label, .chart-svg .tick { stroke-width: 2px; }
+/* The words of a gap in a line. */
+.chart-svg .gap { font-size: 12px; fill: var(--ink2); stroke-width: 2px; }
+/* The band of a range: the one tint of a chart. */
+.range { fill: var(--range-tint, var(--tint-focal)); }
+.range[data-role="ink"] { fill: var(--range-ink, color-mix(in oklab, var(--line) 18%, transparent)); }
+.chart-svg:has(.range) .value { stroke: none; }
+/* In the drawing for the scripts, and not printed. */
+[data-thin] { display: none !important; }
+/* Small multiples (pieces.js): .panels > .panel[data-role] > p.panel-head (.panel-name, b.panel-value), svg; p.chart-scale */
+.panels { display: grid; grid-template-columns: repeat(var(--panels), minmax(0, 1fr)); gap: calc(var(--u) * 4) 20px; padding-bottom: var(--u); }
+.panel-head { display: flex; justify-content: space-between; gap: calc(var(--u) * 2); font-family: var(--font-label); font-size: 14px; line-height: 1.4; }
+.panel-value { font-weight: 400; font-variant-numeric: tabular-nums; }
+.panel[data-role="focal"] :is(.panel-head, b) { font-weight: 600; }
+.chart-scale { margin-top: calc(var(--u) * 2); font-family: var(--font-label); font-size: 14px; line-height: 1.4; color: var(--ink2); }
+/* In a free place of the last row. */
+.panels > .chart-scale { align-self: end; margin: 0; }
+.chart-scale span { white-space: nowrap; }
 .endpoint-box { fill: var(--ground); stroke: var(--focal); stroke-width: 1px; }
 
 .flow, .flow ol { display: flex; flex-direction: column; }
@@ -342,6 +380,22 @@ pre.code[data-title]::before { content: attr(data-title); display: block; font-w
 .prov { display: grid; gap: calc(var(--u) * 2); }
 .prov > div { display: flex; gap: calc(var(--u) * 2); }
 .prov dt { flex: none; color: var(--ink2); }
+
+/* Density */
+[data-density="dense"] {
+  --chart-height: 150;
+  --chart-panel-height: 44;
+  --chart-row-size: 28;
+  --chart-bar-size: 14;
+  --chart-bar-share: 0.6;
+  --chart-ticks: few;
+  --chart-values: key;
+  --row-pad: 1;
+  --cell-bar: 10px;
+  .figure > .claim + *, .figure > .flow + .key { margin-top: calc(var(--u) * 2.5); }
+  .source { margin-top: calc(var(--u) * 1.5); }
+  .panels { gap: calc(var(--u) * 3) 20px; }
+}
 
 /* ---- Interactive --------------------------------------------------- */
 
@@ -551,6 +605,7 @@ details[open] > summary .chev { transform: rotate(180deg); }
   .actionbar { display: flex; flex-wrap: wrap; }
   .actionbar .dispatch { flex: 1 1 30rem; }
   .floor { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: calc(var(--u) * 10); align-items: center; }
+  [data-density="dense"] { --chart-height: 190; --chart-panel-height: 64; }
   .live-head { grid-template-columns: auto minmax(0, 1fr) auto; }
   .presence-box { grid-column: auto; }
   .filterbar { grid-template-columns: auto minmax(14rem, 1fr) auto; align-items: end; gap: calc(var(--u) * 6); }
