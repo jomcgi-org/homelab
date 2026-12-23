@@ -62,7 +62,7 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
 
     assert values["runners"]["cpu"] == "4"
     assert values["runners"]["memory"] == "8Gi"
-    assert values["runners"]["max"] == 2
+    assert values["runners"]["max"] == 1
     assert values["runners"]["perWorker"] == 1
 
     assert values["substrate"]["atespace"] == "bazel-rbe"
@@ -91,9 +91,14 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     preflight = values["tagRefresh"]["preflight"]
     assert preflight["prometheusUrl"] == "http://prometheus.prometheus.svc:9090"
     checks = {c["name"]: c for c in preflight["checks"]}
-    assert set(checks) == {"ate-free-bytes", "node-root-free-ratio"}
+    assert set(checks) == {
+        "ate-free-bytes",
+        "node-root-free-ratio",
+        "node-io-headroom",
+    }
     assert checks["ate-free-bytes"]["minValue"] >= 20 * 1024**3
-    assert checks["node-root-free-ratio"]["minValue"] >= 0.20
+    assert checks["node-root-free-ratio"]["minValue"] >= 0.25
+    assert checks["node-io-headroom"]["minValue"] >= 0.70
     assert values["rbe"]["endpoint"] == "grpc://nativelink.nativelink.svc:50051"
 
     assert values["networkPolicy"]["mode"] == "cilium"
