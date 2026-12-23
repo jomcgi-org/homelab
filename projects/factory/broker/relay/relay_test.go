@@ -1095,6 +1095,80 @@ func TestRelayStreamOutlivesServerReadTimeout(t *testing.T) {
 	}
 }
 
+// An actor that stops reading keeps its connection open. Only a deadline on
+// the write ends the stream and frees the slot.
+func TestRelayFreesTheSlotOfAStalledReader(t *testing.T) {
+	h := newHarness(t, true)
+	h.handler.MaxConcurrent = 1
+	h.handler.StreamIdleTimeout = 200 * time.Millisecond
+	h.backend.set(func(b *backend) {
+		b.respond = func(w http.ResponseWriter, _ *http.Request) {
+			for chunk := make([]byte, 64<<10); ; {
+				if _, err := w.Write(chunk); err != nil {
+					return
+				}
+			}
+		}
+	})
+	if stalled := h.post("/v1/responses", h.actorJWT()); stalled.StatusCode != http.StatusOK {
+		t.Fatalf("stalled reader status = %d", stalled.StatusCode)
+	}
+	h.backend.set(func(b *backend) { b.respond = nil })
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if h.post("/v1/responses", h.actorJWT()).StatusCode == http.StatusOK {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the reader that stopped still holds the only slot")
+		}
+	}
+	if got := testutil.ToFloat64(h.metrics.RelayRequests.WithLabelValues("client_stalled", "2xx")); got != 1 {
+		t.Fatalf("client_stalled metric = %v, want 1", got)
+	}
+}
+
+// deadlineWriter fails the test for a write that has no deadline.
+type deadlineWriter struct {
+	*httptest.ResponseRecorder
+	t        *testing.T
+	deadline time.Time
+	writes   int
+}
+
+func (w *deadlineWriter) SetWriteDeadline(d time.Time) error { w.deadline = d; return nil }
+
+func (w *deadlineWriter) check(call string) {
+	w.t.Helper()
+	w.writes++
+	if left := time.Until(w.deadline); left <= 0 || left > time.Hour {
+		w.t.Errorf("%s has %v left, want up to an hour", call, left)
+	}
+}
+
+func (w *deadlineWriter) Write(p []byte) (int, error) {
+	w.check("write")
+	return w.ResponseRecorder.Write(p)
+}
+
+func (w *deadlineWriter) FlushError() error {
+	w.check("flush")
+	return nil
+}
+
+func TestStreamResponseSetsAndClearsWriteDeadlines(t *testing.T) {
+	w := &deadlineWriter{ResponseRecorder: httptest.NewRecorder(), t: t}
+	resp := &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("data: {}\n\n"))}
+	if got := streamResponse(w, resp, nil, "codex", time.Hour, nil); got.name != "ok" {
+		t.Fatalf("outcome = %+v", got)
+	}
+	if w.writes < 2 || w.Body.String() != "data: {}\n\n" {
+		t.Fatalf("%d writes and flushes gave body %q", w.writes, w.Body)
+	}
+	if !w.deadline.IsZero() {
+		t.Fatal("the deadline reaches the next request on the connection")
+	}
+}
+
 func TestActorCapacity(t *testing.T) {
 	h := newHarness(t, true)
 	h.handler.MaxConcurrentPerActor = 1
