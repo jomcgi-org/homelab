@@ -128,8 +128,10 @@ spec:
               value: {{ .Values.config.publicBaseURL | quote }}
             - name: MCP_ALLOWED_ORIGINS
               value: {{ join "," .Values.config.mcpAllowedOrigins | quote }}
+            # The image, not the chart version. CI publishes a new chart version
+            # for each shared change, and that must not restart the pods.
             - name: SERVICE_VERSION
-              value: {{ .Chart.Version | quote }}
+              value: {{ .Values.image.digest | trimPrefix "sha256:" | trunc 12 | default .Values.image.tag | quote }}
             - name: GOMEMLIMIT
               value: {{ .Values.goMemLimit | quote }}
             - name: SHUTDOWN_GRACE
