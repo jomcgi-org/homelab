@@ -2117,6 +2117,7 @@ emptyDir: a restart forgets them.
 | [NodeMemoryPressure](https://factory-runbooks.jomcgi.dev/NodeMemoryPressure) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [NodeNotReady](https://factory-runbooks.jomcgi.dev/NodeNotReady) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [NodePIDPressure](https://factory-runbooks.jomcgi.dev/NodePIDPressure) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [NodeRestarted](https://factory-runbooks.jomcgi.dev/NodeRestarted) | [node-restarts](platform/prometheus/resources/rules/node-restarts.md) |
 | [OtelExportFailing](https://factory-runbooks.jomcgi.dev/OtelExportFailing) | [otel](platform/prometheus/resources/rules/otel.md) |
 | [OtelExportVolumeHigh](https://factory-runbooks.jomcgi.dev/OtelExportVolumeHigh) | [otel](platform/prometheus/resources/rules/otel.md) |
 | [OtelSpansDiscarded](https://factory-runbooks.jomcgi.dev/OtelSpansDiscarded) | [otel](platform/prometheus/resources/rules/otel.md) |
@@ -2465,6 +2466,7 @@ of result with its HTTP status:
 | Alert | Fires when | Severity |
 | --- | --- | --- |
 | `NodeNotReady` | Ready is false or unknown for 5 min | Critical |
+| `NodeRestarted` | The node started less than 30 min ago | Warning |
 | `NodeMemoryPressure` | MemoryPressure is true for 5 min | Warning |
 | `NodePIDPressure` | PIDPressure is true for 5 min | Warning |
 | `NodeMemoryHigh` | The node working set exceeds 90% of machine memory for 30 min | Warning |

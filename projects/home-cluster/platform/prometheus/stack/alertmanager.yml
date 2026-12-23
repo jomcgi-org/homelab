@@ -23,6 +23,9 @@ route:
     - matchers: ['alertname="FactoryConnectorStalled"']
       receiver: relay-no-resolved
       group_wait: 0s
+    # A restart is one event, so a resolved message says nothing.
+    - matchers: ['alertname="NodeRestarted"']
+      receiver: relay-no-resolved
     - matchers: ['alertname="AlertNotificationsFailing"']
       receiver: discord
     - matchers: ['alertname="AlertRelayDown"']

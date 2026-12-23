@@ -20,6 +20,7 @@ configMapGenerator:
       - garage-bootstrap.yml
       - garage.yml
       - jobs.yml
+      - node-restarts.yml
       - nodes.yml
       - otel.yml
       - prometheus.yml

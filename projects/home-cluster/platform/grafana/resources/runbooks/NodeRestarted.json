@@ -1,0 +1,13 @@
+{
+  "graph": "time() - node:started:timestamp_seconds{node=~@node}",
+  "check": "time() - node:started:timestamp_seconds{node=~@node}",
+  "condition": "ge",
+  "limit": 1800,
+  "steps": "1. The check gives the seconds since the node started. It passes again 30 minutes after the start. That does not explain the restart, so look for the reason also after the alert has ended.\n\n2. On the node, read the end of the log of the previous boot. A planned restart ends with the messages of a shutdown. If the log just stops, the node froze, lost power or was reset by its watchdog.\njournalctl -b -1 -n 100\njournalctl -b -1 -k | grep -iE 'out of memory|lockup|panic|hung task|hardware error'\n\n3. The two joining servers also send their kernel messages to the first server. Read them there, because a node that freezes cannot write its own log.\njournalctl -u factory-netconsole-recv -n 100\n\n4. List the pods of the node that do not run again.\nkubectl get pods -A --field-selector spec.nodeName={node},status.phase!=Running,status.phase!=Succeeded\n\n5. If the node restarts again and again, compare the times with the memory use of the node and with NodeMemoryHigh and NodeIOStalled. The README section about the nodes names the earlier causes.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/node-restarts.md"
+    }
+  ]
+}
