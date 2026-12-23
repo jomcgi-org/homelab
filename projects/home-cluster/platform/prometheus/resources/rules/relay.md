@@ -20,6 +20,9 @@ webhook then stops both paths.
 The alert-relay polls Prometheus `/api/v1/alerts` every minute. When
 `AlertmanagerScrapeDown` is firing, the relay posts directly to Discord using
 its existing `webhook-url`. Each relay process shares delivery state with the
-firing webhook and repeats the notification after 12 hours if the outage
+firing webhook and repeats the notification after 11.5 hours if the outage
 continues. Check the Prometheus Alerts page for rule state and the alert-relay
 logs for polling or delivery errors.
+
+The relay skips a repeat of an unchanged alert for 11.5 hours. A route with a
+shorter `repeat_interval` therefore gives no earlier reminder.
