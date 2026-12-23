@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Banner } from "@astryxdesign/core/Banner";
 import { Shell } from "./Shell";
 import { onLeaderboardIntent } from "./leaderboard-intent";
 import "./leaderboard.css";
@@ -9,7 +10,9 @@ const serverHTML = import.meta.env.SSR
   ? (await import("./leaderboard-static")).html
   : undefined;
 
-export function LlmLeaderboardPage() {
+type Load = Parameters<typeof onLeaderboardIntent>[1];
+
+export function LlmLeaderboardPage({ load }: { load?: Load } = {}) {
   const host = useRef<HTMLDivElement>(null);
   const [html] = useState(
     () =>
@@ -17,7 +20,8 @@ export function LlmLeaderboardPage() {
       document.getElementById("leaderboard-report")?.innerHTML ??
       "",
   );
-  useEffect(() => onLeaderboardIntent(host.current!), []);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => onLeaderboardIntent(host.current!, load, setFailed), [load]);
   return (
     <Shell current="/llm-leaderboard">
       <div
@@ -25,6 +29,14 @@ export function LlmLeaderboardPage() {
         ref={host}
         dangerouslySetInnerHTML={{ __html: html }}
       />
+      <div role="status" className="lb-notice">
+        {failed && (
+          <Banner
+            status="error"
+            title="The controls could not load. Reload the page to retry."
+          />
+        )}
+      </div>
     </Shell>
   );
 }
