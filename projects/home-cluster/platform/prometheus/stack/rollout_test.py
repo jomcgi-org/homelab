@@ -409,6 +409,15 @@ def test_every_scrape_job_has_an_alert():
     assert discovered - left_out <= required <= jobs - left_out
 
 
+def test_every_database_has_a_primary_alert():
+    config = yaml.safe_load((RULES.parent / "prometheus.yml").read_text())
+    (job,) = [job for job in config["scrape_configs"] if job["job_name"] == "cnpg"]
+    (discovery,) = job["kubernetes_sd_configs"]
+    (rule,) = [rule for rule in alert_rules() if rule["alert"] == "CNPGPrimaryMissing"]
+    named = re.findall(r'namespace="([^"]+)",cluster="[^"]+"', rule["expr"])
+    assert sorted(named) == sorted(discovery["namespaces"]["names"])
+
+
 def test_alert_runbook_coverage():
     cluster = RULES.parents[3]
     books = cluster / "platform/grafana/resources/runbooks"

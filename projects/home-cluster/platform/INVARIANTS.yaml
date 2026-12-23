@@ -145,6 +145,12 @@ invariants:
   - projects/home-cluster/platform/kargo/chart/values-factory.yaml
   test: //projects/home-cluster/platform/kargo/chart:promotion_gate_test
   state: live
+- id: HOME-2220-1
+  statement: An alert fires when a database of the cnpg scrape job has no reporting primary for 15 minutes, also when its Cluster no longer exists.
+  mechanism:
+  - projects/home-cluster/platform/prometheus/resources/rules/home-cluster/cnpg-backups.yml
+  test: //projects/home-cluster/platform/prometheus/resources:rules_test
+  state: live
 - id: HOME-581-1
   statement: Factory databases, Garage, the edge controller and proxy, and the 1Password operator outrank default-priority pods.
   mechanism:

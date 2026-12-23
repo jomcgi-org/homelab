@@ -128,12 +128,12 @@ tests:
     interval: 1m
     input_series:
       - series: 'cnpg_collector_last_available_backup_timestamp{job="cnpg",namespace="db",cluster="factory-db",pod="pg-1"}'
-        values: "1795024800x1 1795132800"
+        values: "1795024800x16 1795132800"
     alert_rule_test:
-      - eval_time: 0m
+      - eval_time: 15m
         alertname: CNPGBackupStale
         exp_alerts: []
-      - eval_time: 1m
+      - eval_time: 16m
         alertname: CNPGBackupStale
         exp_alerts:
           - exp_labels:
@@ -146,7 +146,7 @@ tests:
               graph: 'namespace_cluster:cnpg_backup_age_hours{namespace="db",cluster="factory-db"}'
               threshold: '30'
               runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupStale"
-      - eval_time: 2m
+      - eval_time: 17m
         alertname: CNPGBackupStale
         exp_alerts: []
 
@@ -155,14 +155,14 @@ tests:
     interval: 1m
     input_series:
       - series: 'cnpg_collector_last_available_backup_timestamp{job="cnpg",namespace="db",cluster="factory-db",pod="pg-1"}'
-        values: "0x1 1795132800"
+        values: "0x16 1795132800"
       - series: 'cnpg_cluster_created_timestamp_seconds{job="kube-state-metrics",namespace="db",cluster="factory-db"}'
-        values: "1795024800x2"
+        values: "1795024800x17"
     alert_rule_test:
-      - eval_time: 0m
+      - eval_time: 15m
         alertname: CNPGBackupStale
         exp_alerts: []
-      - eval_time: 1m
+      - eval_time: 16m
         alertname: CNPGBackupStale
         exp_alerts:
           - exp_labels:
@@ -175,7 +175,7 @@ tests:
               graph: 'namespace_cluster:cnpg_backup_age_hours{namespace="db",cluster="factory-db"}'
               threshold: '30'
               runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupStale"
-      - eval_time: 2m
+      - eval_time: 17m
         alertname: CNPGBackupStale
         exp_alerts: []
 
@@ -184,7 +184,7 @@ tests:
     interval: 1m
     input_series:
       - series: 'cnpg_collector_pg_wal_archive_status{job="cnpg",namespace="db",cluster="factory-db",pod="pg-1",value="ready"}'
-        values: "11x30 10"
+        values: "1x30 0"
       - series: 'cnpg_collector_pg_wal_archive_status{job="cnpg",namespace="db",cluster="factory-db",pod="pg-1",value="done"}'
         values: "100x31"
       - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="db",cluster="factory-db",pod="pg-1"}'
@@ -206,10 +206,10 @@ tests:
               cluster: factory-db
               severity: warning
             exp_annotations:
-              summary: 'More than 10 WAL files have been ready to archive for 30 minutes on factory-db'
+              summary: 'factory-db has had WAL files waiting for the archive for 30 minutes: 1 now (threshold 0)'
               action: 'Check the instance archiver logs and verify the Garage credential is present.'
               graph: 'max by (namespace, cluster) (cnpg_collector_pg_wal_archive_status{job="cnpg",namespace="db",cluster="factory-db",value="ready"} and on (namespace, cluster, pod) (cnpg_pg_replication_in_recovery{job="cnpg",namespace="db",cluster="factory-db"} == 0))'
-              threshold: '10'
+              threshold: '0'
               runbook: "https://factory-runbooks.jomcgi.dev/CNPGWALArchiveStuck"
       - eval_time: 31m
         alertname: CNPGWALArchiveStuck
@@ -427,12 +427,12 @@ tests:
     interval: 1m
     input_series:
       - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-2"}'
-        values: "1795024800x1 1795132800"
+        values: "1795024800x16 1795132800"
     alert_rule_test:
-      - eval_time: 0m
+      - eval_time: 15m
         alertname: CNPGBackupStale
         exp_alerts: []
-      - eval_time: 1m
+      - eval_time: 16m
         alertname: CNPGBackupStale
         exp_alerts:
           - exp_labels:
@@ -445,7 +445,7 @@ tests:
               graph: 'namespace_cluster:cnpg_backup_age_hours{namespace="factory-db",cluster="factory-db"}'
               threshold: '30'
               runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupStale"
-      - eval_time: 2m
+      - eval_time: 17m
         alertname: CNPGBackupStale
         exp_alerts: []
 
@@ -454,14 +454,14 @@ tests:
     interval: 1m
     input_series:
       - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-2"}'
-        values: "0x1 1795132800"
+        values: "0x16 1795132800"
       - series: 'cnpg_cluster_created_timestamp_seconds{job="kube-state-metrics",namespace="factory-db",cluster="factory-db"}'
-        values: "1795024800x2"
+        values: "1795024800x17"
     alert_rule_test:
-      - eval_time: 0m
+      - eval_time: 15m
         alertname: CNPGBackupStale
         exp_alerts: []
-      - eval_time: 1m
+      - eval_time: 16m
         alertname: CNPGBackupStale
         exp_alerts:
           - exp_labels:
@@ -474,6 +474,216 @@ tests:
               graph: 'namespace_cluster:cnpg_backup_age_hours{namespace="factory-db",cluster="factory-db"}'
               threshold: '30'
               runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupStale"
-      - eval_time: 2m
+      - eval_time: 17m
         alertname: CNPGBackupStale
         exp_alerts: []
+
+  # invariant: HOME-2220-1
+  - name: CNPGPrimaryMissing names each cluster without a reporting primary
+    interval: 1m
+    input_series:
+      # Only a replica reports, until its promotion at minute 16.
+      - series: 'cnpg_collector_up{job="cnpg",namespace="authentik",cluster="authentik-pg",pod="authentik-pg-1"}'
+        values: "1x16"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="authentik",cluster="authentik-pg",pod="authentik-pg-1"}'
+        values: "1x15 0"
+      # Postgres is down, and the exporter repeats its last answer.
+      - series: 'cnpg_collector_up{job="cnpg",namespace="grimoire",cluster="grimoire",pod="grimoire-1"}'
+        values: "0x15 1"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="grimoire",cluster="grimoire",pod="grimoire-1"}'
+        values: "0x16"
+      # The Cluster and its pods are gone.
+      - series: 'cnpg_collector_up{job="cnpg",namespace="temporal-db",cluster="temporal-db",pod="temporal-db-1"}'
+        values: "_x16 1"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="temporal-db",cluster="temporal-db",pod="temporal-db-1"}'
+        values: "_x16 0"
+      # A healthy pair.
+      - series: 'cnpg_collector_up{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-1"}'
+        values: "1x16"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-1"}'
+        values: "1x16"
+      - series: 'cnpg_collector_up{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-2"}'
+        values: "1x16"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-2"}'
+        values: "0x16"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: CNPGPrimaryMissing
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: CNPGPrimaryMissing
+        exp_alerts:
+          - exp_labels:
+              namespace: authentik
+              cluster: authentik-pg
+              severity: critical
+            exp_annotations:
+              summary: 'No Postgres primary of authentik-pg has reported for 15 minutes'
+              action: 'Check the Cluster in namespace authentik, its pods and their volumes.'
+              graph: 'count(cnpg_collector_up{job="cnpg",namespace="authentik",cluster="authentik-pg"} == 1 and on (namespace, cluster, pod) cnpg_pg_replication_in_recovery{job="cnpg",namespace="authentik",cluster="authentik-pg"} == 0) or vector(0)'
+              threshold: '1'
+              runbook: "https://factory-runbooks.jomcgi.dev/CNPGPrimaryMissing"
+          - exp_labels:
+              namespace: grimoire
+              cluster: grimoire
+              severity: critical
+            exp_annotations:
+              summary: 'No Postgres primary of grimoire has reported for 15 minutes'
+              action: 'Check the Cluster in namespace grimoire, its pods and their volumes.'
+              graph: 'count(cnpg_collector_up{job="cnpg",namespace="grimoire",cluster="grimoire"} == 1 and on (namespace, cluster, pod) cnpg_pg_replication_in_recovery{job="cnpg",namespace="grimoire",cluster="grimoire"} == 0) or vector(0)'
+              threshold: '1'
+              runbook: "https://factory-runbooks.jomcgi.dev/CNPGPrimaryMissing"
+          - exp_labels:
+              namespace: temporal-db
+              cluster: temporal-db
+              severity: critical
+            exp_annotations:
+              summary: 'No Postgres primary of temporal-db has reported for 15 minutes'
+              action: 'Check the Cluster in namespace temporal-db, its pods and their volumes.'
+              graph: 'count(cnpg_collector_up{job="cnpg",namespace="temporal-db",cluster="temporal-db"} == 1 and on (namespace, cluster, pod) cnpg_pg_replication_in_recovery{job="cnpg",namespace="temporal-db",cluster="temporal-db"} == 0) or vector(0)'
+              threshold: '1'
+              runbook: "https://factory-runbooks.jomcgi.dev/CNPGPrimaryMissing"
+      - eval_time: 16m
+        alertname: CNPGPrimaryMissing
+        exp_alerts: []
+
+  - name: CNPGRecoveryWindowShort needs a cluster older than 4 days
+    start_timestamp: 2026-11-20T00:00:00Z
+    interval: 1m
+    input_series:
+      # 10 days old. The window starts at 1.5 days.
+      - series: 'cnpg_cluster_created_timestamp_seconds{job="kube-state-metrics",namespace="factory-db",cluster="factory-db"}'
+        values: "1794268800x91"
+      - series: 'barman_cloud_cloudnative_pg_io_first_recoverability_point{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-1"}'
+        values: "1795003200x91"
+      # 10 days old. The window reaches 2.9 days at minute 90.
+      - series: 'cnpg_cluster_created_timestamp_seconds{job="kube-state-metrics",namespace="grimoire",cluster="grimoire"}'
+        values: "1794268800x91"
+      - series: 'barman_cloud_cloudnative_pg_io_first_recoverability_point{job="cnpg",namespace="grimoire",cluster="grimoire",pod="grimoire-1"}'
+        values: "1794887640x91"
+      # 10 days old with a full window.
+      - series: 'cnpg_cluster_created_timestamp_seconds{job="kube-state-metrics",namespace="authentik-pg",cluster="authentik-pg"}'
+        values: "1794268800x91"
+      - series: 'barman_cloud_cloudnative_pg_io_first_recoverability_point{job="cnpg",namespace="authentik-pg",cluster="authentik-pg",pod="authentik-pg-1"}'
+        values: "1794873600x91"
+      # 3.5 days old: no window can be full yet.
+      - series: 'cnpg_cluster_created_timestamp_seconds{job="kube-state-metrics",namespace="temporal-db",cluster="temporal-db"}'
+        values: "1794830400x91"
+      - series: 'barman_cloud_cloudnative_pg_io_first_recoverability_point{job="cnpg",namespace="temporal-db",cluster="temporal-db",pod="temporal-db-1"}'
+        values: "1795003200x91"
+    alert_rule_test:
+      - eval_time: 59m
+        alertname: CNPGRecoveryWindowShort
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: CNPGRecoveryWindowShort
+        exp_alerts:
+          - exp_labels:
+              namespace: factory-db
+              cluster: factory-db
+              severity: warning
+            exp_annotations:
+              summary: 'factory-db can be restored only to the last 1.54 days (threshold 2.9 days)'
+              action: 'List the base backups of the cluster and find what removed the older ones.'
+              graph: '(time() - namespace_cluster:cnpg_first_recoverability_point{namespace="factory-db",cluster="factory-db"}) / 86400'
+              threshold: '2.9'
+              runbook: "https://factory-runbooks.jomcgi.dev/CNPGRecoveryWindowShort"
+          - exp_labels:
+              namespace: grimoire
+              cluster: grimoire
+              severity: warning
+            exp_annotations:
+              summary: 'grimoire can be restored only to the last 2.88 days (threshold 2.9 days)'
+              action: 'List the base backups of the cluster and find what removed the older ones.'
+              graph: '(time() - namespace_cluster:cnpg_first_recoverability_point{namespace="grimoire",cluster="grimoire"}) / 86400'
+              threshold: '2.9'
+              runbook: "https://factory-runbooks.jomcgi.dev/CNPGRecoveryWindowShort"
+      - eval_time: 90m
+        alertname: CNPGRecoveryWindowShort
+        exp_alerts:
+          - exp_labels:
+              namespace: factory-db
+              cluster: factory-db
+              severity: warning
+            exp_annotations:
+              summary: 'factory-db can be restored only to the last 1.56 days (threshold 2.9 days)'
+              action: 'List the base backups of the cluster and find what removed the older ones.'
+              graph: '(time() - namespace_cluster:cnpg_first_recoverability_point{namespace="factory-db",cluster="factory-db"}) / 86400'
+              threshold: '2.9'
+              runbook: "https://factory-runbooks.jomcgi.dev/CNPGRecoveryWindowShort"
+
+  - name: CNPGBackupStale counts from creation when no exporter gives a backup time
+    start_timestamp: 2026-11-20T00:00:00Z
+    interval: 1m
+    input_series:
+      - series: 'cnpg_collector_up{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-1"}'
+        values: "1x16"
+      - series: 'cnpg_pg_replication_in_recovery{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-1"}'
+        values: "0x16"
+      - series: 'cnpg_cluster_created_timestamp_seconds{job="kube-state-metrics",namespace="factory-db",cluster="factory-db"}'
+        values: "1795024800x16"
+      # Without a primary too, CNPGPrimaryMissing reports the cluster.
+      - series: 'cnpg_cluster_created_timestamp_seconds{job="kube-state-metrics",namespace="grimoire",cluster="grimoire"}'
+        values: "1795024800x16"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CNPGBackupStale
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: CNPGBackupStale
+        exp_alerts:
+          - exp_labels:
+              namespace: factory-db
+              cluster: factory-db
+              severity: warning
+            exp_annotations:
+              summary: 'No successful backup in the last 30 hours on factory-db'
+              action: 'Check the daily ScheduledBackup and the most recent Backup status.'
+              graph: 'namespace_cluster:cnpg_backup_age_hours{namespace="factory-db",cluster="factory-db"}'
+              threshold: '30'
+              runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupStale"
+
+  - name: CNPGBackupStale ignores a replica that Prometheus scrapes before the primary
+    start_timestamp: 2026-11-20T00:00:00Z
+    interval: 1m
+    input_series:
+      - series: 'cnpg_collector_last_available_backup_timestamp{job="cnpg",namespace="grimoire",cluster="grimoire",pod="grimoire-1"}'
+        values: "0x20"
+      - series: 'cnpg_collector_last_available_backup_timestamp{job="cnpg",namespace="grimoire",cluster="grimoire",pod="grimoire-2"}'
+        values: "_ 1795096800x19"
+      - series: 'cnpg_cluster_created_timestamp_seconds{job="kube-state-metrics",namespace="grimoire",cluster="grimoire"}'
+        values: "1794268800x20"
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: CNPGBackupStale
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: CNPGBackupStale
+        exp_alerts: []
+
+  - name: the loss of the barman-cloud plugin metrics raises CNPGBackupStale
+    start_timestamp: 2026-11-20T00:00:00Z
+    interval: 1m
+    input_series:
+      # The frozen time of the last backup before the migration.
+      - series: 'cnpg_collector_last_available_backup_timestamp{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-2"}'
+        values: "1794952800x20"
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{job="cnpg",namespace="factory-db",cluster="factory-db",pod="factory-db-2"}'
+        values: "1795096800x4 stale"
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: CNPGBackupStale
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: CNPGBackupStale
+        exp_alerts:
+          - exp_labels:
+              namespace: factory-db
+              cluster: factory-db
+              severity: warning
+            exp_annotations:
+              summary: 'No successful backup in the last 30 hours on factory-db'
+              action: 'Check the daily ScheduledBackup and the most recent Backup status.'
+              graph: 'namespace_cluster:cnpg_backup_age_hours{namespace="factory-db",cluster="factory-db"}'
+              threshold: '30'
+              runbook: "https://factory-runbooks.jomcgi.dev/CNPGBackupStale"

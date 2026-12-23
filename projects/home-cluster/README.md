@@ -2087,6 +2087,8 @@ emptyDir: a restart forgets them.
 | [BosunDiscordGatewayDisconnected](https://factory-runbooks.jomcgi.dev/BosunDiscordGatewayDisconnected) | [discord-gateway](platform/prometheus/resources/rules/discord-gateway.md) |
 | [CNPGBackupFailed](https://factory-runbooks.jomcgi.dev/CNPGBackupFailed) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
 | [CNPGBackupStale](https://factory-runbooks.jomcgi.dev/CNPGBackupStale) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
+| [CNPGPrimaryMissing](https://factory-runbooks.jomcgi.dev/CNPGPrimaryMissing) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
+| [CNPGRecoveryWindowShort](https://factory-runbooks.jomcgi.dev/CNPGRecoveryWindowShort) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
 | [CNPGReplicaMissing](https://factory-runbooks.jomcgi.dev/CNPGReplicaMissing) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
 | [CNPGWALArchiveStuck](https://factory-runbooks.jomcgi.dev/CNPGWALArchiveStuck) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
 | [FactoryDBRestoreDrillFailed](https://factory-runbooks.jomcgi.dev/FactoryDBRestoreDrillFailed) | [factory-db-drill](platform/prometheus/resources/rules/factory-db-drill.md) |

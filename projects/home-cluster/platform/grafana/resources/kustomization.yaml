@@ -49,6 +49,8 @@ configMapGenerator:
       - runbooks/BosunDiscordGatewayDisconnected.json
       - runbooks/CNPGBackupFailed.json
       - runbooks/CNPGBackupStale.json
+      - runbooks/CNPGPrimaryMissing.json
+      - runbooks/CNPGRecoveryWindowShort.json
       - runbooks/CNPGReplicaMissing.json
       - runbooks/CNPGWALArchiveStuck.json
       - runbooks/ContainerMemoryNearLimit.json
