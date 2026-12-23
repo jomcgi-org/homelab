@@ -54,7 +54,9 @@ A bulk load therefore needs smaller batches or a longer `EMBED_BATCH_READ_TIMEOU
 
 ## Replacement
 
-An upgrade stops the old pod before it starts the new one (`Recreate`). The namespace quota holds two pods, so a replacement can start while the old pod still counts. On 2026-12-21 the quota held one pod when a node failed. It refused the replacement 12 times in 23 seconds, and the replacement started 46 minutes later.
+An upgrade starts the new pod, waits until it answers, and then stops the old one. Both versions answer for some seconds, so an upgrade that changes the vectors can mix two kinds in one load. A request that the old pod still works on fails, and Grimoire's client sends it again.
+
+The namespace quota holds three pods: the two of an upgrade, and the replacement for a pod on a lost node, which still counts. On 2026-12-21 the quota held one pod when a node failed. It refused the replacement 12 times in 23 seconds, and the replacement started 46 minutes later.
 
 The parent protects child Applications from pruning. To retire the service, remove its Application by hand. Grimoire's vectors and the registry images stay.
 
@@ -62,5 +64,4 @@ The parent protects child Applications from pruning. To retire the service, remo
 
 | Direction | Tracks | State |
 | --- | --- | --- |
-| Start the new pod before the old pod stops | [HOME-1852](https://factory-plan.jomcgi.dev/factory/issue/HOME-1852) | `designed`: it needs this version live first, because the old pod's 12 GiB fills the new quota |
 | Choose the attention mode and embed the stored passages again | [HOME-1853](https://factory-plan.jomcgi.dev/factory/issue/HOME-1853) | `designed`: Joe chooses the mode |

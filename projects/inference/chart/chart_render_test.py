@@ -94,8 +94,17 @@ def test_the_limit_covers_the_measured_peak(pod):
     assert quantity(resources["requests"]["memory"]) == limit
 
 
-def test_the_quota_admits_a_replacement_pod(resources, pod):
-    """The pod on a lost node still counts when its replacement starts."""
+def test_an_upgrade_starts_the_new_pod_first(resources):
+    (deployment,) = [doc for doc in resources if doc["kind"] == "Deployment"]
+    assert deployment["spec"]["strategy"] == {
+        "type": "RollingUpdate",
+        "rollingUpdate": {"maxSurge": 1, "maxUnavailable": 0},
+    }
+
+
+def test_the_quota_admits_a_replacement_during_an_upgrade(resources, pod):
+    """An upgrade runs two pods. The pod on a lost node still counts when its
+    replacement starts."""
     (quota,) = [doc for doc in resources if doc["kind"] == "ResourceQuota"]
     hard = quota["spec"]["hard"]
     server = pod["containers"][0]["resources"]
@@ -104,7 +113,7 @@ def test_the_quota_admits_a_replacement_pod(resources, pod):
         "requests.memory": server["requests"]["memory"],
         "limits.memory": server["limits"]["memory"],
     }.items():
-        assert quantity(hard[name]) >= 2 * quantity(value), name
+        assert quantity(hard[name]) >= 3 * quantity(value), name
 
 
 def test_probes(pod):
