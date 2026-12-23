@@ -222,6 +222,31 @@ func TestPublishedHillIndex(t *testing.T) {
 	}
 }
 
+// The index has the Scottish hills of each class. A Donald can stand on the
+// border, and a hill in England can have the letter of a class.
+func TestHillIndexCountries(t *testing.T) {
+	body, err := hillIndex(strings.NewReader(`Number,Name,Country,Classification,Metres,Latitude,Longitude
+2303,Windy Gyle,ES,"Hu,Sim,Hew,N,D",619.4,55.43,-2.228
+2304,English hill,E,"Hu,D",700,54.5,-3
+2305,Unclassed border hill,ES,"Hu,Hew",610,55.4,-2.3
+278,Ben Nevis,S,"Ma,M",1344.5,56.79685,-5.00351
+`), "18.6")
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := walks.ParseHills(body, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, h := range index.Hills {
+		got = append(got, h.Name+" "+strings.Join(h.Classes, " "))
+	}
+	if want := []string{"Ben Nevis Munro", "Windy Gyle Donald"}; !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
 func TestDoBIHDownload(t *testing.T) {
 	const csv = "Number,Name,Country,Classification,Metres,Latitude,Longitude\n1347,Ben Nevis,S,M,1345,56.79685,-5.00351\n"
 	var archive bytes.Buffer

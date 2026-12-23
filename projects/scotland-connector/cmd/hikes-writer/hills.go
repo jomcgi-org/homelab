@@ -81,7 +81,8 @@ func hillIndex(input io.Reader, version string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if row[cols["Country"]] != "S" {
+		// ES is a summit on the border with England, such as Windy Gyle.
+		if country := row[cols["Country"]]; country != "S" && country != "ES" {
 			continue
 		}
 		h := walks.Hill{Name: strings.TrimSpace(row[cols["Name"]])}
