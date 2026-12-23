@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -44,6 +45,136 @@ func TestValidatePushGuardURL(t *testing.T) {
 		}
 	}
 }
+
+// serveReceivePack answers a push with git itself.
+func serveReceivePack(w http.ResponseWriter, r *http.Request, repo string) {
+	switch {
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/info/refs") && r.URL.RawQuery == "service=git-receive-pack":
+		cmd := exec.Command("git", "receive-pack", "--stateless-rpc", "--advertise-refs", repo)
+		out, err := cmd.Output()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-git-receive-pack-advertisement")
+		banner := "# service=git-receive-pack\n"
+		fmt.Fprintf(w, "%04x%s0000", len(banner)+4, banner)
+		_, _ = w.Write(out)
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/git-receive-pack"):
+		body, _ := io.ReadAll(r.Body)
+		cmd := exec.Command("git", "receive-pack", "--stateless-rpc", repo)
+		cmd.Stdin = bytes.NewReader(body)
+		out, err := cmd.Output()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-git-receive-pack-result")
+		_, _ = w.Write(out)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// The guard gives one answer for each failure of a push, and the run needs to
+// know whether the branch moved, the guard is down or it refuses the content.
+func TestPushBareRepoNamesTheFailure(t *testing.T) {
+	fx := newBundleFixture(t)
+	runTestGit(t, fx.workDir, "checkout", "-q", "-b", "factory/lease")
+	commit := func(text string) string {
+		if err := os.WriteFile(filepath.Join(fx.workDir, "hello.txt"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		runTestGit(t, fx.workDir, "commit", "-qam", text)
+		return runTestGit(t, fx.workDir, "rev-parse", "HEAD")
+	}
+	first, second := commit("one"), commit("two")
+	staging := filepath.Join(t.TempDir(), "staging.git")
+	runTestGit(t, t.TempDir(), "clone", "-q", "--bare", fx.baseRepo, staging)
+
+	const ref = "refs/heads/factory/lease"
+	var posts int
+	var down bool
+	var onPost func()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down {
+			http.Error(w, "receiver busy", http.StatusServiceUnavailable)
+			return
+		}
+		if r.Method == http.MethodPost {
+			if posts++; onPost != nil {
+				onPost()
+			}
+		}
+		serveReceivePack(w, r, staging)
+	}))
+	defer srv.Close()
+	client, err := NewPushGuardClient(PushGuardConfig{
+		URL: srv.URL + "/o/r.git", HTTPClient: srv.Client(), Tokens: staticTokenSource{tok: "t"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refuse := func(yes bool) {
+		code := "0"
+		if yes {
+			code = "1"
+		}
+		if err := os.WriteFile(filepath.Join(staging, "hooks", "pre-receive"), []byte("#!/bin/sh\nexit "+code+"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, step := range []struct {
+		name   string
+		before func()
+		lease  string
+		head   string
+		want   error // nil, ErrBranchMoved, ErrPushRefused or errAny
+		posts  int
+	}{
+		{name: "the first push", lease: zeroGitSHA, head: first, posts: 1},
+		{name: "the same push again after a lost answer", lease: zeroGitSHA, head: first},
+		{name: "a push with an old lease", lease: zeroGitSHA, head: second, want: ErrBranchMoved},
+		{name: "the guard is down", before: func() { down = true }, lease: first, head: second, want: errAny},
+		{
+			name: "the guard refuses the content", lease: first, head: second, want: ErrPushRefused, posts: 1,
+			before: func() { down = false; refuse(true) },
+		},
+		{
+			name: "the guard goes down during the push", lease: first, head: second, want: errAny, posts: 1,
+			before: func() { onPost = func() { down = true } },
+		},
+		{
+			name: "the branch moves during the push", lease: first, head: second, want: ErrBranchMoved, posts: 1,
+			before: func() {
+				refuse(false)
+				down, onPost = false, func() { runTestGit(t, staging, "update-ref", ref, fx.baseSHA) }
+			},
+		},
+		{name: "a push with the new lease", before: func() { onPost = nil }, lease: fx.baseSHA, head: second, posts: 1},
+	} {
+		posts = 0
+		if step.before != nil {
+			step.before()
+		}
+		err := client.PushBareRepo(context.Background(), GuardedPushRequest{
+			Repository: "o/r", BareRepoDir: fx.workDir, TargetRef: ref, HeadSHA: step.head, ExpectedOldSHA: step.lease,
+		})
+		ok := errors.Is(err, step.want)
+		if step.want == errAny {
+			ok = err != nil && !errors.Is(err, ErrBranchMoved) && !errors.Is(err, ErrPushRefused)
+		}
+		if !ok || posts != step.posts {
+			t.Fatalf("%s: error %v and %d posts, want %v and %d", step.name, err, posts, step.want, step.posts)
+		}
+	}
+	if got := runTestGit(t, staging, "rev-parse", ref); got != second {
+		t.Fatalf("the branch is at %s, want %s", got, second)
+	}
+}
+
+var errAny = errors.New("an error that a later attempt can solve")
 
 func TestPushGuardClientTLS13MTLSAndBasicAuth(t *testing.T) {
 	ctx := context.Background()
@@ -154,33 +285,7 @@ func TestPushGuardClientTLS13MTLSAndBasicAuth(t *testing.T) {
 			return
 		}
 		sawBasic = true
-
-		switch {
-		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/info/refs") && r.URL.RawQuery == "service=git-receive-pack":
-			cmd := exec.Command("git", "receive-pack", "--stateless-rpc", "--advertise-refs", stagingRepo)
-			out, err := cmd.Output()
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-			w.Header().Set("Content-Type", "application/x-git-receive-pack-advertisement")
-			banner := "# service=git-receive-pack\n"
-			fmt.Fprintf(w, "%04x%s0000", len(banner)+4, banner)
-			_, _ = w.Write(out)
-		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/git-receive-pack"):
-			body, _ := io.ReadAll(r.Body)
-			cmd := exec.Command("git", "receive-pack", "--stateless-rpc", stagingRepo)
-			cmd.Stdin = bytes.NewReader(body)
-			out, err := cmd.Output()
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-			w.Header().Set("Content-Type", "application/x-git-receive-pack-result")
-			_, _ = w.Write(out)
-		default:
-			http.NotFound(w, r)
-		}
+		serveReceivePack(w, r, stagingRepo)
 	}))
 	srv.TLS = &tls.Config{
 		MinVersion:   tls.VersionTLS13,

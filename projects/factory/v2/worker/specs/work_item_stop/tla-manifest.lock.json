@@ -9,9 +9,9 @@
       "file": "projects/factory/v2/worker/workflows/work_item.go",
       "symbol": "runWorkItemV2",
       "body": "sha256:411578162025ab88c679f965e9dff357aff9a1ee1802426e4760aabd93946383",
-      "callee_slice": "sha256:801676af4d891960d24797035999ea454abf6b44f636699698eab56f4a754bc6",
+      "callee_slice": "sha256:d440283ccfa3c5dff32741870283cbe8aff4c9d081219842b07f1a96c5154c44",
       "callees": {
-        "deliverWorkItem": "sha256:9b2126dbc3a6485f59151c402e7150fea4c656ab51582edb2a37d86e1523617f"
+        "deliverWorkItem": "sha256:06dff54433923ccbbe738fce0cae36868c999962ecbfb90e484f204d8bf48575"
       }
     },
     {
@@ -19,16 +19,16 @@
       "kind": "action",
       "file": "projects/factory/v2/worker/workflows/work_item.go",
       "symbol": "deliverWorkItem",
-      "body": "sha256:9b2126dbc3a6485f59151c402e7150fea4c656ab51582edb2a37d86e1523617f",
-      "callee_slice": "sha256:e28fb6da48153eefd170b6e935f5ad9fe5af9c7ee328380441e58fe90e18a055",
+      "body": "sha256:06dff54433923ccbbe738fce0cae36868c999962ecbfb90e484f204d8bf48575",
+      "callee_slice": "sha256:e4f678f45c297131c0f4c3634440bc571504f94bf9224aca49d4ede32a83322a",
       "callees": {
         "DrainHandlersAndSignals": "sha256:789c117f204cd97b649ea7f5e230b51ebaa63a6632bdd0b0ef930a1bad3c6c8d",
         "ShouldContinueAsNew": "sha256:1505473f85e44d74601746269fe0ec300e5eb602da399559f1c8a89a1b313916",
         "WorkItemAuthorTurnID": "sha256:d04b22c30dc524bbceb1e9ca9f2ddaddd04fc8add1593fc601e055218d7569f5",
         "WorkItemPrePushTurnID": "sha256:0d093664b708cb61fbca8c3604ed616c3f453357b7bd2549517c586485104f0c",
         "WorkItemWorkflowID": "sha256:08cde3fb03b03831539801e636f3209dadf8811c0a29e1884f93ab90557aebe7",
-        "executeAuthorTurn": "sha256:4646c3df100566ade20cc8f8c10631e2efa09bceaad8e108c2e2b13b85a0e7f7",
-        "executePrePushReviewTurn": "sha256:af2ed6f6a9b565b3a634441ab54ceda00d5e5a85b2b2f1f7ed6718e02317fb4f",
+        "executeAuthorTurn": "sha256:77655b7f6293ebbd3edeb5e9a6f69298b038633586a99bcb77e9792629abd64b",
+        "executePrePushReviewTurn": "sha256:eff71c3999e7889a16fd539227ab48b48c518de36865f52249d59aef1d61d0a6",
         "firstNonEmpty": "sha256:9046c85f900b33541eb38ca4434970cf1e62ca3841dd02e2dca649454c917808",
         "shortHash": "sha256:1a086f9486e0ddba0f6a453b81347eefbd19468c1e4b42384d85a678ccf5151a"
       }
@@ -47,12 +47,14 @@
       "kind": "action",
       "file": "projects/factory/v2/worker/author/activities.go",
       "symbol": "AuthorApplyActivities.PublishVerifiedBundle",
-      "body": "sha256:233ba6810466c50a47f59b90ab92398fec058bad23bdaef2a90ccb3b13c032ce",
-      "callee_slice": "sha256:14223f76f48b9ae0bd492626ff3ccf21029f69c8e2c6d7df30138a50035f88b2",
+      "body": "sha256:60a72797e23df7eeb0a792731dea95ab57bd99b8390401cb4efc068d7854b3a3",
+      "callee_slice": "sha256:ec0326fc40527f66e52118da41b5ce23cbac661475d355dff8dbb3145b1eec38",
       "callees": {
+        "AuthorApplyActivities.blob": "sha256:2df9695551b33dae8808969690b59dd8a939d104130db60d462677649f6581eb",
         "AuthorApplyActivities.verifyPatch": "sha256:5ab6f4413838521f8e53e2f05dd6d34f03fa231c15087d10a48b6288a277cb57",
         "IsStaleGeneration": "sha256:4e0cad65db10c246847f2b895e3bfa0c1f094a32c36826dc08a1677ca4019042",
         "digestStrings": "sha256:cfa6a0ae938164d869ebd413131f23f86f1cebdf53f5e2787932ca5fd2f86ba0",
+        "firstAttempt": "sha256:cdc58e0beca8f42a14adf5cc8fe6dca8d62b7bbd691db648b9e00cc4a99bdef2",
         "formatExternalPRRef": "sha256:c26ace6d56ad9e691a4a23f8fe885d3dc6d1ffdf4bece63c2ff2ca5e2e3d75bc",
         "splitRepository": "sha256:e7c531b56be80980fff99853cd98cffe935a08d6b4da18e31b21438739faed62"
       }
@@ -62,12 +64,14 @@
       "kind": "action",
       "file": "projects/factory/v2/worker/author/activities.go",
       "symbol": "AuthorApplyActivities.EnqueuePullRequest",
-      "body": "sha256:c99022d34bd512bd0af3d7985ed000549d35bcf4395984c187e0abc60282d937",
-      "callee_slice": "sha256:020f301290b4230a9f0bd759d9176e44facf2861b937dd02acb39bac981a9891",
+      "body": "sha256:61a0b7f631b8c5ccb63387cb45be0c98993f2ed5882a7b9e2a0515ba68a184bd",
+      "callee_slice": "sha256:9f718d8a3157ef8db25f85bc4d58c4ca2fb4f8d6e9183e2a139d204c6c7aab81",
       "callees": {
         "IsStaleGeneration": "sha256:4e0cad65db10c246847f2b895e3bfa0c1f094a32c36826dc08a1677ca4019042",
         "digestStrings": "sha256:cfa6a0ae938164d869ebd413131f23f86f1cebdf53f5e2787932ca5fd2f86ba0",
         "formatExternalPRRef": "sha256:c26ace6d56ad9e691a4a23f8fe885d3dc6d1ffdf4bece63c2ff2ca5e2e3d75bc",
+        "newRemoval": "sha256:6ee0b9442dc7da8b407314587cce8fbd54d9a545cf0e5fd0dbf36d4b21413811",
+        "otherBase": "sha256:12f556d3c6949d1157264bc79e2f7ed6f205aa115c911a99da66beac91470c11",
         "splitRepository": "sha256:e7c531b56be80980fff99853cd98cffe935a08d6b4da18e31b21438739faed62"
       }
     },
@@ -109,8 +113,8 @@
       "name": "A2",
       "kind": "assumption",
       "file": "projects/factory/v2/worker/workflows/work_item.go",
-      "symbol": "workItemStopWindow",
-      "body": "sha256:061fc65bc8177af399afb72913d29b3cbb6e9aacf8f03f196e125584601e30fa",
+      "symbol": "workItemOutageWindow",
+      "body": "sha256:586f24fad5914cd7ad13b613e9d97c5950a7fbbc7c305a4da5ccb29f4d52b32d",
       "callee_slice": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "callees": {}
     },
@@ -119,11 +123,12 @@
       "kind": "assumption",
       "file": "projects/factory/v2/worker/live_wiring.go",
       "symbol": "liveItsaplanReconciler.ReconcileItsaplan",
-      "body": "sha256:20410c14da7c3c0f5bc201cc2619ce75e579cf87fd68f85816f827f7798ec241",
-      "callee_slice": "sha256:9b4a2691a5b06efdb90757f126b84dddd96f016f5052b0a266fc7bac70ee4a1c",
+      "body": "sha256:e3c316254c7b12896710ff3c1ef0fd46c14db448e3f6ae0afa1653196d9c907e",
+      "callee_slice": "sha256:641fbffa89480c8fffe0bf354ca39842afa16ef2916e3b0bb8675c5a668da36d",
       "callees": {
-        "hasBlockedLabel": "sha256:4fceef3533e5985a519ae156545f3453652294f20b973248653d3b4ba42bef59",
-        "liveItsaplanReconciler.fetchMainSHA": "sha256:106b9a1135e702e55eb030ef835e8985fb6fafb36915c3b1c3cfb21a5ddbf81a"
+        "hasBlockedLabel": "sha256:d24d42a7dbcbfc5f6420e1ec84fea593e0a079514853dc1b608689dd8d318d6c",
+        "liveItsaplanReconciler.fetchMainSHA": "sha256:106b9a1135e702e55eb030ef835e8985fb6fafb36915c3b1c3cfb21a5ddbf81a",
+        "liveItsaplanReconciler.hasOpenBlocker": "sha256:239649b5a079825e06b36d8109213f4e430edc33b2956e7eb4897a52d2f30291"
       }
     }
   ]

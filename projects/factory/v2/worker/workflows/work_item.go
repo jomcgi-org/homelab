@@ -1,6 +1,8 @@
 package workflows
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -31,9 +33,12 @@ const (
 	defaultWorkItemBlockerPollWait  = 60 * time.Second
 	defaultWorkItemMaxReviewRounds  = 3
 
-	// workItemStopWindow is how long an accepted stop waits for
-	// factory-artifacts and GitHub before the run fails.
-	workItemStopWindow = 24 * time.Hour
+	// workItemOutageWindow is how long the run waits for factory-artifacts,
+	// GitHub and the tracker before it fails.
+	workItemOutageWindow = 24 * time.Hour
+
+	// workItemRoundBackoff is the wait after an author round that failed.
+	workItemRoundBackoff = 5 * time.Minute
 )
 
 // WorkItemStopSignal requests a monotonic operator stop on a work item.
@@ -134,6 +139,9 @@ type WorkItemInput struct {
 	LastSessionBlobKey    string                   `json:"last_session_blob_key,omitempty"`
 	PRNumber              int                      `json:"pr_number,omitempty"`
 	PRNodeID              string                   `json:"pr_node_id,omitempty"`
+	PRHeadSHA             string                   `json:"pr_head_sha,omitempty"`       // the head that the run pushed or read last
+	AwaitingDelivery      bool                     `json:"awaiting_delivery,omitempty"` // the PR needs no author round now
+	HandledRemovalAt      time.Time                `json:"handled_removal_at,omitzero"` // older removals from the merge queue have their answer
 	RequeueCount          int                      `json:"requeue_count,omitempty"`
 	ReviewCap             author.ReviewCapState    `json:"review_cap,omitempty"`
 	LastSteerKey          string                   `json:"last_steer_key,omitempty"`
@@ -477,7 +485,7 @@ func deliverWorkItem(
 		// Three attempts end in seconds, and a short outage would drop the
 		// stop. Both activities can run again without harm.
 		stopAO := applyAO
-		stopAO.ScheduleToCloseTimeout = workItemStopWindow
+		stopAO.ScheduleToCloseTimeout = workItemOutageWindow
 		stopAO.RetryPolicy = &temporal.RetryPolicy{
 			InitialInterval:    2 * time.Second,
 			BackoffCoefficient: 2.0,
@@ -566,6 +574,22 @@ func deliverWorkItem(
 		}
 	}
 
+	// retried runs an author-apply activity until it succeeds. Its own three
+	// attempts end in seconds, and an outage lasts longer. A stop ends the wait,
+	// and runWorkItemV2 settles it.
+	retried := func(act, in, out any) error {
+		applyCtx := workflow.WithActivityOptions(ctx, applyAO)
+		start := workflow.Now(ctx)
+		for wait := 30 * time.Second; ; wait = min(2*wait, 5*time.Minute) {
+			err := workflow.ExecuteActivity(applyCtx, act, in).Get(ctx, out)
+			var app *temporal.ApplicationError
+			if err == nil || ctx.Err() != nil || (errors.As(err, &app) && app.NonRetryable()) ||
+				workflow.Now(ctx).Sub(start) > workItemOutageWindow || waitOrStop(wait) {
+				return err
+			}
+		}
+	}
+
 	checkContinueAsNew := func() (bool, error) {
 		if !ShouldContinueAsNew(ctx) && !state.ForceContinueAsNew {
 			return false, nil
@@ -588,7 +612,7 @@ func deliverWorkItem(
 	}
 
 	// 2. HOME-1741-1 blocker admission gate (never mutates blockers).
-	for {
+	for !state.AwaitingDelivery {
 		applyCtx := workflow.WithActivityOptions(ctx, applyAO)
 		var adm author.BlockerAdmissionDecision
 		if err := workflow.ExecuteActivity(applyCtx, authorActs.CheckBlockerAdmission, author.CheckBlockerAdmissionInput{
@@ -648,9 +672,264 @@ func deliverWorkItem(
 	}
 
 	prePushRoundsTotal := 0
+	ended := func(status, reason string) WorkItemResult {
+		return WorkItemResult{
+			IssueKey:       state.IssueKey,
+			StopGeneration: state.StopGeneration,
+			Revision:       state.Revision,
+			TurnSequence:   state.TurnSequence,
+			PrePushRounds:  prePushRoundsTotal,
+			PRNumber:       state.PRNumber,
+			HeadSHA:        state.CurrentHeadSHA,
+			RequeueCount:   state.RequeueCount,
+			Status:         status,
+			Reason:         reason,
+		}
+	}
 
-	// 3. Main delivery loop (implementation -> hot pre-push review -> guarded publish -> merge-queue delivery).
+	// toPerson ends the run when a person has the item.
+	toPerson := func(key, title, body, reason string) (WorkItemResult, error) {
+		if state.Project != "" {
+			if err := retried(authorActs.RecordTrackerReceipt, author.RecordTrackerReceiptInput{
+				Kind:       "human_gate",
+				ProjectKey: state.Project,
+				LogicalKey: key,
+				Title:      title,
+				Body:       body,
+			}, nil); err != nil {
+				return WorkItemResult{}, err
+			}
+		}
+		return ended("needs_human", reason), nil
+	}
+	personPushed := func() (WorkItemResult, error) {
+		const reason = "the branch has a commit of a person"
+		return toPerson(
+			fmt.Sprintf("person-commit-%s-pr%d-%s", state.IssueKey, state.PRNumber, shortHash(state.CurrentHeadSHA)),
+			fmt.Sprintf("PR #%d for %s needs a change, and a person pushed to it", state.PRNumber, state.IssueKey),
+			"An author round would push over the commit, so the run ends here. Make the change on the branch, and queue the PR.",
+			reason,
+		)
+	}
+
+	// backToPR goes back to the PR after a failed round. The same fact about its
+	// head starts the next round, up to the cap. Without a PR the run fails, and
+	// the dispatcher starts the item again.
+	backToPR := func() bool {
+		if state.PRNumber == 0 {
+			return false
+		}
+		state.AwaitingDelivery = true
+		waitOrStop(workItemRoundBackoff)
+		return true
+	}
+
+	// 3. Main loop (merge-queue delivery of the PR -> implementation -> hot pre-push review -> guarded publish).
+rounds:
 	for {
+		// 3a. Post-push delivery and HOME-1513-1 merge-queue recovery loop
+		// (../specs/work_item_delivery).
+		for state.AwaitingDelivery {
+			for drainStops() {
+			}
+			if stopped {
+				return handleStop()
+			}
+			if can, err := checkContinueAsNew(); can || err != nil {
+				return WorkItemResult{}, err
+			}
+
+			var del author.CheckDeliveryStatusResult
+			if err := retried(authorActs.CheckDeliveryStatus, author.CheckDeliveryStatusInput{
+				WorkItemKey:      workItemKey,
+				Repository:       state.Repository,
+				BaseBranch:       state.BaseRef,
+				PRNumber:         state.PRNumber,
+				ExpectedHeadSHA:  state.PRHeadSHA,
+				RequeueCount:     state.RequeueCount,
+				HandledRemovalAt: state.HandledRemovalAt,
+				Stopped:          stopped,
+			}, &del); err != nil {
+				return WorkItemResult{}, err
+			}
+			if stopFirst {
+				for drainStops() {
+				}
+				if stopped {
+					return handleStop()
+				}
+			}
+			if del.PRNodeID != "" && state.PRNodeID == "" {
+				state.PRNodeID = del.PRNodeID
+			}
+			if del.HeadSHA != "" {
+				state.CurrentHeadSHA = del.HeadSHA
+				if del.HeadSHA != state.PRHeadSHA {
+					// The formatter or a person pushed. The removal is of an older head.
+					state.PRHeadSHA = del.HeadSHA
+					state.RequeueCount = 0
+					state.HandledRemovalAt = del.RemovalAt
+				}
+			}
+
+			needsEnqueue, needsRound := false, false
+			switch del.State {
+			case "merged":
+				if state.IssueID > 0 {
+					// The receipt moves the issue to Done. The dispatcher starts an
+					// open issue again, also after a run that failed.
+					_ = retried(authorActs.RecordTrackerReceipt, author.RecordTrackerReceiptInput{
+						Kind:       "run_receipt",
+						ProjectKey: state.Project,
+						IssueID:    state.IssueID,
+						LogicalKey: fmt.Sprintf("merged-pr-%d-%s", state.PRNumber, shortHash(state.CurrentHeadSHA)),
+						Status:     "merged",
+						Summary:    fmt.Sprintf("PR #%d merged at %s", state.PRNumber, state.CurrentHeadSHA),
+					}, nil)
+				}
+				if err := DrainHandlersAndSignals(ctx, &activeUpdates, drainStops, drainDelivery); err != nil {
+					return WorkItemResult{}, err
+				}
+				return ended("completed", ""), nil
+
+			case "closed":
+				return ended("closed", ""), nil
+
+			case "ready_to_enqueue":
+				needsEnqueue = true
+
+			case "removed_from_merge_queue":
+				switch del.QueueAction {
+				case author.QueueActionStopped:
+					stopped = true
+					return handleStop()
+
+				case author.QueueActionRequeue:
+					backoff := del.WaitDuration
+					if backoff <= 0 && del.BackoffSeconds > 0 {
+						backoff = time.Duration(del.BackoffSeconds) * time.Second
+					}
+					if backoff > 0 {
+						if waitOrStop(backoff) {
+							return handleStop()
+						}
+					}
+					state.RequeueCount++
+					state.HandledRemovalAt = del.RemovalAt
+					needsEnqueue = true
+
+				case author.QueueActionAlertCapped:
+					return toPerson(
+						fmt.Sprintf("mq-cap-%s-pr%d-%s", state.IssueKey, state.PRNumber, shortHash(state.CurrentHeadSHA)),
+						fmt.Sprintf("Merge queue cap reached for %s (PR #%d)", state.IssueKey, state.PRNumber),
+						del.AlertMessage,
+						del.AlertMessage,
+					)
+
+				case author.QueueActionRebaseRound, author.QueueActionReviewRound:
+					needsRound = true
+				}
+
+			case "changes_requested":
+				needsRound = true
+			}
+
+			if needsRound {
+				if del.OtherCommits {
+					if workflow.GetVersion(ctx, "work-item-person-commit", workflow.DefaultVersion, 1) >= 1 {
+						return personPushed()
+					}
+					// An older run started this round. Without a lease the publish
+					// looks for the commit again.
+					state.PRHeadSHA = ""
+				}
+				state.ReviewCap.RecordReviewRound(state.CurrentHeadSHA)
+				capped := state.ReviewCap.CapReached
+				if capped && del.State == "removed_from_merge_queue" {
+					// An older run started these rounds at the cap too.
+					capped = workflow.GetVersion(ctx, "work-item-queue-round-cap", workflow.DefaultVersion, 1) >= 1
+				}
+				if capped {
+					return toPerson(
+						fmt.Sprintf("review-cap-%s-pr%d-%s", state.IssueKey, state.PRNumber, shortHash(state.CurrentHeadSHA)),
+						fmt.Sprintf("Review cap reached for %s (PR #%d)", state.IssueKey, state.PRNumber),
+						del.FeedbackSummary,
+						"structured review round cap reached",
+					)
+				}
+				state.FeedbackSummary = del.FeedbackSummary
+				if del.NeedsRebase {
+					state.RebaseRequired = true
+					state.BaseSHA = firstNonEmpty(del.BaseSHA, state.BaseSHA)
+				}
+				state.AwaitingDelivery = false
+				continue
+			}
+
+			if needsEnqueue {
+				var enq author.EnqueuePullRequestResult
+				if err := retried(authorActs.EnqueuePullRequest, author.EnqueuePullRequestInput{
+					WorkItemKey:            workItemKey,
+					ExpectedStopGeneration: int64(state.StopGeneration),
+					Repository:             state.Repository,
+					BaseBranch:             state.BaseRef,
+					PRNumber:               state.PRNumber,
+					PRNodeID:               state.PRNodeID,
+					ExpectedHeadSHA:        state.PRHeadSHA,
+					HandledRemovalAt:       state.HandledRemovalAt,
+					RequeueAttempt:         state.RequeueCount,
+				}, &enq); err != nil {
+					return WorkItemResult{}, err
+				}
+				if enq.StaleGeneration {
+					stopped = true
+					stopReason = "stale stop_generation observed before enqueue"
+					return handleStop()
+				}
+			}
+
+			// Wait for next delivery signal, stop signal, or poll interval.
+			deliveryDirty = false
+			for drainDelivery() {
+			}
+			if deliveryDirty {
+				continue
+			}
+			pollWait := defaultWorkItemDeliveryPollWait
+			if state.DeliveryPollSeconds > 0 {
+				pollWait = time.Duration(state.DeliveryPollSeconds) * time.Second
+			} else if del.NextPollSeconds > 0 {
+				pollWait = time.Duration(del.NextPollSeconds) * time.Second
+			}
+			tCtx, cancelTimer := workflow.WithCancel(ctx)
+			timer := workflow.NewTimer(tCtx, pollWait)
+			sel := workflow.NewSelector(ctx)
+			sel.AddReceive(stopCh, func(c workflow.ReceiveChannel, _ bool) {
+				var sig WorkItemStopSignal
+				c.Receive(ctx, &sig)
+				if sig.StopGeneration > state.StopGeneration {
+					state.StopGeneration = sig.StopGeneration
+				}
+				stopRequestedBy = sig.RequestedBy
+				stopReason = sig.Reason
+				stopped = true
+			})
+			sel.AddReceive(deliveryCh, func(c workflow.ReceiveChannel, _ bool) {
+				var sig WorkItemDeliverySignal
+				c.Receive(ctx, &sig)
+				if sig.PRNumber > 0 && state.PRNumber == 0 {
+					state.PRNumber = sig.PRNumber
+				}
+			})
+			sel.AddReceive(wakeCh, func(c workflow.ReceiveChannel, _ bool) {
+				var wake struct{}
+				c.Receive(ctx, &wake)
+			})
+			sel.AddFuture(timer, func(workflow.Future) {})
+			sel.Select(ctx)
+			cancelTimer()
+		}
+
 		for drainStops() {
 		}
 		if stopped {
@@ -660,7 +939,7 @@ func deliverWorkItem(
 			return WorkItemResult{}, err
 		}
 
-		// 3a. Bounded implementation + hot pre-push review loop (max 3 rounds).
+		// 3b. Bounded implementation + hot pre-push review loop (max 3 rounds).
 		var blockingNotes []string
 		var lastInspected author.InspectAuthorTurnResult
 		prePushReviewedHeadSHA := ""
@@ -719,6 +998,9 @@ func deliverWorkItem(
 				return handleStop()
 			}
 			if outcome.err != nil {
+				if backToPR() {
+					continue rounds
+				}
 				return WorkItemResult{}, outcome.err
 			}
 
@@ -728,9 +1010,8 @@ func deliverWorkItem(
 			state.RebaseRequired = false
 
 			// Verify patch.bundle in fresh bare repo and freeze candidate_review_v1 basis.
-			applyCtx := workflow.WithActivityOptions(ctx, applyAO)
 			var insp author.InspectAuthorTurnResult
-			if err := workflow.ExecuteActivity(applyCtx, authorActs.InspectAuthorTurn, author.InspectAuthorTurnInput{
+			if err := retried(authorActs.InspectAuthorTurn, author.InspectAuthorTurnInput{
 				WorkItemKey:   workItemKey,
 				TurnID:        authorTurnID,
 				Binding:       state.Binding,
@@ -743,7 +1024,7 @@ func deliverWorkItem(
 				IssueKey:      state.IssueKey,
 				ExistingPRNum: state.PRNumber,
 				ReviewerModel: state.ReviewerModel,
-			}).Get(ctx, &insp); err != nil {
+			}, &insp); err != nil {
 				return WorkItemResult{}, err
 			}
 
@@ -756,26 +1037,24 @@ func deliverWorkItem(
 			// Explicit empty-patch / failed-manifest handling (replaces HOME-1524-1 blind idle retry).
 			if insp.ArtifactOutcome != author.TurnOutcomeChanges {
 				if state.IssueID > 0 {
-					_ = workflow.ExecuteActivity(applyCtx, authorActs.RecordTrackerReceipt, author.RecordTrackerReceiptInput{
+					_ = workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, applyAO), authorActs.RecordTrackerReceipt, author.RecordTrackerReceiptInput{
 						Kind:       "run_receipt",
 						IssueID:    state.IssueID,
-						LogicalKey: fmt.Sprintf("turn-%d-%s", state.TurnSequence, insp.ArtifactOutcome),
+						LogicalKey: authorTurnID + "-" + insp.ArtifactOutcome,
 						TurnID:     authorTurnID,
 						Status:     insp.ArtifactOutcome,
 						Summary:    insp.FailureReason,
 					}).Get(ctx, nil)
 				}
-				return WorkItemResult{
-					IssueKey:       state.IssueKey,
-					StopGeneration: state.StopGeneration,
-					Revision:       state.Revision,
-					TurnSequence:   state.TurnSequence,
-					PrePushRounds:  prePushRoundsTotal,
-					PRNumber:       state.PRNumber,
-					HeadSHA:        state.CurrentHeadSHA,
-					Status:         insp.ArtifactOutcome,
-					Reason:         insp.FailureReason,
-				}, nil
+				if state.PRNumber > 0 {
+					return toPerson(
+						"no-patch-"+authorTurnID,
+						fmt.Sprintf("Author round for %s made no patch (PR #%d)", state.IssueKey, state.PRNumber),
+						fmt.Sprintf("PR #%d needs a change, and the author turn ended as %s: %s", state.PRNumber, insp.ArtifactOutcome, insp.FailureReason),
+						insp.FailureReason,
+					)
+				}
+				return ended(insp.ArtifactOutcome, insp.FailureReason), nil
 			}
 
 			state.CurrentHeadSHA = insp.HeadSHA
@@ -833,11 +1112,14 @@ func deliverWorkItem(
 				return handleStop()
 			}
 			if revOutcome.err != nil {
+				if backToPR() {
+					continue rounds
+				}
 				return WorkItemResult{}, revOutcome.err
 			}
 
 			var evalRes author.EvaluatePrePushReviewResult
-			if err := workflow.ExecuteActivity(applyCtx, authorActs.EvaluatePrePushReview, author.EvaluatePrePushReviewInput{
+			if err := retried(authorActs.EvaluatePrePushReview, author.EvaluatePrePushReviewInput{
 				WorkItemKey:         workItemKey,
 				ReviewTurnID:        reviewTurnID,
 				Repository:          state.Repository,
@@ -850,7 +1132,7 @@ func deliverWorkItem(
 				RulesDigest:         insp.RulesDigest,
 				InvariantBaseDigest: insp.InvariantBaseDigest,
 				TargetFiles:         insp.TargetFiles,
-			}).Get(ctx, &evalRes); err != nil {
+			}, &evalRes); err != nil {
 				return WorkItemResult{}, err
 			}
 
@@ -871,10 +1153,9 @@ func deliverWorkItem(
 			return handleStop()
 		}
 
-		// 3b. Publish verified patch.bundle via author-apply (push-guard mTLS + PR create/update).
-		applyCtx := workflow.WithActivityOptions(ctx, applyAO)
+		// 3c. Publish verified patch.bundle via author-apply (push-guard mTLS + PR create/update).
 		var pub author.PublishVerifiedBundleResult
-		if err := workflow.ExecuteActivity(applyCtx, authorActs.PublishVerifiedBundle, author.PublishVerifiedBundleInput{
+		if err := retried(authorActs.PublishVerifiedBundle, author.PublishVerifiedBundleInput{
 			WorkItemKey:            workItemKey,
 			IssueKey:               state.IssueKey,
 			AuthorTurnID:           state.LastAuthorTurnID,
@@ -887,10 +1168,12 @@ func deliverWorkItem(
 			Branch:                 state.Branch,
 			PrePushReviewedHeadSHA: prePushReviewedHeadSHA,
 			NoRebaseAfterReview:    prePushReviewedHeadSHA != "",
+			ExpectedRemoteTipSHA:   state.PRHeadSHA,
+			AllowForceWithLease:    state.PRHeadSHA != "",
 			FrozenTitle:            lastInspected.FrozenTitle,
 			FrozenBodyKey:          lastInspected.FrozenBodyKey,
 			ExistingPRNumber:       state.PRNumber,
-		}).Get(ctx, &pub); err != nil {
+		}, &pub); err != nil {
 			return WorkItemResult{}, err
 		}
 		if pub.StaleGeneration {
@@ -900,247 +1183,35 @@ func deliverWorkItem(
 			}
 			return handleStop()
 		}
-		state.PRNumber = pub.PRNumber
+		state.PRNumber = cmp.Or(pub.PRNumber, state.PRNumber)
+		if pub.Refused || pub.Held {
+			// An older run did not read these two, and went on to the PR.
+			if workflow.GetVersion(ctx, "work-item-unpublished-patch", workflow.DefaultVersion, 1) < 1 {
+				pub.Recheck, pub.Refused = true, false
+			}
+		}
+		if pub.Refused {
+			return toPerson(
+				fmt.Sprintf("push-refused-%s-%s", state.IssueKey, shortHash(state.CurrentHeadSHA)),
+				fmt.Sprintf("factory-push-guard refused the patch for %s", state.IssueKey),
+				fmt.Sprintf("Turn %s has the patch. The guard gives no reason. It refuses a file of more than 1 MiB and protected content.", state.LastAuthorTurnID),
+				"factory-push-guard refused the patch",
+			)
+		}
+		if pub.Recheck {
+			state.AwaitingDelivery = true
+			continue
+		}
 		state.PRNodeID = pub.PRNodeID
+		state.PRHeadSHA = pub.HeadSHA
 		state.CurrentHeadSHA = pub.HeadSHA
 		state.CurrentTreeSHA = pub.TreeSHA
-		state.RequeueCount = 0
-
-		// 3c. Post-push delivery and HOME-1513-1 merge-queue recovery loop.
-		needsNewAuthorRound := false
-		for !needsNewAuthorRound {
-			for drainStops() {
-			}
-			if stopped {
-				return handleStop()
-			}
-			if can, err := checkContinueAsNew(); can || err != nil {
-				return WorkItemResult{}, err
-			}
-
-			var del author.CheckDeliveryStatusResult
-			if err := workflow.ExecuteActivity(applyCtx, authorActs.CheckDeliveryStatus, author.CheckDeliveryStatusInput{
-				WorkItemKey:     workItemKey,
-				Repository:      state.Repository,
-				BaseBranch:      state.BaseRef,
-				PRNumber:        state.PRNumber,
-				ExpectedHeadSHA: state.CurrentHeadSHA,
-				RequeueCount:    state.RequeueCount,
-				Stopped:         stopped,
-			}).Get(ctx, &del); err != nil {
-				return WorkItemResult{}, err
-			}
-			if stopFirst {
-				for drainStops() {
-				}
-				if stopped {
-					return handleStop()
-				}
-			}
-			if del.PRNodeID != "" && state.PRNodeID == "" {
-				state.PRNodeID = del.PRNodeID
-			}
-
-			switch del.State {
-			case "merged":
-				if state.IssueID > 0 {
-					_ = workflow.ExecuteActivity(applyCtx, authorActs.RecordTrackerReceipt, author.RecordTrackerReceiptInput{
-						Kind:       "run_receipt",
-						ProjectKey: state.Project,
-						IssueID:    state.IssueID,
-						LogicalKey: fmt.Sprintf("merged-pr-%d-%s", state.PRNumber, shortHash(state.CurrentHeadSHA)),
-						Status:     "merged",
-						Summary:    fmt.Sprintf("PR #%d merged at %s", state.PRNumber, state.CurrentHeadSHA),
-					}).Get(ctx, nil)
-				}
-				if err := DrainHandlersAndSignals(ctx, &activeUpdates, drainStops, drainDelivery); err != nil {
-					return WorkItemResult{}, err
-				}
-				return WorkItemResult{
-					IssueKey:       state.IssueKey,
-					StopGeneration: state.StopGeneration,
-					Revision:       state.Revision,
-					TurnSequence:   state.TurnSequence,
-					PrePushRounds:  prePushRoundsTotal,
-					PRNumber:       state.PRNumber,
-					HeadSHA:        state.CurrentHeadSHA,
-					RequeueCount:   state.RequeueCount,
-					Status:         "completed",
-				}, nil
-
-			case "closed":
-				return WorkItemResult{
-					IssueKey:       state.IssueKey,
-					StopGeneration: state.StopGeneration,
-					Revision:       state.Revision,
-					TurnSequence:   state.TurnSequence,
-					PrePushRounds:  prePushRoundsTotal,
-					PRNumber:       state.PRNumber,
-					HeadSHA:        state.CurrentHeadSHA,
-					RequeueCount:   state.RequeueCount,
-					Status:         "closed",
-				}, nil
-
-			case "ready_to_enqueue":
-				var enq author.EnqueuePullRequestResult
-				if err := workflow.ExecuteActivity(applyCtx, authorActs.EnqueuePullRequest, author.EnqueuePullRequestInput{
-					WorkItemKey:            workItemKey,
-					ExpectedStopGeneration: int64(state.StopGeneration),
-					Repository:             state.Repository,
-					BaseBranch:             state.BaseRef,
-					PRNumber:               state.PRNumber,
-					PRNodeID:               state.PRNodeID,
-					ExpectedHeadSHA:        state.CurrentHeadSHA,
-					RequeueAttempt:         state.RequeueCount,
-				}).Get(ctx, &enq); err != nil {
-					return WorkItemResult{}, err
-				}
-				if enq.StaleGeneration {
-					stopped = true
-					stopReason = "stale stop_generation observed before enqueue"
-					return handleStop()
-				}
-
-			case "removed_from_merge_queue":
-				switch del.QueueAction {
-				case author.QueueActionStopped:
-					stopped = true
-					return handleStop()
-
-				case author.QueueActionRequeue:
-					backoff := del.WaitDuration
-					if backoff <= 0 && del.BackoffSeconds > 0 {
-						backoff = time.Duration(del.BackoffSeconds) * time.Second
-					}
-					if backoff > 0 {
-						if waitOrStop(backoff) {
-							return handleStop()
-						}
-					}
-					state.RequeueCount++
-					var enq author.EnqueuePullRequestResult
-					if err := workflow.ExecuteActivity(applyCtx, authorActs.EnqueuePullRequest, author.EnqueuePullRequestInput{
-						WorkItemKey:            workItemKey,
-						ExpectedStopGeneration: int64(state.StopGeneration),
-						Repository:             state.Repository,
-						BaseBranch:             state.BaseRef,
-						PRNumber:               state.PRNumber,
-						PRNodeID:               state.PRNodeID,
-						ExpectedHeadSHA:        state.CurrentHeadSHA,
-						RequeueAttempt:         state.RequeueCount,
-					}).Get(ctx, &enq); err != nil {
-						return WorkItemResult{}, err
-					}
-					if enq.StaleGeneration {
-						stopped = true
-						stopReason = "stale stop_generation observed before re-queue"
-						return handleStop()
-					}
-
-				case author.QueueActionAlertCapped:
-					if state.Project != "" {
-						_ = workflow.ExecuteActivity(applyCtx, authorActs.RecordTrackerReceipt, author.RecordTrackerReceiptInput{
-							Kind:       "human_gate",
-							ProjectKey: state.Project,
-							LogicalKey: fmt.Sprintf("mq-cap-%s-pr%d-%s", state.IssueKey, state.PRNumber, shortHash(state.CurrentHeadSHA)),
-							Title:      fmt.Sprintf("Merge queue cap reached for %s (PR #%d)", state.IssueKey, state.PRNumber),
-							Body:       del.AlertMessage,
-						}).Get(ctx, nil)
-					}
-					return WorkItemResult{
-						IssueKey:       state.IssueKey,
-						StopGeneration: state.StopGeneration,
-						Revision:       state.Revision,
-						TurnSequence:   state.TurnSequence,
-						PrePushRounds:  prePushRoundsTotal,
-						PRNumber:       state.PRNumber,
-						HeadSHA:        state.CurrentHeadSHA,
-						RequeueCount:   state.RequeueCount,
-						Status:         "needs_human",
-						Reason:         del.AlertMessage,
-					}, nil
-
-				case author.QueueActionRebaseRound, author.QueueActionReviewRound:
-					state.ReviewCap.RecordReviewRound(state.CurrentHeadSHA)
-					state.FeedbackSummary = del.FeedbackSummary
-					state.RebaseRequired = del.NeedsRebase
-					needsNewAuthorRound = true
-				}
-
-			case "changes_requested":
-				state.ReviewCap.RecordReviewRound(state.CurrentHeadSHA)
-				if state.ReviewCap.CapReached {
-					if state.Project != "" {
-						_ = workflow.ExecuteActivity(applyCtx, authorActs.RecordTrackerReceipt, author.RecordTrackerReceiptInput{
-							Kind:       "human_gate",
-							ProjectKey: state.Project,
-							LogicalKey: fmt.Sprintf("review-cap-%s-pr%d", state.IssueKey, state.PRNumber),
-							Title:      fmt.Sprintf("Review cap reached for %s (PR #%d)", state.IssueKey, state.PRNumber),
-							Body:       del.FeedbackSummary,
-						}).Get(ctx, nil)
-					}
-					return WorkItemResult{
-						IssueKey:       state.IssueKey,
-						StopGeneration: state.StopGeneration,
-						Revision:       state.Revision,
-						TurnSequence:   state.TurnSequence,
-						PrePushRounds:  prePushRoundsTotal,
-						PRNumber:       state.PRNumber,
-						HeadSHA:        state.CurrentHeadSHA,
-						RequeueCount:   state.RequeueCount,
-						Status:         "needs_human",
-						Reason:         "structured review round cap reached",
-					}, nil
-				}
-				state.FeedbackSummary = del.FeedbackSummary
-				needsNewAuthorRound = true
-			}
-
-			if needsNewAuthorRound {
-				break
-			}
-
-			// Wait for next delivery signal, stop signal, or poll interval.
-			deliveryDirty = false
-			for drainDelivery() {
-			}
-			if deliveryDirty {
-				continue
-			}
-			pollWait := defaultWorkItemDeliveryPollWait
-			if state.DeliveryPollSeconds > 0 {
-				pollWait = time.Duration(state.DeliveryPollSeconds) * time.Second
-			} else if del.NextPollSeconds > 0 {
-				pollWait = time.Duration(del.NextPollSeconds) * time.Second
-			}
-			tCtx, cancelTimer := workflow.WithCancel(ctx)
-			timer := workflow.NewTimer(tCtx, pollWait)
-			sel := workflow.NewSelector(ctx)
-			sel.AddReceive(stopCh, func(c workflow.ReceiveChannel, _ bool) {
-				var sig WorkItemStopSignal
-				c.Receive(ctx, &sig)
-				if sig.StopGeneration > state.StopGeneration {
-					state.StopGeneration = sig.StopGeneration
-				}
-				stopRequestedBy = sig.RequestedBy
-				stopReason = sig.Reason
-				stopped = true
-			})
-			sel.AddReceive(deliveryCh, func(c workflow.ReceiveChannel, _ bool) {
-				var sig WorkItemDeliverySignal
-				c.Receive(ctx, &sig)
-				if sig.PRNumber > 0 && state.PRNumber == 0 {
-					state.PRNumber = sig.PRNumber
-				}
-			})
-			sel.AddReceive(wakeCh, func(c workflow.ReceiveChannel, _ bool) {
-				var wake struct{}
-				c.Receive(ctx, &wake)
-			})
-			sel.AddFuture(timer, func(workflow.Future) {})
-			sel.Select(ctx)
-			cancelTimer()
+		if pub.Held {
+			return personPushed()
 		}
+		state.RequeueCount = 0
+		state.HandledRemovalAt = workflow.Now(ctx) // the push gave the PR a new head
+		state.AwaitingDelivery = true
 	}
 }
 

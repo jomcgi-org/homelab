@@ -1,0 +1,132 @@
+# Work item delivery model
+
+A TLA+ model of the delivery of one v2 work item, from its first author turn to
+a merged PR or a person ([work_item.go](../../workflows/work_item.go),
+[activities.go](../../author/activities.go),
+[delivery.go](../../author/delivery.go)). TLC and everystate check it in CI.
+
+**A clean model check proves the model, not the Go code.** The Go replay test
+([work_item_delivery_replay_test.go](../../workflows/work_item_delivery_replay_test.go))
+runs the same traces against the real workflow and the real author-apply
+activities. It also runs 600 seeds of random faults and events. A change to
+this protocol updates the model and the replay traces in the same PR.
+
+The operator stop has its own model
+([work_item_stop](../work_item_stop/README.md)).
+
+## What is modelled
+
+```
+   author ─▶ publish ─▶ check ◀──────────────── wait
+     ▲                    │                       ▲
+     │                    ├─ another has the PR ──┤
+     │                    ├─ green ─▶ enqueue ────┘
+     │                    ├─ removed, green ─▶ backoff ─▶ enqueue
+     └─ a fact to answer ─┤
+                          ├─ cap, or a commit of a person ─▶ report a human gate ─▶ done
+                          └─ merged ─▶ report Done ─▶ done
+```
+
+The run answers what it reads. The first row that fits is the answer:
+
+| The PR at the read | Answer |
+|---|---|
+| merged | end |
+| in the queue, or the entry merged and the merge does not show yet | wait |
+| conflicts with main | author round from the current main |
+| a required check failed | author round |
+| a writer asked for changes on this head | author round |
+| a person holds it, nobody approved it, or checks run | wait |
+| green, and the queue removed it for a fault of the infrastructure | queue it again, two times at most for one head |
+| green, and CI failed on its merge with main | author round from the current main |
+| green, and a person removed it from the queue | author round |
+| green | enqueue |
+
+- **Step.** One action is the end of the activity or timer that the run waits
+  for, with the workflow code up to its next wait. Temporal runs that code as
+  one workflow task, so no other step comes in between.
+- **Environment.** CI ends, main moves, and the queue merges or removes the PR.
+  The formatter or a person pushes. A writer asks for changes, and a person
+  holds the PR. Each can come before each step of the run.
+- **Lease.** A push names the head that the run read. After a push of another
+  writer the run reads the PR again.
+- **Fault.** An activity can fail, or lose its answer. The run tries it again.
+  After a failed turn the run reads the PR again.
+
+## Properties
+
+| Property | Plain English |
+|---|---|
+| `RoundHasCause` | Each author round answers a fact about the PR's head that no round answered. |
+| `NoFutileRequeue` | A head that failed CI in the queue does not go back to the queue. |
+| `WaitHasOwner` | The run waits only while CI, the queue, GitHub or a person has the PR. |
+| `RoundsBounded` | After two rounds a person gets the PR. |
+| `EndIsKnown` | The tracker has a human gate for an open PR that the run leaves, and Done for a merged one. |
+| `RunSurvives` | An outage, a lost answer, a failed later round or a moved head does not fail the run. |
+| `NoLostCommit` | No push removes a commit of a person. |
+| `QueuedIsReady` | The queue has only a head that is green, with no hold and no open removal. |
+| `RunEnds` | Liveness: each run ends. |
+
+`NoRepairedMerge` is the non-vacuity witness: TLC must merge a PR after an
+author round and a re-queue.
+
+## Broken protocols
+
+Each one is a defect that the model, the replay or the reading for them found
+in the workflow. The PR that added this model fixed them.
+
+| `Bug` | Breakage | Caught by |
+|---|---|---|
+| `restarts` | A run that continues as new starts with an author round | `RoundHasCause` |
+| `rereads_removal` | GitHub shows the last removal for ever, and each read starts one more round | `RoundHasCause` |
+| `landing_round` | The queue merged the PR, and the run reads the entry's end as a removal | `RoundHasCause` |
+| `pinned_base` | A round for a conflict starts from the base of the first turn | `RoundHasCause` |
+| `requeues_red` | A head that failed CI on its merge with main goes back to the queue | `NoFutileRequeue` |
+| `uncapped_queue` | A round after a removal ignores the cap | `RoundsBounded` |
+| `ignores_red` | The run waits for a check that failed | `WaitHasOwner` |
+| `ignores_conflict` | The run waits for a PR that conflicts with main | `WaitHasOwner` |
+| `keeps_head` | The run keeps the head of its own push after the formatter pushed | `RunSurvives` |
+| `blind_create` | After a lost answer the run creates the PR a second time | `RunSurvives` |
+| `aborts_push` | A failed push aborts its intent, and the next attempt cannot settle it | `RunSurvives` |
+| `fails_poll` | One failed read of the PR fails the run | `RunSurvives` |
+| `fails_turn` | One failed turn of a later round fails the run | `RunSurvives` |
+| `silent_park` | A later round without a patch ends the run and tells nobody | `EndIsKnown` |
+| `silent_report` | The tracker is down, and the run ends without its human gate or Done | `EndIsKnown` |
+| `no_lease` | A push does not name the head that it replaces | `NoLostCommit` |
+| `blind_enqueue` | The enqueue does not read the checks and holds again | `QueuedIsReady` |
+
+`RunEnds` has no broken protocol, because everystate accepts only a failed
+invariant.
+
+## Assumptions
+
+| ID | Assumption |
+|---|---|
+| A1 | An outage of GitHub, factory-artifacts, the push guard or the tracker is shorter than 24 hours (`workItemOutageWindow`). After a longer one the run fails. |
+| A2 | The turn agent and the formatter commit under their own git names (`factoryCommitters`). A commit with another name is of a person. |
+| A3 | CI, the queue and GitHub end what they start, and a person approves the PR or releases a hold in the end. CI runs a cancelled check again. |
+| A4 | GitHub drops the queue entry when the head moves, and shows that removal before the run reads the PR again. |
+| A5 | Nobody holds the PR between the read and the mutation of one enqueue. GitHub's mutation names the head, and not the holds. |
+
+## Not modelled
+
+- The operator stop, `/steer` and `/decide`.
+- The pre-push review, which is part of an author round, and the turn's grant,
+  actor and review slot.
+- A person who closes the PR or changes its base. The run ends as `closed`, or
+  waits.
+- A queue conflict with a PR ahead of this one. The run answers it as a
+  conflict with main.
+- A run that fails before the first publish. The dispatcher starts the item
+  again.
+- A second run, which a person starts when the PR of the first is still open.
+  The replay has it (`TestWorkItemDeliveryStartsAgain` and the seeds).
+- The rollout. A run of an older worker keeps the steps that its history has
+  (`work_item_open_run.json` in [replay_test.go](../../workflows/replay_test.go)).
+
+## Results
+
+| Config | Bounds | Distinct states | Time |
+|---|---|---|---|
+| `work_item_delivery.cfg` | 2 rounds, 2 re-queues, 2 commits or holds of others, 2 conflicts, 2 faults | 105,329 (depth 33) | 3 s |
+| Witness and broken protocols | 1 of each | TLC stops at the violation | 1 s each |

@@ -207,6 +207,9 @@ func EvaluateMergeQueueRemoval(in MergeQueueRemovalInput) MergeQueueRecoveryDeci
 		return MergeQueueRecoveryDecision{
 			Class:  class,
 			Action: QueueActionReviewRound,
+			// CI failed on the merge of the head and main, so only a turn that
+			// starts from the current main can see why.
+			NeedsRebase: class == RemovalClassCI,
 			FeedbackSummary: fmt.Sprintf(
 				"Merge queue removed head %s (%s); address failing checks or feedback.",
 				shortSHA(in.HeadSHA), in.Reason,

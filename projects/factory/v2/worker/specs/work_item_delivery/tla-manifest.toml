@@ -1,0 +1,75 @@
+# Code that work_item_delivery.tla models (bazel/tla/manifest.py has the
+# schema). `name` is a TLA+ action, or an assumption ID from README.md.
+#
+# drift.py follows a call into the same package only. An activity that the
+# workflow starts has its own anchor.
+#
+# After a change here, write the lock again:
+#   bazel run //bazel/tla:drift -- lock
+spec = "work_item_delivery.tla"
+
+[[anchor]]
+name = "PollDone"
+kind = "action"
+file = "projects/factory/v2/worker/workflows/work_item.go"
+symbol = "deliverWorkItem"
+
+[[anchor]]
+name = "AuthorDone"
+kind = "action"
+file = "projects/factory/v2/worker/author/activities.go"
+symbol = "AuthorApplyActivities.InspectAuthorTurn"
+
+[[anchor]]
+name = "PublishDone"
+kind = "action"
+file = "projects/factory/v2/worker/author/activities.go"
+symbol = "AuthorApplyActivities.PublishVerifiedBundle"
+
+[[anchor]]
+name = "PublishRefused"
+kind = "action"
+file = "projects/factory/v2/worker/author/pushguard.go"
+symbol = "PushGuardClient.PushBareRepo"
+
+[[anchor]]
+name = "CheckDone"
+kind = "action"
+file = "projects/factory/v2/worker/author/activities.go"
+symbol = "AuthorApplyActivities.CheckDeliveryStatus"
+
+[[anchor]]
+name = "CheckFault"
+kind = "action"
+file = "projects/factory/v2/worker/author/delivery.go"
+symbol = "HTTPGitHubClient.readDelivery"
+
+[[anchor]]
+name = "QueueRemoves"
+kind = "action"
+file = "projects/factory/v2/worker/author/policy.go"
+symbol = "EvaluateMergeQueueRemoval"
+
+[[anchor]]
+name = "Round"
+kind = "action"
+file = "projects/factory/v2/worker/author/policy.go"
+symbol = "ReviewCapState.RecordReviewRound"
+
+[[anchor]]
+name = "EnqueueDone"
+kind = "action"
+file = "projects/factory/v2/worker/author/activities.go"
+symbol = "AuthorApplyActivities.EnqueuePullRequest"
+
+[[anchor]]
+name = "A1"
+kind = "assumption"
+file = "projects/factory/v2/worker/workflows/work_item.go"
+symbol = "workItemOutageWindow"
+
+[[anchor]]
+name = "A2"
+kind = "assumption"
+file = "projects/factory/v2/worker/author/delivery.go"
+symbol = "factoryCommitters"

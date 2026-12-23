@@ -60,7 +60,7 @@ symbol = "Store.ReserveWriteIntent"
 name = "A2"
 kind = "assumption"
 file = "projects/factory/v2/worker/workflows/work_item.go"
-symbol = "workItemStopWindow"
+symbol = "workItemOutageWindow"
 
 [[anchor]]
 name = "A4"

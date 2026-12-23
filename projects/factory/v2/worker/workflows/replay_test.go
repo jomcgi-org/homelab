@@ -21,6 +21,11 @@ func TestGoldenHistoryReplayDeterminism(t *testing.T) {
 	goldenFiles := []string{
 		"pr_review_workflow.json",
 		"work_item_workflow.json",
+		// An open run of an older worker, with answers of the current author-apply.
+		// The run goes on after a publish that a person must look at. It starts a
+		// round over the cap and over a commit of a person, and queues the PR
+		// after a stop. The current code does each of these another way.
+		"work_item_open_run.json",
 		"scheduled_pass_workflow.json",
 		"pilot_turn_workflow.json",
 	}

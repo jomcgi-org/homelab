@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/worker"
+	"go.temporal.io/sdk/workflow"
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/payloadguard"
@@ -38,17 +40,29 @@ type world struct {
 
 	// Hooks and faults. started has the number of times that the runs
 	// scheduled each activity, and calls the number of times that the
-	// activities used each dependency.
+	// activities used each dependency. onStart runs before each attempt of an
+	// activity, and onCall before each call.
 	started map[string]int
 	calls   map[string]int
 	onStart func(activity string, nth, attempt int)
+	onCall  func(call string, nth int)
 	fault   func(call string, nth int) callFault
+	outages []outage
+	dark    bool // the activity that started last has an outage
 
 	// The runner: each grant and actor by its name, with its state, and the
-	// function that ends a turn.
+	// functions that start and end a turn. A turn ends once.
 	grants map[string]string
 	actors map[string]string
-	commit func(turnID string)
+	begin  func(activities.ReserveGrantInput)
+	commit func(turnID string) error
+	ends   map[string]error
+
+	// clock is the end of the last run. The next run starts then. The test
+	// environment has one run ID, and runID is another one for each run.
+	clock time.Time
+	envs  int
+	runID string
 
 	trace     []string
 	violation string
@@ -65,6 +79,13 @@ const (
 	callLost              // the call has its effect and the answer is lost
 )
 
+// outage refuses each call that the named activity makes in the first attempts
+// of its nth start.
+type outage struct {
+	activity      string
+	nth, attempts int
+}
+
 func newWorld(t testing.TB) *world {
 	return &world{
 		t:       t,
@@ -72,6 +93,9 @@ func newWorld(t testing.TB) *world {
 		calls:   map[string]int{},
 		grants:  map[string]string{},
 		actors:  map[string]string{},
+		ends:    map[string]error{},
+		begin:   func(activities.ReserveGrantInput) {},
+		clock:   time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
 	}
 }
 
@@ -98,8 +122,14 @@ func (w *world) check(t *testing.T) {
 // call is one call of an activity to a dependency.
 func (w *world) call(name string, effect func() error) error {
 	w.calls[name]++
+	if w.onCall != nil {
+		w.onCall(name, w.calls[name])
+	}
 	f := callOK
-	if w.fault != nil {
+	switch {
+	case w.dark:
+		f = callRefused
+	case w.fault != nil:
 		f = w.fault(name, w.calls[name])
 	}
 	if f == callRefused {
@@ -117,19 +147,8 @@ func (w *world) call(name string, effect func() error) error {
 	return err
 }
 
-// down refuses each call that the named activity makes during its first n
-// attempts.
-func (w *world) down(name string, n int) {
-	prev := w.onStart
-	w.onStart = func(activity string, nth, attempt int) {
-		if prev != nil {
-			prev(activity, nth, attempt)
-		}
-		w.fault = nil
-		if activity == name && nth == 1 && attempt <= n {
-			w.fault = func(string, int) callFault { return callRefused }
-		}
-	}
+func (w *world) down(activity string, nth, attempts int) {
+	w.outages = append(w.outages, outage{activity: activity, nth: nth, attempts: attempts})
 }
 
 func worldSHA(parts ...any) string {
@@ -145,6 +164,9 @@ func (w *world) newEnv(before func(activity string, attempt int)) *testsuite.Tes
 	var s testsuite.WorkflowTestSuite
 	s.SetLogger(log.NewStructuredLogger(slog.New(slog.DiscardHandler)))
 	w.env = s.NewTestWorkflowEnvironment()
+	w.envs++
+	w.runID = fmt.Sprintf("run%05d", w.envs)
+	w.env.SetStartTime(w.clock)
 	w.env.SetTestTimeout(30 * time.Second)
 	w.env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{
 		&inOrder{w: w}, payloadguard.NewInterceptor(nil),
@@ -158,6 +180,9 @@ func (w *world) newEnv(before func(activity string, attempt int)) *testsuite.Tes
 			w.started[name]++
 			w.note("run: %s #%d", name, w.started[name])
 		}
+		w.dark = slices.ContainsFunc(w.outages, func(o outage) bool {
+			return o.activity == name && o.nth == w.started[name] && attempt <= o.attempts
+		})
 		before(name, attempt)
 		if w.onStart != nil {
 			w.onStart(name, w.started[name], attempt)
@@ -208,6 +233,34 @@ type inOrderActivity struct {
 	w *world
 }
 
+type inOrderWorkflow struct {
+	interceptor.WorkflowInboundInterceptorBase
+	w *world
+}
+
+type inOrderSchedule struct {
+	interceptor.WorkflowOutboundInterceptorBase
+	w *world
+}
+
+func (o *inOrder) InterceptWorkflow(_ workflow.Context, next interceptor.WorkflowInboundInterceptor) interceptor.WorkflowInboundInterceptor {
+	i := &inOrderWorkflow{w: o.w}
+	i.Next = next
+	return i
+}
+
+func (i *inOrderWorkflow) Init(outbound interceptor.WorkflowOutboundInterceptor) error {
+	o := &inOrderSchedule{w: i.w}
+	o.Next = outbound
+	return i.Next.Init(o)
+}
+
+func (o *inOrderSchedule) GetInfo(ctx workflow.Context) *workflow.Info {
+	info := *o.Next.GetInfo(ctx)
+	info.WorkflowExecution.RunID = o.w.runID
+	return &info
+}
+
 func (o *inOrder) InterceptActivity(_ context.Context, next interceptor.ActivityInboundInterceptor) interceptor.ActivityInboundInterceptor {
 	i := &inOrderActivity{w: o.w}
 	i.Next = next
@@ -236,6 +289,7 @@ func (w worldRunner) ReserveGrant(_ context.Context, in activities.ReserveGrantI
 	return activities.ReserveGrantResult{GrantID: in.TurnID, ActorName: in.ActorName}, w.call("grant.reserve", func() error {
 		if w.grants[in.TurnID] == "" {
 			w.grants[in.TurnID] = "reserved"
+			w.begin(in)
 		}
 		return nil
 	})
@@ -285,7 +339,11 @@ func (w worldRunner) DeleteActor(_ context.Context, in activities.DeleteActorInp
 
 func (w worldRunner) AwaitTurnCommit(_ context.Context, in activities.AwaitTurnCommitInput) (activities.AwaitTurnCommitResult, error) {
 	return activities.AwaitTurnCommitResult{TurnID: in.TurnID, Committed: true, Outcome: "succeeded"}, w.call("turn.await", func() error {
-		w.commit(in.TurnID)
-		return nil
+		err, ended := w.ends[in.TurnID]
+		if !ended {
+			err = w.commit(in.TurnID)
+			w.ends[in.TurnID] = err
+		}
+		return err
 	})
 }

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
@@ -25,6 +26,13 @@ import (
 const (
 	worldItemKey = "HOME-4000"
 	worldBranch  = "factory/home-4000"
+
+	// worldMaxRounds is the number of author rounds after the first publish.
+	// The next request reaches the cap (defaultWorkItemMaxReviewRounds).
+	worldMaxRounds = 2
+
+	// worldMaxStarts is more activities than a run that ends can start.
+	worldMaxStarts = 300
 )
 
 // worldPR is one pull request on the fake GitHub.
@@ -34,14 +42,26 @@ type worldPR struct {
 	merged   bool
 	head     string
 	checks   string // the required checks on the head: "pending", "green" or "red"
+	hold     string // "asked": a writer asked for changes on the head; "person": only a person can move the PR
 	queued   bool
+	landing  bool // the queue merged the PR, and the merge does not show yet
 	removals []worldRemoval
 	comments []string
 }
 
+// worldRemoval is one removal from the merge queue.
 type worldRemoval struct {
 	reason string
+	ci     bool // a required check failed on the merge of the head and main
+	head   string
 	at     time.Time
+}
+
+// worldCommit is one commit on the item's branch.
+type worldCommit struct {
+	parent string
+	onto   int    // the number of commits on main that it has
+	by     string // "factory", "formatter" or "person"
 }
 
 // itemWorld is what the work item specifications model outside a run: GitHub,
@@ -53,9 +73,13 @@ type itemWorld struct {
 	*world
 
 	// GitHub.
-	tip  string // the commit of the item's branch, or "" before the first push
-	prs  []*worldPR
-	main int // the number of commits on main
+	tip     string // the commit of the item's branch, or "" before the first push
+	commits map[string]worldCommit
+	prs     []*worldPR
+	main    int             // the number of commits on main, which all conflict with the item
+	unknown int             // the reads that come before GitHub computes the merge state of the PR
+	refused map[string]bool // the commits that the push guard refuses
+	faults  int             // the next pushes that GitHub fails, which the guard answers as a refusal
 
 	// factory-artifacts.
 	gen     int64
@@ -63,9 +87,10 @@ type itemWorld struct {
 	blobs   map[string][]byte
 
 	// itsaplan.
-	blocked  bool
-	gates    []string
-	receipts []string
+	blocked bool
+	gates   int
+	keys    map[string]string // the text of each keyed write
+	done    bool              // the item is Done
 
 	// The operator.
 	accepted    bool // a stop of the item was accepted, in any run
@@ -79,13 +104,27 @@ type itemWorld struct {
 	seen     string
 	revision int
 
-	author func(turn int) string // "changes", "empty" or "timeout"
+	author func(turn int) string // "changes", "refused", "empty", "timeout" or "fails"
 	turns  int
+	bases  map[string]string // the commit on main that each turn starts from
+
+	// What the current run did. rounds has the author turns that it started,
+	// and found is set when it read the item's PR.
+	starts    int
+	rounds    int
+	found     bool
+	inspected bool
+	needs     string // the fact that the last read showed for an author round
+	needsMain int    // the commits on main at that read
+	idle      bool   // the last read showed a PR that only the run can move
 }
 
 func newItemWorld(t testing.TB) *itemWorld {
-	w := &itemWorld{world: newWorld(t), main: 1, blobs: map[string][]byte{}}
-	w.commit = w.endTurn
+	w := &itemWorld{
+		world: newWorld(t), main: 1, commits: map[string]worldCommit{}, refused: map[string]bool{},
+		blobs: map[string][]byte{}, bases: map[string]string{}, keys: map[string]string{},
+	}
+	w.begin, w.commit = w.beginTurn, w.endTurn
 	return w
 }
 
@@ -101,6 +140,50 @@ func (w *itemWorld) openPR() *worldPR {
 
 func (w *itemWorld) mainSHA() string { return worldSHA("main", w.main) }
 
+func (w *itemWorld) conflicts(pr *worldPR) bool { return w.commits[pr.head].onto < w.main }
+
+// byPerson reports whether the history of a commit has one of a person.
+func (w *itemWorld) byPerson(sha string) bool {
+	for c, ok := w.commits[sha]; ok; c, ok = w.commits[c.parent] {
+		if c.by == "person" {
+			return true
+		}
+	}
+	return false
+}
+
+// removal is why the queue removed the PR's head, or nil.
+func (pr *worldPR) removal() *worldRemoval {
+	if n := len(pr.removals); n > 0 && pr.removals[n-1].head == pr.head && !pr.queued {
+		return &pr.removals[n-1]
+	}
+	return nil
+}
+
+// cause is the fact about the PR's head that only a new commit can answer
+// (Cause in work_item_delivery.tla), or "".
+func (w *itemWorld) cause(pr *worldPR) string {
+	removal := pr.removal()
+	switch {
+	case w.conflicts(pr):
+		return "conflict"
+	case pr.checks == "red":
+		return "red checks"
+	case pr.hold == "asked":
+		return "request for changes"
+	case removal != nil && removal.ci:
+		return "CI on the merge"
+	case removal != nil && slices.Contains([]string{"manual", "merge_conflict", "invalid_merge_commit"}, removal.reason):
+		return "removal"
+	}
+	return ""
+}
+
+// owned reports whether CI, the queue, GitHub or a person has the PR.
+func (pr *worldPR) owned() bool {
+	return pr.queued || pr.landing || pr.checks == "pending" || pr.hold == "person"
+}
+
 // --- What GitHub, people and the operator do. ------------------------------
 
 func (w *itemWorld) finishChecks(result string) {
@@ -110,18 +193,95 @@ func (w *itemWorld) finishChecks(result string) {
 	}
 }
 
-func (w *itemWorld) queueMerges() {
-	if pr := w.openPR(); pr != nil && pr.queued {
-		pr.queued, pr.open, pr.merged = false, false, true
+// queueLands merges the PR. Its entry goes at once, and the merge shows later.
+func (w *itemWorld) queueLands() {
+	if pr := w.openPR(); pr != nil && pr.queued && !w.conflicts(pr) {
+		pr.queued, pr.landing = false, true
+		pr.removals = append(pr.removals, worldRemoval{reason: "merged", head: pr.head, at: w.env.Now()})
+		w.note("queue: lands #%d", pr.number)
+	}
+}
+
+func (w *itemWorld) mergeShows() {
+	if pr := w.openPR(); pr != nil && pr.landing {
+		pr.landing, pr.open, pr.merged = false, false, true
 		w.note("queue: merged #%d", pr.number)
 	}
 }
 
-func (w *itemWorld) queueRemoves(reason string) {
+func (w *itemWorld) queueMerges() {
+	w.queueLands()
+	w.mergeShows()
+}
+
+// queueRemoves takes the PR out of the queue. ci: a required check failed on
+// the merge of the head and main.
+func (w *itemWorld) queueRemoves(reason string, ci bool) {
 	if pr := w.openPR(); pr != nil && pr.queued {
 		pr.queued = false
-		pr.removals = append(pr.removals, worldRemoval{reason: reason, at: w.env.Now()})
-		w.note("queue: removed #%d (%s)", pr.number, reason)
+		pr.removals = append(pr.removals, worldRemoval{reason: reason, ci: ci, head: pr.head, at: w.env.Now()})
+		w.note("queue: removed #%d (%s, CI failed: %t)", pr.number, reason, ci)
+	}
+}
+
+func (w *itemWorld) mainMoves() {
+	w.main++
+	w.note("main: a commit that conflicts")
+}
+
+// computes hides the merge state of the PR for the next reads, as GitHub does
+// after a commit on main.
+func (w *itemWorld) computes(reads int) {
+	w.unknown = reads
+	w.note("github: computes the merge state for %d reads", reads)
+}
+
+// pushes puts a commit of the formatter or a person on the PR's branch. A
+// person can also bring the branch up to date with main.
+func (w *itemWorld) pushes(by string, update bool) {
+	pr := w.openPR()
+	if pr == nil || pr.landing {
+		return
+	}
+	c := worldCommit{parent: w.tip, onto: w.commits[w.tip].onto, by: by}
+	if update {
+		c.onto = w.main
+	}
+	sha := worldSHA("push", len(w.commits))
+	w.commits[sha] = c
+	w.note("%s: pushed %.7s (up to date: %t)", by, sha, c.onto == w.main)
+	w.setTip(sha)
+}
+
+func (w *itemWorld) holds(kind string) {
+	if pr := w.openPR(); pr != nil && !pr.queued && !pr.landing && pr.hold == "" {
+		pr.hold = kind
+		w.note("person: holds #%d (%s)", pr.number, kind)
+	}
+}
+
+func (w *itemWorld) releases() {
+	if pr := w.openPR(); pr != nil && pr.hold != "" {
+		pr.hold = ""
+		w.note("person: releases #%d", pr.number)
+	}
+}
+
+// goesOn is one step of an environment that brings the PR to its merge.
+func (w *itemWorld) goesOn() {
+	pr := w.openPR()
+	switch {
+	case pr == nil:
+	case pr.landing:
+		w.mergeShows()
+	case pr.queued && w.conflicts(pr):
+		w.queueRemoves("merge_conflict", false)
+	case pr.queued:
+		w.queueLands()
+	case pr.hold == "person":
+		w.releases()
+	default:
+		w.finishChecks("green")
 	}
 }
 
@@ -133,11 +293,18 @@ func (w *itemWorld) personCloses() {
 }
 
 // setTip moves the branch. An open PR gets the new head, its checks start
-// again and the merge queue drops its entry.
+// again and the merge queue drops its entry. A writer who asked for changes on
+// the older head must look again.
 func (w *itemWorld) setTip(sha string) {
 	w.tip = sha
-	if pr := w.openPR(); pr != nil && pr.head != sha {
-		pr.head, pr.checks, pr.queued = sha, "pending", false
+	pr := w.openPR()
+	if pr == nil || pr.head == sha {
+		return
+	}
+	w.queueRemoves("manual", false)
+	pr.head, pr.checks = sha, "pending"
+	if pr.hold == "asked" {
+		pr.hold = "person"
 	}
 }
 
@@ -296,39 +463,63 @@ func (w worldFence) GetWorkItemState(_ context.Context, key string) (out author.
 type worldGitHub struct{ *itemWorld }
 
 func (w worldGitHub) record(pr *worldPR) *author.PullRequestRecord {
+	w.found = true
 	rec := &author.PullRequestRecord{
 		Number: pr.number, NodeID: fmt.Sprintf("PR_%d", pr.number), State: "closed", Merged: pr.merged,
 		HeadRef: worldBranch, HeadSHA: pr.head, BaseRef: "main",
 	}
-	if pr.open {
-		rec.State = "open"
-		rec.InMergeQueue = pr.queued
-		rec.RequiredChecksGreen = pr.checks == "green"
-		rec.ReviewApproved = true
-		if n := len(pr.removals); n > 0 && !pr.queued {
-			rec.RemovalReason, rec.RemovalAt = pr.removals[n-1].reason, pr.removals[n-1].at
-		}
+	if !pr.open {
+		return rec
+	}
+	rec.State = "open"
+	rec.InMergeQueue = pr.queued
+	rec.MergeUnknown = w.unknown > 0
+	rec.Conflict = w.conflicts(pr) && !rec.MergeUnknown
+	rec.RequiredChecksGreen = pr.checks == "green" && !rec.Conflict && !rec.MergeUnknown
+	rec.Held = pr.hold == "person"
+	rec.OtherCommits = w.byPerson(pr.head)
+	if pr.checks == "red" {
+		rec.FailedChecks = "pr-checks failed on " + pr.head
+	}
+	if pr.hold == "asked" {
+		rec.FeedbackSummary = "joe asked for changes on " + pr.head
+	}
+	// GitHub shows the last removal for ever, also after a push.
+	if n := len(pr.removals); n > 0 && !pr.queued {
+		last := pr.removals[n-1]
+		rec.RemovalReason, rec.RemovalCIFailure, rec.RemovalAt = last.reason, last.ci, last.at
 	}
 	return rec
 }
 
-func (w worldGitHub) GetPullRequest(_ context.Context, _, _ string, number int) (out *author.PullRequestRecord, err error) {
+func (w worldGitHub) GetPullRequest(ctx context.Context, _, _ string, number int) (out *author.PullRequestRecord, err error) {
+	var read *worldPR
 	err = w.call("github.get", func() error {
 		for _, pr := range w.prs {
 			if pr.number == number {
-				out = w.record(pr)
+				read, out = pr, w.record(pr)
+				w.unknown = max(0, w.unknown-1)
 				return nil
 			}
 		}
 		return fmt.Errorf("HTTP 404: no PR #%d", number)
 	})
+	if err == nil && activity.GetInfo(ctx).ActivityType.Name == "CheckDeliveryStatus" {
+		w.seen, w.idle = read.head, read.open && !read.owned() && !out.MergeUnknown
+		w.needs, w.needsMain = w.cause(read), w.main
+	}
 	return out, err
 }
 
+// FindOpenPullRequestByBranch lists PRs, and a list has no delivery facts.
 func (w worldGitHub) FindOpenPullRequestByBranch(context.Context, string, string, string) (out *author.PullRequestRecord, err error) {
 	err = w.call("github.find", func() error {
 		if pr := w.openPR(); pr != nil {
-			out = w.record(pr)
+			full := w.record(pr)
+			out = &author.PullRequestRecord{
+				Number: full.Number, NodeID: full.NodeID, State: full.State,
+				HeadRef: full.HeadRef, HeadSHA: full.HeadSHA, BaseRef: full.BaseRef,
+			}
 		}
 		return nil
 	})
@@ -401,10 +592,16 @@ func (w worldGitHub) EnqueuePullRequest(_ context.Context, _, _, _, expectedHead
 		switch {
 		case pr == nil:
 			return errors.New("the pull request is closed")
+		case pr.queued || pr.landing:
+			return errors.New("the pull request is already in the merge queue")
 		case pr.head != expectedHead:
 			return errors.New("expectedHeadOid does not match the head")
-		case pr.checks != "green":
+		case pr.checks != "green" || w.conflicts(pr):
 			return errors.New("the pull request is not mergeable")
+		case pr.hold != "":
+			w.broken("QueuedIsReady: a person holds #%d (%s), and it is in the queue", pr.number, pr.hold)
+		case pr.removal() != nil && pr.removal().ci:
+			w.broken("NoFutileRequeue: %.7s failed CI in the queue and is there again", pr.head)
 		}
 		pr.queued = true
 		w.note("github: queued #%d at %.7s", pr.number, pr.head)
@@ -424,19 +621,38 @@ func (w worldGitHub) DequeuePullRequest(context.Context, string, string, string)
 	})
 }
 
-func (w worldGitHub) GetRefSHA(context.Context, string, string, string) (string, error) {
-	return w.tip, nil
+func (w worldGitHub) GetRefSHA(_ context.Context, _, _, ref string) (sha string, err error) {
+	err = w.call("github.ref", func() error {
+		if ref != "refs/heads/main" {
+			return fmt.Errorf("HTTP 404: no ref %s", ref)
+		}
+		sha = w.mainSHA()
+		return nil
+	})
+	if err != nil {
+		w.seen, w.idle = "", false // the read of the PR fails with this call
+	}
+	return sha, err
 }
 
 func (w worldGitHub) PushBareRepo(_ context.Context, req author.GuardedPushRequest) error {
 	return w.call("guard.push", func() error {
 		w.write("push")
+		if req.HeadSHA == w.tip {
+			return nil
+		}
+		if w.refused[req.HeadSHA] || w.faults > 0 {
+			w.faults = max(0, w.faults-1)
+			w.note("guard: refuses %.7s", req.HeadSHA)
+			return author.ErrPushRefused
+		}
 		if req.ExpectedOldSHA != "" && req.ExpectedOldSHA != w.tip {
-			return fmt.Errorf("stale info: the branch is at %.7s, not %.7s", w.tip, req.ExpectedOldSHA)
+			return fmt.Errorf("%w: %.7s, not %.7s", author.ErrBranchMoved, w.tip, req.ExpectedOldSHA)
 		}
-		if req.HeadSHA != w.tip {
-			w.note("github: pushed %.7s", req.HeadSHA)
+		if w.openPR() != nil && w.byPerson(w.tip) && !w.byPerson(req.HeadSHA) {
+			w.broken("NoLostCommit: a push of %.7s removed the commit of a person", req.HeadSHA)
 		}
+		w.note("github: pushed %.7s", req.HeadSHA)
 		w.setTip(req.HeadSHA)
 		return nil
 	})
@@ -444,7 +660,7 @@ func (w worldGitHub) PushBareRepo(_ context.Context, req author.GuardedPushReque
 
 func (w worldGitHub) DeleteRef(context.Context, author.GuardedDeleteRefRequest) error { return nil }
 
-// --- author.KeyedTrackerClient and author.IssueReader. ----------------------
+// --- author.KeyedTrackerClient, author.IssueReader and author.IssueCompleter.
 
 type worldTracker struct{ *itemWorld }
 
@@ -456,19 +672,39 @@ func (w worldTracker) GetIssueDetail(_ context.Context, id int64) (*author.Issue
 	return detail, nil
 }
 
-func (w worldTracker) PutHumanGate(_ context.Context, _, key string, _ author.HumanGateRequest) (author.HumanGateResponse, error) {
-	return author.HumanGateResponse{ID: 1}, w.call("tracker.gate", func() error {
-		if !slices.Contains(w.gates, key) {
-			w.gates = append(w.gates, key)
-			w.note("tracker: human gate %s", key)
+// put is a write under a key. The tracker refuses another text for a key that
+// it has, in each run of the item (projects/factory/chart/files/itsaplan/factory.ts).
+func (w worldTracker) put(kind, key string, req any) error {
+	return w.call("tracker."+kind, func() error {
+		text := fmt.Sprintf("%+v", req)
+		old, known := w.keys[key]
+		switch {
+		case known && old != text:
+			w.broken("EndIsKnown: the tracker has another text for %s, so nobody reads this one", key)
+			return conflict.WrapHTTPStatus(409, "itsaplan", key+" has another payload")
+		case !known:
+			w.keys[key] = text
+			w.note("tracker: %s %s", kind, key)
+			if kind == "gate" {
+				w.gates++
+			}
 		}
 		return nil
 	})
 }
 
-func (w worldTracker) PutRunReceipt(_ context.Context, _ int64, key string, _ author.RunReceiptRequest) (author.RunReceiptResponse, error) {
-	return author.RunReceiptResponse{ID: 1}, w.call("tracker.receipt", func() error {
-		w.receipts = append(w.receipts, key)
+func (w worldTracker) PutHumanGate(_ context.Context, _, key string, req author.HumanGateRequest) (author.HumanGateResponse, error) {
+	return author.HumanGateResponse{ID: 1}, w.put("gate", key, req)
+}
+
+func (w worldTracker) PutRunReceipt(_ context.Context, _ int64, key string, req author.RunReceiptRequest) (author.RunReceiptResponse, error) {
+	return author.RunReceiptResponse{ID: 1}, w.put("receipt", key, req)
+}
+
+func (w worldTracker) CompleteIssue(context.Context, string, int64) error {
+	return w.call("tracker.complete", func() error {
+		w.done = true
+		w.note("tracker: the item is Done")
 		return nil
 	})
 }
@@ -493,29 +729,71 @@ func (w worldTracker) PutComment(_ context.Context, _ int64, key string, _ autho
 type worldArtifacts struct{ *itemWorld }
 
 func (w worldArtifacts) PutInput(_ context.Context, turnID, name string, data []byte, _ string) (activities.InputRef, error) {
-	w.blobs["inputs/"+turnID+"/"+name] = data
-	return activities.InputRef{Name: name}, nil
+	return activities.InputRef{Name: name}, w.call("artifacts.put", func() error {
+		w.blobs["inputs/"+turnID+"/"+name] = data
+		return nil
+	})
 }
 
 func (w worldArtifacts) PutBlob(_ context.Context, turnID, name string, data []byte, _ string) (string, error) {
-	w.blobs[turnID+"/"+name] = data
-	return worldSHA(data), nil
+	return worldSHA(data), w.call("artifacts.put", func() error {
+		w.blobs[turnID+"/"+name] = data
+		return nil
+	})
 }
 
-func (w worldArtifacts) GetBlob(_ context.Context, turnID, name string) ([]byte, string, error) {
-	if b, ok := w.blobs[turnID+"/"+name]; ok {
-		return b, worldSHA(b), nil
-	}
-	return nil, "", fmt.Errorf("no blob %s/%s", turnID, name)
+func (w worldArtifacts) GetBlob(_ context.Context, turnID, name string) (data []byte, sum string, err error) {
+	err = w.call("artifacts.get", func() error {
+		b, ok := w.blobs[turnID+"/"+name]
+		if !ok {
+			return conflict.WrapHTTPStatus(404, "factory-artifacts", "no blob "+turnID+"/"+name)
+		}
+		data, sum = b, worldSHA(b)
+		return nil
+	})
+	return data, sum, err
 }
 
 func (w worldArtifacts) SaveReviewCandidate(context.Context, review.CandidateReview) error {
 	return nil
 }
 
+// beginTurn checks why an author turn starts. The first turn of a run needs no
+// reason.
+func (w *itemWorld) beginTurn(in activities.ReserveGrantInput) {
+	if in.Role != "coder" {
+		return
+	}
+	w.bases[in.TurnID] = in.Assignment.BaseSHA
+	if w.rounds++; w.rounds == 1 {
+		return
+	}
+	w.note("run: author round %d for %q", w.rounds-1, w.needs)
+	needs := w.needs
+	w.needs = ""
+	switch {
+	case w.rounds-1 > worldMaxRounds:
+		w.broken("RoundsBounded: author round %d starts", w.rounds-1)
+	case needs == "":
+		w.broken("RoundHasCause: an author round starts, and the head has nothing for it to answer")
+	case (needs == "conflict" || needs == "CI on the merge") && w.mainAt(in.Assignment.BaseSHA) < w.needsMain:
+		w.broken("RoundHasCause: an author round answers %q from an older main", needs)
+	}
+}
+
+// mainAt is the number of commits on main at sha.
+func (w *itemWorld) mainAt(sha string) int {
+	for n := w.main; n > 0; n-- {
+		if worldSHA("main", n) == sha {
+			return n
+		}
+	}
+	return 0
+}
+
 // endTurn is the result of an actor's turn: a patch from an author, or a
 // review with full coverage and no finding.
-func (w *itemWorld) endTurn(turnID string) {
+func (w *itemWorld) endTurn(turnID string) error {
 	put := func(name string, v any) {
 		data, err := json.Marshal(v)
 		if err != nil {
@@ -526,7 +804,7 @@ func (w *itemWorld) endTurn(turnID string) {
 	if strings.HasPrefix(turnID, "prepush-") {
 		put("coverage.json", review.CoverageReport{Status: "complete", InspectedFiles: []string{"a.go"}})
 		put("result.json", review.ReviewReport{Summary: "ok"})
-		return
+		return nil
 	}
 	w.turns++
 	kind := "changes"
@@ -534,21 +812,29 @@ func (w *itemWorld) endTurn(turnID string) {
 		kind = w.author(w.turns)
 	}
 	w.note("author: turn %d ends with %s", w.turns, kind)
-	base := w.mainSHA()
+	base := w.bases[turnID]
 	manifest := review.TurnManifest{TurnID: turnID, BaseSHA: base, HeadSHA: worldSHA("commit", w.turns), TreeSHA: worldSHA("tree", w.turns)}
 	switch kind {
+	case "fails":
+		return temporal.NewNonRetryableApplicationError("the actor is gone", "ActorGone", nil)
 	case "empty":
 		manifest.HeadSHA = base
 	case "timeout":
 		manifest.TimedOut = true
 	default:
 		w.blobs[turnID+"/patch.bundle"] = []byte("patch")
+		w.commits[manifest.HeadSHA] = worldCommit{parent: base, onto: w.mainAt(base), by: "factory"}
+		w.refused[manifest.HeadSHA] = kind == "refused"
 	}
 	put("manifest.json", manifest)
+	return nil
 }
 
 func (w *itemWorld) verifyPatch(_ context.Context, req author.BundleVerifyRequest) (*author.VerifiedBundle, error) {
-	w.seen = req.Manifest.HeadSHA
+	if req.ExpectedParentSHA != "" && !req.AllowForce {
+		return nil, fmt.Errorf("%.7s does not descend from %.7s", req.Manifest.HeadSHA, req.ExpectedParentSHA)
+	}
+	w.seen, w.inspected = req.Manifest.HeadSHA, true
 	return &author.VerifiedBundle{
 		BaseSHA: req.ExpectedBaseSHA, HeadSHA: req.Manifest.HeadSHA, TreeSHA: req.Manifest.TreeSHA,
 		ChangedFiles: []review.PullRequestFile{{Path: "a.go", Status: "modified"}}, ChangedFilePaths: []string{"a.go"},
@@ -564,13 +850,10 @@ type itemRun struct {
 }
 
 // input is what the dispatcher starts a run with (ReconcileItsaplan).
-func (w *itemWorld) input(run int) workflows.WorkItemInput {
+func (w *itemWorld) input() workflows.WorkItemInput {
 	return workflows.WorkItemInput{
 		Binding: "homelab", Project: "HOME", IssueKey: worldItemKey, IssueID: 4000,
 		BaseSHA: w.mainSHA(), AllowedOperators: []string{"joe"}, SkipPrePushReview: true,
-		// The test environment gives each run the same run ID, so another
-		// range of turn numbers keeps the turn IDs apart.
-		TurnSequence: 100 * run,
 	}
 }
 
@@ -578,6 +861,7 @@ func (w *itemWorld) input(run int) workflows.WorkItemInput {
 func (w *itemWorld) run(in workflows.WorkItemInput) itemRun {
 	w.runAccepted, w.sinceStop = false, 0
 	w.known, w.seen, w.revision = "", "", 0
+	w.starts, w.rounds, w.found, w.inspected, w.idle = 0, 0, false, false, false
 	for {
 		env := w.newEnv(w.start)
 		env.RegisterWorkflow(workflows.WorkItemWorkflow)
@@ -586,6 +870,7 @@ func (w *itemWorld) run(in workflows.WorkItemInput) itemRun {
 			Tracker: worldTracker{w}, VerifyPatch: w.verifyPatch, Now: env.Now,
 		})
 		env.ExecuteWorkflow(workflows.WorkItemWorkflow, in)
+		w.clock = env.Now()
 		var next *workflow.ContinueAsNewError
 		err := env.GetWorkflowError()
 		if !errors.As(err, &next) {
@@ -613,6 +898,14 @@ func (w *itemWorld) start(name string, attempt int) {
 		return
 	}
 	w.settle()
+	if w.starts++; w.starts == worldMaxStarts {
+		w.broken("RunEnds: the run started %d activities and goes on", w.starts)
+		w.env.CancelWorkflow()
+	}
+	if name == "CheckDeliveryStatus" && w.idle {
+		w.broken("WaitHasOwner: the run waited for a PR that only the run could move")
+	}
+	w.idle = false
 	if !w.runAccepted {
 		return
 	}
@@ -646,7 +939,22 @@ func (w *itemWorld) ended(run itemRun) {
 			}
 		}
 	}
-	if w.runAccepted && (run.err != nil || run.result.Status != "stopped") {
-		w.broken("StopReported: the run accepted a stop and ended as %q (error: %v)", run.result.Status, run.err)
+	if w.runAccepted {
+		if run.err != nil || run.result.Status != "stopped" {
+			w.broken("StopReported: the run accepted a stop and ended as %q (error: %v)", run.result.Status, run.err)
+		}
+		return
+	}
+	if run.err != nil && w.inspected {
+		w.broken("RunSurvives: the run had a patch and failed: %v", run.err)
+	}
+	// A person has the open PR of an earlier run. This run can end before it
+	// finds that PR.
+	if pr := w.openPR(); pr != nil && run.err == nil && (w.gates == 0 || w.found && run.result.Status != "needs_human") {
+		w.broken("EndIsKnown: the run ended as %q with %d human gates, and #%d is open", run.result.Status, w.gates, pr.number)
+	}
+	// A stopped item stays open, also when its PR merged (HOME-138-1).
+	if merged := slices.ContainsFunc(w.prs, func(pr *worldPR) bool { return pr.merged }); merged != w.done && !w.accepted {
+		w.broken("EndIsKnown: the run ended, and the item is Done: %t. Its PR merged: %t", w.done, merged)
 	}
 }

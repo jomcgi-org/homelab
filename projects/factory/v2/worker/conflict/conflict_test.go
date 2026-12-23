@@ -31,6 +31,11 @@ func TestIsConflict(t *testing.T) {
 		t.Fatalf("expected retryable non-conflict error for 503, got %v", retryable)
 	}
 
+	missing := conflict.WrapHTTPStatus(http.StatusNotFound, "factory-artifacts", "blob_not_found")
+	if !errors.Is(missing, conflict.ErrNotFound) || errors.Is(retryable, conflict.ErrNotFound) || errors.Is(cErr, conflict.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound only for 404, got %v, %v and %v", missing, retryable, cErr)
+	}
+
 	if okErr := conflict.WrapHTTPStatus(http.StatusOK, "itsaplan", ""); okErr != nil {
 		t.Fatalf("expected nil for 200, got %v", okErr)
 	}
