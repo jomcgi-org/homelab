@@ -376,8 +376,8 @@ test_data = ["@multitool//tools/kustomize"]
 test_env = { KUSTOMIZE_BIN = "$(rootpath @multitool//tools/kustomize)" }
 
 [python.packages."projects/home-cluster/platform/edge-admission/resources"]
-exports_files = ["policies.yaml", "route_hostnames_test.py"]
-exports_files_visibility = ["//projects/home-cluster/platform/edge/chart:__pkg__"]
+exports_files = ["kustomization.yaml", "policies.yaml", "route_hostnames_test.py"]
+exports_files_visibility = ["//projects/home-cluster/platform/edge-admission/admission:__pkg__", "//projects/home-cluster/platform/edge/chart:__pkg__"]
 test_args = ["$(rootpath route_hostnames_test.py)"]
 test_data = ["policies.yaml"]
 
@@ -626,6 +626,11 @@ exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"
 test_data = ["//projects/factory/v2/worker/testdata:golden_histories"]
 exports_files = ["work_item.go", "workflows.go"]
 exports_files_visibility = ["//projects/factory/v2/worker/specs:__subpackages__"]
+
+[go.packages."projects/home-cluster/platform/edge-admission/admission"]
+test_size = "large"
+test_data = ["//projects/home-cluster/platform/edge-admission/resources:kustomization.yaml", "//projects/home-cluster/platform/edge-admission/resources:policies.yaml", "//projects/home-cluster/platform/edge-tunnel/resources:kustomization.yaml", "//projects/home-cluster/platform/edge-tunnel/resources:route.yaml", "//projects/home-cluster/platform/edge/chart", "//projects/home-cluster/platform/edge/chart:Chart.yaml", "//projects/home-cluster/platform/factory-edge/resources:audit_manifests", "//projects/home-cluster/platform/factory-edge/resources:kustomization.yaml", "@envtest_1_37_0_linux_amd64//:assets", "@envtest_1_37_0_linux_amd64//:kube-apiserver", "@multitool//tools/helm", "@multitool//tools/kustomize"]
+test_env = { EDGE_ADMISSION = "$(rootpath //projects/home-cluster/platform/edge-admission/resources:kustomization.yaml)", EDGE_CHART = "$(rootpath //projects/home-cluster/platform/edge/chart:Chart.yaml)", EDGE_TUNNEL = "$(rootpath //projects/home-cluster/platform/edge-tunnel/resources:kustomization.yaml)", FACTORY_EDGE = "$(rootpath //projects/home-cluster/platform/factory-edge/resources:kustomization.yaml)", HELM_BIN = "$(rootpath @multitool//tools/helm)", KUSTOMIZE_BIN = "$(rootpath @multitool//tools/kustomize)", TEST_APISERVER = "$(rootpath @envtest_1_37_0_linux_amd64//:kube-apiserver)" }
 
 [go.packages."projects/home-cluster/platform/external-secrets/admission"]
 test_size = "large"

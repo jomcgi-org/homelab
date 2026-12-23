@@ -3,8 +3,13 @@ exports_files(
     visibility = ["//projects/home-cluster/platform/edge/chart:__pkg__"],
 )
 
-# The image audit renders this directory with kustomize
-# (//projects/home-cluster/platform/image-audit:platform_images_test).
+exports_files(
+    ["kustomization.yaml"],
+    visibility = ["//projects/home-cluster/platform/edge-admission/admission:__pkg__"],
+)
+
+# The image audit and the edge admission test render this directory with
+# kustomize (//projects/home-cluster/platform/image-audit:platform_images_test).
 filegroup(
     name = "audit_manifests",
     srcs = glob(
@@ -14,5 +19,8 @@ filegroup(
             "BUILD.bazel",
         ],
     ),
-    visibility = ["//projects/home-cluster/platform/image-audit:__pkg__"],
+    visibility = [
+        "//projects/home-cluster/platform/edge-admission/admission:__pkg__",
+        "//projects/home-cluster/platform/image-audit:__pkg__",
+    ],
 )
