@@ -25,7 +25,7 @@ sandbox that has the `workers-ai` egress route.
 | Input | Where it comes from | Used for |
 | --- | --- | --- |
 | Workers AI token | The Substrate `workers-ai` EgressPolicy adds it at the gateway (FACT-1). The tools hold no token and send no `Authorization` header | `clef-flash` and `clairic` calls |
-| `--files-from` or `bazel query` | A file of paths, or `bazel` on `PATH` | Candidate files of `surface_scan` |
+| `--files-from` or `bazel query` | A file with one path in each line, relative to the repository root or absolute, or `bazel` on `PATH` | Candidate files of `surface_scan` |
 | `--mandoline-json` | A saved `factory-mandoline callers` result | Callers and callees in `preload_protocol` |
 | `--drift-json` | The manifest drift report of another tool | `manifest_drift` findings in `fidelity_audit` |
 

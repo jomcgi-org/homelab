@@ -389,3 +389,34 @@ def test_a_model_exception_keeps_the_deterministic_report(repo):
         "error",
     ]
     assert report["model"] == "unavailable"
+
+
+def test_an_absolute_target_is_counted_once(repo):
+    relative = preload_protocol.preload(repo, TARGET, offline())
+    absolute = preload_protocol.preload(repo, str(repo / TARGET), offline())
+    assert absolute == relative
+
+
+LEASE = "The lease has one holder. "  # 26 characters
+
+
+@pytest.mark.parametrize(
+    "text, line, begin",
+    [
+        # A paragraph that fits is whole, also with the phrase in its last line.
+        (f"{LEASE * 4}\n{LEASE * 4}\nDeferred: clock skew.", 3, 0),
+        # An indented list is one paragraph.
+        ("  - a\n" * 12 + "  - deferred\n  - b", 13, 0),
+        # The first phrase counts, and a line break can split it.
+        (f"Clock skew is out\nof scope. {LEASE * 16}\nRetries are deferred.", 1, 0),
+        # A long paragraph starts 160 characters before "deferred".
+        (f"{LEASE * 8}\nClock skew is deferred.\n{LEASE * 16}", 2, 62),
+        # At the end of a long paragraph, the excerpt is its last 400 characters.
+        (f"{LEASE * 16}\nClock skew is deferred.", 2, -400),
+    ],
+)
+def test_an_excerpt_shows_the_phrase_that_selected_it(repo, text, line, begin):
+    (repo / "svc/ARCHITECTURE.md").write_text(f"# Svc\n\n{text}\n")
+    (excerpt,) = preload_protocol.documented(repo, TARGET, offline())["excerpts"]
+    assert excerpt["line"] == line + 2
+    assert excerpt["text"] == " ".join(text.split())[begin:][:400]

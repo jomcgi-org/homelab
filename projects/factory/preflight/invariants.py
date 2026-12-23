@@ -151,6 +151,18 @@ def parse(text: str, source: str = "INVARIANTS.yaml") -> list[Row]:
     return rows
 
 
+def repo_path(root: Path, path: str) -> str:
+    """The path of a file in the repository, for each way to name the file.
+
+    Coverage and package lists hold these paths. Another name of a covered file,
+    such as `./a.go` or a link to it, would read as an uncovered file.
+    """
+    relative = os.path.relpath((root / path).resolve(), root.resolve())
+    if relative == os.pardir or relative.startswith(os.pardir + os.sep):
+        raise ValueError(f"{path} is outside the repository {root}")
+    return relative
+
+
 def find_files(root: Path, name: str) -> list[str]:
     """Repository paths of every file called `name`, sorted."""
     found = []
