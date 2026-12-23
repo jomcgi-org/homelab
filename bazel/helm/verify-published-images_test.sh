@@ -57,8 +57,21 @@ fi
 case "${3:-}" in
   */chart.package.tgz) cat "$3" ;;
   oci://*)
-    [[ -n "${FINAL_VALUES:-}" && -f "$FINAL_VALUES" ]] || exit 1
-    cat "$FINAL_VALUES"
+    case_dir="${0%/*}"
+    if [[ -n "${PULLS_AT_ONCE:-}" ]]; then
+      # Answer only while the other pulls run too.
+      : >"$case_dir/pulls/${3##*/}"
+      for _ in {1..50}; do
+        [[ $(ls "$case_dir/pulls" | wc -l) -lt $PULLS_AT_ONCE ]] || break
+        sleep 0.1
+      done
+      [[ $(ls "$case_dir/pulls" | wc -l) -ge $PULLS_AT_ONCE ]] || exit 1
+    fi
+    values="$case_dir/published/${3##*/}-$5"
+    [[ -f "$values" ]] || values="${FINAL_VALUES:-}"
+    [[ -n "$values" && -f "$values" ]] || exit 1
+    cat "$values"
+    [[ "${3##*/}" != "${FAIL_AFTER_OUTPUT:-}" ]] || exit 1
     ;;
   *) exit 2 ;;
 esac
@@ -110,18 +123,10 @@ echo "verify-published-images.sh"
 # Run the factory branch with ten independent repository identities.
 setup factory
 cd "$CASE_DIR"
-mkdir -p projects/factory/chart bazel-bin/projects/factory/chart bin
+mkdir -p projects/factory/chart bazel-bin/projects/factory/chart
 printf 'name: factory\n' >projects/factory/chart/Chart.yaml
 echo '//projects/factory/chart:chart.push' >chart-targets
 echo 'projects/factory/chart 1.2.3' >records/factory
-cat >bin/bazel <<'EOF'
-#!/usr/bin/env bash
-set -eu
-[[ "${*:1:4}" == 'run --config=ci @multitool//tools/yq --' ]]
-shift 4
-exec "$YQ" "$@"
-EOF
-chmod +x bin/bazel
 factory_archive=bazel-bin/projects/factory/chart/chart.package.tgz
 python3 - "$factory_archive" results "$RUN" "$INDEX_DIGEST" <<'PY'
 import sys
@@ -167,11 +172,11 @@ with open(results, "w") as fh:
 PY
 cp "$factory_archive" projects/factory/chart/values.yaml
 cp "$factory_archive" final.values
-if out=$(PATH="$PWD/bin:$PATH" run_case); then pass "complete factory pins"; else fail "complete factory pins" "$out"; fi
+if out=$(run_case); then pass "complete factory pins"; else fail "complete factory pins" "$out"; fi
 # Only the candidate broker digest changes. The published chart still
 # agrees with the same-run registry result at every key.
 sed "/^broker:/,/^factoryRun:/s/$INDEX_DIGEST/$STALE_DIGEST/" final.values >"$factory_archive"
-if out=$(PATH="$PWD/bin:$PATH" run_case); then
+if out=$(run_case); then
 	fail "factory candidate digest mismatch" "accepted a different candidate broker digest"
 elif [[ "$out" == *"per-key pin verification failed"* ]]; then
 	pass "factory candidate digest mismatch"
@@ -184,7 +189,7 @@ for defect in missing swapped; do
 	swapped) sed 's@homelab/broker-image$@homelab/observe-image@' projects/factory/chart/values.yaml ;;
 	esac >"$factory_archive"
 	cp "$factory_archive" final.values
-	if out=$(PATH="$PWD/bin:$PATH" run_case); then
+	if out=$(run_case); then
 		fail "factory $defect pin" "matching invalid artifacts passed"
 	elif [[ "$out" == *"broker.image"* && "$out" == *"per-key pin verification failed"* ]]; then
 		pass "factory $defect pin"
@@ -327,6 +332,54 @@ elif [[ "$out" == *"expected=run=${RUN}"* && "$out" == *"observed=run=older-comm
 	pass "wrong-run image evidence fails closed"
 else
 	fail "stale invocation diagnostics" "$out"
+fi
+
+# Three charts with their own versions and pins. The verifier pulls them at the
+# same time and must compare each chart with its own published values.
+charts() {
+	setup "$1"
+	mkdir "$CASE_DIR/published" "$CASE_DIR/pulls"
+	rm "$CASE_DIR/final.values" "$CASE_DIR/records/demo"
+	: >"$CASE_DIR/chart-targets"
+	local chart digest
+	for chart in one two three; do
+		mkdir -p "$CASE_DIR/projects/$chart/chart" "$CASE_DIR/bazel-bin/projects/$chart/chart"
+		printf 'name: %s\n' "$chart" >"$CASE_DIR/projects/$chart/chart/Chart.yaml"
+		echo "//projects/$chart/chart:chart.push" >>"$CASE_DIR/chart-targets"
+		echo "projects/$chart/chart 1.0.${#chart}" >"$CASE_DIR/records/$chart"
+		digest="sha256:$(printf '%s' "$chart" | sha256sum | cut -c1-64)"
+		printf 'image:\n  repository: ghcr.io/jomcgi/homelab/%s\n  digest: %s\n' "$chart" "$digest" |
+			tee "$CASE_DIR/published/$chart-1.0.${#chart}" \
+				>"$CASE_DIR/bazel-bin/projects/$chart/chart/chart.package.tgz"
+		printf '%s\tskipped\t//projects/%s:image.push\tghcr.io/jomcgi/homelab/%s\t%s\n' \
+			"$RUN" "$chart" "$chart" "$digest" >>"$CASE_DIR/results"
+	done
+}
+charts pulls-at-once
+if out=$(PULLS_AT_ONCE=3 run_case); then
+	pass "pulls the published charts at the same time"
+else
+	fail "pulls the published charts at the same time" "$out"
+fi
+
+charts one-missing-chart
+rm "$CASE_DIR/published/two-1.0.3"
+if out=$(run_case); then
+	fail "one missing chart" "expected non-zero"
+elif [[ "$out" == "ERROR: publish verification run=${RUN} chart=two image=- expected=published artifact 1.0.3 observed=missing (final artifact bytes unavailable)"$'\n'"1 published image verification failure(s)" ]]; then
+	pass "a missing chart is the only verification failure"
+else
+	fail "one missing chart diagnostics" "$out"
+fi
+
+# Output before a failure is not the chart, even when it looks complete.
+charts failed-pull
+if out=$(FAIL_AFTER_OUTPUT=three run_case); then
+	fail "failed pull" "expected non-zero"
+elif [[ "$out" == *"chart=three"*"final artifact bytes unavailable"* && "$out" == *"1 published image verification failure(s)" ]]; then
+	pass "a failed pull fails closed, whatever it printed"
+else
+	fail "failed pull diagnostics" "$out"
 fi
 
 # A chart that deploys only third-party images has no first-party set to pin.

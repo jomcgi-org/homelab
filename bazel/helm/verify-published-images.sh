@@ -14,6 +14,7 @@ CHART_TARGETS="${4:?chart target file required}"
 BAZEL_BIN="${5:?bazel-bin path required}"
 
 HELM="${HELM:?HELM env required}"
+YQ="${YQ:?YQ env required}"
 CHART_REPOSITORY="${CHART_REPOSITORY:-oci://ghcr.io/jomcgi/homelab/charts}"
 
 TMP=$(mktemp -d)
@@ -27,12 +28,26 @@ _fail() {
 	FAILURES=$((FAILURES + 1))
 }
 
-# Print sorted repository<TAB>digest rows from chart values. A tag-only image
-# is outside this assertion because there is no chart manifest identity to
+# Pull the values of every recorded chart, eight at a time. One pull takes
+# about 1 s, so 20 of them in the loop below took 25 s of every publish. The
+# rename keeps a failed pull from leaving a partial file, and a chart without a
+# file has no final artifact bytes.
+PUBLISHED="$TMP/published"
+mkdir "$PUBLISHED"
+for record in "$CHART_RECORD_DIR"/*; do
+	[[ -s "$record" ]] || continue
+	read -r _ version _ <"$record" || true
+	printf '%s\0%s\0' "${record##*/}" "$version"
+done | xargs -0 -r -n 2 -P 8 bash -c '
+	"$1" show values "$2/$4" --version "$5" >"$3/.$4" && mv "$3/.$4" "$3/$4"
+' _ "$HELM" "$CHART_REPOSITORY" "$PUBLISHED" || true
+
+# Print sorted repository<TAB>digest rows from a chart values file. A tag-only
+# image is outside this assertion because there is no chart manifest identity to
 # compare. Third-party repositories are outside the publisher's first-party
 # image set.
 _image_pins() {
-	"$HELM" show values "$@" | awk '
+	awk '
     # Remove one matching pair of enclosing double or single (\047) quotes
     # and keep every character inside, so a malformed pin still mismatches.
     function unquote(value) {
@@ -49,7 +64,7 @@ _image_pins() {
     }
     /^[[:space:]]*repository:[[:space:]]*/ { flush(); repo=$2 }
     /^[[:space:]]*digest:[[:space:]]*/ && repo!="" { digest=$2 }
-    END { flush() }' | LC_ALL=C sort -u
+    END { flush() }' "$1" | LC_ALL=C sort -u
 }
 
 # Count first-party image references in chart values, pinned or not. A chart
@@ -59,16 +74,15 @@ _first_party_refs() {
 	# Deliberately broader than _image_pins: any mention of a first-party image
 	# path in any layout (quoted, list item, bare image string) counts, so an
 	# unusual layout fails closed instead of passing as "no first-party images".
-	"$HELM" show values "$@" | awk '
+	awk '
     /ghcr\.io\/jomcgi\/homelab\// && !/ghcr\.io\/jomcgi\/homelab\/charts\// { n++ }
-    END { print n + 0 }'
+    END { print n + 0 }' "$1"
 }
 
 # Check the fixed factory values paths even when generation omitted a pin
 # from both artifacts. Preserve the path-to-repository mapping as well.
 _factory_pins() {
-	"$HELM" show values "$@" >"$TMP/factory-values.yaml" || return 1
-	bazel run --config=ci @multitool//tools/yq -- -o=json '.' "$TMP/factory-values.yaml" |
+	"$YQ" -o=json '.' "$1" |
 		python3 -c '
 import json, re, sys
 with open(sys.argv[1]) as source:
@@ -127,16 +141,19 @@ while IFS= read -r chart_target || [[ -n "$chart_target" ]]; do
 	fi
 
 	candidate="${BAZEL_BIN}/${chart_dir}/chart.package.tgz"
+	candidate_values="${TMP}/candidate-values-${chart_index}"
 	candidate_pins="${TMP}/candidate-${chart_index}"
+	final_values="${PUBLISHED}/${chart_name}"
 	final_pins="${TMP}/final-${chart_index}"
-	if [[ ! -s "$candidate" ]] || ! _image_pins "$candidate" >"$candidate_pins"; then
+	if [[ ! -s "$candidate" ]] || ! "$HELM" show values "$candidate" >"$candidate_values" ||
+		! _image_pins "$candidate_values" >"$candidate_pins"; then
 		_fail "$chart_name" "-" "fresh packaged chart" "missing" "expected pin evidence unavailable"
 		continue
 	fi
 	if [[ "$chart_dir" == "projects/factory/chart" ]]; then
-		if ! bazel run --config=ci @multitool//tools/yq -- -o=json '.' "$PWD/$chart_dir/values.yaml" >"$TMP/factory-defaults.json" ||
-			! _factory_pins "$candidate" >"$TMP/factory-candidate" ||
-			! _factory_pins "${CHART_REPOSITORY}/${chart_name}" --version "$version" >"$TMP/factory-final" ||
+		if ! "$YQ" -o=json '.' "$chart_dir/values.yaml" >"$TMP/factory-defaults.json" ||
+			! _factory_pins "$candidate_values" >"$TMP/factory-candidate" ||
+			! _factory_pins "$final_values" >"$TMP/factory-final" ||
 			! cmp -s "$TMP/factory-candidate" "$TMP/factory-final"; then
 			_fail "$chart_name" "-" "ten matching factory image pins" "invalid" "per-key pin verification failed"
 			continue
@@ -146,11 +163,11 @@ while IFS= read -r chart_target || [[ -n "$chart_target" ]]; do
 		# No digest-pinned first-party image. That is correct only for a chart
 		# with no first-party image at all; a first-party image left tag-only
 		# still fails here.
-		if [[ "$(_first_party_refs "$candidate")" != "0" ]]; then
+		if [[ "$(_first_party_refs "$candidate_values")" != "0" ]]; then
 			_fail "$chart_name" "-" "digest-pinned first-party images" "missing" "expected image set is empty"
 			continue
 		fi
-		if ! _image_pins "${CHART_REPOSITORY}/${chart_name}" --version "$version" >"$final_pins"; then
+		if [[ ! -f "$final_values" ]] || ! _image_pins "$final_values" >"$final_pins"; then
 			_fail "$chart_name" "-" "published artifact ${version}" "missing" "final artifact bytes unavailable"
 			continue
 		fi
@@ -159,7 +176,7 @@ while IFS= read -r chart_target || [[ -n "$chart_target" ]]; do
 		fi
 		continue
 	fi
-	if ! _image_pins "${CHART_REPOSITORY}/${chart_name}" --version "$version" >"$final_pins"; then
+	if [[ ! -f "$final_values" ]] || ! _image_pins "$final_values" >"$final_pins"; then
 		_fail "$chart_name" "-" "published artifact ${version}" "missing" "final artifact bytes unavailable"
 		continue
 	fi
