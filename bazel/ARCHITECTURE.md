@@ -271,7 +271,8 @@ They explain earlier decisions; they are not measurements of today's runner.
   images that no container used. CI now has no repository cache, and each run
   ends with `docker system prune`. A deleted file stays in the snapshot, because
   the runner does not trim its disk. Only a new snapshot key makes the snapshot
-  small again, so the reservation changed from 120 GB to 100 GB (HOME-1780).
+  small again, so the reservation changed from 120 GB to 100 GB. The first full
+  run on a new disk took 7 min 45 s and ended with 25 GB in use (HOME-1780).
 
 The current shared interfaces preserve caller base resolution. Workflow stage 1
 fetches once and freezes a merge-base SHA, then passes it to `ratchets.sh base

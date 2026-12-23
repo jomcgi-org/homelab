@@ -51,8 +51,9 @@ actions:
             echo "WORKSPACE $1:"
             du -hx -d 3 /home/buildbuddy/workspace 2>/dev/null |
               sort -h | tail -25 || true
+            du -hx -d 4 /home/buildbuddy/.cache 2>/dev/null | sort -h | tail -6 || true
             # /var/lib/docker needs root, so Docker reports its own size.
-            du -shx /home/buildbuddy/.cache /usr /opt 2>/dev/null || true
+            du -shx /usr /opt 2>/dev/null || true
             docker system df 2>/dev/null || true
           }
 
