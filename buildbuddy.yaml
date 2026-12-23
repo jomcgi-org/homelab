@@ -13,14 +13,12 @@ actions:
     # Shared two-hour ceiling; historical timeout evidence is in CI runner history.
     timeout: "2h"
     triggers:
-      pull_request:
-        branches:
-          - "*"
-        merge_with_base: false
-      # Queue candidates arrive as pushes; keep the wildcard trigger.
+      # Pull requests and merge-queue candidates run on GitHub Actions
+      # (.github/workflows/pr-checks.yml) backed by gVisor-fork + NativeLink RBE.
+      # BuildBuddy stays the main-branch test, image publish, and chart
+      # write-back runner (plus explicit factory-merge-preview/* replays).
       push:
         branches:
-          - "gh-readonly-queue/*"
           - "factory-merge-preview/*"
           - "main"
     steps:

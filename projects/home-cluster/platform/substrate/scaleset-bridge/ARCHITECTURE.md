@@ -1,6 +1,6 @@
 # Warm Bazel RBE runner architecture
 
-`bazel-scaleset` runs GitHub Actions shadow checks for this repository on
+`bazel-scaleset` runs GitHub Actions required `pr-checks` for this repository on
 ephemeral gVisor-sandboxed runners backed by in-cluster NativeLink RBE
 (HOME-2495, HOME-2496, HOME-2497). Each runner restores a warm Agent Substrate
 memory and `DurableDir` snapshot with a live Bazel Skyframe JVM instead of cold
@@ -58,9 +58,9 @@ filesystem toward kubelet eviction (HOME-2537).
 - **Eager tag pruning.** `tagRefresh.keepTags: 1` deletes superseded tags from
   Substrate and S3 immediately after the new tag passes `/healthz` (skipping
   any tag still referenced by an active actor).
-- **Single restore per PR.** `.github/workflows/pr-checks-bazel-fork-shadow.yml`
-  checks the warm seed and executes tests inside one `homelab-bazel-fork` job,
-  then reports the check status from a lightweight `ubuntu-24.04` job.
+- **Single restore per PR.** `.github/workflows/pr-checks.yml` verifies the
+  warm seed (failing closed on a cold runner) and executes all PR and
+  `merge_group` tests and parity gates inside one `homelab-bazel-fork` job.
 - **Fail-closed pre-flight checks.** Before `tagRefresh` creates a maintenance
   actor, it queries `prometheus.prometheus.svc:9090` and skips in under 1 second
   unless every node hosting `substrate-bazel-rbe` meets all three floors:
