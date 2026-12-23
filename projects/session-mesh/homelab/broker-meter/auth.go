@@ -1,10 +1,19 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
 	"strings"
+	"time"
 
 	meshv1 "github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"google.golang.org/grpc/codes"
@@ -20,9 +29,129 @@ type credential struct {
 
 type principal struct{ role, holder string }
 
+type podTokenVerifier interface {
+	verifyPodToken(ctx context.Context, raw string) (principal, error)
+}
+
 type callers struct {
 	local  bool
 	tokens map[[32]byte]principal
+	pod    podTokenVerifier
+}
+
+type tokenReviewConfig struct {
+	url            string
+	caFile         string
+	bearerFile     string
+	audience       string
+	namespace      string
+	serviceAccount string
+	client         *http.Client
+}
+
+type kubeTokenReviewVerifier struct {
+	url        string
+	bearerFile string
+	audience   string
+	wantUser   string
+	client     *http.Client
+}
+
+func newKubeTokenReviewVerifier(cfg tokenReviewConfig) (*kubeTokenReviewVerifier, error) {
+	u, err := url.Parse(cfg.url)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return nil, errors.New("invalid --kube-tokenreview-url")
+	}
+	if cfg.audience == "" || cfg.namespace == "" || cfg.serviceAccount == "" {
+		return nil, errors.New("--token-audience, --broker-namespace and --broker-service-account are required")
+	}
+	client := cfg.client
+	if client == nil {
+		if cfg.caFile == "" || cfg.bearerFile == "" {
+			return nil, errors.New("--kube-ca and --kube-bearer-file are required with --kube-tokenreview-url")
+		}
+		pem, err := os.ReadFile(cfg.caFile)
+		if err != nil {
+			return nil, errors.New("cannot read --kube-ca")
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, errors.New("invalid --kube-ca PEM")
+		}
+		client = &http.Client{
+			Timeout: 5 * time.Second,
+			Transport: &http.Transport{
+				TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
+			},
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return errors.New("redirects disabled")
+			},
+		}
+	}
+	return &kubeTokenReviewVerifier{
+		url:        cfg.url,
+		bearerFile: cfg.bearerFile,
+		audience:   cfg.audience,
+		wantUser:   "system:serviceaccount:" + cfg.namespace + ":" + cfg.serviceAccount,
+		client:     client,
+	}, nil
+}
+
+func (v *kubeTokenReviewVerifier) verifyPodToken(ctx context.Context, raw string) (principal, error) {
+	if raw == "" || strings.ContainsAny(raw, " \t\r\n") {
+		return principal{}, status.Error(codes.Unauthenticated, "meter service credential required")
+	}
+	body, err := json.Marshal(map[string]any{
+		"apiVersion": "authentication.k8s.io/v1",
+		"kind":       "TokenReview",
+		"spec": map[string]any{
+			"token":     raw,
+			"audiences": []string{v.audience},
+		},
+	})
+	if err != nil {
+		return principal{}, status.Error(codes.Internal, "token review encode failed")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, v.url, bytes.NewReader(body))
+	if err != nil {
+		return principal{}, status.Error(codes.Internal, "token review request failed")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if v.bearerFile != "" {
+		b, err := os.ReadFile(v.bearerFile)
+		if err != nil {
+			return principal{}, status.Error(codes.Unavailable, "token review credential unavailable")
+		}
+		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(b)))
+	}
+	resp, err := v.client.Do(req)
+	if err != nil {
+		return principal{}, status.Error(codes.Unavailable, "token review unavailable")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+		return principal{}, status.Error(codes.Unavailable, "token review rejected")
+	}
+	var review struct {
+		Status struct {
+			Authenticated bool `json:"authenticated"`
+			User          struct {
+				Username string              `json:"username"`
+				Extra    map[string][]string `json:"extra"`
+			} `json:"user"`
+		} `json:"status"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&review); err != nil {
+		return principal{}, status.Error(codes.Unavailable, "token review decode failed")
+	}
+	if !review.Status.Authenticated || review.Status.User.Username != v.wantUser {
+		return principal{}, status.Error(codes.Unauthenticated, "meter service credential required")
+	}
+	pods := review.Status.User.Extra["authentication.kubernetes.io/pod-name"]
+	if len(pods) != 1 || !opaque(pods[0]) {
+		return principal{}, status.Error(codes.Unauthenticated, "pod-bound broker credential required")
+	}
+	return principal{role: "broker", holder: pods[0]}, nil
 }
 
 func (a *callers) configure(creds []credential) error {
@@ -46,7 +175,7 @@ func (a *callers) configure(creds []credential) error {
 		}
 		a.tokens[key] = principal{c.Role, c.Holder}
 	}
-	if len(a.tokens) == 0 && !a.local {
+	if len(a.tokens) == 0 && a.pod == nil && !a.local {
 		return errors.New("meter service credentials required")
 	}
 	return nil
@@ -63,6 +192,9 @@ func (a callers) authenticate(ctx context.Context) (principal, error) {
 		if raw, ok := strings.CutPrefix(values[0], "Bearer "); ok {
 			if p, found := a.tokens[sha256.Sum256([]byte(raw))]; found {
 				return p, nil
+			}
+			if a.pod != nil {
+				return a.pod.verifyPodToken(ctx, raw)
 			}
 		}
 	}

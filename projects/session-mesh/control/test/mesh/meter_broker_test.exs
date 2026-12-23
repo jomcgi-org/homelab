@@ -366,16 +366,13 @@ defmodule Mesh.MeterBrokerTest do
     assert Outbox.recovery_state(server: outbox) == {%{}, []}
   end
 
-  test "each broker sends the bearer for its own holder on the shared meter endpoint", ctx do
-    dir = Path.join(ctx.tmp_dir, "meter-auth")
-    File.mkdir!(dir)
-
-    for i <- 0..2 do
-      File.write!(Path.join(dir, "session-mesh-#{i}"), "credential-#{i}\n")
-    end
-
+  test "each broker reads only its own isolated token file on the shared meter endpoint", ctx do
     for i <- 0..2 do
       holder = "session-mesh-#{i}"
+      pod_dir = Path.join(ctx.tmp_dir, holder)
+      File.mkdir!(pod_dir)
+      token_file = Path.join(pod_dir, "token")
+      File.write!(token_file, "credential-#{i}\n")
       expected = "Bearer credential-#{i}"
 
       b =
@@ -385,7 +382,7 @@ defmodule Mesh.MeterBrokerTest do
              [
                name: nil,
                holder_id: holder,
-               auth_token_dir: dir,
+               auth_token_file: token_file,
                outbox: ctx.outbox,
                channel: self(),
                adapter_opts: [stub: Stub]
@@ -400,28 +397,29 @@ defmodule Mesh.MeterBrokerTest do
     end
   end
 
-  test "holder credentials rotate and fail closed when missing or invalid", ctx do
+  test "projected pod token files rotate and fail closed when missing or invalid", ctx do
+    token_file = Path.join(ctx.tmp_dir, "token")
+
     opts = [
       stub: Stub,
       channel: {self(), 6, "conflict"},
-      auth_token_dir: ctx.tmp_dir,
+      auth_token_file: token_file,
       holder_id: "pod"
     ]
 
     for token <- ["first", "second"] do
-      File.write!(Path.join(ctx.tmp_dir, "pod"), token)
+      File.write!(token_file, token)
       assert {:error, :conflict} = Mesh.Meter.GRPC.settle(%{}, opts)
       assert_received {:metadata, %{"authorization" => "Bearer " <> ^token}}
     end
 
     remote = [endpoint: "meter.example:443", tls_ca_file: nil] ++ opts
     assert {:error, :tls_required} = Mesh.Meter.GRPC.settle(%{}, remote)
-    File.write!(Path.join(ctx.tmp_dir, "pod"), "  \n")
+    File.write!(token_file, "  \n")
+    assert {:error, :unavailable} = Mesh.Meter.GRPC.settle(%{}, opts)
 
-    for holder <- ["pod", "missing", "../pod", ".."] do
-      assert {:error, :unavailable} =
-               Mesh.Meter.GRPC.settle(%{}, Keyword.put(opts, :holder_id, holder))
-    end
+    assert {:error, :unavailable} =
+             Mesh.Meter.GRPC.settle(%{}, Keyword.put(opts, :auth_token_file, Path.join(ctx.tmp_dir, "missing")))
 
     refute_received {:metadata, _}
     assert {:error, :conflict} = Mesh.Meter.GRPC.settle(%{}, [auth_token: "explicit"] ++ opts)

@@ -59,15 +59,17 @@ defmodule Mesh.OptInSup do
   defp workers(:rate_lease, opts, _) do
     lease = opts[:config].extensions.rate_lease
 
-    options = [
-      name: opts[:rate_lease] || RateLease,
-      pg: opts[:pg] || :mesh_pg,
-      refresh_ms: lease.refresh_ms,
-      ttl_ms: lease.ttl_ms,
-      metrics_table: opts[:metrics_table]
-    ]
+    options =
+      [
+        name: opts[:rate_lease] || RateLease,
+        pg: opts[:pg] || :mesh_pg,
+        refresh_ms: lease.refresh_ms,
+        ttl_ms: lease.ttl_ms,
+        metrics_table: opts[:metrics_table],
+        initial_quotas: [req_per_sec: lease.req_per_sec, wake_per_sec: lease.wake_per_sec]
+      ] ++ Keyword.take(opts, [:expected_cluster_size])
 
-    [%{id: RateLease, start: {__MODULE__, :start_lease, [options, lease]}}]
+    [{RateLease, options}]
   end
 
   defp workers(:meter, opts, _) do
@@ -107,17 +109,6 @@ defmodule Mesh.OptInSup do
     if Regex.match?(~r/\A[A-Za-z0-9_.-]{1,128}\z/, id),
       do: id,
       else: Base.url_encode64(:crypto.hash(:sha256, id), padding: false)
-  end
-
-  @doc false
-  def start_lease(options, lease) do
-    with {:ok, pid} <- RateLease.start_link(options) do
-      for kind <- [:req_per_sec, :wake_per_sec] do
-        :ok = RateLease.configure_quota(kind, lease[kind], rate_lease: pid, unit_kind: kind)
-      end
-
-      {:ok, pid}
-    end
   end
 
   defp frontend_opts(opts) do

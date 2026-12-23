@@ -394,6 +394,84 @@ defmodule Mesh.RouteSyncTest do
     assert {:ok, %{route_epoch: 2}} = RouteSync.lookup_route(route.route_id, opts)
   end
 
+  defmodule FlakyStore do
+    use GenServer
+
+    def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
+    def set_fail(pid, fail?), do: GenServer.call(pid, {:set_fail, fail?})
+
+    @impl true
+    def init(opts), do: {:ok, %{store: Keyword.fetch!(opts, :store), fail?: false}}
+
+    @impl true
+    def handle_call({:set_fail, fail?}, _from, state),
+      do: {:reply, :ok, %{state | fail?: fail?}}
+
+    def handle_call({:put, _}, _from, %{fail?: true} = state),
+      do: {:reply, {:error, :eio}, state}
+
+    def handle_call(op, _from, state),
+      do: {:reply, GenServer.call(state.store, op, :infinity), state}
+  end
+
+  @tag :tmp_dir
+  test "transient peer store failure preserves incomplete state and retries on next pull", ctx do
+    start_supervised!(%{id: :retry_pg, start: {:pg, :start_link, [__MODULE__.RetryPG]}})
+    real_store = start_supervised!({Mesh.Store.Route, name: nil, backend: :disk, data_dir: ctx.tmp_dir})
+    flaky = start_supervised!({FlakyStore, store: real_store})
+
+    peer_opts = [
+      route_table: __MODULE__.RetryPeerTable,
+      route_sync: __MODULE__.RetryPeer,
+      node_incarnation: "peer-owner",
+      clustered: true,
+      pg: __MODULE__.RetryPG,
+      lease_ttl_ms: 5_000,
+      sandbox_domain: @domain
+    ]
+
+    peer = start_supervised!({RouteSync, Keyword.put(peer_opts, :name, peer_opts[:route_sync])}, id: :retry_peer)
+    {:ok, _} = RouteSync.put_route(ctx.route, peer_opts)
+    :ok = FlakyStore.set_fail(flaky, true)
+
+    opts = [
+      route_table: __MODULE__.RetryTable,
+      route_sync: __MODULE__.RetrySync,
+      route_store: flaky,
+      clustered: true,
+      pg: __MODULE__.RetryPG,
+      lease_ttl_ms: 5_000,
+      sandbox_domain: @domain
+    ]
+
+    sync = start_supervised!({RouteSync, Keyword.put(opts, :name, opts[:route_sync])}, id: :retry)
+
+    assert_eventually(fn ->
+      state = :sys.get_state(sync)
+      MapSet.member?(state.incomplete, "peer-owner") and state.pulls == %{}
+    end)
+
+    state = :sys.get_state(sync)
+    assert MapSet.member?(state.incomplete, "peer-owner")
+    assert Map.get(state.vector.owners, "peer-owner", 0) == 0
+    assert is_nil(state.peer_contacts[peer])
+    assert {:error, :not_found} = RouteSync.lookup_route(ctx.route.route_id, opts)
+
+    :ok = FlakyStore.set_fail(flaky, false)
+    send(sync, :sync_authority)
+
+    assert_eventually(fn ->
+      match?({:ok, _}, RouteSync.lookup_route(ctx.route.route_id, opts)) and
+        not MapSet.member?(:sys.get_state(sync).incomplete, "peer-owner")
+    end, 400)
+
+    recovered = :sys.get_state(sync)
+    assert {:ok, _} = RouteSync.lookup_route(ctx.route.route_id, opts)
+    refute MapSet.member?(recovered.incomplete, "peer-owner")
+    assert Map.get(recovered.vector.owners, "peer-owner") >= 1
+    assert is_integer(recovered.peer_contacts[peer])
+  end
+
   @tag :cluster
   test "pg joins pull existing routes, drain transfers ownership and revokes reach peers", %{
     route: route

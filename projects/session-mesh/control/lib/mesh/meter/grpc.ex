@@ -46,18 +46,16 @@ defmodule Mesh.Meter.GRPC do
   end
 
   defp auth_token(opts) do
-    dir = opts[:auth_token_dir] || System.get_env("MESH_METER_AUTH_TOKEN_DIR")
-    holder = opts[:holder_id] || System.get_env("MESH_HOLDER_ID")
+    file = opts[:auth_token_file] || System.get_env("MESH_METER_AUTH_TOKEN_FILE")
 
     cond do
       is_binary(opts[:auth_token]) ->
         {:ok, opts[:auth_token]}
 
-      dir not in [nil, ""] and holder not in [nil, ""] ->
-        # Read on each call so a projected Secret can rotate on a live channel.
-        # A missing holder key must never select a shared credential.
-        with true <- Mesh.Meter.ChargeToken.opaque_id?(holder) and holder not in [".", ".."],
-             {:ok, data} <- File.read(Path.join(dir, holder)),
+      file not in [nil, ""] ->
+        # Read on each call so a pod-bound projected token rotates on a live channel.
+        # A missing or empty token file fails closed rather than falling back.
+        with {:ok, data} <- File.read(file),
              token = String.trim(data),
              true <- Regex.match?(~r/\A[!-~]+\z/, token) do
           {:ok, token}

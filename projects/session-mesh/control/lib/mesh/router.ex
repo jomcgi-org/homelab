@@ -344,7 +344,8 @@ defmodule Mesh.Router do
   end
 
   defp browser_route(host, principal, opts) do
-    lookup = Keyword.merge(opts, tenant_id: principal.tenant_id, shard: opts[:shard] || host.shard)
+    # Only the trusted configured shard may claim a runtime-derived host.
+    lookup = Keyword.merge(opts, tenant_id: principal.tenant_id, shard: opts[:shard] || "a")
     RouteSync.lookup_route(host.route_id, lookup)
   end
 

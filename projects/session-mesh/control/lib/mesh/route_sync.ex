@@ -361,7 +361,7 @@ defmodule Mesh.RouteSync do
     # Seed the authority set before discovery. A restart during a partition
     # must not grant a fresh lease until every configured writer has replied.
     contacts =
-      (opts[:expected_peers] || opts[:cluster_peers] || [])
+      (opts[:expected_peers] || opts[:cluster_peers] || configured_peers())
       |> Enum.map(&peer_key/1)
       |> Map.new(&{&1, nil})
       |> Map.drop([self(), owner, peer_key(node())])
@@ -375,7 +375,7 @@ defmodule Mesh.RouteSync do
       lag: 0
     )
 
-    Process.send_after(self(), :sync_authority, max(div(ttl, 4), 1))
+    timer = Process.send_after(self(), :sync_authority, max(div(ttl, 4), 1))
 
     state = %{
       store: route_store(opts),
@@ -386,6 +386,7 @@ defmodule Mesh.RouteSync do
       retired_writers: MapSet.new(),
       retiring: false,
       pulls: %{},
+      sync_timer: timer,
       table: table,
       denies: denies,
       retired: retired,
@@ -399,6 +400,7 @@ defmodule Mesh.RouteSync do
       peers: %{},
       down: %{},
       incomplete: MapSet.new(),
+      failed_owners: MapSet.new(),
       pg_ref: nil,
       pg: opts[:pg] || :mesh_pg
     }
@@ -839,29 +841,31 @@ defmodule Mesh.RouteSync do
   # Never gate denies on a route vector. A partition can deliver an older
   # owner's tombstone after a more recent snapshot from that owner.
   defp merge(state, owner, seq, routes, tombstones) do
-    {changed, version} =
-      Enum.reduce(tombstones, {false, state.vector.tombstone_version}, fn tombstone,
-                                                                          {changed, version} ->
+    {changed, version, deny_failed} =
+      Enum.reduce(tombstones, {false, state.vector.tombstone_version, false}, fn tombstone,
+                                                                                 {changed, version,
+                                                                                  err} ->
         deny =
           tombstone
           |> Map.put_new_lazy(:expires_at_ms, fn -> deadline(tombstone.kind, state) end)
           |> Map.put_new_lazy(:revocation_version, fn -> Map.fetch!(tombstone, :version) end)
 
-        # A peer's committed denial still cuts local streams if our copy fails.
-        installed =
+        # A peer's committed denial still cuts local streams if our copy fails,
+        # while marking the owner incomplete so the durable write retries.
+        {installed, err} =
           case install_deny(state, deny) do
-            {:error, _} -> install_deny(%{state | store: nil}, deny)
-            result -> result
+            {:error, _} -> {install_deny(%{state | store: nil}, deny), true}
+            result -> {result, err}
           end
 
-        {installed or changed, max(version, deny.revocation_version)}
+        {installed or changed, max(version, deny.revocation_version), err}
       end)
 
     known = Map.get(state.vector.owners, owner, -1)
 
-    {changed, version} =
+    {changed, version, route_failed} =
       if seq >= known and not MapSet.member?(state.retired_writers, owner) do
-        Enum.reduce(routes, {changed, version}, fn input, acc ->
+        Enum.reduce(routes, {changed, version, false}, fn input, {c, v, err} ->
           input =
             input
             |> grant()
@@ -871,26 +875,61 @@ defmodule Mesh.RouteSync do
             |> Map.put_new_lazy(:updated_at_ms, &now/0)
 
           with {:ok, route} <- normalize(input, state),
-               :ok <- admissible(route, state),
-               :ok <- store_route(state, route) do
-            {true, max(elem(acc, 1), route.revocation_version)}
+               :ok <- admissible(route, state) do
+            case store_route(state, route) do
+              :ok -> {true, max(v, route.revocation_version), err}
+              {:error, :stale_route_epoch} -> {c, v, err}
+              {:error, _} -> {c, v, true}
+            end
           else
-            _ -> acc
+            _ -> {c, v, err}
           end
         end)
       else
-        {changed, version}
+        {changed, version, false}
       end
 
+    failed = deny_failed or route_failed
+
+    state =
+      if failed,
+        do: %{
+          state
+          | incomplete: MapSet.put(state.incomplete, owner),
+            failed_owners: MapSet.put(state.failed_owners, owner)
+        },
+        else: state
+
     cond do
+      failed ->
+        if version > state.vector.tombstone_version,
+          do: publish_tombstone_version(state, version),
+          else: state
+
       seq > known or version > state.vector.tombstone_version ->
-        publish(state, owner, max(seq, known), version)
+        if seq >= 0,
+          do: publish(state, owner, max(seq, known), version),
+          else: publish_tombstone_version(state, version)
 
       changed ->
         advance(state)
 
       true ->
         state
+    end
+  end
+
+  defp publish_tombstone_version(state, version) do
+    vector = %{state.vector | tombstone_version: max(state.vector.tombstone_version, version)}
+    :ets.insert(state.table, {:vector, vector})
+    notify(state, {:mesh_route_update, vector})
+    %{state | vector: vector}
+  end
+
+  defp configured_peers do
+    case :application.get_env(:kernel, :sync_nodes_optional) do
+      {:ok, peers} when is_list(peers) -> peers
+      _ -> []
     end
   end
 
@@ -935,13 +974,23 @@ defmodule Mesh.RouteSync do
   end
 
   defp pull(state, peer) do
-    known =
-      Map.drop(state.vector.owners, Map.keys(state.down) ++ MapSet.to_list(state.incomplete))
-
-    ref = make_ref()
     started = System.monotonic_time(:millisecond)
-    send(peer, {:pull, self(), known, ref})
-    put_in(state.pulls[peer], {ref, started})
+
+    case state.pulls[peer] do
+      {_, in_flight} when started - in_flight < max(div(state.ttl, 2), 1) ->
+        state
+
+      {_, in_flight, _} when started - in_flight < max(div(state.ttl, 2), 1) ->
+        state
+
+      _ ->
+        known =
+          Map.drop(state.vector.owners, Map.keys(state.down) ++ MapSet.to_list(state.incomplete))
+
+        ref = make_ref()
+        send(peer, {:pull, self(), known, ref})
+        put_in(state.pulls[peer], {ref, started})
+    end
   end
 
   defp sync_store(%{store: nil} = state), do: state
@@ -1027,10 +1076,11 @@ defmodule Mesh.RouteSync do
   def handle_info(_, %{retiring: true} = state), do: {:noreply, state}
 
   def handle_info(:sync_authority, state) do
+    if state.sync_timer, do: Process.cancel_timer(state.sync_timer)
     state = sync_store(state)
     state = Enum.reduce(Map.keys(state.peers), state, &pull(&2, &1))
-    Process.send_after(self(), :sync_authority, max(div(state.ttl, 4), 1))
-    {:noreply, state}
+    timer = Process.send_after(self(), :sync_authority, max(div(state.ttl, 4), 1))
+    {:noreply, %{state | sync_timer: timer}}
   end
 
   def handle_info({ref, :join, @group, members}, %{pg_ref: ref} = state),
@@ -1089,46 +1139,81 @@ defmodule Mesh.RouteSync do
       when is_map_key(state.peers, peer) do
     state = put_in(state.peers[peer], owner)
 
+    pulls =
+      case state.pulls[peer] do
+        {ref, started} -> Map.put(state.pulls, peer, {ref, started, seq})
+        {ref, started, _} -> Map.put(state.pulls, peer, {ref, started, seq})
+        _ -> state.pulls
+      end
+
     state = %{
       state
       | down: Map.delete(state.down, owner),
-        incomplete: MapSet.put(state.incomplete, owner)
+        incomplete: MapSet.put(state.incomplete, owner),
+        failed_owners: MapSet.delete(state.failed_owners, owner),
+        pulls: pulls
     }
 
-    {:noreply, merge(state, owner, seq, [], denies)}
+    # Do not advance the owner's seq until {:complete, ...} confirms every chunk persisted.
+    known = Map.get(state.vector.owners, owner, -1)
+    {:noreply, merge(state, owner, known, [], denies)}
   end
 
   def handle_info({:owner, _, _, _, _}, state), do: {:noreply, state}
 
   def handle_info({:complete, peer, owner, ref}, state) do
-    case state.pulls[peer] do
-      {^ref, started} when :erlang.map_get(peer, state.peers) == owner ->
-        # A leave never removes the missing writer from this lower bound.
-        # Even a peer with no routes can revoke another owner's grant.
-        key = peer_key(peer)
+    pull_match =
+      case state.pulls[peer] do
+        {^ref, started, pull_seq} -> {started, pull_seq}
+        {^ref, started} -> {started, nil}
+        _ -> nil
+      end
 
-        contacts =
-          if Map.has_key?(state.peer_contacts, owner) do
-            state.peer_contacts |> Map.delete(key) |> Map.put(owner, started)
-          else
-            Map.put(state.peer_contacts, key, started)
-          end
+    case pull_match do
+      {started, pull_seq} when :erlang.map_get(peer, state.peers) == owner ->
+        if MapSet.member?(state.failed_owners, owner) do
+          {:noreply,
+           %{
+             state
+             | pulls: Map.delete(state.pulls, peer),
+               failed_owners: MapSet.delete(state.failed_owners, owner),
+               incomplete: MapSet.put(state.incomplete, owner)
+           }}
+        else
+          # A leave never removes the missing writer from this lower bound.
+          # Even a peer with no routes can revoke another owner's grant.
+          known = Map.get(state.vector.owners, owner, -1)
 
-        times = Map.values(contacts)
+          state =
+            if is_integer(pull_seq) and pull_seq > known,
+              do: publish(state, owner, pull_seq, 0),
+              else: state
 
-        fresh_at =
-          if state.shared_store or nil in times,
-            do: state.fresh_at,
-            else: max(state.fresh_at, Enum.min(times))
+          key = peer_key(peer)
 
-        {:noreply,
-         %{
-           state
-           | incomplete: MapSet.delete(state.incomplete, owner),
-             pulls: Map.delete(state.pulls, peer),
-             peer_contacts: contacts,
-             fresh_at: fresh_at
-         }}
+          contacts =
+            if Map.has_key?(state.peer_contacts, owner) do
+              state.peer_contacts |> Map.delete(key) |> Map.put(owner, started)
+            else
+              Map.put(state.peer_contacts, key, started)
+            end
+
+          times = Map.values(contacts)
+
+          fresh_at =
+            if state.shared_store or nil in times,
+              do: state.fresh_at,
+              else: max(state.fresh_at, Enum.min(times))
+
+          {:noreply,
+           %{
+             state
+             | incomplete: MapSet.delete(state.incomplete, owner),
+               pulls: Map.delete(state.pulls, peer),
+               peer_contacts: contacts,
+               fresh_at: fresh_at
+           }}
+        end
 
       _ ->
         {:noreply, state}

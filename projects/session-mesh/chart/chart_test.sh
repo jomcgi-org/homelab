@@ -98,14 +98,14 @@ grep -A1 'name: MESH_RUNTIME_TLS_CERT_FILE' <<<"$adapters" | grep -F 'value: /et
 grep -A1 'name: MESH_RUNTIME_TLS_KEY_FILE' <<<"$adapters" | grep -F 'value: /etc/mesh/adapters/runtime-tls/tls.key' >/dev/null
 
 holders=$("$helm" template test "$chart" --show-only templates/statefulset.yaml \
-	--set extensions.meter.enabled=true --set adapters.meter.holderAuthSecretName=pod-bearers \
+	--set extensions.meter.enabled=true --set adapters.meter.projectedTokenAudience=session-mesh-meter \
 	--set adapters.meter.authSecretName=unused-shared --set adapters.meter.tlsSecretName=meter-certs)
 grep -A3 'name: MESH_HOLDER_ID' <<<"$holders" | grep -F 'fieldPath: metadata.name' >/dev/null
-grep -A1 'name: MESH_METER_AUTH_TOKEN_DIR' <<<"$holders" | grep -F 'value: /etc/mesh/adapters/meter-auth' >/dev/null
-[[ $holders == *'name: meter-auth, mountPath: /etc/mesh/adapters/meter-auth, readOnly: true'* ]]
-grep -A2 'name: meter-auth$' <<<"$holders" | grep -F 'secretName: "pod-bearers"' >/dev/null
+grep -A1 'name: MESH_METER_AUTH_TOKEN_FILE' <<<"$holders" | grep -F 'value: /var/run/secrets/mesh-meter/token' >/dev/null
+[[ $holders == *'name: meter-token, mountPath: /var/run/secrets/mesh-meter, readOnly: true'* ]]
+grep -A6 'name: meter-token$' <<<"$holders" | grep -F 'audience: "session-mesh-meter"' >/dev/null
 [[ $holders == *'MESH_METER_TLS_CA_FILE'* && $holders != *'unused-shared'* ]]
-[[ $defaults != *'meter-auth'* ]]
+[[ $holders != *'meter-auth'* && $defaults != *'meter-token'* ]]
 
 monitor=$("$helm" template test "$chart" --set metrics.serviceMonitor.enabled=true \
 	--show-only templates/servicemonitor.yaml)

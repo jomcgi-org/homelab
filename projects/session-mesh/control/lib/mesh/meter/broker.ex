@@ -49,7 +49,7 @@ defmodule Mesh.Meter.Broker do
         :endpoint,
         :channel,
         :auth_token,
-        :auth_token_dir,
+        :auth_token_file,
         :tls_ca_file,
         :tls_cert_file,
         :tls_key_file,

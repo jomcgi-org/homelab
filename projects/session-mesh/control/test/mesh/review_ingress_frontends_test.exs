@@ -791,4 +791,87 @@ defmodule Mesh.ReviewIngressFrontendsTest do
     assert :expired = StreamProxy.renew_lease(proxy)
     assert :expired = GenServer.call(proxy, {:open, live, principal})
   end
+
+  test "cold browser callback rejects a forged shard instead of adopting request host shard" do
+    %{opts: opts} = TestSupport.mesh(__MODULE__.ColdShard)
+
+    ingress_config =
+      opts[:config]
+      |> put_in([Access.key!(:wedges), :ingress, :enabled], true)
+      |> put_in([Access.key!(:wedges), :ingress, :sandbox_domain], "apps.example.net")
+      |> put_in([Access.key!(:wedges), :ingress, :auth_host], "auth.example.net")
+
+    opts =
+      Keyword.merge(opts,
+        config: ingress_config,
+        sandbox_domain: "apps.example.net",
+        runtime_fallback: true,
+        shard: "a"
+      )
+
+    start_supervised!({RouteSync, Keyword.put(opts, :name, opts[:route_sync])})
+    start_supervised!({Login, name: opts[:ingress_login], auth_host: "auth.example.net", keys_server: opts[:keys_server], pg: opts[:pg]})
+
+    route_id = Hostname.mint_route_id()
+    Mesh.Adapter.Stub.put_route(opts[:stub], "t", route_id, %{
+      tenant_id: "t",
+      actor_uid: "uid-b",
+      zone: "reviewer",
+      endpoint: "web",
+      route_epoch: 1
+    })
+    Mesh.Adapter.Stub.put_endpoint(opts[:stub], "t", "uid-b", %{
+      runtime_binding: %{actor_uid: "uid-b", activation_id: "act-1"},
+      upstream_uri: "http://127.0.0.1:9999",
+      parked: false
+    })
+
+    viewer = TestSupport.principal("viewer", "client")
+    {:ok, forged_code} = Login.issue_handoff_code(viewer, route_id, opts)
+
+    # Forged shard "evil" does not match the configured shard "a".
+    {:ok, forged_host} = Hostname.format_host("evil", route_id, "apps.example.net")
+    forged =
+      Plug.Test.conn(:get, "/.mesh/callback?code=#{forged_code}")
+      |> Map.put(:host, forged_host)
+      |> Router.call(opts)
+
+    assert forged.status == 401
+
+    {:ok, valid_code} = Login.issue_handoff_code(viewer, route_id, opts)
+    {:ok, valid_host} = Hostname.format_host("a", route_id, "apps.example.net")
+    valid =
+      Plug.Test.conn(:get, "/.mesh/callback?code=#{valid_code}")
+      |> Map.put(:host, valid_host)
+      |> Router.call(opts)
+
+    assert valid.status == 303
+    assert Plug.Conn.get_resp_header(valid, "set-cookie") != []
+  end
+end
+
+defmodule Mesh.ReviewKernelPeersTest do
+  use ExUnit.Case, async: false
+
+  alias Mesh.{RouteSync, StreamProxy, TestSupport}
+
+  test "RouteSync seeds authority peers from kernel sync_nodes_optional on restart" do
+    previous = :application.get_env(:kernel, :sync_nodes_optional)
+    on_exit(fn ->
+      case previous do
+        {:ok, value} -> :application.set_env(:kernel, :sync_nodes_optional, value)
+        :undefined -> :application.unset_env(:kernel, :sync_nodes_optional)
+      end
+    end)
+
+    :application.set_env(:kernel, :sync_nodes_optional, [node(), :"peer_b@host", :"peer_c@host"])
+    %{opts: opts} = TestSupport.mesh(__MODULE__.KernelPeers)
+    opts = Keyword.merge(opts, lease_ttl_ms: 300)
+    sync = start_supervised!({RouteSync, Keyword.put(opts, :name, opts[:route_sync])})
+    state = :sys.get_state(sync)
+    assert Map.has_key?(state.peer_contacts, "peer_b@host")
+    assert Map.has_key?(state.peer_contacts, "peer_c@host")
+    proxy = start_supervised!({StreamProxy, Keyword.put(opts, :name, opts[:stream_proxy])})
+    refute StreamProxy.lease_valid?(proxy)
+  end
 end
