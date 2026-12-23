@@ -114,20 +114,6 @@ type Window struct {
 	score         float64 // DarkScore, summed over the nights
 }
 
-// lpRank orders light-pollution zones darkest first.
-func lpRank(zone string) int {
-	switch zone {
-	case "pristine":
-		return 0
-	case "excellent":
-		return 1
-	case "rural":
-		return 2
-	default:
-		return 3
-	}
-}
-
 // morningCutover is the London hour at which the previous night stops being
 // "tonight" for a query. No Scottish site has a twilight-dark hour (sun
 // below -10 deg) after about 08:10 local, even at midwinter in Shetland, so
@@ -164,10 +150,10 @@ func (q WindowsQuery) NightNames() []string {
 	return names
 }
 
-// better is the ranking order: the caller's rank, then the dark score, then
-// more clear-dark hours, then more clear-twilight hours (the midsummer
-// fallback), then a darker light-pollution zone, then nearer, then id so the
-// order is total and stable.
+// better is the one order of sites, for a plan and a check: the caller's rank,
+// then the dark score, then nearer, then ID, so that the order is total and
+// stable. Sites without a dark hour, as at midsummer, compare their
+// clear-twilight hours before the distance.
 func better(a, b *Window) bool {
 	if a.rank != b.rank {
 		return a.rank < b.rank
@@ -175,19 +161,21 @@ func better(a, b *Window) bool {
 	if a.score != b.score {
 		return a.score > b.score
 	}
-	if a.ClearDark != b.ClearDark {
-		return a.ClearDark > b.ClearDark
-	}
-	if a.ClearTwilight != b.ClearTwilight {
-		return a.ClearTwilight > b.ClearTwilight
-	}
-	if ra, rb := lpRank(a.Site.LPZone), lpRank(b.Site.LPZone); ra != rb {
-		return ra < rb
+	if a.twilightOnly() != b.twilightOnly() {
+		return a.twilightOnly() > b.twilightOnly()
 	}
 	if math.Abs(a.DistanceKm-b.DistanceKm) > 1e-9 {
 		return a.DistanceKm < b.DistanceKm
 	}
 	return a.Site.ID < b.Site.ID
+}
+
+// twilightOnly is the number of clear hours of a site that has no dark one.
+func (w *Window) twilightOnly() int {
+	if w.ClearDark > 0 {
+		return 0
+	}
+	return w.ClearTwilight
 }
 
 // Windows returns the best q.Limit sites within the radius over the requested

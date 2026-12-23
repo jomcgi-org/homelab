@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/stars"
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/verdict"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/walks"
 )
 
@@ -24,9 +25,9 @@ func TestNearbyNightSpacingBoundary(t *testing.T) {
 		{"above", lon * 1.001, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := distinctNearbyNights([]rankedNight{
-				{o: NightOption{SiteFacts: SiteFacts{SiteID: "best"}}},
-				{o: NightOption{SiteFacts: SiteFacts{SiteID: "next", Lon: tc.lon}}},
+			windows := []stars.Window{{Site: &stars.Site{ID: "best"}}, {Site: &stars.Site{ID: "next", Lon: tc.lon}}}
+			got := nightOptions(windows, 2, verdict.Marginal, func(w *stars.Window) NightOption {
+				return NightOption{SiteFacts: SiteFacts{SiteID: w.Site.ID, Lat: w.Site.Lat, Lon: w.Site.Lon}, Verdict: verdict.Go}
 			})
 			if len(got) != tc.want || got[0].SiteID != "best" {
 				t.Fatalf("%+v", got)
