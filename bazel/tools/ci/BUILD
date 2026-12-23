@@ -198,8 +198,14 @@ sh_test(
 sh_test(
     name = "shellcheck_test_test",
     srcs = ["shellcheck_test_test.sh"],
-    args = ["$(rootpath shellcheck_test.sh)"],
-    data = ["shellcheck_test.sh"],
+    args = [
+        "$(rootpath shellcheck_test.sh)",
+        "$(rootpath @multitool//tools/shellcheck)",
+    ],
+    data = [
+        "shellcheck_test.sh",
+        "@multitool//tools/shellcheck",
+    ],
 )
 
 sh_test(
