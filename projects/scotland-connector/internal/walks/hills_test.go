@@ -163,7 +163,8 @@ func TestHillsFromTheNameOfAWalk(t *testing.T) {
 		{"An Teallach", dundonnell, func(w *Walk) { w.LengthKm = 10 }, []string{bidein}},
 		{"An Teallach", dundonnell, func(w *Walk) { w.LengthKm = 9 }, nil},
 		{"An Teallach", dundonnell, func(w *Walk) { w.Lat, w.LengthKm = 57.98, 45 }, []string{bidein, fiona}}, // 19 and 20 km
-		{"An Teallach", dundonnell, func(w *Walk) { w.Lat, w.LengthKm = 58.05, 200 }, nil},                    // more than 25 km
+		{"An Teallach", dundonnell, func(w *Walk) { w.Lat, w.LengthKm = 58.03, 200 }, []string{bidein}},       // 24.97 and 25.9 km
+		{"An Teallach", dundonnell, func(w *Walk) { w.Lat, w.LengthKm = 58.035, 200 }, nil},                   // 25.5 and 26.5 km
 		// The list of the page decides, also when it is empty.
 		{"An Teallach", dundonnell, func(w *Walk) { w.SummitNames = []string{} }, nil},
 		{"An Teallach", dundonnell, func(w *Walk) { w.SummitNames = []string{"Sgurr Fiona", "Sgùrr Fiona"} }, []string{fiona}},
