@@ -5,6 +5,7 @@ import os
 import runpy
 import socket
 import subprocess
+import tempfile
 import threading
 from pathlib import Path
 
@@ -666,7 +667,14 @@ def test_node_session_token_socket_units():
         assert line in service_unit
 
 
-def test_node_session_token_client_reads_credential(tmp_path, monkeypatch, capsys):
+@pytest.fixture
+def socket_dir():
+    # tmp_path can be too long: a Unix socket path holds at most 107 bytes.
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        yield Path(directory)
+
+
+def test_node_session_token_client_reads_credential(socket_dir, monkeypatch, capsys):
     version = "client.authentication.k8s.io/v1"
     expected = {
         "apiVersion": version,
@@ -676,7 +684,7 @@ def test_node_session_token_client_reads_credential(tmp_path, monkeypatch, capsy
             "expirationTimestamp": "2026-12-07T16:50:00Z",
         },
     }
-    sock_path = tmp_path / "token.sock"
+    sock_path = socket_dir / "token.sock"
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(str(sock_path))
     server.listen(1)

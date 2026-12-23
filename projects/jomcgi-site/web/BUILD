@@ -259,6 +259,7 @@ js_test(
     args = ["$(rootpath :build)"],
     data = [
         "budget.mjs",
+        "writable-copy.mjs",
         ":build",
         ":node_modules/happy-dom",
         "//projects/jomcgi-site/data:hikes_page_src",
@@ -350,6 +351,7 @@ js_test(
     data = [
         "budget.mjs",
         "stars-built.mjs",
+        "writable-copy.mjs",
         ":build",
         ":node_modules/@sparticuz/chromium",
         ":node_modules/axe-core",
@@ -406,6 +408,7 @@ js_test(
     args = ["$(rootpath :build)"],
     data = [
         "budget.mjs",
+        "writable-copy.mjs",
         ":build",
         "//projects/jomcgi-site/data:trip_snapshot",
     ],

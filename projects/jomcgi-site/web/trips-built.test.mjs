@@ -1,12 +1,13 @@
 // Runs the real deploy-time R2 snapshot against the built site, offline.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { cp, mkdtemp, readFile, access } from "node:fs/promises";
+import { mkdtemp, readFile, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { snapshotTrips, renderTrips, validateExport } from "../data/trips.mjs";
 import { measure, BUDGET_BYTES } from "./budget.mjs";
+import { writableCopy } from "./writable-copy.mjs";
 
 const source = resolve(process.argv[2] ?? "dist");
 const image = "img_aaaaaaaaaaaa.jpg";
@@ -78,7 +79,7 @@ test("export -> snapshot -> individual HTML entries, hydration data, redirects, 
   const dist = join(await mkdtemp(join(tmpdir(), "trips-built-")), "dist");
   // Bazel can expose the built directory as a runfiles symlink. Render into
   // a writable copy so the snapshot cannot change the build artifact.
-  await cp(source, dist, { recursive: true, dereference: true });
+  await writableCopy(source, dist);
   const saved = await snapshotTrips(config, get, join(dist, "data"));
   const report = await renderTrips(dist, saved);
   assert.match(report, /5 trip pages; 1 photos; 5 WebP files; snapshot/);
