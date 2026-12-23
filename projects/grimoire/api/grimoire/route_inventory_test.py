@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import os
 import re
 import secrets
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -21,7 +22,7 @@ from grimoire import images, join_links, search
 from grimoire.app_campaign import app as campaign_app
 from grimoire.app_campaign import register
 from grimoire.handouts import MAX_UPLOAD_BYTES
-from grimoire.models import CampaignJoinLink
+from grimoire.models import CampaignJoinLink, KnowledgeGrant, SessionEvent
 from grimoire.router_public import router as public_router
 from grimoire.testing.leak_harness import (
     PNG_BYTES,
@@ -319,6 +320,139 @@ CASES = {
     ),
 }
 
+
+@dataclass(frozen=True)
+class Nested:
+    """An ID inside a CASES request: a row to accept and rows to refuse."""
+
+    own: str
+    refused: tuple[str, ...]
+    status: int = 404
+    # Changes to the CASES request. None leaves a body field out.
+    caller: str | None = None
+    params: dict = field(default_factory=dict)
+    body: dict = field(default_factory=dict)
+
+
+# The matrix sends another campaign's ID in the path. A body, a query or an inner
+# path segment can name such a row too, and the caller is then a real member. No
+# grant limits the DM, so the DM is the caller unless the CASES request is a
+# player's. "a.b" is a field inside a field or a list, "{a}" a path parameter.
+NESTED_IDS = {
+    ("POST", PREFIX + "/notes", "created_in_session"): Nested(
+        "$campaign_session.id", ("$other_session.id",)
+    ),
+    ("POST", PREFIX + "/notes", "from_event_id"): Nested(
+        "$event_handout.id", ("$event_foreign.id",)
+    ),
+    ("POST", PREFIX + "/notes", "links.entity_ids"): Nested(
+        "$private.id", ("$foreign.id",), caller="dm", body={"kind": "dm"}
+    ),
+    ("PATCH", PREFIX + "/notes/{note_id}", "links.entity_ids"): Nested(
+        "$private.id",
+        ("$foreign.id",),
+        caller="dm",
+        params={"note_id": "$note_party.id"},
+    ),
+    ("POST", PREFIX + "/inventory", "owner"): Nested(
+        "$character.id", ("$other_character.id",)
+    ),
+    ("POST", PREFIX + "/inventory", "entity_id"): Nested(
+        "$private.id", ("$foreign.id",)
+    ),
+    ("POST", PREFIX + "/inventory", "source_event_id"): Nested(
+        "$event_table.id", ("$event_foreign.id",)
+    ),
+    # The DM's filter finds no change, so the answer is an empty list.
+    ("GET", PREFIX + "/inventory/changes", "item_id"): Nested(
+        "$item_party.id", ("$item_foreign.id",), status=200
+    ),
+    ("PATCH", PREFIX + "/inventory/{item_id}", "entity_id"): Nested(
+        "$private.id", ("$foreign.id",), caller="dm"
+    ),
+    ("POST", PREFIX + "/inventory/{item_id}/move", "owner"): Nested(
+        "$character.id", ("$other_character.id",), caller="dm"
+    ),
+    ("PUT", PREFIX + "/members/{member_id}/character", "player_character_id"): Nested(
+        "$character.id",
+        ("$other_character.id",),
+        params={"member_id": "$member.id"},
+        body={"new": None},
+    ),
+    ("POST", PREFIX + "/grants/preview", "grants.entity_id"): Nested(
+        "$private.id", ("$foreign.id",)
+    ),
+    ("POST", PREFIX + "/grants/preview", "grants.player_character_id"): Nested(
+        "$character.id", ("$other_character.id",)
+    ),
+    ("POST", PREFIX + "/grants/bulk", "grants.entity_id"): Nested(
+        "$private.id", ("$foreign.id",)
+    ),
+    ("POST", PREFIX + "/grants/bulk", "grants.player_character_id"): Nested(
+        "$character.id", ("$other_character.id",)
+    ),
+    ("POST", PREFIX + "/grants/bulk", "granted_in_session"): Nested(
+        "$campaign_session.id", ("$other_session.id",)
+    ),
+    ("GET", PREFIX + "/entities", "not_granted_to"): Nested(
+        "$character.id", ("$other_character.id",)
+    ),
+    ("POST", PREFIX + "/sessions/{session_id}/utterances", "speaker_member_id"): Nested(
+        "$member_player_a.id", ("$member_other_player.id",), status=403
+    ),
+    ("POST", PREFIX + "/sessions/{session_id}/utterances", "audience.pc_ids"): Nested(
+        "$character_a.id",
+        ("$other_character.id",),
+        status=422,
+        body={"audience": {"kind": "pcs"}},
+    ),
+    ("POST", PREFIX + "/sessions/{session_id}/events", "audience_pc_ids"): Nested(
+        "$character.id",
+        ("$other_character.id",),
+        status=422,
+        body={"audience": "pcs"},
+    ),
+    ("POST", PREFIX + "/sessions/{session_id}/events", "body.speaker_key"): Nested(
+        "$private.id", ("$foreign.id",)
+    ),
+    ("POST", PREFIX + "/sessions/{session_id}/events", "body.entity_id"): Nested(
+        "$private.id",
+        ("$foreign.id",),
+        status=422,
+        body={"kind": "handout", "body": {"title": "Map", "markdown": "North"}},
+    ),
+    ("GET", PREFIX + "/sessions/{session_id}/events/{event_id}/image", "{event_id}"): (
+        Nested("$event_handout.id", ("$event_foreign_handout.id",))
+    ),
+    (
+        "PUT",
+        PREFIX + "/sessions/{session_id}/initiative",
+        "entries.player_character_id",
+    ): Nested("$character.id", ("$other_character.id",), status=422),
+    **{
+        (method, PREFIX + VERSION + action, "{sheet_version_id}"): Nested(
+            "$sheet.id", ("$other_character_sheet2.id", "$character_a_sheet2.id")
+        )
+        for method, action in (
+            ("PATCH", ""),
+            ("POST", "/submit"),
+            ("POST", "/approve"),
+            ("POST", "/return"),
+        )
+    },
+}
+
+# IDs that a route accepts from any campaign, each with the reason.
+UNSCOPED_IDS = {
+    # Every campaign can link every book adventure.
+    ("PUT", PREFIX + "/adventure", "adventure_id"),
+    # Notes store these and no route reads an event from them.
+    ("POST", PREFIX + "/notes", "links.event_ids"),
+    ("PATCH", PREFIX + "/notes/{note_id}", "links.event_ids"),
+    # The preview shares the grant request's model and ignores the session.
+    ("POST", PREFIX + "/grants/preview", "granted_in_session"),
+}
+
 # These endpoints intentionally sit outside the campaign ACL namespace. The
 # token is authority for minimal invitation metadata and enrollment; redeem
 # additionally requires the bound verified account. Enumerate them exactly so
@@ -357,7 +491,28 @@ def harness(tmp_path, monkeypatch):
             )
             h.rows[key] = row
             links.append(row)
-        h.session.add_all(links)
+        h.rows["event_foreign_handout"] = SessionEvent(
+            campaign_id=h.rows["other"].id,
+            session_id=h.rows["other_session"].id,
+            seq=2,
+            kind="handout",
+            author_member_id=h.rows["member_other_campaign"].id,
+            audience="table",
+            body={
+                "title": "Elsewhere",
+                "markdown": "",
+                "image": h.rows["event_handout"].body["image"],
+            },
+        )
+        # The other campaign grants its own entity, so no route may take a grant
+        # as proof that a row belongs to the campaign that asks.
+        grant = KnowledgeGrant(
+            campaign_id=h.rows["other"].id,
+            entity_id=h.rows["foreign"].id,
+            player_character_id=h.rows["other_character"].id,
+            grant_scope="full",
+        )
+        h.session.add_all([*links, h.rows["event_foreign_handout"], grant])
         h.session.commit()
         yield h
 
@@ -402,8 +557,71 @@ def assert_inventory(app):
     )
 
 
+# "request_id" is the caller's own retry token. A field needs one of these names
+# to be found, so give a new ID field one of them.
+ID_FIELD = re.compile(r"(^|_|\.)(?<!request_)(ids?|session|to|owner)$")
+
+
+def nested_ids(app):
+    """Each body, query and inner path field of a campaign route that names a row.
+
+    The API document is the source, so this cannot see a free-form event body, a
+    body without field names, a header, a cookie or an undocumented route."""
+    document = app.openapi()
+
+    def fields(schema, prefix="", seen=()):
+        if "$ref" in schema:
+            name = schema["$ref"].rsplit("/", 1)[1]
+            if name in seen:
+                return
+            seen = (*seen, name)
+            schema = document["components"]["schemas"][name]
+        parts = [
+            part for key in ("anyOf", "oneOf", "allOf") for part in schema.get(key, ())
+        ]
+        parts += schema.get("prefixItems", ())
+        for key in ("items", "additionalProperties"):
+            if isinstance(schema.get(key), dict):
+                parts.append(schema[key])
+        for part in parts:
+            yield from fields(part, prefix, seen)
+        for name, part in schema.get("properties", {}).items():
+            yield prefix + name
+            yield from fields(part, f"{prefix}{name}.", seen)
+
+    found = set()
+    for path, operations in document["paths"].items():
+        if not CAMPAIGN_SHAPE.match(path):
+            continue
+        inner = ["{%s}" % name for name in re.findall(r"\{(\w+)\}", path)[2:]]
+        for method, operation in operations.items():
+            names = [
+                item["name"]
+                for item in operation.get("parameters", ())
+                if item["in"] == "query"
+            ]
+            for content in operation.get("requestBody", {}).get("content", {}).values():
+                names += fields(content["schema"])
+            found |= {
+                (method.upper(), path, name)
+                for name in (*inner, *filter(ID_FIELD.search, names))
+            }
+    return found
+
+
 def test_route_inventory(harness):
     assert_inventory(harness.app())
+
+
+def test_nested_id_inventory(harness):
+    found = nested_ids(harness.app())
+    # An event body is free-form, so the document does not list its fields.
+    listed = {key for key in NESTED_IDS if not key[2].startswith("body.")}
+    listed |= UNSCOPED_IDS
+    assert found == listed, (
+        f"Missing NESTED_IDS: {sorted(found - listed)}; "
+        f"stale NESTED_IDS: {sorted(listed - found)}"
+    )
 
 
 def test_campaign_app_matches_the_plan():
@@ -729,6 +947,122 @@ def test_campaign_route_matrix(harness, method, path):
             assert h.snapshot() == before
         else:
             assert h.snapshot() != before, f"success did not mutate {method} {path}"
+
+
+def with_rows(case, method, nested, name, *rows):
+    """The CASES request with the field ``name`` set to the last of ``rows``.
+
+    A list gets all of them, because one valid entry must not admit the others."""
+    params = {**case.params, **nested.params}
+    if name.startswith("{"):
+        return replace(case, params={**params, name[1:-1]: rows[-1]})
+    if method == "GET":
+        return replace(case, params=params, query={**case.query, name: rows[-1]})
+    body = copy.deepcopy({**case.body, **nested.body})
+    body = {key: value for key, value in body.items() if value is not None}
+    *outer, last = name.split(".")
+    target = body
+    for step in outer:
+        if isinstance(target.get(step), list):
+            target[step] = [{**target[step][0], last: row} for row in rows]
+            return replace(case, params=params, body=body)
+        target = target.setdefault(step, {})
+    target[last] = list(rows) if last.endswith("ids") else rows[-1]
+    return replace(case, params=params, body=body)
+
+
+@pytest.mark.parametrize(
+    "method,path,name", NESTED_IDS, ids=[" ".join(key) for key in NESTED_IDS]
+)
+def test_campaign_routes_refuse_a_nested_foreign_id(harness, method, path, name):
+    h = harness
+    nested = NESTED_IDS[method, path, name]
+    case = CASES[method, path]
+    caller = nested.caller or case.caller
+    h.prepare(case.state)
+    before = h.snapshot()
+
+    def send(client, *rows):
+        request = with_rows(case, method, nested, name, *rows)
+        return call(client, h, method, path, request, caller)
+
+    with TestClient(h.app()) as client:
+        # A row of another campaign must look like a row that does not exist.
+        missing = send(client, nested.own, str(uuid4()))
+        for row in nested.refused:
+            response = send(client, nested.own, row)
+            assert response.status_code == nested.status, f"{row}: {response.text}"
+            assert response.text == missing.text, row
+            assert nested.status != 200 or response.json() == [], row
+            assert h.snapshot() == before, f"{row} mutated {method} {path}"
+        # Only the ID differs, so the refusals are about the row and nothing else.
+        response = send(client, nested.own)
+        assert response.is_success, response.text
+        if method == "GET" and not case.binary:
+            assert response.json(), f"vacuous positive control: {path}"
+
+
+def test_chunk_entities_stay_in_the_campaign_that_asks(harness):
+    """A book page is shared, but the private entities found on it are not."""
+    h = harness
+    keys = ("private", "a_only", "b_only", "partial", "name_only", "foreign")
+    seen = {}
+    with TestClient(h.app()) as client:
+        for viewer in ROLES:
+            campaign = "other" if viewer == "other_campaign" else "campaign"
+            for key in keys:
+                response = client.get(
+                    f"/api/grimoire/chunks/{h.rows[f'chunk_{key}'].id}",
+                    params={"campaign": h.rows[campaign].id},
+                    headers=h.headers(viewer),
+                )
+                h.assert_no_leak(response, viewer)
+                if viewer == "outsider":
+                    assert response.status_code == 404, response.text
+                    continue
+                assert response.status_code == 200, response.text
+                if response.json()["entities"]:
+                    seen.setdefault(viewer, set()).add(key)
+    assert seen == {
+        "dm": {"private", "a_only", "b_only", "partial", "name_only"},
+        "player_a": {"a_only", "partial", "name_only"},
+        "player_b": {"b_only"},
+        "other_campaign": {"foreign"},
+    }
+
+
+def test_chunk_entities_need_a_member_of_the_named_campaign(harness):
+    """The DM of another campaign must not read this one's list of a page."""
+    h = harness
+    with TestClient(h.app()) as client:
+        response = client.get(
+            f"/api/grimoire/chunks/{h.rows['chunk_private'].id}",
+            params={"campaign": h.rows["campaign"].id},
+            headers=h.headers("other_campaign"),
+        )
+    assert response.status_code == 404, response.text
+
+
+def test_journal_does_not_name_a_foreign_entity(harness):
+    """An event body is free-form, so the journal must filter what it names."""
+    h = harness
+    h.prepare("play")
+    session = "/api/grimoire/campaigns/{}/sessions/{}".format(
+        h.rows["campaign"].id, h.rows["campaign_session"].id
+    )
+    entities = [h.rows["foreign"].id, h.rows["private"].id]
+    event = {
+        "kind": "narration",
+        "audience": "table",
+        "body": {"text": "They meet.", "entity_ids": entities},
+    }
+    with TestClient(h.app()) as client:
+        headers = h.headers("dm")
+        posted = client.post(f"{session}/events", headers=headers, json=event)
+        assert posted.status_code == 200, posted.text
+        journal = client.get(f"{session}/journal", headers=headers)
+    assert h.rows["private"].name in journal.text
+    assert h.rows["foreign"].name not in journal.text
 
 
 @pytest.mark.parametrize("shape", ("plain", "lowercase", "nested"))

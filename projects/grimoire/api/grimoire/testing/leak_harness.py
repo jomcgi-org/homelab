@@ -579,7 +579,8 @@ def build_fixture(session: Session) -> LeakHarness:
     keep(
         "event_foreign",
         SessionEvent(
-            id=mark("event_foreign.id", ("other_campaign",), True),
+            # Lowercase: from_event_id is a UUID, so it round-trips lowercase.
+            id=mark("event_foreign.id", ("other_campaign",), True).lower(),
             campaign_id=rows["other"].id,
             session_id=rows["other_session"].id,
             seq=1,
