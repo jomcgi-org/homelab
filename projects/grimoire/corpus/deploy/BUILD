@@ -33,5 +33,6 @@ exports_files(
     visibility = [
         "//projects/grimoire/corpus/chart:__pkg__",
         "//projects/home-cluster/platform/edge/chart:__pkg__",
+        "//projects/home-cluster/platform/network-policy:__pkg__",
     ],
 )
