@@ -33,7 +33,7 @@ Code paths are relative to `projects/factory/`.
 | Component | Role | Code | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- |
 | `temporal-server` | Runs Temporal and admits each caller to one namespace | `v2/temporal-server/` | Workflow payloads of 16 KiB or less | `temporal-db` login, server certificate |
-| `factory-github-receiver` | Checks and stores each webhook delivery, then signals `PRReviewWorkflow` | `connector/cmd/github-receiver/` | GitHub webhook bodies | Webhook HMAC secret, `factory-webhook-db` login, pod certificate |
+| `factory-github-receiver` | Checks and stores each webhook delivery, then signals `PRReviewWorkflow` | `connector/cmd/github-receiver/` | GitHub webhook bodies | Webhook HMAC secret, `factory-webhook-db` login, pod certificate; the owner login only in the migration init container |
 | `factory-artifacts` | Stores grants, turn files and review admission, and relays actor traces | `v2/artifacts/` | Uploads of each actor outside `factory-intsec` | Keys of bucket `factory-bundles`, login `factory_v2_artifacts`, Kubernetes API token for `TokenReview`; the owner login only in the migration init container |
 | `factory-artifacts-intsec` | The same program for `factory-intsec`, without migrations or a trace relay | `v2/artifacts/` | Uploads of `factory-intsec` actors | Keys of bucket `factory-intsec-bundles`, login `factory_v2_intsec`, Kubernetes API token for `TokenReview` |
 | `author-runner` | Runs work items, scheduled passes and the orphan sweep | `v2/worker/` | Turn status | Pod certificate, tokens for `api.ate-system.svc` and `factory-artifacts` |
@@ -70,8 +70,9 @@ One Go binary serves the six worker roles, and the role name is also the Tempora
 | `factory_connector` | `factory-db` | GitHub facts of the webhook receiver, and the history of v1 |
 | Temporal stores | `temporal-db` | Workflow histories, kept for 168 hours, and visibility records |
 
-An init container of `factory-artifacts` applies the migrations of `factory_v2` with the owner login.
-No program applies the migrations of `factory_connector` since v1 is gone (HOME-2533).
+Init containers with the owner login apply the migrations: `factory-artifacts` has the one for `factory_v2`, and `factory-github-receiver` the one for `factory_connector`.
+If a migration fails, the new pods do not start, and the old pods continue.
+The one of the receiver also gives the `factory_sql` logins their read access. A new login waits for the next start of a receiver pod.
 
 `temporal-db` is a cluster of its own, because Temporal supports older PostgreSQL versions than `factory-db` runs.
 The split also keeps the write volume of Temporal away from the tracker.
@@ -314,7 +315,6 @@ Delete a row when its work is live.
 | INTSEC passes | No pass imports security findings, so new ones get no triage. An audit records nothing | HOME-2507 |
 | Tools in a turn | A coder or reviewer turn cannot read the cluster, CI, the tracker or GitHub, and cannot use the code runner | HOME-2512 |
 | Shared memory | No turn reads or writes Hindsight | HOME-1717 |
-| Migrations of `factory_connector` | Only the retired connector applied them. A new SQL file has no effect, a new database stays empty, and a new `factory_sql` login gets no read access | HOME-2533 |
 | Old turn files | No rule deletes the files of `factory-bundles` and `factory-intsec-bundles` | HOME-2520 |
 | Semgrep evidence | `staged off`: `semgrepAppId` is 0 | HOME-121 |
 | Status pages | `factory.jomcgi.dev` has no data source, and the storyboard shows data of v1 only | HOME-2510, HOME-2498 |

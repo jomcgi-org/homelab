@@ -164,15 +164,15 @@ other than read.
 
 ### Rollout order
 
-The factory chart deploys the connector, and the connector applies its
-migrations when it starts. A PostSync Job of the same chart writes the
-publisher's key. The storyboard chart has its own Argo CD Application. After
+In the factory chart, an init container of `factory-github-receiver` applies
+the migrations of `factory_connector`. A PostSync Job of the same chart writes
+the publisher's key. The storyboard chart has its own Argo CD Application. After
 a merge, CI advances both pins, and the two Applications sync
 independently:
 
 ```mermaid
 flowchart LR
-  M[Merge] --> C["Connector applies 20261121125100_storyboard_artifact_prose"]
+  M[Merge] --> C["Init container applies 20261121125100_storyboard_artifact_prose"]
   M --> B["PostSync bootstrap writes the key Secret"]
   M --> S["Storyboard CronJob uses the new image"]
   C --> R[storyboard_prose_messages ready]

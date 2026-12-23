@@ -250,6 +250,29 @@ def test_github_receiver_projects_only_webhook_secret_and_admits_edge() -> None:
     ]
 
 
+def test_github_receiver_migrates_its_database_first() -> None:
+    deploy = _one(_render(), "Deployment", "factory-github-receiver", "factory")
+    pod = deploy["spec"]["template"]["spec"]
+    (migrate,), (receiver,) = pod["initContainers"], pod["containers"]
+    assert migrate["image"] == receiver["image"]
+    assert migrate["args"] == ["--migrate"]
+    assert migrate["securityContext"] == receiver["securityContext"]
+    logins = {
+        c["name"]: [e["valueFrom"] for e in c["env"] if "valueFrom" in e]
+        for c in (migrate, receiver)
+    }
+    # The container that takes webhooks never holds the login of the owner.
+    assert logins == {
+        "migrate": [
+            {"secretKeyRef": {"name": "factory-connector-db", "key": "DATABASE_URL"}}
+        ],
+        "receiver": [
+            {"secretKeyRef": {"name": "factory-webhook-db", "key": "DATABASE_URL"}}
+        ],
+    }
+    assert "volumeMounts" not in migrate
+
+
 def test_github_receiver_has_time_to_send_its_signals() -> None:
     deploy = _one(_render(), "Deployment", "factory-github-receiver", "factory")
     # The receiver's stopLinger, stopFinish and signalDrain take up to 260 s.

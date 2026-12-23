@@ -21,7 +21,13 @@ import (
 	"github.com/lib/pq"
 )
 
-func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
+func TestMain(m *testing.M) {
+	if os.Getenv("RUN_AS_RECEIVER") != "" { // TestMigrateFlag
+		main()
+		return
+	}
+	os.Exit(pgtest.Main(m))
+}
 
 func TestUnusedEventsStoreNothing(t *testing.T) {
 	const body = `{"zen":"z","hook_id":1,"action":"opened","repository":{"id":9}}`
