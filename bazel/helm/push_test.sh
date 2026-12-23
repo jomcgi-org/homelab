@@ -202,10 +202,16 @@ versions() { on_main | paste -sd ' '; }
 deployed() { tar -xzOf "$REGISTRY/demo-$(on_main | head -1).tgz" "demo/${1:-templates/app.yaml}"; }
 uploads() { find "$REGISTRY" -name '*.tgz' | wc -l; }
 recorded() { awk '{ print $2 }' "$TMP/$CASE-$1/.chart-version-records/demo" 2>/dev/null || echo none; }
-# Whether each receipt on main has the digest of the package that it names.
+# The newest commit whose run is complete.
+completed() { git -C "$ORIGIN" rev-parse refs/published/charts; }
+# Whether each write-back has a version that main did not have before it, and the
+# digest of the package that it names.
 true_receipts() (
 	cd "$AUTHOR"
 	git pull --quiet
+	for sha in $(git log --author=chart-version-bot --format=%H); do
+		if git diff --quiet "$sha~1" "$sha" -- projects/demo/chart/Chart.yaml; then echo empty; fi
+	done
 	git log --grep='^Chart-Published:' --format='%(trailers:key=Chart-Published,valueonly,separator=) %(trailers:key=Chart-Content,valueonly,separator=)' |
 		while read -r chart version _ digest; do
 			[[ "$digest" == "$(python3 "$HERE/release-digest.py" "$REGISTRY/demo-$version.tgz" "$chart")" ]] && echo yes || echo no
@@ -223,7 +229,7 @@ apiVersion: v2
 name: demo
 version: 0.1.0
 annotations:
-  homelab.jomcgi.dev/source-commit: \"$(git -C "$ORIGIN" rev-parse main~1)\"
+  homelab.jomcgi.dev/source-commit: \"$(completed)\"
   example.org/existing: keep" "$(deployed Chart.yaml)"
 
 land chart/templates/app.yaml B
@@ -239,8 +245,7 @@ land notes.md "The chart does not use this file."
 release notes
 expect "an unchanged chart keeps its version" "0.1.1 0.1.1" "$(versions)"
 expect "an unchanged chart asks the registry nothing" "" "$(cat "$REGISTRY/calls")"
-expect "the receipt names the version that has the content" "projects/demo/chart 0.1.1" \
-	"$(git -C "$ORIGIN" log -1 --format='%(trailers:key=Chart-Published,valueonly,separator=)' main)"
+expect "an unchanged chart is complete without a write-back" "$(git -C "$ORIGIN" rev-parse main)" "$(completed)"
 
 land image.txt "second build"
 release image
@@ -271,7 +276,7 @@ apiVersion: v2
 name: demo
 version: 0.2.1
 annotations:
-  homelab.jomcgi.dev/source-commit: \"$(git -C "$ORIGIN" rev-parse main~1)\"" "$(deployed Chart.yaml)"
+  homelab.jomcgi.dev/source-commit: \"$(completed)\"" "$(deployed Chart.yaml)"
 
 # 3. Two publish runs overlap, in every order (p: publish, w: write back). Main
 # names 0.1.1 with content A. Commit 1 changes the content to B and has the
@@ -298,6 +303,7 @@ while read -r second version packages order; do
 		land chart/templates/app.yaml A "revert(demo): change the template"
 	fi
 	start 2
+	newest=$(git -C "$ORIGIN" rev-parse main)
 	status=""
 	for step in $order; do
 		case "$step" in
@@ -310,6 +316,7 @@ while read -r second version packages order; do
 	expect "$second, $order: main deploys the content of commit 2" "$content" "$(deployed)"
 	expect "$second, $order: packages" "$packages" "$(uploads)"
 	expect "$second, $order: the receipts name packages with their content" yes "$(true_receipts)"
+	expect "$second, $order: the newer run is complete" "$newest" "$(completed)"
 	expect "$second, $order: no version changed in place" no "$([[ -e "$REGISTRY/reused" ]] && echo yes || echo no)"
 done <<'ORDERS'
 other 0.1.2 3 p1 w1 p2 w2

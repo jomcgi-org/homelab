@@ -98,17 +98,23 @@ version_on_main() {
 		grep -E '^version:|targetRevision:' | head -1 | awk '{print $NF}'
 }
 
-# 1. No record directory at all: succeeds and does nothing. This is the "no
-# chart changed in this merge" path, which is the common case.
-clone=$(new_env norecords 0.1.0)
-(cd "$clone" && bash "$SCRIPT" "$TMP/does-not-exist" >/dev/null 2>&1)
-expect "missing record dir is a no-op" "0" "$?" "exit status"
+# published <name>: the commit whose publication the remote of that name records.
+published() {
+	git -C "$TMP/$1.git" rev-parse --quiet --verify refs/published/charts || echo none
+}
+
+# 1. The caller must say that all pushes succeeded.
+clone=$(new_env nooption 0.1.0)
+nooption_rc=0
+(cd "$clone" && bash "$SCRIPT" "$TMP/rec-nooption" >/dev/null 2>&1) || nooption_rc=$?
+expect "missing option" "2" "$nooption_rc" "usage error"
+expect "missing option records nothing" "none" "$(published nooption)" "no completion claim"
 
 # 2. A higher published version is written to BOTH files in one commit.
 clone=$(new_env happy 0.1.0)
 published_source=$(git -C "$clone" rev-parse HEAD)
 record "$TMP/rec-happy" demo projects/demo/chart 0.1.3
-(cd "$clone" && bash "$SCRIPT" "$TMP/rec-happy" >/dev/null 2>&1)
+(cd "$clone" && bash "$SCRIPT" "$TMP/rec-happy" --record-publication >/dev/null 2>&1)
 git -C "$clone" fetch --quiet origin main
 expect "Chart.yaml written" "0.1.3" \
 	"$(version_on_main "$clone" projects/demo/chart/Chart.yaml)" "published version"
@@ -117,6 +123,7 @@ expect "targetRevision written" "0.1.3" \
 expect "publication source recorded" "$published_source" \
 	"$(git -C "$clone" log -1 --format='%(trailers:key=Chart-Source-Commit,valueonly)' origin/main)" \
 	"source commit can be correlated with the published versions"
+expect "publication is complete" "$published_source" "$(published happy)" "the ref names the source commit"
 
 # Main may advance while a publish is in flight. The new parent is not the
 # source of the already-built charts, even though write-back must preserve it.
@@ -127,7 +134,7 @@ git -C "$race_seed" commit --quiet --allow-empty -m "fix: unrelated newer merge"
 git -C "$race_seed" push --quiet "$TMP/provenance-race.git" main
 race_parent=$(git -C "$race_seed" rev-parse HEAD)
 record "$TMP/rec-provenance-race" demo projects/demo/chart 0.1.1
-(cd "$race_clone" && bash "$SCRIPT" "$TMP/rec-provenance-race" >/dev/null 2>&1)
+(cd "$race_clone" && bash "$SCRIPT" "$TMP/rec-provenance-race" --record-publication >/dev/null 2>&1)
 git -C "$race_clone" fetch --quiet origin main
 expect "newer main preserved" "$race_parent" \
 	"$(git -C "$race_clone" rev-parse origin/main^)" "write-back is based on current main"
@@ -147,10 +154,12 @@ expect "git ref survives" "1" \
 # back to the older chart.
 clone=$(new_env monotonic 0.2.0)
 record "$TMP/rec-mono" demo projects/demo/chart 0.1.5
-(cd "$clone" && bash "$SCRIPT" "$TMP/rec-mono" >/dev/null 2>&1)
+(cd "$clone" && bash "$SCRIPT" "$TMP/rec-mono" --record-publication >/dev/null 2>&1)
 git -C "$clone" fetch --quiet origin main
 expect "refuses to lower" "0.2.0" \
 	"$(version_on_main "$clone" projects/demo/chart/Chart.yaml)" "0.1.5 is older"
+expect "main unmoved" "$(published monotonic)" "$(git -C "$clone" rev-parse origin/main)" \
+	"the ref alone records a run without a new version"
 
 # Two publish runs overlap. Whichever run ends last, main must name the content
 # of the newer commit, and content that main has must keep its version. Main
@@ -169,6 +178,13 @@ two_runs() {
 		git clone --quiet "$TMP/$1.git" "$TMP/$1-$run"
 	done
 	OLDER="$TMP/$1-older" NEWER="$TMP/$1-newer"
+	NEWEST=$(git -C "$NEWER" rev-parse HEAD)
+}
+# both_done <name>: what must be true when both runs are complete.
+both_done() {
+	local bot=(git -C "$TMP/$1.git" rev-list --count --author=chart-version-bot main)
+	expect "$1: complete" "$NEWEST" "$(published "$1")" "the ref names the newer commit"
+	expect "$1: write-backs" "$("${bot[@]}")" "$("${bot[@]}" -- projects/demo/chart/Chart.yaml)" "each one changes a version"
 }
 # finish <checkout> <version> <content>: prints the version that main names then.
 finish() {
@@ -181,25 +197,27 @@ finish() {
 two_runs newer-same
 expect "newer run without a change" 0.1.1 "$(finish "$NEWER" 0.1.1 A)" "it kept the version"
 expect "older change after it" 0.1.1 "$(finish "$OLDER" 0.1.2 B)" "main must not get older content"
-expect "receipt keeps the older version" "projects/demo/chart 0.1.2" \
-	"$(git -C "$OLDER" log -1 --format='%(trailers:key=Chart-Published,valueonly,separator=)' origin/main)" \
-	"each complete run has a receipt"
+both_done newer-same
 
 two_runs newer-change
 expect "newer change" 0.1.3 "$(finish "$NEWER" 0.1.3 C)" "new content"
 expect "older change after the newer one" 0.1.3 "$(finish "$OLDER" 0.1.2 B)" "main must not get older content"
+both_done newer-change
 
 two_runs in-order
 expect "older change" 0.1.2 "$(finish "$OLDER" 0.1.2 B)" "new content"
 expect "newer change after it" 0.1.3 "$(finish "$NEWER" 0.1.3 C)" "new content"
+both_done in-order
 
 two_runs in-order-same
 expect "older change first" 0.1.2 "$(finish "$OLDER" 0.1.2 B)" "new content"
 expect "newer run with the same content" 0.1.2 "$(finish "$NEWER" 0.1.3 B)" "a second version restarts workloads"
+both_done in-order-same
 
 two_runs in-order-revert
 expect "older change before a revert" 0.1.2 "$(finish "$OLDER" 0.1.2 B)" "new content"
 expect "newer revert" 0.1.3 "$(finish "$NEWER" 0.1.3 A)" "main has other content now"
+both_done in-order-revert
 
 # The newer commit reverts the older one. Its run kept 0.1.1, and then the older
 # run wrote 0.1.2. The newer run publishes again, from its own commit. What its
@@ -222,6 +240,7 @@ expect "receipt of the second publish" "projects/demo/chart 0.1.3 projects/other
 	"$(git -C "$NEWER" log -1 --format='%(trailers:key=Chart-Published,valueonly,separator= )' origin/main)" \
 	"the records of the first one are obsolete"
 expect "other chart" 0.1.0 "$(version_on_main "$NEWER" projects/other/chart/Chart.yaml)" "first attempt leaves nothing"
+both_done kept
 
 # A second publish that does not help ends after the last attempt.
 two_runs kept-again
@@ -231,39 +250,57 @@ expect "dry run of that revert" 0.1.2 "$(WRITE_BACK_DRY_RUN=1 finish "$NEWER" 0.
 expect "publishes of the dry run" no "$([[ -e "$TMP/published" ]] && echo yes || echo no)" "it publishes nothing"
 expect "revert that cannot publish" "exit 1 0.1.2" "$(finish "$NEWER" 0.1.1 A | paste -sd ' ')" "fails closed"
 expect "attempts" 5 "$(wc -l <"$TMP/published")" "no endless loop"
+expect "revert is not complete" "$(git -C "$NEWER" rev-parse "$NEWEST~1")" "$(published kept-again)" "neither run may claim it"
 unset WRITE_BACK_PUBLISH
 
-# The other run can also finish between the fetch and the push of this run. The
-# hook does that: git runs it after it read the refs of the remote. The push is
-# then refused, and the next attempt must decide again.
+# The other run can also finish while this run decides, and that run may change
+# no version. The push is then refused, and the next attempt must decide again.
+# Two hooks of the loser start the winner: reference-transaction when the fetch
+# of main ends, and pre-push after git read the refs of the remote.
 lose_race() {
-	local loser="$1" winner="$2" version="$3" content="$4"
+	local hook="$1" loser="$2" winner="$3" version="$4" content="$5"
 	record "$winner.records" demo projects/demo/chart "$version" "$content"
-	cat >"$loser/.git/hooks/pre-push" <<-HOOK
+	# The fetch then writes a ref in any case.
+	git -C "$loser" update-ref -d refs/remotes/origin/main
+	cat >"$loser/.git/hooks/$hook" <<-HOOK
 		#!/usr/bin/env bash
 		rm "\$0"
 		unset \$(git rev-parse --local-env-vars)
 		cd "$winner" && bash "$SCRIPT" "$winner.records" --record-publication
 	HOOK
-	chmod +x "$loser/.git/hooks/pre-push"
+	chmod +x "$loser/.git/hooks/$hook"
 }
-two_runs race-older
-lose_race "$OLDER" "$NEWER" 0.1.1 A
-expect "older change loses the race" 0.1.1 "$(finish "$OLDER" 0.1.2 B)" "main must not get older content"
-expect "refused push" 1 "$(grep -c "another publish landed first" "$TMP/log")" "the hook ran"
-two_runs race-newer
-lose_race "$NEWER" "$OLDER" 0.1.2 B
-expect "newer revert loses the race" 0.1.3 "$(finish "$NEWER" 0.1.3 A)" "main has other content now"
+for hook in reference-transaction pre-push; do
+	for before in ref no-ref; do
+		race="$hook-$before"
+		two_runs "$race-older"
+		[[ "$before" == ref ]] || git -C "$TMP/$race-older.git" update-ref -d refs/published/charts
+		lose_race "$hook" "$OLDER" "$NEWER" 0.1.1 A
+		expect "$race: older change loses the race" 0.1.1 "$(finish "$OLDER" 0.1.2 B)" "main must not get older content"
+		expect "$race: refused push" 1 "$(grep -c "another publish landed first" "$TMP/log")" "the hook ran"
+		both_done "$race-older"
+
+		two_runs "$race-newer"
+		[[ "$before" == ref ]] || git -C "$TMP/$race-newer.git" update-ref -d refs/published/charts
+		lose_race "$hook" "$NEWER" "$OLDER" 0.1.2 B
+		expect "$race: newer revert loses the race" 0.1.3 "$(finish "$NEWER" 0.1.3 A)" "main has other content now"
+		both_done "$race-newer"
+	done
+done
 
 # 4. Republishing the version main already carries makes no commit at all, so
-# the write-back cannot loop against itself.
+# the write-back cannot loop against itself. The ref names a commit outside main
+# here, which says nothing about this one.
 clone=$(new_env noop 0.4.0)
 before=$(git -C "$clone" rev-parse origin/main)
+other=$(git -C "$TMP/noop-seed" commit-tree -m other "$before^{tree}")
+git -C "$TMP/noop-seed" push --quiet "$TMP/noop.git" "$other:refs/published/charts"
 record "$TMP/rec-noop" demo projects/demo/chart 0.4.0
-(cd "$clone" && bash "$SCRIPT" "$TMP/rec-noop" >/dev/null 2>&1)
+(cd "$clone" && bash "$SCRIPT" "$TMP/rec-noop" --record-publication >/dev/null 2>&1)
 git -C "$clone" fetch --quiet origin main
 expect "equal version is a no-op" "$before" \
 	"$(git -C "$clone" rev-parse origin/main)" "main unmoved"
+expect "equal version is complete" "$before" "$(published noop)" "the ref records the run"
 
 # 5. Several charts land as ONE commit, not one per chart. This is the whole
 # reason the write-back is batched outside the `jobs = 0` multirun.
@@ -284,7 +321,7 @@ git -C "$clone" push --quiet origin HEAD:main
 base=$(git -C "$clone" rev-parse origin/main)
 record "$TMP/rec-batch" demo projects/demo/chart 0.1.1
 record "$TMP/rec-batch" other projects/other/chart 0.1.2
-(cd "$clone" && bash "$SCRIPT" "$TMP/rec-batch" >/dev/null 2>&1)
+(cd "$clone" && bash "$SCRIPT" "$TMP/rec-batch" --record-publication >/dev/null 2>&1)
 git -C "$clone" fetch --quiet origin main
 expect "two charts, one commit" "1" \
 	"$(git -C "$clone" rev-list --count "${base}..origin/main")" "single write-back commit"
@@ -305,28 +342,31 @@ expect "authored by the bot" "chart-version-bot" \
 # "another publish landed first" and spent all five attempts on a condition that
 # is identical every time. A pre-receive hook standing in for the ruleset lets
 # this assert the two things that were wrong: the exit is immediate, and the
-# reported cause is the real one.
+# reported cause is the real one. The rule covers main only. The ref must not
+# claim a publication whose versions main does not have.
 clone=$(new_env ruleviolation 0.1.0)
 origin="$TMP/ruleviolation.git"
 mkdir -p "$origin/hooks"
-cat >"$origin/hooks/pre-receive" <<'HOOK'
+cat >"$origin/hooks/update" <<'HOOK'
 #!/usr/bin/env bash
+[[ "$1" == refs/heads/main ]] || exit 0
 echo "$(($(cat "$GIT_DIR/push-count" 2>/dev/null || echo 0) + 1))" >"$GIT_DIR/push-count"
 echo "error: GH013: Repository rule violations found for refs/heads/main." >&2
 echo "- Required status check \"pr-checks\" is expected." >&2
 exit 1
 HOOK
-chmod +x "$origin/hooks/pre-receive"
+chmod +x "$origin/hooks/update"
 
 record "$TMP/rec-rule" demo projects/demo/chart 0.1.4
 set +e
-rule_out=$(cd "$clone" && WRITE_BACK_TRIES=5 bash "$SCRIPT" "$TMP/rec-rule" 2>&1)
+rule_out=$(cd "$clone" && WRITE_BACK_TRIES=5 bash "$SCRIPT" "$TMP/rec-rule" --record-publication 2>&1)
 rule_rc=$?
 set -e
 
 expect "rule violation exits non-zero" "1" "$rule_rc" "retrying cannot fix it"
 expect "pushed exactly once" "1" \
 	"$(cat "$origin/push-count" 2>/dev/null || echo 0)" "no wasted retries"
+expect "refused publication is not complete" "none" "$(published ruleviolation)" "one transaction for both refs"
 if grep -q "another publish landed first" <<<"$rule_out"; then
 	echo "FAIL: reported a rule violation as a lost race" >&2
 	FAILURES=$((FAILURES + 1))
@@ -340,37 +380,25 @@ else
 	FAILURES=$((FAILURES + 1))
 fi
 
-# Explicit publication completion is recorded even when no charts changed.
-clone=$(new_env receipt-empty 0.1.0)
+# A run without any chart is complete too.
+clone=$(new_env unchanged 0.1.0)
 source=$(git -C "$clone" rev-parse HEAD)
-(cd "$clone" && bash "$SCRIPT" "$TMP/rec-empty" --record-publication >/dev/null 2>&1)
+(cd "$clone" && bash "$SCRIPT" "$TMP/rec-unchanged" --record-publication >/dev/null 2>&1)
 git -C "$clone" fetch --quiet origin main
-receipt=$(git -C "$clone" rev-parse origin/main)
-expect "empty publication recorded" "true" \
-	"$(git -C "$clone" log -1 --format='%(trailers:key=Chart-Publication-Complete,valueonly)' origin/main)" \
-	"successful no-op is distinct from missing evidence"
-expect "empty receipt preserves tree" "$(git -C "$clone" rev-parse "$source^{tree}")" \
-	"$(git -C "$clone" rev-parse 'origin/main^{tree}')" "no artificial version bump"
-expect "empty receipt names build" "$source" \
-	"$(git -C "$clone" log -1 --format='%(trailers:key=Chart-Source-Commit,valueonly)' origin/main)" \
-	"source identity survives the no-op path"
-git -C "$clone" checkout --quiet --detach "$source"
-(cd "$clone" && bash "$SCRIPT" "$TMP/rec-empty" --record-publication >/dev/null 2>&1)
-git -C "$clone" fetch --quiet origin main
-expect "publication replay is idempotent" "$receipt" \
-	"$(git -C "$clone" rev-parse origin/main)" "a lost push response cannot create a second receipt"
+expect "run without a chart is complete" "$source" "$(published unchanged)" "it is distinct from missing evidence"
+expect "run without a chart leaves main" "$source" "$(git -C "$clone" rev-parse origin/main)" "a push tests the merge queue again"
 
-# A newer publish may already have advanced main. The receipt still names the
-# version THIS source published, and must never claim the concurrent version.
-clone=$(new_env receipt-reused 0.2.0)
-record "$TMP/rec-reused" demo projects/demo/chart 0.1.5
-(cd "$clone" && bash "$SCRIPT" "$TMP/rec-reused" --record-publication >/dev/null 2>&1)
-git -C "$clone" fetch --quiet origin main
-expect "receipt keeps published version" "projects/demo/chart 0.1.5" \
-	"$(git -C "$clone" log -1 --format='%(trailers:key=Chart-Published,valueonly)' origin/main)" \
-	"unchanged files do not erase publication evidence"
-expect "receipt cannot roll back main" "0.2.0" \
-	"$(version_on_main "$clone" projects/demo/chart/Chart.yaml)" "monotonic write-back remains intact"
+# A lost push response makes the run start again. That must change nothing.
+clone=$(new_env replay 0.1.0)
+source=$(git -C "$clone" rev-parse HEAD)
+for run in first second; do
+	git -C "$clone" checkout --quiet --detach "$source"
+	record "$TMP/rec-replay" demo projects/demo/chart 0.1.1
+	(cd "$clone" && bash "$SCRIPT" "$TMP/rec-replay" --record-publication >/dev/null 2>&1)
+	git -C "$clone" fetch --quiet origin main
+	expect "$run run of one commit" "$source" "$(git -C "$clone" rev-parse origin/main~1)" "one write-back"
+	expect "$run run is complete" "$source" "$(published replay)" "the ref names the source commit"
+done
 
 clone=$(new_env receipt-invalid 0.1.0)
 source=$(git -C "$clone" rev-parse HEAD)

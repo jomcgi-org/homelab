@@ -94,7 +94,9 @@ share the remote cache.
   - **"is published with other content"**: the number of this commit is in use.
     Do not re-run. The next merge gets a higher number and releases the chart.
   - anything else: a normal build failure.
-- **Merged but never deployed, everything green.** Check whether the chart
+- **Merged but never deployed, everything green.** Check whether the publish of
+  the merge is complete: `git fetch origin refs/published/charts`, then
+  `git merge-base --is-ancestor <merge> FETCH_HEAD`. Then check whether the chart
   version actually moved: `git log --author=chart-version-bot -3 origin/main`.
   A merge that changes the content of a chart must produce a write-back. If it
   did not, read the publish log. "already has this content" means that the

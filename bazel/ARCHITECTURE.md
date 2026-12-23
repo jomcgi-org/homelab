@@ -126,18 +126,20 @@ flowchart TD
   package -->|has another digest| push["upload it under the number of the commit"]
   keep -->|is compared again by| back["write-back-versions.sh"]
   push -->|is compared again by| back
-  back -->|finds the receipt of a newer commit, or the same digest| same["main keeps its version"]
+  back -->|finds that a newer commit is published, or the same digest| same["main keeps its version"]
   back -->|finds a lower number| new["main names the new version"]
   back -->|finds a higher number of an older commit, publishes again| package
 ```
 
 Each commit after the source of main's version takes one step. A `feat` subject gives the next minor and a breaking subject gives the next major, or the next minor before 1.0. Each other subject gives the next patch. The number therefore depends on the commit alone, and a later commit has a higher number in whatever order the publish runs end. A run stops if it cannot read the history, the registry or the content, or if the registry has other content under its number.
 
+`refs/published/charts` names the newest commit whose publish is complete. Each run moves it to its own commit at the end. If a version changed, the same atomic push has the write-back commit. The push fails if the ref or `main` moved after the run read them, and the run then compares again. So two runs that overlap always see each other. To see if the publish of a merge is complete, run `git fetch origin refs/published/charts` and then `git merge-base --is-ancestor <merge> FETCH_HEAD`.
+
 The run publishes again after a revert that lands during the publish of the reverted commit. The run of the revert keeps main's version, and then the slower run writes the reverted content.
 
 A person lowers the pin in `deploy/application.yaml` to deploy an older release. The pin stays until the next release of the chart. A publish that runs at that moment can release the chart and raise the pin again, so look at the pin when the publish is done. To go forward, change a file of the chart or of `deploy`. A comment is enough.
 
-**Why.** Until December 2026 each commit that changed a possible input gave a chart a new version, and an edit of `bazel/helm/BUILD` or `MODULE.bazel` released every chart. On 2026-12-23 until 12:40 UTC, 391 of 483 new versions had the content of the version before. Such a version restarts the `t3-ate` bridge and runs the hook Jobs of `factory` and `jomcgi-site` again. A changed tag or commit alone never needs a rollout, because charts deploy images by digest. An unchanged chart also gets no number in the registry, because a Kargo Warehouse makes Freight from each number there ([HOME-116](https://factory-plan.jomcgi.dev/factory/issue/HOME-116)).
+**Why.** Until December 2026 each commit that changed a possible input gave a chart a new version, and an edit of `bazel/helm/BUILD` or `MODULE.bazel` released every chart. On 2026-12-23 until 12:40 UTC, 391 of 483 new versions had the content of the version before. Such a version runs the hook Jobs of `factory` and `jomcgi-site` again. A changed tag or commit alone never needs a rollout, because charts deploy images by digest. An unchanged chart also gets no number in the registry, because a Kargo Warehouse makes Freight from each number there ([HOME-116](https://factory-plan.jomcgi.dev/factory/issue/HOME-116)). A run without a new version pushes nothing to `main`, because each push there makes the merge queue test all waiting groups again. On 2026-12-23 from 14:37 to 15:23 UTC, 7 empty receipt commits threw away 12 minutes of queue runs.
 
 All runs execute `bazel/sync/sync-all.sh` before graph analysis, generating git-ignored Go, image, Python (`py.toml`), and module files in place without committing generated `BUILD` files back to PR branches. Main retains its tests, publication, then read-only formatting order.
 
