@@ -1,6 +1,7 @@
 # Private Garage keys. garage-init fills each Secret from its claim below and
-# can update only these Secrets. No bucket has a public mirror: book
-# text, scans, embeddings and backups stay in the cluster.
+# can update only these Secrets. No bucket has a public mirror. Only the backup
+# mirror (projects/home-cluster/platform/backup-mirror) sends a copy out of the
+# cluster, and it encrypts grimoire-backups and grimoire-private first.
 apiVersion: v1
 kind: Secret
 metadata:

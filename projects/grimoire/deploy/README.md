@@ -183,8 +183,9 @@ because the version check accepts a later patch.
 The CronJob `grimoire-object-copy`
 ([object-copy-cronjob.yaml](object-copy-cronjob.yaml)) copies each
 `objects/<key>` of the newest complete run to `<key>` in the Garage bucket
-`grimoire-private`. The hub is retired, so the run in R2 is the only other
-copy. The CronJob is suspended, so a sync starts nothing.
+`grimoire-private`. The hub is retired, so the run in R2 and the
+[backup mirror](../../home-cluster/platform/backup-mirror/README.md) hold the
+only other copies. The CronJob is suspended, so a sync starts nothing.
 
 ```mermaid
 flowchart LR

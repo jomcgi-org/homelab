@@ -48,6 +48,7 @@ exports_files(
     ["database.yaml"],
     visibility = [
         "//projects/grimoire/campaign/chart:__pkg__",
+        "//projects/home-cluster/platform/backup-mirror/chart:__pkg__",
         "//projects/home-cluster/platform/cloudnative-pg/tests:__pkg__",
         "//projects/home-cluster/platform/image-audit:__pkg__",
     ],
@@ -59,6 +60,7 @@ exports_files(
     visibility = [
         "//projects/grimoire/campaign/chart:__pkg__",
         "//projects/grimoire/corpus/chart:__pkg__",
+        "//projects/home-cluster/platform/backup-mirror/chart:__pkg__",
     ],
 )
 

@@ -41,6 +41,26 @@ spec:
       namespace: backup-mirror
       name: backup-mirror-home-assistant-s3
       jsonPointers: [/data]
+    - kind: Secret
+      namespace: backup-mirror
+      name: backup-mirror-grimoire-s3
+      jsonPointers: [/data]
+    - kind: Secret
+      namespace: backup-mirror
+      name: backup-mirror-grimoire-private-s3
+      jsonPointers: [/data]
+    - kind: Secret
+      namespace: backup-mirror
+      name: backup-mirror-bosun-notes-s3
+      jsonPointers: [/data]
+    - kind: Secret
+      namespace: backup-mirror
+      name: backup-mirror-bosun-artifacts-s3
+      jsonPointers: [/data]
+    - kind: Secret
+      namespace: backup-mirror
+      name: backup-mirror-factory-itsaplan-s3
+      jsonPointers: [/data]
   syncPolicy:
     automated:
       prune: true

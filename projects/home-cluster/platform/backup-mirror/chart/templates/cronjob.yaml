@@ -77,18 +77,36 @@ spec:
                   # and again when it ends. So leave an object until it is 20 minutes
                   # old. Ask for the server's times: for any other time, rclone sends a
                   # request for each object, and takes a failed one for "changed now".
-                  # Without a base backup or an archive, the old copies are the only ones
-                  # that can be restored. So stop when the list has none.
                   objects=$TMPDIR/objects
                   mirror() {
                     run lsf --recursive --files-only --use-server-modtime \
                       --min-age 20m "$1" >"$objects" &&
-                      awk '/\.tar/ { n++ } END { print n + 0, "backups in", NR, "objects"; exit !n }' \
-                        "$objects" &&
+                      holds "$3" &&
                       run copy --ignore-existing --files-from-raw "$objects" "$1" "$2" &&
                       run check --download --one-way --files-from-raw "$objects" "$1" "$2" &&
                       run delete --use-server-modtime --min-age "$KEEP" \
                         --exclude-from "$objects" "$2"
+                  }
+                  # Without a base backup or an archive, the old copies are the only ones
+                  # that can be restored. So stop when no name in the list has the pattern.
+                  holds() {
+                    awk -v name="$1" '$0 ~ name { n++ }
+                      END { print n + 0, "backups in", NR, "objects"; exit !n }' "$objects"
+                  }
+                  # One new zip file in each run, for objects that change in place, or that
+                  # have names that Cloudflare must not see. The check has no
+                  # --files-from-raw: rclone would not find the zip file with a filter.
+                  archive() {
+                    run lsf --recursive --files-only "$1" >"$objects" || return 1
+                    if [ -n "${3:-}" ]; then
+                      holds "$3" || return 1
+                    elif [ ! -s "$objects" ]; then
+                      echo "the bucket is empty"
+                      return
+                    fi
+                    run archive create "$1" "$2/$now.zip" &&
+                      run check --download --one-way "$1" ":archive:$2/$now.zip" &&
+                      run delete --use-server-modtime --min-age "$KEEP" "$2"
                   }
                   # Each Garage has its own directory: the time when it made the first bucket.
                   # A rebuilt Garage makes new buckets, so it cannot delete the copies of the
@@ -105,10 +123,13 @@ spec:
                   probes=OFFSITE:$garage/lock-test
                   now=$(date -u +%Y%m%dT%H%M%S)
                   echo "$now" | run rcat "$probes/$now" || failed=1
+                  # A subshell, so that a missing key ends the copy of its own source only.
                   {{- range $i, $src := .Values.sources }}
                   echo "mirroring {{ $src.name }}"
-                  if ! mirror "SRC{{ $i }}:$SRC{{ $i }}_BUCKET" \
-                    "OFFSITE:$garage/{{ $src.prefix }}"; then
+                  if ! ({{ with $src.keep }}KEEP={{ . }}; {{ end }}
+                    {{- if $src.zip }}archive{{ else }}mirror{{ end }} \
+                    "SRC{{ $i }}:${SRC{{ $i }}_BUCKET:?}" \
+                    "OFFSITE:$garage/{{ $src.prefix }}"{{ with $src.holds }} {{ squote . }}{{ end }}); then
                     echo "mirror failed for {{ $src.name }}" >&2
                     failed=1
                   fi
@@ -196,24 +217,29 @@ spec:
                     secretKeyRef:
                       name: {{ $src.secretName }}
                       key: AWS_ACCESS_KEY_ID
+                      optional: true
                 - name: RCLONE_CONFIG_SRC{{ $i }}_SECRET_ACCESS_KEY
                   valueFrom:
                     secretKeyRef:
                       name: {{ $src.secretName }}
                       key: AWS_SECRET_ACCESS_KEY
+                      optional: true
                 - name: RCLONE_CONFIG_SRC{{ $i }}_ENDPOINT
                   valueFrom:
                     secretKeyRef:
                       name: {{ $src.secretName }}
                       key: AWS_ENDPOINT_URL
+                      optional: true
                 - name: RCLONE_CONFIG_SRC{{ $i }}_REGION
                   valueFrom:
                     secretKeyRef:
                       name: {{ $src.secretName }}
                       key: AWS_REGION
+                      optional: true
                 - name: SRC{{ $i }}_BUCKET
                   valueFrom:
                     secretKeyRef:
                       name: {{ $src.secretName }}
                       key: BUCKET
+                      optional: true
                 {{- end }}
