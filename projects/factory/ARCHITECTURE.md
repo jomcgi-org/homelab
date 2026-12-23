@@ -771,15 +771,16 @@ stale or repeated delivery costs one read ([Merge authority](#merge-authority)).
 - **Wakeup.** After the commit, the receiver calls `SignalWithStart` for the
   workflow `pr-review/{owner}/{repo}/{pr}`, with a limit of 2 seconds. It
   does this for PR, review, PR comment, check and merge group events. The
-  events of the reviewer App itself wake nothing. A `status` event names no PR,
-  so it wakes nothing. `pr-checks` is a status, so `factory review` can turn
-  green up to 10 minutes after it.
+  events of the reviewer App itself wake nothing. A final `status`, such as
+  `pr-checks`, names no PR. The receiver finds the open PRs with that head in
+  the stored facts, and wakes only a review that waits for CI.
 - **Repair.** If Temporal does not answer, the receiver logs the error and
   still answers 204. The pass `github-reconcile` reads the open PRs every
   10 minutes. It repairs a lost new head, a wait for `pr-checks` and a failed
   review run. It does not see an approval, a comment, a label, a merge group or
   a draft that is ready now, so redeliver such a lost event by hand.
-- **Readers of the facts.** No running program reads the stored facts. The view
+- **Readers of the facts.** The receiver reads the PR facts to find the PRs of a
+  `status`. No other running program reads the stored facts. The view
   `factory_private.step_in` (HOME-1789) uses them, and only v1 read that view.
 
 ### Routing and recovery
