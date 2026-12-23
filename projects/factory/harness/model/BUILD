@@ -67,6 +67,9 @@ oci_image_info(
     visibility = ["//visibility:public"],
 )
 
+# These tests stay on the remote executors. The verifier needs Landlock ABI 4,
+# and the kernel of the CI runner has no ABI 4. With `no-remote-exec`,
+# model_image_test skips its server check and passes.
 py_test(
     name = "model_image_test",
     srcs = ["model_image_test.py"],

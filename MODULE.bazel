@@ -509,7 +509,7 @@ use_repo(
 # Deployment model-review canary. Its test compares the OCI digest to deploy_values.
 oci.pull(
     name = "review_model_canary",
-    digest = "sha256:78092f432ab5d9bfb426cf05a275ac9127a0b35be5a361ad6b45bafaf083ee77",
+    digest = "sha256:7ddb9ab7b9df5eea772e92107acd70165864a307436405e3e691e77231a87af8",
     image = "ghcr.io/jomcgi/homelab/projects/factory/harness/model",
 )
 use_repo(oci, "review_model_canary")
