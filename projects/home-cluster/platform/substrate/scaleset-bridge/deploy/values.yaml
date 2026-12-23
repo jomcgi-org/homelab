@@ -60,6 +60,7 @@ egress:
     - rust
   allowedHosts:
     - download.pytorch.org
+    - download-r2.pytorch.org
     - get.helm.sh
     - nodejs.org
     - packages.wolfi.dev
@@ -138,6 +139,7 @@ tagRefresh:
       - rust
     allowedHosts:
       - download.pytorch.org
+      - download-r2.pytorch.org
       - get.helm.sh
       - nodejs.org
       - packages.wolfi.dev

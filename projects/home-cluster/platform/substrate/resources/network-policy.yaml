@@ -257,6 +257,7 @@ spec:
               - matchName: sum.golang.org
               - matchName: go.dev
               - matchName: download.pytorch.org
+              - matchName: download-r2.pytorch.org
               - matchName: nodejs.org
               - matchName: ghcr.io
               - matchName: pkg-containers.githubusercontent.com
@@ -535,6 +536,7 @@ spec:
         - matchName: sum.golang.org
         - matchName: go.dev
         - matchName: download.pytorch.org
+        - matchName: download-r2.pytorch.org
         - matchName: nodejs.org
         - matchName: ghcr.io
         - matchName: pkg-containers.githubusercontent.com
