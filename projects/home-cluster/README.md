@@ -2171,8 +2171,9 @@ stateDiagram-v2
   `enabled: false` turns it off. The itsaplan bootstrap creates the label.
 
 The relay reads `webhook-url` and the direct receiver reads
-`direct-webhook-url` from the same 1Password item. Create a distinct webhook
-for each field: in the Discord channel open
+`direct-webhook-url` from the same 1Password item. While
+`direct-webhook-url` does not exist, the direct receiver uses `webhook-url`.
+Create a distinct webhook for each field: in the Discord channel open
 Edit Channel, Integrations, Webhooks, New Webhook, and copy the URL. If the
 item is missing, Alertmanager starts but logs a failed send for each alert.
 Main publishes the relay image, packages its digest in the alert-relay OCI chart,

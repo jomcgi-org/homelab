@@ -1,5 +1,6 @@
 # Relay receivers forward to alert-relay. The direct Discord receiver reads
-# its own webhook from the direct-webhook-url field in the mounted Secret.
+# its webhook from the mounted Secret: the direct-webhook-url field, or the
+# relay's webhook-url field while that one does not exist.
 route:
   receiver: relay
   group_by: [alertname, node]
