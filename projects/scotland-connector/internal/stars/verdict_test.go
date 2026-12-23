@@ -256,6 +256,23 @@ func TestMoonAdviceAtTheEndOfTheNight(t *testing.T) {
 	}
 }
 
+// The advice is about Scotland, so the time zone of the host must not change it.
+func TestMoonAdviceIgnoresTheHostTimeZone(t *testing.T) {
+	host := time.Local
+	t.Cleanup(func() { time.Local = host })
+	for noon := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC); noon.Year() == 2026; noon = noon.AddDate(0, 0, 1) {
+		time.Local = time.UTC
+		want := MoonAdvice(57, -4, NightDay(noon), noon)
+		if strings.Contains(want, "No sunset") {
+			t.Errorf("%s: %q", noon.Format(time.DateOnly), want)
+		}
+		time.Local = london
+		if got := MoonAdvice(57, -4, NightDay(noon), noon); got != want {
+			t.Errorf("%s on a host in London: %q, want %q", noon.Format(time.DateOnly), got, want)
+		}
+	}
+}
+
 func TestMoonWeightedScoreBoundary(t *testing.T) {
 	now := time.Date(2026, 1, 10, 18, 0, 0, 0, time.UTC)
 	site := &Site{ForecastFetchedAt: now}
