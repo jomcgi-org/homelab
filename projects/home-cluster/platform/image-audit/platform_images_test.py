@@ -191,6 +191,55 @@ def test_postgres_operand_image(manifest):
     )
 
 
+def addon_pod(owner, *images, kind="ReplicaSet", namespace="kube-system"):
+    return {
+        "kind": "Pod",
+        "metadata": {
+            "name": owner + "-x7k2p",
+            "namespace": namespace,
+            "ownerReferences": [{"kind": kind, "name": owner}],
+        },
+        "spec": {"containers": [{"image": image} for image in images]},
+    }
+
+
+COREDNS = "rancher/mirrored-coredns-coredns:1.14.7"
+
+
+@pytest.mark.parametrize(
+    ("owner", "image"),
+    [
+        ("coredns-577d995dff", COREDNS),
+        ("local-path-provisioner-686bc6dd9c", "rancher/local-path-provisioner:v0.0.37"),
+        ("metrics-server-778c4649b4", "rancher/mirrored-metrics-server:v0.9.0"),
+    ],
+)
+def test_k3s_addon_image_is_exempt(owner, image):
+    pod = addon_pod(owner, image)
+    assert not list(violations(pod))
+    # The API server leaves the kind out of the items of a PodList.
+    del pod["kind"]
+    assert not list(violations({"kind": "PodList", "items": [pod]}))
+
+
+@pytest.mark.parametrize(
+    ("pod", "reported"),
+    [
+        (addon_pod("coredns-exporter-577d995dff", COREDNS), COREDNS),
+        (addon_pod("coredns", COREDNS, kind="DaemonSet"), COREDNS),
+        (addon_pod("coredns-577d995dff", COREDNS, namespace="default"), COREDNS),
+        (addon_pod("coredns-577d995dff", COREDNS, "sidecar:v1"), "sidecar:v1"),
+        (addon_pod("coredns-577d995dff", "other/coredns:v1"), "other/coredns:v1"),
+        # k3s-config.yaml disables this add-on.
+        (addon_pod("traefik-577d995dff", "traefik:v3"), "traefik:v3"),
+    ],
+    ids=["similar name", "kind", "namespace", "sidecar", "repository", "disabled"],
+)
+def test_other_images_in_kube_system_need_a_digest(pod, reported):
+    meta = pod["metadata"]
+    assert list(violations(pod)) == [f"{meta['namespace']}/{meta['name']}: {reported}"]
+
+
 @pytest.mark.parametrize("kind", ["Pod", "Cluster"])
 def test_tag_only_image_reference(kind):
     image = {"reference": "example:v1"}
