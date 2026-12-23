@@ -26,6 +26,9 @@ build:ci --remote_download_minimal  # Don't download unnecessary outputs
 # fetches every environment again (HOME-2107).
 build:ci --remote_download_regex=.*/[.][^/]+/bin/python
 build:ci --noexperimental_check_output_files  # Skip local stat() for remote-cached outputs
+# A program needs its files on disk. Without this check, `bazel run` does not see
+# that an earlier build of the same server left them in the remote cache.
+run:ci --experimental_check_output_files
 build:ci --remote_retries=7  # Retry transient gRPC failures (default 5)
 build:ci --grpc_keepalive_timeout=10s  # Detect dead connections faster (default 20s)
 

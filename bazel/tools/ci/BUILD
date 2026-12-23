@@ -172,6 +172,14 @@ py_test(
 )
 
 py_test(
+    name = "run_options_test",
+    srcs = ["run_options_test.py"],
+    data = ["//:bazel/remote.bazelrc"],
+    env = {"REMOTE_BAZELRC": "$(rootpath //:bazel/remote.bazelrc)"},
+    deps = ["@pip//pytest"],
+)
+
+py_test(
     name = "check_state_machines_test",
     srcs = [
         "check_state_machines.py",

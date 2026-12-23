@@ -120,10 +120,13 @@ exports_files(
     ],
 )
 
-# The test of py_venv_binary reads the download options of CI.
+# Two tests read the download options of CI.
 exports_files(
     ["bazel/remote.bazelrc"],
-    visibility = ["//bazel/tools/py_binary:__pkg__"],
+    visibility = [
+        "//bazel/tools/ci:__pkg__",
+        "//bazel/tools/py_binary:__pkg__",
+    ],
 )
 
 # The test of the seeds' Go module proxy compares its layers with go.mod.
