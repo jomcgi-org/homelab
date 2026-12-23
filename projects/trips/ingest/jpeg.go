@@ -1,16 +1,12 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/binary"
 	"errors"
-	"image/jpeg"
 	"io"
 	"math"
-	"runtime"
 	"strings"
-	"sync"
 )
 
 // JPEG segments are at most 64 KiB. Skip unrelated markers without copying the
@@ -56,38 +52,6 @@ func jpegCamera(r io.Reader) (camera, error) {
 	}
 }
 
-// A JPEG raster may hold at most this many pixels. A baseline photo with 4:2:0
-// chroma needs 1.5 bytes per pixel to decode. A progressive photo needs up to
-// 24, for four full components, so one raster takes at most 2.4 GB.
-const maxPixels = 100_000_000
-
-// Uploads take turns to decode, because the pod has memory for one raster.
-var raster sync.Mutex
-
-// decodeJPEG decodes the full raster within the pixel bound. A truncated scan,
-// even one followed by an end marker, fails to decode. Bytes after the end
-// marker are allowed, as cameras append data.
-func decodeJPEG(f io.ReadSeeker) error {
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
-	config, err := jpeg.DecodeConfig(f)
-	if err != nil {
-		return err
-	}
-	if config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > maxPixels {
-		return errors.New("JPEG raster outside the pixel bound")
-	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
-	raster.Lock()
-	defer raster.Unlock()
-	_, err = jpeg.Decode(bufio.NewReader(f))
-	runtime.GC() // Free this raster before the next one.
-	return err
-}
-
 type field struct {
 	order binary.ByteOrder
 	kind  uint16
@@ -99,7 +63,7 @@ func (f field) integer() *int {
 	switch {
 	case f.kind == 3 && len(f.data) >= 2:
 		n = int(f.order.Uint16(f.data))
-	case f.kind == 4 && len(f.data) >= 4:
+	case f.kind == 4 && len(f.data) >= 4 && f.order.Uint32(f.data) <= math.MaxInt32:
 		n = int(f.order.Uint32(f.data))
 	default:
 		return nil
@@ -113,11 +77,12 @@ func (f field) rational(i int) *float64 {
 	}
 	data := f.data[i*8:]
 	if f.kind == 12 {
+		// A double must have the range of a rational. NaN fails each comparison.
 		n := math.Float64frombits(f.order.Uint64(data))
-		if math.IsNaN(n) || math.IsInf(n, 0) {
-			return nil
+		if n == 0 || n >= 1.0/math.MaxUint32 && n <= math.MaxUint32 {
+			return &n
 		}
-		return &n
+		return nil
 	}
 	if f.kind != 5 {
 		return nil
@@ -137,14 +102,20 @@ func (f field) text() string {
 	return strings.TrimRight(string(f.data), "\x00")
 }
 
-func (f field) degrees(ref field) *float64 {
+// degrees needs one of the two hemisphere letters. A guess would put the photo
+// on the other side of the world.
+func (f field) degrees(ref field, positive, negative string) *float64 {
 	d, m, s := f.rational(0), f.rational(1), f.rational(2)
 	if d == nil || m == nil || s == nil {
 		return nil
 	}
 	n := *d + *m/60 + *s/3600
-	if ref.text() == "S" || ref.text() == "W" {
+	switch ref.text() {
+	case positive:
+	case negative:
 		n = -n
+	default:
+		return nil
 	}
 	return &n
 }
@@ -221,7 +192,7 @@ func readTIFF(data []byte) (camera, error) {
 		optics[tag] = value
 	}
 	c := camera{
-		GPSLatitude: gps[2].degrees(gps[1]), GPSLongitude: gps[4].degrees(gps[3]),
+		GPSLatitude: gps[2].degrees(gps[1], "N", "S"), GPSLongitude: gps[4].degrees(gps[3], "E", "W"),
 		ModifyDate: root[0x132].text(), DateTimeOriginal: optics[0x9003].text(),
 		ISO: optics[0x8827].integer(), FocalLengthIn35mmFormat: optics[0xa405].integer(),
 		ExposureTime: optics[0x829a].rational(0), FNumber: optics[0x829d].rational(0),
