@@ -13,8 +13,8 @@ kind: ValidatingAdmissionPolicy
 metadata:
   name: factory-edge-namespace-label
   annotations:
-    # Deleting this Application must not drop the guards while the edge runs.
-    argocd.argoproj.io/sync-options: Delete=false
+    # Argo CD must not remove a guard while the edge runs.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -35,8 +35,8 @@ kind: ValidatingAdmissionPolicyBinding
 metadata:
   name: factory-edge-namespace-label
   annotations:
-    # Deleting this Application must not drop the guards while the edge runs.
-    argocd.argoproj.io/sync-options: Delete=false
+    # Argo CD must not remove a guard while the edge runs.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   policyName: factory-edge-namespace-label
   validationActions: [Deny]
@@ -48,8 +48,8 @@ kind: ValidatingAdmissionPolicy
 metadata:
   name: factory-edge-gatewayclasses
   annotations:
-    # Deleting this Application must not drop the guards while the edge runs.
-    argocd.argoproj.io/sync-options: Delete=false
+    # Argo CD must not remove a guard while the edge runs.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -78,8 +78,8 @@ kind: ValidatingAdmissionPolicyBinding
 metadata:
   name: factory-edge-gatewayclasses
   annotations:
-    # Deleting this Application must not drop the guards while the edge runs.
-    argocd.argoproj.io/sync-options: Delete=false
+    # Argo CD must not remove a guard while the edge runs.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   policyName: factory-edge-gatewayclasses
   validationActions: [Deny]
@@ -91,8 +91,8 @@ kind: ValidatingAdmissionPolicy
 metadata:
   name: factory-edge-gateways
   annotations:
-    # Deleting this Application must not drop the guards while the edge runs.
-    argocd.argoproj.io/sync-options: Delete=false
+    # Argo CD must not remove a guard while the edge runs.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -121,8 +121,8 @@ kind: ValidatingAdmissionPolicyBinding
 metadata:
   name: factory-edge-gateways
   annotations:
-    # Deleting this Application must not drop the guards while the edge runs.
-    argocd.argoproj.io/sync-options: Delete=false
+    # Argo CD must not remove a guard while the edge runs.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   policyName: factory-edge-gateways
   validationActions: [Deny]
@@ -135,8 +135,8 @@ kind: ValidatingAdmissionPolicy
 metadata:
   name: factory-edge-envoy-resources
   annotations:
-    # Deleting this Application must not drop the guards while the edge runs.
-    argocd.argoproj.io/sync-options: Delete=false
+    # Argo CD must not remove a guard while the edge runs.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -162,8 +162,8 @@ kind: ValidatingAdmissionPolicyBinding
 metadata:
   name: factory-edge-envoy-resources
   annotations:
-    # Deleting this Application must not drop the guards while the edge runs.
-    argocd.argoproj.io/sync-options: Delete=false
+    # Argo CD must not remove a guard while the edge runs.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   policyName: factory-edge-envoy-resources
   validationActions: [Deny]
@@ -178,8 +178,8 @@ kind: ValidatingAdmissionPolicy
 metadata:
   name: factory-edge-patch-scope
   annotations:
-    # Deleting this Application must not drop the guards while the edge runs.
-    argocd.argoproj.io/sync-options: Delete=false
+    # Argo CD must not remove a guard while the edge runs.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -236,8 +236,8 @@ kind: ValidatingAdmissionPolicyBinding
 metadata:
   name: factory-edge-patch-scope
   annotations:
-    # Deleting this Application must not drop the guards while the edge runs.
-    argocd.argoproj.io/sync-options: Delete=false
+    # Argo CD must not remove a guard while the edge runs.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   policyName: factory-edge-patch-scope
   validationActions: [Deny]
@@ -254,8 +254,8 @@ kind: ValidatingAdmissionPolicy
 metadata:
   name: factory-edge-routes
   annotations:
-    # Deleting this Application must not drop the guards while the edge runs.
-    argocd.argoproj.io/sync-options: Delete=false
+    # Argo CD must not remove a guard while the edge runs.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -435,8 +435,8 @@ kind: ValidatingAdmissionPolicyBinding
 metadata:
   name: factory-edge-routes
   annotations:
-    # Deleting this Application must not drop the guards while the edge runs.
-    argocd.argoproj.io/sync-options: Delete=false
+    # Argo CD must not remove a guard while the edge runs.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   policyName: factory-edge-routes
   validationActions: [Deny]
@@ -448,8 +448,8 @@ kind: ValidatingAdmissionPolicy
 metadata:
   name: factory-edge-cfgate-resources
   annotations:
-    # Deleting this Application must not drop the guards while the edge runs.
-    argocd.argoproj.io/sync-options: Delete=false
+    # Argo CD must not remove a guard while the edge runs.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -467,8 +467,8 @@ kind: ValidatingAdmissionPolicyBinding
 metadata:
   name: factory-edge-cfgate-resources
   annotations:
-    # Deleting this Application must not drop the guards while the edge runs.
-    argocd.argoproj.io/sync-options: Delete=false
+    # Argo CD must not remove a guard while the edge runs.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   policyName: factory-edge-cfgate-resources
   validationActions: [Deny]

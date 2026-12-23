@@ -569,10 +569,11 @@ To take the edge down, pause the automated sync of `factory-root` and
 then `authentik` and `edge`, and `edge-admission` last. Keep
 `cloudnative-pg`, which also runs the other databases. If Envoy Gateway's
 controller goes before its Gateway, the `edge` GatewayClass keeps its
-finalizer; clear it by name. The admission policies and bindings, the
-`authentik-pg` database and `authentik/authentik-secrets` (which holds
-`AUTHENTIK_SECRET_KEY`) carry `Delete=false`, so deleting their Applications
-leaves them. Delete the `factory-edge-*` guards by name once the edge is gone,
+finalizer; clear it by name. The admission policies and bindings, the sign-in
+policy `edge/edge-authentik-oidc`, the `authentik-pg` database and
+`authentik/authentik-secrets` (which holds `AUTHENTIK_SECRET_KEY`) carry
+`Delete=false`, so deleting their Applications leaves them. Delete the
+`factory-edge-*` guards and the sign-in policy by name once the edge is gone,
 and the database and the Secret once nobody needs the accounts. Keep the
 `factory-t3-*` guards while T3 runs, because they protect its sockets. The
 namespaces and CRDs stay behind.

@@ -563,6 +563,10 @@ func TestEdgeAdmission(t *testing.T) {
 		if err := s.send(object, false, false); err != nil {
 			t.Fatal(err)
 		}
+		// The API server admits what a removed guard refused.
+		if options := object.GetAnnotations()["argocd.argoproj.io/sync-options"]; options != "Prune=false,Delete=false" {
+			t.Errorf("Argo CD can remove %s %s: sync options %q", object.GetKind(), object.GetName(), options)
+		}
 		// An object that makes a rule fail to evaluate must not pass.
 		if failure, found, _ := unstructured.NestedString(object.Object, "spec", "failurePolicy"); found && failure != "Fail" {
 			t.Errorf("%s has failurePolicy %s", object.GetName(), failure)

@@ -9,6 +9,10 @@ apiVersion: cilium.io/v2
 kind: CiliumClusterwideNetworkPolicy
 metadata:
   name: default-deny
+  annotations:
+    # Without this policy, a pod that no other policy selects can talk to
+    # anything. So Argo CD must not remove it.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   description: Default-deny for every pod; DNS to CoreDNS only.
   endpointSelector: {}

@@ -10,24 +10,27 @@ import yaml
 
 RESOURCES = Path(__file__).parent / "resources"
 
-# One row for each grant. A policy change must also change its row here.
+KEEP = {"argocd.argoproj.io/sync-options": "Prune=false,Delete=false"}
+
+# One row for each grant. A policy change must also change its row here. Argo CD
+# never removes a policy that is `kept`.
 GRANTS = """\
-argocd/argocd, app NotIn sync-healer
+argocd/argocd (kept), app NotIn sync-healer
   to app NotIn sync-healer on every port
   to kube-apiserver on 6443/TCP
 argocd/argocd-internal, app NotIn sync-healer & app.kubernetes.io/name NotIn argocd-redis,argocd-repo-server
   from app NotIn sync-healer on every port
-argocd/redis-clients, app.kubernetes.io/name=argocd-redis
+argocd/redis-clients (kept), app.kubernetes.io/name=argocd-redis
   from app.kubernetes.io/name In argocd-application-controller,argocd-repo-server,argocd-server on 6379/TCP
-argocd/repo-server-clients, app.kubernetes.io/name=argocd-repo-server
+argocd/repo-server-clients (kept), app.kubernetes.io/name=argocd-repo-server
   from app.kubernetes.io/name In argocd-application-controller,argocd-applicationset-controller,argocd-notifications-controller,argocd-server on 8081/TCP
-argocd/repo-server-sources, app.kubernetes.io/name=argocd-repo-server
+argocd/repo-server-sources (kept), app.kubernetes.io/name=argocd-repo-server
   to k8s:io.kubernetes.pod.namespace=kube-system & k8s:k8s-app=kube-dns on 53/ANY github.com *.githubusercontent.com helm.cilium.io prometheus-community.github.io ghcr.io
   to github.com | *.githubusercontent.com | helm.cilium.io | prometheus-community.github.io | ghcr.io on 443/TCP
 argocd/server-edge, app.kubernetes.io/name=argocd-server
   from gateway.envoyproxy.io/owning-gateway-name=edge & gateway.envoyproxy.io/owning-gateway-namespace=edge & k8s:io.kubernetes.pod.namespace=edge on 8080/TCP
   to gateway.envoyproxy.io/owning-gateway-name=edge & gateway.envoyproxy.io/owning-gateway-namespace=edge & k8s:io.kubernetes.pod.namespace=edge on 10443/TCP
-kube-system/coredns, k8s-app=kube-dns
+kube-system/coredns (kept), k8s-app=kube-dns
   from cluster on 53/ANY
   to world on 53/ANY
   to kube-apiserver on 6443/TCP
@@ -85,7 +88,7 @@ def test_baseline():
     assert baseline == {
         "apiVersion": "cilium.io/v2",
         "kind": "CiliumClusterwideNetworkPolicy",
-        "metadata": {"name": "default-deny"},
+        "metadata": {"name": "default-deny", "annotations": KEEP},
         "spec": {
             "endpointSelector": {},
             "enableDefaultDeny": {"ingress": True, "egress": True},
@@ -142,10 +145,14 @@ def rows(policy):
     assert set(policy) == {"apiVersion", "kind", "metadata", "spec"}
     assert policy["apiVersion"] == "cilium.io/v2"
     meta, spec = policy["metadata"], policy["spec"]
-    # An annotation can make Argo CD skip a policy and still report Synced.
+    kept = ""
+    if "annotations" in meta:
+        # Another annotation can make Argo CD skip a policy and still report Synced.
+        assert meta.pop("annotations") == KEEP
+        kept = " (kept)"
     assert set(meta) == {"name", "namespace"}
     workload = labels(spec.pop("endpointSelector"))
-    yield f"{meta['namespace']}/{meta['name']}, {workload}"
+    yield f"{meta['namespace']}/{meta['name']}{kept}, {workload}"
     for direction, word in [("ingress", "from"), ("egress", "to")]:
         if spec.get(direction) == []:
             yield f"  {word} nothing"

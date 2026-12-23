@@ -84,7 +84,7 @@ boundary: a rule below broken on them is critical.
 - **Hostnames are owned.** A new route's namespace gets a rule in
   `edge-admission` naming that namespace and its exact hostnames. The cfgate
   tunnel names each published hostname. Each policy keeps `failurePolicy: Fail`
-  and its `Delete=false` annotation.
+  and its `Prune=false,Delete=false` annotation.
 - **OIDC redirect URIs are exact**: no wildcards, and none left on a hostname
   that moved.
 - **Public routes are Joe's decision** (#7923). There are two. The Scotland
@@ -106,6 +106,8 @@ boundary: a rule below broken on them is critical.
 - **Kept resources.** `Prune=false`, `Delete=false`,
   `helm.sh/resource-policy: keep` and `ignoreDifferences` on Secrets written
   at runtime stay unless the PR's issue says to remove them. Without them
-  the next sync deletes state or reverts a grant. Critical.
+  the next sync deletes state or reverts a grant. Critical. A kept object that
+  a PR renames or drops stays in force, so retire it in two PRs
+  (`docs/runbooks/argocd-outofsync.md`).
 - **Secrets** come from the 1Password operator or are generated in the
   cluster. The repository is public.
