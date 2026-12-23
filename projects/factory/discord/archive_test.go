@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -22,6 +26,7 @@ type fakeArchive struct {
 	present    []string
 	reconciles [][2]string
 	fail       int
+	onUpsert   func()
 }
 
 func (f *fakeArchive) Upsert(_ context.Context, rows []archive.Row) error {
@@ -32,6 +37,9 @@ func (f *fakeArchive) Upsert(_ context.Context, rows []archive.Row) error {
 		return errors.New("down")
 	}
 	f.rows = append(f.rows, rows...)
+	if f.onUpsert != nil {
+		f.onUpsert()
+	}
 	return nil
 }
 
@@ -205,7 +213,9 @@ func TestArchiverDropsWhenTheQueueIsFull(t *testing.T) {
 func TestArchiverPage(t *testing.T) {
 	store := &fakeArchive{}
 	a := newTestArchiver(store)
-	c := Channel{ID: arcChannel, Name: "general"}
+	read := archive.SnowflakeTime("1501965852042340010").Add(time.Hour)
+	a.Now = func() time.Time { return read }
+	c := Channel{ID: arcChannel, Name: "general", ParentID: "1501965852042330000"} // Its category.
 	page := []HistoryMessage{
 		{Message: Message{ID: "1501965852042340010", Author: User{ID: "5", Username: "sam"}, Content: "newest"}},
 		{Message: Message{ID: "1501965852042340009", Author: User{ID: "5", Username: "sam"}, Type: 7}}, // a join
@@ -216,19 +226,27 @@ func TestArchiverPage(t *testing.T) {
 	}
 	a.Page(context.Background(), arcGuild, c, "", page)
 	a.Page(context.Background(), arcGuild, c, "1501965852042340100", page)
-	if len(store.rows) != 4 || store.rows[1].Content != "a reply" || !store.rows[1].Bosun {
+	if len(store.rows) != 4 || store.rows[1].Content != "a reply" || !store.rows[1].Bosun || store.rows[1].ThreadParentID != "" {
 		t.Fatalf("rows: %+v", store.rows)
 	}
-	// The newest page reconciles up to its newest message; a later page up
-	// to just before its cursor.
-	want := [][2]string{{"1501965852042340008", "1501965852042340010"}, {"1501965852042340008", "1501965852042340099"}}
+	// The newest page reconciles up to a few minutes before the read, so it
+	// covers a deleted newest message; a later page up to just before its
+	// cursor.
+	want := [][2]string{{"1501965852042340008", archive.IDAt(read.Add(-5 * time.Minute))}, {"1501965852042340008", "1501965852042340099"}}
 	if len(store.reconciles) != 2 || store.reconciles[0] != want[0] || store.reconciles[1] != want[1] {
 		t.Fatalf("reconciles: %v", store.reconciles)
 	}
-	// An operator channel's page is not archived.
+	a.Page(context.Background(), arcGuild, Channel{ID: "1501965852042331001", ParentID: arcChannel, Type: 11}, "1501965852042340100", page[2:])
+	if got := store.rows[4]; got.ThreadParentID != arcChannel {
+		t.Fatalf("a thread's row: %+v", got)
+	}
+	store.rows, store.reconciles = store.rows[:4], store.reconciles[:2]
+	// An operator channel's page is not archived, and its start is not
+	// reconciled.
 	a.Page(context.Background(), arcOpGuild, Channel{ID: arcOpThread, ParentID: arcOperator, Type: 11}, "", page)
-	if len(store.rows) != 4 {
-		t.Fatalf("operator page archived: %+v", store.rows)
+	a.Start(context.Background(), arcOpGuild, Channel{ID: arcOpThread, ParentID: arcOperator, Type: 11}, "")
+	if len(store.rows) != 4 || len(store.reconciles) != 2 {
+		t.Fatalf("operator page archived: %+v, %v", store.rows, store.reconciles)
 	}
 	// A failed write skips the reconcile, so nothing is marked deleted on a
 	// page that was not stored.
@@ -236,5 +254,173 @@ func TestArchiverPage(t *testing.T) {
 	a.Page(context.Background(), arcGuild, c, "", page)
 	if len(store.reconciles) != 2 {
 		t.Fatalf("reconciled after a failed write: %v", store.reconciles)
+	}
+	// A message sent just before the read is not missing. The time counts from
+	// the read: here the write takes an hour.
+	at := archive.SnowflakeTime("1501965852042340010")
+	a.Now = func() time.Time { return at }
+	store.onUpsert = func() { at = at.Add(time.Hour) }
+	a.Page(context.Background(), arcGuild, c, "", page)
+	if got := store.reconciles[2]; got != [2]string{"1501965852042340008", archive.IDAt(at.Add(-65 * time.Minute))} {
+		t.Fatalf("reconcile of a page just written: %v", got)
+	}
+}
+
+// partHistory is a fakeHistory whose answers a test replaces.
+type partHistory struct {
+	*fakeHistory
+	before func(before string) ([]HistoryMessage, error)
+	first  func() ([]HistoryMessage, error)
+	reads  func(channelID string) (bool, error)
+}
+
+func (p *partHistory) MessagesBefore(ctx context.Context, c, before string) ([]HistoryMessage, error) {
+	if p.before != nil {
+		return p.before(before)
+	}
+	return p.fakeHistory.MessagesBefore(ctx, c, before)
+}
+
+func (p *partHistory) MessagesAfter(ctx context.Context, c, after string) ([]HistoryMessage, error) {
+	if after != "0" {
+		return nil, errors.New("the walk asked for messages after " + after)
+	}
+	if p.first != nil {
+		return p.first()
+	}
+	return p.fakeHistory.MessagesAfter(ctx, c, after)
+}
+
+func (p *partHistory) ReadsHistory(ctx context.Context, c string) (bool, error) {
+	if p.reads != nil {
+		return p.reads(c)
+	}
+	return p.fakeHistory.ReadsHistory(ctx, c)
+}
+
+// A walk clears the archived messages older than the channel's first one, and
+// those of an emptied channel, only when Discord shows that it read the whole
+// channel. Without the permission to read the history, Discord returns an
+// empty page, and the archive must keep its messages.
+func TestBackfillClearsTheArchiveBeforeAChannelsStart(t *testing.T) {
+	const id0, id1, id2, id3 = "1501965852042340000", "1501965852042340001", "1501965852042340002", "1501965852042340003"
+	const arcParent = "1501965852042330000" // The category of the channel.
+	now := day(17, 21)
+	page := []HistoryMessage{msg(id3, "ann", day(15, 3), "c"), msg(id2, "ann", day(15, 2), "b"), msg(id1, "ann", day(15, 1), "a")}
+	status := func(code int, body string) error { return &HTTPError{Status: code, Body: body} }
+	settled := archive.IDAt(now.Add(-5 * time.Minute))
+	for _, tc := range []struct {
+		name     string
+		messages []HistoryMessage
+		last     string
+		thread   bool
+		src      partHistory
+		want     string // the newest ID that Start covers; empty: no Start
+		wantErr  bool
+	}{
+		{name: "whole channel", messages: page, last: id3, want: id0},
+		{name: "older messages remain", messages: page, last: id3, src: partHistory{
+			before: func(before string) ([]HistoryMessage, error) {
+				if before == "" {
+					return page[:2], nil
+				}
+				return nil, nil
+			},
+		}},
+		{name: "permission lost in the walk", messages: page, last: id3, src: partHistory{
+			first: func() ([]HistoryMessage, error) { return nil, nil },
+		}},
+		{name: "first page forbidden", messages: page, last: id3, src: partHistory{
+			first: func() ([]HistoryMessage, error) { return nil, status(http.StatusForbidden, "") },
+		}},
+		{name: "first message deleted since", messages: page, last: id3, src: partHistory{
+			first: func() ([]HistoryMessage, error) { return page[:2], nil },
+		}},
+		{name: "first page fails", messages: page, last: id3, wantErr: true, src: partHistory{
+			first: func() ([]HistoryMessage, error) { return nil, status(http.StatusBadGateway, "") },
+		}},
+		{name: "emptied channel", last: id3, want: settled},
+		{name: "emptied thread", last: id3, thread: true, want: settled, src: partHistory{
+			reads: func(c string) (bool, error) { return c == arcParent, nil },
+		}},
+		{name: "new channel", src: partHistory{
+			reads: func(string) (bool, error) { return false, errors.New("a call for a channel that never held a message") },
+		}},
+		{name: "history not allowed", messages: page, last: id3, src: partHistory{
+			before: func(string) ([]HistoryMessage, error) { return nil, nil },
+			reads:  func(string) (bool, error) { return false, nil },
+		}},
+		{name: "permission check fails", last: id3, wantErr: true, src: partHistory{
+			reads: func(string) (bool, error) { return false, status(http.StatusBadGateway, "") },
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := tc.src
+			c := Channel{ID: arcChannel, Name: "general", LastMessageID: tc.last, ParentID: arcParent}
+			if tc.thread {
+				c.Type = 11
+			}
+			src.fakeHistory = &fakeHistory{
+				channels: map[string][]Channel{arcGuild: {c}},
+				messages: map[string][]HistoryMessage{arcChannel: tc.messages},
+			}
+			store := &fakeArchive{}
+			im := newImporter(src.fakeHistory, &fakeDocs{}, map[string]Guild{arcGuild: {History: true}})
+			im.Source = &src
+			im.Archive = newTestArchiver(store)
+			im.Archive.Now = func() time.Time { return now }
+			_, err := im.Run(context.Background())
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, want error %v", err, tc.wantErr)
+			}
+			var got string
+			for _, r := range store.reconciles {
+				if r[0] == "" {
+					got = r[1]
+				}
+			}
+			if got != tc.want {
+				t.Errorf("start reconciled up to %q, want %q (%v)", got, tc.want, store.reconciles)
+			}
+		})
+	}
+}
+
+// Without the permission, Discord refuses the list of archived threads.
+func TestRESTReadsHistory(t *testing.T) {
+	status := http.StatusOK
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Method + " " + r.URL.RequestURI()
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{"threads": [], "has_more": false}`))
+	}))
+	defer srv.Close()
+	r := &REST{Base: srv.URL, Token: func() (string, error) { return "t", nil }}
+	for _, tc := range []struct {
+		status      int
+		ok, wantErr bool
+	}{{http.StatusOK, true, false}, {http.StatusForbidden, false, false}, {http.StatusNotFound, false, false}, {http.StatusBadGateway, false, true}} {
+		status = tc.status
+		if ok, err := r.ReadsHistory(context.Background(), "c1"); ok != tc.ok || (err != nil) != tc.wantErr {
+			t.Errorf("HTTP %d: %v, %v", tc.status, ok, err)
+		}
+	}
+	if got != "GET /channels/c1/threads/archived/public?limit=100" {
+		t.Errorf("call = %q", got)
+	}
+}
+
+// A page of 100 long messages is over 1 MiB.
+func TestRESTReadsALargePage(t *testing.T) {
+	page, err := json.Marshal(slices.Repeat([]map[string]string{{"id": "1", "content": strings.Repeat("🐦", 4000)}}, 100))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(page) }))
+	defer srv.Close()
+	r := &REST{Base: srv.URL, Token: func() (string, error) { return "t", nil }}
+	if got, err := r.MessagesBefore(context.Background(), "c1", ""); err != nil || len(got) != 100 {
+		t.Errorf("%d messages, %v", len(got), err)
 	}
 }

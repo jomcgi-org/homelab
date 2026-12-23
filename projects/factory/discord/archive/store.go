@@ -157,9 +157,11 @@ type Store struct {
 	DB *sql.DB
 }
 
-// Upsert writes rows by message ID. A repeat changes nothing; a row with a
-// newer or equal edit time replaces the text; a deleted message stays
-// deleted, so a history page read before the delete cannot restore it.
+// Upsert writes rows by message ID. A repeat can bring a channel's new name.
+// Only a newer edit replaces the text, because a history page names people
+// and channels less well than the gateway did. A page can add to the text: a
+// link gets its embed after the message is sent. A deleted message stays
+// deleted, so a page read before the delete cannot restore it.
 func (s *Store) Upsert(ctx context.Context, rows []Row) error {
 	// One statement may not update a row twice (a gateway resume can repeat
 	// a message in a batch): keep each ID's last row.
@@ -209,18 +211,18 @@ FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text
 	$8::boolean[], $9::boolean[], $10::text[], $11::text[], $12::text[], $13::text[])
 	AS u(id, guild, channel, cname, parent, author, aname, abot, bosun, sent, edited, reply, content)
 ON CONFLICT (id) DO UPDATE SET
-	channel_name = EXCLUDED.channel_name,
+	channel_name = COALESCE(NULLIF(EXCLUDED.channel_name, ''), m.channel_name),
 	thread_parent_id = COALESCE(EXCLUDED.thread_parent_id, m.thread_parent_id),
-	author_name = EXCLUDED.author_name,
-	edited_at = COALESCE(EXCLUDED.edited_at, m.edited_at),
-	reply_to = COALESCE(EXCLUDED.reply_to, m.reply_to),
-	content = EXCLUDED.content
+	content = CASE WHEN EXCLUDED.edited_at > COALESCE(m.edited_at, '-infinity')
+			OR EXCLUDED.edited_at IS NOT DISTINCT FROM m.edited_at AND starts_with(EXCLUDED.content, m.content)
+		THEN EXCLUDED.content ELSE m.content END,
+	edited_at = GREATEST(m.edited_at, EXCLUDED.edited_at)
 WHERE NOT m.deleted
-	AND COALESCE(EXCLUDED.edited_at, '-infinity') >= COALESCE(m.edited_at, '-infinity')
-	AND (m.content, m.channel_name, m.author_name, m.edited_at, m.thread_parent_id, m.reply_to)
-		IS DISTINCT FROM (EXCLUDED.content, EXCLUDED.channel_name, EXCLUDED.author_name,
-			COALESCE(EXCLUDED.edited_at, m.edited_at), COALESCE(EXCLUDED.thread_parent_id, m.thread_parent_id),
-			COALESCE(EXCLUDED.reply_to, m.reply_to))`,
+	AND ((m.channel_name, m.thread_parent_id, m.edited_at) IS DISTINCT FROM (
+			COALESCE(NULLIF(EXCLUDED.channel_name, ''), m.channel_name),
+			COALESCE(EXCLUDED.thread_parent_id, m.thread_parent_id), GREATEST(m.edited_at, EXCLUDED.edited_at))
+		OR EXCLUDED.edited_at IS NOT DISTINCT FROM m.edited_at
+			AND EXCLUDED.content <> m.content AND starts_with(EXCLUDED.content, m.content))`,
 		pq.StringArray(ids), pq.StringArray(guilds), pq.StringArray(channels), pq.StringArray(cnames),
 		pq.StringArray(parents), pq.StringArray(authors), pq.StringArray(anames), pq.BoolArray(bots),
 		pq.BoolArray(bosun), pq.StringArray(sent), pq.StringArray(edited), pq.StringArray(replies),
@@ -293,13 +295,21 @@ WHERE guild_id = $1::bigint AND id = ANY ($2::bigint[])`, guildID, pq.StringArra
 
 // Reconcile marks deleted the archived messages of a channel with IDs from
 // oldest to newest, both included, that are not in present: a history page
-// covered that range and Discord no longer returns them. It returns how many
-// it marked.
+// covered that range and Discord no longer returns them. An empty oldest
+// starts at the channel's first message. It returns how many it marked.
 func (s *Store) Reconcile(ctx context.Context, guildID, channelID, oldest, newest string, present []string) (int64, error) {
-	for _, id := range []string{guildID, channelID, oldest, newest} {
+	for _, id := range []string{guildID, channelID, newest} {
 		if !snowflake(id) {
 			return 0, fmt.Errorf("archive: reconcile: %q is not a snowflake", id)
 		}
+	}
+	if oldest == "" {
+		oldest = "0"
+	} else if !snowflake(oldest) {
+		return 0, fmt.Errorf("archive: reconcile: %q is not a snowflake", oldest)
+	}
+	if present == nil {
+		present = []string{} // A NULL array matches no row.
 	}
 	res, err := s.DB.ExecContext(ctx, `
 UPDATE discord_message SET deleted = true, content = '', reply_to = NULL
@@ -348,6 +358,19 @@ func PrevID(id string) string {
 		return id
 	}
 	return strconv.FormatUint(n-1, 10)
+}
+
+// IDAt is the first snowflake of the millisecond t.
+func IDAt(t time.Time) string {
+	return strconv.FormatInt(max(t.UnixMilli()-discordEpoch, 0)<<22, 10)
+}
+
+// Newer reports whether the snowflake a is newer than b.
+func Newer(a, b string) bool {
+	if len(a) != len(b) {
+		return len(a) > len(b)
+	}
+	return a > b
 }
 
 func snowflake(s string) bool {

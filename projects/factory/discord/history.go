@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/discord/archive"
 )
 
 // Channel is the subset of a Discord channel or thread the import reads.
@@ -262,11 +264,25 @@ func (r *REST) MessagesBefore(ctx context.Context, channelID, before string) ([]
 	return out, err
 }
 
+// ReadsHistory reports whether the bot may read a channel's message history.
+// The list of archived threads needs that permission. A list of messages is
+// only empty without it.
+func (r *REST) ReadsHistory(ctx context.Context, channelID string) (bool, error) {
+	err := r.do(ctx, http.MethodGet, "/channels/"+channelID+"/threads/archived/public?limit=100", nil, nil)
+	var he *HTTPError
+	if errors.As(err, &he) && he.Status < 500 {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // HistorySource reads Discord history.
 type HistorySource interface {
 	GuildChannels(ctx context.Context, guildID string) ([]Channel, error)
 	Threads(ctx context.Context, guildID string, channels []Channel) ([]Channel, error)
 	MessagesBefore(ctx context.Context, channelID, before string) ([]HistoryMessage, error)
+	MessagesAfter(ctx context.Context, channelID, after string) ([]HistoryMessage, error)
+	ReadsHistory(ctx context.Context, channelID string) (bool, error)
 }
 
 // Documents stores the import's channel-day documents.
@@ -333,6 +349,15 @@ type ImportStats struct {
 // ErrCapped is a run that reached MaxDocuments; the next run continues.
 var ErrCapped = errors.New("discord: import reached its document cap")
 
+// dayGrace is how long after its end a UTC day is still the live bridge's: it
+// stores a day's last messages later, at most maxHold and a window.
+const dayGrace = 90 * time.Minute
+
+// maxFailedChannels stops a run. One channel's failure leaves the others to
+// the run, so a bad message or document does not hide the channels behind it.
+// After this many, Discord or the store is likely down.
+const maxFailedChannels = 3
+
 // HistoryGuilds lists the allowlisted servers marked for history, in order.
 func (c Config) HistoryGuilds() []string {
 	var out []string
@@ -364,7 +389,7 @@ func (im *Importer) run(ctx context.Context, guilds []string) (ImportStats, erro
 	im.mu.Lock()
 	im.retained = 0
 	im.mu.Unlock()
-	today := im.now().UTC().Truncate(24 * time.Hour)
+	today := im.now().UTC().Add(-dayGrace).Truncate(24 * time.Hour)
 	type job struct {
 		guildID string
 		channel Channel
@@ -408,7 +433,7 @@ func (im *Importer) run(ctx context.Context, guilds []string) (ImportStats, erro
 	work := make(chan job)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	var firstErr error
+	var failed []error
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	for range max(im.Workers, 1) {
@@ -416,12 +441,17 @@ func (im *Importer) run(ctx context.Context, guilds []string) (ImportStats, erro
 		go func() {
 			defer wg.Done()
 			for j := range work {
+				if runCtx.Err() != nil {
+					continue
+				}
 				retained, skipped, err := im.safeChannel(runCtx, j.guildID, j.channel, today)
 				mu.Lock()
 				stats.Retained += retained
 				stats.Skipped += skipped
-				if err != nil && firstErr == nil {
-					firstErr = err
+				if err != nil {
+					failed = append(failed, err)
+				}
+				if errors.Is(err, ErrCapped) || len(failed) >= maxFailedChannels {
 					cancel()
 				}
 				mu.Unlock()
@@ -436,10 +466,12 @@ func (im *Importer) run(ctx context.Context, guilds []string) (ImportStats, erro
 	}
 	close(work)
 	wg.Wait()
-	if errors.Is(firstErr, ErrCapped) {
-		stats.Capped = true
+	if err := ctx.Err(); err != nil {
+		return stats, err
 	}
-	return stats, firstErr
+	err := errors.Join(failed...)
+	stats.Capped = errors.Is(err, ErrCapped)
+	return stats, err
 }
 
 // safeChannel runs channel and turns a panic into an error, so a bad
@@ -526,7 +558,50 @@ func (im *Importer) channel(ctx context.Context, guildID string, c Channel, toda
 			lines = append(lines, m)
 		}
 	}
-	return retained, skipped, flush()
+	if err := flush(); err != nil {
+		return retained, skipped, err
+	}
+	whole, err := im.whole(ctx, c, before)
+	if err != nil {
+		return retained, skipped, fmt.Errorf("channel %s: %w", c.ID, err)
+	}
+	if whole {
+		im.Archive.Start(ctx, guildID, c, before)
+	}
+	return retained, skipped, nil
+}
+
+// whole reports whether a walk that read down to oldest read the whole
+// channel. An empty oldest is a walk that read no message. An empty page alone
+// does not show the channel's start: Discord also returns one when the bot
+// may not read the history.
+func (im *Importer) whole(ctx context.Context, c Channel, oldest string) (bool, error) {
+	if oldest == "" && c.LastMessageID == "" {
+		return false, nil // Never held a message.
+	}
+	if err := im.pace(ctx); err != nil {
+		return false, err
+	}
+	if oldest == "" {
+		id := c.ID
+		if threadTypes[c.Type] {
+			id = c.ParentID // A thread has the permissions of its channel.
+		}
+		return im.Source.ReadsHistory(ctx, id)
+	}
+	first, err := im.Source.MessagesAfter(ctx, c.ID, "0")
+	var he *HTTPError
+	if errors.As(err, &he) && he.Status == http.StatusForbidden {
+		return false, nil
+	}
+	found := false
+	for _, m := range first {
+		if archive.Newer(oldest, m.ID) {
+			return false, nil
+		}
+		found = found || m.ID == oldest
+	}
+	return found, err
 }
 
 // keep reports whether a message is conversation worth remembering.

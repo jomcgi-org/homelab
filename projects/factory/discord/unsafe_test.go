@@ -2,6 +2,7 @@ package discord
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -410,10 +411,35 @@ func TestIsUnsafeReplyNeedsTheFooterAsTheLastLine(t *testing.T) {
 		footer:                      true,
 		"look: " + unsafeMarker + " was it\nnormal":  false,
 		unsafeMarker + " quoted\nthen a normal line": false,
-		"": false,
+		"[image: image-1.png]":                       false,
+		"":                                           false,
 	} {
 		if got := IsUnsafeReply(text); got != want {
 			t.Errorf("IsUnsafeReply(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
+
+// Discord's text limit can cut an answer before its image, which then follows
+// the footer.
+func TestACutUnsafeReplyWithAnImageIsStillOne(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		want bool
+	}{
+		{withUnsafeFooter(strings.Repeat("a", maxReplyChars)+imageMark, time.Unix(1, 0)), true},
+		{strings.Repeat("a", maxReplyChars) + imageMark, false},
+	} {
+		raw, err := json.Marshal(WithImages(NewReply(tc.text, "9"), tc.text, []File{{Name: "image-1.png"}}).Layout())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var h HistoryMessage
+		if err := json.Unmarshal(raw, &h); err != nil {
+			t.Fatal(err)
+		}
+		if got := h.Text(); IsUnsafeReply(got) != tc.want || !strings.HasSuffix(got, "\n[image: image-1.png]") {
+			t.Errorf("IsUnsafeReply = %v, want %v: ...%q", !tc.want, tc.want, got[max(len(got)-80, 0):])
 		}
 	}
 }

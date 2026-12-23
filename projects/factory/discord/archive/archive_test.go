@@ -173,6 +173,59 @@ func TestUpsertIsIdempotentAndKeepsTheNewestEdit(t *testing.T) {
 	}
 }
 
+// The gateway knows a member's name in the server and an archived thread's name.
+// A history page that reads the message later does not.
+func TestAHistoryPageKeepsWhatTheGatewayWrote(t *testing.T) {
+	ctx := context.Background()
+	s, _, _ := setup(t)
+	live := row(1, thread, "sam (Sammy)", "ask @joe (Boss) in #plans")
+	page := row(1, thread, "sam (Samuel)", "ask @joe (Joseph) in #unknown-channel")
+	page.ChannelName, page.ThreadParentID = "new plans", general
+	linked, edited, other, uncached := page, page, page, page
+	linked.Content = live.Content + " [embed: Plans]"
+	edited.Content, edited.EditedAt = "ask @joe (Joseph) tomorrow", day.Add(time.Hour)
+	other.Content, other.EditedAt, other.ChannelName = "ask @joe tomorrow", edited.EditedAt, "old plans"
+	uncached.Content, uncached.EditedAt = "ask @joe (Boss) today", day.Add(2*time.Hour)
+	uncached.ChannelName, uncached.ThreadParentID = "", ""
+	for n, step := range []struct {
+		write Row
+		want  string
+	}{
+		{live, "plans|||sam (Sammy)|ask @joe (Boss) in #plans"},
+		{page, "new plans|" + general + "||sam (Sammy)|ask @joe (Boss) in #plans"},
+		{linked, "new plans|" + general + "||sam (Sammy)|ask @joe (Boss) in #plans [embed: Plans]"},
+		{live, "plans|" + general + "||sam (Sammy)|ask @joe (Boss) in #plans [embed: Plans]"},
+		{edited, "new plans|" + general + "|01:00|sam (Sammy)|ask @joe (Joseph) tomorrow"},
+		{other, "old plans|" + general + "|01:00|sam (Sammy)|ask @joe (Joseph) tomorrow"},
+		{uncached, "old plans|" + general + "|02:00|sam (Sammy)|ask @joe (Boss) today"},
+	} {
+		if err := s.Upsert(ctx, []Row{step.write}); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := s.DB.QueryRow(`SELECT concat_ws('|', channel_name, coalesce(thread_parent_id::text, ''),
+			coalesce(to_char(edited_at AT TIME ZONE 'UTC', 'HH24:MI'), ''), author_name, content) FROM discord_message`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != step.want {
+			t.Errorf("write %d: row %q, want %q", n+1, got, step.want)
+		}
+	}
+	// Each pass reads every message, so it writes no row that stays the same.
+	var version [3]string
+	for n, repeat := range []Row{other, uncached, uncached} {
+		if err := s.DB.QueryRow(`SELECT xmin::text FROM discord_message`).Scan(&version[n]); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Upsert(ctx, []Row{repeat}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if version[0] != version[1] || version[1] != version[2] {
+		t.Errorf("a repeat wrote the row again: versions %q", version)
+	}
+}
+
 func TestEditAndDelete(t *testing.T) {
 	ctx := context.Background()
 	s, r, _ := setup(t)
@@ -191,8 +244,10 @@ func TestEditAndDelete(t *testing.T) {
 	if err := s.Delete(ctx, guild, general, []string{id(2), id(9)}); err != nil {
 		t.Fatal(err)
 	}
-	// The deleted message comes back from a page read before the delete.
-	if err := s.Upsert(ctx, []Row{row(2, general, "sam", "I migrated the database last night")}); err != nil {
+	// The deleted message comes back, edited, from a page read before the delete.
+	late := row(2, general, "sam", "I migrated the database last night")
+	late.EditedAt = day.Add(time.Hour)
+	if err := s.Upsert(ctx, []Row{late}); err != nil {
 		t.Fatal(err)
 	}
 	// A message deleted before the archive saw it stays out.
@@ -270,6 +325,35 @@ func TestReconcileMarksMissingMessagesDeleted(t *testing.T) {
 	}
 	if PrevID(id(3)) >= id(3) || PrevID("abc") != "abc" {
 		t.Fatal("PrevID")
+	}
+	// Without an oldest ID it starts at the channel's first message. The
+	// messages of another channel, a thread and another server stay.
+	n, err := s.Reconcile(ctx, guild, general, "", id(30), nil)
+	if err != nil || n != 3 {
+		t.Fatalf("reconcile from the start marked %d, want 3: %v", n, err)
+	}
+	var left string
+	if err := s.DB.QueryRow(`SELECT string_agg(id::text, ' ' ORDER BY id) FROM discord_message WHERE NOT deleted`).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.Join([]string{id(4), id(6), id(30)}, " "); left != want {
+		t.Fatalf("messages left: %s, want %s", left, want)
+	}
+	if _, err := s.Reconcile(ctx, guild, general, "42", id(3), nil); err == nil {
+		t.Error("an oldest that is no snowflake was accepted")
+	}
+}
+
+func TestSnowflakeOrderAndTime(t *testing.T) {
+	at := time.Date(2026, 11, 17, 21, 0, 0, int(3*time.Millisecond), time.UTC)
+	if got := SnowflakeTime(IDAt(at)); !got.Equal(at) {
+		t.Errorf("SnowflakeTime(IDAt(t)) = %v, want %v", got, at)
+	}
+	if IDAt(time.Time{}) != "0" {
+		t.Errorf("IDAt before Discord = %q", IDAt(time.Time{}))
+	}
+	if !Newer("1000000000000000000", "999999999999999999") || !Newer("22", "21") || Newer("21", "21") || Newer("21", "22") {
+		t.Error("Newer does not order snowflakes")
 	}
 }
 

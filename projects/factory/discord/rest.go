@@ -27,7 +27,7 @@ const (
 	componentText     = 10
 	componentGallery  = 12
 	maxReplyChars     = 3900
-	maxResponseBytes  = 1 << 20
+	maxResponseBytes  = 8 << 20
 	userAgent         = "DiscordBot (https://github.com/jomcgi-org/homelab, 1)"
 	maxRateLimitRetry = 2
 )

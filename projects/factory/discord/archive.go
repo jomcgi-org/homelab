@@ -28,6 +28,9 @@ const (
 	archiveBatch        = 200
 	archiveRetryWait    = 2 * time.Second
 	archiveRetries      = 3
+	// archiveSettle is how old an archived message must be before a history
+	// read that does not return it shows that it is gone.
+	archiveSettle = 5 * time.Minute
 )
 
 // Archiver keeps the verbatim archive of the allowlisted servers (HOME-909):
@@ -47,6 +50,8 @@ type Archiver struct {
 	Metrics     *ArchiveMetrics
 	// Queue bounds the live events waiting to be written.
 	Queue int
+	// Now is the clock; time.Now when nil.
+	Now func() time.Time
 	// Unsafe names Joe's unsafe mode turns (HOME-938, the Bridge); nil
 	// names none. Unsafe turns and their replies are never archived.
 	Unsafe UnsafeMarks
@@ -328,11 +333,19 @@ func (a *Archiver) text(guildID string, m HistoryMessage) string {
 // returns it. before is the cursor the page was read with: empty for the
 // newest page. Archived messages from the page's oldest message up to the
 // cursor that Discord did not return are marked deleted, so a delete the
-// gateway missed is caught on the next pass. Errors only log: the archive
+// gateway missed is caught on the next pass. The newest page also covers the
+// messages after its first one, up to settled. Errors only log: the archive
 // never stops the memory backfill.
 func (a *Archiver) Page(ctx context.Context, guildID string, c Channel, before string, page []HistoryMessage) {
 	if a == nil || len(page) == 0 || !a.admit(guildID, c.ID, c.ParentID, true) {
 		return
+	}
+	if !threadTypes[c.Type] {
+		c.ParentID = "" // The channel's category.
+	}
+	newest := a.settled() // Before the write, which can take long.
+	if before != "" {
+		newest = archive.PrevID(before)
 	}
 	var rows []archive.Row
 	present := make([]string, 0, len(page))
@@ -351,19 +364,41 @@ func (a *Archiver) Page(ctx context.Context, guildID string, c Channel, before s
 		return
 	}
 	a.Metrics.wrote("backfill", "upsert", len(rows))
-	// The newest page covers up to its newest message only: a message sent
-	// after the read is not missing.
-	newest := page[0].ID
-	if before != "" {
-		newest = archive.PrevID(before)
+	a.reconcile(ctx, guildID, c, page[len(page)-1].ID, newest, present)
+}
+
+// Start marks deleted the archived messages that are older than oldest, the
+// channel's first message on Discord. The Importer calls it when its walk
+// read the whole channel. An empty oldest is a channel with no message.
+func (a *Archiver) Start(ctx context.Context, guildID string, c Channel, oldest string) {
+	if a == nil || !a.admit(guildID, c.ID, c.ParentID, true) {
+		return
 	}
-	n, err := a.Store.Reconcile(ctx, guildID, c.ID, page[len(page)-1].ID, newest, present)
+	newest := a.settled()
+	if oldest != "" {
+		newest = archive.PrevID(oldest)
+	}
+	a.reconcile(ctx, guildID, c, "", newest, nil)
+}
+
+func (a *Archiver) reconcile(ctx context.Context, guildID string, c Channel, oldest, newest string, present []string) {
+	n, err := a.Store.Reconcile(ctx, guildID, c.ID, oldest, newest, present)
 	if err != nil {
 		a.Metrics.failed("backfill", "reconcile")
 		a.warn("archive reconcile failed", "guild", guildID, "channel", c.ID, "error", err)
 		return
 	}
 	a.Metrics.wrote("backfill", "reconcile", int(n))
+}
+
+// settled is the newest message ID that a history read must return: a
+// message sent during or after the read is not missing.
+func (a *Archiver) settled() string {
+	now := time.Now
+	if a.Now != nil {
+		now = a.Now
+	}
+	return archive.IDAt(now().Add(-archiveSettle))
 }
 
 // Run writes queued live events until ctx ends, then for at most a few
