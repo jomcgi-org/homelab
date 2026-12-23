@@ -1,0 +1,112 @@
+defmodule Mesh.Meter.GRPC do
+  @moduledoc "MeterService bridge. Brokers own a reusable Mint channel for their lifetime."
+  @behaviour Mesh.Meter.Adapter
+  alias Mesh.V1
+  alias Mesh.V1.MeterService.Stub
+
+  @statuses %{
+    4 => :timeout,
+    5 => :not_found,
+    6 => :conflict,
+    8 => :insufficient_funds,
+    9 => :fenced,
+    14 => :unavailable
+  }
+
+  def connect(opts) do
+    timeout = opts[:timeout] || 5_000
+
+    with endpoint when is_binary(endpoint) <- opts[:endpoint],
+         {:ok, channel} <-
+           GRPC.Stub.connect(endpoint,
+             adapter: GRPC.Client.Adapters.Mint,
+             connect_timeout: timeout,
+             adapter_opts: [transport_opts: [timeout: timeout, nodelay: true]]
+           ) do
+      {:ok, channel}
+    else
+      _ -> {:error, :unavailable}
+    end
+  catch
+    :exit, _ -> {:error, :unavailable}
+  end
+
+  @impl true
+  def reserve(params, opts) do
+    request = message(V1.ReserveRequest, params)
+    basis = message(V1.CostBasis, params.cost_basis)
+    request = %{request | subjects: subjects(params.subjects), cost_basis: basis}
+    rpc(&Stub.reserve/3, request, opts)
+  end
+
+  @impl true
+  def settle(params, opts) do
+    request = message(V1.SettleRequest, params)
+    events = Enum.map(request.usage_events, &event/1)
+    rpc(&Stub.settle/3, %{request | usage_events: events}, opts)
+  end
+
+  @impl true
+  def emit_usage(events, opts) do
+    request = %V1.EmitUsageRequest{usage_events: Enum.map(events, &event/1)}
+    with {:ok, _} <- rpc(&Stub.emit_usage/3, request, opts), do: :ok
+  end
+
+  defp message(module, %module{} = value), do: value
+  defp message(module, attrs), do: struct(module, attrs)
+
+  defp subjects(path), do: Enum.map(path, &message(V1.Subject, &1))
+
+  defp event(event) do
+    request = message(V1.UsageEvent, event)
+
+    kind =
+      case Map.get(event, :kind) do
+        {kind, data} ->
+          usage(kind, data)
+
+        kind when kind in [:turn, :tokens, :infra] ->
+          usage(kind, Map.fetch!(event, kind))
+
+        nil ->
+          Enum.find_value([:turn, :tokens, :infra], fn k ->
+            Map.get(event, k) && usage(k, Map.fetch!(event, k))
+          end)
+      end
+
+    %{request | subjects: subjects(request.subjects), kind: kind}
+  end
+
+  defp usage(:tokens, data), do: {:tokens, message(V1.TokenUsage, data)}
+  defp usage(:turn, data), do: {:turn, message(V1.TurnUsage, data)}
+  defp usage(:infra, data), do: {:infra, message(V1.InfraUsage, data)}
+
+  defp rpc(method, request, opts) do
+    case invoke(method, request, opts) do
+      {:ok, response} ->
+        {:ok, Map.drop(response, [:__struct__, :__protobuf__, :__unknown_fields__])}
+
+      {:error, %GRPC.RPCError{status: status}} ->
+        {:error, Map.get(@statuses, status, :unavailable)}
+
+      _ ->
+        {:error, :unavailable}
+    end
+  catch
+    :exit, _ -> {:error, :unavailable}
+  end
+
+  defp invoke(method, request, opts) do
+    if channel = opts[:channel] do
+      method.(channel, request, timeout: opts[:timeout] || 5_000)
+    else
+      with {:ok, channel} <- connect(opts) do
+        try do
+          method.(channel, request, timeout: opts[:timeout] || 5_000)
+        after
+          GRPC.Stub.disconnect(channel)
+        end
+      end
+    end
+  end
+end
