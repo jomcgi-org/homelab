@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
+from unittest.mock import ANY
 
 import yaml
 
@@ -592,7 +594,12 @@ def test_hindsight_view_deployment_grant_and_netpol() -> None:
                     }
                 }
             ],
-            "toPorts": [{"ports": [{"port": "8888", "protocol": "TCP"}]}],
+            "toPorts": [
+                {
+                    "ports": [{"port": "8888", "protocol": "TCP"}],
+                    "rules": {"http": ANY},
+                }
+            ],
         },
         {
             "toEndpoints": [
@@ -606,3 +613,45 @@ def test_hindsight_view_deployment_grant_and_netpol() -> None:
             "toPorts": [{"ports": [{"port": "8080", "protocol": "TCP"}]}],
         },
     ]
+
+
+# invariant: HOME-2580-3
+def test_the_viewer_only_reads_the_banks_of_its_servers() -> None:
+    docs = _render(use_deploy_values=True)
+    cnp = _one(
+        docs, "CiliumNetworkPolicy", "bosun-hindsight-view", namespace="factory-discord"
+    )
+    rules = cnp["spec"]["egress"][0]["toPorts"][0]["rules"]["http"]
+
+    def admits(method: str, path: str) -> bool:
+        """Cilium matches the whole path of a request, with its query."""
+        return any(
+            re.fullmatch(rule["method"], method) and re.fullmatch(rule["path"], path)
+            for rule in rules
+        )
+
+    servers = _policy(docs)["guilds"]
+    assert len(servers) == 5
+    for server in servers:
+        bank = f"/v1/default/banks/discord-{server}"
+        for path in ("stats", "memories/list", "entities", "documents"):
+            assert admits("GET", f"{bank}/{path}")
+            assert admits("GET", f"{bank}/{path}?limit=1&tags=channel%3A1&q=a%2Fb")
+        assert admits("POST", f"{bank}/memories/recall")
+        for method, path in [
+            ("GET", ""),
+            ("DELETE", ""),
+            ("GET", "/memories/recall"),
+            ("POST", "/memories"),
+            ("DELETE", "/memories"),
+            ("POST", "/memories/list"),
+            ("DELETE", "/documents/discord:1:2026-12-22"),
+            ("GET", "/documents/discord:1:2026-12-22"),
+            ("GET", "/documents/../../discord-1/documents"),
+            ("PATCH", "/config"),
+        ]:
+            assert not admits(method, bank + path), (method, path)
+    for path in ("discord-1/stats", f"{server}/stats", f"discord-{server}1/stats"):
+        assert not admits("GET", f"/v1/default/banks/{path}")
+    assert not admits("GET", "/v1/default/banks")
+    assert not admits("POST", "/mcp/")

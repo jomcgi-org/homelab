@@ -23,20 +23,24 @@
       <main>
         {{if .Servers}}
         <p class="root-intro">
+          {{- if .IsAdmin}}
           Select a server to inspect stored memories, extracted entities, ingested documents, and test what Bosun recalls.
+          {{- else}}
+          Select a server to read what Bosun remembers from the channels that every member can read.
+          {{- end}}
         </p>
         <div class="server-grid">
           {{range .Servers}}
-          <a class="server-card" href="/{{.Server}}/">
+          <a class="server-card" href="{{.Path}}">
             <div class="server-card-head">
               <span class="server-card-name">{{.ServerName}}</span>
               <span class="server-card-open" aria-hidden="true">Open →</span>
             </div>
-            <div class="server-card-bank mono">/{{.Server}}/ · {{.BankID}}</div>
+            <div class="server-card-bank mono">{{.Path}} · {{.BankID}}</div>
             {{if .StatsErr}}
             <div class="server-card-meta">Bank summary temporarily unavailable</div>
             {{else if .Empty}}
-            <div class="server-card-meta">0 stored memories yet</div>
+            <div class="server-card-meta">No stored memories yet{{if not $.IsAdmin}} in the channels that every member can read{{end}}</div>
             {{else}}
             <div class="server-card-meta">
               {{.TotalMemories}} memories{{if gt .TotalDocuments 0}} · {{.TotalDocuments}} documents{{end}}{{if gt .TotalEntities 0}} · {{.TotalEntities}} entities{{end}}

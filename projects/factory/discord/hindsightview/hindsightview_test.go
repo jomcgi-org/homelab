@@ -83,7 +83,7 @@ func TestServerAllowlistAndPathIsolation(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"total_nodes":3,"total_documents":1,"nodes_by_fact_type":{"world":3}}`))
 	})
-	h := NewHandler(newTestClient(srv.URL), quiet(), Options{})
+	h := NewHandler(newTestClient(srv.URL), quiet(), members)
 
 	// Healthz succeeds without touching Hindsight.
 	if w := doReq(t, h, http.MethodGet, "/healthz"); w.Code != http.StatusNoContent {
@@ -96,9 +96,21 @@ func TestServerAllowlistAndPathIsolation(t *testing.T) {
 		t.Fatalf("redirect status=%d location=%q", w.Code, w.Header().Get("Location"))
 	}
 	assertSecurityHeaders(t, w)
+	w = doReq(t, h, http.MethodGet, "/admin/"+homelab)
+	if w.Code != http.StatusFound || w.Header().Get("Location") != "/admin/"+homelab+"/" {
+		t.Fatalf("redirect status=%d location=%q", w.Code, w.Header().Get("Location"))
+	}
 
 	// Unlisted server IDs and path traversal return 404 without calling Hindsight.
 	for _, p := range []string{
+		"/admin",
+		"/admin/",
+		"/admin/999999999999999999",
+		"/admin/999999999999999999/",
+		"/admin/999999999999999999/api/stats",
+		"/admin/api/stats",
+		"/" + homelab + "/../admin/" + homelab + "/api/stats",
+		"/" + homelab + "/%2e%2e/admin/" + homelab + "/api/stats",
 		"/999999999999999999/",
 		"/999999999999999999/api/stats",
 		"/discord-1501965852042330302/api/stats",
@@ -117,7 +129,7 @@ func TestServerAllowlistAndPathIsolation(t *testing.T) {
 	}
 
 	// Allowed server queries strictly its own discord-<server> bank.
-	w = doReq(t, h, http.MethodGet, "/"+homelab+"/api/stats")
+	w = doReq(t, h, http.MethodGet, "/admin/"+homelab+"/api/stats")
 	if w.Code != http.StatusOK {
 		t.Fatalf("stats status = %d, body = %s", w.Code, w.Body.String())
 	}
@@ -131,7 +143,7 @@ func TestReadOnlyMethodsEnforced(t *testing.T) {
 	srv, fake := newFakeServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	h := NewHandler(newTestClient(srv.URL), quiet(), Options{})
+	h := NewHandler(newTestClient(srv.URL), quiet(), members)
 
 	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 		w := doReq(t, h, method, "/"+homelab+"/api/memories")
@@ -150,7 +162,7 @@ func TestReadOnlyMethodsEnforced(t *testing.T) {
 
 func TestIndexAndStaticAssets(t *testing.T) {
 	srv, _ := newFakeServer(t, func(w http.ResponseWriter, _ *http.Request) {})
-	h := NewHandler(newTestClient(srv.URL), quiet(), Options{})
+	h := NewHandler(newTestClient(srv.URL), quiet(), members)
 
 	w := doReq(t, h, http.MethodGet, "/"+homelab+"/")
 	if w.Code != http.StatusOK {
@@ -187,7 +199,7 @@ func TestEmptyBank404HandledCleanly(t *testing.T) {
 	srv, _ := newFakeServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "bank not found", http.StatusNotFound)
 	})
-	h := NewHandler(newTestClient(srv.URL), quiet(), Options{})
+	h := NewHandler(newTestClient(srv.URL), quiet(), members)
 
 	w := doReq(t, h, http.MethodGet, "/"+other+"/api/stats")
 	if w.Code != http.StatusOK {
@@ -249,15 +261,15 @@ func TestMemoriesEntitiesDocumentsNormalization(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	})
-	h := NewHandler(newTestClient(srv.URL), quiet(), Options{})
+	h := NewHandler(newTestClient(srv.URL), quiet(), members)
 
 	// Invalid type filter rejected with 400.
-	if w := doReq(t, h, http.MethodGet, "/"+homelab+"/api/memories?type=bogus"); w.Code != http.StatusBadRequest {
+	if w := doReq(t, h, http.MethodGet, "/admin/"+homelab+"/api/memories?type=bogus"); w.Code != http.StatusBadRequest {
 		t.Fatalf("invalid type status = %d, want 400", w.Code)
 	}
 
 	// Valid memories query clamps limit and normalizes response.
-	w := doReq(t, h, http.MethodGet, "/"+homelab+"/api/memories?type=observation&q=Ubuntu&limit=999")
+	w := doReq(t, h, http.MethodGet, "/admin/"+homelab+"/api/memories?type=observation&q=Ubuntu&limit=999")
 	if w.Code != http.StatusOK {
 		t.Fatalf("memories status = %d: %s", w.Code, w.Body.String())
 	}
@@ -280,7 +292,7 @@ func TestMemoriesEntitiesDocumentsNormalization(t *testing.T) {
 	}
 
 	// Entities normalization.
-	ew := doReq(t, h, http.MethodGet, "/"+homelab+"/api/entities")
+	ew := doReq(t, h, http.MethodGet, "/admin/"+homelab+"/api/entities")
 	if ew.Code != http.StatusOK {
 		t.Fatalf("entities status = %d", ew.Code)
 	}
@@ -293,7 +305,7 @@ func TestMemoriesEntitiesDocumentsNormalization(t *testing.T) {
 	}
 
 	// Documents normalization.
-	dw := doReq(t, h, http.MethodGet, "/"+homelab+"/api/documents")
+	dw := doReq(t, h, http.MethodGet, "/admin/"+homelab+"/api/documents")
 	if dw.Code != http.StatusOK {
 		t.Fatalf("documents status = %d", dw.Code)
 	}
@@ -317,6 +329,7 @@ func TestRecallRateLimitAndValidation(t *testing.T) {
 	})
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	h := NewHandler(newTestClient(srv.URL), quiet(), Options{
+		Places:      members.Places,
 		RecallRPM:   6, // 1 token per 10s
 		RecallBurst: 2,
 		Now:         func() time.Time { return now },
@@ -357,7 +370,7 @@ func TestUpstreamErrorHidesInternalDetails(t *testing.T) {
 	srv, _ := newFakeServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "internal secret trace", http.StatusInternalServerError)
 	})
-	h := NewHandler(newTestClient(srv.URL), quiet(), Options{})
+	h := NewHandler(newTestClient(srv.URL), quiet(), members)
 
 	w := doReq(t, h, http.MethodGet, "/"+homelab+"/api/memories")
 	if w.Code != http.StatusBadGateway {
@@ -371,13 +384,16 @@ func TestUpstreamErrorHidesInternalDetails(t *testing.T) {
 func TestRootServerIndexRespectsGroupsHeader(t *testing.T) {
 	srv, fake := newFakeServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if strings.Contains(r.URL.Path, "discord-"+homelab) {
+		switch {
+		case !strings.Contains(r.URL.Path, "discord-"+homelab):
+			http.Error(w, "bank not found", http.StatusNotFound)
+		case strings.HasSuffix(r.URL.Path, "/stats"):
 			_, _ = w.Write([]byte(`{"total_nodes":12,"total_documents":3,"total_entities":4,"nodes_by_fact_type":{"world":7,"experience":3,"observation":2}}`))
-			return
+		default:
+			_, _ = w.Write([]byte(`{"total":2}`))
 		}
-		http.Error(w, "bank not found", http.StatusNotFound)
 	})
-	h := NewHandler(newTestClient(srv.URL), quiet(), Options{})
+	h := NewHandler(newTestClient(srv.URL), quiet(), members)
 
 	// Without groups header: shows empty state and leaks no server IDs or Hindsight calls.
 	w := doReq(t, h, http.MethodGet, "/")
@@ -406,7 +422,7 @@ func TestRootServerIndexRespectsGroupsHeader(t *testing.T) {
 	}
 	assertSecurityHeaders(t, mw)
 	mbody := mw.Body.String()
-	if !strings.Contains(mbody, `href="/`+homelab+`/"`) || !strings.Contains(mbody, "12 memories") {
+	if !strings.Contains(mbody, `href="/`+homelab+`/"`) || !strings.Contains(mbody, "6 memories · 2 documents\n") {
 		t.Errorf("member root missing homelab link/stats: %s", mbody)
 	}
 	if strings.Contains(mbody, other) || strings.Contains(mbody, "999999999999999999") {
@@ -425,8 +441,11 @@ func TestRootServerIndexRespectsGroupsHeader(t *testing.T) {
 		t.Fatalf("admin root status = %d", aw.Code)
 	}
 	abody := aw.Body.String()
-	if !strings.Contains(abody, `href="/`+homelab+`/"`) || !strings.Contains(abody, `href="/`+other+`/"`) {
+	if !strings.Contains(abody, `href="/admin/`+homelab+`/"`) || !strings.Contains(abody, `href="/admin/`+other+`/"`) {
 		t.Errorf("admin root missing allowlisted servers: %s", abody)
+	}
+	if !strings.Contains(abody, "12 memories · 3 documents · 4 entities") {
+		t.Errorf("admin root does not count the whole bank: %s", abody)
 	}
 
 	// Root static stylesheet is served cleanly.
@@ -450,7 +469,8 @@ func TestLivePlacesResolveServerAndChannelNames(t *testing.T) {
 			"guilds": {
 				"` + homelab + `": {
 					"name": "Live Homelab",
-					"channels": {"1001": "general", "1002": "ops / alerts"}
+					"channels": {"1001": "general", "1002": "ops / alerts"},
+					"open": ["1001"]
 				},
 				"` + other + `": {
 					"name": "Other Server",
@@ -488,8 +508,14 @@ func TestLivePlacesResolveServerAndChannelNames(t *testing.T) {
 		t.Fatalf("server page missing live server name")
 	}
 
+	// A member gets the names of the open channels only.
+	mw := doReq(t, h, http.MethodGet, "/"+homelab+"/api/stats")
+	if !strings.Contains(mw.Body.String(), "general") || strings.Contains(mw.Body.String(), "alerts") {
+		t.Errorf("member stats = %s", mw.Body.String())
+	}
+
 	// /api/stats returns live server_name and ONLY that server's channels.
-	sw := doReq(t, h, http.MethodGet, "/"+homelab+"/api/stats")
+	sw := doReq(t, h, http.MethodGet, "/admin/"+homelab+"/api/stats")
 	if sw.Code != http.StatusOK {
 		t.Fatalf("stats status = %d", sw.Code)
 	}

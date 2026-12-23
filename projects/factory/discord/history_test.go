@@ -147,9 +147,13 @@ func history() *fakeHistory {
 func TestImportStoresOneChronologicalDocumentPerChannelDay(t *testing.T) {
 	docs := &fakeDocs{}
 	im := newImporter(history(), docs, map[string]Guild{"g1": {History: true}, "g2": {}})
+	im.Places = &Places{}
 	stats, err := im.Run(context.Background())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got := im.Places.Snapshot().Guilds["g1"].Channels["t1"]; got != "plans" {
+		t.Errorf("the archived thread has the name %q", got)
 	}
 	want := []string{"g1/discord:c1:2026-11-15:history", "g1/discord:c1:2026-11-16:history", "g1/discord:t1:2026-11-14:history"}
 	if got := docs.ids(); fmt.Sprint(got) != fmt.Sprint(want) {

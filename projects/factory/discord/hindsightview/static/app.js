@@ -2,8 +2,8 @@
   "use strict";
 
   const SVG_NS = "http://www.w3.org/2000/svg";
-  const server = document.body.dataset.server || "";
-  const apiBase = "/" + encodeURIComponent(server) + "/api";
+  const apiBase = (document.body.dataset.base || "") + "/api";
+  const shownChannels = document.body.dataset.channels || "";
 
   const state = {
     tab: "memories", // memories | entities | documents
@@ -63,7 +63,7 @@
   const elModeHint = document.getElementById("mode-hint");
 
   const elCntMemories = document.getElementById("cnt-memories");
-  const elCntEntities = document.getElementById("cnt-entities");
+  const elCntEntities = document.getElementById("cnt-entities"); // Admins only.
   const elCntDocs = document.getElementById("cnt-docs");
 
   const elFilters = document.getElementById("memory-filters");
@@ -153,7 +153,7 @@
       }),
     );
     clear(elChannelSelect);
-    const allOpt = el("option", "", "All channels");
+    const allOpt = el("option", "", shownChannels);
     allOpt.value = "all";
     elChannelSelect.appendChild(allOpt);
     for (const ch of sorted) {
@@ -187,7 +187,7 @@
     const total = s.total_memories || world + exp + obs;
 
     if (s.empty || total === 0) {
-      elSummaryClaim.textContent = "No stored memories in this server bank yet";
+      elSummaryClaim.textContent = "No stored memories in these channels yet";
     } else {
       const parts = [
         total.toLocaleString() +
@@ -213,9 +213,9 @@
 
     if (s.last_updated) {
       elSummaryMeta.textContent =
-        "Updated " + formatDate(s.last_updated) + " · All server channels";
+        "Updated " + formatDate(s.last_updated) + " · " + shownChannels;
     } else {
-      elSummaryMeta.textContent = "All server channels";
+      elSummaryMeta.textContent = shownChannels;
     }
 
     const denom = world + exp + obs;
@@ -531,7 +531,7 @@
           el(
             "div",
             "status-msg",
-            "Enter a question above and press Enter or Run recall to see what Bosun retrieves.",
+            "Enter a question above and press Enter or Run recall to see what it finds in these channels.",
           ),
         );
         return;
@@ -738,7 +738,7 @@
       elModeHint.appendChild(el("span", "mono", "POST /memories/recall"));
       elModeHint.appendChild(
         document.createTextNode(
-          " on submit to show what Bosun retrieves (rate-limited per server).",
+          " on submit to show what a question finds in these channels (rate-limited per server).",
         ),
       );
     } else {
@@ -914,5 +914,7 @@
   render();
   loadStats();
   loadMemories(false);
-  loadEntities(false);
+  if (elCntEntities) {
+    loadEntities(false);
+  }
 })();
