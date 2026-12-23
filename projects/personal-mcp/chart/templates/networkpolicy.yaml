@@ -1,3 +1,4 @@
+{{- /* invariant: HOME-1936-1 */ -}}
 {{- if .Values.networkPolicy.cilium }}
 # Only Substrate's egress gateway connects in on port 8080. Outbound traffic
 # reaches only Home Assistant (port 8123) and Substrate's actor JWT issuer

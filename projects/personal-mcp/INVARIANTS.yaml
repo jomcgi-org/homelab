@@ -1,0 +1,12 @@
+# Invariants: rules that must always hold in this directory.
+# docs/templates/INVARIANTS.yaml describes the fields. IDs are permanent:
+# never reuse or renumber one. docs/THREAT-MODEL.md cites them.
+invariants:
+- id: HOME-1936-1
+  statement: Only actors of Bosun's homelab atespace can call personal-mcp.
+  mechanism:
+  - projects/personal-mcp/deploy/application.yaml
+  - projects/personal-mcp/chart/templates/networkpolicy.yaml
+  - projects/personal-mcp/cmd/personal-mcp/main.go
+  test: //projects/personal-mcp/chart:chart_test
+  state: live

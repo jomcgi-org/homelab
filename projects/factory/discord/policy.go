@@ -208,6 +208,11 @@ func ParsePolicy(data []byte) (Config, error) {
 			if strings.TrimSpace(pool.Atespace) == "" || strings.TrimSpace(pool.Pool) == "" {
 				return Config{}, fmt.Errorf("directAte: pool %q requires atespace and pool", name)
 			}
+			for _, server := range pool.MCPServers {
+				if _, ok := mcpServers[server]; !ok {
+					return Config{}, fmt.Errorf("directAte: pool %q names unknown MCP server %q", name, server)
+				}
+			}
 		}
 		c.DirectAte = p.DirectAte
 	}

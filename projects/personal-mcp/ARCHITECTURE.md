@@ -1,10 +1,12 @@
 # personal-mcp architecture
 
-`personal-mcp` serves read-only Home Assistant tools to Substrate agents over cluster-internal HTTP (`POST /mcp` on port 8080). It deploys into namespace `personal-mcp` on the home cluster with a ClusterIP Service and zero external ingress. The service stages off (`replicas: 0`) until an operator creates the Home Assistant token item in 1Password and allowlists caller atespaces.
+`personal-mcp` serves read-only Home Assistant tools to Substrate agents over cluster-internal HTTP (`POST /mcp` on port 8080). It deploys into namespace `personal-mcp` on the home cluster with a ClusterIP Service and zero external ingress. The service stages off (`replicas: 0`) until an operator creates the Home Assistant token item in 1Password. Its one permitted caller is Bosun's homelab atespace.
 
 ```mermaid
 flowchart LR
-  EG["Substrate egress gateway (ate-system/atenet-egress)"] -- "POST /mcp + Actor JWT (8080)" --> PM[personal-mcp]
+  BA["Bosun homelab actor (discord-1501965852042330302)"] -- "POST /mcp, no credential" --> EG["Substrate egress gateway (ate-system/atenet-egress)"]
+  OA["Other atespaces"] -- "no egress rule" --x EG
+  EG -- "POST /mcp + Actor JWT (8080)" --> PM[personal-mcp]
   subgraph T ["trusted: holds HOME_ASSISTANT_TOKEN"]
     PM -- "GET /.well-known + JWKS (8443)" --> IDP["Substrate IDP (ate-system/ate-idp-server)"]
     PM -- "GET /api/states + Bearer token (8123)" --> HA["Home Assistant (home-assistant/home-assistant)"]
@@ -22,8 +24,8 @@ flowchart LR
 Every control below is `staged off` with `replicas: 0` until activation.
 
 - **Zero external ingress (`staged off`).** The chart renders no `HTTPRoute`, `Gateway`, `SecurityPolicy`, `ReferenceGrant`, `Ingress`, or Cloudflare Tunnel resource. The `Service` template fails rendering if `service.type` is not `ClusterIP`. `projects/personal-mcp/chart/chart_test.py` checks these invariants on every build.
-- **Network isolation (`staged off`).** `CiliumNetworkPolicy` admits ingress to port 8080 only from pods labeled `app: atenet-egress` in namespace `ate-system`. Egress reaches only Home Assistant (`home-assistant/home-assistant:8123`) and Substrate's actor JWT issuer (`ate-system/ate-idp-server:8443`). CoreDNS egress comes from the cluster baseline policy.
-- **Caller authentication (`staged off`).** `/mcp` rejects any request with an `Origin` header (`403`) and verifies the Substrate actor JWT against `ACTOR_JWT_ISSUER`, `ACTOR_JWT_AUDIENCE` (`personal-mcp`), and the non-empty `ACTOR_JWT_ATESPACES` allowlist.
+- **Network isolation (`staged off`).** `CiliumNetworkPolicy` admits ingress to port 8080 only from pods labeled `app: atenet-egress` in namespace `ate-system`. Egress reaches only Home Assistant (`home-assistant/home-assistant:8123`) and Substrate's actor JWT issuer (`ate-system/ate-idp-server:8443`). CoreDNS egress comes from the cluster baseline policy. The gateway's own policy (`projects/home-cluster/platform/substrate/resources/network-policy.yaml`) reaches port 8080 and no other port of this service.
+- **Caller authentication (`staged off`).** `/mcp` rejects any request with an `Origin` header (`403`) and verifies the Substrate actor JWT against `ACTOR_JWT_ISSUER`, `ACTOR_JWT_AUDIENCE` (`personal-mcp`), and the non-empty `ACTOR_JWT_ATESPACES` allowlist. The deployment allows Bosun's homelab atespace only (`HOME-1936-1`). The Discord bridge gives the egress rule only to turns of the homelab server (`projects/factory/discord/mcp_servers.go`), so a turn of another server has no route and no valid token.
 - **Read-only Home Assistant access (`staged off`).** The client calls only `GET $HOME_ASSISTANT_URL/api/states` with redirects disabled. It exposes three read-only tools: `home_state`, `heating_status`, and `home_faults`.
 - **Output sanitization (`staged off`).** Every tool answer passes `RedactValue` to strip secret-shaped strings and secret-named attribute keys, then truncates at 48 KiB on a UTF-8 boundary.
 - **Admin port separation (`staged off`).** `/healthz` and `/readyz` listen only on port 9090, which the ClusterIP Service omits.
@@ -36,8 +38,9 @@ Decided and not yet live.
 
 | Direction | Tracks | State |
 | --- | --- | --- |
-| Activate `personal-mcp` after creating 1Password item `personal-mcp-home-assistant` and configuring `actorJwt.atespaces` | [HOME-1935](https://factory-plan.jomcgi.dev/factory/issue/HOME-1935) | `staged off` behind `replicas: 0` and `homeAssistant.onepassword.enabled: false` |
-| Allowlist Bosun homelab atespace to call `personal-mcp` | [HOME-1936](https://factory-plan.jomcgi.dev/factory/issue/HOME-1936) | `designed` |
+| Activate `personal-mcp` after creating 1Password item `personal-mcp-home-assistant` | [HOME-1935](https://factory-plan.jomcgi.dev/factory/issue/HOME-1935) | `staged off` behind `replicas: 0` and `homeAssistant.onepassword.enabled: false` |
+| Allowlist Bosun homelab atespace to call `personal-mcp` | [HOME-1936](https://factory-plan.jomcgi.dev/factory/issue/HOME-1936) | `staged off`: no turn runs in the homelab atespace until `serverAgents` routes the homelab server there |
+| Give Bosun's v2 turns an MCP client | [HOME-2501](https://factory-plan.jomcgi.dev/factory/issue/HOME-2501) | `designed` |
 | Add `SELECT`-only Trips and Grimoire readers | [HOME-1937](https://factory-plan.jomcgi.dev/factory/issue/HOME-1937) | `designed` |
 | Review any future external ingress proposal separately | [HOME-1938](https://factory-plan.jomcgi.dev/factory/issue/HOME-1938) | `designed` |
 

@@ -171,7 +171,10 @@ func DialATE(cfg ATEConfig) (*grpc.ClientConn, error) {
 // It satisfies OperatorAgent, SessionAgent, and SessionFinder; Stateless()
 // returns an Agent adapter for one-shot stateless turns.
 type DirectATERunner struct {
-	Pool               DirectAtePool
+	Pool DirectAtePool
+	// MCPServers names the cluster MCP servers that this runner's actors may
+	// call. Only wireServerAgents sets it, from Pool.MCPServersFor.
+	MCPServers         []string
 	Template           string
 	ATEClient          ateapi.ControlClient
 	Stream             *stream.Client
@@ -650,6 +653,13 @@ func (r *DirectATERunner) ensureActorEgressPolicy(ateCtx context.Context, atespa
 				},
 			},
 		})
+	}
+	for _, name := range r.MCPServers {
+		server, ok := mcpServers[name]
+		if !ok {
+			return fmt.Errorf("discord: actor %s/%s: unknown MCP server %q", atespace, actorName, name)
+		}
+		rules = append(rules, server.egressRule(domain))
 	}
 	_, err := r.ATEClient.CreateActorEgressPolicy(ateCtx, &ateapi.CreateActorEgressPolicyRequest{
 		Actor: &ateapi.ObjectRef{

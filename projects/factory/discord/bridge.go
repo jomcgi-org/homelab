@@ -98,6 +98,9 @@ type DirectAtePool struct {
 	Pool             string `json:"pool"`
 	Class            string `json:"class,omitempty"`
 	HermesCheckpoint bool   `json:"hermesCheckpoint,omitempty"`
+	// MCPServers names the cluster MCP servers (mcp_servers.go) for the
+	// Discord server that the atespace is named for.
+	MCPServers []string `json:"mcpServers,omitempty"`
 }
 
 // DirectAteConfig holds direct-ATE pool routing and artifacts metadata from policy.json.

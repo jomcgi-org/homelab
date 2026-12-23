@@ -7,6 +7,14 @@ import subprocess
 import yaml
 
 CHART_DIR = Path(__file__).parent
+APPLICATION = Path(
+    os.environ.get("APPLICATION_YAML", CHART_DIR.parent / "deploy" / "application.yaml")
+)
+BOSUN_VALUES = Path(
+    os.environ.get(
+        "BOSUN_VALUES", CHART_DIR.parents[1] / "bosun" / "deploy" / "values.yaml"
+    )
+)
 FORBIDDEN_INGRESS_KINDS = {
     "HTTPRoute",
     "GRPCRoute",
@@ -138,6 +146,8 @@ def test_staged_off_defaults_and_pod_security():
         "key": "token",
     }
     assert env["ACTOR_JWT_AUDIENCE"]["value"] == "personal-mcp"
+    # The binary refuses to start with an empty allowlist.
+    assert env["ACTOR_JWT_ATESPACES"]["value"] == ""
 
     # By default only the existing GHCR pull secret OnePasswordItem renders;
     # the new Home Assistant token item stays disabled until created in 1Password.
@@ -149,6 +159,31 @@ def test_staged_off_defaults_and_pod_security():
         "items",
         "ghcr-read-permissions",
     ]
+
+
+# invariant: HOME-1936-1
+def test_deployment_admits_only_bosuns_homelab_atespace(tmp_path):
+    helm = yaml.safe_load(APPLICATION.read_text())["spec"]["source"]["helm"]
+    values = tmp_path / "values.yaml"
+    values.write_text(yaml.safe_dump(helm["valuesObject"]))
+    docs = render("--values", str(values))
+
+    (dep,) = [doc for doc in docs if doc["kind"] == "Deployment"]
+    env = {
+        e["name"]: e.get("value")
+        for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]
+    }
+    admitted = env["ACTOR_JWT_ATESPACES"].split(",")
+    assert admitted == ["discord-1501965852042330302"]
+    assert not {doc["kind"] for doc in docs} & FORBIDDEN_INGRESS_KINDS
+
+    # Bosun opens the path from the same atespace and from no other pool.
+    pools = yaml.safe_load(BOSUN_VALUES.read_text())["pools"].values()
+    assert [
+        pool["namespace"]
+        for pool in pools
+        if "personal-mcp" in pool.get("mcpServers", [])
+    ] == admitted
 
 
 def test_onepassword_item_renders_when_enabled():

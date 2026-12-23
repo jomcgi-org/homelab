@@ -116,18 +116,24 @@ func wireServerAgents(log *slog.Logger, b *discord.Bridge, factory *directATEFac
 	clients := map[string]*discord.DirectATERunner{}
 	for guild, agent := range b.Config.ServerAgents {
 		key := agent.Namespace + "/" + agent.Name
+		pool := factory.poolByRef(agent.Namespace, agent.Name)
+		mcp := pool.MCPServersFor(guild)
 		c, ok := clients[key]
-		if !ok {
-			pool := factory.poolByRef(agent.Namespace, agent.Name)
+		if !ok || len(mcp) != 0 {
 			prefix := "channel"
 			if b.Config.SessionEpoch != "" {
 				prefix = "channel-" + b.Config.SessionEpoch
 			}
 			c = factory.runner(pool, prefix, 10*time.Minute)
-			clients[key] = c
+			c.MCPServers = mcp
+			// Servers share a runner only when it has no MCP servers.
+			if len(mcp) == 0 {
+				clients[key] = c
+			}
 		}
 		b.Servers[guild] = c
-		log.Info("server agent on", "guild", guild, "pool", key, "sessions", "per channel", "sessionEpoch", b.Config.SessionEpoch)
+		log.Info("server agent on", "guild", guild, "pool", key, "sessions", "per channel",
+			"sessionEpoch", b.Config.SessionEpoch, "mcpServers", mcp)
 	}
 }
 

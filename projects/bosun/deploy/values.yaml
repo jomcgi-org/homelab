@@ -91,6 +91,10 @@ pools:
     name: homelab
     class: interactive
     hermesCheckpoint: true
+    # personal-mcp admits this atespace only (HOME-1936; its allowlist is in
+    # projects/personal-mcp/deploy/application.yaml).
+    mcpServers:
+      - personal-mcp
     minReplicas: 0
     maxReplicas: 3
     scaleDown:

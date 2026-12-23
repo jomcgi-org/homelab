@@ -1,6 +1,6 @@
 # Cluster-internal, read-only Home Assistant MCP service.
 # Staged with replicas: 0 and homeAssistant.onepassword.enabled: false until
-# the 1Password item exists and allowed Substrate atespaces are configured.
+# the 1Password item exists. deploy/application.yaml names the permitted atespace.
 
 image:
   # Overwritten at build time by helm_chart(images = ...): published charts
@@ -10,8 +10,8 @@ image:
   digest: ""
   pullPolicy: IfNotPresent
 
-# Staged off by default until Joe creates the 1Password item and sets
-# actorJwt.atespaces.
+# Staged off by default until Joe creates the 1Password item (README.md,
+# "Activate after review").
 replicas: 0
 
 imagePullSecret:

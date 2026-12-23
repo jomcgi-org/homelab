@@ -12,12 +12,16 @@ streams from factory-artifacts (/v1/turns/{turn_id}/stream).
 {{- range $key := keys .Values.pools | sortAlpha }}
 {{- $p := index $.Values.pools $key }}
 {{- if $p.enabled }}
-{{- $_ := set $pools $key (dict
+{{- $pool := dict
   "atespace" $p.namespace
   "pool" $p.name
   "class" $p.class
   "hermesCheckpoint" ($p.hermesCheckpoint | default false)
-) }}
+}}
+{{- with $p.mcpServers }}
+{{- $_ := set $pool "mcpServers" . }}
+{{- end }}
+{{- $_ := set $pools $key $pool }}
 {{- end }}
 {{- end }}
 {{- $policy := merge (dict

@@ -1,7 +1,7 @@
 # Cluster-internal, read-only Home Assistant MCP service.
 # Staged with chart defaults (replicas: 0, homeAssistant.onepassword.enabled: false)
 # until Joe creates item personal-mcp-home-assistant in 1Password vault k8s-homelab
-# and enables replicas and actorJwt.atespaces here. Zero external ingress.
+# and enables both here. Zero external ingress.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -19,6 +19,13 @@ spec:
     targetRevision: 0.25.37
     helm:
       releaseName: personal-mcp
+      valuesObject:
+        actorJwt:
+          # The one permitted caller: Bosun's homelab atespace, pools.homelab in
+          # projects/bosun/deploy/values.yaml (HOME-1936).
+          # invariant: HOME-1936-1
+          atespaces:
+            - discord-1501965852042330302
   destination:
     server: https://kubernetes.default.svc
     namespace: personal-mcp
