@@ -69,7 +69,10 @@ remove: the hub's Cloudflare tunnel and the monitors for the hub health paths
 ## Bootstrap and rebuild
 
 The scripts run from node-1, with SSH and root access on the nodes.
-They are idempotent. The host firewall admits only the node IPs and the
+After a failure, correct the cause and run the step again. Step 3 stops when the
+cluster has an ArgoCD Application, because ArgoCD owns the cluster from then on.
+To restore or rotate the two 1Password Secrets after that, run step 3 with
+`--secrets-only`. The host firewall admits only the node IPs and the
 tailnet, so reach node-1 over Tailscale and run them there; another LAN
 machine cannot reach the nodes.
 
@@ -94,7 +97,8 @@ installs Cilium first, then creates the two 1Password bootstrap Secrets,
 installs Connect and ArgoCD from this repository's charts, and applies
 `factory-root-application.yaml`. From then on, merged changes under
 `projects/home-cluster/platform/` deploy automatically, and ArgoCD adopts the
-Cilium, Connect and ArgoCD installs.
+Cilium, Connect and ArgoCD installs. On a new cluster, `argocd-server` starts
+late: it waits for the trust bundle that the `edge` Application makes.
 
 For the HOME-463 rollout, wait for the collector DaemonSet with the audit
 pipeline to roll out. On each node, allocating the `/var/lib/ate` image
