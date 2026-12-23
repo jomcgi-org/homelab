@@ -9,6 +9,7 @@ import subprocess
 import pytest
 import yaml
 
+from consumer_dns_inventory import check_api_ports, check_static_policies
 
 PROJECTS = (
     Path(os.environ["TEST_SRCDIR"]) / os.environ["TEST_WORKSPACE"] / "projects"
@@ -17,33 +18,64 @@ PROJECTS = (
 )
 PLATFORM = PROJECTS / "home-cluster/platform"
 
+# Each file must hold an API server rule, so a file that moves fails the test.
+API_POLICIES = {
+    "factory/db/resources/network-policy.yaml",
+    "factory/temporal-db/resources/network-policy.yaml",
+    "grimoire/data/resources/policy.yaml",
+    "hindsight-discord/resources/network-policy.yaml",
+    "hindsight/resources/network-policy.yaml",
+    "home-cluster/platform/authentik/resources/network-policy.yaml",
+    "home-cluster/platform/cert-manager/resources/network-policy.yaml",
+    "home-cluster/platform/cfgate/resources/network-policy.yaml",
+    "home-cluster/platform/cloudnative-pg/resources/network-policy.yaml",
+    "home-cluster/platform/garage/resources/network-policy.yaml",
+    "home-cluster/platform/grafana/resources/network-policy.yaml",
+    "home-cluster/platform/kargo/resources/network-policy.yaml",
+    "home-cluster/platform/network-policy/resources/argocd.yaml",
+    "home-cluster/platform/network-policy/resources/kube-system.yaml",
+    "home-cluster/platform/network-policy/resources/onepassword.yaml",
+    "home-cluster/platform/otel-collector/resources/network-policy.yaml",
+    "home-cluster/platform/prometheus-adapter/resources/network-policy.yaml",
+    "home-cluster/platform/prometheus/resources/network-policy.yaml",
+    "home-cluster/platform/substrate/resources/network-policy.yaml",
+}
 
-def assert_api_ports(manifests):
-    matches = []
-    for doc in yaml.safe_load_all(manifests):
-        if not doc or doc.get("kind") not in {
-            "CiliumNetworkPolicy",
-            "CiliumClusterwideNetworkPolicy",
-        }:
-            continue
-        for spec in [doc.get("spec", {}), *doc.get("specs", [])]:
-            for rule in spec.get("egress", []):
-                if "kube-apiserver" in rule.get("toEntities", []):
-                    name = doc["metadata"]["name"]
-                    assert rule.get("toPorts") == [
-                        {"ports": [{"port": "6443", "protocol": "TCP"}]}
-                    ], name
-                    matches.append(name)
-    return matches
+
+def test_static_manifest_api_ports():
+    # CI runs the same check on the full checkout, also on undeclared files.
+    assert API_POLICIES <= check_static_policies(PROJECTS)
 
 
-def test_platform_manifest_api_ports():
-    matches = []
-    for path in PLATFORM.glob("*/resources/*.yaml"):
-        manifests = path.read_text()
-        if "kube-apiserver" in manifests:
-            matches.extend(assert_api_ports(manifests))
-    assert matches
+@pytest.mark.parametrize(
+    "ports",
+    [
+        None,
+        [],
+        [{"ports": [{"port": "443", "protocol": "TCP"}]}],
+        [{"ports": [{"port": "6443", "protocol": "ANY"}]}],
+        [
+            {"ports": [{"port": "6443", "protocol": "TCP"}]},
+            {"ports": [{"port": "443", "protocol": "TCP"}]},
+        ],
+    ],
+)
+@pytest.mark.parametrize("field", ["spec", "specs"])
+def test_other_api_ports_are_refused(tmp_path, ports, field):
+    rule = {"toEntities": ["world", "kube-apiserver"]}
+    if ports is not None:
+        rule["toPorts"] = ports
+    spec = {"endpointSelector": {}, "egress": [{"toEntities": ["host"]}, rule]}
+    policy = {
+        "kind": "CiliumClusterwideNetworkPolicy",
+        "metadata": {"name": "wide"},
+        field: spec if field == "spec" else [spec],
+    }
+    path = tmp_path / "new-project/deploy/policy.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text(yaml.safe_dump_all([[], {"kind": "Service"}, policy]))
+    with pytest.raises(ValueError, match="new-project/deploy/policy.yaml: wide"):
+        check_static_policies(tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -75,7 +107,7 @@ def test_rendered_api_ports(release, chart):
         ],
         text=True,
     )
-    assert assert_api_ports(rendered)
+    assert check_api_ports(rendered, release)
 
 
 def test_argocd_dns_matches_only_declared_destinations():

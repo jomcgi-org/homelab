@@ -9,6 +9,7 @@ py_test(
         "//projects/factory/chart",
         "//projects/factory/db/resources:network-policy.yaml",
         "//projects/factory/deploy:deploy_values",
+        "//projects/factory/temporal-db/resources:network-policy.yaml",
         "//projects/grimoire/data/resources:policy.yaml",
         "//projects/hindsight-discord/resources:network-policy.yaml",
         "//projects/hindsight/resources:network-policy.yaml",
@@ -33,6 +34,7 @@ py_test(
     ],
     env = {"HELM_BIN": "$(rootpath @multitool//tools/helm)"},
     deps = [
+        "//projects/home-cluster/platform/network-policy:consumer_dns_inventory_lib",
         "@pip//pytest",
         "@pip//pyyaml",
     ],
