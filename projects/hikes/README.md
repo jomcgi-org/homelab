@@ -54,7 +54,7 @@ After the rollout:
 
    Only the factory writer writes Garage `hikes`, and the hub writes no `walks-<sha256>.json` key. A key under `hikes/` is thus a factory generation. After the first refresh, `fetched_at` is later than the rollout.
 3. Check the refresh logs for fetch failures.
-4. Check the monthly `hikes-catalogue` Job log for `catalogue summary: pages=N skipped=N name=N URL=N coordinates=N distance=N ascent=N time=N`. A route can lack several fields. A failed route fetch counts as one skip. The Job exits non-zero before publication when more than half the unique route pages are skipped. Exactly half is allowed.
+4. Check the monthly `hikes-catalogue` Job log for `catalogue summary: pages=N skipped=N name=N URL=N coordinates=N distance=N ascent=N time=N`. A route can lack several fields. A failed route fetch counts as one skip. The Job exits non-zero before publication when more than half the unique route pages are skipped. Exactly half is allowed. It also stops when WalkHighlands refuses five pages in a row with HTTP 403 or 429, with waits of five minutes in all between them. The last generation then stays, and the Job tries once more.
 5. After a catalogue, count the routes that the snapshot has twice. Only a route that the crawl did not read can still be there twice:
 
    ```bash

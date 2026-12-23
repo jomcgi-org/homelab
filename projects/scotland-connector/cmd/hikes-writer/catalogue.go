@@ -1,10 +1,12 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"maps"
+	"net/http"
 	"net/url"
 	"os"
 	"regexp"
@@ -56,6 +58,11 @@ var (
 	fractions = strings.NewReplacer("¼", ".25", "½", ".5", "¾", ".75")
 )
 
+// walkingDay is the length of "1 day" on a route page.
+const walkingDay = 8
+
+// hours reads the longest time on a route page. A route of more than one day
+// has nights, so each of its days is 24 hours long and no single day holds it.
 func hours(s string) float64 {
 	s = strings.Split(strings.Split(strings.ToLower(s), "/")[0], " or ")[0]
 	parts := strings.Split(fractions.Replace(s), "-")
@@ -64,7 +71,11 @@ func hours(s string) float64 {
 		v, _ := strconv.ParseFloat(m[1], 64)
 		switch m[2][0] {
 		case 'd':
-			v *= 24
+			if v > 1 {
+				v *= 24
+			} else {
+				v *= walkingDay
+			}
 		case 'm':
 			v /= 60
 		}
@@ -286,6 +297,20 @@ func page(r io.Reader, base *url.URL, level int) ([]string, walk, error) {
 	return links, w, nil
 }
 
+// refusalLimit is how many pages in a row the site can refuse before the crawl
+// stops. A site that refuses this client does not want the other 2,000 requests.
+// A rate limit can end sooner, so the crawl waits refusalWait delays after the
+// first refusal, twice that after the second, and so on: five minutes in all.
+const (
+	refusalLimit = 5
+	refusalWait  = 60
+)
+
+func refused(err error) bool {
+	var status httpStatus
+	return errors.As(err, &status) && (status == http.StatusForbidden || status == http.StatusTooManyRequests)
+}
+
 // crawl is the result of one pass over the site.
 type crawl struct {
 	// routes has one entry for each canonical URL.
@@ -305,7 +330,7 @@ func crawlCatalogue(fetchPage func(string, func(io.Reader) error) error, delay t
 	listed := map[string]bool{}
 	complete := true
 	urls := []string{"https://www.walkhighlands.co.uk/"}
-	count, skipped := 0, 0
+	count, skipped, refusals := 0, 0, 0
 	missing := map[string]int{}
 	for level := 0; level <= 3; level++ {
 		seen := map[string]bool{}
@@ -354,7 +379,12 @@ func crawlCatalogue(fetchPage func(string, func(io.Reader) error) error, delay t
 				}
 				log.Printf("catalogue %s: %v", address, err)
 			}
-			time.Sleep(delay)
+			if !refused(err) {
+				refusals = 0
+			} else if refusals++; refusals == refusalLimit {
+				return crawl{}, fmt.Errorf("the site refused %d pages in a row: %w", refusals, err)
+			}
+			time.Sleep(delay * time.Duration(1+refusalWait*refusals))
 		}
 		urls = next
 	}
