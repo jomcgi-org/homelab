@@ -13,7 +13,7 @@ def _import(ctx):
             fail(listing.stderr)
         members = [path for path in listing.stdout.split("\n") if path.lstrip("./") in ["usr/local/bin/" + b for b in binaries]]
         if members:
-            result = ctx.execute(["tar", "xf", blob] + members)
+            result = ctx.execute(["tar", "--no-same-owner", "-xf", blob] + members)
             if result.return_code:
                 fail(result.stderr)
     ctx.file("BUILD.bazel", "exports_files(%s)" % repr(["usr/local/bin/" + b for b in binaries]))
