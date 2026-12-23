@@ -207,6 +207,108 @@ def test_refusals(chart, case):
     assert "factory-library: " + case["error"] in result.stderr
 
 
+@pytest.mark.parametrize(
+    "field,lowest,highest",
+    [
+        ("replicas", 0, 999_999_999),
+        ("backoffLimit", 0, 999_999_999),
+        ("activeDeadlineSeconds", 1, 9_223_372_036),
+        ("port", 1, 65_535),
+        ("runAsUser", 1, 2**31 - 1),
+        ("runAsGroup", 1, 2**31 - 1),
+    ],
+)
+def test_a_number_renders_unchanged_or_not_at_all(chart, field, lowest, highest):
+    accepted = [lowest, 1_000, highest]
+    # A quoted "010" became 8 replicas, and a quoted 2**63 became the UID 0.
+    outside = [lowest - 1, highest + 1, 2**63]
+    for value in [*accepted, *outside, str(2**63), 1.5, True, "8", "010"]:
+        config = values()
+        app = config["workloads"]["app"]
+        app["kind"] = "Deployment" if field == "replicas" else "Job"
+        if field == "port":
+            app["network"] = {"ingress": [{"peer": "edge", "port": value}]}
+        elif field in ("runAsUser", "runAsGroup"):
+            config["exceptions"] = [
+                {"workload": "app", "default": field, "reason": "ID", "value": value}
+            ]
+        else:
+            app[field] = value
+        result = render(chart, config)
+        if type(value) is not int or value not in accepted:
+            assert "factory-library: " in result.stderr, value
+            continue
+        docs = objects(result)
+        spec = docs[f"{app['kind']}/app"]["spec"]
+        rendered = {**spec, **spec["template"]["spec"]["securityContext"]}
+        if field == "port":
+            (rule,) = docs["CiliumNetworkPolicy/app"]["spec"]["ingress"]
+            rendered["port"] = int(rule["toPorts"][0]["ports"][0]["port"])
+        assert rendered[field] == value
+
+
+@pytest.mark.parametrize("name", ["on", "yes", "null", "123", "1e3", "0x1f"])
+def test_a_name_that_yaml_does_not_read_as_text_is_refused(chart, name):
+    config = values()
+    config["workloads"] = {name: config["workloads"]["app"]}
+    result = render(chart, config)
+    assert result.returncode != 0
+    assert "YAML does not read it as text" in result.stderr
+
+
+def test_a_cronjob_name_has_at_most_52_characters(chart):
+    """Kubernetes keeps 11 characters for the name of each Job."""
+    config = values()
+    job = {**config["workloads"]["app"], "kind": "CronJob", "schedule": "0 * * * *"}
+    config["workloads"] = {"a" * 52: job}
+    objects(render(chart, config))
+    config["workloads"] = {"a" * 53: job}
+    assert "must have at most 52 characters" in render(chart, config).stderr
+
+
+def test_an_item_path_renders_unchanged(chart):
+    """YAML reads " #" as the start of a comment, and the path named another item."""
+    config = bucket_config()
+    public = config["buckets"][0]["public"]
+    path = public["itemPath"] = public["itemPath"] + " #2: a"
+    config["secrets"] = {"pull": {"workload": "app", "onePassword": {"itemPath": path}}}
+    docs = objects(render(chart, config))
+    items = [doc["spec"] for doc in docs.values() if doc["kind"] == "OnePasswordItem"]
+    assert items == [{"itemPath": path}] * 2
+
+
+@pytest.mark.parametrize("end", [" ", "\n"])
+@pytest.mark.parametrize("place", ["secret", "mirror"])
+def test_an_item_path_that_ends_in_a_space_is_refused(chart, place, end):
+    """A block scalar (`itemPath: |`) ends in a newline, and names no item."""
+    config = bucket_config()
+    public = config["buckets"][0]["public"]
+    path = public["itemPath"] + end
+    if place == "mirror":
+        public["itemPath"] = path
+    else:
+        config["secrets"] = {
+            "pull": {"workload": "app", "onePassword": {"itemPath": path}}
+        }
+    result = render(chart, config)
+    assert result.returncode != 0
+    assert "without a space at the end" in result.stderr
+
+
+@pytest.mark.parametrize("default_deny", [True, False])
+def test_a_policy_without_rules_allows_nothing(chart, default_deny):
+    """Kubernetes refuses a policy that has neither ingress nor egress."""
+    config = values()
+    config["workloads"]["app"]["network"] = {"ingress": [], "egress": []}
+    if not default_deny:
+        config["exceptions"] = [
+            {"workload": "app", "default": "network.defaultDeny", "reason": "Migration"}
+        ]
+    spec = objects(render(chart, config))["CiliumNetworkPolicy/app"]["spec"]
+    assert (spec["ingress"], spec["egress"]) == ([{}], [{}])
+    assert ("enableDefaultDeny" in spec) == default_deny
+
+
 def generated_config():
     config = values()
     config["secrets"] = {
@@ -1379,6 +1481,10 @@ def test_source_prefix_refuses_anything_but_one_safe_segment(chart, prefix):
         (
             [{"bucket": "hikes", "r2Prefix": "hikes", "suspend": "yes"}],
             "public.sources suspend must be a boolean",
+        ),
+        (
+            [{"bucket": "hikes", "r2Prefix": "hikes", "retainPrevious": "false"}],
+            "public.sources retainPrevious must be a boolean",
         ),
         (
             [{"bucket": "hikes", "r2Prefix": "hikes", "manifestName": "index.json"}],

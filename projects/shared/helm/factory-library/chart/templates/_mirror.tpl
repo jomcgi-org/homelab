@@ -215,7 +215,9 @@ is one path segment, so a source cannot reach above or beside it. */}}
 {{- if or (not (kindIs "string" $prefix)) (not (regexMatch $segment $prefix)) -}}{{- fail "factory-library: public.sources r2Prefix must be one path segment of lowercase letters, digits and -" -}}{{- end -}}
 {{- if hasKey $seenSources (printf "prefix/%s" $prefix) -}}{{- fail "factory-library: public.sources r2Prefix values must be unique" -}}{{- end -}}
 {{- $_ := set $seenSources (printf "prefix/%s" $prefix) true -}}
-{{- if and (hasKey $source "suspend") (not (kindIs "bool" $source.suspend)) -}}{{- fail "factory-library: public.sources suspend must be a boolean" -}}{{- end -}}
+{{- range $field := list "suspend" "retainPrevious" -}}
+{{- if and (hasKey $source $field) (not (kindIs "bool" (index $source $field))) -}}{{- fail (printf "factory-library: public.sources %s must be a boolean" $field) -}}{{- end -}}
+{{- end -}}
 {{- if not (has (get $source "manifestName" | default "manifest.json") (list "manifest.json" "latest.json")) -}}{{- fail "factory-library: public.sources manifestName must be manifest.json or latest.json" -}}{{- end -}}
 {{- if hasKey $source "repairCacheKey" -}}
 {{- $key := $source.repairCacheKey -}}
@@ -224,7 +226,7 @@ is one path segment, so a source cannot reach above or beside it. */}}
 {{- $prefixes = append $prefixes $prefix -}}
 {{- end -}}
 {{- $path := get $public "itemPath" -}}
-{{- if or (not (kindIs "string" $path)) (and $path (not (regexMatch "^vaults/[^/]+/items/[^/]+$" $path))) -}}{{- fail "factory-library: public.itemPath must be vaults/<vault>/items/<item>" -}}{{- end -}}
+{{- if or (not (kindIs "string" $path)) (and $path (not (regexMatch "^vaults/[^/]+/items/[^/]*[^/\\s]$" $path))) -}}{{- fail "factory-library: public.itemPath must be vaults/<vault>/items/<item>, without a space at the end" -}}{{- end -}}
 {{/* rclone 1.76.0, upstream multi-platform index; see README for provenance. */}}
 {{- $image := $public.image | default (dict "repository" "docker.io/rclone/rclone" "digest" "sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466") -}}
 {{- include "factory-library.keys" (dict "path" "mirror image" "value" $image "allowed" (list "repository" "digest")) -}}
@@ -294,7 +296,7 @@ metadata:
     argocd.argoproj.io/sync-wave: "-2"
 type: Opaque
 spec:
-  itemPath: {{ .itemPath }}
+  itemPath: {{ .itemPath | quote }}
 {{- end }}
 {{ include "factory-library.cronjob" (dict "root" .root "name" $name "workload" $workload "mirror" true "suspend" (.suspend | default false)) }}
 {{- end -}}

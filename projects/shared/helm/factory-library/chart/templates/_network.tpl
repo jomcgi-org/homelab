@@ -2,8 +2,8 @@
 {{- $rule := .rule -}}
 {{- include "factory-library.keys" (dict "path" "network rule" "value" $rule "allowed" (list "peer" "fqdn" "port" "protocol")) -}}
 {{- $peer := required "factory-library: network peer name is required" $rule.peer -}}
-{{- $port := required (printf "factory-library: peer %s: an explicit port is required" $peer) $rule.port | toString -}}
-{{- if or (not (regexMatch "^[0-9]+$" $port)) (lt (int $port) 1) (gt (int $port) 65535) -}}
+{{- $port := required (printf "factory-library: peer %s: an explicit port is required" $peer) $rule.port | toJson -}}
+{{- if or (not (regexMatch "^[1-9][0-9]{0,4}$" $port)) (gt (int $port) 65535) -}}
 {{- fail (printf "factory-library: peer %s: port must be between 1 and 65535" $peer) -}}
 {{- end -}}
 {{- $protocol := $rule.protocol | default "TCP" -}}
@@ -80,6 +80,11 @@ spec:
   enableDefaultDeny:
     ingress: true
     egress: true
+  {{- end }}
+  {{- if not (or $network.ingress $network.egress) }}
+  {{- /* Kubernetes refuses a policy without a rule. An empty rule allows nothing. */}}
+  ingress: [{}]
+  egress: [{}]
   {{- end }}
   {{- range $direction := list "ingress" "egress" }}
   {{- with index $network $direction }}

@@ -12,7 +12,7 @@ Add this dependency to a service chart's `Chart.yaml`:
 ```yaml
 dependencies:
   - name: factory-library
-    version: "0.1.0"
+    version: "0.1.1" # The version in the library's Chart.yaml.
     repository: "file://../../shared/helm/factory-library/chart"
 ```
 
@@ -39,7 +39,10 @@ The named templates `factory-library.deployment`, `factory-library.cronjob`,
 renders its policy, optional Service and optional ServiceAccount. Use `all` for
 ordinary charts; it validates the entire exception list and also renders secrets.
 Workload names are stable Kubernetes DNS labels, not release-prefixed names.
-Do not reuse them in another release in the same namespace.
+Do not reuse them in another release in the same namespace. A CronJob name has
+at most 52 characters, because Kubernetes adds 11 characters for each Job. The
+library refuses a name that YAML reads as a number, a boolean or null, such as
+`123` or `on`.
 
 ## Values reference
 
@@ -84,14 +87,15 @@ exceptions: []
 | `image` | Optional shared image; each workload can instead set `image`. A repository without a tag and a `sha256:` digest with 64 lowercase hex digits are required. An injected `tag` is ignored. |
 | `workloads.<name>.kind` | `Deployment` (default), `CronJob` or `Job`. |
 | `containerName` | Defaults to the workload name. One container per workload. |
-| `replicas` | Deployment replicas, default 1; zero is preserved. |
+| `replicas` | Deployment replicas, a number from 0 to 999999999. Default 1. |
 | `schedule`, `concurrencyPolicy` | CronJob schedule is required. Concurrency defaults to `Forbid`; `Allow` and `Replace` are also accepted. |
 | `activeDeadlineSeconds` | Positive integer bounding total Job or CronJob run time in seconds. Defaults to 3600. Generated mirrors use their mirror deadline. |
-| `backoffLimit` | Job and CronJob retry count, default 3; zero is preserved. |
+| `backoffLimit` | Job and CronJob retry count, a number from 0 to 999999999. Default 3. |
 | `hook` | Jobs only: `Sync` or `PostSync`. Renders the Job as an Argo CD hook with `BeforeHookCreation,HookSucceeded` deletion, so it runs on every sync. Use it for a Job whose spec changes each release, such as a deploy or a post-deploy check; a plain Job's spec is immutable. |
 | `hookWave` | Optional integer for a Job hook's Argo CD sync wave. Higher waves wait for lower waves in the same phase to finish. |
 | `resources` | Kubernetes resource map. CPU and memory requests and a memory limit are mandatory. |
-| `command`, `args`, `env`, `ports` | Standard Kubernetes container fields. Secret environment variables use `valueFrom.secretKeyRef`. |
+| `command`, `args`, `env` | Standard Kubernetes container fields. Secret environment variables use `valueFrom.secretKeyRef`. |
+| `ports` | Container ports with `name`, `containerPort` and `protocol`. No host port. |
 | `readinessProbe`, `livenessProbe`, `startupProbe` | Standard Kubernetes probes; no probe is invented. |
 | `writablePaths` | List of `name`, `mountPath`, optional `sizeLimit` and `medium`. Each becomes an `emptyDir` and a mount. No host paths, arbitrary volumes or extra containers. |
 | `kubernetesApi` | Boolean, default false. True sets pod token automount and creates a dedicated ServiceAccount with the workload's name. It grants no RBAC. Declare API egress separately. |
@@ -113,7 +117,11 @@ seccomp and privilege escalation protection cannot be waived by this API.
 ## Peer catalogue
 
 Each workload gets a policy with `enableDefaultDeny.ingress` and `.egress` true.
-An empty list allows no traffic in that direction. Cilium allow policies are
+An empty list allows no traffic in that direction. A policy without any rule
+renders one empty rule for each direction, because Kubernetes refuses a policy
+that has neither direction. Cilium reads `enableDefaultDeny` only for a
+direction that has rules. In a policy with rules for one direction, the
+factory's cluster-wide baseline denies the other. Cilium allow policies are
 additive: the factory's cluster-wide baseline still allows DNS to CoreDNS;
 the library does not expand that allowance. An ingress declaration grants only
 the receiving side; a remote peer may also need an egress rule, and vice versa.
@@ -450,6 +458,8 @@ A source mirror's copy, R2 listing, manifest upload and deletes name
 The root sync adds `--exclude '/<r2Prefix>/**'` for each source. rclone does
 not delete excluded objects. The library derives these excludes in the same
 render, so a source prefix that the root sync does not exclude cannot exist.
+When you remove a source, the next root run deletes the objects under its
+prefix. To stop a source and keep its public data, set `suspend: true`.
 `public.r2Prefix` and `public.excludePrefixes` are unsupported fields. One
 chart pin controls the excludes and the source mirrors together. The
 Garage writer of the root bucket must not use a source prefix as a key
@@ -488,7 +498,7 @@ exceptions:
 
 | Default name | Effect |
 | --- | --- |
-| `runAsUser`, `runAsGroup` | Set `value` to a positive numeric UID/GID; root remains prohibited. |
+| `runAsUser`, `runAsGroup` | Set `value` to a UID/GID from 1 to 2147483647; root remains prohibited. |
 | `readOnlyRootFilesystem` | Sets this field to false. Prefer a declared `emptyDir` when possible. |
 | `network.world`, `network.0.0.0.0/0`, `network.::/0` | Allows that exact peer, still with an explicit port. |
 | `network.fqdn:<pattern>` | Allows only that exact wildcard FQDN pattern, still named and port-scoped. |
