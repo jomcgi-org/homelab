@@ -278,10 +278,11 @@ counts 1, a moonlit one 1 minus the moon's lit fraction.
 - **unknown** when the hourly forecast ends before the night does and what is
   forecast is not already a go.
 
-The stars snapshot lists at most 25 clear hours per site, earliest first. A
-night past the end of a capped site's list is **unknown** unless it is
-already a go: its later hours were left out of the snapshot, not forecast
-cloudy.
+An answer counts every clear hour up to 48 hours after the fetch of a site. When
+the full snapshot is not available, it uses the public one, which lists at most
+the first 25 clear hours of a site. A night past the end of such a list is
+**unknown** unless it is already a go: its later hours were left out of the
+snapshot, not forecast cloudy.
 
 `clear_from` and `clear_until` bound the night's clear-dark hours (its
 clear-twilight hours when none is dark), which may have gaps.

@@ -37,6 +37,10 @@ workloads:
       limits:
         memory: 512Mi
     env:
+    # The Scotland connector reads every clear hour of a site from an object of
+    # its own. Without it, it reads the 25 hours of the web card (HOME-1540).
+    - name: STARS_PUBLISH_CONNECTOR_SITES
+      value: 'true'
     - name: STATE_AWS_ENDPOINT_URL
       valueFrom:
         secretKeyRef:

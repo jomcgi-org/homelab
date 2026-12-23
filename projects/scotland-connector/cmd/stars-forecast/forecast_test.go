@@ -495,3 +495,11 @@ func TestConnectorGridSize(t *testing.T) {
 		t.Fatalf("grid snapshot with encoder newlines: %d bytes", size)
 	}
 }
+
+// The connector reads at most 64 MiB of an object, so a larger one must stop the
+// run before its upload.
+func TestFullObjectHasALimit(t *testing.T) {
+	if _, err := dataset(t.Context(), bucket{}, "connector-sites", nil, []string{strings.Repeat("a", 64<<20)}); err == nil || !strings.Contains(err.Error(), "64 MiB") {
+		t.Fatal(err)
+	}
+}
