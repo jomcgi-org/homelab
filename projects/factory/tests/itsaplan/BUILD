@@ -21,7 +21,6 @@ py_test(
         "token-usage.test.ts",
         "upserts.test.ts",
         "//projects/factory/chart:deferred_adapter",
-        "//projects/factory/chart:files/leaderboard.sql",
         "//projects/factory/connector/itsaplan:delivered_usage_report",
         "//projects/factory/connector/migrations:sql",
         "//projects/factory/tests/itsaplan/decisionprobe",

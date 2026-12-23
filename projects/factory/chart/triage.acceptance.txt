@@ -1,1 +1,0 @@
-TRIAGE-1 Every proposed action passes the schedule allowlist and snapshot checks.

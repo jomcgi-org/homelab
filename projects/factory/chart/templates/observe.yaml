@@ -12,8 +12,8 @@ bosun_reader for the routed agents, which row security keeps from
 gloves-off rows, and bosun_gloves_reader for the gloves-off agent's
 atespace. The verified caller picks the login.
 ci_log reads BuildBuddy CI logs (HOME-566) when observe.buildbuddy.enabled
-is set; it uses connector.buildbuddy's host and 1Password item, and only
-this pod and the connector mount the key.
+is set; it uses the host and 1Password item there, and only this pod mounts
+the key.
 
 Callers are the actors of the routed server agents and of the gloves-off
 agent (toolsFrom), as for bosun-history; the coders of repositories with
@@ -109,7 +109,7 @@ spec:
 {{- end }}
 {{- if $bb }}
 ---
-# BuildBuddy's API key for ci_log; the same item the connector mounts.
+# BuildBuddy's API key for ci_log.
 apiVersion: onepassword.com/v1
 kind: OnePasswordItem
 metadata:

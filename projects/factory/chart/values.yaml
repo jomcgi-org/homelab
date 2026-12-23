@@ -9,7 +9,6 @@ substrate:
   credentialProvider:
     secretReaderBinding: true
     serviceAccount: k8s-credential-provider
-    clusterRole: k8s-credential-provider-secret-reader
 
 networkPolicy:
   cilium: true

@@ -90,8 +90,8 @@ and metrics. This pod holds the provider and author App credentials.
 {{- $_ := set $config.github "appIdFile" "/etc/factory-github-app/app-id" }}
 {{- end }}
 {{- $configYAML := toYaml $config }}
-# The broker's namespace, shared with the connector. Kept: it holds the Codex
-# grant, the only copy of a rotating refresh token.
+# The broker's namespace, shared with itsaplan and the v2 control plane. Kept:
+# it holds the Codex grant, the only copy of a rotating refresh token.
 apiVersion: v1
 kind: Namespace
 metadata:
