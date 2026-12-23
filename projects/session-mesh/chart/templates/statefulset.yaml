@@ -1,5 +1,9 @@
 {{- $tls := .Values.cluster.distributionTls }}
 {{- $meter := .Values.extensions.meter }}
+{{- $image := printf "%s:%s" .Values.image.repository .Values.image.tag }}
+{{- with .Values.image.digest }}
+{{- $image = printf "%s@%s" $.Values.image.repository . }}
+{{- end }}
 {{- if ne (mod .Values.cluster.netTicktimeMs 1000) 0 }}
 {{- fail "cluster.netTicktimeMs must be a whole number of seconds" }}
 {{- end }}
@@ -24,13 +28,16 @@ spec:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
     spec:
       serviceAccountName: {{ include "session-mesh.fullname" . }}
+      automountServiceAccountToken: false
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       {{- if $tls.enabled }}
       initContainers:
         - name: distribution
-          image: {{ printf "%s:%s" .Values.image.repository .Values.image.tag | quote }}
+          image: {{ $image | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           command: ["/opt/session_mesh/bin/session_mesh", "eval"]
@@ -64,8 +71,10 @@ spec:
       {{- end }}
       containers:
         - name: session-mesh
-          image: {{ printf "%s:%s" .Values.image.repository .Values.image.tag | quote }}
+          image: {{ $image | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           ports:

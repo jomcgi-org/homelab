@@ -10,6 +10,7 @@ spec:
     matchLabels:
       {{- include "session-mesh.selector" . | nindent 6 }}
   policyTypes: [Ingress]
+  {{- if gt (int .Values.replicaCount) 0 }}
   ingress:
     - from:
         - podSelector: {}
@@ -24,4 +25,7 @@ spec:
         - port: epmd
         - port: distribution
     {{- end }}
+  {{- else }}
+  ingress: []
+  {{- end }}
 {{- end }}

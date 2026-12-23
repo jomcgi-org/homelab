@@ -114,6 +114,7 @@ py_test(
         "//projects/jomcgi-site/deploy:factory_render_inputs",
         "//projects/personal-mcp/deploy:factory_render_inputs",
         "//projects/scotland-connector/deploy:factory_render_inputs",
+        "//projects/session-mesh/deploy:factory_render_inputs",
         "//projects/stars-forecast/deploy:factory_render_inputs",
         "@multitool//tools/kustomize",
     ],

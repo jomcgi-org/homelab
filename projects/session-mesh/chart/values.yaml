@@ -2,7 +2,10 @@ replicaCount: 3
 image:
   repository: ghcr.io/jomcgi-org/ate-mesh
   tag: "0.1.0"
+  # The published chart gets its repository and digest from the image build.
+  digest: ""
   pullPolicy: IfNotPresent
+imagePullSecrets: []
 service:
   port: 4000
   epmdPort: 4369
@@ -58,5 +61,12 @@ securityContext:
   allowPrivilegeEscalation: false
   readOnlyRootFilesystem: true
   capabilities: { drop: ["ALL"] }
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
 podDisruptionBudget: { enabled: true, minAvailable: 2 }
 networkPolicy: { enabled: true }
