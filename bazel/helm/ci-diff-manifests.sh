@@ -149,8 +149,9 @@ main() {
 	# build must be reported AS a build failure, never fall through to the
 	# missing-tool error below.
 	TOOL_BUILD_LOG="$TMPDIR_BASE/tool-build.log"
+	BAZEL_CONFIG="${BAZEL_CONFIG:-ci}"
 	TOOL_LABELS=(@multitool//tools/{kustomize,helm,dyff,gh,yq})
-	if ! bazel build "${TOOL_LABELS[@]}" --config=ci >"$TOOL_BUILD_LOG" 2>&1; then
+	if ! bazel build "${TOOL_LABELS[@]}" "--config=${BAZEL_CONFIG}" >"$TOOL_BUILD_LOG" 2>&1; then
 		echo "ERROR: tool build FAILED (bazel exited non-zero), full output:"
 		cat "$TOOL_BUILD_LOG"
 		exit 1
@@ -173,7 +174,7 @@ main() {
 		EXEC_ROOT="$(dirname "$(dirname "$(readlink "$BAZEL_BIN")")")"
 	fi
 	# One query for all tools: each Bazel command takes up to two seconds here.
-	TOOL_FILES=$(bazel cquery --config=ci --output=files "set(${TOOL_LABELS[*]})" 2>/dev/null || true)
+	TOOL_FILES=$(bazel cquery "--config=${BAZEL_CONFIG}" --output=files "set(${TOOL_LABELS[*]})" 2>/dev/null || true)
 
 	resolve_tool() {
 		local rel
@@ -222,7 +223,7 @@ main() {
 			ls -la "$BAZEL_BIN" || true
 			find -L "$BAZEL_BIN/external" -maxdepth 3 -name "*$lower_name*" || true
 			echo "--- cquery said ---"
-			bazel cquery --config=ci --output=files "@multitool//tools/$lower_name" || true
+			bazel cquery "--config=${BAZEL_CONFIG}" --output=files "@multitool//tools/$lower_name" || true
 			exit 1
 		fi
 		echo "  $tool_name: $tool_path"
