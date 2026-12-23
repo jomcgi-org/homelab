@@ -9,15 +9,24 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 )
 
-// ErrConflict is returned when factory-artifacts responds with HTTP 409 Conflict,
-// which is always fatal and non-retryable.
-var ErrConflict = errors.New("artifact conflict (HTTP 409)")
+// errRefused marks an answer that the same request always gets, so it is fatal.
+// ErrConflict is the one for HTTP 409, and errNotFound the one for HTTP 404.
+var (
+	errRefused  = errors.New("refused")
+	errNotFound = fmt.Errorf("%w (HTTP 404)", errRefused)
+	ErrConflict = fmt.Errorf("%w: artifact conflict (HTTP 409)", errRefused)
+)
+
+// startWindow is how long a turn waits for factory-artifacts before its model
+// starts.
+const startWindow = 5 * time.Minute
 
 // actorJWTPlaceholder is sent on every outbound factory-artifacts request so
 // Substrate's atenet-egress replaces Authorization via replace_headers with a
@@ -30,8 +39,8 @@ const actorJWTPlaceholder = "Bearer actor-jwt"
 type ArtifactsClient struct {
 	baseURL    string
 	httpClient *http.Client
-	maxRetries int
 	retryBase  time.Duration
+	giveUp     time.Time // the end of the retries in an outage
 }
 
 // NewArtifactsClient constructs an outbound client for baseURL.
@@ -50,8 +59,8 @@ func NewArtifactsClient(baseURL string, httpClient *http.Client) (*ArtifactsClie
 	return &ArtifactsClient{
 		baseURL:    trimmed,
 		httpClient: httpClient,
-		maxRetries: 4,
 		retryBase:  250 * time.Millisecond,
+		giveUp:     time.Now().Add(startWindow),
 	}, nil
 }
 
@@ -91,7 +100,7 @@ func (c *ArtifactsClient) GetInput(ctx context.Context, name string, dst io.Writ
 	}
 	endpoint := c.baseURL + "/v1/inputs/" + escapePathSegments(cleanName)
 
-	var found bool
+	var data []byte
 	err = c.doWithRetry(ctx, func() (*http.Request, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 		if err != nil {
@@ -100,18 +109,18 @@ func (c *ArtifactsClient) GetInput(ctx context.Context, name string, dst io.Writ
 		req.Header.Set("Authorization", actorJWTPlaceholder)
 		return req, nil
 	}, func(resp *http.Response) error {
-		if resp.StatusCode == http.StatusNotFound {
-			found = false
-			return nil
-		}
-		found = true
-		_, copyErr := io.Copy(dst, resp.Body)
-		return copyErr
+		var readErr error
+		data, readErr = io.ReadAll(resp.Body)
+		return readErr
 	})
+	if errors.Is(err, errNotFound) {
+		return false, nil
+	}
 	if err != nil {
 		return false, fmt.Errorf("GET /v1/inputs/%s: %w", cleanName, err)
 	}
-	return found, nil
+	_, err = dst.Write(data)
+	return true, err
 }
 
 // PostEvent sends one incremental stream event to POST /v1/events.
@@ -162,8 +171,8 @@ func (c *ArtifactsClient) PostProgress(ctx context.Context, report ProgressRepor
 	return fmt.Errorf("POST /v1/progress status %d", resp.StatusCode)
 }
 
-// PutBlob uploads data to PUT /v1/blobs/{name} with X-Content-SHA256, retrying
-// transient 5xx responses and failing immediately on HTTP 409 Conflict.
+// PutBlob uploads data to PUT /v1/blobs/{name} with X-Content-SHA256. It waits
+// through an outage, and fails immediately on HTTP 409 Conflict.
 func (c *ArtifactsClient) PutBlob(ctx context.Context, name string, data []byte) (string, error) {
 	cleanName, err := ValidateRelativePath(name)
 	if err != nil {
@@ -222,52 +231,54 @@ func (c *ArtifactsClient) Commit(ctx context.Context, manifest Manifest) error {
 	return nil
 }
 
+// doWithRetry sends a request until factory-artifacts takes or refuses it. Each
+// other end can be an outage, so it tries again until giveUp.
 func (c *ArtifactsClient) doWithRetry(ctx context.Context, buildReq func() (*http.Request, error), onSuccess func(*http.Response) error) error {
-	var lastErr error
-	attempts := c.maxRetries + 1
-	if attempts < 1 {
-		attempts = 1
-	}
-	for attempt := 0; attempt < attempts; attempt++ {
+	for attempt := 0; ; attempt++ {
 		req, err := buildReq()
 		if err != nil {
 			return err
 		}
-		resp, err := c.httpClient.Do(req)
-		if err != nil {
-			lastErr = err
-			if attempt < attempts-1 && ctx.Err() == nil {
-				sleepWithContext(ctx, c.backoff(attempt))
-				continue
-			}
-			return lastErr
-		}
-
-		// Allow 2xx and 404 (handled by caller for optional inputs).
-		if (resp.StatusCode >= 200 && resp.StatusCode < 300) || resp.StatusCode == http.StatusNotFound {
-			err := onSuccess(resp)
-			_ = resp.Body.Close()
+		err = c.send(req, onSuccess)
+		if err == nil || errors.Is(err, errRefused) {
 			return err
 		}
-
-		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		_ = resp.Body.Close()
-
-		if resp.StatusCode == http.StatusConflict {
-			return fmt.Errorf("%w: %s", ErrConflict, strings.TrimSpace(string(errBody)))
+		wait := c.backoff(attempt)
+		if ctx.Err() != nil || time.Now().Add(wait).After(c.giveUp) {
+			return err
 		}
-		if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
-			lastErr = fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(errBody)))
-			if attempt < attempts-1 && ctx.Err() == nil {
-				sleepWithContext(ctx, c.backoff(attempt))
-				continue
-			}
-			return lastErr
+		if attempt == 0 {
+			log.Printf("turn-agent: trying again until %s: %v", c.giveUp.UTC().Format(time.RFC3339), err)
 		}
-		// Other 4xx errors are non-retryable.
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(errBody)))
+		sleepWithContext(ctx, wait)
 	}
-	return lastErr
+}
+
+func (c *ArtifactsClient) send(req *http.Request, onSuccess func(*http.Response) error) error {
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return onSuccess(resp)
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	detail := strings.TrimSpace(string(raw))
+	switch resp.StatusCode {
+	case http.StatusConflict:
+		return fmt.Errorf("%w: %s", ErrConflict, detail)
+	case http.StatusNotFound:
+		return fmt.Errorf("%w: %s", errNotFound, detail)
+	case http.StatusRequestTimeout, http.StatusTooManyRequests:
+	case http.StatusUnauthorized:
+		// The gateway adds the token, so the turn has no fault in this.
+	default:
+		if resp.StatusCode < 500 {
+			return fmt.Errorf("%w (HTTP %d): %s", errRefused, resp.StatusCode, detail)
+		}
+	}
+	return fmt.Errorf("HTTP %d: %s", resp.StatusCode, detail)
 }
 
 func (c *ArtifactsClient) backoff(attempt int) time.Duration {
@@ -275,11 +286,7 @@ func (c *ArtifactsClient) backoff(attempt int) time.Duration {
 	if base <= 0 {
 		base = 250 * time.Millisecond
 	}
-	d := base << attempt
-	if d > 5*time.Second {
-		return 5 * time.Second
-	}
-	return d
+	return min(base<<min(attempt, 10), 5*time.Second)
 }
 
 func sleepWithContext(ctx context.Context, d time.Duration) {

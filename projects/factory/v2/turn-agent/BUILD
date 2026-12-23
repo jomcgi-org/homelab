@@ -31,6 +31,7 @@ go_binary(
 go_test(
     name = "turn-agent_test",
     srcs = [
+        "client_test.go",
         "turn_agent_test.go",
         "validator_test.go",
     ],
