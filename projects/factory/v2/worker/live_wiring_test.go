@@ -14,6 +14,9 @@ import (
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
 
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/intsec"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/schedules"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/workflows"
@@ -547,6 +550,101 @@ func TestLiveBrokerQuotaGuardrailsSkipBeforeDispatch(t *testing.T) {
 	}
 }
 
+func TestLiveAgentPassStatusNeedsManifest(t *testing.T) {
+	code, manifest := http.StatusOK, `{"exit_code":1}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(code)
+		_, _ = w.Write([]byte(manifest))
+	}))
+	defer srv.Close()
+	backend := &liveAgentPassBackend{Artifacts: &review.HTTPArtifactsStore{BaseURL: srv.URL}}
+	in := schedules.ApplyAgentPassInput{TurnID: "t1", Outcome: "succeeded"}
+
+	if got, err := backend.ApplyOutcome(context.Background(), schedules.PassSpec{}, in); err != nil || got.Status != "failed" {
+		t.Errorf("a turn with exit code 1: %+v, %v, want failed", got, err)
+	}
+	code = http.StatusServiceUnavailable
+	if got, err := backend.ApplyOutcome(context.Background(), schedules.PassSpec{}, in); err == nil {
+		t.Errorf("an outage gave %+v, want an error and another attempt", got)
+	}
+	code = http.StatusNotFound
+	if got, err := backend.ApplyOutcome(context.Background(), schedules.PassSpec{}, in); err != nil || got.Status != "completed" {
+		t.Errorf("a turn without a manifest: %+v, %v, want its outcome", got, err)
+	}
+}
+
+// The first attempt of an apply files the ticket, and the next one finds it. Both
+// write the key of the ticket into the same record.
+func TestLiveHomeFixTrackerGivesTheKeyOfTheIssue(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		const issue = `{"id":9001,"identifier":"HOME-2501"}`
+		switch r.Method + " " + r.URL.Path {
+		case "PUT /projects/HOME/factory-proposals/intsec-fix-t-1":
+			_, _ = w.Write([]byte(`{"id":9001,"created":true}`))
+		case "GET /issues/9001":
+			_, _ = w.Write([]byte(issue))
+		case "GET /projects/HOME/issues/search":
+			_, _ = w.Write([]byte("[" + issue + "]"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	fixes := &liveHomeFixTracker{REST: &liveItsaplanREST{BaseURL: srv.URL}, Keyed: &author.ItsaplanClient{BaseURL: srv.URL}}
+
+	filed, err := fixes.CreateNeutralIssue(context.Background(), intsec.NeutralHomeTicket{Ref: "t-1", Title: "Harden the parser"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := fixes.FindByRef(context.Background(), "HOME", "t-1")
+	if err != nil || filed != "HOME-2501" || found != filed {
+		t.Errorf("filed %q, then found %q (%v), want HOME-2501 for both", filed, found, err)
+	}
+}
+
+// A comment that the list does not show can be the triage record of a finding, and
+// then the finding costs another turn.
+func TestLiveIntsecTrackerReadsTheWholeFeed(t *testing.T) {
+	const more = `{"items":[{"body":"a note"}],"nextCursor":{"id":5}}`
+	for name, tc := range map[string]struct {
+		feed func(page int) string // "" is an outage
+		want int                   // the comments, or -1 for an error
+	}{
+		"the last page has no cursor":  {func(int) string { return `{"items":[{"body":"a note"},{"body":" "}]}` }, 1},
+		"an outage at the second page": {func(page int) string { return map[int]string{1: more}[page] }, -1},
+		"a feed without an end":        {func(int) string { return more }, -1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pages := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/projects/INTSEC":
+					_, _ = w.Write([]byte(`{"labels":[{"id":1,"name":"semgrep-sync"}]}`))
+				case "/projects/INTSEC/issues":
+					_, _ = w.Write([]byte(`[{"id":77,"identifier":"INTSEC-77","labelIds":[1]}]`))
+				case "/issues/77/feed":
+					pages++
+					if page := tc.feed(pages); page != "" {
+						_, _ = w.Write([]byte(page))
+						return
+					}
+					http.Error(w, "down", http.StatusServiceUnavailable)
+				}
+			}))
+			defer srv.Close()
+			tr := &liveIntsecTracker{REST: &liveItsaplanREST{BaseURL: srv.URL}}
+			got := -1
+			issues, err := tr.ListOpenSyncIssues(context.Background(), "INTSEC", "semgrep-sync")
+			if err == nil && len(issues) == 1 {
+				got = len(issues[0].Comments)
+			}
+			if got != tc.want || (err != nil) != (tc.want < 0) {
+				t.Errorf("got %d comments after %d pages (%v), want %d", got, pages, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestLiveIntsecTrackerAndSessionMergeFactoryOwnership(t *testing.T) {
 	keyFile := filepath.Join(t.TempDir(), "apiKey")
 	if err := os.WriteFile(keyFile, []byte("k-intsec\n"), 0o600); err != nil {
@@ -558,9 +656,15 @@ func TestLiveIntsecTrackerAndSessionMergeFactoryOwnership(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/projects/INTSEC":
 			_, _ = w.Write([]byte(`{"labels":[{"id":1,"name":"semgrep-sync"},{"id":2,"name":"intsec-dismissed"}]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/projects/INTSEC/issues":
-			_, _ = w.Write([]byte(`[{"id":77,"identifier":"INTSEC-77","description":"Semgrep finding ID: sast/101\n","labelIds":[1],"comments":[{"body":"prior note"}]}]`))
+			_, _ = w.Write([]byte(`[{"id":77,"identifier":"INTSEC-77","description":"Semgrep finding ID: sast/101\n","labelIds":[1]}]`))
+		case r.Method == http.MethodGet && r.URL.Path == "/issues/77/feed" && r.URL.Query().Get("filter") == "comments":
+			if r.URL.Query().Get("cursor") == "" {
+				_, _ = w.Write([]byte(`{"items":[{"kind":"comment","body":"a note"}],"nextCursor":{"ts":"2026-12-16T00:00:00Z","id":5}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"items":[{"kind":"comment","body":"INTSEC triage v1 finding=sast/101 verdict=real outcome=filed"}],"nextCursor":null}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/issues/77":
-			_, _ = w.Write([]byte(`{"id":77,"identifier":"INTSEC-77","description":"Semgrep finding ID: sast/101\n","labelIds":[1],"labels":[{"id":1,"name":"semgrep-sync"}],"comments":[{"body":"prior note"}]}`))
+			_, _ = w.Write([]byte(`{"id":77,"identifier":"INTSEC-77","description":"Semgrep finding ID: sast/101\n","labelIds":[1],"labels":[{"id":1,"name":"semgrep-sync"}]}`))
 		case r.Method == http.MethodPatch && r.URL.Path == "/issues/77":
 			var body struct {
 				LabelIDs []int64 `json:"labelIds"`
@@ -584,12 +688,15 @@ func TestLiveIntsecTrackerAndSessionMergeFactoryOwnership(t *testing.T) {
 	if err != nil || len(issues) != 1 {
 		t.Fatalf("ListOpenSyncIssues = (%+v, %v)", issues, err)
 	}
-	if issues[0].Description == "" || len(issues[0].Comments) != 1 {
-		t.Fatalf("expected Description and Comments populated, got %+v", issues[0])
+	if issues[0].Description == "" || len(issues[0].Comments) != 2 {
+		t.Fatalf("got %+v, want the description and the comments of both pages", issues[0])
 	}
 	got, err := tr.GetIssue(context.Background(), 77)
-	if err != nil || got.Description == "" || len(got.Comments) != 1 {
+	if err != nil || got.Description == "" {
 		t.Fatalf("GetIssue = (%+v, %v)", got, err)
+	}
+	if gone, err := tr.GetIssue(context.Background(), 78); err != nil || gone != nil {
+		t.Fatalf("GetIssue of a deleted issue = (%+v, %v), want none", gone, err)
 	}
 	if err := tr.AddLabel(context.Background(), 77, "intsec-dismissed"); err != nil {
 		t.Fatalf("AddLabel: %v", err)

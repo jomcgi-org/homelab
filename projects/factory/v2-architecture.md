@@ -138,8 +138,8 @@ sequenceDiagram
 4. **Seed boot rules (KVM pools):** a seed boots offline and holds no credential. Before the checkpoint it checks its open files: descriptors 0 to 3 and those of the Go runtime, and no TCP or UDP socket. It then waits on `/proc/gvisor/checkpoint`. The child serves `/healthz` on port 80 after the restore.
 5. **Live streams:** in an interactive turn, `turn-agent` sends text, thought, tool and usage events to `POST /v1/events`. `t3-ate-bridge` and `discord-bridge` read them from `GET /v1/turns/{turn_id}/stream`.
 6. **One actor and one commit for each turn:** a grant binds one actor UID, and the first `POST /v1/commit` wins. The same commit again returns the first receipt, and another content gets HTTP 409.
-7. **Orphan sweep:** the `orphan-sweep` pass deletes each actor that no open grant owns. It skips seeds and actors younger than 90 seconds, and reads the grants a second time before it deletes. It covers the Systrap atespaces that `author-runner` can edit. The lifetime limit ends a lost coder or reviewer child. Nothing ends a lost INTSEC actor.
-8. **Outage of `factory-artifacts`:** `turn-agent` tries each input, upload and commit again until `factory-artifacts` takes or refuses it. It stops five minutes after its start if the model did not run yet, or ten minutes after the time of the turn. The workflow waits 30 minutes for the commit of an author turn, and 15 minutes for the commit of a review. A run loses a turn whose commit comes later.
+7. **Orphan sweep:** the `orphan-sweep` pass deletes each actor that no open grant owns. It skips seeds and actors younger than 90 seconds, and reads the grants a second time before it deletes. It covers the Systrap atespaces that `author-runner` can edit. The lifetime limit ends a lost coder or reviewer child. An INTSEC pass deletes the lost actors of its own atespace before it starts.
+8. **Outage of `factory-artifacts`:** `turn-agent` tries each input, upload and commit again until `factory-artifacts` takes or refuses it. It stops five minutes after its start if the model did not run yet, or ten minutes after the time of the turn. The workflow waits 30 minutes for the commit of an author turn, and 15 minutes for the commit of a review. A pass waits 10 minutes longer than the time of its turn. A run loses a turn whose commit comes later.
 
 ## Bundles and native session resume
 
@@ -271,6 +271,10 @@ stateDiagram-v2
 
 A pass of the `factory` namespace starts no turn while its provider is above the quota limit in `deploy/values.yaml`.
 
+- **Outages and full pools:** a pass with a model turn waits up to 24 hours for its preparation and again for its apply. It waits up to one hour for its grant, its inputs, its actor and a free worker. Its schedule starts no second run in that time.
+- **Limits:** Temporal ends such a run after 72 hours, and a run of a control-plane pass after one hour.
+- **Pause:** a person can pause a schedule in Temporal. A worker that starts keeps that pause, and the setting `v2.schedules.paused` does not end it.
+
 ## Grants and keyed upserts
 
 Each turn has one row in `factory_v2.turn_grant` with its atespace, actor name, actor UID, model allowlist and limits.
@@ -321,7 +325,7 @@ Delete a row when its work is live.
 | Tracker runs | Each delegation leaves a `pending` agent run, and the page Agent runs has no phase data | HOME-2521 |
 | Alerts | Five alert rules read metrics of v1, so they cannot fire | HOME-2513 |
 | Lost CI start | Nothing starts `pr-checks` for a PR head that has no run | HOME-2514 |
-| Orphan sweep | The sweep skips the coder, reviewer and INTSEC atespaces, so a lost INTSEC actor keeps its worker | HOME-2516 |
+| Orphan sweep | The sweep skips the coder, reviewer and INTSEC atespaces. A lost coder or reviewer actor keeps its worker until its lifetime limit, and a lost INTSEC actor until the next INTSEC pass | HOME-2516 |
 | Remains of v1 | Unused logins and keys, and code that invariants and TLA+ models still name | HOME-2515, HOME-2506 |
 
 ## Slices

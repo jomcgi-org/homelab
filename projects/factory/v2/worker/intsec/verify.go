@@ -10,7 +10,30 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"go.temporal.io/sdk/temporal"
+
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 )
+
+// ErrorTypeTurnRejected is the type of the error for a turn that gave no
+// complete answer (FACT-10). The same bundle never passes.
+const ErrorTypeTurnRejected = "TurnRejected"
+
+// ErrorTypeVerdictRefused is the type of the error for a verdict that a tracker
+// always refuses. The other verdicts of the turn have their effect.
+const ErrorTypeVerdictRefused = "VerdictRefused"
+
+// errOutage marks a read that failed, which says nothing about the turn.
+var errOutage = errors.New("service outage")
+
+// rejects makes err reject the turn, unless a read failed.
+func rejects(err error) error {
+	if errors.Is(err, errOutage) {
+		return err
+	}
+	return temporal.NewNonRetryableApplicationError(err.Error(), ErrorTypeTurnRejected, err)
+}
 
 // BundleManifest mirrors turn-agent's committed manifest.json schema.
 type BundleManifest struct {
@@ -71,6 +94,8 @@ type VerifiedIntsecBundle struct {
 //  4. Verifies coverage.json has status == "complete", zero skipped_files,
 //     zero degraded_reasons, and covers every expected target (completely
 //     ignoring child-reported closure_eligible: true).
+//
+// A failed read that is not a missing blob is an outage.
 func VerifyIntsecBundle(
 	ctx context.Context,
 	store IntsecArtifactsStore,
@@ -79,13 +104,20 @@ func VerifyIntsecBundle(
 	expectedTargets []string,
 ) (*VerifiedIntsecBundle, error) {
 	if store == nil {
-		return nil, errors.New("FACT-10 verify intsec bundle: artifacts store not configured")
+		return nil, fmt.Errorf("FACT-10 verify intsec bundle: %w: artifacts store not configured", errOutage)
 	}
 	if strings.TrimSpace(turnID) == "" {
 		return nil, errors.New("FACT-10 verify intsec bundle: turn_id is required")
 	}
 
-	manifestRaw, err := store.GetBlob(ctx, turnID, "manifest.json")
+	getBlob := func(name string) ([]byte, error) {
+		data, err := store.GetBlob(ctx, turnID, name)
+		if err != nil && !errors.Is(err, conflict.ErrRefused) {
+			err = fmt.Errorf("%w: %w", errOutage, err)
+		}
+		return data, err
+	}
+	manifestRaw, err := getBlob("manifest.json")
 	if err != nil {
 		return nil, fmt.Errorf("FACT-10 fetch manifest.json: %w", err)
 	}
@@ -125,7 +157,7 @@ func VerifyIntsecBundle(
 		if strings.TrimSpace(entry.SHA256) == "" {
 			return nil, fmt.Errorf("FACT-10 manifest artifact %q missing sha256", name)
 		}
-		data, err := store.GetBlob(ctx, turnID, name)
+		data, err := getBlob(name)
 		if err != nil {
 			return nil, fmt.Errorf("FACT-10 fetch artifact %q: %w", name, err)
 		}

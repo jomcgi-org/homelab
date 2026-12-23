@@ -2,6 +2,7 @@ package schedules_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -144,5 +145,30 @@ func TestSweepOrphanActorsEnforcesSeedGraceAndRecheck(t *testing.T) {
 	}
 	if !slices.Equal(ate.deleted, wantDeleted) {
 		t.Fatalf("deleted = %v, want %v", ate.deleted, wantDeleted)
+	}
+}
+
+func TestSweepOrphanActorsReportsWhatStays(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	actor := func(name string, created *timestamppb.Timestamp) *ateapi.Actor {
+		return &ateapi.Actor{Metadata: &ateapi.ResourceMetadata{Atespace: "factory-r-homelab", Name: name, Uid: "u", CreateTime: created}}
+	}
+	old := timestamppb.New(now.Add(-time.Hour))
+	ate := &fakeATEControlClient{
+		pages: map[string][]*ateapi.ListActorsResponse{"factory-r-homelab": {{
+			Actors: []*ateapi.Actor{actor("turn-no-age", nil), actor("turn-stays", old), actor("turn-orphan", old)},
+		}}},
+		delErr: map[string]error{"factory-r-homelab/turn-stays@u": status.Error(codes.Unavailable, "down")},
+	}
+	sweeper := &schedules.OrphanSweeper{
+		ATEClient: ate, Now: func() time.Time { return now },
+		Grants: &fakeGrantLister{grants: func(int, string) ([]schedules.ActiveGrant, error) { return nil, nil }},
+	}
+	res, err := sweeper.Sweep(context.Background(), schedules.OrphanSweepInput{Atespaces: []string{"factory-r-homelab"}})
+	if !errors.Is(err, ate.delErr["factory-r-homelab/turn-stays@u"]) {
+		t.Errorf("got %v, want the error of the delete that failed", err)
+	}
+	if res.GraceSkipped != 1 || !slices.Equal(ate.deleted, []string{"factory-r-homelab/turn-orphan@u"}) {
+		t.Errorf("deleted %v with %+v, want only the orphan with an age", ate.deleted, res)
 	}
 }

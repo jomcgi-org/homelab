@@ -13,7 +13,10 @@ import (
 	"strconv"
 	"strings"
 
+	"go.temporal.io/sdk/temporal"
+
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/schedules"
 )
 
@@ -232,7 +235,7 @@ func (a *ApplyActivities) StageIntsecInputs(ctx context.Context, in StageIntsecI
 
 	promptKey, promptSHA, err := a.Artifacts.PutInput(ctx, in.TurnID, "prompt.md", []byte(spec.StaticPrompt), "text/markdown")
 	if err != nil {
-		return StageIntsecInputsResult{}, fmt.Errorf("stage prompt.md: %w", err)
+		return StageIntsecInputsResult{}, err // a conflict ends the turn, so it stays as it is
 	}
 	staged = append(staged, activities.InputRef{Name: "prompt.md", S3Key: promptKey, SHA256: promptSHA})
 
@@ -270,7 +273,7 @@ func (a *ApplyActivities) StageIntsecInputs(ctx context.Context, in StageIntsecI
 		}
 		fKey, fSHA, err := a.Artifacts.PutInput(ctx, in.TurnID, "findings.json", encoded, "application/json")
 		if err != nil {
-			return StageIntsecInputsResult{}, fmt.Errorf("stage findings.json: %w", err)
+			return StageIntsecInputsResult{}, err
 		}
 		staged = append(staged, activities.InputRef{Name: "findings.json", S3Key: fKey, SHA256: fSHA})
 	}
@@ -294,7 +297,7 @@ func (a *ApplyActivities) VerifyAndApplyIntsecPass(ctx context.Context, in Verif
 	// coverage BEFORE any verdict parsing or Semgrep/Dependabot mutation.
 	bundle, err := VerifyIntsecBundle(ctx, a.Artifacts, in.TurnID, in.ManifestSHA256, in.TargetFiles)
 	if err != nil {
-		return VerifyAndApplyIntsecResult{}, err
+		return VerifyAndApplyIntsecResult{}, rejects(err)
 	}
 
 	if spec.Name == schedules.PassIntsecAudit {
@@ -333,7 +336,7 @@ func (a *ApplyActivities) VerifyAndApplyIntsecPass(ctx context.Context, in Verif
 
 	verdicts, rejected, err := ParseTriageVerdicts(bundle.Result.FinalText, batch)
 	if err != nil {
-		return VerifyAndApplyIntsecResult{}, err
+		return VerifyAndApplyIntsecResult{}, rejects(err)
 	}
 
 	res := VerifyAndApplyIntsecResult{
@@ -341,59 +344,80 @@ func (a *ApplyActivities) VerifyAndApplyIntsecPass(ctx context.Context, in Verif
 		VerdictsRejected: len(rejected),
 	}
 
+	// One finding does not stop the others. Only an outage needs another attempt.
+	var errs []error
+	outage := false
 	for _, v := range verdicts {
-		f := batch[v.Issue]
+		var err error
 		switch v.Verdict {
 		case VerdictReal, VerdictSecret:
-			if a.HomeFixes == nil {
-				return res, errors.New("apply intsec pass: HomeFixes tracker not configured")
-			}
-			ref := deterministicTicketRef(f.Key, v.Verdict)
-			ticket, err := BuildNeutralHomeTicket(a.Domain.HomeFixProject, f, v, ref, a.Assignee)
-			if err != nil {
-				res.VerdictsRejected++
-				continue
-			}
-
-			// Record intent on private INTSEC issue before creating HOME ticket for crash idempotency.
-			intentBody := fmt.Sprintf("%sfinding=%s verdict=%s ref=%s\n", IntentMarkerPrefix, f.Key, v.Verdict, ref)
-			if err := a.IntsecStore.PostComment(ctx, f.IssueID, "intent/"+f.Key+"/"+ref, intentBody); err != nil {
-				return res, err
-			}
-
-			existingKey, err := a.HomeFixes.FindByRef(ctx, a.Domain.HomeFixProject, ref)
-			if err != nil {
-				return res, err
-			}
-			ticketKey := existingKey
-			if ticketKey == "" {
-				ticketKey, err = a.HomeFixes.CreateNeutralIssue(ctx, ticket)
-				if err != nil {
-					return res, err
-				}
-				res.TicketsFiled++
-			}
-
-			outcome := OutcomeFiled
-			if v.Verdict == VerdictSecret {
-				outcome = OutcomeRotate
-			}
-			recBody := fmt.Sprintf("%sfinding=%s verdict=%s outcome=%s ticket=%s\n\nPrivate triage recorded.",
-				RecordMarkerPrefix, f.Key, v.Verdict, outcome, ticketKey)
-			if err := a.IntsecStore.PostComment(ctx, f.IssueID, "record/"+f.Key, recBody); err != nil {
-				return res, err
-			}
-			res.VerdictsApplied++
-
+			err = a.applyTicket(ctx, batch[v.Issue], v, &res)
 		case VerdictFalsePositive:
-			if err := a.applyFalsePositive(ctx, f, v, &res); err != nil {
-				return res, err
+			if err = a.applyFalsePositive(ctx, batch[v.Issue], v, &res); err == nil {
+				res.VerdictsApplied++
 			}
-			res.VerdictsApplied++
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("INTSEC issue %d: %w", v.Issue, err))
+			outage = outage || !errors.Is(err, conflict.ErrRefused) && !conflict.IsConflict(err)
 		}
 	}
+	err = errors.Join(errs...)
+	if err != nil && !outage {
+		err = temporal.NewNonRetryableApplicationError(err.Error(), ErrorTypeVerdictRefused, err)
+	}
+	return res, err
+}
 
-	return res, nil
+// applyTicket files the ticket of a finding, and then writes its record.
+func (a *ApplyActivities) applyTicket(ctx context.Context, f Finding, v TriageVerdict, res *VerifyAndApplyIntsecResult) error {
+	if a.HomeFixes == nil {
+		return errors.New("apply intsec pass: HomeFixes tracker not configured")
+	}
+	ref := deterministicTicketRef(f.Key, v.Verdict)
+	ticket, err := BuildNeutralHomeTicket(a.Domain.HomeFixProject, f, v, ref, a.Assignee)
+	if err != nil {
+		res.VerdictsRejected++
+		return nil
+	}
+
+	// Record intent on private INTSEC issue before creating HOME ticket for crash idempotency.
+	intentBody := fmt.Sprintf("%sfinding=%s verdict=%s ref=%s\n", IntentMarkerPrefix, f.Key, v.Verdict, ref)
+	if err := a.IntsecStore.PostComment(ctx, f.IssueID, "intent/"+f.Key+"/"+ref, intentBody); err != nil {
+		return err
+	}
+
+	// An earlier turn can have filed the ticket with the other verdict, and ended
+	// before the record.
+	var ticketKey string
+	for _, verdict := range []string{VerdictReal, VerdictSecret} {
+		ticketKey, err = a.HomeFixes.FindByRef(ctx, a.Domain.HomeFixProject, deterministicTicketRef(f.Key, verdict))
+		if err != nil {
+			return err
+		}
+		if ticketKey != "" {
+			break
+		}
+	}
+	if ticketKey == "" {
+		ticketKey, err = a.HomeFixes.CreateNeutralIssue(ctx, ticket)
+		if err != nil {
+			return err
+		}
+		res.TicketsFiled++
+	}
+
+	outcome := OutcomeFiled
+	if v.Verdict == VerdictSecret {
+		outcome = OutcomeRotate
+	}
+	recBody := fmt.Sprintf("%sfinding=%s verdict=%s outcome=%s ticket=%s\n\nPrivate triage recorded.",
+		RecordMarkerPrefix, f.Key, v.Verdict, outcome, ticketKey)
+	if err := a.IntsecStore.PostComment(ctx, f.IssueID, "record/"+f.Key, recBody); err != nil {
+		return err
+	}
+	res.VerdictsApplied++
+	return nil
 }
 
 func (a *ApplyActivities) applyFalsePositive(ctx context.Context, f Finding, v TriageVerdict, res *VerifyAndApplyIntsecResult) error {

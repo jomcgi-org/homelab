@@ -1,6 +1,6 @@
 // Package conflict wraps HTTP 409 Conflict responses from itsaplan and
 // factory-artifacts as non-retryable Temporal application errors, and marks
-// their HTTP 404 responses.
+// the responses that the same request always gets.
 package conflict
 
 import (
@@ -14,8 +14,13 @@ import (
 // ErrorTypeConflict is the Temporal ApplicationError type assigned to HTTP 409 Conflict responses.
 const ErrorTypeConflict = "HTTPConflict"
 
-// ErrNotFound marks an HTTP 404 response. Any other failure can be an outage.
-var ErrNotFound = errors.New("not found")
+// ErrRefused marks a response that the same request always gets: the service
+// read the request and does not take it. ErrNotFound is the one for HTTP 404.
+// Any other failure can be an outage.
+var (
+	ErrRefused  = errors.New("refused")
+	ErrNotFound = fmt.Errorf("%w: not found", ErrRefused)
+)
 
 // NewConflictError wraps an HTTP 409 Conflict error as a non-retryable Temporal ApplicationError.
 func NewConflictError(err error) error {
@@ -26,7 +31,7 @@ func NewConflictError(err error) error {
 // HTTP 409 Conflict is returned as a non-retryable HTTPConflict ApplicationError so
 // Temporal never retries mismatched write-once bundles or stale keyed upserts.
 // 2xx responses return nil; other >= 400 responses return a retryable error,
-// which wraps ErrNotFound for HTTP 404.
+// which wraps ErrNotFound for HTTP 404 and ErrRefused for a bad request.
 func WrapHTTPStatus(statusCode int, service, detail string) error {
 	if statusCode >= 200 && statusCode < 300 {
 		return nil
@@ -37,6 +42,8 @@ func WrapHTTPStatus(statusCode int, service, detail string) error {
 		return NewConflictError(base)
 	case http.StatusNotFound:
 		return fmt.Errorf("%w (%w)", base, ErrNotFound)
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+		return fmt.Errorf("%w (%w)", base, ErrRefused)
 	}
 	return base
 }

@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -36,6 +38,7 @@ type fakeATE struct {
 	actorState        ateapi.ActorState
 	forkStatus        *ateapi.ActorFork
 	getActorErr       error
+	resumeErr         error
 }
 
 func (f *fakeATE) checkPreview(ctx context.Context) {
@@ -73,6 +76,9 @@ func (f *fakeATE) CreateActorEgressPolicy(ctx context.Context, req *ateapi.Creat
 
 func (f *fakeATE) ResumeActor(ctx context.Context, req *ateapi.ResumeActorRequest) (*ateapi.ResumeActorResponse, error) {
 	f.checkPreview(ctx)
+	if f.resumeErr != nil {
+		return nil, f.resumeErr
+	}
 	return &ateapi.ResumeActorResponse{
 		Resumed: true,
 		Actor: &ateapi.Actor{
@@ -395,7 +401,8 @@ func TestAwaitTurnCommitNonRetryableOnActorExitWithoutCommit(t *testing.T) {
 }
 
 func TestAwaitTurnCommitNonRetryableOnActorNotFound(t *testing.T) {
-	ctx := context.Background()
+	ctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stop()
 	ateSrv := &fakeATE{
 		getActorErr: status.Error(codes.NotFound, "Actor factory-r-homelab-review/turn-gone-g1 not found"),
 	}
@@ -414,7 +421,9 @@ func TestAwaitTurnCommitNonRetryableOnActorNotFound(t *testing.T) {
 	}
 	defer conn.Close()
 
+	code := http.StatusOK
 	artSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"grant":     map[string]any{"turn_id": "turn-gone", "state": "active"},
 			"committed": false,
@@ -427,15 +436,127 @@ func TestAwaitTurnCommitNonRetryableOnActorNotFound(t *testing.T) {
 		HTTPClient:   artSrv.Client(),
 		ATEClient:    ateapi.NewControlClient(conn),
 	}
-	_, err = acts.AwaitTurnCommit(ctx, activities.AwaitTurnCommitInput{
-		TurnID:       "turn-gone",
-		Atespace:     "factory-r-homelab-review",
-		ActorName:    "turn-gone-g1",
-		PollInterval: 5 * time.Millisecond,
-	})
-	var appErr *temporal.ApplicationError
-	if !errors.As(err, &appErr) || !appErr.NonRetryable() || appErr.Type() != "ActorNotFound" {
-		t.Fatalf("AwaitTurnCommit err = %v, want NonRetryable ActorNotFound", err)
+	// 404 is an answer: factory-artifacts has no grant for the turn.
+	for _, code = range []int{http.StatusOK, http.StatusNotFound} {
+		_, err = acts.AwaitTurnCommit(ctx, activities.AwaitTurnCommitInput{
+			TurnID:       "turn-gone",
+			Atespace:     "factory-r-homelab-review",
+			ActorName:    "turn-gone-g1",
+			PollInterval: 5 * time.Millisecond,
+		})
+		var appErr *temporal.ApplicationError
+		if !errors.As(err, &appErr) || !appErr.NonRetryable() || appErr.Type() != "ActorNotFound" {
+			t.Fatalf("AwaitTurnCommit with HTTP %d for the grant: %v, want NonRetryable ActorNotFound", code, err)
+		}
+	}
+}
+
+// The actor commits and exits, and factory-artifacts is down at the next poll.
+func TestAwaitTurnCommitKeepsPaidTurnThroughOutage(t *testing.T) {
+	for name, ate := range map[string]*fakeATE{
+		"exited": {forkStatus: &ateapi.ActorFork{ExitTime: timestamppb.Now()}},
+		"gone":   {getActorErr: status.Error(codes.NotFound, "not found")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			lis, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			grpcSrv := grpc.NewServer()
+			ateapi.RegisterControlServer(grpcSrv, ate)
+			go func() { _ = grpcSrv.Serve(lis) }()
+			defer grpcSrv.Stop()
+			conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+
+			var reads atomic.Int32
+			artSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if reads.Add(1) <= 5 {
+					http.Error(w, "database is down", http.StatusServiceUnavailable)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"committed": true, "manifest_sha256": "sha-1"})
+			}))
+			defer artSrv.Close()
+
+			acts := &activities.RunnerActivities{
+				ArtifactsURL: artSrv.URL,
+				HTTPClient:   artSrv.Client(),
+				ATEClient:    ateapi.NewControlClient(conn),
+			}
+			res, err := acts.AwaitTurnCommit(context.Background(), activities.AwaitTurnCommitInput{
+				TurnID:       "turn-1",
+				Atespace:     "factory-r-homelab",
+				ActorName:    "turn-1-g1",
+				PollInterval: 5 * time.Millisecond,
+			})
+			if err != nil || !res.Committed || res.ManifestSHA256 != "sha-1" {
+				t.Fatalf("AwaitTurnCommit = %+v, %v, want the bundle of the turn", res, err)
+			}
+		})
+	}
+}
+
+// Agent Substrate refuses each later start of an actor that crashed at its start.
+func TestResumeActorNonRetryableOnCrashedActor(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ate  *fakeATE
+		want string
+	}{
+		"the pool is full":            {&fakeATE{actorState: ateapi.ActorState_ACTOR_STATE_SUSPENDED}, ""},
+		"Agent Substrate is down":     {&fakeATE{getActorErr: status.Error(codes.Unavailable, "down")}, ""},
+		"the start crashed the actor": {&fakeATE{actorState: ateapi.ActorState_ACTOR_STATE_CRASHED}, "ActorCrashed"},
+		"a sweep deletes the actor":   {&fakeATE{actorState: ateapi.ActorState_ACTOR_STATE_DELETING}, "ActorDeleting"},
+		"a sweep deleted the actor":   {&fakeATE{getActorErr: status.Error(codes.NotFound, "not found")}, "ActorNotFound"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc.ate.resumeErr = status.Error(codes.FailedPrecondition, "no start")
+			lis, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			grpcSrv := grpc.NewServer()
+			ateapi.RegisterControlServer(grpcSrv, tc.ate)
+			go func() { _ = grpcSrv.Serve(lis) }()
+			defer grpcSrv.Stop()
+			conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+
+			acts := &activities.RunnerActivities{ATEClient: ateapi.NewControlClient(conn)}
+			_, err = acts.ResumeActor(context.Background(), activities.ResumeActorInput{Atespace: "factory-r-homelab", ActorName: "turn-1-g1"})
+			got := ""
+			if appErr := (*temporal.ApplicationError)(nil); errors.As(err, &appErr) && appErr.NonRetryable() {
+				got = appErr.Type()
+			}
+			if got != tc.want || !strings.Contains(fmt.Sprint(err, errors.Unwrap(err)), "no start") {
+				t.Errorf("ResumeActor err = %v, want type %q with the reason of the failed start", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestRevokeGrantWithoutReservation(t *testing.T) {
+	code := http.StatusNotFound
+	artSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "no answer", code)
+	}))
+	defer artSrv.Close()
+	acts := &activities.RunnerActivities{ArtifactsURL: artSrv.URL, HTTPClient: artSrv.Client()}
+
+	in := activities.RevokeGrantInput{TurnID: "turn-1", Reason: "failed"}
+	if err := acts.RevokeGrant(context.Background(), in); err != nil {
+		t.Errorf("revoke of a turn without a grant: %v, want done", err)
+	}
+	for _, code = range []int{http.StatusBadRequest, http.StatusServiceUnavailable} {
+		if err := acts.RevokeGrant(context.Background(), in); err == nil {
+			t.Errorf("a revoke with HTTP %d is done, want an error", code)
+		}
 	}
 }
 

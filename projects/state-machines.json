@@ -331,6 +331,20 @@
     "simulation": "projects/home-cluster/platform/t3-ate/acp/transport_replay_test.go"
   },
   {
+    "name": "v2 scheduled pass",
+    "owner_paths": [
+      "projects/factory/v2/worker/workflows/scheduled_pass.go",
+      "projects/factory/v2/worker/activities/activities.go",
+      "projects/factory/v2/worker/intsec/apply.go",
+      "projects/factory/v2/worker/intsec/verify.go",
+      "projects/factory/v2/worker/live_wiring.go",
+      "projects/factory/v2/worker/schedules/orphan_sweep.go",
+      "projects/factory/v2/worker/schedules/reconcile.go"
+    ],
+    "spec": "projects/factory/v2/worker/specs/scheduled_pass/scheduled_pass.tla",
+    "simulation": "projects/factory/v2/worker/workflows/scheduled_pass_replay_test.go"
+  },
+  {
     "name": "v2 work item delivery and merge queue recovery",
     "owner_paths": [
       "projects/factory/v2/worker/workflows/work_item.go",

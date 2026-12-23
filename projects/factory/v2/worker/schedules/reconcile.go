@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
@@ -438,9 +439,27 @@ type ReconcileSchedulesResult struct {
 	Updated int
 }
 
+// managedNote starts the note of each schedule that ReconcileSchedules wrote. A
+// person who pauses a schedule in Temporal replaces it with a reason.
+const managedNote = "Managed by Factory v2 ReconcileSchedules"
+
+// The time after which Temporal ends a run that no worker can go on with. A
+// schedule starts no run during another one, so a stuck run stops its pass. A
+// turn waits up to 24 hours for its preparation and again for its apply.
+const (
+	turnRunTimeout         = 72 * time.Hour
+	controlPlaneRunTimeout = time.Hour
+)
+
+// pausedByPerson reports a pause that is not of ReconcileSchedules.
+func pausedByPerson(state *client.ScheduleState) bool {
+	return state != nil && state.Paused && !strings.HasPrefix(state.Note, managedNote)
+}
+
 // ReconcileSchedules idempotently upserts a Temporal Schedule for every pass in
 // opts.Passes (defaulting to PassesForNamespace(opts.Namespace)). It strictly
 // refuses cross-namespace schedules so factory and factory-intsec stay isolated.
+// A schedule that a person paused stays paused.
 func ReconcileSchedules(ctx context.Context, sc ScheduleClient, opts ReconcileSchedulesOptions) (ReconcileSchedulesResult, error) {
 	if sc == nil {
 		return ReconcileSchedulesResult{}, errors.New("reconcile schedules: schedule client is required")
@@ -484,11 +503,13 @@ func ReconcileSchedules(ctx context.Context, sc ScheduleClient, opts ReconcileSc
 					sched.Policy = &client.SchedulePolicies{
 						Overlap: schedOpts.Overlap,
 					}
-					if sched.State == nil {
-						sched.State = &client.ScheduleState{}
+					if !pausedByPerson(sched.State) {
+						if sched.State == nil {
+							sched.State = &client.ScheduleState{}
+						}
+						sched.State.Paused = opts.Paused
+						sched.State.Note = schedOpts.Note
 					}
-					sched.State.Paused = opts.Paused
-					sched.State.Note = schedOpts.Note
 					return &client.ScheduleUpdate{Schedule: &sched}, nil
 				},
 			}); err != nil {
@@ -537,17 +558,22 @@ func buildScheduleOptions(spec PassSpec, wfName string, paused bool) client.Sche
 		MaxTurnSeconds:  spec.MaxTurnSeconds,
 		MaxTurns:        spec.MaxTurns,
 	}
+	runTimeout := turnRunTimeout
+	if spec.Mode == PassModeControlPlane {
+		runTimeout = controlPlaneRunTimeout
+	}
 	return client.ScheduleOptions{
 		ID:      spec.ScheduleID(),
 		Spec:    specCfg,
 		Overlap: enumspb.SCHEDULE_OVERLAP_POLICY_SKIP,
 		Paused:  paused,
-		Note:    fmt.Sprintf("Managed by Factory v2 ReconcileSchedules (pass=%s namespace=%s)", spec.Name, spec.Namespace),
+		Note:    fmt.Sprintf(managedNote+" (pass=%s namespace=%s)", spec.Name, spec.Namespace),
 		Action: &client.ScheduleWorkflowAction{
-			ID:        spec.WorkflowIDPrefix(),
-			Workflow:  wfName,
-			Args:      []any{arg},
-			TaskQueue: spec.RunnerTaskQueue,
+			ID:                 spec.WorkflowIDPrefix(),
+			Workflow:           wfName,
+			Args:               []any{arg},
+			TaskQueue:          spec.RunnerTaskQueue,
+			WorkflowRunTimeout: runTimeout,
 		},
 	}
 }

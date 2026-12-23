@@ -27,6 +27,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/activities"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/author"
+	"github.com/jomcgi/homelab/projects/factory/v2/worker/conflict"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/intsec"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/review"
 	"github.com/jomcgi/homelab/projects/factory/v2/worker/roles"
@@ -230,8 +231,8 @@ func (c *liveItsaplanREST) doJSON(ctx context.Context, method, relPath string, r
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("itsaplan %s %s: HTTP %d: %s", method, relPath, resp.StatusCode, strings.TrimSpace(string(raw)))
+	if err := conflict.WrapHTTPStatus(resp.StatusCode, "itsaplan "+method+" "+relPath, strings.TrimSpace(string(raw))); err != nil {
+		return err
 	}
 	if respOut != nil && len(bytes.TrimSpace(raw)) > 0 {
 		if err := json.Unmarshal(raw, respOut); err != nil {
@@ -438,9 +439,6 @@ type itsaplanIssueWire struct {
 		ID   int64  `json:"id"`
 		Name string `json:"name"`
 	} `json:"labels"`
-	Comments []struct {
-		Body string `json:"body"`
-	} `json:"comments"`
 }
 
 func (iss itsaplanIssueWire) priorityRank() int {
@@ -1335,7 +1333,11 @@ func (b *liveAgentPassBackend) ApplyOutcome(ctx context.Context, _ schedules.Pas
 		status = in.Outcome
 	}
 	if b.Artifacts != nil && strings.TrimSpace(in.TurnID) != "" {
-		if raw, err := b.Artifacts.GetBlob(ctx, in.TurnID, "manifest.json"); err == nil && len(raw) > 0 {
+		raw, err := b.Artifacts.GetBlob(ctx, in.TurnID, "manifest.json")
+		if err != nil && !errors.Is(err, conflict.ErrRefused) {
+			return schedules.ApplyAgentPassResult{}, fmt.Errorf("read the manifest of %s: %w", in.TurnID, err)
+		}
+		if len(raw) > 0 {
 			var manifest review.TurnManifest
 			if json.Unmarshal(raw, &manifest) == nil {
 				switch {
@@ -1390,11 +1392,9 @@ func (t *liveIntsecTracker) ListOpenSyncIssues(ctx context.Context, project, syn
 		if !matched {
 			continue
 		}
-		comments := make([]string, 0, len(iss.Comments))
-		for _, c := range iss.Comments {
-			if body := strings.TrimSpace(c.Body); body != "" {
-				comments = append(comments, body)
-			}
+		comments, err := t.comments(ctx, iss.ID)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, intsec.PrivateIntsecIssue{
 			ID:          iss.ID,
@@ -1407,6 +1407,39 @@ func (t *liveIntsecTracker) ListOpenSyncIssues(ctx context.Context, project, syn
 	return out, nil
 }
 
+// comments reads the comments of an issue, newest first. The issue itself does
+// not hold them. A feed without an end is an error, so a hidden triage record
+// never looks like none.
+func (t *liveIntsecTracker) comments(ctx context.Context, issueID int64) ([]string, error) {
+	var out []string
+	q := url.Values{"filter": {"comments"}, "limit": {"100"}}
+	for range 100 {
+		var page struct {
+			Items []struct {
+				Body string `json:"body"`
+			} `json:"items"`
+			NextCursor json.RawMessage `json:"nextCursor"`
+		}
+		p := "/issues/" + strconv.FormatInt(issueID, 10) + "/feed?" + q.Encode()
+		if err := t.REST.doJSON(ctx, http.MethodGet, p, nil, &page); err != nil {
+			return nil, err
+		}
+		for _, item := range page.Items {
+			if body := strings.TrimSpace(item.Body); body != "" {
+				out = append(out, body)
+			}
+		}
+		cursor := string(page.NextCursor)
+		if cursor == "" || cursor == "null" {
+			return out, nil
+		}
+		q.Set("cursor", cursor)
+	}
+	return nil, fmt.Errorf("itsaplan: issue %d has more than 10000 comments", issueID)
+}
+
+// GetIssue reads an issue without its comments. It gives nil for an issue that
+// a person deleted.
 func (t *liveIntsecTracker) GetIssue(ctx context.Context, issueID int64) (*intsec.PrivateIntsecIssue, error) {
 	if t.REST == nil {
 		return nil, nil
@@ -1419,29 +1452,23 @@ func (t *liveIntsecTracker) GetIssue(ctx context.Context, issueID int64) (*intse
 			ID   int64  `json:"id"`
 			Name string `json:"name"`
 		} `json:"labels"`
-		Comments []struct {
-			Body string `json:"body"`
-		} `json:"comments"`
 	}
-	if err := t.REST.doJSON(ctx, http.MethodGet, "/issues/"+strconv.FormatInt(issueID, 10), nil, &raw); err != nil {
+	err := t.REST.doJSON(ctx, http.MethodGet, "/issues/"+strconv.FormatInt(issueID, 10), nil, &raw)
+	if errors.Is(err, conflict.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
 	labels := make([]string, 0, len(raw.Labels))
 	for _, l := range raw.Labels {
 		labels = append(labels, l.Name)
 	}
-	comments := make([]string, 0, len(raw.Comments))
-	for _, c := range raw.Comments {
-		if body := strings.TrimSpace(c.Body); body != "" {
-			comments = append(comments, body)
-		}
-	}
 	return &intsec.PrivateIntsecIssue{
 		ID:          raw.ID,
 		Identifier:  raw.Identifier,
 		Description: raw.Description,
 		Labels:      labels,
-		Comments:    comments,
 	}, nil
 }
 
@@ -1541,7 +1568,7 @@ func (t *liveHomeFixTracker) FindByRef(ctx context.Context, project, ref string)
 }
 
 func (t *liveHomeFixTracker) CreateNeutralIssue(ctx context.Context, ticket intsec.NeutralHomeTicket) (string, error) {
-	if t.Keyed == nil {
+	if t.REST == nil || t.Keyed == nil {
 		return "", errors.New("home-fix tracker not configured")
 	}
 	resp, err := t.Keyed.PutProposal(ctx, defaultHomeProject, "intsec-fix-"+ticket.Ref, author.ProposalRequest{
@@ -1551,7 +1578,13 @@ func (t *liveHomeFixTracker) CreateNeutralIssue(ctx context.Context, ticket ints
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("HOME-%d", resp.ID), nil
+	// The answer has the row of the issue, and its key has another number. The
+	// next attempt of the apply finds the key, and must write the same record.
+	var issue itsaplanIssueWire
+	if err := t.REST.doJSON(ctx, http.MethodGet, "/issues/"+strconv.FormatInt(resp.ID, 10), nil, &issue); err != nil {
+		return "", err
+	}
+	return issue.Identifier, nil
 }
 
 type liveAuditFindingRecorder struct{}
