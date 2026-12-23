@@ -767,7 +767,7 @@ def test_bazel_rbe_pool_uses_systrap_gvisor_default() -> None:
         "name": "bazel-rbe",
     }
     assert spec["minReplicas"] == 2
-    assert spec["maxReplicas"] == 5
+    assert spec["maxReplicas"] == 3
     (metric,) = spec["metrics"]
     assert metric == {
         "type": "External",
