@@ -55,7 +55,7 @@ def run_step(tmp_path, step, *, seed, gazelle):
 
 
 def test_warm_runner_starts_the_checks(jobs, tmp_path):
-    state_step = step_by_name(jobs["shadow-pr-checks"], "Look for the warm seed")
+    state_step = step_by_name(jobs["shadow-runner"], "Look for the warm seed")
     result, output, summary = run_step(tmp_path, state_step, seed=True, gazelle=True)
     assert result.returncode == 0, result.stderr
     assert output.read_text() == "warm=true\n"
@@ -69,7 +69,7 @@ COLD = pytest.mark.parametrize(
 
 @COLD
 def test_cold_runner_skips_the_checks(jobs, tmp_path, seed, gazelle):
-    state_step = step_by_name(jobs["shadow-pr-checks"], "Look for the warm seed")
+    state_step = step_by_name(jobs["shadow-runner"], "Look for the warm seed")
     result, output, summary = run_step(tmp_path, state_step, seed=seed, gazelle=gazelle)
     assert result.returncode == 0, result.stderr
     assert output.read_text() == "warm=false\n"
@@ -77,20 +77,30 @@ def test_cold_runner_skips_the_checks(jobs, tmp_path, seed, gazelle):
     assert "skipped" in summary.read_text()
 
 
-def test_checks_wait_for_a_warm_runner_in_one_job(jobs):
-    # Single job so each PR restores the 15 GiB snapshot once instead of twice.
-    assert list(jobs) == ["shadow-pr-checks"]
-    checks = jobs["shadow-pr-checks"]
-    assert "head.repo.full_name == github.repository" in checks["if"]
-    state_step, run_step_def = checks["steps"]
+def test_single_snapshot_restore_and_honest_cold_skip(jobs):
+    # Only one job uses homelab-bazel-fork so each PR restores the 15 GiB
+    # snapshot once; a hosted ubuntu-24.04 job reports Shadow PR checks only
+    # when warm, so cold runners show Shadow PR checks as skipped (no false pass).
+    runner, report = jobs["shadow-runner"], jobs["shadow-pr-checks"]
+    assert runner["runs-on"] == "homelab-bazel-fork"
+    assert report["runs-on"] == "ubuntu-24.04"
+    assert "head.repo.full_name == github.repository" in runner["if"]
+    assert runner["outputs"] == {
+        "warm": "${{ steps.state.outputs.warm }}",
+        "rc": "${{ steps.checks.outputs.rc }}",
+    }
+    state_step, checks_step = runner["steps"]
     assert state_step["id"] == "state"
-    assert run_step_def["if"] == "steps.state.outputs.warm == 'true'"
+    assert checks_step["id"] == "checks"
+    assert checks_step["if"] == "steps.state.outputs.warm == 'true'"
+    assert report["needs"] == "shadow-runner"
+    assert report["if"] == "always() && needs.shadow-runner.outputs.warm == 'true'"
 
 
 @COLD
 def test_checks_job_fails_on_a_cold_runner(jobs, tmp_path, seed, gazelle):
     checks_step = step_by_name(
-        jobs["shadow-pr-checks"],
+        jobs["shadow-runner"],
         "Run shadow PR checks on warm gVisor-fork Bazel runner",
     )
     result, _, _ = run_step(tmp_path, checks_step, seed=seed, gazelle=gazelle)
@@ -104,7 +114,7 @@ def test_a_tag_refresh_leaves_what_the_jobs_look_for(jobs):
     assert 'out_root="${BAZEL_OUTPUT_USER_ROOT:-/bazel-out}"' in warm
     assert '"${target_rev}" >"${out_root}/.seed-commit"' in warm
     assert 'homelab-gazelle" /usr/bin/homelab-gazelle\n' in warm
-    for step in jobs["shadow-pr-checks"]["steps"]:
+    for step in jobs["shadow-runner"]["steps"]:
         assert "${BAZEL_OUTPUT_USER_ROOT:-/bazel-out}" in step["run"]
         assert "${HOMELAB_GAZELLE_BIN:-/usr/bin/homelab-gazelle}" in step["run"]
 
@@ -138,7 +148,7 @@ def bazel_command(tmp_path, text, start, end):
 def test_checks_run_the_command_that_warmed_the_snapshot(jobs, tmp_path):
     # A different startup option restarts the server and loses its state.
     checks_step = step_by_name(
-        jobs["shadow-pr-checks"],
+        jobs["shadow-runner"],
         "Run shadow PR checks on warm gVisor-fork Bazel runner",
     )
     run, warm = checks_step["run"], WARM.read_text()
