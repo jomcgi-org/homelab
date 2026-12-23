@@ -31,9 +31,14 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "factory.brokerGrantSecret" -}}factory-broker-grant-{{ .Values.broker.grant }}{{- end }}
 {{- define "factory.brokerQuotaConfigMap" -}}factory-broker-quota{{- end }}
 
-{{/* Keep annotations for state that must outlive the Application. */}}
+{{/*
+Keep annotations for state that must outlive the Application. Argo CD does not
+prune such an object after it leaves the chart. IgnoreExtraneous then keeps the
+Application Synced: while it is OutOfSync, each commit on main starts a full sync.
+*/}}
 {{- define "factory.keep" -}}
 argocd.argoproj.io/sync-options: Prune=false,Delete=false
+argocd.argoproj.io/compare-options: IgnoreExtraneous
 helm.sh/resource-policy: keep
 {{- end }}
 

@@ -31,3 +31,18 @@ metadata:
     {{- include "factory.keep" $ | nindent 4 }}
 {{- end }}
 {{- end }}
+{{- if .Values.v2.enabled }}
+---
+# The namespace of the v1 planner has no pods. It has no keep options, so that
+# Argo CD prunes it when this block and the RoleBindings in it leave the chart
+# (HOME-2515).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: factory-r-homelab-planner
+  labels:
+    {{- include "factory.labels" . | nindent 4 }}
+    pod-security.kubernetes.io/enforce: restricted
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+{{- end }}

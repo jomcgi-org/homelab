@@ -97,12 +97,6 @@ triggers (files/itsaplan/bootstrap.py, verify_read_only).
 {{/* The HOME itsaplan agent of the scheduled TLA+ check (HOME-1382). */}}
 {{- define "factory.tlaAgentKey" -}}factory-tla{{- end }}
 
-{{/* Keep annotations for state that must outlive the Application. */}}
-{{- define "factory.itsaplanKeep" -}}
-argocd.argoproj.io/sync-options: Prune=false,Delete=false
-helm.sh/resource-policy: keep
-{{- end }}
-
 {{/* The restricted security context every itsaplan container runs with. */}}
 {{- define "factory.itsaplanContainerSecurity" -}}
 allowPrivilegeEscalation: false
