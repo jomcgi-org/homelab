@@ -73,3 +73,23 @@ func TestServerAgentsKeepMCPServersWithTheirOwnServer(t *testing.T) {
 		}
 	}
 }
+
+// The policy's operator channels are always kept apart; their session needs
+// its own switch.
+func TestWireOperatorNeedsTheSessionSwitch(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	for _, session := range []bool{false, true} {
+		b := &discord.Bridge{Config: discord.Config{Operator: discord.Operator{
+			Guild: "1", Channels: []string{"2"}, Session: session, UserID: "3",
+		}}}
+		if err := wireOperator(log, b, &discord.REST{}, &directATEFactory{log: log}); err != nil {
+			t.Fatal(err)
+		}
+		if b.Channels == nil {
+			t.Errorf("session %t: the bridge cannot place the operator threads", session)
+		}
+		if got := b.Operator != nil; got != session {
+			t.Errorf("session %t: operator turns = %t", session, got)
+		}
+	}
+}

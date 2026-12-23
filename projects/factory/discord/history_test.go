@@ -212,6 +212,26 @@ func TestImportFiltersChannelsCapsAndSkipsUnreadableChannels(t *testing.T) {
 	}
 }
 
+// The operator's channels and their threads are never imported, as the live
+// bridge never ingests them.
+func TestImportLeavesOutTheOperatorChannels(t *testing.T) {
+	src := history()
+	src.channels["g1"] = append(src.channels["g1"], Channel{ID: "op", Name: "factory", Type: 0})
+	src.threads["g1"] = append(src.threads["g1"], Channel{ID: "op-t", Name: "session", Type: 11, ParentID: "op"})
+	src.messages["op"] = []HistoryMessage{msg("o1", "joe", day(14, 1), "a private plan")}
+	src.messages["op-t"] = []HistoryMessage{msg("o2", "joe", day(14, 1), "a private plan")}
+	docs := &fakeDocs{}
+	im := newImporter(src, docs, map[string]Guild{"g1": {History: true}})
+	im.Config.Operator = Operator{Guild: "g1", Channels: []string{"op"}}
+	if _, err := im.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"g1/discord:c1:2026-11-15:history", "g1/discord:c1:2026-11-16:history", "g1/discord:t1:2026-11-14:history"}
+	if got := docs.ids(); !slices.Equal(got, want) {
+		t.Fatalf("documents = %v, want %v", got, want)
+	}
+}
+
 // The Hindsight client checks a document with a GET and retains it
 // synchronously.
 func TestHindsightDocumentCalls(t *testing.T) {

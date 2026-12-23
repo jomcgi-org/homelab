@@ -18,6 +18,7 @@ type fakeArchive struct {
 	rows       []archive.Row
 	edits      []archive.Edit
 	deletes    [][]string
+	clears     [][]string
 	present    []string
 	reconciles [][2]string
 	fail       int
@@ -45,6 +46,13 @@ func (f *fakeArchive) Delete(_ context.Context, _, _ string, ids []string) error
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deletes = append(f.deletes, ids)
+	return nil
+}
+
+func (f *fakeArchive) Clear(_ context.Context, _ string, ids []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.clears = append(f.clears, ids)
 	return nil
 }
 
@@ -154,14 +162,28 @@ func TestArchiverLiveEvents(t *testing.T) {
 	a.Event("MESSAGE_UPDATE", archiveEvent(t, map[string]any{"id": "1501965852042340001", "guild_id": arcGuild, "channel_id": arcChannel, "embeds": []any{map[string]any{}}}))
 	a.Event("MESSAGE_DELETE", archiveEvent(t, map[string]any{"id": "1501965852042340001", "guild_id": arcGuild, "channel_id": arcChannel}))
 	a.Event("MESSAGE_DELETE_BULK", archiveEvent(t, map[string]any{"ids": []string{"1", "2"}, "guild_id": arcGuild, "channel_id": arcChannel}))
-	// A delete in an operator channel leaves no tombstone.
+	drain(a)
+	// In an operator channel, or an unknown channel of the operator's server,
+	// an edit is not stored. A delete clears a held row and leaves no
+	// tombstone.
+	for _, c := range []string{arcOperator, arcOpThread, "1290668195249917555"} {
+		a.Event("MESSAGE_UPDATE", archiveEvent(t, map[string]any{
+			"id": "1290668195249918001", "guild_id": arcOpGuild, "channel_id": c,
+			"type": 0, "author": joe, "content": "private again", "edited_timestamp": edited,
+		}))
+	}
 	a.Event("MESSAGE_DELETE", archiveEvent(t, map[string]any{"id": "1290668195249918001", "guild_id": arcOpGuild, "channel_id": arcOperator}))
+	// A server off the allowlist.
+	a.Event("MESSAGE_DELETE", archiveEvent(t, map[string]any{"id": "1501965852042340005", "guild_id": "999999999999999999", "channel_id": arcChannel}))
 	drain(a)
 	if len(store.edits) != 1 || store.edits[0].Content != "hi again" || store.edits[0].EditedAt.Format(time.RFC3339) != edited {
 		t.Fatalf("edits: %+v", store.edits)
 	}
 	if len(store.deletes) != 2 || store.deletes[0][0] != "1501965852042340001" || len(store.deletes[1]) != 2 {
 		t.Fatalf("deletes: %+v", store.deletes)
+	}
+	if len(store.clears) != 1 || store.clears[0][0] != "1290668195249918001" {
+		t.Fatalf("clears: %+v", store.clears)
 	}
 }
 

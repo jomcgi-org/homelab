@@ -395,6 +395,12 @@ func (im *Importer) run(ctx context.Context, guilds []string) (ImportStats, erro
 			if len(g.Channels) > 0 && !contains(g.Channels, c.ID) {
 				continue
 			}
+			// The operator's channels stay out of the shared memory, as in
+			// the live bridge (Bridge.operatorScope).
+			// invariant: HOME-2526-1
+			if im.Config.Operator.covers(gid, c.ID, c.ParentID) {
+				continue
+			}
 			jobs = append(jobs, job{gid, c})
 		}
 	}

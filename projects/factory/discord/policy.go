@@ -85,11 +85,14 @@ func (e exploreFile) config() (ExploreConfig, error) {
 
 var sessionEpoch = regexp.MustCompile(`^[a-z0-9]{0,16}$`)
 
-// operatorFile is the operator session's place (HOME-314). Joe's user ID is
-// not in the policy: it comes from a Secret file.
+// operatorFile places the operator channels, which stay out of the shared
+// memory (HOME-2526). Joe's user ID is not in the policy: it comes from a
+// Secret file.
 type operatorFile struct {
 	Guild    string   `json:"guild"`
 	Channels []string `json:"channels"`
+	// Session answers Joe in the channels' threads (HOME-314).
+	Session bool `json:"session"`
 }
 
 type limitFile struct {
@@ -152,7 +155,7 @@ func ParsePolicy(data []byte) (Config, error) {
 				return Config{}, fmt.Errorf("operator: empty channel ID")
 			}
 		}
-		c.Operator = Operator{Guild: o.Guild, Channels: o.Channels}
+		c.Operator = Operator{Guild: o.Guild, Channels: o.Channels, Session: o.Session}
 	}
 	for guild, ref := range p.ServerAgents {
 		if _, ok := c.Guilds[guild]; !ok {

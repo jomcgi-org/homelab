@@ -103,6 +103,21 @@ func TestCatchUpAnswersJoesUnansweredTagsOnce(t *testing.T) {
 	}
 }
 
+// The catch-up leaves out the operator's channels and their threads: a turn
+// there would put the exchange in the server's shared memory.
+func TestCatchUpLeavesOutTheOperatorChannels(t *testing.T) {
+	b, _, _ := newBridge(&fakeAgent{answer: "ok"})
+	b.Config.Operator = Operator{Guild: guild, Channels: []string{opChannel}, UserID: joe}
+	recent := at(b.now().Add(-time.Minute), 1)
+	src := &catchUpSource{
+		channels: []Channel{{ID: opChannel, LastMessageID: recent}},
+		threads:  []Channel{{ID: opThread, Type: 11, ParentID: opChannel, LastMessageID: recent}},
+	}
+	if n := b.CatchUp(context.Background(), src, 15*time.Minute); n != 0 || len(src.reads) != 0 {
+		t.Errorf("turns = %d, reads = %v", n, src.reads)
+	}
+}
+
 // Without Joe's user ID the catch-up reads nothing.
 func TestCatchUpNeedsJoesID(t *testing.T) {
 	b, _, _ := newBridge(&fakeAgent{})

@@ -28,3 +28,18 @@ invariants:
   - projects/factory/discord/notification.go
   test: //projects/bosun/notify:notify_test
   state: live
+- id: HOME-2526-1
+  statement: Messages of the operator channels in the bridge policy, and of their threads, reach neither Hindsight nor the message archive, live or through the history import.
+  mechanism:
+  - projects/factory/discord/operator.go
+  - projects/factory/discord/archive.go
+  - projects/factory/discord/catchup.go
+  - projects/factory/discord/history.go
+  test: //projects/factory/discord:discord_test
+  state: live
+- id: HOME-2526-2
+  statement: The deployed bridge policy names Joe's operator channel.
+  mechanism:
+  - projects/bosun/deploy/values.yaml
+  test: //projects/bosun/chart:chart_test
+  state: live

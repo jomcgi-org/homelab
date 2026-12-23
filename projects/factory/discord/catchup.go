@@ -82,7 +82,8 @@ func (b *Bridge) catchUpChannels(ctx context.Context, src CatchUpSource, gid str
 		switch {
 		case !historyChannelTypes[c.Type], snowflakeTime(c.LastMessageID).Before(cutoff):
 		case len(g.Channels) > 0 && !contains(g.Channels, c.ID):
-		case o.enabled() && gid == o.Guild && (contains(o.Channels, c.ID) || contains(o.Channels, c.ParentID)):
+		// invariant: HOME-2526-1
+		case o.covers(gid, c.ID, c.ParentID):
 		default:
 			out = append(out, c)
 		}

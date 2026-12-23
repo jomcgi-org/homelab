@@ -56,6 +56,14 @@ func (l *lazyStore) Delete(ctx context.Context, guildID, channelID string, ids [
 	return s.Delete(ctx, guildID, channelID, ids)
 }
 
+func (l *lazyStore) Clear(ctx context.Context, guildID string, ids []string) error {
+	s, err := l.store()
+	if err != nil {
+		return err
+	}
+	return s.Clear(ctx, guildID, ids)
+}
+
 func (l *lazyStore) Reconcile(ctx context.Context, guildID, channelID, oldest, newest string, present []string) (int64, error) {
 	s, err := l.store()
 	if err != nil {
