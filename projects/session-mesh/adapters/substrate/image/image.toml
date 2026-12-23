@@ -1,0 +1,8 @@
+base = "busybox"
+repository = "ghcr.io/jomcgi/homelab/projects/session-mesh/adapters/substrate"
+entrypoint = ["/usr/local/bin/substrate-adapter"]
+build_test = true
+
+[[binaries]]
+target = "//projects/session-mesh/adapters/substrate:substrate-adapter"
+dest = "/usr/local/bin/substrate-adapter"

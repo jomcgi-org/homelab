@@ -1,0 +1,29 @@
+contents:
+  repositories:
+    - https://packages.wolfi.dev/os
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+  packages:
+    - ca-certificates-bundle
+    - busybox
+    # The release omits ERTS. Match the build OTP in bazel/erlang/repositories.bzl.
+    - erlang-27=27.3.4.16-r0
+archs:
+  - x86_64
+accounts:
+  groups:
+    - groupname: nonroot
+      gid: 65532
+  users:
+    - username: nonroot
+      uid: 65532
+      gid: 65532
+  run-as: 65532
+environment:
+  PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  LANG: C.UTF-8
+  LC_ALL: C.UTF-8
+  ERL_CRASH_DUMP_BYTES: "0"
+  RELEASE_TMP: /tmp/reltmp
+entrypoint:
+  command: /opt/session_mesh/bin/session_mesh start

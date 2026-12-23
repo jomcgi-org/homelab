@@ -225,7 +225,11 @@ allow_manual_build_files = [
     "projects/session-mesh/adapters/substrate/BUILD",
     "projects/session-mesh/chart/BUILD",
     "projects/session-mesh/control/BUILD",
+    "projects/session-mesh/deploy/BUILD",
+    "projects/session-mesh/image/BUILD",
     "projects/session-mesh/proto/mesh/v1/BUILD",
+    "projects/session-mesh/specs/session_lifecycle/BUILD",
+    "projects/session-mesh/specs/spend_conservation/BUILD",
     "projects/shared/helm/factory-library/BUILD",
     "projects/shared/helm/factory-library/admission/testdata/chart/BUILD",
     "projects/shared/helm/factory-library/chart/BUILD",
@@ -244,6 +248,7 @@ discord_render_lock = "//projects/factory/discord/render:apko.lock.json"
 factory_landing_lock = "//projects/factory-landing:apko.lock.json"
 itsaplan_web_lock = "//projects/factory/itsaplan-web:apko.lock.json"
 jomcgi_site_lock = "//projects/jomcgi-site:apko.lock.json"
+session_mesh_lock = "//projects/session-mesh/image:apko.lock.json"
 trips_lock = "//projects/trips/image:apko.lock.json"
 wolfi_busybox_base_lock = "//bazel/images/bases:busybox/apko.lock.json"
 wolfi_python313_base_lock = "//bazel/images/bases:python3.13/apko.lock.json"
