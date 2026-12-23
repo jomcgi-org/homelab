@@ -64,16 +64,76 @@ tests:
               graph: 'workload:replicas_missing:count{namespace="demo",workload="daemonset/agent"}'
               threshold: '0'
               runbook: "https://factory-runbooks.jomcgi.dev/WorkloadUnavailable"
-      - eval_time: 9m
+      - eval_time: 14m
         alertname: PodCrashLooping
         exp_alerts: []
-      - eval_time: 10m
+      - eval_time: 15m
         alertname: PodCrashLooping
         exp_alerts:
-          - exp_labels: {namespace: demo, container: api, severity: warning}
+          - exp_labels: {namespace: demo, pod: api-abc-a, container: api, severity: warning}
             exp_annotations:
-              summary: 'demo/api is in CrashLoopBackOff'
+              summary: 'demo/api-abc-a: container api crash-looped for 15 min'
               action: 'Inspect previous container logs and pod events.'
-              graph: 'kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff",namespace="demo",container="api"}'
+              graph: 'kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff",namespace="demo",pod="api-abc-a",container="api"}'
               threshold: '1'
               runbook: "https://factory-runbooks.jomcgi.dev/PodCrashLooping"
+          - exp_labels: {namespace: demo, pod: api-abc-b, container: api, severity: warning}
+            exp_annotations:
+              summary: 'demo/api-abc-b: container api crash-looped for 15 min'
+              action: 'Inspect previous container logs and pod events.'
+              graph: 'kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff",namespace="demo",pod="api-abc-b",container="api"}'
+              threshold: '1'
+              runbook: "https://factory-runbooks.jomcgi.dev/PodCrashLooping"
+
+  # Two pods with a container of the same name loop one after the other. The
+  # first stops after 5 min, so only the second fires, 15 min after it starts.
+  - interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_waiting_reason{namespace="demo",pod="first",container="app",reason="CrashLoopBackOff"}'
+        values: "1x5 stale"
+      - series: 'kube_pod_container_status_waiting_reason{namespace="demo",pod="second",container="app",reason="CrashLoopBackOff"}'
+        values: "_x6 1x20"
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: PodCrashLooping
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: PodCrashLooping
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: PodCrashLooping
+        exp_alerts:
+          - exp_labels: {namespace: demo, pod: second, container: app, severity: warning}
+            exp_annotations:
+              summary: 'demo/second: container app crash-looped for 15 min'
+              action: 'Inspect previous container logs and pod events.'
+              graph: 'kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff",namespace="demo",pod="second",container="app"}'
+              threshold: '1'
+              runbook: "https://factory-runbooks.jomcgi.dev/PodCrashLooping"
+
+  # A container that runs for a minute between waits stays in one crash loop.
+  # The series ends at each restart. The alert clears 5 min after the last wait.
+  - interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_waiting_reason{namespace="demo",pod="restarts",container="app",reason="CrashLoopBackOff"}'
+        values: "1x3 stale 1x3 stale 1x3 stale 1x3 stale 1x3 stale"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: PodCrashLooping
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: PodCrashLooping
+        exp_alerts: &restarts
+          - exp_labels: {namespace: demo, pod: restarts, container: app, severity: warning}
+            exp_annotations:
+              summary: 'demo/restarts: container app crash-looped for 15 min'
+              action: 'Inspect previous container logs and pod events.'
+              graph: 'kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff",namespace="demo",pod="restarts",container="app"}'
+              threshold: '1'
+              runbook: "https://factory-runbooks.jomcgi.dev/PodCrashLooping"
+      - eval_time: 27m
+        alertname: PodCrashLooping
+        exp_alerts: *restarts
+      - eval_time: 28m
+        alertname: PodCrashLooping
+        exp_alerts: []
