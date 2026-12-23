@@ -26,8 +26,9 @@ py_test(
     ],
 )
 
-# Runs the deployed image with its manifest settings to check REST auth and
-# the MCP recall binding. PR CI runs this as the image user, without external network.
+# Runs the deployed image with its manifest settings to check REST auth, the
+# MCP recall binding, the LLM data policy and that no model call is traced.
+# PR CI runs this as the image user, without external network.
 py_test(
     name = "boundary_test",
     size = "large",

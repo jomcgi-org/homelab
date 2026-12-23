@@ -1,4 +1,4 @@
-"""Probe Discord REST authentication and the MCP recall binding in the pinned image.
+"""Probe Discord REST authentication, the MCP recall binding and model privacy.
 
 BUILD runs this inside ghcr.io/vectorize-io/hindsight-api (exec_properties),
 as the image's own user, with no network. Hindsight uses its embedded
@@ -44,7 +44,7 @@ def deployed_env():
             key = entry["valueFrom"]["secretKeyRef"]["key"]
             env[entry["name"]] = SECRET_VALUES[key]
     # The deployment's other Secrets: no database URL selects the embedded
-    # Postgres, and the LLM key is never used here.
+    # Postgres, and no LLM request leaves this test.
     assert "HINDSIGHT_API_DATABASE_URL" not in env
     env["HINDSIGHT_API_LLM_BASE_URL"] = "http://127.0.0.1:1/v1"
     env["HINDSIGHT_API_LLM_API_KEY"] = "unused-in-this-test"
@@ -309,3 +309,80 @@ def test_rest_recall_works_with_the_tenant_key(server, bank):
     )
     assert status == 200, body
     assert json.loads(body)["results"] == []
+
+
+def test_model_calls_leave_no_trace(server, bank):
+    path = f"/v1/default/banks/{bank}"
+    status, _, body = request(
+        server, "POST", path + "/memories/recall", TENANT_KEY, {"query": "plans"}
+    )
+    assert status == 200, body
+    time.sleep(2)  # Hindsight writes the trace of a call within 0.5 s.
+    status, _, body = request(server, "GET", path + "/llm-requests", TENANT_KEY)
+    assert status == 200, body
+    trace = json.loads(body)
+    assert trace["total"] == 0, trace
+    # Null means that Hindsight never purges the rows that it stored before.
+    assert trace["retention_days"] == 1
+
+
+def test_llm_calls_refuse_endpoints_that_train_on_the_text():
+    # The image's engine builds each request from the Deployment's settings.
+    # httpx is replaced, so nothing leaves the test.
+    code = """
+import asyncio, json
+import httpx
+from pydantic import BaseModel
+from hindsight_api.engine.memory_engine import MemoryEngine
+
+sent = []
+
+async def send(self, request, **kwargs):
+    assert request.url.host == "openrouter.ai"
+    sent.append(json.loads(request.content).get("provider"))
+    message = {"role": "assistant", "content": "{}"}
+    choice = {"index": 0, "finish_reason": "stop", "message": message}
+    reply = {"id": "x", "object": "chat.completion", "created": 1, "model": "m"}
+    return httpx.Response(200, request=request, json={**reply, "choices": [choice]})
+
+class Reply(BaseModel):
+    pass
+
+async def main():
+    engine = MemoryEngine(run_migrations=False)
+    llms = [
+        engine._llm_config,
+        engine._retain_llm_config,
+        engine._vlm_config,
+        engine._reflect_llm_config,
+        engine._consolidation_llm_config,
+        engine._mental_model_refresh_llm_config,
+    ]
+    for llm in llms:
+        for schema in (Reply, None):
+            messages = [{"role": "user", "content": "json"}]
+            await llm.call(messages, response_format=schema, max_retries=0)
+
+httpx.AsyncClient.send = send
+asyncio.run(main())
+print(json.dumps(sent))
+"""
+    home = tempfile.mkdtemp(prefix="hindsight-llm-")
+    done = subprocess.run(
+        [str(HINDSIGHT.parent / "python"), "-c", code],
+        capture_output=True,
+        text=True,
+        env={
+            **deployed_env(),
+            "HINDSIGHT_API_LLM_BASE_URL": "https://openrouter.ai/api/v1",
+            "HOME": home,
+            "TMPDIR": home,
+        },
+        timeout=300,
+    )
+    assert done.returncode == 0, done.stderr[-3000:]
+    # The policy joins the option that Hindsight sends with structured output.
+    assert json.loads(done.stdout.strip().splitlines()[-1]) == 6 * [
+        {"require_parameters": True, "data_collection": "deny"},
+        {"data_collection": "deny"},
+    ]

@@ -88,6 +88,11 @@ spec:
                 secretKeyRef:
                   name: hindsight-anthropic
                   key: ANTHROPIC_API_KEY
+            # Store no trace of a model call: a trace holds the full prompt and
+            # outlives its document. The trace itself stays enabled, because
+            # only then does Hindsight purge the rows that it stored before.
+            - name: HINDSIGHT_API_LLM_TRACE_EXCLUDE_SCOPES
+              value: "*"
             # The REST API takes only the tenant key, which nothing outside
             # this pod holds.
             - name: HINDSIGHT_API_TENANT_EXTENSION
@@ -144,7 +149,7 @@ spec:
             # Embeddings: Voyage 4 Large through OpenRouter, on the key Joe
             # shares with Discord memory (HOME-176, HOME-130 comment 1439).
             # Its 1,024 dimensions fit pgvector's 2,000-dimension index.
-            # OpenRouter routes only to providers that keep no data.
+            # OpenRouter routes only to endpoints that do not train on the text.
             - name: HINDSIGHT_API_EMBEDDINGS_PROVIDER
               value: openrouter
             - name: HINDSIGHT_API_EMBEDDINGS_OPENROUTER_MODEL

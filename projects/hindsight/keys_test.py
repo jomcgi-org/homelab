@@ -208,9 +208,10 @@ def test_only_the_egress_gateway_reaches_hindsight():
     ]
 
 
-def test_embeddings_use_voyage_through_openrouter_without_data_retention():
+def test_embeddings_use_voyage_through_openrouter_with_a_data_policy():
     # HOME-176: the shared OpenRouter key (HOME-130 comment 1439), a model
-    # whose 1,024 dimensions pgvector can index, and no data-keeping providers.
+    # whose 1,024 dimensions pgvector can index, and only endpoints that do not
+    # train on the text.
     (deployment,) = [
         d for d in read("resources/hindsight.yaml") if d["kind"] == "Deployment"
     ]
@@ -312,6 +313,13 @@ def container_env(pod_spec):
     (container,) = pod_spec["containers"]
     env = {e["name"]: e.get("value", e.get("valueFrom")) for e in container["env"]}
     return container, env
+
+
+def test_no_model_call_is_traced():
+    # boundary_test proves the effect on an embedding call. "*" covers the rest.
+    deployment = manifest("resources/hindsight.yaml", "Deployment")
+    _, env = container_env(deployment["spec"]["template"]["spec"])
+    assert env["HINDSIGHT_API_LLM_TRACE_EXCLUDE_SCOPES"] == "*"
 
 
 def test_preflight_runs_after_the_secrets_and_before_the_deployment():
