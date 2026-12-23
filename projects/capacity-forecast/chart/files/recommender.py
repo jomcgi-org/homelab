@@ -9,6 +9,7 @@ that variable every run is a dry run.
 import json
 import math
 import os
+import time
 from types import SimpleNamespace
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -203,9 +204,10 @@ def recommend(workload, usage, margin):
 def issue_text(workload, row, margin):
     """Write the ticket shape from docs/agents/reference.md. The Refs line needs
     the issue number, so file_issue adds it."""
-    title = f"Set the memory request of {row['container']}"
+    verb = "Raise" if row["proposed_mib"] > row["request_mib"] else "Lower"
+    title = f"{verb} the memory request of {row['container']}"
     body = f"""## Problem
-`{row["container"]}` requests {row["request_mib"]}Mi. Its 99th percentile over seven days is {row["p99_mib"]}Mi.
+`{row["container"]}` requests {row["request_mib"]}Mi. In the seven days to {time.strftime("%Y-%m-%d", time.gmtime())}, its 99th percentile was {row["p99_mib"]}Mi.
 
 ## Goal
 Set the memory request to {row["proposed_mib"]}Mi in `{workload["source"]}`.
@@ -213,6 +215,8 @@ Set the memory request to {row["proposed_mib"]}Mi in `{workload["source"]}`.
 ## Decisions
 - The weekly recommender sets the 99th percentile plus {margin:.0%}, between {workload["min"]} and {workload["max"]}. A smaller request also covers the peak of {row["peak_mib"]}Mi (HOME-1934).
 - Samples cover {row["coverage"]:.0%} of the week, and the Timestral shadow passed its gate (HOME-1933).
+- While the issue is in Backlog, the recommender replaces this text in each week that proposes a change.
+- Stop if the manifest on `main` no longer requests {row["request_mib"]}Mi, or if the seven days ended more than 14 days ago.
 
 ## Out of scope
 Memory limits and direct changes to pods.
@@ -224,26 +228,43 @@ Memory limits and direct changes to pods.
 
 
 def file_issue(tracker, project, title, body):
-    """Put the text in a Backlog issue and return the issue's identifier.
+    """File or refresh the issue of one container, and return its identifier.
 
-    The newest issue with this title decides. A completed one gets a successor.
-    A started one keeps the text that its pull request is checked against. A
-    canceled one records the decision against the change.
+    An issue in Backlog belongs to this Job, which replaces its title and text. In
+    each other state it belongs to a person. A canceled issue refuses the
+    direction in its title until a newer issue is completed.
     """
-    columns = tracker("GET", f"/projects/{project}")["columns"]
-    states = {column["id"]: column["stateType"] for column in columns}
-    board = tracker("GET", f"/projects/{project}/issues/board")["issues"]
-    same = [issue for issue in board if issue["title"] == title]
-    issue = max(same, key=lambda issue: issue["id"], default=None)
-    state = issue and states[issue["columnId"]]
-    if state in ("started", "canceled"):
-        return issue["identifier"]
-    if state in (None, "completed"):
-        backlog = next(key for key, kind in states.items() if kind == "backlog")
+    path = f"/projects/{project}"
+    columns = tracker("GET", path)["columns"]
+    kinds = {column["id"]: column["stateType"] for column in columns}
+    subject = title.partition(" ")[2]
+    titles = (f"Raise {subject}", f"Lower {subject}")
+    # The board leaves out archived issues, and its answer has megabytes.
+    hits = tracker("GET", f"{path}/issues/search?{urlencode({'q': subject})}")
+    issues = {"backlog": [], "taken": [], "canceled": [], "completed": []}
+    for hit in hits:
+        if hit["title"] in titles:
+            kind = kinds[hit["columnId"]]
+            # The tracker archives closed issues. A person archives an open one.
+            if hit["archived"] and kind != "completed":
+                kind = "canceled"
+            issues.get(kind, issues["taken"]).append(hit)
+    last = max((hit["id"] for hit in issues["completed"]), default=0)
+    refused = [
+        hit for hit in issues["canceled"] if hit["title"] == title and hit["id"] > last
+    ]
+    if decided := issues["taken"] + refused:
+        return decided[0]["identifier"]
+    if issues["backlog"]:
+        issue = issues["backlog"][0]
+    else:
+        backlog = next(key for key, kind in kinds.items() if kind == "backlog")
         new = {"title": title, "description": body, "columnId": backlog}
-        issue = tracker("POST", f"/projects/{project}/issues", new)
+        issue = tracker("POST", f"{path}/issues", new)
+    # A run that stops before this call leaves an issue in Backlog for the next run.
     refs = f"Put `Refs {issue['identifier']}` in the commit message.\n\n"
-    tracker("PATCH", f"/issues/{issue['id']}", {"description": refs + body})
+    change = {"title": title, "description": refs + body}
+    tracker("PATCH", f"/issues/{issue['id']}", change)
     return issue["identifier"]
 
 
@@ -272,7 +293,8 @@ def main(env):
             if row["action"] == "change" and not row["gate"]:
                 title, body = issue_text(workload, row, margin)
                 issue = file_issue(tracker, env["ITSAPLAN_PROJECT"], title, body)
-                print(json.dumps({"container": row["container"], "issue": issue}))
+                # An open issue can ask for the opposite of the needed change.
+                print(json.dumps({"change": title, "issue": issue}))
 
 
 if __name__ == "__main__":
