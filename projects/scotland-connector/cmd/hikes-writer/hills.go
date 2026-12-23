@@ -72,7 +72,7 @@ func hillIndex(input io.Reader, version string) ([]byte, error) {
 			return nil, fmt.Errorf("missing DoBIH column %s", col)
 		}
 	}
-	d := walks.HillDataset{SchemaVersion: 1, Source: walks.HillSource{Name: "DoBIH", Version: version, Attribution: "The Database of British and Irish Hills v" + version, URL: walks.HillSourceURL, License: walks.HillLicense, Modifications: "Filtered to Scottish hill classes and matched to walk summit names."}}
+	d := walks.HillDataset{SchemaVersion: 1, Source: walks.HillSource{Name: "DoBIH", Version: version, Attribution: "The Database of British and Irish Hills v" + version, URL: walks.HillSourceURL, License: walks.HillLicense, Modifications: walks.HillModifications}}
 	for {
 		row, err := reader.Read()
 		if err == io.EOF {

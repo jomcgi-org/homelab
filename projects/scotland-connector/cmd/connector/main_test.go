@@ -111,6 +111,66 @@ func TestAppLoadsFactoryHikesManifest(t *testing.T) {
 	}
 }
 
+// The manifest names the hill index, so no poll asks for hillsKey.
+func TestAppReadsHillsFromTheHikesManifest(t *testing.T) {
+	const index = `{"schema_version":1,"source":{"name":"DoBIH","version":"18.6","attribution":"The Database of British and Irish Hills v18.6","url":"https://www.hill-bagging.co.uk/dobih/","license":"https://creativecommons.org/licenses/by/4.0/","modifications":"Filtered to Scotland; joined to walks."},"hills":[{"number":1,"name":"Meall a' Bhuachaille","classes":["Corbett"],"lat":57.196,"lon":-3.686,"height_m":810}]}`
+	walks := fmt.Sprintf("walks-%x.json", sha256.Sum256([]byte(fixture.Walks)))
+	hills := fmt.Sprintf("hills-%x.json", sha256.Sum256([]byte(index)))
+	const prefix = "/factory-public/hikes/"
+	objects := map[string]string{
+		prefix + "latest.json": fmt.Sprintf(`{"walks":%q,"hills":%q}`, walks, hills),
+		prefix + walks:         fixture.Walks,
+		prefix + hills:         index,
+	}
+	r2srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := objects[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("ETag", `"hikes-fixture"`)
+		_, _ = io.WriteString(w, body)
+	}))
+	defer r2srv.Close()
+	t.Setenv("R2_ENDPOINT", r2srv.URL)
+	t.Setenv("S3_ACCESS_KEY_ID", "fixture-key")
+	t.Setenv("S3_SECRET_ACCESS_KEY", "fixture-secret")
+	t.Setenv("HIKES_MANIFEST_BUCKET", "factory-public")
+	t.Setenv("HIKES_MANIFEST_KEY", "hikes/latest.json")
+	const hill = `"hills":[{"name":"Meall a' Bhuachaille","class":"Corbett","height_m":810}]`
+	for enabled, want := range map[string]string{"true": hill, "false": "feature_not_enabled"} {
+		t.Setenv("HILLS_ENABLED", enabled)
+		cfg, err := loadConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := newApp(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), r2srv.Client())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := a.walks.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if a.hills != nil {
+			t.Errorf("enabled %s: the app also polls %s", enabled, cfg.hillsKey)
+		}
+		check := func(filter string) string {
+			body := fmt.Sprintf(`{"items":[{"activity":"walk","walk_name":"Meall a' Bhuachaille","date":%q}]%s}`, time.Now().AddDate(0, 0, 1).Format(time.DateOnly), filter)
+			req := httptest.NewRequest(http.MethodPost, "/v1/check", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			a.public.ServeHTTP(rec, req)
+			return rec.Body.String()
+		}
+		if got := check(`,"hill_class":"Corbett"`); !strings.Contains(got, want) {
+			t.Errorf("enabled %s: %s", enabled, got)
+		}
+		if got := check(""); !strings.Contains(got, `"walk"`) || strings.Contains(got, hill) != (enabled == "true") {
+			t.Errorf("enabled %s, without a filter: %s", enabled, got)
+		}
+	}
+}
+
 func TestAuroraActivationIsIndependentOfReadiness(t *testing.T) {
 	r2srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("ETag", `"fixture"`)

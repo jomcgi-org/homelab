@@ -4,12 +4,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
+	"slices"
 	"strings"
 )
 
 const (
 	HillLicense   = "https://creativecommons.org/licenses/by/4.0/"
 	HillSourceURL = "https://www.hill-bagging.co.uk/dobih/"
+	// CC BY asks for the changes to the data: the writer filters it, and the
+	// connector matches it.
+	HillModifications = "Filtered to Scottish hill classes and matched to the names of walks and their summits."
 )
 
 var HillClasses = []string{"Munro", "Munro Top", "Corbett", "Graham", "Donald"}
@@ -85,55 +90,160 @@ func ValidHillClass(c string) bool {
 	return false
 }
 
-// HillNameKeys returns the normalized full name and bracket-separated aliases.
-// Both summit joins and hill_name filters use these exact keys.
-func HillNameKeys(name string) []string {
-	aliases := append([]string{name}, strings.FieldsFunc(name, func(r rune) bool { return r == '[' || r == ']' })...)
-	var keys []string
-	seen := map[string]bool{}
-	for _, alias := range aliases {
-		key := Normalize(alias)
-		if key != "" && !seen[key] {
-			keys = append(keys, key)
-			seen[key] = true
+// nameKind says how a name relates to a hill. A lower kind wins.
+type nameKind int
+
+const (
+	fullName   nameKind = iota // "An Teallach - Sgurr Fiona", or "Blaven"
+	massifName                 // "An Teallach"
+	summitName                 // "Sgurr Fiona"
+	nameKinds
+)
+
+type hillName struct {
+	key  string
+	kind nameKind
+}
+
+var bracketed = regexp.MustCompile(`\[[^\]]*\]`)
+
+// hillNames lists the names of a hill. Each part of "massif - summit" is a
+// name, and so is each alias in brackets.
+func hillNames(name string) []hillName {
+	var names []hillName
+	add := func(kind nameKind, aliases ...string) {
+		for _, alias := range aliases {
+			key := Normalize(alias)
+			if key != "" && !slices.ContainsFunc(names, func(n hillName) bool { return n.key == key }) {
+				names = append(names, hillName{key, kind})
+			}
 		}
+	}
+	aliases := func(part string) []string {
+		return strings.FieldsFunc(part, func(r rune) bool { return r == '[' || r == ']' })
+	}
+	add(fullName, name, bracketed.ReplaceAllString(name, " "))
+	if massif, summit, ok := strings.Cut(name, " - "); ok {
+		add(massifName, aliases(massif)...)
+		add(summitName, aliases(summit)...)
+	} else {
+		add(fullName, aliases(name)...)
+	}
+	return names
+}
+
+// HillNameKeys returns each normalized name that a hill_name filter can use.
+func HillNameKeys(name string) []string {
+	var keys []string
+	for _, n := range hillNames(name) {
+		keys = append(keys, n.key)
 	}
 	return keys
 }
 
-func (d *HillDataset) nameIndex() map[string][]Hill {
-	index := map[string][]Hill{}
+// lenited is a consonant that Gaelic softens with an h. Two sources can spell
+// one name with and without it: "Meall Bhuidhe" is DoBIH's "Meall Buidhe".
+var lenited = regexp.MustCompile(`([bcdfgmpst])h`)
+
+// HillKey is the form in which two hill names are compared.
+func HillKey(name string) string { return lenited.ReplaceAllString(Normalize(name), "$1") }
+
+// hillIndex finds hills by the HillKey of each of their names.
+type hillIndex map[string][]indexedHill
+
+type indexedHill struct {
+	Hill
+	kind nameKind
+}
+
+func (d *HillDataset) nameIndex() hillIndex {
+	index := hillIndex{}
 	for _, h := range d.Hills {
-		for _, key := range HillNameKeys(h.Name) {
-			index[key] = append(index[key], h)
+		for _, n := range hillNames(h.Name) {
+			key := HillKey(n.key)
+			if !slices.ContainsFunc(index[key], func(x indexedHill) bool { return x.Number == h.Number }) {
+				index[key] = append(index[key], indexedHill{h, n.kind})
+			}
 		}
 	}
 	return index
 }
 
+// meant is the hills that a name means on a walk. Only hills in reach of its
+// start count. A massif means each of its summits. Otherwise two hills with
+// one name leave no match.
+func (x hillIndex) meant(key string, w *Walk) []Hill {
+	var found [nameKinds][]Hill
+	for _, h := range x[key] {
+		if w.DistanceKm(h.Lat, h.Lon) <= math.Min(25, w.LengthKm/2) {
+			found[h.kind] = append(found[h.kind], h.Hill)
+		}
+	}
+	for kind, hills := range found {
+		if len(hills) == 1 || nameKind(kind) == massifName && len(hills) > 1 {
+			return hills
+		}
+		if len(hills) > 1 {
+			return nil
+		}
+	}
+	return nil
+}
+
+// within lists the hill names that a walk's name holds. The longest name takes
+// its words first, also when its hill is out of reach: "Sgorr nam Fiannaidh"
+// does not also mean a hill named "Sgorr".
+func (x hillIndex) within(name string) []string {
+	var keys []string
+	words := strings.Fields(HillKey(name))
+	for n := len(words); n > 0; n-- {
+		for i := 0; i+n <= len(words); i++ {
+			key := strings.Join(words[i:i+n], " ")
+			if len(x[key]) > 0 {
+				keys = append(keys, key)
+				clear(words[i : i+n]) // no name has an empty word
+			}
+		}
+	}
+	return keys
+}
+
+// highestStartM is above each place in Scotland where a walk can start: the
+// highest public road reaches 670 m.
+const highestStartM = 700
+
+// inaccessiblePinnacle is the one Munro that needs a rock climb. A walk that
+// has it in its name goes to its foot.
+const inaccessiblePinnacle = 1240
+
 func (d *HillDataset) Match(w *Walk) ([]HillMatch, bool) {
 	return matchHills(w, d.nameIndex())
 }
 
-func matchHills(w *Walk, index map[string][]Hill) ([]HillMatch, bool) {
+// matchHills joins a walk to the hills that it climbs. The summit list of the
+// walk's page decides. A walk without that list is matched by its own name,
+// and the second result is true: the match is inferred.
+func matchHills(w *Walk, index hillIndex) ([]HillMatch, bool) {
 	var matches []Hill
-	if w.SummitNames != nil {
-		// Explicit evidence suppresses inference, even if every name is unknown
-		// or ambiguous. Distance disambiguates identically named distant hills.
-		seen := map[int]bool{}
-		for _, name := range w.SummitNames {
-			var candidates []Hill
-			for _, h := range index[Normalize(name)] {
-				if w.DistanceKm(h.Lat, h.Lon) <= math.Min(25, w.LengthKm/2) {
-					candidates = append(candidates, h)
-				}
-			}
-			if len(candidates) == 1 && !seen[candidates[0].Number] {
-				matches = append(matches, candidates[0])
-				seen[candidates[0].Number] = true
+	seen := map[int]bool{}
+	add := func(hills []Hill) {
+		for _, h := range hills {
+			if !seen[h.Number] {
+				matches = append(matches, h)
+				seen[h.Number] = true
 			}
 		}
-
+	}
+	for _, name := range w.SummitNames {
+		add(index.meant(HillKey(name), w))
+	}
+	if w.SummitNames == nil {
+		for _, key := range index.within(w.Name) {
+			// A path below a hill can have its name too.
+			add(slices.DeleteFunc(index.meant(key, w), func(h Hill) bool {
+				return h.Number == inaccessiblePinnacle || float64(w.AscentM) < h.HeightM-highestStartM
+			}))
+		}
 	}
 	var out []HillMatch
 	for _, h := range matches {
@@ -141,7 +251,7 @@ func matchHills(w *Walk, index map[string][]Hill) ([]HillMatch, bool) {
 			out = append(out, HillMatch{h.Name, c, h.HeightM})
 		}
 	}
-	return out, false
+	return out, w.SummitNames == nil && len(out) > 0
 }
 
 // WithHills leaves the shared snapshot immutable. No hill source means the
@@ -156,9 +266,9 @@ func (d *Dataset) WithHills(h *HillDataset) *Dataset {
 	out.Version = d.Version + "|hills:" + h.Version
 	index := h.nameIndex()
 	for i := range out.Walks {
-		if out.Walks[i].SummitNames != nil {
-			out.Walks[i].Hills, _ = matchHills(&out.Walks[i], index)
-		}
+		w := &out.Walks[i]
+		w.Hills, w.HillsInferred = matchHills(w, index)
+		out.HillsInferred = out.HillsInferred || w.SummitNames == nil
 	}
 	return &out
 }

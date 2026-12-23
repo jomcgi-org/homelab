@@ -160,6 +160,8 @@ type WalkOption struct {
 	StartFrom *string  `json:"start_from"`
 	StartBy   *string  `json:"start_by"`
 	Slot      *SlotOut `json:"slot"`
+
+	hillsInferred bool // see walks.Walk.HillsInferred
 }
 
 // SiteFacts identify a dark-sky site: a road-accessible point in the darkest
@@ -298,7 +300,7 @@ func walkOptionForDay(ds *walks.Dataset, w *walks.Walk, d walks.Day, ask walkAsk
 	day := d.Day
 	a := w.AssessWithin(d, ds.HourlyUntil, ask.startFrom, ask.startBy)
 	a.Verdict, a.Why = ask.warnings.walk(day, w, a)
-	o := WalkOption{WalkFacts: walkFacts(w), Verdict: a.Verdict, Why: a.Why, Hills: w.Hills}
+	o := WalkOption{WalkFacts: walkFacts(w), Verdict: a.Verdict, Why: a.Why, Hills: w.Hills, hillsInferred: w.HillsInferred}
 	o.Camping = campingNote(w.Membership, day)
 	o.WinterNote = winterNote(day, w.Lat, w.Lon)
 	good := 0.0

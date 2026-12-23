@@ -299,6 +299,19 @@ key it names under `hikes/`, and checks the SHA-256 against the key before
 the swap. Clearing `config.hikesManifestBucket` and
 `config.hikesManifestKey` restores the direct read of `config.walksKey`.
 
+With `config.hillsEnabled`, the same manifest names a `hills-<sha256>.json`
+index of the Database of British and Irish Hills. The store joins it to the
+walks once for each generation, before the swap. A walk's `summit_names` decide
+its hills. A walk without them takes the hills that its name holds and that its
+length and ascent can reach (`internal/walks/hills.go`), and an answer that
+uses such a match says so in `meta.notes`. `config.hillsKey` is only for a
+direct `config.walksKey`.
+
+**Why.** The name of a walk stands in for a missing summit list. Its position
+cannot: a walk with 800 m of ascent or more has 15 hills in reach on average.
+The name misses a route that names no hill, such as The Ring of Steall, and it
+can hold a hill that the route only passes, so the note says both.
+
 Readiness means a dataset has loaded. Failing readiness on staleness would
 take every pod out at once during an R2 outage and turn stale answers into
 no answers. Freshness is reported instead, in `meta.forecast_fetched_at` and
