@@ -221,21 +221,8 @@ func (s *Store) install(ds *stars.Dataset) {
 	s.log.Info("stars snapshot loaded", "sites", len(ds.Sites), "version", ds.Version, "fetched_at", ds.FetchedAt)
 }
 
-// Run refreshes every Interval until ctx ends. Failures keep the previous
-// dataset and are logged; the readiness probe reports staleness.
+// Run refreshes now and every Interval until ctx ends. Failures keep the
+// previous dataset and are logged; the readiness probe reports staleness.
 func (s *Store) Run(ctx context.Context) {
-	t := time.NewTicker(s.cfg.Interval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			rctx, cancel := context.WithTimeout(ctx, s.cfg.Interval)
-			if err := s.Refresh(rctx); err != nil {
-				s.log.Warn("stars snapshot refresh failed; serving previous", "err", err)
-			}
-			cancel()
-		}
-	}
+	poll(ctx, s.log, "stars", s.cfg.Interval, s.Refresh)
 }

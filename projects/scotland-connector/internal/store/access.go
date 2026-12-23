@@ -53,22 +53,5 @@ func (s *AccessStore) Refresh(ctx context.Context) error {
 }
 
 func (s *AccessStore) Run(ctx context.Context) {
-	refresh := func() {
-		rctx, cancel := context.WithTimeout(ctx, s.interval)
-		defer cancel()
-		if err := s.Refresh(rctx); err != nil {
-			s.log.Warn("access snapshot unavailable; keeping previous", "err", err)
-		}
-	}
-	refresh()
-	ticker := time.NewTicker(s.interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			refresh()
-		}
-	}
+	poll(ctx, s.log, "public transport", s.interval, s.Refresh)
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"path"
@@ -12,7 +11,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/jomcgi/homelab/projects/scotland-connector/internal/r2"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/walks"
 )
 
@@ -123,29 +121,5 @@ func (s *WalkStore) hillIndex(ctx context.Context, key string) (*walks.HillDatas
 
 // Run loads once, then refreshes every interval until ctx ends.
 func (s *WalkStore) Run(ctx context.Context) {
-	s.refreshLogged(ctx)
-	t := time.NewTicker(s.interval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			s.refreshLogged(ctx)
-		}
-	}
-}
-
-func (s *WalkStore) refreshLogged(ctx context.Context) {
-	rctx, cancel := context.WithTimeout(ctx, s.interval)
-	defer cancel()
-	err := s.Refresh(rctx)
-	switch {
-	case err == nil:
-	case errors.Is(err, r2.ErrNotFound) && s.cur.Load() == nil:
-		// Expected until the hikes writer first publishes a walk snapshot.
-		s.log.Info("walk snapshot not published yet", "key", s.key)
-	default:
-		s.log.Warn("walk snapshot refresh failed; serving previous", "err", err)
-	}
+	poll(ctx, s.log, "walk", s.interval, s.Refresh)
 }

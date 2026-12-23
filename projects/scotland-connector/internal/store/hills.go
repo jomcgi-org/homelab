@@ -41,22 +41,5 @@ func (s *HillStore) Refresh(ctx context.Context) error {
 }
 
 func (s *HillStore) Run(ctx context.Context) {
-	refresh := func() {
-		rctx, cancel := context.WithTimeout(ctx, s.interval)
-		defer cancel()
-		if err := s.Refresh(rctx); err != nil {
-			s.log.Warn("hill snapshot unavailable; keeping previous", "err", err)
-		}
-	}
-	refresh()
-	ticker := time.NewTicker(s.interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			refresh()
-		}
-	}
+	poll(ctx, s.log, "hill", s.interval, s.Refresh)
 }
