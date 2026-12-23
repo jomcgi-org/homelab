@@ -173,6 +173,9 @@ metadata:
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
 spec:
   backoffLimit: 6
+  # The sync waits for this Job. Without a limit, a pod that cannot start would
+  # hold it forever, and Argo CD would apply no later commit.
+  activeDeadlineSeconds: 1800
   template:
     metadata:
       labels:
