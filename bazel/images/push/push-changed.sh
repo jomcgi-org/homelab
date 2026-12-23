@@ -44,7 +44,8 @@ WORKSPACE="${BUILD_WORKSPACE_DIRECTORY:-$(git rev-parse --show-toplevel)}"
 cd "$WORKSPACE"
 
 BAZEL="${BAZEL:-bazel}"
-BAZEL_ARGS=(--config=ci --stamp)
+BAZEL_CONFIG="${BAZEL_CONFIG:-ci}"
+BAZEL_ARGS=("--config=${BAZEL_CONFIG}" --stamp)
 RUN_ID="${PUBLISH_RUN_ID:-${BUILDBUDDY_INVOCATION_ID:-$(git rev-parse --verify 'HEAD^{commit}')}}"
 VERIFY_PUBLISHED_IMAGES="${VERIFY_PUBLISHED_IMAGES:-$WORKSPACE/bazel/helm/verify-published-images.sh}"
 
