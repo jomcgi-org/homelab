@@ -1,0 +1,37 @@
+# Cancels queued or running non-blocking Bazel shadow checks when a PR closes
+# or merges so self-hosted runners do not restore 15 GiB snapshots for stale PRs.
+# Completed green checks are never touched or overwritten.
+name: Cancel shadow PR checks on close
+
+on:
+  pull_request:
+    types:
+      - closed
+
+permissions: {}
+
+jobs:
+  cancel-stale-shadow:
+    name: Cancel queued shadow runs
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel queued or in-progress shadow runs for closed PR head
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          ids="$(
+            GH_TOKEN="${TOKEN}" gh api \
+              "repos/${REPO}/actions/workflows/pr-checks-bazel-fork-shadow.yml/runs?head_sha=${HEAD_SHA}&per_page=100" \
+              --jq '.workflow_runs[] | select(.status == "queued" or .status == "in_progress" or .status == "waiting" or .status == "pending") | .id'
+          )"
+          for id in ${ids}; do
+            echo "Cancelling stale shadow run ${id} for ${HEAD_SHA}"
+            GH_TOKEN="${TOKEN}" gh api -X POST "repos/${REPO}/actions/runs/${id}/cancel" >/dev/null || true
+          done
