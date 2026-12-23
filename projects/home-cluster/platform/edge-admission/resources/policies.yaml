@@ -168,6 +168,7 @@ spec:
   policyName: factory-edge-envoy-resources
   validationActions: [Deny]
 ---
+# invariant: PLAT-2
 # A SecurityPolicy on a route replaces the gateway-wide sign-in. One that holds
 # only CORS or an address rule makes the route public, so each policy must ask
 # Authentik for a sign-in. The routes named here are the only public ones, and
