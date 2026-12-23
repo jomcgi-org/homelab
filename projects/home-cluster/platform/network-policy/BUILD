@@ -11,7 +11,10 @@ load(":consumer_dns_inputs.bzl", "CONSUMER_DNS_INPUTS")
 # gazelle:resolve py consumer_dns_inventory //projects/home-cluster/platform/network-policy:consumer_dns_inventory_lib
 py_library(
     name = "consumer_dns_inventory_lib",
-    srcs = ["consumer_dns_inventory.py"],
+    srcs = [
+        "consumer_dns_inventory.py",
+        "dns_preflight.py",
+    ],
     imports = ["."],
     visibility = ["//projects/home-cluster/platform/network-policy/tests:__pkg__"],
     deps = ["@pip//pyyaml"],
@@ -23,7 +26,10 @@ py_venv_binary(
     name = "consumer_dns_inventory",
     srcs = ["consumer_dns_inventory.py"],
     main = "consumer_dns_inventory.py",
-    deps = ["@pip//pyyaml"],
+    deps = [
+        ":consumer_dns_inventory_lib",
+        "@pip//pyyaml",
+    ],
 )
 
 py_test(

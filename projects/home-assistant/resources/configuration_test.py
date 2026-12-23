@@ -171,6 +171,28 @@ def test_oidc_trusts_internal_edge_ca():
     } in policy["egress"]
 
 
+@pytest.mark.parametrize("app", ["home-assistant", "zigbee2mqtt"])
+def test_app_with_internet_access_resolves_each_name(app):
+    docs = yaml.safe_load_all((HERE / f"{app}.yaml").read_text())
+    (policy,) = [doc for doc in docs if doc and doc["kind"] == "CiliumNetworkPolicy"]
+    assert {
+        "toEndpoints": [
+            {
+                "matchLabels": {
+                    "k8s:io.kubernetes.pod.namespace": "kube-system",
+                    "k8s:k8s-app": "kube-dns",
+                }
+            }
+        ],
+        "toPorts": [
+            {
+                "ports": [{"port": "53", "protocol": "ANY"}],
+                "rules": {"dns": [{"matchPattern": "*"}]},
+            }
+        ],
+    } in policy["spec"]["egress"]
+
+
 @pytest.fixture
 def resources(tmp_path):
     for path in HERE.glob("*.yaml"):
