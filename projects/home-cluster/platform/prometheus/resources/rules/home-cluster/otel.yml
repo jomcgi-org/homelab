@@ -15,9 +15,13 @@ groups:
           graph: 'sum by (exporter) (increase(otelcol_exporter_send_failed_log_records{job="otel-collector"}[5m])) > 0 or sum by (exporter) (increase(otelcol_exporter_send_failed_spans{job="otel-collector"}[5m])) > 0 or sum by (exporter) (increase(otelcol_exporter_send_failed_metric_points{job="otel-collector"}[5m])) > 0'
           threshold: "0"
           runbook: "https://factory-runbooks.jomcgi.dev/OtelExportFailing"
+      # The 24 h sum can cross the threshold at each evaluation, because old
+      # batches leave the window as new ones arrive. The alert stays on for
+      # 15 min after a drop, so a short dip keeps the same alert.
       - alert: OtelExportVolumeHigh
         expr: |
           sum(increase(otelcol_exporter_sent_log_records{job="otel-collector"}[24h])) > 400000
+        keep_firing_for: 15m
         labels:
           severity: warning
         annotations:
