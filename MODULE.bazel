@@ -724,6 +724,10 @@ bazel_dep(name = "rules_pkg", version = "1.1.0")
 
 # CPU-only forecasting dependencies stay out of the shared Python hub.
 pip.parse(
+    # requirements.txt names two package indexes. Without this line rules_python
+    # reads the full list of both (18 s), and the cache of the runner decides
+    # which index it asks first. One commit then gave two different images.
+    experimental_index_url_overrides = {"torch": "https://download.pytorch.org/whl/cpu"},
     hub_name = "capacity_forecast_pip",
     python_version = "3.13",
     requirements_lock = "//projects/capacity-forecast:requirements.txt",

@@ -8,6 +8,13 @@ load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load", "oci_push")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//bazel/tools/oci:providers.bzl", "oci_image_info")
 
+# The runfiles of a binary have each wheel twice: in its repository and in the
+# virtual environment. In one layer the second copy is a hard link. rules_py puts
+# a file into the first group that its path matches, and its "interpreter" group
+# also matches a native wheel ("rules_python...x86_64"). So this group is first.
+# The pip of the interpreter comes along (1.6 MB).
+_PACKAGES_LAYER = {"packages": "\\\\.runfiles/.*/site-packages"}
+
 def py3_image(name, binary, main = None, root = "/", layer_groups = {}, env = {}, workdir = None, base = "@python_base", tars = [], bash_symlink = True, repository = None, visibility = ["//bazel/images:__pkg__"]):
     """Create a Python 3 image for the caller's CPU (amd64 in Linux CI).
 
@@ -74,7 +81,7 @@ def py3_image(name, binary, main = None, root = "/", layer_groups = {}, env = {}
             name = name + "_layers",
             binary = binary,
             root = root,
-            layer_groups = layer_groups,
+            layer_groups = dict(layer_groups, **_PACKAGES_LAYER),
         ) + extra_tars,
         entrypoint = [binary_path],
         env = env,
@@ -122,12 +129,18 @@ def py3_image(name, binary, main = None, root = "/", layer_groups = {}, env = {}
         },
     )
 
-    # Verify image config has correct Python runtime environment.
+    # Verify image config has correct Python runtime environment, and that the
+    # image has each package once.
+    verified = [
+        name + "_image",
+        name + "_layers.interpreter.manifest.spec",
+        name + "_layers.packages.manifest.spec",
+    ]
     sh_test(
         name = name + "_config_test",
         srcs = ["//bazel/tools/oci:verify-py3-image.sh"],
-        args = ["$(rootpath {})".format(name + "_image")],
-        data = [name + "_image"],
+        args = ["$(rootpath {})".format(target) for target in verified],
+        data = verified,
     )
 
     # Push the same platform-specific image used by .load.

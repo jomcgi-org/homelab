@@ -217,7 +217,7 @@ Created targets:
 | `{name}.digest`      | Digest under the same transition as the image   |
 | `{name}.load`        | Load the image into local Docker                  |
 | `{name}.push`        | Push the image to the OCI registry (CI)          |
-| `{name}_config_test` | `sh_test` verifying Python runtime env is correct |
+| `{name}_config_test` | `sh_test` verifying Python runtime env is correct and each package is in the image once |
 | `{name}.info`        | `OciImageInfo` provider for `helm_chart`          |
 
 ## Connecting images to a Helm chart
