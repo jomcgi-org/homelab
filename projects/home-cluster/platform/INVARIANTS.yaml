@@ -120,6 +120,20 @@ invariants:
   - projects/home-cluster/platform/pod-host-access/resources/policies.yaml
   test: //projects/home-cluster/platform/pod-host-access:admission_validations_test
   state: live
+- id: HOME-2126-1
+  statement: Admission reports host networking, host PID, host IPC, hostPath volumes and privileged
+    containers in each namespace except kube-system, apart from what the policy lists for a platform
+    workload.
+  mechanism:
+  - projects/home-cluster/platform/pod-host-access/resources/policies.yaml
+  test: //projects/home-cluster/platform/pod-host-access:pod-host-access_test
+  state: live
+- id: HOME-2136-1
+  statement: Admission reports each pod image without a digest, except the add-ons that k3s deploys in kube-system.
+  mechanism:
+  - projects/home-cluster/platform/pod-host-access/resources/image-digests.yaml
+  test: //projects/home-cluster/platform/pod-host-access:pod-host-access_test
+  state: live
 - id: PLAT-18
   statement: The egress IP change alert counts and names addresses observed in the last hour,
     including after the exporter goes stale.

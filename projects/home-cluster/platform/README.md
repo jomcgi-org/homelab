@@ -44,7 +44,7 @@ security model is [STPA.md](STPA.md) (stale; regenerate before use).
 | [runtimeclasses](runtimeclasses/) | gVisor RuntimeClass for the runsc handler that `install-node.sh` installs. |
 | [kube-system-defaults](kube-system-defaults/) | Default requests for kube-system pods that set none. |
 | [priority](priority/) | The factory-platform PriorityClass. |
-| [pod-host-access](pod-host-access/) | Warns and audits when application pods request host access or privilege. |
+| [pod-host-access](pod-host-access/) | Warns and audits when a pod requests host access or privilege, or names an image without a digest. |
 | [cloudnative-pg](cloudnative-pg/) | Postgres operator. Every database is a CNPG `Cluster`. |
 | [garage](garage/) | S3 object store with two copies per object for workload buckets and WAL archives, plus a separate one-copy (`replication_factor = 1`) snapshot Garage in `garage-snapshots` on agent nodes. |
 | [backup-mirror](backup-mirror/) | Daily copy-only mirror of the four platform Garage backup buckets into a private Cloudflare R2 bucket. |
