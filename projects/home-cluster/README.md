@@ -30,6 +30,9 @@ Before bootstrap, provide the following inputs.
    `CLOUDFLARE_API_TOKEN` holding a Cloudflare API token that has:
    Account: Cloudflare Tunnel:Edit; Zone `jomcgi.dev`: DNS:Edit and Zone:Read.
 3. **DHCP reservations** for node-1 (192.168.4.80), node-2 (192.168.4.81) and node-3 (192.168.4.76).
+   Dedicated k3s agent nodes (`worker-1`, `worker-2`) also use router DHCP reservations;
+   `bootstrap-nodes.sh` reads their IPv4 addresses from operator SSH `HostName` entries
+   and writes `/etc/factory/firewall-peers.d/10-agents.nft` via `nodes/firewall-peers.sh`.
 
 ## GKE hub (retired)
 
@@ -244,9 +247,7 @@ single NVMe disk, which also serves etcd, a two-copy Garage replica and a
 Postgres replica. etcd slowed, and `kubectl exec`, `port-forward` and
 API-to-kubelet calls failed.
 
-The agent nodes are the joining servers. The first server, the operator
-workstation node, is not an agent node. All three nodes stay k3s servers and
-etcd members.
+The agent nodes are the joining servers and dedicated k3s agents (`worker-1`, `worker-2`). The first server, the operator workstation node, is not an agent node. The three servers stay k3s servers and embedded etcd members; dedicated agents join via `install-node.sh agent` with `nodes/k3s-agent-config.yaml` and systemd drop-ins under `/etc/systemd/system/k3s-agent.service.d/`.
 
 ```mermaid
 flowchart LR
