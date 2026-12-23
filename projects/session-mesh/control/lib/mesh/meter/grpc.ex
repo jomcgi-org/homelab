@@ -36,20 +36,20 @@ defmodule Mesh.Meter.GRPC do
     request = message(V1.ReserveRequest, params)
     basis = message(V1.CostBasis, params.cost_basis)
     request = %{request | subjects: subjects(params.subjects), cost_basis: basis}
-    rpc(&Stub.reserve/3, request, opts)
+    rpc(:reserve, request, opts, Map.get(params, :charge_token))
   end
 
   @impl true
   def settle(params, opts) do
     request = message(V1.SettleRequest, params)
     events = Enum.map(request.usage_events, &event/1)
-    rpc(&Stub.settle/3, %{request | usage_events: events}, opts)
+    rpc(:settle, %{request | usage_events: events}, opts, Map.get(params, :charge_token))
   end
 
   @impl true
   def emit_usage(events, opts) do
     request = %V1.EmitUsageRequest{usage_events: Enum.map(events, &event/1)}
-    with {:ok, _} <- rpc(&Stub.emit_usage/3, request, opts), do: :ok
+    with {:ok, _} <- rpc(:emit_usage, request, opts, nil), do: :ok
   end
 
   defp message(module, %module{} = value), do: value
@@ -81,8 +81,17 @@ defmodule Mesh.Meter.GRPC do
   defp usage(:turn, data), do: {:turn, message(V1.TurnUsage, data)}
   defp usage(:infra, data), do: {:infra, message(V1.InfraUsage, data)}
 
-  defp rpc(method, request, opts) do
-    case invoke(method, request, opts) do
+  defp rpc(method, request, opts, token) do
+    stub = opts[:stub] || Stub
+    call_opts = [timeout: opts[:timeout] || 5_000]
+
+    call_opts =
+      case Enum.find([token, opts[:charge_token]], &(is_binary(&1) and &1 != "")) do
+        nil -> call_opts
+        value -> Keyword.put(call_opts, :metadata, %{"x-mesh-charge-token" => value})
+      end
+
+    case invoke(fn channel -> apply(stub, method, [channel, request, call_opts]) end, opts) do
       {:ok, response} ->
         {:ok, Map.drop(response, [:__struct__, :__protobuf__, :__unknown_fields__])}
 
@@ -96,13 +105,13 @@ defmodule Mesh.Meter.GRPC do
     :exit, _ -> {:error, :unavailable}
   end
 
-  defp invoke(method, request, opts) do
+  defp invoke(call, opts) do
     if channel = opts[:channel] do
-      method.(channel, request, timeout: opts[:timeout] || 5_000)
+      call.(channel)
     else
       with {:ok, channel} <- connect(opts) do
         try do
-          method.(channel, request, timeout: opts[:timeout] || 5_000)
+          call.(channel)
         after
           GRPC.Stub.disconnect(channel)
         end

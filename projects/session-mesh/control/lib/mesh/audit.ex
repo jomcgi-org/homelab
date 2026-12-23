@@ -24,7 +24,9 @@ defmodule Mesh.Audit do
       try do
         GenServer.call(server, {:record, entry}, 100)
       catch
-        :exit, _ -> {:error, :audit_unavailable}
+        :exit, _ ->
+          emit(action, :unavailable, opts[:metrics_table])
+          {:error, :audit_unavailable}
       end
     else
       # A slow or suspended spool must not park a live request. Drop new
@@ -33,6 +35,8 @@ defmodule Mesh.Audit do
            {:message_queue_len, count} when count < @max_pending <-
              Process.info(pid, :message_queue_len) do
         GenServer.cast(pid, {:record, entry})
+      else
+        _ -> emit(action, :dropped, opts[:metrics_table])
       end
 
       :ok
@@ -59,7 +63,8 @@ defmodule Mesh.Audit do
          size: 0,
          capacity: capacity,
          sink: Keyword.get(opts, :sink_status, :up),
-         fail_closed: Keyword.get(opts, :fail_closed_actions, @admin)
+         fail_closed: Keyword.get(opts, :fail_closed_actions, @admin),
+         metrics_table: opts[:metrics_table]
        }}
     else
       {:stop, :invalid_capacity}
@@ -69,8 +74,10 @@ defmodule Mesh.Audit do
   @impl true
   def handle_call({:record, entry}, _from, state) do
     if state.sink != :up and entry.action in state.fail_closed do
+      emit(entry.action, :unavailable, state.metrics_table)
       {:reply, {:error, :audit_unavailable}, state}
     else
+      emit(entry.action, :ok, state.metrics_table)
       {:reply, :ok, append(state, entry)}
     end
   end
@@ -82,7 +89,18 @@ defmodule Mesh.Audit do
     do: {:reply, :ok, %{state | events: :queue.new(), size: 0}}
 
   @impl true
-  def handle_cast({:record, entry}, state), do: {:noreply, append(state, entry)}
+  def handle_cast({:record, entry}, state) do
+    emit(entry.action, :ok, state.metrics_table)
+    {:noreply, append(state, entry)}
+  end
+
+  defp emit(action, result, metrics_table) do
+    :telemetry.execute([:mesh, :audit, :event], %{count: 1}, %{
+      action: action,
+      result: result,
+      metrics_table: metrics_table
+    })
+  end
 
   defp append(state, entry) do
     events = if state.size == state.capacity, do: :queue.drop(state.events), else: state.events

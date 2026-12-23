@@ -31,8 +31,8 @@ defmodule Mesh.Config do
               runtime: %{transport: :stub, endpoint: nil},
               provisioner: %{transport: :grpc, endpoint: nil},
               meter: %{transport: :grpc, endpoint: nil},
-              mailbox_store: %{backend: :memory},
-              route_store: %{backend: :runtime_derived}
+              mailbox_store: %{backend: :memory, data_dir: nil, dsn: nil},
+              route_store: %{backend: :runtime_derived, data_dir: nil, dsn: nil}
             },
             limits: %{
               max_payload_bytes: 65_536,
@@ -141,10 +141,10 @@ defmodule Mesh.Config do
   end
 
   defp field("adapters.mailbox_store.backend", value, _),
-    do: enum(value, [:memory, :postgres, :jetstream])
+    do: enum(value, [:memory, :disk, :postgres, :jetstream])
 
   defp field("adapters.route_store.backend", value, _),
-    do: enum(value, [:runtime_derived, :postgres])
+    do: enum(value, [:runtime_derived, :disk, :postgres])
 
   defp field("extensions.meter.bucket_pct", value, _), do: check(value, value in 1..25)
 

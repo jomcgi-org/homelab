@@ -55,7 +55,10 @@ defmodule Mesh.OptInSup do
 
     [
       {RateLease,
-       name: opts[:rate_lease] || RateLease, refresh_ms: lease.refresh_ms, ttl_ms: lease.ttl_ms}
+       name: opts[:rate_lease] || RateLease,
+       refresh_ms: lease.refresh_ms,
+       ttl_ms: lease.ttl_ms,
+       metrics_table: opts[:metrics_table]}
     ]
   end
 
@@ -76,6 +79,7 @@ defmodule Mesh.OptInSup do
        holder_id: holder,
        outbox: outbox,
        keys_server: opts[:keys_server] || Mesh.Keys,
+       metrics_table: opts[:metrics_table],
        adapter: Mesh.Meter.GRPC,
        adapter_opts: [endpoint: config.adapters.meter.endpoint],
        outage_fallback_units: config.extensions.meter.outage_fallback_units}

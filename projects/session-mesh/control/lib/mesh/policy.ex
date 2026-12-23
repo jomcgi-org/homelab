@@ -126,7 +126,13 @@ defmodule Mesh.Policy do
   def init(opts) do
     store = Keyword.get(opts, :store, PolicyStore)
     table = Keyword.get(opts, :table, store)
-    state = %{store: store, table: table, audit_server: Keyword.get(opts, :audit_server, Audit)}
+
+    state = %{
+      store: store,
+      table: table,
+      audit_server: Keyword.get(opts, :audit_server, Audit),
+      metrics_table: opts[:metrics_table]
+    }
 
     if opts[:initial_policy] && PolicyStore.get_snapshot(table) == :empty do
       apply_policy(opts[:initial_policy], state)
@@ -140,19 +146,34 @@ defmodule Mesh.Policy do
   def handle_call(:context, _from, state), do: {:reply, state, state}
 
   defp apply_policy(input, state) do
-    with {:ok, policy} <- parse(input),
-         true <- policy.version > version(table: state.table),
-         warnings = warnings(policy),
-         :ok <-
-           Audit.record(:policy_reload, %{policy_version: policy.version},
-             server: state.audit_server
-           ),
-         :ok <- PolicyStore.put_snapshot(state.store, policy) do
-      {:ok, %{version: policy.version, warnings: warnings}}
-    else
-      false -> {:error, :stale_policy_version}
-      error -> error
-    end
+    reply =
+      with {:ok, policy} <- parse(input),
+           true <- policy.version > version(table: state.table),
+           warnings = warnings(policy),
+           :ok <-
+             Audit.record(:policy_reload, %{policy_version: policy.version},
+               server: state.audit_server,
+               metrics_table: state.metrics_table
+             ),
+           :ok <- PolicyStore.put_snapshot(state.store, policy) do
+        {:ok, %{version: policy.version, warnings: warnings}}
+      else
+        false -> {:error, :stale_policy_version}
+        error -> error
+      end
+
+    result =
+      case reply do
+        {:ok, _} -> :ok
+        {:error, reason} -> reason
+      end
+
+    :telemetry.execute([:mesh, :policy, :reload], %{count: 1}, %{
+      result: result,
+      metrics_table: state.metrics_table
+    })
+
+    reply
   end
 
   defp snapshot(opts) do

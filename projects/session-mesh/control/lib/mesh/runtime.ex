@@ -71,6 +71,7 @@ defmodule Mesh.Runtime.Wakes do
        adapter: Mesh.Runtime.adapter(opts),
        tasks: opts[:wake_tasks] || Mesh.WakeTasks,
        limits: opts[:config].limits,
+       metrics_table: opts[:metrics_table],
        jobs: %{},
        failures: 0,
        retry_at: nil
@@ -84,10 +85,12 @@ defmodule Mesh.Runtime.Wakes do
         {:noreply, put_in(state.jobs[key].waiters, [waiter | job.waiters])}
 
       state.retry_at && System.monotonic_time(:millisecond) < state.retry_at ->
+        emit_wake(:circuit_open, 1, state.metrics_table)
         notify(waiter, {:error, :circuit_open})
         {:noreply, state}
 
       map_size(state.jobs) >= state.limits.wake_bulkhead_max ->
+        emit_wake(:overloaded, 0, state.metrics_table)
         notify(waiter, {:error, :overloaded})
         {:noreply, state}
 
@@ -132,9 +135,25 @@ defmodule Mesh.Runtime.Wakes do
           if failures >= state.limits.wake_breaker_threshold,
             do: System.monotonic_time(:millisecond) + state.limits.wake_breaker_cooldown_ms
 
+        outcome =
+          case result do
+            {:ok, _} -> :ok
+            {:error, reason} -> reason
+            _ -> :error
+          end
+
+        emit_wake(outcome, if(retry_at, do: 1, else: 0), state.metrics_table)
+
         {:noreply,
          %{state | jobs: Map.delete(state.jobs, key), failures: failures, retry_at: retry_at}}
     end
+  end
+
+  defp emit_wake(result, circuit_open, metrics_table) do
+    :telemetry.execute([:mesh, :wake, :call], %{count: 1, circuit_open: circuit_open}, %{
+      result: result,
+      metrics_table: metrics_table
+    })
   end
 
   defp notify({pid, generation, ref}, result), do: send(pid, {:wake, generation, ref, result})

@@ -179,14 +179,18 @@ defmodule Mesh.StreamProxy do
   end
 
   def handle_info({:mesh_tombstone, deny}, state) do
-    cut(state, fn tenant, route, uid ->
-      tenant == deny.tenant_id and
-        case deny.kind do
-          :tenant -> true
-          :route -> route == deny.route_id
-          :principal -> uid == deny.actor_uid
-        end
-    end)
+    cut(
+      state,
+      fn tenant, route, uid ->
+        tenant == deny.tenant_id and
+          case deny.kind do
+            :tenant -> true
+            :route -> route == deny.route_id
+            :principal -> uid == deny.actor_uid
+          end
+      end,
+      deny.kind
+    )
 
     {:noreply, state}
   end
@@ -203,22 +207,37 @@ defmodule Mesh.StreamProxy do
 
   defp renew(state) do
     if state.timer, do: Process.cancel_timer(state.timer)
-    if state.deadline && not valid?(state), do: cut(state, fn _, _, _ -> true end)
+    if state.deadline && not valid?(state), do: cut(state, fn _, _, _ -> true end, :lease_expired)
     %{state | deadline: now() + state.ttl, timer: :erlang.start_timer(state.ttl, self(), :lease)}
   end
 
   defp expire(state) do
     if state.timer, do: Process.cancel_timer(state.timer)
-    cut(state, fn _, _, _ -> true end)
+    cut(state, fn _, _, _ -> true end, :lease_expired)
     %{state | deadline: nil, timer: nil, grants: %{}}
   end
 
-  defp cut(state, match?) do
-    for {id, pid, tenant, route, uid} <- :ets.tab2list(state.streams),
-        match?.(tenant, route, uid) do
-      # Thousand Island traps exits. Only :kill interrupts blocked socket I/O.
-      Process.exit(pid, :kill)
-      remove(state, id)
+  defp cut(state, match?, reason) do
+    started = now()
+
+    count =
+      Enum.reduce(:ets.tab2list(state.streams), 0, fn {id, pid, tenant, route, uid}, acc ->
+        if match?.(tenant, route, uid) do
+          # Thousand Island traps exits. Only :kill interrupts blocked socket I/O.
+          Process.exit(pid, :kill)
+          remove(state, id)
+          acc + 1
+        else
+          acc
+        end
+      end)
+
+    if count > 0 do
+      :telemetry.execute(
+        [:mesh, :stream_proxy, :revocation],
+        %{count: count, cut_ms: max(now() - started, 0)},
+        %{reason: reason, metrics_table: state.opts[:metrics_table]}
+      )
     end
   end
 
@@ -235,7 +254,7 @@ defmodule Mesh.StreamProxy do
         monitor = Process.monitor(proxy)
 
         try do
-          forward(conn, decision, monitor)
+          forward(conn, decision, monitor, opts)
         after
           Process.demonitor(monitor, [:flush])
           GenServer.call(proxy, {:close, id})
@@ -249,7 +268,7 @@ defmodule Mesh.StreamProxy do
     end
   end
 
-  defp forward(conn, %{route: route, forwarded_headers: headers}, monitor) do
+  defp forward(conn, %{route: route, forwarded_headers: headers}, monitor, opts) do
     uri = URI.parse(route.upstream_url)
 
     with scheme when scheme in [:http, :https] <-
@@ -278,7 +297,7 @@ defmodule Mesh.StreamProxy do
         # This is the only upstream handoff. No retry after any send/read error.
         with {:ok, http, ref} <- HTTP.request(http, conn.method, path, request_headers, body),
              {:ok, http, conn} <- upload(http, ref, conn, body) do
-          receive_response(http, conn, nil, route, monitor)
+          receive_response(http, conn, nil, route, monitor, opts)
         else
           _ -> send_resp(conn, 502, "upstream failed")
         end
@@ -304,30 +323,30 @@ defmodule Mesh.StreamProxy do
     end
   end
 
-  defp receive_response(http, conn, status, route, monitor) do
+  defp receive_response(http, conn, status, route, monitor, opts) do
     receive do
       {:DOWN, ^monitor, _, _, _} ->
         Process.exit(self(), :kill)
 
       message when Mint.HTTP.is_connection_message(http, message) ->
         case HTTP.stream(http, message) do
-          {:ok, http, events} -> respond(events, http, conn, status, route, monitor)
+          {:ok, http, events} -> respond(events, http, conn, status, route, monitor, opts)
           _ when conn.state == :chunked -> Process.exit(self(), :kill)
           _ -> send_resp(conn, 502, "upstream failed")
         end
     end
   end
 
-  defp respond([], http, conn, status, route, monitor),
-    do: receive_response(http, conn, status, route, monitor)
+  defp respond([], http, conn, status, route, monitor, opts),
+    do: receive_response(http, conn, status, route, monitor, opts)
 
-  defp respond([event | rest], http, conn, status, route, monitor) do
+  defp respond([event | rest], http, conn, status, route, monitor, opts) do
     case event do
       {:status, _, code} ->
-        respond(rest, http, conn, code, route, monitor)
+        respond(rest, http, conn, code, route, monitor, opts)
 
       {:headers, _, headers} when status == 101 ->
-        upgrade(conn, http, headers, rest, monitor)
+        upgrade(conn, http, headers, rest, monitor, opts)
 
       {:headers, _, headers} when status >= 200 and conn.state == :unset ->
         headers = headers |> end_to_end() |> Headers.sanitize_response([])
@@ -342,11 +361,11 @@ defmodule Mesh.StreamProxy do
             do: send_resp(conn, status, ""),
             else: send_chunked(conn, status)
 
-        respond(rest, http, conn, status, route, monitor)
+        respond(rest, http, conn, status, route, monitor, opts)
 
       {:data, _, data} ->
         case chunk(conn, data) do
-          {:ok, conn} -> respond(rest, http, conn, status, route, monitor)
+          {:ok, conn} -> respond(rest, http, conn, status, route, monitor, opts)
           {:error, _} -> conn
         end
 
@@ -354,7 +373,7 @@ defmodule Mesh.StreamProxy do
         conn
 
       _ ->
-        respond(rest, http, conn, status, route, monitor)
+        respond(rest, http, conn, status, route, monitor, opts)
     end
   end
 
@@ -367,7 +386,7 @@ defmodule Mesh.StreamProxy do
 
   # Once both endpoints have switched protocols the payload is opaque.
   # Keep the Bandit handler registered and relay masked frames unchanged.
-  defp upgrade(conn, http, headers, events, monitor) do
+  defp upgrade(conn, http, headers, events, monitor, opts) do
     with true <- websocket?(conn),
          {Bandit.Adapter, %{transport: %Bandit.HTTP1.Socket{socket: client, buffer: buffered}}} <-
            conn.adapter,
@@ -378,6 +397,7 @@ defmodule Mesh.StreamProxy do
          [protocol] <- Headers.values(headers, "upgrade"),
          "websocket" <- String.downcase(protocol, :ascii) do
       inform!(conn, 101, upgrade_headers() ++ Headers.sanitize_response(end_to_end(headers), []))
+      Mesh.Metrics.request(:ingress, :proxy, 101, opts)
       upstream = HTTP.get_socket(http)
       transport = if is_port(upstream), do: :gen_tcp, else: :ssl
       initial = for {:data, _, bytes} <- events, do: bytes

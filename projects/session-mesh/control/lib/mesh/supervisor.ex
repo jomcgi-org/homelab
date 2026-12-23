@@ -2,6 +2,7 @@ defmodule Mesh.Supervisor do
   @moduledoc "The policy store outlives the reloader. Audit and extensions restart downstream of sessions."
   use Supervisor
   alias Mesh.{Adapter, Audit, AuditSup, Config, Keys, OptInSup, Policy, PolicyStore, SessionSup}
+  alias Mesh.Store.{Mailbox, Route}
 
   @doc "Names for a separate local tree. The namespace is a trusted module, never client input."
   def names(namespace) do
@@ -17,6 +18,10 @@ defmodule Mesh.Supervisor do
           :audit_sup,
           :audit_server,
           :opt_in_sup,
+          :metrics,
+          :metrics_table,
+          :mailbox_store,
+          :route_store,
           :stub,
           :provisioner,
           :provisioner_stub,
@@ -49,9 +54,39 @@ defmodule Mesh.Supervisor do
   end
 
   @impl true
+  def init({:extensions, opts, store}) do
+    # RouteSync must read the journal before XDS or a frontend can subscribe.
+    # OptInSup normally starts a standalone RouteSync only for ACP and Room.
+    {:ok, {flags, children}} = OptInSup.init(opts)
+    ingress = opts[:config].wedges.ingress
+
+    children =
+      if ingress.enabled do
+        children
+      else
+        sync =
+          Keyword.merge(opts,
+            name: opts[:route_sync] || Mesh.RouteSync,
+            route_table: opts[:route_table] || :mesh_route_sync,
+            sandbox_domain: ingress.sandbox_domain,
+            lease_ttl_ms: ingress.lease_ttl_ms
+          )
+
+        [Mesh.RouteSync.child_spec(sync) | Enum.reject(children, &(&1.id == Mesh.RouteSync))]
+      end
+
+    {:ok, {flags, [Route.child_spec(store) | children]}}
+  end
+
   def init(opts) do
     {reply_key, opts} = Keyword.pop(opts, :reply_key)
     config = opts[:config]
+    mailbox = config.adapters.mailbox_store
+    routes = config.adapters.route_store
+    # Keep store credentials out of request handlers and session snapshots.
+    config = put_in(config.adapters.mailbox_store.dsn, nil)
+    config = put_in(config.adapters.route_store.dsn, nil)
+    opts = Keyword.put(opts, :config, config)
     store = opts[:store] || PolicyStore
     table = opts[:table] || :mesh_policy_store
     audit = opts[:audit_server] || Audit
@@ -61,20 +96,49 @@ defmodule Mesh.Supervisor do
       {PolicyStore, name: store, table: table},
       %{id: :mesh_pg, start: {:pg, :start_link, [pg]}},
       {Keys, name: opts[:keys_server] || Keys, reply_key: reply_key},
-      {Policy, name: opts[:policy] || Policy, store: store, table: table, audit_server: audit},
+      {Policy,
+       name: opts[:policy] || Policy,
+       store: store,
+       table: table,
+       audit_server: audit,
+       metrics_table: opts[:metrics_table]},
       {Mesh.Cluster,
        name: opts[:cluster] || Mesh.Cluster, data_region: config.cluster.data_region},
       {SessionSup, opts},
       {AuditSup,
        name: opts[:audit_sup] || AuditSup,
        audit_name: audit,
-       fail_closed_actions: config.audit.fail_closed_actions},
-      {OptInSup, Keyword.put(opts, :name, opts[:opt_in_sup] || OptInSup)}
+       fail_closed_actions: config.audit.fail_closed_actions,
+       metrics_table: opts[:metrics_table]},
+      extensions(opts, routes),
+      {Mesh.Metrics,
+       name: opts[:metrics] || Mesh.Metrics, table: opts[:metrics_table] || :mesh_metrics},
+      {Mailbox, [name: opts[:mailbox_store] || Mailbox] ++ Map.to_list(mailbox)}
     ]
+
+    children =
+      if routes.backend == :runtime_derived,
+        do: children ++ [{Route, name: opts[:route_store] || Route}],
+        else: children
 
     Supervisor.init(children ++ bootstrap(opts) ++ runtime(opts) ++ wakes(opts) ++ http(opts),
       strategy: :rest_for_one
     )
+  end
+
+  defp extensions(opts, %{backend: :runtime_derived}),
+    do: {OptInSup, Keyword.put(opts, :name, opts[:opt_in_sup] || OptInSup)}
+
+  defp extensions(opts, routes) do
+    name = opts[:opt_in_sup] || OptInSup
+    opts = Keyword.put_new(opts, :route_store, Route)
+    store = [name: opts[:route_store]] ++ Map.to_list(routes)
+
+    %{
+      id: OptInSup,
+      type: :supervisor,
+      start: {Supervisor, :start_link, [__MODULE__, {:extensions, opts, store}, [name: name]]}
+    }
   end
 
   # The first audited write must wait for AuditSup. Returning :ignore keeps

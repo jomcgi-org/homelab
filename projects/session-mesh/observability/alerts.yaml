@@ -1,0 +1,45 @@
+groups:
+  - name: session-mesh
+    rules:
+      - alert: SessionMeshAuditOutage
+        expr: increase(session_mesh_audit_events_total{result="unavailable"}[5m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: 'The audit sink was unavailable for {{ $labels.action }} in the last five minutes.'
+          action: "Check the audit sink before retrying blocked administrative actions (MESH-12)."
+      - alert: SessionMeshRevocationCutSlow
+        expr: histogram_quantile(0.99, sum by (le) (rate(session_mesh_revocation_cut_ms_bucket[5m]))) > 15000
+        labels:
+          severity: warning
+        annotations:
+          summary: "The p99 stream revocation time exceeds 15 seconds, half the default 30-second bound (MESH-8)."
+          action: "Check deny propagation and lease expiry on the stream proxies."
+      - alert: SessionMeshIdpLagHigh
+        expr: max(session_mesh_idp_propagation_lag_ms) > 10000
+        labels:
+          severity: warning
+        annotations:
+          summary: "Identity provider updates lag by more than 10 seconds."
+          action: "Check when the mesh last received an identity update (RFC 1 §4.2)."
+      - alert: SessionMeshWakeCircuitOpen
+        expr: max(session_mesh_wake_circuit_open) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "A broker has opened its wake circuit."
+          action: "Check the provisioner for timeouts and failed wake calls."
+      - alert: SessionMeshMeterLedgerOutage
+        expr: increase(session_mesh_meter_reserve_total{result="unavailable"}[5m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: 'The ledger was unavailable for {{ $labels.unit_kind }} reservations in the last five minutes.'
+          action: "Check the meter adapter and its ledger connection before retrying reservations (MESH-10)."
+      - alert: SessionMeshOverloadHigh
+        expr: (sum(rate(session_mesh_mcp_requests_total{status="429"}[5m])) or vector(0)) + (sum(rate(session_mesh_ingress_requests_total{status="429"}[5m])) or vector(0)) > 5
+        labels:
+          severity: warning
+        annotations:
+          summary: "MCP and ingress return more than five HTTP 429 responses per second."
+          action: "Compare rejections by tool and ingress mode with rate lease decisions and active sessions."
