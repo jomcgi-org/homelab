@@ -377,6 +377,9 @@ def test_v2_workers_distinct_identities_and_trust_boundaries() -> None:
     # Namespace factory gets ate.dev/api-access=true even with factoryRun disabled
     factory_ns = _one(docs, "Namespace", "factory")
     assert factory_ns["metadata"]["labels"]["ate.dev/api-access"] == "true"
+    for mode in ("audit", "warn"):
+        label = f"pod-security.kubernetes.io/{mode}"
+        assert factory_ns["metadata"]["labels"][label] == "restricted"
 
     for role in _V2_ROLES:
         sa = _one(docs, "ServiceAccount", role)
