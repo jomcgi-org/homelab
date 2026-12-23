@@ -55,8 +55,9 @@ it.
 
 A verdict is final once its window ends and its attempts settle: accepted,
 regressed or inconclusive. Record an inconclusive window once; nobody extends
-or restarts it by hand. For a `delivery-metrics` fix, the connector records
-the verdict ([fix verdicts](../../projects/factory/connector/fix-verdicts.md)).
+or restarts it by hand. The delivery owner records the verdict, because the
+pass `fix-verdicts` has no effect yet
+([HOME-2508](https://factory-plan.jomcgi.dev/factory/issue/HOME-2508)).
 
 Retain improvements supported by evidence. Revert or revise changes that fail
 their condition within existing authority. Repeated failures need a different
@@ -85,7 +86,7 @@ Start a new gate in observe mode: it records what it would block and blocks
 nothing. A gate is a required check, a reviewer finding type or a change to
 the reviewer's verdict logic. It enforces after it saw 10 PRs and each block
 it recorded named a real defect. A gate that closes an active exposure
-enforces at once. HOME-172 adds observe mode to the reviewer.
+enforces at once. The review of factory v2 has no observe mode yet.
 
 Agents may improve prompts, tools, evaluation and guidance under this mandate.
 Changing instructions does not grant new credentials, waive required review,
@@ -95,17 +96,19 @@ budgets and workflow policies need no routine human approval.
 
 ## Use the existing runtime
 
-`factory_improvement_scout` collects and independently reviews goal-linked
-findings. `factory_improvements` submits them through the existing problem-issue
-writer; ordinary refinement and intake own subsequent delivery. The scout is
-bounded to one receipt per policy generation. Do not re-arm generations or
-spawn another scheduler to manufacture recurrence.
+The [scheduled
+passes](../../projects/factory/v2-architecture.md#scheduledpassworkflow) of
+factory v2 are the runtime for recurring work. Do not start another scheduler
+beside them. No pass files improvement work now: `delivery-health`,
+`delivery-metrics` and the other agent passes run, but nothing reads their
+answers ([HOME-2509](https://factory-plan.jomcgi.dev/factory/issue/HOME-2509)).
+A session or a person files it.
 
-Queue-driven inventory and replenishment belong to #7376. Read deployed policy,
-receipt state and quota evidence before claiming that either producer is active.
-This document grants a work mandate; it does not enable a disabled producer.
-When no actionable work remains, honor cooldowns and breakers and record what
-new evidence or existing runtime trigger can make progress possible.
+Read deployed policy, receipt state and quota evidence before claiming that a
+producer is active. This document grants a work mandate; it does not enable a
+disabled producer. When no actionable work remains, honor cooldowns and breakers
+and record what new evidence or existing runtime trigger can make progress
+possible.
 
 Inspired by [Fences, not Sandboxes](https://yegge.ai/essays/fences-not-sandboxes/):
 keep decisions durable, evaluate changes to the factory, and retire rules that
@@ -113,15 +116,15 @@ no longer help the goals.
 
 ### Human step-ins per merged work item
 
-The delivery-metrics planner reports `step_ins_per_merged_item` as a north-star
-measure. Each seven-day window counts recorded interventions during the window,
-including interventions on still-open issues, divided by distinct connector
-work items merged in that window. A window without merges reports null.
+The measure `step_ins_per_merged_item` is a north star. Each seven-day window
+counts recorded interventions during the window, including interventions on
+still-open issues, divided by distinct factory work items merged in that window.
+A window without merges reports null. v1 reported it, and no pass of v2 does
+yet ([HOME-2509](https://factory-plan.jomcgi.dev/factory/issue/HOME-2509)).
 
-The connector's private `step_in` view counts Joe's GitHub approval reviews
-matching a recorded human-gate head and applied Joe decisions that reverted
-triage overrides. A triage decision can precede a PR. The connector retains held
-heads across revisions. Older approvals need a retained gate record and a
-review webhook fact. Session merge records omit
-who used an admin override. Break-glass actions and tracker reopens lack an
-attributed event history in factory-db. These three kinds are coverage gaps.
+The view `step_in` of the v1 database counted Joe's GitHub approval reviews that
+matched a recorded human-gate head, and applied Joe decisions that reverted
+triage overrides. A triage decision can precede a PR. Older approvals needed a
+retained gate record and a review webhook fact. Three kinds stayed out of the
+count, because factory-db has no event with their author: an admin override of
+a merge, a break-glass action and a reopened issue.

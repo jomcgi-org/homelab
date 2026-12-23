@@ -10,31 +10,38 @@ Independent agent review satisfies the review step under `AGENTS.md` "Merge
 authority"; routine human sign-off is unnecessary outside `REVIEW.md` "Joe
 decides".
 
-The first review covers the whole diff at the head SHA. Later heads follow
-`REVIEW.md` "Later heads". The landing owner confirms that the review and the
-required checks cover the current head: the reviewer service for the
-`factory review` check. A passing review permits landing. Whether and when
-to land stays with the landing owner, and a hold on landing still applies.
+The first review covers the whole diff at the head SHA. `REVIEW.md` "Later
+heads" has the rules for the next ones. The landing owner confirms that
+`factory review` and the other required checks cover the current head. A
+passing review permits landing. Whether and when to land stays with the landing
+owner, and a hold on landing still applies.
 
-On a docs, test or spike PR, the goal check's criterion findings advise and
-do not block
-([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1127#comment-17235)).
-The service sets the class from the changed paths and the trusted issue
-title, never from PR text or labels (`projects/factory/REVIEW.md` "What the
-agent sees"). The stated-problem finding, the code review and the human gate
-block on every PR.
+In factory v2, a Claude turn reviews each ready head
+([workflow](../../projects/factory/v2-architecture.md#prreviewworkflow-and-candidate_review_v1)).
+A PR that passes by authorship gets no turn, and its check says
+`Review skipped: author approves`
+([rule](../../projects/factory/ARCHITECTURE.md#authorship-pass)). A review
+reads the root `AGENTS.md` and `REVIEW.md` of the base branch only. The scoped
+`REVIEW.md` files
+([HOME-2517](https://factory-plan.jomcgi.dev/factory/issue/HOME-2517)), the
+rules for later heads
+([HOME-2529](https://factory-plan.jomcgi.dev/factory/issue/HOME-2529)) and the
+goal check
+([HOME-2511](https://factory-plan.jomcgi.dev/factory/issue/HOME-2511)) have no
+effect yet. For the goal check, [Joe
+decided](https://factory-plan.jomcgi.dev/factory/issue/HOME-1127#comment-17235)
+that criterion findings advise and do not block on a docs, test or spike PR.
 
-Factory work authored by `jomcgi-factory[bot]` needs Joe's APPROVED review
-when it touches a gated path or has a `human-gate` finding. Sessions Joe
-guides as `jomcgi` may use approval by authorship under his
+Factory work authored by `jomcgi-factory[bot]` needs Joe's APPROVED review when
+it touches a gated path or has a `human-gate` finding. Sessions Joe guides as
+`jomcgi` may use approval by authorship under his
 [decision](https://github.com/jomcgi-org/homelab/issues/7817#issuecomment-6891640540)
 and the [#8049 scope](https://github.com/jomcgi-org/homelab/issues/8049). Such
-a session lands a gated change only when Joe asked for it in that session.
-The PR must be authored by a `humanApprovers` account, with its head in the base
+a session lands a gated change only when Joe asked for it in that session. The
+PR must be authored by a `humanApprovers` account, with its head in the base
 repository and every push since the latest branch creation by those accounts.
-The reviewer rechecks complete activity within 100 events on every poll and
-requires the newest push to match the head. A CI format commit pushed with
-Joe's token counts as his push.
+The review reads the whole push history of the branch, and its newest push must
+match the head. A CI format commit pushed with Joe's token counts as his push.
 
 The waiver verifies the GitHub accounts behind the PR and its pushes.
 Joe's decision also covers other traffic using his account. GitHub activity
@@ -47,9 +54,9 @@ git author email are excluded, using base `renovate.json` `gitAuthor` when
 set. Both `renovate@whitesourcesoftware.com` and the maintenance workflow's
 `renovate[bot]@users.noreply.github.com` remain excluded when `gitAuthor` is
 configured. Renovate needs a separate identity without admin permissions;
-this exclusion applies until then. Hold labels, shared-head, foreign-check
-and restart-recovery holds still need an APPROVED review. Other findings and
-required checks still block, and eligible PRs use the merge queue through
+this exclusion applies until then. A hold label and a shared head still need an
+APPROVED review. A PR that passes by authorship has no findings, so only the
+other required checks still block it. Eligible PRs use the merge queue through
 requested auto-merge.
 
 ## Changing rules
@@ -74,11 +81,13 @@ a reviewer can check from a diff and CI cannot yet.
 
 ## Reviewer evaluation
 
-A reviewer prompt, model or verdict change reports its score in the PR.
-Replay each scored base-to-head diff in `projects/factory/reviewer/eval/cases.json`
-with the candidate reviewer. The heads precede the corrective commits on
-the source branches. Give the agent only its ordinary review inputs. Use
-the tuning split for prompt development.
+A reviewer prompt, model or verdict change reports its score in the PR. Replay
+each scored base-to-head diff in `projects/factory/reviewer/eval/cases.json`
+with the candidate reviewer. The heads precede the corrective commits on the
+source branches. Give the agent only its ordinary review inputs. Use the tuning
+split for prompt development. The cases and the scorer come from v1
+([HOME-2506](https://factory-plan.jomcgi.dev/factory/issue/HOME-2506)), and the
+repository has no adapter for the v2 review yet.
 
 After each replay, save the raw agent findings, base SHA, final check conclusion
 and IDs of findings that blocked the check. Independently compare the findings

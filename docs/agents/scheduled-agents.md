@@ -8,6 +8,12 @@ other jobs only after their inputs exist and the first three earn their cost.
 This document creates no agents, schedules or implementation issues. Joe
 chooses which to build.
 
+This page keeps the proposal of that date, and its factory v1 parts are
+retired. The jobs that were built, except `tool-guidance`, run as [scheduled
+passes of factory
+v2](../../projects/factory/v2-architecture.md#scheduledpassworkflow). No agent
+pass has an effect yet (HOME-2507, HOME-2509).
+
 ## What the evidence supports
 
 The research covered the root guidance, every scoped `AGENTS.md` and
@@ -160,13 +166,17 @@ does not make recalled material authoritative.
 ## Ranked portfolio
 
 All costs are planning estimates of total model input plus output, including
-reasoning, per bounded run. They are neither measured usage nor a conversion
-to subscription allowance. `k` means 1,000 tokens. Start with the deployed
-read-only reviewer model, **`gpt-6.1-terra`, xhigh**, for each model job.
-The broker currently injects effort; do not claim a per-agent low/medium
-setting works without adding and testing that routing. Terra's fallback
-catalogue metadata in Codex 0.161.0 also requires bounded-output conformance
-([recorded model decision](https://github.com/jomcgi-org/homelab/issues/7817#issuecomment-6881930021)).
+reasoning, per bounded run. They are neither measured usage nor a conversion to
+subscription allowance. `k` means 1,000 tokens. The estimates assume the
+reviewer model of 2026-11-14, **`gpt-6.1-terra`, xhigh**, for each model job.
+The key `v2.review` in
+[`values.yaml`](../../projects/factory/deploy/values.yaml) names the reviewer
+model of today. The broker of that date set one effort for each run. In v2 each
+pass has its own effort in
+[`catalog.go`](../../projects/factory/v2/worker/schedules/catalog.go). Terra's
+fallback catalogue metadata in Codex 0.161.0 also requires bounded-output
+conformance ([recorded model
+decision](https://github.com/jomcgi-org/homelab/issues/7817#issuecomment-6881930021)).
 
 | Rank | Job | Cadence | Input + output/run | Weekly estimate | New proposals/run; day | Fingerprint cooldown |
 | --- | --- | --- | ---: | ---: | --- | --- |
@@ -279,17 +289,17 @@ authority text must link Joe's decision and receives the existing human gate.
 
 ### 4. Check state machines and hostile parsers
 
-The [`state-machines` schedule](../../projects/factory/deploy/values.yaml)
-reviews pinned main every Thursday at 03:00 UTC for new counterexamples
-and coverage gaps in connector changes. It reads CI results and has no
-production execution tools. Only the isolated runner executes the
-20-minute large bound. The separate [Fable reliability job](invariant-agents.md)
-reviews the week's reliability evidence.
-The connector and reviewer defects above justify the initial scope.
-Existing regression tests already cover many individual failures; extend
-their sequences rather than proposing a rewrite
-([dispatch tests](../../projects/factory/connector/dispatch/engine_test.go),
-[review tests](../../projects/factory/reviewer/review)).
+The [`state-machines`
+schedule](../../projects/factory/v2/worker/schedules/catalog.go) reviews pinned
+main every Thursday at 03:00 UTC for new counterexamples and coverage gaps in
+connector changes. It reads CI results and has no production execution tools.
+Only the isolated runner executes the 20-minute large bound. The separate
+[Fable reliability job](invariant-agents.md) reviews the week's reliability
+evidence. The connector and reviewer defects above justify the initial scope.
+Existing regression tests already cover many individual failures; extend their
+sequences rather than proposing a rewrite ([dispatch
+tests](../../projects/factory/connector/dispatch/engine_test.go), [review
+tests](../../projects/factory/reviewer/review)).
 
 | Surface | Invariant to check | Technique and schedule value |
 | --- | --- | --- |
@@ -619,6 +629,7 @@ jobs justify implementation. This docs PR approves none of those deployments.
 
 ## Weekly Mandoline guidance
 
-`tool-guidance` runs Wednesdays at 04:35 UTC. It can propose one backlog
-issue to edit the Mandoline prompt when seven days of metrics and recalled
-lessons show the same pattern in at least five calls or three lessons.
+In v1, `tool-guidance` ran on Wednesdays at 04:35 UTC. It could propose one
+backlog issue to edit the Mandoline prompt when seven days of metrics and
+recalled lessons showed the same pattern in at least five calls or three
+lessons. v2 has no such pass.
