@@ -92,9 +92,9 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/cluster-configmap.yaml") . | sha256sum }}
+        checksum/config: {{ include "otel-collector.checksum" (list . "/cluster-configmap.yaml") }}
       labels:
-        {{- include "otel-collector.cluster.labels" . | nindent 8 }}
+        {{- include "otel-collector.cluster.selectorLabels" . | nindent 8 }}
     spec:
       serviceAccountName: {{ include "otel-collector.cluster.fullname" . }}
       securityContext:

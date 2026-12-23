@@ -14,9 +14,9 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/config: {{ include "otel-collector.checksum" (list . "/configmap.yaml") }}
       labels:
-        {{- include "otel-collector.labels" . | nindent 8 }}
+        {{- include "otel-collector.selectorLabels" . | nindent 8 }}
     spec:
       serviceAccountName: {{ include "otel-collector.serviceAccountName" . }}
       automountServiceAccountToken: false

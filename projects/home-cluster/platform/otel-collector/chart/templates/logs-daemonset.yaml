@@ -17,9 +17,9 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/logs-configmap.yaml") . | sha256sum }}
+        checksum/config: {{ include "otel-collector.checksum" (list . "/logs-configmap.yaml") }}
       labels:
-        {{- include "otel-collector.logs.labels" . | nindent 8 }}
+        {{- include "otel-collector.logs.selectorLabels" . | nindent 8 }}
     spec:
       serviceAccountName: {{ include "otel-collector.logs.fullname" . }}
       {{- with .Values.logs.tolerations }}
