@@ -7,9 +7,10 @@
 # Sized for 1 x 4 CPU / 8Gi Bazel runner actor (+ 4Gi worker/checkpoint
 # headroom so runsc checkpoint never OOMKills the pod) per pod.
 # HorizontalPodAutoscaler keeps 2 warm replicas and bursts up to 6 across two
-# dedicated Bazel worker nodes (128 GiB /var/lib/ate each, requests.cpu: "3"
-# strictly bounding each 11-CPU worker to at most 3 pods) so queues drain fast
-# while keeping host root disk strictly below the 78% NodeDiskCritical threshold.
+# dedicated Bazel worker nodes (128 GiB /var/lib/ate each, requests.cpu: "2800m"
+# strictly bounding each 11-CPU worker to at most 3 pods while leaving headroom
+# for dedicated NativeLink workers) so queues drain fast while keeping host root
+# disk strictly below the 78% NodeDiskCritical threshold.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -90,15 +91,16 @@ spec:
               - key: factory.jomcgi.dev/bazel-rbe
                 operator: In
                 values: ["true"]
-    # Request 3 CPU per pod so an 11-CPU dedicated worker node (after ~0.8 CPU
-    # of DaemonSets/NativeLink) fits up to 3 bazel-rbe pods (9 CPU) and never
-    # schedules 4+ pods onto one node (WorkerPool CRD has no podAntiAffinity).
+    # Request 2800m CPU per pod so an 11-CPU dedicated worker node fits up to
+    # 3 bazel-rbe pods (8400m) plus 3 NativeLink worker pods (1500m) and
+    # DaemonSets (~250m) with ~850m free, while 4 bazel-rbe pods (11200m) still
+    # cannot pack onto one node (WorkerPool CRD has no podAntiAffinity).
     resources:
       limits:
         cpu: "6"
         memory: 12Gi
       requests:
-        cpu: "3"
+        cpu: "2800m"
         memory: 1Gi
 ---
 # Scales WorkerPool/bazel-rbe from 2 warm replicas up to 6 (3 per dedicated

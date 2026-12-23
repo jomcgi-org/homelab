@@ -57,13 +57,20 @@ def test_namespace_enforces_pod_security_restricted(rendered):
 
 def test_workloads_are_digest_pinned_restricted_and_on_agent_nodes(rendered):
     objs = _by_kind_name(rendered)
-    for key in [
-        ("StatefulSet", "nativelink"),
-        ("Deployment", "nativelink-worker"),
-        ("Deployment", "nativelink-worker-trusted"),
-    ]:
+    expected_selectors = {
+        ("StatefulSet", "nativelink"): {"factory.jomcgi.dev/agents": "true"},
+        ("Deployment", "nativelink-worker"): {
+            "factory.jomcgi.dev/agents": "true",
+            "factory.jomcgi.dev/bazel-rbe": "true",
+        },
+        ("Deployment", "nativelink-worker-trusted"): {
+            "factory.jomcgi.dev/agents": "true",
+            "factory.jomcgi.dev/bazel-rbe": "true",
+        },
+    }
+    for key, selector in expected_selectors.items():
         pod_spec = objs[key]["spec"]["template"]["spec"]
-        assert pod_spec["nodeSelector"] == {"factory.jomcgi.dev/agents": "true"}
+        assert pod_spec["nodeSelector"] == selector
         assert pod_spec["automountServiceAccountToken"] is False
         pod_sc = pod_spec["securityContext"]
         assert pod_sc["runAsNonRoot"] is True

@@ -11,7 +11,7 @@ flowchart LR
   GH["GitHub Actions scaleset"] -- "job demand" --> C["bazel-scaleset (ate-ci-runner)"]
   C -- "CreateActor, ResumeActor" --> API["ate API (ate-system)"]
   C -- "POST /dispatch (mTLS)" --> R["atenet-router"]
-  API --> WP["WorkerPool/bazel-rbe (1 per labeled node)"]
+  API --> WP["WorkerPool/bazel-rbe (2..6 across dedicated workers)"]
   R -- "mTLS CONNECT" --> PR["PR runner actor (untrusted)"]
   PR -- "gRPC :50051 (read-only AC, PR_SCHEDULER)" --> NL["nativelink-0 (verified CAS + AC)"]
   TR["tag-refresh CronJob"] -- "PromQL pre-flight" --> PROM["prometheus-0 :9090"]
@@ -26,12 +26,12 @@ flowchart LR
 | Component | Namespace | Source | Role | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- | --- |
 | `bazel-scaleset` | `ate-system` | `deploy/application.yaml`, `deploy/values.yaml` | Consumes `oci://ghcr.io/jomcgi-org/charts/ate-ci-runner`. Spawns one single-use PR runner per job from the newest ready `bazel-rbe-t-*` tag. | GitHub Actions scaleset job messages | GitHub App private key (`bazel-runners-github-app`), ate API token (`bazel-rbe` editor), router mTLS cert |
-| `WorkerPool/bazel-rbe` | `substrate-bazel-rbe` | `../gvisor-fork/bazel-rbe-pool.yaml` | Hosts Bazel actors on dedicated worker nodes labeled `factory.jomcgi.dev/bazel-rbe=true` (128 GiB `/var/lib/ate`). Keeps 2 warm pods and bursts up to 6 (`HPA` `2..6`, `runners.max: 6`, max 3 per 11-CPU worker via `requests.cpu: "3"`). | PR code inside gVisor sandboxes | None on worker pods (`automountServiceAccountToken: false`); router routes traffic |
+| `WorkerPool/bazel-rbe` | `substrate-bazel-rbe` | `../gvisor-fork/bazel-rbe-pool.yaml` | Hosts Bazel actors on dedicated worker nodes labeled `factory.jomcgi.dev/bazel-rbe=true` (128 GiB `/var/lib/ate`). Keeps 2 warm pods and bursts up to 6 (`HPA` `2..6`, `runners.max: 6`, max 3 per 11-CPU worker via `requests.cpu: "2800m"`). | PR code inside gVisor sandboxes | None on worker pods (`automountServiceAccountToken: false`); router routes traffic |
 | `bazel-scaleset-ate-ci-runner-refresh` | `ate-system` | `deploy/values.yaml` (`seedRefresh`) | Reconciles `bazel-seed:main` into `bazel-rbe-gs-*` templates. Keeps the prior template until the new template has a completed tag (HOME-2537). | Registry image manifest digest | `ghcr-imagepull-secret`, `ate-client` API token |
 | `bazel-scaleset-ate-ci-runner-tag-refresh` | `ate-system` | `deploy/values.yaml` (`tagRefresh`) | Tracks `main` on a rolling `bazel-rbe-t-*` tag chain. Runs `../gvisor-fork/bazel-seed-refresh/bazel-warm.sh` against writable NativeLink `:50052`, suspends asynchronously, verifies `/healthz`, and prunes old tags. | None (reads trusted `main` branch only) | `ate-client` API token, router mTLS cert |
 | `nativelink-0` | `nativelink` | `../../nativelink/resources/` | Runs SHA-256 hash-verified CAS (`verify_size`, `verify_hash`), read-only AC + `PR_SCHEDULER` on `:50051`, writable AC + `TRUSTED_SCHEDULER` on `:50052`, trusted WorkerApi on `:50061`, and PR WorkerApi on `:50062`. | Remote execution and CAS/AC gRPC requests | None (`automountServiceAccountToken: false`) |
-| `nativelink-worker` | `nativelink` | `../../nativelink/resources/worker.yaml` | Runs 4 untrusted PR `rbe-ubuntu22-04` workers (`PR_SCHEDULER` `:50062` only, no AC upload, Cilium blocks `:50052` and `:50061`). | Hermetic PR Bazel action inputs from `nativelink-0` | None (`automountServiceAccountToken: false`, egress `:50051` + `:50062` only) |
-| `nativelink-worker-trusted` | `nativelink` | `../../nativelink/resources/worker-trusted.yaml` | Runs 2 trusted `rbe-ubuntu22-04` workers exclusively for `tagRefresh` (`TRUSTED_SCHEDULER` `:50061`, writable AC `:50052`). Never executes unreviewed PR actions. | Trusted `main` Bazel action inputs only | None (`automountServiceAccountToken: false`, egress `:50052` + `:50061` only) |
+| `nativelink-worker` | `nativelink` | `../../nativelink/resources/worker.yaml` | Runs 4 untrusted PR `rbe-ubuntu22-04` workers on `factory.jomcgi.dev/bazel-rbe=true` nodes (`PR_SCHEDULER` `:50062` only, `upload_ac_results_strategy: "never"`, Cilium blocks `:50052` and `:50061`). | Hermetic PR Bazel action inputs from `nativelink-0` | None (`automountServiceAccountToken: false`, egress `:50051` + `:50062` only) |
+| `nativelink-worker-trusted` | `nativelink` | `../../nativelink/resources/worker-trusted.yaml` | Runs 2 trusted `rbe-ubuntu22-04` workers on `factory.jomcgi.dev/bazel-rbe=true` nodes exclusively for `tagRefresh` (`TRUSTED_SCHEDULER` `:50061`, writable AC `:50052`). Never executes unreviewed PR actions. | Trusted `main` Bazel action inputs only | None (`automountServiceAccountToken: false`, egress `:50052` + `:50061` only) |
 
 Untrusted PR runner actors and `nativelink-worker` pods never reach `:50052` or
 `:50061`. Per-actor `EgressPolicy` restricts PR runners to `:50051` (read-only
@@ -48,9 +48,11 @@ filesystem toward kubelet eviction (HOME-2537).
 
 - **Bounded burst per dedicated worker.** Dedicated Bazel worker nodes mount a
   128 GiB `/var/lib/ate` loopback (`ATE_IMAGE_GIB=128`), keeping host root disk
-  below 70% even at full `/var/lib/ate`. `WorkerPool/bazel-rbe` requests 3 CPU
-  per pod so each 11-CPU worker hosts at most 3 pods, while `HPA` (`2..6`) and
-  `runners.max: 6` (`warmWorkers: 2`) burst on queue depth and drain back to 2.
+  below 70% even at full `/var/lib/ate`. `WorkerPool/bazel-rbe` requests 2800m
+  CPU per pod so each 11-CPU worker hosts at most 3 pods plus 3 dedicated
+  NativeLink workers (keeping RBE execution writes off control-plane disks),
+  while `HPA` (`2..6`) and `runners.max: 6` (`warmWorkers: 2`) burst on queue
+  depth and drain back to 2.
 - **Eager tag pruning.** `tagRefresh.keepTags: 1` deletes superseded tags from
   Substrate and S3 immediately after the new tag passes `/healthz` (skipping
   any tag still referenced by an active actor).
@@ -81,8 +83,9 @@ node:
 2. Increase `HPA/bazel-rbe` `maxReplicas` in `../gvisor-fork/bazel-rbe-pool.yaml`
    by up to 3 per added 11-CPU worker node.
 3. Increase `runners.max` in `deploy/values.yaml` by the same amount.
-4. Keep `runners.perWorker: 1` and `requests.cpu: "3"` so each actor has its own
-   worker pod and each node caps at 3 pods.
+4. Keep `runners.perWorker: 1` and `requests.cpu: "2800m"` so each actor has its
+   own worker pod and each 11-CPU node caps at 3 pods with headroom for
+   NativeLink workers.
 
 ## Direction
 
