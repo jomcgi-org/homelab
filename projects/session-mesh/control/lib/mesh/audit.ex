@@ -22,7 +22,7 @@ defmodule Mesh.Audit do
 
     if action in @admin or action in actions do
       try do
-        GenServer.call(server, {:record, entry}, 100)
+        GenServer.call(server, {:record, entry}, Keyword.get(opts, :timeout, 1_000))
       catch
         :exit, _ ->
           emit(action, :unavailable, opts[:metrics_table])
