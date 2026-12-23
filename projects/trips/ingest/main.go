@@ -122,6 +122,11 @@ func (s service) store(w http.ResponseWriter, r *http.Request, q url.Values, p *
 		reject(w, 413, "image too large")
 		return
 	}
+	var disk *fs.PathError // The write failed. The client did nothing wrong.
+	if errors.As(err, &disk) {
+		reject(w, 500, "private storage unavailable")
+		return
+	}
 	if err != nil {
 		reject(w, 400, "incomplete upload")
 		return
@@ -176,10 +181,11 @@ func (s service) store(w http.ResponseWriter, r *http.Request, q url.Values, p *
 	if stamp == "" {
 		stamp = c.ModifyDate
 	}
-	// Like the hub, an unreadable camera time falls back to the upload time.
+	// Like the hub, an unreadable camera time falls back to the upload time. So
+	// does a time before year 1, which PostgreSQL writes with BC.
 	// NULL keeps the stored time of the same bytes, so a replay keeps approval.
 	var taken *time.Time
-	if parsed, err := time.ParseInLocation("2006:01:02 15:04:05", stamp, loc); err == nil {
+	if parsed, err := time.ParseInLocation("2006:01:02 15:04:05", stamp, loc); err == nil && parsed.UTC().Year() > 0 {
 		taken = &parsed
 	}
 	tags := []string{}
