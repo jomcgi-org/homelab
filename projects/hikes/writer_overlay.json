@@ -1,0 +1,5 @@
+{
+  "Replace": {
+    "projects/scotland-connector/cmd/hikes-writer/hikes_edge_test.go": "projects/hikes/testdata/writer_test.go"
+  }
+}
