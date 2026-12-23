@@ -1,6 +1,7 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@rules_oci//oci:defs.bzl", "oci_image")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
+load(":toolchain_test.bzl", "toolchain_test_suite")
 
 # The private Claude+mandoline Harness image (HOME-684): the pinned Claude
 # harness plus Semgrep mandoline, Python, Go and a Go module proxy directory,
@@ -18,7 +19,7 @@ oci_image(
         # download egress, so the image holds them.
         "@intsec_toolchain//:python.tar",
         "@intsec_toolchain//:go.tar",
-        "@intsec_toolchain//:goproxy.tar",
+        "@intsec_toolchain//:goproxy_layers",
         # The read-only factory wrapper at /usr/local/bin/mandoline.
         "//projects/factory/mandoline/wrapper/cmd/mandoline:ro_intsec_layer",
     ],
@@ -30,16 +31,18 @@ py_test(
     data = [
         ":image",
         "//:MODULE.bazel",
+        "//:go.mod",
         "@claude_harness_linux_amd64",
         "@intsec_toolchain//:go.tar",
-        "@intsec_toolchain//:goproxy.tar",
+        "@intsec_toolchain//:goproxy_layers",
         "@intsec_toolchain//:python.tar",
     ],
     env = {
         "BASE_LAYOUT": "$(rootpath @claude_harness_linux_amd64)",
         "IMAGE_LAYOUT": "$(rootpath :image)",
         "GO_LAYER": "$(rootpath @intsec_toolchain//:go.tar)",
-        "GOPROXY_LAYER": "$(rootpath @intsec_toolchain//:goproxy.tar)",
+        "GO_MOD": "$(rootpath //:go.mod)",
+        "GOPROXY_LAYERS": "$(rootpaths @intsec_toolchain//:goproxy_layers)",
         "MODULE_BAZEL": "$(rootpath //:MODULE.bazel)",
         "PYTHON_LAYER": "$(rootpath @intsec_toolchain//:python.tar)",
     },
@@ -51,6 +54,8 @@ py_test(
         "@pip//pytest",
     ],
 )
+
+toolchain_test_suite(name = "toolchain_test")
 
 bzl_library(
     name = "toolchain",
