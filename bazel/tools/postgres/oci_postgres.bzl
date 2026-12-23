@@ -107,7 +107,7 @@ def _extract_layers(rctx, layer_paths, output_dir):
     """
     for layer_path in layer_paths:
         result = rctx.execute(
-            ["tar", "xzf", layer_path, "-C", output_dir],
+            ["tar", "--no-same-owner", "-xzf", layer_path, "-C", output_dir],
             timeout = 120,
         )
 
@@ -116,7 +116,7 @@ def _extract_layers(rctx, layer_paths, output_dir):
         if result.return_code != 0:
             # Try without gzip in case it's an uncompressed tar
             result = rctx.execute(
-                ["tar", "xf", layer_path, "-C", output_dir],
+                ["tar", "--no-same-owner", "-xf", layer_path, "-C", output_dir],
                 timeout = 120,
             )
             if result.return_code != 0:
