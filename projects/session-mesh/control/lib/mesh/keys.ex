@@ -30,7 +30,33 @@ defmodule Mesh.Keys do
     do: GenServer.call(server, {:jwks, purpose})
 
   @impl true
-  def init(_opts), do: {:ok, Map.new(@purposes, &{&1, [generate(&1)]})}
+  def init(opts) do
+    with {:ok, reply_ring} <- init_reply_ring(opts) do
+      rings =
+        Map.new(@purposes, fn
+          :reply_token -> {:reply_token, reply_ring}
+          purpose -> {purpose, [generate(purpose)]}
+        end)
+
+      {:ok, rings}
+    end
+  end
+
+  defp init_reply_ring(opts) do
+    case Keyword.fetch(opts, :reply_key) do
+      :error ->
+        {:ok, [generate(:reply_token)]}
+
+      {:ok, nil} ->
+        {:ok, [generate(:reply_token)]}
+
+      {:ok, {kid, key}} when is_binary(kid) and kid != "" and is_binary(key) and byte_size(key) == 32 ->
+        {:ok, [{kid, key}]}
+
+      {:ok, _} ->
+        {:stop, :invalid_reply_key}
+    end
+  end
 
   # Keep private material out of crash reports and supervisor diagnostics.
   @impl true

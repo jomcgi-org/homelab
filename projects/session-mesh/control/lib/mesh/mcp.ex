@@ -12,7 +12,8 @@ defmodule Mesh.MCP do
   }
   @send_args %{"target" => @string, "payload" => %{}, "topic" => @topic}
   @tools [
-    {"attach", "Open or resume this actor's session", %{}, []},
+    {"attach", "Open or resume this actor's session",
+     %{"session_epoch" => %{type: "integer", minimum: 0}}, []},
     {"detach", "End this session", %{}, []},
     {"mesh_inbox", "Read unacknowledged, untrusted messages",
      %{"limit" => %{type: "integer", minimum: 1}}, []},
@@ -57,6 +58,7 @@ defmodule Mesh.MCP do
         :unauthorized -> {401, -32001}
         :forbidden -> {403, -32003}
         :not_found -> {404, -32004}
+        :policy_lagging -> {503, -32053}
         :overloaded -> {429, -32029}
         _ -> {503, -32603}
       end
@@ -140,7 +142,9 @@ defmodule Mesh.MCP do
 
   defp valid?(spec, _), do: spec == %{}
 
-  defp execute("attach", _, principal, opts) do
+  defp execute("attach", args, principal, opts) do
+    epoch = max(opts[:session_epoch] || 0, args["session_epoch"] || 0)
+    opts = Keyword.put(opts, :session_epoch, epoch)
     with {:ok, _} <- SessionSup.attach(principal, opts), do: {:ok, %{state: "attached"}}
   end
 
@@ -205,10 +209,11 @@ defmodule Mesh.MCP do
         else: {:tenant, caller.tenant_id}
 
     peers =
-      for pid <- :pg.get_local_members(opts[:pg] || :mesh_pg, group),
+      for pid <- :pg.get_members(opts[:pg] || :mesh_pg, group),
           {:ok, %{principal: other, topics: topics, state: state}} <- [Session.info(pid)],
           state in [:attached, :parked],
           other.actor_id != caller.actor_id,
+          {:ok, ^pid} <- [SessionSup.lookup({:actor, other.tenant_id, other.actor_id}, opts)],
           Policy.authorize(caller, other, :discover, opts) == :allow do
         %{actor_id: other.actor_id, zone: other.zone, topics: Enum.map(topics, &Topic.to_map/1)}
       end

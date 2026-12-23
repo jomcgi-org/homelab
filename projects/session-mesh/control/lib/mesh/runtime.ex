@@ -4,6 +4,9 @@ defmodule Mesh.Runtime do
 
   @type result :: {:ok, map()} | {:error, atom()}
   @callback verify_caller(binary(), keyword()) :: {:ok, Principal.t()} | {:error, atom()}
+  @callback verify_caller_with_epoch(binary(), keyword()) ::
+              {:ok, Principal.t(), non_neg_integer()} | {:error, atom()}
+  @optional_callbacks verify_caller_with_epoch: 2
   @callback resolve_endpoint(binary(), binary(), keyword()) :: result()
   @callback lookup_route(binary(), binary(), keyword()) :: result()
   @callback wake(binary(), binary(), binary(), keyword()) :: result()
@@ -17,17 +20,122 @@ defmodule Mesh.Runtime do
     end)
   end
 
-  def verify_caller(credential, opts) when is_binary(credential) and credential != "" do
+  def verify_caller(credential, opts) do
+    with {:ok, principal, _} <- verify_caller_with_epoch(credential, opts), do: {:ok, principal}
+  end
+
+  @spec verify_caller_with_epoch(binary(), keyword()) ::
+          {:ok, Principal.t(), non_neg_integer()} | {:error, atom()}
+  def verify_caller_with_epoch(credential, opts)
+      when is_binary(credential) and credential != "" do
     {module, runtime_opts} = adapter(opts)
 
-    with {:ok, %Principal{} = principal} <- module.verify_caller(credential, runtime_opts),
+    result =
+      if Code.ensure_loaded?(module) and function_exported?(module, :verify_caller_with_epoch, 2) do
+        module.verify_caller_with_epoch(credential, runtime_opts)
+      else
+        with {:ok, principal} <- module.verify_caller(credential, runtime_opts),
+             do: {:ok, principal, 0}
+      end
+
+    with {:ok, %Principal{} = principal, epoch} when is_integer(epoch) and epoch >= 0 <- result,
          false <- Principal.expired?(principal) do
-      {:ok, principal}
+      {:ok, principal, epoch}
     else
       {:error, reason} when reason in [:unavailable, :timeout] -> {:error, :unavailable}
       _ -> {:error, :unauthorized}
     end
   end
 
-  def verify_caller(_, _), do: {:error, :unauthorized}
+  def verify_caller_with_epoch(_, _), do: {:error, :unauthorized}
+end
+
+defmodule Mesh.Runtime.Wakes do
+  @moduledoc "Shares in-flight wakes and a failure circuit across one runtime adapter."
+  use GenServer
+
+  def start_link(opts),
+    do: GenServer.start_link(__MODULE__, opts, name: opts[:wakes] || __MODULE__)
+
+  def request(opts, key, generation) do
+    server = opts[:wakes] || __MODULE__
+    ref = Process.monitor(server)
+    GenServer.cast(server, {:wake, key, {self(), generation, ref}})
+    ref
+  end
+
+  @impl true
+  def init(opts) do
+    {:ok,
+     %{
+       adapter: Mesh.Runtime.adapter(opts),
+       tasks: opts[:wake_tasks] || Mesh.WakeTasks,
+       limits: opts[:config].limits,
+       jobs: %{},
+       failures: 0,
+       retry_at: nil
+     }}
+  end
+
+  @impl true
+  def handle_cast({:wake, key, waiter}, state) do
+    cond do
+      job = state.jobs[key] ->
+        {:noreply, put_in(state.jobs[key].waiters, [waiter | job.waiters])}
+
+      state.retry_at && System.monotonic_time(:millisecond) < state.retry_at ->
+        notify(waiter, {:error, :circuit_open})
+        {:noreply, state}
+
+      map_size(state.jobs) >= state.limits.wake_bulkhead_max ->
+        notify(waiter, {:error, :overloaded})
+        {:noreply, state}
+
+      true ->
+        {:noreply, start_wake(state, key, waiter)}
+    end
+  end
+
+  defp start_wake(state, {tenant, uid, activation} = key, waiter) do
+    {adapter, opts} = state.adapter
+    timeout = state.limits.wake_timeout_ms
+
+    task =
+      Task.Supervisor.async_nolink(state.tasks, fn ->
+        adapter.wake(tenant, uid, activation, Keyword.put(opts, :timeout, timeout))
+      end)
+
+    timer = Process.send_after(self(), {:timeout, task.ref}, timeout)
+    put_in(state.jobs[key], %{task: task, timer: timer, waiters: [waiter]})
+  end
+
+  @impl true
+  def handle_info({:timeout, ref}, state), do: finish(ref, {:error, :timeout}, state)
+
+  def handle_info({:DOWN, ref, :process, _, _}, state),
+    do: finish(ref, {:error, :unavailable}, state)
+
+  def handle_info({ref, result}, state) when is_reference(ref), do: finish(ref, result, state)
+
+  defp finish(ref, result, state) do
+    case Enum.find(state.jobs, fn {_, job} -> job.task.ref == ref end) do
+      nil ->
+        {:noreply, state}
+
+      {key, job} ->
+        Process.cancel_timer(job.timer)
+        Task.shutdown(job.task, :brutal_kill)
+        Enum.each(job.waiters, &notify(&1, result))
+        failures = if match?({:ok, _}, result), do: 0, else: state.failures + 1
+
+        retry_at =
+          if failures >= state.limits.wake_breaker_threshold,
+            do: System.monotonic_time(:millisecond) + state.limits.wake_breaker_cooldown_ms
+
+        {:noreply,
+         %{state | jobs: Map.delete(state.jobs, key), failures: failures, retry_at: retry_at}}
+    end
+  end
+
+  defp notify({pid, generation, ref}, result), do: send(pid, {:wake, generation, ref, result})
 end
