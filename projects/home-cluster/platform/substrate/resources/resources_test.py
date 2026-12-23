@@ -607,6 +607,7 @@ def test_microvm_asset_job_is_a_wave_1_sync_hook_with_pinned_images() -> None:
     assert annotations["argocd.argoproj.io/hook-delete-policy"] == "BeforeHookCreation"
     # After the bucket Job (wave 0), before the one-off Jobs that use its CLI.
     bucket = _one(docs, "Job", "rustfs-bucket-init")
+    assert bucket["spec"]["activeDeadlineSeconds"] == 300
     assert _wave(bucket) < _wave(job) < _wave(_spike_job(docs))
     for container in _containers(job):
         assert "@sha256:" in container["image"], container["name"]
