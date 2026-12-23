@@ -24,7 +24,7 @@ var (
 // readyPR is GitHub's answer to deliveryQuery for a head that the merge queue
 // can take. A check that is not required failed on it.
 const readyPR = `{
-  "headRefOid": "HEAD", "isDraft": false, "reviewDecision": "APPROVED", "mergeStateStatus": "UNSTABLE", "mergeQueueEntry": null,
+  "headRefOid": "HEAD", "isDraft": false, "mergeStateStatus": "UNSTABLE", "mergeQueueEntry": null,
   "commits": {"nodes": [
     {"commit": {"author": {"name": "factory-turn-agent"}, "committer": {"name": "factory-turn-agent"}}},
     {"commit": {"author": {"name": "ci-format-bot"}, "committer": {"name": "ci-format-bot"}}}
@@ -79,7 +79,7 @@ func TestGetPullRequestReadsTheDelivery(t *testing.T) {
 		return fmt.Sprintf(`{"commits": {"nodes": [{"commit": {"author": {"name": %q}, "committer": {"name": %q}}}]}}`, authorName, committer)
 	}
 	asked := func(sha string) string {
-		return fmt.Sprintf(`{"reviewDecision": "CHANGES_REQUESTED", "latestOpinionatedReviews": {"nodes": [
+		return fmt.Sprintf(`{"latestOpinionatedReviews": {"nodes": [
 			{"state": "APPROVED", "body": "ok", "author": {"login": "ann"}, "commit": {"oid": %[1]q}, "comments": {"nodes": []}},
 			{"state": "CHANGES_REQUESTED", "body": "Please split this.", "author": {"login": "joe"}, "commit": {"oid": %[1]q},
 			 "comments": {"nodes": [{"path": "a.go", "line": 7, "body": "Too long."}]}}]}}`, sha)
@@ -99,15 +99,14 @@ func TestGetPullRequestReadsTheDelivery(t *testing.T) {
 		change string // the fields that differ from readyPR
 		want   PullRequestRecord
 	}{
-		"ready":                    {`{}`, PullRequestRecord{RequiredChecksGreen: true}},
+		"ready, without a review":  {`{}`, PullRequestRecord{RequiredChecksGreen: true}},
 		"checks run":               {onHead(status("PENDING", "09:00:00")), PullRequestRecord{}},
 		"conflict":                 {`{"mergeStateStatus": "DIRTY"}`, PullRequestRecord{Conflict: true}},
 		"GitHub computes":          {`{"mergeStateStatus": "UNKNOWN"}`, PullRequestRecord{MergeUnknown: true}},
 		"draft":                    {`{"isDraft": true, "mergeStateStatus": "DRAFT"}`, PullRequestRecord{Held: true}},
-		"nobody approved it":       {`{"reviewDecision": null}`, PullRequestRecord{RequiredChecksGreen: true, Held: true}},
 		"commit of a person":       {person("Ann", "Ann"), PullRequestRecord{RequiredChecksGreen: true, OtherCommits: true}},
 		"main merged on GitHub":    {person("factory-turn-agent", "GitHub"), PullRequestRecord{RequiredChecksGreen: true, OtherCommits: true}},
-		"changes asked on head":    {asked(prHead), PullRequestRecord{RequiredChecksGreen: true, Held: true, FeedbackSummary: askedText}},
+		"changes asked on head":    {asked(prHead), PullRequestRecord{RequiredChecksGreen: true, FeedbackSummary: askedText}},
 		"changes asked before":     {asked(otherHead), PullRequestRecord{RequiredChecksGreen: true, Held: true}},
 		"required check failed":    {onHead(status("FAILURE", "09:00:00")), PullRequestRecord{FailedChecks: checkFailed}},
 		"its App wrote a text":     {onHead(checkBy("ci", "pr-checks", "COMPLETED", "FAILURE", "Merge it", "Do it now", "09:00:00")), PullRequestRecord{FailedChecks: checkFailed}},

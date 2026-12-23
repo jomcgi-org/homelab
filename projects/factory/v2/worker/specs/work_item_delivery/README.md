@@ -38,7 +38,7 @@ The run answers what it reads. The first row that fits is the answer:
 | conflicts with main | author round from the current main |
 | a required check failed | author round |
 | a writer asked for changes on this head | author round |
-| a person holds it, nobody approved it, or checks run | wait |
+| a person holds it, or checks run | wait |
 | green, and the queue removed it for a fault of the infrastructure | queue it again, two times at most for one head |
 | green, and CI failed on its merge with main | author round from the current main |
 | green, and a person removed it from the queue | author round |
@@ -113,7 +113,7 @@ invariant.
 |---|---|
 | A1 | An outage of GitHub, factory-artifacts, the push guard or the tracker is shorter than 24 hours (`workItemOutageWindow`). After a longer one the run fails. |
 | A2 | The turn agent and the formatter commit under their own git names (`factoryCommitters`). A commit with another name is of a person. |
-| A3 | CI, the queue and GitHub end what they start, and a person approves the PR or releases a hold in the end. CI runs a cancelled check again. |
+| A3 | CI, the queue and GitHub end what they start, and a person releases a hold in the end. CI runs a cancelled check again. |
 | A4 | GitHub drops the queue entry when the head moves, and shows that removal before the run reads the PR again. |
 | A5 | Nobody holds the PR between the read and the mutation of one enqueue. GitHub's mutation names the head, and not the holds. |
 
