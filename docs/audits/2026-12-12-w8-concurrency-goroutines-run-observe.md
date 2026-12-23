@@ -1,5 +1,7 @@
 # Cancellation and resource ownership in factory-run and factory-observe
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `a9c69256f6`](https://github.com/jomcgi-org/homelab/blob/a9c69256f6c3d138fedb5911c98d0c89043bcde8/docs/audits/2026-12-12-w8-concurrency-goroutines-run-observe.md)._
+
 Source review at `15cab9f2d9594bd45b32e8f6a668b368f22cd896`. Test references describe assertions in the checkout. Runtime outcomes were not measured.
 
 ## Request and process lifetimes

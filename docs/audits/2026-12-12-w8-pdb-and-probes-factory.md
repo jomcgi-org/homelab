@@ -1,5 +1,7 @@
 # Factory Deployment disruption, health and shutdown audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `a9c69256f6`](https://github.com/jomcgi-org/homelab/blob/a9c69256f6c3d138fedb5911c98d0c89043bcde8/docs/audits/2026-12-12-w8-pdb-and-probes-factory.md)._
+
 Source revision `15cab9f2d9594bd45b32e8f6a668b368f22cd896`. The inventory covers apps/v1 Deployments emitted by `projects/factory/chart/templates`, including conditional resources. Template references below are relative to that directory. Application and test references are relative to `projects/factory`. Each range covers the pod specification so omitted fields can be checked alongside declared ones.
 
 ## Deployment inventory

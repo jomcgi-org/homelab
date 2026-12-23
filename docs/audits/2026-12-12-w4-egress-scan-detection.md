@@ -1,5 +1,7 @@
 # Egress scan detection and request budgets
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `d94cb1584b`](https://github.com/jomcgi-org/homelab/blob/d94cb1584b948bd56db86f350d45d47db336e355/docs/audits/2026-12-12-w4-egress-scan-detection.md)._
+
 At revision `c3bf5b2`, the chart defaults to Gitleaks, enforcement, denial on failure, a 75 ms detector budget and a 512 KiB input limit. The Argo CD Application selects Betterleaks and gives the provider route two seconds. These are desired settings. Live deployment, latency and traffic mix were not verified. [chart/values.yaml:5-27](../../projects/home-cluster/platform/substrate/egress-scan/chart/values.yaml#L5-L27) [deploy/application.yaml:20-44](../../projects/home-cluster/platform/substrate/egress-scan/deploy/application.yaml#L20-L44)
 
 ## Where a request gets its verdict

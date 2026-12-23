@@ -1,5 +1,7 @@
 # Tuning egress scanning while preserving fail-closed delivery
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `c4298b1289`](https://github.com/jomcgi-org/homelab/blob/c4298b1289f3b9f38352c052144bdd4f7807d2f5/docs/audits/2026-12-12-w7-substrate-egress-scan-tuning.md)._
+
 ## Where the gateway can forward a request
 
 The declared deployment selects Betterleaks, with enforcement and denial on failure inherited from the chart. A fresh chart installation needs a packaged image digest and defaults to Gitleaks. Verify the effective engine, mode and failure policy before comparing releases. Runtime configuration and production error rates are unverified here. [application.yaml L20–44](../../projects/home-cluster/platform/substrate/egress-scan/deploy/application.yaml#L20-L44) [values.yaml L1–27](../../projects/home-cluster/platform/substrate/egress-scan/chart/values.yaml#L1-L27) [deployment.yaml L31–41](../../projects/home-cluster/platform/substrate/egress-scan/chart/templates/deployment.yaml#L31-L41) [metrics.go L93–133](../../projects/home-cluster/platform/substrate/egress-scan/metrics.go#L93-L133)

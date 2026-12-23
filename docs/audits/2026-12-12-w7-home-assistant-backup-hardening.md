@@ -1,5 +1,7 @@
 # Recovering and upgrading Home Assistant without losing household state
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `16ff8c3bb8`](https://github.com/jomcgi-org/homelab/blob/16ff8c3bb8c5fec268f98c1531f2796a0cbaefc5/docs/audits/2026-12-12-w7-home-assistant-backup-hardening.md)._
+
 Design review of desired state at `4fc03973541e037440fe510fad256251c751a94e`. Live recovery, authorization and device behaviour remain unverified. The earlier reliability review describes restore rehearsal and the integration review traces the two API callers. This design orders changes by the cost of reversing a failed rollout. [2026-12-12-w2-home-assistant-reliability.md L5–25](../../docs/audits/2026-12-12-w2-home-assistant-reliability.md#L5-L25) [2026-12-12-w4-home-assistant-integration.md L5–27](../../docs/audits/2026-12-12-w4-home-assistant-integration.md#L5-L27)
 
 ## Three writers determine what survives a restart

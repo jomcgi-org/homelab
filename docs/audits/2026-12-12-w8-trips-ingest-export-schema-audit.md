@@ -1,5 +1,7 @@
 # Trips ingest, export and chart audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `16ff8c3bb8`](https://github.com/jomcgi-org/homelab/blob/16ff8c3bb8c5fec268f98c1531f2796a0cbaefc5/docs/audits/2026-12-12-w8-trips-ingest-export-schema-audit.md)._
+
 Source revision `d2f2d6e718d9dc1ba36ecd61a585feb16348dbd5`. Test references identify assertions inspected in source.
 
 ## Storage and recovery

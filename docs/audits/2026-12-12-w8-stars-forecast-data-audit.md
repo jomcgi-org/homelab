@@ -1,5 +1,7 @@
 # Stars forecast data and deployment audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `16ff8c3bb8`](https://github.com/jomcgi-org/homelab/blob/16ff8c3bb8c5fec268f98c1531f2796a0cbaefc5/docs/audits/2026-12-12-w8-stars-forecast-data-audit.md)._
+
 At revision `d2f2d6e718d9dc1ba36ecd61a585feb16348dbd5`, the image runs the Scotland connector's forecast command. The architecture describes the enabled pipeline. The deployment pins chart 0.99.33 and disables refresh and its inputs hook, leaving grid and places scheduled. Live health, effective bucket grants and forecast freshness are unverified. [BUILD:3–6](../../projects/stars-forecast/BUILD#L3-L6) [ARCHITECTURE.md:3–20](../../projects/stars-forecast/ARCHITECTURE.md#L3-L20) [application.yaml:12–21](../../projects/stars-forecast/deploy/application.yaml#L12-L21) [jobs.yaml:1–8](../../projects/stars-forecast/chart/templates/jobs.yaml#L1-L8) [values.yaml:1–11](../../projects/stars-forecast/chart/values.yaml#L1-L11)
 
 ## Upstream inventory and failure boundaries

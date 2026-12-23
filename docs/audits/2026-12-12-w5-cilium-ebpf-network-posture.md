@@ -1,5 +1,7 @@
 # Cilium network posture · 12 December 2026
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `4b4dc411ca`](https://github.com/jomcgi-org/homelab/blob/4b4dc411ca6c5f85a9a3ccdaac8c9e057fc43158/docs/audits/2026-12-12-w5-cilium-ebpf-network-posture.md)._
+
 Source revision `d472c63711c2929d586cea807638a1de731c42c3`. This review describes configured behavior. Applied revisions, packet outcomes and host filtering remain unverified.
 
 ## CNI installation and failure boundaries

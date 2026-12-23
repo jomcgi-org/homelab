@@ -1,5 +1,7 @@
 # INTSEC triage loop
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `37e038fac0`](https://github.com/jomcgi-org/homelab/blob/37e038fac06ca047562b4b188d1293619defbad8/docs/audits/2026-12-12-w4-connector-intsec-triage-loop.md)._
+
 Source snapshot `80a67f544ad2672974d4539b9e68e3fe4e677f4d`. Findings below are code-path assessments. Frequency and production impact are unmeasured.
 
 ## Admission and routing

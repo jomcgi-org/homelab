@@ -1,5 +1,7 @@
 # GitHub webhook receiver reliability audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `e9c312bd9c`](https://github.com/jomcgi-org/homelab/blob/e9c312bd9cc8dcde2b50b3aab7e5aa560dd92d77/docs/audits/2026-12-12-w4-factory-github-receiver.md)._
+
 Reviewed revision `68f6fe1a4aa7a4d70291477d1e54c2bb72570639`. Findings below describe configured behavior. Impact and effort are engineering estimates.
 
 ## A stored event reaches acknowledgment only after its transaction commits

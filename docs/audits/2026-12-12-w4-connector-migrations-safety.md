@@ -1,5 +1,7 @@
 # Connector migrations under a rolling update
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `aa22829eda`](https://github.com/jomcgi-org/homelab/blob/aa22829edad60d9c9bd61764fbd3304c51150845/docs/audits/2026-12-12-w4-connector-migrations-safety.md)._
+
 ## What gates startup?
 
 The chart permits one surge replica and zero unavailable replicas. The incoming connector opens the database and applies schema changes while the outgoing writer can still use it. Compatibility with that writer matters through every intermediate commit. [connector.yaml L297–306](../../projects/factory/chart/templates/connector.yaml#L297-L306) [main.go L238–250](../../projects/factory/connector/cmd/connector/main.go#L238-L250)

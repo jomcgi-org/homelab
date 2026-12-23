@@ -1,5 +1,7 @@
 # Scotland trips plugin audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `3b8bf01c0b`](https://github.com/jomcgi-org/homelab/blob/3b8bf01c0b8eb4274fd9fe9a5ee68a2953284e62/docs/audits/2026-12-12-w5-scotland-plugin-skills-ux.md)._
+
 Reviewed revision `0e420850ad7681d3f435efabc7864f6be2d45a66`. The highest priority is preserving what an unknown verdict means when the assistant explains it to a traveller.
 
 ## From installation to the first call

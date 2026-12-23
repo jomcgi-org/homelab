@@ -1,5 +1,7 @@
 # gVisor isolation and placement review
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `ae6d904c76`](https://github.com/jomcgi-org/homelab/blob/ae6d904c761aaf77320a89f388d2a1ed66667fd6/docs/audits/2026-12-12-w5-runtimeclasses-gvisor-hardening.md)._
+
 Source revision `d472c63711c2929d586cea807638a1de731c42c3`. Findings describe desired state and conditional failure scenarios. Live node configuration, generated worker security contexts, capacity and effective syscall filters were unverified.
 
 ## Two paths from workload to kernel

@@ -1,5 +1,7 @@
 # Discord notes storage and rendering
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `a9c69256f6`](https://github.com/jomcgi-org/homelab/blob/a9c69256f6c3d138fedb5911c98d0c89043bcde8/docs/audits/2026-12-12-w4-discord-notes-storage.md)._
+
 ## Writers persist Markdown and readers rebuild a per-server index
 
 ```mermaid

@@ -1,5 +1,7 @@
 # Factory observe MCP read guards
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `c0cf0d1434`](https://github.com/jomcgi-org/homelab/blob/c0cf0d14345fefd08f3c9ddb4b29309e4a5c9bbb/docs/audits/2026-12-12-w4-factory-observe-mcp-guards.md)._
+
 Source snapshot `212650bcc0b88a38d0071a8b77fb23c39a5f2309`. This review describes configured behavior. Production availability and incident frequency are unverified.
 
 ## Where identity constrains a read

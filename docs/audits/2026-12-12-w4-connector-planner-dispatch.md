@@ -1,5 +1,7 @@
 # Connector planner dispatch audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `a90ac180a7`](https://github.com/jomcgi-org/homelab/blob/a90ac180a78514cf834c267e6d52e0a3c91aa38e/docs/audits/2026-12-12-w4-connector-planner-dispatch.md)._
+
 Source revision `80a67f544ad2672974d4539b9e68e3fe4e677f4d`. Impact and effort below are engineering estimates. The audit describes behavior reachable from the checkout.
 
 ## How a scheduled run reaches the tracker

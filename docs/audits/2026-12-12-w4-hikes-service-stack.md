@@ -1,5 +1,7 @@
 # Hikes service stack audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `0a15fd62c9`](https://github.com/jomcgi-org/homelab/blob/0a15fd62c9d5210791cd06c3cec0185fd823344f/docs/audits/2026-12-12-w4-hikes-service-stack.md)._
+
 **The checked-in release pauses publication.** The Application selects chart 0.108.11, sets `suspendWriters: true` and enables transport. Rendering those overrides leaves catalogue, refresh and prune suspended and omits both transport and the bootstrap hook. The chart-default test instead expects five running schedules. The README's six active jobs describe neither render. These are repository configurations. Live health and snapshot ages are unverified. [Application](../../projects/hikes/deploy/application.yaml#L12-L23) · [Render tests](../../projects/hikes/chart/jobs_test.py#L88-L105) · [Override test](../../projects/hikes/chart/jobs_test.py#L166-L176) · [Transport gate](../../projects/hikes/chart/jobs_test.py#L335-L343) · [Runbook](../../projects/hikes/README.md#L9-L18)
 
 ### Readers share a manifest after the enabled writer publishes

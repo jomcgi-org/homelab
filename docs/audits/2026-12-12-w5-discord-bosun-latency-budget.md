@@ -1,5 +1,7 @@
 # Bosun gateway latency and recovery audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `5980ca5efc`](https://github.com/jomcgi-org/homelab/blob/5980ca5efc7a226793e85808b8717bdfce7be679/docs/audits/2026-12-12-w5-discord-bosun-latency-budget.md)._
+
 Source revision `0e420850ad7681d3f435efabc7864f6be2d45a66`, 12 December 2026. This is a source audit. Production latency percentiles, loss rates and interaction deadline compliance are unverified.
 
 ## What has a three-second budget?

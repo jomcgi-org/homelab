@@ -1,5 +1,7 @@
 # Connector notification delivery
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `96368160aa`](https://github.com/jomcgi-org/homelab/blob/96368160aa6e2c93ca1dc3e7bfa90f19dabf14c9/docs/audits/2026-12-12-w4-connector-notify-delivery.md)._
+
 ## Which route owns a notification?
 
 Gate reconciliation, outage alerts, scheduled reports and the writer smoke check use the typed bridge client. For the daily triage digest, a configured webhook takes precedence. Without one, the connector installs a compact bridge fallback only if the bridge URL exists and the delivery retrospective is inactive. [main.go L348–369](../../projects/factory/connector/cmd/connector/main.go#L348-L369) [main.go L509–522](../../projects/factory/connector/cmd/connector/main.go#L509-L522) [main.go L548–558](../../projects/factory/connector/cmd/connector/main.go#L548-L558) [main.go L875–886](../../projects/factory/connector/cmd/connector/main.go#L875-L886)

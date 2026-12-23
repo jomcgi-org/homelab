@@ -1,5 +1,7 @@
 # Project inventory and dead-code delta, 2026-10-28
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `038c35b075`](https://github.com/jomcgi-org/homelab/blob/038c35b07589f5ba0b6134e0768b2536c7e5c3bf/docs/audits/2026-10-28-project-inventory.md)._
+
 The repository retains working deployment paths beside staged and retired components. Keep the wired services and shared tooling. Finish the existing issues for documentation, calibration and staged activation. Recommend retiring the goosecracker recipe residue and World Cup backend only within their existing issues. No removal or activation is performed here.
 
 Two new unused functions are supported by the checks below. Existing findings are linked to #7020 children. Go deadcode did not finish, so this report does not claim complete Go reachability coverage.

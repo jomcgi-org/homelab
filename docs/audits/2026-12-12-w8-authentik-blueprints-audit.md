@@ -1,5 +1,7 @@
 # Authentik blueprint and recovery audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `5df86f1f1f`](https://github.com/jomcgi-org/homelab/blob/5df86f1f1f714ddca46d3d18a16f3e0102df0f7e/docs/audits/2026-12-12-w8-authentik-blueprints-audit.md)._
+
 Source revision `15cab9f2d9594bd45b32e8f6a668b368f22cd896`. Evidence below describes repository configuration and test coverage. Live provider state, administrator access and restore readiness were not verified.
 
 ## Boundaries and follow-ups

@@ -1,5 +1,7 @@
 # Runbook admission and recovery
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `212650bcc0`](https://github.com/jomcgi-org/homelab/blob/212650bcc0b88a38d0071a8b77fb23c39a5f2309/docs/audits/2026-12-12-w4-connector-runbook-admission.md)._
+
 ## Two decisions precede a worker deletion
 
 The creator decides whether the session and worker still match discovery. The API server independently checks whether the front may act on that worker now. The shared record is one versioned ConfigMap per creator in grafana. [runbook.go L233–271](../../projects/factory/connector/cmd/connector/runbook.go#L233-L271) [runbook.go L379–417](../../projects/factory/connector/cmd/connector/runbook.go#L379-L417) [runbook-revert.yaml L191–212](../../projects/factory/chart/templates/runbook-revert.yaml#L191-L212) [runbook-deadline.yaml L90–104](../../projects/factory/chart/templates/runbook-deadline.yaml#L90-L104)

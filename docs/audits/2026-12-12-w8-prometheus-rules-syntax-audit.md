@@ -1,5 +1,7 @@
 # Prometheus alert rule syntax audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `5df86f1f1f`](https://github.com/jomcgi-org/homelab/blob/5df86f1f1f714ddca46d3d18a16f3e0102df0f7e/docs/audits/2026-12-12-w8-prometheus-rules-syntax-audit.md)._
+
 Revision `15cab9f2d9594bd45b32e8f6a668b368f22cd896`. The deployment loads native rule groups from a mounted ConfigMap. Searching the scoped manifests and templates for `kind: PrometheusRule` finds no operator resources. Four Kustomize components supply the configured glob. The scrape group is staged separately. [prometheus.yml](../../projects/home-cluster/platform/prometheus/resources/prometheus.yml#L12-L16) · [kustomization.yaml](../../projects/home-cluster/platform/prometheus/resources/kustomization.yaml#L23-L30) · [kustomization.yaml](../../projects/home-cluster/platform/prometheus/resources/kustomization.yaml#L56-L60) · [rollout_test.py](../../projects/home-cluster/platform/prometheus/stack/rollout_test.py#L295-L335) · [README.md](../../projects/home-cluster/platform/prometheus/resources/rules/README.md#L48-L54)
 
 ## Rule inventory

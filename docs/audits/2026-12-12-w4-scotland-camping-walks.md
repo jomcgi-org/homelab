@@ -1,5 +1,7 @@
 # Camping boundaries and walk forecast freshness
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `c979533254`](https://github.com/jomcgi-org/homelab/blob/c97953325480226e3cf810b5df0b7332f04be65b/docs/audits/2026-12-12-w4-scotland-camping-walks.md)._
+
 ## Where a walk gets its camping membership and weather
 
 The diagram follows one route start from publication to a verdict. Membership describes the start coordinate. Weather coverage depends on the individual route’s fetch time. [main.go L347–384](../../projects/scotland-connector/cmd/hikes-writer/main.go#L347-L384) [walks.go L284–302](../../projects/scotland-connector/internal/walks/walks.go#L284-L302) [verdict.go L49–86](../../projects/scotland-connector/internal/walks/verdict.go#L49-L86)

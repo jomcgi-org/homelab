@@ -1,5 +1,7 @@
 # Where identity is enforced on the Cloudflare Tunnel path
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `a9c69256f6`](https://github.com/jomcgi-org/homelab/blob/a9c69256f6c3d138fedb5911c98d0c89043bcde8/docs/audits/2026-12-12-w7-cluster-edge-auth-defense-map.md)._
+
 Reviewed revision `5757f18e79cd3ac2f9bf078a15c660136f42aeb1`. The forward-auth requirement is implemented here by Envoy's native OIDC, JWT and authorization filters. Authentik issues credentials. A browser returns to the issuer for sign-in and Envoy checks the session on protected requests. Adding an Authentik outpost to the diagram would imply a per-request dependency the gateway policy does not declare. Live policy acceptance, Cloudflare account settings and outage behavior are unverified. [edge/chart/templates/security-policy.yaml:3–34](../../projects/home-cluster/platform/edge/chart/templates/security-policy.yaml#L3-L34) [edge/chart/templates/_oidc.tpl:3–40](../../projects/home-cluster/platform/edge/chart/templates/_oidc.tpl#L3-L40) [edge/chart/templates/_oidc.tpl:44–93](../../projects/home-cluster/platform/edge/chart/templates/_oidc.tpl#L44-L93)
 
 ## Admission controls publication and Envoy authorizes the resulting requests

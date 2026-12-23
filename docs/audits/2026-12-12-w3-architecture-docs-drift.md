@@ -1,5 +1,7 @@
 # Architecture documentation drift, 12 December 2026
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `81aea907e7`](https://github.com/jomcgi-org/homelab/blob/81aea907e7b812d455f34ee31e0da8a8b21fbed6/docs/audits/2026-12-12-w3-architecture-docs-drift.md)._
+
 The highest priority correction is the factory reviewer's model. A maintainer following the architecture guide would inspect the wrong harness. The next priority is the archive index, which can send a maintainer away from a current service.
 
 ## Scope and method

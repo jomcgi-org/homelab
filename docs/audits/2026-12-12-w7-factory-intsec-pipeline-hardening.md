@@ -1,5 +1,7 @@
 # INTSEC finding identity and recovery across audit, triage and remediation
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `a9c69256f6`](https://github.com/jomcgi-org/homelab/blob/a9c69256f6c3d138fedb5911c98d0c89043bcde8/docs/audits/2026-12-12-w7-factory-intsec-pipeline-hardening.md)._
+
 Reviewed revision `fe2ae2f862c62bf82f5e4e8da94eedc254c2d479`. Prior reviews cover [harness isolation](2026-12-12-w4-intsec-harness-isolation.md), [weekly filing](2026-12-12-w4-connector-intsec-audit-loop.md), [triage](2026-12-12-w4-connector-intsec-triage-loop.md) and [scanner signal](2026-12-12-w2-intsec-semgrep-signal.md). Rankings below estimate consequences from source. Production prevalence and precision are unmeasured.
 
 ## Only scanner-owned findings enter automated triage today

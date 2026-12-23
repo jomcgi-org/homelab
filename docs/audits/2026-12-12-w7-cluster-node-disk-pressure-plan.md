@@ -1,5 +1,7 @@
 # Node disk pressure and safe reclamation
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `5df86f1f1f`](https://github.com/jomcgi-org/homelab/blob/5df86f1f1f714ddca46d3d18a16f3e0102df0f7e/docs/audits/2026-12-12-w7-cluster-node-disk-pressure-plan.md)._
+
 The workstation incidents have a documented cause. Build caches and temporary test databases filled the root filesystem, and 22 pods stayed Pending. A second incident found frequently reused Go cache entries that age-based cleanup missed. Treat these as historical observations. The current consumer, host settings and available capacity on each node remain unverified. [README.md L331–341](https://github.com/jomcgi-org/homelab/blob/fe2ae2f862c62bf82f5e4e8da94eedc254c2d479/projects/home-cluster/README.md#L331-L341) [README.md L2355–2376](https://github.com/jomcgi-org/homelab/blob/fe2ae2f862c62bf82f5e4e8da94eedc254c2d479/projects/home-cluster/README.md#L2355-L2376)
 
 ## Diagnose the filesystem before choosing the remedy

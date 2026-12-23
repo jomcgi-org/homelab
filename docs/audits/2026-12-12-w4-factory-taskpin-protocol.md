@@ -1,5 +1,7 @@
 # How a factory worker obtains its assigned main commit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `7f33538dc1`](https://github.com/jomcgi-org/homelab/blob/7f33538dc19960875b757f31a93444f0febe97bf/docs/audits/2026-12-12-w4-factory-taskpin-protocol.md)._
+
 Source snapshot: `368dd20570d5830e3776023ab16ff28082aaef4b`. File ranges below are relative to `projects/factory/`. Impact and effort are engineering estimates. Live error rates and deployment state were not measured.
 
 ## The dispatcher owns the assignment throughout the worker's lookup

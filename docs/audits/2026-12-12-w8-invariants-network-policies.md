@@ -1,5 +1,7 @@
 # Network policy invariant audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `5df86f1f1f`](https://github.com/jomcgi-org/homelab/blob/5df86f1f1f714ddca46d3d18a16f3e0102df0f7e/docs/audits/2026-12-12-w8-invariants-network-policies.md)._
+
 Reviewed revision `15cab9f2d9594bd45b32e8f6a668b368f22cd896`. The parent Kustomization installs an Argo CD Application at wave zero. Its resource list defines the centrally owned policies below. Other namespaces inherit the baseline and can add workload-owned grants through separate Applications. [projects/home-cluster/platform/network-policy/kustomization.yaml:4–5](../../projects/home-cluster/platform/network-policy/kustomization.yaml#L4-L5) [projects/home-cluster/platform/network-policy/application.yaml:4–28](../../projects/home-cluster/platform/network-policy/application.yaml#L4-L28) [projects/home-cluster/platform/network-policy/resources/kustomization.yaml:4–13](../../projects/home-cluster/platform/network-policy/resources/kustomization.yaml#L4-L13)
 
 ## Rules and assertion boundaries

@@ -1,5 +1,7 @@
 # HTTP lifetimes in Factory Go services
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `a9c69256f6`](https://github.com/jomcgi-org/homelab/blob/a9c69256f6c3d138fedb5911c98d0c89043bcde8/docs/audits/2026-12-12-w8-http-timeouts-factory-go.md)._
+
 Source snapshot `15cab9f2d9594bd45b32e8f6a668b368f22cd896`. Line numbers in the inventory link to the named repository file. The columns distinguish construction and use, listener policy, operation deadlines, and ownership of returned bodies. A fixture or a close site alone does not establish coverage of every return path.
 
 ## Findings and verification priorities

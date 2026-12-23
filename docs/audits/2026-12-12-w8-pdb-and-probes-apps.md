@@ -1,5 +1,7 @@
 # Pod health, resource limits and security contexts
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `16ff8c3bb8`](https://github.com/jomcgi-org/homelab/blob/16ff8c3bb8c5fec268f98c1531f2796a0cbaefc5/docs/audits/2026-12-12-w8-pdb-and-probes-apps.md)._
+
 Source snapshot `15cab9f2d9594bd45b32e8f6a668b368f22cd896`. The inventory describes desired state, including disabled renders. For example, the Scotland Application layers two values files in order, while Trips is currently omitted from the platform kustomization and its Application selects a chart release without enabling the staged workloads. [projects/scotland-connector/deploy/application.yaml:12-24](../../projects/scotland-connector/deploy/application.yaml#L12-L24) [projects/trips/README.md:5-9](../../projects/trips/README.md#L5-L9) [projects/trips/deploy/application.yaml:12-20](../../projects/trips/deploy/application.yaml#L12-L20) [projects/trips/chart/values.yaml:1-16](../../projects/trips/chart/values.yaml#L1-L16)
 
 ## Serving processes

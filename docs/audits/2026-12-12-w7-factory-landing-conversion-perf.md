@@ -1,5 +1,7 @@
 # How the factory landing page reaches the browser
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `16ff8c3bb8`](https://github.com/jomcgi-org/homelab/blob/16ff8c3bb8c5fec268f98c1531f2796a0cbaefc5/docs/audits/2026-12-12-w7-factory-landing-conversion-perf.md)._
+
 Source revision `66b0739ef878f4cc6fa7db6ae77b2489db74308f`. This design extends the [browser audit](2026-12-12-w4-factory-landing-web-audit.md#L24-L44) through image assembly and chart delivery. Rankings are engineering judgments. Production timings, cache hits, artifact repeatability and live policy enforcement are unverified.
 
 ## The image carries both the page and its private API boundary
