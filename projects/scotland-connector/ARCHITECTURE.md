@@ -301,10 +301,11 @@ the swap. Clearing `config.hikesManifestBucket` and
 
 Readiness means a dataset has loaded. Failing readiness on staleness would
 take every pod out at once during an R2 outage and turn stale answers into
-no answers. Freshness is reported instead, in
-`meta.forecast_fetched_at` and the `scotland_connector_forecast_age_seconds`
-gauge. Nothing collects that gauge yet (the hub runs no scraper for pod
-metrics); the Honeycomb export in #7245 is what turns it into an alert.
+no answers. Freshness is reported instead, in `meta.forecast_fetched_at` and
+in the gauges `scotland_connector_forecast_age_seconds` and
+`scotland_connector_walks_forecast_age_seconds`. Prometheus reads both, and
+[`ScotlandForecastStale`](../home-cluster/platform/prometheus/resources/rules/scotland-forecasts.md)
+warns when one stays at 12 hours or more.
 
 Night bucketing (Europe/London, noon to noon) is computed per hour at parse
 time. "Tonight" is the night in progress until 09:00 local, after the last
