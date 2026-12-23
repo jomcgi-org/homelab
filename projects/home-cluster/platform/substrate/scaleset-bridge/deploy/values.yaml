@@ -1,6 +1,6 @@
 # invariant: PLAT-1
 # invariant: PLAT-11
-# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.3.
+# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.4.
 # The published chart pins the signed multi-arch image by digest.
 
 serviceAccount:
@@ -113,6 +113,12 @@ seedRefresh:
     BAZEL_WARM_WORKSPACE: /ws
     BAZEL_INSTALL_BASE: /bazel-install
     BAZEL_OUTPUT_USER_ROOT: /bazel-out
+  # Mount /bazel-out and /ws on host-backed Substrate DurableDir volumes so
+  # external repositories and the git checkout stay off gVisor's 50%-RAM tmpfs
+  # root overlay while still participating natively in incremental memory Tags.
+  durableDirs:
+    bazel-out: /bazel-out
+    workspace: /ws
 
 # Incremental same-template Substrate Tag chain tracking `main`.
 # Resumes a trusted maintenance actor from the newest ready tag, invokes
