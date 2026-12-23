@@ -42,15 +42,26 @@ func TestNightVerdicts(t *testing.T) {
 }
 
 func TestHourlyUntilFromSnapshot(t *testing.T) {
-	ds, err := Parse([]byte(`{"fetched_at":"2026-10-20T14:00:00+00:00","sites":[{"forecast_fetched_at":"2026-10-20T14:00:00Z","id":"a","lat":57,"lon":-4,"best_hours":[
-	  {"time":"2026-10-23T02:00:00+00:00","cloud_area_fraction":1,"dark":true}]}]}`), []byte(`{"sites":[]}`), "v")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The stars job keeps MET Norway's 6-hourly tail, so a listed hour past
-	// fetch plus 48 h is not hourly forecast and leaves the horizon alone.
-	if want := time.Date(2026, 10, 22, 14, 0, 0, 0, time.UTC); !ds.HourlyUntil.Equal(want) {
-		t.Fatalf("horizon %v", ds.HourlyUntil)
+	for _, fetched := range []string{`"2026-10-20T14:00:00+00:00"`, `"2026-10-20T13:50:00+00:00"`, "null"} {
+		ds, err := Parse([]byte(`{"fetched_at":`+fetched+`,"sites":[{"forecast_fetched_at":"2026-10-20T14:00:00Z","id":"a","lat":57,"lon":-4,"best_hours":[
+		  {"time":"2026-10-23T02:00:00+00:00","cloud_area_fraction":1,"dark":true}]},
+		  {"forecast_fetched_at":"2026-10-20T13:45:00Z","id":"b","lat":57,"lon":-4.1},{"id":"c","lat":57,"lon":-4.2}]}`), []byte(`{"sites":[]}`), "v")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The stars job keeps MET Norway's 6-hourly tail, so a listed hour past
+		// fetch plus 48 h is not hourly forecast and leaves the horizon alone.
+		// The snapshot's own time is older than its newest site, and it must not
+		// cut the forecast of that site.
+		newest := time.Date(2026, 10, 22, 14, 0, 0, 0, time.UTC)
+		if !ds.HourlyUntil.Equal(newest) {
+			t.Fatalf("snapshot of %s: horizon %v", fetched, ds.HourlyUntil)
+		}
+		for i, want := range []time.Time{newest, newest.Add(-15 * time.Minute), {}} {
+			if got := ds.Sites[i].Horizon(ds.HourlyUntil); !got.Equal(want) {
+				t.Errorf("snapshot of %s, site %s: horizon %v, want %v", fetched, ds.Sites[i].ID, got, want)
+			}
+		}
 	}
 }
 
