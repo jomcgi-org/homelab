@@ -101,9 +101,8 @@ the chart passed those checks or that deployment succeeded.
 
 Kargo does not automatically retry failed or errored Promotions. An operator
 can request a new promotion after resolving the cause, using Freight already
-eligible for that Stage. The `kargo_promote` tool checks eligibility and refuses
-to override gates or overlap a running/queued Promotion. It does not approve
-Freight. Inspect the failure before retrying, then verify the resulting rollout.
+eligible for that Stage. Inspect the failure before retrying, then verify the
+resulting rollout.
 
 ## Verification
 
@@ -112,11 +111,8 @@ Promotion and Stage status. Record an explicit Freight approval as a bypass.
 Do not require every Application to equal the newest
 published chart while discovery, upstream checks or rollout are in progress.
 
-Use `verify_deployment` with the Application name and intended chart version
-as `expected_revision` for the rollout verdict. It checks sync, health,
-operation, errors, live revision and Kargo state. Poll an `in_progress` verdict.
-If checking manually, require Synced and Healthy, verify the workload's expected
-image and rollout, and confirm the service answers. A chart change that renders
+Require Synced and Healthy, verify the workload's expected image and rollout,
+and confirm the service answers. A chart change that renders
 identical pod templates need not restart pods. Confirm revision ownership
 survives root reconciliation before concluding that a reverting promotion is
 resolved.

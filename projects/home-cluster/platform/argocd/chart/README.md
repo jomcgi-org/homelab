@@ -6,78 +6,63 @@ The factory cluster's `argocd` Application
 `factory-argocd.jomcgi.dev` behind Authentik OIDC. The hub overlay left with
 the hub (HOME-262); the `hub-final` tag keeps it.
 
-## Controller status ownership
+## Version
 
-**Why.** Argo CD 3.1.8's `normalizeTargetResources` copies live `status` into
-apply targets when respecting ignored differences. A parent sync can then
-replay an old child Application operation state after that child completed.
-The 2026-10-29 EmberVM incident showed completion at 06:40:14 UTC followed by
-the parent's stale `Running` apply at 06:40:17. The deployment verifier must
-continue treating that inconsistent record conservatively.
+`Chart.yaml` pins the chart. `values-factory.yaml` pins the image that runs, and
+overrides `values.yaml` and the chart's default. The CRDs come from the chart,
+and server-side apply avoids the size limit of the client-side annotation.
+Renovate proposes the next versions.
 
-Use the supported vendor 3.6 patch line, explicitly v3.6.7 with the 10.20.12
-chart's matching 3.6 CRDs. The image retains upstream
-[fix #28201](https://github.com/argoproj/argo-cd/pull/28201), which removes
-`status` from both inputs before calculating the ignored-field merge patch.
-The chart's default v3.6.6 image is deliberately overridden. Renovate's existing
-Helm and image managers own subsequent dependency proposals; no competing
-update policy is introduced.
+- **Status replay.** Argo CD 3.1.8 could copy an old `status` into a child
+  Application when its parent synced. On 2026-10-29 a child finished at
+  06:40:14 UTC, and three seconds later its parent set it back to `Running`.
+  Upstream [fix #28201](https://github.com/argoproj/argo-cd/pull/28201) stops
+  this. Use no version without that fix.
+- **Server-side diff.** Since 3.6, Argo CD compares an Application that has
+  `ServerSideApply=true` through a server-side dry run. A kept Job with a
+  changed template then stops the Application
+  ([runbook](../../../../../docs/runbooks/argocd-outofsync.md)).
+- **Network policies.** Chart 10 adds its own by default. `values.yaml` turns
+  them off, because the Cilium policies in `platform/network-policy` cover
+  these pods.
+- **CronJob health.** A failed CronJob can make its Application Degraded.
+  Repair the CronJob, and do not hide its health.
+- **Redis and Dex.** `values-factory.yaml` pins both. Redis stays on 7.2, the
+  last line with the BSD license. No sign-in uses Dex.
 
-A local backport would change fewer upstream source lines, but this repository
-does not build Argo CD. It would introduce a custom shared-controller image,
-source and dependency maintenance, provenance and patch responsibility. The
-vendor patch release avoids that new build and support surface. It is still a
-control-plane upgrade, not a one-line runtime repair.
+## Upgrade and rollback
 
-## Compatibility boundary
+Before an upgrade, read the upstream
+[upgrade notes](https://argo-cd.readthedocs.io/en/stable/operator-manual/upgrading/overview/)
+of each minor version in between. `upgrade_test` renders the factory overlay.
+It checks the image of each Argo CD container, the CRDs and the ApplicationSet
+lease rights. It also checks the route, OIDC, the admin groups and the limits of
+the healer.
 
-- Argo components move together from 3.1.8 to 3.3.18. CRDs gain the upstream
-  3.3 schema. The Argo Application uses server-side apply; the
-  chart also annotates CRDs for it, avoiding the larger ApplicationSet CRD's
-  client-side annotation limit.
-- Chart 9 removes old parameter defaults. `values.yaml` explicitly retains the
-  prior namespace, ApplicationSet policy, reconciliation and worker settings.
-- Upstream narrows ApplicationSet lease RBAC to creation plus get/update of
-  its named leader-election lease. No Kubernetes permission is expanded.
-- Redis 7.2.11 and Dex 2.44.0 remain pinned. This excludes the chart's unrelated
-  Redis 8.2.3 and Dex 2.45.1 upgrades. No new license choice is introduced by
-  those dependencies; the vendor Argo code remains Apache-2.0.
-- Argo 3.2 adds CronJob health assessment. Existing failed CronJobs can therefore
-  affect Application health after upgrade. Do not suppress health checks to
-  force a green verdict.
-- Argo 3.3 changes Source Hydrator behavior (Git notes and path cleaning).
-  Hydration remains disabled here; the incident inventory found no Application
-  using `sourceHydrator`. Recheck before deployment.
-- The chart adds an optional ApplicationSet profiler ConfigMap mount and
-  changes repo-server's binary-copy init command. Existing resource budgets,
-  replica counts and deployment selectors are retained. Dex gains an explicit
-  non-root UID of 1001 from the vendor chart.
+A merge that changes the render deploys at once, because the Application reads
+the chart from Git. A changed pod template restarts that part of Argo CD.
 
-See the upstream [3.1 to 3.2](https://argo-cd.readthedocs.io/en/release-3.3/operator-manual/upgrading/3.1-3.2/)
-and [3.2 to 3.3](https://argo-cd.readthedocs.io/en/release-3.3/operator-manual/upgrading/3.2-3.3/)
-upgrade notes. Run `upgrade_test` before release. It renders the factory
-overlay and guards the fixed image on every Argo container, CRD apply mode,
-lease RBAC, the factory route and OIDC, and the admin groups.
+To roll back the 3.6 upgrade, revert commit `54467d1d2e` through the merge queue. If
+Git reports a conflict in this file, keep the current text. Do not change the versions
+by hand: `values-factory.yaml` overrides the image in `values.yaml`, and
+`upgrade_test` accepts only 3.6.
 
-## Release and recovery boundaries
+Before the rollback, make sure that no ApplicationSet exists, and that nothing uses the
+spec fields that the 3.3 CRDs do not have:
 
-The upgrade is in the tree: chart 10.20.12 with image v3.6.7. A change to this
-chart makes the Git-tracked Argo Application reconcile and roll its control
-plane, independently of first-party chart publication. It does not change
-workload chart pins or repair existing child status.
+- Application: `tagPrefix`, `directory.disableExtensionFilter` and
+  `sourceHydrator.syncSource.repoURL`
+- AppProject: `sourceIntegrity` and `syncOverrun`
 
-Revert the upgrade through the protected queue to restore chart 8.6.4 and image
-3.1.8. This reintroduces the status-replay defect. Before any downgrade, verify
-that no newly introduced CRD fields/features have been adopted; reverting Git
-is not a promise of safe schema downgrade. If the controller cannot reconcile
-its own rollback, stop for the existing operator recovery procedure. Do not
-force-sync, terminate operations or delete annotations as part of this change.
+If Argo CD cannot apply its own rollback, get
+[break-glass access](../../../README.md#break-glass). Then apply the chart from
+a checkout of `main` that has the revert:
 
-After an approved upgrade, first observe natural parent and child reconciliation.
-A corrected parent should stop copying status into new apply configurations.
-Old last-applied status can cause a one-time field removal during client-side
-apply, so a clean image rollout alone does not prove contaminated children are
-repaired. Re-read each child's active operation, history, events and field
-ownership. A later normal authorized child sync may establish a fresh terminal
-record. If inconsistency persists, keep that recovery separate and reviewed;
-never fabricate success or weaken the verifier.
+```bash
+C=projects/home-cluster/platform/argocd/chart
+helm template argocd $C -n argocd -f $C/values.yaml -f $C/values-factory.yaml |
+  KUBECONFIG=~/.kube/factory.yaml kubectl apply --server-side --force-conflicts -f -
+```
+
+This is step 2 of [bootstrap-gitops.sh](../../../bootstrap-gitops.sh). Do not run the
+whole script: it also applies Cilium and writes the 1Password Secrets.
