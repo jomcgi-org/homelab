@@ -177,6 +177,57 @@ func TestGetAccessTokenSingleFlightPerGrant(t *testing.T) {
 	}
 }
 
+// partialAdapter answers a refresh with exactly the given fields.
+type partialAdapter struct {
+	testAdapter
+	response provider.TokenResponse
+}
+
+func (a *partialAdapter) RefreshToken(context.Context, string) (provider.TokenResponse, error) {
+	return a.response, nil
+}
+
+func TestRefreshKeepsFieldsThatTheResponseOmits(t *testing.T) {
+	now := time.Now().UTC()
+	held := store.TokenBundle{IDToken: "id", AccessToken: "access", RefreshToken: "refresh", AccountID: "account", ExpiresAt: now.Add(time.Hour)}
+	later := now.Add(2 * time.Hour)
+	for _, tc := range []struct {
+		name     string
+		response provider.TokenResponse
+		want     store.TokenBundle
+	}{
+		{
+			"only a refresh token",
+			provider.TokenResponse{RefreshToken: "next"},
+			store.TokenBundle{IDToken: "id", AccessToken: "access", RefreshToken: "next", AccountID: "account", ExpiresAt: held.ExpiresAt},
+		},
+		{
+			"only an access token",
+			provider.TokenResponse{AccessToken: "fresh", ExpiresAt: later},
+			store.TokenBundle{IDToken: "id", AccessToken: "fresh", RefreshToken: "refresh", AccountID: "account", ExpiresAt: later},
+		},
+		{
+			"every token",
+			provider.TokenResponse{IDToken: "id-2", AccessToken: "fresh", RefreshToken: "next", ExpiresAt: later},
+			store.TokenBundle{IDToken: "id-2", AccessToken: "fresh", RefreshToken: "next", AccountID: "account", ExpiresAt: later},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &testStore{grants: map[string]store.Grant{"one": {Name: "one", ProviderName: "test", LastRefresh: now, TokenBundle: held}}}
+			b := New(st, map[string]provider.Adapter{"test": &partialAdapter{response: tc.response}}, nil, []GrantConfig{{Name: "one", ProviderName: "test"}}, nil, nil)
+			access, expiry, err := b.RefreshAccessToken("one", t.Context())
+			if access != tc.response.AccessToken || !expiry.Equal(tc.response.ExpiresAt) || (err == nil) != (access != "") {
+				t.Fatalf("refresh = %q, %s, %v", access, expiry, err)
+			}
+			got := st.grants["one"].TokenBundle
+			got.LastRefresh = time.Time{}
+			if got != tc.want {
+				t.Fatalf("stored %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestRefreshTokenReusedRereadsStoreAndRetriesOnce(t *testing.T) {
 	for _, newLogin := range []bool{false, true} {
 		t.Run(fmt.Sprintf("new-login-%t", newLogin), func(t *testing.T) {

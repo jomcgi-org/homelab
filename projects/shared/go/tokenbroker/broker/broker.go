@@ -320,9 +320,12 @@ func (b *Broker) refresh(grantName string, ctx context.Context) (string, time.Ti
 		return "", time.Time{}, err
 	}
 	grant.Name = grantName
-	grant.TokenBundle.IDToken = result.IDToken
-	grant.TokenBundle.AccessToken = result.AccessToken
-	grant.TokenBundle.ExpiresAt = result.ExpiresAt
+	if result.IDToken != "" {
+		grant.TokenBundle.IDToken = result.IDToken
+	}
+	if result.AccessToken != "" {
+		grant.TokenBundle.AccessToken, grant.TokenBundle.ExpiresAt = result.AccessToken, result.ExpiresAt
+	}
 	if result.RefreshToken != "" {
 		grant.TokenBundle.RefreshToken = result.RefreshToken
 	}
@@ -349,6 +352,11 @@ func (b *Broker) refresh(grantName string, ctx context.Context) (string, time.Ti
 		return "", time.Time{}, err
 	}
 	b.ClearNeedsLogin(grantName)
+	if result.AccessToken == "" {
+		// The stored access token is the one that this refresh had to replace.
+		b.metrics.RefreshFailures.Inc()
+		return "", time.Time{}, errors.New("refresh response holds no access token")
+	}
 	return grant.TokenBundle.AccessToken, grant.TokenBundle.ExpiresAt, nil
 }
 
