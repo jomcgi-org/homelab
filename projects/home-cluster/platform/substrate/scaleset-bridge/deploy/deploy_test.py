@@ -62,7 +62,7 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
 
     assert values["runners"]["cpu"] == "4"
     assert values["runners"]["memory"] == "8Gi"
-    assert values["runners"]["max"] == 1
+    assert values["runners"]["max"] == 2
     assert values["runners"]["perWorker"] == 1
 
     assert values["substrate"]["atespace"] == "bazel-rbe"
@@ -99,8 +99,10 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     }
     assert checks["ate-free-bytes"]["minValue"] >= 32 * 1024**3
     assert checks["node-root-free-ratio"]["minValue"] >= 0.25
+    assert "/dev/nvme0n1p2" in checks["node-root-free-ratio"]["query"]
     assert checks["node-io-headroom"]["minValue"] >= 0.70
     assert checks["idle-runner-pool"]["minValue"] >= 1
+    assert "kube_pod_status_phase" in checks["idle-runner-pool"]["query"]
     assert values["rbe"]["endpoint"] == "grpc://nativelink.nativelink.svc:50051"
 
     assert values["networkPolicy"]["mode"] == "cilium"
