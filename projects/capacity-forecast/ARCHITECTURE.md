@@ -132,14 +132,25 @@ Argo CD then shows the app as `Degraded` until the next weekly success, and
 Job. A stale entry is a row in the report and does not fail the Job.
 
 **Filing.** It is staged off behind `recommender.filing.enabled`. It needs a
-Secret with an itsaplan agent key, and tracker ingress for this Job. The newest
-HOME issue for a container decides what the Job writes:
+Secret with an itsaplan agent key, and tracker ingress for this Job. An issue has
+the title `Lower the memory request of <namespace>/<container>`, or the same with
+`Raise`. The Job searches HOME for both titles, archived issues included. An
+issue that a person archived while it was open counts as canceled. The first row
+that fits decides:
 
-| State of the newest issue | The Job |
+| Issue for the container | The Job |
 | --- | --- |
-| None, or completed | Creates an issue in Backlog |
-| Backlog or unstarted | Updates the text |
-| Started or canceled | Writes nothing |
+| In Todo or a started state | Writes nothing. A person took it. A change in the other direction waits until the issue closes. |
+| Canceled for this direction, and no newer issue is completed | Writes nothing. A person refused the change. |
+| In Backlog | Replaces the title and the text, whoever wrote them |
+| None of these | Creates an issue in Backlog |
+
+The Job never opens a second issue while a container has an open one, because the
+two could contradict each other. It does not find an issue that a person renamed
+or moved to another project.
+
+A week without a proposed change writes nothing, so an open issue can go out of
+date. Its text tells the coder to stop 14 days after the measurement.
 
 The Job has no Kubernetes credentials. A pull request changes the request in the
 file that `source` names.

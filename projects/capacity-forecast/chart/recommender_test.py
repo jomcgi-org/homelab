@@ -2,6 +2,7 @@
 
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import importlib.util
+from itertools import count
 import json
 import math
 import os
@@ -10,6 +11,7 @@ import random
 from statistics import fmean, stdev
 import subprocess
 from threading import Thread
+import time
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
@@ -437,6 +439,7 @@ class Cluster:
             "columns": [{"id": i, "stateType": kind} for kind, i in COLUMNS.items()]
         }
         self.issues = list(issues)
+        self.numbers = count(11)
         self.keys = set()
         self.tracker = []
 
@@ -454,11 +457,14 @@ class Cluster:
             }
         self.keys.add(key)
         self.tracker.append((method, url.path, body))
-        return {
-            "/projects/HOME": self.project,
-            "/projects/HOME/issues/board": {"issues": self.issues},
-            "/projects/HOME/issues": {"id": 9, "identifier": "HOME-9"},
-        }.get(url.path)
+        if url.path == "/projects/HOME/issues/search":
+            (text,) = parse_qs(url.query)["q"]
+            limit = int(parse_qs(url.query).get("limit", [50])[0])
+            return [issue for issue in self.issues if text in issue["title"]][:limit]
+        if url.path == "/projects/HOME/issues":
+            number = next(self.numbers)
+            return {**body, "id": 3000 + number, "identifier": f"HOME-{number}"}
+        return {"/projects/HOME": self.project}.get(url.path)
 
 
 @pytest.fixture
@@ -533,49 +539,111 @@ def test_a_dry_run_reports_a_change_and_never_calls_the_tracker(run):
     assert cluster.tracker == []
 
 
+def issue(number, state, verb="Lower", name="trial/api", archived=False):
+    """One hit of the tracker's search. It has no description."""
+    return {
+        "id": 3000 + number,
+        "identifier": f"HOME-{number}",
+        "title": f"{verb} the memory request of {name}",
+        "columnId": COLUMNS[state],
+        "archived": archived,
+    }
+
+
+def filed(run, *issues, current=1536):
+    """Run with filing on and a proposal of 896Mi. Return the reported issue and
+    the writes to the tracker."""
+    cluster = Cluster(WORKLOAD, usage(716.8, current, peak=750), scores(), issues)
+    report, line = run(cluster, filing=True)
+    assert report["proposed_mib"] == 896
+    verb = "Raise" if current < 896 else "Lower"
+    assert line["change"] == f"{verb} the memory request of trial/api"
+    assert cluster.keys == {"agent-key"}
+    return line["issue"], [call for call in cluster.tracker if call[0] != "GET"]
+
+
 @pytest.mark.parametrize(
-    ("newest", "identifier", "writes"),
+    "known",
     [
-        (None, "HOME-9", ["POST /projects/HOME/issues", "PATCH /issues/9"]),
-        ("completed", "HOME-9", ["POST /projects/HOME/issues", "PATCH /issues/9"]),
-        # An issue that waits for work gets the new number.
-        ("backlog", "HOME-7", ["PATCH /issues/7"]),
-        ("unstarted", "HOME-7", ["PATCH /issues/7"]),
-        # A started issue keeps its text, and a canceled one is a decision.
-        ("started", "HOME-7", []),
-        ("canceled", "HOME-7", []),
+        (),
+        (issue(8, "started", name="trial/api-2"),),
+        (issue(7, "completed"),),
+        (issue(7, "completed", archived=True),),
+        # A refused increase says nothing about a decrease.
+        (issue(7, "canceled", "Raise"),),
+        # A newer completed issue ends a refusal. "HOME-9" sorts after "HOME-10".
+        (issue(9, "canceled"), issue(10, "completed", "Raise")),
+        # The tracker archives closed issues, and the same rules hold.
+        (issue(9, "canceled"), issue(10, "completed", archived=True)),
+        (issue(7, "canceled", "Raise", archived=True),),
+        (issue(7, "started", "Raise", archived=True),),
     ],
 )
-def test_the_newest_issue_decides_what_filing_writes(run, newest, identifier, writes):
-    title = "Set the memory request of trial/api"
-    issues = [(8, f"{title}-2", "backlog")]
-    if newest:
-        # Older issues are history, wherever the board lists them.
-        issues += [(3, title, "canceled"), (7, title, newest), (4, title, "backlog")]
-    issues = [
-        {"id": i, "title": name, "columnId": COLUMNS[state], "identifier": f"HOME-{i}"}
-        for i, name, state in issues
+def test_filing_creates_an_issue(run, monkeypatch, known):
+    monkeypatch.setattr(time, "gmtime", lambda: (2026, 12, 9, 8, 15, 0, 2, 343, 0))
+    identifier, (create, update) = filed(run, *known)
+    assert identifier == "HOME-11"
+    text = create[2]["description"]
+    title = "Lower the memory request of trial/api"
+    new = {"title": title, "description": text, "columnId": COLUMNS["backlog"]}
+    assert create == ("POST", "/projects/HOME/issues", new)
+    text = "Put `Refs HOME-11` in the commit message.\n\n" + text
+    change = {"title": title, "description": text}
+    assert update == ("PATCH", "/issues/3011", change)
+    assert "\n\n## Problem\n`trial/api` requests 1536Mi. In the seven days to " in text
+    assert "to 2026-12-09, its 99th percentile was 716.8Mi.\n" in text
+    assert "Set the memory request to 896Mi in `projects/trial/" in text
+    assert "99th percentile plus 25%, between 512Mi and 2Gi" in text
+    assert "- While the issue is in Backlog, the recommender replaces this" in text
+    assert "- Stop if the manifest on `main` no longer requests 1536Mi, or" in text
+
+
+@pytest.mark.parametrize("verb", ["Lower", "Raise"])
+def test_filing_refreshes_the_issue_in_backlog(run, verb):
+    # A second issue could contradict the first one.
+    known = (issue(7, "backlog", verb), issue(8, "completed"))
+    identifier, (update,) = filed(run, *known)
+    method, path, change = update
+    assert (identifier, method, path) == ("HOME-7", "PATCH", "/issues/3007")
+    assert change["title"] == "Lower the memory request of trial/api"
+    assert change["description"].startswith("Put `Refs HOME-7` in the commit message.")
+    assert "Set the memory request to 896Mi" in change["description"]
+
+
+@pytest.mark.parametrize(
+    "known",
+    [
+        (issue(7, "unstarted"),),
+        (issue(7, "started"),),
+        (issue(7, "started", "Raise"),),
+        (issue(7, "unstarted"), issue(9, "completed"), issue(10, "backlog")),
+        (issue(7, "canceled"),),
+        (issue(7, "canceled", archived=True),),
+        # The tracker archives only closed issues, so a person archived this one.
+        (issue(7, "backlog", archived=True),),
+        (issue(7, "canceled"), issue(3, "completed"), issue(9, "canceled", "Raise")),
+        (issue(7, "canceled"), issue(9, "backlog", "Raise")),
+    ],
+)
+def test_filing_leaves_a_decision_to_a_person(run, known):
+    assert filed(run, *known) == ("HOME-7", [])
+
+
+def test_the_title_names_the_direction_of_the_change(run):
+    # The margin takes this request up, although the 99th percentile is below it.
+    _, ((_, _, new), _) = filed(run, issue(7, "canceled"), current=736)
+    assert new["title"] == "Raise the memory request of trial/api"
+
+
+def test_each_container_gets_its_own_issue(run):
+    other = {**WORKLOAD, "container": "worker"}
+    cluster = Cluster(WORKLOAD, usage(700, 1536), scores())
+    cluster.answers |= Cluster(other, usage(700, 1536), scores()).answers
+    lines = run(cluster, filing=True, workloads=(WORKLOAD, other))[2:]
+    assert lines == [
+        {"change": "Lower the memory request of trial/api", "issue": "HOME-11"},
+        {"change": "Lower the memory request of trial/worker", "issue": "HOME-12"},
     ]
-    cluster = Cluster(WORKLOAD, usage(700, 1536), scores(), issues)
-    rows = run(cluster, filing=True)
-    assert rows[1:] == [{"container": "trial/api", "issue": identifier}]
-    assert cluster.keys == {"agent-key"}
-    sent = {
-        f"{method} {path}": body
-        for method, path, body in cluster.tracker
-        if method != "GET"
-    }
-    assert list(sent) == writes
-    if "POST /projects/HOME/issues" in sent:
-        created = sent["POST /projects/HOME/issues"]
-        assert (created["title"], created["columnId"]) == (title, COLUMNS["backlog"])
-    if writes:
-        text = sent[writes[-1]]["description"]
-        assert text.startswith(
-            f"Put `Refs {identifier}` in the commit message.\n\n## Problem\n"
-        )
-        assert "Set the memory request to 896Mi in `projects/trial/" in text
-        assert "99th percentile plus 25%, between 512Mi and 2Gi" in text
 
 
 @pytest.mark.parametrize(
