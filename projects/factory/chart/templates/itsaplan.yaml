@@ -98,7 +98,8 @@ metadata:
 type: Opaque
 ---
 # Joe's sessions email and password, generated once by the bootstrap Job.
-# The connector mounts the password for decisions. Keep it outside sandbox injection.
+# No pod mounts it: Joe's sessions read it to record his decisions
+# (docs/agents/reference.md, "API access"). Keep it outside sandbox injection.
 apiVersion: v1
 kind: Secret
 metadata:

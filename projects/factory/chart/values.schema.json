@@ -15,8 +15,7 @@
           "additionalProperties": false,
           "properties": {
             "secretReaderBinding": { "type": "boolean" },
-            "serviceAccount": { "type": "string", "minLength": 1 },
-            "clusterRole": { "type": "string", "minLength": 1 }
+            "serviceAccount": { "type": "string", "minLength": 1 }
           }
         }
       }

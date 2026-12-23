@@ -7,7 +7,7 @@ gateway-wide OIDC policy first. The api lives under apiPath on the web's host
 admits routes only from its routeNamespaces, which must list this namespace.
 
 The agent-facing api answers 404 here: the runner feeds (claim, heartbeat,
-events, result for runs and chats) and MCP. Agents and the connector reach
+events, result for runs and chats) and MCP. The factory's workers reach
 the api inside the cluster, so an agent key leaked to a browser user cannot
 drain or report runs through the public origin. God mode stays: the web app
 calls it for the instance admin.

@@ -2,10 +2,9 @@
 {{- /*
 itsaplan's allowlist under the cluster-wide default-deny
 (projects/home-cluster/platform/network-policy/). People reach the web app and
-the api only through the edge; inside the cluster the web app, the worker,
-the bootstrap Job and the connector call the api. The edge needs a matching
-egress rule in its own chart, and the database and Garage matching ingress
-rules in theirs.
+the api only through the edge. Inside the cluster only the callers in the
+api policy below reach it. The edge needs a matching egress rule in its own
+chart, and the database and Garage matching ingress rules in theirs.
 */}}
 {{- $i := .Values.itsaplan }}
 {{- $ns := $i.namespace }}

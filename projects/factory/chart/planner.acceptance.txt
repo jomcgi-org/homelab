@@ -1,1 +1,0 @@
-PLANNER-1 Every proposal satisfies the configured proposal format for this schedule.

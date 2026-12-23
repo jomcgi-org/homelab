@@ -15,15 +15,13 @@ a SecretStore whose identity can get that one Secret.
     ExternalSecret (copy) -> Secret <name>-token
 
 Tokens of the one App factory-dependabot-sync:
-  factory-dependabot-sync     Dependabot alerts read, CronJob env of the
-                              Semgrep sync.
-  factory-dependabot-triage   Dependabot alerts write, a file in the INTSEC
-                              triage job pod only (intsecTriage.dependabot).
+  factory-dependabot-sync     Dependabot alerts read.
+  factory-dependabot-triage   Dependabot alerts write.
+No pod mounts them since the v1 jobs left. HOME-2507 connects the v2 INTSEC
+passes to them or stops the minting.
 
 A token expires 1 h after minting. Mint every 20 min and copy every 5 min, so
-a sync Job starts with at least 35 min left, more than its 30 min deadline.
-The triage job reads its token file on each call, and the kubelet refreshes
-the file, so a long run keeps a valid token.
+the copied token always has at least 35 min left.
 */}}
 {{- if include "factory.dependabotToken" . }}
 {{- $ns := .Values.itsaplan.namespace }}
