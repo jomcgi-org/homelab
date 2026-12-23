@@ -1,9 +1,17 @@
 # Fix verdicts ([HOME-1522](https://factory-plan.jomcgi.dev/factory/issue/HOME-1522))
 
-The `delivery-metrics` planner files fixes that should move a delivery
-metric. The connector records whether each fix moved its metric. The rules
+The pass `delivery-metrics` proposes fixes that should move a delivery metric.
+The pass `fix-verdicts` records whether each fix moved its metric
+([`fix_verdicts.go`](../v2/worker/schedules/fix_verdicts.go)). The rules
 follow the [evolution contract](../../../docs/agents/evolution.md#improvements-earn-their-place):
 a 72-hour window from the verified rollout, and one final verdict.
+
+**The pass has no effect yet.** The worker gives it an empty store, and empty
+clients of Argo CD, GitHub and the tracker
+([HOME-2508](https://factory-plan.jomcgi.dev/factory/issue/HOME-2508)). Nothing
+files the proposals of `delivery-metrics`
+([HOME-2509](https://factory-plan.jomcgi.dev/factory/issue/HOME-2509)). Factory
+v1 ran this protocol until its pause on 2026-12-13.
 
 ```mermaid
 stateDiagram-v2
@@ -17,30 +25,25 @@ stateDiagram-v2
   decided --> [*]: comment on the HOME issue, once
 ```
 
-- **Filing.** A schedule with `fixVerdicts: true` makes each proposal name
-  a `metric` (one of `planner.FixMetrics`) and a one-line `cause`. When the
-  connector files the issue, it records the fingerprint, the metric, the
-  cause and the baseline: the metric over the 72 hours before filing, from
-  the same code as the `delivery-metrics` input (`Store.MeasureFix`). At decision time it measures both windows again
-  with the current definition and saves the values used for the verdict.
-- **Refiling.** The connector drops a proposal whose fingerprint has a fix
-  that is filed, merged or observing. It drops a proposal for a rejected
-  fingerprint unless its cause differs from each rejected cause, after case
-  and spaces are normalized. The planner prompt also tells the planner not to
-  propose an accepted fingerprint.
-- **Rollout.** The merge never starts the window. The connector reads the
-  `software-factory` Application in `argocd` (the chart's Role grants `get`
-  on it alone). The window starts at the oldest deployment of the newest run
-  of deployments that hold the merge, while the Application is Synced and
-  Healthy. A deployment holds the merge when the chart write-back receipt at
-  its values revision (`Chart-Source-Commit`) names a source commit that
-  contains the merge. Argo CD keeps 10 deployments, so a late check can
-  start the window later than the real rollout, never earlier.
-- **Settling.** After the window end, the connector waits one hour, until
-  the revert scan of the fix PR has passed the window end, and until no
-  other fix to the same metric that merged before the end waits for its
-  rollout.
-- **Verdict.** `planner.ClassifyFix` applies the rules in order:
+- **Filing.** Each proposal names a `metric` (one of `FixMetrics`) and a
+  one-line `cause`. The stored row holds the fingerprint, the metric, the
+  cause and the baseline: the metric over the 72 hours before filing. At
+  decision time the pass measures both windows again with the current
+  definition, and saves the values that it used.
+- **Refiling.** `ValidateFixProposal` refuses a fingerprint whose fix is
+  filed, merged, observing or accepted. It refuses a rejected fingerprint when
+  the cause is the same after case and spaces are normalized.
+- **Rollout.** The merge never starts the window. The window starts at the
+  oldest deployment of the newest run of deployments that hold the merge, while
+  the Application `software-factory` is Synced and Healthy. A deployment holds
+  the merge when the chart write-back receipt at its values revision
+  (`Chart-Source-Commit`) names a source commit that contains the merge. Argo CD
+  keeps 10 deployments, so a late check can start the window later than the real
+  rollout, never earlier.
+- **Settling.** After the window end, the pass waits one hour. It also waits
+  until the revert scan of the fix PR passed the window end, and until no other
+  fix to the same metric that merged before the end waits for its rollout.
+- **Verdict.** `ClassifyFix` applies the rules in order:
 
   | Fact | Verdict | Reason |
   | --- | --- | --- |
@@ -53,18 +56,18 @@ stateDiagram-v2
   | The metric moved 10% or more the wrong way | rejected | `regressed` |
   | Otherwise | rejected | `no_effect` |
 
-- **Once.** One conditional update writes the verdict. A trigger
-  (`fix_verdict_final`) refuses a later change or delete. A restart or a
-  second poll writes nothing. The comment is a function of the stored row;
-  after a lost response the connector looks for the same text first.
-- **Planner input.** The `delivery-metrics` snapshot lists up to 20 fixes
-  in `fix_verdicts`: open fixes first, then the newest decided ones.
+- **Once.** One conditional update writes the verdict. The trigger
+  `fix_verdict_final` of the table refuses a later change or delete. The comment
+  is a function of the stored row, and its idempotency key names the issue.
 
-The TLA+ model in [specs/fix_verdict](specs/fix_verdict/README.md) checks
-these rules, with a broken protocol for each invariant (invariants
-HOME-1522-1 to HOME-1522-4).
+The invariants HOME-1522-1 to HOME-1522-4 state these rules. A TLA+ model
+checked them for v1 ([last
+version](https://github.com/jomcgi-org/homelab/tree/74d656b7baea8ab9e818bff9a850807247580d67/projects/factory/connector/specs/fix_verdict)),
+and the v2 code has no model yet (HOME-2508).
 
-## Read the verdicts
+## Read the verdicts of v1
+
+Run this query on the database `factory_connector`:
 
 ```sql
 SELECT issue_key, metric, state, baseline, after_value, verdict, reason,

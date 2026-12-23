@@ -6,18 +6,22 @@ the rest, and each confirmed defect becomes a reviewer replay case in
 [`cases.json`](../reviewer/eval/cases.json). Joe asked for this work on
 2026-12-04 ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1520#comment-23098)).
 
+**The scan has no effect yet.** The pass `escaped-defect-scan` runs each hour,
+but the worker gives it an empty store and an empty GitHub client
+([HOME-2508](https://factory-plan.jomcgi.dev/factory/issue/HOME-2508)). No v2
+code files the proposals that confirm a defect
+([HOME-2509](https://factory-plan.jomcgi.dev/factory/issue/HOME-2509)). Factory
+v1 ran both parts until its pause on 2026-12-13.
+
 ## Detection
 
-The connector scans each merged delivery for 14 days after its merge
-([`dispatch/escapes.go`](dispatch/escapes.go)). A scan runs once a day for
-each merge, and a final scan runs when the window closes. It stays six
-hours behind the clock, because a queued merge can reach `main` after its
-committer date. The scan has its own loop, off the dispatch tick, and reads
-at most 1,000 GitHub reads an hour; a pass stops at that budget and the
-next hour continues.
+A scan ([`escaped_defects.go`](../v2/worker/schedules/escaped_defects.go))
+covers a merged delivery for 14 days after its merge. It stays six hours behind
+the clock, because a queued merge can reach `main` after its committer date. The
+store must apply both limits, and v2 has no store yet (HOME-2508).
 
 1. Read the merge commit's files, at most 60. Generated files are out of
-   the scan (`generatedFiles`): `*.sha256`, `*.lock`, `*lock.json`,
+   the scan (`generatedFilePatterns`): `*.sha256`, `*.lock`, `*lock.json`,
    `*-lock.yaml` and `go.sum`. A refresh of one blames to the merge that
    wrote it last and is no defect.
 2. For each file, list the commits on `main` that touch it after the
@@ -27,9 +31,9 @@ next hour continues.
    each fix, read its diff. For each changed file that the merge also
    changed, blame the fix's parent. If a deleted or changed line blames to
    the merge commit, the fix is a candidate.
-4. Store the candidates in `escaped_defect` and move the cursor in one
-   transaction. After a full page, the cursor is the page's last fix and the
-   next page is due at once. After the last page, the cursor is the bound.
+4. Store the candidates and move the cursor in one transaction. After a full
+   page, the cursor is the page's last fix and the next page is due at once.
+   After the last page, the cursor is the bound.
 
 ```mermaid
 stateDiagram-v2
@@ -40,20 +44,15 @@ stateDiagram-v2
     paging --> retry: a read fails
     retry --> paging: after an hour
     retry --> waiting: 6th failure, mark partial, cursor to the bound
-    paging --> paging: request not sent, next pass, no failure
     waiting --> due: a day later, or when the window closes
     waiting --> [*]: cursor at merge + 14 days
 ```
 
-A request that the client did not send, such as a rate-limit refusal or a
-missing token, is no failed read. The pass ends, the bound and the failure
-count stay, and the next pass reads the same page.
-
 The scan marks a merge `partial` when it skips one of: a merge file over
-60, a fix with 300 files or more, a changed diff that GitHub omits, or the
-rest of an interval after 6 failed reads. Its week never reports a rate. The
-bound `escape_scan.scan_until` persists before the reads, so a retry or a
-restart reads the same interval. The scan covers merges of the last 35 days.
+60, a commit whose file list GitHub cuts, a changed diff that GitHub omits, or
+the rest of an interval after 6 failed reads. Its week never reports a rate. The
+bound persists before the reads, so a retry or a restart reads the same
+interval.
 
 ## Rules
 
@@ -74,28 +73,24 @@ behaviour are one row, and the earliest fix wins.
 stateDiagram-v2
     [*] --> candidate: scan finds a fix that blames to the merge
     [*] --> rejected: revert, same_issue or planned_follow_up
-    candidate --> confirmed: planner files homelab:metrics:escape:KEY
-    candidate --> candidate: a snapshot lists it in to_judge (shown_at)
+    candidate --> confirmed: replay case filed as homelab:metrics:escape:KEY
+    candidate --> candidate: the agent gets it in to_judge (shown_at)
     candidate --> unconfirmed: 24 h after shown_at with no filed proposal
     unconfirmed --> confirmed: a later proposal is filed
     confirmed --> case_added: the recorded review missed the defect
     confirmed --> case_skipped: a blocking finding on the head names it
 ```
 
-The connector cannot prove a defect from git alone. A fix that names the
-original PR is often a merge adaptation or a new feature. So the
-delivery-metrics planner judges each candidate. It reads the fix commit and
-its PR on GitHub, and proposes a replay case only when that text states a
-defect that the original PR added. A filed proposal with fingerprint
-`homelab:metrics:escape:<key>` confirms the defect. The key is
-`<original PR>-<behaviour>`, as in `8318-home-644`. For the four seeded cases,
-the connector records the replay match and closes the proposal before creating
-a coder issue. Only proposals with a filed issue count toward the escape rate.
+Git alone cannot prove a defect. A fix that names the original PR is often a
+merge adaptation or a new feature. So the agent of the pass `delivery-metrics`
+judges each candidate. It reads the fix commit and its PR on GitHub, and
+proposes a replay case only when that text states a defect that the original PR
+added. A filed proposal with fingerprint `homelab:metrics:escape:<key>` confirms
+the defect. The key is `<original PR>-<behaviour>`, as in `8318-home-644`. Only
+proposals with a filed issue count toward the escape rate.
 
-The 24-hour judgment window starts when the connector attaches the planner task that
-received the snapshot listing the candidate in `to_judge`. The attachment
-and `escaped_defect.shown_at` commit together. A candidate that waits
-behind the list's bound stays a candidate, so its week stays open.
+The 24-hour judgment window starts when the agent first gets the candidate
+(`shown_at`). A candidate that waits stays a candidate, so its week stays open.
 
 The coder of that proposal reads the `factory review` check run on the
 original PR's head. If a blocking finding on that head names the defect, the
@@ -106,20 +101,14 @@ file, and the `escape` key. `score.py` refuses a second case for one key and
 an escape case without an answer. A head with no recorded review gets no case
 until a replay records one.
 
-## Snapshot
+## Escape rate
 
-The delivery-metrics snapshot has an `escapes` block
-([`store/escapes.go`](store/escapes.go)):
-
-- `by_merge_week`: one row for each of the last five UTC Monday weeks, by
-  the original's merge. `escaped_defects` holds the confirmed, unconfirmed
-  and rejected counts. `escape_rate` is confirmed defects per merged factory
-  PR. Both are null until the week is complete: the week and its 14-day
-  windows are over, every merge has a complete, full scan, and no candidate
-  waits for judgment. `found_so_far` is a lower bound while the week is open.
-- `to_judge`: up to 10 defects without a filed proposal. Candidates that
-  no snapshot listed come first, then listed candidates, then unconfirmed
-  defects. Each group lists the oldest found first.
+`ComputeWeeklyEscapeSummary` counts one UTC Monday week, by the merge of the
+original PR. `escaped_defects` holds the confirmed, unconfirmed and rejected
+counts. `escape_rate` is confirmed defects per merged factory PR. Both are null
+until the week is complete: every merge has a complete, full scan, and no
+candidate waits for judgment. `found_so_far` is a lower bound while the week is
+open. Only tests call the function now (HOME-2508).
 
 ## Backfill of 2026-12-04
 
@@ -142,8 +131,9 @@ The other four are `scored` cases. Each of the five becomes confirmed when
 the planner files its proposal. The reviews recorded on their heads found
 none of the four: agent finding recall 0/4, check conclusion recall 0/4.
 
-The TLA+ model of this flow is in
-[`specs/escaped_defects`](specs/escaped_defects/README.md).
+A TLA+ model checked this flow for v1 ([last
+version](https://github.com/jomcgi-org/homelab/tree/74d656b7baea8ab9e818bff9a850807247580d67/projects/factory/connector/specs/escaped_defects)).
+The v2 code has no model yet (HOME-2508).
 
 ## Warnings image timestamp replay
 
