@@ -4,18 +4,25 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 go_library(
     name = "personal-mcp",
     srcs = [
+        "campaigns.go",
         "ha.go",
         "mcp.go",
         "redact.go",
     ],
     importpath = "github.com/jomcgi/homelab/projects/personal-mcp",
     visibility = ["//visibility:public"],
-    deps = ["//projects/factory/broker/actorjwt"],
+    deps = [
+        "//projects/factory/broker/actorjwt",
+        "@com_github_lib_pq//:pq",
+    ],
 )
 
 go_test(
     name = "personal-mcp_test",
-    srcs = ["personal_mcp_test.go"],
+    srcs = [
+        "campaigns_test.go",
+        "personal_mcp_test.go",
+    ],
     embed = [":personal-mcp"],
     deps = ["//projects/factory/broker/actorjwt"],
 )

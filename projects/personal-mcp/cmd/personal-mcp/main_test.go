@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
-	personalmcp "github.com/jomcgi/homelab/projects/personal-mcp"
 )
 
 // homelabAtespace is the one caller that deploy/application.yaml admits.
@@ -38,6 +37,7 @@ func setValidConfig(t *testing.T) {
 	t.Setenv("ACTOR_JWT_ISSUER", "https://idp.example")
 	t.Setenv("ACTOR_JWT_AUDIENCE", "personal-mcp")
 	t.Setenv("ACTOR_JWT_ATESPACES", homelabAtespace)
+	t.Setenv("GRIMOIRE_DATABASE_URL", "")
 }
 
 func TestLoadConfigValidation(t *testing.T) {
@@ -95,7 +95,10 @@ func TestAdminEndpointsAndSeparation(t *testing.T) {
 	}
 
 	// MCP mux must not serve /healthz or /readyz.
-	mcpMux := newMCPMux(&personalmcp.Reader{}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	mcpMux, err := newMCPMux(config{}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, path := range []string{"/healthz", "/readyz"} {
 		rec = httptest.NewRecorder()
 		mcpMux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
@@ -108,6 +111,7 @@ func TestAdminEndpointsAndSeparation(t *testing.T) {
 // invariant: HOME-1936-1
 func TestActorJWTIntegration(t *testing.T) {
 	setValidConfig(t)
+	t.Setenv("GRIMOIRE_DATABASE_URL", "postgres://campaign_reader@db.example/grimoire")
 	cfg, err := loadConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +157,10 @@ func TestActorJWTIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	mcpMux := newMCPMux(&personalmcp.Reader{}, verifier, log)
+	mcpMux, err := newMCPMux(cfg, verifier, log)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	signToken := func(atespace, aud string) string {
 		claims, err := json.Marshal(map[string]any{
@@ -208,8 +215,10 @@ func TestActorJWTIntegration(t *testing.T) {
 			if rec.Code != tc.wantCode {
 				t.Fatalf("status = %d, want %d; body = %s", rec.Code, tc.wantCode, rec.Body.String())
 			}
-			if tc.wantCode == http.StatusOK && !strings.Contains(rec.Body.String(), `"name":"heating_status"`) {
-				t.Errorf("tools/list missing heating_status: %s", rec.Body.String())
+			for _, tool := range []string{"heating_status", "campaign_sessions"} {
+				if listed := strings.Contains(rec.Body.String(), `"name":"`+tool+`"`); listed != (tc.wantCode == http.StatusOK) {
+					t.Errorf("tools/list names %s: %v; body = %s", tool, listed, rec.Body.String())
+				}
 			}
 		})
 	}
@@ -243,6 +252,17 @@ func TestLoadConfigBoundaries(t *testing.T) {
 			t.Errorf("unexpected addresses or allowlist: %q, %q, %q", cfg.Addr, cfg.AdminAddr, cfg.Atespaces)
 		}
 	})
+}
+
+func TestRunHidesAnInvalidDatabaseURL(t *testing.T) {
+	setValidConfig(t)
+	// Invalid listen addresses also keep a regression from starting a server.
+	t.Setenv("ADDR", "invalid")
+	t.Setenv("ADMIN_ADDR", "invalid")
+	t.Setenv("GRIMOIRE_DATABASE_URL", " postgres://campaign_reader:hunter2@db.example:port/grimoire ")
+	if err := run(slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil || err.Error() != "GRIMOIRE_DATABASE_URL: not a valid PostgreSQL URL" {
+		t.Fatalf("run() error = %v, want one that hides the URL", err)
+	}
 }
 
 func TestRunRejectsInvalidCA(t *testing.T) {
