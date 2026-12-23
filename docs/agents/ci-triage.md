@@ -29,7 +29,7 @@ With factory-observe, pass the lowercase invocation UUID from the failed
 check’s BuildBuddy URL to `ci_log` as `invocation`. By default it returns
 error matches and the next three lines. Use `grep` for a case-insensitive
 substring or `all: true` for unfiltered lines. If `truncated` is true,
-the read missed the end of the log.
+the read missed the end of the log or of a line over 64 KiB.
 
 Without factory-observe or BuildBuddy MCP, the workflow log for a `pr-checks` run
 is readable without auth. Take the invocation ID from the

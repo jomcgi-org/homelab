@@ -63,6 +63,25 @@ func TestRedactSecretShapes(t *testing.T) {
 		"/var/run/secrets/kubernetes.io/serviceaccount/token",
 		"token_refresh=true",
 		"projects/factory/discord/cmd/bosun-history/main.go",
+		"failed to set cookie: invalid domain example.com",
+		"--password-stdin given; reading from stdin",
+		"GET http://argocd-server:8080/api/v1/applications@latest",
+		`{"key":"HOME-1","input_tokens":"1234"}`,
+		"run --max-tokens 4096 --token true",
+		`output "token=" does not contain "expected"`,
+		`msg='bad token:' err='no such key'`,
+		`{"body":"\"bad token:\" and \"more\""}`,
+		"github_token=set gitlab_token=unset",
+		// An error text behind the name of a flag, or behind a quote that closes.
+		"error: --token not set",
+		"error: --password cannot be empty",
+		"error: the --token flag must be set",
+		`error: --token "" is empty`,
+		"set --token or --secret and --credentials ",
+		"--token is unset; --token can expire; --token must not",
+		`strings.Contains(out, "token=") = false, want true`,
+		`got "token=", want "token=": no match in "token="; stop`,
+		`{"errors":["invalid token:"]} (HTTP 401) after 3 attempts`,
 	}
 	for _, s := range plain {
 		if got := Redact(s); got != s {
@@ -71,14 +90,99 @@ func TestRedactSecretShapes(t *testing.T) {
 	}
 }
 
+// Fake values are split or repeated, so that no secret scanner reports them.
+func TestRedactHidesOnlyTheValue(t *testing.T) {
+	x := strings.Repeat("x", 24)
+	cases := map[string]string{
+		// Values that hold spaces or quotes.
+		`password="correct horse battery" user=joe`:                                 `password="` + Redacted + `" user=joe`,
+		`password='correct horse battery' user=joe`:                                 `password='` + Redacted + `' user=joe`,
+		`{"password":"pa\"ss tail","user":"joe"}`:                                   `{"password":"` + Redacted + `","user":"joe"}`,
+		`{"body":"{\"password\":\"pa\\\"ss tail\",\"user\":\"joe\"}","status":401}`: `{"body":"{\"password\":\"` + Redacted + `\",\"user\":\"joe\"}","status":401}`,
+		`"{\\\"password\\\":\\\"battery\\\"}"`:                                      `"{\\\"password\\\":\\\"` + Redacted + `"`,
+		`{"Authorization":["Digest ab cd"],"Accept":["*/*"]}`:                       `{"Authorization":["` + Redacted + `"],"Accept":["*/*"]}`,
+		`{'Authorization': ['Digest ab cd']}`:                                       `{'Authorization': ['` + Redacted + `']}`,
+		`"{\"tokens\":[\"battery\"]}"`:                                              `"{\"tokens\":[\"` + Redacted + `\"]}"`,
+		"ALTER ROLE app PASSWORD 'it''s quoted' VALID UNTIL 'infinity'":             "ALTER ROLE app PASSWORD '" + Redacted + "' VALID UNTIL 'infinity'",
+		// URLs without a user, or with @ in the password.
+		"redis://:" + "battery@cache:6379/0":           "redis://:" + Redacted + "@cache:6379/0",
+		"postgres://app:" + "bat@tery@db:5432/app?a=b": "postgres://app:" + Redacted + "@db:5432/app?a=b",
+		// Flags.
+		"psql --password battery -h db":        "psql --password " + Redacted + " -h db",
+		"psql --password  a,b;c -h db":         "psql --password  " + Redacted + " -h db",
+		`"psql --password \"battery\" -h db"`:  `"psql --password ` + Redacted + ` -h db"`,
+		`run --db-token="two words" -v`:        "run --db-token=" + Redacted + " -v",
+		"run --signing-key 'two words' -v":     "run --signing-key " + Redacted + " -v",
+		"Set-Cookie: id=a3fWa; Path=/":         "Set-Cookie: " + Redacted,
+		"run --my-db-token battery":            "run --my-db-token " + Redacted,
+		"run --credentials orbit":              "run --credentials " + Redacted,
+		`{"Cookie":["id=a3; b=c"],"Host":"h"}`: `{"Cookie":["` + Redacted + `"],"Host":"h"}`,
+		`Cookie: a="b"; session=battery`:       "Cookie: " + Redacted,
+		`"Cookie: a=b; c=\"d\"; id=battery"`:   `"Cookie: ` + Redacted + `"`,
+		`{"Cookie":"a=","Host":"h"}`:           `{"Cookie":"` + Redacted + `","Host":"h"}`,
+		`"{\"Cookie\":\"id=a3\"}"`:             `"{\"Cookie\":\"` + Redacted + `"}"`,
+		"map[Cookie:[id=a3] Status:[500 bad]]": "map[Cookie:[" + Redacted + "] Status:[500 bad]]",
+		"Cookie: id=a3; token=battery; b=c":    "Cookie: " + Redacted,
+		// Authorization schemes.
+		"Basic dXNlcjpwYXNz": "Basic " + Redacted,
+		"header map[Authorization:[Bot " + x + "] Accept:[*/*]]": "header map[Authorization:" + Redacted + " " + Redacted + "] Accept:[*/*]]",
+		"authorization: Token " + x + " sent":                    "authorization: " + Redacted + " " + Redacted + " sent",
+		"authorization: digest " + x[:16] + " sent":              "authorization: " + Redacted + " " + Redacted + " sent",
+		"authorization: digest " + x[:15] + " sent":              "authorization: " + Redacted + " " + x[:15] + " sent",
+		// A count is no secret, but a password can be digits only.
+		"password=20481024 max_tokens=20481024": "password=" + Redacted + " max_tokens=20481024",
+		"PGPASSWORD:     20481024":              "PGPASSWORD:     " + Redacted,
+		// (?i) also matches the long s.
+		"paſſword=battery": "paſſword=" + Redacted,
+		// A value can hold the next name.
+		`msg="refresh token:" password="battery"`:  `msg="refresh token:" password="` + Redacted + `"`,
+		`"bad credentials: password=\"battery\""`:  `"bad credentials: ` + Redacted + `"` + Redacted + `\""`,
+		`credentials: password=["battery"]`:        "credentials: " + Redacted + `"` + Redacted + `"]`,
+		"migrate --password = battery":             "migrate --password = " + Redacted,
+		`{"token":"battery[cut] password="staple"`: `{"token":"` + Redacted + `"` + Redacted + `"`,
+		"db://app:" + "bat@h?token=tery@staple":    "db://app:" + Redacted,
+		"signing_key = secret = battery":           "signing_key = " + Redacted + " = " + Redacted,
+		"run --token --password battery":           "run --token " + Redacted + " " + Redacted,
+		"token=secret=battery ok":                  "token=" + Redacted + " ok",
+	}
+	// Formats with a known prefix.
+	cases["ghp_"+x] = Redacted
+	for _, prefix := range []string{
+		"ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "sk-", "xoxb-",
+		"hcaik_", "hcxic_", "hcalk_", "hcxmk_",
+	} {
+		cases["use "+prefix+x+" now"] = "use " + Redacted + " now"
+	}
+	cases["use ASIA"+strings.Repeat("X", 16)+" now"] = "use " + Redacted + " now"
+	cases["use AIza"+strings.Repeat("x", 35)+" now"] = "use " + Redacted + " now"
+	// Names of a secret.
+	for _, name := range []string{
+		"password", "passwd", "passphrase", "AUTHENTIK_SECRET_KEY", "client_secret", "tokens", "credentials",
+		"Authorization", "X-Honeycomb-Team", "api_key", "x-api-key", "apikey", "accessKey", "access_key",
+		"privateKey", "signingKey", "signing_key", "encryptionKey", "encryption-key",
+	} {
+		cases[name+"=ab-cd-ef ok"] = name + "=" + Redacted + " ok"
+	}
+	for in, want := range cases {
+		got := Redact(in)
+		if got != want {
+			t.Errorf("Redact(%q)\n got %q\nwant %q", in, got, want)
+		}
+		if again := Redact(got); again != got {
+			t.Errorf("Redact(%q) = %q, want no change the second time", got, again)
+		}
+	}
+}
+
 func TestRedactValueSecretKeys(t *testing.T) {
 	v := RedactValue(map[string]any{
 		"clientSecret": "plain-looking",
+		"accessKey":    "plain-looking",
 		"nested":       []any{map[string]any{"msg": "Bearer abcdefghijklmnop"}},
 		"count":        3.0,
 	}).(map[string]any)
-	if v["clientSecret"] != Redacted {
-		t.Errorf("clientSecret = %v", v["clientSecret"])
+	if v["clientSecret"] != Redacted || v["accessKey"] != Redacted {
+		t.Errorf("clientSecret = %v, accessKey = %v", v["clientSecret"], v["accessKey"])
 	}
 	msg := v["nested"].([]any)[0].(map[string]any)["msg"]
 	if msg != "Bearer "+Redacted {
