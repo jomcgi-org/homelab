@@ -142,9 +142,12 @@ exports_files(
     visibility = ["//projects/home-cluster/platform/substrate/gvisor-fork/engine-pro:__pkg__"],
 )
 
-# The test of the shadow PR checks reads this workflow.
+# The tests of the shadow PR checks and main publish read these workflows.
 exports_files(
-    [".github/workflows/pr-checks-bazel-fork-shadow.yml"],
+    [
+        ".github/workflows/main-publish-bazel-fork.yml",
+        ".github/workflows/pr-checks-bazel-fork-shadow.yml",
+    ],
     visibility = ["//bazel/tools/ci:__pkg__"],
 )
 

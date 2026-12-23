@@ -101,6 +101,18 @@ py_test(
 )
 
 py_test(
+    name = "main_publish_workflow_test",
+    srcs = ["main_publish_workflow_test.py"],
+    data = [
+        "//:.github/workflows/main-publish-bazel-fork.yml",
+    ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
+py_test(
     name = "shadow_checks_test",
     srcs = ["shadow_checks_test.py"],
     data = [

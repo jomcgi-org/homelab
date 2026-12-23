@@ -1,0 +1,172 @@
+name: Main publish (Bazel fork shadow)
+
+# Instant-start warm gVisor-fork + NativeLink RBE publish and chart write-back
+# workflow targeting the main-only `main-publish` GitHub Actions environment
+# (HOME-2495, HOME-2497). Kept on workflow_dispatch during shadow verification
+# so it never races BuildBuddy's `on: push: main` publish before cutover.
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Verify warm push_all + manifest + GHCR auth without pushing or writing back"
+        type: boolean
+        required: false
+        default: true
+
+concurrency:
+  group: main-publish-bazel-fork
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  main-publish:
+    name: Main publish (gVisor fork + NativeLink RBE)
+    runs-on: homelab-bazel-fork
+    environment: main-publish
+    timeout-minutes: 45
+    steps:
+      - name: Verify warm seed and run main publish on NativeLink RBE
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          PUBLISH_REGISTRY_AUTH: ${{ secrets.GHCR_TOKEN }}
+          HEAD_SHA: ${{ github.sha }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${REF_NAME}" != "main" ]]; then
+            echo "ERROR: main-publish-bazel-fork may only run on main (got ${REF_NAME})" >&2
+            exit 1
+          fi
+          if [[ -z "${PUBLISH_REGISTRY_AUTH:-}" ]]; then
+            echo "ERROR: GHCR_TOKEN is missing from the main-publish environment" >&2
+            exit 1
+          fi
+          export GHCR_TOKEN="$PUBLISH_REGISTRY_AUTH"
+
+          ws="${BAZEL_WARM_WORKSPACE:-/ws}"
+          out_root="${BAZEL_OUTPUT_USER_ROOT:-/bazel-out}"
+          install_base="${BAZEL_INSTALL_BASE:-/bazel-install}"
+          endpoint="${NATIVELINK_ENDPOINT:?NATIVELINK_ENDPOINT must be injected by bazel-scaleset}"
+          t_total_start="$(date +%s)"
+
+          if [[ ! -f "${out_root}/.seed-commit" || ! -d "${ws}/.git" ]]; then
+            echo "ERROR: runner is not warm-seeded (${out_root}/.seed-commit or ${ws}/.git missing)" >&2
+            exit 1
+          fi
+          seed_commit="$(cat "${out_root}/.seed-commit")"
+          seed_pid="$(cat "${out_root}/.seed-server-pid" 2>/dev/null || true)"
+
+          # ---- 1. Sync warm /ws to main HEAD -------------------------------
+          t0="$(date +%s)"
+          cd "${ws}"
+          git config --global --add safe.directory "${ws}"
+          git fetch --no-tags --depth=50 origin "${HEAD_SHA}"
+          git checkout -q -f "${HEAD_SHA}"
+          git clean -q -fd
+          t_git=$(( $(date +%s) - t0 ))
+
+          commit_subject="$(git log -1 --format=%s)"
+          if [[ "${commit_subject}" == "chore(charts): publish"* ]]; then
+            echo "Skipping publish for chart-version write-back commit: ${commit_subject}"
+            {
+              echo "### Main Publish (Bazel Fork)"
+              echo
+              echo "Skipped for generated write-back commit \`${HEAD_SHA:0:12}\`: ${commit_subject}"
+            } >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+
+          # ---- 2. Write ~/.docker/config.json for crane/helm/oci_push ------
+          # gVisor sandboxes have no Docker daemon; rules_oci, crane, and helm
+          # all read standard Docker auth config directly.
+          mkdir -p "${HOME}/.docker"
+          chmod 700 "${HOME}/.docker"
+          python3 -c '
+          import base64, json, os
+          token = os.environ["GHCR_TOKEN"]
+          auth = base64.b64encode(f"jomcgi:{token}".encode()).decode()
+          cfg = {"auths": {"ghcr.io": {"auth": auth}}}
+          path = os.path.join(os.environ["HOME"], ".docker", "config.json")
+          with open(path, "w") as f:
+              json.dump(cfg, f)
+          os.chmod(path, 0o600)
+          '
+
+          # ---- 3. Sync generated BUILD files -------------------------------
+          t0="$(date +%s)"
+          BUILD_WORKSPACE_DIRECTORY="${ws}" HOMELAB_GAZELLE_BIN=/usr/bin/homelab-gazelle \
+            ./bazel/sync/sync-all.sh
+          export BAZEL_SYNC_DONE=1
+          t_sync=$(( $(date +%s) - t0 ))
+
+          # ---- 4. Wrap warm Skyframe Bazel JVM on PATH ---------------------
+          warm_bazel_bin="/tmp/warm-bazel-bin"
+          mkdir -p "${warm_bazel_bin}"
+          warm_bazelrc="/tmp/warm-nativelink.bazelrc"
+          cat > "${warm_bazelrc}" <<EOF
+          build:nativelink --remote_executor=${endpoint}
+          build:nativelink --remote_cache=${endpoint}
+          build:nativelink --lockfile_mode=update
+          build:nativelink --repository_cache=
+          build:nativelink --repo_contents_cache=
+          EOF
+          warm_bazel="${warm_bazel_bin}/bazel"
+          cat > "${warm_bazel}" <<EOF
+          #!/usr/bin/env bash
+          exec /usr/local/bin/bazel \
+            --nohome_rc \
+            --bazelrc="${warm_bazelrc}" \
+            --max_idle_secs=0 \
+            --host_jvm_args=-Xmx3g \
+            --install_base="${install_base}" \
+            --output_user_root="${out_root}" \
+            "\$@"
+          EOF
+          chmod +x "${warm_bazel}"
+          export PATH="${warm_bazel_bin}:${PATH}"
+          export BAZEL="${warm_bazel}"
+          export BAZEL_CONFIG="nativelink"
+
+          child_pid="$("${warm_bazel}" info server_pid | tail -n 1 | tr -d '[:space:]')"
+          jvm_reused="no (${seed_pid:-none} -> ${child_pid:-none})"
+          if [[ -n "${seed_pid}" && "${child_pid}" == "${seed_pid}" ]]; then
+            jvm_reused="yes (pid ${child_pid})"
+          fi
+
+          # ---- 5. Publish or dry-run ---------------------------------------
+          t0="$(date +%s)"
+          mapfile -t chart_mirrors < <(git ls-files -- ':(glob)projects/**/chart-mirror.json')
+          if [[ "${DRY_RUN}" == "true" ]]; then
+            echo "==> DRY RUN: building //bazel/images:push_all and digest manifest (no push, no write-back)"
+            "${warm_bazel}" build //bazel/images:push_all --config=nativelink --stamp
+            "${warm_bazel}" build //bazel/images/digests:manifest --config=nativelink --stamp \
+              --remote_download_outputs=toplevel
+            manifest_lines="$(wc -l < "${ws}/bazel-bin/bazel/images/digests/manifest.txt")"
+            echo "DRY RUN: manifest generated with ${manifest_lines} image entries"
+            mode_note="dry-run (${manifest_lines} image entries verified)"
+          else
+            ./bazel/images/push/push-changed.sh
+            git remote set-url origin "https://x-access-token:${GHCR_TOKEN}@github.com/jomcgi-org/homelab.git"
+            ./bazel/helm/write-back-versions.sh .chart-version-records --record-publication
+            if [[ "${#chart_mirrors[@]}" -gt 0 ]]; then
+              python3 ./bazel/helm/mirror-chart.py push "${chart_mirrors[@]}"
+            fi
+            ./bazel/helm/mirror-cilium-images.sh true HEAD~1
+            mode_note="published + wrote back chart versions"
+          fi
+          t_publish=$(( $(date +%s) - t0 ))
+          t_total=$(( $(date +%s) - t_total_start ))
+
+          {
+            echo "### Main Publish (Bazel Fork)"
+            echo
+            echo "| Metric | Value |"
+            echo "| --- | --- |"
+            echo "| Commit | \`${HEAD_SHA:0:12}\` (seed \`${seed_commit:0:12}\`) |"
+            echo "| Warm Skyframe JVM reused | ${jvm_reused} |"
+            echo "| Mode | ${mode_note} |"
+            echo "| Stage timings | git=${t_git}s, sync=${t_sync}s, publish=${t_publish}s, total=**${t_total}s** |"
+          } >> "${GITHUB_STEP_SUMMARY}"
