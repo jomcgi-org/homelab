@@ -149,6 +149,11 @@ it("keeps the hub's shared URL keys and ignores invalid bounds and locations", (
       new URLSearchParams("dmin=-1&dmax=Infinity&near=nope&walk=nope&day=nope"),
     ),
   ).toEqual(DEFAULT_FILTERS);
+  for (const day of ["2026-13-45", "2026-02-30", "2026-6-15", "15 Jun 2026"])
+    expect(readFilters(new URLSearchParams({ day })).day).toBe("");
+  expect(readFilters(new URLSearchParams("day=2024-02-29")).day).toBe(
+    "2024-02-29",
+  );
 });
 it("uses inclusive limits, day membership, nearest-first radius and stable effort", () => {
   const walk = { ...FIXTURE_WALK, viable_days: ["2026-06-15"] };

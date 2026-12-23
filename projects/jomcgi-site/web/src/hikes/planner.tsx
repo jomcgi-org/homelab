@@ -4,6 +4,7 @@ import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { ToggleButton } from "@astryxdesign/core/ToggleButton";
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -63,6 +64,11 @@ const places = [
   ...LOCATIONS.map(({ key, label }) => ({ value: key, label })),
 ];
 
+// A walk of twenty minutes is 0.3333333333333333 h in the data.
+const hoursFormat = new Intl.NumberFormat("en-GB", {
+  maximumFractionDigits: 2,
+});
+
 export function HikesPlanner() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [error, setError] = useState(false);
@@ -80,6 +86,10 @@ export function HikesPlanner() {
   const [mapLoading, setMapLoading] = useState(false);
   const [mapError, setMapError] = useState(false);
   const card = useRef<HTMLElement>(null);
+  // The card takes the focus when the reader chose its walk, or came with a link
+  // to it, and did nothing else since. A limit, a location or a new forecast can
+  // bring a card back too. The reader then stays where they are.
+  const takesFocus = useRef(true);
   const geoRequest = useRef(0);
 
   useEffect(() => {
@@ -169,16 +179,34 @@ export function HikesPlanner() {
   );
   const covered = new Set(walks.flatMap((walk) => walk.viable_days));
   const days = upcomingDays(now).filter((day) => covered.has(day));
+  // A day without a button has no walk, so it filters nothing.
+  const dayGone =
+    snapshot !== null && filters.day !== "" && !days.includes(filters.day);
+  const activeDay = dayGone ? "" : filters.day;
   const center =
     filters.near === "__me__"
       ? coords
       : (LOCATIONS.find((l) => l.key === filters.near) ?? null);
   const locationPending = filters.near === "__me__" && !coords;
   const filtered = useMemo(
-    () => (locationPending ? [] : filterWalks(walks, filters, center)),
-    [walks, filters, center, locationPending],
+    () =>
+      locationPending
+        ? []
+        : filterWalks(walks, { ...filters, day: activeDay }, center),
+    [walks, filters, activeDay, center, locationPending],
   );
   const selected = filtered.find((walk) => walk.id === filters.walk);
+  // The page says why the list has no walk that the reader chose. An empty list
+  // has its own message, and that covers every walk.
+  const chosen = walks.find((walk) => walk.id === filters.walk);
+  const hidden =
+    !filters.walk || selected || !filtered.length
+      ? ""
+      : !chosen
+        ? "This forecast does not cover the chosen walk."
+        : chosen.viable_days.length
+          ? `${chosen.name} does not match these filters.`
+          : `${chosen.name} has no weather window in this forecast.`;
   const forecastAge = (fetchedAt: string | null) => (
     <span>
       Forecast fetched: {timestamp(fetchedAt)} ·{" "}
@@ -202,21 +230,22 @@ export function HikesPlanner() {
     (status) =>
       status !== FORECAST_ON_SCHEDULE && status !== SNAPSHOT_ON_SCHEDULE,
   );
-  useEffect(() => {
-    if (snapshot && !locationPending && filters.walk && !selected) {
-      setFilters((previous) => ({ ...previous, walk: "" }));
-    }
-  }, [snapshot, locationPending, filters.walk, selected]);
   const today = ukDay(now / 1000);
   const viableToday = walks.filter((walk) =>
     walk.viable_days.includes(today),
   ).length;
-  const set = (key: keyof Filters, value: string) =>
+  const set = (key: keyof Filters, value: string) => {
+    takesFocus.current = key === "walk";
     setFilters((previous) => ({ ...previous, [key]: value }));
-  const select = (id: string) => set("walk", id);
-  useEffect(() => {
-    if (selected) card.current?.focus();
-  }, [selected?.id]);
+  };
+  const select = (id: string) => {
+    if (id === selected?.id) card.current?.focus();
+    else set("walk", id);
+  };
+  const ready = snapshot !== null && !locationPending;
+  useLayoutEffect(() => {
+    if (ready && takesFocus.current) card.current?.focus();
+  }, [ready, filters.walk]);
   async function showMap() {
     setMapLoading(true);
     setMapError(false);
@@ -281,9 +310,6 @@ export function HikesPlanner() {
             ))}
           </div>
         </Collapsible>
-        {filters.near === "__me__" && !coords && !geoError && (
-          <p role="status">Finding your location…</p>
-        )}
         {geoError && <p role="alert">{geoError}</p>}
         <div
           className="hikes-days"
@@ -294,8 +320,8 @@ export function HikesPlanner() {
             <ToggleButton
               key={day}
               label={day ? dayLabel(day) : "Any day"}
-              isPressed={filters.day === day}
-              onPressedChange={() => set("day", filters.day === day ? "" : day)}
+              isPressed={activeDay === day}
+              onPressedChange={() => set("day", activeDay === day ? "" : day)}
             />
           ))}
         </div>
@@ -347,11 +373,25 @@ export function HikesPlanner() {
           }}
         />
       </div>
-      {snapshot && !locationPending && !filtered.length && (
-        <p role="status">
-          No walks match these filters. Reset the limits to see them all.
-        </p>
-      )}
+      {/* Why the list, a walk or a day is missing. The region is there before
+       * its words: a screen reader speaks only its changes. */}
+      <div role="status">
+        {locationPending && <p>Finding your location…</p>}
+        {snapshot && !locationPending && !filtered.length && (
+          <p>
+            {covered.size
+              ? "No walks match these filters. Reset the limits to see them all."
+              : "No walk has a weather window left in this forecast. Check back after the next forecast refresh."}
+          </p>
+        )}
+        {hidden && <p>{hidden}</p>}
+        {dayGone && covered.size > 0 && !locationPending && (
+          // A link can hold a day of an earlier year.
+          <p>
+            {`This forecast has no weather window for ${dayLabel(filters.day)} ${filters.day.slice(0, 4)}. The list shows any day.`}
+          </p>
+        )}
+      </div>
       {snapshot && !MapView && !mapError && (
         // The map loads with the walks. This holds its place until then.
         <div className="hikes-map-pending" aria-hidden="true" />
@@ -388,10 +428,10 @@ export function HikesPlanner() {
           </header>
           <p>
             {selected.distance_km} km · {selected.ascent_m} m ascent ·{" "}
-            {selected.duration_h} h
+            {hoursFormat.format(selected.duration_h)} h
           </p>
           <p>{forecastAge(selected.forecast_fetched_at)}</p>
-          {(filters.day ? [filters.day] : selected.viable_days).map((day) => (
+          {(activeDay ? [activeDay] : selected.viable_days).map((day) => (
             <div
               className="hikes-table"
               key={day}
@@ -448,7 +488,8 @@ export function HikesPlanner() {
                   <Button label={walk.name} onClick={() => select(walk.id)} />
                   <span>
                     {walk.distance_km} km · {walk.ascent_m} m ·{" "}
-                    {walk.duration_h} h{note && <> · {note}</>}
+                    {hoursFormat.format(walk.duration_h)} h
+                    {note && <> · {note}</>}
                   </span>
                 </li>
               );

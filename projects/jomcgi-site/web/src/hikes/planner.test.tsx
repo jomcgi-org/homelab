@@ -18,6 +18,16 @@ import { FIXTURE_NOW, FIXTURE_WALK } from "./fixtures";
 import { REFRESH_MS } from "./data";
 import { STALE_MS, SNAPSHOT_STALE_MS } from "../../../data/hikes-freshness.mjs";
 
+const OTHER_WALK = {
+  ...FIXTURE_WALK,
+  id: "aaaaaaaa-0000-5000-8000-000000000002",
+  name: "Short walk",
+  distance_km: 4,
+};
+const tomorrow = FIXTURE_WALK.hours.map(([at, ...rest]) => [
+  at + 86_400,
+  ...rest,
+]) as typeof FIXTURE_WALK.hours;
 const mount = (element: ReactNode = <HikesPlanner />) =>
   render(<Root>{element}</Root>);
 const visit = (query: string) =>
@@ -32,6 +42,9 @@ const advance = async (age: number, elapsed = age) => {
   vi.mocked(Date.now).mockReturnValue(FIXTURE_NOW + age);
   await act(() => vi.advanceTimersByTimeAsync(elapsed));
 };
+/** The live region that holds a line of the page. */
+const region = (text: string | RegExp) =>
+  screen.getByText(text).closest('[role="status"]')!;
 const near = () => screen.getByRole("button", { name: /^Near ·/ });
 const chooseNear = (label: string) => {
   if (near().getAttribute("aria-expanded") !== "true") fireEvent.click(near());
@@ -112,7 +125,7 @@ it("loads the planner on arrival and retains a published summary on failure", as
 });
 it("opens a shared page link without a click, restores its walk and filters, shows its table and passes axe", async () => {
   mockData();
-  visit(`?walk=${FIXTURE_WALK.id}&near=loch-lomond&dmax=6`);
+  visit(`?day=2026-06-15&walk=${FIXTURE_WALK.id}&near=loch-lomond&dmax=6`);
   const { container } = mount(<HikesPage />);
   await screen.findByRole("table");
   expect(
@@ -121,7 +134,11 @@ it("opens a shared page link without a click, restores its walk and filters, sho
       .getAttribute("href"),
   ).toBe(FIXTURE_WALK.url);
   expect(screen.getByRole("columnheader", { name: "Rain" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Mon 15 Jun" })).toBeTruthy();
+  expect(
+    screen
+      .getByRole("button", { name: "Mon 15 Jun" })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
   expect(near().textContent).toContain("Loch Lomond");
   fireEvent.click(screen.getByRole("button", { name: "Limits" }));
   expect(input("Max duration (h)").value).toBe("6");
@@ -285,6 +302,30 @@ it.each(["2026-06-12T06:00:00Z", "2026-06-15T04:00:00Z", null])(
     expect(screen.getByRole("button", { name: "Current walk" })).toBeTruthy();
   },
 );
+it.each([
+  [
+    FIXTURE_WALK.id,
+    `${FIXTURE_WALK.name} has no weather window in this forecast.`,
+  ],
+  [
+    "aaaaaaaa-0000-5000-8000-000000000009",
+    "This forecast does not cover the chosen walk.",
+  ],
+])("says why a shared walk (%s) is not in the list", async (id, text) => {
+  mockData([{ ...FIXTURE_WALK, hours: [] }, OTHER_WALK]);
+  visit(`?walk=${id}`);
+  mount();
+  await screen.findByText(text);
+  expect(region(text).textContent).toBe(text);
+  fireEvent.click(button(OTHER_WALK.name)!);
+  expect(screen.queryByText(text)).toBeNull();
+});
+it("blames the chosen day when a walk has windows on other days only", async () => {
+  mockData([{ ...FIXTURE_WALK, hours: tomorrow }, OTHER_WALK]);
+  visit(`?day=2026-06-15&walk=${FIXTURE_WALK.id}`);
+  mount();
+  await screen.findByText(`${FIXTURE_WALK.name} does not match these filters.`);
+});
 it("holds a shared location selection until coordinates arrive and then applies the radius", async () => {
   const far = {
     ...FIXTURE_WALK,
@@ -306,8 +347,48 @@ it("holds a shared location selection until coordinates arrive and then applies 
   );
   act(() => location.succeed(FIXTURE_WALK.lat, FIXTURE_WALK.lon));
   await screen.findByRole("table");
+  // The link was to this walk, so the reader goes to its card.
+  expect(document.activeElement).toBe(screen.getByRole("complementary"));
   expect(button()).toBeTruthy();
   expect(button(far.name)).toBeNull();
+});
+it.each(["succeeds", "fails"])(
+  "leaves the reader where they are when the location %s",
+  async (way) => {
+    mockData([FIXTURE_WALK, OTHER_WALK]);
+    const location = getLocation();
+    visit(`?walk=${FIXTURE_WALK.id}`);
+    mount();
+    await screen.findByRole("table");
+    chooseNear("My location");
+    expect(screen.queryByRole("table")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Limits" }));
+    const longest = input("Max distance (km)");
+    longest.focus();
+    act(() =>
+      way === "succeeds"
+        ? location.succeed(FIXTURE_WALK.lat, FIXTURE_WALK.lon)
+        : location.fail(),
+    );
+    expect(screen.getByRole("table")).toBeTruthy();
+    expect(document.activeElement).toBe(longest);
+  },
+);
+it("leaves a reader who sets a limit before the walks arrive in the field", async () => {
+  const fetch = mockData();
+  const answer = fetch.getMockImplementation()!;
+  let arrive = () => {};
+  const walks = new Promise<void>((resolve) => (arrive = resolve));
+  fetch.mockImplementation((path) => walks.then(() => answer(path)));
+  visit(`?walk=${FIXTURE_WALK.id}`);
+  mount();
+  fireEvent.click(screen.getByRole("button", { name: "Limits" }));
+  const longest = input("Max distance (km)");
+  longest.focus();
+  fireEvent.change(longest, { target: { value: "50" } });
+  arrive();
+  await screen.findByRole("table");
+  expect(document.activeElement).toBe(longest);
 });
 it("ignores a location callback after the reader changes region", async () => {
   mockData();
@@ -416,6 +497,7 @@ it("toggles the day, results and selected walk from their controls", async () =>
   mount();
   const walk = await screen.findByRole("button", { name: FIXTURE_WALK.name });
   fireEvent.click(walk);
+  expect(document.activeElement).toBe(screen.getByRole("complementary"));
   expect(new URLSearchParams(location.search).get("walk")).toBe(
     FIXTURE_WALK.id,
   );
@@ -432,4 +514,141 @@ it("toggles the day, results and selected walk from their controls", async () =>
   });
   fireEvent.click(results);
   expect(results.getAttribute("aria-expanded")).toBe("false");
+});
+
+it("does not blame the filters when no walk has a weather window", async () => {
+  mockData([{ ...FIXTURE_WALK, hours: [] }]);
+  visit(`?day=2026-06-15&walk=${FIXTURE_WALK.id}`);
+  mount();
+  // One message covers each day and each walk, the shared ones too.
+  await screen.findByText(/No walk has a weather window left in this forecast/);
+  expect(
+    screen.queryByText(/match these filters|has no weather window/),
+  ).toBeNull();
+});
+it("names a chosen walk that the limits hide, and shows it again after", async () => {
+  mockData([FIXTURE_WALK, OTHER_WALK]);
+  visit(`?walk=${FIXTURE_WALK.id}`);
+  mount();
+  await screen.findByRole("table");
+  const card = () => screen.getByRole("complementary");
+  expect(document.activeElement).toBe(card());
+  fireEvent.click(screen.getByRole("button", { name: "Limits" }));
+  const longest = input("Max distance (km)");
+  longest.focus();
+  fireEvent.change(longest, { target: { value: "5" } });
+  const text = `${FIXTURE_WALK.name} does not match these filters.`;
+  const reasons = region(text);
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(new URLSearchParams(location.search).get("walk")).toBe(
+    FIXTURE_WALK.id,
+  );
+  // The reader is still in the field when the card comes back.
+  fireEvent.change(longest, { target: { value: "50" } });
+  expect(screen.getByRole("table")).toBeTruthy();
+  expect(document.activeElement).toBe(longest);
+  // A screen reader speaks the change of a region that was there before.
+  expect(reasons.isConnected).toBe(true);
+  expect(reasons.textContent).toBe("");
+  // To choose the walk again goes to its card.
+  fireEvent.click(button()!);
+  expect(document.activeElement).toBe(card());
+  fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+  fireEvent.change(longest, { target: { value: "5" } });
+  expect(screen.queryByText(text)).toBeNull();
+});
+it("leaves the reader where they are when a new forecast brings a card back", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  mockData([FIXTURE_WALK, OTHER_WALK]);
+  await act(async () => {
+    mount();
+  });
+  fireEvent.click(button()!);
+  expect(document.activeElement).toBe(screen.getByRole("complementary"));
+  mockData([OTHER_WALK]);
+  await advance(REFRESH_MS);
+  screen.getByText("This forecast does not cover the chosen walk.");
+  const limits = screen.getByRole("button", { name: "Limits" });
+  limits.focus();
+  mockData([FIXTURE_WALK, OTHER_WALK]);
+  await advance(REFRESH_MS);
+  expect(screen.getByRole("table")).toBeTruthy();
+  expect(document.activeElement).toBe(limits);
+});
+it("gives one reason when no walk matches the filters", async () => {
+  mockData();
+  visit(`?walk=${FIXTURE_WALK.id}&kmax=5`);
+  mount();
+  await screen.findByText(/No walks match these filters/);
+  expect(screen.queryByText(/does not match|has no weather window/)).toBeNull();
+});
+it.each(["opens", "goes back to"])(
+  "shows any day when a reader %s a link to a day that has passed",
+  async (way) => {
+    mockData();
+    const link = `?day=2026-06-14&walk=${FIXTURE_WALK.id}`;
+    visit(way === "opens" ? link : "");
+    mount();
+    const anyDay = await screen.findByRole("button", { name: "Any day" });
+    if (way !== "opens") {
+      visit(link);
+      act(() => {
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+    }
+    await screen.findByRole("table");
+    expect(anyDay.getAttribute("aria-pressed")).toBe("true");
+    const text =
+      "This forecast has no weather window for Sun 14 Jun 2026. The list shows any day.";
+    expect(region(text).textContent).toBe(text);
+    expect(new URLSearchParams(location.search).get("day")).toBe("2026-06-14");
+    // A limit that empties the list has its own reason.
+    fireEvent.click(screen.getByRole("button", { name: "Limits" }));
+    fireEvent.change(input("Max distance (km)"), { target: { value: "5" } });
+    expect(region(text).textContent).toMatch(/^No walks match.*any day\.$/);
+    fireEvent.click(anyDay);
+    expect(screen.queryByText(text)).toBeNull();
+  },
+);
+it("says nothing about the list while it waits for the location", async () => {
+  mockData();
+  getLocation();
+  visit("?day=2026-06-14&near=__me__");
+  mount();
+  await screen.findByRole("button", { name: "Mon 15 Jun" });
+  const text = "Finding your location…";
+  expect(region(text).textContent).toBe(text);
+});
+it("keeps the card and the reader's place when the chosen day ends", async () => {
+  mockData([{ ...FIXTURE_WALK, hours: [...FIXTURE_WALK.hours, ...tomorrow] }]);
+  visit(`?day=2026-06-15&walk=${FIXTURE_WALK.id}`);
+  mount();
+  const anyDay = screen.getByRole("button", { name: "Any day" });
+  expect(anyDay.getAttribute("aria-pressed")).toBe("false");
+  await screen.findByRole("table", { name: "Next viable: Mon 15 Jun" });
+  fireEvent.click(screen.getByRole("button", { name: "Limits" }));
+  const shortest = input("Min distance (km)");
+  shortest.focus();
+  // Today is still on the calendar, but its last weather window has passed.
+  vi.mocked(Date.now).mockReturnValue(FIXTURE_NOW + 12 * 3_600_000);
+  fireEvent(document, new Event("visibilitychange"));
+  expect(
+    screen.getByRole("table", { name: "Next viable: Tue 16 Jun" }),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(shortest);
+  expect(screen.queryByRole("button", { name: "Mon 15 Jun" })).toBeNull();
+  expect(anyDay.getAttribute("aria-pressed")).toBe("true");
+  // A later forecast can bring the day back.
+  expect(new URLSearchParams(location.search).get("day")).toBe("2026-06-15");
+});
+it.each([
+  [1 / 3, "0.33"],
+  [8.25, "8.25"],
+])("shows a walk of %f h as %s h", async (duration_h, shown) => {
+  mockData([{ ...FIXTURE_WALK, duration_h }]);
+  visit(`?walk=${FIXTURE_WALK.id}`);
+  mount();
+  await screen.findByRole("table");
+  expect(screen.getByText(`11 km · 920 m · ${shown} h`)).toBeTruthy();
+  expect(screen.getByText(`11 km · 920 m ascent · ${shown} h`)).toBeTruthy();
 });

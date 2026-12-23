@@ -36,6 +36,14 @@ export const DEFAULT_FILTERS: Filters = {
   day: "",
   walk: "",
 };
+/** A day of the calendar. Chrome reads 2026-02-30 as 2 March. */
+function isDay(value: string) {
+  const time = Date.parse(value);
+  return (
+    Number.isFinite(time) &&
+    new Date(time).toISOString() === `${value}T00:00:00.000Z`
+  );
+}
 export function readFilters(params: URLSearchParams): Filters {
   const result = { ...DEFAULT_FILTERS };
   for (const [key] of LIMITS) {
@@ -47,7 +55,7 @@ export function readFilters(params: URLSearchParams): Filters {
   if (near === "__me__" || LOCATIONS.some((l) => l.key === near))
     result.near = near!;
   const day = params.get("day");
-  if (day && /^\d{4}-\d{2}-\d{2}$/.test(day)) result.day = day;
+  if (day && isDay(day)) result.day = day;
   const walk = params.get("walk");
   if (
     walk &&
