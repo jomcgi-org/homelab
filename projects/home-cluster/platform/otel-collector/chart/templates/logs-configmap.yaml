@@ -361,6 +361,7 @@ data:
         (list `([a-zA-Z][a-zA-Z0-9+.-]*://[^:/\s@"']*:)[^@/\s"']+@` `${1}[REDACTED]@`)
         (list `(?i)((?:^|[^\\])"(?:https?|wss?)://(?:\\.|[^"\\?\r\n])*\?)(?:\\.|[^"\\\r\n])+` `${1}[REDACTED]`)
         (list `(?i)((?:https?|wss?)://(?:\\[^"]|[^\s"\\?])*\?)(?:\\\\\\"|\\[^"]|[^\s"\\])+` `${1}[REDACTED]`)
+        (list `(?i)(/api/webhooks?/)[^\s"'\\?]+` `${1}[REDACTED]`)
         (list `(?i)(\bpassword\s+)'(?:[^']|'')*'` `${1}'[REDACTED]'`)
         (list `(?i)(--(?:[a-z0-9]+-)*(?:password|passwd|token|secret|api-key|access-key)(?:=|\s+))(?:"[^"]*"|'[^']*'|[^\s"']+)` `${1}[REDACTED]`)
         (list `(?i)(\b(?:set-)?cookie["']?\s*[:=]\s*\[?["']?)[A-Za-z0-9!#$%&*+.^_|~-]+=[^"'\r\n\]]*` `${1}[REDACTED]`)
@@ -390,7 +391,9 @@ data:
       #
       # The query of an HTTP or WebSocket URL is masked whole, whatever its
       # keys are: it can hold the signature of a signed link, or what a
-      # person typed. The scheme, host and path stay.
+      # person typed. The scheme, host and path stay, except the ID and token
+      # in the path of a Discord or Home Assistant webhook: who knows them can
+      # call it.
       #
       # Attributes are flattened first so nested values are covered: a nested
       # map becomes record.message, the column Honeycomb would show anyway,

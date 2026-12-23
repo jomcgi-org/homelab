@@ -1251,6 +1251,13 @@ CONTEXT_EXPECTED = {
     'open "https://app.example/find?q=loch\nnext "line"': (
         'open "https://app.example/find?[REDACTED]\nnext "line"'
     ),
+    # A webhook's path is its credential: Discord's, then Home Assistant's.
+    r'err="Post \"https://discord.com/api/webhooks/12/t0k\": i/o timeout" try=2': (
+        r'err="Post \"https://discord.com/api/webhooks/[REDACTED]\": i/o timeout" try=2'
+    ),
+    "dest=https://home.example/api/webhook/0a1b?wait=true event=0": (
+        "dest=https://home.example/api/webhook/[REDACTED]?[REDACTED] event=0"
+    ),
 }
 
 
