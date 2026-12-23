@@ -17,11 +17,11 @@ defmodule Mesh.Router do
 
     if opts[:config].wedges.coordination.enabled do
       with {:ok, credential} <- credential(conn),
-           {:ok, principal} <- Runtime.verify_caller(credential, opts),
+           {:ok, principal, epoch} <- Runtime.verify_caller_with_epoch(credential, opts),
            {:ok, body, conn} <-
              read_body(conn, length: opts[:config].limits.max_payload_bytes + 65_536),
            {:ok, request} <- Jason.decode(body) do
-        json(conn, MCP.handle(request, principal, opts))
+        json(conn, MCP.handle(request, principal, Keyword.put(opts, :session_epoch, epoch)))
       else
         {:more, _, conn} ->
           json(conn, MCP.error(nil, :overloaded))

@@ -6,11 +6,17 @@ defmodule Mesh.Adapter.GRPC do
 
   @impl true
   def verify_caller(credential, opts) do
+    with {:ok, principal, _} <- verify_caller_with_epoch(credential, opts), do: {:ok, principal}
+  end
+
+  @impl true
+  def verify_caller_with_epoch(credential, opts) do
     request = %V1.VerifyCallerRequest{credential: credential}
 
-    with {:ok, %{principal: %{expires_at: %{seconds: seconds}} = principal}} <-
-           rpc(&Stub.verify_caller/3, request, opts) do
-      Mesh.Principal.from_verified(%{principal | expires_at: seconds})
+    with {:ok, %{principal: %{expires_at: %{seconds: seconds}} = principal} = response} <-
+           rpc(&Stub.verify_caller/3, request, opts),
+         {:ok, verified} <- Mesh.Principal.from_verified(%{principal | expires_at: seconds}) do
+      {:ok, verified, response.session_epoch || 0}
     else
       {:ok, _} -> {:error, :unauthorized}
       error -> error

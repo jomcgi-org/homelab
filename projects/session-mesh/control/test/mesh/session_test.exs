@@ -3,6 +3,141 @@ defmodule Mesh.SessionTest do
   import Mesh.TestSupport
   alias Mesh.{Adapter.Stub, Session, SessionSup}
 
+  defmodule ControlledRuntime do
+    def wake(_, uid, activation, opts) do
+      send(opts[:test], {:waking, uid, activation, self()})
+
+      receive do
+        {:finish, result} -> result
+      end
+    end
+  end
+
+  test "one in-flight wake survives a reconnect and consecutive failures exhaust the budget" do
+    %{a: a, b: b, opts: opts} = wake_mesh(%{wake_failure_budget: 2})
+    {:ok, pid} = SessionSup.attach(b, opts)
+    ref = Process.monitor(pid)
+    :ok = Session.park(pid)
+    assert {:ok, _} = Session.notify(a, "b", "one", opts)
+    assert_receive {:waking, "uid-b", "first", task}
+    assert {:ok, ^pid} = SessionSup.attach(b, opts)
+    :ok = Session.park(pid)
+    for _ <- 1..10, do: assert({:ok, _} = Session.notify(a, "b", "more", opts))
+    assert {:ok, %{wake: :pending}} = Session.info(pid)
+    refute_receive {:waking, _, _, _}, 50
+    send(task, {:finish, {:error, :unavailable}})
+
+    assert_eventually(fn ->
+      match?({:ok, %{wake_failures: 1, wake: :idle}}, Session.info(pid))
+    end)
+
+    assert {:ok, _} = Session.notify(a, "b", "last", opts)
+    assert_receive {:waking, "uid-b", "first", second}
+    send(second, {:finish, {:error, :unavailable}})
+    assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
+  end
+
+  test "a timed-out runtime opens the shared wake circuit until cooldown" do
+    %{a: a, b: b, c: c, opts: opts} =
+      wake_mesh(%{wake_timeout_ms: 100, wake_breaker_threshold: 1, wake_breaker_cooldown_ms: 200})
+
+    {:ok, first} = SessionSup.attach(b, opts)
+    {:ok, second} = SessionSup.attach(c, opts)
+    :ok = Session.park(first)
+    :ok = Session.park(second)
+    assert {:ok, _} = Session.notify(a, "b", "one", opts)
+    assert_receive {:waking, "uid-b", "first", _}
+    assert_eventually(fn -> match?({:ok, %{wake_failures: 1}}, Session.info(first)) end)
+    assert {:ok, _} = Session.notify(a, "c", "two", opts)
+    assert_eventually(fn -> match?({:ok, %{wake_failures: 1}}, Session.info(second)) end)
+    refute_receive {:waking, _, _, _}, 50
+    Process.sleep(200)
+    assert {:ok, _} = Session.notify(a, "c", "again", opts)
+    assert_receive {:waking, "uid-c", "first", task}
+    send(task, {:finish, {:ok, %{}}})
+
+    assert_eventually(fn ->
+      match?({:ok, %{wake: :sent, wake_failures: 0}}, Session.info(second))
+    end)
+  end
+
+  defp wake_mesh(limits) do
+    start_supervised!({Stub, name: Mesh.Supervisor.names(__MODULE__)[:stub]})
+    mesh(__MODULE__, runtime: {ControlledRuntime, [test: self()]}, limits: limits)
+  end
+
+  test "replayed handoff preserves order, capacity and non-expired pending asks" do
+    %{a: a, b: b, opts: opts} =
+      mesh(__MODULE__, limits: %{mailbox_max_msgs: 1, mailbox_max_bytes: 4})
+
+    {:ok, owner} = SessionSup.attach(b, opts)
+    {:ok, %{msg_id: first}} = Session.notify(a, "b", "one", opts)
+    {:ok, [msg]} = Session.mesh_inbox(owner)
+    second = %{msg | msg_id: "second", payload: "four"}
+    now = System.system_time(:second)
+
+    snapshot = %{
+      state: :attached,
+      session_epoch: 1,
+      principal: b,
+      routes: %{},
+      topics: [],
+      inbox: :queue.from_list([{msg, 3}, {second, 4}]),
+      pending: %{"expired" => now - 1, "open" => now + 60, "used" => now + 60},
+      consumed: %{"used" => {"hash", System.system_time(:millisecond)}}
+    }
+
+    for _ <- 1..2, do: assert({:ok, ^owner} = SessionSup.adopt_local_handoff(snapshot, opts))
+    assert {:attached, %{pending: pending, bytes: 3}} = :sys.get_state(owner)
+    assert Map.keys(pending) == ["open"]
+    assert {:ok, [^msg]} = Session.mesh_inbox(owner)
+    assert {:error, :overloaded} = Session.notify(a, "b", "x", opts)
+    assert {:ok, 1} = Session.ack(owner, first)
+    assert {:ok, [^second]} = Session.mesh_inbox(owner)
+    assert {:ok, %{bytes: 4}} = Session.info(owner)
+    assert {:ok, 1} = Session.ack(owner, "second")
+    assert {:ok, []} = Session.mesh_inbox(owner)
+    assert {:ok, %{bytes: 0}} = Session.info(owner)
+  end
+
+  test "grace redirects stop after three hops and fail when the winner dies" do
+    actor = principal("owner", "client")
+    config = put_in(Mesh.Config.default().http.enabled, false)
+
+    pids =
+      for {namespace, epoch} <- Enum.with_index([One, Two, Three, Four, Five]) do
+        opts =
+          Mesh.Supervisor.names(namespace) ++
+            [config: config, grace_ms: 5_000, session_epoch: epoch]
+
+        start_supervised!({Mesh.Supervisor, opts}, id: namespace)
+        {:ok, pid} = SessionSup.attach(actor, opts)
+        pid
+      end
+
+    for {[old, next], epoch} <- Enum.with_index(Enum.chunk_every(pids, 2, 1, :discard), 1) do
+      announcement = %{
+        tenant_id: "t",
+        actor_id: "owner",
+        actor_uid: "uid-owner",
+        activation_id: "first",
+        session_epoch: epoch,
+        state_rank: 2,
+        node: node(),
+        pid: next
+      }
+
+      :gen_statem.cast(old, {:peer_announce, next, announcement})
+      assert {:ok, %{state: :superseded, forward_to: ^next}} = Session.info(old)
+    end
+
+    [first, second, _, fourth, last] = pids
+    assert {:ok, []} = Session.mesh_inbox(second)
+    assert {:error, :not_found} = Session.mesh_inbox(first)
+    :ok = Session.detach(last)
+    assert {:error, :not_found} = Session.mesh_inbox(fourth)
+  end
+
   test "stream loss parks, stale monitors cannot park a reconnect, and terminal states leave pg" do
     %{a: a, b: b, opts: opts} = mesh(__MODULE__)
     stream = spawn(fn -> Process.sleep(:infinity) end)
@@ -26,17 +161,18 @@ defmodule Mesh.SessionTest do
   end
 
   test "a parked actor's idle deadline does not slide on inbound traffic" do
-    %{a: a, b: b, opts: opts} = mesh(__MODULE__, idle_ttl_ms: 150)
+    %{a: a, b: b, opts: opts} = mesh(__MODULE__, idle_ttl_ms: 800)
     {:ok, pid} = SessionSup.attach(b, opts)
     ref = Process.monitor(pid)
     :ok = Session.park(pid)
 
     for _ <- 1..3 do
-      Process.sleep(35)
+      Process.sleep(150)
       assert {:ok, _} = Session.notify(a, "b", "x", opts)
     end
 
-    assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 115
+    # A sliding timer would give the session another 800 ms after the last delivery.
+    assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 600
   end
 
   test "parked requester retains pending asks, inbox and retry history across an activation change" do

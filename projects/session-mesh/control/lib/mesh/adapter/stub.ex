@@ -12,8 +12,10 @@ defmodule Mesh.Adapter.Stub do
     )
   end
 
-  def put_token(server, credential, %Mesh.Principal{} = principal),
-    do: Agent.update(server, &put_in(&1.tokens[credential], principal))
+  def put_token(server, credential, %Mesh.Principal{} = principal, opts \\ []) do
+    token = {principal, Keyword.get(opts, :session_epoch, 0)}
+    Agent.update(server, &put_in(&1.tokens[credential], token))
+  end
 
   def put_endpoint(server, tenant, uid, endpoint),
     do: Agent.update(server, &put_in(&1.endpoints[{tenant, uid}], endpoint))
@@ -24,7 +26,18 @@ defmodule Mesh.Adapter.Stub do
   def wakes(server), do: Agent.get(server, &Enum.reverse(&1.wakes))
 
   @impl true
-  def verify_caller(credential, opts), do: fetch(opts, :tokens, credential, :unauthorized)
+  def verify_caller(credential, opts) do
+    with {:ok, principal, _} <- verify_caller_with_epoch(credential, opts), do: {:ok, principal}
+  end
+
+  @impl true
+  def verify_caller_with_epoch(credential, opts) do
+    case fetch(opts, :tokens, credential, :unauthorized) do
+      {:ok, {principal, epoch}} -> {:ok, principal, epoch}
+      {:ok, principal} -> {:ok, principal, 0}
+      error -> error
+    end
+  end
 
   @impl true
   def resolve_endpoint(tenant, uid, opts), do: fetch(opts, :endpoints, {tenant, uid}, :not_found)

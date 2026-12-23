@@ -36,6 +36,9 @@ defmodule Mesh.Config do
               mailbox_max_bytes: 1_048_576,
               wake_timeout_ms: 15_000,
               wake_bulkhead_max: 64,
+              wake_failure_budget: 3,
+              wake_breaker_threshold: 5,
+              wake_breaker_cooldown_ms: 10_000,
               max_sessions: 1_000
             },
             audit: %{fail_closed_actions: [:policy_reload, :explain, :admin]},

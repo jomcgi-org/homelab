@@ -1,13 +1,13 @@
 defmodule Mesh.SupervisionIsolationTest do
   use ExUnit.Case, async: true
   import Mesh.TestSupport
-  alias Mesh.{Audit, AuditSup, Keys, OptInSup, Policy, PolicyStore, Session, SessionSup}
+  alias Mesh.{Audit, AuditSup, Cluster, Keys, OptInSup, Policy, PolicyStore, Session, SessionSup}
 
   test "rest_for_one places audit and all extensions downstream of actor ownership" do
     %{opts: opts} = mesh(__MODULE__)
     assert {:ok, {%{strategy: :rest_for_one}, children}} = Mesh.Supervisor.init(opts)
 
-    assert [PolicyStore, :mesh_pg, Keys, Policy, SessionSup, AuditSup, OptInSup | _] =
+    assert [PolicyStore, :mesh_pg, Keys, Policy, Cluster, SessionSup, AuditSup, OptInSup | _] =
              Enum.map(children, & &1.id)
   end
 
