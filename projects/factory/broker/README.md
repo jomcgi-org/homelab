@@ -17,6 +17,10 @@ so the comment credential stays inside the review broker. Deploy values enable
 receive only the git credential. [Review broker](../chart/templates/review-broker.yaml)
 and [deployment values](../deploy/values.yaml)
 
+When GitHub refuses a call, the log has the request, the HTTP status and
+GitHub's error type, such as `FORBIDDEN`. It leaves out GitHub's message,
+which can quote the comment.
+
 ## Model access and task pins
 
 The author broker reuses the Codex

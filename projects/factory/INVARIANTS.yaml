@@ -204,6 +204,13 @@ invariants:
   - projects/factory/broker/github/comments.go
   test: //projects/factory/broker/github:github_test
   state: live
+- id: HOME-2121-1
+  statement: The broker's log names a GitHub refusal by its request, HTTP status and error type, and never holds GitHub's message.
+  mechanism:
+  - projects/factory/broker/github/app.go
+  - projects/factory/broker/github/comments.go
+  test: //projects/factory/broker/github:github_test
+  state: live
 - id: HOME-649-1
   statement: Grant failures during a recording relay request set error status and add a fixed grant.failure event. Without a recording span, existing refresh failure logs are emitted.
   mechanism:

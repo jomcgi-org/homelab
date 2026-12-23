@@ -1,4 +1,5 @@
 // invariant: FACT-3
+// invariant: HOME-2121-1
 // Package github mints GitHub App installation tokens downscoped to one
 // repository: agent tokens written to each binding's git Secret, and
 // connector tokens served on request.
@@ -129,11 +130,7 @@ func (a *App) Mint(ctx context.Context, repository string, permissions map[strin
 		return Token{}, err
 	}
 	if resp.StatusCode != http.StatusCreated {
-		var msg struct {
-			Message string `json:"message"`
-		}
-		_ = json.Unmarshal(respBody, &msg)
-		return Token{}, fmt.Errorf("GitHub installation token for %s: HTTP %d: %s", repository, resp.StatusCode, msg.Message)
+		return Token{}, refusal("installation token for "+repository, resp)
 	}
 	var out struct {
 		Token        string            `json:"token"`
@@ -157,6 +154,18 @@ func (a *App) Mint(ctx context.Context, repository string, permissions map[strin
 		return Token{}, err
 	}
 	return Token{Token: out.Token, ExpiresAt: out.ExpiresAt, Repository: repository, Permissions: out.Permissions}, nil
+}
+
+// refusal is the error for GitHub's error answer to a request. It leaves out
+// GitHub's message, which can quote a comment: these errors go to the log.
+func refusal(request string, resp *http.Response) error {
+	limited := ""
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+		if resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0" {
+			limited = ", rate limited"
+		}
+	}
+	return fmt.Errorf("GitHub %s: HTTP %d%s", request, resp.StatusCode, limited)
 }
 
 // checkScope fails closed: the token must name exactly the one repository

@@ -1,4 +1,5 @@
 // invariant: HOME-72-1
+// invariant: HOME-2121-1
 package github
 
 import (
@@ -8,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"runtime"
 	"strconv"
@@ -624,32 +627,102 @@ func TestInlineResolveSendsTheThreadMutation(t *testing.T) {
 	}
 }
 
-func TestInlineResolveReportsGitHubsReason(t *testing.T) {
+// quoted stands for text of a review comment that GitHub quotes in an error.
+const quoted = "text of the comment"
+
+// refusalLog returns the error in the proxy's one log line, and checks that
+// neither the line nor the answer to the reviewer has the quoted text.
+func refusalLog(t *testing.T, log *bytes.Buffer, answer *httptest.ResponseRecorder) string {
+	t.Helper()
+	var line struct{ Msg, Err string }
+	if err := json.Unmarshal(log.Bytes(), &line); err != nil || line.Msg != "reviewer comment refused" {
+		t.Fatalf("log is not one refusal: %v: %s", err, log)
+	}
+	if strings.Contains(log.String(), quoted) {
+		t.Errorf("GitHub's message reached the log: %s", log)
+	}
+	if strings.Contains(answer.Body.String(), quoted) {
+		t.Errorf("GitHub's message reached the reviewer: %s", answer.Body)
+	}
+	return line.Err
+}
+
+func TestRefusedCallsReportTheStatus(t *testing.T) {
+	const repo = "/repos/example-org/homelab"
+	find := "/?repository=example-org/homelab&number=7&prefix=x"
+	comment := `{"repository":"example-org/homelab","number":7,"body":"` + quoted + `"}`
+	edit := `{"repository":"example-org/homelab","id":100,"body":"` + quoted + `"}`
+	head := strings.Repeat("a", 40)
+	inline := fmt.Sprintf(`{"repository":"example-org/homelab","number":7,"head":%q,"findings":[{"key":%q,"path":"a","start":1,"end":1,"body":%q}]}`, head, strings.Repeat("1", 64), quoted)
+	for _, tc := range []struct {
+		method, target, body string
+		refused              string // the GitHub call that fails
+		status               int
+		header               http.Header
+		want                 string
+	}{
+		{"GET", find, "", "GET " + repo + "/issues/7/comments", 503, http.Header{"Retry-After": {"60"}}, "GitHub GET /issues/7/comments: HTTP 503"},
+		{"POST", "/", comment, "GET " + repo + "/pulls/7", 403, http.Header{"X-RateLimit-Remaining": {"0"}}, "GitHub GET /pulls/7: HTTP 403, rate limited"},
+		{"POST", "/", comment, "POST " + repo + "/issues/7/comments", 429, http.Header{"Retry-After": {"60"}}, "GitHub POST /issues/7/comments: HTTP 429, rate limited"},
+		{"PATCH", "/", edit, "PATCH " + repo + "/issues/comments/100", 403, http.Header{"X-RateLimit-Remaining": {"10"}}, "GitHub PATCH /issues/comments/100: HTTP 403"},
+		{"POST", "/?inline=1", inline, "POST " + repo + "/pulls/7/reviews", 422, http.Header{"X-RateLimit-Remaining": {"0"}}, "GitHub POST /pulls/7/reviews: HTTP 422"},
+		{"POST", "/?inline=1", inline, "POST /graphql", 502, nil, "list review threads: GitHub POST /graphql: HTTP 502"},
+		{"GET", find, "", "POST /app/installations/678/access_tokens", 422, nil, "GitHub installation token for example-org/homelab: HTTP 422"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			h, _, p := newCommentHarness(t)
+			var log bytes.Buffer
+			p.Logger = slog.New(slog.NewJSONHandler(&log, nil))
+			github, err := url.Parse(h.minter.App.APIURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pass := httputil.NewSingleHostReverseProxy(github)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case tc.refused:
+					maps.Copy(w.Header(), tc.header)
+					w.WriteHeader(tc.status)
+					fmt.Fprintf(w, `{"message":%q}`, "Invalid body: "+quoted)
+				case "POST /graphql":
+					fmt.Fprintf(w, `{"data":{"repository":{"pullRequest":{"headRefOid":%q}}}}`, head)
+				default:
+					pass.ServeHTTP(w, r)
+				}
+			}))
+			defer srv.Close()
+			h.minter.App.APIURL = srv.URL
+			w := doProxy(p, tc.method, tc.target, tc.body)
+			if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), `"github_comment_failed"`) {
+				t.Errorf("answer = %d %s", w.Code, w.Body)
+			}
+			if got := refusalLog(t, &log, w); got != tc.want {
+				t.Errorf("logged %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestInlineResolveReportsTheErrorType(t *testing.T) {
 	for _, tc := range []struct {
 		name, answer string
 		status       int
-		code         string
+		code, reason string
 	}{
-		{"forbidden", `{"data":{"resolveReviewThread":null},"errors":[{"type":"FORBIDDEN","path":["resolveReviewThread"],"message":"Resource not accessible by integration"}]}`, http.StatusForbidden, "github_forbidden"},
-		{"other", `{"data":{"resolveReviewThread":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a node"}]}`, http.StatusBadGateway, "github_comment_failed"},
+		{"forbidden", `{"type":"FORBIDDEN","path":["resolveReviewThread"],"message":"` + quoted + `"}`, http.StatusForbidden, "github_forbidden", "FORBIDDEN"},
+		{"other", `{"type":"NOT_FOUND","message":"` + quoted + `"}`, http.StatusBadGateway, "github_comment_failed", "NOT_FOUND"},
+		{"no type", `{"message":"` + quoted + `"}`, http.StatusBadGateway, "github_comment_failed", "no known type"},
+		{"type is text", `{"type":"` + quoted + `"}`, http.StatusBadGateway, "github_comment_failed", "no known type"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p, log, body, _ := inlineResolveHarness(t, tc.answer)
+			p, log, body, _ := inlineResolveHarness(t, `{"data":{"resolveReviewThread":null},"errors":[`+tc.answer+`]}`)
 			w := doProxy(p, "POST", "/?inline=1", body)
 			if w.Code != tc.status || !strings.Contains(w.Body.String(), `"`+tc.code+`"`) {
 				t.Fatal(w.Code, w.Body.String())
 			}
-			var reasons struct{ Errors []graphqlReason }
-			if err := json.Unmarshal([]byte(tc.answer), &reasons); err != nil {
-				t.Fatal(err)
-			}
-			for _, want := range []string{"reviewer comment refused", "resolve review thread PRRT_old", reasons.Errors[0].Type, reasons.Errors[0].Message} {
-				if !strings.Contains(log.String(), want) {
-					t.Errorf("log lacks %q: %s", want, log)
-				}
-			}
-			if strings.Contains(w.Body.String(), reasons.Errors[0].Message) {
-				t.Error("GitHub's reason reached the caller")
+			want := "GitHub review thread operation failed: resolve review thread PRRT_old; " + tc.reason
+			if got := refusalLog(t, log, w); got != want {
+				t.Errorf("logged %q, want %q", got, want)
 			}
 		})
 	}
@@ -658,9 +731,9 @@ func TestInlineResolveReportsGitHubsReason(t *testing.T) {
 func TestGraphQLErrorBoundsItsReasons(t *testing.T) {
 	err := &graphqlError{op: "resolve review thread x"}
 	for range maxGraphQLReasons + 2 {
-		err.reasons = append(err.reasons, graphqlReason{Message: strings.Repeat("m", 10*maxGraphQLReason)})
+		err.reasons = append(err.reasons, graphqlReason{Type: strings.Repeat("M", 1000)})
 	}
-	if msg := err.Error(); len(msg) > 1024 || !strings.Contains(msg, "; and 2 more") {
+	if msg := err.Error(); len(msg) > 200 || !strings.Contains(msg, "; and 2 more") {
 		t.Fatal(len(msg), msg)
 	}
 	if errors.Is(err, errGitHubForbidden) {

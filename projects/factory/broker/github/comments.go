@@ -1,4 +1,5 @@
 // invariant: HOME-72-1
+// invariant: HOME-2121-1
 package github
 
 import (
@@ -12,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -326,11 +328,7 @@ func answerError(resp *http.Response, method, path string) error {
 	case resp.StatusCode == http.StatusNotFound:
 		return errGitHubNotFound
 	case resp.StatusCode < 200 || resp.StatusCode > 299:
-		var msg struct {
-			Message string `json:"message"`
-		}
-		_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&msg)
-		return fmt.Errorf("GitHub %s %s: HTTP %d: %s", method, strings.SplitN(path, "?", 2)[0], resp.StatusCode, msg.Message)
+		return refusal(method+" "+strings.SplitN(path, "?", 2)[0], resp)
 	}
 	return nil
 }
@@ -453,16 +451,14 @@ type graphqlError struct {
 	reasons []graphqlReason
 }
 
-type graphqlReason struct {
-	Type    string
-	Message string
-}
+// graphqlReason leaves out GitHub's message, as refusal does.
+type graphqlReason struct{ Type string }
 
-// maxGraphQLReasons and maxGraphQLReason bound the reasons in one log line.
-const (
-	maxGraphQLReasons = 3
-	maxGraphQLReason  = 200
-)
+// graphqlType is the form of GitHub's error types, such as RATE_LIMIT.
+var graphqlType = regexp.MustCompile(`^[A-Z_]{1,40}$`)
+
+// maxGraphQLReasons bounds the reasons in one log line.
+const maxGraphQLReasons = 3
 
 func (e *graphqlError) Error() string {
 	var s strings.Builder
@@ -473,10 +469,10 @@ func (e *graphqlError) Error() string {
 			break
 		}
 		typ := r.Type
-		if typ == "" {
-			typ = "no type"
+		if !graphqlType.MatchString(typ) {
+			typ = "no known type"
 		}
-		fmt.Fprintf(&s, "; %.40s: %.*s", typ, maxGraphQLReason, r.Message)
+		s.WriteString("; " + typ)
 	}
 	return s.String()
 }
