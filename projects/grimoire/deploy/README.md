@@ -32,8 +32,12 @@ flowchart LR
   recovered -->|3900, read key| backups
 ```
 
-The data chart's base policy gives `grimoire-api` and `grimoire-worker` DNS to
-CoreDNS, the database on 5432, and Garage on 3900. The deployed
+The data chart's base policy gives `grimoire-api` and `grimoire-worker` the
+database on 5432 and Garage on 3900. The cluster-wide baseline allows the lookup
+of cluster names. A pod that needs another name has it in its own policy:
+`factory-auth.jomcgi.dev` for the campaign API, `challenges.cloudflare.com` for
+the corpus API, and the R2 host for the restore, the migration check and the
+object copy. The deployed
 `grimoire-campaign` chart adds `grimoire-campaign` egress to the edge Gateway's
 internal HTTPS listener (`edge` on port 10443, for `factory-auth.jomcgi.dev`
 JWKS via the `factory-auth-internal` ClusterTrustBundle) and to
@@ -44,7 +48,7 @@ private, and none has a public mirror. The R2 peer is the exact host
 restore's `fetch` container, the migration check and the object copy hold the
 R2 key. The object copy has its own Garage key and no database login. Workers can reach the embedding pods on TCP 8080.
 The search API needs both the `grimoire-api` service account and the pod label
-`app.kubernetes.io/name: grimoire-api` for the same access. The corpus reader
+`app.kubernetes.io/name: grimoire-campaign` for the same access. The corpus reader
 uses the shared account with its own `grimoire-corpus` pod label.
 
 Garage must reconcile both image claims before the API serves images. Import

@@ -1,7 +1,7 @@
 # Rewrites the restored accounts' hub identities to the factory Authentik
 # issuer, once (issuer.sql, HOME-1841). It runs again only when the scripts
 # ConfigMap changes, and a rerun changes no row. It runs as the owner
-# identity, so the grimoire-restore policy applies: DNS and the database only.
+# identity, so the grimoire-restore policy applies.
 apiVersion: batch/v1
 kind: Job
 metadata:
