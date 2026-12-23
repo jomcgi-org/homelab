@@ -185,6 +185,7 @@ allow_manual_build_files = [
     "projects/home-cluster/platform/substrate/egress-scan/gate/guard/BUILD",
     "projects/home-cluster/platform/substrate/egress-scan/gate/specs/BUILD",
     "projects/home-cluster/platform/substrate/gvisor-fork/BUILD",
+    "projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh/BUILD",
     "projects/home-cluster/platform/substrate/gvisor-fork/code-runner/BUILD",
     "projects/home-cluster/platform/substrate/gvisor-fork/code-runner/gate/BUILD",
     "projects/home-cluster/platform/substrate/resources/BUILD",
@@ -451,12 +452,6 @@ filegroups = [
 test_data_glob = ["*.yaml", "provision.py", "template.json"]
 test_data = ["@multitool//tools/kustomize"]
 test_env = { KUSTOMIZE_BIN = "$(rootpath @multitool//tools/kustomize)" }
-
-[python.packages."projects/home-cluster/platform/substrate/gvisor-fork/bazel-seed-refresh"]
-exclude = ["seed_entrypoint.py"]
-exports_files = ["bazel-warm.sh"]
-exports_files_visibility = ["//bazel/tools/ci:__pkg__"]
-test_data_glob = ["seed_entrypoint.py"]
 
 [python.packages."projects/home-cluster/platform/substrate/gvisor-fork/code-runner/provision"]
 exclude = ["legacy-provision.py", "provision.py", "v3-provision.py"]
