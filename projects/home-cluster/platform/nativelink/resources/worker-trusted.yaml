@@ -1,0 +1,182 @@
+# Trusted NativeLink RBE worker pool for main tag-refresh actors only
+# (HOME-2495). Physically separated from nativelink-worker so unreviewed PR
+# actions can never share containers, local CAS, or :50052 writable Action Cache
+# access with trusted builds.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: nativelink-worker-trusted
+  namespace: nativelink
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nativelink-worker-trusted
+  namespace: nativelink
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nativelink-worker-trusted
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: nativelink-worker-trusted
+    spec:
+      serviceAccountName: nativelink-worker-trusted
+      automountServiceAccountToken: false
+      nodeSelector:
+        factory.jomcgi.dev/agents: "true"
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: nativelink-worker-trusted
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: nativelink-worker-trusted
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      initContainers:
+        - name: copy-nativelink
+          image: ghcr.io/tracemachina/nativelink-worker-init:v1.10.3@sha256:994f0a557cc39ddd0348cbf6af3e277c1ec5abc3bb09453d993f43dedf5659b2
+          command:
+            - /bin/cp
+          args:
+            - -Lfv
+            - /bin/nativelink
+            - /opt/nativelink/nativelink
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: nativelink-bin
+              mountPath: /opt/nativelink
+      containers:
+        - name: worker
+          image: gcr.io/flame-public/rbe-ubuntu22-04@sha256:c5bd51bd7e4a40cdd8bce5a7afb8f292a02c395b7a7c0e82e1ad745cb665f9c0
+          command:
+            - /usr/bin/python3
+            - -c
+            - |
+              import os, signal, subprocess, sys
+
+              for d in ("/var/lib/nativelink/work", "/tmp/rbe-tmp"):
+                  os.makedirs(d, exist_ok=True)
+                  os.chmod(d, 0o755)
+
+              child = subprocess.Popen(
+                  ["/opt/nativelink/nativelink", "/etc/nativelink/worker-trusted.json5"]
+              )
+
+              def forward(signum, _frame):
+                  try:
+                      os.kill(child.pid, signum)
+                  except ProcessLookupError:
+                      pass
+
+              for sig in (signal.SIGTERM, signal.SIGINT):
+                  signal.signal(sig, forward)
+
+              while True:
+                  try:
+                      pid, status = os.waitpid(-1, 0)
+                  except InterruptedError:
+                      continue
+                  except ChildProcessError:
+                      sys.exit(0)
+                  if pid == child.pid:
+                      if os.WIFEXITED(status):
+                          sys.exit(os.WEXITSTATUS(status))
+                      if os.WIFSIGNALED(status):
+                          sys.exit(128 + os.WTERMSIG(status))
+                      sys.exit(1)
+          env:
+            - name: HOME
+              value: /tmp
+            - name: TMPDIR
+              value: /tmp/rbe-tmp
+            - name: RUST_LOG
+              value: info
+          ports:
+            - name: health
+              containerPort: 50091
+          readinessProbe:
+            tcpSocket:
+              port: health
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "4"
+              memory: 5Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: nativelink-bin
+              mountPath: /opt/nativelink
+              readOnly: true
+            - name: config
+              mountPath: /etc/nativelink
+              readOnly: true
+            - name: work
+              mountPath: /var/lib/nativelink
+            - name: tmp
+              mountPath: /tmp
+            - name: tmp
+              mountPath: /var/tmp
+              subPath: var-tmp
+      volumes:
+        - name: nativelink-bin
+          emptyDir:
+            sizeLimit: 128Mi
+        - name: config
+          configMap:
+            name: nativelink-config
+        - name: work
+          emptyDir:
+            sizeLimit: 10Gi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 2Gi

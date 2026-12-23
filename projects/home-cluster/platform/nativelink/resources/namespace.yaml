@@ -17,11 +17,11 @@ metadata:
   namespace: nativelink
 spec:
   hard:
-    pods: "12"
-    requests.cpu: "6"
-    requests.memory: 12Gi
-    limits.cpu: "24"
-    limits.memory: 28Gi
+    pods: "14"
+    requests.cpu: "8"
+    requests.memory: 16Gi
+    limits.cpu: "32"
+    limits.memory: 36Gi
     persistentvolumeclaims: "4"
 ---
 apiVersion: v1

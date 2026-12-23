@@ -8,9 +8,11 @@ resources:
   - network-policy.yaml
   - nativelink.yaml
   - worker.yaml
+  - worker-trusted.yaml
 
 configMapGenerator:
   - name: nativelink-config
     files:
       - server.json5
       - worker.json5
+      - worker-trusted.json5

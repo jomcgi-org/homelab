@@ -41,7 +41,7 @@ spec:
       port: 50052
       targetPort: grpc-trusted
 ---
-# Internal WorkerApi endpoint, reachable only from nativelink-worker pods.
+# Trusted WorkerApi endpoint, reachable only from nativelink-worker-trusted pods.
 apiVersion: v1
 kind: Service
 metadata:
@@ -56,6 +56,22 @@ spec:
     - name: worker-api
       port: 50061
       targetPort: worker-api
+---
+# Untrusted PR WorkerApi endpoint, reachable only from nativelink-worker pods.
+apiVersion: v1
+kind: Service
+metadata:
+  name: nativelink-pr-worker-api
+  namespace: nativelink
+  labels:
+    app.kubernetes.io/name: nativelink
+spec:
+  selector:
+    app.kubernetes.io/name: nativelink
+  ports:
+    - name: pr-worker-api
+      port: 50062
+      targetPort: pr-worker-api
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -104,6 +120,8 @@ spec:
               containerPort: 50052
             - name: worker-api
               containerPort: 50061
+            - name: pr-worker-api
+              containerPort: 50062
           readinessProbe:
             tcpSocket:
               port: grpc
