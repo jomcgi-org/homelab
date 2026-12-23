@@ -102,7 +102,7 @@ symbols that [`tla-manifest.toml`](tla-manifest.toml) anchors, and
 - A chat that starts in T3. T3 knows it as `t3-<uuid>`, and its bridge session
   `ate-<uuid>` gets a second thread.
 - Labels, groups, models, links and the history of a thread.
-- More than one conversation, and the import limits of `collectCandidates`.
+- More than one conversation, and the limits that leave out or delay an import.
 - Liveness: the model does not prove that a failed call succeeds in the end.
 
 ## Run

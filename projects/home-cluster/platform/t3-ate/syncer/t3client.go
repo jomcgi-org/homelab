@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"nhooyr.io/websocket"
@@ -25,8 +26,8 @@ import (
 // T3ClientConfig configures a local T3 Code WebSocket RPC client.
 type T3ClientConfig struct {
 	// Origin is the HTTP(S) origin of the T3 Code server (e.g. http://127.0.0.1:3773).
-	// When empty, DiscoverOrigin reads ~/.t3/userdata/server-runtime.json and falls
-	// back to http://127.0.0.1:3773.
+	// When empty, each RPC calls DiscoverT3Origin, because T3 can restart on
+	// another port.
 	Origin string
 	// T3Bin is the path to the local `t3` binary used to mint scoped bearer tokens
 	// when neither TokenFile nor TokenCmd is configured.
@@ -37,7 +38,8 @@ type T3ClientConfig struct {
 	TokenCmd string
 	// TokenTTL controls how long an auto-minted `t3 auth session issue` token stays valid.
 	TokenTTL time.Duration
-	// HTTPClient optionally overrides the HTTP client used for ticket requests.
+	// HTTPClient optionally overrides the HTTP client used for ticket requests
+	// and WebSocket handshakes.
 	HTTPClient *http.Client
 }
 
@@ -173,7 +175,7 @@ func importedSessionID(th ThreadShell, instanceID string) (string, bool) {
 
 // T3RPCClient calls T3 Code's Effect RPC endpoints over WebSocket.
 type T3RPCClient struct {
-	origin     string
+	origin     string // empty: DiscoverT3Origin
 	t3Bin      string
 	tokenFile  string
 	tokenCmd   string
@@ -190,12 +192,11 @@ type T3RPCClient struct {
 // NewT3RPCClient creates a T3 Code RPC client.
 func NewT3RPCClient(cfg T3ClientConfig) (*T3RPCClient, error) {
 	origin := strings.TrimRight(strings.TrimSpace(cfg.Origin), "/")
-	if origin == "" {
-		origin = DiscoverT3Origin()
-	}
-	u, err := url.Parse(origin)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("invalid T3 origin %q", origin)
+	if origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return nil, fmt.Errorf("invalid T3 origin %q", origin)
+		}
 	}
 
 	httpClient := cfg.HTTPClient
@@ -217,24 +218,29 @@ func NewT3RPCClient(cfg T3ClientConfig) (*T3RPCClient, error) {
 	}, nil
 }
 
-// DiscoverT3Origin reads ~/.t3/userdata/server-runtime.json if available, falling
-// back to http://127.0.0.1:3773.
+// DiscoverT3Origin reads userdata/server-runtime.json in T3's data directory
+// ($T3CODE_HOME or ~/.t3) if available, falling back to http://127.0.0.1:3773.
 func DiscoverT3Origin() string {
-	home, err := os.UserHomeDir()
-	if err == nil && home != "" {
-		raw, err := os.ReadFile(filepath.Join(home, ".t3", "userdata", "server-runtime.json"))
-		if err == nil {
-			var state struct {
-				Origin string `json:"origin"`
-				Port   int    `json:"port"`
+	home := strings.TrimSpace(os.Getenv("T3CODE_HOME"))
+	if home == "" {
+		home = "~/.t3"
+	}
+	if path, ok := strings.CutPrefix(home, "~/"); ok { // T3 expands it too.
+		user, _ := os.UserHomeDir()
+		home = filepath.Join(user, path)
+	}
+	raw, err := os.ReadFile(filepath.Join(home, "userdata", "server-runtime.json"))
+	if err == nil {
+		var state struct {
+			Origin string `json:"origin"`
+			Port   int    `json:"port"`
+		}
+		if json.Unmarshal(raw, &state) == nil {
+			if strings.TrimSpace(state.Origin) != "" {
+				return strings.TrimRight(strings.TrimSpace(state.Origin), "/")
 			}
-			if json.Unmarshal(raw, &state) == nil {
-				if strings.TrimSpace(state.Origin) != "" {
-					return strings.TrimRight(strings.TrimSpace(state.Origin), "/")
-				}
-				if state.Port > 0 {
-					return fmt.Sprintf("http://127.0.0.1:%d", state.Port)
-				}
+			if state.Port > 0 {
+				return fmt.Sprintf("http://127.0.0.1:%d", state.Port)
 			}
 		}
 	}
@@ -243,13 +249,16 @@ func DiscoverT3Origin() string {
 
 // ImportSession calls T3 Code's server.importAcpRegistrySession RPC.
 func (c *T3RPCClient) ImportSession(ctx context.Context, input ImportSessionInput) (*ImportSessionResult, error) {
-	raw, err := c.Call(ctx, "server.importAcpRegistrySession", input)
+	raw, err := c.exchange(ctx, slowRPCLimit, "server.importAcpRegistrySession", input, nil)
 	if err != nil {
 		return nil, err
 	}
 	var out ImportSessionResult
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, fmt.Errorf("decode importAcpRegistrySession result: %w", err)
+	}
+	if out.ThreadID == "" {
+		return nil, errors.New("importAcpRegistrySession answered without a thread")
 	}
 	return &out, nil
 }
@@ -265,7 +274,7 @@ func (c *T3RPCClient) RefreshProviders(ctx context.Context, instanceID string) e
 	if strings.TrimSpace(instanceID) != "" {
 		payload["instanceId"] = strings.TrimSpace(instanceID)
 	}
-	_, err := c.Call(ctx, "server.refreshProviders", payload)
+	_, err := c.exchange(ctx, slowRPCLimit, "server.refreshProviders", payload, nil)
 	return err
 }
 
@@ -288,76 +297,39 @@ func (c *T3RPCClient) ListProjectsThreads(ctx context.Context, projectIDs []stri
 		return nil, nil
 	}
 
-	conn, err := c.dialRPC(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		_ = conn.Close(websocket.StatusNormalClosure, "done")
-	}()
-
-	reqID := strconv.FormatUint(c.reqSeq.Add(1), 10)
-	reqFrame := map[string]any{
-		"_tag": "Request",
-		"id":   reqID,
-		"tag":  "orchestration.subscribeShell",
-		"payload": map[string]any{
-			"omitIdleSubagents": true,
-			"omitOlderSettled":  false,
-		},
-		"headers": []any{},
-	}
-	encoded, err := json.Marshal(reqFrame)
-	if err != nil {
-		return nil, fmt.Errorf("marshal subscribeShell request: %w", err)
-	}
-	if err := conn.Write(ctx, websocket.MessageText, encoded); err != nil {
-		return nil, fmt.Errorf("write subscribeShell request: %w", err)
-	}
-
-	for {
-		_, data, err := conn.Read(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("read subscribeShell response: %w", err)
+	var threads []ThreadShell
+	listed := false
+	_, err := c.exchange(ctx, rpcLimit, "orchestration.subscribeShell", map[string]any{
+		"omitIdleSubagents": true,
+		"omitOlderSettled":  false,
+	}, func(value json.RawMessage) (bool, error) {
+		var item struct {
+			Kind     string `json:"kind"`
+			Snapshot struct {
+				Threads []ThreadShell `json:"threads"`
+			} `json:"snapshot"`
 		}
-		msgs, err := decodeRPCMessages(data)
-		if err != nil {
-			continue
+		if err := json.Unmarshal(value, &item); err != nil {
+			return false, fmt.Errorf("decode thread list: %w", err)
 		}
-		for _, msg := range msgs {
-			if msg.RequestID != reqID {
-				continue
-			}
-			switch msg.Tag {
-			case "Chunk":
-				for _, val := range msg.Values {
-					var item struct {
-						Kind     string `json:"kind"`
-						Snapshot *struct {
-							Threads []ThreadShell `json:"threads"`
-						} `json:"snapshot"`
-					}
-					if err := json.Unmarshal(val, &item); err != nil {
-						continue
-					}
-					if item.Kind == "snapshot" && item.Snapshot != nil {
-						var filtered []ThreadShell
-						for _, th := range item.Snapshot.Threads {
-							if _, ok := wantProjects[th.ProjectID]; ok && th.ArchivedAt == nil {
-								filtered = append(filtered, th)
-							}
-						}
-						return filtered, nil
-					}
-				}
-			case "Exit":
-				if msg.Exit.Tag != "Success" {
-					return nil, fmt.Errorf("T3 RPC orchestration.subscribeShell failed: %s", compactError(msg.Exit.Cause))
-				}
-				return nil, nil
+		if item.Kind != "snapshot" {
+			return false, nil
+		}
+		if item.Snapshot.Threads == nil {
+			return false, errors.New("the snapshot has no thread list")
+		}
+		for _, th := range item.Snapshot.Threads {
+			if _, ok := wantProjects[th.ProjectID]; ok && th.ArchivedAt == nil {
+				threads = append(threads, th)
 			}
 		}
+		listed = true
+		return true, nil
+	})
+	if err == nil && !listed {
+		err = errors.New("T3 RPC orchestration.subscribeShell ended without a snapshot")
 	}
+	return threads, err
 }
 
 // RenameThread updates an existing thread's title via orchestration.dispatchCommand.
@@ -483,12 +455,16 @@ func (c *T3RPCClient) DeleteThread(ctx context.Context, threadID string) error {
 }
 
 func (c *T3RPCClient) dialRPC(ctx context.Context) (*websocket.Conn, error) {
+	origin := c.origin
+	if origin == "" {
+		origin = DiscoverT3Origin()
+	}
 	token, err := c.getBearerToken(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	wsURL, headers, err := c.resolveWebSocketTarget(ctx, token)
+	wsURL, headers, err := c.resolveWebSocketTarget(ctx, origin, token)
 	if err != nil {
 		// If a cached token was rejected, clear it and retry once.
 		if errors.Is(err, errUnauthorized) {
@@ -497,29 +473,48 @@ func (c *T3RPCClient) dialRPC(ctx context.Context) (*websocket.Conn, error) {
 			if err != nil {
 				return nil, err
 			}
-			wsURL, headers, err = c.resolveWebSocketTarget(ctx, token)
+			wsURL, headers, err = c.resolveWebSocketTarget(ctx, origin, token)
 		}
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-
-	conn, _, err := websocket.Dial(dialCtx, wsURL, &websocket.DialOptions{
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		HTTPClient: c.httpClient,
 		HTTPHeader: headers,
 	})
 	if err != nil {
+		// The text of a *url.Error has the whole URL, with the ticket.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
 		return nil, fmt.Errorf("dial T3 websocket %s: %w", sanitizeWSURL(wsURL), err)
 	}
-	conn.SetReadLimit(16 << 20)
+	conn.SetReadLimit(frameLimit)
 	return conn, nil
 }
+
+const (
+	rpcLimit = 30 * time.Second
+	// slowRPCLimit is for imports: T3 reads a session's history for up to 2 minutes.
+	slowRPCLimit = 3 * time.Minute
+	// frameLimit has room for a list of about 250,000 threads.
+	frameLimit = 256 << 20
+)
 
 // Call opens an authenticated WebSocket connection to T3 Code, executes one
 // Effect RPC request, and returns the raw JSON success value.
 func (c *T3RPCClient) Call(ctx context.Context, tag string, payload any) (json.RawMessage, error) {
+	return c.exchange(ctx, rpcLimit, tag, payload, nil)
+}
+
+// exchange is Call with a time limit. For a stream, onValue gets each value and
+// ends the exchange when it returns true.
+func (c *T3RPCClient) exchange(ctx context.Context, limit time.Duration, tag string, payload any, onValue func(json.RawMessage) (bool, error)) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
 	conn, err := c.dialRPC(ctx)
 	if err != nil {
 		return nil, err
@@ -545,26 +540,49 @@ func (c *T3RPCClient) Call(ctx context.Context, tag string, payload any) (json.R
 		return nil, fmt.Errorf("write RPC request %s: %w", tag, err)
 	}
 
-	for {
+	value, err := readAnswer(reqID, onValue, func() ([]byte, error) {
 		_, data, err := conn.Read(ctx)
+		return data, err
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err() // Read can report only that the connection closed.
+		}
+		return nil, fmt.Errorf("T3 RPC %s failed: %w", tag, err)
+	}
+	return value, nil
+}
+
+// readAnswer reads frames until the request ends. A frame that it cannot decode
+// can hold the answer, so the request fails there.
+func readAnswer(reqID string, onValue func(json.RawMessage) (bool, error), read func() ([]byte, error)) (json.RawMessage, error) {
+	for {
+		data, err := read()
 		if err != nil {
-			return nil, fmt.Errorf("read RPC response for %s: %w", tag, err)
+			return nil, err
 		}
 		msgs, err := decodeRPCMessages(data)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("decode frame: %w", err)
 		}
 		for _, msg := range msgs {
-			if msg.Tag != "Exit" {
+			switch {
+			case msg.Tag == "Defect" || msg.Tag == "ClientProtocolError":
+				// These frames name no request. T3 gives up the connection.
+				return nil, errors.New(compactError(data))
+			case msg.RequestID != reqID:
 				continue
-			}
-			if msg.RequestID != reqID {
-				continue
-			}
-			if msg.Exit.Tag == "Success" {
+			case msg.Tag == "Chunk" && onValue != nil:
+				for _, value := range msg.Values {
+					if done, err := onValue(value); done || err != nil {
+						return nil, err
+					}
+				}
+			case msg.Tag == "Exit" && msg.Exit.Tag != "Success":
+				return nil, errors.New(compactError(msg.Exit.Cause))
+			case msg.Tag == "Exit":
 				return msg.Exit.Value, nil
 			}
-			return nil, fmt.Errorf("T3 RPC %s failed: %s", tag, compactError(msg.Exit.Cause))
 		}
 	}
 }
@@ -582,8 +600,8 @@ func newCommandID() string {
 
 var errUnauthorized = errors.New("unauthorized")
 
-func (c *T3RPCClient) resolveWebSocketTarget(ctx context.Context, token string) (string, http.Header, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.origin+"/api/auth/websocket-ticket/rpc", bytes.NewReader([]byte("{}")))
+func (c *T3RPCClient) resolveWebSocketTarget(ctx context.Context, origin, token string) (string, http.Header, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/api/auth/websocket-ticket/rpc", bytes.NewReader([]byte("{}")))
 	if err != nil {
 		return "", nil, err
 	}
@@ -601,7 +619,7 @@ func (c *T3RPCClient) resolveWebSocketTarget(ctx context.Context, token string) 
 		return "", nil, fmt.Errorf("%w: HTTP %d from websocket-ticket endpoint", errUnauthorized, resp.StatusCode)
 	}
 
-	wsBase, err := httpToWSURL(c.origin + "/ws")
+	wsBase, err := httpToWSURL(origin + "/ws")
 	if err != nil {
 		return "", nil, err
 	}
@@ -693,11 +711,8 @@ func (c *T3RPCClient) mintLocalSessionToken(ctx context.Context) (string, error)
 	if c.tokenTTL < time.Minute {
 		ttlArg = "5m"
 	}
-	cmdCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-
-	cmd := exec.CommandContext(
-		cmdCtx,
+	token, err := runToken(
+		ctx,
 		t3Bin,
 		"auth", "session", "issue",
 		"--scope", "orchestration:read",
@@ -707,17 +722,10 @@ func (c *T3RPCClient) mintLocalSessionToken(ctx context.Context) (string, error)
 		"--label", "t3-ate-sync",
 		"--token-only",
 	)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("mint T3 session token via %q: %w (%s)", t3Bin, err, strings.TrimSpace(stderr.String()))
+	if err != nil {
+		return "", fmt.Errorf("mint T3 session token via %q: %w", t3Bin, err)
 	}
-	tok := strings.TrimSpace(stdout.String())
-	if tok == "" {
-		return "", fmt.Errorf("t3 auth session issue returned empty token")
-	}
-	return tok, nil
+	return token, nil
 }
 
 func (c *T3RPCClient) resolveT3Bin() string {
@@ -737,20 +745,37 @@ func (c *T3RPCClient) resolveT3Bin() string {
 }
 
 func runTokenCommand(ctx context.Context, command string) (string, error) {
-	cmdCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	token, err := runToken(ctx, "sh", "-c", command)
+	if err != nil {
+		return "", fmt.Errorf("t3 token command failed: %w", err)
+	}
+	return token, nil
+}
+
+// runToken returns the token that a command prints. A command that hangs ends
+// after 15 seconds, with its process group.
+func runToken(ctx context.Context, name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cmdCtx, "sh", "-c", command)
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("t3 token command failed: %w (%s)", err, strings.TrimSpace(stderr.String()))
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	// A child, such as an agent, can keep the output open after the command.
+	cmd.WaitDelay = time.Second
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		err = ctx.Err() // Run reports only the signal.
 	}
-	tok := strings.TrimSpace(stdout.String())
-	if tok == "" {
-		return "", errors.New("t3 token command returned empty token")
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+		return "", fmt.Errorf("%w (%s)", err, strings.TrimSpace(stderr.String()))
 	}
-	return tok, nil
+	token := strings.TrimSpace(stdout.String())
+	if token == "" {
+		return "", errors.New("no token in the output")
+	}
+	return token, nil
 }
 
 type rpcServerMessage struct {

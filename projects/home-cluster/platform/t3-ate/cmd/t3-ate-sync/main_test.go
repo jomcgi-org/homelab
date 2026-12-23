@@ -183,7 +183,9 @@ func TestMigrationKeepsEachConversation(t *testing.T) {
 	w.wantProjects("OLD")
 
 	w.change(func() { w.bridgeDown = true })
-	w.run(1, "--project-id", "NEW", "--migrate-from", "OLD")
+	if out := w.run(1, "--project-id", "NEW", "--migrate-from", "OLD"); strings.Count(out, "list bridge threads: ") != 1 {
+		t.Errorf("output %q, want the failed call once", out)
+	}
 	w.wantProjects()
 	w.change(func() { w.bridgeDown = false })
 	w.run(0, "--project-id", "NEW")

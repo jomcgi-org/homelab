@@ -224,6 +224,7 @@ func TestUnreadableActorKeepsItsThread(t *testing.T) {
 type incompleteImporter struct {
 	*fakeThreadManager
 	fails   bool
+	silent  bool // no error when it fails
 	refuses bool // to move a thread
 	pending map[string]bool
 	groups  map[string]string
@@ -233,7 +234,7 @@ func (m *incompleteImporter) ImportSession(ctx context.Context, in ImportSession
 	res, err := m.fakeThreadManager.ImportSession(ctx, in)
 	res.Imported = res.Imported || m.pending[res.ThreadID]
 	m.pending[res.ThreadID] = res.Imported && m.fails
-	if m.pending[res.ThreadID] {
+	if m.pending[res.ThreadID] && !m.silent {
 		return nil, errors.New("could not import the history")
 	}
 	return res, err
@@ -346,10 +347,10 @@ func TestActorOfABridgeSessionGetsNoThread(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted := &stubBridge{actors: []protocol.ActorSummary{actorRow("space", session.ActorName, "RUNNING")}}
-	for ownThreads, want := range map[bool]int{true: 0, false: 1} {
+	for _, ownThreads := range []bool{true, false} {
 		s := newTestSyncer(t, restarted, newFakeThreadManager("project", "ate"), func(c *Config) { c.IncludeOwnThreads = ownThreads })
-		if stats := syncOnce(t, s); stats.Imported != want {
-			t.Errorf("--include-own-threads=%v: stats %+v, want %d imports of %s", ownThreads, stats, want, session.ActorName)
+		if stats := syncOnce(t, s); stats != (SyncStats{}) {
+			t.Errorf("--include-own-threads=%v: stats %+v, want no import of %s", ownThreads, stats, session.ActorName)
 		}
 	}
 }
@@ -378,9 +379,10 @@ func TestPassEndsWithoutAList(t *testing.T) {
 			actors:    []protocol.ActorSummary{actorRow("space", "new", "RUNNING")},
 			threadErr: fail.sessions, actorErr: fail.actors,
 		}
-		_, err := newTestSyncer(t, bridge, mgr, nil).SyncOnce(context.Background())
-		if err == nil || err.Error() != want {
-			t.Errorf("error %v, want %s", err, want)
+		var log bytes.Buffer
+		_, err := newTestSyncer(t, bridge, mgr, func(c *Config) { c.LogOut = &log }).SyncOnce(context.Background())
+		if err == nil || log.String() != "t3-ate-sync: "+want+"\n" {
+			t.Errorf("error %v, log %q, want %s", err, log.String(), want)
 		}
 		if len(mgr.importCalls)+len(mgr.settleCalls)+len(mgr.renames) != 0 {
 			t.Errorf("%s: the pass went on", want)

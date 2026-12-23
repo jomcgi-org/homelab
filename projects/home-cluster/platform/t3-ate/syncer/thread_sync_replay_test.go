@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/acp"
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
@@ -343,6 +345,7 @@ var (
 // pass runs SyncOnce. A crash starts the daemon again from the state file.
 func pass(during calls) replayStep {
 	return replayStep{"pass", func(r *syncReplay) {
+		time.Sleep(maxRetry) // No failed import waits longer.
 		r.calls = maps.Clone(during)
 		r.row, r.open, r.unread, r.failed = "missing", false, false, 0
 		defer func() {
@@ -507,7 +510,7 @@ func TestThreadSyncModelReplay(t *testing.T) {
 			want: "active",
 		},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		replay := func(t *testing.T) {
 			r := &syncReplay{
 				t: t, path: filepath.Join(t.TempDir(), "state", "project.json"), titles: tc.titles,
 				t3: newFakeThreadManager("project", replayInstance), actor: tc.actor, session: tc.session, choice: "cleared",
@@ -545,6 +548,7 @@ func TestThreadSyncModelReplay(t *testing.T) {
 			if got != tc.want {
 				t.Errorf("at the end: %q, want %q", got, tc.want)
 			}
-		})
+		}
+		t.Run(tc.name, func(t *testing.T) { synctest.Test(t, replay) })
 	}
 }
