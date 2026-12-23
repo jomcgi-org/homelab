@@ -88,8 +88,6 @@ func simulate(t *testing.T, n int, test func(t *testing.T, w *world)) {
 		for i := range data.Walks {
 			data.Walks[i] = walk{ID: strconv.Itoa(i), Lat: 56 + float64(i%100)/100, Lon: -4, Duration: 2}
 		}
-		// One route of the list keeps restoreLost out of these runs.
-		data.Walks[0].URL = lostRoutes[0].URL
 		var body bytes.Buffer
 		if err := encode(&body, data, time.Now()); err != nil {
 			t.Fatal(err)
