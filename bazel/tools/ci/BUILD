@@ -196,6 +196,13 @@ sh_test(
 )
 
 sh_test(
+    name = "shellcheck_test_test",
+    srcs = ["shellcheck_test_test.sh"],
+    args = ["$(rootpath shellcheck_test.sh)"],
+    data = ["shellcheck_test.sh"],
+)
+
+sh_test(
     name = "merge_preview_test",
     srcs = ["merge_preview_test.sh"],
     data = [
