@@ -3,6 +3,7 @@ package discord
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -39,6 +40,7 @@ const (
 	defaultResumeColdStartMax = 90 * time.Second
 	defaultResumeRetryBackoff = 2 * time.Second
 	defaultStreamRetries      = 3
+	defaultActorPoll          = 5 * time.Second
 	maxArtifactsRespBytes     = 64 * 1024
 )
 
@@ -190,12 +192,10 @@ type DirectATERunner struct {
 	ResumeRetryBackoff time.Duration
 	StreamRetries      int
 	RetryBackoff       time.Duration
-	SessionPrefix      string
-	Log                *slog.Logger
-
-	mu    sync.Mutex
-	known map[string]string
-	gen   map[string]int
+	// ActorPoll is how often a turn checks that its actor still runs.
+	ActorPoll     time.Duration
+	SessionPrefix string
+	Log           *slog.Logger
 }
 
 type directATEStateless struct {
@@ -211,54 +211,18 @@ func (r *DirectATERunner) Stateless() Agent {
 	return directATEStateless{r: r}
 }
 
-// Session returns a deterministic session identifier for key and reports whether
-// this process has seen key before.
+// Session names key's turns. It is always fresh: each turn has a new actor,
+// which holds nothing of an earlier turn.
 func (r *DirectATERunner) Session(_ context.Context, key string) (OperatorSession, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.known == nil {
-		r.known = map[string]string{}
-	}
-	if ctxID, ok := r.known[key]; ok {
-		return OperatorSession{ContextID: ctxID, Fresh: false}, nil
-	}
-	ctxID := r.sessionID(key, r.gen[key])
-	r.known[key] = ctxID
-	return OperatorSession{ContextID: ctxID, Fresh: true}, nil
+	return OperatorSession{ContextID: r.sessionID(key), Fresh: true}, nil
 }
 
-// Forget removes key from the cached session map so its next turn starts fresh.
-func (r *DirectATERunner) Forget(key string) {
-	r.mu.Lock()
-	delete(r.known, key)
-	r.mu.Unlock()
-}
-
-// Turn runs a turn in key's persistent direct-ATE session and streams incremental
-// output to any progress callback attached to ctx.
+// Turn runs one of key's turns.
 func (r *DirectATERunner) Turn(ctx context.Context, key, messageID, prompt string, images ...TurnImage) (string, error) {
-	s, err := r.Session(ctx, key)
-	if err != nil {
-		return "", err
-	}
-	answer, err := r.runTurn(ctx, s.ContextID, messageID, prompt, images)
-	if ContentBlocked(err) {
-		r.advanceGeneration(key)
-	}
-	return answer, err
+	return r.runTurn(ctx, r.sessionID(key), messageID, prompt, images)
 }
 
-func (r *DirectATERunner) advanceGeneration(key string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.gen == nil {
-		r.gen = map[string]int{}
-	}
-	r.gen[key]++
-	delete(r.known, key)
-}
-
-func (r *DirectATERunner) sessionID(key string, gen int) string {
+func (r *DirectATERunner) sessionID(key string) string {
 	prefix := strings.TrimSpace(r.SessionPrefix)
 	if prefix == "" {
 		prefix = strings.TrimSpace(r.Pool.Pool)
@@ -266,10 +230,7 @@ func (r *DirectATERunner) sessionID(key string, gen int) string {
 	if prefix == "" {
 		prefix = "bosun"
 	}
-	if gen <= 0 {
-		return fmt.Sprintf("bosun-%s-%s", prefix, key)
-	}
-	return fmt.Sprintf("bosun-%s-%s-g%d", prefix, key, gen)
+	return fmt.Sprintf("bosun-%s-%s", prefix, key)
 }
 
 func (r *DirectATERunner) templateName() string {
@@ -382,16 +343,15 @@ func (r *DirectATERunner) httpClient() *http.Client {
 	return &http.Client{Timeout: 30 * time.Second}
 }
 
+// directATETurnID names one attempt at a message. factory-artifacts keeps a
+// turn's grant after its end, so another attempt needs another ID.
 func directATETurnID(pool, messageID string) string {
 	cleanPool := sanitizeIDPart(pool)
 	if cleanPool == "" {
 		cleanPool = "bosun"
 	}
-	cleanMsg := sanitizeIDPart(messageID)
-	if cleanMsg == "" {
-		cleanMsg = fmt.Sprintf("%d", time.Now().UnixNano())
-	}
-	return "bosun-" + cleanPool + "-" + cleanMsg
+	attempt := strings.ToLower(rand.Text()[:8])
+	return "bosun-" + cleanPool + "-" + sanitizeIDPart(messageID) + "-" + attempt
 }
 
 func directATEActorName(turnID string) string {
@@ -421,13 +381,19 @@ type directATEReserveRequest struct {
 	Role          string               `json:"role"`
 	OutputPrefix  string               `json:"output_prefix"`
 	Assignment    *directATEAssignment `json:"assignment,omitempty"`
+	// The broker refuses a model call outside these limits.
+	ModelAllowlist   []string `json:"model_allowlist"`
+	MaxSpendMicros   int64    `json:"max_spend_micros"`
+	ExpiresInSeconds int64    `json:"expires_in_seconds"`
 }
 
 type directATEAssignment struct {
-	Prompt      string            `json:"prompt,omitempty"`
-	SessionID   string            `json:"session_id,omitempty"`
-	Interactive bool              `json:"interactive,omitempty"`
-	Env         map[string]string `json:"env,omitempty"`
+	CLI                string            `json:"cli"`
+	Model              string            `json:"model"`
+	Command            []string          `json:"command"`
+	Env                map[string]string `json:"env,omitempty"`
+	Interactive        bool              `json:"interactive,omitempty"`
+	MaxLifetimeSeconds int               `json:"max_lifetime_seconds"`
 }
 
 func (r *DirectATERunner) runTurn(ctx context.Context, sessionID, messageID, prompt string, images []TurnImage) (string, error) {
@@ -449,53 +415,49 @@ func (r *DirectATERunner) runTurn(ctx context.Context, sessionID, messageID, pro
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	assignment, err := r.Pool.assignment(prompt, timeout)
+	if err != nil {
+		return "", err
+	}
+	if record, ok := ctx.Value(turnRecordKey{}).(*turnRecord); ok {
+		record.model = assignment.Model
+	}
 	turnID := directATETurnID(poolName, messageID)
 	actorName := directATEActorName(turnID)
 	workflowID := sessionID
 	if workflowID == "" {
 		workflowID = turnID
 	}
-
-	var assignEnv map[string]string
-	if r.Pool.HermesCheckpoint {
-		assignEnv = map[string]string{"BOSUN_HERMES_CHECKPOINT": "true"}
-	}
 	role := strings.TrimSpace(r.Pool.Class)
 	if role == "" {
 		role = "interactive"
 	}
 
+	// This runs after the actor's delete, and ends its access in any case. A
+	// grant can exist although its reservation failed.
+	defer r.revokeGrantBestEffort(turnID, "turn_ended")
 	if err := r.reserveGrant(ctx, directATEReserveRequest{
-		TurnID:        turnID,
-		WorkflowID:    workflowID,
-		TurnSeq:       1,
-		Atespace:      atespace,
-		PoolNamespace: atespace,
-		PoolName:      poolName,
-		ActorName:     actorName,
-		Generation:    1,
-		Role:          role,
-		OutputPrefix:  "turns/" + turnID,
-		Assignment: &directATEAssignment{
-			Prompt:      prompt,
-			SessionID:   sessionID,
-			Interactive: true,
-			Env:         assignEnv,
-		},
+		TurnID:           turnID,
+		WorkflowID:       workflowID,
+		TurnSeq:          1,
+		Atespace:         atespace,
+		PoolNamespace:    atespace,
+		PoolName:         poolName,
+		ActorName:        actorName,
+		Generation:       1,
+		Role:             role,
+		OutputPrefix:     "turns/" + turnID,
+		Assignment:       assignment,
+		ModelAllowlist:   []string{assignment.Model},
+		MaxSpendMicros:   turnMaxSpend,
+		ExpiresInSeconds: int64((timeout + grantMargin) / time.Second),
 	}); err != nil {
-		return "", err
+		return "", &AgentUnavailable{Step: "turn not reserved", Err: err}
 	}
-
-	completed := false
-	defer func() {
-		if !completed {
-			r.revokeGrantBestEffort(turnID, "turn_incomplete")
-		}
-	}()
 
 	for i, img := range images {
 		if err := r.putInput(ctx, turnID, fmt.Sprintf("image-%d", i), img.MediaType, img.Data); err != nil {
-			return "", err
+			return "", &AgentUnavailable{Step: "image not stored", Err: err}
 		}
 	}
 
@@ -512,39 +474,25 @@ func (r *DirectATERunner) runTurn(ctx context.Context, sessionID, messageID, pro
 			},
 		},
 	})
-	if status.Code(err) == codes.AlreadyExists {
-		actor, err = r.ATEClient.GetActor(ateCtx, &ateapi.GetActorRequest{
-			Actor: &ateapi.ObjectRef{
-				Atespace: atespace,
-				Name:     actorName,
-			},
-		})
-	}
 	if err != nil {
-		return "", fmt.Errorf("discord: create actor %s/%s: %w", atespace, actorName, err)
+		return "", &AgentUnavailable{Step: "actor not created", Err: err}
 	}
 	actorUID := strings.TrimSpace(actor.GetMetadata().GetUid())
 	if actorUID == "" {
-		return "", fmt.Errorf("discord: create actor %s/%s returned empty uid", atespace, actorName)
+		return "", &AgentUnavailable{Step: "actor not created", Err: fmt.Errorf("%s/%s has no uid", atespace, actorName)}
 	}
 	defer r.deleteActorBestEffort(atespace, actorName, actorUID)
 
 	if err := r.ensureActorEgressPolicy(ateCtx, atespace, actorName); err != nil {
-		return "", err
+		return "", &AgentUnavailable{Step: "egress policy not set", Err: err}
 	}
 	if err := r.activateGrant(ctx, turnID, actorName, actorUID); err != nil {
-		return "", err
+		return "", &AgentUnavailable{Step: "turn not activated", Err: err}
 	}
 	if err := r.resumeActorWithRetry(ateCtx, atespace, actorName); err != nil {
-		return "", err
+		return "", &AgentUnavailable{Step: "actor not started", Err: err}
 	}
-
-	answer, err := r.consumeTurnStream(ctx, atespace, actorName, turnID)
-	if err != nil {
-		return "", err
-	}
-	completed = true
-	return answer, nil
+	return r.consumeTurnStream(ctx, atespace, actorName, turnID)
 }
 
 func (r *DirectATERunner) resumeActorWithRetry(ateCtx context.Context, atespace, actorName string) error {
@@ -674,15 +622,14 @@ func (r *DirectATERunner) ensureActorEgressPolicy(ateCtx context.Context, atespa
 			Rules: rules,
 		},
 	})
-	if status.Code(err) == codes.AlreadyExists {
-		return nil
-	}
 	if err != nil {
 		return fmt.Errorf("discord: create actor egress policy %s/%s: %w", atespace, actorName, err)
 	}
 	return nil
 }
 
+// consumeTurnStream reads the turn's events until its command is done, and
+// returns the answer.
 func (r *DirectATERunner) consumeTurnStream(ctx context.Context, atespace, actorName, turnID string) (string, error) {
 	retries := r.StreamRetries
 	if retries <= 0 {
@@ -692,127 +639,65 @@ func (r *DirectATERunner) consumeTurnStream(ctx context.Context, atespace, actor
 	if backoff <= 0 {
 		backoff = time.Second
 	}
-	progress := progressOf(ctx)
-	record, _ := ctx.Value(turnRecordKey{}).(*turnRecord)
-
-	var (
-		text        strings.Builder
-		lastEventID int64
-		usage       stream.Usage
-		errMessage  string
-		done        bool
-	)
-
-	onEvent := func(ev stream.Event) error {
-		switch ev.Type {
-		case "text":
-			text.WriteString(ev.Text)
-			if progress != nil {
-				progress(text.String())
-			}
-		case "usage":
-			var u stream.Usage
-			if len(ev.Payload) > 0 && json.Unmarshal(ev.Payload, &u) == nil {
-				usage.InputTokens += u.InputTokens
-				usage.OutputTokens += u.OutputTokens
-				usage.CachedTokens += u.CachedTokens
-			}
-		case "error":
-			errMessage = extractStreamError(ev)
-		}
-		return nil
-	}
-
-	var lastErr error
-	for attempt := 0; attempt <= retries; attempt++ {
-		summary, err := r.Stream.Consume(ctx, turnID, lastEventID, onEvent)
-		if summary.LastEventID > lastEventID {
-			lastEventID = summary.LastEventID
-		}
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	go r.watchActor(ctx, stop, atespace, actorName)
+	var out turnOutput
+	var lastEventID int64
+	for attempt := 0; ; attempt++ {
+		summary, err := r.Stream.Consume(ctx, turnID, lastEventID, out.add)
 		if summary.Done {
-			done = true
-			lastErr = nil
-			break
-		}
-		if errMessage != "" {
-			lastErr = nil
-			break
+			if record, ok := ctx.Value(turnRecordKey{}).(*turnRecord); ok {
+				record.tokens = out.tokens()
+			}
+			return out.answer()
 		}
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return "", context.Cause(ctx)
 		}
-		if actorErr := r.checkActorTerminal(ctx, atespace, actorName); actorErr != nil {
-			return "", actorErr
-		}
-		lastErr = err
 		if attempt == retries {
-			break
-		}
-		if sleepErr := sleep(ctx, backoff); sleepErr != nil {
-			return "", sleepErr
-		}
-	}
-
-	if record != nil {
-		record.stream = "live"
-		if usage.InputTokens > 0 {
-			record.tokens = append(record.tokens, slog.Int64("input_tokens", usage.InputTokens))
-		}
-		if usage.OutputTokens > 0 {
-			record.tokens = append(record.tokens, slog.Int64("output_tokens", usage.OutputTokens))
-		}
-	}
-
-	if errMessage != "" {
-		return "", &TurnFailure{State: kagent.StateFailed, Message: errMessage}
-	}
-	if lastErr != nil {
-		return "", lastErr
-	}
-	if !done {
-		return "", &TurnFailure{State: kagent.StateFailed, Message: "stream ended before done event"}
-	}
-	return strings.TrimSpace(text.String()), nil
-}
-
-func extractStreamError(ev stream.Event) string {
-	if msg := strings.TrimSpace(ev.Text); msg != "" {
-		return msg
-	}
-	if len(ev.Payload) > 0 {
-		var p struct {
-			Error   string `json:"error"`
-			Message string `json:"message"`
-			Reason  string `json:"reason"`
-		}
-		if json.Unmarshal(ev.Payload, &p) == nil {
-			for _, candidate := range []string{p.Reason, p.Message, p.Error} {
-				if v := strings.TrimSpace(candidate); v != "" {
-					return v
-				}
+			if err == nil {
+				err = errors.New("the event stream ended early")
 			}
+			return "", &AgentUnavailable{Step: "answer not received", Err: err}
 		}
+		lastEventID = max(lastEventID, summary.LastEventID)
+		_ = sleep(ctx, backoff) // Consume returns when ctx has ended.
 	}
-	return "turn failed"
 }
 
-func (r *DirectATERunner) checkActorTerminal(ctx context.Context, atespace, actorName string) error {
+// watchActor stops the turn when its actor has ended. factory-artifacts cannot
+// tell: it keeps the event stream of a dead actor open.
+func (r *DirectATERunner) watchActor(ctx context.Context, stop context.CancelCauseFunc, atespace, actorName string) {
+	poll := r.ActorPoll
+	if poll <= 0 {
+		poll = defaultActorPoll
+	}
+	for sleep(ctx, poll) == nil {
+		if err := r.actorEnded(ctx, atespace, actorName); err != nil {
+			_ = sleep(ctx, poll) // Its last events can still arrive.
+			stop(err)
+			return
+		}
+	}
+}
+
+// actorEnded says how the actor ended, or nil when it did not or nobody knows.
+func (r *DirectATERunner) actorEnded(ctx context.Context, atespace, actorName string) error {
 	ateCtx := metadata.AppendToOutgoingContext(ctx, atePreviewHeader, "true")
 	actor, err := r.ATEClient.GetActor(ateCtx, &ateapi.GetActorRequest{
 		Actor: &ateapi.ObjectRef{Atespace: atespace, Name: actorName},
 	})
-	if err != nil {
-		return nil
-	}
 	st := actor.GetStatus()
-	if st.GetState() == ateapi.ActorState_ACTOR_STATE_CRASHED {
-		return &TurnFailure{State: kagent.StateFailed, Message: "actor crashed before turn completed"}
-	}
-	if st.GetFork() != nil && st.GetFork().GetExitTime() != nil {
-		return &TurnFailure{
-			State:   kagent.StateFailed,
-			Message: fmt.Sprintf("actor exited (code=%d) before turn completed", st.GetFork().GetExitCode()),
-		}
+	switch {
+	case status.Code(err) == codes.NotFound: // Substrate deletes an actor that exited.
+		return &AgentUnavailable{Step: "actor exited", Err: err}
+	case err != nil:
+		return nil
+	case st.GetState() == ateapi.ActorState_ACTOR_STATE_CRASHED:
+		return &AgentUnavailable{Step: "actor crashed", Err: errors.New("before the turn was done")}
+	case st.GetFork().GetExitTime() != nil:
+		return &AgentUnavailable{Step: "actor exited", Err: fmt.Errorf("code %d before the turn was done", st.GetFork().GetExitCode())}
 	}
 	return nil
 }

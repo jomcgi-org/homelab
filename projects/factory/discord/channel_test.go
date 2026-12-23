@@ -45,7 +45,7 @@ func bosunSaid(id string, min int) HistoryMessage {
 // promptData is the JSON value of a turn's prompt.
 func promptData(t *testing.T, prompt string) map[string]json.RawMessage {
 	t.Helper()
-	_, raw, ok := strings.Cut(prompt, "\n\n")
+	_, raw, ok := strings.Cut(strings.TrimPrefix(prompt, SeedNote+"\n\n"), "\n\n")
 	if !ok {
 		t.Fatalf("prompt has no JSON: %s", prompt)
 	}
@@ -108,23 +108,26 @@ func TestATurnAfterTheChannelWasRetainedStillGetsTheFriendsMessages(t *testing.T
 	}
 }
 
-func TestLinesStopAtBosunsLastMessageAndAreOldestFirst(t *testing.T) {
-	agent := &fakeAgent{answer: "ok"}
-	b, _, _ := ingestBridge(agent)
+func TestASessionsLinesStopAtBosunsLastMessageAndAreOldestFirst(t *testing.T) {
+	agent := &fakeSessionAgent{}
+	b, _, _ := ingestBridge(&fakeAgent{})
+	b.Servers = map[string]SessionAgent{guild: agent}
+	answer := bosunSaid("13", 3)
+	answer.Components[0].Content = strings.Repeat("a", maxOwnChars+1)
 	b.History = &channelHistory{msgs: []HistoryMessage{
 		said("15", "cat", "newest", 5),
 		said("14", "dave", "middle", 4),
-		bosunSaid("13", 3),
+		answer,
 		said("12", "dave", "before Bosun answered", 2),
 	}}
 	b.Turn(context.Background(), tagged("20", "summary?"))
-	got := texts(sinceLines(t, lastPrompt(agent)))
-	if want := []string{"Bosun (you): an earlier answer", "dave: middle", "cat: newest"}; fmt.Sprint(got) != fmt.Sprint(want) {
+	got := texts(sinceLines(t, agent.prompts[0]))
+	if want := []string{"Bosun (you): " + strings.Repeat("a", maxOwnChars) + "…", "dave: middle", "cat: newest"}; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("lines = %q, want %q", got, want)
 	}
 }
 
-func TestLinesAreCappedNewestKept(t *testing.T) {
+func TestASessionsLinesAreCappedNewestKept(t *testing.T) {
 	page := func(n int, bosunAt int, text func(int) string) []HistoryMessage {
 		var out []HistoryMessage
 		for i := 0; i < n; i++ {
@@ -153,11 +156,12 @@ func TestLinesAreCappedNewestKept(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			agent := &fakeAgent{answer: "ok"}
-			b, _, _ := ingestBridge(agent)
+			agent := &fakeSessionAgent{}
+			b, _, _ := ingestBridge(&fakeAgent{})
+			b.Servers = map[string]SessionAgent{guild: agent}
 			b.History = &channelHistory{msgs: c.msgs}
 			b.Turn(context.Background(), tagged("2000", "hi"))
-			lines := sinceLines(t, lastPrompt(agent))
+			lines := sinceLines(t, agent.prompts[0])
 			if len(lines) != c.lines {
 				t.Fatalf("%d lines, want %d", len(lines), c.lines)
 			}

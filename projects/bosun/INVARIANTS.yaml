@@ -43,3 +43,9 @@ invariants:
   - projects/bosun/deploy/values.yaml
   test: //projects/bosun/chart:chart_test
   state: live
+- id: HOME-2535-1
+  statement: A Bosun turn gives its model none of Claude Code's built-in tools and attaches no file that its prompt names, so Discord text cannot reach a shell, a file or the web.
+  mechanism:
+  - projects/factory/discord/direct_ate_turn.go
+  test: //projects/factory/discord:discord_test
+  state: live

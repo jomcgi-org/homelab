@@ -8,14 +8,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/json"
 	"encoding/pem"
-	"fmt"
-	"io"
-	"log/slog"
 	"math/big"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,23 +22,26 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	"github.com/jomcgi/homelab/projects/bosun/stream"
 	"github.com/jomcgi/homelab/projects/factory/run/ateapi"
 )
 
 type fakeATEControl struct {
 	ateapi.ControlClient
 
-	mu                 sync.Mutex
-	createdActors      []*ateapi.CreateActorRequest
-	createdPolicies    []*ateapi.CreateActorEgressPolicyRequest
-	resumedActors      []*ateapi.ResumeActorRequest
-	deletedActors      []*ateapi.DeleteActorRequest
-	sawPreviewHeader   bool
-	actorUID           string
-	getActorState      ateapi.ActorState
-	egressAlreadyExist bool
-	resumeErrors       []error
+	mu               sync.Mutex
+	createdActors    []*ateapi.CreateActorRequest
+	createdPolicies  []*ateapi.CreateActorEgressPolicyRequest
+	resumedActors    []*ateapi.ResumeActorRequest
+	deletedActors    []*ateapi.DeleteActorRequest
+	sawPreviewHeader bool
+	actorUID         string
+	actorStatus      *ateapi.ActorStatus // What GetActor finds; nil runs.
+	getError         error
+	createError      error
+	policyError      error
+	resumeErrors     []error
+	onGet            func()
+	onDelete         func()
 }
 
 func (f *fakeATEControl) recordMeta(ctx context.Context) {
@@ -59,6 +56,9 @@ func (f *fakeATEControl) CreateActor(ctx context.Context, in *ateapi.CreateActor
 	defer f.mu.Unlock()
 	f.recordMeta(ctx)
 	f.createdActors = append(f.createdActors, in)
+	if f.createError != nil {
+		return nil, f.createError
+	}
 	uid := f.actorUID
 	if uid == "" {
 		uid = "uid-123"
@@ -77,10 +77,7 @@ func (f *fakeATEControl) CreateActorEgressPolicy(ctx context.Context, in *ateapi
 	defer f.mu.Unlock()
 	f.recordMeta(ctx)
 	f.createdPolicies = append(f.createdPolicies, in)
-	if f.egressAlreadyExist {
-		return nil, status.Error(codes.AlreadyExists, "already exists")
-	}
-	return in.GetEgressPolicy(), nil
+	return in.GetEgressPolicy(), f.policyError
 }
 
 func (f *fakeATEControl) ResumeActor(ctx context.Context, in *ateapi.ResumeActorRequest, _ ...grpc.CallOption) (*ateapi.ResumeActorResponse, error) {
@@ -106,9 +103,15 @@ func (f *fakeATEControl) ResumeActor(ctx context.Context, in *ateapi.ResumeActor
 func (f *fakeATEControl) GetActor(_ context.Context, in *ateapi.GetActorRequest, _ ...grpc.CallOption) (*ateapi.Actor, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	st := f.getActorState
-	if st == ateapi.ActorState_ACTOR_STATE_UNSPECIFIED {
-		st = ateapi.ActorState_ACTOR_STATE_RUNNING
+	if f.onGet != nil {
+		f.onGet()
+	}
+	if f.getError != nil {
+		return nil, f.getError
+	}
+	st := f.actorStatus
+	if st == nil {
+		st = &ateapi.ActorStatus{State: ateapi.ActorState_ACTOR_STATE_RUNNING}
 	}
 	return &ateapi.Actor{
 		Metadata: &ateapi.ResourceMetadata{
@@ -116,7 +119,7 @@ func (f *fakeATEControl) GetActor(_ context.Context, in *ateapi.GetActorRequest,
 			Name:     in.GetActor().GetName(),
 			Uid:      f.actorUID,
 		},
-		Status: &ateapi.ActorStatus{State: st},
+		Status: st,
 	}, nil
 }
 
@@ -125,6 +128,9 @@ func (f *fakeATEControl) DeleteActor(ctx context.Context, in *ateapi.DeleteActor
 	defer f.mu.Unlock()
 	f.recordMeta(ctx)
 	f.deletedActors = append(f.deletedActors, in)
+	if f.onDelete != nil {
+		f.onDelete()
+	}
 	return &ateapi.Actor{}, nil
 }
 
@@ -145,231 +151,6 @@ func writeTestToken(t *testing.T, tok string) string {
 		t.Fatal(err)
 	}
 	return p
-}
-
-func TestDirectATERunnerStreamsAndCleansUp(t *testing.T) {
-	var mu sync.Mutex
-	var calls []string
-	var reserved directATEReserveRequest
-	var stagedImage []byte
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer art-token" {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		mu.Lock()
-		calls = append(calls, r.Method+" "+r.URL.Path)
-		mu.Unlock()
-
-		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/internal/v1/grants/reserve":
-			if err := json.NewDecoder(r.Body).Decode(&reserved); err != nil {
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"turn_id":"` + reserved.TurnID + `"}`))
-		case r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/inputs/image-0"):
-			stagedImage, _ = io.ReadAll(r.Body)
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"name":"image-0"}`))
-		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/activate"):
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{}`))
-		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/stream"):
-			w.Header().Set("Content-Type", "text/event-stream")
-			flusher, _ := w.(http.Flusher)
-			_, _ = fmt.Fprint(w, "id: 1\nevent: text\ndata: {\"id\":1,\"type\":\"text\",\"text\":\"Hello \"}\n\n")
-			flusher.Flush()
-			_, _ = fmt.Fprint(w, "id: 2\nevent: text\ndata: {\"id\":2,\"type\":\"text\",\"text\":\"Bosun!\"}\n\n")
-			flusher.Flush()
-			_, _ = fmt.Fprint(w, "id: 3\nevent: usage\ndata: {\"id\":3,\"type\":\"usage\",\"payload\":{\"input_tokens\":42,\"output_tokens\":17}}\n\n")
-			flusher.Flush()
-			_, _ = fmt.Fprint(w, "id: 4\nevent: done\ndata: {\"id\":4,\"type\":\"done\"}\n\n")
-			flusher.Flush()
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer srv.Close()
-
-	tokFile := writeTestToken(t, "art-token")
-	sc, err := stream.NewClient(srv.URL, tokFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fakeATE := &fakeATEControl{actorUID: "uid-bosun-1"}
-	runner := &DirectATERunner{
-		Pool: DirectAtePool{
-			Atespace:         "discord-1501965852042330302",
-			Pool:             "homelab",
-			Class:            "interactive",
-			HermesCheckpoint: true,
-		},
-		ATEClient: fakeATE,
-		Stream:    sc,
-		Log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
-	}
-
-	var previews []string
-	rec := &turnRecord{}
-	ctx := context.WithValue(context.Background(), turnRecordKey{}, rec)
-	ctx = withProgress(ctx, func(s string) { previews = append(previews, s) })
-
-	ans, err := runner.Turn(ctx, "chan-1", "msg-99", "hello?", TurnImage{Data: []byte("pngdata"), MediaType: "image/png", Filename: "a.png"})
-	if err != nil {
-		t.Fatalf("Turn() error = %v", err)
-	}
-	if ans != "Hello Bosun!" {
-		t.Fatalf("Turn() = %q, want %q", ans, "Hello Bosun!")
-	}
-	if len(previews) != 2 || previews[0] != "Hello " || previews[1] != "Hello Bosun!" {
-		t.Errorf("previews = %v", previews)
-	}
-	if rec.stream != "live" || len(rec.tokens) != 2 {
-		t.Errorf("turnRecord = %+v", rec)
-	}
-	if string(stagedImage) != "pngdata" {
-		t.Errorf("stagedImage = %q", stagedImage)
-	}
-	if reserved.Atespace != "discord-1501965852042330302" || reserved.PoolName != "homelab" || reserved.Assignment.Env["BOSUN_HERMES_CHECKPOINT"] != "true" {
-		t.Errorf("reserved = %+v", reserved)
-	}
-	if !fakeATE.sawPreviewHeader {
-		t.Error("expected ate-preview-allowed header on gRPC calls")
-	}
-	if len(fakeATE.createdActors) != 1 || len(fakeATE.createdPolicies) != 1 || len(fakeATE.resumedActors) != 1 || len(fakeATE.deletedActors) != 1 {
-		t.Fatalf("ATE calls: create=%d policy=%d resume=%d delete=%d",
-			len(fakeATE.createdActors), len(fakeATE.createdPolicies), len(fakeATE.resumedActors), len(fakeATE.deletedActors))
-	}
-	if fakeATE.deletedActors[0].GetOptions().GetUid() != "uid-bosun-1" {
-		t.Errorf("delete UID = %q, want uid-bosun-1", fakeATE.deletedActors[0].GetOptions().GetUid())
-	}
-}
-
-func TestDirectATERunnerResumesSSEOnDrop(t *testing.T) {
-	var mu sync.Mutex
-	var lastIDs []string
-	attempt := 0
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodPost:
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{}`))
-		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/stream"):
-			mu.Lock()
-			attempt++
-			cur := attempt
-			lastIDs = append(lastIDs, r.Header.Get("Last-Event-ID"))
-			mu.Unlock()
-
-			w.Header().Set("Content-Type", "text/event-stream")
-			if cur == 1 {
-				_, _ = fmt.Fprint(w, "id: 1\nevent: text\ndata: {\"id\":1,\"type\":\"text\",\"text\":\"part1 \"}\n\n")
-				return // drop before done
-			}
-			_, _ = fmt.Fprint(w, "id: 2\nevent: text\ndata: {\"id\":2,\"type\":\"text\",\"text\":\"part2\"}\n\n")
-			_, _ = fmt.Fprint(w, "id: 3\nevent: done\ndata: {\"id\":3,\"type\":\"done\"}\n\n")
-		}
-	}))
-	defer srv.Close()
-
-	tokFile := writeTestToken(t, "tok")
-	sc, err := stream.NewClient(srv.URL, tokFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runner := &DirectATERunner{
-		Pool:         DirectAtePool{Atespace: "factory-discord-agent", Pool: "bosun"},
-		ATEClient:    &fakeATEControl{actorUID: "uid-2", egressAlreadyExist: true},
-		Stream:       sc,
-		RetryBackoff: 5 * time.Millisecond,
-	}
-
-	ans, err := runner.Stateless().Turn(context.Background(), "m2", "hi")
-	if err != nil {
-		t.Fatalf("Stateless Turn() error = %v", err)
-	}
-	if ans != "part1 part2" {
-		t.Fatalf("ans = %q, want %q", ans, "part1 part2")
-	}
-	if len(lastIDs) != 2 || lastIDs[0] != "" || lastIDs[1] != "1" {
-		t.Errorf("Last-Event-ID headers = %v, want [\"\" \"1\"]", lastIDs)
-	}
-}
-
-func TestDirectATERunnerContentPolicyBlockAdvancesSession(t *testing.T) {
-	var revoked bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/revoke"):
-			revoked = true
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{}`))
-		case r.Method == http.MethodPost:
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{}`))
-		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/stream"):
-			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = fmt.Fprintf(w, "id: 1\nevent: error\ndata: {\"id\":1,\"type\":\"error\",\"text\":%q}\n\n", ReasonContentPolicy)
-			_, _ = fmt.Fprint(w, "id: 2\nevent: done\ndata: {\"id\":2,\"type\":\"done\"}\n\n")
-		}
-	}))
-	defer srv.Close()
-
-	tokFile := writeTestToken(t, "tok")
-	sc, _ := stream.NewClient(srv.URL, tokFile)
-	runner := &DirectATERunner{
-		Pool:          DirectAtePool{Atespace: "discord-1", Pool: "homelab"},
-		ATEClient:     &fakeATEControl{actorUID: "uid-3"},
-		Stream:        sc,
-		SessionPrefix: "channel",
-	}
-
-	s1, err := runner.Session(context.Background(), "c1")
-	if err != nil || !s1.Fresh || s1.ContextID != "bosun-channel-c1" {
-		t.Fatalf("s1 = %+v, err=%v", s1, err)
-	}
-
-	_, err = runner.Turn(context.Background(), "c1", "m3", "blocked")
-	if !ContentBlocked(err) {
-		t.Fatalf("expected ContentBlocked(err), got %v", err)
-	}
-	if !revoked {
-		t.Error("expected incomplete grant to be revoked")
-	}
-
-	s2, err := runner.Session(context.Background(), "c1")
-	if err != nil || !s2.Fresh || s2.ContextID != "bosun-channel-c1-g1" {
-		t.Fatalf("s2 = %+v, err=%v (expected generation bump)", s2, err)
-	}
-}
-
-func TestDirectATERunnerActorCrashFailsFast(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost {
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{}`))
-			return
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-	}))
-	defer srv.Close()
-
-	tokFile := writeTestToken(t, "tok")
-	sc, _ := stream.NewClient(srv.URL, tokFile)
-	runner := &DirectATERunner{
-		Pool:      DirectAtePool{Atespace: "factory-discord-agent", Pool: "bosun"},
-		ATEClient: &fakeATEControl{actorUID: "uid-4", getActorState: ateapi.ActorState_ACTOR_STATE_CRASHED},
-		Stream:    sc,
-	}
-
-	_, err := runner.Stateless().Turn(context.Background(), "m4", "crash")
-	if err == nil || !strings.Contains(err.Error(), "actor crashed") {
-		t.Fatalf("got err = %v, want actor crashed", err)
-	}
 }
 
 func TestDialATEValidationAndLazyCA(t *testing.T) {
@@ -447,8 +228,9 @@ func TestParsePolicyDirectAte(t *testing.T) {
 			"artifactsUrl": "http://factory-artifacts.factory.svc:8080",
 			"streamPathTemplate": "/v1/turns/{turn_id}/stream",
 			"pools": {
-				"agent": {"atespace": "factory-discord-agent", "pool": "bosun", "class": "interactive"},
-				"homelab": {"atespace": "discord-1501965852042330302", "pool": "homelab", "class": "interactive", "hermesCheckpoint": true}
+				"agent": {"atespace": "factory-discord-agent", "pool": "bosun", "class": "interactive",
+					"model": "claude-opus-5-5", "effort": "low", "systemPrompt": "You are Bosun."},
+				"homelab": {"atespace": "discord-1501965852042330302", "pool": "homelab", "class": "interactive"}
 			}
 		},
 		"guilds": {"1501965852042330302": {"ingest": true}},
@@ -461,17 +243,29 @@ func TestParsePolicyDirectAte(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParsePolicy error = %v", err)
 	}
-	if cfg.DirectAte == nil || len(cfg.DirectAte.Pools) != 2 || !cfg.DirectAte.Pools["homelab"].HermesCheckpoint {
+	if cfg.DirectAte == nil || len(cfg.DirectAte.Pools) != 2 {
 		t.Fatalf("DirectAte = %+v", cfg.DirectAte)
 	}
-	bad := `{
-		"directAte": {"pools": {"broken": {"atespace": "ns"}}},
-		"userLimit": {"count": 1, "window": "1s"},
-		"guildLimit": {"count": 1, "window": "1s"},
-		"globalLimit": {"count": 1, "window": "1s"}
-	}`
-	if _, err := ParsePolicy([]byte(bad)); err == nil || !strings.Contains(err.Error(), "directAte:") {
-		t.Fatalf("expected directAte error, got %v", err)
+	if p := cfg.DirectAte.Pools["agent"]; p.Model != "claude-opus-5-5" || p.Effort != "low" || p.SystemPrompt != "You are Bosun." {
+		t.Errorf("agent pool = %+v", p)
+	}
+	for _, pool := range []string{
+		`{"atespace": "ns"}`,
+		`{"atespace": "ns", "pool": "p", "model": "m"}`,
+		`{"atespace": "ns", "pool": "p", "model": "m", "effort": "low"}`,
+		`{"atespace": "ns", "pool": "p", "model": "m", "effort": "low", "systemPrompt": " "}`,
+		`{"atespace": "ns", "pool": "p", "model": "m", "systemPrompt": "You are Bosun."}`,
+		`{"atespace": "ns", "pool": "p", "effort": "low", "systemPrompt": "You are Bosun."}`,
+	} {
+		bad := `{
+			"directAte": {"pools": {"broken": ` + pool + `}},
+			"userLimit": {"count": 1, "window": "1s"},
+			"guildLimit": {"count": 1, "window": "1s"},
+			"globalLimit": {"count": 1, "window": "1s"}
+		}`
+		if _, err := ParsePolicy([]byte(bad)); err == nil || !strings.Contains(err.Error(), `directAte: pool "broken"`) {
+			t.Errorf("pool %s: error = %v, want a directAte error", pool, err)
+		}
 	}
 }
 

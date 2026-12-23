@@ -2,8 +2,8 @@
 
 Bosun runs as a standalone Helm release and Argo CD Application (`bosun`) on
 five scale-to-zero Systrap direct Agent Substrate (`ate.dev`) worker pools.
-Turns stream incremental SSE events from `factory-artifacts` and checkpoint
-Hermes state via SQLite `VACUUM INTO`.
+Each turn is one `claude` call on a new actor. The bridge reads its result from
+the event stream of `factory-artifacts`.
 
 ```mermaid
 flowchart LR
@@ -28,6 +28,7 @@ flowchart LR
 - **Scale-to-zero Systrap pools:** `factory-discord-agent`, `factory-discord-operator`, and `discord-1501965852042330302` scale to zero with `600s` scale-down stabilization; `discord-explorer` and `discord-unsafe` use `900s`.
 - **Renderer isolation (`HOME-585-1`):** `factory-discord-render` sets `egressDeny: [{toEntities: [all]}]` and admits ingress only from `factory-discord-bridge` on TCP `8080`.
 - **MCP servers per Discord server (`HOME-1936-1`):** A pool's `mcpServers` list names cluster MCP servers. The bridge adds an egress rule, with an actor JWT for that server's audience, only to turns of the Discord server that the atespace is named for (`discord-<guild ID>`). Default, operator, explorer and unsafe turns get no rule. `pools.homelab` names `personal-mcp`; the policy routes no server to that pool yet.
+- **Turns (`HOME-2535-1`):** A turn runs `claude --print` with the `model`, `effort` and `systemPrompt` of its pool, and without Claude Code's built-in tools and `@file` attachments, so Discord text cannot reach a shell, a file or the web. The turn's grant allows that model only, up to 2 US dollars, and ends with the turn. No session exists: each prompt holds the channel's last messages. A failed turn gets a reason code; no reply, log line or archive row holds the CLI's error text. Only `pools.agent` has a model, so the other pools run no turn yet.
 - **Operator channel (`HOME-2526-1`, `HOME-2526-2`):** `bridge.policy.operator` names Joe's operator channel. Its messages, and those of its threads, reach neither Hindsight nor the message archive. `operator.session: true` turns on Joe's operator session in the threads (HOME-314); it is off.
 - **Notification boundary (`FACT-228`, `HOME-228-1`):** `POST /notify` requires a projected ServiceAccount JWT verified via Kubernetes `TokenReview` (`aud: bosun-notify`, restricted to allowlisted subjects such as `system:serviceaccount:factory:author-apply`), allowlisted channel IDs, fixed fields, empty `allowed_mentions.parse`, and same-day UTC channel-history deduplication.
 

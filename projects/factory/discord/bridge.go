@@ -94,10 +94,14 @@ type Config struct {
 
 // DirectAtePool describes one scale-to-zero Substrate WorkerPool from policy.json.
 type DirectAtePool struct {
-	Atespace         string `json:"atespace"`
-	Pool             string `json:"pool"`
-	Class            string `json:"class,omitempty"`
-	HermesCheckpoint bool   `json:"hermesCheckpoint,omitempty"`
+	Atespace string `json:"atespace"`
+	Pool     string `json:"pool"`
+	Class    string `json:"class,omitempty"`
+	// Model, Effort and SystemPrompt make the pool's agent. A pool without
+	// them runs no turn.
+	Model        string `json:"model,omitempty"`
+	Effort       string `json:"effort,omitempty"`
+	SystemPrompt string `json:"systemPrompt,omitempty"`
 	// MCPServers names the cluster MCP servers (mcp_servers.go) for the
 	// Discord server that the atespace is named for.
 	MCPServers []string `json:"mcpServers,omitempty"`
@@ -627,7 +631,8 @@ func (b *Bridge) Turn(ctx context.Context, m Message) {
 	// before its turn, for the notes tools (HOME-918, sessions.go). The
 	// turn's message and author hold only while the turn runs, so a later
 	// tool call cannot act on an earlier turn's author (HOME-941).
-	fresh, session := false, ""
+	// The default agent has no sessions, so it always gets that thread.
+	fresh, session := agent == nil, ""
 	if f, ok := agent.(SessionFinder); ok {
 		if s, serr := f.Session(ctx, key); serr == nil {
 			session = s.ContextID
@@ -1200,9 +1205,10 @@ func Prompt(m Message, place Place, text string, memories []string, since []Chan
 const JoeNote = "The bridge checked this message's author ID: Joe wrote it. The author field is " +
 	"only his Discord username."
 
-// SeedNote starts the first turn of a new channel session (HOME-944): its
-// channel lines reach back past Bosun's last reply.
-const SeedNote = "This channel's session is new. channel_messages_since_your_last_turn holds this " +
+// SeedNote starts a turn whose agent holds no earlier turn of the channel: the
+// first one of a new session (HOME-944), and each one of an agent without
+// sessions. Its channel lines reach back past Bosun's last reply.
+const SeedNote = "You hold no earlier turn of this channel. channel_messages_since_your_last_turn holds this " +
 	"channel's last messages, your own included, so you can pick up the conversation; it is not " +
 	"only the messages since your last reply."
 

@@ -66,6 +66,17 @@ func TestActionsTargetMessagesInTheTurn(t *testing.T) {
 	}
 }
 
+func TestAnActionCanTargetBosunsOwnMessage(t *testing.T) {
+	b, _, _ := ingestBridge(&fakeAgent{answer: "Done.\n```pin\n{\"target\":\"m1\"}\n```"})
+	b.History = &channelHistory{msgs: []HistoryMessage{bosunSaid("50", 1)}}
+	rep := &actingReplies{}
+	b.Replies = rep
+	b.Turn(context.Background(), tagged("60", "pin your last answer"))
+	if got := strings.Join(rep.actions, ","); got != "pin "+channel+"/50" {
+		t.Errorf("actions = %s", got)
+	}
+}
+
 func TestATargetNotInTheTurnIsIgnored(t *testing.T) {
 	// A raw ID, a label with no line and "replied" are all checked; 777 is
 	// a real message elsewhere that the model must not reach.

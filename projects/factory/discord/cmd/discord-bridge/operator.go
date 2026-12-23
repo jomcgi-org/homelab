@@ -170,7 +170,7 @@ func wireExplorer(log *slog.Logger, b *discord.Bridge, factory *directATEFactory
 		ATEClient: factory.ate,
 		Atespace:  pool.Atespace,
 	}
-	b.Explorer = &discord.Explorer{Agent: op, Sessions: sessions, Ref: cfg.Agent, Forget: op.Forget}
+	b.Explorer = &discord.Explorer{Agent: op, Sessions: sessions, Ref: cfg.Agent}
 	b.Repos = &discord.GitHubPublic{}
 	log.Info("research on", "pool", pool.Atespace+"/"+pool.Pool, "limit", cfg.Limit.Count,
 		"window", cfg.Limit.Window.String(), "maxSessions", cfg.MaxSessions, "ttl", cfg.TTL.String())

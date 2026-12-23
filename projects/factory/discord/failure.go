@@ -15,9 +15,9 @@ import (
 )
 
 // Failed turn reasons (HOME-504). Each failed turn gets one
-// code from this closed set, from the error the bridge sees: the A2A task's
-// status message (harness text, never model or Discord text), a context
-// deadline, or a kagent send error. The code goes into the reply, a
+// code from this closed set, from the error the bridge sees: the failure that
+// a turn's command reports (harness text, never model or Discord text), a
+// context deadline, or an agent that did not run. The code goes into the reply, a
 // Prometheus counter and the archive's discord_turn_failure table, so a
 // later turn can say why an earlier one failed.
 //
@@ -70,6 +70,9 @@ var statusMatches = []struct{ text, reason string }{
 	{"credential pattern", FailCredentialBlock},
 	{FailRateLimit, FailRateLimit},
 	{"HTTP 429", FailRateLimit},
+	// The broker has no login, or no grant, for the turn.
+	{"HTTP 401", FailAgentUnavailable},
+	{"HTTP 403", FailAgentUnavailable},
 	{FailUpstreamError, FailUpstreamError},
 }
 
@@ -86,6 +89,17 @@ var stateName = regexp.MustCompile(`^[a-z_]{1,30}$`)
 
 // MaxFailureDetail bounds a failure's detail.
 const MaxFailureDetail = 200
+
+// AgentUnavailable is a turn whose agent did not run or did not finish. Step is
+// fixed text, which a failure's detail shows; Err is for the log only.
+type AgentUnavailable struct {
+	Step string
+	Err  error
+}
+
+func (e *AgentUnavailable) Error() string { return "discord: " + e.Step + ": " + e.Err.Error() }
+
+func (e *AgentUnavailable) Unwrap() error { return e.Err }
 
 // ClassifyFailure returns the reason code of a failed turn's error and a
 // short detail. The detail is fixed text, a kagent error name or a harness
@@ -119,11 +133,14 @@ func ClassifyFailure(err error) (reason, detail string) {
 		}
 		return FailUnknown, detail
 	}
+	var u *AgentUnavailable
 	switch {
-	case errors.Is(err, context.DeadlineExceeded):
-		return FailTimeout, "no answer before the turn deadline"
 	case errors.Is(err, context.Canceled):
 		return FailUnknown, "turn cancelled"
+	case errors.As(err, &u):
+		return FailAgentUnavailable, u.Step
+	case errors.Is(err, context.DeadlineExceeded):
+		return FailTimeout, "no answer before the turn deadline"
 	}
 	for _, s := range []error{kagent.ErrPlacementWait, kagent.ErrNotAccepted, kagent.ErrRejected, kagent.ErrAmbiguous, kagent.ErrTaskNotFound, kagent.ErrResponseTooLarge} {
 		if errors.Is(err, s) {

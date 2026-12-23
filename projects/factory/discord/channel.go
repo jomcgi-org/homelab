@@ -152,7 +152,7 @@ func (b *Bridge) sinceLastTurn(ctx context.Context, m Message, seed, includeCont
 		}
 		var l ChannelLine
 		if bot != "" && h.Author.ID == bot {
-			l, ok = b.ownLine(m.GuildID, h)
+			l, ok = b.ownLine(m.GuildID, h, maxLineChars)
 		} else {
 			l, ok = b.channelLine(m.GuildID, h, unsafe)
 		}
@@ -173,7 +173,7 @@ func (b *Bridge) sinceLastTurn(ctx context.Context, m Message, seed, includeCont
 	if found && complete && len(lines) < limit {
 		// Bosun's last message starts the lines, so Bosun sees what it
 		// posted: its text and images, not an empty message.
-		if l, ok := b.ownLine(m.GuildID, last); ok && chars+len(l.Text) <= maxSinceChars {
+		if l, ok := b.ownLine(m.GuildID, last, maxOwnChars); ok && chars+len(l.Text) <= maxSinceChars {
 			lines = append(lines, l)
 		}
 	}
@@ -279,19 +279,19 @@ func blockedReplyRef(h HistoryMessage, bot string) string {
 }
 
 // ownLine is Bosun's own message as a prompt line, by "Bosun (you)".
-func (b *Bridge) ownLine(guildID string, h HistoryMessage) (ChannelLine, bool) {
-	text := b.lineText(guildID, h, maxOwnChars)
+func (b *Bridge) ownLine(guildID string, h HistoryMessage, n int) (ChannelLine, bool) {
+	text := b.lineText(guildID, h, n)
 	if text == "" {
 		return ChannelLine{}, false
 	}
-	return ChannelLine{Author: OwnAuthor, SentAt: SentAt(h.Message).UTC().Format(time.RFC3339), Text: text}, true
+	return ChannelLine{MessageID: h.ID, Author: OwnAuthor, SentAt: SentAt(h.Message).UTC().Format(time.RFC3339), Text: text}, true
 }
 
 // OwnAuthor names Bosun's own messages in a prompt.
 const OwnAuthor = "Bosun (you)"
 
-// maxOwnChars bounds Bosun's own message in the lines: the session holds
-// the full answer.
+// maxOwnChars bounds Bosun's own message in the lines of a session, which
+// holds the full answer. A seed uses maxLineChars.
 const maxOwnChars = 400
 
 // authorName is how a prompt names a message's author: OwnAuthor for Bosun.
