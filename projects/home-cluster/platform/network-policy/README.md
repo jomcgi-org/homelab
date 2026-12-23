@@ -13,6 +13,14 @@ Exit 1 indicates missing or wildcard-only coverage. Keep the output local.
 The comparison checks DNS name rules covering the factory CoreDNS peer on port 53 for identical endpoint selectors
 or matching subsets of workload labels. It does not simulate runtime reachability.
 
+### On a Cilium agent
+
+`tests/kind/run.sh` applies `resources/` to a kind node that runs the Cilium
+version of the factory, with its values except for the flags in the script. It
+checks what a pod can look up and reach with no policy of its own, and with one.
+GitHub runs it for each pull request that changes the test, `resources/` or
+`platform/cilium/`.
+
 ### Factory-library consumers
 
 Run the following from the repository root to check each chart that uses the

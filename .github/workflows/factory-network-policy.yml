@@ -1,0 +1,28 @@
+name: Factory network policy
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/factory-network-policy.yml
+      - projects/home-cluster/platform/cilium/**
+      - projects/home-cluster/platform/network-policy/resources/**
+      - projects/home-cluster/platform/network-policy/tests/kind/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: network-policy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  cilium:
+    name: Network policies on the pinned Cilium
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - run: bash projects/home-cluster/platform/network-policy/tests/kind/run.sh
