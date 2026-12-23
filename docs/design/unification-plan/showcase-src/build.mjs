@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Builds ../showcase.html (one self-contained file) and the standalone
-// specimens in dist/. See HOOKS.md "Build and verify".
+// Builds ../showcase.html (one self-contained file), the standalone
+// specimens in dist/ and dist/showcase-artifact.html, the same explorer for a
+// host that frames it at a fixed size. See HOOKS.md "Build and verify".
 //   node build.mjs            build everything
 //   node build.mjs ink manual write only the dist/ specimens of these directions
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -105,12 +106,22 @@ const data = {
 };
 const json = JSON.stringify(data).replace(/</g, '\\u003c');
 const shell = await read('explorer', 'index.html');
-const html = shell
-  .split('/*css*/').join(await read('explorer', 'explorer.css'))
-  .split('/*data*/').join(json)
-  .split('/*js*/').join(await read('explorer', 'explorer.js'));
+const parts = { css: await read('explorer', 'explorer.css'), data: json, js: await read('explorer', 'explorer.js') };
+const fill = (page) => Object.entries(parts).reduce((text, [name, part]) => text.split(`/*${name}*/`).join(part), page);
+const html = fill(shell);
 const out = path.join(ROOT, '..', 'showcase.html');
 await writeFile(out, html);
+
+/* The same page for a host that frames it at a fixed size, such as a
+   published artifact. The explorer then fills the screen that it gets, and
+   the search line says what the page is. */
+const SEARCH = 'An explorer of ten visual directions for one design system. Choose a direction, one of four sample pages (report, explainer, decision, console), light or dark, and phone or desktop, then mark each direction Keep or Drop. Each direction draws the same content with its own type, colour and layout. Also called a design system showcase or a style comparison.';
+const mark = (text, from, to) => {
+  if (text.split(from).length !== 2) throw new Error(`explorer/index.html must hold ${from} once`);
+  return text.replace(from, to);
+};
+const framed = fill(mark(mark(shell, '<html lang="en">', '<html lang="en" data-host="screen">'), '</title>', `</title>\n<meta name="claude:search" content="${SEARCH}">`));
+await writeFile(path.join(ROOT, 'dist', 'showcase-artifact.html'), framed);
 
 const mb = Buffer.byteLength(html) / 1e6;
 console.log(`showcase.html ${mb.toFixed(2)} MB (target 1.8, limit 2.5)`);

@@ -56,6 +56,12 @@ them. A pass is the floor, not the finish.
 Open a specimen with `dist/<id>-<page>.html?theme=dark&connection=offline`.
 `?host=local` runs the static tier with no peers.
 
+`build.mjs` also writes `dist/showcase-artifact.html`. It is the explorer with
+`data-host="screen"` on the root, for a host that frames the page at a fixed
+size, such as a published artifact. The explorer then fills that screen, as it
+does in its own tab. Without the attribute, a framed explorer keeps one fixed
+height, because an inline host grows its frame to fit the page.
+
 The checks open every `details`, tab panel and empty state, so style them all.
 The contrast check reads the nearest opaque **ancestor** ground. If you place
 text on a sibling's plane, give the text its own `background` too.

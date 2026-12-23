@@ -783,7 +783,9 @@ built.
   for the direction, 1 to 4 for the page, T theme, F frame, V view, K keep,
   X drop.
 - **Host frames.** The shell uses no viewport-height unit, and its height
-  does not grow inside a host frame.
+  does not grow inside a host frame. A host that frames the page at a fixed
+  size sets `data-host="screen"` on the root, and the shell then fills that
+  screen. `build.mjs` writes that form to `dist/showcase-artifact.html`.
 - **Standalone specimens.** `build.mjs` also writes one standalone HTML per
   direction and page into `dist/` (not committed) for checks and for direct
   viewing.

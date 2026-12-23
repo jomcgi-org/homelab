@@ -31,8 +31,10 @@
   const byId = (list, id) => list.find((x) => x.id === id);
 
   /** In a host frame the frame can grow to fit this page. Nothing here may
-      then take a size from the height of the window. */
-  const hosted = window.self !== window.top;
+      then take a size from the height of the window. A host that gives the
+      page a screen of a fixed size says so with data-host="screen" on the
+      root: the page then fills that screen, as it does in its own tab. */
+  const hosted = window.self !== window.top && root.dataset.host !== 'screen';
   root.toggleAttribute('data-hosted', hosted);
   const HOSTED_SCREEN = 760;
 

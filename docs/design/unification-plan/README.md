@@ -65,6 +65,10 @@ node showcase-src/verify.mjs     # renders every direction, theme and width, and
 `verify.mjs` needs a headless Chromium. `showcase-src/HOOKS.md` says where it
 finds one.
 
+`build.mjs` also writes `showcase-src/dist/showcase-artifact.html`. Publish
+that file to a host that frames the page at a fixed size. It is the same
+explorer, and it fills the screen that the host gives it.
+
 To change a colour, edit `showcase-src/seed-tokens.json` and run the commands
 in order. Never edit `tokens/` by hand.
 
