@@ -4,6 +4,7 @@ listing URLs are the jomcgi.dev pages that exist."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import struct
@@ -90,3 +91,19 @@ def test_icons_are_square_pngs_both_directories_accept():
         # Claude: square, 512 to 2048 px, under 2 MB.
         assert w == h and 512 <= w <= 2048, (rel, w, h)
         assert (_DIR / rel).stat().st_size < 2 * 1024 * 1024
+
+
+# The last release and the digest of its skill. An installed copy fetches a new
+# skill only when the version is higher.
+_RELEASED = (
+    "0.1.3",
+    "d622f0cbc814dedbe2259a6f7361cfcaec8ad4c6dea9b9258c4b341b1a247da3",
+)
+
+
+def test_a_changed_skill_is_a_new_release():
+    skill = (_DIR / "skills/scotland-trips/SKILL.md").read_bytes()
+    now = (_json("plugin.json")["version"], hashlib.sha256(skill).hexdigest())
+    assert now == _RELEASED, (
+        "raise version in both manifests, then record it here with the new digest"
+    )

@@ -34,6 +34,11 @@ conditions for that window.
   walks match: say which walk was checked and offer the `also_matched`
   alternatives.
 
+When the person chooses a walk from a plan, `check` its `walk_id` with the same
+weather limits. The answer adds the hours of the slot, the other good days and,
+for a walk that is not a `go`, better ones near it. `check` does not know the
+buses: for a car-free plan, keep the start times that the plan gave.
+
 Dates are UK calendar dates (`YYYY-MM-DD`). A stargazing date is the evening
 the night starts. A plan covers today and the next two days unless you pass
 `from` and `to`: up to 7 days, starting up to 13 days ahead. For "this
@@ -56,6 +61,11 @@ limits on both tools:
 Size and effort go on `plan` as `max_duration_h`, `min_duration_h`,
 `max_length_km`, `min_length_km` and `max_ascent_m`.
 
+For a person without a car, pass `car_free: true` to `plan`. `access` then gives
+the nearest bus stop with its first bus in the morning and its last one. They
+are timetable times of that one stop, and its last bus can go away from home,
+so tell the person to plan both journeys.
+
 ## Read the answer honestly
 
 - **`unknown`** means the hourly forecast, about two and a half days ahead,
@@ -69,6 +79,9 @@ Size and effort go on `plan` as `max_duration_h`, `min_duration_h`,
 - Walk weather is forecast at the walk's start; the summit is usually colder
   and windier. For hill days, suggest the Mountain Weather Information
   Service as well.
+- Pass on the notes of an option. `winter_note` links the avalanche forecast for
+  the area of the start, and no verdict includes avalanche danger. `road_note`
+  lists planned roadworks near the start. `camping` gives the rules for a tent.
 - Link each walk's `url` for the route; the connector does not carry route
   descriptions.
 - Credit the sources listed in the answer's `meta` when you summarise it.

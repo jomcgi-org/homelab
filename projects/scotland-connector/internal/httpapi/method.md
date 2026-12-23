@@ -119,9 +119,24 @@ weather.
 **In a plan**, walks whose start is within `radius_km` of the point, and
 that pass the filters on estimated time (`min_duration_h`,
 `max_duration_h`), length (`min_length_km`, `max_length_km`) and ascent
-(`max_ascent_m`), are assessed for each day; go comes before marginal, then the longest slot, then
-the nearest. Walks that do not fit are left out, and the day's `walk_note`
-says why when none fit.
+(`max_ascent_m`), are assessed for each day. Go comes before marginal, and a
+longer slot before a shorter one. Among equals the nearest walk comes first.
+Each further option can start up to 10 km farther than the nearest one left, if
+it differs more in length, ascent or place from the options before it. When
+neither of the first two is a substantial climb (at least 500 m of ascent, and
+40 m for each km), the third is one from anywhere in the radius, if there is an
+equal. Walks that do not fit are left out, and the day's `walk_note` says why
+when none fit.
+
+**Without a car**, `car_free=true` looks at the nearest bus stop with a service,
+at most 1 km from the start. It keeps the walks where the first bus of that stop
+comes before 12:00 and the last one leaves at 18:00 or later, up to 04:00 the
+next morning. The start window then leaves time for the walk and for the way
+between the stop and the start, at 4 km/h. `access` gives the stop, its services
+and both times. They are timetable times of that one stop. The two buses can be
+of different services, and both can go the same way: nothing checks that a bus
+from another place reaches the stop, or that the last one goes back there. Plan
+both journeys too. A day that the timetable does not cover is unknown.
 
 **Hills.** `hill_class` (Munro, Munro Top, Corbett, Graham or Donald) and
 `hill_name` keep the walks that are matched to such a hill, from the Database
