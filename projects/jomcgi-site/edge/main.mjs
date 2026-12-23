@@ -1,7 +1,7 @@
 // Entry point of the edge apply Job (HOME-192). It always runs; apply.mjs
 // holds the logic and is what the tests import.
 // Env: CLOUDFLARE_API_TOKEN, and EDGE_SERVE_ROUTES "true" or "false" (the
-// chart's edge.serveRoutes; "false" deletes the Worker's routes, the rollback).
+// chart's edge.serveRoutes; "false" deletes the Worker's routes).
 // Usage: apply [--dry-run]
 import { readFileSync } from "node:fs";
 import { apply, client } from "./apply.mjs";

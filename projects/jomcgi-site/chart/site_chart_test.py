@@ -315,11 +315,11 @@ def test_prod_checks_its_own_host():
     )
 
 
-def test_prod_with_routes_off_does_not_audit_hub_pages():
+def test_prod_with_routes_off_has_no_page_to_check():
     rendered = docs(render(*PROD))
     assert not any(name.endswith("/site-check") for name in rendered)
     assert "Job/jomcgi-site-deploy" in rendered
-    # The edge Job still runs, so it deletes every route before the hub serves prod.
+    # The edge Job still runs, because only it deletes the routes.
     edge = rendered["Job/jomcgi-site-edge"]["spec"]["template"]["spec"]["containers"][0]
     assert {"name": "EDGE_SERVE_ROUTES", "value": "false"} in edge["env"]
 

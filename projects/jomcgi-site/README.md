@@ -36,24 +36,26 @@ image ─► run.sh (Sync hook Job, and refresh CronJob every 30 min):
 - **URLs.** A section has one top-level prefix (`/hikes`). No page links it
   until it goes live here (`live: true` in `src/sections.ts`).
   `jomcgi.dev/*` in `edge/routes.json` sends every apex path to the Worker
-  (see "Catch-all" below). The section patterns stay beside it, so removing
-  the catch-all alone restores the earlier route set: the edge Job deletes
-  each route of Worker `jomcgi-site` that is not in the file.
+  (see "Catch-all" below). The section patterns beside it are older and add
+  nothing now. The edge Job deletes each route of Worker `jomcgi-site` that
+  is not in the file.
   `wrangler` cannot do this: with a zone-scoped token it adds routes but never
   deletes them, so the prod env lists none. Cloudflare matches a route against the
   whole URL, query string included, so a pattern ends in `*` (`jomcgi.dev/cv*`
   also serves `/cv?ref=x`). An exact pattern is allowed only with a reason in
   `exactBecause`. A test keeps every pattern on the apex host, because the
   zone's other hostnames belong to other services.
-- **Rollback.** `edge.serveRoutes` in the prod Application turns every route
-  on or off. Off, the edge Job deletes all routes of `jomcgi-site`, so every
-  jomcgi.dev path goes back to the zone's origin (the hub tunnel, which fails
-  once the hub is retired), and the cache rules still apply. The
-  prod Application is registered with it off, and a later PR turns it on, so
-  reverting that PR is the rollback; it needs no chart publish. Remove the
-  Application only after its routes are gone, because removing it does not
-  delete them. Prod pins below the first chart with this switch refuse or
-  ignore it, so do not lower the prod pin below that version.
+- **Rollback.** Lower `targetRevision` in `deploy/application-prod.yaml` to a
+  chart that prod served before, and change nothing else. The deploy Job
+  publishes the older Worker, then the edge Job applies the older routes. A
+  section that the older Worker lacks answers 404. Do not go below 0.165.6:
+  the Factory pages of an older chart can reject the live data
+  (`projects/factory-storyboard/chart/values.yaml`). While the Scotland API
+  cache is on, go to its staged image first (see "Scotland API cache" below).
+  Leave `edge.serveRoutes` on: with it off, the edge Job deletes all routes of
+  `jomcgi-site`, and every jomcgi.dev path fails, because its old origin, the
+  hub, is retired (HOME-262). Removing the Application does not delete the
+  routes.
 - **Zone rules.** `edge/cache-rules.json` is the whole cache-settings
   entrypoint. A live rule that is not in the file blocks the cache-rules
   write, so a dashboard rule is never lost; import it by PR. Routes and cache
@@ -334,11 +336,8 @@ because its old hub URL now answers 404. A disabled data section deploys no
 page (Trips, above). Ships is removed (HOME-256). A section's
 `entries` in `web/src/sections.ts` build only while it is live.
 
-Rollback: set `edge.serveRoutes: false` in `deploy/application-prod.yaml`.
-With the hub retired, that takes every jomcgi.dev path down, so to keep the
-site and drop only the catch-all, follow the pin rule in that file: routes
-off, confirm the zone has no `jomcgi-site` routes, lower the pin to a chart
-without `jomcgi.dev/*`, then routes on. Never lower the pin alone.
+Do not remove the catch-all: no other origin serves a jomcgi.dev path. To go
+back to an older release, see "Rollback" above.
 
 After the prod promotion, check on `jomcgi.dev`: `/trips`, `/app/ships`,
 `/grimoire`, `/notes`, `/api/anything` and `/functions/x` answer 404 with the 404 page;
@@ -438,23 +437,8 @@ it. A 308 keeps the method and body, so an MCP client that follows redirects
 keeps working. Other paths under these patterns get the 404 page.
 `web:scotland_built_test` checks both rules in the build.
 
-Cloudflare runs a matching Worker route before the request goes to the
-tunnel, so the hub's connector HTTPRoute gets these paths only while the zone
-has no such route. The hub copy keeps its pods and route until prod serves
-the 308s:
-
-```
-dev: next.jomcgi.dev carries the rules; site-check passes
- └► prod pin promotion: the edge Job adds the two routes
-     └► verify: both jomcgi.dev paths answer 308, and
-        scotland-mcp.jomcgi.dev/mcp answers MCP initialize
-         └► HOME-540: the hub copy goes to zero pods and no route
-```
-
-HOME-540 took the hub copy to zero pods and no route. A rollback that removes
-the two patterns first needs the hub copy back, with ready pods, in the order
-that `projects/scotland-connector/ARCHITECTURE.md` "Hub copy rollback" gives.
-Remove the patterns only after that.
+The hub copy of the connector is gone (HOME-540), so keep both rules: they are
+the only answer to the old client URLs.
 
 `exactBecause` records HOME-207's explicit exceptions to the wildcard rule.
 Under the catch-all, query-string variants such as `/scotland?ref=x` and

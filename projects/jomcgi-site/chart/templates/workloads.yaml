@@ -59,8 +59,8 @@ earlier sync could stay live while site-check is off (routes off below). */}}
 {{- $_ := set $edge "env" $env }}
 {{- $_ := set .Values.workloads "jomcgi-site-edge" $edge }}
 {{- end }}
-{{- /* With routes off, the edge Job deletes every route and reads the zone back,
-so the hub serves prod; it cannot match this release. */}}
+{{- /* With routes off, the edge Job deletes every route, so no jomcgi.dev page
+answers and site-check has nothing to check. */}}
 {{- if and (eq .Values.stage "prod") (not .Values.edge.serveRoutes) }}
 {{- $_ := unset .Values.workloads "site-check" }}
 {{- end }}

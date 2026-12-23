@@ -14,7 +14,7 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=(self)
 
 # The /app/hikes 301 (HOME-178 URL contract) must not stay in a browser's
-# cache: after a rollback the hub serves /app/hikes again.
+# cache, so that a later release can change it.
 /app/hikes
   Cache-Control: public, max-age=0, must-revalidate
 
