@@ -1,0 +1,13 @@
+{
+  "graph": "sum by (namespace) (kube_pod_status_phase{job=\"kube-state-metrics\",phase=\"Failed\",namespace=~@namespace})",
+  "check": "sum by (namespace) (kube_pod_status_phase{job=\"kube-state-metrics\",phase=\"Failed\",namespace=~@namespace})",
+  "condition": "le",
+  "limit": 100,
+  "steps": "1. Count the Failed pods for each controller, reason and node.\nkubectl -n {namespace} get pods --field-selector status.phase=Failed --no-headers -o custom-columns='OWNER:.metadata.ownerReferences[0].name,REASON:.status.reason,NODE:.spec.nodeName' | sort | uniq -c\n\n2. The reason Evicted means that the kubelet stopped the pod. Its message names the cause: too little disk, memory or process IDs on the node, or too much storage used by the pod. A Deployment replaces each evicted pod, and the replacement can fail on the same node. For a node, do the steps of NodeDiskPressure, NodeMemoryPressure or NodePIDPressure.\nkubectl -n {namespace} get pods --field-selector status.phase=Failed -o jsonpath='{.items[-1:].status.message}'\n\n3. The reason <none> usually means that a container stopped with an error. Read the log of one pod, and correct its controller in git.\nkubectl -n {namespace} get pods --field-selector status.phase=Failed | tail\nkubectl -n {namespace} logs <pod>\n\n4. When the number stops growing, an operator with write access deletes the Failed pods. The sessions kubeconfig cannot delete pods. Kubernetes deletes them by itself only when the cluster has more than 12,500 finished pods.\nkubectl -n {namespace} delete pods --field-selector status.phase=Failed",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/failed-pods.md"
+    }
+  ]
+}
