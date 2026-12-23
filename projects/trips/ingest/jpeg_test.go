@@ -72,8 +72,11 @@ func TestJPEGPixelBound(t *testing.T) {
 		bounded       bool
 	}{
 		{65535, 65535, false},
+		{65500, 65500, false}, // The product of these does not fit 32 bits.
+		{46341, 46341, false},
 		{10000, 10001, false},
 		{10000, 10000, true},
+		{1, 1, true},
 		{16, 65501, false},
 		{65501, 16, false},
 		{16, 65500, true},

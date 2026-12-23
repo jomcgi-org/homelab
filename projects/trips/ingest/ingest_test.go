@@ -6,11 +6,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +25,8 @@ import (
 // on PATH as symlinks to this binary, so the test needs no host tools.
 func TestMain(m *testing.M) {
 	switch filepath.Base(os.Args[0]) {
+	case "ingest":
+		main()
 	case "exiftool":
 		os.Exit(fakeExiftool(os.Args[1:]))
 	case "identify":
@@ -151,7 +155,10 @@ func TestKeyOfAnotherPhoto(t *testing.T) {
 		t.Fatalf("the point has tag %q (%v), want that of the first photo", tag, err)
 	}
 	// A damaged original no longer matches its name, or cannot be read. A replay
-	// repairs it.
+	// repairs it, and only the log tells the operator about the damage.
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
 	for damage, spoil := range map[string]func() error{
 		"half a file": func() error { return os.WriteFile(path, photo[:len(photo)/2], 0o600) },
 		"no content": func() error {
@@ -164,6 +171,10 @@ func TestKeyOfAnotherPhoto(t *testing.T) {
 		if status, out := upload(t, s, "trip=yukon&tags=lake", photo); status != 201 {
 			t.Fatalf("replay over %s: %d %v", damage, status, out)
 		}
+		if !strings.Contains(logged.String(), first["image"].(string)) {
+			t.Errorf("replay over %s: no name in the log %q", damage, logged.String())
+		}
+		logged.Reset()
 		holds()
 	}
 }
