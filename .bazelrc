@@ -40,6 +40,13 @@ build:ci --disk_cache=
 # NB: some tools run py_binary targets even if the user didn't select to add Python to their project
 common --@rules_python//python/config_settings:bootstrap_impl=script
 
+# Use the CPython archive without debug symbols. Each test and image on the
+# rules_python toolchain carries the interpreter: 32 MB instead of 81 MB for
+# 3.13.18 on amd64. If a version has no stripped archive, rules_python silently
+# uses the other one; //projects/factory/harness/model:model_image_test fails
+# then.
+common --@rules_python//python/config_settings:py_pbs_distribution=install_only_stripped
+
 # Enable stamping by default for OCI image tags
 # Local and CI builds: timestamp tag only (via STABLE_IMAGE_TAG)
 common --workspace_status_command=./bazel/tools/workspace_status.sh
