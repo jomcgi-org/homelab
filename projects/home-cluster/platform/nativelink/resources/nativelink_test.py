@@ -94,7 +94,7 @@ def test_server_and_worker_configs_enforce_disk_lru_caps(rendered):
         assert prop in worker_cfg
 
     worker_caps = [int(m) for m in MAX_BYTES_RE.findall(worker_cfg)]
-    assert worker_caps == [1 * 1024**3]
+    assert worker_caps == [4 * 1024**3]
     # NativeLink exact platform properties require a single non-empty value;
     # a trailing empty string overrides the advertised value with empty.
     assert 'values: ["off"]' in worker_cfg
