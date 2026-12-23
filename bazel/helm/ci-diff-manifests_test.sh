@@ -243,8 +243,36 @@ cp "$root/projects/overlay/deployment.yaml" "$preview/projects/overlay/"
 if run_script >"$root/duplicate.log" 2>&1; then exit 1; fi
 grep -F 'duplicated: MODE' "$root/duplicate.log"
 
-# So does a renderer that stops.
+# So does a renderer that stops, for the PR and for main.
+stops() {
+	if run_script >"$root/stopped.log" 2>&1; then exit 1; fi
+	grep -F 'CalledProcessError' "$root/stopped.log"
+	if grep -F 'Comparing manifests' "$root/stopped.log"; then exit 1; fi
+}
+main_is_head() {
+	git -C "$preview" -c user.name=test -c user.email=test@example.invalid commit -q -a -m "$1"
+	git -C "$preview" update-ref refs/remotes/origin/main HEAD
+}
 git -C "$preview" checkout -q -- projects
-echo '{' >"$preview/projects/helm/deploy/application.yaml"
-if run_script >"$root/stopped.log" 2>&1; then exit 1; fi
-if grep -F 'Comparing manifests' "$root/stopped.log"; then exit 1; fi
+cp "$application" "$root/valid.yaml"
+echo '{' >"$application"
+stops
+main_is_head broken
+cp "$root/valid.yaml" "$application"
+stops
+
+# The two trees render at the same time: the render of main waits for the PR.
+main_is_head repaired
+cat >"$root/pair-helm" <<EOF
+#!/usr/bin/env bash
+if [[ \$3 == "$preview"/* ]]; then
+	touch "$root/pr-started"
+else
+	timeout 20 bash -c 'until [[ -e "$root/pr-started" ]]; do sleep 0.05; done' || exit 1
+fi
+exec "$HELM" "\$@"
+EOF
+chmod +x "$root/pair-helm"
+ln -sf "$root/pair-helm" "$tools/helm/helm"
+run_script >"$root/pair.log" 2>&1
+grep -F '0 of 3 offline preview(s) have manifest changes' "$root/pair.log"
