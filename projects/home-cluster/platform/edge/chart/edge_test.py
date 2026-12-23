@@ -1188,6 +1188,20 @@ def test_proxy_network_policy_uses_auth_internal_without_cloudflare_hairpin(docs
     ]
 
 
+def test_the_tunnel_accepts_routes_from_the_edge_namespace():
+    # The tunnel Gateway selects this label. Without it, cfgate finds no
+    # published hostname and deletes all its DNS records.
+    chart = Path(__file__).resolve().parent
+    app = yaml.safe_load(
+        Path(
+            os.environ.get("EDGE_APPLICATION", chart.parent / "application.yaml")
+        ).read_text()
+    )
+    assert app["spec"]["syncPolicy"]["managedNamespaceMetadata"] == {
+        "labels": {"factory.jomcgi.dev/edge": "true"}
+    }
+
+
 def test_deployed_library_route_requires_corpus_workload():
     chart = Path(__file__).resolve().parent
     corpus_app = Path(

@@ -2,21 +2,27 @@ apiVersion: gateway.networking.k8s.io/v1
 kind: GatewayClass
 metadata:
   name: cfgate
+  annotations:
+    # Without this class or the Gateway, cfgate finds no published hostname and
+    # deletes all its DNS records.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   controllerName: cfgate.io/cloudflare-tunnel-controller
 ---
 # Routes attach to the tunnel only from the `edge` namespace, which runs the
 # authenticated Envoy Gateway (projects/home-cluster/platform/edge/). The selector
 # needs both the edge label and the apiserver-set name label, so labelling
-# another namespace is not enough; Kyverno also refuses the label anywhere else
-# and refuses any tunnel route whose backend is not the Envoy proxy. An
-# application therefore cannot publish itself by writing an HTTPRoute.
+# another namespace is not enough. The policies in ../../edge-admission/ also
+# refuse the label anywhere else and any tunnel route whose backend is not the
+# Envoy proxy. An application therefore cannot publish itself by writing an
+# HTTPRoute.
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
   name: cloudflare-tunnel
   namespace: cfgate-system
   annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
     cfgate.io/tunnel-ref: cfgate-system/factory
 spec:
   gatewayClassName: cfgate

@@ -24,6 +24,18 @@ images:
     digest: sha256:b86cfc6ce2747d27718adcffa5095a68c6113ab48c4867d5a5230139847831a3
 
 patches:
+  # A deleted Namespace takes the tunnel, its DNS records and the connectors
+  # with it (../../factory-edge/resources).
+  - target:
+      kind: Namespace
+      name: cfgate-system
+    patch: |-
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: cfgate-system
+        annotations:
+          argocd.argoproj.io/sync-options: Prune=false,Delete=false
   # The tunnel Gateway and Cloudflare credentials both live in cfgate-system.
   # Its existing RoleBinding binds this Role to the controller.
   - target:

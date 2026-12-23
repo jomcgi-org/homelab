@@ -5,6 +5,10 @@ kind: CloudflareTunnel
 metadata:
   name: factory
   namespace: cfgate-system
+  annotations:
+    # cfgate deletes the tunnel in the account together with this object, so
+    # only an operator deletes it, by name.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   tunnel:
     name: factory-home

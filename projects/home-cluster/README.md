@@ -559,15 +559,27 @@ that needs the access token uses the shared OIDC template in a policy in
 `edge`, with a ReferenceGrant in the backend namespace. Token forwarding
 stays off the gateway-wide policy.
 
-To take the edge down, delete the `edge-tunnel` Application first, so
-nothing is published while the rest goes, then `authentik`,
-`cloudnative-pg` and `edge`, and `edge-admission` last. If Envoy Gateway's
+To take the edge down, pause the automated sync of `factory-root` and
+`factory`, which would make a deleted Application again. Delete the
+`edge-tunnel` Application first, so nothing is published while the rest goes,
+then `authentik` and `edge`, and `edge-admission` last. Keep
+`cloudnative-pg`, which also runs the other databases. If Envoy Gateway's
 controller goes before its Gateway, the `edge` GatewayClass keeps its
-finalizer; clear it by name. The admission policies and bindings, and
-`authentik/authentik-secrets` (which holds `AUTHENTIK_SECRET_KEY`), carry
-`Delete=false`, so deleting their Applications leaves them; delete them by
-name once the edge is gone and the key is no longer wanted. The namespaces
-and CRDs stay behind.
+finalizer; clear it by name. The admission policies and bindings, the
+`authentik-pg` database and `authentik/authentik-secrets` (which holds
+`AUTHENTIK_SECRET_KEY`) carry `Delete=false`, so deleting their Applications
+leaves them. Delete the `factory-edge-*` guards by name once the edge is gone,
+and the database and the Secret once nobody needs the accounts. Keep the
+`factory-t3-*` guards while T3 runs, because they protect its sockets. The
+namespaces and CRDs stay behind.
+
+The `factory-edge` tunnel, DNS object, Gateway and GatewayClass carry
+`Prune=false,Delete=false`, because cfgate removes the tunnel or its records
+from Cloudflare when they go. To remove them too, delete the `factory-edge`
+Application first, or its self-heal makes them again. Keep the cfgate
+controller running. Then delete `cloudflaredns/factory`,
+`cloudflaretunnel/factory` and `gateway/cloudflare-tunnel` in
+`cfgate-system`, in this order, and `gatewayclass/cfgate` last.
 
 ### Authentik first run
 
