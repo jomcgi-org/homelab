@@ -1,6 +1,7 @@
 # Homelab Threat Model
 
-_Reviewed against commit ba14c060c._
+_Reviewed against commit ba14c060c. The diagram, the GitHub row and the three
+factory rows were reviewed again against commit a2594a2f1f on 2026-12-23._
 
 This page holds the structure of the threat model for the factory home
 cluster: what is worth protecting, who attacks it, and where untrusted input
@@ -20,9 +21,9 @@ project's `STPA.md`.
 | --- | --- |
 | Merge authority on `main` | The GitHub ruleset, the reviewer App's `factory review` check, Joe's approval |
 | Deploy authority | ArgoCD on the factory home cluster. What merges is what runs |
-| Provider and GitHub credentials | The credential broker; 1Password through the 1Password Operator |
+| Provider and GitHub credentials | The two credential brokers; 1Password through the 1Password Operator |
 | Agent memory and tracker text | Hindsight and itsaplan. Private: they must not reach the public repository or site |
-| Cluster state and backups | etcd, five Postgres clusters (four CNPG: `kagent-pg`, `factory-db`, `authentik-pg`, `grimoire`, plus Substrate Postgres in `ate-system`), two Garage clusters (2-copy `garage`, 1-copy `garage-snapshots`) |
+| Cluster state and backups | etcd, five Postgres clusters (four CNPG: `authentik-pg`, `factory-db`, `grimoire`, `temporal-db`, plus Substrate Postgres in `ate-system`), two Garage clusters (2-copy `garage`, 1-copy `garage-snapshots`) |
 | Public-site integrity: jomcgi.dev says what Joe published | The jomcgi-site Worker |
 
 ## Attacker positions
@@ -35,25 +36,26 @@ project's `STPA.md`.
 | 4 | A compromised upstream | An image, chart, module or action that the repository uses |
 | 5 | One merged commit | Any file on `main`, and so what ArgoCD deploys |
 | 6 | A compromised application pod | That pod's network position, identity and data |
-| 7 | A device on the home LAN, or a compromised operator session on node-1 | The node network; the operator's credentials |
+| 7 | A device on the home LAN, or a compromised operator session on the workstation node | The node network; the operator's credentials |
 
 ## Trust boundaries
 
 ```mermaid
 flowchart LR
   NET["internet (1)"] -- "Cloudflare Tunnel" --> EDGE["edge Gateway<br/>Authentik sign-in"]
-  EDGE --> APPS["routed apps (6)"]
+  EDGE -- "admitted request" --> APPS["routed apps (6)"]
   GH["GitHub: PRs, CI (2, 4)"] -- "ruleset, merge queue" --> MAIN["main (5)"]
-  REV["reviewer service<br/>and read-only agent"] -- "factory review check" --> GH
-  MAIN -- "ArgoCD sync" --> APPS
-  TRK["tracker text (2)"] --> CON["connector"]
-  CON -- "task" --> SBX["agent sandbox (3)"]
-  SBX -- "placeholders only" --> EGW["egress gateway"]
-  EGW -- "injects credentials" --> BRK["broker and GitHub"]
-  APPS --> DATA["Postgres, Garage, Hindsight"]
-  DATA -- "recalled memory" --> SBX
+  MAIN -- "Argo CD sync" --> APPS
+  TRK["tracker text (2)"] -- "issue" --> FW["factory workers<br/>App tokens"]
+  GH -- "signed webhook, PR head" --> FW
+  FW -- "branch, PR, factory review check" --> GH
+  FW -- "turn inputs" --> SBX["agent sandbox (3)"]
+  SBX -- "patch or findings" --> FW
+  SBX -- "placeholders only" --> EGW["egress gateway<br/>and broker"]
+  APPS -- "queries" --> DATA["Postgres, Garage, Hindsight"]
+  DATA -- "recalled memory (Bosun)" --> SBX
   APPS -- "static output" --> WRK["jomcgi-site Worker"]
-  N1["node-1: workstation and node (7)"] --> DATA
+  WS["workstation, also a node (7)"] -- "holds copies of" --> DATA
 ```
 
 Numbers in the diagram are attacker positions. The Controls column names
@@ -65,10 +67,10 @@ these directories gives each control a permanent ID.
 | Boundary | Untrusted input | Controls | Deep model |
 | --- | --- | --- | --- |
 | Cloudflare Tunnel to the edge Gateway to routed apps | Anyone on the internet | Gateway-wide Authentik OIDC sign-in (PF `edge/chart`); only named namespaces attach routes (PF `edge-admission/resources/policies.yaml`). Approved route controls cover `github-hooks.jomcgi.dev` (POST-only, GitHub CIDR, HMAC), `grimoire.jomcgi.dev` (friends OIDC, `/api` and `/internal` 404, anonymous rate-limited `/join`), `artifact.jomcgi.dev` (Discord groups, CSP sandbox, anonymous `/_lib/` and presigned `/s/`), `notes.jomcgi.dev`, `t3.jomcgi.dev` (Admins OIDC, pairing, VAP-guarded Unix socket), `scotland-mcp.jomcgi.dev` (public with scoped rate-limit patch) and `codex-admin` OIDC | None yet |
-| GitHub to `main` to ArgoCD | PRs, dependencies, CI logs | GitHub ruleset 9180009 requires `pr-checks` and `factory review`; the reviewer posts its check on each head, and an error gives no pass (F `reviewer/review/engine.go`); an enqueue names its head with `expectedHeadOid` (F `connector/github/client.go`); CI alone raises pins (`bazel/tools/ci/chart_version_guard.py`) | STPA stale (`projects/home-cluster/platform/STPA.md`) |
-| Tracker to connector to agent sandbox | Issue text, repository content, pages an agent reads | A sandbox holds placeholders and no ServiceAccount token (F `chart/templates/_binding.tpl`); a worker reaches only the egress gateway and DNS (PF `substrate/resources/network-policy.yaml`). Fail-closed Betterleaks `egress-scan` inspects traffic to Hindsight, Bosun browser and `api.abliteration.ai`; coders have recall-only Hindsight access (`FACT-21`). Additional sandboxed roles cover Bosun and Hermes Discord agents, INTSEC, Fable and Arbiter | None yet |
-| Sandbox to egress gateway to broker and GitHub | A prompt-injected agent | A token names one repository and its permissions (F `broker/github/app.go`); the relay verifies the actor JWT (F `broker/actorjwt/verifier.go`); broker network policy and admission (F `chart/templates/broker-network-policy.yaml`, `broker-admission.yaml`); `push-guard` runs Mandoline scans on coder pushes; split `factory-review-broker`; ESO mints Dependabot tokens in `factory-credentials`; Workers AI path guard | None yet |
-| Reviewer service and its read-only agent | The PR under review | Rules come from the base commit (F `reviewer/review/rules.go`); cross-family Claude Opus 5.5 reviewer uses a separate App with a read-only token plus broker-held `commentContentsWrite` (F `broker/config/config.go`); `model-verifier` TLA+ sidecar (`modelChecks: true`); `Arbiter` runs in observe mode on review and enforce mode on coder holds | STPA stale (`projects/home-cluster/platform/STPA.md`) |
+| GitHub to `main` to ArgoCD | PRs, dependencies, CI logs | GitHub ruleset 9180009 requires `pr-checks` and `factory review`; `review-apply` posts its check on the exact head that it read, and an error gives no pass (F `v2/worker/review/verify.go`); an enqueue names its head with `expectedHeadOid` (F `v2/worker/author/clients.go`); CI alone raises pins (`bazel/tools/ci/chart_version_guard.py`) | STPA stale (`projects/home-cluster/platform/STPA.md`) |
+| Tracker to factory workers to agent sandbox | Issue text, repository content, pages an agent reads, the result files of a turn | A sandbox holds placeholders (F `v2/turn-agent/runner.go`) and no ServiceAccount token (the pool files in PF `substrate/gvisor-fork`); its pod reaches only the egress gateway and DNS (PF `substrate/resources/network-policy.yaml`); a factory turn reaches only its artifacts service and the broker, so it cannot change shared lessons (`FACT-21`, F `v2/worker/activities/activities.go`); an apply worker checks the result files before it uses them (F `v2/worker/review/verify.go`, `v2/worker/author/bundle.go`, `v2/worker/intsec/verify.go`). INTSEC, Fable, the Arbiter and Bosun's Discord agents run in sandboxes of their own. Fail-closed Betterleaks `egress-scan` inspects traffic to the factory's Hindsight and to `api.abliteration.ai` (PF `substrate/resources/egress-scan`) | None yet |
+| Sandbox to egress gateway to broker | A prompt-injected agent | The relay verifies the actor JWT (F `broker/actorjwt/verifier.go`) and holds each turn to the models and limits of its grant (F `broker/v2grants/store.go`); a GitHub token names one repository and its permissions (F `broker/github/app.go`), and of the workers only `author-apply` and `review-apply` get one (F `chart/templates/broker-network-policy.yaml`, `review-broker.yaml`); the only Secrets that the broker writes are its grant and `github-git` (F `chart/templates/broker-admission.yaml`); the push guard accepts only `author-apply` (F `chart/templates/push-guard.yaml`) and scans each new blob (F `push-guard/pre-receive`); a second broker holds the reviewer App key (F `chart/templates/review-broker.yaml`); ESO mints Dependabot tokens in `factory-credentials`; the gateway limits the Workers AI token to named run paths (PF `substrate/resources/atenet-egress-config.yaml`) | None yet |
+| Review of a PR | The PR under review | Rules come from the base branch (F `v2/worker/review/activities.go`); the turn reports findings, and the code computes the verdict (F `v2/worker/review/policy.go`, `verify.go`); a Claude model reviews the changes of the Codex coder (F `deploy/values.yaml`, `v2/worker/live_wiring.go`); the reviewer App differs from the author App (F `broker/config/config.go`), and its write token for PR comments never leaves its broker (F `broker/github/comments.go`) | STPA stale (`projects/home-cluster/platform/STPA.md`) |
 | Shared data plane: Postgres, Garage, Hindsight | A compromised application pod; recalled memory text | Default-deny network policy (PF `network-policy/resources/baseline.yaml`); bucket claims by authorized namespace (PF `garage/resources/claim-admission.yaml`); library workload defaults (LIB `chart/templates/_workloads.tpl`) | None yet |
 | Workstation node | A home LAN device; an operator session | Secrets encrypted at rest (FC `nodes/k3s-config.yaml`); nodes hold no `ghcr.io` credential (FC `nodes/registries.yaml`); pods meet the baseline Pod Security level outside the exempt namespaces (FC `nodes/pod-security.yaml`); agent workers and `garage-snapshots` isolate to `factory.jomcgi.dev/agents=true` nodes (`atelet` runs on all nodes); `t3.jomcgi.dev` relays to the operator workstation over a VAP-guarded `/run/t3-cluster` Unix socket | None yet |
 | jomcgi-site Worker as the public output path | Data that the factory publishes | The `data/sources.json` list of published objects ([jomcgi-site README](../projects/jomcgi-site/README.md)); `public_content.py` in the CI Format stage | None yet |
