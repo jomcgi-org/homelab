@@ -1,20 +1,37 @@
-// NativeLink v1.10.3 CAS + AC + SimpleScheduler + WorkerApi configuration.
+// NativeLink v1.10.3 CAS + AC + isolated TRUSTED/PR schedulers (HOME-2495).
 // Strict disk LRU caps keep total CAS+AC usage under 17 GiB on the 20 GiB PVC.
+//
+// Trust boundary:
+//   - CAS_MAIN_STORE wraps the backend in `verify` (verify_size + verify_hash)
+//     so no untrusted client or PR worker can write mismatched bytes under a
+//     content digest.
+//   - `public` (:50051) serves read-only AC_MAIN_STORE and schedules PR actions
+//     exclusively onto PR_SCHEDULER (:50062 -> nativelink-worker).
+//   - `trusted` (:50052) serves writable AC_MAIN_STORE and schedules trusted
+//     main/tagRefresh actions exclusively onto TRUSTED_SCHEDULER (:50061 ->
+//     nativelink-worker-trusted). PR workers have zero network access to :50052
+//     or :50061 and never share execution pods with trusted actions.
 {
   stores: [
     {
       name: "CAS_MAIN_STORE",
-      compression: {
-        compression_algorithm: {
-          lz4: {},
-        },
+      verify: {
+        verify_size: true,
+        verify_hash: true,
         backend: {
-          filesystem: {
-            content_path: "/var/lib/nativelink/cas/content",
-            temp_path: "/var/lib/nativelink/cas/tmp",
-            eviction_policy: {
-              // 16 GiB hard LRU cap on compressed CAS objects.
-              max_bytes: 17179869184,
+          compression: {
+            compression_algorithm: {
+              lz4: {},
+            },
+            backend: {
+              filesystem: {
+                content_path: "/var/lib/nativelink/cas/content",
+                temp_path: "/var/lib/nativelink/cas/tmp",
+                eviction_policy: {
+                  // 16 GiB hard LRU cap on compressed CAS objects.
+                  max_bytes: 17179869184,
+                },
+              },
             },
           },
         },
@@ -34,7 +51,19 @@
   ],
   schedulers: [
     {
-      name: "MAIN_SCHEDULER",
+      name: "TRUSTED_SCHEDULER",
+      simple: {
+        supported_platform_properties: {
+          cpu_count: "minimum",
+          OSFamily: "exact",
+          Arch: "exact",
+          "container-image": "exact",
+          dockerNetwork: "exact",
+        },
+      },
+    },
+    {
+      name: "PR_SCHEDULER",
       simple: {
         supported_platform_properties: {
           cpu_count: "minimum",
@@ -65,8 +94,8 @@
           {
             instance_name: "",
             ac_store: "AC_MAIN_STORE",
-            // Untrusted PR runners read from AC but cannot directly upload
-            // action results (trusted main updaters + workers use :50052).
+            // Untrusted PR runners read from AC but cannot upload action
+            // results; PR workers also omit AC upload and are blocked from :50052.
             read_only: true,
           },
         ],
@@ -74,7 +103,7 @@
           {
             instance_name: "",
             cas_store: "CAS_MAIN_STORE",
-            scheduler: "MAIN_SCHEDULER",
+            scheduler: "PR_SCHEDULER",
           },
         ],
         bytestream: [
@@ -88,7 +117,7 @@
           {
             instance_name: "",
             remote_execution: {
-              scheduler: "MAIN_SCHEDULER",
+              scheduler: "PR_SCHEDULER",
             },
             remote_cache_compression: true,
           },
@@ -121,7 +150,7 @@
           {
             instance_name: "",
             cas_store: "CAS_MAIN_STORE",
-            scheduler: "MAIN_SCHEDULER",
+            scheduler: "TRUSTED_SCHEDULER",
           },
         ],
         bytestream: [
@@ -135,7 +164,7 @@
           {
             instance_name: "",
             remote_execution: {
-              scheduler: "MAIN_SCHEDULER",
+              scheduler: "TRUSTED_SCHEDULER",
             },
             remote_cache_compression: true,
           },
@@ -144,7 +173,7 @@
       },
     },
     {
-      name: "internal",
+      name: "internal-trusted",
       listener: {
         http: {
           socket_address: "0.0.0.0:50061",
@@ -152,7 +181,21 @@
       },
       services: {
         worker_api: {
-          scheduler: "MAIN_SCHEDULER",
+          scheduler: "TRUSTED_SCHEDULER",
+        },
+        health: {},
+      },
+    },
+    {
+      name: "internal-pr",
+      listener: {
+        http: {
+          socket_address: "0.0.0.0:50062",
+        },
+      },
+      services: {
+        worker_api: {
+          scheduler: "PR_SCHEDULER",
         },
         health: {},
       },

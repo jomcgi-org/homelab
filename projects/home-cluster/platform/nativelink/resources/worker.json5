@@ -1,5 +1,10 @@
-// NativeLink v1.10.3 LocalWorker configuration matching @buildbuddy_toolchain//:platform
-// inside gcr.io/flame-public/rbe-ubuntu22-04.
+// NativeLink v1.10.3 untrusted PR LocalWorker configuration matching
+// @buildbuddy_toolchain//:platform inside gcr.io/flame-public/rbe-ubuntu22-04.
+//
+// Isolated from AC_MAIN_STORE and trusted workers: connects only to
+// nativelink:50051 (SHA-256 verified CAS, read-only AC) and
+// nativelink-pr-worker-api:50062 (PR_SCHEDULER), and omits upload_action_result
+// so untrusted PR actions can never populate the shared Action Cache.
 {
   stores: [
     {
@@ -15,18 +20,6 @@
       },
     },
     {
-      name: "GRPC_AC_STORE",
-      grpc: {
-        instance_name: "",
-        endpoints: [
-          {
-            address: "grpc://nativelink-trusted:50052",
-          },
-        ],
-        store_type: "ac",
-      },
-    },
-    {
       name: "WORKER_FAST_SLOW_STORE",
       fast_slow: {
         fast: {
@@ -35,7 +28,7 @@
             temp_path: "/var/lib/nativelink/cas/tmp",
             eviction_policy: {
               // 4 GiB fast local CAS cache per worker pod (hardlinks into work/),
-              // fitting inside the 6 GiB work emptyDir with 2 GiB headroom for
+              // fitting inside the 10 GiB work emptyDir with ample headroom for
               // staging and outputs so large input trees (e.g. PyTorch/Rust)
               // do not evict their own inputs mid-stage.
               max_bytes: 4294967296,
@@ -54,12 +47,9 @@
     {
       local: {
         worker_api_endpoint: {
-          uri: "grpc://nativelink-worker-api:50061",
+          uri: "grpc://nativelink-pr-worker-api:50062",
         },
         cas_fast_slow_store: "WORKER_FAST_SLOW_STORE",
-        upload_action_result: {
-          ac_store: "GRPC_AC_STORE",
-        },
         work_directory: "/var/lib/nativelink/work/run",
         platform_properties: {
           cpu_count: {

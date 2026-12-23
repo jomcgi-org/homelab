@@ -1,0 +1,95 @@
+// NativeLink v1.10.3 trusted LocalWorker configuration for main tag-refresh
+// actions only (HOME-2495). Never executes unreviewed PR actions; connects to
+// nativelink-trusted:50052 (writable AC_MAIN_STORE) and
+// nativelink-worker-api:50061 (TRUSTED_SCHEDULER).
+{
+  stores: [
+    {
+      name: "GRPC_CAS_STORE",
+      grpc: {
+        instance_name: "",
+        endpoints: [
+          {
+            address: "grpc://nativelink-trusted:50052",
+          },
+        ],
+        store_type: "cas",
+      },
+    },
+    {
+      name: "GRPC_AC_STORE",
+      grpc: {
+        instance_name: "",
+        endpoints: [
+          {
+            address: "grpc://nativelink-trusted:50052",
+          },
+        ],
+        store_type: "ac",
+      },
+    },
+    {
+      name: "WORKER_FAST_SLOW_STORE",
+      fast_slow: {
+        fast: {
+          filesystem: {
+            content_path: "/var/lib/nativelink/cas/content",
+            temp_path: "/var/lib/nativelink/cas/tmp",
+            eviction_policy: {
+              max_bytes: 4294967296,
+            },
+          },
+        },
+        slow: {
+          ref_store: {
+            name: "GRPC_CAS_STORE",
+          },
+        },
+      },
+    },
+  ],
+  workers: [
+    {
+      local: {
+        worker_api_endpoint: {
+          uri: "grpc://nativelink-worker-api:50061",
+        },
+        cas_fast_slow_store: "WORKER_FAST_SLOW_STORE",
+        upload_action_result: {
+          ac_store: "GRPC_AC_STORE",
+        },
+        work_directory: "/var/lib/nativelink/work/run",
+        platform_properties: {
+          cpu_count: {
+            values: ["4"],
+          },
+          OSFamily: {
+            values: ["Linux"],
+          },
+          Arch: {
+            values: ["amd64"],
+          },
+          "container-image": {
+            values: ["docker://gcr.io/flame-public/rbe-ubuntu22-04:latest"],
+          },
+          dockerNetwork: {
+            values: ["off"],
+          },
+        },
+      },
+    },
+  ],
+  servers: [
+    {
+      name: "worker-health",
+      listener: {
+        http: {
+          socket_address: "0.0.0.0:50091",
+        },
+      },
+      services: {
+        health: {},
+      },
+    },
+  ],
+}

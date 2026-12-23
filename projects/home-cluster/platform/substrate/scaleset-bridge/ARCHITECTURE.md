@@ -13,11 +13,12 @@ flowchart LR
   C -- "POST /dispatch (mTLS)" --> R["atenet-router"]
   API --> WP["WorkerPool/bazel-rbe (1 per labeled node)"]
   R -- "mTLS CONNECT" --> PR["PR runner actor (untrusted)"]
-  PR -- "gRPC :50051 (read-only AC)" --> NL["nativelink-0 (CAS + AC + scheduler)"]
+  PR -- "gRPC :50051 (read-only AC, PR_SCHEDULER)" --> NL["nativelink-0 (verified CAS + AC)"]
   TR["tag-refresh CronJob"] -- "PromQL pre-flight" --> PROM["prometheus-0 :9090"]
   TR -- "POST /warm + Suspend + CreateTag" --> MA["Maint actor (trusted)"]
-  MA -- "gRPC :50052 (writable AC)" --> NL
-  NL -- "gRPC :50061" --> W["nativelink-worker (4 replicas)"]
+  MA -- "gRPC :50052 (writable AC, TRUSTED_SCHEDULER)" --> NL
+  NL -- "gRPC :50062 (PR)" --> WPR["nativelink-worker (4 PR replicas)"]
+  NL -- "gRPC :50061 (trusted)" --> WTR["nativelink-worker-trusted (2 trusted replicas)"]
 ```
 
 ## Components and trust boundaries
@@ -28,13 +29,16 @@ flowchart LR
 | `WorkerPool/bazel-rbe` | `substrate-bazel-rbe` | `../gvisor-fork/bazel-rbe-pool.yaml` | Hosts Bazel actors on dedicated worker nodes labeled `factory.jomcgi.dev/bazel-rbe=true` (128 GiB `/var/lib/ate`). Keeps 2 warm pods and bursts up to 6 (`HPA` `2..6`, `runners.max: 6`, max 3 per 11-CPU worker via `requests.cpu: "3"`). | PR code inside gVisor sandboxes | None on worker pods (`automountServiceAccountToken: false`); router routes traffic |
 | `bazel-scaleset-ate-ci-runner-refresh` | `ate-system` | `deploy/values.yaml` (`seedRefresh`) | Reconciles `bazel-seed:main` into `bazel-rbe-gs-*` templates. Keeps the prior template until the new template has a completed tag (HOME-2537). | Registry image manifest digest | `ghcr-imagepull-secret`, `ate-client` API token |
 | `bazel-scaleset-ate-ci-runner-tag-refresh` | `ate-system` | `deploy/values.yaml` (`tagRefresh`) | Tracks `main` on a rolling `bazel-rbe-t-*` tag chain. Runs `../gvisor-fork/bazel-seed-refresh/bazel-warm.sh` against writable NativeLink `:50052`, suspends asynchronously, verifies `/healthz`, and prunes old tags. | None (reads trusted `main` branch only) | `ate-client` API token, router mTLS cert |
-| `nativelink-0` | `nativelink` | `../../nativelink/resources/` | Exposes read-only Action Cache on `:50051` for PR runners, writable Action Cache on `:50052` for trusted `tagRefresh` actors and workers, and worker scheduler API on `:50061`. | Remote execution and CAS/AC gRPC requests | None (`automountServiceAccountToken: false`) |
-| `nativelink-worker` | `nativelink` | `../../nativelink/resources/worker.yaml` | Runs 4 digest-pinned `rbe-ubuntu22-04` workers spread evenly across agent nodes (`maxSkew: 1`, `maxSurge: 0`, `maxUnavailable: 1`). Uses an in-container Python PID 1 reaper. | Hermetic Bazel action inputs from `nativelink-0` | None (`automountServiceAccountToken: false`, hermetic egress to `nativelink-0` only) |
+| `nativelink-0` | `nativelink` | `../../nativelink/resources/` | Runs SHA-256 hash-verified CAS (`verify_size`, `verify_hash`), read-only AC + `PR_SCHEDULER` on `:50051`, writable AC + `TRUSTED_SCHEDULER` on `:50052`, trusted WorkerApi on `:50061`, and PR WorkerApi on `:50062`. | Remote execution and CAS/AC gRPC requests | None (`automountServiceAccountToken: false`) |
+| `nativelink-worker` | `nativelink` | `../../nativelink/resources/worker.yaml` | Runs 4 untrusted PR `rbe-ubuntu22-04` workers (`PR_SCHEDULER` `:50062` only, no AC upload, Cilium blocks `:50052` and `:50061`). | Hermetic PR Bazel action inputs from `nativelink-0` | None (`automountServiceAccountToken: false`, egress `:50051` + `:50062` only) |
+| `nativelink-worker-trusted` | `nativelink` | `../../nativelink/resources/worker-trusted.yaml` | Runs 2 trusted `rbe-ubuntu22-04` workers exclusively for `tagRefresh` (`TRUSTED_SCHEDULER` `:50061`, writable AC `:50052`). Never executes unreviewed PR actions. | Trusted `main` Bazel action inputs only | None (`automountServiceAccountToken: false`, egress `:50052` + `:50061` only) |
 
-Untrusted PR runner actors never reach `:50052`. Per-actor `EgressPolicy` rules
-restrict PR runners to `:50051` (read-only Action Cache) and public package
-mirrors. Only trusted `tagRefresh` maintenance actors reach `:50052` to populate
-the Action Cache.
+Untrusted PR runner actors and `nativelink-worker` pods never reach `:50052` or
+`:50061`. Per-actor `EgressPolicy` restricts PR runners to `:50051` (read-only
+AC, `PR_SCHEDULER`), Cilium restricts `nativelink-worker` to `:50051` + `:50062`
+(omitting ActionResult upload), and `CAS_MAIN_STORE` verifies size and SHA-256
+digest on every upload. Only trusted `tagRefresh` actors reach `:50052` and
+execute on `nativelink-worker-trusted` to populate `AC_MAIN_STORE`.
 
 ## Disk, I/O, and staleness guards
 

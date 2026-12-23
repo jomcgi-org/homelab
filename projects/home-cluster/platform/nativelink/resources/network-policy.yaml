@@ -2,7 +2,11 @@
 # default-deny baseline (projects/home-cluster/platform/network-policy/).
 #
 # Workers have zero internet egress: actions execute hermetically and talk
-# only to the in-namespace NativeLink CAS/AC/Scheduler endpoints.
+# only to their own trust-tier NativeLink endpoints.
+#   - nativelink-worker (untrusted PR pool): :50051 (read-only AC + verified CAS)
+#     and :50062 (PR_SCHEDULER) only. Never reaches :50052 or :50061.
+#   - nativelink-worker-trusted (trusted main/tagRefresh pool): :50052 (writable
+#     AC) and :50061 (TRUSTED_SCHEDULER) only.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -15,7 +19,7 @@ spec:
     matchLabels:
       app.kubernetes.io/name: nativelink
   ingress:
-    # Client RBE gRPC (CAS, AC, ByteStream, Execution, Capabilities).
+    # Public PR RBE gRPC (:50051: read-only AC, hash-verified CAS, PR_SCHEDULER).
     - fromEndpoints:
         - matchLabels:
             app.kubernetes.io/name: nativelink-worker
@@ -31,15 +35,37 @@ spec:
         - ports:
             - port: "50051"
               protocol: TCP
+    # Trusted RBE gRPC (:50052: writable AC, TRUSTED_SCHEDULER). PR workers excluded.
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: nativelink-worker-trusted
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ate-system
+            app: atenet-egress
+        - matchLabels:
+            factory.jomcgi.dev/nativelink-client: "true"
+          matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: Exists
+      toPorts:
+        - ports:
             - port: "50052"
               protocol: TCP
-    # Internal WorkerApi: nativelink-worker pods only.
+    # Trusted WorkerApi (:50061): nativelink-worker-trusted pods only.
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: nativelink-worker-trusted
+      toPorts:
+        - ports:
+            - port: "50061"
+              protocol: TCP
+    # PR WorkerApi (:50062): nativelink-worker pods only.
     - fromEndpoints:
         - matchLabels:
             app.kubernetes.io/name: nativelink-worker
       toPorts:
         - ports:
-            - port: "50061"
+            - port: "50062"
               protocol: TCP
 ---
 apiVersion: cilium.io/v2
@@ -61,6 +87,26 @@ spec:
         - ports:
             - port: "50051"
               protocol: TCP
+            - port: "50062"
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+  name: nativelink-worker-trusted
+  namespace: nativelink
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: nativelink-worker-trusted
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: nativelink
+      toPorts:
+        - ports:
             - port: "50052"
               protocol: TCP
             - port: "50061"
