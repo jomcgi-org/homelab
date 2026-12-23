@@ -1,9 +1,10 @@
 {{ include "factory-library.namespacePolicy" . }}
 {{ include "factory-library.buckets" . }}
-{{- $garage := list }}
+{{- $hikes := list }}
 {{- range list "AWS_ENDPOINT_URL" "AWS_REGION" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "BUCKET" }}
-{{- $garage = append $garage (dict "name" . "valueFrom" (dict "secretKeyRef" (dict "name" "hikes-hikes-s3" "key" .))) }}
+{{- $hikes = append $hikes (dict "name" . "valueFrom" (dict "secretKeyRef" (dict "name" "hikes-hikes-s3" "key" .))) }}
 {{- end }}
+{{- $garage := $hikes }}
 {{- if .Values.campingMembership.enabled }}
 {{- $garage = append $garage (dict "name" "CAMPING_MEMBERSHIP_ENABLED" "value" "true") }}
 {{- end }}
@@ -46,20 +47,23 @@ writer uses that bucket. */}}
 {{- $_ := set $writers "hikes-roadworks" (include "factory-library.cronjob" (dict "root" . "name" "hikes-roadworks" "workload" $workload)) }}
 {{- end }}
 {{- if and .Values.transport.enabled (not .Values.suspendWriters) }}
+{{- /* It writes one object beside the walks, without a new generation, so it
+gets no key for the private state of the generations. */}}
 {{- $egress := list (dict "peer" "bods" "fqdn" "data.bus-data.dft.gov.uk" "port" 443) }}
-{{- $workload := dict "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "1Gi")) "env" $garage "schedule" .Values.transport.schedule "args" (list "transport") "resources" (dict "requests" (dict "cpu" "100m" "memory" "128Mi") "limits" (dict "memory" "512Mi")) "network" (dict "egress" $egress) }}
+{{- $workload := dict "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "1Gi")) "env" $hikes "schedule" .Values.transport.schedule "args" (list "transport") "resources" (dict "requests" (dict "cpu" "100m" "memory" "128Mi") "limits" (dict "memory" "512Mi")) "network" (dict "egress" $egress) }}
 {{- $_ := set $writers "hikes-transport" (include "factory-library.cronjob" (dict "root" . "name" "hikes-transport" "workload" $workload)) }}
 {{- end }}
 {{- if and .Values.ukv.enabled (not .Values.suspendWriters) }}
 {{- /* Samples the newest complete UKV run at each walk start and publishes
 latest.json to Garage bucket ukv-summits. It reads the walk starts from Garage
-bucket hikes without the writer lock: a manifest names an immutable payload. */}}
+bucket hikes without the writer lock: a manifest names an immutable payload. Its
+key for that bucket can only read (ukv-key.yaml). */}}
 {{- $env := list }}
 {{- range list "AWS_ENDPOINT_URL" "AWS_REGION" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "BUCKET" }}
 {{- $env = append $env (dict "name" . "valueFrom" (dict "secretKeyRef" (dict "name" "hikes-ukv-summits-s3" "key" .))) }}
 {{- end }}
 {{- range list "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "BUCKET" }}
-{{- $env = append $env (dict "name" (printf "WALKS_%s" .) "valueFrom" (dict "secretKeyRef" (dict "name" "hikes-hikes-s3" "key" .))) }}
+{{- $env = append $env (dict "name" (printf "WALKS_%s" .) "valueFrom" (dict "secretKeyRef" (dict "name" "hikes-ukv-walks-s3" "key" .))) }}
 {{- end }}
 {{- $egress := list (dict "peer" "met-office-ukv" "fqdn" "met-office-atmospheric-model-data.s3.amazonaws.com" "port" 443) }}
 {{- $workload := dict "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "64Mi")) "env" $env "schedule" .Values.ukv.schedule "backoffLimit" 1 "args" (list "ukv") "resources" (dict "requests" (dict "cpu" "100m" "memory" "128Mi") "limits" (dict "memory" "512Mi")) "network" (dict "egress" $egress) }}
