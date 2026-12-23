@@ -225,7 +225,15 @@ sequenceDiagram
 - **No durable ledger in BEAM RAM:** The authoritative spend ledger lives externally (for example, Postgres `FACT-12` broker, Stripe, or Redis). BEAM caches short budget leases and never resets budgets on restart.
 - **Zero-lock-in observability:**
   - **Metrics (Prometheus / OTel):** Emit low-cardinality counters and histograms keyed by `{zone, group, route_kind}` (never raw `user_id` labels in Prometheus).
-  - **Per-user usage stream (`Mesh.Meter.emit_usage/1`):** Emit immutable, structured usage envelopes (`{timestamp, user_id, group_id, session_id, actor_id, kind: :compute | :wake | :model_action, units, cost_microdollars_opt, trace_id}`) to a pluggable sink (stdout JSON, OTel logs, ClickHouse, Postgres, or a custom dashboard). Any visualization tool (Grafana, Discord `/usage`, T3 status bar) reads from the operator's chosen sink.
+  - **Per-user usage stream (`Mesh.Meter.emit_usage/1`):** Emit immutable raw-unit usage envelopes across three authoritative emitters so pricing stays outside the mesh and any dashboard (Grafana, Discord `/usage`, T3 status bar) or billing ledger can join them by `(user_id, group_id, session_id, trace_id)`:
+
+| `kind` | Authoritative emitter | Raw units recorded | Correlated by |
+| --- | --- | --- | --- |
+| `:turn` | Elixir `Mesh.Session` | `turns`, `actions`, `peer_msgs`, `wakes`, `duration_ms` | `user_id`, `group_id`, `session_id`, `route_id`, `trace_id` |
+| `:tokens` | LLM broker / gateway | `model`, `input_tokens`, `cached_tokens`, `output_tokens`, `reasoning_tokens`, `cost_microdollars` | Verified `x-mesh-charge-token` + `Actor JWT` |
+| `:infra` | `Mesh.Runtime` (Substrate / k8s) | `wall_sec`, `cpu_ms`, `memory_mib_sec`, `snapshot_mib`, `egress_bytes`, `pool_class` | `actor_id`, `incarnation`, `session_id` (rolled up to `user_id` / `group_id`) |
+
+No sandbox self-reports usage. Downstream sinks apply operator rate cards to compute total spend across tokens and compute or efficiency metrics such as cost per turn.
 
 ## 7. Pluggable Elixir behaviours
 
