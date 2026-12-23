@@ -72,6 +72,9 @@ spec:
       - host factory_v2 bosun_reader all reject
       - host factory_v2 bosun_gloves_reader all reject
       - host factory_v2 factory_reader all reject
+      # The broker uses only factory_v2. The live databases come from an older
+      # CloudNativePG, so PUBLIC can connect to them, also after a revoke.
+      - host factory_connector factory_broker_accounting all reject
   bootstrap:
     initdb:
       database: itsaplan
@@ -99,13 +102,6 @@ spec:
         connectionLimit: -1
         passwordSecret:
           name: factory-db-connector-login
-      - name: factory_reviewer
-        ensure: present
-        login: true
-        inherit: true
-        connectionLimit: -1
-        passwordSecret:
-          name: factory-db-reviewer-login
       - name: factory_hindsight
         ensure: present
         login: true
@@ -145,43 +141,6 @@ spec:
         connectionLimit: 8
         passwordSecret:
           name: factory-db-storyboard-login
-      # The worker reaper's attempt lookup and worker-fence writes only.
-      - name: factory_reaper
-        ensure: present
-        login: true
-        inherit: false
-        superuser: false
-        createdb: false
-        createrole: false
-        replication: false
-        bypassrls: false
-        connectionLimit: 4
-        passwordSecret:
-          name: factory-db-reaper-login
-      - name: factory_trips
-        ensure: present
-        login: true
-        inherit: false
-        superuser: false
-        createdb: false
-        createrole: false
-        replication: false
-        bypassrls: false
-        connectionLimit: 12
-        passwordSecret:
-          name: factory-db-trips-login
-      - name: factory_leaderboard
-        ensure: present
-        login: true
-        inherit: false
-        superuser: false
-        createdb: false
-        createrole: false
-        replication: false
-        bypassrls: false
-        connectionLimit: 4
-        passwordSecret:
-          name: factory-db-leaderboard-login
       - name: factory_webhook
         ensure: present
         login: true
@@ -235,21 +194,6 @@ spec:
         connectionLimit: 4
         passwordSecret:
           name: factory-db-bosun-requests-login
-      # The connector's check of Joe's triage decisions (HOME-386): it reads
-      # factory_discord_archive, where the bridge's row security shows it
-      # only Joe's own messages (archive.Migrate), nothing else.
-      - name: factory_connector_archive
-        ensure: present
-        login: true
-        inherit: false
-        superuser: false
-        createdb: false
-        createrole: false
-        replication: false
-        bypassrls: false
-        connectionLimit: 2
-        passwordSecret:
-          name: factory-db-connector-archive-login
       # factory-observe's triage tool (HOME-386): SELECT on the triage index
       # and audit in factory_connector, nothing else.
       - name: factory_observe
@@ -404,7 +348,7 @@ spec:
         passwordSecret:
           name: factory-db-discord-sql-1579434484175208529-login
       # Factory v2 durable grants, admission, and projections (v2-architecture.md):
-      # factory_v2 owns the database and runs schema migrations; the three
+      # factory_v2 owns the database and runs schema migrations; the two
       # non-owner logins enforce Row-Level Security on factory_v2.turn_grant.
       - name: factory_v2
         ensure: present
@@ -442,18 +386,46 @@ spec:
         connectionLimit: 8
         passwordSecret:
           name: factory-db-v2-intsec-login
+      # No program uses these roles, so none of them can log in (HOME-2515).
+      # They stay because grants, row policies, connect entries or a database
+      # depend on them. To use one again, restore its lines from the commit for
+      # HOME-2515.
+      - name: factory_reviewer
+        ensure: present
+        login: false
+        inherit: true
+        connectionLimit: -1
+        disablePassword: true
+      - name: factory_reaper
+        ensure: present
+        login: false
+        inherit: false
+        connectionLimit: -1
+        disablePassword: true
+      - name: factory_leaderboard
+        ensure: present
+        login: false
+        inherit: false
+        connectionLimit: -1
+        disablePassword: true
+      - name: factory_trips
+        ensure: present
+        login: false
+        inherit: false
+        connectionLimit: -1
+        disablePassword: true
+      - name: factory_connector_archive
+        ensure: present
+        login: false
+        inherit: false
+        connectionLimit: -1
+        disablePassword: true
       - name: factory_v2_worker
         ensure: present
-        login: true
+        login: false
         inherit: false
-        superuser: false
-        createdb: false
-        createrole: false
-        replication: false
-        bypassrls: false
-        connectionLimit: 16
-        passwordSecret:
-          name: factory-db-v2-worker-login
+        connectionLimit: -1
+        disablePassword: true
   plugins:
     # CNPG's mutating webhook defaults enabled to true on plugins list entries;
     # declare it so Argo CD stays Synced.
@@ -486,13 +458,13 @@ spec:
   permissions:
     connect:
       - name: factory_broker_accounting
-        type: grant
+        type: revoke
       - name: factory_storyboard
         type: grant
       - name: factory_reaper
-        type: grant
+        type: revoke
       - name: factory_leaderboard
-        type: grant
+        type: revoke
       - name: factory_webhook
         type: grant
       - name: factory_bosun_requests
@@ -508,7 +480,7 @@ spec:
   # Deleting this object never drops the database.
   databaseReclaimPolicy: retain
 ---
-# The reviewer's durable state; its consumer is deployed separately.
+# The reviewer's database. No program uses it (HOME-2515).
 apiVersion: postgresql.cnpg.io/v1
 kind: Database
 metadata:
@@ -635,15 +607,15 @@ spec:
       - name: factory_discord_archive_reader
         type: grant
       - name: factory_connector_archive
-        type: grant
+        type: revoke
       - name: factory_discord_sql
         type: grant
   databaseReclaimPolicy: retain
 ---
 # Factory v2 database (v2-architecture.md): durable grants, shared review
 # admission, and projections. factory_v2 owns the schema; factory_v2_artifacts,
-# factory_v2_intsec, factory_v2_worker, and factory_broker_accounting connect
-# with non-owner least-privilege roles.
+# factory_v2_intsec and factory_broker_accounting connect with non-owner
+# least-privilege roles.
 apiVersion: postgresql.cnpg.io/v1
 kind: Database
 metadata:
@@ -665,7 +637,7 @@ spec:
       - name: factory_v2_intsec
         type: grant
       - name: factory_v2_worker
-        type: grant
+        type: revoke
       - name: factory_broker_accounting
         type: grant
   databaseReclaimPolicy: retain
