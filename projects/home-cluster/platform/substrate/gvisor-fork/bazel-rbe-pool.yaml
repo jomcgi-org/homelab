@@ -131,9 +131,11 @@ spec:
           periodSeconds: 15
     scaleDown:
       tolerance: "0"
-      # Cover a full cold day-0/daily rebase (warmTimeout 35m + suspend) so
-      # HPA does not evict a burst worker while tagRefresh is running on it.
-      stabilizationWindowSeconds: 2400
+      # Busy workers carry controller.kubernetes.io/pod-deletion-cost="1" via
+      # bazel-scaleset (workerPool.protectBusyPods), so ReplicaSet removes idle
+      # workers first and 15m stabilization keeps burst capacity warm across
+      # follow-up PR pushes without risking active runners or tagRefresh.
+      stabilizationWindowSeconds: 900
       policies:
         - type: Pods
           value: 1
