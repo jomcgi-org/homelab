@@ -78,8 +78,18 @@
               }
             ]
           },
-          "mappings": [],
-          "noValue": "0"
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -117,7 +127,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(kube_node_status_condition{condition=~\"MemoryPressure|DiskPressure|PIDPressure\",status=\"true\"}) or vector(0)",
+          "expr": "sum(kube_node_status_condition{condition=~\"MemoryPressure|DiskPressure|PIDPressure\",status=\"true\"})",
           "refId": "A",
           "legendFormat": "__auto",
           "instant": true,
@@ -140,8 +150,18 @@
               }
             ]
           },
-          "mappings": [],
-          "noValue": "0"
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -179,7 +199,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "count(up == 0) or vector(0)",
+          "expr": "sum(up == bool 0)",
           "refId": "A",
           "legendFormat": "__auto",
           "instant": true,
@@ -202,8 +222,18 @@
               }
             ]
           },
-          "mappings": [],
-          "noValue": "0"
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -241,7 +271,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(kube_pod_status_phase{phase=~\"Pending|Failed|Unknown\"}) or vector(0)",
+          "expr": "sum(kube_pod_status_phase{phase=~\"Pending|Failed|Unknown\"})",
           "refId": "A",
           "legendFormat": "__auto",
           "instant": true,
@@ -264,8 +294,18 @@
               }
             ]
           },
-          "mappings": [],
-          "noValue": "0"
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -303,7 +343,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "round(sum(increase(kube_pod_container_status_restarts_total[1h]))) or vector(0)",
+          "expr": "round(sum(increase(kube_pod_container_status_restarts_total[1h])))",
           "refId": "A",
           "legendFormat": "__auto",
           "instant": true,
@@ -330,8 +370,18 @@
               }
             ]
           },
-          "mappings": [],
-          "noValue": "0"
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -369,7 +419,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(count(kube_deployment_status_replicas_unavailable > 0) or vector(0)) + (count((kube_statefulset_replicas - kube_statefulset_status_replicas_ready) > 0) or vector(0)) + (count(kube_daemonset_status_number_unavailable > 0) or vector(0))",
+          "expr": "sum(kube_deployment_status_replicas_unavailable > bool 0) + sum((kube_statefulset_replicas - kube_statefulset_status_replicas_ready) > bool 0) + sum(kube_daemonset_status_number_unavailable > bool 0)",
           "refId": "A",
           "legendFormat": "__auto",
           "instant": true,
@@ -392,8 +442,18 @@
               }
             ]
           },
-          "mappings": [],
-          "noValue": "0"
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },

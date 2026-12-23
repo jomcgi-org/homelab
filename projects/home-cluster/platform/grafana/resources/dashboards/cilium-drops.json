@@ -1,7 +1,7 @@
 {
   "uid": "factory-cilium-drops",
   "title": "Cilium drops",
-  "description": "What Cilium drops and why. Hubble's drop counters carry the source and destination namespaces; POLICY_DENIED is the cluster-wide default-deny (projects/platform-factory/network-policy/). Find the flows with hubble observe --verdict DROPPED.",
+  "description": "What Cilium drops and why. Hubble's drop counters carry the source and destination namespaces; POLICY_DENIED is the cluster-wide default-deny (projects/home-cluster/platform/network-policy/). Find the flows with hubble observe --verdict DROPPED.",
   "tags": ["factory"],
   "timezone": "browser",
   "editable": false,
@@ -43,7 +43,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(hubble_drop_total{reason=\"POLICY_DENIED\"}[5m])) or vector(0)",
+          "expr": "sum(rate(hubble_drop_total{reason=\"POLICY_DENIED\"}[5m])) or 0 * count(sum_over_time(up{job=\"hubble\"}[5m]) > 1)",
           "refId": "A",
           "legendFormat": "__auto",
           "instant": true,
@@ -70,8 +70,18 @@
               }
             ]
           },
-          "mappings": [],
-          "noValue": "0"
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -90,7 +100,7 @@
       "id": 2,
       "gridPos": {
         "h": 4,
-        "w": 6,
+        "w": 5,
         "x": 0,
         "y": 1
       },
@@ -109,7 +119,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "round(sum(increase(hubble_drop_total{reason=\"POLICY_DENIED\"}[24h]))) or vector(0)",
+          "expr": "round(sum(increase(hubble_drop_total{reason=\"POLICY_DENIED\"}[24h]))) or 0 * count(sum_over_time(up{job=\"hubble\"}[5m]) > 1)",
           "refId": "A",
           "legendFormat": "__auto",
           "instant": true,
@@ -128,8 +138,18 @@
               }
             ]
           },
-          "mappings": [],
-          "noValue": "0"
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -148,8 +168,8 @@
       "id": 3,
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 6,
+        "w": 5,
+        "x": 5,
         "y": 1
       },
       "datasource": {
@@ -167,7 +187,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(hubble_drop_total[5m])) or vector(0)",
+          "expr": "sum(rate(hubble_drop_total[5m])) or 0 * count(sum_over_time(up{job=\"hubble\"}[5m]) > 1)",
           "refId": "A",
           "legendFormat": "__auto",
           "instant": true,
@@ -186,8 +206,18 @@
               }
             ]
           },
-          "mappings": [],
-          "noValue": "0"
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -206,8 +236,8 @@
       "id": 4,
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 12,
+        "w": 5,
+        "x": 10,
         "y": 1
       },
       "datasource": {
@@ -225,7 +255,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(hubble_lost_events_total[5m])) or vector(0)",
+          "expr": "sum(rate(hubble_lost_events_total[5m])) or 0 * count(sum_over_time(up{job=\"hubble\"}[5m]) > 1)",
           "refId": "A",
           "legendFormat": "__auto",
           "instant": true,
@@ -248,8 +278,18 @@
               }
             ]
           },
-          "mappings": [],
-          "noValue": "0"
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -268,8 +308,80 @@
       "id": 5,
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 18,
+        "w": 5,
+        "x": 15,
+        "y": 1
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Nodes measured",
+      "description": "Nodes whose Hubble target answered at least two scrapes in the last 5 minutes. Below 100% every number on this page is too low.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(max by (node) (sum_over_time(up{job=\"hubble\"}[5m])) > bool 1) / count(kube_node_info)",
+          "refId": "A",
+          "legendFormat": "__auto",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      },
+      "id": 14,
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
         "y": 1
       },
       "datasource": {

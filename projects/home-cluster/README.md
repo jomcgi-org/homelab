@@ -1978,6 +1978,14 @@ each job runs again. Only Prometheus and the factory TLA+ check
 Edit a dashboard by changing its JSON; Grafana rejects saves from the UI. Each
 ConfigMap's name carries its content hash, so a change rolls the pod.
 
+A panel shows a number only when its source answers. Take a zero from a
+series that the source exports, as in `sum(x > bool 0)`. For a counter that
+appears at its first event, use the source's `up`:
+`sum(x) or 0 * (min(up{job="source"}) == 1)`. Never use `vector(0)` or a
+number in `noValue`. Grafana shows a missing value in the base threshold's
+colour, so a stat with a green base also maps `null+nan` to "No data" in
+another colour. `dashboards_test.py` checks these rules.
+
 After the OIDC client secret in `grafana/grafana-oidc` changes, restart the
 Grafana Deployment to load the new value. Grafana reads it at startup.
 

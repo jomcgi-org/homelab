@@ -1,7 +1,7 @@
 {
   "uid": "factory-cnpg",
   "title": "CloudNativePG",
-  "description": "kagent-pg, factory-db and authentik-pg: instance roles, replication, WAL archiving and base backups to Garage, size and load. authentik-pg has no backups yet.",
+  "description": "Every CloudNativePG cluster: instance roles, replication, WAL archiving and base backups to Garage, size and load.",
   "tags": ["factory"],
   "timezone": "browser",
   "editable": false,
@@ -157,8 +157,18 @@
               }
             ]
           },
-          "mappings": [],
-          "noValue": "0"
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -189,14 +199,14 @@
     {
       "type": "stat",
       "title": "Streaming replicas",
-      "description": "",
+      "description": "Replicas that stream WAL from the primary. One that still catches up does not count. A cluster with one instance shows 0.",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (cluster) (cnpg_pg_replication_streaming_replicas{cluster=~\"$cluster\"} and on (pod) cnpg_pg_replication_in_recovery == 0)",
+          "expr": "sum by (cluster) (cnpg_pg_wal_senders_streaming{cluster=~\"$cluster\"} and on (namespace, cluster, pod) cnpg_pg_replication_in_recovery == 0)",
           "refId": "A",
           "legendFormat": "{{cluster}}",
           "instant": true,
@@ -215,8 +225,18 @@
               }
             ]
           },
-          "mappings": [],
-          "noValue": "0"
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -254,7 +274,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "count(cnpg_pg_replication_is_wal_receiver_up{cluster=~\"$cluster\"} == 0 and on (pod) cnpg_pg_replication_in_recovery == 1) or vector(0)",
+          "expr": "sum((cnpg_pg_replication_is_wal_receiver_up{cluster=~\"$cluster\"} == bool 0) * on (namespace, cluster, pod) cnpg_pg_replication_in_recovery)",
           "refId": "A",
           "legendFormat": "__auto",
           "instant": true,
@@ -277,8 +297,18 @@
               }
             ]
           },
-          "mappings": [],
-          "noValue": "0"
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -316,7 +346,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "round(sum(increase(cnpg_pg_stat_archiver_failed_count{cluster=~\"$cluster\"}[24h]))) or vector(0)",
+          "expr": "round(sum(increase(cnpg_pg_stat_archiver_failed_count{cluster=~\"$cluster\"}[24h])))",
           "refId": "A",
           "legendFormat": "__auto",
           "instant": true,
@@ -339,8 +369,18 @@
               }
             ]
           },
-          "mappings": [],
-          "noValue": "0"
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -378,7 +418,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(cnpg_collector_fencing_on{cluster=~\"$cluster\"}) or vector(0)",
+          "expr": "sum(cnpg_collector_fencing_on{cluster=~\"$cluster\"})",
           "refId": "A",
           "legendFormat": "__auto",
           "instant": true,
@@ -401,8 +441,18 @@
               }
             ]
           },
-          "mappings": [],
-          "noValue": "0"
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -440,7 +490,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(cnpg_collector_manual_switchover_required{cluster=~\"$cluster\"}) or vector(0)",
+          "expr": "sum(cnpg_collector_manual_switchover_required{cluster=~\"$cluster\"})",
           "refId": "A",
           "legendFormat": "__auto",
           "instant": true,
@@ -463,8 +513,18 @@
               }
             ]
           },
-          "mappings": [],
-          "noValue": "0"
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "No data",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -570,7 +630,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (cluster) (cnpg_pg_stat_archiver_seconds_since_last_archival{cluster=~\"$cluster\"} and on (pod) cnpg_pg_replication_in_recovery == 0)",
+          "expr": "max by (cluster) (cnpg_pg_stat_archiver_seconds_since_last_archival{cluster=~\"$cluster\"} and on (namespace, cluster, pod) cnpg_pg_replication_in_recovery == 0)",
           "refId": "A",
           "legendFormat": "{{cluster}}"
         }
@@ -673,7 +733,7 @@
     {
       "type": "timeseries",
       "title": "Recovery window",
-      "description": "How far back point-in-time recovery reaches; 14 days kept.",
+      "description": "How far back point-in-time recovery reaches. Each cluster's retention policy sets the limit.",
       "targets": [
         {
           "datasource": {
@@ -858,7 +918,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (cluster) (rate(cnpg_pg_stat_database_xact_commit{cluster=~\"$cluster\"}[5m]) and on (pod) cnpg_pg_replication_in_recovery == 0)",
+          "expr": "sum by (cluster) (rate(cnpg_pg_stat_database_xact_commit{cluster=~\"$cluster\"}[5m]) and on (namespace, cluster, pod) cnpg_pg_replication_in_recovery == 0)",
           "refId": "A",
           "legendFormat": "{{cluster}}"
         }
@@ -961,14 +1021,14 @@
     {
       "type": "timeseries",
       "title": "Instance memory",
-      "description": "Limit 1 GiB per instance.",
+      "description": "Working set of the postgres container.",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (namespace, pod) (container_memory_working_set_bytes{job=\"kubelet-resource\",container=\"postgres\",namespace=~\"kagent-pg|factory-db|authentik\"})",
+          "expr": "sum by (namespace, pod) (container_memory_working_set_bytes{job=\"kubelet-resource\",container=\"postgres\"} and on (namespace, pod) cnpg_collector_up{cluster=~\"$cluster\"})",
           "refId": "A",
           "legendFormat": "{{pod}}"
         }
