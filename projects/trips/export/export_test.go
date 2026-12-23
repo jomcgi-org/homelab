@@ -299,7 +299,7 @@ func TestExportPublishesApprovedOnly(t *testing.T) {
 		fields = append(fields, k)
 	}
 	sort.Strings(fields)
-	want := "aperture,elevation,focal_length_35mm,id,image,iso,lat,light_value,lng,shutter_speed,source,tags,taken_at"
+	want := "aperture,elevation,focal_length_35mm,id,image,iso,lat,lng,shutter_speed,tags,taken_at"
 	if strings.Join(fields, ",") != want {
 		t.Fatalf("published point fields %v, want %s", fields, want)
 	}

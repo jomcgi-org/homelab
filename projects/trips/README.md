@@ -12,6 +12,11 @@ Bazel builds both Go commands in `//projects/trips/image:image`. The published
 chart pins the image digest. Set `workloadsEnabled` to start the ingest service
 and create the suspended daily export after preparing private storage.
 
+The public trip JSON holds only the fields that the site reads. From `days` it
+takes the label of each numbered day, from `highlights` the id, title, day and
+image, and from `stats` the coldest temperature. Notes, comments and other keys
+stay in the database. A wrong type in one of these fields stops the export.
+
 The 03:00 UTC exporter reads approved trip metadata (including highlights and
 default photos) and individually approved points in one PostgreSQL statement.
 New uploads create no approvals. Only stripped WebP variants and public JSON
