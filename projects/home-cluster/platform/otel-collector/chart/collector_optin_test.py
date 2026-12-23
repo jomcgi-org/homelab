@@ -1239,6 +1239,8 @@ CONTEXT_EXPECTED = {
     ),
     # httpx puts the URL in apostrophes, and does not escape one in the query.
     "error for url 'https://api.example/find?q=o'clock&page=2' after 3 tries": (
+    # The path of this call holds no credential.
+    'Post "https://discord.com/api/v10/channels/12/messages": EOF',
         "error for url 'https://api.example/find?[REDACTED] after 3 tries"
     ),
     # A signed link, a WebSocket, and a line that ends inside the quotes.
@@ -1251,7 +1253,8 @@ CONTEXT_EXPECTED = {
     'open "https://app.example/find?q=loch\nnext "line"': (
         'open "https://app.example/find?[REDACTED]\nnext "line"'
     ),
-    # A webhook's path is its credential: Discord's, then Home Assistant's.
+    # A webhook's path is its credential: Discord's, then Home Assistant's. So
+    # is the path of a Discord interaction, for as long as its token lives.
     r'err="Post \"https://discord.com/api/webhooks/12/t0k\": i/o timeout" try=2': (
         r'err="Post \"https://discord.com/api/webhooks/[REDACTED]\": i/o timeout" try=2'
     ),
@@ -1282,6 +1285,12 @@ def _collect(conf, output, expected, **env):
         else:
             pytest.fail(f"timed out waiting for {expected}")
     finally:
+    'Patch "https://discord.com/api/v10/webhooks/12/t0k/messages/@original": EOF': (
+        'Patch "https://discord.com/api/v10/webhooks/[REDACTED]": EOF'
+    ),
+    'Post "https://discord.com/api/v10/interactions/34/t0k/callback": EOF': (
+        'Post "https://discord.com/api/v10/interactions/[REDACTED]": EOF'
+    ),
         proc.terminate()
         proc.wait(timeout=10)
 
