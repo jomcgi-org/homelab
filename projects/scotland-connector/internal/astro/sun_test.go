@@ -2,62 +2,105 @@ package astro
 
 import (
 	"math"
+	"math/rand/v2"
 	"testing"
 	"time"
 )
 
-// Python is projects/monolith/hikes/forecast.py sun_times (tag hub-final) on the same
-// inputs; ephem is PyEphem with the -0:50 horizon.
-var sunReference = []struct {
-	place               string
-	lat, lon            float64
-	day                 string
-	pyRise, pySet       string
-	ephemRise, ephemSet string
-}{
-	{"fortwilliam", 56.82, -5.11, "2026-10-20", "07:04:17", "17:08:14", "07:01", "17:07"},
-	{"fortwilliam", 56.82, -5.11, "2026-12-21", "08:56:56", "15:42:09", "08:53", "15:43"},
-	{"fortwilliam", 56.82, -5.11, "2026-06-21", "03:28:08", "21:18:26", "03:24", "21:20"},
-	{"fortwilliam", 56.82, -5.11, "2026-03-29", "05:59:47", "18:52:49", "05:56", "18:55"},
-	{"lerwick", 60.15, -1.15, "2026-10-20", "06:56:59", "16:43:52", "06:54", "16:43"},
-	{"lerwick", 60.15, -1.15, "2026-12-21", "09:09:06", "14:58:18", "09:04", "15:00"},
-	{"lerwick", 60.15, -1.15, "2026-06-21", "02:39:42", "21:35:12", "02:34", "21:37"},
-	{"lerwick", 60.15, -1.15, "2026-03-29", "05:40:31", "18:40:25", "05:36", "18:43"},
-	{"dumfries", 55.07, -3.61, "2026-10-20", "06:54:23", "17:06:08", "06:51", "17:05"},
-	{"dumfries", 55.07, -3.61, "2026-12-21", "08:39:02", "15:48:03", "08:35", "15:49"},
-	{"dumfries", 55.07, -3.61, "2026-06-21", "03:35:35", "20:58:59", "03:31", "21:00"},
-	{"dumfries", 55.07, -3.61, "2026-03-29", "05:55:23", "18:45:14", "05:52", "18:47"},
-}
-
-func clock(t *testing.T, day, hms, layout string) time.Time {
-	t.Helper()
-	at, err := time.Parse("2006-01-02 "+layout, day+" "+hms)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return at
-}
-
-func TestSunTimesMatchHikesAndEphem(t *testing.T) {
-	for _, r := range sunReference {
-		day := clock(t, r.day, "00:00", "15:04")
+// TestSunTimesMatchTheNavalObservatory compares with the clock times that the US
+// Naval Observatory publishes, rounded to the minute: API v4.0.1,
+// https://aa.usno.navy.mil/api/rstt/oneday?date=2026-03-29&coords=56.82,-5.11&tz=0
+// for each place and date, fetched 2026-12-23.
+func TestSunTimesMatchTheNavalObservatory(t *testing.T) {
+	for _, r := range []struct {
+		place          string
+		lat, lon       float64
+		day, rise, set string
+	}{
+		{"fortwilliam", 56.82, -5.11, "2026-03-29", "05:58", "18:53"},
+		{"fortwilliam", 56.82, -5.11, "2026-06-21", "03:27", "21:17"},
+		{"fortwilliam", 56.82, -5.11, "2026-10-20", "07:04", "17:06"},
+		{"fortwilliam", 56.82, -5.11, "2026-12-21", "08:56", "15:41"},
+		{"lerwick", 60.15, -1.15, "2026-03-29", "05:39", "18:41"},
+		{"lerwick", 60.15, -1.15, "2026-06-21", "02:39", "21:34"},
+		{"lerwick", 60.15, -1.15, "2026-10-20", "06:57", "16:41"},
+		{"lerwick", 60.15, -1.15, "2026-12-21", "09:08", "14:57"},
+		{"dumfries", 55.07, -3.61, "2026-03-29", "05:54", "18:46"},
+		{"dumfries", 55.07, -3.61, "2026-06-21", "03:35", "20:58"},
+		{"dumfries", 55.07, -3.61, "2026-10-20", "06:54", "17:04"},
+		{"dumfries", 55.07, -3.61, "2026-12-21", "08:38", "15:47"},
+	} {
+		day, err := time.Parse(time.DateOnly, r.day)
+		if err != nil {
+			t.Fatal(err)
+		}
 		rise, set, ok := SunTimes(day, r.lat, r.lon)
 		if !ok {
 			t.Fatalf("%s %s: no sunrise", r.place, r.day)
 		}
 		for _, c := range []struct {
-			name      string
-			got, want time.Time
-			tol       time.Duration
-		}{
-			{"rise vs hikes", rise, clock(t, r.day, r.pyRise, "15:04:05"), 2 * time.Second},
-			{"set vs hikes", set, clock(t, r.day, r.pySet, "15:04:05"), 2 * time.Second},
-			{"rise vs ephem", rise, clock(t, r.day, r.ephemRise, "15:04"), 6 * time.Minute},
-			{"set vs ephem", set, clock(t, r.day, r.ephemSet, "15:04"), 6 * time.Minute},
-		} {
-			if d := c.got.Sub(c.want); math.Abs(float64(d)) > float64(c.tol) {
-				t.Errorf("%s %s %s: %s, want %s", r.place, r.day, c.name, c.got.Format("15:04:05"), c.want.Format("15:04:05"))
+			event string
+			got   time.Time
+			want  string
+		}{{"rise", rise, r.rise}, {"set", set, r.set}} {
+			want, err := time.Parse("2006-01-02 15:04", r.day+" "+c.want)
+			if err != nil {
+				t.Fatal(err)
 			}
+			if c.got.Sub(want).Abs() > 33*time.Second {
+				t.Errorf("%s %s %s: %s, published %s", r.place, r.day, c.event, c.got.Format(time.TimeOnly), c.want)
+			}
+		}
+	}
+}
+
+// TestSunTimesAreTheCrossings: at any Scottish place and date the sun is up from
+// SunTimes' rise to its set and at no other time of that day.
+func TestSunTimesAreTheCrossings(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	for range 2000 {
+		lat, lon := 54.5+rng.Float64()*6.5, -8.7+rng.Float64()*8.1
+		day := time.Date(2026, 1, 1+rng.IntN(3653), rng.IntN(24), rng.IntN(60), 0, 0, time.UTC)
+		midnight := day.Truncate(24 * time.Hour)
+		rise, set, ok := SunTimes(day, lat, lon)
+		if !ok || !rise.After(midnight) || !set.Before(midnight.AddDate(0, 0, 1)) {
+			t.Fatalf("%s at %.2f, %.2f: %s to %s, %t", day, lat, lon, rise, set, ok)
+		}
+		// The sun climbs less than 0.0025 degrees a second here.
+		for _, at := range []time.Time{rise, set} {
+			if got := SunElevation(at, lat, lon); !(math.Abs(got-sunAltitude) < 0.005) {
+				t.Fatalf("%.2f, %.2f: the sun is at %.4f degrees at %s", lat, lon, got, at)
+			}
+		}
+		for at := midnight; at.Before(midnight.AddDate(0, 0, 1)); at = at.Add(20 * time.Minute) {
+			if min(at.Sub(rise).Abs(), at.Sub(set).Abs()) < time.Minute {
+				continue
+			}
+			if up := SunElevation(at, lat, lon) > sunAltitude; up != (at.After(rise) && at.Before(set)) {
+				t.Fatalf("%.2f, %.2f at %s: the sun is up: %t, with a day of %s to %s", lat, lon, at, up, rise, set)
+			}
+		}
+	}
+}
+
+func TestSunTimesWithoutARise(t *testing.T) {
+	const longyearbyen, east = 78.22, 15.65
+	for _, r := range []struct {
+		name     string
+		day      time.Time
+		lat, lon float64
+		ok       bool
+	}{
+		{"polar night", time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC), longyearbyen, east, false},
+		{"polar day", time.Date(2026, 6, 21, 0, 0, 0, 0, time.UTC), longyearbyen, east, false},
+		{"equinox", time.Date(2026, 3, 20, 0, 0, 0, 0, time.UTC), longyearbyen, east, true},
+		{"pole", time.Date(2026, 3, 20, 0, 0, 0, 0, time.UTC), 90, 0, false},
+		{"no latitude", time.Date(2026, 3, 20, 0, 0, 0, 0, time.UTC), math.NaN(), 0, false},
+		{"no longitude", time.Date(2026, 3, 20, 0, 0, 0, 0, time.UTC), 57, math.NaN(), false},
+	} {
+		rise, set, ok := SunTimes(r.day, r.lat, r.lon)
+		if ok != r.ok || rise.IsZero() == ok || set.IsZero() == ok {
+			t.Errorf("%s: %s to %s, %t", r.name, rise, set, ok)
 		}
 	}
 }

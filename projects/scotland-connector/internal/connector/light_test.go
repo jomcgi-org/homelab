@@ -31,7 +31,7 @@ func lightDay(t *testing.T, date string, lat, lon float64) connector.LightDay {
 // https://aa.usno.navy.mil/api/rstt/oneday?date=2026-03-20&coords=55.9533,-3.1868&tz=0
 // Repeat date=2026-06-21 and 2026-12-21. WGS84 Edinburgh 55.9533 N,
 // 3.1868 W, tz=0 and isdst=false: published clocks below are UTC, not BST.
-// The public input rounds to 55.95,-3.19; the tolerance includes that rounding.
+// The public input rounds to 55.95,-3.19, which moves an event by about a second.
 func TestLightPublishedEdinburghSun(t *testing.T) {
 	for _, r := range []struct{ date, rise, set string }{
 		{"2026-03-20", "06:15", "18:26"},
@@ -48,8 +48,8 @@ func TestLightPublishedEdinburghSun(t *testing.T) {
 			}
 			got, _ := time.Parse(time.RFC3339, *c.got)
 			want, _ := time.Parse("2006-01-02 15:04", r.date+" "+c.want)
-			if math.Abs(got.Sub(want).Seconds()) > 120 {
-				t.Errorf("%s got %s want %s within two minutes", r.date, got, want)
+			if math.Abs(got.Sub(want).Seconds()) > 35 {
+				t.Errorf("%s got %s want %s, a time rounded to the minute", r.date, got, want)
 			}
 		}
 	}
@@ -291,9 +291,9 @@ func TestLightFixtureCloudAndProvenance(t *testing.T) {
 			fmt.Fprintf(digest, "%s %s %s %s %s %s %d %d\n", w.Kind, from.Format(time.RFC3339), until.Format(time.RFC3339), w.Night, verdict, w.Coverage, w.SupportedSeconds, w.Samples)
 		}
 	}
-	// Digest of the previous response’s ordered window times, night labels and cloud evidence.
-	if fmt.Sprintf("%x", digest.Sum(nil)) != "97a1342e840eb68004ac5eae22c53a1fafa4c2362d373de7d1b3e1160cbfd7b9" {
-		t.Fatal("seven-day window evidence changed")
+	// Digest of the ordered window times, night labels and cloud evidence.
+	if got := fmt.Sprintf("%x", digest.Sum(nil)); got != "38327c7d86addeed7d463a8248a4f3c8fa74bb58b7d4158a5ca1701781053778" {
+		t.Fatalf("seven-day window evidence changed: %s", got)
 	}
 	t.Logf("seven-day envelope: %d bytes", len(raw))
 	if len(r.Days) != 7 || r.Site == nil || r.Site.ID != "scotland-0001" || r.Site.Truncated || env.Meta.DataVersion == "" || env.Meta.ForecastFetchedAt == nil || !strings.Contains(sourceNames(env.Meta), "MET Norway") {

@@ -83,7 +83,7 @@ func TestWinterDaylightBoundsTheTolerance(t *testing.T) {
 	if !ok {
 		t.Fatal("no sunrise")
 	}
-	// Good 08:00 to 16:00Z: about 8 h 57 min of daylight in all.
+	// Good 08:00 to 16:00Z: about 8 h 55 min of daylight in all.
 	for _, h := range []float64{9, 10} {
 		a := assess(h, 8, 16)
 		if a.Verdict != verdict.Marginal || !strings.Contains(a.Why, "in the dark") || !a.StartFrom.Before(rise) {
@@ -194,7 +194,7 @@ func TestLimitsNarrowTheGoodHours(t *testing.T) {
 }
 
 // tempWalk is a dry, calm walk whose hours (offsets from base, 07:00Z on
-// 15 June, when sunrise is 03:22Z and sunset 21:13Z) carry the given
+// 15 June, when sunrise is 03:21Z and sunset 21:12Z) carry the given
 // temperatures.
 func tempWalk(t *testing.T, duration float64, temps map[int]float64) *Dataset {
 	t.Helper()
