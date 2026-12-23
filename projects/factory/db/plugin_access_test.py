@@ -102,3 +102,24 @@ def test_first_drill_store_is_authorized():
     ]
     assert rule["resourceNames"] == [store["metadata"]["name"]]
     assert set(rule["verbs"]) == {"create", "patch"}
+
+
+def test_argo_cd_compares_no_job():
+    """A Job with a new pod template would stop its comparison, and every sync."""
+    jobs = {
+        name: job["metadata"]["annotations"]
+        for (kind, name), job in render("resources").items()
+        if kind == "Job"
+    }
+    # The init Job runs after its Role and script (wave -2), before the Cluster (0).
+    assert jobs == {
+        "factory-db-init": {
+            "argocd.argoproj.io/hook": "Sync",
+            "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation",
+            "argocd.argoproj.io/sync-wave": "-1",
+        },
+        "factory-db-setup": {
+            "argocd.argoproj.io/hook": "PostSync",
+            "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation",
+        },
+    }
