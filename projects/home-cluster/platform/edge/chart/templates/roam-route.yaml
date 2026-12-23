@@ -80,6 +80,9 @@ metadata:
   namespace: {{ .Release.Namespace }}
   annotations:
     argocd.argoproj.io/sync-wave: "1"
+    # The gateway fallback admits operators and does not set the verified
+    # identity headers that Roam trusts.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   targetRefs:
     - group: gateway.networking.k8s.io
