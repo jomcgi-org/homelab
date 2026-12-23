@@ -347,6 +347,10 @@ def test_file_publishes_only_what_the_operator_wrote(setup, tracker):
         {"title": "T", "body": " "},
         {"title": "T", "body": "B" * 4001},
         {"title": "T", "body": "B", "labels": ["agent-ready"]},
+        # PostgreSQL would refuse these after itsaplan has the issue.
+        {"title": "T\x00", "body": "B"},
+        {"title": "T", "body": "B\nb\x00b"},
+        {"title": "T\nt\x00", "body": "B"},
     ],
 )
 def test_file_rejects_invalid_bodies_without_calling_the_tracker(setup, tracker, body):
