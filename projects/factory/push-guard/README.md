@@ -13,15 +13,16 @@ Run `pre-receive --index BINARY LAYER > index.json` under umask 077 and set
 change. It contains short lookup prefixes. Keep the inputs and index
 outside guest-writable storage and public repositories.
 
-The receiver checks every newly reachable blob, then pushes the accepted
-object IDs atomically with leases against the GitHub refs it just read. If a
-branch advanced since staging advertised it, the accepted tip must include
-the current GitHub tip. A concurrent update after that read fails the lease.
-A receiver-owned `PUSH_SIZE_ALLOWLIST` can name a file of SHA-256 digests
-exempt from the 1 MiB size limit. Content checks still apply. The scanner
-samples 192 bytes every 16 KiB and recognizes raw bytes, hex, and standard
-or URL-safe base64 across split alignments and line wraps. Other transforms
-and fragments between samples can escape recognition.
+The receiver checks every newly reachable object: blobs, commits, trees and
+tags. A commit message or a file name is as public as a file. An object larger
+than 1 MiB is refused. The receiver then pushes the accepted object IDs
+atomically with leases against the GitHub refs it just read. If a branch
+advanced since staging advertised it, the accepted tip must include the current
+GitHub tip. A concurrent update after that read fails the lease. The scanner
+samples 192 bytes every 16 KiB and recognizes raw bytes, hex, and standard or
+URL-safe base64 across split alignments and line wraps. Three things can escape
+recognition: other transforms, fragments between samples, and text that a file
+path splits at each `/`.
 
 Before enabling the private coder image, route coder writes exclusively
 through the trusted receiver and remove direct GitHub write authentication
