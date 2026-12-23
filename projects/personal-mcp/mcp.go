@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math"
 	"net/http"
 	"slices"
 	"sort"
@@ -32,7 +31,8 @@ var Versions = []string{"2025-11-25", "2025-06-18", "2025-03-26"}
 // DefaultMaxResponse caps the serialized JSON text of one tool response at 48 KiB.
 const DefaultMaxResponse = 48 << 10
 
-const maxBody = 64 << 10
+// maxBody bounds one request. A waiting call keeps its request in memory.
+const maxBody = 8 << 10
 
 const (
 	codeParse          = -32700
@@ -142,6 +142,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reason = je.Reason
 		}
 		h.logger().Warn("caller rejected", "reason", reason)
+		if reason == actorjwt.ReasonKeysUnavailable {
+			// The token can be valid. There is no key yet to check it with.
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		w.WriteHeader(http.StatusUnauthorized)
 		return
@@ -207,6 +212,11 @@ func (h *Handler) dispatch(ctx context.Context, id actorjwt.Identity, req reques
 	return nil, &rpcError{codeMethodNotFound, "Method not found: " + req.Method}
 }
 
+// haTurn is full while a call works on the states of Home Assistant, from the
+// read until the answer is ready. The pod needs memory for one home then, and
+// not for one per call.
+var haTurn = make(chan struct{}, 1)
+
 func (h *Handler) call(ctx context.Context, id actorjwt.Identity, raw json.RawMessage) any {
 	var p struct {
 		Name      string          `json:"name"`
@@ -220,6 +230,13 @@ func (h *Handler) call(ctx context.Context, id actorjwt.Identity, raw json.RawMe
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	if p.Name != campaignSessionsTool.Name {
+		select {
+		case haTurn <- struct{}{}:
+			defer func() { <-haTurn }()
+		case <-ctx.Done(): // No time is left, so the read fails at once.
+		}
+	}
 
 	var (
 		out        answer
@@ -270,6 +287,9 @@ func (h *Handler) call(ctx context.Context, id actorjwt.Identity, raw json.RawMe
 	case errors.As(err, &ae):
 		h.logger().Info("api refused", "tool", p.Name, "actor", id.Subject, "status", ae.Status)
 		return toolError(ae.Error())
+	case errors.Is(err, context.DeadlineExceeded):
+		h.logger().Warn("tool timed out", "tool", p.Name, "actor", id.Subject)
+		return toolError("No answer in time; try again later.")
 	case err != nil:
 		h.logger().Error("tool failed", "tool", p.Name, "actor", id.Subject, "err", Redact(err.Error()))
 		return toolError("Backend error; try again.")
@@ -295,23 +315,25 @@ func firstRows[T any](rows []T, n int) []T { return rows[:min(n, len(rows))] }
 
 // render redacts every string of out and returns its JSON text and value. Above
 // the configured byte limit (48 KiB by default) it keeps as many whole rows of
-// each list as fit, so the text stays valid JSON.
+// each list as fit, so the text stays valid JSON. The pod has no memory for the
+// text of a whole home, so render starts with few rows and doubles them.
 func (h *Handler) render(out answer) (string, any, error) {
 	limit := h.Reader.maxResponse()
-	text, value, err := encode(out.keep(math.MaxInt))
-	if err != nil || len(text) <= limit {
-		return text, value, err
+	high, last := 16, ""
+	for {
+		text, value, err := encode(out.keep(high))
+		if err != nil || text == last { // More rows add nothing: all are there.
+			return text, value, err
+		}
+		if len(text) > limit {
+			break
+		}
+		high, last = 2*high, text
 	}
-	fits := func(n int) bool {
-		text, _, err := encode(out.keep(n))
-		return err == nil && len(text) <= limit
-	}
-	// The whole answer does not fit, so the loop ends.
-	high := 1
-	for fits(high) {
-		high *= 2
-	}
-	return encode(out.keep(sort.Search(high, func(n int) bool { return !fits(n + 1) })))
+	return encode(out.keep(sort.Search(high, func(n int) bool {
+		text, _, err := encode(out.keep(n + 1))
+		return err != nil || len(text) > limit
+	})))
 }
 
 func encode(v any) (string, any, error) {

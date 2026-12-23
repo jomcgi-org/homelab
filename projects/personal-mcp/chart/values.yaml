@@ -79,3 +79,6 @@ resources:
     memory: 64Mi
   limits:
     memory: 64Mi
+
+# GOMEMLIMIT: the Go runtime frees memory before the pod reaches its limit.
+goMemLimit: 48MiB

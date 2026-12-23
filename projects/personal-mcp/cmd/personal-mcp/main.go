@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -19,8 +20,19 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/net/netutil"
+
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
 	personalmcp "github.com/jomcgi/homelab/projects/personal-mcp"
+)
+
+// Tests lower these two.
+var (
+	// drainBudget is the time that running calls get after SIGTERM. It covers one
+	// read of Home Assistant and ends before the pod's 30-second grace period.
+	drainBudget = personalmcp.ReadTimeout + 5*time.Second
+	// keyRetry is the wait before the next request for the signing keys.
+	keyRetry = 5 * time.Second
 )
 
 func main() {
@@ -130,6 +142,31 @@ func newMCPMux(cfg config, verifier personalmcp.Verifier, log *slog.Logger) (*ht
 	return mux, nil
 }
 
+// newVerifier returns the check for callers. It admits only cfg.Atespaces.
+//
+// invariant: HOME-1936-1
+func newVerifier(cfg config, log *slog.Logger) (*actorjwt.Verifier, error) {
+	return actorjwt.New(actorjwt.Options{
+		Issuer:           cfg.Issuer,
+		Audience:         cfg.Audience,
+		CAFile:           cfg.CAFile,
+		AllowedAtespaces: cfg.Atespaces,
+		Logger:           log,
+	})
+}
+
+// loadKeys fetches the signing keys until it has them, and then sets ready. It
+// refreshes them until ctx ends. A failed refresh keeps the old keys, so it
+// does not clear ready.
+func loadKeys(ctx context.Context, verifier *actorjwt.Verifier, ready *atomic.Bool, log *slog.Logger) {
+	for err := verifier.Refresh(ctx); err != nil; err = verifier.Refresh(ctx) {
+		log.Error("no actor JWT keys yet", "err", err)
+		time.Sleep(keyRetry)
+	}
+	ready.Store(true)
+	verifier.Run(ctx)
+}
+
 func run(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
@@ -138,14 +175,7 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-
-	verifier, err := actorjwt.New(actorjwt.Options{
-		Issuer:           cfg.Issuer,
-		Audience:         cfg.Audience,
-		CAFile:           cfg.CAFile,
-		AllowedAtespaces: cfg.Atespaces,
-		Logger:           log,
-	})
+	verifier, err := newVerifier(cfg, log)
 	if err != nil {
 		return err
 	}
@@ -153,20 +183,28 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	go verifier.Run(ctx)
+	mcpListener, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
+		return err
+	}
+	// Each connection takes memory. The gateway needs a few, and more than 100 wait.
+	mcpListener = netutil.LimitListener(mcpListener, 100)
+	adminListener, err := net.Listen("tcp", cfg.AdminAddr)
+	if err != nil {
+		return err
+	}
 
 	var ready atomic.Bool
-	ready.Store(true)
+	go loadKeys(ctx, verifier, &ready, log)
 
 	mcpSrv := &http.Server{
-		Addr:              cfg.Addr,
 		Handler:           mcpMux,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       time.Minute,
 		WriteTimeout:      time.Minute,
+		MaxHeaderBytes:    16 << 10,
 	}
 	adminSrv := &http.Server{
-		Addr:              cfg.AdminAddr,
 		Handler:           newAdminMux(&ready),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
@@ -175,19 +213,19 @@ func run(log *slog.Logger) error {
 
 	errCh := make(chan error, 2)
 	go func() {
-		if err := adminSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := adminSrv.Serve(adminListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 	}()
 	go func() {
-		if err := mcpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := mcpSrv.Serve(mcpListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 	}()
 
 	log.Info("listening",
-		"addr", cfg.Addr,
-		"admin_addr", cfg.AdminAddr,
+		"addr", mcpListener.Addr().String(),
+		"admin_addr", adminListener.Addr().String(),
 		"atespaces", cfg.Atespaces,
 		"audience", cfg.Audience,
 		"campaign_sessions", cfg.GrimoireDatabaseURL != "",
@@ -200,9 +238,11 @@ func run(log *slog.Logger) error {
 	}
 
 	ready.Store(false)
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), drainBudget)
 	defer cancel()
-	_ = mcpSrv.Shutdown(shutdownCtx)
+	if err := mcpSrv.Shutdown(shutdownCtx); err != nil {
+		log.Error("stopped with calls still running", "err", err)
+	}
 	_ = adminSrv.Shutdown(shutdownCtx)
 	return serveErr
 }

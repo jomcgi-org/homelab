@@ -626,10 +626,10 @@ func TestOutputCappedAt48KiB(t *testing.T) {
 	}
 }
 
-// TestRenderKeepsEveryRowThatFits tries each byte limit for one answer.
+// TestRenderKeepsEveryRowThatFits tries the byte limits around each number of rows.
 func TestRenderKeepsEveryRowThatFits(t *testing.T) {
-	out := HeatingStatusResult{Climate: make([]ClimateSummary, 3), Helpers: make([]HeatingHelper, 5)}
-	texts := make([]string, 6)
+	out := HeatingStatusResult{Climate: make([]ClimateSummary, 3), Helpers: make([]HeatingHelper, 40)}
+	texts := make([]string, 41)
 	for n := range texts {
 		text, _, err := encode(out.keep(n))
 		if err != nil {
@@ -637,18 +637,17 @@ func TestRenderKeepsEveryRowThatFits(t *testing.T) {
 		}
 		texts[n] = text
 	}
-	n := 0
-	for limit := len(texts[0]); limit <= len(texts[5])+1; limit++ {
-		if n < 5 && len(texts[n+1]) == limit {
-			n++
+	for n, want := range texts {
+		limits := []int{len(want), len(want) + 1}
+		if n < 40 {
+			limits[1] = len(texts[n+1]) - 1
 		}
-		h := &Handler{Reader: &Reader{MaxResponse: limit}}
-		if text, _, err := h.render(out); err != nil || text != texts[n] {
-			t.Fatalf("limit %d: %s (error %v), want %s", limit, text, err, texts[n])
+		for _, limit := range limits {
+			h := &Handler{Reader: &Reader{MaxResponse: limit}}
+			if text, _, err := h.render(out); err != nil || text != want {
+				t.Errorf("limit %d: %s (error %v), want %d rows", limit, text, err, n)
+			}
 		}
-	}
-	if n != 5 {
-		t.Errorf("the last limit keeps %d rows, want 5", n)
 	}
 }
 
@@ -774,7 +773,7 @@ func TestDefaultsReplaceOnlyOmittedArguments(t *testing.T) {
 
 func TestRequestBoundaries(t *testing.T) {
 	const ping = `{"jsonrpc":"2.0","method":"ping","id":1}`
-	atLimit := ping + strings.Repeat(" ", maxBody-len(ping))
+	atLimit := ping + strings.Repeat(" ", 8<<10-len(ping))
 	h := &Handler{Verifier: stubVerifier{}}
 	for _, tc := range []struct {
 		name, body      string
