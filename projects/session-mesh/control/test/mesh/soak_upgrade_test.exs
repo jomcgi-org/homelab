@@ -189,7 +189,17 @@ defmodule Mesh.SoakUpgradeTest do
     Enum.reduce_while(Stream.iterate(1, &(&1 + 1)), :ok, fn i, :ok ->
       holder = rem(i, 3)
       assert {:ok, _} = remote(peer, RateLease, :acquire_lease, [:requests, holder, i])
-      assert :ok = remote(peer, RateLease, :consume, [:requests, holder])
+
+      case remote(peer, RateLease, :consume, [:requests, holder]) do
+        :ok ->
+          :ok
+
+        {:error, :lease_expired} ->
+          # A rolling restart between acquire and consume transfers leadership;
+          # re-acquire once on the new leader and verify consumption succeeds.
+          assert {:ok, _} = remote(peer, RateLease, :acquire_lease, [:requests, holder, i])
+          assert :ok = remote(peer, RateLease, :consume, [:requests, holder])
+      end
       assert {:ok, _} = remote(peer, RouteSync, :put_route, [Map.put(route, :route_epoch, i)])
 
       assert {:ok, %{msg_id: id}} =
