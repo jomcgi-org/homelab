@@ -253,9 +253,10 @@ def create_target(env, database):
         env,
         database,
         "-c",
-        "CREATE EXTENSION vector; REVOKE CREATE ON SCHEMA public FROM PUBLIC",
+        "CREATE EXTENSION vector; REVOKE CREATE ON SCHEMA public FROM PUBLIC;"
+        f" REVOKE CONNECT ON DATABASE {database} FROM PUBLIC",
     )
-    # The PostSync Job runs before any restore, against the empty database.
+    # The grants work before a restore too, against the empty database.
     grants(env, database)
 
 

@@ -123,6 +123,8 @@ def database(pg):
         for login in database.engines:
             connection.execute(text(f"CREATE ROLE {login} LOGIN NOINHERIT"))
         connection.execute(text(f"ALTER DATABASE grimoire OWNER TO {OWNER}"))
+        # CloudNativePG does this in each database that it creates.
+        connection.execute(text("REVOKE CONNECT ON DATABASE grimoire FROM PUBLIC"))
         for schema in ("grimoire", "grimoire_chat"):
             connection.execute(text(f"ALTER SCHEMA {schema} OWNER TO {OWNER}"))
         for table in SQLModel.metadata.sorted_tables:
@@ -241,6 +243,39 @@ def assert_reviewed_tables_only(database):
     assert defaults and not [acl for (acl,) in defaults if CORPUS in acl]
 
 
+@pytest.mark.parametrize("login", (CORPUS, *WRITERS))
+def test_a_login_may_connect_and_make_nothing(database, login):
+    rights = text(
+        "SELECT has_database_privilege(current_database(), 'CONNECT'),"
+        " has_database_privilege(current_database(), 'CREATE'),"
+        " has_database_privilege(current_database(), 'TEMPORARY')"
+    )
+    assert query(database, login, rights) == {(True, False, False)}
+
+
+def test_only_the_grants_let_a_login_in(database):
+    with database.engines[OWNER].connect() as connection:
+        other = "SELECT has_database_privilege('pg_monitor', 'grimoire', 'CONNECT')"
+        assert connection.scalar(text(other)) is False
+
+
+def test_the_grants_open_the_database_that_they_run_in(database, pg):
+    url = make_url(pg.url)
+    admin = create_engine(url, poolclass=NullPool, isolation_level="AUTOCOMMIT")
+    copy = "Grimoire copy"
+    with admin.connect() as connection:
+        connection.execute(text(f'CREATE DATABASE "{copy}" OWNER {OWNER}'))
+        connection.execute(text(f'REVOKE CONNECT ON DATABASE "{copy}" FROM PUBLIC'))
+    engines = {
+        login: create_engine(url.set(username=login, database=copy), poolclass=NullPool)
+        for login in (OWNER, CORPUS, *WRITERS)
+    }
+    run_grants(SimpleNamespace(engines=engines))
+    for login in (CORPUS, *WRITERS):
+        with engines[login].connect() as connection:
+            assert connection.scalar(text("SELECT 1")) == 1
+
+
 def test_the_login_reads_only_the_shared_corpus_tables(database):
     assert_reviewed_tables_only(database)
 
@@ -298,6 +333,8 @@ def test_the_grants_replace_what_the_login_held_before(database):
                 )
         for change in (
             f"ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO {CORPUS}",
+            f"GRANT ALL ON DATABASE grimoire TO {', '.join((CORPUS, *WRITERS))}",
+            "GRANT ALL ON DATABASE grimoire TO PUBLIC",
             f"GRANT SELECT ON grimoire.note TO {CORPUS}",
             f"GRANT SELECT (email) ON grimoire.app_user TO {CORPUS}",
             f"CREATE POLICY by_hand ON grimoire.entity TO {CORPUS} USING (true)",
@@ -305,6 +342,8 @@ def test_the_grants_replace_what_the_login_held_before(database):
         ):
             connection.execute(text(change))
     run_grants(database)
+    for login in (CORPUS, *WRITERS):
+        test_a_login_may_connect_and_make_nothing(database, login)
     assert_reviewed_tables_only(database)
     for table in ("entity", "relationship"):
         test_the_login_sees_only_the_rows_of_shared_entities(database, table)

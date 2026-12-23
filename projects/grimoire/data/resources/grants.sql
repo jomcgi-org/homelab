@@ -16,6 +16,18 @@
 -- grimoire_chat holds private chat transcripts and stays isolated to
 -- grimoire_api alone: grimoire_worker and grimoire_corpus receive no schema,
 -- table, sequence or default privileges there.
+
+-- Since version 1.31 the operator takes CONNECT from PUBLIC on a database that
+-- it creates, so each login needs its own. PUBLIC keeps TEMPORARY by default,
+-- and a temporary table can fill the disk.
+DO $connect$
+BEGIN
+  EXECUTE format('REVOKE CREATE, TEMPORARY ON DATABASE %I FROM PUBLIC', current_database());
+  EXECUTE format('REVOKE ALL ON DATABASE %I FROM grimoire_api, grimoire_worker, grimoire_corpus', current_database());
+  EXECUTE format('GRANT CONNECT ON DATABASE %I TO grimoire_api, grimoire_worker, grimoire_corpus', current_database());
+END
+$connect$;
+
 ALTER DEFAULT PRIVILEGES FOR ROLE grimoire_restore
   REVOKE ALL ON SCHEMAS FROM grimoire_api;
 ALTER DEFAULT PRIVILEGES FOR ROLE grimoire_restore
