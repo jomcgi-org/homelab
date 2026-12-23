@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -26,6 +27,9 @@ import (
 // on PATH as symlinks to this binary, so the test needs no host tools.
 func TestMain(m *testing.M) {
 	switch filepath.Base(os.Args[0]) {
+	case "export":
+		main()
+		os.Exit(0)
 	case "rclone":
 		os.Exit(fakeRclone(os.Args[1:]))
 	case "convert":
@@ -65,9 +69,9 @@ func files(root string) []string {
 	return names
 }
 
-// Call number FAKE_FAIL_AT copies at most one file and then fails, as rclone
-// does when a node or the bucket goes away. Each FAKE_FAIL_COMMAND call fails.
-// With FAKE_OTHER_EXPORT, another export publishes during the first copy.
+// Call number FAKE_FAIL_AT copies at most one file of a directory and then fails,
+// as rclone does when a node or the bucket goes away. Each FAKE_FAIL_COMMAND call
+// fails. With FAKE_OTHER_EXPORT, another export publishes during the first copy.
 func fakeRclone(args []string) int {
 	failing := strconv.Itoa(count("rclone")) == os.Getenv("FAKE_FAIL_AT") || args[0] == os.Getenv("FAKE_FAIL_COMMAND")
 	var err error
@@ -99,7 +103,9 @@ func fakeRclone(args []string) int {
 			err = errors.Join(err, os.WriteFile(filepath.Join(os.Getenv("FAKE_BUCKET_DIR"), "latest.json"), other, 0o600))
 		}
 	case "copyto":
-		err = copyFile(args[1], bucketPath(args[2]))
+		if !failing {
+			err = copyFile(args[1], bucketPath(args[2]))
+		}
 	case "cat", "lsf", "delete":
 		if !failing {
 			err = fakeBucket(args[0], bucketPath(args[1]), args[2:])
@@ -147,7 +153,9 @@ func container(chunks ...string) []byte {
 	return body
 }
 
-// fakeConvert writes a WebP container with a frame as long as the original.
+// fakeConvert writes a WebP container. A longer original gives a longer frame, and
+// the frame says how the photo looks. As in ImageMagick, a photo without
+// -auto-orient can lie on its side, and without -strip it keeps its EXIF data.
 // FAKE_WEBP_CHUNK adds a chunk, which the exporter must refuse to publish. An
 // original that holds "broken" does not render.
 func fakeConvert(args []string) int {
@@ -160,7 +168,17 @@ func fakeConvert(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	chunks := []string{"VP8 " + strings.Repeat("a", len(original))}
+	look := "whole size"
+	if i := slices.Index(args, "-resize"); i > 0 {
+		look = "at most " + args[i+1]
+	}
+	if slices.Contains(args, "-auto-orient") {
+		look = "upright, " + look
+	}
+	chunks := []string{"VP8 " + look + strings.Repeat(".", len(original))}
+	if !slices.Contains(args, "-strip") {
+		chunks = append(chunks, "EXIFgps")
+	}
 	if extra := os.Getenv("FAKE_WEBP_CHUNK"); extra != "" {
 		chunks = append(chunks, extra)
 	}
@@ -173,7 +191,8 @@ func fakeConvert(args []string) int {
 
 func setup(t *testing.T) (*sql.DB, string) {
 	t.Helper()
-	db, err := sql.Open("postgres", pgtest.NewDB(t))
+	source := pgtest.NewDB(t)
+	db, err := sql.Open("postgres", source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,13 +211,14 @@ func setup(t *testing.T) (*sql.DB, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"rclone", "convert"} {
+	for _, name := range []string{"export", "rclone", "convert"} {
 		if err := os.Symlink(self, filepath.Join(tools, name)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	originals, bucket := t.TempDir(), t.TempDir()
 	t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DATABASE_URL", source)
 	t.Setenv("BUCKET", "trips-public")
 	t.Setenv("FAKE_BUCKET_DIR", bucket)
 	t.Setenv("FAKE_STATE_DIR", t.TempDir())
@@ -223,6 +243,17 @@ INSERT INTO trips.public_points VALUES ('yukon','public');`)
 		t.Fatal(err)
 	}
 	return db, bucket
+}
+
+// process runs the exporter as its Job does. It returns the exit code and the log.
+func process(t *testing.T) (int, string) {
+	t.Helper()
+	cmd := exec.Command("export")
+	out, err := cmd.CombinedOutput()
+	if cmd.ProcessState == nil {
+		t.Fatal(err)
+	}
+	return cmd.ProcessState.ExitCode(), string(out)
 }
 
 func readJSON(t *testing.T, path string, v any) {

@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -16,7 +17,7 @@ import (
 // kept notes and comments beside the text that the site shows.
 func TestExportPublishesOnlyReaderFields(t *testing.T) {
 	db, bucket := setup(t)
-	if _, err := db.Exec(`UPDATE trips.trips SET
+	if _, err := db.Exec(`UPDATE trips.trips SET short_title='YT', subtitle='One month', default_zoom=5,
 days='{"1": {"label": "VAN to KAMLOOPS", "notes": "private note", "Label": "private case"}, "private key": {"label": "private label"}}',
 highlights='[{"id": "elk", "type": "private type", "title": "Elk", "day": 2, "image": "img_cover.jpg", "comment": "private comment"}]',
 stats='{"coldest_temp": -34, "hotel": "private hotel"}' WHERE slug='yukon';
@@ -26,13 +27,11 @@ UPDATE trips.points SET source='private source'`); err != nil {
 	if err := export(context.Background(), db, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	var trip struct{ Trip json.RawMessage }
-	payloads := 0
+	public := map[string]string{} // The JSON payloads by their kind.
 	for _, name := range files(bucket) {
 		if !strings.HasSuffix(name, ".json") {
 			continue
 		}
-		payloads++
 		data, err := os.ReadFile(filepath.Join(bucket, name))
 		if err != nil {
 			t.Fatal(err)
@@ -40,31 +39,48 @@ UPDATE trips.points SET source='private source'`); err != nil {
 		if strings.Contains(string(data), "private") {
 			t.Errorf("%s holds private text: %s", name, data)
 		}
-		if strings.HasPrefix(name, "trips/v/trip/") {
-			if err = json.Unmarshal(data, &trip); err != nil {
-				t.Fatal(err)
-			}
-		}
+		public[filepath.Dir(name)] += string(data)
 	}
-	if payloads != 3 {
-		t.Fatalf("%d public JSON files, want the manifest, the index and one trip", payloads)
+	if len(public) != 3 {
+		t.Fatalf("public JSON %v, want the manifest, the index and one trip", public)
 	}
-	want := `{"days":{"1":{"label":"VAN to KAMLOOPS"}},"default_image":"img_cover.jpg","default_zoom":null,"highlights":[{"day":2,"id":"elk","image":"img_cover.jpg","title":"Elk"}],"short_title":null,"slug":"yukon","stats":{"coldest_temp":-34},"subtitle":null,"title":"Yukon","tz":"America/Vancouver"}`
-	if string(trip.Trip) != want {
-		t.Errorf("public trip %s, want %s", trip.Trip, want)
+	var index any
+	if err := json.Unmarshal([]byte(public["trips/v"]), &index); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"count": 1.0, "trips": []any{map[string]any{"slug": "yukon", "title": "Yukon", "short_title": "YT", "subtitle": "One month", "default_image": "img_cover.jpg"}}}
+	if !reflect.DeepEqual(index, want) {
+		t.Errorf("public index %v, want %v", index, want)
+	}
+	trip := `"trip":{"days":{"1":{"label":"VAN to KAMLOOPS"}},"default_image":"img_cover.jpg","default_zoom":5,"highlights":[{"day":2,"id":"elk","image":"img_cover.jpg","title":"Elk"}],"short_title":"YT","slug":"yukon","stats":{"coldest_temp":-34},"subtitle":"One month","title":"Yukon","tz":"America/Vancouver"}}`
+	if !strings.HasSuffix(public["trips/v/trip"], trip) {
+		t.Errorf("public trip %s, want %s", public["trips/v/trip"], trip)
 	}
 }
 
-func TestPublicTripRefusesWrongTypes(t *testing.T) {
-	for _, raw := range []string{
-		`{"days": [{"label": "one"}]}`,
-		`{"days": {"1": "one"}}`,
-		`{"days": {"1": {"label": {"text": "one"}}}}`,
-		`{"highlights": [{"day": "2"}]}`,
-		`{"stats": {"coldest_temp": "-34"}}`,
+// A field of another type is an error with its place. An absent field is none.
+func TestPublicTripTypes(t *testing.T) {
+	for raw, place := range map[string]string{
+		`{"days": [{"label": "one"}]}`:                   "days",
+		`{"days": {"1": "one"}}`:                         "day 1",
+		`{"days": {"1": {"label": {"text": "one"}}}}`:    "day 1: label",
+		`{"highlights": {"id": "elk"}}`:                  "highlights",
+		`{"highlights": [{"title": ["Elk"], "day": 2}]}`: "highlight 0: title",
+		`{"highlights": [{"id": "elk"}, {"day": "2"}]}`:  "highlight 1: day",
+		`{"stats": "cold"}`:                              "stats",
+		`{"stats": {"coldest_temp": "-34"}}`:             "stats: coldest_temp",
 	} {
-		if public, err := publicTrip(json.RawMessage(raw)); err == nil {
-			t.Errorf("%s became %s, want an error", raw, public)
+		if public, err := publicTrip(json.RawMessage(raw)); err == nil || !strings.Contains(strings.ToLower(err.Error()), place) {
+			t.Errorf("%s became %s (%v), want an error about %s", raw, public, err, place)
+		}
+	}
+	for raw, want := range map[string]string{
+		`{}`: `{"days":{},"highlights":[],"stats":{}}`,
+		`{"days": null, "highlights": null, "stats": null}`:                                     `{"days":{},"highlights":[],"stats":{}}`,
+		`{"days": {"1": null}, "highlights": [{"day": null}], "stats": {"coldest_temp": null}}`: `{"days":{"1":{}},"highlights":[{}],"stats":{}}`,
+	} {
+		if public, err := publicTrip(json.RawMessage(raw)); err != nil || string(public) != want {
+			t.Errorf("%s became %s (%v), want %s", raw, public, err, want)
 		}
 	}
 }
@@ -103,6 +119,7 @@ func randomJSON(r *rand.Rand, depth int) any {
 // Whatever the open columns hold, the public trip has only the paths of the
 // reader's Trip type, with text and numbers only where that type has them.
 func TestPublicTripPaths(t *testing.T) {
+	t.Parallel()
 	allowed := map[string]*regexp.Regexp{
 		"string":                  regexp.MustCompile(`^(days\.[1-9][0-9]*\.label|highlights\[\]\.(id|title|image))$`),
 		"float64":                 regexp.MustCompile(`^(highlights\[\]\.day|stats\.coldest_temp)$`),

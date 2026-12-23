@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -103,21 +105,23 @@ func (p publication) named() []string {
 	return names
 }
 
+func (p publication) manifest() string {
+	p.Helper()
+	data, err := os.ReadFile(filepath.Join(p.bucket, "latest.json"))
+	if err != nil {
+		p.Fatal(err)
+	}
+	return string(data)
+}
+
 // refuses runs an export that must fail and leave the manifest alone.
 func (p publication) refuses(reason string) {
 	p.Helper()
-	manifest := func() string {
-		data, err := os.ReadFile(filepath.Join(p.bucket, "latest.json"))
-		if err != nil {
-			p.Fatal(err)
-		}
-		return string(data)
-	}
-	before := manifest()
+	before := p.manifest()
 	if err := export(context.Background(), p.db, p.TempDir()); err == nil || !strings.Contains(err.Error(), reason) {
 		p.Fatalf("the export returned %v, want %q", err, reason)
 	}
-	if manifest() != before {
+	if p.manifest() != before {
 		p.Fatalf("an export that failed with %q published its manifest", reason)
 	}
 }
@@ -178,10 +182,19 @@ func TestWithdrawnApprovalLeavesTheBucket(t *testing.T) {
 	if err := copyFile(filepath.Join(bucket, "latest.json"), filepath.Join(bucket, unfinished)); err != nil {
 		t.Fatal(err)
 	}
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	before := objects(bucket, 0)
 	p.run()
 	want := append(p.named(), unfinished)
 	slices.Sort(want)
 	got := objects(bucket, 0)
+	for _, name := range before {
+		if !slices.Contains(got, name) && !strings.Contains(logged.String(), " "+name) {
+			t.Errorf("the log does not name the deleted %s: %s", name, logged.String())
+		}
+	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("the bucket holds %v, want only the manifest, its payloads and the upload of an unfinished run %v", got, want)
 	}
@@ -221,6 +234,10 @@ func TestReadersKeepTheirPayloads(t *testing.T) {
 	if got, want := objects(bucket, 0), p.named(); !slices.Equal(got, want) {
 		t.Fatalf("the bucket holds %v, want %v", got, want)
 	}
+	// With nothing to delete, the exporter sends no request, which fails here.
+	t.Setenv("FAKE_FAIL_COMMAND", "delete")
+	p.nextDay()
+	p.run()
 }
 
 // A run that cannot finish the deletion must fail, and its retry must delete the

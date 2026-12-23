@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"log"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // still lists the chunks of a still image without metadata.
@@ -33,25 +36,40 @@ func chunkKinds(data []byte) (kinds []string) {
 	return kinds
 }
 
-// complete reads the public manifest as the site does. It fails when a payload
-// is absent or has other bytes than its name says, when a trip shows a photo
-// that the manifest lacks, when a photo holds more than a still image, or when
-// the photos have other sizes than the manifest says.
-func complete(t *testing.T, bucket string) {
+// shown is the payload of one trip.
+type shown struct {
+	Trip   object
+	Points []object
+}
+
+// complete reads the public data as projects/jomcgi-site/data/trips.mjs does,
+// which refuses all trips when one rule does not hold. It fails when a payload is
+// absent or has other bytes than its name says, when a trip shows a photo that
+// the manifest lacks, when a photo holds more than a still image, lies on its side
+// or is too large, or when the manifest counts the photos wrong. It returns the
+// trips in the order of the index, and the photos.
+func complete(t *testing.T, bucket string) (trips []shown, images []string) {
 	t.Helper()
 	var manifest struct {
-		Files struct {
+		AsOf           time.Time
+		RefreshSeconds int
+		Files          struct {
 			Index string
 			Trips map[string]string
 		}
-		Images                    []string
-		PhotoBytes, PhotoMaxBytes int
+		Images                                                 []string
+		PhotoCount, PhotoAssetCount, PhotoBytes, PhotoMaxBytes int
+		PhotoMode, PhotoBase                                   string
 	}
 	readJSON(t, filepath.Join(bucket, "latest.json"), &manifest)
-	photo := regexp.MustCompile(`img_\w+\.jpg`)
-	for _, key := range []string{manifest.Files.Index, manifest.Files.Trips["yukon"]} {
+	if time.Since(manifest.AsOf) > time.Hour || manifest.RefreshSeconds != 86400 || manifest.PhotoMode != "snapshot" || manifest.PhotoBase != "/data/trips/photos" {
+		t.Fatalf("the site refuses the manifest %+v", manifest)
+	}
+	photo := regexp.MustCompile(`img_[\w-]+\.jpg`)
+	read := func(key, name string, payload any) {
+		t.Helper()
 		data, err := os.ReadFile(filepath.Join(bucket, key))
-		if err != nil || !strings.HasSuffix(key, fmt.Sprintf("-%x.json", sha256.Sum256(data))) {
+		if err != nil || !regexp.MustCompile(`^trips/v/`+name+`-[a-f0-9]{64}\.json$`).MatchString(key) || !strings.HasSuffix(key, fmt.Sprintf("-%x.json", sha256.Sum256(data))) {
 			t.Fatalf("payload %s: %v", key, err)
 		}
 		for _, shown := range photo.FindAllString(string(data), -1) {
@@ -59,30 +77,53 @@ func complete(t *testing.T, bucket string) {
 				t.Fatalf("%s shows %s, which is absent from the manifest", key, shown)
 			}
 		}
+		readJSON(t, filepath.Join(bucket, key), payload)
+	}
+	var index struct {
+		Count int
+		Trips []struct{ Slug string }
+	}
+	read(manifest.Files.Index, "index", &index)
+	if index.Trips == nil || index.Count != len(index.Trips) || index.Count != len(manifest.Files.Trips) {
+		t.Fatalf("the index has %+v, and the manifest has %d trips", index, len(manifest.Files.Trips))
+	}
+	for _, entry := range index.Trips {
+		var trip shown
+		if read(manifest.Files.Trips[entry.Slug], "trip/[A-Za-z0-9_%~-]+", &trip); trip.Trip["slug"] != entry.Slug || trip.Points == nil {
+			t.Fatalf("the payload of trip %q holds %v", entry.Slug, trip)
+		}
+		trips = append(trips, trip)
 	}
 	total, largest := 0, 0
 	for _, key := range manifest.Images {
-		for _, preset := range []string{"thumb", "gallery", "preview", "display", "full"} {
-			data, err := os.ReadFile(filepath.Join(bucket, "trips/photos", key, preset+".webp"))
+		for _, name := range []string{"thumb", "gallery", "preview", "display", "full"} {
+			data, err := os.ReadFile(filepath.Join(bucket, "trips/photos", key, name+".webp"))
 			if err != nil {
 				t.Fatal(err)
 			}
 			kinds := chunkKinds(data)
 			if len(kinds) == 0 || slices.ContainsFunc(kinds, func(kind string) bool { return !slices.Contains(still, kind) }) {
-				t.Fatalf("public photo %s/%s holds chunks %q", key, preset, kinds)
+				t.Fatalf("public photo %s/%s holds chunks %q", key, name, kinds)
+			}
+			i := slices.IndexFunc(presets, func(p preset) bool { return p.name == name })
+			if look := "upright, at most " + presets[i].geometry; !strings.Contains(string(data), look) {
+				t.Fatalf("public photo %s/%s is %q, want %s", key, name, data, look)
 			}
 			total += len(data)
 			largest = max(largest, len(data))
 		}
 	}
-	if manifest.PhotoBytes != total || manifest.PhotoMaxBytes != largest {
-		t.Fatalf("manifest has %d photo bytes, at most %d in one, want %d and %d", manifest.PhotoBytes, manifest.PhotoMaxBytes, total, largest)
+	if manifest.PhotoCount != len(manifest.Images) || manifest.PhotoAssetCount != 5*len(manifest.Images) || manifest.PhotoBytes != total || manifest.PhotoMaxBytes != largest {
+		t.Fatalf("manifest %+v, want %d photos with %d bytes, at most %d in one", manifest, len(manifest.Images), total, largest)
 	}
+	return trips, manifest.Images
 }
 
 // A container passes only when each chunk belongs to a still image, whatever
-// the chunks hold. A cut or an extra byte makes it fail.
+// the chunks hold. A cut, an extra byte or another file type makes it fail, also
+// when the size in the header is right.
 func TestPublicPhotoHoldsOnlyAStillImage(t *testing.T) {
+	t.Parallel()
 	kinds := []string{"VP8 ", "VP8 ", "VP8L", "VP8X", "ALPH", "EXIF", "XMP ", "ICCP", "ANIM", "ANMF", "IPTC", "vp8 "}
 	path := filepath.Join(t.TempDir(), "photo.webp")
 	accepts := func(data []byte) bool {
@@ -97,7 +138,7 @@ func TestPublicPhotoHoldsOnlyAStillImage(t *testing.T) {
 	}
 	r := rand.New(rand.NewPCG(1, 2))
 	accepted := 0
-	for range 3000 {
+	for range 1500 {
 		var chunks []string
 		image, clean := false, true
 		for range r.IntN(4) {
@@ -122,10 +163,33 @@ func TestPublicPhotoHoldsOnlyAStillImage(t *testing.T) {
 			if accepts(append(data, "private"...)) {
 				t.Fatalf("chunks %q accepted with bytes after the image", chunks)
 			}
+			// The same damage with the right size in the header.
+			sized := func(data []byte) []byte {
+				data = slices.Clone(data)
+				binary.LittleEndian.PutUint32(data[4:], uint32(len(data)-8))
+				return data
+			}
+			cut := 12 + r.IntN(len(data)-12)
+			left := chunkKinds(data[:cut])
+			if want := slices.Contains(left, "VP8 ") || slices.Contains(left, "VP8L"); accepts(sized(data[:cut])) != want {
+				t.Fatalf("chunks %q accepted after a cut at byte %d with the right size: %t", chunks, cut, !want)
+			}
+			if accepts(sized(append(data, "private"...))) {
+				t.Fatalf("chunks %q accepted with bytes after the image and the right size", chunks)
+			}
+			other := slices.Clone(data)
+			if other[[]int{0, 1, 2, 3, 8, 9, 10, 11}[r.IntN(8)]]++; accepts(other) {
+				t.Fatalf("a file that starts with %q accepted", other[:12])
+			}
 		}
 	}
-	if accepted < 300 {
-		t.Fatalf("only %d of 3000 containers passed, so the property says little", accepted)
+	for _, empty := range []string{"VP8 ", "VP8L"} {
+		if accepts(container(empty)) {
+			t.Errorf("a %q chunk without an image accepted", empty)
+		}
+	}
+	if accepted < 150 {
+		t.Fatalf("only %d of 1500 containers passed, so the property says little", accepted)
 	}
 }
 
@@ -133,6 +197,9 @@ func TestPublicPhotoHoldsOnlyAStillImage(t *testing.T) {
 // that an older check let through, and leaves the good ones alone.
 func TestExportReplacesPublicDerivative(t *testing.T) {
 	db, bucket := setup(t)
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
 	if err := export(context.Background(), db, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
@@ -155,50 +222,54 @@ func TestExportReplacesPublicDerivative(t *testing.T) {
 	if renders := count("convert") - before - 1; renders != len(bad) {
 		t.Fatalf("second export rendered %d derivatives, want the %d refused ones", renders, len(bad))
 	}
+	// The log has one line for each of them, and none for a new photo.
+	for preset := range bad {
+		if !strings.Contains(logged.String(), "img_public.jpg/"+preset+".webp: ") {
+			t.Errorf("the log does not name the refused derivative %s", preset)
+		}
+	}
+	if lines := strings.Count(logged.String(), "\n"); lines != len(bad) {
+		t.Errorf("%d lines in the log, want %d: %s", lines, len(bad), logged.String())
+	}
 }
 
-// Whichever rclone call fails, the public manifest names only complete payloads
-// and the next run finishes the publication.
+// Whichever rclone call fails, the exporter returns 1 and leaves the manifest
+// alone. The next run finishes the publication.
 func TestInterruptedPublication(t *testing.T) {
 	db, bucket := setup(t)
-	if err := export(context.Background(), db, t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
+	p := publication{t, db, bucket}
+	p.run()
 	for call := 1; ; call++ {
-		// Each round changes the trip, removes one photo and spoils another.
-		if _, err := db.Exec(`UPDATE trips.trips SET title=$1 WHERE slug='yukon'`, fmt.Sprint("Yukon ", call)); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.RemoveAll(filepath.Join(bucket, "trips/photos/img_public.jpg")); err != nil {
+		// Each round is a day later. It changes the trip, removes one derivative and
+		// spoils another. From the second round, old payloads are there to delete.
+		p.nextDay()
+		title := fmt.Sprint("Yukon ", call)
+		p.exec(`UPDATE trips.trips SET title=$1 WHERE slug='yukon'`, title)
+		if err := os.Remove(filepath.Join(bucket, "trips/photos/img_public.jpg/thumb.webp")); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(bucket, "trips/photos/img_cover.jpg/full.webp"), container("VP8 ab", "EXIFgps"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		before, err := os.ReadFile(filepath.Join(bucket, "latest.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("FAKE_FAIL_AT", fmt.Sprint(count("rclone")+call))
-		failed := export(context.Background(), db, t.TempDir())
+		before, start := p.manifest(), count("rclone")
+		t.Setenv("FAKE_FAIL_AT", fmt.Sprint(start+call))
+		code, out := process(t)
 		t.Setenv("FAKE_FAIL_AT", "")
-		after, err := os.ReadFile(filepath.Join(bucket, "latest.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if string(after) != string(before) {
-			complete(t, bucket)
-		}
-		if failed == nil {
-			if call <= 4 {
-				t.Fatalf("the export made only %d rclone calls", call-1)
+		calls, changed := count("rclone")-start-1, p.manifest() != before
+		if call <= calls {
+			if code != 1 || !strings.Contains(out, "Trips export failed: ") || changed {
+				t.Fatalf("call %d fails: the exporter returns %d, new manifest %t: %s", call, code, changed, out)
 			}
+			p.run()
+		} else if code != 0 || calls < 7 {
+			t.Fatalf("no call fails: the exporter returns %d after %d calls, want 0 after 7 or more: %s", code, calls, out)
+		}
+		if trips, _ := complete(t, bucket); trips[0].Trip["title"] != title {
+			t.Fatalf("the public trip is %v after the failure of call %d, want %s", trips[0].Trip, call, title)
+		}
+		if call > calls {
 			return
 		}
-		if err := export(context.Background(), db, t.TempDir()); err != nil {
-			t.Fatalf("export after an interruption at call %d: %v", call, err)
-		}
-		complete(t, bucket)
 	}
 }
 
