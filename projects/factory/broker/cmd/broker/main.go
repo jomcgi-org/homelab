@@ -276,7 +276,7 @@ func build(ctx context.Context, cfg config.Config, client kubernetes.Interface, 
 	grants := grant.New(grant.Options{
 		Quota: quotaStore,
 		Grant: cfg.Codex.Grant, Client: client, Namespace: cfg.Namespace, SecretPrefix: cfg.Codex.SecretPrefix,
-		Adapter:             &codexchatgpt.Adapter{Issuer: cfg.Codex.AuthIssuer, HTTPClient: &http.Client{Timeout: 30 * time.Second}},
+		Adapter:             &codexchatgpt.Adapter{Issuer: cfg.Codex.AuthIssuer, HTTPClient: relay.WithoutRedirects(&http.Client{Timeout: 30 * time.Second})},
 		RefreshBeforeExpiry: cfg.Codex.RefreshBeforeExpiry.Duration, MaxGrantAge: cfg.Codex.MaxGrantAge.Duration,
 		CheckInterval: cfg.Codex.RefreshCheckInterval.Duration, Metrics: m, Logger: logger, Context: ctx,
 	})

@@ -568,6 +568,46 @@ func TestRelayRejectedGrantDiagnostics(t *testing.T) {
 	}
 }
 
+func TestRelayRefusesUpstreamRedirects(t *testing.T) {
+	h := newHarness(t, true)
+	var followed atomic.Int64
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { followed.Add(1) }))
+	t.Cleanup(other.Close)
+	calls := 0
+	for _, status := range []int{301, 302, 303, 307, 308} {
+		h.backend.set(func(b *backend) {
+			b.respond = func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, other.URL+r.URL.Path, status) }
+		})
+		for path, method := range map[string]string{"/v1/responses": http.MethodPost, "/v1/models": http.MethodGet} {
+			calls++
+			req, err := http.NewRequest(method, h.relay.URL+path, strings.NewReader(`{"model":"gpt-5"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+h.actorJWT())
+			resp, err := http.DefaultTransport.RoundTrip(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.StatusCode != http.StatusBadGateway || resp.Header.Get("Location") != "" {
+				t.Errorf("%s answered with %d gave the actor status %d and location %q, want 502 without one", path, status, resp.StatusCode, resp.Header.Get("Location"))
+			} else if got := factoryError(t, resp)["factory_error"]; got != ErrUpstream {
+				t.Errorf("%s answered with %d gave error %q, want %q", path, status, got, ErrUpstream)
+			}
+			resp.Body.Close()
+		}
+	}
+	if got := followed.Load(); got != 0 {
+		t.Errorf("the relay sent %d requests to the redirect target", got)
+	}
+	if got := h.backend.count(); got != calls {
+		t.Errorf("the backend got %d requests, want %d", got, calls)
+	}
+	if got := testutil.ToFloat64(h.metrics.RelayRequests.WithLabelValues("upstream_error", "5xx")); got != float64(calls) {
+		t.Errorf("upstream_error metric = %v, want %d", got, calls)
+	}
+}
+
 func TestRelayConcurrentUnauthorizedShareOneRefresh(t *testing.T) {
 	h := newHarness(t, true)
 	h.backend.set(func(b *backend) { b.accepts = func(token string) bool { return token != h.access } })

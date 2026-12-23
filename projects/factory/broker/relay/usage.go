@@ -183,9 +183,7 @@ func (u *UsageRefresher) client() *http.Client {
 	if u.Client != nil {
 		return u.Client
 	}
-	return &http.Client{Timeout: UsageTimeout, CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}}
+	return WithoutRedirects(&http.Client{Timeout: UsageTimeout})
 }
 
 func (u *UsageRefresher) now() time.Time {
