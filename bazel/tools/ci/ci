@@ -379,9 +379,10 @@ EOF
 	fi
 	dim "  (include-secrets=true: runner may receive org secrets; treat as CI)"
 
-	# Match pr-checks resource_requests; snapshot-key warning lives with values.
+	# Match the pr-checks runner; snapshot-key warning lives with values.
 	source "$ROOT/bazel/tools/ci/runner-resources.env"
 	: "${CI_RUNNER_DISK:?missing runner disk}" "${CI_RUNNER_CPU:?missing runner cpu}" "${CI_RUNNER_MEMORY:?missing runner memory}"
+	: "${CI_RUNNER_IMAGE:?missing runner image}"
 	#
 	# Parity with CI was previously argv-only: targets and --config
 	# and --test_tag_filters all matched, but resource requests live in the YAML
@@ -410,12 +411,18 @@ EOF
 	# NOT fail, it silently falls back to the default (milliCPUProp/iecBytesProp
 	# return defaultValue on a parse error), so changing these means re-reading the
 	# runner's actual size rather than trusting the flag went through.
+	#
+	# The image was the last omission (HOME-2500). Without it the runner is Ubuntu
+	# 20.04, and the Gazelle binary that sync-all.sh builds needs a newer glibc, so
+	# every run stopped before its first test while pr-checks stayed green.
+	dim "  runner: $CI_RUNNER_IMAGE, $CI_RUNNER_CPU CPU, $CI_RUNNER_MEMORY memory, $CI_RUNNER_DISK disk"
 	local out
 	out="$(mktemp)"
 	trap 'rm -f "${out:-}"' RETURN INT TERM
 	local bb_status=0
 	local esc=$'\x1b'
 	bb remote --os=linux --arch=amd64 \
+		--container_image="$CI_RUNNER_IMAGE" \
 		--runner_exec_properties=include-secrets=true \
 		--runner_exec_properties=EstimatedFreeDiskBytes="$CI_RUNNER_DISK" \
 		--runner_exec_properties=EstimatedCPU="$CI_RUNNER_CPU" \
