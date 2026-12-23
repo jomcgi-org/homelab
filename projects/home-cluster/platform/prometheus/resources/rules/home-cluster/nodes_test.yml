@@ -232,13 +232,13 @@ tests:
   - interval: 1m
     input_series:
       - series: 'ate_filesystem_used_bytes{job="ate-filesystem",node="fixture-a",mount="/var/lib/ate"}'
-        values: "85 86 80"
+        values: "85 86 80x18"
       - series: 'ate_filesystem_available_bytes{job="ate-filesystem",node="fixture-a",mount="/var/lib/ate"}'
-        values: "15 14 20"
+        values: "15 14 20x18"
       - series: 'ate_filesystem_used_bytes{job="ate-filesystem",node="fixture-b",mount="/var/lib/ate"}'
-        values: "85 85 85"
+        values: "85x20"
       - series: 'ate_filesystem_available_bytes{job="ate-filesystem",node="fixture-b",mount="/var/lib/ate"}'
-        values: "15 15 15"
+        values: "15x20"
     alert_rule_test:
       - eval_time: 0m
         alertname: AteFilesystemFilling
@@ -253,38 +253,55 @@ tests:
               graph: 'node:ate_filesystem_usage:ratio{node="fixture-a"}'
               threshold: "0.85"
               runbook: "https://factory-runbooks.jomcgi.dev/AteFilesystemFilling"
-      - eval_time: 2m
+      # The next burst does not start a new alert: it stays on for 15 min.
+      - eval_time: 15m
+        alertname: AteFilesystemFilling
+        exp_alerts:
+          - exp_labels: {node: fixture-a, mount: /var/lib/ate, severity: warning}
+            exp_annotations:
+              summary: "fixture-a /var/lib/ate is 86% full"
+              action: "Inspect ATE disk usage on the affected node."
+              graph: 'node:ate_filesystem_usage:ratio{node="fixture-a"}'
+              threshold: "0.85"
+              runbook: "https://factory-runbooks.jomcgi.dev/AteFilesystemFilling"
+      - eval_time: 17m
         alertname: AteFilesystemFilling
         exp_alerts: []
 
-  # fixture-a is 96% full for 15 min, then 80%. fixture-b stays at 95%,
-  # which is not above the threshold. The critical alert fires after 10 min.
+  # A burst fills fixture-a for one minute. The critical alert fires in that
+  # minute and stays on for 15 min. fixture-b stays at 95%, which is not above
+  # the threshold.
   - interval: 1m
     input_series:
       - series: 'ate_filesystem_used_bytes{job="ate-filesystem",node="fixture-a",mount="/var/lib/ate"}'
-        values: "96x15 80x5"
+        values: "80x9 100 80x20"
       - series: 'ate_filesystem_available_bytes{job="ate-filesystem",node="fixture-a",mount="/var/lib/ate"}'
-        values: "4x15 20x5"
+        values: "20x9 0 20x20"
       - series: 'ate_filesystem_used_bytes{job="ate-filesystem",node="fixture-b",mount="/var/lib/ate"}'
-        values: "95x20"
+        values: "95x30"
       - series: 'ate_filesystem_available_bytes{job="ate-filesystem",node="fixture-b",mount="/var/lib/ate"}'
-        values: "5x20"
+        values: "5x30"
     alert_rule_test:
       - eval_time: 9m
         alertname: AteFilesystemCritical
         exp_alerts: []
-      - eval_time: 11m
+      - eval_time: 10m
         alertname: AteFilesystemCritical
         exp_alerts:
           - exp_labels: {node: fixture-a, mount: /var/lib/ate, severity: critical}
-            exp_annotations:
-              summary: "fixture-a /var/lib/ate is 96% full (threshold 95%)"
+            exp_annotations: &full
+              summary: "fixture-a /var/lib/ate is 100% full (threshold 95%)"
               action: "Grow the node's ATE image with cap-ate.sh and check the size of snapshots/."
               graph: 'node:ate_filesystem_usage:ratio{node="fixture-a"}'
               threshold: "0.95"
               runbook: "https://factory-runbooks.jomcgi.dev/AteFilesystemCritical"
               description: 'Actor suspends fail when the image is full, and their sessions stay locked. Runbook: projects/home-cluster/README.md, "Alerts".'
-      - eval_time: 17m
+      - eval_time: 24m
+        alertname: AteFilesystemCritical
+        exp_alerts:
+          - exp_labels: {node: fixture-a, mount: /var/lib/ate, severity: critical}
+            exp_annotations: *full
+      - eval_time: 26m
         alertname: AteFilesystemCritical
         exp_alerts: []
 

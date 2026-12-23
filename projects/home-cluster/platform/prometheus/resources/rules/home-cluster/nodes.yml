@@ -9,6 +9,7 @@ groups:
           )
       - alert: AteFilesystemFilling
         expr: node:ate_filesystem_usage:ratio > 0.85
+        keep_firing_for: 15m
         labels:
           severity: warning
         annotations:
@@ -20,9 +21,12 @@ groups:
       # On 2026-12-03 one node's /var/lib/ate stayed at 97-100% for ~12 h
       # with only the warning above. Actor suspends crashed and about 120
       # kagent sessions refused every send.
+      # Sandboxes fill the image in bursts, and forks and builds fail while it
+      # is full. On 2026-12-23 one image was full six times in 31 minutes, and
+      # five of these bursts took a minute or less. A hold time hides them.
       - alert: AteFilesystemCritical
         expr: node:ate_filesystem_usage:ratio > 0.95
-        for: 10m
+        keep_firing_for: 15m
         labels:
           severity: critical
         annotations:
