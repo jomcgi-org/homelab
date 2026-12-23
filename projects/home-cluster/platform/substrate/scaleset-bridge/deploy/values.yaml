@@ -137,10 +137,10 @@ seedRefresh:
 # checkpoint and upload RPCs), and retains the previous tag for rollback.
 tagRefresh:
   enabled: true
-  # Refresh hourly now that garage-snapshots runs on dedicated storage
-  # (HOME-2588), keeping trusted AC_MAIN_STORE and Skyframe warm with low
-  # incremental lag.
-  schedule: "20 * * * *"
+  # Refresh every 2h now that garage-snapshots runs on dedicated storage
+  # (HOME-2588), keeping trusted AC_MAIN_STORE and Skyframe warm while avoiding
+  # overlapping 60m-deadline jobs and limiting per-tag 16 GiB worker unpack churn.
+  schedule: "25 */2 * * *"
   serviceAccountName: ate-client
   tagPrefix: bazel-rbe-t-
   maintActorPrefix: bazel-tag-refresh-
