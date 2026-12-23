@@ -332,7 +332,7 @@ func (h *Handler) respond(w http.ResponseWriter, r *http.Request, tool string, s
 			noStore.set(w.Header())
 			h.log.Error("api call failed", "tool", tool, "err", err)
 		}
-		writeJSON(w, status, body)
+		_ = writeJSON(w, status, body) // an error body is text only, so it encodes
 		h.meter.Record(tool, surface, class, outcome, 0, time.Since(start))
 		return
 	}
@@ -340,18 +340,20 @@ func (h *Handler) respond(w http.ResponseWriter, r *http.Request, tool string, s
 	if r.Method == http.MethodPost || tool == "aurora" || env.NoStore {
 		// A POST answer is not cacheable by URL, so it is not cached at all.
 		noStore.set(w.Header())
-		writeJSON(w, http.StatusOK, env)
-		h.meter.Record(tool, surface, class, "ok", env.Results, time.Since(start))
+	} else {
+		CacheControl.set(w.Header())
+		w.Header().Set("ETag", env.ETag)
+		if match := r.Header.Get("If-None-Match"); match != "" && etagMatches(match, env.ETag) {
+			w.WriteHeader(http.StatusNotModified)
+			h.meter.Record(tool, surface, class, "not_modified", 0, time.Since(start))
+			return
+		}
+	}
+	if err := writeJSON(w, http.StatusOK, env); err != nil {
+		w.Header().Del("ETag")
+		h.respond(w, r, tool, start, nil, fmt.Errorf("encode answer: %w", err))
 		return
 	}
-	CacheControl.set(w.Header())
-	w.Header().Set("ETag", env.ETag)
-	if match := r.Header.Get("If-None-Match"); match != "" && etagMatches(match, env.ETag) {
-		w.WriteHeader(http.StatusNotModified)
-		h.meter.Record(tool, surface, class, "not_modified", 0, time.Since(start))
-		return
-	}
-	writeJSON(w, http.StatusOK, env)
 	h.meter.Record(tool, surface, class, "ok", env.Results, time.Since(start))
 }
 
@@ -381,7 +383,7 @@ func (h *Handler) methodNotAllowed(allow string) http.HandlerFunc {
 		body.Error.Code, body.Error.Message = "method_not_allowed", "use "+allow+"; see "+h.specURL
 		w.Header().Set("Allow", allow)
 		cacheControlError.set(w.Header())
-		writeJSON(w, http.StatusMethodNotAllowed, body)
+		_ = writeJSON(w, http.StatusMethodNotAllowed, body)
 	}
 }
 
@@ -390,21 +392,22 @@ func (h *Handler) notFound(w http.ResponseWriter, r *http.Request) {
 	body.Meta = connector.Meta{APIVersion: connector.APIVersion, GeneratedAt: time.Now().UTC().Format(time.RFC3339), MethodURL: h.svc.MethodURL, Sources: []connector.Source{}}
 	body.Error.Code, body.Error.Message = "not_found", "no such endpoint; see "+h.specURL
 	cacheControlError.set(w.Header())
-	writeJSON(w, http.StatusNotFound, body)
+	_ = writeJSON(w, http.StatusNotFound, body)
 }
 
 var bufPool = sync.Pool{New: func() any { return new(bytes.Buffer) }}
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
+// writeJSON writes nothing when v does not encode.
+func writeJSON(w http.ResponseWriter, status int, v any) error {
 	buf := bufPool.Get().(*bytes.Buffer)
 	buf.Reset()
 	defer bufPool.Put(buf)
 	if err := json.NewEncoder(buf).Encode(v); err != nil {
-		http.Error(w, `{"error":{"code":"internal","message":"encode failed"}}`, http.StatusInternalServerError)
-		return
+		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
 	w.WriteHeader(status)
 	_, _ = w.Write(buf.Bytes())
+	return nil
 }

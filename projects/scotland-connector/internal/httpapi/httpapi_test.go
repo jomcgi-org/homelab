@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -19,6 +21,7 @@ import (
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/verdict"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/warnings"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 func handler(loaded bool) *Handler {
@@ -245,6 +248,65 @@ func TestUnavailableIsNotCached(t *testing.T) {
 	}
 	if rec, _ := postCheck(t, handler(false), checkBody); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("check status %d", rec.Code)
+	}
+}
+
+// An answer that JSON cannot carry is a failure: no cache may keep it, and the
+// meter counts an error.
+func TestAnswerThatDoesNotEncodeIsAnError(t *testing.T) {
+	broken := fixture.WalkDataset()
+	for i := range broken.Walks {
+		broken.Walks[i].LengthKm = math.NaN()
+	}
+	for tool, ask := range map[string]func(http.Handler) (*httptest.ResponseRecorder, map[string]any){
+		"plan": func(h http.Handler) (*httptest.ResponseRecorder, map[string]any) {
+			return get(t, h, "/v1/plan?lat=57.19&lon=-3.83")
+		},
+		"check": func(h http.Handler) (*httptest.ResponseRecorder, map[string]any) { return postCheck(t, h, checkBody) },
+	} {
+		svc := fixture.Service(true)
+		svc.Walks = fixture.WalkSource{DS: broken}
+		reg := prometheus.NewRegistry()
+		h, err := New(svc, meter.New(reg), slog.New(slog.NewTextHandler(io.Discard, nil)), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec, body := ask(h)
+		errObj, _ := body["error"].(map[string]any)
+		if rec.Code != http.StatusInternalServerError || errObj["code"] != "internal" || body["meta"] == nil {
+			t.Errorf("%s: status %d body %s", tool, rec.Code, rec.Body)
+		}
+		// Result has the headers that a client gets, and none set after the status.
+		if hdr := rec.Result().Header; hdr.Get("ETag") != "" || hdr.Get("Cache-Control") != "no-store" || hdr.Get("Cloudflare-CDN-Cache-Control") != "no-store" {
+			t.Errorf("%s: cache headers %v", tool, hdr)
+		}
+		want := `# HELP scotland_connector_calls_total Calls by tool, surface (api, mcp), client class and outcome.
+# TYPE scotland_connector_calls_total counter
+scotland_connector_calls_total{client_class="direct",outcome="error",surface="api",tool="` + tool + `"} 1
+`
+		if err := testutil.GatherAndCompare(reg, strings.NewReader(want), "scotland_connector_calls_total", "scotland_connector_results_total"); err != nil {
+			t.Errorf("%s: %v", tool, err)
+		}
+	}
+}
+
+// The answer repeats the instant in UTC, and an offset can move it out of the
+// years that JSON can carry.
+func TestAuroraInstantAtTheEndsOfTheCalendar(t *testing.T) {
+	h := handler(true)
+	for at, want := range map[string]int{
+		"9999-12-31T23:59:59Z":      http.StatusOK,
+		"9999-12-31T23:59:59-01:00": http.StatusBadRequest,
+		"0000-01-01T00:00:00Z":      http.StatusOK,
+		"0000-01-01T00:00:00+01:00": http.StatusBadRequest,
+	} {
+		rec, body := get(t, h, "/v1/aurora?lat=57&lon=-4&at="+url.QueryEscape(at))
+		if rec.Code != want {
+			t.Errorf("%s: status %d body %s", at, rec.Code, rec.Body)
+		}
+		if errObj, _ := body["error"].(map[string]any); want == http.StatusBadRequest && errObj["param"] != "at" {
+			t.Errorf("%s: %s", at, rec.Body)
+		}
 	}
 }
 

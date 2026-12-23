@@ -33,7 +33,11 @@ func (s *Service) Aurora(p AuroraParams) (*Envelope, error) {
 		if err != nil {
 			return nil, &ParamError{"at", "RFC3339 timestamp with timezone required"}
 		}
-		at = parsed
+		at = parsed.UTC()
+		// The answer repeats the instant in UTC, and JSON cannot carry any other year.
+		if at.Year() < 0 || at.Year() > 9999 {
+			return nil, &ParamError{"at", "expected a UTC year from 0000 through 9999"}
+		}
 	} else if ds != nil {
 		at = ds.NOAA.ForecastAt
 	}
