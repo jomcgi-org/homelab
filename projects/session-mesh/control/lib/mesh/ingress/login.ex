@@ -42,8 +42,18 @@ defmodule Mesh.Ingress.Login do
       "code_challenge_method" => "S256"
     }
 
-    authorize = opts[:oidc_authorize_url] || "https://#{host}/.mesh/oauth/authorize"
+    ingress = ingress(opts)
+    authorize =
+      opts[:oidc_authorize_url] || ingress[:oidc_authorize_url] ||
+        "https://#{host}/.mesh/oauth/authorize"
+
     settings = Map.new(opts[:oidc_params] || %{}, fn {k, v} -> {to_string(k), v} end)
+
+    params =
+      if client = ingress[:oidc_client_id],
+        do: Map.merge(params, %{"client_id" => client, "scope" => "openid"}),
+        else: params
+
     query = URI.encode_query(Map.merge(settings, params))
 
     {:ok,
@@ -65,7 +75,7 @@ defmodule Mesh.Ingress.Login do
   """
   def complete_oauth(state, code, opts) do
     with true <- is_binary(code) and code != "",
-         exchange when is_function(exchange, 3) <- opts[:oidc_exchange],
+         exchange = opts[:oidc_exchange] || (&provider_exchange(&1, &2, &3, opts)),
          {:ok, data} <- consume_oauth_state(state, opts),
          challenge = Base.url_encode64(:crypto.hash(:sha256, data.code_verifier), padding: false),
          true <- Plug.Crypto.secure_compare(challenge, data.code_challenge),
@@ -82,6 +92,76 @@ defmodule Mesh.Ingress.Login do
     _ -> {:error, :invalid_callback}
   catch
     _, _ -> {:error, :invalid_callback}
+  end
+
+  defp ingress(opts), do: if(opts[:config], do: opts[:config].wedges.ingress, else: %{})
+
+  defp provider_exchange(code, verifier, redirect, opts) do
+    config = ingress(opts)
+    finch = opts[:oidc_finch] || __MODULE__.Finch
+
+    with secret when is_binary(secret) and secret != "" <-
+           System.get_env(config.oidc_client_secret_env),
+         body =
+           URI.encode_query(%{
+             grant_type: "authorization_code",
+             client_id: config.oidc_client_id,
+             client_secret: secret,
+             redirect_uri: redirect,
+             code: code,
+             code_verifier: verifier
+           }),
+         headers = [{"content-type", "application/x-www-form-urlencoded"}],
+         {:ok, %{"id_token" => token}} <-
+           request_json(Finch.build(:post, config.oidc_token_url, headers, body), finch),
+         {:ok, %{"keys" => keys}} <-
+           request_json(Finch.build(:get, config.oidc_jwks_url), finch) do
+      verify_id_token(token, keys, config)
+    end
+  end
+
+  defp request_json(request, finch) do
+    with {:ok, %Finch.Response{status: 200, body: body}} <-
+           Finch.request(request, finch, receive_timeout: 5_000) do
+      Jason.decode(body)
+    else
+      _ -> {:error, :provider_error}
+    end
+  end
+
+  # Only trust the configured JWKS. Neither the key URL nor the set of
+  # permitted algorithms comes from the unverified token.
+  defp verify_id_token(token, keys, config) do
+    issuer = config.oidc_issuer
+    client = config.oidc_client_id
+    now = System.system_time(:second)
+
+    with {:ok, %{"kid" => kid, "alg" => alg}} when is_binary(kid) and kid != "" <-
+           Jason.decode(JOSE.JWS.peek_protected(token)),
+         true <- alg in ["RS256", "ES256", "EdDSA"],
+         [jwk] <- Enum.filter(keys, &(&1["kid"] == kid)),
+         true <- jwk["use"] in [nil, "sig"] and jwk["alg"] in [nil, alg],
+         {true, %{fields: %{"iss" => ^issuer, "sub" => sub, "aud" => aud, "exp" => exp,
+                            "iat" => iat, "nonce" => nonce} = claims}, _} <-
+           JOSE.JWT.verify_strict(JOSE.JWK.from_map(jwk), [alg], token),
+         true <- is_binary(sub) and String.trim(sub) != "",
+         true <- is_integer(exp) and exp > now and is_integer(iat) and iat <= now,
+         true <- is_integer(Map.get(claims, "nbf", 0)) and Map.get(claims, "nbf", 0) <= now,
+         audiences = List.wrap(aud),
+         true <- client in audiences and Enum.all?(audiences, &is_binary/1),
+         true <- claims["azp"] == client or (length(audiences) == 1 and is_nil(claims["azp"])),
+         {:ok, principal} <-
+           Principal.from_verified(%{
+             tenant_id: claims["tenant_id"],
+             actor_id: Map.get(claims, "actor_id", sub),
+             zone: claims["zone"],
+             groups: Map.get(claims, "groups", []),
+             expires_at: exp
+           }) do
+      {:ok, principal, nonce}
+    else
+      _ -> {:error, :invalid_token}
+    end
   end
 
   def issue_handoff_code(%Principal{} = principal, route_id, opts \\ []) do
@@ -194,16 +274,22 @@ defmodule Mesh.Ingress.Login do
   end
 
   def confirm_interstitial(route_id, actor_id, opts \\ []),
-    do: call(opts, {:confirm, {:interstitial, route_id, actor_id}})
+    do: confirmation(opts, {:confirm, {:interstitial, route_id, actor_id}})
 
   def interstitial_confirmed?(route_id, actor_id, opts \\ []),
-    do: call(opts, {:confirmed?, {:interstitial, route_id, actor_id}})
+    do: confirmation(opts, {:confirmed?, {:interstitial, route_id, actor_id}})
 
   def confirm_wake_click(route_id, actor_id, opts \\ []),
-    do: call(opts, {:confirm, {:wake, route_id, actor_id}})
+    do: confirmation(opts, {:confirm, {:wake, route_id, actor_id}})
 
   def wake_click_confirmed?(route_id, actor_id, opts \\ []),
-    do: call(opts, {:confirmed?, {:wake, route_id, actor_id}})
+    do: confirmation(opts, {:confirmed?, {:wake, route_id, actor_id}})
+
+  defp confirmation(opts, {_, {_, route, actor}} = message) do
+    # Select outside the destination call to avoid reciprocal GenServer calls.
+    owner = call(opts, {:confirmation_owner, route, actor})
+    GenServer.call(owner, message)
+  end
 
   defp random, do: Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
   defp now, do: System.monotonic_time(:millisecond)
@@ -217,7 +303,12 @@ defmodule Mesh.Ingress.Login do
     host = opts[:auth_host] || "auth.localhost"
     issuer = opts[:mesh_issuer] || "mesh"
 
-    if Process.whereis(pg), do: :ok = :pg.join(pg, {__MODULE__, host, issuer, owner}, self())
+    group = {__MODULE__, host, issuer, :confirmations}
+
+    if Process.whereis(pg) do
+      :ok = :pg.join(pg, {__MODULE__, host, issuer, owner}, self())
+      :ok = :pg.join(pg, group, self())
+    end
 
     config = %{
       host: host,
@@ -233,6 +324,7 @@ defmodule Mesh.Ingress.Login do
        table: table,
        config: config,
        owner: owner,
+       group: group,
        pg: pg,
        ttl: min(opts[:code_ttl_ms] || @max_ttl, @max_ttl)
      }}
@@ -250,6 +342,17 @@ defmodule Mesh.Ingress.Login do
       [pid] -> {:reply, pid, state}
       _ -> {:reply, nil, state}
     end
+  end
+
+  def handle_call({:confirmation_owner, route, actor}, _, state) do
+    members = :pg.get_members(state.pg, state.group)
+
+    owner =
+      Enum.max_by(members, fn pid ->
+        :crypto.hash(:sha256, :erlang.term_to_binary({route, actor, pid}))
+      end, fn -> self() end)
+
+    {:reply, owner, state}
   end
 
   def handle_call({:store, kind, data}, _, state) do

@@ -1,4 +1,4 @@
-# Set MESH_DEV_PG_PASS before starting a fresh local database.
+# Set MESH_DEV_PG_PASS and MESH_DEV_METER_TOKEN before starting a fresh local database.
 # Existing volumes need a matching role password before the adapter can connect.
 name: session-mesh
 services:
@@ -9,6 +9,7 @@ services:
       MESH_CONFIG: /etc/mesh/ingress.yaml
       MESH_POLICY: /etc/mesh/multi-zone-policy.yaml
       MESH_METER_DATA_DIR: /var/lib/mesh/outbox
+      MESH_METER_AUTH_TOKEN: ${MESH_DEV_METER_TOKEN}
       ERL_CRASH_DUMP_BYTES: "0"
       MESH_INGRESS_MODE: ${MESH_INGRESS_MODE:-ext_authz}
       ROUTES: ${ROUTES:-100}
@@ -48,8 +49,8 @@ services:
       postgres: { condition: service_healthy }
     environment:
       PGPASSWORD: ${MESH_DEV_PG_PASS:?set local dev pass}
+      MESH_ADAPTER_AUTH_TOKEN: ${MESH_DEV_METER_TOKEN}
     command:
-      - --allow-insecure-local
       - -listen=:50052
       - -postgres-dsn=postgres://mesh@postgres/mesh?sslmode=disable
   postgres:

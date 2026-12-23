@@ -36,7 +36,7 @@ func (o *options) flags(fs *flag.FlagSet) {
 	fs.StringVar(&o.authFile, "auth-file", "", "mounted JSON array of role, holder_id and token credentials")
 	fs.StringVar(&o.cert, "tls-cert", "", "server certificate chain")
 	fs.StringVar(&o.key, "tls-key", "", "server private key")
-	fs.BoolVar(&o.local, "allow-insecure-local", false, "allow unauthenticated loopback development RPCs")
+	fs.BoolVar(&o.local, "allow-insecure-local", false, "allow plaintext loopback development RPCs with caller authentication")
 }
 
 func main() {
@@ -80,15 +80,15 @@ func serve(ctx context.Context, o options) error {
 	if o.token != "" {
 		creds = append(creds, credential{Role: "broker", Holder: o.holder, Token: o.token})
 	}
-	auth := callers{local: o.local}
+	var auth callers
 	if err := auth.configure(creds); err != nil {
 		return err
 	}
 	var opts []grpc.ServerOption
 	if o.local {
 		host, _, err := net.SplitHostPort(o.listen)
-		if err != nil || !net.ParseIP(host).IsLoopback() || len(creds) != 0 {
-			return errors.New("insecure mode requires a loopback address and no credentials")
+		if err != nil || !net.ParseIP(host).IsLoopback() {
+			return errors.New("insecure mode requires a loopback address")
 		}
 	} else {
 		transport, err := credentials.NewServerTLSFromFile(o.cert, o.key)
@@ -106,6 +106,9 @@ func serve(ctx context.Context, o options) error {
 	meter.auth = auth
 	if err := meter.sweep(ctx); err != nil {
 		return err
+	}
+	if err := meter.ReplayPendingUsage(ctx); err != nil {
+		slog.WarnContext(ctx, "meter usage replay pending")
 	}
 	listener, err := net.Listen("tcp", o.listen)
 	if err != nil {
@@ -126,6 +129,9 @@ func serve(ctx context.Context, o options) error {
 		case <-ticker.C:
 			if err := meter.sweep(ctx); err != nil {
 				slog.WarnContext(ctx, "meter sweep pending")
+			}
+			if err := meter.ReplayPendingUsage(ctx); err != nil {
+				slog.WarnContext(ctx, "meter usage replay pending")
 			}
 		case <-ctx.Done():
 			// Other replicas continue to serve these leases.

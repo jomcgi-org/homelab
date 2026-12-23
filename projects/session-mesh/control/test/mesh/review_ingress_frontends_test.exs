@@ -82,7 +82,8 @@ defmodule Mesh.ReviewIngressFrontendsTest do
 
     start_supervised!({WakeGate, name: opts[:wake_gate], wake_bulkhead_max: 1})
     start_supervised!({StreamProxy, Keyword.put(opts, :name, opts[:stream_proxy])})
-    {:ok, original} = RouteSync.put_route(route(), opts)
+    parked = Map.put(route(), :endpoint_verified_at_ms, System.system_time(:millisecond))
+    {:ok, original} = RouteSync.put_route(parked, opts)
 
     for n <- 1..2 do
       {:ok, parked} = RouteSync.lookup_route(original.route_id, opts)
@@ -145,8 +146,11 @@ defmodule Mesh.ReviewIngressFrontendsTest do
     start_supervised!({WakeGate, name: opts[:wake_gate]})
     grant = %{route() | upstream_url: nil, parked: false}
     {:ok, published} = RouteSync.put_route(grant, opts)
-    endpoint = %{runtime_binding: %{actor_uid: "app", activation_id: "initial"},
-                 upstream_uri: "https://app.example.net"}
+    endpoint = %{
+      runtime_binding: %{actor_uid: "app", activation_id: "initial"},
+      parked: false,
+      upstream_uri: "https://app.example.net"
+    }
     Mesh.Adapter.Stub.put_endpoint(opts[:stub], "t", "app", endpoint)
     request = %{host: published.hostname, method: "GET",
                 headers: [{"x-mesh-authorization", "Bearer " <> viewer.actor_id}]}
@@ -203,6 +207,21 @@ defmodule Mesh.ReviewIngressFrontendsTest do
         [ingress_login: login]
       end
 
+    assert :ok = Login.confirm_interstitial("web", viewer.actor_id, a)
+    assert Login.interstitial_confirmed?("web", viewer.actor_id, b)
+    refute Login.interstitial_confirmed?("other", viewer.actor_id, b)
+    assert :ok = Login.confirm_wake_click("web", viewer.actor_id, a)
+    assert Login.wake_click_confirmed?("web", viewer.actor_id, b)
+    refute Login.wake_click_confirmed?("web", viewer.actor_id, a)
+    assert :ok = Login.confirm_wake_click("web", viewer.actor_id, b)
+
+    takes =
+      for opts <- [a, b] do
+        Task.async(fn -> Login.wake_click_confirmed?("web", viewer.actor_id, opts) end)
+      end
+
+    assert Enum.count(Task.await_many(takes), & &1) == 1
+
     {:ok, oauth} = Login.start_oauth("web", "/", a)
     verifier = oauth.code_verifier
 
@@ -225,6 +244,91 @@ defmodule Mesh.ReviewIngressFrontendsTest do
     assert {:error, :invalid_callback} =
              Login.complete_oauth(next.state, "code", [oidc_exchange: wrong] ++ a)
     assert {:error, :invalid_code} = Login.consume_oauth_state(next.state, b)
+  end
+
+  defmodule Provider do
+    def init(opts), do: opts
+
+    def call(%{request_path: "/keys"} = conn, opts) do
+      Plug.Conn.send_resp(conn, 200, Jason.encode!(opts[:jwks]))
+    end
+
+    def call(%{request_path: "/token"} = conn, opts) do
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      send(opts[:observer], {:form, URI.decode_query(body)})
+      token = Agent.get(opts[:token], & &1)
+      Plug.Conn.send_resp(conn, 200, Jason.encode!(%{id_token: token}))
+    end
+  end
+
+  test "configured OIDC uses PKCE, the pinned issuer and signed ID token claims" do
+    env = "MESH_OIDC_TEST_#{System.unique_integer([:positive])}"
+    System.put_env(env, "test-secret")
+    on_exit(fn -> System.delete_env(env) end)
+    keys = start_supervised!({Keys, name: nil})
+    {kid, key} = Keys.current_key(:mesh_jwt, keys)
+    token = start_supervised!({Agent, fn -> nil end})
+    provider = {Provider, [observer: self(), jwks: Keys.jwks(:mesh_jwt, keys), token: token]}
+    listener = start_supervised!({Bandit, plug: provider, ip: {127, 0, 0, 1}, port: 0, startup_log: false})
+    {:ok, {_, port}} = ThousandIsland.listener_info(listener)
+    issuer = "http://127.0.0.1:#{port}"
+
+    ingress = %{
+      enabled: true,
+      local_dev_only: true,
+      oidc_authorize_url: issuer <> "/authorize",
+      oidc_token_url: issuer <> "/token",
+      oidc_jwks_url: issuer <> "/keys",
+      oidc_issuer: issuer,
+      oidc_client_id: "mesh-client",
+      oidc_client_secret_env: env
+    }
+
+    {:ok, config} = Config.validate(%{wedges: %{ingress: ingress}})
+    opts = Mesh.Supervisor.names(__MODULE__.OIDC) ++ [config: config, port: 0, proxy_port: nil]
+    start_supervised!({Mesh.Supervisor, opts})
+
+    for fault <- [:none, :nonce, :issuer, :audience, :expired, :signature] do
+      {:ok, oauth} = Login.start_oauth("web", "/", opts)
+      assert String.starts_with?(oauth.redirect_url, issuer <> "/authorize?")
+      query = URI.decode_query(URI.parse(oauth.redirect_url).query)
+      assert query["scope"] == "openid" and query["client_id"] == "mesh-client"
+      assert query["code_challenge"] == oauth.code_challenge
+
+      now = System.system_time(:second)
+      claims = %{
+        "iss" => if(fault == :issuer, do: "other", else: issuer),
+        "sub" => "viewer",
+        "aud" => if(fault == :audience, do: "other", else: "mesh-client"),
+        "iat" => now - 5,
+        "exp" => if(fault == :expired, do: now - 1, else: now + 60),
+        "nonce" => if(fault == :nonce, do: "other", else: oauth.nonce),
+        "tenant_id" => "t",
+        "zone" => "client",
+        "groups" => ["ops"]
+      }
+
+      signer = if fault == :signature, do: JOSE.JWK.generate_key({:okp, :Ed25519}), else: key
+      header = %{"alg" => "EdDSA", "kid" => kid}
+      {_, jwt} = JOSE.JWT.sign(signer, header, claims) |> JOSE.JWS.compact()
+      Agent.update(token, fn _ -> jwt end)
+      result = Login.complete_oauth(oauth.state, "provider-code", opts)
+      assert_receive {:form, form}, 1_000
+      assert form["code_verifier"] == oauth.code_verifier
+      assert form["redirect_uri"] == "https://auth.localhost/.mesh/oauth/callback"
+      assert form["client_secret"] == "test-secret"
+      assert form["code"] == "provider-code"
+
+      if fault == :none do
+        assert {:ok, %{code: code, tenant_id: "t"}} = result
+        assert {:ok, %{principal: %{actor_id: "viewer", groups: ["ops"]}}} =
+                 Login.exchange_handoff_code(code, "web", opts)
+      else
+        assert {:error, :invalid_callback} = result
+      end
+
+      assert {:error, :invalid_code} = Login.consume_oauth_state(oauth.state, opts)
+    end
   end
 
   test "only the auth host can redirect a verified callback to the stored route" do
@@ -356,7 +460,9 @@ defmodule Mesh.ReviewIngressFrontendsTest do
 
     rds = Map.put(ingress, :mode, :rds)
     assert {:error, _} = Config.validate(%{wedges: %{ingress: rds}})
-    assert {:ok, _} = Config.validate(%{wedges: %{ingress: Map.put(rds, :experimental_rds, true)}})
+    rds = Map.put(rds, :experimental_rds, true)
+    assert {:error, _} = Config.validate(%{wedges: %{ingress: rds}})
+    assert {:ok, _} = Config.validate(%{wedges: %{ingress: Map.put(rds, :local_dev_only, true)}})
     dsn = "postgres://user:secret@db.example.net/mesh"
     store = %{backend: :postgres, dsn: dsn}
 
@@ -457,6 +563,52 @@ defmodule Mesh.ReviewIngressFrontendsTest do
     other = %{route() | owner_actor_uid: "other"}
     assert {:respond, 429, _, _} =
              WakeGate.handle_parked("GET", [], other, caller, fn -> :ok end, opts)
+  end
+
+  test "A and B cannot renew A's stream after isolated C revokes its route" do
+    %{opts: opts} = TestSupport.mesh(__MODULE__.Partial)
+    opts = Keyword.merge(opts, lease_ttl_ms: 400, auto_renew: true)
+    a = start_supervised!({RouteSync, Keyword.put(opts, :name, opts[:route_sync])})
+
+    [b, c] =
+      for table <- [__MODULE__.B, __MODULE__.C] do
+        start_supervised!(
+          {RouteSync, name: nil, route_table: table, pg: opts[:pg], lease_ttl_ms: 400},
+          id: table
+        )
+      end
+
+    {:ok, live} = RouteSync.put_route(%{route() | parked: false, endpoint_name: nil}, opts)
+    eventually(fn ->
+      state = :sys.get_state(a)
+      is_integer(state.peer_contacts[b]) and is_integer(state.peer_contacts[c]) and
+        match?({:ok, _}, RouteSync.lookup_route(live.route_id, route_table: __MODULE__.C))
+    end)
+
+    proxy = start_supervised!({StreamProxy, Keyword.put(opts, :name, opts[:stream_proxy])})
+    test = self()
+
+    {pid, ref} =
+      spawn_monitor(fn ->
+        {:ok, _} = GenServer.call(proxy, {:open, live, TestSupport.principal("a", "client")})
+        send(test, :opened)
+        Process.sleep(:infinity)
+      end)
+
+    assert_receive :opened, 1_000
+    # Simulate the two directions of the partition between local replicas.
+    :ok = :pg.leave(opts[:pg], {RouteSync, :owners}, c)
+    eventually(fn -> not Map.has_key?(:sys.get_state(a).peers, c) and
+                       not Map.has_key?(:sys.get_state(b).peers, c) end)
+    :sys.replace_state(c, &%{&1 | peers: %{}, pulls: %{}})
+    {:ok, _} = RouteSync.revoke_route("t", live.route_id, route_sync: c)
+    assert {:ok, ^live} = RouteSync.lookup_route(live.route_id, opts)
+    last = RouteSync.authority_time(opts)
+    eventually(fn -> :sys.get_state(a).peer_contacts[b] > last end)
+    assert_receive {:DOWN, ^ref, :process, ^pid, :killed}, 1_500
+    refute StreamProxy.lease_valid?(proxy)
+    assert :expired = StreamProxy.renew_lease(proxy)
+    assert {:ok, ^live} = RouteSync.lookup_route(live.route_id, opts)
   end
 
   test "an isolated route owner cannot renew itself after a peer disappears" do

@@ -59,8 +59,12 @@ defmodule Mesh.StreamProxy do
 
   defp authorized(conn, route, principal, opts) do
     with [id] when id == route.route_id <- get_req_header(conn, "x-mesh-route-id"),
-         {:ok, headers} <- Headers.sanitize_request(conn.req_headers, route, principal, opts) do
-      {:ok, Map.merge(headers, %{route: route, principal: principal})}
+         {:ok, current} <- RouteSync.lookup_route(id, opts),
+         true <- RouteSync.same_grant?(current, route),
+         {:ok, verified} <- RouteSync.ensure_endpoint(current, opts),
+         true <- RouteSync.same_grant?(verified, route),
+         {:ok, headers} <- Headers.sanitize_request(conn.req_headers, verified, principal, opts) do
+      {:ok, Map.merge(headers, %{route: verified, principal: principal})}
     else
       _ -> :error
     end
@@ -185,7 +189,10 @@ defmodule Mesh.StreamProxy do
     end
   end
 
-  def handle_call({:open, route, principal}, {pid, _}, state) do
+  def handle_call({:open, route, principal}, from, state),
+    do: handle_call({:open, route, principal, nil}, from, state)
+
+  def handle_call({:open, route, principal, downstream}, {pid, _}, state) do
     # Capture the version before authorization so a concurrent reload cannot
     # mark a decision taken on the old snapshot as already rechecked.
     version = Policy.version(state.opts)
@@ -203,6 +210,7 @@ defmodule Mesh.StreamProxy do
 
         stream = %{
           pid: pid,
+          downstream: downstream,
           principal: principal,
           policy_version: version,
           route_id: route.route_id,
@@ -329,11 +337,18 @@ defmodule Mesh.StreamProxy do
     target = %{tenant_id: route.tenant_id, zone: route.owner_zone}
 
     not route.parked and RouteSync.http_url?(route.upstream_url) and
-      RouteSync.lookup_route(route.route_id, opts) == {:ok, route} and
+      current_grant?(route, opts) and
       not RouteSync.revoked?(route.tenant_id, route.route_id, Principal.actor_uid(principal), opts) and
       ExtAuthz.audience?(route, principal) and
       Policy.authorize(principal, target, :discover, opts) == :allow and
       Policy.authorize(principal, target, :route, opts) == :allow
+  end
+
+  defp current_grant?(route, opts) do
+    case RouteSync.lookup_route(route.route_id, opts) do
+      {:ok, current} -> RouteSync.same_grant?(route, current)
+      _ -> false
+    end
   end
 
   defp recheck(state, started) do
@@ -372,6 +387,7 @@ defmodule Mesh.StreamProxy do
     Process.cancel_timer(stream.timer)
     :ets.delete(state.streams, id)
     Process.exit(stream.pid, :kill)
+    reset_stream(stream.downstream)
   end
 
   defp remove(state, id) do
@@ -388,7 +404,7 @@ defmodule Mesh.StreamProxy do
   def proxy_conn(conn, %{route: route, principal: principal} = decision, opts) do
     proxy = GenServer.whereis(server(opts))
 
-    case GenServer.call(proxy, {:open, route, principal}) do
+    case GenServer.call(proxy, {:open, route, principal, downstream(conn)}) do
       {:ok, id} ->
         monitor = Process.monitor(proxy)
 
@@ -409,12 +425,22 @@ defmodule Mesh.StreamProxy do
 
   defp forward(conn, %{route: route, forwarded_headers: headers}, monitor, opts) do
     uri = URI.parse(route.upstream_url)
+    grpc = Mesh.Ingress.WakeGate.classify(conn.method, headers) == :grpc
+
+    protocols =
+      cond do
+        grpc -> [:http2]
+        websocket?(conn) -> [:http1]
+        get_http_protocol(conn) == :"HTTP/2" and uri.scheme == "http" -> [:http2]
+        get_http_protocol(conn) == :"HTTP/2" -> [:http2, :http1]
+        true -> [:http1]
+      end
 
     with scheme when scheme in [:http, :https] <-
            %{"http" => :http, "https" => :https}[uri.scheme],
          {:ok, http} <-
            HTTP.connect(scheme, uri.host, uri.port,
-             protocols: [:http1],
+             protocols: protocols,
              transport_opts: [timeout: 5_000]
            ) do
       try do
@@ -425,7 +451,12 @@ defmodule Mesh.StreamProxy do
           Enum.reject(end_to_end(headers), fn {key, _} -> key in ["host", "expect"] end)
 
         request_headers =
-          if websocket?(conn), do: upgrade_headers() ++ request_headers, else: request_headers
+          cond do
+            websocket?(conn) -> upgrade_headers() ++ request_headers
+            HTTP.protocol(http) == :http2 and (grpc or "trailers" in Headers.values(headers, "te")) ->
+              [{"te", "trailers"} | request_headers]
+            true -> request_headers
+          end
 
         body =
           if conn.method in ~w(POST PUT PATCH DELETE) or
@@ -434,11 +465,22 @@ defmodule Mesh.StreamProxy do
              do: :stream
 
         # This is the only upstream handoff. No retry after any send/read error.
-        with {:ok, http, ref} <- HTTP.request(http, conn.method, path, request_headers, body),
-             {:ok, http, conn} <- upload(http, ref, conn, body) do
-          receive_response(http, conn, nil, route, monitor, opts)
-        else
-          _ -> send_resp(conn, 502, "upstream failed")
+        case HTTP.request(http, conn.method, path, request_headers, body) do
+          {:ok, http, ref} ->
+            transfer = %{
+              ref: ref,
+              upload: body,
+              pending: "",
+              status: nil,
+              route: route,
+              monitor: monitor,
+              opts: opts
+            }
+
+            relay(http, conn, transfer)
+
+          _ ->
+            send_resp(conn, 502, "upstream failed")
         end
       after
         HTTP.close(http)
@@ -448,71 +490,164 @@ defmodule Mesh.StreamProxy do
     end
   end
 
-  defp upload(http, _, conn, nil), do: {:ok, http, conn}
+  # Bandit requires the stream owner to perform both reads and writes. Read
+  # one HTTP/2 frame at a time, interleaving Mint events even before request
+  # EOF. Never buffer more input while the upstream send window is closed.
+  defp relay(http, conn, %{monitor: monitor} = transfer) do
+    window =
+      if transfer.upload,
+        do: HTTP.request_body_window(http, transfer.ref),
+        else: 0
 
-  defp upload(http, ref, conn, :stream) do
-    with {status, bytes, conn} when status in [:ok, :more] <- read_body(conn, length: 65_536),
-         {:ok, http} <-
-           if(bytes == "", do: {:ok, http}, else: HTTP.stream_request_body(http, ref, bytes)) do
-      if status == :more do
-        upload(http, ref, conn, :stream)
-      else
-        with {:ok, http} <- HTTP.stream_request_body(http, ref, :eof), do: {:ok, http, conn}
-      end
-    end
-  end
+    eof = transfer.upload == :eof and transfer.pending == ""
+    wait = if window > 0 or eof, do: 0, else: :infinity
 
-  defp receive_response(http, conn, status, route, monitor, opts) do
     receive do
       {:DOWN, ^monitor, _, _, _} ->
+        abort(conn)
+
+      {:bandit, {:rst_stream, _}} ->
         Process.exit(self(), :kill)
 
       message when Mint.HTTP.is_connection_message(http, message) ->
         case HTTP.stream(http, message) do
-          {:ok, http, events} -> respond(events, http, conn, status, route, monitor, opts)
-          _ when conn.state == :chunked -> Process.exit(self(), :kill)
-          _ -> send_resp(conn, 502, "upstream failed")
+          {:ok, http, events} -> respond(events, http, conn, transfer)
+          _ -> failed(conn)
         end
+    after
+      wait -> upload(http, conn, transfer, window)
     end
   end
 
-  defp respond([], http, conn, status, route, monitor, opts),
-    do: receive_response(http, conn, status, route, monitor, opts)
+  defp upload(http, conn, %{pending: "", upload: :stream} = transfer, window) do
+    opts =
+      if downstream(conn),
+        do: [length: 0, read_timeout: 10],
+        else: [length: 65_536]
 
-  defp respond([event | rest], http, conn, status, route, monitor, opts) do
+    case read_body(conn, opts) do
+      {status, bytes, conn} when status in [:ok, :more] ->
+        # A short read may have consumed the last DATA frame while
+        # exceeding the requested length. Send EOF even at a zero window.
+        ended = match?({Bandit.Adapter, %{transport: %{state: :remote_closed}}}, conn.adapter)
+        next = if status == :ok or ended, do: :eof, else: :stream
+        transfer = %{transfer | upload: next, pending: bytes}
+
+        if bytes == "" and next == :stream,
+          do: relay(http, conn, transfer),
+          else: upload(http, conn, transfer, window)
+
+      _ ->
+        failed(conn)
+    end
+  end
+
+  defp upload(http, conn, %{pending: "", upload: :eof} = transfer, _) do
+    send_part(http, conn, %{transfer | upload: nil}, :eof)
+  end
+
+  defp upload(http, conn, transfer, window) do
+    size = min(window, byte_size(transfer.pending))
+    <<part::binary-size(size), rest::binary>> = transfer.pending
+    send_part(http, conn, %{transfer | pending: rest}, part)
+  end
+
+  defp send_part(http, conn, transfer, data) do
+    case HTTP.stream_request_body(http, transfer.ref, data) do
+      {:ok, http} -> relay(http, conn, transfer)
+      _ -> failed(conn)
+    end
+  end
+
+  defp respond([], http, conn, transfer), do: relay(http, conn, transfer)
+
+  defp respond([event | rest], http, conn, %{ref: ref, status: status} = transfer) do
     case event do
-      {:status, _, code} ->
-        respond(rest, http, conn, code, route, monitor, opts)
+      {:status, ^ref, code} ->
+        respond(rest, http, conn, %{transfer | status: code})
 
-      {:headers, _, headers} when status == 101 ->
-        upgrade(conn, http, headers, rest, monitor, opts)
+      {:headers, ^ref, headers} when status == 101 ->
+        upgrade(conn, http, headers, rest, transfer.monitor, transfer.opts)
 
-      {:headers, _, headers} when status >= 200 and conn.state == :unset ->
+      {:headers, ^ref, headers} when status >= 200 and conn.state == :unset ->
         headers = headers |> end_to_end() |> Headers.sanitize_response([])
 
         conn =
           conn
           |> prepend_resp_headers(headers)
-          |> put_resp_header("content-security-policy", Mesh.Ingress.Browser.iframe_csp(route))
+          |> put_resp_header("content-security-policy", Browser.iframe_csp(transfer.route))
+          |> disable_h2_compression()
 
         conn =
           if conn.method == "HEAD" or status in [204, 304],
             do: send_resp(conn, status, ""),
             else: send_chunked(conn, status)
 
-        respond(rest, http, conn, status, route, monitor, opts)
+        respond(rest, http, conn, transfer)
 
-      {:data, _, data} ->
+      {:headers, ^ref, trailers} when conn.state == :chunked ->
+        trailers = Enum.filter(trailers, fn {name, _} ->
+          name in ["grpc-status", "grpc-message", "grpc-status-details-bin"]
+        end)
+
+        respond(rest, http, finish_trailers(conn, trailers), transfer)
+
+      {:data, ^ref, data} ->
         case chunk(conn, data) do
-          {:ok, conn} -> respond(rest, http, conn, status, route, monitor, opts)
+          {:ok, conn} -> respond(rest, http, conn, transfer)
           {:error, _} -> conn
         end
 
-      {:done, _} ->
+      {:done, ^ref} ->
         conn
 
+      {:error, ^ref, _} ->
+        failed(conn)
+
       _ ->
-        respond(rest, http, conn, status, route, monitor, opts)
+        respond(rest, http, conn, transfer)
+    end
+  end
+
+  defp failed(%{state: :unset} = conn), do: send_resp(conn, 502, "upstream failed")
+  defp failed(conn), do: abort(conn)
+
+  defp abort(conn) do
+    reset_stream(downstream(conn))
+    Process.exit(self(), :kill)
+  end
+
+  # Plug 1.20 has no response trailer API. Use the same connection messages
+  # as Bandit 1.12's HTTP/2 transport. A trailer block has no :status and
+  # ends the stream, so Bandit must not append an empty DATA frame afterwards.
+  defp downstream(%{adapter: {Bandit.Adapter, %{transport: %Bandit.HTTP2.Stream{} = stream}}}),
+    do: {stream.connection_pid, stream.stream_id}
+
+  defp downstream(_), do: nil
+
+  defp reset_stream(nil), do: :ok
+  defp reset_stream({pid, id}), do: send(pid, {{:send_rst_stream, 8}, id})
+
+  defp disable_h2_compression(%{adapter: {Bandit.Adapter, adapter}} = conn) do
+    if downstream(conn),
+      do: %{conn | adapter: {Bandit.Adapter, %{adapter | content_encoding: nil}}},
+      else: conn
+  end
+
+  defp disable_h2_compression(conn), do: conn
+
+  defp finish_trailers(conn, []), do: conn
+
+  defp finish_trailers(conn, trailers) do
+    if target = downstream(conn) do
+      {pid, id} = target
+      {mod, adapter} = conn.adapter
+      stream = adapter.transport
+      state = if stream.state == :remote_closed, do: :closed, else: :local_closed
+      send(pid, {{:send_headers, trailers, true}, id})
+      %{conn | state: :sent, adapter: {mod, %{adapter | transport: %{stream | state: state}}}}
+    else
+      conn
     end
   end
 

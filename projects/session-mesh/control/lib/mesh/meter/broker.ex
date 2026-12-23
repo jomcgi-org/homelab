@@ -43,7 +43,15 @@ defmodule Mesh.Meter.Broker do
     adapter = opts[:adapter] || Mesh.Meter.GRPC
     rpc =
       opts
-      |> Keyword.take([:endpoint, :channel, :auth_token, :tls_ca_file, :tls_cert_file, :tls_key_file])
+      |> Keyword.take([
+        :endpoint,
+        :channel,
+        :auth_token,
+        :tls_ca_file,
+        :tls_cert_file,
+        :tls_key_file,
+        :allow_insecure_local
+      ])
       |> Keyword.merge(opts[:adapter_opts] || [])
 
     state = %{
@@ -516,6 +524,8 @@ defmodule Mesh.Meter.Broker do
   end
 
   defp forget(state, bucket) do
+    :ok = Outbox.retire_reservation(bucket.reservation_id, bucket.fencing_epoch, state.outbox)
+
     current =
       if state.current[bucket.key] == bucket.reservation_id,
         do: Map.delete(state.current, bucket.key),
@@ -574,15 +584,18 @@ defmodule Mesh.Meter.Broker do
     totals = recover(state)
 
     Enum.reduce(state.buckets, {totals, state}, fn
-      {_, %{pending: []}}, acc ->
+      {_, %{pending: [], open: open}}, acc when map_size(open) > 0 ->
         acc
 
       {id, bucket}, {totals, state} ->
         n = length(bucket.pending)
 
-        case settle(state, bucket, bucket.authorized_through_units, false) do
+        final = map_size(bucket.open) == 0
+
+        case settle(state, bucket, bucket.authorized_through_units, final) do
           {:ok, updated} ->
-            {%{totals | recovered: totals.recovered + n}, put_in(state.buckets[id], updated)}
+            state = if final, do: forget(state, updated), else: put_in(state.buckets[id], updated)
+            {%{totals | recovered: totals.recovered + n}, state}
 
           {:error, :fenced} ->
             {%{recovered: totals.recovered + n, late_debits: totals.late_debits + n},
@@ -599,8 +612,11 @@ defmodule Mesh.Meter.Broker do
   defp recover(state) do
     {checkpoints, attempts} = Outbox.recovery_state(state.outbox)
 
-    attempts
-    |> Enum.group_by(&{&1.reservation_id, &1.fencing_epoch})
+    # A partially used bucket may have only a checkpoint after compaction.
+    groups = Enum.group_by(attempts, &{&1.reservation_id, &1.fencing_epoch})
+
+    Map.new(checkpoints, fn {key, _} -> {key, []} end)
+    |> Map.merge(groups)
     |> Enum.reduce(%{recovered: 0, late_debits: 0}, fn {{id, epoch}, attempts}, totals ->
       attempts = Enum.sort_by(attempts, & &1.attempt_id)
       pending = for a <- attempts, a.status == :finished, do: a.usage_event
@@ -610,18 +626,26 @@ defmodule Mesh.Meter.Broker do
 
       checkpoint = Map.get(checkpoints, {id, epoch}, %{settled_units: 0, settled_seq: 0})
 
+      if attempts == [] and checkpoint[:final] == true do
+        :ok = Outbox.retire_reservation(id, epoch, state.outbox)
+      end
+
       if Map.has_key?(state.buckets, id) or (pending == [] and checkpoint[:final] == true) do
         totals
       else
-        last_seq = attempts |> Enum.map(&Map.get(&1, :settle_seq, 0)) |> Enum.max()
-        watermark = attempts |> Enum.map(&Map.get(&1, :authorized_through_units, 0)) |> Enum.max()
+        last_seq = Enum.reduce(attempts, checkpoint.settled_seq, &max(Map.get(&1, :settle_seq, 0), &2))
+
+        watermark =
+          Enum.reduce(attempts, checkpoint[:watermark] || checkpoint.settled_units, fn a, acc ->
+            max(Map.get(a, :authorized_through_units, 0), acc)
+          end)
 
         request = %{
           reservation_id: id,
           fencing_epoch: epoch,
-          settle_seq: max(last_seq, checkpoint.settled_seq) + length(attempts) + 1,
+          settle_seq: last_seq + length(attempts) + 1,
           spent_units: checkpoint.settled_units + Enum.sum_by(attempts, & &1.actual_units),
-          authorized_through_units: max(watermark, checkpoint[:watermark] || 0),
+          authorized_through_units: watermark,
           usage_events: pending,
           unresolved_attempt_ids: Enum.sort(Map.keys(open)),
           unresolved_worst_case_units: open,
@@ -629,13 +653,17 @@ defmodule Mesh.Meter.Broker do
         }
 
         case rpc(state, :settle, request) do
-          {:ok, %{final: true, settle_seq: seq}} when seq == request.settle_seq ->
-            acknowledge(state, request)
+          {:ok, %{final: true, settle_seq: seq, authorized_through_units: ^watermark}}
+          when seq > last_seq and seq <= request.settle_seq ->
+            # The ledger echoes its committed sequence after an ACK is lost.
+            acknowledge(state, %{request | settle_seq: seq})
+            :ok = Outbox.retire_reservation(id, epoch, state.outbox)
             %{totals | recovered: totals.recovered + length(pending)}
 
           {:error, :fenced} ->
             # MeterService records pre-dispatch events before reporting a stale epoch.
             acknowledge(state, request)
+            :ok = Outbox.retire_reservation(id, epoch, state.outbox)
 
             %{
               recovered: totals.recovered + length(pending),

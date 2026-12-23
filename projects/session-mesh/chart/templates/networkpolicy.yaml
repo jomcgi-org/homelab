@@ -16,6 +16,10 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "session-mesh.selector" . | nindent 14 }}
+        {{- with .Values.networkPolicy.httpClientSelector }}
+        - podSelector:
+            {{- toYaml . | nindent 12 }}
+        {{- end }}
       ports:
         - port: http
     {{- if .Values.cluster.distributionTls.enabled }}

@@ -1,7 +1,24 @@
 # Session mesh benchmarks
 
 Run these commands from the session-mesh directory. Use an isolated tenant.
-For [RFC 1, section 8](../../../docs/rfc-001-live-session-mesh.md#8-3-node-cluster-benchmarks), repeat each workload on three nodes.
+Two [RFC 1, section 8](../../../docs/rfc-001-live-session-mesh.md#8-3-node-cluster-benchmarks) checks still require operational verification in staging before rollout.
+Unit CI and local Compose runs do not cover these prerequisites.
+
+- Run the distributed benchmark on three nodes with 2,000 concurrent HTTP, gRPC and WebSocket streams.
+- Run the 24-hour peak-load soak on three nodes with a rolling mixed-version upgrade.
+
+## Prepare Compose
+
+For a new ledger, generate both secrets before running Compose. Keep the same values across runs.
+
+```bash
+export MESH_DEV_PG_PASS="$(openssl rand -hex 32)"
+dev_meter_auth="$(openssl rand -hex 32)"
+export MESH_DEV_METER_TOKEN="$dev_meter_auth"
+```
+
+For an existing volume, reuse the `mesh` role password and export the meter token.
+Follow the [quickstart](../README.md#quickstart) to migrate older volumes before starting Compose.
 
 ## Measure time to a model action
 

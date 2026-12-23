@@ -49,7 +49,14 @@ defmodule Mesh.Adapter.Stub do
   def wake(tenant, uid, activation, opts) do
     key = {tenant, uid, activation}
     Agent.update(server(opts), &%{&1 | wakes: [key | &1.wakes]})
-    {:ok, %{activation_id: activation}}
+    resumed = activation <> "-resumed"
+
+    {:ok,
+     %{
+       activation_id: resumed,
+       resumed_from: activation,
+       runtime_binding: %{actor_uid: uid, activation_id: resumed, runtime_ref: "local"}
+     }}
   end
 
   defp fetch(opts, collection, key, error) do

@@ -47,6 +47,22 @@ func podJSON(tenant, uid string, ready bool) string {
 	}`, uid, tenant, condition, uid)
 }
 
+func TestKubeContainerRestartChangesOpaqueActivation(t *testing.T) {
+	var p kubePod
+	if err := json.Unmarshal([]byte(podJSON("team", "same-pod", true)), &p); err != nil {
+		t.Fatal(err)
+	}
+	before := p.binding().ActivationId
+	if !activationPattern.MatchString(before) || p.binding().ActivationId != before {
+		t.Fatal(before)
+	}
+	p.Status.ContainerStatuses[0].ContainerID = "containerd://new"
+	after := p.binding().ActivationId
+	if before == after || !activationPattern.MatchString(after) {
+		t.Fatalf("restart did not fence activation: %q to %q", before, after)
+	}
+}
+
 func TestKubeTokenReview(t *testing.T) {
 	b := kubeAPI(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
@@ -100,7 +116,7 @@ func TestKubeTokenReview(t *testing.T) {
 	}
 	p := v.Principal
 	if p.TenantId != "team" || p.ActorId != "runner" || p.Zone != "batch" || len(p.Groups) != 1 || p.Groups[0] != "ops" || !p.ExpiresAt.AsTime().After(time.Now()) || p.RuntimeBinding.GetActorUid() != "a" ||
-		p.RuntimeBinding.ActivationId != "runtime://pod" || p.RuntimeBinding.RuntimeRef != "pod" || len(p.AttestedTopics) != 1 || p.AttestedTopics[0].Kind != "role" || p.AttestedTopics[0].Key != "worker" || p.AttestedTopics[0].Source != meshv1.Topic_ATTESTED {
+		!activationPattern.MatchString(p.RuntimeBinding.ActivationId) || p.RuntimeBinding.ActivationId != activationID("runtime://pod") || p.RuntimeBinding.RuntimeRef != "pod" || len(p.AttestedTopics) != 1 || p.AttestedTopics[0].Kind != "role" || p.AttestedTopics[0].Key != "worker" || p.AttestedTopics[0].Source != meshv1.Topic_ATTESTED {
 		t.Fatal(v)
 	}
 	sa, err := b.VerifyCaller(ctx, &meshv1.VerifyCallerRequest{Credential: "sa"})
@@ -229,7 +245,7 @@ func TestKubeScaleCycle(t *testing.T) {
 					version++
 					switch replicas {
 					case 0:
-						if annotations[parkedActivation] != "runtime://old" || annotations[parkedPod] != "old" {
+						if annotations[parkedActivation] != activationID("runtime://old") || annotations[parkedPod] != "old" {
 							t.Error("missing parked binding")
 						}
 						down++
@@ -249,12 +265,12 @@ func TestKubeScaleCycle(t *testing.T) {
 				}
 			})
 			ctx := t.Context()
-			resolve := &meshv1.ResolveEndpointRequest{TenantId: "team", ActorUid: "a", ActivationId: "runtime://old", Endpoint: "web"}
+			resolve := &meshv1.ResolveEndpointRequest{TenantId: "team", ActorUid: "a", ActivationId: activationID("runtime://old"), Endpoint: "web"}
 			ep, err := b.ResolveEndpoint(ctx, resolve)
 			if err != nil || ep.UpstreamUri != "http://192.0.2.1:8765" || ep.RuntimeBinding.RuntimeRef != "old" || ep.Parked {
 				t.Fatal(ep, err)
 			}
-			stop := &meshv1.SuspendRequest{TenantId: "team", ActorUid: "a", ActivationId: "runtime://old"}
+			stop := &meshv1.SuspendRequest{TenantId: "team", ActorUid: "a", ActivationId: activationID("runtime://old")}
 			if _, err := b.Suspend(ctx, stop); err != nil {
 				t.Fatal(err)
 			}
@@ -263,7 +279,7 @@ func TestKubeScaleCycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if parked, err := b.ResolveEndpoint(ctx, resolve); err != nil || !parked.Parked || parked.RuntimeBinding.ActivationId != "runtime://old" {
+			if parked, err := b.ResolveEndpoint(ctx, resolve); err != nil || !parked.Parked || parked.RuntimeBinding.ActivationId != activationID("runtime://old") {
 				t.Fatal(parked, err)
 			}
 			route, err := b.LookupRoute(ctx, &meshv1.LookupRouteRequest{TenantId: "team", RouteId: "r"})
@@ -280,14 +296,14 @@ func TestKubeScaleCycle(t *testing.T) {
 					var err error
 					if mode == "wake" {
 						var w *meshv1.WakeResponse
-						w, err = b.Wake(call, &meshv1.WakeRequest{TenantId: "team", ActorUid: "a", ActivationId: "runtime://old"})
+						w, err = b.Wake(call, &meshv1.WakeRequest{TenantId: "team", ActorUid: "a", ActivationId: activationID("runtime://old")})
 						binding = w.GetRuntimeBinding()
 					} else {
 						var e *meshv1.EnsureActorResponse
 						e, err = b.EnsureActor(call, &meshv1.EnsureActorRequest{TenantId: "team", ActorId: "a"})
 						binding = e.GetRuntimeBinding()
 					}
-					if err != nil || binding.GetActorUid() != "a" || binding.GetActivationId() != "runtime://new" || binding.GetRuntimeRef() != "new" {
+					if err != nil || binding.GetActorUid() != "a" || binding.GetActivationId() != activationID("runtime://new") || binding.GetRuntimeRef() != "new" {
 						t.Error(binding, err)
 					}
 				})

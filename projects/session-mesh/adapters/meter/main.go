@@ -136,11 +136,11 @@ func (s *server) adminHandler() http.Handler {
 
 // Check the actual bound IP, including wildcard and dual-stack listeners.
 // Deploy bearer-authenticated traffic over a protected transport.
-func callerAuth(addr net.Addr, token string, dev bool) (grpc.UnaryServerInterceptor, error) {
+func callerAuth(addr net.Addr, token string, live, dev bool) (grpc.UnaryServerInterceptor, error) {
 	if token == "" {
 		tcp, ok := addr.(*net.TCPAddr)
-		if !dev && (!ok || !tcp.IP.IsLoopback()) {
-			return nil, fmt.Errorf("non-loopback listener requires --auth-token or MESH_ADAPTER_AUTH_TOKEN")
+		if live || (!dev && (!ok || !tcp.IP.IsLoopback())) {
+			return nil, fmt.Errorf("live backend or non-loopback listener requires --auth-token or MESH_ADAPTER_AUTH_TOKEN")
 		}
 		return nil, nil
 	}
@@ -157,8 +157,8 @@ func callerAuth(addr net.Addr, token string, dev bool) (grpc.UnaryServerIntercep
 	}, nil
 }
 
-func listenAdmin(addr, fixturePath string, testMode bool) (net.Listener, error) {
-	if fixturePath == "" && !testMode {
+func listenAdmin(addr, fixturePath string, testMode, live bool) (net.Listener, error) {
+	if live || (fixturePath == "" && !testMode) {
 		return nil, nil
 	}
 	return net.Listen("tcp", addr)
@@ -166,31 +166,39 @@ func listenAdmin(addr, fixturePath string, testMode bool) (net.Listener, error) 
 
 func main() {
 	authToken := flag.String("auth-token", "", "caller bearer token (defaults to MESH_ADAPTER_AUTH_TOKEN)")
-	dev := flag.Bool("allow-insecure-local", false, "allow unauthenticated development listeners")
+	dev := flag.Bool("allow-insecure-local", false, "allow unauthenticated in-memory development listeners")
 	listen := flag.String("listen", "127.0.0.1:0", "TCP address for gRPC")
 	adminListen := flag.String("admin-listen", "127.0.0.1:0", "TCP address for the test admin API")
-	path := flag.String("fixture", "", "JSON file with initial accounts")
+	path := flag.String("fixture", "", "JSON test fixture (seed only with PostgreSQL)")
+	seed := flag.String("seed-fixture", "", "seed accounts from JSON without enabling test mode")
 	dsn := flag.String("postgres-dsn", "", "PostgreSQL DSN (empty uses the in-memory ledger)")
-	testAdmin := flag.Bool("test-admin", false, "enable the unauthenticated test admin API")
+	testAdmin := flag.Bool("test-admin", false, "enable the test admin API for in-memory fixtures only")
 	flag.Parse()
 	if *authToken == "" {
 		*authToken = os.Getenv("MESH_ADAPTER_AUTH_TOKEN")
 	}
-	s, err := loadServerWithDSN(*path, *dsn)
-	if err != nil {
-		log.Fatal(err)
+	if *seed != "" && *path != "" {
+		log.Fatal("choose --seed-fixture or --fixture")
 	}
+	if *seed == "" {
+		*seed = *path
+	}
+	liveBackend := *dsn != ""
 	listener, err := net.Listen("tcp", *listen)
 	if err != nil {
 		log.Fatal(err)
 	}
-	auth, err := callerAuth(listener.Addr(), *authToken, *dev || *path != "")
+	auth, err := callerAuth(listener.Addr(), *authToken, liveBackend, *dev || *path != "")
+	if err != nil {
+		log.Fatal(err)
+	}
+	s, err := loadServerWithDSN(*seed, *dsn)
 	if err != nil {
 		log.Fatal(err)
 	}
 	rpc := grpc.NewServer(grpc.UnaryInterceptor(auth))
 	meshv1.RegisterMeterServiceServer(rpc, s)
-	admin, err := listenAdmin(*adminListen, *path, *testAdmin)
+	admin, err := listenAdmin(*adminListen, *path, *testAdmin, liveBackend)
 	if err != nil {
 		log.Fatal(err)
 	}

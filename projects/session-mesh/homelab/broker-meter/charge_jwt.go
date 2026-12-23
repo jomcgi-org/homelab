@@ -37,13 +37,16 @@ type chargeClaims struct {
 	ActivationID     string          `json:"activation_id"`
 	RequestID        string          `json:"request_id"`
 	TraceID          string          `json:"trace_id"`
+	AttemptID        *string         `json:"attempt_id,omitempty"`
+	UsageEventID     *string         `json:"usage_event_id,omitempty"`
+	HolderID         *string         `json:"holder_id,omitempty"`
 	Limits           []chargeLimit   `json:"limits"`
 	WorkloadAsserted bool            `json:"workload_asserted"`
 }
 
 var (
 	subjectKind = regexp.MustCompile("^[a-zA-Z0-9_-]{1,256}$")
-	opaqueID    = regexp.MustCompile("^[a-zA-Z0-9_.-]{1,256}$")
+	opaqueID    = regexp.MustCompile("^[a-zA-Z0-9_.-]{1,128}$")
 	ipv4Like    = regexp.MustCompile("^[0-9]{1,3}([.][0-9]{1,3}){3}$")
 	errToken    = errors.New("invalid mesh charge token")
 	errJWKS     = errors.New("charge keys unavailable")
@@ -64,6 +67,11 @@ func (c *chargeClaims) valid() bool {
 	}
 	for _, id := range []string{c.JTI, c.TenantID, c.SessionID, c.ActorUID, c.ActivationID, c.RequestID, c.TraceID} {
 		if !opaque(id) {
+			return false
+		}
+	}
+	for _, id := range []*string{c.AttemptID, c.UsageEventID, c.HolderID} {
+		if id != nil && !opaque(*id) {
 			return false
 		}
 	}

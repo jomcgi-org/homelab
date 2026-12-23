@@ -36,13 +36,19 @@ defmodule Mesh.Adapter.ProvisionerGRPC do
     timeout = opts[:timeout] || 5_000
     call_opts = call_opts(opts, timeout)
 
+    ca = tls_path(opts, :tls_ca_file, "CA_FILE")
+    transport = Mesh.Adapter.GRPC.bearer_transport(opts, call_opts, ca)
+
     result =
       cond do
+        transport != :ok ->
+          transport
+
         opts[:channel] ->
           method.(opts[:channel], request, call_opts)
 
         is_binary(opts[:endpoint]) ->
-          with {:ok, tls} <- tls_options(opts),
+          with {:ok, tls} <- tls_options(opts, ca),
                {:ok, channel} <-
                  GRPC.Stub.connect(
                    opts[:endpoint],
@@ -66,6 +72,7 @@ defmodule Mesh.Adapter.ProvisionerGRPC do
 
     case result do
       {:ok, _} = response -> response
+      {:error, :tls_required} = error -> error
       {:error, %GRPC.RPCError{status: 4}} -> {:error, :timeout}
       {:error, %GRPC.RPCError{status: 5}} -> {:error, :not_found}
       {:error, %GRPC.RPCError{status: status}} when status in [7, 16] -> {:error, :unauthorized}
@@ -86,8 +93,7 @@ defmodule Mesh.Adapter.ProvisionerGRPC do
       else: [timeout: timeout]
   end
 
-  defp tls_options(opts) do
-    ca = tls_path(opts, :tls_ca_file, "CA_FILE")
+  defp tls_options(opts, ca) do
     cert = tls_path(opts, :tls_cert_file, "CERT_FILE")
     key = tls_path(opts, :tls_key_file, "KEY_FILE")
 

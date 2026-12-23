@@ -2,21 +2,71 @@ defmodule Mesh.Store.Snapshot do
   @moduledoc false
   alias Mesh.Store.PgWire
 
-  # The exclusive file also fences unrelated BEAM nodes on shared storage.
-  # Fail closed on contention. Never steal a lock from a slow writer.
+  @stale_ms 30_000
+
+  # Both journals use exclusive creation. Serialize reclaimers separately
+  # and recheck the same inode before removing it. An interrupted recovery
+  # leaves a guard subject to the same stale-owner check.
   def locked(path, fun) do
     lock = path <> ".lock"
 
-    with {:ok, file} <- File.open(lock, [:write, :exclusive]) do
-      try do
-        fun.()
-      after
-        File.close(file)
-        File.rm(lock)
-      end
+    case File.open(lock, [:write, :exclusive]) do
+      {:ok, file} ->
+        hold(lock, file, fun)
+
+      {:error, :eexist} ->
+        reclaim(lock, fun)
+
+      error ->
+        error
+    end
+  end
+
+  defp hold(lock, file, fun) do
+    owner = "#{System.pid()}:#{System.system_time(:millisecond)}\n"
+
+    try do
+      with :ok <- IO.binwrite(file, owner), do: fun.()
+    after
+      File.close(file)
+      if File.read(lock) == {:ok, owner}, do: File.rm(lock)
+    end
+  end
+
+  defp reclaim(lock, fun) do
+    with {:ok, stat} <- File.stat(lock, time: :posix),
+         true <- stale_lock?(lock, stat) do
+      locked(lock, fn ->
+        with {:ok, current} <- File.stat(lock, time: :posix),
+             true <- current.inode == stat.inode and stale_lock?(lock, current),
+             :ok <- File.rm(lock) do
+          # A new writer can still win the exclusive create. Never reclaim
+          # a second time while holding the recovery guard.
+          case File.open(lock, [:write, :exclusive]) do
+            {:ok, file} -> hold(lock, file, fun)
+            {:error, :eexist} -> {:error, :busy}
+            error -> error
+          end
+        else
+          _ -> {:error, :busy}
+        end
+      end)
     else
-      {:error, :eexist} -> {:error, :busy}
-      error -> error
+      _ -> {:error, :busy}
+    end
+  end
+
+  defp stale_lock?(lock, stat) do
+    now = System.system_time(:millisecond)
+
+    with {:ok, contents} <- File.read(lock),
+         [_, pid, timestamp] <- Regex.run(~r/\A([0-9]+):([0-9]+)\n?\z/, contents) do
+      now - String.to_integer(timestamp) > @stale_ms or
+        (:os.type() == {:unix, :linux} and File.dir?("/proc/self") and
+           not File.exists?("/proc/" <> pid))
+    else
+      # A crash can precede the PID write. Never reclaim a fresh empty file.
+      _ -> now - stat.mtime * 1_000 > @stale_ms
     end
   end
 

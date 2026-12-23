@@ -482,7 +482,7 @@ func (t *meterTx) saveReservations() error {
 }
 
 func (p *postgresStore) settleAt(ctx context.Context, req *meshv1.SettleRequest, clock func() time.Time) (*meshv1.SettleResponse, error) {
-	if !opaqueID.MatchString(req.GetReservationId()) {
+	if !opaque(req.GetReservationId()) {
 		return nil, invalidSettlement
 	}
 	var out *meshv1.SettleResponse

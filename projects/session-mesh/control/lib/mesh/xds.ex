@@ -28,9 +28,11 @@ defmodule Mesh.XDS do
   def handle_info({event, _}, state) when event in [:mesh_route_update, :mesh_tombstone],
     do: {:noreply, %{state | cache: nil}}
 
+  @impl true
+  def handle_call(:rds_enabled, _, state), do: {:reply, rds_enabled?(state.opts), state}
+
   # Check the source vector on every request. A subscriber notification can
   # still be in the mailbox when Envoy polls just after a revoke.
-  @impl true
   def handle_call({:config, overrides, client_version}, _, state) do
     opts = Keyword.merge(state.opts, overrides)
     version = current_version(opts)
@@ -145,8 +147,21 @@ defmodule Mesh.XDS do
     }
   end
 
-  @spec handle_rds_request(map(), keyword()) :: {:ok, map()} | :not_modified
+  def rds_enabled?(opts) do
+    case opts[:config] do
+      nil -> opts[:experimental_rds] == true and opts[:local_dev_only] == true
+      config ->
+        ingress = config.wedges.ingress
+        ingress.mode == :rds and ingress.experimental_rds and ingress.local_dev_only
+    end
+  end
+
+  @spec handle_rds_request(map(), keyword()) :: {:ok, map()} | :not_modified | {:error, :disabled}
   def handle_rds_request(request, opts \\ []) do
+    if rds_enabled?(opts), do: discover(request, opts), else: {:error, :disabled}
+  end
+
+  defp discover(request, opts) do
     version = request["version_info"] || request["versionInfo"] || request[:version_info]
 
     names =
@@ -190,6 +205,10 @@ defmodule Mesh.XDS do
 
   @spec envoy_bootstrap_yaml(:ext_authz | :rds, keyword()) :: String.t()
   def envoy_bootstrap_yaml(mode, opts \\ []) do
+    if mode == :rds and not bootstrap_rds?(opts) do
+      raise ArgumentError, "RDS requires experimental_rds and local_dev_only"
+    end
+
     control = opts[:control_cluster] || "mesh_control"
     proxy = opts[:proxy_cluster] || "mesh_stream_proxy"
     control_port = opts[:control_port] || 4000
@@ -265,8 +284,21 @@ defmodule Mesh.XDS do
                         "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
       clusters:
     #{cluster(control, control_port)}#{cluster(proxy, opts[:proxy_port] || 4001)}
+          typed_extension_protocol_options:
+            envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+              "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+              use_downstream_protocol_config:
+                http_protocol_options: {}
+                http2_protocol_options: {}
     """
   end
+
+  # The local benchmark requests a bootstrap from its running default tree.
+  defp bootstrap_rds?([]) do
+    is_pid(Process.whereis(__MODULE__)) and GenServer.call(__MODULE__, :rds_enabled)
+  end
+
+  defp bootstrap_rds?(opts), do: rds_enabled?(opts)
 
   defp routing(:ext_authz, _opts, control, proxy) do
     """

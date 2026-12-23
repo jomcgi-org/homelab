@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sync"
 	"testing"
 	"time"
@@ -123,7 +124,8 @@ func TestScaleToZeroAndRecreate(t *testing.T) {
 	if b.RuntimeRef == "ref-a1" || b.RuntimeRef == "" {
 		t.Fatalf("expected replacement pod: %v", b)
 	}
-	if b.ActorUid != r.ActorUid || b.ActivationId == "" || b.ActivationId == suspend.ActivationId {
+	opaque := regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+	if b.ActorUid != r.ActorUid || !opaque.MatchString(b.ActivationId) || net.ParseIP(b.ActivationId) != nil || b.ActivationId == suspend.ActivationId {
 		t.Fatal(b)
 	}
 	if _, err := s.Suspend(ctx, suspend); status.Code(err) != codes.NotFound {
@@ -212,15 +214,20 @@ func TestSameLabelsInTwoNamespaces(t *testing.T) {
 
 func TestCallerAuth(t *testing.T) {
 	public := &net.TCPAddr{IP: net.IPv6unspecified}
-	if _, err := callerAuth(public, "", false); err == nil {
+	if _, err := callerAuth(public, "", false, false); err == nil {
 		t.Fatal("accepted unauthenticated wildcard listener")
 	}
 	for _, addr := range []*net.TCPAddr{{IP: net.IPv6loopback}, {IP: net.IPv4(127, 0, 0, 1)}, public} {
-		if auth, err := callerAuth(addr, "", addr == public); err != nil || auth != nil {
+		for _, dev := range []bool{false, true} {
+			if _, err := callerAuth(addr, "", true, dev); err == nil {
+				t.Fatalf("unauthenticated live backend on %v (dev=%v)", addr, dev)
+			}
+		}
+		if auth, err := callerAuth(addr, "", false, addr == public); err != nil || auth != nil {
 			t.Fatalf("local fixture: %v", err)
 		}
 	}
-	auth, err := callerAuth(public, "secret", false)
+	auth, err := callerAuth(public, "secret", true, false)
 	if err != nil {
 		t.Fatal(err)
 	}

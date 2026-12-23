@@ -91,8 +91,8 @@ defmodule Mesh.MeterBrokerTest do
   end
 
   test "opaque identifiers are validated before signing", ctx do
-    for key <- ~w(jti actor_uid session_id activation_id request_id trace_id attempt_id usage_event_id holder_id)a,
-        value <- ["a@example.org", "a b", "a\n", String.duplicate("x", 129), ""] do
+    for key <- ~w(jti tenant_id actor_uid session_id activation_id request_id trace_id attempt_id usage_event_id holder_id)a,
+        value <- ["192.0.2.1", "a@example.org", "a b", "a\n", String.duplicate("x", 129), ""] do
       assert {:error, :invalid_claims} = ChargeToken.mint(Map.put(ctx.claims, key, value), ctx.opts)
     end
   end
@@ -207,6 +207,58 @@ defmodule Mesh.MeterBrokerTest do
     assert [%{status: :finished, actual_units: 1}] = Outbox.pending_attempts(server: ctx.outbox)
   end
 
+  test "sweeps finalize idle partial buckets and retire checkpoints across compaction", ctx do
+    b = broker(ctx)
+    opts = [server: ctx.outbox]
+
+    for n <- 1..12 do
+      spec = %{ctx.spec | idempotency_key: "partial-#{n}"}
+      assert {:ok, _} = Broker.execute_call(spec, fn -> {:ok, :answer, 1} end, broker: b)
+      assert {checkpoints, []} = Outbox.recovery_state(opts)
+      assert map_size(checkpoints) == 1
+      assert {:ok, _} = Broker.recover_outbox(b)
+      assert_received {:settle, %{final: true, spent_units: 1, usage_events: []}}
+      assert Outbox.recovery_state(opts) == {%{}, []}
+    end
+
+    :ok = stop_supervised(Broker)
+    :ok = stop_supervised(Outbox)
+    outbox = start_supervised!({Outbox, ctx.outbox_opts})
+    assert Outbox.recovery_state(server: outbox) == {%{}, []}
+  end
+
+  test "recovery closes a checkpoint without a live bucket or pending events", ctx do
+    opts = [server: ctx.outbox]
+    attempt = %{
+      reservation_id: "orphan",
+      fencing_epoch: 1,
+      attempt_id: "done",
+      subjects: ctx.claims.subjects
+    }
+
+    :ok = Outbox.record_attempt(attempt, opts)
+    event = %{attempt_id: "done", usage_event_id: "event"}
+    :ok = Outbox.complete_attempt("done", 2, event, opts)
+
+    :ok = Outbox.acknowledge(%{
+      reservation_id: "orphan",
+      fencing_epoch: 1,
+      settle_seq: 4,
+      authorized_through_units: 8,
+      usage_events: [event],
+      unresolved_attempt_ids: [],
+      final: false
+    }, opts)
+
+    b = broker(ctx)
+    assert {:ok, _} = Broker.recover_outbox(b)
+    assert_received {:settle, %{reservation_id: "orphan", final: true, settle_seq: 5,
+                                spent_units: 2, authorized_through_units: 8, usage_events: []}}
+    assert Outbox.recovery_state(opts) == {%{}, []}
+    assert {:ok, _} = Broker.recover_outbox(b)
+    refute_received {:settle, _}
+  end
+
   test "compaction preserves pending events, open holds and cumulative counters on replay", ctx do
     opts = [server: ctx.outbox]
     path = Path.join(ctx.tmp_dir, "attempts.log")
@@ -255,6 +307,34 @@ defmodule Mesh.MeterBrokerTest do
     assert_received {:settle, %{spent_units: 10, settle_seq: next, unresolved_attempt_ids: []}}
     assert next > seq
     assert Outbox.recovery_state(server: outbox) == {%{}, []}
+  end
+
+  test "remote cleartext connections reject service and charge credentials before dispatch" do
+    plain = [endpoint: "meter.example:443", tls_ca_file: nil, auth_token: ""]
+
+    for credential <- [[auth_token: "service"], [charge_token: "grant"]] do
+      opts = Keyword.merge(plain, credential)
+      assert {:error, :tls_required} = Mesh.Meter.GRPC.connect(opts)
+      assert {:error, :tls_required} = Mesh.Meter.GRPC.settle(%{}, opts)
+    end
+
+    channel = {self(), 9, "blocked"}
+    opts = [stub: Stub, channel: channel] ++ plain
+    assert {:error, :tls_required} = Mesh.Meter.GRPC.settle(%{charge_token: "grant"}, opts)
+    refute_received {:metadata, _}
+
+    reused = [channel: %GRPC.Channel{host: "remote", scheme: "http"}, tls_ca_file: "ca.pem"]
+    assert {:error, :tls_required} = Mesh.Meter.GRPC.settle(%{charge_token: "grant"}, reused)
+
+    dev = Keyword.put(opts, :allow_insecure_local, true)
+    assert {:error, :invalid_settlement} = Mesh.Meter.GRPC.settle(%{charge_token: "grant"}, dev)
+    assert_received {:metadata, %{"x-mesh-charge-token" => "grant"}}
+
+    for endpoint <- ["localhost:50052", "127.0.0.1:50052", "[::1]:50052"] do
+      local = Keyword.put(opts, :endpoint, endpoint)
+      assert {:error, :invalid_settlement} = Mesh.Meter.GRPC.settle(%{charge_token: "grant"}, local)
+      assert_received {:metadata, %{"x-mesh-charge-token" => "grant"}}
+    end
   end
 
   test "meter TLS verifies the peer and rejects partial client credentials" do

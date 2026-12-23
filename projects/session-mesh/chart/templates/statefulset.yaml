@@ -1,4 +1,7 @@
 {{- $tls := .Values.cluster.distributionTls }}
+{{- if and (gt (int .Values.replicaCount) 0) $tls.enabled (not .Values.replyKeys.secretName) }}
+{{- fail "replyKeys.secretName is required when distribution TLS is enabled and replicaCount is positive" }}
+{{- end }}
 {{- $meter := .Values.extensions.meter }}
 {{- $image := printf "%s:%s" .Values.image.repository .Values.image.tag }}
 {{- with .Values.image.digest }}
@@ -103,6 +106,28 @@ spec:
             - name: MESH_REPLY_KEYS_FILE
               value: /etc/mesh/reply/keys.json
             {{- end }}
+            {{- range $name, $adapter := .Values.adapters }}
+            {{- if $adapter.authSecretName }}
+            - name: MESH_{{ $name | upper }}_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $adapter.authSecretName | quote }}
+                  key: {{ required (printf "adapters.%s.authSecretKey is required" $name) $adapter.authSecretKey | quote }}
+            {{- end }}
+            {{- if and $adapter.tlsMtls (not $adapter.tlsSecretName) }}
+            {{- fail (printf "adapters.%s.tlsSecretName is required for mutual TLS" $name) }}
+            {{- end }}
+            {{- if $adapter.tlsSecretName }}
+            - name: MESH_{{ $name | upper }}_TLS_CA_FILE
+              value: /etc/mesh/adapters/{{ $name }}-tls/ca.crt
+            {{- if $adapter.tlsMtls }}
+            - name: MESH_{{ $name | upper }}_TLS_CERT_FILE
+              value: /etc/mesh/adapters/{{ $name }}-tls/tls.crt
+            - name: MESH_{{ $name | upper }}_TLS_KEY_FILE
+              value: /etc/mesh/adapters/{{ $name }}-tls/tls.key
+            {{- end }}
+            {{- end }}
+            {{- end }}
             - name: MESH_CONFIG
               value: /etc/mesh/mesh.yaml
             - name: MESH_POLICY
@@ -154,6 +179,11 @@ spec:
             {{- if .Values.replyKeys.secretName }}
             - { name: reply-keys, mountPath: /etc/mesh/reply, readOnly: true }
             {{- end }}
+            {{- range $name, $adapter := .Values.adapters }}
+            {{- if $adapter.tlsSecretName }}
+            - { name: {{ $name }}-tls, mountPath: /etc/mesh/adapters/{{ $name }}-tls, readOnly: true }
+            {{- end }}
+            {{- end }}
             - { name: config, mountPath: /etc/mesh, readOnly: true }
             - { name: tmp, mountPath: /tmp }
             {{- if $tls.enabled }}
@@ -171,6 +201,20 @@ spec:
             items:
               - key: {{ required "replyKeys.secretKey is required" .Values.replyKeys.secretKey | quote }}
                 path: keys.json
+        {{- end }}
+        {{- range $name, $adapter := .Values.adapters }}
+        {{- if $adapter.tlsSecretName }}
+        - name: {{ $name }}-tls
+          secret:
+            secretName: {{ $adapter.tlsSecretName | quote }}
+            defaultMode: 0440
+            items:
+              - { key: ca.crt, path: ca.crt }
+              {{- if $adapter.tlsMtls }}
+              - { key: tls.crt, path: tls.crt }
+              - { key: tls.key, path: tls.key }
+              {{- end }}
+        {{- end }}
         {{- end }}
         - name: config
           configMap:

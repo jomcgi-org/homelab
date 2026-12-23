@@ -14,6 +14,13 @@ defmodule Mesh.Config do
                 mode: :ext_authz,
                 proxy_port: 4001,
                 experimental_rds: false,
+                endpoint_ttl_ms: 5_000,
+                oidc_authorize_url: nil,
+                oidc_token_url: nil,
+                oidc_jwks_url: nil,
+                oidc_issuer: nil,
+                oidc_client_id: nil,
+                oidc_client_secret_env: nil,
                 sandbox_domain: "mesh.localhost",
                 interstitial_enabled: true,
                 auth_host: "auth.localhost",
@@ -43,6 +50,7 @@ defmodule Mesh.Config do
               route_store: %{backend: :runtime_derived, data_dir: nil, dsn: nil, dsn_env: nil}
             },
             limits: %{
+              http_attachment_lease_ms: 30_000,
               max_payload_bytes: 65_536,
               mailbox_max_msgs: 256,
               mailbox_max_bytes: 1_048_576,
@@ -82,8 +90,9 @@ defmodule Mesh.Config do
 
     errors =
       for {valid, message} <- [
-            {ingress.mode != :rds or ingress.experimental_rds,
-             "ingress.mode rds requires experimental_rds"},
+            {ingress.mode != :rds or (ingress.experimental_rds and ingress.local_dev_only),
+             "ingress.mode rds requires experimental_rds and local_dev_only"},
+            {valid_oidc?(ingress), "incomplete or insecure ingress OIDC configuration"},
             {not ingress.enabled or ingress.local_dev_only or external_host?(ingress.auth_host),
              "ingress.auth_host must be a non-local DNS name"},
             {ingress.lease_ttl_ms < cluster.revocation_bound_ms,
@@ -105,6 +114,27 @@ defmodule Mesh.Config do
   end
 
   def validate(_), do: {:error, ["expected a configuration map"]}
+
+  defp valid_oidc?(ingress) do
+    urls = [
+      ingress.oidc_authorize_url,
+      ingress.oidc_token_url,
+      ingress.oidc_jwks_url,
+      ingress.oidc_issuer
+    ]
+
+    fields = [ingress.oidc_client_id, ingress.oidc_client_secret_env | urls]
+
+    Enum.all?(fields, &is_nil/1) or
+      (Enum.all?(fields, &is_binary/1) and
+         Regex.match?(~r/\A[A-Za-z_][A-Za-z0-9_]*\z/, ingress.oidc_client_secret_env) and
+         Enum.all?(urls, fn url ->
+           uri = URI.parse(url)
+           Mesh.RouteSync.http_url?(url) and
+             (uri.scheme == "https" or
+                (ingress.local_dev_only and uri.host in ["127.0.0.1", "::1", "localhost"]))
+         end))
+  end
 
   defp external_host?(host) do
     host = String.downcase(host, :ascii)
@@ -168,6 +198,9 @@ defmodule Mesh.Config do
   defp field("extensions.meter.bucket_pct", value, _), do: check(value, value in 1..25)
 
   defp field("extensions.meter.outage_fallback_units", value, _),
+    do: check(value, is_integer(value) and value >= 0)
+
+  defp field("wedges.ingress.endpoint_ttl_ms", value, _),
     do: check(value, is_integer(value) and value >= 0)
 
   defp field("wedges.ingress.proxy_port", value, _),

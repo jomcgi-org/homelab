@@ -113,7 +113,10 @@ defmodule Mesh.Meter.ChargeToken do
     do: Map.get(map, name, Map.get(map, Atom.to_string(name), default))
 
   @doc false
-  def opaque_id?(s), do: is_binary(s) and Regex.match?(~r/\A[A-Za-z0-9_.-]{1,128}\z/, s)
+  def opaque_id?(s) do
+    is_binary(s) and Regex.match?(~r/\A[A-Za-z0-9_.-]{1,128}\z/, s) and
+      not Regex.match?(~r/\A\d{1,3}(?:\.\d{1,3}){3}\z/, s)
+  end
 
   defp optional_id?(input, key) do
     case field(input, key, :absent) do
@@ -126,8 +129,7 @@ defmodule Mesh.Meter.ChargeToken do
     kind = field(subject, :kind)
     id = field(subject, :id)
 
-    is_binary(kind) and opaque_id?(id) and Regex.match?(~r/\A[a-zA-Z0-9_-]{1,256}\z/, kind) and
-      not Regex.match?(~r/\A\d{1,3}(?:\.\d{1,3}){3}\z/, id)
+    is_binary(kind) and opaque_id?(id) and Regex.match?(~r/\A[a-zA-Z0-9_-]{1,256}\z/, kind)
   end
 
   defp subject?(_), do: false

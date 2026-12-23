@@ -30,10 +30,12 @@ defmodule Mesh.Meter.GRPC do
     ]
 
     with endpoint when is_binary(endpoint) <- opts[:endpoint],
+         :ok <- transport(opts, [auth_token(opts), opts[:charge_token]]),
          {:ok, tls} <- tls_options(opts),
          {:ok, channel} <- GRPC.Stub.connect(endpoint, tls ++ options) do
       {:ok, channel}
     else
+      {:error, :tls_required} = error -> error
       _ -> {:error, :unavailable}
     end
   rescue
@@ -41,6 +43,37 @@ defmodule Mesh.Meter.GRPC do
   catch
     :exit, _ -> {:error, :unavailable}
   end
+
+  defp auth_token(opts) do
+    opts[:auth_token] || System.get_env("MESH_METER_AUTH_TOKEN") ||
+      System.get_env("MESH_ADAPTER_AUTH_TOKEN")
+  end
+
+  # Check both connection setup and each dispatch. A reused channel can
+  # receive its first charge token long after the broker starts.
+  defp transport(opts, credentials) do
+    channel = opts[:channel]
+    endpoint = if is_map(channel), do: Map.get(channel, :host), else: opts[:endpoint]
+
+    local =
+      is_binary(endpoint) and
+        Regex.match?(~r/\A(?:(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?|::1)\z/, endpoint)
+
+    cond do
+      not Enum.any?(credentials, &(is_binary(&1) and &1 != "")) -> :ok
+      local or opts[:allow_insecure_local] == true -> :ok
+      is_nil(endpoint) and not is_map(channel) and not is_nil(opts[:stub]) -> :ok
+      is_nil(channel) and match?({:ok, [cred: _]}, tls_options(opts)) -> :ok
+      verified_channel?(channel) -> :ok
+      true -> {:error, :tls_required}
+    end
+  end
+
+  defp verified_channel?(%{scheme: "https", cred: %{ssl: ssl}}) when is_list(ssl) do
+    ssl[:verify] == :verify_peer and is_binary(ssl[:cacertfile]) and ssl[:cacertfile] != ""
+  end
+
+  defp verified_channel?(_), do: false
 
   @doc false
   def tls_options(opts) do
@@ -132,9 +165,7 @@ defmodule Mesh.Meter.GRPC do
         value -> Keyword.put(call_opts, :metadata, %{"x-mesh-charge-token" => value})
       end
 
-    auth =
-      opts[:auth_token] || System.get_env("MESH_METER_AUTH_TOKEN") ||
-        System.get_env("MESH_ADAPTER_AUTH_TOKEN")
+    auth = auth_token(opts)
 
     call_opts =
       if is_binary(auth) and auth != "" do
@@ -144,7 +175,15 @@ defmodule Mesh.Meter.GRPC do
         call_opts
       end
 
-    case invoke(fn channel -> apply(stub, method, [channel, request, call_opts]) end, opts) do
+    result =
+      with :ok <- transport(opts, [auth, token, opts[:charge_token]]) do
+        invoke(fn channel -> apply(stub, method, [channel, request, call_opts]) end, opts)
+      end
+
+    case result do
+      {:error, :tls_required} = error ->
+        error
+
       {:ok, response} ->
         {:ok, Map.drop(response, [:__struct__, :__protobuf__, :__unknown_fields__])}
 

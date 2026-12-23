@@ -33,6 +33,9 @@ defmodule Mesh.Meter.Outbox do
     call(opts, {:ack, key, ids, ack})
   end
 
+  def retire_reservation(reservation_id, fencing_epoch, opts \\ []),
+    do: call(opts, {:retire, {reservation_id, fencing_epoch}})
+
   def recovery_state(opts \\ []), do: call(opts, :recovery_state)
   def pending_attempts(opts \\ []), do: call(opts, :pending)
   def all_attempts(opts \\ []), do: call(opts, :all)
@@ -125,6 +128,19 @@ defmodule Mesh.Meter.Outbox do
        else: {:reply, {:error, :conflict}, state}
   end
 
+  def handle_call({:retire, key} = op, _, state) do
+    # A late completion still needs the cumulative spend and watermark.
+    retire? =
+      Map.has_key?(state.checkpoints, key) and
+        not Enum.any?(state.attempts, fn {_, a} ->
+          a.status != :settled and {a.reservation_id, a.fencing_epoch} == key
+        end)
+
+    if retire?,
+      do: commit(op, state),
+      else: {:reply, :ok, state}
+  end
+
   def handle_call({:settled, ids} = op, _, state) do
     if Enum.all?(ids, &match?(%{status: :finished}, state.attempts[&1])),
       do: commit(op, state),
@@ -196,6 +212,10 @@ defmodule Mesh.Meter.Outbox do
 
   defp apply_record({:complete, id, units, event}, state) do
     update_in(state.attempts[id], &%{&1 | status: :finished, actual_units: units, usage_event: event})
+  end
+
+  defp apply_record({:retire, key}, state) do
+    %{state | checkpoints: Map.delete(state.checkpoints, key), settled_count: state.settled_count + 1}
   end
 
   defp apply_record({:ack, key, ids, ack}, state) do

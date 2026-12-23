@@ -6,6 +6,61 @@ defmodule Mesh.DurableStoresTest do
   alias Mesh.Store.{Mailbox, PgWire, Route}
 
   @tag :tmp_dir
+  test "durable startup requires a persistent reply key even on a standalone VM", %{tmp_dir: dir} do
+    for key <- ~w(MESH_REPLY_KEYS_FILE MESH_REPLY_KEY) do
+      old = System.get_env(key)
+      System.delete_env(key)
+      on_exit(fn -> if old, do: System.put_env(key, old), else: System.delete_env(key) end)
+    end
+
+    assert {:stop, :missing_shared_reply_key} = Mesh.Keys.init(require_shared_reply_key: true)
+    assert {:ok, _} =
+             Mesh.Keys.init(require_shared_reply_key: true, reply_key: {"test", :crypto.strong_rand_bytes(32)})
+
+    {:ok, config} =
+      Config.validate(%{
+        adapters: %{mailbox_store: %{backend: :disk, data_dir: dir}},
+        http: %{enabled: false}
+      })
+
+    opts = Mesh.Supervisor.names(__MODULE__) ++ [config: config]
+    assert {:error, reason} = start_supervised({Mesh.Supervisor, opts})
+    assert inspect(reason) =~ "missing_shared_reply_key"
+  end
+
+  @tag :tmp_dir
+  test "dead disk lock owners are reclaimed while live writers stay fenced", %{tmp_dir: dir} do
+    params = [name: nil, backend: :disk, data_dir: dir]
+    mailbox = start_supervised!({Mailbox, params})
+    routes = start_supervised!({Route, params})
+    now = System.system_time(:millisecond)
+    assert :ok = Mailbox.save("t", "uid", %{}, server: mailbox)
+    [file] = Path.wildcard(Path.join(dir, "mailboxes/*"))
+    {:ok, saved} = Mailbox.load("t", "uid", server: mailbox)
+    route = %{route_id: "recovered", tenant_id: "t"}
+
+    for {path, write} <- [
+          {file, fn -> Mailbox.save("t", "uid", saved, server: mailbox) end},
+          {Path.join(dir, "routes.bin"), fn -> Route.put_route(route, server: routes) end}
+        ] do
+      lock = path <> ".lock"
+      File.write!(lock, "#{System.pid()}:#{now}\n")
+      assert {:error, :busy} = write.()
+      assert File.read!(lock) == "#{System.pid()}:#{now}\n"
+      timestamp = if File.dir?("/proc/self"), do: now, else: now - 60_000
+      File.write!(lock, "999999999:#{timestamp}\n")
+      assert :ok = write.()
+      refute File.exists?(lock)
+      refute File.exists?(lock <> ".lock")
+    end
+
+    assert {:ok, %{revision: 2}} = Mailbox.load("t", "uid", server: mailbox)
+    assert {:ok, %{routes: [^route]}} = Route.load_all(server: routes)
+    File.write!(file <> ".lock", "#{System.pid()}:#{now - 60_000}\n")
+    assert :ok = Mailbox.delete("t", "uid", server: mailbox)
+  end
+
+  @tag :tmp_dir
   test "disk restores mailboxes, reply fences, grants and denies across tree restarts", %{
     tmp_dir: dir
   } do

@@ -20,8 +20,8 @@ defmodule Mesh.Session do
 
   def info(pid), do: call(pid, :info)
 
-  def reattach(pid, principal, stream \\ nil, epoch \\ 0),
-    do: call(pid, {:attach, principal, stream, epoch})
+  def reattach(pid, principal, stream \\ nil, epoch \\ 0, lease \\ nil),
+    do: call(pid, {:attach, principal, stream, epoch, lease})
 
   @spec handoff_to_node(pid(), node(), keyword()) :: {:ok, pid()} | {:error, term()}
   def handoff_to_node(pid, target, opts) when node(pid) != target do
@@ -38,9 +38,18 @@ defmodule Mesh.Session do
   def drain(pid), do: call(pid, :draining)
   def supersede(pid), do: call(pid, :superseded)
   def owner(pid, principal, opts),
-    do: call(pid, {:owner, principal, policy_version(opts), opts[:session_epoch]})
+    do: call(pid, {:owner, principal, policy_version(opts), opts[:session_epoch], opts[:mcp_activity]})
 
-  def discover(pid, opts), do: unary(pid, {:discover}, opts)
+  def discover(pid, opts) do
+    # An advertised version cannot substitute for the snapshot that will
+    # actually authorize the caller's discovery result.
+    version = Policy.version(opts)
+
+    if opts[:policy_version] in [nil, version],
+      do: call(pid, {:unary, version, {:discover}}),
+      else: {:error, :policy_lagging}
+  end
+
   def mesh_inbox(pid), do: mesh_inbox(pid, :all, [])
   def mesh_inbox(pid, opts) when is_list(opts), do: mesh_inbox(pid, :all, opts)
   def mesh_inbox(pid, limit), do: mesh_inbox(pid, limit, [])
@@ -119,7 +128,7 @@ defmodule Mesh.Session do
   def callback_mode, do: :handle_event_function
 
   @impl true
-  def init({opts, {principal, stream, epoch, snapshot}}) do
+  def init({opts, {principal, stream, epoch, snapshot, lease}}) do
     scope = opts[:pg] || :mesh_pg
     actor = {:actor, principal.tenant_id, principal.actor_id}
     uid = {:actor_uid, principal.tenant_id, Principal.actor_uid(principal)}
@@ -151,8 +160,12 @@ defmodule Mesh.Session do
           journal_id: id(),
           source_incarnation: id(),
           transfer_seq: 0,
+          transfer_digest: nil,
+          acked_ids: %{},
           transfers: %{},
           idle_deadline: nil,
+          http_lease_ms: lease,
+          http_deadline: snapshot && snapshot[:http_deadline],
           used_until: %{},
           pg_ref: ref,
           forward_to: nil,
@@ -161,6 +174,7 @@ defmodule Mesh.Session do
           wake: if(state == :parked, do: :idle, else: :attached),
           wake_failures: 0,
           wake_ref: nil,
+          wake_target: nil,
           inbox: :queue.new(),
           backlog: [],
           bytes: 0,
@@ -175,7 +189,8 @@ defmodule Mesh.Session do
              {:ok, data} <- persist(data) do
           join(data, [actor, uid, {:tenant, principal.tenant_id}])
           announce(state, data, peers)
-          timers = if state == :parked, do: [idle_timer(data)], else: []
+          {data, timers} =
+            if state == :parked, do: {data, [idle_timer(data)]}, else: http_timer(data)
           {:ok, state, data, [expiry_timer(data) | timers]}
         else
           {:error, :stale_epoch} -> {:stop, :stale_epoch}
@@ -204,7 +219,8 @@ defmodule Mesh.Session do
           data
           | revision: Map.get(saved, :revision, 0),
             journal_id: saved[:journal_id] || data.journal_id,
-            transfers: saved[:transfers] || %{}
+            transfers: saved[:transfers] || %{},
+            acked_ids: saved[:acked_ids] || %{}
         }
 
         # Independent stores may have stale local copies. A shared journal,
@@ -236,7 +252,8 @@ defmodule Mesh.Session do
     saved =
       data
       |> Map.take([
-        :session_epoch, :revision, :journal_id, :pending, :consumed, :used_until, :routes, :transfers
+        :session_epoch, :revision, :journal_id, :pending, :consumed, :used_until, :routes, :transfers,
+        :acked_ids
       ])
       |> Map.put(:inbox, :queue.from_list(entries(data)))
 
@@ -391,25 +408,29 @@ defmodule Mesh.Session do
 
   def handle_event(:state_timeout, :stop, _, _), do: {:stop, :normal}
 
-  def handle_event({:call, from}, {:owner, principal, version, epoch}, :attached, data) do
+  def handle_event({:call, from}, {:owner, principal, version, epoch, activity}, :attached, data) do
     cond do
       not current_owner?(data, principal) -> respond(from, {:error, :not_found})
       is_integer(epoch) and epoch < data.session_epoch -> respond(from, {:error, :stale_epoch})
-      principal == data.principal -> respond(from, {:ok, self()})
-      version > Policy.version(data.opts) -> respond(from, {:error, :policy_lag})
+      principal != data.principal and version > Policy.version(data.opts) ->
+        respond(from, {:error, :policy_lag})
+
       true ->
-        next = refresh(data, principal)
-        {:keep_state, next, [{:reply, from, {:ok, self()}}, expiry_timer(next)]}
+        next = if principal == data.principal, do: data, else: refresh(data, principal)
+        {next, timers} =
+          if activity, do: http_timer(%{next | http_deadline: nil}), else: {next, []}
+
+        {:keep_state, next, [{:reply, from, {:ok, self()}}, expiry_timer(next) | timers]}
     end
   end
 
-  def handle_event({:call, from}, {:attach, principal, _, epoch}, state, data)
+  def handle_event({:call, from}, {:attach, principal, _, epoch, _}, state, data)
       when state in @active and epoch < data.session_epoch do
     error = if same_owner?(data.principal, principal), do: :stale_epoch, else: :not_found
     respond(from, {:error, error})
   end
 
-  def handle_event({:call, from}, {:attach, principal, stream, epoch}, state, data)
+  def handle_event({:call, from}, {:attach, principal, stream, epoch, lease}, state, data)
       when state in [:attached, :parked] do
     if same_owner?(data.principal, principal) and not Principal.expired?(principal) and
          epoch >= data.session_epoch do
@@ -421,7 +442,10 @@ defmodule Mesh.Session do
         | principal: principal,
           wake: :attached,
           idle_deadline: nil,
+          http_lease_ms: lease,
+          http_deadline: nil,
           wake_ref: nil,
+          wake_target: nil,
           wake_failures: 0,
           session_epoch: epoch,
           generation: data.generation + 1,
@@ -431,7 +455,8 @@ defmodule Mesh.Session do
       case persist(refresh(next, principal)) do
         {:ok, next} ->
           announce(:attached, next)
-          {:next_state, :attached, next, [{:reply, from, {:ok, self()}}, expiry_timer(next)]}
+          {next, timers} = http_timer(next)
+          {:next_state, :attached, next, [{:reply, from, {:ok, self()}}, expiry_timer(next) | timers]}
 
         {:error, _} ->
           unavailable(from)
@@ -460,6 +485,14 @@ defmodule Mesh.Session do
       when is_reference(ref),
       do: wake_result({:error, :unavailable}, data)
 
+  def handle_event(
+        {:timeout, :http},
+        {generation, deadline},
+        :attached,
+        %{generation: generation, http_deadline: deadline, monitor: nil} = data
+      ),
+      do: parked(data, [])
+
   def handle_event({:timeout, :idle}, generation, :parked, %{generation: generation}),
     do: {:stop, :normal}
 
@@ -468,9 +501,11 @@ defmodule Mesh.Session do
 
   def handle_event({:call, from}, {:unary, version, request}, state, data)
       when state in @active do
-    if version > Policy.version(data.opts) do
+    local = Policy.version(data.opts)
+
+    if version > local or (request == {:discover} and version != local) do
       reason =
-        if elem(request, 0) in [:discover, :topics, :inbox, :ack, :expose, :unexpose],
+        if elem(request, 0) in [:topics, :inbox, :ack, :expose, :unexpose],
           do: :policy_lag,
           else: :policy_lagging
 
@@ -554,16 +589,22 @@ defmodule Mesh.Session do
   end
 
   defp transfer(state, data, from, adopt) do
-    data = %{data | transfer_seq: data.transfer_seq + 1}
     snapshot =
       data
       |> Map.take([
         :principal, :session_epoch, :topics, :pending, :consumed, :used_until, :routes,
-        :source_incarnation, :transfer_seq, :transfers, :idle_deadline, :wake_failures,
-        :journal_id, :revision
+        :source_incarnation, :transfers, :acked_ids, :idle_deadline,
+        :wake, :wake_target, :wake_failures,
+        :journal_id, :revision, :http_lease_ms, :http_deadline
       ])
       |> Map.merge(%{state: state, inbox: :queue.from_list(entries(data))})
 
+    # A disconnect can lose the reply after adoption committed. Only new
+    # source state warrants a new sequence, even if the target PID changed.
+    digest = :crypto.hash(:sha256, :erlang.term_to_iovec(snapshot, [:deterministic]))
+    seq = if digest == data.transfer_digest, do: data.transfer_seq, else: data.transfer_seq + 1
+    data = %{data | transfer_seq: seq, transfer_digest: digest}
+    snapshot = Map.put(snapshot, :transfer_seq, seq)
     {_, ref} = spawn_monitor(fn -> exit({:adopted, adopt.(snapshot)}) end)
     {:next_state, {:handoff, state, from, ref}, data}
   end
@@ -603,7 +644,27 @@ defmodule Mesh.Session do
     deadlines = Enum.reject([data.idle_deadline, snapshot[:idle_deadline]], &is_nil/1)
     deadline = Enum.min(deadlines, fn -> nil end)
     failures = max(data.wake_failures, snapshot[:wake_failures] || 0)
-    %{data | idle_deadline: deadline, wake_failures: failures}
+    data = %{data | idle_deadline: deadline, wake_failures: failures}
+
+    # A monitor belongs to its source process. Rejoin the idempotent wake
+    # for this activation, without resetting a parked winner's own attempt.
+    target = snapshot[:wake_target]
+
+    cond do
+      data.wake == :attached ->
+        data
+
+      snapshot[:wake] == :pending ->
+        # Only wake the destination's verified activation if it has changed.
+        maybe_wake(data)
+
+      snapshot[:wake] == :sent and not is_nil(target) and target == wake_key(data.principal) ->
+        demonitor(data.wake_ref)
+        %{data | wake: :sent, wake_target: target, wake_ref: nil}
+
+      true ->
+        data
+    end
   end
 
   defp merge_snapshot(data, snapshot) do
@@ -627,10 +688,15 @@ defmodule Mesh.Session do
       |> Map.drop(Map.keys(consumed))
       |> Map.drop(Map.keys(used))
 
-    messages =
-      Enum.uniq_by(entries(data) ++ :queue.to_list(snapshot.inbox), fn {msg, _} -> msg.msg_id end)
+    acked = Map.merge(data.acked_ids, snapshot[:acked_ids] || %{}, fn _, a, b -> max(a, b) end)
 
-    %{data | routes: routes, pending: pending, consumed: consumed, used_until: used}
+    messages =
+      (entries(data) ++ :queue.to_list(snapshot.inbox))
+      |> Enum.reject(fn {msg, _} -> Map.has_key?(acked, msg.msg_id) end)
+      |> Enum.uniq_by(fn {msg, _} -> msg.msg_id end)
+
+    %{data | routes: routes, pending: pending, consumed: consumed, used_until: used,
+      acked_ids: trim_acks(acked, data)}
     |> prune()
     |> update_topics(claimed)
     |> refill(messages)
@@ -656,10 +722,19 @@ defmodule Mesh.Session do
 
   defp parked(data, actions) do
     demonitor(data.monitor)
-    data = %{data | idle_deadline: new_idle_deadline(data)}
+    data = %{data | idle_deadline: new_idle_deadline(data), http_deadline: nil}
     announce(:parked, data)
     {:next_state, :parked, %{data | monitor: nil, wake: :idle}, [idle_timer(data) | actions]}
   end
+
+  defp http_timer(%{monitor: nil, http_lease_ms: ms} = data) when is_integer(ms) and ms > 0 do
+    now = System.system_time(:millisecond)
+    deadline = data.http_deadline || now + ms
+    timer = {{:timeout, :http}, max(0, deadline - now), {data.generation, deadline}}
+    {%{data | http_deadline: deadline}, [timer]}
+  end
+
+  defp http_timer(data), do: {data, []}
 
   defp new_idle_deadline(data),
     do: System.system_time(:millisecond) + (data.opts[:idle_ttl_ms] || 60_000)
@@ -679,6 +754,21 @@ defmodule Mesh.Session do
   defp demonitor(nil), do: :ok
   defp demonitor(ref), do: Process.demonitor(ref, [:flush])
 
+  # The transfer sequence handles exact retries indefinitely. Keep a bounded
+  # cross-source fence for divergent snapshots and persist it with the ack.
+  defp trim_acks(acked, data) do
+    limit = max(1_024, 4 * data.opts[:config].limits.mailbox_max_msgs)
+    cutoff = System.system_time(:millisecond) - 3_600_000
+    recent = Map.reject(acked, fn {_, at} -> at < cutoff end)
+
+    if map_size(recent) > limit do
+      # Evict in batches instead of sorting on every acknowledgement.
+      recent |> Enum.sort_by(&elem(&1, 1), :desc) |> Enum.take(div(3 * limit, 4)) |> Map.new()
+    else
+      recent
+    end
+  end
+
   defp dispatch({:discover}, from, data),
     do: respond(from, {:ok, Map.take(data, [:principal, :topics])})
 
@@ -695,7 +785,10 @@ defmodule Mesh.Session do
         MapSet.member?(ids, msg.msg_id)
       end)
 
-    commit(from, {:ok, length(removed)}, refill(data, kept))
+    now = System.system_time(:millisecond)
+    acked = Enum.reduce(removed, data.acked_ids, fn {msg, _}, acc -> Map.put(acc, msg.msg_id, now) end)
+    next = %{data | acked_ids: trim_acks(acked, data)}
+    commit(from, {:ok, length(removed)}, refill(next, kept))
   end
 
   defp dispatch({:topics, topics}, from, data) do
@@ -712,7 +805,9 @@ defmodule Mesh.Session do
 
   defp dispatch({:expose, route}, from, data) do
     id = Mesh.Ingress.Hostname.mint_route_id()
-    route = Map.put(route, :route_id, id)
+    route =
+      Map.merge(%{allow_principals: nil, allow_groups: nil, allow_zones: nil}, route)
+      |> Map.put(:route_id, id)
 
     with :ok <- sync_route(data, {:publish, route}) do
       case persist(put_in(data.routes[id], route)) do
@@ -730,12 +825,14 @@ defmodule Mesh.Session do
   end
 
   defp dispatch({:unexpose, id}, from, data) do
-    with true <- Map.has_key?(data.routes, id),
-         :ok <- sync_route(data, {:revoke, id}) do
-      :pg.leave(scope(data), {:route, data.principal.tenant_id, id}, self())
-      commit(from, :ok, %{data | routes: Map.delete(data.routes, id)})
+    with :ok <- sync_route(data, {:revoke, id}) do
+      if Map.has_key?(data.routes, id) do
+        :pg.leave(scope(data), {:route, data.principal.tenant_id, id}, self())
+        commit(from, :ok, %{data | routes: Map.delete(data.routes, id)})
+      else
+        respond(from, :ok)
+      end
     else
-      false -> respond(from, {:error, :not_found})
       error -> respond(from, error)
     end
   end
@@ -798,43 +895,104 @@ defmodule Mesh.Session do
   defp dispatch(_, from, _), do: respond(from, {:error, :not_found})
 
   defp sync_route(data, operation) do
-    server = data.opts[:route_sync] || RouteSync
+    opts = data.opts
+    server = opts[:route_sync] || RouteSync
+    config = opts[:config]
 
-    if GenServer.whereis(server) do
-      p = data.principal
+    configured =
+      config.wedges.ingress.enabled or not is_nil(opts[:route_sync]) or
+        config.adapters.route_store.backend != :runtime_derived or
+        config.extensions.acp.enabled or config.extensions.room.enabled
 
-      result =
-        case operation do
-          {:publish, route} ->
-            # The endpoint is a runtime selector, never a caller-supplied upstream URL.
-            grant = %{
-              route_id: route.route_id,
-              tenant_id: p.tenant_id,
-              shard: data.opts[:shard] || "a",
-              owner_actor_id: p.actor_id,
-              owner_actor_uid: Principal.actor_uid(p),
-              activation_id: Principal.activation_id(p),
-              owner_zone: p.zone,
-              endpoint_name: route.endpoint,
-              allow_principals: route[:allow_principals] || [],
-              allow_groups: route[:allow_groups] || []
-            }
+    pid = GenServer.whereis(server)
+    local_only = not configured and is_nil(pid)
+    unbound_allowed = local_only and opts[:allow_unbound_local_routes] == true
 
-            RouteSync.put_route(grant, route_sync: server)
+    cond do
+      match?({:publish, _}, operation) and not unbound_allowed and not bound?(data.principal) ->
+        {:error, :unauthorized}
 
-          {:revoke, id} ->
-            RouteSync.revoke_route(p.tenant_id, id, route_sync: server)
-        end
+      local_only ->
+        local_route(data, operation)
 
-      case result do
-        {:ok, _} -> :ok
-        error -> error
-      end
-    else
-      :ok
+      is_nil(pid) ->
+        {:error, :unavailable}
+
+      true ->
+        sync_route(data, operation, pid)
     end
+  rescue
+    ArgumentError -> {:error, :unavailable}
   catch
     :exit, _ -> {:error, :unavailable}
+  end
+
+  defp local_route(data, {:revoke, id}) do
+    if Map.has_key?(data.routes, id), do: :ok, else: {:error, :not_found}
+  end
+
+  defp local_route(_, {:publish, _}), do: :ok
+
+  defp bound?(%{runtime_binding: %{actor_uid: uid, activation_id: activation}}),
+    do: Enum.all?([uid, activation], &(is_binary(&1) and String.trim(&1) != ""))
+
+  defp bound?(_), do: false
+
+  defp sync_route(data, {:publish, route}, server) do
+    p = data.principal
+
+    # The endpoint is a runtime selector, never a caller-supplied upstream URL.
+    grant = %{
+      route_id: route.route_id,
+      tenant_id: p.tenant_id,
+      shard: data.opts[:shard] || "a",
+      owner_actor_id: p.actor_id,
+      owner_actor_uid: p.runtime_binding.actor_uid,
+      activation_id: p.runtime_binding.activation_id,
+      owner_zone: p.zone,
+      endpoint_name: route.endpoint,
+      allow_principals: route.allow_principals,
+      allow_groups: route.allow_groups,
+      allow_zones: route.allow_zones
+    }
+
+    with {:ok, _} <- RouteSync.put_route(grant, route_sync: server), do: :ok
+  end
+
+  defp sync_route(data, {:revoke, id}, server) do
+    p = data.principal
+    tenant = p.tenant_id
+    uid = Principal.actor_uid(p)
+    opts = [
+      tenant_id: tenant,
+      route_sync: server,
+      route_table: data.opts[:route_table] || :mesh_route_sync
+    ]
+
+    # The grant outlives the process that published it. A reattached actor may
+    # have no local route entry and a different activation.
+    with true <- bound?(p),
+         ^server <- :ets.info(opts[:route_table], :owner),
+         {:ok, %{tenant_id: ^tenant, owner_actor_uid: ^uid}} <- RouteSync.lookup_route(id, opts) do
+      commit_revocation(tenant, id, opts)
+    else
+      :undefined -> {:error, :unavailable}
+      other when is_pid(other) -> {:error, :unavailable}
+      {:error, :revoked} ->
+        with :ok <- local_route(data, {:revoke, id}), do: commit_revocation(tenant, id, opts)
+
+      {:error, :unavailable} = error -> error
+      _ -> {:error, :not_found}
+    end
+  end
+
+  defp commit_revocation(tenant, id, opts) do
+    with {:ok, _} <- RouteSync.revoke_route(tenant, id, opts),
+         {:error, :revoked} <- RouteSync.lookup_route(id, opts) do
+      :ok
+    else
+      _ -> {:error, :unavailable}
+    end
   end
 
   defp consume(data, from, id, hash, sender, payload) do
@@ -916,24 +1074,52 @@ defmodule Mesh.Session do
     end
   end
 
+  defp wake_key(%{runtime_binding: nil}), do: nil
+
+  defp wake_key(%{runtime_binding: binding} = principal),
+    do: {principal.tenant_id, binding.actor_uid, binding.activation_id}
+
   defp maybe_wake(%{wake: :idle, principal: %{runtime_binding: binding} = principal} = data)
        when not is_nil(binding) do
-    key = {principal.tenant_id, binding.actor_uid, binding.activation_id}
+    key = wake_key(principal)
     ref = Runtime.Wakes.request(data.opts, key, data.generation)
-    %{data | wake: :pending, wake_ref: ref}
+    %{data | wake: :pending, wake_ref: ref, wake_target: key}
   end
 
   defp maybe_wake(data), do: data
 
-  defp wake_result({:ok, _}, data),
-    do: {:keep_state, %{data | wake: :sent, wake_ref: nil, wake_failures: 0}}
+  defp wake_result({:ok, response}, %{wake_target: {tenant, uid, activation} = key} = data) do
+    with ^key <- wake_key(data.principal),
+         {:ok, %{runtime_binding: binding}} <- Mesh.Adapter.GRPC.validate_wake(response, uid, activation),
+         ^tenant <- Map.get(response, :tenant_id, tenant),
+         ^tenant <- Map.get(binding, :tenant_id, tenant),
+         true <- valid_transition?(data, binding, response) do
+      {:keep_state, %{data | wake: :sent, wake_ref: nil, wake_failures: 0}}
+    else
+      _ -> wake_result({:error, :invalid_wake_response}, data)
+    end
+  end
 
   defp wake_result(_, data) do
     failures = data.wake_failures + 1
 
     if failures >= data.opts[:config].limits.wake_failure_budget,
       do: {:stop, :normal},
-      else: {:keep_state, %{data | wake: :idle, wake_ref: nil, wake_failures: failures}}
+      else: {:keep_state, %{data | wake: :idle, wake_ref: nil, wake_target: nil, wake_failures: failures}}
+  end
+
+  defp valid_transition?(data, binding, response) do
+    current = data.principal.runtime_binding
+
+    if binding.activation_id == current.activation_id do
+      ref = Map.get(current, :runtime_ref)
+      Map.get(binding, :runtime_ref, ref) == ref
+    else
+      # GRPC independently resolves a restore. In-process adapters must
+      # explicitly identify the run from which they restored the actor.
+      Map.get(response, :resumed_from) == current.activation_id or
+        match?({Mesh.Adapter.GRPC, _}, Runtime.adapter(data.opts))
+    end
   end
 
   defp check_payload(payload, limits) do
@@ -953,8 +1139,10 @@ defmodule Mesh.Session do
   defp audience?(caller, route) do
     principals = route[:allow_principals]
     groups = route[:allow_groups]
+    zones = route[:allow_zones]
 
-    (is_nil(principals) and is_nil(groups)) or caller.actor_id in (principals || []) or
+    (is_nil(principals) and is_nil(groups) and is_nil(zones)) or
+      caller.actor_id in (principals || []) or caller.zone in (zones || []) or
       Enum.any?(caller.groups, &(&1 in (groups || [])))
   end
 

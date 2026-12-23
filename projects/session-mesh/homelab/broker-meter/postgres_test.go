@@ -2,9 +2,12 @@
 package main
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"testing"
+	"time"
 
 	meshv1 "github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"github.com/jomcgi/homelab/projects/factory/v2/artifacts/pgtest"
@@ -14,7 +17,8 @@ import (
 
 func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
 
-func TestPostgresSharedGrant(t *testing.T) {
+func postgresFixture(t *testing.T) (*fixture, *sql.DB, func() *bridge) {
+	t.Helper()
 	f := setup(t)
 	db, err := sql.Open("postgres", pgtest.NewDB(t))
 	if err != nil {
@@ -42,6 +46,12 @@ func TestPostgresSharedGrant(t *testing.T) {
 		b.auth.local = true
 		return b
 	}
+	return f, db, replica
+}
+
+func TestPostgresSharedGrant(t *testing.T) {
+	f, db, replica := postgresFixture(t)
+	c := testClaims()
 	a, b := replica(), replica()
 	q := request()
 	q.MinUnits = 40
@@ -92,5 +102,83 @@ func TestPostgresSharedGrant(t *testing.T) {
 	var count int
 	if err := db.QueryRow(`SELECT count(*) FROM factory_v2.mesh_meter_accounts WHERE used=100`).Scan(&count); err != nil || count != len(prefixes(&c)) {
 		t.Fatalf("prefixes=%d err=%v", count, err)
+	}
+}
+
+func TestPostgresExpiryRefund(t *testing.T) {
+	f, db, replica := postgresFixture(t)
+	for i, resolved := range []bool{false, true} {
+		b := replica()
+		q := request()
+		q.RequestId = []string{"unused", "resolved"}[i]
+		q.MinUnits = 100
+		g, err := b.Reserve(f.ctx, q)
+		code(t, err, codes.OK)
+		spent := 0
+		if resolved {
+			reg := &meshv1.SettleRequest{ReservationId: g.ReservationId, FencingEpoch: g.FencingEpoch, SettleSeq: 1, AuthorizedThroughUnits: 100, UnresolvedAttemptIds: []string{"attempt"}}
+			_, err = b.Settle(f.ctx, reg)
+			code(t, err, codes.OK)
+			spent = 24
+			complete(reg, uint64(spent))
+			reg.Final = false
+			_, err = b.Settle(f.ctx, reg)
+			code(t, err, codes.OK)
+		}
+		b.now = func() time.Time { return time.Now().Add(time.Minute) }
+		code(t, b.sweep(f.ctx), codes.OK)
+		var active, held, actual, used, wrong int
+		if err := db.QueryRow(`SELECT active_calls,reserved_spend_micros,settled_spend_micros FROM factory_v2.turn_grant WHERE turn_id='t'`).Scan(&active, &held, &actual); err != nil || active != 0 || held != 0 || actual != spent {
+			t.Fatalf("active=%d held=%d actual=%d err=%v", active, held, actual, err)
+		}
+		if err := db.QueryRow(`SELECT (body->>'Used')::int FROM factory_v2.mesh_meter_records WHERE kind='claim' AND id='j1'`).Scan(&used); err != nil || used != spent {
+			t.Fatalf("used=%d err=%v", used, err)
+		}
+		if err := db.QueryRow(`SELECT count(*) FROM factory_v2.mesh_meter_accounts WHERE used<>$1`, spent).Scan(&wrong); err != nil || wrong != 0 {
+			t.Fatalf("wrong prefixes=%d err=%v", wrong, err)
+		}
+	}
+}
+
+func TestPostgresReplayPendingUsage(t *testing.T) {
+	f, db, replica := postgresFixture(t)
+	b := replica()
+	// The sink rejects the settlement record before the process stops.
+	b.sink = func(context.Context, UsageEnvelope) error { return errors.New("sink offline") }
+	q := request()
+	grant, err := b.Reserve(f.ctx, q)
+	code(t, err, codes.OK)
+	reg := &meshv1.SettleRequest{ReservationId: grant.ReservationId, FencingEpoch: grant.FencingEpoch, SettleSeq: 1, AuthorizedThroughUnits: grant.GrantedUnits, UnresolvedAttemptIds: []string{"attempt"}}
+	_, err = b.Settle(f.ctx, reg)
+	code(t, err, codes.OK)
+	complete(reg, 6)
+	_, err = b.Settle(f.ctx, reg)
+	code(t, err, codes.OK)
+	e := tokens("infra")
+	e.Kind = &meshv1.UsageEvent_Infra{Infra: &meshv1.InfraUsage{CpuMs: 22}}
+	// Commit the raw usage transaction, then stop before the first sink call.
+	err = b.store.update(f.ctx, func(tx ledgerTx) error {
+		_, err := b.record(tx, principal{role: "infra"}, []*meshv1.UsageEvent{e}, nil)
+		return err
+	})
+	code(t, err, codes.OK)
+	pending := func(want int) {
+		t.Helper()
+		var n int
+		if err := db.QueryRow(`SELECT count(*) FROM factory_v2.mesh_meter_records WHERE kind='event' AND NOT delivered`).Scan(&n); err != nil || n != want {
+			t.Fatalf("pending=%d want=%d err=%v", n, want, err)
+		}
+	}
+	pending(2)
+	// Retention must not discard unacknowledged events.
+	b.now = func() time.Time { return time.Now().Add(retention + time.Hour) }
+	code(t, b.sweep(f.ctx), codes.OK)
+	pending(2)
+	for range 2 {
+		code(t, replica().ReplayPendingUsage(f.ctx), codes.OK)
+	}
+	pending(0)
+	if len(f.out) != 2 || f.out[0].UsageEventID != "infra" || f.out[0].CPUDeltaMS != 22 || f.out[1].UsageEventID != "usage" || f.out[1].Tokens.GetOutputTokens() != 12 {
+		t.Fatalf("replay=%+v", f.out)
 	}
 }

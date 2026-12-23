@@ -38,6 +38,7 @@ defmodule Mesh.Supervisor do
           :route_table,
           :xds,
           :ingress_login,
+          :oidc_finch,
           :wake_gate,
           :stream_proxy
         ] do
@@ -100,7 +101,11 @@ defmodule Mesh.Supervisor do
        data_region: config.cluster.data_region,
        allow_insecure_dist: opts[:allow_insecure_dist]},
       %{id: :mesh_pg, start: {:pg, :start_link, [pg]}},
-      {Keys, Keyword.put(keys, :name, opts[:keys_server] || Keys)},
+      {Keys,
+       Keyword.merge(keys,
+         name: opts[:keys_server] || Keys,
+         require_shared_reply_key: Node.alive?() or mailbox.backend != :memory
+       )},
       {Policy,
        name: opts[:policy] || Policy,
        store: store,

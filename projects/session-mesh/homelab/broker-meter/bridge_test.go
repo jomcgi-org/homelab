@@ -84,20 +84,30 @@ func TestChargeToken(t *testing.T) {
 		}
 	}
 	for name, mutate := range map[string]func(*chargeClaims){
-		"asserted":  func(c *chargeClaims) { c.WorkloadAsserted = true },
-		"aud":       func(c *chargeClaims) { c.Audience = "mesh" },
-		"expired":   func(c *chargeClaims) { c.Expires = time.Now().Unix() },
-		"actor":     func(c *chargeClaims) { c.ActorUID = "" },
-		"tenant":    func(c *chargeClaims) { c.TenantID = " " },
-		"jti":       func(c *chargeClaims) { c.JTI = "" },
-		"path":      func(c *chargeClaims) { c.Subjects = nil },
-		"email":     func(c *chargeClaims) { c.Subjects[0].ID = "a@example.test" },
-		"ip":        func(c *chargeClaims) { c.Subjects[0].ID = "127.0.0.1" },
-		"space":     func(c *chargeClaims) { c.Subjects[0].ID = "two words" },
-		"limits":    func(c *chargeClaims) { c.Limits = nil },
-		"unit":      func(c *chargeClaims) { c.Limits[0].Kind = "rate" },
-		"zero":      func(c *chargeClaims) { c.Limits[0].Max = 0 },
-		"duplicate": func(c *chargeClaims) { c.Limits = append(c.Limits, c.Limits[0]) },
+		"asserted":      func(c *chargeClaims) { c.WorkloadAsserted = true },
+		"aud":           func(c *chargeClaims) { c.Audience = "mesh" },
+		"expired":       func(c *chargeClaims) { c.Expires = time.Now().Unix() },
+		"actor":         func(c *chargeClaims) { c.ActorUID = "" },
+		"tenant":        func(c *chargeClaims) { c.TenantID = " " },
+		"jti":           func(c *chargeClaims) { c.JTI = "" },
+		"path":          func(c *chargeClaims) { c.Subjects = nil },
+		"email":         func(c *chargeClaims) { c.Subjects[0].ID = "a@example.test" },
+		"ip":            func(c *chargeClaims) { c.Subjects[0].ID = "127.0.0.1" },
+		"ip-jti":        func(c *chargeClaims) { c.JTI = "192.0.2.1" },
+		"ip-tenant":     func(c *chargeClaims) { c.TenantID = "192.0.2.1" },
+		"ip-actor":      func(c *chargeClaims) { c.ActorUID = "192.0.2.1" },
+		"ip-session":    func(c *chargeClaims) { c.SessionID = "192.0.2.1" },
+		"ip-activation": func(c *chargeClaims) { c.ActivationID = "192.0.2.1" },
+		"ip-request":    func(c *chargeClaims) { c.RequestID = "192.0.2.1" },
+		"ip-trace":      func(c *chargeClaims) { c.TraceID = "192.0.2.1" },
+		"ip-attempt":    func(c *chargeClaims) { c.AttemptID = proto.String("192.0.2.1") },
+		"ip-event":      func(c *chargeClaims) { c.UsageEventID = proto.String("192.0.2.1") },
+		"ip-holder":     func(c *chargeClaims) { c.HolderID = proto.String("192.0.2.1") },
+		"space":         func(c *chargeClaims) { c.Subjects[0].ID = "two words" },
+		"limits":        func(c *chargeClaims) { c.Limits = nil },
+		"unit":          func(c *chargeClaims) { c.Limits[0].Kind = "rate" },
+		"zero":          func(c *chargeClaims) { c.Limits[0].Max = 0 },
+		"duplicate":     func(c *chargeClaims) { c.Limits = append(c.Limits, c.Limits[0]) },
 	} {
 		bad := testClaims()
 		mutate(&bad)
@@ -160,7 +170,7 @@ func setup(t *testing.T) *fixture {
 		ctx:   metadata.NewIncomingContext(t.Context(), metadata.Pairs("x-mesh-charge-token", raw)),
 		store: newMemoryLedger(testClaims()),
 	}
-	f.bridge = newBridge(f.store, v, "", func(_ context.Context, e UsageEnvelope) { f.out = append(f.out, e) })
+	f.bridge = newBridge(f.store, v, "", func(_ context.Context, e UsageEnvelope) error { f.out = append(f.out, e); return nil })
 	f.auth.local = true
 	return f
 }
@@ -225,6 +235,9 @@ func TestReserveValidation(t *testing.T) {
 	for _, change := range []func(*meshv1.ReserveRequest){
 		func(q *meshv1.ReserveRequest) { q.RequestId = "" },
 		func(q *meshv1.ReserveRequest) { q.HolderId = "" },
+		func(q *meshv1.ReserveRequest) { q.HolderId = "192.0.2.1" },
+		func(q *meshv1.ReserveRequest) { q.Jti = proto.String("192.0.2.1") },
+		func(q *meshv1.ReserveRequest) { q.RequestId = "192.0.2.1" },
 		func(q *meshv1.ReserveRequest) { q.Subjects[0].Id = "a@example.test" },
 		func(q *meshv1.ReserveRequest) { q.Subjects = nil },
 		func(q *meshv1.ReserveRequest) { q.CostBasis = nil },
@@ -308,7 +321,7 @@ func TestUsage(t *testing.T) {
 	f := setup(t)
 	turn := tokens("turn")
 	turn.Kind = &meshv1.UsageEvent_Turn{Turn: &meshv1.TurnUsage{Turns: 1, Actions: 3}}
-	q := &meshv1.EmitUsageRequest{UsageEvents: []*meshv1.UsageEvent{turn, tokens("tokens")}}
+	q := &meshv1.EmitUsageRequest{UsageEvents: []*meshv1.UsageEvent{turn}}
 	for i, cpu := range []uint64{50, 20, 70, 15, 12} {
 		e := tokens(fmt.Sprintf("infra-%d", i))
 		e.Kind = &meshv1.UsageEvent_Infra{Infra: &meshv1.InfraUsage{CpuMs: cpu, PoolClass: "small"}}
@@ -324,7 +337,7 @@ func TestUsage(t *testing.T) {
 		_, err := f.EmitUsage(f.ctx, q)
 		code(t, err, codes.OK)
 	}
-	if len(f.out) != 7 || f.out[0].Kind != "turn" || f.out[1].Kind != "tokens" || f.out[2].Kind != "infra" {
+	if len(f.out) != 6 || f.out[0].Kind != "turn" || f.out[1].Kind != "infra" {
 		t.Fatalf("usage = %+v", f.out)
 	}
 	var total uint64
@@ -345,11 +358,12 @@ func TestUsage(t *testing.T) {
 		t.Fatalf("CPU = %d, maximum = %d, err = %v", total, maximum, err)
 	}
 	for _, pii := range []string{"email@example.test", "two words", "192.0.2.1"} {
-		e := tokens("bad")
+		e := proto.CloneOf(turn)
+		e.UsageEventId = "bad"
 		e.Subjects[0].Id = pii
-		_, err := f.EmitUsage(f.ctx, &meshv1.EmitUsageRequest{UsageEvents: []*meshv1.UsageEvent{tokens("ok"), e}})
+		_, err := f.EmitUsage(f.ctx, &meshv1.EmitUsageRequest{UsageEvents: []*meshv1.UsageEvent{turn, e}})
 		code(t, err, codes.InvalidArgument)
-		if strings.Contains(err.Error(), pii) || len(f.out) != 7 {
+		if strings.Contains(err.Error(), pii) || len(f.out) != 6 {
 			t.Fatal("invalid batch reached the sink or disclosed PII")
 		}
 	}
@@ -409,8 +423,13 @@ func TestRPCIdentities(t *testing.T) {
 	code(t, err, codes.Unauthenticated)
 	_, err = f.EmitUsage(as("infra"), u)
 	code(t, err, codes.PermissionDenied)
-	_, err = f.EmitUsage(as("owner"), u)
-	code(t, err, codes.OK)
+	for _, who := range []string{"owner", "other", "recover"} {
+		_, err = f.EmitUsage(as(who), u)
+		code(t, err, codes.PermissionDenied)
+	}
+	if len(f.out) != 0 {
+		t.Fatal("standalone token event reached sink")
+	}
 	u.UsageEvents[0].Kind = &meshv1.UsageEvent_Turn{Turn: &meshv1.TurnUsage{Turns: 1}}
 	u.UsageEvents[0].UsageEventId = "turn"
 	_, err = f.EmitUsage(as("owner"), u)
@@ -640,4 +659,71 @@ func TestConflictingAttemptCannotReplayDispatch(t *testing.T) {
 	q.UnresolvedWorstCaseUnits = nil
 	_, err = f.Settle(f.ctx, q)
 	code(t, err, codes.AlreadyExists)
+}
+
+func TestRejectIPv4RawUsage(t *testing.T) {
+	const ip = "192.0.2.1"
+	f := setup(t)
+	for _, change := range []func(*meshv1.UsageEvent){
+		func(e *meshv1.UsageEvent) { e.SessionId = ip },
+		func(e *meshv1.UsageEvent) { e.TraceId = ip },
+		func(e *meshv1.UsageEvent) { e.ActorUid = ip },
+		func(e *meshv1.UsageEvent) { e.ActivationId = ip },
+		func(e *meshv1.UsageEvent) { e.AttemptId = ip },
+		func(e *meshv1.UsageEvent) { e.UsageEventId = ip },
+	} {
+		e := tokens("raw")
+		e.Kind = &meshv1.UsageEvent_Turn{Turn: &meshv1.TurnUsage{Turns: 1}}
+		change(e)
+		_, err := f.EmitUsage(f.ctx, &meshv1.EmitUsageRequest{UsageEvents: []*meshv1.UsageEvent{e}})
+		code(t, err, codes.InvalidArgument)
+	}
+	if len(f.out) != 0 || len(f.store.records) != 0 {
+		t.Fatal("persisted raw IPv4 identifier")
+	}
+}
+
+func TestExpiryReconcilesOnlyResolvedGrants(t *testing.T) {
+	for _, state := range []string{"unused", "resolved", "open"} {
+		t.Run(state, func(t *testing.T) {
+			f := setup(t)
+			q := f.begin(t)
+			var spent, held uint64
+			if state != "unused" {
+				_, err := f.Settle(f.ctx, q)
+				code(t, err, codes.OK)
+				held = 40
+			}
+			if state == "resolved" {
+				spent, held = 13, 0
+				complete(q, spent)
+				q.Final = false
+				_, err := f.Settle(f.ctx, q)
+				code(t, err, codes.OK)
+			}
+			f.now = func() time.Time { return time.Now().Add(time.Minute) }
+			for range 2 {
+				code(t, f.sweep(f.ctx), codes.OK)
+			}
+			if len(f.store.closed) != 1 || f.store.closed[0].actual != int64(spent) || f.store.closed[0].uncertain != (held != 0) {
+				t.Fatal(f.store.closed)
+			}
+			var c claim
+			if ok, err := f.store.read("claim", "j1", &c); err != nil || !ok || c.Used != spent+held || c.Spent != spent {
+				t.Fatalf("claim %+v %v", c, err)
+			}
+			for path, available := range f.store.available {
+				if available != 1000-int64(spent+held) {
+					t.Fatalf("prefix %s has %d", path, available)
+				}
+			}
+		})
+	}
+}
+
+func TestLoopbackPostgresRequiresCredentials(t *testing.T) {
+	err := serve(t.Context(), options{local: true, keys: "http://127.0.0.1/keys", listen: "127.0.0.1:0", dsn: "invalid"})
+	if err == nil || !strings.Contains(err.Error(), "meter service credentials required") {
+		t.Fatalf("expected rejection before opening a database connection, got %v", err)
+	}
 }

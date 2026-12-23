@@ -28,7 +28,8 @@ defmodule Mesh.MCP do
     {"reply", "Answer an ask with its opaque reply token",
      %{"reply_token" => @string, "payload" => %{}}, ["reply_token", "payload"]},
     {"expose", "Expose a named endpoint to a narrower audience",
-     %{"endpoint" => @string, "allow_principals" => @strings, "allow_groups" => @strings},
+     %{"endpoint" => @string, "allow_principals" => @strings, "allow_groups" => @strings,
+       "allow_zones" => @strings},
      ["endpoint"]},
     {"unexpose", "Remove an exposed route", %{"route_id" => @string}, ["route_id"]}
   ]
@@ -53,14 +54,26 @@ defmodule Mesh.MCP do
       when is_binary(id) or is_integer(id) do
     params = Map.get(request, "params", %{})
 
+    if method != "tools/call", do: touch(principal, opts)
+
     case request(method, params, principal, opts) do
       {:ok, result} -> {200, %{jsonrpc: "2.0", id: id, result: result}}
       {:error, reason} -> error(id, reason)
     end
   end
 
-  def handle(%{"jsonrpc" => "2.0", "method" => "notifications/initialized"}, _, _), do: {202, nil}
+  def handle(%{"jsonrpc" => "2.0", "method" => "notifications/initialized"}, principal, opts) do
+    touch(principal, opts)
+    {202, nil}
+  end
+
   def handle(_, _, _), do: error(nil, :invalid_request)
+
+  # Handshake and capability requests also count as activity but do not require an attachment.
+  defp touch(principal, opts) do
+    if opts[:http_lease_ms] || opts[:http_attachment_lease_ms],
+      do: SessionSup.owner(principal, Keyword.put(opts, :mcp_activity, true))
+  end
 
   def error(id, reason) do
     {status, code} =
@@ -123,14 +136,18 @@ defmodule Mesh.MCP do
     end
   end
 
-  defp request("tools/call", _, _, _), do: {:error, :invalid_params}
+  defp request("tools/call", _, principal, opts) do
+    touch(principal, opts)
+    {:error, :invalid_params}
+  end
+
   defp request(_, _, _, _), do: {:error, :method_not_found}
 
   def call(principal, name, args, opts) do
     with {_, _, properties, required} <- List.keyfind(tools(opts), name, 0),
          true <- is_map(args) and Enum.all?(required, &Map.has_key?(args, &1)),
          true <- Enum.all?(args, fn {key, value} -> valid?(properties[key], value) end),
-         {:ok, result} <- execute(name, args, principal, opts) do
+         {:ok, result} <- execute(name, args, principal, Keyword.put(opts, :mcp_activity, true)) do
       Audit.record(
         Map.fetch!(@actions, name),
         %{tenant_id: principal.tenant_id, actor_id: principal.actor_id},
@@ -139,9 +156,14 @@ defmodule Mesh.MCP do
 
       {:ok, result}
     else
-      nil when name == "service_call" -> {:error, :not_found}
-      nil -> {:error, :method_not_found}
-      false -> {:error, :invalid_params}
+      nil ->
+        touch(principal, opts)
+        if name == "service_call", do: {:error, :not_found}, else: {:error, :method_not_found}
+
+      false ->
+        touch(principal, opts)
+        {:error, :invalid_params}
+
       error -> error
     end
   end
@@ -221,6 +243,7 @@ defmodule Mesh.MCP do
           route = %{
             endpoint: args["endpoint"],
             allow_groups: args["allow_groups"],
+            allow_zones: args["allow_zones"],
             allow_principals: args["allow_principals"]
           }
 
@@ -248,7 +271,7 @@ defmodule Mesh.MCP do
         peer = %{actor_id: other.actor_id, zone: other.zone, topics: Enum.map(topics, &Topic.to_map/1)}
         {:cont, {:ok, %{peers: [peer | acc.peers]}}}
       else
-        {:error, :policy_lag} = error -> {:halt, error}
+        {:error, reason} = error when reason in [:policy_lag, :policy_lagging] -> {:halt, error}
         _ -> {:cont, result}
       end
     end)

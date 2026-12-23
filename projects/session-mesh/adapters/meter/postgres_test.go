@@ -534,3 +534,9 @@ func TestPostgresLegacyClaimMigration(t *testing.T) {
 	_, err = s.Reserve(t.Context(), q)
 	checkCode(t, err, codes.AlreadyExists)
 }
+
+func TestPostgresCommittedFinalReplay(t *testing.T) {
+	dsn := postgresDSN(t)
+	s := postgresServer(t, dsn, funded(1, 100))
+	checkFinalReplay(t, s, func() *server { return postgresServer(t, dsn) })
+}

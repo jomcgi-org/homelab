@@ -6,6 +6,7 @@ defmodule Mesh.RateLease do
   """
   use GenServer
 
+  @group :mesh_rate_lease_coordinators
   @renewable [:req_per_sec, :wake_per_sec, "req_per_sec", "wake_per_sec"]
   @finite ~w(customer_credits execution_budget provider_cash_exposure)a ++
             ~w(customer_credits execution_budget provider_cash_exposure)
@@ -37,11 +38,26 @@ defmodule Mesh.RateLease do
 
   def expire_leases(opts \\ []), do: call(opts, :expire)
 
-  defp call(opts, msg), do: GenServer.call(opts[:rate_lease] || opts[:server] || __MODULE__, msg)
+  defp call(opts, msg), do: request(opts[:rate_lease] || opts[:server] || __MODULE__, msg, 2)
+
+  # Redirect in the caller. Coordinators never block on one another when
+  # membership changes while two requests are in flight.
+  defp request(server, msg, hops) do
+    case GenServer.call(server, msg) do
+      {:redirect, pid} when hops > 0 -> request(pid, msg, hops - 1)
+      {:redirect, _} -> {:error, :unavailable}
+      result -> result
+    end
+  catch
+    :exit, _ -> {:error, :unavailable}
+  end
 
   @impl true
   def init(opts) do
+    scope = opts[:pg] || if(Process.whereis(:mesh_pg), do: :mesh_pg, else: :pg)
+
     state = %{
+      pg: if(Process.whereis(scope), do: scope),
       ttl: opts[:ttl_ms] || 20_000,
       refresh: opts[:refresh_ms] || 5_000,
       mode: opts[:mode] || :even_share,
@@ -52,6 +68,15 @@ defmodule Mesh.RateLease do
 
     if state.mode in [:even_share, :demand_weighted] and is_integer(state.ttl) and
          state.ttl > 0 and is_integer(state.refresh) and state.refresh > 0 do
+      state =
+        if state.pg do
+          state = merge_peer_quotas(state, fetch_peer_quotas(state.pg))
+          :ok = :pg.join(state.pg, @group, self())
+          state
+        else
+          state
+        end
+
       Process.send_after(self(), :expire, state.refresh)
       {:ok, state}
     else
@@ -60,18 +85,82 @@ defmodule Mesh.RateLease do
   end
 
   @impl true
-  def handle_call({:configure, key, rate, mode}, _, state) do
+  def handle_cast({:sync_quota, key, rate, mode}, state) do
+    {:noreply, put_quota(state, key, rate, mode)}
+  end
+
+  @impl true
+  def handle_call(:snapshot_quotas, _, state) do
+    defs = Map.new(state.quotas, fn {k, q} -> {k, %{rate: q.rate, mode: q.mode}} end)
+    {:reply, defs, state}
+  end
+
+  def handle_call(msg, _, state) do
+    case leader(state.pg) do
+      pid when pid == self() -> process_request(msg, state)
+      nil -> {:reply, {:error, :unavailable}, state}
+      pid -> {:reply, {:redirect, pid}, state}
+    end
+  end
+
+  defp leader(nil), do: self()
+
+  defp leader(scope) do
+    :pg.get_members(scope, @group)
+    |> Enum.min_by(&{node(&1), &1}, fn -> nil end)
+  end
+
+  defp process_request({:configure, key, rate, mode}, state) do
     if mode in [nil, :even_share, :demand_weighted] do
-      quota = %{rate: rate, mode: mode || state.mode, nodes: %{}}
-      {:reply, :ok, put_in(state.quotas[key], quota)}
+      resolved_mode = mode || state.mode
+      state = put_quota(state, key, rate, resolved_mode)
+      broadcast_quota(state.pg, key, rate, resolved_mode)
+      {:reply, :ok, state}
     else
       {:reply, {:error, :invalid_mode}, state}
     end
   end
 
-  def handle_call(:expire, _, state), do: {:reply, :ok, sweep(state)}
+  defp put_quota(state, key, rate, mode) do
+    # Replica startup can repeat configuration within a live window.
+    previous = state.quotas[key] || %{nodes: %{}, window: nil, used: 0}
+    quota = Map.merge(previous, %{rate: rate, mode: mode})
+    put_in(state.quotas[key], quota)
+  end
 
-  def handle_call({op, key, id, value}, _, state) do
+  defp broadcast_quota(nil, _, _, _), do: :ok
+
+  defp broadcast_quota(scope, key, rate, mode) do
+    for pid <- :pg.get_members(scope, @group), pid != self() do
+      GenServer.cast(pid, {:sync_quota, key, rate, mode})
+    end
+
+    :ok
+  end
+
+  defp fetch_peer_quotas(scope) do
+    Enum.reduce(:pg.get_members(scope, @group), %{}, fn
+      pid, acc when pid != self() ->
+        try do
+          Map.merge(acc, GenServer.call(pid, :snapshot_quotas, 500))
+        catch
+          :exit, _ -> acc
+        end
+
+      _, acc ->
+        acc
+    end)
+  end
+
+  defp merge_peer_quotas(state, defs) do
+    Enum.reduce(defs, state, fn {key, %{rate: rate, mode: mode}}, acc ->
+      put_quota(acc, key, rate, mode)
+    end)
+  end
+
+  defp process_request(:expire, state), do: {:reply, :ok, sweep(state)}
+
+  defp process_request({op, key, id, value}, state) do
     case state.quotas[key] do
       nil ->
         reason = if op == :consume, do: :lease_expired, else: :unknown_quota
@@ -81,9 +170,13 @@ defmodule Mesh.RateLease do
       quota ->
         now = state.clock.()
         nodes = active(quota.nodes, now)
+        window = Integer.floor_div(now, 1_000)
+        used = if quota.window == window, do: quota.used, else: 0
+        quota = %{quota | used: used, window: window}
         {result, nodes} = update(op, quota, nodes, id, value, now, state.ttl)
+        used = if op == :consume and result == :ok, do: used + value, else: used
         emit_decision(result, state.metrics_table)
-        {:reply, result, put_in(state.quotas[key].nodes, nodes)}
+        {:reply, result, put_in(state.quotas[key], %{quota | nodes: nodes, used: used})}
     end
   end
 
@@ -134,7 +227,8 @@ defmodule Mesh.RateLease do
         window = Integer.floor_div(now, 1000)
         used = if node.window == window, do: node.used, else: 0
 
-        if is_number(amount) and amount > 0 and used + amount <= grant(q, nodes, node) do
+        if is_number(amount) and amount > 0 and q.used + amount <= q.rate and
+             used + amount <= grant(q, nodes, node) do
           {:ok, Map.put(nodes, id, %{node | used: used + amount, window: window})}
         else
           {{:error, :rate_limited}, nodes}

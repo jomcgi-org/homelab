@@ -11,6 +11,8 @@ defmodule Mesh.ConfigTest do
     refute config.wedges.ingress.enabled
     assert config.http.ip == {127, 0, 0, 1}
     assert config.limits.max_payload_bytes == 65_536
+    assert config.limits.http_attachment_lease_ms == 30_000
+    assert config.wedges.ingress.endpoint_ttl_ms == 5_000
     assert config.limits.max_sessions == 1_000
     assert config.audit.fail_closed_actions == [:policy_reload, :explain, :admin]
     assert Enum.all?(config.extensions, fn {_name, feature} -> not feature.enabled end)
@@ -25,8 +27,10 @@ defmodule Mesh.ConfigTest do
         enabled: true
         mode: rds
         experimental_rds: true
+        local_dev_only: true
+        endpoint_ttl_ms: 0
         auth_host: auth.example.net
-        sandbox_domain: apps.example.net
+        sandbox_domain: apps.localhost
     extensions:
       meter: {bucket_pct: 25, outage_fallback_units: 0}
     adapters:
@@ -45,6 +49,7 @@ defmodule Mesh.ConfigTest do
     assert {:ok, ^config} = Config.load_yaml(path)
     assert config.cluster.data_region == "eu-west-1"
     assert config.wedges.ingress.mode == :rds
+    assert config.wedges.ingress.endpoint_ttl_ms == 0
     assert config.wedges.ingress.interstitial_enabled
     assert config.adapters.runtime.transport == :grpc
     assert config.adapters.mailbox_store.backend == :jetstream
@@ -92,6 +97,10 @@ defmodule Mesh.ConfigTest do
           %{extensions: %{meter: %{outage_fallback_units: -1}}},
           %{extensions: %{room: %{enabled: "true"}}},
           %{wedges: %{ingress: %{mode: "router"}}},
+          %{wedges: %{ingress: %{mode: :rds, experimental_rds: true}}},
+          %{wedges: %{ingress: %{mode: :rds, local_dev_only: true}}},
+          %{wedges: %{ingress: %{endpoint_ttl_ms: -1}}},
+          %{wedges: %{ingress: %{oidc_client_id: "missing-provider"}}},
           %{wedges: %{ingress: %{sandbox_domain: "https://bad.domain/"}}},
           %{wedges: %{ingress: %{sandbox_domain: "apps..example.net"}}},
           %{wedges: %{ingress: %{unknown: false}}},

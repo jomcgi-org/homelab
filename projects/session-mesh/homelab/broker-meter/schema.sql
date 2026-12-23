@@ -16,6 +16,12 @@ CREATE TABLE IF NOT EXISTS factory_v2.mesh_meter_records (
     lease_until timestamptz,
     PRIMARY KEY (kind, id)
 );
+-- The old writer sent events synchronously without delivery state. Treat
+-- historical rows as delivered. New event inserts explicitly start pending.
+ALTER TABLE factory_v2.mesh_meter_records
+    ADD COLUMN IF NOT EXISTS delivered boolean NOT NULL DEFAULT TRUE;
+CREATE INDEX IF NOT EXISTS mesh_meter_pending_events
+    ON factory_v2.mesh_meter_records (id) WHERE kind = 'event' AND NOT delivered;
 CREATE INDEX IF NOT EXISTS mesh_meter_due
     ON factory_v2.mesh_meter_records (lease_until) WHERE lease_until IS NOT NULL;
 CREATE INDEX IF NOT EXISTS mesh_meter_retention
