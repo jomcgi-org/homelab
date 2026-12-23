@@ -34,6 +34,18 @@ def test_staged_mirror_references_scoped_r2_credential():
     assert not any(kind == "HTTPRoute" for kind, _ in docs)
 
 
+def test_exporter_can_read_back_its_bucket():
+    claims = {
+        d["data"]["secretName"]: d["data"]["access"]
+        for (kind, name), d in render_trips().items()
+        if kind == "ConfigMap" and name.startswith("garage-claim-")
+    }
+    assert claims == {
+        "trips-trips-public-s3": "readwrite",
+        "trips-trips-public-mirror-s3": "read",
+    }
+
+
 def test_enabled_workloads_keep_private_and_public_capabilities_separate():
     docs = render_trips("--set", "workloadsEnabled=true,image.digest=sha256:fixture")
     route = docs["HTTPRoute", "trips-ingest"]["spec"]
