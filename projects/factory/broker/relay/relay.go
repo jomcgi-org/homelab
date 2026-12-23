@@ -943,7 +943,7 @@ func drain(resp *http.Response) {
 
 // quotaRecorder commits quota observations off the request path. A
 // persistent quota store writes a ConfigMap per commit, so observations are
-// coalesced: only the latest pending one is written.
+// coalesced: only the newest pending one is written.
 type quotaRecorder struct {
 	store  *quota.Store
 	grant  string
@@ -961,6 +961,17 @@ type pendingObservation struct {
 	receivedAt time.Time
 }
 
+// olderThan orders readings as the quota store does: by observation time,
+// then by receipt time. Concurrent responses can record out of order.
+func (p *pendingObservation) olderThan(other *pendingObservation) bool {
+	observed, _ := time.Parse(time.RFC3339, p.obs.ObservedAt)
+	otherObserved, _ := time.Parse(time.RFC3339, other.obs.ObservedAt)
+	if !observed.Equal(otherObserved) {
+		return observed.Before(otherObserved)
+	}
+	return p.receivedAt.Before(other.receivedAt)
+}
+
 func newQuotaRecorder(store *quota.Store, grant string, logger *slog.Logger) *quotaRecorder {
 	q := &quotaRecorder{store: store, grant: grant, logger: logger, wake: make(chan struct{}, 1)}
 	go q.run()
@@ -970,7 +981,7 @@ func newQuotaRecorder(store *quota.Store, grant string, logger *slog.Logger) *qu
 func (q *quotaRecorder) recordAccount(account string, obs quota.Observation, receivedAt time.Time) {
 	q.mu.Lock()
 	next := &pendingObservation{obs: obs, receivedAt: receivedAt, account: account}
-	if obs.Status != "" {
+	if obs.Status != "" && (q.pending == nil || !next.olderThan(q.pending)) {
 		q.pending = next
 	}
 	if obs.PlanType != "" {

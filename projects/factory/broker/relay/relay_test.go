@@ -1639,6 +1639,55 @@ func TestQuotaRecorderRecoversLatestPendingReading(t *testing.T) {
 	}
 }
 
+func TestQuotaRecorderKeepsNewestPendingReading(t *testing.T) {
+	const grant = "codex-primary"
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	newest := start.Add(3900 * time.Millisecond)
+	for _, tc := range []struct {
+		name               string
+		observed, received time.Duration // of the older reading, recorded last
+	}{
+		{"observed earlier and received later", 2 * time.Second, 4 * time.Second},
+		{"observed in the same second and received earlier", 3 * time.Second, 3500 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &blockingQuotaPersistence{started: make(chan struct{}), release: make(chan struct{})}
+			release := sync.OnceFunc(func() { close(p.release) })
+			defer release()
+			store, err := quota.NewPersistentStore(p, quota.KeepCommittedOnWriteFailure())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.PutGrant(grant, QuotaProvider, quota.Observation{ObservedAt: start.Format(time.RFC3339), Status: "allowed"}, start); err != nil {
+				t.Fatal(err)
+			}
+			q := newQuotaRecorder(store, grant, slog.Default())
+			defer close(q.wake)
+			record := func(observed time.Duration, received time.Time, status string) {
+				q.recordAccount("account", quota.Observation{ObservedAt: start.Add(observed).Format(time.RFC3339), Status: status}, received)
+			}
+			record(time.Second, start.Add(time.Second), "warning")
+			select {
+			case <-p.started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("recorder never started the blocked write")
+			}
+			record(3*time.Second, newest, "rejected")
+			record(tc.observed, start.Add(tc.received), "allowed")
+			release()
+			read := func() quota.View { return store.GetGrantAt(grant, start.Add(5*time.Second)) }
+			for deadline := time.Now().Add(5 * time.Second); read().ReceivedAt.Equal(start); time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("recorder never wrote the pending reading")
+				}
+			}
+			if got := read(); got.Status != "rejected" || !got.ReceivedAt.Equal(newest) {
+				t.Fatalf("stored %q received at %s, want the newer rejection", got.Status, got.ReceivedAt)
+			}
+		})
+	}
+}
+
 type switchedAccountTokens struct{ grantOnly }
 
 func (*switchedAccountTokens) AccessToken(context.Context) (grant.Token, error) {
