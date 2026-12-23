@@ -1,0 +1,13 @@
+{
+  "graph": "step:temporal_activity_failures:increase8h{workflowType=~@workflowType,activityType=~@activityType}",
+  "check": "step:temporal_activity_failures:increase8h{workflowType=~@workflowType,activityType=~@activityType}",
+  "condition": "lt",
+  "limit": 5,
+  "steps": "1. The check gives the failures of this step in the last 8 hours that had no retry left. It falls below 5 some hours after the correction.\n\n2. Read the errors. After a restart of the worker, the older lines are in Honeycomb, dataset factory-k8s-logs.\nkubectl -n factory logs deploy/{worker} --since=8h | grep 'ActivityType {activityType} '\n\n3. Compare the WorkflowID of the lines. If one pull request (pr-review/...) repeats, its review starts again every 10 minutes and costs a model turn each time. Make it a draft until the cause is corrected.\ngh pr ready --undo <number>\n\n4. If many runs fail with the same error, the step or a service that it calls is broken. The error names it.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-v2-runs.md"
+    }
+  ]
+}

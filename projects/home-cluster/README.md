@@ -2081,6 +2081,8 @@ emptyDir: a restart forgets them.
 | [FactoryUnresolvedPRCreate](https://factory-runbooks.jomcgi.dev/FactoryUnresolvedPRCreate) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
 | [FactoryV2ArtifactsDown](https://factory-runbooks.jomcgi.dev/FactoryV2ArtifactsDown) | [factory-v2](platform/prometheus/resources/rules/factory-v2.md) |
 | [FactoryV2ArtifactsIntsecDown](https://factory-runbooks.jomcgi.dev/FactoryV2ArtifactsIntsecDown) | [factory-v2](platform/prometheus/resources/rules/factory-v2.md) |
+| [FactoryV2SchedulesStopped](https://factory-runbooks.jomcgi.dev/FactoryV2SchedulesStopped) | [factory-v2-runs](platform/prometheus/resources/rules/factory-v2-runs.md) |
+| [FactoryV2StepFailing](https://factory-runbooks.jomcgi.dev/FactoryV2StepFailing) | [factory-v2-runs](platform/prometheus/resources/rules/factory-v2-runs.md) |
 | [FactoryV2TemporalDown](https://factory-runbooks.jomcgi.dev/FactoryV2TemporalDown) | [factory-v2](platform/prometheus/resources/rules/factory-v2.md) |
 | [FactoryV2WorkerDown](https://factory-runbooks.jomcgi.dev/FactoryV2WorkerDown) | [factory-v2](platform/prometheus/resources/rules/factory-v2.md) |
 | [BosunDiscordBridgeMissing](https://factory-runbooks.jomcgi.dev/BosunDiscordBridgeMissing) | [discord-gateway](platform/prometheus/resources/rules/discord-gateway.md) |
@@ -2135,6 +2137,7 @@ emptyDir: a restart forgets them.
 | [PrometheusRuleEvaluationFailures](https://factory-runbooks.jomcgi.dev/PrometheusRuleEvaluationFailures) | [prometheus](platform/prometheus/resources/rules/prometheus.md) |
 | [ReviewerGitHubQuotaLow](https://factory-runbooks.jomcgi.dev/ReviewerGitHubQuotaLow) | [reviewer-quota](platform/prometheus/resources/rules/reviewer-quota.md) |
 | [SemgrepSyncFailed](https://factory-runbooks.jomcgi.dev/SemgrepSyncFailed) | [factory-semgrep-sync](platform/prometheus/resources/rules/factory-semgrep-sync.md) |
+| [SandboxActorsNotStarting](https://factory-runbooks.jomcgi.dev/SandboxActorsNotStarting) | [actor-starts](platform/prometheus/resources/rules/actor-starts.md) |
 | [SandboxCPUThrottled](https://factory-runbooks.jomcgi.dev/SandboxCPUThrottled) | [cpu-throttle](platform/prometheus/resources/rules/cpu-throttle.md) |
 | [ScrapeJobMissing](https://factory-runbooks.jomcgi.dev/ScrapeJobMissing) | [scrape](platform/prometheus/resources/rules/scrape.md) |
 | [ScrapeTargetDown](https://factory-runbooks.jomcgi.dev/ScrapeTargetDown) | [scrape](platform/prometheus/resources/rules/scrape.md) |

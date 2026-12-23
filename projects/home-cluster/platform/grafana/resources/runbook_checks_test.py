@@ -124,6 +124,7 @@ EGRESS_IP = "factory_egress_ip_observed_timestamp_seconds"
 POD_INFO = f'kube_pod_info{{{KSM},namespace="demo",pod="ok"}}'
 HEALER_POLL = 'argocd_healer_last_poll_seconds{job="sync-healer"}'
 CONNECTOR = 'job="factory-connector"'
+RESUMES = 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server",ate_actor_operation_name="resume",ate_template_atespace="demo"'
 
 
 @pytest.mark.parametrize(
@@ -182,6 +183,25 @@ CONNECTOR = 'job="factory-connector"'
                 )
             },
             PASS,
+        ),
+        (
+            "SandboxActorsNotStarting",
+            {"ate_template_atespace": "demo"},
+            {f"{RESUMES}}}": "1x20"},
+            PASS,
+        ),
+        # One start that succeeds ends the outage.
+        *(
+            (
+                "SandboxActorsNotStarting",
+                {"ate_template_atespace": "demo"},
+                {
+                    f'{RESUMES},error_type="Internal"}}': "0+1x20",
+                    f"{RESUMES}}}": started,
+                },
+                expected,
+            )
+            for started, expected in (("1x20", FAIL), ("1x5 2x15", PASS))
         ),
         ("PodsUnschedulable", {}, {POD_INFO: "1x10"}, PASS),
         ("CPURequestsBlockScheduling", {}, {POD_INFO: "1x10"}, PASS),

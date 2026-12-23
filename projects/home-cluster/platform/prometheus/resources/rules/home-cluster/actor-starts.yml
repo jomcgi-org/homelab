@@ -1,0 +1,25 @@
+groups:
+  - name: actor-starts
+    rules:
+      # A start is a resume: Agent Substrate restores the actor from a snapshot.
+      # ResourceExhausted is left out, because it means that every worker is
+      # busy. The label is the atespace of the actor template, so a pool whose
+      # actors run in more than one atespace is one alert.
+      - alert: SandboxActorsNotStarting
+        expr: |
+          sum by (ate_template_atespace) (
+            increase(ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server",ate_actor_operation_name="resume",ate_template_atespace!="",error_type=~"DeadlineExceeded|Internal|Unavailable"}[15m])
+          ) >= 3
+          unless on (ate_template_atespace)
+          sum by (ate_template_atespace) (
+            increase(ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server",ate_actor_operation_name="resume",error_type=""}[15m])
+          ) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.ate_template_atespace }}: no sandbox actor has started for 45 minutes, and {{ printf "%.0f" $value }} starts failed in the last 15 minutes (threshold 3)'
+          action: "Follow the ate-api-server log in namespace ate-system and read the error of the next ResumeActor call."
+          graph: 'sum by (error_type) (increase(ate_actor_lifecycle_operation_duration_seconds_count{ate_actor_operation_name="resume",ate_template_atespace={{ printf "%q" $labels.ate_template_atespace }}}[15m]))'
+          threshold: "3"
+          runbook: "https://factory-runbooks.jomcgi.dev/SandboxActorsNotStarting"

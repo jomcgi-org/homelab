@@ -101,6 +101,8 @@ configMapGenerator:
       - runbooks/FactoryUnresolvedPRCreate.json
       - runbooks/FactoryV2ArtifactsDown.json
       - runbooks/FactoryV2ArtifactsIntsecDown.json
+      - runbooks/FactoryV2SchedulesStopped.json
+      - runbooks/FactoryV2StepFailing.json
       - runbooks/FactoryV2TemporalDown.json
       - runbooks/FactoryV2WorkerDown.json
       - runbooks/FactoryNoRunnableWork.json
@@ -119,6 +121,7 @@ configMapGenerator:
       - runbooks/CPURequestAboveUse.json
       - runbooks/CPURequestsBlockScheduling.json
       - runbooks/WorkerPoolCPUThrottled.json
+      - runbooks/SandboxActorsNotStarting.json
       - runbooks/SandboxCPUThrottled.json
       - runbooks/FactoryCodexQuotaLow.json
       - runbooks/FactoryCodexQuotaExhausted.json

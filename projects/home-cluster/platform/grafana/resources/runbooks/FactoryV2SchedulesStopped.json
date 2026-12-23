@@ -1,0 +1,13 @@
+{
+  "graph": "sum(increase(workflow_success{job=\"temporal-server\",workflowType=\"ScheduledPassWorkflow\"}[15m])) or vector(0)",
+  "check": "sum(increase(workflow_success{job=\"temporal-server\",workflowType=\"ScheduledPassWorkflow\"}[15m])) or vector(0)",
+  "condition": "ge",
+  "limit": 1,
+  "steps": "1. The check gives the scheduled passes that succeeded in the last 15 minutes. The most frequent pass runs every 2 minutes.\n\n2. Read the log of the worker that runs the passes, and of the worker that applies their results.\nkubectl -n factory logs deploy/author-runner --since=30m | tail -50\nkubectl -n factory logs deploy/author-apply --since=30m | tail -50\n\n3. If both wait for work, read the log of the server and the health of its database.\nkubectl -n factory logs deploy/temporal-server --since=30m | tail -50\nkubectl -n temporal-db get clusters.postgresql.cnpg.io temporal-db",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/factory-v2-runs.md"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "graph": "sum by (error_type) (increase(ate_actor_lifecycle_operation_duration_seconds_count{ate_actor_operation_name=\"resume\",ate_template_atespace=~@ate_template_atespace}[15m]))",
+  "check": "(sum(increase(ate_actor_lifecycle_operation_duration_seconds_count{ate_actor_operation_name=\"resume\",ate_template_atespace=~@ate_template_atespace,error_type=~\"DeadlineExceeded|Internal|Unavailable\"}[15m])) unless on () sum(increase(ate_actor_lifecycle_operation_duration_seconds_count{ate_actor_operation_name=\"resume\",ate_template_atespace=~@ate_template_atespace,error_type=\"\"}[15m])) > 0) or 0 * sum(ate_actor_lifecycle_operation_duration_seconds_count{ate_actor_operation_name=\"resume\",ate_template_atespace=~@ate_template_atespace})",
+  "condition": "lt",
+  "limit": 3,
+  "steps": "1. The check gives the starts that failed in the last 15 minutes, or 0 after a start that succeeded. The graph shows the starts by error, and the successful ones have none.\n\n2. The API server keeps only some minutes of its log. Follow it and read the error of the next failed start.\nkubectl -n ate-system logs -f -l app=ate-api-server | grep '/ResumeActor\"' | grep -v '\"err\":null'\n\n3. The error names the step that failed. \"no space left on device\" means that the sandbox disk of a node is full: follow AteFilesystemCritical. An error of the image or the snapshot belongs to the actor template of {ate_template_atespace}.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/actor-starts.md"
+    }
+  ]
+}

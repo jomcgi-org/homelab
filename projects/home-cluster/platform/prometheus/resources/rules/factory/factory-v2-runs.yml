@@ -1,0 +1,48 @@
+groups:
+  - name: factory-v2-runs
+    rules:
+      # Temporal counts an activity here when it has no retry left: it failed
+      # (activity_fail) or ran out of time (activity_timeout). The two differ in
+      # their `operation` label, so `or` keeps both. The task queue is the name
+      # of the worker Deployment, with `_` for `-`.
+      - record: step:temporal_activity_failures:increase8h
+        expr: |
+          sum by (workflowType, activityType, worker) (
+            label_replace(
+                increase(activity_fail{job="temporal-server",exported_namespace!="temporal_system"}[8h])
+              or
+                increase(activity_timeout{job="temporal-server",exported_namespace!="temporal_system"}[8h]),
+              "worker", "$1-$2", "taskqueue", "(.+)_(.+)"
+            )
+          )
+      # Agent passes run a few times a day, so the window is 8 hours. From
+      # 2026-12-17 to 2026-12-23 every agent pass failed at ReserveGrant, one to
+      # three in an hour.
+      - alert: FactoryV2StepFailing
+        expr: step:temporal_activity_failures:increase8h >= 5
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.activityType }} of {{ $labels.workflowType }} failed {{ printf "%.0f" $value }} times in 8 hours with no retry left (threshold 5)'
+          action: "Read the errors of this step in the log of the {{ $labels.worker }} Deployment in namespace factory. Convert a pull request that repeats to a draft."
+          graph: 'step:temporal_activity_failures:increase8h{workflowType={{ printf "%q" $labels.workflowType }},activityType={{ printf "%q" $labels.activityType }}}'
+          threshold: "5"
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryV2StepFailing"
+      # The most frequent schedule runs every 2 minutes. FactoryV2TemporalDown
+      # reports a server that is down, so this alert needs one that is up.
+      - alert: FactoryV2SchedulesStopped
+        expr: |
+          (
+            sum(increase(workflow_success{job="temporal-server",workflowType="ScheduledPassWorkflow"}[15m]))
+            or vector(0)
+          ) < 1
+          and on () max(up{job="temporal-server"}) == 1
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No scheduled pass of the factory has succeeded for 25 minutes, and Temporal is up"
+          action: "Read the logs of the author-runner and author-apply Deployments in namespace factory, then the health of temporal-db."
+          graph: 'sum(increase(workflow_success{job="temporal-server",workflowType="ScheduledPassWorkflow"}[15m])) or vector(0)'
+          threshold: "1"
+          runbook: "https://factory-runbooks.jomcgi.dev/FactoryV2SchedulesStopped"

@@ -1,0 +1,72 @@
+rule_files: [actor-starts.yml]
+evaluation_interval: 1m
+
+tests:
+  - name: a pool that starts no actor
+    interval: 1m
+    input_series:
+      # One start fails every 3 minutes until minute 60.
+      - series: &internal 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server",ate_actor_operation_name="resume",ate_template_atespace="broken",error_type="Internal",pod="api-a"}'
+        values: "0x2 1x2 2x2 3x2 4x2 5x2 6x2 7x2 8x2 9x2 10x2 11x2 12x2 13x2 14x2 15x2 16x2 17x2 18x2 19x2 20x60"
+      # The actors of this pool can still be created. That is not a start.
+      - series: 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server",ate_actor_operation_name="create",ate_template_atespace="broken",error_type="",pod="api-a"}'
+        values: "0+1x120"
+      # The starts of another pool succeed.
+      - series: 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server",ate_actor_operation_name="resume",ate_template_atespace="healthy",error_type="",pod="api-a"}'
+        values: "0+1x120"
+      # Most starts of this pool fail, and one succeeds every 10 minutes.
+      - series: 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server",ate_actor_operation_name="resume",ate_template_atespace="flaky",error_type="Unavailable",pod="api-a"}'
+        values: "0+1x120"
+      - series: 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server",ate_actor_operation_name="resume",ate_template_atespace="flaky",error_type="",pod="api-b"}'
+        values: "0x9 1x9 2x9 3x9 4x9 5x9 6x9 7x9 8x9 9x9 10x9 11x9"
+      # Every worker of this pool is busy.
+      - series: 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server",ate_actor_operation_name="resume",ate_template_atespace="busy",error_type="ResourceExhausted",pod="api-a"}'
+        values: "0+1x120"
+      # Two failed starts in 15 minutes are too few to judge.
+      - series: 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server",ate_actor_operation_name="resume",ate_template_atespace="quiet",error_type="Internal",pod="api-a"}'
+        values: "0x7 1x7 2x7 3x7 4x7 5x7 6x7 7x7 8x7 9x7 10x7 11x7 12x7 13x7 14x7"
+      # A start that fails before the server knows its template has no pool.
+      - series: 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server",ate_actor_operation_name="resume",error_type="Internal",pod="api-a"}'
+        values: "0+1x120"
+    alert_rule_test:
+      # The third failure is at minute 9.
+      - eval_time: 38m
+        alertname: SandboxActorsNotStarting
+        exp_alerts: []
+      - eval_time: 39m
+        alertname: SandboxActorsNotStarting
+        exp_alerts:
+          - exp_labels: {severity: warning, ate_template_atespace: broken}
+            exp_annotations:
+              summary: "broken: no sandbox actor has started for 45 minutes, and 5 starts failed in the last 15 minutes (threshold 3)"
+              action: "Follow the ate-api-server log in namespace ate-system and read the error of the next ResumeActor call."
+              graph: 'sum by (error_type) (increase(ate_actor_lifecycle_operation_duration_seconds_count{ate_actor_operation_name="resume",ate_template_atespace="broken"}[15m]))'
+              threshold: "3"
+              runbook: "https://factory-runbooks.jomcgi.dev/SandboxActorsNotStarting"
+      # Nobody has tried a start for 15 minutes.
+      - eval_time: 80m
+        alertname: SandboxActorsNotStarting
+        exp_alerts: []
+
+  # The failures spread over two servers and three errors, and one start
+  # succeeds at minute 50.
+  - name: a pool that recovers
+    interval: 1m
+    input_series:
+      - series: 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server",ate_actor_operation_name="resume",ate_template_atespace="pool",error_type="Internal",pod="api-a"}'
+        values: "0x9 1x9 2x9 3x9 4x9 5x9 6x9"
+      - series: 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server",ate_actor_operation_name="resume",ate_template_atespace="pool",error_type="Unavailable",pod="api-b"}'
+        values: "0x9 1x9 2x9 3x9 4x9 5x9 6x9"
+      - series: 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server",ate_actor_operation_name="resume",ate_template_atespace="pool",error_type="DeadlineExceeded",pod="api-b"}'
+        values: "0x9 1x9 2x9 3x9 4x9 5x9 6x9"
+      - series: 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server",ate_actor_operation_name="resume",ate_template_atespace="pool",error_type="",pod="api-a"}'
+        values: "0x49 1x19"
+    promql_expr_test:
+      - expr: ALERTS{alertname="SandboxActorsNotStarting",alertstate="firing"}
+        eval_time: 49m
+        exp_samples:
+          - labels: 'ALERTS{alertname="SandboxActorsNotStarting",alertstate="firing",severity="warning",ate_template_atespace="pool"}'
+            value: 1
+      - expr: ALERTS{alertname="SandboxActorsNotStarting",alertstate="firing"}
+        eval_time: 50m
+        exp_samples: []

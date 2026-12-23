@@ -1,0 +1,142 @@
+rule_files: [factory-v2-runs.yml]
+evaluation_interval: 1m
+
+tests:
+  # One review fails for good every 90 minutes, from minute 30. The fifth
+  # failure is at minute 390. At minute 509 the first one leaves the window.
+  - name: a step that fails five times in eight hours
+    interval: 1m
+    input_series:
+      - series: 'activity_fail{job="temporal-server",exported_namespace="factory",workflowType="PRReviewWorkflow",activityType="VerifyAndPublishReview",taskqueue="review_apply",operation="RespondActivityTaskFailed",pod="temporal-a"}'
+        values: "0x29 1x89 2x89 3x89 4x89 5x299"
+      # Four failures of each of two other steps do not add up.
+      - series: 'activity_fail{job="temporal-server",exported_namespace="factory",workflowType="PRReviewWorkflow",activityType="CreateActor",taskqueue="reviewer_runner",operation="RespondActivityTaskFailed",pod="temporal-a"}'
+        values: "0x29 4x659"
+      - series: 'activity_fail{job="temporal-server",exported_namespace="factory",workflowType="PRReviewWorkflow",activityType="ResumeActor",taskqueue="reviewer_runner",operation="RespondActivityTaskFailed",pod="temporal-a"}'
+        values: "0x29 4x659"
+      # Temporal's own workflows are not steps of the factory.
+      - series: 'activity_fail{job="temporal-server",exported_namespace="temporal_system",workflowType="temporal_sys_scanner",activityType="Scan",taskqueue="temporal_sys",operation="RespondActivityTaskFailed",pod="temporal-a"}'
+        values: "0x29 9x659"
+    alert_rule_test:
+      - eval_time: 389m
+        alertname: FactoryV2StepFailing
+        exp_alerts: []
+      - eval_time: 390m
+        alertname: FactoryV2StepFailing
+        exp_alerts: &loop
+          - exp_labels:
+              severity: warning
+              workflowType: PRReviewWorkflow
+              activityType: VerifyAndPublishReview
+              worker: review-apply
+            exp_annotations:
+              summary: "VerifyAndPublishReview of PRReviewWorkflow failed 5 times in 8 hours with no retry left (threshold 5)"
+              action: "Read the errors of this step in the log of the review-apply Deployment in namespace factory. Convert a pull request that repeats to a draft."
+              graph: 'step:temporal_activity_failures:increase8h{workflowType="PRReviewWorkflow",activityType="VerifyAndPublishReview"}'
+              threshold: "5"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryV2StepFailing"
+      - eval_time: 508m
+        alertname: FactoryV2StepFailing
+        exp_alerts: *loop
+      - eval_time: 509m
+        alertname: FactoryV2StepFailing
+        exp_alerts: []
+
+  # Final failures and final timeouts of a step count together, and so do the
+  # counts before and after a restart of the server.
+  - name: timeouts and a new server pod
+    interval: 1m
+    input_series:
+      - series: 'activity_fail{job="temporal-server",exported_namespace="factory",workflowType="WorkItemWorkflow",activityType="AwaitTurnCommit",taskqueue="author_runner",operation="RespondActivityTaskFailed",pod="temporal-a"}'
+        values: "0x9 3x100"
+      - series: 'activity_timeout{job="temporal-server",exported_namespace="factory",workflowType="WorkItemWorkflow",activityType="AwaitTurnCommit",taskqueue="author_runner",operation="TimerActiveTaskActivityTimeout",pod="temporal-a"}'
+        values: "0x9 2x100"
+      - series: 'activity_fail{job="temporal-server",exported_namespace="factory",workflowType="ScheduledPassWorkflow",activityType="ReserveGrant",taskqueue="author_runner",operation="RespondActivityTaskFailed",pod="temporal-a"}'
+        values: "0x9 3x9"
+      - series: 'activity_fail{job="temporal-server",exported_namespace="factory",workflowType="ScheduledPassWorkflow",activityType="ReserveGrant",taskqueue="author_runner",operation="RespondActivityTaskFailed",pod="temporal-b"}'
+        values: "_x30 0x9 2x60"
+    promql_expr_test:
+      - expr: round(step:temporal_activity_failures:increase8h)
+        eval_time: 39m
+        exp_samples:
+          - labels: '{workflowType="WorkItemWorkflow",activityType="AwaitTurnCommit",worker="author-runner"}'
+            value: 5
+          - labels: '{workflowType="ScheduledPassWorkflow",activityType="ReserveGrant",worker="author-runner"}'
+            value: 3
+      - expr: ALERTS{alertname="FactoryV2StepFailing",alertstate="firing"}
+        eval_time: 40m
+        exp_samples:
+          - labels: 'ALERTS{alertname="FactoryV2StepFailing",alertstate="firing",severity="warning",workflowType="WorkItemWorkflow",activityType="AwaitTurnCommit",worker="author-runner"}'
+            value: 1
+          - labels: 'ALERTS{alertname="FactoryV2StepFailing",alertstate="firing",severity="warning",workflowType="ScheduledPassWorkflow",activityType="ReserveGrant",worker="author-runner"}'
+            value: 1
+
+  # The last pass succeeds at minute 10. It leaves the 15-minute window at
+  # minute 25, and the hold time ends at minute 35.
+  - name: the schedules stop while Temporal is up
+    interval: 1m
+    input_series:
+      - series: 'up{job="temporal-server",pod="temporal-a"}'
+        values: "1x60"
+      - series: 'workflow_success{job="temporal-server",exported_namespace="factory",workflowType="ScheduledPassWorkflow",pod="temporal-a"}'
+        values: "0+1x10 10x50"
+      # Other workflows do not hide the stop.
+      - series: 'workflow_success{job="temporal-server",exported_namespace="factory",workflowType="PRReviewWorkflow",pod="temporal-a"}'
+        values: "0+1x60"
+    alert_rule_test:
+      - eval_time: 33m
+        alertname: FactoryV2SchedulesStopped
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: FactoryV2SchedulesStopped
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: &stopped
+              summary: "No scheduled pass of the factory has succeeded for 25 minutes, and Temporal is up"
+              action: "Read the logs of the author-runner and author-apply Deployments in namespace factory, then the health of temporal-db."
+              graph: 'sum(increase(workflow_success{job="temporal-server",workflowType="ScheduledPassWorkflow"}[15m])) or vector(0)'
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/FactoryV2SchedulesStopped"
+
+  - name: no pass has succeeded since Temporal started
+    interval: 1m
+    input_series:
+      - series: 'up{job="temporal-server",pod="temporal-a"}'
+        values: "1x20"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: FactoryV2SchedulesStopped
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: FactoryV2SchedulesStopped
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: *stopped
+
+  # FactoryV2TemporalDown reports this.
+  - name: Temporal is down
+    interval: 1m
+    input_series:
+      - series: 'up{job="temporal-server",pod="temporal-a"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: FactoryV2SchedulesStopped
+        exp_alerts: []
+
+  # A restart: the new pod runs the first passes after 6 minutes.
+  - name: a restart of Temporal
+    interval: 1m
+    input_series:
+      - series: 'up{job="temporal-server",pod="temporal-a"}'
+        values: "1x10"
+      - series: 'up{job="temporal-server",pod="temporal-b"}'
+        values: "_x20 1x60"
+      - series: 'workflow_success{job="temporal-server",exported_namespace="factory",workflowType="ScheduledPassWorkflow",pod="temporal-a"}'
+        values: "0+1x10"
+      - series: 'workflow_success{job="temporal-server",exported_namespace="factory",workflowType="ScheduledPassWorkflow",pod="temporal-b"}'
+        values: "_x26 1+1x54"
+    promql_expr_test:
+      - expr: count_over_time(ALERTS{alertname="FactoryV2SchedulesStopped",alertstate="firing"}[80m])
+        eval_time: 80m
+        exp_samples: []
