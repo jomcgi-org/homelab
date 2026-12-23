@@ -25,6 +25,9 @@ Renovate proposes the next versions.
 - **Network policies.** Chart 10 adds its own by default. `values.yaml` turns
   them off, because the Cilium policies in `platform/network-policy` cover
   these pods.
+- **Redis memory.** At 96 MiB, Redis drops the entries that it used least
+  recently. Argo CD builds them again. The container limit is twice as high,
+  because fragmentation comes on top.
 - **CronJob health.** A failed CronJob can make its Application Degraded.
   Repair the CronJob, and do not hide its health.
 - **Redis and Dex.** `values-factory.yaml` pins both. Redis stays on 7.2, the
