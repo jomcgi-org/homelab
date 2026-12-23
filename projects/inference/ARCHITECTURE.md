@@ -1,20 +1,66 @@
-# Inference
+# Inference architecture
+
+One llama.cpp server makes vectors from Grimoire's text with the model `voyage-4-nano`. It runs on CPU in the factory cluster and stores no data. Grimoire has a client for it. The client is off today, because the campaign chart does not set `EMBEDDING_URL`.
 
 ```mermaid
 flowchart LR
-  Grimoire -->|POST /v1/embeddings| Service --> llama[llama-server]
-  model[GGUF image volume] --> llama
+  G["Grimoire (untrusted text)"] -- "POST /v1/embeddings, port 8080" --> L[llama-server]
+  R[GHCR] -- "server and model images, by digest" --> K
+  subgraph T ["trusted: holds the registry pull credential"]
+    K[kubelet]
+  end
+  K -- "read-only model volume" --> L
 ```
+
+| Component | Role | Untrusted input | Credentials held |
+| --- | --- | --- | --- |
+| llama-server | Returns one vector of 1,024 numbers for each input | Embedding requests from Grimoire | None |
+| Kubelet | Pulls the server image and the model image | Server and model images | Namespace registry pull credential |
+| `serving_check.py` | Runs the chart's container on a hosted runner and tests the rules on this page | Server and model images | The runner's registry credential |
+
+The NetworkPolicy accepts port 8080 from the `grimoire` namespace and allows no egress. Grimoire's own egress policies open the port to its API and worker pods only.
+
+## Vectors
+
+Two vectors are comparable only if the same model file, attention mode and pooling made them. The server uses the Q8_0 file in the model image with causal attention, mean pooling and no projection. The retired hub cluster made [Grimoire's stored vectors](../grimoire/ARCHITECTURE.md#services-and-boundaries) with the same file and modes on llama.cpp b8643. `golden.json` holds four vectors from that version, and `serving_check.py` compares the chart's server with them. Versions b8643 and v1.2.0 gave a cosine of 0.9997 or more for each of 57 texts.
+
+Some stored vectors can be wrong, because the hub's server had four slots. With its settings, 2 of 22 passages got a wrong vector (cosine 0.96 and 0.99), even with one request at a time.
+
+The vectors are not in the Voyage 4 space. The model card asks for bidirectional attention and a projection. The cosine to a vector from the official model is about 0. A query from this server therefore finds nothing among documents that Voyage's API embedded. A change of attention mode needs a new vector for every stored passage.
+
+## Limits
+
+| Setting | Reason |
+| --- | --- |
+| Longest input: 8,192 tokens | Pooling needs the whole input in one physical batch. A longer input gets HTTP 500. |
+| One slot | On b8643, four slots shared the context. Four requests at once overflowed it, and the server returned wrong vectors with HTTP 200 (cosine 0.66). On v1.2.0, each of four slots holds only 2,048 tokens, and a context for four long inputs does not fit in 2 GiB. Requests wait in a queue instead. |
+| Flash attention | Without it, one input of 8,192 tokens needs about 5 GiB. |
+| Memory: 2 GiB | The peak was 1,474 MiB, with the longest input and then 12 requests at once. The request equals the limit, because idle use is far below the peak. A request that Grimoire's client never sends, such as 40,000 inputs at once, still exceeds the limit. The server then restarts. |
+| No prompt cache | An embedding server does not reuse prompts, and the cache can grow to 8 GiB. |
+| CPU: 4 threads, 2 requested | The request is the pod's share of a busy node. The pod has no CPU limit, so all four threads run on an idle node. |
+| Liveness: one minute | `/health` answered in 85 ms or less under full load with half a CPU. A restart drops every queued request. |
+
+## Speed
+
+Grimoire's client puts up to 64 passages and 60,000 characters in one batch, and waits 60 seconds for the reply. A hosted AMD runner needed these times. AVX-512 was off, because the cluster's processors do not have it.
+
+| Batch of 60,000 characters | Tokens | 4 CPUs | 2 CPUs |
+| --- | --- | --- | --- |
+| 64 passages | 18,813 | 32 s | 61 s |
+| 5 passages of prose | 18,387 | 59 s | 111 s |
+| 5 tables | 39,854 | 208 s | 375 s |
+
+A bulk load therefore needs smaller batches or a longer `EMBED_BATCH_READ_TIMEOUT`. After a timeout the client sends the same batch again. The cluster's own times are not measured.
+
+## Replacement
+
+An upgrade stops the old pod before it starts the new one (`Recreate`). The namespace quota holds two pods, so a replacement can start while the old pod still counts. On 2026-12-21 the quota held one pod when a node failed. It refused the replacement 12 times in 23 seconds, and the replacement started 46 minutes later.
+
+The parent protects child Applications from pruning. To retire the service, remove its Application by hand. Grimoire's vectors and the registry images stay.
 
 ## Direction
 
-The inference Application installs one CPU llama-server replica. Its ClusterIP accepts TCP port 8080 from the Grimoire namespace. The pod needs two available CPUs, 12 GiB of allocatable memory, OCI image volume support and the GHCR pull credential reconciled by the 1Password operator.
-
-The server reads the GGUF from a read-only model image. Recreate upgrades release the previous replica's memory before starting its replacement. After sync, check readiness and POST a short input with model `voyage-4-nano` to `/v1/embeddings` from Grimoire. Expect one vector with 1024 entries. The [stored vectors of Grimoire](../grimoire/ARCHITECTURE.md#services-and-boundaries) need this model and this size.
-
-The chart owns no persistent data. The parent protects child Applications from pruning, so retiring the service requires explicit removal of its Application. Existing Grimoire vectors and registry artifacts survive retirement.
-
-| Component | Untrusted input | Credentials held |
+| Direction | Tracks | State |
 | --- | --- | --- |
-| llama-server | Embedding requests from Grimoire | None |
-| Kubelet | Server and model images | Namespace registry pull credential |
+| Start the new pod before the old pod stops | [HOME-1852](https://factory-plan.jomcgi.dev/factory/issue/HOME-1852) | `designed`: it needs this version live first, because the old pod's 12 GiB fills the new quota |
+| Choose the attention mode and embed the stored passages again | [HOME-1853](https://factory-plan.jomcgi.dev/factory/issue/HOME-1853) | `designed`: Joe chooses the mode |

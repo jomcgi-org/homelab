@@ -35,7 +35,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: llama-server
-          image: "ghcr.io/ggml-org/llama.cpp:server-cuda-b8643@sha256:ee54620034076d53fee9cd6acf8483902becd3d66acf77acc6ecfe5eefddaecb"
+          image: "ghcr.io/ggml-org/llama.cpp:server-v1.2.0@sha256:e3f7294ef852457f7eaebcd34bf021e26a5d3433d5f8f01183787debd3e109ca"
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -43,22 +43,41 @@ spec:
               drop:
                 - ALL
             readOnlyRootFilesystem: true
-          command: ["/bin/sh", "-c"]
+          command: ["/app/llama-server"]
           args:
-            - |
-              MODEL=$(find /model-image -maxdepth 2 -name '*.gguf' ! -name 'mmproj*' -type f | sort | head -1)
-              if [ -z "$MODEL" ]; then
-                echo "ERROR: no .gguf file found under /model-image" >&2
-                exit 1
-              fi
-              echo "Auto-discovered embedding model: $MODEL"
-              exec /app/llama-server \
-                --model "$MODEL" \
-                --n-gpu-layers 0 --ctx-size 8192 \
-                --flash-attn off --cache-type-k f16 --cache-type-v f16 \
-                --threads 4 --host 0.0.0.0 --port 8080 \
-                --embedding --alias voyage-4-nano --metrics \
-                --ubatch-size 8192 --batch-size 8192
+            - --model
+            - /model-image/voyage-4-nano-q8_0.gguf
+            - --alias
+            - voyage-4-nano
+            - --embedding
+            - --n-gpu-layers
+            - "0"
+            # Pooling needs a whole input in one physical batch, so these three
+            # sizes are the longest input in tokens.
+            - --ctx-size
+            - "8192"
+            - --batch-size
+            - "8192"
+            - --ubatch-size
+            - "8192"
+            # The slots divide the context, so four slots cut the longest input to
+            # 2048 tokens. A context for four long inputs does not fit in 2 GiB.
+            - --parallel
+            - "1"
+            - --flash-attn
+            - "on"
+            # The default prompt cache can grow to 8 GiB.
+            - --cache-ram
+            - "0"
+            - --threads
+            - "4"
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8080"
+            - --metrics
+            - --no-ui
+            - --no-slots
           ports:
             - name: http
               containerPort: 8080
@@ -67,39 +86,36 @@ spec:
             httpGet:
               path: /health
               port: http
-            initialDelaySeconds: 10
-            periodSeconds: 5
-            failureThreshold: 60
-          livenessProbe:
-            httpGet:
-              path: /health
-              port: http
-            periodSeconds: 10
-            failureThreshold: 3
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 150
           readinessProbe:
             httpGet:
               path: /health
               port: http
             periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          # A restart drops the queue, so it needs a minute of silence.
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
             failureThreshold: 3
           resources:
             limits:
-              memory: 12Gi
+              memory: 2Gi
             requests:
               cpu: 2
-              memory: 12Gi
+              memory: 2Gi
           volumeMounts:
             - name: model
               mountPath: /model-image
               readOnly: true
-            - name: dshm
-              mountPath: /dev/shm
       volumes:
         - name: model
           image:
-            reference: ghcr.io/jomcgi/models/voyageai/voyage-4-nano:jsonmartin-gguf-q8-0
+            reference: ghcr.io/jomcgi/models/voyageai/voyage-4-nano:jsonmartin-gguf-q8-0@sha256:61c01f0f8e61949aa0f5e15f962c62f06a96c7807f2d617b2c6ced3f60dfed9e # ratchet-allow: image-digest (a published model file; no build in this repository pins it)
             pullPolicy: IfNotPresent
-        - name: dshm
-          emptyDir:
-            medium: Memory
-            sizeLimit: "256Mi"
