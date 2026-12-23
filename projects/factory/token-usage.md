@@ -78,7 +78,7 @@ This query adds the kept calls of 24 hours for each atespace:
 ## Records of factory v1
 
 The database `factory_connector` holds the usage of v1 from 2026-11-17 to
-2026-12-15. No program adds usage rows now.
+2026-12-13. No program adds usage rows now.
 
 | Table | Holds |
 | --- | --- |
