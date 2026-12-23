@@ -132,13 +132,11 @@ func run(logger *slog.Logger) error {
 			}
 		}
 		if dsn := cfg.V2Grants.DatabaseURL; dsn != "" {
-			v2DB, err := sql.Open("postgres", dsn)
+			v2DB, err := v2grants.Open(dsn)
 			if err != nil {
-				return errors.New("open v2 grants database")
+				return err
 			}
 			defer v2DB.Close()
-			v2DB.SetMaxOpenConns(8)
-			v2DB.SetMaxIdleConns(2)
 			v2Store := &v2grants.Store{
 				DB:                    v2DB,
 				DefaultEstimateMicros: cfg.V2Grants.DefaultEstimateMicros,

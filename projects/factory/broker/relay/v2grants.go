@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -40,7 +39,8 @@ type V2Reservation struct {
 }
 
 // V2GrantEnforcer integrates factory-broker with factory_v2 durable grants
-// via SECURITY DEFINER functions (FACT-12).
+// via SECURITY DEFINER functions (FACT-12). It limits the time of each of its
+// calls to Postgres.
 type V2GrantEnforcer interface {
 	LookupGrant(ctx context.Context, id actorjwt.Identity) (V2Grant, bool, error)
 	ReserveCall(ctx context.Context, reservationID string, id actorjwt.Identity, provider, model string, estimatedMicros int64) (V2Reservation, error)
@@ -106,8 +106,7 @@ func (g *v2CallGuard) settle(reqCtx context.Context) {
 
 	// Detach from request cancellation so client disconnects still settle
 	// (recording uncertain spend conservatively in Postgres).
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(reqCtx), 5*time.Second)
-	defer cancel()
+	ctx := context.WithoutCancel(reqCtx)
 
 	var (
 		actual    *int64
