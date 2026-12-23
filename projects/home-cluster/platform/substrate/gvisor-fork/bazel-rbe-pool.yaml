@@ -8,7 +8,7 @@
 # headroom so runsc checkpoint never OOMKills the pod) per pod.
 # HorizontalPodAutoscaler keeps 2 warm replicas and bursts up to 8 across
 # dedicated Bazel worker nodes (128 GiB /var/lib/ate each; requests.memory: "7Gi"
-# and requests.cpu: "1500m" automatically place up to 5 pods on a 45 GiB worker
+# and requests.cpu: "1200m" automatically place up to 5 pods on a 45 GiB worker
 # and cap a 29 GiB worker at 3 pods) so queues drain fast without OOM risk or
 # pushing host root disk near the 78% NodeDiskCritical threshold.
 apiVersion: v1
@@ -91,16 +91,17 @@ spec:
               - key: factory.jomcgi.dev/bazel-rbe
                 operator: In
                 values: ["true"]
-    # Request 1500m CPU and 7Gi memory per pod so a 29 GiB worker (after ~5.5 GiB
+    # Request 1200m CPU and 7Gi memory per pod so a 29 GiB worker (after ~5.5 GiB
     # of DaemonSets and NativeLink workers) strictly caps at 3 pods (21 GiB),
-    # while a 45 GiB worker fits up to 5 pods (35 GiB / 7500m) alongside
-    # NativeLink workers (WorkerPool CRD has no podAntiAffinity).
+    # while a 45 GiB worker fits up to 5 pods (35 GiB / 6000m) alongside
+    # NativeLink workers and leaves surge CPU headroom for rolling updates
+    # (WorkerPool CRD has no podAntiAffinity).
     resources:
       limits:
         cpu: "6"
         memory: 12Gi
       requests:
-        cpu: "1500m"
+        cpu: "1200m"
         memory: 7Gi
 ---
 # Scales WorkerPool/bazel-rbe from 2 warm replicas up to 8 (sized by memory
