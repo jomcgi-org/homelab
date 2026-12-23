@@ -12,6 +12,7 @@ load("//bazel/tools/oci:providers.bzl", "oci_image_info")
 # virtual environment. In one layer the second copy is a hard link. rules_py puts
 # a file into the first group that its path matches, and its "interpreter" group
 # also matches a native wheel ("rules_python...x86_64"). So this group is first.
+# Only its position counts, because rules_py sets the pattern of this key again.
 # The pip of the interpreter comes along (1.6 MB).
 _PACKAGES_LAYER = {"packages": "\\\\.runfiles/.*/site-packages"}
 
@@ -130,7 +131,7 @@ def py3_image(name, binary, main = None, root = "/", layer_groups = {}, env = {}
     )
 
     # Verify image config has correct Python runtime environment, and that the
-    # image has each package once.
+    # interpreter layer has no package.
     verified = [
         name + "_image",
         name + "_layers.interpreter.manifest.spec",
