@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -180,6 +181,41 @@ func TestEntityFreshnessFromSnapshot(t *testing.T) {
 	bad := strings.ReplaceAll(snapshot(walkJSON("bad", 57, -4, 1, 0)), `"2026-06-15T06:20:00Z"`, `"yesterday"`)
 	if _, err := Parse([]byte(bad), "bad"); err == nil {
 		t.Fatal("malformed entity timestamp accepted")
+	}
+}
+
+func TestFetchedAtIsTheTimeThatHalfOfTheWalksReach(t *testing.T) {
+	newest := time.Date(2026, 6, 15, 6, 20, 0, 0, time.UTC)
+	older, oldest := newest.Add(-2*time.Hour), newest.Add(-40*time.Hour)
+	var none time.Time
+	for name, tc := range map[string]struct {
+		fetched []time.Time
+		want    time.Time
+	}{
+		"one walk":                    {[]time.Time{newest}, newest},
+		"all from one run":            {[]time.Time{newest, newest, newest}, newest},
+		"one new walk in three":       {[]time.Time{newest, oldest, oldest}, oldest},
+		"half of the walks are new":   {[]time.Time{oldest, newest, oldest, newest}, newest},
+		"one new walk short of half":  {[]time.Time{newest, oldest, newest, oldest, oldest}, oldest},
+		"three runs":                  {[]time.Time{newest, oldest, older}, older},
+		"half have no forecast":       {[]time.Time{none, newest, none, newest}, newest},
+		"most walks have no forecast": {[]time.Time{none, newest, none}, none},
+	} {
+		rows := make([]string, len(tc.fetched))
+		for i, at := range tc.fetched {
+			stamp := "null"
+			if !at.IsZero() {
+				stamp = strconv.Quote(at.Format(time.RFC3339))
+			}
+			rows[i] = strings.Replace(walkJSON(fmt.Sprint(i), 57, -4, 3, 0), `"2026-06-15T06:20:00Z"`, stamp, 1)
+		}
+		ds := mustParse(t, snapshot(rows...))
+		if !ds.FetchedAt.Equal(tc.want) {
+			t.Errorf("%s: fetched at %v, want %v", name, ds.FetchedAt, tc.want)
+		}
+		if want := newest.Add(minHourlyHorizon); !ds.HourlyUntil.Equal(want) {
+			t.Errorf("%s: hourly until %v, want the newest fetch plus the horizon, %v", name, ds.HourlyUntil, want)
+		}
 	}
 }
 

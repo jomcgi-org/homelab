@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -164,8 +165,8 @@ type Meta struct {
 	// are dropped from it, and responses for the same inputs within the hour
 	// are identical.
 	AsOf string `json:"as_of"`
-	// ForecastFetchedAt is the MET Norway fetch time that the writer gives the
-	// snapshot.
+	// ForecastFetchedAt is the MET Norway fetch time of the snapshot: at least
+	// half of its places have a forecast from then or later.
 	ForecastFetchedAt *string  `json:"forecast_fetched_at"`
 	DataVersion       string   `json:"data_version"`
 	MethodURL         string   `json:"method_url"`
@@ -252,24 +253,20 @@ func (s *Service) meta(sky *stars.Dataset, wk *walks.Dataset, now time.Time, sou
 		Sources:     sources,
 	}
 	var versions []string
-	var fetched time.Time
-	older := func(t time.Time) {
-		if !t.IsZero() && (fetched.IsZero() || t.Before(fetched)) {
-			fetched = t
-		}
-	}
+	var fetched []time.Time
 	if sky != nil {
-		versions = append(versions, sky.Version)
-		older(sky.FetchedAt)
+		versions, fetched = append(versions, sky.Version), append(fetched, sky.FetchedAt)
 	}
 	if wk != nil {
-		versions = append(versions, wk.Version)
-		older(wk.FetchedAt)
+		versions, fetched = append(versions, wk.Version), append(fetched, wk.FetchedAt)
 	}
 	m.DataVersion = strings.Join(versions, "|")
-	if !fetched.IsZero() {
-		f := fetched.Format(time.RFC3339)
-		m.ForecastFetchedAt = &f
+	if len(fetched) > 0 {
+		// A snapshot without a time counts as the oldest, and then there is none.
+		if t := slices.MinFunc(fetched, time.Time.Compare); !t.IsZero() {
+			f := t.Format(time.RFC3339)
+			m.ForecastFetchedAt = &f
+		}
 	}
 	return m
 }

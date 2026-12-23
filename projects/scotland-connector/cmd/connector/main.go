@@ -185,7 +185,7 @@ func newApp(cfg config, log *slog.Logger, httpClient *http.Client) (*app, error)
 	}
 	reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 		Name: "scotland_connector_walks_forecast_age_seconds",
-		Help: "Seconds since the newest MET Norway fetch in the live walk snapshot.",
+		Help: "Seconds since the newest MET Norway fetch that at least half of the walks in the live snapshot reach.",
 	}, func() float64 {
 		if wd := ws.Current(); wd != nil && !wd.FetchedAt.IsZero() {
 			return time.Since(wd.FetchedAt).Seconds()

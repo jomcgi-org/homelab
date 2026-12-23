@@ -125,12 +125,14 @@ type Dataset struct {
 	// hill they climb without naming it is missing.
 	HillsInferred bool
 	Walks         []Walk
-	FetchedAt     time.Time
-	Version       string
+	// FetchedAt is the newest fetch time that at least half of the walks reach.
+	// It is zero when fewer have a forecast.
+	FetchedAt time.Time
+	Version   string
 	// HourlyUntil is how far the hourly forecast is known to reach: the later
-	// of FetchedAt plus minHourlyHorizon and the end of the latest hour in the
-	// snapshot. Both are lower bounds, so a daylight hour before it that is
-	// missing failed the default test (version 1) or was never in the data;
+	// of the newest fetch plus minHourlyHorizon and the end of the latest hour
+	// in the snapshot. Both are lower bounds, so a daylight hour before it that
+	// is missing failed the default test (version 1) or was never in the data;
 	// hours after it were never forecast.
 	HourlyUntil time.Time
 	// Skipped counts snapshot rows left out for missing fields, and
@@ -190,7 +192,8 @@ func Parse(body []byte, version string) (*Dataset, error) {
 		if err != nil {
 			return nil, fmt.Errorf("walks: fetched_at %q: %w", *d.FetchedAt, err)
 		}
-		ds.FetchedAt = t.UTC()
+		// One walk can set this time, so it bounds the horizon and no more.
+		ds.HourlyUntil = t.UTC().Add(minHourlyHorizon)
 	}
 	var latest int64
 	for k := range d.Walks {
@@ -275,15 +278,24 @@ func Parse(body []byte, version string) (*Dataset, error) {
 	}
 	slices.Sort(ds.words)
 	ds.words = slices.Compact(ds.words)
-	if !ds.FetchedAt.IsZero() {
-		ds.HourlyUntil = ds.FetchedAt.Add(minHourlyHorizon)
-	}
+	ds.FetchedAt = fetchedAt(ds.Walks)
 	if latest > 0 {
 		if end := time.Unix(latest, 0).UTC().Add(time.Hour); end.After(ds.HourlyUntil) {
 			ds.HourlyUntil = end
 		}
 	}
 	return ds, nil
+}
+
+// fetchedAt is the newest time that at least half of the walks reach. A walk
+// without a forecast has the zero time.
+func fetchedAt(ws []Walk) time.Time {
+	times := make([]time.Time, len(ws))
+	for i := range ws {
+		times[i] = ws[i].ForecastFetchedAt
+	}
+	slices.SortFunc(times, time.Time.Compare)
+	return times[len(times)/2]
 }
 
 // Coverage says how much of a day's daylight the hourly forecast reaches.

@@ -738,7 +738,7 @@
           "forecast_fetched_at": {
             "type": ["string", "null"],
             "format": "date-time",
-            "description": "MET Norway fetch time of the snapshot, the older one when an answer uses two. At least half of the dark-sky sites have a forecast from then or later. Coverage follows the fetch time of each site and walk."
+            "description": "MET Norway fetch time of the snapshot, the older one when an answer uses two. At least half of the dark-sky sites, and of the walks, have a forecast from then or later. Coverage follows the fetch time of each site and walk."
           },
           "data_version": { "type": "string" },
           "method_url": { "type": "string" },

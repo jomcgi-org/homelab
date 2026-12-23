@@ -14,7 +14,7 @@ import (
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/r2"
 )
 
-const walksV1 = `{"schema_version":1,"fetched_at":"2026-10-20T12:20:00+00:00","walks":[{"id":"a","name":"A","url":"https://www.walkhighlands.co.uk/a.shtml","lat":57,"lon":-4,"distance_km":5,"ascent_m":200,"duration_h":2,"hours":[]}]}`
+const walksV1 = `{"schema_version":1,"fetched_at":"2026-10-20T12:20:00+00:00","walks":[{"forecast_fetched_at":"2026-10-20T12:20:00Z","id":"a","name":"A","url":"https://www.walkhighlands.co.uk/a.shtml","lat":57,"lon":-4,"distance_km":5,"ascent_m":200,"duration_h":2,"hours":[]}]}`
 
 func TestWalkStoreKeepsLastGoodSnapshot(t *testing.T) {
 	f := &fakeR2{calls: map[string]int{}, objects: map[string]r2.Object{
@@ -42,7 +42,7 @@ func TestWalkStoreKeepsLastGoodSnapshot(t *testing.T) {
 		t.Fatalf("bad upload err=%v swapped=%v", err, s.Current() != first)
 	}
 	// An R2 outage keeps it too.
-	f.objects["walks.json"] = r2.Object{Body: []byte(strings.Replace(walksV1, `"id":"a"`, `"id":"a","forecast_fetched_at":"invalid"`, 1)), ETag: `"w3"`}
+	f.objects["walks.json"] = r2.Object{Body: []byte(strings.Replace(walksV1, "2026-10-20T12:20:00Z", "invalid", 1)), ETag: `"w3"`}
 	if err := s.Refresh(ctx); err == nil || s.Current() != first {
 		t.Fatalf("bad entity timestamp err=%v swapped=%v", err, s.Current() != first)
 	}
@@ -132,7 +132,7 @@ func TestManifestJoinsSummits(t *testing.T) {
 func TestRefusedHillIndexKeepsTheForecast(t *testing.T) {
 	f := &fakeR2{calls: map[string]int{}, tags: map[string]string{}, objects: map[string]r2.Object{}}
 	publish := func(hour, hills string) (key string) {
-		walks := strings.Replace(walksV1, "2026-10-20T12:20", "2026-10-20T"+hour+":20", 1)
+		walks := strings.ReplaceAll(walksV1, "2026-10-20T12:20", "2026-10-20T"+hour+":20")
 		wk, hk := fmt.Sprintf("walks-%x.json", sha256.Sum256([]byte(walks))), fmt.Sprintf("hills-%x.json", sha256.Sum256([]byte(hills)))
 		f.objects["hikes/latest.json"] = r2.Object{Body: fmt.Appendf(nil, `{"walks":%q,"hills":%q}`, wk, hk), ETag: hour}
 		f.objects["hikes/"+wk] = r2.Object{Body: []byte(walks), ETag: hour}
