@@ -210,6 +210,33 @@ def test_factory_mints_the_token_in_the_renovate_image_before_startup():
     assert init["resources"]["limits"]["memory"] == "128Mi"
 
 
+def test_every_container_uses_the_image_digest():
+    digest = "sha256:" + "0" * 64
+    rendered = subprocess.check_output(
+        [
+            os.environ.get("HELM_BIN", "helm"),
+            "template",
+            "renovate",
+            str(HERE),
+            "--values",
+            str(HERE / "values-factory.yaml"),
+            "--set",
+            f"image.tag=1.2.3,image.digest={digest}",
+        ],
+        text=True,
+    )
+    pods = [
+        doc["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+        for doc in yaml.safe_load_all(rendered)
+        if doc["kind"] == "CronJob"
+    ]
+    assert [
+        container["image"]
+        for pod in pods
+        for container in pod["initContainers"] + pod["containers"]
+    ] == [f"ghcr.io/renovatebot/renovate:1.2.3@{digest}"] * 4
+
+
 def test_factory_weekly_apko_uses_the_app_and_requires_review():
     docs = _render()
     weekly = next(

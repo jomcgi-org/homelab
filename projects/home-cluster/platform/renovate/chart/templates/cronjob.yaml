@@ -51,7 +51,7 @@ spec:
           {{- if $githubApp.enabled }}
           initContainers:
             - name: github-app-token
-              image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}{{ with .Values.image.digest }}@{{ . }}{{ end }}"
+              image: {{ include "renovate.image" . | quote }}
               imagePullPolicy: {{ .Values.image.pullPolicy }}
               command: ["node", "--input-type=module", "--eval"]
               args:
@@ -88,7 +88,7 @@ spec:
               {{- if eq $name "renovate" }}
               {{- include "renovate.container" . | nindent 14 }}
               {{- else }}
-              image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              image: {{ include "renovate.image" . | quote }}
               imagePullPolicy: {{ .Values.image.pullPolicy }}
               args: ["/bin/bash", "/opt/renovate-apko/maintain.sh"]
               env:
