@@ -250,6 +250,12 @@ def test_github_receiver_projects_only_webhook_secret_and_admits_edge() -> None:
     ]
 
 
+def test_github_receiver_has_time_to_send_its_signals() -> None:
+    deploy = _one(_render(), "Deployment", "factory-github-receiver", "factory")
+    # The receiver's stopLinger, stopFinish and signalDrain take up to 260 s.
+    assert deploy["spec"]["template"]["spec"]["terminationGracePeriodSeconds"] == 300
+
+
 @pytest.mark.parametrize("enabled", [False, True])
 @pytest.mark.parametrize("injectable", [False, True])
 def test_homelab_git_token(enabled: bool, injectable: bool) -> None:

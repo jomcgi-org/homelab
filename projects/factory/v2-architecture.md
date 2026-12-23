@@ -217,7 +217,7 @@ stateDiagram-v2
   Idle --> [*]: PR closed, or 24 hours without a signal
 ```
 
-- **Signals are only wakeups:** `review-apply` reads the PR from GitHub again before it reviews and before it publishes. If the receiver cannot reach Temporal within 2 seconds, it only logs the error, and `github-reconcile` finds the PR.
+- **Signals are only wakeups:** `review-apply` reads the PR from GitHub again before it reviews and before it publishes. If Temporal refuses a signal, the receiver sends it again for up to one hour ([repair of a lost signal](ARCHITECTURE.md#state-and-wakeups)).
 - **Shared admission:** reviews before and after the push take the one slot of `reviewer-v2` from one table, so coders cannot starve other PRs. A waiting PR goes first after 600 seconds. A review that does not ask for five minutes loses its place, so a dead one blocks nobody.
 - **Fresh at each publish:** required checks, human gates, approval of the exact head (`FACT-11`) and merge-group checks. A model re-run is a part of a new turn, so a reused review has none.
 - **Reuse:** `candidate_review_v1` stores the findings of a review. It reuses findings only, and never a verdict or an approval. One prompt builder serves both reviews, and it leaves out the PR number, the URL and the pull ref. The two reviews do not share a result yet, because only the work item sets the binding name that `basis_hash` covers.

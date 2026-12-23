@@ -10,12 +10,15 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	_ "github.com/lib/pq"
@@ -260,16 +263,13 @@ func receiverWithBridge(secret []byte, repos map[int64]bool, save saveFunc, brid
 		// not retry, and the receipt makes a redelivery a no-op.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
 		defer cancel()
-		if save(ctx, source, id, p.Repository.ID, kind, f) != nil {
+		err = save(ctx, source, id, p.Repository.ID, kind, f)
+		// A review reads GitHub again, so an event that was not stored still wakes it.
+		bridge.notify(ctx, kind, id, p)
+		if err != nil {
+			log.Printf("delivery not stored: event=%s delivery=%s: %v", kind, id, err)
 			w.WriteHeader(503)
 			return
-		}
-		if bridge != nil {
-			sigCtx, sigCancel := context.WithTimeout(context.WithoutCancel(r.Context()), temporalSignalTimeout)
-			if err := bridge.notify(sigCtx, kind, id, p); err != nil {
-				log.Printf("temporal bridge signal failed: event=%s delivery=%s err=%v", kind, id, err)
-			}
-			sigCancel()
 		}
 		w.WriteHeader(204)
 	}
@@ -385,6 +385,32 @@ func newServer(handler http.Handler) *http.Server {
 	return &http.Server{Addr: ":8080", Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 45 * time.Second}
 }
 
+// With signalDrain these stay under the terminationGracePeriodSeconds of the chart.
+const (
+	stopLinger = 5 * time.Second  // the edge proxy still sends deliveries to a stopping pod
+	stopFinish = 15 * time.Second // for the deliveries in flight
+)
+
+// serve answers until SIGTERM. It then takes deliveries for stopLinger more,
+// finishes the ones in flight and waits for their signals, because GitHub does not
+// resend a delivery.
+func serve(server *http.Server, l net.Listener, bridge *temporalBridge) error {
+	stopping, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop() // last, because a second SIGTERM must not end the wait for the signals
+	defer bridge.Close()
+	failed := make(chan error, 1)
+	go func() { failed <- server.Serve(l) }()
+	select {
+	case err := <-failed:
+		return err
+	case <-stopping.Done():
+	}
+	time.Sleep(stopLinger)
+	ctx, cancel := context.WithTimeout(context.Background(), stopFinish)
+	defer cancel()
+	return server.Shutdown(ctx)
+}
+
 func main() {
 	secret := mounted("/etc/factory-github-webhook", "webhook-secret")
 	repos := map[int64]bool{}
@@ -398,13 +424,18 @@ func main() {
 	// Saves serialize on one advisory lock, so a few connections serve a
 	// burst. The factory_webhook role allows 18: 3 for each of up to 6 pods.
 	db.SetMaxOpenConns(3)
+	// A stopping pod waits for minutes, and must leave its share to the new one.
+	db.SetConnMaxIdleTime(10 * time.Second)
 	bridge, err := newTemporalBridgeFromEnv(openPRs(db))
 	if err != nil {
 		log.Fatalf("temporal bridge configuration failed: %v", err)
 	}
-	if bridge != nil {
-		defer bridge.Close()
-	}
 	server := newServer(receiverWithBridge(secret, repos, store(db), bridge))
-	log.Fatal(server.ListenAndServe())
+	l, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := serve(server, l, bridge); err != nil {
+		log.Fatal(err)
+	}
 }

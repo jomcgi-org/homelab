@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -14,11 +15,13 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -37,11 +40,12 @@ type recordedSignal struct {
 }
 
 type fakeSignalStarter struct {
-	mu      sync.Mutex
-	calls   []recordedSignal
-	failErr error
-	closed  bool
-	onCall  func(ctx context.Context)
+	mu           sync.Mutex
+	calls        []recordedSignal
+	hangs        bool // a call gets no answer
+	refuses      bool
+	closed       bool
+	calledClosed bool // a signal came after Close
 }
 
 func (f *fakeSignalStarter) SignalWithStartWorkflow(
@@ -53,10 +57,8 @@ func (f *fakeSignalStarter) SignalWithStartWorkflow(
 	workflow any,
 	workflowArgs ...any,
 ) (client.WorkflowRun, error) {
-	if f.onCall != nil {
-		f.onCall(ctx)
-	}
 	f.mu.Lock()
+	f.calledClosed = f.calledClosed || f.closed
 	f.calls = append(f.calls, recordedSignal{
 		WorkflowID:   workflowID,
 		SignalName:   signalName,
@@ -65,12 +67,15 @@ func (f *fakeSignalStarter) SignalWithStartWorkflow(
 		Workflow:     workflow,
 		WorkflowArgs: append([]any(nil), workflowArgs...),
 	})
-	err := f.failErr
+	hangs, refuses := f.hangs, f.refuses
 	f.mu.Unlock()
-	if err != nil {
-		return nil, err
+	if refuses {
+		return nil, errRefused
 	}
-	return nil, nil
+	if hangs {
+		<-ctx.Done()
+	}
+	return nil, ctx.Err()
 }
 
 func (f *fakeSignalStarter) Close() {
@@ -321,26 +326,14 @@ func TestTemporalBridgeEventRouting(t *testing.T) {
 				}
 			}`,
 			wantSave:        true,
-			wantWorkflowIDs: []string{"pr-review/jomcgi-org/homelab/9316"},
-			wantSignals: []PRReviewSignal{{
-				HeadSHA:        "",
-				DeliveryID:     deliveryID,
-				EventKind:      "merge_group",
-				Action:         "destroyed",
-				MergeGroupHead: "",
-			}},
-			wantInputs: []PRReviewInput{{
-				Owner:    "jomcgi-org",
-				Repo:     "homelab",
-				PRNumber: 9316,
-				HeadSHA:  "",
-			}},
+			wantWorkflowIDs: nil,
+			wantSignals:     nil,
 		},
 		{
 			name:  "merge_group_non_matching_ref",
 			event: "merge_group",
 			body: `{
-				"action":"destroyed",
+				"action":"checks_requested",
 				"repository":{"id":9,"full_name":"jomcgi-org/homelab"},
 				"merge_group":{
 					"base_ref":"refs/heads/main",
@@ -482,19 +475,15 @@ func TestTemporalBridgeEventRouting(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			body := strings.ReplaceAll(tc.body, "HEAD", headSHA)
 			fake := &fakeSignalStarter{}
-			bridge := &temporalBridge{
-				client:    fake,
-				taskQueue: defaultTemporalReviewTaskQueue,
-				prs: func(ctx context.Context, repo int64, head string) ([]prRef, error) {
-					if _, ok := ctx.Deadline(); !ok {
-						t.Error("the lookup has no time limit")
-					}
-					if repo != 9 || head != headSHA {
-						return nil, nil
-					}
-					return []prRef{{Number: 303}}, nil
-				},
-			}
+			bridge := newBridge(fake, defaultTemporalReviewTaskQueue, func(ctx context.Context, repo int64, head string) ([]prRef, error) {
+				if _, ok := ctx.Deadline(); !ok {
+					t.Error("the lookup has no time limit")
+				}
+				if repo != 9 || head != headSHA {
+					return nil, nil
+				}
+				return []prRef{{Number: 303}}, nil
+			})
 			saved := false
 			h := receiverWithBridge(secret, repos, func(context.Context, int64, string, int64, string, fact) error {
 				saved = true
@@ -507,6 +496,8 @@ func TestTemporalBridgeEventRouting(t *testing.T) {
 			req.Header.Set("X-GitHub-Event", tc.event)
 			w := httptest.NewRecorder()
 			h(w, req)
+			bridge.Close()
+			slices.SortFunc(fake.calls, func(a, b recordedSignal) int { return strings.Compare(a.WorkflowID, b.WorkflowID) })
 
 			if w.Code != http.StatusNoContent {
 				t.Fatalf("status = %d, want %d", w.Code, http.StatusNoContent)
@@ -568,67 +559,34 @@ func TestBuildReviewSignalsRejectsNonPRIssueCommentDirectly(t *testing.T) {
 	}
 }
 
-func TestTemporalBridgeTransientErrorStillReturns2xxAndRunsAfterSave(t *testing.T) {
-	const headSHA = "abcdefabcdefabcdefabcdefabcdefabcdefabcd"
-	body := `{"action":"opened","repository":{"id":9,"full_name":"jomcgi-org/homelab"},"pull_request":{"number":15,"state":"open","head":{"sha":"` + headSHA + `"},"base":{"ref":"main"},"updated_at":"2026-12-14T00:00:00Z"}}`
+// A review reads GitHub again, so a lost row must not cost the review.
+func TestPostgresFailureStillSignals(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	const delivery = "11111111-2222-3333-4444-555555555557"
+	body := `{"action":"opened","repository":{"id":9,"full_name":"jomcgi-org/homelab"},"pull_request":{"number":15,"state":"open","head":{"sha":"` + strings.Repeat("a", 40) + `"},"base":{"ref":"main"},"updated_at":"2026-12-14T00:00:00Z"}}`
 	secret := []byte("secret")
-
-	var order []string
-	var deadlineSet bool
-	fake := &fakeSignalStarter{
-		failErr: errors.New("temporal frontend unavailable"),
-		onCall: func(ctx context.Context) {
-			order = append(order, "temporal")
-			_, deadlineSet = ctx.Deadline()
-		},
-	}
-	bridge := &temporalBridge{client: fake, taskQueue: defaultTemporalReviewTaskQueue}
-	h := receiverWithBridge(secret, map[int64]bool{9: true}, func(context.Context, int64, string, int64, string, fact) error {
-		order = append(order, "postgres")
-		return nil
-	}, bridge)
-
-	req := httptest.NewRequest(http.MethodPost, "/webhooks/github", strings.NewReader(body))
-	req.Header.Set("X-Hub-Signature-256", signWebhook(secret, body))
-	req.Header.Set("X-GitHub-Delivery", "11111111-2222-3333-4444-555555555556")
-	req.Header.Set("X-GitHub-Event", "pull_request")
-	w := httptest.NewRecorder()
-	h(w, req)
-
-	if w.Code != http.StatusNoContent {
-		t.Fatalf("webhook status on Temporal failure = %d, want %d", w.Code, http.StatusNoContent)
-	}
-	if len(order) != 2 || order[0] != "postgres" || order[1] != "temporal" {
-		t.Fatalf("expected save before signal, got order %v", order)
-	}
-	if !deadlineSet {
-		t.Fatal("expected bounded timeout deadline on Temporal signal context")
-	}
-}
-
-func TestTemporalBridgeSkippedWhenPostgresSaveFails(t *testing.T) {
-	const headSHA = "abcdefabcdefabcdefabcdefabcdefabcdefabcd"
-	body := `{"action":"opened","repository":{"id":9,"full_name":"jomcgi-org/homelab"},"pull_request":{"number":15,"state":"open","head":{"sha":"` + headSHA + `"},"base":{"ref":"main"},"updated_at":"2026-12-14T00:00:00Z"}}`
-	secret := []byte("secret")
-
 	fake := &fakeSignalStarter{}
-	bridge := &temporalBridge{client: fake, taskQueue: defaultTemporalReviewTaskQueue}
+	bridge := newBridge(fake, defaultTemporalReviewTaskQueue, nil)
 	h := receiverWithBridge(secret, map[int64]bool{9: true}, func(context.Context, int64, string, int64, string, fact) error {
 		return errors.New("postgres unavailable")
 	}, bridge)
-
 	req := httptest.NewRequest(http.MethodPost, "/webhooks/github", strings.NewReader(body))
 	req.Header.Set("X-Hub-Signature-256", signWebhook(secret, body))
-	req.Header.Set("X-GitHub-Delivery", "11111111-2222-3333-4444-555555555557")
+	req.Header.Set("X-GitHub-Delivery", delivery)
 	req.Header.Set("X-GitHub-Event", "pull_request")
 	w := httptest.NewRecorder()
 	h(w, req)
-
+	bridge.Close()
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want %d", w.Code, http.StatusServiceUnavailable)
 	}
-	if len(fake.calls) != 0 {
-		t.Fatalf("expected zero Temporal signals when Postgres save fails, got %d", len(fake.calls))
+	if len(fake.calls) != 1 || fake.calls[0].WorkflowID != "pr-review/jomcgi-org/homelab/15" {
+		t.Fatalf("signals = %+v, want one for PR 15", fake.calls)
+	}
+	if want := "delivery not stored: event=pull_request delivery=" + delivery + ": postgres unavailable"; !strings.Contains(logged.String(), want) {
+		t.Fatalf("log = %q, want %q", logged.String(), want)
 	}
 }
 
@@ -642,9 +600,7 @@ func TestTemporalBridgeDisabledWhenAddressEmpty(t *testing.T) {
 		t.Fatalf("expected nil bridge when TEMPORAL_ADDRESS is empty, got %+v", bridge)
 	}
 	// Calling methods on a nil bridge must be safe no-ops.
-	if err := bridge.notify(context.Background(), "pull_request", "11111111-2222-3333-4444-555555555558", payload{}); err != nil {
-		t.Fatalf("nil bridge notify err = %v", err)
-	}
+	bridge.notify(context.Background(), "pull_request", "11111111-2222-3333-4444-555555555558", payload{})
 	bridge.Close()
 }
 
@@ -656,15 +612,17 @@ func TestTemporalBridgeFromEnvKeepsTheLookup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bridge.Close()
+	bridge.client.Close()
 	fake := &fakeSignalStarter{}
 	bridge.client = fake
 	var p payload
 	if err := json.Unmarshal([]byte(statusBody("abcdefabcdefabcdefabcdefabcdefabcdefabcd", "success")), &p); err != nil {
 		t.Fatal(err)
 	}
-	if err := bridge.notify(t.Context(), "status", "11111111-2222-3333-4444-555555555559", p); err != nil || len(fake.calls) != 1 {
-		t.Fatalf("notify: %v, %d signals", err, len(fake.calls))
+	bridge.notify(t.Context(), "status", "11111111-2222-3333-4444-555555555559", p)
+	bridge.Close()
+	if len(fake.calls) != 1 {
+		t.Fatalf("%d signals", len(fake.calls))
 	}
 }
 

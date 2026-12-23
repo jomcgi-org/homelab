@@ -767,18 +767,20 @@ stale or repeated delivery costs one read ([Merge authority](#merge-authority)).
   commit and ID, and a status by commit, context and creator. The receiver
   ignores an older version of a fact. A failed transaction removes the
   receipt too, so a manual redelivery works.
-- **Wakeup.** After the commit, the receiver calls `SignalWithStart` for the
-  workflow `pr-review/{owner}/{repo}/{pr}`, with a limit of 2 seconds. It
-  does this for PR, review, PR comment, check and merge group events. The
-  events of the reviewer App itself wake nothing. A final `status`, such as
-  `pr-checks`, names no PR. The receiver finds the open PRs with that head in
-  the stored facts, and wakes only a review that waits for CI.
-- **Repair.** If Temporal does not answer, the receiver logs the error and
-  still answers 204. The pass `github-reconcile` reads the open PRs and the
-  merge queue every 10 minutes. It repairs a lost new head, a wait for
-  `pr-checks`, a failed review run and a merge group without its check. It does
-  not see an approval, a comment, a label or a draft that is ready now, so
-  redeliver such a lost event by hand.
+- **Wakeup.** After the write, the receiver calls `SignalWithStart` for the
+  workflow `pr-review/{owner}/{repo}/{pr}`, also when the write failed. It
+  does this for PR, review, PR comment and check events, and for a requested
+  merge group. The events of the reviewer App itself wake nothing. A final
+  `status`, such as `pr-checks`, names no PR. The receiver finds the open PRs
+  with that head in the stored facts, and wakes only a review that waits for CI.
+- **Repair.** The answer to GitHub does not wait for Temporal. The receiver
+  repeats a refused signal for up to one hour, and a stopping pod does so for up
+  to 4 minutes. A late signal costs at most one more turn of the review. The
+  receiver logs each signal that it gives up. The pass `github-reconcile` reads
+  the open PRs and the merge queue every 10 minutes. It repairs a lost new head,
+  a wait for `pr-checks`, a failed review run and a merge group without its
+  check. It does not see an approval, a comment, a label or a draft that is
+  ready now, so redeliver such a lost event by hand.
 - **Readers of the facts.** The receiver reads the PR facts to find the PRs of a
   `status`. No other running program reads the stored facts. The view
   `factory_private.step_in` (HOME-1789) uses them, and only v1 read that view.
