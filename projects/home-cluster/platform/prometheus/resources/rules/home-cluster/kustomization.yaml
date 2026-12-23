@@ -22,6 +22,7 @@ configMapGenerator:
       - nodes.yml
       - otel.yml
       - prometheus.yml
+      - recovery-jobs.yml
       - relay.yml
       - scrape.yml
       - workloads.yml

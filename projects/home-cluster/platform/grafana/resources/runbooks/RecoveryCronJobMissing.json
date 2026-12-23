@@ -1,0 +1,13 @@
+{
+  "graph": "count(kube_cronjob_created{namespace=~@namespace,cronjob=~@cronjob}) or vector(0)",
+  "check": "count(kube_cronjob_created{namespace=~@namespace,cronjob=~@cronjob}) or vector(0)",
+  "condition": "ge",
+  "limit": 1,
+  "steps": "1. Check that the CronJob is gone.\nkubectl -n {namespace} get cronjob {cronjob}\n\n2. If it exists, kube-state-metrics cannot read CronJobs. Read its log.\n\n3. If it is gone, find the commit or the Argo CD sync that removed it, and restore it.\n\n4. If it was removed on purpose, remove it from the list in recovery-jobs.yml.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/recovery-jobs.md"
+    }
+  ]
+}
