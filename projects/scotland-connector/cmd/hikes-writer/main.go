@@ -249,7 +249,6 @@ func run(mode string) error {
 			}
 		}
 	case "refresh":
-		restoreLost(&data)
 		if refreshed = refresh(ctx, data.Walks, now); refreshed == 0 {
 			return fmt.Errorf("no successful forecasts")
 		}
