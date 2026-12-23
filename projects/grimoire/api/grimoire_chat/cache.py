@@ -94,8 +94,9 @@ def scope_for(campaign_id: str, app_user_id: str) -> str:
 def context_fingerprint(passages: Iterable) -> str:
     """Stable hash of the retrieved context a turn was grounded on."""
     digest = hashlib.sha256()
-    # Separate opening turns from legacy entries that could contain follow-up answers.
-    digest.update(b"opening-turn-v1\x00")
+    # Version 1 entries can hold an answer that the endpoint cut, and older entries
+    # can hold a follow-up answer.
+    digest.update(b"opening-turn-v2\x00")
     for passage in passages:
         for part in (passage.kind, passage.ref_id, passage.title, passage.text):
             digest.update((part or "").encode("utf-8"))

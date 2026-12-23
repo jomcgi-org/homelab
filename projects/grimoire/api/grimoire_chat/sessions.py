@@ -98,6 +98,7 @@ def append_message(
     content: str,
     tokens: int = 0,
     touched: list | None = None,
+    note: dict | None = None,
 ) -> ChatMessage:
     """Persist a single transcript message under the session.
 
@@ -105,13 +106,17 @@ def append_message(
     the corpus passages/entities it touched); it defaults to empty for user
     turns. Stored so the transcript can render the same grounding chips as the
     live turn.
+
+    ``note`` holds facts about an answer: the id of its ``question``, and
+    ``finished``, which is False when the endpoint cut the answer. They are kept
+    next to the grants in the first entry of ``touched``.
     """
     message = ChatMessage(
         session_id=session.id,
         role=role,
         content=content,
         tokens=tokens,
-        touched=[{"history_scope": history_scope}, *(touched or [])],
+        touched=[{"history_scope": history_scope, **(note or {})}, *(touched or [])],
     )
     db.add(message)
     db.commit()
@@ -124,13 +129,16 @@ def record_turn(
     session: ChatSession,
     *,
     tokens: int,
+    turns: int = 1,
 ) -> None:
     """Bump the per-session counters after a completed turn.
 
     One turn increments turn_count by one and adds the turn's token spend to
-    total_tokens. last_seen_at is refreshed so the TTL tracks activity.
+    total_tokens. A reply without text costs tokens and is not a turn, so its
+    caller passes ``turns=0``. last_seen_at is refreshed so the TTL tracks
+    activity.
     """
-    session.turn_count += 1
+    session.turn_count += turns
     session.total_tokens += tokens
     session.last_seen_at = utc_now()
     db.add(session)
@@ -202,8 +210,8 @@ async def compact_if_needed(
     everything older than the recent tail is summarised via ``summarize`` (which
     calls inference under the in-flight slot the caller already holds), the new summary
     is persisted to ``session.rolling_summary``, and only the recent tail is
-    returned. Below the trigger the existing summary and full transcript pass
-    through unchanged.
+    returned. Below the trigger, and when ``summarize`` returns no text, the
+    existing summary and full transcript pass through unchanged.
 
     ``transcript`` is the history BEFORE the current user message; the new
     message is appended to the model context by the caller, not here.
@@ -238,6 +246,9 @@ async def compact_if_needed(
     recent = transcript[-keep:] if keep else []
 
     new_summary = await summarize(summary, older)
+    if not new_summary:
+        # The older turns stay in the context. The next turn tries again.
+        return summary, transcript
     session.rolling_summary = prefix + new_summary
     session.last_seen_at = utc_now()
     db.add(session)
