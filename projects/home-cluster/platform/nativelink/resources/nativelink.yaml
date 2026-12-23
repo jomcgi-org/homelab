@@ -105,6 +105,39 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       terminationGracePeriodSeconds: 30
+      initContainers:
+        # One-shot cache flush after splitting PR and trusted worker pools
+        # (HOME-2495): removes any CAS/AC entries written before verify_hash and
+        # trusted/PR pool isolation were live, then writes a marker so subsequent
+        # restarts preserve the verified cache.
+        - name: flush-pre-isolation-cache
+          image: gcr.io/flame-public/rbe-ubuntu22-04@sha256:c5bd51bd7e4a40cdd8bce5a7afb8f292a02c395b7a7c0e82e1ad745cb665f9c0
+          command:
+            - /bin/sh
+            - -eu
+            - -c
+            - |
+              if [ ! -f /var/lib/nativelink/.isolated-v1 ]; then
+                rm -rf /var/lib/nativelink/ac /var/lib/nativelink/cas
+                mkdir -p /var/lib/nativelink/ac/content /var/lib/nativelink/ac/tmp \
+                         /var/lib/nativelink/cas/content /var/lib/nativelink/cas/tmp
+                touch /var/lib/nativelink/.isolated-v1
+              fi
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/nativelink
       containers:
         - name: nativelink
           image: ghcr.io/tracemachina/nativelink:v1.10.3@sha256:fcb230e76326cd56456be8b82b5d48792e1e958b7455736121b363b811f3ac51

@@ -163,15 +163,19 @@ def test_network_policies_isolate_pr_workers_from_trusted_ac_and_scheduler(rende
             )
         ]
 
-    # :50052 (writable AC + TRUSTED_SCHEDULER) must never admit PR workers.
+    # :50052 (writable AC + TRUSTED_SCHEDULER) must admit only trusted workers
+    # and atenet-egress (never PR workers or generic nativelink-client pods).
     port_50052 = _ingress_rules_for_port("50052")
     assert len(port_50052) == 1
-    assert {"matchLabels": {"app.kubernetes.io/name": "nativelink-worker"}} not in (
-        port_50052[0]["fromEndpoints"]
-    )
-    assert {"matchLabels": {"app.kubernetes.io/name": "nativelink-worker-trusted"}} in (
-        port_50052[0]["fromEndpoints"]
-    )
+    assert port_50052[0]["fromEndpoints"] == [
+        {"matchLabels": {"app.kubernetes.io/name": "nativelink-worker-trusted"}},
+        {
+            "matchLabels": {
+                "k8s:io.kubernetes.pod.namespace": "ate-system",
+                "app": "atenet-egress",
+            }
+        },
+    ]
 
     # :50061 (TRUSTED_SCHEDULER WorkerApi) admits trusted workers only.
     port_50061 = _ingress_rules_for_port("50061")
@@ -228,6 +232,15 @@ def test_network_policies_isolate_pr_workers_from_trusted_ac_and_scheduler(rende
             ],
         }
     ]
+
+
+def test_server_flushes_pre_isolation_cache_once(rendered):
+    server = _by_kind_name(rendered)["StatefulSet", "nativelink"]
+    inits = server["spec"]["template"]["spec"].get("initContainers", [])
+    flush = next(c for c in inits if c["name"] == "flush-pre-isolation-cache")
+    script = " ".join(flush["command"])
+    assert "/var/lib/nativelink/.isolated-v1" in script
+    assert "rm -rf /var/lib/nativelink/ac /var/lib/nativelink/cas" in script
 
 
 def test_worker_init_container_forces_overwrite_on_restart(rendered):
