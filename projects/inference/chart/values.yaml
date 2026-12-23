@@ -1,5 +1,8 @@
 factory-library:
   namespacePolicy:
     hard:
-      requests.memory: 12Gi
-      limits.memory: 12Gi
+      # Room for two pods. The pod on a lost node still counts when its
+      # replacement starts, and each refusal doubles the wait for the next try.
+      requests.cpu: "4"
+      requests.memory: 4Gi
+      limits.memory: 4Gi
