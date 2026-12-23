@@ -439,6 +439,12 @@ def test_a_malformed_stored_narration_does_not_stop_the_index(harness, body):
     assert event_text(event(harness, "narration", body)).startswith("## Session update")
 
 
+def test_a_preview_names_no_linked_entity(harness):
+    """A narration without a text shows its other fields."""
+    row = event(harness, "narration", {"entity_ids": [str(uuid4())], "mood": "calm"})
+    assert event_text(row) == "## Session update\n\n**Mood:** calm"
+
+
 @pytest.mark.parametrize("change", ["retract", "ooc", "action", "delete", "kind"])
 def test_job_removes_existing_event_vectors_when_source_changes(
     harness, monkeypatch, change
