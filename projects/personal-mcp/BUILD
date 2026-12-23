@@ -7,6 +7,7 @@ go_library(
         "campaigns.go",
         "ha.go",
         "mcp.go",
+        "policy.go",
         "redact.go",
     ],
     importpath = "github.com/jomcgi/homelab/projects/personal-mcp",
@@ -22,6 +23,7 @@ go_test(
     srcs = [
         "campaigns_test.go",
         "personal_mcp_test.go",
+        "policy_test.go",
     ],
     embed = [":personal-mcp"],
     deps = ["//projects/factory/broker/actorjwt"],

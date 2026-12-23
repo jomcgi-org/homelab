@@ -10,3 +10,9 @@ invariants:
   - projects/personal-mcp/cmd/personal-mcp/main.go
   test: //projects/personal-mcp/chart:chart_test
   state: live
+- id: HOME-2527-1
+  statement: personal-mcp returns or counts a Home Assistant entity or attribute only when its sharing policy lists it.
+  mechanism:
+  - projects/personal-mcp/policy.go
+  test: //projects/personal-mcp:personal-mcp_test
+  state: live

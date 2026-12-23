@@ -1,12 +1,16 @@
 package personalmcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -220,11 +224,27 @@ func TestRedactSecretShapes(t *testing.T) {
 		"password=correct-horse-battery",
 		"/api/camera_proxy/camera.hall?token=abcdef0123456789abcdef0123456789",
 		"token " + "Zx8Qp2Lm7Rt4Vb9Nc1Kd6Hs3Jf5Gw0Ye",
+		"Basic " + "dXNlcjpwYXNz",
+		"Basic " + "dXNlcjpwYXNzd29yZA==",
+		"basic " + "abcdefg1",
+		"basic " + "abcdefg=",
+		"psk=" + "sample-words",
+		"passcode: " + "sample7x",
+		"passphrase=" + "sample-words",
+		strings.Repeat("0a1b", 8),
+		strings.Repeat("0A1B", 16),
+		"id-" + strings.Repeat("0a1b", 8),
 	}
 	for _, s := range secrets {
 		got := Redact("before " + s + " after")
-		if !strings.Contains(got, Redacted) {
+		if !strings.Contains(got, Redacted) || strings.Contains(got, s) {
 			t.Errorf("Redact(%q) = %q, want redaction", s, got)
+		}
+	}
+	// After an Authorization key, a token can also look like a word.
+	for _, header := range []string{"Basic sampletoken", "basic sample", "Bearer sample"} {
+		if got := Redact("Authorization: " + header); strings.Contains(got, "sample") {
+			t.Errorf("Redact keeps the token of %q: %q", header, got)
 		}
 	}
 
@@ -234,11 +254,56 @@ func TestRedactSecretShapes(t *testing.T) {
 		"20.5 °C",
 		"battery=85",
 		"fault_status=none",
+		"Basic thermostat",
+		"Basic Thermostat, hall",
+		"123e4567-e89b-12d3-a456-426614174000",
 	}
 	for _, s := range plain {
 		if got := Redact(s); got != s {
 			t.Errorf("Redact(%q) = %q, want unchanged", s, got)
 		}
+	}
+}
+
+func TestRedactValueReplacesSecretNamedKeys(t *testing.T) {
+	for _, key := range []string{"access_token", "code", "door_pin", "guest_passphrase", "passcode", "wifi psk", "webhook_id", "Password"} {
+		for _, value := range []any{"correct horse", 1234.0, true, []any{"one", 2.0}, map[string]any{"value": "one"}} {
+			got := RedactValue(map[string]any{key: value})
+			if !reflect.DeepEqual(got, map[string]any{key: Redacted}) {
+				t.Errorf("%s: %v becomes %v, want %s", key, value, got, Redacted)
+			}
+		}
+	}
+	for _, plain := range []map[string]any{
+		{"shopping": 3.0, "decoder": "on", "barcode": "one", "spinning": true, "zigbee_codec": "one"},
+		{"pin": nil, "code": ""},
+	} {
+		want := maps.Clone(plain)
+		if got := RedactValue(plain); !reflect.DeepEqual(got, want) {
+			t.Errorf("RedactValue = %v, want %v unchanged", got, want)
+		}
+	}
+}
+
+func TestHomeAssistantErrorBodyIsDropped(t *testing.T) {
+	const body = "Backup of the sample house runs until noon."
+	ha := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, body, http.StatusServiceUnavailable)
+	}))
+	defer ha.Close()
+	var log bytes.Buffer
+	h := &Handler{
+		Reader:   &Reader{BaseURL: ha.URL, Token: "ha-test-token"},
+		Verifier: stubVerifier{},
+		Log:      slog.New(slog.NewTextHandler(&log, nil)),
+	}
+	rec := callMCP(t, h, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"home_faults"}}`, nil)
+	text, isErr := decodeToolCall(t, rec)
+	if !isErr || text != "Home Assistant HTTP 503" {
+		t.Errorf("isError = %v, text = %q, want the status and nothing else", isErr, text)
+	}
+	if !strings.Contains(log.String(), "status=503") || strings.Contains(log.String(), "Backup") {
+		t.Errorf("log = %q, want the status without the body", log.String())
 	}
 }
 
@@ -248,12 +313,11 @@ func TestHomeStateToolAndRedaction(t *testing.T) {
 			EntityID: "climate.0xa4c13805e32c55b5",
 			State:    "heat",
 			Attributes: map[string]any{
-				"friendly_name":       "Living room sofa",
+				"friendly_name":       "Living room sofa, Bearer " + "topSecretBearerValue98765",
 				"current_temperature": 19.5,
 				"temperature":         20.0,
 				"hvac_action":         "heating",
 				"access_token":        "super-secret-ha-token-value",
-				"note":                "Bearer " + "topSecretBearerValue98765",
 				"entity_picture":      "/api/camera_proxy/x?token=deadbeef",
 				"supported_features":  409,
 			},
@@ -266,13 +330,6 @@ func TestHomeStateToolAndRedaction(t *testing.T) {
 				"friendly_name":       "Living room sofa battery",
 				"device_class":        "battery",
 				"unit_of_measurement": "%",
-			},
-		},
-		{
-			EntityID: "light.bedroom_twilight",
-			State:    "off",
-			Attributes: map[string]any{
-				"friendly_name": "Bedroom Twilight",
 			},
 		},
 	}
@@ -293,9 +350,6 @@ func TestHomeStateToolAndRedaction(t *testing.T) {
 		if strings.Contains(text, "super-secret-ha-token-value") || strings.Contains(text, "topSecretBearerValue98765") {
 			t.Fatalf("secret leaked in response: %s", text)
 		}
-		if strings.Contains(text, "entity_picture") || strings.Contains(text, "supported_features") {
-			t.Errorf("noisy attributes were not stripped: %s", text)
-		}
 		var res HomeStateResult
 		if err := json.Unmarshal([]byte(text), &res); err != nil {
 			t.Fatalf("unmarshal HomeStateResult: %v", err)
@@ -303,11 +357,8 @@ func TestHomeStateToolAndRedaction(t *testing.T) {
 		if res.TotalMatched != 1 || res.Returned != 1 || res.Truncated {
 			t.Fatalf("counts = %+v, want 1/1/false", res)
 		}
-		if res.Entities[0].Attributes["access_token"] != Redacted {
-			t.Errorf("access_token = %v, want %s", res.Entities[0].Attributes["access_token"], Redacted)
-		}
-		if res.Entities[0].Attributes["note"] != "Bearer "+Redacted {
-			t.Errorf("note = %v, want Bearer %s", res.Entities[0].Attributes["note"], Redacted)
+		if got, want := res.Entities[0].Attributes["friendly_name"], "Living room sofa, Bearer "+Redacted; got != want {
+			t.Errorf("friendly_name = %v, want %s", got, want)
 		}
 	})
 
@@ -327,7 +378,7 @@ func TestHomeStateToolAndRedaction(t *testing.T) {
 	})
 
 	t.Run("filter by exact entity_id", func(t *testing.T) {
-		rec := callMCP(t, h, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"home_state","arguments":{"entity_id":"light.bedroom_twilight"}}}`, nil)
+		rec := callMCP(t, h, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"home_state","arguments":{"entity_id":"climate.0xa4c13805e32c55b5"}}}`, nil)
 		text, isErr := decodeToolCall(t, rec)
 		if isErr {
 			t.Fatalf("unexpected tool error: %s", text)
@@ -336,7 +387,7 @@ func TestHomeStateToolAndRedaction(t *testing.T) {
 		if err := json.Unmarshal([]byte(text), &res); err != nil {
 			t.Fatalf("unmarshal: %v", err)
 		}
-		if res.Returned != 1 || res.Entities[0].EntityID != "light.bedroom_twilight" {
+		if res.Returned != 1 || res.Entities[0].EntityID != "climate.0xa4c13805e32c55b5" {
 			t.Errorf("got %+v", res)
 		}
 	})
@@ -390,10 +441,11 @@ func TestHeatingStatusTool(t *testing.T) {
 			},
 		},
 		{
-			EntityID: "input_boolean.heating_boost",
-			State:    "on",
+			EntityID: "sensor.0x00158d0001a2b3c4_battery",
+			State:    "90",
 			Attributes: map[string]any{
-				"friendly_name": "Heating boost",
+				"friendly_name": "Boiler cupboard battery",
+				"device_class":  "battery",
 			},
 		},
 		{
@@ -431,13 +483,10 @@ func TestHeatingStatusTool(t *testing.T) {
 	if sofa.CurrentTemperature == nil || *sofa.CurrentTemperature != 18.4 {
 		t.Errorf("current_temperature = %v, want 18.4", sofa.CurrentTemperature)
 	}
-	if sofa.Temperature == nil || *sofa.Temperature != 20.0 {
-		t.Errorf("temperature = %v, want 20.0", sofa.Temperature)
-	}
 	if sofa.Battery != "76" || sofa.FaultStatus != "none" {
 		t.Errorf("linked valve sensors = battery:%q fault:%q, want 76/none", sofa.Battery, sofa.FaultStatus)
 	}
-	// Helpers should include the valve sensors and heating_boost, not light.kitchen_ceiling.
+	// Helpers should include the valve sensors and the boiler cupboard, not light.kitchen_ceiling.
 	if len(res.Helpers) != 3 {
 		t.Fatalf("helpers = %+v, want 3 entries", res.Helpers)
 	}
@@ -456,9 +505,9 @@ func TestHomeFaultsTool(t *testing.T) {
 			Attributes: map[string]any{"friendly_name": "Bedroom"},
 		},
 		{
-			EntityID:   "sensor.hall_temperature",
+			EntityID:   "sensor.0x00158d0001a2b3c4_temperature",
 			State:      "unknown",
-			Attributes: map[string]any{"friendly_name": "Hall temperature"},
+			Attributes: map[string]any{"friendly_name": "Hall temperature", "device_class": "temperature"},
 		},
 		{
 			EntityID: "sensor.0xa4c13805e32c55b5_battery",
@@ -478,7 +527,7 @@ func TestHomeFaultsTool(t *testing.T) {
 			},
 		},
 		{
-			EntityID: "binary_sensor.front_door_battery",
+			EntityID: "binary_sensor.0x00158d0002a2b3c4_battery",
 			State:    "on",
 			Attributes: map[string]any{
 				"friendly_name": "Front door low battery",
@@ -543,10 +592,11 @@ func TestOutputCappedAt48KiB(t *testing.T) {
 	padding := strings.Repeat("°C-radiator-telemetry-", 45)
 	for i := range 80 {
 		states = append(states, HAState{
-			EntityID: "sensor.room_" + strings.Repeat("0", 3-len(string(rune('0'+i%10)))) + string(rune('a'+i/26)) + string(rune('a'+i%26)),
-			State:    "ok",
+			EntityID: fmt.Sprintf("sensor.0x%016x_battery", i),
+			State:    "82",
 			Attributes: map[string]any{
 				"friendly_name": padding,
+				"device_class":  "battery",
 			},
 		})
 	}
