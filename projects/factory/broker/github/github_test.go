@@ -2,6 +2,7 @@
 package github
 
 import (
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -46,8 +47,10 @@ type fakeGitHub struct {
 	serial   int
 	widen    bool // answer with an extra repository
 	noPerms  bool // answer without a permissions map
+	expires  any  // replaces the expiry in one hour
 	fail     map[string]bool
 	revoked  []string
+	revokes  int // status of a revoke, 204 when zero
 }
 
 func newFakeGitHub(t *testing.T, key *rsa.PrivateKey, appID, installation, owner string) *fakeGitHub {
@@ -57,8 +60,9 @@ func newFakeGitHub(t *testing.T, key *rsa.PrivateKey, appID, installation, owner
 		if r.Method == http.MethodDelete && r.URL.Path == "/installation/token" {
 			f.mu.Lock()
 			f.revoked = append(f.revoked, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+			status := cmp.Or(f.revokes, http.StatusNoContent)
 			f.mu.Unlock()
-			w.WriteHeader(http.StatusNoContent)
+			w.WriteHeader(status)
 			return
 		}
 		if r.Method != http.MethodPost || r.URL.Path != "/app/installations/"+installation+"/access_tokens" {
@@ -80,6 +84,7 @@ func newFakeGitHub(t *testing.T, key *rsa.PrivateKey, appID, installation, owner
 		f.requests = append(f.requests, req)
 		f.serial++
 		serial, widen, noPerms := f.serial, f.widen, f.noPerms
+		expires := cmp.Or[any](f.expires, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 		fail := len(req.Repositories) == 1 && f.fail[req.Repositories[0]]
 		f.mu.Unlock()
 		if fail {
@@ -103,7 +108,7 @@ func newFakeGitHub(t *testing.T, key *rsa.PrivateKey, appID, installation, owner
 		}
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"token": fmt.Sprintf("ghs_fake%d", serial), "expires_at": time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+			"token": fmt.Sprintf("ghs_fake%d", serial), "expires_at": expires,
 			"permissions": perms, "repositories": repos,
 		})
 	})
@@ -295,6 +300,42 @@ func TestMintAgentsIsolatesFailures(t *testing.T) {
 	}
 	if got := testutil.ToFloat64(h.metrics.GitHubMints.WithLabelValues("agent", "homelab", "error")); got != 1 {
 		t.Fatalf("error metric = %v", got)
+	}
+}
+
+func TestMintRejectsAndRevokesUnusableExpiry(t *testing.T) {
+	h := newHarness(t)
+	for i, tc := range []struct {
+		name    string
+		expires any
+		revokes int
+	}{
+		{"missing", json.RawMessage("null"), 0},
+		{"past", time.Now().Add(-time.Second).UTC().Format(time.RFC3339), 0},
+		{"unreadable", "in an hour", 0},
+		{"missing and the revoke fails", json.RawMessage("null"), http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h.gh.mu.Lock()
+			h.gh.expires, h.gh.revokes = tc.expires, tc.revokes
+			h.gh.mu.Unlock()
+			token := fmt.Sprintf("ghs_fake%d", i+1)
+			tok, err := h.minter.App.Mint(context.Background(), "example-org/homelab", map[string]string{"contents": "write"})
+			if err == nil || tok.Token != "" {
+				t.Fatalf("Mint returned token %q and error %v, want only an error", tok.Token, err)
+			}
+			if strings.Contains(err.Error(), token) {
+				t.Errorf("the error contains the token: %v", err)
+			}
+			if failed := strings.Contains(err.Error(), "revoking it also failed"); failed != (tc.revokes != 0) {
+				t.Errorf("error = %v, reports a failed revoke: %v", err, failed)
+			}
+			h.gh.mu.Lock()
+			defer h.gh.mu.Unlock()
+			if len(h.gh.revoked) != i+1 || h.gh.revoked[i] != token {
+				t.Fatalf("revoked tokens = %v, want %s last", h.gh.revoked, token)
+			}
+		})
 	}
 }
 

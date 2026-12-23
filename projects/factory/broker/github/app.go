@@ -143,16 +143,24 @@ func (a *App) Mint(ctx context.Context, repository string, permissions map[strin
 			FullName string `json:"full_name"`
 		} `json:"repositories"`
 	}
-	if err := json.Unmarshal(respBody, &out); err != nil {
-		return Token{}, fmt.Errorf("decode installation token: %w", err)
+	err = json.Unmarshal(respBody, &out)
+	switch {
+	case err != nil:
+		err = fmt.Errorf("decode installation token: %w", err)
+	case out.Token == "":
+		err = errors.New("installation token response has no token")
+	case !out.ExpiresAt.After(a.now()):
+		err = fmt.Errorf("installation token for %s does not expire in the future", repository)
+	default:
+		err = checkScope(repository, permissions, out.Permissions, len(out.Repositories) == 1 && strings.EqualFold(out.Repositories[0].FullName, repository))
 	}
-	if out.Token == "" || out.ExpiresAt.IsZero() {
-		return Token{}, errors.New("installation token response has no token or expiry")
-	}
-	if err := checkScope(repository, permissions, out.Permissions, len(out.Repositories) == 1 && strings.EqualFold(out.Repositories[0].FullName, repository)); err != nil {
-		// Never keep a token that is not the one asked for.
-		if revokeErr := a.revoke(ctx, out.Token); revokeErr != nil {
-			return Token{}, fmt.Errorf("%w; revoking it also failed: %v", err, revokeErr)
+	if err != nil {
+		// Never keep a token that is not the one asked for. A response that
+		// did not decode in full can still have given a usable one.
+		if out.Token != "" {
+			if revokeErr := a.revoke(ctx, out.Token); revokeErr != nil {
+				return Token{}, fmt.Errorf("%w; revoking it also failed: %v", err, revokeErr)
+			}
 		}
 		return Token{}, err
 	}
