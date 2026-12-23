@@ -99,6 +99,11 @@ spec:
                 secretKeyRef:
                   name: hindsight-db
                   key: DATABASE_URL
+            # All databases of factory-db share 100 connections, and Hindsight's
+            # default maximum is 100. The peak here was 14 in the 14 days to
+            # 2026-12-23.
+            - name: HINDSIGHT_API_DB_POOL_MAX_SIZE
+              value: "20"
             # All LLM work uses the dedicated Discord OpenRouter credential.
             - name: HINDSIGHT_API_LLM_PROVIDER
               value: openai
@@ -144,6 +149,10 @@ spec:
             # reads only the homelab server's bank.
             - name: HINDSIGHT_API_MCP_EXTENSION
               value: bindings:MemoryTools
+            # Each request stands alone: its own token sets the tools and the
+            # banks, and the server keeps no session.
+            - name: HINDSIGHT_API_MCP_STATELESS
+              value: "true"
             - name: MCP_BINDINGS
               value: '{"BOSUN_RECALL_TOKEN":{"banks":["discord-1501965852042330302"],"tools":["recall"]}}'
             - name: BOSUN_RECALL_TOKEN

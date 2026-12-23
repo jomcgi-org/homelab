@@ -2,11 +2,9 @@
 
 Two modes, both safe to rerun:
 
-  init    Before the Deployment: fill hindsight-keys with a tenant API key
-          and separate legacy MCP, recall and connector retain tokens.
-          Fill only missing keys.
-  agents  After every sync: copy the MCP token into the coding binding's
-          hindsight-mcp Secret and the retain token into the connector Secret.
+  init    Before the Deployment: fill the missing FIELDS of hindsight-keys, the
+          tenant API key and one token for each binding.
+  agents  After every sync: copy each token to its Secrets in CONSUMERS.
 
 hindsight-keys is the source of truth, and a rerun never rotates a key. Uses
 only the standard library and the pod's service account token.
@@ -67,7 +65,7 @@ def call(method, path, body=None):
         # another Application), the same as a missing Secret.
         if e.code in (403, 404) and method == "GET":
             return None
-        raise SystemExit(f"{method} {path}: {e.code} {e.read().decode()}")
+        raise SystemExit(f"{method} {path}: {e.code}")
 
 
 def secret_path(name, namespace):

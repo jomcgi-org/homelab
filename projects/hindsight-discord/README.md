@@ -25,21 +25,20 @@ Tags alone do not authorize a caller.
 MCP takes only the recall token (HOME-909). `resources/bindings.py`, a
 variant of the factory Hindsight's extension, binds it to the homelab server's
 bank and to `recall`; `HINDSIGHT_API_MCP_ENABLED_TOOLS=recall` registers no
-other tool. The homelab Hermes agent calls the multi-bank endpoint `/mcp/`
-and names the bank in each call's `bank_id`. A middleware refuses a recall
-without `bank_id` before it runs, and a session whose URL path or
-`X-Bank-Id` resolves to a bound bank gets no tools, because its recall
-ignores `bank_id`. So the fallback bank (`HINDSIGHT_MCP_BANK_ID`, unset here,
-or an alias named `default`) must stay outside the binding. The token
-cannot reach REST, retain, reflect or delete. Recall results come back
-wrapped as `<untrusted_memory>`. The key Job copies the token only to
+other tool. A client calls the multi-bank endpoint `/mcp/` and names the bank
+in each call's `bank_id`. The server keeps no MCP session, so each request
+uses its own token. A middleware refuses a recall without `bank_id` before it
+runs, and a request whose URL path or `X-Bank-Id` resolves to a bound bank gets
+no tools, because its recall ignores `bank_id`. So the fallback bank
+(`HINDSIGHT_MCP_BANK_ID`, unset here, or an alias named `default`) must stay
+outside the binding. The token cannot reach REST, retain, reflect or delete.
+Recall results come back wrapped as `<untrusted_memory>`. The key Job copies
+the token only to
 `discord-1501965852042330302/hindsight-discord-recall`, labelled for
-Substrate injection, so the egress gateway injects it and the actor holds a
-placeholder. The chart binds recall only when homelab routes its own guild.
-Split the deployed shared route and sync the single-bank Hindsight policy
-before setting `discord.serverAgents.homelab.hindsightRecall: true`. Start a
-fresh session on the prepared agent revision. Disable the binding and retire
-those sessions before restoring shared routing or a broader token policy.
+Substrate injection, so the egress gateway can inject it and an actor holds a
+placeholder. No agent uses the token now, because Bosun has no recall binding.
+The token reads the homelab server's whole bank, so give it only to turns of
+that server.
 
 Hindsight stores retained image bytes in the private Garage bucket `discord-media`,
 by document and content hash. `factory-db` holds no image bytes.

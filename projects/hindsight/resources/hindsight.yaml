@@ -77,6 +77,11 @@ spec:
                 secretKeyRef:
                   name: hindsight-db
                   key: DATABASE_URL
+            # All databases of factory-db share 100 connections, and Hindsight's
+            # default maximum is 100. The peak here was 6 in the 14 days to
+            # 2026-12-23, without an MCP client.
+            - name: HINDSIGHT_API_DB_POOL_MAX_SIZE
+              value: "20"
             # Fact extraction, consolidation and reflect (HOME-130 comment
             # 913).
             - name: HINDSIGHT_API_LLM_PROVIDER
@@ -93,8 +98,8 @@ spec:
             # only then does Hindsight purge the rows that it stored before.
             - name: HINDSIGHT_API_LLM_TRACE_EXCLUDE_SCOPES
               value: "*"
-            # The REST API takes only the tenant key, which nothing outside
-            # this pod holds.
+            # The REST API takes only the tenant key, which never leaves this
+            # namespace.
             - name: HINDSIGHT_API_TENANT_EXTENSION
               value: bindings:BindingTenant
             - name: HINDSIGHT_API_OPERATION_VALIDATOR_EXTENSION
@@ -106,8 +111,9 @@ spec:
                 secretKeyRef:
                   name: hindsight-keys
                   key: tenant-api-key
-            # MCP takes the agents' token instead, and registers only these
-            # tools, so the token can neither reach REST nor delete memories.
+            # MCP takes the binding tokens instead, which cannot reach REST.
+            # bindings.py gives each token its tools. A retain adds a document
+            # and cannot name a stored one.
             - name: HINDSIGHT_API_HTTP_EXTENSION
               value: bindings:ConnectorRetain
             - name: CONNECTOR_RETAIN_TOKEN
@@ -117,6 +123,10 @@ spec:
                   key: retain-token
             - name: HINDSIGHT_API_MCP_EXTENSION
               value: bindings:MemoryTools
+            # Each request stands alone: its own token sets the tools and the
+            # bank, and the server keeps no session.
+            - name: HINDSIGHT_API_MCP_STATELESS
+              value: "true"
             # invariant: FACT-21
             - name: MCP_BINDINGS
               value: '{"AUDITOR_TOKEN":{"bank":"homelab","role":"auditor","retainPerHour":0,"tools":["list_memories","invalidate_memory"]},"HOMELAB_MCP_TOKEN":{"bank":"homelab","role":"coder","retainPerHour":10,"tools":["recall","retain"]},"HOMELAB_RECALL_TOKEN":{"bank":"homelab","role":"coder","retainPerHour":0,"tools":["recall"]}}'

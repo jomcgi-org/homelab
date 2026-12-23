@@ -140,6 +140,14 @@ def test_rendered_key_job_permissions_and_mounts(rendered):
         }
 
 
+def test_every_job_has_a_deadline(rendered):
+    # An Argo CD sync runs until its hooks end, and blocks the next sync.
+    jobs = [doc for doc in rendered if doc["kind"] == "Job"]
+    assert len(jobs) == 3
+    for job in jobs:
+        assert 0 < job["spec"]["activeDeadlineSeconds"] <= 900, job["metadata"]["name"]
+
+
 def test_keys_are_generated_once_and_each_shared_only_with_its_consumer(keys, capsys):
     script, api = keys
     script.main("init")

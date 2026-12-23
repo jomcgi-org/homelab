@@ -121,11 +121,17 @@ class BindingValidator(OperationValidatorExtension):
 
 _retain_times = defaultdict(deque)
 _retain_lock = Lock()
+# An MCP retain adds a document and changes no other. The first two arguments
+# select an existing document, and strategy selects other extraction settings.
+REFUSED_RETAIN_ARGUMENTS = ("document_id", "update_mode", "strategy")
 
 
 def prepare_retain(arguments, binding):
     if binding is None or "retain" not in binding.tools:
         raise ToolError("Operation outside MCP binding")
+    for name in REFUSED_RETAIN_ARGUMENTS:
+        if arguments.get(name) is not None:
+            raise ToolError(f"retain does not accept {name}")
     tags = arguments.get("tags")
     if tags is None:
         tags = []
