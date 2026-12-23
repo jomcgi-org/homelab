@@ -155,3 +155,25 @@ def test_checks_run_the_command_that_warmed_the_snapshot(jobs, tmp_path):
     checks = bazel_command(tmp_path, run, 'warm_bazel="', "t_test=")
     assert "test" in checks and "//projects/..." in checks
     assert checks == bazel_command(tmp_path, warm, "bazel_cmd=(", "|| warm_rc=")
+
+
+def test_shadow_workflow_includes_merge_group_and_non_docker_parity_gates(jobs):
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    on_block = workflow.get("on", workflow.get(True))
+    assert "merge_group" in on_block
+    assert "github.event_name == 'merge_group'" in jobs["shadow-runner"]["if"]
+
+    checks_run = step_by_name(
+        jobs["shadow-runner"],
+        "Run shadow PR checks on warm gVisor-fork Bazel runner",
+    )["run"]
+    for gate in (
+        "pr_content_scan.py",
+        "consumer_dns_inventory",
+        "check-invariants",
+        "test_source_reachability.py",
+        "//bazel/tla:drift",
+        "activation.go",
+        "collector_optin_test",
+    ):
+        assert gate in checks_run, f"missing parity gate {gate!r} in shadow workflow"

@@ -17,6 +17,9 @@ on:
   pull_request:
     branches:
       - main
+  merge_group:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       ref:
@@ -46,6 +49,7 @@ jobs:
     # The status job needs this job, so it is skipped for them too.
     if: >-
       github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'merge_group' ||
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: homelab-bazel-fork
     timeout-minutes: 20
@@ -78,8 +82,8 @@ jobs:
         if: steps.state.outputs.warm == 'true'
         env:
           EVENT_NAME: ${{ github.event_name }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           INPUT_REF: ${{ inputs.ref }}
           INPUT_BASE_REF: ${{ inputs.base_ref }}
           INPUT_TARGET: ${{ inputs.target }}
@@ -111,7 +115,7 @@ jobs:
 
           # ---- 1. Fetch PR delta into warm /ws checkout --------------------
           t0=$(date +%s)
-          if [[ "${EVENT_NAME}" == "pull_request" ]]; then
+          if [[ "${EVENT_NAME}" == "pull_request" || "${EVENT_NAME}" == "merge_group" ]]; then
             head_spec="${PR_HEAD_SHA}"
             base_spec="${PR_BASE_SHA}"
           else
@@ -220,6 +224,86 @@ jobs:
           test_rc=${PIPESTATUS[0]}
           set -e
           t_test=$(( $(date +%s) - t0 ))
+
+          # ---- 5b. Non-Docker PR/queue parity gates (buildbuddy.yaml) ------
+          # Reuse the already-warm Skyframe JVM via PATH for helper scripts
+          # that shell out to `bazel` (e.g. test_source_reachability.py).
+          warm_bazel_bin="$(mktemp -d)"
+          ln -s "${warm_bazel}" "${warm_bazel_bin}/bazel"
+          trap 'rm -rf "${test_log}" "${warm_bazel}" "${warm_bazel_bin}"' EXIT
+
+          common_nativelink_flags=(
+            --config=nativelink
+            "--remote_executor=${endpoint}"
+            "--remote_cache=${endpoint}"
+            --lockfile_mode=update
+            --repository_cache=
+            --repo_contents_cache=
+          )
+
+          t0=$(date +%s)
+          parity_rc=0
+          parity_failed=()
+          run_parity_gate() {
+            local gate_name="$1"
+            shift
+            echo "::group::Parity gate: ${gate_name}"
+            local rc=0
+            set +e
+            "$@"
+            rc=$?
+            set -e
+            echo "::endgroup::"
+            if [[ "${rc}" -ne 0 ]]; then
+              parity_failed+=("${gate_name}(exit ${rc})")
+              parity_rc="${rc}"
+            fi
+          }
+
+          if [[ "${EVENT_NAME}" == "pull_request" ]]; then
+            run_parity_gate "pr_content_scan" \
+              env PYTHONPATH=projects/jomcgi-site/posts python3 bazel/tools/ci/pr_content_scan.py "${merge_base}" HEAD
+          fi
+
+          run_parity_gate "consumer_dns_inventory" \
+            "${warm_bazel}" run "${common_nativelink_flags[@]}" \
+              //projects/home-cluster/platform/network-policy:consumer_dns_inventory -- "${PWD}/projects"
+
+          invariant_list="$(mktemp)"
+          git ls-files -z -- ':(glob)**/INVARIANTS.yaml' > "${invariant_list}"
+          invariant_files=()
+          while IFS= read -r -d '' inv_file; do
+            invariant_files+=("${PWD}/${inv_file}")
+          done < "${invariant_list}"
+          rm -f "${invariant_list}"
+          run_parity_gate "check-invariants" \
+            "${warm_bazel}" run "${common_nativelink_flags[@]}" \
+              //projects/factory/reviewer/cmd/check-invariants -- "${invariant_files[@]}"
+
+          run_parity_gate "test_source_reachability" \
+            env PATH="${warm_bazel_bin}:${PATH}" python3 ./bazel/tools/ci/test_source_reachability.py
+
+          run_parity_gate "tla_drift" \
+            "${warm_bazel}" run "${common_nativelink_flags[@]}" \
+              //bazel/tla:drift -- check --observe
+
+          run_parity_gate "spec_test_isolation" bash -euo pipefail -c '
+            selected="$("'"${warm_bazel}"'" query '\''let specs = kind(".*_test rule", filter("/specs[/:]", //projects/...)) in $specs intersect rdeps($specs, //projects/factory/connector/dispatch:activation.go)'\'')"
+            if [[ -n "${selected}" ]]; then
+              echo "Unanchored dispatch source selects spec tests: ${selected}" >&2
+              exit 1
+            fi
+          '
+
+          run_parity_gate "chart_test_isolation" bash -euo pipefail -c '
+            chart_tests="//projects/factory/chart:package_test //projects/home-cluster/platform/otel-collector/chart:collector_optin_test"
+            factory_go="$("'"${warm_bazel}"'" query "filter('\''^//projects/factory/.*[.]go$'\'', deps(set(${chart_tests})))")"
+            if [[ -n "${factory_go}" ]]; then
+              echo "Factory Go sources select a chart render test: ${factory_go}" >&2
+              exit 1
+            fi
+          '
+          t_parity=$(( $(date +%s) - t0 ))
           t_total=$(( $(date +%s) - t_total_start ))
 
           executed_line="$(grep -E '^Executed [0-9]+ out of [0-9]+ tests:' "${test_log}" | tail -n 1 || echo 'none')"
@@ -241,6 +325,12 @@ jobs:
             test_note="FAILED (exit ${test_rc})"
           fi
 
+          if [[ "${parity_rc}" -eq 0 ]]; then
+            parity_note="PASSED (exit 0)"
+          else
+            parity_note="FAILED (${parity_failed[*]})"
+          fi
+
           # ---- 6. Publish honest shadow benchmark summary ------------------
           {
             echo "### Bazel Fork Shadow PR Checks"
@@ -255,9 +345,10 @@ jobs:
             echo "| Test summary | ${executed_line} |"
             echo "| Ratchets | exit ${ratchet_rc} (${t_ratchet}s) |"
             echo "| Bazel test | ${test_note} (${t_test}s) |"
+            echo "| Parity gates | ${parity_note} (${t_parity}s) |"
             echo "| Peak cgroup RAM / JVM RSS | ${mem_peak} / ${jvm_rss} |"
             echo "| /bazel-out disk | ${out_size} |"
-            echo "| Stage timings | git=${t_git}s, sync=${t_sync}s, ratchets=${t_ratchet}s, test=${t_test}s, total=**${t_total}s** |"
+            echo "| Stage timings | git=${t_git}s, sync=${t_sync}s, ratchets=${t_ratchet}s, test=${t_test}s, parity=${t_parity}s, total=**${t_total}s** |"
           } >> "${GITHUB_STEP_SUMMARY}"
 
           final_rc=0
@@ -266,8 +357,10 @@ jobs:
             final_rc=1
           elif [[ "${ratchet_rc}" -ne 0 ]]; then
             final_rc="${ratchet_rc}"
-          else
+          elif [[ "${test_rc}" -ne 0 ]]; then
             final_rc="${test_rc}"
+          else
+            final_rc="${parity_rc}"
           fi
           if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
             echo "rc=${final_rc}" >> "${GITHUB_OUTPUT}"

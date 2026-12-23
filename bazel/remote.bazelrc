@@ -82,6 +82,9 @@ build:nativelink --jobs=16
 build:nativelink --remote_download_minimal
 build:nativelink --remote_download_regex=.*/[.][^/]+/bin/python  # As in build:ci
 build:nativelink --noexperimental_check_output_files
+# As in run:ci, ensure `bazel run --config=nativelink` materializes remote-cached
+# binaries and runfiles on disk when an earlier build left them in CAS (HOME-2107).
+run:nativelink --experimental_check_output_files
 build:nativelink --remote_retries=5
 build:nativelink --grpc_keepalive_timeout=10s
 build:nativelink --experimental_remote_cache_eviction_retries=5
