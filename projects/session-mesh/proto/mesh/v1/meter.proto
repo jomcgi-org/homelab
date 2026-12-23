@@ -5,6 +5,8 @@ package mesh.v1;
 import "google/protobuf/timestamp.proto";
 import "mesh/v1/common.proto";
 
+option go_package = "github.com/jomcgi/homelab/projects/session-mesh/proto/mesh/v1;meshv1";
+
 service MeterService {
   // Claim the token and debit every subject prefix in one transaction.
   // Conflicting replays of a request_id or jti must fail.

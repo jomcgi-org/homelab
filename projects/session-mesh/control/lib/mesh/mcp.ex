@@ -33,7 +33,21 @@ defmodule Mesh.MCP do
     {"unexpose", "Remove an exposed route", %{"route_id" => @string}, ["route_id"]}
   ]
 
-  @actions Map.new(@tools, fn {name, _, _, _} -> {name, String.to_atom(name)} end)
+  @service_call {"service_call", "Ask an eligible specialist for a single reply",
+                 %{
+                   "service" => @string,
+                   "payload" => %{},
+                   "timeout_s" => %{type: "integer", minimum: 1, maximum: 3600}
+                 }, ["service", "payload"]}
+  @pool_tools @tools ++ [@service_call]
+  @actions Map.new(@pool_tools, fn {name, _, _, _} -> {name, String.to_atom(name)} end)
+
+  defp tools(opts) do
+    case opts[:config] do
+      %{extensions: %{service_pool: %{enabled: true}}} -> @pool_tools
+      _ -> @tools
+    end
+  end
 
   def handle(%{"jsonrpc" => "2.0", "id" => id, "method" => method} = request, principal, opts)
       when is_binary(id) or is_integer(id) do
@@ -78,9 +92,9 @@ defmodule Mesh.MCP do
      }}
   end
 
-  defp request("tools/list", _, _, _) do
+  defp request("tools/list", _, _, opts) do
     tools =
-      for {name, description, properties, required} <- @tools do
+      for {name, description, properties, required} <- tools(opts) do
         %{
           name: name,
           description: description,
@@ -111,7 +125,7 @@ defmodule Mesh.MCP do
   defp request(_, _, _, _), do: {:error, :method_not_found}
 
   def call(principal, name, args, opts) do
-    with {_, _, properties, required} <- List.keyfind(@tools, name, 0),
+    with {_, _, properties, required} <- List.keyfind(tools(opts), name, 0),
          true <- is_map(args) and Enum.all?(required, &Map.has_key?(args, &1)),
          true <- Enum.all?(args, fn {key, value} -> valid?(properties[key], value) end),
          {:ok, result} <- execute(name, args, principal, opts) do
@@ -123,6 +137,7 @@ defmodule Mesh.MCP do
 
       {:ok, result}
     else
+      nil when name == "service_call" -> {:error, :not_found}
       nil -> {:error, :method_not_found}
       false -> {:error, :invalid_params}
       error -> error
@@ -146,6 +161,11 @@ defmodule Mesh.MCP do
     epoch = max(opts[:session_epoch] || 0, args["session_epoch"] || 0)
     opts = Keyword.put(opts, :session_epoch, epoch)
     with {:ok, _} <- SessionSup.attach(principal, opts), do: {:ok, %{state: "attached"}}
+  end
+
+  defp execute("service_call", args, principal, opts) do
+    opts = Keyword.put(opts, :timeout_s, args["timeout_s"])
+    Mesh.ServicePool.call_service(principal, args["service"], args["payload"], opts)
   end
 
   defp execute(name, args, principal, opts) do

@@ -1,6 +1,9 @@
 defmodule Mesh.OptInSup do
   @moduledoc "Each enabled extension gets its own supervisor. Disabled features have no children."
   use Supervisor
+  alias Mesh.Adapter.{ProvisionerGRPC, ProvisionerStub}
+  alias Mesh.Frontend.{ACP, Room}
+  alias Mesh.{Provisioner, RouteSync, ServicePool}
 
   def start_link(opts \\ [])
   def start_link(%Mesh.Config{} = config), do: start_link(config: config)
@@ -12,57 +15,140 @@ defmodule Mesh.OptInSup do
   @impl true
   def init(opts) do
     config = Keyword.get(opts, :config, Mesh.Config.default())
+    opts = Keyword.put(opts, :config, config)
+    endpoint = config.adapters.provisioner.endpoint
+    configured = not is_nil(endpoint) or not is_nil(opts[:provisioner_adapter])
+    provisioners = if configured, do: [provisioner(opts)], else: []
 
-    children =
+    extensions =
       for {feature, %{enabled: true}} <- config.extensions do
-        %{id: feature, type: :supervisor, start: {__MODULE__, :start_feature, [feature]}}
+        feature(feature, workers(feature, opts, configured))
       end
 
-    children =
-      if config.wedges.ingress.enabled do
-        ingress = config.wedges.ingress
-        opts = Keyword.put(opts, :config, config)
+    Supervisor.init(routes(opts) ++ provisioners ++ extensions,
+      strategy: :one_for_one,
+      max_restarts: 1_000,
+      max_seconds: 1
+    )
+  end
 
-        children ++
-          [
-            {Mesh.XdsSup, Keyword.put(opts, :name, opts[:xds_sup] || Mesh.XdsSup)},
-            isolated(Mesh.Ingress.Login,
-              name: opts[:ingress_login] || Mesh.Ingress.Login,
-              auth_host: ingress.auth_host,
-              mesh_issuer: ingress.mesh_issuer,
-              keys_server: opts[:keys_server] || Mesh.Keys
-            ),
-            isolated(
-              Mesh.Ingress.WakeGate,
-              Keyword.put(opts, :name, opts[:wake_gate] || Mesh.Ingress.WakeGate)
-            ),
-            isolated(
-              Mesh.StreamProxy,
-              Keyword.merge(opts,
-                name: opts[:stream_proxy] || Mesh.StreamProxy,
-                lease_ttl_ms: ingress.lease_ttl_ms,
-                auto_renew: true
-              )
-            )
-          ]
+  defp workers(:acp, opts, configured) do
+    # Without a configured adapter only ACP needs the local provisioner.
+    local = if configured, do: [], else: [provisioner(opts)]
+
+    acp = [name: opts[:acp] || ACP, provisioner: opts[:provisioner] || Provisioner]
+    local ++ [{ACP, acp ++ frontend_opts(opts)}]
+  end
+
+  defp workers(:room, opts, _) do
+    [{Room, [name: opts[:room] || Room] ++ frontend_opts(opts)}]
+  end
+
+  defp workers(:service_pool, opts, _) do
+    pool = Keyword.take(opts, [:pg, :config, :table, :keys_server, :max_inflight_per_worker])
+    [{ServicePool, Keyword.put(pool, :name, opts[:service_pool] || ServicePool)}]
+  end
+
+  defp workers(feature, _, _) when feature in [:rate_lease, :meter], do: []
+
+  defp frontend_opts(opts) do
+    [
+      route_sync: opts[:route_sync] || RouteSync,
+      route_table: opts[:route_table] || :mesh_route_sync,
+      policy_table: opts[:table] || :mesh_policy_store
+    ]
+  end
+
+  defp provisioner(opts) do
+    config = opts[:config]
+    settings = config.adapters.provisioner
+    stub = opts[:provisioner_stub] || ProvisionerStub
+
+    {adapter, adapter_opts} =
+      case opts[:provisioner_adapter] do
+        {module, options} ->
+          {module, options}
+
+        nil when settings.transport == :grpc and not is_nil(settings.endpoint) ->
+          {ProvisionerGRPC, [endpoint: settings.endpoint]}
+
+        module ->
+          {module || ProvisionerStub, opts[:provisioner_adapter_opts] || []}
+      end
+
+    {children, adapter_opts} =
+      if adapter == ProvisionerStub and is_nil(adapter_opts[:server]) do
+        {[{ProvisionerStub, name: stub}], Keyword.put(adapter_opts, :server, stub)}
       else
-        children
+        {[], adapter_opts}
       end
 
-    Supervisor.init(children, strategy: :one_for_one, max_restarts: 1_000, max_seconds: 1)
+    worker =
+      {Provisioner,
+       name: opts[:provisioner] || Provisioner,
+       adapter: adapter,
+       adapter_opts: adapter_opts,
+       wake_timeout_ms: config.limits.wake_timeout_ms,
+       wake_bulkhead_max: config.limits.wake_bulkhead_max}
+
+    feature(:provisioner, children ++ [worker])
   end
 
-  defp isolated(module, opts) do
-    %{
-      id: module,
-      type: :supervisor,
-      start: {Supervisor, :start_link, [[{module, opts}], [strategy: :one_for_one]]}
-    }
+  defp routes(opts) do
+    ingress = opts[:config].wedges.ingress
+    extensions = opts[:config].extensions
+
+    cond do
+      ingress.enabled ->
+        [
+          {Mesh.XdsSup, Keyword.put(opts, :name, opts[:xds_sup] || Mesh.XdsSup)},
+          isolated(Mesh.Ingress.Login,
+            name: opts[:ingress_login] || Mesh.Ingress.Login,
+            auth_host: ingress.auth_host,
+            mesh_issuer: ingress.mesh_issuer,
+            keys_server: opts[:keys_server] || Mesh.Keys
+          ),
+          isolated(
+            Mesh.Ingress.WakeGate,
+            Keyword.put(opts, :name, opts[:wake_gate] || Mesh.Ingress.WakeGate)
+          ),
+          isolated(
+            Mesh.StreamProxy,
+            Keyword.merge(opts,
+              name: opts[:stream_proxy] || Mesh.StreamProxy,
+              lease_ttl_ms: ingress.lease_ttl_ms,
+              auto_renew: true
+            )
+          )
+        ]
+
+      # ACP and Room subscribe to revocations even without an ingress listener.
+      extensions.acp.enabled or extensions.room.enabled ->
+        [
+          {RouteSync,
+           name: opts[:route_sync] || RouteSync,
+           route_table: opts[:route_table] || :mesh_route_sync,
+           pg: opts[:pg] || :mesh_pg,
+           lease_ttl_ms: ingress.lease_ttl_ms,
+           sandbox_domain: ingress.sandbox_domain}
+        ]
+
+      true ->
+        []
+    end
   end
 
+  defp isolated(module, opts), do: feature(module, [{module, opts}])
+
+  defp feature(id, children) do
+    %{id: id, type: :supervisor, start: {__MODULE__, :start_feature, [children]}}
+  end
+
+  # Bound feature supervisor restarts below the parent intensity limit, even
+  # when a worker repeatedly exits as soon as it starts.
   @doc false
-  def start_feature(_feature) do
+  def start_feature(children) do
     Process.sleep(25)
-    Supervisor.start_link([], strategy: :one_for_one)
+    Supervisor.start_link(children, strategy: :one_for_one)
   end
 end
