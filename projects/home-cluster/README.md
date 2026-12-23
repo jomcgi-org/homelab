@@ -32,7 +32,8 @@ Before bootstrap, provide the following inputs.
 3. **DHCP reservations** for node-1 (192.168.4.80), node-2 (192.168.4.81) and node-3 (192.168.4.76).
    Dedicated k3s agent (`worker-1`, `worker-2`) and storage (`storage-1`) nodes
    also use router DHCP reservations; `bootstrap-nodes.sh` reads their IPv4
-   addresses from operator SSH `HostName` entries and writes
+   addresses from operator SSH `HostName` entries, adds those of the agents that
+   the cluster has, and writes
    `/etc/factory/firewall-peers.d/10-agents.nft` via `nodes/firewall-peers.sh`.
 
 ## GKE hub (retired)
@@ -113,7 +114,46 @@ rejoins healthy before continuing, then verify audit events from each
 server in Honeycomb.
 
 To upgrade k3s or gVisor, change the pins in `nodes/install-node.sh` and rerun
-step 2. It restarts one node at a time.
+step 2. etcd loses its quorum when two of the three servers are down, so step 2
+changes one server at a time:
+
+```mermaid
+flowchart TD
+  ask[Ask each server for its cluster]
+  install[Install one server]
+  check[Wait for its API and a new heartbeat]
+  agents[Install the agents and storage nodes, one at a time]
+  stop[Stop, and leave the other nodes as they are]
+  ask -->|all answer: the next one| install
+  ask -->|one does not answer: that one| install
+  ask -->|more do not answer: one whose k3s is stopped| install
+  ask -->|not one cluster, or no safe next server| stop
+  install --> check
+  check -->|works| ask
+  check -->|not after some five minutes| stop
+  ask -->|all are installed| agents
+```
+
+An installation can block for 15 minutes or more when etcd has no quorum. After
+you repair the node that stopped a run, rerun step 2.
+`AGENTS="" STORAGE_NODES=""` skips the dedicated nodes. The firewalls still
+admit a skipped node until its Node is deleted.
+
+If the first server lost its etcd data, step 2 stops before it changes another
+server, because an installation would start a second cluster there. When its unit
+starts again, k3s does the same by itself, or it crashes. Bring the server back
+into the old cluster:
+
+1. Run `sudo systemctl disable k3s` on it, and reboot it. Its containers survive
+   a stop of k3s, and they must be gone before their replacements start.
+2. Delete its Node from a working server. k3s then removes the old etcd member.
+3. Delete `/var/lib/rancher/k3s/server/db/etcd` on it.
+4. Join it to the working server with `nodes/install-node.sh join`. The token is
+   in `/var/lib/rancher/k3s/server/token` of that server.
+5. Rerun step 2.
+
+If another server lost its etcd data, k3s refuses to join it with "duplicate
+node name found". Do steps 1, 2 and 3 on it, then step 5.
 
 KSM is off on every node (`nodes/ksm-off.sh`, `nodes/factory-ksm.conf`): the
 script writes 0 to `/sys/kernel/mm/ksm/run` and installs a `systemd-tmpfiles`
@@ -237,12 +277,14 @@ To apply only the journal cap on a running node, copy the file and run
 `sudo systemctl restart systemd-journald`. To undo, remove the drop-in and
 restart `systemd-journald`.
 
-To change only the host firewall, copy `nodes/factory-firewall.nft` to
-`/etc/factory/firewall.nft` on each node and run
-`sudo systemctl reload factory-firewall`; k3s keeps running. A reload swaps
-the rules in one nft transaction, so a file that fails to parse leaves the
-running rules in place. Do not use `restart`: it deletes the table first. Rerunning step 2
-also applies it, but restarts k3s on each server, one at a time. To turn the
+To change only the host firewall, check the new `nodes/factory-firewall.nft` on
+each node with `sudo nft -c -f factory-firewall.nft`. Then copy it to
+`/etc/factory/firewall.nft` and run `sudo systemctl reload factory-firewall`;
+k3s keeps running. A reload swaps the rules in one nft transaction, so a file
+that does not load leaves the running rules in place. The next boot reads that
+file again, and starts without the firewall. Do not use `restart`: it deletes
+the table first. Rerunning step 2 also checks and applies the file, but
+restarts k3s on each server, one at a time. To turn the
 firewall off on a node, run
 `ssh node-2 'sudo systemctl disable --now factory-firewall'`. Stopping the unit
 deletes only its own table. Add a node IP to the `nodes` set in
