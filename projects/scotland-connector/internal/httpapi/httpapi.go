@@ -334,6 +334,10 @@ func (h *Handler) respond(w http.ResponseWriter, r *http.Request, tool string, s
 		case errors.Is(err, connector.ErrHillsDisabled):
 			body.Error.Code, body.Error.Message = "feature_not_enabled", err.Error()
 			noStore.set(w.Header())
+		case errors.Is(err, connector.ErrHillsUnavailable):
+			status, outcome = http.StatusServiceUnavailable, "unavailable"
+			body.Error.Code, body.Error.Message = "unavailable", err.Error()
+			noStore.set(w.Header())
 		case errors.Is(err, connector.ErrUnavailable):
 			status, outcome = http.StatusServiceUnavailable, "unavailable"
 			body.Error.Code, body.Error.Message = "unavailable", "forecast data is loading; retry shortly"

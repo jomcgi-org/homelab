@@ -373,7 +373,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 100,
-              "description": "Exact normalized name of a summit or its massif, or a bracketed DoBIH alias; with hill_class both must match the same hill. Disabled deployments return feature_not_enabled."
+              "description": "The name of a Munro, Munro Top, Corbett, Graham or Donald, or of its massif, or an alias in the Database of British and Irish Hills. Case, accents, spaces and a leading The do not count, and Ben finds Beinn. Another name is refused. With hill_class, both must match the same hill. Disabled deployments return feature_not_enabled."
             }
           },
           {
@@ -569,7 +569,7 @@
         }
       },
       "Unavailable": {
-        "description": "Forecast data not loaded yet.",
+        "description": "Forecast data not loaded yet, or a hill filter without a loaded hill index.",
         "content": {
           "application/json": {
             "schema": { "$ref": "#/components/schemas/ErrorResponse" }
@@ -1069,7 +1069,7 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 100,
-                "description": "Exact normalized name of a summit or its massif, or a bracketed DoBIH alias; with hill_class both must match the same hill. Disabled deployments return feature_not_enabled."
+                "description": "The name of a Munro, Munro Top, Corbett, Graham or Donald, or of its massif, or an alias in the Database of British and Irish Hills. Case, accents, spaces and a leading The do not count, and Ben finds Beinn. Another name is refused. With hill_class, both must match the same hill. Disabled deployments return feature_not_enabled."
               },
               "lat": { "type": "number" },
               "lon": { "type": "number" },
@@ -1357,7 +1357,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 100,
-            "description": "Exact normalized name of a summit or its massif, or a bracketed DoBIH alias; with hill_class both must match the same hill. Disabled deployments return feature_not_enabled."
+            "description": "The name of a Munro, Munro Top, Corbett, Graham or Donald, or of its massif, or an alias in the Database of British and Irish Hills. Case, accents, spaces and a leading The do not count, and Ben finds Beinn. Another name is refused. With hill_class, both must match the same hill. Disabled deployments return feature_not_enabled."
           },
           "items": {
             "type": "array",
@@ -1687,7 +1687,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 100,
-            "description": "Exact normalized name of a summit or its massif, or a bracketed DoBIH alias; with hill_class both must match the same hill. Disabled deployments return feature_not_enabled."
+            "description": "The name of a Munro, Munro Top, Corbett, Graham or Donald, or of its massif, or an alias in the Database of British and Irish Hills. Case, accents, spaces and a leading The do not count, and Ben finds Beinn. Another name is refused. With hill_class, both must match the same hill. Disabled deployments return feature_not_enabled."
           },
           "limits": {
             "type": "object",

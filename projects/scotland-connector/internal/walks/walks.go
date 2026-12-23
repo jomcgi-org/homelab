@@ -148,6 +148,8 @@ type Dataset struct {
 	// words holds every relaxed name word in the snapshot, sorted. A dataset
 	// filtered from this one keeps the full list.
 	words []string
+	// hillNames is the index of the hills that the walks are joined to.
+	hillNames hillIndex
 }
 
 type doc struct {
