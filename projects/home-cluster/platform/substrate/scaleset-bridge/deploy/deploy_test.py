@@ -70,6 +70,7 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert values["substrate"]["dispatchMode"] == "dispatch"
     assert values["substrate"]["clusterDomain"] == "cluster.local"
     assert values["workerPool"]["enabled"] is False
+    assert values["workerPool"]["protectBusyPods"] is True
     assert values["workerPool"]["namespace"] == "substrate-bazel-rbe"
     assert values["workerPool"]["name"] == "bazel-rbe"
     assert values["hpa"]["enabled"] is False
