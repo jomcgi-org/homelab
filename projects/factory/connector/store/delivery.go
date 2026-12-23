@@ -304,8 +304,6 @@ func (s *Store) LimitedReviews(ctx context.Context, prID int64, head string) ([]
 	return ids, rows.Err()
 }
 
-// invariant: HOME-109-1
-
 // SeenEvents returns recorded node IDs, excluding retryable events on the current head.
 func (s *Store) SeenEvents(ctx context.Context, nodeIDs []string, head string, retryReview, retryRebase bool) (map[string]bool, error) {
 	seen := map[string]bool{}
@@ -379,8 +377,6 @@ type ReviewVerdict struct {
 // same head replaces it, and so does a new text of the same run; an unchanged
 // verdict writes nothing. The first round record of a head stays, so a
 // re-review of the head never counts its findings twice (HOME-1519).
-//
-// invariant: HOME-1519-3
 func (s *Store) RecordVerdict(ctx context.Context, v ReviewVerdict) error {
 	var rounds any
 	if len(v.Rounds) > 0 {

@@ -1,3 +1,5 @@
+// invariant: HOME-1741-1
+
 package main
 
 import (

@@ -6078,7 +6078,6 @@ func TestConnectorStartsWithMemoryRetainOff(t *testing.T) {
 	}
 }
 
-// invariant: FACT-21
 func TestLessonRetainedOnlyAfterMatchingMerge(t *testing.T) {
 	t.Setenv("FACTORY_MEMORY_KEY", "")
 	v := newDeliveryEnv(t)

@@ -1,3 +1,6 @@
+// invariant: FACT-406
+// invariant: HOME-1728-1
+
 package store
 
 import (
@@ -183,9 +186,10 @@ func normalizeJSONArrayBytes(raw []byte) json.RawMessage {
 }
 
 // AcquireReviewSlot atomically enqueues or renews admissionID under a
-// pool-scoped Postgres advisory lock, reaps expired leases, and enforces
-// FACT-406 concurrency caps and HOME-1728-1 starvation preemption. A caller
-// that stops asking for reviewWaitSeconds loses its place until it asks again.
+// pool-scoped Postgres advisory lock, reaps expired leases, and enforces the
+// concurrency cap, the FACT-406 order and HOME-1728-1 starvation preemption. A
+// caller that stops asking for reviewWaitSeconds loses its place until it asks
+// again.
 func (s *Store) AcquireReviewSlot(ctx context.Context, p AcquireReviewSlotParams) (ReviewAdmission, bool, error) {
 	if strings.TrimSpace(p.AdmissionID) == "" ||
 		strings.TrimSpace(p.PoolKey) == "" ||

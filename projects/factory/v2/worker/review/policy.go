@@ -3,7 +3,6 @@
 // invariant: HOME-121-1
 // invariant: HOME-1519-1
 // invariant: HOME-1519-2
-// invariant: HOME-1519-3
 package review
 
 import (

@@ -263,7 +263,6 @@ func choiceRevision(choices []string) string {
 
 var choiceMarkdown = goldmark.New()
 
-// invariant: HOME-644-1
 func parseChoices(description string) []string {
 	source := []byte(description)
 	doc := choiceMarkdown.Parser().Parse(text.NewReader(source))

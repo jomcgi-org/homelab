@@ -60,7 +60,6 @@ py_test(
         "//projects/factory:INVARIANTS.yaml",
         "//projects/factory-landing:INVARIANTS.yaml",
         "//projects/factory-storyboard:INVARIANTS.yaml",
-        "//projects/factory/reviewer:INVARIANTS.yaml",
         "//projects/home-cluster:INVARIANTS.yaml",
         "//projects/home-cluster/platform:INVARIANTS.yaml",
         "//projects/shared/helm/factory-library:INVARIANTS.yaml",

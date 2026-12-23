@@ -1,3 +1,5 @@
+// invariant: HOME-138-1
+
 package store
 
 import (
