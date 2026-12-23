@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"math"
 	"math/rand/v2"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/camping"
 
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/joblog"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/r2"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/stars"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/warnregion"
@@ -111,7 +113,7 @@ func loadPlaces(ctx context.Context, state bucket) ([]byte, error) {
 	}
 	obj, err := state.Get(ctx, state.name, placesKey, "", 64<<20)
 	if errors.Is(err, r2.ErrNotFound) {
-		log.Printf("no %s yet; publishing without nearby places", placesKey)
+		slog.Warn(fmt.Sprintf("no %s yet; publishing without nearby places", placesKey))
 		return nil, nil
 	}
 	return obj.Body, err
@@ -363,7 +365,7 @@ func refresh(ctx context.Context, sites []site, cache map[string]forecast, limit
 		ok++
 	}
 	if failure != nil {
-		log.Printf("%d of %d sites keep their last forecast: %v", len(sites)-ok, len(sites), failure)
+		slog.Warn(fmt.Sprintf("%d of %d sites keep their last forecast", len(sites)-ok, len(sites)), "err", failure)
 	}
 	return ok
 }
@@ -588,7 +590,11 @@ func run(ctx context.Context, mode string) error {
 			sites[positions[s.ID]] = r
 		}
 	}
-	log.Printf("fetched forecasts for %d/%d sites", successes, len(grid))
+	level := slog.LevelInfo
+	if successes < len(grid) {
+		level = slog.LevelWarn
+	}
+	slog.Log(ctx, level, fmt.Sprintf("fetched forecasts for %d/%d sites", successes, len(grid)))
 	if successes == 0 {
 		return fmt.Errorf("no successful forecasts")
 	}
@@ -668,11 +674,11 @@ func run(ctx context.Context, mode string) error {
 	return nil
 }
 
-func main() {
-	if len(os.Args) != 2 {
-		log.Fatal("expected grid, climatology, inputs, places, or refresh")
+func command(args []string) error {
+	if len(args) != 1 {
+		return errors.New("expected grid, climatology, inputs, places, or refresh")
 	}
-	if err := run(context.Background(), os.Args[1]); err != nil {
-		log.Fatal(err)
-	}
+	return run(context.Background(), args[0])
 }
+
+func main() { joblog.Main("stars-forecast", command) }

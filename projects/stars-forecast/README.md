@@ -23,7 +23,7 @@ The `factory-public` release mirrors the Garage bucket `stars-forecast` to prefi
 
 After the first refresh:
 
-1. Argo CD shows `stars-forecast` Synced and Healthy. No `inputs` Job stays, because Argo CD deletes a successful hook. The refresh log shows `fetched forecasts for N/M sites` with N close to M.
+1. Argo CD shows `stars-forecast` Synced and Healthy. No `inputs` Job stays, because Argo CD deletes a successful hook. The refresh log shows `fetched forecasts for N/M sites` with N close to M. The Honeycomb dataset `factory-k8s-logs`, namespace `stars-forecast`, has one ERROR line for a failed Job and a warning for a run that left sites out.
 2. Check the public generation. Each key `k` in the manifest is at `stars-forecast/k`:
 
    ```bash

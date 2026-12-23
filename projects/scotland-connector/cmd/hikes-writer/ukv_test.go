@@ -221,9 +221,18 @@ func TestBuildSummitsOmitsFaultyFields(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			payload, err := buildSummits(serveUKV(t, tc.fields), []walk{ukvTestWalk}, ukvTestRun, ukvTestRun.Add(4*time.Hour))
+			var payload []byte
+			var err error
+			lines := warned(func() {
+				payload, err = buildSummits(serveUKV(t, tc.fields), []walk{ukvTestWalk}, ukvTestRun, ukvTestRun.Add(4*time.Hour))
+			})
 			if err != nil {
 				t.Fatal(err)
+			}
+			for field := range tc.omitted {
+				if strings.Count(lines, " omits "+field+": ") != 1 {
+					t.Errorf("the log agent does not export the omission of %s once: %q", field, lines)
+				}
 			}
 			d, err := summits.Parse(payload)
 			if err != nil {

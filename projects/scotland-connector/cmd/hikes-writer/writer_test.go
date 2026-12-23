@@ -307,6 +307,14 @@ func TestMissingRouteFields(t *testing.T) {
 	}
 }
 
+func TestCommandNeedsOneMode(t *testing.T) {
+	for _, args := range [][]string{nil, {"roadworks", "now"}, {"ukv", "now"}} {
+		if err := command(args); err == nil || !strings.HasPrefix(err.Error(), "expected bootstrap, ") {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
+}
+
 func TestCatalogueSkipLimit(t *testing.T) {
 	if value := os.Getenv("TEST_CATALOGUE_SKIPS"); value != "" {
 		skips, err := strconv.Atoi(value)
@@ -344,14 +352,41 @@ func TestCatalogueSkipLimit(t *testing.T) {
 		}
 		return
 	}
-	for _, skips := range []int{1, 2, 3} {
+	for skips, level := range []string{"INFO", "WARN", "WARN", "WARN"} {
+		end := "\n"
+		if skips > 0 {
+			end = ` err="https://www.walkhighlands.co.uk/route0: `
+		}
 		cmd := exec.Command(os.Args[0], "-test.run=^TestCatalogueSkipLimit$")
 		cmd.Env = append(os.Environ(), fmt.Sprintf("TEST_CATALOGUE_SKIPS=%d", skips))
 		out, err := cmd.CombinedOutput()
-		want := fmt.Sprintf("catalogue summary: pages=4 skipped=%d name=%d URL=%[1]d coordinates=%[1]d distance=%[1]d ascent=%[1]d time=%[1]d", skips, skips-1)
-		if strings.Count(string(out), want+"\n") != 1 || (err != nil) != (skips > 2) {
+		want := level + fmt.Sprintf(" catalogue summary: pages=4 skipped=%d name=%d URL=%[1]d coordinates=%[1]d distance=%[1]d ascent=%[1]d time=%[1]d", skips, max(skips-1, 0))
+		if strings.Count(string(out), want+end) != 1 || (err != nil) != (skips > 2) {
 			t.Errorf("%d skips: exit %v, logs:\n%s", skips, err, out)
 		}
+	}
+}
+
+// The routes of an index page that fails do not count as skipped.
+func TestCatalogueWithoutAnIndexPageWarns(t *testing.T) {
+	fetchPage := func(address string, consume func(io.Reader) error) error {
+		body := routeFixture
+		switch strings.TrimPrefix(address, "https://www.walkhighlands.co.uk") {
+		case "/":
+			body = `<div id="choosearea" class="cell"><a href="/skye">Skye</a><a href="/arran">Arran</a></div>`
+		case "/skye":
+			body = `<div id="arealist" class="cell"><a href="/skye/list">List</a></div>`
+		case "/skye/list":
+			body = `<table class="walktable table1"><tr><td><a href="/route">Route</a></td></tr></table>`
+		case "/arran":
+			return httpStatus(500)
+		}
+		return consume(strings.NewReader(body))
+	}
+	var err error
+	line := warned(func() { _, err = crawlCatalogue(fetchPage, 0) })
+	if err != nil || !strings.Contains(line, "pages=1 skipped=0 ") || !strings.Contains(line, "arran: HTTP 500") {
+		t.Errorf("%v, and the log agent exports %q", err, line)
 	}
 }
 

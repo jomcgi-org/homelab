@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"math"
 	"math/rand/v2"
 	"net/http"
@@ -177,16 +178,29 @@ func refresh(ctx context.Context, walks []walk, now time.Time) int {
 	limit := &pacer{gap: 60 * time.Millisecond}
 	// A run that stops early must not leave out the same walks each time.
 	missing := rand.Perm(len(walks))
+	var fault error
 	for range 2 {
-		missing = ask(ctx, limit, walks, missing, now)
+		var first error
+		missing, first = ask(ctx, limit, walks, missing, now)
+		// The second pass repairs most faults, so its own is the cause of what is
+		// still missing. A pass that the budget ended says only that.
+		if fault == nil || first != nil && ctx.Err() == nil {
+			fault = first
+		}
 	}
 	n := len(walks) - len(missing)
-	log.Printf("fetched forecasts for %d/%d walks", n, len(walks))
+	summary := fmt.Sprintf("fetched forecasts for %d/%d walks", n, len(walks))
+	if len(missing) == 0 {
+		slog.Info(summary)
+	} else {
+		slog.Warn(summary, "err", fault)
+	}
 	return n
 }
 
-// ask requests the forecast of each walk in order, and returns those that failed.
-func ask(ctx context.Context, limit *pacer, walks []walk, order []int, now time.Time) (failed []int) {
+// ask requests the forecast of each walk in order. It returns those that failed,
+// and the first fault.
+func ask(ctx context.Context, limit *pacer, walks []walk, order []int, now time.Time) (failed []int, fault error) {
 	jobs := make(chan int)
 	var mu sync.Mutex
 	var workers sync.WaitGroup
@@ -207,7 +221,9 @@ func ask(ctx context.Context, limit *pacer, walks []walk, order []int, now time.
 					}
 				}
 				mu.Lock()
-				failed = append(failed, i)
+				if failed = append(failed, i); fault == nil {
+					fault = err
+				}
 				mu.Unlock()
 			}
 		})
@@ -217,5 +233,5 @@ func ask(ctx context.Context, limit *pacer, walks []walk, order []int, now time.
 	}
 	close(jobs)
 	workers.Wait()
-	return failed
+	return failed, fault
 }
