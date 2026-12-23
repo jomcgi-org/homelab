@@ -78,11 +78,35 @@ func moonPhrase(n *NightWindow) string {
 	return fmt.Sprintf("the %d%% moon up for %d of them", pct, n.ClearDark-n.MoonlessDark)
 }
 
-// AssessNight gives the verdict for one site on one night. climate, when
-// known, is quoted for nights past the forecast.
+// NightVerdict is the verdict for one site on one night, without its reason: a
+// search needs it for every site in range.
+func (d *Dataset) NightVerdict(site *Site, n *NightWindow, night int32) verdict.Verdict {
+	coverage := nightCoverageUntil(night, site.Horizon(d.HourlyUntil))
+	switch {
+	case coverage == CoverageNone:
+		return verdict.Unknown
+	case DarkScore(n) >= goodScore:
+		return verdict.Go
+	case coverage == CoveragePartial, site.cappedBefore(night):
+		return verdict.Unknown
+	case n.ClearTwilight == 0:
+		return verdict.No
+	}
+	return verdict.Marginal
+}
+
+// cappedBefore reports whether the site's hour list is capped before night
+// ends. The snapshot can list a site's first clear hours only (#7246), so a
+// night past the last listed hour reads as fewer than it has.
+func (s *Site) cappedBefore(night int32) bool {
+	return s.Truncated() && s.listedUntil().Before(localHour(night+1, nightEndHour))
+}
+
+// AssessNight gives the verdict for one site on one night and its reason.
+// climate, when known, is quoted for nights past the forecast.
 func (d *Dataset) AssessNight(site *Site, n *NightWindow, night int32, now time.Time, climate *Climate, options ...NightAssessmentOptions) (a NightAssessment) {
 	until := site.Horizon(d.HourlyUntil)
-	a = NightAssessment{Coverage: nightCoverageUntil(night, until)}
+	a = NightAssessment{Verdict: d.NightVerdict(site, n, night), Coverage: nightCoverageUntil(night, until)}
 	defer func() {
 		if len(options) > 0 && options[0].OmitMoonAdvice {
 			return
@@ -94,7 +118,7 @@ func (d *Dataset) AssessNight(site *Site, n *NightWindow, night int32, now time.
 		}
 	}()
 	if a.Coverage == CoverageNone {
-		a.Verdict, a.Why = verdict.Unknown, "Beyond the hourly forecast, which reaches "+localDay(until)+"."
+		a.Why = "Beyond the hourly forecast, which reaches " + localDay(until) + "."
 		if len(options) > 0 && options[0].OmitHourlyUntil {
 			a.Why = "Night weather unknown."
 		}
@@ -107,39 +131,30 @@ func (d *Dataset) AssessNight(site *Site, n *NightWindow, night int32, now time.
 		}
 		return a
 	}
-	score := DarkScore(n)
 	from := ""
 	if first, ok := n.ClearFrom(); ok {
 		from = " from " + first.In(london).Format("15:04")
 	}
 	switch {
-	case score >= goodScore:
-		a.Verdict = verdict.Go
+	case a.Verdict == verdict.Go:
 		a.Why = fmt.Sprintf("%s%s, %s.", hours(n.ClearDark, "clear dark hour"), from, moonPhrase(n))
 	case a.Coverage == CoveragePartial:
-		a.Verdict = verdict.Unknown
 		a.Why = "The hourly forecast reaches only " + localDay(until) + "; the rest of the night is not forecast yet."
 		if len(options) > 0 && options[0].OmitHourlyUntil {
 			a.Why = "Weather uncertain for the rest of the night."
 		}
-	case site.Truncated() && site.listedUntil().Before(localHour(night+1, nightEndHour)):
-		// The snapshot lists a site's first clear hours only (#7246), so a
-		// night past the last listed hour reads as fewer than it has.
-		a.Verdict = verdict.Unknown
+	case site.cappedBefore(night):
 		a.Why = "The data lists this site's clear hours only up to " + localDay(site.listedUntil()) + "; the rest of the night is not counted yet."
 	case n.ClearTwilight == 0 && now.After(localHour(night, nightStartHour)):
 		// Earlier hours have been dropped, so "all night" would overstate.
-		a.Verdict, a.Why = verdict.No, "No clear hour left tonight."
+		a.Why = "No clear hour left tonight."
 	case n.ClearTwilight == 0:
-		a.Verdict, a.Why = verdict.No, "Cloudy all night."
+		a.Why = "Cloudy all night."
 	case n.ClearDark == 0:
-		a.Verdict = verdict.Marginal
 		a.Why = fmt.Sprintf("Clear for %s%s, but only twilight-dark.", hours(n.ClearTwilight, "hour"), from)
 	case n.ClearDark < goodScore:
-		a.Verdict = verdict.Marginal
 		a.Why = fmt.Sprintf("Only %s%s, %s.", hours(n.ClearDark, "clear dark hour"), from, moonPhrase(n))
 	default:
-		a.Verdict = verdict.Marginal
 		a.Why = fmt.Sprintf("%s%s, but %s.", hours(n.ClearDark, "clear dark hour"), from, moonPhrase(n))
 	}
 	return a
@@ -165,23 +180,6 @@ func (n *NightWindow) ClearUntil() (time.Time, bool) {
 		}
 	}
 	return time.Time{}, false
-}
-
-// UncertainNear is the nearest site within radiusKm whose entity forecast
-// or capped hour list ends before night does; nil when there is none.
-// Windows ranks by listed clear hours, so its bounded shortlist can omit
-// these sites. Aggregators must check them before declaring every site cloudy.
-func (d *Dataset) UncertainNear(lat, lon, radiusKm float64, night int32) *Site {
-	end := localHour(night+1, nightEndHour)
-	var best *Site
-	bestKm := 0.0
-	d.visit(lat, lon, radiusKm, func(s *Site, km float64) {
-		uncertain := s.Horizon(d.HourlyUntil).Before(end) || s.Truncated() && s.listedUntil().Before(end)
-		if uncertain && (best == nil || km < bestKm || km == bestKm && s.ID < best.ID) {
-			best, bestKm = s, km
-		}
-	})
-	return best
 }
 
 // listedUntil is the end of the site's last listed hour.

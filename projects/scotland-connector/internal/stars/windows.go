@@ -46,6 +46,10 @@ type WindowsQuery struct {
 	// Now is the query clock. Hours before the top of its hour are dropped,
 	// matching the retired monolith's read-time filter.
 	Now time.Time
+	// Rank, when set, ranks a site for the one night, lowest first, ahead of its
+	// dark score. The caller ranks by verdict, so that a site it cannot offer
+	// never takes the place of one that it can.
+	Rank func(*Site, *NightWindow) int
 }
 
 // Nearest returns the nearest site inside the requested reach. ID breaks exact
@@ -96,6 +100,8 @@ type Window struct {
 	Nights        []NightWindow
 	MoonlessDark  int
 	Climate       *Climate
+	rank          int
+	score         float64 // DarkScore, summed over the nights
 }
 
 // lpRank orders light-pollution zones darkest first.
@@ -150,10 +156,17 @@ func (q WindowsQuery) NightNames() []string {
 	return names
 }
 
-// better is the ranking order: more clear-dark hours, then more
-// clear-twilight hours (the midsummer fallback), then a darker light-pollution
-// zone, then nearer, then id so the order is total and stable.
+// better is the ranking order: the caller's rank, then the dark score, then
+// more clear-dark hours, then more clear-twilight hours (the midsummer
+// fallback), then a darker light-pollution zone, then nearer, then id so the
+// order is total and stable.
 func better(a, b *Window) bool {
+	if a.rank != b.rank {
+		return a.rank < b.rank
+	}
+	if a.score != b.score {
+		return a.score > b.score
+	}
 	if a.ClearDark != b.ClearDark {
 		return a.ClearDark > b.ClearDark
 	}
@@ -178,9 +191,16 @@ func (d *Dataset) Windows(q WindowsQuery) []Window {
 	cutoff := q.Now.UTC().Truncate(time.Hour).Unix()
 	month := int(time.Unix(int64(first)*86400, 0).UTC().Month())
 
+	// The moon's phase is the same for every site; its altitude is not.
+	moonLit := make([]float64, len(names))
+	for j := range moonLit {
+		moonLit[j] = NightMoonLit(first + int32(j))
+	}
+
 	// Bounded top-k selection: the limit is at most a handful, so keeping a
 	// sorted window of k beats sorting every candidate in a wide radius.
 	top := make([]Window, 0, q.Limit+1)
+	var counts NightWindow
 	d.visit(q.Lat, q.Lon, q.RadiusKm, func(site *Site, dist float64) {
 		if q.SiteID != "" && q.SiteID != site.ID {
 			return
@@ -203,6 +223,16 @@ func (d *Dataset) Windows(q WindowsQuery) []Window {
 			if h.Dark {
 				w.ClearDark++
 			}
+			if h.Moonless {
+				w.MoonlessDark++
+			} else if h.Dark {
+				w.score += 1 - moonLit[h.Night-first]
+			}
+		}
+		w.score += float64(w.MoonlessDark)
+		if q.Rank != nil {
+			counts = NightWindow{ClearDark: w.ClearDark, ClearTwilight: w.ClearTwilight, MoonlessDark: w.MoonlessDark, MoonLit: moonLit[0]}
+			w.rank = q.Rank(site, &counts)
 		}
 		if len(top) == q.Limit && !better(&w, &top[len(top)-1]) {
 			return
@@ -216,12 +246,6 @@ func (d *Dataset) Windows(q WindowsQuery) []Window {
 		}
 	})
 	windows := top
-
-	// The moon's phase is the same for every site; its altitude is not.
-	moonLit := make([]float64, len(names))
-	for j := range moonLit {
-		moonLit[j] = NightMoonLit(first + int32(j))
-	}
 
 	// Only the returned few pay for the per-night breakdown, and they share
 	// one moon position per hour.
@@ -250,9 +274,8 @@ func (d *Dataset) Windows(q WindowsQuery) []Window {
 			alt := moon.Altitude(w.Site.Lat, w.Site.Lon)
 			if h.Dark {
 				nw.ClearDark++
-				if alt < 0 || moon.Lit < MoonlessMaxLit {
+				if h.Moonless {
 					nw.MoonlessDark++
-					w.MoonlessDark++
 				}
 			}
 			nw.Hours = append(nw.Hours, h)

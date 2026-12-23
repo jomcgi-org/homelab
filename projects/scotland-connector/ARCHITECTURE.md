@@ -563,13 +563,15 @@ restart at a second gap (#7275).
 truncated lunar and solar series after Meeus; its tests hold it to PyEphem
 within 0.4 degrees and 0.01 (over 300 random Scottish samples the worst
 case was 0.28 degrees). The moon's sky position is computed once per hour
-per query and shared across sites. Each night reports the lit fraction and
+and shared across sites. Each night reports the lit fraction and
 moonless clear-dark hours. A night's dark score weighs each clear-dark hour
 by the moon: a moonless hour counts 1 and a moonlit one 1 minus the lit
 fraction, so a long night under a thin crescent still beats one moonless
-hour. A score of 3 is a go. `internal/astro` also gives sunrise and sunset
-(NOAA equations, matching the hikes app to two seconds) for every plan day
-and check item.
+hour. A score of 3 is a go. The parser marks the moonless hours, and a search
+ranks each site in range by its verdict, warnings included, then by its dark
+score, before it keeps the best 50. `internal/astro` also gives sunrise and
+sunset (NOAA equations, matching the hikes app to two seconds) for every plan
+day and check item.
 
 **Why.** Moonlight decides a stargazing night as much as cloud, and a
 computed moon needs no data source or licence.

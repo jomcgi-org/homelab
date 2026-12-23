@@ -407,15 +407,13 @@ func nightOption(ds *stars.Dataset, w *stars.Window, night int32, now time.Time,
 	return o, stars.DarkScore(n)
 }
 
-// siteNight assesses one site on one night, with its distance from a point.
-func siteNight(ds *stars.Dataset, site *stars.Site, lat, lon float64, night int32, now time.Time, screen *warningScreen, options ...stars.NightAssessmentOptions) (NightOption, bool) {
-	ws := ds.Windows(stars.WindowsQuery{SiteID: site.ID, Lat: site.Lat, Lon: site.Lon, RadiusKm: 0.01, Nights: 1, Night: night, Limit: 1, Now: now})
-	if len(ws) == 0 || ws[0].Site != site {
-		return NightOption{}, false
+// nightRank is the rank of nightOption's verdict, for the search to apply to
+// every site before it keeps the best few.
+func nightRank(ds *stars.Dataset, night int32, screen *warningScreen) func(*stars.Site, *stars.NightWindow) int {
+	return func(site *stars.Site, n *stars.NightWindow) int {
+		v, _ := screen.apply(site.WarningRegion, night, true, ds.NightVerdict(site, n, night), "")
+		return v.Rank()
 	}
-	o, _ := nightOption(ds, &ws[0], night, now, screen, options...)
-	o.FromPointKm = round(stars.DistanceKm(lat, lon, site.Lat, site.Lon), 1)
-	return o, true
 }
 
 var (

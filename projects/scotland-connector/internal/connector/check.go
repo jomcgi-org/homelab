@@ -282,7 +282,7 @@ func (s *Service) checkNight(ds *stars.Dataset, cp checkPlan, now time.Time, scr
 	sky := skyAt(cp.day, cp.lat, cp.lon)
 	r.Sky = &sky
 	query := func(radius float64) []stars.Window {
-		return ds.Windows(stars.WindowsQuery{Lat: cp.lat, Lon: cp.lon, RadiusKm: radius, Nights: 1, Night: cp.day, Limit: 50, Now: now})
+		return ds.Windows(stars.WindowsQuery{Lat: cp.lat, Lon: cp.lon, RadiusKm: radius, Nights: 1, Night: cp.day, Limit: 50, Now: now, Rank: nightRank(ds, cp.day, screen)})
 	}
 	note := ""
 	windows := query(siteKm)
@@ -293,24 +293,11 @@ func (s *Service) checkNight(ds *stars.Dataset, cp checkPlan, now time.Time, scr
 		}
 		note = fmt.Sprintf("No dark-sky site within %d km of the point; this is the best within %d km.", siteKm, siteFarKm)
 	}
-	radius := float64(siteKm)
-	if note != "" {
-		radius = siteFarKm
-	}
 	best, bestScore := nightOption(ds, &windows[0], cp.day, now, screen)
 	for i := 1; i < len(windows); i++ {
 		o, score := nightOption(ds, &windows[i], cp.day, now, screen)
 		if o.Verdict.Rank() < best.Verdict.Rank() || (o.Verdict == best.Verdict && score > bestScore) {
 			best, bestScore = o, score
-		}
-	}
-	// The shortlist can omit sites with incomplete entity coverage or capped
-	// clear-hour lists. Neither is evidence that every site is cloudy.
-	if best.Verdict == verdict.No {
-		if site := ds.UncertainNear(cp.lat, cp.lon, radius, cp.day); site != nil {
-			if o, ok := siteNight(ds, site, cp.lat, cp.lon, cp.day, now, screen); ok {
-				best = o
-			}
 		}
 	}
 	r.Verdict, r.Why = best.Verdict, best.Why
