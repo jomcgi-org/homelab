@@ -26,7 +26,8 @@ genrule(
         cp $(location wrangler.jsonc) "$(@D)/site-root/app/site/wrangler.jsonc"
         cp $(location run.sh) "$(@D)/site-root/app/site/run.sh"
         chmod 0755 "$(@D)/site-root/app/site/run.sh"
-        tar -C "$(@D)/site-root" --owner=65532 --group=65532 -cf $@ app
+        tar -C "$(@D)/site-root" --sort=name --mtime=@1672560000 --owner=65532 --group=65532 \
+            --numeric-owner --mode=0755 --format=gnu -cf $@ app/site
     """,
 )
 
@@ -38,13 +39,15 @@ apko_image(
     arm64 = False,
     config = "apko.yaml",
     contents = "@jomcgi_site_lock//:contents",
+    # The site changes in almost every version. A node unpacks the changed layer
+    # and all layers after it, so the site comes last.
     tars = [
-        ":site_tar",
         "//projects/jomcgi-site/check:layers",
         "//projects/jomcgi-site/data:layers",
         "//projects/jomcgi-site/edge:layers",
         "//projects/jomcgi-site/uploader:layers",
         "//projects/jomcgi-site/wrangler:layers",
+        ":site_tar",
     ],
 )
 

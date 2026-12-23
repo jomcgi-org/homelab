@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import time
 import uuid
@@ -21,18 +22,24 @@ import pytest
 import yaml
 
 
-def image_config(layout: Path) -> tuple[str, dict]:
-    def blob(descriptor):
-        algorithm, digest = descriptor["digest"].split(":", 1)
-        assert algorithm == "sha256" and len(digest) == 64
-        body = (layout / "blobs" / algorithm / digest).read_bytes()
-        assert hashlib.sha256(body).hexdigest() == digest
-        return json.loads(body)
+def blob_path(layout: Path, descriptor: dict) -> Path:
+    algorithm, digest = descriptor["digest"].split(":", 1)
+    assert algorithm == "sha256" and len(digest) == 64
+    path = layout / "blobs" / algorithm / digest
+    with path.open("rb") as body:
+        assert hashlib.file_digest(body, "sha256").hexdigest() == digest
+    return path
 
+
+def image_manifest(layout: Path) -> dict:
     index = json.loads((layout / "index.json").read_text())
     assert len(index["manifests"]) == 1
-    manifest = blob(index["manifests"][0])
-    config = blob(manifest["config"])
+    return json.loads(blob_path(layout, index["manifests"][0]).read_text())
+
+
+def image_config(layout: Path) -> tuple[str, dict]:
+    manifest = image_manifest(layout)
+    config = json.loads(blob_path(layout, manifest["config"]).read_text())
     assert config["os"] == "linux" and config["architecture"] == "amd64"
     return manifest["config"]["digest"], config["config"]
 
@@ -172,6 +179,19 @@ def job_container():
         {"name": "TMPDIR", "value": "/tmp"},
     ]
     return container
+
+
+def test_site_layer_is_last_and_depends_only_on_its_files():
+    # The site changes in almost every version. A node then unpacks its layer
+    # and each layer after it again.
+    layout = Path(os.environ["SITE_CHECK_IMAGE"])
+    site_layer = blob_path(layout, image_manifest(layout)["layers"][-1])
+    with tarfile.open(site_layer) as layer:
+        members = layer.getmembers()
+    assert members[0].name == "app/site"
+    assert {(m.mtime, m.uid, m.gid, m.mode) for m in members} == {
+        (1672560000, 65532, 65532, 0o755)
+    }
 
 
 def test_packaged_browser_under_postsync_restrictions():
