@@ -1,0 +1,76 @@
+rule_files: [scotland-forecasts.yml]
+evaluation_interval: 1m
+
+tests:
+  # The last walks run was 11 hours and 30 minutes before minute 0. The stars
+  # writer runs every 3 hours, and its forecast is up to 3.5 hours old.
+  - name: one writer stops
+    interval: 1m
+    input_series:
+      - series: 'scotland_connector_walks_forecast_age_seconds{job="scotland-connector",namespace="scotland-connector",pod="a"}'
+        values: "41400+60x60 1200+60x60"
+      # The other pod reads the same forecast one minute later.
+      - series: 'scotland_connector_walks_forecast_age_seconds{job="scotland-connector",namespace="scotland-connector",pod="b"}'
+        values: "41400+60x61 1260+60x59"
+      - series: 'scotland_connector_forecast_age_seconds{job="scotland-connector",namespace="scotland-connector",pod="a"}'
+        values: "9000+60x60 1800+60x60"
+    alert_rule_test:
+      # The age reaches 12 hours at minute 30.
+      - eval_time: 44m
+        alertname: ScotlandForecastStale
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: ScotlandForecastStale
+        exp_alerts:
+          - exp_labels: {severity: warning, dataset: walks}
+            exp_annotations:
+              summary: "The walks forecast of the Scotland connector is 12 hours old (threshold 12 hours)"
+              action: "Check the CronJobs of the writer and of its mirror: the last Job, its log, and whether the CronJob is suspended."
+              graph: 'dataset:scotland_forecast_age_hours:max{dataset="walks"}'
+              threshold: "12"
+              runbook: "https://factory-runbooks.jomcgi.dev/ScotlandForecastStale"
+      # The writer runs again.
+      - eval_time: 62m
+        alertname: ScotlandForecastStale
+        exp_alerts: []
+
+  # One pod keeps an old stars forecast, and the other pod has a new one.
+  - name: one pod does not load the new forecast
+    interval: 1m
+    input_series:
+      - series: 'scotland_connector_forecast_age_seconds{job="scotland-connector",namespace="scotland-connector",pod="a"}'
+        values: "1800+60x30"
+      - series: 'scotland_connector_forecast_age_seconds{job="scotland-connector",namespace="scotland-connector",pod="b"}'
+        values: "720000+60x30"
+    promql_expr_test:
+      - expr: dataset:scotland_forecast_age_hours:max
+        eval_time: 0m
+        exp_samples:
+          - labels: 'dataset:scotland_forecast_age_hours:max{dataset="stars"}'
+            value: 200
+      - expr: ALERTS{alertname="ScotlandForecastStale",alertstate="firing"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ScotlandForecastStale",alertstate="firing",severity="warning",dataset="stars"}'
+            value: 1
+
+  # A new pod has no walks forecast for 10 minutes. Another pod never gets one.
+  - name: a pod without a forecast
+    interval: 1m
+    input_series:
+      - series: 'scotland_connector_walks_forecast_age_seconds{job="scotland-connector",namespace="scotland-connector",pod="a"}'
+        values: "-1x10 1800+60x20 _x30 -1x30"
+    promql_expr_test:
+      - expr: dataset:scotland_forecast_age_hours:max
+        eval_time: 5m
+        exp_samples:
+          - labels: 'dataset:scotland_forecast_age_hours:max{dataset="walks"}'
+            value: 48
+      - expr: count_over_time(ALERTS{alertname="ScotlandForecastStale",alertstate="firing"}[60m])
+        eval_time: 60m
+        exp_samples: []
+      - expr: ALERTS{alertname="ScotlandForecastStale",alertstate="firing"}
+        eval_time: 80m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ScotlandForecastStale",alertstate="firing",severity="warning",dataset="walks"}'
+            value: 1

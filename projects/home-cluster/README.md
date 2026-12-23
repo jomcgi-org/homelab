@@ -2138,6 +2138,7 @@ emptyDir: a restart forgets them.
 | [PrometheusMemoryNearLimit](https://factory-runbooks.jomcgi.dev/PrometheusMemoryNearLimit) | [prometheus](platform/prometheus/resources/rules/prometheus.md) |
 | [PrometheusRuleEvaluationFailures](https://factory-runbooks.jomcgi.dev/PrometheusRuleEvaluationFailures) | [prometheus](platform/prometheus/resources/rules/prometheus.md) |
 | [ReviewerGitHubQuotaLow](https://factory-runbooks.jomcgi.dev/ReviewerGitHubQuotaLow) | [reviewer-quota](platform/prometheus/resources/rules/reviewer-quota.md) |
+| [ScotlandForecastStale](https://factory-runbooks.jomcgi.dev/ScotlandForecastStale) | [scotland-forecasts](platform/prometheus/resources/rules/scotland-forecasts.md) |
 | [SemgrepSyncFailed](https://factory-runbooks.jomcgi.dev/SemgrepSyncFailed) | [factory-semgrep-sync](platform/prometheus/resources/rules/factory-semgrep-sync.md) |
 | [SandboxActorsNotStarting](https://factory-runbooks.jomcgi.dev/SandboxActorsNotStarting) | [actor-starts](platform/prometheus/resources/rules/actor-starts.md) |
 | [SandboxCPUThrottled](https://factory-runbooks.jomcgi.dev/SandboxCPUThrottled) | [cpu-throttle](platform/prometheus/resources/rules/cpu-throttle.md) |

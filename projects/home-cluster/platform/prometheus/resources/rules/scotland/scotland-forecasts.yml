@@ -1,0 +1,36 @@
+groups:
+  - name: scotland-forecasts
+    rules:
+      # The age of the forecast that the public answers use, so it covers the
+      # writer, the mirror and the connector. A pod reports -1 while it has no
+      # forecast. Answers end 48 hours after the fetch, so such a pod counts as
+      # 48 hours old.
+      - record: dataset:scotland_forecast_age_hours:max
+        expr: |
+          max by (dataset) (
+            label_replace(
+              scotland_connector_forecast_age_seconds{job="scotland-connector"} >= 0
+                or scotland_connector_forecast_age_seconds{job="scotland-connector"} * -48 * 3600,
+              "dataset", "stars", "", ""
+            )
+            or
+            label_replace(
+              scotland_connector_walks_forecast_age_seconds{job="scotland-connector"} >= 0
+                or scotland_connector_walks_forecast_age_seconds{job="scotland-connector"} * -48 * 3600,
+              "dataset", "walks", "", ""
+            )
+          ) / 3600
+      # The walks writer runs every 2 hours and the stars writer every 3 hours.
+      # At 12 hours the answers still cover the next 36. The hold time covers
+      # the start of a pod.
+      - alert: ScotlandForecastStale
+        expr: dataset:scotland_forecast_age_hours:max >= 12
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The {{ $labels.dataset }} forecast of the Scotland connector is {{ printf "%.0f" $value }} hours old (threshold 12 hours)'
+          action: "Check the CronJobs of the writer and of its mirror: the last Job, its log, and whether the CronJob is suspended."
+          graph: 'dataset:scotland_forecast_age_hours:max{dataset={{ printf "%q" $labels.dataset }}}'
+          threshold: "12"
+          runbook: "https://factory-runbooks.jomcgi.dev/ScotlandForecastStale"

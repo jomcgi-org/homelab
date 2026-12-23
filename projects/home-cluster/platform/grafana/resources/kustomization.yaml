@@ -115,6 +115,7 @@ configMapGenerator:
       - runbooks/ScrapeJobMissing.json
       - runbooks/ScrapeTargetDown.json
       - runbooks/ReviewerGitHubQuotaLow.json
+      - runbooks/ScotlandForecastStale.json
       - runbooks/NodeDiskFilling.json
       - runbooks/NodeDiskCritical.json
       - runbooks/NodeDiskMetricsMissing.json
