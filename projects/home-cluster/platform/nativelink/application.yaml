@@ -16,6 +16,16 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: nativelink
+  # garage-init fills these bucket credential Secrets out of band.
+  ignoreDifferences:
+    - kind: Secret
+      namespace: nativelink
+      name: nativelink-cas-s3
+      jsonPointers: [/data]
+    - kind: Secret
+      namespace: nativelink
+      name: go-mod-cache-s3
+      jsonPointers: [/data]
   syncPolicy:
     automated:
       prune: true
@@ -23,6 +33,7 @@ spec:
     syncOptions:
       - CreateNamespace=true
       - ServerSideApply=true
+      - RespectIgnoreDifferences=true
     retry:
       limit: -1
       refresh: true

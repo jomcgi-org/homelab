@@ -109,6 +109,14 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: factory
             app.kubernetes.io/name: factory-artifacts-intsec
+        # NativeLink RBE CAS S3 tier (nativelink-cas) and Athens Go module
+        # pull-through proxy (go-mod-cache) (HOME-2495, HOME-2497).
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: nativelink
+            app.kubernetes.io/name: nativelink
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: nativelink
+            app.kubernetes.io/name: athens
         # Substrate's actor snapshots and staged assets (ate-snapshots): the
         # snapshot sidecars of the API server and the atelets, and the Jobs
         # that stage assets.
