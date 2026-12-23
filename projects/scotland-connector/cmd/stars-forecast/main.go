@@ -12,8 +12,10 @@ import (
 	"io"
 	"log"
 	"math"
+	"math/rand/v2"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -245,37 +247,72 @@ const (
 	maxInFlight       = 15
 	// Round up, so that any 16 starts span at least one second.
 	requestGap = (time.Second + requestsPerSecond - 1) / requestsPerSecond
+	// hikes-refresh shares the provider limit and can start 50 minutes after
+	// this job. A slow provider must not hold the job until then, so the run
+	// stops fetching first and publishes what it has.
+	fetchBudget = 45 * time.Minute
 )
 
-// pace returns a wait function that spaces its returns at least requestGap
-// apart. It measures from the previous start, not from a ticker phase, so a
-// stall does not release a burst of stale ticks.
-func pace() func() {
-	var last time.Time
-	return func() {
-		time.Sleep(time.Until(last.Add(requestGap)))
-		last = time.Now()
+// pacer spaces request starts at least gap apart. It measures from the previous
+// start, not from a ticker phase, so a stall does not release a burst of stale
+// ticks.
+type pacer struct {
+	gap  time.Duration
+	mu   sync.Mutex
+	next time.Time
+}
+
+// wait returns when the next request may start, or with an error when ctx ends.
+func (p *pacer) wait(ctx context.Context) error {
+	for {
+		p.mu.Lock()
+		delay := time.Until(p.next)
+		if delay <= 0 {
+			p.next = time.Now().Add(p.gap)
+		}
+		p.mu.Unlock()
+		if delay <= 0 {
+			return ctx.Err()
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
 	}
 }
 
-func refresh(sites []site, cache map[string]forecast, wait func(), client *http.Client) int {
+// pause holds back every later start for d.
+func (p *pacer) pause(d time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if until := time.Now().Add(d); until.After(p.next) {
+		p.next = until
+	}
+}
+
+// refresh starts no request after ctx ends. The client's own timeout ends the
+// requests that already run.
+func refresh(ctx context.Context, sites []site, cache map[string]forecast, limit *pacer, client *http.Client) int {
 	var wg sync.WaitGroup
 	hoursBySite := make([][]hour, len(sites))
-	fetched := make([]bool, len(sites))
+	failures := make([]error, len(sites))
 	workers := make(chan struct{}, maxInFlight)
 	for i, s := range sites {
 		workers <- struct{}{}
-		wait()
+		if failures[i] = limit.wait(ctx); failures[i] != nil {
+			<-workers
+			continue
+		}
 		wg.Add(1)
 		go func(i int, s site) {
 			defer wg.Done()
 			defer func() { <-workers }()
-			hours, err := fetch(client, s)
-			if err != nil {
-				return
+			hoursBySite[i], failures[i] = fetch(client, s)
+			var t throttled
+			if errors.As(failures[i], &t) {
+				limit.pause(t.pause)
 			}
-			hoursBySite[i] = hours
-			fetched[i] = true
 		}(i, s)
 	}
 	wg.Wait()
@@ -286,13 +323,32 @@ func refresh(sites []site, cache map[string]forecast, wait func(), client *http.
 	}
 	stamp := now.Format(layout)
 	ok := 0
+	var failure error
 	for i, s := range sites {
-		if fetched[i] {
-			cache[s.ID] = forecast{stamp, hoursBySite[i]}
-			ok++
+		if failures[i] != nil {
+			failure = failures[i]
+			continue
 		}
+		cache[s.ID] = forecast{stamp, hoursBySite[i]}
+		ok++
+	}
+	if failure != nil {
+		log.Printf("%d of %d sites keep their last forecast: %v", len(sites)-ok, len(sites), failure)
 	}
 	return ok
+}
+
+// snapshotClock is the newest time that at least half of the sites reach.
+// Readers take it as the age of the whole snapshot, so one fresh site among
+// thousands must not set it. A snapshot without a forecast for half of the sites
+// has no age, and it must not replace a good one.
+func snapshotClock(fetched []string, sites int) (string, error) {
+	half := (sites + 1) / 2
+	if len(fetched) < half {
+		return "", fmt.Errorf("only %d of %d sites have a forecast", len(fetched), sites)
+	}
+	slices.Sort(fetched)
+	return fetched[len(fetched)-half], nil
 }
 
 type archivedHour struct {
@@ -404,14 +460,18 @@ func run(ctx context.Context, mode string) error {
 	now := time.Now().UTC()
 	cutoff := now.Truncate(time.Hour)
 	client := &http.Client{Timeout: 30 * time.Second}
-	wait := pace()
+	limit := &pacer{gap: requestGap}
+	fetching, stop := context.WithTimeout(ctx, fetchBudget)
+	defer stop()
 	publishConnector := os.Getenv("STARS_PUBLISH_CONNECTOR_SITES") == "true"
 	sites := make([]result, len(grid))
 	darkness := "none"
-	var latest *string
+	var fetched []string
 	successes := 0
 	archive := os.Getenv("STARS_ARCHIVE_ELAPSED") == "true"
-	for j, group := range groups {
+	// A run that stops early must not leave out the same shards each time.
+	for _, j := range rand.Perm(shards) {
+		group := groups[j]
 		if len(group) == 0 && !archive {
 			continue
 		}
@@ -433,7 +493,7 @@ func run(ctx context.Context, mode string) error {
 				delete(cache, id)
 			}
 		}
-		n := refresh(group, cache, wait, client)
+		n := refresh(fetching, group, cache, limit, client)
 		successes += n
 		if archive && n > 0 {
 			for _, f := range cache {
@@ -469,9 +529,7 @@ func run(ctx context.Context, mode string) error {
 			r := newResult(s)
 			if f.Fetched != "" {
 				r.Fetched = &f.Fetched
-				if latest == nil || f.Fetched > *latest {
-					latest = r.Fetched
-				}
+				fetched = append(fetched, f.Fetched)
 			}
 			for _, h := range f.Hours {
 				if h.Time.Before(cutoff) || h.Sun >= stars.TwilightFloor {
@@ -501,8 +559,12 @@ func run(ctx context.Context, mode string) error {
 		}
 	}
 	log.Printf("fetched forecasts for %d/%d sites", successes, len(grid))
-	if latest == nil || successes == 0 {
+	if successes == 0 {
 		return fmt.Errorf("no successful forecasts")
+	}
+	clock, err := snapshotClock(fetched, len(grid))
+	if err != nil {
+		return err
 	}
 	sort.SliceStable(sites, func(i, j int) bool {
 		a, b := sites[i], sites[j]
@@ -516,7 +578,7 @@ func run(ctx context.Context, mode string) error {
 		maps[i] = mapSite{s.location, s.counts}
 	}
 	files := map[string]string{}
-	payload := map[string]any{"total_sites": len(sites), "count": len(sites), "darkness": darkness, "fetched_at": latest, "warning_region_source": warnregion.Source()}
+	payload := map[string]any{"total_sites": len(sites), "count": len(sites), "darkness": darkness, "fetched_at": clock, "warning_region_source": warnregion.Source()}
 	unassigned := 0
 	for _, s := range sites {
 		if s.WarningRegion == "" {
@@ -562,7 +624,15 @@ func run(ctx context.Context, mode string) error {
 	if err != nil {
 		return err
 	}
-	return public.PublishLatest(ctx, public.name, state.Client, state.name, index)
+	if err := public.PublishLatest(ctx, public.name, state.Client, state.name, index); err != nil {
+		return err
+	}
+	// The readers have the snapshot. The failed Job tells the operator that most
+	// of it is old.
+	if 2*successes < len(grid) {
+		return fmt.Errorf("published, but only %d of %d sites have a new forecast", successes, len(grid))
+	}
+	return nil
 }
 
 func main() {

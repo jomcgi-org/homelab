@@ -171,7 +171,7 @@ func newApp(cfg config, log *slog.Logger, httpClient *http.Client) (*app, error)
 	st := store.New(forecast, client, log)
 	reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 		Name: "scotland_connector_forecast_age_seconds",
-		Help: "Seconds since the newest MET Norway fetch in the live snapshot.",
+		Help: "Seconds since the MET Norway fetch time of the live snapshot, which at least half of its sites reach.",
 	}, func() float64 {
 		if ds := st.Current(); ds != nil && !ds.FetchedAt.IsZero() {
 			return time.Since(ds.FetchedAt).Seconds()

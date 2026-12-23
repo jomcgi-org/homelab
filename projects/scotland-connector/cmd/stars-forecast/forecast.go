@@ -2,10 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -60,10 +61,31 @@ func score(s site, series []entry) []hour {
 		if e.Data.Instant.Details.Cloud != nil {
 			cloud = *e.Data.Instant.Details.Cloud
 		}
-		hours = append(hours, hour{t, cloud, math.RoundToEven(sun*10) / 10})
+		hours = append(hours, hour{t, cloud, sun})
 	}
 	sort.Slice(hours, func(i, j int) bool { return hours[i].Time.Before(hours[j].Time) })
 	return hours
+}
+
+// throttled is a refusal that asks the client to stop for a while.
+type throttled struct {
+	status string
+	pause  time.Duration
+}
+
+func (t throttled) Error() string { return "met.no: " + t.status }
+
+// retryAfter reads the pause that a refusal asks for. It is at least 30 seconds,
+// because a refusal that names no pause, or one that is over, must also stop the
+// requests.
+func retryAfter(header string) time.Duration {
+	var pause time.Duration
+	if seconds, err := strconv.ParseUint(header, 10, 32); err == nil {
+		pause = time.Duration(seconds) * time.Second
+	} else if at, err := http.ParseTime(header); err == nil {
+		pause = time.Until(at)
+	}
+	return max(pause, 30*time.Second)
 }
 
 func fetch(client *http.Client, s site) ([]hour, error) {
@@ -78,6 +100,10 @@ func fetch(client *http.Client, s site) ([]hour, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	after := resp.Header.Get("Retry-After")
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable && after != "" {
+		return nil, throttled{resp.Status, retryAfter(after)}
+	}
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("met.no: %s", resp.Status)
 	}
@@ -85,8 +111,14 @@ func fetch(client *http.Client, s site) ([]hour, error) {
 	if err = json.NewDecoder(resp.Body).Decode(&data); err != nil {
 		return nil, err
 	}
-	if data.Properties.Timeseries == nil {
-		return nil, fmt.Errorf("missing timeseries")
+	// Without a step for this hour or later the response says nothing, so the
+	// last forecast stays. score drops daylight, so its result cannot tell.
+	now := time.Now().Truncate(time.Hour)
+	if !slices.ContainsFunc(data.Properties.Timeseries, func(e entry) bool {
+		t, err := time.Parse(time.RFC3339, e.Time)
+		return err == nil && !t.Before(now) && e.Data.Instant.Details.Cloud != nil
+	}) {
+		return nil, errors.New("met.no: no usable step in the timeseries")
 	}
 	return score(s, data.Properties.Timeseries), nil
 }

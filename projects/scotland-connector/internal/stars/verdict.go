@@ -2,7 +2,6 @@ package stars
 
 import (
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/astro"
@@ -101,8 +100,7 @@ func (d *Dataset) NightVerdict(site *Site, n *NightWindow, night int32) verdict.
 // cloud.
 func GetsDark(night int32, lat, lon float64) bool {
 	for t := localHour(night, nightStartHour); t.Before(localHour(night+1, nightEndHour)); t = t.Add(time.Hour) {
-		// The writer stores the elevation to 0.1 degrees before its test.
-		if math.RoundToEven(SunElevation(t, lat, lon)*10)/10 < TwilightFloor {
+		if SunElevation(t, lat, lon) < TwilightFloor {
 			return true
 		}
 	}
