@@ -6,12 +6,17 @@ boundary: a rule below broken on them is critical.
 
 - **Every route signs in.** Each HTTPRoute attaches to the `edge` Gateway
   under its gateway-wide Authentik OIDC policy or one of the route-level
-  SecurityPolicies below. The Codex policy is reserved for HOME-405.
-  - Authentik's own route.
-  - `kagent-authentik-oidc`, which carries the shared `edge.oidc` settings
-    plus `forwardAccessToken: true`.
-  - `codex-admin-authentik-oidc`, which forwards the access token with the
-    shared `edge.oidc` settings on the broker’s `/admin/codex` route.
+  SecurityPolicies below.
+  - `authentik-no-gateway-oidc` on Authentik's own route.
+  - `codex-admin-authentik-oidc` on the broker's `/admin/codex` route. It
+    admits only `authentik Admins` and forwards the access token.
+  - `home-assistant-authentik-oidc` on the `home-assistant` route
+    (home.jomcgi.dev), which admits `authentik Admins` and `household`.
+  - `artifact-admins`, `artifact-server-*` and `hindsight-*`, one for each
+    rule of the routes `artifact` and `hindsight`. Each merges into the
+    gateway-wide policy and admits `authentik Admins`. The rule of a server
+    also admits the Discord group of that server, and the index of the viewer
+    admits each of those groups.
   - `t3-authentik-oidc` targets only the `t3` route on `t3.jomcgi.dev`.
     It uses the shared Authentik OIDC settings with the exact T3 callback,
     requires MFA and membership in the Authentik admin group, and denies
@@ -65,19 +70,16 @@ boundary: a rule below broken on them is critical.
     pins both.
 
   In `projects/home-cluster/platform/edge/chart/edge_test.py`,
-  `test_only_kagent_forwards_the_access_token` pins the edge chart policies,
+  `test_no_edge_route_forwards_the_access_token` pins the edge chart policies,
   and `test_kube_api_requires_an_authentik_token_from_a_kube_group` pins the
   bearer policy, route, grant and TLS check.
 
 
-  The Codex policy is reserved for a follow-up after the broker listener, ingress
-  policy and exact Authentik callback are deployed. Its redirect URL must
-  be `https://factory.jomcgi.dev/admin/codex/oauth2/callback` so the same
-  policy handles sign-in and callback. Couple route enablement to the broker
-  chart pin so rollback also withdraws the route. The Codex quota and grant
-  alerts already link the page; the link answers only after the route is
-  enabled. [Joe staged the route](https://factory-plan.jomcgi.dev/factory/issue/HOME-323#comment-4035)
-  to HOME-405.
+  The redirect URL of the Codex policy must be
+  `https://factory.jomcgi.dev/admin/codex/oauth2/callback`, so that the same
+  policy handles sign-in and callback. One value turns on the route and the
+  policy, so that a rollback removes both
+  ([HOME-405](https://factory-plan.jomcgi.dev/factory/issue/HOME-405)).
   The `oidc-sentinel` route stays.
   Authentik's admin, user, API and initial-setup paths keep answering 403
   publicly.
@@ -87,14 +89,27 @@ boundary: a rule below broken on them is critical.
   and its `Delete=false` annotation.
 - **OIDC redirect URIs are exact**: no wildcards, and none left on a hostname
   that moved.
-- **Public routes are Joe's decision** (#7923). There are two. The Scotland
-  connector at scotland-mcp.jomcgi.dev serves public forecast and
-  astronomy data from the cluster with no secrets in its responses
-  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-259#comment-3908)).
-  The GitHub webhook receiver at github-hooks.jomcgi.dev accepts only signed
-  `POST /webhooks/github` from GitHub's hook ranges and returns empty
-  responses ([HOME-1096](https://factory-plan.jomcgi.dev/factory/issue/HOME-1096),
-  Joe's decision 2026-12-03).
+- **Public routes are Joe's decision** (#7923). The admission policy
+  `factory-edge-public-routes` refuses any SecurityPolicy without an
+  Authentik sign-in, unless it targets one of these routes. A new public
+  route needs his decision and a place in that list. The policy also refuses
+  a sign-in that does not deny by default, except `grimoire-campaign`.
+  - `authentik`: the sign-in flow itself.
+  - `scotland-connector` at scotland-mcp.jomcgi.dev: public forecast and
+    astronomy data, with no secrets in its responses
+    ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-259#comment-3908)).
+  - `github-hooks` at github-hooks.jomcgi.dev: only a signed
+    `POST /webhooks/github` from GitHub's hook ranges, with empty responses
+    ([HOME-1096](https://factory-plan.jomcgi.dev/factory/issue/HOME-1096),
+    Joe's decision 2026-12-03).
+  - `grimoire-campaign-invitation`: `/join` on grimoire.jomcgi.dev, rate
+    limited
+    ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1841#comment-29076)).
+  - `artifact-share`: `/s/` on artifact.jomcgi.dev. The signature in the link
+    is the credential, and it expires in seven days or less (#8783).
+  - `artifact-lib`: `/_lib/` on artifact.jomcgi.dev, `GET` only. Public
+    script packages and one self-test page (#8779).
+
   Any other public route serves only mock or fixture data cached by the CDN,
   with no secrets and no calls into the cluster.
 - **Network policy.** A new workload declares its ingress and egress by peer

@@ -791,7 +791,7 @@ def test_edge_hostnames_are_owned_and_published():
         options = metadata["annotations"]["argocd.argoproj.io/sync-options"]
         expected = (
             "Prune=false,Delete=false"
-            if metadata["name"].startswith("factory-t3-")
+            if metadata["name"].startswith(("factory-t3-", "factory-edge-public-"))
             else "Delete=false"
         )
         assert options == expected
