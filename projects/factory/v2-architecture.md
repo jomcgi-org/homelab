@@ -319,7 +319,6 @@ Delete a row when its work is live.
 | Semgrep evidence | `staged off`: `semgrepAppId` is 0 | HOME-121 |
 | Status pages | `factory.jomcgi.dev` has no data source, and the storyboard shows data of v1 only | HOME-2510, HOME-2498 |
 | Tracker runs | Each delegation leaves a `pending` agent run, and the page Agent runs has no phase data | HOME-2521 |
-| Alerts | Five alert rules read metrics of v1, so they cannot fire | HOME-2513 |
 | Lost CI start | Nothing starts `pr-checks` for a PR head that has no run | HOME-2514 |
 | Orphan sweep | The sweep skips the coder, reviewer and INTSEC atespaces, so a lost INTSEC actor keeps its worker | HOME-2516 |
 | Remains of v1 | Unused logins and keys, and a client for kagent whose types the Discord bridge imports | HOME-2515, HOME-2592 |

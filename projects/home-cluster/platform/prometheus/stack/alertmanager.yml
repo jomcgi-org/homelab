@@ -11,16 +11,6 @@ route:
     # ArgoCDHealerCovering only holds back ArgoCDAppStuck (below).
     - matchers: ['alertname="ArgoCDHealerCovering"']
       receiver: silent
-    - matchers: ['alertname=~"FactoryGuardedPush(ProbeFailed|CleanupOverdue)"']
-      receiver: delivery-owner
-      continue: true
-      group_wait: 0s
-    - matchers: ['alertname=~"FactoryGuardedPush(ProbeFailed|CleanupOverdue)"']
-      receiver: relay
-      group_wait: 0s
-    - matchers: ['alertname="FactoryConnectorStalled"']
-      receiver: relay-no-resolved
-      group_wait: 0s
     # These alerts report one event, so a resolved message says nothing.
     - matchers: ['alertname=~"CNPGStaleReplicaPromoted|NodeRestarted"']
       receiver: relay-no-resolved
@@ -72,11 +62,6 @@ inhibit_rules:
     equal: [namespace, name]
 
 receivers:
-  - name: delivery-owner
-    discord_configs:
-      - webhook_url_file: /etc/alertmanager/delivery-owner/webhook-url
-        send_resolved: true
-        message: '{{ range .Alerts }}{{ .Annotations.summary }}. {{ .Annotations.action }} {{ .Annotations.runbook }}{{ end }}'
   - name: silent
   - name: discord
     discord_configs:

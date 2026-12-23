@@ -133,7 +133,6 @@ CERT_RENEWAL = "cert_manager_certificate_renewal_timestamp_seconds"
 TLS, CA = (f'{{{KSM},namespace="edge",name="{name}"}}' for name in ("tls", "ca"))
 ITEM_READY = f'onepassword_item_ready{{{KSM},namespace="demo",name="a"}}'
 FAILED_PODS = f'kube_pod_status_phase{{{KSM},phase="Failed",pod="a",namespace="%s"}}'
-CONNECTOR = 'job="factory-connector"'
 RESUMES = 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server",ate_actor_operation_name="resume",ate_template_atespace="demo"'
 
 
@@ -329,13 +328,6 @@ RESUMES = 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-ser
         ("CPURequestsBlockScheduling", {}, {POD_INFO: "1x10"}, PASS),
         ("ArgoCDHealFailed", {"name": "app"}, {HEALER_POLL: "0+60x10"}, PASS),
         ("ArgoCDHealerCovering", {"name": "app"}, {HEALER_POLL: "0+60x10"}, PASS),
-        (
-            "FactoryConnectorStalled",
-            {},
-            {f"factory_connector_runnable_runs{{{CONNECTOR}}}": "0x10"},
-            PASS,
-        ),
-        ("FactoryItsaplanOutage", {}, {f"up{{{CONNECTOR}}}": "1x10"}, PASS),
     ],
 )
 def test_page_state(alert, labels, series, expected, tmp_path):

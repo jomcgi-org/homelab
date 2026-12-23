@@ -9,9 +9,7 @@ configMapGenerator:
       - codex.yml
       - discord-bridge.yml
       - discord-gateway.yml
-      - factory-connector.yml
       - factory-db-drill.yml
-      - factory-dispatch.yml
       - factory-health.yml
       - factory-v2-runs.yml
       - factory-v2.yml

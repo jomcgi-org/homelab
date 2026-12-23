@@ -885,7 +885,6 @@ archive](../../docs/archive.md) links the last version of each part.
 | --- | --- | --- |
 | `connector/kagent`, a client for kagent | The Discord bridge imports its types. No live program calls 79 of its 83 functions | HOME-2592 |
 | Database logins, tracker keys, tokens and one namespace | No program uses them | HOME-2515 |
-| Five alert rules | They read metrics of v1, so they cannot fire | HOME-2513 |
 | The database `factory_connector` | It holds the webhook facts of v2 and the history of v1. No program applies its migrations now | HOME-2533 |
 
 Comments in the code cite sections of that version, such as "Arbiter first on

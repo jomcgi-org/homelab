@@ -46,9 +46,3 @@ To change the index of the receiver:
 
 The seed container of a new pod waits for this file, and pushes stop until the
 file is on the volume. The receiver verifies the digest before it listens.
-
-## Alerts of factory v1
-
-The alerts `FactoryGuardedPushProbeFailed` and
-`FactoryGuardedPushCleanupOverdue` read metrics of factory v1, so they cannot
-fire (HOME-2513).

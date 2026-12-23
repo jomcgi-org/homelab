@@ -2109,14 +2109,9 @@ emptyDir: a restart forgets them.
 | [FactoryCodexQuotaExhausted](https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaExhausted) | [codex](platform/prometheus/resources/rules/codex.md) |
 | [FactoryCodexQuotaLow](https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaLow) | [codex](platform/prometheus/resources/rules/codex.md) |
 | [FactoryCodexQuotaReadingStale](https://factory-runbooks.jomcgi.dev/FactoryCodexQuotaReadingStale) | [codex](platform/prometheus/resources/rules/codex.md) |
-| [FactoryConnectorStalled](https://factory-runbooks.jomcgi.dev/FactoryConnectorStalled) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |
 | [FactoryEgressIPChanged](https://factory-runbooks.jomcgi.dev/FactoryEgressIPChanged) | [cloudflare](platform/prometheus/resources/rules/cloudflare.md) |
 | [FactoryHealthStale](https://factory-runbooks.jomcgi.dev/FactoryHealthStale) | [factory-health](platform/prometheus/resources/rules/factory-health.md) |
 | [FactoryHealthUnhealthy](https://factory-runbooks.jomcgi.dev/FactoryHealthUnhealthy) | [factory-health](platform/prometheus/resources/rules/factory-health.md) |
-| [FactoryItsaplanOutage](https://factory-runbooks.jomcgi.dev/FactoryItsaplanOutage) | [factory-connector](platform/prometheus/resources/rules/factory-connector.md) |
-| [FactoryGuardedPushCleanupOverdue](https://factory-runbooks.jomcgi.dev/FactoryGuardedPushCleanupOverdue) | [Guarded push probe](../factory/push-guard/README.md) |
-| [FactoryGuardedPushProbeFailed](https://factory-runbooks.jomcgi.dev/FactoryGuardedPushProbeFailed) | [Guarded push probe](../factory/push-guard/README.md) |
-| [FactoryPlannerBreakerOpen](https://factory-runbooks.jomcgi.dev/FactoryPlannerBreakerOpen) | [factory-connector](platform/prometheus/resources/rules/factory-connector.md) |
 | [FactoryV2ArtifactsDown](https://factory-runbooks.jomcgi.dev/FactoryV2ArtifactsDown) | [factory-v2](platform/prometheus/resources/rules/factory-v2.md) |
 | [FactoryV2ArtifactsIntsecDown](https://factory-runbooks.jomcgi.dev/FactoryV2ArtifactsIntsecDown) | [factory-v2](platform/prometheus/resources/rules/factory-v2.md) |
 | [FactoryV2SchedulesStopped](https://factory-runbooks.jomcgi.dev/FactoryV2SchedulesStopped) | [factory-v2-runs](platform/prometheus/resources/rules/factory-v2-runs.md) |

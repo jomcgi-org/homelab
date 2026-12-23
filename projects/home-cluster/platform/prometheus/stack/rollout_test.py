@@ -104,37 +104,6 @@ def test_receiver_cutover(tmp_path):
     # These alerts report one event, so a resolved message says nothing.
     for alertname in ("CNPGStaleReplicaPromoted", "NodeRestarted"):
         assert receivers(config, alertname) == ["relay-no-resolved"], alertname
-    assert {
-        "matchers": ['alertname=~"FactoryGuardedPush(ProbeFailed|CleanupOverdue)"'],
-        "receiver": "delivery-owner",
-        "continue": True,
-        "group_wait": "0s",
-    } in config["route"]["routes"]
-    probe_routes = [
-        route
-        for route in config["route"]["routes"]
-        if route.get("matchers")
-        == ['alertname=~"FactoryGuardedPush(ProbeFailed|CleanupOverdue)"']
-    ]
-    assert [route["receiver"] for route in probe_routes] == ["delivery-owner", "relay"]
-    assert probe_routes[1]["group_wait"] == "0s"
-    owner = next(r for r in config["receivers"] if r["name"] == "delivery-owner")
-    assert (
-        owner["discord_configs"][0]["webhook_url_file"]
-        == "/etc/alertmanager/delivery-owner/webhook-url"
-    )
-    pod = deployment(desired, "alertmanager")["spec"]["template"]["spec"]
-    container = next(c for c in pod["containers"] if c["name"] == "alertmanager")
-    mount = next(
-        m
-        for m in container["volumeMounts"]
-        if m["mountPath"] == "/etc/alertmanager/delivery-owner"
-    )
-    secret = next(v["secret"] for v in pod["volumes"] if v["name"] == mount["name"])
-    assert secret["secretName"] == "alertmanager-discord"
-    assert {"key": "delivery-owner-webhook-url", "path": "webhook-url"} in secret[
-        "items"
-    ]
     discord = next(r for r in config["receivers"] if r["name"] == "discord")
     assert set(discord) == {"name", "discord_configs"}
     (destination,) = discord["discord_configs"]

@@ -94,12 +94,8 @@ configMapGenerator:
       - runbooks/EgressScanCapacityLimited.json
       - runbooks/EgressScanDetectorFailing.json
       - runbooks/EgressScanScrapeDown.json
-      - runbooks/FactoryConnectorStalled.json
       - runbooks/FactoryDBRestoreDrillFailed.json
       - runbooks/FactoryDBRestoreDrillStale.json
-      - runbooks/FactoryGuardedPushCleanupOverdue.json
-      - runbooks/FactoryGuardedPushProbeFailed.json
-      - runbooks/FactoryPlannerBreakerOpen.json
       - runbooks/FactoryV2ArtifactsDown.json
       - runbooks/FactoryV2ArtifactsIntsecDown.json
       - runbooks/FactoryV2SchedulesStopped.json
@@ -140,5 +136,4 @@ configMapGenerator:
       - runbooks/ArgoCDAppStuck.json
       - runbooks/ArgoCDHealFailed.json
       - runbooks/ArgoCDHealerCovering.json
-      - runbooks/FactoryItsaplanOutage.json
       - runbooks/FailedPodsPilingUp.json
