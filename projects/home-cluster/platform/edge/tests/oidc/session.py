@@ -12,8 +12,16 @@ import time
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 
-def session(host, subject, expected=200, path="/"):
-    cookies = SimpleCookie()
+def session(
+    host,
+    subject,
+    expected=200,
+    path="/",
+    cookies=None,
+    id_cookie="factory-edge-id-token",
+    authorization=None,
+):
+    cookies = SimpleCookie() if cookies is None else cookies
 
     def get(path, extra_headers=None):
         conn = HTTPConnection("localhost", 18080, timeout=10)
@@ -57,12 +65,12 @@ def session(host, subject, expected=200, path="/"):
     status, _, _ = get(
         callback.path + "?" + urlencode({"code": subject, "state": query["state"][0]})
     )
-    assert status == 302 and cookies["factory-edge-id-token"].value
+    assert status == 302 and cookies[id_cookie].value
     status, _, body = get(path)
     if subject == "applicant" or expected == 403:
         assert status == 403, (host, subject, status)
     else:
-        assert status == 200 and json.loads(body) == {"authorization": None}, (
+        assert status == 200 and json.loads(body) == {"authorization": authorization}, (
             host,
             status,
         )
@@ -85,6 +93,26 @@ session("factory.jomcgi.dev", "factory-operator")
 admin_request = session("t3.jomcgi.dev", "operator")
 for role in ["factory-operator", "applicant"]:
     session("t3.jomcgi.dev", role, expected=403)
+
+# /admin/codex shares its hostname with the landing page. Each policy signs its
+# own cookies, so one browser keeps both sessions.
+codex = {
+    "path": "/admin/codex",
+    "id_cookie": "factory-codex-admin-id-token",
+    "authorization": "Bearer fixture-access-operator",
+}
+browser = SimpleCookie()
+landing = session("factory.jomcgi.dev", "operator", cookies=browser)
+codex_admin = session("factory.jomcgi.dev", "operator", cookies=browser, **codex)
+for name, get, path in [
+    ("landing", landing, "/"),
+    ("codex", codex_admin, codex["path"]),
+]:
+    status, _, _ = get(path)
+    assert status == 200, (name, status)
+    print("factory.jomcgi.dev", path, "operator with both sessions", status)
+for role in ["factory-operator", "applicant"]:
+    session("factory.jomcgi.dev", role, expected=403, **codex)
 
 # artifact.jomcgi.dev: a Discord server's members read its folder only.
 # Each folder's policy merges into the gateway sign-in, so one session made

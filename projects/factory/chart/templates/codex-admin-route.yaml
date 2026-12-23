@@ -57,10 +57,44 @@ spec:
     scopes: [openid, email, profile]
     redirectURL: https://factory.jomcgi.dev/admin/codex/oauth2/callback
     logoutPath: /admin/codex/logout
+    # The JWT provider below reads this cookie. The landing page on this
+    # hostname signs its own ID token cookie, so the name must differ.
+    cookieNames:
+      idToken: factory-codex-admin-id-token
     cookieConfig:
       sameSite: Lax
     refreshToken: false
     forwardAccessToken: true
+  jwt:
+    providers:
+      - name: authentik
+        issuer: https://factory-auth.jomcgi.dev/application/o/factory-edge/
+        audiences: [factory-edge]
+        remoteJWKS:
+          uri: https://factory-auth.jomcgi.dev/application/o/factory-edge/jwks/
+          # The CRD default; stated so the live policy matches the render.
+          cacheDuration: 300s
+          backendRefs:
+            - group: ""
+              kind: Service
+              name: edge-proxy
+              port: 443
+              weight: 1
+        extractFrom:
+          cookies: [factory-codex-admin-id-token]
+  # The broker checks the same group in the access token (HOME-405-1).
+  authorization:
+    defaultAction: Deny
+    rules:
+      - name: allow-admins
+        action: Allow
+        principal:
+          jwt:
+            provider: authentik
+            claims:
+              - name: groups
+                valueType: StringArray
+                values: [authentik Admins]
 ---
 apiVersion: gateway.networking.k8s.io/v1beta1
 kind: ReferenceGrant
