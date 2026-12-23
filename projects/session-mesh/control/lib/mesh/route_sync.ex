@@ -924,20 +924,18 @@ defmodule Mesh.RouteSync do
     failed = deny_failed or route_failed
 
     state =
-      cond do
-        failed ->
-          %{
-            state
-            | incomplete: MapSet.put(state.incomplete, owner),
-              failed_owners: MapSet.put(state.failed_owners, owner)
-          }
+      if (failed or defer_seq?) and changed,
+        do: %{state | changed_owners: MapSet.put(state.changed_owners, owner)},
+        else: state
 
-        defer_seq? and changed ->
-          %{state | changed_owners: MapSet.put(state.changed_owners, owner)}
-
-        true ->
+    state =
+      if failed,
+        do: %{
           state
-      end
+          | incomplete: MapSet.put(state.incomplete, owner),
+            failed_owners: MapSet.put(state.failed_owners, owner)
+        },
+        else: state
 
     cond do
       failed or defer_seq? ->
@@ -1225,7 +1223,6 @@ defmodule Mesh.RouteSync do
       | down: Map.delete(state.down, owner),
         incomplete: MapSet.put(state.incomplete, owner),
         failed_owners: MapSet.delete(state.failed_owners, owner),
-        changed_owners: MapSet.delete(state.changed_owners, owner),
         pulls: pulls
     }
 
@@ -1254,7 +1251,6 @@ defmodule Mesh.RouteSync do
              state
              | pulls: Map.delete(state.pulls, peer),
                failed_owners: MapSet.delete(state.failed_owners, owner),
-               changed_owners: MapSet.delete(state.changed_owners, owner),
                incomplete: MapSet.put(state.incomplete, owner)
            }}
         else
