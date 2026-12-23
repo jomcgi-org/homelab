@@ -1,5 +1,6 @@
 # Custom resource metrics for CNPG Clusters, Argo CD Applications, k3s etcd
-# snapshots, and the CloudflareDNS and CloudflareTunnel resources of cfgate.
+# snapshots, the CloudflareDNS and CloudflareTunnel resources of cfgate, and
+# the Certificates of cert-manager.
 kind: CustomResourceStateMetrics
 spec:
   resources:
@@ -122,3 +123,31 @@ spec:
               labelsFromPath:
                 type: [type]
               valueFrom: [status]
+    - groupVersionKind:
+        group: cert-manager.io
+        version: v1
+        kind: Certificate
+      metricNamePrefix: cert_manager_certificate
+      labelsFromPath:
+        name: [metadata, name]
+        namespace: [metadata, namespace]
+      metrics:
+        - name: ready
+          help: 1 while the Certificate is Ready, else 0.
+          each:
+            type: Gauge
+            gauge:
+              path: [status, conditions, "[type=Ready]", status]
+              nilIsZero: true
+        - name: renewal_timestamp_seconds
+          help: Unix time at which cert-manager starts to renew the current certificate.
+          each:
+            type: Gauge
+            gauge:
+              path: [status, renewalTime]
+        - name: expiry_timestamp_seconds
+          help: Unix time at which the current certificate expires.
+          each:
+            type: Gauge
+            gauge:
+              path: [status, notAfter]

@@ -8,6 +8,7 @@ configMapGenerator:
     files:
       - actor-starts.yml
       - argocd.yml
+      - certificates.yml
       - cfgate.yml
       - cloudflare.yml
       - cnpg-backups.yml

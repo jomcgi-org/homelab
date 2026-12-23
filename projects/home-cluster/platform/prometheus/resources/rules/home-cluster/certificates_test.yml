@@ -1,0 +1,90 @@
+rule_files: [certificates.yml]
+evaluation_interval: 1m
+tests:
+  - name: a renewal that succeeds within 24 hours and 15 minutes does not alert
+    interval: 1m
+    input_series:
+      # The renewal was due at minute 0. It succeeds at minute 1456.
+      - series: 'cert_manager_certificate_ready{job="kube-state-metrics",instance="ksm:8080",namespace="edge",name="tls"}'
+        values: "1x1500"
+      - series: 'cert_manager_certificate_renewal_timestamp_seconds{job="kube-state-metrics",instance="ksm:8080",namespace="edge",name="tls"}'
+        values: "0x1455 5184000x44"
+      # A certificate whose renewal is not due.
+      - series: 'cert_manager_certificate_ready{job="kube-state-metrics",instance="ksm:8080",namespace="edge",name="ca"}'
+        values: "1x1500"
+      - series: 'cert_manager_certificate_renewal_timestamp_seconds{job="kube-state-metrics",instance="ksm:8080",namespace="edge",name="ca"}'
+        values: "315360000x1500"
+    promql_expr_test:
+      - expr: 'count_over_time(ALERTS{alertstate="firing"}[25h])'
+        eval_time: 1500m
+        exp_samples: []
+  - name: a renewal that fails for a day alerts while the certificate is still Ready
+    interval: 1m
+    input_series:
+      # A new pod of kube-state-metrics has another instance label. It must not
+      # start a new hold time.
+      - series: 'cert_manager_certificate_ready{job="kube-state-metrics",instance="ksm-a:8080",namespace="edge",name="tls"}'
+        values: "1x1449"
+      - series: 'cert_manager_certificate_ready{job="kube-state-metrics",instance="ksm-b:8080",namespace="edge",name="tls"}'
+        values: "_x1450 1x20"
+      - series: 'cert_manager_certificate_renewal_timestamp_seconds{job="kube-state-metrics",instance="ksm-a:8080",namespace="edge",name="tls"}'
+        values: "0x1449"
+      - series: 'cert_manager_certificate_renewal_timestamp_seconds{job="kube-state-metrics",instance="ksm-b:8080",namespace="edge",name="tls"}'
+        values: "_x1450 0x9 5184000x10"
+      - series: 'cert_manager_certificate_expiry_timestamp_seconds{job="kube-state-metrics",instance="ksm-a:8080",namespace="edge",name="tls"}'
+        values: "2592000x1449"
+      - series: 'cert_manager_certificate_expiry_timestamp_seconds{job="kube-state-metrics",instance="ksm-b:8080",namespace="edge",name="tls"}'
+        values: "_x1450 2592000x9 7776000x10"
+    alert_rule_test:
+      - eval_time: 1456m
+        alertname: CertificateNotRenewed
+        exp_alerts:
+          - exp_labels:
+              namespace: edge
+              name: tls
+              severity: warning
+            exp_annotations:
+              summary: "Certificate edge/tls is 1d 0h 16m 0s past its renewal time (maximum 24 h) and expires in 28d 23h 44m 0s"
+              action: "Read the events of the Certificate and its last CertificateRequest, and repair the cause before the certificate expires."
+              graph: 'time() - cert_manager_certificate_renewal_timestamp_seconds{job="kube-state-metrics",namespace="edge",name="tls"}'
+              threshold: "86400"
+              runbook: "https://factory-runbooks.jomcgi.dev/CertificateNotRenewed"
+      - eval_time: 1456m
+        alertname: CertificateNotReady
+        exp_alerts: []
+      # The renewal succeeds.
+      - eval_time: 1460m
+        alertname: CertificateNotRenewed
+        exp_alerts: []
+  - name: a certificate that cert-manager cannot issue alerts after 15 minutes
+    interval: 1m
+    input_series:
+      # It never had a certificate, so it has no renewal time and no expiry.
+      - series: 'cert_manager_certificate_ready{job="kube-state-metrics",instance="ksm:8080",namespace="demo",name="new"}'
+        values: "0x20 1x10"
+      # A re-issue of another certificate takes less than 15 minutes.
+      - series: 'cert_manager_certificate_ready{job="kube-state-metrics",instance="ksm:8080",namespace="demo",name="changed"}'
+        values: "0x14 1x16"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: CertificateNotReady
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: CertificateNotReady
+        exp_alerts:
+          - exp_labels:
+              namespace: demo
+              name: new
+              severity: warning
+            exp_annotations:
+              summary: "Certificate demo/new is not Ready (ready 0, minimum 1)"
+              action: "Read the Ready condition and the events of the Certificate, then its last CertificateRequest."
+              graph: 'cert_manager_certificate_ready{job="kube-state-metrics",namespace="demo",name="new"}'
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/CertificateNotReady"
+      - eval_time: 15m
+        alertname: CertificateNotRenewed
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: CertificateNotReady
+        exp_alerts: []

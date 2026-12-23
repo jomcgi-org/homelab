@@ -1,5 +1,5 @@
 """kube-state-metrics may read each custom resource that its config names, and
-the cfgate alert reads only series that this config exports."""
+the alerts on these resources read the series that this config exports."""
 
 from pathlib import Path
 import re
@@ -10,10 +10,16 @@ HERE = Path(__file__).parent
 # The CRD gives kube-state-metrics the plural, which RBAC rules use.
 PLURALS = {
     "Application": "applications",
+    "Certificate": "certificates",
     "CloudflareDNS": "cloudflarednses",
     "CloudflareTunnel": "cloudflaretunnels",
     "Cluster": "clusters",
     "ETCDSnapshotFile": "etcdsnapshotfiles",
+}
+# The rule group that reads each prefix.
+READERS = {
+    "cert_manager": "certificates",
+    "cfgate": "cfgate",
 }
 
 
@@ -41,13 +47,26 @@ def test_each_custom_resource_is_readable():
             assert (kind["group"], PLURALS[kind["kind"]], verb) in granted
 
 
-def test_the_cfgate_rule_reads_exported_series():
+def test_each_group_reads_the_exported_series():
     exported = {
         f"{resource['metricNamePrefix']}_{metric['name']}"
         for resource in custom_resources()
         for metric in resource["metrics"]
     }
-    rules = yaml.safe_load((HERE / "rules/home-cluster/cfgate.yml").read_text())
-    record = rules["groups"][0]["rules"][0]
-    read = set(re.findall(r"cfgate_\w+", record["expr"]))
-    assert read == {name for name in exported if name.startswith("cfgate_")}
+    for prefix, group in READERS.items():
+        rules = yaml.safe_load((HERE / f"rules/home-cluster/{group}.yml").read_text())
+        read = set(re.findall(rf"\b{prefix}_\w+", str(rules)))
+        assert read == {name for name in exported if name.startswith(f"{prefix}_")}
+
+
+def test_a_resource_without_a_status_is_not_ready():
+    # A controller that is down writes no condition. Without nilIsZero the
+    # resource then has no series, and its alert stays silent.
+    gauges = [
+        metric["each"]["gauge"]
+        for resource in custom_resources()
+        for metric in resource["metrics"]
+        if metric["name"] == "ready"
+    ]
+    assert gauges
+    assert all(gauge.get("nilIsZero") for gauge in gauges)

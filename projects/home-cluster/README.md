@@ -2077,6 +2077,8 @@ emptyDir: a restart forgets them.
 | [AteFilesystemCritical](https://factory-runbooks.jomcgi.dev/AteFilesystemCritical) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [AteFilesystemFilling](https://factory-runbooks.jomcgi.dev/AteFilesystemFilling) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [CNPGBackupRetentionExceeded](https://factory-runbooks.jomcgi.dev/CNPGBackupRetentionExceeded) | [cnpg-backups](platform/prometheus/resources/rules/cnpg-backups.md) |
+| [CertificateNotReady](https://factory-runbooks.jomcgi.dev/CertificateNotReady) | [certificates](platform/prometheus/resources/rules/certificates.md) |
+| [CertificateNotRenewed](https://factory-runbooks.jomcgi.dev/CertificateNotRenewed) | [certificates](platform/prometheus/resources/rules/certificates.md) |
 | [CloudflareCredentialRefused](https://factory-runbooks.jomcgi.dev/CloudflareCredentialRefused) | [cloudflare](platform/prometheus/resources/rules/cloudflare.md) |
 | [CloudflarePublishFailing](https://factory-runbooks.jomcgi.dev/CloudflarePublishFailing) | [cfgate](platform/prometheus/resources/rules/cfgate.md) |
 | [EgressScanBlockSpike](https://factory-runbooks.jomcgi.dev/EgressScanBlockSpike) | [egress-scan](platform/prometheus/resources/rules/egress-scan.md) |

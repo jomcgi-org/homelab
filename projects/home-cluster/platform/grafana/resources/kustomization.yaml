@@ -55,6 +55,8 @@ configMapGenerator:
       - runbooks/CNPGRecoveryWindowShort.json
       - runbooks/CNPGReplicaMissing.json
       - runbooks/CNPGWALArchiveStuck.json
+      - runbooks/CertificateNotReady.json
+      - runbooks/CertificateNotRenewed.json
       - runbooks/ContainerMemoryNearLimit.json
       - runbooks/ContainerOOMKilled.json
       - runbooks/CronJobNotSucceeding.json

@@ -123,6 +123,9 @@ OTEL_SENT = f"otelcol_exporter_sent_spans{{{OTEL}}}"
 EGRESS_IP = "factory_egress_ip_observed_timestamp_seconds"
 POD_INFO = f'kube_pod_info{{{KSM},namespace="demo",pod="ok"}}'
 HEALER_POLL = 'argocd_healer_last_poll_seconds{job="sync-healer"}'
+CERT_READY = "cert_manager_certificate_ready"
+CERT_RENEWAL = "cert_manager_certificate_renewal_timestamp_seconds"
+TLS, CA = (f'{{{KSM},namespace="edge",name="{name}"}}' for name in ("tls", "ca"))
 CONNECTOR = 'job="factory-connector"'
 RESUMES = 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server",ate_actor_operation_name="resume",ate_template_atespace="demo"'
 
@@ -202,6 +205,19 @@ RESUMES = 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-ser
                 expected,
             )
             for started, expected in (("1x20", FAIL), ("1x5 2x15", PASS))
+        ),
+        # Another certificate's failure is not this certificate's.
+        (
+            "CertificateNotReady",
+            {"namespace": "edge", "name": "tls"},
+            {f"{CERT_READY}{TLS}": "1x10", f"{CERT_READY}{CA}": "0x10"},
+            PASS,
+        ),
+        (
+            "CertificateNotRenewed",
+            {"namespace": "edge", "name": "tls"},
+            {f"{CERT_RENEWAL}{TLS}": "7200x10", f"{CERT_RENEWAL}{CA}": "-90000x10"},
+            PASS,
         ),
         ("PodsUnschedulable", {}, {POD_INFO: "1x10"}, PASS),
         ("CPURequestsBlockScheduling", {}, {POD_INFO: "1x10"}, PASS),

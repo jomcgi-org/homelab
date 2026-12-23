@@ -1,0 +1,13 @@
+{
+  "graph": "cert_manager_certificate_ready{job=\"kube-state-metrics\",namespace=~@namespace,name=~@name}",
+  "check": "cert_manager_certificate_ready{job=\"kube-state-metrics\",namespace=~@namespace,name=~@name}",
+  "condition": "ge",
+  "limit": 1,
+  "steps": "1. Read the Ready condition and the events of the Certificate. It is not Ready when it expired, when its Secret is missing, or when the Secret does not match the spec. No Ready condition means that the controller did not process it.\nkubectl -n {namespace} describe certificate {name}\nkubectl -n cert-manager get pods\n\n2. Read why the issuer did not sign: the status of the last CertificateRequest and the state of the issuer.\nkubectl -n {namespace} describe certificaterequests\nkubectl -n {namespace} get issuers\n\n3. Repair the cause in git. After a failed attempt cert-manager waits 1 to 32 hours. A change of the Certificate's spec starts an attempt immediately. So does this command:\ncmctl renew -n {namespace} {name}\n\n4. The operator reference names the users of each certificate. Check that they work again.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/certificates.md"
+    }
+  ]
+}
