@@ -1,6 +1,6 @@
 # invariant: PLAT-1
 # invariant: PLAT-11
-# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.7.
+# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.9.
 # The published chart pins the signed multi-arch image by digest.
 
 serviceAccount:
@@ -22,10 +22,11 @@ provider:
 runners:
   cpu: "4"
   memory: 8Gi
-  # Bound concurrent PR runners to 2 across the 2 agent nodes so live 14 GiB
-  # Bazel DurableDir restores do not stack on one node's /var/lib/ate or
-  # saturate the 4-pod NativeLink RBE worker pool.
-  max: 2
+  # Bound concurrent PR runners to 1 per dedicated Bazel agent node so two
+  # 14 GiB DurableDir unpacks do not contend on a single NVMe (keeping host
+  # I/O stall low and restore latency ~3-6s) and leaving the second WorkerPool
+  # slot immediately available for tagRefresh.
+  max: 1
   min: 0
   perWorker: 1
   warmWorkers: 1
@@ -185,8 +186,10 @@ tagRefresh:
   scheduleTimeout: "5m"
   activeDeadlineSeconds: 3000
   # Fail closed without starting any maintenance actor unless every node
-  # hosting substrate-bazel-rbe has >= 20 GiB free on /var/lib/ate and
-  # >= 20% free on root LVM (safely above kubelet's 10% DiskPressure floor).
+  # hosting substrate-bazel-rbe has >= 20 GiB free on /var/lib/ate,
+  # >= 25% free on root LVM (strictly below the 78% NodeDiskCritical threshold
+  # and well above kubelet's 10% DiskPressure floor), and <= 30% root I/O
+  # stall (io headroom >= 0.70).
   preflight:
     prometheusUrl: http://prometheus.prometheus.svc:9090
     timeout: "10s"
@@ -195,8 +198,11 @@ tagRefresh:
         minValue: 21474836480
         query: 'min(ate_filesystem_available_bytes and on(node) count by (node) (kube_pod_info{namespace="substrate-bazel-rbe"}))'
       - name: node-root-free-ratio
-        minValue: 0.20
+        minValue: 0.25
         query: 'min(((container_fs_limit_bytes{id="/",device="/dev/mapper/ubuntu--vg-ubuntu--lv"} - container_fs_usage_bytes{id="/",device="/dev/mapper/ubuntu--vg-ubuntu--lv"}) / container_fs_limit_bytes{id="/",device="/dev/mapper/ubuntu--vg-ubuntu--lv"}) and on(node) count by (node) (kube_pod_info{namespace="substrate-bazel-rbe"}))'
+      - name: node-io-headroom
+        minValue: 0.70
+        query: 'min((1 - rate(container_pressure_io_stalled_seconds_total{id="/"}[2m])) and on(node) count by (node) (kube_pod_info{namespace="substrate-bazel-rbe"}))'
 
 networkPolicy:
   mode: cilium
