@@ -82,7 +82,10 @@ filegroup(
         "application.yaml",
         "kustomization.yaml",
     ],
-    visibility = ["//projects:__pkg__"],
+    visibility = [
+        "//projects:__pkg__",
+        "//projects/home-cluster/platform/network-policy/tests:__pkg__",
+    ],
 )
 
 # The test fails for a deployed chart that is missing here.
