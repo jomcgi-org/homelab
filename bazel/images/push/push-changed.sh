@@ -154,17 +154,6 @@ trap 'rm -f "$COVERED" "$TO_PUSH" "$IMAGE_RESULTS" "$CHART_TARGETS" "$REGISTRY_D
 
 _multirun_labels push_charts >"$CHART_TARGETS"
 
-_verify_published_reviewer() {
-	[ "$label" = "//projects/factory/reviewer/harness:image.push" ] || return 0
-	if [ "$repository" != "ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness" ] ||
-		[ -z "$digest" ] || [ "$observed" != "$digest" ]; then
-		echo "ERROR: published reviewer package or digest differs from its build manifest" >&2
-		return 1
-	fi
-	python3 "$WORKSPACE/bazel/images/push/private_harness_package.py" "$repository" "$CRANE" --existing-only
-	echo "Verified private reviewer harness $repository@$observed"
-}
-
 # Ask the registry about all images first, eight at a time. One lookup takes
 # about 0.7 s, so 41 of them in the loop below took 27 s of every publish. A
 # lookup without an answer writes no row, and the loop then pushes the image.
@@ -195,7 +184,6 @@ while IFS= read -r image_row || [ -n "${image_row:-}" ]; do
 		observed=$(awk -F'\t' -v ref="${repository}@${digest}" '$1 == ref { print $2; exit }' "$REGISTRY_DIGESTS")
 	fi
 	if [ -n "$digest" ] && [ "$observed" = "$digest" ]; then
-		_verify_published_reviewer
 		echo "  skip  $label  ($digest already published)"
 		printf '%s\t%s\t%s\t%s\t%s\n' \
 			"$RUN_ID" "skipped" "$label" "$repository" "$observed" >>"$IMAGE_RESULTS"
@@ -312,7 +300,7 @@ while IFS= read -r image_row || [ -n "${image_row:-}" ]; do
 	echo ""
 	echo "==> push $label"
 	case "$label" in
-	//projects/factory/harness/claude:image.push | //projects/factory/harness/codex:image.push | //projects/factory/reviewer/harness:image.push)
+	//projects/factory/harness/claude:image.push | //projects/factory/harness/codex:image.push)
 		expected="ghcr.io/jomcgi/homelab/${label#//}"
 		if [ "$repository" != "${expected%:image.push}" ]; then
 			echo "ERROR: $label has no matching harness package in the digest manifest" >&2
@@ -321,7 +309,7 @@ while IFS= read -r image_row || [ -n "${image_row:-}" ]; do
 		;;
 	esac
 	case "$repository" in
-	ghcr.io/jomcgi/homelab/projects/factory/harness/claude | ghcr.io/jomcgi/homelab/projects/factory/harness/codex | ghcr.io/jomcgi/homelab/projects/factory/reviewer/harness)
+	ghcr.io/jomcgi/homelab/projects/factory/harness/claude | ghcr.io/jomcgi/homelab/projects/factory/harness/codex)
 		python3 "$WORKSPACE/bazel/images/push/private_harness_package.py" "$repository" "$CRANE"
 		;;
 	esac
@@ -339,7 +327,6 @@ while IFS= read -r image_row || [ -n "${image_row:-}" ]; do
 				"$RUN_ID" "pushed" "$label" "$repository" "$observed" >>"$IMAGE_RESULTS"
 		fi
 	fi
-	_verify_published_reviewer
 done <"$TO_PUSH"
 
 # Charts LAST, and in their own multirun. Ordering is load-bearing now in a way

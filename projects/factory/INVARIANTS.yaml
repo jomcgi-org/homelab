@@ -1,9 +1,6 @@
 # Invariants: rules that must always hold in this directory.
 # docs/templates/INVARIANTS.yaml describes the fields. IDs are permanent:
 # never reuse or renumber one. docs/THREAT-MODEL.md cites them.
-#
-# A BUILD or _test.go path under connector/ or reviewer/ holds the last marker
-# of a factory v1 rule. HOME-2506 removes the path together with the file.
 invariants:
 - id: FACT-BROWSER-1
   statement: Each browser comparison trial starts a fresh session and verifies descendant cleanup before reporting success.
@@ -68,7 +65,6 @@ invariants:
   mechanism:
   - projects/factory/v2/worker/review/activities.go
   - projects/factory/v2/worker/review/policy.go
-  - projects/factory/reviewer/review/rules_test.go
   state: unproven
 - id: HOME-644-1
   statement: The choices parser ignores choices inside raw HTML blocks opened after thematic breaks.
@@ -250,7 +246,6 @@ invariants:
   statement: The default human gate covers the files that configure its lists, determine its verdict or define its required check.
   mechanism:
   - projects/factory/v2/worker/roles/roles.go
-  - projects/factory/reviewer/config/config_test.go
   state: unproven
 - id: FACT-20
   statement: After restart, the reviewer cancels a recently closed PR's persisted review root once a check completion succeeds.
@@ -365,7 +360,6 @@ invariants:
   - projects/factory/v2/worker/author/compensation.go
   - projects/factory/v2/worker/author/policy.go
   - projects/factory/v2/worker/workflows/work_item.go
-  - projects/factory/connector/specs/merge_queue/BUILD
   test: //projects/factory/v2/worker/workflows:workflows_test
   state: live
 # HOME-1522-1 to -4: the pass has an empty store, so it writes no verdict yet
@@ -374,25 +368,21 @@ invariants:
   statement: The factory writes a delivery-metrics fix's verdict only after a verified Argo CD deployment that holds the fix, and only after the window that starts at that deployment ends and settles.
   mechanism:
   - projects/factory/v2/worker/schedules/fix_verdicts.go
-  - projects/factory/connector/specs/fix_verdict/BUILD
   state: unproven
 - id: HOME-1522-2
   statement: A fix verdict is written once and never changes, also after a restart or a duplicate poll.
   mechanism:
   - projects/factory/v2/worker/schedules/fix_verdicts.go
-  - projects/factory/connector/specs/fix_verdict/BUILD
   state: unproven
 - id: HOME-1522-3
   statement: The factory files no delivery-metrics fix whose fingerprint has a pending verdict, and files a rejected fingerprint again only with a new cause.
   mechanism:
   - projects/factory/v2/worker/schedules/fix_verdicts.go
-  - projects/factory/connector/specs/fix_verdict/BUILD
   state: unproven
 - id: HOME-1522-4
   statement: A revert in the window rejects a fix, and another fix to the same metric that rolls out between its baseline and its window end, or too few merged PRs at the longest window, makes it inconclusive.
   mechanism:
   - projects/factory/v2/worker/schedules/fix_verdicts.go
-  - projects/factory/connector/specs/fix_verdict/BUILD
   state: unproven
 - id: HOME-1524-1
   statement: With idle retry enabled, a blocked review round can retry once on the unchanged head and reach the cap outcome after a second idle turn, unless a person holds the PR.
@@ -403,7 +393,6 @@ invariants:
   statement: A merged PR with no work item moves each open issue that a Closes line names to Done once, or files an Activate follow-up first; it never changes a person's, closed or Refs-only issue, never skips an open issue that no person owns (an issue assigned to Joe is his only when someone else wrote the PR), and a periodic scan recovers a lost webhook.
   mechanism:
   - projects/factory/v2/worker/schedules/session_merge.go
-  - projects/factory/connector/specs/session_merge/BUILD
   state: unproven
 # HOME-1741-1: a merged delivery does not release a run yet (HOME-2530).
 - id: HOME-1741-1
@@ -411,14 +400,12 @@ invariants:
   mechanism:
   - projects/factory/v2/worker/author/policy.go
   - projects/factory/v2/worker/live_wiring.go
-  - projects/factory/connector/specs/admission/BUILD
   state: unproven
 - id: HOME-1519-1
   statement: The reviewer gives each blocking finding on a later reviewed head of a PR, except a hold, exactly one round class.
   mechanism:
   - projects/factory/v2/worker/review/activities.go
   - projects/factory/v2/worker/review/policy.go
-  - projects/factory/reviewer/specs/BUILD
   test: //projects/factory/v2/worker/review:review_test
   state: live
 - id: HOME-1519-2
@@ -426,7 +413,6 @@ invariants:
   mechanism:
   - projects/factory/v2/worker/review/activities.go
   - projects/factory/v2/worker/review/policy.go
-  - projects/factory/reviewer/specs/BUILD
   test: //projects/factory/v2/worker/review:review_test
   state: live
 - id: HOME-1519-3
@@ -447,7 +433,6 @@ invariants:
   statement: A rescan of an escape window after a restart keeps one row per original PR and fixed behaviour, and a complete scan holds every fix on main in the 14-day window.
   mechanism:
   - projects/factory/v2/worker/schedules/escaped_defects.go
-  - projects/factory/connector/specs/escaped_defects/BUILD
   state: unproven
 - id: HOME-1520-2
   statement: A revert, a fix of the original's own issue or a planned follow-up never counts as an escaped defect, and a candidate counts only after a replay-case proposal is filed for it.
@@ -481,7 +466,6 @@ invariants:
   statement: A pushed PR head that waited `starve_after_seconds` for a review slot of its pool, and still asks for one, comes before each patch that is not pushed and each pushed head that asked later, whatever the priority tier.
   mechanism:
   - projects/factory/v2/artifacts/store/review.go
-  - projects/factory/reviewer/specs/BUILD
   test: //projects/factory/v2/artifacts/store:store_test
   state: live
 - id: KAGENT-PG-1

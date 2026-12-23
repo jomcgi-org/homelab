@@ -8,7 +8,6 @@ require (
 	github.com/actions/scaleset v0.5.0
 	github.com/batchatco/go-native-netcdf v0.0.0-20260314195334-c3bf89299976
 	github.com/bazelbuild/bazel-gazelle v0.55.0
-	github.com/bazelbuild/buildtools v0.0.0-20250930140053-2eb4fccefb52
 	github.com/betterleaks/betterleaks/v2 v2.0.0-rc.11
 	github.com/envoyproxy/go-control-plane v0.15.0
 	github.com/envoyproxy/go-control-plane/envoy v1.40.1-0.20261014170222-9c4befd3c419
@@ -103,6 +102,7 @@ require (
 	github.com/batchatco/go-thrower v0.0.0-20200827035905-5cb7337f6be6 // indirect
 	// Match the v0.52.2 shim's release commit; beta.2 removed CommonConfigurer.Name.
 	github.com/bazel-contrib/bazel-gazelle/v2 v2.0.0-beta.1 // indirect
+	github.com/bazelbuild/buildtools v0.0.0-20250930140053-2eb4fccefb52 // indirect
 	github.com/benbjohnson/clock v1.3.5 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/betterleaks/go-re2 v1.11.0-betterleaks.3 // indirect

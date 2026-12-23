@@ -408,7 +408,7 @@ go_deps.module_override(
 # Run 'bazel mod tidy' to update this.
 # org_golang_google_grpc_cmd_protoc_gen_go_grpc pins the plugin that
 # regenerates the checked-in ateapi .pb.go files (go.mod; tools/setup-local-tests.sh).
-use_repo(go_deps, "com_github_actions_scaleset", "com_github_batchatco_go_native_netcdf", "com_github_bazelbuild_buildtools", "com_github_betterleaks_betterleaks_v2", "com_github_envoyproxy_go_control_plane", "com_github_envoyproxy_go_control_plane_envoy", "com_github_go_logr_logr", "com_github_google_cel_go", "com_github_google_uuid", "com_github_klauspost_compress", "com_github_lib_pq", "com_github_parquet_go_parquet_go", "com_github_prometheus_client_golang", "com_github_prometheus_client_model", "com_github_spf13_viper", "com_github_spiffe_go_spiffe_v2", "com_github_stretchr_testify", "com_github_yuin_goldmark", "com_github_zricethezav_gitleaks_v8", "in_gopkg_yaml_v3", "io_k8s_api", "io_k8s_apimachinery", "io_k8s_client_go", "io_k8s_sigs_controller_runtime", "io_k8s_sigs_yaml", "io_k8s_utils", "io_nhooyr_websocket", "io_opentelemetry_go_otel", "io_opentelemetry_go_otel_exporters_otlp_otlptrace_otlptracegrpc", "io_opentelemetry_go_otel_sdk", "io_opentelemetry_go_otel_trace", "io_temporal_go_api", "io_temporal_go_sdk", "io_temporal_go_server", "org_golang_google_genproto_googleapis_rpc", "org_golang_google_grpc", "org_golang_google_grpc_cmd_protoc_gen_go_grpc", "org_golang_google_protobuf", "org_golang_x_net", "org_golang_x_sync", "org_golang_x_sys", "org_golang_x_time")
+use_repo(go_deps, "com_github_actions_scaleset", "com_github_batchatco_go_native_netcdf", "com_github_betterleaks_betterleaks_v2", "com_github_envoyproxy_go_control_plane", "com_github_envoyproxy_go_control_plane_envoy", "com_github_go_logr_logr", "com_github_google_cel_go", "com_github_google_uuid", "com_github_klauspost_compress", "com_github_lib_pq", "com_github_parquet_go_parquet_go", "com_github_prometheus_client_golang", "com_github_prometheus_client_model", "com_github_spf13_viper", "com_github_spiffe_go_spiffe_v2", "com_github_stretchr_testify", "com_github_yuin_goldmark", "com_github_zricethezav_gitleaks_v8", "in_gopkg_yaml_v3", "io_k8s_api", "io_k8s_apimachinery", "io_k8s_client_go", "io_k8s_sigs_controller_runtime", "io_k8s_sigs_yaml", "io_k8s_utils", "io_nhooyr_websocket", "io_opentelemetry_go_otel", "io_opentelemetry_go_otel_exporters_otlp_otlptrace_otlptracegrpc", "io_opentelemetry_go_otel_sdk", "io_opentelemetry_go_otel_trace", "io_temporal_go_api", "io_temporal_go_sdk", "io_temporal_go_server", "org_golang_google_genproto_googleapis_rpc", "org_golang_google_grpc", "org_golang_google_grpc_cmd_protoc_gen_go_grpc", "org_golang_google_protobuf", "org_golang_x_net", "org_golang_x_sync", "org_golang_x_sys", "org_golang_x_time")
 
 #########################
 # JavaScript and pnpm package manager
@@ -611,21 +611,6 @@ http_file(
     urls = ["https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/libcap2-2.78-r0.apk"],
 )
 
-# python3 for factory-model in the reviewer harness image
-# (projects/factory/reviewer/harness). The Codex harness base is Alpine 3.22
-# and already has the other libraries that python3 and ctypes load.
-http_file(
-    name = "factory_review_python3",
-    sha256 = "4bd1bf5b980cdf906c04a507258cfae8b44b3070d82b7c4cbf77ef2552bbdb06",
-    urls = ["https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/python3-3.12.16-r0.apk"],
-)
-
-http_file(
-    name = "factory_review_libffi",
-    sha256 = "07432867f650c9b5b39120175f1713be372d5cd3887cf0e3f007d61068068b63",
-    urls = ["https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/libffi-3.8.3-r0.apk"],
-)
-
 # Base of the Codex seed image (projects/factory/v2/seeds/codex) and of the
 # private Codex+mandoline image (projects/factory/harness/codex). The kagent
 # fork builds it.
@@ -754,8 +739,8 @@ http_archive(
 ]
 
 # Prebuilt TLC model checker (bazel/tla): the jar plus a vendored Temurin 21 JRE
-# run natively on the amd64 executor. The connector specs in
-# projects/factory/connector/specs use it (HOME-1357).
+# run natively on the amd64 executor. The specs in projects/**/specs use it
+# (HOME-1357).
 tla = use_extension("//bazel/tla:repositories.bzl", "tla")
 use_repo(tla, "everystate_linux_amd64", "temurin21_jre_linux_amd64", "tla2tools")
 

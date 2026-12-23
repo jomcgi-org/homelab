@@ -2865,61 +2865,6 @@ memory, so a broker restart resets it to `none`; a stored grant survives in
 its Secret. The ChatGPT account needs device-code sign-in for Codex enabled
 in its security settings.
 
-## Connector
-
-The connector ([architecture](../factory/connector/ARCHITECTURE.md)) runs as
-`factory/factory-connector` once the deploy values set `connector.enabled`.
-Until itsaplan's bootstrap has written the agents' keys, it reports ready and
-logs `waiting for itsaplan API keys`. Turning it on also sets
-`kagent.config.server.auth.serviceAccount.authority`. Never change that value
-afterwards: kagent identifies the connector by it, and a changed principal
-loses every session. Delivery (pull requests, review rounds and the merge
-queue) starts with `broker.githubApp.enabled`.
-
-Operators stop delivery for an issue, or clear a credential or quota block
-after fixing the grant, from the connector's own pod:
-
-```bash
-KUBECONFIG=~/.kube/factory.yaml kubectl -n factory exec deploy/factory-connector -- \
-  connector cancel HOME-7 --by "$USER"
-KUBECONFIG=~/.kube/factory.yaml kubectl -n factory exec deploy/factory-connector -- \
-  connector unblock kagent:factory-r-homelab/homelab-codex
-```
-
-## Reviewer
-
-Include the binding namespace in kagent RBAC and in Substrate’s credential provider policies. Render and sync a changed Substrate policy before enabling the reviewer. Install App `jomcgi-factory-review` (5758326) on the bound
-repository and populate `k8s-homelab/factory-review-gh-app` with `app-id`,
-`installation-id` and `private-key`. Its PR comment
-(`reviewer.commentAuthor`) needs the App's Issues read and write permission,
-accepted on the installation; without it, comment writes fail and the check
-is unaffected. The broker alone mounts those keys.
-Set `reviewer.bindings.homelab.requiredChecks` to the required CI identities,
-currently `[{name: pr-checks, statusCreator: "buildbuddy-io[bot]"}]`.
-The default `enqueueAuthors: [jomcgi]` lets the reviewer enqueue Joe's
-passing PRs; the connector still enqueues the factory's PRs.
-The enable PR needs Joe's approval of its exact head. The connector's
-`reviewerCheck` switch and the ruleset requiring `factory review` are
-separate changes.
-
-On a PR's current head, open Checks and select `factory review` from the
-reviewer App. It starts in progress and completes with findings or success;
-a human gate waits for Joe's approval on that head. The reviewer's comment
-on the PR's conversation shows the same verdict and findings, updated in
-place. On the session host, read reviewer logs with the sessions kubeconfig:
-
-```bash
-KUBECONFIG=~/.kube/factory-sessions.yaml kubectl -n factory logs deploy/factory-reviewer --tail=100
-```
-
-Disable through a deploy-values PR setting `reviewer.enabled: false`.
-ArgoCD removes the service and its network grants; the ServiceAccount and
-review namespaces remain kept to preserve identity and state. Existing
-checks stay on GitHub, and disabling does not cancel a running kagent task.
-If a later ruleset requires the check, new heads stay blocked until review
-is restored. Preserve that gate. Never scale the Deployment above one
-replica: two instances review every head twice.
-
 ## Removing a child Application
 
 Remove the child's entry from `platform/kustomization.yaml`, merge the change,

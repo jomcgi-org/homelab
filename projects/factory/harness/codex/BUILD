@@ -5,11 +5,10 @@ load("@rules_oci//oci:defs.bzl", "oci_image")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 # The private Codex+mandoline Harness image (HOME-530, HOME-652): the pinned
-# Codex harness plus Semgrep mandoline, shared by the reviewer and coders.
-# /usr/local/bin/mandoline is the read-write factory wrapper; the reviewer
-# image replaces it with the read-only one. CI builds and tests this image but
-# does not publish it: nothing runs it since factory v1 left (HOME-2506). The
-# v2 Codex seed and ../model use its layers.
+# Codex harness plus Semgrep mandoline. /usr/local/bin/mandoline is the
+# read-write factory wrapper. CI builds and tests this image but does not
+# publish it: nothing runs it since factory v1 left (HOME-2506). The v2 Codex
+# seed and ../model use its layers.
 # gazelle:ignore
 
 go_binary(
@@ -38,14 +37,6 @@ genrule(
         "@factory_patchelf//:bin/patchelf",
     ],
     visibility = ["//projects/factory/v2/seeds/codex:__pkg__"],
-)
-
-exports_files(
-    [
-        "factory-model",
-        "model-server",
-    ],
-    visibility = ["//projects/factory/reviewer/review:__pkg__"],
 )
 
 tar(
@@ -90,10 +81,7 @@ oci_image(
         "//projects/factory/mandoline/cmd/factory-mandoline:diff_layer",
         "//projects/factory/mandoline/wrapper/cmd/mandoline:rw_layer",
     ],
-    visibility = [
-        "//projects/factory/reviewer/harness:__pkg__",
-        "//projects/factory/v2/seeds/codex:__pkg__",
-    ],
+    visibility = ["//projects/factory/v2/seeds/codex:__pkg__"],
 )
 
 expand_template(

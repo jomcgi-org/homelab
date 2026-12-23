@@ -223,8 +223,7 @@ page checks, and none of them was a defect in the site
 
 At the review-round cap of a factory PR, the service defers open medium
 findings to follow-up issues; critical and high findings still block
-([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-756#comment-10150),
-[review cap](projects/factory/connector/review-cap.md)).
+([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-756#comment-10150)).
 
 A severity a scoped rule names covers a violation that needs no unusual
 timing or scale; test 3 rates the rest, so the two never conflict. Within
@@ -358,23 +357,22 @@ finding still blocks as before.
   and connector and broker code outside the permission config get normal
   review ([decision](https://github.com/jomcgi-org/homelab/issues/7817#issuecomment-6884458635)).
 - Changes to any of the following paths require approval of the head.
-  - `projects/factory/reviewer/review/verdict.go`
-  - `projects/factory/reviewer/cmd/**`
+  - `projects/factory/v2/worker/review/policy.go`, `verify.go` and
+    `activities.go`
+  - `projects/factory/v2/worker/roles/**`
   - `buildbuddy.yaml`
   - `bazel/tools/ci/local-affected-test.sh`, `affected-targets.sh` and
     `ratchets.sh`: they choose what `pr-checks` runs.
   - `AGENTS.md`
   - `renovate.json`
-  - `projects/factory/reviewer/review/verdict_boundary_test.go`: it keeps
-    passing verdicts in gated files.
   - `projects/factory/chart/gate/**`: it pins the gate config that the chart
     renders from the deploy values.
   - `.bazelrc`, `.bazelignore` and `bazel/tools/pytest/**`: they can stop
-    the two pinned tests from running.
+    the pinned test from running.
 - Busy files that only partly set the gate get normal review: deploy
-  `values.yaml`, the chart templates, the rest of the reviewer's
-  `engine.go`, other CI scripts and `docs/agents/reference.md`. The two
-  pinned files above catch a change there that reaches the gate
+  `values.yaml`, the chart templates, other CI scripts and
+  `docs/agents/reference.md`. The pinned test above catches a change to the
+  values or the templates that reaches the gate
   ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1769#comment-26958)).
   A removed or weakened check stays critical (test 4).
 - Text that

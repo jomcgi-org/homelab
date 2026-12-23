@@ -78,7 +78,7 @@ This query adds the kept calls of 24 hours for each atespace:
 ## Records of factory v1
 
 The database `factory_connector` holds the usage of v1 from 2026-11-17 to
-2026-12-15. No program adds usage rows now.
+2026-12-13. No program adds usage rows now.
 
 | Table | Holds |
 | --- | --- |
@@ -90,13 +90,13 @@ The input includes the cached tokens. A run without a usage report has null
 counts, and never zero. These reports read the tables with a private database
 connection:
 
-- [`report-delivered-usage.sh`](connector/itsaplan/report-delivered-usage.sh)
+- [`report-delivered-usage.sh`](https://github.com/jomcgi-org/homelab/blob/74d656b7baea8ab9e818bff9a850807247580d67/projects/factory/connector/itsaplan/report-delivered-usage.sh)
   writes the tokens of each delivered issue as CSV. The total covers all runs of
   the issue, also failed runs and revision rounds. It needs `bash`, `psql`,
   `FACTORY_CONNECTOR_DATABASE_URL` and `ITSAPLAN_DATABASE_URL`.
-- [`delivered_issue_usage.sql`](connector/store/delivered_issue_usage.sql) also
+- [`delivered_issue_usage.sql`](https://github.com/jomcgi-org/homelab/blob/74d656b7baea8ab9e818bff9a850807247580d67/projects/factory/connector/store/delivered_issue_usage.sql) also
   gives the cached input, for the issues that the factory moved to Done.
-- [`delivery_timings.sql`](connector/store/delivery_timings.sql) gives the
+- [`delivery_timings.sql`](https://github.com/jomcgi-org/homelab/blob/74d656b7baea8ab9e818bff9a850807247580d67/projects/factory/connector/store/delivery_timings.sql) gives the
   queue, PR, review and merge times. It covers the last 30 days.
 
 The storyboard can publish totals from the same data, but its chart keeps them

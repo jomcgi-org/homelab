@@ -228,7 +228,6 @@ jobs:
               -//bazel/tools/mandoline/...
               -//projects/factory/mandoline:mandoline_test
               -//projects/factory/harness/...
-              -//projects/factory/reviewer/harness/...
               -//projects/factory/v2/seeds/...
               -//projects/factory-storyboard/harness/...
             )
@@ -289,31 +288,12 @@ jobs:
             "${warm_bazel}" run "${common_nativelink_flags[@]}" \
               //projects/home-cluster/platform/network-policy:consumer_dns_inventory -- "${PWD}/projects"
 
-          invariant_list="$(mktemp)"
-          git ls-files -z -- ':(glob)**/INVARIANTS.yaml' > "${invariant_list}"
-          invariant_files=()
-          while IFS= read -r -d '' inv_file; do
-            invariant_files+=("${PWD}/${inv_file}")
-          done < "${invariant_list}"
-          rm -f "${invariant_list}"
-          run_parity_gate "check-invariants" \
-            "${warm_bazel}" run "${common_nativelink_flags[@]}" \
-              //projects/factory/reviewer/cmd/check-invariants -- "${invariant_files[@]}"
-
           run_parity_gate "test_source_reachability" \
             env PATH="${warm_bazel_bin}:${PATH}" python3 ./bazel/tools/ci/test_source_reachability.py
 
           run_parity_gate "tla_drift" \
             "${warm_bazel}" run "${common_nativelink_flags[@]}" \
               //bazel/tla:drift -- check --observe
-
-          run_parity_gate "spec_test_isolation" bash -euo pipefail -c '
-            selected="$("'"${warm_bazel}"'" query '\''let specs = kind(".*_test rule", filter("/specs[/:]", //projects/...)) in $specs intersect rdeps($specs, //projects/factory/connector/dispatch:activation.go)'\'')"
-            if [[ -n "${selected}" ]]; then
-              echo "Unanchored dispatch source selects spec tests: ${selected}" >&2
-              exit 1
-            fi
-          '
 
           run_parity_gate "chart_test_isolation" bash -euo pipefail -c '
             chart_tests="//projects/factory/chart:package_test //projects/home-cluster/platform/otel-collector/chart:collector_optin_test"

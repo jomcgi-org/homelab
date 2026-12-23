@@ -59,17 +59,8 @@ allow_manual_build_files = [
     "projects/factory/chart/BUILD",
     "projects/factory/chart/gate/BUILD",
     "projects/factory/chart/specs/BUILD",
-    "projects/factory/connector/dispatch/BUILD",
     "projects/factory/connector/image/BUILD",
-    "projects/factory/connector/internal/reaper/specs/BUILD",
     "projects/factory/connector/migrations/BUILD",
-    "projects/factory/connector/specs/BUILD",
-    "projects/factory/connector/specs/admission/BUILD",
-    "projects/factory/connector/specs/escaped_defects/BUILD",
-    "projects/factory/connector/specs/fix_verdict/BUILD",
-    "projects/factory/connector/specs/merge_queue/BUILD",
-    "projects/factory/connector/specs/planner/BUILD",
-    "projects/factory/connector/specs/session_merge/BUILD",
     "projects/factory/db/BUILD",
     "projects/factory/db/resources/BUILD",
     "projects/factory/deploy/BUILD",
@@ -86,19 +77,13 @@ allow_manual_build_files = [
     "projects/factory/preflight/BUILD",
     "projects/factory/push-guard/BUILD",
     "projects/factory/push-guard/receiver/BUILD",
-    "projects/factory/reviewer/BUILD",
     "projects/factory/reviewer/eval/BUILD",
-    "projects/factory/reviewer/harness/BUILD",
-    "projects/factory/reviewer/review/BUILD",
-    "projects/factory/reviewer/specs/BUILD",
-    "projects/factory/reviewer/specs/goal_verdict/BUILD",
     "projects/factory/run/ateapi/BUILD",
     "projects/factory/t3_usage/BUILD",
     "projects/factory/temporal-db/BUILD",
     "projects/factory/temporal-db/resources/BUILD",
     "projects/factory/tests/chart_package/BUILD",
     "projects/factory/tests/itsaplan/BUILD",
-    "projects/factory/tests/itsaplan/decisionprobe/BUILD",
     "projects/factory/tests/itsaplan/migrationlist/BUILD",
     "projects/factory/toolchain/BUILD",
     "projects/factory/v2/artifacts/migrations/BUILD",
@@ -527,55 +512,13 @@ lib_testonly = true
 [go.packages."projects/factory/broker/v2grants"]
 test_data = ["@postgres_test//:postgres"]
 
-[go.packages."projects/factory/connector/alerts"]
-test_data = ["@postgres_test//:postgres"]
-
-[go.packages."projects/factory/connector/cmd/connector"]
-test_data = [":connector", "//projects/home-cluster/platform/prometheus/resources:rules/factory/factory-connector.yml", "@postgres_test//:postgres", "@promtool_3_15_1_linux_amd64//:binary"]
-test_env = { CONNECTOR_BIN = "$(rootpath :connector)", PROMTOOL = "$(rootpath @promtool_3_15_1_linux_amd64//:binary)" }
-
 [go.packages."projects/factory/connector/cmd/github-receiver"]
 test_data = ["@postgres_test//:postgres"]
-
-[go.packages."projects/factory/connector/config"]
-test_data = ["testdata/deploy.yaml"]
-exports_files = ["config.go"]
-exports_files_visibility = ["//projects/factory/connector/specs:__pkg__"]
-
-[go.packages."projects/factory/connector/github"]
-exports_files = ["client.go"]
-exports_files_visibility = ["//projects/factory/reviewer/specs:__pkg__"]
 
 [go.packages."projects/factory/connector/internal/pgtest"]
 lib_testonly = true
 lib_visibility = ["//projects/factory/connector:__subpackages__", "//projects/factory/discord/archive:__pkg__", "//projects/factory/discord/requests:__pkg__", "//projects/factory/observe:__pkg__", "//projects/trips/export:__pkg__", "//projects/trips/ingest:__pkg__"]
 test_data = ["@postgres_test//:postgres"]
-
-[go.packages."projects/factory/connector/internal/reaper"]
-test_data = ["//projects/factory/connector/internal/reaper/specs:model_inputs", "@postgres_test//:postgres"]
-exports_files = ["lease.go"]
-exports_files_visibility = ["//projects/factory/connector/internal/reaper/specs:__pkg__"]
-
-[go.packages."projects/factory/connector/itsaplan"]
-exports_files = ["delivered_issue_usage.sql"]
-filegroups = [
-    { name = "delivered_usage_report", srcs = ["delivered_issue_usage.sql", "import_run_usage.sql", "report-delivered-usage.sh", "//projects/factory/connector/store:export_run_usage.sql"], visibility = ["//projects/factory/tests/itsaplan:__pkg__"] },
-]
-
-[go.packages."projects/factory/connector/kagent"]
-exports_files = ["a2a.go"]
-exports_files_visibility = ["//projects/factory/connector/specs:__pkg__"]
-
-[go.packages."projects/factory/connector/planner"]
-exports_files = ["fixverdict.go", "proposals.go"]
-exports_files_visibility = ["//projects/factory/connector/specs:__subpackages__"]
-
-[go.packages."projects/factory/connector/store"]
-test_data = ["@postgres_test//:postgres"]
-exports = [
-    { srcs = ["export_run_usage.sql"] },
-    { srcs = ["activation.go", "delivery.go", "delivery_metrics_rounds.go", "escapes.go", "fix_verdicts.go", "planner.go", "session_merge.go", "store.go"], visibility = ["//projects/factory/connector/specs:__subpackages__", "//projects/factory/reviewer/specs:__pkg__"] },
-]
 
 [go.packages."projects/factory/discord"]
 exports_files = ["server-agents.md"]
@@ -594,12 +537,6 @@ test_env = { FACTORY_TEST_MANDOLINE = "$(rootpath //bazel/tools/mandoline:mandol
 [go.packages."projects/factory/observe"]
 test_args = ["-test.timeout=240s"]
 test_data = ["@postgres_test//:postgres"]
-
-[go.packages."projects/factory/reviewer/cmd/reviewer"]
-test_visibility = ["//projects/factory/connector/dispatch:__pkg__"]
-
-[go.packages."projects/factory/reviewer/reviewsim"]
-lib_testonly = true
 
 [go.packages."projects/factory/run"]
 test_data = ["//projects/home-cluster/platform/substrate/gvisor-fork/code-runner:test_run"]

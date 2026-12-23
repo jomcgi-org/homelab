@@ -171,10 +171,8 @@ def test_shadow_workflow_includes_merge_group_and_non_docker_parity_gates(jobs):
     for gate in (
         "pr_content_scan.py",
         "consumer_dns_inventory",
-        "check-invariants",
         "test_source_reachability.py",
         "//bazel/tla:drift",
-        "activation.go",
         "collector_optin_test",
         "mirror-chart.py",
         "check_bundles.py",

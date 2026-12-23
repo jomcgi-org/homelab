@@ -124,18 +124,6 @@ py_test(
     ],
 )
 
-# The reviewer's arbiter test classifies the real catalogue rows
-# (//projects/factory/reviewer/review:review_test).
-filegroup(
-    name = "invariant_catalogues",
-    srcs = [
-        "//projects/factory:INVARIANTS.yaml",
-        "//projects/home-cluster:INVARIANTS.yaml",
-        "//projects/home-cluster/platform:INVARIANTS.yaml",
-    ],
-    visibility = ["//projects/factory/reviewer/review:__pkg__"],
-)
-
 filegroup(
     name = "cnpg_resources",
     srcs = ["//projects/home-cluster/platform/cloudnative-pg/resources:vendored_resources"],

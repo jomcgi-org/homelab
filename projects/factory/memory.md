@@ -7,7 +7,7 @@ bank holds the lessons of factory v1. Bosun uses [a separate
 instance](../hindsight-discord/README.md).
 
 In v1 the connector read up to five lessons from the last line of an agent's
-answer ([format](lessons/lessons.go)) and stored them with these tags:
+answer ([format](https://github.com/jomcgi-org/homelab/blob/74d656b7baea8ab9e818bff9a850807247580d67/projects/factory/lessons/lessons.go)) and stored them with these tags:
 
 | Kind | From | Stored | Tags |
 | --- | --- | --- | --- |

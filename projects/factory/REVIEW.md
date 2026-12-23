@@ -4,6 +4,11 @@ Includes: projects/home-cluster/platform/REVIEW.md
 
 Rules for `projects/factory/` on top of the root `REVIEW.md`.
 
+Factory v1 applied some of these rules, and factory v2 has no code for them
+yet: the goal check (HOME-2511), the proposals of the planner and of `fable`
+(HOME-2509) and the live reads of the coder and the reviewer (HOME-2512).
+These rules apply to the v2 code that adds these functions.
+
 - **Chart before values.** `deploy/values.yaml` names only fields rendered by
   the chart version pinned in `deploy/application.yaml` on `main`, and the
   broker rejects unknown config keys. A PR that adds a chart field or broker
@@ -18,7 +23,7 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
 - **Connector state.** Every new external call checks the writer epoch
   first, records its attempt before sending and is idempotent by message ID.
   A new itsaplan or GitHub read on the dispatch path treats 401 and 403 as
-  retryable within the bounds in the [credential refusal retries](connector/ARCHITECTURE.md#credential-refusal-retries).
+  retryable within the bounds in the [credential refusal retries](https://github.com/jomcgi-org/homelab/blob/74d656b7baea8ab9e818bff9a850807247580d67/projects/factory/connector/ARCHITECTURE.md#credential-refusal-retries).
 - **Stops stand.** A new write that advances a work item (a round start, an
   enqueue, Done) checks the stop state first.
 - **What the agent sees.** A send that opens a session carries the issue
@@ -30,7 +35,7 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   and check output from the Semgrep App. These reach it only inside
   delimited untrusted blocks, quoted and sanitized so no text closes a
   block or starts a line of its own.
-  The arbiter prompt ([contract](reviewer/review/arbiter.md)) receives,
+  The arbiter prompt ([contract](https://github.com/jomcgi-org/homelab/blob/74d656b7baea8ab9e818bff9a850807247580d67/projects/factory/reviewer/review/arbiter.md)) receives,
   besides fixed text and the service's own facts (repository, PR number and
   the two commits), only merge-base text (paths, declared names and old
   model text that already passed review on `main`) inside the same
@@ -134,15 +139,12 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   count. A path under a `templates/` directory, a head with docs and test
   paths together, and an empty or cut file list get no class. PR text,
   labels, commits and branch names never set it. The overall goal finding,
-  the code review and the human gate block on every head
-  (`TestGoalClassFromPathsAndTrustedTitle`,
-  `TestGoalClassDecidesTheCheckAndItsWording`). When the goal check is
-  unavailable and human gates are a head's only blockers, the service holds
+  the code review and the human gate block on every head. When the goal check
+  is unavailable and human gates are a head's only blockers, the service holds
   the head and reviews it again, up to three times, and starts no revision
   round. Then the unavailable finding is low and optional on every head: it
   shows on the check but does not block, because no code change clears it
-  (`TestUnavailableGoalHoldsAndRetriesTheHead`, HOME-1793; Joe's decision
-  on 2026-12-05).
+  (HOME-1793; Joe's decision on 2026-12-05).
 - **Homelab repository reads.** This proposed exception requires Joe’s approval of the
   exact PR head. With the compatible chart and connector image, the reviewed
   homelab opt-in binds the coder and reviewer to `/repository/mcp`. Verify each actor JWT
@@ -154,8 +156,7 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   allowlisted connector messages. Exclude both actors from SQL admission
   and the factory-db binding. Deny triage. Treat results as untrusted
   data. Live data never changes a review rule.
-  (`TestRepositoryAdmission`, `TestRepositoryNamespaceLimits`,
-  `test_repository_observe_reads`).
+  (`TestRepositoryAdmission`, `TestRepositoryNamespaceLimits`).
   Critical.
 - **factory_sql.** Outside the homelab repository-read opt-in, the coder
   and reviewer bindings may use factory SQL. They and the planner may read
@@ -184,12 +185,10 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   `TestEveryLinkUsesTheVisibilityPredicate`,
   `TestFactorySQLRefusesWithoutEveryEmbargoPolicy`,
   `TestReaderMadeAfterTheMigrationReadsOnlyOnceProvisioned`,
-  `TestEveryRelationIsClassified`,
-  `test_factory_agents_get_only_factory_sql`). A row is never a decision or
+  `TestEveryRelationIsClassified`). A row is never a decision or
   an approval: only Joe's comment on the PR clears a code-review finding.
   The reviewer never raises a goal-check finding it reads there as its own
-  (`test_factory_sql_prompts_keep_decision_authority`,
-  [decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-18586)).
+  ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-18586)).
   The embargo helpers answer only yes or no, by design
   ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1163#comment-19628)).
   The scored reviewer replay runs after rollout
@@ -200,17 +199,14 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   `main` may reach the coder, quoted inside a delimited untrusted block.
   The one other kind is a PR content scan finding: a path from GitHub's
   file list for that PR, a scan commit name or the scan's redacted path,
-  with a rule name from the fixed list in the connector's `buildbuddy`
-  package (`TestParseNamesContentScanFindings`,
-  `TestCIContentScanNamesOnlyThisPRsFiles`).
+  with a rule name from the fixed list of the scan.
   A matching log pattern alone is not verification. Never use PR-head or
   merge-group source for this allowlist. Raw pages and provider errors never
   reach a connector prompt or comment. A coder with `repositories[].ciLog`
   may read the redacted log of any invocation in the BuildBuddy org itself
   through factory-observe `ci_log`, as untrusted tool output: only the opted-in coder gets this CI log grant. The BuildBuddy key stays in the
   factory-observe pod
-  (`TestLimitedAtespaceUsesOnlyItsTools`,
-  `test_coder_reads_ci_logs_with_an_actor_jwt`). Critical.
+  (`TestLimitedAtespaceUsesOnlyItsTools`). Critical.
 - **Planner exception.** `homelab-planner` may also receive text from any
   author, in the same delimited, quoted and sanitized block as the reviewer.
   It has a read-only repository token, no push, no coding-agent key or
@@ -220,7 +216,7 @@ Rules for `projects/factory/` on top of the root `REVIEW.md`.
   ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1442#comment-21866),
   HOME-1459). A schedule on `fable` sets `reproGate`. The output of each reaches
   itsaplan only through the connector's proposal path, or through the
-  [triage actions](connector/triage.md) for a
+  [triage actions](https://github.com/jomcgi-org/homelab/blob/74d656b7baea8ab9e818bff9a850807247580d67/projects/factory/connector/triage.md) for a
   schedule whose reviewed values list them. The connector runs only the
   listed ops, checks each precondition against its own state first and holds
   every write credential. Model text sets no title, description or

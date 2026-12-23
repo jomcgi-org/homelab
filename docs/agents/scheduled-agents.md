@@ -161,7 +161,7 @@ does not make recalled material authoritative.
 | Event trigger | A deterministic, authenticated collector coalesces events into the next cron window. Immediate event execution requires a separate adapter with the same admission, cooldown and quota checks. |
 | Check or rehearsal | A deterministic runner in an isolated fixture environment creates an artifact. Publishing a GitHub check requires a separate service identity; these proposals add no required merge check. |
 | Live policy/state | Read-only exports of rulesets, App permission metadata, queue state, selected connector/kagent state and deployment evidence, with completeness markers. No administrative write token in a planner. |
-| Model budget | Run-level token ledger, cancellation/deadline enforcement, model compatibility probe, and admission against the actual factory account's quota window. itsaplan's usage field is last-call context, not cumulative consumption ([architecture](../../projects/factory/connector/ARCHITECTURE.md)). |
+| Model budget | Run-level token ledger, cancellation/deadline enforcement, model compatibility probe, and admission against the actual factory account's quota window. itsaplan's usage field is last-call context, not cumulative consumption ([architecture](https://github.com/jomcgi-org/homelab/blob/74d656b7baea8ab9e818bff9a850807247580d67/projects/factory/connector/ARCHITECTURE.md)). |
 
 ## Ranked portfolio
 
@@ -298,13 +298,13 @@ Only the isolated runner executes the 20-minute large bound. The separate
 evidence. The connector and reviewer defects above justify the initial scope.
 Existing regression tests already cover many individual failures; extend their
 sequences rather than proposing a rewrite ([dispatch
-tests](../../projects/factory/connector/dispatch/engine_test.go), [review
-tests](../../projects/factory/reviewer/review)).
+tests](https://github.com/jomcgi-org/homelab/blob/74d656b7baea8ab9e818bff9a850807247580d67/projects/factory/connector/dispatch/engine_test.go), [review
+tests](https://github.com/jomcgi-org/homelab/tree/74d656b7baea8ab9e818bff9a850807247580d67/projects/factory/reviewer/review)).
 
 | Surface | Invariant to check | Technique and schedule value |
 | --- | --- | --- |
 | Connector work item, run and attempt | At most one non-quiescent writer across sessions, redelivery and epochs. Every send has a durable attempt; retransmission preserves ID and bytes. A timed-out response or expired reservation does not prove an accepted task stopped. | TLA+/TLC with two epochs, two runs and two sessions, lost/delayed replies, restart and reassignment. Replay counterexamples in Go state-machine/property tests using the fake clock and Postgres fixtures. Small exhaustive bounds in CI; larger bounds daily ([HOME-1382](https://factory-plan.jomcgi.dev/factory/issue/HOME-1382#comment-20503)). |
-| Review rounds | After the push guard recovers, a parked, unheld PR has an enabled round or retry. | Run the five [review-round TLC targets](../../projects/factory/connector/specs/BUILD). The legacy one-retry config reproduces the two-turn stall. |
+| Review rounds | After the push guard recovers, a parked, unheld PR has an enabled round or retry. | Run the five [review-round TLC targets](https://github.com/jomcgi-org/homelab/blob/74d656b7baea8ab9e818bff9a850807247580d67/projects/factory/connector/specs/BUILD). The legacy one-retry config reproduces the two-turn stall. |
 | Stop and completion | Lost writer ownership permits no new side effect. Cancellation cannot send work; replacement requires proven cessation. Done requires observed merge. Stale attempts cannot advance current work. | Generated event sequences across guard/write/call/acknowledgement boundaries. Weekly read-only join of connector state and kagent inventories detects stopped-but-active work and multiple live generations. |
 | Reviewer verdict and human gate | Success needs a usable report, no retained blocking finding, and required approval on the exact head. Dismissal, a later hold or a superseding review invalidates stale approval. Unknown severity/parse failure never passes. | Truth tables and property tests for report/gate logic; state model for head, labels, approvals and restart. Weekly comparison of live records catches changed external state beyond CI's fixtures. |
 | ALLGREEN merge groups | Every queued prefix member remains eligible. A held earlier PR cannot ride a later passing group. An incomplete reread after a hold cannot post a new success. A group check that already passed stays until the next readable poll, also after a restart whose recovery read fails (HOME-751, Joe's 2026-12-03 decision). | Three-PR model with prefix groups, ejection/rebuild and API errors; a negative configuration without ALLGREEN must fail. Trust drift checks the actual ruleset daily. |
@@ -312,9 +312,9 @@ tests](../../projects/factory/reviewer/review)).
 | Strict config | Unknown/duplicate keys, extra documents, invalid durations, overlapping identities and excessive permissions cannot become permissive defaults. Explicit empty lists keep their meaning. | Fuzz connector/reviewer/broker parsing and mutate valid fixtures. Require semantic reject/accept properties as well as no panic. |
 | GraphQL and A2A | Partial data with errors, missing objects, wrong IDs, unknown task states, truncation and incomplete pagination cannot grant merge permission or prove cessation. | Fuzz HTTP fake-server envelopes and call-site properties; retain minimized failures in CI. Weekly longer runs use new protocol versions and corpus seeds. |
 
-The [connector specs](../../projects/factory/connector/specs/README.md)
+The [connector specs](https://github.com/jomcgi-org/homelab/blob/74d656b7baea8ab9e818bff9a850807247580d67/projects/factory/connector/specs/README.md)
 hold the first model, for the work item, run and attempt row, with its
-[Go replay](../../projects/factory/connector/dispatch/writer_replay_test.go)
+[Go replay](https://github.com/jomcgi-org/homelab/blob/74d656b7baea8ab9e818bff9a850807247580d67/projects/factory/connector/dispatch/writer_replay_test.go)
 (HOME-1357). [`tlc_test`](../../bazel/tla/defs.bzl) runs TLC as a Bazel test.
 [oom-inference's verification](https://github.com/jomcgi-org/homelab/blob/hub-final/projects/oom-inference/specs/README.md)
 already separates small CI models and larger runs with broken mutants.
@@ -605,7 +605,7 @@ of coverage, report the missed coverage once; do not falsely report green.
 - An autonomous janitor that cancels sessions, deletes branches or prunes
   data. These are ownership decisions. The factory triage job (HOME-386)
   closes or splits issues only through the connector's
-  [triage actions](../../projects/factory/connector/triage.md)
+  [triage actions](https://github.com/jomcgi-org/homelab/blob/74d656b7baea8ab9e818bff9a850807247580d67/projects/factory/connector/triage.md)
   ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-386#comment-3915)).
 - An ADR index/status scheduler. The repository retired that format.
 - A nightly model that repeats passing tests, rewrites prose, enumerates

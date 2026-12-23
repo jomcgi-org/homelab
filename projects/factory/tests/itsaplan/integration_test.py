@@ -66,10 +66,6 @@ def test_upstream_factory_contracts(tmp_path):
         upstream / "apps/api/src/factory-deferred.test.ts",
     )
     shutil.copyfile(
-        Path(__file__).with_name("token-usage.test.ts"),
-        upstream / "apps/api/src/factory-token-usage.test.ts",
-    )
-    shutil.copyfile(
         Path(__file__).with_name("reader.test.ts"),
         upstream / "apps/api/src/reader.test.ts",
     )
@@ -153,7 +149,6 @@ def test_upstream_factory_contracts(tmp_path):
             # Always use this private database and synthetic auth credentials.
             env = {
                 **os.environ,
-                "DECISION_PROBE": str(Path(os.environ["DECISION_PROBE"]).resolve()),
                 "READER_CODEX": str(Path(os.environ["READER_CODEX"]).resolve()),
                 "READER_HOME": str(reader_home),
                 "NODE_ENV": "test",
@@ -166,8 +161,6 @@ def test_upstream_factory_contracts(tmp_path):
                 "BETTER_AUTH_SECRET": "local-test-secret-that-is-not-a-credential",
                 "APP_ENCRYPTION_KEY": "0" * 64,
                 "BUN_RUNTIME_TRANSPILER_CACHE_PATH": "0",
-                "PSQL_BIN": str(pg_bin / "psql"),
-                "USAGE_REPORT": str(connector / "itsaplan/report-delivered-usage.sh"),
             }
             run(
                 [
@@ -201,7 +194,6 @@ def test_upstream_factory_contracts(tmp_path):
                 env=env,
             )
             env["DATABASE_URL"] = f"postgres://test@127.0.0.1:{port}/factory_test"
-            env["ITSAPLAN_DATABASE_URL"] = env["DATABASE_URL"]
             env["FACTORY_CONNECTOR_DATABASE_URL"] = (
                 f"postgres://test@127.0.0.1:{port}/connector_test?sslmode=disable"
             )
@@ -289,7 +281,6 @@ def test_upstream_factory_contracts(tmp_path):
                     bun,
                     "test",
                     "src/factory-deferred.test.ts",
-                    "src/factory-token-usage.test.ts",
                     "src/factory-upserts.test.ts",
                     "src/reader.test.ts",
                 ],

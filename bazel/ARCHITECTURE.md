@@ -99,10 +99,9 @@ credential or the registry token. A build
 without GHCR credentials fails to fetch it. The external repository exports the
 blob to `//bazel/tools/mandoline` only, and only `//projects/factory/...` can see
 its targets. Only private images may use them. `rules_oci`'s `oci.pull` is not
-used here, because its repositories are visible to the whole workspace. Three
-images hold the layer: `//projects/factory/harness/codex:image`,
-`//projects/factory/harness/claude:image` and
-`//projects/factory/reviewer/harness:image`. CI builds and tests them but does
+used here, because its repositories are visible to the whole workspace. Two
+images hold the layer: `//projects/factory/harness/codex:image` and
+`//projects/factory/harness/claude:image`. CI builds and tests them but does
 not publish them, because nothing runs them since factory v1 left (HOME-2506).
 `check-publishers.sh` fails when an image push depends on the layer.
 

@@ -192,7 +192,7 @@ Joe accepted these on 2026-12-03 ([record](https://factory-plan.jomcgi.dev/facto
 
    In v1 the arbiter ran from the reviewer service, after the service posted
    the head's review result
-   ([contract](../../projects/factory/reviewer/review/arbiter.md)). The service
+   ([contract](https://github.com/jomcgi-org/homelab/blob/74d656b7baea8ab9e818bff9a850807247580d67/projects/factory/reviewer/review/arbiter.md)). The service
    opened one arbiter session for a head that weakened a model check or a
    protocol row, and recorded the answer. Its row test is mechanical. A row
    goes to the arbiter only when each of its `mechanism` paths is a directory

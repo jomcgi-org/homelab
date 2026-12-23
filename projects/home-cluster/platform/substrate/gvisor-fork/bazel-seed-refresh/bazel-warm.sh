@@ -110,7 +110,6 @@ warm_rc=0
 	-//bazel/tools/mandoline/... \
 	-//projects/factory/mandoline:mandoline_test \
 	-//projects/factory/harness/... \
-	-//projects/factory/reviewer/harness/... \
 	-//projects/factory/v2/seeds/... \
 	-//projects/factory-storyboard/harness/... || warm_rc=$?
 
@@ -139,7 +138,6 @@ fi
 	--repo_contents_cache= \
 	-- \
 	//projects/home-cluster/platform/network-policy:consumer_dns_inventory \
-	//projects/factory/reviewer/cmd/check-invariants \
 	//bazel/tla:drift \
 	//bazel/tools/format/invariants:check_invariants \
 	//bazel/tools/format/doc_links:check_doc_links \

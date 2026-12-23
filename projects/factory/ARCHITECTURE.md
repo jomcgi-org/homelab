@@ -67,12 +67,11 @@ No deployment runs the components below:
 
 | Component | What it is | What still needs it | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- |
-| connector | The v1 dispatcher ([architecture](connector/ARCHITECTURE.md)) | Live programs import its packages `provenance`, `itsaplan`, `kagent` and `notify`. `connector/image` builds the image of `factory-observe`, the Discord bridge and the Hindsight page. Invariants, TLA+ models and CI name the rest (HOME-2506) | None | None |
-| reviewer | The v1 reviewer | `pr-checks` runs `reviewer/cmd/check-invariants`. Invariants and CI name the rest (HOME-2506) | `INVARIANTS.yaml` files of a PR, in CI | None |
-| acceptance, lessons | The role criteria and lesson lines of v1 | Only the two programs above import them (HOME-2506) | None | None |
+| connector | Go packages, SQL and pages that stay from the v1 dispatcher | The broker imports `provenance`, and the Discord bridge imports `kagent` and `notify`. `connector/image` builds one image for `factory-observe` and the programs of Bosun. The v2 passes name `fable.md` and `fix-verdicts.md` | None | None |
+| reviewer | Replay cases and a scorer for the review prompt, in `reviewer/eval` | A maintainer scores a prompt or model change with them ([how](../../docs/agents/review.md#reviewer-evaluation)) | Findings of a model | None |
 | taskpin | A broker route that returned the main commit of a v1 task | The broker still registers the route, and nothing calls it (HOME-2515) | Actor requests | Actor JWT in transit |
 | preflight | Scans and capped Workers AI triage for invariant agents (HOME-1438) | No v2 pass runs it (HOME-2509) | Checkout, diffs and model answers | None |
-| mandoline | Wrapper of the Semgrep Mandoline CLI | The broker imports `mandoline/telemetry`. CI builds three images with the CLI and publishes none. No v2 seed holds it | Tool output and checkout | None |
+| mandoline | Wrapper of the Semgrep Mandoline CLI | The broker imports `mandoline/telemetry`. CI builds two images with the CLI and publishes none. No v2 seed holds it | Tool output and checkout | None |
 | intsec-harness | Finds and verifies security bugs in one git range (HOME-233). A fork of defending-code-reference-harness d3bea6b5793b | An operator starts it by hand in the last published Claude harness image | Checkout and agent output | None |
 | arbiter-notices | Posts Arbiter decisions and reverts a vetoed merge | It is not finished, and it reads audit records that only the v1 reviewer wrote (HOME-1467) | Audit records, tracker comments and merged heads | None until it is deployed |
 | toolchain, browser-comparison | Install the lint tools and a browser in a sandbox | `pr-checks` tests them when they change. A v2 actor cannot use them ([Checks in a turn](#checks-in-a-turn)) | Tool downloads, fixture HTML | None |
@@ -228,7 +227,7 @@ Bosun. The chart admits these callers by the atespace in their actor JWT:
   call while a readable table lacks its policy, or while the login can skip
   row security. [Server agents](discord/server-agents.md) has the full rule.
 - **Age of the data.** The database `factory_connector` holds the live webhook
-  facts, and v1 history that ends on 2026-12-15. The connector wrote the
+  facts, and v1 history that ends on 2026-12-13. The connector wrote the
   withheld flags that the row policies read, so give that table a writer before
   a turn gets `factory_sql` (HOME-2512).
 - **Tracker reads (`staged off`, HOME-82).** The tracker route `/mcp/reader`
@@ -810,9 +809,8 @@ and facts stay in `factory-db`.
 | Give the front page a data source on v2 | [HOME-2510](https://factory-plan.jomcgi.dev/factory/issue/HOME-2510) | `designed` |
 | Build the control centre on `factory-landing` | [HOME-956](https://factory-plan.jomcgi.dev/factory/issue/HOME-956) | `designed` |
 | Move CI and the registry into the cluster, and limit the write-back identity to version commits | [HOME-84](https://factory-plan.jomcgi.dev/factory/issue/HOME-84) | Shadow PR checks use the pool `bazel-rbe`, and CI skips them while no warm snapshot is ready. The rest is `designed` |
-| Show each weakened TLA+ model check to Fable, the review and the Arbiter, without a block of the PR | [HOME-1459](https://factory-plan.jomcgi.dev/factory/issue/HOME-1459) | `designed`: only the v1 reviewer and `preflight/` have code for it, and nothing runs them |
+| Show each weakened TLA+ model check to Fable, the review and the Arbiter, without a block of the PR | [HOME-1459](https://factory-plan.jomcgi.dev/factory/issue/HOME-1459) | `designed`: only `preflight/` has code for it, and nothing runs it |
 | Give Joe a notice of each Arbiter decision and a veto after the merge | [HOME-1467](https://factory-plan.jomcgi.dev/factory/issue/HOME-1467) | `designed`: `arbiter-notices/` is on `main` and not deployed |
-| Delete the dead code of v1, or build its missing rules in v2 | [HOME-2506](https://factory-plan.jomcgi.dev/factory/issue/HOME-2506) | Joe decides |
 
 [Known gaps](v2-architecture.md#known-gaps) lists the open work on the
 workflows and passes.
@@ -851,8 +849,6 @@ v1. The [last
 version](https://github.com/jomcgi-org/homelab/blob/2d5803b6828ac7a87d2b44bc8904cd3e4e9589c6/projects/factory/ARCHITECTURE.md#findings-that-shape-the-design)
 with all of them stays available for documents that cite their numbers.
 
-<a id="connector"></a>
-
 - **Finding 3: OpenAI advises against ChatGPT-account sign-in for public
   repositories**, and against one `auth.json` for several streams. The use of
   the subscription for `jomcgi-org/homelab` is Joe's decision.
@@ -882,13 +878,14 @@ removed the runtime of v1 on 2026-12-15: kagent, `factory-connector`,
 `factory-reviewer`, `factory-reaper` and the kagent worker pools. The [last
 version of this
 page](https://github.com/jomcgi-org/homelab/blob/2d5803b6828ac7a87d2b44bc8904cd3e4e9589c6/projects/factory/ARCHITECTURE.md)
-describes them. HOME-2505 deleted the code that nothing named.
+describes them. HOME-2505 and HOME-2506 deleted its code, and [the
+archive](../../docs/archive.md) links the last version of each part.
 
 | What remains | Why it is still here | Work |
 | --- | --- | --- |
-| The connector and the reviewer: about 158,000 lines of Go with their tests. No live program imports about 145,000 of them | Invariants, TLA+ models, the state machine registry and CI name them | HOME-2506 |
+| `connector/kagent`, a client for kagent | The Discord bridge imports its types. No live program calls 79 of its 83 functions | HOME-2592 |
 | Database logins, tracker keys, tokens and one namespace | No program uses them | HOME-2515 |
-| Five alert rules | Tests of the connector name them. They read metrics of v1, so they cannot fire | HOME-2513 |
+| Five alert rules | They read metrics of v1, so they cannot fire | HOME-2513 |
 | The database `factory_connector` | It holds the webhook facts of v2 and the history of v1. No program applies its migrations now | HOME-2533 |
 
 Comments in the code cite sections of that version, such as "Arbiter first on

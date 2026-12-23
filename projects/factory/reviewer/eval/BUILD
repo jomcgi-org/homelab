@@ -12,13 +12,6 @@ py_test(
     ],
 )
 
-exports_files(
-    [
-        "score.py",
-    ],
-    visibility = ["//projects/factory/connector/specs/escaped_defects:__pkg__"],
-)
-
 py_test(
     name = "mandoline_test",
     srcs = ["mandoline_test.py"],

@@ -24,8 +24,7 @@ chmod +x "$WORK/bin/bazel"
 
 ANSWER="//bazel/tools/image:image
 //projects/factory/harness/claude:image
-//projects/factory/harness/codex:image
-//projects/factory/reviewer/harness:image"
+//projects/factory/harness/codex:image"
 
 # check <name> <pass|fail> <text in the output> <answer> [query status]
 check() {
@@ -48,7 +47,7 @@ check "a publisher with the layer fails" fail "+//projects/new:image.push" \
 	"$ANSWER
 //projects/new:image.push"
 check "an empty answer fails" fail "-//projects/factory/harness/codex:image" ""
-check "an image without the layer fails" fail "-//projects/factory/reviewer/harness:image" \
+check "an image without the layer fails" fail "-//projects/factory/harness/codex:image" \
 	"${ANSWER%$'\n'*}"
 check "a query that finds no push fails" fail "-//bazel/tools/image:image" "${ANSWER#*$'\n'}"
 check "a failed query fails" fail "" "$ANSWER" 7

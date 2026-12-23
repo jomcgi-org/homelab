@@ -69,7 +69,6 @@ filter_labels() {
 IMAGES=(
 	//projects/factory/harness/claude:image
 	//projects/factory/harness/codex:image
-	//projects/factory/reviewer/harness:image
 )
 # The image of a public push, not the push itself: a push in the answer is
 # always a leak. The answer loses it when kind() no longer sees the pushes.

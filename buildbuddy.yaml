@@ -141,16 +141,6 @@ actions:
           # Compare the render inputs with Applications in the full checkout.
           bazel run --config=ci //projects/home-cluster/platform/network-policy:consumer_dns_inventory -- "$PWD/projects"
 
-          # Validate every tracked invariant file with the reviewer's parser.
-          invariant_list=$(mktemp)
-          git ls-files -z -- ':(glob)**/INVARIANTS.yaml' > "$invariant_list"
-          invariant_files=()
-          while IFS= read -r -d '' file; do
-            invariant_files+=("$PWD/$file")
-          done < "$invariant_list"
-          rm -f "$invariant_list"
-          bazel run //projects/factory/reviewer/cmd/check-invariants --config=ci -- "${invariant_files[@]}"
-
           commit_format_drift() {
             format_commit_subject="$1"
             shift
@@ -181,10 +171,9 @@ actions:
               if [ "$#" -gt 0 ]; then
                 git add -- "$@"
               fi
-              # Keep the head's Activation trailer: the connector reads it
-              # as the last entry of the head commit's final trailer block.
-              # Copy from the first Activation line to the end of that block,
-              # so a duplicate stays visible and the connector still rejects it.
+              # Keep the head's Activation trailer. Copy from the first
+              # Activation line to the end of the final trailer block, so a
+              # duplicate stays visible.
               activation_trailer=$(git log -1 --format=%B | awk 'BEGIN { RS = "" } { last = $0 } END { print last }' |
                 awk '/^Activation:/ { on = 1 } on { buf = buf (buf == "" ? "" : "\n") $0 } END { if (on) print buf }')
               case "$activation_trailer" in
@@ -203,13 +192,6 @@ actions:
 
           # Check locks with sibling helper files available in the checkout.
           bazel run --config=ci //bazel/tla:drift -- check --observe
-
-          # An edit to this unanchored source must select zero spec tests.
-          selected=$(bazel query --config=ci 'let specs = kind(".*_test rule", filter("/specs[/:]", //projects/...)) in $specs intersect rdeps($specs, //projects/factory/connector/dispatch:activation.go)')
-          if [ -n "$selected" ]; then
-            echo "Unanchored dispatch source selects spec tests: $selected" >&2
-            exit 1
-          fi
 
           if ! git diff --quiet "$base_ref" HEAD -- projects/home-cluster/platform/grafana; then
             bash projects/home-cluster/platform/grafana/tests/bootstrap.sh
@@ -235,12 +217,11 @@ actions:
           fi
 
           # ---- 2. tests ---------------------------------------------------
-          # A binding change needs a new matching receipt (reviewer_test).
           # Compare serving pins only at promotion, after prerequisite rollouts.
           if ! git diff --quiet "$base_ref" HEAD -- projects/factory/chart/files/push-discovery.json; then
             bazel test --config=ci --test_env=FACTORY_DISCOVERY_PROMOTION=1 \
-              --test_arg=-k --test_arg='shared_push_binding_matches_reviewed_discovery or guarded_promotion_matches_rendered_gateway' \
-              //projects/factory/chart:reviewer_test //projects/home-cluster/platform/substrate/resources:resources_test
+              --test_arg=-k --test_arg=guarded_promotion_matches_rendered_gateway \
+              //projects/home-cluster/platform/substrate/resources:resources_test
           fi
           # A factory Go-only edit must not select either chart render test.
           # Query their actual transitive inputs after preparing the build graph.
@@ -249,59 +230,6 @@ actions:
           if [[ -n "$factory_go" ]]; then
             echo "Factory Go sources select a chart render test: $factory_go" >&2
             exit 1
-          fi
-          # Run the stress check on pull requests that change the dispatch
-          # package. pr-checks then reports each pass count.
-          if [ "${GIT_PR_NUMBER:-0}" != "0" ] && ! git diff --quiet "$scan_base...HEAD" -- projects/factory/connector/dispatch; then
-            bazel test --config=ci //projects/factory/connector/dispatch/internal/admissionread:admissionread_test \
-              --test_arg=-test.v --test_arg=-test.count=200 --test_arg=-test.failfast --flaky_test_attempts=1 --test_output=errors \
-              --remote_download_regex='(^|/)projects/factory/connector/dispatch/internal/admissionread/admissionread_test/test[.]log$'
-            deadline_log=bazel-testlogs/projects/factory/connector/dispatch/internal/admissionread/admissionread_test/test.log
-            passes=$(awk '$1 == "---" && $2 == "PASS:" && $3 == "TestAdmissionReadDeadlines" { n++ } END { print n+0 }' "$deadline_log")
-            echo "$(git rev-parse HEAD) TestAdmissionReadDeadlines: $passes/200 passed"
-            test "$passes" -eq 200
-            bazel test --config=ci //projects/factory/connector/dispatch:admission_deadline_test \
-              --test_arg=-test.v --test_arg=-test.count=200 --test_arg=-test.failfast --flaky_test_attempts=1 --test_output=errors \
-              --remote_download_regex='(^|/)projects/factory/connector/dispatch/admission_deadline_test/test[.]log$'
-            deadline_log=bazel-testlogs/projects/factory/connector/dispatch/admission_deadline_test/test.log
-            passes=$(awk '$1 == "---" && $2 == "PASS:" && $3 == "TestTraversalRefreshesReadDeadlines" { n++ } END { print n+0 }' "$deadline_log")
-            echo "$(git rev-parse HEAD) TestTraversalRefreshesReadDeadlines: $passes/200 passed"
-            test "$passes" -eq 200
-            dispatch_dir=bazel-testlogs/projects/factory/connector/dispatch/dispatch_test
-            # Drop logs left by a previous shard layout on a reused runner.
-            rm -rf "$dispatch_dir"
-            bazel test --config=ci //projects/factory/connector/dispatch:dispatch_test \
-              --test_arg='-test.run=^(TestBlockedAdmissionReadKeepsLease|TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome|TestLegacyPlaceholderWaitsForIssueBeforeRetry)$' \
-              --test_arg=-test.v --test_arg=-test.count=200 --test_arg=-test.failfast --test_arg=-test.timeout=80m \
-              --remote_download_regex='(^|/)projects/factory/connector/dispatch/dispatch_test(/shard_[0-9]+_of_[0-9]+)?/test[.]log$' \
-              --test_timeout=5100 --flaky_test_attempts=1 --test_output=errors
-            dispatch_logs=()
-            for log in "$dispatch_dir"/test.log "$dispatch_dir"/shard_[0-9]*_of_[0-9]*/test.log; do
-              if [ -f "$log" ]; then dispatch_logs+=("$log"); fi
-            done
-            if [ "${#dispatch_logs[@]}" -eq 0 ]; then
-              echo "No dispatch stress test.log found under $dispatch_dir" >&2
-              exit 1
-            fi
-            for name in TestBlockedAdmissionReadKeepsLease TestIdleRoundCommentIsNotResentAfterAnUnknownOutcome TestLegacyPlaceholderWaitsForIssueBeforeRetry; do
-              passes=$(awk -v name="$name" '$1 == "---" && $2 == "PASS:" && $3 == name { n++ } END { print n+0 }' "${dispatch_logs[@]}")
-              echo "$(git rev-parse HEAD) $name: $passes/200 passed"
-              test "$passes" -eq 200
-            done
-          fi
-          # Benchmark the transition to six dispatch shards with fresh remote results.
-          dispatch_dir=projects/factory/connector/dispatch
-          if [ "${GIT_PR_NUMBER:-0}" != "0" ] && git diff -U0 "$base_ref" HEAD -- "$dispatch_dir/BUILD" |
-              grep -E '^[+][[:space:]]*shard_count = 6,([[:space:]]*(#.*)?)$' >/dev/null; then
-            dispatch_events=$(mktemp)
-            dispatch_output=$(mktemp)
-            bazel test --config=ci --nocache_test_results --test_arg=-test.v --test_output=all \
-              --build_event_json_file="$dispatch_events" "//$dispatch_dir:dispatch_test" >"$dispatch_output" 2>&1 || {
-              cat "$dispatch_output"
-              exit 1
-            }
-            python3 bazel/tools/ci/report_dispatch_shards.py "$base_ref" "$dispatch_events" "$dispatch_output"
-            rm -f "$dispatch_events" "$dispatch_output"
           fi
           if ! git diff --quiet "$base_ref" HEAD -- MODULE.bazel bazel/tools/http; then
             bazel build --config=ci @goose//:amd64 @goose//:arm64 @goose//:tar_amd64 @goose//:tar_arm64

@@ -30,17 +30,6 @@ go_binary(
     },
 )
 
-# The reviewer image (//projects/factory/reviewer/harness).
-go_binary(
-    name = "mandoline-wrapper-ro",
-    embed = [":mandoline_lib"],
-    pure = "on",
-    x_defs = {
-        "main.role": "reviewer",
-        "main.readOnly": "true",
-    },
-)
-
 # The Claude image (INTSEC audit and planner): read-only, with a longer
 # default limit for whole-tree taint and audit runs.
 go_binary(
@@ -61,13 +50,6 @@ tar(
     srcs = [":mandoline-wrapper-rw"],
     mtree = ["./usr/local/bin/mandoline type=file mode=0755 content=$(execpath :mandoline-wrapper-rw) uid=0 gid=0 time=1672560000"],
     visibility = ["//projects/factory/harness/codex:__pkg__"],
-)
-
-tar(
-    name = "ro_layer",
-    srcs = [":mandoline-wrapper-ro"],
-    mtree = ["./usr/local/bin/mandoline type=file mode=0755 content=$(execpath :mandoline-wrapper-ro) uid=0 gid=0 time=1672560000"],
-    visibility = ["//projects/factory/reviewer/harness:__pkg__"],
 )
 
 tar(
