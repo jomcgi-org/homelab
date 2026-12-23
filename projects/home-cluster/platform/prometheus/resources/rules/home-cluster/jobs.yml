@@ -1,0 +1,39 @@
+groups:
+  - name: jobs
+    rules:
+      # A CronJob without a success yet counts from its creation.
+      - record: cronjob:last_success:timestamp_seconds
+        expr: |
+          max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
+          or max by (namespace, cronjob) (kube_cronjob_created)
+      # The newest run that was due 2 hours ago: the next run, if it is late by
+      # that time, or else the latest run that had started by then. The first
+      # part skips a CronJob that was suspended in the last 7 days, because its
+      # due time can lie in the suspension. The 1-hour window bridges a gap in
+      # the data.
+      - record: cronjob:due_run:timestamp_seconds
+        expr: |
+          (
+            (
+              max by (namespace, cronjob) (kube_cronjob_next_schedule_time) < time() - 7200
+              unless max by (namespace, cronjob) (max_over_time(kube_cronjob_spec_suspend[7d:1h])) == 1
+            )
+            or max by (namespace, cronjob) (max_over_time(kube_cronjob_status_last_schedule_time[1h] offset 2h))
+          )
+          unless max by (namespace, cronjob) (kube_cronjob_spec_suspend) == 1
+      # The CronJobs that the selector leaves out have an alert of their own.
+      - alert: CronJobNotSucceeding
+        expr: |
+          (time() - cronjob:last_success:timestamp_seconds) / 3600
+          and
+          cronjob:last_success:timestamp_seconds
+            < cronjob:due_run:timestamp_seconds{cronjob!~"backup-home-assistant|backup-zigbee2mqtt|factory-db-restore"}
+        keep_firing_for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'CronJob {{ $labels.namespace }}/{{ $labels.cronjob }} has had no success for {{ printf "%.1f" $value }} hours, and a run was due more than 2 hours ago'
+          action: "Read the log of its newest Job. If the run never started, read the events of the CronJob."
+          graph: '(cronjob:due_run:timestamp_seconds{namespace={{ printf "%q" $labels.namespace }},cronjob={{ printf "%q" $labels.cronjob }}} - cronjob:last_success:timestamp_seconds) / 3600'
+          threshold: "0"
+          runbook: "https://factory-runbooks.jomcgi.dev/CronJobNotSucceeding"

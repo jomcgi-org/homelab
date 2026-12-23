@@ -2063,6 +2063,7 @@ emptyDir: a restart forgets them.
 | [CPURequestsBlockScheduling](https://factory-runbooks.jomcgi.dev/CPURequestsBlockScheduling) | [cpu-scheduling](platform/prometheus/resources/rules/cpu-scheduling.md) |
 | [ContainerMemoryNearLimit](https://factory-runbooks.jomcgi.dev/ContainerMemoryNearLimit) | [container-memory](platform/prometheus/resources/rules/container-memory.md) |
 | [ContainerOOMKilled](https://factory-runbooks.jomcgi.dev/ContainerOOMKilled) | [container-memory](platform/prometheus/resources/rules/container-memory.md) |
+| [CronJobNotSucceeding](https://factory-runbooks.jomcgi.dev/CronJobNotSucceeding) | [jobs](platform/prometheus/resources/rules/jobs.md) |
 | [EtcdSnapshotMetricsMissing](https://factory-runbooks.jomcgi.dev/EtcdSnapshotMetricsMissing) | [etcd-snapshots](platform/prometheus/resources/rules/etcd-snapshots.md) |
 | [EtcdSnapshotStale](https://factory-runbooks.jomcgi.dev/EtcdSnapshotStale) | [etcd-snapshots](platform/prometheus/resources/rules/etcd-snapshots.md) |
 | [FactoryRecoveryHoldUnattested](https://factory-runbooks.jomcgi.dev/FactoryRecoveryHoldUnattested) | [factory-dispatch](platform/prometheus/resources/rules/factory-dispatch.md) |

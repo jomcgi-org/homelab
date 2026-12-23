@@ -1,0 +1,240 @@
+rule_files: [jobs.yml]
+evaluation_interval: 1m
+
+# Each sample is one minute. A run that is due at 36000 s starts in minute 600.
+tests:
+  - name: a run that fails alerts 2 hours after its start, until the next success
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="example",cronjob="nightly"}'
+        values: "0x899"
+      - series: 'kube_cronjob_spec_suspend{namespace="example",cronjob="nightly"}'
+        values: "0x899"
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="example",cronjob="nightly"}'
+        values: "0x599 36000x299"
+      - series: 'kube_cronjob_next_schedule_time{namespace="example",cronjob="nightly"}'
+        values: "36000x599 122400x299"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="example",cronjob="nightly"}'
+        values: "60x799 48000x99"
+    alert_rule_test:
+      - eval_time: 719m
+        alertname: CronJobNotSucceeding
+        exp_alerts: []
+      - eval_time: 720m
+        alertname: CronJobNotSucceeding
+        exp_alerts:
+          - exp_labels: { namespace: example, cronjob: nightly, severity: warning }
+            exp_annotations:
+              summary: "CronJob example/nightly has had no success for 12.0 hours, and a run was due more than 2 hours ago"
+              action: "Read the log of its newest Job. If the run never started, read the events of the CronJob."
+              graph: '(cronjob:due_run:timestamp_seconds{namespace="example",cronjob="nightly"} - cronjob:last_success:timestamp_seconds) / 3600'
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/CronJobNotSucceeding"
+      # The run in minute 800 succeeds, and the alert stays for 15 minutes.
+      - eval_time: 814m
+        alertname: CronJobNotSucceeding
+        exp_alerts:
+          - exp_labels: { namespace: example, cronjob: nightly, severity: warning }
+            exp_annotations:
+              summary: "CronJob example/nightly has had no success for 13.3 hours, and a run was due more than 2 hours ago"
+              action: "Read the log of its newest Job. If the run never started, read the events of the CronJob."
+              graph: '(cronjob:due_run:timestamp_seconds{namespace="example",cronjob="nightly"} - cronjob:last_success:timestamp_seconds) / 3600'
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/CronJobNotSucceeding"
+      - eval_time: 816m
+        alertname: CronJobNotSucceeding
+        exp_alerts: []
+
+  - name: a run that never starts alerts when it is 2 hours late
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="example",cronjob="blocked"}'
+        values: "0x899"
+      - series: 'kube_cronjob_spec_suspend{namespace="example",cronjob="blocked"}'
+        values: "0x899"
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="example",cronjob="blocked"}'
+        values: "0x899"
+      - series: 'kube_cronjob_next_schedule_time{namespace="example",cronjob="blocked"}'
+        values: "36000x899"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="example",cronjob="blocked"}'
+        values: "60x899"
+    alert_rule_test:
+      - eval_time: 720m
+        alertname: CronJobNotSucceeding
+        exp_alerts: []
+      - eval_time: 721m
+        alertname: CronJobNotSucceeding
+        exp_alerts:
+          - exp_labels: { namespace: example, cronjob: blocked, severity: warning }
+            exp_annotations:
+              summary: "CronJob example/blocked has had no success for 12.0 hours, and a run was due more than 2 hours ago"
+              action: "Read the log of its newest Job. If the run never started, read the events of the CronJob."
+              graph: '(cronjob:due_run:timestamp_seconds{namespace="example",cronjob="blocked"} - cronjob:last_success:timestamp_seconds) / 3600'
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/CronJobNotSucceeding"
+
+  - name: a late start does not alert in the 7 days after a suspension
+    interval: 1m
+    input_series:
+      # Suspended when its run was due, and active since minute 700.
+      - series: 'kube_cronjob_created{namespace="example",cronjob="resumed"}'
+        values: "0x10800"
+      - series: 'kube_cronjob_spec_suspend{namespace="example",cronjob="resumed"}'
+        values: "1x699 0x10100"
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="example",cronjob="resumed"}'
+        values: "0x10800"
+      - series: 'kube_cronjob_next_schedule_time{namespace="example",cronjob="resumed"}'
+        values: "_x700 36000x10100"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="example",cronjob="resumed"}'
+        values: "60x10800"
+    alert_rule_test:
+      - eval_time: 721m
+        alertname: CronJobNotSucceeding
+        exp_alerts: []
+      - eval_time: 7d10h
+        alertname: CronJobNotSucceeding
+        exp_alerts: []
+      - eval_time: 7d12h
+        alertname: CronJobNotSucceeding
+        exp_alerts:
+          - exp_labels: { namespace: example, cronjob: resumed, severity: warning }
+            exp_annotations:
+              summary: "CronJob example/resumed has had no success for 180.0 hours, and a run was due more than 2 hours ago"
+              action: "Read the log of its newest Job. If the run never started, read the events of the CronJob."
+              graph: '(cronjob:due_run:timestamp_seconds{namespace="example",cronjob="resumed"} - cronjob:last_success:timestamp_seconds) / 3600'
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/CronJobNotSucceeding"
+
+  - name: a CronJob that never succeeded counts from its creation
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="example",cronjob="new"}'
+        values: "600x299"
+      - series: 'kube_cronjob_spec_suspend{namespace="example",cronjob="new"}'
+        values: "0x299"
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="example",cronjob="new"}'
+        values: "_x60 3600x239"
+      - series: 'kube_cronjob_next_schedule_time{namespace="example",cronjob="new"}'
+        values: "3600x59 90000x239"
+    alert_rule_test:
+      - eval_time: 179m
+        alertname: CronJobNotSucceeding
+        exp_alerts: []
+      - eval_time: 180m
+        alertname: CronJobNotSucceeding
+        exp_alerts:
+          - exp_labels: { namespace: example, cronjob: new, severity: warning }
+            exp_annotations:
+              summary: "CronJob example/new has had no success for 2.8 hours, and a run was due more than 2 hours ago"
+              action: "Read the log of its newest Job. If the run never started, read the events of the CronJob."
+              graph: '(cronjob:due_run:timestamp_seconds{namespace="example",cronjob="new"} - cronjob:last_success:timestamp_seconds) / 3600'
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/CronJobNotSucceeding"
+
+  - name: a job that runs each minute alerts after 2 hours of failed runs
+    interval: 1m
+    input_series:
+      # Each sample falls into a run, and each run succeeds.
+      - series: 'kube_cronjob_created{namespace="example",cronjob="busy"}'
+        values: "0x599"
+      - series: 'kube_cronjob_spec_suspend{namespace="example",cronjob="busy"}'
+        values: "0x599"
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="example",cronjob="busy"}'
+        values: "0+60x599"
+      - series: 'kube_cronjob_next_schedule_time{namespace="example",cronjob="busy"}'
+        values: "60+60x599"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="example",cronjob="busy"}'
+        values: "-30+60x599"
+      # The run in minute 300 is the last one that succeeds.
+      - series: 'kube_cronjob_created{namespace="example",cronjob="broken"}'
+        values: "0x599"
+      - series: 'kube_cronjob_spec_suspend{namespace="example",cronjob="broken"}'
+        values: "0x599"
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="example",cronjob="broken"}'
+        values: "0+60x599"
+      - series: 'kube_cronjob_next_schedule_time{namespace="example",cronjob="broken"}'
+        values: "60+60x599"
+      - series: 'kube_cronjob_status_last_successful_time{namespace="example",cronjob="broken"}'
+        values: "0+60x300 18000x298"
+    alert_rule_test:
+      - eval_time: 420m
+        alertname: CronJobNotSucceeding
+        exp_alerts: []
+      - eval_time: 421m
+        alertname: CronJobNotSucceeding
+        exp_alerts:
+          - exp_labels: { namespace: example, cronjob: broken, severity: warning }
+            exp_annotations:
+              summary: "CronJob example/broken has had no success for 2.0 hours, and a run was due more than 2 hours ago"
+              action: "Read the log of its newest Job. If the run never started, read the events of the CronJob."
+              graph: '(cronjob:due_run:timestamp_seconds{namespace="example",cronjob="broken"} - cronjob:last_success:timestamp_seconds) / 3600'
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/CronJobNotSucceeding"
+
+  - name: a suspended CronJob and a CronJob with its own alert are silent
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="example",cronjob="suspended"}'
+        values: "0x299"
+      - series: 'kube_cronjob_spec_suspend{namespace="example",cronjob="suspended"}'
+        values: "1x299"
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="example",cronjob="suspended"}'
+        values: "60x299"
+      - series: 'kube_cronjob_created{namespace="factory-db-drill",cronjob="factory-db-restore"}'
+        values: "0x299"
+      - series: 'kube_cronjob_spec_suspend{namespace="factory-db-drill",cronjob="factory-db-restore"}'
+        values: "0x299"
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="factory-db-drill",cronjob="factory-db-restore"}'
+        values: "60x299"
+      - series: 'kube_cronjob_created{namespace="home-assistant",cronjob="backup-home-assistant"}'
+        values: "0x299"
+      - series: 'kube_cronjob_spec_suspend{namespace="home-assistant",cronjob="backup-home-assistant"}'
+        values: "0x299"
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="home-assistant",cronjob="backup-home-assistant"}'
+        values: "60x299"
+      - series: 'kube_cronjob_created{namespace="home-assistant",cronjob="backup-zigbee2mqtt"}'
+        values: "0x299"
+      - series: 'kube_cronjob_spec_suspend{namespace="home-assistant",cronjob="backup-zigbee2mqtt"}'
+        values: "0x299"
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="home-assistant",cronjob="backup-zigbee2mqtt"}'
+        values: "60x299"
+      # The selector names each job, so another backup is not left out.
+      - series: 'kube_cronjob_created{namespace="example",cronjob="backup-other"}'
+        values: "0x299"
+      - series: 'kube_cronjob_spec_suspend{namespace="example",cronjob="backup-other"}'
+        values: "0x299"
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="example",cronjob="backup-other"}'
+        values: "60x299"
+    alert_rule_test:
+      - eval_time: 240m
+        alertname: CronJobNotSucceeding
+        exp_alerts:
+          - exp_labels: { namespace: example, cronjob: backup-other, severity: warning }
+            exp_annotations:
+              summary: "CronJob example/backup-other has had no success for 4.0 hours, and a run was due more than 2 hours ago"
+              action: "Read the log of its newest Job. If the run never started, read the events of the CronJob."
+              graph: '(cronjob:due_run:timestamp_seconds{namespace="example",cronjob="backup-other"} - cronjob:last_success:timestamp_seconds) / 3600'
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/CronJobNotSucceeding"
+
+  - name: a gap in the data 2 hours ago does not end the alert
+    interval: 1m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="example",cronjob="nightly"}'
+        values: "0x199 _x50 0x149"
+      - series: 'kube_cronjob_spec_suspend{namespace="example",cronjob="nightly"}'
+        values: "0x199 _x50 0x149"
+      - series: 'kube_cronjob_status_last_schedule_time{namespace="example",cronjob="nightly"}'
+        values: "60x199 _x50 60x149"
+    alert_rule_test:
+      # Two hours ago is minute 245, near the end of the gap.
+      - eval_time: 365m
+        alertname: CronJobNotSucceeding
+        exp_alerts:
+          - exp_labels: { namespace: example, cronjob: nightly, severity: warning }
+            exp_annotations:
+              summary: "CronJob example/nightly has had no success for 6.1 hours, and a run was due more than 2 hours ago"
+              action: "Read the log of its newest Job. If the run never started, read the events of the CronJob."
+              graph: '(cronjob:due_run:timestamp_seconds{namespace="example",cronjob="nightly"} - cronjob:last_success:timestamp_seconds) / 3600'
+              threshold: "0"
+              runbook: "https://factory-runbooks.jomcgi.dev/CronJobNotSucceeding"

@@ -16,6 +16,7 @@ configMapGenerator:
       - egress-scan.yml
       - etcd-snapshots.yml
       - garage.yml
+      - jobs.yml
       - nodes.yml
       - otel.yml
       - prometheus.yml
