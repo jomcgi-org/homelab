@@ -91,9 +91,10 @@ CC BY 4.0 terms with attribution
 2. The writer checks the archive's SHA-256 against `hills.sha256` and reads
    `DoBIH_v18_6.csv` from it.
 3. It keeps the hills of Scottish classes Munro, Munro Top, Corbett, Graham
-   and Donald, writes `hills-<sha256>.json` (schema version 1, with the DoBIH
-   name, attribution, source URL, license URL and modifications), and names
-   that key as `hills` in `latest.json`.
+   and Donald, with those on the border with England. It writes them to
+   `hills-<sha256>.json` (schema version 1, with the DoBIH name, attribution,
+   source URL, license URL and modifications), and names that key as `hills`
+   in `latest.json`.
 4. The catalogue records each walk's `summit_names` from its WalkHighlands
    page. A walk without a summit list keeps the names it had.
 5. Refresh and prune keep `hills` and `summit_names`. A failed download in a
@@ -113,10 +114,11 @@ curl -sS "$base/$(jq -r .hills <<<"$m")" | jq '{schema_version, source, hills: (
 curl -sS "$base/$(jq -r .walks <<<"$m")" | jq '[.walks[] | select(.summit_names != null)] | length'
 ```
 
-Expect schema version 1, 1019 hills and a nonzero count of walks with
-summit names. Run the second command again after the next refresh: the
-`hills` key stays and the count does not drop. Then the connector's
-`config.hillsEnabled` can turn on.
+Expect schema version 1 and 1020 hills. An index from before 2026-12-23 has
+1019, and it stays until a `hikes-catalogue` succeeds. That catalogue also
+gives a nonzero count of walks with summit names. Run the second command again
+after the next refresh: the `hills` key stays and the count does not drop. Then
+the connector's `config.hillsEnabled` can turn on.
 
 ## Readers
 
