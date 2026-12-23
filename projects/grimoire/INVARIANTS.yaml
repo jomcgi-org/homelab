@@ -1,0 +1,10 @@
+# Invariants: rules that must always hold in this directory.
+# docs/templates/INVARIANTS.yaml describes the fields. IDs are permanent:
+# never reuse or renumber one. docs/THREAT-MODEL.md cites them.
+invariants:
+  - id: HOME-2264-1
+    statement: The database login of the corpus routes reads only the tables of the shared corpus, and in them no row of an entity that belongs to one campaign.
+    mechanism:
+      - projects/grimoire/data/resources/grants.sql
+    test: //projects/grimoire/api/grimoire:corpus_login_postgres_test
+    state: live
