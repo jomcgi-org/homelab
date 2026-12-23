@@ -99,6 +99,7 @@ py_test(
     data = [
         "kube-state-metrics.yaml",
         "kube-state-metrics-argocd.yaml",
+        "rules/home-cluster/certificates.yml",
         "rules/home-cluster/cfgate.yml",
     ],
     deps = ["@pip//pyyaml"],

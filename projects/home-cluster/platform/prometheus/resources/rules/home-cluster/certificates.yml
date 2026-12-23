@@ -1,0 +1,41 @@
+groups:
+  # cert-manager renews a certificate at its renewal time, 15 days to a year
+  # before it expires. If the renewal fails, the old certificate stays in use,
+  # and the Certificate stays Ready until the old one expires.
+  # kube-state-metrics reads these values from the status of each Certificate
+  # (kube-state-metrics-argocd.yaml).
+  - name: certificates
+    rules:
+      # cert-manager tries a failed renewal again after 1, 3, 7 and 15 hours,
+      # so five attempts failed before this fires. The hold time is for a
+      # cluster that was off at the renewal time: cert-manager then renews
+      # when it starts.
+      - alert: CertificateNotRenewed
+        expr: |
+          max by (namespace, name) (
+            time() - cert_manager_certificate_renewal_timestamp_seconds{job="kube-state-metrics"}
+          ) > 86400
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            Certificate {{ $labels.namespace }}/{{ $labels.name }} is {{ $value | humanizeDuration }}
+            past its renewal time (maximum 24 h) and expires in {{ with printf `max(cert_manager_certificate_expiry_timestamp_seconds{job="kube-state-metrics",namespace=%q,name=%q}) - time()` $labels.namespace $labels.name | query }}{{ . | first | value | humanizeDuration }}{{ else }}an unknown time{{ end }}
+          action: "Read the events of the Certificate and its last CertificateRequest, and repair the cause before the certificate expires."
+          graph: 'time() - cert_manager_certificate_renewal_timestamp_seconds{job="kube-state-metrics",namespace={{ printf "%q" $labels.namespace }},name={{ printf "%q" $labels.name }}}'
+          threshold: "86400"
+          runbook: "https://factory-runbooks.jomcgi.dev/CertificateNotRenewed"
+      # The issuers run in the cluster and sign within seconds. After a failed
+      # attempt cert-manager waits an hour.
+      - alert: CertificateNotReady
+        expr: min by (namespace, name) (cert_manager_certificate_ready{job="kube-state-metrics"}) == 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} is not Ready (ready {{ $value }}, minimum 1)"
+          action: "Read the Ready condition and the events of the Certificate, then its last CertificateRequest."
+          graph: 'cert_manager_certificate_ready{job="kube-state-metrics",namespace={{ printf "%q" $labels.namespace }},name={{ printf "%q" $labels.name }}}'
+          threshold: "1"
+          runbook: "https://factory-runbooks.jomcgi.dev/CertificateNotReady"

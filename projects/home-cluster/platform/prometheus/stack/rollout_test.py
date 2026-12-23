@@ -242,6 +242,11 @@ def assert_inhibitions_and_quota_route(config):
             "target_matchers": ['alertname="ArgoCDAppStuck"'],
             "equal": ["name"],
         },
+        {
+            "source_matchers": ['alertname="CertificateNotReady"'],
+            "target_matchers": ['alertname="CertificateNotRenewed"'],
+            "equal": ["namespace", "name"],
+        },
     ]
     # A grant out of quota sends once per notification log retention, not
     # every 12 h.

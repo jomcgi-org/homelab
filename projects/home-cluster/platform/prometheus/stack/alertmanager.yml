@@ -66,6 +66,10 @@ inhibit_rules:
   - source_matchers: ['alertname="ArgoCDHealerCovering"']
     target_matchers: ['alertname="ArgoCDAppStuck"']
     equal: [name]
+  # A certificate that expired is not Ready, and its renewal is overdue too.
+  - source_matchers: ['alertname="CertificateNotReady"']
+    target_matchers: ['alertname="CertificateNotRenewed"']
+    equal: [namespace, name]
 
 receivers:
   - name: delivery-owner

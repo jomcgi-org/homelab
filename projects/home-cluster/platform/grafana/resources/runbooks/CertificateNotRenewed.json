@@ -1,0 +1,13 @@
+{
+  "graph": "time() - cert_manager_certificate_renewal_timestamp_seconds{job=\"kube-state-metrics\",namespace=~@namespace,name=~@name}",
+  "check": "time() - cert_manager_certificate_renewal_timestamp_seconds{job=\"kube-state-metrics\",namespace=~@namespace,name=~@name}",
+  "condition": "le",
+  "limit": 86400,
+  "steps": "1. The check gives the seconds since the renewal time. The old certificate stays in use until it expires. The operator reference names the users of each certificate.\n\n2. Read the reason: the events of the Certificate, the status of its last CertificateRequest, and the state of its issuer.\nkubectl -n {namespace} describe certificate {name}\nkubectl -n {namespace} describe certificaterequests\nkubectl -n {namespace} get issuers\n\n3. If there is no new CertificateRequest, read the log of the controller.\nkubectl -n cert-manager logs deploy/cert-manager --since=48h | grep {name}\n\n4. Repair the cause in git. cert-manager waits 1 to 32 hours between two attempts. A change of the Certificate's spec starts an attempt immediately. So does this command:\ncmctl renew -n {namespace} {name}\n\n5. Do not delete the Secret of the certificate. cert-manager still waits, and the users of the certificate lose it.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/certificates.md"
+    }
+  ]
+}
