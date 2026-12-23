@@ -32,7 +32,6 @@ _NAMESPACES_OF_OTHER_APPS = {
     "factory-discord",
     "factory-discord-agent",
     "factory-discord-operator",
-    "factory-memory-audit",
     "grimoire",
     "kargo",
 }

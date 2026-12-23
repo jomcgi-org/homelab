@@ -238,7 +238,6 @@ observe:
     - factory-review-broker
     - factory-r-homelab
     - factory-r-homelab-review
-    - factory-r-homelab-planner
     - factory-discord
     - factory-discord-agent
     - factory-discord-operator
@@ -262,7 +261,6 @@ reviewBroker:
   appId: 5758326
   commentAuthor: ""
   commentContentsWrite: false
-  extraBindings: []
 
 githubReceiver:
   enabled: false

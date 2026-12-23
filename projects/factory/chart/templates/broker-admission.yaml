@@ -7,7 +7,7 @@ so a create could otherwise mint any Secret there, a ServiceAccount token
 included. This policy confines every Secret write by the broker's
 ServiceAccount to the two it owns: its grant in its own namespace, and an
 Opaque `github-git` in a binding namespace. The review broker writes only
-`github-git` in its review and planner namespaces.
+`github-git` in its review namespaces.
 */}}
 {{- $b := .Values.broker }}
 {{- $sa := printf "system:serviceaccount:%s:%s" $b.namespace (include "factory.brokerName" .) }}

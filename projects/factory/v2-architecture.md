@@ -322,7 +322,7 @@ Delete a row when its work is live.
 | Alerts | 19 alert rules watch parts of v1, so they cannot fire | HOME-2513 |
 | Lost CI start | Nothing starts `pr-checks` for a PR head that has no run | HOME-2514 |
 | Orphan sweep | The sweep skips the coder, reviewer and INTSEC atespaces, so a lost INTSEC actor keeps its worker | HOME-2516 |
-| Remains of v1 | Unused logins, keys and a namespace, and code that invariants and TLA+ models still name | HOME-2515, HOME-2506 |
+| Remains of v1 | Unused logins and keys, and code that invariants and TLA+ models still name | HOME-2515, HOME-2506 |
 
 ## Slices
 

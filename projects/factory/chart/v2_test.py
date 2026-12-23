@@ -1043,7 +1043,7 @@ def test_v2_review_live_cutover_renders_zero_v1_or_kagent_resources() -> None:
     )
     assert ra_cfg["reviewShadowMode"] is False
 
-    # factory-review-broker authorizes review-apply and keeps review + planner bindings.
+    # factory-review-broker authorizes review-apply and binds the review namespace.
     rb_cfg = yaml.safe_load(
         _one(docs, "ConfigMap", "factory-review-broker")["data"]["config.yaml"]
     )
@@ -1057,11 +1057,9 @@ def test_v2_review_live_cutover_renders_zero_v1_or_kagent_resources() -> None:
     assert rb_cfg["githubReview"]["privateKeyFile"] == (
         "/etc/factory-review-github-app/private-key"
     )
-    assert {b["namespace"] for b in rb_cfg["reviewBindings"]} == {
-        "factory-r-homelab-review",
-        "factory-r-homelab-planner",
-        "factory-memory-audit",
-    }
+    assert [b["namespace"] for b in rb_cfg["reviewBindings"]] == [
+        "factory-r-homelab-review"
+    ]
 
     rb_cnp = _one(docs, "CiliumNetworkPolicy", "factory-review-broker")
     assert rb_cnp["spec"]["ingress"] == [
@@ -1111,23 +1109,19 @@ def test_v2_review_live_cutover_renders_zero_v1_or_kagent_resources() -> None:
         "namespace": "factory-review-broker",
     } in tr_crb["subjects"]
 
-    # factory-review-broker keeps Secret-minting RBAC for planner and memory-audit.
-    for ns in ("factory-r-homelab-planner", "factory-memory-audit"):
-        rbs = [
-            d
-            for d in docs
-            if d["kind"] == "RoleBinding"
-            and d["metadata"]["name"] == "factory-broker"
-            and d["metadata"].get("namespace") == ns
-        ]
-        assert len(rbs) == 1
-        assert rbs[0]["subjects"] == [
-            {
-                "kind": "ServiceAccount",
-                "name": "factory-review-broker",
-                "namespace": "factory-review-broker",
-            }
-        ]
+    # factory-review-broker may write its token only into the review namespace.
+    review_broker = {
+        "kind": "ServiceAccount",
+        "name": "factory-review-broker",
+        "namespace": "factory-review-broker",
+    }
+    assert [
+        d["metadata"]["namespace"]
+        for d in docs
+        if d["kind"] == "RoleBinding"
+        and d["metadata"]["name"] == "factory-broker"
+        and review_broker in d["subjects"]
+    ] == ["factory-r-homelab-review"]
 
     # review-apply retains egress to factory-review-broker and factory-broker.
     ra_cnp = _one(docs, "CiliumNetworkPolicy", "review-apply")

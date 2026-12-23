@@ -61,13 +61,6 @@ broker:
 reviewBroker:
   commentAuthor: jomcgi-factory-review[bot]
   commentContentsWrite: true
-  extraBindings:
-    - name: planner-homelab
-      repository: jomcgi-org/homelab
-      namespace: factory-r-homelab-planner
-    - name: memory-audit
-      repository: jomcgi-org/homelab
-      namespace: factory-memory-audit
 
 repositories:
   - name: homelab

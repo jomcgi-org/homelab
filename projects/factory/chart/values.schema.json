@@ -147,20 +147,7 @@
         },
         "appId": { "type": "integer", "minimum": 1 },
         "commentAuthor": { "type": "string" },
-        "commentContentsWrite": { "type": "boolean" },
-        "extraBindings": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["name", "repository", "namespace"],
-            "properties": {
-              "name": { "type": "string", "minLength": 1 },
-              "repository": { "type": "string", "minLength": 1 },
-              "namespace": { "type": "string", "minLength": 1 }
-            }
-          }
-        }
+        "commentContentsWrite": { "type": "boolean" }
       }
     },
     "imagePullSecret": {

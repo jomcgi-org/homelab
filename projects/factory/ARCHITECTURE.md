@@ -448,7 +448,7 @@ broker](chart/templates/review-broker.yaml)).
   stops the calls of the reviewer and INTSEC atespaces first, so that chat
   turns keep running.
 - **Unused parts of v1.** The brokers still write a `github-git` token into
-  four namespaces every 30 minutes. External Secrets mints two Dependabot
+  two namespaces every 30 minutes. External Secrets mints two Dependabot
   tokens with the key of a third App every 20 minutes. No pod reads any of
   these tokens (HOME-2515 for Git, HOME-2507 for Dependabot).
 
