@@ -226,14 +226,33 @@ func TestRetryBatchAndMetrics(t *testing.T) {
 }
 
 func TestOverlappingBatches(t *testing.T) {
+	for _, tc := range []struct {
+		discord, want int
+		skipped       uint64
+	}{
+		{http.StatusNoContent, 204, 1},
+		{http.StatusServiceUnavailable, 502, 0},
+	} {
+		t.Run(http.StatusText(tc.discord), func(t *testing.T) { overlappingBatches(t, tc.discord, tc.want, tc.skipped) })
+	}
+}
+
+// overlappingBatches sends an alert again while its first post waits for the rate
+// limit of Discord. Both batches get the result of the one post that follows.
+func overlappingBatches(t *testing.T, answer, want int, skipped uint64) {
 	var attempts atomic.Int32
 	limited := make(chan struct{})
 	discord := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if strings.Contains(req.FormValue("payload_json"), "limited") && attempts.Add(1) == 1 {
+		if !strings.Contains(req.FormValue("payload_json"), "limited") {
+			return
+		}
+		if attempts.Add(1) == 1 {
 			w.Header().Set("Retry-After", "1")
 			w.WriteHeader(http.StatusTooManyRequests)
 			close(limited)
+			return
 		}
+		w.WriteHeader(answer)
 	}))
 	defer discord.Close()
 	file := t.TempDir() + "/webhook"
@@ -262,11 +281,11 @@ func TestOverlappingBatches(t *testing.T) {
 		t.Errorf("unrelated batch returned %d after %d limited attempts", status, attempts.Load())
 	}
 	for _, done := range []<-chan int{first, duplicate} {
-		if status := <-done; status != 204 {
-			t.Errorf("limited batch returned %d", status)
+		if status := <-done; status != want {
+			t.Errorf("limited batch returned %d, want %d", status, want)
 		}
 	}
-	if attempts.Load() != 2 || r.skipped.Load() != 1 {
+	if attempts.Load() != 2 || r.skipped.Load() != skipped {
 		t.Errorf("got %d limited attempts and %d skips", attempts.Load(), r.skipped.Load())
 	}
 }
@@ -425,6 +444,7 @@ type outageRig struct {
 	t            *testing.T
 	at           time.Time
 	down, refuse atomic.Bool
+	alertname    string // of the webhooks
 	scrapeDown   string // the answer of Prometheus when AlertmanagerScrapeDown fires
 	titles       []string
 	prom, dir    string
@@ -440,6 +460,7 @@ func newOutageRig(t *testing.T) *outageRig {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
+		w.Header().Set("Date", o.at.Format(http.TimeFormat))
 		fmt.Fprintf(w, `{"status":"success","data":{"alerts":[%s]}}`, o.scrapeDown)
 	}))
 	t.Cleanup(prom.Close)
@@ -677,6 +698,8 @@ func TestOutageFile(t *testing.T) {
 		}
 	}
 	o.want("🟠 AlertmanagerScrapeDown")
+	o.polls(10, false)
+	o.want("🟠 AlertmanagerScrapeDown", "🔴 No answer from Prometheus")
 }
 
 // Alertmanager resolves an alert 4 minutes after Prometheus last sent it, and
@@ -724,11 +747,11 @@ func TestRecoveryInPrometheusOutage(t *testing.T) {
 		o.send("firing", start, time.Time{})
 		o.send("resolved", start, end)
 		o.want("🟠 Disk full", unsure)
-		// Alertmanager can repeat a webhook long after the outage.
+		// Alertmanager can send an end long after the outage.
 		o.polls(11, false)
 		o.polls(60, true)
 		o.titles = nil
-		o.send("resolved", start, end)
+		o.send("resolved", start.Add(time.Second), end)
 		o.send("resolved", start.Add(-time.Second), o.at)
 		o.want(unsure, "🟢 Disk full · resolved after 2h11m1s")
 		o.titles = nil
@@ -797,6 +820,61 @@ func TestRecoveryInPrometheusOutage(t *testing.T) {
 	})
 }
 
+// Alertmanager sends a whole group again when one alert of it changes, and also
+// 12 hours after the last change.
+func TestUnchangedAlertIsPostedOnce(t *testing.T) {
+	const fires, recovered = "🟠 Disk full", "🟢 Disk full · resolved after 13h0m0s"
+	o := newOutageRig(t)
+	start := o.at
+	after := func(d time.Duration) time.Time {
+		o.at = start.Add(d)
+		return o.at
+	}
+	for _, d := range []time.Duration{0, time.Hour, 11*time.Hour + 29*time.Minute} {
+		after(d)
+		o.send("firing", start, time.Time{})
+	}
+	o.want(fires)
+	after(12*time.Hour - time.Second) // the clocks can differ
+	o.send("firing", start, time.Time{})
+	o.want(fires, fires)
+
+	// Alertmanager lost Prometheus for some minutes, but the alert never ended.
+	end := after(13 * time.Hour)
+	o.send("resolved", start, end)
+	after(13*time.Hour + 5*time.Minute)
+	o.send("firing", start, time.Time{})
+	o.send("resolved", start, end)
+	o.want(fires, fires, recovered, fires, recovered)
+	o.send("firing", o.at, time.Time{}) // a new start
+	o.send("resolved", start, end)
+	o.want(fires, fires, recovered, fires, recovered, fires)
+}
+
+// The poll and the webhook both report AlertmanagerScrapeDown. The poll knows when
+// the rule became active, and the webhook when it fired.
+func TestScrapeDownIsPostedAgainAfterItsEnd(t *testing.T) {
+	const fires, recovered = "🟠 Disk full", "🟢 Disk full · resolved after 1m0s"
+	o := newOutageRig(t)
+	o.alertname = "AlertmanagerScrapeDown"
+	start := o.at
+	o.scrapeDown = fmt.Sprintf(`{"labels":{"alertname":%q},"annotations":{"summary":"Disk full"},"state":"firing","activeAt":%q}`,
+		o.alertname, start.Add(-5*time.Minute).Format(time.RFC3339))
+	o.polls(1, true)
+	o.send("firing", start, time.Time{})
+	o.want(fires)
+	// Alertmanager ends the alert when it gets no more of it, but the rule still fires.
+	o.send("resolved", start, start.Add(time.Minute))
+	o.want(fires, recovered)
+	o.polls(2, true)
+	o.send("firing", start, time.Time{})
+	o.want(fires, recovered, fires)
+	o.send("resolved", start, start.Add(time.Minute))
+	o.scrapeDown = ""
+	o.polls(1, true)
+	o.want(fires, recovered, fires, recovered)
+}
+
 // send delivers one webhook twice: Alertmanager repeats a batch in which another
 // alert failed. The second is no news.
 func (o *outageRig) send(status string, start, end time.Time) {
@@ -806,7 +884,8 @@ func (o *outageRig) send(status string, start, end time.Time) {
 		notes["graph"] = "up" // a query for it fails the test
 	}
 	body, err := json.Marshal(map[string]any{"version": "4", "alerts": []alert{{
-		Fingerprint: "a", Status: status, StartsAt: start, EndsAt: end, Annotations: notes,
+		Fingerprint: "a", Status: status, StartsAt: start, EndsAt: end,
+		Labels: map[string]string{"alertname": o.alertname}, Annotations: notes,
 	}}})
 	if err != nil {
 		o.t.Fatal(err)

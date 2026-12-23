@@ -23,11 +23,19 @@ message up to three times, waiting for Retry-After (capped at 10 seconds,
 with a one-second fallback). If any delivery still fails, the relay returns
 502 so Alertmanager can retry the batch.
 
-After Discord confirms delivery, the relay remembers the fingerprint, status
-and start time for 15 minutes. Matching alerts are skipped during that window.
-Alerts without a fingerprint are always sent. The cache is local to each
-process and starts empty after a restart. A lost Discord acknowledgement can
-therefore still result in a duplicate.
+Alertmanager sends a whole group again when one alert of the group changes. The
+relay therefore remembers the last state of each alert that Discord accepted, by
+fingerprint and start time, for 11.5 hours. In that window it skips the alert
+while the state is the same. An alert that fires again after its end is posted
+again.
+
+The window is shorter than the `repeat_interval` of 12 hours, so a reminder
+still posts. If the group changes late in the window, the next reminder comes
+about 23.5 hours after the last post.
+
+Alerts without a fingerprint are always sent. The cache is local to each process
+and starts empty after a restart. A lost Discord acknowledgement can therefore
+still result in a duplicate.
 
 GET /metrics exposes alert_relay_deliveries_total by outcome (delivered,
 failed or skipped), counted once per alert in each incoming batch and once per

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"math/bits"
 	"mime/multipart"
 	"net/http"
@@ -255,6 +256,10 @@ const (
 	outageCloses = 5
 	pollInterval = time.Minute
 	reminder     = 12 * time.Hour
+	// remembered is how long a posted alert in the same state is no news.
+	// Alertmanager sends a whole group again when one alert of it changes. Its
+	// own reminder, after a repeat_interval of 12 hours, must still post.
+	remembered = reminder - 30*time.Minute
 )
 
 // outage is the latest period in which the relay got no answer from Prometheus.
@@ -325,6 +330,9 @@ func (k deliveryKey) matches(other deliveryKey) bool {
 	if k.fingerprint != scrapeFingerprint || other.fingerprint != scrapeFingerprint {
 		return k == other
 	}
+	if k.status != other.status {
+		return false
+	}
 	if k.observed.IsZero() == other.observed.IsZero() {
 		return k.start.Equal(other.start)
 	}
@@ -341,7 +349,7 @@ type delivery struct {
 
 func (r *relay) deliverOnce(ctx context.Context, a alert) error {
 	key := deliveryKey{fingerprint: a.Fingerprint, status: a.Status, start: a.StartsAt.UTC()}
-	if a.Labels["alertname"] == "AlertmanagerScrapeDown" && a.Status == "firing" {
+	if a.Labels["alertname"] == "AlertmanagerScrapeDown" {
 		key.fingerprint = scrapeFingerprint
 	}
 	// The key keeps the status of the webhook, so a repeat of it is no second post.
@@ -357,11 +365,7 @@ func (r *relay) deliverWithKey(ctx context.Context, a alert, key deliveryKey) er
 		r.mu.Lock()
 		now := r.now()
 		for k, sentAt := range r.delivered {
-			ttl := 15 * time.Minute
-			if k.fingerprint == scrapeFingerprint {
-				ttl = reminder
-			}
-			if now.Sub(sentAt) >= ttl {
+			if now.Sub(sentAt) >= remembered {
 				delete(r.delivered, k)
 			} else if key.matches(k) {
 				r.mu.Unlock()
@@ -399,6 +403,12 @@ func (r *relay) deliverWithKey(ctx context.Context, a alert, key deliveryKey) er
 			if r.delivered == nil {
 				r.delivered = make(map[deliveryKey]time.Time)
 			}
+			// Only the last state counts: an alert that fires again after its end
+			// was posted is news, also with the same start. A poll and a webhook
+			// give AlertmanagerScrapeDown different starts.
+			maps.DeleteFunc(r.delivered, func(k deliveryKey, _ time.Time) bool {
+				return k.fingerprint == key.fingerprint && (k.start.Equal(key.start) || k.fingerprint == scrapeFingerprint)
+			})
 			r.delivered[key] = r.now()
 		}
 		pending.err = err
