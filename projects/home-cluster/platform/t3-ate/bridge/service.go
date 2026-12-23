@@ -1202,6 +1202,7 @@ func (s *Service) SteerWorkflow(ctx context.Context, req protocol.WorkflowSteerR
 	if s.temporal == nil {
 		return nil, ErrTemporalUnavailable
 	}
+	req.Operator = operator(ctx, req.Operator)
 	if _, _, err := validateSteerRequest(req); err != nil {
 		return nil, err
 	}
@@ -1213,10 +1214,20 @@ func (s *Service) DecideWorkflow(ctx context.Context, req protocol.WorkflowDecid
 	if s.temporal == nil {
 		return nil, ErrTemporalUnavailable
 	}
+	req.Operator = operator(ctx, req.Operator)
 	if _, _, err := validateDecideRequest(req); err != nil {
 		return nil, err
 	}
 	return s.temporal.DecideWorkflow(ctx, req)
+}
+
+// operator is the name on a workflow update. The factory authorizes the update
+// by this name, so a signed-in user cannot give another one.
+func operator(ctx context.Context, requested string) string {
+	if p, _ := PrincipalFromContext(ctx); p.Subject != "" {
+		return p.Subject
+	}
+	return requested
 }
 
 // getAllowedSession validates sessionID, loads the thread record, and enforces

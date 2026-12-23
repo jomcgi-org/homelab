@@ -3,15 +3,16 @@ package bridge
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
+	"net"
 	"strings"
 
+	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
 
+	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/ate"
 	"github.com/jomcgi/homelab/projects/home-cluster/platform/t3-ate/protocol"
 )
 
@@ -42,33 +43,28 @@ type TemporalConfig struct {
 	TLSCAFile   string
 }
 
-// BuildTemporalTLS builds a TLS 1.3 client configuration using live-reloading
-// podidentity.podcert.ate.dev client certificates and servicedns.podcert.ate.dev
-// trust bundles.
+// BuildTemporalTLS builds a TLS 1.3 client configuration. Each handshake reads
+// the podidentity.podcert.ate.dev client certificate and the
+// servicedns.podcert.ate.dev trust bundle again, so a rotation needs no restart.
 func BuildTemporalTLS(cfg TemporalConfig) (*tls.Config, error) {
 	keyPath := strings.TrimSpace(cfg.TLSKeyFile)
 	certPath := strings.TrimSpace(cfg.TLSCertFile)
 	if keyPath == "" {
 		keyPath = certPath
 	}
+	serverName := strings.TrimSpace(cfg.ServerName)
+	if serverName == "" {
+		serverName, _, _ = net.SplitHostPort(strings.TrimSpace(cfg.Address))
+	}
 
-	var rootCAs *x509.CertPool
+	tlsCfg := &tls.Config{ServerName: serverName}
 	if caPath := strings.TrimSpace(cfg.TLSCAFile); caPath != "" {
-		raw, err := os.ReadFile(caPath)
-		if err != nil {
-			return nil, fmt.Errorf("bridge: read temporal ca %q: %w", caPath, err)
-		}
-		rootCAs = x509.NewCertPool()
-		if !rootCAs.AppendCertsFromPEM(raw) {
-			return nil, fmt.Errorf("bridge: parse temporal ca %q", caPath)
+		var err error
+		if tlsCfg, err = ate.ClientTLS(caPath, serverName); err != nil {
+			return nil, fmt.Errorf("bridge: load temporal ca: %w", err)
 		}
 	}
-
-	tlsCfg := &tls.Config{
-		MinVersion: tls.VersionTLS13,
-		ServerName: strings.TrimSpace(cfg.ServerName),
-		RootCAs:    rootCAs,
-	}
+	tlsCfg.MinVersion = tls.VersionTLS13
 	if certPath != "" {
 		if _, err := tls.LoadX509KeyPair(certPath, keyPath); err != nil {
 			return nil, fmt.Errorf("bridge: load temporal client cert: %w", err)
@@ -90,7 +86,9 @@ type SDKTemporalClient struct {
 	sdk       client.Client
 }
 
-// DialTemporal connects to the Factory v2 Temporal server over SPIFFE mTLS.
+// DialTemporal prepares a client for the Factory v2 Temporal server over SPIFFE
+// mTLS. The first call connects: a Temporal outage must not stop the bridge,
+// because T3 threads do not use Temporal.
 func DialTemporal(cfg TemporalConfig) (*SDKTemporalClient, error) {
 	addr := strings.TrimSpace(cfg.Address)
 	if addr == "" {
@@ -113,9 +111,9 @@ func DialTemporal(cfg TemporalConfig) (*SDKTemporalClient, error) {
 		opts.ConnectionOptions = client.ConnectionOptions{TLS: tlsCfg}
 	}
 
-	sdkClient, err := client.Dial(opts)
+	sdkClient, err := client.NewLazyClient(opts)
 	if err != nil {
-		return nil, fmt.Errorf("bridge: dial temporal %q: %w", addr, err)
+		return nil, fmt.Errorf("bridge: temporal client for %q: %w", addr, err)
 	}
 	return &SDKTemporalClient{
 		namespace: ns,
@@ -172,7 +170,7 @@ func (c *SDKTemporalClient) DescribeWorkflow(ctx context.Context, workflowID str
 	}
 	desc, err := c.sdk.DescribeWorkflowExecution(ctx, id, "")
 	if err != nil {
-		return nil, fmt.Errorf("%w: describe workflow: %v", ErrUnavailable, err)
+		return nil, temporalError("describe workflow", err)
 	}
 	info := desc.GetWorkflowExecutionInfo()
 	out := &protocol.WorkflowStatusResponse{
@@ -210,7 +208,7 @@ func (c *SDKTemporalClient) SteerWorkflow(ctx context.Context, req protocol.Work
 		Args:         []any{payload},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("%w: temporal steer update: %v", ErrUnavailable, err)
+		return nil, temporalError("temporal steer update", err)
 	}
 	var ack temporalUpdateAck
 	if err := handle.Get(ctx, &ack); err != nil {
@@ -241,7 +239,7 @@ func (c *SDKTemporalClient) DecideWorkflow(ctx context.Context, req protocol.Wor
 		Args:         []any{payload},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("%w: temporal decide update: %v", ErrUnavailable, err)
+		return nil, temporalError("temporal decide update", err)
 	}
 	var ack temporalUpdateAck
 	if err := handle.Get(ctx, &ack); err != nil {
@@ -265,6 +263,17 @@ func (c *SDKTemporalClient) DecideWorkflow(ctx context.Context, req protocol.Wor
 		Replayed:       ack.Replayed,
 		Message:        ack.Message,
 	}, nil
+}
+
+// temporalError marks a workflow that does not exist or does not run any more as
+// not found, and any other failure as an outage.
+func temporalError(operation string, err error) error {
+	kind := ErrUnavailable
+	var notFound *serviceerror.NotFound
+	if errors.As(err, &notFound) {
+		kind = ErrNotFound
+	}
+	return fmt.Errorf("%w: %s: %v", kind, operation, err)
 }
 
 func validateWorkflowID(raw string) (string, error) {

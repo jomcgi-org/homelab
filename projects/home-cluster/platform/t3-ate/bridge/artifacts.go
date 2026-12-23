@@ -407,16 +407,23 @@ func translateArtifactsEvent(src artifactsSSEEvent) protocol.TurnEvent {
 	return ev
 }
 
+// mapArtifactsStatus turns a refusal of factory-artifacts into a bridge error.
+// The caller of the bridge sees the text, so it holds only the error code of
+// factory-artifacts, never another part of the body.
 func mapArtifactsStatus(code int, body io.Reader) error {
-	raw, _ := io.ReadAll(io.LimitReader(body, 2048))
-	msg := strings.TrimSpace(string(raw))
+	var reply struct {
+		Code string `json:"factory_error"`
+	}
+	if err := json.NewDecoder(io.LimitReader(body, 2048)).Decode(&reply); err != nil || reply.Code == "" {
+		reply.Code = http.StatusText(code)
+	}
 	switch code {
 	case http.StatusNotFound:
-		return fmt.Errorf("%w: %s", ErrNotFound, msg)
+		return fmt.Errorf("%w: %s", ErrNotFound, reply.Code)
 	case http.StatusConflict:
-		return fmt.Errorf("%w: %s", ErrConflict, msg)
+		return fmt.Errorf("%w: %s", ErrConflict, reply.Code)
 	case http.StatusBadRequest:
-		return fmt.Errorf("%w: %s", ErrInvalidInput, msg)
+		return fmt.Errorf("%w: %s", ErrInvalidInput, reply.Code)
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return fmt.Errorf("%w: artifacts auth rejected (%d)", ErrAgentNotAllowed, code)
 	default:

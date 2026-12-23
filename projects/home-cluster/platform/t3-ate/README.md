@@ -147,7 +147,12 @@ t3-ate-sync --project-id <t3-project-id> --interval 15s
 
 ## Configuration & Pluggable Auth
 
-Cluster discovery (`discoverAllAgents`, optional `excludeNamespaces`, optional `excludeAgents`), default/override agent metadata (`defaultAgentId`, `agents`, optional `repoPatterns`), optional `monitorAtespaces`, and optional `delegatedIdentities` (supporting `agentIds: ["*"]`) are configured in `projects/home-cluster/platform/t3-ate/deploy/values.yaml`. Changing it rolls the `t3-ate-bridge` Deployment automatically via the `checksum/config` pod annotation.
+`projects/home-cluster/platform/t3-ate/deploy/values.yaml` holds the bridge config:
 
-For non-socket HTTP(S) deployments, `t3-ate-bridge` supports pluggable inbound authentication via `--auth-mode` (`none`, `bearer` with `--auth-token-file`, or `header` behind a trusted authenticating reverse proxy with `--auth-user-header` / `--auth-groups-header`), paired with `--token-file` or `--token-cmd` on `t3-ate-acp`.
+- `agents` is the complete registry. The bridge starts turns only for these agents. Each one names its `model`, and its `poolNamespace` when the worker pool is not in the agent's atespace. `repoPatterns` selects an agent by the local repository.
+- `defaultAgentId` names the agent of a thread that selects none.
+- `monitorAtespaces` adds atespaces without an agent. The bridge shows, suspends and reverts their actors.
 
+A change restarts the bridge: the `checksum/config` pod annotation covers the config.
+
+`--auth-mode` selects the authentication of the HTTP API: `none` for the Unix socket, `bearer` with `--auth-token-file`, or `header` behind a trusted reverse proxy with `--auth-user-header` and `--auth-groups-header`. In `header` mode, the signed-in user is the operator of each `/steer` and `/decide`. `t3-ate-acp` sends its token from `--token-file` or `--token-cmd`.

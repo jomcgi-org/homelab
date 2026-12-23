@@ -266,6 +266,10 @@ func run(args []string, logger *slog.Logger) error {
 func parseFlags(args []string) (options, error) {
 	fs := flag.NewFlagSet("t3-ate-bridge", flag.ContinueOnError)
 	var opts options
+	apiUnixOnly, err := envBool("T3_ATE_API_UNIX_ONLY")
+	if err != nil {
+		return options{}, err
+	}
 
 	fs.StringVar(&opts.configPath, "config", firstEnv("T3_ATE_CONFIG"), "Path to JSON bridge config file (env: T3_ATE_CONFIG)")
 	fs.StringVar(&opts.artifactsURL, "artifacts-url", firstEnv("T3_ATE_ARTIFACTS_URL"), "factory-artifacts HTTP base URL for direct-ATE SSE streaming (env: T3_ATE_ARTIFACTS_URL)")
@@ -283,7 +287,7 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&opts.unixSocket, "unix-socket", firstEnv("T3_ATE_UNIX_SOCKET"), "Unix domain socket path to serve the bridge API (env: T3_ATE_UNIX_SOCKET)")
 	fs.StringVar(&opts.unixSocketMode, "unix-socket-mode", envOrDefault("T3_ATE_UNIX_SOCKET_MODE", "0660"), "Octal file permissions for the Unix socket (env: T3_ATE_UNIX_SOCKET_MODE)")
 	fs.StringVar(&opts.listen, "listen", envOrDefault("T3_ATE_LISTEN", ":8080"), "TCP address to listen on (env: T3_ATE_LISTEN)")
-	fs.BoolVar(&opts.apiUnixOnly, "api-unix-only", envBool("T3_ATE_API_UNIX_ONLY", false), "Serve only /healthz and /readyz on TCP; serve API exclusively on Unix socket (env: T3_ATE_API_UNIX_ONLY)")
+	fs.BoolVar(&opts.apiUnixOnly, "api-unix-only", apiUnixOnly, "Serve only /healthz and /readyz on TCP; serve API exclusively on Unix socket (env: T3_ATE_API_UNIX_ONLY)")
 	fs.StringVar(&opts.probePath, "probe", "", "Probe the given health path (e.g. /healthz or /readyz) over --unix-socket and exit")
 	fs.StringVar(&opts.authMode, "auth-mode", envOrDefault("T3_ATE_AUTH_MODE", "none"), "Inbound auth mode: none, bearer, or header (env: T3_ATE_AUTH_MODE)")
 	fs.StringVar(&opts.authTokenFile, "auth-token-file", firstEnv("T3_ATE_AUTH_TOKEN_FILE"), "Path to shared bearer token file for --auth-mode=bearer (env: T3_ATE_AUTH_TOKEN_FILE)")
@@ -344,14 +348,16 @@ func envOrDefault(key, def string) string {
 	return def
 }
 
-func envBool(key string, def bool) bool {
+// envBool refuses a value that it cannot read. A guess would serve the API
+// without authentication on TCP.
+func envBool(key string) (bool, error) {
 	v := strings.TrimSpace(os.Getenv(key))
 	if v == "" {
-		return def
+		return false, nil
 	}
 	b, err := strconv.ParseBool(v)
 	if err != nil {
-		return def
+		return false, fmt.Errorf("%s=%q is not a boolean", key, v)
 	}
-	return b
+	return b, nil
 }
