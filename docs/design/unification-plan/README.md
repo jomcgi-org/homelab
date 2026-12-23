@@ -10,7 +10,8 @@ levels of motion on it. Round three adds a story page, and three marks taken
 from Riso and Plate. Joe chose the default motion level and took the three
 marks on the same day. Round four shows a work row that grows into its own
 sheet, and Joe took the sheet (D18). Round five shows each chart form on a
-phone at two densities (D19, open). The
+phone at two densities, and Joe took the split: roomy for a page that shares
+information, dense for a console (D19). The
 [open decisions](03-unified-architecture-plan.md#12-decisions-for-joe) are in
 the plan.
 

@@ -610,7 +610,7 @@ Each phase ships by itself. A later phase does not block an earlier one.
 
 | Phase | Outcome | Main work | Exit check |
 | --- | --- | --- | --- |
-| P0 Decide | Joe picks a direction and answers D1 to D6 and D16 to D19 | Read the showcase and the rounds on a phone. D1 and D16 to D18 are done | Decisions recorded in `docs/visuals.md` |
+| P0 Decide | Joe picks a direction and answers D1 to D6 and D16 to D19 | Read the showcase and the rounds on a phone. D1 and D16 to D19 are done | Decisions recorded in `docs/visuals.md` |
 | P1 Foundation | One token source with gates and generators | Move `tools/` and `tokens/` to the canonical home. Add the drift check. Record the direction, the focus token and the full Drift table in the guide. Fix contradictions C1 to C19. Point `docs/agents/reference.md` at the guide | Token gates and drift check run in CI |
 | P2 Artifacts | Bosun pages use the new kit and pass a blocking gate | `house-3` from the showcase pieces and their motion layer. Brief and templates for five archetypes. Blocking lint. Render gate. New Discord image theme and the 2x phone layout. Chat bridge | A page made by Bosun passes the render gate at 390 px. The author receives its screenshots |
 | P3 Sites | React surfaces and server pages share the tokens and pieces | Generated Astryx palette. Shared components for Compare, Foot, State and the state pieces. Viewers, runbook pages and the join page load `house-3` | One state mark on every surface. Site tests pass |
@@ -754,17 +754,22 @@ section 6.1 needs a field that asks for it.
 The other options were the fold alone, and both: a row that opens in place,
 with a control in the open row that opens the sheet.
 
-**D19. How dense is a chart?** [Round five](survey-round-5.html) shows the
-eight chart forms on a phone at two densities
+**D19. How dense is a chart?** Decided on 2026-12-23: **roomy for a page that
+shares information, dense for a console.** It is the split of D16. The reader
+of a report sees a chart once and needs each number. The reader of a console
+knows the chart and looks for a change. Joe chose it after
+[round five](survey-round-5.html) showed the eight chart forms on a phone at
+both densities
 ([how to judge it](02-aesthetic-directions.md#how-to-judge-round-five)). The
-choice brings the chart rules of that round to `docs/visuals.md`, to record
-in P1: the height of a chart on a phone, the rule for the values that a chart
-prints, and the root attribute `data-density`.
-1. Roomy for a page that shares information, dense for a console. It is the
-   split of D16. The reader of a report sees a chart once and needs each
-   number. The reader of a console knows the chart and looks for a change.
-2. Roomy on every page.
-3. Dense on every page.
+choice brings these rules to `docs/visuals.md`, to record in P1:
+- A chart on a phone is 230 px high on a page that shares information, and
+  150 px high on a console.
+- A roomy line or set of columns prints every value that fits. A dense one
+  prints its key values: the first, the last, the highest, the lowest and the
+  focal one. A touch gives the others.
+- The root attribute `data-density="dense"` selects the dense form.
+
+The other options were roomy on every page and dense on every page.
 
 ### Before P4
 

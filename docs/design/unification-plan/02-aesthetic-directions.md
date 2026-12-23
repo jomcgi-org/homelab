@@ -28,13 +28,14 @@ Joe chose **05 Survey** on 2026-12-23, after he used the showcase on a phone.
 | The Pudding is the model for a narrative, and it may suit a page that shares information more than a page that a person operates | Plotted and a story piece are the register for a page that shares information. Round three builds the story piece |
 | The ideas of Riso and Plate were interesting and their execution was weak. Could Survey take some of them? | Yes, three: the marker, overprint and a colourway for each project. Round three shows them behind a switch (D17) |
 
-After the rounds, on the same day, Joe made three more choices.
+After the rounds, on the same day, Joe made four more choices.
 
 | Decision | Joe chose |
 | --- | --- |
 | D16, the default motion level | Plotted for a page that shares information. Quiet for a console |
 | D17, the ideas of Riso and Plate | All three: the marker, overprint and a colourway for each project |
 | D18, a work row that grows into its own sheet | First a mock, which is round four. Then the sheet |
+| D19, the density of a chart | Roomy for a page that shares information. Dense for a console. Round five showed both |
 
 With the choice he gave one note on the first overprint: "the dull red <> blue
 on charts doesn't really pop. Although the visual style is great!" The first
@@ -235,6 +236,9 @@ of columns prints no value of its second series, and a touch gives it.
 6. **Switch to dark.**
 7. **Choose** the density rule (D19).
 
+Joe chose **the split** (D19): the roomy chart for a page that shares
+information, and the dense chart for a console. It is the split of D16.
+
 ## What to look at next
 
 Joe asked what else to look at. The list is in the order that the creative
@@ -244,8 +248,8 @@ sample or real content, phone first.
 | Order | Look | Why | What Joe gets |
 | --- | --- | --- | --- |
 | 1 | Motion | His favourite sites feel clean because of how they move. Round one had almost no motion | Round two, ready now. Round three adds the story page |
-| 2 | Charts at phone width | The one complaint about Survey came from a chart. Charts carry the colour, and from round two they carry the motion | Round five, ready now. One page with each chart form of the house at 390 px, at two densities: line, columns, paired columns, ranked bars, small multiples, meter and a table with bars. Touch works on each |
-| 3 | Real pages | Sample pages are kind to a design. A long real report and a real runbook are harder | Three live pages rebuilt in Survey at the chosen level, each beside the page of today |
+| 2 | Charts at phone width | The one complaint about Survey came from a chart. Charts carry the colour, and from round two they carry the motion | Round five showed each chart form of the house at 390 px, at two densities. Joe took the split (D19) |
+| 3 | Real pages | Sample pages are kind to a design. A long real report and a real runbook are harder | Joe chose this look next. Three live pages rebuilt in Survey at the chosen level, each beside the page of today |
 | 4 | A mark of our own | Survey is clean. Riso and Plate hold ideas that can make it ours (D17) | Round three, ready now: the marker, overprint and the project colourways, each behind a switch |
 | 5 | The states between | A site shows its quality when data loads, is empty, is late or fails | Each piece in its loading, empty, late and failed state, with the move between the states |
 | 6 | Outside the page | Most people meet a page first as a link card or an image in Discord | The link card, the Discord image and the printed sheet in Survey |
