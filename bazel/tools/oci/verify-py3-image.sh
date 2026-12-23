@@ -5,13 +5,40 @@
 # entrypoint are set. This catches packaging regressions where py_venv_binary
 # images ship without the environment needed to locate Python modules.
 #
-# Usage: verify-py3-image.sh <image_dir>
+# Also checks, with the file lists that rules_py makes for two layers, that the
+# image has each package once and that the names in it depend on the commit alone.
+#
+# Usage: verify-py3-image.sh <image_dir> <interpreter_list> <packages_list>
 set -euo pipefail
 
 IMAGE_DIR="$1"
+INTERPRETER_LIST="$2"
+PACKAGES_LIST="$3"
 
-if [ ! -d "$IMAGE_DIR" ]; then
-	echo "FAIL: Image directory not found: $IMAGE_DIR" >&2
+for input in "$IMAGE_DIR/index.json" "$INTERPRETER_LIST" "$PACKAGES_LIST"; do
+	if [ ! -s "$input" ]; then
+		echo "FAIL: not found: $input" >&2
+		exit 1
+	fi
+done
+
+# The repositories of the packages in a layer, one line for each.
+packages() { grep -oE '/rules_python\+\+pip\+[^/]+/site-packages' "$1" | sort -u; }
+
+if packages "$INTERPRETER_LIST" >&2; then
+	echo "FAIL: the interpreter layer has these packages, so the image has two copies of them" >&2
+	exit 1
+fi
+
+if ! NAMES=$(packages "$PACKAGES_LIST"); then
+	echo "FAIL: no package in $PACKAGES_LIST, so this test cannot find a package in the wrong layer" >&2
+	exit 1
+fi
+# rules_python names a repository after the file that it found in a package index,
+# with 8 digits of its hash. A name without them is a package that pip had to
+# find. What rules_python finds can depend on the cache of the runner.
+if grep -vE '_[0-9a-f]{8}/site-packages$' <<<"$NAMES" >&2; then
+	echo "FAIL: rules_python did not find these packages in their index (see experimental_index_url_overrides in MODULE.bazel)" >&2
 	exit 1
 fi
 
