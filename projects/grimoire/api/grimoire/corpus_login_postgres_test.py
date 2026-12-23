@@ -235,6 +235,10 @@ def assert_reviewed_tables_only(database):
     assert readable == SHARED_TABLES
     writes = "'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'"
     assert corpus_tables(database, f"has_table_privilege(oid, {writes})") == set()
+    defaults = query(
+        database, CORPUS, text("SELECT defaclacl::text FROM pg_default_acl")
+    )
+    assert defaults and not [acl for (acl,) in defaults if CORPUS in acl]
 
 
 def test_the_login_reads_only_the_shared_corpus_tables(database):
@@ -283,9 +287,17 @@ def test_a_later_table_is_closed_to_the_login(database):
             connection.execute(text("DROP TABLE grimoire.later"))
 
 
-def test_the_grants_replace_a_change_made_by_hand(database):
+def test_the_grants_replace_what_the_login_held_before(database):
+    """Grants made by hand, and the default privileges of the first grants.sql,
+    which the live database still holds."""
     with database.engines[OWNER].begin() as connection:
+        for scope in ("", "IN SCHEMA grimoire", "IN SCHEMA grimoire_chat"):
+            for right in ("SELECT ON TABLES", "USAGE ON SEQUENCES"):
+                connection.execute(
+                    text(f"ALTER DEFAULT PRIVILEGES {scope} GRANT {right} TO {CORPUS}")
+                )
         for change in (
+            f"ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO {CORPUS}",
             f"GRANT SELECT ON grimoire.note TO {CORPUS}",
             f"GRANT SELECT (email) ON grimoire.app_user TO {CORPUS}",
             f"CREATE POLICY by_hand ON grimoire.entity TO {CORPUS} USING (true)",

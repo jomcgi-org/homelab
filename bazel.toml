@@ -309,6 +309,7 @@ filegroups = [
     { name = "factory_render_inputs", srcs = ["application.yaml", "kustomization.yaml"], visibility = ["//projects:__pkg__"] },
 ]
 test_data = [
+    "application.yaml",
     "//projects/grimoire/data/resources:manifests",
     "//projects/grimoire/deploy:manifests",
     "//projects/home-cluster/platform/garage/resources:backup_resources",
