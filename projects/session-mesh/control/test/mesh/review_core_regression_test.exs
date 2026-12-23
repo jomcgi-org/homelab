@@ -78,6 +78,62 @@ defmodule Mesh.ReviewCoreRegressionTest do
     assert {:ok, ^owner} = SessionSup.owner(b, opts)
   end
 
+  test "disconnect after adoption preserves the transfer ID and the winner's acknowledgements" do
+    %{opts: opts, a: a, b: b} = mesh(__MODULE__)
+    other = Mesh.Supervisor.names(__MODULE__.Winner) ++ [config: opts[:config], initial_policy: policy()]
+    start_supervised!({Mesh.Supervisor, other}, id: :winner)
+    {:ok, source} = SessionSup.attach(b, opts)
+    {:ok, winner} = SessionSup.attach(b, other)
+    {:ok, %{msg_id: id}} = Session.notify(a, "b", "once", opts)
+    {:attached, %{source_incarnation: incarnation}} = :sys.get_state(source)
+    parent = self()
+
+    for attempt <- [:disconnect, :retry] do
+      proxy =
+        spawn(fn ->
+          receive do
+            {:"$gen_call", from, {:adopt, snapshot}} ->
+              result = Session.adopt(winner, snapshot)
+              send(parent, {:adopted, self(), result, snapshot})
+
+              receive do
+                :disconnect -> exit(:noconnection)
+                :retry -> :gen_statem.reply(from, result)
+              end
+          end
+        end)
+
+      announce_winner(source, proxy)
+      assert_receive {:adopted, ^proxy, {:ok, ^winner}, snapshot}, 1_000
+      assert {snapshot.source_incarnation, snapshot.transfer_seq} == {incarnation, 1}
+      assert {:handoff, :attached, :election, _} = elem(:sys.get_state(source), 0)
+
+      if attempt == :disconnect do
+        assert {:ok, 1} = Session.ack(winner, id)
+      else
+        # A separate divergent transfer can also carry the old message.
+        stale = %{snapshot | source_incarnation: "another-owner"}
+        assert {:ok, ^winner} = Session.adopt(winner, stale)
+        assert {:ok, []} = Session.mesh_inbox(winner)
+      end
+
+      send(proxy, attempt)
+      assert {:ok, info} = Session.info(source)
+      assert info.state == if(attempt == :disconnect, do: :attached, else: :superseded)
+    end
+
+    assert {:ok, []} = Session.mesh_inbox(source)
+  end
+
+  defp announce_winner(source, pid) do
+    announcement = %{
+      tenant_id: "t", actor_id: "b", actor_uid: "uid-b", activation_id: "first",
+      session_epoch: 2, state_rank: 2, node: node(), pid: pid
+    }
+
+    :gen_statem.cast(source, {:peer_announce, pid, announcement})
+  end
+
   test "older transfers cannot replay acknowledgements or reopen a consumed ask" do
     %{opts: opts, a: a, b: b} = mesh(__MODULE__, retry_window_ms: 10)
     {:ok, owner} = SessionSup.attach(a, opts)
@@ -114,6 +170,93 @@ defmodule Mesh.ReviewCoreRegressionTest do
     assert_receive {:DOWN, ^ref, :process, ^owner, :normal}, 1_000
   end
 
+  defmodule WakeRuntime do
+    def wake(_, uid, activation, opts) do
+      send(opts[:test], {:wake_attempt, uid, activation, self()})
+
+      receive do
+        {:finish, response} -> response
+      end
+    end
+  end
+
+  test "a pending handoff rejoins the wake and a sent handoff suppresses duplicate wakes" do
+    names = Mesh.Supervisor.names(__MODULE__)
+    start_supervised!({Mesh.Adapter.Stub, name: names[:stub]})
+    %{opts: opts, a: a, b: b} = mesh(__MODULE__, runtime: {WakeRuntime, [test: self()]})
+    {:ok, pid} = SessionSup.attach(b, opts)
+    :ok = Session.park(pid)
+    assert {:ok, _} = Session.notify(a, "b", "first", opts)
+    assert_receive {:wake_attempt, "uid-b", "first", task}, 1_000
+    pending = capture_handoff(pid)
+    assert %{wake: :pending, wake_target: {"t", "uid-b", "first"}} = pending
+    :ok = Session.detach(pid)
+    assert {:ok, next} = SessionSup.adopt_local_handoff(pending, opts)
+    assert {:ok, %{wake: :pending}} = Session.info(next)
+    assert {:ok, ^next} = Session.adopt(next, pending)
+    send(task, {:finish, {:ok, %{runtime_binding: b.runtime_binding}}})
+    wait_wake(next, :sent, 0, 100)
+
+    sent = capture_handoff(next)
+    assert %{wake: :sent, wake_target: {"t", "uid-b", "first"}} = sent
+    :ok = Session.detach(next)
+    assert {:ok, final} = SessionSup.adopt_local_handoff(sent, opts)
+    assert {:ok, _} = Session.notify(a, "b", "still pending reconnect", opts)
+    assert {:ok, %{wake: :sent}} = Session.info(final)
+    refute_receive {:wake_attempt, _, _, _}
+  end
+
+  defp capture_handoff(source) do
+    parent = self()
+
+    target =
+      spawn(fn ->
+        receive do
+          {:"$gen_call", _, {:adopt, snapshot}} -> send(parent, {:handoff, snapshot})
+        end
+      end)
+
+    announce_winner(source, target)
+    assert_receive {:handoff, snapshot}, 1_000
+    assert {:ok, %{state: :parked}} = Session.info(source)
+    snapshot
+  end
+
+  test "invalid wake bindings consume the inherited failure budget" do
+    names = Mesh.Supervisor.names(__MODULE__)
+    start_supervised!({Mesh.Adapter.Stub, name: names[:stub]})
+    %{opts: opts, a: a, b: b} = mesh(__MODULE__, runtime: {WakeRuntime, [test: self()]})
+    {:ok, pid} = SessionSup.attach(b, opts)
+    :ok = Session.park(pid)
+    {:parked, data} = :sys.get_state(pid)
+    pending =
+      Map.merge(snapshot(data, 1), %{
+        state: :parked, wake: :pending, wake_target: {"t", "uid-b", "first"}, wake_failures: 1
+      })
+
+    ref = Process.monitor(pid)
+    assert {:ok, ^pid} = Session.adopt(pid, pending)
+    assert_receive {:wake_attempt, "uid-b", "first", task}, 1_000
+    wrong = %{b.runtime_binding | activation_id: "unrelated"}
+    send(task, {:finish, {:ok, %{runtime_binding: wrong}}})
+    wait_wake(pid, :idle, 2, 100)
+    assert {:ok, _} = Session.notify(a, "b", "retry", opts)
+    assert_receive {:wake_attempt, "uid-b", "first", retry}, 1_000
+    send(retry, {:finish, {:ok, %{runtime_binding: %{b.runtime_binding | runtime_ref: ""}}}})
+    assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 1_000
+  end
+
+  defp wait_wake(pid, wake, failures, attempts) do
+    case Session.info(pid) do
+      {:ok, %{wake: ^wake, wake_failures: ^failures}} -> :ok
+      _ when attempts > 0 ->
+        Process.sleep(10)
+        wait_wake(pid, wake, failures, attempts - 1)
+
+      other -> flunk("unexpected wake state #{inspect(other)}")
+    end
+  end
+
   defp snapshot(data, seq) do
     data
     |> Map.take([:principal, :session_epoch, :topics, :pending, :consumed, :used_until, :inbox, :routes])
@@ -130,6 +273,84 @@ defmodule Mesh.ReviewCoreRegressionTest do
              RouteSync.lookup_route(id, opts)
     assert {:ok, %{removed: true}} = MCP.call(b, "unexpose", %{"route_id" => id}, opts)
     assert {:error, :revoked} = RouteSync.lookup_route(id, opts)
+  end
+
+  test "the local and ingress grants distinguish omitted and empty audiences" do
+    %{opts: opts, a: a, b: b} = mesh(__MODULE__)
+    start_supervised!({RouteSync, Keyword.put(opts, :name, opts[:route_sync])})
+    {:ok, pid} = SessionSup.attach(b, opts)
+
+    for {args, allowed} <- [
+          {%{}, true},
+          {%{"allow_principals" => []}, false},
+          {%{"allow_groups" => []}, false},
+          {%{"allow_zones" => []}, false},
+          {%{"allow_zones" => ["client"]}, true}
+        ] do
+      assert {:ok, %{route_id: id} = local} =
+               MCP.call(b, "expose", Map.put(args, "endpoint", "web"), opts)
+
+      assert {:ok, grant} = RouteSync.lookup_route(id, opts)
+      for key <- [:allow_principals, :allow_groups, :allow_zones] do
+        assert Map.fetch!(local, key) == args[Atom.to_string(key)]
+        assert Map.fetch!(grant, key) == Map.fetch!(local, key)
+      end
+
+      assert match?({:ok, _}, Session.route(pid, id, a, opts)) == allowed
+      assert Mesh.Ingress.ExtAuthz.audience?(grant, a) == allowed
+    end
+  end
+
+  test "a human without a verified runtime binding cannot publish an ingress grant" do
+    %{opts: opts, b: b} = mesh(__MODULE__)
+    start_supervised!({RouteSync, Keyword.put(opts, :name, opts[:route_sync])})
+    for actor <- [
+          %{b | runtime_binding: nil},
+          put_in(b.runtime_binding.actor_uid, ""),
+          put_in(b.runtime_binding.activation_id, " ")
+        ] do
+      {:ok, pid} = SessionSup.attach(actor, opts)
+      assert {:error, :unauthorized} = MCP.call(actor, "expose", %{"endpoint" => "web"}, opts)
+      assert :ok = Session.detach(pid)
+    end
+
+    assert [] = RouteSync.list_routes(opts)
+  end
+
+  test "only the tenant and durable owner can unexpose after detach and reattachment" do
+    %{opts: opts, b: b, c: c} = mesh(__MODULE__)
+    start_supervised!({RouteSync, Keyword.put(opts, :name, opts[:route_sync])})
+    {:ok, pid} = SessionSup.attach(b, opts)
+    {:ok, %{route_id: id}} = Session.expose(pid, %{endpoint: "web"}, opts)
+    assert :ok = Session.detach(pid)
+    {:ok, other} = SessionSup.attach(c, opts)
+    {:ok, foreign} = SessionSup.attach(%{b | tenant_id: "other"}, opts)
+    for wrong <- [other, foreign], do: assert({:error, :not_found} = Session.unexpose(wrong, id, opts))
+    assert {:ok, _} = RouteSync.lookup_route(id, opts)
+    restored = put_in(b.runtime_binding.activation_id, "restored")
+    {:ok, next} = SessionSup.attach(restored, opts)
+    assert {:attached, %{routes: routes}} = :sys.get_state(next)
+    assert routes == %{}
+    assert :ok = Session.unexpose(next, id, opts)
+    assert {:error, :revoked} = RouteSync.lookup_route(id, opts)
+  end
+
+  test "a restarting route authority cannot acknowledge publication or revocation" do
+    %{opts: opts, a: a, b: b} = mesh(__MODULE__)
+    spec = {RouteSync, Keyword.put(opts, :name, opts[:route_sync])}
+    start_supervised!(spec)
+    {:ok, pid} = SessionSup.attach(b, opts)
+    {:ok, %{route_id: id}} = Session.expose(pid, %{endpoint: "web"}, opts)
+    {:ok, grant} = RouteSync.lookup_route(id, opts)
+    stop_supervised!(RouteSync)
+    assert {:error, :unavailable} = Session.unexpose(pid, id, opts)
+    assert {:error, :unavailable} = Session.expose(pid, %{endpoint: "new"}, opts)
+    assert {:ok, _} = Session.route(pid, id, a, opts)
+    start_supervised!(spec)
+    assert {:ok, _} = RouteSync.put_route(grant, opts)
+    assert :ok = Session.unexpose(pid, id, opts)
+    assert {:error, :revoked} = RouteSync.lookup_route(id, opts)
+    assert {:error, :not_found} = Session.route(pid, id, a, opts)
   end
 
   test "the trusted reservation ID is released once, only after accepting the reply" do

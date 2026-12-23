@@ -73,9 +73,13 @@ var (
 	ipv4Like    = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,3}){3}$`)
 )
 
+func opaque(id string) bool {
+	return opaqueID.MatchString(id) && !ipv4Like.MatchString(id)
+}
+
 func validateSubjects(subjects []*meshv1.Subject) error {
 	for _, subject := range subjects {
-		if !subjectKind.MatchString(subject.GetKind()) || !opaqueID.MatchString(subject.GetId()) || ipv4Like.MatchString(subject.GetId()) {
+		if !subjectKind.MatchString(subject.GetKind()) || !opaque(subject.GetId()) {
 			return status.Error(codes.InvalidArgument, "expected opaque subject kind and ID")
 		}
 	}
@@ -203,9 +207,9 @@ func (l *ledger) sizeGrant(req *meshv1.ReserveRequest, keys []accountKey, c *bud
 }
 
 func validateReserve(req *meshv1.ReserveRequest) error {
-	if !opaqueID.MatchString(req.GetRequestId()) || !opaqueID.MatchString(req.HolderId) || req.MinUnits == 0 ||
+	if !opaque(req.GetRequestId()) || !opaque(req.HolderId) || req.MinUnits == 0 ||
 		req.RequestedUnits < req.MinUnits || req.TtlSeconds == 0 || req.CostBasis.GetModel() == "" ||
-		(req.Jti != nil && !opaqueID.MatchString(*req.Jti)) || (req.Jti == nil && req.JtiCap != nil) ||
+		(req.Jti != nil && !opaque(*req.Jti)) || (req.Jti == nil && req.JtiCap != nil) ||
 		(req.BucketPct != nil && (*req.BucketPct < 1 || *req.BucketPct > 25)) {
 		return status.Error(codes.InvalidArgument, "invalid reserve request")
 	}
@@ -370,13 +374,13 @@ var (
 
 func validateEvents(events []*meshv1.UsageEvent) error {
 	for _, event := range events {
-		if !opaqueID.MatchString(event.GetUsageEventId()) {
+		if !opaque(event.GetUsageEventId()) {
 			return status.Error(codes.InvalidArgument, "invalid usage event ID")
 		}
 		// Token calls always have complete pre-dispatch attribution. Raw
 		// infrastructure and turn events can omit unrelated identifiers.
 		for _, id := range []string{event.AttemptId, event.ActorUid, event.SessionId, event.ActivationId, event.TraceId} {
-			if (event.GetTokens() != nil || id != "") && !opaqueID.MatchString(id) {
+			if (event.GetTokens() != nil || id != "") && !opaque(id) {
 				return status.Error(codes.InvalidArgument, "invalid usage identifier")
 			}
 		}
@@ -397,7 +401,7 @@ func unresolvedHold(req *meshv1.SettleRequest) (uint64, error) {
 	amounts := req.UnresolvedWorstCaseUnits
 	seen := make(map[string]bool)
 	for _, id := range req.UnresolvedAttemptIds {
-		if !opaqueID.MatchString(id) || seen[id] {
+		if !opaque(id) || seen[id] {
 			return 0, invalidSettlement
 		}
 		seen[id] = true
@@ -473,7 +477,7 @@ func (r *reservation) recover(req *meshv1.SettleRequest) error {
 }
 
 func (l *ledger) settle(req *meshv1.SettleRequest, now time.Time) (*meshv1.SettleResponse, error) {
-	if !opaqueID.MatchString(req.GetReservationId()) {
+	if !opaque(req.GetReservationId()) {
 		return nil, invalidSettlement
 	}
 	r := l.reservations[req.ReservationId]
@@ -502,7 +506,39 @@ func (l *ledger) settle(req *meshv1.SettleRequest, now time.Time) (*meshv1.Settl
 	if stale && len(req.UsageEvents) == 0 {
 		return nil, fenced
 	}
-	hash, err := digest(req)
+	// Crash recovery rebuilds a final from the journal, in attempt ID
+	// order, and can skip sequence numbers. Compare the entire payload
+	// against this reservation's durable digest at its committed sequence.
+	payload := req
+	if req.Final {
+		payload = proto.CloneOf(req)
+		if r.final && !stale && req.SettleSeq >= r.seq {
+			// Older writers hashed the original event order.
+			payload.SettleSeq = r.seq
+			original, err := digest(payload)
+			if err != nil {
+				return nil, err
+			}
+			if bytes.Equal(original, r.lastHash) {
+				return r.response(), nil
+			}
+		}
+		slices.Sort(payload.UnresolvedAttemptIds)
+		slices.SortFunc(payload.UsageEvents, func(a, b *meshv1.UsageEvent) int {
+			return strings.Compare(a.UsageEventId, b.UsageEventId)
+		})
+		if payload.SettleSeq != req.SettleSeq {
+			committed, err := digest(payload)
+			if err != nil {
+				return nil, err
+			}
+			if bytes.Equal(committed, r.lastHash) {
+				return r.response(), nil
+			}
+			payload.SettleSeq = req.SettleSeq
+		}
+	}
+	hash, err := digest(payload)
 	if err != nil {
 		return nil, err
 	}

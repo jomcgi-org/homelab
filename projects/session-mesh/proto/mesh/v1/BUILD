@@ -1,7 +1,7 @@
 # Generate both languages from the same four inputs.
 # gazelle:ignore
 
-load("@rules_go//go:def.bzl", "go_library")
+load("@rules_go//go:def.bzl", "go_library", "go_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 filegroup(
@@ -56,7 +56,7 @@ filegroup(
 )
 
 sh_test(
-    name = "wire_test",
+    name = "wire_samples_test",
     size = "small",
     srcs = ["wire_test.sh"],
     args = ["$(rootpath @protoc_linux_x86_64//:protoc)"],
@@ -114,5 +114,17 @@ go_library(
         "@org_golang_google_protobuf//reflect/protoreflect",
         "@org_golang_google_protobuf//runtime/protoimpl",
         "@org_golang_google_protobuf//types/known/timestamppb",
+    ],
+)
+
+go_test(
+    name = "wire_test",
+    size = "small",
+    srcs = ["wire_test.go"],
+    data = ["http_mappings.yaml"],
+    deps = [
+        ":meshv1",
+        "@in_gopkg_yaml_v3//:yaml_v3",
+        "@org_golang_google_protobuf//reflect/protoreflect",
     ],
 )

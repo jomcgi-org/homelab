@@ -109,6 +109,29 @@ defmodule Mesh.Cluster3NodeTest do
              rpc_call(c, MCP, :call, [client, "peers", %{}, opts])
   end
 
+  test "discovery fails in both directions while the owner revokes a grant", ctx do
+    %{a: a, b: b, c: c, client: client, reviewer: reviewer, opts: opts} = ctx
+    owner = attach(a, client, 1)
+    peer = attach(b, reviewer, 1)
+    wait_owner(ctx.nodes, client, owner)
+    wait_owner(ctx.nodes, reviewer, peer)
+    assert {200, %{result: %{structuredContent: %{peers: [%{actor_id: "reviewer"}]}}}} =
+             mcp(c, client, "peers", %{}, opts)
+
+    removed = put_in(%{policy() | version: 2}, [:tenants, "t", :rules], [])
+    {:ok, _} = rpc_call(b, Policy, :reload, [removed])
+
+    for {source, target} <- [{a, peer}, {b, owner}] do
+      assert {:error, :policy_lagging} = rpc_call(source, Session, :discover, [target, opts])
+      assert {503, %{error: %{code: -32053, message: "policy_lagging"}}} =
+               mcp(source, client, "peers", %{}, opts)
+    end
+
+    assert {503, _} = mcp(c, client, "peers", %{topic: %{kind: "role", key: "reviewer"}}, opts)
+    for source <- [a, c], do: assert({:ok, _} = rpc_call(source, Policy, :reload, [removed]))
+    assert {200, %{result: %{structuredContent: %{peers: []}}}} = mcp(c, client, "peers", %{}, opts)
+  end
+
   test "newer policy rejects unary calls at the lagging owner until reload", ctx do
     %{a: a, b: b, client: client, reviewer: reviewer, opts: opts} = ctx
     owner = attach(a, client, 1)
@@ -137,8 +160,7 @@ defmodule Mesh.Cluster3NodeTest do
           {"ack", %{msg_ids: ["x"]}},
           {"set_topics", %{topics: []}},
           {"expose", %{endpoint: "web"}},
-          {"unexpose", %{route_id: route}},
-          {"peers", %{}}
+          {"unexpose", %{route_id: route}}
         ] do
       assert {503, %{error: %{code: -32053, message: "policy_lag"}}} =
                mcp(a, reviewer, tool, args, opts)

@@ -398,6 +398,87 @@ defmodule Mesh.IngressSecurityTest do
              ExtAuthz.check(request([@bearer]), [wake_gate: :missing_gate] ++ opts)
   end
 
+  test "omitted audiences defer to policy and empty audiences deny everyone", ctx do
+    unrestricted = %{ctx.route | allow_principals: nil, allow_groups: nil, allow_zones: nil}
+    assert ExtAuthz.audience?(unrestricted, ctx.principal)
+
+    for {field, epoch} <- Enum.with_index([:allow_principals, :allow_groups, :allow_zones], 2) do
+      grant = Map.put(%{unrestricted | route_epoch: epoch}, field, [])
+      {:ok, _} = RouteSync.put_route(grant, ctx.opts)
+      assert {:deny, %{status: 403}} = ExtAuthz.check(request([@bearer]), ctx.opts)
+    end
+
+    {:ok, _} =
+      RouteSync.put_route(
+        %{unrestricted | route_epoch: 5, allow_principals: [], allow_zones: ["client"]},
+        ctx.opts
+      )
+
+    assert {:allow, _} = ExtAuthz.check(request([@bearer]), ctx.opts)
+  end
+
+  test "runtime HTTP lookups recheck suspension, replacement and IP changes", ctx do
+    opts = [runtime_fallback: true, endpoint_ttl_ms: 0] ++ ctx.opts
+    host = "a-#{@other}.#{@domain}"
+    req = request([@bearer], %{host: host})
+
+    Stub.put_route(opts[:stub], "t", @other, %Mesh.V1.LookupRouteResponse{
+      tenant_id: "t",
+      actor_uid: "app",
+      zone: "reviewer",
+      endpoint: "http://service.team.svc:80",
+      route_epoch: 1
+    })
+
+    put = fn id, url, parked ->
+      Stub.put_endpoint(opts[:stub], "t", "app", %{
+        runtime_binding: %{actor_uid: "app", activation_id: id},
+        parked: parked,
+        upstream_uri: url
+      })
+    end
+
+    put.("", "http://192.0.2.1", false)
+    assert {:deny, %{status: 404}} = ExtAuthz.check(req, opts)
+    put.("first", "http://192.0.2.1", false)
+    assert {:allow, %{route: initial}} = ExtAuthz.check(req, opts)
+    assert initial.activation_id == "first"
+    assert initial.upstream_url == "http://192.0.2.1"
+    assert is_integer(initial.endpoint_verified_at_ms)
+    assert {:allow, %{route: unchanged}} = ExtAuthz.check(req, opts)
+    assert unchanged.route_epoch == initial.route_epoch
+
+    put.("first", "http://192.0.2.2", false)
+    assert {:allow, %{route: moved}} = ExtAuthz.check(req, opts)
+    assert moved.upstream_url == "http://192.0.2.2"
+    assert moved.route_epoch == initial.route_epoch + 1
+
+    put.("second", "http://192.0.2.3", false)
+    assert {:allow, %{route: replaced}} = ExtAuthz.check(req, opts)
+    assert replaced.activation_id == "second"
+    assert replaced.route_epoch == moved.route_epoch + 1
+
+    put.("second", nil, false)
+    assert {:deny, %{status: 404}} = ExtAuthz.check(req, opts)
+    assert {:ok, %{upstream_url: nil}} = RouteSync.lookup_route(@other, opts)
+
+    for empty <- ["", nil] do
+      put.("second", empty, true)
+      assert {:deny, %{status: 503}} = ExtAuthz.check(req, opts)
+      assert {:ok, %{parked: true, upstream_url: nil}} = RouteSync.lookup_route(@other, opts)
+    end
+
+    assert Stub.wakes(opts[:stub]) == List.duplicate({"t", "app", "second"}, 2)
+
+    wake = fn ->
+      put.("third", "https://192.0.2.4", false)
+      {:ok, %{runtime_binding: %{actor_uid: "app", activation_id: "third"}}}
+    end
+
+    assert {:allow, %{route: %{activation_id: "third", upstream_url: "https://192.0.2.4"}}} =
+             ExtAuthz.check(req, [wake_fn: wake] ++ opts)
+  end
+
   test "MESH-1 and MESH-3 audience grants can only narrow a directed edge", ctx do
     for {token, viewer} <- [
           {"foreign", %{ctx.principal | tenant_id: "foreign"}},

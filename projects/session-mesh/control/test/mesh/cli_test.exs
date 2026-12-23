@@ -5,6 +5,7 @@ defmodule Mesh.CLITest do
 
   test "explain uses a verified tenant admin and the live principal or runtime route" do
     %{opts: opts, a: a, b: b} = mesh(__MODULE__)
+    start_supervised!({Mesh.RouteSync, name: opts[:route_sync], route_table: opts[:route_table]})
     {:ok, _} = SessionSup.attach(a, opts)
     {:ok, owner} = SessionSup.attach(b, opts)
     {:ok, %{route_id: route}} = Mesh.Session.expose(owner, %{endpoint: "web"})

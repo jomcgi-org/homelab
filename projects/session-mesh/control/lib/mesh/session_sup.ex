@@ -19,7 +19,13 @@ defmodule Mesh.SessionSup do
   def attach(principal, opts \\ []) do
     epoch = if is_nil(opts[:session_epoch]), do: 0, else: opts[:session_epoch]
 
+    lease = opts[:http_lease_ms] || opts[:http_attachment_lease_ms]
+    stream = opts[:stream] || opts[:stream_pid]
+
     cond do
+      not is_nil(lease) and not (is_integer(lease) and lease > 0) ->
+        {:error, :invalid_params}
+
       not is_integer(epoch) or epoch < 0 ->
         {:error, :invalid_params}
 
@@ -27,8 +33,8 @@ defmodule Mesh.SessionSup do
         {:error, :not_found}
 
       true ->
-        start_local(principal, opts, {principal, opts[:stream], epoch, nil}, fn pid ->
-          Session.reattach(pid, principal, opts[:stream], epoch)
+        start_local(principal, opts, {principal, stream, epoch, nil, lease}, fn pid ->
+          Session.reattach(pid, principal, stream, epoch, lease)
         end)
     end
   end
@@ -53,7 +59,7 @@ defmodule Mesh.SessionSup do
 
   @doc false
   def adopt_local_handoff(%{principal: principal, session_epoch: epoch} = snapshot, opts) do
-    start_local(principal, opts, {principal, nil, epoch, snapshot}, fn pid ->
+    start_local(principal, opts, {principal, nil, epoch, snapshot, snapshot[:http_lease_ms]}, fn pid ->
       Session.adopt(pid, snapshot)
     end)
   end

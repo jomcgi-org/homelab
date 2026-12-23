@@ -8,6 +8,21 @@ It runs locally with Docker Compose or on Kubernetes with Helm. Design and trust
 From this directory, run Docker Compose with ports 4000 and 8080 free.
 Use the public fixture credentials only on your laptop.
 
+For a new ledger, generate both secrets. Save them in a password manager and export them again in each new shell.
+
+```bash
+export MESH_DEV_PG_PASS="$(openssl rand -hex 32)"
+dev_meter_auth="$(openssl rand -hex 32)"
+export MESH_DEV_METER_TOKEN="$dev_meter_auth"
+```
+
+For an existing ledger volume, set `MESH_DEV_PG_PASS` to the current password of the `mesh` role.
+Compose only sets the database password when it creates the ledger.
+If the role lacks a SCRAM password, connect through the old deployment as a database administrator before upgrading.
+In `psql`, run `SET password_encryption = 'scram-sha-256';` and then `\password mesh`.
+Enter the value of `MESH_DEV_PG_PASS` at the prompt.
+Set `MESH_DEV_METER_TOKEN` for both the broker and meter adapter through Compose.
+
 ```bash
 docker compose -f examples/docker-compose.yml up --build -d --wait
 curl -fsS http://127.0.0.1:4000/healthz
@@ -27,9 +42,11 @@ The last request uses Envoy 1.40.2 and the gRPC runtime fixture.
 | `MESH_CONFIG`                        | [Coordination](examples/coordination.yaml) or [local ingress](examples/ingress.yaml) YAML | Select the listeners, adapters, limits and extensions      |
 | `MESH_POLICY`                        | [Example policy](examples/multi-zone-policy.yaml)                                         | Set directed rules and admin zones for each tenant         |
 | `MESH_CREDENTIAL`                    | Runtime credential for a tenant admin                                                     | Authorize `mesh explain`                                   |
+| `MESH_CONTROL_URL`                   | Base URL of the running control plane                                                     | Resolve live actors for `mesh explain`                     |
 | `x-mesh-authorization`               | `Bearer <credential>` on `POST /mcp` and sandbox requests                                 | Authenticate the caller with `RuntimeService.VerifyCaller` |
 | `MESH_METER_DATA_DIR`                | Writable directory per broker                                                             | Keep the attempt journal across restarts                   |
 | `cluster.distributionTls.secretName` | Kubernetes Secret with `tls.crt`, `tls.key`, `ca.crt` and `cookie`                        | Authenticate OTP peers in one region                       |
+| `replyKeys.secretName`               | Kubernetes Secret with the shared key set in `keys.json`                                  | Verify reply tokens across replicas                        |
 
 ## Operate
 
@@ -50,17 +67,50 @@ Run `mix deps.get`, `mix test`, then `mix escript.build` from `control/`.
 ### Deploy the control plane
 
 1. Build or select an image with the release and OTP. Set its repository and tag in [the chart values](chart/values.yaml).
-2. Create the region's Secret. Issue one SPIFFE URI SAN per certificate, such as `spiffe://mesh.local/region/eu-west-1/node`.
-3. Set `adapters.runtime.endpoint` and `policy.tenants` in a values file. The default policy grants no access.
+2. Create `mesh-dist-tls` and `mesh-reply-keys` in the release namespace. Use one release per region.
+3. Set `adapters.runtime.endpoint`, the adapter Secrets and `policy.tenants` in a values file. The default policy grants no access.
 4. Run `helm upgrade --install mesh ./chart -f my-values.yaml`.
 5. Check `kubectl rollout status statefulset/mesh-session-mesh`.
 
-The [chart](chart/) starts three replicas. Its network policy accepts HTTP from the namespace and distribution traffic from peer pods.
-Use one release per region. Set `cluster.distributionTls.enabled=false` only for isolated tests. This disables distribution.
+The [chart](chart/) starts three replicas. Only release peers can reach EPMD and the distribution port.
+HTTP accepts peers and pods in the same namespace that match `networkPolicy.httpClientSelector`.
+By default, label each `/mcp` client pod with `session-mesh.io/client: "true"`.
+
+Use `ext_authz` for deployed ingress. Local RDS tests require both `wedges.ingress.experimentalRds=true` and `wedges.ingress.localDevOnly=true`.
+Set `wedges.ingress.sandboxDomain` to a domain such as `apps.localhost` for these tests.
+
+### Configure regional Secrets
+
+In `mesh-dist-tls`, supply the shared cookie and the TLS files listed above.
+Issue one SPIFFE URI SAN per certificate, such as `spiffe://mesh.local/region/eu-west-1/node`.
+Set `cluster.distributionTls.enabled=false` only for isolated tests.
+
+In `mesh-reply-keys`, store the same `keys.json` on all replicas.
+Use `{"keys": [{"kid": "v1", "key": "<base64-32B>"}]}` or one `kid:base64` pair per line.
+Give each key a unique ID and generate 32 random bytes with `openssl rand -base64 32`.
+You can clear `replyKeys.secretName` only with zero replicas or distribution disabled.
+
+The first key issues new tokens. Each replica reads the keys at startup.
+To rotate keys without invalidating tokens, complete each rollout before the next step.
+
+1. Append the new key after the old key and restart all replicas in turn.
+2. Move the new key to the first position and repeat the rollout.
+3. Wait at least the longest token lifetime after the last replica switches.
+4. Remove the old key and repeat the rollout.
+
+### Connect to gRPC adapters
+
+Set these values under each of `adapters.runtime`, `adapters.provisioner` and `adapters.meter` that you use.
+
+- Set `authSecretName` to a Secret with the raw bearer token in `authSecretKey` (default `token`).
+  Give the adapter server the same token in `MESH_ADAPTER_AUTH_TOKEN`.
+- For a TLS endpoint, set `tlsSecretName` to a Secret with the server CA in `ca.crt`.
+  For mutual TLS, set `tlsMtls=true` and include the client certificate `tls.crt` and private key `tls.key`.
+  The chart mounts these files read-only at `/etc/mesh/adapters/<name>-tls`.
 
 ### Keep meter data across restarts
 
-1. Start `meter-adapter` with `-listen=:50052` and `-postgres-dsn` set to a PostgreSQL connection string.
+1. Set `MESH_ADAPTER_AUTH_TOKEN` on `meter-adapter`. Start it with `-listen=:50052` and a PostgreSQL connection string in `-postgres-dsn`.
 2. Set `adapters.meter.endpoint` to the gRPC address. Enable `extensions.meter.enabled`.
 3. Keep `extensions.meter.outbox.persistent` enabled for a separate claim per broker.
 
@@ -70,8 +120,18 @@ Run `docker compose -f examples/docker-compose.yml down` to stop the local servi
 
 ### Explain a policy decision
 
-Set `MESH_CONFIG`, `MESH_POLICY` and `MESH_CREDENTIAL`. Run `./mesh explain --tenant <tenant-id> <source> <target>` from `control/`.
-Prefix a runtime route ID with `route:`.
+Set `MESH_CREDENTIAL` to a tenant admin credential. Run the CLI from `control/`.
+For live actor resolution, set `MESH_CONTROL_URL` to the control plane's base URL without `/explain`.
+Use HTTPS or loopback HTTP. The CLI sends the request to `POST /explain`.
+
+```bash
+./mesh explain --tenant t1 alice bob
+./mesh explain --tenant t1 --zone coder reviewer
+```
+
+Prefix a runtime route ID with `route:`. Use `--zone` to evaluate both names as literal zones.
+For local evaluation, unset `MESH_CONTROL_URL` and set `MESH_CONFIG` and `MESH_POLICY`.
+The local CLI starts a separate session registry and cannot see live actors.
 
 ### Run benchmarks
 

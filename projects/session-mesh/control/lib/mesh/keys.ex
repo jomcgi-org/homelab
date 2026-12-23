@@ -47,7 +47,7 @@ defmodule Mesh.Keys do
         opts[:reply_key] != nil -> [opts[:reply_key]]
         path = System.get_env("MESH_REPLY_KEYS_FILE") -> path |> File.read!() |> parse_file()
         value = System.get_env("MESH_REPLY_KEY") -> [parse_line(String.trim(value))]
-        Node.alive?() -> :missing
+        Node.alive?() or opts[:require_shared_reply_key] == true -> :missing
         true -> [generate(:reply_token)]
       end
 

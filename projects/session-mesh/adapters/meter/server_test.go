@@ -494,15 +494,20 @@ func TestReconcileTenThousandCalls(t *testing.T) {
 
 func TestCallerAuth(t *testing.T) {
 	public := &net.TCPAddr{IP: net.IPv6unspecified}
-	if _, err := callerAuth(public, "", false); err == nil {
+	if _, err := callerAuth(public, "", false, false); err == nil {
 		t.Fatal("accepted unauthenticated wildcard listener")
 	}
 	for _, addr := range []*net.TCPAddr{{IP: net.IPv6loopback}, {IP: net.IPv4(127, 0, 0, 1)}, public} {
-		if auth, err := callerAuth(addr, "", addr == public); err != nil || auth != nil {
+		for _, dev := range []bool{false, true} {
+			if _, err := callerAuth(addr, "", true, dev); err == nil {
+				t.Fatalf("unauthenticated live backend on %v (dev=%v)", addr, dev)
+			}
+		}
+		if auth, err := callerAuth(addr, "", false, addr == public); err != nil || auth != nil {
 			t.Fatalf("local fixture: %v", err)
 		}
 	}
-	auth, err := callerAuth(public, "secret", false)
+	auth, err := callerAuth(public, "secret", true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -678,14 +683,94 @@ func TestCleanFinalHoldsOnlyOpenAttempts(t *testing.T) {
 }
 
 func TestAdminRequiresExplicitTestMode(t *testing.T) {
-	if l, err := listenAdmin("bad-address", "", false); err != nil || l != nil {
+	if l, err := listenAdmin("bad-address", "", false, false); err != nil || l != nil {
 		t.Fatalf("admin active without test mode: %v %v", l, err)
 	}
 	for _, path := range []string{"fixture.json", ""} {
-		l, err := listenAdmin("127.0.0.1:0", path, path == "")
+		if l, err := listenAdmin("bad-address", path, true, true); err != nil || l != nil {
+			t.Fatalf("admin active with PostgreSQL: %v %v", l, err)
+		}
+		l, err := listenAdmin("127.0.0.1:0", path, path == "", false)
 		if err != nil || l == nil {
 			t.Fatal(l, err)
 		}
 		l.Close()
+	}
+}
+
+func TestIPv4Identifiers(t *testing.T) {
+	s := testServer(t, funded(1, 100))
+	const ip = "192.0.2.1"
+	for _, change := range []func(*meshv1.ReserveRequest){
+		func(q *meshv1.ReserveRequest) { q.RequestId = ip },
+		func(q *meshv1.ReserveRequest) { q.HolderId = ip },
+		func(q *meshv1.ReserveRequest) { q.Jti = proto.String(ip) },
+		func(q *meshv1.ReserveRequest) { q.Subjects[0].Id = ip },
+	} {
+		q := request("reserve")
+		change(q)
+		_, err := s.Reserve(t.Context(), q)
+		checkCode(t, err, codes.InvalidArgument)
+	}
+	r := mustReserve(t, s, request("reserve"), 10)
+	bad := settle(r, 1, 0, 1)
+	bad.UnresolvedAttemptIds = []string{ip}
+	_, err := s.Settle(t.Context(), bad)
+	checkCode(t, err, codes.InvalidArgument)
+	for _, e := range []*meshv1.UsageEvent{
+		{UsageEventId: ip},
+		{UsageEventId: "e", AttemptId: ip},
+		{UsageEventId: "e", ActorUid: ip},
+		{UsageEventId: "e", SessionId: ip},
+		{UsageEventId: "e", TraceId: ip},
+		{UsageEventId: "e", ActivationId: ip},
+		{UsageEventId: "e", Subjects: []*meshv1.Subject{{Kind: "tenant", Id: ip}}},
+	} {
+		e.Kind = &meshv1.UsageEvent_Turn{Turn: &meshv1.TurnUsage{Turns: 1}}
+		bad := settle(r, 1, 1, 1)
+		bad.UsageEvents = []*meshv1.UsageEvent{e}
+		_, err := s.Settle(t.Context(), bad)
+		checkCode(t, err, codes.InvalidArgument)
+		_, err = s.EmitUsage(t.Context(), &meshv1.EmitUsageRequest{UsageEvents: bad.UsageEvents})
+		checkCode(t, err, codes.InvalidArgument)
+	}
+	if got := s.reconcile(); got.UsageEventCount != 0 || got.TotalDebited[rootKey] != 0 {
+		t.Fatal(got)
+	}
+}
+
+func TestCommittedFinalReplay(t *testing.T) {
+	s := testServer(t, funded(1, 100))
+	checkFinalReplay(t, s, func() *server { return s })
+}
+
+func checkFinalReplay(t *testing.T, s *server, restart func() *server) {
+	t.Helper()
+	r := mustReserve(t, s, request("lost-ack"), 10)
+	q := settle(r, 2, 4, 8)
+	q.Final = true
+	q.UsageEvents = []*meshv1.UsageEvent{{UsageEventId: "b", AttemptId: "second"}, {UsageEventId: "a", AttemptId: "first"}}
+	committed := mustSettle(t, s, q)
+	s = restart()
+	q.SettleSeq += 3
+	slices.Reverse(q.UsageEvents)
+	if got := mustSettle(t, s, q); !proto.Equal(got, committed) {
+		t.Fatalf("replay changed committed ack: %v", got)
+	}
+	for _, change := range []func(*meshv1.SettleRequest){
+		func(q *meshv1.SettleRequest) { q.SpentUnits++ },
+		func(q *meshv1.SettleRequest) { q.AuthorizedThroughUnits++ },
+		func(q *meshv1.SettleRequest) { q.UnresolvedAttemptIds = []string{"unknown"} },
+		func(q *meshv1.SettleRequest) { q.UsageEvents[0].UsageEventId = "different" },
+		func(q *meshv1.SettleRequest) { q.UsageEvents[0].AttemptId = "different" },
+		func(q *meshv1.SettleRequest) { q.UsageEvents = nil },
+	} {
+		conflict := proto.CloneOf(q)
+		change(conflict)
+		_, err := s.Settle(t.Context(), conflict)
+		checkCode(t, err, codes.InvalidArgument)
+	}
+	if got := s.reconcile(); got.UsageEventCount != 2 || got.TotalDebited[rootKey] != 4 || got.Balances[rootKey] != "96" {
+		t.Fatal(got)
 	}
 }

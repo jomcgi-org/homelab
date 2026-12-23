@@ -61,6 +61,7 @@ defmodule Mesh.OptInSup do
 
     options = [
       name: opts[:rate_lease] || RateLease,
+      pg: opts[:pg] || :mesh_pg,
       refresh_ms: lease.refresh_ms,
       ttl_ms: lease.ttl_ms,
       metrics_table: opts[:metrics_table]
@@ -90,7 +91,10 @@ defmodule Mesh.OptInSup do
        keys_server: opts[:keys_server] || Mesh.Keys,
        metrics_table: opts[:metrics_table],
        adapter: Mesh.Meter.GRPC,
-       adapter_opts: [endpoint: config.adapters.meter.endpoint],
+       adapter_opts: [
+         endpoint: config.adapters.meter.endpoint,
+         allow_insecure_local: config.wedges.ingress.local_dev_only
+       ],
        outage_fallback_units: config.extensions.meter.outage_fallback_units}
     ]
   end
@@ -135,7 +139,11 @@ defmodule Mesh.OptInSup do
           {module, options}
 
         nil when settings.transport == :grpc and not is_nil(settings.endpoint) ->
-          {ProvisionerGRPC, [endpoint: settings.endpoint]}
+          {ProvisionerGRPC,
+           [
+             endpoint: settings.endpoint,
+             allow_insecure_local: config.wedges.ingress.local_dev_only
+           ]}
 
         module ->
           {module || ProvisionerStub, opts[:provisioner_adapter_opts] || []}
@@ -165,7 +173,12 @@ defmodule Mesh.OptInSup do
 
     cond do
       ingress.enabled ->
-        [
+        clients =
+          if ingress.oidc_token_url,
+            do: [{Finch, name: opts[:oidc_finch] || Mesh.Ingress.Login.Finch}],
+            else: []
+
+        clients ++ [
           {Mesh.XdsSup, Keyword.put(opts, :name, opts[:xds_sup] || Mesh.XdsSup)},
           isolated(Mesh.Ingress.Login,
             name: opts[:ingress_login] || Mesh.Ingress.Login,

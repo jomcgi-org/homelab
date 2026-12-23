@@ -54,7 +54,19 @@ defmodule Mesh.SessionTest do
     Process.sleep(200)
     assert {:ok, _} = Session.notify(a, "c", "again", opts)
     assert_receive {:waking, "uid-c", "first", task}
-    send(task, {:finish, {:ok, %{}}})
+    send(
+      task,
+      {:finish,
+       {:ok,
+        %{
+          resumed_from: "first",
+          runtime_binding: %{
+            actor_uid: "uid-c",
+            activation_id: "first-resumed",
+            runtime_ref: "local"
+          }
+        }}}
+    )
 
     assert_eventually(fn ->
       match?({:ok, %{wake: :sent, wake_failures: 0}}, Session.info(second))

@@ -13,7 +13,13 @@ defmodule Mesh.EnvoyFixture do
     bin = binary()
     {output, 0} = System.cmd(bin, ["--version"], stderr_to_stdout: true)
     assert output =~ "/1.40.2/"
-    ingress = %{enabled: true, mode: mode, experimental_rds: true, auth_host: "auth.example.net"}
+    ingress = %{
+      enabled: true,
+      mode: mode,
+      experimental_rds: mode == :rds,
+      local_dev_only: mode == :rds,
+      auth_host: "auth.example.net"
+    }
     {:ok, config} = Config.validate(%{wedges: %{ingress: ingress}})
 
     opts =
@@ -74,6 +80,7 @@ defmodule Mesh.EnvoyFixture do
 
     config =
       XDS.envoy_bootstrap_yaml(mode,
+        config: config,
         listener_port: 0,
         admin_port: 0,
         control_port: port(control),
@@ -278,10 +285,11 @@ defmodule Mesh.EnvoyIntegrationTest do
       ])
 
     host = ctx.route.hostname
+    scheme = if ctx.mode == :rds, do: "http", else: "https"
 
     :ok =
       :gen_tcp.send(socket, [
-        "GET /ws HTTP/1.1\r\nHost: #{host}\r\nOrigin: https://#{host}\r\nCookie: #{cookie}\r\n",
+        "GET /ws HTTP/1.1\r\nHost: #{host}\r\nOrigin: #{scheme}://#{host}\r\nCookie: #{cookie}\r\n",
         "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n",
         "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
       ])

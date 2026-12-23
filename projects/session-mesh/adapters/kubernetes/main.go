@@ -88,11 +88,11 @@ func loadServer(path string) (*server, error) {
 
 // Check the actual bound IP, including wildcard and dual-stack listeners.
 // Deploy bearer-authenticated traffic over a protected transport.
-func callerAuth(addr net.Addr, token string, dev bool) (grpc.UnaryServerInterceptor, error) {
+func callerAuth(addr net.Addr, token string, live, dev bool) (grpc.UnaryServerInterceptor, error) {
 	if token == "" {
 		tcp, ok := addr.(*net.TCPAddr)
-		if !dev && (!ok || !tcp.IP.IsLoopback()) {
-			return nil, fmt.Errorf("non-loopback listener requires --auth-token or MESH_ADAPTER_AUTH_TOKEN")
+		if live || (!dev && (!ok || !tcp.IP.IsLoopback())) {
+			return nil, fmt.Errorf("live backend or non-loopback listener requires --auth-token or MESH_ADAPTER_AUTH_TOKEN")
 		}
 		return nil, nil
 	}
@@ -111,7 +111,7 @@ func callerAuth(addr net.Addr, token string, dev bool) (grpc.UnaryServerIntercep
 
 func main() {
 	authToken := flag.String("auth-token", "", "caller bearer token (defaults to MESH_ADAPTER_AUTH_TOKEN)")
-	dev := flag.Bool("allow-insecure-local", false, "allow unauthenticated development listeners")
+	dev := flag.Bool("allow-insecure-local", false, "allow unauthenticated in-memory development listeners")
 	listen := flag.String("listen", "127.0.0.1:0", "TCP address for the gRPC server")
 	path := flag.String("fixture", "", "JSON fixture file (defaults to local example)")
 	api := flag.String("kube-api-url", "", "Kubernetes API base URL")
@@ -122,23 +122,23 @@ func main() {
 	if *authToken == "" {
 		*authToken = os.Getenv("MESH_ADAPTER_AUTH_TOKEN")
 	}
+	liveBackend := *api != "" || *ns != "" || *tokenEnv != "" || *tenant != ""
+	listener, err := net.Listen("tcp", *listen)
+	if err != nil {
+		log.Fatal(err)
+	}
+	auth, err := callerAuth(listener.Addr(), *authToken, liveBackend, *dev || *path != "")
+	if err != nil {
+		log.Fatal(err)
+	}
 	var adapter adapterServer
-	var err error
-	if *api == "" && *ns == "" && *tokenEnv == "" && *tenant == "" {
+	if !liveBackend {
 		adapter, err = loadServer(*path)
 	} else if *path != "" {
 		log.Fatal("cannot combine a fixture with live API settings")
 	} else {
 		adapter, err = newKubeBackend(*api, *ns, *tenant, *tokenEnv)
 	}
-	if err != nil {
-		log.Fatal(err)
-	}
-	listener, err := net.Listen("tcp", *listen)
-	if err != nil {
-		log.Fatal(err)
-	}
-	auth, err := callerAuth(listener.Addr(), *authToken, *dev || *path != "")
 	if err != nil {
 		log.Fatal(err)
 	}

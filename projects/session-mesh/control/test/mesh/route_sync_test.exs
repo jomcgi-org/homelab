@@ -226,7 +226,16 @@ defmodule Mesh.RouteSyncTest do
       route_epoch: 3
     })
 
-    assert {:ok, %{owner_actor_uid: "uid-app", owner_zone: "sandbox", route_epoch: 3}} =
+    assert {:error, :not_found} = RouteSync.lookup_route(route.route_id, opts)
+
+    Stub.put_endpoint(stub, "t", "uid-app", %{
+      runtime_binding: %{actor_uid: "uid-app", activation_id: "verified"},
+      upstream_uri: "",
+      parked: true
+    })
+
+    assert {:ok, %{owner_actor_uid: "uid-app", owner_zone: "sandbox", route_epoch: 3,
+                   activation_id: "verified", parked: true, upstream_url: nil}} =
              RouteSync.lookup_route(route.route_id, opts)
 
     RouteSync.delete_route(route.route_id, @opts)
@@ -247,12 +256,44 @@ defmodule Mesh.RouteSyncTest do
 
     Stub.put_endpoint(stub, "t", "uid-app", %{
       runtime_binding: %{actor_uid: "uid-app", activation_id: "second"},
+      parked: false,
       upstream_uri: "https://app.example.org/web"
     })
 
     assert {:ok, %{endpoint_name: "web", activation_id: "second",
                    upstream_url: "https://app.example.org/web"}} =
              RouteSync.lookup_route(route.route_id, opts)
+  end
+
+  @tag :tmp_dir
+  test "shared store polling cannot renew an expired remote owner at the same epoch", ctx do
+    # Exercise the Postgres polling path against a deterministic Route store.
+    store = start_supervised!({Mesh.Store.Route, name: nil, backend: :disk, data_dir: ctx.tmp_dir})
+    opts = [
+      route_table: __MODULE__.PollTable,
+      route_sync: __MODULE__.Poll,
+      route_store: store,
+      config: put_in(Mesh.Config.default().adapters.route_store.backend, :postgres),
+      lease_ttl_ms: 75,
+      clustered: true,
+      pg: __MODULE__.NoPG
+    ]
+
+    sync = start_supervised!({RouteSync, Keyword.put(opts, :name, opts[:route_sync])}, id: :poll)
+    route = Map.put(ctx.route, :owner_node, "peer@remote")
+    :ok = RouteSync.merge_remote_snapshot("peer", 1, [route], [], opts)
+    :ok = RouteSync.subscribe(self(), opts)
+    :ok = RouteSync.expire_down_owner("peer", opts)
+    assert_receive {:mesh_tombstone, %{reason: :lease_expired}}, 1_000
+    send(sync, :sync_authority)
+    RouteSync.authority_time(opts)
+    assert {:error, :not_found} = RouteSync.lookup_route(route.route_id, opts)
+
+    {:ok, %{routes: [persisted]}} = Mesh.Store.Route.load_all(server: store)
+    :ok = Mesh.Store.Route.put_route(%{persisted | route_epoch: 2, seq: 2}, server: store)
+    send(sync, :sync_authority)
+    RouteSync.authority_time(opts)
+    assert {:ok, %{route_epoch: 2}} = RouteSync.lookup_route(route.route_id, opts)
   end
 
   @tag :cluster

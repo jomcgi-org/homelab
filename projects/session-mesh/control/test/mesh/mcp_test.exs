@@ -3,8 +3,9 @@ defmodule Mesh.MCPTest do
   import Mesh.TestSupport
   alias Mesh.{ReplyToken, Session, SessionSup}
 
-  setup do
-    context = mesh(__MODULE__, http: true)
+  setup tags do
+    lease = Map.get(tags, :http_lease_ms, 30_000)
+    context = mesh(__MODULE__, http: true, limits: %{http_attachment_lease_ms: lease})
 
     {{Bandit, _}, listener, _, _} =
       Enum.find(Supervisor.which_children(context.sup), &match?({{Bandit, _}, _, _, _}, &1))
@@ -28,6 +29,44 @@ defmodule Mesh.MCPTest do
 
     assert Enum.map(tools, & &1["name"]) ==
              ~w(attach detach mesh_inbox ack set_topics peers notify ask reply expose unexpose)
+  end
+
+  @tag http_lease_ms: 600
+  test "MCP activity renews a disconnected HTTP attachment before it parks and wakes", ctx do
+    %{url: url, opts: opts, b: b} = ctx
+    close = [{"connection", "close"}]
+    assert {200, _} = post(url, "b", rpc("attach"), close)
+    assert {:ok, pid} = SessionSup.owner(b, opts)
+    assert {:attached, %{monitor: nil, http_deadline: first}} = :sys.get_state(pid)
+    Process.sleep(50)
+    assert {200, _} = post(url, "b", rpc("mesh_inbox"), close)
+    assert {:attached, %{http_deadline: renewed}} = :sys.get_state(pid)
+    assert renewed > first
+    Process.sleep(50)
+    assert {200, _} = post(url, "b", %{jsonrpc: "2.0", id: 8, method: "tools/list"}, close)
+    assert {:attached, %{http_deadline: last}} = :sys.get_state(pid)
+    assert last > renewed
+
+    await_state(pid, :parked, :idle)
+    assert {200, _} = tool(url, "a", "attach")
+    assert {200, _} = tool(url, "a", "notify", %{target: "b", payload: "wake up"})
+    await_state(pid, :parked, :sent)
+    assert Mesh.Adapter.Stub.wakes(opts[:stub]) == [{"t", "uid-b", "first"}]
+    assert {200, _} = tool(url, "b", "attach")
+    assert {:ok, ^pid} = SessionSup.owner(b, opts)
+    assert {:ok, %{state: :attached, generation: 2}} = Session.info(pid)
+    assert {200, %{"messages" => [%{"payload" => "wake up"}]}} = tool(url, "b", "mesh_inbox")
+  end
+
+  defp await_state(pid, state, wake, attempts \\ 200) do
+    case Session.info(pid) do
+      {:ok, %{state: ^state, wake: ^wake}} -> :ok
+      _ when attempts > 0 ->
+        Process.sleep(10)
+        await_state(pid, state, wake, attempts - 1)
+
+      other -> flunk("unexpected HTTP session state #{inspect(other)}")
+    end
   end
 
   test "attach validates the client counter and cannot lower the verified epoch", %{
@@ -164,6 +203,7 @@ defmodule Mesh.MCPTest do
 
   test "an audience narrows the route policy and only the owner can remove it", context do
     %{url: url, a: a, c: c, opts: opts, foreign: foreign} = context
+    start_supervised!({Mesh.RouteSync, Keyword.put(opts, :name, opts[:route_sync])})
     attach(url, ~w(a b c))
     {:ok, pid} = SessionSup.lookup({:actor, "t", "b"}, opts)
     args = %{endpoint: "web", allow_groups: ["team"], allow_principals: ["c", "foreign"]}
@@ -243,7 +283,7 @@ defmodule Mesh.RuntimeBridgeTest do
     defp response("/mesh.v1.RuntimeService/ResolveEndpoint", _) do
       {"0",
        %V1.ResolveEndpointResponse{
-         runtime_binding: %V1.RuntimeBinding{actor_uid: "uid", activation_id: "run"}
+         runtime_binding: %V1.RuntimeBinding{actor_uid: "uid", activation_id: "run", runtime_ref: "pod"}
        }}
     end
 
@@ -256,11 +296,39 @@ defmodule Mesh.RuntimeBridgeTest do
         case request.actor_uid do
           "missing" -> nil
           "empty" -> %V1.RuntimeBinding{actor_uid: "empty"}
-          _ -> %V1.RuntimeBinding{actor_uid: "uid", activation_id: "run"}
+          "blank-ref" -> %V1.RuntimeBinding{actor_uid: "blank-ref", activation_id: "run"}
+          "uid" when request.activation_id == "stale" ->
+            %V1.RuntimeBinding{actor_uid: "uid", activation_id: "unrelated", runtime_ref: "pod"}
+
+          _ -> %V1.RuntimeBinding{actor_uid: "uid", activation_id: "run", runtime_ref: "pod"}
         end
 
       {"0", %V1.WakeResponse{runtime_binding: binding}}
     end
+  end
+
+  test "both adapters refuse remote plaintext before dispatching bearer metadata" do
+    for endpoint <- ["runtime.mesh:443", "127.0.0.1.example:80", "localhost@remote:80", "[::2]:80"] do
+      opts = [endpoint: endpoint, auth_token: "service", tls_ca_file: nil]
+      assert {:error, :tls_required} = GRPC.verify_caller("caller", opts)
+      assert {:error, :tls_required} =
+               Mesh.Adapter.ProvisionerGRPC.ensure_actor("t", "uid", "zone", opts)
+
+      channel = %{host: endpoint, cred: nil}
+      supplied = [channel: channel, endpoint: "localhost:80", tls_ca_file: "ca.pem"] ++ opts
+      assert {:error, :tls_required} = GRPC.wake("t", "uid", "run", supplied)
+      assert {:error, :tls_required} =
+               Mesh.Adapter.ProvisionerGRPC.suspend("t", "uid", "run", supplied)
+    end
+
+    auth = [metadata: %{"authorization" => "Bearer service"}]
+    for endpoint <- ~w(localhost:80 127.0.0.1:80 [::1]:80 ::1) do
+      assert :ok = GRPC.bearer_transport([endpoint: endpoint], auth, nil)
+    end
+
+    assert :ok = GRPC.bearer_transport([endpoint: "remote", allow_insecure_local: true], auth, nil)
+    assert :ok = GRPC.bearer_transport([endpoint: "remote"], auth, "ca.pem")
+    assert :ok = GRPC.bearer_transport([endpoint: "remote"], [], nil)
   end
 
   test "the out-of-process adapter sends deadlines, validates selectors and translates status" do
@@ -270,7 +338,7 @@ defmodule Mesh.RuntimeBridgeTest do
       )
 
     {:ok, {_, port}} = ThousandIsland.listener_info(listener)
-    opts = [endpoint: "127.0.0.1:#{port}", timeout: 2_000]
+    opts = [endpoint: "127.0.0.1:#{port}", timeout: 2_000, auth_token: "loopback"]
 
     assert {:ok,
             %Principal{tenant_id: "t", actor_id: "a", attested_topics: [%{source: :attested}]}} =
@@ -294,7 +362,11 @@ defmodule Mesh.RuntimeBridgeTest do
     assert %{tenant_id: "t", actor_uid: "uid", activation_id: "run"} =
              V1.WakeRequest.decode(payload)
 
-    for uid <- ~w(missing empty mismatch) do
+    assert {:ok, _} = GRPC.wake("t", "uid", "previous", opts)
+    assert {:error, :invalid_wake_response} = GRPC.wake("t", "uid", "stale", opts)
+    assert {:error, :invalid_wake_response} = GRPC.wake("t", "uid", "", opts)
+
+    for uid <- ~w(missing empty mismatch blank-ref) do
       assert {:error, :invalid_wake_response} = GRPC.wake("t", uid, "run", opts)
     end
   end

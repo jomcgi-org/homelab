@@ -13,9 +13,15 @@ defmodule Mesh.Runtime do
 
   def adapter(opts) do
     Keyword.get_lazy(opts, :runtime, fn ->
-      case Keyword.fetch!(opts, :config).adapters.runtime do
-        %{transport: :stub} -> {Adapter.Stub, [server: opts[:stub] || Adapter.Stub]}
-        %{transport: :grpc, endpoint: endpoint} -> {Adapter.GRPC, [endpoint: endpoint]}
+      config = Keyword.fetch!(opts, :config)
+
+      case config.adapters.runtime do
+        %{transport: :stub} ->
+          {Adapter.Stub, [server: opts[:stub] || Adapter.Stub]}
+
+        %{transport: :grpc, endpoint: endpoint} ->
+          {Adapter.GRPC,
+           [endpoint: endpoint, allow_insecure_local: config.wedges.ingress.local_dev_only]}
       end
     end)
   end

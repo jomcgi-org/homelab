@@ -1,0 +1,31 @@
+type: google.api.Service
+config_version: 3
+http:
+  rules:
+    - selector: mesh.v1.RuntimeService.VerifyCaller
+      post: /v1/runtime:verifyCaller
+      body: "*"
+    - selector: mesh.v1.RuntimeService.ResolveEndpoint
+      post: /v1/runtime:resolveEndpoint
+      body: "*"
+    - selector: mesh.v1.RuntimeService.LookupRoute
+      post: /v1/runtime:lookupRoute
+      body: "*"
+    - selector: mesh.v1.RuntimeService.Wake
+      post: /v1/runtime:wake
+      body: "*"
+    - selector: mesh.v1.ProvisionerService.EnsureActor
+      post: /v1/provisioner:ensureActor
+      body: "*"
+    - selector: mesh.v1.ProvisionerService.Suspend
+      post: /v1/provisioner:suspend
+      body: "*"
+    - selector: mesh.v1.MeterService.Reserve
+      post: /v1/meter:reserve
+      body: "*"
+    - selector: mesh.v1.MeterService.Settle
+      post: /v1/meter:settle
+      body: "*"
+    - selector: mesh.v1.MeterService.EmitUsage
+      post: /v1/meter:emitUsage
+      body: "*"

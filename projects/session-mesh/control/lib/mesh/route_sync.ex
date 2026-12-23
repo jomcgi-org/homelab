@@ -18,10 +18,12 @@ defmodule Mesh.RouteSync do
     activation_id: nil,
     upstream_url: nil,
     endpoint_name: nil,
+    endpoint_verified_at_ms: nil,
     route_epoch: 1,
     revocation_version: 0,
-    allow_principals: [],
-    allow_groups: [],
+    allow_principals: nil,
+    allow_groups: nil,
+    allow_zones: nil,
     allow_iframe_embed: false,
     frame_ancestors: [],
     interstitial_enabled: true,
@@ -76,6 +78,7 @@ defmodule Mesh.RouteSync do
          ^id <- Map.get(result, :route_id, id) do
       route =
         result
+        |> runtime_audience()
         |> Map.take(Map.keys(@defaults) ++ [:shard, :tenant_id, :hostname])
         |> Map.put(:route_id, id)
         |> Map.put_new(:shard, opts[:shard])
@@ -95,10 +98,20 @@ defmodule Mesh.RouteSync do
     :exit, _ -> {:error, :not_found}
   end
 
+  # Proto3 repeated fields cannot distinguish an absent list from an empty
+  # one. Only the wire response has that convention. Keep [] on local grants.
+  defp runtime_audience(%Mesh.V1.LookupRouteResponse{} = result) do
+    Enum.reduce([:allow_principals, :allow_groups], result, fn key, acc ->
+      if Map.fetch!(acc, key) == [], do: Map.put(acc, key, nil), else: acc
+    end)
+  end
+
+  defp runtime_audience(result), do: result
+
   defp resolve_runtime_route(%{upstream_url: endpoint} = route, adapter, opts) do
     cond do
       http_url?(endpoint) ->
-        {:ok, route}
+        resolve(route, adapter, opts, route[:activation_id])
 
       is_binary(endpoint) and Regex.match?(~r/\A[A-Za-z0-9_.-]+\z/, endpoint) ->
         resolve(Map.put(route, :endpoint_name, endpoint), adapter, opts, route[:activation_id])
@@ -124,31 +137,64 @@ defmodule Mesh.RouteSync do
     tenant = route.tenant_id
     uid = route.owner_actor_uid
     opts = Keyword.merge(opts, activation_id: expected, endpoint_name: route[:endpoint_name])
+    started = now()
 
     with true <- is_binary(uid) and uid != "",
          {:ok,
-          %{runtime_binding: %{actor_uid: ^uid, activation_id: id} = binding, upstream_uri: url} =
-            response} <- adapter.resolve_endpoint(tenant, uid, opts),
+          %{runtime_binding: %{actor_uid: ^uid, activation_id: id} = binding} = response} <-
+           adapter.resolve_endpoint(tenant, uid, opts),
          true <- Map.get(response, :tenant_id, tenant) == tenant,
          true <- Map.get(binding, :tenant_id, tenant) == tenant,
          true <- is_nil(expected) or id == expected,
-         parked when is_boolean(parked) <- Map.get(response, :parked, false),
-         true <- is_binary(id) and (parked or String.trim(id) != ""),
-         true <- http_url?(url) do
-      {:ok, Map.merge(route, %{activation_id: id, upstream_url: url, parked: parked})}
+         parked when is_boolean(parked) <- Map.get(response, :parked),
+         true <- is_binary(id) and String.trim(id) != "",
+         url = Map.get(response, :upstream_uri),
+         true <- http_url?(url) or (parked and url in [nil, ""]) do
+      {:ok,
+       Map.merge(route, %{
+         activation_id: id,
+         upstream_url: unless(parked, do: url),
+         parked: parked,
+         endpoint_verified_at_ms: started
+       })}
     else
       _ -> {:error, :not_found}
     end
   end
 
-  @doc "Resolve a published endpoint selector before the first ingress handoff."
-  def ensure_endpoint(%{endpoint_name: name, upstream_url: nil} = route, opts)
-      when is_binary(name) do
-    {adapter, runtime_opts} = Mesh.Runtime.adapter(opts)
+  @doc "Recheck runtime bindings before a new handoff. Static grants have no selector or timestamp."
+  def ensure_endpoint(route, opts) do
+    verified = route[:endpoint_verified_at_ms]
+    ingress = if opts[:config], do: opts[:config].wedges.ingress, else: %{}
+    ttl = opts[:endpoint_ttl_ms] || ingress[:endpoint_ttl_ms] || 5_000
+    age = if verified, do: now() - verified
 
-    with {:ok, resolved} <- resolve(route, adapter, runtime_opts, route.activation_id) do
-      GenServer.call(server(opts), {:refresh, route, resolved})
+    cond do
+      is_integer(age) and age >= 0 and age < ttl ->
+        {:ok, route}
+
+      is_nil(verified) and is_nil(route[:endpoint_name]) ->
+        {:ok, route}
+
+      true ->
+        {adapter, runtime_opts} = Mesh.Runtime.adapter(opts)
+        # Pin the first selector lookup to its publisher. Later refreshes
+        # ask for the current incarnation so replacement is observable.
+        expected = if is_nil(verified), do: route.activation_id
+
+        case resolve(route, adapter, runtime_opts, expected) do
+          {:ok, resolved} ->
+            GenServer.call(server(opts), {:refresh, route, resolved})
+
+          {:error, _} = error ->
+            if verified, do: GenServer.call(server(opts), {:invalidate_endpoint, route})
+            error
+        end
     end
+  end
+
+  def same_grant?(left, right) do
+    Map.delete(left, :endpoint_verified_at_ms) == Map.delete(right, :endpoint_verified_at_ms)
   end
 
   @doc "Verify the wake binding and replace only the parked grant that initiated it."
@@ -301,6 +347,7 @@ defmodule Mesh.RouteSync do
       shared_store: match?(%{adapters: %{route_store: %{backend: :postgres}}}, opts[:config]),
       clustered: Keyword.get(opts, :clustered, Node.alive?()),
       fresh_at: System.monotonic_time(:millisecond),
+      peer_contacts: %{},
       pulls: %{},
       table: table,
       denies: denies,
@@ -370,6 +417,7 @@ defmodule Mesh.RouteSync do
 
       {seq, version} =
         Enum.reduce(saved.routes, {0, version}, fn route, {seq, version} ->
+          route = Map.merge(@defaults, route)
           version = max(version, route.revocation_version)
 
           cond do
@@ -410,24 +458,45 @@ defmodule Mesh.RouteSync do
   @impl true
   def handle_call(:authority_time, _, state) do
     state =
-      if not state.clustered and is_nil(state.store),
+      if not state.clustered and not state.shared_store and is_nil(state.store),
         do: %{state | fresh_at: System.monotonic_time(:millisecond)},
         else: state
 
     {:reply, state.fresh_at, state}
   end
 
+  def handle_call({:invalidate_endpoint, previous}, from, state) do
+    if get(state.table, previous.route_id) == previous and previous.upstream_url != nil do
+      # Keep the selector for a later retry, but cut streams to the old IP.
+      invalid = %{previous | upstream_url: nil, endpoint_verified_at_ms: 0}
+      handle_call({:refresh, previous, invalid}, from, state)
+    else
+      {:reply, :ok, state}
+    end
+  end
+
   def handle_call({:refresh, previous, resolved}, from, state) do
     current = get(state.table, previous.route_id)
 
     cond do
-      current == previous ->
+      current && same_grant?(current, resolved) ->
+        # Reverification alone must not change ownership, cut live streams
+        # or invalidate concurrent single-use handoffs.
+        time = max(current.endpoint_verified_at_ms || 0, resolved.endpoint_verified_at_ms)
+        updated = %{current | endpoint_verified_at_ms: time}
+        :ets.insert(state.table, {updated.route_id, updated})
+        {:reply, {:ok, updated}, state}
+
+      not is_nil(current) and same_grant?(current, previous) and
+          (current == previous or resolved.endpoint_verified_at_ms >= current.endpoint_verified_at_ms) ->
         route = %{resolved | route_epoch: previous.route_epoch + 1}
         handle_call({:put, route, nil}, from, state)
 
       not is_nil(current) and current.route_epoch == previous.route_epoch + 1 and
-          Map.drop(current, [:route_epoch, :owner_incarnation, :owner_node, :seq, :updated_at_ms]) ==
-            Map.drop(resolved, [:route_epoch, :owner_incarnation, :owner_node, :seq, :updated_at_ms]) ->
+          same_grant?(
+            Map.drop(current, [:route_epoch, :owner_incarnation, :owner_node, :seq, :updated_at_ms]),
+            Map.drop(resolved, [:route_epoch, :owner_incarnation, :owner_node, :seq, :updated_at_ms])
+          ) ->
         {:reply, {:ok, current}, state}
 
       true ->
@@ -720,9 +789,15 @@ defmodule Mesh.RouteSync do
   defp notify(state, message), do: Enum.each(Map.keys(state.subscribers), &send(&1, message))
   defp broadcast(state, message), do: Enum.each(Map.keys(state.peers), &send(&1, message))
 
+  # A reconnect can replace the RouteSync PID on a remote node. Local
+  # replicas have distinct PIDs but share the same node name.
+  defp peer_key(peer) when node(peer) == node(), do: peer
+  defp peer_key(peer), do: node(peer)
+
   defp join(state, peers) do
     Enum.reduce(peers -- [self()], state, fn peer, state ->
-      state = %{state | clustered: true}
+      contacts = Map.put_new(state.peer_contacts, peer_key(peer), nil)
+      state = %{state | clustered: true, peer_contacts: contacts}
       pull(put_in(state.peers[peer], nil), peer)
     end)
   end
@@ -752,6 +827,10 @@ defmodule Mesh.RouteSync do
 
         replay =
           saved.routes
+          |> Enum.reject(fn route ->
+            fence = get(state.table, {:expired, route.route_id})
+            fence && route.route_epoch <= fence.route_epoch
+          end)
           |> Enum.group_by(& &1.owner_incarnation)
           |> Enum.reduce(replay, fn {owner, routes}, acc ->
             seq = Enum.max([Map.get(acc.vector.owners, owner, 0) | Enum.map(routes, & &1.seq)])
@@ -834,13 +913,24 @@ defmodule Mesh.RouteSync do
 
   def handle_info({:complete, peer, owner, ref}, state) do
     case state.pulls[peer] do
-      {^ref, started} ->
+      {^ref, started} when :erlang.map_get(peer, state.peers) == owner ->
+        # A leave never removes the missing writer from this lower bound.
+        # Even a peer with no routes can revoke another owner's grant.
+        contacts = Map.put(state.peer_contacts, peer_key(peer), started)
+        times = Map.values(contacts)
+
+        fresh_at =
+          if state.shared_store or nil in times,
+            do: state.fresh_at,
+            else: max(state.fresh_at, Enum.min(times))
+
         {:noreply,
          %{
            state
            | incomplete: MapSet.delete(state.incomplete, owner),
              pulls: Map.delete(state.pulls, peer),
-             fresh_at: max(started, state.fresh_at)
+             peer_contacts: contacts,
+             fresh_at: fresh_at
          }}
 
       _ ->

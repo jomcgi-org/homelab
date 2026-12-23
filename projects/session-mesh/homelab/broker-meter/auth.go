@@ -73,7 +73,11 @@ func (p principal) owns(holder string) bool {
 	return p.role == "local" || (p.role == "broker" && p.holder == holder)
 }
 
-func (p principal) emits(e *meshv1.UsageEvent) bool {
+func (p principal) emits(e *meshv1.UsageEvent, settling bool) bool {
+	// Only Settle verifies a durable attempt, holder and signed attribution.
+	if e.GetTokens() != nil && !settling {
+		return false
+	}
 	switch p.role {
 	case "local":
 		return true

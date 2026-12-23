@@ -2,7 +2,7 @@ replicaCount: 3
 terminationGracePeriodSeconds: 60
 replyKeys:
   # Use the same key set on every replica.
-  secretName: ""
+  secretName: "mesh-reply-keys"
   secretKey: "keys.json"
 image:
   repository: ghcr.io/jomcgi-org/ate-mesh
@@ -36,6 +36,9 @@ wedges:
   ingress:
     enabled: false
     mode: "ext_authz"
+    # RDS is experimental. Local development requires a .localhost sandbox domain.
+    experimentalRds: false
+    localDevOnly: false
     authHost: "auth.example.net"
     proxyPort: 4001
     sandboxDomain: "apps.example.net"
@@ -52,9 +55,28 @@ extensions:
     # One claim per broker. Set persistent to false only for disposable tests.
     outbox: { persistent: true, size: 1Gi }
 adapters:
-  runtime: { transport: "grpc", endpoint: "" }
-  provisioner: { transport: "grpc", endpoint: "" }
-  meter: { transport: "grpc", endpoint: "" }
+  # Each TLS Secret supplies ca.crt. Mutual TLS also needs tls.crt and tls.key.
+  runtime:
+    transport: "grpc"
+    endpoint: ""
+    authSecretName: ""
+    authSecretKey: "token"
+    tlsSecretName: ""
+    tlsMtls: false
+  provisioner:
+    transport: "grpc"
+    endpoint: ""
+    authSecretName: ""
+    authSecretKey: "token"
+    tlsSecretName: ""
+    tlsMtls: false
+  meter:
+    transport: "grpc"
+    endpoint: ""
+    authSecretName: ""
+    authSecretKey: "token"
+    tlsSecretName: ""
+    tlsMtls: false
 limits:
   maxPayloadBytes: 65536
   mailboxMaxMsgs: 256
@@ -83,4 +105,8 @@ resources:
     cpu: "1"
     memory: 512Mi
 podDisruptionBudget: { enabled: true, minAvailable: 2 }
-networkPolicy: { enabled: true }
+networkPolicy:
+  enabled: true
+  httpClientSelector:
+    matchLabels:
+      session-mesh.io/client: "true"

@@ -11,9 +11,10 @@ import (
 )
 
 type memoryRecord struct {
-	body   []byte
-	retain time.Time
-	lease  *time.Time
+	body      []byte
+	retain    time.Time
+	lease     *time.Time
+	delivered bool
 }
 
 type debit struct {
@@ -74,7 +75,7 @@ func (t *memoryTx) write(kind, id string, value any, retain time.Time, lease *ti
 	if err != nil {
 		return err
 	}
-	t.records[kind+"/"+id] = memoryRecord{data, retain, lease}
+	t.records[kind+"/"+id] = memoryRecord{data, retain, lease, kind != "event"}
 	return nil
 }
 
@@ -121,9 +122,30 @@ func (t *memoryTx) due(now time.Time) ([]string, error) {
 
 func (t *memoryTx) prune(now time.Time) error {
 	for key, r := range t.records {
-		if r.lease == nil && !now.Before(r.retain) {
+		if r.delivered && r.lease == nil && !now.Before(r.retain) {
 			delete(t.records, key)
 		}
 	}
 	return nil
+}
+
+func (s *memoryLedger) deliver(ctx context.Context, id string, sink UsageSink) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, row := range s.records {
+		if row.delivered || (id != "" && key != "event/"+id) {
+			continue
+		}
+		var record eventRecord
+		if err := json.Unmarshal(row.body, &record); err != nil {
+			return false, err
+		}
+		if err := sink(ctx, record.Event); err != nil {
+			return false, err
+		}
+		row.delivered = true
+		s.records[key] = row
+		return true, nil
+	}
+	return false, nil
 }

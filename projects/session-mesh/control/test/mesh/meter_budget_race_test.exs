@@ -40,7 +40,12 @@ defmodule Mesh.MeterBudgetRaceTest do
         :binary,
         :exit_status,
         {:line, 1024},
-        args: ["--listen", "127.0.0.1:0", "--admin-listen", "127.0.0.1:0", "--fixture", path]
+        args: [
+          "--listen", "127.0.0.1:0",
+          "--admin-listen", "127.0.0.1:0",
+          "--auth-token", "test-meter",
+          "--fixture", path
+        ]
       ])
 
     {:os_pid, pid} = Port.info(port, :os_pid)
@@ -49,7 +54,7 @@ defmodule Mesh.MeterBudgetRaceTest do
     assert_receive {^port, {:data, {:eol, "ADMIN " <> admin}}}, 5_000
     start_supervised!({Finch, name: __MODULE__.Client})
     keys = start_supervised!({Mesh.Keys, name: nil})
-    %{rpc: [endpoint: endpoint], admin: "http://#{admin}/admin/", keys: keys}
+    %{rpc: [endpoint: endpoint, auth_token: "test-meter"], admin: "http://#{admin}/admin/", keys: keys}
   end
 
   test "100 concurrent calls share one signed jti across three holders", ctx do
@@ -200,13 +205,68 @@ defmodule Mesh.MeterBudgetRaceTest do
     assert Enum.sum(Map.values(ledger["infra_cpu_by_activation"])) == 41
   end
 
+  test "recovery accepts a committed final after the broker loses its acknowledgement", ctx do
+    fund(ctx, @tenant, 1_000)
+    assert {:ok, grant} = reserve(ctx, @tenant, @credits, 5)
+    pod = pod(ctx, 1)
+    opts = [outbox: pod.outbox]
+
+    registration = %{
+      reservation_id: grant.reservation_id,
+      fencing_epoch: grant.fencing_epoch,
+      settle_seq: 1,
+      authorized_through_units: 5,
+      unresolved_attempt_ids: ["attempt"],
+      unresolved_worst_case_units: %{"attempt" => 5}
+    }
+
+    assert {:ok, _} = GRPC.settle(registration, ctx.rpc)
+
+    attempt =
+      Map.merge(registration, %{attempt_id: "attempt", subjects: @tenant, worst_case_units: 5})
+
+    event = %{
+      usage_event_id: "usage",
+      attempt_id: "attempt",
+      subjects: @tenant,
+      actor_uid: "actor",
+      activation_id: "activation",
+      session_id: "session",
+      trace_id: "trace",
+      tokens: %{model: "mock", output_tokens: 1}
+    }
+
+    :ok = Outbox.record_attempt(attempt, opts)
+    :ok = Outbox.complete_attempt("attempt", 3, event, opts)
+
+    # Commit sequence 2 and discard the response before acknowledging the journal.
+    final = %{
+      reservation_id: grant.reservation_id,
+      fencing_epoch: grant.fencing_epoch,
+      settle_seq: 2,
+      authorized_through_units: 5,
+      spent_units: 3,
+      usage_events: [event],
+      final: true
+    }
+
+    assert {:ok, %{final: true}} = GRPC.settle(final, ctx.rpc)
+    assert {:ok, %{recovered: 1}} = Broker.recover_outbox(pod.broker)
+    assert Outbox.recovery_state(opts) == {%{}, []}
+    assert {:ok, %{recovered: 0}} = Broker.recover_outbox(pod.broker)
+    ledger = reconcile(ctx)
+    assert ledger["usage_event_ids"] == ["usage"]
+    assert ledger["total_debited"][@account] == 3
+    assert ledger["balances"][@account] == 997
+  end
+
   test "a fenced crash replays the durable attempt once and releases only the unapproved grant",
        ctx do
     fund(ctx, @tenant, 1_000)
     # A killed broker cannot disconnect a channel supervised by the gRPC application.
     {:ok, channel} = GRPC.connect(ctx.rpc)
     on_exit(fn -> Stub.disconnect(channel) end)
-    first = pod(ctx, 1, watermark_step_units: 10, adapter_opts: [channel: channel])
+    first = pod(ctx, 1, watermark_step_units: 10, adapter_opts: [channel: channel] ++ ctx.rpc)
 
     assert {:ok, receipt} =
              execute(first, spec("crash", 7), fn ->

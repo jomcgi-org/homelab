@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -30,9 +31,10 @@ const (
 
 // Reject selector operators and path separators before constructing API URLs.
 var (
-	resourceName  = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$`)
-	namespaceName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
-	labelValue    = regexp.MustCompile(`^[a-zA-Z0-9]([-a-zA-Z0-9_.]{0,61}[a-zA-Z0-9])?$`)
+	activationPattern = regexp.MustCompile(`^k8s-[0-9a-f]{24}$`)
+	resourceName      = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$`)
+	namespaceName     = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
+	labelValue        = regexp.MustCompile(`^[a-zA-Z0-9]([-a-zA-Z0-9_.]{0,61}[a-zA-Z0-9])?$`)
 )
 
 type kubeBackend struct {
@@ -138,6 +140,11 @@ type kubePod struct {
 	}
 }
 
+func activationID(runtimeID string) string {
+	sum := sha256.Sum256([]byte(runtimeID))
+	return fmt.Sprintf("k8s-%x", sum[:12])
+}
+
 // Use the primary container's runtime ID so a restart in the same Pod
 // fences the old activation. A Pod UID is the fallback for runtimes without it.
 func (p *kubePod) binding() *meshv1.RuntimeBinding {
@@ -150,7 +157,7 @@ func (p *kubePod) binding() *meshv1.RuntimeBinding {
 			break
 		}
 	}
-	return &meshv1.RuntimeBinding{ActorUid: p.Metadata.Labels[actorLabel], ActivationId: id, RuntimeRef: p.Metadata.UID}
+	return &meshv1.RuntimeBinding{ActorUid: p.Metadata.Labels[actorLabel], ActivationId: activationID(id), RuntimeRef: p.Metadata.UID}
 }
 
 func (p *kubePod) ready() bool {
@@ -415,7 +422,12 @@ func (b *kubeBackend) parkedBinding(d *deployment) *meshv1.RuntimeBinding {
 		a[parkedDeployment] != d.Metadata.UID || a[parkedGeneration] != strconv.FormatInt(d.Metadata.Generation, 10) {
 		return nil
 	}
-	return &meshv1.RuntimeBinding{ActorUid: d.Metadata.Labels[actorLabel], ActivationId: a[parkedActivation], RuntimeRef: a[parkedPod]}
+	id := a[parkedActivation]
+	// Older parked deployments stored the raw container ID or pod UID.
+	if !activationPattern.MatchString(id) {
+		id = activationID(id)
+	}
+	return &meshv1.RuntimeBinding{ActorUid: d.Metadata.Labels[actorLabel], ActivationId: id, RuntimeRef: a[parkedPod]}
 }
 
 func (b *kubeBackend) scaleUp(ctx context.Context, uid, activation string) (*meshv1.RuntimeBinding, error) {

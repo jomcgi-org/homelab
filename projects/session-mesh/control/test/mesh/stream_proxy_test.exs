@@ -70,6 +70,104 @@ defmodule Mesh.StreamProxyTest do
     ref
   end
 
+  defmodule GrpcEcho do
+    import Plug.Conn
+
+    def init(opts), do: opts
+
+    def call(conn, observer) do
+      send(observer, {:upstream, get_http_protocol(conn), get_req_header(conn, "te")})
+
+      conn
+      |> put_resp_header("content-type", "application/grpc")
+      |> send_chunked(200)
+      |> echo()
+    end
+
+    defp echo(conn) do
+      case read_body(conn, length: 0) do
+        {:more, data, conn} ->
+          {:ok, conn} = chunk(conn, data)
+          echo(conn)
+
+        {:ok, "", conn} ->
+          {mod, adapter} = conn.adapter
+          stream = adapter.transport
+          trailers = [{"grpc-status", "0"}, {"grpc-message", "complete"}]
+          send(stream.connection_pid, {{:send_headers, trailers, true}, stream.stream_id})
+          %{conn | state: :sent, adapter: {mod, %{adapter | transport: %{stream | state: :closed}}}}
+      end
+    end
+  end
+
+  defp grpc(ctx) do
+    listener =
+      start_supervised!(
+        {Bandit, plug: {GrpcEcho, self()}, ip: {127, 0, 0, 1}, port: 0, startup_log: false},
+        id: :grpc
+      )
+
+    {:ok, _} = RouteSync.put_route(%{ctx.route | route_epoch: 2, upstream_url: url(listener)}, ctx.opts)
+    {:ok, http} =
+      Mint.HTTP.connect(:http, "127.0.0.1", URI.parse(ctx.url).port,
+        hostname: ctx.route.hostname, protocols: [:http2], mode: :passive
+      )
+
+    headers = [
+      {"content-type", "application/grpc+proto"},
+      {"te", "trailers"},
+      {"x-mesh-authorization", "Bearer a"}
+    ]
+
+    {:ok, http, ref} = Mint.HTTP.request(http, "POST", "/echo.Service/Call", headers, :stream)
+    {http, ref}
+  end
+
+  defp receive_until(http, predicate, events \\ []) do
+    if Enum.any?(events, predicate) do
+      {http, events}
+    else
+      assert {:ok, http, more} = Mint.HTTP.recv(http, 0, 2_000)
+      receive_until(http, predicate, events ++ more)
+    end
+  end
+
+  test "HTTP/2 gRPC unary relays framed bytes and trailing status", ctx do
+    {http, ref} = grpc(ctx)
+    frame = <<0, 3::32, 10, 1, 65>>
+    {:ok, http} = Mint.HTTP.stream_request_body(http, ref, frame)
+    {:ok, http} = Mint.HTTP.stream_request_body(http, ref, :eof)
+    {http, events} = receive_until(http, &(&1 == {:done, ref}))
+    assert_receive {:upstream, :"HTTP/2", ["trailers"]}
+    assert {:status, ref, 200} in events
+    assert {:data, ref, frame} in events
+    assert [{:headers, ^ref, trailers}, {:done, ^ref}] = Enum.take(events, -2)
+    assert {"grpc-status", "0"} in trailers
+    assert {"grpc-message", "complete"} in trailers
+    Mint.HTTP.close(http)
+  end
+
+  test "bidirectional gRPC returns each message before upload EOF and resets on revoke", ctx do
+    {http, ref} = grpc(ctx)
+
+    http =
+      Enum.reduce([65, 66], http, fn n, http ->
+        frame = <<0, 3::32, 10, 1, n>>
+        {:ok, http} = Mint.HTTP.stream_request_body(http, ref, frame)
+        {http, events} = receive_until(http, &(&1 == {:data, ref, frame}))
+        refute {:done, ref} in events
+        http
+      end)
+
+    assert_receive {:upstream, :"HTTP/2", ["trailers"]}
+    assert StreamProxy.active_stream_count(ctx.server) == 1
+    {:ok, _} = RouteSync.revoke_route("t", ctx.route.route_id, ctx.opts)
+    {http, events} = receive_until(http, &match?({:error, ^ref, _}, &1))
+    assert {:error, ^ref, %{reason: {:server_closed_request, :cancel}}} = List.last(events)
+    assert StreamProxy.active_stream_count(ctx.server) == 0
+    Mint.HTTP.close(http)
+  end
+
   test "streams a large upload once and strips reserved cookies in both directions", ctx do
     body = String.duplicate("abc", 50_000)
     headers = headers(ctx) ++ [{"cookie", "app=ok"}, {"x-mesh-forged", "caller"}]
@@ -237,6 +335,36 @@ defmodule Mesh.StreamProxyTest do
     after
       :sys.resume(ctx.opts[:route_sync])
     end
+  end
+
+  test "an Envoy grant cannot outlive the verified endpoint binding", ctx do
+    {:ok, route} =
+      RouteSync.put_route(
+        %{ctx.route | route_epoch: 2, endpoint_name: "web", upstream_url: nil},
+        ctx.opts
+      )
+
+    endpoint = %{
+      runtime_binding: %{actor_uid: route.owner_actor_uid, activation_id: route.activation_id},
+      parked: false,
+      upstream_uri: ctx.route.upstream_url
+    }
+
+    Stub.put_endpoint(ctx.opts[:stub], "t", route.owner_actor_uid, endpoint)
+    response =
+      Finch.build(:get, ctx.url <> "/.mesh/ext_authz/echo", headers(ctx))
+      |> Finch.request!(__MODULE__.Client)
+
+    assert response.status == 200
+    selectors = Enum.filter(response.headers, fn {key, _} -> String.starts_with?(key, "x-mesh-") end)
+    parked = %{endpoint | parked: true, upstream_uri: ""}
+    Stub.put_endpoint(ctx.opts[:stub], "t", route.owner_actor_uid, parked)
+
+    conn = Plug.Test.conn(:get, "http://#{route.hostname}/echo")
+    conn = %{conn | req_headers: selectors}
+    assert :error = StreamProxy.take_grant(conn, [endpoint_ttl_ms: 0] ++ ctx.opts)
+    assert {:ok, %{parked: true, upstream_url: nil}} =
+             RouteSync.lookup_route(route.route_id, ctx.opts)
   end
 
   test "the Envoy grant can be consumed only once", ctx do

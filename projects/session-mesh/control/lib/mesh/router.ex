@@ -71,7 +71,13 @@ defmodule Mesh.Router do
            {:ok, body, conn} <-
              read_body(conn, length: opts[:config].limits.max_payload_bytes + 65_536),
            {:ok, request} <- Jason.decode(body) do
-        response = MCP.handle(request, principal, Keyword.put(opts, :session_epoch, epoch))
+        opts =
+          Keyword.merge(opts,
+            session_epoch: epoch,
+            http_attachment_lease_ms: opts[:config].limits.http_attachment_lease_ms
+          )
+
+        response = MCP.handle(request, principal, opts)
         mcp_json(conn, response, request)
       else
         {:more, _, conn} ->
@@ -183,8 +189,7 @@ defmodule Mesh.Router do
 
   defp dispatch_ingress(conn, :rds, opts) do
     # Envoy 1.40 includes its extension catalogue (~77 KiB) in the node metadata.
-    with :rds <- opts[:config].wedges.ingress.mode,
-         true <- opts[:config].wedges.ingress.experimental_rds,
+    with true <- XDS.rds_enabled?(opts),
          {:ok, json, conn} <- read_body(conn, length: 262_144),
          {:ok, request} when is_map(request) <- Jason.decode(json) do
       # The next REST poll reports the version the client accepted.

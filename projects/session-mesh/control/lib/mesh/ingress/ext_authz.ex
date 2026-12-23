@@ -176,23 +176,22 @@ defmodule Mesh.Ingress.ExtAuthz do
     end
   end
 
-  defp endpoint(%{endpoint_name: name, upstream_url: nil} = route, host, principal, credential, opts)
-       when is_binary(name) do
+  defp endpoint(route, host, principal, credential, opts) do
     with {:ok, resolved} <- RouteSync.ensure_endpoint(route, opts),
-         {:ok, ^resolved} <- authorize(host, principal, credential, opts) do
-      {:ok, resolved}
+         {:ok, current} <- authorize(host, principal, credential, opts),
+         true <- RouteSync.same_grant?(resolved, current) do
+      {:ok, current}
     else
       _ -> {:error, :not_found}
     end
   end
 
-  defp endpoint(route, _, _, _, _), do: {:ok, route}
-
   @doc false
   def audience?(route, principal) do
-    actors = route.allow_principals || []
-
-    (actors == [] and route.allow_groups in [nil, []]) or principal.actor_id in actors or
+    (is_nil(route[:allow_principals]) and is_nil(route[:allow_groups]) and
+       is_nil(route[:allow_zones])) or
+      principal.actor_id in (route[:allow_principals] || []) or
+      principal.zone in (route[:allow_zones] || []) or
       Headers.matched_groups(route, principal) != []
   end
 
@@ -220,9 +219,10 @@ defmodule Mesh.Ingress.ExtAuthz do
     callback = fn ->
       # Another request may have finished between authorization and admission.
       case RouteSync.lookup_route(route.route_id, opts) do
-        {:ok, ^route} ->
-          with {:ok, response} <- runtime_wake(route, opts),
-               {:ok, fresh} <- RouteSync.refresh_wake(route, response, opts) do
+        {:ok, %{parked: true} = current} ->
+          with true <- RouteSync.same_grant?(current, route),
+               {:ok, response} <- runtime_wake(current, opts),
+               {:ok, fresh} <- RouteSync.refresh_wake(current, response, opts) do
             {:ok, {response, fresh}}
           end
 
@@ -245,9 +245,11 @@ defmodule Mesh.Ingress.ExtAuthz do
     with {:ok, current} <- authorize(host, principal, credential, opts),
          {:ok, {response, fresh}} <- result,
          {:ok, expected} <- refreshed_route(route, current, fresh, response, opts),
-         {:ok, ^expected} <- authorize(host, principal, credential, opts) do
-      {:ok, expected}
+         {:ok, latest} <- authorize(host, principal, credential, opts),
+         true <- RouteSync.same_grant?(expected, latest) do
+      {:ok, latest}
     else
+      false -> {:error, :not_found}
       {:ok, _} -> {:error, :not_found}
       error -> error
     end
@@ -262,7 +264,9 @@ defmodule Mesh.Ingress.ExtAuthz do
     end
   end
 
-  defp refreshed_route(_, current, current, _, _), do: {:ok, current}
+  defp refreshed_route(_, current, fresh, _, _) when current.route_id == fresh.route_id do
+    if RouteSync.same_grant?(current, fresh), do: {:ok, current}, else: {:error, :not_found}
+  end
 
   # Different route IDs can name different endpoints of the same incarnation.
   defp refreshed_route(route, current, fresh, response, opts)

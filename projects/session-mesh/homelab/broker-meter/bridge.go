@@ -74,8 +74,10 @@ type replay struct {
 
 func newBridge(store LedgerStore, verifier *chargeVerifier, atespace string, sink UsageSink) *bridge {
 	if sink == nil {
-		sink = func(ctx context.Context, envelope UsageEnvelope) {
-			slog.InfoContext(ctx, "mesh usage", "usage", envelope)
+		sink = func(ctx context.Context, envelope UsageEnvelope) error {
+			record := slog.NewRecord(time.Now(), slog.LevelInfo, "mesh usage", 0)
+			record.AddAttrs(slog.Any("usage", envelope))
+			return slog.Default().Handler().Handle(ctx, record)
 		}
 	}
 	return &bridge{store: store, verifier: verifier, defaultAtespace: atespace, sink: sink, now: time.Now}
@@ -145,8 +147,9 @@ func identity(c *chargeClaims, fallback string) (actorjwt.Identity, error) {
 	return id, nil
 }
 
-// UsageSink receives one structured record per broker-minted event ID.
-type UsageSink func(context.Context, UsageEnvelope)
+// A nil result acknowledges delivery. Sinks must deduplicate by UsageEventID
+// if a process exits between the external write and the database commit.
+type UsageSink func(context.Context, UsageEnvelope) error
 
 type UsageEnvelope struct {
 	Kind         string             `json:"kind"`
@@ -185,7 +188,9 @@ func validEvent(e *meshv1.UsageEvent, r *reservation) bool {
 		return true
 	case e.GetTokens() != nil:
 		m := e.GetTokens().Model
-		return modelName.MatchString(m) && !ipv4Like.MatchString(m) && (r == nil || m == r.Model)
+		return modelName.MatchString(m) && !ipv4Like.MatchString(m) && (r == nil ||
+			(m == r.Model && e.ActorUid == r.Token.ActorUID && e.ActivationId == r.Token.ActivationID &&
+				e.SessionId == r.Token.SessionID && e.TraceId == r.Token.TraceID))
 	case e.GetInfra() != nil:
 		pool := e.GetInfra().PoolClass
 		return e.ActorUid != "" && e.ActivationId != "" && (pool == "" || opaque(pool))
@@ -241,7 +246,7 @@ func (b *bridge) Reserve(ctx context.Context, req *meshv1.ReserveRequest) (*mesh
 	if err != nil {
 		return nil, err
 	}
-	if !opaque(req.GetRequestId()) || !opaque(req.HolderId) || !validSubjects(req.Subjects) ||
+	if !opaque(req.GetRequestId()) || !opaque(req.HolderId) || (req.Jti != nil && !opaque(*req.Jti)) || !validSubjects(req.Subjects) ||
 		req.UnitKind != cash || !modelName.MatchString(req.CostBasis.GetModel()) || ipv4Like.MatchString(req.CostBasis.Model) ||
 		req.MinUnits == 0 || req.MinUnits > req.RequestedUnits || req.RequestedUnits > math.MaxInt64 ||
 		req.TtlSeconds == 0 || (req.Jti == nil && req.JtiCap != nil) || (req.BucketPct != nil && (req.GetBucketPct() == 0 || req.GetBucketPct() > 25)) {
@@ -382,8 +387,21 @@ func (r *reservation) finish(tx ledgerTx, uncertain bool) error {
 }
 
 func (r *reservation) expire(tx ledgerTx) error {
+	// A registered call holds exactly one full grant until it resolves.
+	// Before dispatch or after resolution, only confirmed spend remains.
+	if !r.Unresolved {
+		var c claim
+		if ok, err := tx.read("claim", r.Token.JTI, &c); err != nil {
+			return err
+		} else if !ok {
+			return unavailable
+		}
+		if err := c.change(tx, r.Original.GrantedUnits, r.Spent); err != nil {
+			return err
+		}
+	}
 	r.Epoch++
-	if err := r.finish(tx, true); err != nil {
+	if err := r.finish(tx, r.Unresolved); err != nil {
 		return err
 	}
 	return r.save(tx)
@@ -408,6 +426,11 @@ func (b *bridge) sweep(ctx context.Context) error {
 					return err
 				}
 			}
+		}
+		// A long outage can leave more expired leases than one sweep
+		// can close. Keep their claims until all refunds are committed.
+		if len(ids) >= expiryBatch {
+			return nil
 		}
 		return tx.prune(now)
 	})
@@ -497,9 +520,7 @@ func (b *bridge) Settle(ctx context.Context, q *meshv1.SettleRequest) (*meshv1.S
 	if err != nil {
 		return nil, err
 	}
-	for _, e := range events {
-		b.sink(ctx, e)
-	}
+	b.deliverUsage(ctx, events)
 	if replyErr != nil {
 		return nil, replyErr
 	}
@@ -595,7 +616,7 @@ func (b *bridge) record(tx ledgerTx, p principal, events []*meshv1.UsageEvent, r
 		if !validEvent(e, r) {
 			return nil, badUsage
 		}
-		if !p.emits(e) {
+		if !p.emits(e, r != nil) {
 			return nil, denied
 		}
 		hash, err := fingerprint(e)
@@ -656,8 +677,28 @@ func (b *bridge) EmitUsage(ctx context.Context, req *meshv1.EmitUsageRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	for _, e := range out {
-		b.sink(ctx, e)
-	}
+	b.deliverUsage(ctx, out)
 	return &meshv1.EmitUsageResponse{}, nil
+}
+
+// The RPC acknowledges the durable ledger transaction. A sink outage leaves
+// events available for the next worker pass, without reapplying debits.
+func (b *bridge) deliverUsage(ctx context.Context, events []UsageEnvelope) {
+	for _, e := range events {
+		if _, err := b.store.deliver(ctx, e.UsageEventID, b.sink); err != nil {
+			slog.WarnContext(ctx, "meter usage delivery pending")
+			return
+		}
+	}
+}
+
+// ReplayPendingUsage drains a bounded batch without holding the ledger lock.
+func (b *bridge) ReplayPendingUsage(ctx context.Context) error {
+	for range 64 {
+		delivered, err := b.store.deliver(ctx, "", b.sink)
+		if err != nil || !delivered {
+			return err
+		}
+	}
+	return nil
 }

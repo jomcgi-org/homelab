@@ -10,6 +10,8 @@ defmodule Mesh.XDSTest do
     xds: __MODULE__.Discovery,
     pg: __MODULE__.PG,
     listener_port: 8443,
+    local_dev_only: true,
+    experimental_rds: true,
     ttl_ms: 1_250
   ]
   @type_url "type.googleapis.com/envoy.config.route.v3.RouteConfiguration"
@@ -109,6 +111,14 @@ defmodule Mesh.XDSTest do
     assert [%{domains: ["*"]}] = result.route_config.virtual_hosts
   end
 
+  test "production cannot serve or bootstrap experimental discovery" do
+    for flag <- [:experimental_rds, :local_dev_only] do
+      opts = Keyword.delete(@opts, flag)
+      assert {:error, :disabled} = XDS.handle_rds_request(%{}, opts)
+      assert_raise ArgumentError, fn -> XDS.envoy_bootstrap_yaml(:rds, opts) end
+    end
+  end
+
   test "both modes use loopback clusters and a fail-closed HTTP authorization filter" do
     for mode <- [:ext_authz, :rds] do
       yaml =
@@ -122,6 +132,10 @@ defmodule Mesh.XDSTest do
 
       assert [control, proxy] = static["clusters"]
       assert control["name"] == "mesh_control" and proxy["name"] == "mesh_stream_proxy"
+      refute control["typed_extension_protocol_options"]
+      protocols = proxy["typed_extension_protocol_options"]["envoy.extensions.upstreams.http.v3.HttpProtocolOptions"]
+      assert %{"http_protocol_options" => %{}, "http2_protocol_options" => %{}} =
+               protocols["use_downstream_protocol_config"]
 
       for {cluster, port} <- [{control, 9001}, {proxy, 9002}] do
         assert cluster["type"] == "STATIC"

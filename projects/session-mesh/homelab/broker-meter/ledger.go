@@ -21,6 +21,7 @@ var schema string
 // The callback must not publish an acknowledgement or send events.
 type LedgerStore interface {
 	update(context.Context, func(ledgerTx) error) error
+	deliver(context.Context, string, UsageSink) (bool, error)
 }
 
 type ledgerTx interface {
@@ -33,7 +34,10 @@ type ledgerTx interface {
 	prune(now time.Time) error
 }
 
-const retention = 24 * time.Hour
+const (
+	retention   = 24 * time.Hour
+	expiryBatch = 64
+)
 
 type postgresLedger struct{ db *sql.DB }
 
@@ -84,8 +88,8 @@ func (t postgresTx) write(kind, id string, value any, retain time.Time, lease *t
 	if err != nil {
 		return err
 	}
-	_, err = t.tx.ExecContext(t.ctx, `INSERT INTO factory_v2.mesh_meter_records(kind,id,body,retain_until,lease_until)
- VALUES($1,$2,$3,$4,$5) ON CONFLICT(kind,id) DO UPDATE SET
+	_, err = t.tx.ExecContext(t.ctx, `INSERT INTO factory_v2.mesh_meter_records(kind,id,body,retain_until,lease_until,delivered)
+ VALUES($1,$2,$3,$4,$5,$1 <> 'event') ON CONFLICT(kind,id) DO UPDATE SET
  body=EXCLUDED.body,retain_until=EXCLUDED.retain_until,lease_until=EXCLUDED.lease_until`, kind, id, string(data), retain, lease)
 	return err
 }
@@ -131,7 +135,7 @@ func (t postgresTx) settle(id string, micros int64, uncertain bool) error {
 
 func (t postgresTx) due(now time.Time) ([]string, error) {
 	rows, err := t.tx.QueryContext(t.ctx, `SELECT id FROM factory_v2.mesh_meter_records
- WHERE lease_until <= $1 ORDER BY lease_until LIMIT 64`, now)
+ WHERE lease_until <= $1 ORDER BY lease_until LIMIT $2`, now, expiryBatch)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +153,44 @@ func (t postgresTx) due(now time.Time) ([]string, error) {
 
 func (t postgresTx) prune(now time.Time) error {
 	_, err := t.tx.ExecContext(t.ctx, `DELETE FROM factory_v2.mesh_meter_records WHERE (kind,id) IN (
- SELECT kind,id FROM factory_v2.mesh_meter_records WHERE lease_until IS NULL AND retain_until <= $1
+ SELECT kind,id FROM factory_v2.mesh_meter_records WHERE delivered AND lease_until IS NULL AND retain_until <= $1
  ORDER BY retain_until LIMIT 1024)`, now)
 	return err
+}
+
+// Lock only the pending row during the sink write. A competing replica or
+// the immediate post-commit sender skips rows already in delivery.
+func (s postgresLedger) deliver(ctx context.Context, id string, sink UsageSink) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var body []byte
+	err = tx.QueryRowContext(ctx, `SELECT id,body FROM factory_v2.mesh_meter_records
+        WHERE kind='event' AND NOT delivered AND ($1='' OR id=$1)
+        ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`, id).Scan(&id, &body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var record eventRecord
+	if err := json.Unmarshal(body, &record); err != nil {
+		return false, err
+	}
+	if err := sink(ctx, record.Event); err != nil {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE factory_v2.mesh_meter_records SET delivered=TRUE
+        WHERE kind='event' AND id=$1`, id); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }

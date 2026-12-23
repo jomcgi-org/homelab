@@ -57,32 +57,77 @@ defmodule Mesh.Adapter.GRPC do
   def wake(tenant, uid, activation, opts) do
     request = %V1.WakeRequest{tenant_id: tenant, actor_uid: uid, activation_id: activation}
 
-    with {:ok, response} <- rpc(&Stub.wake/3, request, opts) do
-      validate_wake(response, uid)
+    with {:ok, response} <- rpc(&Stub.wake/3, request, opts),
+         {:ok, %{runtime_binding: binding}} <- validate_wake(response, uid, activation) do
+      # A restore may mint a new activation. Accept it only if the runtime
+      # independently resolves that exact binding as the current live run.
+      if binding.activation_id == activation do
+        {:ok, response}
+      else
+        lookup = Keyword.put(opts, :activation_id, binding.activation_id)
+
+        case resolve_endpoint(tenant, uid, lookup) do
+          {:ok, %{runtime_binding: ^binding, parked: false}} -> {:ok, response}
+          _ -> {:error, :invalid_wake_response}
+        end
+      end
     end
   end
 
-  defp validate_wake(response, uid) do
-    with %{runtime_binding: %{actor_uid: ^uid, activation_id: activation}} <- response,
-         true <- is_binary(uid) and String.trim(uid) != "",
-         true <- is_binary(activation) and String.trim(activation) != "" do
+  @doc false
+  def validate_wake(response, uid, requested) do
+    with %{runtime_binding: %{actor_uid: ^uid, activation_id: id} = binding} <- response,
+         true <- Enum.all?([uid, requested, id], &nonempty?/1),
+         true <- not Map.has_key?(binding, :runtime_ref) or nonempty?(binding.runtime_ref) do
       {:ok, response}
     else
       _ -> {:error, :invalid_wake_response}
     end
   end
 
+  defp nonempty?(value), do: is_binary(value) and String.valid?(value) and String.trim(value) != ""
+
+  @doc false
+  def bearer_transport(opts, call_opts, ca) do
+    channel = opts[:channel]
+    host = if is_map(channel), do: Map.get(channel, :host), else: opts[:endpoint]
+
+    cond do
+      is_nil(call_opts[:metadata]) or opts[:allow_insecure_local] == true -> :ok
+      loopback?(host) -> :ok
+      is_nil(channel) and nonempty?(ca) -> :ok
+      verified_channel?(channel) -> :ok
+      true -> {:error, :tls_required}
+    end
+  end
+
+  defp loopback?(host) when is_binary(host),
+    do: Regex.match?(~r/\A(?:(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?|::1)\z/, host)
+
+  defp loopback?(_), do: false
+
+  defp verified_channel?(%{cred: %{ssl: ssl}}) when is_list(ssl),
+    do: ssl[:verify] == :verify_peer and nonempty?(ssl[:cacertfile])
+
+  defp verified_channel?(_), do: false
+
   defp rpc(method, request, opts) do
     timeout = opts[:timeout] || 5_000
     call_opts = call_opts(opts, timeout)
 
+    ca = tls_path(opts, :tls_ca_file, "CA_FILE")
+    transport = bearer_transport(opts, call_opts, ca)
+
     result =
       cond do
+        transport != :ok ->
+          transport
+
         opts[:channel] ->
           method.(opts[:channel], request, call_opts)
 
         is_binary(opts[:endpoint]) ->
-          with {:ok, tls} <- tls_options(opts),
+          with {:ok, tls} <- tls_options(opts, ca),
                {:ok, channel} <-
                  GRPC.Stub.connect(
                    opts[:endpoint],
@@ -106,6 +151,7 @@ defmodule Mesh.Adapter.GRPC do
 
     case result do
       {:ok, _} = response -> response
+      {:error, :tls_required} = error -> error
       {:error, %GRPC.RPCError{status: 4}} -> {:error, :timeout}
       {:error, %GRPC.RPCError{status: 5}} -> {:error, :not_found}
       {:error, %GRPC.RPCError{status: status}} when status in [7, 16] -> {:error, :unauthorized}
@@ -125,8 +171,7 @@ defmodule Mesh.Adapter.GRPC do
       else: [timeout: timeout]
   end
 
-  defp tls_options(opts) do
-    ca = tls_path(opts, :tls_ca_file, "CA_FILE")
+  defp tls_options(opts, ca) do
     cert = tls_path(opts, :tls_cert_file, "CERT_FILE")
     key = tls_path(opts, :tls_key_file, "KEY_FILE")
 

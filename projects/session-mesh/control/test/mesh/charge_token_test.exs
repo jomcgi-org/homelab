@@ -64,6 +64,13 @@ defmodule Mesh.Meter.ChargeTokenTest do
       assert {:error, :invalid_token} = ChargeToken.verify(token, opts)
     end
 
+    for field <- ~w(jti tenant_id actor_uid session_id activation_id request_id trace_id
+                    attempt_id usage_event_id holder_id)a do
+      payload = Map.put(body, field, "192.0.2.1")
+      {_, token} = JOSE.JWT.sign(key, header, payload) |> JOSE.JWS.compact()
+      assert {:error, :invalid_claims} = ChargeToken.verify(token, opts)
+    end
+
     assert {:error, :invalid_token} = ChargeToken.verify("broken", opts)
     expired = %{body | exp: System.system_time(:second)}
     {_, token} = JOSE.JWT.sign(key, header, expired) |> JOSE.JWS.compact()

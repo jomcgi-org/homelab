@@ -32,6 +32,42 @@ defmodule Mesh.RateLeaseTest do
     assert :ok = RateLease.consume(:requests, :a, 30, opts)
   end
 
+  test "three coordinators share one window even when demand changes", %{clock: clock} do
+    scope = __MODULE__.Coordinators
+    start_supervised!(%{id: scope, start: {:pg, :start_link, [scope]}})
+
+    replicas =
+      for id <- 1..3 do
+        opts = [name: nil, pg: scope, clock: fn -> :atomics.get(clock, 1) end]
+        start_supervised!({RateLease, opts}, id: {:replica, id})
+      end
+
+    [first, second, third] = replicas
+    assert Enum.sort(:pg.get_members(scope, :mesh_rate_lease_coordinators)) == Enum.sort(replicas)
+    assert :ok = RateLease.configure_quota(:region, 90, server: third)
+
+    for pid <- replicas do
+      assert {:ok, _} = RateLease.acquire_lease(:region, pid, 1, server: pid)
+    end
+
+    for pid <- replicas do
+      assert {:ok, %{grant: 30.0}} = RateLease.acquire_lease(:region, pid, 1, server: pid)
+      assert :ok = RateLease.consume(:region, pid, 30, server: pid)
+      assert {:error, :rate_limited} = RateLease.consume(:region, pid, 1, server: first)
+    end
+
+    assert :ok = RateLease.configure_quota(:region, 90, server: second)
+    assert {:error, :rate_limited} = RateLease.consume(:region, first, 1, server: third)
+    :atomics.put(clock, 1, 20_000)
+    assert :ok = RateLease.expire_leases(server: third)
+    assert {:error, :lease_expired} = RateLease.consume(:region, first, 1, server: second)
+
+    assert {:ok, %{grant: 90.0}} = RateLease.acquire_lease(:region, first, 1, server: first)
+    assert :ok = RateLease.consume(:region, first, 90, server: second)
+    assert {:ok, _} = RateLease.acquire_lease(:region, third, 1, server: third)
+    assert {:error, :rate_limited} = RateLease.consume(:region, third, 1, server: third)
+  end
+
   test "weighted wake grants use the active demand sum", %{opts: opts} do
     :ok =
       RateLease.configure_quota(
