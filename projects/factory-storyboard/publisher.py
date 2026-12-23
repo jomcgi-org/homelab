@@ -27,28 +27,74 @@ def encode(value):
     ).encode()
 
 
+# gitleaks skips a file that looks like a binary format, and its report then
+# looks clean. Each scan input starts with this line, and the config makes it
+# a finding, so the report names every input that gitleaks read.
+_SCAN_MARK = "storyboard-scan-mark"
+_SCAN_CONFIG = f"""\
+[extend]
+useDefault = true
+
+[[rules]]
+id = "{_SCAN_MARK}"
+description = "The first line of a scan input"
+regex = "{_SCAN_MARK}"
+"""
+
+
+def _strings(value):
+    """Yield every string value of a JSON document, decoded."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        yield from _strings(list(value.values()))
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+
+
+def _scan_inputs(body):
+    """Yield two scan inputs: the serialized body and its decoded strings.
+
+    The rules describe text as a reader sees it, so the serialized form alone
+    is not enough. A rule can match across lines, so the forms never share a
+    file, and a # line keeps two strings of one form apart.
+    """
+    for strings in ([body.decode()], _strings(json.loads(body))):
+        yield "\n\n#\n\n".join([_SCAN_MARK, *strings]).encode()
+
+
 def gitleaks(bodies):
     """Return the indexes of the bodies that match the secret scan.
 
-    One gitleaks run scans each body as its own file. A run costs about half
-    a second, and one cycle can hold thousands of turns. A body is published
-    text, so nothing in it can suppress a finding: the scan ignores inline
-    gitleaks:allow comments, and reads a .gitleaksignore only from its own
-    temporary directory, which holds none.
+    One gitleaks run scans each body as its own two files. A run costs about
+    half a second, and one cycle can hold thousands of turns. A body is
+    published text, so nothing in it can suppress a finding: the scan ignores
+    inline gitleaks:allow comments, and reads a .gitleaksignore only from its
+    own temporary directory, which holds none. A body that gitleaks did not
+    read counts as a match.
     """
     if not bodies:
         return set()
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp, "bodies")
         source.mkdir()
+        inputs = {}
         for index, body in enumerate(bodies):
-            (source / str(index)).write_bytes(body)
+            for form, text in enumerate(_scan_inputs(body)):
+                path = source / f"{index}-{form}"
+                path.write_bytes(text)
+                inputs[str(path)] = index
+        config = Path(tmp, "config.toml")
+        config.write_text(_SCAN_CONFIG)
         report = Path(tmp, "report.json")
         result = subprocess.run(
             [
                 "gitleaks",
                 "dir",
                 str(source),
+                "--config",
+                str(config),
                 "--redact",
                 "--no-banner",
                 "--ignore-gitleaks-allow",
@@ -65,14 +111,13 @@ def gitleaks(bodies):
             stderr=subprocess.DEVNULL,
             timeout=300,
         )
-        if result.returncode not in (0, 42):
-            result.check_returncode()
-        flagged = {int(Path(f["File"]).name) for f in json.loads(report.read_text())}
-    if (result.returncode == 42) != bool(flagged) or not flagged <= set(
-        range(len(bodies))
-    ):
-        raise ValueError("the secret scan report does not match its exit status")
-    return flagged
+        # Each mark is a finding, so a complete scan always exits with 42.
+        if result.returncode != 42:
+            raise ValueError(f"the secret scan exited with {result.returncode}")
+        findings = json.loads(report.read_text())
+    read = {found["File"] for found in findings if found["RuleID"] == _SCAN_MARK}
+    matched = {found["File"] for found in findings if found["RuleID"] != _SCAN_MARK}
+    return {inputs[path] for path in matched | (inputs.keys() - read)}
 
 
 def public_issue(issue, projects=PUBLIC_PROJECTS):

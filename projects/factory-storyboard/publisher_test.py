@@ -7,9 +7,20 @@ from unittest.mock import Mock
 
 import pytest
 
-from publisher import public_issue, public_texts, public_turns, publish
+from publisher import (
+    _scan_inputs,
+    encode,
+    public_issue,
+    public_texts,
+    public_turns,
+    publish,
+)
 
 SECRET = "ghp_" + "6rQ0cV2qN5mHt8ZkFx9AbR3WgY4DuL7PjE1s"
+AWS_KEY = "AKIA" + "Q3EHB5XKT7NW2ZPD"
+GCP_KEY = "AIza" + "SyD3x9QmK2vLr8TnWb5Yc7Hf1Gj4Zp6Ua0e"
+PLAIN_KEY = "8f4Kq2ZxW9" + "pLm3Tv7Rb1"
+KEY_HEADER = "-----BEGIN " + "PRIVATE KEY-----"
 
 
 def matching(word):
@@ -161,9 +172,66 @@ def test_real_gitleaks_stops_a_publication(real_gitleaks):
     s3.put_object.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "text",
+    [f"Output:\n{AWS_KEY}\nDone.", f"name\t{AWS_KEY}", f'const t = "{GCP_KEY}";'],
+    ids=["line break", "tab", "quotes"],
+)
+def test_real_gitleaks_reads_the_decoded_text(real_gitleaks, text):
+    assert public_texts([text, "Ship it"], []) == [None, "Ship it"]
+    header = dict(number=1, at="2026-11-18T09:00:00Z", role="assistant")
+    call = dict(name="read", input="file", output=text)
+    assert public_turns([dict(header, text="", toolCalls=[call])], []) == [
+        dict(header, withheld=True)
+    ]
+    s3 = Mock()
+    with pytest.raises(ValueError, match="secret detected"):
+        publish(s3, "b", datetime.now(UTC), {"notes": [text]}, {}, {}, {})
+    s3.put_object.assert_not_called()
+
+
+def test_real_gitleaks_reads_the_serialized_body(real_gitleaks):
+    s3 = Mock()
+    with pytest.raises(ValueError, match="secret detected"):
+        publish(s3, "b", datetime.now(UTC), {"token": PLAIN_KEY}, {}, {}, {})
+    s3.put_object.assert_not_called()
+
+
+def test_real_gitleaks_joins_neither_two_strings_nor_two_forms(real_gitleaks):
+    header = dict(number=1, at="2026-11-18T09:00:00Z", role="assistant", text="")
+    call = dict(name="token:", input="", output=PLAIN_KEY)
+    (turn,) = public_turns([dict(header, toolCalls=[call])], [])
+    assert turn["withheld"] is False
+    # A complete private key is a match. A text that names its header is not.
+    text = f"The scan must find a line such as `{KEY_HEADER}` in the text of a file."
+    assert public_texts([text], []) == [text]
+    s3 = Mock()
+    s3.get_paginator.return_value.paginate.return_value = []
+    publish(s3, "b", datetime.now(UTC), {"text": text}, {}, {}, {})
+    assert s3.put_object.call_count == 2
+
+
+def test_a_body_that_gitleaks_skips_counts_as_a_match(real_gitleaks):
+    # gitleaks takes "ustar" at byte 257 for a tar archive and "DICM" at byte
+    # 128 for a medical image. This text has one of them in each form.
+    text = f"{'x' * 103}DICM {SECRET} ".ljust(231) + "ustar"
+    serialized, decoded = _scan_inputs(encode(text))
+    assert serialized[257:262] == b"ustar" and decoded[128:132] == b"DICM"
+    assert public_texts([text, "Ship it"], []) == [None, "Ship it"]
+
+
+def test_a_scan_that_reads_nothing_stops_the_cycle(monkeypatch, tmp_path):
+    scanner = tmp_path / "gitleaks"
+    scanner.write_text("#!/bin/sh\nexit 0\n")
+    scanner.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    with pytest.raises(ValueError, match="exited with 0"):
+        public_texts(["Ship it"], [])
+
+
 def test_real_gitleaks_ignores_inline_allow_comments(real_gitleaks):
-    # Each scan input is one JSON line, so a gitleaks:allow anywhere in the
-    # published text would otherwise hide every finding in that input.
+    # A serialized body is one line, so a gitleaks:allow anywhere in the
+    # published text would otherwise hide every finding in that line.
     allowed = f"token {SECRET} # gitleaks:allow"
     header = dict(at="2026-11-18T09:00:00Z", role="assistant")
     turns = [
