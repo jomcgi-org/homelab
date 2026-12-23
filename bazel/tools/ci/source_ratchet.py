@@ -5,13 +5,14 @@ Usage:
     python3 bazel/tools/ci/source_ratchet.py BASE_REF [HEAD_REF]
     python3 bazel/tools/ci/source_ratchet.py --hook < claude-hook-json
 
-Each rule below replaces a custom Semgrep rule removed in #4777 and backs a
-gotcha in AGENTS.md. The check is a ratchet: it collects findings from every
-file the PR changes, at BASE and at HEAD, and fails only on findings HEAD adds.
-Existing instances are grandfathered until someone removes them.
+Each rule below except the last two replaces a custom Semgrep rule removed in
+#4777. The check is a ratchet: it collects findings from every file the PR
+changes, at BASE and at HEAD, and fails only on findings HEAD adds. Existing
+instances are grandfathered until someone removes them.
 
 A finding is keyed by what it is, not by its line: the enclosing function and
-the method for Python rules, the image or hostname or command for the others.
+the method for Python rules, the image, hostname, command or object for the
+others.
 So reformatting, re-wrapping, or moving code between changed files does not
 create a "new" finding, while a genuinely new call does.
 
@@ -35,6 +36,16 @@ Rules:
                     commit, flush or `begin_nested()`.
   kubectl-mutate    A kubectl or helm command that writes to the cluster, in a
                     shell script. The cluster is GitOps; change git instead.
+  force-sync        `Force=true` in the Argo CD sync options of an object that
+                    is not a hook. It recreates an object that cannot change in
+                    place, such as a Job. With server-side apply, Argo CD first
+                    compares with a dry run. The API server refuses the change,
+                    and the Application stops syncing (HOME-2568). A kept Job
+                    without the option stops it too, and passes this rule.
+  job-deadline      A Job without `activeDeadlineSeconds`. When its pod cannot
+                    pull the image, the Job never fails. A sync then waits
+                    without end for a hook Job, and for each Job when it has a
+                    second wave or phase. It ignores new commits.
 
 `--hook` runs only the kubectl/helm check on a Claude Code PreToolUse payload
 and exits 2 to block, so the hook and the script rule share one parser.
@@ -62,6 +73,8 @@ EXPLAIN = {
     "session-to-thread": "Session passed across threads; pass plain data and open a Session in the worker",
     "session-add-loop": "session.add in a loop; build the rows and session.add_all(...) once",
     "kubectl-mutate": "cluster write in a script; the cluster is GitOps, change git instead",
+    "force-sync": "a kept object stops the Application's syncs when an immutable field changes, with or without Force=true; use a Sync hook with BeforeHookCreation, or allow the line if the Application sets ServerSideDiff=false (docs/runbooks/argocd-outofsync.md)",
+    "job-deadline": "Job without activeDeadlineSeconds; a pod that cannot start can hold the sync without end (docs/runbooks/argocd-outofsync.md)",
 }
 
 
@@ -353,6 +366,71 @@ def kubectl_mutate(path: str, text: str) -> Iterator[Finding]:
         line_no += chunk.count("\n") + 1
 
 
+# --- force-sync and job-deadline ------------------------------------------
+
+# A Helm template can define two objects with no `---` between them.
+_OBJECT = re.compile(r"^(---(\s|$)|\{\{-?\s*define\b)")
+_HOOK = re.compile(r"[\"']?(argocd\.argoproj\.io|helm\.sh)/hook[\"']?\s*:")
+_JOB = re.compile(r"^kind:\s*[\"']?Job\b")
+_DEADLINE = re.compile(r"^  activeDeadlineSeconds:")
+_NAME = re.compile(r"^  name:\s*(\S.*?)\s*$")
+_REMARK = re.compile(r"\{\{-?\s*/\*.*?\*/\s*-?\}\}|(^|\s)#.*")
+_OPEN, _CLOSE = {"if", "with", "range"}, {"end"}
+_BRANCH = re.compile(r"\{\{-?\s*(if|with|range|else|end)\b(?!.*\{\{-?\s*end\b)")
+
+
+def _beside_hook(lines: list[str], i: int) -> bool:
+    """Whether a hook annotation is in the same mapping as line `i`, and in each
+    Helm branch that renders line `i`."""
+    if _HOOK.search(lines[i]):
+        return True
+    for step, enter, leave in ((-1, _CLOSE, _OPEN), (1, _OPEN, _CLOSE)):
+        j, other_branches = i, 0
+        while 0 <= j < len(lines):
+            line, col = lines[j].strip(), _col(lines[j]) - _col(lines[i])
+            if m := _BRANCH.match(line):
+                word = m.group(1)
+                if word in enter or (word == "else" and not other_branches):
+                    other_branches += 1
+                elif word in leave and other_branches:
+                    other_branches -= 1
+            elif line and not line.startswith("{{"):
+                if col < 0:
+                    break
+                if col == 0 and not other_branches and _HOOK.match(line):
+                    return True
+            j += step
+    return False
+
+
+def argo_objects(path: str, text: str) -> Iterator[Finding]:
+    if not path.endswith((".yaml", ".yml", ".tpl")) or _is_test_path(path):
+        return
+    lines = text.splitlines()
+    starts = [0, *(i for i, line in enumerate(lines) if _OBJECT.match(line))]
+    for start, end in zip(starts, [*starts[1:], len(lines)]):
+        # Without comments, and with the same line numbers.
+        code = [_REMARK.sub("", line) for line in lines[start:end]]
+        name = next((m.group(1) for line in code if (m := _NAME.match(line))), "")
+        # A Job that becomes a hook is new: from then on, each sync waits for it.
+        ident = f"{name} hook" if any(map(_HOOK.search, code)) else name
+        found = [
+            ("force-sync", i)
+            for i, line in enumerate(code)
+            if "Force=true" in line and not _beside_hook(code, i)
+        ]
+        jobs = [i for i, line in enumerate(code) if _JOB.match(line)]
+        # A whole Job names a restart policy or renders its pod. A Kustomize patch
+        # does neither. A Job that gets its pod from `replacements` looks the same.
+        whole = any("restartPolicy:" in line or "{{" in line for line in code)
+        if jobs and whole and not any(map(_DEADLINE.match, code)):
+            found.append(("job-deadline", jobs[0]))
+        for rule, i in found:
+            f = _finding(rule, lines, start + i + 1, ident)
+            if f:
+                yield f
+
+
 # --- Python Session rules -------------------------------------------------
 
 _SYNC_METHODS = {"execute", "exec", "scalars", "commit", "flush"}
@@ -487,12 +565,13 @@ def python_session(path: str, text: str) -> Iterator[Finding]:
                         yield f
 
 
-SCANNED = (".yaml", ".yml", ".sh", ".bash") + _SRC
+SCANNED = (".yaml", ".yml", ".tpl", ".sh", ".bash") + _SRC
 
 RULES: list[Callable[[str, str], Iterator[Finding]]] = [
     image_digest,
     svc_url,
     kubectl_mutate,
+    argo_objects,
     python_session,
 ]
 

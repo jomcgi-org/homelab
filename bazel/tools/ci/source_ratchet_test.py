@@ -177,6 +177,123 @@ def test_kubectl_reads_dry_runs_messages_and_tokens_are_fine():
         assert _rules("scripts/x.sh", line + "\n") == [], line
 
 
+# --- force-sync and job-deadline ------------------------------------------
+
+JOB = "projects/svc/resources/setup.yaml"
+PLAIN = "kind: Job\nmetadata:\n  name: svc-init\n  annotations:\n"
+FORCE = "    argocd.argoproj.io/sync-options: Replace=true,Force=true\n"
+HOOK = "    argocd.argoproj.io/hook: Sync\n"
+KEPT = PLAIN + "    argocd.argoproj.io/hook-delete-policy: HookSucceeded\n" + FORCE
+SPEC = "spec:\n  template:\n    spec:\n      restartPolicy: Never\n"
+DEADLINE = SPEC.replace("spec:\n", "spec:\n  activeDeadlineSeconds: 900\n", 1)
+
+
+def test_force_sync_outside_a_hook_is_flagged():
+    for path in [JOB, "projects/svc/chart/templates/_job.tpl", "setup.yml"]:
+        assert _rules(path, KEPT + DEADLINE) == ["force-sync"], path
+    application = "kind: Application\nspec:\n  syncOptions:\n    - Force=true\n"
+    assert _rules(JOB, application) == ["force-sync"]
+
+
+def test_a_job_without_a_deadline_is_flagged():
+    for text in [
+        PLAIN + SPEC,
+        PLAIN + HOOK + SPEC,
+        PLAIN.replace("kind: Job", 'kind: "Job"') + SPEC,
+        PLAIN + SPEC + "---\n" + DEADLINE,
+        PLAIN + SPEC + '{{- define "other" -}}\n' + DEADLINE,
+        PLAIN + SPEC + "      activeDeadlineSeconds: 900\n",
+        PLAIN + 'spec:\n  template:\n    {{- include "pod" . | nindent 4 }}\n',
+    ]:
+        assert _rules(JOB, text) == ["job-deadline"], text
+    assert _rules(JOB, KEPT + SPEC) == ["force-sync", "job-deadline"]
+
+
+def test_other_kinds_and_patches_need_no_deadline():
+    for kind in [
+        "JobSet",
+        "CronJob",
+        "Kustomization\npatches: [{target: {kind: Job}}]",
+    ]:
+        text = PLAIN.replace("kind: Job", f"kind: {kind}") + SPEC
+        assert _rules(JOB, text) == [], kind
+    assert _rules(JOB, PLAIN + "spec: {}\n---\nkind: Pod\n" + SPEC) == []
+
+
+def test_a_hook_with_a_deadline_is_fine():
+    for hook in [HOOK, '    "helm.sh/hook": pre-install\n']:
+        assert _rules(JOB, KEPT + hook + DEADLINE) == [], hook
+        assert _rules(JOB, PLAIN + hook + FORCE + DEADLINE) == [], hook
+    one_line = "  annotations: {argocd.argoproj.io/hook: Sync, x: Force=true}\n"
+    assert _rules(JOB, "kind: Job\nmetadata:\n" + one_line + DEADLINE) == []
+
+
+def test_only_an_annotation_of_the_same_object_makes_a_hook():
+    pod = "spec:\n  template:\n    metadata:\n      annotations:\n    " + HOOK
+    for text in [
+        KEPT + DEADLINE + "---\n" + PLAIN + HOOK + DEADLINE,
+        PLAIN + HOOK + DEADLINE + "---\n" + KEPT + DEADLINE,
+        KEPT + DEADLINE + '{{- define "other" -}}\n' + PLAIN + HOOK + DEADLINE,
+        pod + KEPT + DEADLINE,
+        KEPT + pod + DEADLINE,
+        KEPT + "  labels:\n" + HOOK + DEADLINE,
+        KEPT + "    text: |\n  " + HOOK + DEADLINE,
+        KEPT + '    text: "argocd.argoproj.io/hook: Sync"\n' + DEADLINE,
+        KEPT + "    # argocd.argoproj.io/hook: Sync\n" + DEADLINE,
+    ]:
+        assert _rules(JOB, text) == ["force-sync"], text
+
+
+def test_a_hook_must_render_with_its_options():
+    def rules(*annotations):
+        return _rules(JOB, PLAIN + "".join(annotations) + DEADLINE)
+
+    other, one_line = "    a: b\n", "    {{- if .x }}c: d{{ end }}\n"
+    else_, end = "    {{- else }}\n", "    {{- end }}\n"
+    for word in ["if", "with", "range"]:
+        if_ = f"    {{{{- {word} .x }}}}\n"
+        for parts in [
+            (if_, HOOK, else_, FORCE, end),
+            (if_, FORCE, else_, HOOK, end),
+            (if_, HOOK, end, FORCE),
+            (FORCE, if_, HOOK, end),
+            (if_, if_, HOOK, end, other, else_, FORCE, end),
+            (if_, FORCE, else_, if_, other, else_, other, end, HOOK, end),
+        ]:
+            assert rules(*parts) == ["force-sync"], parts
+        for parts in [
+            (HOOK, if_, FORCE, end),
+            (if_, FORCE, end, HOOK),
+            (HOOK, if_, other, else_, FORCE, end),
+            (if_, FORCE, else_, other, end, HOOK),
+            (HOOK, if_, other, else_, other, end, FORCE),
+            (FORCE, if_, other, else_, other, end, HOOK),
+            (HOOK, one_line, FORCE),
+            (FORCE, one_line, HOOK),
+        ]:
+            assert rules(*parts) == [], parts
+
+
+def test_argo_rules_skip_comments_tests_and_other_languages():
+    assert _rules(JOB, "# Never add Force=true.\nkind: Application\n") == []
+    assert _rules(JOB, "kind: Application  # never add Force=true\n") == []
+    assert _rules(JOB, "{{- /* Never add Force=true. */ -}}\nkind: Pod\n") == []
+    assert _rules("projects/svc/chart/templates/tests/job.yaml", KEPT + SPEC) == []
+    assert _rules("projects/a/main.go", 'const o = "Force=true"\n') == []
+
+
+def test_argo_rules_are_keyed_by_the_object():
+    kept, hook = KEPT + SPEC, PLAIN + HOOK + SPEC
+    both = ["force-sync", "job-deadline"]
+    assert _new(JOB, kept, kept.replace("Replace=true,", "") + "status: {}\n") == []
+    assert ratchet.new_findings([(JOB, kept)], [("projects/b/job.yaml", kept)]) == []
+    assert _new(JOB, kept, kept.replace("svc-init", "svc-seed")) == both
+    assert _new(JOB, kept, kept + "---\n" + kept) == both
+    assert _new(JOB, hook, hook.replace("hook: Sync", "hook: PostSync")) == []
+    assert _new(JOB, kept, KEPT + HOOK + SPEC) == ["job-deadline"]
+    assert _new(JOB, kept, KEPT + HOOK + DEADLINE) == []
+
+
 # --- Python Session rules -------------------------------------------------
 
 PY = "projects/monolith/x/jobs.py"
@@ -341,14 +458,37 @@ def test_a_new_call_in_the_same_function_is_new():
     assert _new(PY, ASYNC_COMMIT, grown) == ["sync-session"]
 
 
+def git(*args):
+    subprocess.run(
+        ["git", "-c", "user.name=test", "-c", "user.email=test@example.org", *args],
+        check=True,
+    )
+
+
+def test_main_reports_argo_objects_and_reads_helm_templates(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    git("init", "-q")
+    git("commit", "-qm", "base", "--allow-empty")
+    (tmp_path / "_job.tpl").write_text(KEPT + SPEC)
+    (tmp_path / "hook.yaml").write_text("a: b\n---\n" + PLAIN + HOOK + SPEC)
+    allowed = PLAIN.replace(
+        "\n", "  # ratchet-allow: job-deadline (runs for days)\n", 1
+    )
+    (tmp_path / "allowed.yaml").write_text(allowed + SPEC)
+    git("add", ".")
+    git("commit", "-qm", "jobs")
+    assert ratchet.main(["HEAD~1"]) == 1
+    report = capsys.readouterr().err
+    assert "_job.tpl:6: [force-sync]" in report
+    assert "_job.tpl:1: [job-deadline]" in report
+    assert "hook.yaml:3: [job-deadline]" in report
+    assert "allowed.yaml" not in report
+
+
 def test_discovery_promotion_cannot_supply_replacement_key(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-
-    def git(*args):
-        subprocess.run(
-            ["git", "-c", "user.name=test", "-c", "user.email=test@example.org", *args],
-            check=True,
-        )
 
     git("init", "-q")
     files = tmp_path / "projects/factory/chart/files"
