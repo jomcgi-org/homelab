@@ -64,11 +64,15 @@ if [[ ! -x /usr/bin/homelab-gazelle || "$(cat "${stamp_file}" 2>/dev/null || tru
 		-- //bazel/tools/image:gazelle_tar_linux_amd64
 	mkdir -p "${tmp_gazelle}"
 	tar --no-same-owner -xf bazel-bin/bazel/tools/image/gazelle_tar_linux_amd64.tar -C "${tmp_gazelle}"
-	/usr/local/bin/bazel \
+	gazelle_pid="$(cat "${gazelle_out}"/*/server/server.pid.txt 2>/dev/null || true)"
+	timeout 15 /usr/local/bin/bazel \
 		--nohome_rc \
 		--install_base="${install_base}" \
 		"--output_user_root=${gazelle_out}" \
 		shutdown || true
+	if [[ -n "${gazelle_pid}" ]]; then
+		kill -9 "${gazelle_pid}" 2>/dev/null || true
+	fi
 	rm -rf "${gazelle_out}" bazel-bin bazel-out bazel-testlogs bazel-ws
 	install -m 0755 "${tmp_gazelle}/usr/bin/homelab-gazelle" /usr/bin/homelab-gazelle
 	rm -rf "${tmp_gazelle}"
@@ -121,7 +125,8 @@ elif [[ "${warm_rc}" -ne 0 ]]; then
 fi
 
 # ---- 5. Record warm Skyframe JVM metadata for PR runner verification -----
+rm -rf "${out_root}"/*/sandbox
 server_pid="$("${bazel_cmd[@]}" info server_pid | tail -n 1 | tr -d '[:space:]')"
 printf '%s\n' "${server_pid}" >"${out_root}/.seed-server-pid"
 printf '%s\n' "${target_rev}" >"${out_root}/.seed-commit"
-du -sh "${out_root}" "${out_root}"/* "${out_root}"/*/* 2>/dev/null | sort -h | tail -n 15 || true
+du -h --max-depth=3 "${out_root}" 2>/dev/null | sort -h | tail -n 25 || true
