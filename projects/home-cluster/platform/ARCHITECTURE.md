@@ -38,7 +38,7 @@ CI writes the published OCI chart version to the [software-factory Application](
 
 ## 5. Storage
 
-CloudNativePG manages the factory, Temporal, Authentik and [Grimoire](../../grimoire/data/resources/database.yaml) databases. The primary Garage stores workload objects and PostgreSQL archives with two copies on the home nodes, so those archives share the cluster's failure domain. A second, one-copy snapshot Garage (`garage-snapshots`) on agent nodes stores Substrate actor snapshots and gVisor builds. [NativeLink](nativelink/) runs a disk-bounded Bazel RBE CAS (16 GiB LZ4), Action Cache (1 GiB) and Ubuntu 22.04 worker pool on agent nodes under Cilium default-deny. [Factory storage and recovery](../ARCHITECTURE.md#state-and-recovery)
+CloudNativePG manages the factory, Temporal, Authentik and [Grimoire](../../grimoire/data/resources/database.yaml) databases. Both Garage clusters (`garage` for workload objects and PostgreSQL archives, and `garage-snapshots` for Substrate actor snapshots and gVisor builds) run centralized on `storage-1` at RF=1 (`metadata_fsync` and `data_fsync` enabled; HOME-2588). [NativeLink](nativelink/) runs a disk-bounded Bazel RBE CAS (16 GiB LZ4), Action Cache (1 GiB) and Ubuntu 22.04 worker pool on agent nodes under Cilium default-deny. [Factory storage and recovery](../ARCHITECTURE.md#state-and-recovery)
 
 ## 6. Scheduling and capacity
 

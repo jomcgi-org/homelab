@@ -9,12 +9,11 @@
 
 ## Check membership and layout
 
-List the pods, then run Garage's status command on a running pod. Substitute
-that pod's name if `garage-0` is down.
+List the pod, then run Garage's status command on `garage-s3-0`.
 
 ```bash
 kubectl -n garage get pods -o wide
-kubectl -n garage exec garage-0 -- /garage -c /etc/garage/garage.toml status
+kubectl -n garage exec garage-s3-0 -- /garage -c /etc/garage/garage.toml status
 ```
 
 Compare the connected node IDs with the assigned roles. For a temporary
@@ -30,8 +29,8 @@ or more restarts in 24 hours.
 Inspect the previous container logs and last termination state:
 
 ```bash
-kubectl -n garage describe pod garage-1
-kubectl -n garage logs --previous garage-1
+kubectl -n garage describe pod garage-s3-0
+kubectl -n garage logs --previous garage-s3-0
 ```
 
 If the pod exits with SIGSEGV (exit code 139) or LMDB errors (`MDB_BAD_DBI`,
@@ -56,7 +55,7 @@ errored-block count returns to zero after recovery:
 
 ```bash
 kubectl -n garage logs job/$(kubectl -n garage get jobs -o name | grep bootstrap- | tail -1 | cut -d/ -f2)
-kubectl -n garage exec garage-0 -- /garage -c /etc/garage/garage.toml block list-errors
+kubectl -n garage exec garage-s3-0 -- /garage -c /etc/garage/garage.toml block list-errors
 ```
 
 If a node permanently lost its metadata volume and returned with a new ID,

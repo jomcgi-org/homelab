@@ -870,7 +870,7 @@ For node loss, unhealthy membership, or resync errors, see the
 [Garage alert runbook](platform/prometheus/resources/rules/garage.md).
 
 ```bash
-KUBECONFIG=~/.kube/factory.yaml kubectl -n garage exec garage-0 -- /garage -c /etc/garage/garage.toml status
+KUBECONFIG=~/.kube/factory.yaml kubectl -n garage exec garage-s3-0 -- /garage -c /etc/garage/garage.toml status
 job=$(KUBECONFIG=~/.kube/factory.yaml kubectl -n garage get jobs -o json | python3 -c '
 import json, sys
 jobs = [j["metadata"] for j in json.load(sys.stdin)["items"]
@@ -979,7 +979,7 @@ flowchart LR
 Check the snapshot Garage:
 
 ```bash
-kubectl -n garage-snapshots exec garage-0 -- /garage -c /etc/garage/garage.toml status
+kubectl -n garage-snapshots exec garage-s3-0 -- /garage -c /etc/garage/garage.toml status
 kubectl -n garage-snapshots logs job/garage-bootstrap
 kubectl -n ate-system get secret ate-snapshots-rf1-s3 -o jsonpath='{.data.AWS_ENDPOINT_URL}' | base64 -d
 ```

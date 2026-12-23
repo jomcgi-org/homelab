@@ -30,7 +30,6 @@ import os
 from pathlib import Path
 import re
 import secrets
-import shlex
 import ssl
 import sys
 import time
@@ -44,7 +43,6 @@ NAMESPACE = "garage"
 SECRETS = "garage-storage-secrets"
 ADMIN = os.environ.get("GARAGE_ADMIN_URL", "http://garage-admin.garage.svc:3903")
 S3_ENDPOINT = "http://garage.garage.svc:3900"
-S3_DATA_ENDPOINT = ""
 REGION = "garage"
 
 # Single-node RF=1 Garage on the dedicated storage node (storage-1, HOME-2588).
@@ -52,7 +50,6 @@ POD_PREFIX = "garage-s3"
 NODES = 1
 QUORUM = 1
 CAPACITY = 1500 * 10**9  # bytes; used for layout capacity, not enforced
-READ_ONLY_SECRETS = False
 
 BUCKETS = [
     "factory-itsaplan",
@@ -307,49 +304,6 @@ PROFILES = {
         # These are the live snapshots: nothing here is retired.
         "RETIRED": {},
     },
-    # Single-node RF=1 staging profile on the dedicated storage node for the
-    # main Garage namespace (garage-storage.yaml). Imports every existing
-    # consumer key without altering any consumer Secret.
-    "storage": {
-        "NAMESPACE": "garage",
-        "SECRETS": "garage-storage-secrets",
-        "ADMIN": "http://garage-storage-admin.garage.svc:3903",
-        "S3_ENDPOINT": "http://garage.garage.svc:3900",
-        "S3_DATA_ENDPOINT": "http://garage-storage.garage.svc:3900",
-        "POD_PREFIX": "garage-storage",
-        "NODES": 1,
-        "QUORUM": 1,
-        "CAPACITY": 1500 * 10**9,
-        "READ_ONLY_SECRETS": True,
-        "SWEEP": False,
-        "RETIRED": {},
-    },
-    # Single-node RF=1 staging profile on the dedicated storage node for the
-    # snapshot Garage namespace (garage-storage.yaml).
-    "snapshots-storage": {
-        "NAMESPACE": "garage-snapshots",
-        "SECRETS": "garage-storage-secrets",
-        "ADMIN": "http://garage-storage-admin.garage-snapshots.svc:3903",
-        "S3_ENDPOINT": "http://garage.garage-snapshots.svc:3900",
-        "S3_DATA_ENDPOINT": "http://garage-storage.garage-snapshots.svc:3900",
-        "POD_PREFIX": "garage-storage",
-        "NODES": 1,
-        "QUORUM": 1,
-        "CAPACITY": 500 * 10**9,
-        "BUCKETS": ["ate-snapshots"],
-        "GRANTS": [("ate-snapshots", "ate-system", "ate-snapshots-rf1-s3")],
-        "WEBSITES": {},
-        "LIFECYCLE": {
-            "ate-snapshots": (
-                1,
-                [f"{ns}/atespaces/{ns}/actors/" for ns in SNAPSHOT_BINDINGS],
-            )
-        },
-        "CLAIMS": False,
-        "SWEEP": False,
-        "RETIRED": {},
-        "READ_ONLY_SECRETS": True,
-    },
 }
 
 
@@ -397,7 +351,7 @@ def s3_signed(method, path, query, headers, body, key_id, secret, now=None):
     now = now or datetime.datetime.now(datetime.timezone.utc)
     amz_date = now.strftime("%Y%m%dT%H%M%SZ")
     digest = hashlib.sha256(body).hexdigest()
-    host = urllib.parse.urlsplit(S3_DATA_ENDPOINT or S3_ENDPOINT).netloc
+    host = urllib.parse.urlsplit(S3_ENDPOINT).netloc
     headers = {k.lower(): v for k, v in headers.items()}
     headers.update({"x-amz-content-sha256": digest, "x-amz-date": amz_date})
     signed = sorted([*headers, "host"])
@@ -448,11 +402,7 @@ def s3(method, path, query, body, key_id, secret, headers=None):
     headers, canonical_query = s3_signed(
         method, path, query, headers or {}, body, key_id, secret
     )
-    url = (
-        (S3_DATA_ENDPOINT or S3_ENDPOINT)
-        + path
-        + ("?" + canonical_query if canonical_query else "")
-    )
+    url = S3_ENDPOINT + path + ("?" + canonical_query if canonical_query else "")
     req = urllib.request.Request(url, method=method, data=body or None, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
@@ -932,9 +882,6 @@ def ensure_grant(bucket_id, bucket, namespace, name, access="readwrite"):
     if "AWS_ACCESS_KEY_ID" in data and "AWS_SECRET_ACCESS_KEY" in data:
         key_id = unb64(data["AWS_ACCESS_KEY_ID"])
         key_secret = unb64(data["AWS_SECRET_ACCESS_KEY"])
-    elif READ_ONLY_SECRETS:
-        print(f"{namespace}/{name} has no credentials yet; skipping {bucket}")
-        return
     else:
         key_id = "GK" + secrets.token_hex(12)
         key_secret = secrets.token_hex(32)
@@ -945,7 +892,7 @@ def ensure_grant(bucket_id, bucket, namespace, name, access="readwrite"):
         "AWS_REGION": b64(REGION),
         "BUCKET": b64(bucket),
     }
-    if not READ_ONLY_SECRETS and any(data.get(k) != v for k, v in want.items()):
+    if any(data.get(k) != v for k, v in want.items()):
         data.update(want)
         secret["data"] = data
         # Written before the key exists in Garage, so a failure in between
@@ -1227,145 +1174,5 @@ def bootstrap():
         raise SystemExit(f"grants failed: {', '.join(failed)}")
 
 
-def _create_migrate_key(admin_url, token, name, expires_iso):
-    for key in _garage_call(admin_url, token, "GET", "ListKeys") or []:
-        if key.get("name") == name:
-            _garage_call(
-                admin_url,
-                token,
-                "POST",
-                "DeleteKey",
-                query={"id": key["id"]},
-                missing_ok=True,
-            )
-    return _garage_call(
-        admin_url,
-        token,
-        "POST",
-        "CreateKey",
-        {"name": name, "expiration": expires_iso},
-    )
-
-
-def migrate_keys():
-    """Mint short-lived migration keys on source (read-only) and target
-    (readwrite) Garages, ensure every source bucket exists on target, and write
-    an rclone env file."""
-    src_url = os.environ["SOURCE_ADMIN_URL"]
-    src_token = os.environ["SOURCE_ADMIN_TOKEN"]
-    dst_url = os.environ["TARGET_ADMIN_URL"]
-    dst_token = os.environ["TARGET_ADMIN_TOKEN"]
-    cutover_url = os.environ.get("CUTOVER_ADMIN_URL", src_url)
-    env_path = Path(os.environ.get("MIGRATE_ENV_PATH", "/work/keys.env"))
-
-    # Idempotency and retry-recovery guard: once wave -1 has scaled the old
-    # StatefulSet/garage to 0 (or deleted it), the final delta copy already
-    # succeeded. Checking the StatefulSet directly ensures a sync retry after
-    # wave -1 (even before garage-s3-0 is ready) skips cleanly and reaches
-    # wave 1 instead of blocking on a missing source pod.
-    old_sts = k8s("GET", f"/apis/apps/v1/namespaces/{NAMESPACE}/statefulsets/garage")
-    if old_sts is None or (old_sts.get("spec") or {}).get("replicas", 1) == 0:
-        env_path.write_text("SKIP=1\n")
-        print(f"old {NAMESPACE}/garage scaled to 0; skipping delta copy")
-        return
-
-    try:
-        _garage_call(cutover_url, dst_token, "GET", "GetClusterHealth")
-        env_path.write_text("SKIP=1\n")
-        print("cutover already complete; skipping delta copy")
-        return
-    except (SystemExit, urllib.error.URLError, OSError):
-        pass
-
-    src_buckets = []
-    for entry in _garage_call(src_url, src_token, "GET", "ListBuckets") or []:
-        aliases = entry.get("globalAliases") or []
-        if aliases:
-            src_buckets.append((aliases[0], entry["id"]))
-    src_buckets.sort()
-    if not src_buckets:
-        raise SystemExit("no source buckets found to migrate")
-
-    expires = (
-        datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=2)
-    ).strftime("%Y-%m-%dT%H:%M:%SZ")
-    src_key = _create_migrate_key(src_url, src_token, "garage-migrate-src", expires)
-    dst_key = _create_migrate_key(dst_url, dst_token, "garage-migrate-dst", expires)
-
-    for alias, src_id in src_buckets:
-        dst_info = _garage_call(
-            dst_url,
-            dst_token,
-            "GET",
-            "GetBucketInfo",
-            query={"globalAlias": alias},
-            missing_ok=True,
-        )
-        if dst_info is None:
-            dst_info = _garage_call(
-                dst_url, dst_token, "POST", "CreateBucket", {"globalAlias": alias}
-            )
-            print(f"created target bucket {alias}")
-        _garage_call(
-            src_url,
-            src_token,
-            "POST",
-            "AllowBucketKey",
-            {
-                "bucketId": src_id,
-                "accessKeyId": src_key["accessKeyId"],
-                "permissions": {"read": True, "write": False, "owner": False},
-            },
-        )
-        _garage_call(
-            dst_url,
-            dst_token,
-            "POST",
-            "AllowBucketKey",
-            {
-                "bucketId": dst_info["id"],
-                "accessKeyId": dst_key["accessKeyId"],
-                "permissions": {"read": True, "write": True, "owner": False},
-            },
-        )
-
-    names = " ".join(alias for alias, _ in src_buckets)
-    lines = [
-        f"export RCLONE_CONFIG_SRC_ACCESS_KEY_ID={shlex.quote(src_key['accessKeyId'])}",
-        f"export RCLONE_CONFIG_SRC_SECRET_ACCESS_KEY={shlex.quote(src_key['secretAccessKey'])}",
-        f"export RCLONE_CONFIG_DST_ACCESS_KEY_ID={shlex.quote(dst_key['accessKeyId'])}",
-        f"export RCLONE_CONFIG_DST_SECRET_ACCESS_KEY={shlex.quote(dst_key['secretAccessKey'])}",
-        f"BUCKETS={shlex.quote(names)}",
-    ]
-    env_path.write_text("\n".join(lines) + "\n")
-    propagate = float(os.environ.get("GARAGE_KEY_PROPAGATE_SECONDS", "3"))
-    if propagate > 0:
-        time.sleep(propagate)
-    print(f"prepared migration keys for {len(src_buckets)} bucket(s): {names}")
-
-
-def wait_stopped():
-    """Wait until the staging Garage pod is fully gone (404) so no two pods
-    open the same local-path LMDB volume concurrently."""
-    pod_name = os.environ.get("WAIT_POD_NAME", "garage-storage-0")
-    poll = float(os.environ.get("WAIT_POLL_SECONDS", "2"))
-    timeout = float(os.environ.get("WAIT_TIMEOUT_SECONDS", "180"))
-    deadline = time.monotonic() + timeout
-    path = f"/api/v1/namespaces/{NAMESPACE}/pods/{pod_name}"
-    while True:
-        if k8s("GET", path) is None:
-            print(f"{NAMESPACE}/{pod_name} is gone")
-            return
-        if time.monotonic() > deadline:
-            raise SystemExit(f"{NAMESPACE}/{pod_name} still exists after {timeout}s")
-        print(f"waiting for {NAMESPACE}/{pod_name} to terminate")
-        time.sleep(poll)
-
-
 if __name__ == "__main__":
-    {
-        "secrets": ensure_secrets,
-        "bootstrap": bootstrap,
-        "migrate-keys": migrate_keys,
-        "wait-stopped": wait_stopped,
-    }[sys.argv[1]]()
+    {"secrets": ensure_secrets, "bootstrap": bootstrap}[sys.argv[1]]()

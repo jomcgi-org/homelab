@@ -14,17 +14,12 @@ resources:
   - reference-grant.yaml
   - garage-snapshots.yaml
   - garage-snapshots-network-policy.yaml
-  - garage-storage.yaml
-  - garage-storage-network-policy.yaml
 
 configMapGenerator:
   - name: garage-config
     namespace: garage
     files:
       - garage.toml
-    options:
-      annotations:
-        argocd.argoproj.io/sync-wave: "-3"
   - name: garage-init
     namespace: garage
     files:
@@ -32,32 +27,15 @@ configMapGenerator:
       - bucket-owners.json
     options:
       annotations:
-        argocd.argoproj.io/sync-wave: "-3"
+        argocd.argoproj.io/sync-wave: "-2"
   - name: garage-config
     namespace: garage-snapshots
     files:
       - garage.toml=garage-snapshots.toml
-    options:
-      annotations:
-        argocd.argoproj.io/sync-wave: "-3"
-  - name: garage-storage-config
-    namespace: garage
-    files:
-      - garage.toml=garage-storage.toml
-    options:
-      annotations:
-        argocd.argoproj.io/sync-wave: "-3"
-  - name: garage-storage-config
-    namespace: garage-snapshots
-    files:
-      - garage.toml=garage-snapshots-storage.toml
-    options:
-      annotations:
-        argocd.argoproj.io/sync-wave: "-3"
   - name: garage-init
     namespace: garage-snapshots
     files:
       - garage_init.py
     options:
       annotations:
-        argocd.argoproj.io/sync-wave: "-3"
+        argocd.argoproj.io/sync-wave: "-2"

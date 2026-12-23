@@ -3,9 +3,11 @@
 metadata_dir = "/var/lib/garage/meta"
 data_dir = "/var/lib/garage/data"
 db_engine = "lmdb"
-# Fsync LMDB metadata commits so an unclean node reboot or power loss does not
-# corrupt db.lmdb and trigger SIGSEGVs during metadata snapshots.
+# Fsync LMDB metadata and data blocks so an unclean node reboot or power loss
+# does not corrupt db.lmdb or acknowledge an RF=1 PUT (such as a CNPG WAL
+# archive) before the block reaches disk.
 metadata_fsync = true
+data_fsync = true
 # Snapshot the metadata database daily, so a corrupted LMDB can be restored
 # from the node's own copy instead of a full resync from its peers.
 metadata_auto_snapshot_interval = "24h"

@@ -74,20 +74,20 @@ flowchart TD
   API[Kubernetes API] -->|stores state| E[Embedded etcd on three servers]
   E -->|every six hours| S[Local etcd snapshots on each server]
   Apps[Factory, Temporal, Authentik and Grimoire] -->|SQL| PG[CloudNativePG instances on node-local volumes]
-  PG -->|continuous WAL and daily base backups| Garage[Garage on three node-local disks]
+  PG -->|continuous WAL and daily base backups| Garage[Garage RF=1 on storage-1]
   Objects[Workload objects] -->|S3| Garage
-  Snapshots[Substrate actor snapshots] -->|S3| SnapGarage[Snapshot Garage: one copy on the agent nodes' local disks]
+  Snapshots[Substrate actor snapshots] -->|S3| SnapGarage[Snapshot Garage RF=1 on storage-1]
   Substrate[Substrate control plane] -->|SQL| Local[PostgreSQL on one node-local volume]
 ```
 
 Each server retains 20 etcd snapshots. Recovery of encrypted cluster state also requires the server token.
 
-- **Objects.** Garage keeps two copies of each object across the three nodes ([decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-1172#comment-18606)). Since 2026-12-09 it runs in `consistent` mode with `metadata_fsync = true` ([change](https://github.com/jomcgi-org/homelab/commit/88c833d38c756bdfcde4f45e965321902d6bff07)). While one node is down, reads continue, and writes to the partitions on that node must wait until it returns. The database archives stop for that time (HOME-2558).
+- **Objects.** Garage runs centralized on `storage-1` (`factory.jomcgi.dev/storage=true`) at `replication_factor = 1` in `consistent` mode with `metadata_fsync = true` and `data_fsync = true` (HOME-2588). While `storage-1` is down, S3 reads and writes (including database WAL archiving) wait until it returns.
 - **Databases.** CloudNativePG runs `factory-db`, `temporal-db` and `authentik-pg` with two instances, and [`grimoire`](../grimoire/data/resources/database.yaml) with one. Each database has its own Garage bucket, which keeps the archives of three days.
 - **Backup copy.** Losing the whole cluster can take both the databases and these archives. The daily copy to Cloudflare R2 is `staged off`, and it leaves out `grimoire` ([backup mirror](platform/backup-mirror/)).
 - **Substrate.** Its database has one volume on one node and no archive. If that volume is lost, its actors, templates and atespaces are lost too.
 
-Substrate's actor snapshots go to a second Garage in the `garage-snapshots` namespace, with one copy of each object (`replication_factor = 1`). Its layout spreads the objects over the agent nodes. Garage's replication factor applies to a whole cluster, so the two-copy Garage keeps every other bucket. The Bazel runner pool writes almost all snapshots, and its tag refresh Job keeps the last two tags. The one-day lifecycle rule of factory v1 stays on two actor prefixes that no program writes now. The bucket also holds the gVisor fork build that some pools run. [Snapshot store](README.md#snapshot-store) · [Decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-136)
+Substrate's actor snapshots go to a second RF=1 Garage in the `garage-snapshots` namespace on `storage-1`, keeping heavy snapshot writes isolated from durable buckets and off the etcd server disks (HOME-136, HOME-2588). The Bazel runner pool writes almost all snapshots, and its tag refresh Job keeps the last two tags. The one-day lifecycle rule of factory v1 stays on two actor prefixes that no program writes now. The bucket also holds the gVisor fork build that some pools run. [Snapshot store](README.md#snapshot-store) · [Decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-136)
 
 **Why.** On 2026-12-03, Garage's second copy of snapshot writes (about 21 MB/s) and a PostgreSQL replica catch-up saturated one node's NVMe and stalled its kubelet. A second copy protects only against node loss, and a lost object is cheap. The Bazel runner pool can make a new snapshot from its seed image. An ArgoCD sync of Substrate stages the fork build again. A factory turn needs no snapshot, because `factory-artifacts` keeps its CLI session in the main Garage ([session resume](../factory/v2-architecture.md#session-resume)).
 
