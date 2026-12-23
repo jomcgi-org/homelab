@@ -8,16 +8,16 @@ CronJobs in namespace `renovate`. The factory has no Argo Workflows.
 | CronJob | Runs (America/Vancouver) | Work |
 | --- | --- | --- |
 | `renovate` | each hour | Scans the repository and opens dependency PRs. |
-| `renovate-apko-lock-maintenance` | Monday at 01:00 | Refreshes every `apko.lock.json` in one PR. |
+| `renovate-apko-lock-maintenance` | Monday at 01:00, or up to 3 days later after an outage | Refreshes every `apko.lock.json` in one PR. |
 
 Both open their PRs as `jomcgi-factory-renovate[bot]`, and the factory reviewer
 reviews them. `suspend: true` in `values-factory.yaml` stops a schedule.
 HOME-878 moves the scan to a scheduled BuildBuddy action.
 
 Manual runs on 2026-11-15 verified the App's authentication, the bot authorship
-and verified commits (#8075). The weekly job is on since 2026-12-19, and its
-first run is due on 2026-12-28. After that run, check the Job and its PR, or its
-log line `apko pins are current` (HOME-1197).
+and verified commits (#8075). The weekly job is on since 2026-12-19, but the
+cluster was down when its first run was due. After the first run, check the Job
+and its PR, or its log line `apko pins are current` (HOME-1197).
 
 ## GitHub credential
 
