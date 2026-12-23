@@ -4,6 +4,19 @@
 defaultAgentId: t3-operator/t3-operator
 temporalNamespace: factory
 
+# Only the operator workstation has the directory of the bridge socket. It is the one control-plane
+# node without factory.jomcgi.dev/agents (projects/home-cluster/nodes/k3s-agent-pool.yaml). A storage
+# node has neither label.
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
+            - key: factory.jomcgi.dev/agents
+              operator: DoesNotExist
+
 artifacts:
   enabled: true
   namespace: factory
