@@ -94,7 +94,7 @@ warm_rc=0
 	--repo_contents_cache= \
 	--test_output=errors \
 	--test_summary=short \
-	--test_tag_filters=-no-remote-exec,-manual \
+	--test_tag_filters=-no-remote-exec,-manual,-no-nativelink \
 	-- \
 	//projects/... \
 	//bazel/... \

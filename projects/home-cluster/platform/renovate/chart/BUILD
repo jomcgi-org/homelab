@@ -46,6 +46,8 @@ sh_test(
         # The Renovate image runs as UID 12021 and writes fixtures to TEST_TMPDIR.
         "test.nonroot-workspace": "true",
     },
+    # Custom container-image is not offered by the single-image NativeLink worker pool.
+    tags = ["no-nativelink"],
 )
 
 # Policy fixtures include the rendered maintenance assets and real Node publisher.
