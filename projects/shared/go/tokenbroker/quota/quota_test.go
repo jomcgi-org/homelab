@@ -688,3 +688,90 @@ func TestConflictRetryLimitKeepsCommittedReading(t *testing.T) {
 		t.Fatalf("last retry did not persist candidate: %+v", got)
 	}
 }
+
+// heldPersistence holds each write until the test lets it go.
+type heldPersistence struct {
+	*memoryPersistence
+	arrived, release chan struct{}
+}
+
+func (p *heldPersistence) CompareAndSwap(revision string, data []byte) (string, error) {
+	p.arrived <- struct{}{}
+	<-p.release
+	return p.memoryPersistence.CompareAndSwap(revision, data)
+}
+
+func reading(at time.Time, status string) Observation {
+	return Observation{ObservedAt: at.Format(time.RFC3339), Status: status}
+}
+
+// The relay reads the store for each model call, and Prometheus for each
+// scrape. A slow API server must not hold them.
+func TestReadersDoNotWaitForAWrite(t *testing.T) {
+	now := time.Now().UTC()
+	held := &heldPersistence{&memoryPersistence{}, make(chan struct{}), make(chan struct{})}
+	store, err := NewPersistentStore(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"warning", "rejected"} {
+		before := [3]string{store.GetGrant("g").Status, store.Get("codex").Status, store.GrantPlan("g", "account")}
+		now = now.Add(time.Second)
+		obs := reading(now, status)
+		obs.PlanType = status + " plan"
+		written := make(chan error)
+		go func() { written <- store.PutAccountGrant("g", "codex", "account", obs, now) }()
+		<-held.arrived
+		during := make(chan [3]string)
+		go func() {
+			during <- [3]string{store.Grants()["g"].Status, store.Get("codex").Status, store.GrantPlan("g", "account")}
+		}()
+		select {
+		case got := <-during:
+			if got != before {
+				t.Errorf("read %q during the write, want the committed %q", got, before)
+			}
+			held.release <- struct{}{}
+		case <-time.After(5 * time.Second):
+			t.Error("a read waits for the write")
+			held.release <- struct{}{}
+			<-during
+		}
+		if err := <-written; err != nil {
+			t.Fatal(err)
+		}
+		if got := [3]string{store.GetGrant("g").Status, store.Get("codex").Status, store.GrantPlan("g", "account")}; got != [3]string{status, status, status + " plan"} {
+			t.Fatalf("read %q after the write of %q", got, status)
+		}
+	}
+}
+
+// Two writes at a time could publish the older state last.
+func TestWritesWaitForEachOther(t *testing.T) {
+	now := time.Now().UTC()
+	held := &heldPersistence{&memoryPersistence{}, make(chan struct{}), make(chan struct{})}
+	store, err := NewPersistentStore(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const writers = 4
+	written := make(chan error)
+	for i := range writers {
+		go func() { written <- store.PutGrant(strconv.Itoa(i), "codex", reading(now, "allowed"), now) }()
+	}
+	for range writers {
+		<-held.arrived
+		select {
+		case <-held.arrived:
+			t.Fatal("a write started before the previous one ended")
+		case <-time.After(20 * time.Millisecond):
+		}
+		held.release <- struct{}{}
+		if err := <-written; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := len(store.Grants()); got != writers {
+		t.Fatalf("%d grants after %d writes", got, writers)
+	}
+}

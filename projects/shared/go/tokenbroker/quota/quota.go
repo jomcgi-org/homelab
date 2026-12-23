@@ -143,15 +143,22 @@ type persistedState struct {
 // for each grant that reported one. A persistent Store publishes a mutation to
 // memory only after the durable compare-and-swap succeeds.
 type Store struct {
-	mu          sync.RWMutex
-	state       persistedState
 	persistence Persistence
-	revision    string
+	// keepCommitted keeps state readable after a failed write or reload.
+	keepCommitted bool
+
+	// writing allows one write at a time. Only the writer changes the fields
+	// below it.
+	writing  sync.Mutex
+	revision string
+
+	// mu guards what readers see. It is never held during persistence calls,
+	// so a slow API server stops no reader.
+	mu    sync.RWMutex
+	state persistedState
 	// readable is false after a detected storage failure. state is retained
 	// privately so recovery cannot roll durable ordering backward.
 	readable bool
-	// keepCommitted keeps state readable after a failed write or reload.
-	keepCommitted bool
 }
 
 // StoreOption configures a persistent store.
@@ -245,8 +252,8 @@ func (s *Store) put(grant, provider, account string, obs Observation, receivedAt
 		return errors.New("invalid quota observation")
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.writing.Lock()
+	defer s.writing.Unlock()
 	for attempts := 0; attempts < 5; attempts++ {
 		next := cloneState(s.state)
 		changed := false
@@ -270,60 +277,65 @@ func (s *Store) put(grant, provider, account string, obs Observation, receivedAt
 			return nil
 		}
 		if s.persistence == nil {
-			s.state = next
-			s.readable = true
+			s.publish(next)
 			return nil
 		}
 		encoded, err := json.Marshal(next)
 		if err != nil {
-			s.markUnavailableLocked()
+			s.markUnavailable()
 			return fmt.Errorf("encode quota state: %w", err)
 		}
 		revision, err := s.persistence.CompareAndSwap(s.revision, encoded)
 		if err == nil {
-			s.state = next
 			s.revision = revision
-			s.readable = true
+			s.publish(next)
 			return nil
 		}
 		if !errors.Is(err, ErrPersistenceConflict) {
 			// If the write did land, the next compare-and-swap conflicts and
 			// reloads it.
-			s.writeFailedLocked()
+			s.writeFailed()
 			return fmt.Errorf("persist quota state: %w", err)
 		}
 		data, revision, loadErr := s.persistence.Load()
 		if loadErr != nil {
-			s.writeFailedLocked()
+			s.writeFailed()
 			return fmt.Errorf("reload quota state after conflict: %w", loadErr)
 		}
+		s.revision = revision
 		reloaded := emptyState()
 		if len(data) != 0 {
 			reloaded, loadErr = decodeState(data)
 			if loadErr != nil {
-				s.markUnavailableLocked()
-				s.revision = revision
+				s.markUnavailable()
 				return fmt.Errorf("decode quota state after conflict: %w", loadErr)
 			}
 		}
-		s.state = reloaded
-		s.revision = revision
-		s.readable = true
+		s.publish(reloaded)
 	}
-	s.writeFailedLocked()
+	s.writeFailed()
 	return errors.New("persist quota state: compare-and-swap retries exhausted")
 }
 
-func (s *Store) markUnavailableLocked() {
+// publish shows readers a committed state.
+func (s *Store) publish(state persistedState) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state, s.readable = state, true
+}
+
+func (s *Store) markUnavailable() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.readable = false
 }
 
-// writeFailedLocked records a failed write or reload: the candidate is not
+// writeFailed records a failed write or reload: the candidate is not
 // published, and the committed state stays readable only when the store
 // keeps it.
-func (s *Store) writeFailedLocked() {
+func (s *Store) writeFailed() {
 	if !s.keepCommitted {
-		s.markUnavailableLocked()
+		s.markUnavailable()
 	}
 }
 

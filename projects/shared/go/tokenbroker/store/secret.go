@@ -50,7 +50,8 @@ type SecretStore struct {
 // broker. The factory broker sets its own NamePrefix.
 const DefaultSecretPrefix = "embervm-oauth-grant-"
 
-// RequestTimeout bounds each grant read or read/update operation.
+// RequestTimeout bounds each read or read/update operation on a grant Secret or
+// the quota ConfigMap.
 const RequestTimeout = 10 * time.Second
 
 // CompareGrantVersion orders logins first, then rotations within a login.

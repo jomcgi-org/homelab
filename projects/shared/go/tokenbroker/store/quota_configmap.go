@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 
@@ -22,18 +23,18 @@ type QuotaStateStore struct {
 	Context   context.Context
 }
 
-func (s *QuotaStateStore) ctx() context.Context {
-	if s.Context != nil {
-		return s.Context
-	}
-	return context.Background()
+// bound limits one Load or CompareAndSwap to RequestTimeout.
+func (s *QuotaStateStore) bound() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(cmp.Or(s.Context, context.Background()), RequestTimeout)
 }
 
 // Load returns a missing data key as an empty snapshot. A missing ConfigMap is
 // an availability failure because the chart owns object creation and RBAC does
 // not permit the broker to create arbitrary ConfigMaps.
 func (s *QuotaStateStore) Load() ([]byte, string, error) {
-	configMap, err := s.Client.CoreV1().ConfigMaps(s.Namespace).Get(s.ctx(), s.Name, metav1.GetOptions{})
+	ctx, cancel := s.bound()
+	defer cancel()
+	configMap, err := s.Client.CoreV1().ConfigMaps(s.Namespace).Get(ctx, s.Name, metav1.GetOptions{})
 	if err != nil {
 		return nil, "", err
 	}
@@ -44,8 +45,10 @@ func (s *QuotaStateStore) Load() ([]byte, string, error) {
 // CompareAndSwap replaces the dedicated state key only when resourceVersion
 // still matches the revision returned by Load.
 func (s *QuotaStateStore) CompareAndSwap(revision string, data []byte) (string, error) {
+	ctx, cancel := s.bound()
+	defer cancel()
 	configMaps := s.Client.CoreV1().ConfigMaps(s.Namespace)
-	configMap, err := configMaps.Get(s.ctx(), s.Name, metav1.GetOptions{})
+	configMap, err := configMaps.Get(ctx, s.Name, metav1.GetOptions{})
 	if err != nil {
 		return "", err
 	}
@@ -65,7 +68,7 @@ func (s *QuotaStateStore) CompareAndSwap(revision string, data []byte) (string, 
 	} else {
 		delete(configMap.Data, "plans.json")
 	}
-	updated, err := configMaps.Update(s.ctx(), configMap, metav1.UpdateOptions{})
+	updated, err := configMaps.Update(ctx, configMap, metav1.UpdateOptions{})
 	if apierrors.IsConflict(err) {
 		return "", quota.ErrPersistenceConflict
 	}
