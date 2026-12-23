@@ -487,6 +487,12 @@ type IssueReader interface {
 	GetIssueDetail(ctx context.Context, issueID int64) (*IssueDetail, error)
 }
 
+// IssueCompleter is optionally implemented by KeyedTrackerClient (such as
+// ItsaplanClient) to move a merged work item to Done and clear its delegate.
+type IssueCompleter interface {
+	CompleteIssue(ctx context.Context, projectKey string, issueID int64) error
+}
+
 // OpenPullLister is optionally implemented by AuthorGitHubClient (such as
 // HTTPGitHubClient) to list live open PRs for HOME-1741-1 blocker admission.
 type OpenPullLister interface {

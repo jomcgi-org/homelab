@@ -19,11 +19,12 @@ import (
 )
 
 type fakeWorkflowStarter struct {
-	signaled     []string
-	started      []string
-	already      map[string]bool
-	lastIn       any
-	runningCount int64
+	signaled      []string
+	started       []string
+	already       map[string]bool
+	lastIn        any
+	lastStartOpts client.StartWorkflowOptions
+	runningCount  int64
 }
 
 func (f *fakeWorkflowStarter) CountWorkflow(_ context.Context, _ *workflowservice.CountWorkflowExecutionsRequest) (*workflowservice.CountWorkflowExecutionsResponse, error) {
@@ -36,6 +37,7 @@ func (f *fakeWorkflowStarter) SignalWithStartWorkflow(_ context.Context, workflo
 }
 
 func (f *fakeWorkflowStarter) ExecuteWorkflow(_ context.Context, opts client.StartWorkflowOptions, _ any, args ...any) (client.WorkflowRun, error) {
+	f.lastStartOpts = opts
 	if f.already[opts.ID] {
 		return nil, serviceerror.NewWorkflowExecutionAlreadyStarted("already started", "", "")
 	}
@@ -195,6 +197,9 @@ func TestLiveItsaplanReconcilerDispatchesEligibleIssueWithR6Templates(t *testing
 	if wi.AuthorTemplate != "coder-v2-r8" || wi.AuthorModel != "gpt-6.3-astra" || wi.ReviewerTemplate != "reviewer-v2-claude-r8" || wi.BaseSHA != "deadbeef1234" {
 		t.Fatalf("unexpected WorkItemInput templates/base: %+v", wi)
 	}
+	if !wf.lastStartOpts.WorkflowExecutionErrorWhenAlreadyStarted {
+		t.Fatal("expected WorkflowExecutionErrorWhenAlreadyStarted=true so already-completed workflows do not starve dispatch")
+	}
 }
 
 func TestLiveItsaplanReconcilerPaginatesByReadyColumnFiltersCodingAgentAndCapsConcurrency(t *testing.T) {
@@ -247,13 +252,13 @@ func TestLiveItsaplanReconcilerPaginatesByReadyColumnFiltersCodingAgentAndCapsCo
 	if err != nil {
 		t.Fatalf("ReconcileItsaplan: %v", err)
 	}
-	if len(seenQueries) != 2 || seenQueries[0] != "columnId=2&limit=500" || seenQueries[1] != "columnId=3&limit=500" {
-		t.Fatalf("queries = %v, want [columnId=2&limit=500 columnId=3&limit=500]", seenQueries)
+	if len(seenQueries) != 1 || seenQueries[0] != "columnId=2&limit=500" {
+		t.Fatalf("queries = %v, want [columnId=2&limit=500] (In Progress excluded from auto-dispatch)", seenQueries)
 	}
 	if len(wf.started) != 1 || wf.started[0] != "wi/homelab/HOME/HOME-21" {
 		t.Fatalf("started = %v, want [wi/homelab/HOME/HOME-21] (Todo prioritized & non-coding agent skipped)", wf.started)
 	}
-	if res.ItemsCreated != 1 || res.ItemsProcessed != 3 {
+	if res.ItemsCreated != 1 || res.ItemsProcessed != 2 {
 		t.Fatalf("unexpected result: %+v", res)
 	}
 
@@ -314,6 +319,59 @@ func TestLiveItsaplanReconcilerSkipsHumanAssignedDeferredAndPrioritizesHigh(t *t
 		t.Fatalf("started = %v, want [wi/homelab/HOME/HOME-35 wi/homelab/HOME/HOME-34]", wf.started)
 	}
 	if res.ItemsCreated != 2 || res.ItemsSkipped != 4 {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+}
+
+func TestLiveItsaplanReconcilerSkipsOpenBlockersAndDispatchesCompletedBlocker(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "apiKey")
+	if err := os.WriteFile(keyFile, []byte("k-coord\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	trackerSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/projects/HOME":
+			_, _ = w.Write([]byte(`{
+				"columns":[
+					{"id":1,"name":"Backlog","stateType":"backlog"},
+					{"id":2,"name":"Todo","stateType":"unstarted"},
+					{"id":4,"name":"Done","stateType":"completed"},
+					{"id":5,"name":"Canceled","stateType":"canceled"}
+				],
+				"assignees":[{"userId":"agent-task","username":"task-agent","kind":"agent"}]
+			}`))
+		case "/projects/HOME/issues":
+			_, _ = w.Write([]byte(`[
+				{"id":40,"identifier":"HOME-40","title":"Blocked by open issue","columnId":2,"priority":"urgent","delegateUserId":"agent-task","labelIds":[]},
+				{"id":41,"identifier":"HOME-41","title":"Blocked by canceled issue","columnId":2,"priority":"high","delegateUserId":"agent-task","labelIds":[]},
+				{"id":42,"identifier":"HOME-42","title":"Blocked by completed issue","columnId":2,"priority":"medium","delegateUserId":"agent-task","labelIds":[]}
+			]`))
+		case "/issues/40":
+			_, _ = w.Write([]byte(`{"id":40,"links":[{"kind":"blocks","direction":"inward","issue":{"id":99,"columnId":2,"archived":false}}]}`))
+		case "/issues/41":
+			_, _ = w.Write([]byte(`{"id":41,"links":[{"kind":"blocks","direction":"inward","issue":{"id":98,"columnId":5,"archived":false}}]}`))
+		case "/issues/42":
+			_, _ = w.Write([]byte(`{"id":42,"links":[{"kind":"blocks","direction":"inward","issue":{"id":97,"columnId":4,"archived":false}}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer trackerSrv.Close()
+
+	wf := &fakeWorkflowStarter{}
+	rec := &liveItsaplanReconciler{
+		Tracker:    &liveItsaplanREST{BaseURL: trackerSrv.URL, APIKeyFile: keyFile},
+		Temporal:   wf,
+		MaxPerTick: 1,
+	}
+	res, err := rec.ReconcileItsaplan(context.Background(), "2026-12-23T00:30Z", "")
+	if err != nil {
+		t.Fatalf("ReconcileItsaplan: %v", err)
+	}
+	if len(wf.started) != 1 || wf.started[0] != "wi/homelab/HOME/HOME-42" {
+		t.Fatalf("started = %v, want [wi/homelab/HOME/HOME-42]", wf.started)
+	}
+	if res.ItemsCreated != 1 || res.ItemsSkipped != 2 {
 		t.Fatalf("unexpected result: %+v", res)
 	}
 }

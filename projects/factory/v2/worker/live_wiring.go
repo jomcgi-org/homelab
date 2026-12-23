@@ -328,8 +328,9 @@ func (r *liveGitHubReconciler) ReconcileGitHub(ctx context.Context, bucket, _ st
 
 type itsaplanProjectWire struct {
 	Columns []struct {
-		ID   int64  `json:"id"`
-		Name string `json:"name"`
+		ID        int64  `json:"id"`
+		Name      string `json:"name"`
+		StateType string `json:"stateType"`
 	} `json:"columns"`
 	Labels []struct {
 		ID   int64  `json:"id"`
@@ -556,24 +557,27 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 		return schedules.ControlPlanePassResult{}, err
 	}
 	readyColIDs := make(map[int64]bool)
-	var todoColIDs, inProgColIDs []int64
+	completedColIDs := make(map[int64]bool)
+	var todoColIDs []int64
 	for _, col := range proj.Columns {
 		norm := strings.ToLower(strings.TrimSpace(col.Name))
+		st := strings.ToLower(strings.TrimSpace(col.StateType))
+		if st == "completed" || norm == "done" || norm == "completed" {
+			completedColIDs[col.ID] = true
+		}
 		switch norm {
 		case "ready", "to do", "todo":
 			readyColIDs[col.ID] = true
 			todoColIDs = append(todoColIDs, col.ID)
-		case "in progress":
-			readyColIDs[col.ID] = true
-			inProgColIDs = append(inProgColIDs, col.ID)
 		}
 	}
-	orderedCols := append(todoColIDs, inProgColIDs...)
+	orderedCols := todoColIDs
 
 	// Fetch each ready column explicitly with limit=500 so itsaplan's default
-	// 50-row global page (mostly Done issues) never hides delegated Todo or
-	// In Progress work items. Sort each column by priority (urgent, high,
-	// medium, low, then unset) while preserving Todo-before-In-Progress order.
+	// 50-row global page (mostly Done issues) never hides delegated Todo work
+	// items. In Progress issues are excluded so already-merged parents waiting
+	// on Activate follow-ups or manually owned items do not re-dispatch. Sort
+	// each column by priority (urgent, high, medium, low, then unset).
 	var issues []itsaplanIssueWire
 	seenIssue := make(map[int64]bool)
 	if len(orderedCols) > 0 {
@@ -661,7 +665,7 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 	baseSHA := ""
 	dispatched := 0
 	var dispatchedKeys []string
-	var skippedHuman, skippedBlocked, skippedAlready int
+	var skippedHuman, skippedBlocked, skippedBlockedBy, skippedAlready int
 	for _, iss := range issues {
 		if iss.isArchived() || iss.DelegateUserID == nil || strings.TrimSpace(*iss.DelegateUserID) == "" {
 			res.ItemsSkipped++
@@ -687,6 +691,11 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 		}
 		if dispatched >= maxDispatch {
 			res.ItemsSkipped++
+			continue
+		}
+		if r.hasOpenBlocker(ctx, iss.ID, completedColIDs) {
+			res.ItemsSkipped++
+			skippedBlockedBy++
 			continue
 		}
 		if baseSHA == "" && r.GitHub != nil {
@@ -716,9 +725,10 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 			AllowedOperators: []string{"jomcgi"},
 		}
 		_, err := r.Temporal.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
-			ID:                    wfID,
-			TaskQueue:             string(roles.RoleAuthorRunner),
-			WorkflowIDReusePolicy: enumspb.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE_FAILED_ONLY,
+			ID:                                       wfID,
+			TaskQueue:                                string(roles.RoleAuthorRunner),
+			WorkflowIDReusePolicy:                    enumspb.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE_FAILED_ONLY,
+			WorkflowExecutionErrorWhenAlreadyStarted: true,
 		}, workflows.WorkItemWorkflow, in)
 		if err != nil {
 			var already *serviceerror.WorkflowExecutionAlreadyStarted
@@ -742,10 +752,49 @@ func (r *liveItsaplanReconciler) ReconcileItsaplan(ctx context.Context, bucket, 
 		"skipped", res.ItemsSkipped,
 		"skipped_human", skippedHuman,
 		"skipped_blocked", skippedBlocked,
+		"skipped_blocked_by", skippedBlockedBy,
 		"skipped_already_started", skippedAlready,
 		"dispatched", dispatchedKeys,
 	)
 	return res, nil
+}
+
+type itsaplanIssueLinkWire struct {
+	Kind      string `json:"kind"`
+	Direction string `json:"direction"`
+	Issue     *struct {
+		ID       int64 `json:"id"`
+		ColumnID int64 `json:"columnId"`
+		Archived bool  `json:"archived"`
+	} `json:"issue"`
+}
+
+func (r *liveItsaplanReconciler) hasOpenBlocker(ctx context.Context, issueID int64, completedColIDs map[int64]bool) bool {
+	if r.Tracker == nil || issueID <= 0 {
+		return false
+	}
+	var detail struct {
+		Links []itsaplanIssueLinkWire `json:"links"`
+	}
+	path := fmt.Sprintf("/issues/%d", issueID)
+	if err := r.Tracker.doJSON(ctx, http.MethodGet, path, nil, &detail); err != nil {
+		return false
+	}
+	for _, lk := range detail.Links {
+		kind := strings.ToLower(strings.TrimSpace(lk.Kind))
+		dir := strings.ToLower(strings.TrimSpace(lk.Direction))
+		isBlocker := (kind == "blocks" && dir == "inward") || (kind == "blocked_by" && dir != "inward")
+		if !isBlocker || lk.Issue == nil {
+			continue
+		}
+		if lk.Issue.Archived {
+			continue
+		}
+		if !completedColIDs[lk.Issue.ColumnID] {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *liveItsaplanReconciler) fetchMainSHA(ctx context.Context) (string, error) {
