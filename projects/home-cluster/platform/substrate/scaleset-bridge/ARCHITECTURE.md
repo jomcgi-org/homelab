@@ -11,7 +11,7 @@ flowchart LR
   GH["GitHub Actions scaleset"] -- "job demand" --> C["bazel-scaleset (ate-ci-runner)"]
   C -- "CreateActor, ResumeActor" --> API["ate API (ate-system)"]
   C -- "POST /dispatch (mTLS)" --> R["atenet-router"]
-  API --> WP["WorkerPool/bazel-rbe (2..8 across dedicated workers)"]
+  API --> WP["WorkerPool/bazel-rbe (2..7 across dedicated workers)"]
   R -- "mTLS CONNECT" --> PR["PR runner actor (untrusted)"]
   PR -- "gRPC :50051 (read-only AC, PR_SCHEDULER)" --> NL["nativelink (verified CAS + AC)"]
   TR["tag-refresh CronJob"] -- "PromQL pre-flight" --> PROM["prometheus-0 :9090"]
@@ -26,7 +26,7 @@ flowchart LR
 | Component | Namespace | Source | Role | Untrusted input | Credentials held |
 | --- | --- | --- | --- | --- | --- |
 | `bazel-scaleset` | `ate-system` | `deploy/application.yaml`, `deploy/values.yaml` | Consumes `oci://ghcr.io/jomcgi-org/charts/ate-ci-runner`. Spawns one single-use PR runner per job from the newest ready `bazel-rbe-t-*` tag. | GitHub Actions scaleset job messages | GitHub App private key (`bazel-runners-github-app`), ate API token (`bazel-rbe` editor), router mTLS cert |
-| `WorkerPool/bazel-rbe` | `substrate-bazel-rbe` | `../gvisor-fork/bazel-rbe-pool.yaml` | Hosts Bazel actors on dedicated worker nodes labeled `factory.jomcgi.dev/bazel-rbe=true` (128 GiB `/var/lib/ate`). Keeps 2 warm pods and bursts up to 8 (`HPA` `2..8`, `runners.max: 8`, `requests.memory: "7Gi"` and `requests.cpu: "1200m"` capping a 29 GiB worker at 3 pods and a 45 GiB worker at 5 pods). | PR code inside gVisor sandboxes | None on worker pods (`automountServiceAccountToken: false`); router routes traffic |
+| `WorkerPool/bazel-rbe` | `substrate-bazel-rbe` | `../gvisor-fork/bazel-rbe-pool.yaml` | Hosts Bazel actors on dedicated worker nodes labeled `factory.jomcgi.dev/bazel-rbe=true` (128 GiB `/var/lib/ate`). Keeps 2 warm pods and bursts up to 7 (`HPA` `2..7`, `runners.max: 7`, `requests.memory: "7Gi"` and `requests.cpu: "1200m"` capping a 29 GiB worker at 3 pods and keeping a 45 GiB worker at 4 pods within peak RAM alongside NativeLink). | PR code inside gVisor sandboxes | None on worker pods (`automountServiceAccountToken: false`); router routes traffic |
 | `bazel-scaleset-ate-ci-runner-refresh` | `ate-system` | `deploy/values.yaml` (`seedRefresh`) | Reconciles `bazel-seed:main` into `bazel-rbe-gs-*` templates. Keeps the prior template until the new template has a completed tag (HOME-2537). | Registry image manifest digest | `ghcr-imagepull-secret`, `ate-client` API token |
 | `bazel-scaleset-ate-ci-runner-tag-refresh` | `ate-system` | `deploy/values.yaml` (`tagRefresh`) | Tracks `main` on a rolling `bazel-rbe-t-*` tag chain. Runs `../gvisor-fork/bazel-seed-refresh/bazel-warm.sh` against writable NativeLink `:50052`, suspends asynchronously, verifies `/healthz`, and prunes old tags. | None (reads trusted `main` branch only) | `ate-client` API token, router mTLS cert |
 | `nativelink` | `nativelink` | `../../nativelink/resources/` | Runs on `factory.jomcgi.dev/bazel-rbe=true` with a dedicated `local-path` PVC (`nativelink-cache-v2`). Serves SHA-256 hash-verified CAS (`verify_size`, `verify_hash`), read-only AC + `PR_SCHEDULER` on `:50051`, writable AC + `TRUSTED_SCHEDULER` on `:50052`, trusted WorkerApi on `:50061`, and PR WorkerApi on `:50062`. | Remote execution and CAS/AC gRPC requests | None (`automountServiceAccountToken: false`) |
@@ -50,9 +50,10 @@ filesystem toward kubelet eviction (HOME-2537).
   128 GiB `/var/lib/ate` loopback (`ATE_IMAGE_GIB=128`), keeping host root disk
   below 70% even at full `/var/lib/ate`. `WorkerPool/bazel-rbe` requests `7Gi`
   memory and `1200m` CPU per pod so a 29 GiB worker caps at 3 pods and a 45 GiB
-  worker fits up to 5 pods alongside 4 NativeLink workers (keeping RBE writes
-  off control-plane disks), while `HPA` (`2..8`) and `runners.max: 8`
-  (`warmWorkers: 2`) burst on queue depth and drain back to 2.
+  worker hosts 4 pods alongside 4 NativeLink workers (keeping peak RAM safely
+  within 44 GiB and RBE writes off control-plane disks), while `HPA` (`2..7`)
+  and `runners.max: 7` (`warmWorkers: 2`) burst on queue depth and drain back
+  to 2.
 - **Eager tag pruning.** `tagRefresh.keepTags: 1` deletes superseded tags from
   Substrate and S3 immediately after the new tag passes `/healthz` (skipping
   any tag still referenced by an active actor).
