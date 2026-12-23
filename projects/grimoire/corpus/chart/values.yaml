@@ -76,10 +76,10 @@ workloads:
     ports:
       - name: http
         containerPort: 8080
-    # The request is the app at rest. The limit leaves room for image
-    # renders: each concurrent first request of an image (PR #9656) can hold
-    # one original of up to 32 MiB and one decoded image of up to about
-    # 160 MiB at the 40-megapixel cap. 1Gi covers about four at once.
+    # The request is the app at rest. The limit leaves room for one image
+    # render: the app makes one at a time (grimoire/images.py), and the process
+    # took at most 827 MiB with the worst original that it accepts. A request
+    # that waits holds no image.
     resources:
       requests:
         cpu: 50m

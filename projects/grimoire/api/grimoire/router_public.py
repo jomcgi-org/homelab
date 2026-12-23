@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -11,6 +12,8 @@ from grimoire import explore, images, library, public
 from grimoire.admission import require_admission
 from grimoire.db import get_session
 from grimoire.models import EntityType, KnowledgeChunk
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/grimoire",
@@ -224,9 +227,12 @@ def chunk_image(
     if library.is_book_copyrighted(session, row.book_id):
         raise HTTPException(403, "book image is not public", headers=NO_STORE)
     key = images.corpus_key(row.image_ref)
+    # A render can take seconds: give the database connection back first.
+    session.rollback()
     try:
         data = images.derivative(key, preset) if key else None
     except images.StorageUnavailable as exc:
+        logger.warning("no image for %s", key, exc_info=True)
         raise HTTPException(503, "image storage unavailable", headers=NO_STORE) from exc
     if data is None:
         raise HTTPException(404, "image not found", headers=NO_STORE)

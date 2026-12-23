@@ -2685,28 +2685,31 @@ def get_chunk(
 
 
 def _stream_s3_image(
+    session: Session,
     bucket: str,
     key: str,
     *,
     detail: str,
     headers: dict[str, str] | None = None,
 ) -> StreamingResponse:
-    """Stream one S3 image object, 404 with ``detail`` on any S3 miss or error.
+    """Stream one S3 image object: 404 with ``detail`` when it does not exist.
 
-    Shared by the chunk reader and the handout image route. The content type
-    comes from the key's extension; unknown suffixes fall back to octet-stream.
-    This is called from sync ``def`` handlers, so FastAPI runs the blocking
-    boto3 read in its threadpool, off the event loop.
+    Shared by the chunk reader and the handout image route. Storage that does
+    not answer gives 503. The content type comes from the key's extension;
+    unknown suffixes fall back to octet-stream. This is called from sync ``def``
+    handlers, so FastAPI runs the blocking boto3 read in its threadpool, off
+    the event loop.
     """
-    from grimoire.ingest import build_s3_client
-
-    client = build_s3_client()
+    # FastAPI closes the session after the last byte. End the read here, so a
+    # slow download does not keep one of the 15 database connections.
+    session.rollback()
     try:
-        obj = client.get_object(Bucket=bucket, Key=key)
-    except Exception as exc:  # noqa: BLE001 - any S3 miss/error becomes a 404
-        # Routine for text chunks probed directly; keep the log quiet but keyed.
-        logger.info("image fetch failed for %s: %s", key, exc)
-        raise HTTPException(status_code=404, detail=detail) from exc
+        obj = images.open_object(images.storage(), bucket, key)
+    except images.StorageUnavailable as exc:
+        logger.warning("image storage failed for %s", key, exc_info=True)
+        raise HTTPException(503, "image storage unavailable", headers) from exc
+    if obj is None:
+        raise HTTPException(404, detail, headers)
 
     return StreamingResponse(
         images.iter_body(obj["Body"]),
@@ -2721,12 +2724,7 @@ def get_chunk_image(
 ) -> StreamingResponse:
     """Stream the source illustration behind an image chunk's ``image_ref``.
 
-    404s for a missing chunk or a text chunk (no image_ref). Reads the object
-    from the shared SeaweedFS S3 endpoint the loader already uses (the API pod
-    carries the same SEAWEEDFS_S3_ENDPOINT/S3_ACCESS_KEY_ID/S3_SECRET_ACCESS_KEY
-    env under the always-set ``stars`` block, so no chart change is needed).
-    imgproxy resizing is a later optimization (recorded as a follow-up, not
-    built here).
+    404s for a missing chunk or a text chunk (no image_ref).
     """
     _require_pg_uuid(session, chunk_id, "chunk image not found")
     chunk = session.get(KnowledgeChunk, chunk_id)
@@ -2735,7 +2733,9 @@ def get_chunk_image(
     key = images.corpus_key(chunk.image_ref)
     if key is None:
         raise HTTPException(status_code=404, detail="chunk image not found")
-    return _stream_s3_image(handout_bucket(), key, detail="chunk image not found")
+    return _stream_s3_image(
+        session, handout_bucket(), key, detail="chunk image not found"
+    )
 
 
 # --- Vector search ---------------------------------------------------
@@ -4024,7 +4024,9 @@ class HandoutUploadView(BaseModel):
     max_body_size=MAX_UPLOAD_BYTES + 64 * 1024,
 )
 def upload_handout_image(
-    campaign_id: str, file: UploadFile = File(...)
+    campaign_id: str,
+    file: UploadFile = File(...),
+    session: Session = Depends(get_session),
 ) -> HandoutUploadView:
     """Store a DM-uploaded handout image under the campaign's handout prefix.
 
@@ -4042,10 +4044,10 @@ def upload_handout_image(
     content_type, ext = sniffed
     key = new_upload_key(campaign_id, ext)
 
-    from grimoire.ingest import build_s3_client
-
+    # The store can take seconds: give the database connection back first.
+    session.rollback()
     try:
-        build_s3_client().put_object(
+        images.storage().put_object(
             Bucket=handout_bucket(), Key=key, Body=data, ContentType=content_type
         )
     except Exception as exc:  # noqa: BLE001 - storage failure is not a client error
@@ -4105,6 +4107,7 @@ def get_handout_image(
     else:
         raise not_found
     return _stream_s3_image(
+        session,
         bucket,
         key,
         detail="handout image not found",

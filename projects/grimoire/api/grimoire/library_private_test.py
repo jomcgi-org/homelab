@@ -19,7 +19,7 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlmodel import Session, SQLModel, create_engine
 
-from grimoire import library
+from grimoire import images, library
 from grimoire.models import AppUser, CampaignMember
 from grimoire.access import (
     get_authenticated_email,
@@ -468,7 +468,7 @@ class TestChunkImage:
                 captured["key"] = Key
                 return {"Body": _FakeBody(b"PNGDATA")}
 
-        monkeypatch.setattr("grimoire.ingest.build_s3_client", lambda: _FakeClient())
+        monkeypatch.setattr(images, "storage", lambda: _FakeClient())
         r = client.get(f"/api/grimoire/chunks/{seed.c2.id}/image")
         assert r.status_code == 200
         assert r.headers["content-type"].startswith("image/png")
@@ -494,7 +494,7 @@ class TestChunkImage:
                 return {"Body": _FakeBody(b"PNGDATA")}
 
         monkeypatch.setenv("GRIMOIRE_S3_BUCKET", "grimoire-private")
-        monkeypatch.setattr("grimoire.ingest.build_s3_client", lambda: _FakeClient())
+        monkeypatch.setattr(images, "storage", lambda: _FakeClient())
         r = client.get(f"/api/grimoire/chunks/{seed.c2.id}/image")
         assert r.status_code == 200
         assert captured["bucket"] == "grimoire-private"

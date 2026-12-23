@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import select
 
-from grimoire import handouts
+from grimoire import handouts, images
 from grimoire.models import Book, GameSession, KnowledgeChunk, Note, SessionEvent
 from grimoire.testing.leak_harness import (
     BUCKET_URI,
@@ -21,7 +21,7 @@ def env(tmp_path, monkeypatch):
     with sqlite_harness(tmp_path / "handouts.db") as h:
         h.prepare("play")
         s3 = seed_handouts(h)
-        monkeypatch.setattr("grimoire.ingest.build_s3_client", lambda: s3)
+        monkeypatch.setattr(images, "storage", lambda: s3)
         with TestClient(h.app()) as client:
             yield h, client, s3
 
@@ -289,6 +289,19 @@ def test_upload_stores_sniffed_type_whatever_the_client_declares(env):
     )
 
 
+def test_upload_store_holds_no_database_transaction(env, monkeypatch):
+    h, _, s3 = env
+    put, open_transactions = s3.put_object, []
+
+    def put_object(**kwargs):
+        open_transactions.append(h.session.in_transaction())
+        return put(**kwargs)
+
+    monkeypatch.setattr(s3, "put_object", put_object)
+    assert upload(env, PNG_BYTES).status_code == 201
+    assert open_transactions == [False]
+
+
 def test_upload_rejects_non_image_bytes_declared_as_png(env):
     h, _, s3 = env
     stored = dict(s3.objects)
@@ -384,6 +397,52 @@ def test_handout_image_is_404_through_another_session_of_the_campaign(env):
     url = base(h) + f"/sessions/{other.id}/events/{h.rows['event_handout'].id}/image"
     assert client.get(url, headers=h.headers("dm")).status_code == 404
     assert client.get(url, headers=h.headers("player_a")).status_code == 404
+
+
+def test_handout_image_outage_is_503_and_a_missing_object_is_404(env, monkeypatch):
+    """The status tells an outage from an image that is gone."""
+    from botocore.exceptions import ClientError, ReadTimeoutError
+
+    h, _, s3 = env
+    event = h.rows["event_handout"]
+    stored = dict(s3.objects)
+    s3.objects.clear()
+    response = get_image(env, "player_a", event)
+    assert response.status_code == 404
+    assert response.json() == {"detail": "handout image not found"}
+    assert response.headers["cache-control"] == "private, no-store"
+    s3.objects.update(stored)
+
+    for error in (
+        ReadTimeoutError(endpoint_url="http://garage.invalid"),
+        ClientError({"Error": {"Code": "AccessDenied"}}, "GetObject"),
+    ):
+
+        def fail(**_):
+            raise error
+
+        with monkeypatch.context() as patch:
+            patch.setattr(s3, "get_object", fail)
+            response = get_image(env, "player_a", event)
+            # A viewer outside the audience learns nothing from the outage.
+            assert get_image(env, "player_b", event).status_code == 404
+        assert response.status_code == 503
+        assert response.json() == {"detail": "image storage unavailable"}
+        assert response.headers["cache-control"] == "private, no-store"
+    assert get_image(env, "player_a", event).status_code == 200
+
+
+def test_handout_image_read_holds_no_database_transaction(env, monkeypatch):
+    h, _, s3 = env
+    get, open_transactions = s3.get_object, []
+
+    def get_object(**kwargs):
+        open_transactions.append(h.session.in_transaction())
+        return get(**kwargs)
+
+    monkeypatch.setattr(s3, "get_object", get_object)
+    assert get_image(env, "player_a", h.rows["event_handout"]).status_code == 200
+    assert open_transactions == [False]
 
 
 def test_non_handout_and_imageless_events_have_no_image(env):
