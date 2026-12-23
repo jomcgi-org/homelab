@@ -1,6 +1,7 @@
 # RFC 1: Live Session Mesh for Isolated Agent Runtimes
 
 Status: Draft v1.2 (agent-ready specification)
+Product overview: [Live Session Mesh (`ate-mesh`): Product Overview](rfc-001-product-readme.md)
 Implementation reference: [RFC 1.1: Elixir/OTP and Envoy Implementation](rfc-001.1-elixir-envoy-implementation.md)
 
 ## 1. Problem and standalone wedges
