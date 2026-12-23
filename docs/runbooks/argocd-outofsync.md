@@ -2,7 +2,7 @@
 
 A decision tree for diagnosing ArgoCD apps that are OutOfSync, stuck mid-sync, or Degraded when nothing looks wrong. These are the failure modes that have actually shown up in this cluster, in the order to check them.
 
-For an app the [healer](#healer) covers, the healer acts first when ArgoCDAppStuck fires, and that alert pages no one. When ArgoCDHealFailed fires, or ArgoCDAppStuck pages, start at Step 0.
+For an app the [healer](#healer) covers, the healer acts first when ArgoCDAppStuck fires, and holds back that alert for at most one hour. When ArgoCDHealFailed fires, or ArgoCDAppStuck pages, start at Step 0.
 
 ## Step 0: is the app actually progressing?
 
@@ -111,7 +111,7 @@ default TCP during the server-side dry run when the upstream chart omits it.
 
 Factory Applications retry failed automated syncs indefinitely with backoff (`retry.limit: -1`). With `retry.refresh: true`, each retry reads the latest commit. So an Application that follows `HEAD` picks up a fix merged to main.
 
-An Application that pins a chart version does not. The operation keeps the `targetRevision` and the sync options that it started with ([argo-cd#28794](https://github.com/argoproj/argo-cd/issues/28794)), so each retry applies the broken version again. On 2026-12-04, `jomcgi-site-dev` retried 0.202.16 for 12 hours, although main had newer versions. Ask an authorized Argo CD operator to terminate the operation. Auto-sync then starts with the new version.
+An Application that pins a chart version does not. The operation keeps the source and the sync options that it started with ([argo-cd#28794](https://github.com/argoproj/argo-cd/issues/28794)), so each retry applies the broken version again. A fix in the inline Helm values has the same limit. On 2026-12-04, `jomcgi-site-dev` retried 0.202.16 for 12 hours, although main had newer versions. Ask an authorized Argo CD operator to terminate the operation. Auto-sync then starts with the new version.
 
 After the fix lands on main, open the last sync result. If the old revision is still Running, check which resource it is waiting for. For example, inspect the PreSync hook Job, its Pod events and logs to confirm the hook has stopped making progress. If the operation is wedged, ask an authorized Argo CD operator to terminate it. Wait until no operation is active, then recheck the app. Select Sync for the fixed revision only if the app still needs it.
 
@@ -199,6 +199,7 @@ flowchart LR
   F[ArgoCDAppStuck firing] --> E{Enrolled app?}
   E -- no --> P[ArgoCDAppStuck pages]
   E -- yes --> B{Attempts left for this revision?}
+  E -- "yes, after 1 h" --> P
   B -- no --> G[ArgoCDHealFailed pages]
   B -- "yes: attempt 1" --> R[Hard refresh]
   B -- "yes: attempts 2-3" --> H{App idle?}
@@ -228,9 +229,14 @@ flowchart LR
   the operation to clear and preflights the replacement sync.
 - **Paging:** while the healer polls and has attempts left for an app,
   `ArgoCDHealerCovering` fires for it with no message, and Alertmanager holds
-  back that app's `ArgoCDAppStuck`. When the healer gives up,
+  back that app's `ArgoCDAppStuck`. This ends after one hour, because each
+  commit on main gives the app new attempts. When the healer gives up,
   both `ArgoCDHealFailed` and `ArgoCDAppStuck` page. When the healer is down or
   stale for 5 minutes, `ArgoCDAppStuck` pages as before.
+- **After a page:** the app has no cover until `ArgoCDAppStuck` was absent for
+  two hours. An earlier cover would also hold back the resolved message, and
+  Alertmanager would then send nothing for the next incident until
+  `repeat_interval` (12 h) ends.
 - **Metrics:** `argocd_healer_attempts_total`,
   `argocd_healer_outcomes_total{outcome}` (accepted, failed, recovered),
   `argocd_healer_gave_up`, `argocd_healer_covering` and

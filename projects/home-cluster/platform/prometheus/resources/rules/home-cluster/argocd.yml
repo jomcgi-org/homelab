@@ -2,8 +2,9 @@ groups:
   # On 2026-11-28 software-factory's sync failed after 5 retries and stayed
   # undeployed for about 23 h (HOME-950). Every Application now retries
   # without limit and refreshes to the latest revision on each retry (Joe,
-  # 2026-12-02). Retries show as a Running operation, so this alert still
-  # fires when they do not succeed within 1 h.
+  # 2026-12-02). A retry keeps the source of the first try, so an app that pins
+  # a chart version stays on the old one (HOME-1723). Retries show as a Running
+  # operation, so this alert still fires when they do not succeed within 1 h.
   #
   # Stuck means, for 1 h: the operation is Running or Terminating (a sync that
   # hangs, or its retries), or it Failed or Errored and the app is not Synced,
@@ -12,26 +13,28 @@ groups:
   # no new revision (software-factory, 2026-11-25). OutOfSync after a Succeeded
   # sync is drift, not stuck. kube-state-metrics reads these from each
   # Application (kube-state-metrics-argocd.yaml). The rule groups by name only,
-  # so a move from Running to Failed keeps the 1 h timer.
+  # so a move from Running to Failed keeps the 1 h timer. The last sample counts
+  # for 10 min, so failed scrapes keep the timer too. The longest run of them in
+  # the week before 2026-12-23 was 7.5 min.
   - name: argocd
     rules:
       - alert: ArgoCDAppStuck
         expr: |
           count by (name) (
             (
-              argocd_application_operation_phase{job="kube-state-metrics", phase=~"Failed|Error"} == 1
+              last_over_time(argocd_application_operation_phase{job="kube-state-metrics", phase=~"Failed|Error"}[10m]) == 1
               and on (name)
-              argocd_application_sync_status{job="kube-state-metrics", status!="Synced"} == 1
+              last_over_time(argocd_application_sync_status{job="kube-state-metrics", status!="Synced"}[10m]) == 1
             )
-            or argocd_application_operation_phase{job="kube-state-metrics", phase=~"Running|Terminating"} == 1
-            or argocd_application_health_status{job="kube-state-metrics", status=~"Degraded|Missing"} == 1
-            or argocd_application_sync_status{job="kube-state-metrics", status="Unknown"} == 1
+            or last_over_time(argocd_application_operation_phase{job="kube-state-metrics", phase=~"Running|Terminating"}[10m]) == 1
+            or last_over_time(argocd_application_health_status{job="kube-state-metrics", status=~"Degraded|Missing"}[10m]) == 1
+            or last_over_time(argocd_application_sync_status{job="kube-state-metrics", status="Unknown"}[10m]) == 1
           ) > 0
         for: 1h
         labels:
           severity: warning
         annotations:
-          action: "Open the app in Argo CD and read the failing resource in the sync result. Land the fix on main (the retries pick it up), or fix it in place, press Terminate, then Sync."
+          action: "Open the app in Argo CD and read the failing resource in the sync result. Land the fix on main. The retries pick it up, unless it is a new chart version or inline Helm value: then press Terminate. For a fix in place, press Terminate, then Sync."
           graph: 'max by (phase) (argocd_application_operation_phase{job="kube-state-metrics",name={{ printf "%q" $labels.name }}})'
           threshold: "1"
           runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppStuck"
@@ -41,7 +44,7 @@ groups:
             health {{ with printf `argocd_application_health_status{job="kube-state-metrics",name=%q} == 1` $labels.name | query }}{{ (. | first).Labels.status }}{{ else }}unknown{{ end }},
             last operation {{ with printf `argocd_application_operation_phase{job="kube-state-metrics",name=%q} == 1` $labels.name | query }}{{ (. | first).Labels.phase }}{{ else }}unknown{{ end }}
           description: >-
-            Argo CD retries failed automated syncs indefinitely against the latest revision.
+            Argo CD retries failed automated syncs indefinitely. Each retry reads the latest commit, but keeps the chart version and the inline Helm values of the first try.
             Land the fix on main. After a fix outside Git, check the app. If it still needs a sync, terminate any running operation and wait for it to finish. Sync only if the app still needs it. Runbook:
             projects/home-cluster/README.md, "Alerts".
       # Without these series, ArgoCDAppStuck matches nothing and stays silent.
@@ -57,22 +60,36 @@ groups:
           runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDAppMetricsMissing"
           summary: "Prometheus has {{ $value }} Argo CD Application status series (minimum 1), so ArgoCDAppStuck cannot fire"
       # The healer (platform/argocd/healer) exports argocd_healer_covering
-      # for each app it may heal: 1 while it has attempts left. While it
-      # polls, this alert holds back that app's ArgoCDAppStuck through an
-      # Alertmanager inhibition and routes to no receiver. When the healer
-      # gives up, ArgoCDHealFailed takes over that inhibition and pages.
+      # for each app it may heal: 1 while it has attempts left. While its last
+      # poll is less than 5 min old, this alert holds back that app's
+      # ArgoCDAppStuck through an Alertmanager inhibition and routes to no
+      # receiver. When the healer gives up, both ArgoCDHealFailed and
+      # ArgoCDAppStuck page.
+      #
+      # Each commit on main gives the healer new attempts, so this alert ends 1 h
+      # after ArgoCDAppStuck fired. When ArgoCDAppStuck fired without it, it stays
+      # away until that alert was absent for 2 h. An earlier return would also hold
+      # back the resolved message, and Alertmanager would then send nothing for the
+      # next incident until repeat_interval (12 h) ends. ALERTS keeps this history
+      # through a restart of the healer.
       - alert: ArgoCDHealerCovering
         expr: |
-          max by (name) (argocd_healer_covering{job="sync-healer"} == 1)
-          and on () (max(up{job="sync-healer"}) == 1)
-          and on () (time() - max(argocd_healer_last_poll_seconds{job="sync-healer"}) < 300)
+          max by (name) (last_over_time(argocd_healer_covering{job="sync-healer"}[5m]) == 1)
+          and on () (time() - max(last_over_time(argocd_healer_last_poll_seconds{job="sync-healer"}[5m])) < 300)
+          unless on (name) max_over_time(ALERTS{alertname="ArgoCDAppStuck", alertstate="firing"}[1h] offset 1h)
+          unless on (name) max_over_time(
+            (
+              ALERTS{alertname="ArgoCDAppStuck", alertstate="firing"}
+              unless on (name) ALERTS{alertname="ArgoCDHealerCovering", alertstate="firing"}
+            )[2h:30s]
+          )
         labels:
           severity: none
         annotations:
           graph: 'argocd_healer_covering{name={{ printf "%q" $labels.name }}}'
           threshold: "1"
           summary: "The Argo CD healer covers {{ $labels.name }}, so its ArgoCDAppStuck alert pages no one"
-          action: "None. This alert sends no message. It holds back ArgoCDAppStuck while the healer has attempts left."
+          action: "None. This alert sends no message. It holds back ArgoCDAppStuck for at most 1 h, while the healer has attempts left."
           runbook: "https://factory-runbooks.jomcgi.dev/ArgoCDHealerCovering"
       - alert: ArgoCDHealFailed
         expr: |

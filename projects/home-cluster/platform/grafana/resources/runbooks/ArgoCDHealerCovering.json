@@ -1,9 +1,9 @@
 {
-  "graph": "max by (name) (argocd_healer_covering{name=~@name})",
-  "check": "max(argocd_healer_covering{job=\"sync-healer\",name=~@name}) or 0 * max(argocd_healer_last_poll_seconds{job=\"sync-healer\"})",
+  "graph": "max by (alertname, name) (ALERTS{alertname=~\"ArgoCDAppStuck|ArgoCDHealerCovering\",alertstate=\"firing\",name=~@name})",
+  "check": "max(ALERTS{alertname=\"ArgoCDHealerCovering\",alertstate=\"firing\",name=~@name}) or 0 * max(argocd_healer_last_poll_seconds{job=\"sync-healer\"})",
   "condition": "lt",
   "limit": 1.0,
-  "steps": "This alert sends no message. While it fires for {name}, the Argo CD healer is up, polled in the last 5 minutes, and has attempts left for {name}. Alertmanager then holds back ArgoCDAppStuck for {name}, because the healer acts first.\n\n1. No action is needed.\n2. When the healer gives up, this alert clears and ArgoCDHealFailed pages. Follow its runbook.\n3. When the healer stops (pod down or no poll for 5 minutes), this alert clears and ArgoCDAppStuck pages as it did before the healer.\n\nThe check shows 1 (Fail) while the healer covers {name}, Pass when it does not, and no samples when the healer does not run.",
+  "steps": "This alert sends no message. While it fires for {name}, the Argo CD healer polled in the last 5 minutes and has attempts left for {name}. Alertmanager then holds back ArgoCDAppStuck for {name}, because the healer acts first.\n\nThis alert ends at the latest one hour after ArgoCDAppStuck fired, and ArgoCDAppStuck then pages. If ArgoCDAppStuck fired without this alert, this alert stays away until ArgoCDAppStuck was absent for two hours.\n\n1. No action is needed.\n2. When the healer gives up, this alert clears, and ArgoCDHealFailed and ArgoCDAppStuck page. Follow the runbook of ArgoCDHealFailed.\n3. When the healer stops (pod down or no poll for 5 minutes), this alert clears and ArgoCDAppStuck pages as it did before the healer.\n\nThe check shows 1 (Fail) while this alert fires for {name}, Pass when it does not, and no samples when the healer does not run. The graph shows both alerts for {name}.",
   "links": [
     {
       "label": "Open {name} in Argo CD",
