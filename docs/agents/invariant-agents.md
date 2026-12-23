@@ -6,6 +6,15 @@ and formal models are its main tool. This design records
 [Joe's direction of 2026-12-03](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21577).
 HOME-1438 and its children carry the work.
 
+v1 ran both agents until its pause on 2026-12-13. In factory v2 the passes
+`intsec-audit`, `intsec-triage` and `fable` run on schedule and have no effect
+yet. An audit records no finding
+([HOME-2507](https://factory-plan.jomcgi.dev/factory/issue/HOME-2507)), and
+nothing reads the answer of Fable
+([HOME-2509](https://factory-plan.jomcgi.dev/factory/issue/HOME-2509)). The
+INTSEC passes use `claude-sonnet-5-5` now, and Fable and the Arbiter both use
+`gpt-6.3-astra`.
+
 ## The value is in the proof
 
 An `INVARIANTS.yaml` row is a statement, a mechanism and a proof. The proof
@@ -48,8 +57,7 @@ those rows, not a second list.
 Mythos extends the INTSEC path that exists:
 
 1. The weekly audit (HOME-235) finds and proves a finding with a test and a
-   negative control. The 15-minute triage (HOME-86) files a neutral HOME fix
-   ticket.
+   negative control. The triage (HOME-86) files a neutral HOME fix ticket.
 2. The fix PR adds the invariant row as `live`, with the test that proves
    the fix
    ([threat model maintenance](../runbooks/threat-model-maintenance.md#close-a-finding)).
@@ -61,32 +69,33 @@ Mythos extends the INTSEC path that exists:
    the private INTSEC record and the neutral triage path, never to a public
    ticket.
 
-Mythos stays on the INTSEC actor only. The chart refuses any other
-allowlist entry for it.
+Mythos stays on the INTSEC actor only. In v2 the grant of a turn names its
+model, and [`catalog.go`](../../projects/factory/v2/worker/schedules/catalog.go)
+sets the model of each pass.
 
 ## Reliability: Fable
 
-Fable runs as a weekly job on its own broker actor (HOME-1442). It is a
-planner schedule with its own Agent, and
+Fable runs as a weekly pass on its own worker pool (HOME-1442).
 [`fable.md`](../../projects/factory/connector/fable.md) is its prompt
-contract (HOME-1459). The connector builds its `reliability-evidence` input:
+contract (HOME-1459). The connector of v1 built its `reliability-evidence`
+input. The v2 pass gets no input yet (HOME-2509):
 
-| Input | Today |
+| Input | Source in v1 |
 | --- | --- |
 | Alerts of the week that have a ticket | from the connector's database |
 | Failed deliveries and stuck work | from the connector's database |
 | Failures from the scheduled TLA+ check of `main` (HOME-1382) | open `invariant:` and `incomplete:` issues; none until the check runs |
-| Divergences from `everystate conform`, which checks live logs against a spec (HOME-1379) | `unavailable`: not built |
+| Divergences from `everystate conform`, which checks live logs against a spec (HOME-1379) | open `conform:` issues, else `unavailable` |
 | Hazards in the STPA `logic` lens | `unavailable`: no file exists |
 
 `unavailable` means that no one looked. Fable never reads it as a pass.
 
-Before it reads code, Fable runs the preflight tools in
-`projects/factory/preflight` (#9342). `surface_scan` ranks stateful files that no
-model and no `live` row covers. `preload_protocol` collects one file's call
-graph, sentinels, packs and open rows. The tools use cheap models. They label
-a model result `unavailable` when the route is missing, which means "no
-model opinion".
+The design gives Fable the tools in `projects/factory/preflight` (#9342) for
+use before it reads code. No v2 pass runs them. `surface_scan` ranks stateful
+files that no model and no `live` row covers. `preload_protocol` collects one
+file's call graph, sentinels, packs and open rows. The tools use cheap models.
+They label a model result `unavailable` when the route is missing, which means
+"no model opinion".
 
 For each input, Fable asks what must never happen again. It produces one of:
 
@@ -98,7 +107,7 @@ For each input, Fable asks what must never happen again. It produces one of:
 
 The expensive model only judges. Ordinary coders build the PRs.
 
-The connector's parser enforces a repro gate on each proposal:
+The parser of v1 enforced a repro gate on each proposal:
 
 ```
 proposal ──► verdict?
@@ -126,35 +135,35 @@ new model, or a new invariant that `main` holds with no proof, is
 | An agent weakens a model to match buggy code. | Gate decision 2 below. |
 | A model proves itself, not the code. | A model counts only with a replay test or a conform check. |
 | A model never fails, so it proves nothing. | Each model has a witness and at least one broken config that must fail. |
-| Large state spaces cost too much. | PR CI runs small bounds. The daily runner (HOME-1382) runs large bounds. |
+| Large state spaces cost too much. | PR CI runs small bounds. The daily runner of v1 (HOME-1382) ran large bounds, and v2 has none yet (HOME-2508). |
 | A new proof turns PRs already in flight red. | The adding PR fixes all of `main`. Queued PRs rebase as usual. |
 | The count of rows looks like success. | Yield is the count of PRs that an invariant proof turned red for a real defect, and of incident types that came back after their row landed. |
 
-Each job stops after four runs with neither an accepted row nor a
-reproducer for a real defect. This replaces job 4's criterion in
-[scheduled agents](scheduled-agents.md#4-check-state-machines-and-hostile-parsers)
-and keeps its four-run breaker. Under Fable's repro gate the connector
-counts only a `CONFIRMED_BUG` issue that reaches Done. A `MODEL_ONLY` or
-`FALSE_POSITIVE_OR_INTENT` issue never clears the count, so an accepted row
-alone does not. A Fable that lands only proofs stops after four runs, and an
-operator resets its breaker
-([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666),
-[reset](../../projects/factory/connector/planner.md)).
+Each job stops after four runs with neither an accepted row nor a reproducer
+for a real defect. This replaces job 4's criterion in [scheduled
+agents](scheduled-agents.md#4-check-state-machines-and-hostile-parsers) and
+keeps its four-run breaker. Under Fable's repro gate, only a `CONFIRMED_BUG`
+issue that reaches Done clears the count. A `MODEL_ONLY` or
+`FALSE_POSITIVE_OR_INTENT` issue never does, so an accepted row alone is not
+enough. A Fable that lands only proofs stops after four runs, and an operator
+resets its breaker
+([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666)).
+v1 counted the runs, and no v2 pass counts them yet (HOME-2509).
 
 ## Order
 
 ```
-Mythos rows in fix PRs ──► Mythos proofs for unproven rows      (now)
-Fable job on alerts and deliveries (HOME-1442, HOME-1459)       (now)
+Mythos rows in fix PRs ──► Mythos proofs for unproven rows
+Fable job on alerts and deliveries (HOME-1442, HOME-1459)
    ▲ later inputs: HOME-1382 daily check, HOME-1379 conform, STPA logic
 TLA+ rows in INVARIANTS.yaml ──► HOME-1385 registry as a view
 ```
 
-Mythos starts now because its path works. Joe decided on 2026-12-03 to start
-Fable before the daily check of HOME-1382
+Mythos started first, because its path worked. Joe decided on 2026-12-03 to
+start Fable before the daily check of HOME-1382
 ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666)).
-Fable starts with alerts, failed deliveries and stuck work. The check
-failures and conform divergences join its evidence when they exist.
+Fable started with alerts, failed deliveries and stuck work. The check failures
+and conform divergences join its evidence when they exist.
 
 ## Gate decisions
 
@@ -181,19 +190,20 @@ Joe accepted these on 2026-12-03 ([record](https://factory-plan.jomcgi.dev/facto
    arbiter loses its authority when Joe's overturn rate rises. HOME-1445
    sets the notice channel, the veto window and the overturn threshold.
 
-   The arbiter runs from the reviewer service, after the service posts the
-   head's review result
-   ([contract](../../projects/factory/reviewer/review/arbiter.md)). The
-   service opens one arbiter session for a head that weakens a model check
-   or a protocol row, and records the answer. Its row test is mechanical. A
-   row goes to the arbiter only when each of its `mechanism` paths is a
-   directory that holds a TLA+ module, or a file in such a directory, at the
-   merge base, `docs/THREAT-MODEL.md` does not cite its ID, and none of its
-   `mechanism` paths is under the reviewer's `humanGatePaths`. Every other
-   row stays with Joe. The arbiter runs in observe mode: the answer changes
-   no review result, and the human gate in `REVIEW.md` still holds every
-   weakened row
+   In v1 the arbiter ran from the reviewer service, after the service posted
+   the head's review result
+   ([contract](../../projects/factory/reviewer/review/arbiter.md)). The service
+   opened one arbiter session for a head that weakened a model check or a
+   protocol row, and recorded the answer. Its row test is mechanical. A row
+   goes to the arbiter only when each of its `mechanism` paths is a directory
+   that holds a TLA+ module, or a file in such a directory, at the merge base,
+   `docs/THREAT-MODEL.md` does not cite its ID, and none of its `mechanism`
+   paths is under the reviewer's `humanGatePaths`. Every other row stays with
+   Joe. The arbiter ran in observe mode: the answer changed no review result,
+   and the human gate in `REVIEW.md` still holds every weakened row
    ([record](https://factory-plan.jomcgi.dev/factory/issue/HOME-1438#comment-21666)).
+   In v2 the pass `arbiter` runs every 6 hours, but it gets no head and nothing
+   reads its answer (HOME-2509).
 
    A row is a security row when `docs/THREAT-MODEL.md` cites its ID, or when
    it guards the gate, merge, review, authentication, credentials or a

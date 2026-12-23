@@ -1,10 +1,11 @@
 # Pull request descriptions
 
 Every PR on this repository uses one description shape, whoever writes it.
-Renovate's dependency PRs keep Renovate's format. People and the
-`factory review` check read the description as the change's
-stated goal. Merges rebase, so commit messages carry the history. The
-description serves review, and it records why the change exists.
+Factory PRs do not follow it yet ([factory PRs](#factory-prs)), and Renovate's
+dependency PRs keep Renovate's format. People and the `factory review` check
+read the description as the change's stated goal. Merges rebase, so commit
+messages carry the history. The description serves review, and it records why
+the change exists.
 
 The hard bans and voice rules in [writing.md](../writing.md) apply.
 
@@ -18,8 +19,7 @@ maps a PR to its issue without opening it. Merges rebase, so the title never
 reaches history. Commit subjects stay plain Conventional Commits, and
 `Refs HOME-N` in the commit body stays the record.
 
-The connector titles a factory PR with the head commit's subject when it
-opens the PR. HOME-114 makes it append the key.
+A factory PR gets the title of its issue ([factory PRs](#factory-prs)).
 
 ## Body
 
@@ -98,9 +98,9 @@ When a medium or high finding depends only on such state, give the evidence
 you have and ask Joe. His decision is a comment from his account on the PR
 that names the finding ID, the evidence he accepts and the check after
 rollout (`REVIEW.md`, "Clearing a finding without a fix"). A session on his
-account posts it only with the answer Joe gave in that session. Then push a
-new head, an empty commit if nothing else changed: the review of the next
-head reads the decision. Run the check after rollout and record its result
+account posts it only with the answer Joe gave in that session. The comment
+starts a new review of the same head, and that review reads the decision, so no
+new commit is necessary. Run the check after rollout and record its result
 where the decision says.
 
 ## Links
@@ -112,9 +112,9 @@ without following one. Prefix each line in Related with how it relates:
 - `Follows`: the PR or issue this builds on.
 - `Fixes`: the PR that introduced the bug, with its subject.
 - `Blocks`, `Blocked by` or `Replaces`: another PR or issue.
-- `Closes`: a GitHub issue this PR resolves. GitHub closes it on merge. A
-  HOME issue needs `Closes HOME-N` on its own line with no bullet, like
-  `Refs`; the connector ignores `- Closes HOME-N`. A `Refs` sentence may
+- `Closes`: a GitHub issue this PR resolves. GitHub closes it on merge. A HOME
+  issue needs `Closes HOME-N` on its own line with no bullet, like `Refs`; the
+  pass `session-merge-closes` ignores `- Closes HOME-N`. A `Refs` sentence may
   follow on that line: `Closes HOME-N. Refs HOME-M.`
 - `Decision`: where Joe made a decision that the change relies on. The
   code review never takes a decision from itsaplan or factory-db text. When
@@ -174,11 +174,9 @@ English".
 
 ## Factory PRs
 
-The connector writes the body of a PR it opens and rewrites it after every
-turn. Today that body holds only provenance: the issue, run, session and
-delivery attempt (`prBody` in
-`projects/factory/connector/dispatch/delivery.go`). The coder's final
-message reaches only the itsaplan issue, so the reviewer sees no stated
-intent beyond the issue key.
-[HOME-114](https://factory-plan.jomcgi.dev/factory/issue/HOME-114) puts the
-coder's description, in this shape, at the top of the body.
+`author-apply` opens each factory PR and does not use this shape. The title is
+the title of the issue. The body is `Factory delivery for HOME-N.` and a `Refs`
+line (`InspectAuthorTurn` in
+[`activities.go`](../../projects/factory/v2/worker/author/activities.go)). The
+coder's own summary does not reach the PR, so a review sees no stated intent
+beyond the title and the key.
