@@ -288,6 +288,55 @@ for hook in reference-transaction pre-push; do
 	done
 done
 
+# A run with a new version waits for the merge groups that are open. `sleep` is a
+# stub: call n runs line n of a file in the remote, so the test does not wait.
+mkdir "$TMP/bin"
+cat >"$TMP/bin/sleep" <<'STUB'
+#!/usr/bin/env bash
+echo "$1" >>"$SLEEPS"
+cd "$ORIGIN" && eval "$(sed -n "$(wc -l <"$SLEEPS")p" "$SLEEPS.steps")"
+STUB
+chmod +x "$TMP/bin/sleep"
+# waiting_run <name>: two runs, and the merge groups pr-1 and pr-2 are open.
+waiting_run() {
+	two_runs "$1"
+	export ORIGIN="$TMP/$1.git" SLEEPS="$TMP/$1.sleeps"
+	: >"$SLEEPS" && : >"$SLEEPS.steps"
+	LANDED=$(git -C "$ORIGIN" -c user.name=t -c user.email=t@e.com commit-tree -p main -m "fix: queued merge" "main^{tree}")
+	git -C "$ORIGIN" update-ref "$QUEUE/pr-1-a" "$LANDED"
+	git -C "$ORIGIN" update-ref "$QUEUE/pr-2-b" "$LANDED"
+}
+QUEUE=refs/heads/gh-readonly-queue/main
+real_path="$PATH"
+export PATH="$TMP/bin:$PATH"
+
+waiting_run groups-land
+cat >"$SLEEPS.steps" <<STEPS
+git update-ref refs/heads/main $LANDED && git update-ref -d $QUEUE/pr-1-a && git update-ref $QUEUE/pr-3-c $LANDED
+git update-ref -d $QUEUE/pr-2-b
+STEPS
+expect "new version with open merge groups" 0.1.3 "$(finish "$NEWER" 0.1.3 C)" "it is written after the wait"
+expect "wait for the merge groups" "10 10" "$(paste -sd ' ' "$SLEEPS")" "pr-3 started during the wait, so it does not count"
+expect "merge that landed during the wait" "$LANDED" "$(git -C "$NEWER" rev-parse origin/main~1)" "the write-back is on top of it"
+expect "push after the wait" 0 "$(grep -c "another publish landed first" "$TMP/log")" "the run reads main again before it pushes"
+
+waiting_run groups-stay
+expect "new version with stuck merge groups" 0.1.3 "$(finish "$NEWER" 0.1.3 C)" "the wait has a limit"
+expect "longest wait" 360 "$(awk '{ s += $1 } END { print s }' "$SLEEPS")" "seconds"
+
+waiting_run groups-unchanged
+expect "no new version with open merge groups" 0.1.1 "$(finish "$NEWER" 0.1.1 A)" "it kept the version"
+expect "wait without a new version" 0 "$(wc -l <"$SLEEPS")" "the ref does not restart the groups"
+both_done groups-unchanged
+
+# The newer run ends during the wait of the older one.
+waiting_run groups-newer
+record "$NEWER.records" demo projects/demo/chart 0.1.1 A
+echo "cd $NEWER && bash $SCRIPT $NEWER.records --record-publication >/dev/null 2>&1" >"$SLEEPS.steps"
+expect "older change waits too long" 0.1.1 "$(finish "$OLDER" 0.1.2 B)" "main must not get older content"
+both_done groups-newer
+export PATH="$real_path"
+
 # 4. Republishing the version main already carries makes no commit at all, so
 # the write-back cannot loop against itself. The ref names a commit outside main
 # here, which says nothing about this one.

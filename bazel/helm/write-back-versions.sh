@@ -37,10 +37,16 @@
 # if that run changes no version. Such a run pushes nothing to main, because
 # each push to main makes the merge queue test all waiting groups again.
 #
+# A run with a new version first waits until the merge groups that are open have
+# landed or failed. A publish takes about as long as the checks of a group, so
+# they are almost done at that moment. It waits once, because the groups that
+# start during the wait are young.
+#
 # Usage: write-back-versions.sh <record_dir> --record-publication
 # With the option, the caller asserts that all chart pushes succeeded.
 # Env:
 #   WRITE_BACK_TRIES  push attempts before giving up (default 5)
+#   WRITE_BACK_WAIT  longest wait for the merge groups in seconds (default 360)
 #   WRITE_BACK_DRY_RUN  if non-empty, print what would change and do not push
 #   WRITE_BACK_PUBLISH  publishes the checkout again (default push-changed.sh)
 set -o errexit -o nounset -o pipefail
@@ -52,6 +58,7 @@ if [[ "${2:-}" != --record-publication ]]; then
 fi
 PUBLISHED_REF=refs/published/charts
 TRIES="${WRITE_BACK_TRIES:-5}"
+WAIT="${WRITE_BACK_WAIT:-360}"
 DRY_RUN="${WRITE_BACK_DRY_RUN:-}"
 PUBLISH="${WRITE_BACK_PUBLISH:-./bazel/images/push/push-changed.sh}"
 
@@ -108,9 +115,31 @@ _app_yaml_for() {
 	echo ""
 }
 
+# The branches of the open merge groups, one for each line. GitHub deletes the
+# branch of a group that landed or failed. A group that starts again gets another
+# name, because the name has the commit below the group.
+merge_groups() {
+	git ls-remote origin 'refs/heads/gh-readonly-queue/main/*' | cut -f2 | sort
+}
+
+# Wait until the merge groups that are open now are gone. Return 1 without a wait
+# if there is none, or if Git cannot list them.
+wait_for_merge_groups() {
+	local open waited
+	open=$(merge_groups)
+	[[ -n "$open" && "$WAIT" -gt 0 ]] || return 1
+	printf 'Waiting up to %d s for these merge groups:\n%s\n' "$WAIT" "$open"
+	for ((waited = 0; waited < WAIT; waited += 10)); do
+		sleep 10
+		open=$(comm -12 <(echo "$open") <(merge_groups))
+		[[ -n "$open" ]] || break
+	done
+}
+
 git config user.name "chart-version-bot"
 git config user.email "chart-version-bot@users.noreply.github.com"
 
+WAITED=false
 attempt=1
 while [[ "$attempt" -le "$TRIES" ]]; do
 	# Read both again in every attempt. On a retry another run's write-back has
@@ -224,6 +253,12 @@ Written back by write-back-versions.sh (ADR platform/009 decision 1).
 
 ${PUBLICATION_TRAILERS}"
 		UPDATES+=(HEAD:refs/heads/main)
+
+		# Main moves during the wait, so start this attempt again.
+		if [[ "$WAITED" == false ]]; then
+			WAITED=true
+			if wait_for_merge_groups; then continue; fi
+		fi
 	fi
 
 	# `|| PUSH_RC=$?` keeps errexit from aborting on the very failure this loop
