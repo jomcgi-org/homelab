@@ -844,6 +844,16 @@ built.
   a variant. `story.js` loads only in a specimen of the story page.
   `build.mjs` writes `../survey-round-3.html` and
   `dist/survey-round-3-artifact.html`.
+- **Round four.** `round4.json` shows one page, the console, in two states:
+  the fold and the sheet. State B has `data-rows="sheet"` on the root.
+  `sheet.js` loads only in a specimen of a page with rows. The round starts
+  in the One view on every screen, because the first screens of the two
+  states are the same picture. `round.screens` makes each specimen of the
+  One view a viewport specimen that fits the window: the phone form is 390 px
+  wide and 560 to 844 px high, and the desktop form is 1360 px wide and
+  900 px high at most, shown at a scale. A sheet needs a window of its own,
+  and a tall specimen has none. `build.mjs` writes `../survey-round-4.html`
+  and `dist/survey-round-4-artifact.html`.
 - The explorer itself passes section 3 at 360 px.
 
 ## 9. Rule changes a direction needs (state them in the explorer)

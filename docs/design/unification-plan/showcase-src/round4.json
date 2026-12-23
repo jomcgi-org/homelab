@@ -1,0 +1,74 @@
+{
+  "base": "survey",
+  "file": "survey-round-4",
+  "title": "Survey, round four: a row that grows into its own sheet",
+  "search": "An explorer of one page design, called Survey, that compares two ways to open a work item on a console page. In the first state a row opens in place under its line. In the second state the row grows into a sheet of its own, with the state, the route, the facts and the actions of the item, and the sheet closes back into the row. Choose a state (fold or sheet), light or dark, and phone or desktop. All content is sample data.",
+  "pages": [
+    "console"
+  ],
+  "pageAttrs": {
+    "console": {
+      "data-motion": "quiet"
+    }
+  },
+  "sheet": true,
+  "round": {
+    "noun": "state",
+    "plural": "states",
+    "count": "two",
+    "start": "sheet",
+    "screens": true,
+    "store": "showcase-round4-shortlist",
+    "motion": true,
+    "labels": {
+      "ruleChanges": "Rule change it needs",
+      "type": "Motion",
+      "lineage": "Taken from"
+    },
+    "gridNote": "First screens of the console page in each state. Choose one to open it, then open a row."
+  },
+  "variants": [
+    {
+      "id": "fold",
+      "number": "A",
+      "name": "Fold",
+      "attrs": {
+        "data-motion": "plotted",
+        "data-marks": "marker overprint",
+        "data-colours": "project"
+      },
+      "thesis": "A row opens in place. The list stays where it is, and the reader sees the row and its neighbours at once.",
+      "moves": [
+        "A tap on a row opens its facts and its actions under the row.",
+        "A second tap closes it. Several rows can be open at once."
+      ],
+      "bestFor": "A quick look at two or three items, and an action on one of them.",
+      "weakestAt": "A long item pushes the rest of the list down. Its actions can end below the edge of the screen.",
+      "ruleChanges": "None.",
+      "type": "Fold: 200 ms. The body grows under its row.",
+      "lineage": "The console of round one."
+    },
+    {
+      "id": "sheet",
+      "number": "B",
+      "name": "Sheet",
+      "attrs": {
+        "data-motion": "plotted",
+        "data-marks": "marker overprint",
+        "data-colours": "project",
+        "data-rows": "sheet"
+      },
+      "thesis": "A row grows into a sheet of its own. The sheet has room for the whole item, and it closes back into its row.",
+      "moves": [
+        "A tap on a row opens its sheet. The row goes up to the head of the sheet, and the sheet grows round it.",
+        "The sheet holds the state, the route of the item, its facts and its actions. The actions stay at the lower edge, in reach of a thumb.",
+        "Back, Escape or a drag down closes it into the row. The list is where the reader left it."
+      ],
+      "bestFor": "An item with more to read than a few facts, and a decision that needs the whole item.",
+      "weakestAt": "One item at a time. On a phone the neighbours of the row are out of view.",
+      "ruleChanges": "One new move, Sheet, in the motion rule. On a real page the sheet also needs an address of its own.",
+      "type": "Sheet: 240 ms to open and 200 ms to close. The sheet grows from the row, and its text stands still. A cut at Still.",
+      "lineage": "Linear: an item opens over its list and closes back into it."
+    }
+  ]
+}

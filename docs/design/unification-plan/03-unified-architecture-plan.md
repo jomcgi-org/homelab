@@ -531,6 +531,7 @@ colour rule: the interface is ink, and colour belongs to data.
 | Pin | Presence, Ballot | A new person or choice drops in |
 | Scrub | Chart | A touch shows the value under the finger. Every level has it |
 | Step | Story | The scroll selects one step. The figure goes to the state of that step, forward or back |
+| Sheet | Rows | A row grows into a sheet of its own, and the sheet closes back into the row. It takes 240 ms to open and 200 ms to close. A mock in round four: D18 decides if the kit takes it |
 
 Rules:
 
@@ -560,10 +561,12 @@ Rules:
 
 The prototype is [motion.css](showcase-src/motion.css) and
 [motion.js](showcase-src/motion.js), with [story.css](showcase-src/story.css)
-and [story.js](showcase-src/story.js) for the story piece.
-[HOOKS.md](showcase-src/HOOKS.md) lists the hooks.
+and [story.js](showcase-src/story.js) for the story piece, and
+[sheet.css](showcase-src/sheet.css) and [sheet.js](showcase-src/sheet.js) for
+the sheet. [HOOKS.md](showcase-src/HOOKS.md) lists the hooks.
 [survey-round-2.html](survey-round-2.html) shows the four levels on the Survey
-pages, and [survey-round-3.html](survey-round-3.html) shows the story page.
+pages, [survey-round-3.html](survey-round-3.html) shows the story page and
+[survey-round-4.html](survey-round-4.html) shows the sheet.
 Joe chose the default on 2026-12-23 (D16): Plotted for a page that shares
 information, Quiet for a console.
 
@@ -780,12 +783,21 @@ the landing page, runbooks, the join page and two Grimoire themes.
 **D18. Does a work row grow into its own sheet?** It is the move of a photo
 that grows from its thumbnail on a phone. A row keeps its title while it
 becomes the page of that record, and it goes back to its place in the list.
-The console opens a row in place today. On 2026-12-23 Joe chose a mock:
-round four shows the move on the console page, beside the fold of today. The
-decision follows that round.
-1. A row grows into its own sheet.
+The console opens a row in place today. On 2026-12-23 Joe chose a mock.
+[Round four](survey-round-4.html) is that mock: it shows the move on the
+console page, beside the fold of today
+([how to judge it](02-aesthetic-directions.md#how-to-judge-round-four)). The
+decision is open.
+1. A row grows into its own sheet. The fold stays as the form without script,
+   in print and in an inline host.
 2. A row opens in place, as today.
 3. Both: a row opens in place, and a control in the open row opens the sheet.
+
+Options 1 and 3 bring three things. The motion rule of section 8.1 gets one
+more move, Sheet, with a time of its own. A sheet needs an address, so that a
+link opens the item and the Back button closes it: the mock has none. In a
+block that a host embeds, the sheet is a surface of the host, so the manifest
+of section 6.1 needs a field that asks for it.
 
 ## 13. Risks and open points
 
@@ -826,4 +838,9 @@ decision follows that round.
   result in nine steps from plain HTML, in 18 kB. The story checks passed 21
   states with 0 failures. A fast scroll gives each mark one move, and the page
   is a plain document in print, in an inline host and without script.
+- **The sheet piece.** [survey-round-4.html](survey-round-4.html) opens a
+  work row as a sheet of its own from the same row markup, in 17 kB. The sheet
+  checks passed 55 states with 0 failures. The first frame of an open is the
+  row, and a close ends in the page before, to the pixel. Each of 35 planted
+  faults was seen by its check.
 - **The choice.** Joe chose Survey from the showcase, on a phone (D1).

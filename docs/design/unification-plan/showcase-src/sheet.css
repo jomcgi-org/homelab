@@ -1,0 +1,71 @@
+/* Sheet: a row that grows into a sheet of its own. Contract: HOOKS.md
+   "Sheet". */
+[data-motion] { --m-sheet: 240ms; --m-sheet-back: 200ms; }
+[data-motion="lively"] { --m-sheet: 320ms; --m-sheet-back: 240ms; }
+
+/* Darker in both themes: ink on paper, the ground at night. */
+.sheet-dim { position: fixed; inset: 0; z-index: 7; background: light-dark(color-mix(in srgb, var(--ink) 38%, transparent), color-mix(in srgb, var(--ground) 68%, transparent)); }
+.sheet {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: clip;
+  color: var(--ink);
+  background: var(--ground);
+  border: 0;
+  /* Text is smoothed one way, in a move and at rest: no pop at the end. */
+  will-change: transform;
+}
+.sheet[open] { display: flex; flex-direction: column; }
+.sheet::backdrop { background: none; }
+/* The move answers a tap: no flash of the browser on top. */
+.sheet, summary[aria-haspopup] { -webkit-tap-highlight-color: transparent; }
+
+.sheet-bar { position: relative; display: flex; align-items: center; gap: 12px; padding: calc(env(safe-area-inset-top) + 12px) var(--gutter) 4px; border-bottom: var(--rule) solid var(--hairline); touch-action: none; -webkit-user-select: none; user-select: none; }
+.sheet-back { margin-left: -8px; padding-inline: 8px; gap: 8px; background: none; border-color: transparent; }
+.sheet-back::before { content: ""; width: 16px; height: 16px; background: currentColor; -webkit-mask: var(--i-chevron) center / contain no-repeat; mask: var(--i-chevron) center / contain no-repeat; transform: rotate(90deg); }
+.sheet-bar .row-id { margin-left: auto; }
+.sheet-grip { position: absolute; left: calc(50% - 18px); top: calc(env(safe-area-inset-top) + 4px); width: 36px; height: 4px; background: var(--edge); }
+
+.sheet-view { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; padding-inline: var(--gutter); }
+.sheet-view > * { flex: none; }
+.sheet-view > * + * { border-top: var(--rule) solid var(--hairline); }
+.sheet-head { padding-block: 20px; }
+.sheet-title { margin-block: 6px; font-size: 26px; line-height: 1.2; white-space: normal; }
+
+.sheet-route { counter-reset: stop; padding-block: 16px; }
+.sheet-route li { counter-increment: stop; position: relative; display: grid; grid-template-columns: 28px 1fr auto; column-gap: 12px; padding-block: 6px; }
+.sheet-route li::before { content: counter(stop); }
+.sheet-route [data-state="now"] { font-weight: 600; }
+.sheet-route [data-state="next"] { color: var(--ink2); }
+
+.sheet .row-body { padding: 0; }
+.sheet .spec { display: block; }
+.sheet .spec > div { grid-template-columns: var(--spec-col, 6.5rem) minmax(0, 1fr); }
+/* The actions, or the dispatch in their place, stay in view. */
+.sheet .row-body > :is(.actions, .dispatch) { position: sticky; bottom: 0; margin: 0; padding-block: 12px calc(env(safe-area-inset-bottom) + 12px); background: var(--ground); }
+
+.sheet-frame, .sheet-ghost, .sheet-edge { position: absolute; pointer-events: none; }
+.sheet-frame, .sheet-edge { inset: 0; }
+/* The ghost is a band of paper: it hides the part of the sheet under it. */
+.sheet-ghost { background: var(--ground); outline: 1px solid var(--line); }
+.sheet-edge i { position: absolute; inset: 0 0 auto; height: 1px; background: var(--line); }
+.sheet-edge i + i { inset: auto 0 0; }
+
+@media (max-width: 759px) {
+  .sheet-view > .sheet-body { flex: 1 0 auto; display: grid; }
+  .sheet .row-body { display: flex; flex-direction: column; }
+  .sheet .row-body > :is(.actions, .dispatch) { margin-top: auto; border-top: var(--rule) solid var(--hairline); }
+}
+@media (min-width: 760px) {
+  .sheet { left: auto; width: 560px; }
+  .sheet-frame { border-left: var(--bw) solid var(--line); }
+  .sheet-grip { display: none; }
+  .sheet-title { font-size: 28px; }
+}
+@media print { .sheet, .sheet-dim { display: none; } }

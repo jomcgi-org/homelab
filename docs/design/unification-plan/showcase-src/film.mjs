@@ -5,6 +5,8 @@
 //   node film.mjs report plotted --at chart       the first chart draws
 //   node film.mjs console plotted --at tabs --theme dark --width 1360
 //   node film.mjs story plotted --at step --n 4   the change into step 4
+//   node film.mjs --sheet open                    a row grows into its sheet
+//        open | close | drag, on the console page at the quiet level
 //   --at arrive | chart | route | tabs | unfold | dispatch | scrub
 //        and on the story page: step | scene | steps
 //        scene: the scroll from one scene to the next, --n 2 for the second.
@@ -13,7 +15,8 @@
 //   --n 2         the second chart or route of the page
 //   --direction   another direction; the default is survey
 // It writes ../evidence/motion-<page>-<level>-<at>.webp, with the theme, the
-// width and --n in the name if they are not the default. Build first.
+// width and --n in the name if they are not the default. A sheet strip is
+// ../evidence/motion-sheet-<open, close or drag>.webp. Build first.
 import { createRequire } from 'node:module';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -31,7 +34,8 @@ while (args.length) {
   if (a.startsWith('--')) options[a.slice(2)] = args.shift();
   else words.push(a);
 }
-const [page = 'report', level = 'plotted'] = words;
+const [page = options.sheet ? 'console' : 'report', level = options.sheet ? 'quiet' : 'plotted'] = words;
+if (options.sheet && !['open', 'close', 'drag'].includes(options.sheet)) throw new Error('--sheet takes open, close or drag');
 const { theme, at, direction } = options, width = +options.width, nth = +options.n - 1;
 
 const browserRoot = process.env.SHOWCASE_BROWSER_ROOT;
@@ -57,6 +61,13 @@ try {
   if (options.marks) await tab.evaluateOnNewDocument((marks) => {
     new MutationObserver((_, eye) => { if (document.documentElement) { eye.disconnect(); document.documentElement.dataset.marks = marks; } }).observe(document, { childList: true });
   }, options.marks);
+  if (options.sheet) await tab.evaluateOnNewDocument((all) => {
+    new MutationObserver((_, eye) => { if (document.documentElement) { eye.disconnect(); for (const [k, v] of Object.entries(all)) document.documentElement.setAttribute(k, v); } }).observe(document, { childList: true });
+    // A move that starts while the film holds it stands at its first frame.
+    const animate = Element.prototype.animate;
+    window.held = [];
+    Element.prototype.animate = function (...args) { const a = animate.apply(this, args); if (window.hold) { a.pause(); a.currentTime = 0; window.held.push(a); } return a; };
+  }, { 'data-rows': 'sheet', 'data-marks': options.marks ?? 'marker overprint', 'data-colours': 'project' });
   const query = `?motion=${level}&theme=${theme}${at === 'arrive' ? '&hold=1' : ''}`;
   await tab.goto(`${pathToFileURL(path.join(ROOT, 'dist', `${direction}-${page}.html`))}${query}`, { waitUntil: 'load' });
   await tab.evaluate(() => document.fonts.ready);
@@ -77,7 +88,56 @@ try {
 
   const shots = [];
   const shoot = async (label) => shots.push({ label, data: await tab.screenshot({ type: 'webp', quality: 92, encoding: 'base64' }) });
-  if (at === 'scrub') {
+  if (options.sheet) {
+    const calm = () => tab.waitForFunction(() => !document.querySelector('.sheet-ghost') && document.getAnimations().every((a) => a.playState !== 'running'), { polling: 50 });
+    // A real tap or click: a press by script turns the focus rings on.
+    const click = async (sel) => {
+      const at = await tab.$eval(sel, (e) => { const b = e.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; });
+      await (phone ? tab.touchscreen.tap(...at) : tab.mouse.click(...at));
+      await tab.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    };
+    /** Films the held moves at these times, then lets them end. */
+    const run = async (times, word = '') => {
+      for (const ms of times) {
+        await tab.evaluate((t) => { for (const a of window.held) a.currentTime = t; }, ms);
+        await shoot(`${word}${ms} ms`);
+      }
+      await tab.evaluate(() => { window.hold = false; for (const a of window.held.splice(0)) if (a.playState !== 'idle') a.finish(); });
+      await calm();
+    };
+    const row = '#panel-running .row:nth-child(4) summary';
+    await tab.$eval(row, (e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await calm();
+    if (options.sheet === 'open') {
+      await shoot('the list');
+      await tab.evaluate(() => { window.hold = true; });
+      await click(row);
+      await run([0, 40, 80, 120, 160, 240]);
+      await shoot('at rest');
+    } else {
+      await click(row);
+      await calm();
+      await shoot('at rest');
+      if (options.sheet === 'close') {
+        await tab.evaluate(() => { window.hold = true; });
+        await click('.sheet-back');
+        await run([0, 30, 60, 100, 150, 190]);
+      } else {
+        const [x, y] = [240, 30];
+        await tab.touchscreen.touchStart(x, y);
+        for (let by = 6; by <= 330; by += 6) {
+          await tab.touchscreen.touchMove(x, y + by);
+          if ([90, 210, 330].includes(by)) await shoot(`finger down ${by} px`);
+        }
+        await new Promise((done) => setTimeout(done, 150));
+        await tab.evaluate(() => { window.hold = true; });
+        await tab.touchscreen.touchEnd();
+        await tab.waitForFunction(() => window.held.length);
+        await run([40, 80, 140], 'let go, ');
+      }
+      await shoot('the list');
+    }
+  } else if (at === 'scrub') {
     await tab.evaluate((i) => document.querySelectorAll('.chart-plot')[i].focus(), nth);
     for (const key of ['Home', 'ArrowRight', 'ArrowRight', 'End']) {
       await tab.keyboard.press(key);
@@ -151,7 +211,7 @@ try {
     if (data.length <= LIMIT) break;
   }
   const more = [direction !== 'survey' && direction, theme !== 'light' && theme, width !== 390 && width, options.marks && 'marks', nth && options.n].filter(Boolean).map((x) => `-${x}`).join('');
-  const file = path.join(EVIDENCE, `motion-${page}-${level}-${at}${more}.webp`);
+  const file = path.join(EVIDENCE, options.sheet ? `motion-sheet-${options.sheet}${more}.webp` : `motion-${page}-${level}-${at}${more}.webp`);
   await mkdir(EVIDENCE, { recursive: true });
   await writeFile(file, data);
   console.log(`${path.relative(path.join(ROOT, '..'), file)} ${box.width}×${box.height} q${quality} ${(data.length / 1000).toFixed(0)} kB`);

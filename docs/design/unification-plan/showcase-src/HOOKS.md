@@ -77,6 +77,7 @@ text on a sibling's plane, give the text its own `background` too.
 | `data-colours` | `project`, or absent. Survey only: the page takes the colourway of `data-colourway` |
 | `data-marks` | A list of `marker` and `overprint`, or absent. Survey only, block 4 of its file |
 | `data-motion` | The motion level. See "Motion" |
+| `data-rows` | `sheet`, or absent. A work row of the console opens as a sheet of its own. See "Sheet" |
 | `data-embedded` | present on a tall specimen in the explorer grids, where the frame is as tall as its content. A viewport specimen (the One view) does not have it |
 
 Breakpoints: `max-width: 759px` is the phone form, `min-width: 760px` the
@@ -580,3 +581,114 @@ node film.mjs story plotted --at steps          # each step at rest
 - In a window 620 px high the first screen cuts the first figure.
 - The checks ran in headless Chromium only. If a browser does not register
   the three numbers of `story.css`, each state is a cut.
+
+## Sheet
+
+A work row grows into a sheet of its own, and the sheet closes back into the
+row. On a phone the sheet fills the window. From 760 px it stands at the right,
+560 px wide, and the dimmed list stays in view beside it. `sheet.css` is in the
+pieces layer. `sheet.js` runs last, only on a page that holds `.rows`. The two
+files have about 17 kB together.
+
+### Author contract
+
+There is no new markup. A page author writes the same row as before:
+
+```html
+<li class="row" data-id="...">
+  <details>
+    <summary>state, row id, row title, row facts, chevron</summary>
+    <div class="row-body">spec list, actions</div>
+  </details>
+</li>
+```
+
+Set `data-rows="sheet"` on the root. Without it the row folds open in place.
+The piece needs these parts:
+
+| Part | Use in the sheet |
+| --- | --- |
+| `.state`, `.row-id`, `.row-title`, `.row-facts` in the `summary` | The head. A copy follows the row while the sheet is open |
+| `.row-body` | The facts and the actions. The script moves the element itself, so each listener and each receipt works as before. The close puts it back |
+| `data-name` on each tab panel of the board | The route and the "Back to" words. A stop takes the first word of the name. The panels in their order are the stops |
+
+### Behaviour
+
+| Input | Result |
+| --- | --- |
+| Tap, click, Enter or Space on a row | The sheet opens. It is a modal `dialog` with the title of the row as its name |
+| Back control, Escape, a click on the dimmed list | It closes. The focus goes back to the row |
+| Drag down on the bar, on a phone | The sheet follows the finger. It closes after 30% of the window height, or at more than 0.5 px per ms |
+| Tab | Goes round in the sheet |
+| Arrow keys, Page Up, Page Down, Home, End | Scroll the sheet |
+| An action | The dispatch line and the receipt come in the band at the lower edge. The sheet stays open |
+
+One sheet is open at a time. The keys that a reader presses in it do not reach
+the board or the host of the page.
+
+### Where it is off
+
+The row folds as before without the attribute, without a script, in print, and
+with `data-embedded` on the root. An embedded specimen is as tall as its
+content. It has no window of its own, so a sheet that fills the window has no
+place there. In a real host the sheet is a surface of that host.
+
+### Hooks
+
+| Hook | Set by | Meaning |
+| --- | --- | --- |
+| `aria-haspopup="dialog"` on `summary` | `sheet.js` | The piece is on |
+| `.sheet` | `sheet.js` | The dialog, in its own `li.row` |
+| `.sheet-dim` | `sheet.js` | The plain dim over the list, in `body` |
+| `.sheet-bar`, `.sheet-back`, `.sheet-grip` | `sheet.js` | The bar with the back control, the row id and, on a phone, the grip |
+| `.sheet-view` | `sheet.js` | The part that scrolls |
+| `.sheet-head`, `.sheet-title` | `sheet.js` | State, title and facts |
+| `.sheet-route > li[data-state="done, now or next"]`, `.sheet-stop` | `sheet.js` | The route. The current stop also has `aria-current="step"`. The counter `stop` gives the number |
+| `.sheet-body` | `sheet.js` | Holds the `.row-body` of the row |
+| `.sheet-frame` | `sheet.js` | An empty layer over the sheet. Draw a border or a frame here, because it fades: a border on `.sheet` shows as a step at the end of a move |
+| `.sheet-ghost` | `sheet.js` | A copy of the row on a band of paper. It is in the page only during a move |
+| `.sheet-edge` | `sheet.js` | Two lines that go with the upper and the lower edge of the sheet while it grows. They are in the page only during a move |
+| `--m-sheet`, `--m-sheet-back` | `sheet.css` | The time of the open and of the close |
+
+Survey block 6 draws the double neatline, the letter of the sheet in the bar and
+the dashed route.
+
+### Motion
+
+| Move | Time | What moves |
+| --- | --- | --- |
+| Open | 240 ms, `--e-out` | A clip grows from the row to the place of the sheet. The text of the sheet stands still and fades in early, from 5% to 35% of the time. The copy of the row goes up to the head of the sheet. There, from 45% to 70% of the time, its words give way to the words of the head. From 760 px the sheet stands beside the row, so the copy stays in its place and fades in the first quarter |
+| Close | 200 ms, `--e-out` | The copy of the row comes back in the first tenth of the time and goes down to its row. The clip closes on the row and takes the text of the sheet away. In the last 15% the sheet dissolves into the row |
+| Let go of a short drag | 240 ms, `--e-out` | The sheet goes back up |
+
+At `lively` the times are 320 ms and 240 ms, with the same curve. All moves use
+only `transform`, `opacity` and `clip-path`. An input turns a move round from
+where it is. At `still`, without a level and with reduced motion each change is
+a cut. `Motion.rate()` slows these moves too.
+
+`.sheet` keeps `will-change: transform`. Without it a browser can smooth text in
+one way in the move and in another way at rest, and the text jumps at the end.
+
+### Verify and film
+
+```sh
+node verify.mjs survey --sheet     # the sheet checks only
+node verify.mjs survey --prove     # break the piece 35 times: each check must see it
+node film.mjs --sheet open         # also close and drag
+node film.mjs --sheet open --theme dark
+node film.mjs --sheet open --width 1360
+```
+
+### Known limits
+
+- The sheet has no address and no entry in the history. The Back button of
+  a browser can leave the page. The explorer keeps its own state in the hash. A real
+  page needs an address for each item.
+- A phone sheet has one place. There is no half height.
+- The sheet stands in its row. No part of the mock hides or moves a row while
+  its sheet is open. A real page with live rows must close the sheet then, or
+  keep it with its item.
+- The row and the head of the sheet have different fonts. Their words change
+  over in about 60 ms, when the copy of the row is at the head. For that time
+  a reader sees both.
+- The checks ran in headless Chromium only.

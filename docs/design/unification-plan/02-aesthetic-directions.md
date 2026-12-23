@@ -120,6 +120,58 @@ The Console page runs at Quiet in every state, as D16 advises.
 5. **Switch to dark.** The shared part keeps a colour of its own.
 6. **Mark Keep or Drop**, then "Copy my picks".
 
+## Round four: a row that grows into its own sheet
+
+[survey-round-4.html](survey-round-4.html) shows one page, the Console, in two
+states. It is the mock that Joe asked for in D18.
+
+| State | A tap on a row |
+| --- | --- |
+| A Fold | Opens the row in place, under its line. It is the console of the rounds before |
+| B **Sheet** | The row grows into a sheet of its own, and the sheet closes back into the row |
+
+Both states have the marks and the project colourway that Joe took in round
+three. The page runs at Quiet.
+
+**The sheet** holds the whole item: its state, its title, the route of the
+item through the four stages of the board, its facts and its actions. A page
+author writes nothing new: the sheet is built from the row
+([contract](showcase-src/HOOKS.md#sheet)).
+
+**The move** takes 240 ms to open and 200 ms to close. The sheet grows from
+the row, and its text stands still while it comes into view. On a phone a
+copy of the row goes up to the head of the sheet and gives way there to the
+larger title. The close goes the same way back, so the reader sees where the
+sheet comes from and where it goes back to. The film strips show each move:
+[open](evidence/motion-sheet-open.webp),
+[open in dark](evidence/motion-sheet-open-dark.webp),
+[open on a desktop](evidence/motion-sheet-open-1360.webp),
+[close](evidence/motion-sheet-close.webp) and
+[a drag down](evidence/motion-sheet-drag.webp).
+
+| Window | Form |
+| --- | --- |
+| Phone | The sheet fills the window. The actions stay at the lower edge. The Back control, or a drag down on the bar, closes it |
+| Desktop | A side sheet at the right, 560 px wide, beside the dimmed list. A click on the list, the Back control or Escape closes it |
+| Print, an inline host, no script | The fold |
+
+The mock has three limits. A sheet has no address of its own: a link cannot
+open an item, and the Back button of a browser can leave the page. One sheet
+is open at a time. The checks ran in headless Chromium only.
+
+### How to judge round four
+
+1. **Open the file on the phone.** It starts on the Console page, at B Sheet.
+   On a wide screen, set Frame to Desktop in View to see the side sheet.
+2. **Tap a row.** Look where the sheet comes from. Close it with the Back
+   control, then open it again and drag the bar down.
+3. **Use an action in the sheet**, then Undo. The sheet stays open and shows
+   the new state.
+4. **Set Speed to Quarter** in View, and open a row again. A clean move stays
+   clean when it is slow.
+5. **Step to A Fold** with the arrow, and open the same row.
+6. **Choose**: the sheet, the fold, or both (D18).
+
 ## What to look at next
 
 Joe asked what else to look at. The list is in the order that the creative
@@ -134,7 +186,7 @@ sample or real content, phone first.
 | 4 | A mark of our own | Survey is clean. Riso and Plate hold ideas that can make it ours (D17) | Round three, ready now: the marker, overprint and the project colourways, each behind a switch |
 | 5 | The states between | A site shows its quality when data loads, is empty, is late or fails | Each piece in its loading, empty, late and failed state, with the move between the states |
 | 6 | Outside the page | Most people meet a page first as a link card or an image in Discord | The link card, the Discord image and the printed sheet in Survey |
-| 7 | Between pages | A list row that opens into its own page gives a site its sense of place | A row that opens into its page with a shared title. It needs a shell with more than one page, so it comes with P3 |
+| 7 | Between pages | A list row that opens into its own page gives a site its sense of place | Round four, ready now, shows the move inside one page: a row grows into its own sheet (D18). A page for each item needs a shell with more than one page, so it comes with P3 |
 
 ## How to judge them
 

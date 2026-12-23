@@ -407,3 +407,30 @@
   }
 }
 @keyframes story-now { from { transform: scale(0.7); } }
+
+/* Block 6: sheet grammar. A row is an entry in the index of sheets. Its
+   sheet is the map of that one item: a neatline, a sheet letter, a route. */
+[data-direction="survey"] {
+  /* The neatline stands over the sheet, and the content ends inside it. */
+  .sheet-frame { border: 2px solid var(--ink); outline: 1px solid var(--line); outline-offset: -6px; }
+  .sheet[open] { padding-block: 6px; }
+  .sheet-bar { margin-inline: 6px; padding-inline: calc(var(--gutter) - 6px); border-bottom-color: var(--edge); }
+  .sheet-back { border-color: transparent; }
+  /* The letter of the sheet that the row belongs to. */
+  .sheet-bar::after { content: var(--sheet); display: grid; place-items: center; width: 26px; height: 26px; font: 600 14px / 1 var(--font-mono); border: 1px solid var(--ink); }
+  .sheet-title { letter-spacing: -0.005em; }
+
+  /* The route of block 2, in one column on both widths. */
+  .sheet-view > * + *, .sheet .row-body > :is(.actions, .dispatch) { border-top-color: var(--edge); }
+  .sheet-route li { min-height: 46px; padding: 0; }
+  .sheet-route li:last-child { min-height: 28px; }
+  .sheet-route li::before { display: grid; place-items: center; width: 28px; height: 28px; font-size: 14px; font-weight: 700; line-height: 1; color: var(--on-focal); background: var(--focal); border: 2px solid var(--focal); border-radius: 50%; }
+  .sheet-route li[data-state="now"]::before { z-index: 1; color: var(--ink); background: var(--ground); border-width: 3px; box-shadow: 0 0 0 3px var(--ground), 0 0 0 5px var(--focal); }
+  .sheet-route li[data-state="next"]::before { color: var(--ink); background: var(--ground); border-color: var(--line); }
+  .sheet-route li:not(:last-child)::after { content: ""; position: absolute; left: 13px; top: 28px; bottom: 0; border-left: 2px dashed var(--focal); }
+  .sheet-stop { padding-top: 1px; }
+  .sheet-route .step-state { grid-area: auto; align-self: start; justify-self: end; padding: 5px 0 0; background: none; }
+  .sheet-route [data-state="now"] .step-state { font-weight: 700; color: var(--ink); }
+
+  .sheet .row-body { margin: 0; padding: 0; background: none; }
+}

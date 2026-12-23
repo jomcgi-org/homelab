@@ -11,9 +11,13 @@
      sheet         optional { js }: the sheet piece, for a page with rows
      fonts         { family: [{ css: "font-family:..;..", data: base64 }] }
      round         optional. Another list for the same shell: { noun, plural,
-                   count, start, startWide, store, motion, labels }. An entry
-                   of directions[] can then carry { base, attrs, moves }: the
-                   direction that draws it, and more attributes for its root.
+                   count, start, startWide, store, motion, labels, screens }.
+                   An entry of directions[] can then carry { base, attrs,
+                   moves }: the direction that draws it, and more attributes
+                   for its root. screens: on a wide screen every specimen
+                   of view One is a viewport specimen that fits the window,
+                   the desktop page too, for a piece that needs a window of
+                   its own.
 
    A specimen is one of two documents:
      viewport   a real screen: fixed size, its own scroll, a fixed action bar.
@@ -322,10 +326,10 @@
   function viewOne() {
     const d = byId(data.directions, state.d), page = byId(data.pages, state.a);
     const phone = phoneForm.matches, desk = state.f === 'desktop';
-    const tall = desk && !phone;
+    const wide = desk && !phone, tall = wide && !R.screens;
     const tones = themes();
     const next = el('div', { className: 'set' });
-    next.toggleAttribute(tall ? 'data-desk' : 'data-device', true);
+    next.toggleAttribute(wide ? 'data-desk' : 'data-device', true);
     const [shown, ...stale] = frames.children;
     stale.forEach(discard);
     const top = frames.getBoundingClientRect().top + scrollY - bar.offsetHeight;
@@ -339,16 +343,19 @@
     };
     const plan = () => {
       if (tall) return { width: WIDTH.desktop, scale: deskScale(tones.length) };
-      if (!phone) return { width: WIDTH.phone, height: SCREEN.phone, scale: 1 };
+      // A screen of its own: as high as the window leaves, a desktop at most.
+      if (wide) return { width: WIDTH.desktop, height: Math.min(SCREEN.desktop, Math.floor((screenHeight() - 48) / deskScale(tones.length))), scale: deskScale(tones.length) };
+      if (!phone) return { width: WIDTH.phone, height: R.screens ? Math.max(560, Math.min(SCREEN.phone, screenHeight() - 64)) : SCREEN.phone, scale: 1 };
       const scale = desk ? pageWidth() / WIDTH.desktop : 1;
       return { width: pageWidth() / scale, height: screenHeight() / scale, scale };
     };
     for (const tone of tones) {
       const word = tone === 'dark' ? 'Dark' : 'Light';
-      const caption = cap(word, tall ? '' : `${WIDTH.phone} by ${SCREEN.phone}`);
-      if (tall) caption.lastChild.dataset.scale = '';
+      const caption = cap(word, wide ? '' : `${WIDTH.phone} by ${SCREEN.phone}`);
+      if (wide) caption.lastChild.dataset.scale = '';
+      else if (R.screens) caption.lastChild.dataset.size = '';
       const box = frame(d, page, { theme: tone, tall, eager: true, plan, onReady });
-      next.append(el('div', { className: 'cell' }, ...(tall ? [caption, box] : [box, caption])));
+      next.append(el('div', { className: 'cell' }, ...(wide ? [caption, box] : [box, caption])));
     }
     next.toggleAttribute('data-pending', !!shown);
     frames.append(next);
@@ -513,6 +520,10 @@
     for (const note of frames.querySelectorAll('[data-scale]')) {
       const { scale, width } = note.closest('.cell').querySelector('.frame').item.plan();
       note.textContent = `${width} px wide, shown at ${percent(scale)}`;
+    }
+    for (const note of frames.querySelectorAll('[data-size]')) {
+      const { width, height } = note.closest('.cell').querySelector('.frame').item.plan();
+      note.textContent = `${Math.round(width)} by ${Math.round(height)}`;
     }
   }
 

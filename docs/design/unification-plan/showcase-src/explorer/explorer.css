@@ -190,7 +190,7 @@ kbd { font: inherit; padding: 0 4px; border: 1px solid var(--rule); border-radiu
   [data-view="ten"] :is(#keep, #drop) { display: none; }
 
   [data-beside] { display: grid; align-items: start; gap: 32px; }
-  [data-beside="device"] { grid-template-columns: minmax(280px, 440px) auto; justify-content: center; }
+  [data-beside="device"] { grid-template-columns: minmax(280px, 440px) max-content; justify-content: center; }
   [data-beside="desk"] { grid-template-columns: 280px minmax(0, 1fr); }
   [data-beside="desk"] .sheet { position: sticky; top: var(--sheet-top, 0px); max-height: var(--sheet-max, none); overflow-y: auto; padding: 2px; }
   .set[data-device] { display: flex; gap: 24px; }

@@ -6,6 +6,9 @@
 //   --no-sheets                     skip the contact sheets
 //   node verify.mjs survey --motion the motion layer of these directions only
 //   node verify.mjs survey --story  the story page of these directions only
+//   node verify.mjs survey --sheet  the sheet piece of these directions only
+//   node verify.mjs survey --prove  breaks the sheet piece, one break at a time,
+//                                   and asks that the right check sees it
 //   --before <dir>                  with --motion: also compare the page without
 //                                   data-motion with <page>-<width>-<theme>.png
 // The browser packages come from SHOWCASE_BROWSER_ROOT; see HOOKS.md.
@@ -24,8 +27,9 @@ const PAGES = ['report', 'explainer', 'decision', 'console'];
 const THEMES = ['light', 'dark'];
 /** The marks that a direction can switch on, for a second pass. */
 const MARKS = { survey: 'marker overprint' };
-/** Puts the marks on the root before the first script of the page runs. */
-const withMarks = (tab, marks) => tab.evaluateOnNewDocument((m) => new MutationObserver((_, eye) => { if (document.documentElement) { eye.disconnect(); document.documentElement.dataset.marks = m; } }).observe(document, { childList: true }), marks);
+/** Puts attributes on the root before the first script of the page runs. */
+const withRoot = (tab, attrs) => tab.evaluateOnNewDocument((all) => new MutationObserver((_, eye) => { if (document.documentElement) { eye.disconnect(); for (const [k, v] of Object.entries(all)) document.documentElement.setAttribute(k, v); } }).observe(document, { childList: true }), attrs);
+const withMarks = (tab, marks) => withRoot(tab, { 'data-marks': marks });
 const VIEWPORTS = { 390: { width: 390, height: 844, isMobile: true, hasTouch: true }, 1360: { width: 1360, height: 900 } };
 const DEAD_ROWS = 211;
 const SHEET_LIMIT = 400_000;
@@ -41,7 +45,9 @@ if (unknown.length) throw new Error(`unknown direction: ${unknown.join(', ')}`);
 const ids = named.length ? named : flags.has('--explorer') ? [] : all;
 const withMotion = flags.has('--motion');
 const withStory = flags.has('--story');
-const withExplorer = !withMotion && !withStory && (flags.has('--explorer') || !named.length);
+const withProof = flags.has('--prove');
+const withSheet = flags.has('--sheet') || withProof;
+const withExplorer = !withMotion && !withStory && !withSheet && (flags.has('--explorer') || !named.length);
 
 const browserRoot = process.env.SHOWCASE_BROWSER_ROOT;
 if (!browserRoot) throw new Error('set SHOWCASE_BROWSER_ROOT; see HOOKS.md "Build and verify"');
@@ -1095,6 +1101,669 @@ async function checkStory(id) {
   console.log(`${id} story: ${failures.length - from} failures`);
 }
 
+/* ---- Sheet ----------------------------------------------------------- */
+
+const SHEET_SIZES = { '390x844': { ...VIEWPORTS[390] }, '390x560': { ...VIEWPORTS[390], height: 560 }, '1360x900': { ...VIEWPORTS[1360] } };
+/** The root attributes of the sheet state in round four. */
+const SHEET_ON = { 'data-rows': 'sheet', 'data-marks': 'marker overprint', 'data-colours': 'project' };
+const ROUTE = ['Queue', 'Running', 'Review', 'Merged'];
+const REDUCED = [{ name: 'prefers-reduced-motion', value: 'reduce' }];
+/** Pixels that two pictures of one state may differ by. */
+const SAME = 8;
+/** Room for the frame of a direction under the band of actions. */
+const EDGE = 8;
+
+/** Runs before the page. With window.freeze on, each new move of a sheet
+    stands at its first frame until the test sets its time. It also counts
+    the moves of a sheet. */
+function holdMoves() {
+  const animate = Element.prototype.animate;
+  Object.assign(window, { held: [], freeze: false, moves: 0 });
+  Element.prototype.animate = function (...args) {
+    const move = animate.apply(this, args);
+    if (!this.closest('.sheet, .sheet-dim')) return move;
+    window.moves++;
+    if (window.freeze) { move.pause(); move.currentTime = 0; window.held.push(move); }
+    return move;
+  };
+}
+const freeze = (tab) => tab.evaluate(() => { window.held = []; window.freeze = true; });
+/** Sets the held moves to a share of the whole time. */
+const holdAt = (tab, share) => tab.evaluate(async (part) => {
+  const all = window.held.filter((a) => a.playState !== 'idle'), end = Math.max(0, ...all.map((a) => a.effect.getComputedTiming().endTime));
+  for (const a of all) a.currentTime = end * part;
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+}, share);
+/** Waits until nothing runs. A held move does not run. */
+const calm = (tab) => tab.evaluate(async () => {
+  const end = performance.now() + 5000;
+  for (let quiet = 0; quiet < 4 && performance.now() < end;) {
+    await new Promise((r) => setTimeout(() => requestAnimationFrame(r), 20));
+    quiet = document.getAnimations().some((a) => a.playState === 'running') ? 0 : quiet + 1;
+  }
+});
+/** Lets the held moves run to their end. */
+const letGo = async (tab) => {
+  await tab.evaluate(() => {
+    window.freeze = false;
+    for (const a of window.held.splice(0)) if (a.playState === 'paused') { if (a.currentTime >= a.effect.getComputedTiming().endTime) a.finish(); else a.play(); }
+  });
+  await tab.waitForFunction(() => !document.querySelector('.sheet-ghost'), { timeout: 5000, polling: 30 }).catch(() => {});
+  await calm(tab);
+};
+const view = (tab) => tab.screenshot({ type: 'png', encoding: 'base64' });
+/** The whole page. In a low window this picture moves the scroll place, so
+    put it back. */
+const wholePage = async (tab) => {
+  const y = await tab.evaluate(() => scrollY);
+  // It can also miss a part that is not drawn yet: two pictures must agree.
+  let shot = await full(tab);
+  for (let i = 0; i < 5; i++) { const next = await full(tab), same = next === shot; shot = next; if (same) break; }
+  await tab.evaluate((top) => scrollTo({ top, behavior: 'instant' }), y);
+  await calm(tab);
+  return shot;
+};
+
+/** What a sheet may not leave: the attributes and the order of the board,
+    and the children of the body. */
+const boardMarks = (tab) => tab.evaluate(() => {
+  const line = (e) => { let deep = 0; for (let p = e; p; p = p.parentElement) deep++; return `${deep} ${e.tagName} ${[...e.attributes].map((a) => `${a.name}=${a.value}`).sort().join(' ')} ${e.childElementCount ? '' : e.textContent}`; };
+  // A cue of the tabs belongs to pieces.js, which places it when it likes.
+  return [...document.querySelectorAll('.board, .board *, body > :not(.scroll-cue)')].map(line).concat([document.documentElement, document.body].map((e) => `${e.tagName} ${e.getAttributeNames().map((n) => `${n}=${e.getAttribute(n)}`).join(' ')}`)).join('\n');
+});
+
+/** Reads the open sheet as drawn, and the row that it belongs to. */
+function readSheet() {
+  const el = document.querySelector('dialog.sheet');
+  if (!el) return null;
+  const text = (sel, from) => from.querySelector(sel)?.textContent.trim() ?? null;
+  const rect = (e) => { const { left, top, right, bottom } = e.getBoundingClientRect(); return { left, top, right, bottom }; };
+  const row = el.closest('li.row'), place = rect(el), clip = getComputedStyle(el).clipPath;
+  const n = /^inset\(([^)]*)\)/.exec(clip)?.[1].split(/\s+/).map(parseFloat) ?? [0];
+  const [t, r = t, b = t, l = r] = n;
+  const spec = [...el.querySelectorAll('.spec > div')].map((d) => `${text('dt', d)}: ${text('dd', d)}`);
+  const view = el.querySelector('.sheet-view'), band = [...el.querySelectorAll('.row-body > :is(.actions, .dispatch)')].find((e) => !e.hidden);
+  return {
+    modal: el.matches(':modal'), count: document.querySelectorAll('dialog.sheet').length, open: document.querySelectorAll('.row details[open]').length,
+    label: document.getElementById(el.getAttribute('aria-labelledby'))?.textContent.trim() ?? null,
+    id: text('.sheet-bar .row-id', el), back: text('.sheet-back', el), title: text('.sheet-title', el), state: text('.sheet-head .state', el), tone: el.querySelector('.sheet-head .state')?.dataset.state, facts: text('.sheet-head .row-facts', el), spec,
+    route: [...el.querySelectorAll('.sheet-route > li')].map((li) => `${text('.sheet-stop', li)} ${li.dataset.state}`), current: [...el.querySelectorAll('[aria-current="step"] .sheet-stop')].map((e) => e.textContent).join(),
+    actions: [...el.querySelectorAll('.row-body .actions .btn')].map((e) => e.textContent.trim()),
+    place, seen: { left: place.left + l, top: place.top + t, right: place.right - r, bottom: place.bottom - b }, row: rect(row), rowId: row.dataset.id,
+    window: { width: document.documentElement.clientWidth, height: innerHeight }, dim: +getComputedStyle(document.querySelector('.sheet-dim')).opacity, y: scrollY,
+    view: { top: view.scrollTop, high: view.scrollHeight, seen: view.clientHeight }, band: band && rect(band), focus: el.contains(document.activeElement),
+  };
+}
+/** The same facts from the closed row, read before the sheet opens. */
+const readRow = (row) => {
+  const text = (sel) => row.querySelector(sel)?.textContent.trim() ?? null;
+  const { left, top, right, bottom } = row.getBoundingClientRect();
+  return { id: text('.row-id'), title: text('.row-title'), state: text('.state'), tone: row.querySelector('.state').dataset.state, facts: text('.row-facts'), spec: [...row.querySelectorAll('.spec > div')].map((d) => `${d.querySelector('dt').textContent.trim()}: ${d.querySelector('dd').textContent.trim()}`), actions: [...row.querySelectorAll('.actions .btn')].map((b) => b.textContent.trim()), rect: { left, top, right, bottom } };
+};
+const unlike = (a, b) => { const [x, y] = [a, b].map((s) => s.split('\n')), i = x.findIndex((l, k) => l !== y[k]); return `"${x[i]}" is now "${y[i]}"`.replace(/\s+/g, ' ').slice(0, 300); };
+const near = (a, b, sides, room = 2) => sides.every((side) => Math.abs(a[side] - b[side]) <= room);
+const spans = (r) => `${r.left.toFixed(1)}..${r.right.toFixed(1)} by ${r.top.toFixed(1)}..${r.bottom.toFixed(1)}`;
+
+/** One console page, with the driver's answers to it. */
+async function openBoard(id, size, { theme = 'light', level = 'quiet', features = [], attrs = SHEET_ON, html, script = true } = {}) {
+  const tab = await browser.newPage(), errors = [], phone = size.startsWith('390');
+  tab.on('pageerror', (e) => errors.push(String(e)));
+  tab.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  tab.on('request', (r) => { if (/^https?:/.test(r.url())) errors.push(`a request to ${r.url()}`); });
+  await tab.setJavaScriptEnabled(script);
+  await tab.setViewport({ deviceScaleFactor: 1, ...SHEET_SIZES[size] });
+  await tab.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }, ...features]);
+  await tab.evaluateOnNewDocument(stillPeer);
+  await tab.evaluateOnNewDocument(holdMoves);
+  await withRoot(tab, attrs);
+  await tab.goto(`${html ?? specimen(id, 'console')}?theme=${theme}&motion=${level}&rate=1`, { waitUntil: 'load' });
+  // The numbers above the board draw when they come into view: see them first.
+  if (script) { if (level === 'plotted') await tab.evaluate(scrollThrough); await calm(tab); }
+  const summary = (row) => `.row[data-id="${row}"] summary`;
+  const spot = (sel, dx = 0.5) => tab.$eval(sel, (e, x) => { const r = e.getBoundingClientRect(); return [r.left + r.width * x, r.top + r.height / 2]; }, dx);
+  const press = async (sel, dx) => { const at = await spot(sel, dx); await (phone ? tab.touchscreen.tap(...at) : tab.mouse.click(...at)); };
+  /** Shows the first row of a panel in the middle of the window. */
+  const goTo = async (panel) => {
+    const row = await tab.evaluate((name) => {
+      const el = [...document.querySelectorAll('[role="tabpanel"][data-name]')].find((p) => p.dataset.name.startsWith(name));
+      if (el.hidden) document.getElementById(el.getAttribute('aria-labelledby')).click();
+      const first = el.querySelector('.row:not([hidden])');
+      first.scrollIntoView({ block: 'center', behavior: 'instant' });
+      return first.dataset.id;
+    }, panel);
+    if (!phone) await tab.focus(summary(row));
+    await calm(tab);
+    return row;
+  };
+  const enter = async (row) => { if (phone) await press(summary(row)); else { await tab.focus(summary(row)); await tab.keyboard.press('Enter'); } };
+  const leave = async () => { if (phone) await press('.sheet-back'); else await tab.keyboard.press('Escape'); };
+  const read = () => tab.evaluate(readSheet);
+  const row = (name) => tab.$eval(`.row[data-id="${name}"]`, readRow);
+  return { tab, errors, phone, summary, spot, press, goTo, enter, leave, read, row };
+}
+
+/** Nothing of a sheet is left, and the focus is back on the row. */
+async function closed({ tab }, row, bad, what) {
+  const left = await tab.evaluate((name) => ({ parts: document.querySelectorAll('.sheet, .sheet-dim, .sheet-ghost').length, // A number of the page can wait for a scroll with a paused move.
+    moves: document.getAnimations().filter((a) => a.playState === 'running' || a.effect.target?.closest('.board, .sheet, .sheet-dim')).map((a) => `${a.transitionProperty ?? a.animationName ?? 'move'} of ${a.effect.target?.className || a.effect.target?.tagName}`).join(', '), focus: document.activeElement === document.querySelector(`.row[data-id="${name}"] summary`) }), row);
+  if (left.parts) bad('left-over', `${what}: ${left.parts} parts of the sheet are left`);
+  if (left.moves) bad('left-over', `${what}: moves are left: ${left.moves}`);
+  if (!left.focus) bad('focus', `${what}: the focus is not on the row`);
+}
+
+/** Opens and closes a row of each panel, with every frame that matters. */
+async function sheetPass(id, o, bad) {
+  const page = await openBoard(id, o.size, o);
+  const { tab, errors, phone } = page;
+  const worst = { open: 0, close: 0, page: 0 };
+  for (const panel of o.panels ?? ROUTE) {
+    const say = (check, detail) => bad(check, `${panel}: ${detail}`);
+    const row = await page.goTo(panel), want = await page.row(row);
+    const marks = await boardMarks(tab), whole = await wholePage(tab);
+    // The focus ring is no part of a move: it comes back with the focus.
+    if (!phone) await tab.evaluate(() => document.activeElement.blur());
+    const before = await view(tab);
+    if (!o.cut) await freeze(tab);
+    await tab.evaluate(() => { window.moves = 0; });
+    await page.enter(row);
+    const start = await page.read();
+    if (!start?.modal) { say('open', 'no modal dialog'); break; }
+    if (o.cut) {
+      const n = await tab.evaluate(() => window.moves + document.getAnimations().length);
+      if (n) say('cut', `${n} moves at the open`);
+    } else {
+      // 3. The first frame is the row, and the last frame is the place.
+      const part = { ...want.rect, left: Math.max(want.rect.left, start.place.left), right: Math.min(want.rect.right, start.place.right) };
+      if (!near(start.seen, part, phone ? ['left', 'top', 'right', 'bottom'] : ['top', 'bottom', 'left', 'right'])) say('first-frame', `it shows ${spans(start.seen)}, the row is ${spans(part)}`);
+      if (start.dim > 0.01) say('first-frame', `the dim starts at ${start.dim}`);
+      await holdAt(tab, 1);
+      await calm(tab);
+      const end = await page.read();
+      if (!near(end.seen, end.place, ['left', 'top', 'right', 'bottom'], 0.5)) say('last-frame', `it shows ${spans(end.seen)} of ${spans(end.place)}`);
+      const still = await view(tab);
+      await letGo(tab);
+      const diff = await pixels(still, await view(tab));
+      worst.open = Math.max(worst.open, diff.count);
+      if (diff.count > SAME) say('pop', `the open sheet differs by ${diff.count} pixels from the end of its move`);
+    }
+    await calm(tab);
+
+    // 1. What the sheet holds. 2. Where it is.
+    const got = await page.read();
+    for (const key of ['id', 'title', 'state', 'tone', 'facts']) if (got[key] !== want[key]) say('content', `${key} is ${got[key]}, not ${want[key]}`);
+    if (got.label !== want.title) say('content', `the dialog is called ${got.label}`);
+    if (got.spec.length !== 4 || got.spec.join() !== want.spec.join()) say('content', `the facts are ${got.spec.join(', ')}`);
+    if (!want.actions.length || got.actions.join() !== want.actions.join()) say('content', `the actions are ${got.actions.join(', ')}, not ${want.actions.join(', ')}`);
+    const at = ROUTE.indexOf(panel), stops = ROUTE.map((name, i) => `${name} ${i < at ? 'done' : i === at ? 'now' : 'next'}`);
+    if (got.route.join() !== stops.join() || got.current !== panel) say('route', `the route is ${got.route.join(', ')}, current ${got.current || 'none'}`);
+    if (!got.back?.startsWith(`Back to ${panel}`)) say('content', `the back control says ${got.back}`);
+    if (got.open || got.count !== 1) say('open', `${got.open} folds are open, ${got.count} sheets`);
+    const { width, height } = got.window, home = { left: phone ? 0 : width - 560, top: 0, right: width, bottom: height };
+    if (!near(got.place, home, ['left', 'top', 'right', 'bottom'], 1)) say('place', `the sheet is at ${spans(got.place)}, not ${spans(home)}`);
+    if (!phone && (got.row.left > got.place.left - 200 || got.dim < 0.99)) say('place', 'the list is not in view beside the sheet');
+
+    const flash = await tab.evaluate((name) => [`.row[data-id="${name}"] summary`, '.sheet-back'].filter((sel) => getComputedStyle(document.querySelector(sel)).webkitTapHighlightColor !== 'rgba(0, 0, 0, 0)'), row);
+    if (flash.length) say('first-frame', `the browser flashes on a tap of ${flash.join(' and ')}`);
+
+    // 12. The audit of a page, and the band of actions.
+    for (const f of await tab.evaluate(audit, { phone })) say(f.check, f.detail);
+    const low = async (when) => { const { band } = await page.read(); if (!band || (phone && height - band.bottom > EDGE) || band.bottom > height + 1 || band.top < 0) say('band', `${when}: the actions are at ${band ? spans(band) : 'no place'}`); };
+    await low('at the start');
+    if (height === 560 && got.view.high - got.view.seen < 40) say('band', 'the body does not scroll in a low window');
+    await tab.$eval('.sheet-view', (e) => { e.scrollTop = 9999; });
+    await settle(tab);
+    await low('at the end');
+    await tab.$eval('.sheet-view', (e) => { e.scrollTop = 0; });
+
+    // 4. The focus is in the sheet, and Tab stays there both ways.
+    if (!got.focus) say('focus', 'the focus is not in the sheet');
+    for (const shift of [false, true]) {
+      if (shift) await tab.keyboard.down('Shift');
+      let out = false;
+      const seen = new Set();
+      for (let i = 0; i < 8; i++) { await tab.keyboard.press('Tab'); const now = await tab.evaluate(() => (document.activeElement.closest('.sheet') ? document.activeElement.textContent.trim() : null)); if (now === null) out = true; else seen.add(now); }
+      if (shift) await tab.keyboard.up('Shift');
+      if (out) say('focus', `${shift ? 'Shift Tab' : 'Tab'} leaves the sheet`);
+      if (seen.size !== want.actions.length + 1) say('focus', `Tab finds ${seen.size} controls`);
+    }
+
+    // The keys turn focus rings on. A tap on the title turns them off again.
+    if (phone) await page.press('.sheet-title');
+
+    // 5. The list is inert. A press on another row opens nothing.
+    const other = await tab.evaluate(() => {
+      const sheet = document.querySelector('.sheet');
+      for (const row of document.querySelectorAll('[role="tabpanel"]:not([hidden]) .row:not([hidden])')) {
+        const r = row.querySelector('summary').getBoundingClientRect(), x = r.left + 24, y = r.top + r.height / 2;
+        if (row.contains(sheet) || y < 70 || y > innerHeight - 8) continue;
+        const hit = document.elementFromPoint(x, y);
+        if (!sheet.contains(hit)) return { hit: hit?.className || hit?.tagName };
+        if (!hit.closest('button')) return { x, y };
+      }
+      return {};
+    });
+    if (other.hit) say('inert', `a point of another row is ${other.hit}`);
+    else if (other.x) {
+      await (phone ? tab.touchscreen.tap(other.x, other.y) : tab.mouse.click(other.x, other.y));
+      await calm(tab);
+      const now = await page.read();
+      if ((now?.count ?? 0) > 1 || (now && now.rowId !== row) || await tab.$('.row details[open]')) say('inert', 'a press on another row opens it');
+      // On a wide window that press is on the dimmed list, so it closes.
+      if (phone && !now) say('inert', 'a tap in the sheet closes it');
+      if (!phone && now) say('dismiss', 'a click on the dimmed list does not close the sheet');
+      if (!now) { await closed(page, row, say, 'after the click on the list'); await tab.mouse.move(2, 2); await page.enter(row); await calm(tab); }
+    }
+    if (!await page.read()) { say('open', 'the sheet does not open again'); break; }
+
+    // 6. The close: into the row, with no pop, and nothing is left.
+    if (!o.cut) await freeze(tab);
+    await tab.evaluate(() => { window.moves = 0; });
+    await page.leave();
+    if (o.cut) {
+      const n = await tab.evaluate(() => window.moves + document.getAnimations().length);
+      if (n) say('cut', `${n} moves at the close`);
+    } else {
+      await holdAt(tab, 1);
+      await calm(tab);
+      const end = await page.read();
+      if (!end) say('last-frame', 'the sheet closes with no move');
+      else {
+        const part = { ...want.rect, left: Math.max(want.rect.left, end.place.left), right: Math.min(want.rect.right, end.place.right) };
+        if (!near(end.seen, part, ['left', 'top', 'right', 'bottom'])) say('last-frame', `the close ends at ${spans(end.seen)}, the row is ${spans(part)}`);
+      }
+      const diff = await pixels(before, await view(tab));
+      worst.close = Math.max(worst.close, diff.count);
+      if (diff.count > SAME) say('pop', `the end of the close differs by ${diff.count} pixels from the page before`);
+      await letGo(tab);
+    }
+    await calm(tab);
+    await closed(page, row, say, 'after the close');
+    const now = await boardMarks(tab);
+    if (now !== marks) say('left-over', `the board differs: ${unlike(marks, now)}`);
+    const diff = await pixels(whole, await wholePage(tab));
+    worst.page = Math.max(worst.page, diff.count);
+    if (diff.count > SAME) {
+      say('left-over', `the page differs by ${diff.count} pixels`);
+      if (process.env.SHEET_SHOTS) for (const [name, shot] of [['before', whole], ['after', await wholePage(tab)]]) await writeFile(path.join(process.env.SHEET_SHOTS, `${o.size}-${o.theme}-${o.level}-${panel}-${name}.png`), Buffer.from(shot, 'base64'));
+    }
+  }
+  errors.forEach((e) => bad('script', e));
+  await tab.close();
+  return worst;
+}
+
+/** 7. An input turns a move round, from the place where it is. */
+async function sheetTurn(id, o, bad) {
+  const page = await openBoard(id, o.size, o), { tab } = page;
+  const row = await page.goTo('Running'), marks = await boardMarks(tab);
+  const jumpOf = (a, b) => Math.max(...['left', 'top', 'right', 'bottom'].map((side) => Math.abs(a.seen[side] - b.seen[side])), Math.abs(a.dim - b.dim) * 100);
+  const turn = async (what, act) => {
+    await holdAt(tab, 0.4);
+    const was = await page.read();
+    // The new moves stand at their first frame: it is where the old one was.
+    await act();
+    const now = await page.read();
+    if (!was || !now) return bad('turn', `${what}: no sheet in the move`);
+    if (Math.min(...['top', 'bottom'].map((side) => Math.abs(was.seen[side] - was.place[side]))) < 1) bad('turn', `${what}: the test is blind, the move is over at 40%`);
+    if (jumpOf(was, now) > 1.5) bad('turn', `${what}: it jumps by ${jumpOf(was, now).toFixed(1)}`);
+    await letGo(tab);
+  };
+  await freeze(tab);
+  await page.enter(row);
+  await turn('open, then close', page.leave);
+  if (await page.read()) bad('turn', 'the sheet stays open after a close in its opening');
+  else await closed(page, row, (check, detail) => bad(check, detail), 'after a turned open');
+  if ((await boardMarks(tab)) !== marks) bad('turn', 'the board differs after a turned open');
+  await page.enter(row);
+  await calm(tab);
+  await freeze(tab);
+  await page.leave();
+  await turn('close, then open', () => (page.phone ? page.press(page.summary(row)) : tab.keyboard.press('Enter')));
+  const end = await page.read();
+  if (!end || !near(end.seen, end.place, ['left', 'top', 'right', 'bottom'], 0.5)) bad('turn', 'the sheet is not open after an open in its closing');
+  page.errors.forEach((e) => bad('script', e));
+  await tab.close();
+}
+
+/** 8. The drag of the bar, and a drag in the body. */
+async function sheetDrag(id, o, bad) {
+  const page = await openBoard(id, o.size, o), { tab } = page, { height } = SHEET_SIZES[o.size];
+  const row = await page.goTo('Running'), marks = await boardMarks(tab);
+  const finger = tab.touchscreen;
+  /** Moves a finger by steps. At rest it stops before it lifts. */
+  const drag = async ([x, y], by, steps, { rest, look } = {}) => {
+    const seen = [];
+    await finger.touchStart(x, y);
+    for (let i = 1; i <= steps; i++) {
+      await finger.touchMove(x, y + (by * i) / steps);
+      if (rest) await sleep(16);
+      if (look && i % (steps / 2) === 0) { await settle(tab); seen.push(await page.read()); }
+    }
+    if (rest) await sleep(160);
+    await finger.touchEnd();
+    return seen;
+  };
+  const ready = async () => { if (!await page.read()) await page.enter(row); await calm(tab); };
+  const bar = () => page.spot('.sheet-bar', 0.6);
+
+  await ready();
+  // The sheet starts after a few pixels, then it moves as far as the finger.
+  const [half, held] = await drag(await bar(), 120, 24, { rest: true, look: true });
+  if (Math.abs(held.place.top - half.place.top - 60) > 1.5) bad('drag', `the sheet moves ${(held.place.top - half.place.top).toFixed(1)} with a finger that moves 60`);
+  if (held.place.top < 100 || held.place.top > 120) bad('drag', `the sheet is at ${held.place.top.toFixed(1)} under a finger that moved 120`);
+  if (held.dim > 0.95) bad('drag', 'the dim does not follow the finger');
+  await calm(tab);
+  const back = await page.read();
+  if (!back || Math.abs(back.place.top) > 0.5) bad('drag', 'a short drag does not come back');
+
+  await ready();
+  await drag(await bar(), Math.round(height * 0.45), 10, { rest: true });
+  await calm(tab);
+  if (await page.read()) bad('drag', 'a long drag does not close the sheet');
+  else await closed(page, row, (check, detail) => bad(check, detail), 'after a long drag');
+  if ((await boardMarks(tab)) !== marks) bad('drag', 'the board differs after a drag');
+
+  await ready();
+  await drag(await bar(), 110, 4);
+  await calm(tab);
+  if (await page.read()) bad('drag', 'a fast short drag does not close the sheet');
+
+  await ready();
+  const place = await tab.$eval('.sheet-view', (e) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height * 0.55]; });
+  const first = await page.read();
+  await drag(place, -170, 10, { rest: true });
+  await calm(tab);
+  const up = await page.read();
+  if (!up) bad('drag', 'a drag up in the body closes the sheet');
+  else {
+    if (first.view.high - first.view.seen > 40 && up.view.top < 30) bad('drag', `a drag in the body scrolls it by ${up.view.top}`);
+    if (up.y !== first.y) bad('drag', `a drag in the body moves the list by ${up.y - first.y}`);
+    await tab.$eval('.sheet-view', (e) => { e.scrollTop = 0; });
+    await drag(place, 260, 10, { rest: true });
+    await calm(tab);
+    const down = await page.read();
+    if (!down || down.place.top || down.y !== first.y) bad('drag', 'a drag down in the body moves the sheet or the list');
+  }
+  page.errors.forEach((e) => bad('script', e));
+  await tab.close();
+}
+
+/** 9. An action in the sheet says and does what it does in the fold. */
+async function sheetAct(id, o, bad) {
+  const said = {};
+  for (const way of ['fold', 'sheet']) {
+    const { 'data-rows': rows, ...others } = SHEET_ON;
+    const page = await openBoard(id, o.size, { ...o, attrs: way === 'fold' ? others : SHEET_ON, html: way === 'fold' ? undefined : o.html }), { tab } = page;
+    const row = await page.goTo('Running'), at = `.row[data-id="${row}"]`;
+    await page.enter(row);
+    await calm(tab);
+    if (Boolean(await page.read()) !== (way === 'sheet')) bad('action', `no ${way} for the action`);
+    // Read the words at each stage, as they stand in the page.
+    const stage = () => tab.evaluate((sel) => {
+      const words = (e) => e?.textContent.replace(/\s+/g, ' ').trim().replace(/\d+ s\b/, 'N s').replace(/\d\d:\d\d(:\d\d)?/, 'TIME') ?? null, el = document.querySelector(sel);
+      return { row: words(el.querySelector('summary')), tone: el.querySelector('summary .state').dataset.state, dispatch: words(el.querySelector('.dispatch .dispatch-what') ?? el.querySelector('.dispatch')), receipt: words(document.querySelector('.actlog > li:last-child')), actions: !el.querySelector('.actions').hidden };
+    }, at);
+    await tab.$eval(`${at} [data-act="work.hold"]`, (e) => e.scrollIntoView({ block: 'nearest', behavior: 'instant' }));
+    await page.press(`${at} [data-act="work.hold"]`);
+    const got = [];
+    for (const status of ['pending', 'sent', 'acked']) {
+      await tab.waitForFunction((s) => document.querySelector('.actlog > li:last-child')?.dataset.status === s, { timeout: 9000, polling: 20 }, status).catch(() => bad('action', `${way}: the action is not ${status}`));
+      got.push(await stage());
+    }
+    await calm(tab);
+    got.push(await stage());
+    said[way] = JSON.stringify(got, null, 1);
+    if (way === 'sheet') {
+      const now = await page.read(), own = await page.row(row);
+      if (!now) bad('action', 'the sheet closes after an action');
+      else {
+        for (const key of ['state', 'tone', 'facts']) if (now[key] !== own[key]) bad('action', `the sheet says ${now[key]}, the row says ${own[key]}`);
+        if (page.phone && now.window.height - now.band.bottom > EDGE) bad('action', 'the receipt is not in the band');
+      }
+      // The Undo button that had the focus is gone. The keys still reach the sheet.
+      await tab.keyboard.press('Tab');
+      if (!(await page.read())?.focus) bad('action', 'Tab does not go back into the sheet after an action');
+      await tab.keyboard.press('Escape');
+      await calm(tab);
+      await closed(page, row, bad, 'after an action');
+    }
+    page.errors.forEach((e) => bad('script', e));
+    await tab.close();
+  }
+  if (said.fold !== said.sheet) { const [a, b] = [said.fold, said.sheet].map((s) => s.split('\n')); const i = a.findIndex((l, k) => l !== b[k]); bad('action', `the fold gives ${a[i]}, the sheet gives ${b[i]}`); }
+  if (!/hold|Hold/.test(said.fold ?? '')) bad('action', 'the test is blind: no receipt in the fold');
+}
+
+/** 11. From the input to the last frame of the move. The best of a few: this
+    measures the piece, not the machine. A busy machine gets more tries. */
+async function sheetTime(id, o, bad) {
+  const page = await openBoard(id, o.size, o), { tab } = page, row = await page.goTo('Running');
+  const time = async (act) => {
+    await tab.evaluate((type) => {
+      window.took = null;
+      addEventListener(type, (e) => {
+        let ran = false;
+        const look = () => {
+          const ghost = document.querySelector('.sheet-ghost');
+          if (ran && !ghost) window.took = performance.now() - e.timeStamp;
+          else { ran ||= Boolean(ghost); requestAnimationFrame(look); }
+        };
+        look();
+      }, { capture: true, once: true });
+    }, page.phone ? 'pointerup' : 'keydown');
+    await act();
+    const ms = await tab.waitForFunction(() => window.took, { timeout: 4000, polling: 30 }).then((h) => h.jsonValue()).catch(() => Infinity);
+    await calm(tab);
+    return ms;
+  };
+  const best = { open: Infinity, close: Infinity }, over = () => best.open > 300 || best.close > 240;
+  for (let i = 0; i < 5 || (i < 15 && over()); i++) {
+    best.open = Math.min(best.open, await time(() => page.enter(row)));
+    best.close = Math.min(best.close, await time(page.leave));
+  }
+  if (best.open > 300) bad('time', `the open takes ${best.open.toFixed(0)} ms`);
+  if (best.close > 240) bad('time', `the close takes ${best.close.toFixed(0)} ms`);
+  await tab.close();
+  return `open ${best.open.toFixed(0)} ms, close ${best.close.toFixed(0)} ms`;
+}
+
+/** 13. Where the piece is off, a row folds and no part of a sheet is there. */
+async function sheetOff(id, o, bad) {
+  const { 'data-rows': rows, ...others } = SHEET_ON;
+  const page = await openBoard(id, o.size, { ...o, script: o.way !== 'no script', attrs: o.way === 'no attribute' ? others : o.way === 'tall frame' ? { ...SHEET_ON, 'data-embedded': '' } : SHEET_ON }), { tab } = page;
+  if (o.way === 'no script') {
+    // A page with no script shows one panel after the other.
+    const name = await tab.$eval('[role="tabpanel"]:not([hidden]) .row', (e) => { e.scrollIntoView({ block: 'center' }); return e.dataset.id; });
+    await page.press(page.summary(name));
+    await sleep(300);
+    if (!await tab.$eval(`.row[data-id="${name}"] details`, (e) => e.open)) bad('off', 'the row does not fold open');
+  } else {
+    const row = await page.goTo('Running');
+    if (o.way === 'print') {
+      // Paper takes the open sheet away and puts the parts back.
+      await page.enter(row);
+      await calm(tab);
+      if (!await page.read()) bad('off', 'no sheet before print');
+      await tab.emulateMediaType('print');
+      await sleep(300);
+      if (!await tab.$eval(`.row[data-id="${row}"] details > .row-body .actions`, (e) => e.checkVisibility() || e.isConnected).catch(() => false)) bad('off', 'the body is not back in its row');
+      if (await tab.$('.sheet, .sheet-dim')) bad('off', 'a sheet is on paper');
+    }
+    await page.enter(row);
+    await calm(tab);
+    if (!await tab.$eval(`.row[data-id="${row}"] details`, (e) => e.open)) bad('off', 'the row does not fold open');
+    if (await tab.$('summary[aria-haspopup]')) bad('off', 'a row still says that it opens a dialog');
+    await page.enter(row);
+    await calm(tab);
+    if (await tab.$eval(`.row[data-id="${row}"] details`, (e) => e.open)) bad('off', 'the row does not fold shut');
+  }
+  if (await tab.$('.sheet, .sheet-dim, .sheet-ghost, dialog.sheet')) bad('off', 'a part of a sheet is in the page');
+  page.errors.forEach((e) => bad('script', e));
+  await tab.close();
+}
+
+/** 15. The sheet in the frames of round four, and in a sandboxed host. */
+async function sheetHost(o, bad) {
+  const file = o.file ?? path.join(ROOT, '..', 'survey-round-4.html'), body = await readFile(file);
+  const server = createServer((req, res) => {
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    res.end(req.url === '/host' ? `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>body{margin:0}iframe{display:block;border:0;width:390px;height:700px}</style><iframe id="host" src="/" sandbox="allow-scripts"></iframe>` : req.url === '/' ? body : '');
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const tab = await browser.newPage(), errors = [], phone = o.width < 760;
+  try {
+    tab.on('pageerror', (e) => errors.push(String(e)));
+    tab.on('console', (m) => m.type() === 'error' && !/favicon/.test(m.text() + m.location().url) && errors.push(m.text()));
+    await tab.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: o.theme ?? 'light' }]);
+    await tab.setViewport({ deviceScaleFactor: 1, width: o.width, height: o.height, ...(phone ? { isMobile: true, hasTouch: true } : {}) });
+    await tab.goto(`${base}${o.sandbox ? '/host' : '/'}`, { waitUntil: 'load' });
+    const top = o.sandbox ? await (await tab.$('#host')).contentFrame() : tab.mainFrame();
+    const ready = () => top.waitForFunction(() => document.querySelector('iframe[data-state="ready"]') && !document.querySelector('.set[data-pending]'), { timeout: 20000, polling: 50 });
+    await ready();
+    if (o.form) { await top.$eval(`.seg[data-key="f"] button[value="${o.form}"]`, (e) => e.click()); await sleep(100); await ready(); await sleep(200); }
+    const frames = await top.$$('.frame iframe');
+    for (const [i, handle] of frames.entries()) {
+      const inner = await handle.contentFrame(), say = (check, detail) => bad(check, `frame ${i + 1}: ${detail}`);
+      // A frame can be scaled: the driver finds each point by itself.
+      const point = async (sel, dx = 0.5) => {
+        const box = await handle.evaluate((e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, scale: r.width / e.offsetWidth }; });
+        const [x, y] = await inner.$eval(sel, (e, part) => { const r = e.getBoundingClientRect(); return [r.left + r.width * part, r.top + r.height / 2]; }, dx);
+        return [box.x + x * box.scale, box.y + y * box.scale];
+      };
+      const press = async (sel, dx) => { const at = await point(sel, dx); await (phone ? tab.touchscreen.tap(...at) : tab.mouse.click(...at)); };
+      const rest = async () => { await sleep(120); await inner.waitForFunction(() => !document.querySelector('.sheet-ghost') && !document.getAnimations().some((a) => a.playState === 'running'), { timeout: 6000, polling: 50 }).catch(() => say('host', 'the frame does not come to rest')); };
+      const row = await inner.$eval('#panel-running .row', (e) => { e.scrollIntoView({ block: 'center', behavior: 'instant' }); return e.dataset.id; });
+      if (await inner.evaluate(() => document.documentElement.dataset.rows !== 'sheet')) say('host', 'the page does not open at the sheet state');
+      await sleep(400);
+      const state = () => top.evaluate(() => `${location.hash} ${[...document.querySelectorAll('.seg button[aria-pressed="true"]')].map((b) => b.value).join()} ${document.querySelectorAll('.frame iframe').length}`);
+      const was = await state();
+      await press(`.row[data-id="${row}"] summary`);
+      await rest();
+      const got = await inner.evaluate(readSheet);
+      if (!got?.modal) { say('host', 'a press on a row opens no sheet'); continue; }
+      const { width, height } = got.window, wide = width >= 760, home = { left: wide ? width - 560 : 0, top: 0, right: width, bottom: height };
+      if (!near(got.place, home, ['left', 'top', 'right', 'bottom'], 1)) say('host', `the sheet is at ${spans(got.place)} in ${width} by ${height}`);
+      if (got.band.bottom > height + 1) say('host', 'the actions are out of the frame');
+      o.note?.(`${width} by ${height}`);
+      if (!phone) {
+        for (const key of ['t', '2', 'ArrowRight', 'ArrowDown', 'v']) await tab.keyboard.press(key);
+        await sleep(150);
+        if ((await state()) !== was) { say('host-key', `a key in the sheet changes the explorer from ${was} to ${await state()}`); break; }
+      }
+      await press('.sheet-back');
+      await rest();
+      const left = await inner.evaluate(() => ({ parts: document.querySelectorAll('.sheet, .sheet-dim').length, focus: document.activeElement?.tagName }));
+      if (left.parts) say('host', 'the sheet does not close in the frame');
+      if (left.focus !== 'SUMMARY') say('host', `the focus is on ${left.focus} after the close`);
+      if (!phone && i === frames.length - 1) {
+        // The same key outside a sheet must reach the explorer.
+        await tab.keyboard.press('t');
+        await sleep(150);
+        if ((await state()) === was) say('host-key', 'the test is blind: the key does nothing without a sheet');
+      }
+    }
+    errors.forEach((e) => bad('script', e));
+  } finally { await tab.close(); server.close(); }
+}
+
+/** Every check of the sheet, or with a break in the page: that a check sees it. */
+async function checkSheet(id) {
+  const from = failures.length;
+  const run = async (level, where, job) => {
+    states++;
+    const n = failures.length;
+    const more = await job((check, detail) => fail({ direction: id, page: 'sheet', level, ...where }, check, detail)).catch((e) => fail({ direction: id, page: 'sheet', level, ...where }, 'script', String(e)));
+    console.log(`${id} sheet ${where.width} ${where.theme ?? ''} ${level}: ${typeof more === 'string' ? `${more}, ` : more?.open !== undefined ? `pixels at the end of open ${more.open}, close ${more.close}, page ${more.page}, ` : ''}${failures.length - n} failures`);
+  };
+  for (const size of Object.keys(SHEET_SIZES)) for (const theme of THEMES) {
+    for (const level of ['quiet', 'plotted']) await run(level, { width: size, theme }, (bad) => sheetPass(id, { size, theme, level }, bad));
+    await run('still', { width: size, theme }, (bad) => sheetPass(id, { size, theme, level: 'still', cut: true }, bad));
+    await run('plotted, reduced motion', { width: size, theme }, (bad) => sheetPass(id, { size, theme, level: 'plotted', features: REDUCED, cut: true }, bad));
+  }
+  for (const size of ['390x844', '1360x900']) {
+    await run('quiet, no marks', { width: size, theme: 'light' }, (bad) => sheetPass(id, { size, attrs: { 'data-rows': 'sheet' } }, bad));
+    for (const level of ['quiet', 'plotted']) {
+      await run(`${level}, turned`, { width: size }, (bad) => sheetTurn(id, { size, level }, bad));
+      await run(`${level}, time`, { width: size }, (bad) => sheetTime(id, { size, level }, bad));
+    }
+    await run('quiet, action', { width: size }, (bad) => sheetAct(id, { size }, bad));
+    for (const way of ['no attribute', 'tall frame', 'no script', 'print']) await run(way, { width: size }, (bad) => sheetOff(id, { size, way }, bad));
+  }
+  for (const size of ['390x844', '390x560']) for (const level of ['quiet', 'plotted']) await run(`${level}, drag`, { width: size }, (bad) => sheetDrag(id, { size, level }, bad));
+  if (id === 'survey') {
+    for (const [width, height, form] of [[390, 844, ''], [390, 844, 'desktop'], [1440, 900, 'phone'], [1440, 900, 'desktop'], [1280, 720, 'phone'], [1280, 720, 'desktop']]) await run(`explorer ${form || 'as it opens'}`, { width: `${width}x${height}` }, async (bad) => { const seen = new Set(); await sheetHost({ width, height, form, note: (s) => seen.add(s) }, bad); return `frame ${[...seen].join(', ')}`; });
+    await run('sandboxed host', { width: '390x700' }, async (bad) => { const seen = new Set(); await sheetHost({ width: 390, height: 844, sandbox: true, file: path.join(ROOT, 'dist', 'survey-round-4-artifact.html'), note: (s) => seen.add(s) }, bad); return `frame ${[...seen].join(', ')}`; });
+  }
+  console.log(`${id} sheet: ${failures.length - from} failures`);
+}
+
+/** One break for each check: the check that must see it, the words of the
+    piece that change, and the test that runs. A break that no check sees is a
+    failure: the check is blind. */
+const PHONE = '390x844', LOW = '390x560', WIDE = '1360x900';
+const pass = (size, more) => (id, html, bad) => sheetPass(id, { size, html, panels: ['Running'], ...more }, bad);
+const off = (way) => (id, html, bad) => sheetOff(id, { size: PHONE, html, way }, bad);
+const host = (width, height, more) => (id, html, bad, file) => sheetHost({ width, height, file, ...more }, bad);
+const BREAKS = [
+  ['1', 'open', 'the dialog is not modal', [['el.showModal();', 'el.show();']], pass(PHONE)],
+  ['1', 'content', 'the sheet keeps no body', [['late.at(-1).append(body);', '']], pass(WIDE)],
+  ['1', 'route', 'no stop is current', [["stop.setAttribute('aria-current', 'step');", '']], pass(PHONE)],
+  ['2', 'place', 'a gap over the sheet on a phone', [['position: fixed;\n  inset: 0;', 'position: fixed;\n  inset: 40px 0 0;']], pass(PHONE)],
+  ['2', 'place', 'the side sheet is 80 px narrow', [['.sheet { left: auto; width: 560px; }', '.sheet { left: auto; width: 480px; }']], pass(WIDE)],
+  ['3', 'first-frame', 'the clip starts 12 px low', [['Math.ceil(r.top) - y', 'Math.ceil(r.top) - y + 12']], pass(PHONE)],
+  ['3', 'first-frame', 'the same on a wide window', [['Math.ceil(r.top) - y', 'Math.ceil(r.top) - y + 12']], pass(WIDE)],
+  ['3', 'first-frame', 'the browser flashes on a tap', [['.sheet, summary[aria-haspopup] { -webkit-tap-highlight-color: transparent; }', '']], pass(PHONE)],
+  ['3', 'last-frame', 'the clip ends 10 px short', [["'inset(0px 0px 0px 0px)'", "'inset(10px 0px 0px 0px)'"]], pass(PHONE)],
+  ['4', 'focus', 'the focus is lost after a close', [['summary.focus({ preventScroll: true });', 'document.activeElement.blur();']], pass(WIDE)],
+  ['4', 'focus', 'Tab is free', [["e.key === 'Tab'", "e.key === 'None'"]], pass(WIDE)],
+  ['5', 'inert', 'a press on the dimmed list opens a row', [['if (e.detail < 2) go(false);', "document.querySelector('[role=\"tabpanel\"]:not([hidden]) .row:nth-child(2) details').open = true;"]], pass(WIDE)],
+  ['5', 'dismiss', 'a click on the dimmed list does nothing', [['if (e.detail < 2) go(false);', '']], pass(WIDE)],
+  ['6', 'left-over', 'the dim stays', [['dim.remove();', '']], pass(PHONE)],
+  ['6', 'left-over', 'the body goes back to another place', [['home.insertBefore(body, next);', 'home.prepend(body);']], pass(PHONE)],
+  ['7', 'turn', 'a turned move starts at its end', [['(old || (dragged', '(false || (dragged']], (id, html, bad) => sheetTurn(id, { size: PHONE, html }, bad)],
+  ['8', 'drag', 'the sheet moves half as far as the finger', [['`translateY(${y}px)`', '`translateY(${y / 2}px)`']], (id, html, bad) => sheetDrag(id, { size: PHONE, html }, bad)],
+  ['8', 'drag', 'a long drag does not close', [['FAR = 0.3', 'FAR = 0.9']], (id, html, bad) => sheetDrag(id, { size: PHONE, html }, bad)],
+  ['8', 'drag', 'a fast drag does not close', [['FAST = 0.5', 'FAST = 50']], (id, html, bad) => sheetDrag(id, { size: PHONE, html }, bad)],
+  ['9', 'action', 'the sheet takes the click of an action', [['s.anims && s.view.contains(e.target)', 's.view.contains(e.target)']], (id, html, bad) => sheetAct(id, { size: PHONE, html }, bad)],
+  ['10', 'cut', 'the sheet moves at Still', [['if (!/quiet|plotted|lively/.test(window.Motion?.level)) return done();', '']], pass(PHONE, { level: 'still', cut: true })],
+  ['10', 'cut', 'the sheet moves with reduced motion', [['if (!/quiet|plotted|lively/.test(window.Motion?.level)) return done();', '']], pass(WIDE, { level: 'plotted', features: REDUCED, cut: true })],
+  ['11', 'time', 'an open of 420 ms', [['--m-sheet: 240ms;', '--m-sheet: 420ms;']], (id, html, bad) => sheetTime(id, { size: PHONE, html }, bad)],
+  ['11', 'time', 'a close of 320 ms', [['--m-sheet-back: 200ms;', '--m-sheet-back: 320ms;']], (id, html, bad) => sheetTime(id, { size: WIDE, html }, bad)],
+  ['12', 'band', 'the actions scroll away', [['position: sticky; bottom: 0; margin: 0;', 'margin: 0;']], pass(LOW)],
+  ['12', 'touch', 'a low back control', [['.sheet-back { margin-left: -8px;', '.sheet-back { height: 30px; min-height: 0; margin-left: -8px;']], pass(PHONE)],
+  ['13', 'off', 'on without the attribute', [["root.dataset.rows === 'sheet' &&", '']], off('no attribute')],
+  ['13', 'off', 'on in a tall frame', [["=== 'sheet' && !root.hasAttribute('data-embedded')", "=== 'sheet'"]], off('tall frame')],
+  ['13', 'off', 'on in print', [['&& !print.matches', '']], off('print')],
+  ['13', 'off', 'a part of a sheet is in the markup', [['</body>', '<div class="sheet" hidden></div></body>']], off('no script')],
+  ['15', 'host', 'the dialog does not open in a frame', [['el.showModal();', '']], host(1440, 900), 'frame'],
+  ['15', 'host-key', 'the keys leave the sheet', [["hear(el, 'keydown', (e) => e.stopPropagation());", '']], host(1440, 900), 'frame'],
+  ['15', 'script', 'an error, in a sandbox', [['el.showModal();', 'el.showModal(); void localStorage.length;']], host(390, 844, { sandbox: true }), 'artifact'],
+  ['16', 'pop', 'the text is smoothed in another way at rest', [['will-change: transform;', '']], pass(WIDE)],
+  ['16', 'pop', 'the ghost does not dissolve into its row', [["[el, 'opacity', 0, 1, null, last],", '']], pass(WIDE)],
+];
+async function proveSheet(id) {
+  const files = { page: path.join(ROOT, 'dist', `${id}-console.html`), frame: path.join(ROOT, '..', 'survey-round-4.html'), artifact: path.join(ROOT, 'dist', 'survey-round-4-artifact.html') };
+  const broken = path.join(tmpdir(), `showcase-sheet-${process.pid}.html`);
+  for (const [number, check, what, edits, job, kind = 'page'] of BREAKS) {
+    states++;
+    let html = await readFile(files[kind], 'utf8');
+    for (const [from, to] of edits) {
+      // In the explorer the piece is a JSON string.
+      const [a, b] = kind === 'page' ? [from, to] : [from, to].map((s) => JSON.stringify(s).slice(1, -1));
+      if (!html.includes(a)) throw new Error(`the page has no "${from}"`);
+      html = html.replace(a, () => b);
+    }
+    await writeFile(broken, html);
+    const found = [];
+    await job(id, String(pathToFileURL(broken)), (name, detail) => found.push({ name, detail }), broken).catch((e) => found.push({ name: 'script', detail: String(e) }));
+    const hit = found.find((f) => f.name === check);
+    if (!hit) fail({ direction: id, page: 'sheet', level: 'proof' }, `${number} ${check}`, `it does not see: ${what}. It found ${found.map((f) => f.name).join(', ') || 'nothing'}`);
+    console.log(`${id} proof ${number} ${check}, ${what}: ${hit ? `seen, "${hit.detail.slice(0, 130)}"` : 'NOT SEEN'}`);
+  }
+  await rm(broken, { force: true });
+}
+
 /* ---- Run ------------------------------------------------------------- */
 
 await mkdir(EVIDENCE, { recursive: true });
@@ -1102,7 +1771,9 @@ try {
   for (const id of ids) {
     if (withMotion) await checkMotion(id);
     if (withStory) await checkStory(id);
-    if (withMotion || withStory) continue;
+    if (withSheet && !withProof) await checkSheet(id);
+    if (withProof) await proveSheet(id);
+    if (withMotion || withStory || withSheet) continue;
     const before = failures.length;
     await checkDirection(id);
     console.log(`${id}: ${failures.length - before} failures`);
@@ -1118,10 +1789,11 @@ try { report = JSON.parse(await readFile(REPORT, 'utf8')); } catch { /* first ru
 report.at = new Date().toISOString();
 if (withMotion) report.motion = { ...report.motion, ...Object.fromEntries(ids.map((id) => [id, { failures: failures.filter((f) => f.direction === id) }])) };
 if (withStory) report.story = { ...report.story, ...Object.fromEntries(ids.map((id) => [id, { failures: failures.filter((f) => f.direction === id && f.page === 'story') }])) };
-if (!withMotion && !withStory) for (const id of ids) report.directions[id] = { states: 16, failures: failures.filter((f) => f.direction === id) };
+if (withSheet && !withProof) report.sheet = { ...report.sheet, ...Object.fromEntries(ids.map((id) => [id, { failures: failures.filter((f) => f.direction === id && f.page === 'sheet') }])) };
+if (!withMotion && !withStory && !withSheet) for (const id of ids) report.directions[id] = { states: 16, failures: failures.filter((f) => f.direction === id) };
 if (withExplorer) report.explorer = { failures: failures.filter((f) => f.page === 'explorer') };
 report.content = { ...report.content, ...hashes };
-await writeFile(REPORT, `${JSON.stringify(report, null, 1)}\n`);
+if (!withProof) await writeFile(REPORT, `${JSON.stringify(report, null, 1)}\n`);
 
 for (const f of failures) console.log(`FAIL ${f.direction ?? ''} ${f.page} ${f.width ?? ''} ${f.theme ?? ''}${f.level ? ` ${f.level}` : ''} [${f.check}] ${f.detail}`);
 console.log(`${states} states, ${failures.length} failures`);
