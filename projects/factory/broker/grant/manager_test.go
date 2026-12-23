@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/jomcgi/homelab/projects/factory/broker/internal/fakes"
 	"github.com/jomcgi/homelab/projects/factory/broker/metrics"
+	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/broker"
 	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/provider"
 	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/provider/codexchatgpt"
 	"github.com/jomcgi/homelab/projects/shared/go/tokenbroker/quota"
@@ -867,4 +869,147 @@ func TestMissingSecretRecreatedEmptyThenPopulated(t *testing.T) {
 			t.Fatalf("populated Secret: %v", err)
 		}
 	})
+}
+
+// saveDueGrant stores a grant that every token request refreshes first. Its
+// access token still works.
+func saveDueGrant(t *testing.T, h *harness) {
+	t.Helper()
+	if err := h.store.SaveGrant(store.Grant{Name: grantName, LastRefresh: time.Now().Add(-time.Hour), TokenBundle: store.TokenBundle{
+		AccessToken: "old-access", RefreshToken: "old-refresh", AccountID: "acct-1", ExpiresAt: time.Now().Add(4 * time.Minute),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Every token request waits RetryAfter behind a recorded failure, and the
+// grant's alert reads its state.
+func TestCallerThatLeavesRecordsNoGrantFailure(t *testing.T) {
+	for _, during := range []string{"the read of the grant", "its refresh"} {
+		t.Run(during, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a := newLoginAdapter()
+				h := newLoginHarness(t, a)
+				var logs bytes.Buffer
+				h.mgr.opts.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+				saveDueGrant(t, h)
+				ctx, leave := context.WithCancel(context.Background())
+				defer leave()
+				if during == "its refresh" {
+					a.refreshStarted, a.refreshAllow = make(chan struct{}), make(chan struct{})
+				} else {
+					leave()
+				}
+				answer := make(chan error, 1)
+				go func() { _, err := h.mgr.AccessToken(ctx); answer <- err }()
+				if a.refreshStarted != nil {
+					<-a.refreshStarted
+					leave()
+					synctest.Wait()
+					close(a.refreshAllow)
+				}
+				// The caller that started the refresh may wait for its token.
+				if err := <-answer; err != nil && !errors.Is(err, ErrUnavailable) {
+					t.Fatalf("AccessToken() error = %v, want a token or ErrUnavailable", err)
+				}
+				if h.state("error") != 0 || logs.Len() != 0 {
+					t.Errorf("state error = %v, log %q; want neither", h.state("error"), &logs)
+				}
+				tok, err := h.mgr.AccessToken(context.Background())
+				if err != nil || tok.AccessToken == "old-access" || a.refreshCalls != 1 || h.state("ready") != 1 {
+					t.Errorf("the next caller got %+v, %v after %d refreshes", tok, err, a.refreshCalls)
+				}
+			})
+		})
+	}
+}
+
+func TestCallerThatLeavesHidesNoOtherFailure(t *testing.T) {
+	ctx, leave := context.WithCancel(context.Background())
+	if callerLeft(ctx, context.Canceled) {
+		t.Error("a caller that stays counts as one that left")
+	}
+	leave()
+	if callerLeft(ctx, broker.ErrRefreshFailed) || !callerLeft(ctx, fmt.Errorf("read the grant: %w", context.Canceled)) {
+		t.Error("only the end of the caller's context may count as leaving")
+	}
+}
+
+// Callers that hold the same refused token share one refresh, also when the
+// caller that started it leaves. The broker keeps that caller, and with it
+// rejectSlot, until the refresh has ended.
+func TestRejectedCallerThatLeavesKeepsTheRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := newLoginAdapter()
+		a.refreshStarted, a.refreshAllow = make(chan struct{}), make(chan struct{})
+		h := newLoginHarness(t, a)
+		saveEdgeGrant(t, h, "initial")
+		ctx, leave := context.WithCancel(context.Background())
+		first := make(chan struct{})
+		go func() { defer close(first); _, _ = h.mgr.RefreshRejected(ctx, "seed") }()
+		<-a.refreshStarted
+		leave()
+		synctest.Wait()
+		type result struct {
+			tok Token
+			err error
+		}
+		second := make(chan result, 1)
+		go func() {
+			tok, err := h.mgr.RefreshRejected(context.Background(), "seed")
+			second <- result{tok, err}
+		}()
+		synctest.Wait()
+		close(a.refreshAllow)
+		<-first
+		if r := <-second; r.err != nil || r.tok.AccessToken != h.stored(t).TokenBundle.AccessToken || a.refreshCalls != 1 {
+			t.Errorf("the second caller got %+v, %v after %d refreshes", r.tok, r.err, a.refreshCalls)
+		}
+		if h.state("error") != 0 {
+			t.Error("the caller that left marked the grant as failed")
+		}
+	})
+}
+
+func TestQueuedCallerThatLeavesStartsNoRefresh(t *testing.T) {
+	a := newLoginAdapter()
+	h := newLoginHarness(t, a)
+	saveEdgeGrant(t, h, "initial")
+	ctx, leave := context.WithCancel(context.Background())
+	leave()
+	// The slot is free and the context has ended, so either can win.
+	for range 50 {
+		if _, err := h.mgr.RefreshRejected(ctx, "seed"); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("RefreshRejected() error = %v, want ErrUnavailable", err)
+		}
+	}
+	if a.refreshCalls != 0 || h.state("error") != 0 {
+		t.Errorf("%d refreshes, state error = %v; want neither", a.refreshCalls, h.state("error"))
+	}
+}
+
+// Every caller can leave before the provider refuses the refresh token.
+func TestRefusalWithoutACallerRequiresLogin(t *testing.T) {
+	a := newLoginAdapter()
+	a.refreshErr = provider.ErrInvalidGrant
+	h := newLoginHarness(t, a)
+	saveDueGrant(t, h)
+	if _, _, err := h.mgr.broker.RefreshAccessToken(grantName, context.Background()); !errors.Is(err, provider.ErrInvalidGrant) {
+		t.Fatalf("RefreshAccessToken() error = %v", err)
+	}
+	h.mgr.Check(context.Background())
+	if h.state("login_required") != 1 {
+		t.Error("the grant's state does not ask for a login")
+	}
+}
+
+func TestCheckCountsNothingWhenTheProcessStops(t *testing.T) {
+	h := newLoginHarness(t, newLoginAdapter())
+	saveDueGrant(t, h)
+	ctx, stop := context.WithCancel(context.Background())
+	stop()
+	h.mgr.Check(ctx)
+	if n := testutil.CollectAndCount(h.metrics.RefreshOutcomes); n != 0 {
+		t.Errorf("%d outcomes counted, want none", n)
+	}
 }
