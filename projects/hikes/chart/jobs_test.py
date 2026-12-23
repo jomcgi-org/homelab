@@ -138,7 +138,7 @@ def test_bootstrap_seeds_before_the_writers():
         "name": "writer-lock",
         "persistentVolumeClaim": {"claimName": "hikes-writer-lock"},
     } in pod["volumes"]
-    # The seed is the public jomcgi.dev copy of the hub snapshot, so the
+    # The seed is the public jomcgi.dev copy of the last generation, so the
     # hook holds only the writer's Garage credential.
     env = {e["name"]: e for e in container["env"]}
     assert env["SEED_URL"]["value"] == "https://jomcgi.dev/data/hikes/latest.json"
@@ -158,8 +158,8 @@ def test_bootstrap_seeds_before_the_writers():
         for rule in policy["spec"]["egress"]
         for f in rule.get("toFQDNs", [])
     }
+    # Without WalkHighlands: a sync must not start a crawl.
     assert fqdns == {
-        "www.walkhighlands.co.uk": ["443"],
         "jomcgi.dev": ["443"],
         "www.hill-bagging.co.uk": ["443"],
     }

@@ -37,7 +37,11 @@ type manifest struct {
 	Walks string `json:"walks"`
 }
 
-var client = &http.Client{Timeout: 30 * time.Second}
+var (
+	client    = &http.Client{Timeout: 30 * time.Second}
+	lockPath  = "/var/lock/hikes"
+	pageDelay = 500 * time.Millisecond
+)
 
 // httpStatus is an answer other than 200.
 type httpStatus int
@@ -61,8 +65,8 @@ func fetch(url string, consume func(io.Reader) error) error {
 	return consume(io.LimitReader(res.Body, 16<<20))
 }
 
-// seedPath matches the site's content-named copy of the hub walk snapshot.
-// The site names it by the first 12 hex digits of its SHA-256.
+// seedPath matches the site's content-named copy of the walk snapshot. The
+// site names it by the first 12 hex digits of its SHA-256.
 var seedPath = regexp.MustCompile(`^/data/hikes/v/walks-([0-9a-f]{12})\.json$`)
 
 // download reads one public HTTPS object of at most limit bytes.
@@ -87,10 +91,9 @@ func download(hc *http.Client, address string, limit int64) ([]byte, error) {
 	return body, err
 }
 
-// seed reads the hub's schema-v2 walk snapshot from the public copy that the
-// jomcgi.dev site publishes. The site copies the hub's stars/walks.json
-// bytes unchanged, so the hook needs no R2 credential. Its walk IDs and
-// last-good forecasts stay for routes that the first catalogue cannot fetch.
+// seed reads the last public generation from the copy that the jomcgi.dev site
+// publishes. The site copies the bytes unchanged, so the hook needs no R2
+// credential.
 func seed(hc *http.Client, manifestURL string) (snapshot, error) {
 	var data snapshot
 	base, err := url.Parse(manifestURL)
@@ -152,8 +155,7 @@ func run(mode string) error {
 	if mode == "bootstrap" {
 		// Argo CD runs this hook on every sync. After the first generation
 		// it stops here, without the lock, so a sync never waits on a writer.
-		// With hills on, a generation without a hill index runs the
-		// catalogue once more, so the summit names and the index arrive
+		// With hills on, a generation without a hill index gets the index
 		// without a wait for the monthly schedule.
 		obj, err := c.Get(ctx, bucket, "latest.json", "", 4096)
 		if err == nil {
@@ -165,14 +167,14 @@ func run(mode string) error {
 				log.Print("bootstrap: a generation exists")
 				return nil
 			}
-			log.Print("bootstrap: the generation has no hill index; running the catalogue")
+			log.Print("bootstrap: the generation has no hill index")
 		} else if !errors.Is(err, r2.ErrNotFound) {
 			return err
 		}
 	}
 	// All writer pods mount the same local-path directory. Linux releases its
 	// advisory lock when the process exits, including on pod termination.
-	lock, err := os.Open("/var/lock/hikes")
+	lock, err := os.Open(lockPath)
 	if err != nil {
 		return err
 	}
@@ -203,26 +205,26 @@ func run(mode string) error {
 	} else if !errors.Is(err, r2.ErrNotFound) {
 		return err
 	} else if mode == "bootstrap" {
-		// Seed and first catalogue publish as one generation, so a failed
-		// catalogue leaves the bucket empty and the next sync retries both.
+		// The seed has all the walks and their last forecasts, so a lost
+		// bucket comes back without a crawl. The site can refuse one, and a
+		// sync must not send it 2,000 requests.
 		if data, err = seed(client, os.Getenv("SEED_URL")); err != nil {
 			return err
 		}
 	} else if mode != "catalogue" {
 		return err
 	}
-	// The scrape is the longest step, so it starts only after the state and
-	// seed reads succeed.
-	var routes crawl
-	if mode == "catalogue" || mode == "bootstrap" {
-		if routes, err = catalogue(); err != nil {
+	// The scrape is the longest step, so it starts only after the state read.
+	if mode == "catalogue" {
+		routes, err := catalogue()
+		if err != nil {
 			return err
 		}
+		merge(&data, routes)
 	}
 	now := time.Now().UTC()
 	switch mode {
 	case "catalogue", "bootstrap":
-		merge(&data, routes)
 		previous := m.Hills
 		m.Hills = ""
 		if os.Getenv("HIKES_HILLS_ENABLED") == "true" {
@@ -230,10 +232,13 @@ func run(mode string) error {
 			switch {
 			case err == nil:
 				m.Hills = key
-			case previous != "":
+			case previous != "" || mode == "bootstrap":
 				// A failed download keeps the last index, so a new DoBIH
-				// release cannot stop the route metadata update.
-				log.Printf("hills: %v; keeping %s", err, previous)
+				// release cannot stop the walks. A bootstrap has no last
+				// index, and the next sync tries again. The log agent keeps
+				// the line for its level, because a hook that succeeds takes
+				// its own log away.
+				log.Printf("level=warn msg=%q", fmt.Sprintf("hills: %v; keeping %q", err, previous))
 				m.Hills = previous
 			default:
 				return err

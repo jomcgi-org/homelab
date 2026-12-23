@@ -8,7 +8,7 @@ The schedules (UTC) follow the [met.no budget](../../docs/static-page-writers.md
 
 | Job | Runs | Does |
 | --- | --- | --- |
-| `hikes-bootstrap` | Argo CD Sync hook, wave 0, on every sync | If Garage has no `latest.json`, seeds from the hub snapshot, runs the catalogue and publishes one generation. If hills are on and `latest.json` names no hill index, runs the catalogue over the current generation. Otherwise it stops. |
+| `hikes-bootstrap` | Argo CD Sync hook, wave 0, on every sync | If Garage has no `latest.json`, publishes the site's copy of the last generation again. If hills are on and `latest.json` names no hill index, adds the index. Otherwise it stops. |
 | `hikes-catalogue` | `45 5 1 * *`, wave 1 | Merges WalkHighlands route metadata and summit names by route URL ([identity](ARCHITECTURE.md#route-identity)), and publishes the hill index. |
 | `hikes-refresh` | `40 1-23/2 * * *`, wave 1 | Replaces each walk's daylight hours from met.no. |
 | `hikes-prune` | `10 * * * *`, wave 1 | Removes elapsed hours. |
@@ -23,18 +23,18 @@ The schedules (UTC) follow the [met.no budget](../../docs/static-page-writers.md
 
 ```mermaid
 flowchart LR
-  site[("jomcgi.dev/data/hikes, copy of hub stars/walks.json")] -- "read once, HTTPS, no credential" --> boot["hikes-bootstrap, wave 0"]
-  boot -- "seed plus catalogue, one generation" --> garage[("Garage hikes")]
+  site[("jomcgi.dev/data/hikes, copy of the last generation")] -- "read once, HTTPS, no credential" --> boot["hikes-bootstrap, wave 0"]
+  boot -- "one generation" --> garage[("Garage hikes")]
   garage --> cron["catalogue, refresh, prune, wave 1"]
   garage -- "factory-public hikes mirror" --> r2[("R2 factory-public/hikes/")]
 ```
 
 1. In wave 0, the bootstrap hook runs with its network policy and the lock claim `hikes-writer-lock`.
-2. If Garage has no `latest.json`, the hook reads the hub's `stars/walks.json` from the jomcgi.dev site. The site copies that object without change to `/data/hikes/v/walks-<sha12>.json`, and `https://jomcgi.dev/data/hikes/latest.json` names the file. The hook needs the first 12 hex digits of the file's SHA-256 to match its name. It also needs schema version 2 and one or more walks. The seed keeps the walk IDs and last good forecasts of routes that the first catalogue cannot fetch.
-3. The hook runs the catalogue over the seed and publishes one generation. If the catalogue fails, the hook publishes nothing and the sync fails. The next sync tries again.
+2. If Garage has no `latest.json`, the hook reads the last public generation from the jomcgi.dev site. The site copies that object without change to `/data/hikes/v/walks-<sha12>.json`, and `https://jomcgi.dev/data/hikes/latest.json` names the file. The hook needs the first 12 hex digits of the file's SHA-256 to match its name. It also needs schema version 2 and one or more walks.
+3. The hook publishes the seed as one generation, with its walk IDs and last forecasts. It does not read WalkHighlands: the monthly catalogue does. If the hill archive fails, the generation has no hill index, the log has a `level=warn` line, and the next sync tries again. A failure of the seed or of Garage stops the sync.
 4. In wave 1, Argo CD syncs the six active CronJobs. The first refresh reads the bootstrap generation.
 
-After the first generation, the hook finds `latest.json` and stops before it takes the lock. The `factory-public` release mirrors the Garage bucket `hikes` to prefix `hikes/` of R2 bucket `factory-public` (HOME-492). Its `hikes` source runs since HOME-477. This chart holds no R2 credential. The site copies the factory generation (HOME-521), so a later bootstrap seeds from the last public factory generation.
+After the first generation, the hook finds `latest.json` and stops before it takes the lock. The `factory-public` release mirrors the Garage bucket `hikes` to prefix `hikes/` of R2 bucket `factory-public` (HOME-492). Its `hikes` source runs since HOME-477. This chart holds no R2 credential.
 
 ## Live check
 
@@ -99,11 +99,10 @@ CC BY 4.0 terms with attribution
 5. Refresh and prune keep `hills` and `summit_names`. A failed download in a
    later catalogue keeps the last index.
 
-The first sync after the rollout runs the catalogue in the bootstrap hook,
-because the generation has no index yet. A new DoBIH release changes the
-archive digest, so the check fails until a reviewed change updates
-`hills.url`, `hills.sha256` and `hills.version`. The connector accepts only
-version 18.6 today.
+If the generation has no index, the bootstrap hook adds it on the next sync.
+A new DoBIH release changes the archive digest, so the check fails until a
+reviewed change updates `hills.url`, `hills.sha256` and `hills.version`. The
+connector accepts only version 18.6 today.
 
 Live check after the rollout:
 

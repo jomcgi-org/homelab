@@ -88,15 +88,15 @@ first crawl gets one request from the second. */}}
 {{- end }}
 {{- if not .Values.suspendWriters }}
 {{- /* Argo CD runs this Sync hook on every sync, in wave 0 with its network
-policy and the lock claim. While Garage has no generation, it seeds from the
-public jomcgi.dev copy of the hub snapshot and runs the first catalogue as one
-publication. It holds no R2 credential. The CronJobs sync in wave 1, after it
-succeeds. */}}
+policy and the lock claim. While Garage has no generation, it publishes the
+jomcgi.dev copy of the last one again. It reads no WalkHighlands page and holds
+no R2 credential. The CronJobs sync in wave 1, after it succeeds. A catalogue
+can hold the lock for half an hour, so the deadline is one hour. */}}
 {{- $site := urlParse .Values.seed.url }}
 {{- if ne $site.scheme "https" }}{{- fail "hikes: seed.url must be an https URL" }}{{- end }}
-{{- $egress := list $walkhighlands (dict "peer" "jomcgi-site" "fqdn" $site.host "port" 443) }}
+{{- $egress := list (dict "peer" "jomcgi-site" "fqdn" $site.host "port" 443) }}
 {{- if $hills }}{{- $egress = append $egress $dobih }}{{- end }}
-{{- $workload := dict "kind" "Job" "hook" "Sync" "activeDeadlineSeconds" .Values.catalogueDeadlineSeconds "hookWave" 0 "backoffLimit" 0 "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "128Mi")) "args" (list "bootstrap") "env" (concat $garage $hills (list (dict "name" "SEED_URL" "value" .Values.seed.url))) "resources" $resources "network" (dict "egress" $egress) }}
+{{- $workload := dict "kind" "Job" "hook" "Sync" "activeDeadlineSeconds" 3600 "hookWave" 0 "backoffLimit" 0 "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "128Mi")) "args" (list "bootstrap") "env" (concat $garage $hills (list (dict "name" "SEED_URL" "value" .Values.seed.url))) "resources" $resources "network" (dict "egress" $egress) }}
 {{- $_ := set $writers "hikes-bootstrap" (include "factory-library.job" (dict "root" $ "name" "hikes-bootstrap" "workload" $workload)) }}
 {{- end }}
 {{- range $name, $render := $writers }}
