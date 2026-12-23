@@ -57,6 +57,8 @@ py_test(
         "BASE_LAYOUT": "$(rootpath //projects/factory/harness/codex:image)",
         "IMAGE_LAYOUT": "$(rootpath :image)",
     },
+    # Some remote executors refuse a user namespace, so this runs on the CI runner.
+    tags = ["no-remote-exec"],
     target_compatible_with = [
         "@platforms//os:linux",
         "@platforms//cpu:x86_64",

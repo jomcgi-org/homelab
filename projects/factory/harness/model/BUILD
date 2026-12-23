@@ -72,6 +72,8 @@ py_test(
     srcs = ["model_image_test.py"],
     data = [":image"],
     env = {"IMAGE_LAYOUT": "$(rootpath :image)"},
+    # Some remote executors refuse a user namespace, so this runs on the CI runner.
+    tags = ["no-remote-exec"],
     target_compatible_with = [
         "@platforms//os:linux",
         "@platforms//cpu:x86_64",
@@ -96,6 +98,8 @@ py_test(
         "IMAGE_LAYOUT": "$(rootpath @review_model_canary)",
         "REVIEW_TEST": "$(rootpath //projects/factory/reviewer/review:review_test)",
     },
+    # Some remote executors refuse a user namespace, so this runs on the CI runner.
+    tags = ["no-remote-exec"],
     target_compatible_with = [
         "@platforms//os:linux",
         "@platforms//cpu:x86_64",
