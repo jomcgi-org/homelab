@@ -1,0 +1,123 @@
+defmodule Mesh.ConfigTest do
+  use ExUnit.Case, async: true
+
+  alias Mesh.{Config, OptInSup}
+
+  test "empty and struct inputs preserve the local coordination defaults" do
+    config = Config.default()
+    assert Config.validate(%{}) == {:ok, config}
+    assert Config.validate(config) == {:ok, config}
+    assert config.wedges.coordination.enabled
+    refute config.wedges.ingress.enabled
+    assert config.http.ip == {127, 0, 0, 1}
+    assert config.limits.max_payload_bytes == 65_536
+    assert config.limits.max_sessions == 1_000
+    assert config.audit.fail_closed_actions == [:policy_reload, :explain, :admin]
+    assert Enum.all?(config.extensions, fn {_name, feature} -> not feature.enabled end)
+  end
+
+  @tag :tmp_dir
+  test "file and string YAML use the same schema and retain omitted defaults", %{tmp_dir: dir} do
+    yaml = """
+    cluster: {data_region: eu-west-1}
+    wedges:
+      ingress: {enabled: true, mode: rds, sandbox_domain: apps.example.net}
+    extensions:
+      meter: {bucket_pct: 25, outage_fallback_units: 0}
+    adapters:
+      runtime: {transport: grpc, endpoint: "unix:///run/mesh/runtime.sock"}
+      mailbox_store: {backend: jetstream}
+      route_store: {backend: postgres}
+    http: {ip: "::1", port: 4001}
+    audit: {fail_closed_actions: [policy_reload, explain, admin]}
+    """
+
+    path = Path.join(dir, "mesh.yaml")
+    assert {:error, _} = Config.load_yaml(path)
+    File.write!(path, yaml)
+    on_exit(fn -> File.rm!(path) end)
+    assert {:ok, config} = Config.from_yaml(yaml)
+    assert {:ok, ^config} = Config.load_yaml(path)
+    assert config.cluster.data_region == "eu-west-1"
+    assert config.wedges.ingress.mode == :rds
+    assert config.wedges.ingress.interstitial_enabled
+    assert config.adapters.runtime.transport == :grpc
+    assert config.adapters.mailbox_store.backend == :jetstream
+    assert config.adapters.route_store.backend == :postgres
+    assert config.extensions.meter.bucket_pct == 25
+    assert config.http.ip == {0, 0, 0, 0, 0, 0, 0, 1}
+    assert config.http.port == 4001
+    assert {:error, _} = Config.from_yaml("limits: [")
+  end
+
+  test "enforces strict revocation, lease and refresh bounds even with leases disabled" do
+    for settings <- [
+          %{cluster: %{net_ticktime_ms: 20_000}},
+          %{cluster: %{revocation_bound_ms: 20_000}},
+          %{extensions: %{rate_lease: %{ttl_ms: 9_999}}},
+          %{extensions: %{rate_lease: %{refresh_ms: 20_000}}},
+          %{cluster: %{net_ticktime_ms: 0}}
+        ] do
+      assert {:error, [_ | _]} = Config.validate(settings)
+    end
+  end
+
+  test "rejects nonpositive limits and reports each invalid field" do
+    limits = Config.default().limits
+
+    for value <- [0, -1, 0.5, nil, "1"] do
+      assert {:error, errors} =
+               Config.validate(%{limits: Map.new(limits, fn {k, _} -> {k, value} end)})
+
+      assert length(errors) == map_size(limits)
+
+      for key <- Map.keys(limits),
+          do: assert(Enum.any?(errors, &String.contains?(&1, "limits.#{key}")))
+    end
+  end
+
+  test "rejects unknown or ambiguous fields and invalid enum, type and range values" do
+    for invalid <- [
+          [],
+          %{"http" => %{}, http: %{}},
+          %{limits: nil},
+          %{cluster: %{data_region: " "}},
+          %{extensions: %{meter: %{bucket_pct: 0}}},
+          %{extensions: %{meter: %{bucket_pct: 26}}},
+          %{extensions: %{meter: %{outage_fallback_units: -1}}},
+          %{extensions: %{room: %{enabled: "true"}}},
+          %{wedges: %{ingress: %{mode: "router"}}},
+          %{wedges: %{ingress: %{sandbox_domain: "https://bad.domain/"}}},
+          %{wedges: %{ingress: %{sandbox_domain: "apps..example.net"}}},
+          %{wedges: %{ingress: %{unknown: false}}},
+          %{adapters: %{runtime: %{transport: :http}}},
+          %{adapters: %{mailbox_store: %{backend: :redis}}},
+          %{adapters: %{route_store: %{backend: :jetstream}}},
+          %{adapters: %{runtime: %{endpoint: 42}}},
+          %{audit: %{fail_closed_actions: [:notify]}},
+          %{audit: %{fail_closed_actions: []}},
+          %{http: %{port: 65_536}},
+          %{http: %{ip: "host.invalid"}},
+          %{http: %{ip: {300, 0, 0, 1}}}
+        ] do
+      assert {:error, [_ | _]} = Config.validate(invalid)
+    end
+  end
+
+  test "opt-ins have no children by default and one independent supervisor per enabled feature" do
+    sup = start_supervised!({OptInSup, name: nil})
+    assert Supervisor.which_children(sup) == []
+
+    assert {:ok, config} =
+             Config.validate(%{extensions: %{acp: %{enabled: true}, room: %{enabled: true}}})
+
+    enabled = start_supervised!({OptInSup, name: nil, config: config}, id: :enabled)
+    children = Supervisor.which_children(enabled)
+    assert Enum.sort(for {id, _, :supervisor, _} <- children, do: id) == [:acp, :room]
+    {:room, room, _, _} = List.keyfind(children, :room, 0)
+    {:acp, acp, _, _} = List.keyfind(children, :acp, 0)
+    assert room != acp
+    assert :ok = Supervisor.terminate_child(enabled, :room)
+    assert Process.alive?(acp)
+  end
+end

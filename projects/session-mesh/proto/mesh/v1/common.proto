@@ -1,0 +1,48 @@
+syntax = "proto3";
+
+package mesh.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Only VerifyCaller may establish identity and attested topics.
+message Principal {
+  string tenant_id = 1;
+  string actor_id = 2;
+  string zone = 3;
+  repeated string groups = 4;
+  google.protobuf.Timestamp expires_at = 5;
+  repeated Topic attested_topics = 6;
+  // Absent for callers without a sandbox, including humans and CI.
+  RuntimeBinding runtime_binding = 7;
+}
+
+message Topic {
+  enum Source {
+    SOURCE_UNSPECIFIED = 0;
+    ATTESTED = 1;
+    CLAIMED = 2;
+  }
+
+  string kind = 1;
+  string key = 2;
+  Source source = 3;
+}
+
+message RuntimeBinding {
+  // The durable actor owns routes and reply tokens across activations.
+  string actor_uid = 1;
+  // A new run or restore must have a new activation ID.
+  string activation_id = 2;
+  string runtime_ref = 3;
+}
+
+// A single element of an ordered attribution path. IDs must be opaque.
+message Subject {
+  string kind = 1;
+  string id = 2;
+}
+
+message UnitLimit {
+  string unit_kind = 1;
+  uint64 max_units = 2;
+}

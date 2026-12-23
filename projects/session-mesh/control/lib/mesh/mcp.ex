@@ -1,0 +1,218 @@
+defmodule Mesh.MCP do
+  @moduledoc "Stateless JSON-RPC transport over the verified caller's live session."
+  alias Mesh.{Audit, Policy, Session, SessionSup, Topic}
+
+  @string %{type: "string", minLength: 1}
+  @strings %{type: "array", items: @string}
+  @topic %{
+    type: "object",
+    properties: %{kind: @string, key: @string},
+    required: ["kind", "key"],
+    additionalProperties: false
+  }
+  @send_args %{"target" => @string, "payload" => %{}, "topic" => @topic}
+  @tools [
+    {"attach", "Open or resume this actor's session", %{}, []},
+    {"detach", "End this session", %{}, []},
+    {"mesh_inbox", "Read unacknowledged, untrusted messages",
+     %{"limit" => %{type: "integer", minimum: 1}}, []},
+    {"ack", "Acknowledge message IDs", %{"msg_ids" => @strings}, ["msg_ids"]},
+    {"set_topics", "Replace advisory topics", %{"topics" => %{type: "array", items: @topic}},
+     ["topics"]},
+    {"peers", "Discover visible peers and topic provenance", %{"topic" => @topic}, []},
+    {"notify", "Send a message to a peer", @send_args, ["target", "payload"]},
+    {"ask", "Request a single reply",
+     Map.put(@send_args, "timeout_s", %{type: "integer", minimum: 1, maximum: 3600}),
+     ["target", "payload"]},
+    {"reply", "Answer an ask with its opaque reply token",
+     %{"reply_token" => @string, "payload" => %{}}, ["reply_token", "payload"]},
+    {"expose", "Expose a named endpoint to a narrower audience",
+     %{"endpoint" => @string, "allow_principals" => @strings, "allow_groups" => @strings},
+     ["endpoint"]},
+    {"unexpose", "Remove an exposed route", %{"route_id" => @string}, ["route_id"]}
+  ]
+
+  @actions Map.new(@tools, fn {name, _, _, _} -> {name, String.to_atom(name)} end)
+
+  def handle(%{"jsonrpc" => "2.0", "id" => id, "method" => method} = request, principal, opts)
+      when is_binary(id) or is_integer(id) do
+    params = Map.get(request, "params", %{})
+
+    case request(method, params, principal, opts) do
+      {:ok, result} -> {200, %{jsonrpc: "2.0", id: id, result: result}}
+      {:error, reason} -> error(id, reason)
+    end
+  end
+
+  def handle(%{"jsonrpc" => "2.0", "method" => "notifications/initialized"}, _, _), do: {202, nil}
+  def handle(_, _, _), do: error(nil, :invalid_request)
+
+  def error(id, reason) do
+    {status, code} =
+      case reason do
+        :parse_error -> {400, -32700}
+        :invalid_request -> {400, -32600}
+        :method_not_found -> {404, -32601}
+        :invalid_params -> {400, -32602}
+        :unauthorized -> {401, -32001}
+        :forbidden -> {403, -32003}
+        :not_found -> {404, -32004}
+        :overloaded -> {429, -32029}
+        _ -> {503, -32603}
+      end
+
+    {status, %{jsonrpc: "2.0", id: id, error: %{code: code, message: Atom.to_string(reason)}}}
+  end
+
+  defp request("initialize", params, _, _) when is_map(params) do
+    version = params["protocolVersion"]
+    supported = ~w(2024-11-05 2025-03-26 2025-06-18 2025-11-25)
+
+    {:ok,
+     %{
+       protocolVersion: if(version in supported, do: version, else: List.last(supported)),
+       capabilities: %{tools: %{listChanged: false}},
+       serverInfo: %{name: "mesh", version: "0.1.0"}
+     }}
+  end
+
+  defp request("tools/list", _, _, _) do
+    tools =
+      for {name, description, properties, required} <- @tools do
+        %{
+          name: name,
+          description: description,
+          inputSchema: %{
+            type: "object",
+            properties: properties,
+            required: required,
+            additionalProperties: false
+          }
+        }
+      end
+
+    {:ok, %{tools: tools}}
+  end
+
+  defp request("tools/call", %{"name" => name} = params, principal, opts) do
+    with {:ok, result} <- call(principal, name, Map.get(params, "arguments", %{}), opts) do
+      {:ok,
+       %{
+         content: [%{type: "text", text: Jason.encode!(result)}],
+         structuredContent: result,
+         isError: false
+       }}
+    end
+  end
+
+  defp request("tools/call", _, _, _), do: {:error, :invalid_params}
+  defp request(_, _, _, _), do: {:error, :method_not_found}
+
+  def call(principal, name, args, opts) do
+    with {_, _, properties, required} <- List.keyfind(@tools, name, 0),
+         true <- is_map(args) and Enum.all?(required, &Map.has_key?(args, &1)),
+         true <- Enum.all?(args, fn {key, value} -> valid?(properties[key], value) end),
+         {:ok, result} <- execute(name, args, principal, opts) do
+      Audit.record(
+        Map.fetch!(@actions, name),
+        %{tenant_id: principal.tenant_id, actor_id: principal.actor_id},
+        server: opts[:audit_server] || Audit
+      )
+
+      {:ok, result}
+    else
+      nil -> {:error, :method_not_found}
+      false -> {:error, :invalid_params}
+      error -> error
+    end
+  end
+
+  defp valid?(%{type: "string"}, value), do: is_binary(value) and String.trim(value) != ""
+
+  defp valid?(%{type: "integer"} = spec, n),
+    do: is_integer(n) and n >= spec.minimum and n <= Map.get(spec, :maximum, n)
+
+  defp valid?(%{type: "array", items: item}, list),
+    do: is_list(list) and Enum.all?(list, &valid?(item, &1))
+
+  defp valid?(%{type: "object"}, %{"kind" => kind, "key" => key} = topic),
+    do: map_size(topic) == 2 and valid?(@string, kind) and valid?(@string, key)
+
+  defp valid?(spec, _), do: spec == %{}
+
+  defp execute("attach", _, principal, opts) do
+    with {:ok, _} <- SessionSup.attach(principal, opts), do: {:ok, %{state: "attached"}}
+  end
+
+  defp execute(name, args, principal, opts) do
+    with {:ok, pid} <- SessionSup.owner(principal, opts) do
+      case name do
+        "detach" ->
+          with :ok <- Session.detach(pid), do: {:ok, %{state: "detached"}}
+
+        "mesh_inbox" ->
+          with {:ok, messages} <- Session.mesh_inbox(pid, args["limit"] || :all),
+               do: {:ok, %{messages: messages}}
+
+        "ack" ->
+          with {:ok, n} <- Session.ack(pid, args["msg_ids"]), do: {:ok, %{acknowledged: n}}
+
+        "set_topics" ->
+          topics =
+            Enum.map(args["topics"], fn t ->
+              %Topic{kind: t["kind"], key: t["key"], source: :claimed}
+            end)
+
+          with {:ok, topics} <- Session.set_topics(pid, topics), do: {:ok, %{topics: topics}}
+
+        "peers" ->
+          peers(principal, args["topic"], opts)
+
+        "notify" ->
+          Session.notify(
+            principal,
+            args["target"],
+            args["payload"],
+            Keyword.put(opts, :topic, args["topic"])
+          )
+
+        "ask" ->
+          opts = Keyword.merge(opts, topic: args["topic"], timeout_s: args["timeout_s"])
+          Session.ask(pid, principal, args["target"], args["payload"], opts)
+
+        "reply" ->
+          with {:ok, status} <-
+                 Session.reply(principal, args["reply_token"], args["payload"], opts),
+               do: {:ok, %{status: status}}
+
+        "expose" ->
+          Session.expose(pid, %{
+            endpoint: args["endpoint"],
+            allow_groups: args["allow_groups"],
+            allow_principals: args["allow_principals"]
+          })
+
+        "unexpose" ->
+          with :ok <- Session.unexpose(pid, args["route_id"]), do: {:ok, %{removed: true}}
+      end
+    end
+  end
+
+  defp peers(caller, topic, opts) do
+    group =
+      if topic,
+        do: {:topic, caller.tenant_id, topic["kind"], topic["key"]},
+        else: {:tenant, caller.tenant_id}
+
+    peers =
+      for pid <- :pg.get_local_members(opts[:pg] || :mesh_pg, group),
+          {:ok, %{principal: other, topics: topics, state: state}} <- [Session.info(pid)],
+          state in [:attached, :parked],
+          other.actor_id != caller.actor_id,
+          Policy.authorize(caller, other, :discover, opts) == :allow do
+        %{actor_id: other.actor_id, zone: other.zone, topics: Enum.map(topics, &Topic.to_map/1)}
+      end
+
+    {:ok, %{peers: peers}}
+  end
+end

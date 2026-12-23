@@ -1,0 +1,62 @@
+syntax = "proto3";
+
+package mesh.v1;
+
+import "mesh/v1/common.proto";
+
+service RuntimeService {
+  rpc VerifyCaller(VerifyCallerRequest) returns (VerifyCallerResponse);
+  rpc ResolveEndpoint(ResolveEndpointRequest) returns (ResolveEndpointResponse);
+  // Route ownership survives session disconnects and sandbox suspension.
+  rpc LookupRoute(LookupRouteRequest) returns (LookupRouteResponse);
+  // Optional. Retries for the same (actor_uid, activation_id) share one wake.
+  rpc Wake(WakeRequest) returns (WakeResponse);
+}
+
+message VerifyCallerRequest {
+  string credential = 1;
+}
+
+message VerifyCallerResponse {
+  Principal principal = 1;
+  optional uint64 session_epoch = 2;
+}
+
+message ResolveEndpointRequest {
+  string tenant_id = 1;
+  string actor_uid = 2;
+  string activation_id = 3;
+  string endpoint = 4;
+}
+
+message ResolveEndpointResponse {
+  // Check the returned activation before opening a stream.
+  RuntimeBinding runtime_binding = 1;
+  string upstream_uri = 2;
+  bool parked = 3;
+}
+
+message LookupRouteRequest {
+  string tenant_id = 1;
+  string route_id = 2;
+}
+
+message LookupRouteResponse {
+  string tenant_id = 1;
+  string actor_uid = 2;
+  string zone = 3;
+  string endpoint = 4;
+  uint64 route_epoch = 5;
+  repeated string allow_principals = 6;
+  repeated string allow_groups = 7;
+}
+
+message WakeRequest {
+  string tenant_id = 1;
+  string actor_uid = 2;
+  string activation_id = 3;
+}
+
+message WakeResponse {
+  RuntimeBinding runtime_binding = 1;
+}
