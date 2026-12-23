@@ -142,8 +142,9 @@ Known wedge modes:
   - **Recover:** an authorized operator deletes the old Job. Argo CD then creates the new one.
   - **Prevent:** make the Job a hook (`argocd.argoproj.io/hook: Sync` with `argocd.argoproj.io/hook-delete-policy: BeforeHookCreation`), because Argo CD does not compare hooks. Or give each run a new Job name, or stop rendering a finished Job. The Application annotation `argocd.argoproj.io/compare-options: ServerSideDiff=false` stops the dry run of all its objects, as in [garage](../../projects/home-cluster/platform/garage/application.yaml).
   - **Convert a live Job to a hook:** give the hook a new name. With the old name, the first sync deletes the old Job and does not run the hook. Argo CD takes the deletion for the result of the hook. It still ends as Succeeded, as on `hindsight` on 2026-12-23. A second full sync runs the hook. So check the Job, not only the sync status.
-  - **Limit each hook Job:** set `activeDeadlineSeconds`. A Job whose pod cannot pull its image never fails. The sync then waits for it without end and ignores new commits.
+  - **Limit each Job:** set `activeDeadlineSeconds`. A Job whose pod cannot pull its image never fails. The sync then waits without end for a hook Job, and for each Job when it has a second wave or phase. It ignores new commits.
   - **Run a hook again:** start a full sync. A deleted hook does not make the Application OutOfSync, and a sync of selected resources runs no hooks.
+  - **CI:** [`source_ratchet.py`](../../bazel/tools/ci/source_ratchet.py) refuses a new `Force=true` on a kept object and a new Job without a deadline. It does not see a kept Job without `Force=true`.
 
 **Diagnose:**
 
