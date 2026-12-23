@@ -72,6 +72,7 @@ def test_atelet_checkpoint_delays() -> None:
         ("snapshot-upload-delay", "1m"),
         ("snapshot-detach-delay", "5m"),
         ("snapshot-cache-max-bytes", "12884901888"),
+        ("sandbox-asset-cache-max-bytes", "8589934592"),
     ]:
         assert [arg for arg in atelet["args"] if arg.startswith(f"--{flag}=")] == [
             f"--{flag}={delay}"
