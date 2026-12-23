@@ -17,7 +17,8 @@ The pre-receive hook permits only factory work branches. It checks every newly
 reachable object: blobs, commits, trees and tags. A commit message or a file
 name is as public as a file. The hook refuses an object larger than 1 MiB. It
 compares every position of an object with the samples in a private index, and
-it finds raw bytes, hex and base64, also across line wraps. This scan is a
+it finds raw bytes, hex and base64, also across line wraps. The index holds
+samples, so a pass does not prove that an object holds no copy. This scan is a
 second control, because no v2 seed holds the protected files.
 
 The receiver then pushes the accepted object IDs atomically with leases against
