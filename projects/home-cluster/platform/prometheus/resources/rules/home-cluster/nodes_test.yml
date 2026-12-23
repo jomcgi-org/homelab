@@ -7,34 +7,30 @@ evaluation_interval: 1m
 tests:
   # A root filesystem over 72% by df for 10 min is a warning, and over 78%
   # for 5 min is also critical. df reads cAdvisor's ratio divided by 0.95.
-  # node-1 (84.2%) fires both. node-3 (75.8%) fires the warning only. node-2
-  # (68.4%) and the other devices (/boot, a loop device, and another mount
-  # that is over the threshold) fire neither.
+  # "critical" (84.2%) fires both. "filling" (75.8%) fires the warning only.
+  # "healthy" (68.4%) and the other devices (/boot, a loop device, and another
+  # mount that is over the threshold) fire neither.
   - interval: 1m
     input_series:
-      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="node-1", device="overlay_0-72"}'
+      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="critical", device="/dev/mapper/ubuntu--vg-ubuntu--lv"}'
         values: "80x30"
-      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="node-1", device="overlay_0-72"}'
+      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="critical", device="/dev/mapper/ubuntu--vg-ubuntu--lv"}'
         values: "100x30"
-      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="node-1", device="overlay_0-79"}'
-        values: "80x30"
-      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="node-1", device="overlay_0-79"}'
-        values: "100x30"
-      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="node-2", device="overlay_0-59"}'
+      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="healthy", device="/dev/mapper/ubuntu--vg-ubuntu--lv"}'
         values: "65x30"
-      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="node-2", device="overlay_0-59"}'
+      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="healthy", device="/dev/mapper/ubuntu--vg-ubuntu--lv"}'
         values: "100x30"
-      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="node-2", device="/dev/nvme0n1p2"}'
+      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="healthy", device="/dev/nvme0n1p2"}'
         values: "90x30"
-      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="node-2", device="/dev/nvme0n1p2"}'
+      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="healthy", device="/dev/nvme0n1p2"}'
         values: "100x30"
-      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="node-3", device="overlay_0-41"}'
+      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="filling", device="/dev/mapper/ubuntu--vg-ubuntu--lv"}'
         values: "72x30"
-      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="node-3", device="overlay_0-41"}'
+      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="filling", device="/dev/mapper/ubuntu--vg-ubuntu--lv"}'
         values: "100x30"
-      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="node-1", device="/dev/loop0"}'
+      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="critical", device="/dev/loop0"}'
         values: "100x30"
-      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="node-1", device="/dev/loop0"}'
+      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="critical", device="/dev/loop0"}'
         values: "100x30"
     alert_rule_test:
       - eval_time: 4m
@@ -48,58 +44,94 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
-              node: node-1
+              node: critical
             exp_annotations:
               action: "Free space on the node now, before the kubelet taints it."
-              graph: "max(container_fs_usage_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-1\"} / container_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-1\"}) / 0.95"
+              graph: 'node:root_filesystem_usage:ratio{node="critical"}'
               threshold: "0.78"
               runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskCritical"
-              summary: "node-1's root filesystem is 84.21% full by df (threshold 78%)"
+              summary: "critical's root filesystem is 84.21% full by df (threshold 78%)"
               description: 'The disk-pressure taint was observed at about 80% by df. Runbook: projects/home-cluster/README.md, "Alerts".'
       - eval_time: 20m
         alertname: NodeDiskFilling
         exp_alerts:
           - exp_labels:
               severity: warning
-              node: node-1
+              node: critical
             exp_annotations:
               action: "Remove build and test leftovers from the node; the runbook lists them."
-              graph: "max(container_fs_usage_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-1\"} / container_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-1\"}) / 0.95"
+              graph: 'node:root_filesystem_usage:ratio{node="critical"}'
               threshold: "0.72"
               runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskFilling"
-              summary: "node-1's root filesystem is 84.21% full by df (threshold 72%)"
+              summary: "critical's root filesystem is 84.21% full by df (threshold 72%)"
               description: 'The disk-pressure taint was observed at about 80% by df, and then no new pod starts on the node. Image garbage collection starts at 85% and the kubelet evicts pods at 90% (the same file). Runbook: projects/home-cluster/README.md, "Alerts".'
           - exp_labels:
               severity: warning
-              node: node-3
+              node: filling
             exp_annotations:
               action: "Remove build and test leftovers from the node; the runbook lists them."
-              graph: "max(container_fs_usage_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-3\"} / container_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-3\"}) / 0.95"
+              graph: 'node:root_filesystem_usage:ratio{node="filling"}'
               threshold: "0.72"
               runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskFilling"
-              summary: "node-3's root filesystem is 75.79% full by df (threshold 72%)"
+              summary: "filling's root filesystem is 75.79% full by df (threshold 72%)"
               description: 'The disk-pressure taint was observed at about 80% by df, and then no new pod starts on the node. Image garbage collection starts at 85% and the kubelet evicts pods at 90% (the same file). Runbook: projects/home-cluster/README.md, "Alerts".'
       - eval_time: 20m
         alertname: NodeDiskCritical
         exp_alerts:
           - exp_labels:
               severity: critical
-              node: node-1
+              node: critical
             exp_annotations:
               action: "Free space on the node now, before the kubelet taints it."
-              graph: "max(container_fs_usage_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-1\"} / container_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"node-1\"}) / 0.95"
+              graph: 'node:root_filesystem_usage:ratio{node="critical"}'
               threshold: "0.78"
               runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskCritical"
-              summary: "node-1's root filesystem is 84.21% full by df (threshold 78%)"
+              summary: "critical's root filesystem is 84.21% full by df (threshold 78%)"
               description: 'The disk-pressure taint was observed at about 80% by df. Runbook: projects/home-cluster/README.md, "Alerts".'
+
+  # The kubelet of "blind" answers the scrape and reports overlay devices
+  # only, so its disk alerts cannot fire. "seen" has the root device. The
+  # scrape of "down" fails.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kubelet-cadvisor", instance="blind", node="blind"}'
+        values: "1x20"
+      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="blind", device="overlay_0-72"}'
+        values: "90x20"
+      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="blind", device="overlay_0-72"}'
+        values: "100x20"
+      - series: 'up{job="kubelet-cadvisor", instance="seen", node="seen"}'
+        values: "1x20"
+      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="seen", device="/dev/mapper/ubuntu--vg-ubuntu--lv"}'
+        values: "50x20"
+      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="seen", device="/dev/mapper/ubuntu--vg-ubuntu--lv"}'
+        values: "100x20"
+      - series: 'up{job="kubelet-cadvisor", instance="down", node="down"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: NodeDiskMetricsMissing
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: NodeDiskMetricsMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              node: blind
+            exp_annotations:
+              action: "Compare the node's root device with the device in the node:root_filesystem_usage:ratio rule."
+              graph: 'count(node:root_filesystem_usage:ratio{node="blind"}) or vector(0)'
+              threshold: "1"
+              runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskMetricsMissing"
+              summary: "Prometheus has no root filesystem usage for blind, so NodeDiskFilling and NodeDiskCritical cannot fire"
 
   # fixture-a drops under both thresholds for 10 min and rises again. Both
   # alerts stay on through the dip, then end 15 min after the last drop.
   - interval: 1m
     input_series:
-      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="fixture-a", device="overlay_0-72"}'
+      - series: 'container_fs_usage_bytes{job="kubelet-cadvisor", id="/", node="fixture-a", device="/dev/mapper/ubuntu--vg-ubuntu--lv"}'
         values: "80x20 60x10 80x20 60x30"
-      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="fixture-a", device="overlay_0-72"}'
+      - series: 'container_fs_limit_bytes{job="kubelet-cadvisor", id="/", node="fixture-a", device="/dev/mapper/ubuntu--vg-ubuntu--lv"}'
         values: "100x80"
     alert_rule_test:
       - eval_time: 25m
@@ -110,7 +142,7 @@ tests:
               node: fixture-a
             exp_annotations:
               action: "Free space on the node now, before the kubelet taints it."
-              graph: "max(container_fs_usage_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"fixture-a\"} / container_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"fixture-a\"}) / 0.95"
+              graph: 'node:root_filesystem_usage:ratio{node="fixture-a"}'
               threshold: "0.78"
               runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskCritical"
               summary: "fixture-a's root filesystem is 84.21% full by df (threshold 78%)"
@@ -126,7 +158,7 @@ tests:
               node: fixture-a
             exp_annotations:
               action: "Remove build and test leftovers from the node; the runbook lists them."
-              graph: "max(container_fs_usage_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"fixture-a\"} / container_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",device=~\"overlay_.+\",node=\"fixture-a\"}) / 0.95"
+              graph: 'node:root_filesystem_usage:ratio{node="fixture-a"}'
               threshold: "0.72"
               runbook: "https://factory-runbooks.jomcgi.dev/NodeDiskFilling"
               summary: "fixture-a's root filesystem is 84.21% full by df (threshold 72%)"

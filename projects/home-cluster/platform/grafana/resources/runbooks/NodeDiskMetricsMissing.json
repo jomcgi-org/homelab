@@ -1,0 +1,13 @@
+{
+  "graph": "count by (node) (node:root_filesystem_usage:ratio{node=~@node}) or 0 * max by (node) (up{job=\"kubelet-cadvisor\",node=~@node} == 1)",
+  "check": "count by (node) (node:root_filesystem_usage:ratio{node=~@node}) or 0 * max by (node) (up{job=\"kubelet-cadvisor\",node=~@node} == 1)",
+  "condition": "ge",
+  "limit": 1,
+  "steps": "The kubelet on {node} answers the scrape, but it reports no root device. NodeDiskFilling and NodeDiskCritical cannot fire for this node until it does.\n\n1. On the node, read the root device:\nfindmnt -no SOURCE /\n\n2. In Grafana Explore, list the devices that cAdvisor reports:\ncontainer_fs_limit_bytes{job=\"kubelet-cadvisor\",id=\"/\",node=\"{node}\"}\n\n3. If the list has the root device under another name, add that name to node:root_filesystem_usage:ratio (projects/home-cluster/platform/prometheus/resources/rules/home-cluster/nodes.yml). If the list does not have it, read the kubelet log for cAdvisor errors:\njournalctl -u k3s --since '1 hour ago' | grep -i cadvisor\n\nUntil the alert clears, check the disk by hand with df -h /.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/nodes.md"
+    }
+  ]
+}
