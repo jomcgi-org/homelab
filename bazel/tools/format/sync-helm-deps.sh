@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Check local chart dependencies and rebuild stale vendored archives.
-# ci regen invokes this when Chart.yaml, Chart.lock or charts/*.tgz changes.
+# ci regen invokes this when Chart.yaml, Chart.lock, charts/*.tgz or a chart
+# under projects/shared/helm changes.
 #
 # Usage:
 #   sync-helm-deps.sh          # Check and fix all charts

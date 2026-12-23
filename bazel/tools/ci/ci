@@ -55,6 +55,7 @@ usage() {
 }
 
 # Changed paths vs merge-base with BASE_REF, plus unstaged and staged worktree edits.
+# Without --no-renames, Git lists only the new path of a moved file.
 changed_files() {
 	local base
 	local diff_filter="${1:-ACMR}"
@@ -64,8 +65,8 @@ changed_files() {
 		# -z avoids Git's quoted-path syntax (unicode, quotes and tabs). The
 		# push guard rejects embedded newlines before this line-based interface.
 		paths="$(
-			{ git diff --name-only -z --diff-filter="$diff_filter" "$base" &&
-				git diff --cached --name-only -z --diff-filter="$diff_filter" &&
+			{ git diff --no-renames --name-only -z --diff-filter="$diff_filter" "$base" &&
+				git diff --cached --no-renames --name-only -z --diff-filter="$diff_filter" &&
 				git ls-files --others --exclude-standard -z; } | tr '\0' '\n'
 		)" || return 1
 		printf '%s\n' "$paths" | sed '/^$/d' | sort -u
@@ -77,9 +78,9 @@ changed_files() {
 		base="HEAD"
 	fi
 	{
-		git diff --name-only --diff-filter="$diff_filter" "$base" 2>/dev/null || true
-		git diff --name-only --diff-filter="$diff_filter" 2>/dev/null || true
-		git diff --cached --name-only --diff-filter="$diff_filter" 2>/dev/null || true
+		git diff --no-renames --name-only --diff-filter="$diff_filter" "$base" 2>/dev/null || true
+		git diff --no-renames --name-only --diff-filter="$diff_filter" 2>/dev/null || true
+		git diff --cached --no-renames --name-only --diff-filter="$diff_filter" 2>/dev/null || true
 		git ls-files --others --exclude-standard 2>/dev/null || true
 	} | sed '/^$/d' | sort -u
 }
@@ -220,6 +221,11 @@ need_helm_deps() {
 	while IFS= read -r f; do
 		case "$f" in
 		Chart.yaml | Chart.lock | charts/*.tgz | */Chart.yaml | */Chart.lock | */charts/*.tgz)
+			return 0
+			;;
+		*/testdata/*) continue ;; # No chart vendors a test chart.
+		# Other charts vendor these, so any edit can make their archives stale.
+		projects/shared/helm/*/chart/*)
 			return 0
 			;;
 		esac

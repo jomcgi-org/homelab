@@ -6,10 +6,10 @@ test, or `helm lint`.
 STALE TARBALL. A consuming chart vendors its `file://` dependencies as committed
 `charts/*.tgz`, and `helm_chart` globs `**/*`, so the committed tarball is what
 Bazel packages and ships. `ci regen` runs `sync-helm-deps.sh` when Chart.yaml,
-Chart.lock or charts/*.tgz changes. The sync script checks both dependency
-versions and content drift. After a library-template-only edit, run the script
-directly to refresh the vendored tarballs without changing the chart version.
-This check rejects stale tarballs in CI.
+Chart.lock, charts/*.tgz or a chart under projects/shared/helm changes. The sync
+script checks both dependency versions and content drift, so a template edit
+refreshes the vendored tarballs without a new chart version. This check rejects
+stale tarballs in CI.
 
 BARE TAG. `helm_images_values` injects `repository`, `tag` and `digest` for
 every image in a `helm_chart(images = {...})` map. The tag is build-timestamped
