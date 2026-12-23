@@ -81,7 +81,8 @@ def test_values_preserve_spiffe_identity_egress_and_seed_refresh() -> None:
     assert values["seedRefresh"]["goldenTemplatePrefix"] == "bazel-rbe-gs-"
     assert values["seedRefresh"]["registryPullSecret"] == "ghcr-imagepull-secret"
 
-    assert values["tagRefresh"]["enabled"] is True
+    assert values["tagRefresh"]["enabled"] is False
+    assert values["tagRefresh"]["schedule"] == "0 */2 * * *"
     assert values["tagRefresh"]["serviceAccountName"] == "ate-client"
     assert values["tagRefresh"]["tagPrefix"] == "bazel-rbe-t-"
     assert values["tagRefresh"]["rbe"]["endpoint"] == (
