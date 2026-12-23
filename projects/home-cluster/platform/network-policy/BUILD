@@ -13,6 +13,7 @@ py_library(
     name = "consumer_dns_inventory_lib",
     srcs = ["consumer_dns_inventory.py"],
     imports = ["."],
+    visibility = ["//projects/home-cluster/platform/network-policy/tests:__pkg__"],
     deps = ["@pip//pyyaml"],
 )
 

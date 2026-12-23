@@ -1,10 +1,43 @@
-"""Discover consumer releases and validate their Bazel inputs from a checkout."""
+"""Checks that need the full checkout. A Bazel test sees only its declared files."""
 
 import ast
 from pathlib import Path
 import sys
 
 import yaml
+
+
+POLICIES = {"CiliumNetworkPolicy", "CiliumClusterwideNetworkPolicy"}
+API_PORTS = [{"ports": [{"port": "6443", "protocol": "TCP"}]}]
+
+
+def check_api_ports(manifests, source):
+    """Return the policies that allow the API server. Refuse any port but 6443."""
+    names = []
+    for doc in yaml.safe_load_all(manifests):
+        if not isinstance(doc, dict) or doc.get("kind") not in POLICIES:
+            continue
+        for spec in [doc.get("spec", {}), *doc.get("specs", [])]:
+            for rule in spec.get("egress", []):
+                if "kube-apiserver" in rule.get("toEntities", []):
+                    names.append(doc["metadata"]["name"])
+                    if rule.get("toPorts") != API_PORTS:
+                        raise ValueError(
+                            f"{source}: {names[-1]} allows kube-apiserver on more than 6443/TCP"
+                        )
+    return names
+
+
+def check_static_policies(projects):
+    """Return the manifests that allow the API server. Helm templates need a render."""
+    checked = set()
+    for path in projects.glob("**/*.yaml"):
+        name = path.relative_to(projects)
+        if "templates" not in name.parts:
+            manifests = path.read_text()
+            if "kube-apiserver" in manifests and check_api_ports(manifests, name):
+                checked.add(str(name))
+    return checked
 
 
 def releases(projects):
@@ -36,3 +69,4 @@ def check_inputs(projects):
 
 if __name__ == "__main__":
     check_inputs(Path(sys.argv[1]))
+    check_static_policies(Path(sys.argv[1]))
