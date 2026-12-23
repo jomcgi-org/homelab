@@ -16,12 +16,14 @@ from bazel.sync import GAZELLE_GO_HEADER, GENERATED_HEADER
 from bazel.sync.config import ConfigError, _parse_toml_fallback, load_config, parse_toml
 from bazel.sync.engine import (
     GO_SYNC_STAMP_PATH,
+    WorkspaceScan,
     compute_go_sync_stamp,
     format_report,
     go_sync_stamp_matches,
     has_gazelle_go_header,
     has_generated_header,
     main,
+    scan_workspace,
     sync_workspace,
 )
 from bazel.sync.go_overrides import (
@@ -63,6 +65,9 @@ from bazel.sync.python_gen import (
     resolve_pip_deps,
 )
 from bazel.sync.starlark import (
+    HELM_CHART_RULE_NAME,
+    IMAGE_MACRO_NAMES,
+    RAW_PUSH_RULE_NAMES,
     DiscoveredTargets,
     ImageTarget,
     StarlarkParseError,
@@ -329,9 +334,19 @@ helm_chart(
         )
         self.assertEqual(charts, ["//:rootchart.push"])
 
+    def test_finds_each_push_rule_when_it_is_the_only_one(self) -> None:
+        for rule in (*IMAGE_MACRO_NAMES, *RAW_PUSH_RULE_NAMES, HELM_CHART_RULE_NAME):
+            with self.subTest(rule):
+                images, charts = parse_build_file(
+                    "projects/demo/BUILD",
+                    f'[{rule}(name = "one", publish = True) for _ in range(1)]\n',
+                )
+                self.assertEqual(len(images) + len(charts), 1)
+
     def test_syntax_error_raises_starlark_parse_error(self) -> None:
-        with self.assertRaises(StarlarkParseError):
-            parse_build_file("projects/bad/BUILD", "go_image(name = \n")
+        for source in ("go_image(name = \n", "filegroup(name = \n"):
+            with self.subTest(source), self.assertRaises(StarlarkParseError):
+                parse_build_file("projects/bad/BUILD", source)
 
     def test_discover_push_targets_sorts_deterministically(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -690,6 +705,42 @@ allow_manual_build_files = [
             self.assertTrue(res.ok)
             self.assertEqual(res.unlisted_build_files, ())
             self.assertNotIn("ignored", (root / IMAGES_BUILD_PATH).read_text())
+
+    def test_scan_sorts_files_by_kind_and_ignores_symlinks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            generated = _write(root, "BUILD", f"{GENERATED_HEADER}\n")
+            _write(root, "main.go", "package main\n")
+            _write(root, "a/py.toml", "")
+            # The header does not make these files generated.
+            _write(root, "a/image.toml", f"{GENERATED_HEADER}\n")
+            _write(root, "a/tool.py", f"{GENERATED_HEADER}\n")
+            for name in ("rules.bzl", "deps.bazel", "old.WORKSPACE", "README.md"):
+                _write(root, f"a/{name}", f"{GENERATED_HEADER}\n")
+            _write(root, "a/b/BUILD.bazel", f"{GAZELLE_GO_HEADER}\n")
+            _write(root, "a/b/api.proto", "")
+            _write(root, "c/BUILD", "filegroup()\n")
+            (root / "links").mkdir()
+            for name in ("BUILD", "image.toml", "x.go", "x.py", "x.bzl"):
+                (root / "links" / name).symlink_to(generated)
+
+            scan = scan_workspace(root)
+
+        self.assertEqual(
+            scan,
+            WorkspaceScan(
+                build_files=frozenset({"BUILD", "a/b/BUILD.bazel", "c/BUILD"}),
+                generated_files=frozenset(
+                    {"BUILD", "a/rules.bzl", "a/deps.bazel", "a/old.WORKSPACE"}
+                ),
+                image_manifests=frozenset({"a/image.toml"}),
+                py_manifests=frozenset({"a/py.toml"}),
+                py_source_dirs=frozenset({"a"}),
+                gazelle_go_files=frozenset({"a/b/BUILD.bazel"}),
+                go_source_files=frozenset({"main.go", "a/b/api.proto"}),
+                go_source_dirs=frozenset({"", "a/b"}),
+            ),
+        )
 
     def test_cli_flags_and_executable_entrypoint(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1584,6 +1635,45 @@ from projects.shared import thing
             ),
         )
 
+    def test_extract_imports_from_every_kind_of_block(self) -> None:
+        src = """
+if x:
+    import m_if
+elif y:
+    import m_elif
+else:
+    import m_else
+for i in x:
+    import m_for
+else:
+    import m_for_else
+while x:
+    import m_while
+try:
+    import m_try
+except A:
+    import m_except
+else:
+    import m_try_else
+finally:
+    import m_finally
+with a as b:
+    import m_with
+class C:
+    import m_class
+    async def f(self):
+        async with a:
+            from m_deep.sub import name
+def g():
+    match x:
+        case [1, *_]:
+            import m_case
+"""
+        self.assertEqual(
+            extract_imported_modules(src),
+            {word.split(".")[0] for word in src.split() if word.startswith("m_")},
+        )
+
     def test_extract_imports_syntax_error_raises_py_toml_error(self) -> None:
         with self.assertRaises(PyTomlError):
             extract_imported_modules("def broken(:\n", filename="broken.py")
@@ -2389,13 +2479,15 @@ go_library(
             _write(root, "BUILD", "# gazelle:prefix github.com/example/demo\n")
             self.assertTrue(go_sync_stamp_matches(root))
 
-            # Editing go.mod invalidates the stamp.
+            # Editing or deleting go.mod invalidates the stamp.
             orig_mod = (root / "go.mod").read_text(encoding="utf-8")
             _write(
                 root,
                 "go.mod",
                 "module github.com/example/demo\n\nrequire github.com/google/uuid v1.7.0\n",
             )
+            self.assertFalse(go_sync_stamp_matches(root))
+            (root / "go.mod").unlink()
             self.assertFalse(go_sync_stamp_matches(root))
             _write(root, "go.mod", orig_mod)
             self.assertTrue(go_sync_stamp_matches(root))
@@ -2406,6 +2498,17 @@ go_library(
                 root,
                 "bazel.toml",
                 orig_toml.replace("lib_testonly = true", "lib_testonly = false"),
+            )
+            self.assertFalse(go_sync_stamp_matches(root))
+            _write(root, "bazel.toml", orig_toml)
+            self.assertTrue(go_sync_stamp_matches(root))
+
+            # So does a naming convention, which Gazelle reads from the repo config.
+            _write(
+                root,
+                "bazel.toml",
+                f"{orig_toml}\n[go.repo_naming_conventions]\n"
+                '"github.com/google/uuid" = "go_default_library"\n',
             )
             self.assertFalse(go_sync_stamp_matches(root))
             _write(root, "bazel.toml", orig_toml)

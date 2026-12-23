@@ -74,6 +74,11 @@ SKIP_DIR_NAMES = frozenset(
 _MAX_HEADER_READ_LEN = (
     max(len(GENERATED_HEADER_BYTES), len(GAZELLE_GO_HEADER_BYTES)) + 1
 )
+_GO_SOURCE_SUFFIXES = (".go", ".proto")
+_HEADER_SUFFIXES = (".bazel", ".bzl", ".WORKSPACE")
+# The scan skips each other file before it asks the disk about it.
+_SCANNED_NAMES = BUILD_FILENAMES | {IMAGE_MANIFEST_FILENAME, PY_MANIFEST_FILENAME}
+_SCANNED_SUFFIXES = (".py", *_GO_SOURCE_SUFFIXES, *_HEADER_SUFFIXES)
 GO_SYNC_STAMP_PATH = "bazel/.sync-go.stamp"
 _GO_SYNC_STAMP_VERSION = "v1"
 
@@ -137,9 +142,9 @@ def _matches_first_line(head: bytes, header_bytes: bytes) -> bool:
     return rest in (b"", b"\n", b"\r")
 
 
-def _read_header_prefix(path: Path, size: int) -> bytes | None:
+def _read_header_prefix(path: str | Path, size: int) -> bytes | None:
     try:
-        with path.open("rb") as handle:
+        with open(path, "rb") as handle:
             return handle.read(size)
     except OSError:
         return None
@@ -190,17 +195,21 @@ def scan_workspace(workspace: Path) -> WorkspaceScan:
 
     for current_dir, dirnames, filenames in os.walk(root_path):
         dirnames[:] = [name for name in sorted(dirnames) if not _should_skip_dir(name)]
-        dir_path = Path(current_dir)
-        rel_dir = dir_path.relative_to(root_path).as_posix()
+        # Plain strings: Path objects would take most of the time of this walk.
+        rel_dir = os.path.relpath(current_dir, root_path)
         if rel_dir == ".":
             rel_dir = ""
         has_py_src = False
         has_go_src = False
         for filename in filenames:
-            full_path = dir_path / filename
-            if full_path.is_symlink():
+            if filename not in _SCANNED_NAMES and not filename.endswith(
+                _SCANNED_SUFFIXES
+            ):
                 continue
-            rel_path = full_path.relative_to(root_path).as_posix()
+            full_path = f"{current_dir}/{filename}"
+            if os.path.islink(full_path):
+                continue
+            rel_path = f"{rel_dir}/{filename}" if rel_dir else filename
             if filename in BUILD_FILENAMES:
                 build_files.add(rel_path)
             if filename == IMAGE_MANIFEST_FILENAME:
@@ -209,12 +218,10 @@ def scan_workspace(workspace: Path) -> WorkspaceScan:
                 py_manifests.add(rel_path)
             if filename.endswith(".py"):
                 has_py_src = True
-            if filename.endswith((".go", ".proto")):
+            if filename.endswith(_GO_SOURCE_SUFFIXES):
                 go_source_files.add(rel_path)
                 has_go_src = True
-            if filename in BUILD_FILENAMES or filename.endswith(
-                (".bazel", ".bzl", ".WORKSPACE")
-            ):
+            if filename in BUILD_FILENAMES or filename.endswith(_HEADER_SUFFIXES):
                 head = _read_header_prefix(full_path, _MAX_HEADER_READ_LEN)
                 if head is not None:
                     if _matches_first_line(head, GENERATED_HEADER_BYTES):
@@ -546,7 +553,6 @@ def compute_go_sync_stamp(
     root = workspace.resolve()
     config = load_config(root, config_path=config_path)
     scan = scan_workspace(root)
-    expected = compute_expected_files(root, config, scan)
 
     h = hashlib.sha256()
     h.update(f"version:{_GO_SYNC_STAMP_VERSION}\0".encode("utf-8"))
@@ -555,8 +561,10 @@ def compute_go_sync_stamp(
     go_mod_path = root / "go.mod"
     if go_mod_path.is_file():
         h.update(b"go_mod\0" + go_mod_path.read_bytes() + b"\0")
-    repo_cfg = expected.get(GO_REPO_CONFIG_PATH, "")
-    h.update(b"go_repo_config\0" + repo_cfg.encode("utf-8") + b"\0")
+    repo_cfg = render_go_repo_config(
+        root, naming_conventions=config.go_repo_naming_conventions
+    )
+    h.update(b"go_repo_config\0" + (repo_cfg or "").encode("utf-8") + b"\0")
 
     # 2. [go.packages] overrides in bazel.toml and go_overrides.py implementation
     overrides_json = json.dumps(
