@@ -12,6 +12,8 @@ tests:
       # One failed run in three.
       - series: 'kube_cronjob_status_last_successful_time{job="kube-state-metrics",namespace="garage-snapshots",cronjob="garage-bootstrap"}'
         values: "0x29 1800x29 3600x29 5400x30"
+      - series: 'kube_cronjob_created{job="kube-state-metrics",namespace="garage-snapshots",cronjob="garage-bootstrap"}'
+        values: "0x120"
       - series: 'kube_cronjob_status_last_successful_time{job="kube-state-metrics",namespace="other",cronjob="garage-bootstrap"}'
         values: "0x120"
       # Another CronJob that succeeds each minute must not hide the failure.
