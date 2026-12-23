@@ -17,14 +17,16 @@ The operator stop has its own model
 ## What is modelled
 
 ```
-   author ─▶ publish ─▶ check ◀──────────────── wait
-     ▲                    │                       ▲
-     │                    ├─ another has the PR ──┤
-     │                    ├─ green ─▶ enqueue ────┘
-     │                    ├─ removed, green ─▶ backoff ─▶ enqueue
-     └─ a fact to answer ─┤
-                          ├─ cap, or a commit of a person ─▶ report a human gate ─▶ done
-                          └─ merged ─▶ report Done ─▶ done
+     ┌─ a finding ─┐
+     ▼             │
+   author ─────▶ review ─▶ publish ─▶ check ◀──────────────── wait
+     ▲                                  │                       ▲
+     │                                  ├─ another has the PR ──┤
+     │                                  ├─ green ─▶ enqueue ────┘
+     │                                  ├─ removed, green ─▶ backoff ─▶ enqueue
+     └─ a fact to answer ───────────────┤
+                                        ├─ cap, or a commit of a person ─▶ report a human gate ─▶ done
+                                        └─ merged ─▶ report Done ─▶ done
 ```
 
 The run answers what it reads. The first row that fits is the answer:
@@ -45,6 +47,10 @@ The run answers what it reads. The first row that fits is the answer:
 - **Step.** One action is the end of the activity or timer that the run waits
   for, with the workflow code up to its next wait. Temporal runs that code as
   one workflow task, so no other step comes in between.
+- **Review before the push.** A finding goes back to the author, two times at
+  most for one push. The review after the push is the gate. So a run that has
+  a patch pushes it when a review gives no answer, or when the author does not
+  fix the finding.
 - **Environment.** CI ends, main moves, and the queue merges or removes the PR.
   The formatter or a person pushes. A writer asks for changes, and a person
   holds the PR. Each can come before each step of the run.
@@ -57,12 +63,12 @@ The run answers what it reads. The first row that fits is the answer:
 
 | Property | Plain English |
 |---|---|
-| `RoundHasCause` | Each author round answers a fact about the PR's head that no round answered. |
+| `RoundHasCause` | Each author turn answers a finding of the review before the push, or a fact about the PR's head that no round answered. |
 | `NoFutileRequeue` | A head that failed CI in the queue does not go back to the queue. |
 | `WaitHasOwner` | The run waits only while CI, the queue, GitHub or a person has the PR. |
 | `RoundsBounded` | After two rounds a person gets the PR. |
 | `EndIsKnown` | The tracker has a human gate for an open PR that the run leaves, and Done for a merged one. |
-| `RunSurvives` | An outage, a lost answer, a failed later round or a moved head does not fail the run. |
+| `RunSurvives` | An outage, a lost answer, a failed later round or a moved head does not fail the run. The run pushes each patch that it has. |
 | `NoLostCommit` | No push removes a commit of a person. |
 | `QueuedIsReady` | The queue has only a head that is green, with no hold and no open removal. |
 | `RunEnds` | Liveness: each run ends. |
@@ -73,7 +79,7 @@ author round and a re-queue.
 ## Broken protocols
 
 Each one is a defect that the model, the replay or the reading for them found
-in the workflow. The PR that added this model fixed them.
+in the workflow. The PR that added the protocol to this model fixed it.
 
 | `Bug` | Breakage | Caught by |
 |---|---|---|
@@ -81,6 +87,7 @@ in the workflow. The PR that added this model fixed them.
 | `rereads_removal` | GitHub shows the last removal for ever, and each read starts one more round | `RoundHasCause` |
 | `landing_round` | The queue merged the PR, and the run reads the entry's end as a removal | `RoundHasCause` |
 | `pinned_base` | A round for a conflict starts from the base of the first turn | `RoundHasCause` |
+| `blames_author` | A review before the push gives no report, and the author gets another turn | `RoundHasCause` |
 | `requeues_red` | A head that failed CI on its merge with main goes back to the queue | `NoFutileRequeue` |
 | `uncapped_queue` | A round after a removal ignores the cap | `RoundsBounded` |
 | `ignores_red` | The run waits for a check that failed | `WaitHasOwner` |
@@ -90,6 +97,8 @@ in the workflow. The PR that added this model fixed them.
 | `aborts_push` | A failed push aborts its intent, and the next attempt cannot settle it | `RunSurvives` |
 | `fails_poll` | One failed read of the PR fails the run | `RunSurvives` |
 | `fails_turn` | One failed turn of a later round fails the run | `RunSurvives` |
+| `fails_review` | A review before the push fails, and the run fails with its patch | `RunSurvives` |
+| `drops_patch` | The turn that must fix a finding fails, and the run ends without the patch that it has | `RunSurvives` |
 | `silent_park` | A later round without a patch ends the run and tells nobody | `EndIsKnown` |
 | `silent_report` | The tracker is down, and the run ends without its human gate or Done | `EndIsKnown` |
 | `no_lease` | A push does not name the head that it replaces | `NoLostCommit` |
@@ -111,13 +120,13 @@ invariant.
 ## Not modelled
 
 - The operator stop, `/steer` and `/decide`.
-- The pre-push review, which is part of an author round, and the turn's grant,
-  actor and review slot.
+- The grant, the actor and the review slot of a turn. The replay checks that a
+  review asks for the one place of its pool.
 - A person who closes the PR or changes its base. The run ends as `closed`, or
   waits.
 - A queue conflict with a PR ahead of this one. The run answers it as a
   conflict with main.
-- A run that fails before the first publish. The dispatcher starts the item
+- A run that fails before its first patch. The dispatcher starts the item
   again.
 - A second run, which a person starts when the PR of the first is still open.
   The replay has it (`TestWorkItemDeliveryStartsAgain` and the seeds).
@@ -128,5 +137,5 @@ invariant.
 
 | Config | Bounds | Distinct states | Time |
 |---|---|---|---|
-| `work_item_delivery.cfg` | 2 rounds, 2 re-queues, 2 commits or holds of others, 2 conflicts, 2 faults | 105,329 (depth 33) | 3 s |
+| `work_item_delivery.cfg` | 2 rounds, 2 fixes before a push, 2 re-queues, 2 commits or holds of others, 2 conflicts, 2 faults | 180,641 (depth 36) | 22 s |
 | Witness and broken protocols | 1 of each | TLC stops at the violation | 1 s each |

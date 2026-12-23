@@ -12,7 +12,8 @@ import (
 // the real author-apply activities:
 //
 //   - RoundHasCause, RoundsBounded: each author round after the first publish
-//     answers a fact about the PR's head, and there are at most two
+//     answers a fact about the PR's head, and there are at most two. Each other
+//     author turn fixes a finding of the review before the push
 //     (itemWorld.beginTurn).
 //   - NoFutileRequeue, QueuedIsReady: what the merge queue gets
 //     (worldGitHub.EnqueuePullRequest).
@@ -74,6 +75,18 @@ func holds(kind string) func(*itemWorld) {
 
 func nothing(*itemWorld) {}
 
+// noRoom keeps the pool full from the nth actor on.
+func noRoom(n int) func(*itemWorld) {
+	return func(w *itemWorld) {
+		w.fault = func(c string, _ int) callFault {
+			if c == "actor.resume" && w.started["ResumeActor"] >= n {
+				return callRefused
+			}
+			return callOK
+		}
+	}
+}
+
 // lose drops the first n answers of a call.
 func lose(call string, n int) func(*itemWorld) {
 	return func(w *itemWorld) {
@@ -110,10 +123,19 @@ func TestWorkItemDeliveryReplay(t *testing.T) {
 			return "changes"
 		}
 	}
+	reviewed := func(first string) func(int) string {
+		return func(n int) string {
+			if n == 1 {
+				return first
+			}
+			return "clean"
+		}
+	}
 	for _, tr := range []struct {
 		name   string
 		steps  deliverySteps
 		author func(turn int) string
+		review func(n int) string // the reviews before the push, or nil for none
 		setup  func(*itemWorld)
 		want   string // the end of the run
 		rounds int    // the author rounds after the first publish
@@ -225,15 +247,28 @@ func TestWorkItemDeliveryReplay(t *testing.T) {
 			name: "blind_enqueue/the queue removes the head after the answer is lost", want: completed, rounds: 1,
 			setup: atAttempt("EnqueuePullRequest", 2, removes("failed_checks", true), lose("github.enqueue", 1)),
 		},
+		{name: "fails_review/no worker is free for the review before the push", want: completed, review: reviewed("clean"), setup: noRoom(2)},
+		{name: "fails_review/the actor of the review before the push fails", want: completed, review: reviewed("fails")},
+		{name: "fails_review/the review of a later round fails", want: completed, rounds: 1, steps: deliverySteps{
+			"CheckDeliveryStatus 1": checks("red"),
+		}, review: func(n int) string {
+			return []string{"clean", "fails"}[min(n, 2)-1]
+		}},
+		{name: "blames_author/the provider refuses the calls of the review before the push", want: completed, review: reviewed("exit 1")},
+		{name: "blames_author/the review before the push ends without a report", want: completed, review: reviewed("no report")},
+		{name: "drops_patch/the turn that fixes a finding fails", want: completed, review: reviewed("defect"), author: turnFails("fails")},
+		{name: "drops_patch/the turn that fixes a finding has no time left", want: completed, review: reviewed("defect"), author: turnFails("timeout")},
 	} {
 		t.Run(tr.name, func(t *testing.T) {
 			w := newItemWorld(t)
-			w.author = tr.author
+			w.author, w.review = tr.author, tr.review
 			tr.steps.play(w)
 			if tr.setup != nil {
 				tr.setup(w)
 			}
-			run := w.run(w.input())
+			in := w.input()
+			in.SkipPrePushReview = tr.review == nil
+			run := w.run(in)
 			if run.err != nil || run.result.Status != tr.want || w.rounds-1 != tr.rounds {
 				w.broken("the run ended as %q after %d rounds (error: %v), want %q after %d", run.result.Status, w.rounds-1, run.err, tr.want, tr.rounds)
 			}
@@ -305,11 +340,39 @@ func TestWorkItemDeliveryStartsAgain(t *testing.T) {
 	}
 }
 
+// A run of an older worker replays with this code, and its history has an end or
+// an author round where a new run publishes the patch. So it keeps these steps.
+func TestWorkItemDeliveryKeepsAnOlderRun(t *testing.T) {
+	for _, tr := range []struct {
+		review, author string // the first review, and the second author turn
+		want           string // the end of the run, or "" when it fails
+		turns          int
+	}{
+		{review: "fails", turns: 1},
+		{review: "exit 1", author: "changes", want: "completed", turns: 2},
+		{review: "defect", author: "fails", turns: 2},
+		{review: "defect", author: "timeout", want: "timed_out", turns: 2},
+	} {
+		t.Run(tr.review+" "+tr.author, func(t *testing.T) {
+			w := newItemWorld(t)
+			w.older = "work-item-publishes-patch"
+			w.review = func(n int) string { return []string{tr.review, "clean"}[min(n, 2)-1] }
+			w.author = func(turn int) string { return []string{"changes", tr.author}[min(turn, 2)-1] }
+			deliverySteps{}.play(w)
+			in := w.input()
+			in.SkipPrePushReview = false
+			if run := w.run(in); run.result.Status != tr.want || (run.err != nil) != (tr.want == "") || w.turns != tr.turns {
+				t.Errorf("the run ended as %q after %d author turns (error: %v)\ntrace:\n%s", run.result.Status, w.turns, run.err, strings.Join(w.trace, "\n"))
+			}
+		})
+	}
+}
+
 // deliveryCalls are the calls that a delivery can lose.
 var deliveryCalls = []string{
 	"fence.reserve", "fence.settle", "fence.get", "guard.push", "github.find", "github.create",
 	"github.update", "github.get", "github.ref", "github.enqueue", "tracker.gate", "tracker.receipt",
-	"tracker.complete", "artifacts.get", "artifacts.put",
+	"tracker.complete", "artifacts.get", "artifacts.put", "slot.acquire", "actor.resume",
 }
 
 // The simulation picks the environment's steps and the faults from a seed.
@@ -341,6 +404,9 @@ func playDeliverySeed(t *testing.T, seed int64) (*itemWorld, string) {
 			return "changes"
 		}
 		return []string{"changes", "changes", "changes", "changes", "changes", "refused", "fails", "empty", "timeout"}[rng.Intn(9)]
+	}
+	w.review = func(int) string {
+		return []string{"clean", "clean", "clean", "defect", "defect", "no report", "exit 1", "fails"}[rng.Intn(8)]
 	}
 	budget, acts, moves := 20+rng.Intn(60), rng.Intn(4), rng.Intn(3)
 	faults, weak := rng.Intn(8), deliveryCalls[rng.Intn(len(deliveryCalls))]
@@ -403,12 +469,15 @@ func playDeliverySeed(t *testing.T, seed int64) (*itemWorld, string) {
 			step(call)
 		}
 	}
-	run := w.run(w.input())
+	in := w.input()
+	in.SkipPrePushReview = false
+	run := w.run(in)
 	if run.err == nil && w.openPR() != nil && rng.Intn(2) == 0 {
 		// A person starts the item again, and its PR is still open.
 		budget, starts = 20+rng.Intn(60), 0
 		faults, acts, moves = rng.Intn(4), rng.Intn(3), rng.Intn(2)
-		run = w.run(w.input())
+		in.BaseSHA = w.mainSHA()
+		run = w.run(in)
 	}
 	if run.err != nil {
 		return w, "failed"

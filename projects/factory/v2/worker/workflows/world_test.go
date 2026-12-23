@@ -17,6 +17,7 @@ import (
 	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/interceptor"
 	"go.temporal.io/sdk/log"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
@@ -58,11 +59,18 @@ type world struct {
 	commit func(turnID string) error
 	ends   map[string]error
 
+	// slots has the state of each review admission by its ID.
+	slots map[string]string
+
 	// clock is the end of the last run. The next run starts then. The test
 	// environment has one run ID, and runID is another one for each run.
 	clock time.Time
 	envs  int
 	runID string
+
+	// older is a change of the workflow (workflow.GetVersion) that the runs do
+	// not have, because an older worker started them.
+	older string
 
 	trace     []string
 	violation string
@@ -94,6 +102,7 @@ func newWorld(t testing.TB) *world {
 		grants:  map[string]string{},
 		actors:  map[string]string{},
 		ends:    map[string]error{},
+		slots:   map[string]string{},
 		begin:   func(activities.ReserveGrantInput) {},
 		clock:   time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
 	}
@@ -172,6 +181,9 @@ func (w *world) newEnv(before func(activity string, attempt int)) *testsuite.Tes
 		&inOrder{w: w}, payloadguard.NewInterceptor(nil),
 	}})
 	w.env.RegisterActivity(&worldRunner{w})
+	if w.older != "" {
+		w.env.OnGetVersion(w.older, workflow.DefaultVersion, workflow.Version(1)).Return(workflow.DefaultVersion)
+	}
 	w.env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
 		w.order.Lock()
 		defer w.order.Unlock()
@@ -346,4 +358,38 @@ func (w worldRunner) AwaitTurnCommit(_ context.Context, in activities.AwaitTurnC
 		}
 		return err
 	})
+}
+
+// The admission follows factory_v2.review_admission
+// (projects/factory/v2/artifacts/store/review.go): an ended row stays ended,
+// and the release of a row that does not exist does nothing.
+
+func (w worldRunner) AcquireReviewSlot(_ context.Context, in activities.AcquireReviewSlotInput) (activities.AcquireReviewSlotResult, error) {
+	if in.MaxConcurrency != 1 {
+		w.broken("a review asks for one of %d places, and %s has room for one", in.MaxConcurrency, in.PoolKey)
+	}
+	return activities.AcquireReviewSlotResult{Admitted: true, AdmissionID: in.AdmissionID, State: "admitted"}, w.call("slot.acquire", func() error {
+		switch w.slots[in.AdmissionID] {
+		case "":
+			w.slots[in.AdmissionID] = "admitted"
+		case "ended":
+			return temporal.NewNonRetryableApplicationError("the admission ended", "AdmissionTerminated", nil)
+		}
+		return nil
+	})
+}
+
+func (w worldRunner) ReleaseReviewSlot(_ context.Context, in activities.ReleaseReviewSlotInput) error {
+	return w.call("slot.release", func() error { return w.endSlot(in.AdmissionID) })
+}
+
+func (w worldRunner) CancelReviewSlot(_ context.Context, in activities.CancelReviewSlotInput) error {
+	return w.call("slot.cancel", func() error { return w.endSlot(in.AdmissionID) })
+}
+
+func (w worldRunner) endSlot(id string) error {
+	if w.slots[id] == "admitted" {
+		w.slots[id] = "ended"
+	}
+	return nil
 }

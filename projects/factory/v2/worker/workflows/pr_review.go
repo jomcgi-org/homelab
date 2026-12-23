@@ -24,7 +24,11 @@ const (
 	defaultReviewMaxTurnDuration = 15 * time.Minute
 	defaultReviewLeaseSeconds    = 900
 	defaultReviewStarveSeconds   = 600
-	defaultReviewMaxConcurrency  = 2
+
+	// defaultReviewMaxConcurrency is the room of the pool reviewer-v2: one
+	// worker with one active child. A review above it finds no worker and fails
+	// after SystrapPlacementWindow, and a review in the queue waits.
+	defaultReviewMaxConcurrency = 1
 )
 
 // PRHeadSignal carries a compact head SHA or PR lifecycle update from

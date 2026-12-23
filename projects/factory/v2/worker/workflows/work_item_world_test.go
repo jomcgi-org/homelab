@@ -104,16 +104,22 @@ type itemWorld struct {
 	seen     string
 	revision int
 
-	author func(turn int) string // "changes", "refused", "empty", "timeout" or "fails"
-	turns  int
-	bases  map[string]string // the commit on main that each turn starts from
+	author  func(turn int) string // "changes", "refused", "empty", "timeout" or "fails"
+	turns   int
+	bases   map[string]string  // the commit on main that each turn starts from
+	review  func(n int) string // before the push: "clean", "defect", "no report", "exit 1" or "fails"
+	reviews int
 
 	// What the current run did. rounds has the author turns that it started,
-	// and found is set when it read the item's PR.
+	// without those that fix a finding of the review before the push, and found
+	// is set when it read the item's PR.
 	starts    int
 	rounds    int
+	flawed    bool // the last review before the push has a finding
+	fixes     int  // the author turns for such findings since the last publish
 	found     bool
 	inspected bool
+	unpushed  bool   // the run has a patch, and did not publish it yet
 	needs     string // the fact that the last read showed for an author round
 	needsMain int    // the commits on main at that read
 	idle      bool   // the last read showed a PR that only the run can move
@@ -765,6 +771,14 @@ func (w *itemWorld) beginTurn(in activities.ReserveGrantInput) {
 		return
 	}
 	w.bases[in.TurnID] = in.Assignment.BaseSHA
+	if w.flawed {
+		w.flawed = false
+		w.note("run: the author fixes a finding")
+		if w.fixes++; w.fixes >= author.MaxPrePushReviewRounds {
+			w.broken("RoundsBounded: %d author turns fix findings before one push", w.fixes)
+		}
+		return
+	}
 	if w.rounds++; w.rounds == 1 {
 		return
 	}
@@ -802,8 +816,27 @@ func (w *itemWorld) endTurn(turnID string) error {
 		w.blobs[turnID+"/"+name] = data
 	}
 	if strings.HasPrefix(turnID, "prepush-") {
-		put("coverage.json", review.CoverageReport{Status: "complete", InspectedFiles: []string{"a.go"}})
-		put("result.json", review.ReviewReport{Summary: "ok"})
+		kind := "clean"
+		if w.reviews++; w.review != nil {
+			kind = w.review(w.reviews)
+		}
+		w.note("reviewer: review %d before the push ends with %s", w.reviews, kind)
+		coverage := review.CoverageReport{Status: "complete", InspectedFiles: []string{"a.go"}}
+		text := `{"summary":"ok","findings":[]}`
+		switch kind {
+		case "defect":
+			w.flawed = true
+			text = `{"summary":"a bug","findings":[{"id":"a.go:bug","kind":"defect","severity":"high","path":"a.go","line":1,"title":"a bug"}]}`
+		case "no report":
+			text = "No findings."
+		case "exit 1": // the provider refuses the calls of the CLI
+			coverage = review.CoverageReport{Status: "partial", SkippedFiles: []string{"a.go"}, DegradedReasons: []string{"exit_code_1"}}
+			text = ""
+		case "fails":
+			return temporal.NewNonRetryableApplicationError("the actor is gone", "ActorGone", nil)
+		}
+		put("coverage.json", coverage)
+		put("result.json", review.TurnResult{TurnID: turnID, FinalText: text})
 		return nil
 	}
 	w.turns++
@@ -830,11 +863,14 @@ func (w *itemWorld) endTurn(turnID string) error {
 	return nil
 }
 
-func (w *itemWorld) verifyPatch(_ context.Context, req author.BundleVerifyRequest) (*author.VerifiedBundle, error) {
+func (w *itemWorld) verifyPatch(ctx context.Context, req author.BundleVerifyRequest) (*author.VerifiedBundle, error) {
 	if req.ExpectedParentSHA != "" && !req.AllowForce {
 		return nil, fmt.Errorf("%.7s does not descend from %.7s", req.Manifest.HeadSHA, req.ExpectedParentSHA)
 	}
 	w.seen, w.inspected = req.Manifest.HeadSHA, true
+	if activity.GetInfo(ctx).ActivityType.Name == "InspectAuthorTurn" {
+		w.unpushed = true
+	}
 	return &author.VerifiedBundle{
 		BaseSHA: req.ExpectedBaseSHA, HeadSHA: req.Manifest.HeadSHA, TreeSHA: req.Manifest.TreeSHA,
 		ChangedFiles: []review.PullRequestFile{{Path: "a.go", Status: "modified"}}, ChangedFilePaths: []string{"a.go"},
@@ -862,6 +898,7 @@ func (w *itemWorld) run(in workflows.WorkItemInput) itemRun {
 	w.runAccepted, w.sinceStop = false, 0
 	w.known, w.seen, w.revision = "", "", 0
 	w.starts, w.rounds, w.found, w.inspected, w.idle = 0, 0, false, false, false
+	w.flawed, w.fixes, w.unpushed = false, 0, false
 	for {
 		env := w.newEnv(w.start)
 		env.RegisterWorkflow(workflows.WorkItemWorkflow)
@@ -901,6 +938,9 @@ func (w *itemWorld) start(name string, attempt int) {
 	if w.starts++; w.starts == worldMaxStarts {
 		w.broken("RunEnds: the run started %d activities and goes on", w.starts)
 		w.env.CancelWorkflow()
+	}
+	if name == "PublishVerifiedBundle" {
+		w.flawed, w.fixes, w.unpushed = false, 0, false
 	}
 	if name == "CheckDeliveryStatus" && w.idle {
 		w.broken("WaitHasOwner: the run waited for a PR that only the run could move")
@@ -947,6 +987,9 @@ func (w *itemWorld) ended(run itemRun) {
 	}
 	if run.err != nil && w.inspected {
 		w.broken("RunSurvives: the run had a patch and failed: %v", run.err)
+	}
+	if w.unpushed {
+		w.broken("RunSurvives: the run ended as %q and did not publish its patch", run.result.Status)
 	}
 	// A person has the open PR of an earlier run. This run can end before it
 	// finds that PR.

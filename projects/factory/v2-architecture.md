@@ -209,7 +209,7 @@ stateDiagram-v2
   [*] --> Prepare: webhook or reconcile signal
   Prepare --> Publish: author approves, or a stored review fits
   Prepare --> Admission: review needed
-  Admission --> Turn: one of two slots
+  Admission --> Turn: the one slot
   Turn --> Prepare: newer head
   Turn --> Publish: committed bundle
   Publish --> Idle
@@ -218,7 +218,7 @@ stateDiagram-v2
 ```
 
 - **Signals are only wakeups:** `review-apply` reads the PR from GitHub again before it reviews and before it publishes. If the receiver cannot reach Temporal within 2 seconds, it only logs the error, and `github-reconcile` finds the PR.
-- **Shared admission:** reviews before and after the push take a slot from one table, so coders cannot starve other PRs. A waiting PR goes first after 600 seconds. A review that does not ask for five minutes loses its place, so a dead one blocks nobody.
+- **Shared admission:** reviews before and after the push take the one slot of `reviewer-v2` from one table, so coders cannot starve other PRs. A waiting PR goes first after 600 seconds. A review that does not ask for five minutes loses its place, so a dead one blocks nobody.
 - **Fresh at each publish:** required checks, human gates, approval of the exact head (`FACT-11`) and merge-group checks. A model re-run is a part of a new turn, so a reused review has none.
 - **Reuse:** `candidate_review_v1` stores the findings of a review. It reuses findings only, and never a verdict or an approval. One prompt builder serves both reviews, and it leaves out the PR number, the URL and the pull ref. The two reviews do not share a result yet, because only the work item sets the binding name that `basis_hash` covers.
 - **`basis_hash`:** covers each input that can change a review: repository, role, model, effort, image, prompts, title, body, trusted comments, base rules, invariants at the merge base, prior findings and scope (`v2/worker/review/basis.go`). No caller fills in the effort, the image or the prior findings yet. The commit, tree, branch, merge base and author App must match too, and the coverage must be complete. Any difference starts a new review.
@@ -232,7 +232,7 @@ stateDiagram-v2
   Blocked --> Author: checked every 60 seconds
   Author --> PrePush: committed patch
   PrePush --> Author: blocking finding, 3 rounds at most
-  PrePush --> Publish: passed, or no round left
+  PrePush --> Publish: passed, no answer, or no round left
   Publish --> Delivery: open PR
   Delivery --> Author: conflict, failed check or request, 2 rounds at most
   Delivery --> Queue: green and approved
@@ -242,8 +242,8 @@ stateDiagram-v2
 ```
 
 - **Start:** `itsaplan-reconcile` starts at most one item in each pass, highest priority first, and at most two run at the same time. An item is a Todo issue that has a coding agent as delegate, no human assignee and no open blocker. The labels `human`, `needs-human`, `hold`, `security` and `deferred` hold an item back.
-- **Author turn:** 30 minutes at most. The prompt holds the title and the description of the issue, and no comment (HOME-2530). The coder commits its work in `/workspace`, because `patch.bundle` holds only commits. A turn that runs out of time, makes no commit or has a failed manifest leaves a receipt on the issue and ends the run.
-- **Review before the push:** the reviewer reads the committed candidate, and its blocking findings go back into the author's session. The review after the push is the gate.
+- **Author turn:** 30 minutes at most. The prompt holds the title and the description of the issue, and no comment (HOME-2530). The coder commits its work in `/workspace`, because `patch.bundle` holds only commits. If the run has no patch yet, a turn that runs out of time, makes no commit or has a failed manifest leaves a receipt on the issue and ends the run.
+- **Review before the push:** the reviewer reads the committed candidate, and its blocking findings go back into the author's session. The review after the push is the gate. So the run pushes the patch that it has when this review fails or gives no report, and when the coder does not fix a finding.
 - **Publication:** `author-apply` verifies `patch.bundle` in an empty bare repository without hooks and checks its ancestry, commit and tree. It then pushes through `factory-push-guard` with its pod certificate and a GitHub App token. No other identity may push there. A push to an open PR names the head that the run read last, so it cannot remove a later commit.
 - **Delivery (`HOME-1513-1`):** the run reads the PR every 30 seconds, or every 5 minutes while the PR has no approval or a person holds it. The first fact that fits decides the next step ([table](v2/worker/specs/work_item_delivery/README.md#what-is-modelled)). A green head goes into the merge queue only after an approval of the PR, which can be of an older head. After a fault of the queue it goes back, twice at most for one head.
 - **Later rounds:** a conflict, a failed required check, a request for changes or a removal by hand starts another round, two at most in a run. A round includes the review before the push, so it has up to three author turns. A `factory review` that waits for a person or for `pr-checks` starts none. After a conflict or a failed check of the merge group, the coder makes the change again on the current `main`. The prompt quotes the reviewer App or the person who asked, 8 KiB at most. It has the name of another failed check, but no name for a check of the merge group.

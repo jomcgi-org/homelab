@@ -624,6 +624,9 @@ func TestPRReviewWorkflowUsesPreparedRuntimeDefaultsAndSafeFallbacks(t *testing.
 		if gotAdmit.PoolKey != "reviewer-v2-custom-pool" {
 			t.Fatalf("AcquireReviewSlot PoolKey = %q, want reviewer-v2-custom-pool", gotAdmit.PoolKey)
 		}
+		if gotAdmit.MaxConcurrency != 1 {
+			t.Fatalf("AcquireReviewSlot MaxConcurrency = %d, want the one place of the pool", gotAdmit.MaxConcurrency)
+		}
 		if gotReserve.Atespace != "factory-r-homelab-custom" ||
 			gotReserve.ActorTemplate != "reviewer-v2-r9" ||
 			gotReserve.Pool != "reviewer-v2-custom-pool" ||
