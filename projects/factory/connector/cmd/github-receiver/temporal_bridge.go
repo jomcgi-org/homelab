@@ -181,21 +181,35 @@ func buildTemporalTLS(cfg temporalConfig) (*tls.Config, error) {
 	if keyPath == "" {
 		keyPath = cfg.TLSCert
 	}
-	var rootCAs *x509.CertPool
-	if cfg.TLSCA != "" {
-		raw, err := os.ReadFile(cfg.TLSCA)
-		if err != nil {
-			return nil, fmt.Errorf("read Temporal CA %q: %w", cfg.TLSCA, err)
-		}
-		rootCAs = x509.NewCertPool()
-		if !rootCAs.AppendCertsFromPEM(raw) {
-			return nil, fmt.Errorf("parse Temporal CA %q", cfg.TLSCA)
-		}
-	}
 	tlsCfg := &tls.Config{
 		MinVersion: tls.VersionTLS13,
 		ServerName: cfg.ServerName,
-		RootCAs:    rootCAs,
+	}
+	if cfg.TLSCA != "" {
+		if cfg.ServerName == "" {
+			return nil, errors.New("TEMPORAL_TLS_CA needs TEMPORAL_SERVER_NAME")
+		}
+		if _, err := readTemporalCA(cfg.TLSCA); err != nil {
+			return nil, err
+		}
+		// RootCAs keeps the first CA until the pod restarts. So VerifyConnection
+		// checks the server instead, with the CA that the file has now.
+		tlsCfg.InsecureSkipVerify = true //nolint:gosec // see VerifyConnection
+		tlsCfg.VerifyConnection = func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 {
+				return errors.New("the Temporal server sent no certificate")
+			}
+			roots, err := readTemporalCA(cfg.TLSCA)
+			if err != nil {
+				return err
+			}
+			opts := x509.VerifyOptions{DNSName: cfg.ServerName, Roots: roots, Intermediates: x509.NewCertPool()}
+			for _, cert := range cs.PeerCertificates[1:] {
+				opts.Intermediates.AddCert(cert)
+			}
+			_, err = cs.PeerCertificates[0].Verify(opts)
+			return err
+		}
 	}
 	if cfg.TLSCert != "" {
 		// Validate the credential bundle at startup and reload on each handshake
@@ -213,6 +227,18 @@ func buildTemporalTLS(cfg temporalConfig) (*tls.Config, error) {
 		}
 	}
 	return tlsCfg, nil
+}
+
+func readTemporalCA(path string) (*x509.CertPool, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read Temporal CA %q: %w", path, err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(raw) {
+		return nil, fmt.Errorf("parse Temporal CA %q", path)
+	}
+	return pool, nil
 }
 
 func (b *temporalBridge) Close() {

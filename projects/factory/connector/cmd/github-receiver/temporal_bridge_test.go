@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"log"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -632,6 +633,9 @@ func TestTemporalConfigDefaultsAndOverrides(t *testing.T) {
 	t.Setenv("TEMPORAL_REVIEW_TASK_QUEUE", "")
 	t.Setenv("TEMPORAL_SERVER_NAME", "temporal-server.factory.svc")
 	cfg := loadTemporalConfigFromEnv()
+	if cfg.ServerName != "temporal-server.factory.svc" {
+		t.Errorf("ServerName = %q", cfg.ServerName)
+	}
 	if cfg.Namespace != "factory" {
 		t.Errorf("default Namespace = %q, want factory", cfg.Namespace)
 	}
@@ -722,8 +726,8 @@ func TestBuildTemporalTLSRotatesClientCert(t *testing.T) {
 	if tlsCfg.ServerName != "temporal-server.factory.svc" {
 		t.Fatalf("ServerName = %q", tlsCfg.ServerName)
 	}
-	if tlsCfg.RootCAs == nil || tlsCfg.GetClientCertificate == nil {
-		t.Fatal("expected RootCAs and GetClientCertificate to be configured")
+	if tlsCfg.GetClientCertificate == nil {
+		t.Fatal("expected GetClientCertificate to be configured")
 	}
 
 	gotV1, err := tlsCfg.GetClientCertificate(&tls.CertificateRequestInfo{})
@@ -749,21 +753,153 @@ func TestBuildTemporalTLSRotatesClientCert(t *testing.T) {
 	}
 }
 
-func TestNewTemporalBridgeLazyClientWithMTLS(t *testing.T) {
+// issueCert returns a certificate and the chain of its issuer. No name makes it a
+// CA, and no issuer a root.
+func issueCert(t *testing.T, issuer *tls.Certificate, name string, edits ...func(*x509.Certificate)) *tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := &x509.Certificate{
+		SerialNumber:          big.NewInt(time.Now().UnixNano()),
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		BasicConstraintsValid: true,
+		IsCA:                  name == "",
+	}
+	if name != "" {
+		cert.DNSNames = []string{name}
+	}
+	for _, edit := range edits {
+		edit(cert)
+	}
+	parent, signer, chain := cert, key, [][]byte(nil)
+	if issuer != nil {
+		parent, signer, chain = issuer.Leaf, issuer.PrivateKey.(*ecdsa.PrivateKey), issuer.Certificate
+	}
+	der, err := x509.CreateCertificate(rand.Reader, cert, parent, &key.PublicKey, signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &tls.Certificate{Certificate: append([][]byte{der}, chain...), PrivateKey: key, Leaf: leaf}
+}
+
+func TestBuildTemporalTLSFollowsTheCA(t *testing.T) {
+	const name = "temporal-server.factory.svc"
+	oldCA, newCA := issueCert(t, nil, ""), issueCert(t, nil, "")
+	oldServer, newServer := issueCert(t, oldCA, name), issueCert(t, newCA, name)
+	expired := issueCert(t, oldCA, name, func(c *x509.Certificate) {
+		c.NotAfter = time.Now().Add(-time.Minute)
+	})
+	forClients := issueCert(t, oldCA, name, func(c *x509.Certificate) {
+		c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
+	})
+	path := filepath.Join(t.TempDir(), "trust-bundle.pem")
+	trust := func(cas ...*tls.Certificate) {
+		var bundle []byte
+		for _, ca := range cas {
+			bundle = append(bundle, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Certificate[0]})...)
+		}
+		if err := os.WriteFile(path, bundle, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	trust(oldCA)
+	cfg, err := buildTemporalTLS(temporalConfig{ServerName: name, TLSCA: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connect := func(server *tls.Certificate) error {
+		client, conn := net.Pipe()
+		defer client.Close()
+		defer conn.Close()
+		_ = client.SetDeadline(time.Now().Add(10 * time.Second))
+		go func() { _ = tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{*server}}).Handshake() }()
+		return tls.Client(client, cfg).Handshake()
+	}
+	for _, tc := range []struct {
+		name    string
+		trusted []*tls.Certificate
+		server  *tls.Certificate
+		want    bool
+	}{
+		{"before the rotation", []*tls.Certificate{oldCA}, oldServer, true},
+		{"another server of the CA", []*tls.Certificate{oldCA}, issueCert(t, oldCA, "other.factory.svc"), false},
+		{"an expired server", []*tls.Certificate{oldCA}, expired, false},
+		{"a certificate for clients", []*tls.Certificate{oldCA}, forClients, false},
+		{"an intermediate CA", []*tls.Certificate{oldCA}, issueCert(t, issueCert(t, oldCA, ""), name), true},
+		{"a CA that is not trusted yet", []*tls.Certificate{oldCA}, newServer, false},
+		{"the old server in the overlap", []*tls.Certificate{oldCA, newCA}, oldServer, true},
+		{"the new server in the overlap", []*tls.Certificate{oldCA, newCA}, newServer, true},
+		{"no CA in the file", nil, newServer, false},
+		{"after the rotation", []*tls.Certificate{newCA}, newServer, true},
+		{"the old server after the rotation", []*tls.Certificate{newCA}, oldServer, false},
+	} {
+		trust(tc.trusted...)
+		if err := connect(tc.server); (err == nil) != tc.want {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if connect(oldServer) == nil || connect(newServer) == nil {
+		t.Error("a server passes without a CA file")
+	}
+	if err := cfg.VerifyConnection(tls.ConnectionState{}); err == nil {
+		t.Error("a server without a certificate passes")
+	}
+}
+
+func TestBuildTemporalTLSNeedsACheckableServer(t *testing.T) {
 	dir := t.TempDir()
-	caPEM, bundle := generateTestCertBundle(t, "factory-github-receiver")
-	caPath := filepath.Join(dir, "trust-bundle.pem")
-	bundlePath := filepath.Join(dir, "credential-bundle.pem")
-	if err := os.WriteFile(caPath, caPEM, 0o600); err != nil {
+	good, empty := filepath.Join(dir, "ca.pem"), filepath.Join(dir, "empty.pem")
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issueCert(t, nil, "").Certificate[0]})
+	if err := errors.Join(os.WriteFile(good, ca, 0o600), os.WriteFile(empty, nil, 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(bundlePath, bundle, 0o600); err != nil {
+	for _, cfg := range []temporalConfig{
+		{TLSCA: good},
+		{TLSCA: empty, ServerName: "temporal"},
+		{TLSCA: filepath.Join(dir, "missing.pem"), ServerName: "temporal"},
+	} {
+		if _, err := buildTemporalTLS(cfg); err == nil {
+			t.Errorf("%+v is accepted", cfg)
+		}
+	}
+}
+
+func TestWithoutACAGoChecksTheServer(t *testing.T) {
+	if cfg, err := buildTemporalTLS(temporalConfig{ServerName: "temporal"}); err != nil || cfg.InsecureSkipVerify {
+		t.Errorf("nothing checks the server: %v", err)
+	}
+}
+
+func TestNewTemporalBridgeConnectsWithMTLS(t *testing.T) {
+	const name = "temporal-server.factory.svc"
+	dir, ca := t.TempDir(), issueCert(t, nil, "")
+	caPath, bundlePath := filepath.Join(dir, "trust-bundle.pem"), filepath.Join(dir, "credential-bundle.pem")
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Certificate[0]})
+	_, bundle := generateTestCertBundle(t, "factory-github-receiver")
+	if err := errors.Join(os.WriteFile(caPath, caPEM, 0o600), os.WriteFile(bundlePath, bundle, 0o600)); err != nil {
 		t.Fatal(err)
 	}
+	server, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	_ = server.(*net.TCPListener).SetDeadline(time.Now().Add(10 * time.Second))
 
 	bridge, err := newTemporalBridge(temporalConfig{
-		Address:    "temporal-server.factory.svc:7233",
-		ServerName: "temporal-server.factory.svc",
+		Address:    server.Addr().String(),
+		ServerName: name,
 		TLSCert:    bundlePath,
 		TLSCA:      caPath,
 	}, nil)
@@ -771,9 +907,27 @@ func TestNewTemporalBridgeLazyClientWithMTLS(t *testing.T) {
 		t.Fatalf("newTemporalBridge: %v", err)
 	}
 	defer bridge.Close()
-
 	if bridge.taskQueue != defaultTemporalReviewTaskQueue {
 		t.Fatalf("taskQueue = %q, want %q", bridge.taskQueue, defaultTemporalReviewTaskQueue)
+	}
+
+	go func() { _ = bridge.signal(t.Context(), reviewSignalTarget{WorkflowID: "pr-review/o/r/1"}) }()
+	raw, err := server.Accept()
+	if err != nil {
+		t.Fatalf("the client did not connect: %v", err)
+	}
+	defer raw.Close()
+	_ = raw.SetDeadline(time.Now().Add(10 * time.Second))
+	conn := tls.Server(raw, &tls.Config{
+		Certificates: []tls.Certificate{*issueCert(t, ca, name)},
+		ClientAuth:   tls.RequireAnyClientCert,
+	})
+	if err := conn.Handshake(); err != nil {
+		t.Fatalf("the client did not finish the handshake: %v", err)
+	}
+	state := conn.ConnectionState()
+	if cn := state.PeerCertificates[0].Subject.CommonName; state.ServerName != name || cn != "factory-github-receiver" {
+		t.Errorf("the client asked for %q as %q", state.ServerName, cn)
 	}
 }
 
