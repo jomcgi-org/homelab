@@ -564,6 +564,17 @@ func TestGetAccessTokenProactiveSevenDayRefresh(t *testing.T) {
 	}
 }
 
+// The store reads an expiry that it cannot parse as a zero time.
+func TestGetAccessTokenReplacesAnUnknownExpiry(t *testing.T) {
+	for refreshToken, want := range map[string]error{"old": nil, "": ErrNoGrant} {
+		st := &testStore{grants: map[string]store.Grant{"one": {Name: "one", ProviderName: "test", LastRefresh: time.Now(), TokenBundle: store.TokenBundle{AccessToken: "stored", RefreshToken: refreshToken}}}}
+		b := New(st, map[string]provider.Adapter{"test": &testAdapter{}}, nil, []GrantConfig{{Name: "one", ProviderName: "test"}}, nil, nil)
+		if _, expiry, err := b.GetAccessToken("one", t.Context()); !errors.Is(err, want) || expiry.IsZero() != (want != nil) {
+			t.Errorf("with refresh token %q: expiry %v, error %v, want error %v", refreshToken, expiry, err, want)
+		}
+	}
+}
+
 func TestGetAccessTokenEmptyStore(t *testing.T) {
 	st := &testStore{grants: map[string]store.Grant{"one": {Name: "one"}}}
 	b := New(st, map[string]provider.Adapter{}, nil, []GrantConfig{{Name: "one", ProviderName: "test"}}, nil, nil)

@@ -443,7 +443,7 @@ func (b *Broker) GetAccessToken(grantName string, ctx context.Context) (string, 
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	if grant.TokenBundle.AccessToken == "" || grant.TokenBundle.ExpiresAt.IsZero() {
+	if grant.TokenBundle.AccessToken == "" || (grant.TokenBundle.ExpiresAt.IsZero() && grant.TokenBundle.RefreshToken == "") {
 		providerName := grant.ProviderName
 		if providerName == "" {
 			b.mu.RLock()
