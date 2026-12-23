@@ -6,11 +6,16 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
+	"math/big"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -177,6 +182,63 @@ func TestUnknownKidThenRotation(t *testing.T) {
 	}
 	if _, err := v.Verify(ctx, newKey.Sign(t, claimsAt(idp, c.Now()))); err != nil {
 		t.Fatalf("new key after rotation: %v", err)
+	}
+}
+
+// The kubelet replaces the trust bundle in place while the process runs.
+func TestKeySetFetchFollowsItsCAFile(t *testing.T) {
+	idp := fakes.NewIdP(t)
+	c := &clock{now: time.Unix(1_800_000_000, 0)}
+	opts := Options{Issuer: idp.URL, Audience: audience, CAFile: filepath.Join(t.TempDir(), "trust-bundle.pem"), Now: c.Now}
+	write := func(content []byte) {
+		t.Helper()
+		if err := os.WriteFile(opts.CAFile, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	issuer := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: idp.Certificate().Raw})
+	empty := []byte("no certificate")
+
+	if _, err := New(opts); err == nil {
+		t.Fatal("started without the CA file")
+	}
+	write(empty)
+	if _, err := New(opts); err == nil {
+		t.Fatal("started with a CA file that holds no certificate")
+	}
+	write(other)
+	v, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		name string
+		file []byte
+		want string
+	}{
+		{"another CA", other, ReasonKeysUnavailable},
+		{"the CA of the issuer", issuer, ""},
+		{"another CA again", other, ReasonUnknownKey},
+		{"no certificate", empty, ReasonUnknownKey},
+		{"the CA of the issuer again", issuer, ""},
+	} {
+		write(step.file)
+		signer := fakes.NewECSigner(t, step.name) // a new key needs a fetch
+		idp.Publish(signer)
+		c.advance(time.Minute)
+		if _, err := v.Verify(t.Context(), signer.Sign(t, claimsAt(idp, c.Now()))); reason(err) != step.want {
+			t.Fatalf("file with %s: %q, want %q", step.name, reason(err), step.want)
+		}
 	}
 }
 
