@@ -483,7 +483,7 @@ func planNights(ds *stars.Dataset, q PlanQuery, night int32, now time.Time, scre
 		// One uncertain site does not speak for the cloudy ones around it.
 		return nil, fmt.Sprintf("At site %s, %.1f km away: %s", best.SiteID, best.FromPointKm, best.Why)
 	}
-	if best.Verdict == verdict.Unknown || screen != nil {
+	if best.Verdict == verdict.Unknown || screen != nil || !stars.GetsDark(night, q.Lat, q.Lon) {
 		return nil, best.Why
 	}
 	return nil, fmt.Sprintf("Cloudy at every dark-sky site within %.0f km.", q.RadiusKm) + " At the requested point: " + stars.MoonAdvice(q.Lat, q.Lon, night, now)

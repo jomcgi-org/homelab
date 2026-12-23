@@ -474,7 +474,7 @@ func run(ctx context.Context, mode string) error {
 				}
 			}
 			for _, h := range f.Hours {
-				if h.Time.Before(cutoff) || h.Sun >= -10 {
+				if h.Time.Before(cutoff) || h.Sun >= stars.TwilightFloor {
 					continue
 				}
 				dark := h.Sun < -12

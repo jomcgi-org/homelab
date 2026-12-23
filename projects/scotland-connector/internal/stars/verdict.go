@@ -2,6 +2,7 @@ package stars
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/astro"
@@ -95,6 +96,19 @@ func (d *Dataset) NightVerdict(site *Site, n *NightWindow, night int32) verdict.
 	return verdict.Marginal
 }
 
+// GetsDark reports whether the snapshot can list an hour of a night. The north
+// has no such hour around midsummer, and an empty list then says nothing about
+// cloud.
+func GetsDark(night int32, lat, lon float64) bool {
+	for t := localHour(night, nightStartHour); t.Before(localHour(night+1, nightEndHour)); t = t.Add(time.Hour) {
+		// The writer stores the elevation to 0.1 degrees before its test.
+		if math.RoundToEven(SunElevation(t, lat, lon)*10)/10 < TwilightFloor {
+			return true
+		}
+	}
+	return false
+}
+
 // cappedBefore reports whether the site's hour list is capped before night
 // ends. The snapshot can list a site's first clear hours only (#7246), so a
 // night past the last listed hour reads as fewer than it has.
@@ -145,6 +159,8 @@ func (d *Dataset) AssessNight(site *Site, n *NightWindow, night int32, now time.
 		}
 	case site.cappedBefore(night):
 		a.Why = "The data lists this site's clear hours only up to " + localDay(site.listedUntil()) + "; the rest of the night is not counted yet."
+	case n.ClearTwilight == 0 && !GetsDark(night, site.Lat, site.Lon):
+		a.Why = "The sky does not get dark this night: the sun stays less than 10 degrees below the horizon."
 	case n.ClearTwilight == 0 && now.After(localHour(night, nightStartHour)):
 		// Earlier hours have been dropped, so "all night" would overstate.
 		a.Why = "No clear hour left tonight."

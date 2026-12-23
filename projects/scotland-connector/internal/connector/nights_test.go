@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/bits"
 	"math/rand/v2"
+	"strings"
 	"testing"
 	"time"
 
@@ -229,5 +230,14 @@ func TestNightSearchAgreesWithEachSiteAlone(t *testing.T) {
 		if seen[v] < 3 {
 			t.Errorf("too few seeds have a best night of %s: %v", v, seen)
 		}
+	}
+}
+
+func TestMidsummerPlanDoesNotBlameCloud(t *testing.T) {
+	now := time.Date(2026, 6, 21, 12, 0, 0, 0, time.UTC)
+	ds := nightSky(t, []nightSite{{id: "lerwick", lat: 60.15, lon: -1.15, fetched: now}})
+	options, note := planNights(ds, PlanQuery{Lat: 60.15, Lon: -1.2, RadiusKm: 30, Limit: 3}, stars.FirstNight(now), now)
+	if len(options) != 0 || strings.Contains(note, "Cloudy") || !strings.Contains(note, "does not get dark") {
+		t.Fatalf("plan = %+v %q", options, note)
 	}
 }

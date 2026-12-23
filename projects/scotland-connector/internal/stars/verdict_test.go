@@ -101,6 +101,38 @@ func TestNightWording(t *testing.T) {
 	}
 }
 
+// The snapshot lists no hour for a night that never gets dark, whatever the
+// cloud. The same places are dark, and so cloudy, in September.
+func TestNightThatNeverGetsDarkIsNotCalledCloudy(t *testing.T) {
+	for _, tc := range []struct {
+		place    string
+		lat, lon float64
+		date     string
+		dark     bool
+	}{
+		{"Lerwick", 60.15, -1.15, "2026-05-18", true},
+		{"Lerwick", 60.15, -1.15, "2026-05-19", false},
+		{"Lerwick", 60.15, -1.15, "2026-07-23", false},
+		{"Lerwick", 60.15, -1.15, "2026-07-24", true},
+		{"Aviemore", 57.19, -3.83, "2026-06-05", true},
+		{"Aviemore", 57.19, -3.83, "2026-06-06", false},
+		{"Galloway", 55.1, -4.5, "2026-06-21", true}, // 11.4 degrees below at the lowest
+	} {
+		day, err := time.Parse(time.DateOnly, tc.date)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ds := &Dataset{HourlyUntil: day.Add(48 * time.Hour)}
+		site := &Site{ForecastFetchedAt: day, Lat: tc.lat, Lon: tc.lon}
+		for _, hour := range []int{12, 23} {
+			a := ds.AssessNight(site, &NightWindow{}, NightDay(day.Add(18*time.Hour)), day.Add(time.Duration(hour)*time.Hour), nil)
+			if cloudy := strings.Contains(a.Why, "Cloudy all night") || strings.Contains(a.Why, "No clear hour left"); a.Verdict != verdict.No || cloudy != tc.dark {
+				t.Errorf("%s on %s at %d:00: %s %q", tc.place, tc.date, hour, a.Verdict, a.Why)
+			}
+		}
+	}
+}
+
 // Synthetic cloudy nights cover winter, both DST changes and summer twilight.
 func TestCloudyMoonGeometryIndependentOfForecast(t *testing.T) {
 	for _, date := range []string{"2026-01-03", "2026-03-28", "2026-10-24", "2026-06-29"} {

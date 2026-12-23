@@ -242,7 +242,9 @@ counts 1, a moonlit one 1 minus the moon's lit fraction.
 - **go** at a dark score of 3 or more.
 - **marginal** when it is clear but short of that: only twilight-dark, too
   few clear-dark hours, or a bright moon.
-- **no** when it is cloudy all night.
+- **no** when it is cloudy all night, or when the sun stays less than 10
+  degrees below the horizon, as it does in the north around midsummer. `why`
+  says which.
 - **unknown** when the hourly forecast ends before the night does and what is
   forecast is not already a go.
 

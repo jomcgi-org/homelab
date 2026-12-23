@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/stars"
 )
@@ -53,5 +54,31 @@ func TestCampingFields(t *testing.T) {
 				t.Errorf("enabled=%v %s=%v present=%v", enabled, key, got, ok)
 			}
 		}
+	}
+}
+
+// The connector says that a night never gets dark exactly when this writer can
+// list no hour of it.
+func TestConnectorKnowsTheNightsWithoutAnHour(t *testing.T) {
+	dark := map[bool]int{}
+	for lat := 54.6; lat < 61; lat += 0.4 {
+		s := site{location: location{Lat: lat, Lon: -8 + lat - 54.6}}
+		for day := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC); day.Month() < time.September; day = day.AddDate(0, 0, 1) {
+			var series []entry
+			for h := 12; h < 36; h++ {
+				series = append(series, entry{Time: day.Add(time.Duration(h) * time.Hour).Format(time.RFC3339)})
+			}
+			listed := false
+			for _, h := range score(s, series) {
+				listed = listed || h.Sun < stars.TwilightFloor
+			}
+			if got := stars.GetsDark(stars.NightDay(day.Add(18*time.Hour)), s.Lat, s.Lon); got != listed {
+				t.Errorf("%.1f, %.1f on %s: gets dark = %t, but the writer lists an hour = %t", s.Lat, s.Lon, day.Format(time.DateOnly), got, listed)
+			}
+			dark[listed]++
+		}
+	}
+	if dark[true] < 100 || dark[false] < 100 {
+		t.Errorf("too few nights of one kind: %v", dark)
 	}
 }
