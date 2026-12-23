@@ -9,6 +9,9 @@ from pathlib import Path
 from reader import MODELS, label
 
 FIELDS = ("input_tokens", "cached_input_tokens", "output_tokens")
+# The provider moves the reset of one window by a second or two. The resets of
+# two windows are hours apart.
+RESET_JITTER_SECONDS = 60
 
 
 def read(path):
@@ -50,6 +53,7 @@ def summarize(rows, rates, source, unassigned):
             )
         result.append(
             dict(
+                reset_at=row["reset_at"],
                 session_kind=kind,
                 model=model or "unknown",
                 speed=speed,
@@ -104,7 +108,12 @@ def compare(quota, rates, factory, t3):
         extra = data["coverage"]["malformed"] if source == "t3" else 0
         extra += sum(r["records"] for r in rows if r.get("reset_at") is None)
         report[source] = summarize(
-            [r for r in rows if r.get("reset_at") == reset],
+            [
+                r
+                for r in rows
+                if r.get("reset_at") is not None
+                and abs(r["reset_at"] - reset) <= RESET_JITTER_SECONDS
+            ],
             rates["models"] if rates else {},
             source,
             extra,

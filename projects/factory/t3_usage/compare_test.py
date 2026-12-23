@@ -48,7 +48,7 @@ def test_completed_window():
     assert report["factory"]["weighted_usage"] is None
     assert report["factory"]["tokens"] == 24
     assert compare(quota, None, factory, t3)["t3"]["weighted_usage"] is None
-    factory["aggregates"].append(row | dict(reset_at=101, records=1))
+    factory["aggregates"].append(row | dict(reset_at=161, records=1))
     assert compare(quota, rates, factory, t3)["factory"]["tokens"] == 24
 
 
@@ -59,3 +59,25 @@ def test_mismatched_factory_window(bound):
     factory[bound] += 3600
     with pytest.raises(ValueError, match="factory window"):
         compare(quota, None, factory, None)
+
+
+def t3_report(reset, turns):
+    """The comparison of one turn for each reset in `turns`."""
+    row = dict(session_kind="goal", model="gpt-6.3-astra", speed="fast")
+    row |= dict(input_tokens=10, cached_input_tokens=3, output_tokens=2)
+    t3 = aggregate(json.dumps(row | dict(reset_at=turn)) for turn in turns)
+    rates = dict(version="synthetic", models={"gpt-6.3-astra": {"fast": [2, 1, 4]}})
+    return compare(dict(start_at=10, reset_at=reset), rates, None, t3)["t3"]
+
+
+def test_the_reset_moves_within_a_window():
+    turns = [40, 100, 160, 39, 161]
+    report = t3_report(100, turns)
+    assert [g["reset_at"] for g in report["groups"]] == turns[:3]
+    assert (report["tokens"], report["weighted_usage"]) == (3 * 12, 3 * 25)
+
+
+def test_a_turn_without_a_reset_is_in_no_window():
+    report = t3_report(50, [50, None])
+    assert [g["reset_at"] for g in report["groups"]] == [50]
+    assert report["unassigned_records"] == 1 and report["tokens"] is None

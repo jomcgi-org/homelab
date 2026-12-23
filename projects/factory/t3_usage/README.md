@@ -8,7 +8,9 @@ reset and both window bounds in quota.json, for example
 
 1. Export normalized T3 turn deltas as described in [Local T3 Codex export](../token-usage.md#local-t3-codex-export).
    Run `python3 reader.py < turns.jsonl > t3.json`.
-2. On a restored private connector ledger snapshot with the model and
+2. Do this step only for a window between 2026-11-17 and 2026-12-15. The ledger
+   has no other calls, because only the v1 runtime wrote it.
+   On a restored private connector ledger snapshot with the model and
    service_tier migration, use the two accounting namespaces for the allowance.
    Set START and RESET to the quota file's start_at and reset_at.
    Export calls started in the half-open window with
@@ -22,8 +24,10 @@ reset and both window bounds in quota.json, for example
    Omit an unavailable aggregate or rates argument. JSON null means unknown.
    Compare each source's tokens with input plus output in its matching export
    rows. Cached input is already included. Each group shows the number of
-   records and how many lack usage. Unassignable records make the source total
-   unknown. Provider percentage and weighted estimates have separate units.
+   records and how many lack usage. The provider moves the reset of a window by
+   a second or two, so one model can have a group for each reset that it had.
+   Unassignable records make the source total unknown. Provider percentage and
+   weighted estimates have separate units.
 
 The command writes only to stdout. Reverting the code leaves locally saved
 exports and reports in place.
