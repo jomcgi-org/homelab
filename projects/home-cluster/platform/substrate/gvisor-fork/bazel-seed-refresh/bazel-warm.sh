@@ -59,7 +59,7 @@ if [[ ! -x /usr/bin/homelab-gazelle || "$(cat "${stamp_file}" 2>/dev/null || tru
 		--@rules_go//go/config:pure \
 		-- //bazel/tools/image:gazelle_tar_linux_amd64
 	tmp_gazelle="$(mktemp -d)"
-	tar -xf bazel-bin/bazel/tools/image/gazelle_tar_linux_amd64.tar -C "${tmp_gazelle}"
+	tar --no-same-owner -xf bazel-bin/bazel/tools/image/gazelle_tar_linux_amd64.tar -C "${tmp_gazelle}"
 	install -m 0755 "${tmp_gazelle}/usr/bin/homelab-gazelle" /usr/bin/homelab-gazelle
 	rm -rf "${tmp_gazelle}"
 	/usr/local/bin/bazel \
