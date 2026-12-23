@@ -6,7 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { FactoryPage as App } from "../factory-page";
 import { render as prerender } from "../prerender";
 import { Root } from "../root";
@@ -17,6 +17,12 @@ import {
   mockFiles,
   replaceObject,
 } from "./test-fixtures";
+
+// A goal page imports its chart on demand. The import can hold the thread for
+// longer than a query waits, so it ends before the first test.
+beforeAll(async () => {
+  await import("./BurnUpPlot");
+});
 
 beforeEach(() => window.history.replaceState(null, "", "/factory"));
 
@@ -420,6 +426,8 @@ it("keeps the list a reader opens an issue from, through its neighbours and back
     name: "Issues in Search results",
   });
   expect(context.querySelector(".context-place")?.textContent).toBe("2 of 3");
+  // Both issues start at their top, just after their heading shows.
+  await waitFor(() => expect(scrollTo).toHaveBeenCalledTimes(2));
   // The way back opens the same list at the issue the reader is on now.
   scrollTo.mockClear();
   const back = context.querySelector<HTMLElement>(".context-back a")!;
