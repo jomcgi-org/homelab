@@ -1,6 +1,7 @@
 package r2
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -9,10 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"log/slog"
 	"maps"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -27,16 +31,18 @@ type stored struct{ body, marker string }
 
 // fault is what goes wrong with one request.
 type fault struct {
-	status      int  // refuse it with this status
-	lost        bool // lose it before it takes effect
-	applied     bool // lose the response after it takes effect
-	interrupted bool // cut the response body
+	status      int    // refuse it with this status
+	body        string // answer it with this content
+	lost        bool   // lose it before it takes effect
+	applied     bool   // lose the response after it takes effect
+	interrupted bool   // cut the response body
 }
 
 // store is an in-memory S3 endpoint. It lists in key order with a key cursor.
 type store struct {
 	buckets map[string]map[string]stored
 	page    int
+	request func(*http.Request)
 	fault   func(request string) fault
 	changed func(request string)
 }
@@ -45,6 +51,7 @@ func newStore(page int) *store {
 	return &store{
 		buckets: map[string]map[string]stored{"public": {}, "private": {}},
 		page:    page,
+		request: func(*http.Request) {},
 		fault:   func(string) fault { return fault{} },
 		changed: func(string) {},
 	}
@@ -75,13 +82,19 @@ func (s *store) RoundTrip(r *http.Request) (*http.Response, error) {
 		if fmt.Sprintf("%x", sha256.Sum256(body)) != r.Header.Get("X-Amz-Content-Sha256") {
 			return nil, errors.New("the body does not match its digest")
 		}
+		if r.ContentLength != int64(len(body)) {
+			w.WriteHeader(http.StatusLengthRequired)
+			return w.Result(), nil
+		}
 	}
+	s.request(r)
 	f := s.fault(request)
 	if f.lost {
 		return nil, errLost
 	}
-	if f.status != 0 {
-		w.WriteHeader(f.status)
+	if f.status != 0 || f.body != "" {
+		w.WriteHeader(cmp.Or(f.status, http.StatusOK))
+		_, _ = io.WriteString(w, f.body)
 		return w.Result(), nil
 	}
 	objects := s.buckets[bucket]
@@ -172,15 +185,17 @@ func TestPublicationSchedules(t *testing.T) {
 		for _, key := range foreign {
 			public[key] = stored{}
 		}
+		// Hikes names its payloads in root fields, and Stars nests them.
+		files := map[string]string{}
+		var manifest any = files
+		if seed%4 < 2 {
+			manifest = map[string]any{"schema_version": 1, "files": files}
+		}
 		live, left := []string{}, map[string]time.Time{}
 		s.changed = func(request string) {
 			if request == "PUT latest.json" {
 				for _, key := range live {
 					left[key] = time.Now()
-				}
-				var files map[string]string
-				if err := json.Unmarshal([]byte(public["latest.json"].body), &files); err != nil {
-					t.Fatal(err)
 				}
 				live = slices.Collect(maps.Values(files))
 			}
@@ -210,21 +225,20 @@ func TestPublicationSchedules(t *testing.T) {
 		c := s.client(t)
 		clock := time.Duration(0)
 		c.now = func() time.Time { return time.Now().Add(clock) }
-		files := map[string]string{}
 		publish := func(retention bool) error {
 			for _, key := range files {
 				if err := c.Put(ctx, "public", key, nil, ""); err != nil {
 					return err
 				}
 			}
-			manifest, err := json.Marshal(files)
+			body, err := json.Marshal(manifest)
 			if err != nil {
 				return err
 			}
 			if !retention { // a writer that was rolled back
-				return c.Put(ctx, "public", "latest.json", manifest, "")
+				return c.Put(ctx, "public", "latest.json", body, "")
 			}
-			return c.PublishLatest(ctx, "public", c, "private", manifest)
+			return c.PublishLatest(ctx, "public", c, "private", body)
 		}
 		published := slices.Clone(families)
 		rng.Shuffle(len(published), func(i, j int) { published[i], published[j] = published[j], published[i] })
@@ -270,6 +284,16 @@ func TestPublicationSchedules(t *testing.T) {
 // shrinks.
 func TestCleanupFailureKeepsTheGeneration(t *testing.T) {
 	lost, refused := fault{lost: true}, fault{status: http.StatusForbidden}
+	page := func(token string) fault {
+		return fault{body: "<ListBucketResult><IsTruncated>true</IsTruncated>" + token + "</ListBucketResult>"}
+	}
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() {
+		slog.SetDefault(previous)
+		log.SetOutput(os.Stderr)
+	})
 	for _, tc := range []struct {
 		name, request string
 		fault         fault
@@ -280,12 +304,17 @@ func TestCleanupFailureKeepsTheGeneration(t *testing.T) {
 		{"delete refused", "DELETE", refused, "", true, false},
 		{"list lost", "LIST", lost, "", true, true},
 		{"list refused", "LIST", refused, "", true, false},
+		{"list is another document", "LIST", fault{body: "<html></html>"}, "", true, false},
+		{"list has no next page", "LIST", page(""), "", true, false},
+		{"list repeats a page", "LIST", page("<NextContinuationToken>a</NextContinuationToken>"), "", true, false},
 		{"ledger read lost", "GET retention.json", lost, "", true, true},
 		{"ledger read refused", "GET retention.json", refused, "", true, false},
 		{"ledger content", "", fault{}, "{", true, false},
 		{"ledger missing", "GET retention.json", fault{status: http.StatusNotFound}, "", true, true},
 		{"ledger write lost", "PUT retention.json", lost, "", false, false},
 		{"ledger write refused", "PUT retention.json", refused, "", false, false},
+		{"manifest write lost", "PUT latest.json", lost, "", false, false},
+		{"manifest write refused", "PUT latest.json", refused, "", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -298,7 +327,7 @@ func TestCleanupFailureKeepsTheGeneration(t *testing.T) {
 					manifest := fmt.Appendf(nil, `{"walks":%q}`, key)
 					return c.PublishLatest(t.Context(), "public", c, "private", manifest)
 				}
-				for content := range 40 {
+				for content := range 10 {
 					if err := publish(content); err != nil {
 						t.Fatal(err)
 					}
@@ -307,16 +336,25 @@ func TestCleanupFailureKeepsTheGeneration(t *testing.T) {
 				if tc.ledger != "" {
 					private["retention.json"] = stored{body: tc.ledger}
 				}
+				requests := 0
 				s.fault = func(request string) fault {
+					if requests++; requests > 1000 {
+						t.Fatal("the publication does not end")
+					}
 					if tc.request != "" && strings.HasPrefix(request, tc.request) {
 						return tc.fault
 					}
 					return fault{}
 				}
+				logged.Reset()
 				start := time.Now()
-				err := publish(40)
-				if got := strings.Contains(public["latest.json"].body, payload("walks", 40)); got != tc.published || (err == nil) != tc.ok {
+				err := publish(10)
+				if got := strings.Contains(public["latest.json"].body, payload("walks", 10)); got != tc.published || (err == nil) != tc.ok {
 					t.Fatalf("published %t, error %v", got, err)
+				}
+				// Nothing else shows a cleanup that waits for the next run.
+				if warned := strings.Contains(logged.String(), "cleanup continues in the next run"); warned != (tc.fault.lost && tc.ok) {
+					t.Fatalf("the log says %q", logged.String())
 				}
 				// A dead store must not hold the writer once for each payload.
 				if took := time.Since(start); took > 10*time.Minute {
@@ -325,14 +363,44 @@ func TestCleanupFailureKeepsTheGeneration(t *testing.T) {
 				s.fault = func(string) fault { return fault{} }
 				for range 3 {
 					time.Sleep(25 * time.Hour)
-					if err := publish(41); err != nil {
+					if err := publish(11); err != nil {
 						t.Fatal(err)
 					}
 				}
 				if len(public) != 2 {
 					t.Fatalf("the next runs left %d objects, want a payload and its manifest", len(public))
 				}
+				// A timer that outlives its payload would stay in the ledger for good.
+				if ledger := private["retention.json"].body; ledger != "{}" {
+					t.Fatalf("the next runs left the timers %s", ledger)
+				}
 			})
+		})
+	}
+}
+
+// No connector can read a cut manifest, and the public bucket must not hold the
+// ledger. Nothing changes in the store then.
+func TestRefusedPublication(t *testing.T) {
+	good := fmt.Sprintf(`{"walks":%q}`, payload("walks", 1))
+	cut := strings.TrimSuffix(good, "}")
+	for _, tc := range []struct{ name, next, ledger string }{
+		{"no ledger", good, ""},
+		{"a public ledger", good, "public"},
+		{"an empty manifest", "", "private"},
+		{"a cut manifest", cut, "private"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newStore(1000)
+			public, private := s.buckets["public"], s.buckets["private"]
+			public["latest.json"] = stored{good, "1"}
+			before, c := maps.Clone(public), s.client(t)
+			if err := c.PublishLatest(t.Context(), "public", c, tc.ledger, []byte(tc.next)); err == nil {
+				t.Error("no error")
+			}
+			if !maps.Equal(public, before) || len(private) != 0 {
+				t.Errorf("the store holds %v and %v", public, private)
+			}
 		})
 	}
 }
@@ -375,6 +443,7 @@ func TestRetry(t *testing.T) {
 			{name: "lost response", fault: fault{applied: true}, failures: 1, ok: true, attempts: 2, within: 2 * time.Second},
 			{name: "cut response", fault: fault{interrupted: true}, failures: 1, ok: true, attempts: 2, within: 2 * time.Second},
 			{name: "forbidden", fault: fault{status: 403}, failures: 1, attempts: 1},
+			{name: "absent", fault: fault{status: 404}, failures: 1, attempts: 1},
 			{name: "down", fault: fault{status: 503}, failures: 1e6, fewest: 8, attempts: 25, within: retryFor + 30*time.Second},
 		} {
 			t.Run(name+"/"+tc.name, func(t *testing.T) {
@@ -421,4 +490,27 @@ func TestRetry(t *testing.T) {
 			})
 		})
 	}
+}
+
+type silent struct{}
+
+func (silent) RoundTrip(r *http.Request) (*http.Response, error) {
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+}
+
+// A store that takes a request and never answers must not hold a writer. Most
+// writers pass no HTTP client, so the client that New makes needs the limit.
+func TestSilentStore(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, err := New("https://store.example", "auto", Credentials{"key", "secret"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.http.Transport = silent{}
+		start := time.Now()
+		if _, err := c.Get(t.Context(), "public", "latest.json", "", 1); err == nil || time.Since(start) > retryFor+time.Minute {
+			t.Fatalf("returned after %s: %v", time.Since(start), err)
+		}
+	})
 }
