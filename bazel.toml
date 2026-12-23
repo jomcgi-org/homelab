@@ -57,7 +57,6 @@ allow_manual_build_files = [
     "projects/factory/buckets/resources/BUILD",
     "projects/factory/chart/BUILD",
     "projects/factory/chart/gate/BUILD",
-    "projects/factory/codex-code-mode/BUILD",
     "projects/factory/connector/dispatch/BUILD",
     "projects/factory/connector/image/BUILD",
     "projects/factory/connector/internal/reaper/specs/BUILD",
@@ -77,7 +76,6 @@ allow_manual_build_files = [
     "projects/factory/discord/render/BUILD",
     "projects/factory/harness/claude/BUILD",
     "projects/factory/harness/codex/BUILD",
-    "projects/factory/harness/hermes/BUILD",
     "projects/factory/harness/model/BUILD",
     "projects/factory/intsec-harness/BUILD",
     "projects/factory/itsaplan-web/BUILD",
@@ -232,7 +230,6 @@ allow_manual_build_files = [
 [apko_locks]
 code_runner_lock = "//projects/home-cluster/platform/substrate/gvisor-fork/code-runner:apko.lock.json"
 discord_render_lock = "//projects/factory/discord/render:apko.lock.json"
-factory_codex_mode_lock = "//projects/factory/codex-code-mode:apko.lock.json"
 factory_landing_lock = "//projects/factory-landing:apko.lock.json"
 itsaplan_web_lock = "//projects/factory/itsaplan-web:apko.lock.json"
 jomcgi_site_lock = "//projects/jomcgi-site:apko.lock.json"

@@ -32,10 +32,8 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "grpcio",
     "httpx~=0.29.0",
     "markdown-it-py==4.3.0",
-    "protobuf",
     "pyproj==3.8.0",
     "pytest",
     "pytest-asyncio",
