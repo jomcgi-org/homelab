@@ -217,12 +217,6 @@ actions:
           fi
 
           # ---- 2. tests ---------------------------------------------------
-          # Compare serving pins only at promotion, after prerequisite rollouts.
-          if ! git diff --quiet "$base_ref" HEAD -- projects/factory/chart/files/push-discovery.json; then
-            bazel test --config=ci --test_env=FACTORY_DISCOVERY_PROMOTION=1 \
-              --test_arg=-k --test_arg=guarded_promotion_matches_rendered_gateway \
-              //projects/home-cluster/platform/substrate/resources:resources_test
-          fi
           # A factory Go-only edit must not select either chart render test.
           # Query their actual transitive inputs after preparing the build graph.
           chart_tests='//projects/factory/chart:package_test //projects/home-cluster/platform/otel-collector/chart:collector_optin_test'

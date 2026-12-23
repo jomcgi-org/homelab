@@ -3,16 +3,6 @@ load("//bazel/helm:defs.bzl", "argocd_app", "helm_chart")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
 exports_files(
-    ["files/discovery_candidate.py"],
-    visibility = ["//projects/factory/push-guard:__pkg__"],
-)
-
-exports_files(
-    ["files/push-discovery.json"],
-    visibility = ["//projects/home-cluster/platform/substrate/resources:__pkg__"],
-)
-
-exports_files(
     ["files/semgrep_sync.py"],
     visibility = ["//projects/factory/chart/specs:__pkg__"],
 )

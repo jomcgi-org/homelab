@@ -47,13 +47,7 @@ To change the index of the receiver:
 The seed container of a new pod waits for this file, and pushes stop until the
 file is on the volume. The receiver verifies the digest before it listens.
 
-## Parts of factory v1
-
-`stage-discovery`, `release-discovery`, `check-discovery` and `canary.sh`
-tested the push path of factory v1 through a kagent Agent. The cluster has no
-kagent API now, so an operator cannot use them. PR CI still runs them with
-fakes (`discovery_test.py`). They stay until HOME-2506 removes the CI checks
-that name their receipt, `projects/factory/chart/files/push-discovery.json`.
+## Alerts of factory v1
 
 The alerts `FactoryGuardedPushProbeFailed` and
 `FactoryGuardedPushCleanupOverdue` read metrics of factory v1, so they cannot

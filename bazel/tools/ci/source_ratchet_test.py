@@ -485,25 +485,3 @@ def test_main_reports_argo_objects_and_reads_helm_templates(
     assert "_job.tpl:1: [job-deadline]" in report
     assert "hook.yaml:3: [job-deadline]" in report
     assert "allowed.yaml" not in report
-
-
-def test_discovery_promotion_cannot_supply_replacement_key(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-
-    git("init", "-q")
-    files = tmp_path / "projects/factory/chart/files"
-    files.mkdir(parents=True)
-    key = files / "push-discovery.pem"
-    key.write_text("enrolled key")
-    git("add", ".")
-    git("commit", "-qm", "enroll")
-    (files / "push-discovery.json").write_text('{"binding":"candidate"}')
-    git("add", ".")
-    git("commit", "-qm", "promote")
-    assert ratchet.discovery_key_problem("HEAD~1", "HEAD") is None
-    key.write_text("replacement key")
-    git("commit", "-qam", "replace")
-    assert ratchet.discovery_key_problem("HEAD~2", "HEAD")
-    (files / "push-discovery.json").write_text('{"baseline":"original"}')
-    git("commit", "-qam", "restore baseline")
-    assert ratchet.discovery_key_problem("HEAD~1", "HEAD")
