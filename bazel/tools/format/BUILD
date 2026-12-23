@@ -50,11 +50,24 @@ prettier.prettier_binary(
     ],
 )
 
+sh_binary(
+    name = "prettier_parallel",
+    srcs = ["prettier-parallel.sh"],
+    data = [":prettier"],
+)
+
+sh_test(
+    name = "prettier_parallel_test",
+    srcs = ["prettier-parallel_test.sh"],
+    args = ["$(rootpath prettier-parallel.sh)"],
+    data = ["prettier-parallel.sh"],
+)
+
 # No Rust formatter here (#7082): omitting rust disables that language.
 format_multirun(
     name = "format_code",
     go = "@aspect_rules_lint//format:gofumpt",
-    javascript = ":prettier",
+    javascript = ":prettier_parallel",
     python = "@aspect_rules_lint//format:ruff",
     shell = "@aspect_rules_lint//format:shfmt",
     starlark = "@buildifier_prebuilt//:buildifier",
@@ -72,7 +85,7 @@ sh_test(
 sh_binary(
     name = "format_svelte",
     srcs = ["format-svelte.sh"],
-    data = [":prettier"],
+    data = [":prettier_parallel"],
 )
 
 # Pure-script doc/config generators share one list with ci regen.
