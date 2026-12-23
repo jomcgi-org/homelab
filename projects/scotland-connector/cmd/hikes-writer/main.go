@@ -245,6 +245,7 @@ func run(mode string) error {
 			}
 		}
 	case "refresh":
+		restoreLost(&data)
 		var successes atomic.Int64
 		jobs := make(chan *walk)
 		var workers sync.WaitGroup
