@@ -1,11 +1,13 @@
 package author
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,7 +20,8 @@ import (
 )
 
 type memArtifacts struct {
-	err        error // an outage of GetBlob
+	err        error                                    // an outage of GetBlob
+	putErr     func(op, name string, stored bool) error // a fault before or after a write
 	blobs      map[string][]byte
 	inputs     map[string][]byte
 	candidates map[string]review.CandidateReview
@@ -32,18 +35,35 @@ func newMemArtifacts() *memArtifacts {
 	}
 }
 
+// put follows factory-artifacts: a name keeps its first bytes, and other bytes
+// get HTTP 409 (projects/factory/v2/artifacts/store/store.go).
+func (m *memArtifacts) put(op string, to map[string][]byte, k, name string, data []byte) (string, error) {
+	if m.putErr != nil {
+		if err := m.putErr(op, name, false); err != nil {
+			return "", err
+		}
+	}
+	if old, ok := to[k]; ok && !bytes.Equal(old, data) {
+		return "", conflict.WrapHTTPStatus(http.StatusConflict, "factory-artifacts", op+"_conflict")
+	}
+	to[k] = append([]byte(nil), data...)
+	if m.putErr != nil {
+		if err := m.putErr(op, name, true); err != nil {
+			return "", err
+		}
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
+}
+
 func (m *memArtifacts) PutInput(_ context.Context, turnID, name string, data []byte, _ string) (activities.InputRef, error) {
 	k := turnID + "/" + name
-	m.inputs[k] = append([]byte(nil), data...)
-	sum := sha256.Sum256(data)
-	return activities.InputRef{Name: name, S3Key: "inputs/" + k, SHA256: hex.EncodeToString(sum[:])}, nil
+	sum, err := m.put("input", m.inputs, k, name, data)
+	return activities.InputRef{Name: name, S3Key: "inputs/" + k, SHA256: sum}, err
 }
 
 func (m *memArtifacts) PutBlob(_ context.Context, turnID, name string, data []byte, _ string) (string, error) {
-	k := turnID + "/" + name
-	m.blobs[k] = append([]byte(nil), data...)
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:]), nil
+	return m.put("blob", m.blobs, turnID+"/"+name, name, data)
 }
 
 func (m *memArtifacts) GetBlob(_ context.Context, turnID, name string) ([]byte, string, error) {
@@ -379,10 +399,11 @@ func TestAuthorApplyInspectPrePushNonReuseAndPublish(t *testing.T) {
 type fakeIssueTracker struct {
 	KeyedTrackerClient
 	detail *IssueDetail
+	err    error
 }
 
 func (f *fakeIssueTracker) GetIssueDetail(context.Context, int64) (*IssueDetail, error) {
-	return f.detail, nil
+	return f.detail, f.err
 }
 
 func TestAuthorApplyStageInputsBaseBundlePriorWorkspace(t *testing.T) {
@@ -450,6 +471,67 @@ func TestAuthorApplyStageInputsBaseBundlePriorWorkspace(t *testing.T) {
 	}
 	if !strings.Contains(prompt, "## Execution Environment") || !strings.Contains(prompt, "Refs HOME-42") || !strings.Contains(prompt, "patch.bundle") {
 		t.Fatalf("prompt.md missing Factory v2 sandbox commit instructions: %s", prompt)
+	}
+}
+
+// A prompt without the issue costs a turn that does nothing.
+func TestAuthorApplyStageInputsNeedsTheIssue(t *testing.T) {
+	art := newMemArtifacts()
+	acts := &AuthorApplyActivities{Artifacts: art, Tracker: &fakeIssueTracker{err: errors.New("the tracker is down")}}
+	_, err := acts.StageAuthorInputs(t.Context(), StageAuthorInputsInput{TurnID: "turn-1", IssueID: 42, IssueKey: "HOME-42"})
+	if err == nil || len(art.inputs) != 0 {
+		t.Fatalf("err = %v, inputs = %d, want an error and no input", err, len(art.inputs))
+	}
+}
+
+// A step that fails leaves the inputs that it stored. Meanwhile main moves, and
+// the next attempt must finish the same turn.
+func TestAuthorApplyStageInputsAgain(t *testing.T) {
+	for _, tc := range []struct {
+		op, name string
+		stored   bool
+	}{
+		{"blob", "base.bundle", false},
+		{"blob", "base.bundle", true},
+		{"input", "base.bundle", false},
+		{"input", "base.bundle", true},
+		{"input", "patch.bundle", true},
+		{"input", "prompt.md", false},
+		{"input", "prompt.md", true},
+	} {
+		t.Run(fmt.Sprintf("%s %s stored=%t", tc.op, tc.name, tc.stored), func(t *testing.T) {
+			fx := newBundleFixture(t)
+			art := newMemArtifacts()
+			art.blobs["turn-1/patch.bundle"] = []byte("prior-patch")
+			failed := false
+			art.putErr = func(op, name string, stored bool) error {
+				if failed || op != tc.op || name != tc.name || stored != tc.stored {
+					return nil
+				}
+				failed = true
+				return errors.New("context deadline exceeded")
+			}
+			acts := &AuthorApplyActivities{Artifacts: art, BaseRepoDir: fx.baseRepo}
+			in := StageAuthorInputsInput{TurnID: "turn-2", IssueKey: "HOME-42", Repository: "jomcgi-org/homelab", BaseRef: "main", PriorAuthorTurnID: "turn-1"}
+			if _, err := acts.StageAuthorInputs(t.Context(), in); err == nil || !failed {
+				t.Fatalf("attempt 1: err = %v, want a failed write", err)
+			}
+			runTestGit(t, fx.workDir, "commit", "-q", "--allow-empty", "-m", "main moves")
+			runTestGit(t, fx.workDir, "push", "-q", fx.baseRepo, "main")
+			staged, err := acts.StageAuthorInputs(t.Context(), in)
+			if err != nil {
+				t.Fatalf("attempt 2: %v", err)
+			}
+			if !bytes.Equal(art.inputs["turn-2/base.bundle"], art.blobs["turn-2/base.bundle"]) {
+				t.Fatal("the turn and its check have different base bundles")
+			}
+			if head, err := baseBundleHead(art.inputs["turn-2/base.bundle"]); err != nil || head != staged.ResolvedBase {
+				t.Fatalf("the base bundle has %q (%v), and the turn starts from %q", head, err, staged.ResolvedBase)
+			}
+			if prompt := string(art.inputs["turn-2/prompt.md"]); !strings.Contains(prompt, staged.ResolvedBase) {
+				t.Fatalf("the prompt does not name the base %s:\n%s", staged.ResolvedBase, prompt)
+			}
+		})
 	}
 }
 
