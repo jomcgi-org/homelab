@@ -55,6 +55,19 @@ set the LLM credential and endpoint (`https://openrouter.ai/api/v1`). HOME-163
 requires a $250 monthly limit on this item. The model ID is a literal in
 `resources/hindsight.yaml`; change it through a PR.
 
+Every LLM request sets `data_collection: deny`, so OpenRouter uses only
+endpoints that do not train on the text. Such an endpoint can still keep a
+prompt for abuse checks. If no endpoint satisfies the policy, the API still
+starts. Each retain then fails with HTTP 500 after four attempts and stores
+nothing. The bridge keeps at most 500 unsent lines for each channel in memory
+and sends them again. A bridge restart loses them. A recall does not use the
+LLM. Hindsight cannot send the policy with a decision-model call, so
+`resources/preflight.py` checks the endpoints of that model.
+
+Hindsight stores no trace of its model calls
+(`HINDSIGHT_API_LLM_TRACE_EXCLUDE_SCOPES`), because a trace holds the full
+prompt. The pod log shows each call that fails.
+
 Embeddings and the decision model match the factory Hindsight
 (`projects/factory/ARCHITECTURE.md`, "Memory"), on the same `api-key`: Voyage 4
 Large through OpenRouter (1,024 dimensions, `data_collection: deny`), and
@@ -155,6 +168,7 @@ that both Jobs mount the generated script ConfigMap. `boundary_test.py` runs
 the pinned image in PR CI with dummy credentials and LLM verification disabled
 only in the test process.
 It checks REST authentication, the live `/mcp/` recall binding (`HINDSIGHT_API_MCP_ENABLED_TOOLS=recall`) and bank or tool refusals.
+It also checks the LLM data policy and that no model call leaves a trace.
 
 ### Validate image retention after rollout
 

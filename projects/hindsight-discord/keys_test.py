@@ -477,8 +477,16 @@ def test_models_are_the_factory_hindsight_models_on_the_dedicated_key():
     assert env["HINDSIGHT_API_EMBEDDINGS_PROVIDER"] == "openrouter"
     assert env["HINDSIGHT_API_EMBEDDINGS_OPENROUTER_MODEL"] == "mongodb/voyage-4-large"
     assert env["HINDSIGHT_API_EMBEDDINGS_OPENROUTER_API_KEY"] == key
-    assert json.loads(env["HINDSIGHT_API_EMBEDDINGS_OPENAI_EXTRA_BODY"]) == {
-        "provider": {"data_collection": "deny"}
+    # A per-operation LLM body would replace the global one and its policy, and
+    # a failover model would not inherit them.
+    assert not any("LLM_1_" in n for n in env)
+    bodies = {n: json.loads(v) for n, v in env.items() if n.endswith("_EXTRA_BODY")}
+    assert bodies == {
+        name: {"provider": {"data_collection": "deny"}}
+        for name in (
+            "HINDSIGHT_API_LLM_EXTRA_BODY",
+            "HINDSIGHT_API_EMBEDDINGS_OPENAI_EXTRA_BODY",
+        )
     }
     assert env["HINDSIGHT_API_DECISION_MODEL_PROVIDER"] == "typesafe"
     assert env["HINDSIGHT_API_DECISION_MODEL_BASE_URL"] == "https://openrouter.ai/api"
@@ -500,6 +508,14 @@ def test_models_are_the_factory_hindsight_models_on_the_dedicated_key():
         ("hindsight-keys", "recall-token"),
         ("hindsight-db", "DATABASE_URL"),
     }
+
+
+def test_no_model_call_is_traced():
+    # boundary_test proves the effect on an embedding call. "*" covers the rest.
+    deployment = next(
+        d for d in read("resources/hindsight.yaml") if d["kind"] == "Deployment"
+    )
+    assert api_env(deployment)["HINDSIGHT_API_LLM_TRACE_EXCLUDE_SCOPES"] == "*"
 
 
 def test_preflight_is_the_factory_script_and_runs_before_the_deployment():

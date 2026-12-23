@@ -116,6 +116,17 @@ spec:
                 secretKeyRef:
                   name: hindsight-openrouter
                   key: api-key
+            # OpenRouter routes only to endpoints that do not train on the text.
+            # Hindsight adds its own routing options to this object. A
+            # per-operation LLM_EXTRA_BODY setting would replace it, and a
+            # failover model (LLM_1_*) would not inherit it.
+            - name: HINDSIGHT_API_LLM_EXTRA_BODY
+              value: '{"provider": {"data_collection": "deny"}}'
+            # Store no trace of a model call: a trace holds the full prompt and
+            # outlives its document. The trace itself stays enabled, because
+            # only then does Hindsight purge the rows that it stored before.
+            - name: HINDSIGHT_API_LLM_TRACE_EXCLUDE_SCOPES
+              value: "*"
             # Only the bridge receives the REST tenant key.
             - name: HINDSIGHT_API_TENANT_EXTENSION
               value: bindings:BindingTenant
@@ -143,8 +154,8 @@ spec:
             - name: HINDSIGHT_API_MCP_ENABLED_TOOLS
               value: recall
             # Embeddings and the decision model are the factory Hindsight's
-            # (HOME-176, HOME-182), on the same dedicated Discord key: Voyage 4
-            # Large, 1,024 dimensions, from providers that keep no data.
+            # (HOME-176, HOME-182), on the same dedicated Discord key. Voyage 4
+            # Large has 1,024 dimensions and gets the LLM's data policy.
             - name: HINDSIGHT_API_EMBEDDINGS_PROVIDER
               value: openrouter
             - name: HINDSIGHT_API_EMBEDDINGS_OPENROUTER_MODEL

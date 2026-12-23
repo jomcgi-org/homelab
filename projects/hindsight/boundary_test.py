@@ -316,6 +316,21 @@ def test_recall_works_with_the_mcp_token(server, path, headers):
     assert "results" in payload and "error" not in payload, payload
 
 
+def test_model_calls_leave_no_trace(server):
+    path = "/v1/default/banks/homelab"
+    status, _, body = request(
+        server, "POST", path + "/memories/recall", TENANT_KEY, {"query": "plans"}
+    )
+    assert status == 200, body
+    time.sleep(2)  # Hindsight writes the trace of a call within 0.5 s.
+    status, _, body = request(server, "GET", path + "/llm-requests", TENANT_KEY)
+    assert status == 200, body
+    trace = json.loads(body)
+    assert trace["total"] == 0, trace
+    # Null means that Hindsight never purges the rows that it stored before.
+    assert trace["retention_days"] == 1
+
+
 def test_new_banks_get_the_schema(server):
     # HOME-183. `server` is this module's fixture: the pinned Hindsight
     # image's own server (BUILD exec_properties), started with the
