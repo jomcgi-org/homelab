@@ -23,6 +23,10 @@ kind: SecurityPolicy
 metadata:
   name: edge-authentik-oidc
   namespace: {{ .Release.Namespace }}
+  annotations:
+    # Without this policy, a route that has no policy of its own answers
+    # without a sign-in. So Argo CD must not remove it.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   targetRefs:
     - group: gateway.networking.k8s.io

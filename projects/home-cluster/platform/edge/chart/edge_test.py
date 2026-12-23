@@ -89,6 +89,14 @@ def test_extra_route_namespace_fails(docs):
         assert_gateway_route_namespaces(listeners)
 
 
+def test_argo_cd_never_removes_the_gateway_sign_in(docs):
+    """Without it, a route with no policy of its own answers without a sign-in."""
+    metadata = docs["SecurityPolicy", "edge-authentik-oidc"]["metadata"]
+    assert metadata["annotations"] == {
+        "argocd.argoproj.io/sync-options": "Prune=false,Delete=false"
+    }
+
+
 def test_edge_guards(docs):
     policy = docs["SecurityPolicy", "edge-authentik-oidc"]["spec"]
     assert policy["targetRefs"] == [
@@ -797,14 +805,6 @@ def test_edge_hostnames_are_owned_and_published():
         == "request.namespace == 'edge'"
     )
     for doc in resources:
-        metadata = doc["metadata"]
-        options = metadata["annotations"]["argocd.argoproj.io/sync-options"]
-        expected = (
-            "Prune=false,Delete=false"
-            if metadata["name"].startswith("factory-t3-")
-            else "Delete=false"
-        )
-        assert options == expected
         if doc["kind"] == "ValidatingAdmissionPolicy":
             assert doc["spec"]["failurePolicy"] == "Fail"
         else:
@@ -1592,7 +1592,12 @@ def test_roam_enabled_enforces_admins_headers_and_strict_widget_csp(docs):
     assert wf_resp["remove"] == ["Set-Cookie", "Access-Control-Allow-Origin"]
 
     gateway = docs["SecurityPolicy", "edge-authentik-oidc"]["spec"]
-    policy = docs["SecurityPolicy", "roam-admins"]["spec"]
+    guard = docs["SecurityPolicy", "roam-admins"]
+    assert guard["metadata"]["annotations"] == {
+        "argocd.argoproj.io/sync-wave": "1",
+        "argocd.argoproj.io/sync-options": "Prune=false,Delete=false",
+    }
+    policy = guard["spec"]
     assert policy["mergeType"] == "JSONMerge"
     assert "oidc" not in policy
     assert policy["authorization"]["defaultAction"] == "Deny"
