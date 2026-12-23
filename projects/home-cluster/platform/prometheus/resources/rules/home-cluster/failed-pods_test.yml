@@ -1,0 +1,58 @@
+rule_files: [failed-pods.yml]
+evaluation_interval: 1m
+tests:
+  # The rule adds the pods of a namespace. One series stands for many pods here.
+  - name: a hundred failed pods and a short burst do not alert
+    interval: 1m
+    input_series:
+      - series: 'kube_pod_status_phase{job="kube-state-metrics",instance="ksm:8080",namespace="full",pod="a",uid="1",phase="Failed"}'
+        values: "60x60"
+      - series: 'kube_pod_status_phase{job="kube-state-metrics",instance="ksm:8080",namespace="full",pod="b",uid="2",phase="Failed"}'
+        values: "40x60"
+      # Pods that ended well are a different state.
+      - series: 'kube_pod_status_phase{job="kube-state-metrics",instance="ksm:8080",namespace="full",pod="c",uid="3",phase="Succeeded"}'
+        values: "500x60"
+      - series: 'kube_pod_status_phase{job="kube-state-metrics",instance="ksm:8080",namespace="burst",pod="a",uid="4",phase="Failed"}'
+        values: "0x9 300x4 0x45"
+    promql_expr_test:
+      - expr: 'count_over_time(ALERTS{alertstate="firing"}[60m])'
+        eval_time: 60m
+        exp_samples: []
+  - name: a pile of failed pods alerts once for its namespace
+    interval: 1m
+    input_series:
+      # On 2026-12-19 a full node evicted each replacement of a pod.
+      - series: 'kube_pod_status_phase{job="kube-state-metrics",instance="ksm-a:8080",namespace="storm",pod="a",uid="1",phase="Failed"}'
+        values: "0x9 101+500x12 stale"
+      # kube-state-metrics restarted during that pile. No samples for 10 minutes.
+      - series: 'kube_pod_status_phase{job="kube-state-metrics",instance="ksm-b:8080",namespace="storm",pod="a",uid="1",phase="Failed"}'
+        values: "_x33 6200x20 0x40"
+      - series: 'kube_pod_status_phase{job="kube-state-metrics",instance="ksm-a:8080",namespace="calm",pod="a",uid="2",phase="Failed"}'
+        values: "1x22"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: FailedPodsPilingUp
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: FailedPodsPilingUp
+        exp_alerts:
+          - exp_labels:
+              namespace: storm
+              severity: warning
+            exp_annotations:
+              summary: "Namespace storm has 2601 Failed pods (maximum 100)"
+              action: "Find the controller and the reason of the Failed pods, stop the cause, then delete them."
+              graph: 'sum by (namespace) (kube_pod_status_phase{job="kube-state-metrics",phase="Failed",namespace="storm"})'
+              threshold: "100"
+              runbook: "https://factory-runbooks.jomcgi.dev/FailedPodsPilingUp"
+    promql_expr_test:
+      # The alert stays on during the restart and for 15 minutes after the
+      # pods are gone.
+      - expr: 'min_over_time((count(ALERTS{alertname="FailedPodsPilingUp",alertstate="firing"}) or vector(0))[53m:1m])'
+        eval_time: 68m
+        exp_samples:
+          - labels: "{}"
+            value: 1
+      - expr: 'ALERTS{alertname="FailedPodsPilingUp"}'
+        eval_time: 69m
+        exp_samples: []

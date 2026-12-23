@@ -127,6 +127,7 @@ CERT_READY = "cert_manager_certificate_ready"
 CERT_RENEWAL = "cert_manager_certificate_renewal_timestamp_seconds"
 TLS, CA = (f'{{{KSM},namespace="edge",name="{name}"}}' for name in ("tls", "ca"))
 ITEM_READY = f'onepassword_item_ready{{{KSM},namespace="demo",name="a"}}'
+FAILED_PODS = f'kube_pod_status_phase{{{KSM},phase="Failed",pod="a",namespace="%s"}}'
 CONNECTOR = 'job="factory-connector"'
 RESUMES = 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-server",ate_actor_operation_name="resume",ate_template_atespace="demo"'
 
@@ -221,6 +222,16 @@ RESUMES = 'ate_actor_lifecycle_operation_duration_seconds_count{job="ate-api-ser
             PASS,
         ),
         ("OnePasswordSyncFailing", {}, {ITEM_READY: "1x10"}, PASS),
+        # The rule fires above 100 pods. Another namespace's pile does not count.
+        *(
+            (
+                "FailedPodsPilingUp",
+                {"namespace": "demo"},
+                {FAILED_PODS % "demo": count, FAILED_PODS % "other": "500x10"},
+                expected,
+            )
+            for count, expected in (("100x10", PASS), ("101x10", FAIL))
+        ),
         ("PodsUnschedulable", {}, {POD_INFO: "1x10"}, PASS),
         ("CPURequestsBlockScheduling", {}, {POD_INFO: "1x10"}, PASS),
         ("ArgoCDHealFailed", {"name": "app"}, {HEALER_POLL: "0+60x10"}, PASS),

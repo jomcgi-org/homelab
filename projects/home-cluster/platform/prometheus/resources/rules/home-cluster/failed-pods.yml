@@ -1,0 +1,25 @@
+groups:
+  # A Deployment replaces a pod that the kubelet evicts, and the Failed pod
+  # stays. Kubernetes deletes finished pods by itself only when the cluster has
+  # more than 12,500 of them.
+  - name: failed-pods
+    rules:
+      # On 2026-12-19 the disk of one node was full. Two pods can run only there
+      # and tolerate its disk-pressure taint, so the kubelet evicted each
+      # replacement: 12,420 Failed pods in 65 minutes. kube-state-metrics went
+      # from 22,000 to 320,000 series and later ran out of memory. The disk
+      # alerts cleared by 12:24 UTC, and the pods stayed until 22:57. On the
+      # other days of that week no namespace had more than 11.
+      # The alert stays on while kube-state-metrics restarts.
+      - alert: FailedPodsPilingUp
+        expr: sum by (namespace) (kube_pod_status_phase{job="kube-state-metrics",phase="Failed"}) > 100
+        for: 5m
+        keep_firing_for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Namespace {{ $labels.namespace }} has {{ $value }} Failed pods (maximum 100)"
+          action: "Find the controller and the reason of the Failed pods, stop the cause, then delete them."
+          graph: 'sum by (namespace) (kube_pod_status_phase{job="kube-state-metrics",phase="Failed",namespace={{ printf "%q" $labels.namespace }}})'
+          threshold: "100"
+          runbook: "https://factory-runbooks.jomcgi.dev/FailedPodsPilingUp"

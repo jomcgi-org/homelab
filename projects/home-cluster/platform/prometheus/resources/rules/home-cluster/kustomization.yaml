@@ -19,6 +19,7 @@ configMapGenerator:
       - direct-delivery.yml
       - egress-scan.yml
       - etcd-snapshots.yml
+      - failed-pods.yml
       - garage-bootstrap.yml
       - garage.yml
       - jobs.yml

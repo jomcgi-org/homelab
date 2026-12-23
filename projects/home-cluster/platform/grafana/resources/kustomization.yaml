@@ -148,3 +148,4 @@ configMapGenerator:
       - runbooks/ArgoCDHealFailed.json
       - runbooks/ArgoCDHealerCovering.json
       - runbooks/FactoryItsaplanOutage.json
+      - runbooks/FailedPodsPilingUp.json
