@@ -1,0 +1,66 @@
+groups:
+  - name: edge-sign-in
+    rules:
+      # A proxy reads the keys about every five minutes, and once a second
+      # after a failed read. The expression stays true for about a minute after
+      # the last failed read, so 7m is about six minutes of failed reads.
+      - alert: EdgeKeyReadsFailing
+        expr: count(sum by (pod) (increase(envoy_http_jwt_authn_jwks_fetch_failed{job="edge-proxy"}[2m])) > 0)
+        for: 7m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} edge proxy pod(s) cannot read Authentik's signing keys (threshold 0). A sign-in uses the same connection"
+          action: >-
+            Run `kubectl -n authentik get pods` and repair a server or Postgres pod that is not Ready.
+            If all are Ready, run `kubectl -n edge get certificate` and `kubectl -n edge describe httproute authentik`.
+          description: "The runbook page needs a sign-in too. Its steps are also at https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/edge-sign-in.md"
+          graph: 'sum by (pod) (increase(envoy_http_jwt_authn_jwks_fetch_failed{job="edge-proxy"}[2m]))'
+          threshold: "0"
+          runbook: "https://factory-runbooks.jomcgi.dev/EdgeKeyReadsFailing"
+      # The token requests of the last two minutes, for each sign-in policy and
+      # class of answer. A counter has no series before its first request, so a
+      # new series counts in full. But after a gap in the scrapes an old series
+      # looks new, so Prometheus must have read the proxy without it before.
+      - record: policy_class:edge_token_requests:increase2m
+        expr: |
+          sum by (policy, envoy_response_code_class) (label_replace(
+            (
+              max_over_time(envoy_cluster_upstream_rq_xx{job="edge-proxy",envoy_cluster_name=~"securitypolicy/edge/.+/oidc/.+"}[2m])
+              unless
+              last_over_time(envoy_cluster_upstream_rq_xx{job="edge-proxy",envoy_cluster_name=~"securitypolicy/edge/.+/oidc/.+"}[2m] offset 2m)
+              and on (pod)
+              max_over_time(up{job="edge-proxy"}[2m] offset 2m) == 1
+            )
+            or
+            increase(envoy_cluster_upstream_rq_xx{job="edge-proxy",envoy_cluster_name=~"securitypolicy/edge/.+/oidc/.+"}[2m]),
+            "policy", "$1", "envoy_cluster_name", "securitypolicy/edge/(.+)/oidc/.+"
+          ))
+      # The time of the first refusal (4xx) since the last good sign-in (2xx).
+      # It stays until a sign-in succeeds, because a fault that nobody meets
+      # looks like a repaired one. It ends after a day without a refusal.
+      - record: policy:edge_sign_in_refused_since_seconds
+        expr: |
+          (
+            policy:edge_sign_in_refused_since_seconds
+            and on (policy)
+            max_over_time(policy_class:edge_token_requests:increase2m{envoy_response_code_class="4"}[1d]) > 0
+            or
+            max by (policy) (0 * (policy_class:edge_token_requests:increase2m{envoy_response_code_class="4"} > 0) + time())
+          )
+          unless on (policy)
+          max_over_time(policy_class:edge_token_requests:increase2m{envoy_response_code_class="2"}[2m]) > 0
+      - alert: EdgeSignInRefused
+        expr: time() - policy:edge_sign_in_refused_since_seconds >= 300
+        labels:
+          severity: warning
+        annotations:
+          summary: "No sign-in of edge policy {{ $labels.policy }} has succeeded for {{ humanizeDuration $value }}, since Authentik refused one (threshold 5m)"
+          action: >-
+            Read the reason: `kubectl -n edge logs -l gateway.envoyproxy.io/owning-gateway-name=edge -c envoy --since=1h --tail=-1 | grep 'access token'`.
+            For invalid_client, sync Authentik. Its Job copies the client secret to the edge again:
+            `KUBECONFIG=~/.kube/factory.yaml kubectl -n argocd patch app authentik --type merge -p '{"operation":{"sync":{"syncOptions":["CreateNamespace=true","ServerSideApply=true","RespectIgnoreDifferences=true"]}}}'`
+          description: "The runbook page needs a sign-in too. Its steps are also at https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/edge-sign-in.md"
+          graph: 'policy_class:edge_token_requests:increase2m{policy={{ printf "%q" $labels.policy }},envoy_response_code_class="4"}'
+          threshold: "0"
+          runbook: "https://factory-runbooks.jomcgi.dev/EdgeSignInRefused"

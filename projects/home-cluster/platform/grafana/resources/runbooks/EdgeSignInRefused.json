@@ -1,0 +1,13 @@
+{
+  "graph": "policy_class:edge_token_requests:increase2m{policy=~@policy}",
+  "check": "time() - policy:edge_sign_in_refused_since_seconds{policy=~@policy} or on () (0 * max(up{job=\"edge-proxy\"} == 1))",
+  "condition": "lt",
+  "limit": 300,
+  "steps": "Authentik refused the token request of a sign-in, and no sign-in of this policy has succeeded since. The check shows the seconds since that refusal. In the graph, class 4 is a refusal and class 2 is a good sign-in.\n\n1. Read the reason in the log of the proxies.\nkubectl -n edge logs -l gateway.envoyproxy.io/owning-gateway-name=edge -c envoy --since=1h --tail=-1 | grep 'access token'\n\n2. invalid_client: the client secret at the edge differs from the one in Authentik. Sync Authentik with these sync options. Its Job authentik-secret-init copies the secret to the edge.\nKUBECONFIG=~/.kube/factory.yaml kubectl -n argocd patch app authentik --type merge -p '{\"operation\":{\"sync\":{\"syncOptions\":[\"CreateNamespace=true\",\"ServerSideApply=true\",\"RespectIgnoreDifferences=true\"]}}}'\n\n3. invalid_grant: the sign-in link was old, used before or made up. Sign in again. If that works, nothing is broken.\n\n4. The policy edge-authentik-oidc covers each hostname that has no policy of its own. For another policy, read which route it covers.\nkubectl -n edge get securitypolicy {policy} -o jsonpath='{.spec.targetRefs}'\n\n5. Sign in once after the repair. The alert ends at the next good sign-in of the policy, or a day after the last refusal.",
+  "links": [
+    {
+      "label": "Operator reference",
+      "url": "https://github.com/jomcgi-org/homelab/blob/main/projects/home-cluster/platform/prometheus/resources/rules/edge-sign-in.md"
+    }
+  ]
+}
