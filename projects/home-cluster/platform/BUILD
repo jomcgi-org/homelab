@@ -23,7 +23,6 @@ exports_files(
         "grafana/kustomization.yaml",
         "kube-system-defaults/application.yaml",
         "kube-system-defaults/kustomization.yaml",
-        "kustomization.yaml",
         "nativelink/application.yaml",
         "nativelink/kustomization.yaml",
         "prometheus/kustomization.yaml",
@@ -34,6 +33,14 @@ exports_files(
         "t3/kustomization.yaml",
     ],
     visibility = ["//projects:__pkg__"],
+)
+
+exports_files(
+    ["kustomization.yaml"],
+    visibility = [
+        "//projects:__pkg__",
+        "//projects/home-cluster/platform/onepassword:__pkg__",
+    ],
 )
 
 exports_files(

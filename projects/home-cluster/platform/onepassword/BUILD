@@ -60,6 +60,39 @@ filegroup(
     visibility = ["//projects:__pkg__"],
 )
 
+# The test fails for a deployed chart that is missing here.
+py_test(
+    name = "chart_items_test",
+    srcs = ["chart_items_test.py"],
+    # Collect only this file: the chart data carries other charts' tests.
+    args = ["$(rootpath chart_items_test.py)"],
+    data = [
+        "admission.yaml",
+        "//projects/bosun/chart",
+        "//projects/capacity-forecast/chart",
+        "//projects/factory-landing/chart",
+        "//projects/factory-public/chart",
+        "//projects/factory-storyboard/chart",
+        "//projects/factory/deploy:manifests/all.yaml",
+        "//projects/grimoire/campaign/chart",
+        "//projects/grimoire/corpus/chart",
+        "//projects/hikes/chart",
+        "//projects/home-cluster/platform:kustomization.yaml",
+        "//projects/home-cluster/platform/t3-ate/chart",
+        "//projects/inference/chart",
+        "//projects/jomcgi-site/chart",
+        "//projects/personal-mcp/chart",
+        "//projects/scotland-connector/deploy:manifests/all.yaml",
+        "//projects/stars-forecast/chart",
+        "@multitool//tools/helm",
+    ],
+    env = {"HELM_BIN": "$(rootpath @multitool//tools/helm)"},
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
 py_test(
     name = "namespace_items_test",
     srcs = ["namespace_items_test.py"],
