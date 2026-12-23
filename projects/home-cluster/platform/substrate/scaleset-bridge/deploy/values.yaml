@@ -1,6 +1,6 @@
 # invariant: PLAT-1
 # invariant: PLAT-11
-# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.9.
+# Consumes the public OCI chart oci://ghcr.io/jomcgi-org/charts/ate-ci-runner:0.5.10.
 # The published chart pins the signed multi-arch image by digest.
 
 serviceAccount:
@@ -23,9 +23,8 @@ runners:
   cpu: "4"
   memory: 8Gi
   # Bound concurrent PR runners to 1 per dedicated Bazel agent node so two
-  # 14 GiB DurableDir unpacks do not contend on a single NVMe (keeping host
-  # I/O stall low and restore latency ~3-6s) and leaving the second WorkerPool
-  # slot immediately available for tagRefresh.
+  # 14 GiB DurableDir unpacks never contend on a single NVMe (keeping host
+  # I/O stall low and root disk safely below NodeDiskCritical).
   max: 1
   min: 0
   perWorker: 1
