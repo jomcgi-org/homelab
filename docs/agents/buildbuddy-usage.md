@@ -50,13 +50,14 @@ selects one of them.
   tree.** Correlate against `casCacheHits`, not action count or cache misses.
   Commit size predicts nothing: look at what a commit invalidates. A multi-day
   gap in `trend` (cache eviction) can re-execute every test on its own.
-- **A cold runner restores its disk in parts, when the run reads them**, not
-  only the workspace. That includes `/home/buildbuddy/.cache` and Docker's
-  images. On 2026-12-21 and 12-22 a disk with about 50 GB in use cost up to
-  34 GB. A deleted file stays in the snapshot until the snapshot key changes,
-  for example through a new `disk:` value in `buildbuddy.yaml`. That value is a
-  reservation, not content.
-  An early-exit step cannot save a cold start, which is paid at spin-up.
+- **A cold runner restores part of its disk at the start, and more when the run
+  reads it.** From 2026-11-28 to 12-19, 19 cold runs shorter than 30 s restored
+  a median of 12 GB, and 203 cold runs of one to four minutes a median of 21 GB.
+  An early exit thus avoids only a part of the cost. The disk includes
+  `/home/buildbuddy/.cache` and Docker's images. On 2026-12-21 and 12-22 a disk
+  with about 50 GB in use cost up to 34 GB. A deleted file stays in the snapshot
+  until the snapshot key changes, for example through a new `disk:` value in
+  `buildbuddy.yaml`. That value is a reservation, not content.
 - **Full-suite fallbacks are logged.** Read the runner's `affected-targets:
   fallback to //... because` line for the reason. Exit 2 with no diff to
   explain it means a label the query lexer cannot parse (`+` in a SvelteKit
