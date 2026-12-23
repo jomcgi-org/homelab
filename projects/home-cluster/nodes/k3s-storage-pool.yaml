@@ -4,6 +4,12 @@
 #
 # Dedicated storage nodes stay out of the agent workload pool
 # (FACTORY_AGENT_NODE=false) so coder/reviewer/Bazel pods do not compete with
-# S3 and storage I/O.
+# S3 and storage I/O. PreferNoSchedule steers ordinary Deployments and
+# CronJobs onto the server and worker nodes while letting storage workloads
+# (which select this label) and DaemonSets run here. k3s applies node-label
+# and node-taint only when a node registers; for a node that is already in the
+# cluster, kubectl label and kubectl taint make the live node match.
 node-label:
   - factory.jomcgi.dev/storage=true
+node-taint:
+  - factory.jomcgi.dev/storage=true:PreferNoSchedule
