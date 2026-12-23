@@ -5,6 +5,12 @@ invariants:
       - projects/home-cluster/platform/otel-collector/chart/templates/logs-configmap.yaml
     test: //projects/home-cluster/platform/otel-collector/chart:collector_optin_test
     state: live
+  - id: HOME-975-1
+    statement: With log redaction enabled, the collector masks the query of each http, https, ws or wss URL in the body and the attributes of a pod log line.
+    mechanism:
+      - projects/home-cluster/platform/otel-collector/chart/templates/logs-configmap.yaml
+    test: //projects/home-cluster/platform/otel-collector/chart:collector_optin_test
+    state: live
   - id: HOME-281-1
     statement: The pod log export drops each record of an Agent Substrate worker pod, in every namespace that logs.exportSandboxNamespaces does not name, and each record of a pod that the agent cannot identify.
     mechanism:
