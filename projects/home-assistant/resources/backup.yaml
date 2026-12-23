@@ -85,7 +85,9 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 2
-      activeDeadlineSeconds: 1800
+      # The pod waits for the node of its volume, and the upload waits for
+      # Garage. The alert for a stale backup starts 12 h after a missed run.
+      activeDeadlineSeconds: 43200
       template:
         metadata:
           labels:
@@ -112,6 +114,8 @@ spec:
                   value: "./log"
                 - name: REQUIRED
                   value: "configuration.yaml database.db coordinator_backup.json"
+                - name: JSON
+                  value: "coordinator_backup.json"
                 - name: KEEP_DAYS
                   value: "30"
                 - name: BUCKET
@@ -201,7 +205,9 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 2
-      activeDeadlineSeconds: 1800
+      # The pod waits for the node of its volume, and the upload waits for
+      # Garage. The alert for a stale backup starts 12 h after a missed run.
+      activeDeadlineSeconds: 43200
       template:
         metadata:
           labels:
@@ -227,6 +233,8 @@ spec:
                 - name: EXCLUDES
                   value: "./home-assistant_v2.db* ./home-assistant.log* ./deps ./.cache ./tts ./backups"
                 - name: REQUIRED
+                  value: ".storage/core.config_entries .storage/core.device_registry"
+                - name: JSON
                   value: ".storage/core.config_entries .storage/core.device_registry"
                 - name: KEEP_DAYS
                   value: "30"
@@ -302,7 +310,7 @@ spec:
 # Restores for README.md, "Backup and restore". They stay suspended and their
 # schedule never occurs, so a sync starts nothing. An operator scales the app
 # to 0 and starts one run with `kubectl create job --from`. The run extracts
-# the newest archive over the volume.
+# the newest archive, or the one that ARCHIVE names, over the volume.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -346,6 +354,8 @@ spec:
                   value: "./log"
                 - name: REQUIRED
                   value: "configuration.yaml database.db coordinator_backup.json"
+                - name: JSON
+                  value: "coordinator_backup.json"
                 - name: KEEP_DAYS
                   value: "30"
                 - name: BUCKET
@@ -456,6 +466,8 @@ spec:
                 - name: EXCLUDES
                   value: "./home-assistant_v2.db* ./home-assistant.log* ./deps ./.cache ./tts ./backups"
                 - name: REQUIRED
+                  value: ".storage/core.config_entries .storage/core.device_registry"
+                - name: JSON
                   value: ".storage/core.config_entries .storage/core.device_registry"
                 - name: KEEP_DAYS
                   value: "30"
