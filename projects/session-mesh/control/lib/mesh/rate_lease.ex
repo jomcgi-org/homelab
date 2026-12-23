@@ -92,29 +92,65 @@ defmodule Mesh.RateLease do
       quotas: %{}
     }
 
-    if state.mode in [:even_share, :demand_weighted] and is_integer(state.ttl) and
-         state.ttl > 0 and is_integer(state.refresh) and state.refresh > 0 and
-         is_integer(state.expected_cluster_size) and state.expected_cluster_size > 0 do
-      state =
-        Enum.reduce(opts[:initial_quotas] || [], state, fn {key, rate}, acc ->
-          if is_number(rate) and rate > 0, do: put_quota(acc, key, rate, mode), else: acc
-        end)
+    initial_quotas = opts[:initial_quotas] || []
 
+    with :ok <- validate_initial_quotas(initial_quotas),
+         true <-
+           state.mode in [:even_share, :demand_weighted] and is_integer(state.ttl) and
+             state.ttl > 0 and is_integer(state.refresh) and state.refresh > 0 and
+             is_integer(state.expected_cluster_size) and state.expected_cluster_size > 0 do
+      # Merge surviving peer definitions first (keeping dynamically registered
+      # keys), then apply local configured quotas so rolling config updates take
+      # precedence over obsolete peer rates while preserving live usage counters.
       state =
         if state.pg do
           {ref, peers} = :pg.monitor(state.pg, @group)
-          state = merge_peer_quotas(state, fetch_peer_quotas(peers))
+          peer_defs = fetch_peer_quotas(peers)
+          state = merge_peer_quotas(state, peer_defs)
+          state = apply_initial_quotas(state, initial_quotas, mode)
           :ok = :pg.join(state.pg, @group, self())
-          observe(%{state | pg_ref: ref}, [self() | peers])
-        else
+          state = observe(%{state | pg_ref: ref}, [self() | peers])
+
+          if length([self() | peers]) * 2 > state.expected_cluster_size do
+            for {key, rate} <- initial_quotas do
+              if Map.get(peer_defs, key) != %{rate: rate, mode: mode} do
+                broadcast_quota(state.pg, key, rate, mode)
+              end
+            end
+          end
+
           state
+        else
+          apply_initial_quotas(state, initial_quotas, mode)
         end
 
       Process.send_after(self(), :expire, state.refresh)
       {:ok, state}
     else
-      {:stop, :invalid_lease_options}
+      {:error, reason} -> {:stop, reason}
+      false -> {:stop, :invalid_lease_options}
     end
+  end
+
+  defp validate_initial_quotas(quotas) when is_list(quotas) do
+    Enum.reduce_while(quotas, :ok, fn
+      {key, _rate}, :ok when key in @finite ->
+        {:halt, {:error, :finite_spend_forbidden}}
+
+      {_key, rate}, :ok when is_number(rate) and rate > 0 ->
+        {:cont, :ok}
+
+      _, :ok ->
+        {:halt, {:error, :invalid_lease_options}}
+    end)
+  end
+
+  defp validate_initial_quotas(_), do: {:error, :invalid_lease_options}
+
+  defp apply_initial_quotas(state, quotas, mode) do
+    Enum.reduce(quotas, state, fn {key, rate}, acc ->
+      put_quota(acc, key, rate, mode)
+    end)
   end
 
   @impl true

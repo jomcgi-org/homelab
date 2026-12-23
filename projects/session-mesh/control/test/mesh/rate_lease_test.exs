@@ -121,6 +121,63 @@ defmodule Mesh.RateLeaseTest do
 
     assert {:error, :finite_spend_forbidden} =
              RateLease.configure_quota(:execution_budget, 10, opts)
+
+    for finite <-
+          ~w(customer_credits execution_budget provider_cash_exposure)a ++
+            ~w(customer_credits execution_budget provider_cash_exposure) do
+      assert {:stop, :finite_spend_forbidden} = RateLease.init(initial_quotas: [{finite, 10}])
+    end
+  end
+
+  test "rolling quota decrease takes precedence over surviving peers and preserves usage" do
+    start_supervised!(%{id: :rolling_pg, start: {:pg, :start_link, [__MODULE__.RollingPG]}})
+    clock = :atomics.new(1, [])
+    :atomics.put(clock, 1, 5_000)
+    tick = fn -> :atomics.get(clock, 1) end
+
+    common = [pg: __MODULE__.RollingPG, clock: tick, expected_cluster_size: 2]
+
+    _old_a =
+      start_supervised!(
+        {RateLease, [name: __MODULE__.RollA, initial_quotas: [req_per_sec: 1_000]] ++ common},
+        id: :roll_a
+      )
+
+    _old_b =
+      start_supervised!(
+        {RateLease, [name: __MODULE__.RollB, initial_quotas: [req_per_sec: 1_000]] ++ common},
+        id: :roll_b
+      )
+
+    opts_a = [rate_lease: __MODULE__.RollA]
+    assert {:ok, _} = RateLease.acquire_lease(:req_per_sec, :holder, 1, opts_a)
+    assert :ok = RateLease.consume(:req_per_sec, :holder, 60, opts_a)
+
+    # Rolling restart: replace RollB with the lower 100 req/s limit while RollA is live.
+    stop_supervised!(:roll_b)
+
+    _new_b =
+      start_supervised!(
+        {RateLease, [name: __MODULE__.RollB, initial_quotas: [req_per_sec: 100]] ++ common},
+        id: :roll_b
+      )
+
+    # Sync cast reaches RollA while preserving the 60 already consumed in this window.
+    _ = :sys.get_state(__MODULE__.RollA)
+    assert {:error, :rate_limited} = RateLease.consume(:req_per_sec, :holder, 41, opts_a)
+    assert :ok = RateLease.consume(:req_per_sec, :holder, 40, opts_a)
+
+    # Finish rolling restart: replace RollA with 100 req/s as well.
+    stop_supervised!(:roll_a)
+
+    _new_a =
+      start_supervised!(
+        {RateLease, [name: __MODULE__.RollA, initial_quotas: [req_per_sec: 100]] ++ common},
+        id: :roll_a
+      )
+
+    assert :sys.get_state(__MODULE__.RollA).quotas[:req_per_sec].rate == 100
+    assert :sys.get_state(__MODULE__.RollB).quotas[:req_per_sec].rate == 100
   end
 
   test "restarted isolated OptInSup RateLease boots with configured floor and refuses grants" do

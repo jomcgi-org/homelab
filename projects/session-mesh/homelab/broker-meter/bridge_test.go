@@ -749,6 +749,40 @@ func TestProjectedPodTokenIsolation(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"status": map[string]any{
 					"authenticated": true,
+					"audiences":     []string{"session-mesh-meter"},
+					"user": map[string]any{
+						"username": "system:serviceaccount:session-mesh:session-mesh",
+						"extra":    map[string][]string{"authentication.kubernetes.io/pod-name": {"session-mesh-0"}},
+					},
+				},
+			})
+		case "missing-aud-jwt":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": map[string]any{
+					"authenticated": true,
+					"user": map[string]any{
+						"username": "system:serviceaccount:session-mesh:session-mesh",
+						"extra":    map[string][]string{"authentication.kubernetes.io/pod-name": {"session-mesh-0"}},
+					},
+				},
+			})
+		case "wrong-aud-jwt":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": map[string]any{
+					"authenticated": true,
+					"audiences":     []string{"other-audience"},
+					"user": map[string]any{
+						"username": "system:serviceaccount:session-mesh:session-mesh",
+						"extra":    map[string][]string{"authentication.kubernetes.io/pod-name": {"session-mesh-0"}},
+					},
+				},
+			})
+		case "status-error-jwt":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": map[string]any{
+					"authenticated": true,
+					"error":         "token expired",
+					"audiences":     []string{"session-mesh-meter"},
 					"user": map[string]any{
 						"username": "system:serviceaccount:session-mesh:session-mesh",
 						"extra":    map[string][]string{"authentication.kubernetes.io/pod-name": {"session-mesh-0"}},
@@ -759,6 +793,7 @@ func TestProjectedPodTokenIsolation(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"status": map[string]any{
 					"authenticated": true,
+					"audiences":     []string{"session-mesh-meter"},
 					"user": map[string]any{
 						"username": "system:serviceaccount:other:attacker",
 						"extra":    map[string][]string{"authentication.kubernetes.io/pod-name": {"session-mesh-0"}},
@@ -805,9 +840,9 @@ func TestProjectedPodTokenIsolation(t *testing.T) {
 	other.HolderId = "session-mesh-1"
 	_, err = f.Reserve(as("pod-0-jwt"), other)
 	code(t, err, codes.PermissionDenied)
-	// Wrong ServiceAccount or invalid token fails Unauthenticated.
-	_, err = f.Reserve(as("wrong-sa-jwt"), own)
-	code(t, err, codes.Unauthenticated)
-	_, err = f.Reserve(as("unknown-jwt"), own)
-	code(t, err, codes.Unauthenticated)
+	// Missing/mismatched audience, status error, wrong SA, or invalid token fails Unauthenticated.
+	for _, tok := range []string{"missing-aud-jwt", "wrong-aud-jwt", "status-error-jwt", "wrong-sa-jwt", "unknown-jwt"} {
+		_, err = f.Reserve(as(tok), own)
+		code(t, err, codes.Unauthenticated)
+	}
 }
