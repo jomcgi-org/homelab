@@ -26,6 +26,7 @@ go_test(
     name = "mcp_test",
     srcs = [
         "mcp_test.go",
+        "parity_test.go",
         "roadworks_test.go",
     ],
     embed = [":mcp"],
