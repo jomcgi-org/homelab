@@ -73,8 +73,10 @@
         add(print(row, focal, { x: b.x + b.width / 2 + (falls ? 6 : -6), y: b.y - 5, 'text-anchor': falls ? 'start' : 'end' }), { k: focal, row, label: true, extra: true, end: scene.ends.includes(row), s: place(row) });
       }
     } else {
-      const bars = all('.bar'), values = all('.value');
+      const bars = all('.bar:not([data-role="both"])'), values = all('.value');
       bars.forEach((el, i) => add(el, { row: Math.floor(i / count), k: i % count, i: Math.floor(i / count), mark: true }));
+      // The part that two bars share is there only with both of them.
+      all('.bar[data-role="both"]').forEach((el, row) => add(el, { row, k: -1, i: row, mark: true }));
       values.forEach((el, row) => add(el, { row, k: focal, i: row, label: true }));
       if (count > 1) {
         // A series label stands on a leader over one bar, so it goes with it.

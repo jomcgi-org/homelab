@@ -22,6 +22,10 @@ const EVIDENCE = path.join(ROOT, '..', 'evidence');
 const REPORT = path.join(ROOT, 'verify-report.json');
 const PAGES = ['report', 'explainer', 'decision', 'console'];
 const THEMES = ['light', 'dark'];
+/** The marks that a direction can switch on, for a second pass. */
+const MARKS = { survey: 'marker overprint' };
+/** Puts the marks on the root before the first script of the page runs. */
+const withMarks = (tab, marks) => tab.evaluateOnNewDocument((m) => new MutationObserver((_, eye) => { if (document.documentElement) { eye.disconnect(); document.documentElement.dataset.marks = m; } }).observe(document, { childList: true }), marks);
 const VIEWPORTS = { 390: { width: 390, height: 844, isMobile: true, hasTouch: true }, 1360: { width: 1360, height: 900 } };
 const DEAD_ROWS = 211;
 const SHEET_LIMIT = 400_000;
@@ -198,9 +202,10 @@ const settle = (page) => page.evaluate(async () => {
   await document.fonts.ready;
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 });
-async function open(url, width, theme, errors, prepare) {
+async function open(url, width, theme, errors, prepare, marks) {
   const page = await browser.newPage();
   if (prepare) await page.evaluateOnNewDocument(prepare);
+  if (marks) await withMarks(page, marks);
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   await page.setViewport({ deviceScaleFactor: 1, ...VIEWPORTS[width] });
@@ -730,6 +735,33 @@ async function checkMotion(id) {
     try { await smoke(id, page, level); } catch (e) { fail({ direction: id, page, width: 390, level }, 'interaction', `the test stopped: ${String(e).slice(0, 160)}`); }
   }
 
+  // The marks of a direction. The report holds the paired chart: its shared
+  // parts come to the same end state, and Scrub takes them with their column.
+  if (MARKS[id]) for (const theme of THEMES) for (const level of ['plotted', 'lively']) {
+    states++;
+    const where = { direction: id, page: 'report, marked', theme, width: 390, level }, errors = [];
+    const still = await open(specimen(id, 'report', `?motion=still&theme=${theme}`), 390, theme, errors, stillPeer, MARKS[id]);
+    const picture = await full(still);
+    await still.close();
+    const tab = await open(specimen(id, 'report', `?motion=${level}&theme=${theme}`), 390, theme, errors, stillPeer, MARKS[id]);
+    await tab.evaluate(scrollThrough);
+    for (const f of await tab.evaluate(audit, { phone: true })) fail(where, f.check, f.detail);
+    const left = await tab.evaluate(() => document.getAnimations().length + document.querySelectorAll('[data-draw], [data-slide], [data-fold], .m-count, .m-ghost').length);
+    if (left) fail(where, 'end-state', `${left} animations or helper parts are left`);
+    const both = await tab.$$eval('.chart[data-type="paired"] .bar[data-role="both"]', (all) => all.filter((e) => getComputedStyle(e).fill !== 'none' && e.getBoundingClientRect().height > 2).length);
+    if (both !== 7) fail(where, 'end-state', `${both} shared parts have a fill, not 7`);
+    const diff = await pixels(await full(tab), picture);
+    if (diff.share > 0.001) fail(where, 'end-state', `${(diff.share * 100).toFixed(3)}% of the pixels differ ${diff.size ?? ''}`);
+    const spot = await tab.$eval('.chart[data-type="paired"] .chart-svg', (e) => { e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    await tab.touchscreen.tap(spot.x, spot.y);
+    await sleep(250);
+    const snap = await tab.$$eval('.chart[data-type="paired"][data-scrub] .bar', (all) => ({ on: all.filter((e) => 'snap' in e.dataset).map((e) => e.dataset.role).sort().join(' '), dim: all.filter((e) => !('snap' in e.dataset) && +getComputedStyle(e).opacity < 0.5).length, bars: all.length }));
+    if (snap.on !== 'both comparison focal' || snap.dim !== snap.bars - 3) fail(where, 'scrub', `the column in view holds ${snap.on || 'nothing'}; ${snap.dim} of ${snap.bars} bars are dim`);
+    errors.forEach((e) => fail(where, 'script', e));
+    await tab.close();
+    console.log(`${id} report, marked ${theme} ${level}: ${failures.length - from} failures so far`);
+  }
+
   // Reduced motion wins over the level.
   for (const page of PAGES) {
     const where = { direction: id, page, width: 390, level: 'lively, reduced motion' };
@@ -810,9 +842,9 @@ const STORY = [
   { points: 2, pen: 0.25, target: 0, note: 0, end: 0, values: '2.6 2.1' },
   { points: 3, pen: 0.5, target: 0, note: 1, end: 0, values: '2.6 1.9' },
   { points: 5, pen: 1, target: 1, note: 1, end: 1, values: '2.6' },
-  { focal: 0, other: 7, dim: 0, values: '', labels: 'last week 125' },
-  { focal: 7, other: 7, dim: 0, values: '24 27 31 27 18 12 9', labels: 'last week 125 this week 148' },
-  { focal: 7, other: 7, dim: 12, values: '31 20', labels: 'last week 125 this week 148' },
+  { focal: 0, other: 7, dim: 0, values: '', labels: 'last week 125', shared: '' },
+  { focal: 7, other: 7, dim: 0, values: '24 27 31 27 18 12 9', labels: 'last week 125 this week 148', shared: '' },
+  { focal: 7, other: 7, dim: 12, values: '31 20', labels: 'last week 125 this week 148', shared: '' },
   { focal: 1, other: 4, dim: 4, values: '14 min', labels: '' },
   { focal: 1, other: 4, dim: 0, values: '1 8 7 14 min 1', labels: '' },
 ];
@@ -840,8 +872,10 @@ function readStory() {
     values: words('.value'),
   } : {
     focal: all('.bar[data-role="focal"]').filter(drawn).length,
-    other: all('.bar:not([data-role="focal"])').filter(drawn).length,
-    dim: all('.bar').filter((e) => drawn(e) && !seen(e)).length,
+    other: all('.bar:not([data-role="focal"], [data-role="both"])').filter(drawn).length,
+    dim: all('.bar:not([data-role="both"])').filter((e) => drawn(e) && !seen(e)).length,
+    // The shared part of a pair is there with both bars, and dim with them.
+    shared: all('.bar[data-role="both"]').map((e, row) => { const [f, c] = ['focal', 'comparison'].map((r) => all(`.bar[data-role="${r}"]`)[row]); return drawn(e) === (drawn(f) && drawn(c)) && seen(e) === seen(f) ? '' : `row-${row}`; }).filter(Boolean).join(' '),
     values: words('.value'), labels: words('.series-label'),
   };
   const order = steps.map((e) => e.dataset.state).join(' ');
@@ -871,7 +905,7 @@ const jump = (tab, y) => tab.evaluate(async (top) => {
 /** The whole story as attributes and inline styles: what a move may not leave. */
 const storyMarks = (tab) => tab.evaluate(() => [...document.querySelectorAll('.story, .story *')].map((e) => [...e.attributes].map((a) => `${a.name}=${a.value}`).sort().join(' ')).join('\n'));
 
-async function openStory(id, size, query, { theme = 'light', features = [], html, script = true, height } = {}) {
+async function openStory(id, size, query, { theme = 'light', features = [], html, script = true, height, marks } = {}) {
   const tab = await browser.newPage(), errors = [];
   tab.on('pageerror', (e) => errors.push(String(e)));
   tab.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -879,6 +913,7 @@ async function openStory(id, size, query, { theme = 'light', features = [], html
   await tab.setJavaScriptEnabled(script);
   await tab.setViewport({ deviceScaleFactor: 1, ...STORY_SIZES[size], ...(height ? { height } : {}) });
   await tab.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }, ...features]);
+  if (marks) await withMarks(tab, marks);
   await tab.goto(`${html ?? specimen(id, 'story')}?theme=${theme}${query}`, { waitUntil: 'load' });
   if (script) await settle(tab);
   return { tab, errors };
@@ -905,10 +940,12 @@ async function plainStory(tab, where, script) {
 
 async function checkStory(id) {
   const from = failures.length;
-  for (const size of Object.keys(STORY_SIZES)) for (const theme of THEMES) {
+  // Then again with the marks of the direction, at the two full sizes.
+  for (const marks of ['', MARKS[id]]) for (const size of Object.keys(STORY_SIZES)) for (const theme of THEMES) {
+    if (marks === undefined || (marks && size === '390x620')) continue;
     states++;
-    const where = { direction: id, page: 'story', theme, width: size }, height = STORY_SIZES[size].height;
-    const { tab, errors } = await openStory(id, size, '&motion=plotted', { theme });
+    const where = { direction: id, page: marks ? 'story, marked' : 'story', theme, width: size }, height = STORY_SIZES[size].height;
+    const { tab, errors } = await openStory(id, size, '&motion=plotted', { theme, marks });
     const { found, order } = await tab.evaluate(walkStory);
     if (order.join() !== STORY.map((_, i) => i + 1).join()) { fail(where, 'steps', `the order is ${order.join(' ')}`); continue; }
     let share = 0, worst = 0, room = Infinity, first = null;
@@ -926,6 +963,11 @@ async function checkStory(id) {
       if (got.wide && got.pin.height > height * 0.86) fail(where, 'pin', `step ${n}: the figure is taller than its place`);
       for (const f of await tab.evaluate(audit, { phone: !got.wide })) fail(where, f.check, `step ${n}: ${f.detail}`);
       if (n === 1) first = JSON.stringify(got.state);
+      // With the marks on, the part that a pair shares has a fill.
+      if (marks && n === 6) {
+        const both = await tab.$$eval('.chart[data-type="paired"] .bar[data-role="both"]', (all) => all.filter((e) => getComputedStyle(e).fill !== 'none' && e.getBoundingClientRect().height > 2).length);
+        if (both !== 7) fail(where, 'figure', `step 6: ${both} shared parts have a fill, not 7`);
+      }
 
       // Step 3 shows a part of the figure: there the test must see a difference.
       if (WHOLE.includes(n) || n === 3) {
@@ -979,7 +1021,7 @@ async function checkStory(id) {
     }
     errors.forEach((e) => fail(where, 'script', e));
     await tab.close();
-    console.log(`${id} story ${size} ${theme}: the figure takes ${(share * 100).toFixed(1)}% at most, ${Math.round(room)} px under the lowest text, ${worst} pixels differ from the plain figure at most; ${failures.length - from} failures so far`);
+    console.log(`${id} story${marks ? ', marked' : ''} ${size} ${theme}: the figure takes ${(share * 100).toFixed(1)}% at most, ${Math.round(room)} px under the lowest text, ${worst} pixels differ from the plain figure at most; ${failures.length - from} failures so far`);
   }
 
   // Quiet and lively come to the same states.

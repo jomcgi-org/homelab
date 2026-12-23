@@ -27,7 +27,7 @@ const failed = records.filter((r) => r.status === "fail");
 const warned = records.filter((r) => r.status === "warn");
 const exceptions = records.filter((r) => r.status === "exception");
 
-const digits = { 7: 3, 8: 3, 9: 1, 10: 1 };
+const digits = { 7: 3, 8: 3, 9: 1, 10: 1, 12: 3 };
 const num = (r) => r.value.toFixed(digits[r.gate] ?? 2);
 const FLAG = { fail: " **FAIL**", warn: " (warn)", exception: " (exception)", pass: "", info: "" };
 const row = (cells) => `| ${cells.join(" | ")} |`;
@@ -80,6 +80,7 @@ const RULE = {
   7: "`focal` to `comparison` 0.10 under every vision type; target 0.14 for normal vision. `third` to its nearest of the two: warning under 0.04.",
   8: "Distance to ink 0.10, chroma 0.08.", 9: "`focal` 345 to 62 degrees. `comparison` and `third` 150 to 335. No data fill in 62 to 150.",
   10: "At most 20 degrees between light and dark.", 11: "`ink` 7:1, `ink2` 5:1, status words 4.5:1, on each 8% tint.",
+  12: "0.10 to `focal` and to `comparison` under every vision type. The distance to `third` and the contrast on the surface are reported only.",
 };
 for (const [g, name] of Object.entries(GATES)) {
   const rows = eachTheme((v, t) => [v, t]).filter(([v, t]) => by(v.id, t, +g).length);

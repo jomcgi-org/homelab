@@ -145,9 +145,9 @@ the Go constants and the table constants.
 
 ### 4.4 What the prototype measured
 
-`tools/gates.mjs` takes 1,368 measurements over ten directions and four
-colourways. Revision 4 of the tokens has 0 hard failures, 0 warnings and 0 hue
-exceptions. The full table is in [tokens/gate-report.md](tokens/gate-report.md).
+`tools/gates.mjs` takes 1,972 measurements over 17 views: 9 directions, and 4
+colourways each for Survey and Plate. Revision 6 of the tokens has 0 hard
+failures, 0 warnings and 0 hue exceptions. The full table is in [tokens/gate-report.md](tokens/gate-report.md).
 
 The toolkit also checked the claims in `docs/visuals.md`. Seven of eight agree.
 One differs: gate 4, hierarchy.
@@ -564,7 +564,8 @@ and [story.js](showcase-src/story.js) for the story piece.
 [HOOKS.md](showcase-src/HOOKS.md) lists the hooks.
 [survey-round-2.html](survey-round-2.html) shows the four levels on the Survey
 pages, and [survey-round-3.html](survey-round-3.html) shows the story page.
-D16 asks which level becomes the default.
+Joe chose the default on 2026-12-23 (D16): Plotted for a page that shares
+information, Quiet for a console.
 
 ## 9. Gates
 
@@ -579,7 +580,7 @@ flowchart LR
 
 | Gate | Checks | Runs | Blocks |
 | --- | --- | --- | --- |
-| Token gates | 11 hard gates: text, line and focus contrast, status words, data fills, text on planes, separation under three colour-vision types, hue rule, constancy across themes | CI, on each token change | Merge |
+| Token gates | 12 hard gates: text, line and focus contrast, status words, data fills, text on planes, separation under three colour-vision types, hue rule, constancy across themes, the overprint colour | CI, on each token change | Merge |
 | Drift | Generated files equal a fresh run | CI | Merge |
 | Lint | House file and version, no colour literal, no inline style, no emoji mark, claim title, source line, state words, manifest valid | Artifact service, before storage. CI for templates | Storage |
 | Render | Overflow, target size, input size, computed text size, rendered contrast, dead space, label overlap and clipping, fonts loaded, console and CSP errors | Artifact service, before storage. Site CI, as today | Storage, merge |
@@ -604,7 +605,7 @@ Each phase ships by itself. A later phase does not block an earlier one.
 
 | Phase | Outcome | Main work | Exit check |
 | --- | --- | --- | --- |
-| P0 Decide | Joe picks a direction and answers D1 to D6, D16 and D17 | Read the showcase and rounds two and three on a phone. D1 is done: Survey | Decisions recorded in `docs/visuals.md` |
+| P0 Decide | Joe picks a direction and answers D1 to D6, D16 and D17 | Read the showcase and rounds two and three on a phone. D1, D16 and D17 are done | Decisions recorded in `docs/visuals.md` |
 | P1 Foundation | One token source with gates and generators | Move `tools/` and `tokens/` to the canonical home. Add the drift check. Record the direction, the focus token and the full Drift table in the guide. Fix contradictions C1 to C19. Point `docs/agents/reference.md` at the guide | Token gates and drift check run in CI |
 | P2 Artifacts | Bosun pages use the new kit and pass a blocking gate | `house-3` from the showcase pieces and their motion layer. Brief and templates for five archetypes. Blocking lint. Render gate. New Discord image theme and the 2x phone layout. Chat bridge | A page made by Bosun passes the render gate at 390 px. The author receives its screenshots |
 | P3 Sites | React surfaces and server pages share the tokens and pieces | Generated Astryx palette. Shared components for Compare, Foot, State and the state pieces. Viewers, runbook pages and the join page load `house-3` | One state mark on every surface. Site tests pass |
@@ -688,41 +689,46 @@ no migration.
 2. Stay in `projects/factory/discord/libs/house/`.
 3. Inside `projects/jomcgi-site/`.
 
-**D16. Which motion level is the default?**
-[Round two](survey-round-2.html) shows the four levels of section 8.1.
-Joe named two references on 2026-12-23, before he saw round two. Linear is
-the model for interactions: "CRISP is ideal". The Pudding is the model for a
-page that shares information, and he asked if that style suits such a page
-more than a page that a person operates. That is option 1. Quiet is the
-Linear register. Plotted is the first half of the Pudding register, and the
-story page of [round three](survey-round-3.html) is the second half.
-1. Plotted for a report, an explainer and a decision. Quiet for a console,
-   which a person opens many times a day.
-2. Plotted on every page.
-3. Quiet on every page. The 200 ms cap of round one stays.
-4. Lively for a page that a person opens once. It needs a blur as a start
-   state and a budget of 1.4 s for a draw.
+**D16. Which motion level is the default?** Decided on 2026-12-23:
+**Plotted for a page that shares information, Quiet for a console.** A
+report, an explainer, a decision and a story draw their data once. A console,
+which a person opens many times a day, only answers a touch.
+[Round two](survey-round-2.html) shows the four levels of section 8.1. Joe
+named two references before he saw it. Linear is the model for interactions:
+"CRISP is ideal". The Pudding is the model for a page that shares
+information. Quiet is the Linear register. Plotted is the first half of the
+Pudding register, and the story page of [round three](survey-round-3.html) is
+the second half. The choice brings the motion rule of section 8.1 to
+`docs/visuals.md`, to record in P1.
 
-**D17. Which ideas of Riso and Plate does Survey take?** Joe liked the
-general look of both directions and found the execution weak. He asked if
-Survey could and should take some of their ideas (2026-12-23). The creative
-lead says yes for three ideas, because a map sheet already has each one
+The other options were Plotted on every page, Quiet on every page, and
+Lively for a page that a person opens once.
+
+**D17. Which ideas of Riso and Plate does Survey take?** Decided on
+2026-12-23: **all three**, after [round three](survey-round-3.html) showed
+them behind a switch. Joe liked the general look of both directions and found
+the execution weak. He asked if Survey could and should take some of their
+ideas. A map sheet already has each of the three
 ([before and after](evidence/survey-marks-before-after.webp),
-[four colourways](evidence/survey-colourways.webp)).
+[four colourways](evidence/survey-colourways.webp)). P1 makes them part of
+the Survey grammar, without a switch.
+
+The first overprint mixed two tints, and Joe found the result dull: "the dull
+red <> blue on charts doesn't really pop". The bars are now at full strength
+and the part that they share has a colour of its own
+([first try and now](evidence/survey-overprint-before-after.webp)).
 
 | Idea | From | On a map sheet | Cost |
 | --- | --- | --- | --- |
 | The marker | Riso's highlighter | A walker marks a route. Here the key numbers of the claim have a wash of the focal tint | None. The tint lies under a data value |
-| Overprint | Riso's two inks | Layers of tint print over each other. Two series that share a column are tints with a fine outline. In the dark theme the focal series lies in front | A tint has less contrast than a solid bar. The outline carries the 3:1 edge |
+| Overprint | Riso's two inks | Layers of colour print over each other. Two series that share a column print at full strength. The part that they share has the overprint colour | One derived role, `overprint`: the hue between the two inks, darker than both. A token rule makes it and gate 12 measures it. It is never the colour of a series |
 | A colourway for each project | Plate | Each map series has its own cover colour | None. `docs/visuals.md` already gives each project one listed colourway. The four listed ones keep their hues on Survey's grounds |
 
 Survey leaves out the hard shadows and the stamps of Riso and the colour
 planes without borders of Plate. They work against a clean page.
 
-1. Take all three. [Round three](survey-round-3.html) shows them behind a
-   switch, beside Survey as chosen.
-2. Take the marker and the colourways. Paired bars stay solid.
-3. Take none until a real page needs one.
+The other options were the marker and the colourways without overprint, and
+none of the three.
 
 ### Before P4
 
@@ -774,10 +780,12 @@ the landing page, runbooks, the join page and two Grimoire themes.
 **D18. Does a work row grow into its own sheet?** It is the move of a photo
 that grows from its thumbnail on a phone. A row keeps its title while it
 becomes the page of that record, and it goes back to its place in the list.
-The console opens a row in place today.
-1. Mock it on the console page in round four, beside the fold of today.
-2. Leave it until the factory site work in P3, where the pages exist.
-3. Drop it.
+The console opens a row in place today. On 2026-12-23 Joe chose a mock:
+round four shows the move on the console page, beside the fold of today. The
+decision follows that round.
+1. A row grows into its own sheet.
+2. A row opens in place, as today.
+3. Both: a row opens in place, and a control in the open row opens the sheet.
 
 ## 13. Risks and open points
 
@@ -812,10 +820,10 @@ The console opens a row in place today.
   0 failures: 160 page states and 18 explorer states.
 - **The motion layer.** [survey-round-2.html](survey-round-2.html) runs the
   moves of section 8.1 at four levels, in 41 kB of script and stylesheet. The
-  motion checks passed 48 states with 0 failures. Each level ends in the Still
+  motion checks passed 52 states with 0 failures. Each level ends in the Still
   page to the pixel, and the first phone screen keeps its reading budget.
 - **The story piece.** [survey-round-3.html](survey-round-3.html) tells one
-  result in nine steps from plain HTML, in 18 kB. The story checks passed 17
+  result in nine steps from plain HTML, in 18 kB. The story checks passed 21
   states with 0 failures. A fast scroll gives each mark one move, and the page
   is a plain document in print, in an inline host and without script.
 - **The choice.** Joe chose Survey from the showcase, on a phone (D1).

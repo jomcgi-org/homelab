@@ -260,6 +260,7 @@ h3 { font-family: var(--font-text); font-size: var(--read-size); font-weight: 60
 .bar { fill: var(--line); }
 .bar[data-role="focal"] { fill: var(--focal); }
 .bar[data-role="comparison"] { fill: var(--comparison); }
+.bar[data-role="both"] { fill: none; }
 .bar { mix-blend-mode: var(--chart-blend, normal); }
 .series-line { fill: none; stroke: var(--line); stroke-width: var(--chart-line-width, 2px); stroke-linejoin: round; stroke-linecap: round; }
 .series-line[data-role="focal"] { stroke: var(--focal); }

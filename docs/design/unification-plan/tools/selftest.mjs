@@ -1,7 +1,7 @@
 // Unit checks for colour.mjs, checks.mjs and search.mjs.
 //   node tools/selftest.mjs
 import * as c from "./colour.mjs";
-import { check, tintsOf } from "./checks.mjs";
+import { check, OVERPRINT, overprintOf, tintsOf } from "./checks.mjs";
 import { textOn } from "./search.mjs";
 
 let failed = 0;
@@ -69,6 +69,19 @@ const yellow = check({ id: "t", light: { ...good, focal: "#b08a00" }, dark: good
 ok("gate 9 reports a yellow focal as an exception", yellow.length === 1 && yellow[0].gate === 9, yellow);
 ok("text on a dark plane is light", textOn("#9148ac", good) === "#ffffff", textOn("#9148ac", good));
 ok("tints stay near the ground", c.distance(tintsOf(good).tintFocal, good.ground) < 0.05);
+
+// Overprint: the hue between the two inks, darker than both, and a gate on it
+const over = c.hexToLch(overprintOf(good, "light"));
+const [inkA, inkB] = [c.hexToLch(good.focal), c.hexToLch(good.comparison)];
+near("overprint is a step darker than the darker ink", over[0], Math.min(inkA[0], inkB[0]) - OVERPRINT.light, 0.004);
+ok("overprint hue is between the inks", c.hueGap(over[2], inkA[2]) < c.hueGap(inkA[2], inkB[2]) && c.hueGap(over[2], inkB[2]) < c.hueGap(inkA[2], inkB[2]), over);
+near("overprint hue is half way on the shorter arc", c.hueGap(over[2], inkA[2]), c.hueGap(inkA[2], inkB[2]) / 2, 1.5);
+ok("overprint keeps its chroma", over[1] > 0.17, over);
+ok("overprint does not depend on the order", c.overprint("#f85c31", "#2c82e1", 0.13, 0.22) === c.overprint("#2c82e1", "#f85c31", 0.13, 0.22));
+const printed = (patch) => new Set(check({ id: "t", overprint: true, light: { ...good, ...patch }, dark: good }).filter((r) => r.status === "fail").map((r) => r.gate));
+ok("gate 12 passes a good pair of inks", !printed({}).has(12), [...printed({})]);
+ok("gate 12 catches inks too dark to print over", printed({ comparison: "#020208" }).has(12), [...printed({ comparison: "#020208" })]);
+ok("gate 12 applies only where a direction asks", !failing({ comparison: "#020208" }).has(12));
 
 console.log(`${count - failed} of ${count} checks pass`);
 process.exit(failed ? 1 : 0);

@@ -1,9 +1,9 @@
 {
  "schema": "gate-report-1",
- "revision": 5,
+ "revision": 6,
  "pass": true,
  "counts": {
-  "measurements": 1872,
+  "measurements": 1972,
   "fail": 0,
   "warn": 0,
   "exception": 0
@@ -19,7 +19,8 @@
   "8": "Focal clarity",
   "9": "Hue rule",
   "10": "Constancy across themes",
-  "11": "Text on tints (plate)"
+  "11": "Text on tints (plate)",
+  "12": "Overprint of focal and comparison"
  },
  "records": [
   {
@@ -5604,6 +5605,134 @@
   },
   {
    "view": "survey",
+   "theme": "light",
+   "gate": 12,
+   "name": "to focal, normal",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.2616,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey",
+   "theme": "light",
+   "gate": 12,
+   "name": "to focal, protan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.2053,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey",
+   "theme": "light",
+   "gate": 12,
+   "name": "to focal, deutan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.2804,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey",
+   "theme": "light",
+   "gate": 12,
+   "name": "to focal, tritan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.2385,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey",
+   "theme": "light",
+   "gate": 12,
+   "name": "to comparison, normal",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.2308,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey",
+   "theme": "light",
+   "gate": 12,
+   "name": "to comparison, protan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.1895,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey",
+   "theme": "light",
+   "gate": 12,
+   "name": "to comparison, deutan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.1296,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey",
+   "theme": "light",
+   "gate": 12,
+   "name": "to comparison, tritan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.2507,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey",
+   "theme": "light",
+   "gate": 12,
+   "name": "to third",
+   "roles": [
+    "overprint",
+    "third"
+   ],
+   "value": 0.3359,
+   "status": "info"
+  },
+  {
+   "view": "survey",
+   "theme": "light",
+   "gate": 12,
+   "name": "on surface",
+   "roles": [
+    "overprint",
+    "surface"
+   ],
+   "value": 9.4516,
+   "status": "info"
+  },
+  {
+   "view": "survey",
    "theme": "dark",
    "gate": 1,
    "name": "ink on ground",
@@ -6221,6 +6350,134 @@
    "value": 3.5256,
    "max": 20,
    "status": "pass"
+  },
+  {
+   "view": "survey",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to focal, normal",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.254,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to focal, protan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.2273,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to focal, deutan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.273,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to focal, tritan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.1737,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to comparison, normal",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.2417,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to comparison, protan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.2227,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to comparison, deutan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.147,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to comparison, tritan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.2646,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to third",
+   "roles": [
+    "overprint",
+    "third"
+   ],
+   "value": 0.3625,
+   "status": "info"
+  },
+  {
+   "view": "survey",
+   "theme": "dark",
+   "gate": 12,
+   "name": "on surface",
+   "roles": [
+    "overprint",
+    "surface"
+   ],
+   "value": 3.3614,
+   "status": "info"
   },
   {
    "view": "survey/jasper",
@@ -7039,6 +7296,134 @@
   },
   {
    "view": "survey/jasper",
+   "theme": "light",
+   "gate": 12,
+   "name": "to focal, normal",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.3444,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 12,
+   "name": "to focal, protan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.3164,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 12,
+   "name": "to focal, deutan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.3595,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 12,
+   "name": "to focal, tritan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.273,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 12,
+   "name": "to comparison, normal",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.233,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 12,
+   "name": "to comparison, protan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.2087,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 12,
+   "name": "to comparison, deutan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.1483,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 12,
+   "name": "to comparison, tritan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.2647,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 12,
+   "name": "to third",
+   "roles": [
+    "overprint",
+    "third"
+   ],
+   "value": 0.3306,
+   "status": "info"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "light",
+   "gate": 12,
+   "name": "on surface",
+   "roles": [
+    "overprint",
+    "surface"
+   ],
+   "value": 10.0291,
+   "status": "info"
+  },
+  {
+   "view": "survey/jasper",
    "theme": "dark",
    "gate": 1,
    "name": "ink on ground",
@@ -7851,6 +8236,134 @@
    "value": 9.4116,
    "min": 4.5,
    "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to focal, normal",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.339,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to focal, protan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.3419,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to focal, deutan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.3372,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to focal, tritan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.2581,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to comparison, normal",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.2596,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to comparison, protan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.2357,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to comparison, deutan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.1486,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to comparison, tritan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.304,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to third",
+   "roles": [
+    "overprint",
+    "third"
+   ],
+   "value": 0.3826,
+   "status": "info"
+  },
+  {
+   "view": "survey/jasper",
+   "theme": "dark",
+   "gate": 12,
+   "name": "on surface",
+   "roles": [
+    "overprint",
+    "surface"
+   ],
+   "value": 2.4052,
+   "status": "info"
   },
   {
    "view": "survey/peach",
@@ -8669,6 +9182,134 @@
   },
   {
    "view": "survey/peach",
+   "theme": "light",
+   "gate": 12,
+   "name": "to focal, normal",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.3151,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 12,
+   "name": "to focal, protan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.293,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 12,
+   "name": "to focal, deutan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.3287,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 12,
+   "name": "to focal, tritan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.2109,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 12,
+   "name": "to comparison, normal",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.262,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 12,
+   "name": "to comparison, protan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.2105,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 12,
+   "name": "to comparison, deutan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.129,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 12,
+   "name": "to comparison, tritan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.2858,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 12,
+   "name": "to third",
+   "roles": [
+    "overprint",
+    "third"
+   ],
+   "value": 0.0864,
+   "status": "info"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "light",
+   "gate": 12,
+   "name": "on surface",
+   "roles": [
+    "overprint",
+    "surface"
+   ],
+   "value": 7.5805,
+   "status": "info"
+  },
+  {
+   "view": "survey/peach",
    "theme": "dark",
    "gate": 1,
    "name": "ink on ground",
@@ -9481,6 +10122,134 @@
    "value": 9.6857,
    "min": 4.5,
    "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to focal, normal",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.296,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to focal, protan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.2992,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to focal, deutan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.2955,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to focal, tritan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.1946,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to comparison, normal",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.2646,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to comparison, protan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.2408,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to comparison, deutan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.143,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to comparison, tritan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.3001,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to third",
+   "roles": [
+    "overprint",
+    "third"
+   ],
+   "value": 0.1101,
+   "status": "info"
+  },
+  {
+   "view": "survey/peach",
+   "theme": "dark",
+   "gate": 12,
+   "name": "on surface",
+   "roles": [
+    "overprint",
+    "surface"
+   ],
+   "value": 3.2441,
+   "status": "info"
   },
   {
    "view": "survey/russet",
@@ -10299,6 +11068,134 @@
   },
   {
    "view": "survey/russet",
+   "theme": "light",
+   "gate": 12,
+   "name": "to focal, normal",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.3098,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 12,
+   "name": "to focal, protan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.2933,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 12,
+   "name": "to focal, deutan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.3204,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 12,
+   "name": "to focal, tritan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.258,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 12,
+   "name": "to comparison, normal",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.1926,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 12,
+   "name": "to comparison, protan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.2051,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 12,
+   "name": "to comparison, deutan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.161,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 12,
+   "name": "to comparison, tritan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.2165,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 12,
+   "name": "to third",
+   "roles": [
+    "overprint",
+    "third"
+   ],
+   "value": 0.3265,
+   "status": "info"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "light",
+   "gate": 12,
+   "name": "on surface",
+   "roles": [
+    "overprint",
+    "surface"
+   ],
+   "value": 9.8622,
+   "status": "info"
+  },
+  {
+   "view": "survey/russet",
    "theme": "dark",
    "gate": 1,
    "name": "ink on ground",
@@ -11111,6 +12008,134 @@
    "value": 9.4116,
    "min": 4.5,
    "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to focal, normal",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.3134,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to focal, protan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.3326,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to focal, deutan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.3034,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to focal, tritan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.2573,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to comparison, normal",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.2199,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to comparison, protan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.2314,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to comparison, deutan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.1615,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to comparison, tritan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.2534,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to third",
+   "roles": [
+    "overprint",
+    "third"
+   ],
+   "value": 0.3814,
+   "status": "info"
+  },
+  {
+   "view": "survey/russet",
+   "theme": "dark",
+   "gate": 12,
+   "name": "on surface",
+   "roles": [
+    "overprint",
+    "surface"
+   ],
+   "value": 2.4092,
+   "status": "info"
   },
   {
    "view": "survey/eosine",
@@ -11929,6 +12954,134 @@
   },
   {
    "view": "survey/eosine",
+   "theme": "light",
+   "gate": 12,
+   "name": "to focal, normal",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.3255,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 12,
+   "name": "to focal, protan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.2504,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 12,
+   "name": "to focal, deutan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.3453,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 12,
+   "name": "to focal, tritan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.2966,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 12,
+   "name": "to comparison, normal",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.2145,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 12,
+   "name": "to comparison, protan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.1778,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 12,
+   "name": "to comparison, deutan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.1276,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 12,
+   "name": "to comparison, tritan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.2342,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 12,
+   "name": "to third",
+   "roles": [
+    "overprint",
+    "third"
+   ],
+   "value": 0.2087,
+   "status": "info"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "light",
+   "gate": 12,
+   "name": "on surface",
+   "roles": [
+    "overprint",
+    "surface"
+   ],
+   "value": 9.9479,
+   "status": "info"
+  },
+  {
+   "view": "survey/eosine",
    "theme": "dark",
    "gate": 1,
    "name": "ink on ground",
@@ -12741,6 +13894,134 @@
    "value": 9.5498,
    "min": 4.5,
    "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to focal, normal",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.3243,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to focal, protan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.2964,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to focal, deutan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.343,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to focal, tritan",
+   "roles": [
+    "overprint",
+    "focal"
+   ],
+   "value": 0.2734,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to comparison, normal",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.235,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to comparison, protan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.2072,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to comparison, deutan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.147,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to comparison, tritan",
+   "roles": [
+    "overprint",
+    "comparison"
+   ],
+   "value": 0.2578,
+   "min": 0.1,
+   "status": "pass"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 12,
+   "name": "to third",
+   "roles": [
+    "overprint",
+    "third"
+   ],
+   "value": 0.2361,
+   "status": "info"
+  },
+  {
+   "view": "survey/eosine",
+   "theme": "dark",
+   "gate": 12,
+   "name": "on surface",
+   "roles": [
+    "overprint",
+    "surface"
+   ],
+   "value": 2.4019,
+   "status": "info"
   },
   {
    "view": "broadsheet",

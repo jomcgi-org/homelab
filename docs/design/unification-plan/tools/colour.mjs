@@ -119,6 +119,14 @@ export const hueGap = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
 // Is hue h inside the arc that runs clockwise from `from` to `to`?
 export const inArc = (h, from, to) => (h - from + 360) % 360 <= (to - from + 360) % 360;
 
+// Two inks printed one over the other: the hue between them on the shorter
+// arc, `step` darker than the darker ink, at `chroma` or the most that fits.
+export const overprint = (a, b, step, chroma) => {
+  const [x, y] = [hexToLch(a), hexToLch(b)];
+  const turn = ((y[2] - x[2] + 540) % 360) - 180;
+  return lchToHex([Math.max(0, Math.min(x[0], y[0]) - step), chroma, (x[2] + turn / 2 + 360) % 360]);
+};
+
 // t = 0 gives a, t = 1 gives b; mixed in gamma-encoded sRGB, as CSS
 // color-mix(in srgb, ...) and an alpha overlay do.
 export const mix = (a, b, t) => {

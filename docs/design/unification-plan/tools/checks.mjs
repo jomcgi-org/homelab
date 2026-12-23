@@ -1,7 +1,7 @@
 // The gates as data: `check(view)` returns one record per measurement.
 // A view is one direction (or one plate colourway) with a light and a dark
 // role map. gates.mjs prints the records; solve.mjs repairs the failures.
-import { contrast, distance, hexToLch, hueGap, inArc, mix, VISIONS } from "./colour.mjs";
+import { contrast, distance, hexToLch, hueGap, inArc, mix, overprint, VISIONS } from "./colour.mjs";
 
 export const THEMES = ["light", "dark"];
 export const TINTS = { tintFocal: "focal", tintComparison: "comparison", tintThird: "third" };
@@ -13,17 +13,23 @@ export const tintsOf = (roles) =>
     Object.entries(TINTS).map(([tint, hue]) => [tint, mix(roles.ground, roles[hue], TINT_SHARE)]),
   );
 
+// A direction that sets `overprint` in the seed draws the part of a column
+// that two series share in this colour. The step is in OKLCH lightness.
+export const OVERPRINT = { light: 0.13, dark: 0.15, chroma: 0.22 };
+export const overprintOf = (roles, theme) => overprint(roles.focal, roles.comparison, OVERPRINT[theme], OVERPRINT.chroma);
+
 // One view per direction; plate gets one view per colourway. A direction
 // that shows its colourways only on request (colourwaysWhen) has hues of its
 // own, so its base block is a view too.
 export function viewsOf(tokens) {
   return Object.entries(tokens.directions).flatMap(([dir, d]) => {
-    const base = { id: dir, dir, light: d.light, dark: d.dark };
+    const base = { id: dir, dir, overprint: d.overprint, light: d.light, dark: d.dark };
     if (!d.colourways) return [base];
     const ways = Object.entries(d.colourways).map(([colourway, c]) => ({
       id: `${dir}/${colourway}`,
       dir,
       colourway,
+      overprint: d.overprint,
       light: { ...d.light, ...c.light },
       dark: { ...d.dark, ...c.dark },
     }));
@@ -43,6 +49,7 @@ export const GATES = {
   9: "Hue rule",
   10: "Constancy across themes",
   11: "Text on tints (plate)",
+  12: "Overprint of focal and comparison",
 };
 
 const PLANES = [
@@ -123,6 +130,15 @@ export function check(view) {
       for (const [tint, hex] of Object.entries(tints))
         for (const [role, min] of [["ink", 7], ["ink2", 5], ["good", 4.5], ["bad", 4.5], ["warn", 4.5]])
           add(11, `${role} on ${tint}`, [role, TINTS[tint]], contrast(t[role], hex), { min });
+    }
+
+    // Gate 12 measures the rule, so it also reads a seed that has no value yet.
+    if (view.overprint) {
+      const over = overprintOf(t, theme);
+      for (const role of ["focal", "comparison"])
+        for (const v of VISIONS) add(12, `to ${role}, ${v}`, ["overprint", role], distance(over, t[role], v), { min: 0.1 });
+      add(12, "to third", ["overprint", "third"], distance(over, t.third));
+      add(12, "on surface", ["overprint", "surface"], contrast(over, t.surface));
     }
   }
   return out;

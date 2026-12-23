@@ -28,6 +28,21 @@ Joe chose **05 Survey** on 2026-12-23, after he used the showcase on a phone.
 | The Pudding is the model for a narrative, and it may suit a page that shares information more than a page that a person operates | Plotted and a story piece are the register for a page that shares information. Round three builds the story piece |
 | The ideas of Riso and Plate were interesting and their execution was weak. Could Survey take some of them? | Yes, three: the marker, overprint and a colourway for each project. Round three shows them behind a switch (D17) |
 
+After rounds two and three, on the same day, Joe made three more choices.
+
+| Decision | Joe chose |
+| --- | --- |
+| D16, the default motion level | Plotted for a page that shares information. Quiet for a console |
+| D17, the ideas of Riso and Plate | All three: the marker, overprint and a colourway for each project |
+| D18, a work row that grows into its own sheet | A mock in round four, beside the fold of today |
+
+With the choice he gave one note on the first overprint: "the dull red <> blue
+on charts doesn't really pop. Although the visual style is great!" The first
+try mixed two tints. Now the bars are at full strength, and the part that two
+series share has a colour of its own: the hue between the two inks, darker
+than both ([first try and now](evidence/survey-overprint-before-after.webp)).
+A token rule makes the colour for each colourway, and gate 12 measures it.
+
 The [recommendation](#recommendation) at the end of this file was 04 Manual.
 It stays as a record of the advice.
 
@@ -63,8 +78,8 @@ At every level a touch on a chart shows the value under the finger.
 5. **Decision page.** Press Approve A and watch the action line and the log.
 6. **Mark Keep or Drop**, then "Copy my picks".
 
-The creative lead recommends **C Plotted** for a report, an explainer and a
-decision, and **B Quiet** for a console that a person opens many times a day.
+Joe chose **C Plotted** for a report, an explainer, a decision and a story,
+and **B Quiet** for a console that a person opens many times a day (D16).
 
 ## Round three: a story page and three borrowed marks
 
@@ -84,12 +99,12 @@ two attributes on a step ([contract](showcase-src/HOOKS.md#story)).
 | Desktop | Steps at the left, the figure at the right |
 | Print, an inline host, a low window, no script | A plain document. Each figure is whole and stands above its steps |
 
-**The three states** answer D17.
+**The three states** answer D17. Joe took all three ideas.
 
 | State | What it adds |
 | --- | --- |
 | A As chosen | Nothing. Survey at the Plotted level |
-| B **Marked** | The marker under the key numbers. Overprint where two series share a column |
+| B **Marked** | The marker under the key numbers. Overprint where two series share a column: full-strength bars, and the shared part in a colour of its own |
 | C Project colours | Marked, and each page takes the listed colourway of its project: Jasper for the story and the report, Russet for the decision, Eosine for the console |
 
 The Console page runs at Quiet in every state, as D16 advises.
@@ -102,7 +117,7 @@ The Console page runs at Quiet in every state, as D16 advises.
 3. **Flick through the page.** The figure must keep up with the text.
 4. **Step to A and C** with the arrows. Then open the Report page in each
    state: its paired bars show the overprint.
-5. **Switch to dark.** There the focal series lies in front of the other.
+5. **Switch to dark.** The shared part keeps a colour of its own.
 6. **Mark Keep or Drop**, then "Copy my picks".
 
 ## What to look at next

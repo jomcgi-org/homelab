@@ -7,7 +7,8 @@ agent-made content build from the same pieces. Drafted 2026-12-22 on branch
 Joe chose direction 05, Survey, on 2026-12-23
 ([the choice](02-aesthetic-directions.md#the-choice)). Round two tests four
 levels of motion on it. Round three adds a story page, and three marks taken
-from Riso and Plate. The
+from Riso and Plate. Joe chose the default motion level and took the three
+marks on the same day. The
 [open decisions](03-unified-architecture-plan.md#12-decisions-for-joe) are in
 the plan.
 
@@ -91,12 +92,12 @@ in order. Never edit `tokens/` by hand.
 
 | Check | Last result |
 | --- | --- |
-| Token gates: contrast of text, lines and fills, separation of the data hues, the hue rule, constancy across themes ([report](tokens/gate-report.md)) | 1,872 measurements over 17 views, 0 hard failures, 0 warnings, 0 hue exceptions. The views are 9 directions, and 4 colourways each for Survey and Plate |
-| Self-test of the colour maths and the gates | 259 of 259 checks pass |
+| Token gates: contrast of text, lines and fills, separation of the data hues, the hue rule, constancy across themes, the overprint colour ([report](tokens/gate-report.md)) | 1,972 measurements over 17 views, 0 hard failures, 0 warnings, 0 hue exceptions. The views are 9 directions, and 4 colourways each for Survey and Plate |
+| Self-test of the colour maths and the gates | 267 of 267 checks pass |
 | `verify.mjs`: overflow, 44 px targets, text size, contrast, dead space, fonts, the live block, reduced motion, same content | 178 states, 0 failures: 160 page states and 18 explorer states |
-| `verify.mjs survey --motion`: each level ends in the Still page, the first phone screen keeps its reading budget, reduced motion gives Still | 48 states, 0 failures. The end state differs from Still by 0 pixels |
-| `verify.mjs survey --story`: one current step at each scroll place, the state of the figure at each step, one move for each property on a fast scroll, the plain document in print, in a tall frame, in a low window and without script | 17 states, 0 failures. The pinned figure takes 43.9% of a phone window at most |
-| Relative links and anchors in this folder | 72 checked, 0 bad |
+| `verify.mjs survey --motion`: each level ends in the Still page, the first phone screen keeps its reading budget, reduced motion gives Still | 52 states, 0 failures: 48 as chosen and 4 with the marks on the report. The end state differs from Still by 0 pixels |
+| `verify.mjs survey --story`: one current step at each scroll place, the state of the figure at each step, one move for each property on a fast scroll, the plain document in print, in a tall frame, in a low window and without script | 21 states, 0 failures: 17 as chosen and 4 with the marks. The pinned figure takes 43.9% of a phone window at most |
+| Relative links and anchors in this folder | 74 checked, 0 bad |
 | Mermaid diagrams | 7 of 7 parse and render |
 
 What the checks do not cover:

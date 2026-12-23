@@ -329,6 +329,7 @@
     "highlight": "#331922",
     "onHighlight": "#e8eef6"
    },
+   "overprint": true,
    "colourwaysWhen": "[data-colours=\"project\"]",
    "colourways": {
     "jasper": {

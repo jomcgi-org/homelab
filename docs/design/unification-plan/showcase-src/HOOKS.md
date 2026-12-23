@@ -121,7 +121,7 @@ unitless or px.
 | `--chart-ground` | `none`, `grid` (24 px squares) |
 | `--chart-blend` | `normal`, `multiply`, `screen`; the `mix-blend-mode` of bars |
 | `--chart-step` | `step` draws a stepped line |
-| `--chart-pair-overlap` | 0 to 1, the share of a bar that a pair overlaps; default 0 |
+| `--chart-pair-overlap` | 0 to 1, the share of a bar that a pair overlaps; default 0. Above 0 the kit also draws the part that the two bars share, `path.bar[data-role="both"]`, after the two bars of each row. Its fill is `none` until a direction sets one |
 | `--chart-bar-share` | share of the slot that bars fill; default 0.72 |
 | `--chart-bar-size` | thickness of a horizontal bar; default 20 |
 | `--chart-height` | default 230 below 480 px of width, else 290 |
@@ -154,7 +154,8 @@ figure.figure
   p.source
 ```
 
-`data-role` is `focal`, `comparison` or `ink`. Each `.label-tag` is a rect
+`data-role` is `focal`, `comparison` or `ink`. A bar can also be `both`: the
+part of a column that a pair shares. It is not a series. Each `.label-tag` is a rect
 behind its text, hidden by default: `.label-tag[data-for="value"] { display:
 block; fill: var(--highlight); }` shows it.
 
@@ -455,6 +456,11 @@ node film.mjs report plotted                    # the arrival, 8 frames
 node film.mjs report plotted --at chart --n 2   # the second chart
 ```
 
+A direction can name marks in `MARKS` of `verify.mjs`. The motion checks then
+run the report again with those marks, and the story checks run the story
+again with them. Survey names `marker overprint`. Both runs fail on a
+page whose shared part of a pair has no fill, or does not follow its two bars.
+
 `film.mjs <page> <level>` takes `--at arrive|chart|route|tabs|unfold|dispatch|scrub`,
 `--theme`, `--width`, `--n` (which chart or route) and `--direction`. It writes
 `../evidence/motion-<page>-<level>-<at>.webp`.
@@ -521,7 +527,7 @@ step.
 | `.scene-pin` | `story.js` | Wraps the claim and the chart. Its ground covers the text that passes |
 | `--story-h`, `--story-pin` | `story.js` | The height of the window and of the pinned part, in px. The kit uses no viewport-height unit, because an inline host rejects it |
 | `--chart-height`, `--chart-row-size`, `--chart-bar-size` | `story.js`, on `.scene` | The size of the chart. `--chart-row-size` is new: the height of one row of an `hbars` chart |
-| `[data-off]`, `[data-mute]`, `[data-dim]` on a mark or label | `story.js` | Absent, value hidden, out of focus |
+| `[data-off]`, `[data-mute]`, `[data-dim]` on a mark or label | `story.js` | Absent, value hidden, out of focus. The part that a pair shares, `.bar[data-role="both"]`, is absent unless both bars of its row show |
 | `[data-partial]` on a chart | `story.js` | The step holds parts of the figure back |
 | `[data-reach]`, `--reach` on a leader | `story.js` | The value under the leader is hidden, so the leader goes down to the bar |
 | `--s`, `--i` | `story.js` | The place of a part along the line, 0 to 1, and the place of a bar, from 0 |

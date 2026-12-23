@@ -401,6 +401,8 @@
     p.valueGrid(ticks, y, left, W, String);
     d.rows.forEach((r, i) => {
       r.values.forEach((v, k) => S(p.marks, 'path', { class: 'bar', 'data-role': roleOf(k), d: barPath(bx(i, k), y(v), bw, y(0) - y(v), sw.radius, 'top') }));
+      // The part of the column that the two bars share. A direction gives it a fill.
+      if (pair && sw.overlap) S(p.marks, 'path', { class: 'bar', 'data-role': 'both', d: barPath(bx(i, 1), y(Math.min(...r.values)), bw * sw.overlap, y(0) - y(Math.min(...r.values)), 0, 'top') });
       p.label('value', values[i].cx, values[i].base, r.texts[focalIdx], { 'text-anchor': 'middle', 'data-role': 'focal' });
       S(p.text, 'text', { class: 'tick', 'data-axis': 'category', x: left + band * (i + 0.5), y: H - 9, 'text-anchor': 'middle' }, r.name);
     });

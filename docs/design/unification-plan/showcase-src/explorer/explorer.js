@@ -8,6 +8,7 @@
      pieces        { css, js }
      motion        optional { js }: the motion layer, a script of its own
      story         optional { js }: the story piece, for the page "story"
+     sheet         optional { js }: the sheet piece, for a page with rows
      fonts         { family: [{ css: "font-family:..;..", data: base64 }] }
      round         optional. Another list for the same shell: { noun, plural,
                    count, start, startWide, store, motion, labels }. An entry
@@ -200,7 +201,7 @@
     const screen = tall ? '' : `html{scrollbar-width:none;overscroll-behavior:${phoneForm.matches && !hosted ? 'contain' : 'auto'}}`;
     const cfg = { id, viewport: !tall, offline: state.c === 'offline', place, rate: state.r };
     item.sent = sentTo(item);
-    return `<!doctype html><html ${attrs}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(`${page.title} · ${d.name}`)}</title><style>${fontCss(d.fonts)}</style><style>${d.css}</style><style>${data.pieces.css}</style><style>${d.grammar}</style><style>${screen}</style></head><body>${page.html}<script>${data.pieces.js}<\/script>${data.motion ? `<script>${data.motion.js}<\/script>` : ''}${data.story && page.id === 'story' ? `<script>${data.story.js}<\/script>` : ''}<script>(${bridge})(${JSON.stringify(cfg)})<\/script></body></html>`;
+    return `<!doctype html><html ${attrs}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(`${page.title} · ${d.name}`)}</title><style>${fontCss(d.fonts)}</style><style>${d.css}</style><style>${data.pieces.css}</style><style>${d.grammar}</style><style>${screen}</style></head><body>${page.html}<script>${data.pieces.js}<\/script>${data.motion ? `<script>${data.motion.js}<\/script>` : ''}${data.story && page.id === 'story' ? `<script>${data.story.js}<\/script>` : ''}${data.sheet && page.html.includes('class="rows"') ? `<script>${data.sheet.js}<\/script>` : ''}<script>(${bridge})(${JSON.stringify(cfg)})<\/script></body></html>`;
   }
 
   /* ---- Frames --------------------------------------------------------- */

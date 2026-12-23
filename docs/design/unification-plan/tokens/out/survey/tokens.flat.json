@@ -114,5 +114,9 @@
   "tintThird": {
     "light": "#ebf2ec",
     "dark": "#122128"
+  },
+  "overprint": {
+    "light": "#790091",
+    "dark": "#a63ccb"
   }
 }

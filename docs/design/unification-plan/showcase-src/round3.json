@@ -49,15 +49,15 @@
         "data-motion": "plotted",
         "data-marks": "marker overprint"
       },
-      "thesis": "Two ideas from Riso, drawn as a map sheet has them: a marker on the key numbers, and tints that print over each other.",
+      "thesis": "Two ideas from Riso, drawn as a map sheet has them: a marker on the key numbers, and two inks that print over each other.",
       "moves": [
         "Marker: the key numbers of the claim have a wash of the focal tint.",
-        "Overprint: two series that share a column are tints with a fine outline. Where they cross, the tints mix.",
-        "In the dark theme the focal series lies in front of the other."
+        "Overprint: two series that share a column print at full strength.",
+        "The part that they share has a colour of its own: the hue between the two inks, darker than both."
       ],
       "bestFor": "A report or a story, where one claim and one comparison carry the page.",
-      "weakestAt": "A tint has less contrast than a solid bar. The outline carries the edge.",
-      "ruleChanges": "None. The wash lies under a data value, and the tints are data.",
+      "weakestAt": "The overprint colour is one more hue on the page. It is never the colour of a series.",
+      "ruleChanges": "One derived colour role, overprint. The wash lies under a data value, and the overprint is data.",
       "type": "Route red, map blue and woodland green on every page.",
       "lineage": "Riso: the highlighter and the two inks."
     },

@@ -2,7 +2,7 @@
 // Builds ../showcase.html (one self-contained file), the standalone
 // specimens in dist/ and dist/showcase-artifact.html, the same explorer for a
 // host that frames it at a fixed size. Then one page for each later round
-// (round2.json, round3.json). See HOOKS.md "Build and verify".
+// (round2.json, round3.json, round4.json). See HOOKS.md "Build and verify".
 //   node build.mjs            build everything
 //   node build.mjs ink manual write only the dist/ specimens of these directions
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -59,13 +59,18 @@ const motionJs = await optional('motion.js');
    script goes only to a page that holds a story. */
 const storyCss = await optional('story.css');
 const storyJs = await optional('story.js');
+/* The sheet piece: a row that grows into a sheet of its own. Its parts go
+   to a standalone page that holds rows, and to a round that names it. */
+const sheetCss = await optional('sheet.css');
+const sheetJs = await optional('sheet.js');
 const content = Object.fromEntries(await Promise.all(PAGES.map(async (p) => [p, await read('content', `${p}.html`)])));
 for (const p of MORE_PAGES) {
   const html = await optional(path.join('content', `${p}.html`));
   if (html && pages[p]) content[p] = html;
 }
 const extra = MORE_PAGES.filter((p) => content[p]);
-const scriptsFor = (page) => [piecesJs, motionJs, page === 'story' ? storyJs : ''].filter(Boolean);
+const hasRows = (page) => /class="rows"/.test(content[page] ?? '');
+const scriptsFor = (page) => [piecesJs, motionJs, page === 'story' ? storyJs : '', hasRows(page) ? sheetJs : ''].filter(Boolean);
 
 for (const d of directions) {
   const css = await read('directions', `${d.id}.css`);
@@ -79,6 +84,7 @@ for (const d of directions) {
   d.grammar = `@layer direction {\n${css}\n}`;
 }
 const pieces = `@layer pieces {\n${piecesCss}\n${motionCss}\n${storyCss}\n}`;
+const piecesAndSheet = sheetCss ? `${pieces}\n@layer pieces {\n${sheetCss}\n}` : pieces;
 
 /** The same document shape the explorer builds at run time (explorer.js). */
 function specimen(d, page) {
@@ -90,7 +96,7 @@ function specimen(d, page) {
 <title>${pages[page].title} · ${d.name}</title>
 <style>${fontFaceCss(fonts, d.fonts)}</style>
 <style>${d.css}</style>
-<style>${pieces}</style>
+<style>${hasRows(page) ? piecesAndSheet : pieces}</style>
 <style>${d.grammar}</style>
 </head>
 <body>
@@ -147,7 +153,7 @@ await writeFile(path.join(ROOT, 'dist', 'showcase-artifact.html'), framed);
    direction with more attributes on its root, such as a level of motion. A
    round can name its own pages, and attributes that one page adds. */
 const pageData = (id, attrs) => ({ id, ...pages[id], colourway: COLOURWAY[id], html: content[id], ...(attrs ? { attrs } : {}) });
-for (const file of ['round2.json', 'round3.json']) {
+for (const file of ['round2.json', 'round3.json', 'round4.json']) {
   const text = await optional(file);
   if (!text) continue;
   const round = JSON.parse(text);
@@ -160,6 +166,7 @@ for (const file of ['round2.json', 'round3.json']) {
     pieces: data.pieces,
     ...(data.motion ? { motion: data.motion } : {}),
     ...(storyJs && ids.includes('story') ? { story: { js: storyJs } } : {}),
+    ...(sheetJs && round.sheet ? { sheet: { js: sheetJs }, pieces: { ...data.pieces, css: strip(piecesAndSheet) } } : {}),
     fonts: Object.fromEntries(Object.entries(data.fonts).filter(([f]) => base.fonts.includes(f))),
   };
   const roundParts = { ...parts, data: JSON.stringify(roundData).replace(/</g, '\\u003c') };

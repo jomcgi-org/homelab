@@ -93,6 +93,9 @@ Colour roles are in `seed-tokens.json` (`roles` explains each). Emit them as
 `--on-action`, `--select`, `--focus`, `--inverse`, `--on-inverse`,
 `--on-inverse2`, `--highlight`, `--on-highlight`. Theme switch:
 `:root[data-theme="light"|"dark"]`, default from `prefers-color-scheme`.
+The pipeline adds derived roles: the three tints (`--tint-focal`,
+`--tint-comparison`, `--tint-third`), and `--overprint` in a direction that
+sets `overprint` in the seed (`tools/README.md` "Overprint").
 
 Structure tokens, set per direction in block 1 of its CSS file:
 
@@ -553,10 +556,11 @@ Ink, Manual and Broadsheet follow their briefs.
 - **Marks (round three, each behind a switch on the root).**
   `data-marks="marker"` gives the key numbers of the claim a wash of the
   focal tint, as a walker marks a route. `data-marks="overprint"` draws two
-  series that share a column as tints with a 1 px outline. The bars overlap
-  by 42% and the tints mix. In the dark theme the focal series lies in front.
+  series that share a column at full strength. The bars overlap by 42%, and
+  the part that they share has the `overprint` colour of the tokens: the hue
+  between the two inks, darker than both. No blend mode is in use.
   `data-colours="project"` lets a page take its listed colourway from
-  `data-colourway`. D17 of the plan decides which marks stay.
+  `data-colourway`. Joe took all three on 2026-12-23 (D17 of the plan).
 - **Never.** A pattern under data, a texture under body text, a compass
   rose, a fake fold.
 

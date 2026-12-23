@@ -41,3 +41,7 @@ To change a colour, edit the seed file and run the four commands. Do not edit `t
 ## Colourways
 
 A direction can list `colourways` in the seed: each one replaces the data hues. Plate has no hues of its own, so its views are its four colourways. A direction that also sets `colourwaysWhen` keeps its own hues as the base view. Its stylesheet applies a colourway only where the root also matches that selector. Survey uses `[data-colours="project"]`.
+
+## Overprint
+
+A direction that sets `"overprint": true` in the seed gets one more derived role, `overprint`. It is the colour of two data inks printed one over the other: the hue half way between `focal` and `comparison` on the shorter arc, at chroma 0.22 or the most that sRGB holds. Its OKLCH lightness is 0.13 under the darker ink in the light theme and 0.15 under it in the dark theme. The numbers are `OVERPRINT` in `checks.mjs`. Gate 12 needs an OKLab distance of 0.10 from each ink under every vision type. It also reports the distance to `third` and the contrast on the surface. Survey sets it, for the part of a column that two series share.

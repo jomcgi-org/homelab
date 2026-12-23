@@ -345,32 +345,18 @@
   }
 }
 
-/* overprint: two series that share a column are tints with a fine outline,
-   and the tints print over each other. */
+/* overprint: two series that share a column print one over the other at
+   full strength. The part that they share has the overprint colour: the hue
+   between the two inks, darker than both. The token rule makes it. */
 [data-direction="survey"][data-marks~="overprint"] {
   --chart-pair-overlap: 0.42;
-  --chart-blend: multiply;
-  .chart-plot { isolation: isolate; }
-  .chart[data-type="paired"] .bar { stroke-width: 1px; }
-  .chart[data-type="paired"] .bar[data-role="focal"] { fill: color-mix(in oklab, var(--focal) 66%, var(--surface)); stroke: var(--focal); }
-  .chart[data-type="paired"] .bar[data-role="comparison"] { fill: color-mix(in oklab, var(--comparison) 36%, var(--surface)); stroke: var(--comparison); }
+  .bar[data-role="both"] { fill: var(--overprint); }
 }
 
-/* At night ink cannot darken the sheet. The focal series lies in front, and
-   the other shows through it. */
+/* At night the wash is a little stronger. */
 [data-direction="survey"][data-theme="dark"][data-marks~="marker"] { --mark: color-mix(in oklab, var(--focal) 30%, var(--surface)); }
-[data-direction="survey"][data-theme="dark"][data-marks~="overprint"] {
-  --chart-blend: normal;
-  .chart[data-type="paired"] .bar[data-role="focal"] { fill: var(--focal); fill-opacity: 0.88; }
-  .chart[data-type="paired"] .bar[data-role="comparison"] { fill: color-mix(in oklab, var(--comparison) 50%, var(--surface)); }
-}
 @media (prefers-color-scheme: dark) {
   [data-direction="survey"]:not([data-theme])[data-marks~="marker"] { --mark: color-mix(in oklab, var(--focal) 30%, var(--surface)); }
-  [data-direction="survey"]:not([data-theme])[data-marks~="overprint"] {
-    --chart-blend: normal;
-    .chart[data-type="paired"] .bar[data-role="focal"] { fill: var(--focal); fill-opacity: 0.88; }
-    .chart[data-type="paired"] .bar[data-role="comparison"] { fill: color-mix(in oklab, var(--comparison) 50%, var(--surface)); }
-  }
 }
 
 /* Block 5: story grammar. The steps are the route of block 2, on one sheet. */

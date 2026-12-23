@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { contrast, distance } from "./colour.mjs";
-import { check, THEMES, tintsOf, viewsOf } from "./checks.mjs";
+import { check, overprintOf, THEMES, tintsOf, viewsOf } from "./checks.mjs";
 import { nearest as search, textOn, withRole } from "./search.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -76,8 +76,9 @@ function solveDirection(id, d) {
   };
   for (const theme of THEMES) repairText(theme, cur[theme], (role, hex, why) => set(theme, role, hex, why));
 
+  const derived = (roles, theme) => ({ ...tintsOf(roles), ...(d.overprint && { overprint: overprintOf(roles, theme) }) });
   const out = { ...d };
-  for (const theme of THEMES) out[theme] = { ...cur[theme], ...tintsOf(cur[theme]) };
+  for (const theme of THEMES) out[theme] = { ...cur[theme], ...derived(cur[theme], theme) };
   if (d.colourways) {
     out.colourways = {};
     for (const [name, c] of Object.entries(d.colourways)) {
@@ -89,7 +90,7 @@ function solveDirection(id, d) {
           roles[role] = hex;
         });
         const { onFocal, onComparison, onThird } = roles;
-        out.colourways[name][theme] = { ...c[theme], onFocal, onComparison, onThird, ...tintsOf(roles) };
+        out.colourways[name][theme] = { ...c[theme], onFocal, onComparison, onThird, ...derived(roles, theme) };
       }
     }
   }
@@ -108,6 +109,7 @@ const next = {
     tintFocal: "focal at 8% over ground; a ground for text",
     tintComparison: "comparison at 8% over ground; a ground for text",
     tintThird: "third at 8% over ground; a ground for text",
+    overprint: "focal and comparison printed one over the other: the hue between them, darker than both; the fill of the part of a column that the two series share. Only in a direction that sets overprint",
   },
   directions: Object.fromEntries(Object.entries(seed.directions).map(([id, d]) => [id, solveDirection(id, d)])),
 };
