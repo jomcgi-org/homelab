@@ -52,13 +52,15 @@ groups:
           graph: 'sum by (pod) (rate(api_s3_error_counter{job="garage", status_code=~"5..", pod={{ printf "%q" $labels.pod }}}[5m]))'
           threshold: "0.05"
           runbook: "https://factory-runbooks.jomcgi.dev/GarageS3ServerErrors"
-      # The root filesystem of every node is an LVM volume. k3s keeps
-      # containerd, the kubelet directory and the local-path volumes there,
-      # because projects/home-cluster/nodes/k3s-config.yaml sets no other data
-      # directory. cAdvisor also reports it as overlay_* devices, but only for
-      # the container mounts that exist when the kubelet starts. Those series
-      # end with their containers, and a node that has just booted has none.
-      # On 2026-12-19 two nodes lost them all, and so these two alerts.
+      # The root filesystem is an LVM volume on the servers, and a partition of
+      # the disk on the workers. The boot partitions are smaller than 20 GB. k3s
+      # keeps containerd, the kubelet directory and the local-path volumes on
+      # the root filesystem, because no k3s configuration in
+      # projects/home-cluster/nodes sets a data directory. cAdvisor also reports
+      # it as overlay_* devices, but only for the container mounts that exist
+      # when the kubelet starts. Those series end with their containers, and a
+      # node that has just booted has none. On 2026-12-19 two nodes lost them
+      # all, and so these two alerts.
       # cAdvisor divides used bytes by all blocks. `df` divides them by the
       # blocks that ext4 does not reserve for root (5%), so `df` reads about 4
       # points higher. Dividing by 0.95 gives the `df` value that a person
@@ -66,8 +68,8 @@ groups:
       - record: node:root_filesystem_usage:ratio
         expr: |
           max by (node) (
-            container_fs_usage_bytes{job="kubelet-cadvisor", id="/", device=~"/dev/mapper/.+"}
-              / container_fs_limit_bytes{job="kubelet-cadvisor", id="/", device=~"/dev/mapper/.+"}
+            container_fs_usage_bytes{job="kubelet-cadvisor", id="/", device=~"/dev/(mapper/|nvme|sd).+"}
+              / (container_fs_limit_bytes{job="kubelet-cadvisor", id="/", device=~"/dev/(mapper/|nvme|sd).+"} > 20e9)
           ) / 0.95
       # Without that series, NodeDiskFilling and NodeDiskCritical match
       # nothing and stay silent. NodeNotReady covers a node that is down, so
