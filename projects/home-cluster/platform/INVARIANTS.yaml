@@ -146,7 +146,7 @@ invariants:
   test: //projects/home-cluster/platform/prometheus/resources:rules_test
   state: live
 - id: PLAT-19
-  statement: The CNPG retention alert fires after one hour above three days of backup age for temporal-db or five days for factory-db and authentik-pg.
+  statement: The CNPG retention alert fires after one hour above five days of backup age for factory-db, temporal-db, authentik-pg or grimoire.
   mechanism:
   - projects/home-cluster/platform/prometheus/resources/rules/home-cluster/cnpg-backups.yml
   test: //projects/home-cluster/platform/prometheus/resources:rules_test
