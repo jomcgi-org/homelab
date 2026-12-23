@@ -33,6 +33,8 @@ py_test(
         "test.EstimatedMemory": "4GB",
         "test.EstimatedCPU": "2",
     },
+    # Custom container-image is not offered by the single-image NativeLink worker pool.
+    tags = ["no-nativelink"],
     deps = [
         "@pip//pytest",
         "@pip//pyyaml",
@@ -54,6 +56,8 @@ py_test(
         "test.EstimatedMemory": "4GB",
         "test.EstimatedCPU": "2",
     },
+    # Custom container-image is not offered by the single-image NativeLink worker pool.
+    tags = ["no-nativelink"],
     deps = ["@pip//pytest"],
 )
 
