@@ -437,3 +437,12 @@ def test_every_measurement_ends_at_until_and_counts_all_repos(api, tmp_path, com
         assert snapshot["captured_at"] == "2026-12-23T04:30:15Z"
         assert snapshot["totals"]["download_bytes"] == 300
         assert snapshot["totals"]["invocations"] == 2
+
+
+def test_a_snapshot_records_an_incomplete_search(api, tmp_path):
+    argv = ["snapshot", "--group-id", "GR1", "--until", "2026-12-13"]
+    argv += ["--out-dir", str(tmp_path)]
+    assert bb_usage.main(argv) == 0
+    assert bb_usage.main([*argv, "--max-invocations", "1"]) == 0
+    snapshots = [json.loads(p.read_text()) for p in bb_usage._snapshot_files(tmp_path)]
+    assert [snapshot["truncated"] for snapshot in snapshots] == [False, True]
