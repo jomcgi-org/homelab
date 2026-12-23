@@ -14,7 +14,7 @@
 | `NodePIDPressure` | A node reports PIDPressure for 5 min (warning). Check process counts on the node and its pods. |
 | `ClaudeScratchCleanupFailed` | Inspect the failed run with `journalctl -u claude-scratch-gc.service`. Correct the reported error and verify that the failure gauge returns to zero after the next run. |
 | `NodeMemoryHigh` | A node has a working set above 90% of machine memory for 30 min (warning). Inspect the largest pod working sets. |
-| `NodeIOStalled` | All runnable work on the node waits for IO for over 20% of wall time (two-minute rate sustained for five minutes). |
+| `NodeIOStalled` | All runnable work on the node waits for IO for over 20% of wall time (two-minute rate sustained for five minutes). The worker nodes are left out: CI keeps their disks busy, and they have no etcd. |
 
 For `NodeIOStalled`, compare the full and some counters on the host in
 `/proc/pressure/io` with the root cgroup's stalled and waiting series from
