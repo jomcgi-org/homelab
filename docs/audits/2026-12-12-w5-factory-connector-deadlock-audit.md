@@ -1,5 +1,7 @@
 # Connector dispatch liveness audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `357f0f2b22`](https://github.com/jomcgi-org/homelab/blob/357f0f2b2299a833ad1a1d619d8d46dc2acc21e9/docs/audits/2026-12-12-w5-factory-connector-deadlock-audit.md)._
+
 Source revision `1da6ca07e4310153f2330b17a57040386ecd9df1`. Findings describe reachable behavior in the repository. Incident frequency and production recovery latency are unverified.
 
 ## Which resource is full?

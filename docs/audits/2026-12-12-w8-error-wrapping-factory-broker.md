@@ -1,5 +1,7 @@
 # Factory broker error boundaries
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `a9c69256f6`](https://github.com/jomcgi-org/homelab/blob/a9c69256f6c3d138fedb5911c98d0c89043bcde8/docs/audits/2026-12-12-w8-error-wrapping-factory-broker.md)._
+
 Source snapshot `15cab9f2d9594bd45b32e8f6a668b368f22cd896`. The test references below describe assertions in source. Runtime results and the contents of deployed logs were outside this review.
 
 ## Findings and verification priorities

@@ -1,5 +1,7 @@
 # Factory-public publication and freshness audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `86b12efda2`](https://github.com/jomcgi-org/homelab/blob/86b12efda2aaa8c10a421e93c6c42afd66b42f7f/docs/audits/2026-12-12-w4-factory-public-surface.md)._
+
 Source snapshot `368dd20570d5830e3776023ab16ff28082aaef4b`. Findings describe configured behavior. Live credential scope, latency and bucket contents are unverified.
 
 ## Public readers fetch a projected document through two scheduled jobs

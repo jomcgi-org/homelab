@@ -1,5 +1,7 @@
 # Recovery across the t3-ate bridge
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `3b1c59c597`](https://github.com/jomcgi-org/homelab/blob/3b1c59c59757ba8fc9576eef83bb38bf7cdfa21d/docs/audits/2026-12-12-w4-t3-ate-bridge-protocol.md)._
+
 Source revision `c3bf5b2aae2e2c58e9a88515a11e73db412f1944`. Findings are inferred failure modes, with estimated impact and implementation effort.
 
 ## A prompt crosses the bridge before the agent accepts it

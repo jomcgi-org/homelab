@@ -1,5 +1,7 @@
 # Hindsight memory recovery and Discord sync
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `54138b6517`](https://github.com/jomcgi-org/homelab/blob/54138b65178ace1e33b14d362902b65c071da314/docs/audits/2026-12-12-w4-hindsight-memory-recovery.md)._
+
 ## Where a Discord restore crosses storage boundaries
 
 A retained image needs a database record and the corresponding object bytes. The acceptance probe derives the object key from the bank, document and SHA-256, compares the stored PNG byte for byte, then recalls a code visible only in its pixels. Its input is generated during the probe. [image_probe.py L32–75](../../projects/hindsight-discord/validation/image_probe.py#L32-L75)

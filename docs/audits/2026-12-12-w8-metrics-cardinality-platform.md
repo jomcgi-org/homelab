@@ -1,5 +1,7 @@
 # Platform metrics cardinality audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `5df86f1f1f`](https://github.com/jomcgi-org/homelab/blob/5df86f1f1f714ddca46d3d18a16f3e0102df0f7e/docs/audits/2026-12-12-w8-metrics-cardinality-platform.md)._
+
 Source revision `15cab9f2d9594bd45b32e8f6a668b368f22cd896`. The server evaluates every 30 seconds, reads a mounted rule glob and sends alerts to Alertmanager. Four Kustomize components populate the rule ConfigMap. The staged scrape group has a separate test target outside those components. [prometheus.yml L7–22](../../projects/home-cluster/platform/prometheus/resources/prometheus.yml#L7-L22) · [kustomization.yaml L23–29](../../projects/home-cluster/platform/prometheus/resources/kustomization.yaml#L23-L29) · [kustomization.yaml L56–60](../../projects/home-cluster/platform/prometheus/resources/kustomization.yaml#L56-L60) · [BUILD L23–48](../../projects/home-cluster/platform/prometheus/resources/BUILD#L23-L48)
 
 ## Scrape inventory

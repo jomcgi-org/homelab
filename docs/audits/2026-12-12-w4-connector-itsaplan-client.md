@@ -1,5 +1,7 @@
 # Itsaplan connector client reliability audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `95308e544a`](https://github.com/jomcgi-org/homelab/blob/95308e544a0a1da0e97520684ce8f4b99f7fb02c/docs/audits/2026-12-12-w4-connector-itsaplan-client.md)._
+
 Source snapshot `94433a38f5f88e6925e9d868ac56124d182bdf2c`. Impact and effort below are engineering estimates. The evidence describes repository behavior, without an estimate of production incident frequency.
 
 ## Request and identity boundaries

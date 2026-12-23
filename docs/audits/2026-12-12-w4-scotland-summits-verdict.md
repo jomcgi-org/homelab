@@ -1,5 +1,7 @@
 # Summit evidence and walk verdicts
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `00a2e701c8`](https://github.com/jomcgi-org/homelab/blob/00a2e701c8405e5bc195566083d6ca11fc0c0d10/docs/audits/2026-12-12-w4-scotland-summits-verdict.md)._
+
 Reviewed revision `2eea10b850e38c35ec6b30f9c82e0fdec6de2feb`. Findings describe the source and deployment values at that revision. Live coverage and failure rates are unverified.
 
 ## Where UKV can change a walk check

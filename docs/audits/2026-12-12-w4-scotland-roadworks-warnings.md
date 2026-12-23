@@ -1,5 +1,7 @@
 # Scotland roadworks and regional weather warnings
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `f70b959281`](https://github.com/jomcgi-org/homelab/blob/f70b95928195ff7b4763818f6c4547c583b7af48/docs/audits/2026-12-12-w4-scotland-roadworks-warnings.md)._
+
 ## Two snapshot feeds reach the same request with different consequences
 
 ```mermaid

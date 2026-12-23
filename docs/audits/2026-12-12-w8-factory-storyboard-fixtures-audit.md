@@ -1,5 +1,7 @@
 # Factory storyboard v1 audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `16ff8c3bb8`](https://github.com/jomcgi-org/homelab/blob/16ff8c3bb8c5fec268f98c1531f2796a0cbaefc5/docs/audits/2026-12-12-w8-factory-storyboard-fixtures-audit.md)._
+
 ## Contract and fixture coverage
 
 Draft 7 validates every fixture. A separate traversal checks exact byte hashes, object uniqueness, kind and agreement between the manifest key and payload identity. The browser interprets a subset of Draft 7 and rejects unknown keywords. [projects/factory-storyboard/schema_test.py:21](../../projects/factory-storyboard/schema_test.py#L21), [projects/factory-storyboard/schema_test.py:34](../../projects/factory-storyboard/schema_test.py#L34), [projects/factory-storyboard/schema_test.py:47](../../projects/factory-storyboard/schema_test.py#L47), [projects/factory-storyboard/schema/validate.ts:44](../../projects/factory-storyboard/schema/validate.ts#L44).

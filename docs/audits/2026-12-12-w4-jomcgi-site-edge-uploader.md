@@ -1,5 +1,7 @@
 # Publishing assets and reconciling the jomcgi.dev edge
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `150ff6fc28`](https://github.com/jomcgi-org/homelab/blob/150ff6fc2883b705dea7ade0c4bcaa8ac552de76/docs/audits/2026-12-12-w4-jomcgi-site-edge-uploader.md)._
+
 Reviewed revision `2eea10b850e38c35ec6b30f9c82e0fdec6de2feb`. Findings describe possible outcomes of the checked-in configuration. Frequency and production impact are unmeasured.
 
 ## Routes select an assets-only Worker after the release publishes

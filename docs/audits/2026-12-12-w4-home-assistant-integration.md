@@ -1,5 +1,7 @@
 # Home Assistant integration audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `6848683694`](https://github.com/jomcgi-org/homelab/blob/68486836940f28ba211d1fff7d0cba022931a4c4/docs/audits/2026-12-12-w4-home-assistant-integration.md)._
+
 Source revision `368dd20570d5830e3776023ab16ff28082aaef4b`, 12 December 2026. This review describes desired state. Live login, radio connectivity and recovery from Garage were unverified.
 
 ## Two paths reach Home Assistant, only one traverses the edge

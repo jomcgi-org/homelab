@@ -1,5 +1,7 @@
 # Connector status projections
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `04a0c167fe`](https://github.com/jomcgi-org/homelab/blob/04a0c167fe51367c500b8899b57fa578fc4dba7e/docs/audits/2026-12-12-w4-connector-status-projections.md)._
+
 ## Request path
 
 **Visitors read one cached snapshot while the writer refreshes it independently.** The writer constructs a dedicated journaled HTTP client, installs the optional GitHub reader when the broker is configured, and starts the handler under the writer context. The status listener sets header, write and idle timeouts of 5, 35 and 30 seconds. [cmd/connector/main.go L648–669](../../projects/factory/connector/cmd/connector/main.go#L648-L669) [cmd/connector/main.go L695–708](../../projects/factory/connector/cmd/connector/main.go#L695-L708) [cmd/connector/main.go L718–732](../../projects/factory/connector/cmd/connector/main.go#L718-L732)

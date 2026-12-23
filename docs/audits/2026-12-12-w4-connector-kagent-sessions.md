@@ -1,5 +1,7 @@
 # Connector session lifecycle audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `30ad17b360`](https://github.com/jomcgi-org/homelab/blob/30ad17b3605f566369ee6dbc6ddb351888e8f1a3/docs/audits/2026-12-12-w4-connector-kagent-sessions.md)._
+
 Source snapshot `80a67f544ad2672974d4539b9e68e3fe4e677f4d`. Findings describe reachable paths and proposed tests. Impact and effort are engineering estimates.
 
 ## A verified revision gates the first message

@@ -1,5 +1,7 @@
 # gVisor fork isolation and child cleanup
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `2ecea896d8`](https://github.com/jomcgi-org/homelab/blob/2ecea896d8570e19e7dd4c9f03c6700c5effb0b2/docs/audits/2026-12-12-w5-substrate-gvisor-fork-security.md)._
+
 Source review at `d472c63711c2929d586cea807638a1de731c42c3`. Historical observations below are attributed to the repository runbook. Current cluster behavior and the internals of the packaged runtime were not independently verified.
 
 ## What crosses the checkpoint

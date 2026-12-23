@@ -1,5 +1,7 @@
 # Secret rotation map
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `a9c69256f6`](https://github.com/jomcgi-org/homelab/blob/a9c69256f6c3d138fedb5911c98d0c89043bcde8/docs/audits/2026-12-12-w5-homelab-secret-rotation-map.md)._
+
 Source snapshot `0e420850ad7681d3f435efabc7864f6be2d45a66`. This is a desired-state audit. Live object presence, credential validity, reconciliation latency and uninterrupted service were unverified.
 
 ## Factory deploy-overlay inventory

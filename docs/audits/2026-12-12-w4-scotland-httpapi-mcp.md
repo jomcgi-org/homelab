@@ -1,5 +1,7 @@
 # Scotland connector HTTP and MCP reliability audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `309f6e8905`](https://github.com/jomcgi-org/homelab/blob/309f6e8905074f67f01f922e2d7f61a4e08305c6/docs/audits/2026-12-12-w4-scotland-httpapi-mcp.md)._
+
 Source snapshot `2eea10b850e38c35ec6b30f9c82e0fdec6de2feb`. The limits below describe repository configuration. Live enforcement and traffic volumes are unverified.
 
 ## Two transports share one forecast service

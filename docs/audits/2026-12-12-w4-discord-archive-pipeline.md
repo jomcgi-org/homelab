@@ -1,5 +1,7 @@
 # Discord archive reliability audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `e075128dfc`](https://github.com/jomcgi-org/homelab/blob/e075128dfc629f58e36593ca48a5a78a98ec154d/docs/audits/2026-12-12-w4-discord-archive-pipeline.md)._
+
 ## Two writers share one message table
 
 A gateway dispatch waits in memory for a writer. A history page goes directly to the store while the importer walks backward through a channel. Both can write the same message ID. The conflict predicate keeps a tombstone final and rejects a snapshot older than the stored edit. [Gateway admission and queue](../../projects/factory/discord/archive.go#L169-L230), [page writer](../../projects/factory/discord/archive.go#L329-L362), [conflict predicate](../../projects/factory/discord/archive/store.go#L202-L224).

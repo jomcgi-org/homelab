@@ -1,5 +1,7 @@
 # Factory connector invariant audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `c84e36f0f2`](https://github.com/jomcgi-org/homelab/blob/c84e36f0f216a630a2396f4b51399e755fc11bf0/docs/audits/2026-12-12-w8-invariants-factory-connector.md)._
+
 Source revision `965d8e8c73efded1601ca30db530e76083372340`. Reproduce the inventory with `git grep -nE 'FACT-[0-9]+' HEAD -- projects/factory/connector`. The entries below identify each marker, including markers in tests. Coverage describes assertions inspected in source.
 
 ### Delivery decisions

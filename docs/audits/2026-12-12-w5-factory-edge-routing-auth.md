@@ -1,5 +1,7 @@
 # Factory edge routing and authentication
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `da77338dc3`](https://github.com/jomcgi-org/homelab/blob/da77338dc3390240ffc3f1e221bc45045a12ec77/docs/audits/2026-12-12-w5-factory-edge-routing-auth.md)._
+
 Reviewed revision `d472c63711c2929d586cea807638a1de731c42c3`. Deployment health, Cloudflare account policy order and observed traffic volumes are unverified.
 
 ## Publication and availability

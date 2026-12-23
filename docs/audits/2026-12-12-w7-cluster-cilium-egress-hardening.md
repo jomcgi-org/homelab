@@ -1,5 +1,7 @@
 # Closing the gap between endpoint isolation and DNS isolation
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `5df86f1f1f`](https://github.com/jomcgi-org/homelab/blob/5df86f1f1f714ddca46d3d18a16f3e0102df0f7e/docs/audits/2026-12-12-w7-cluster-cilium-egress-hardening.md)._
+
 Design against revision `5757f18e79cd3ac2f9bf078a15c660136f42aeb1`. The acceptance gates below are proposed. Applied policy revisions, endpoint coverage and packet verdicts are unverified.
 
 ## Where a DNS request crosses policy boundaries

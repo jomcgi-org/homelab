@@ -1,5 +1,7 @@
 # Core service alert coverage, 12 December 2026
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `39c921e57f`](https://github.com/jomcgi-org/homelab/blob/39c921e57f7add998fe73ba21c836162d4fc771c/docs/audits/2026-12-12-w5-homelab-slo-alert-coverage.md)._
+
 Source snapshot `dc051a103d772a13e7907bec1d40b9e7dcde52a9`. The findings below describe configuration and hypothetical failure scenarios. Production SLO targets, traffic baselines and end-to-end notification receipt are unverified.
 
 ## What an operator can detect

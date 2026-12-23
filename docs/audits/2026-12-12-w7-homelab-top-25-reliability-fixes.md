@@ -1,5 +1,7 @@
 # Which 25 reliability and security fixes should land first?
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `16ff8c3bb8`](https://github.com/jomcgi-org/homelab/blob/16ff8c3bb8c5fec268f98c1531f2796a0cbaefc5/docs/audits/2026-12-12-w7-homelab-top-25-reliability-fixes.md)._
+
 The proposed order favors a local guard, deadline or regression fixture over a subsystem replacement. Within that effort band, credential disclosure and irreversible writes come first, followed by shared control-plane stalls, recovery evidence, and service-local failures. Rank expresses engineering judgment. Production frequency, recovery times and staffing estimates are unverified.
 
 ## How overlapping findings affected the order

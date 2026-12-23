@@ -1,5 +1,7 @@
 # Inference serving stack
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `ad4ac3eddf`](https://github.com/jomcgi-org/homelab/blob/ad4ac3eddfca5b80d69c690ba56832f806229cb8/docs/audits/2026-12-12-w4-inference-serving-stack.md)._
+
 ## Grimoire campaign wiring and intended request path
 
 ```mermaid

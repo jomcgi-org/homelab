@@ -1,5 +1,7 @@
 # Scotland connector scheduled work, 2026-12-12
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `16ff8c3bb8`](https://github.com/jomcgi-org/homelab/blob/16ff8c3bb8c5fec268f98c1531f2796a0cbaefc5/docs/audits/2026-12-12-w8-scotland-cron-schedules-audit.md)._
+
 ## Which job runs
 
 The chart has one scheduled workload, the release-scoped warnings producer. It executes one collection and publication per invocation. The chart test selects exactly one CronJob in both enabled configurations. Its disabled cases require zero CronJobs. See [chart/templates/warnings-producer.yaml:1-12](../../projects/scotland-connector/chart/templates/warnings-producer.yaml#L1-L12), [chart/templates/warnings-producer.yaml:33-49](../../projects/scotland-connector/chart/templates/warnings-producer.yaml#L33-L49), [cmd/warnings-producer/main.go:97-131](../../projects/scotland-connector/cmd/warnings-producer/main.go#L97-L131) and [chart/chart_posture_test.py:432-468](../../projects/scotland-connector/chart/chart_posture_test.py#L432-L468).

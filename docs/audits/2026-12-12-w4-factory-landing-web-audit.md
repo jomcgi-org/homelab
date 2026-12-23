@@ -1,5 +1,7 @@
 # Factory landing web audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `130c75d440`](https://github.com/jomcgi-org/homelab/blob/130c75d4408684387cba5851322749b041a56544/docs/audits/2026-12-12-w4-factory-landing-web-audit.md)._
+
 Source revision `368dd20570d5830e3776023ab16ff28082aaef4b`. File references are relative to `projects/factory-landing/`. Impact and effort are estimates. Production latency, transfer sizes and assistive technology behavior are unmeasured.
 
 ## How the browser reaches the operator tools

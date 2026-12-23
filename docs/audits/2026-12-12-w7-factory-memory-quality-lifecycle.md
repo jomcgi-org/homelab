@@ -1,5 +1,7 @@
 # Factory memory quality from lesson submission to retirement
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `a9c69256f6`](https://github.com/jomcgi-org/homelab/blob/a9c69256f6c3d138fedb5911c98d0c89043bcde8/docs/audits/2026-12-12-w7-factory-memory-quality-lifecycle.md)._
+
 A merged head establishes which revision produced a lesson. Its continued accuracy depends on what changed afterward. The connector selects a staged lesson by repository, work item and merged head, while the auditor selects world and experience facts by creation time and agent trust. A merged lesson can therefore outlive its evidence without entering the daily audit. [delivery.go L4048–4082](../../projects/factory/connector/dispatch/delivery.go#L4048-L4082) [bindings.py L173–204](../../projects/hindsight/resources/bindings.py#L173-L204)
 
 ## Where does provenance enter the recall path?

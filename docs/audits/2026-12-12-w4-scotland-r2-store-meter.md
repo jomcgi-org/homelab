@@ -1,5 +1,7 @@
 # Scotland connector storage and metering audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `febb74abe2`](https://github.com/jomcgi-org/homelab/blob/febb74abe26a188bc43377ad0bc2dd0a3d57dcb4/docs/audits/2026-12-12-w4-scotland-r2-store-meter.md)._
+
 ## How a forecast becomes visible
 
 **Readers can keep serving one generation while the writer prepares another.** The forecast writer uploads named payloads before handing the index to the retention publisher. The reader verifies the selected bytes, parses the sites and history together, then replaces one atomic pointer. [cmd/stars-forecast/main.go L535–568](../../projects/scotland-connector/cmd/stars-forecast/main.go#L535-L568) [internal/r2/retention.go L120–129](../../projects/scotland-connector/internal/r2/retention.go#L120-L129) [internal/store/store.go L133–161](../../projects/scotland-connector/internal/store/store.go#L133-L161) [internal/store/store.go L185–217](../../projects/scotland-connector/internal/store/store.go#L185-L217)

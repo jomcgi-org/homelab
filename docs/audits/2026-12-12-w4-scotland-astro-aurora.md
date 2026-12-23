@@ -1,5 +1,7 @@
 # Scotland astronomy and aurora reliability audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `749ba27b61`](https://github.com/jomcgi-org/homelab/blob/749ba27b61524990c119650219c1e9a774462819/docs/audits/2026-12-12-w4-scotland-astro-aurora.md)._
+
 Source review at `2eea10b850e38c35ec6b30f9c82e0fdec6de2feb`. Impact and effort below are engineering estimates. Live publication, source freshness and forecast accuracy were not measured.
 
 ## How an observation reaches a verdict

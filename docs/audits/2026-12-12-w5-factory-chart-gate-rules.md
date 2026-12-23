@@ -1,5 +1,7 @@
 # Factory chart human-review gate
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `4d9e26927d`](https://github.com/jomcgi-org/homelab/blob/4d9e26927d4e6ed672c3919c511fe0b1d52fe4e2/docs/audits/2026-12-12-w5-factory-chart-gate-rules.md)._
+
 Source revision `d472c63711c2929d586cea807638a1de731c42c3`. This review follows a proposed chart change from Helm inputs through configuration comparison to the human approval decision. The findings concern regression coverage. Production enforcement and external branch protection were not verified.
 
 ## Where the decision is made

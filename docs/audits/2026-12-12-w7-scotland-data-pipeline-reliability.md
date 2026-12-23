@@ -1,5 +1,7 @@
 # Scotland connector reliability at the point of use
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `16ff8c3bb8`](https://github.com/jomcgi-org/homelab/blob/16ff8c3bb8c5fec268f98c1531f2796a0cbaefc5/docs/audits/2026-12-12-w7-scotland-data-pipeline-reliability.md)._
+
 A successful refresh answers “could this replica read the object?” The operational question is “does the answer still have evidence for this place and time?” Stars can advance its last-check clock on an unchanged manifest, and response metadata combines dataset-level fetch times. A region in a newly written warning object can already lack coverage. Measure the evidence used in the answer at the time a client can consume it. [store.go 114–162](../../projects/scotland-connector/internal/store/store.go#L114-L162) [connector.go 242–273](../../projects/scotland-connector/internal/connector/connector.go#L242-L273) [producer.go 139–179](../../projects/scotland-connector/internal/warnings/producer.go#L139-L179)
 
 ## Where publication can succeed before readers see fresh evidence

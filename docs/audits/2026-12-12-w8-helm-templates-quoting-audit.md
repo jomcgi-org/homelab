@@ -1,5 +1,7 @@
 # Factory Helm template audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `a9c69256f6`](https://github.com/jomcgi-org/homelab/blob/a9c69256f6c3d138fedb5911c98d0c89043bcde8/docs/audits/2026-12-12-w8-helm-templates-quoting-audit.md)._
+
 Checkout `15cab9f2d9594bd45b32e8f6a668b368f22cd896`. Chart tests distinguish packaged defaults with storage supplied from deployment values. YAML parsing in the shared render helper exercises the resulting documents. [chart_test.py L24–60](../../projects/factory/chart/chart_test.py#L24-L60) · [render_helper.py L1–20](../../projects/factory/chart/render_helper.py#L1-L20)
 
 ## Findings and verification criteria

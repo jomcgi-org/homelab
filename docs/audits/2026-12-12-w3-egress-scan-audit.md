@@ -1,5 +1,7 @@
 # Substrate egress scan audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `eb03a785e7`](https://github.com/jomcgi-org/homelab/blob/eb03a785e7173b7cde862d31348503a9e7ec24b4/docs/audits/2026-12-12-w3-egress-scan-audit.md)._
+
 The gateway requests a verdict for selected destinations. The scanner checks a complete HTTP request against one detector. This review covers the configuration on main at efa383f3a4d817335019752f42e8ab66e666e467. Production latency and rollout state are unverified.
 
 ```mermaid

@@ -1,5 +1,7 @@
 # Hindsight agents, retention and database wiring
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `a9c69256f6`](https://github.com/jomcgi-org/homelab/blob/a9c69256f6c3d138fedb5911c98d0c89043bcde8/docs/audits/2026-12-12-w8-hindsight-agents-config-audit.md)._
+
 Source review at `d2f2d6e718d9dc1ba36ecd61a585feb16348dbd5`. The service reviewed here is the factory memory instance. Discord has its own installation. [projects/hindsight/README.md:3-7](../../projects/hindsight/README.md#L3-L7)
 
 ## Deployment and credential inventory

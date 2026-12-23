@@ -1,5 +1,7 @@
 # When a shared operation has to be retried
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `5df86f1f1f`](https://github.com/jomcgi-org/homelab/blob/5df86f1f1f714ddca46d3d18a16f3e0102df0f7e/docs/audits/2026-12-12-w4-shared-tokenbroker-lib.md)._
+
 ## Token issuance and durable state
 
 Where does a refresh result become safe for another caller to use? The factory grant manager constructs the broker with its provider adapter. The diagram follows a rotation, including the path where storage cannot confirm it. [manager.go L108–120](../../projects/factory/broker/grant/manager.go#L108-L120) [broker.go L183–218](../../projects/shared/go/tokenbroker/broker/broker.go#L183-L218) [broker.go L321–391](../../projects/shared/go/tokenbroker/broker/broker.go#L321-L391)

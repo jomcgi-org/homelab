@@ -1,5 +1,7 @@
 # Scotland connector object publication and HTTP cache audit
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `16ff8c3bb8`](https://github.com/jomcgi-org/homelab/blob/16ff8c3bb8c5fec268f98c1531f2796a0cbaefc5/docs/audits/2026-12-12-w8-scotland-r2-cache-headers-audit.md)._
+
 ## Scope
 
 The R2 Bazel targets contain the client, retention publisher and one test file. The HTTP targets contain the router, Aurora handler, two test files and two embedded documents. The OpenAPI document is also exported to MCP. [internal/r2/BUILD L1–17](../../projects/scotland-connector/internal/r2/BUILD#L1-L17) [internal/httpapi/BUILD L1–41](../../projects/scotland-connector/internal/httpapi/BUILD#L1-L41)

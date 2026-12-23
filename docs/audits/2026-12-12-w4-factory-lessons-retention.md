@@ -1,5 +1,7 @@
 # Factory lesson retention
 
+_The file links of this audit point to the code of its date. To follow them, open the audit [at commit `d37e30e589`](https://github.com/jomcgi-org/homelab/blob/d37e30e5899a6f2294d140bae3ff3d82a0102afd/docs/audits/2026-12-12-w4-factory-lessons-retention.md)._
+
 ## Which lessons wait for the pushed head to merge?
 
 ```mermaid
