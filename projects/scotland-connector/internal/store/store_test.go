@@ -152,7 +152,68 @@ func TestStalledConnectorSnapshotLeavesTimeForTheCappedOne(t *testing.T) {
 		if err := s.Refresh(ctx); err != nil || s.Current() == nil || len(s.Current().Sites) != 4 {
 			t.Fatal("the capped snapshot did not load", err)
 		}
+		if s.manifestTag != "" {
+			t.Fatal("the next poll does not try the full snapshot again")
+		}
 	})
+}
+
+// A generation names its full snapshot by digest. One that the connector cannot
+// use stays so, and a read costs up to 64 MiB. One that did not arrive can
+// arrive a minute later. The capped snapshot serves in both cases.
+func TestFullSnapshotIsReadAgainOnlyWhenThatHelps(t *testing.T) {
+	const prefix, manifest = "stars-forecast/", "stars-forecast/latest.json"
+	f := &fakeR2{calls: map[string]int{}, tags: map[string]string{}, objects: map[string]r2.Object{}}
+	name := func(family string, body []byte) string {
+		return fmt.Sprintf("stars/%s-%x.json", family, sha256.Sum256(body))
+	}
+	put := func(family string, body []byte) string {
+		key := name(family, body)
+		f.objects[prefix+key] = r2.Object{Body: body, ETag: key}
+		return key
+	}
+	capped := bytes.Replace(producerSnapshot, []byte(`"clear_twilight_hours": 55`), []byte(`"clear_twilight_hours": 56`), 1)
+	sites, historyMap := put("sites", capped), put("history-map", []byte(history))
+	var log bytes.Buffer
+	s := New(Config{Bucket: "factory-public", ManifestKey: manifest}, f, slog.New(slog.NewTextHandler(&log, nil)))
+	publish := func(full string) {
+		f.objects[manifest] = r2.Object{Body: fmt.Appendf(nil, `{"files":{"connectorSites":%q,"sites":%q,"historyMap":%q}}`, full, sites, historyMap), ETag: "of " + full}
+	}
+	poll := func(full string, wantCapped bool, wantReads, wantWarnings int) {
+		t.Helper()
+		log.Reset()
+		if err := s.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Current().Sites[0].Truncated(); got != wantCapped {
+			t.Errorf("%s: capped %t, want %t", full, got, wantCapped)
+		}
+		if got := f.calls[prefix+full]; got != wantReads {
+			t.Errorf("%s: %d reads, want %d", full, got, wantReads)
+		}
+		if got := strings.Count(log.String(), "loading capped stars snapshot"); got != wantWarnings {
+			t.Errorf("%s: %d warnings, want %d: %s", full, got, wantWarnings, &log)
+		}
+	}
+	for _, unusable := range []string{`{`, `{"sites":[]}`, string(capped)} {
+		full := put("connector-sites", []byte(unusable))
+		publish(full)
+		poll(full, true, 1, 1)
+		poll(full, true, 1, 0)
+		if f.tags[manifest] != "of "+full {
+			t.Errorf("the second poll asked for a change since %q", f.tags[manifest])
+		}
+	}
+
+	late := name("connector-sites", producerSnapshot)
+	publish(late)
+	f.objects[prefix+late] = r2.Object{Body: producerSnapshot[1:], ETag: late} // cut on its way
+	poll(late, true, 1, 1)
+	delete(f.objects, prefix+late)
+	poll(late, true, 2, 1)
+	put("connector-sites", producerSnapshot)
+	poll(late, false, 3, 0)
+	poll(late, false, 3, 0)
 }
 
 // Regenerated and byte-checked by stars/router_test.py using the real producer.
