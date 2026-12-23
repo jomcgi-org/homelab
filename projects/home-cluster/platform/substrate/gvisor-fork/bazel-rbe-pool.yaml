@@ -131,7 +131,9 @@ spec:
           periodSeconds: 15
     scaleDown:
       tolerance: "0"
-      stabilizationWindowSeconds: 900
+      # Cover a full cold day-0/daily rebase (warmTimeout 35m + suspend) so
+      # HPA does not evict a burst worker while tagRefresh is running on it.
+      stabilizationWindowSeconds: 2400
       policies:
         - type: Pods
           value: 1
