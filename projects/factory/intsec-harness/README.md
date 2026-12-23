@@ -25,11 +25,12 @@ a copy without the test file.
 ## Run
 
 The harness runs inside the private Claude+mandoline Harness image
-(`projects/factory/harness/claude`). That pod is the gVisor sandbox. Set
-`INTSEC_SANDBOX=1` there, so the agents run with `bypassPermissions`. Any
-other value keeps the auto permission mode. Substrate runs the sandbox as
-root, and Claude Code refuses `bypassPermissions` as root, so the harness
-then also gives each agent `IS_SANDBOX=1`.
+(`projects/factory/harness/claude`). CI builds and tests this image but does
+not publish it (HOME-2506). GHCR keeps the last published version. The pod is
+the gVisor sandbox. Set `INTSEC_SANDBOX=1` there, so the agents run with
+`bypassPermissions`. Any other value keeps the auto permission mode. Substrate
+runs the sandbox as root, and Claude Code refuses `bypassPermissions` as root,
+so the harness then also gives each agent `IS_SANDBOX=1`.
 
 `--repo` must be a throwaway clone. The agents run with
 `bypassPermissions` and Bash, so they can write outside their snapshot,
@@ -103,9 +104,10 @@ Fields: `fingerprint`, `function`, `title`, `severity`, `confidence`, `component
   module cache from that directory with no network, then runs with
   `GOPROXY=off` and `-mod=readonly`. It checks the image's Go release
   against `go.mod` and the cache against `go.sum`; a mismatch goes into the
-  envelope. **Rebuild the image when `go.sum` changes.** With an older
-  image, a reproduction that needs a newer module fails, so its finding
-  does not verify. The harness loads no trailofbits skills (`--no-skills`).
+  envelope. **The image covers the `go.sum` of its build, and CI publishes
+  no newer one.** A reproduction that needs a newer module fails there, so
+  its finding does not verify. The harness loads no trailofbits skills
+  (`--no-skills`).
 - **Result.** `weekly.py` prints the envelope as one line and a check line
   with its sha256 and length, so a caller can reject a changed copy. On an
   error, `audit.sh` prints one `INTSEC-REASON` line with the end of the

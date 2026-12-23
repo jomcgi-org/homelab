@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# CI guard: verify every OCI publisher depending on //bazel/tools/mandoline:layer
-# is an explicitly allowed guarded harness.
+# CI guard: verify that no OCI publisher depends on the private layer
+# //bazel/tools/mandoline:layer.
 #
 # Only intended to run in CI where Bazel is available.
 set -euo pipefail
@@ -63,26 +63,36 @@ filter_labels() {
 	grep -E '^(@[^/]*)?//' || true
 }
 
-# Every OCI publisher depending on the private layer must be a guarded harness.
+# A query that finds nothing must not pass. So the answer must also have these:
+# CI builds and tests these images with the layer and does not publish them. The
+# answer loses them when it no longer sees the layer.
+IMAGES=(
+	//projects/factory/harness/claude:image
+	//projects/factory/harness/codex:image
+	//projects/factory/reviewer/harness:image
+)
+# The image of a public push, not the push itself: a push in the answer is
+# always a leak. The answer loses it when kind() no longer sees the pushes.
+PUSHED_IMAGE=//bazel/tools/image:image
+
 # Query the workspace so even a push omitted from push_all is covered.
 # Limit the transitive closure to image publishers and their dependencies.
 # Using //... as the rdeps universe also loads unrelated test toolchains.
-# shellcheck disable=SC2016 # $pushes is a Bazel query variable.
-bazel_query_retry 'let pushes = kind("oci_push|apko_push", //...) in $pushes intersect rdeps($pushes, //bazel/tools/mandoline:layer)' |
+bazel_query_retry "let pushes = kind(\"oci_push|apko_push\", //...) in
+	let roots = \$pushes union set(${IMAGES[*]}) in
+	(\$roots intersect rdeps(\$roots, //bazel/tools/mandoline:layer))
+	union (set($PUSHED_IMAGE) intersect labels(image, \$pushes))" |
 	filter_labels | LC_ALL=C sort >"$TMPDIR_CHECK/mandoline_actual.txt"
 
-cat >"$TMPDIR_CHECK/mandoline_expected.txt" <<'LABELS'
-//projects/factory/harness/claude:image.push
-//projects/factory/harness/codex:image.push
-//projects/factory/reviewer/harness:image.push
-LABELS
+printf '%s\n' "${IMAGES[@]}" "$PUSHED_IMAGE" | LC_ALL=C sort >"$TMPDIR_CHECK/mandoline_expected.txt"
 
 if diff -u "$TMPDIR_CHECK/mandoline_expected.txt" "$TMPDIR_CHECK/mandoline_actual.txt" >"$TMPDIR_CHECK/diff" 2>&1; then
 	echo "mandoline-publishers: PASS"
 else
 	echo "mandoline-publishers: FAIL"
-	echo "  OCI publishers depending on //bazel/tools/mandoline:layer differ from the allowlist."
-	echo "  Diff (- = expected allowlist, + = actual bazel query):"
+	echo "  '+' is an OCI publisher that depends on //bazel/tools/mandoline:layer. None may:"
+	echo "  the layer is private. '-$PUSHED_IMAGE': the query finds no publisher."
+	echo "  Any other '-' is an image that lost the layer: update IMAGES."
 	sed 's/^/  /' "$TMPDIR_CHECK/diff"
 	exit 1
 fi

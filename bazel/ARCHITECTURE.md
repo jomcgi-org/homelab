@@ -99,10 +99,12 @@ credential or the registry token. A build
 without GHCR credentials fails to fetch it. The external repository exports the
 blob to `//bazel/tools/mandoline` only, and only `//projects/factory/...` can see
 its targets. Only private images may use them. `rules_oci`'s `oci.pull` is not
-used here, because its repositories are visible to the whole workspace. The first
-private image is `//projects/factory/harness/codex:image`, the pinned Codex
-harness plus mandoline. The reviewer and coders can share its private package
-(HOME-530, HOME-652).
+used here, because its repositories are visible to the whole workspace. Three
+images hold the layer: `//projects/factory/harness/codex:image`,
+`//projects/factory/harness/claude:image` and
+`//projects/factory/reviewer/harness:image`. CI builds and tests them but does
+not publish them, because nothing runs them since factory v1 left (HOME-2506).
+`check-publishers.sh` fails when an image push depends on the layer.
 
 **Why.** Bazel builds the private INTSEC audit Harness at
 `//projects/factory/harness/claude:image` (HOME-234). The
@@ -166,7 +168,7 @@ The pre-push hook runs `ci test` only under `RUN_CI_TEST=1`: every push is teste
 
 **Why.** `format_code` formats no Rust. The removed direct `rules_rust` dependency and Rust 1.75 extension served only `format_code` (#7082). Omitting `rust` from `format_multirun` disables that language; `.bazelignore` alone does not exclude tracked Rust files from the formatter's Git selection. `format_code_test` exercises the generated runner with invalid tracked Rust and checks that the remaining configured formatters accept formatted files and reject drift.
 
-CI guards each have their pure logic pinned by a bazel test. `chart_version_guard.py` runs before tests and rejects a PR that moves a published chart's `Chart.yaml` `version:` or raises the `targetRevision:` the bot writes for it (ADR platform/009: those lines belong to `chart-version-bot` after merge). Its scope mirrors `write-back-versions.sh`, so files the bot never writes stay hand-editable, and lowering a pin stays allowed as the revert lever. `source_ratchet.py` replaces the custom Semgrep rules removed in #4777 as a ratchet: it fails a PR that adds a new hand-pinned digest on a repo-built image, an in-cluster URL in source, sync Session I/O in `async def`, a Session passed to a thread, `session.add` in a loop, or a `kubectl` write in a script, and grandfathers what already exists. A line opts out with a `ratchet-allow: <rule> (<reason>)` comment. The format stage runs `./bazel/sync/bazel-sync --check` (closed-world generated `BUILD` and module files match `bazel.toml`), `bazel/tools/mandoline/check-publishers.sh` (only the three guarded harnesses depend on the private mandoline layer), `check-migration-ordering.sh` (linear, non-duplicated Atlas versions), `check-commit-msg-ascii.sh --all` (Wrangler rejects non-ASCII commit titles), `validate-hooks-executable.sh` (every hook in `.claude/settings.json` exists and is executable), `check_readme_structure.py` (root README links resolve and every `projects/*` is mentioned or allowlisted), `check_doc_links.py` (rejects retired ADR references and missing inline repository paths in tracked Markdown), and `check_helm_deps.py` (vendored chart tarballs match their `file://` source and no chart pins a build-timestamped tag).
+CI guards each have their pure logic pinned by a bazel test. `chart_version_guard.py` runs before tests and rejects a PR that moves a published chart's `Chart.yaml` `version:` or raises the `targetRevision:` the bot writes for it (ADR platform/009: those lines belong to `chart-version-bot` after merge). Its scope mirrors `write-back-versions.sh`, so files the bot never writes stay hand-editable, and lowering a pin stays allowed as the revert lever. `source_ratchet.py` replaces the custom Semgrep rules removed in #4777 as a ratchet: it fails a PR that adds a new hand-pinned digest on a repo-built image, an in-cluster URL in source, sync Session I/O in `async def`, a Session passed to a thread, `session.add` in a loop, or a `kubectl` write in a script, and grandfathers what already exists. A line opts out with a `ratchet-allow: <rule> (<reason>)` comment. The format stage runs `./bazel/sync/bazel-sync --check` (closed-world generated `BUILD` and module files match `bazel.toml`), `bazel/tools/mandoline/check-publishers.sh` (no image push depends on the private mandoline layer), `check-migration-ordering.sh` (linear, non-duplicated Atlas versions), `check-commit-msg-ascii.sh --all` (Wrangler rejects non-ASCII commit titles), `validate-hooks-executable.sh` (every hook in `.claude/settings.json` exists and is executable), `check_readme_structure.py` (root README links resolve and every `projects/*` is mentioned or allowlisted), `check_doc_links.py` (rejects retired ADR references and missing inline repository paths in tracked Markdown), and `check_helm_deps.py` (vendored chart tarballs match their `file://` source and no chart pins a build-timestamped tag).
 
 The posts manifest enumerates `git ls-files`, so `git add` a new post by name before `ci lint` or it will not see it.
 
