@@ -114,6 +114,7 @@ py_test(
         "install-node.sh",
         "k3s-agent-config.yaml",
         "k3s-config.yaml",
+        "k3s-storage-pool.yaml",
     ],
     deps = [
         "@pip//pytest",
@@ -192,6 +193,7 @@ py_test(
         "factory-watchdog.conf",
         "factory-watchdog-load.service",
         "install-node.sh",
+        "watchdog-load.sh",
     ],
     deps = ["@pip//pytest"],
 )

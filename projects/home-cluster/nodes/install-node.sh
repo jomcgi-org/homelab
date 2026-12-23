@@ -61,13 +61,14 @@ bash "${HERE}/aspm-off.sh"
 # Install Ubuntu 24.04 HWE kernel (takes effect on the next rolling reboot).
 bash "${HERE}/hwe-kernel.sh"
 
-# Hardware watchdog: load iTCO_wdt via a systemd oneshot (Ubuntu's versioned
-# blacklist_linux_*.conf blocks systemd-modules-load) and arm systemd's 60 s
-# runtime watchdog.
+# Hardware watchdog: load iTCO_wdt (Intel) or sp5100_tco (AMD) via a systemd
+# oneshot (Ubuntu's versioned blacklist_linux_*.conf blocks systemd-modules-load)
+# and arm systemd's 60 s runtime watchdog.
 rm -f /etc/modules-load.d/factory-watchdog.conf
+install -D -m 0755 "${HERE}/watchdog-load.sh" /usr/local/libexec/factory-watchdog-load.sh
 install -D -m 0644 "${HERE}/factory-watchdog-load.service" /etc/systemd/system/factory-watchdog-load.service
 install -D -m 0644 "${HERE}/factory-watchdog.conf" /etc/systemd/system.conf.d/factory-watchdog.conf
-modprobe iTCO_wdt
+bash "${HERE}/watchdog-load.sh"
 
 # Cap persistent journald disk usage at 500 MiB (factory-journald.conf).
 install -D -m 0644 "${HERE}/factory-journald.conf" /etc/systemd/journald.conf.d/factory-journald.conf
@@ -138,7 +139,7 @@ trap 'rm -rf "${tmp}"' EXIT
 curl -fsSL -o "${tmp}/install.sh" "https://raw.githubusercontent.com/k3s-io/k3s/${K3S_VERSION}/install.sh"
 echo "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b  ${tmp}/install.sh" | sha256sum -c --quiet
 if [[ "$(/usr/local/bin/runsc --version 2>/dev/null | head -1)" != *"release-${GVISOR_RELEASE}"* ||
-	! -x /usr/local/bin/gvisor-bin/gvisor_sentry ]]; then
+! -x /usr/local/bin/gvisor-bin/gvisor_sentry ]]; then
 	curl -fsSL -o "${tmp}/gvisor.tar.zstd" \
 		"https://storage.googleapis.com/gvisor/releases/release/${GVISOR_RELEASE}/x86_64/gvisor.tar.zstd"
 	echo "${GVISOR_SHA512}  ${tmp}/gvisor.tar.zstd" | sha512sum -c --quiet
@@ -169,6 +170,11 @@ if [[ "${FACTORY_AGENT_NODE:-false}" == true ]]; then
 	install -m 0600 "${HERE}/k3s-agent-pool.yaml" /etc/rancher/k3s/config.yaml.d/50-agent-pool.yaml
 else
 	rm -f /etc/rancher/k3s/config.yaml.d/50-agent-pool.yaml
+fi
+if [[ "${FACTORY_STORAGE_NODE:-false}" == true ]]; then
+	install -m 0600 "${HERE}/k3s-storage-pool.yaml" /etc/rancher/k3s/config.yaml.d/50-storage-pool.yaml
+else
+	rm -f /etc/rancher/k3s/config.yaml.d/50-storage-pool.yaml
 fi
 # A drop-in, not a config-v3.toml.tmpl, so k3s's generated config stays whole.
 rm -f /var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl

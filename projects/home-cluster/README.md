@@ -30,9 +30,10 @@ Before bootstrap, provide the following inputs.
    `CLOUDFLARE_API_TOKEN` holding a Cloudflare API token that has:
    Account: Cloudflare Tunnel:Edit; Zone `jomcgi.dev`: DNS:Edit and Zone:Read.
 3. **DHCP reservations** for node-1 (192.168.4.80), node-2 (192.168.4.81) and node-3 (192.168.4.76).
-   Dedicated k3s agent nodes (`worker-1`, `worker-2`) also use router DHCP reservations;
-   `bootstrap-nodes.sh` reads their IPv4 addresses from operator SSH `HostName` entries
-   and writes `/etc/factory/firewall-peers.d/10-agents.nft` via `nodes/firewall-peers.sh`.
+   Dedicated k3s agent (`worker-1`, `worker-2`) and storage (`storage-1`) nodes
+   also use router DHCP reservations; `bootstrap-nodes.sh` reads their IPv4
+   addresses from operator SSH `HostName` entries and writes
+   `/etc/factory/firewall-peers.d/10-agents.nft` via `nodes/firewall-peers.sh`.
 
 ## GKE hub (retired)
 
@@ -164,13 +165,15 @@ with `journalctl -u factory-netconsole-recv -n 100`. To undo, disable and remove
 `factory-netconsole.service` (joining servers) or `factory-netconsole-recv.service`
 (first server) and run `sudo modprobe -r netconsole`.
 
-Every node arms the Intel PCH TCO hardware watchdog (`iTCO_wdt`) with a 60 s
-systemd runtime timeout (`nodes/factory-watchdog-load.service`,
-`nodes/factory-watchdog.conf`) and panics into a 10 s automatic reboot on
-kernel soft or hard lockups (`nodes/99-factory.conf`). Ubuntu's versioned
-`/usr/lib/modprobe.d/blacklist_linux_*.conf` deny-lists `iTCO_wdt` from
-`systemd-modules-load`, so `factory-watchdog-load.service` loads it via
-`/usr/sbin/modprobe iTCO_wdt` on boot and reloads systemd to arm `/dev/watchdog0`.
+Every node arms its hardware watchdog (`iTCO_wdt` on Intel PCH, `sp5100_tco` on
+AMD FCH) with a 60 s systemd runtime timeout (`nodes/watchdog-load.sh`,
+`nodes/factory-watchdog-load.service`, `nodes/factory-watchdog.conf`) and panics
+into a 10 s automatic reboot on kernel soft or hard lockups
+(`nodes/99-factory.conf`). Ubuntu's versioned
+`/usr/lib/modprobe.d/blacklist_linux_*.conf` deny-lists watchdog modules from
+`systemd-modules-load`, so `factory-watchdog-load.service` runs
+`/usr/local/libexec/factory-watchdog-load.sh` on boot and reloads systemd to arm
+`/dev/watchdog0`.
 `kernel.hung_task_panic` stays 0 so transient NVMe I/O stalls do not cause false
 reboots. `install-node.sh` installs these files; to apply only the watchdog and
 sysctl settings on a running node without restarting k3s, copy the three files
@@ -247,7 +250,7 @@ single NVMe disk, which also serves etcd, a two-copy Garage replica and a
 Postgres replica. etcd slowed, and `kubectl exec`, `port-forward` and
 API-to-kubelet calls failed.
 
-The agent nodes are the joining servers and dedicated k3s agents (`worker-1`, `worker-2`). The first server, the operator workstation node, is not an agent node. The three servers stay k3s servers and embedded etcd members; dedicated agents join via `install-node.sh agent` with `nodes/k3s-agent-config.yaml` and systemd drop-ins under `/etc/systemd/system/k3s-agent.service.d/`.
+The agent nodes are the joining servers and dedicated k3s agents (`worker-1`, `worker-2`). Dedicated storage nodes (`storage-1`) join as k3s agents labelled `factory.jomcgi.dev/storage=true` without the agent-pool label (`FACTORY_AGENT_NODE=false FACTORY_STORAGE_NODE=true`), keeping coder and Bazel workloads off storage disks. The first server, the operator workstation node, is not an agent node. The three servers stay k3s servers and embedded etcd members; dedicated agents and storage nodes join via `install-node.sh agent` with `nodes/k3s-agent-config.yaml` and systemd drop-ins under `/etc/systemd/system/k3s-agent.service.d/`.
 
 ```mermaid
 flowchart LR
