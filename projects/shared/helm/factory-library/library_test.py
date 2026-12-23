@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 
@@ -654,6 +655,7 @@ def test_mirror_orders_writes_and_propagates_failures(
         if call[3] == "copy":
             assert call[4:] == [
                 *filters,
+                "--checksum",
                 garage,
                 dest,
                 "--header-upload",
@@ -820,6 +822,27 @@ def test_mirror_repairs_cache_metadata_without_changing_payload(chart, tmp_path)
     # upload: a repeat run writes nothing.
     assert not (repeated.state / "headers.json").exists()
     assert mirror.other.read_text() == "{}"
+
+
+@pytest.mark.parametrize(
+    "source, retain", [(False, False), (True, False), (True, True)]
+)
+def test_a_payload_put_again_with_equal_bytes(chart, tmp_path, source, retain):
+    """Only a source with retainPrevious stores the new time in R2, by a copy
+    without headers."""
+    mirror = Mirror(chart, tmp_path, "latest.json", source, retain=retain)
+    keys = write_generation(mirror.bucket, 1, mirror.name)
+    assert mirror.run().returncode == 0
+    stored = int(time.time()) - 3600
+    for key in keys:
+        os.utime(mirror.public() / key, (stored, stored))
+    again = mirror.run()
+    assert again.returncode == 0, again.stderr
+    log = again.state / "headers.json"
+    writes = json.loads(log.read_text()) if log.exists() else {}
+    assert writes == {str(mirror.public() / key): [] for key in keys if retain}
+    for key in keys:
+        assert ((mirror.public() / key).stat().st_mtime > stored) == retain
 
 
 @pytest.mark.parametrize("name", ["manifest.json", "latest.json"])
@@ -1239,6 +1262,7 @@ def test_root_sync_excludes_every_source_prefix(chart, tmp_path, sources):
         [
             "copy",
             *excludes,
+            "--checksum",
             "GARAGE:factory-public",
             "R2:factory-public",
             "--header-upload",
