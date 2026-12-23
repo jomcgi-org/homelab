@@ -3,8 +3,10 @@ set -eu
 printf '%s\n' "$*" >>"$CALLS"
 case "$1" in
 copyto)
+	[ "$2" != --retries ] || shift 4
 	case "$2" in
-	garage:*) cp "$STORE/${2#garage:}" "$3" ;;
+	# rclone exits 0 when the source object does not exist.
+	garage:*) [ ! -f "$STORE/${2#garage:}" ] || cp "$STORE/${2#garage:}" "$3" ;;
 	*)
 		[ "${FAIL:-}" != upload ]
 		cp "$2" "$STORE/${3#garage:}"

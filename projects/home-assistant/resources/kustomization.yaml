@@ -25,6 +25,10 @@ configMapGenerator:
   - name: zigbee2mqtt-seed
     files:
       - configuration.yaml=zigbee2mqtt.yaml.seed
+  # Each Job starts a new pod, so the name needs no hash. A pod that waits for
+  # its node must still find the script after a later sync.
   - name: home-assistant-backup
     files:
       - backup.sh
+    options:
+      disableNameSuffixHash: true

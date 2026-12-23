@@ -1,7 +1,10 @@
 """Check the volume backups: scoped Garage key, both policy ends, the mounts."""
 
 import importlib.util
+import json
 import os
+import random
+import re
 import subprocess
 import tarfile
 from pathlib import Path
@@ -187,18 +190,45 @@ def test_each_app_volume_has_a_backup_and_a_restore():
         assert container["command"][-1] == "restore"
 
 
+def paths_of(job, name):
+    (container,) = pod_of(CRONJOBS[job])["containers"]
+    (value,) = [e["value"] for e in container["env"] if e["name"] == name]
+    return set(value.split())
+
+
 def test_zigbee_archive_must_hold_the_network():
-    env = {
-        e["name"]: e.get("value")
-        for e in CRONJOBS["backup-zigbee2mqtt"]["spec"]["jobTemplate"]["spec"][
-            "template"
-        ]["spec"]["containers"][0]["env"]
-    }
-    assert set(env["REQUIRED"].split()) >= {
+    assert paths_of("backup-zigbee2mqtt", "REQUIRED") >= {
         "configuration.yaml",
         "database.db",
         "coordinator_backup.json",
     }
+
+
+@pytest.mark.parametrize("mode", ["backup", "restore"])
+def test_state_files_must_be_whole(mode):
+    assert paths_of(f"{mode}-zigbee2mqtt", "JSON") == {"coordinator_backup.json"}
+    registries = {".storage/core.config_entries", ".storage/core.device_registry"}
+    assert paths_of(f"{mode}-home-assistant", "JSON") == registries
+    for app in ("zigbee2mqtt", "home-assistant"):
+        job = f"{mode}-{app}"
+        assert paths_of(job, "JSON") <= paths_of(job, "REQUIRED")
+
+
+# On 2026-12-22 both backups of the day gave up within 30 minutes. One node was
+# down for six hours.
+@pytest.mark.parametrize("app", ["zigbee2mqtt", "home-assistant"])
+def test_backup_outlasts_a_night_without_a_node(app):
+    spec = CRONJOBS[f"backup-{app}"]["spec"]
+    deadline = spec["jobTemplate"]["spec"]["activeDeadlineSeconds"]
+    script = (HERE / "backup.sh").read_text()
+    ((tries, minutes),) = re.findall(r"--retries (\d+) --retries-sleep (\d+)m ", script)
+    waits = (int(tries) - 1) * int(minutes) * 60
+    # The tries themselves need up to an hour.
+    assert 8 * 3600 <= waits <= deadline - 3600
+    # A late run ends before the next one is due.
+    assert spec["startingDeadlineSeconds"] + deadline <= 24 * 3600
+    # A pod that its node takes down gets a replacement.
+    assert spec["jobTemplate"]["spec"]["backoffLimit"] >= 1
 
 
 def test_kustomization_ships_the_backup():
@@ -206,6 +236,10 @@ def test_kustomization_ships_the_backup():
     assert "backup.yaml" in kustomization["resources"]
     generators = {g["name"]: g for g in kustomization["configMapGenerator"]}
     assert generators["home-assistant-backup"]["files"] == ["backup.sh"]
+    # A sync prunes a ConfigMap under an old hash. A pod can wait for hours.
+    assert generators["home-assistant-backup"]["options"] == {
+        "disableNameSuffixHash": True
+    }
 
 
 @pytest.mark.parametrize(
@@ -239,7 +273,7 @@ def volume(tmp_path):
     calls = tmp_path / "calls"
     calls.touch()
 
-    def run(mode, fail=""):
+    def run(mode, fail="", **env):
         return subprocess.run(
             ["sh", HERE / "backup.sh", mode],
             env={
@@ -253,8 +287,10 @@ def volume(tmp_path):
                 "BUCKET": "bucket",
                 "NAME": "ha",
                 "REQUIRED": "config",
+                "JSON": "",
                 "EXCLUDES": "",
                 "KEEP_DAYS": "17",
+                **env,
             },
             capture_output=True,
             text=True,
@@ -298,28 +334,141 @@ def test_failed_upload_preserves_archives(volume):
     old.write_bytes(b"old")
     os.utime(old, (1, 1))
     assert run("backup", "upload").returncode != 0
-    assert [line.split()[0] for line in calls.read_text().splitlines()] == ["copyto"]
+    commands = [line.split()[0] for line in calls.read_text().splitlines()]
+    assert commands == ["lsf", "copyto"]
     assert old.read_bytes() == b"old"
+
+
+# The upload tries again for 10 hours, also for an error that stays.
+def test_a_wrong_key_stops_the_backup_before_the_upload(volume):
+    _, _, calls, run = volume
+    assert run("backup", "listing").returncode != 0
+    assert calls.read_text().splitlines() == ["lsf --files-only garage:bucket/ha/"]
+
+
+def archive_of(remote, name, text, member="config"):
+    source = remote.parent / "member"
+    source.write_text(text)
+    with tarfile.open(remote / name, "w:gz") as archive:
+        archive.add(source, arcname=f"./{member}")
+    source.unlink()
 
 
 @pytest.mark.parametrize("valid", [True, False])
 def test_restore_checks_newest_before_extraction(volume, valid):
     data, remote, _, run = volume
-    config = data / "config"
-    for name in ("20260101", "20260102"):
-        config.write_text(name)
-        member = "unexpected" if name == "20260102" and not valid else "config"
-        with tarfile.open(remote / f"ha-{name}.tar.gz", "w:gz") as archive:
-            archive.add(config, arcname=f"./{member}")
-    config.unlink()
+    (data / "config").unlink()
+    archive_of(remote, "ha-20260101T033000Z.tar.gz", "older")
+    archive_of(
+        remote,
+        "ha-20260102T033000Z.tar.gz",
+        "newest",
+        "config" if valid else "unexpected",
+    )
     result = run("restore")
     if valid:
         assert result.returncode == 0, result.stderr
-        assert config.read_text() == "20260102"
+        assert (data / "config").read_text() == "newest"
     else:
         assert result.returncode != 0
         assert "has no config" in result.stderr
         assert list(data.iterdir()) == []
+
+
+# After a lost volume the app starts once with an empty state, and the nightly
+# backup copies that. The state of the household is then in an older archive.
+def test_restore_takes_the_chosen_archive(volume):
+    data, remote, _, run = volume
+    archive_of(remote, "ha-20260101T033000Z.tar.gz", "household")
+    archive_of(remote, "ha-20260102T033000Z.tar.gz", "empty")
+    result = run("restore", ARCHIVE="ha-20260101T033000Z.tar.gz")
+    assert result.returncode == 0, result.stderr
+    assert (data / "config").read_text() == "household"
+    assert "restored ha-20260101T033000Z.tar.gz" in result.stdout
+    (data / "config").write_text("live")
+    (remote.parents[2] / "restore.tar.gz").unlink()
+    result = run("restore", ARCHIVE="ha-20250101T033000Z.tar.gz")
+    assert result.returncode != 0
+    assert "no archive ha-20250101T033000Z.tar.gz in garage:" in result.stderr
+    assert (data / "config").read_text() == "live"
+
+
+def test_a_copy_by_hand_is_not_the_newest_backup(volume):
+    data, remote, _, run = volume
+    archive_of(remote, "ha-20260102T033000Z.tar.gz", "newest")
+    for name in (
+        "ha-before-upgrade.tar.gz",
+        "ha-20260103.tar.gz",
+        "ha-20260103T033000Z.tar.gz.part",
+        "old-ha-20260103T033000Z.tar.gz",
+        "zz.txt",
+    ):
+        archive_of(remote, name, "copy")
+    result = run("restore")
+    assert result.returncode == 0, result.stderr
+    assert (data / "config").read_text() == "newest"
+
+
+def random_json(r, depth=0):
+    """A JSON value with brackets, quotes and backslashes in its strings."""
+    text = "".join(r.choices('ab {}[]",:\\/\n\té€', k=r.randrange(12)))
+    if depth == 4 or (depth and r.random() < 0.3):
+        return r.choice([text, r.random(), r.randrange(-9, 9), True, None])
+    items = [random_json(r, depth + 1) for _ in range(r.randrange(5))]
+    if r.random() < 0.5:
+        return items
+    return {f"{text}{i}": item for i, item in enumerate(items)}
+
+
+def is_json(text):
+    try:
+        json.loads(text)
+    except ValueError:
+        return False
+    return True
+
+
+# The oracle is the Python parser. The apps write indented JSON, one line of
+# JSON, or both.
+def test_whole_json_passes_and_cut_json_does_not(volume):
+    data, remote, calls, run = volume
+    r = random.Random(1)
+    texts = [
+        json.dumps(random_json(r), indent=indent, ensure_ascii=ascii_only)
+        for indent in (None, 2)
+        for ascii_only in (True, False)
+        for _ in range(25)
+    ]
+    for i, text in enumerate(texts):
+        (data / f"state{i}").write_text(text)
+    names = " ".join(f"state{i}" for i in range(len(texts)))
+    result = run("backup", JSON=names)
+    assert result.returncode == 0, result.stderr
+    for text in r.sample(texts, 40):
+        # A crash can also leave a block of zeros inside a file.
+        first, last = sorted(r.choices(range(len(text)), k=2))
+        hole = text[:first] + "\0" * (last - first + 1) + text[last + 1 :]
+        for damaged in (text[: r.randrange(len(text))], hole):
+            assert not is_json(damaged)
+            calls.write_text("")
+            (data / "state1").write_text(damaged)
+            # state0 is whole.
+            result = run("backup", JSON="state0 state1")
+            assert result.returncode != 0, damaged
+            assert "has a damaged state1" in result.stderr
+            assert calls.read_text() == ""
+
+
+@pytest.mark.parametrize(
+    "damaged", ["", "\0" * 4096, '{"data": {"entries": [', '{"data": "\0\0"}']
+)
+def test_restore_refuses_a_damaged_archive(volume, damaged):
+    data, remote, _, run = volume
+    archive_of(remote, "ha-20260102T033000Z.tar.gz", damaged)
+    result = run("restore", JSON="config")
+    assert result.returncode != 0
+    assert "has a damaged config" in result.stderr
+    assert (data / "config").read_text() == "test config"
 
 
 @pytest.mark.parametrize("fail", ["", "listing"])

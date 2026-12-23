@@ -140,7 +140,9 @@ Two CronJobs copy each volume to the Garage bucket `home-assistant-backups`
 In [consistent mode](../home-cluster/platform/garage/resources/garage.toml#L13-L23),
 reads need one replica and writes need both. With one node down, reads can
 continue, but writes to partitions on that node must wait for its return. A backup
-upload touching one of those partitions cannot finish during maintenance.
+upload touching one of those partitions cannot finish during maintenance, so each
+run tries again every 5 minutes for 10 hours. A run also waits for the node of its
+volume. It stops 12 hours after its start.
 
 | CronJob | Volume | UTC | Object |
 | --- | --- | --- | --- |
@@ -149,7 +151,9 @@ upload touching one of those partitions cannot finish during maintenance.
 
 Each run deletes the archives older than 30 days, after its upload succeeds.
 The Zigbee2MQTT archive must hold `configuration.yaml` (the network key),
-`database.db` and `coordinator_backup.json`, or the run fails. Zigbee2MQTT
+`database.db` and `coordinator_backup.json`, or the run fails. The run also fails
+if `coordinator_backup.json` or a Home Assistant registry is cut short, empty or
+has zeros in it. A restore makes the same checks before it writes. Zigbee2MQTT
 keeps running during the copy. If `database.db` is incomplete,
 `coordinator_backup.json` still restores the network. The Home Assistant
 archive leaves out the recorder database (history only), logs, `deps`,
@@ -172,6 +176,19 @@ Assistant use `home-assistant`), with an operator kubeconfig:
 5. Delete the Job: `kubectl -n home-assistant delete job restore-1`.
 6. Start ArgoCD again; it scales the app back to 1:
    `kubectl -n argocd annotate application home-assistant argocd.argoproj.io/skip-reconcile-`.
+
+The newest archive can hold the wrong state. After a lost volume the app starts
+once with an empty state, and the next backup copies that. To restore an older
+archive, take its name from the log of the newest backup Job that succeeded,
+which lists every archive. Then replace step 3 with this command:
+
+```sh
+kubectl -n home-assistant create job --from=cronjob/restore-zigbee2mqtt \
+  restore-1 --dry-run=client -o yaml |
+  kubectl set env --local -f - -o yaml \
+    ARCHIVE=zigbee2mqtt-20261219T031500Z.tar.gz |
+  kubectl -n home-assistant create -f -
+```
 
 The restore extracts over the volume and keeps files that the archive does
 not hold. A new local-path volume binds on the node of the first pod that
