@@ -11,6 +11,7 @@ import type {
   Story,
 } from "../../../../factory-storyboard/schema/types";
 import { validate } from "../../../../factory-storyboard/schema/validate";
+import { withLimit } from "../data-file";
 
 /** What a page knows of an issue without its record. An issue whose record
  * could not be read keeps its key and project, without a title or a state. */
@@ -126,23 +127,38 @@ const pause = (ms: number, signal: AbortSignal) =>
     signal.addEventListener("abort", stop, { once: true });
   });
 class Unavailable extends Error {}
+const parse = (bytes: ArrayBuffer): unknown =>
+  JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 
 // Only successful, validated immutable objects are cached. Failed reads retry
 // at the next manifest poll, including when the manifest has not changed.
 export function createLoader() {
   const cache = new Map<ObjectPath, unknown>();
   const queue = createQueue(concurrency);
+  /** Reads a file to its end. A connection that hangs gets a new one after
+   * 15 s. Each try has twice the time of the one before, because a phone with
+   * a weak signal can need more than 15 s for the manifest. */
   async function read(url: string, signal: AbortSignal, immutable = false) {
-    for (let attempt = 0; ; attempt++) {
+    let mode: RequestCache = immutable ? "force-cache" : "no-store";
+    let attempt = 0;
+    for (;;) {
       let wait = retry.delays[attempt];
       try {
         const response = await fetch(url, {
-          signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-          cache: immutable ? "force-cache" : "no-store",
+          signal: withLimit(15_000 * 2 ** attempt, signal),
+          cache: mode,
           credentials: "omit",
         });
-        if (response.ok) return response;
-        // A missing object stays missing. A busy or failing host can pass.
+        if (response.ok) return await response.arrayBuffer();
+        // An edge server that a deploy has not reached answers 404 for a new
+        // object, and force-cache would reuse that. Read past the cache once,
+        // as a part of the same try.
+        if (response.status === 404 && mode === "force-cache") {
+          mode = "reload";
+          continue;
+        }
+        // Any other missing object stays missing. A busy or failing host can
+        // pass.
         if (
           wait === undefined ||
           !(response.status === 429 || response.status >= 500)
@@ -159,6 +175,7 @@ export function createLoader() {
           throw error;
       }
       await pause(wait, signal);
+      attempt++;
     }
   }
   async function object<K extends Exclude<keyof Documents, "manifest">>(
@@ -170,13 +187,11 @@ export function createLoader() {
     try {
       let value = cache.get(path);
       if (value === undefined) {
-        const bytes = await queue(async () =>
-          (await read(`/data/factory/${path}`, signal, true)).arrayBuffer(),
+        const bytes = await queue(() =>
+          read(`/data/factory/${path}`, signal, true),
         );
         if (`objects/${await sha256(bytes)}.json` !== path) return null;
-        value = JSON.parse(
-          new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-        ) as unknown;
+        value = parse(bytes);
       }
       if (!validate(kind, value)) return null;
       if (kind !== "story") {
@@ -210,9 +225,7 @@ export function createLoader() {
   };
   let shared: Shared | undefined;
   async function readShared(signal: AbortSignal): Promise<Shared> {
-    const manifest: unknown = await (
-      await read("/data/factory/manifest.json", signal)
-    ).json();
+    const manifest = parse(await read("/data/factory/manifest.json", signal));
     if (!validate("manifest", manifest))
       throw new Error("Manifest not available");
     const current = new Set([

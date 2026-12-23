@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cells } from "./stars-geometry";
 import {
   dataPath,
+  getJson,
   historyView,
   liveHeat,
   liveWindows,
@@ -190,4 +191,19 @@ describe("stars forecast and history port", () => {
     expect(html).not.toContain("<img");
     expect(html).not.toContain("unavailable");
   });
+});
+
+afterEach(() => vi.unstubAllGlobals());
+it("reads past a stored 404 from an edge server that a deploy had not reached", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_path: string, init?: RequestInit) =>
+      init?.cache === "reload"
+        ? new Response('{"sites":[]}')
+        : new Response("", { status: 404 }),
+    ),
+  );
+  await expect(
+    getJson("/data/stars/v/sites-012345abcdef.json"),
+  ).resolves.toEqual({ sites: [] });
 });

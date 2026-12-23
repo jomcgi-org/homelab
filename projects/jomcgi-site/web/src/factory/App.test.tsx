@@ -6,7 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { FactoryPage as App } from "../factory-page";
 import { render as prerender } from "../prerender";
 import { Root } from "../root";
@@ -123,6 +123,19 @@ it("shows the shell while the first snapshot loads, with the factory's views as 
   expect(container.querySelector(".unavailable")).toBeNull();
 });
 
+it("says after five seconds that the first snapshot still loads", () => {
+  mockFiles().mockImplementation(() => new Promise<Response>(() => {}));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  render(<App />);
+  // A screen reader speaks the change of a region that was there before.
+  const region = screen.getByRole("status");
+  act(() => void vi.advanceTimersByTime(4_999));
+  expect(region.textContent).toBe("");
+  act(() => void vi.advanceTimersByTime(1));
+  expect(region.textContent).toBe("Still loading the latest snapshot.");
+});
+
 it("shows a malformed issue as one notice, keeps its siblings and reads it again on request", async () => {
   const files = fixtureFiles();
   const manifest = fixtureManifest();
@@ -172,9 +185,9 @@ it("shows an initial manifest failure and keeps the factory's views reachable", 
   mockFiles(new Map());
   window.history.replaceState(null, "", "/factory/goals/reading-list");
   const { container } = render(<App />);
-  expect(
-    (await screen.findByText(/Trying again every minute/)).textContent,
-  ).toBe("Latest snapshot not available. Trying again every minute.");
+  expect((await screen.findByText(/Trying again/)).textContent).toBe(
+    "Latest snapshot not available. Trying again.",
+  );
   expect(
     screen.getByRole("heading", { level: 1, name: "Factory" }),
   ).toBeDefined();

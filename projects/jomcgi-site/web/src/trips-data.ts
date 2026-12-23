@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { fetchDataFile } from "./data-file";
 import type { Boot, Latest, Payload, Trip } from "./trips-types";
 
 export const EMPTY: Boot = {
@@ -35,7 +36,7 @@ export function isStale(
 async function json<T>(url: string): Promise<T> {
   if (!/^\/data\/trips\/(latest\.json|v\/[a-z0-9-]+\.json)$/.test(url))
     throw new Error("Invalid trip snapshot URL");
-  const response = await fetch(url);
+  const response = await fetchDataFile(url);
   if (!response.ok) throw new Error("Trip snapshot refresh failed");
   return response.json() as Promise<T>;
 }

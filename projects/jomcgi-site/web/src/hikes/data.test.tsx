@@ -175,3 +175,52 @@ it("uses inclusive limits, day membership, nearest-first radius and stable effor
   ).toEqual([walk.id, "farther"]);
   expect(effort(walk, effortCeilings([walk]))).toBe(1);
 });
+
+const walksFile = "/data/hikes/v/walks-012345abcdef.json";
+/** The published index, and one answer for each read of the walks file. */
+const serve = (walks: (init?: RequestInit) => Response | Promise<Response>) => {
+  const fetch = vi.fn(async (path: string, init?: RequestInit) =>
+    path === walksFile
+      ? walks(init)
+      : response({
+          asOf: null,
+          generatedAt: null,
+          files: { walks: walksFile },
+        }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+};
+it("reads past a stored 404 from an edge server that a deploy had not reached", async () => {
+  serve((init) =>
+    init?.cache === "reload"
+      ? response({ schema_version: 2, fetched_at: null, walks: [FIXTURE_WALK] })
+      : new Response("", { status: 404 }),
+  );
+  const { walks } = await loadWalks(new AbortController().signal);
+  expect(walks).toEqual([FIXTURE_WALK]);
+});
+it.each([
+  ["/data/hikes/latest.json", "limit"],
+  ["/data/hikes/latest.json", "page"],
+  [walksFile, "limit"],
+  [walksFile, "page"],
+] as const)("ends a read of %s that hangs with its %s", async (file, end) => {
+  const by = { limit: new AbortController(), page: new AbortController() };
+  vi.spyOn(AbortSignal, "timeout").mockReturnValue(by.limit.signal);
+  const fetch = serve(() => new Promise(() => {}));
+  const answer = fetch.getMockImplementation()!;
+  fetch.mockImplementation((path, init) =>
+    path === file
+      ? new Promise((_resolve, reject) =>
+          init!.signal!.addEventListener("abort", () =>
+            reject(init!.signal!.reason),
+          ),
+        )
+      : answer(path, init),
+  );
+  const read = loadWalks(by.page.signal);
+  await vi.waitFor(() => expect(fetch.mock.lastCall![0]).toBe(file));
+  by[end].abort(new Error(`the ${end}`));
+  await expect(read).rejects.toThrow(`the ${end}`);
+});

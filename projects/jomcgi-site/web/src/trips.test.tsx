@@ -175,10 +175,29 @@ describe("populated static trip pages", () => {
         screen.getAllByRole("button", { name: /Open photo/ }),
       ).toHaveLength(15),
     );
-    expect(fetch).toHaveBeenLastCalledWith(latest.files.trips["2025-trip"]);
+    expect(fetch.mock.lastCall![0]).toBe(latest.files.trips["2025-trip"]);
     fireEvent.click(screen.getByLabelText("mountain"));
     expect(screen.getAllByRole("button", { name: /Open photo/ })).toHaveLength(
       8,
+    );
+  });
+  it("reads past a stored 404 from an edge server that a deploy had not reached", async () => {
+    const reply = fetchMock();
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) =>
+      url.includes("/v/") && init?.cache !== "reload"
+        ? new Response("", { status: 404 })
+        : reply(url),
+    );
+    render(
+      <Root>
+        <TripTimelinePage initial={timeline} />
+      </Root>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Load all 15 photos" }));
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("button", { name: /Open photo/ }),
+      ).toHaveLength(15),
     );
   });
   it("switches timeline views while preserving the rest of the URL", async () => {

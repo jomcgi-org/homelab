@@ -1,6 +1,7 @@
 // Ported from the hub’s stars/heat.js and urlParams.js. Dates remain UK viewing
 // nights: after-midnight hours belong to the preceding evening.
 import { coordinates, siteName } from "../../data/stars-summary.mjs";
+import { fetchDataFile } from "./data-file";
 export interface Hour {
   time: string;
   dark?: boolean;
@@ -213,7 +214,7 @@ export function dataPath(path: string): string {
   return path;
 }
 export async function getJson<T>(path: string): Promise<T> {
-  const response = await fetch(path, { signal: AbortSignal.timeout(30_000) });
+  const response = await fetchDataFile(path);
   if (!response.ok) throw new Error(`Data request failed (${response.status})`);
   return response.json();
 }
