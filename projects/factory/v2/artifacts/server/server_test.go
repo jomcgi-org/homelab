@@ -535,6 +535,24 @@ func TestLiveSSEFanOut(t *testing.T) {
 	}
 }
 
+// A 401 tells an actor that its token is bad.
+func TestActorWithoutAKeySetGets503(t *testing.T) {
+	h := newHarness(t, ModeStandard, "", nil)
+	token := h.actorToken(t, "factory-r-homelab", "coder-1", "uid-1")
+	h.idp.Close()
+	// The second request comes inside the verifier's refetch interval.
+	for range 2 {
+		rec := h.do(t, http.MethodGet, "/v1/assignment", token, nil, nil)
+		if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "30" ||
+			!strings.Contains(rec.Body.String(), "actor_keys_unavailable") {
+			t.Errorf("status = %d, headers %v, body %s", rec.Code, rec.Header(), rec.Body)
+		}
+	}
+	if rec := h.do(t, http.MethodGet, "/v1/assignment", "no-token", nil, nil); rec.Code != http.StatusUnauthorized {
+		t.Errorf("status of a bad token = %d, want 401", rec.Code)
+	}
+}
+
 func TestIntsecModeRefusesOTLPAndIsolatesAtespace(t *testing.T) {
 	ownerDB, err := sql.Open("postgres", pgtest.NewDB(t))
 	if err != nil {
