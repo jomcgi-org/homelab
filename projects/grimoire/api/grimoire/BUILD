@@ -412,6 +412,34 @@ py_test(
     ]
 ]
 
+# The corpus login: the grants of production, on tables that hold campaign rows.
+py_test(
+    name = "corpus_login_postgres_test",
+    size = "medium",
+    srcs = [
+        "corpus_login_postgres_test.py",
+        "postgres_fixture.py",
+    ],
+    data = [
+        "//projects/grimoire/data/resources:grants.sql",
+        "@postgres_test//:postgres",
+    ],
+    env = {
+        "GRANTS_SQL": "$(rootpath //projects/grimoire/data/resources:grants.sql)",
+        "PYTEST_ADDOPTS": "-p grimoire.postgres_fixture",
+    },
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+    deps = [
+        ":grimoire",
+        "//projects/grimoire/api/grimoire/testing",
+        "@pip//httpx",
+        "@pip//pytest",
+    ],
+)
+
 # The platform account tests under //projects/grimoire/api/auth load the plugin.
 exports_files(
     [
