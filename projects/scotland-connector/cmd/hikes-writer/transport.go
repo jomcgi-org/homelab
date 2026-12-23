@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -188,7 +189,17 @@ func transportSummary(z *zip.Reader, walks []walk, start time.Time) (map[string]
 		days := stops[v("stop_id")]
 		canBoard := v("pickup_type") != "1"
 		canAlight := v("drop_off_type") != "1"
-		if days == nil || (!canBoard && !canAlight) {
+		first, last := v("arrival_time"), v("departure_time")
+		if len(first) == 7 {
+			first = "0" + first
+		}
+		if len(last) == 7 {
+			last = "0" + last
+		}
+		// A bus before 04:00 brings nobody to a walk of this date. GTFS counts on
+		// past 24:00:00, so a bus home before 04:00 the next morning is below 28.
+		night := last != "" && (last < "04" || last >= "28")
+		if days == nil || night || (!canBoard && !canAlight) {
 			return nil
 		}
 		t := trips[v("trip_id")]
@@ -200,13 +211,6 @@ func transportSummary(z *zip.Reader, walks []walk, start time.Time) (map[string]
 			if day == nil {
 				day = &busDay{}
 				days[date] = day
-			}
-			first, last := v("arrival_time"), v("departure_time")
-			if len(first) == 7 {
-				first = "0" + first
-			}
-			if len(last) == 7 {
-				last = "0" + last
 			}
 			if canAlight && first != "" && (day.First == "" || first < day.First) {
 				day.First = first
@@ -276,6 +280,9 @@ func publishTransport(ctx context.Context, c *r2.Client, bucket string) error {
 	summary, err := transportSummary(z, walks, now)
 	if err != nil {
 		return err
+	}
+	if len(summary) == 0 {
+		return errors.New("BODS has no bus at any walk, so the last timetable stays")
 	}
 	body, err := json.Marshal(map[string]any{"schema_version": 2, "walks": summary, "source": "BODS Scotland (OGL)", "generated_at": now})
 	if err != nil {
