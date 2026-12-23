@@ -6,11 +6,10 @@
 #
 # Sized for 1 x 4 CPU / 8Gi Bazel runner actor (+ 4Gi worker/checkpoint
 # headroom so runsc checkpoint never OOMKills the pod) per pod.
-# HorizontalPodAutoscaler scales between 1 and 2 replicas on
-# factory_worker_pool_workers_wanted (emitted by bazel-scaleset-bridge);
-# minReplicas=1 keeps a warm ~12Mi host pod ready for ~500ms tag restores,
-# and maxReplicas=2 caps concurrent 14 GiB DurableDir actors on dedicated
-# Bazel agent nodes so checkpoints never exhaust host root or ate storage.
+# HorizontalPodAutoscaler bounds replicas to 1 on a single dedicated Bazel
+# agent node (scale maxReplicas 1:1 with dedicated nodes) so at most one
+# 14 GiB DurableDir actor ever runs on a node at a time, keeping host root
+# disk strictly below the 78% NodeDiskCritical threshold and I/O stall low.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -99,7 +98,7 @@ spec:
         cpu: 200m
         memory: 1Gi
 ---
-# Scales WorkerPool/bazel-rbe between 1 and 2 replicas on
+# Bounds WorkerPool/bazel-rbe to 1 replica per dedicated Bazel agent node on
 # factory_worker_pool_workers_wanted served by Prometheus Adapter.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
@@ -114,7 +113,7 @@ spec:
     kind: WorkerPool
     name: bazel-rbe
   minReplicas: 1
-  maxReplicas: 2
+  maxReplicas: 1
   metrics:
     - type: External
       external:
