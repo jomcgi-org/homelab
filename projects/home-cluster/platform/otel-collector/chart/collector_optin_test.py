@@ -1252,7 +1252,10 @@ def _factory_audit_pipeline(tmp_path):
     ]
     pipeline["processors"].remove("memory_limiter")
     pipeline["exporters"] = ["file"]
-    config["processors"]["batch"]["timeout"] = COLLECTOR_TIMER
+    batch = config["processors"]["batch"]
+    # The collector does not read the chart's own value, so check its form here.
+    assert re.fullmatch(r"\d+(ms|s)", batch["timeout"])
+    batch["timeout"] = COLLECTOR_TIMER
     state = tmp_path / "state"
     output = tmp_path / "export.json"
     config = {
