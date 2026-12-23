@@ -53,6 +53,7 @@ def assert_no_r2(result, documents):
         "hikes-roadworks-s3",
         "hikes-sepa-s3",
         "hikes-ukv-summits-s3",
+        "hikes-ukv-walks-s3",
     ]
     for policy in (d for d in documents if d["kind"] == "CiliumNetworkPolicy"):
         for rule in policy["spec"].get("egress", []):
@@ -83,6 +84,8 @@ def test_writer_schedules_and_credentials():
         "hikes-sepa-s3": ("sepa", "readwrite"),
         "hikes-roadworks-s3": ("roadworks", "readwrite"),
         "hikes-ukv-summits-s3": ("ukv-summits", "readwrite"),
+        # hikes-ukv decodes files from another party. It cannot change the walks.
+        "hikes-ukv-walks-s3": ("hikes", "read"),
     }
     assert_no_r2(result, documents)
     crons = {d["metadata"]["name"]: d for d in documents if d["kind"] == "CronJob"}
@@ -255,10 +258,16 @@ def test_ukv_samples_walk_starts_from_the_hikes_generation():
     assert container["args"] == ["ukv"]
     # It writes ukv-summits and reads the walk generation from hikes.
     refs = {e["name"]: e["valueFrom"]["secretKeyRef"]["name"] for e in container["env"]}
-    assert refs["BUCKET"] == "hikes-ukv-summits-s3"
-    assert refs["AWS_ACCESS_KEY_ID"] == "hikes-ukv-summits-s3"
-    assert refs["WALKS_BUCKET"] == "hikes-hikes-s3"
-    assert refs["WALKS_AWS_ACCESS_KEY_ID"] == "hikes-hikes-s3"
+    assert refs == {
+        "AWS_ENDPOINT_URL": "hikes-ukv-summits-s3",
+        "AWS_REGION": "hikes-ukv-summits-s3",
+        "AWS_ACCESS_KEY_ID": "hikes-ukv-summits-s3",
+        "AWS_SECRET_ACCESS_KEY": "hikes-ukv-summits-s3",
+        "BUCKET": "hikes-ukv-summits-s3",
+        "WALKS_AWS_ACCESS_KEY_ID": "hikes-ukv-walks-s3",
+        "WALKS_AWS_SECRET_ACCESS_KEY": "hikes-ukv-walks-s3",
+        "WALKS_BUCKET": "hikes-ukv-walks-s3",
+    }
     assert all(v["name"] != "writer-lock" for v in pod["volumes"])
     policy = next(
         d
@@ -272,7 +281,10 @@ def test_ukv_samples_walk_starts_from_the_hikes_generation():
     }
     assert fqdns == {"met-office-atmospheric-model-data.s3.amazonaws.com"}
     _, off = render("ukv.enabled=false")
-    assert all(d["metadata"]["name"] != "hikes-ukv" for d in off)
+    names = {(d["kind"], d["metadata"]["name"]) for d in off}
+    assert not {name for name in names if name[1] == "hikes-ukv"}
+    # Argo CD never prunes a bucket Secret, so the claim stays for the next start.
+    assert ("Secret", "hikes-ukv-walks-s3") in names
 
 
 def egress_fqdns(documents, name):
@@ -364,6 +376,20 @@ def test_transport_opt_in():
         (["transport.enabled=true"], True),
         (["transport.enabled=true", "suspendWriters=true"], False),
     ]:
-        _, docs = render(*values)
-        jobs = [d["metadata"]["name"] for d in docs if d["kind"] == "CronJob"]
+        _, docs = render("campingMembership.enabled=true", *values)
+        jobs = {d["metadata"]["name"]: d for d in docs if d["kind"] == "CronJob"}
         assert ("hikes-transport" in jobs) == expected
+        if not expected:
+            continue
+        # One object beside the walks: no key for the state of the generations.
+        env = pod_of(jobs["hikes-transport"])["containers"][0]["env"]
+        assert {e["name"]: e["valueFrom"]["secretKeyRef"]["name"] for e in env} == {
+            name: "hikes-hikes-s3"
+            for name in (
+                "AWS_ENDPOINT_URL",
+                "AWS_REGION",
+                "AWS_ACCESS_KEY_ID",
+                "AWS_SECRET_ACCESS_KEY",
+                "BUCKET",
+            )
+        }

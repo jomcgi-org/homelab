@@ -19,8 +19,11 @@ flowchart LR
 
 | Component | Untrusted input | Credentials held |
 | --- | --- | --- |
-| Writer | Route HTML and meteorological forecasts | Read and write access to the hikes Garage bucket |
+| Writer | Route HTML and meteorological forecasts | Read and write access to the `hikes` and `hikes-state` Garage buckets |
 | Bootstrap hook | The jomcgi.dev copy of the last generation, and the DoBIH archive | The writer's Garage key |
+| Transport job | The BODS timetable archive | The writer's key for the hikes bucket |
+| Roadworks job | The SRWR export | Read and write key for the `roadworks` bucket |
+| UKV job | Met Office NetCDF files | Read key for the hikes bucket. Read and write key for `ukv-summits` |
 | Source mirror, in namespace `factory-public` | Public Garage objects | Garage read key and the `factory-public` R2 token |
 
 ## Route identity

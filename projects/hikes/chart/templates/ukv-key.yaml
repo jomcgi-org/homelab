@@ -1,0 +1,5 @@
+{{- /* hikes-ukv decodes files from another party, so its key for the walks can
+only read. The claim stays while the job is off or the writers are paused:
+garage-init revokes a key without a claim, and Argo CD never prunes the Secret,
+so the app would stay OutOfSync. */}}
+{{ include "factory-library.bucketSecret" (dict "root" . "name" "hikes-ukv-walks-s3" "bucket" "hikes" "access" "read") }}

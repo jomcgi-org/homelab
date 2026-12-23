@@ -28,6 +28,7 @@ spec:
     - {kind: Secret, name: hikes-sepa-s3, jsonPointers: [/data]}
     - {kind: Secret, name: hikes-roadworks-s3, jsonPointers: [/data]}
     - {kind: Secret, name: hikes-ukv-summits-s3, jsonPointers: [/data]}
+    - {kind: Secret, name: hikes-ukv-walks-s3, jsonPointers: [/data]}
   syncPolicy:
     managedNamespaceMetadata:
       labels:
