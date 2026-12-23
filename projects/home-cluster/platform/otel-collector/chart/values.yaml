@@ -190,8 +190,9 @@ logs:
   # write status. The agent ConfigMap states the decision order;
   # collector_optin_test.py runs the collector on one audit line for each
   # rule. Kept: every refused request, every request of an identity that is
-  # not a machine, every exec, attach, portforward and proxy, Secret reads,
-  # and every change, except what the routine list names.
+  # not a machine, every exec, attach, portforward and proxy, every change
+  # that admission reports, Secret reads, and every other change, except what
+  # the routine list names.
   auditFilter:
     # RE2 pattern for the identities that are machines: service accounts,
     # kubelets and the control plane's own components. Their reads and dry
@@ -200,11 +201,12 @@ logs:
     # (system:admin), system:anonymous and any name this pattern does not
     # know.
     machineUsers: '^(system:(serviceaccount|node):.+|system:(apiserver|kube-controller-manager|kube-scheduler|k3s-supervisor|k3s-controller)|k3s-cloud-controller-manager)$'
-    # Requests of machine identities that are dropped: routine changes and
-    # routine Secret reads. Each entry is an RE2 pattern over the line
-    # "<user> <verb> <resource>". A subresource follows the resource after a
-    # slash, and a dry run ends with " dry-run". No entry may match a change
-    # to a Secret or an RBAC object (the test fails if one does).
+    # Requests of machine identities that are dropped: routine Secret reads,
+    # and routine changes that admission did not report. Each entry is an RE2
+    # pattern over the line "<user> <verb> <resource>". A subresource follows
+    # the resource after a slash, and a dry run ends with " dry-run". No entry
+    # may match a change to a Secret or an RBAC object (the test fails if one
+    # does).
     routine:
       # Node heartbeats and leader election, and event records.
       - '^\S+ \S+ (leases|events)$'

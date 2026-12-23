@@ -1899,7 +1899,7 @@ rest stays on the node until the log rotates.
 
 ```mermaid
 flowchart TD
-  E["Audit event"] --> R{"HTTP 401 or 403?"}
+  E["Audit event"] --> R{"HTTP 401 or 403, or denied by a policy?"}
   R -->|yes| KR["Export: refused"]
   R -->|no| H{"healthz, livez or readyz path?"}
   H -->|yes| D["Drop"]
@@ -1907,7 +1907,9 @@ flowchart TD
   U -->|no| KU["Export: user"]
   U -->|yes| I{"exec, attach, portforward or proxy?"}
   I -->|yes| KI["Export: interactive"]
-  I -->|no| L{"On the routine list?"}
+  I -->|no| P{"Reported by admission, and not a dry run?"}
+  P -->|yes| KP["Export: policy"]
+  P -->|no| L{"On the routine list?"}
   L -->|yes| D
   L -->|no| S{"get, list, watch or dry run?"}
   S -->|no| KC["Export: change"]
@@ -1945,6 +1947,11 @@ flowchart TD
   audit line for each rule.
 - A read of an RBAC object by a machine identity is dropped. A change to
   one is always exported.
+- A policy in audit mode (`validationActions: [Audit, Warn]`) and the audit
+  level of Pod Security let a request through and write a report in its audit
+  event. The export has the report in `audit.policy_failures` or
+  `audit.pod_security`. `audit.denied_by` names the policy that denied a
+  request.
 
 Each exported event has `audit.keep` (the reason in the diagram),
 `audit.user`, `audit.verb`, `audit.resource`, `audit.namespace`,
@@ -1953,6 +1960,12 @@ and `audit.stage`, plus `audit.dry_run` on a dry run. To see what the export hol
 `audit.keep exists` and group by `audit.keep`, `audit.user` and
 `audit.resource`. If one group grows, add a routine entry for it, with its
 count, in `values-factory.yaml`.
+
+To see what a policy in audit mode reports, filter on
+`audit.policy_failures contains <policy name>` and group by `audit.namespace`
+and `audit.user`. Do this before you change its action to `Deny`. The path of a
+create request has no object name, so find a reported pod by its namespace. An
+object that nobody created or changed in the period is not in the result.
 
 The node audit policy could drop the same requests before they are written.
 That also keeps more days of the log on the node. It needs a new policy file
