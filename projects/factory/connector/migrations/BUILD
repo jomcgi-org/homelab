@@ -8,7 +8,10 @@ filegroup(
 
 go_library(
     name = "migrations",
-    srcs = ["migrations.go"],
+    srcs = [
+        "migrations.go",
+        "run.go",
+    ],
     # A glob, so that a new migration needs no edit here. Without the keep
     # mark, Gazelle can write the file list back, and every migration PR
     # then edits it.
@@ -25,14 +28,14 @@ go_test(
         "embed_test.go",
         "factory_reader_test.go",
         "grants_test.go",
+        "retry_internal_test.go",
+        "run_test.go",
     ],
     data = [
         ":sql",
         "//projects/home-cluster/platform/grafana/resources:runbooks/FactoryItsaplanOutage.json",
         "@postgres_test//:postgres",
     ],
-    deps = [
-        ":migrations",
-        "//projects/factory/connector/internal/pgtest",
-    ],
+    embed = [":migrations"],
+    deps = ["//projects/factory/connector/internal/pgtest"],
 )

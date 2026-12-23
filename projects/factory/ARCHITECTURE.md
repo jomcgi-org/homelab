@@ -51,7 +51,7 @@ These components run in the cluster:
 | itsaplan-web | Serves the tracker's web app with the factory patch | `itsaplan-web/` | Issue and run responses | None. The browser holds the session cookie |
 | broker | `factory-broker` relays model calls and mints author App tokens. `factory-review-broker` mints reviewer App tokens and writes PR comments | `broker/` | Model requests of actors | Codex grant, Claude token, author App key and a ledger login in the first. Reviewer App key in the second |
 | push-guard | Scans each new Git object of a factory branch, then forwards the push ([details](push-guard/README.md)) | `push-guard/` | Git objects | Private fingerprint index, and the GitHub token of a push in transit |
-| github-receiver | Checks and stores each webhook delivery and wakes the PR's workflow | `github-receiver/` (image), `connector/cmd/github-receiver/` | GitHub webhook bodies | Webhook HMAC secret, `factory-webhook-db` login, pod certificate |
+| github-receiver | Checks and stores each webhook delivery and wakes the PR's workflow | `github-receiver/` (image), `connector/cmd/github-receiver/` | GitHub webhook bodies | Webhook HMAC secret, `factory-webhook-db` login, pod certificate. The owner login of `factory_connector` only in an init container ([migrations](v2-architecture.md#databases)) |
 | observe | Serves read-only cluster and database tools over MCP | `observe/` | Log lines, events, object text and database rows | ServiceAccount token without Secret access, SELECT-only database logins, BuildBuddy key |
 | run | Runs agent scripts in single-use gVisor fork children with the caller's MCP rights (HOME-928) | `run/` | Scripts, tool arguments and tool output | ServiceAccount token for `ateapi`, pod certificate, and the caller's actor JWT in transit |
 | discord | Holds the code of the Discord bridge and the Hindsight page, which [Bosun](../bosun/ARCHITECTURE.md) deploys | `discord/` | Discord messages | Bot token, Discord memory key, archive login, Joe's Discord user ID, Kubernetes API token for `TokenReview`, and tokens for `factory-artifacts` and `api.ate-system.svc` |
@@ -760,8 +760,9 @@ events. An HPA keeps 2 to 6 replicas, and a PodDisruptionBudget keeps one
 
 ### State and wakeups
 
-A webhook is a hint. The workflow reads GitHub again before it acts, so a
-stale or repeated delivery costs one read ([Merge authority](#merge-authority)).
+A webhook is a hint. The workflow reads GitHub again before it acts, so a stale
+or repeated delivery costs one read, and at most one more turn of the review
+([Merge authority](#merge-authority)).
 
 - **Storage.** The receipt is unique on the delivery GUID, and a known GUID
   changes no fact. Facts have GitHub's own keys: a PR by its number, a check by
@@ -889,7 +890,7 @@ describes them. HOME-2505 deleted the code that nothing named.
 | The connector and the reviewer: about 158,000 lines of Go with their tests. No live program imports about 145,000 of them | Invariants, TLA+ models, the state machine registry and CI name them | HOME-2506 |
 | Database logins, tracker keys, tokens and one namespace | No program uses them | HOME-2515 |
 | Five alert rules | Tests of the connector and the invariant `HOME-571-1` name them. They read metrics of v1, so they cannot fire | HOME-2513 |
-| The database `factory_connector` | It holds the webhook facts of v2 and the history of v1. No program applies its migrations now | HOME-2533 |
+| The tables of v1 in the database `factory_connector` | The storyboard and `factory_sql` read them | HOME-2498 |
 
 Comments in the code cite sections of that version, such as "Arbiter first on
 coder holds", and a few cite sections of an older one.

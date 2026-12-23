@@ -1,5 +1,6 @@
-// Package migrations holds the connector's Postgres schema as ordered SQL
-// files. After the historical timestamps, name files HOME-<issue>_<name>.sql.
+// Package migrations holds the schema of the database factory_connector as
+// ordered SQL files, and Run applies them.
+// After the historical timestamps, name files HOME-<issue>_<name>.sql.
 // Independent issues may arrive in either order: Apply records full filenames.
 package migrations
 
@@ -62,11 +63,10 @@ func Body(version string) (string, error) {
 	return string(b), err
 }
 
-// GrantReaders grants SELECT on the connector's tables, and by default on
-// later ones, to each factory_sql login that exists (HOME-1170), and returns
-// the number of grants it made. CloudNativePG may create the logins after
-// the connector migrates, so the connector calls it after Apply and then
-// on a timer; a missing login is not an error.
+// GrantReaders grants SELECT on the tables of factory_connector, and by default
+// on later ones, to each factory_sql login that exists (HOME-1170), and returns
+// the number of grants it made. CloudNativePG may create a login after the
+// migrations, so Run calls it at each start; a missing login is not an error.
 //
 // It also runs factory_reader_provision for factory_reader (HOME-1163):
 // that login's embargo row policies, then its grants, in one transaction,
@@ -97,7 +97,7 @@ func GrantReaders(ctx context.Context, db *sql.DB) (int, error) {
 // owns; a public one by its name, another by schema.name. The embargo
 // cannot cover them (HOME-1163): the provision gives factory_reader no
 // privilege on them, and factory-observe refuses its calls while it holds
-// one. The connector logs them as a warning.
+// one. Run logs them as a warning.
 func Unowned(ctx context.Context, db *sql.DB) ([]string, error) {
 	rows, err := db.QueryContext(ctx, `SELECT CASE n.nspname WHEN 'public' THEN c.relname::text
    ELSE n.nspname || '.' || c.relname END FROM pg_class c
@@ -129,8 +129,8 @@ type rowQuerier interface {
 // ProvisionReaders runs factory_reader_provision for factory_reader
 // (HOME-1163), once the migration that defines it has run, and returns the
 // number of changes it made. applyOne runs it in each migration's
-// transaction and GrantReaders after Apply and every 5 minutes, for a role
-// that CloudNativePG makes later.
+// transaction, and GrantReaders after Apply, for a role that CloudNativePG
+// makes later.
 func ProvisionReaders(ctx context.Context, q rowQuerier) (int, error) {
 	var defined bool
 	if err := q.QueryRowContext(ctx,

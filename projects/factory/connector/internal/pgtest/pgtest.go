@@ -81,13 +81,25 @@ func (s *Server) createTemplate() error {
 	if err := migrations.Apply(context.Background(), db); err != nil {
 		return err
 	}
-	// As the connector does after each migration.
+	// As migrations.Run does after the last one.
 	_, err = migrations.GrantReaders(context.Background(), db)
 	return err
 }
 
 // NewDB creates an empty, migrated database for one test and returns its DSN.
 func NewDB(t testing.TB) string {
+	t.Helper()
+	return createDB(t, "migrated_template")
+}
+
+// UnmigratedDB creates a database as CloudNativePG makes it at a fresh install,
+// without a migration, and returns the DSN of its owner.
+func UnmigratedDB(t testing.TB) string {
+	t.Helper()
+	return createDB(t, "template1")
+}
+
+func createDB(t testing.TB, template string) string {
 	t.Helper()
 	mu.Lock()
 	srv := current
@@ -101,7 +113,7 @@ func NewDB(t testing.TB) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { admin.Close() })
-	if _, err := admin.Exec("CREATE DATABASE " + name + " TEMPLATE migrated_template OWNER factory_connector"); err != nil {
+	if _, err := admin.Exec("CREATE DATABASE " + name + " TEMPLATE " + template + " OWNER factory_connector"); err != nil {
 		t.Fatal(err)
 	}
 	// Release the database when this test (including its subtests) finishes.

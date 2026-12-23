@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"flag"
 	"io"
 	"log"
 	"net"
@@ -412,6 +413,14 @@ func serve(server *http.Server, l net.Listener, bridge *temporalBridge) error {
 }
 
 func main() {
+	migrateOnly := flag.Bool("migrate", false, "apply the missing migrations of factory_connector, then exit")
+	flag.Parse()
+	if *migrateOnly {
+		if err := migrate(os.Getenv("DATABASE_URL")); err != nil {
+			log.Fatalf("factory_connector is not migrated: %v", err)
+		}
+		return
+	}
 	secret := mounted("/etc/factory-github-webhook", "webhook-secret")
 	repos := map[int64]bool{}
 	for _, id := range strings.Split(os.Getenv("REPOSITORY_IDS"), ",") {
