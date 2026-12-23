@@ -4,7 +4,8 @@
 # against gvisor-default so any worker pod on any agent node restores the same
 # warm Bazel golden snapshot from Garage without KVM or per-pod warm-up.
 #
-# Sized for 1 x 4 CPU / 8Gi Bazel runner actor (+ 2Gi worker headroom) per pod.
+# Sized for 1 x 4 CPU / 8Gi Bazel runner actor (+ 4Gi worker/checkpoint
+# headroom so runsc checkpoint never OOMKills the pod) per pod.
 # HorizontalPodAutoscaler scales between 2 and 5 replicas on
 # factory_worker_pool_workers_wanted (emitted by bazel-scaleset-bridge);
 # minReplicas=2 keeps two warm ~12Mi host pods ready for ~500ms tag restores
@@ -88,7 +89,7 @@ spec:
     resources:
       limits:
         cpu: "6"
-        memory: 10Gi
+        memory: 12Gi
       requests:
         cpu: 200m
         memory: 1Gi

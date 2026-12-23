@@ -748,7 +748,7 @@ def test_bazel_rbe_pool_uses_systrap_gvisor_default() -> None:
     assert template["serviceAccountName"] == "systrap-worker"
     assert template["resources"] == {
         "requests": {"cpu": "200m", "memory": "1Gi"},
-        "limits": {"cpu": "6", "memory": "10Gi"},
+        "limits": {"cpu": "6", "memory": "12Gi"},
     }
     account = _one(docs, "ServiceAccount", "systrap-worker", "substrate-bazel-rbe")
     assert account["automountServiceAccountToken"] is False
