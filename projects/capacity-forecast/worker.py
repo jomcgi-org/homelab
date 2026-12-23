@@ -3,10 +3,11 @@
 import json
 import math
 import os
+import signal
 import sys
 import time
 from dataclasses import dataclass
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from urllib.parse import urlencode
 from urllib.request import urlopen
@@ -149,6 +150,9 @@ def profile_labels(profile, pod=""):
 
 
 def collect_profiles(model, url, profiles, end):
+    """Return the points of every profile that works. The loop runs unattended, so
+    a failure costs one signal, one pod or one profile, and only until the next
+    batch."""
     points = []
     for profile in profiles:
         try:
@@ -157,9 +161,9 @@ def collect_profiles(model, url, profiles, end):
             for expression in profile.get("past_covariates", []):
                 try:
                     signals.append(read_history(url, end, expression))
-                except (OSError, ValueError, RuntimeError) as error:
+                except Exception as error:
                     print(
-                        f"Optional signal unavailable: {error}",
+                        f"Optional signal unavailable: {error!r}",
                         file=sys.stderr,
                         flush=True,
                     )
@@ -181,9 +185,9 @@ def collect_profiles(model, url, profiles, end):
                     )
                 except TooFewSamples:
                     skipped += 1
-                except (ValueError, RuntimeError) as error:
+                except Exception as error:
                     print(
-                        f"Forecast unavailable for {profile['workload']}/{pod}: {error}",
+                        f"Forecast unavailable for {profile['workload']}/{pod}: {error!r}",
                         file=sys.stderr,
                         flush=True,
                     )
@@ -193,9 +197,9 @@ def collect_profiles(model, url, profiles, end):
                 file=sys.stderr,
                 flush=True,
             )
-        except (OSError, ValueError, RuntimeError) as error:
+        except Exception as error:
             print(
-                f"Profile unavailable for {profile['workload']}: {error}",
+                f"Profile unavailable for {profile['workload']}: {error!r}",
                 file=sys.stderr,
                 flush=True,
             )
@@ -203,24 +207,57 @@ def collect_profiles(model, url, profiles, end):
 
 
 class MetricsHandler(BaseHTTPRequestHandler):
+    # Drop a client that connects and sends nothing.
+    timeout = 10
     points = ()
+    last_batch = time.monotonic()
 
     def log_request(self, code="-", size="-"):
-        if code == 200 and self.command == "GET" and self.path == "/metrics":
-            return
-        super().log_request(code, size)
+        if code != 200:
+            super().log_request(code, size)
 
     def do_GET(self):
-        if self.path != "/metrics":
+        # A clock step must not change this age.
+        age = time.monotonic() - self.last_batch
+        if self.path == "/metrics":
+            self.reply(
+                render_metrics(self.points, time.time())
+                + "# HELP capacity_forecast_last_batch_age_seconds "
+                "Time since the last batch, or since the start.\n"
+                "# TYPE capacity_forecast_last_batch_age_seconds gauge\n"
+                f"capacity_forecast_last_batch_age_seconds {age}\n"
+            )
+        elif self.path != "/healthz":
             self.send_error(404)
-            return
+        elif age > 3 * STEP:
+            self.send_error(503, "No batch ended in the last three slots")
+        else:
+            self.reply("ok\n")
+
+    def reply(self, body):
         self.send_response(200)
         self.send_header("Content-Type", "text/plain; version=0.0.4")
         self.end_headers()
-        self.wfile.write(render_metrics(self.points, time.time()).encode())
+        self.wfile.write(body.encode())
+
+
+def serve(address):
+    """Answer each client in its own thread, so one client cannot block a scrape."""
+    server = ThreadingHTTPServer(address, MetricsHandler)
+    Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def run_batch(model, url, profiles):
+    # Leave time for the scrapes that feed the latest evaluation.
+    end = (int(time.time()) - 35) // STEP * STEP
+    MetricsHandler.points = collect_profiles(model, url, profiles, end)
+    MetricsHandler.last_batch = time.monotonic()
 
 
 def main():
+    # The kernel ignores SIGTERM for process 1 unless the process handles it.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     torch.set_num_threads(2)
     model_dir = os.environ.get("TIMESTRAL_MODEL_DIR")
     model = TimestralForecaster.from_pretrained(
@@ -257,12 +294,13 @@ def main():
         minimum = profile.get("min_samples", DEFAULT_MIN_SAMPLES)
         if type(minimum) is not int or not 6 <= minimum <= WINDOW // STEP + 1:
             raise ValueError("Profile min_samples must be between 6 and 2017")
-    server = HTTPServer(("0.0.0.0", 8080), MetricsHandler)
-    Thread(target=server.serve_forever, daemon=True).start()
+        # The loop survives a bad query, so a bad profile must stop the start.
+        queries = [profile["target"], *profile.get("past_covariates", [])]
+        if not all(isinstance(query, str) for query in queries):
+            raise ValueError("Profile queries must be strings")
+    serve(("0.0.0.0", 8080))
     while True:
-        # Leave time for the scrapes that feed the latest evaluation.
-        end = (int(time.time()) - 35) // STEP * STEP
-        MetricsHandler.points = collect_profiles(model, url, profiles, end)
+        run_batch(model, url, profiles)
         time.sleep(STEP - (time.time() - 35) % STEP)
 
 

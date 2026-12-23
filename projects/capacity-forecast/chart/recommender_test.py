@@ -652,3 +652,15 @@ def test_filing_adds_the_tracker_key_and_route_only():
 def test_disabled_renders_the_worker_only():
     kinds = {name for _, name in objects("recommender.enabled=false")}
     assert "capacity-recommender" not in kinds
+
+
+def test_only_a_stopped_loop_restarts_the_worker():
+    worker = objects()["Deployment", "capacity-forecast"]["spec"]["template"]["spec"]
+    (container,) = worker["containers"]
+    live, ready = container["livenessProbe"], container["readinessProbe"]
+    assert live["httpGet"] == {"path": "/healthz", "port": "metrics"}
+    # The first probe can come at once, and the model must load before the server
+    # answers. That is slow on a busy node.
+    assert 240 <= live["periodSeconds"] * (live["failureThreshold"] - 1) <= 600
+    # The Service drops a pod that is not ready, and the scrape then fails.
+    assert ready["httpGet"] == {"path": "/metrics", "port": "metrics"}

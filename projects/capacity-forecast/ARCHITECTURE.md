@@ -43,6 +43,14 @@ The CPU-only image contains pinned model weights and their license. The
 worker reads Prometheus and serves metrics over a cluster-local Service.
 It has no Kubernetes credentials and changes no workload resources.
 
+A failed query or forecast costs one signal, one pod or one profile until the
+next batch, and the log gives the reason. A profile without a query stops the
+start. A batch without any forecast still counts as a batch, because a restart
+does not help while Prometheus is down. `/healthz` fails when no batch ended
+in the last 15 minutes. The kubelet restarts the worker about five minutes
+later. `capacity_forecast_last_batch_age_seconds` shows the age of the last
+batch.
+
 CI publishes the image and chart before Argo CD can deploy the chart.
 Activation also requires the Prometheus scrape job and both Prometheus
 network policy allowances. Allow the worker to query Prometheus on 9090
