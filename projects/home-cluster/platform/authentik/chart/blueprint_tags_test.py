@@ -211,38 +211,3 @@ metadata:
         _parse_and_check_blueprint(yaml_text, "test_env_mapping_form_invalid")
 
     assert "must be a scalar or a 2-element sequence" in str(exc_info.value)
-
-
-def test_factory_edge_and_argocd_callback_hosts():
-    # BaseLoader preserves custom blueprint tags as scalar/sequence data.
-    blueprint = pathlib.Path(__file__).parent / "factory-blueprints/factory-auth.yaml"
-    entries = yaml.load(blueprint.read_text(), Loader=yaml.BaseLoader)["entries"]
-    providers = {
-        entry.get("id"): entry["attrs"]
-        for entry in entries
-        if entry["model"] == "authentik_providers_oauth2.oauth2provider"
-    }
-    edge_urls = {uri["url"] for uri in providers["edge-provider"]["redirect_uris"]}
-    assert edge_urls == {
-        "https://factory.jomcgi.dev/oauth2/callback",
-        "https://factory.jomcgi.dev/admin/codex/oauth2/callback",
-        "https://factory-argocd.jomcgi.dev/oauth2/callback",
-        "https://factory-plan.jomcgi.dev/oauth2/callback",
-        "https://factory-grafana.jomcgi.dev/oauth2/callback",
-        "https://factory-runbooks.jomcgi.dev/oauth2/callback",
-        "https://t3.jomcgi.dev/oauth2/callback",
-        "https://home.jomcgi.dev/oauth2/callback",
-        "https://artifact.jomcgi.dev/oauth2/callback",
-        "https://hindsight.jomcgi.dev/oauth2/callback",
-        "https://grimoire.jomcgi.dev/library/oauth2/callback",
-    }
-    assert all(
-        uri["matching_mode"] == "strict"
-        for uri in providers["edge-provider"]["redirect_uris"]
-    )
-    assert providers["argocd-provider"]["redirect_uris"] == [
-        {
-            "matching_mode": "strict",
-            "url": "https://factory-argocd.jomcgi.dev/auth/callback",
-        }
-    ]

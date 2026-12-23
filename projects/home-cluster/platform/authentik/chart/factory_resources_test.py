@@ -56,6 +56,23 @@ def test_factory_cpu_limit_is_positive_and_covers_the_request(name):
     assert cores(limit) >= cores(resources["requests"]["cpu"])
 
 
+def test_authentik_pods_hold_no_kubernetes_rights():
+    docs = [doc for doc in yaml.safe_load_all(render()) if doc]
+    # serviceAccount.create adds a Role that reads and changes every Secret in
+    # the namespace, for outposts that this cluster does not use.
+    assert not {
+        doc["kind"]
+        for doc in docs
+        if "Role" in doc["kind"] or doc["kind"] == "ServiceAccount"
+    }
+    pods = [
+        doc["spec"]["template"]["spec"] for doc in docs if doc["kind"] == "Deployment"
+    ]
+    assert len(pods) == 2
+    # The account authentik-secret-init can change the client secrets.
+    assert not any("serviceAccountName" in pod for pod in pods)
+
+
 def test_factory_overlay_resources_have_no_nulls():
     overlay = yaml.safe_load((CHART / "values-factory.yaml").read_text())
 
@@ -194,6 +211,11 @@ def test_factory_social_flows_and_application_grants():
             "factory-kubectl.yaml",
             "kubectl-app",
             [admins, operators, "kube-viewers", "kube-sessions"],
+        ),
+        (
+            "factory-home-assistant.yaml",
+            "home-assistant-app",
+            [admins, household],
         ),
     ]:
         grants = [e for e in entries(file) if e["identifiers"].get("target") == app]
