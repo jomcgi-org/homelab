@@ -112,40 +112,67 @@ def _peers(rules, direction):
     """Accept only one endpoint selector per rule and explicit port lists."""
     peers = {}
     for rule in rules:
-        assert set(rule) <= {direction, "toPorts"}
+        assert set(rule) == {direction, "toPorts"}
         (selector,) = rule[direction]
         assert set(selector) == {"matchLabels"}
         labels = selector["matchLabels"].copy()
         namespace = labels.pop(POD_NAMESPACE)
-        assert namespace not in peers
-        ports = None
-        if "toPorts" in rule:
-            (group,) = rule["toPorts"]
-            assert set(group) == {"ports"}
-            ports = set()
-            for port in group["ports"]:
-                assert set(port) == {"port", "protocol"}
-                ports.add((port["port"], port["protocol"]))
-        peers[namespace] = (labels, ports)
+        (label,) = labels.items()
+        key = (namespace, *label)
+        assert key not in peers
+        (group,) = rule["toPorts"]
+        assert set(group) == {"ports"}
+        ports = set()
+        for port in group["ports"]:
+            assert set(port) == {"port", "protocol"}
+            ports.add((port["port"], port["protocol"]))
+        peers[key] = ports
     return peers
 
 
 def test_cilium_allows_only_internal_peers():
-    policy = yaml.safe_load((DEPLOY / "resources/network-policy.yaml").read_text())
-    assert policy["apiVersion"] == "cilium.io/v2"
-    assert policy["kind"] == "CiliumNetworkPolicy"
-    assert policy["metadata"]["namespace"] == NAMESPACE
-    assert "specs" not in policy
-    spec = policy["spec"]
-    assert spec["endpointSelector"] == {}
-    assert spec["enableDefaultDeny"] == {"ingress": True, "egress": True}
-    assert _peers(spec["ingress"], "fromEndpoints") == {
-        NAMESPACE: ({}, {("4000", "TCP"), ("4369", "TCP"), ("9100", "TCP")}),
-        "ate-system": ({"app": "atenet-egress"}, {("4000", "TCP")}),
+    policies = yaml.safe_load_all(
+        (DEPLOY / "resources/network-policy.yaml").read_text()
+    )
+    name = "app.kubernetes.io/name"
+    mesh = (NAMESPACE, name, NAMESPACE)
+    ate = (NAMESPACE, name, "ate-bridge")
+    meter = (NAMESPACE, name, "broker-meter")
+    dns = ("kube-system", "k8s:k8s-app", "kube-dns")
+    cluster = {("4000", "TCP"), ("4369", "TCP"), ("9100", "TCP")}
+    ingress, egress = {}, {}
+    for policy in policies:
+        assert policy["apiVersion"] == "cilium.io/v2"
+        assert policy["kind"] == "CiliumNetworkPolicy"
+        assert policy["metadata"]["namespace"] == NAMESPACE
+        role = policy["metadata"]["name"]
+        assert role not in ingress
+        assert "specs" not in policy
+        spec = policy["spec"]
+        assert set(spec) == {
+            "endpointSelector",
+            "enableDefaultDeny",
+            "ingress",
+            "egress",
+        }
+        assert spec["endpointSelector"] == {"matchLabels": {name: role}}
+        assert spec["enableDefaultDeny"] == {"ingress": True, "egress": True}
+        ingress[role] = _peers(spec["ingress"], "fromEndpoints")
+        egress[role] = _peers(spec["egress"], "toEndpoints")
+        assert egress[role].pop(dns) == {("53", "TCP"), ("53", "UDP")}
+    assert ingress == {
+        NAMESPACE: {
+            mesh: cluster,
+            ("ate-system", "app", "atenet-egress"): {("4000", "TCP")},
+        },
+        "ate-bridge": {mesh: {("50051", "TCP")}},
+        "broker-meter": {mesh: {("50052", "TCP")}},
     }
-    assert _peers(spec["egress"], "toEndpoints") == {
-        NAMESPACE: ({}, None),
-        "ate-system": ({"app": "ate-api-server"}, {("443", "TCP")}),
-        "factory": ({"app.kubernetes.io/name": "factory-broker"}, {("8080", "TCP")}),
-        "kube-system": ({"k8s:k8s-app": "kube-dns"}, {("53", "TCP"), ("53", "UDP")}),
+    assert egress == {
+        NAMESPACE: {mesh: cluster, ate: {("50051", "TCP")}, meter: {("50052", "TCP")}},
+        "ate-bridge": {("ate-system", "app", "ate-api-server"): {("443", "TCP")}},
+        "broker-meter": {
+            ("factory", name, "factory-broker"): {("8080", "TCP")},
+            ("factory-db", "cnpg.io/cluster", "factory-db"): {("5432", "TCP")},
+        },
     }

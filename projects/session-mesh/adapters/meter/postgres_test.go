@@ -14,11 +14,12 @@ import (
 	"reflect"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
-	"github.com/jomcgi/homelab/projects/session-mesh/proto/mesh/v1"
+	"github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -224,14 +225,15 @@ func TestPostgresBudgetsAndUsage(t *testing.T) {
 		t.Fatalf("wrong prefix or dimension: %+v", got)
 	}
 	now = now.Add(time.Second)
-	ack := mustSettle(t, s, settle(r, 2, 3, 6))
-	if stale := mustSettle(t, s, settle(r, 1, 0, 0)); !proto.Equal(ack, stale) {
-		t.Fatalf("stale ack: %v", stale)
-	}
+	auth := settle(r, 2, 3, 6)
+	auth.UnresolvedAttemptIds = []string{"attempt"}
+	ack := mustSettle(t, s, auth)
+	_, err = s.Settle(t.Context(), settle(r, 1, 0, 0))
+	checkCode(t, err, codes.InvalidArgument)
 	for _, bad := range []*meshv1.SettleRequest{settle(r, 3, 2, 6), settle(r, 3, 4, 5), settle(r, 3, 7, 6), settle(r, 3, 4, 11)} {
 		bad.UsageEvents = []*meshv1.UsageEvent{{UsageEventId: "rejected"}}
 		_, err = s.Settle(t.Context(), bad)
-		checkCode(t, err, codes.FailedPrecondition)
+		checkCode(t, err, codes.InvalidArgument)
 	}
 	infra := func(id string, cpu uint64) *meshv1.UsageEvent {
 		return &meshv1.UsageEvent{
@@ -261,13 +263,13 @@ func TestPostgresBudgetsAndUsage(t *testing.T) {
 		got.JTISpent["token"] != 3 || got.TotalDebited[rootKey] != 3 || got.UsageEventCount != 4 || got.InfraCPU["a:x"] != 40 {
 		t.Fatalf("expiry or usage mismatch: %+v", got)
 	}
-	late := settle(r, 4, 8, 8)
+	late := settle(r, 4, 6, 6)
 	late.UsageEvents = []*meshv1.UsageEvent{{UsageEventId: "late", AttemptId: "attempt"}}
 	for range 2 {
 		_, err := s.Settle(t.Context(), late)
 		checkCode(t, err, codes.FailedPrecondition)
 	}
-	if got := s.reconcile(); got.JTISpent["token"] != 8 || got.Balances[rootKey] != "992" || got.TotalDebited[leaf] != 8 || got.UsageEventCount != 5 {
+	if got := s.reconcile(); got.JTISpent["token"] != 6 || got.Balances[rootKey] != "994" || got.TotalDebited[leaf] != 6 || got.UsageEventCount != 5 {
 		t.Fatalf("late fenced charge: %+v", got)
 	}
 }
@@ -283,7 +285,7 @@ func TestPostgresConcurrentClaim(t *testing.T) {
 	for i := range 100 {
 		wg.Go(func() {
 			q := request(fmt.Sprintf("q%d", i))
-			q.Subjects = path(2 + i%2)
+			q.Subjects = path(2)
 			q.Jti, q.JtiCap = proto.String("race"), proto.Uint64(50)
 			<-start
 			r, err := servers[i%2].Reserve(t.Context(), q)
@@ -304,11 +306,12 @@ func TestPostgresConcurrentClaim(t *testing.T) {
 		t.Fatalf("100 concurrent reservations: %v", counts)
 	}
 	q := request("conflict")
+	q.Subjects = path(2)
 	q.HolderId, q.Jti, q.JtiCap = "other", proto.String("race"), proto.Uint64(50)
 	_, err := servers[0].Reserve(t.Context(), q)
 	checkCode(t, err, codes.AlreadyExists)
 	var used uint64
-	if err := servers[1].store.(*postgresStore).db.QueryRow("SELECT used FROM mesh_meter_jti_claims WHERE jti='race'").Scan(&used); err != nil {
+	if err := servers[1].store.(*postgresStore).db.QueryRow("SELECT used FROM mesh_meter_limits WHERE jti='race'").Scan(&used); err != nil {
 		t.Fatal(err)
 	}
 	if got := servers[1].reconcile(); used != 50 || got.ActiveReservations != 50 || got.Balances[rootKey] != "950" || got.Balances[childKey] != "950" {
@@ -381,6 +384,8 @@ func TestPostgresRestart(t *testing.T) {
 	for _, mutate := range []func(*meshv1.ReserveRequest){
 		func(q *meshv1.ReserveRequest) { q.RequestedUnits++ },
 		func(q *meshv1.ReserveRequest) { q.RequestId = "new"; q.HolderId = "other" },
+		func(q *meshv1.ReserveRequest) { q.RequestId = "new"; q.Subjects = path(1) },
+		func(q *meshv1.ReserveRequest) { q.RequestId = "new"; q.CostBasis.PriceVersion = "v2" },
 		func(q *meshv1.ReserveRequest) { q.RequestId = "new"; q.RequestHash[0]++ },
 		func(q *meshv1.ReserveRequest) { q.RequestId = "new"; q.JtiCap = nil },
 		func(q *meshv1.ReserveRequest) { q.RequestId = "new"; q.JtiCap = proto.Uint64(121) },
@@ -401,22 +406,22 @@ func TestPostgresRestart(t *testing.T) {
 		}
 	}
 	checkAttempts(`["attempt"]`)
-	late := settle(r, 3, 55, 55)
+	late := settle(r, 3, 35, 40)
 	late.UsageEvents = []*meshv1.UsageEvent{{UsageEventId: "late", AttemptId: "attempt"}}
 	if _, err := s.EmitUsage(t.Context(), &meshv1.EmitUsageRequest{UsageEvents: late.UsageEvents}); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
 		ack := mustSettle(t, s, late)
-		if !ack.Final || ack.SettleSeq != 3 || ack.AuthorizedThroughUnits != 55 {
+		if !ack.Final || ack.SettleSeq != 3 || ack.AuthorizedThroughUnits != 40 {
 			t.Fatalf("late ack: %v", ack)
 		}
 	}
 	checkAttempts("[]")
 	want := snapshot{
-		Balances:        map[string]json.Number{rootKey: "945", childKey: "945"},
-		TotalDebited:    map[string]uint64{rootKey: 55, childKey: 55},
-		JTISpent:        map[string]uint64{"token": 55},
+		Balances:        map[string]json.Number{rootKey: "965", childKey: "965"},
+		TotalDebited:    map[string]uint64{rootKey: 35, childKey: 35},
+		JTISpent:        map[string]uint64{"token": 35},
 		UsageEventCount: 2, UsageEventIDs: []string{"first", "late"},
 		InfraCPU: map[string]uint64{"actor:activation": 50},
 	}
@@ -424,7 +429,7 @@ func TestPostgresRestart(t *testing.T) {
 		t.Fatalf("after recovery: %+v, want %+v", got, want)
 	}
 	q.RequestId = "next"
-	mustReserve(t, s, q, 65)
+	mustReserve(t, s, q, 85)
 }
 
 func TestPostgresAdminAndUint64(t *testing.T) {
@@ -439,9 +444,93 @@ func TestPostgresAdminAndUint64(t *testing.T) {
 	late := settle(r, 2, 7, 7)
 	late.UsageEvents = []*meshv1.UsageEvent{{UsageEventId: "late", AttemptId: "attempt"}}
 	_, err := s.Settle(t.Context(), late)
-	checkCode(t, err, codes.FailedPrecondition)
+	checkCode(t, err, codes.InvalidArgument)
 	admin(t, s, "expire", id)
-	if got := s.reconcile(); got.Balances[rootKey] != "18446744073709551608" || got.TotalDebited[rootKey] != 7 || got.ActiveReservations != 0 {
+	if got := s.reconcile(); got.Balances[rootKey] != "18446744073709551613" || got.TotalDebited[rootKey] != 1 || got.ActiveReservations != 0 {
 		t.Fatalf("admin or uint64 counter: %+v", got)
 	}
+}
+
+func TestPostgresSettlementChecksTimeAfterLock(t *testing.T) {
+	s := postgresServer(t, postgresDSN(t), funded(1, 100))
+	db := s.store.(*postgresStore).db
+	base := time.Unix(1000, 0)
+	var expired atomic.Bool
+	s.now = func() time.Time {
+		if expired.Load() {
+			return base.Add(31 * time.Second)
+		}
+		return base
+	}
+	r := mustReserve(t, s, request("lease"), 10)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var blocker int
+	if err := tx.QueryRow("SELECT pg_backend_pid() FROM mesh_meter_reservations WHERE reservation_id=$1 FOR UPDATE", r.ReservationId).Scan(&blocker); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Settle(t.Context(), settle(r, 1, 0, 5))
+		done <- err
+	}()
+	// Advance the clock only once PostgreSQL confirms that Settle is blocked.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var waiting bool
+		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)))", blocker).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("settlement did not wait on the row lock")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	expired.Store(true)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	checkCode(t, <-done, codes.FailedPrecondition)
+	if got := s.reconcile(); got.ActiveReservations != 0 || got.Balances[rootKey] != "100" {
+		t.Fatal(got)
+	}
+}
+
+func TestPostgresLegacyClaimMigration(t *testing.T) {
+	dsn := postgresDSN(t)
+	s := postgresServer(t, dsn, funded(1, 1000))
+	q := request("old")
+	q.Jti, q.JtiCap = proto.String("legacy"), proto.Uint64(12)
+	r := mustReserve(t, s, q, 12)
+	mustSettle(t, s, settle(r, 1, 3, 4))
+	db := s.store.(*postgresStore).db
+	// Recreate the original single-counter schema around a real request.
+	if _, err := db.Exec(`ALTER TABLE mesh_meter_jti_claims
+		DROP COLUMN subject_path, DROP COLUMN basis_hash,
+		ADD COLUMN has_cap BOOLEAN NOT NULL DEFAULT true,
+		ADD COLUMN jti_cap NUMERIC(20,0) NOT NULL DEFAULT 12,
+		ADD COLUMN used NUMERIC(20,0) NOT NULL DEFAULT 12,
+		ADD COLUMN spent NUMERIC(20,0) NOT NULL DEFAULT 3;
+		DROP TABLE mesh_meter_limits;`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = postgresServer(t, dsn)
+	if got := s.reconcile(); got.JTISpent["legacy"] != 3 || got.Balances[rootKey] != "988" {
+		t.Fatal(got)
+	}
+	q.RequestId = "new"
+	_, err := s.Reserve(t.Context(), q)
+	checkCode(t, err, codes.ResourceExhausted)
+	q.CostBasis.Model = "another-model"
+	_, err = s.Reserve(t.Context(), q)
+	checkCode(t, err, codes.AlreadyExists)
 }

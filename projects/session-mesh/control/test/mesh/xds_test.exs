@@ -145,7 +145,10 @@ defmodule Mesh.XDSTest do
       service = auth["typed_config"]["http_service"]
       assert service["server_uri"]["cluster"] == "mesh_control"
       assert service["path_prefix"] == "/.mesh/ext_authz"
-      assert service["authorization_request"]["allowed_headers"]["patterns"] != []
+      assert manager["use_remote_address"]
+      assert manager["xff_num_trusted_hops"] == 0
+      assert %{"exact" => "x-envoy-external-address"} in
+               service["authorization_request"]["allowed_headers"]["patterns"]
 
       for key <-
             ~w(allowed_upstream_headers allowed_upstream_headers_to_append allowed_client_headers_on_success),

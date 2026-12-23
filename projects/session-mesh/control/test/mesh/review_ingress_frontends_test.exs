@@ -1,0 +1,494 @@
+defmodule Mesh.ReviewIngressFrontendsTest do
+  use ExUnit.Case, async: true
+
+  alias Mesh.{Config, DevIngress, Keys, RateLease, RouteSync, Router, StreamProxy, TestSupport}
+  alias Mesh.Frontend.{ACP, Room}
+  alias Mesh.Ingress.{ExtAuthz, Hostname, Login, WakeGate}
+
+  defmodule Runtime do
+    def verify_caller("valid", _), do: {:ok, Mesh.TestSupport.principal("reader", "client")}
+
+    def wake(tenant, uid, activation, opts) do
+      send(opts[:observer], {:waking, self(), tenant, uid, activation})
+
+      receive do
+        :resume -> {:ok, %{runtime_binding: %{actor_uid: uid, activation_id: activation <> "-next"}}}
+      after
+        5_000 -> {:error, :timeout}
+      end
+    end
+
+    def resolve_endpoint(tenant, uid, opts) do
+      send(opts[:observer], {:resolve, tenant, uid, opts[:activation_id], opts[:endpoint_name]})
+
+      {:ok,
+       %{
+         runtime_binding: %{actor_uid: uid, activation_id: opts[:activation_id]},
+         upstream_uri: opts[:upstream],
+         parked: false
+       }}
+    end
+  end
+
+  defp sync(opts) do
+    start_supervised!(
+      {RouteSync,
+       name: opts[:route_sync], route_table: opts[:route_table], pg: opts[:pg]}
+    )
+  end
+
+  defp route do
+    %{
+      tenant_id: "t",
+      route_id: Hostname.mint_route_id(),
+      shard: "a",
+      owner_actor_uid: "app",
+      owner_zone: "reviewer",
+      activation_id: "initial",
+      endpoint_name: "web",
+      upstream_url: "http://127.0.0.1:1",
+      parked: true,
+      interstitial_enabled: false
+    }
+  end
+
+  defp eventually(check, attempts \\ 200)
+  defp eventually(check, 0), do: assert(check.())
+
+  defp eventually(check, attempts) do
+    unless check.() do
+      Process.sleep(5)
+      eventually(check, attempts - 1)
+    end
+  end
+
+  test "browser, upgrade and API share one wake and forward only to the resolved activation" do
+    %{opts: opts} = TestSupport.mesh(__MODULE__.Storm)
+    sync(opts)
+
+    upstream =
+      start_supervised!(
+        {Bandit, plug: DevIngress.Sandbox, ip: {127, 0, 0, 1}, port: 0, startup_log: false}
+      )
+
+    {:ok, {_, port}} = ThousandIsland.listener_info(upstream)
+    url = "http://127.0.0.1:#{port}"
+
+    opts =
+      Keyword.merge(opts,
+        runtime: {Runtime, [observer: self(), upstream: url]},
+        sandbox_domain: "mesh.localhost"
+      )
+
+    start_supervised!({WakeGate, name: opts[:wake_gate], wake_bulkhead_max: 1})
+    start_supervised!({StreamProxy, Keyword.put(opts, :name, opts[:stream_proxy])})
+    {:ok, original} = RouteSync.put_route(route(), opts)
+
+    for n <- 1..2 do
+      {:ok, parked} = RouteSync.lookup_route(original.route_id, opts)
+      old = parked.activation_id
+      new = old <> "-next"
+
+      request = %{
+        host: parked.hostname,
+        method: "GET",
+        path: "/echo",
+        headers: [{"x-mesh-authorization", "Bearer valid"}]
+      }
+
+      browser = %{request | headers: [{"accept", "text/html"} | request.headers]}
+      assert {:deny, %{status: 202}} = ExtAuthz.check(browser, opts)
+      assert_receive {:waking, worker, "t", "app", ^old}, 1_000
+
+      tasks =
+        for i <- 1..6 do
+          Task.async(fn ->
+            headers = if rem(i, 2) == 0, do: [{"upgrade", "websocket"}], else: []
+            req = %{request | headers: headers ++ request.headers}
+            assert {:allow, decision} = ExtAuthz.check(req, opts)
+            assert decision.route.activation_id == new
+            assert decision.route.upstream_url == url
+            assert decision.route.route_epoch == parked.route_epoch + 1
+            refute decision.route.parked
+            conn = Plug.Test.conn(:get, "/echo")
+            reply = StreamProxy.proxy_conn(conn, decision, opts)
+            assert reply.status == 200
+            assert Jason.decode!(reply.resp_body)["headers"]["x-mesh-target-activation-id"] == new
+          end)
+        end
+
+      eventually(fn ->
+        state = :sys.get_state(opts[:wake_gate])
+        state.usage[{:route, original.route_id}] == {7, 0}
+      end)
+
+      send(worker, :resume)
+      Task.await_many(tasks)
+      assert_receive {:resolve, "t", "app", ^new, "web"}
+      refute_received {:waking, _, _, _, _}
+      assert {:allow, %{route: fresh}} = ExtAuthz.check(browser, opts)
+      assert fresh.activation_id == new
+
+      if n == 1 do
+        {:ok, _} =
+          RouteSync.put_route(
+            %{fresh | route_epoch: fresh.route_epoch + 1, parked: true, upstream_url: original.upstream_url},
+            opts
+          )
+      end
+    end
+  end
+
+  test "a named route resolves only after authorization and fences stale wake responses" do
+    %{opts: opts, a: viewer} = TestSupport.mesh(__MODULE__.Selector)
+    sync(opts)
+    start_supervised!({WakeGate, name: opts[:wake_gate]})
+    grant = %{route() | upstream_url: nil, parked: false}
+    {:ok, published} = RouteSync.put_route(grant, opts)
+    endpoint = %{runtime_binding: %{actor_uid: "app", activation_id: "initial"},
+                 upstream_uri: "https://app.example.net"}
+    Mesh.Adapter.Stub.put_endpoint(opts[:stub], "t", "app", endpoint)
+    request = %{host: published.hostname, method: "GET",
+                headers: [{"x-mesh-authorization", "Bearer " <> viewer.actor_id}]}
+    assert {:allow, %{route: live}} = ExtAuthz.check(request, opts)
+    assert live.upstream_url == endpoint.upstream_uri
+
+    {:ok, parked} = RouteSync.put_route(%{live | parked: true, route_epoch: 3}, opts)
+    binding = %{actor_uid: "app", activation_id: "new"}
+    wake = %{runtime_binding: binding}
+
+    for bad <- [
+          %{},
+          %{runtime_binding: %{binding | actor_uid: "wrong"}},
+          %{runtime_binding: %{binding | activation_id: ""}},
+          Map.put(wake, :tenant_id, "other")
+        ] do
+      assert {:error, _} = RouteSync.refresh_wake(parked, bad, opts)
+    end
+
+    for bad <- [
+          %{},
+          endpoint,
+          %{endpoint | runtime_binding: binding, upstream_uri: "file:///etc/passwd"},
+          Map.merge(endpoint, %{runtime_binding: binding, parked: true}),
+          Map.merge(endpoint, %{runtime_binding: binding, tenant_id: "other"})
+        ] do
+      Mesh.Adapter.Stub.put_endpoint(opts[:stub], "t", "app", bad)
+      assert {:error, _} = RouteSync.refresh_wake(parked, wake, opts)
+      assert {:ok, ^parked} = RouteSync.lookup_route(parked.route_id, opts)
+    end
+
+    Mesh.Adapter.Stub.put_endpoint(opts[:stub], "t", "app", %{endpoint | runtime_binding: binding})
+    {:ok, newer} = RouteSync.put_route(%{parked | route_epoch: 4, allow_groups: ["private"]}, opts)
+    assert {:error, :stale_route_epoch} = RouteSync.refresh_wake(parked, wake, opts)
+    assert {:ok, ^newer} = RouteSync.lookup_route(parked.route_id, opts)
+  end
+
+  test "separate login replicas share one-use state, codes and signing keys" do
+    pg = __MODULE__.LoginPG
+    start_supervised!(%{id: :pg, start: {:pg, :start_link, [pg]}})
+    key = {"shared", :crypto.strong_rand_bytes(32)}
+    viewer = TestSupport.principal("viewer", "client")
+
+    [a, b] =
+      for id <- [:a, :b] do
+        keys = start_supervised!({Keys, name: nil, mesh_jwt_key: key}, id: {:keys, id})
+
+        login =
+          start_supervised!(
+            {Login, name: nil, keys_server: keys, pg: pg, auth_host: "auth.example.org"},
+            id: {:login, id}
+          )
+
+        [ingress_login: login]
+      end
+
+    {:ok, oauth} = Login.start_oauth("web", "/", a)
+    verifier = oauth.code_verifier
+
+    exchange = fn "provider-code", ^verifier, "https://auth.example.org/.mesh/oauth/callback" ->
+      {:ok, viewer, oauth.nonce}
+    end
+
+    callback = [oidc_exchange: exchange] ++ b
+    assert {:ok, %{route_id: "web", code: code}} =
+             Login.complete_oauth(oauth.state, "provider-code", callback)
+
+    assert {:error, _} = Login.complete_oauth(oauth.state, "provider-code", callback)
+    assert {:ok, session} = Login.exchange_handoff_code(code, "web", a)
+    assert {:error, :invalid_code} = Login.exchange_handoff_code(code, "web", b)
+    assert {:ok, verified} = Login.verify_cookie(session.cookie_value, "web", b)
+    assert verified.actor_id == viewer.actor_id
+
+    {:ok, next} = Login.start_oauth("web", "/", b)
+    wrong = fn _, _, _ -> {:ok, viewer, "wrong-nonce"} end
+    assert {:error, :invalid_callback} =
+             Login.complete_oauth(next.state, "code", [oidc_exchange: wrong] ++ a)
+    assert {:error, :invalid_code} = Login.consume_oauth_state(next.state, b)
+  end
+
+  test "only the auth host can redirect a verified callback to the stored route" do
+    %{opts: opts, a: principal} = TestSupport.mesh(__MODULE__.Callback)
+    sync(opts)
+    host = "auth.example.net"
+    {:ok, route} = RouteSync.put_route(route(), opts)
+    config = opts[:config]
+    config = put_in(config.wedges.ingress.enabled, true)
+    config = put_in(config.wedges.ingress.auth_host, host)
+
+    start_supervised!(
+      {Login, name: opts[:ingress_login], keys_server: opts[:keys_server], auth_host: host}
+    )
+
+    {:ok, oauth} = Login.start_oauth(route.route_id, "/", opts)
+    exchange = fn "provider", _, _ -> {:ok, principal, oauth.nonce} end
+    opts = Keyword.merge(opts, config: config, oidc_exchange: exchange)
+    path = "/.mesh/oauth/callback?state=#{oauth.state}&code=provider&route_id=forged"
+    get = fn url -> Router.call(Plug.Test.conn(:get, url), opts) end
+    assert get.("https://#{route.hostname}#{path}").status == 401
+    assert %{status: 303} = callback = get.("https://#{host}#{path}")
+    assert get.("https://#{host}#{path}").status == 401
+    [location] = Plug.Conn.get_resp_header(callback, "location")
+    assert String.starts_with?(location, "https://#{route.hostname}/.mesh/callback?code=")
+    assert %{status: 303} = session = get.(location)
+    assert [_] = Plug.Conn.get_resp_header(session, "set-cookie")
+    assert get.(location).status == 401
+  end
+
+  @tag :tmp_dir
+  test "restore persists a higher epoch before a surviving peer adopts the grant", %{tmp_dir: dir} do
+    store = start_supervised!({Mesh.Store.Route, name: nil, backend: :disk, data_dir: dir})
+    opts = [route_table: __MODULE__.Saved, pg: __MODULE__.NoPG, route_store: store, name: nil]
+    old = start_supervised!({RouteSync, opts}, id: :old)
+    {:ok, previous} = RouteSync.put_route(route(), route_sync: old)
+    stop_supervised!(:old)
+
+    peer_opts = [route_table: __MODULE__.Survivor, pg: __MODULE__.NoPG, name: nil]
+    peer = start_supervised!({RouteSync, peer_opts}, id: :survivor)
+    adopt = fn route ->
+      RouteSync.merge_remote_snapshot(route.owner_incarnation, route.seq, [route], [],
+        route_sync: peer
+      )
+    end
+
+    :ok = adopt.(previous)
+    start_supervised!({RouteSync, opts}, id: :restored)
+    {:ok, fresh} = RouteSync.lookup_route(previous.route_id, opts)
+    assert fresh.route_epoch == previous.route_epoch + 1
+    assert fresh.owner_incarnation != previous.owner_incarnation
+    assert {:ok, %{routes: [persisted]}} = Mesh.Store.Route.load_all(server: store)
+    assert persisted.route_epoch == fresh.route_epoch
+    assert persisted.owner_incarnation == fresh.owner_incarnation
+    :ok = adopt.(fresh)
+    assert {:ok, ^fresh} = RouteSync.lookup_route(fresh.route_id, peer_opts)
+  end
+
+  test "unknown ACP actors cannot borrow a caller-selected zone or return a different binding" do
+    %{opts: opts, a: caller} = TestSupport.mesh(__MODULE__.ACP)
+    sync(opts)
+
+    provisioner =
+      start_supervised!(
+        {Mesh.Provisioner, name: nil, adapter: __MODULE__, adapter_opts: [observer: self()]}
+      )
+
+    resolver = fn
+      "t", "restricted" -> {:ok, %{tenant_id: "t", actor_uid: "restricted", zone: "private"}}
+      "t", "app" -> {:ok, %{tenant_id: "t", actor_uid: "app", zone: "reviewer"}}
+      _, _ -> {:error, :not_found}
+    end
+
+    start_supervised!(
+      {ACP, name: opts[:acp], policy_table: opts[:table], route_sync: opts[:route_sync],
+       route_table: opts[:route_table], provisioner: provisioner, actor_resolver: resolver}
+    )
+
+    opts = Keyword.merge(opts, route_id: "unknown", target_zone: "reviewer")
+    for uid <- ["restricted", "missing"] do
+      assert {:error, :not_found} = ACP.open_thread(caller, uid, opts)
+    end
+
+    refute_received {:provision, _}
+    assert {:error, :not_found} = ACP.open_thread(caller, "app", opts)
+    assert_receive {:provision, "app"}
+  end
+
+  def ensure_actor(_, uid, _, opts) do
+    send(opts[:observer], {:provision, uid})
+    {:ok, %{actor_uid: "different", activation_id: "new", runtime_ref: "test"}}
+  end
+
+  test "room names are tenant-local and membership never exposes credentials or processes" do
+    %{opts: opts, a: viewer, b: owner, foreign: foreign, admin: admin} =
+      TestSupport.mesh(__MODULE__.Rooms)
+
+    sync(opts)
+    start_supervised!(
+      {Room, name: opts[:room], route_sync: opts[:route_sync], route_table: opts[:route_table],
+       policy_table: opts[:table]}
+    )
+
+    for principal <- [owner, foreign] do
+      assert {:ok, _} = Room.create_room(principal, "same", opts)
+    end
+
+    assert {:ok, _} = Room.join(viewer, "same", self(), opts)
+    assert Room.members(foreign, "same", opts) == []
+    assert Room.members(TestSupport.principal("stranger", "client"), "same", opts) == []
+    assert [%{actor_id: "a", actor_uid: "uid-a", zone: "client"}] ==
+             Room.members(owner, "same", opts)
+
+    expired = %{viewer | expires_at: DateTime.add(DateTime.utc_now(), -1, :second)}
+    assert Room.members(expired, "same", opts) == []
+    assert {:error, :not_found} = Room.leave(expired, "same", self(), opts)
+    assert {:error, :not_found} = Room.leave(foreign, "same", self(), opts)
+    stranger = TestSupport.principal("stranger", "client")
+    assert {:error, :not_found} = Room.leave(stranger, "same", self(), opts)
+    assert :ok = Room.leave(admin, "same", self(), opts)
+    assert [] == Room.members(owner, "same", opts)
+  end
+
+  test "listener defaults, production host, experimental RDS and DSN redaction" do
+    ingress = %{enabled: true, auth_host: "auth.example.net"}
+    for host <- ["auth.localhost", "AUTH.LOCALHOST", "localhost", "127.0.0.1", "bad/domain"] do
+      assert {:error, _} = Config.validate(%{wedges: %{ingress: %{ingress | auth_host: host}}})
+    end
+
+    rds = Map.put(ingress, :mode, :rds)
+    assert {:error, _} = Config.validate(%{wedges: %{ingress: rds}})
+    assert {:ok, _} = Config.validate(%{wedges: %{ingress: Map.put(rds, :experimental_rds, true)}})
+    dsn = "postgres://user:secret@db.example.net/mesh"
+    store = %{backend: :postgres, dsn: dsn}
+
+    {:ok, config} =
+      Config.validate(%{
+        wedges: %{ingress: ingress},
+        adapters: %{mailbox_store: store, route_store: store}
+      })
+
+    assert config.wedges.ingress.proxy_port == 4001
+    {:ok, {_, children}} = Mesh.Supervisor.init(config: config)
+    refute inspect(children, limit: :infinity) =~ dsn
+    proxy = Enum.find(children, &(&1.id == :mesh_stream_proxy))
+    assert inspect(proxy.start) =~ "4001"
+    assert inspect(proxy.start) =~ "{127, 0, 0, 1}"
+    mailbox = Enum.find(children, &(&1.id == Mesh.Store.Mailbox))
+    {_, _, [mailbox_opts]} = mailbox.start
+    assert mailbox_opts[:dsn_fn].() == dsn
+    extensions = Enum.find(children, &(&1.id == Mesh.OptInSup))
+    {_, _, [_, {:extensions, _, route_opts}, _]} = extensions.start
+    assert route_opts[:dsn_fn].() == dsn
+
+    for disabled <- [
+          put_in(config.http.enabled, false),
+          put_in(config.wedges.ingress.proxy_port, nil)
+        ] do
+      assert {:ok, _} = Config.validate(disabled)
+      {:ok, {_, children}} = Mesh.Supervisor.init(config: disabled)
+      refute Enum.any?(children, &(&1.id == :mesh_stream_proxy))
+    end
+  end
+
+  test "meter holder is opaque and the configured bucket reaches the broker" do
+    config = put_in(Config.default().extensions.meter.enabled, true)
+    {:ok, {_, children}} = Mesh.OptInSup.init(config: config)
+    meter = Enum.find(children, &(&1.id == :meter))
+    {_, _, [[_, {Mesh.Meter.Broker, broker}], _]} = meter.start
+    assert broker[:holder_id] =~ ~r/\A[A-Za-z0-9_.-]+\z/
+    assert broker[:bucket_pct] == config.extensions.meter.bucket_pct
+  end
+
+  test "drain readiness and authenticated explain use the live mesh" do
+    %{opts: opts} = TestSupport.mesh(__MODULE__.Control)
+    ready = fn -> Router.call(Plug.Test.conn(:get, "/readyz"), opts).status end
+    assert ready.() == 200
+    assert :ok = Mesh.Cluster.set_draining(true, opts[:cluster])
+    assert ready.() == 503
+    assert :ok = Mesh.Cluster.set_draining(false, opts[:cluster])
+
+    explain = fn token ->
+      body = Jason.encode!(%{tenant: "t", source: "zone:client", target: "zone:reviewer"})
+
+      Plug.Test.conn(:post, "/explain", body)
+      |> Plug.Conn.put_req_header("x-mesh-authorization", "Bearer " <> token)
+      |> Router.call(opts)
+    end
+
+    assert explain.("unknown").status == 401
+    assert explain.("a").status == 403
+    assert %{status: 200, resp_body: body} = explain.("admin")
+    assert Jason.decode!(body)["decisions"]["route"]["decision"] == "allow"
+  end
+
+  test "only loopback Envoy ext_authz requests can select the external rate bucket" do
+    config = put_in(Config.default().wedges.ingress.enabled, true)
+    gate = start_supervised!({WakeGate, name: nil, rate_limit: 1, rate_window_ms: 60_000})
+    opts = [wake_gate: gate, config: config]
+
+    request = fn ip, peer, forwarded ->
+      conn = Plug.Test.conn(:get, "/.mesh/ext_authz/echo")
+
+      %{conn | remote_ip: ip}
+      |> Plug.Conn.put_req_header("x-envoy-external-address", peer)
+      |> Plug.Conn.put_req_header("x-forwarded-for", forwarded)
+      |> Router.call(opts)
+      |> Map.fetch!(:status)
+    end
+
+    assert request.({127, 0, 0, 1}, "192.0.2.1", "x") == 401
+    assert request.({127, 0, 0, 1}, "192.0.2.2", "x") == 401
+    assert request.({127, 0, 0, 1}, "192.0.2.1", "y") == 429
+    assert request.({192, 0, 2, 3}, "192.0.2.4", "x") == 401
+    assert request.({192, 0, 2, 3}, "192.0.2.5", "y") == 429
+  end
+
+  test "request and distinct wake quotas fail closed without a lease" do
+    config = put_in(Config.default().extensions.rate_lease.enabled, true)
+    lease = start_supervised!({RateLease, name: nil, clock: fn -> 0 end})
+    gate = start_supervised!({WakeGate, name: nil, config: config, rate_lease: lease})
+    opts = [wake_gate: gate, rate_lease: lease]
+    refute WakeGate.admit?(:first, opts)
+    :ok = RateLease.configure_quota(:req_per_sec, 1, opts)
+    :ok = RateLease.configure_quota(:wake_per_sec, 1, opts)
+    assert WakeGate.admit?(:first, opts)
+    refute WakeGate.admit?(:other, opts)
+    caller = TestSupport.principal("a", "client")
+    assert {:ok, :awake} = WakeGate.handle_parked("GET", [], route(), caller, fn -> :ok end, opts)
+    other = %{route() | owner_actor_uid: "other"}
+    assert {:respond, 429, _, _} =
+             WakeGate.handle_parked("GET", [], other, caller, fn -> :ok end, opts)
+  end
+
+  test "an isolated route owner cannot renew itself after a peer disappears" do
+    %{opts: opts} = TestSupport.mesh(__MODULE__.Partition)
+    opts = Keyword.merge(opts, lease_ttl_ms: 300, auto_renew: true)
+    sync = start_supervised!({RouteSync, Keyword.put(opts, :name, opts[:route_sync])})
+
+    peer =
+      start_supervised!(
+        {RouteSync, name: nil, route_table: __MODULE__.Peer, pg: opts[:pg], lease_ttl_ms: 300},
+        id: :peer
+      )
+
+    eventually(fn -> is_binary(:sys.get_state(sync).peers[peer]) end)
+    proxy = start_supervised!({StreamProxy, Keyword.put(opts, :name, opts[:stream_proxy])})
+    assert StreamProxy.lease_valid?(proxy)
+    {:ok, live} = RouteSync.put_route(%{route() | parked: false}, opts)
+    principal = TestSupport.principal("viewer", "client")
+    test = self()
+
+    {pid, ref} =
+      spawn_monitor(fn ->
+        {:ok, _} = GenServer.call(proxy, {:open, live, principal})
+        send(test, :opened)
+        Process.sleep(:infinity)
+      end)
+
+    assert_receive :opened, 1_000
+    stop_supervised!(:peer)
+    assert_receive {:DOWN, ^ref, :process, ^pid, :killed}, 1_500
+    refute StreamProxy.lease_valid?(proxy)
+    assert :expired = StreamProxy.renew_lease(proxy)
+    assert :expired = GenServer.call(proxy, {:open, live, principal})
+  end
+end

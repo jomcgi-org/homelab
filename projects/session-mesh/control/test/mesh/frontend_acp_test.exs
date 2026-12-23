@@ -22,6 +22,9 @@ defmodule Mesh.FrontendACPTest do
       {ACP,
        name: opts[:acp],
        provisioner: provisioner,
+       actor_resolver: fn tenant, uid ->
+         {:ok, %{tenant_id: tenant, actor_uid: uid, zone: "reviewer"}}
+       end,
        policy_table: opts[:table],
        route_sync: opts[:route_sync],
        route_table: opts[:route_table]}

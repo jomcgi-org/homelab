@@ -33,6 +33,24 @@ def test_alert_rules():
     }
 
 
+def test_first_outage():
+    (group,) = yaml.safe_load(ALERTS.read_text())["groups"]
+    expressions = {rule["alert"]: rule["expr"] for rule in group["rules"]}
+    init = EXPORTER.read_text().split("def init(opts)", 1)[1].split("@impl", 1)[0]
+    for alert, metric in (
+        ("SessionMeshAuditOutage", "session_mesh_audit_events_total"),
+        ("SessionMeshMeterLedgerOutage", "session_mesh_meter_reserve_total"),
+    ):
+        assert (
+            expressions[alert] == f'increase({metric}{{result="unavailable"}}[5m]) > 0'
+        )
+        assert re.search(
+            rf"inc\(:{metric},\s*%{{[^}}]*result: :unavailable}},\s*0,", init
+        )
+    assert "[:policy_reload, :explain, :admin]" in init
+    assert "kind <- @values.unit_kind" in init
+
+
 def test_dashboard(tmp_path):
     dashboard = json.loads(DASHBOARD.read_text())
     assert dashboard["uid"] == "session-mesh"

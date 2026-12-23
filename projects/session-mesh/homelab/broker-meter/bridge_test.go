@@ -2,12 +2,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"math"
 	"net/http"
@@ -18,56 +20,13 @@ import (
 	"testing"
 	"time"
 
+	meshv1 "github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
-	"github.com/jomcgi/homelab/projects/factory/broker/relay"
-	meshv1 "github.com/jomcgi/homelab/projects/session-mesh/proto/mesh/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
-
-type debit struct {
-	id        string
-	actual    int64
-	uncertain bool
-}
-
-type fakeGrants struct {
-	mu                    sync.Mutex
-	deny                  bool
-	reserveErr, settleErr error
-	reserves              int
-	total                 int64
-	actor                 actorjwt.Identity
-	provider, model       string
-	closed                []debit
-}
-
-func (*fakeGrants) LookupGrant(context.Context, actorjwt.Identity) (relay.V2Grant, bool, error) {
-	panic("ReserveCall owns admission")
-}
-
-func (*fakeGrants) EstimateMicros(string, string, int64) int64          { panic("unexpected estimate") }
-func (*fakeGrants) ActualMicros(string, string, relay.TokenUsage) int64 { panic("unexpected pricing") }
-
-func (g *fakeGrants) ReserveCall(_ context.Context, id string, actor actorjwt.Identity, provider, model string, estimate int64) (relay.V2Reservation, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.reserves++
-	g.actor, g.provider, g.model = actor, provider, model
-	if !g.deny && g.reserveErr == nil {
-		g.total += estimate
-	}
-	return relay.V2Reservation{ID: id, Allowed: !g.deny}, g.reserveErr
-}
-
-func (g *fakeGrants) SettleCall(_ context.Context, id string, actual *int64, uncertain bool) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.closed = append(g.closed, debit{id, *actual, uncertain})
-	return g.settleErr
-}
 
 func keyPair(t *testing.T, kid string) (ed25519.PrivateKey, []byte) {
 	t.Helper()
@@ -84,7 +43,7 @@ func testClaims() chargeClaims {
 		Audience: "llm-broker", Expires: time.Now().Unix() + 120, JTI: "j1", TenantID: "t1",
 		SessionID: "s1", ActorUID: "uid1", ActivationID: "run1", RequestID: "sandbox", TraceID: "tr1",
 		Subjects: []chargeSubject{{"tenant", "t1"}, {"zone", "coder"}, {"actor", "worker"}, {"actor_uid", "uid1"}},
-		Limits:   []chargeLimit{{"execution_budget", 100}},
+		Limits:   []chargeLimit{{cash, 100}},
 	}
 }
 
@@ -108,10 +67,10 @@ func TestChargeToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := testClaims()
-	c.WorkloadAsserted = true
+
 	raw := signed(t, key, "k", "mesh-charge+jwt", "EdDSA", c)
 	got, err := v.Verify(t.Context(), raw)
-	if err != nil || !got.WorkloadAsserted || got.ActorUID != c.ActorUID || got.Limits[0].Max != 100 {
+	if err != nil || got.WorkloadAsserted || got.ActorUID != c.ActorUID || got.Limits[0].Max != 100 {
 		t.Fatalf("verify = %+v, %v", got, err)
 	}
 	for _, bad := range []string{
@@ -125,6 +84,7 @@ func TestChargeToken(t *testing.T) {
 		}
 	}
 	for name, mutate := range map[string]func(*chargeClaims){
+		"asserted":  func(c *chargeClaims) { c.WorkloadAsserted = true },
 		"aud":       func(c *chargeClaims) { c.Audience = "mesh" },
 		"expired":   func(c *chargeClaims) { c.Expires = time.Now().Unix() },
 		"actor":     func(c *chargeClaims) { c.ActorUID = "" },
@@ -145,9 +105,9 @@ func TestChargeToken(t *testing.T) {
 			t.Errorf("accepted %s", name)
 		}
 	}
-	v.Invalidate(c.JTI)
+	v.Invalidate(c.JTI, c.Expires)
 	if _, err := v.Verify(t.Context(), raw); err == nil {
-		t.Fatal("accepted invalidated workload assertion")
+		t.Fatal("accepted invalidated charge token")
 	}
 }
 
@@ -184,7 +144,7 @@ func TestUnknownKIDRefreshesJWKS(t *testing.T) {
 type fixture struct {
 	*bridge
 	ctx   context.Context
-	store *fakeGrants
+	store *memoryLedger
 	out   []UsageEnvelope
 }
 
@@ -198,16 +158,17 @@ func setup(t *testing.T) *fixture {
 	raw := signed(t, key, "k", "mesh-charge+jwt", "EdDSA", testClaims())
 	f := &fixture{
 		ctx:   metadata.NewIncomingContext(t.Context(), metadata.Pairs("x-mesh-charge-token", raw)),
-		store: &fakeGrants{},
+		store: newMemoryLedger(testClaims()),
 	}
 	f.bridge = newBridge(f.store, v, "", func(_ context.Context, e UsageEnvelope) { f.out = append(f.out, e) })
+	f.auth.local = true
 	return f
 }
 
 func request() *meshv1.ReserveRequest {
 	q := &meshv1.ReserveRequest{
 		RequestId: "bucket", HolderId: "pod", Jti: proto.String("j1"), JtiCap: proto.Uint64(100),
-		UnitKind: "execution_budget", MinUnits: 10, RequestedUnits: 100, TtlSeconds: 30,
+		UnitKind: cash, MinUnits: 10, RequestedUnits: 100, TtlSeconds: 30,
 		CostBasis:   &meshv1.CostBasis{Model: "model-1", CredentialSource: "provider"},
 		RequestHash: []byte("hash"),
 	}
@@ -239,7 +200,7 @@ func TestReserve(t *testing.T) {
 	q.HolderId = "other"
 	r, err := f.Reserve(f.ctx, q)
 	code(t, err, codes.OK)
-	if r.GrantedUnits != 100 || r.ReservationId == "" || f.store.total != 100 ||
+	if r.GrantedUnits != 10 || r.ReservationId == "" || f.store.total != 10 ||
 		f.store.actor != (actorjwt.Identity{Subject: "actor/coder/worker", ActorUID: "uid1", Atespace: "coder", ActorName: "worker"}) ||
 		f.store.provider != "provider" || f.store.model != "model-1" {
 		t.Fatalf("unexpected grant %v, actor %+v", r, f.store.actor)
@@ -247,7 +208,7 @@ func TestReserve(t *testing.T) {
 	q.TtlSeconds++
 	again, err := f.Reserve(f.ctx, q)
 	code(t, err, codes.OK)
-	if !proto.Equal(r, again) || f.store.reserves != 3 {
+	if !proto.Equal(r, again) || f.store.reserves != 1 {
 		t.Fatalf("replay = %v, DB calls = %d", again, f.store.reserves)
 	}
 	q.CostBasis.MaxOutputTokens++
@@ -268,6 +229,8 @@ func TestReserveValidation(t *testing.T) {
 		func(q *meshv1.ReserveRequest) { q.Subjects = nil },
 		func(q *meshv1.ReserveRequest) { q.CostBasis = nil },
 		func(q *meshv1.ReserveRequest) { q.UnitKind = "rate" },
+		func(q *meshv1.ReserveRequest) { q.UnitKind = "customer_credits" },
+		func(q *meshv1.ReserveRequest) { q.UnitKind = "execution_budget" },
 		func(q *meshv1.ReserveRequest) { q.MinUnits = 0 },
 		func(q *meshv1.ReserveRequest) { q.MinUnits = 101 },
 		func(q *meshv1.ReserveRequest) { q.RequestedUnits = math.MaxUint64 },
@@ -282,7 +245,6 @@ func TestReserveValidation(t *testing.T) {
 		func(q *meshv1.ReserveRequest) { q.Subjects[1].Id = "reviewer" },
 		func(q *meshv1.ReserveRequest) { q.Jti = proto.String("other") },
 		func(q *meshv1.ReserveRequest) { q.JtiCap = proto.Uint64(101) },
-		func(q *meshv1.ReserveRequest) { q.UnitKind = "customer_credits" },
 	} {
 		q := request()
 		change(q)
@@ -316,19 +278,21 @@ func TestSingleOwner(t *testing.T) {
 	for result := range results {
 		counts[result]++
 	}
-	if counts[codes.OK] != 6 || counts[codes.AlreadyExists] != 25 || counts[codes.ResourceExhausted] != 19 ||
-		f.store.total != 100 || f.store.reserves != 6 {
+	if counts[codes.OK] != 10 || counts[codes.AlreadyExists] != 25 || counts[codes.ResourceExhausted] != 15 ||
+		f.store.total != 100 || f.store.reserves != 10 {
 		t.Fatalf("results %v, reserved %d in %d calls", counts, f.store.total, f.store.reserves)
 	}
 }
 
 func (f *fixture) begin(t *testing.T) *meshv1.SettleRequest {
 	t.Helper()
-	r, err := f.Reserve(f.ctx, request())
+	q := request()
+	q.MinUnits = 40
+	r, err := f.Reserve(f.ctx, q)
 	code(t, err, codes.OK)
 	return &meshv1.SettleRequest{
 		ReservationId: r.ReservationId, FencingEpoch: r.FencingEpoch, SettleSeq: 1,
-		SpentUnits: 10, AuthorizedThroughUnits: 40,
+		AuthorizedThroughUnits: 40, UnresolvedAttemptIds: []string{"attempt"}, UnresolvedWorstCaseUnits: map[string]uint64{"attempt": 40},
 	}
 }
 
@@ -337,132 +301,6 @@ func tokens(id string) *meshv1.UsageEvent {
 		UsageEventId: id, AttemptId: "attempt", Subjects: request().Subjects,
 		SessionId: "s1", TraceId: "tr1", ActorUid: "uid1", ActivationId: "run1",
 		Kind: &meshv1.UsageEvent_Tokens{Tokens: &meshv1.TokenUsage{Model: "model-1", InputTokens: 32, OutputTokens: 12}},
-	}
-}
-
-func TestWatermarksAndDrain(t *testing.T) {
-	f := setup(t)
-	q := f.begin(t)
-	ack, err := f.Settle(f.ctx, q)
-	code(t, err, codes.OK)
-	q.SettleSeq = 2
-	for _, pair := range [][2]uint64{{9, 40}, {10, 39}, {42, 41}, {10, 101}} {
-		q.SpentUnits, q.AuthorizedThroughUnits = pair[0], pair[1]
-		_, err = f.Settle(f.ctx, q)
-		code(t, err, codes.FailedPrecondition)
-	}
-	q.SettleSeq = 0
-	q.Final = true
-	stale, err := f.Settle(f.ctx, q)
-	code(t, err, codes.OK)
-	if !proto.Equal(ack, stale) || len(f.store.closed) != 0 {
-		t.Fatal("stale settlement changed the reservation")
-	}
-	q.SettleSeq, q.SpentUnits, q.AuthorizedThroughUnits = 2, 15, 50
-	q.UnresolvedAttemptIds = []string{"attempt"}
-	for range 2 {
-		ack, err = f.Settle(f.ctx, q)
-		code(t, err, codes.OK)
-		if !ack.Final || ack.SettleSeq != 2 {
-			t.Fatalf("ack = %v", ack)
-		}
-	}
-	if len(f.store.closed) != 1 || f.store.closed[0] != (debit{q.ReservationId, 15, true}) {
-		t.Fatalf("drain closed %+v", f.store.closed)
-	}
-	q.SettleSeq, q.SpentUnits, q.UnresolvedAttemptIds = 3, 34, nil
-	q.UsageEvents = []*meshv1.UsageEvent{tokens("late")}
-	for range 2 {
-		ack, err = f.Settle(f.ctx, q)
-		code(t, err, codes.OK)
-		if !ack.Final || ack.SettleSeq != 3 {
-			t.Fatalf("late ack = %v", ack)
-		}
-	}
-	account := f.reservations[q.ReservationId].budget
-	if account.spent != 34 || account.used != 100 || len(f.out) != 1 || len(f.store.closed) != 1 {
-		t.Fatalf("post-drain charge = %+v, events %d, closes %v", account, len(f.out), f.store.closed)
-	}
-}
-
-func TestFencedLateUsage(t *testing.T) {
-	f := setup(t)
-	q := f.begin(t)
-	_, err := f.Settle(f.ctx, q)
-	code(t, err, codes.OK)
-	r := f.reservations[q.ReservationId]
-	f.now = func() time.Time { return r.expires }
-	q.SettleSeq, q.SpentUnits = 2, 28
-	unbacked := tokens("unbacked")
-	unbacked.AttemptId = ""
-	q.UsageEvents = []*meshv1.UsageEvent{unbacked}
-	_, err = f.Settle(f.ctx, q)
-	code(t, err, codes.FailedPrecondition)
-	if r.spent != 10 || len(f.out) != 0 || len(f.store.closed) != 1 || !f.store.closed[0].uncertain {
-		t.Fatal("expiry released spend or recorded unbacked usage")
-	}
-	event := tokens("late")
-	_, err = f.EmitUsage(f.ctx, &meshv1.EmitUsageRequest{UsageEvents: []*meshv1.UsageEvent{event}})
-	code(t, err, codes.OK)
-	q.UsageEvents = append(q.UsageEvents, event)
-	for range 2 {
-		_, err = f.Settle(f.ctx, q)
-		code(t, err, codes.FailedPrecondition)
-	}
-	if r.spent != 28 || r.budget.spent != 28 || len(f.out) != 1 || f.out[0].UsageEventID != "late" {
-		t.Fatalf("fenced spend %d, events %+v", r.spent, f.out)
-	}
-}
-
-func TestCleanCloseAndLateDelta(t *testing.T) {
-	f := setup(t)
-	q := f.begin(t)
-	q.Final = true
-	_, err := f.Settle(f.ctx, q)
-	code(t, err, codes.OK)
-	q.SettleSeq, q.SpentUnits, q.AuthorizedThroughUnits = 2, 45, 45
-	q.UsageEvents = []*meshv1.UsageEvent{tokens("late")}
-	for range 2 {
-		_, err = f.Settle(f.ctx, q)
-		code(t, err, codes.OK)
-	}
-	if len(f.store.closed) != 2 || f.store.closed[0] != (debit{q.ReservationId, 10, false}) ||
-		f.store.closed[1].actual != 35 || f.store.closed[1].id == q.ReservationId || f.store.total != 135 {
-		t.Fatalf("bad supplemental debit %+v", f.store.closed)
-	}
-	next := request()
-	next.RequestId = "next"
-	r, err := f.Reserve(f.ctx, next)
-	code(t, err, codes.OK)
-	if r.GrantedUnits != 55 {
-		t.Fatalf("remaining grant = %d", r.GrantedUnits)
-	}
-}
-
-func TestFailedCloseBelongsToStore(t *testing.T) {
-	f := setup(t)
-	q := f.begin(t)
-	f.store.settleErr = errors.New("DB unavailable")
-	q.Final = true
-	for range 2 {
-		_, err := f.Settle(f.ctx, q)
-		code(t, err, codes.Unavailable)
-	}
-	if len(f.store.closed) != 1 {
-		t.Fatal("bridge duplicated the store's background retry")
-	}
-}
-
-func TestRevocationFencesOutstandingGrant(t *testing.T) {
-	f := setup(t)
-	q := f.begin(t)
-	f.verifier.Invalidate("j1")
-	_, err := f.Reserve(f.ctx, request())
-	code(t, err, codes.Unauthenticated)
-	_, err = f.Settle(f.ctx, q)
-	code(t, err, codes.FailedPrecondition)
-	if len(f.store.closed) != 1 || !f.store.closed[0].uncertain {
-		t.Fatal("revocation failed to hold outstanding grant")
 	}
 }
 
@@ -502,8 +340,9 @@ func TestUsage(t *testing.T) {
 			}
 		}
 	}
-	if total != 97 || f.cpu[activation{"uid1", "run1"}] != 70 {
-		t.Fatalf("CPU = %d, maxima = %v", total, f.cpu)
+	var maximum uint64
+	if _, err := f.store.read("cpu", "uid1/run1", &maximum); err != nil || total != 97 || maximum != 70 {
+		t.Fatalf("CPU = %d, maximum = %d, err = %v", total, maximum, err)
 	}
 	for _, pii := range []string{"email@example.test", "two words", "192.0.2.1"} {
 		e := tokens("bad")
@@ -514,4 +353,291 @@ func TestUsage(t *testing.T) {
 			t.Fatal("invalid batch reached the sink or disclosed PII")
 		}
 	}
+}
+
+func TestUsageDoesNotPrintCredentials(t *testing.T) {
+	t.Setenv("FACTORY_V2_DSN", "postgres://sensitive.example/db")
+	t.Setenv("MESH_ADAPTER_AUTH_TOKEN", "credential-marker")
+	var o options
+	fs := flag.NewFlagSet("meter", flag.ContinueOnError)
+	var buf bytes.Buffer
+	fs.SetOutput(&buf)
+	o.flags(fs)
+	if err := fs.Parse([]string{"--help"}); !errors.Is(err, flag.ErrHelp) {
+		t.Fatal(err)
+	}
+	if o.dsn != "" || o.token != "" || strings.Contains(buf.String(), "sensitive.example") || strings.Contains(buf.String(), "credential-marker") {
+		t.Fatal("usage disclosed credentials")
+	}
+}
+
+func TestRPCIdentities(t *testing.T) {
+	f := setup(t)
+	f.auth = callers{}
+	if err := f.auth.configure([]credential{
+		{Role: "broker", Holder: "pod", Token: "owner"},
+		{Role: "broker", Holder: "other", Token: "other"},
+		{Role: "infra", Token: "infra"},
+		{Role: "recovery", Token: "recover"},
+		{Role: "turn", Token: "turn"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	as := func(token string) context.Context {
+		md, _ := metadata.FromIncomingContext(f.ctx)
+		md.Set("authorization", "Bearer "+token)
+		return metadata.NewIncomingContext(t.Context(), md)
+	}
+	_, err := f.Reserve(as("other"), request())
+	code(t, err, codes.PermissionDenied)
+	f.ctx = as("owner")
+	q := f.begin(t)
+	_, err = f.Settle(t.Context(), q)
+	code(t, err, codes.Unauthenticated)
+	for _, who := range []string{"other", "infra", "turn", "recover"} {
+		_, err = f.Settle(as(who), q)
+		code(t, err, codes.PermissionDenied)
+	}
+	_, err = f.Settle(f.ctx, q)
+	code(t, err, codes.OK)
+	q.Final = true
+	q.SettleSeq++
+	_, err = f.Settle(as("recover"), q)
+	code(t, err, codes.OK)
+	u := &meshv1.EmitUsageRequest{UsageEvents: []*meshv1.UsageEvent{tokens("t")}}
+	_, err = f.EmitUsage(t.Context(), u)
+	code(t, err, codes.Unauthenticated)
+	_, err = f.EmitUsage(as("infra"), u)
+	code(t, err, codes.PermissionDenied)
+	_, err = f.EmitUsage(as("owner"), u)
+	code(t, err, codes.OK)
+	u.UsageEvents[0].Kind = &meshv1.UsageEvent_Turn{Turn: &meshv1.TurnUsage{Turns: 1}}
+	u.UsageEvents[0].UsageEventId = "turn"
+	_, err = f.EmitUsage(as("owner"), u)
+	code(t, err, codes.PermissionDenied)
+	_, err = f.EmitUsage(as("turn"), u)
+	code(t, err, codes.OK)
+}
+
+func TestPrefixBudgetAndMissingAncestor(t *testing.T) {
+	f := setup(t)
+	for _, budget := range []int64{-1, 9} {
+		path := "tenant=t1/zone=coder"
+		if budget < 0 {
+			delete(f.store.available, path)
+		} else {
+			f.store.available[path] = budget
+		}
+		_, err := f.Reserve(f.ctx, request())
+		code(t, err, codes.ResourceExhausted)
+		if f.store.available["tenant=t1"] != 1000 || f.store.reserves != 0 || len(f.store.records) != 0 {
+			t.Fatal("partial prefix debit")
+		}
+	}
+}
+
+func TestOneCallPerSlot(t *testing.T) {
+	f := setup(t)
+	f.store.limit = 1
+	second := newBridge(f.store, f.verifier, "", nil)
+	second.auth.local = true
+	results := make(chan codes.Code, 2)
+	start := make(chan struct{})
+	for i, b := range []*bridge{f.bridge, second} {
+		go func() {
+			q := request()
+			q.RequestId = fmt.Sprint(i)
+			<-start
+			r, err := b.Reserve(f.ctx, q)
+			if err == nil && r.GrantedUnits != q.MinUnits {
+				t.Errorf("multi-call bucket: %v", r)
+			}
+			results <- status.Code(err)
+		}()
+	}
+	close(start)
+	a, b := <-results, <-results
+	if !(a == codes.OK && b == codes.ResourceExhausted || b == codes.OK && a == codes.ResourceExhausted) {
+		t.Fatalf("concurrent calls: %v, %v", a, b)
+	}
+}
+
+func complete(q *meshv1.SettleRequest, spent uint64) {
+	q.Final = true
+	q.SettleSeq++
+	q.SpentUnits = spent
+	q.UnresolvedAttemptIds = nil
+	q.UnresolvedWorstCaseUnits = nil
+	q.UsageEvents = []*meshv1.UsageEvent{tokens("usage")}
+}
+
+func TestWatermarkAndLateRecovery(t *testing.T) {
+	for _, expired := range []bool{false, true} {
+		f := setup(t)
+		q := f.begin(t)
+		forged := proto.CloneOf(q)
+		complete(forged, 10)
+		_, err := f.Settle(f.ctx, forged)
+		code(t, err, codes.FailedPrecondition)
+		_, err = f.Settle(f.ctx, q)
+		code(t, err, codes.OK)
+		for _, change := range []func(*meshv1.SettleRequest){
+			func(q *meshv1.SettleRequest) { q.AuthorizedThroughUnits-- },
+			func(q *meshv1.SettleRequest) { q.AuthorizedThroughUnits++ },
+			func(q *meshv1.SettleRequest) { q.UnresolvedWorstCaseUnits["attempt"]-- },
+			func(q *meshv1.SettleRequest) {
+				q.UnresolvedAttemptIds = []string{"another"}
+				q.UnresolvedWorstCaseUnits = nil
+			},
+		} {
+			bad := proto.CloneOf(q)
+			bad.SettleSeq++
+			change(bad)
+			_, err = f.Settle(f.ctx, bad)
+			code(t, err, codes.FailedPrecondition)
+		}
+		q.SettleSeq++
+		q.Final = true
+		want := codes.OK
+		if expired {
+			now := time.Now().Add(time.Minute)
+			f.now = func() time.Time { return now }
+			code(t, f.sweep(f.ctx), codes.OK)
+			want = codes.FailedPrecondition
+		} else {
+			_, err = f.Settle(f.ctx, q)
+			code(t, err, codes.OK)
+		}
+		if len(f.store.closed) != 1 || !f.store.closed[0].uncertain {
+			t.Fatal("unresolved call released")
+		}
+		complete(q, 28)
+		bad := proto.CloneOf(q)
+		bad.UsageEvents[0].AttemptId = "forged"
+		_, err = f.Settle(f.ctx, bad)
+		code(t, err, codes.FailedPrecondition)
+		if strings.HasPrefix(status.Convert(err).Message(), "fenced:") || len(f.out) != 0 {
+			t.Fatal("unverified late event acknowledged")
+		}
+		other := newBridge(f.store, f.verifier, "", f.sink)
+		other.auth.local = true
+		other.now = f.now
+		for range 2 {
+			_, err = other.Settle(f.ctx, q)
+			code(t, err, want)
+			if expired && !strings.HasPrefix(status.Convert(err).Message(), "fenced:") {
+				t.Fatal("late event missing durable fence acknowledgement")
+			}
+		}
+		var account claim
+		ok, err := f.store.read("claim", "j1", &account)
+		if err != nil || !ok || account.Used != 28 || account.Spent != 28 || len(f.out) != 1 || len(f.store.closed) != 1 {
+			t.Fatalf("late accounting: %+v events %d closes %v", account, len(f.out), f.store.closed)
+		}
+	}
+}
+
+func TestCleanCloseCannotIncreaseWatermark(t *testing.T) {
+	f := setup(t)
+	q := f.begin(t)
+	_, err := f.Settle(f.ctx, q)
+	code(t, err, codes.OK)
+	complete(q, 10)
+	_, err = f.Settle(f.ctx, q)
+	code(t, err, codes.OK)
+	next := request()
+	next.RequestId = "next"
+	next.MinUnits = 90
+	_, err = f.Reserve(f.ctx, next)
+	code(t, err, codes.OK)
+	q.SettleSeq++
+	q.UsageEvents = []*meshv1.UsageEvent{tokens("late")}
+	for _, amount := range []uint64{45, 35} {
+		q.SpentUnits, q.AuthorizedThroughUnits = amount, max(amount, 40)
+		_, err = f.Settle(f.ctx, q)
+		code(t, err, codes.FailedPrecondition)
+	}
+	if len(f.store.closed) != 1 || f.store.available["tenant=t1"] != 900 || len(f.out) != 1 {
+		t.Fatal("supplemental debit exceeded claim")
+	}
+}
+
+func TestFailedCloseRecovers(t *testing.T) {
+	f := setup(t)
+	q := f.begin(t)
+	_, err := f.Settle(f.ctx, q)
+	code(t, err, codes.OK)
+	complete(q, 22)
+	f.store.settleErr = errors.New("DB unavailable")
+	_, err = f.Settle(f.ctx, q)
+	code(t, err, codes.Unavailable)
+	if len(f.out) != 0 || len(f.store.closed) != 0 {
+		t.Fatal("published failed transaction")
+	}
+	f.store.settleErr = nil
+	for range 2 {
+		ack, err := f.Settle(f.ctx, q)
+		code(t, err, codes.OK)
+		if !ack.Final || ack.SettleSeq != q.SettleSeq {
+			t.Fatal("missing final ack")
+		}
+		q.SettleSeq++
+	}
+	if len(f.store.closed) != 1 || len(f.out) != 1 {
+		t.Fatal("duplicate settlement")
+	}
+}
+
+func TestRevocationAndRetention(t *testing.T) {
+	f := setup(t)
+	q := f.begin(t)
+	_, err := f.Settle(f.ctx, q)
+	code(t, err, codes.OK)
+	f.verifier.Invalidate("j1", testClaims().Expires)
+	_, err = f.Reserve(f.ctx, request())
+	code(t, err, codes.Unauthenticated)
+	_, err = f.Settle(f.ctx, q)
+	code(t, err, codes.FailedPrecondition)
+	if len(f.store.closed) != 1 || !f.store.closed[0].uncertain {
+		t.Fatal("revocation released grant")
+	}
+	e := tokens("sample")
+	e.Kind = &meshv1.UsageEvent_Infra{Infra: &meshv1.InfraUsage{CpuMs: 20}}
+	_, err = f.EmitUsage(f.ctx, &meshv1.EmitUsageRequest{UsageEvents: []*meshv1.UsageEvent{e}})
+	code(t, err, codes.OK)
+	f.now = func() time.Time { return time.Now().Add(retention + time.Hour) }
+	code(t, f.sweep(f.ctx), codes.OK)
+	if f.verifier.invalidated("j1") || len(f.store.records) != 0 {
+		t.Fatalf("retained %d expired records", len(f.store.records))
+	}
+}
+
+func TestUnbackedTokenDimension(t *testing.T) {
+	key, set := keyPair(t, "k")
+	v, err := newChargeVerifier(set, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := testClaims()
+	c.Limits = append(c.Limits, chargeLimit{"customer_credits", 100})
+	raw := signed(t, key, "k", "mesh-charge+jwt", "EdDSA", c)
+	f := setup(t)
+	f.verifier = v
+	ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs("x-mesh-charge-token", raw))
+	_, err = f.Reserve(ctx, request())
+	code(t, err, codes.Unimplemented)
+	if len(f.store.records) != 0 {
+		t.Fatal("unsupported dimension mutated ledger")
+	}
+}
+
+func TestConflictingAttemptCannotReplayDispatch(t *testing.T) {
+	f := setup(t)
+	q := f.begin(t)
+	_, err := f.Settle(f.ctx, q)
+	code(t, err, codes.OK)
+	q.UnresolvedAttemptIds = []string{"another"}
+	q.UnresolvedWorstCaseUnits = nil
+	_, err = f.Settle(f.ctx, q)
+	code(t, err, codes.AlreadyExists)
 }

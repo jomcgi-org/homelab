@@ -138,6 +138,74 @@ defmodule Mesh.StreamProxyTest do
     assert StreamProxy.active_stream_count(ctx.server) == 0
   end
 
+  test "a policy reload cuts established SSE when route permission is removed", ctx do
+    ref = events(ctx)
+    policy =
+      TestSupport.policy()
+      |> Map.put(:version, 2)
+      |> put_in([:tenants, "t", :rules, Access.at(0), :capabilities], [:discover])
+
+    assert {:ok, _} = Mesh.Policy.reload(policy, ctx.opts)
+    assert_receive {^ref, {:error, _}}, 1_000
+    assert StreamProxy.active_stream_count(ctx.server) == 0
+  end
+
+  for change <- [:audience, :activation, :url] do
+    @tag change: change
+    test "a route #{change} change cuts an established stream", ctx do
+      ref = events(ctx)
+
+      route =
+        case ctx.change do
+          :audience -> %{ctx.route | allow_groups: ["private"]}
+          :activation -> %{ctx.route | activation_id: "second"}
+          :url -> %{ctx.route | upstream_url: "http://127.0.0.1:1"}
+        end
+
+      {:ok, _} = RouteSync.put_route(%{route | route_epoch: 2}, ctx.opts)
+      assert_receive {^ref, {:error, _}}, 1_000
+      assert StreamProxy.active_stream_count(ctx.server) == 0
+    end
+  end
+
+  test "credential expiry cuts established SSE without a route or policy change", ctx do
+    principal = TestSupport.principal("short", "client")
+    expiry = DateTime.add(DateTime.utc_now(), 1, :second)
+    Stub.put_token(ctx.opts[:stub], "short", %{principal | expires_at: expiry})
+    ref = events(ctx, "short")
+    assert_receive {^ref, {:error, _}}, 2_000
+    assert StreamProxy.active_stream_count(ctx.server) == 0
+  end
+
+  test "revocation latency includes propagation before the proxy saw the deny", ctx do
+    ref = events(ctx)
+
+    deny = %{
+      kind: :route,
+      route_id: ctx.route.route_id,
+      tenant_id: "t",
+      emitted_at_ms: System.system_time(:millisecond) - 16_000,
+      revocation_version: 1
+    }
+
+    :ok = RouteSync.merge_remote_snapshot("peer", 1, [], [deny], ctx.opts)
+    assert_receive {^ref, {:error, _}}, 1_000
+    assert_cut(ctx.opts, 100)
+  end
+
+  defp assert_cut(_, 0), do: flunk("no revocation sample")
+
+  defp assert_cut(opts, attempts) do
+    body = Mesh.Metrics.render(metrics_table: opts[:metrics_table])
+
+    if body =~ "session_mesh_revocation_cut_ms_count 1" do
+      assert body =~ ~s(session_mesh_revocation_cut_ms_bucket{le="15000"} 0)
+    else
+      Process.sleep(5)
+      assert_cut(opts, attempts - 1)
+    end
+  end
+
   test "route denial cuts an active SSE socket", ctx do
     ref = events(ctx)
     {:ok, _} = RouteSync.revoke_route("t", ctx.route.route_id, ctx.opts)

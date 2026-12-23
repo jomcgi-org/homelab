@@ -5,7 +5,7 @@ defmodule Mesh.Runtime do
   @type result :: {:ok, map()} | {:error, atom()}
   @callback verify_caller(binary(), keyword()) :: {:ok, Principal.t()} | {:error, atom()}
   @callback verify_caller_with_epoch(binary(), keyword()) ::
-              {:ok, Principal.t(), non_neg_integer()} | {:error, atom()}
+              {:ok, Principal.t(), non_neg_integer() | nil} | {:error, atom()}
   @optional_callbacks verify_caller_with_epoch: 2
   @callback resolve_endpoint(binary(), binary(), keyword()) :: result()
   @callback lookup_route(binary(), binary(), keyword()) :: result()
@@ -25,7 +25,7 @@ defmodule Mesh.Runtime do
   end
 
   @spec verify_caller_with_epoch(binary(), keyword()) ::
-          {:ok, Principal.t(), non_neg_integer()} | {:error, atom()}
+          {:ok, Principal.t(), non_neg_integer() | nil} | {:error, atom()}
   def verify_caller_with_epoch(credential, opts)
       when is_binary(credential) and credential != "" do
     {module, runtime_opts} = adapter(opts)
@@ -35,10 +35,11 @@ defmodule Mesh.Runtime do
         module.verify_caller_with_epoch(credential, runtime_opts)
       else
         with {:ok, principal} <- module.verify_caller(credential, runtime_opts),
-             do: {:ok, principal, 0}
+             do: {:ok, principal, nil}
       end
 
-    with {:ok, %Principal{} = principal, epoch} when is_integer(epoch) and epoch >= 0 <- result,
+    with {:ok, %Principal{} = principal, epoch}
+         when is_nil(epoch) or (is_integer(epoch) and epoch >= 0) <- result,
          false <- Principal.expired?(principal) do
       {:ok, principal, epoch}
     else
@@ -74,6 +75,7 @@ defmodule Mesh.Runtime.Wakes do
        metrics_table: opts[:metrics_table],
        jobs: %{},
        failures: 0,
+       cooldown: nil,
        retry_at: nil
      }}
   end
@@ -120,6 +122,16 @@ defmodule Mesh.Runtime.Wakes do
 
   def handle_info({ref, result}, state) when is_reference(ref), do: finish(ref, result, state)
 
+  def handle_info({:cooldown, token}, %{cooldown: token} = state) do
+    Mesh.Metrics.set_gauge(:session_mesh_wake_circuit_open, 0, %{},
+      metrics_table: state.metrics_table
+    )
+
+    {:noreply, %{state | retry_at: nil, cooldown: nil, failures: 0}}
+  end
+
+  def handle_info({:cooldown, _}, state), do: {:noreply, state}
+
   defp finish(ref, result, state) do
     case Enum.find(state.jobs, fn {_, job} -> job.task.ref == ref end) do
       nil ->
@@ -135,6 +147,13 @@ defmodule Mesh.Runtime.Wakes do
           if failures >= state.limits.wake_breaker_threshold,
             do: System.monotonic_time(:millisecond) + state.limits.wake_breaker_cooldown_ms
 
+        cooldown =
+          if retry_at do
+            token = make_ref()
+            Process.send_after(self(), {:cooldown, token}, state.limits.wake_breaker_cooldown_ms)
+            token
+          end
+
         outcome =
           case result do
             {:ok, _} -> :ok
@@ -145,7 +164,13 @@ defmodule Mesh.Runtime.Wakes do
         emit_wake(outcome, if(retry_at, do: 1, else: 0), state.metrics_table)
 
         {:noreply,
-         %{state | jobs: Map.delete(state.jobs, key), failures: failures, retry_at: retry_at}}
+         %{
+           state
+           | jobs: Map.delete(state.jobs, key),
+             failures: failures,
+             retry_at: retry_at,
+             cooldown: cooldown
+         }}
     end
   end
 

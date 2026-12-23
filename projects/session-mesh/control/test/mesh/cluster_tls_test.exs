@@ -177,11 +177,20 @@ defmodule Mesh.ClusterTlsTest do
     assert [] = :peer.call(a, Cluster, :peers, [[remote_server: Missing]])
     assert :ok = :peer.call(b, Cluster, :set_draining, [false])
 
-    # The certificate permits east, but the application reports west.
-    start_cluster(b, West, "west")
+    # A real west membership server cannot start with an east identity.
+    assert {:stop, :insecure_distribution} = :peer.call(b, Cluster, :init, [[data_region: "west"]])
+
+    # Simulate a peer reporting the wrong region after its TLS handshake.
+    :peer.call(b, Code, :eval_string, [
+      ~S|:sys.replace_state(Mesh.Cluster, fn state -> Map.put(state, :data_region, "west") end)|
+    ])
 
     assert {:error, :region_mismatch} =
-             :peer.call(a, Cluster, :join_peer, [name, [remote_server: West]])
+             :peer.call(a, Cluster, :join_peer, [name])
+
+    :peer.call(b, Code, :eval_string, [
+      ~S|:sys.replace_state(Mesh.Cluster, fn state -> Map.put(state, :data_region, "east") end)|
+    ])
 
     refute name in :peer.call(a, Node, :list, [])
 

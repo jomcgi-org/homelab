@@ -11,13 +11,14 @@ go_library(
         "server.go",
     ],
     embedsrcs = ["schema.sql"],
-    importpath = "github.com/jomcgi/homelab/projects/session-mesh/adapters/meter",
+    importpath = "github.com/jomcgi-org/ate-mesh/adapters/meter",
     visibility = ["//visibility:private"],
     deps = [
         "//projects/session-mesh/proto/mesh/v1:meshv1",
         "@com_github_lib_pq//:pq",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//metadata",
         "@org_golang_google_grpc//status",
         "@org_golang_google_protobuf//proto",
         "@org_golang_google_protobuf//types/known/timestamppb",
@@ -42,6 +43,7 @@ go_test(
     deps = [
         "//projects/session-mesh/proto/mesh/v1:meshv1",
         "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//metadata",
         "@org_golang_google_grpc//status",
         "@org_golang_google_protobuf//proto",
     ],

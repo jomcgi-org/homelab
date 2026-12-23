@@ -13,7 +13,9 @@ spec:
   {{- if gt (int .Values.replicaCount) 0 }}
   ingress:
     - from:
-        - podSelector: {}
+        - podSelector:
+            matchLabels:
+              {{- include "session-mesh.selector" . | nindent 14 }}
       ports:
         - port: http
     {{- if .Values.cluster.distributionTls.enabled }}

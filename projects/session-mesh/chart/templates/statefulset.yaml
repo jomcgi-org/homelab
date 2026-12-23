@@ -27,6 +27,7 @@ spec:
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
     spec:
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
       serviceAccountName: {{ include "session-mesh.fullname" . }}
       automountServiceAccountToken: false
       securityContext:
@@ -77,6 +78,16 @@ spec:
             {{- toYaml .Values.resources | nindent 12 }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
+          lifecycle:
+            preStop:
+              exec:
+                # Both paths run the application's prep_stop drain.
+                {{- if $tls.enabled }}
+                command: ["/opt/session_mesh/bin/session_mesh", "stop"]
+                {{- else }}
+                # Local nodes without distribution cannot receive release RPCs.
+                command: ["/bin/sh", "-c", "kill -TERM 1"]
+                {{- end }}
           ports:
             - { name: http, containerPort: {{ .Values.service.port }} }
             - { name: epmd, containerPort: {{ .Values.service.epmdPort }} }
@@ -84,6 +95,14 @@ spec:
           env:
             - name: ERL_CRASH_DUMP_BYTES
               value: "0"
+            - name: MESH_HOLDER_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- if .Values.replyKeys.secretName }}
+            - name: MESH_REPLY_KEYS_FILE
+              value: /etc/mesh/reply/keys.json
+            {{- end }}
             - name: MESH_CONFIG
               value: /etc/mesh/mesh.yaml
             - name: MESH_POLICY
@@ -128,10 +147,13 @@ spec:
               value: /var/lib/mesh/outbox
             {{- end }}
           readinessProbe:
-            httpGet: { path: /healthz, port: http }
+            httpGet: { path: /readyz, port: http }
           livenessProbe:
             httpGet: { path: /healthz, port: http }
           volumeMounts:
+            {{- if .Values.replyKeys.secretName }}
+            - { name: reply-keys, mountPath: /etc/mesh/reply, readOnly: true }
+            {{- end }}
             - { name: config, mountPath: /etc/mesh, readOnly: true }
             - { name: tmp, mountPath: /tmp }
             {{- if $tls.enabled }}
@@ -141,6 +163,15 @@ spec:
             - { name: outbox, mountPath: /var/lib/mesh/outbox }
             {{- end }}
       volumes:
+        {{- if .Values.replyKeys.secretName }}
+        - name: reply-keys
+          secret:
+            secretName: {{ .Values.replyKeys.secretName | quote }}
+            defaultMode: 0440
+            items:
+              - key: {{ required "replyKeys.secretKey is required" .Values.replyKeys.secretKey | quote }}
+                path: keys.json
+        {{- end }}
         - name: config
           configMap:
             name: {{ include "session-mesh.fullname" . }}

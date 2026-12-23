@@ -72,6 +72,8 @@ defmodule Mesh.MCP do
         :unauthorized -> {401, -32001}
         :forbidden -> {403, -32003}
         :not_found -> {404, -32004}
+        :stale_epoch -> {409, -32009}
+        :policy_lag -> {503, -32053}
         :policy_lagging -> {503, -32053}
         :overloaded -> {429, -32029}
         _ -> {503, -32603}
@@ -158,9 +160,15 @@ defmodule Mesh.MCP do
   defp valid?(spec, _), do: spec == %{}
 
   defp execute("attach", args, principal, opts) do
-    epoch = max(opts[:session_epoch] || 0, args["session_epoch"] || 0)
-    opts = Keyword.put(opts, :session_epoch, epoch)
-    with {:ok, _} <- SessionSup.attach(principal, opts), do: {:ok, %{state: "attached"}}
+    verified = opts[:session_epoch]
+    requested = args["session_epoch"] || 0
+
+    if is_integer(verified) and requested > verified do
+      {:error, :invalid_params}
+    else
+      opts = Keyword.put(opts, :session_epoch, verified || requested)
+      with {:ok, _} <- SessionSup.attach(principal, opts), do: {:ok, %{state: "attached"}}
+    end
   end
 
   defp execute("service_call", args, principal, opts) do
@@ -175,11 +183,11 @@ defmodule Mesh.MCP do
           with :ok <- Session.detach(pid), do: {:ok, %{state: "detached"}}
 
         "mesh_inbox" ->
-          with {:ok, messages} <- Session.mesh_inbox(pid, args["limit"] || :all),
+          with {:ok, messages} <- Session.mesh_inbox(pid, args["limit"] || :all, opts),
                do: {:ok, %{messages: messages}}
 
         "ack" ->
-          with {:ok, n} <- Session.ack(pid, args["msg_ids"]), do: {:ok, %{acknowledged: n}}
+          with {:ok, n} <- Session.ack(pid, args["msg_ids"], opts), do: {:ok, %{acknowledged: n}}
 
         "set_topics" ->
           topics =
@@ -187,10 +195,10 @@ defmodule Mesh.MCP do
               %Topic{kind: t["kind"], key: t["key"], source: :claimed}
             end)
 
-          with {:ok, topics} <- Session.set_topics(pid, topics), do: {:ok, %{topics: topics}}
+          with {:ok, topics} <- Session.set_topics(pid, topics, opts), do: {:ok, %{topics: topics}}
 
         "peers" ->
-          peers(principal, args["topic"], opts)
+          with {:ok, _} <- Session.discover(pid, opts), do: peers(principal, args["topic"], opts)
 
         "notify" ->
           Session.notify(
@@ -210,14 +218,16 @@ defmodule Mesh.MCP do
                do: {:ok, %{status: status}}
 
         "expose" ->
-          Session.expose(pid, %{
+          route = %{
             endpoint: args["endpoint"],
             allow_groups: args["allow_groups"],
             allow_principals: args["allow_principals"]
-          })
+          }
+
+          Session.expose(pid, route, opts)
 
         "unexpose" ->
-          with :ok <- Session.unexpose(pid, args["route_id"]), do: {:ok, %{removed: true}}
+          with :ok <- Session.unexpose(pid, args["route_id"], opts), do: {:ok, %{removed: true}}
       end
     end
   end
@@ -228,16 +238,19 @@ defmodule Mesh.MCP do
         do: {:topic, caller.tenant_id, topic["kind"], topic["key"]},
         else: {:tenant, caller.tenant_id}
 
-    peers =
-      for pid <- :pg.get_members(opts[:pg] || :mesh_pg, group),
-          {:ok, %{principal: other, topics: topics, state: state}} <- [Session.info(pid)],
-          state in [:attached, :parked],
-          other.actor_id != caller.actor_id,
-          {:ok, ^pid} <- [SessionSup.lookup({:actor, other.tenant_id, other.actor_id}, opts)],
-          Policy.authorize(caller, other, :discover, opts) == :allow do
-        %{actor_id: other.actor_id, zone: other.zone, topics: Enum.map(topics, &Topic.to_map/1)}
-      end
+    members = :pg.get_members(opts[:pg] || :mesh_pg, group)
 
-    {:ok, %{peers: peers}}
+    Enum.reduce_while(members, {:ok, %{peers: []}}, fn pid, {:ok, acc} = result ->
+      with {:ok, %{principal: other, topics: topics}} <- Session.discover(pid, opts),
+           true <- other.actor_id != caller.actor_id,
+           {:ok, ^pid} <- SessionSup.lookup({:actor, other.tenant_id, other.actor_id}, opts),
+           :allow <- Policy.authorize(caller, other, :discover, opts) do
+        peer = %{actor_id: other.actor_id, zone: other.zone, topics: Enum.map(topics, &Topic.to_map/1)}
+        {:cont, {:ok, %{peers: [peer | acc.peers]}}}
+      else
+        {:error, :policy_lag} = error -> {:halt, error}
+        _ -> {:cont, result}
+      end
+    end)
   end
 end

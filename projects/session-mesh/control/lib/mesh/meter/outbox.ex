@@ -25,6 +25,15 @@ defmodule Mesh.Meter.Outbox do
     do: call(opts, {:complete, id, units, event})
 
   def mark_settled(ids, opts \\ []), do: call(opts, {:settled, ids})
+
+  def acknowledge(request, opts \\ []) do
+    ids = Enum.map(request.usage_events, & &1.attempt_id)
+    key = {request.reservation_id, request.fencing_epoch}
+    ack = Map.take(request, [:final, :settle_seq, :authorized_through_units, :unresolved_attempt_ids])
+    call(opts, {:ack, key, ids, ack})
+  end
+
+  def recovery_state(opts \\ []), do: call(opts, :recovery_state)
   def pending_attempts(opts \\ []), do: call(opts, :pending)
   def all_attempts(opts \\ []), do: call(opts, :all)
 
@@ -48,7 +57,11 @@ defmodule Mesh.Meter.Outbox do
     File.mkdir_p!(dir)
     path = Path.expand("attempts.log", dir)
     {:ok, file} = :file.open(path, [:raw, :binary, :read, :write])
-    {:ok, %{file: file, attempts: replay(file, %{}, 0)}}
+    initial = %{attempts: %{}, checkpoints: %{}, settled_count: 0}
+    journal = replay(file, initial, 0)
+    threshold = Keyword.get(opts, :compact_threshold, 256)
+
+    {:ok, compact(Map.merge(journal, %{file: file, path: path, threshold: threshold}))}
   end
 
   @impl true
@@ -56,6 +69,11 @@ defmodule Mesh.Meter.Outbox do
 
   @impl true
   def handle_call(:all, _, state), do: {:reply, Map.values(state.attempts), state}
+
+  def handle_call(:recovery_state, _, state) do
+    pending = for {_, a} <- state.attempts, a.status != :settled, do: a
+    {:reply, {state.checkpoints, pending}, state}
+  end
 
   def handle_call(:pending, _, state) do
     pending = for {_, a} <- state.attempts, a.status != :settled, do: a
@@ -98,19 +116,44 @@ defmodule Mesh.Meter.Outbox do
     end
   end
 
+  def handle_call({:ack, key, ids, _ack} = op, _, state) do
+    if Enum.all?(ids, fn id ->
+         a = state.attempts[id]
+         a && a.status == :finished && {a.reservation_id, a.fencing_epoch} == key
+       end),
+       do: commit(op, state),
+       else: {:reply, {:error, :conflict}, state}
+  end
+
   def handle_call({:settled, ids} = op, _, state) do
-    if Enum.all?(ids, &Map.has_key?(state.attempts, &1)),
+    if Enum.all?(ids, &match?(%{status: :finished}, state.attempts[&1])),
       do: commit(op, state),
       else: {:reply, {:error, :not_found}, state}
   end
 
   defp commit(op, state) do
-    attempts = apply_record(op, state.attempts)
-    data = :erlang.term_to_binary(op)
-    :ok = :file.write(state.file, [<<byte_size(data)::32, :erlang.crc32(data)::32>>, data])
-    :ok = :file.datasync(state.file)
-    {:reply, :ok, %{state | attempts: attempts}}
+    updated = apply_record(op, state)
+    write(state.file, op)
+    {:reply, :ok, compact(updated)}
   end
+
+  defp write(file, op) do
+    data = :erlang.term_to_binary(op)
+    :ok = :file.write(file, [<<byte_size(data)::32, :erlang.crc32(data)::32>>, data])
+    :ok = :file.datasync(file)
+  end
+
+  defp compact(%{settled_count: n, threshold: threshold} = state) when n >= threshold do
+    pending = Map.reject(state.attempts, fn {_, a} -> a.status == :settled end)
+    tmp = state.path <> ".new"
+    {:ok, file} = :file.open(tmp, [:raw, :binary, :write])
+    write(file, {:checkpoint, state.checkpoints, pending})
+    :ok = File.rename(tmp, state.path)
+    :ok = :file.close(state.file)
+    %{state | attempts: pending, file: file, settled_count: 0}
+  end
+
+  defp compact(state), do: state
 
   defp replay(file, attempts, offset) do
     case :file.read(file, 8) do
@@ -142,16 +185,56 @@ defmodule Mesh.Meter.Outbox do
     attempts
   end
 
-  defp apply_record({:record, attempt}, attempts) do
+  defp apply_record({:checkpoint, checkpoints, pending}, state) do
+    %{state | attempts: pending, checkpoints: checkpoints, settled_count: 0}
+  end
+
+  defp apply_record({:record, attempt}, state) do
     entry = Map.merge(attempt, %{status: :in_flight, actual_units: 0, usage_event: nil})
-    Map.put(attempts, attempt.attempt_id, entry)
+    put_in(state.attempts[attempt.attempt_id], entry)
   end
 
-  defp apply_record({:complete, id, units, event}, attempts) do
-    Map.update!(attempts, id, &%{&1 | status: :finished, actual_units: units, usage_event: event})
+  defp apply_record({:complete, id, units, event}, state) do
+    update_in(state.attempts[id], &%{&1 | status: :finished, actual_units: units, usage_event: event})
   end
 
-  defp apply_record({:settled, ids}, attempts) do
-    Enum.reduce(ids, attempts, fn id, acc -> put_in(acc[id].status, :settled) end)
+  defp apply_record({:ack, key, ids, ack}, state) do
+    state = apply_record({:settled, ids}, state)
+
+    if ack.final and ack.unresolved_attempt_ids == [] do
+      %{state | checkpoints: Map.delete(state.checkpoints, key)}
+    else
+      state = checkpoint(state, key, 0, ack.settle_seq)
+
+      update_in(state.checkpoints[key], fn checkpoint ->
+        Map.merge(checkpoint, %{watermark: ack.authorized_through_units, final: ack.final})
+      end)
+    end
+  end
+
+  # Older journals used :settled without an explicit cumulative sequence.
+  defp apply_record({:settled, ids}, state) do
+    Enum.reduce(ids, state, fn id, acc ->
+      a = acc.attempts[id]
+
+      if a.status == :settled do
+        acc
+      else
+        key = {a.reservation_id, a.fencing_epoch}
+        acc = checkpoint(acc, key, a.actual_units, Map.get(a, :settle_seq, 0))
+        acc = put_in(acc.attempts[id].status, :settled)
+        %{acc | settled_count: acc.settled_count + 1}
+      end
+    end)
+  end
+
+  defp checkpoint(state, key, units, seq) do
+    previous = Map.get(state.checkpoints, key, %{settled_units: 0, settled_seq: 0})
+
+    put_in(state.checkpoints[key], %{
+      previous
+      | settled_units: previous.settled_units + units,
+        settled_seq: max(previous.settled_seq, seq)
+    })
   end
 end

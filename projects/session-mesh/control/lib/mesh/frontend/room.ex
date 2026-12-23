@@ -24,20 +24,51 @@ defmodule Mesh.Frontend.Room do
   def join(viewer, id, pid \\ self(), opts \\ []),
     do: GenServer.call(server(opts), {:join, viewer, id, pid})
 
-  def leave(id, pid \\ self(), opts \\ []),
-    do: GenServer.call(server(opts), {:leave, id, pid})
+  def leave(%Principal{} = principal, id, pid \\ self(), opts \\ []),
+    do: GenServer.call(server(opts), {:leave, principal, id, pid})
 
-  def members(id, opts \\ []) do
-    case lookup(table(opts), id) do
-      nil -> []
-      room -> Map.values(room.viewers)
+  def members(%Principal{} = principal, id, opts \\ []) do
+    with %{} = room <- lookup(table(opts), {principal.tenant_id, id}),
+         true <- manager?(room, principal) or member?(room, principal) do
+      for {_, %{principal: viewer, actor_uid: uid}} <- room.viewers,
+          allowed?(room, viewer),
+          do: %{actor_id: viewer.actor_id, actor_uid: uid, zone: viewer.zone}
+    else
+      _ -> []
+    end
+  end
+
+  defp member?(room, principal) do
+    allowed?(room, principal) and
+      Enum.any?(room.viewers, fn {_, viewer} -> same_viewer?(principal, viewer) end)
+  end
+
+  defp same_viewer?(principal, viewer) do
+    principal.actor_id == viewer.principal.actor_id and
+      Principal.actor_uid(principal) == viewer.actor_uid
+  end
+
+  defp manager?(room, principal) do
+    uid = Principal.actor_uid(principal)
+
+    principal.tenant_id == room.tenant_id and not Principal.expired?(principal) and
+      not revoked?(room, uid) and (uid == room.owner_uid or admin?(room, principal))
+  end
+
+  defp admin?(room, principal) do
+    with {:ok, snapshot} <- Mesh.PolicyStore.get_snapshot(room.policy[:table]),
+         %{} = tenant <- snapshot.tenants[room.tenant_id] do
+      principal.zone in tenant.admin_zones or
+        Enum.any?(principal.groups, &(&1 in tenant.admin_groups))
+    else
+      _ -> false
     end
   end
 
   def broadcast(sender, id, payload, opts \\ []) do
     table = table(opts)
 
-    with %{owner_uid: uid} = room <- lookup(table, id),
+    with %{owner_uid: uid} = room <- lookup(table, {sender.tenant_id, id}),
          true <- sender.tenant_id == room.tenant_id and Principal.actor_uid(sender) == uid,
          false <- Principal.expired?(sender) or revoked?(room, uid) do
       delivered =
@@ -103,7 +134,7 @@ defmodule Mesh.Frontend.Room do
       is_nil(room) or Principal.expired?(owner) or revoked?(room, room.owner_uid) ->
         {:reply, {:error, :not_found}, state}
 
-      :ets.member(state.table, id) ->
+      :ets.member(state.table, {owner.tenant_id, id}) ->
         {:reply, {:error, :conflict}, state}
 
       :ets.info(state.table, :size) >= state.max_rooms ->
@@ -116,7 +147,8 @@ defmodule Mesh.Frontend.Room do
   end
 
   def handle_call({:join, principal, id, pid}, _, state) do
-    room = lookup(state.table, id)
+    key = {principal.tenant_id, id}
+    room = lookup(state.table, key)
     uid = Principal.actor_uid(principal)
 
     cond do
@@ -136,14 +168,25 @@ defmodule Mesh.Frontend.Room do
         ref = Process.monitor(pid)
         viewer = %{pid: pid, principal: principal, actor_uid: uid, ref: ref}
         store(state, put_in(room.viewers[pid], viewer))
-        {:reply, {:ok, ref}, put_in(state.monitors[ref], {id, pid})}
+        {:reply, {:ok, ref}, put_in(state.monitors[ref], {key, pid})}
     end
   end
 
-  def handle_call({:leave, id, pid}, _, state),
-    do: {:reply, :ok, remove(state, id, pid)}
+  def handle_call({:leave, principal, id, pid}, _, state) do
+    key = {principal.tenant_id, id}
 
-  defp store(state, room), do: :ets.insert(state.table, {room.room_id, room})
+    with %{} = room <- lookup(state.table, key),
+         %{} = viewer <- room.viewers[pid],
+         true <-
+           manager?(room, principal) or
+             (same_viewer?(principal, viewer) and allowed?(room, principal)) do
+      {:reply, :ok, remove(state, key, pid)}
+    else
+      _ -> {:reply, {:error, :not_found}, state}
+    end
+  end
+
+  defp store(state, room), do: :ets.insert(state.table, {{room.tenant_id, room.room_id}, room})
 
   defp remove(state, id, pid) do
     with %{} = room <- lookup(state.table, id),
@@ -228,7 +271,7 @@ defmodule Mesh.Frontend.Room do
       Map.split_with(room.viewers, fn {_, viewer} -> uid == :all or viewer.actor_uid == uid end)
 
     if uid == :all,
-      do: :ets.delete(state.table, room.room_id),
+      do: :ets.delete(state.table, {room.tenant_id, room.room_id}),
       else: store(state, %{room | viewers: kept})
 
     for {pid, %{ref: ref}} <- removed, reduce: state do

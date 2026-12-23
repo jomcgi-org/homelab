@@ -13,7 +13,8 @@ defmodule Mesh.EnvoyFixture do
     bin = binary()
     {output, 0} = System.cmd(bin, ["--version"], stderr_to_stdout: true)
     assert output =~ "/1.40.2/"
-    {:ok, config} = Config.validate(%{wedges: %{ingress: %{enabled: true, mode: mode}}})
+    ingress = %{enabled: true, mode: mode, experimental_rds: true, auth_host: "auth.example.net"}
+    {:ok, config} = Config.validate(%{wedges: %{ingress: ingress}})
 
     opts =
       Mesh.Supervisor.names(namespace) ++

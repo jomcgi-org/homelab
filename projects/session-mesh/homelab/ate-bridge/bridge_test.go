@@ -2,15 +2,16 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"net"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
 	"github.com/jomcgi/homelab/projects/factory/run/ateapi"
-	"github.com/jomcgi/homelab/projects/session-mesh/proto/mesh/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -18,12 +19,14 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+var validJWT = "header." + base64.RawURLEncoding.EncodeToString([]byte(`{"exp":2000000000}`)) + ".signature"
+
 type testVerifier struct{}
 
 func (testVerifier) Verify(_ context.Context, raw string) (actorjwt.Identity, error) {
 	id := actorjwt.Identity{Atespace: "dev", ActorName: "worker", ActorUID: "u1"}
 	switch raw {
-	case "valid":
+	case validJWT:
 	case "no-uid":
 		id.ActorUID = ""
 	case "no-space":
@@ -79,7 +82,13 @@ func (f *fakeControl) ListActors(_ context.Context, req *ateapi.ListActorsReques
 	return resp, nil
 }
 
-func (f *fakeControl) ResumeActor(ctx context.Context, req *ateapi.ResumeActorRequest) (*ateapi.ResumeActorResponse, error) {
+type guardedClient struct {
+	ateapi.ControlClient
+	backend *fakeControl
+}
+
+func (g guardedClient) ResumeIfCurrent(ctx context.Context, ref *ateapi.ObjectRef, uid string, version int64) (*ateapi.ResumeActorResponse, error) {
+	f := g.backend
 	f.mu.Lock()
 	f.resumes++
 	gate := f.resumeGate
@@ -93,9 +102,12 @@ func (f *fakeControl) ResumeActor(ctx context.Context, req *ateapi.ResumeActorRe
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	a, err := f.find(req.Actor)
+	a, err := f.find(ref)
 	if err != nil {
 		return nil, err
+	}
+	if a.Metadata.Uid != uid || a.Metadata.Version != version {
+		return nil, status.Error(codes.FailedPrecondition, "stale actor")
 	}
 	a.Metadata.Version++
 	a.Status.State = ateapi.ActorState_ACTOR_STATE_RUNNING
@@ -146,10 +158,11 @@ func setup(t *testing.T, state ateapi.ActorState) (*bridge, *fakeControl) {
 		RouterBaseURL: "https://router.example/",
 		ZoneMap:       map[string]string{"dev": "coder"},
 		TemplateMap:   map[string]*ateapi.ObjectRef{"coder": {Atespace: "dev", Name: "base"}},
-	}, ateapi.NewControlClient(conn), testVerifier{})
+	}, guardedClient{ateapi.NewControlClient(conn), f}, testVerifier{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	b.now = func() time.Time { return time.Unix(1999999900, 0) }
 	return b, f
 }
 
@@ -163,8 +176,8 @@ func requireCode(t *testing.T, err error, want codes.Code) {
 func TestVerifyCaller(t *testing.T) {
 	b, f := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
 	ctx := t.Context()
-	start := time.Now()
-	req := &meshv1.VerifyCallerRequest{Credential: "valid"}
+
+	req := &meshv1.VerifyCallerRequest{Credential: validJWT}
 	res, err := b.VerifyCaller(ctx, req)
 	if err != nil {
 		t.Fatal(err)
@@ -173,9 +186,18 @@ func TestVerifyCaller(t *testing.T) {
 	want := &meshv1.RuntimeBinding{ActorUid: "u1", ActivationId: "v7", RuntimeRef: "dev/worker"}
 	if p.TenantId != "homelab" || p.ActorId != "u1" || p.Zone != "coder" ||
 		res.GetSessionEpoch() != 7 || !proto.Equal(p.RuntimeBinding, want) ||
-		p.ExpiresAt.AsTime().Before(start.Add(5*time.Minute)) || p.ExpiresAt.AsTime().After(time.Now().Add(5*time.Minute)) {
+		!p.ExpiresAt.AsTime().Equal(time.Unix(2000000000, 0)) {
 		t.Fatalf("unexpected principal or epoch: %v", res)
 	}
+	b.now = func() time.Time { return time.Unix(1999999999, 0) }
+	again, err := b.VerifyCaller(ctx, req)
+	if err != nil || !proto.Equal(again.Principal.ExpiresAt, p.ExpiresAt) {
+		t.Fatalf("expiry moved: %v, %v", again, err)
+	}
+	b.now = func() time.Time { return time.Unix(2000000000, 0) }
+	_, err = b.VerifyCaller(ctx, req)
+	requireCode(t, err, codes.Unauthenticated)
+	b.now = func() time.Time { return time.Unix(1999999999, 0) }
 	if len(p.AttestedTopics) != 2 ||
 		!proto.Equal(p.AttestedTopics[0], &meshv1.Topic{Kind: "role", Key: "coder", Source: meshv1.Topic_ATTESTED}) ||
 		!proto.Equal(p.AttestedTopics[1], &meshv1.Topic{Kind: "atespace", Key: "dev", Source: meshv1.Topic_ATTESTED}) {
@@ -203,15 +225,55 @@ func TestVerifyCaller(t *testing.T) {
 	}
 }
 
-func TestDefaultZoneAndEpoch(t *testing.T) {
-	b, f := setup(t, ateapi.ActorState_ACTOR_STATE_RESUMING)
-	b.cfg.ZoneMap = nil
+func TestPrivilegedZones(t *testing.T) {
+	b, f := setup(t, ateapi.ActorState_ACTOR_STATE_RUNNING)
 	f.mu.Lock()
-	f.actors["worker"].Metadata.Version = 0
+	f.actors["worker"].Metadata.Atespace = "intsec"
 	f.mu.Unlock()
-	res, err := b.VerifyCaller(t.Context(), &meshv1.VerifyCallerRequest{Credential: "valid"})
-	if err != nil || res.Principal.Zone != "dev" || res.GetSessionEpoch() != 1 || res.Principal.RuntimeBinding.ActivationId != "v0" {
-		t.Fatalf("unexpected defaults: %v, %v", res, err)
+	b.verifier = spaceVerifier{"intsec"}
+	_, err := b.VerifyCaller(t.Context(), &meshv1.VerifyCallerRequest{Credential: validJWT})
+	requireCode(t, err, codes.Unauthenticated)
+	for _, zone := range []string{"human_operator", "custom_admin"} {
+		_, err := newBridge(Config{RouterBaseURL: "https://example.org", ZoneMap: map[string]string{"dev": zone}, HumanAdminZones: []string{"custom_admin"}}, nil, nil)
+		if err == nil {
+			t.Fatalf("accepted actor mapping to %s", zone)
+		}
+	}
+}
+
+type spaceVerifier struct{ space string }
+
+func (v spaceVerifier) Verify(context.Context, string) (actorjwt.Identity, error) {
+	return actorjwt.Identity{Atespace: v.space, ActorName: "worker", ActorUID: "u1"}, nil
+}
+
+func TestRequireFencedResume(t *testing.T) {
+	b, f := setup(t, ateapi.ActorState_ACTOR_STATE_SUSPENDED)
+	for _, id := range []string{"worker", "new", "missing-uid"} {
+		_, err := b.EnsureActor(t.Context(), &meshv1.EnsureActorRequest{TenantId: "homelab", ActorId: id})
+		requireCode(t, err, codes.NotFound)
+	}
+	b.control = b.control.(guardedClient).ControlClient
+	_, err := b.EnsureActor(t.Context(), &meshv1.EnsureActorRequest{TenantId: "homelab", ActorId: "u1"})
+	requireCode(t, err, codes.FailedPrecondition)
+	if f.creates != 0 || f.resumes != 0 {
+		t.Fatal("unfenced mutation")
+	}
+}
+
+func TestResumeRejectsReplacementOrNewVersion(t *testing.T) {
+	b, f := setup(t, ateapi.ActorState_ACTOR_STATE_SUSPENDED)
+	a, err := b.lookup(t.Context(), "u1")
+	requireCode(t, err, codes.OK)
+	for _, m := range []*ateapi.ResourceMetadata{
+		{Atespace: "dev", Name: "worker", Uid: "u2", Version: 7},
+		{Atespace: "dev", Name: "worker", Uid: "u1", Version: 8},
+	} {
+		f.mu.Lock()
+		f.actors["worker"].Metadata = m
+		f.mu.Unlock()
+		_, err := b.resume(t.Context(), a)
+		requireCode(t, err, codes.FailedPrecondition)
 	}
 }
 
@@ -335,7 +397,7 @@ func TestEnsureActorCreatesFromTemplate(t *testing.T) {
 	requireCode(t, err, codes.NotFound)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.creates != 1 || f.resumes != 2 {
+	if f.creates != 1 || f.resumes != 1 {
 		t.Fatalf("got %d creates and %d resumes", f.creates, f.resumes)
 	}
 }
@@ -343,9 +405,9 @@ func TestEnsureActorCreatesFromTemplate(t *testing.T) {
 func TestEnsureActorWithoutTemplate(t *testing.T) {
 	b, _ := setup(t, ateapi.ActorState_ACTOR_STATE_SUSPENDED)
 	b.cfg.TemplateMap = nil
-	res, err := b.EnsureActor(t.Context(), &meshv1.EnsureActorRequest{TenantId: "homelab", ActorId: "worker"})
+	res, err := b.EnsureActor(t.Context(), &meshv1.EnsureActorRequest{TenantId: "homelab", ActorId: "u1"})
 	if err != nil || res.RuntimeBinding.ActorUid != "u1" || res.RuntimeBinding.ActivationId != "v8" {
-		t.Fatalf("resume by name: %v, %v", res, err)
+		t.Fatalf("resume by UID: %v, %v", res, err)
 	}
 	_, err = b.EnsureActor(t.Context(), &meshv1.EnsureActorRequest{TenantId: "homelab", ActorId: "new"})
 	requireCode(t, err, codes.NotFound)

@@ -16,10 +16,23 @@ CREATE TABLE IF NOT EXISTS mesh_meter_jti_claims (
     jti TEXT PRIMARY KEY,
     holder_id TEXT NOT NULL,
     request_hash BYTEA,
+    subject_path TEXT NOT NULL,
+    basis_hash BYTEA NOT NULL
+);
+
+-- Existing ledgers backfill these fields from the original request protobuf.
+ALTER TABLE mesh_meter_jti_claims ADD COLUMN IF NOT EXISTS subject_path TEXT;
+ALTER TABLE mesh_meter_jti_claims ADD COLUMN IF NOT EXISTS basis_hash BYTEA;
+
+CREATE TABLE IF NOT EXISTS mesh_meter_limits (
+    jti TEXT REFERENCES mesh_meter_jti_claims (jti),
+    unit_kind TEXT NOT NULL,
     has_cap BOOLEAN NOT NULL,
     jti_cap NUMERIC(20,0) NOT NULL,
     used NUMERIC(20,0) NOT NULL DEFAULT 0,
-    spent NUMERIC(20,0) NOT NULL DEFAULT 0
+    spent NUMERIC(20,0) NOT NULL DEFAULT 0,
+    PRIMARY KEY (jti, unit_kind),
+    CHECK (spent <= used AND (NOT has_cap OR used <= jti_cap))
 );
 
 CREATE TABLE IF NOT EXISTS mesh_meter_reservations (
@@ -55,3 +68,10 @@ CREATE TABLE IF NOT EXISTS mesh_meter_infra_cpu (
     activation_key TEXT PRIMARY KEY,
     max_cpu_ms NUMERIC(20,0) NOT NULL
 );
+
+ALTER TABLE mesh_meter_reservations
+    ADD COLUMN IF NOT EXISTS held NUMERIC(20,0),
+    ADD COLUMN IF NOT EXISTS amounts_json TEXT NOT NULL DEFAULT '{}',
+    ADD COLUMN IF NOT EXISTS attempt_epoch NUMERIC(20,0) NOT NULL DEFAULT 1,
+    ADD COLUMN IF NOT EXISTS expired BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS last_hash BYTEA;

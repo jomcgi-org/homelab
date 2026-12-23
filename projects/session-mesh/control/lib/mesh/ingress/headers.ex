@@ -2,7 +2,7 @@ defmodule Mesh.Ingress.Headers do
   @moduledoc "Selective request and response rewrites for the sandbox boundary."
 
   @type t :: [{String.t(), String.t()}]
-  @forwarding ~w(forwarded via x-real-ip traceparent tracestate baggage)
+  @forwarding ~w(forwarded x-envoy-external-address via x-real-ip traceparent tracestate baggage)
   @reserved ~w(__host-mesh- __secure-mesh- mesh-)
 
   # A deployment can supply a shared :pseudonym_key across gateway replicas.

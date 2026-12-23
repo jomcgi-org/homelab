@@ -20,7 +20,7 @@ defmodule Mesh.Audit do
     actions = Keyword.get(opts, :fail_closed_actions, @admin)
     entry = sanitize(event) |> Map.merge(%{action: action, recorded_at: DateTime.utc_now()})
 
-    if action in actions do
+    if action in @admin or action in actions do
       try do
         GenServer.call(server, {:record, entry}, 100)
       catch
@@ -63,7 +63,8 @@ defmodule Mesh.Audit do
          size: 0,
          capacity: capacity,
          sink: Keyword.get(opts, :sink_status, :up),
-         fail_closed: Keyword.get(opts, :fail_closed_actions, @admin),
+         spool_dir: spool_dir(opts),
+         sink_fun: opts[:sink_fun],
          metrics_table: opts[:metrics_table]
        }}
     else
@@ -73,7 +74,7 @@ defmodule Mesh.Audit do
 
   @impl true
   def handle_call({:record, entry}, _from, state) do
-    if state.sink != :up and entry.action in state.fail_closed do
+    if acknowledge(state, entry) != :ok do
       emit(entry.action, :unavailable, state.metrics_table)
       {:reply, {:error, :audit_unavailable}, state}
     else
@@ -90,8 +91,58 @@ defmodule Mesh.Audit do
 
   @impl true
   def handle_cast({:record, entry}, state) do
-    emit(entry.action, :ok, state.metrics_table)
+    result =
+      if state.sink_fun || state.spool_dir.explicit do
+        if acknowledge(state, entry) == :ok, do: :ok, else: :dropped
+      else
+        :ok
+      end
+
+    emit(entry.action, result, state.metrics_table)
     {:noreply, append(state, entry)}
+  end
+
+  # Without a mounted spool, still require an fsync for every admin action.
+  # A deployment that needs retention across pod replacement mounts a directory.
+  defp spool_dir(opts) do
+    case opts[:spool_dir] || System.get_env("MESH_AUDIT_SPOOL_DIR") do
+      nil ->
+        id = Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)
+        %{explicit: false, path: Path.join(System.tmp_dir!(), "mesh-audit-" <> id)}
+
+      dir ->
+        %{explicit: true, path: dir}
+    end
+  end
+
+  defp acknowledge(%{sink: :down}, _), do: :error
+
+  defp acknowledge(state, entry) do
+    case state.sink_fun do
+      nil -> write_entry(state.spool_dir.path, entry)
+      fun when is_function(fun, 1) ->
+        case fun.(entry) do
+          :ok -> :ok
+          {:ok, _} -> :ok
+          _ -> :error
+        end
+    end
+  rescue
+    _ -> :error
+  catch
+    _, _ -> :error
+  end
+
+  defp write_entry(dir, entry) do
+    with :ok <- File.mkdir_p(dir),
+         {:ok, file} <- File.open(Path.join(dir, "audit.jsonl"), [:append, :binary, :raw]) do
+      try do
+        with :ok <- :file.write(file, [Jason.encode_to_iodata!(entry), "\n"]),
+             do: :file.sync(file)
+      after
+        File.close(file)
+      end
+    end
   end
 
   defp emit(action, result, metrics_table) do

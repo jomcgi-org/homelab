@@ -1,0 +1,294 @@
+defmodule Mesh.ReviewCoreRegressionTest do
+  use ExUnit.Case, async: false
+  import Mesh.TestSupport
+  alias Mesh.{Audit, CLI, Cluster, Keys, MCP, RouteSync, Runtime, Session, SessionSup}
+  alias Mesh.Ingress.Login
+
+  defmodule FailingRuntime do
+    def wake(_, _, _, _), do: {:error, :unavailable}
+    def verify_caller(_, opts), do: {:ok, opts[:principal]}
+  end
+
+  test "rolling credentials refresh metadata but cannot change the live identity" do
+    %{opts: opts, a: a, b: b} = mesh(__MODULE__)
+    {:ok, owner} = SessionSup.attach(a, opts)
+    {:ok, _} = SessionSup.attach(b, opts)
+    fresh = %{a | expires_at: DateTime.add(a.expires_at, 60), groups: ["writers"]}
+    assert {:ok, ^owner} = SessionSup.owner(fresh, opts)
+    assert {:ok, %{principal: ^fresh}} = Session.info(owner)
+    renewed = %{fresh | expires_at: DateTime.add(fresh.expires_at, 60)}
+    assert {:ok, _} = Session.ask(owner, renewed, "b", "question", opts)
+    assert {:ok, %{principal: ^renewed}} = Session.info(owner)
+
+    for invalid <- [
+          %{renewed | expires_at: DateTime.utc_now()},
+          %{renewed | zone: "admin"},
+          put_in(renewed.runtime_binding.activation_id, "other"),
+          put_in(renewed.runtime_binding.actor_uid, "different")
+        ] do
+      assert {:error, :not_found} = SessionSup.owner(invalid, opts)
+      assert {:error, :not_found} = Session.ask(owner, invalid, "b", "blocked", opts)
+    end
+  end
+
+  test "only an absent verified epoch permits a client counter" do
+    %{opts: opts, a: a} = mesh(__MODULE__)
+    assert {:ok, ^a, nil} =
+             Runtime.verify_caller_with_epoch("token", runtime: {FailingRuntime, [principal: a]})
+
+    for epoch <- [0, 5] do
+      assert {:error, :invalid_params} =
+               MCP.call(a, "attach", %{"session_epoch" => 6}, [session_epoch: epoch] ++ opts)
+    end
+
+    assert {:ok, _} = MCP.call(a, "attach", %{"session_epoch" => 6}, [session_epoch: nil] ++ opts)
+    assert {:ok, pid} = SessionSup.owner(a, opts)
+    assert {:ok, %{session_epoch: 6}} = Session.info(pid)
+    assert {:error, :stale_epoch} = SessionSup.attach(a, [session_epoch: 5] ++ opts)
+  end
+
+  test "a dead winner cannot discard a superseded owner's mailbox" do
+    %{opts: opts, a: a, b: b} = mesh(__MODULE__)
+    {:ok, owner} = SessionSup.attach(b, opts)
+    {:ok, _} = Session.notify(a, "b", "kept", opts)
+    parent = self()
+
+    winner =
+      spawn(fn ->
+        receive do
+          {:"$gen_call", _, {:adopt, snapshot}} -> send(parent, {:adopting, snapshot})
+        end
+
+        receive do
+          :fail -> exit(:normal)
+        end
+      end)
+
+    announcement = %{
+      tenant_id: "t", actor_id: "b", actor_uid: "uid-b", activation_id: "first",
+      session_epoch: 2, state_rank: 2, node: node(), pid: winner
+    }
+
+    :gen_statem.cast(owner, {:peer_announce, winner, announcement})
+    assert_receive {:adopting, %{source_incarnation: source, transfer_seq: 1}}, 1_000
+    assert is_binary(source)
+    assert [^owner] = :pg.get_members(opts[:pg], {:actor, "t", "b"})
+    send(winner, :fail)
+    assert {:ok, [%{payload: "kept"}]} = Session.mesh_inbox(owner)
+    assert {:ok, ^owner} = SessionSup.owner(b, opts)
+  end
+
+  test "older transfers cannot replay acknowledgements or reopen a consumed ask" do
+    %{opts: opts, a: a, b: b} = mesh(__MODULE__, retry_window_ms: 10)
+    {:ok, owner} = SessionSup.attach(a, opts)
+    {:ok, recipient} = SessionSup.attach(b, opts)
+    {:ok, %{ask_id: id}} = Session.ask(owner, a, "b", "question", opts)
+    {:ok, [%{reply_to: token}]} = Session.mesh_inbox(recipient)
+    {:attached, before_reply} = :sys.get_state(owner)
+    assert {:ok, :accepted} = Session.reply(b, token, "answer", opts)
+    {:attached, after_reply} = :sys.get_state(owner)
+    snapshot = snapshot(after_reply, 2)
+    assert {:ok, ^owner} = Session.adopt(owner, snapshot)
+    assert {:ok, 1} = Session.ack(owner, id)
+    for seq <- [1, 2], do: assert({:ok, ^owner} = Session.adopt(owner, %{snapshot | transfer_seq: seq}))
+    assert {:ok, []} = Session.mesh_inbox(owner)
+    Process.sleep(20)
+    assert {:error, :not_found} = Session.reply(b, token, "answer", opts)
+    # A different owner can also carry a stale copy of the pending ask.
+    stale = Map.put(snapshot(before_reply, 1), :source_incarnation, "other")
+    assert {:ok, ^owner} = Session.adopt(owner, stale)
+    assert {:error, :not_found} = Session.reply(b, token, "answer", opts)
+    assert {:ok, []} = Session.mesh_inbox(owner)
+  end
+
+  test "a parked handoff preserves the idle deadline and failed wake count" do
+    %{opts: opts, b: b} = mesh(__MODULE__, idle_ttl_ms: 10_000)
+    {:ok, owner} = SessionSup.attach(b, opts)
+    :ok = Session.park(owner)
+    {:parked, data} = :sys.get_state(owner)
+    deadline = System.system_time(:millisecond) + 300
+    snapshot = Map.merge(snapshot(data, 1), %{state: :parked, idle_deadline: deadline, wake_failures: 2})
+    ref = Process.monitor(owner)
+    assert {:ok, ^owner} = Session.adopt(owner, snapshot)
+    assert {:parked, %{idle_deadline: ^deadline, wake_failures: 2}} = :sys.get_state(owner)
+    assert_receive {:DOWN, ^ref, :process, ^owner, :normal}, 1_000
+  end
+
+  defp snapshot(data, seq) do
+    data
+    |> Map.take([:principal, :session_epoch, :topics, :pending, :consumed, :used_until, :inbox, :routes])
+    |> Map.merge(%{source_incarnation: "source", transfer_seq: seq, state: :attached})
+  end
+
+  test "MCP publishes and revokes a DNS-safe route with the verified owner" do
+    %{opts: opts, b: b} = mesh(__MODULE__)
+    start_supervised!({RouteSync, Keyword.put(opts, :name, opts[:route_sync])})
+    {:ok, _} = SessionSup.attach(b, opts)
+    assert {:ok, %{route_id: id}} = MCP.call(b, "expose", %{"endpoint" => "web"}, opts)
+    assert id =~ ~r/\A[0-9a-f]{32}\z/
+    assert {:ok, %{owner_actor_uid: "uid-b", owner_zone: "reviewer", endpoint_name: "web"}} =
+             RouteSync.lookup_route(id, opts)
+    assert {:ok, %{removed: true}} = MCP.call(b, "unexpose", %{"route_id" => id}, opts)
+    assert {:error, :revoked} = RouteSync.lookup_route(id, opts)
+  end
+
+  test "the trusted reservation ID is released once, only after accepting the reply" do
+    %{opts: opts, a: a, b: b} = mesh(__MODULE__)
+    {:ok, owner} = SessionSup.attach(a, opts)
+    {:ok, recipient} = SessionSup.attach(b, opts)
+    event = [:mesh, :session, :reply_accepted]
+    handler = make_ref()
+    :ok = :telemetry.attach(handler, event, &__MODULE__.accepted/4, self())
+    on_exit(fn -> :telemetry.detach(handler) end)
+    assert {:ok, %{ask_id: "reserved"}} =
+             Session.ask(owner, a, "b", "q", [ask_id: "reserved"] ++ opts)
+    {:ok, [%{reply_to: token}]} = Session.mesh_inbox(recipient)
+    assert {:ok, :accepted} = Session.reply(b, token, "yes", opts)
+    assert_receive {:accepted, %{count: 1}, %{tenant_id: "t", ask_id: "reserved"}}
+    assert {:ok, :replayed} = Session.reply(b, token, "yes", opts)
+    refute_receive {:accepted, _, _}
+  end
+
+  def accepted(_, measurements, metadata, pid), do: send(pid, {:accepted, measurements, metadata})
+
+  @tag :tmp_dir
+  test "rotation verifies old reply keys and cookies across replicas", %{tmp_dir: dir} do
+    first = {"v1", :crypto.strong_rand_bytes(32)}
+    second = {"v2", :crypto.strong_rand_bytes(32)}
+    old = start_supervised!({Keys, name: nil, reply_key: first}, id: :old)
+    new = start_supervised!({Keys, name: nil, reply_keys: [second, first]}, id: :new)
+    assert Keys.current_key(:reply_token, new) == second
+    assert Keys.get_key(:reply_token, "v1", new) == {:ok, elem(first, 1)}
+    assert Keys.mesh_jwt_key(old) in Keys.mesh_jwt_keys(new)
+    assert {:ok, %{mesh_jwt: [{_, %JOSE.JWK{}}]}} =
+             Keys.init(reply_key: second, mesh_jwt_key: first)
+    assert {:stop, :invalid_reply_key} = Keys.init(reply_keys: [first, first])
+
+    claims = %{
+      tenant_id: "t", origin_id: "a", origin_actor_uid: "uid-a", ask_id: "inflight",
+      replier_actor_id: "b", replier_actor_uid: "uid-b", expiry: System.system_time(:second) + 30
+    }
+
+    assert {:ok, reply} = Mesh.ReplyToken.mint(claims, keys_server: old)
+    assert {:ok, ^claims} =
+             Mesh.ReplyToken.verify(reply, principal("b", "reviewer"), keys_server: new)
+
+    issuer = start_supervised!({Login, name: nil, keys_server: old}, id: :issuer)
+    replica = start_supervised!({Login, name: nil, keys_server: new}, id: :replica)
+    actor = principal("a", "client")
+    {:ok, code} = Login.issue_handoff_code(actor, "route", login: issuer)
+    {:ok, %{cookie_value: token}} = Login.exchange_handoff_code(code, "route", login: issuer)
+    assert {:ok, %{actor_id: "a"}} = Login.verify_cookie(token, "route", login: replica)
+
+    path = Path.join(dir, "keys")
+    set_env("MESH_REPLY_KEYS_FILE", path)
+    key = Base.encode64(elem(first, 1))
+
+    for text <- [
+          "v1:" <> key,
+          Jason.encode!([%{kid: "v1", key: key}]),
+          "keys:\n  - kid: v1\n    key: " <> key
+        ] do
+      File.write!(path, text)
+      assert {:ok, %{reply_token: [^first]}} = Keys.init([])
+    end
+
+    File.write!(path, "v1:invalid")
+    assert {:stop, :invalid_reply_key} = Keys.init([])
+    System.delete_env("MESH_REPLY_KEYS_FILE")
+    set_env("MESH_REPLY_KEY", key)
+    assert {:ok, %{reply_token: [{_, decoded}]}} = Keys.init([])
+    assert decoded == elem(first, 1)
+    System.put_env("MESH_REPLY_KEY", "v1:" <> key)
+    assert {:ok, %{reply_token: [^first]}} = Keys.init([])
+  end
+
+  defp set_env(key, value) do
+    old = System.get_env(key)
+    System.put_env(key, value)
+    on_exit(fn -> if old, do: System.put_env(key, old), else: System.delete_env(key) end)
+  end
+
+  @tag :tmp_dir
+  test "admin audit requires durable acknowledgement and never spools payloads", %{tmp_dir: dir} do
+    audit = start_supervised!({Audit, name: nil, spool_dir: dir})
+    assert :ok = Audit.record(:admin, %{actor_id: "id", payload: "secret"}, server: audit)
+    file = Path.join(dir, "audit.jsonl")
+    assert %{"action" => "admin", "actor_id" => "id"} = file |> File.read!() |> Jason.decode!()
+    refute File.read!(file) =~ "secret"
+    File.rm!(file)
+    File.mkdir!(file)
+
+    for action <- [:policy_reload, :explain, :admin] do
+      assert {:error, :audit_unavailable} = Audit.record(action, %{}, server: audit)
+    end
+
+    assert :ok = Audit.record(:notify, %{}, server: audit)
+    sink = fn _ -> raise "sink failed" end
+    broken = start_supervised!({Audit, name: nil, sink_fun: sink}, id: :broken)
+    assert {:error, :audit_unavailable} = Audit.record(:admin, %{}, server: broken)
+    assert Process.alive?(broken)
+  end
+
+  test "shutdown marks readiness and bounds a stalled broker drain" do
+    %{opts: opts, a: a, b: b} = mesh(__MODULE__, grace_ms: 5_000)
+    {:ok, owner} = SessionSup.attach(a, opts)
+    opts = Keyword.merge(opts, targets: [], meter_broker: self(), drain_deadline_ms: 150)
+    task = Task.async(fn -> Mesh.Application.prep_stop(opts) end)
+    assert_receive {:"$gen_call", _, :drain}, 1_000
+    assert ^opts = Task.await(task, 1_000)
+    assert Cluster.draining?(opts[:cluster])
+    assert {:ok, %{state: :draining}} = Session.info(owner)
+    assert {:error, :unavailable} = SessionSup.attach(b, opts)
+    assert %{status: 503} = Plug.Test.conn(:get, "/readyz") |> Mesh.Router.call(opts)
+  end
+
+  test "the wake circuit gauge closes after cooldown without another request" do
+    names = Mesh.Supervisor.names(__MODULE__)
+    start_supervised!({Mesh.Adapter.Stub, name: names[:stub]})
+
+    %{opts: opts} = mesh(__MODULE__,
+      runtime: {FailingRuntime, []},
+      limits: %{wake_breaker_threshold: 1, wake_breaker_cooldown_ms: 200}
+    )
+
+    ref = Runtime.Wakes.request(opts, {"t", "uid", "run"}, 1)
+    assert_receive {:wake, 1, ^ref, {:error, :unavailable}}, 1_000
+    assert %{cooldown: token} = :sys.get_state(opts[:wakes])
+    assert is_reference(token)
+    send(opts[:wakes], {:cooldown, make_ref()})
+    assert %{cooldown: ^token} = :sys.get_state(opts[:wakes])
+    assert :ets.lookup_element(opts[:metrics_table], :session_mesh_wake_circuit_open, 2) == 1
+    Process.sleep(300)
+    assert :ets.lookup_element(opts[:metrics_table], :session_mesh_wake_circuit_open, 2) == 0
+  end
+
+  test "explain distinguishes explicit zones from live actor identities locally and over HTTP" do
+    %{opts: opts, sup: sup, a: a, b: b} = mesh(__MODULE__, http: true)
+    opts = Keyword.merge(opts, credential: "admin", control_url: false)
+    assert {:error, :not_found} = CLI.run(~w(explain --tenant t client reviewer), opts)
+    assert {:ok, %{reason: :direct_rule}} = CLI.run(~w(explain --tenant t --zone client reviewer), opts)
+    assert {:ok, %{reason: :direct_rule}} = CLI.run(~w(explain --tenant t zone:client zone:reviewer), opts)
+    {:ok, _} = SessionSup.attach(a, opts)
+    {:ok, _} = SessionSup.attach(b, opts)
+    {{Bandit, _}, listener, _, _} =
+      Enum.find(Supervisor.which_children(sup), &match?({{Bandit, _}, _, _, _}, &1))
+    {:ok, {_, port}} = ThousandIsland.listener_info(listener)
+    remote = [control_url: "http://127.0.0.1:#{port}", credential: "admin"]
+    assert {:ok, %{"reason" => "direct_rule"}} = CLI.run(~w(explain --tenant t a b), remote)
+    assert {:error, :not_found} = CLI.run(~w(explain --tenant t a missing), remote)
+    assert {:error, :forbidden} = CLI.run(~w(explain --tenant t a b), [credential: "a"] ++ remote)
+  end
+
+  test "child arguments redact legacy PostgreSQL passwords" do
+    dsn = "postgres://user:private-password@db.example/test"
+
+    for module <- [Mesh.Store.Mailbox, Mesh.Store.Route] do
+      spec = module.child_spec(backend: :postgres, dsn: dsn)
+      refute inspect(spec) =~ "private-password"
+      assert {^module, :start_link, [opts]} = spec.start
+      refute Keyword.has_key?(opts, :dsn)
+      assert opts[:dsn_fn].() == dsn
+    end
+  end
+end

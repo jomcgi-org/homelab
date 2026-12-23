@@ -2,15 +2,19 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
 	"github.com/jomcgi/homelab/projects/factory/run/ateapi"
-	"github.com/jomcgi/homelab/projects/session-mesh/proto/mesh/v1"
 	"golang.org/x/sync/singleflight"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -22,11 +26,11 @@ type TokenVerifier interface {
 }
 
 type Config struct {
-	TenantID      string
-	RouterBaseURL string
-	ZoneMap       map[string]string
-	TemplateMap   map[string]*ateapi.ObjectRef
-	TokenTTL      time.Duration
+	TenantID        string
+	RouterBaseURL   string
+	ZoneMap         map[string]string
+	TemplateMap     map[string]*ateapi.ObjectRef
+	HumanAdminZones []string
 }
 
 type bridge struct {
@@ -36,6 +40,7 @@ type bridge struct {
 	control  ateapi.ControlClient
 	verifier TokenVerifier
 	flights  singleflight.Group
+	now      func() time.Time
 
 	mu    sync.Mutex
 	byUID map[string]actor
@@ -56,8 +61,13 @@ func newBridge(cfg Config, control ateapi.ControlClient, verifier TokenVerifier)
 	if cfg.TenantID == "" {
 		cfg.TenantID = "homelab"
 	}
-	if cfg.TokenTTL <= 0 {
-		cfg.TokenTTL = 5 * time.Minute
+	if len(cfg.ZoneMap) == 0 {
+		return nil, fmt.Errorf("an explicit atespace to zone map is required")
+	}
+	for space, zone := range cfg.ZoneMap {
+		if !validID(space) || !validID(zone) || strings.TrimSpace(zone) != zone || zone == "human_operator" || slices.Contains(cfg.HumanAdminZones, zone) {
+			return nil, fmt.Errorf("invalid or human-only actor zone for %q", space)
+		}
 	}
 	u, err := url.Parse(cfg.RouterBaseURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
@@ -66,18 +76,29 @@ func newBridge(cfg Config, control ateapi.ControlClient, verifier TokenVerifier)
 	}
 	cfg.RouterBaseURL = strings.TrimRight(cfg.RouterBaseURL, "/")
 	for zone, ref := range cfg.TemplateMap {
-		if zone == "" || ref.GetAtespace() == "" || ref.GetName() == "" {
+		if zone == "" || cfg.ZoneMap[ref.GetAtespace()] != zone || ref.GetName() == "" {
 			return nil, fmt.Errorf("each template needs a zone, atespace and name")
 		}
 	}
-	return &bridge{cfg: cfg, control: control, verifier: verifier, byUID: make(map[string]actor)}, nil
+	return &bridge{now: time.Now, cfg: cfg, control: control, verifier: verifier, byUID: make(map[string]actor)}, nil
 }
 
-func (b *bridge) zone(space string) string {
-	if zone := b.cfg.ZoneMap[space]; zone != "" {
-		return zone
+// actorjwt.Verify verifies exp but its Identity omits it. Decode the same
+// signed payload only after verification, with actorjwt's NumericDate type.
+func verifiedExpiry(raw string) (time.Time, error) {
+	parts := strings.Split(raw, ".")
+	if len(parts) != 3 {
+		return time.Time{}, fmt.Errorf("invalid JWT")
 	}
-	return space
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	var c struct {
+		Expiry *float64 `json:"exp"`
+	}
+	if err != nil || json.Unmarshal(payload, &c) != nil || c.Expiry == nil || *c.Expiry <= 0 || *c.Expiry >= 253402300800 {
+		return time.Time{}, fmt.Errorf("invalid JWT expiry")
+	}
+	sec, frac := math.Modf(*c.Expiry)
+	return time.Unix(int64(sec), int64(frac*1e9)), nil
 }
 
 func (a actor) ref() *ateapi.ObjectRef {
@@ -135,6 +156,14 @@ func (b *bridge) VerifyCaller(ctx context.Context, req *meshv1.VerifyCallerReque
 	if err != nil || req.GetCredential() == "" || id.ActorUID == "" || id.Atespace == "" || id.ActorName == "" {
 		return nil, invalid
 	}
+	zone := b.cfg.ZoneMap[id.Atespace]
+	if zone == "" {
+		return nil, invalid
+	}
+	expiry, err := verifiedExpiry(req.GetCredential())
+	if err != nil || !b.now().Before(expiry) {
+		return nil, invalid
+	}
 	a, err := b.get(ctx, &ateapi.ObjectRef{Atespace: id.Atespace, Name: id.ActorName}, id.ActorUID)
 	if status.Code(err) == codes.NotFound {
 		return nil, invalid
@@ -142,13 +171,15 @@ func (b *bridge) VerifyCaller(ctx context.Context, req *meshv1.VerifyCallerReque
 	if err != nil {
 		return nil, err
 	}
-	zone := b.zone(a.space)
+	if !b.now().Before(expiry) {
+		return nil, invalid
+	}
 	epoch := uint64(max(a.version, 1))
 	return &meshv1.VerifyCallerResponse{
 		SessionEpoch: &epoch,
 		Principal: &meshv1.Principal{
 			TenantId: b.cfg.TenantID, ActorId: a.uid, Zone: zone, RuntimeBinding: a.binding(),
-			ExpiresAt: timestamppb.New(time.Now().Add(b.cfg.TokenTTL)),
+			ExpiresAt: timestamppb.New(expiry),
 			AttestedTopics: []*meshv1.Topic{
 				{Kind: "role", Key: zone, Source: meshv1.Topic_ATTESTED},
 				{Kind: "atespace", Key: a.space, Source: meshv1.Topic_ATTESTED},
@@ -159,8 +190,7 @@ func (b *bridge) VerifyCaller(ctx context.Context, req *meshv1.VerifyCallerReque
 
 // ATE addresses actors by name. On a cold start, search the configured
 // atespaces and confirm the match with GetActor before using the name.
-// Only EnsureActor accepts an unqualified name. A UID takes precedence.
-func (b *bridge) find(ctx context.Context, id string, allowName bool) (actor, error) {
+func (b *bridge) lookup(ctx context.Context, id string) (actor, error) {
 	if !validID(id) {
 		return actor{}, notFound
 	}
@@ -170,19 +200,7 @@ func (b *bridge) find(ctx context.Context, id string, allowName bool) (actor, er
 	if ok {
 		return b.get(ctx, cached.ref(), id)
 	}
-	spaces := make(map[string]bool)
 	for space := range b.cfg.ZoneMap {
-		spaces[space] = true
-	}
-	for _, template := range b.cfg.TemplateMap {
-		spaces[template.Atespace] = true
-	}
-	if len(spaces) == 0 {
-		spaces[""] = true
-	}
-	var named actor
-	var ambiguous bool
-	for space := range spaces {
 		opts := &ateapi.ListOptions{PageSize: 100}
 		for pageNumber := 0; ; pageNumber++ {
 			if pageNumber == 1000 {
@@ -200,10 +218,6 @@ func (b *bridge) find(ctx context.Context, id string, allowName bool) (actor, er
 				if m.Uid == id {
 					return b.get(ctx, &ateapi.ObjectRef{Atespace: m.Atespace, Name: m.Name}, id)
 				}
-				if allowName && m.Name == id {
-					ambiguous = ambiguous || (named.uid != "" && named.uid != m.Uid)
-					named = actor{uid: m.Uid, space: m.Atespace, name: m.Name}
-				}
 			}
 			next := page.GetNextPageToken()
 			if next == "" {
@@ -215,22 +229,7 @@ func (b *bridge) find(ctx context.Context, id string, allowName bool) (actor, er
 			opts.PageToken = next
 		}
 	}
-	if ambiguous {
-		return actor{}, notFound
-	}
-	if named.uid != "" {
-		return b.get(ctx, named.ref(), named.uid)
-	}
-	// Only a complete search with no match permits creation.
-	return actor{}, nil
-}
-
-func (b *bridge) lookup(ctx context.Context, uid string) (actor, error) {
-	a, err := b.find(ctx, uid, false)
-	if err == nil && a.uid == "" {
-		return actor{}, notFound
-	}
-	return a, err
+	return actor{}, notFound
 }
 
 func (b *bridge) ResolveEndpoint(ctx context.Context, req *meshv1.ResolveEndpointRequest) (*meshv1.ResolveEndpointResponse, error) {
@@ -264,7 +263,7 @@ func (b *bridge) LookupRoute(ctx context.Context, req *meshv1.LookupRouteRequest
 		return nil, err
 	}
 	return &meshv1.LookupRouteResponse{
-		TenantId: b.cfg.TenantID, ActorUid: a.uid, Zone: b.zone(a.space), Endpoint: b.upstream(a), RouteEpoch: 1,
+		TenantId: b.cfg.TenantID, ActorUid: a.uid, Zone: b.cfg.ZoneMap[a.space], Endpoint: b.upstream(a), RouteEpoch: 1,
 	}, nil
 }
 
@@ -287,8 +286,21 @@ func (b *bridge) activate(ctx context.Context, key string, fn func(context.Conte
 	}
 }
 
+// A fenced backend must check both fields atomically with the mutation.
+// The current ATE wire API only supports name-based ResumeActor.
+type fencedResumer interface {
+	ResumeIfCurrent(context.Context, *ateapi.ObjectRef, string, int64) (*ateapi.ResumeActorResponse, error)
+}
+
 func (b *bridge) resume(ctx context.Context, a actor) (actor, error) {
-	resp, err := b.control.ResumeActor(ctx, &ateapi.ResumeActorRequest{Actor: a.ref()})
+	if a.active() && !a.parked {
+		return a, nil
+	}
+	backend, ok := b.control.(fencedResumer)
+	if !ok || a.uid == "" || a.version <= 0 {
+		return actor{}, status.Error(codes.FailedPrecondition, "ATE resume requires UID and version preconditions")
+	}
+	resp, err := backend.ResumeIfCurrent(ctx, a.ref(), a.uid, a.version)
 	if err != nil {
 		return actor{}, err
 	}
@@ -333,25 +345,15 @@ func (b *bridge) EnsureActor(ctx context.Context, req *meshv1.EnsureActorRequest
 	return &meshv1.EnsureActorResponse{RuntimeBinding: binding}, nil
 }
 
-// Existing sessions send the durable UID. To provision a new actor, use
-// zone/name, or just name when there is exactly one configured template.
+// Only a qualified zone/name can provision. Bare IDs are durable UIDs.
 func (b *bridge) ensure(ctx context.Context, id string) (actor, error) {
 	zone, name, qualified := strings.Cut(id, "/")
 	if !qualified {
-		a, err := b.find(ctx, id, true)
+		a, err := b.lookup(ctx, id)
 		if err != nil {
 			return actor{}, err
 		}
-		if a.uid != "" {
-			return b.resume(ctx, a)
-		}
-		if len(b.cfg.TemplateMap) != 1 {
-			return actor{}, notFound
-		}
-		name = id
-		for key := range b.cfg.TemplateMap {
-			zone = key
-		}
+		return b.resume(ctx, a)
 	}
 	template := b.cfg.TemplateMap[zone]
 	if template == nil || !validID(name) {

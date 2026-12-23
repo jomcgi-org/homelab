@@ -26,11 +26,11 @@ defmodule Mesh.ServicePoolTest do
     c = attach_worker(ctx.c, ctx.opts)
     assert {:ok, %{worker_actor_id: "b", ask_id: id}} = call(ctx, "first")
     assert is_binary(id)
-    assert {:ok, %{worker_actor_id: "c"}} = call(ctx, "second")
+    assert {:ok, %{worker_actor_id: "c", ask_id: second}} = call(ctx, "second")
     assert {:ok, %{worker_actor_id: "b"}} = call(ctx, "third")
     assert {:ok, %{worker_actor_id: "c"}} = call(ctx, "fourth")
     assert {:error, :overloaded} = call(ctx, "full")
-    assert :ok = ServicePool.release("c", ctx.opts)
+    assert :ok = ServicePool.release({"t", second}, ctx.opts)
     assert {:ok, %{worker_actor_id: "c"}} = call(ctx, "last")
 
     assert {:ok, [%{payload: "first", reply_to: token}, %{payload: "third"}]} =
@@ -40,6 +40,22 @@ defmodule Mesh.ServicePoolTest do
 
     assert {:ok, [%{payload: "second"}, %{payload: "fourth"}, %{payload: "last"}]} =
              Session.mesh_inbox(c)
+  end
+
+  test "an accepted reply releases its own reservation exactly once", ctx do
+    worker = attach_worker(ctx.b, ctx.opts)
+    assert {:ok, %{ask_id: first}} = call(ctx, "first")
+    assert {:ok, %{ask_id: second}} = call(ctx, "second")
+    assert {:error, :overloaded} = call(ctx, "full")
+    assert {:ok, [_, %{reply_to: token}]} = Session.mesh_inbox(worker)
+    assert {:ok, :accepted} = Session.reply(ctx.b, token, "done", ctx.opts)
+    assert {:ok, _} = call(ctx, "third")
+    assert {:ok, :replayed} = Session.reply(ctx.b, token, "done", ctx.opts)
+    assert :ok = ServicePool.release({"t", second}, ctx.opts)
+    assert :ok = ServicePool.release({"other", first}, ctx.opts)
+    assert {:error, :overloaded} = call(ctx, "still full")
+    assert :ok = ServicePool.release({"t", first}, ctx.opts)
+    assert {:ok, _} = call(ctx, "fourth")
   end
 
   test "claimed service topics and parked workers are ineligible", ctx do

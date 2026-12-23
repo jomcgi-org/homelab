@@ -25,7 +25,8 @@ defmodule Mesh.Ingress.ExtAuthz do
            :ok <- origin(request, credential),
            {:ok, host} <- hostname(request, opts[:sandbox_domain] || ingress[:sandbox_domain]),
            :ok <- bind_cookie(host, credential),
-           {:ok, route} <- authorize(host, principal, credential, opts),
+           {:ok, authorized} <- authorize(host, principal, credential, opts),
+           {:ok, route} <- endpoint(authorized, host, principal, credential, opts),
            :ok <-
              WakeGate.check_handoff(request.method, request[:handed_off] || opts[:handed_off]),
            :ok <- interstitial(request, route, principal, ingress, opts),
@@ -141,7 +142,10 @@ defmodule Mesh.Ingress.ExtAuthz do
   defp bind_cookie(_, _), do: {:error, :route_mismatch}
 
   defp authorize(host, principal, credential, opts) do
-    with {:ok, route} <- RouteSync.lookup_route(host.route_id, opts),
+    # Only the configured shard may claim a runtime-derived host.
+    lookup = Keyword.merge(opts, tenant_id: principal.tenant_id, shard: opts[:shard] || "a")
+
+    with {:ok, route} <- RouteSync.lookup_route(host.route_id, lookup),
          true <- route.hostname == host.host and route.shard == host.shard,
          true <- principal.tenant_id == route.tenant_id,
          true <- is_binary(route.owner_actor_uid) and route.owner_actor_uid != "",
@@ -172,7 +176,20 @@ defmodule Mesh.Ingress.ExtAuthz do
     end
   end
 
-  defp audience?(route, principal) do
+  defp endpoint(%{endpoint_name: name, upstream_url: nil} = route, host, principal, credential, opts)
+       when is_binary(name) do
+    with {:ok, resolved} <- RouteSync.ensure_endpoint(route, opts),
+         {:ok, ^resolved} <- authorize(host, principal, credential, opts) do
+      {:ok, resolved}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  defp endpoint(route, _, _, _, _), do: {:ok, route}
+
+  @doc false
+  def audience?(route, principal) do
     actors = route.allow_principals || []
 
     (actors == [] and route.allow_groups in [nil, []]) or principal.actor_id in actors or
@@ -200,29 +217,64 @@ defmodule Mesh.Ingress.ExtAuthz do
           max(bytes, request[:body_bytes] || opts[:body_bytes] || opts[:parked_bytes] || 0)
       )
 
-    callback =
-      opts[:wake_fn] ||
-        fn ->
-          {module, runtime_opts} = Runtime.adapter(opts)
+    callback = fn ->
+      # Another request may have finished between authorization and admission.
+      case RouteSync.lookup_route(route.route_id, opts) do
+        {:ok, ^route} ->
+          with {:ok, response} <- runtime_wake(route, opts),
+               {:ok, fresh} <- RouteSync.refresh_wake(route, response, opts) do
+            {:ok, {response, fresh}}
+          end
 
-          module.wake(
-            route.tenant_id,
-            route.owner_actor_uid,
-            route.activation_id || "",
-            runtime_opts
-          )
-        end
+        {:ok, %{parked: false} = fresh}
+        when fresh.route_epoch == route.route_epoch + 1 and
+               fresh.activation_id != route.activation_id ->
+          if RouteSync.http_url?(fresh.upstream_url),
+            do: {:ok, {nil, fresh}},
+            else: {:error, :stale_route}
 
-    # A deny may arrive while the request waits for the runtime.
-    with {:ok, :awake} <-
-           WakeGate.handle_parked(
-             request.method,
-             request.headers,
-             route,
-             principal,
-             callback,
-             opts
-           ),
-         do: authorize(host, principal, credential, opts)
+        _ ->
+          {:error, :stale_route}
+      end
+    end
+
+    result =
+      WakeGate.handle_parked(request.method, request.headers, route, principal, callback, opts)
+
+    # Check the principal again even on failure. A deny may have arrived in flight.
+    with {:ok, current} <- authorize(host, principal, credential, opts),
+         {:ok, {response, fresh}} <- result,
+         {:ok, expected} <- refreshed_route(route, current, fresh, response, opts),
+         {:ok, ^expected} <- authorize(host, principal, credential, opts) do
+      {:ok, expected}
+    else
+      {:ok, _} -> {:error, :not_found}
+      error -> error
+    end
   end
+
+  defp runtime_wake(route, opts) do
+    if wake = opts[:wake_fn] do
+      wake.()
+    else
+      {adapter, runtime_opts} = Runtime.adapter(opts)
+      adapter.wake(route.tenant_id, route.owner_actor_uid, route.activation_id || "", runtime_opts)
+    end
+  end
+
+  defp refreshed_route(_, current, current, _, _), do: {:ok, current}
+
+  # Different route IDs can name different endpoints of the same incarnation.
+  defp refreshed_route(route, current, fresh, response, opts)
+       when route.route_id != fresh.route_id and is_map(response) do
+    if current.parked do
+      RouteSync.refresh_wake(route, response, opts)
+    else
+      if current.activation_id == fresh.activation_id,
+        do: {:ok, current},
+        else: {:error, :not_found}
+    end
+  end
+
+  defp refreshed_route(_, _, _, _, _), do: {:error, :not_found}
 end

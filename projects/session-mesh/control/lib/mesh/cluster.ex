@@ -24,24 +24,30 @@ defmodule Mesh.Cluster do
   @spec node_info(GenServer.server()) :: info()
   def node_info(server \\ __MODULE__), do: GenServer.call(server, :node_info)
 
-  @spec join_peer(node(), keyword()) :: :ok | {:error, :region_mismatch | :unreachable}
+  @spec join_peer(node(), keyword()) ::
+          :ok | {:error, :region_mismatch | :unreachable | :insecure_distribution}
   def join_peer(peer, opts \\ []) do
-    region = data_region(opts[:cluster_server] || opts[:cluster] || __MODULE__)
+    server = opts[:cluster_server] || opts[:cluster] || __MODULE__
+    timeout = opts[:timeout_ms] || 1_000
 
-    if Node.connect(peer) == true do
-      info = :erpc.call(peer, __MODULE__, :node_info, [remote_server(opts)])
-
-      case check_peer(peer, info, region) do
-        {:ok, _} -> :ok
-        error -> error
-      end
+    with :ok <- GenServer.call(server, :verify_distribution),
+         region = data_region(server),
+         true <- Node.connect(peer),
+         info = :erpc.call(peer, __MODULE__, :node_info, [remote_server(opts)], timeout),
+         {:ok, _} <- check_peer(peer, info, region) do
+      :ok
     else
-      {:error, :unreachable}
+      {:error, :region_mismatch} = error -> error
+      {:error, _} = error -> reject(peer, error)
+      _ -> reject(peer, {:error, :unreachable})
     end
   catch
-    :error, {:erpc, _} -> {:error, :unreachable}
-    :error, {:exception, _, _} -> {:error, :unreachable}
-    :exit, _ -> {:error, :unreachable}
+    _, _ -> reject(peer, {:error, :unreachable})
+  end
+
+  defp reject(peer, error) do
+    Node.disconnect(peer)
+    error
   end
 
   @spec peers(keyword()) :: [node()]
@@ -70,12 +76,10 @@ defmodule Mesh.Cluster do
        when is_boolean(draining),
        do: {:ok, draining}
 
-  defp check_peer(peer, %{data_region: other}, region) when other != region do
-    Node.disconnect(peer)
-    {:error, :region_mismatch}
-  end
+  defp check_peer(peer, %{data_region: other}, region) when other != region,
+    do: reject(peer, {:error, :region_mismatch})
 
-  defp check_peer(_, _, _), do: {:error, :unreachable}
+  defp check_peer(peer, _, _), do: reject(peer, {:error, :unreachable})
 
   @doc "Spread retries uniformly within ±20% by default, with an optional hard cap."
   @spec reconnect_jitter_ms(pos_integer(), keyword()) :: pos_integer()
@@ -87,11 +91,68 @@ defmodule Mesh.Cluster do
   end
 
   @impl true
-  def init(opts),
-    do: {:ok, %{data_region: Keyword.get(opts, :data_region, "local"), draining: false}}
+  def init(opts) do
+    cluster = if opts[:config], do: opts[:config].cluster, else: %{}
+    region = opts[:data_region] || cluster[:data_region] || "local"
+    strict = opts[:allow_insecure_dist] != true and cluster[:require_tls] != false
+    state = %{data_region: region, draining: false, strict: strict}
+
+    case verify_distribution(state) do
+      :ok -> {:ok, state}
+      {:error, reason} -> {:stop, reason}
+    end
+  end
+
+  defp verify_distribution(%{strict: false}), do: :ok
+
+  defp verify_distribution(state) do
+    if Node.alive?() do
+      with {:ok, [[~c"inet_tls"]]} <- :init.get_argument(:proto_dist),
+           # Inspect the options loaded by OTP, not a replaceable file.
+           :error <- :init.get_argument(:ssl_dist_opt),
+           [{:server, server}] <- :ets.lookup(:ssl_dist_opts, :server),
+           [{:client, client}] <- :ets.lookup(:ssl_dist_opts, :client),
+           true <- server[:fail_if_no_peer_cert] == true,
+           {:ok, domain} <- identity(server, state.data_region),
+           {:ok, ^domain} <- identity(client, state.data_region) do
+        :ok
+      else
+        _ -> {:error, :insecure_distribution}
+      end
+    else
+      :ok
+    end
+  rescue
+    _ -> {:error, :insecure_distribution}
+  catch
+    _, _ -> {:error, :insecure_distribution}
+  end
+
+  defp identity(options, region) do
+    alias Mesh.Cluster.Spiffe
+    prefix = "/region/#{region}/"
+
+    with :verify_peer <- options[:verify],
+         {verify, %{allowed_prefix: ^prefix, trust_domain: domain} = state} <- options[:verify_fun],
+         true <- verify == (&Spiffe.verify_peer/3),
+         {:ok, pem} <- File.read(options[:certfile]),
+         [{:Certificate, der, _} | _] <- :public_key.pem_decode(pem),
+         cert = :public_key.pkix_decode_cert(der, :otp),
+         {:valid, _} <- verify.(cert, :valid_peer, %{state | allowed_ids: nil}) do
+      {:ok, domain}
+    else
+      _ -> :error
+    end
+  end
 
   @impl true
-  def handle_call(:node_info, _from, state), do: {:reply, Map.put(state, :node, node()), state}
+  def handle_call(:verify_distribution, _from, state),
+    do: {:reply, verify_distribution(state), state}
+
+  def handle_call(:node_info, _from, state) do
+    info = state |> Map.take([:data_region, :draining]) |> Map.put(:node, node())
+    {:reply, info, state}
+  end
 
   def handle_call({:draining, draining}, _from, state),
     do: {:reply, :ok, %{state | draining: draining}}

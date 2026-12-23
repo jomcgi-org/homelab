@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/jomcgi/homelab/projects/session-mesh/proto/mesh/v1"
+	"github.com/jomcgi-org/ate-mesh/proto/mesh/v1"
 	"github.com/lib/pq"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -52,6 +52,9 @@ func newPostgresServer(dsn string, f fixture) (*server, error) {
 			return err
 		}
 		if _, err := t.ExecContext(t.ctx, meterSchema); err != nil {
+			return err
+		}
+		if err := t.migrateClaims(); err != nil {
 			return err
 		}
 		for _, k := range slices.SortedFunc(maps.Keys(seed.accounts), compareKeys) {
@@ -153,36 +156,118 @@ func (t *meterTx) lockAccounts(keys []accountKey, create bool) error {
 	return nil
 }
 
+// The old single counter can be migrated only when its reservations agree
+// on the payer, basis and dimension. Never guess how to split a legacy hold.
+func (t *meterTx) migrateClaims() error {
+	var legacy bool
+	if err := t.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM pg_attribute
+		WHERE attrelid='mesh_meter_jti_claims'::regclass AND attname='jti_cap' AND NOT attisdropped)`).Scan(&legacy); err != nil || !legacy {
+		return err
+	}
+	rows, err := t.QueryContext(t.ctx, `SELECT jti,request_pb FROM mesh_meter_reservations WHERE jti IS NOT NULL`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	owners := make(map[string]*claim)
+	units := make(map[string]string)
+	for rows.Next() {
+		var id string
+		var data []byte
+		if err := rows.Scan(&id, &data); err != nil {
+			return err
+		}
+		req := new(meshv1.ReserveRequest)
+		if err := proto.Unmarshal(data, req); err != nil {
+			return err
+		}
+		keys, err := accountKeys(req.Subjects, req.UnitKind)
+		if err != nil {
+			return err
+		}
+		c, err := newClaim(req, keys[len(keys)-1].path)
+		if err != nil {
+			return err
+		}
+		if prev := owners[id]; prev != nil && (!prev.matches(c) || units[id] != req.UnitKind) {
+			return errors.New("ambiguous legacy meter claim")
+		}
+		owners[id], units[id] = c, req.UnitKind
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for id, c := range owners {
+		if _, err := t.ExecContext(t.ctx, `UPDATE mesh_meter_jti_claims SET subject_path=$2,basis_hash=$3 WHERE jti=$1`, id, c.path, c.basis); err != nil {
+			return err
+		}
+		if _, err := t.ExecContext(t.ctx, `INSERT INTO mesh_meter_limits(jti,unit_kind,has_cap,jti_cap,used,spent)
+			SELECT jti,$2,has_cap,jti_cap,used,spent FROM mesh_meter_jti_claims WHERE jti=$1`, id, units[id]); err != nil {
+			return err
+		}
+	}
+	_, err = t.ExecContext(t.ctx, `ALTER TABLE mesh_meter_jti_claims
+		ALTER COLUMN subject_path SET NOT NULL, ALTER COLUMN basis_hash SET NOT NULL,
+		DROP COLUMN has_cap, DROP COLUMN jti_cap, DROP COLUMN used, DROP COLUMN spent`)
+	return err
+}
+
 func (t *meterTx) lockClaims(ids []string) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	rows, err := t.QueryContext(t.ctx, `SELECT jti,holder_id,request_hash,has_cap,jti_cap,used,spent
-        FROM mesh_meter_jti_claims WHERE jti=ANY($1) ORDER BY jti FOR UPDATE`, pq.Array(ids))
+	rows, err := t.QueryContext(t.ctx, `SELECT jti,holder_id,request_hash,subject_path,basis_hash
+		FROM mesh_meter_jti_claims WHERE jti=ANY($1) ORDER BY jti FOR UPDATE`, pq.Array(ids))
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id string
+		c := &claim{limits: make(map[string]*budget)}
+		if err := rows.Scan(&id, &c.holder, &c.hash, &c.path, &c.basis); err != nil {
+			return err
+		}
+		t.claims[id] = c
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	// The owner lock also serializes creation of a new unit counter.
+	rows, err = t.QueryContext(t.ctx, `SELECT jti,unit_kind,has_cap,jti_cap,used,spent
+		FROM mesh_meter_limits WHERE jti=ANY($1) ORDER BY jti,unit_kind FOR UPDATE`, pq.Array(ids))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, unit string
 		var hasCap bool
 		var cap uint64
-		c := &claim{owner: new(meshv1.ReserveRequest)}
-		if err := rows.Scan(&id, &c.owner.HolderId, &c.owner.RequestHash, &hasCap, &cap, &c.used, &c.spent); err != nil {
+		c := new(budget)
+		if err := rows.Scan(&id, &unit, &hasCap, &cap, &c.used, &c.spent); err != nil {
 			return err
 		}
 		if hasCap {
-			c.owner.JtiCap = &cap
+			c.cap = &cap
 		}
-		t.claims[id] = c
+		t.claims[id].limits[unit] = c
 	}
 	return rows.Err()
 }
 
 func (t *meterTx) saveBalances() error {
-	for id, c := range t.claims {
-		if _, err := t.ExecContext(t.ctx, `UPDATE mesh_meter_jti_claims SET used=$2, spent=$3 WHERE jti=$1`, id, decimal(c.used), decimal(c.spent)); err != nil {
-			return err
+	for id, owner := range t.claims {
+		for unit, c := range owner.limits {
+			var cap uint64
+			if c.cap != nil {
+				cap = *c.cap
+			}
+			if _, err := t.ExecContext(t.ctx, `INSERT INTO mesh_meter_limits(jti,unit_kind,has_cap,jti_cap,used,spent)
+				VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (jti,unit_kind)
+				DO UPDATE SET used=EXCLUDED.used, spent=EXCLUDED.spent`, id, unit, c.cap != nil, decimal(cap), decimal(c.used), decimal(c.spent)); err != nil {
+				return err
+			}
 		}
 	}
 	for k, a := range t.accounts {
@@ -212,6 +297,9 @@ func (p *postgresStore) fund(ctx context.Context, spec accountSpec) error {
 }
 
 func (p *postgresStore) reserveAt(ctx context.Context, req *meshv1.ReserveRequest, now time.Time) (*meshv1.ReserveResponse, error) {
+	if err := validateReserve(req); err != nil {
+		return nil, err
+	}
 	// Expiration remains effective even when admission subsequently fails.
 	if err := p.sweep(ctx, now); err != nil {
 		return nil, err
@@ -246,9 +334,13 @@ func (p *postgresStore) reserveAt(ctx context.Context, req *meshv1.ReserveReques
 			return err
 		}
 		if req.Jti != nil {
+			c, err := newClaim(req, keys[len(keys)-1].path)
+			if err != nil {
+				return err
+			}
 			if _, err := t.ExecContext(t.ctx, `INSERT INTO mesh_meter_jti_claims
-                (jti,holder_id,request_hash,has_cap,jti_cap) VALUES ($1,$2,$3,$4,$5)
-                ON CONFLICT DO NOTHING`, *req.Jti, req.HolderId, req.RequestHash, req.JtiCap != nil, decimal(req.GetJtiCap())); err != nil {
+                (jti,holder_id,request_hash,subject_path,basis_hash) VALUES ($1,$2,$3,$4,$5)
+                ON CONFLICT DO NOTHING`, *req.Jti, c.holder, c.hash, c.path, c.basis); err != nil {
 				return err
 			}
 			if err := t.lockClaims([]string{*req.Jti}); err != nil {
@@ -296,7 +388,7 @@ func (p *postgresStore) reserveAt(ctx context.Context, req *meshv1.ReserveReques
 // This keeps the same global lock order for a sweep and a single settlement.
 func (t *meterTx) lockReservations(where string, args ...any) error {
 	rows, err := t.QueryContext(t.ctx, `SELECT original_pb,unit_kind,account_paths,jti,epoch,seq,spent,
-        authorized,unresolved_json,expires_at,expires_submicro,ttl_ns,final
+        authorized,unresolved_json,expires_at,expires_submicro,ttl_ns,final,COALESCE(held,authorized),amounts_json,attempt_epoch,expired,last_hash
         FROM mesh_meter_reservations WHERE `+where+` ORDER BY reservation_id FOR UPDATE`, args...)
 	if err != nil {
 		return err
@@ -308,11 +400,11 @@ func (t *meterTx) lockReservations(where string, args ...any) error {
 	for rows.Next() {
 		r := &reservation{original: new(meshv1.ReserveResponse), request: new(meshv1.ReserveRequest)}
 		var original []byte
-		var unresolved string
+		var unresolved, amounts string
 		var paths []string
 		var submicro int
 		if err := rows.Scan(&original, &r.request.UnitKind, pq.Array(&paths), &r.request.Jti, &r.epoch, &r.seq,
-			&r.spent, &r.authorized, &unresolved, &r.expires, &submicro, &r.ttl, &r.final); err != nil {
+			&r.spent, &r.authorized, &unresolved, &r.expires, &submicro, &r.ttl, &r.final, &r.held, &amounts, &r.attemptEpoch, &r.expired, &r.lastHash); err != nil {
 			return err
 		}
 		if err := proto.Unmarshal(original, r.original); err != nil {
@@ -321,10 +413,17 @@ func (t *meterTx) lockReservations(where string, args ...any) error {
 		if err := json.Unmarshal([]byte(unresolved), &r.unresolved); err != nil {
 			return err
 		}
+		if err := json.Unmarshal([]byte(amounts), &r.amounts); err != nil {
+			return err
+		}
 		r.expires = r.expires.Add(time.Duration(submicro))
 		if r.request.Jti != nil {
 			ids = append(ids, *r.request.Jti)
 		}
+		if len(paths) == 0 {
+			return errors.New("missing reservation subject path")
+		}
+		r.subjectPath = paths[len(paths)-1]
 		for _, path := range paths {
 			k := accountKey{path, r.request.UnitKind}
 			keys = append(keys, k)
@@ -345,7 +444,13 @@ func (t *meterTx) lockReservations(where string, args ...any) error {
 		return err
 	}
 	for r, keys := range prefixes {
-		r.claim = t.claims[r.request.GetJti()]
+		if r.request.Jti != nil {
+			c := t.claims[*r.request.Jti]
+			if c == nil || c.limits[r.request.UnitKind] == nil {
+				return errors.New("missing token limit")
+			}
+			r.claim = c.limits[r.request.UnitKind]
+		}
 		for _, k := range keys {
 			r.accounts = append(r.accounts, t.accounts[k])
 		}
@@ -358,21 +463,28 @@ func (t *meterTx) saveReservations() error {
 		return err
 	}
 	for id, r := range t.reservations {
+		amounts, err := json.Marshal(r.amounts)
+		if err != nil {
+			return err
+		}
 		unresolved, err := json.Marshal(r.unresolved)
 		if err != nil {
 			return err
 		}
 		if _, err := t.ExecContext(t.ctx, `UPDATE mesh_meter_reservations SET epoch=$2,seq=$3,spent=$4,
-            authorized=$5,unresolved_json=$6,expires_at=$7,expires_submicro=$8,final=$9
+            authorized=$5,unresolved_json=$6,expires_at=$7,expires_submicro=$8,final=$9,held=$10,amounts_json=$11,attempt_epoch=$12,expired=$13,last_hash=$14
             WHERE reservation_id=$1`, id, decimal(r.epoch), decimal(r.seq), decimal(r.spent), decimal(r.authorized),
-			string(unresolved), r.expires.Truncate(time.Microsecond), r.expires.Nanosecond()%1000, r.final); err != nil {
+			string(unresolved), r.expires.Truncate(time.Microsecond), r.expires.Nanosecond()%1000, r.final, decimal(r.held), string(amounts), decimal(r.attemptEpoch), r.expired, r.lastHash); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (p *postgresStore) settleAt(ctx context.Context, req *meshv1.SettleRequest, now time.Time) (*meshv1.SettleResponse, error) {
+func (p *postgresStore) settleAt(ctx context.Context, req *meshv1.SettleRequest, clock func() time.Time) (*meshv1.SettleResponse, error) {
+	if !opaqueID.MatchString(req.GetReservationId()) {
+		return nil, invalidSettlement
+	}
 	var out *meshv1.SettleResponse
 	var resultErr error
 	err := p.transact(ctx, func(t *meterTx) error {
@@ -383,6 +495,7 @@ func (p *postgresStore) settleAt(ctx context.Context, req *meshv1.SettleRequest,
 		if r == nil {
 			return unknownReservation
 		}
+		now := clock()
 		expired := !r.final && !now.Before(r.expires)
 		out, resultErr = t.settle(req, now)
 		// An expired lease must close even on rejection. A fenced attempt
@@ -502,7 +615,7 @@ func (p *postgresStore) snapshotAt(ctx context.Context, now time.Time) (snapshot
 	err := p.transact(ctx, func(t *meterTx) error {
 		// One statement gives every projection the same MVCC snapshot.
 		rows, err := t.QueryContext(t.ctx, `SELECT 'account',path||'|'||unit_kind,(funded-used)::text,spent FROM mesh_meter_accounts
-            UNION ALL SELECT 'claim',jti,'',spent FROM mesh_meter_jti_claims
+            UNION ALL SELECT 'claim',CASE WHEN count(*) OVER (PARTITION BY jti)>1 THEN jti||'|'||unit_kind ELSE jti END,'',spent FROM mesh_meter_limits
             UNION ALL SELECT 'cpu',activation_key,'',max_cpu_ms FROM mesh_meter_infra_cpu
             UNION ALL SELECT 'event',usage_event_id,'',0 FROM mesh_meter_usage_events
             UNION ALL SELECT 'active','','',count(*) FROM mesh_meter_reservations WHERE NOT final`)

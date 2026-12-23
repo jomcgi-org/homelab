@@ -1,0 +1,129 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"maps"
+	"sync"
+	"time"
+
+	"github.com/jomcgi/homelab/projects/factory/broker/actorjwt"
+)
+
+type memoryRecord struct {
+	body   []byte
+	retain time.Time
+	lease  *time.Time
+}
+
+type debit struct {
+	id        string
+	actual    int64
+	uncertain bool
+}
+
+type memoryTx struct {
+	records                 map[string]memoryRecord
+	available               map[string]int64
+	actor                   actorjwt.Identity
+	provider, model         string
+	total                   int64
+	reserves, active, limit int
+	closed                  []debit
+	deny                    bool
+	reserveErr, settleErr   error
+}
+
+type memoryLedger struct {
+	mu sync.Mutex
+	memoryTx
+}
+
+func newMemoryLedger(c chargeClaims) *memoryLedger {
+	t := memoryTx{records: make(map[string]memoryRecord), available: make(map[string]int64)}
+	for _, path := range prefixes(&c) {
+		t.available[path] = 1000
+	}
+	return &memoryLedger{memoryTx: t}
+}
+
+// Use the same serialization and rollback boundary as the Postgres ledger.
+func (s *memoryLedger) update(_ context.Context, fn func(ledgerTx) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.memoryTx
+	t.records = maps.Clone(t.records)
+	t.available = maps.Clone(t.available)
+	if err := fn(&t); err != nil {
+		return err
+	}
+	s.memoryTx = t
+	return nil
+}
+
+func (t *memoryTx) read(kind, id string, dst any) (bool, error) {
+	rec, ok := t.records[kind+"/"+id]
+	if !ok {
+		return false, nil
+	}
+	return true, json.Unmarshal(rec.body, dst)
+}
+
+func (t *memoryTx) write(kind, id string, value any, retain time.Time, lease *time.Time) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	t.records[kind+"/"+id] = memoryRecord{data, retain, lease}
+	return nil
+}
+
+func (t *memoryTx) adjust(path string, delta int64) error {
+	if available, ok := t.available[path]; !ok || available < delta {
+		return exhausted
+	}
+	t.available[path] -= delta
+	return nil
+}
+
+func (t *memoryTx) reserve(_ string, id actorjwt.Identity, provider, model string, micros int64) error {
+	if t.reserveErr != nil {
+		return unavailable
+	}
+	if t.deny || (t.limit > 0 && t.active >= t.limit) {
+		return exhausted
+	}
+	t.actor, t.provider, t.model = id, provider, model
+	t.total += micros
+	t.reserves++
+	t.active++
+	return nil
+}
+
+func (t *memoryTx) settle(id string, micros int64, uncertain bool) error {
+	if t.settleErr != nil {
+		return unavailable
+	}
+	t.closed = append(t.closed, debit{id, micros, uncertain})
+	t.active--
+	return nil
+}
+
+func (t *memoryTx) due(now time.Time) ([]string, error) {
+	var ids []string
+	for key, r := range t.records {
+		if r.lease != nil && !now.Before(*r.lease) {
+			ids = append(ids, key[len("reservation/"):])
+		}
+	}
+	return ids, nil
+}
+
+func (t *memoryTx) prune(now time.Time) error {
+	for key, r := range t.records {
+		if r.lease == nil && !now.Before(r.retain) {
+			delete(t.records, key)
+		}
+	}
+	return nil
+}

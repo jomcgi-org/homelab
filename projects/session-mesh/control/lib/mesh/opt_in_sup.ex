@@ -37,7 +37,13 @@ defmodule Mesh.OptInSup do
     # Without a configured adapter only ACP needs the local provisioner.
     local = if configured, do: [], else: [provisioner(opts)]
 
-    acp = [name: opts[:acp] || ACP, provisioner: opts[:provisioner] || Provisioner]
+    acp = [
+      name: opts[:acp] || ACP,
+      provisioner: opts[:provisioner] || Provisioner,
+      actor_resolver: opts[:actor_resolver],
+      runtime: Mesh.Runtime.adapter(opts)
+    ]
+
     local ++ [{ACP, acp ++ frontend_opts(opts)}]
   end
 
@@ -53,20 +59,22 @@ defmodule Mesh.OptInSup do
   defp workers(:rate_lease, opts, _) do
     lease = opts[:config].extensions.rate_lease
 
-    [
-      {RateLease,
-       name: opts[:rate_lease] || RateLease,
-       refresh_ms: lease.refresh_ms,
-       ttl_ms: lease.ttl_ms,
-       metrics_table: opts[:metrics_table]}
+    options = [
+      name: opts[:rate_lease] || RateLease,
+      refresh_ms: lease.refresh_ms,
+      ttl_ms: lease.ttl_ms,
+      metrics_table: opts[:metrics_table]
     ]
+
+    [%{id: RateLease, start: {__MODULE__, :start_lease, [options, lease]}}]
   end
 
   defp workers(:meter, opts, _) do
     config = opts[:config]
     outbox = opts[:meter_outbox] || Outbox
     broker = opts[:meter_broker] || Broker
-    holder = opts[:holder_id] || "#{:net_adm.localhost()}/#{node()}/#{broker}"
+    holder = holder_id(opts[:holder_id] || System.get_env("MESH_HOLDER_ID"), broker)
+
     # Pick the temporary journal once, so worker restarts reopen the same file.
     dir =
       opts[:meter_data_dir] ||
@@ -77,6 +85,7 @@ defmodule Mesh.OptInSup do
       {Broker,
        name: broker,
        holder_id: holder,
+       bucket_pct: config.extensions.meter.bucket_pct,
        outbox: outbox,
        keys_server: opts[:keys_server] || Mesh.Keys,
        metrics_table: opts[:metrics_table],
@@ -84,6 +93,27 @@ defmodule Mesh.OptInSup do
        adapter_opts: [endpoint: config.adapters.meter.endpoint],
        outage_fallback_units: config.extensions.meter.outage_fallback_units}
     ]
+  end
+
+  defp holder_id(id, broker) when id in [nil, ""] do
+    holder_id("#{:net_adm.localhost()}-#{node()}-#{broker}", broker)
+  end
+
+  defp holder_id(id, _) do
+    if Regex.match?(~r/\A[A-Za-z0-9_.-]{1,128}\z/, id),
+      do: id,
+      else: Base.url_encode64(:crypto.hash(:sha256, id), padding: false)
+  end
+
+  @doc false
+  def start_lease(options, lease) do
+    with {:ok, pid} <- RateLease.start_link(options) do
+      for kind <- [:req_per_sec, :wake_per_sec] do
+        :ok = RateLease.configure_quota(kind, lease[kind], rate_lease: pid, unit_kind: kind)
+      end
+
+      {:ok, pid}
+    end
   end
 
   defp frontend_opts(opts) do
@@ -140,6 +170,7 @@ defmodule Mesh.OptInSup do
           isolated(Mesh.Ingress.Login,
             name: opts[:ingress_login] || Mesh.Ingress.Login,
             auth_host: ingress.auth_host,
+            pg: opts[:pg] || :mesh_pg,
             mesh_issuer: ingress.mesh_issuer,
             keys_server: opts[:keys_server] || Mesh.Keys
           ),

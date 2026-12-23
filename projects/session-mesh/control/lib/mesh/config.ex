@@ -12,6 +12,8 @@ defmodule Mesh.Config do
               ingress: %{
                 enabled: false,
                 mode: :ext_authz,
+                proxy_port: 4001,
+                experimental_rds: false,
                 sandbox_domain: "mesh.localhost",
                 interstitial_enabled: true,
                 auth_host: "auth.localhost",
@@ -21,7 +23,13 @@ defmodule Mesh.Config do
               }
             },
             extensions: %{
-              rate_lease: %{enabled: false, refresh_ms: 5_000, ttl_ms: 20_000},
+              rate_lease: %{
+                enabled: false,
+                refresh_ms: 5_000,
+                ttl_ms: 20_000,
+                req_per_sec: 1000,
+                wake_per_sec: 64
+              },
               acp: %{enabled: false},
               room: %{enabled: false},
               service_pool: %{enabled: false},
@@ -31,8 +39,8 @@ defmodule Mesh.Config do
               runtime: %{transport: :stub, endpoint: nil},
               provisioner: %{transport: :grpc, endpoint: nil},
               meter: %{transport: :grpc, endpoint: nil},
-              mailbox_store: %{backend: :memory, data_dir: nil, dsn: nil},
-              route_store: %{backend: :runtime_derived, data_dir: nil, dsn: nil}
+              mailbox_store: %{backend: :memory, data_dir: nil, dsn: nil, dsn_env: nil},
+              route_store: %{backend: :runtime_derived, data_dir: nil, dsn: nil, dsn_env: nil}
             },
             limits: %{
               max_payload_bytes: 65_536,
@@ -74,6 +82,10 @@ defmodule Mesh.Config do
 
     errors =
       for {valid, message} <- [
+            {ingress.mode != :rds or ingress.experimental_rds,
+             "ingress.mode rds requires experimental_rds"},
+            {not ingress.enabled or ingress.local_dev_only or external_host?(ingress.auth_host),
+             "ingress.auth_host must be a non-local DNS name"},
             {ingress.lease_ttl_ms < cluster.revocation_bound_ms,
              "ingress.lease_ttl_ms must be below revocation_bound_ms"},
             {not ingress.local_dev_only or
@@ -93,6 +105,13 @@ defmodule Mesh.Config do
   end
 
   def validate(_), do: {:error, ["expected a configuration map"]}
+
+  defp external_host?(host) do
+    host = String.downcase(host, :ascii)
+
+    String.contains?(host, ".") and not String.ends_with?(host, [".localhost", ".local"]) and
+      Regex.match?(~r/[a-z]/, List.last(String.split(host, ".")))
+  end
 
   defp section(input, defaults, prefix) do
     keys = Map.keys(defaults)
@@ -150,6 +169,9 @@ defmodule Mesh.Config do
 
   defp field("extensions.meter.outage_fallback_units", value, _),
     do: check(value, is_integer(value) and value >= 0)
+
+  defp field("wedges.ingress.proxy_port", value, _),
+    do: check(value, is_nil(value) or value in 1..65_535)
 
   defp field("http.port", value, _), do: check(value, value in 1..65_535)
 

@@ -19,6 +19,40 @@ defmodule Mesh.Router do
     json(conn, {200, %{status: "ok"}})
   end
 
+  get "/readyz" do
+    if draining?(conn.private.mesh),
+      do: json(conn, {503, %{status: "draining"}}),
+      else: json(conn, {200, %{status: "ok"}})
+  end
+
+  defp draining?(opts) do
+    Mesh.Cluster.draining?(opts[:cluster] || Mesh.Cluster)
+  catch
+    :exit, _ -> true
+  end
+
+  post "/explain" do
+    opts = conn.private.mesh
+
+    with {:ok, token} <- credential(conn),
+         {:ok, body, conn} <- read_body(conn, length: 65_536),
+         {:ok, %{"tenant" => tenant, "source" => source, "target" => target}}
+         when is_binary(tenant) and is_binary(source) and is_binary(target) <- Jason.decode(body),
+         args = ["explain", "--tenant", tenant, source, target],
+         opts = Keyword.merge(opts, control_url: false, credential: token),
+         {:ok, report} <- Mesh.CLI.run(args, opts) do
+      json(conn, {200, Mesh.CLI.printable(report)})
+    else
+      {:error, :unauthorized} -> json(conn, {401, %{error: :unauthorized}})
+      {:error, :forbidden} -> json(conn, {403, %{error: :forbidden}})
+      {:error, :not_found} -> json(conn, {404, %{error: :not_found}})
+      {:error, reason} when reason in [:audit_unavailable, :unavailable] ->
+        json(conn, {503, %{error: reason}})
+
+      _ -> json(conn, {400, %{error: :invalid_arguments}})
+    end
+  end
+
   get "/metrics" do
     opts = conn.private.mesh
     body = Metrics.render(metrics_table: opts[:metrics_table], live: opts)
@@ -59,6 +93,10 @@ defmodule Mesh.Router do
 
   get "/.mesh/login" do
     ingress(conn, :login)
+  end
+
+  get "/.mesh/oauth/callback" do
+    ingress(conn, :oauth_callback)
   end
 
   get "/.mesh/callback" do
@@ -131,6 +169,9 @@ defmodule Mesh.Router do
           route_table: opts[:route_table] || :mesh_route_sync
         )
 
+      opts =
+        Keyword.put_new(opts, :runtime_fallback, opts[:config].adapters.runtime.transport == :grpc)
+
       dispatch_ingress(conn, action, opts)
     else
       json(conn, MCP.error(nil, :not_found))
@@ -143,6 +184,7 @@ defmodule Mesh.Router do
   defp dispatch_ingress(conn, :rds, opts) do
     # Envoy 1.40 includes its extension catalogue (~77 KiB) in the node metadata.
     with :rds <- opts[:config].wedges.ingress.mode,
+         true <- opts[:config].wedges.ingress.experimental_rds,
          {:ok, json, conn} <- read_body(conn, length: 262_144),
          {:ok, request} when is_map(request) <- Jason.decode(json) do
       # The next REST poll reports the version the client accepted.
@@ -156,7 +198,7 @@ defmodule Mesh.Router do
         :not_modified -> send_resp(conn, 304, "")
       end
     else
-      :ext_authz -> send_resp(conn, 404, "")
+      mode when mode in [:ext_authz, false] -> send_resp(conn, 404, "")
       _ -> send_resp(conn, 400, "")
     end
   end
@@ -164,6 +206,8 @@ defmodule Mesh.Router do
   defp dispatch_ingress(conn, :authz, opts) do
     path = String.replace_prefix(conn.request_path, "/.mesh/ext_authz", "")
     request = request(conn, if(path == "", do: "/", else: path), opts)
+
+    request = %{request | remote_ip: envoy_peer(conn, opts)}
 
     case ExtAuthz.check(request, opts) do
       {:allow, decision} ->
@@ -204,6 +248,26 @@ defmodule Mesh.Router do
           {:deny, denial} -> deny(conn, denial)
           :error -> send_resp(conn, 403, "forbidden")
         end
+    end
+  end
+
+  defp dispatch_ingress(conn, :oauth_callback, opts) do
+    conn = fetch_query_params(conn)
+
+    with true <- conn.host == opts[:config].wedges.ingress.auth_host,
+         %{"code" => code, "state" => state} <- conn.query_params,
+         {:ok, handoff} <- Login.complete_oauth(state, code, opts),
+         {:ok, route} <- RouteSync.lookup_route(handoff.route_id, opts),
+         true <- route.tenant_id == handoff.tenant_id do
+      location = "https://#{route.hostname}/.mesh/callback?code=#{handoff.code}"
+
+      conn
+      |> put_resp_header("location", location)
+      |> put_resp_header("cache-control", "no-store")
+      |> put_resp_header("referrer-policy", "no-referrer")
+      |> send_resp(303, "")
+    else
+      _ -> send_resp(conn, 401, "")
     end
   end
 
@@ -272,6 +336,19 @@ defmodule Mesh.Router do
       _ -> send_resp(conn, 403, "")
     end
   end
+
+  # Only the loopback ext_authz transport carries Envoy's canonical peer IP.
+  defp envoy_peer(%{remote_ip: {127, 0, 0, 1}} = conn, opts) do
+    with false <- opts[:config].wedges.ingress.local_dev_only,
+         [address] <- get_req_header(conn, "x-envoy-external-address"),
+         {:ok, ip} <- :inet.parse_strict_address(:binary.bin_to_list(address)) do
+      ip
+    else
+      _ -> conn.remote_ip
+    end
+  end
+
+  defp envoy_peer(conn, _), do: conn.remote_ip
 
   defp request(conn, path, opts) do
     # Only loopback development permits plaintext external origins. Never

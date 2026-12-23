@@ -17,7 +17,7 @@ defmodule Mesh.SessionSup do
   end
 
   def attach(principal, opts \\ []) do
-    epoch = Keyword.get(opts, :session_epoch, 0)
+    epoch = if is_nil(opts[:session_epoch]), do: 0, else: opts[:session_epoch]
 
     cond do
       not is_integer(epoch) or epoch < 0 ->
@@ -116,11 +116,12 @@ defmodule Mesh.SessionSup do
   end
 
   def owner(%Principal{} = principal, opts) do
-    with {:ok, pid} <- lookup({:actor, principal.tenant_id, principal.actor_id}, opts),
-         {:ok, %{principal: ^principal, state: :attached}} <- Session.info(pid) do
-      {:ok, pid}
+    if Principal.expired?(principal) do
+      {:error, :not_found}
     else
-      _ -> {:error, :not_found}
+      with {:ok, pid} <- lookup({:actor, principal.tenant_id, principal.actor_id}, opts) do
+        Session.owner(pid, principal, opts)
+      end
     end
   end
 end

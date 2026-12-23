@@ -2,7 +2,25 @@ defmodule Mesh.Store.Snapshot do
   @moduledoc false
   alias Mesh.Store.PgWire
 
-  # One writer per journal. A failed write never replaces the last snapshot.
+  # The exclusive file also fences unrelated BEAM nodes on shared storage.
+  # Fail closed on contention. Never steal a lock from a slow writer.
+  def locked(path, fun) do
+    lock = path <> ".lock"
+
+    with {:ok, file} <- File.open(lock, [:write, :exclusive]) do
+      try do
+        fun.()
+      after
+        File.close(file)
+        File.rm(lock)
+      end
+    else
+      {:error, :eexist} -> {:error, :busy}
+      error -> error
+    end
+  end
+
+  # A failed write never replaces the last snapshot.
   def write(path, term) do
     temp = path <> ".tmp"
 
@@ -39,8 +57,25 @@ defmodule Mesh.Store.Snapshot do
     ArgumentError -> {:error, :invalid_snapshot}
   end
 
-  def postgres(dsn, schema) do
-    with {:ok, socket} <- PgWire.connect(dsn),
+  def child_spec(module, opts) do
+    opts =
+      case Keyword.pop(opts, :dsn) do
+        {nil, rest} -> rest
+        {dsn, rest} -> Keyword.put_new(rest, :dsn_fn, fn -> dsn end)
+      end
+
+    %{id: module, start: {module, :start_link, [opts]}}
+  end
+
+  def postgres(opts, schema) do
+    dsn =
+      cond do
+        is_function(opts[:dsn_fn], 0) -> opts[:dsn_fn]
+        is_binary(opts[:dsn_env]) -> fn -> System.get_env(opts[:dsn_env]) end
+        true -> fn -> opts[:dsn] end
+      end
+
+    with {:ok, socket} <- connect(dsn),
          {:ok, []} <- PgWire.query(socket, schema) do
       {:ok, {:postgres, dsn, socket}}
     else
@@ -48,11 +83,19 @@ defmodule Mesh.Store.Snapshot do
     end
   end
 
+  defp connect(dsn) do
+    PgWire.connect(dsn.())
+  rescue
+    _ -> {:error, :invalid_dsn}
+  catch
+    _, _ -> {:error, :invalid_dsn}
+  end
+
   # Discard a failed connection. Do not retry an ambiguous write.
   def query(state, sql, parse \\ fn [] -> :ok end)
 
   def query({:postgres, dsn, nil} = state, sql, parse) do
-    case PgWire.connect(dsn) do
+    case connect(dsn) do
       {:ok, socket} -> query({:postgres, dsn, socket}, sql, parse)
       error -> {:reply, error, state}
     end
@@ -82,6 +125,8 @@ defmodule Mesh.Store.Mailbox do
     PRIMARY KEY (tenant_id, actor_uid)
   )
   """
+
+  def child_spec(opts), do: Snapshot.child_spec(__MODULE__, opts)
 
   def start_link(opts \\ []),
     do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
@@ -117,7 +162,7 @@ defmodule Mesh.Store.Mailbox do
         end
 
       :postgres ->
-        Snapshot.postgres(opts[:dsn], @schema)
+        Snapshot.postgres(opts, @schema)
 
       _ ->
         {:stop, :unsupported_mailbox_backend}
@@ -142,9 +187,18 @@ defmodule Mesh.Store.Mailbox do
 
     result =
       case op do
-        {:save, snapshot} -> Snapshot.write(path, snapshot)
-        :load -> Snapshot.read(path)
-        :delete -> remove(path)
+        {:save, snapshot} ->
+          Snapshot.locked(path, fn ->
+            with {:ok, next} <- advance(Snapshot.read(path), snapshot) do
+              Snapshot.write(path, next)
+            end
+          end)
+
+        :load ->
+          Snapshot.read(path)
+
+        :delete ->
+          Snapshot.locked(path, fn -> remove(path) end)
       end
 
     {:reply, result, state}
@@ -157,14 +211,47 @@ defmodule Mesh.Store.Mailbox do
 
     case op do
       {:save, snapshot} ->
-        sql = """
-        INSERT INTO mesh_mailboxes VALUES
-          (#{tenant}, #{uid}, '#{Snapshot.encode(snapshot)}', #{System.system_time(:millisecond)})
-        ON CONFLICT (tenant_id, actor_uid) DO UPDATE
-          SET payload_b64 = EXCLUDED.payload_b64, updated_at_ms = EXCLUDED.updated_at_ms
-        """
+        # Compare the exact encoded snapshot as well as the epoch/revision.
+        # This works with rows written before revisions were introduced.
+        case Snapshot.query(state, "SELECT payload_b64 FROM mesh_mailboxes #{where}", & &1) do
+          {:reply, rows, state} when is_list(rows) ->
+            previous = case rows do
+              [] -> :not_found
+              [[encoded]] -> Snapshot.decode64(encoded)
+            end
 
-        Snapshot.query(state, sql)
+            case advance(previous, snapshot) do
+              {:ok, next} ->
+                payload = Snapshot.encode(next)
+                now = System.system_time(:millisecond)
+
+                sql =
+                  case rows do
+                    [] ->
+                      """
+                      INSERT INTO mesh_mailboxes VALUES (#{tenant}, #{uid}, '#{payload}', #{now})
+                      ON CONFLICT DO NOTHING RETURNING 1
+                      """
+
+                    [[encoded]] ->
+                      """
+                      UPDATE mesh_mailboxes SET payload_b64 = '#{payload}', updated_at_ms = #{now}
+                      #{where} AND payload_b64 = #{quote_literal(encoded)} RETURNING 1
+                      """
+                  end
+
+                Snapshot.query(state, sql, fn
+                  [["1"]] -> :ok
+                  [] -> {:error, :stale_revision}
+                end)
+
+              error ->
+                {:reply, error, state}
+            end
+
+          error ->
+            error
+        end
 
       :load ->
         Snapshot.query(state, "SELECT payload_b64 FROM mesh_mailboxes #{where}", fn
@@ -177,6 +264,26 @@ defmodule Mesh.Store.Mailbox do
     end
   rescue
     ArgumentError -> {:reply, {:error, :invalid_identity}, state}
+  end
+
+  # Writers submit the revision they read. Only a successful commit advances it.
+  defp advance(:not_found, snapshot), do: advance({:ok, %{}}, snapshot)
+  defp advance({:error, _} = error, _), do: error
+
+  defp advance({:ok, saved}, snapshot) do
+    epoch = Map.get(snapshot, :session_epoch, 0)
+    revision = Map.get(snapshot, :revision, 0)
+
+    cond do
+      not is_integer(epoch) or epoch < Map.get(saved, :session_epoch, 0) ->
+        {:error, :stale_epoch}
+
+      revision != Map.get(saved, :revision, 0) or not is_integer(revision) ->
+        {:error, :stale_revision}
+
+      true ->
+        {:ok, Map.put(snapshot, :revision, revision + 1)}
+    end
   end
 
   defp missing(:error), do: :not_found

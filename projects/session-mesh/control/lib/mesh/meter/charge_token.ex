@@ -9,6 +9,7 @@ defmodule Mesh.Meter.ChargeToken do
   @type_header "mesh-charge+jwt"
   @audience "llm-broker"
   @ids ~w(jti tenant_id session_id actor_uid activation_id request_id trace_id)a
+  @optional_ids ~w(attempt_id usage_event_id holder_id)a
   @units ~w(customer_credits execution_budget provider_cash_exposure)
 
   @spec mint(map(), keyword()) :: {:ok, String.t()} | {:error, atom()}
@@ -72,7 +73,9 @@ defmodule Mesh.Meter.ChargeToken do
     limits = field(input, :limits)
 
     cond do
-      not Enum.all?(Map.values(ids), &text?/1) or not is_integer(exp) or not is_boolean(asserted) ->
+      not Enum.all?(Map.values(ids), &opaque_id?/1) or
+          not Enum.all?(@optional_ids, &optional_id?(input, &1)) or
+          not is_integer(exp) or not is_boolean(asserted) ->
         {:error, :invalid_claims}
 
       exp <= System.system_time(:second) ->
@@ -109,14 +112,21 @@ defmodule Mesh.Meter.ChargeToken do
   defp field(map, name, default \\ nil),
     do: Map.get(map, name, Map.get(map, Atom.to_string(name), default))
 
-  defp text?(s), do: is_binary(s) and String.valid?(s) and String.trim(s) != ""
+  @doc false
+  def opaque_id?(s), do: is_binary(s) and Regex.match?(~r/\A[A-Za-z0-9_.-]{1,128}\z/, s)
+
+  defp optional_id?(input, key) do
+    case field(input, key, :absent) do
+      :absent -> true
+      id -> opaque_id?(id)
+    end
+  end
 
   defp subject?(subject) when is_map(subject) do
     kind = field(subject, :kind)
     id = field(subject, :id)
 
-    text?(kind) and text?(id) and Regex.match?(~r/\A[a-zA-Z0-9_-]{1,256}\z/, kind) and
-      Regex.match?(~r/\A[a-zA-Z0-9_.-]{1,256}\z/, id) and
+    is_binary(kind) and opaque_id?(id) and Regex.match?(~r/\A[a-zA-Z0-9_-]{1,256}\z/, kind) and
       not Regex.match?(~r/\A\d{1,3}(?:\.\d{1,3}){3}\z/, id)
   end
 

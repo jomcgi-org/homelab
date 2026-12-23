@@ -34,7 +34,9 @@ defmodule Mesh.XDS do
   def handle_call({:config, overrides, client_version}, _, state) do
     opts = Keyword.merge(state.opts, overrides)
     version = current_version(opts)
-    key = {version, port(opts), opts[:proxy_cluster], opts[:control_cluster], opts[:ttl_ms]}
+    key =
+      {version, port(opts), opts[:proxy_cluster], opts[:control_cluster], opts[:ttl_ms],
+       auth_host(opts)}
 
     case state.cache do
       _ when version == client_version ->
@@ -73,6 +75,19 @@ defmodule Mesh.XDS do
   defp config(opts, version) do
     hosts = Enum.map(RouteSync.list_routes(opts), &virtual_host(&1, opts))
 
+    hosts =
+      if host = auth_host(opts) do
+        callback = %{
+          match: %{path: "/.mesh/oauth/callback"},
+          route: %{cluster: opts[:control_cluster] || "mesh_control"},
+          typed_per_filter_config: @disabled
+        }
+
+        [%{name: "auth", domains: [host], routes: [callback]} | hosts]
+      else
+        hosts
+      end
+
     fallback = %{
       name: "unmapped",
       domains: ["*"],
@@ -85,6 +100,9 @@ defmodule Mesh.XDS do
       ttl: duration(opts[:ttl_ms] || 20_000)
     }
   end
+
+  defp auth_host(opts),
+    do: opts[:auth_host] || (opts[:config] && opts[:config].wedges.ingress.auth_host)
 
   defp port(opts),
     do:
@@ -198,6 +216,8 @@ defmodule Mesh.XDS do
                   "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
                   stat_prefix: mesh
                   codec_type: AUTO
+                  use_remote_address: true
+                  xff_num_trusted_hops: 0
                   normalize_path: true
                   merge_slashes: true
                   path_with_escaped_slashes_action: REJECT_REQUEST
@@ -219,6 +239,7 @@ defmodule Mesh.XDS do
                             allowed_headers:
                               patterns:
                                 - exact: x-mesh-authorization
+                                - exact: x-envoy-external-address
                                 - exact: cookie
                                 - exact: origin
                                 - exact: upgrade

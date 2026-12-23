@@ -64,6 +64,17 @@ defmodule Mesh.Metrics do
   def init(opts) do
     Process.flag(:trap_exit, true)
     table = :ets.new(table(opts), [:named_table, :public, :set, write_concurrency: true])
+    # Expose a baseline before the first failed operation in each series.
+    for action <- [:policy_reload, :explain, :admin] do
+      inc(:session_mesh_audit_events_total, %{action: action, result: :unavailable}, 0, table: table)
+    end
+
+    for kind <- @values.unit_kind do
+      inc(:session_mesh_meter_reserve_total, %{unit_kind: kind, result: :unavailable}, 0,
+        table: table
+      )
+    end
+
     id = {__MODULE__, table}
 
     # A hard kill removes the table but can leave the global handler behind.

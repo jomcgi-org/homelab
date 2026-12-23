@@ -219,7 +219,7 @@ defmodule Mesh.IngressSecurityTest do
        ctx do
     names =
       ~w(x-mesh-user X-Mesh-route-id x-mesh-forged x-actor-uid x-runtime-ref forwarded
-              x-forwarded-for x-forwarded-host x-forwarded-port x-forwarded-proto x-real-ip via traceparent)
+              x-envoy-external-address x-forwarded-for x-forwarded-host x-forwarded-port x-forwarded-proto x-real-ip via traceparent)
 
     injected = for key <- names, do: {key, "spoofed"}
     app = "token=a=b==; a=2"

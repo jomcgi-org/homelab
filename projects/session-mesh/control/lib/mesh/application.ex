@@ -6,13 +6,26 @@ defmodule Mesh.Application do
     Mesh.Ingress.Headers.init_key()
 
     if Application.get_env(:session_mesh, :start_supervisor, true) do
-      with {:ok, opts} <- options() do
-        Mesh.Supervisor.start_link(opts)
+      with {:ok, opts} <- options(),
+           {:ok, pid} <- Mesh.Supervisor.start_link(opts) do
+        shutdown = Keyword.take(opts, [
+          :cluster, :sessions, :pg, :meter_broker, :drain_deadline_ms, :deadline_ms, :timeout_ms
+        ])
+
+        {:ok, pid, shutdown}
       end
     else
       Supervisor.start_link([], strategy: :one_for_one)
     end
   end
+
+  @impl true
+  def prep_stop(opts) when is_list(opts) do
+    Mesh.Cluster.Drain.shutdown(opts)
+    opts
+  end
+
+  def prep_stop(state), do: state
 
   def options do
     opts = Application.get_env(:session_mesh, :options, [])

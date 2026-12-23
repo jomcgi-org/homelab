@@ -4,7 +4,7 @@ package mesh.v1;
 
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/jomcgi/homelab/projects/session-mesh/proto/mesh/v1;meshv1";
+option go_package = "github.com/jomcgi-org/ate-mesh/proto/mesh/v1;meshv1";
 
 // Only VerifyCaller may establish identity and attested topics.
 message Principal {
