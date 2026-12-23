@@ -31,16 +31,16 @@ Every implementation and configuration must uphold these invariants. Operators c
 
 | ID | Rule |
 | --- | --- |
-| `MESH-1` | **Tenant boundary:** Cross-tenant discovery, messaging, and routing are denied in v1. External multi-tenant confidentiality requires one control-plane cell and router identity per tenant. |
+| `MESH-1` | **Tenant boundary:** Cross-tenant discovery, messaging, and routing are denied in v1. Dedicated tenants or high-isolation tiers use one control-plane cell and router identity per tenant; pooled SaaS uses logical `tenant_id` isolation with isolated sandboxes per tenant. |
 | `MESH-2` | **No self-asserted identity:** `tenant_id`, `actor_id`, `zone`, `groups`, and `attested_topics` come only from verified credentials. |
 | `MESH-3` | **Default-deny directed policy:** Allowing `(A, B)` grants zero capabilities on `(B, A)`. |
 | `MESH-4` | **Permanent single-label hostnames:** Routes use `<shard>-<route_id>.<sandbox-domain>` (128-bit random `route_id`, never reused). Scaling never adds a second subdomain label. |
-| `MESH-5` | **Browser isolation and exact Origin:** Cookie-authenticated upgrades (WebSocket `GET`/HTTP2 `CONNECT`) and unsafe methods require `Origin == Host` (exact match; reject missing or `null`). Strip upstream `Set-Cookie` for reserved mesh prefixes. |
+| `MESH-5` | **Browser isolation and exact Origin:** Cookie-authenticated upgrades (WebSocket `GET`/HTTP2 `CONNECT`) and unsafe methods require `Origin` to match `(scheme, host, port)` of the request exactly (reject missing or `null`). Strip upstream `Set-Cookie` for reserved mesh prefixes. |
 | `MESH-6` | **Selective credential stripping:** Carry mesh bearer auth in `x-mesh-authorization`. Strip all inbound `x-mesh-*`, `__Host-mesh-*` cookies, proxy forwarding headers, and caller runtime selectors before upstream forwarding. Preserve non-mesh app cookies and app `Authorization`. |
-| `MESH-7` | **Auth before wake:** Always evaluate rate limit, authenticate, authorize, then wake. Return identical pre-auth responses for real and nonexistent routes. |
-| `MESH-8` | **Active stream revocation:** Propagate deny tombstones even while unsynced. Cut established streams via a revocation-aware proxy or idempotent abort RPC within `revocation_bound`. |
-| `MESH-9` | **Recipient-bound `reply_token`:** AEAD-encrypt with a dedicated key binding `{tenant_id, origin_id, origin_incarnation, ask_id, replier_actor_id, replier_incarnation, expiry}`. Consume once; return `404` on mismatch, expiry, or replay. |
-| `MESH-10` | **Throughput vs money:** Co-operative leases apply only to renewable rate and wake quotas. Finite spend uses replay-safe `Reserve` / `Settle` reservations with mandatory ledger claims, write-ahead watermarks, and broker-minted `usage_event_id`. |
+| `MESH-7` | **Auth before wake:** Always evaluate rate limit, authenticate, authorize, then wake. Return identical pre-auth responses for real and nonexistent routes. Require an explicit user click before waking for any `Sec-Fetch-Site` value other than `same-origin` or `none`. |
+| `MESH-8` | **Active stream revocation:** Propagate deny tombstones even while unsynced. Terminate long-lived streams in a proxy owned by the mesh that fails closed when its control-plane lease expires, enforcing `revocation_bound` without relying on a runtime abort RPC. |
+| `MESH-9` | **Retry-safe recipient-bound `reply_token`:** AEAD-encrypt with a dedicated key binding `{tenant_id, origin_id, origin_actor_uid, ask_id, replier_actor_id, replier_actor_uid, expiry}` (bound to durable `actor_uid`, not transient `activation_id`, so suspended requesters still receive replies). Record consumption at the owning session (or shared store); return original `200` on retry with identical `ask_id` and payload hash within a short window, and `404` on mismatch, expiry, or unauthorized caller. |
+| `MESH-10` | **Throughput vs money:** Co-operative leases apply only to renewable rate and wake quotas. Finite spend uses replay-safe `Reserve` / `Settle` reservations with mandatory ledger claims, write-ahead watermarks acknowledged before dispatch, broker-enforced per-call token ceilings, late fenced-epoch debiting, and broker-minted `usage_event_id`. |
 | `MESH-11` | **Zero PII in immutable stores:** `subjects` and immutable audit, OTel, or billing sinks carry opaque random IDs only. Keep the identity map in one erasable store per `data_region`. |
 | `MESH-12` | **Audit isolation:** Audit outages fail closed only on named admin actions (`policy_reload`, `mesh explain`, admin writes). Live data-plane traffic keeps serving. |
 
@@ -58,7 +58,7 @@ Every implementation and configuration must uphold these invariants. Operators c
 | `groups` | `string[]` | Verified group memberships |
 | `expires_at` | timestamp | Credential expiry |
 | `attested_topics` | `topic[]` | Reserved topics derived from verified claims |
-| `runtime_binding` | optional `{incarnation, runtime_ref}` | Sandbox locator (`null` for humans and CI clients) |
+| `runtime_binding` | optional `{actor_uid, activation_id, runtime_ref}` | Durable sandbox ID (`actor_uid` for auth and route ownership) plus per-run/restore ID (`activation_id` for streams, wakes, and usage); `null` for humans and CI |
 
 ### 3.2 Topics
 
@@ -105,7 +105,7 @@ flowchart LR
 
 ### 4.2 Wake behavior and stream revocation
 
-- **Wake order (`MESH-7`):** Require a user click before waking on `Sec-Fetch-Site: cross-site`. Cap parked requests and bytes per principal and route.
+- **Wake order (`MESH-7`):** Require an explicit user click before waking for any `Sec-Fetch-Site` other than `same-origin` or `none` (blocking both `cross-site` and `same-site` sibling-subdomain navigations). Cap parked requests and bytes per principal and route.
 - **Protocol table for parked sandboxes:**
 
 | Request type | While waking | On wake timeout |
@@ -115,7 +115,7 @@ flowchart LR
 | Native gRPC | Park up to wake budget | gRPC `UNAVAILABLE` + retry metadata |
 | WebSocket upgrade (`GET` + `Upgrade: websocket`) | Park handshake up to wake budget | Reject upgrade (`503`) |
 
-- **Active revocation (`MESH-8`):** Any control node receiving a deny tombstone calls the idempotent abort RPC `(route_id, incarnation, seq)` with retry until ACK. Order revoke vs re-grant by one monotonic version (`deny` wins ties). Isolated minority nodes close gateway streams before `revocation_bound` elapses. Report IdP propagation lag separately.
+- **Active revocation (`MESH-8`):** Terminate long-lived streams in a mesh-owned proxy (never relying on runtime-specific abort RPCs, which may only exist as whole-sandbox suspend). When the proxy's control-plane lease expires or a deny tombstone arrives, it cuts affected streams immediately. Order revoke vs re-grant by one monotonic version (`deny` wins ties), and report IdP propagation lag separately.
 
 ## 5. Agent coordination (Wedge 2)
 
@@ -129,8 +129,8 @@ sequenceDiagram
   M->>M: verify allow(A.zone, B.zone, ask), mint AEAD reply_token
   M->>B: deliver envelope(from=alias_or_id, reply_to=reply_token, payload)
   B->>M: reply(reply_token, answer)
-  M->>M: verify tenant, caller == B + incarnation, expiry
-  M->>A: deliver answer (consume once)
+  M->>M: verify tenant, caller == B.actor_uid, expiry; record consumption
+  M->>A: deliver answer (same ask_id + payload hash retry returns 200)
 ```
 
 - **Untrusted envelope:** Every delivery carries `(tenant_id, msg_id, from_or_alias, from_zone, topic, reply_to, payload)`. Payloads are untrusted model input.
@@ -166,20 +166,21 @@ One 2-RPC contract lets the external ledger pick the strategy per account:
 | **Exact 1-call reserve** | Grants worst-case cost for one call; settles `final: true` immediately | `$0` overspend |
 | **Postpaid / soft cap** | Grants soft cap; settles asynchronously | Bounded by in-flight calls plus lag |
 
-Brokers stop admitting calls at `expires_at - max_call_duration`.
+Brokers enforce a hard per-call token ceiling matching their worst-case reservation, wait for ledger acknowledgement of `authorized_through_units` before upstream dispatch, and stop admitting calls at `expires_at - max_call_duration`.
+Late usage from fenced epochs still debits the account balance.
 Sticky routing by `session_id` is an optimization; single-owner `jti` conservation uses mandatory atomic ledger claims.
 
 ### 6.3 Charge tokens and raw-unit emitters
 
-- **`x-mesh-charge-token`:** Signed (`typ=mesh-charge+jwt`, `aud=llm-broker`, dedicated key) binding `{jti, tenant_id, subjects, session_id, workload_incarnation, request_id, trace_id, max_microdollars, exp}` (reserve `tenant`, `customer`, `user`, `group` kinds).
-- **Payer guarantee:** Strict billing requires **one principal per incarnation**. Shared multi-user sandboxes mark usage `workload_asserted` and invalidate tokens when their request ends.
+- **`x-mesh-charge-token`:** Signed (`typ=mesh-charge+jwt`, `aud=llm-broker`, dedicated key) binding `{jti, tenant_id, subjects, session_id, actor_uid, activation_id, request_id, trace_id, max_microdollars, exp}` (reserve `tenant`, `customer`, `user`, `group` kinds).
+- **Payer guarantee:** Strict billing requires **one principal per `actor_uid`**. Shared multi-user sandboxes mark usage `workload_asserted` and invalidate tokens when their request ends.
 - **Authoritative emitters (zero sandbox self-reporting):**
 
 | `kind` | Emitter | Raw units | Join key |
 | --- | --- | --- | --- |
 | `turn` | Mesh control plane | `turns`, `actions`, `peer_msgs`, `wakes`, `duration_ms` | `(subjects, session_id, trace_id)` |
 | `tokens` | External LLM broker | `model`, `input_tokens`, `cached_tokens`, `output_tokens`, `reasoning_tokens`, broker-minted `usage_event_id` | Verified `x-mesh-charge-token` + runtime credential |
-| `infra` | Runtime adapter / host | `wall_sec`, `cpu_ms`, `memory_mib_sec`, `snapshot_mib`, `egress_bytes`, `pool_class` | `(actor_id, incarnation, session_id)` rolled up to `subjects` |
+| `infra` | Runtime adapter / host | `wall_sec`, `cpu_ms` (sum max per `activation_id`), `memory_mib_sec`, `snapshot_mib`, `egress_bytes`, `pool_class` | `(actor_uid, activation_id, session_id)` rolled up to `subjects` |
 
 Downstream billing applies a versioned price book and reconciles against provider invoices. Caller `idempotency_key` only returns cached responses for identical request hashes.
 
@@ -206,7 +207,7 @@ Every operator-tunable setting is explicit and validated at startup. Non-listed 
 ### Out-of-process gRPC contracts and local DX
 
 - **Versioned protobuf services** (with HTTP JSON mappings, deadlines, and one black-box conformance suite):
-  - `RuntimeService`: `VerifyCaller`, `ResolveEndpoint`, durable route lookup, optional idempotent `Wake(actor_id, incarnation)`. Portability requires **two independent out-of-process adapters** passing the suite.
+  - `RuntimeService`: `VerifyCaller`, `ResolveEndpoint`, durable route lookup, optional idempotent `Wake(actor_uid, activation_id)`. Portability requires **two independent out-of-process adapters** passing the suite.
   - `ProvisionerService` (optional): `EnsureActor`, `Suspend`.
   - `MeterService` (optional): `Reserve`, `Settle`, `EmitUsage`.
 - **5-minute laptop quickstarts** (`*.localhost`, explicitly flagged local-dev-only so prod checks are never relaxed):
