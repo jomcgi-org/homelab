@@ -860,6 +860,7 @@ func runWorkItemV2(ctx workflow.Context, in WorkItemInput) (WorkItemResult, erro
 				if state.IssueID > 0 {
 					_ = workflow.ExecuteActivity(applyCtx, authorActs.RecordTrackerReceipt, author.RecordTrackerReceiptInput{
 						Kind:       "run_receipt",
+						ProjectKey: state.Project,
 						IssueID:    state.IssueID,
 						LogicalKey: fmt.Sprintf("merged-pr-%d-%s", state.PRNumber, shortHash(state.CurrentHeadSHA)),
 						Status:     "merged",

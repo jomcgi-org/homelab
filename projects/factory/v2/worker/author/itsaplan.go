@@ -150,6 +150,7 @@ type KeyedTrackerClient interface {
 var (
 	_ KeyedTrackerClient = (*ItsaplanClient)(nil)
 	_ IssueReader        = (*ItsaplanClient)(nil)
+	_ IssueCompleter     = (*ItsaplanClient)(nil)
 )
 
 // GetIssueDetail fetches an itsaplan issue's title, description, comments, and
@@ -191,6 +192,17 @@ func (c *ItsaplanClient) GetIssueDetail(ctx context.Context, issueID int64) (*Is
 				} `json:"column"`
 			} `json:"subIssues"`
 		} `json:"blockedBy"`
+		Links []struct {
+			Kind      string `json:"kind"`
+			Direction string `json:"direction"`
+			Issue     *struct {
+				ID         int64  `json:"id"`
+				Identifier string `json:"identifier"`
+				Title      string `json:"title"`
+				ColumnID   int64  `json:"columnId"`
+				Archived   bool   `json:"archived"`
+			} `json:"issue"`
+		} `json:"links"`
 	}
 	p := fmt.Sprintf("/issues/%d", issueID)
 	if err := c.doJSON(ctx, http.MethodGet, p, nil, &wire); err != nil {
@@ -213,7 +225,9 @@ func (c *ItsaplanClient) GetIssueDetail(ctx context.Context, issueID int64) (*Is
 			CreatedAt: cm.CreatedAt,
 		})
 	}
+	seenBlocker := make(map[int64]bool, len(wire.BlockedBy))
 	for _, b := range wire.BlockedBy {
+		seenBlocker[b.ID] = true
 		st := ""
 		if b.Column != nil {
 			st = b.Column.Category
@@ -248,7 +262,65 @@ func (c *ItsaplanClient) GetIssueDetail(ctx context.Context, issueID int64) (*Is
 			SubIssues:  subs,
 		})
 	}
+	for _, lk := range wire.Links {
+		kind := strings.ToLower(strings.TrimSpace(lk.Kind))
+		dir := strings.ToLower(strings.TrimSpace(lk.Direction))
+		isBlocker := (kind == "blocks" && dir == "inward") || (kind == "blocked_by" && dir != "inward")
+		if !isBlocker || lk.Issue == nil || seenBlocker[lk.Issue.ID] {
+			continue
+		}
+		seenBlocker[lk.Issue.ID] = true
+		st := "unstarted"
+		switch lk.Issue.ColumnID {
+		case 4:
+			st = "completed"
+		case 5:
+			st = "canceled"
+		}
+		detail.Blockers = append(detail.Blockers, BlockerInfo{
+			ID:         lk.Issue.ID,
+			Identifier: lk.Issue.Identifier,
+			Title:      lk.Issue.Title,
+			StateType:  st,
+			Archived:   lk.Issue.Archived,
+		})
+	}
 	return detail, nil
+}
+
+// CompleteIssue moves a merged work item to the project's completed (Done)
+// column and clears its delegate so reconcilers never re-dispatch it after
+// Temporal workflow retention expires.
+func (c *ItsaplanClient) CompleteIssue(ctx context.Context, projectKey string, issueID int64) error {
+	if strings.TrimSpace(projectKey) == "" || issueID <= 0 {
+		return errors.New("itsaplan: projectKey and issueID are required")
+	}
+	var proj struct {
+		Columns []struct {
+			ID        int64  `json:"id"`
+			Name      string `json:"name"`
+			StateType string `json:"stateType"`
+		} `json:"columns"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "/projects/"+url.PathEscape(strings.TrimSpace(projectKey)), nil, &proj); err != nil {
+		return err
+	}
+	var doneColID int64
+	for _, col := range proj.Columns {
+		if strings.EqualFold(strings.TrimSpace(col.StateType), "completed") ||
+			strings.EqualFold(strings.TrimSpace(col.Name), "done") {
+			doneColID = col.ID
+			break
+		}
+	}
+	if doneColID == 0 {
+		return fmt.Errorf("itsaplan: no completed column found in project %q", projectKey)
+	}
+	body := map[string]any{
+		"columnId":       doneColID,
+		"delegateUserId": nil,
+	}
+	return c.doJSON(ctx, http.MethodPatch, fmt.Sprintf("/issues/%d", issueID), body, nil)
 }
 
 func (c *ItsaplanClient) PutHumanGate(ctx context.Context, projectKey, gateKey string, req HumanGateRequest) (HumanGateResponse, error) {

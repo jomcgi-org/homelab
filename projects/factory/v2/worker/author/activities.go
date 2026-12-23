@@ -924,6 +924,13 @@ func (a *AuthorApplyActivities) RecordTrackerReceipt(ctx context.Context, in Rec
 		if err != nil {
 			return RecordTrackerReceiptResult{}, err
 		}
+		if strings.EqualFold(strings.TrimSpace(in.Status), "merged") && in.IssueID > 0 && strings.TrimSpace(in.ProjectKey) != "" {
+			if completer, ok := a.Tracker.(IssueCompleter); ok {
+				if err := completer.CompleteIssue(ctx, in.ProjectKey, in.IssueID); err != nil {
+					return RecordTrackerReceiptResult{}, fmt.Errorf("complete merged issue %d: %w", in.IssueID, err)
+				}
+			}
+		}
 		return RecordTrackerReceiptResult{ID: r.ID, Revision: r.Revision, Created: r.Created}, nil
 	case "proposal":
 		r, err := a.Tracker.PutProposal(ctx, in.ProjectKey, in.LogicalKey, ProposalRequest{

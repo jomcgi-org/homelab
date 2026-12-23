@@ -97,3 +97,71 @@ func TestItsaplanClientKeyedRoutesAndNonRetryable409(t *testing.T) {
 		t.Fatalf("PutComment 502 err = %v, want retryable non-conflict error", err)
 	}
 }
+
+func TestItsaplanClientGetIssueDetailLinksAndCompleteIssue(t *testing.T) {
+	ctx := context.Background()
+
+	var patchBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("x-api-key") != "test-api-key" {
+			http.Error(w, "missing key", http.StatusUnauthorized)
+			return
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/issues/42":
+			_, _ = w.Write([]byte(`{
+				"id": 42,
+				"identifier": "HOME-42",
+				"title": "Test links",
+				"description": "Body",
+				"links": [
+					{"kind": "blocks", "direction": "inward", "issue": {"id": 10, "identifier": "HOME-10", "title": "Open blocker", "columnId": 2, "archived": false}},
+					{"kind": "blocks", "direction": "inward", "issue": {"id": 11, "identifier": "HOME-11", "title": "Done blocker", "columnId": 4, "archived": false}},
+					{"kind": "blocks", "direction": "outward", "issue": {"id": 12, "identifier": "HOME-12", "title": "Downstream issue", "columnId": 2, "archived": false}}
+				]
+			}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/projects/HOME":
+			_, _ = w.Write([]byte(`{
+				"columns": [
+					{"id": 2, "name": "Todo", "stateType": "unstarted"},
+					{"id": 4, "name": "Done", "stateType": "completed"}
+				]
+			}`))
+		case r.Method == http.MethodPatch && r.URL.Path == "/issues/42":
+			if err := json.NewDecoder(r.Body).Decode(&patchBody); err != nil {
+				t.Errorf("decode patch body: %v", err)
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"id": 42, "columnId": 4, "delegateUserId": null}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cli := &ItsaplanClient{BaseURL: srv.URL, APIKey: "test-api-key"}
+
+	detail, err := cli.GetIssueDetail(ctx, 42)
+	if err != nil {
+		t.Fatalf("GetIssueDetail: %v", err)
+	}
+	if len(detail.Blockers) != 2 {
+		t.Fatalf("Blockers = %+v, want 2 inward blockers", detail.Blockers)
+	}
+	if detail.Blockers[0].Identifier != "HOME-10" || detail.Blockers[0].StateType != "unstarted" {
+		t.Fatalf("Blocker[0] = %+v, want HOME-10 unstarted", detail.Blockers[0])
+	}
+	if detail.Blockers[1].Identifier != "HOME-11" || detail.Blockers[1].StateType != "completed" {
+		t.Fatalf("Blocker[1] = %+v, want HOME-11 completed", detail.Blockers[1])
+	}
+
+	if err := cli.CompleteIssue(ctx, "HOME", 42); err != nil {
+		t.Fatalf("CompleteIssue: %v", err)
+	}
+	if gotCol, _ := patchBody["columnId"].(float64); int64(gotCol) != 4 {
+		t.Fatalf("PATCH columnId = %v, want 4", patchBody["columnId"])
+	}
+	if val, exists := patchBody["delegateUserId"]; !exists || val != nil {
+		t.Fatalf("PATCH delegateUserId = (%v, exists=%v), want explicit null", val, exists)
+	}
+}

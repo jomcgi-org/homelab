@@ -489,3 +489,75 @@ func TestAuthorApplyStageInputsBaseBundlePriorWorkspaceAndGraphQLDelivery(t *tes
 		t.Fatalf("unexpected enriched PR: %+v", pr)
 	}
 }
+
+type fakeCompletingTracker struct {
+	completed []int64
+	projects  []string
+}
+
+func (f *fakeCompletingTracker) PutHumanGate(context.Context, string, string, HumanGateRequest) (HumanGateResponse, error) {
+	return HumanGateResponse{ID: 1, Revision: 1, Created: true}, nil
+}
+
+func (f *fakeCompletingTracker) PutRunReceipt(context.Context, int64, string, RunReceiptRequest) (RunReceiptResponse, error) {
+	return RunReceiptResponse{ID: 2, Revision: 1, Created: true}, nil
+}
+
+func (f *fakeCompletingTracker) PutProposal(context.Context, string, string, ProposalRequest) (ProposalResponse, error) {
+	return ProposalResponse{ID: 3, Revision: 1, Created: true}, nil
+}
+
+func (f *fakeCompletingTracker) DecideProposal(context.Context, string, string, DecideProposalRequest) (DecideProposalResponse, error) {
+	return DecideProposalResponse{ID: 3, Revision: 2, Decided: true}, nil
+}
+
+func (f *fakeCompletingTracker) PutComment(context.Context, int64, string, CommentRequest) (CommentResponse, error) {
+	return CommentResponse{ID: 4, Revision: 1, Created: true}, nil
+}
+
+func (f *fakeCompletingTracker) CompleteIssue(_ context.Context, projectKey string, issueID int64) error {
+	f.projects = append(f.projects, projectKey)
+	f.completed = append(f.completed, issueID)
+	return nil
+}
+
+func TestRecordTrackerReceiptCompletesIssueOnlyOnMergedRunReceipt(t *testing.T) {
+	ctx := context.Background()
+	tr := &fakeCompletingTracker{}
+	acts := &AuthorApplyActivities{Tracker: tr}
+
+	if _, err := acts.RecordTrackerReceipt(ctx, RecordTrackerReceiptInput{
+		Kind:       "run_receipt",
+		ProjectKey: "HOME",
+		IssueID:    42,
+		LogicalKey: "rcpt-abandoned",
+		Status:     "abandoned",
+	}); err != nil {
+		t.Fatalf("abandoned receipt: %v", err)
+	}
+	if _, err := acts.RecordTrackerReceipt(ctx, RecordTrackerReceiptInput{
+		Kind:       "comment",
+		ProjectKey: "HOME",
+		IssueID:    42,
+		LogicalKey: "cmt-1",
+		Status:     "merged",
+	}); err != nil {
+		t.Fatalf("comment receipt: %v", err)
+	}
+	if len(tr.completed) != 0 {
+		t.Fatalf("unexpected CompleteIssue calls before merged run_receipt: %v", tr.completed)
+	}
+
+	if _, err := acts.RecordTrackerReceipt(ctx, RecordTrackerReceiptInput{
+		Kind:       "run_receipt",
+		ProjectKey: "HOME",
+		IssueID:    42,
+		LogicalKey: "rcpt-merged",
+		Status:     "merged",
+	}); err != nil {
+		t.Fatalf("merged receipt: %v", err)
+	}
+	if len(tr.completed) != 1 || tr.completed[0] != 42 || tr.projects[0] != "HOME" {
+		t.Fatalf("completed = (%v, %v), want ([42], [HOME])", tr.completed, tr.projects)
+	}
+}
