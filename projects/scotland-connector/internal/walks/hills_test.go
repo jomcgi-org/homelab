@@ -2,7 +2,11 @@ package walks
 
 import (
 	"encoding/json"
+	"math"
+	"math/rand/v2"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -16,6 +20,9 @@ func TestHillNameKeys(t *testing.T) {
 		{"Bla Bheinn [Blaven]", []string{"bla bheinn blaven", "bla bheinn", "blaven"}},
 		{"Ben Macdui [Beinn Macduibh]", []string{"ben macdui beinn macduibh", "ben macdui", "beinn macduibh"}},
 		{"Ben Nevis []", []string{"ben nevis"}},
+		{"An Teallach - Sgurr Fiona", []string{"an teallach sgurr fiona", "an teallach", "sgurr fiona"}},
+		{"Foinaven [Foinne Bhein] - Ganu Mor", []string{"foinaven foinne bhein ganu mor", "foinaven ganu mor", "foinaven", "foinne bhein", "ganu mor"}},
+		{"Quinag - Sail Ghorm [Sail Gorm]", []string{"quinag sail ghorm sail gorm", "quinag sail ghorm", "quinag", "sail ghorm", "sail gorm"}},
 	} {
 		if got := HillNameKeys(tc.name); !reflect.DeepEqual(got, tc.keys) {
 			t.Fatalf("%s: got %v, want %v", tc.name, got, tc.keys)
@@ -39,6 +46,23 @@ func hillFixture() *HillDataset {
 	}}
 }
 
+// Only the h that softens a Gaelic consonant is not part of a name.
+func TestHillKeySpellings(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		same bool
+	}{
+		{"Càrn Eige", "Carn Eighe", true},
+		{"Meall Bhuidhe", "Meall Buidhe", true},
+		{"Rhinns of Kells", "Rinns of Kells", false},
+		{"Ben Hope", "Ben Ope", false},
+	} {
+		if (HillKey(tc.a) == HillKey(tc.b)) != tc.same {
+			t.Errorf("%q and %q: one name is %v", tc.a, tc.b, !tc.same)
+		}
+	}
+}
+
 func TestHillJoins(t *testing.T) {
 	d := hillFixture()
 	base := Walk{Name: "Ben Nevis via the mountain track", Lat: 56.8108, Lon: -5.076, LengthKm: 17, AscentM: 1350, DurationH: 9, cosLat: 0.5474}
@@ -49,7 +73,7 @@ func TestHillJoins(t *testing.T) {
 		want     int
 		inferred bool
 	}{
-		{"unknown coverage", nil, 1350, 0, false},
+		{"unknown coverage", nil, 1350, 1, true},
 		{"explicit", []string{"Ben Nevis", "Ben Nevis"}, 1350, 1, false},
 		{"empty list", []string{}, 1350, 0, false},
 		{"unresolved explicit", []string{"Unknown"}, 1350, 0, false},
@@ -91,6 +115,124 @@ func TestHillJoins(t *testing.T) {
 	}
 }
 
+// A walk without a summit list climbs the hills that its name holds.
+func TestHillsFromTheNameOfAWalk(t *testing.T) {
+	d := &HillDataset{Version: "h", Hills: []Hill{
+		{Number: 1, Name: "An Teallach - Bidein a' Ghlas Thuill", Classes: []string{"Munro"}, Lat: 57.8066, Lon: -5.2525, HeightM: 1062},
+		{Number: 2, Name: "An Teallach - Sgurr Fiona", Classes: []string{"Munro"}, Lat: 57.7983, Lon: -5.2567, HeightM: 1059},
+		{Number: 3, Name: "Stob Dubh", Classes: []string{"Corbett"}, Lat: 56.6161, Lon: -5.0344, HeightM: 883},
+		{Number: 4, Name: "Buachaille Etive Beag - Stob Dubh", Classes: []string{"Munro"}, Lat: 56.6469, Lon: -4.9562, HeightM: 956},
+		{Number: 5, Name: "Meall Garbh", Classes: []string{"Munro"}, Lat: 57.80, Lon: -5.30, HeightM: 900},
+		{Number: 6, Name: "Meall Garbh", Classes: []string{"Corbett"}, Lat: 57.80, Lon: -5.28, HeightM: 800},
+		{Number: 7, Name: "Creag Mhor", Classes: []string{"Munro"}, Lat: 57.80, Lon: -5.27, HeightM: 1047},
+		{Number: 8, Name: "Creag Mhor of the North", Classes: []string{"Corbett"}, Lat: 59.00, Lon: -4.00, HeightM: 800},
+		{Number: 10, Name: "Beinn Fhada - Meall Garbh", Classes: []string{"Graham"}, Lat: 57.80, Lon: -5.29, HeightM: 700},
+		{Number: 9, Name: "Ben Tee [Beinn an t-Sidhein]", Classes: []string{"Graham", "Donald"}, Lat: 57.81, Lon: -5.26, HeightM: 904},
+		{Number: 11, Name: "Carn Eighe", Classes: []string{"Munro"}, Lat: 57.80, Lon: -5.25, HeightM: 1183},
+		{Number: 1240, Name: "Sgurr Dearg - Inaccessible Pinnacle [In Pinn]", Classes: []string{"Munro"}, Lat: 57.80, Lon: -5.26, HeightM: 986},
+	}}
+	const bidein, fiona = "An Teallach - Bidein a' Ghlas Thuill", "An Teallach - Sgurr Fiona"
+	dundonnell := Walk{Lat: 57.8415, Lon: -5.2103, LengthKm: 19, AscentM: 1370}
+	etive := Walk{Lat: 56.6200, Lon: -5.0100, LengthKm: 14, AscentM: 980}
+	for _, tc := range []struct {
+		name   string
+		walk   Walk
+		change func(*Walk)
+		want   []string
+	}{
+		{"An Teallach from Dundonnell", dundonnell, nil, []string{bidein, fiona}},
+		{"Sgurr Fiona by the corrie", dundonnell, nil, []string{fiona}},
+		{"SGÙRR FIONA and Bidein a'Ghlas Thuill", dundonnell, nil, []string{bidein, fiona}},
+		{"Loch na Sealga", dundonnell, nil, nil},
+		// The two sources differ in an h that softens a consonant.
+		{"Càrn Eige and Creagh Mòr", dundonnell, nil, []string{"Carn Eighe", "Creag Mhor"}},
+		// The route goes to the foot of the pinnacle. The rest is a rock climb.
+		{"Sgurr Dearg and the In Pinn", dundonnell, nil, nil},
+		// The hill of that name wins over a summit of a massif.
+		{"Stob Dubh, Glen Etive", etive, nil, []string{"Stob Dubh"}},
+		{"Buachaille Etive Beag", etive, nil, []string{"Buachaille Etive Beag - Stob Dubh"}},
+		{"Meall Garbh", dundonnell, nil, nil}, // two hills of that name, and a summit of a massif
+		{"Creag Mhor", dundonnell, nil, []string{"Creag Mhor"}},
+		{"Creag Mhor of the North", dundonnell, nil, nil}, // another hill, out of reach
+		{"Beinn an t-Sidhein and Creag Mhor", dundonnell, nil, []string{"Ben Tee [Beinn an t-Sidhein]", "Ben Tee [Beinn an t-Sidhein]", "Creag Mhor"}},
+		// 1,062 m less 700 m needs 362 m of ascent. Sgurr Fiona needs 359 m.
+		{"An Teallach viewpoint", dundonnell, func(w *Walk) { w.AscentM = 362 }, []string{bidein, fiona}},
+		{"An Teallach viewpoint", dundonnell, func(w *Walk) { w.AscentM = 361 }, []string{fiona}},
+		{"An Teallach viewpoint", dundonnell, func(w *Walk) { w.AscentM = 358 }, nil},
+		// Bidein is 4.6 km from the start, and Sgurr Fiona 5.5 km.
+		{"An Teallach", dundonnell, func(w *Walk) { w.LengthKm = 10 }, []string{bidein}},
+		{"An Teallach", dundonnell, func(w *Walk) { w.LengthKm = 9 }, nil},
+		{"An Teallach", dundonnell, func(w *Walk) { w.Lat, w.LengthKm = 57.98, 45 }, []string{bidein, fiona}}, // 19 and 20 km
+		{"An Teallach", dundonnell, func(w *Walk) { w.Lat, w.LengthKm = 58.05, 200 }, nil},                    // more than 25 km
+		// The list of the page decides, also when it is empty.
+		{"An Teallach", dundonnell, func(w *Walk) { w.SummitNames = []string{} }, nil},
+		{"An Teallach", dundonnell, func(w *Walk) { w.SummitNames = []string{"Sgurr Fiona", "Sgùrr Fiona"} }, []string{fiona}},
+		{"Sgurr Dearg", dundonnell, func(w *Walk) { w.SummitNames = []string{"Inaccessible Pinnacle"} }, []string{"Sgurr Dearg - Inaccessible Pinnacle [In Pinn]"}},
+	} {
+		w := tc.walk
+		w.Name = tc.name
+		if tc.change != nil {
+			tc.change(&w)
+		}
+		w.cosLat = math.Cos(w.Lat * math.Pi / 180)
+		hits, inferred := d.Match(&w)
+		var got []string
+		for _, h := range hits {
+			got = append(got, h.Name)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s, %g km, %d m: %q, want %q", tc.name, w.LengthKm, w.AscentM, got, tc.want)
+		}
+		if inferred != (w.SummitNames == nil && len(hits) > 0) {
+			t.Errorf("%s: inferred = %v", tc.name, inferred)
+		}
+	}
+}
+
+// The reference splits a name at its longest hill name, first from the left,
+// and reads both sides in the same way.
+func TestHillNamesInAName(t *testing.T) {
+	words := []string{"ben", "mor", "stob"}
+	r := rand.New(rand.NewPCG(1, 2))
+	some := func(n int) []string {
+		out := make([]string, 1+r.IntN(n))
+		for i := range out {
+			out[i] = words[r.IntN(len(words))]
+		}
+		return out
+	}
+	found := 0
+	for range 5000 {
+		index := hillIndex{}
+		for range 1 + r.IntN(5) {
+			index[strings.Join(some(3), " ")] = []indexedHill{{}}
+		}
+		var read func(name []string) []string
+		read = func(name []string) []string {
+			for n := len(name); n > 0; n-- {
+				for i := 0; i+n <= len(name); i++ {
+					if key := strings.Join(name[i:i+n], " "); index[key] != nil {
+						return append(append(read(name[:i]), key), read(name[i+n:])...)
+					}
+				}
+			}
+			return nil
+		}
+		name := some(7)
+		got, want := index.within(strings.Join(name, " ")), read(name)
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("%q with %v: %q, want %q", name, index, got, want)
+		}
+		found += len(got)
+	}
+	if found < 5000 {
+		t.Fatalf("%d names found is too few", found)
+	}
+}
+
 func TestHillSnapshotValidationAndDisabledCompatibility(t *testing.T) {
 	d := hillFixture()
 	b, _ := json.Marshal(d)
@@ -116,5 +258,12 @@ func TestHillSnapshotValidationAndDisabledCompatibility(t *testing.T) {
 	joined := walks.WithHills(d)
 	if joined == walks || walks.HillSource != nil || joined.Version == walks.Version {
 		t.Fatal("shared snapshot mutated")
+	}
+	if !joined.HillsInferred || joined.Walks[0].HillsInferred {
+		t.Fatal("a walk without a summit list and without a match")
+	}
+	walks.Walks[0].SummitNames = []string{}
+	if walks.WithHills(d).HillsInferred {
+		t.Fatal("every walk has a summit list")
 	}
 }

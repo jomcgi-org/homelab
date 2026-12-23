@@ -335,6 +335,20 @@ func TestCheckNearbyWalksAreSubstitutes(t *testing.T) {
 	if it.Verdict != verdict.No || len(it.NearbyWalks) != 1 || it.NearbyWalks[0].WalkID != "similar" {
 		t.Fatalf("nearby = %+v", it)
 	}
+	// A substitute also passes the hill filter.
+	svc.Hills = hillSource{&walks.HillDataset{Version: "h", Hills: []walks.Hill{
+		{Number: 1, Name: "Asked", Classes: []string{"Munro", "Corbett"}, Lat: 57.1, Lon: -3.7, HeightM: 1000},
+		{Number: 2, Name: "Similar", Classes: []string{"Corbett"}, Lat: 57.12, Lon: -3.7, HeightM: 900},
+	}}}
+	for class, want := range map[string]int{"Corbett": 1, "Munro": 0} {
+		env, err := svc.Check(connector.CheckParams{HillFilter: connector.HillFilter{HillClass: class}, Items: []connector.CheckItem{{Activity: "walk", Date: "2026-10-20", WalkID: "asked"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if it := env.Data.(connector.CheckResult).Items[0]; it.Walk == nil || len(it.NearbyWalks) != want {
+			t.Errorf("%s: nearby = %+v", class, it)
+		}
+	}
 }
 
 // A walk_name several routes match equally well checks the shortest name and

@@ -2,6 +2,7 @@ package connector
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -155,7 +156,7 @@ func otherDays(today, asked, last int32, assess func(day int32) (verdict.Verdict
 	return out
 }
 
-func (s *Service) checkWalk(ds *walks.Dataset, cp checkPlan, now time.Time, lim walks.Limits, screen *warningScreen) CheckResultItem {
+func (s *Service) checkWalk(ds *walks.Dataset, hills HillFilter, cp checkPlan, now time.Time, lim walks.Limits, screen *warningScreen) CheckResultItem {
 	r := CheckResultItem{Activity: ActivityWalk, Date: cp.item.Date}
 	var w *walks.Walk
 	var also []string
@@ -163,6 +164,10 @@ func (s *Service) checkWalk(ds *walks.Dataset, cp checkPlan, now time.Time, lim 
 	if cp.item.WalkID != "" {
 		if w = ds.ByID(cp.item.WalkID); w == nil {
 			r.Error = "No walk has walk_id " + cp.item.WalkID + "."
+			return r
+		}
+		if !hills.matches(w) {
+			r.Error = errHillUnknown
 			return r
 		}
 	} else {
@@ -174,6 +179,15 @@ func (s *Service) checkWalk(ds *walks.Dataset, cp checkPlan, now time.Time, lim 
 			} else {
 				r.Error += " Use plan to see the walks near a place."
 			}
+			return r
+		}
+		// The filter only chooses between walks that the name finds equally
+		// well. The next match is another walk: "Brown Cow Hill circuit" for
+		// the Corbett "Cow Hill".
+		score := hits[0].Score
+		hits = slices.DeleteFunc(hits, func(h walks.Hit) bool { return !hills.matches(h.Walk) })
+		if len(hits) == 0 || hits[0].Score != score {
+			r.Error = errHillUnknown
 			return r
 		}
 		best := hits[0]
@@ -236,7 +250,7 @@ func (s *Service) checkWalk(ds *walks.Dataset, cp checkPlan, now time.Time, lim 
 		return o.Verdict, o.Why
 	})
 	if o.Verdict != verdict.Go {
-		r.NearbyWalks = nearbyWalks(ds, w, o.Verdict, cp.day, now, lim, screen)
+		r.NearbyWalks = nearbyWalks(hills.filter(ds), w, o.Verdict, cp.day, now, lim, screen)
 	}
 	return r
 }
@@ -249,7 +263,7 @@ func nearbyWalks(ds *walks.Dataset, w *walks.Walk, v verdict.Verdict, day int32,
 	var near []walkCandidate
 	for i := range ds.Walks {
 		n := &ds.Walks[i]
-		if n == w || n.DurationH < w.DurationH/2 || n.DurationH > w.DurationH*1.5 {
+		if n.ID == w.ID || n.DurationH < w.DurationH/2 || n.DurationH > w.DurationH*1.5 {
 			continue
 		}
 		dist := n.DistanceKm(w.Lat, w.Lon)
@@ -411,8 +425,6 @@ func (s *Service) Check(p CheckParams) (*Envelope, error) {
 	if err := hills.available(wk, s.Hills != nil, walk); err != nil {
 		return nil, err
 	}
-	unfiltered := wk
-	wk = hills.filter(wk)
 	roads := s.roadworks()
 	if s.RoadworksData != nil && wk != nil {
 		sources = append(sources, sourceRoadworks)
@@ -429,14 +441,7 @@ func (s *Service) Check(p CheckParams) (*Envelope, error) {
 		case wk == nil:
 			res.Items[i] = CheckResultItem{Activity: ActivityWalk, Date: cp.item.Date, Error: noteWalksLoading}
 		default:
-			res.Items[i] = s.checkWalk(wk, cp, now, limits.walks(), screen)
-			if res.Items[i].Error != "" && hills.active() {
-				if cp.item.WalkID != "" && unfiltered.ByID(cp.item.WalkID) != nil {
-					res.Items[i].Error = "Walk with walk_id " + cp.item.WalkID + " does not match the requested hill filters."
-				} else if cp.item.WalkID == "" && len(unfiltered.Named(cp.name)) > 0 {
-					res.Items[i].Error = "Walks matching the requested name do not match the requested hill filters."
-				}
-			}
+			res.Items[i] = s.checkWalk(wk, hills, cp, now, limits.walks(), screen)
 		}
 		item := &res.Items[i]
 		if item.Walk != nil {
@@ -487,6 +492,6 @@ func (s *Service) Check(p CheckParams) (*Envelope, error) {
 		}
 		options = append(options, item.NearbyWalks...)
 	}
-	hillMeta(&meta, wk, options)
+	hillMeta(&meta, wk, hills, options)
 	return &Envelope{Data: res, Meta: meta, Results: results}, nil
 }

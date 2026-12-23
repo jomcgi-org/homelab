@@ -92,8 +92,10 @@ func Known(v float32) bool { return v == v }
 
 // Walk is one WalkHighlands walk with its viable hours in time order.
 type Walk struct {
-	SummitNames       []string
-	Hills             []HillMatch
+	SummitNames []string
+	Hills       []HillMatch
+	// HillsInferred reports that Hills come from the walk's name.
+	HillsInferred     bool
 	ForecastFetchedAt time.Time
 	ID                string
 	Name              string
@@ -119,9 +121,12 @@ type Walk struct {
 // Dataset is one parsed snapshot.
 type Dataset struct {
 	HillSource *HillSource
-	Walks      []Walk
-	FetchedAt  time.Time
-	Version    string
+	// HillsInferred reports that some walks have no summit list, so that a
+	// hill they climb without naming it is missing.
+	HillsInferred bool
+	Walks         []Walk
+	FetchedAt     time.Time
+	Version       string
 	// HourlyUntil is how far the hourly forecast is known to reach: the later
 	// of FetchedAt plus minHourlyHorizon and the end of the latest hour in the
 	// snapshot. Both are lower bounds, so a daylight hour before it that is

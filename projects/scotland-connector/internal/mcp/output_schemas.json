@@ -1019,13 +1019,13 @@
               "hill_class": {
                 "type": "string",
                 "enum": ["Munro", "Munro Top", "Corbett", "Graham", "Donald"],
-                "description": "Only walks matching this hill class. Requires the optional hill snapshot; disabled deployments return feature_not_enabled without a retry hint."
+                "description": "Only walks that are matched to a hill of this class. A walk without a summit list is matched by its own name, and meta.notes then says that matches are inferred. Requires the optional hill snapshot; disabled deployments return feature_not_enabled without a retry hint."
               },
               "hill_name": {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 100,
-                "description": "Exact normalized summit name or bracketed DoBIH alias; with hill_class both must match the same hill. Disabled deployments return feature_not_enabled."
+                "description": "Exact normalized name of a summit or its massif, or a bracketed DoBIH alias; with hill_class both must match the same hill. Disabled deployments return feature_not_enabled."
               },
               "lat": {
                 "type": "number"
@@ -1679,13 +1679,13 @@
           "hill_class": {
             "type": "string",
             "enum": ["Munro", "Munro Top", "Corbett", "Graham", "Donald"],
-            "description": "Only walks matching this hill class. Requires the optional hill snapshot; disabled deployments return feature_not_enabled without a retry hint."
+            "description": "Only walks that are matched to a hill of this class. A walk without a summit list is matched by its own name, and meta.notes then says that matches are inferred. Requires the optional hill snapshot; disabled deployments return feature_not_enabled without a retry hint."
           },
           "hill_name": {
             "type": "string",
             "minLength": 1,
             "maxLength": 100,
-            "description": "Exact normalized summit name or bracketed DoBIH alias; with hill_class both must match the same hill. Disabled deployments return feature_not_enabled."
+            "description": "Exact normalized name of a summit or its massif, or a bracketed DoBIH alias; with hill_class both must match the same hill. Disabled deployments return feature_not_enabled."
           },
           "limits": {
             "type": "object",

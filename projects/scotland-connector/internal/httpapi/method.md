@@ -123,6 +123,20 @@ that pass the filters on estimated time (`min_duration_h`,
 the nearest. Walks that do not fit are left out, and the day's `walk_note`
 says why when none fit.
 
+**Hills.** `hill_class` (Munro, Munro Top, Corbett, Graham or Donald) and
+`hill_name` keep the walks that are matched to such a hill, from the Database
+of British and Irish Hills. A walk with a summit list on its page has the hills
+of that list. Any other walk has the hills that its name holds, when they are in
+reach: within half of its length from the start, at most 25 km, and not higher
+than its ascent allows. An h that softens a Gaelic consonant does not count, so
+Càrn Eige finds Carn Eighe. The name of a massif, such as An Teallach, means
+each of its summits in reach. Two hills with one name in reach give no match.
+Neither does the Inaccessible Pinnacle, because the walks go to its foot.
+`meta.notes` says when matches are inferred in this way. A walk such as The
+Ring of Steall names no hill, so a hill filter then misses it, and a route can
+stop below a hill in its name. In a check, the filter never chooses a walk that
+`walk_name` alone does not find.
+
 **In a check**, a walk is found by `walk_id` or by `walk_name`, which matches
 Walkhighlands names ignoring case, accents and apostrophes. It first looks for
 names where every query word starts a word of the name. A name that starts

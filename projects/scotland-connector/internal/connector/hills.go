@@ -66,7 +66,7 @@ func (f HillFilter) matches(w *walks.Walk) bool {
 			return true
 		}
 		for _, key := range walks.HillNameKeys(h.Name) {
-			if key == f.HillName {
+			if walks.HillKey(key) == walks.HillKey(f.HillName) {
 				return true
 			}
 		}
@@ -105,15 +105,27 @@ func (f HillFilter) filter(wk *walks.Dataset) *walks.Dataset {
 	return &out
 }
 
-func hillMeta(meta *Meta, wk *walks.Dataset, options []WalkOption) {
+const (
+	errHillUnknown    = "No hill that matches the filters is known for this walk."
+	noteHillsInferred = "Hill matches inferred from the walk's name, length and ascent where a walk has no summit list. A hill that the name does not hold is missing, so a hill filter can miss a walk. A route can also stop below a hill in its name."
+)
+
+// hillMeta credits the hill source for the hills in an answer. A note says when
+// the names of the walks gave them, also when a filter then found no walk.
+func hillMeta(meta *Meta, wk *walks.Dataset, f HillFilter, options []WalkOption) {
 	if wk == nil || wk.HillSource == nil {
 		return
 	}
-	src := wk.HillSource
+	shown, inferred := false, f.active() && wk.HillsInferred
 	for _, o := range options {
-		if len(o.Hills) > 0 {
-			meta.Sources = append(meta.Sources, Source{Name: src.Name, Attribution: src.Attribution, License: src.License, URL: src.URL, Use: "Hill classifications and summit matches", Version: src.Version, Modifications: src.Modifications})
-			return
-		}
+		shown = shown || len(o.Hills) > 0
+		inferred = inferred || o.hillsInferred
+	}
+	if shown {
+		src := wk.HillSource
+		meta.Sources = append(meta.Sources, Source{Name: src.Name, Attribution: src.Attribution, License: src.License, URL: src.URL, Use: "Hill classifications and summit matches", Version: src.Version, Modifications: walks.HillModifications})
+	}
+	if inferred {
+		meta.Notes = append(meta.Notes, noteHillsInferred)
 	}
 }

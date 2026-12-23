@@ -197,7 +197,10 @@ func newApp(cfg config, log *slog.Logger, httpClient *http.Client) (*app, error)
 	var hs *store.HillStore
 	if cfg.hillsEnabled {
 		hs = store.NewHills(cfg.bucket, cfg.hillsKey, cfg.refreshInterval, client, log)
-		svc.Hills = hs
+		svc.Hills = hs // allows the hill filters
+		if cfg.hikesManifest != "" {
+			hs = nil // the manifest names its own hill index, so nothing polls hillsKey
+		}
 	}
 	var ss *store.SummitStore
 	if cfg.ukvEnabled {
