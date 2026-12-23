@@ -1,0 +1,243 @@
+"""Check what each runbook page says against the alert that links to it.
+
+The alerts' promtool fixtures supply the series, so a new alert needs no case
+here.
+"""
+
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+
+import pytest
+import yaml
+
+HERE = Path(__file__).absolute().parent
+RULES = HERE.parents[1] / "prometheus/resources/rules"
+APP = runpy.run_path(str(HERE / "runbooks/server.py"))
+COMPARE = {"lt": "<", "le": "<=", "ge": ">=", "gt": ">"}
+UNKNOWN, PASS, FAIL = range(3)
+# These alerts also fire when their data is missing. Unknown is right then.
+FIRES_WITHOUT_DATA = {
+    "CloudflareCredentialRefused",
+    "FactoryHealthStale",
+    "FactoryHealthUnhealthy",
+}
+
+
+def state(alert, labels):
+    """The result that server.check shows, as one PromQL number."""
+    book = APP["BOOKS"][alert]
+    check = APP["bind"](book["check"], {key: [value] for key, value in labels.items()})
+    good = f"({check}) {COMPARE[book['condition']]} {book['limit']}"
+    rows, passed = (f"(count({expr}) or vector(0))" for expr in (check, good))
+    return f"(({rows} > bool 0) + ({rows} > bool {passed}))"
+
+
+@pytest.mark.parametrize(
+    ("values", "result"),
+    [([], "Unknown"), (["0", "1"], "Pass"), (["1", "2"], "Fail")],
+)
+def test_server_shows_the_result(values, result, monkeypatch):
+    # state() repeats this decision in PromQL.
+    rows = [{"metric": {}, "value": [0, value]} for value in values]
+    monkeypatch.setitem(APP["check"].__globals__, "query", lambda expr: rows)
+    assert f">{result}" in APP["check"]({"condition": "le", "limit": 1}, "")
+
+
+def promtool(tmp_path, suite):
+    file = tmp_path / "suite.yml"
+    file.write_text(json.dumps(suite))
+    run = subprocess.run(
+        [os.environ["PROMTOOL"], "test", "rules", file],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    assert run.returncode == 0, run.stdout
+
+
+def condition_holds(rule, labels):
+    """A PromQL query with a result while the rule's condition is true."""
+    keys = [key for key in labels if key not in rule["labels"]]
+    alert = "vector(1)"
+    for key in keys:
+        alert = f'label_replace({alert}, "{key}", {json.dumps(labels[key])}, "", "")'
+    return f"(({rule['expr']}) and on ({', '.join(keys)}) {alert})"
+
+
+def disagreement(rule, labels):
+    """A PromQL query with a result only if the page contradicts the alert."""
+    wrong = f"== {PASS}" if rule["alert"] in FIRES_WITHOUT_DATA else f"!= {FAIL}"
+    expr = f"{state(rule['alert'], labels)} {wrong}"
+    if "keep_firing_for" in rule:
+        # The alert outlasts its condition. The page shows the condition.
+        expr += f" and on () {condition_holds(rule, labels)}"
+    return f"# {rule['alert']} {labels}\n{expr}"
+
+
+@pytest.mark.parametrize(
+    "fixture", sorted(RULES.rglob("*_test.yml")), ids=lambda file: file.stem
+)
+def test_page_fails_while_its_alert_fires(fixture, tmp_path):
+    # BaseLoader leaves dates and durations as text for promtool.
+    suite = yaml.load(fixture.read_text(), yaml.BaseLoader)
+    files = [fixture.parent / file for file in suite["rule_files"]]
+    suite["rule_files"] = [str(file) for file in files]
+    rules = {
+        rule["alert"]: rule
+        for file in files
+        for group in yaml.safe_load(file.read_text())["groups"]
+        for rule in group["rules"]
+        if "alert" in rule
+    }
+    for test in suite["tests"]:
+        test["promql_expr_test"] = [
+            {
+                "expr": disagreement(rules[case["alertname"]], alert["exp_labels"]),
+                "eval_time": case["eval_time"],
+            }
+            for case in test.pop("alert_rule_test", [])
+            for alert in case["exp_alerts"]
+        ]
+    promtool(tmp_path, suite)
+
+
+def test_no_page_passes_without_samples(tmp_path):
+    # The rules are loaded because a recording rule can turn no samples into 0.
+    cases = [
+        {"expr": f"# {alert}\n{state(alert, {})} == {PASS}", "eval_time": "5m"}
+        for alert in APP["BOOKS"]
+    ]
+    rules = [str(f) for f in RULES.rglob("*.yml") if not f.stem.endswith("_test")]
+    tests = [{"interval": "1m", "promql_expr_test": cases}]
+    promtool(tmp_path, {"rule_files": rules, "tests": tests})
+
+
+KSM = 'job="kube-state-metrics"'
+ROOT_DISK = 'node:root_filesystem_usage:ratio{node="a"}'
+OTEL = 'job="otel-collector",exporter="otlp/test"'
+OTEL_FAILED = f"otelcol_exporter_send_failed_spans{{{OTEL}}}"
+OTEL_SENT = f"otelcol_exporter_sent_spans{{{OTEL}}}"
+EGRESS_IP = "factory_egress_ip_observed_timestamp_seconds"
+POD_INFO = f'kube_pod_info{{{KSM},namespace="demo",pod="ok"}}'
+HEALER_POLL = 'argocd_healer_last_poll_seconds{job="sync-healer"}'
+CONNECTOR = 'job="factory-connector"'
+
+
+@pytest.mark.parametrize(
+    ("alert", "labels", "series", "expected"),
+    [
+        # A counter that no longer grows is a recovery. No counter is not.
+        ("OtelExportFailing", {}, {OTEL_FAILED: "5x10"}, PASS),
+        ("OtelExportFailing", {}, {OTEL_SENT: "0+9x10"}, PASS),
+        ("OtelExportFailing", {}, {OTEL_FAILED: "0+1x10"}, FAIL),
+        ("OtelExportFailing", {}, {OTEL_FAILED: "5x3 stale"}, UNKNOWN),
+        # The rules fire above the threshold, so the page passes at it.
+        ("NodeDiskCritical", {"node": "a"}, {ROOT_DISK: "0.779x10"}, PASS),
+        ("NodeDiskCritical", {"node": "a"}, {ROOT_DISK: "0.78x10"}, PASS),
+        ("NodeDiskCritical", {"node": "a"}, {ROOT_DISK: "0.781x10"}, FAIL),
+        ("NodeDiskFilling", {"node": "a"}, {ROOT_DISK: "0.72x10"}, PASS),
+        ("NodeDiskFilling", {"node": "a"}, {ROOT_DISK: "0.721x10"}, FAIL),
+        ("NodeDiskMetricsMissing", {"node": "a"}, {ROOT_DISK: "0.5x10"}, PASS),
+        # Another pod's crash loop is not this pod's.
+        *(
+            (
+                "PodCrashLooping",
+                {"namespace": "demo", "pod": pod, "container": "app"},
+                {
+                    POD_INFO: "1x10",
+                    'kube_pod_container_status_waiting_reason{namespace="demo",pod="bad",container="app",reason="CrashLoopBackOff"}': "1x10",
+                },
+                expected,
+            )
+            for pod, expected in (("ok", PASS), ("bad", FAIL))
+        ),
+        # Healthy series, for pages that cannot take zero from missing data.
+        (
+            "AlertDirectDeliveryFailing",
+            {},
+            {
+                'alertmanager_notifications_failed_total{job="alertmanager",integration="discord"}': "1x20"
+            },
+            PASS,
+        ),
+        (
+            "NodeDiskPressure",
+            {"node": "a"},
+            {
+                f'kube_node_status_condition{{{KSM},condition="DiskPressure",status="true",node="a"}}': "0x10"
+            },
+            PASS,
+        ),
+        (
+            "CNPGReplicaMissing",
+            {"namespace": "factory", "cluster": "temporal-db"},
+            {
+                f'{metric}{{job="cnpg",namespace="factory",cluster="temporal-db",pod="temporal-db-1"}}': value
+                for metric, value in (
+                    ("cnpg_pg_wal_senders_streaming", "1x10"),
+                    ("cnpg_pg_replication_in_recovery", "0x10"),
+                )
+            },
+            PASS,
+        ),
+        ("PodsUnschedulable", {}, {POD_INFO: "1x10"}, PASS),
+        ("CPURequestsBlockScheduling", {}, {POD_INFO: "1x10"}, PASS),
+        ("ArgoCDHealFailed", {"name": "app"}, {HEALER_POLL: "0+60x10"}, PASS),
+        ("ArgoCDHealerCovering", {"name": "app"}, {HEALER_POLL: "0+60x10"}, PASS),
+        (
+            "FactoryConnectorStalled",
+            {},
+            {f"factory_connector_runnable_runs{{{CONNECTOR}}}": "0x10"},
+            PASS,
+        ),
+        (
+            "FactoryUnresolvedPRCreate",
+            {},
+            {
+                f"factory_connector_oldest_pr_create_timestamp_seconds{{{CONNECTOR}}}": "0x10"
+            },
+            PASS,
+        ),
+        ("FactoryItsaplanOutage", {}, {f"up{{{CONNECTOR}}}": "1x10"}, PASS),
+        (
+            "FactoryMergeQueueNeedsPerson",
+            {},
+            {f"factory_connector_merge_queue_parks_total{{{CONNECTOR}}}": "0x10"},
+            PASS,
+        ),
+    ],
+)
+def test_page_state(alert, labels, series, expected, tmp_path):
+    promtool(tmp_path, case(series, "10m", alert, labels, expected))
+
+
+@pytest.mark.parametrize(("minute", "expected"), [(59, FAIL), (61, PASS)])
+def test_egress_page_ignores_an_address_last_seen_an_hour_ago(
+    minute, expected, tmp_path
+):
+    # Failed reads leave the old address on the exporter, so a scrape of it
+    # does not mean that Cloudflare still sees it.
+    series = {
+        f'{EGRESS_IP}{{ip="192.0.2.1"}}': "0x70",
+        f'{EGRESS_IP}{{ip="192.0.2.2"}}': "_x58 3480+60x12",
+    }
+    alert = "FactoryEgressIPChanged"
+    promtool(tmp_path, case(series, f"{minute}m", alert, {}, expected))
+
+
+def case(series, time, alert, labels, expected):
+    test = {
+        "interval": "1m",
+        "input_series": [{"series": s, "values": v} for s, v in series.items()],
+        "promql_expr_test": [
+            {
+                "expr": state(alert, labels),
+                "eval_time": time,
+                "exp_samples": [{"labels": "{}", "value": expected}],
+            }
+        ],
+    }
+    return {"tests": [test]}

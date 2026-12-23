@@ -1,9 +1,9 @@
 {
   "graph": "(time() - namespace_cluster:cnpg_first_recoverability_point{namespace=~@namespace,cluster=~@cluster}) / 86400",
-  "check": "count(((time() - namespace_cluster:cnpg_first_recoverability_point{namespace=~@namespace,cluster=~@cluster,cluster=\"kagent-pg\"}) / 86400 > 3) or ((time() - namespace_cluster:cnpg_first_recoverability_point{namespace=~@namespace,cluster=~@cluster,cluster=~\"factory-db|authentik-pg|grimoire\"}) / 86400 > 5)) or vector(0)",
-  "condition": "lt",
-  "limit": 1,
-  "steps": "Check the latest scheduled backup for the named cluster. For kagent-pg,\npruning follows the 02:30 UTC backup. Inspect the backup logs for retention\ncleanup errors and confirm the configured recovery window (1 day for\nkagent-pg, 3 days for factory-db, authentik-pg and grimoire). After the next\nsuccessful backup and prune, confirm the first recoverability point advances\nin Prometheus and the alert clears.",
+  "check": "(time() - namespace_cluster:cnpg_first_recoverability_point{namespace=~@namespace,cluster=~@cluster}) / 86400",
+  "condition": "le",
+  "limit": 5,
+  "steps": "Check the latest scheduled backup for the named cluster. Pruning follows the\ndaily backup. Inspect the backup logs for retention cleanup errors and confirm\nthe configured recovery window: 3 days for factory-db, temporal-db,\nauthentik-pg and grimoire. After the next successful backup and prune, confirm\nthe first recoverability point advances in Prometheus and the alert clears.",
   "links": [
     {
       "label": "Operator reference",

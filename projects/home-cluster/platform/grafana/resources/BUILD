@@ -37,6 +37,25 @@ py_test(
 )
 
 py_test(
+    name = "runbook_checks_test",
+    srcs = ["runbook_checks_test.py"],
+    data = glob(["runbooks/*.json"]) + [
+        "runbooks/server.py",
+        "//projects/home-cluster/platform/prometheus/resources:rules_and_fixtures",
+        "@promtool_3_15_1_linux_amd64//:binary",
+    ],
+    env = {"PROMTOOL": "$(rootpath @promtool_3_15_1_linux_amd64//:binary)"},
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
+    deps = [
+        "@pip//pytest",
+        "@pip//pyyaml",
+    ],
+)
+
+py_test(
     name = "oauth_test",
     srcs = ["oauth_test.py"],
     data = [

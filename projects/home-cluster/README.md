@@ -2170,12 +2170,11 @@ Each rule group has its own files in
 
 #### CNPGBackupRetentionExceeded
 
-Check the latest scheduled backup for the named cluster. For kagent-pg,
-pruning follows the 02:30 UTC backup. Inspect the backup logs for retention
-cleanup errors and confirm the configured recovery window (1 day for
-kagent-pg, 3 days for factory-db and authentik-pg). After the next
-successful backup and prune, confirm the first recoverability point advances
-in Prometheus and the alert clears.
+Check the latest scheduled backup for the named cluster. Pruning follows the
+daily backup. Inspect the backup logs for retention cleanup errors and confirm
+the configured recovery window: 3 days for factory-db, temporal-db,
+authentik-pg and grimoire. After the next successful backup and prune, confirm
+the first recoverability point advances in Prometheus and the alert clears.
 
 #### ArgoCDAppStuck
 
