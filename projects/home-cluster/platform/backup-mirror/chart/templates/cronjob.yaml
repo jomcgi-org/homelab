@@ -61,12 +61,50 @@ spec:
                     "https://$R2_HOST"|"https://$R2_HOST/") ;;
                     *) echo "R2 endpoint does not match the declared egress" >&2; exit 1 ;;
                   esac
+                  run() { rclone --config /dev/null --s3-no-check-bucket "$@"; }
+                  # rclone accepts an empty password and derives a key that anyone can
+                  # derive. It also accepts a plain value where it expects an obscured
+                  # one, and then the password in 1Password cannot decrypt the copy.
+                  if [ -z "$CRYPT_PASSWORD" ] || [ -z "$CRYPT_SALT" ]; then
+                    echo "crypt-password and crypt-salt must have a value" >&2
+                    exit 1
+                  fi
+                  password=$(printf '%s' "$CRYPT_PASSWORD" | run obscure -)
+                  salt=$(printf '%s' "$CRYPT_SALT" | run obscure -)
+                  export RCLONE_CONFIG_OFFSITE_PASSWORD="$password"
+                  export RCLONE_CONFIG_OFFSITE_PASSWORD2="$salt"
+                  # A copy is final, and barman writes backup.info when a backup starts
+                  # and again when it ends. So leave an object until it is 20 minutes
+                  # old. Ask for the server's times: for any other time, rclone sends a
+                  # request for each object, and takes a failed one for "changed now".
+                  # Without a base backup or an archive, the old copies are the only ones
+                  # that can be restored. So stop when the list has none.
+                  objects=$TMPDIR/objects
+                  mirror() {
+                    run lsf --recursive --files-only --use-server-modtime \
+                      --min-age 20m "$1" >"$objects" &&
+                      awk '/\.tar/ { n++ } END { print n + 0, "backups in", NR, "objects"; exit !n }' \
+                        "$objects" &&
+                      run copy --ignore-existing --files-from-raw "$objects" "$1" "$2" &&
+                      run check --download --one-way --files-from-raw "$objects" "$1" "$2" &&
+                      run delete --use-server-modtime --min-age "$KEEP" \
+                        --exclude-from "$objects" "$2"
+                  }
+                  # Each Garage has its own directory: the time when it made the first bucket.
+                  # A rebuilt Garage makes new buckets, so it cannot delete the copies of the
+                  # lost one. A restore of etcd brings back the key IDs, but not this time.
+                  garage=$(run lsf --dirs-only --format tp --separator " " \
+                    --time-format 20060102T150405 SRC0: |
+                    awk -v bucket="$SRC0_BUCKET/" '$2 == bucket { print $1 }')
+                  case "$garage" in
+                    ????????T??????) ;;
+                    *) echo "cannot read when Garage made $SRC0_BUCKET" >&2; exit 1 ;;
+                  esac
                   failed=0
                   {{- range $i, $src := .Values.sources }}
-                  echo "copying {{ $src.name }} to R2:$R2_BUCKET/{{ $src.prefix }}"
-                  if ! rclone --config /dev/null --s3-no-check-bucket copy \
-                    "SRC{{ $i }}:$SRC{{ $i }}_BUCKET" \
-                    "R2:$R2_BUCKET/{{ $src.prefix }}"; then
+                  echo "mirroring {{ $src.name }}"
+                  if ! mirror "SRC{{ $i }}:$SRC{{ $i }}_BUCKET" \
+                    "OFFSITE:$garage/{{ $src.prefix }}"; then
                     echo "mirror failed for {{ $src.name }}" >&2
                     failed=1
                   fi
@@ -77,8 +115,8 @@ spec:
                   value: /tmp
                 - name: XDG_CACHE_HOME
                   value: /tmp
-                - name: R2_BUCKET
-                  value: {{ .Values.r2.bucket | quote }}
+                - name: KEEP
+                  value: {{ .Values.keep | quote }}
                 - name: R2_HOST
                   value: {{ .Values.r2.host | quote }}
                 - name: RCLONE_CONFIG_R2_TYPE
@@ -104,6 +142,24 @@ spec:
                     secretKeyRef:
                       name: {{ .Values.r2.secretName }}
                       key: s3-api-endpoint
+                # OFFSITE encrypts what the job writes to R2. The object names stay
+                # readable: ../offsite.sh reads the copies with the same settings.
+                - name: RCLONE_CONFIG_OFFSITE_TYPE
+                  value: crypt
+                - name: RCLONE_CONFIG_OFFSITE_REMOTE
+                  value: {{ printf "R2:%s" .Values.r2.bucket | quote }}
+                - name: RCLONE_CONFIG_OFFSITE_FILENAME_ENCRYPTION
+                  value: "off"
+                - name: CRYPT_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.r2.secretName }}
+                      key: crypt-password
+                - name: CRYPT_SALT
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.r2.secretName }}
+                      key: crypt-salt
                 {{- range $i, $src := .Values.sources }}
                 - name: RCLONE_CONFIG_SRC{{ $i }}_TYPE
                   value: s3

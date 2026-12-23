@@ -3,7 +3,11 @@
 suspend: true
 schedule: "0 4 * * *"
 timeZone: "Etc/UTC"
-activeDeadlineSeconds: 3600
+# The first run copies each backup, and each run reads the copies back.
+activeDeadlineSeconds: 10800
+# After a run tested the copies of a source, it deletes the ones that are older than
+# this and no longer in Garage. The bucket lock must end earlier (README.md).
+keep: 14d
 
 # rclone 1.76.0 (same pinned digest as factory-library _mirror.tpl).
 image:
@@ -20,6 +24,7 @@ onepassword:
   vault: k8s-homelab
   item: factory-r2-offsite-backups
 
+# The first bucket gives the directory in R2 its name (templates/cronjob.yaml).
 sources:
   - name: factory-db
     bucket: factory-db-backups

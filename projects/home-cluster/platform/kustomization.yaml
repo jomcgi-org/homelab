@@ -29,7 +29,7 @@ resources:
   - ./kube-access # RBAC for kubectl through Authentik at factory-kube.jomcgi.dev
   - ./authentik # Identity provider at factory-auth.jomcgi.dev
   - ./garage # S3 object store with two copies per object; workload buckets and WAL archives
-  - ./backup-mirror # Daily copy-only mirror of Garage backup buckets to private Cloudflare R2
+  - ./backup-mirror # Daily encrypted copy of Garage backup buckets to private Cloudflare R2
   - ./nativelink # NativeLink RBE CAS, Action Cache and Ubuntu 22.04 workers (HOME-2495)
   - ../../factory/buckets # The factory namespace's Garage bucket keys
   - ../../factory/db # The factory's CNPG Cluster (itsaplan and factory_v2) and its Secrets in factory

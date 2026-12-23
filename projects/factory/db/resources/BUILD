@@ -22,6 +22,7 @@ exports_files(
 exports_files(
     ["cluster.yaml"],
     visibility = [
+        "//projects/home-cluster/platform/backup-mirror/chart:__pkg__",
         "//projects/home-cluster/platform/image-audit:__pkg__",
         "//projects/home-cluster/platform/priority:__pkg__",
     ],
