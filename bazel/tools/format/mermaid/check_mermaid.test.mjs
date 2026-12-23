@@ -1,0 +1,45 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { mermaidBlocks, parseError } from "./mermaid_lib.mjs";
+
+test("accepts valid sequence and flowchart diagrams", async () => {
+  assert.equal(
+    await parseError("sequenceDiagram\n  A->>B: ok, then done"),
+    null,
+  );
+  assert.equal(await parseError('flowchart LR\n  A["x; y"] --> B'), null);
+});
+
+test("rejects a semicolon in a sequence message", async () => {
+  const error = await parseError("sequenceDiagram\n  A->>A: verify; record");
+  assert.match(error, /Parse error/);
+});
+
+test("rejects quoted text inside an unquoted node label", async () => {
+  const error = await parseError('flowchart LR\n  P{"a" / "b"} --> Q');
+  assert.match(error, /Parse error/);
+});
+
+test("finds indented, quoted and unclosed mermaid fences", () => {
+  const markdown = [
+    "  ```mermaid",
+    "  graph LR",
+    "  ```",
+    "> ~~~mermaid",
+    "> graph TD",
+    "> ~~~",
+    "```mermaid",
+    "graph RL",
+  ].join("\n");
+  assert.deepEqual(mermaidBlocks(markdown), [
+    { line: 1, source: "graph LR" },
+    { line: 4, source: "graph TD" },
+    { line: 7, source: "graph RL" },
+  ]);
+});
+
+test("ignores a mermaid example inside a longer fence", () => {
+  const markdown = "````markdown\n```mermaid\nbroken;\n```\n````";
+  assert.deepEqual(mermaidBlocks(markdown), []);
+});

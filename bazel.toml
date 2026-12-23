@@ -22,6 +22,7 @@ allow_manual_build_files = [
     "bazel/tools/format/document_bundles/BUILD",
     "bazel/tools/format/helm_deps/BUILD",
     "bazel/tools/format/invariants/BUILD",
+    "bazel/tools/format/mermaid/BUILD",
     "bazel/tools/format/readme_structure/BUILD",
     "bazel/tools/git/BUILD",
     "bazel/tools/hooks/BUILD",

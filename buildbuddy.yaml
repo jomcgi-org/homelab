@@ -371,6 +371,7 @@ actions:
             # Document bundles are checked on every PR head, format-bot
             # heads included: the author and subject prove nothing.
             python3 ./bazel/tools/format/document_bundles/check_bundles.py
+            bazel run //bazel/tools/format/mermaid:check_mermaid --config=ci
 
             bazel run //bazel/tools/format/invariants:check_invariants --config=ci -- --base "$base_ref" --target "origin/${GIT_REPO_DEFAULT_BRANCH:-main}"
             # Format-bot heads skip formatting only; tests still gate them.
