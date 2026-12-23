@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"iter"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -135,6 +136,9 @@ type Dataset struct {
 	// so limits can loosen the default test and a bad hour's weather is
 	// known.
 	Complete bool
+	// words holds every relaxed name word in the snapshot, sorted. A dataset
+	// filtered from this one keeps the full list.
+	words []string
 }
 
 type doc struct {
@@ -255,6 +259,11 @@ func Parse(body []byte, version string) (*Dataset, error) {
 	if len(ds.Walks) == 0 {
 		return nil, fmt.Errorf("walks: no usable walks in %d rows", len(d.Walks))
 	}
+	for i := range ds.Walks {
+		ds.words = append(ds.words, ds.Walks[i].relaxedTokens...)
+	}
+	slices.Sort(ds.words)
+	ds.words = slices.Compact(ds.words)
 	if !ds.FetchedAt.IsZero() {
 		ds.HourlyUntil = ds.FetchedAt.Add(minHourlyHorizon)
 	}
@@ -335,17 +344,8 @@ func Normalize(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// Match ranks whole-query and word prefixes above relaxed prefixes and one-edit matches.
-func (w *Walk) Match(query string) int {
-	words := strings.Fields(query)
-	if score := w.match(query, words); score > 0 {
-		return score + 2
-	}
-	return w.relaxedScore(significant(words, false))
-}
-
-// match is Match with the query already split into words, so a search over
-// every walk splits it once.
+// match is 2 when the name starts with the query, 1 when every query word
+// starts a word of the name, and 0 otherwise. q is the query split into words.
 func (w *Walk) match(query string, q []string) int {
 	if len(q) == 0 {
 		return 0
@@ -366,6 +366,23 @@ func (w *Walk) match(query string, q []string) int {
 		return 2
 	}
 	return 1
+}
+
+// spells is 1 when consecutive words of the name have the letters of the query
+// with other spaces, as "Goatfell" has those of "Goat Fell".
+func (w *Walk) spells(letters string) int {
+	for i := range w.nameTokens {
+		rest := letters
+		for _, word := range w.nameTokens[i:] {
+			if !strings.HasPrefix(rest, word) {
+				break
+			}
+			if rest = rest[len(word):]; rest == "" {
+				return 1
+			}
+		}
+	}
+	return 0
 }
 
 // significant skips linking words. In snapshot names it rejoins the possessive
@@ -391,41 +408,49 @@ func significant(words []string, joinPossessives bool) []string {
 	return out
 }
 
-// distance computes Levenshtein distance on normalized ASCII names.
+// distance counts the edits between two normalized ASCII words: a letter that
+// is added, missing or different, or two neighbours that changed places.
 func distance(a, b string) int {
-	row := make([]int, len(b)+1)
+	width := len(b) + 1
+	rows := make([]int, 3*width)
+	before, row, next := rows[:width], rows[width:2*width], rows[2*width:]
 	for j := range row {
 		row[j] = j
 	}
 	for i := range len(a) {
-		prev := row[0]
-		row[0] = i + 1
+		next[0] = i + 1
 		for j := range len(b) {
 			cost := 0
 			if a[i] != b[j] {
 				cost = 1
 			}
-			next := min(prev+cost, row[j]+1, row[j+1]+1)
-			prev, row[j+1] = row[j+1], next
+			next[j+1] = min(row[j]+cost, row[j+1]+1, next[j]+1)
+			if i > 0 && j > 0 && a[i] == b[j-1] && a[i-1] == b[j] {
+				next[j+1] = min(next[j+1], before[j-1]+1)
+			}
 		}
+		before, row, next = row, next, before
 	}
 	return row[len(b)]
 }
 
-func (w *Walk) relaxedScore(words []string) int {
+// relaxed is 1 when the words start distinct words of the name. The word at
+// typo, unless typo is negative, may instead be one edit from a name word of
+// five or more letters, which relaxed returns.
+func (w *Walk) relaxed(words []string, typo int) (int, string) {
 	if len(words) == 0 || len(words) > len(w.relaxedTokens) {
-		return 0
+		return 0, ""
 	}
 	used := make([]bool, len(w.relaxedTokens))
-	// Reserve the optional typo pair, then assign distinct tokens to the
+	// Reserve the corrected word, then assign distinct tokens to the
 	// remaining prefixes in descending length order.
-	matchPrefixes := func(skipWord, reserved int) bool {
+	matchPrefixes := func(reserved int) bool {
 		clear(used)
 		if reserved >= 0 {
 			used[reserved] = true
 		}
 		for i, word := range words {
-			if i == skipWord {
+			if i == typo {
 				continue
 			}
 			found := false
@@ -442,41 +467,100 @@ func (w *Walk) relaxedScore(words []string) int {
 		}
 		return true
 	}
-	if matchPrefixes(-1, -1) {
-		return 2
+	if typo < 0 {
+		if matchPrefixes(-1) {
+			return 1, ""
+		}
+		return 0, ""
 	}
-	for i, word := range words {
-		for j, candidate := range w.relaxedTokens {
-			if len(candidate) >= 5 && len(word)+1 >= len(candidate) && len(candidate)+1 >= len(word) && distance(word, candidate) == 1 && matchPrefixes(i, j) {
-				return 1
+	for j, candidate := range w.relaxedTokens {
+		if len(candidate) >= 5 && distance(words[typo], candidate) == 1 && matchPrefixes(j) {
+			return 1, candidate
+		}
+	}
+	return 0, ""
+}
+
+// known reports whether a word of some walk name starts with word.
+func (d *Dataset) known(word string) bool {
+	i, _ := slices.BinarySearch(d.words, word)
+	return i < len(d.words) && strings.HasPrefix(d.words[i], word)
+}
+
+// prefixLikeness is the likeness of a name word that only starts with the word.
+const prefixLikeness = 0.9
+
+// likeness is 1 when the name has word, prefixLikeness when a word of the name
+// starts with it, and 0 when no word is near. A word is near when at most a
+// quarter of its letters differ: it scores half the share that stay the same.
+func (w *Walk) likeness(word string) float64 {
+	best := 0.0
+	for _, candidate := range w.relaxedTokens {
+		if candidate == word {
+			return 1
+		}
+		if strings.HasPrefix(candidate, word) {
+			best = prefixLikeness
+		}
+		longest, shortest := max(len(word), len(candidate)), min(len(word), len(candidate))
+		// Each letter of difference in length is at least one edit.
+		if 4*(longest-shortest) > longest {
+			continue
+		}
+		if edits := distance(word, candidate); 4*edits <= longest {
+			best = max(best, (1-float64(edits)/float64(longest))/2)
+		}
+	}
+	return best
+}
+
+// Suggestions returns up to three names that have words of the query, best
+// first. A name that is one edit from the query comes before all others: Named
+// refuses it when another walk has the misspelt word. Then a word counts for
+// less the more names have it, so "Storr" counts for more than "Old". A name
+// that shares only common words, such as "beinn", is not a suggestion.
+func (d *Dataset) Suggestions(query string) []string {
+	const minimum = 0.05
+	scores := make([]float64, len(d.Walks))
+	like := make([]float64, len(d.Walks))
+	words := significant(strings.Fields(query), false)
+	for i := range d.Walks {
+		for typo := range words {
+			if score, _ := d.Walks[i].relaxed(words, typo); score > 0 {
+				scores[i] = float64(len(words))
+				break
 			}
 		}
 	}
-	return 0
-}
-
-// Suggestions returns up to three distinct names ordered by normalized edit distance.
-func (d *Dataset) Suggestions(query string) []string {
-	type candidate struct {
-		name  string
-		edits int
-	}
-	var best []candidate
-	for k := range d.Walks {
-		w := &d.Walks[k]
-		c := candidate{w.Name, distance(query, w.nameKey)}
-		i := sort.Search(len(best), func(i int) bool { return best[i].edits > c.edits || best[i].edits == c.edits && best[i].name >= c.name })
-		if i == 3 || i < len(best) && best[i].name == c.name {
-			continue
+	for _, word := range words {
+		names := 0.0
+		for i := range d.Walks {
+			if like[i] = d.Walks[i].likeness(word); like[i] >= prefixLikeness {
+				names++
+			}
 		}
-		best = append(best, c)
-		copy(best[i+1:], best[i:])
-		best[i] = c
-		best = best[:min(3, len(best))]
+		for i := range scores {
+			scores[i] += like[i] / max(names, 1)
+		}
 	}
+	var order []int
+	for i, score := range scores {
+		if score >= minimum {
+			order = append(order, i)
+		}
+	}
+	sort.Slice(order, func(i, j int) bool {
+		a, b := order[i], order[j]
+		if scores[a] != scores[b] {
+			return scores[a] > scores[b]
+		}
+		return d.Walks[a].before(&d.Walks[b])
+	})
 	var names []string
-	for _, c := range best {
-		names = append(names, c.name)
+	for _, i := range order {
+		if len(names) < 3 && !slices.Contains(names, d.Walks[i].Name) {
+			names = append(names, d.Walks[i].Name)
+		}
 	}
 	return names
 }
@@ -878,41 +962,64 @@ func (d *Dataset) ByID(id string) *Walk {
 	return nil
 }
 
-// Named lists the walks matching a normalized name query, best match first
-// (Match's score, then shorter names, then id).
-func (d *Dataset) Named(query string) []*Walk {
-	type hit struct {
-		w     *Walk
-		score int
+// Hit is one walk that a name query found.
+type Hit struct {
+	*Walk
+	// Score ranks the match. Walks with one score match equally well.
+	Score int
+	// Misspelt is the query word that no walk name has, and Read the word of
+	// this walk's name it was taken for. Both are empty when no word was
+	// corrected.
+	Misspelt, Read string
+}
+
+// before orders walks that match equally well: shorter names first, then id.
+func (w *Walk) before(o *Walk) bool {
+	if len(w.nameKey) != len(o.nameKey) {
+		return len(w.nameKey) < len(o.nameKey)
 	}
-	var hits []hit
+	return w.ID < o.ID
+}
+
+// Named lists the walks that a normalized name query finds, best first. Each
+// looser rule applies only when the stricter ones find nothing. A query word
+// that some walk name has is never corrected: "Storr" is not a misspelt
+// "Stoer".
+func (d *Dataset) Named(query string) []Hit {
 	words := strings.Fields(query)
-	for i := range d.Walks {
-		if s := d.Walks[i].match(query, words); s > 0 {
-			hits = append(hits, hit{&d.Walks[i], s})
-		}
+	hits := d.hits(func(w *Walk) Hit { return Hit{Score: w.match(query, words)} })
+	if len(hits) == 0 {
+		letters := strings.Join(words, "")
+		hits = d.hits(func(w *Walk) Hit { return Hit{Score: w.spells(letters)} })
 	}
 	if len(hits) == 0 {
 		words = significant(words, false)
-		for i := range d.Walks {
-			if score := d.Walks[i].relaxedScore(words); score > 0 {
-				hits = append(hits, hit{&d.Walks[i], score})
+		typo := slices.IndexFunc(words, func(word string) bool { return !d.known(word) })
+		hits = d.hits(func(w *Walk) Hit {
+			score, read := w.relaxed(words, typo)
+			if read == "" {
+				return Hit{Score: score}
 			}
-		}
+			return Hit{Score: score, Misspelt: words[typo], Read: read}
+		})
 	}
 	sort.Slice(hits, func(i, j int) bool {
-		a, b := hits[i], hits[j]
-		if a.score != b.score {
-			return a.score > b.score
+		if hits[i].Score != hits[j].Score {
+			return hits[i].Score > hits[j].Score
 		}
-		if len(a.w.nameKey) != len(b.w.nameKey) {
-			return len(a.w.nameKey) < len(b.w.nameKey)
-		}
-		return a.w.ID < b.w.ID
+		return hits[i].before(hits[j].Walk)
 	})
-	out := make([]*Walk, len(hits))
-	for i, h := range hits {
-		out[i] = h.w
+	return hits
+}
+
+// hits collects the walks that rule gives a score.
+func (d *Dataset) hits(rule func(w *Walk) Hit) []Hit {
+	var out []Hit
+	for i := range d.Walks {
+		if h := rule(&d.Walks[i]); h.Score > 0 {
+			h.Walk = &d.Walks[i]
+			out = append(out, h)
+		}
 	}
 	return out
 }

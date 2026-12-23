@@ -126,10 +126,14 @@ says why when none fit.
 **In a check**, a walk is found by `walk_id` or by `walk_name`, which matches
 Walkhighlands names ignoring case, accents and apostrophes. It first looks for
 names where every query word starts a word of the name. A name that starts
-with the whole query ranks first, then shorter names. If no prefix match
-exists, lookup ignores linking words and handles possessives, then allows a
-single edit against a name word of five or more letters. An unresolved name
-can receive up to three suggestions. Other matches are listed in
+with the whole query ranks first, then shorter names. If there are none, it
+looks for names with the same letters and other spaces (Goat Fell finds
+Goatfell), and then ignores linking words and handles possessives. Last, if
+no walk name has one of the query words, that word may be one edit from a
+name word of five or more letters (one letter, or two neighbours that changed
+places), and `match_note` gives both words. A word that some walk name has is
+never changed. An unresolved name can receive up to three suggestions: names
+one edit away, then names that share its rarer words. Other matches are listed in
 `also_matched`. When the walk is not a go, `nearby_walks` offers up to two
 that fit better the same day: of similar length (half to one and a half times
 its time), starting within 20 km, nearest first.

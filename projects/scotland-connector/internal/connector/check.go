@@ -48,8 +48,9 @@ type CheckWalk struct {
 	UKV *summits.Support `json:"ukv,omitempty"`
 	// AlsoMatched lists other walks walk_name matched, best first.
 	AlsoMatched []string `json:"also_matched,omitempty"`
-	// MatchNote says when walk_name matched several routes equally well, so
-	// the walk checked is a tie-break ("ben" checked Ben Ledi among dozens).
+	// MatchNote says when a word of walk_name was corrected, or when
+	// walk_name matched several routes equally well, so the walk checked is a
+	// tie-break ("ben" checked Ben Ledi among dozens).
 	MatchNote string `json:"match_note,omitempty"`
 }
 
@@ -170,15 +171,19 @@ func (s *Service) checkWalk(ds *walks.Dataset, cp checkPlan, now time.Time, lim 
 			r.Error = fmt.Sprintf("No Walkhighlands walk name matches %q.", cp.item.WalkName)
 			if names := ds.Suggestions(cp.name); len(names) > 0 {
 				r.Error += " Did you mean: " + strings.Join(names, ", ") + "?"
+			} else {
+				r.Error += " Use plan to see the walks near a place."
 			}
 			return r
 		}
-		w = hits[0]
+		best := hits[0]
+		w = best.Walk
 		// The corpus can hold one route twice under two ids: a hit with the
 		// checked walk's URL, or one already listed, is the same route.
 		// Named sorts by score, then shorter name, then id, so routes tied
-		// on score are a tie-break unless the name is the query itself.
-		best, tied := w.Match(cp.name), 1
+		// on score are a tie-break. When the name is the query itself, only
+		// a route of the same name ties with it.
+		exact, tied := walks.Normalize(w.Name) == cp.name, 1
 		seen := map[string]bool{w.URL: true}
 		for _, h := range hits[1:] {
 			if seen[h.URL] {
@@ -188,13 +193,17 @@ func (s *Service) checkWalk(ds *walks.Dataset, cp checkPlan, now time.Time, lim 
 			if len(also) < 3 {
 				also = append(also, h.Name)
 			}
-			if h.Match(cp.name) == best {
+			if h.Score == best.Score && (!exact || walks.Normalize(h.Name) == cp.name) {
 				tied++
 			}
 		}
-		if tied > 1 && walks.Normalize(w.Name) != cp.name {
-			note = fmt.Sprintf("%d walks match %q equally well; %s was checked. Use more words from the name, or a walk_id from plan, to check another.", tied, cp.item.WalkName, w.Name)
+		if best.Read != "" {
+			note = fmt.Sprintf("No walk name has %q, so it was read as %q. ", best.Misspelt, best.Read)
 		}
+		if tied > 1 {
+			note += fmt.Sprintf("%d walks match %q equally well; %s was checked. Use more words from the name, or a walk_id from plan, to check another.", tied, cp.item.WalkName, w.Name)
+		}
+		note = strings.TrimSpace(note)
 	}
 	// A check is the close look, so its slot comes back hour by hour.
 	o, _ := walkOption(ds, w, cp.day, now, walkAsk{lim: lim, hours: true, warnings: screen})
