@@ -18,6 +18,7 @@ configMapGenerator:
       - cpu-scheduling.yml
       - cpu-throttle.yml
       - direct-delivery.yml
+      - drives.yml
       - edge-sign-in.yml
       - egress-scan.yml
       - etcd-snapshots.yml

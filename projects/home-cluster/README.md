@@ -281,7 +281,7 @@ flowchart LR
     ws1[k3s server + etcd]
     ws2[Garage two-copy replica, Postgres replicas]
     ws3[T3 relay, operator sessions]
-    ws4[DaemonSets: Cilium, collector, ate-exporter, atelet]
+    ws4[DaemonSets: Cilium, collector, ate-exporter, drive-exporter, atelet]
   end
   subgraph AG["agent nodes: factory.jomcgi.dev/agents=true"]
     ag1[k3s server + etcd]
@@ -303,6 +303,7 @@ flowchart LR
 | Snapshot Garage (`garage-snapshots`) | required storage label (`storage-1`) | [garage-snapshots.yaml](platform/garage/resources/garage-snapshots.yaml) |
 | ate-api-server, ate-controller, Substrate PostgreSQL, kagent, factory services | any node | no change |
 | ate-exporter | every node | It reads `/var/lib/ate`, which keeps old state on a node that left the pool |
+| drive-exporter | every node | It reads the health of the node's own drives |
 
 A label, not a taint on the workstation node: a taint keeps out every pod
 without a toleration, so the Garage and Postgres replicas and each
@@ -2164,6 +2165,9 @@ emptyDir: a restart forgets them.
 | [NodeDiskFilling](https://factory-runbooks.jomcgi.dev/NodeDiskFilling) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [NodeDiskMetricsMissing](https://factory-runbooks.jomcgi.dev/NodeDiskMetricsMissing) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [NodeDiskPressure](https://factory-runbooks.jomcgi.dev/NodeDiskPressure) | [nodes](platform/prometheus/resources/rules/nodes.md) |
+| [NodeDriveFailing](https://factory-runbooks.jomcgi.dev/NodeDriveFailing) | [drives](platform/prometheus/resources/rules/drives.md) |
+| [NodeDriveHealthMissing](https://factory-runbooks.jomcgi.dev/NodeDriveHealthMissing) | [drives](platform/prometheus/resources/rules/drives.md) |
+| [NodeDriveWorn](https://factory-runbooks.jomcgi.dev/NodeDriveWorn) | [drives](platform/prometheus/resources/rules/drives.md) |
 | [OnePasswordSyncFailing](https://factory-runbooks.jomcgi.dev/OnePasswordSyncFailing) | [onepassword](platform/prometheus/resources/rules/onepassword.md) |
 | [PodsUnschedulable](https://factory-runbooks.jomcgi.dev/PodsUnschedulable) | [nodes](platform/prometheus/resources/rules/nodes.md) |
 | [PrometheusMemoryNearLimit](https://factory-runbooks.jomcgi.dev/PrometheusMemoryNearLimit) | [prometheus](platform/prometheus/resources/rules/prometheus.md) |

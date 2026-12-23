@@ -74,20 +74,21 @@ def test_receiver_cutover(tmp_path):
     )
     desired = render(kustomize, "build", stack)
     # ATE already admits hostPath for its node agent (nodes/pod-security.yaml).
-    exporter = next(
-        doc
-        for doc in desired
-        if doc["kind"] == "DaemonSet" and doc["metadata"]["name"] == "ate-exporter"
-    )
-    assert exporter["metadata"]["namespace"] == "ate-system"
-    volumes = exporter["spec"]["template"]["spec"]["volumes"]
-    script = next(v["configMap"]["name"] for v in volumes if "configMap" in v)
-    assert any(
-        doc["kind"] == "ConfigMap"
-        and doc["metadata"]["namespace"] == "ate-system"
-        and doc["metadata"]["name"] == script
-        for doc in desired
-    )
+    for name in ("ate-exporter", "drive-exporter"):
+        exporter = next(
+            doc
+            for doc in desired
+            if doc["kind"] == "DaemonSet" and doc["metadata"]["name"] == name
+        )
+        assert exporter["metadata"]["namespace"] == "ate-system"
+        volumes = exporter["spec"]["template"]["spec"]["volumes"]
+        script = next(v["configMap"]["name"] for v in volumes if "configMap" in v)
+        assert any(
+            doc["kind"] == "ConfigMap"
+            and doc["metadata"]["namespace"] == "ate-system"
+            and doc["metadata"]["name"] == script
+            for doc in desired
+        )
     config = alertmanager_config(desired)
     assert config["route"]["receiver"] == "relay"
     assert {
@@ -241,6 +242,11 @@ def assert_inhibitions_and_quota_route(config):
             "equal": ["node", "mount"],
         },
         {
+            "source_matchers": ['alertname="NodeDriveFailing"'],
+            "target_matchers": ['alertname="NodeDriveWorn"'],
+            "equal": ["node", "device"],
+        },
+        {
             "source_matchers": ['alertname="ArgoCDHealerCovering"'],
             "target_matchers": ['alertname="ArgoCDAppStuck"'],
             "equal": ["name"],
@@ -251,14 +257,15 @@ def assert_inhibitions_and_quota_route(config):
             "equal": ["namespace", "name"],
         },
     ]
-    # A grant out of quota sends once per notification log retention, not
-    # every 12 h.
-    (quota,) = [
-        route
-        for route in config["route"]["routes"]
-        if route["matchers"] == ['alertname=~"FactoryCodexQuota(Low|Exhausted)"']
-    ]
-    assert quota["repeat_interval"] == "120h"
+    # These states last for days. They send once per notification log
+    # retention, not every 12 h.
+    for alerts in ("FactoryCodexQuota(Low|Exhausted)", "NodeDrive(Worn|Failing)"):
+        (route,) = [
+            route
+            for route in config["route"]["routes"]
+            if route["matchers"] == [f'alertname=~"{alerts}"']
+        ]
+        assert route["repeat_interval"] == "120h"
 
 
 RULES = Path(__file__).absolute().parent.parent / "resources/rules"
@@ -386,6 +393,7 @@ def test_one_group_in_each_rule_file():
 # that fails or is gone, so one failure sends one message.
 OWN_SCRAPE_ALERT = {
     "alertmanager": "AlertmanagerScrapeDown",
+    "drive-health": "NodeDriveHealthMissing",
     "egress-scan": "EgressScanScrapeDown",
     "factory-artifacts": "FactoryV2ArtifactsDown",
     "factory-artifacts-intsec": "FactoryV2ArtifactsIntsecDown",
@@ -600,6 +608,57 @@ def test_collector_scrape_path():
             "toPorts": port,
         }
     ]
+
+
+def test_drive_exporter_scrape():
+    base = Path(__file__).resolve().parent.parent / "resources"
+    jobs = yaml.safe_load((base / "prometheus.yml").read_text())["scrape_configs"]
+    job = next(job for job in jobs if job["job_name"] == "drive-health")
+    exporter = yaml.safe_load((base / "drive-exporter.yaml").read_text())
+    namespace = exporter["metadata"]["namespace"]
+    pod = exporter["spec"]["template"]
+    name = {
+        "app.kubernetes.io/name": pod["metadata"]["labels"]["app.kubernetes.io/name"]
+    }
+    (container,) = pod["spec"]["containers"]
+    (port,) = container["ports"]
+
+    (discovery,) = job["kubernetes_sd_configs"]
+    assert discovery == {"role": "pod", "namespaces": {"names": [namespace]}}
+    keep, node = job["relabel_configs"]
+    assert keep == {
+        "source_labels": [
+            "__meta_kubernetes_pod_label_app_kubernetes_io_name",
+            "__meta_kubernetes_pod_container_port_name",
+        ],
+        "regex": f"{name['app.kubernetes.io/name']};{port['name']}",
+        "action": "keep",
+    }
+    # The alerts name the node, and the exporter does not know it.
+    assert node == {
+        "source_labels": ["__meta_kubernetes_pod_node_name"],
+        "target_label": "node",
+    }
+
+    policies = {
+        (policy["metadata"].get("namespace"), policy["metadata"]["name"]): policy[
+            "spec"
+        ]
+        for policy in yaml.safe_load_all((base / "network-policy.yaml").read_text())
+    }
+    namespace_label = "k8s:io.kubernetes.pod.namespace"
+    ports = [{"ports": [{"port": str(port["containerPort"]), "protocol": "TCP"}]}]
+    assert any(
+        {"matchLabels": {namespace_label: namespace, **name}} in rule["toEndpoints"]
+        and rule["toPorts"] == ports
+        for rule in policies["prometheus", "prometheus"]["egress"]
+        if "toEndpoints" in rule
+    )
+    prometheus = {namespace_label: "prometheus", "app.kubernetes.io/name": "prometheus"}
+    assert policies[namespace, "drive-exporter"] == {
+        "endpointSelector": {"matchLabels": name},
+        "ingress": [{"fromEndpoints": [{"matchLabels": prometheus}], "toPorts": ports}],
+    }
 
 
 def test_edge_proxy_scrape():

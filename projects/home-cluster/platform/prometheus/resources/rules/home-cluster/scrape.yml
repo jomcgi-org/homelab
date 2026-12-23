@@ -8,7 +8,7 @@ groups:
       # job left out has an alert of its own.
       - record: instance:scrape_down_since_seconds
         expr: |
-          (up{job!~"alertmanager|egress-scan|factory-artifacts|factory-artifacts-intsec|factory-discord-bridge|factory-health|factory-v2-worker|garage|sync-healer|temporal-server"} == 0)
+          (up{job!~"alertmanager|drive-health|egress-scan|factory-artifacts|factory-artifacts-intsec|factory-discord-bridge|factory-health|factory-v2-worker|garage|sync-healer|temporal-server"} == 0)
           + (instance:scrape_down_since_seconds or (0 * up + time()))
       - record: instance:scrape_down_15m
         expr: time() - instance:scrape_down_since_seconds >= 900

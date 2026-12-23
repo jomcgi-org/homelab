@@ -6,7 +6,8 @@ kind: Kustomization
 # alerts ("Alerts"), the namespace's allowlist and the scrape ingress rules at
 # each target. health-exporter reads the public factory health file.
 # cloudflare-exporter reads the egress IP and checks the factory's Cloudflare
-# credentials, each in the namespace of its Secret (HOME-634).
+# credentials, each in the namespace of its Secret (HOME-634). drive-exporter
+# reads the health of each node's drives (HOME-2590).
 # prometheus-pushgateway holds the factory TLA+ check's pushed results
 # (HOME-1382).
 resources:
@@ -14,6 +15,7 @@ resources:
   - scrape-ingress.yaml
   - kube-state-metrics.yaml
   - ate-exporter.yaml
+  - drive-exporter.yaml
   - health-exporter.yaml
   - cloudflare-exporter.yaml
   - pushgateway.yaml
@@ -52,6 +54,10 @@ configMapGenerator:
     namespace: ate-system
     files:
       - ate_exporter.py
+  - name: drive-exporter
+    namespace: ate-system
+    files:
+      - drive_exporter.py
 
 components:
   - rules/capacity-forecast

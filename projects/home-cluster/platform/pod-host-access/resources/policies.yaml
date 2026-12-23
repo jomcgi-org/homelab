@@ -21,9 +21,10 @@ spec:
     - name: namespacePaths
       expression: |-
         {
-          // atelet and ate-exporter
+          // atelet, ate-exporter and drive-exporter
           'ate-system': [
             '/dev',
+            '/run/dbus',
             '/sys/fs/cgroup',
             '/var/lib/ate',
             '/var/lib/claude-scratch-gc',

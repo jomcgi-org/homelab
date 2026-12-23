@@ -7,6 +7,7 @@ load("//bazel/tools/pytest:defs.bzl", "py_test")
 # gazelle:exclude health_exporter.py
 # gazelle:exclude ate_exporter.py
 # gazelle:exclude cloudflare_exporter.py
+# gazelle:exclude drive_exporter.py
 
 exports_files(["cloudflare_exporter.py"])
 
@@ -73,6 +74,13 @@ py_test(
     data = ["ate_exporter.py"],
 )
 
+py_test(
+    name = "drive_exporter_test",
+    srcs = ["drive_exporter_test.py"],
+    data = ["drive_exporter.py"],
+    deps = ["@pip//pytest"],
+)
+
 # The API server proxy rule on 9090 admits node host processes too; it is
 # safe only while Prometheus has no write endpoint.
 py_test(
@@ -82,6 +90,7 @@ py_test(
         "alertmanager.yaml",
         "ate-exporter.yaml",
         "cloudflare-exporter.yaml",
+        "drive-exporter.yaml",
         "health-exporter.yaml",
         "kube-state-metrics.yaml",
         "kustomization.yaml",
@@ -119,6 +128,7 @@ filegroup(
     ) + [
         "ate_exporter.py",
         "cloudflare_exporter.py",
+        "drive_exporter.py",
         "health_exporter.py",
     ],
     visibility = [

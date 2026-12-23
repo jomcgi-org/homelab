@@ -93,6 +93,7 @@ volumes:
   - {name: ate, hostPath: {path: /var/lib/ate}}
   - {name: cgroup, hostPath: {path: /sys/fs/cgroup}}
   - {name: cleanup, hostPath: {path: /var/lib/claude-scratch-gc}}`},
+	{name: "drive-exporter", namespace: "ate-system", spec: `volumes: [{name: dbus, hostPath: {path: /run/dbus}}]`},
 	{name: "zigbee2mqtt", namespace: "home-assistant", spec: `
 containers: [{name: zigbee2mqtt, image: PINNED, securityContext: {privileged: true}}]
 volumes: [{name: zigbee, hostPath: {path: ` + zigbee + `}}]`},

@@ -34,6 +34,9 @@ route:
     # notification log retention, the longest interval it keeps.
     - matchers: ['alertname=~"FactoryCodexQuota(Low|Exhausted)"']
       repeat_interval: 120h
+    # A drive stays worn until somebody replaces it.
+    - matchers: ['alertname=~"NodeDrive(Worn|Failing)"']
+      repeat_interval: 120h
 
 inhibit_rules:
   - source_matchers: ['alertname="FactoryCodexQuotaExhausted"']
@@ -60,6 +63,9 @@ inhibit_rules:
   - source_matchers: ['alertname="AteFilesystemCritical"']
     target_matchers: ['alertname="AteFilesystemFilling"']
     equal: [node, mount]
+  - source_matchers: ['alertname="NodeDriveFailing"']
+    target_matchers: ['alertname="NodeDriveWorn"']
+    equal: [node, device]
   # The Argo CD healer acts first on a stuck app. While it polls and has
   # attempts left for that app, the app's stuck alert pages no one. When the
   # healer gives up, its failure alert pages. A stopped healer leaves the fallback page.
