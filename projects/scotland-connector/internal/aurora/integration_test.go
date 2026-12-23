@@ -212,12 +212,15 @@ func TestEnabledProducerStoreTransportParityAndExpiry(t *testing.T) {
 func TestDefaultOffAndParameterParity(t *testing.T) {
 	svc := &connector.Service{Now: func() time.Time { return fixture.AuroraNow }}
 	lat, lon := 58.0, -4.0
-	valid, empty, malformed := "2026-12-01T23:00:00Z", "", "2026-12-01T23:00:00"
+	valid, blank, malformed := "2026-12-01T23:00:00Z", " ", "2026-12-01T23:00:00"
 	e, err := svc.Aurora(connector.AuroraParams{Lat: &lat, Lon: &lon, At: &valid})
 	if err != nil || e.Data.(aurora.Assessment).Verdict != "unknown" {
 		t.Fatal(e, err)
 	}
-	for _, p := range []connector.AuroraParams{{At: &valid}, {Lat: ptr(90), Lon: &lon, At: &valid}, {Lat: &lat, Lon: &lon, At: &empty}, {Lat: &lat, Lon: &lon, At: &malformed}, {Lat: ptr(math.Inf(1)), Lon: &lon, At: &valid}, {Lat: ptr(math.NaN()), Lon: &lon, At: &valid}} {
+	if _, err := svc.Aurora(connector.AuroraParams{Lat: &lat, Lon: &lon, At: &blank}); err != nil {
+		t.Fatal("a blank instant is an absent one", err)
+	}
+	for _, p := range []connector.AuroraParams{{At: &valid}, {Lat: ptr(90), Lon: &lon, At: &valid}, {Lat: &lat, Lon: &lon, At: &malformed}, {Lat: ptr(math.Inf(1)), Lon: &lon, At: &valid}, {Lat: ptr(math.NaN()), Lon: &lon, At: &valid}} {
 		if _, err := svc.Aurora(p); err == nil {
 			t.Fatal("invalid params accepted", p)
 		}

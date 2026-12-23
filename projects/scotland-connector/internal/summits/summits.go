@@ -156,7 +156,7 @@ func (d *Snapshot) Assess(walkID string, lat, lon float64, start, end, now time.
 		sample := p
 		sample.Hours = nil
 		for _, h := range p.Hours {
-			if h.ValidAt.Before(start) || !h.ValidAt.Before(end) {
+			if h.ValidAt.Before(start) || !h.ValidAt.Before(end) || h.Wind == nil && h.Gust == nil && h.Cloud == nil && h.Freezing == nil {
 				continue
 			}
 			sample.Hours = append(sample.Hours, h)

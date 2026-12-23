@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"strings"
 	"time"
 
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/aurora"
@@ -25,7 +26,7 @@ func (s *Service) Aurora(p AuroraParams) (*Envelope, error) {
 		ds = s.AuroraData.Current()
 	}
 	at := now
-	if p.At != nil {
+	if p.At != nil && strings.TrimSpace(*p.At) != "" {
 		if len(*p.At) > 40 {
 			return nil, &ParamError{"at", "RFC3339 timestamp required"}
 		}

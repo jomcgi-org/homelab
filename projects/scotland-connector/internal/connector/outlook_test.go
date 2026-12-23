@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -55,14 +56,20 @@ func TestOutlookCalendarBounds(t *testing.T) {
 		{"9999-12-30", "9999-12-30", true},
 		{"9999-01-01", "", true},
 		{"0000-01-01", "", false},
+		{"2028-01-01", " ", true},
+		{" 2028-01-01", "2028-01-07 ", true},
+		{"tomorrow", "", false},
 	} {
-		p := LightParams{Lat: &lat, Lon: &lon, From: &tc.from}
-		if tc.to != "" {
-			p.To = &tc.to
-		}
-		_, err := svc.Outlook(p)
+		_, err := svc.Outlook(LightParams{Lat: &lat, Lon: &lon, From: &tc.from, To: &tc.to})
 		if (err == nil) != tc.valid {
 			t.Errorf("from %s to %q: %v", tc.from, tc.to, err)
 		}
+	}
+	// A blank date is an absent one, as in plan and light.
+	blank := ""
+	want, _ := svc.Outlook(LightParams{Lat: &lat, Lon: &lon})
+	got, err := svc.Outlook(LightParams{Lat: &lat, Lon: &lon, From: &blank, To: &blank})
+	if err != nil || !reflect.DeepEqual(got.Data, want.Data) {
+		t.Errorf("blank dates: %v", err)
 	}
 }
