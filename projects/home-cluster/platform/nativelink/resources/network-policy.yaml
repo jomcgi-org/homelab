@@ -35,18 +35,15 @@ spec:
         - ports:
             - port: "50051"
               protocol: TCP
-    # Trusted RBE gRPC (:50052: writable AC, TRUSTED_SCHEDULER). PR workers excluded.
+    # Trusted RBE gRPC (:50052: writable AC, TRUSTED_SCHEDULER). PR workers and
+    # general nativelink-client pods are excluded; only trusted workers and
+    # atenet-egress (enforcing per-actor EgressPolicy for tagRefresh) may reach it.
     - fromEndpoints:
         - matchLabels:
             app.kubernetes.io/name: nativelink-worker-trusted
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: ate-system
             app: atenet-egress
-        - matchLabels:
-            factory.jomcgi.dev/nativelink-client: "true"
-          matchExpressions:
-            - key: k8s:io.kubernetes.pod.namespace
-              operator: Exists
       toPorts:
         - ports:
             - port: "50052"
