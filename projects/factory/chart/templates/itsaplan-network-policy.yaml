@@ -226,16 +226,6 @@ spec:
     matchLabels:
       app.kubernetes.io/name: {{ $name }}-bootstrap
   egress:
-    {{- if .Values.v2.enabled }}
-    {{- with $i.database.endpoints }}
-    - toEndpoints:
-        {{- toYaml . | nindent 8 }}
-      toPorts:
-        - ports:
-            - port: {{ $i.database.port | quote }}
-              protocol: TCP
-    {{- end }}
-    {{- end }}
     - toEntities: [kube-apiserver]
       toPorts:
         - ports:

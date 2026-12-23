@@ -362,11 +362,7 @@ def test_sessions_secret_is_read_only_by_bootstrap() -> None:
     } == {"factory-itsaplan-bootstrap", "factory-itsaplan-secret-init"}
     bootstrap = _one(docs, "Job", "factory-itsaplan-bootstrap")
     pod = bootstrap["spec"]["template"]["spec"]
-    limit = next(c for c in pod["containers"] if c["name"] == "coordinator-limit")
-    assert (
-        "rate_limit_time_window = 1000, rate_limit_max = 1000\n" in limit["command"][-1]
-    )
-    env = pod["initContainers"][0]["env"]
+    env = pod["containers"][0]["env"]
     assert {e["name"]: e.get("value") for e in env}["SESSIONS_SECRET"] == name
     for doc in docs:
         if doc["kind"] in ("Secret", "Role", "ConfigMap") or doc is bootstrap:
@@ -1445,20 +1441,20 @@ def test_dependabot_token_is_minted_in_factory_credentials_and_granted_by_name()
     }
 
 
-def test_intsec_sync_key_limit_is_configured():
+def test_bootstrap_has_no_database_access():
+    """The bootstrap works through the API. Only secret-init reads the database."""
     docs = _render(["v2.intsec.enabled=true"])
-    bootstrap = _one(docs, "Job", "factory-itsaplan-bootstrap")
-    pod = bootstrap["spec"]["template"]["spec"]
-    assert pod["initContainers"][0]["name"] == "bootstrap"
-    limit = next(c for c in pod["containers"] if c["name"] == "semgrep-sync-limit")
-    assert (
-        "rate_limit_time_window = 1000, rate_limit_max = 1000" in limit["command"][-1]
-    )
-    (agent,) = [entry for entry in limit["env"] if entry["name"] == "AGENT_ID"]
-    assert agent["valueFrom"]["secretKeyRef"] == {
-        "name": "factory-itsaplan-agent-intsec-sync",
-        "key": "agentId",
-    }
+    pod = _one(docs, "Job", "factory-itsaplan-bootstrap")["spec"]["template"]["spec"]
+    assert "initContainers" not in pod
+    assert [c["name"] for c in pod["containers"]] == ["bootstrap"]
+    assert "DATABASE_URL" not in str(pod)
+    policy = _one(docs, "CiliumNetworkPolicy", "factory-itsaplan-bootstrap")["spec"]
+    assert [
+        port["port"]
+        for rule in policy["egress"]
+        for to in rule["toPorts"]
+        for port in to["ports"]
+    ] == ["6443", "3000"]
 
 
 def test_coder_tracker_reader_is_opt_in_and_read_only():
