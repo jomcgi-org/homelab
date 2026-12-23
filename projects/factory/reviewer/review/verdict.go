@@ -1,5 +1,3 @@
-// invariant: FACT-9
-// invariant: FACT-10
 package review
 
 // The functions in this file turn findings, the human gate and merge groups

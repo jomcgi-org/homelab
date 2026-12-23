@@ -172,7 +172,6 @@ tla_drift_test(
 )
 
 tlc_test(
-    # invariant: HOME-1524-1
     name = "review_round_test",
     cfg = "review_round.cfg",
     spec = "review_round.tla",

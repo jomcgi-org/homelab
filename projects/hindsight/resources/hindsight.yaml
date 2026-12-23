@@ -127,7 +127,6 @@ spec:
             # bank, and the server keeps no session.
             - name: HINDSIGHT_API_MCP_STATELESS
               value: "true"
-            # invariant: FACT-21
             - name: MCP_BINDINGS
               value: '{"AUDITOR_TOKEN":{"bank":"homelab","role":"auditor","retainPerHour":0,"tools":["list_memories","invalidate_memory"]},"HOMELAB_MCP_TOKEN":{"bank":"homelab","role":"coder","retainPerHour":10,"tools":["recall","retain"]},"HOMELAB_RECALL_TOKEN":{"bank":"homelab","role":"coder","retainPerHour":0,"tools":["recall"]}}'
             - name: AUDITOR_TOKEN

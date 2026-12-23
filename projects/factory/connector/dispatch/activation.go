@@ -709,8 +709,6 @@ type reviewFollowup struct {
 	Finding        github.DeferredFinding
 }
 
-// invariant: HOME-640-1
-
 func (e *Engine) deliverReviewFollowup(ctx context.Context, it *store.OutboxItem) error {
 	var p reviewFollowup
 	if err := json.Unmarshal(it.Payload, &p); err != nil {

@@ -1,6 +1,9 @@
 # Invariants: rules that must always hold in this directory.
 # docs/templates/INVARIANTS.yaml describes the fields. IDs are permanent:
 # never reuse or renumber one. docs/THREAT-MODEL.md cites them.
+#
+# A BUILD or _test.go path under connector/ or reviewer/ holds the last marker
+# of a factory v1 rule. HOME-2506 removes the path together with the file.
 invariants:
 - id: FACT-BROWSER-1
   statement: Each browser comparison trial starts a fresh session and verifies descendant cleanup before reporting success.
@@ -34,10 +37,8 @@ invariants:
   state: live
 - id: HOME-650-1
   statement: A traced review keeps one root across restarts, including when tracing starts mid-review or later pushes supersede its head.
-  mechanism:
-  - projects/factory/reviewer/review/engine.go
-  test: //projects/factory/reviewer/review:review_test
-  state: live
+  mechanism: []
+  state: retired
 - id: FACT-5
   statement: The relay serves only a verified actor JWT from an allowed namespace.
   mechanism:
@@ -63,19 +64,16 @@ invariants:
   test: //projects/factory/chart:broker_admission_test
   state: live
 - id: FACT-9
-  statement: The reviewer reads rules and context documents from the base commit. Initial review and reconciliation read invariant policy at the PR merge base.
+  statement: A review reads its rules from the tip of the base branch and the invariant files from the merge base, never from the pull request.
   mechanism:
-  - projects/factory/reviewer/review/engine.go
-  - projects/factory/reviewer/review/verdict.go
-  - projects/factory/reviewer/review/rules.go
-  test: //projects/factory/reviewer/review:review_test
-  state: live
+  - projects/factory/v2/worker/review/activities.go
+  - projects/factory/v2/worker/review/policy.go
+  - projects/factory/reviewer/review/rules_test.go
+  state: unproven
 - id: HOME-644-1
   statement: The choices parser ignores choices inside raw HTML blocks opened after thematic breaks.
-  mechanism:
-  - projects/factory/connector/itsaplan/status.go
-  test: //projects/factory/connector/itsaplan:itsaplan_test
-  state: live
+  mechanism: []
+  state: retired
 - id: FACT-575
   statement: Fresh dispatch uses a session pinned to a revision verified against the receipt’s system prompt.
   mechanism: []
@@ -85,10 +83,10 @@ invariants:
   mechanism: []
   state: retired
 - id: FACT-406
-  statement: Within a native issue priority and an author priority, the reviewer starts the longest eligible head wait across polls and forks. A shared-head hold resets that wait.
+  statement: Among the waiting reviews of one pool, kind and priority tier, the review that asked first for a slot has the first place, and a review that no longer asks has no place.
   mechanism:
-  - projects/factory/reviewer/review/engine.go
-  test: //projects/factory/reviewer/review:review_test
+  - projects/factory/v2/artifacts/store/review.go
+  test: //projects/factory/v2/artifacts/store:store_test
   state: live
 - id: FACT-10
   statement: An error, a timeout or an unparseable answer gives no pass, no enqueue and no token.
@@ -97,39 +95,30 @@ invariants:
   - projects/factory/v2/worker/review/verify.go
   - projects/factory/v2/worker/intsec/apply.go
   - projects/factory/v2/worker/intsec/verify.go
-  - projects/factory/reviewer/review/engine.go
-  - projects/factory/reviewer/review/verdict.go
-  - projects/factory/connector/dispatch/delivery.go
-  test: //projects/factory/v2/worker/review:review_test
-  state: live
+  - projects/factory/v2/worker/author/activities.go
+  state: unproven
 - id: FACT-19
-  statement: The connector delivers only factory App pull requests whose head repository matches the binding.
+  statement: A work item run delivers only the pull request of its own branch in the bound repository.
   mechanism:
-  - projects/factory/connector/dispatch/delivery.go
-  test: //projects/factory/connector/dispatch:dispatch_test
-  state: live
+  - projects/factory/v2/worker/author/activities.go
+  state: unproven
 - id: HOME-193-1
-  statement: A new human approver comment naming a blocking finding on a failed review triggers one review of that head.
+  statement: A new or edited comment of a trusted login on a ready pull request starts a new review of its head.
   mechanism:
-  - projects/factory/reviewer/review/engine.go
-  test: //projects/factory/reviewer/review:review_test
-  state: live
+  - projects/factory/v2/worker/workflows/pr_review.go
+  - projects/factory/v2/worker/review/basis.go
+  state: unproven
 - id: FACT-11
-  statement: A pass and an approval count only for the head commit they name.
+  statement: A `factory review` pass, and an approval that clears a human gate, count only for the PR head commit that they name, and a merge group commit passes only when that head passed.
   mechanism:
   - projects/factory/v2/worker/review/activities.go
   - projects/factory/v2/worker/review/policy.go
-  - projects/factory/reviewer/review/gate.go
-  - projects/factory/connector/dispatch/delivery.go
   test: //projects/factory/v2/worker/review:review_test
   state: live
 - id: HOME-109-1
   statement: Raising the review round bound allows previously limited current-head feedback to start one round while delivery remains active.
-  mechanism:
-  - projects/factory/connector/dispatch/delivery.go
-  - projects/factory/connector/store/delivery.go
-  test: //projects/factory/connector/dispatch:dispatch_test
-  state: live
+  mechanism: []
+  state: retired
 - id: FACT-12
   statement: Each actor has its own relay concurrency and spend limit.
   mechanism:
@@ -151,10 +140,8 @@ invariants:
   state: live
 - id: FACT-713
   statement: Missing delivery timing intervals reduce measured coverage and contribute no duration to the mean.
-  mechanism:
-  - projects/factory/connector/store/delivery_timings.sql
-  test: //projects/factory/connector/store:store_test
-  state: live
+  mechanism: []
+  state: retired
 - id: FACT-13
   statement: A reviewer image override affects only review workloads.
   mechanism:
@@ -163,10 +150,8 @@ invariants:
   state: live
 - id: HOME-237-1
   statement: Each new unverified goal verdict has a labelled explanation in the private review reply.
-  mechanism:
-  - projects/factory/reviewer/review/goal.go
-  test: //projects/factory/reviewer/review:review_test
-  state: live
+  mechanism: []
+  state: retired
 - id: FACT-15
   statement: The private staging receiver checks new reachable blobs before accepting coder refs, including blobs removed at the tip.
   mechanism:
@@ -182,18 +167,12 @@ invariants:
   state: live
 - id: FACT-302
   statement: The goal reasons API serves only the reply the published check selected, for the reviewed head and its current issue evidence digest.
-  mechanism:
-  - projects/factory/reviewer/review/engine.go
-  - projects/factory/reviewer/review/goalapi.go
-  test: //projects/factory/reviewer/review:review_test
-  state: live
+  mechanism: []
+  state: retired
 - id: FACT-16
   statement: A local delivery pause preserves pending updates and their remaining retry budgets.
-  mechanism:
-  - projects/factory/connector/dispatch/engine.go
-  - projects/factory/connector/store/store.go
-  test: //projects/factory/connector/dispatch:dispatch_test
-  state: live
+  mechanism: []
+  state: retired
 - id: FACT-14
   statement: The connector preserves the adopted human-gate issue, searches for late copies for 24 hours after acknowledging Done, and posts each duplicate explanation at most once.
   mechanism: []
@@ -265,51 +244,44 @@ invariants:
   state: live
 - id: FACT-633
   statement: The goal check can justify only listed exposure IDs under a trusted accepted issue, with a service-written note.
-  mechanism:
-  - projects/factory/reviewer/review/goal.go
-  - projects/factory/reviewer/review/report.go
-  test: //projects/factory/reviewer/review:review_test
-  state: live
+  mechanism: []
+  state: retired
 - id: HOME-278-1
   statement: The default human gate covers the files that configure its lists, determine its verdict or define its required check.
   mechanism:
-  - projects/factory/reviewer/config/config.go
-  test: //projects/factory/reviewer/config:config_test
-  state: live
+  - projects/factory/v2/worker/roles/roles.go
+  - projects/factory/reviewer/config/config_test.go
+  state: unproven
 - id: FACT-20
   statement: After restart, the reviewer cancels a recently closed PR's persisted review root once a check completion succeeds.
   mechanism: []
   state: retired
 - id: HOME-404-1
-  statement: A coder start commit observed in checkout command output belongs to its delivery attempt and is compared with that attempt's expected base.
+  statement: The factory publishes a coder patch only when its head descends from the base commit that the run pinned for that turn.
   mechanism:
-  - projects/factory/connector/dispatch/provenance.go
-  - projects/factory/connector/migrations/20261124010000_worktree_start.sql
-  test: //projects/factory/connector/dispatch:dispatch_test
-  state: live
+  - projects/factory/v2/worker/author/bundle.go
+  state: unproven
 - id: HOME-138-1
   statement: A stopped work item reconciles an outstanding PR creation and comments on and closes its late open PR.
   mechanism:
-  - projects/factory/connector/dispatch/delivery.go
-  test: //projects/factory/connector/dispatch:dispatch_test
+  - projects/factory/v2/worker/author/compensation.go
+  - projects/factory/v2/worker/workflows/work_item.go
+  - projects/factory/v2/artifacts/store/work_item.go
+  test: //projects/factory/v2/worker/author:author_test
   state: live
 - id: HOME-430-1
   statement: The reaper associates actor evidence with an attempt by its atespace and session actor name.
   mechanism: []
   state: retired
 - id: HOME-489-1
-  statement: The coder prompt and issue brief instruct coders to use scoped Conventional Commit subjects for every commit.
+  statement: The prompt of a coder turn asks for Conventional Commit messages that name the issue.
   mechanism:
-  - projects/factory/connector/dispatch/issue_brief.go
-  test: //projects/factory/connector/dispatch:dispatch_test
-  state: live
+  - projects/factory/v2/worker/author/activities.go
+  state: unproven
 - id: HOME-175-1
   statement: A finding decision binds to the prompt comment's body hash and updated_at until a review reports the finding fixed.
-  mechanism:
-  - projects/factory/reviewer/review/engine.go
-  - projects/factory/reviewer/review/report.go
-  test: //projects/factory/reviewer/review:review_test
-  state: live
+  mechanism: []
+  state: retired
 - id: HOME-171-1
   statement: Reviewer evaluation credits check recall only when an answer-matched agent finding blocks the replay.
   mechanism:
@@ -318,54 +290,32 @@ invariants:
   state: live
 - id: HOME-756-1
   statement: The reviewer defers a factory PR's medium findings at the review cap only when the cap marker is in a PR body the factory App wrote last.
-  mechanism:
-  - projects/factory/reviewer/review/engine.go
-  - projects/factory/connector/github/pulls.go
-  test: //projects/factory/reviewer/review:review_test
-  state: unproven
+  mechanism: []
+  state: retired
 - id: HOME-756-2
   statement: A medium finding deferred at the review cap stays in the review state until a later head accounts for it.
-  mechanism:
-  - projects/factory/reviewer/review/report.go
-  test: //projects/factory/reviewer/review:review_test
-  state: unproven
+  mechanism: []
+  state: retired
 - id: HOME-756-3
   statement: The connector journals the close of a review-capped PR with its head before it calls GitHub, and a re-cut send closes it first.
-  mechanism:
-  - projects/factory/connector/dispatch/delivery.go
-  - projects/factory/connector/store/delivery.go
-  - projects/factory/connector/migrations/20261125000000_home756_recuts.sql
-  test: //projects/factory/connector/dispatch:dispatch_test
-  state: unproven
+  mechanism: []
+  state: retired
 - id: HOME-296-1
   statement: With agent path enforcement enabled, the Discord bridge may only POST to Bosun's A2A path and the SessionService DeleteSession method on the kagent controller.
   mechanism: []
   state: retired
 - id: FACT-21
   statement: Coding agents can only recall shared lessons. The connector retains a lesson for its matching merged head.
-  mechanism:
-  - projects/factory/connector/migrations/20261125005000_merge_lesson.sql
-  - projects/factory/connector/dispatch/delivery.go
-  - projects/hindsight/resources/hindsight.yaml
-  test: //projects/factory/connector/dispatch:dispatch_test
-  state: live
+  mechanism: []
+  state: retired
 - id: HOME-640-1
   statement: Each deferred finding ID on a merged reviewed head files one undelegated Backlog issue per pull request.
-  mechanism:
-  - projects/factory/reviewer/review/report.go
-  - projects/factory/connector/dispatch/delivery.go
-  - projects/factory/connector/dispatch/activation.go
-  - projects/factory/connector/migrations/20261125010000_review_merges.sql
-  - projects/factory/connector/migrations/20261125020000_pending_merge_review.sql
-  - projects/factory/chart/files/itsaplan/factory.ts
-  test: //projects/factory/connector/dispatch:dispatch_test
-  state: live
+  mechanism: []
+  state: retired
 - id: HOME-538-1
   statement: An issue field takes its author from the newest change-log entry that set it, the creation snapshot included, and only when that entry's value matches the current text.
-  mechanism:
-  - projects/factory/connector/itsaplan/review.go
-  test: //projects/factory/connector/itsaplan:itsaplan_test
-  state: live
+  mechanism: []
+  state: retired
 - id: HOME-132-1
   statement: A router placement refusal acknowledged by kagent preserves the coder attempt and its retry budget.
   mechanism: []
@@ -375,18 +325,13 @@ invariants:
   mechanism: []
   state: retired
 - id: HOME-571-1
-  statement: A continuously runnable factory queue with no successful dispatch for 30 minutes raises one connector stall alert.
-  mechanism:
-  - projects/factory/connector/dispatch/admission.go
-  - projects/home-cluster/platform/prometheus/resources/rules/factory/factory-dispatch.yml
-  test: //projects/home-cluster/platform/prometheus/resources:rules_test
-  state: live
+  statement: A factory queue that has a ready issue, a free slot and quota, and starts no run for 30 minutes, raises one alert.
+  mechanism: []
+  state: designed
 - id: HOME-119-1
   statement: A measured change's assessment starts after the window anchored on issue completion.
-  mechanism:
-  - projects/factory/connector/dispatch/assessment.go
-  test: //projects/factory/connector/dispatch:dispatch_test
-  state: live
+  mechanism: []
+  state: retired
 - id: HOME-294-1
   statement: Author and reviewer App keys belong to separate broker processes and namespaces.
   mechanism:
@@ -409,142 +354,111 @@ invariants:
   statement: When a reaper releases its lease, or fails to take it, its PostgreSQL session keeps no advisory lock; the session unlocks or the pool closes it.
   mechanism: []
   state: retired
-# HOME-1513-1: queue_replay_test holds the Go replay (TestMergeQueueModelReplay).
-# The TLA+ proof is
-# //projects/factory/connector/specs/merge_queue:merge_queue_test, and
-# :merge_queue_bug_bar_head_test is its negative control.
+# HOME-138-1 and HOME-1513-1: the TLA+ models are in
+# projects/factory/v2/worker/specs, and workflows_test replays their traces on
+# the real workflow. author_test proves the parts of one activity: the cleanup
+# of a stopped item, and the limit of two for the same head.
 - id: HOME-1513-1
-  statement: After a merge queue removal, a factory PR is re-queued at most twice at the same green head, sent to a round, merged, stopped or surfaced by an alert; it never parks silently, and a stopped delivery never stays enqueued.
+  statement: After a merge queue removal, a work item run starts an author round within the round cap, queues the same green head again after a backoff and at most twice, files an issue for a person, or ends because the pull request is merged or closed; outside a backoff it waits only while CI, the merge queue, GitHub or a person has the pull request, and a stopped run never leaves its pull request in the queue.
   mechanism:
-  - projects/factory/connector/dispatch/queue_removal.go
-  - projects/factory/connector/specs/merge_queue
-  test: //projects/factory/connector/dispatch:dispatch_test
+  - projects/factory/v2/worker/author/activities.go
+  - projects/factory/v2/worker/author/compensation.go
+  - projects/factory/v2/worker/author/policy.go
+  - projects/factory/v2/worker/workflows/work_item.go
+  - projects/factory/connector/specs/merge_queue/BUILD
+  test: //projects/factory/v2/worker/workflows:workflows_test
   state: live
-# HOME-1522: fix verdicts. The TLA+ proofs are in
-# //projects/factory/connector/specs/fix_verdict; each invariant has a
-# :fix_verdict_bug_*_test negative control (README.md there).
+# HOME-1522-1 to -4: the pass has an empty store, so it writes no verdict yet
+# (HOME-2508).
 - id: HOME-1522-1
-  statement: The connector writes a delivery-metrics fix's verdict only after a verified Argo CD deployment that holds the fix, and only after the window that starts at that deployment ends and settles.
+  statement: The factory writes a delivery-metrics fix's verdict only after a verified Argo CD deployment that holds the fix, and only after the window that starts at that deployment ends and settles.
   mechanism:
-  - projects/factory/connector/dispatch/fix_verdicts.go
-  - projects/factory/connector/specs/fix_verdict
-  test: //projects/factory/connector/specs/fix_verdict:fix_verdict_polls_test
-  state: live
+  - projects/factory/v2/worker/schedules/fix_verdicts.go
+  - projects/factory/connector/specs/fix_verdict/BUILD
+  state: unproven
 - id: HOME-1522-2
-  statement: A fix verdict is written once and never changes, also after a connector restart or a duplicate poll.
+  statement: A fix verdict is written once and never changes, also after a restart or a duplicate poll.
   mechanism:
-  - projects/factory/connector/dispatch/fix_verdicts.go
-  - projects/factory/connector/specs/fix_verdict
-  test: //projects/factory/connector/specs/fix_verdict:fix_verdict_polls_test
-  state: live
+  - projects/factory/v2/worker/schedules/fix_verdicts.go
+  - projects/factory/connector/specs/fix_verdict/BUILD
+  state: unproven
 - id: HOME-1522-3
-  statement: The connector files no delivery-metrics fix whose fingerprint has a pending verdict, and files a rejected fingerprint again only with a new cause.
+  statement: The factory files no delivery-metrics fix whose fingerprint has a pending verdict, and files a rejected fingerprint again only with a new cause.
   mechanism:
-  - projects/factory/connector/store/fix_verdicts.go
-  - projects/factory/connector/specs/fix_verdict
-  test: //projects/factory/connector/specs/fix_verdict:fix_verdict_test
-  state: live
+  - projects/factory/v2/worker/schedules/fix_verdicts.go
+  - projects/factory/connector/specs/fix_verdict/BUILD
+  state: unproven
 - id: HOME-1522-4
   statement: A revert in the window rejects a fix, and another fix to the same metric that rolls out between its baseline and its window end, or too few merged PRs at the longest window, makes it inconclusive.
   mechanism:
-  - projects/factory/connector/planner/fixverdict.go
-  - projects/factory/connector/specs/fix_verdict
-  test: //projects/factory/connector/specs/fix_verdict:fix_verdict_confound_test
-  state: live
-# Replay: TestRoundWithoutANewCommitIsReportedOnceChecksFinish in //projects/factory/connector/dispatch:dispatch_test.
+  - projects/factory/v2/worker/schedules/fix_verdicts.go
+  - projects/factory/connector/specs/fix_verdict/BUILD
+  state: unproven
 - id: HOME-1524-1
   statement: With idle retry enabled, a blocked review round can retry once on the unchanged head and reach the cap outcome after a second idle turn, unless a person holds the PR.
-  mechanism:
-  - projects/factory/connector/dispatch/delivery.go
-  - projects/factory/connector/specs
-  test: //projects/factory/connector/specs:review_round_test
-  state: live
-# Replay: TestSessionMergeModelReplay in //projects/factory/connector/dispatch:dispatch_test.
-# The TLA+ proof is //projects/factory/connector/specs/session_merge:session_merge_test;
-# :session_merge_bug_no_scan_test is its negative control.
+  mechanism: []
+  state: retired
+# HOME-1572-1: the pass breaks a part of this rule (HOME-2523).
 - id: HOME-1572-1
   statement: A merged PR with no work item moves each open issue that a Closes line names to Done once, or files an Activate follow-up first; it never changes a person's, closed or Refs-only issue, never skips an open issue that no person owns (an issue assigned to Joe is his only when someone else wrote the PR), and a periodic scan recovers a lost webhook.
   mechanism:
-  - projects/factory/connector/dispatch/session_merge.go
-  - projects/factory/connector/specs/session_merge
-  test: //projects/factory/connector/dispatch:dispatch_test
-  state: live
-# Replay: TestAdmissionModelReplay in //projects/factory/connector/dispatch:dispatch_test.
-# The TLA+ proof is //projects/factory/connector/specs/admission:admission_test;
-# :admission_bug_wait_activation_test is its negative control.
+  - projects/factory/v2/worker/schedules/session_merge.go
+  - projects/factory/connector/specs/session_merge/BUILD
+  state: unproven
+# HOME-1741-1: a merged delivery does not release a run yet (HOME-2530).
 - id: HOME-1741-1
   statement: A held run starts when each blocker is Done or has a merged delivery whose only open work is its Activate follow-up; it never starts while a blocker has an open PR, is canceled, or carries a human or needs-human label, and admission never changes the blocker.
   mechanism:
-  - projects/factory/connector/dispatch/admission_activation.go
-  - projects/factory/connector/specs/admission
-  test: //projects/factory/connector/specs/admission:admission_test
-  state: live
-# HOME-1519-1 to -5: the TLA+ proof is
-# //projects/factory/reviewer/specs:review_rounds_test. Its negative controls
-# are the review_rounds_bug_*_test targets beside it, one or more for each
-# row (specs/README.md). The Go replays are TestRoundClassReplaysTheModel
-# (review_test) and TestDeliveryMetricsRoundCauses (store_test).
+  - projects/factory/v2/worker/author/policy.go
+  - projects/factory/v2/worker/live_wiring.go
+  - projects/factory/connector/specs/admission/BUILD
+  state: unproven
 - id: HOME-1519-1
-  statement: The reviewer gives each blocking finding on a later reviewed head of a PR exactly one round class.
+  statement: The reviewer gives each blocking finding on a later reviewed head of a PR, except a hold, exactly one round class.
   mechanism:
-  - projects/factory/reviewer/review/rounds.go
-  - projects/factory/reviewer/specs
-  test: //projects/factory/reviewer/specs:review_rounds_test
+  - projects/factory/v2/worker/review/activities.go
+  - projects/factory/v2/worker/review/policy.go
+  - projects/factory/reviewer/specs/BUILD
+  test: //projects/factory/v2/worker/review:review_test
   state: live
 - id: HOME-1519-2
   statement: A finding is classed late only when its anchor did not change since the first reviewed head and no rebase or merge of the base branch came after that head.
   mechanism:
-  - projects/factory/reviewer/review/rounds.go
-  - projects/factory/reviewer/specs
-  test: //projects/factory/reviewer/specs:review_rounds_test
+  - projects/factory/v2/worker/review/activities.go
+  - projects/factory/v2/worker/review/policy.go
+  - projects/factory/reviewer/specs/BUILD
+  test: //projects/factory/v2/worker/review:review_test
   state: live
 - id: HOME-1519-3
   statement: A re-review of one head never records a second class for a finding of that head.
-  mechanism:
-  - projects/factory/reviewer/review/rounds.go
-  - projects/factory/connector/store/delivery.go
-  - projects/factory/reviewer/specs
-  test: //projects/factory/reviewer/specs:review_rounds_test
-  state: live
+  mechanism: []
+  state: retired
 - id: HOME-1519-4
   statement: In the delivery-metrics snapshot, an unknown class or a later head without a record enters no rate numerator or denominator.
-  mechanism:
-  - projects/factory/connector/store/delivery_metrics_rounds.go
-  - projects/factory/reviewer/specs
-  test: //projects/factory/reviewer/specs:review_rounds_test
-  state: live
+  mechanism: []
+  state: retired
 - id: HOME-1519-5
   statement: The delivery-metrics snapshot counts a CI failure as a flake only when a pass followed on the identical git tree.
-  mechanism:
-  - projects/factory/connector/store/delivery_metrics_rounds.go
-  - projects/factory/reviewer/specs
-  test: //projects/factory/reviewer/specs:review_rounds_test
-  state: live
-# HOME-1520: escaped defects (projects/factory/connector/escaped-defects.md).
-# Each TLA+ invariant has a broken config that must fail it, in
-# //projects/factory/connector/specs/escaped_defects. dispatch_test holds the
-# Go scan test (TestEscapedDefectScan); store_test holds the snapshot tests.
+  mechanism: []
+  state: retired
+# HOME-1520-1 to -3: the scan has an empty store, so it records nothing yet
+# (HOME-2508).
 - id: HOME-1520-1
   statement: A rescan of an escape window after a restart keeps one row per original PR and fixed behaviour, and a complete scan holds every fix on main in the 14-day window.
   mechanism:
-  - projects/factory/connector/dispatch/escapes.go
-  - projects/factory/connector/store/escapes.go
-  - projects/factory/connector/specs/escaped_defects
-  test: //projects/factory/connector/specs/escaped_defects:escaped_defects_test
-  state: live
+  - projects/factory/v2/worker/schedules/escaped_defects.go
+  - projects/factory/connector/specs/escaped_defects/BUILD
+  state: unproven
 - id: HOME-1520-2
   statement: A revert, a fix of the original's own issue or a planned follow-up never counts as an escaped defect, and a candidate counts only after a replay-case proposal is filed for it.
   mechanism:
-  - projects/factory/connector/dispatch/escapes.go
-  - projects/factory/connector/store/escapes.go
-  test: //projects/factory/connector/store:store_test
-  state: live
+  - projects/factory/v2/worker/schedules/escaped_defects.go
+  state: unproven
 - id: HOME-1520-3
-  statement: The delivery-metrics snapshot reports no escape counts or rate for a merge week until its 14-day windows are fully scanned and no candidate waits for judgment.
+  statement: The weekly escape summary reports no counts or rate for a merge week until its 14-day windows are fully scanned and no candidate waits for judgment.
   mechanism:
-  - projects/factory/connector/store/escapes.go
-  test: //projects/factory/connector/store:store_test
-  state: live
+  - projects/factory/v2/worker/schedules/escaped_defects.go
+  state: unproven
 - id: HOME-1520-4
   statement: The reviewer eval refuses a second case for one escaped defect and an escape case without an answer.
   mechanism:
@@ -563,17 +477,26 @@ invariants:
   - projects/factory/chart/templates/tracker-reader.yaml
   test: //projects/factory/chart:itsaplan_test
   state: live
-# HOME-1728-1: the TLA+ proof is //projects/factory/reviewer/specs:review_start_test;
-# :review_start_bug_no_aging_test is its negative control. The Go tests are
-# the TestStarved* cases in review_test.
 - id: HOME-1728-1
-  statement: A head that has waited StarveAfter for a review starts before every fresher head, oldest wait first, whatever their issue priorities, so no priority holds a head back for ever.
+  statement: A pushed PR head that waited `starve_after_seconds` for a review slot of its pool, and still asks for one, comes before each patch that is not pushed and each pushed head that asked later, whatever the priority tier.
   mechanism:
-  - projects/factory/reviewer/review/engine.go
-  - projects/factory/reviewer/specs
-  test: //projects/factory/reviewer/review:review_test
+  - projects/factory/v2/artifacts/store/review.go
+  - projects/factory/reviewer/specs/BUILD
+  test: //projects/factory/v2/artifacts/store:store_test
   state: live
 - id: KAGENT-PG-1
   statement: kagent-pg disables superuser access and provisions application roles through CNPG.
+  mechanism: []
+  state: retired
+- id: FACT-REVIEW-1
+  statement: A comparison produces no lowering scope if any file lacks a filename or status, or a renamed file lacks its previous filename.
+  mechanism: []
+  state: retired
+- id: FACT-REVIEW-2
+  statement: Process-reported comparisons, including legacy receipts, can produce only an advisory.
+  mechanism: []
+  state: retired
+- id: FACT-REVIEW-3
+  statement: The job holding the comparison publisher credential never checks out or runs pull request source.
   mechanism: []
   state: retired

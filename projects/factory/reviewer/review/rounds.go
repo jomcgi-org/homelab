@@ -94,9 +94,6 @@ type roundFacts struct {
 
 // class is the Guard of review_rounds.tla. The switch order makes exactly
 // one class apply.
-//
-// invariant: HOME-1519-1
-// invariant: HOME-1519-2
 func (f *roundFacts) class(b Finding) string {
 	switch {
 	case !f.history:
@@ -157,8 +154,6 @@ func roundScope(since string, d *github.CommitComparison) *Scope {
 // GitHub at most once, for the diff since H1, and only when a finding needs
 // it. A re-review of the same head keeps that head's record, so a restart
 // or a reattach never counts the head twice.
-//
-// invariant: HOME-1519-3
 func (e *Engine) roundRecord(ctx context.Context, b *Binding, pr github.PullRequest, in *inputs, a *Assessment, l *slog.Logger) *RoundRecord {
 	head := pr.HeadSHA
 	if in.priorHead == head {

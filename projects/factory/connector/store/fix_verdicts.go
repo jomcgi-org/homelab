@@ -147,7 +147,6 @@ func RecordFix(ctx context.Context, tx *sql.Tx, r FixRecord) error {
 	return err
 }
 
-// invariant: HOME-1522-3
 // FixAdmission is a fingerprint's verdict history at filing time.
 type FixAdmission struct {
 	// Pending: a fix with this fingerprint has no verdict yet and was not

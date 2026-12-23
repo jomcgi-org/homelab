@@ -560,8 +560,6 @@ func (e *Engine) sessionSkip(ctx context.Context, p sessionMergePayload, is *its
 	return "", nil
 }
 
-// invariant: HOME-1572-1
-
 // deliverSessionMerge applies the merge rule to one (PR, issue) pair. It
 // reads the issue again on every attempt, so a guard that a person changes
 // before the move still holds.

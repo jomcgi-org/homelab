@@ -1,6 +1,3 @@
-// invariant: FACT-21
-// invariant: FACT-10
-// invariant: FACT-11
 package dispatch
 
 import (
@@ -1190,7 +1187,6 @@ func (e *Engine) deliveryDetail(ctx context.Context, repo string, number int) (*
 	return d, nil
 }
 
-// invariant: FACT-19
 func (e *Engine) checkDeliverySource(ctx context.Context, repo string, pr *github.PullRequest) error {
 	if strings.EqualFold(pr.Author, "jomcgi-factory[bot]") && strings.EqualFold(pr.HeadRepo, repo) {
 		return nil
@@ -1260,8 +1256,6 @@ func (e *Engine) commentOnStoppedPR(ctx context.Context, repo string, number int
 	}
 	return e.gh.PublishStopReview(ctx, repo, number, draft, body, before("/publish"))
 }
-
-// invariant: HOME-138-1
 
 // checkStoppedCreate keeps looking across empty reads and writer restarts.
 // Lock the work item so a new delegation cannot resume it midway through close.
@@ -1963,7 +1957,6 @@ func (e *Engine) applyReviewEvents(ctx context.Context, wi *store.WorkItem, b *B
 	for _, c := range cands {
 		ids = append(ids, c.ev.NodeID)
 	}
-	// invariant: HOME-109-1
 	seen, err := e.st.SeenEvents(ctx, ids, d.HeadSHA, wi.ReviewRounds < p.roundCap(wi), wi.RebaseRounds < p.MaxRebaseRounds)
 	if err != nil {
 		return false, err
@@ -2497,8 +2490,6 @@ func (e *Engine) recutPrompt(ctx context.Context, wi *store.WorkItem, b *Binding
 	return s.String(), nil
 }
 
-// invariant: HOME-756-3
-//
 // closeCapped closes the PR that StartRecut or JournalCapClose journaled,
 // before a re-cut session can push and before a stopped item is left. The
 // journal names the PR and head, so a retry after a lost response finds the
@@ -2669,8 +2660,6 @@ func (e *Engine) idleRound(ctx context.Context, wi *store.WorkItem, b *Binding, 
 		"kind", last.Trigger, "pr", pr.Number, "head", d.HeadSHA)
 	return nil
 }
-
-// invariant: HOME-1524-1
 
 // retryIdleRound starts a bounded retry of an idle round on this PR head. On
 // 2026-12-03 a push guard refused coder pushes for 12 hours, the coders
@@ -4636,8 +4625,6 @@ func deferredCheck(b *Binding, pr github.PullRequest, checks []github.CheckRun) 
 	}
 	return mergedReviewerCheck(&b.Review, &github.PullRequestDetail{PullRequest: pr}, own)
 }
-
-// invariant: HOME-640-1
 
 func (e *Engine) enqueueDeferred(ctx context.Context, tx *sql.Tx, b *Binding, workID int64, pr github.PullRequest, check *github.CheckRun) error {
 	if check == nil || strings.Contains(check.Summary, "<!-- factory-review:duplicate-head -->") {

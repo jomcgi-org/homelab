@@ -1,6 +1,3 @@
-// invariant: HOME-175-1
-// invariant: FACT-9
-// invariant: FACT-10
 // Package review is the factory reviewer's loop. It polls each binding's
 // open PRs into the base branch, keeps a `factory review` check run on every
 // head, sends each new head to the binding's kagent reviewer agent,
@@ -174,8 +171,6 @@ func capCandidate(b *Binding, pr github.PullRequest) bool {
 // wrote last, read with its editor in one query, on the head under review.
 // A body anyone else edited is capUnverified, and the review keeps the
 // normal verdict. A failed read returns "", so the poll can try again.
-//
-// invariant: HOME-756-1
 func (e *Engine) reviewCap(ctx context.Context, b *Binding, pr github.PullRequest, l *slog.Logger) string {
 	if !capCandidate(b, pr) {
 		return ""
@@ -912,7 +907,6 @@ func (e *Engine) tickBinding(ctx context.Context, b *Binding, snapshot *QueueSna
 			reviews[pr.Number] = nil
 			start = append(start, candidate{pr, run})
 		case trigger > 0:
-			// invariant: HOME-193-1
 			// Persist the consumed comment with the new check, so scheduling
 			// retries remain possible until a slot and check actually exist.
 			next := *run
@@ -1325,8 +1319,6 @@ func (e *Engine) readySince(ctx context.Context, b *Binding, pr github.PullReque
 // heads left low and medium heads with green CI unreviewed for hours.
 const DefaultStarveAfter = 45 * time.Minute
 
-// invariant: FACT-406
-// invariant: HOME-1728-1
 // prioritize orders starts by native issue priority, author priority,
 // eligible arrival, then PR number. A head that has waited StarveAfter goes
 // first, oldest wait first, so no priority can hold it back for ever.
@@ -1456,7 +1448,6 @@ func (e *Engine) reviewCheck(ctx context.Context, b *Binding, sha string) (*gith
 	return latest, nil
 }
 
-// invariant: FACT-302
 // Reasons serves the goal reasons API (HOME-302). It answers only from the
 // reviewer's own completed check on this head: the check's goal verdicts
 // must judge the head on the evidence digest it published, and a fresh read
@@ -2828,7 +2819,6 @@ type rootScan struct {
 	revisit      bool
 }
 
-// invariant: HOME-650-1
 // recoverRoots advances at most one page per open PR per poll. An empty
 // cursor on a recorded head marks its history as fully examined.
 func (e *Engine) recoverRoots(ctx context.Context, b *Binding, prs []github.PullRequest, complete bool) {

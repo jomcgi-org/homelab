@@ -67,8 +67,6 @@ func (e *Engine) mergedAwaitingActivation(ctx context.Context, r *store.Run, b *
 }
 
 // activationOnly applies the Start on merge rule to one started blocker.
-//
-// invariant: HOME-1741-1
 func (e *Engine) activationOnly(ctx context.Context, r *store.Run, b *Binding, blocker *itsaplan.Issue, states map[int64]string) (string, error) {
 	// The only open blockers are the connector's Activate follow-ups for
 	// this blocker. Any other open work, or none at all, keeps the hold.

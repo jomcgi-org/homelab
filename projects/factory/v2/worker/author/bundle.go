@@ -1,3 +1,5 @@
+// invariant: HOME-404-1
+
 package author
 
 import (

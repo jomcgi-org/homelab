@@ -55,8 +55,6 @@ type Escape struct {
 // by the delivery and the behaviour, so a scan that runs again after a
 // restart changes nothing. When two fixes share a behaviour, the earliest
 // fix wins, whatever order the scans find them in.
-//
-// invariant: HOME-1520-1
 func RecordEscapes(ctx context.Context, q Querier, node string, found []Escape, at time.Time) error {
 	for _, f := range found {
 		_, err := q.ExecContext(ctx, `INSERT INTO escaped_defect(node_id, behaviour, fix_sha, fixed_at, subject, paths, rule, found_at)
@@ -137,8 +135,6 @@ var escapeDefinitions = map[string]string{
 // from a filed proposal; a pending one is not yet a result. A candidate
 // lapses to unconfirmed only EscapeJudgeWindow after a snapshot first listed
 // it to the planner; shown is zero while no snapshot has listed it.
-//
-// invariant: HOME-1520-2
 func EscapeState(rule string, proposed bool, shown, now time.Time) string {
 	switch {
 	case rule != RuleCandidate:
@@ -336,8 +332,6 @@ func (s *Store) escapeMetrics(ctx context.Context, project string, now time.Time
 // escapeWeekComplete reports a week whose attribution is final: the week
 // and the 14-day window of its last possible merge are over, every merge
 // has a complete and full scan, and no candidate waits for judgment.
-//
-// invariant: HOME-1520-3
 func escapeWeekComplete(w *EscapeWeek, now time.Time) bool {
 	start, err := time.Parse(time.DateOnly, w.Week)
 	if err != nil {

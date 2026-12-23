@@ -888,7 +888,7 @@ describes them. HOME-2505 deleted the code that nothing named.
 | --- | --- | --- |
 | The connector and the reviewer: about 158,000 lines of Go with their tests. No live program imports about 145,000 of them | Invariants, TLA+ models, the state machine registry and CI name them | HOME-2506 |
 | Database logins, tracker keys, tokens and one namespace | No program uses them | HOME-2515 |
-| Five alert rules | Tests of the connector and the invariant `HOME-571-1` name them. They read metrics of v1, so they cannot fire | HOME-2513 |
+| Five alert rules | Tests of the connector name them. They read metrics of v1, so they cannot fire | HOME-2513 |
 | The database `factory_connector` | It holds the webhook facts of v2 and the history of v1. No program applies its migrations now | HOME-2533 |
 
 Comments in the code cite sections of that version, such as "Arbiter first on
