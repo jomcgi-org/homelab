@@ -75,7 +75,7 @@ Go symbol, and `pool_sweep_lint_test` checks that the symbols exist.
 [`tla-manifest.lock.json`](tla-manifest.lock.json) holds the hashes of the
 symbols that [`tla-manifest.toml`](tla-manifest.toml) anchors, and
 `pool_sweep_drift_test` prints each anchor that changed
-([procedure](../../../../../../../projects/factory/connector/specs/README.md#code-anchors)).
+([procedure](../../../../../../../bazel/tla/README.md#code-anchors)).
 
 ## Not modelled
 

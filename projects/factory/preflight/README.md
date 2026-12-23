@@ -14,7 +14,7 @@ Run from the repository root with Python 3.11 or later.
 ```bash
 export PYTHONPATH=projects/factory
 python3 -m preflight.surface_scan --scope //projects/factory/... --cache /tmp/surface.json --offline
-python3 -m preflight.preload_protocol --target projects/factory/connector/dispatch/liveness.go --offline
+python3 -m preflight.preload_protocol --target projects/factory/v2/artifacts/store/review.go --offline
 python3 -m preflight.fidelity_audit --base origin/main --head HEAD --offline
 ```
 

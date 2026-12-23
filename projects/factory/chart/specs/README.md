@@ -84,7 +84,7 @@ that started can take its next step.
 
 [`tla-manifest.toml`](tla-manifest.toml) maps each ID and each action to its
 symbol, and [`tla-manifest.lock.json`](tla-manifest.lock.json) holds the
-hashes ([procedure](../../connector/specs/README.md#code-anchors)).
+hashes ([procedure](../../../../bazel/tla/README.md#code-anchors)).
 
 | ID | Assumption | Code |
 | --- | --- | --- |

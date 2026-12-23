@@ -82,6 +82,13 @@ _SPEC = (
     "Next == x' = 1\nSafe == x = 0\n====\n"
 )
 _CFG = "INIT Init\nNEXT Next\nINVARIANT Safe\n"
+_BROKEN = {"work_item_writer.tla": _SPEC, "work_item_writer.cfg": _CFG}
+_CORRECT = {
+    "pool_sweep.tla": "---- MODULE pool_sweep ----\nEXTENDS SubstratePool\n"
+    "VARIABLE x\nInit == x = 0\nNext == x' = x\nSafe == x = 0\n====\n",
+    "pool_sweep.cfg": _CFG,
+    "SubstratePool.tla": "---- MODULE SubstratePool ----\n====\n",
+}
 
 
 def _blob(layout: Path, digest: str) -> Path:
@@ -234,6 +241,27 @@ def _require_landlock() -> None:
         pytest.skip("the verifier needs Landlock ABI 4, which this kernel lacks")
 
 
+def _verify(port: int, mode: str, config: str, blobs: dict[str, str]) -> dict:
+    """Send one request to the model server and return its receipt."""
+    request = {
+        "Head": "a" * 40,
+        "Mode": mode,
+        "Config": config,
+        "Input": "",
+        "Blobs": {
+            name: base64.b64encode(text.encode()).decode()
+            for name, text in blobs.items()
+        },
+    }
+    reply = urllib.request.urlopen(
+        urllib.request.Request(
+            f"http://127.0.0.1:{port}/", data=json.dumps(request).encode()
+        ),
+        timeout=240,
+    )
+    return json.loads(reply.read())
+
+
 def test_model_server_checks_a_spec_in_the_image(rootfs: Path) -> None:
     """The sidecar's command, end to end: HTTP request to checker receipt."""
     _require_landlock()
@@ -249,24 +277,7 @@ def test_model_server_checks_a_spec_in_the_image(rootfs: Path) -> None:
         if not line:
             server.kill()
             pytest.fail("model-server exited: " + server.communicate(timeout=30)[1])
-        port = int(line)
-        request = {
-            "Head": "a" * 40,
-            "Mode": "check",
-            "Config": "work_item_writer.cfg",
-            "Input": "",
-            "Blobs": {
-                "work_item_writer.tla": base64.b64encode(_SPEC.encode()).decode(),
-                "work_item_writer.cfg": base64.b64encode(_CFG.encode()).decode(),
-            },
-        }
-        reply = urllib.request.urlopen(
-            urllib.request.Request(
-                f"http://127.0.0.1:{port}/", data=json.dumps(request).encode()
-            ),
-            timeout=240,
-        )
-        receipt = json.loads(reply.read())
+        receipt = _verify(int(line), "check", "work_item_writer.cfg", _BROKEN)
     finally:
         server.kill()
         _, stderr = server.communicate(timeout=30)
@@ -283,7 +294,7 @@ def _check_deployment_pin(image: str, layout: Path) -> None:
     ), "deployment and canary verifier images differ"
 
 
-def test_deployed_reviewer_rejects_different_manifest(tmp_path: Path) -> None:
+def test_deployed_verifier_rejects_different_manifest(tmp_path: Path) -> None:
     """A stale canary image must block promotion even if its checker works."""
     digest = "sha256:" + "a" * 64
     (tmp_path / "index.json").write_text(
@@ -298,7 +309,8 @@ def test_deployed_reviewer_rejects_different_manifest(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif("DEPLOY_VALUES" not in os.environ, reason="deployment target only")
-def test_deployed_reviewer(rootfs: Path) -> None:
+def test_deployed_verifier(rootfs: Path) -> None:
+    """The image that review-apply runs completes both checks of a correct spec."""
     import yaml
 
     layout = Path(os.environ["IMAGE_LAYOUT"])
@@ -313,18 +325,12 @@ def test_deployed_reviewer(rootfs: Path) -> None:
     ) as server:
         try:
             port = int(server.stdout.readline())
-            run = subprocess.run(
-                [
-                    str(Path(os.environ["REVIEW_TEST"]).resolve()),
-                    "-test.run=^TestDeployedModelVerifier$",
-                    "-test.v",
-                ],
-                env={**os.environ, "CANARY_MODEL_SERVER": f"http://127.0.0.1:{port}"},
-                stdout=subprocess.PIPE,
-                text=True,
-                timeout=90,
-            )
-            assert run.returncode == 0, run.stdout
-            assert "--- PASS: TestDeployedModelVerifier (" in run.stdout, run.stdout
+            for mode in ("check", "simulate"):
+                assert _verify(port, mode, "pool_sweep.cfg", _CORRECT) == {
+                    "head": "a" * 40,
+                    "mode": mode,
+                    "config": "pool_sweep.cfg",
+                    "status": "complete",
+                }
         finally:
             server.kill()

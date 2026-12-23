@@ -80,3 +80,13 @@ filegroup(
     ),
     visibility = ["//projects/factory/chart:__pkg__"],
 )
+
+# The preflight audit parses this package in its own test.
+filegroup(
+    name = "fidelity_fixtures",
+    srcs = [
+        "BUILD",
+        ":model_inputs",
+    ],
+    visibility = ["//projects/factory/preflight:__pkg__"],
+)

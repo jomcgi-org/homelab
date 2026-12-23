@@ -4,10 +4,10 @@ load("@rules_oci//oci:defs.bzl", "oci_image", "oci_push")
 load("//bazel/tools/oci:providers.bzl", "oci_image_info")
 load("//bazel/tools/pytest:defs.bzl", "py_test")
 
-# The reviewer's model-verifier sidecar image (HOME-1384): Ubuntu (glibc),
+# The model-verifier sidecar image of review-apply (HOME-1384): Ubuntu (glibc),
 # the toolchain's CPython at /opt/python, and the model layer (everystate,
 # model-server, factory-model). The Codex harness image has no python3, so
-# the sidecar cannot run from it. The chart value reviewer.modelVerifierImage
+# the sidecar cannot run from it. The chart value v2.review.modelVerifierImage
 # selects this image.
 # gazelle:ignore
 
@@ -87,17 +87,15 @@ py_test(
     srcs = ["model_image_test.py"],
     args = [
         "-k",
-        "test_deployed_reviewer",
+        "test_deployed_verifier",
     ],
     data = [
         "//projects/factory/deploy:deploy_values",
-        "//projects/factory/reviewer/review:review_test",
         "@review_model_canary",
     ],
     env = {
         "DEPLOY_VALUES": "$(rootpath //projects/factory/deploy:deploy_values)",
         "IMAGE_LAYOUT": "$(rootpath @review_model_canary)",
-        "REVIEW_TEST": "$(rootpath //projects/factory/reviewer/review:review_test)",
     },
     target_compatible_with = [
         "@platforms//os:linux",

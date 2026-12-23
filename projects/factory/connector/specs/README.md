@@ -313,63 +313,9 @@ action, or when the witness or the broken configs are missing.
 ## Code anchors
 
 [`tla-manifest.toml`](tla-manifest.toml) names the Go symbol for each model
-action, and for the assumptions T1, T2 and D1.
-`work_item_writer_lint_test` fails when an anchored symbol does not exist.
-
-`tla-manifest.lock.json` holds two hashes for each anchor: the symbol's
-body, and the bodies of the functions it calls in its own package.
-[`drift.py`](../../../../bazel/tla/drift.py) documents the hash rules.
-Comments and white space do not change a hash.
-
-```mermaid
-flowchart LR
-  M[tla-manifest.toml] -->|drift.py lock| L[tla-manifest.lock.json]
-  G[anchored Go code] -->|drift.py lock| L
-  L -->|drift.py check| T[work_item_writer_drift_test]
-  G -->|drift.py check| T
-```
-
-`work_item_writer_drift_test` compares the lock with the code and prints
-each anchor that changed. It is in observe mode and passes. When it prints
-a drift:
-
-1. Read the changed Go code against the model. Change the model and the
-   replay traces if the protocol changed.
-2. Write the lock again and commit it:
-
-   ```sh
-   bazel run //bazel/tla:drift -- lock
-   # or, with Python 3.11 or later and no Bazel:
-   python3 bazel/tla/drift.py lock
-   ```
-
-`drift.py pr-drift --base <sha> --head <sha>` prints the changed anchors
-between two commits as JSON. Each anchor has a `change`: `body`, `callee`,
-`missing`, `anchor-removed` or `manifest-removed`. The file doc of
-`drift.py` defines them.
-
-The hash follows a call into the same Go package only. A store method that
-the engine calls, and each constant the model depends on, needs its own
-anchor.
-
-To anchor a new spec, write a `tla-manifest.toml` beside it
-([schema](../../../../bazel/tla/manifest.py)), run the `lock` command, and add
-`manifest`, `anchored_srcs` and a `tla_drift_test`
-([drift.bzl](../../../../bazel/tla/drift.bzl)) to its BUILD file, as
-[BUILD](BUILD) does here.
-
-The shared Linux x64 binary is everystate 0.4.6, pinned by SHA-256 in
-[repositories.bzl](../../../../bazel/tla/repositories.bzl). To replay a
-simulation from the repository root, repeat the command with the same seed,
-config, depth and behavior count:
-
-```sh
-bazel build @everystate_linux_amd64//:everystate
-checker=$(bazel info execution_root)/$(bazel cquery --output=files @everystate_linux_amd64//:everystate)
-"$checker" -simulate num=100 -seed 42 -depth 100 -json \
-  -config projects/factory/connector/specs/work_item_writer.cfg \
-  projects/factory/connector/specs/work_item_writer.tla
-```
+action, and for the assumptions T1, T2 and D1. The
+[TLA+ page](../../../../bazel/tla/README.md#code-anchors) has the procedure for
+the anchors.
 
 ## Replaying a counterexample in Go
 
