@@ -226,7 +226,7 @@ After the mirror runs:
 ## Validation
 
 ```bash
-bb remote test --config=ci //projects/factory-public/...
+ci test -- //projects/factory-public/...
 ```
 
 `chart:public_test` renders the chart and checks the `buckets:` entries, the

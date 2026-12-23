@@ -68,9 +68,9 @@ CI runs a failed test a second time (`--flaky_test_attempts=2` in
 
 ## Reproduce locally
 
-`ci test` runs the affected subset on one hosted Linux runner using the same
-test flags as PR CI. Use the explicit target escape hatch to reproduce the full
-merge-queue test:
+`ci test` runs the affected subset on one hosted Linux runner with the runner
+image and test flags of PR CI. Use the explicit target escape hatch to reproduce
+the full merge-queue test:
 
 ```bash
 ci test -- //...

@@ -164,6 +164,36 @@ else
 	fail "buildbuddy_pr_checks_runner_shape" "pr-checks must declare timeout 2h and git_fetch_depth 0"
 fi
 
+pr_checks_image="$(sed -n 's/^    container_image: "\(.*\)"$/\1/p' <<<"$pr_checks_shape")"
+
+# Compare the runner image in a bb argument log with the image of pr-checks.
+# BuildBuddy resolves an alias for workflows only (resolveImageAliases in its
+# workflow service), so the image of each alias stands here.
+check_image_parity() {
+	local want="" got
+	case "$pr_checks_image" in
+	ubuntu-24.04) want="docker://gcr.io/flame-public/rbe-ubuntu24-04:latest" ;;
+	docker://*) want="$pr_checks_image" ;;
+	"")
+		echo "buildbuddy.yaml pr-checks declares no container_image (parse failure, or the key was removed)" >&2
+		return 1
+		;;
+	*)
+		echo "buildbuddy.yaml pr-checks declares container_image '$pr_checks_image', which this test has no image for: add it here and in runner-resources.env" >&2
+		return 1
+		;;
+	esac
+	got="$(sed -n 's/^--container_image=//p' "$1")"
+	if [[ -z "$got" ]]; then
+		echo "ci cmd_test passes no --container_image, so bb remote uses its own default and not $want" >&2
+		return 1
+	fi
+	if [[ "$got" != "$want" ]]; then
+		echo "ci cmd_test passes --container_image=$got, but buildbuddy.yaml pr-checks runs on $want" >&2
+		return 1
+	fi
+}
+
 if grep -Fq '[ -n "${GIT_BRANCH:-}" ]' <<<"$pr_checks_shape" &&
 	grep -Fq '[ "${GIT_BRANCH:-}" = "${GIT_REPO_DEFAULT_BRANCH:-}" ]' <<<"$pr_checks_shape" &&
 	grep -Fq '[ "${GIT_PR_NUMBER:-0}" = "0" ]' <<<"$pr_checks_shape"; then
@@ -636,6 +666,35 @@ else
 	fail "unknown_yaml_resource_control" "missing unmapped-key diagnostic"
 fi
 resource_requests="$saved_requests"
+
+if check_image_parity "$TMP/green_run_passes.bb.log"; then
+	pass "buildbuddy_image_parity_runtime"
+else
+	fail "buildbuddy_image_parity_runtime" "ci test must use the runner image of pr-checks"
+fi
+# Each control breaks one side of the comparison and expects its own message.
+run_image_control() {
+	local name="$1" log="$2" want="$3"
+	local pr_checks_image="$4"
+	if check_image_parity "$log" >"$TMP/$name.out" 2>&1; then
+		fail "$name" "drift passed"
+	elif grep -qF -- "$want" "$TMP/$name.out"; then
+		pass "$name"
+	else
+		fail "$name" "missing specific diagnostic: $(<"$TMP/$name.out")"
+	fi
+}
+sed 's/^\(--container_image=.*\)24-04/\122-04/' "$TMP/green_run_passes.bb.log" >"$TMP/wrong-image"
+sed '/^--container_image=/d' "$TMP/green_run_passes.bb.log" >"$TMP/no-image"
+run_image_control "image_mismatch_control" "$TMP/wrong-image" \
+	"passes --container_image=docker://gcr.io/flame-public/rbe-ubuntu22-04:latest" "$pr_checks_image"
+run_image_control "image_missing_control" "$TMP/no-image" "passes no --container_image" "$pr_checks_image"
+run_image_control "image_yaml_change_control" "$TMP/green_run_passes.bb.log" \
+	"pr-checks runs on docker://example.invalid/runner:1" "docker://example.invalid/runner:1"
+run_image_control "image_yaml_alias_control" "$TMP/green_run_passes.bb.log" \
+	"declares container_image 'ubuntu-26.04'" "ubuntu-26.04"
+run_image_control "image_yaml_removed_control" "$TMP/green_run_passes.bb.log" "declares no container_image" ""
+
 run_behavioral_case "singular_green_passes" "$TMP/singular_green_run" 0 0
 run_behavioral_case "no_affected_targets_passes" "$TMP/no_affected_targets" 0 0
 run_behavioral_case "action_failed_caught" "$TMP/action_failed" 0 1
@@ -686,7 +745,8 @@ if (cd "$FAKE_ROOT" && HOME="$TMP/explicit-home" XDG_CACHE_HOME="$TMP/explicit-c
 	"$CI" test -- //projects/example:test >"$explicit_output" 2>&1) &&
 	grep -qF -- "--script=" "$TMP/explicit.bb.log" &&
 	grep -qF "./bazel/sync/sync-all.sh" "$TMP/explicit.bb.log" &&
-	grep -qF "bazel test //projects/example:test --config=ci" "$TMP/explicit.bb.log"; then
+	grep -qF "bazel test //projects/example:test --config=ci" "$TMP/explicit.bb.log" &&
+	check_image_parity "$TMP/explicit.bb.log"; then
 	pass "explicit_target_override"
 else
 	fail "explicit_target_override" "args=$(tr '\n' ' ' <"$TMP/explicit.bb.log")"

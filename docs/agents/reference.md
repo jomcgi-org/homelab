@@ -20,8 +20,10 @@ helm template <rel> projects/<svc>/chart/ -f projects/<svc>/deploy/values.yaml
 `python`, `pnpm`, `node` and the formatters on PATH.
 
 - Use `ci`, not bare `bazel` or `bazelisk`: a Mac has no matching remote
-  executors. `bb remote` is allowed. Targeted `pytest` on pure-Python files
-  you edited is fine as an advisory check.
+  executors. `bb remote` is allowed, but a direct call gets neither the runner
+  image of PR CI nor the generated BUILD files: for tests, use
+  `ci test -- //pkg:target`. Targeted `pytest` on pure-Python files you edited
+  is fine as an advisory check.
 - **Never pipe `ci` or `bb remote` output into a filter or discard it.** Run
   unpiped or `| tee` to a file. `ci test` has exited 0 without running
   anything (#4118): judge a run by its `Executed N out of M tests` line.
