@@ -73,13 +73,14 @@ const hourlyHorizon = 48 * time.Hour
 // Dataset is one consistent pair of snapshots plus its spatial index.
 type Dataset struct {
 	Sites []Site
-	// FetchedAt is the newest MET Norway fetch time across the snapshot.
+	// FetchedAt is the age that the writer gives the snapshot. Many sites can be
+	// newer, so it sets no horizon.
 	FetchedAt time.Time
-	// HourlyUntil is how far the hourly forecast is known to reach: FetchedAt
-	// plus hourlyHorizon. MET Norway is hourly for about two and a half days
-	// and 6-hourly after, and the stars job keeps the 6-hourly tail, so a
-	// listed hour says nothing about the horizon: nights past it are sampled
-	// too thinly to judge.
+	// HourlyUntil is how far the hourly forecast is known to reach: the newest
+	// fetch of a site plus hourlyHorizon. MET Norway is hourly for about two
+	// and a half days and 6-hourly after, and the stars job keeps the 6-hourly
+	// tail, so a listed hour says nothing about the horizon: nights past it are
+	// sampled too thinly to judge.
 	HourlyUntil time.Time
 	// Darkness is the snapshot-wide mode: astronomical, twilight or none.
 	Darkness string
@@ -188,6 +189,9 @@ func Parse(sitesJSON, historyJSON []byte, version string) (*Dataset, error) {
 				return nil, fmt.Errorf("stars: site %s forecast_fetched_at: %w", raw.ID, err)
 			}
 			site.ForecastFetchedAt = t.UTC()
+			if until := site.ForecastFetchedAt.Add(hourlyHorizon); until.After(ds.HourlyUntil) {
+				ds.HourlyUntil = until
+			}
 		}
 		for _, h := range raw.ClearHours {
 			if h.Unix <= 0 {
@@ -223,9 +227,6 @@ func Parse(sitesJSON, historyJSON []byte, version string) (*Dataset, error) {
 		ds.Sites = append(ds.Sites, site)
 	}
 	ds.index = newGrid(ds.Sites)
-	if !ds.FetchedAt.IsZero() {
-		ds.HourlyUntil = ds.FetchedAt.Add(hourlyHorizon)
-	}
 	return ds, nil
 }
 

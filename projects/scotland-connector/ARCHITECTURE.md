@@ -332,9 +332,11 @@ rather than sorting every candidate.
 
 The stars job keeps MET Norway's 6-hourly tail as well as the hourly steps,
 so a listed hour says nothing about how far the hourly forecast reaches: the
-stars dataset horizon is the newest fetch plus 48 hours, never extended by
-listed hours. Each site's coverage stops at the earlier of that horizon and
-its own `forecast_fetched_at` plus 48 hours.
+stars dataset horizon is the newest fetch of a site plus 48 hours, never
+extended by listed hours. Each site's coverage stops at its own
+`forecast_fetched_at` plus 48 hours. The snapshot's `fetched_at` is only its age:
+the newest time that at least half of the sites reach. It sets no horizon,
+because about half of the sites are newer.
 Distances use a mid-latitude equirectangular approximation with
 precomputed cosines, which within the 100 km cap is well under 0.1 km from
 haversine. Over a grid three times the real site density and 3000 walks
