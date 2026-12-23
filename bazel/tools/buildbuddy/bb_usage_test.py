@@ -1,3 +1,8 @@
+import argparse
+import datetime
+import json
+
+import bb_usage
 import pytest
 
 from bb_usage import (
@@ -327,8 +332,6 @@ def test_render_concentration_and_outlier():
 def test_discover_repo_normalises_and_falls_back(monkeypatch):
     import subprocess
 
-    import bb_usage
-
     def fake(_cmd, **_kwargs):
         return fake.value
 
@@ -357,3 +360,103 @@ def test_discover_repo_normalises_and_falls_back(monkeypatch):
 
     monkeypatch.setattr(bb_usage.subprocess, "check_output", missing)
     assert _discover_repo() == bb_usage._FALLBACK_REPO
+
+
+@pytest.fixture
+def fixed_now(monkeypatch):
+    now = datetime.datetime(2026, 12, 23, 4, 30, 15, tzinfo=datetime.timezone.utc)
+    monkeypatch.setattr(bb_usage, "_now", lambda: now)
+
+
+def test_query_window(fixed_now):
+    assert bb_usage._query("", 7) == {
+        "updated_after": "2026-12-16T04:30:15Z",
+        "updated_before": "2026-12-23T04:30:15Z",
+    }
+    end = bb_usage._until_date("2026-12-13")
+    assert bb_usage._query("https://example.com/repo", 7, end) == {
+        "repo_url": "https://example.com/repo",
+        "updated_after": "2026-12-06T00:00:00Z",
+        "updated_before": "2026-12-13T00:00:00Z",
+    }
+
+
+@pytest.mark.parametrize("value", ["2026-12-24", "13.12.2026", ""])
+def test_until_refuses_a_bad_or_future_date(fixed_now, value):
+    with pytest.raises(argparse.ArgumentTypeError):
+        bb_usage._until_date(value)
+
+
+def test_snapshot_path_does_not_overwrite(tmp_path):
+    end = datetime.datetime(2026, 12, 13, tzinfo=datetime.timezone.utc)
+    for name in ("2026-12-13.json", "2026-12-13-2.json", "2026-12-13-3.json"):
+        path = bb_usage._snapshot_path(tmp_path, end)
+        assert path == tmp_path / name
+        path.touch()
+
+
+@pytest.fixture
+def api(monkeypatch, fixed_now):
+    """Serve two pages of invocations, and record each query."""
+    pages = [
+        {
+            "invocation": [
+                {
+                    "id": {"invocationId": "a"},
+                    "role": "CI_RUNNER",
+                    "command": "workflow run",
+                    "pattern": ["pr-checks"],
+                    "branchName": "main",
+                    "success": True,
+                    "cacheStats": {"totalDownloadSizeBytes": "300"},
+                    "consoleBuffer": "not read",
+                }
+            ],
+            "nextPageToken": "2",
+        },
+        {"invocation": [{"id": {"invocationId": "b"}, "acl": {"groupId": "GR1"}}]},
+    ]
+    queries = []
+
+    def post(path, api_key, body):
+        queries.append(body["query"])
+        if path.endswith("GetTrend"):
+            return {}
+        return pages[1 if body.get("page_token") else 0]
+
+    monkeypatch.setattr(bb_usage, "_post_json", post)
+    monkeypatch.setenv("BUILDBUDDY_API_KEY", "key")
+    return queries
+
+
+def test_search_keeps_only_the_read_fields(api):
+    invocations, truncated = bb_usage._search("key", "GR1", {}, 100)
+    assert truncated is False
+    assert [sorted(inv) for inv in invocations] == [
+        ["branchName", "cacheStats", "command", "id", "pattern", "role", "success"],
+        ["id"],
+    ]
+    assert bb_usage._search("key", "GR1", {}, 1)[1] is True
+
+
+@pytest.mark.parametrize("command", ["snapshot", "trend", "outliers"])
+def test_every_measurement_ends_at_until(api, tmp_path, command):
+    argv = [command, "--days", "7", "--until", "2026-12-13", "--group-id", "GR1"]
+    if command == "snapshot":
+        argv += ["--out-dir", str(tmp_path)]
+    assert bb_usage.main([*argv, "--repo", ""]) == 0
+    window = {
+        "updated_after": "2026-12-06T00:00:00Z",
+        "updated_before": "2026-12-13T00:00:00Z",
+    }
+    assert api and all(query == window for query in api)
+    if command == "snapshot":
+        snapshot = json.loads((tmp_path / "2026-12-13.json").read_text())
+        assert snapshot["window"] == {
+            "days": 7.0,
+            "after": "2026-12-06T00:00:00Z",
+            "before": "2026-12-13T00:00:00Z",
+        }
+        assert snapshot["captured_at"] == "2026-12-23T04:30:15Z"
+        assert snapshot["totals"]["download_bytes"] == 300
+        assert snapshot["totals"]["invocations"] == 2
