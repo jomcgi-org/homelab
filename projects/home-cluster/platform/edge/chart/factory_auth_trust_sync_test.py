@@ -255,7 +255,18 @@ def test_sync_cluster_trust_bundle_noop_when_current():
     assert client.calls == [("GET", item, None, (404,))]
 
 
-def test_sync_trust_end_to_end():
+@pytest.mark.parametrize(
+    "served,bundle",
+    [
+        ((404, None), SAMPLE_CA),
+        ((200, {"data": {}}), SAMPLE_CA),
+        ((200, {"data": {"ca.crt": _b64(SAMPLE_CA)}}), SAMPLE_CA),
+        # A new CA. The served certificate still has the signature of the old one.
+        ((200, {"data": {"ca.crt": _b64(UPDATED_CA)}}), SAMPLE_CA + UPDATED_CA),
+    ],
+    ids=["no Secret", "no certificate", "one CA", "two CAs"],
+)
+def test_sync_trust_end_to_end(served, bundle):
     clock = FakeClock()
     client = FakeClient(
         [
@@ -266,6 +277,7 @@ def test_sync_trust_end_to_end():
                     "data": {"ca.crt": _b64(SAMPLE_CA)},
                 },
             ),
+            served,
             (200, {"metadata": {"name": "factory-auth-internal-ca"}}),
             (200, {"metadata": {"name": "factory-auth-internal-ca"}}),
             (404, None),
@@ -274,10 +286,14 @@ def test_sync_trust_end_to_end():
     )
     assert (
         SYNC.sync_trust(client, "edge", monotonic=clock.monotonic, sleep=clock.sleep)
-        == SAMPLE_CA
+        == bundle
     )
+    _, configmap, _, trust_bundle = client.calls[2:]
+    assert configmap[2]["data"] == {"ca.crt": bundle}
+    assert trust_bundle[2]["spec"] == {"trustBundle": bundle}
     assert [(m, p) for m, p, _, _ in client.calls] == [
         ("GET", "/api/v1/namespaces/edge/secrets/factory-auth-internal-ca"),
+        ("GET", "/api/v1/namespaces/edge/secrets/factory-auth-internal-tls"),
         ("GET", "/api/v1/namespaces/edge/configmaps/factory-auth-internal-ca"),
         ("PUT", "/api/v1/namespaces/edge/configmaps/factory-auth-internal-ca"),
         (

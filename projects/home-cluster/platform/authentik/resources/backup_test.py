@@ -127,10 +127,24 @@ def test_backup_key_is_scoped_and_preserved():
     )
 
 
+@pytest.mark.parametrize(
+    "name,seconds", [("backup-key-wait.yaml", 1800), ("secret-init.yaml", 3600)]
+)
+def test_setup_job_is_a_hook_that_ends(name, seconds):
+    # Argo CD cannot compare a changed Job that is not a hook, and the failed
+    # comparison stops every sync.
+    (job,) = [d for d in read(f"authentik/resources/{name}") if d["kind"] == "Job"]
+    assert job["metadata"]["annotations"] == {
+        "argocd.argoproj.io/sync-wave": "-1",
+        "argocd.argoproj.io/hook": "Sync",
+        "argocd.argoproj.io/hook-delete-policy": "BeforeHookCreation",
+    }
+    # Without a deadline, a pod that cannot start holds the sync open.
+    assert job["spec"]["activeDeadlineSeconds"] == seconds
+
+
 def test_cluster_waits_for_all_backup_credentials():
     job = read("authentik/resources/backup-key-wait.yaml")[0]
-    assert job["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"] == "-1"
-    assert job["spec"]["activeDeadlineSeconds"] == 1800
     pod = job["spec"]["template"]["spec"]
     assert pod["automountServiceAccountToken"] is False
     references = {
