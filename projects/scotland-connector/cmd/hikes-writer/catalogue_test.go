@@ -9,6 +9,8 @@ import (
 	"log"
 	"maps"
 	"math/rand/v2"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"reflect"
 	"slices"
@@ -364,7 +366,7 @@ func TestCrawlKnowsAnIncompleteList(t *testing.T) {
 			}
 			if strings.HasSuffix(address, tc.failing) {
 				if tc.page == "" {
-					return errors.New("HTTP 502")
+					return httpStatus(http.StatusBadGateway)
 				}
 				page = tc.page
 			}
@@ -419,5 +421,98 @@ func TestCrawlFollowsAPageToItsNewAddress(t *testing.T) {
 	got := urlsAndIDs(data.Walks)
 	if len(data.Walks) != 3 || len(got[old]) != 0 || len(got[moved]) != 1 {
 		t.Fatalf("the snapshot has %v", got)
+	}
+}
+
+func TestCrawlStopsWhenRefused(t *testing.T) {
+	const routes, served = 40, 25
+	for _, tc := range []struct {
+		status int
+		stop   bool
+	}{
+		{http.StatusForbidden, true},
+		{http.StatusTooManyRequests, true},
+		{http.StatusNotFound, false},
+		{http.StatusBadGateway, false},
+	} {
+		body := siteFixture(routes)
+		requests := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if requests++; requests > 3+served {
+				w.WriteHeader(tc.status)
+				return
+			}
+			io.WriteString(w, body("https://www.walkhighlands.co.uk"+r.URL.Path))
+		}))
+		_, err := crawlCatalogue(func(address string, consume func(io.Reader) error) error {
+			return fetch(srv.URL+strings.TrimPrefix(address, "https://www.walkhighlands.co.uk"), consume)
+		}, 0)
+		srv.Close()
+		if (err != nil) != tc.stop {
+			t.Errorf("HTTP %d: error %v, want a stop %v", tc.status, err, tc.stop)
+		}
+		want := 3 + routes
+		if tc.stop {
+			want = 3 + served + 5
+			if !errors.Is(err, httpStatus(tc.status)) {
+				t.Errorf("HTTP %d: error %v does not name the status", tc.status, err)
+			}
+		}
+		if requests != want {
+			t.Errorf("HTTP %d: %d requests, want %d", tc.status, requests, want)
+		}
+	}
+}
+
+// A rate limit of 100 delays ends during the waits after the first refusals.
+func TestCrawlOutlastsARateLimit(t *testing.T) {
+	const delay = time.Millisecond
+	body, requests := siteFixture(20), 0
+	var until time.Time
+	got, err := crawlCatalogue(func(address string, consume func(io.Reader) error) error {
+		if requests++; requests == 10 {
+			until = time.Now().Add(100 * delay)
+		}
+		if time.Now().Before(until) {
+			return httpStatus(http.StatusTooManyRequests)
+		}
+		return consume(strings.NewReader(body(address)))
+	}, delay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requests != 23 || len(got.routes) < 23-3-refusalLimit {
+		t.Fatalf("%d requests gave %d routes", requests, len(got.routes))
+	}
+}
+
+func TestScatteredRefusalsDoNotStopTheCrawl(t *testing.T) {
+	body, page := siteFixture(40), 0
+	got, err := crawlCatalogue(func(address string, consume func(io.Reader) error) error {
+		if page++; page > 3 && page%refusalLimit != 0 && page%2 == 0 {
+			return httpStatus(http.StatusForbidden)
+		}
+		return consume(strings.NewReader(body(address)))
+	}, 0)
+	if err != nil || len(got.routes) < 20 {
+		t.Fatalf("got %d routes, error %v", len(got.routes), err)
+	}
+}
+
+func TestRouteHours(t *testing.T) {
+	for text, want := range map[string]float64{
+		"3 - 3½ hours":        3.5,
+		"3 to 3.5 hours":      3.5,
+		"45 minutes":          0.75,
+		"1 hour 30 minutes":   1.5,
+		"1 day":               8,
+		"2 days":              48, // two days with a night, so no single day holds it
+		"1½ days":             36,
+		"6 - 8 hours / 1 day": 8,
+		"":                    0,
+	} {
+		if got := hours(text); got != want {
+			t.Errorf("hours(%q) = %v, want %v", text, got, want)
+		}
 	}
 }

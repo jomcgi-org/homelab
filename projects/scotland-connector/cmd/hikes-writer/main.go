@@ -39,6 +39,11 @@ type manifest struct {
 
 var client = &http.Client{Timeout: 30 * time.Second}
 
+// httpStatus is an answer other than 200.
+type httpStatus int
+
+func (status httpStatus) Error() string { return fmt.Sprintf("HTTP %d", int(status)) }
+
 func fetch(url string, consume func(io.Reader) error) error {
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
@@ -51,7 +56,7 @@ func fetch(url string, consume func(io.Reader) error) error {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return fmt.Errorf("HTTP %d", res.StatusCode)
+		return httpStatus(res.StatusCode)
 	}
 	return consume(io.LimitReader(res.Body, 16<<20))
 }

@@ -79,7 +79,10 @@ bucket hikes without the writer lock: a manifest names an immutable payload. */}
 {{- end }}
 {{- $workload := dict "writablePaths" (list (dict "name" "tmp" "mountPath" "/tmp" "sizeLimit" "128Mi")) "schedule" $schedule "args" (list $mode) "env" $env "resources" $resources "network" (dict "egress" $egress) }}
 {{- if eq $mode "catalogue" }}
+{{- /* One retry, for a lost pod or a store outage. A site that refused the
+first crawl gets one request from the second. */}}
 {{- $_ := set $workload "activeDeadlineSeconds" $.Values.catalogueDeadlineSeconds }}
+{{- $_ := set $workload "backoffLimit" 1 }}
 {{- end }}
 {{- $_ := set $writers (printf "hikes-%s" $mode) (include "factory-library.cronjob" (dict "root" $ "name" (printf "hikes-%s" $mode) "workload" $workload)) }}
 {{- end }}

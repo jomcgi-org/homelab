@@ -103,6 +103,8 @@ def test_writer_schedules_and_credentials():
     assert crons["hikes-refresh"]["spec"]["schedule"] == "40 1-23/2 * * *"
     assert crons["hikes-prune"]["spec"]["schedule"] == "10 * * * *"
     assert crons["hikes-catalogue"]["spec"]["schedule"] == "45 5 1 * *"
+    # A crawl that WalkHighlands refused must not repeat three times.
+    assert crons["hikes-catalogue"]["spec"]["jobTemplate"]["spec"]["backoffLimit"] == 1
     for mode in ("catalogue", "refresh", "prune"):
         container = pod_of(crons[f"hikes-{mode}"])["containers"][0]
         assert any(
