@@ -366,17 +366,31 @@ func TestCampaignSessionsRedactsAndCaps(t *testing.T) {
 	for range MaxSessionLimit {
 		big.rows = append(big.rows, sessionRow(strings.Repeat("é", 5000), "2026-12-01T19:00:00Z", nil))
 	}
-	text, isError, raw = callCampaignSessions(t, campaignHandler(t, big), `{"limit":200}`)
-	const marker = "\n[truncated at 49152 bytes: narrow the filter or limit]"
-	body, cut := strings.CutSuffix(text, marker)
-	if isError || !cut || len(body) > DefaultMaxResponse || !utf8.ValidString(body) {
-		t.Errorf("cap: isError %v, marker %v, %d bytes, valid UTF-8 %v", isError, cut, len(body), utf8.ValidString(body))
+	text, isError, _ = callCampaignSessions(t, campaignHandler(t, big), `{"limit":200}`)
+	var got CampaignSessionsResult
+	if err := json.Unmarshal([]byte(text), &got); err != nil || isError {
+		t.Fatalf("isError %v, error = %v", isError, err)
 	}
-	if bytes.Contains(raw, []byte("structuredContent")) {
-		t.Error("an answer above the cap still has structuredContent")
+	if n := len(got.Sessions); n == 0 || n == MaxSessionLimit || got.Returned != n || !got.Truncated {
+		t.Errorf("cap: %d sessions, returned %d, truncated %v", n, got.Returned, got.Truncated)
+	}
+	if spare := DefaultMaxResponse - len(text); spare < 0 || spare > 500 {
+		t.Errorf("text has %d bytes, want just below %d", len(text), DefaultMaxResponse)
 	}
 	if strings.Contains(text, strings.Repeat("é", 201)) {
 		t.Error("the query does not bound the length of a campaign name")
+	}
+}
+
+func TestCampaignSessionsThatJSONCannotEncode(t *testing.T) {
+	h := campaignHandler(t, &viewDB{rows: [][]driver.Value{{"Harbour", time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC), nil, privateNote}}})
+	var logs bytes.Buffer
+	h.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	if text, isError, _ := callCampaignSessions(t, h, `{}`); !isError || text != "Backend error; try again." {
+		t.Errorf("answer = %q (isError %v)", text, isError)
+	}
+	if !strings.Contains(logs.String(), `level=ERROR msg="tool failed"`) || strings.Contains(logs.String(), "tool ok") {
+		t.Errorf("log = %s", logs.String())
 	}
 }
 

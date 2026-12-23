@@ -82,6 +82,13 @@ type CampaignSessionsResult struct {
 	Truncated bool              `json:"truncated"`
 }
 
+func (r CampaignSessionsResult) keep(n int) any {
+	r.Truncated = r.Truncated || len(r.Sessions) > n
+	r.Sessions = firstRows(r.Sessions, n)
+	r.Returned = len(r.Sessions)
+	return r
+}
+
 // Sessions returns the matching sessions, newest first. The query runs in a
 // read-only transaction with a statement timeout.
 func (c *CampaignReader) Sessions(ctx context.Context, args CampaignSessionsArgs) (CampaignSessionsResult, error) {
@@ -146,5 +153,5 @@ func (c *CampaignReader) Sessions(ctx context.Context, args CampaignSessionsArgs
 	if truncated {
 		sessions = sessions[:limit]
 	}
-	return CampaignSessionsResult{Sessions: sessions, Returned: len(sessions), Truncated: truncated}, nil
+	return CampaignSessionsResult{Sessions: sessions, Truncated: truncated}, nil
 }
