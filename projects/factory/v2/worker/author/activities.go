@@ -108,9 +108,11 @@ func (a *AuthorApplyActivities) StageAuthorInputs(ctx context.Context, in StageA
 	var issueDetail *IssueDetail
 	if a.Tracker != nil && in.IssueID > 0 {
 		if reader, ok := a.Tracker.(IssueReader); ok {
-			if detail, err := reader.GetIssueDetail(ctx, in.IssueID); err == nil {
-				issueDetail = detail
+			detail, err := reader.GetIssueDetail(ctx, in.IssueID)
+			if err != nil {
+				return StageAuthorInputsResult{}, fmt.Errorf("read %s: %w", in.IssueKey, err)
 			}
+			issueDetail = detail
 		}
 	}
 
@@ -121,22 +123,38 @@ func (a *AuthorApplyActivities) StageAuthorInputs(ctx context.Context, in StageA
 	// Stage base.bundle whenever a local mirror or GitHub token source is available
 	// so turn-agent hydrates the exact base commit (and InspectAuthorTurn/Publish
 	// can verify patch.bundle without a local mirror).
+	//
+	// factory-artifacts refuses other bytes under a name that it has. A second
+	// bundle has other bytes, because main moves and git packs it again. So the
+	// blob comes first, and a retry stages the blob of the attempt before it.
 	if strings.TrimSpace(a.BaseRepoDir) != "" || a.Tokens != nil {
-		baseBundle, resolvedSHA, err := BuildBaseBundle(ctx, a.BaseRepoDir, in.Repository, in.BaseRef, in.BaseSHA, a.Tokens)
+		baseBundle, _, err := a.blob(ctx, in.TurnID, "base.bundle")
 		if err != nil {
-			return StageAuthorInputsResult{}, fmt.Errorf("stage base.bundle: %w", err)
+			return StageAuthorInputsResult{}, err
 		}
-		if resolvedSHA != "" {
-			res.ResolvedBase = resolvedSHA
+		if len(baseBundle) > 0 {
+			res.ResolvedBase, err = baseBundleHead(baseBundle)
+			if err != nil {
+				return StageAuthorInputsResult{}, fmt.Errorf("stage base.bundle: %w", err)
+			}
+		} else {
+			var resolvedSHA string
+			baseBundle, resolvedSHA, err = BuildBaseBundle(ctx, a.BaseRepoDir, in.Repository, in.BaseRef, in.BaseSHA, a.Tokens)
+			if err != nil {
+				return StageAuthorInputsResult{}, fmt.Errorf("stage base.bundle: %w", err)
+			}
+			if resolvedSHA != "" {
+				res.ResolvedBase = resolvedSHA
+			}
+			if _, err := a.Artifacts.PutBlob(ctx, in.TurnID, "base.bundle", baseBundle, "application/octet-stream"); err != nil {
+				return StageAuthorInputsResult{}, fmt.Errorf("persist base.bundle blob: %w", err)
+			}
 		}
 		bRef, err := a.Artifacts.PutInput(ctx, in.TurnID, "base.bundle", baseBundle, "application/octet-stream")
 		if err != nil {
 			return StageAuthorInputsResult{}, fmt.Errorf("upload base.bundle input: %w", err)
 		}
 		res.StagedInputs = append(res.StagedInputs, bRef)
-		if _, err := a.Artifacts.PutBlob(ctx, in.TurnID, "base.bundle", baseBundle, "application/octet-stream"); err != nil {
-			return StageAuthorInputsResult{}, fmt.Errorf("persist base.bundle blob: %w", err)
-		}
 	}
 
 	var b strings.Builder
@@ -190,12 +208,6 @@ func (a *AuthorApplyActivities) StageAuthorInputs(ctx context.Context, in StageA
 		b.WriteString(quoted("- "+strings.Join(in.BlockingFindingNotes, "\n- ")) + "\n\n")
 	}
 
-	ref, err := a.Artifacts.PutInput(ctx, in.TurnID, "prompt.md", []byte(b.String()), "text/markdown")
-	if err != nil {
-		return StageAuthorInputsResult{}, fmt.Errorf("stage author prompt: %w", err)
-	}
-	res.StagedInputs = append(res.StagedInputs, ref)
-
 	// On Turn 2+, stage prior turn workspace artifacts so turn-agent continues
 	// from the previous turn's commits and uncommitted working tree. They apply
 	// only on the base of that turn: base.bundle has no older commit.
@@ -240,6 +252,14 @@ func (a *AuthorApplyActivities) StageAuthorInputs(ctx context.Context, in StageA
 			res.SessionResumed = true
 		}
 	}
+
+	// The prompt is last: a person can edit the issue before a retry, and
+	// factory-artifacts refuses another prompt for the same turn.
+	ref, err := a.Artifacts.PutInput(ctx, in.TurnID, "prompt.md", []byte(b.String()), "text/markdown")
+	if err != nil {
+		return StageAuthorInputsResult{}, fmt.Errorf("stage author prompt: %w", err)
+	}
+	res.StagedInputs = append(res.StagedInputs, ref)
 	return res, nil
 }
 

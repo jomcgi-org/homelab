@@ -876,6 +876,10 @@ func (c *HTTPGitHubClient) upsertReviewCommentViaProxy(ctx context.Context, owne
 
 // --- factory-artifacts Internal HTTP Client ---------------------------------
 
+// artifactsTimeout is longer than the 60 seconds that factory-artifacts gives
+// Garage for one object, so a slow upload of base.bundle can end.
+const artifactsTimeout = 90 * time.Second
+
 // HTTPArtifactsStore implements ArtifactsStore against factory-artifacts internal API.
 type HTTPArtifactsStore struct {
 	BaseURL    string
@@ -887,7 +891,7 @@ func (s *HTTPArtifactsStore) client() *http.Client {
 	if s.HTTPClient != nil {
 		return s.HTTPClient
 	}
-	return &http.Client{Timeout: 30 * time.Second}
+	return &http.Client{Timeout: artifactsTimeout}
 }
 
 func (s *HTTPArtifactsStore) attachBearer(req *http.Request) error {

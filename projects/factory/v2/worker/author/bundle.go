@@ -510,6 +510,17 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	return stdout.String(), nil
 }
 
+// baseBundleHead reads the base commit of a bundle that BuildBaseBundle made.
+func baseBundleHead(bundle []byte) (string, error) {
+	header, _, _ := bytes.Cut(bundle, []byte("\n\n"))
+	for line := range strings.Lines(string(header[:min(len(header), 4096)])) {
+		if sha, ok := strings.CutSuffix(strings.TrimSpace(line), " HEAD"); ok && isFullGitSHA(sha) {
+			return sha, nil
+		}
+	}
+	return "", errors.New("the stored base bundle names no HEAD")
+}
+
 // markShallowBoundaryIfMissingParents registers shallow graft commits in bareDir
 // when an unbundled base.bundle was built from a --depth=1 fetch (missing parent
 // commits). Full-history bundles have all parents present and leave bareDir
