@@ -83,7 +83,8 @@ const maxTokenBytes = 16 << 10
 type Options struct {
 	Issuer   string
 	Audience string
-	// CAFile verifies the issuer's certificate; empty uses system roots.
+	// CAFile verifies the issuer's certificate; empty uses system roots. Each
+	// key set fetch reads it again.
 	CAFile string
 	// HTTPClient overrides the client built from CAFile (tests).
 	HTTPClient *http.Client
@@ -108,7 +109,6 @@ type publicKey struct {
 
 type Verifier struct {
 	opts    Options
-	client  *http.Client
 	allowed map[string]bool
 
 	fetchMu sync.Mutex // one key set fetch at a time
@@ -134,32 +134,40 @@ func New(opts Options) (*Verifier, error) {
 	if opts.MinRefetch <= 0 {
 		opts.MinRefetch = 30 * time.Second
 	}
-	client := opts.HTTPClient
-	if client == nil {
-		tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
-		if opts.CAFile != "" {
-			pem, err := os.ReadFile(opts.CAFile)
-			if err != nil {
-				return nil, fmt.Errorf("read actor JWT CA: %w", err)
-			}
-			pool := x509.NewCertPool()
-			if !pool.AppendCertsFromPEM(pem) {
-				return nil, errors.New("actor JWT CA file holds no certificates")
-			}
-			tlsConfig.RootCAs = pool
-		}
-		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.TLSClientConfig = tlsConfig
-		client = &http.Client{
-			Transport: transport, Timeout: 10 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		}
+	if _, err := opts.client(); err != nil {
+		return nil, err
 	}
 	allowed := map[string]bool{}
 	for _, a := range opts.AllowedAtespaces {
 		allowed[a] = true
 	}
-	return &Verifier{opts: opts, client: client, allowed: allowed}, nil
+	return &Verifier{opts: opts, allowed: allowed}, nil
+}
+
+// client trusts what CAFile holds now: the kubelet replaces the file in place
+// when the issuer's CA changes. It serves one fetch, so it keeps no connection.
+func (o Options) client() (*http.Client, error) {
+	if o.HTTPClient != nil {
+		return o.HTTPClient, nil
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DisableKeepAlives = true
+	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	if o.CAFile != "" {
+		pem, err := os.ReadFile(o.CAFile)
+		if err != nil {
+			return nil, fmt.Errorf("read actor JWT CA: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, errors.New("actor JWT CA file holds no certificates")
+		}
+		transport.TLSClientConfig.RootCAs = pool
+	}
+	return &http.Client{
+		Transport: transport, Timeout: 10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}, nil
 }
 
 // Run refreshes the key set every RefreshInterval until ctx ends, so keys
@@ -194,11 +202,15 @@ func (v *Verifier) fetchLocked(ctx context.Context) error {
 	v.mu.Lock()
 	v.lastFetch = v.opts.Now()
 	v.mu.Unlock()
+	client, err := v.opts.client()
+	if err != nil {
+		return err
+	}
 	var discovery struct {
 		Issuer  string `json:"issuer"`
 		JWKSURI string `json:"jwks_uri"`
 	}
-	if err := v.getJSON(ctx, strings.TrimRight(v.opts.Issuer, "/")+"/.well-known/openid-configuration", &discovery); err != nil {
+	if err := getJSON(ctx, client, strings.TrimRight(v.opts.Issuer, "/")+"/.well-known/openid-configuration", &discovery); err != nil {
 		return fmt.Errorf("discovery: %w", err)
 	}
 	if discovery.Issuer != v.opts.Issuer {
@@ -210,7 +222,7 @@ func (v *Verifier) fetchLocked(ctx context.Context) error {
 	var set struct {
 		Keys []jsonKey `json:"keys"`
 	}
-	if err := v.getJSON(ctx, discovery.JWKSURI, &set); err != nil {
+	if err := getJSON(ctx, client, discovery.JWKSURI, &set); err != nil {
 		return fmt.Errorf("key set: %w", err)
 	}
 	keys := make(map[string]publicKey, len(set.Keys))
@@ -231,12 +243,12 @@ func (v *Verifier) fetchLocked(ctx context.Context) error {
 	return nil
 }
 
-func (v *Verifier) getJSON(ctx context.Context, rawURL string, out any) error {
+func getJSON(ctx context.Context, client *http.Client, rawURL string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return err
 	}
-	resp, err := v.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
