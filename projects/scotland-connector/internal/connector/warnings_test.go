@@ -11,6 +11,7 @@ import (
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/connector"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/fixture"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/verdict"
+	"github.com/jomcgi/homelab/projects/scotland-connector/internal/walks"
 	"github.com/jomcgi/homelab/projects/scotland-connector/internal/warnings"
 )
 
@@ -228,5 +229,96 @@ func TestEmptyPlanExplainsWarningExclusion(t *testing.T) {
 	item := snap.Regions[2].Items[0]
 	if len(day.Walks) != 0 || !strings.Contains(day.WalkNote, item.Description) || !strings.Contains(day.WalkNote, item.Link) {
 		t.Fatal(day)
+	}
+}
+
+// When the weather alone rules out every walk, the note speaks for them all,
+// as it does without a warnings feed. A day that the forecast does not decide
+// yet is not bad weather, and its note keeps the warning.
+func TestEmptyPlanSpeaksForEveryWalk(t *testing.T) {
+	const (
+		none      = "None of the 2 walks starting within 30 km fits the weather."
+		undecided = "Walk weather uncertain. No long enough slot in the available hours."
+		gap       = " Met Office warnings unknown: missing, stale or unresolved regional coverage. See " + warnings.OfficialURL + "."
+	)
+	fixtureDay := func(*walks.Dataset) {}
+	// The hourly forecast ends in the morning, after two good hours.
+	shortForecast := func(ds *walks.Dataset) {
+		ds.HourlyUntil = time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC)
+	}
+	for _, c := range []struct {
+		name, date string
+		now        time.Time
+		change     func(*walks.Dataset)
+		filter     connector.WalkFilter
+		limits     connector.WeatherLimits
+		want       string
+	}{
+		{name: "bad weather", date: "2026-10-19", change: fixtureDay, want: none},
+		{name: "limits", date: "2026-10-19", change: fixtureDay, limits: connector.WeatherLimits{MaxWindKmh: f(20)}, want: "None of the 2 walks starting within 30 km fits the weather within the limits."},
+		{name: "filters", date: "2026-10-19", change: fixtureDay, filter: connector.WalkFilter{MaxDurationH: f(4)}, want: "None of the 1 walks starting within 30 km that match the filters fits the weather."},
+		{name: "good hours over", date: "2026-10-20", now: time.Date(2026, 10, 20, 15, 10, 0, 0, time.UTC), change: fixtureDay, want: "None of the 2 walks starting within 30 km fits the weather in the daylight left today."},
+		// Only the first walk had an hour within these limits.
+		{name: "limits, good hours over", date: "2026-10-20", now: time.Date(2026, 10, 20, 15, 10, 0, 0, time.UTC), change: fixtureDay, limits: connector.WeatherLimits{MaxWindKmh: f(30)}, want: "None of the 2 walks starting within 30 km fits the weather within the limits in the daylight left today."},
+		{name: "forecast ends", date: "2026-10-20", change: shortForecast, want: undecided},
+	} {
+		if c.now.IsZero() {
+			c.now = fixture.Now
+		}
+		for _, feed := range []string{"off", "", "Yellow", "Amber", "Red", "unresolved", "missing"} {
+			svc := fixture.Service(true)
+			svc.Now = func() time.Time { return c.now }
+			ds := fixture.WalkDataset()
+			c.change(ds)
+			svc.Walks = fixture.WalkSource{DS: ds}
+			want := c.want
+			switch feed {
+			case "off":
+			case "missing":
+				svc.WarningsData = warningSource{}
+				want += gap
+			default:
+				snap := warningSnapshot(feed)
+				snap.CreatedAt = c.now
+				for i := range snap.Regions {
+					snap.Regions[i].CheckedAt = c.now
+				}
+				svc.WarningsData = warningSource{snap}
+				switch {
+				case feed == "unresolved":
+					want += gap
+				case c.want == undecided && (feed == "Amber" || feed == "Red"):
+					item := snap.Regions[2].Items[0]
+					want += "\n" + item.Title + "\n" + item.Description + "\n" + item.Link
+				}
+			}
+			e, err := svc.Plan(connector.PlanParams{Lat: f(57.19), Lon: f(-3.83), From: s(c.date), To: s(c.date), Activities: []string{"walk"}, WalkFilter: c.filter, WeatherLimits: c.limits})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if day := e.Data.(connector.PlanResult).Days[0]; len(day.Walks) != 0 || day.WalkNote != want {
+				t.Errorf("%s, feed %q: %d walks, note %q, want %q", c.name, feed, len(day.Walks), day.WalkNote, want)
+			}
+		}
+	}
+}
+
+// The nearest undecided walk can be in a region without the warning.
+func TestEmptyPlanKeepsTheWarningOfAnotherRegion(t *testing.T) {
+	for first := range 2 {
+		svc := fixture.Service(true)
+		ds := fixture.WalkDataset()
+		ds.HourlyUntil = time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC)
+		ds.Walks[first].WarningRegion = "he"
+		svc.Walks = fixture.WalkSource{DS: ds}
+		snap := warningSnapshot("Amber")
+		svc.WarningsData = warningSource{snap}
+		e, err := svc.Plan(connector.PlanParams{Lat: f(57.19), Lon: f(-3.83), From: s("2026-10-20"), To: s("2026-10-20"), Activities: []string{"walk"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if day := e.Data.(connector.PlanResult).Days[0]; len(day.Walks) != 0 || !strings.Contains(day.WalkNote, snap.Regions[2].Items[0].Description) {
+			t.Errorf("walk %d outside the warning: %d walks, note %q", first, len(day.Walks), day.WalkNote)
+		}
 	}
 }

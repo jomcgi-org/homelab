@@ -261,12 +261,14 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 	}
 	var top []walkCandidate // the best q.Limit that fit, best first
 	var unknown *walks.Walk
+	var warned, started bool // a warning covers unknown; some good hours are over
 	var warningExclusion string
 	screen := firstScreen(screens)
 	ask := walkAsk{lim: q.WeatherLimits.walks(), warnings: screen}
 	for _, c := range inRange {
 		w := c.w
 		d := ds.DayWithin(w, day, now, ask.lim)
+		started = started || d.Started
 		if q.CarFree {
 			if d.Best == nil {
 				if _, ok := access.Walks[w.ID]; ok && w.Verdict(d) == verdict.Unknown {
@@ -294,6 +296,7 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 			c.startFrom, c.startBy = from, by
 		}
 		v := w.Verdict(d)
+		undecided := v == verdict.Unknown
 		if screen != nil {
 			weather := w.AssessWithin(d, ds.HourlyUntil, c.startFrom, c.startBy)
 			var reason string
@@ -302,10 +305,12 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 				warningExclusion = reason
 			}
 		}
+		// An Amber or Red warning makes an undecided day a no. The note says
+		// both, so it speaks for a walk that the warning covers.
+		if undecided && (unknown == nil || v == verdict.No && !warned) {
+			unknown, warned = w, v == verdict.No
+		}
 		if v != verdict.Go && v != verdict.Marginal {
-			if v == verdict.Unknown && unknown == nil {
-				unknown = w
-			}
 			continue
 		}
 		c.rank, c.good = v.Rank(), d.Best.GoodHours
@@ -334,13 +339,21 @@ func planWalks(ds *walks.Dataset, q PlanQuery, inRange []walkCandidate, day int3
 		return nil, why
 	case len(top) == 0 && q.CarFree:
 		return nil, "No walk fits both the timetable and walking conditions."
-	case len(top) == 0 && screen != nil:
-		o, _ := walkOption(ds, inRange[0].w, day, now, ask)
-		return nil, o.Why
-	case len(top) == 0 && ask.lim.Active():
-		return nil, fmt.Sprintf("None of the %d walks starting within %.0f km fits the weather within the limits.", len(inRange), q.RadiusKm)
 	case len(top) == 0:
-		return nil, fmt.Sprintf("None of the %d walks starting within %.0f km fits the weather.", len(inRange), q.RadiusKm)
+		why := fmt.Sprintf("None of the %d walks starting within %.0f km", len(inRange), q.RadiusKm)
+		if q.WalkFilter != (WalkFilter{}) {
+			why += " that match the filters"
+		}
+		why += " fits the weather"
+		if ask.lim.Active() {
+			why += " within the limits"
+		}
+		if started {
+			why += " in the daylight left today"
+		}
+		// The screen adds only a gap in the warning coverage.
+		_, why = screen.apply(inRange[0].w.WarningRegion, day, false, verdict.No, why+".")
+		return nil, why
 	}
 	top = diverseWalks(top, q.Limit)
 	out := make([]WalkOption, len(top))
