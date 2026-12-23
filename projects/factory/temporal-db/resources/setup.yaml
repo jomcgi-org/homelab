@@ -116,8 +116,11 @@ metadata:
   name: temporal-db-init
   namespace: temporal-db
   annotations:
+    # Argo CD dry-runs every resource that it compares, and a Job with a new
+    # pod template fails that dry run. It compares no hook.
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
     argocd.argoproj.io/sync-wave: "-1"
-    argocd.argoproj.io/sync-options: Replace=true,Force=true
 spec:
   backoffLimit: 2
   activeDeadlineSeconds: 1800
