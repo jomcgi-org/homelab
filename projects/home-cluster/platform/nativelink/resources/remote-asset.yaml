@@ -1,0 +1,108 @@
+# Buildbarn bb-remote-asset Remote Asset API (FetchBlob) pull-through cache
+# fronting NativeLink's S3-tiered CAS and isolated AC_ASSET_STORE
+# (HOME-2495, HOME-2497).
+#
+# Pinned to 20261029T132537Z-678eaf4 (the last standard REAPI v2 release before
+# bb-storage switched to Buildbarn's RepMaxCDC-only CAS backend in #88).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bb-remote-asset
+  namespace: nativelink
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bb-remote-asset
+  namespace: nativelink
+  labels:
+    app.kubernetes.io/name: bb-remote-asset
+spec:
+  selector:
+    app.kubernetes.io/name: bb-remote-asset
+  ports:
+    - name: grpc
+      port: 8981
+      targetPort: grpc
+    - name: metrics
+      port: 9980
+      targetPort: metrics
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bb-remote-asset
+  namespace: nativelink
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: bb-remote-asset
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: bb-remote-asset
+    spec:
+      serviceAccountName: bb-remote-asset
+      automountServiceAccountToken: false
+      nodeSelector:
+        factory.jomcgi.dev/agents: "true"
+        factory.jomcgi.dev/bazel-rbe: "true"
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: bb-remote-asset
+          image: ghcr.io/buildbarn/bb-remote-asset:20261029T132537Z-678eaf4@sha256:c5676f3f05dac227907cfd6caf65bd10f048c0039911ad75691cbddf06b83a1c
+          args:
+            - /etc/bb-remote-asset/remote-asset.jsonnet
+          env:
+            - name: TMPDIR
+              value: /tmp
+          ports:
+            - name: grpc
+              containerPort: 8981
+            - name: metrics
+              containerPort: 9980
+          readinessProbe:
+            tcpSocket:
+              port: grpc
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: grpc
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "2"
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/bb-remote-asset
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: bb-remote-asset-config
+        - name: tmp
+          emptyDir:
+            sizeLimit: 4Gi

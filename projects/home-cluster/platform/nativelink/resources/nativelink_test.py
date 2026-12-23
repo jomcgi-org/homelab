@@ -34,16 +34,27 @@ def test_kustomize_renders_expected_resources(rendered):
     objs = _by_kind_name(rendered)
     assert ("Namespace", "nativelink") in objs
     assert ("PersistentVolumeClaim", "nativelink-cache-v2") in objs
+    assert ("Secret", "nativelink-cas-s3") in objs
+    assert ("Secret", "go-mod-cache-s3") in objs
+    assert ("Role", "garage-init") in objs
+    assert ("RoleBinding", "garage-init") in objs
     assert ("Deployment", "nativelink") in objs
     assert ("Deployment", "nativelink-worker") in objs
     assert ("Deployment", "nativelink-worker-trusted") in objs
+    assert ("Deployment", "bb-remote-asset") in objs
+    assert ("Deployment", "athens") in objs
     assert ("Service", "nativelink") in objs
     assert ("Service", "nativelink-trusted") in objs
+    assert ("Service", "nativelink-asset") in objs
     assert ("Service", "nativelink-worker-api") in objs
     assert ("Service", "nativelink-pr-worker-api") in objs
+    assert ("Service", "bb-remote-asset") in objs
+    assert ("Service", "athens") in objs
     assert ("CiliumNetworkPolicy", "nativelink") in objs
     assert ("CiliumNetworkPolicy", "nativelink-worker") in objs
     assert ("CiliumNetworkPolicy", "nativelink-worker-trusted") in objs
+    assert ("CiliumNetworkPolicy", "bb-remote-asset") in objs
+    assert ("CiliumNetworkPolicy", "athens") in objs
     assert ("ResourceQuota", "nativelink") in objs
     assert ("LimitRange", "nativelink") in objs
 
@@ -66,6 +77,8 @@ def test_workloads_are_digest_pinned_restricted_and_on_bazel_rbe_nodes(rendered)
         ("Deployment", "nativelink"),
         ("Deployment", "nativelink-worker"),
         ("Deployment", "nativelink-worker-trusted"),
+        ("Deployment", "bb-remote-asset"),
+        ("Deployment", "athens"),
     ):
         pod_spec = objs[key]["spec"]["template"]["spec"]
         assert pod_spec["nodeSelector"] == expected_selector
@@ -95,15 +108,20 @@ def test_services_never_use_nodeport(rendered):
 def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
     rendered,
 ):
-    config_maps = [doc for doc in rendered if doc["kind"] == "ConfigMap"]
-    assert len(config_maps) == 1
-    data = config_maps[0]["data"]
+    config_maps = {
+        doc["metadata"]["name"].rsplit("-", 1)[0]: doc
+        for doc in rendered
+        if doc["kind"] == "ConfigMap"
+    }
+    assert set(config_maps) == {"nativelink-config", "bb-remote-asset-config"}
+    data = config_maps["nativelink-config"]["data"]
     server_cfg = data["server.json5"]
     pr_worker_cfg = data["worker.json5"]
     trusted_worker_cfg = data["worker-trusted.json5"]
 
     server_caps = [int(m) for m in MAX_BYTES_RE.findall(server_cfg)]
-    assert server_caps == [16 * 1024**3, 1 * 1024**3]
+    assert server_caps == [16 * 1024**3, 1 * 1024**3, 256 * 1024**2]
+    assert sum(server_caps) < 18 * 1024**3
 
     # CAS must cryptographically verify size and digest on write so untrusted
     # PR uploads cannot store mismatched bytes under a content hash.
@@ -111,10 +129,27 @@ def test_server_and_worker_configs_enforce_lru_caps_cas_verify_and_pool_split(
     assert "verify_hash: true" in server_cfg
     assert "TRUSTED_SCHEDULER" in server_cfg
     assert "PR_SCHEDULER" in server_cfg
+    assert "AC_ASSET_STORE" in server_cfg
     assert "read_only: true" in server_cfg
     assert "0.0.0.0:50052" in server_cfg
+    assert "0.0.0.0:50053" in server_cfg
     assert "0.0.0.0:50061" in server_cfg
     assert "0.0.0.0:50062" in server_cfg
+    # Garage S3 fast_slow tiering for CAS_MAIN_STORE and AC_ASSET_STORE.
+    assert "experimental_cloud_object_store" in server_cfg
+    assert 'provider: "aws"' in server_cfg
+    assert "force_path_style: true" in server_cfg
+    assert "insecure_allow_http: true" in server_cfg
+    assert 'endpoint: "${AWS_ENDPOINT_URL}"' in server_cfg
+    assert 'key_prefix: "cas/"' in server_cfg
+    assert 'key_prefix: "asset-ac/"' in server_cfg
+    assert "consider_expired_after_s: 2160000" in server_cfg
+
+    asset_cfg = config_maps["bb-remote-asset-config"]["data"]["remote-asset.jsonnet"]
+    assert "nativelink-asset.nativelink.svc:50053" in asset_cfg
+    assert "completenessChecking" in asset_cfg
+    assert "pushAuthorizer: { deny: {} }" in asset_cfg
+    assert "fetchAuthorizer: { allow: {} }" in asset_cfg
 
     for cfg in (pr_worker_cfg, trusted_worker_cfg):
         for prop in (
@@ -156,7 +191,19 @@ def test_network_policies_isolate_pr_workers_from_trusted_ac_and_scheduler(rende
     pr_worker_np = objs["CiliumNetworkPolicy", "nativelink-worker"]["spec"]
     trusted_worker_np = objs["CiliumNetworkPolicy", "nativelink-worker-trusted"]["spec"]
 
-    assert "egress" not in server_np
+    assert server_np["egress"] == [
+        {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "garage",
+                        "app.kubernetes.io/name": "garage",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "3900", "protocol": "TCP"}]}],
+        }
+    ]
 
     def _ingress_rules_for_port(port: str):
         return [
@@ -195,6 +242,13 @@ def test_network_policies_isolate_pr_workers_from_trusted_ac_and_scheduler(rende
     assert len(port_50062) == 1
     assert port_50062[0]["fromEndpoints"] == [
         {"matchLabels": {"app.kubernetes.io/name": "nativelink-worker"}}
+    ]
+
+    # :50053 (internal Remote Asset CAS + AC_ASSET_STORE) admits bb-remote-asset only.
+    port_50053 = _ingress_rules_for_port("50053")
+    assert len(port_50053) == 1
+    assert port_50053[0]["fromEndpoints"] == [
+        {"matchLabels": {"app.kubernetes.io/name": "bb-remote-asset"}}
     ]
 
     # :50051 (public read-only AC + PR_SCHEDULER) admits PR workers and egress.
@@ -330,7 +384,12 @@ def test_worker_scaling_spread_and_disk_quota_bounds(rendered):
         assert _parse_gi(vols["nativelink-bin"]["emptyDir"]["sizeLimit"]) <= 0.125
         assert vols["nativelink-bin"]["emptyDir"]["medium"] == "Memory"
 
-    config_map = next(d for d in rendered if d["kind"] == "ConfigMap")
+    config_map = next(
+        d
+        for d in rendered
+        if d["kind"] == "ConfigMap"
+        and d["metadata"]["name"].startswith("nativelink-config-")
+    )
     assert (
         'work_directory: "/var/lib/nativelink/work/run"'
         in config_map["data"]["worker.json5"]
@@ -340,19 +399,172 @@ def test_worker_scaling_spread_and_disk_quota_bounds(rendered):
         in config_map["data"]["worker-trusted.json5"]
     )
 
-    # Server + 6 PR workers + 4 trusted workers must fit inside ResourceQuota.
+    # Server + 6 PR workers + 4 trusted workers + bb-remote-asset + athens must
+    # fit inside ResourceQuota with headroom for rolling updates.
+    asset = objs["Deployment", "bb-remote-asset"]
+    athens = objs["Deployment", "athens"]
     server_res = server["spec"]["template"]["spec"]["containers"][0]["resources"]
     pr_res = pr_worker["spec"]["template"]["spec"]["containers"][0]["resources"]
     tr_res = trusted_worker["spec"]["template"]["spec"]["containers"][0]["resources"]
+    asset_res = asset["spec"]["template"]["spec"]["containers"][0]["resources"]
+    athens_res = athens["spec"]["template"]["spec"]["containers"][0]["resources"]
     total_lim_cpu = (
         _parse_cpu(server_res["limits"]["cpu"])
         + pr_worker["spec"]["replicas"] * _parse_cpu(pr_res["limits"]["cpu"])
         + trusted_worker["spec"]["replicas"] * _parse_cpu(tr_res["limits"]["cpu"])
+        + asset["spec"]["replicas"] * _parse_cpu(asset_res["limits"]["cpu"])
+        + athens["spec"]["replicas"] * _parse_cpu(athens_res["limits"]["cpu"])
     )
     total_lim_mem = (
         _parse_gi(server_res["limits"]["memory"])
         + pr_worker["spec"]["replicas"] * _parse_gi(pr_res["limits"]["memory"])
         + trusted_worker["spec"]["replicas"] * _parse_gi(tr_res["limits"]["memory"])
+        + asset["spec"]["replicas"] * _parse_gi(asset_res["limits"]["memory"])
+        + athens["spec"]["replicas"] * _parse_gi(athens_res["limits"]["memory"])
     )
     assert total_lim_cpu <= _parse_cpu(quota["limits.cpu"])
     assert total_lim_mem <= _parse_gi(quota["limits.memory"])
+
+
+def test_pull_through_caches_and_garage_secrets_wiring(rendered):
+    objs = _by_kind_name(rendered)
+
+    # Garage Secrets are retained across prunes and writable only by garage/garage-init.
+    for secret_name in ("nativelink-cas-s3", "go-mod-cache-s3"):
+        secret = objs["Secret", secret_name]
+        assert (
+            secret["metadata"]["annotations"]["argocd.argoproj.io/sync-options"]
+            == "Prune=false,Delete=false"
+        )
+    role = objs["Role", "garage-init"]
+    assert role["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["secrets"],
+            "resourceNames": ["nativelink-cas-s3", "go-mod-cache-s3"],
+            "verbs": ["get", "update"],
+        }
+    ]
+    binding = objs["RoleBinding", "garage-init"]
+    assert binding["subjects"] == [
+        {"kind": "ServiceAccount", "name": "garage-init", "namespace": "garage"}
+    ]
+
+    # NativeLink mounts CA roots for its S3 TlsClient and loads nativelink-cas-s3
+    # via explicit secretKeyRef so startup waits until garage-bootstrap fills keys.
+    server_spec = objs["Deployment", "nativelink"]["spec"]["template"]["spec"]
+    assert any(c["name"] == "copy-ca-certs" for c in server_spec["initContainers"])
+    server_c = server_spec["containers"][0]
+    assert "envFrom" not in server_c
+    server_env = {e["name"]: e for e in server_c["env"]}
+    assert server_env["SSL_CERT_FILE"]["value"] == "/etc/ssl/certs/ca-certificates.crt"
+    for key in (
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_ENDPOINT_URL",
+        "AWS_REGION",
+        "BUCKET",
+    ):
+        assert server_env[key]["valueFrom"] == {
+            "secretKeyRef": {"name": "nativelink-cas-s3", "key": key}
+        }
+
+    # Athens wires Garage S3 credentials (mapping AWS_ENDPOINT_URL -> AWS_ENDPOINT).
+    athens_c = objs["Deployment", "athens"]["spec"]["template"]["spec"]["containers"][0]
+    athens_env = {e["name"]: e for e in athens_c["env"]}
+    assert athens_env["ATHENS_STORAGE_TYPE"]["value"] == "s3"
+    assert athens_env["AWS_FORCE_PATH_STYLE"]["value"] == "true"
+    assert athens_env["ATHENS_DOWNLOAD_MODE"]["value"] == "sync"
+    assert athens_env["AWS_ENDPOINT"]["valueFrom"] == {
+        "secretKeyRef": {"name": "go-mod-cache-s3", "key": "AWS_ENDPOINT_URL"}
+    }
+    assert athens_env["ATHENS_S3_BUCKET_NAME"]["valueFrom"] == {
+        "secretKeyRef": {"name": "go-mod-cache-s3", "key": "BUCKET"}
+    }
+    assert athens_c["readinessProbe"]["httpGet"]["path"] == "/readyz"
+    assert athens_c["livenessProbe"]["httpGet"]["path"] == "/healthz"
+
+
+def test_pull_through_cache_network_policies_are_strict_and_dns_matched(rendered):
+    objs = _by_kind_name(rendered)
+
+    for name, expected_port in (("bb-remote-asset", "8981"), ("athens", "3000")):
+        np = objs["CiliumNetworkPolicy", name]["spec"]
+        assert np["ingress"] == [
+            {
+                "fromEndpoints": [
+                    {
+                        "matchLabels": {
+                            "k8s:io.kubernetes.pod.namespace": "ate-system",
+                            "app": "atenet-egress",
+                        }
+                    }
+                ],
+                "toPorts": [{"ports": [{"port": expected_port, "protocol": "TCP"}]}],
+            }
+        ]
+        # No unrestricted world or kube-apiserver egress.
+        assert not any("toEntities" in rule for rule in np["egress"])
+        declared_fqdns = [
+            fqdn for rule in np["egress"] for fqdn in rule.get("toFQDNs", [])
+        ]
+        dns_entries = [
+            entry
+            for rule in np["egress"]
+            for port in rule.get("toPorts", [])
+            for entry in port.get("rules", {}).get("dns", [])
+        ]
+        assert declared_fqdns
+        assert dns_entries == declared_fqdns
+        fqdn_rules = [rule for rule in np["egress"] if "toFQDNs" in rule]
+        assert all(
+            rule["toPorts"] == [{"ports": [{"port": "443", "protocol": "TCP"}]}]
+            for rule in fqdn_rules
+        )
+
+    # bb-remote-asset reaches only nativelink:50053 internally (never :50052 or garage).
+    asset_np = objs["CiliumNetworkPolicy", "bb-remote-asset"]["spec"]
+    internal_asset = [
+        rule
+        for rule in asset_np["egress"]
+        if "toEndpoints" in rule
+        and rule["toEndpoints"][0]["matchLabels"].get("k8s:k8s-app") != "kube-dns"
+    ]
+    assert internal_asset == [
+        {
+            "toEndpoints": [{"matchLabels": {"app.kubernetes.io/name": "nativelink"}}],
+            "toPorts": [{"ports": [{"port": "50053", "protocol": "TCP"}]}],
+        }
+    ]
+
+    # athens reaches only garage/garage:3900 internally and only Go proxy/sumdb externally.
+    athens_np = objs["CiliumNetworkPolicy", "athens"]["spec"]
+    internal_athens = [
+        rule
+        for rule in athens_np["egress"]
+        if "toEndpoints" in rule
+        and rule["toEndpoints"][0]["matchLabels"].get("k8s:k8s-app") != "kube-dns"
+    ]
+    assert internal_athens == [
+        {
+            "toEndpoints": [
+                {
+                    "matchLabels": {
+                        "k8s:io.kubernetes.pod.namespace": "garage",
+                        "app.kubernetes.io/name": "garage",
+                    }
+                }
+            ],
+            "toPorts": [{"ports": [{"port": "3900", "protocol": "TCP"}]}],
+        }
+    ]
+    athens_fqdns = {
+        fqdn["matchName"]
+        for rule in athens_np["egress"]
+        for fqdn in rule.get("toFQDNs", [])
+    }
+    assert athens_fqdns == {
+        "proxy.golang.org",
+        "sum.golang.org",
+        "storage.googleapis.com",
+    }

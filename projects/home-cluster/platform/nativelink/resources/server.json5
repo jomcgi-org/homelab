@@ -1,5 +1,9 @@
-// NativeLink v1.10.3 CAS + AC + isolated TRUSTED/PR schedulers (HOME-2495).
-// Strict disk LRU caps keep total CAS+AC usage under 17 GiB on the 20 GiB PVC.
+// NativeLink v1.10.3 CAS + AC + isolated TRUSTED/PR schedulers + S3 tiering
+// (HOME-2495, HOME-2497).
+// Strict disk LRU caps keep total local PVC usage under 17.25 GiB on the
+// 20 GiB PVC (16 GiB LZ4 CAS + 1 GiB build AC + 256 MiB Remote Asset AC),
+// backed by Garage S3 (nativelink-cas) for durable warm external downloads
+// and build CAS spillover.
 //
 // Trust boundary:
 //   - CAS_MAIN_STORE wraps the backend in `verify` (verify_size + verify_hash)
@@ -11,6 +15,9 @@
 //     main/tagRefresh actions exclusively onto TRUSTED_SCHEDULER (:50061 ->
 //     nativelink-worker-trusted). PR workers have zero network access to :50052
 //     or :50061 and never share execution pods with trusted actions.
+//   - `internal-asset` (:50053) serves CAS_MAIN_STORE and isolated writable
+//     AC_ASSET_STORE exclusively to bb-remote-asset (CiliumNetworkPolicy),
+//     keeping Remote Asset URI->digest mappings separate from AC_MAIN_STORE.
 {
   stores: [
     {
@@ -24,12 +31,39 @@
               lz4: {},
             },
             backend: {
-              filesystem: {
-                content_path: "/var/lib/nativelink/cas/content",
-                temp_path: "/var/lib/nativelink/cas/tmp",
-                eviction_policy: {
-                  // 16 GiB hard LRU cap on compressed CAS objects.
-                  max_bytes: 17179869184,
+              fast_slow: {
+                fast: {
+                  filesystem: {
+                    content_path: "/var/lib/nativelink/cas/content",
+                    temp_path: "/var/lib/nativelink/cas/tmp",
+                    eviction_policy: {
+                      // 16 GiB hard LRU cap on compressed CAS objects on local PVC.
+                      max_bytes: 17179869184,
+                    },
+                  },
+                },
+                slow: {
+                  experimental_cloud_object_store: {
+                    provider: "aws",
+                    region: "${AWS_REGION}",
+                    endpoint: "${AWS_ENDPOINT_URL}",
+                    force_path_style: true,
+                    insecure_allow_http: true,
+                    bucket: "${BUCKET}",
+                    access_key_id: "${AWS_ACCESS_KEY_ID}",
+                    secret_access_key: "${AWS_SECRET_ACCESS_KEY}",
+                    key_prefix: "cas/",
+                    // 25 days: 5-day safety buffer before Garage's 30-day lifecycle expiry.
+                    consider_expired_after_s: 2160000,
+                    max_concurrent_requests: 64,
+                    max_concurrent_reads: 32,
+                    retry: {
+                      max_retries: 6,
+                      delay: 0.3,
+                      jitter: 0.5,
+                    },
+                    multipart_max_concurrent_uploads: 8,
+                  },
                 },
               },
             },
@@ -45,6 +79,43 @@
         eviction_policy: {
           // 1 GiB hard LRU cap on action cache metadata.
           max_bytes: 1073741824,
+        },
+      },
+    },
+    {
+      name: "AC_ASSET_STORE",
+      fast_slow: {
+        fast: {
+          filesystem: {
+            content_path: "/var/lib/nativelink/asset-ac/content",
+            temp_path: "/var/lib/nativelink/asset-ac/tmp",
+            eviction_policy: {
+              // 256 MiB hard LRU cap on Remote Asset URI->digest mappings on local PVC.
+              max_bytes: 268435456,
+            },
+          },
+        },
+        slow: {
+          experimental_cloud_object_store: {
+            provider: "aws",
+            region: "${AWS_REGION}",
+            endpoint: "${AWS_ENDPOINT_URL}",
+            force_path_style: true,
+            insecure_allow_http: true,
+            bucket: "${BUCKET}",
+            access_key_id: "${AWS_ACCESS_KEY_ID}",
+            secret_access_key: "${AWS_SECRET_ACCESS_KEY}",
+            key_prefix: "asset-ac/",
+            // Match CAS_MAIN_STORE expiry so asset references never outlive their blobs.
+            consider_expired_after_s: 2160000,
+            max_concurrent_requests: 32,
+            max_concurrent_reads: 16,
+            retry: {
+              max_retries: 6,
+              delay: 0.3,
+              jitter: 0.5,
+            },
+          },
         },
       },
     },
@@ -166,6 +237,43 @@
             remote_execution: {
               scheduler: "TRUSTED_SCHEDULER",
             },
+            remote_cache_compression: true,
+          },
+        ],
+        health: {},
+      },
+    },
+    {
+      name: "internal-asset",
+      listener: {
+        http: {
+          socket_address: "0.0.0.0:50053",
+        },
+      },
+      services: {
+        cas: [
+          {
+            instance_name: "",
+            cas_store: "CAS_MAIN_STORE",
+          },
+        ],
+        ac: [
+          {
+            instance_name: "",
+            ac_store: "AC_ASSET_STORE",
+            read_only: false,
+          },
+        ],
+        bytestream: [
+          {
+            instance_name: "",
+            cas_store: "CAS_MAIN_STORE",
+            recover_unknown_uuid_resumes: true,
+          },
+        ],
+        capabilities: [
+          {
+            instance_name: "",
             remote_cache_compression: true,
           },
         ],

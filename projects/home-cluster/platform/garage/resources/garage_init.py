@@ -64,6 +64,8 @@ BUCKETS = [
     "bosun-libs",
     "bosun-notes",
     "home-assistant-backups",
+    "nativelink-cas",
+    "go-mod-cache",
 ]
 # (bucket, namespace, Secret[, access]); access is readwrite unless named.
 # ate-snapshots is Substrate's snapshot store
@@ -107,6 +109,10 @@ GRANTS = [
         "backup-mirror-home-assistant-s3",
         "read",
     ),
+    # Disposable Bazel RBE CAS / Remote Asset store (nativelink) and Go module
+    # pull-through cache (athens) in the nativelink namespace (HOME-2495, HOME-2497).
+    ("nativelink-cas", "nativelink", "nativelink-cas-s3"),
+    ("go-mod-cache", "nativelink", "go-mod-cache-s3"),
 ]
 # Buckets Garage's website endpoint serves (garage.toml [s3_web]), each with
 # its quota (bytes, objects). Every other bucket has website access off, and
@@ -146,6 +152,10 @@ LIMITS = {
     # within hours, and a session whose snapshot is refused starts again. Choose
     # a limit from the sizes that each run prints.
     "ate-snapshots": None,
+    # Disposable Bazel RBE CAS + Remote Asset cache (HOME-2495) and Athens Go
+    # module proxy cache (HOME-2497). Bounded by quota and S3 lifecycle expiry.
+    "nativelink-cas": (200 * 2**30, 2_000_000),
+    "go-mod-cache": (50 * 2**30, 500_000),
 }
 # Read authorizations from claim ConfigMaps (discover_grants).
 CLAIMS = True
@@ -262,7 +272,16 @@ LIFECYCLE = {
     # The reviewer's private goal audits (HOME-1160): its own prune keeps
     # 14 days from first receipt; this bounds a rollback.
     "factory-reviewer-goal-audit": (14, ["records/", "tasks/", "invalid/"]),
+    # Disposable NativeLink RBE CAS and Remote Asset mappings (HOME-2495):
+    # Garage expires objects daily; NativeLink treats objects as expired 5 days
+    # earlier via consider_expired_after_s.
+    "nativelink-cas": (30, ["cas/", "asset-ac/"]),
+    # Disposable Athens Go module pull-through cache (HOME-2497).
+    "go-mod-cache": (90, [""]),
 }
+# Buckets whose expiry also runs the 10-minute x-amz-meta-created-at sweep.
+# Immutable cache buckets expire via Garage's daily S3 lifecycle rule alone.
+LIFECYCLE_SWEEP = {"factory-reviewer-goal-audit"}
 LIFECYCLE_KEY = "garage-init-lifecycle"
 
 # The second Garage, in garage-snapshots: one copy of each object, for
@@ -333,7 +352,7 @@ use_profile(os.environ.get("GARAGE_PROFILE", ""))
 
 def lifecycle_xml(days, prefixes):
     rules = "".join(
-        f"<Rule><ID>expire-{prefix.strip('/')}</ID><Status>Enabled</Status>"
+        f"<Rule><ID>expire-{prefix.strip('/') or 'all'}</ID><Status>Enabled</Status>"
         f"<Filter><Prefix>{prefix}</Prefix></Filter>"
         f"<Expiration><Days>{days}</Days></Expiration></Rule>"
         for prefix in prefixes
@@ -1143,7 +1162,7 @@ def bootstrap():
     # Sweeps last, within one time budget, so a slow Garage never delays a
     # grant or a key import.
     deadline = time.monotonic() + SWEEP_BUDGET
-    for name in sorted(expiring) if SWEEP else []:
+    for name in sorted(expiring & LIFECYCLE_SWEEP) if SWEEP else []:
         days, prefixes = LIFECYCLE[name]
         try:
             sweep(ids[name], name, days, prefixes, deadline)

@@ -1,0 +1,150 @@
+# Athens Go module pull-through proxy backed by Garage S3 (go-mod-cache)
+# so Gazelle go_repository / fetch_repo pulls modules over LAN instead of
+# hitting proxy.golang.org directly on every cold build (HOME-2497).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: athens
+  namespace: nativelink
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: athens
+  namespace: nativelink
+  labels:
+    app.kubernetes.io/name: athens
+spec:
+  selector:
+    app.kubernetes.io/name: athens
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: athens
+  namespace: nativelink
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: athens
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: athens
+    spec:
+      serviceAccountName: athens
+      automountServiceAccountToken: false
+      nodeSelector:
+        factory.jomcgi.dev/agents: "true"
+        factory.jomcgi.dev/bazel-rbe: "true"
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: athens
+          image: docker.io/gomods/athens:v0.20.0@sha256:3620ce7230c723bdeac51f112541a659bf44923416b02f69cabf981fd9c0324a
+          env:
+            - name: GO_ENV
+              value: production
+            - name: ATHENS_LOG_LEVEL
+              value: info
+            - name: ATHENS_LOG_FORMAT
+              value: json
+            - name: ATHENS_CLOUD_RUNTIME
+              value: none
+            - name: ATHENS_PORT
+              value: ":3000"
+            - name: ATHENS_STORAGE_TYPE
+              value: s3
+            - name: AWS_FORCE_PATH_STYLE
+              value: "true"
+            - name: ATHENS_DOWNLOAD_MODE
+              value: sync
+            - name: ATHENS_SINGLE_FLIGHT_TYPE
+              value: memory
+            - name: ATHENS_GOGET_WORKERS
+              value: "10"
+            - name: ATHENS_PROTOCOL_WORKERS
+              value: "30"
+            - name: ATHENS_GOGET_DIR
+              value: /tmp/goget
+            - name: ATHENS_SUM_DBS
+              value: https://sum.golang.org
+            - name: ATHENS_GO_BINARY_ENV_VARS
+              value: "GOPROXY=https://proxy.golang.org;GOSUMDB=sum.golang.org;GOTOOLCHAIN=local;GOCACHE=/tmp/gocache;GOMODCACHE=/tmp/gomodcache;HOME=/tmp/home"
+            - name: TMPDIR
+              value: /tmp
+            - name: HOME
+              value: /tmp/home
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: go-mod-cache-s3
+                  key: AWS_ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: go-mod-cache-s3
+                  key: AWS_SECRET_ACCESS_KEY
+            - name: AWS_REGION
+              valueFrom:
+                secretKeyRef:
+                  name: go-mod-cache-s3
+                  key: AWS_REGION
+            # Athens S3Config reads AWS_ENDPOINT (not AWS_ENDPOINT_URL).
+            - name: AWS_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: go-mod-cache-s3
+                  key: AWS_ENDPOINT_URL
+            - name: ATHENS_S3_BUCKET_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: go-mod-cache-s3
+                  key: BUCKET
+          ports:
+            - name: http
+              containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 4Gi

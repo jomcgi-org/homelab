@@ -1,7 +1,7 @@
-# NativeLink v1.10.3 CAS, Action Cache and SimpleScheduler (HOME-2495).
+# NativeLink v1.10.3 CAS, Action Cache and SimpleScheduler (HOME-2495, HOME-2497).
 # Disk usage is bounded by NativeLink's LRU eviction policies in server.json5
-# (16 GiB LZ4-compressed CAS + 1 GiB AC on a 20 GiB local-path PVC) because
-# local-path does not enforce PVC quotas.
+# (16 GiB LZ4-compressed CAS + 1 GiB build AC + 256 MiB Remote Asset AC on a
+# 20 GiB local-path PVC), tiered to Garage S3 (nativelink-cas) via fast_slow.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -73,6 +73,23 @@ spec:
       port: 50062
       targetPort: pr-worker-api
 ---
+# Internal Remote Asset CAS + AC_ASSET_STORE endpoint, reachable only from
+# bb-remote-asset pods (CiliumNetworkPolicy).
+apiVersion: v1
+kind: Service
+metadata:
+  name: nativelink-asset
+  namespace: nativelink
+  labels:
+    app.kubernetes.io/name: nativelink
+spec:
+  selector:
+    app.kubernetes.io/name: nativelink
+  ports:
+    - name: asset-grpc
+      port: 50053
+      targetPort: asset-grpc
+---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -121,6 +138,34 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       terminationGracePeriodSeconds: 30
+      initContainers:
+        # NativeLink's scratch-like Nix image ships no CA bundle, and its S3
+        # store's TlsClient loads platform root certs even with
+        # insecure_allow_http: true. Copy the Alpine CA bundle into a memory
+        # emptyDir so SSL_CERT_FILE resolves cleanly under readOnlyRootFilesystem.
+        - name: copy-ca-certs
+          image: docker.io/library/python:3.13-alpine3.22@sha256:e81548ac35b07a3bd4805f275107592ef458b1e893c0e04d45aedaa19416cca5
+          command:
+            - /bin/cp
+          args:
+            - -f
+            - /etc/ssl/certs/ca-certificates.crt
+            - /ca-certs/ca-certificates.crt
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: ca-certs
+              mountPath: /ca-certs
       containers:
         - name: nativelink
           image: ghcr.io/tracemachina/nativelink:v1.10.3@sha256:fcb230e76326cd56456be8b82b5d48792e1e958b7455736121b363b811f3ac51
@@ -129,11 +174,43 @@ spec:
           env:
             - name: RUST_LOG
               value: info
+            - name: SSL_CERT_FILE
+              value: /etc/ssl/certs/ca-certificates.crt
+            # Explicit secretKeyRef (optional: false) keeps the container in
+            # CreateContainerConfigError until garage-bootstrap populates
+            # nativelink-cas-s3 instead of starting with empty S3 credentials.
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: nativelink-cas-s3
+                  key: AWS_ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nativelink-cas-s3
+                  key: AWS_SECRET_ACCESS_KEY
+            - name: AWS_ENDPOINT_URL
+              valueFrom:
+                secretKeyRef:
+                  name: nativelink-cas-s3
+                  key: AWS_ENDPOINT_URL
+            - name: AWS_REGION
+              valueFrom:
+                secretKeyRef:
+                  name: nativelink-cas-s3
+                  key: AWS_REGION
+            - name: BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: nativelink-cas-s3
+                  key: BUCKET
           ports:
             - name: grpc
               containerPort: 50051
             - name: grpc-trusted
               containerPort: 50052
+            - name: asset-grpc
+              containerPort: 50053
             - name: worker-api
               containerPort: 50061
             - name: pr-worker-api
@@ -164,12 +241,19 @@ spec:
             - name: config
               mountPath: /etc/nativelink
               readOnly: true
+            - name: ca-certs
+              mountPath: /etc/ssl/certs
+              readOnly: true
             - name: data
               mountPath: /var/lib/nativelink
       volumes:
         - name: config
           configMap:
             name: nativelink-config
+        - name: ca-certs
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
         - name: data
           persistentVolumeClaim:
             claimName: nativelink-cache-v2

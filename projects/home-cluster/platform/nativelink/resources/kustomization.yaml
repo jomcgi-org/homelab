@@ -5,10 +5,13 @@ namespace: nativelink
 
 resources:
   - namespace.yaml
+  - garage-secrets.yaml
   - network-policy.yaml
   - nativelink.yaml
   - worker.yaml
   - worker-trusted.yaml
+  - remote-asset.yaml
+  - athens.yaml
 
 configMapGenerator:
   - name: nativelink-config
@@ -16,3 +19,6 @@ configMapGenerator:
       - server.json5
       - worker.json5
       - worker-trusted.json5
+  - name: bb-remote-asset-config
+    files:
+      - remote-asset.jsonnet

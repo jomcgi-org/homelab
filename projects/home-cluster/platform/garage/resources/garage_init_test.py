@@ -1830,3 +1830,80 @@ def test_factory_v2_buckets_are_static_private_grants():
         "k8s:io.kubernetes.pod.namespace": "factory",
         "app.kubernetes.io/name": "factory-artifacts-intsec",
     } in endpoints
+
+
+def test_bazel_and_go_pull_through_cache_buckets_have_limits_lifecycle_and_ingress(
+    monkeypatch,
+):
+    import json
+
+    import yaml
+
+    here = Path(__file__).parent
+    owners = json.loads((here / "bucket-owners.json").read_text())
+    expected = [
+        (
+            "nativelink-cas",
+            "nativelink",
+            "nativelink-cas-s3",
+            30,
+            ["cas/", "asset-ac/"],
+        ),
+        ("go-mod-cache", "nativelink", "go-mod-cache-s3", 90, [""]),
+    ]
+    for bucket, namespace, secret, days, prefixes in expected:
+        assert bucket in INIT.BUCKETS
+        assert (bucket, namespace, secret) in INIT.GRANTS
+        assert bucket not in INIT.WEBSITES
+        assert owners[bucket] == {}
+        assert INIT.LIMITS[bucket] is not None
+        assert INIT.LIFECYCLE[bucket] == (days, prefixes)
+        assert bucket not in INIT.LIFECYCLE_SWEEP
+
+    # Empty prefix produces a valid expire-all rule for whole-bucket expiry.
+    assert INIT.lifecycle_xml(90, [""]) == (
+        b"<LifecycleConfiguration>"
+        b"<Rule><ID>expire-all</ID><Status>Enabled</Status>"
+        b"<Filter><Prefix></Prefix></Filter>"
+        b"<Expiration><Days>90</Days></Expiration></Rule>"
+        b"</LifecycleConfiguration>"
+    )
+
+    # Cache buckets install Garage's S3 lifecycle rule without running the
+    # 10-minute x-amz-meta-created-at HEAD sweep.
+    swept = []
+    claims = [
+        ("nativelink-cas", "nativelink", "nativelink-cas-s3", "readwrite"),
+        ("go-mod-cache", "nativelink", "go-mod-cache-s3", "readwrite"),
+    ]
+    granted, rules = lifecycle_bootstrap(
+        monkeypatch,
+        claims,
+        set(),
+        True,
+        sweep=lambda bid, name, days, prefixes, deadline: swept.append(name),
+    )
+    INIT.bootstrap()
+    assert set(rules) == {"nativelink-cas", "go-mod-cache"}
+    assert len(granted) == 2
+    assert swept == []
+
+    policy = next(
+        doc
+        for doc in yaml.safe_load_all((here / "network-policy.yaml").read_text())
+        if doc["metadata"]["name"] == "garage"
+    )
+    s3_rule = next(
+        rule
+        for rule in policy["spec"]["ingress"]
+        if rule["toPorts"] == [{"ports": [{"port": "3900", "protocol": "TCP"}]}]
+    )
+    endpoints = [e.get("matchLabels", {}) for e in s3_rule["fromEndpoints"]]
+    assert {
+        "k8s:io.kubernetes.pod.namespace": "nativelink",
+        "app.kubernetes.io/name": "nativelink",
+    } in endpoints
+    assert {
+        "k8s:io.kubernetes.pod.namespace": "nativelink",
+        "app.kubernetes.io/name": "athens",
+    } in endpoints
