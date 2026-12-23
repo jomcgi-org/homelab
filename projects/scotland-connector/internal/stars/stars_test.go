@@ -229,6 +229,36 @@ func TestWindowsRanksAndBuckets(t *testing.T) {
 	}
 }
 
+// Invariant: a night runs from one London noon to the next, and a query stays
+// on the night in progress until London 09:00. The oracle takes both bounds
+// from the calendar, so the night of a clock change has 23 or 25 hours.
+func TestNightBoundsFollowTheLondonClock(t *testing.T) {
+	lengths := map[time.Duration]int{}
+	for _, start := range []time.Time{time.Date(2026, 3, 26, 0, 0, 0, 0, time.UTC), time.Date(2026, 10, 22, 0, 0, 0, 0, time.UTC)} {
+		for d := range 7 {
+			date := start.AddDate(0, 0, d)
+			at := func(day, hour int) time.Time {
+				return time.Date(date.Year(), date.Month(), date.Day()+day, hour, 0, 0, 0, london)
+			}
+			night := int32(date.Unix() / 86400)
+			lengths[at(1, 12).Sub(at(0, 12))]++
+			for name, bound := range map[string]struct {
+				hour int
+				of   func(time.Time) int32
+			}{"NightDay": {12, NightDay}, "FirstNight": {9, FirstNight}} {
+				for now := at(0, bound.hour); now.Before(at(1, bound.hour)); now = now.Add(time.Minute) {
+					if got := bound.of(now); got != night {
+						t.Fatalf("%s(%s) = %s, want %s", name, now.In(london), NightName(got), NightName(night))
+					}
+				}
+			}
+		}
+	}
+	if lengths[23*time.Hour] != 1 || lengths[25*time.Hour] != 1 || lengths[24*time.Hour] != 12 {
+		t.Fatalf("night lengths = %v, want one short night and one long night", lengths)
+	}
+}
+
 // From the morning cutover, "tonight" is the coming evening, not the night
 // that just ended.
 func TestFirstNightRollsOverInTheMorning(t *testing.T) {
@@ -239,6 +269,10 @@ func TestFirstNightRollsOverInTheMorning(t *testing.T) {
 		"2026-11-10T15:00:00Z": "2026-11-10",
 		"2026-07-10T07:59:00Z": "2026-07-09", // BST: 08:59 local
 		"2026-07-10T08:00:00Z": "2026-07-10",
+		"2026-03-29T07:59:00Z": "2026-03-28", // the clocks went forward: 08:59 BST
+		"2026-03-29T08:00:00Z": "2026-03-29",
+		"2026-10-25T08:59:00Z": "2026-10-24", // the clocks went back: 08:59 GMT
+		"2026-10-25T09:00:00Z": "2026-10-25",
 	}
 	for in, want := range cases {
 		ts, _ := time.Parse(time.RFC3339, in)

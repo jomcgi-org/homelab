@@ -22,9 +22,19 @@ func mustLoad(name string) *time.Location {
 // NightDay numbers the night an instant belongs to by the local calendar date
 // of its evening, as days since 1970-01-01: 01:00 on the 20th is part of the
 // night of the 19th. Local noon is the boundary.
-func NightDay(t time.Time) int32 {
-	y, m, d := t.In(london).Add(-12 * time.Hour).Date()
-	return int32(time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix() / 86400)
+func NightDay(t time.Time) int32 { return nightFrom(t, 12) }
+
+// nightFrom is t's London date, or the date before it while the London clock
+// is short of hour. It reads the clock: the time since midnight is an hour out
+// on a day when the clocks change.
+func nightFrom(t time.Time, hour int) int32 {
+	local := t.In(london)
+	y, m, d := local.Date()
+	day := int32(time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix() / 86400)
+	if local.Hour() < hour {
+		return day - 1
+	}
+	return day
 }
 
 // NightName formats a NightDay as its evening's date, YYYY-MM-DD.
@@ -112,18 +122,16 @@ func lpRank(zone string) int {
 	}
 }
 
-// morningCutover is how long after local midnight the previous night stops
-// being "tonight" for a query. No Scottish site has a twilight-dark hour (sun
+// morningCutover is the London hour at which the previous night stops being
+// "tonight" for a query. No Scottish site has a twilight-dark hour (sun
 // below -10 deg) after about 08:10 local, even at midwinter in Shetland, so
 // from 09:00 the night still in progress has nothing left to offer and the
 // coming evening is the first night asked about.
-const morningCutover = 9 * time.Hour
+const morningCutover = 9
 
 // FirstNight is the first night a query starting at now covers: the night in
 // progress until the morning cutover, then the coming evening's.
-func FirstNight(now time.Time) int32 {
-	return NightDay(now.Add(12*time.Hour - morningCutover))
-}
+func FirstNight(now time.Time) int32 { return nightFrom(now, morningCutover) }
 
 // NightMoonLit is the moon's lit fraction at local midnight of night (a
 // NightDay): the middle of the evening it is named for.
