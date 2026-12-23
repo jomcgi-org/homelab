@@ -13,10 +13,11 @@ def test_parser_matches_pyyaml_on_the_real_files():
     paths = invariants.find_files(ROOT, "INVARIANTS.yaml")
     assert "projects/factory/INVARIANTS.yaml" in paths
     assert invariants.TEMPLATE in paths and "INVARIANTS.yaml" in paths
-    # Bazel supplies 13 of the 15 catalogues of 2026-12-03. The authentik and
-    # otel-collector chart catalogues are left out: an export there would
-    # change a chart directory. A local pytest run reads all 15.
-    assert len(paths) >= 13
+    # Bazel supplies the 12 catalogues that `data` names. A local pytest run
+    # reads each catalogue of the checkout. The authentik and otel-collector
+    # catalogues are not in `data`, because an export there would change a
+    # chart directory.
+    assert len(paths) >= 12
     rows = 0
     for path in paths:
         text = (ROOT / path).read_text(encoding="utf-8")

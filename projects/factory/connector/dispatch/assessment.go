@@ -66,7 +66,6 @@ type assessmentJob struct {
 	Anchor                                                time.Time
 }
 
-// invariant: HOME-119-1
 func (e *Engine) queueAssessment(ctx context.Context, tx *sql.Tx, p issueDonePayload, is *itsaplan.Issue) error {
 	j := assessmentJob{WorkID: p.WorkID, ParentID: p.IssueID, Project: p.Project, Key: is.Identifier, Anchor: e.cfg.Now().UTC()}
 	var days int

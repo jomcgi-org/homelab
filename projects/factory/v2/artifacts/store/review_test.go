@@ -19,7 +19,7 @@ func TestReviewAdmissionConcurrencyCapAndRelease(t *testing.T) {
 	artifactsDB := pgtest.OpenAsRole(t, ownerDB, "factory_v2_artifacts")
 	st := &Store{DB: artifactsDB}
 
-	// Prove FACT-406 concurrency cap under concurrent callers (max_concurrency = 2).
+	// Prove the concurrency cap under concurrent callers (max_concurrency = 2).
 	const totalCallers = 6
 	const maxConcurrency = 2
 
@@ -353,9 +353,10 @@ func TestReviewAdmissionLeaseExpiryReapsStuckSlot(t *testing.T) {
 }
 
 func TestReviewAdmissionPassesADeadReview(t *testing.T) {
-	for name, lease := range map[string]string{
-		"its time to ask again ended": "now() - interval '1 second'",
-		"an older version queued it":  "NULL",
+	for name, set := range map[string]string{
+		"its time to ask again ended":         "lease_expires_at = now() - interval '1 second'",
+		"an older version queued it":          "lease_expires_at = NULL",
+		"it waited past its starvation limit": "lease_expires_at = now() - interval '1 second', enqueued_at = now() - interval '1 day'",
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
@@ -380,7 +381,7 @@ func TestReviewAdmissionPassesADeadReview(t *testing.T) {
 			ask("dead", false, 1)
 			ask("live", false, 2)
 			if _, err := artifactsDB.ExecContext(ctx,
-				`UPDATE factory_v2.review_admission SET lease_expires_at = `+lease+` WHERE admission_id = 'dead'`,
+				`UPDATE factory_v2.review_admission SET `+set+` WHERE admission_id = 'dead'`,
 			); err != nil {
 				t.Fatal(err)
 			}

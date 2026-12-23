@@ -1,3 +1,5 @@
+// invariant: HOME-278-1
+
 // Package roles defines the six Factory v2 worker roles and shared worker configuration.
 package roles
 

@@ -98,7 +98,7 @@ connection:
 - [`delivered_issue_usage.sql`](connector/store/delivered_issue_usage.sql) also
   gives the cached input, for the issues that the factory moved to Done.
 - [`delivery_timings.sql`](connector/store/delivery_timings.sql) gives the
-  queue, PR, review and merge times (`FACT-713`). It covers the last 30 days.
+  queue, PR, review and merge times. It covers the last 30 days.
 
 The storyboard publishes totals from the same data
 ([token usage](../factory-storyboard/README.md#token-usage)). The [last

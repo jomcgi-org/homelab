@@ -205,8 +205,6 @@ func (s *Store) roundHistory(ctx context.Context, project string, from, to time.
 
 // roundCauses aggregates the PRs of one window. It also sets each item's
 // late and missed counts for the outliers.
-//
-// invariant: HOME-1519-4
 func roundCauses(prs []*prRounds) *RoundCauses {
 	c := &RoundCauses{Blockers: map[string]int{}, PerLaterHead: map[string]*float64{}, CI: &CIRounds{}}
 	targets := map[string]int{}
@@ -310,8 +308,6 @@ func roundCauses(prs []*prRounds) *RoundCauses {
 // after the failure on the identical tree. A real failure needs a child
 // head, which did not rebase, with another tree. Every other failed head
 // stays unknown.
-//
-// invariant: HOME-1519-5
 func classifyCI(p *prRounds) {
 	for i := range p.ci {
 		h := &p.ci[i]
