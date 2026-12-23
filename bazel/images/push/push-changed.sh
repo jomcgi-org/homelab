@@ -277,7 +277,7 @@ echo "==> $PUSH_COUNT image(s) to push, $SKIPPED already published"
 # tree holds each layer blob as a symlink back to the tar that produced it. The
 # push of build //bazel/images:push_all above already evaluated those tar
 # actions and left their outputs remote, and with --noexperimental_check_output_files
-# (bazel/remote.bazelrc) a later invocation never re-dirties them, so neither a
+# (bazel/remote.bazelrc) a later build never re-dirties them, so neither a
 # runfile nor a top-level request downloads the file. The symlink dangles and
 # crane would fail on it. --experimental_check_output_files is not a
 # configuration option, so it keeps the analysis cache while letting bazel see
