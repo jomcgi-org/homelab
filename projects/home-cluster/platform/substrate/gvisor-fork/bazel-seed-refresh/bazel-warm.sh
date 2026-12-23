@@ -34,6 +34,11 @@ if [[ "${current_head}" != "${target_rev}" ]]; then
 fi
 
 # ---- 2. Build pure-Go /usr/bin/homelab-gazelle once per lineage ----------
+gazelle_out="${out_root}/.gazelle-build"
+tmp_gazelle="${out_root}/.gazelle-extract"
+trap 'rm -rf "${gazelle_out}" "${tmp_gazelle}"' EXIT
+rm -rf "${gazelle_out}" "${tmp_gazelle}"
+
 gazelle_hash="$(
 	{
 		cat BUILD MODULE.bazel go.mod
@@ -46,7 +51,7 @@ if [[ ! -x /usr/bin/homelab-gazelle || "$(cat "${stamp_file}" 2>/dev/null || tru
 	/usr/local/bin/bazel \
 		--nohome_rc \
 		--install_base="${install_base}" \
-		--output_user_root=/tmp/gazelle-build \
+		"--output_user_root=${gazelle_out}" \
 		build \
 		--config=nativelink \
 		"--remote_executor=${endpoint}" \
@@ -57,16 +62,16 @@ if [[ ! -x /usr/bin/homelab-gazelle || "$(cat "${stamp_file}" 2>/dev/null || tru
 		--repo_contents_cache= \
 		--@rules_go//go/config:pure \
 		-- //bazel/tools/image:gazelle_tar_linux_amd64
-	tmp_gazelle="$(mktemp -d)"
+	mkdir -p "${tmp_gazelle}"
 	tar --no-same-owner -xf bazel-bin/bazel/tools/image/gazelle_tar_linux_amd64.tar -C "${tmp_gazelle}"
-	install -m 0755 "${tmp_gazelle}/usr/bin/homelab-gazelle" /usr/bin/homelab-gazelle
-	rm -rf "${tmp_gazelle}"
 	/usr/local/bin/bazel \
 		--nohome_rc \
 		--install_base="${install_base}" \
-		--output_user_root=/tmp/gazelle-build \
+		"--output_user_root=${gazelle_out}" \
 		shutdown || true
-	rm -rf /tmp/gazelle-build bazel-bin bazel-out bazel-testlogs bazel-ws
+	rm -rf "${gazelle_out}" bazel-bin bazel-out bazel-testlogs bazel-ws
+	install -m 0755 "${tmp_gazelle}/usr/bin/homelab-gazelle" /usr/bin/homelab-gazelle
+	rm -rf "${tmp_gazelle}"
 	printf '%s\n' "${gazelle_hash}" >"${stamp_file}"
 fi
 
@@ -119,3 +124,4 @@ fi
 server_pid="$("${bazel_cmd[@]}" info server_pid | tail -n 1 | tr -d '[:space:]')"
 printf '%s\n' "${server_pid}" >"${out_root}/.seed-server-pid"
 printf '%s\n' "${target_rev}" >"${out_root}/.seed-commit"
+du -sh "${out_root}" "${out_root}"/* "${out_root}"/*/* 2>/dev/null | sort -h | tail -n 15 || true

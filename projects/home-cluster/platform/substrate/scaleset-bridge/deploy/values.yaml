@@ -27,7 +27,9 @@ runners:
   perWorker: 1
   warmWorkers: 2
   workDir: /tmp/runner-work
-  spawnTimeout: 60s
+  # Allow cold-node first download of a newly promoted tag (~60-90s); warm
+  # node-cached restores still complete in ~3-6s.
+  spawnTimeout: 180s
   wakeupTimeoutSeconds: 300
   reapInterval: 15s
 
