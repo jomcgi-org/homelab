@@ -5,6 +5,11 @@ metadata:
   name: factory-platform
   annotations:
     argocd.argoproj.io/sync-wave: "-10"
+    # Admission refuses a new pod whose class is missing, so a prune must keep this
+    # object. To retire it, remove its name from every workload, then remove this
+    # annotation. Delete the file after both are live, because a prune reads the
+    # annotation of the live object.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 value: 100000
 globalDefault: false
 preemptionPolicy: PreemptLowerPriority

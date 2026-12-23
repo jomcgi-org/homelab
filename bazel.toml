@@ -433,6 +433,9 @@ test_data = [
 ]
 test_env = { HELM_BIN = "$(rootpath @multitool//tools/helm)", KUSTOMIZE_BIN = "$(rootpath @multitool//tools/kustomize)" }
 
+[python.packages."projects/home-cluster/platform/runtimeclasses/resources"]
+test_data_glob = ["*.yaml"]
+
 [python.packages."projects/home-cluster/platform/substrate/egress-scan/gate/manifests"]
 filegroups = [
     { name = "kustomize_inputs", glob = ["*.yaml"], visibility = ["//projects/home-cluster/platform/substrate/resources:__pkg__"] },
