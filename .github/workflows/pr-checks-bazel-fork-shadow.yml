@@ -37,6 +37,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 concurrency:
   group: pr-checks-bazel-fork-shadow-${{ github.event.pull_request.number || github.ref }}
@@ -87,6 +88,7 @@ jobs:
           INPUT_REF: ${{ inputs.ref }}
           INPUT_BASE_REF: ${{ inputs.base_ref }}
           INPUT_TARGET: ${{ inputs.target }}
+          SHADOW_GHCR_AUTH: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
 
@@ -126,6 +128,7 @@ jobs:
           git fetch --no-tags --depth=50 origin "${base_spec}" 2>/dev/null || \
             git fetch --no-tags origin "${base_spec}"
           base_sha="$(git rev-parse FETCH_HEAD)"
+          git update-ref refs/remotes/origin/main "${base_sha}"
           git fetch --no-tags --depth=50 origin "${head_spec}" 2>/dev/null || \
             git fetch --no-tags origin "${head_spec}"
           head_sha="$(git rev-parse FETCH_HEAD)"
@@ -145,7 +148,24 @@ jobs:
           # ---- 2. Sync generated BUILD files -------------------------------
           t0=$(date +%s)
           HOMELAB_GAZELLE_BIN="${gazelle}" ./bazel/sync/sync-all.sh
+          export BAZEL_SYNC_DONE=1
           t_sync=$(( $(date +%s) - t0 ))
+
+          # Configure read-only GHCR auth from built-in GITHUB_TOKEN without
+          # requiring the docker CLI inside gVisor sandboxes.
+          if [[ -n "${SHADOW_GHCR_AUTH:-}" ]]; then
+            mkdir -p "${HOME}/.docker"
+            chmod 700 "${HOME}/.docker"
+            python3 -c '
+          import base64, json, os
+          token = os.environ["SHADOW_GHCR_AUTH"]
+          auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+          path = os.path.join(os.environ["HOME"], ".docker", "config.json")
+          with open(path, "w") as f:
+              json.dump({"auths": {"ghcr.io": {"auth": auth}}}, f)
+          os.chmod(path, 0o600)
+          '
+          fi
 
           # ---- 3. Verify warm Bazel Skyframe JVM reuse ---------------------
           warm_bazel="/tmp/warm-bazel"
@@ -303,6 +323,74 @@ jobs:
               exit 1
             fi
           '
+
+          if [[ "${EVENT_NAME}" == "merge_group" ]]; then
+            run_parity_gate "release_chart_tests" \
+              "${warm_bazel}" test "${common_nativelink_flags[@]}" \
+                //projects/factory/chart:release_package_test \
+                //projects/home-cluster/platform/otel-collector/chart:release_collector_optin_test
+          fi
+
+          run_parity_gate "images_push_all" \
+            "${warm_bazel}" build "${common_nativelink_flags[@]}" //bazel/images:push_all
+
+          mapfile -t chart_mirrors < <(git ls-files -- ':(glob)projects/**/chart-mirror.json')
+          if [[ "${#chart_mirrors[@]}" -gt 0 ]]; then
+            mirror_source=()
+            if ! git diff --quiet "${merge_base}" HEAD -- "${chart_mirrors[@]}" bazel/helm/mirror-chart.py; then
+              mirror_source=(--source)
+            fi
+            run_parity_gate "chart_mirrors" \
+              env GHCR_TOKEN="$SHADOW_GHCR_AUTH" GHCR_USER=x-access-token \
+                python3 ./bazel/helm/mirror-chart.py check "${mirror_source[@]}" "${chart_mirrors[@]}"
+          fi
+
+          run_parity_gate "document_bundles" \
+            python3 ./bazel/tools/format/document_bundles/check_bundles.py
+
+          run_parity_gate "format_invariants" \
+            "${warm_bazel}" run "${common_nativelink_flags[@]}" \
+              //bazel/tools/format/invariants:check_invariants -- \
+              --base "${merge_base}" --target origin/main
+
+          run_parity_gate "bazel_sync_check" bash -euo pipefail -c '
+            ./bazel/sync/bazel-sync --post-gazelle
+            ./bazel/sync/bazel-sync --check
+          '
+
+          run_parity_gate "check_publishers" \
+            ./bazel/tools/mandoline/check-publishers.sh
+
+          run_parity_gate "check_migration_ordering" \
+            ./bazel/tools/format/check-migration-ordering.sh
+
+          run_parity_gate "check_commit_msg_ascii" \
+            ./bazel/tools/git/check-commit-msg-ascii.sh --all origin/main
+
+          run_parity_gate "validate_hooks" \
+            ./bazel/tools/hooks/validate-hooks-executable.sh
+
+          run_parity_gate "check_readme_structure" \
+            python3 ./bazel/tools/format/readme_structure/check_readme_structure.py
+
+          run_parity_gate "check_doc_links" \
+            "${warm_bazel}" run "${common_nativelink_flags[@]}" \
+              //bazel/tools/format/doc_links:check_doc_links
+
+          run_parity_gate "check_helm_deps" \
+            python3 ./bazel/tools/format/helm_deps/check_helm_deps.py
+
+          run_parity_gate "gazelle_test" \
+            "${warm_bazel}" test "${common_nativelink_flags[@]}" \
+              //bazel/helm/gazelle:gazelle_test
+
+          if git diff --name-only origin/main HEAD -- \
+            .npmrc pnpm-lock.yaml pnpm-workspace.yaml package.json bazel/patches/ \
+            ':(glob)**/package.json' | grep -q .; then
+            run_parity_gate "pnpm_frozen_lockfile" \
+              "${warm_bazel}" run "${common_nativelink_flags[@]}" @pnpm//:pnpm -- \
+                --dir "${ws}" install --frozen-lockfile --ignore-scripts
+          fi
           t_parity=$(( $(date +%s) - t0 ))
           t_total=$(( $(date +%s) - t_total_start ))
 
