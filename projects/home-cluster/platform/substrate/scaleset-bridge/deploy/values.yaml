@@ -22,12 +22,11 @@ provider:
 runners:
   cpu: "4"
   memory: 10Gi
-  # Burst up to 7 concurrent PR runners across dedicated Bazel worker nodes
-  # (4 on the 45 GiB worker + 3 on the 29 GiB worker, bounded by 7Gi memory
-  # requests to avoid peak OOM alongside NativeLink workers) while keeping 2
-  # warm workers idle for instant dispatch.
+  # Keep 2 pre-unpacked warm standby runners registered with GitHub for ~1-2s
+  # job pickup (avoiding 80-190s cold 15.8 GiB snapshot unpack waits on each
+  # PR) and burst up to 7 concurrent runners across dedicated Bazel workers.
   max: 7
-  min: 0
+  min: 2
   perWorker: 1
   warmWorkers: 2
   workDir: /tmp/runner-work
