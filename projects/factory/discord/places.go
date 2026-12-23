@@ -1,12 +1,16 @@
 package discord
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/http"
+	"slices"
+	"strconv"
 	"sync"
 )
 
-// maxPlaceChannels bounds the channels and threads cached for one server.
+// maxPlaceChannels bounds the channels and threads cached for one server. Only
+// a thread can be left out: Discord allows 500 channels in a server.
 const maxPlaceChannels = 5000
 
 // Server is the part of a server that a turn's prompt carries.
@@ -40,11 +44,16 @@ type Places struct {
 
 	mu     sync.RWMutex
 	guilds map[string]*placeGuild
+	// live is whether a gateway session sends each change.
+	live bool
 }
 
 type placeGuild struct {
 	server   Server
-	channels map[string]Channel
+	channels map[string]placeChannel
+	// everyone is the permissions of @everyone, the role of each member. It
+	// is empty until the gateway session sends the server.
+	everyone string
 	// roles maps a role ID to its name; users holds the users seen in the
 	// server's messages (Learn).
 	roles map[string]string
@@ -54,22 +63,58 @@ type placeGuild struct {
 type placeChannel struct {
 	Channel
 	GuildID string `json:"guild_id"`
+	// NSFW is an age-restricted channel. Discord shows it to adults only.
+	NSFW bool `json:"nsfw"`
+	// Overwrites change what a role or a member may do in the channel. Nil is
+	// not known: Discord sends a list for each channel, and none for a thread.
+	Overwrites []overwrite `json:"permission_overwrites"`
 }
+
+// overwrite holds permissions as Discord sends them: a bit set in decimal.
+type overwrite struct {
+	ID    string `json:"id"` // A role or a member.
+	Allow string `json:"allow"`
+	Deny  string `json:"deny"`
+}
+
+// The permissions that a member needs to read a channel's messages. A voice or
+// stage channel also needs permConnect.
+const (
+	permView    = 1 << 10
+	permHistory = 1 << 16
+	permConnect = 1 << 20
+)
+
+// privateThread is the type of a thread that only its members can read.
+const privateThread = 12
 
 // Apply reads one gateway dispatch. Other event types and bad data change
 // nothing.
 func (p *Places) Apply(event string, data json.RawMessage) {
 	switch event {
+	case "READY":
+		// A new session sends each server again. A change since the last
+		// session is not known until then.
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.live = true
+		for _, pg := range p.guilds {
+			pg.everyone = ""
+		}
+	case "RESUMED":
+		p.mu.Lock()
+		p.live = true
+		p.mu.Unlock()
 	case "GUILD_CREATE", "GUILD_UPDATE":
 		var g struct {
-			ID          string    `json:"id"`
-			Name        string    `json:"name"`
-			Description *string   `json:"description"`
-			MemberCount int       `json:"member_count"`
-			Unavailable bool      `json:"unavailable"`
-			Channels    []Channel `json:"channels"`
-			Threads     []Channel `json:"threads"`
-			Roles       []Role    `json:"roles"`
+			ID          string         `json:"id"`
+			Name        string         `json:"name"`
+			Description *string        `json:"description"`
+			MemberCount int            `json:"member_count"`
+			Unavailable bool           `json:"unavailable"`
+			Channels    []placeChannel `json:"channels"`
+			Threads     []placeChannel `json:"threads"`
+			Roles       []Role         `json:"roles"`
 		}
 		if json.Unmarshal(data, &g) != nil || g.ID == "" || g.Unavailable || !p.keep(g.ID) {
 			return
@@ -83,28 +128,43 @@ func (p *Places) Apply(event string, data json.RawMessage) {
 			pg.server.Description = *g.Description
 		}
 		pg.roles = map[string]string{}
+		pg.everyone = ""
 		for _, r := range g.Roles {
 			pg.roles[r.ID] = r.Name
+			if r.ID == g.ID {
+				pg.everyone = r.Permissions
+			}
 		}
 		if event == "GUILD_UPDATE" {
 			return // No member count and no channels.
 		}
 		pg.server.MemberCount = g.MemberCount
-		pg.channels = map[string]Channel{}
+		old := pg.channels
+		pg.channels = map[string]placeChannel{}
 		for _, c := range append(g.Channels, g.Threads...) {
 			pg.put(c)
+		}
+		// Discord sends only the active threads (AddThreads).
+		for id, c := range old {
+			if _, ok := pg.channels[id]; !ok && threadTypes[c.Type] && pg.channels[c.ParentID].ID != "" {
+				pg.put(c)
+			}
 		}
 	case "GUILD_DELETE":
 		var g struct {
 			ID          string `json:"id"`
 			Unavailable bool   `json:"unavailable"`
 		}
-		if json.Unmarshal(data, &g) != nil || g.Unavailable {
-			return // An outage: the server comes back with GUILD_CREATE.
+		if json.Unmarshal(data, &g) != nil {
+			return
 		}
 		p.mu.Lock()
-		delete(p.guilds, g.ID)
-		p.mu.Unlock()
+		defer p.mu.Unlock()
+		if !g.Unavailable {
+			delete(p.guilds, g.ID)
+		} else if pg, ok := p.guilds[g.ID]; ok {
+			pg.everyone = "" // An outage: the server comes back with GUILD_CREATE.
+		}
 	case "GUILD_ROLE_CREATE", "GUILD_ROLE_UPDATE", "GUILD_ROLE_DELETE":
 		var e struct {
 			GuildID string `json:"guild_id"`
@@ -127,6 +187,9 @@ func (p *Places) Apply(event string, data json.RawMessage) {
 			delete(pg.roles, e.RoleID)
 		} else if e.Role.ID != "" && (len(pg.roles) < maxPlaceChannels || pg.roles[e.Role.ID] != "") {
 			pg.roles[e.Role.ID] = e.Role.Name
+			if e.Role.ID == e.GuildID {
+				pg.everyone = e.Role.Permissions
+			}
 		}
 	case "CHANNEL_CREATE", "CHANNEL_UPDATE", "THREAD_CREATE", "THREAD_UPDATE", "CHANNEL_DELETE", "THREAD_DELETE":
 		var c placeChannel
@@ -143,7 +206,31 @@ func (p *Places) Apply(event string, data json.RawMessage) {
 			delete(pg.channels, c.ID)
 			return
 		}
-		pg.put(c.Channel)
+		pg.put(c)
+	}
+}
+
+// disconnected notes that the gateway sends no more changes.
+func (p *Places) disconnected() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.live = false
+	p.mu.Unlock()
+}
+
+// AddThreads caches threads that the gateway does not send, because they are
+// archived.
+func (p *Places) AddThreads(guildID string, threads []Channel) {
+	if p == nil || !p.keep(guildID) {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	pg := p.guild(guildID)
+	for _, c := range threads {
+		pg.put(placeChannel{Channel: c})
 	}
 }
 
@@ -188,19 +275,56 @@ func (p *Places) guild(id string) *placeGuild {
 	}
 	pg, ok := p.guilds[id]
 	if !ok {
-		pg = &placeGuild{channels: map[string]Channel{}}
+		pg = &placeGuild{channels: map[string]placeChannel{}}
 		p.guilds[id] = pg
 	}
 	return pg
 }
 
-// put caches a channel's name and type; past the bound, only known channels
-// change. p.mu is held.
-func (pg *placeGuild) put(c Channel) {
-	if _, ok := pg.channels[c.ID]; !ok && len(pg.channels) >= maxPlaceChannels {
+// put caches a channel's name, type and permissions; past the bound, it adds no
+// thread. p.mu is held.
+func (pg *placeGuild) put(c placeChannel) {
+	if _, ok := pg.channels[c.ID]; !ok && threadTypes[c.Type] && len(pg.channels) >= maxPlaceChannels {
 		return
 	}
-	pg.channels[c.ID] = Channel{ID: c.ID, Name: c.Name, Type: c.Type, ParentID: c.ParentID}
+	pg.channels[c.ID] = placeChannel{
+		Channel:    Channel{ID: c.ID, Name: c.Name, Type: c.Type, ParentID: c.ParentID},
+		NSFW:       c.NSFW,
+		Overwrites: c.Overwrites,
+	}
+}
+
+// open reports whether every member of the server can read a channel's
+// messages: the role @everyone can, and no other role or member is refused.
+// What the bridge does not know is closed. p.mu is held.
+// invariant: HOME-2580-2
+func (pg *placeGuild) open(guildID string, c placeChannel) bool {
+	if threadTypes[c.Type] {
+		// A public thread has the permissions of its channel.
+		parent := pg.channels[c.ParentID]
+		return c.Type != privateThread && !threadTypes[parent.Type] && pg.open(guildID, parent)
+	}
+	have, err := strconv.ParseUint(pg.everyone, 10, 64)
+	if err != nil || c.Overwrites == nil || c.NSFW {
+		return false
+	}
+	need := uint64(permView | permHistory)
+	if c.Type == 2 || c.Type == 13 {
+		need |= permConnect
+	}
+	for _, o := range c.Overwrites {
+		deny, derr := strconv.ParseUint(o.Deny, 10, 64)
+		allow, aerr := strconv.ParseUint(o.Allow, 10, 64)
+		switch {
+		case derr != nil || aerr != nil:
+			return false
+		case o.ID == guildID: // The ID of @everyone is the server's.
+			have = have&^deny | allow
+		case deny&need != 0:
+			return false
+		}
+	}
+	return have&need == need
 }
 
 // GuildNames is the public display name of one Discord server and its current
@@ -208,6 +332,11 @@ func (pg *placeGuild) put(c Channel) {
 type GuildNames struct {
 	Name     string            `json:"name,omitempty"`
 	Channels map[string]string `json:"channels,omitempty"`
+	// Open lists the channels that every member of the server can read, then
+	// the threads in them, each from new to old. It is null when the bridge
+	// does not know: before the gateway session has sent the server, and
+	// without a session.
+	Open []string `json:"open"`
 }
 
 // PlacesSnapshot is the read-only payload served by GET /places.
@@ -215,8 +344,8 @@ type PlacesSnapshot struct {
 	Guilds map[string]GuildNames `json:"guilds"`
 }
 
-// Snapshot returns a copy of current guild and channel display names only
-// (no users, roles, or messages).
+// Snapshot returns a copy of current guild and channel display names, and of
+// which channels are open (no users, roles, or messages).
 func (p *Places) Snapshot() PlacesSnapshot {
 	out := PlacesSnapshot{Guilds: map[string]GuildNames{}}
 	if p == nil {
@@ -238,11 +367,31 @@ func (p *Places) Snapshot() PlacesSnapshot {
 			}
 			chans[cid] = label
 		}
-		out.Guilds[gid] = GuildNames{
-			Name:     pg.server.Name,
-			Channels: chans,
+		names := GuildNames{Name: pg.server.Name, Channels: chans}
+		if p.live && pg.everyone != "" {
+			names.Open = pg.openChannels(gid)
+		}
+		out.Guilds[gid] = names
+	}
+	return out
+}
+
+func (pg *placeGuild) openChannels(guildID string) []string {
+	out := []string{}
+	for id, c := range pg.channels {
+		if pg.open(guildID, c) {
+			out = append(out, id)
 		}
 	}
+	thread := func(id string) int {
+		if threadTypes[pg.channels[id].Type] {
+			return 1
+		}
+		return 0
+	}
+	slices.SortFunc(out, func(a, b string) int {
+		return cmp.Or(thread(a)-thread(b), len(b)-len(a), cmp.Compare(b, a))
+	})
 	return out
 }
 

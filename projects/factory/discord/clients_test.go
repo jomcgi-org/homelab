@@ -126,7 +126,7 @@ func TestGatewayIdentifiesDispatchesAndStopsOnAFatalCode(t *testing.T) {
 		}
 		identified <- p.D
 		send(`{"op":0,"s":1,"t":"READY","d":{"session_id":"s1","resume_gateway_url":"ws://` + r.Host + `/ws","user":{"id":"100"}}}`)
-		send(`{"op":0,"s":2,"t":"GUILD_CREATE","d":{"id":"g1","name":"homelab","description":null,"member_count":3,"channels":[{"id":"c1","name":"general","type":0}],"threads":[]}}`)
+		send(`{"op":0,"s":2,"t":"GUILD_CREATE","d":{"id":"g1","name":"homelab","description":null,"member_count":3,"roles":[{"id":"g1","permissions":"66560"}],"channels":[{"id":"c1","name":"general","type":0}],"threads":[]}}`)
 		send(`{"op":0,"s":3,"t":"GUILD_CREATE","d":{"id":"g2","name":"not allowlisted","member_count":9}}`)
 		send(`{"op":0,"s":4,"t":"MESSAGE_CREATE","d":{"id":"m1","channel_id":"c1","guild_id":"g1","content":"<@100> hi","author":{"id":"u1"},"mentions":[{"id":"100"}]}}`)
 		send(`{"op":7}`)
@@ -142,7 +142,7 @@ func TestGatewayIdentifiesDispatchesAndStopsOnAFatalCode(t *testing.T) {
 		Token:   func() (string, error) { return "bot-token", nil },
 		OnReady: func(u User) { mu.Lock(); ready = u; mu.Unlock() },
 		OnMessage: func(m Message) {
-			if !g.Connected() {
+			if !g.Connected() || g.Places.Snapshot().Guilds["g1"].Open == nil {
 				t.Errorf("disconnected while dispatching message %s", m.ID)
 			}
 			mu.Lock()
@@ -150,7 +150,7 @@ func TestGatewayIdentifiesDispatchesAndStopsOnAFatalCode(t *testing.T) {
 			mu.Unlock()
 		},
 		Dial: func(ctx context.Context, url string) (*websocket.Conn, error) {
-			if g.Connected() {
+			if g.Connected() || g.Places.Snapshot().Guilds["g1"].Open != nil {
 				t.Error("already connected before handshake")
 			}
 			c, _, err := websocket.Dial(ctx, url, nil)
@@ -172,6 +172,9 @@ func TestGatewayIdentifiesDispatchesAndStopsOnAFatalCode(t *testing.T) {
 	}
 	if got := g.Places.Lookup("g1", "c1"); got != (Place{Server: Server{Name: "homelab", MemberCount: 3}, Channel: ChannelPlace{Name: "general"}}) {
 		t.Errorf("place = %+v", got)
+	}
+	if g.Places.Snapshot().Guilds["g1"].Open != nil {
+		t.Error("open channels without a connection")
 	}
 	if got := g.Places.Lookup("g2", ""); got != (Place{}) {
 		t.Errorf("a server outside Keep was cached: %+v", got)

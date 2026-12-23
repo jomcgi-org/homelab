@@ -22,10 +22,11 @@ both. The only consumer copy of the tenant key is Secret
 `factory-discord/hindsight-discord-key`, field `tenant-api-key`, which both
 mount. The key grants REST access to every bank in this process, so both must
 enforce server access. The bridge chooses the bank from the gateway event, never
-from message text. The viewer chooses it from the first part of the URL path,
-and serves only the servers on its allowlist. The edge controls who opens that
-path.
-A recall reads the server's whole bank, every channel
+from message text. The viewer chooses it from the URL path, and serves only the
+servers on its allowlist. The edge controls who opens each path. A server's
+members see only the memories of
+[channels that each member can read](../bosun/ARCHITECTURE.md#trust-boundaries-and-security-controls).
+Bosun's recall reads the server's whole bank, every channel
 ([Joe's decision](https://factory-plan.jomcgi.dev/factory/issue/HOME-162#comment-12817)).
 Tags alone do not authorize a caller.
 

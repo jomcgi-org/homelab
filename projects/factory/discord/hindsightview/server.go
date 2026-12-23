@@ -5,9 +5,11 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"strconv"
@@ -55,7 +57,11 @@ type Options struct {
 }
 
 // Handler serves the read-only Hindsight memory viewer. The Discord server ID
-// comes only from the first path segment and must be allowlisted.
+// comes only from the path and must be allowlisted.
+//
+// /<server>/ is the members' view. It shows only the channels that every member
+// of the server can read. /admin/<server>/ is the admins' view of the whole
+// bank. The edge decides who reaches each path (hindsight-route.yaml).
 type Handler struct {
 	Store           Store
 	Places          PlacesProvider
@@ -100,31 +106,31 @@ func NewHandler(store Store, log *slog.Logger, opts Options) *Handler {
 		w.Header().Set("Cache-Control", "public, max-age=300")
 		files.ServeHTTP(w, r2)
 	})
-	h.mux.HandleFunc("GET /{server}", func(w http.ResponseWriter, r *http.Request) {
-		server := r.PathValue("server")
-		if !h.Store.Allowed(server) {
-			notFound(w)
-			return
-		}
-		http.Redirect(w, r, "/"+server+"/", http.StatusFound)
-	})
-	h.mux.HandleFunc("GET /{server}/{$}", h.withServer(h.serveIndex))
-	h.mux.HandleFunc("GET /{server}/_static/{file}", h.withServer(func(w http.ResponseWriter, r *http.Request, _ string) {
-		file := r.PathValue("file")
-		if file == "" || strings.Contains(file, "/") || strings.Contains(file, "..") {
-			notFound(w)
-			return
-		}
-		r2 := r.Clone(r.Context())
-		r2.URL.Path = "/" + file
-		w.Header().Set("Cache-Control", "public, max-age=300")
-		files.ServeHTTP(w, r2)
-	}))
-	h.mux.HandleFunc("GET /{server}/api/stats", h.withServer(h.apiStats))
-	h.mux.HandleFunc("GET /{server}/api/memories", h.withServer(h.apiMemories))
-	h.mux.HandleFunc("GET /{server}/api/entities", h.withServer(h.apiEntities))
-	h.mux.HandleFunc("GET /{server}/api/documents", h.withServer(h.apiDocuments))
-	h.mux.HandleFunc("GET /{server}/api/recall", h.withServer(h.apiRecall))
+	for _, admin := range []bool{false, true} {
+		base := "GET " + basePath("{server}", admin)
+		h.mux.HandleFunc(base, h.withServer(func(w http.ResponseWriter, r *http.Request, server string) {
+			http.Redirect(w, r, basePath(server, admin)+"/", http.StatusFound)
+		}))
+		h.mux.HandleFunc(base+"/{$}", h.withServer(func(w http.ResponseWriter, r *http.Request, server string) {
+			h.serveIndex(w, r, server, admin)
+		}))
+		h.mux.HandleFunc(base+"/_static/{file}", h.withServer(func(w http.ResponseWriter, r *http.Request, _ string) {
+			file := r.PathValue("file")
+			if file == "" || strings.Contains(file, "/") || strings.Contains(file, "..") {
+				notFound(w)
+				return
+			}
+			r2 := r.Clone(r.Context())
+			r2.URL.Path = "/" + file
+			w.Header().Set("Cache-Control", "public, max-age=300")
+			files.ServeHTTP(w, r2)
+		}))
+		h.mux.HandleFunc(base+"/api/stats", h.withScope(admin, h.apiStats))
+		h.mux.HandleFunc(base+"/api/memories", h.withScope(admin, h.apiMemories))
+		h.mux.HandleFunc(base+"/api/entities", h.withScope(admin, h.apiEntities))
+		h.mux.HandleFunc(base+"/api/documents", h.withScope(admin, h.apiDocuments))
+		h.mux.HandleFunc(base+"/api/recall", h.withScope(admin, h.apiRecall))
+	}
 	h.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { notFound(w) })
 	return h
 }
@@ -162,6 +168,43 @@ func (h *Handler) withServer(next func(http.ResponseWriter, *http.Request, strin
 	}
 }
 
+// basePath is where the members' or the admins' view of a server starts.
+func basePath(server string, admin bool) string {
+	if admin {
+		return "/admin/" + server
+	}
+	return "/" + server
+}
+
+// errNoOpenChannels is a server whose open channels the viewer does not know.
+var errNoOpenChannels = errors.New("hindsightview: the open channels are not known")
+
+// scope is what the members' or the admins' view of a server shows.
+// invariant: HOME-2580-1
+func (h *Handler) scope(ctx context.Context, server string, admin bool) (Scope, error) {
+	if admin {
+		return Scope{All: true}, nil
+	}
+	if h.Places != nil {
+		if open := h.Places.Guild(ctx, server).Open; open != nil {
+			return Scope{Channels: open}, nil
+		}
+	}
+	return Scope{}, errNoOpenChannels
+}
+
+func (h *Handler) withScope(admin bool, next func(http.ResponseWriter, *http.Request, string, Scope)) http.HandlerFunc {
+	return h.withServer(func(w http.ResponseWriter, r *http.Request, server string) {
+		scope, err := h.scope(r.Context(), server, admin)
+		if err != nil {
+			h.Log.Warn("no page for a member", "server", server, "err", err)
+			writeJSONError(w, http.StatusServiceUnavailable, "the server's channel list is not available; try again shortly")
+			return
+		}
+		next(w, r, server, scope)
+	})
+}
+
 type barSegment struct {
 	Class string
 	X     int
@@ -169,7 +212,7 @@ type barSegment struct {
 }
 
 type rootServerCard struct {
-	Server         string
+	Path           string
 	ServerName     string
 	BankID         string
 	TotalMemories  int
@@ -283,14 +326,18 @@ func (h *Handler) serveRoot(w http.ResponseWriter, r *http.Request) {
 	for i, id := range servers {
 		name, _ := h.resolveServerName(ctx, id)
 		cards[i] = rootServerCard{
-			Server:     id,
+			Path:       basePath(id, isAdmin) + "/",
 			ServerName: name,
 			BankID:     BankID(id),
 		}
 		wg.Add(1)
 		go func(idx int, serverID string) {
 			defer wg.Done()
-			stats, err := h.Store.Stats(ctx, serverID)
+			scope, err := h.scope(ctx, serverID, isAdmin)
+			var stats BankStats
+			if err == nil {
+				stats, err = h.Store.Stats(ctx, serverID, scope)
+			}
 			if err != nil {
 				h.Log.Warn("root index stats failed", "server", serverID, "err", err)
 				cards[idx].StatsErr = true
@@ -321,36 +368,51 @@ type indexData struct {
 	Server     string
 	ServerName string
 	BankID     string
+	Base       string
+	Admin      bool
+	// Channels says which channels the page shows.
+	Channels string
 }
 
-func (h *Handler) serveIndex(w http.ResponseWriter, r *http.Request, server string) {
+func (h *Handler) serveIndex(w http.ResponseWriter, r *http.Request, server string, admin bool) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	name, _ := h.resolveServerName(r.Context(), server)
 	data := indexData{
 		Server:     server,
 		ServerName: name,
 		BankID:     BankID(server),
+		Base:       basePath(server, admin),
+		Admin:      admin,
+		Channels:   "All channels",
+	}
+	if !admin {
+		data.Channels = "Channels that every member can read"
+		scope, _ := h.scope(r.Context(), server, false)
+		if n := len(scope.Channels); n > maxScopeTags {
+			data.Channels += fmt.Sprintf(" (%d of %d)", maxScopeTags, n)
+		}
 	}
 	if err := pages.ExecuteTemplate(w, "index.html", data); err != nil {
 		h.Log.Error("render index", "server", server, "err", err)
 	}
 }
 
-func (h *Handler) apiStats(w http.ResponseWriter, r *http.Request, server string) {
-	stats, err := h.Store.Stats(r.Context(), server)
+func (h *Handler) apiStats(w http.ResponseWriter, r *http.Request, server string, scope Scope) {
+	stats, err := h.Store.Stats(r.Context(), server, scope)
 	if err != nil {
 		h.handleStoreError(w, "stats", server, err)
 		return
 	}
 	name, channels := h.resolveServerName(r.Context(), server)
 	stats.ServerName = name
+	maps.DeleteFunc(channels, func(id, _ string) bool { return !scope.shows([]string{"channel:" + id}) })
 	if len(channels) > 0 {
 		stats.Channels = channels
 	}
 	writeJSON(w, http.StatusOK, stats)
 }
 
-func (h *Handler) apiMemories(w http.ResponseWriter, r *http.Request, server string) {
+func (h *Handler) apiMemories(w http.ResponseWriter, r *http.Request, server string, scope Scope) {
 	qv := r.URL.Query()
 	typ := strings.TrimSpace(qv.Get("type"))
 	switch typ {
@@ -377,7 +439,7 @@ func (h *Handler) apiMemories(w http.ResponseWriter, r *http.Request, server str
 		Limit:      limit,
 		Offset:     offset,
 	}
-	page, err := h.Store.ListMemories(r.Context(), server, mq)
+	page, err := h.Store.ListMemories(r.Context(), server, scope, mq)
 	if err != nil {
 		h.handleStoreError(w, "memories", server, err)
 		return
@@ -385,7 +447,7 @@ func (h *Handler) apiMemories(w http.ResponseWriter, r *http.Request, server str
 	writeJSON(w, http.StatusOK, page)
 }
 
-func (h *Handler) apiEntities(w http.ResponseWriter, r *http.Request, server string) {
+func (h *Handler) apiEntities(w http.ResponseWriter, r *http.Request, server string, scope Scope) {
 	qv := r.URL.Query()
 	limit, ok := parseBoundedInt(qv.Get("limit"), 1, 200, 100)
 	if !ok {
@@ -397,7 +459,7 @@ func (h *Handler) apiEntities(w http.ResponseWriter, r *http.Request, server str
 		writeJSONError(w, http.StatusBadRequest, "invalid offset")
 		return
 	}
-	page, err := h.Store.ListEntities(r.Context(), server, limit, offset)
+	page, err := h.Store.ListEntities(r.Context(), server, scope, limit, offset)
 	if err != nil {
 		h.handleStoreError(w, "entities", server, err)
 		return
@@ -405,7 +467,7 @@ func (h *Handler) apiEntities(w http.ResponseWriter, r *http.Request, server str
 	writeJSON(w, http.StatusOK, page)
 }
 
-func (h *Handler) apiDocuments(w http.ResponseWriter, r *http.Request, server string) {
+func (h *Handler) apiDocuments(w http.ResponseWriter, r *http.Request, server string, scope Scope) {
 	qv := r.URL.Query()
 	limit, ok := parseBoundedInt(qv.Get("limit"), 1, 200, 50)
 	if !ok {
@@ -417,7 +479,7 @@ func (h *Handler) apiDocuments(w http.ResponseWriter, r *http.Request, server st
 		writeJSONError(w, http.StatusBadRequest, "invalid offset")
 		return
 	}
-	page, err := h.Store.ListDocuments(r.Context(), server, limit, offset)
+	page, err := h.Store.ListDocuments(r.Context(), server, scope, limit, offset)
 	if err != nil {
 		h.handleStoreError(w, "documents", server, err)
 		return
@@ -425,7 +487,7 @@ func (h *Handler) apiDocuments(w http.ResponseWriter, r *http.Request, server st
 	writeJSON(w, http.StatusOK, page)
 }
 
-func (h *Handler) apiRecall(w http.ResponseWriter, r *http.Request, server string) {
+func (h *Handler) apiRecall(w http.ResponseWriter, r *http.Request, server string, scope Scope) {
 	q := trimUTF8(r.URL.Query().Get("q"), maxQueryBytes)
 	if q == "" {
 		writeJSONError(w, http.StatusBadRequest, "q is required")
@@ -437,7 +499,7 @@ func (h *Handler) apiRecall(w http.ResponseWriter, r *http.Request, server strin
 		writeJSONError(w, http.StatusTooManyRequests, "recall rate limit reached; try again shortly")
 		return
 	}
-	res, err := h.Store.Recall(r.Context(), server, q, h.recallMaxTokens)
+	res, err := h.Store.Recall(r.Context(), server, scope, q, h.recallMaxTokens)
 	if err != nil {
 		h.handleStoreError(w, "recall", server, err)
 		return

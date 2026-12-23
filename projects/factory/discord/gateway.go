@@ -166,6 +166,7 @@ func (g *Gateway) connect(ctx context.Context, url string, s *session) error {
 	}
 	defer conn.CloseNow()
 	defer g.connected.Store(false)
+	defer g.Places.disconnected()
 	conn.SetReadLimit(maxEventBytes)
 
 	helloCtx, cancelHello := context.WithTimeout(ctx, 30*time.Second)
@@ -276,6 +277,9 @@ func (g *Gateway) dispatch(ctx context.Context, s *session, p payload) {
 	if g.OnArchive != nil && strings.HasPrefix(p.T, "MESSAGE_") {
 		g.OnArchive(p.T, p.D)
 	}
+	if g.Places != nil {
+		g.Places.Apply(p.T, p.D)
+	}
 	switch p.T {
 	case "READY":
 		var r struct {
@@ -322,10 +326,6 @@ func (g *Gateway) dispatch(ctx context.Context, s *session, p payload) {
 		}
 		if g.OnReaction != nil {
 			g.OnReaction(r)
-		}
-	default:
-		if g.Places != nil {
-			g.Places.Apply(p.T, p.D)
 		}
 	}
 }

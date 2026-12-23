@@ -417,6 +417,7 @@ func (im *Importer) run(ctx context.Context, guilds []string) (ImportStats, erro
 		if err != nil {
 			return stats, fmt.Errorf("guild %s threads: %w", gid, err)
 		}
+		im.Places.AddThreads(gid, threads)
 		for _, c := range append(channels, threads...) {
 			if !historyChannelTypes[c.Type] {
 				continue

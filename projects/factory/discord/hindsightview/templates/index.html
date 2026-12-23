@@ -4,27 +4,31 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{{.ServerName}} — Hindsight memory viewer</title>
-    <link rel="stylesheet" href="/{{.Server}}/_static/app.css" />
+    <link rel="stylesheet" href="{{.Base}}/_static/app.css" />
   </head>
-  <body data-server="{{.Server}}" data-bank="{{.BankID}}">
+  <body data-server="{{.Server}}" data-bank="{{.BankID}}" data-base="{{.Base}}" data-channels="{{.Channels}}">
     <div class="app">
       <header class="topbar">
         <div class="brand-row">
           <a class="back-link" href="/">← Servers</a>
           <h1 class="server-name">{{.ServerName}}</h1>
-          <span class="host">hindsight.jomcgi.dev/{{.Server}}/</span>
+          <span class="host">hindsight.jomcgi.dev{{.Base}}/</span>
         </div>
         <div class="scope-note">
           <span>Read-only</span>
           <span aria-hidden="true">·</span>
           <span class="mono">bank: {{.BankID}}</span>
+          {{- if .Admin}}
+          <span aria-hidden="true">·</span>
+          <a class="inline-link" href="/{{.Server}}/">See what members see</a>
+          {{- end}}
         </div>
       </header>
 
       <section class="summary" aria-label="Bank summary">
         <div class="summary-head">
           <span id="summary-claim" class="summary-claim">Loading memory bank…</span>
-          <span id="summary-meta" class="summary-meta">All server channels</span>
+          <span id="summary-meta" class="summary-meta">{{.Channels}}</span>
         </div>
         <div id="summary-bar-wrap" class="bar-track" role="img" aria-label="Memory type breakdown">
           <svg id="summary-bar" class="bar-svg" viewBox="0 0 1000 8" preserveAspectRatio="none" aria-hidden="true"></svg>
@@ -52,7 +56,7 @@
             class="search-input"
             type="search"
             maxlength="200"
-            placeholder="Filter stored memories, or switch to Test recall to see what Bosun retrieves…"
+            placeholder="Filter stored memories, or switch to Test recall to see what a question finds…"
             aria-label="Search memories"
           />
           <button id="recall-submit" class="action-btn" type="submit" hidden>Run recall</button>
@@ -71,9 +75,11 @@
           <button class="tab" role="tab" type="button" data-tab="memories" aria-selected="true">
             Memories<span class="count" id="cnt-memories">—</span>
           </button>
+          {{- if .Admin}}
           <button class="tab" role="tab" type="button" data-tab="entities" aria-selected="false">
             Entities<span class="count" id="cnt-entities">—</span>
           </button>
+          {{- end}}
           <button class="tab" role="tab" type="button" data-tab="documents" aria-selected="false">
             Documents<span class="count" id="cnt-docs">—</span>
           </button>
@@ -97,7 +103,7 @@
           </button>
         </div>
         <select id="channel-select" class="select-ctrl" aria-label="Channel">
-          <option value="all">All channels</option>
+          <option value="all">{{.Channels}}</option>
         </select>
         <span id="entity-chip" class="active-chip" hidden>
           <span id="entity-chip-text"></span>
@@ -120,9 +126,9 @@
 
       <footer class="footer">
         <span>Source: hindsight-discord (bank {{.BankID}}) · Read-only</span>
-        <span>Access: Authentik group discord-{{.Server}}</span>
+        <span>Access: {{if .Admin}}Authentik admins{{else}}Authentik group discord-{{.Server}}{{end}}</span>
       </footer>
     </div>
-    <script src="/{{.Server}}/_static/app.js" defer></script>
+    <script src="{{.Base}}/_static/app.js" defer></script>
   </body>
 </html>

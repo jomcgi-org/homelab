@@ -49,3 +49,23 @@ invariants:
   - projects/factory/discord/direct_ate_turn.go
   test: //projects/factory/discord:discord_test
   state: live
+- id: HOME-2580-1
+  statement: The members' view of the memory viewer shows only memories of the channels that the bridge listed as open in the last 15 minutes.
+  mechanism:
+  - projects/factory/discord/hindsightview/client.go
+  - projects/factory/discord/hindsightview/places.go
+  - projects/factory/discord/hindsightview/server.go
+  test: //projects/factory/discord/hindsightview:hindsightview_test
+  state: live
+- id: HOME-2580-2
+  statement: The bridge lists a channel as open only when each member of the Discord server can read it, and lists none without a gateway session. A private thread, an age-restricted channel, and a channel whose permissions are not known are not open.
+  mechanism:
+  - projects/factory/discord/places.go
+  test: //projects/factory/discord:discord_test
+  state: live
+- id: HOME-2580-3
+  statement: The memory viewer reaches only the read routes of its servers' own banks in the Discord Hindsight.
+  mechanism:
+  - projects/bosun/chart/templates/hindsight-view.yaml
+  test: //projects/bosun/chart:chart_test
+  state: live

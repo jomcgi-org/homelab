@@ -19,8 +19,9 @@ type Member struct {
 
 // Role is the subset of a guild role the bridge reads.
 type Role struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Permissions string `json:"permissions"`
 }
 
 // UnknownUser replaces a user mention that the bridge cannot name. A raw

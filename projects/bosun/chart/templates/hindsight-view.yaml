@@ -3,8 +3,10 @@ Read-only per-server Hindsight memory viewer (projects/factory/discord/hindsight
 served at https://hindsight.jomcgi.dev/<server-id>/ behind Authentik
 (projects/home-cluster/platform/edge/chart/templates/hindsight-route.yaml).
 The edge admits group discord-<server-id> and authentik Admins to each server's
-path prefix. The pod reads only the allowlisted servers' banks (discord-<id>)
-from hindsight-discord and rejects non-GET/HEAD requests.
+path prefix, where a page shows only the channels that every member can read.
+Only authentik Admins reach /admin/<server-id>/, which shows the whole bank. The
+pod reads only the allowlisted servers' banks (discord-<id>) from
+hindsight-discord and rejects non-GET/HEAD requests.
 */}}
 {{- $b := .Values.bridge }}
 {{- $v := .Values.hindsightView | default dict }}
@@ -126,8 +128,10 @@ spec:
       name: {{ $name }}
 {{- if .Values.networkPolicy.cilium }}
 ---
-# In: only the edge proxy. Out: hindsight-discord API and discord-bridge's
-# read-only /places names endpoint. DNS is the cluster baseline's.
+# In: only the edge proxy. Out: the read routes of the servers' banks in
+# hindsight-discord, and discord-bridge's /places (its own policy limits the
+# path). DNS is the cluster baseline's.
+# invariant: HOME-2580-3
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -160,6 +164,15 @@ spec:
         - ports:
             - port: "8888"
               protocol: TCP
+          rules:
+            # Cilium matches the whole path, with its query.
+            http:
+              {{- range $servers }}
+              - method: GET
+                path: '^/v1/default/banks/discord-{{ . }}/(stats|memories/list|entities|documents)(\?.*)?$'
+              - method: POST
+                path: '^/v1/default/banks/discord-{{ . }}/memories/recall$'
+              {{- end }}
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: {{ $ns }}

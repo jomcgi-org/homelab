@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"sync"
 	"time"
@@ -15,7 +16,15 @@ import (
 type GuildNames struct {
 	Name     string            `json:"name,omitempty"`
 	Channels map[string]string `json:"channels,omitempty"`
+	// Open lists the channels that every member of the server can read. It is
+	// nil when that is not known.
+	Open []string `json:"open"`
 }
+
+// maxOpenAge is how long the viewer uses a server's open channels after the
+// bridge last confirmed them. A deploy of the bridge takes up to 7 minutes.
+// invariant: HOME-2580-1
+const maxOpenAge = 15 * time.Minute
 
 // PlacesProvider returns current Discord server and channel display names.
 type PlacesProvider interface {
@@ -32,9 +41,15 @@ type PlacesCache struct {
 	Log  *slog.Logger
 	Now  func() time.Time
 
+	fetch   sync.Mutex // Held for one request to the bridge.
 	mu      sync.Mutex
 	fetched time.Time
-	guilds  map[string]GuildNames
+	guilds  map[string]knownGuild
+}
+
+type knownGuild struct {
+	GuildNames
+	at time.Time
 }
 
 // Guild returns the cached display name and channel map for server.
@@ -49,23 +64,28 @@ func (p *PlacesCache) Guild(ctx context.Context, server string) GuildNames {
 	if !ok {
 		return GuildNames{}
 	}
-	chans := make(map[string]string, len(g.Channels))
-	for k, v := range g.Channels {
-		chans[k] = v
+	out := GuildNames{Name: g.Name, Channels: maps.Clone(g.Channels)}
+	if p.now().Sub(g.at) < maxOpenAge {
+		out.Open = g.Open
 	}
-	return GuildNames{Name: g.Name, Channels: chans}
+	return out
+}
+
+func (p *PlacesCache) now() time.Time {
+	if p.Now != nil {
+		return p.Now()
+	}
+	return time.Now()
 }
 
 func (p *PlacesCache) refreshIfStale(ctx context.Context) {
-	nowFn := p.Now
-	if nowFn == nil {
-		nowFn = time.Now
-	}
+	p.fetch.Lock()
+	defer p.fetch.Unlock()
 	ttl := p.TTL
 	if ttl <= 0 {
 		ttl = time.Minute
 	}
-	now := nowFn()
+	now := p.now()
 
 	p.mu.Lock()
 	if !p.fetched.IsZero() && now.Sub(p.fetched) < ttl {
@@ -74,7 +94,8 @@ func (p *PlacesCache) refreshIfStale(ctx context.Context) {
 	}
 	p.mu.Unlock()
 
-	reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	// The answer is for each request, so a person who goes away does not stop it.
+	reqCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, p.URL, nil)
 	if err != nil {
@@ -89,7 +110,7 @@ func (p *PlacesCache) refreshIfStale(ctx context.Context) {
 	resp, err := hc.Do(req)
 	if err != nil {
 		p.warn("fetch places", err)
-		p.markAttempt(nowFn())
+		p.markAttempt(p.now())
 		return
 	}
 	defer resp.Body.Close()
@@ -100,7 +121,7 @@ func (p *PlacesCache) refreshIfStale(ctx context.Context) {
 		} else {
 			p.warn("places non-200", &StatusError{Method: http.MethodGet, Path: p.URL, Status: resp.StatusCode})
 		}
-		p.markAttempt(nowFn())
+		p.markAttempt(p.now())
 		return
 	}
 	var payload struct {
@@ -108,13 +129,25 @@ func (p *PlacesCache) refreshIfStale(ctx context.Context) {
 	}
 	if err := json.Unmarshal(data, &payload); err != nil {
 		p.warn("decode places", err)
-		p.markAttempt(nowFn())
+		p.markAttempt(p.now())
 		return
 	}
 	p.mu.Lock()
-	p.guilds = payload.Guilds
-	p.fetched = nowFn()
-	p.mu.Unlock()
+	defer p.mu.Unlock()
+	p.fetched = p.now()
+	if p.guilds == nil {
+		p.guilds = map[string]knownGuild{}
+	}
+	for id, g := range payload.Guilds {
+		old := p.guilds[id]
+		if g.Open == nil && old.Open != nil {
+			continue // The bridge does not know them now.
+		}
+		if p.Log != nil && g.Open != nil && (old.Open == nil || len(g.Open) != len(old.Open)) {
+			p.Log.Info("open channels", "server", id, "open", len(g.Open), "channels", len(g.Channels))
+		}
+		p.guilds[id] = knownGuild{g, p.fetched}
+	}
 }
 
 func (p *PlacesCache) markAttempt(at time.Time) {

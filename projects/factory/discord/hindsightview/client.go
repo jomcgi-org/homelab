@@ -12,10 +12,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // ErrUnknownServer reports a path segment that is not an allowlisted server ID.
@@ -116,16 +119,68 @@ type MemoryQuery struct {
 	Offset     int
 }
 
-// Store is the read-only backend used by Handler.
+// Scope is the part of a server's bank that a page shows. The zero Scope shows
+// nothing.
+// invariant: HOME-2580-1
+type Scope struct {
+	// All shows the whole bank.
+	All bool
+	// Channels are the channels to show when All is false.
+	Channels []string
+}
+
+// maxScopeTags bounds the channels in one URL. HTTP servers commonly refuse a
+// request line and headers of more than 16 KiB.
+const maxScopeTags = 400
+
+// tags are the memory tags of the scope's channels.
+func (s Scope) tags(limit int) []string {
+	out := make([]string, 0, len(s.Channels))
+	for _, id := range s.Channels[:min(len(s.Channels), limit)] {
+		out = append(out, "channel:"+id)
+	}
+	return out
+}
+
+// shows reports whether an item with these tags is in the scope: it has a
+// channel, and no channel outside the scope.
+func (s Scope) shows(tags []string) bool {
+	if s.All {
+		return true
+	}
+	shown := false
+	for _, t := range tags {
+		if id, ok := strings.CutPrefix(t, "channel:"); ok {
+			if !slices.Contains(s.Channels, id) {
+				return false
+			}
+			shown = true
+		}
+	}
+	return shown
+}
+
+// memory is r without what can come from outside the scope. Hindsight gives two
+// similar entities one name, which can be from another channel.
+func (s Scope) memory(r rawMemory) Memory {
+	m := r.normalize()
+	if !s.All {
+		m.Entities = []string{}
+	}
+	return m
+}
+
+// Store is the read-only backend used by Handler. Each read returns only what
+// its scope shows.
 type Store interface {
 	Allowed(server string) bool
 	AllowedServers() []string
 	ServerName(server string) string
-	Stats(ctx context.Context, server string) (BankStats, error)
-	ListMemories(ctx context.Context, server string, q MemoryQuery) (MemoriesPage, error)
-	ListEntities(ctx context.Context, server string, limit, offset int) (EntitiesPage, error)
-	ListDocuments(ctx context.Context, server string, limit, offset int) (DocumentsPage, error)
-	Recall(ctx context.Context, server, query string, maxTokens int) (RecallResult, error)
+	Stats(ctx context.Context, server string, scope Scope) (BankStats, error)
+	ListMemories(ctx context.Context, server string, scope Scope, q MemoryQuery) (MemoriesPage, error)
+	ListEntities(ctx context.Context, server string, scope Scope, limit, offset int) (EntitiesPage, error)
+	ListDocuments(ctx context.Context, server string, scope Scope, limit, offset int) (DocumentsPage, error)
+	Recall(ctx context.Context, server string, scope Scope, query string, maxTokens int) (RecallResult, error)
 }
 
 // Client calls hindsight-discord's read-only REST endpoints for allowlisted
@@ -182,16 +237,16 @@ func (c *Client) ServerName(server string) string {
 	return c.Servers[server]
 }
 
-// StatusError is a non-2xx Hindsight response.
+// StatusError is a non-2xx Hindsight response. The viewer logs it, so it has
+// neither the query nor the body, which can repeat what a person searched for.
 type StatusError struct {
 	Method string
 	Path   string
 	Status int
-	Body   string
 }
 
 func (e *StatusError) Error() string {
-	return fmt.Sprintf("hindsight: %s %s: HTTP %d: %s", e.Method, e.Path, e.Status, e.Body)
+	return fmt.Sprintf("hindsight: %s %s: HTTP %d", e.Method, e.Path, e.Status)
 }
 
 func isNotFound(err error) bool {
@@ -229,9 +284,14 @@ func (c *Client) call(ctx context.Context, method, reqPath string, in any) ([]by
 	if hc == nil {
 		hc = &http.Client{Timeout: 30 * time.Second}
 	}
+	path, _, _ := strings.Cut(reqPath, "?")
 	resp, err := hc.Do(req)
 	if err != nil {
-		return nil, err
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err // Without the URL, which has the query.
+		}
+		return nil, fmt.Errorf("hindsight: %s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
@@ -239,20 +299,67 @@ func (c *Client) call(ctx context.Context, method, reqPath string, in any) ([]by
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		snippet := string(data)
-		if len(snippet) > 300 {
-			snippet = snippet[:300]
-		}
-		return nil, &StatusError{Method: method, Path: reqPath, Status: resp.StatusCode, Body: snippet}
+		return nil, &StatusError{Method: method, Path: path, Status: resp.StatusCode}
 	}
 	return data, nil
 }
 
+// list reads one of the bank's lists. Hindsight reads the whole bank when a
+// request has no tags, so a scope without channels sends no request.
+func (c *Client) list(ctx context.Context, server, list string, scope Scope, params url.Values) ([]byte, error) {
+	if !scope.All {
+		tags := scope.tags(maxScopeTags)
+		if len(tags) == 0 {
+			return []byte("{}"), nil
+		}
+		params["tags"] = tags
+		params.Set("tags_match", "any_strict")
+	}
+	return c.call(ctx, http.MethodGet, "/v1/default/banks/"+BankID(server)+"/"+list+"?"+params.Encode(), nil)
+}
+
+// scopedStats counts what a scope shows. Hindsight's own statistics are for
+// the whole bank.
+func (c *Client) scopedStats(ctx context.Context, server string, scope Scope) (BankStats, error) {
+	stats := BankStats{ServerID: server, ServerName: c.ServerName(server), BankID: BankID(server)}
+	types := []string{"world", "experience", "observation"}
+	counts := make([]int, len(types))
+	g, ctx := errgroup.WithContext(ctx)
+	for i, typ := range types {
+		g.Go(func() error {
+			page, err := c.ListMemories(ctx, server, scope, MemoryQuery{Type: typ, Limit: 1})
+			counts[i] = page.Total
+			return err
+		})
+	}
+	g.Go(func() error {
+		page, err := c.ListDocuments(ctx, server, scope, 1, 0)
+		stats.TotalDocuments = page.Total
+		if len(page.Items) > 0 {
+			stats.LastUpdated = page.Items[0].UpdatedAt
+		}
+		return err
+	})
+	if err := g.Wait(); err != nil {
+		return BankStats{}, err
+	}
+	stats.NodesByFactType = map[string]int{}
+	for i, typ := range types {
+		stats.NodesByFactType[typ] = counts[i]
+		stats.TotalMemories += counts[i]
+	}
+	stats.Empty = stats.TotalMemories == 0 && stats.TotalDocuments == 0
+	return stats, nil
+}
+
 // Stats returns bank summary statistics. A 404 from Hindsight means the server
 // bank has no stored memories yet and returns an empty stats struct.
-func (c *Client) Stats(ctx context.Context, server string) (BankStats, error) {
+func (c *Client) Stats(ctx context.Context, server string, scope Scope) (BankStats, error) {
 	if !c.Allowed(server) {
 		return BankStats{}, ErrUnknownServer
+	}
+	if !scope.All {
+		return c.scopedStats(ctx, server, scope)
 	}
 	bank := BankID(server)
 	empty := BankStats{
@@ -313,7 +420,7 @@ func (c *Client) Stats(ctx context.Context, server string) (BankStats, error) {
 }
 
 // ListMemories queries Hindsight's /memories/list endpoint for the server's bank.
-func (c *Client) ListMemories(ctx context.Context, server string, q MemoryQuery) (MemoriesPage, error) {
+func (c *Client) ListMemories(ctx context.Context, server string, scope Scope, q MemoryQuery) (MemoriesPage, error) {
 	if !c.Allowed(server) {
 		return MemoriesPage{}, ErrUnknownServer
 	}
@@ -331,11 +438,10 @@ func (c *Client) ListMemories(ctx context.Context, server string, q MemoryQuery)
 	if q.DocumentID != "" {
 		params.Set("document_id", q.DocumentID)
 	}
-	if q.EntityID != "" {
+	if q.EntityID != "" && scope.All {
 		params.Set("entity_id", q.EntityID)
 	}
-	path := "/v1/default/banks/" + BankID(server) + "/memories/list?" + params.Encode()
-	data, err := c.call(ctx, http.MethodGet, path, nil)
+	data, err := c.list(ctx, server, "memories/list", scope, params)
 	if err != nil {
 		if isNotFound(err) {
 			return MemoriesPage{Items: []Memory{}, Total: 0, Limit: limit, Offset: offset}, nil
@@ -358,7 +464,9 @@ func (c *Client) ListMemories(ctx context.Context, server string, q MemoryQuery)
 	}
 	items := make([]Memory, 0, len(raw.Items))
 	for _, r := range raw.Items {
-		items = append(items, r.normalize())
+		if scope.shows(r.Tags) {
+			items = append(items, scope.memory(r))
+		}
 	}
 	total := raw.Total
 	if total == 0 && len(items) > 0 {
@@ -372,18 +480,21 @@ func (c *Client) ListMemories(ctx context.Context, server string, q MemoryQuery)
 	}, nil
 }
 
-// ListEntities queries Hindsight's /entities endpoint for the server's bank.
-func (c *Client) ListEntities(ctx context.Context, server string, limit, offset int) (EntitiesPage, error) {
+// ListEntities queries Hindsight's /entities endpoint for the server's bank. The
+// name of an entity can come from any channel, so only the whole bank has them.
+func (c *Client) ListEntities(ctx context.Context, server string, scope Scope, limit, offset int) (EntitiesPage, error) {
 	if !c.Allowed(server) {
 		return EntitiesPage{}, ErrUnknownServer
 	}
 	limit = clamp(limit, 1, 200, 100)
 	offset = clamp(offset, 0, 10000, 0)
+	if !scope.All {
+		return EntitiesPage{Items: []Entity{}, Limit: limit, Offset: offset}, nil
+	}
 	params := url.Values{}
 	params.Set("limit", strconv.Itoa(limit))
 	params.Set("offset", strconv.Itoa(offset))
-	path := "/v1/default/banks/" + BankID(server) + "/entities?" + params.Encode()
-	data, err := c.call(ctx, http.MethodGet, path, nil)
+	data, err := c.list(ctx, server, "entities", scope, params)
 	if err != nil {
 		if isNotFound(err) {
 			return EntitiesPage{Items: []Entity{}, Total: 0, Limit: limit, Offset: offset}, nil
@@ -432,7 +543,7 @@ func (c *Client) ListEntities(ctx context.Context, server string, limit, offset 
 }
 
 // ListDocuments queries Hindsight's /documents endpoint for the server's bank.
-func (c *Client) ListDocuments(ctx context.Context, server string, limit, offset int) (DocumentsPage, error) {
+func (c *Client) ListDocuments(ctx context.Context, server string, scope Scope, limit, offset int) (DocumentsPage, error) {
 	if !c.Allowed(server) {
 		return DocumentsPage{}, ErrUnknownServer
 	}
@@ -441,8 +552,7 @@ func (c *Client) ListDocuments(ctx context.Context, server string, limit, offset
 	params := url.Values{}
 	params.Set("limit", strconv.Itoa(limit))
 	params.Set("offset", strconv.Itoa(offset))
-	path := "/v1/default/banks/" + BankID(server) + "/documents?" + params.Encode()
-	data, err := c.call(ctx, http.MethodGet, path, nil)
+	data, err := c.list(ctx, server, "documents", scope, params)
 	if err != nil {
 		if isNotFound(err) {
 			return DocumentsPage{Items: []Document{}, Total: 0, Limit: limit, Offset: offset}, nil
@@ -468,6 +578,9 @@ func (c *Client) ListDocuments(ctx context.Context, server string, limit, offset
 	}
 	items := make([]Document, 0, len(src))
 	for _, r := range src {
+		if !scope.shows(r.Tags) {
+			continue
+		}
 		tags := nonNilSlice(r.Tags)
 		ch := extractChannelID(tags, r.ID)
 		kind := classifyDocument(r.ID, tags)
@@ -493,9 +606,9 @@ func (c *Client) ListDocuments(ctx context.Context, server string, limit, offset
 	}, nil
 }
 
-// Recall calls Hindsight's read-only /memories/recall endpoint to show what
-// Bosun would retrieve for query in the server's bank.
-func (c *Client) Recall(ctx context.Context, server, query string, maxTokens int) (RecallResult, error) {
+// Recall calls Hindsight's read-only /memories/recall endpoint to show what a
+// recall of the scope finds for query. Bosun's own recall reads the whole bank.
+func (c *Client) Recall(ctx context.Context, server string, scope Scope, query string, maxTokens int) (RecallResult, error) {
 	if !c.Allowed(server) {
 		return RecallResult{}, ErrUnknownServer
 	}
@@ -505,6 +618,13 @@ func (c *Client) Recall(ctx context.Context, server, query string, maxTokens int
 	body := map[string]any{
 		"query":      query,
 		"max_tokens": maxTokens,
+	}
+	if !scope.All {
+		tags := scope.tags(len(scope.Channels))
+		if len(tags) == 0 {
+			return RecallResult{Query: query, Results: []Memory{}}, nil
+		}
+		body["tags"], body["tags_match"] = tags, "any_strict"
 	}
 	data, err := c.call(ctx, http.MethodPost, "/v1/default/banks/"+BankID(server)+"/memories/recall", body)
 	if err != nil {
@@ -521,7 +641,9 @@ func (c *Client) Recall(ctx context.Context, server, query string, maxTokens int
 	}
 	results := make([]Memory, 0, len(raw.Results))
 	for _, r := range raw.Results {
-		results = append(results, r.normalize())
+		if scope.shows(r.Tags) {
+			results = append(results, scope.memory(r))
+		}
 	}
 	return RecallResult{Query: query, Results: results}, nil
 }

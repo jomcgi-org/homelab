@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"testing"
 )
 
@@ -58,5 +60,155 @@ func TestPlacesSnapshotAndServeNames(t *testing.T) {
 	}
 	if g.Channels["c1"] != "general" || g.Channels["t1"] != "general / deploy-notes" {
 		t.Fatalf("channels = %#v", g.Channels)
+	}
+}
+
+// Only a channel that each member can read is open. What the bridge does not
+// know is closed.
+// invariant: HOME-2580-2
+func TestPlacesOpenChannels(t *testing.T) {
+	const view, history, connect = 1 << 10, 1 << 16, 1 << 20
+	everyone := func(bits int) string {
+		return `{"id":"g","name":"@everyone","permissions":"` + strconv.Itoa(bits) + `"}`
+	}
+	overwrite := func(id string, allow, deny int) string {
+		return `{"id":"` + id + `","type":0,"allow":"` + strconv.Itoa(allow) + `","deny":"` + strconv.Itoa(deny) + `"}`
+	}
+	for _, tc := range []struct {
+		name    string
+		role    string
+		channel string // The JSON after the ID of channel c.
+		open    bool
+	}{
+		{"open", everyone(view | history), `"type":0,"permission_overwrites":[]`, true},
+		{"private", everyone(view | history), `"type":0,"permission_overwrites":[` + overwrite("g", 0, view) + `]`, false},
+		{"no history", everyone(view | history), `"type":0,"permission_overwrites":[` + overwrite("g", 0, history) + `]`, false},
+		{"open in a closed server", everyone(0), `"type":0,"permission_overwrites":[` + overwrite("g", view|history, 0) + `]`, true},
+		{"open for one role", everyone(0), `"type":0,"permission_overwrites":[` + overwrite("r", view|history, 0) + `]`, false},
+		{"closed for one role", everyone(view | history), `"type":0,"permission_overwrites":[` + overwrite("r", 0, view) + `]`, false},
+		{"without history for one member", everyone(view | history), `"type":0,"permission_overwrites":[` + overwrite("u", 0, history) + `]`, false},
+		{"one role may not write", everyone(view | history), `"type":0,"permission_overwrites":[` + overwrite("r", 0, 1<<11) + `]`, true},
+		{"closed server", everyone(0), `"type":0,"permission_overwrites":[]`, false},
+		{"voice", everyone(view | history | connect), `"type":2,"permission_overwrites":[]`, true},
+		{"voice without connect", everyone(view | history), `"type":2,"permission_overwrites":[]`, false},
+		{"stage without connect", everyone(view | history), `"type":13,"permission_overwrites":[]`, false},
+		{"age-restricted", everyone(view | history), `"type":0,"nsfw":true,"permission_overwrites":[]`, false},
+		{"no overwrites sent", everyone(view | history), `"type":0`, false},
+		{"bad role", `{"id":"g","permissions":"x"}`, `"type":0,"permission_overwrites":[` + overwrite("g", view|history, 0) + `]`, false},
+		{"bad overwrite", everyone(view | history), `"type":0,"permission_overwrites":[{"id":"g","allow":"0","deny":"x"}]`, false},
+		{"bad allow", everyone(view | history), `"type":0,"permission_overwrites":[{"id":"g","allow":"","deny":"0"}]`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &Places{}
+			p.Apply("READY", nil)
+			p.Apply("GUILD_CREATE", json.RawMessage(`{"id":"g","name":"lab",
+				"roles":[{"id":"r","name":"mod","permissions":"8"},`+tc.role+`,{"id":"s","name":"all","permissions":"1115136"}],
+				"channels":[{"id":"c",`+tc.channel+`}],
+				"threads":[{"id":"t","type":11,"parent_id":"c"},{"id":"p","type":12,"parent_id":"c"},
+					{"id":"o","type":11,"parent_id":"gone"},{"id":"x","type":11,"parent_id":"x"},{"id":"n","type":10,"parent_id":"c"}]}`))
+			want := []string{}
+			if tc.open {
+				want = []string{"c", "t", "n"}
+			}
+			if got := p.Snapshot().Guilds["g"].Open; !slices.Equal(got, want) || got == nil {
+				t.Errorf("open = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// Each event that changes who can read a channel changes the list.
+func TestPlacesOpenChannelsFollowEvents(t *testing.T) {
+	const reads = "66560" // View and history.
+	p := &Places{}
+	check := func(step string, want ...string) {
+		t.Helper()
+		if got := p.Snapshot().Guilds["g"].Open; !slices.Equal(got, want) || (got == nil) != (want == nil) {
+			t.Errorf("%s: open = %#v, want %#v", step, got, want)
+		}
+	}
+	apply := func(event, data string) { p.Apply(event, json.RawMessage(data)) }
+	create := `{"id":"g","name":"lab","roles":[{"id":"g","permissions":"` + reads + `"}],"channels":[
+		{"id":"5","type":4},{"id":"8","type":0,"permission_overwrites":[]},{"id":"10","name":"ops","type":0,"parent_id":"5","permission_overwrites":[]}],
+		"threads":[{"id":"30","type":11,"parent_id":"8"}]}`
+	apply("READY", `{}`)
+	p.Learn("g", User{ID: "u", Username: "ann"})
+	check("before the server is known")
+	apply("GUILD_CREATE", create)
+	check("start", "10", "8", "30")
+	p.AddThreads("g", []Channel{{ID: "31", Name: "old", Type: 11, ParentID: "10"}, {ID: "32", Type: 12, ParentID: "10"}, {ID: "33", Type: 11, ParentID: "9"}})
+	check("archived threads", "10", "8", "31", "30")
+	apply("GUILD_CREATE", create)
+	check("a new connection keeps them", "10", "8", "31", "30")
+	apply("CHANNEL_UPDATE", `{"id":"10","guild_id":"g","name":"ops","type":0,"parent_id":"5","permission_overwrites":[{"id":"g","allow":"0","deny":"1024"}]}`)
+	check("a channel closes", "8", "30")
+	apply("GUILD_ROLE_UPDATE", `{"guild_id":"g","role":{"id":"r","permissions":"0"}}`)
+	check("another role", "8", "30")
+	apply("GUILD_ROLE_UPDATE", `{"guild_id":"g","role":{"id":"g","permissions":"0"}}`)
+	check("@everyone may read nothing", []string{}...)
+	apply("GUILD_UPDATE", `{"id":"g","name":"lab","roles":[{"id":"g","permissions":"`+reads+`"}]}`)
+	check("@everyone may read again", "8", "30")
+	apply("CHANNEL_DELETE", `{"id":"8","guild_id":"g","type":0}`)
+	check("a deleted channel closes its threads", []string{}...)
+	apply("GUILD_UPDATE", `{"id":"g","name":"lab"}`)
+	check("without the role")
+
+	// A new connection has no channel 8 and 10, so their threads go too.
+	apply("GUILD_CREATE", `{"id":"g","name":"lab","channels":[{"id":"5","type":4},{"id":"9","name":"new","type":0}]}`)
+	if got := p.Snapshot().Guilds["g"].Channels; len(got) != 1 || got["9"] != "new" {
+		t.Errorf("channels = %v", got)
+	}
+	// Another server than the bridge's gets nothing.
+	p.Keep = func(string) bool { return false }
+	p.AddThreads("h", []Channel{{ID: "40", Name: "old", Type: 11}})
+	if _, ok := p.Snapshot().Guilds["h"]; ok {
+		t.Error("threads of a server that is not allowed")
+	}
+}
+
+// The bridge knows the open channels only while a gateway session sends each
+// change.
+// invariant: HOME-2580-2
+func TestPlacesOpenChannelsNeedASession(t *testing.T) {
+	const create = `{"id":"g","name":"lab","roles":[{"id":"g","permissions":"66560"}],"channels":[{"id":"8","type":0,"permission_overwrites":[]}]}`
+	p := &Places{}
+	for i, step := range []struct {
+		event, data string
+		known       bool
+	}{
+		{"GUILD_CREATE", create, false},
+		{"READY", `{}`, false}, // It sends the servers next.
+		{"GUILD_CREATE", create, true},
+		{"", "", false}, // The connection ends.
+		{"RESUMED", `{}`, true},
+		{"GUILD_DELETE", `{"id":"g","unavailable":true}`, false},
+		{"GUILD_CREATE", create, true},
+		{"", "", false},
+		{"READY", `{}`, false},
+	} {
+		if step.event == "" {
+			p.disconnected()
+		}
+		p.Apply(step.event, json.RawMessage(step.data))
+		if got := p.Snapshot().Guilds["g"].Open; (got != nil) != step.known || step.known && !slices.Equal(got, []string{"8"}) {
+			t.Errorf("step %d %s: open = %#v, want known %t", i, step.event, got, step.known)
+		}
+	}
+	if got := p.Lookup("g", "8").Server.Name; got != "lab" {
+		t.Errorf("the server's name is %q, want lab", got)
+	}
+}
+
+// Many archived threads do not keep a new channel out.
+func TestPlacesHoldEachChannel(t *testing.T) {
+	p := &Places{}
+	var threads []Channel
+	for i := range maxPlaceChannels + 1 {
+		threads = append(threads, Channel{ID: "t" + strconv.Itoa(i), Name: "old", Type: 11})
+	}
+	p.AddThreads("g", threads)
+	p.Apply("CHANNEL_CREATE", json.RawMessage(`{"id":"c","guild_id":"g","name":"news","type":0}`))
+	if got := p.Snapshot().Guilds["g"].Channels; len(got) != maxPlaceChannels+1 || got["c"] != "news" {
+		t.Errorf("%d channels and threads, the new channel is %q", len(got), got["c"])
 	}
 }
