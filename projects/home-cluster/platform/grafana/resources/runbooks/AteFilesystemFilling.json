@@ -1,9 +1,9 @@
 {
   "graph": "node:ate_filesystem_usage:ratio{node=~@node,mount=~@mount}",
-  "check": "node:ate_filesystem_usage:ratio{node=~@node,mount=~@mount}",
+  "check": "max_over_time(node:ate_filesystem_usage:ratio{node=~@node,mount=~@mount}[15m])",
   "condition": "le",
   "limit": 0.85,
-  "steps": "1. Read the usage and the room on the root filesystem:\n   `df -h /var/lib/ate /`.\n2. Find the largest directories: `du -xsh /var/lib/ate/* | sort -h`.\n   `snapshots/` and `actors/` are usually the largest. Do not remove files\n   there by hand: live sessions restore from them.\n3. Grow the image online as root:\n   `ATE_IMAGE_GIB=<n> bash projects/home-cluster/nodes/cap-ate.sh`.\n   Choose `<n>` larger than the current size. The grow must leave more than\n   10% of the root filesystem free, or the script stops with no change. The\n   mount stays in place. A later run of the script keeps the larger image.\n4. Check `df -h /var/lib/ate` again. Then check for wedged sessions\n   (`KagentSessionsWedged`, below).",
+  "steps": "The check reads the highest usage of the last 15 minutes, because sandboxes fill the image in short bursts.\n\n1. Read the usage and the room on the root filesystem:\n   `df -h /var/lib/ate /`.\n2. Find the largest directories: `du -xsh /var/lib/ate/* | sort -h`.\n   `snapshots/` and `actors/` are usually the largest. Do not remove files\n   there by hand: live sessions restore from them.\n3. Grow the image online as root:\n   `ATE_IMAGE_GIB=<n> bash projects/home-cluster/nodes/cap-ate.sh`.\n   Choose `<n>` larger than the current size. The grow must leave more than\n   10% of the root filesystem free, or the script stops with no change. The\n   mount stays in place. A later run of the script keeps the larger image.\n4. Check `df -h /var/lib/ate` again.",
   "links": [
     {
       "label": "Operator reference",

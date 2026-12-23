@@ -2564,10 +2564,12 @@ kubectl get nodes -o custom-columns='NODE:.metadata.name,TAINTS:.spec.taints[*].
 #### AteFilesystemFilling and AteFilesystemCritical
 
 `/var/lib/ate` is a loop-mounted ext4 image (`/var/lib/factory-ate.ext4`)
-that `nodes/cap-ate.sh` makes. `AteFilesystemFilling` fires above 85%.
-`AteFilesystemCritical` fires above 95% for 10 min. On 2026-12-03 one node
-stayed at 97-100% for about 12 h. Actor suspends then crashed, and about 120
-sessions refused every send (`KagentSessionsWedged`).
+that `nodes/cap-ate.sh` makes. `AteFilesystemFilling` fires above 85%, and
+`AteFilesystemCritical` above 95%. They have no hold time and stay on for
+15 min, because sandboxes fill the image in short bursts. On 2026-12-23 one
+image was full six times in 31 minutes, and forks failed with
+`no space left on device`. On 2026-12-03 one node stayed at 97-100% for about
+12 h, and Actor suspends crashed.
 
 On the node in the alert:
 
@@ -2581,8 +2583,7 @@ On the node in the alert:
    Choose `<n>` larger than the current size. The grow must leave more than
    10% of the root filesystem free, or the script stops with no change. The
    mount stays in place. A later run of the script keeps the larger image.
-4. Check `df -h /var/lib/ate` again. Then check for wedged sessions
-   (`KagentSessionsWedged`, below).
+4. Check `df -h /var/lib/ate` again.
 
 #### KagentSuspendTimedOut
 
