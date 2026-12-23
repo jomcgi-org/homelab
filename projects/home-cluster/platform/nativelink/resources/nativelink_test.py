@@ -203,6 +203,14 @@ def test_worker_scaling_spread_and_disk_quota_bounds(rendered):
     assert spread[0]["whenUnsatisfiable"] == "DoNotSchedule"
 
     assert pod_spec["shareProcessNamespace"] is True
+    worker_mounts = {
+        m["mountPath"]: m for m in pod_spec["containers"][0]["volumeMounts"]
+    }
+    assert worker_mounts["/var/tmp"] == {
+        "name": "tmp",
+        "mountPath": "/var/tmp",
+        "subPath": "var-tmp",
+    }
 
     vols = {v["name"]: v for v in pod_spec["volumes"]}
     assert _parse_gi(vols["work"]["emptyDir"]["sizeLimit"]) <= 10.0

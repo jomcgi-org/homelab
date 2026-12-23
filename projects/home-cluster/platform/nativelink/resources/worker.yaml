@@ -135,6 +135,9 @@ spec:
               mountPath: /var/lib/nativelink
             - name: tmp
               mountPath: /tmp
+            - name: tmp
+              mountPath: /var/tmp
+              subPath: var-tmp
       volumes:
         - name: nativelink-bin
           emptyDir:
