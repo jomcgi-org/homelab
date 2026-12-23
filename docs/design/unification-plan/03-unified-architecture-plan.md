@@ -612,7 +612,7 @@ Each phase ships by itself. A later phase does not block an earlier one.
 
 | Phase | Outcome | Main work | Exit check |
 | --- | --- | --- | --- |
-| P0 Decide | Joe picks a direction and answers D1 to D6 and D16 to D20 | Read the showcase and the rounds on a phone. D1 and D16 to D19 are done | Decisions recorded in `docs/visuals.md` |
+| P0 Decide | Joe picks a direction and answers D1 to D6 and D16 to D20 | Read the showcase and the rounds on a phone. D1 and D16 to D19 are done. D20 waits for the mock of round seven | Decisions recorded in `docs/visuals.md` |
 | P1 Foundation | One token source with gates and generators | Move `tools/` and `tokens/` to the canonical home. Add the drift check. Record the direction, the focus token and the full Drift table in the guide. Fix contradictions C1 to C19. Point `docs/agents/reference.md` at the guide | Token gates and drift check run in CI |
 | P2 Artifacts | Bosun pages use the new kit and pass a blocking gate | `house-3` from the showcase pieces and their motion layer. Brief and templates for five archetypes. Blocking lint. Render gate. New Discord image theme and the 2x phone layout. Chat bridge | A page made by Bosun passes the render gate at 390 px. The author receives its screenshots |
 | P3 Sites | React surfaces and server pages share the tokens and pieces | Generated Astryx palette. Shared components for Compare, Foot, State and the state pieces. Viewers, runbook pages and the join page load `house-3` | One state mark on every surface. Site tests pass |
@@ -773,16 +773,18 @@ choice brings these rules to `docs/visuals.md`, to record in P1:
 
 The other options were roomy on every page and dense on every page.
 
-**D20. Does the story get a compact grid of its issues?** Today's story page
+**D20. Does the story get a compact grid of its issues?** On 2026-12-23 Joe
+chose **a mock first**: round seven shows a compact grid beside the bars,
+and then he decides. Today's story page
 opens with one square for each of 1,367 issues, and on a phone the grid is
 about 1,000 px high. [Round six](survey-round-6.html) gives the same four
 counts in 240 px, with one bar and four ranked bars, and it loses the single
 issue ([the question](02-aesthetic-directions.md#round-six-three-real-pages)).
 A grid is a ninth chart form for the kit: one mark for each item. Its four
 states need four marks, and the guide caps a chart at three hues (section 11),
-so a mock must tell the states apart by shape and tint.
-1. Mock a compact grid next: the four counts, and squares small enough for
-   one phone screen.
+so the mock must tell the states apart by shape and tint.
+1. A compact grid: the four counts, and squares small enough for one phone
+   screen.
 2. The bars are enough.
 3. The bars at the top, and the full grid of today further down the page.
 

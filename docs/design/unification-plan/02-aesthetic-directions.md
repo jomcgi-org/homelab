@@ -36,6 +36,8 @@ After the rounds, on the same day, Joe made four more choices.
 | D17, the ideas of Riso and Plate | All three: the marker, overprint and a colourway for each project |
 | D18, a work row that grows into its own sheet | First a mock, which is round four. Then the sheet |
 | D19, the density of a chart | Roomy for a page that shares information. Dense for a console. Round five showed both |
+| Survey on real pages | All three pages of round six hold. No page needs more work |
+| D20, a compact grid for the story | First a mock, which is round seven |
 
 With the choice he gave one note on the first overprint: "the dull red <> blue
 on charts doesn't really pop. Although the visual style is great!" The first
@@ -336,6 +338,10 @@ headless Chromium only.
 7. **Choose**: does Survey hold on real pages, and does the story get a
    compact grid (D20)?
 
+Joe judged that **all three pages hold**. For the grid he chose **a mock
+first** (D20): round seven shows the story with a compact grid beside the
+bars.
+
 ## What to look at next
 
 Joe asked what else to look at. The list is in the order that the creative
@@ -346,7 +352,7 @@ sample or real content, phone first.
 | --- | --- | --- | --- |
 | 1 | Motion | His favourite sites feel clean because of how they move. Round one had almost no motion | Round two, ready now. Round three adds the story page |
 | 2 | Charts at phone width | The one complaint about Survey came from a chart. Charts carry the colour, and from round two they carry the motion | Round five showed each chart form of the house at 390 px, at two densities. Joe took the split (D19) |
-| 3 | Real pages | Sample pages are kind to a design. A long real report and a real runbook are harder | Round six, ready now: three live pages rebuilt in Survey, each beside a picture of the page of today |
+| 3 | Real pages | Sample pages are kind to a design. A long real report and a real runbook are harder | Round six showed three live pages rebuilt in Survey, each beside a picture of the page of today. Joe found that all three hold. He chose a compact grid for the story as the next look (D20) |
 | 4 | A mark of our own | Survey is clean. Riso and Plate hold ideas that can make it ours (D17) | Round three, ready now: the marker, overprint and the project colourways, each behind a switch |
 | 5 | The states between | A site shows its quality when data loads, is empty, is late or fails | Each piece in its loading, empty, late and failed state, with the move between the states |
 | 6 | Outside the page | Most people meet a page first as a link card or an image in Discord | The link card, the Discord image and the printed sheet in Survey |

@@ -12,7 +12,8 @@ marks on the same day. Round four shows a work row that grows into its own
 sheet, and Joe took the sheet (D18). Round five shows each chart form on a
 phone at two densities, and Joe took the split: roomy for a page that shares
 information, dense for a console (D19). Round six builds three live pages
-again in Survey, each beside a picture of the page of today. The
+again in Survey, each beside a picture of the page of today, and Joe found
+that all three hold. The next look is a compact grid for the story (D20). The
 [open decisions](03-unified-architecture-plan.md#12-decisions-for-joe) are in
 the plan.
 
